@@ -779,6 +779,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         end
                     else if bt == "http.Client" and mname in ["get", "post", "request"]
                         ty = "http.Response!Text"
+                    else if bt == "http.Client" and mname == "stream"
+                        ty = "Int"
+                    else if bt == "http.Client" and mname in ["read", "state"]
+                        ty = "Text"
+                    else if bt == "http.Client" and mname == "close"
+                        ty = "Nothing"
                     else if bt == "proc.Runner" and mname == "run"
                         ty = "proc.Result!Text"
                     else if bt == "StdMod:io" and mname == "fake_out"
@@ -823,7 +829,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Bool"
                     else if bt == "StdMod:ui" and mname == "step"
                         ty = "Text"
-                    else if bt == "StdMod:ui" and mname in ["clear", "rect", "box", "text", "present"]
+                    else if bt == "StdMod:ui" and mname in ["clear", "rect", "box", "text", "glyph", "resizable", "present"]
                         ty = "Nothing"
                     else if bt == "StdMod:fs" and mname in ["NotFound", "Denied", "BadPath", "Failed"]
                         ty = "fs.Error"
@@ -841,7 +847,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "[Text]"
                     else if mname == "read_only" and (bt == "System" or bt == "fs.Files" or bt == "?")
                         ty = "fs.Read"
-                    else if mname == "now_ms" or mname == "int"
+                    else if mname == "now_ms" or mname == "int" or mname == "offset_min"
                         ty = "Int"
                     else if mname == "float"
                         ty = "Float"

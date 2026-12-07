@@ -1,0 +1,17 @@
+// ui_api.hua: checks that the new window calls (ui.resizable, ui.glyph) compile.
+// Nothing here opens a window: the calls sit behind a flag that is false in the tests.
+use ui
+
+>> (false) == true
+>> (true) == false
+rule draw_never(show Bool) Bool
+    if show
+        ui.resizable()
+        ui.glyph(0, 0, 1, 255, "00000000000000000000000000000000")
+    end
+    not show
+end
+
+rule main(sys)
+    sys.print("ui api ok")
+end

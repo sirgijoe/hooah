@@ -1,0 +1,25 @@
+use time
+
+// A fake clock has no time zone: its offset from Zulu is always 0, so tests stay the same everywhere.
+>> test_fake_offset_is_zero() == 0
+rule test_fake_offset_is_zero() Int
+    clock = time.fake_clock(1796640998689)
+    clock.offset_min(clock.now_ms)
+end
+
+>> test_fake_offset_any_time() == 0
+rule test_fake_offset_any_time() Int
+    clock = time.fake_clock(0)
+    clock.offset_min(1782000000000)
+end
+
+// Local clock text = Zulu text moved by the offset: 10:56Z with an offset of -300 minutes is 05:56.
+>> test_shift_by_offset() == "2026-12-07T05:56:38Z"
+rule test_shift_by_offset() Text
+    ms = 1796640998689 + (-300 * 60000)
+    time.iso(time.from_ms(ms))
+end
+
+rule main(sys)
+    sys.print("clock_offset.hua: run hua test")
+end

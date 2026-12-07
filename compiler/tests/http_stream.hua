@@ -1,0 +1,45 @@
+// http_stream.hua: the stream calls work against a fake client (no network): a route answers at once.
+use http
+
+rule drain(client http.Client, id Int) Text
+    client.read(id)
+end
+
+>> () == "hello|done:200"
+rule fake_route() Text
+    client = http.fake({"http://joe/ping": "hello"})
+    id = client.stream("GET", "http://joe/ping", "", {"X-NR-Token": "t"})
+    got = drain(client, id)
+    state = client.state(id)
+    client.close(id)
+    f"{got}|{state}"
+end
+
+>> () == "failed:no fake route matched"
+rule fake_missing() Text
+    client = http.fake({"http://joe/ping": "hello"})
+    id = client.stream("GET", "http://joe/other", "", {"X-NR-Token": "t"})
+    state = client.state(id)
+    client.close(id)
+    state
+end
+
+>> () == "failed:no such stream"
+rule unknown_id() Text
+    client = http.fake({"http://joe/ping": "hello"})
+    client.state(99)
+end
+
+>> () == ""
+rule second_read_empty() Text
+    client = http.fake({"http://joe/ping": "hello"})
+    id = client.stream("GET", "http://joe/ping", "", {"X-NR-Token": "t"})
+    first = client.read(id)
+    again = client.read(id)
+    client.close(id)
+    again
+end
+
+rule main(sys)
+    sys.print("http stream api ok")
+end

@@ -868,6 +868,12 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             if bname == "ui" and mname == "text" and args.len == 6
                                 return f"(hua_ui_text(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i, ({_emit_expr(ctx, args[3])}).as.i, ({_emit_expr(ctx, args[4])}).as.i, {_emit_expr(ctx, args[5])}), hua_nothing())"
                             end
+                            if bname == "ui" and mname == "glyph" and args.len == 5
+                                return f"(hua_ui_glyph(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i, ({_emit_expr(ctx, args[3])}).as.i, {_emit_expr(ctx, args[4])}), hua_nothing())"
+                            end
+                            if bname == "ui" and mname == "resizable" and args.len == 0
+                                return "(hua_ui_resizable(), hua_nothing())"
+                            end
                             if bname == "ui" and mname == "present" and args.len == 0
                                 return "(hua_ui_present(), hua_nothing())"
                             end
@@ -932,6 +938,18 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     end
                     if mname == "printed" and args.len == 0
                         return f"hua_cap_printed({be})"
+                    end
+                    if mname == "stream" and args.len == 4 and ctx.prog.exprs[base_id].ty == "http.Client"
+                        return f"hua_http_stream({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])}, {_emit_expr(ctx, args[3])})"
+                    end
+                    if mname == "read" and args.len == 1 and ctx.prog.exprs[base_id].ty == "http.Client"
+                        return f"hua_http_read({be}, ({_emit_expr(ctx, args[0])}))"
+                    end
+                    if mname == "state" and args.len == 1 and ctx.prog.exprs[base_id].ty == "http.Client"
+                        return f"hua_http_state({be}, ({_emit_expr(ctx, args[0])}))"
+                    end
+                    if mname == "close" and args.len == 1 and ctx.prog.exprs[base_id].ty == "http.Client"
+                        return f"hua_http_close({be}, ({_emit_expr(ctx, args[0])}))"
                     end
                     if mname == "read" and args.len == 1
                         return f"hua_cap_read({be}, {_emit_expr(ctx, args[0])})"
@@ -1014,6 +1032,9 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     end
                     if mname == "now_ms" and args.len == 0
                         return f"hua_int(hua_clock_now_ms({be}))"
+                    end
+                    if mname == "offset_min" and args.len == 1
+                        return f"hua_int(hua_clock_offset_min({be}, ({_emit_expr(ctx, args[0])}).as.i))"
                     end
                     if mname == "int" and args.len == 2
                         return f"hua_int(hua_rand_int({be}, ({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i))"

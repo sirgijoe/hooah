@@ -18,6 +18,10 @@
 #pragma comment(lib, "winhttp.lib")
 #else
 #include <sys/wait.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <dirent.h>
+#include <sys/stat.h>
 #endif
 
 static int64_t g_live_allocs = 0;
@@ -1952,8 +1956,56 @@ HuaVal hua_cap_read_only(HuaVal cap, HuaVal dir) {
     return v;
 }
 
+/* The names inside a real folder (not the folder itself or its parent), sorted. */
+static HuaVal list_real_dir(const char* d, HuaVal orig) {
+    HuaVal names = hua_list_new();
+#ifdef _WIN32
+    int n = MultiByteToWideChar(CP_UTF8, 0, d, -1, NULL, 0);
+    if (n <= 0) n = 1;
+    wchar_t* w = (wchar_t*)xmalloc(((size_t)n + 4) * sizeof(wchar_t));
+    MultiByteToWideChar(CP_UTF8, 0, d, -1, w, n);
+    size_t wl = wcslen(w);
+    while (wl > 0 && (w[wl - 1] == L'\\' || w[wl - 1] == L'/')) wl--;
+    if (wl == 0) wcscpy(w, L"*");
+    else wcscpy(w + wl, L"\\*");
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(w, &fd);
+    xfree(w);
+    if (h == INVALID_HANDLE_VALUE) {
+        HuaVal fv[1] = { orig };
+        const char* fn[1] = { "path" };
+        return hua_fail(hua_data("fs.NotFound", 0, 1, fn, fv, NULL));
+    }
+    do {
+        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+        char buf[1024];
+        int got = WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, buf, (int)sizeof(buf), NULL, NULL);
+        if (got > 0) hua_list_add(&names, hua_text(buf));
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+#else
+    DIR* dp = opendir(d[0] ? d : ".");
+    if (!dp) {
+        HuaVal fv[1] = { orig };
+        const char* fn[1] = { "path" };
+        return hua_fail(hua_data("fs.NotFound", 0, 1, fn, fv, NULL));
+    }
+    struct dirent* de;
+    while ((de = readdir(dp)) != NULL) {
+        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+        hua_list_add(&names, hua_text(de->d_name));
+    }
+    closedir(dp);
+#endif
+    return hua_pass(hua_list_sorted(names, false));
+}
+
 HuaVal hua_cap_list(HuaVal cap, HuaVal dir) {
     HuaVal names = hua_list_new();
+    if (cap.tag == HUA_CAP && !cap.as.cap->fake_files) {
+        HuaVal real = join_rel_path(cap.as.cap->root_dir, dir.as.t);
+        return list_real_dir(real.as.t ? real.as.t : "", dir);
+    }
     if (cap.tag != HUA_CAP || !cap.as.cap->fake_files) return hua_pass(hua_list_sorted(names, false));
     HuaVal full = join_rel_path(cap.as.cap->root_dir, dir.as.t);
     const char* d = full.as.t ? full.as.t : "";
@@ -1980,6 +2032,110 @@ HuaVal hua_cap_list(HuaVal cap, HuaVal dir) {
     return hua_pass(hua_list_sorted(names, false));
 }
 
+/* ---- real-disk folder work: make_dir (with parents), remove (a file or an empty folder), move (a rename;
+   works for any kind of file, pictures included, and never overwrites). The fake file system keeps its own logic. */
+static HuaVal fs_failed(HuaVal path, const char* why) {
+    HuaVal fv[2] = { path, hua_text(why) };
+    const char* fn[2] = { "path", "reason" };
+    return hua_fail(hua_data("fs.Failed", 3, 2, fn, fv, NULL));
+}
+
+static HuaVal fs_notfound(HuaVal path) {
+    HuaVal fv[1] = { path };
+    const char* fn[1] = { "path" };
+    return hua_fail(hua_data("fs.NotFound", 0, 1, fn, fv, NULL));
+}
+
+#ifdef _WIN32
+static wchar_t* fs_wide(const char* s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s ? s : "", -1, NULL, 0);
+    if (n <= 0) n = 1;
+    wchar_t* w = (wchar_t*)xmalloc((size_t)n * sizeof(wchar_t));
+    MultiByteToWideChar(CP_UTF8, 0, s ? s : "", -1, w, n);
+    return w;
+}
+#endif
+
+static bool fs_dir_exists(const char* d) {
+#ifdef _WIN32
+    wchar_t* w = fs_wide(d);
+    DWORD a = GetFileAttributesW(w);
+    xfree(w);
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+#else
+    struct stat st;
+    return stat(d, &st) == 0 && S_ISDIR(st.st_mode);
+#endif
+}
+
+static bool fs_path_exists(const char* p) {
+#ifdef _WIN32
+    wchar_t* w = fs_wide(p);
+    DWORD a = GetFileAttributesW(w);
+    xfree(w);
+    return a != INVALID_FILE_ATTRIBUTES;
+#else
+    struct stat st;
+    return lstat(p, &st) == 0;
+#endif
+}
+
+static void fs_mk_one(const char* d) {
+#ifdef _WIN32
+    wchar_t* w = fs_wide(d);
+    CreateDirectoryW(w, NULL);
+    xfree(w);
+#else
+    mkdir(d, 0777);
+#endif
+}
+
+static HuaVal real_make_dir(const char* d, HuaVal orig) {
+    size_t n = strlen(d);
+    if (n == 0) return hua_pass(hua_nothing());
+    char* buf = xstrdup(d);
+    for (size_t i = 1; i <= n; i++) {
+        if (buf[i] == '/' || buf[i] == '\\' || buf[i] == '\0') {
+            char c = buf[i];
+            buf[i] = '\0';
+            if (!(i == 2 && buf[1] == ':') && !fs_dir_exists(buf)) fs_mk_one(buf);
+            buf[i] = c;
+        }
+    }
+    xfree(buf);
+    if (fs_dir_exists(d)) return hua_pass(hua_nothing());
+    return fs_failed(orig, "cannot create folder");
+}
+
+static HuaVal real_remove(const char* p, HuaVal orig) {
+    if (!fs_path_exists(p)) return fs_notfound(orig);
+#ifdef _WIN32
+    wchar_t* w = fs_wide(p);
+    BOOL ok = fs_dir_exists(p) ? RemoveDirectoryW(w) : DeleteFileW(w);
+    xfree(w);
+    if (!ok) return fs_failed(orig, "cannot remove (in use, protected, or a folder that is not empty)");
+#else
+    if (remove(p) != 0) return fs_failed(orig, "cannot remove (in use, protected, or a folder that is not empty)");
+#endif
+    return hua_pass(hua_nothing());
+}
+
+static HuaVal real_move(const char* s, const char* d, HuaVal orig) {
+    if (!fs_path_exists(s)) return fs_notfound(orig);
+    if (fs_path_exists(d)) return fs_failed(orig, "the destination already exists");
+#ifdef _WIN32
+    wchar_t* ws = fs_wide(s);
+    wchar_t* wd = fs_wide(d);
+    BOOL ok = MoveFileExW(ws, wd, MOVEFILE_COPY_ALLOWED);
+    xfree(ws);
+    xfree(wd);
+    if (!ok) return fs_failed(orig, "cannot move (is the destination folder there?)");
+#else
+    if (rename(s, d) != 0) return fs_failed(orig, "cannot move (is the destination folder there?)");
+#endif
+    return hua_pass(hua_nothing());
+}
+
 HuaVal hua_cap_append(HuaVal cap, HuaVal path, HuaVal content) {
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
         HuaVal fv[1] = { path };
@@ -2001,13 +2157,23 @@ HuaVal hua_cap_remove(HuaVal cap, HuaVal path) {
         HuaVal full = join_rel_path(cap.as.cap->root_dir, path.as.t);
         HuaVal opt = hua_map_remove(cap.as.cap->fake_files, full);
         if (opt.as.opt.has) return hua_pass(hua_nothing());
+        return fs_notfound(path);
     }
-    HuaVal fv[1] = { path };
-    const char* fn[1] = { "path" };
-    return hua_fail(hua_data("fs.NotFound", 0, 1, fn, fv, NULL));
+    HuaVal real = (cap.tag == HUA_CAP) ? join_rel_path(cap.as.cap->root_dir, path.as.t) : path;
+    return real_remove(real.as.t ? real.as.t : "", path);
 }
 
 HuaVal hua_cap_move(HuaVal cap, HuaVal src, HuaVal dst) {
+    if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
+        HuaVal fv[1] = { src };
+        const char* fn[1] = { "path" };
+        return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
+    }
+    if (cap.tag != HUA_CAP || !cap.as.cap->fake_files) {
+        HuaVal rs = (cap.tag == HUA_CAP) ? join_rel_path(cap.as.cap->root_dir, src.as.t) : src;
+        HuaVal rd = (cap.tag == HUA_CAP) ? join_rel_path(cap.as.cap->root_dir, dst.as.t) : dst;
+        return real_move(rs.as.t ? rs.as.t : "", rd.as.t ? rd.as.t : "", src);
+    }
     HuaVal r = hua_cap_read(cap, src);
     if (r.tag == HUA_RES && !r.as.res.ok) return r;
     HuaVal w = hua_cap_write(cap, dst, *r.as.res.val);
@@ -2020,6 +2186,10 @@ HuaVal hua_cap_make_dir(HuaVal cap, HuaVal dir) {
         HuaVal fv[1] = { dir };
         const char* fn[1] = { "path" };
         return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
+    }
+    if (cap.tag != HUA_CAP || !cap.as.cap->fake_files) {
+        HuaVal real = (cap.tag == HUA_CAP) ? join_rel_path(cap.as.cap->root_dir, dir.as.t) : dir;
+        return real_make_dir(real.as.t ? real.as.t : "", dir);
     }
     return hua_pass(hua_nothing());
 }
@@ -2093,6 +2263,36 @@ int64_t hua_clock_now_ms(HuaVal cap) {
         return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000L);
     }
     return (int64_t)time(NULL) * 1000LL;
+}
+
+/* Minutes this PC's local time is ahead of Zulu at the given instant (negative = behind), daylight saving included.
+   A fake clock has no time zone, so it answers 0. */
+int64_t hua_clock_offset_min(HuaVal cap, int64_t ms) {
+    if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) return 0;
+#ifdef _WIN32
+    ULARGE_INTEGER u;
+    u.QuadPart = ((ULONGLONG)ms * 10000ULL) + 116444736000000000ULL;
+    FILETIME ft;
+    ft.dwLowDateTime = u.LowPart;
+    ft.dwHighDateTime = u.HighPart;
+    SYSTEMTIME st_utc, st_loc;
+    if (!FileTimeToSystemTime(&ft, &st_utc)) return 0;
+    if (!SystemTimeToTzSpecificLocalTime(NULL, &st_utc, &st_loc)) return 0;
+    FILETIME ft_loc;
+    if (!SystemTimeToFileTime(&st_loc, &ft_loc)) return 0;
+    ULARGE_INTEGER l;
+    l.LowPart = ft_loc.dwLowDateTime;
+    l.HighPart = ft_loc.dwHighDateTime;
+    return ((int64_t)l.QuadPart - (int64_t)u.QuadPart) / 600000000LL;
+#else
+    time_t t = (time_t)(ms / 1000);
+    struct tm g;
+    if (!gmtime_r(&t, &g)) return 0;
+    g.tm_isdst = -1;
+    time_t as_local = mktime(&g);   /* the Zulu clock face, read as local time */
+    if (as_local == (time_t)-1) return 0;
+    return (int64_t)(t - as_local) / 60;
+#endif
 }
 
 HuaVal hua_time_from_ms(int64_t ms) {
@@ -2897,13 +3097,15 @@ static HWND g_ui_hwnd = NULL;
 static HDC g_ui_memdc = NULL;
 static HBITMAP g_ui_bmp = NULL;
 static int g_ui_w = 0, g_ui_h = 0;
-static char g_ui_events[64][64];
+static char g_ui_events[64][256];
+static int g_ui_resizable = 0;
+static wchar_t g_ui_hi = 0;
 static int g_ui_ev_head = 0, g_ui_ev_tail = 0;
 
 static void ui_push_event(const char* ev) {
     int nxt = (g_ui_ev_tail + 1) % 64;
     if (nxt == g_ui_ev_head) return;
-    snprintf(g_ui_events[g_ui_ev_tail], 64, "%s", ev);
+    snprintf(g_ui_events[g_ui_ev_tail], 256, "%s", ev);
     g_ui_ev_tail = nxt;
 }
 
@@ -2923,6 +3125,54 @@ static wchar_t* ui_utf8_to_wide(const char* s) {
     return w;
 }
 
+static int ui_hexval(char ch) {
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+    return -1;
+}
+
+/* Clipboard text goes out as one or more "paste:<utf8>" events of at most 200 bytes each,
+   cut at character boundaries, so a long paste still fits the 256-byte event slots. */
+static void ui_push_clipboard(void) {
+    if (!OpenClipboard(g_ui_hwnd)) return;
+    HANDLE h = GetClipboardData(CF_UNICODETEXT);
+    if (h) {
+        const wchar_t* w = (const wchar_t*)GlobalLock(h);
+        if (w) {
+            int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+            if (n > 1) {
+                char* u = (char*)xmalloc((size_t)n);
+                WideCharToMultiByte(CP_UTF8, 0, w, -1, u, n, NULL, NULL);
+                size_t len = (size_t)n - 1, pos = 0;
+                while (pos < len) {
+                    size_t take = (len - pos > 200) ? 200 : (len - pos);
+                    while (take > 0 && pos + take < len && (((unsigned char)u[pos + take]) & 0xC0) == 0x80) take--;
+                    if (take == 0) break;
+                    char ev[256];
+                    memcpy(ev, "paste:", 6);
+                    memcpy(ev + 6, u + pos, take);
+                    ev[6 + take] = 0;
+                    ui_push_event(ev);
+                    pos += take;
+                }
+                xfree(u);
+            }
+            GlobalUnlock(h);
+        }
+    }
+    CloseClipboard();
+}
+
+static int ui_dpi_percent(HWND hwnd) {
+    typedef UINT (WINAPI *GetDpiForWindowFn)(HWND);
+    HMODULE u = GetModuleHandleW(L"user32.dll");
+    GetDpiForWindowFn fn = u ? (GetDpiForWindowFn)(void*)GetProcAddress(u, "GetDpiForWindow") : NULL;
+    UINT dpi = fn ? fn(hwnd) : 96;
+    if (dpi < 48) dpi = 96;
+    return (int)((dpi * 100) / 96);
+}
+
 static LRESULT CALLBACK hua_ui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_LBUTTONDOWN: {
@@ -2931,9 +3181,85 @@ static LRESULT CALLBACK hua_ui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             ui_push_event(buf);
             return 0;
         }
+        case WM_CHAR: {
+            wchar_t ch = (wchar_t)wp;
+            wchar_t pair[3];
+            int cnt = 0;
+            if (ch < 32 || ch == 127) return 0;
+            if (ch >= 0xD800 && ch <= 0xDBFF) { g_ui_hi = ch; return 0; }
+            if (ch >= 0xDC00 && ch <= 0xDFFF) {
+                if (!g_ui_hi) return 0;
+                pair[0] = g_ui_hi; pair[1] = ch; cnt = 2; g_ui_hi = 0;
+            } else {
+                pair[0] = ch; cnt = 1; g_ui_hi = 0;
+            }
+            char u8[16];
+            int k = WideCharToMultiByte(CP_UTF8, 0, pair, cnt, u8, (int)sizeof(u8) - 1, NULL, NULL);
+            if (k <= 0) return 0;
+            u8[k] = 0;
+            char ev[40];
+            snprintf(ev, sizeof(ev), "text:%s", u8);
+            ui_push_event(ev);
+            return 0;
+        }
+        case WM_MOUSEWHEEL: {
+            int d = GET_WHEEL_DELTA_WPARAM(wp) / 120;
+            if (d != 0) {
+                char buf[32];
+                snprintf(buf, sizeof(buf), "scroll:%d", -d);
+                ui_push_event(buf);
+            }
+            return 0;
+        }
+        case WM_SIZE: {
+            if (!g_ui_memdc || wp == SIZE_MINIMIZED) return DefWindowProcW(hwnd, msg, wp, lp);
+            int nw = (int)LOWORD(lp), nh = (int)HIWORD(lp);
+            if (nw > 0 && nh > 0 && (nw != g_ui_w || nh != g_ui_h)) {
+                HDC scr = GetDC(hwnd);
+                HBITMAP nb = CreateCompatibleBitmap(scr, nw, nh);
+                ReleaseDC(hwnd, scr);
+                if (nb) {
+                    SelectObject(g_ui_memdc, nb);
+                    if (g_ui_bmp) DeleteObject(g_ui_bmp);
+                    g_ui_bmp = nb;
+                    g_ui_w = nw;
+                    g_ui_h = nh;
+                    char buf[48];
+                    snprintf(buf, sizeof(buf), "resize:%d,%d", nw, nh);
+                    ui_push_event(buf);
+                }
+            }
+            return 0;
+        }
+        case 0x02E0: { /* WM_DPICHANGED */
+            if (g_ui_resizable) {
+                char buf[32];
+                RECT* sug = (RECT*)lp;
+                snprintf(buf, sizeof(buf), "scale:%d", (int)((LOWORD(wp) * 100) / 96));
+                ui_push_event(buf);
+                if (sug) SetWindowPos(hwnd, NULL, sug->left, sug->top, sug->right - sug->left, sug->bottom - sug->top, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            return 0;
+        }
         case WM_KEYDOWN: {
             char buf[64];
-            if (wp == VK_SPACE) snprintf(buf, sizeof(buf), "key:SPACE");
+            int ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            if (ctrl && wp == 'V') { ui_push_clipboard(); return 0; }
+            if (ctrl && (wp == 'A' || wp == 'C' || wp == 'X' || wp == 'Z' || wp == 'Y')) {
+                snprintf(buf, sizeof(buf), "key:CTRL_%c", (char)wp);
+                ui_push_event(buf);
+                return 0;
+            }
+            if (wp == VK_TAB) snprintf(buf, sizeof(buf), (GetKeyState(VK_SHIFT) & 0x8000) ? "key:SHIFT_TAB" : "key:TAB");
+            else if (wp == VK_BACK) snprintf(buf, sizeof(buf), "key:BACKSPACE");
+            else if (wp == VK_DELETE) snprintf(buf, sizeof(buf), "key:DELETE");
+            else if (wp == VK_UP) snprintf(buf, sizeof(buf), "key:UP");
+            else if (wp == VK_DOWN) snprintf(buf, sizeof(buf), "key:DOWN");
+            else if (wp == VK_HOME) snprintf(buf, sizeof(buf), "key:HOME");
+            else if (wp == VK_END) snprintf(buf, sizeof(buf), "key:END");
+            else if (wp == VK_PRIOR) snprintf(buf, sizeof(buf), "key:PGUP");
+            else if (wp == VK_NEXT) snprintf(buf, sizeof(buf), "key:PGDN");
+            else if (wp == VK_SPACE) snprintf(buf, sizeof(buf), "key:SPACE");
             else if (wp == VK_RETURN) snprintf(buf, sizeof(buf), "key:ENTER");
             else if (wp == VK_RIGHT) snprintf(buf, sizeof(buf), "key:RIGHT");
             else if (wp == VK_LEFT) snprintf(buf, sizeof(buf), "key:LEFT");
@@ -2967,7 +3293,16 @@ static LRESULT CALLBACK hua_ui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
     }
 }
 
+void hua_ui_resizable(void) { g_ui_resizable = 1; }
+
 HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
+    if (g_ui_resizable) {
+        /* Per-monitor DPI awareness (v2), looked up at run time so old Windows still starts. */
+        typedef BOOL (WINAPI *SetDpiCtxFn)(HANDLE);
+        HMODULE u = GetModuleHandleW(L"user32.dll");
+        SetDpiCtxFn fn = u ? (SetDpiCtxFn)(void*)GetProcAddress(u, "SetProcessDpiAwarenessContext") : NULL;
+        if (fn) fn((HANDLE)(intptr_t)-4);
+    }
     HINSTANCE hi = GetModuleHandleW(NULL);
     WNDCLASSW wc = {0};
     wc.lpfnWndProc = hua_ui_wndproc;
@@ -2978,11 +3313,13 @@ HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
 
     RECT rc = {0, 0, (LONG)w, (LONG)h};
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    if (g_ui_resizable) style = WS_OVERLAPPEDWINDOW;
     AdjustWindowRect(&rc, style, FALSE);
     wchar_t* wt = ui_utf8_to_wide(title.tag == HUA_TEXT ? title.as.t : "Hooah");
     g_ui_w = (int)w;
     g_ui_h = (int)h;
     g_ui_ev_head = g_ui_ev_tail = 0;
+    g_ui_hi = 0;
     g_ui_hwnd = CreateWindowExW(0, L"HooahUIClass", wt, style | WS_VISIBLE,
         CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top, NULL, NULL, hi, NULL);
     xfree(wt);
@@ -2995,6 +3332,11 @@ HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
     ReleaseDC(g_ui_hwnd, scr);
     ShowWindow(g_ui_hwnd, SW_SHOW);
     UpdateWindow(g_ui_hwnd);
+    if (g_ui_resizable) {
+        char buf[32];
+        snprintf(buf, sizeof(buf), "scale:%d", ui_dpi_percent(g_ui_hwnd));
+        ui_push_event(buf);
+    }
     return hua_bool(true);
 }
 
@@ -3067,6 +3409,29 @@ void hua_ui_text(int64_t x, int64_t y, int64_t w, int64_t size, int64_t hex, Hua
     xfree(ws);
 }
 
+/* One 8x16 bitmap glyph: rows is 32 hex digits (16 rows, leftmost pixel = high bit). Each
+   horizontal run of set pixels is one fill, scaled by a whole number, with a single brush. */
+void hua_ui_glyph(int64_t x, int64_t y, int64_t scale, int64_t hex, HuaVal rows) {
+    if (!g_ui_memdc || scale < 1 || scale > 16) return;
+    const char* s = (rows.tag == HUA_TEXT && rows.as.t) ? rows.as.t : "";
+    if (strlen(s) < 32) return;
+    HBRUSH br = CreateSolidBrush(ui_colorref(hex));
+    for (int row = 0; row < 16; row++) {
+        int hi = ui_hexval(s[row * 2]), lo = ui_hexval(s[row * 2 + 1]);
+        if (hi < 0 || lo < 0) continue;
+        int bits = hi * 16 + lo;
+        int col = 0;
+        while (col < 8) {
+            if (!(bits & (0x80 >> col))) { col++; continue; }
+            int start = col;
+            while (col < 8 && (bits & (0x80 >> col))) col++;
+            RECT r = {(LONG)(x + start * scale), (LONG)(y + row * scale), (LONG)(x + col * scale), (LONG)(y + (row + 1) * scale)};
+            FillRect(g_ui_memdc, &r, br);
+        }
+    }
+    DeleteObject(br);
+}
+
 void hua_ui_present(void) {
     if (!g_ui_hwnd || !g_ui_memdc) return;
     HDC hdc = GetDC(g_ui_hwnd);
@@ -3105,6 +3470,8 @@ void hua_ui_clear(int64_t hex) { (void)hex; }
 void hua_ui_rect(int64_t x, int64_t y, int64_t w, int64_t h, int64_t hex) { (void)x;(void)y;(void)w;(void)h;(void)hex; }
 void hua_ui_box(int64_t x, int64_t y, int64_t w, int64_t h, int64_t r, int64_t hex) { (void)x;(void)y;(void)w;(void)h;(void)r;(void)hex; }
 void hua_ui_text(int64_t x, int64_t y, int64_t w, int64_t size, int64_t hex, HuaVal txt) { (void)x;(void)y;(void)w;(void)size;(void)hex;(void)txt; }
+void hua_ui_glyph(int64_t x, int64_t y, int64_t scale, int64_t hex, HuaVal rows) { (void)x;(void)y;(void)scale;(void)hex;(void)rows; }
+void hua_ui_resizable(void) {}
 void hua_ui_present(void) {}
 HuaVal hua_ui_copy(HuaVal txt) { (void)txt; return hua_bool(false); }
 #endif
@@ -3401,6 +3768,338 @@ HuaVal hua_http_post(HuaVal cap, HuaVal url, HuaVal body, HuaVal content_type) {
         ? content_type.as.t : "application/json";
     hua_map_set(&hdrs, hua_text("Content-Type"), hua_text(ct));
     return hua_http_request(cap, hua_text("POST"), url, body, hdrs);
+}
+
+
+/* ---------------------------------------------------------------- http streams
+   client.stream(method, url, body, headers) starts a request on its own thread (Windows) or as a
+   non-blocking curl pipe (elsewhere) and returns at once with a small whole number to hold on to.
+   client.read(id) hands back whatever has arrived since the last read; client.state(id) says
+   "running", "done:<status>" or "failed:<why>"; client.close(id) lets go. The window loop never waits.
+   The worker thread uses plain malloc/free only: the runtime's own allocator is not thread-safe. */
+
+#define RT_STREAMS 8
+
+typedef struct {
+    volatile int used;
+    volatile int state;        /* 0 running, 1 done, 2 failed */
+    volatile int cancel;
+    volatile int orphan;       /* closed while still running: the worker cleans up */
+    long status;
+    char* buf;                 /* data that has arrived and not been read yet */
+    size_t len, cap;
+    char err[96];
+    char* method; char* url; char* body; char* hdrs;
+#ifdef _WIN32
+    HANDLE th;
+#else
+    FILE* fp;
+    int fd;
+#endif
+} RtStream;
+
+static RtStream g_streams[RT_STREAMS];
+#ifdef _WIN32
+/* the locks live outside the slots so clearing a slot never clears a lock */
+static CRITICAL_SECTION g_stream_cs[RT_STREAMS];
+static int g_stream_cs_ready[RT_STREAMS];
+#define RT_CS(s) (&g_stream_cs[(s) - g_streams])
+#endif
+
+static char* rt_dup(const char* s) {
+    size_t n = strlen(s ? s : "");
+    char* p = (char*)malloc(n + 1);
+    if (!p) { fprintf(stderr, "fault[R809]: out of memory\n"); exit(1); }
+    memcpy(p, s ? s : "", n);
+    p[n] = '\0';
+    return p;
+}
+
+static void rt_stream_put(RtStream* s, const char* d, size_t n) {
+    if (s->len + n + 1 > s->cap) {
+        size_t nc = s->cap ? s->cap * 2 : 1024;
+        while (nc < s->len + n + 1) nc *= 2;
+        char* nb = (char*)realloc(s->buf, nc);
+        if (!nb) return;
+        s->buf = nb;
+        s->cap = nc;
+    }
+    memcpy(s->buf + s->len, d, n);
+    s->len += n;
+    s->buf[s->len] = '\0';
+}
+
+static void rt_stream_free(RtStream* s) {
+    free(s->buf); free(s->method); free(s->url); free(s->body); free(s->hdrs);
+    s->buf = NULL; s->method = s->url = s->body = s->hdrs = NULL;
+    s->len = s->cap = 0;
+    s->used = 0;
+}
+
+static void rt_stream_headers_text(HuaVal headers, SB* out) {
+    if (headers.tag != HUA_MAP || !headers.as.m) return;
+    for (int64_t i = 0; i < headers.as.m->len; i++) {
+        HuaVal hk = hua_to_text(headers.as.m->entries[i].key);
+        HuaVal hv = hua_to_text(headers.as.m->entries[i].val);
+        if (hk.tag == HUA_TEXT && hk.as.t && hv.tag == HUA_TEXT && hv.as.t) {
+            sb_str(out, hk.as.t);
+            sb_str(out, ": ");
+            sb_str(out, hv.as.t);
+            sb_str(out, "\r\n");
+        }
+    }
+}
+
+#ifdef _WIN32
+static wchar_t* rt_wide_plain(const char* s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s ? s : "", -1, NULL, 0);
+    if (n <= 0) n = 1;
+    wchar_t* w = (wchar_t*)malloc((size_t)n * sizeof(wchar_t));
+    if (!w) { fprintf(stderr, "fault[R809]: out of memory\n"); exit(1); }
+    MultiByteToWideChar(CP_UTF8, 0, s ? s : "", -1, w, n);
+    return w;
+}
+
+static void rt_stream_finish(RtStream* s, int state, const char* why) {
+    EnterCriticalSection(RT_CS(s));
+    if (why) { strncpy(s->err, why, sizeof(s->err) - 1); s->err[sizeof(s->err) - 1] = '\0'; }
+    s->state = state;
+    if (s->orphan) rt_stream_free(s);
+    LeaveCriticalSection(RT_CS(s));
+}
+
+static DWORD WINAPI rt_stream_worker(LPVOID arg) {
+    RtStream* s = (RtStream*)arg;
+    wchar_t* wurl = rt_wide_plain(s->url);
+    wchar_t* wmeth = rt_wide_plain(s->method);
+    URL_COMPONENTSW uc;
+    memset(&uc, 0, sizeof(uc));
+    uc.dwStructSize = sizeof(uc);
+    uc.dwHostNameLength = (DWORD)-1;
+    uc.dwUrlPathLength = (DWORD)-1;
+    uc.dwExtraInfoLength = (DWORD)-1;
+    if (!WinHttpCrackUrl(wurl, 0, 0, &uc) || !uc.lpszHostName || uc.dwHostNameLength == 0) {
+        free(wurl); free(wmeth);
+        rt_stream_finish(s, 2, "invalid url");
+        return 0;
+    }
+    wchar_t* whost = (wchar_t*)malloc(((size_t)uc.dwHostNameLength + 1) * sizeof(wchar_t));
+    memcpy(whost, uc.lpszHostName, (size_t)uc.dwHostNameLength * sizeof(wchar_t));
+    whost[uc.dwHostNameLength] = 0;
+    size_t plen = (size_t)uc.dwUrlPathLength + (size_t)uc.dwExtraInfoLength;
+    wchar_t* wpath = (wchar_t*)malloc((plen + 2) * sizeof(wchar_t));
+    size_t pos = 0;
+    if (uc.lpszUrlPath && uc.dwUrlPathLength > 0) {
+        memcpy(wpath, uc.lpszUrlPath, (size_t)uc.dwUrlPathLength * sizeof(wchar_t));
+        pos += uc.dwUrlPathLength;
+    } else {
+        wpath[pos++] = L'/';
+    }
+    if (uc.lpszExtraInfo && uc.dwExtraInfoLength > 0) {
+        memcpy(wpath + pos, uc.lpszExtraInfo, (size_t)uc.dwExtraInfoLength * sizeof(wchar_t));
+        pos += uc.dwExtraInfoLength;
+    }
+    wpath[pos] = 0;
+    DWORD flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
+    HINTERNET hSess = WinHttpOpen(L"Hooah/3.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    HINTERNET hConn = hSess ? WinHttpConnect(hSess, whost, uc.nPort, 0) : NULL;
+    HINTERNET hReq = hConn ? WinHttpOpenRequest(hConn, wmeth, wpath, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags) : NULL;
+    free(whost); free(wpath); free(wurl); free(wmeth);
+    if (!hReq) {
+        if (hConn) WinHttpCloseHandle(hConn);
+        if (hSess) WinHttpCloseHandle(hSess);
+        rt_stream_finish(s, 2, "connection failed");
+        return 0;
+    }
+    /* a reply can take minutes to be written: wait up to 10 minutes between chunks */
+    WinHttpSetTimeouts(hReq, 10000, 10000, 15000, 600000);
+    if (s->hdrs && s->hdrs[0]) {
+        wchar_t* wh = rt_wide_plain(s->hdrs);
+        WinHttpAddRequestHeaders(hReq, wh, (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
+        free(wh);
+    }
+    DWORD blen = (DWORD)strlen(s->body);
+    BOOL ok = WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, blen ? (LPVOID)s->body : WINHTTP_NO_REQUEST_DATA, blen, blen, 0);
+    if (ok) ok = WinHttpReceiveResponse(hReq, NULL);
+    if (!ok) {
+        WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSess);
+        rt_stream_finish(s, 2, "request failed");
+        return 0;
+    }
+    DWORD status = 0;
+    DWORD slen = sizeof(status);
+    WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &slen, WINHTTP_NO_HEADER_INDEX);
+    DWORD avail = 0;
+    char chunk[4096];
+    while (!s->cancel && WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
+        if (avail > sizeof(chunk)) avail = sizeof(chunk);
+        DWORD got = 0;
+        if (!WinHttpReadData(hReq, chunk, avail, &got) || got == 0) break;
+        EnterCriticalSection(RT_CS(s));
+        if (!s->orphan) rt_stream_put(s, chunk, (size_t)got);
+        LeaveCriticalSection(RT_CS(s));
+    }
+    WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSess);
+    s->status = (long)status;
+    rt_stream_finish(s, 1, NULL);
+    return 0;
+}
+#else
+/* Elsewhere a non-blocking curl pipe is read a little each time the loop asks. The status line
+   comes last ("\n<code>"), so the last few bytes are held back until the pipe ends. */
+static void rt_stream_pump(RtStream* s) {
+    if (s->state != 0 || !s->fp) return;
+    char tmp[4096];
+    for (;;) {
+        ssize_t n = read(s->fd, tmp, sizeof(tmp));
+        if (n > 0) { rt_stream_put(s, tmp, (size_t)n); continue; }
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+        if (n < 0 && errno == EINTR) continue;
+        break;
+    }
+    int st = pclose(s->fp);
+    s->fp = NULL;
+    if (s->len > 0) {
+        while (s->len > 0 && (s->buf[s->len - 1] == '\n' || s->buf[s->len - 1] == '\r')) s->len--;
+        s->buf[s->len] = '\0';
+        char* nl = strrchr(s->buf, '\n');
+        if (nl) { s->status = strtol(nl + 1, NULL, 10); s->len = (size_t)(nl - s->buf); s->buf[s->len] = '\0'; }
+        else { s->status = strtol(s->buf, NULL, 10); s->len = 0; s->buf[0] = '\0'; }
+    }
+    if (WIFEXITED(st) && WEXITSTATUS(st) != 0) { strcpy(s->err, "request failed"); s->state = 2; }
+    else s->state = 1;
+}
+#endif
+
+HuaVal hua_http_stream(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVal headers) {
+    int slot = -1;
+    for (int i = 0; i < RT_STREAMS; i++) if (!g_streams[i].used) { slot = i; break; }
+    if (slot < 0) return hua_int(0);
+    RtStream* s = &g_streams[slot];
+    const char* mstr = (method.tag == HUA_TEXT && method.as.t && method.as.t[0]) ? method.as.t : "GET";
+    const char* ustr = (url.tag == HUA_TEXT && url.as.t) ? url.as.t : "";
+    const char* bstr = (body.tag == HUA_TEXT && body.as.t) ? body.as.t : "";
+    memset(s, 0, sizeof(*s));
+#ifdef _WIN32
+    if (!g_stream_cs_ready[slot]) { InitializeCriticalSection(&g_stream_cs[slot]); g_stream_cs_ready[slot] = 1; }
+#endif
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_http) {
+        HuaVal opt = hua_map_get(*cap.as.cap->fake_http, url);
+        s->used = 1;
+        if (opt.as.opt.has) {
+            HuaVal t = hua_to_text(*opt.as.opt.inner);
+            if (t.tag == HUA_TEXT && t.as.t) rt_stream_put(s, t.as.t, strlen(t.as.t));
+            s->status = 200;
+            s->state = 1;
+        } else {
+            strcpy(s->err, "no fake route matched");
+            s->state = 2;
+        }
+        return hua_int(slot + 1);
+    }
+    if (strncmp(ustr, "http://", 7) != 0 && strncmp(ustr, "https://", 8) != 0) return hua_int(0);
+    s->method = rt_dup(mstr);
+    s->url = rt_dup(ustr);
+    s->body = rt_dup(bstr);
+    SB hb = {0};
+    rt_stream_headers_text(headers, &hb);
+    s->hdrs = rt_dup(hb.buf ? hb.buf : "");
+    xfree(hb.buf);
+#ifdef _WIN32
+    s->used = 1;
+    s->th = CreateThread(NULL, 0, rt_stream_worker, s, 0, NULL);
+    if (!s->th) { rt_stream_free(s); return hua_int(0); }
+    CloseHandle(s->th);
+    s->th = NULL;
+#else
+    SB cmd = {0};
+    sb_str(&cmd, "curl -sS -N -w '\\n%{http_code}' -X ");
+    sb_sh_quote(&cmd, mstr);
+    if (s->hdrs[0]) {
+        const char* p = s->hdrs;
+        while (*p) {
+            const char* e = strstr(p, "\r\n");
+            size_t n = e ? (size_t)(e - p) : strlen(p);
+            char* line = (char*)malloc(n + 1);
+            memcpy(line, p, n); line[n] = '\0';
+            sb_str(&cmd, " -H ");
+            sb_sh_quote(&cmd, line);
+            free(line);
+            p += n + (e ? 2 : 0);
+        }
+    }
+    if (bstr[0]) { sb_str(&cmd, " --data-raw "); sb_sh_quote(&cmd, bstr); }
+    sb_str(&cmd, " --proto =http,https -- ");
+    sb_sh_quote(&cmd, ustr);
+    s->fp = popen(cmd.buf, "r");
+    xfree(cmd.buf);
+    if (!s->fp) { rt_stream_free(s); return hua_int(0); }
+    s->fd = fileno(s->fp);
+    fcntl(s->fd, F_SETFL, fcntl(s->fd, F_GETFL, 0) | O_NONBLOCK);
+    s->used = 1;
+#endif
+    return hua_int(slot + 1);
+}
+
+static RtStream* rt_stream_get(HuaVal id) {
+    if (id.tag != HUA_INT || id.as.i < 1 || id.as.i > RT_STREAMS) return NULL;
+    RtStream* s = &g_streams[id.as.i - 1];
+    return s->used ? s : NULL;
+}
+
+HuaVal hua_http_read(HuaVal cap, HuaVal id) {
+    (void)cap;
+    RtStream* s = rt_stream_get(id);
+    if (!s) return hua_text("");
+#ifdef _WIN32
+    EnterCriticalSection(RT_CS(s));
+    HuaVal out = hua_text(s->buf ? s->buf : "");
+    s->len = 0;
+    if (s->buf) s->buf[0] = '\0';
+    LeaveCriticalSection(RT_CS(s));
+    return out;
+#else
+    rt_stream_pump(s);
+    size_t hold = (s->state == 0) ? 5 : 0;
+    size_t give = s->len > hold ? s->len - hold : 0;
+    char* tmp = (char*)malloc(give + 1);
+    memcpy(tmp, s->buf ? s->buf : "", give);
+    tmp[give] = '\0';
+    HuaVal out = hua_text(tmp);
+    free(tmp);
+    if (give > 0) { memmove(s->buf, s->buf + give, s->len - give); s->len -= give; s->buf[s->len] = '\0'; }
+    return out;
+#endif
+}
+
+HuaVal hua_http_state(HuaVal cap, HuaVal id) {
+    (void)cap;
+    RtStream* s = rt_stream_get(id);
+    if (!s) return hua_text("failed:no such stream");
+#ifndef _WIN32
+    rt_stream_pump(s);
+#endif
+    char out[160];
+    if (s->state == 0) return hua_text("running");
+    if (s->state == 1) { snprintf(out, sizeof(out), "done:%ld", s->status); return hua_text(out); }
+    snprintf(out, sizeof(out), "failed:%s", s->err);
+    return hua_text(out);
+}
+
+HuaVal hua_http_close(HuaVal cap, HuaVal id) {
+    (void)cap;
+    RtStream* s = rt_stream_get(id);
+    if (!s) return hua_nothing();
+#ifdef _WIN32
+    EnterCriticalSection(RT_CS(s));
+    if (s->state != 0) rt_stream_free(s);
+    else { s->cancel = 1; s->orphan = 1; }
+    LeaveCriticalSection(RT_CS(s));
+#else
+    if (s->fp) { pclose(s->fp); s->fp = NULL; }
+    rt_stream_free(s);
+#endif
+    return hua_nothing();
 }
 
 /* ---------------------------------------------------------------- regex */
