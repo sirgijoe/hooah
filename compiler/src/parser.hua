@@ -733,7 +733,11 @@ rule _parse_primary(p Parser) ExprParse
         p = _bump(p)
         return _add_expr(p, ast.EMap(ks, vs), t.line)
     end
-    p = _err(p, t.line, f"unexpected `{t.val}`")
+    if t.kind == "KW" and t.val == "if"
+        p = _err(p, t.line, "`if` is a statement in Hooah, not a value; assign inside each branch instead (`if c` / `y = 1` / `else` / `y = 2` / `end`)")
+    else
+        p = _err(p, t.line, f"unexpected `{t.val}`")
+    end
     ExprParse(p, -1, false)
 end
 

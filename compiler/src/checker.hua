@@ -11,6 +11,25 @@ data Env
     uses [Text]
 end
 
+rule _variant_field_ty(env Env, vname Text, idx Int) Text
+    if not env.variant_to_choice.contains(vname)
+        return "?"
+    end
+    cname = env.variant_to_choice[vname]
+    if not env.choices.contains(cname)
+        return "?"
+    end
+    each v from env.choices[cname].variants
+        if v.name == vname and idx < v.fields.len
+            fty = v.fields[idx].ty
+            if fty in ["Int", "Float", "Bool", "Text"]
+                return fty
+            end
+        end
+    end
+    "?"
+end
+
 rule _foreign_hint(name Text) Text
     when name
         "Ok" => "use `Pass(...)` in Hooah"
@@ -1013,9 +1032,10 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                 prog = _check_expr(prog, env, head, "")
                 each arm from arms
                     arm_env = env
-                    each pb from arm.pat_binds
+                    each pbi from 0..arm.pat_binds.len
+                        pb = arm.pat_binds[pbi]
                         if pb != "_"
-                            arm_env.names[pb] = "?"
+                            arm_env.names[pb] = _variant_field_ty(env, arm.pat_name, pbi)
                         end
                     end
                     prog = _check_block(prog, arm_env, arm.body, ret_ty)

@@ -124,6 +124,14 @@ rule lex(src Text) LexResult
             col += 1
             continue
         end
+        if c == "-" and idx + 1 < n and chars[idx + 1] == "-"
+            errors.add(f"line {line}:{col}: `--` is not a comment in Hooah; comments start with `//`")
+            while idx < n and chars[idx] != "\n"
+                idx += 1
+                col += 1
+            end
+            continue
+        end
         if c in ["+", "-", "*", "/", "%", "=", "<", ">"]
             tokens.add(Token("OP", c, line, col))
             idx += 1
@@ -215,7 +223,11 @@ rule lex(src Text) LexResult
                 col += 1
             end
             if not closed
-                errors.add(f"line {line}:{scol}: unclosed string")
+                if is_f and buf.contains("\\\"")
+                    errors.add(f"line {line}:{scol}: unclosed string; a `\\\"` inside `{{...}}` of an f-string is not allowed, so bind the value to a variable first and interpolate that")
+                else
+                    errors.add(f"line {line}:{scol}: unclosed string")
+                end
             else
                 kind = "STR"
                 if is_f
@@ -267,7 +279,11 @@ rule lex(src Text) LexResult
             tokens.add(Token(kind, buf, line, scol))
             continue
         end
-        errors.add(f"line {line}:{col}: unexpected character `{c}`")
+        if c == "#"
+            errors.add(f"line {line}:{col}: `#` is not a comment in Hooah; comments start with `//`")
+        else
+            errors.add(f"line {line}:{col}: unexpected character `{c}`")
+        end
         idx += 1
         col += 1
     end

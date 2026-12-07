@@ -1,0 +1,5 @@
+// rejected: `#` is not a comment
+rule f(x Int) Int
+    # add one
+    x + 1
+end

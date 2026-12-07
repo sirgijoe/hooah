@@ -11,6 +11,7 @@ Each file here once compiled but produced a wrong result. The `>>` examples stat
 | d_subassign.hua, e_fieldsub.hua | compound assignment (`-=`, `*=`, `/=`) on indexes and fields |
 | g_floatint.hua | compound operators on a Float with an Int value |
 | d_bareend.hua, d_bareend2.hua, e_nothing1.hua, e_nothing2.hua | a `fails E` rule that just ends, or a bare `return` |
+| fails_bare_value.hua, fails_bare_return.hua, fails_pass_value.hua | a `fails E` rule that ends in, or `return`s, a bare value must be rejected (it crashed at runtime); `fails_pass_value.hua` is the correct `Pass(...)` form with `>>` examples |
+| h_whenfloat.hua | Float fields bound by a `when` arm multiply as Floats (`w * h` used integer multiply and faulted) |
 | unknown_methods.hua | look-alike methods (`.push`, `.size`, `.length`) must be rejected by `hua check` with a hint; it has no `>>` examples |
-| fails_bare_value.hua, fails_bare_return.hua | a `fails E` rule that ends with, or `return`s, a bare value instead of `Pass(...)`/`Fail(...)` must be rejected by `hua build` with a hint (it used to compile, then crash the caller's `?`); no `>>` examples |
-| fails_pass_value.hua | the correct form (`Pass(x)`, early `return Fail(e)`) still builds and passes |
+| hint_hash_comment.hua, hint_dash_comment.hua, hint_fstr_quote.hua, hint_inline_if.hua | foreign-syntax mistakes (`#`/`--` comments, `\"` inside an f-string `{}`, inline `if` value) must be rejected with a hint naming the Hooah form; no `>>` examples |

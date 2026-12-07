@@ -1,0 +1,3 @@
+rule f(x Int) Int
+    x + 1 -- add one
+end

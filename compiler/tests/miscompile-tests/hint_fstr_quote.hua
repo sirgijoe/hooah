@@ -1,0 +1,3 @@
+rule f(m Map) Text
+    f"v={m[\"a\"]}"
+end

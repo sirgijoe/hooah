@@ -6,6 +6,10 @@
   - `rule main(sys)` or `rule main(sys) fails Text` is the entry point (`sys.args`, `sys.print`, `sys.warn`).
   - `data Item` ... `end` for product records; `choice Status` ... `end` for tagged enums; top-level `UPPER_CASE = literal` constants; leading `_` marks file-private items.
   - Every `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, and `when` closes with explicit `end`. Statements end at newlines; lines continue inside `(...)`, `[...]`, `{...}`.
+- **Syntax Traps:**
+  - Comments start with `//` only; `#` and `--` are errors.
+  - `if` is a statement, never a value: assign inside each branch (`if c` / `y = 1` / `else` / `y = 2` / `end`).
+  - Inside `f"...{expr}..."` do not write quotes or `\"`; bind the value to a variable first, then interpolate it.
 - **Types, Math & Text:**
   - Core types: `Int` (64-bit), `Float` (IEEE 64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `T?`, `T fails E`.
   - Division: `/` ALWAYS returns `Float` (`7 / 2 == 3.5`); use `div` for integer division (`7 div 2 == 3`). `%` keeps dividend sign (`-7 % 2 == -1`); for non-negative Euclidean mod use `((n % b) + b) % b`.

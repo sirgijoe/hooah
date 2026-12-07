@@ -19,7 +19,7 @@ if ($rb -eq 0) {
     $files = @(Get-ChildItem "compiler\tests" -Filter *.hua) + @(Get-ChildItem "compiler\tests\miscompile-tests" -Filter *.hua)
     $pass = 0; $bad = 0
     foreach ($f in $files) {
-        if ($reject -contains $f.Name) {
+        if (($reject -contains $f.Name) -or $f.Name.StartsWith("hint_")) {
             $null = & ".\bin\hua.exe" build $f.FullName "$Out\rej.c" 2>&1
             if ($LASTEXITCODE -ne 0) { $pass++; $S.Add("ok   $($f.Name) (rejected, as expected)") }
             else { $bad++; $S.Add("FAIL $($f.Name) was NOT rejected") }

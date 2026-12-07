@@ -6,6 +6,23 @@ Benchmarks compare plain **CPython 3.13.18** against compiled **Hooah** (`cl /no
 
 ---
 
+## Model scores: Val-104 on the current compiler (2026-12-06)
+
+- **Setup:** `score_models.ps1`, one try plus one repair round, temperature 0.6, 104 tasks (100 with an oracle). Task file `training/data/hooah_val_2.jsonl` SHA-256 `ad4ef535027f11aac299b015b57c3062acacb6b45dc97c0648b7591d0dc2f114`; `bin/hua.exe` SHA-256 `a1959cf9ed3848dfb0acd2e2c9ca74c6d5ca116ea7a3cdbb2265fd4d86eba6b7`.
+- **Scale:** at 100 tasks a score is accurate to about plus or minus 10 points, so gaps under about 8 points are noise.
+
+| Model | Final oracle passes (of 100) | First try | Compiles (of 104) |
+| :--- | :---: | :---: | :---: |
+| `hooah-qwen3.5:4b-1` | **40** | 38 | 90 |
+| `hooah-qwen3.5:4b-2` | 34 | 32 | 91 |
+| `hooah-qwen3.5:9b-1` | **44** | 43 | 87 |
+| `hooah-qwen3.5:9b-2` | 44 | 41 | 88 |
+| `hooah-gemma4-12b-1` (H100 bf16 run `v31-gemma4-12b-it-bf16`, served as Q4_K_M) | 39 | 29 | 80 |
+
+- **Chosen for publishing:** `4b-1` and `9b-1`. `4b-1` leads `4b-2` on both measures; the two 9B models tie after repair, and `9b-1` is better on the first try.
+
+---
+
 ## Run 4 — Final After-Fix (Publishable Baseline: RC + Drops + Hash Map + `remove_at` + 1:1 UTF-8 Casing, 2026-12-06)
 
 - **Scope of change:** Full Change (a) + Change (b) + `[T].remove_at(idx)` (`hua_list_remove_at`) + simple 1-to-1 locale-independent Unicode UTF-8 casing (`.lower`/`.upper` for Latin, Greek, and Cyrillic with fast ASCII path).
@@ -96,3 +113,10 @@ Benchmarks compare plain **CPython 3.13.18** against compiled **Hooah** (`cl /no
 ### Key Takeaways (Before-Fix)
 - Pure compute & file scanning already beat CPython (`1.90x` on `w1_loops_math`, `1.25x` on `w3_files`), and `hua.exe` itself checks and emits C11 in **`7.3–8.6 ms`** (almost all build latency is `vcvars64.bat` + MSVC `cl /O2`).
 - Heap-allocating loops (`w2_text` at `32.83 MiB` and especially `w4_maps_lists` at **`369.44 MiB`** vs Python's `12.32 MiB`) clearly expose the missing `hua_rt.c` temporary/refcount cleanup (`cow_list`/`cow_map`/cloned strings & `Hold` options allocated with `xmalloc` and never freed).
+
+## FM change — Syntax Traps (2026-12-07)
+- Added a three-line "Syntax Traps" block to FM Core (comments are `//` only; `if` is statement-only; no quotes inside f-string `{}`). Approved by Joseph.
+- **FM SHA-256:** before `871d3afd91cede705650e03945beaaa6d7c5807eabe4f8fb49428d956f8b6808` (6323 bytes), after `62822338396eb3d28608510e9253967657706d92c996c51d4a5c87c75d8b2d9b` (6631 bytes).
+- Models (4B, 9B) were trained and scored on the old FM. Scores recorded under the old hash are not directly comparable with runs that use the new one; re-score on Val-104 with the new FM before comparing.
+- Compiler in this period: hints for the three syntax mistakes, `fails`-rule bare-value check, `when` binding types. None changed any of the 2,203 training/validation programs' build status; one generated-C difference (`sft_02089`, same result).
+

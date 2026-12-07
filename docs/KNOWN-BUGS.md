@@ -24,16 +24,20 @@ Adding `Pass(x)` in the helper fixes it. The Field Manual says to wrap with `Pas
 
 Found by porting `aciderix/portable-retro-games` (MIT). The first diagnosis blamed passing `sys.proc` into a helper rule; that was wrong. The proc capability passes fine when the helper returns `Pass(...)`. The helper there (`encode_base64`) ended with bare `res.stdout.trim`.
 
-## 2. Float multiplication of two variant-bound values in a `when` arm (compiler/runtime)
+## 2. FIXED 2026-12-07: Float fields bound by a `when` arm multiplied as integers
 
-Multiplying two `Float` values that were both bound from a variant inside a `when` arm faults with "integer overflow". Repro not yet reduced; record one here when it is.
+Variables bound by a `when` arm over a `choice` were typed `?` by the checker, so `w * h` on two Float fields compiled to integer multiply and faulted with "integer overflow" (`Rect(w, h) => w * h`). A literal on one side (`3.0 * r`) hid it.
 
-## 3. Error messages that do not say what to write instead
+**Fix:** `checker.hua` (`_variant_field_ty`) now gives each bound name its declared field type when that is Int, Float, Bool or Text. Test: `compiler/tests/miscompile-tests/h_whenfloat.hua`.
 
-| Mistake | Message | Should say |
+## 3. FIXED 2026-12-07: error messages that did not say what to write instead
+
+| Mistake | Old message | Now says |
 | :--- | :--- | :--- |
 | `--` or `#` comment | `unexpected top-level -` / `unexpected character #` | comments start with `//` |
 | `\"` inside an `f"..."` string | `unclosed string` | bind the value to a variable first, then interpolate it |
 | `if` used as an expression (`x = if ... else ... end`) | `unexpected if` | `if` is a statement; assign inside the branches |
 
 The Field Manual also does not state the comment syntax or that `if` is statement-only.
+
+**Fix:** `lexer.hua` and `parser.hua` now give these hints. Tests: `miscompile-tests/hint_*.hua` (rejected). The Field Manual lines are still to do (needs Joseph's OK on the wording).
