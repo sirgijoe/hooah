@@ -55,7 +55,12 @@ Every run, with compiler hashes, is in [`docs/BENCHMARK-LEDGER.md`](./docs/BENCH
 
 ## Models
 
-The compiler works on its own. The models are what let an AI write Hooah: small open models fine-tuned on Hooah programs, which need the field manual ([`docs/FM.md`](./docs/FM.md)) in the prompt. They are being published on Hugging Face and run in Ollama (`ollama run hf.co/<repo>`); the links will be added here as they go live.
+The compiler works on its own. The models are what let an AI write Hooah: small open models fine-tuned on Hooah programs, which need the field manual ([`docs/FM.md`](./docs/FM.md)) in the prompt. They run in Ollama (`ollama run hf.co/<repo>`):
+
+- [Hooah-Qwen3.5-4B](https://huggingface.co/Sirgijoe/Hooah-Qwen3.5-4B)
+- [Hooah-Qwen3.5-9B](https://huggingface.co/Sirgijoe/Hooah-Qwen3.5-9B)
+
+> **Beta:** both models are still in training. On the 104-task Val-104 benchmark they pass about 40 (4B) and 44 (9B) of 100 tasks after one repair round, and results at this size are only accurate to about plus or minus 10 points. Details are in the [ledger](./docs/BENCHMARK-LEDGER.md).
 
 ## Quickstart
 
