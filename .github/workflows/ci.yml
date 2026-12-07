@@ -21,7 +21,7 @@ jobs:
         run: |
           fail=0
           for f in compiler/tests/*.hua compiler/tests/miscompile-tests/*.hua; do
-            case "$f" in */probes_bad.hua|*/unknown_methods.hua) continue ;; esac
+            case "$f" in */probes_bad.hua|*/unknown_methods.hua|*/fails_bare_*.hua|*/hint_*.hua) continue ;; esac
             if sh ./hua.sh test "$f" > /tmp/out.txt 2>&1; then
               echo "PASS $f"
             else
@@ -29,7 +29,7 @@ jobs:
             fi
           done
           # these files must be rejected by the checker
-          for f in compiler/tests/probes_bad.hua compiler/tests/miscompile-tests/unknown_methods.hua; do
+          for f in compiler/tests/probes_bad.hua compiler/tests/miscompile-tests/unknown_methods.hua compiler/tests/miscompile-tests/fails_bare_*.hua compiler/tests/miscompile-tests/hint_*.hua; do
             if sh ./hua.sh check "$f" > /dev/null 2>&1; then
               echo "FAIL $f was accepted"; fail=1
             else
