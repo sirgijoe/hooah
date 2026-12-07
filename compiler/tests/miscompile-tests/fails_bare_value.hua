@@ -1,0 +1,10 @@
+rule helper(x Text) Text fails Text
+  x
+end
+
+rule main(sys) fails Text
+  sys.out.warn("dbg: before")
+  out = helper("hi")?
+  sys.out.warn(f"dbg: after {out}")
+  Pass(Nothing)
+end

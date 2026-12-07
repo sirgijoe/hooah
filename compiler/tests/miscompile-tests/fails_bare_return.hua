@@ -1,0 +1,6 @@
+rule early(x Int) Int fails Text
+    if x < 0
+        return 0
+    end
+    Pass(x)
+end

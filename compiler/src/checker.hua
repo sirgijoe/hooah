@@ -109,6 +109,78 @@ rule _type_compat(got Text, want Text) Bool
     false
 end
 
+rule _bare_ok(got Text, want Text) Bool
+    if not want.contains("!")
+        return false
+    end
+    if got == "?" or got == "Pass" or got == "Fail" or got == "Option?" or got == "??" or got.contains("!")
+        return false
+    end
+    bang = want.index_of("!")
+    when bang
+        Hold(bi) =>
+            ok_ty = want[0..bi]
+            if ok_ty != "Nothing" and ok_ty != "" and (got == ok_ty or _type_compat(got, ok_ty))
+                return true
+            end
+        Absent => _ = 0
+    end
+    false
+end
+
+rule _yields_result(prog ast.ProgramAst, ex Int) Bool
+    if ex < 0 or ex >= prog.exprs.len
+        return false
+    end
+    en = prog.exprs[ex]
+    when en.kind
+        ast.ECall(callee, args, arg_names) =>
+            if callee >= 0 and callee < prog.exprs.len
+                cn = prog.exprs[callee]
+                when cn.kind
+                    ast.EField(base, mname) =>
+                        if mname in ["ok_or", "or_err", "ask", "parse"]
+                            return true
+                        end
+                    _ => _ = 0
+                end
+            end
+        _ => _ = 0
+    end
+    false
+end
+
+rule _check_tail_block(prog ast.ProgramAst, body [Int], rname Text, eff_ret Text) ast.ProgramAst
+    if body.len == 0
+        return prog
+    end
+    last_sid = body[body.len - 1]
+    if last_sid < 0 or last_sid >= prog.stmts.len
+        return prog
+    end
+    lst = prog.stmts[last_sid]
+    when lst.kind
+        ast.SExpr(lex) =>
+            if lex >= 0 and lex < prog.exprs.len
+                lty = prog.exprs[lex].ty
+                if _bare_ok(lty, eff_ret) and not _yields_result(prog, lex)
+                    prog.errors.add(f"line {lst.line}: rule `{rname}` can fail, so its last value must be `Pass(...)` or `Fail(...)`, not a bare {lty}; write `Pass(value)`")
+                end
+            end
+        ast.SIf(conds, branches, else_body) =>
+            each i from 0..conds.len
+                prog = _check_tail_block(prog, branches[i], rname, eff_ret)
+            end
+            prog = _check_tail_block(prog, else_body, rname, eff_ret)
+        ast.SWhen(head, arms) =>
+            each arm from arms
+                prog = _check_tail_block(prog, arm.body, rname, eff_ret)
+            end
+        _ => _ = 0
+    end
+    prog
+end
+
 rule _is_numeric(t Text) Bool
     t == "Int" or t == "Float"
 end
@@ -910,6 +982,8 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                         gty = prog.exprs[ex].ty
                         if not _type_compat(gty, ret_ty)
                             prog.errors.add(f"line {st.line}: return type expects {ret_ty}, found {gty}")
+                        else if _bare_ok(gty, ret_ty) and not _yields_result(prog, ex)
+                            prog.errors.add(f"line {st.line}: this rule can fail, so `return` needs `Pass(...)` or `Fail(...)`, not a bare {gty}; write `return Pass(value)`")
                         end
                     end
                 end
@@ -1028,6 +1102,9 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
                         end
                     _ => _ = 0
                 end
+            end
+            if eff_ret.contains("!")
+                prog = _check_tail_block(prog, r.body, r.name, eff_ret)
             end
         end
     end

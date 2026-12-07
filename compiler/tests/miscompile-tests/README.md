@@ -12,3 +12,5 @@ Each file here once compiled but produced a wrong result. The `>>` examples stat
 | g_floatint.hua | compound operators on a Float with an Int value |
 | d_bareend.hua, d_bareend2.hua, e_nothing1.hua, e_nothing2.hua | a `fails E` rule that just ends, or a bare `return` |
 | unknown_methods.hua | look-alike methods (`.push`, `.size`, `.length`) must be rejected by `hua check` with a hint; it has no `>>` examples |
+| fails_bare_value.hua, fails_bare_return.hua | a `fails E` rule that ends with, or `return`s, a bare value instead of `Pass(...)`/`Fail(...)` must be rejected by `hua build` with a hint (it used to compile, then crash the caller's `?`); no `>>` examples |
+| fails_pass_value.hua | the correct form (`Pass(x)`, early `return Fail(e)`) still builds and passes |
