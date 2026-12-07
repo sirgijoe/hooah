@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./banner.svg" alt="Hooah: a language built so AI writes it correctly" width="100%">
+  <img src="./banner.svg" alt="Hooah: a language that is fast and efficient for AI to write, and for humans to read" width="100%">
 </p>
 
 <p align="center">
@@ -10,6 +10,10 @@
 
 <p align="center">
   <img src="./docs/languages.svg" width="420" alt="Languages: Hooah 80.0%, C 19.1%, PowerShell 0.5%, Shell 0.3%">
+</p>
+
+<p align="center">
+  <img src="./docs/hooah-alive.gif" width="420" alt="Hooah version alive: a metal and circuit-board fetus curled up on a motherboard">
 </p>
 
 ## What is Hooah?
