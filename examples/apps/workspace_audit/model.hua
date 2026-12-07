@@ -1,0 +1,132 @@
+// Core data model, risk scoring, and severity rules for Workspace Audit.
+
+choice Severity
+    Clean
+    Warning
+    Blocker
+end
+
+choice TriageTag
+    Safe
+    Review
+    FixFirst
+end
+
+choice AuditError
+    EmptyInput "no Hooah source files supplied"
+    ReadFailed(path Text, why Text) f"cannot read {path}: {why}"
+    WriteFailed(path Text, why Text) f"cannot write {path}: {why}"
+    BadBaseline(why Text) f"invalid baseline JSON: {why}"
+end
+
+data RuleMetric
+    name Text
+    is_private Bool
+    tests Int
+end
+
+data ModuleReport
+    module_name Text
+    file_path Text
+    loc Int
+    comment_loc Int
+    data_count Int
+    choice_count Int
+    rule_count Int
+    public_rules Int
+    test_count Int
+    untested_public Int
+    s2_leaks Int
+    block_balance Int
+    risk_score Int
+    severity Text
+    deps [Text]
+    findings [Text]
+end
+
+data BaselineDelta
+    module_name Text
+    prev_tests Int
+    curr_tests Int
+    prev_risk Int
+    curr_risk Int
+    status Text
+end
+
+data AuditBundle
+    generated_iso Text
+    total_files Int
+    total_loc Int
+    total_rules Int
+    total_tests Int
+    blockers Int
+    warnings Int
+    clean Int
+    cycle_notes [Text]
+    reports [ModuleReport]
+end
+
+rule severity_text(sev Severity) Text
+    when sev
+        Clean => "CLEAN"
+        Warning => "WARN"
+        Blocker => "BLOCKER"
+    end
+end
+
+rule triage_text(tag TriageTag) Text
+    when tag
+        Safe => "SAFE"
+        Review => "REVIEW"
+        FixFirst => "FIX_FIRST"
+    end
+end
+
+rule classify_severity(s2_leaks Int, block_balance Int, untested_public Int, rule_count Int) Severity
+    if s2_leaks > 0 or block_balance != 0
+        return Blocker
+    end
+    if untested_public > 0 or rule_count == 0
+        return Warning
+    end
+    Clean
+end
+
+rule compute_risk(s2_leaks Int, block_balance Int, untested_public Int, loc Int) Int
+    bal_pen = block_balance.abs * 25
+    leak_pen = s2_leaks * 40
+    test_pen = untested_public * 5
+    size_pen = 0
+    if loc > 600
+        size_pen = (loc - 600) div 50
+    end
+    leak_pen + bal_pen + test_pen + size_pen
+end
+
+rule clone_with_note(rep ModuleReport, note Text) ModuleReport
+    copy = rep
+    copy.findings.add(note)
+    copy.risk_score += 10
+    if copy.severity == "CLEAN"
+        copy.severity = "WARN"
+    end
+    copy
+end
+
+>> severity_text(Clean) == "CLEAN"
+>> severity_text(Warning) == "WARN"
+>> severity_text(Blocker) == "BLOCKER"
+>> triage_text(FixFirst) == "FIX_FIRST"
+>> classify_severity(0, 0, 0, 4) == Clean
+>> classify_severity(0, 0, 2, 4) == Warning
+>> classify_severity(1, 0, 0, 4) == Blocker
+>> classify_severity(0, 1, 0, 4) == Blocker
+>> compute_risk(1, 0, 2, 100) == 50
+>> compute_risk(0, -1, 1, 700) == 32
+rule _cow_check() Bool
+    r1 = ModuleReport("m", "m.hua", 10, 1, 0, 0, 1, 1, 1, 0, 0, 0, 0, "CLEAN", [], [])
+    r2 = clone_with_note(r1, "cycle detected")
+    r1.findings.is_empty and r2.findings.len == 1 and r2.risk_score == 10 and r2.severity == "WARN" and r1.severity == "CLEAN"
+end
+
+>> _cow_check() == true

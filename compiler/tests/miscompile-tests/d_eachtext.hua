@@ -1,0 +1,10 @@
+rule f(t Text) Int
+    n = 0
+    each c from t
+        if c == "a"
+            n += 1
+        end
+    end
+    n
+end
+>> f("banana") == 3

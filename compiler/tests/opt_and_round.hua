@@ -1,0 +1,56 @@
+data Sample
+    sensor Text
+    value Int?
+end
+
+>> (Absent, 3, 5) == 1
+>> (Hold(4), 3, 5) == 4
+rule _next_run(last Int?, run Int, day Int) Int
+    when last
+        Absent => 1
+        Hold(prev) =>
+            if day == prev
+                run
+            else if day == prev + 1
+                run + 1
+            else
+                1
+            end
+    end
+end
+
+rule _choose(own Int?, last Int?, fallback Int) Int
+    when own
+        Hold(v) => v
+        Absent => last.or(fallback)
+    end
+end
+
+rule _make_opt(flag Bool) Int?
+    if flag
+        return Hold(7)
+    end
+    Absent
+end
+
+rule _takes_list(xs [Int?]) Int
+    n = 0
+    each x from xs
+        if x.is_absent
+            n += 1
+        end
+    end
+    n
+end
+
+>> _next_run(Absent, 3, 5) == 1
+>> _next_run(Hold(4), 3, 5) == 4
+>> _choose(Absent, Absent, 7) == 7
+>> _choose(Sample("a", Absent).value, Hold(3), 7) == 3
+>> _choose(Sample("a", Hold(5)).value, Hold(3), 7) == 5
+>> _make_opt(true) == Hold(7)
+>> _make_opt(false) == Absent
+>> _takes_list([Absent, Hold(1), Absent]) == 2
+>> (2.675).round(2) == 2.68
+>> (-2.675).round(2) == -2.68
+>> (1.005).round(2) == 1.01

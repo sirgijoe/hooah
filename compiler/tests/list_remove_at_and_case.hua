@@ -1,0 +1,29 @@
+rule _title_case(txt Text) Text
+    parts = [Text]()
+    each word from txt.split(" ")
+        if word.is_empty
+            parts.add(word)
+        else
+            parts.add(word[0].upper + word[1..].lower)
+        end
+    end
+    parts.join(" ")
+end
+
+rule _remove_test() [Text]
+    xs = ["a", "b", "c", "d"]
+    ys = xs
+    mid = xs.remove_at(1)
+    first = xs.remove_at(0)
+    last = xs.remove_at(xs.len - 1)
+    [mid, first, last, xs.join(","), ys.join(",")]
+end
+
+>> _remove_test() == ["b", "a", "d", "c", "a,b,c,d"]
+>> _title_case("école ÉLAN") == "École Élan"
+>> "ÉCOLE".lower == "école"
+>> "école".upper == "ÉCOLE"
+>> "ß".upper == "ß"
+>> "ß".lower == "ß"
+>> "Straße".upper == "STRAßE"
+>> "Straße".lower == "straße"

@@ -1,0 +1,162 @@
+// Port of joeai/quality.py (Joe, GPL-3.0). Settings values arrive as plain Texts.
+// not ported (needs: settings object): level(settings, kind), writing(settings), pictures(settings), video(settings, ...) wrappers; each takes the setting text instead.
+
+LEVELS = ["low", "medium", "high"]
+GENTLE_W = 960
+GENTLE_H = 544
+
+data WritingPlan
+    smaller_model Bool
+    think Bool
+end
+
+data PicturePlan
+    steps_sdxl Int
+    steps_sd15 Int
+    sampler Text
+    scale Float
+end
+
+data VideoPlan
+    w Int
+    h Int
+    frames Int
+    steps Int
+    cfg Float
+    turbo Bool
+end
+
+data Size
+    w Int
+    h Int
+end
+
+>> ("") == "high"
+>> ("MEDIUM") == "medium"
+>> ("ultra") == "high"
+>> ("Low") == "low"
+rule level(raw Text) Text
+    v = raw.lower
+    if v in LEVELS
+        return v
+    end
+    "high"
+end
+
+>> ("low") == "Low (fastest)"
+>> ("medium") == "Medium (balanced)"
+>> ("high") == "High (best, slowest)"
+rule level_name(lv Text) Text
+    when lv
+        "low" => "Low (fastest)"
+        "medium" => "Medium (balanced)"
+        _ => "High (best, slowest)"
+    end
+end
+
+>> ("low") == WritingPlan(true, false)
+>> ("medium") == WritingPlan(false, false)
+>> ("high") == WritingPlan(false, true)
+rule writing(raw Text) WritingPlan
+    lv = level(raw)
+    WritingPlan(lv == "low", lv == "high")
+end
+
+>> (WritingPlan(true, false)) == "a smaller, quicker model"
+>> (WritingPlan(false, true)) == "the best model for this PC, thinking first"
+>> (WritingPlan(false, false)) == "the best model for this PC"
+rule describe_writing(plan WritingPlan) Text
+    base = "the best model for this PC"
+    if plan.smaller_model
+        base = "a smaller, quicker model"
+    end
+    if plan.think
+        base += ", thinking first"
+    end
+    base
+end
+
+>> ("low") == PicturePlan(14, 15, "dpmpp_2m", 0.8)
+>> ("medium") == PicturePlan(28, 25, "dpmpp_2m", 1.0)
+>> ("high") == PicturePlan(40, 35, "dpmpp_2m_sde", 1.0)
+rule pictures(raw Text) PicturePlan
+    when level(raw)
+        "low" => PicturePlan(14, 15, "dpmpp_2m", 0.8)
+        "medium" => PicturePlan(28, 25, "dpmpp_2m", 1.0)
+        _ => PicturePlan(40, 35, "dpmpp_2m_sde", 1.0)
+    end
+end
+
+>> (pictures("low"), "sd15") == 15
+>> (pictures("low"), "sdxl") == 14
+>> (pictures("high"), "sd15") == 35
+rule picture_steps(plan PicturePlan, family Text) Int
+    if family == "sd15"
+        return plan.steps_sd15
+    end
+    plan.steps_sdxl
+end
+
+rule _round64(v Int, scale Float) Int
+    n = (Float(v) * scale).floor div 64 * 64
+    n.max(512)
+end
+
+>> (pictures("low"), 1024, 1024) == Size(768, 768)
+>> (pictures("low"), 512, 512) == Size(512, 512)
+>> (pictures("high"), 1024, 1024) == Size(1024, 1024)
+>> (pictures("low"), 1344, 768) == Size(1024, 576)
+rule picture_size(plan PicturePlan, w Int, h Int) Size
+    if plan.scale == 1.0
+        return Size(w, h)
+    end
+    Size(_round64(w, plan.scale), _round64(h, plan.scale))
+end
+
+>> (VideoPlan(960, 544, 73, 4, 1.0, true)) == "Turbo, 4 steps, 960x544, about 3 s"
+>> (VideoPlan(1280, 704, 121, 40, 5.0, false)) == "40 steps, 1280x704, about 5 s"
+rule describe_video(plan VideoPlan) Text
+    secs = Int((Float(plan.frames - 1) / 24.0).round(0))
+    lead = ""
+    if plan.turbo
+        lead = "Turbo, "
+    end
+    f"{lead}{plan.steps} steps, {plan.w}x{plan.h}, about {secs} s"
+end
+
+>> ("high", true) == VideoPlan(1280, 704, 121, 40, 5.0, false)
+>> ("medium", true) == VideoPlan(1280, 704, 121, 4, 1.0, true)
+>> ("medium", false) == VideoPlan(1280, 704, 121, 20, 5.0, false)
+>> ("low", true) == VideoPlan(960, 544, 73, 4, 1.0, true)
+>> ("low", false) == VideoPlan(960, 544, 73, 12, 5.0, false)
+rule _video(lv Text, turbo_installed Bool) VideoPlan
+    if lv == "high"
+        return VideoPlan(1280, 704, 121, 40, 5.0, false)
+    end
+    if lv == "medium"
+        if turbo_installed
+            return VideoPlan(1280, 704, 121, 4, 1.0, true)
+        end
+        return VideoPlan(1280, 704, 121, 20, 5.0, false)
+    end
+    if turbo_installed
+        return VideoPlan(960, 544, 73, 4, 1.0, true)
+    end
+    VideoPlan(960, 544, 73, 12, 5.0, false)
+end
+
+>> ("high", true, true) == VideoPlan(960, 544, 121, 40, 5.0, false)
+>> ("high", true, false) == VideoPlan(1280, 704, 121, 40, 5.0, false)
+>> ("low", false, true) == VideoPlan(960, 544, 73, 12, 5.0, false)
+rule video(raw Text, turbo_installed Bool, keep_pc_usable Bool) VideoPlan
+    plan = _video(level(raw), turbo_installed)
+    if keep_pc_usable and plan.w * plan.h > GENTLE_W * GENTLE_H
+        plan.w = GENTLE_W
+        plan.h = GENTLE_H
+    end
+    plan
+end
+
+rule main(sys)
+    sys.print(describe_video(video("medium", true, false)))
+end

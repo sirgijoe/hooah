@@ -1,0 +1,584 @@
+// Port of joeai/report.py (joe-ai, GPL-3.0): the morning report text.
+// not ported (needs: OS integration / file layer): write_report's file writes (Output/_REPORT.md and the stamped copy; its text is report_text), add_left_note's file read/append (its text is left_note_lines and appended)
+// Hand-written in place of regex: the _WHY patterns (explain), and datetime.fromisoformat (parse_iso handles YYYY-MM-DD[T or space]HH:MM[:SS[.frac]] only; anything else gives "" like a parse failure). The clock stamp is passed in as text ("2026-11-28 09:30").
+// Python's {n:,} is _commas.
+
+MAX_FLAG_LINES = 40
+
+WHY_WHAT = [
+    "the writing program (Ollama) wasn't answering",
+    "the picture program (ComfyUI) wasn't answering",
+    "the graphics card ran out of memory",
+    "one step took longer than Joe waits for it",
+    "the drive ran out of room",
+    "a file was open in another program (Excel, a viewer)",
+    "the plan named a place Joe isn't allowed to write",
+    "the Word/PDF copies need Pandoc",
+    "the run was stopped (STOP, the night shift's stop time, or Joe was closed)",
+    "the agent got stuck",
+    "a file the plan asked for wasn't there",
+]
+WHY_FIX = [
+    "Setup (F10) > Start here starts it; then RUN the plan again.",
+    "Setup (F10) > Start here starts it; then RUN the plan again.",
+    "Try a smaller SIZE, fewer VARIANTS, or Quality: Low (Setup > Quality and speed).",
+    "Run it again (it often works the second time), or raise the time limit in Setup > Pictures and video program.",
+    "Stats (F9) > CLEAN UP frees space; then RUN the plan again.",
+    "Close it and RUN the plan again.",
+    "Change the SAVE: name in the plan (Step by step, F6).",
+    "Setup (F10) > Start here installs it.",
+    "RUN the plan again: finished parts are kept and Joe carries on where he stopped.",
+    "Its AGENT REPORT.md says why and what would help.",
+    "Put it in Inbox (or fix the INPUT: name) and RUN the plan again.",
+]
+
+data Flag
+    item Text
+    flag Text
+end
+
+data State
+    name Text
+    status Text
+    parts_done Int
+    parts_total Int
+    items Int
+    word_cnt Int
+    retries Int
+    short_items Int
+    duplicates_dropped Int
+    output Text
+    tokens_in Int
+    tokens_out Int
+    model_seconds Float
+    note Text
+    skipped_parts [Int]
+    flags [Flag]
+    started Text
+    finished Text
+end
+
+data Run
+    project Text
+    states [State]
+end
+
+data Stamp
+    micro Int
+    hour Int
+    minute Int
+end
+
+data Kind
+    name Text
+    n Int
+end
+
+// ---- small helpers
+
+>> (0) == "0"
+>> (999) == "999"
+>> (1000) == "1,000"
+>> (1234567) == "1,234,567"
+rule _commas(n Int) Text
+    digits = Text(n)
+    out = ""
+    cnt = digits.len
+    each idx from 0..cnt
+        if idx > 0 and (cnt - idx) % 3 == 0
+            out += ","
+        end
+        out += digits[idx]
+    end
+    out
+end
+
+>> (1, "part") == "part"
+>> (2, "part") == "parts"
+rule _plural(n Int, word Text) Text
+    if n > 1
+        return word + "s"
+    end
+    word
+end
+
+rule _nums(xs [Int]) Text
+    parts = []
+    each x from xs
+        parts.add(Text(x))
+    end
+    parts.join(", ")
+end
+
+// "a" somewhere, then "b" later on the same line (the regex  a.*b)
+rule _seq(low Text, a Text, b Text) Bool
+    each line from low.lines
+        at = line.index_of(a)
+        when at
+            Hold(i) =>
+                if b in line[i + a.len..]
+                    return true
+                end
+            Absent => at = at
+        end
+    end
+    false
+end
+
+rule _any(low Text, words [Text]) Bool
+    each w from words
+        if w in low
+            return true
+        end
+    end
+    false
+end
+
+// index of the first rule in Joe's _WHY table that matches the note (case-blind), or -1
+>> ("Ollama is not running") == 0
+>> ("Connection refused to port 11434") == 0
+>> ("Connection refused to port 9") == -1
+>> ("ComfyUI didn't start in time") == 1
+>> ("port 8188 closed") == 1
+>> ("CUDA error") == 2
+>> ("timed out waiting") == 3
+>> ("Time Out") == 3
+>> ("ENOSPC") == 4
+>> ("PermissionError: x") == 5
+>> ("bad SAVE path") == 6
+>> ("Pandoc missing") == 7
+>> ("run stopped by user") == 8
+>> ("I got stuck on step 2") == 9
+>> ("file not found") == 10
+>> ("") == -1
+>> ("no room left") == 2
+rule _why(note Text) Int
+    low = note.lower
+    if _any(low, ["ollama is not running", "ollama isn't running", "couldn't think"]) or _seq(low, "connection refused", "11434")
+        return 0
+    end
+    if _seq(low, "comfyui", "not running") or _seq(low, "comfyui", "didn't start") or _seq(low, "comfyui", "couldn't start") or "8188" in low or _seq(low, "8000", "refused")
+        return 1
+    end
+    if _any(low, ["out of memory", "cuda", "oom", "not enough video memory", "not enough gpu memory"])
+        return 2
+    end
+    if _any(low, ["timeout", "time out", "timeout", "timedout", "timed out", "took longer"])
+        return 3
+    end
+    if _any(low, ["no space", "disk full", "enospc", "free on the drive", "out of room"])
+        return 4
+    end
+    if _any(low, ["open in another program", "permissionerror", "being used by another process"])
+        return 5
+    end
+    if _any(low, ["bad save path", "sandboxerror", "outside the workspace", "not allowed"])
+        return 6
+    end
+    if "pandoc" in low
+        return 7
+    end
+    if "stop" in low
+        return 8
+    end
+    if "i got stuck" in low
+        return 9
+    end
+    if "not found" in low or "no files" in low
+        return 10
+    end
+    -1
+end
+
+// ---- dates: datetime.fromisoformat for the common shapes, as microseconds since 1970-01-01
+
+>> (2024) == true
+>> (2026) == false
+>> (1900) == false
+>> (2000) == true
+rule _leap(y Int) Bool
+    (y % 4 == 0 and y % 100 != 0) or y % 400 == 0
+end
+
+rule _month_days(y Int, m Int) Int
+    if m == 2
+        if _leap(y)
+            return 29
+        end
+        return 28
+    end
+    if m == 4 or m == 6 or m == 9 or m == 11
+        return 30
+    end
+    31
+end
+
+>> (1970, 1, 1) == 0
+>> (1970, 1, 2) == 1
+>> (2000, 3, 1) == 11017
+>> (2026, 11, 28) == 20785
+rule _days_from_civil(y Int, m Int, d Int) Int
+    yy = y
+    if m <= 2
+        yy = y - 1
+    end
+    era = yy div 400
+    yoe = yy - era * 400
+    mp = (m + 9) % 12
+    doy = (153 * mp + 2) div 5 + d - 1
+    doe = yoe * 365 + yoe div 4 - yoe div 100 + doy
+    era * 146097 + doe - 719468
+end
+
+rule _num(t Text) Int?
+    if t.is_empty or not t.is_digits
+        return Absent
+    end
+    Int(t)
+end
+
+rule _pow10(exp Int) Int
+    res = 1
+    i = 0
+    while i < exp
+        res *= 10
+        i += 1
+    end
+    res
+end
+
+>> ("2026-11-28T10:30:15") == Hold(Stamp(1795861815000000, 10, 30))
+>> ("2026-11-28 10:30") == Hold(Stamp(1795861800000000, 10, 30))
+>> ("2026-11-28T10:30:15.5") == Hold(Stamp(1795861815500000, 10, 30))
+>> ("2026-11-28") == Hold(Stamp(1795824000000000, 0, 0))
+>> ("2026-13-01") == Absent
+>> ("2026-02-30T10:00") == Absent
+>> ("yesterday") == Absent
+>> ("") == Absent
+rule parse_iso(t Text) Stamp?
+    if t.len < 10 or t[4] != "-" or t[7] != "-"
+        return Absent
+    end
+    y = _num(t[0..4])?
+    mo = _num(t[5..7])?
+    d = _num(t[8..10])?
+    if mo < 1 or mo > 12 or d < 1 or d > _month_days(y, mo) or y < 1
+        return Absent
+    end
+    hh = 0
+    mm = 0
+    ss = 0
+    frac = 0
+    if t.len > 10
+        if t[10] != "T" and t[10] != " "
+            return Absent
+        end
+        if t.len < 16 or t[13] != ":"
+            return Absent
+        end
+        hh = _num(t[11..13])?
+        mm = _num(t[14..16])?
+        if t.len > 16
+            if t.len < 19 or t[16] != ":"
+                return Absent
+            end
+            ss = _num(t[17..19])?
+            if t.len > 19
+                if t[19] != "." or t.len < 21 or t.len > 26
+                    return Absent
+                end
+                digits = t[20..]
+                n = _num(digits)?
+                frac = n * _pow10(6 - digits.len)
+            end
+        end
+    end
+    if hh > 23 or mm > 59 or ss > 59
+        return Absent
+    end
+    days = _days_from_civil(y, mo, d)
+    Hold(Stamp((days * 86400 + hh * 3600 + mm * 60 + ss) * 1000000 + frac, hh, mm))
+end
+
+// floor division by a positive number
+rule _floor_div(a Int, b Int) Int
+    q = a div b
+    if a % b < 0
+        q -= 1
+    end
+    q
+end
+
+rule _two(n Int) Text
+    Text(n).pad_start(2, "0")
+end
+
+// "ran 5 min", "ran 1h 05m", "started 09:30", or "" when the start can't be read
+>> ("2026-11-28T09:00:00", "2026-11-28T09:05:30") == "ran 5 min"
+>> ("2026-11-28T09:00:00", "2026-11-28T10:05:00") == "ran 1h 05m"
+>> ("2026-11-28T09:30:00", "") == "started 09:30"
+>> ("", "2026-11-28T09:30:00") == ""
+>> ("2026-11-28T09:00:00", "garbage") == ""
+>> ("2026-11-28T09:00:00", "2026-11-28T09:00:59") == "ran 0 min"
+>> ("2026-11-28T09:00:00", "2026-11-28T08:59:00") == "ran -1 min"
+>> ("2026-11-28T09:00:00.9", "2026-11-28T09:01:00.1") == "ran 0 min"
+rule took(started Text, finished Text) Text
+    a = Stamp(0, 0, 0)
+    when parse_iso(started)
+        Hold(s) => a = s
+        Absent => return ""
+    end
+    if finished.is_empty
+        return f"started {_two(a.hour)}:{_two(a.minute)}"
+    end
+    b = Stamp(0, 0, 0)
+    when parse_iso(finished)
+        Hold(s) => b = s
+        Absent => return ""
+    end
+    m = _floor_div(b.micro - a.micro, 60000000)
+    if m >= 60
+        return f"ran {m div 60}h {_two(m % 60)}m"
+    end
+    f"ran {m} min"
+end
+
+// one plain line for a task that failed, stopped or finished with gaps
+>> (State("Mugs", "failed", 2, 5, 3, 100, 0, 0, 0, "Out/mugs", 0, 0, 0.0, "Ollama is not running", [], [], "2026-11-28T09:00:00", "2026-11-28T10:05:00")) == "- **Mugs** (2 of 5 parts done, ran 1h 05m): the writing program (Ollama) wasn't answering. What's done is kept in Out/mugs. What to do: Setup (F10) > Start here starts it; then RUN the plan again."
+>> (State("Bowls", "stopped", 0, 0, 0, 0, 0, 0, 0, "Out/b", 0, 0, 0.0, "", [], [], "", "")) == "- **Bowls** (stopped): the run was stopped (STOP, the night shift's stop time, or Joe was closed). What to do: RUN the plan again: finished parts are kept and Joe carries on where he stopped."
+>> (State("Cups", "partial", 3, 4, 2, 50, 1, 0, 0, "", 0, 0, 0.0, "odd", [4], [], "2026-11-28T09:00:00", "")) == "- **Cups** (3 of 4 parts done, started 09:00): some parts came out empty after every retry and were skipped. What to do: Running the plan again writes the whole task again, as a new copy beside this one."
+>> (State("Jugs", "failed", 0, 0, 0, 0, 0, 0, 0, "", 0, 0, 0.0, "weird", [], [], "", "")) == "- **Jugs** (failed): something went wrong. What to do: The log on the main screen says more; RUN the plan again to retry."
+rule explain(s State) Text
+    note = s.note
+    what = "something went wrong"
+    fix = "The log on the main screen says more; RUN the plan again to retry."
+    if s.status == "stopped" and note.is_empty
+        note = "stopped"
+    end
+    idx = _why(note)
+    if idx >= 0
+        what = WHY_WHAT[idx]
+        fix = WHY_FIX[idx]
+    end
+    if s.status == "partial" and what == "something went wrong"
+        what = "some parts came out empty after every retry and were skipped"
+        fix = "Running the plan again writes the whole task again, as a new copy beside this one."
+    end
+    far = []
+    if s.parts_total != 0
+        far.add(f"{s.parts_done} of {s.parts_total} parts done")
+    end
+    t = took(s.started, s.finished)
+    if not t.is_empty
+        far.add(t)
+    end
+    kept = ""
+    if not s.output.is_empty and (s.parts_done != 0 or s.items != 0)
+        kept = f" What's done is kept in {s.output}."
+    end
+    lead = far.join(", ")
+    if lead.is_empty
+        lead = s.status
+    end
+    f"- **{s.name}** ({lead}): {what}.{kept} What to do: {fix}"
+end
+
+// ---- the report
+
+rule _flag_kind(flag Text) Text
+    first = flag.split(":")[0]
+    first.words.first.or("").trim("[]")
+end
+
+// the lines for one mission
+rule _mission_lines(project Text, states [State]) [Text]
+    proj = project
+    if proj.is_empty
+        proj = "(none)"
+    end
+    rows = [f"Project: {proj}", ""]
+    tot_items = 0
+    tot_words = 0
+    tot_in = 0
+    tot_out = 0
+    secs = 0.0
+    each s from states
+        tot_items += s.items
+        tot_words += s.word_cnt
+        tot_in += s.tokens_in
+        tot_out += s.tokens_out
+        secs += s.model_seconds
+    end
+    rows = rows.concat(["## Summary", "", "| Task | Status | Parts | Items | Words | Retries | Short | Dupes dropped | File |", "|---|---|---|---|---|---|---|---|---|"])
+    each s from states
+        file = s.output
+        if file.is_empty
+            file = "-"
+        end
+        rows.add(f"| {s.name} | {s.status} | {s.parts_done}/{s.parts_total} | {s.items} | {s.word_cnt} | {s.retries} | {s.short_items} | {s.duplicates_dropped} | {file} |")
+    end
+    rows.add("")
+    rows.add(f"Totals: {tot_items} items, {tot_words} words, {_commas(tot_in + tot_out)} local tokens ({_commas(tot_in)} in / {_commas(tot_out)} out), {(secs / 60.0).fixed(1)} min model time.")
+    rows.add("")
+
+    notes = []
+    skipped = []
+    each s from states
+        if not s.note.is_empty
+            notes.add(f"- {s.name}: {s.note}")
+        end
+    end
+    each s from states
+        if not s.skipped_parts.is_empty
+            word = _plural(s.skipped_parts.len, "part")
+            skipped.add(f"- {s.name}: {word} {_nums(s.skipped_parts)} skipped")
+        end
+    end
+    if not notes.is_empty or not skipped.is_empty
+        rows = rows.concat(["## Problems", ""]).concat(notes).concat(skipped)
+        rows.add("")
+    end
+
+    flag_lines = []
+    kinds = []
+    counts = {"_": 0}
+    _ = counts.remove("_")
+    each s from states
+        each f from s.flags
+            flag_lines.add(f"- {s.name} › {f.item}: {f.flag}")
+            kind = _flag_kind(f.flag)
+            if kind not in kinds
+                kinds.add(kind)
+            end
+            counts[kind] = counts.get(kind).or(0) + 1
+        end
+    end
+    if not flag_lines.is_empty
+        ranked = []
+        each k from kinds
+            ranked.add(Kind(k, counts.get(k).or(0)))
+        end
+        parts = []
+        each k from ranked.sorted(.n, desc)
+            parts.add(f"{k.name} {k.n}")
+        end
+        rows = rows.concat(["## Flags to review", "", "Counts: " + parts.join(", "), ""])
+        if flag_lines.len > MAX_FLAG_LINES
+            rows = rows.concat(flag_lines[..MAX_FLAG_LINES])
+            rows.add(f"- …and {flag_lines.len - MAX_FLAG_LINES} more (search the files for '[').")
+        else
+            rows = rows.concat(flag_lines)
+        end
+        rows.add("")
+    end
+
+    plain = []
+    each s from states
+        if s.status == "failed" or s.status == "stopped" or s.status == "partial"
+            plain.add(explain(s))
+        end
+    end
+    if not plain.is_empty
+        rows = rows.concat(["## What went wrong, in plain words", ""]).concat(plain)
+        rows.add("")
+    end
+
+    rows = rows.concat(["## What's left", ""])
+    left = []
+    each s from states
+        if s.status != "done"
+            left.add(s)
+        end
+    end
+    if left.is_empty
+        rows.add("- Nothing. All tasks finished.")
+    end
+    each s from left
+        sk = s.skipped_parts.unique.sorted
+        missing = (s.parts_total - s.parts_done).max(0)
+        bits = []
+        if not sk.is_empty
+            word = _plural(sk.len, "part")
+            bits.add(f"{word} {_nums(sk)} skipped (running the plan again writes the whole task again, as a new copy)")
+        end
+        if missing != 0
+            bits.add(f"{missing} part(s) not started")
+        end
+        line = f"- {s.name}: {s.status}"
+        if not bits.is_empty
+            line += ", " + bits.join("; ")
+        end
+        if not s.note.is_empty
+            line += f" ({s.note})"
+        end
+        rows.add(line)
+    end
+    rows.add("")
+    rows
+end
+
+rule _empty_state(name Text, status Text) State
+    State(name, status, 0, 0, 0, 0, 0, 0, 0, "", 0, 0, 0.0, "", [], [], "", "")
+end
+
+>> ("Mugs", "done") == ["Project: (none)", "", "## Summary", "", "| Task | Status | Parts | Items | Words | Retries | Short | Dupes dropped | File |", "|---|---|---|---|---|---|---|---|---|", "| Mugs | done | 0/0 | 0 | 0 | 0 | 0 | 0 | - |", "", "Totals: 0 items, 0 words, 0 local tokens (0 in / 0 out), 0.0 min model time.", "", "## What's left", "", "- Nothing. All tasks finished.", ""]
+rule _simple_lines(name Text, status Text) [Text]
+    _mission_lines("", [_empty_state(name, status)])
+end
+
+// the full _REPORT.md text; `now` is "2026-11-28 09:30"
+>> ([Run("", [_empty_state("Mugs", "done")])], "2026-11-28 09:30") == "# Joe report — 2026-11-28 09:30\n\nProject: (none)\n\n## Summary\n\n| Task | Status | Parts | Items | Words | Retries | Short | Dupes dropped | File |\n|---|---|---|---|---|---|---|---|---|\n| Mugs | done | 0/0 | 0 | 0 | 0 | 0 | 0 | - |\n\nTotals: 0 items, 0 words, 0 local tokens (0 in / 0 out), 0.0 min model time.\n\n## What's left\n\n- Nothing. All tasks finished.\n\n---\n\nAI makes mistakes. Read, look over and listen to everything Joe made before you publish, send, sell or rely on it; the flags above are where he was unsure, not the only places to check.\n"
+rule report_text(chain [Run], now Text) Text
+    rows = [f"# Joe report — {now}", ""]
+    if chain.len > 1
+        rows = rows.concat([f"{chain.len} missions ran back-to-back from the queue.", ""])
+    end
+    each idx from 0..chain.len
+        if chain.len > 1
+            rows = rows.concat([f"# Mission {idx + 1} of {chain.len}", ""])
+        end
+        rows = rows.concat(_mission_lines(chain[idx].project, chain[idx].states))
+    end
+    rows = rows.concat(["---", "", "AI makes mistakes. Read, look over and listen to everything Joe made before you publish, send, sell or rely on it; the flags above are where he was unsure, not the only places to check.", ""])
+    rows.join("\n")
+end
+
+// the "left for tomorrow night" block (night shift stop-by); empty list when nothing is left
+>> ([]) == []
+>> (["A", "B"]) == ["", "## 2 missions left for tomorrow night", "", "The night shift's stop time came first, so these weren't started (nothing of them was lost). They're back in Missions/Tonight and start at the next night shift by themselves. Want them sooner? Open Missions/Tonight in Files (F7), L loads one, then RUN.", "", "- A", "- B", ""]
+>> (["A"]) == ["", "## 1 mission left for tomorrow night", "", "The night shift's stop time came first, so these weren't started (nothing of them was lost). They're back in Missions/Tonight and start at the next night shift by themselves. Want them sooner? Open Missions/Tonight in Files (F7), L loads one, then RUN.", "", "- A", ""]
+rule left_note_lines(labels [Text]) [Text]
+    n = labels.len
+    if n == 0
+        return []
+    end
+    noun = "mission"
+    if n != 1
+        noun = "missions"
+    end
+    rows = ["", f"## {n} {noun} left for tomorrow night", "", "The night shift's stop time came first, so these weren't started (nothing of them was lost). They're back in Missions/Tonight and start at the next night shift by themselves. Want them sooner? Open Missions/Tonight in Files (F7), L loads one, then RUN.", ""]
+    each x from labels
+        rows.add(f"- {x}")
+    end
+    rows.add("")
+    rows
+end
+
+rule _trim_end_nl(txt Text) Text
+    out = txt
+    while out.ends_with("\n")
+        out = out[..out.len - 1]
+    end
+    out
+end
+
+// the old report with the note lines added at the end
+>> ("# Joe report\n\n", ["", "- A", ""]) == "# Joe report\n\n- A\n"
+>> ("", ["x"]) == "\nx"
+rule appended(old Text, lines [Text]) Text
+    _trim_end_nl(old) + "\n" + lines.join("\n")
+end
+
+rule main(sys)
+    sys.print(explain(_empty_state("Demo", "stopped")))
+end

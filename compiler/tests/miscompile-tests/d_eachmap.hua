@@ -1,0 +1,8 @@
+rule f(m {Text: Int}) Text
+    s = ""
+    each k from m
+        s += k
+    end
+    s
+end
+>> f({"a": 1, "b": 2}) == "ab"

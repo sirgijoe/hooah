@@ -1,0 +1,498 @@
+// Port of joeai/workflowprefs.py (joe-ai, GPL-3.0): Setup > Workflows, your own touches for each way Joe makes pictures, video and sound.
+// not ported (needs: other Joe modules / settings object / OS integration): _originals, looks_of, builtin_text (read Joe's styles, comfy and engine modules; the result is passed in as `base`), get, apply (patches those modules), entries (lists models on disk and workflow files), save's settings.save(), and the UI-only texts BUILTIN (about lines) and TUNE_HELP (trimmed: only the workflow ids and labels are kept)
+// Preferences are the record Prefs; in Joe's dicts a missing key is "" (text), 0 (steps, versions), Absent (floats). Raw input comes as Raw with every value as text (str(value) in Python; ints and floats are written out). Float values round half away from zero here (Python rounds half to even).
+// tune_defaults is passed Joe's style numbers (StyleTune) instead of reading styles.py.
+
+SAMPLERS = ["euler", "euler_ancestral", "dpmpp_2m", "dpmpp_2m_sde", "dpmpp_3m_sde", "dpmpp_sde", "uni_pc", "ddim"]
+TUNE_KEYS = ["cfg", "lora", "hires", "denoise", "sampler", "versions", "motion"]
+BUILTIN_IDS = ["pictures", "video", "editor", "animate", "controlnet", "restyle-video", "music", "sfx"]
+BUILTIN_LABELS = ["Pictures (every style)", "Video clips", "Picture editor tools", "Animate a photo", "Sketch to picture and illusions", "Restyle a video", "Music", "Sound effects"]
+ANIMATE_CFG = 5.0
+MOTION_LOW = "slow, subtle, gentle movement, mostly still camera"
+MOTION_HIGH = "lively, energetic movement, dynamic camera motion"
+
+data Prefs
+    model Text
+    add Text
+    avoid Text
+    steps Int
+    cfg Float?
+    lora Float?
+    denoise Float?
+    hires Text
+    motion Text
+    sampler Text
+    versions Int
+    texts {Text: Text}
+end
+
+data Raw
+    model Text
+    add Text
+    avoid Text
+    steps Text
+    cfg Text
+    lora Text
+    denoise Text
+    hires Text
+    motion Text
+    sampler Text
+    versions Text
+    texts {Text: Text}
+end
+
+data Tune
+    cfg Float?
+    lora Float?
+    denoise Float?
+    hires Text
+    motion Text
+    sampler Text
+end
+
+data StyleTune
+    cfg Float
+    hires Bool
+    denoise Float
+    sampler Text
+    lora Text
+    lora_strength Float
+    steps Int
+end
+
+data Split
+    stored Prefs
+    comfy_negative Text
+end
+
+rule _repeat(s Text, n Int) Text
+    out = ""
+    i = 0
+    while i < n
+        out += s
+        i += 1
+    end
+    out
+end
+
+rule _trim_end_ws(t Text) Text
+    i = t.len
+    while i > 0 and t[i - 1].trim.is_empty
+        i -= 1
+    end
+    t[..i]
+end
+
+rule _trim_end_chars(t Text, chars Text) Text
+    i = t.len
+    while i > 0 and t[i - 1] in chars
+        i -= 1
+    end
+    t[..i]
+end
+
+rule _empty_prefs() Prefs
+    Prefs("", "", "", 0, Absent, Absent, Absent, "", "", "", 0, {})
+end
+
+rule _empty_tune() Tune
+    Tune(Absent, Absent, Absent, "", "", "")
+end
+
+rule _cut(t Text, limit Int) Text
+    if t.len > limit
+        return t[0..limit]
+    end
+    t
+end
+
+// ---- text fields
+
+>> ("anime", "words") == "look:anime:words"
+>> ("x_1", "leave") == "look:x_1:leave"
+rule look_field(lid Text, kind Text) Text
+    f"look:{lid}:{kind}"
+end
+
+// the label of one of Joe's own text fields; `look_labels` maps a look id to its label (from the style's looks)
+>> ("note", "style:anime", {}) == "What Joe tells the prompt writer"
+>> ("words", "", {}) == "Words Joe adds to every prompt (positive prompt)"
+>> ("leave", "", {}) == "Joe's leave-out list (negative prompt)"
+>> ("look:ink:words", "style:anime", {"ink": "Ink wash"}) == "Look 'Ink wash': words Joe adds (positive prompt)"
+>> ("look:ink:leave", "style:anime", {"ink": "Ink wash"}) == "Look 'Ink wash': leave-out words (negative prompt)"
+>> ("look:zzz:leave", "style:anime", {}) == "Look 'zzz': leave-out words (negative prompt)"
+>> ("look:ink:words", "pictures", {"ink": "Ink wash"}) == "Look 'ink': words Joe adds (positive prompt)"
+rule text_label(field Text, wid Text, look_labels {Text: Text}) Text
+    when field
+        "note" => return "What Joe tells the prompt writer"
+        "words" => return "Words Joe adds to every prompt (positive prompt)"
+        "leave" => return "Joe's leave-out list (negative prompt)"
+        _ => field = field
+    end
+    bits = field.split(":")
+    lid = bits[1]
+    kind = bits[2]
+    name = lid
+    if wid.starts_with("style:")
+        label = look_labels.get(lid).or("")
+        if not label.is_empty
+            name = label
+        end
+    end
+    if kind == "words"
+        return f"Look '{name}': words Joe adds (positive prompt)"
+    end
+    f"Look '{name}': leave-out words (negative prompt)"
+end
+
+// one edited text: the note keeps indented lines as they are, everything else is one line; 4000 characters at most
+>> ("  Hello   there \r\n", "words") == "Hello there"
+>> ("a\n\n  keep   this  \n b   c", "note") == "a\n\n  keep   this\nb c"
+>> ("", "note") == ""
+>> (_repeat("x", 5000), "leave") == _repeat("x", 4000)
+>> ("\n\nA  B\n", "note") == "A B"
+rule _text(v Text, field Text) Text
+    t = v.replace("\r", "")
+    if field == "note"
+        rows = []
+        each line from t.trim.lines
+            if line.starts_with("  ")
+                rows.add(_trim_end_ws(line))
+            else
+                rows.add(line.words.join(" "))
+            end
+        end
+        return _cut(rows.join("\n"), 4000)
+    end
+    _cut(t.words.join(" "), 4000)
+end
+
+rule _clamp_float(raw Text, lo Float, hi Float, joe Float?) Float?
+    if raw.is_empty
+        return Absent
+    end
+    v = Float(raw)?
+    r = Float(Int((v * 100.0).round(0))) / 100.0
+    if r < lo or r > hi
+        return Absent
+    end
+    when joe
+        Hold(j) =>
+            if (r - j).abs <= 0.000001
+                return Absent
+            end
+        Absent => r = r
+    end
+    Hold(r)
+end
+
+rule _int_of(raw Text) Int
+    Int(raw.trim).or(0)
+end
+
+// the stored form of what the person typed: only values that differ from Joe's own are kept.
+// `base` is Joe's own words for this workflow (builtin_text) and `joe` its tuning numbers (tune_defaults).
+>> (Raw("  sd  xl ", " a,  b ", "", "30", "7.5", "", "0.95", "ON", "", "euler", "3", {}), {}, Tune(Hold(6.0), Absent, Hold(0.4), "auto", "", "")) == Prefs("sd xl", "a, b", "", 30, Hold(7.5), Absent, Absent, "on", "", "euler", 3, {})
+>> (Raw("", "", "", "200", "6.0", "", "", "auto", "normal", "bogus", "1", {}), {}, Tune(Hold(6.0), Absent, Absent, "auto", "normal", "")) == _empty_prefs()
+>> (Raw("", "", "", "0", "25", "x", "0.05", "", "high", "", "9", {}), {}, Tune(Absent, Absent, Absent, "", "", "")) == Prefs("", "", "", 0, Absent, Absent, Absent, "", "high", "", 0, {})
+>> (Raw("", "", "", "", "", "", "", "", "", "", "", {"leave": " same  words ", "note": "Edited note", "other": "ignored"}), {"leave": "same words", "note": "Joe's note"}, _empty_tune()) == Prefs("", "", "", 0, Absent, Absent, Absent, "", "", "", 0, {"note": "Edited note"})
+rule clean(p Raw, base {Text: Text}, joe Tune) Prefs
+    out = _empty_prefs()
+    out.model = _cut(p.model.words.join(" "), 600)
+    out.add = _cut(p.add.words.join(" "), 600)
+    out.avoid = _cut(p.avoid.words.join(" "), 600)
+    each k from base.keys
+        when p.texts.get(k)
+            Hold(raw) =>
+                v = _text(raw, k)
+                if v != _text(base[k], k)
+                    out.texts[k] = v
+                end
+            Absent => out = out
+        end
+    end
+    steps = _int_of(p.steps)
+    if 1 <= steps and steps <= 150
+        out.steps = steps
+    end
+    out.cfg = _clamp_float(p.cfg, 1.0, 20.0, joe.cfg)
+    out.lora = _clamp_float(p.lora, 0.0, 2.0, joe.lora)
+    out.denoise = _clamp_float(p.denoise, 0.1, 0.8, joe.denoise)
+    h = p.hires.lower
+    joe_h = joe.hires
+    if joe_h.is_empty
+        joe_h = "auto"
+    end
+    if (h == "on" or h == "off" or h == "auto") and h != joe_h
+        out.hires = h
+    end
+    mo = p.motion.lower
+    joe_m = joe.motion
+    if joe_m.is_empty
+        joe_m = "normal"
+    end
+    if (mo == "low" or mo == "normal" or mo == "high") and mo != joe_m
+        out.motion = mo
+    end
+    if p.sampler in SAMPLERS and p.sampler != joe.sampler
+        out.sampler = p.sampler
+    end
+    n = _int_of(p.versions)
+    if 2 <= n and n <= 6
+        out.versions = n
+    end
+    out
+end
+
+// Joe's own tuning numbers for a workflow: video / animate, or a picture style (Absent = not a known style), else nothing
+>> ("video", Absent) == Tune(Hold(5.0), Absent, Absent, "", "normal", "")
+>> ("animate", Absent) == Tune(Hold(5.0), Absent, Absent, "", "", "")
+>> ("editor", Absent) == _empty_tune()
+>> ("pictures", Absent) == Tune(Hold(6.0), Absent, Hold(0.4), "auto", "", "")
+>> ("style:photo", Hold(StyleTune(-1.5, true, 0.3, "dpmpp_2m_sde", "", 0.8, 30))) == Tune(Hold(4.5), Absent, Hold(0.3), "auto", "", "dpmpp_2m_sde")
+>> ("style:pixel", Hold(StyleTune(1.0, false, 0.4, "", "pixel-lora", 1.0, 0))) == Tune(Hold(7.0), Hold(1.0), Hold(0.4), "off", "", "")
+>> ("style:nope", Absent) == _empty_tune()
+>> ("style:low", Hold(StyleTune(-9.0, true, 0.4, "", "", 0.0, 0))) == Tune(Hold(2.0), Absent, Hold(0.4), "auto", "", "")
+rule tune_defaults(wid Text, style StyleTune?) Tune
+    if wid == "video"
+        return Tune(Hold(5.0), Absent, Absent, "", "normal", "")
+    end
+    if wid == "animate"
+        return Tune(Hold(ANIMATE_CFG), Absent, Absent, "", "", "")
+    end
+    if wid != "pictures" and not wid.starts_with("style:")
+        return _empty_tune()
+    end
+    if wid.starts_with("style:") and style.is_absent
+        return _empty_tune()
+    end
+    shift = 0.0
+    hires = "auto"
+    denoise = 0.4
+    sampler = ""
+    has_lora = false
+    lora_val = 0.0
+    when style
+        Hold(st) =>
+            shift = st.cfg
+            if not st.hires
+                hires = "off"
+            end
+            denoise = st.denoise
+            sampler = st.sampler
+            if not st.lora.is_empty
+                has_lora = true
+                lora_val = st.lora_strength
+            end
+        Absent => shift = shift
+    end
+    lora = Absent
+    if has_lora
+        lora = Hold(lora_val)
+    end
+    cfg = (6.0 + shift).max(2.0)
+    Tune(Hold(Float(Int((cfg * 10.0).round(0))) / 10.0), lora, Hold(denoise), hires, "", sampler)
+end
+
+// the words in use now for each of Joe's own fields: your edit, else Joe's (Pictures: Setup's old negative setting wins when it was changed)
+>> ({"note": "Joe's", "leave": "Joe leave"}, {"leave": "mine"}, "style:a", "", "old") == {"note": "Joe's", "leave": "mine"}
+>> ({"leave": "Joe leave"}, {}, "pictures", "  custom ", "old") == {"leave": "custom"}
+>> ({"leave": "Joe leave"}, {}, "pictures", "old", "old") == {"leave": "Joe leave"}
+>> ({"leave": "Joe leave"}, {}, "pictures", "   ", "old") == {"leave": "Joe leave"}
+>> ({}, {}, "video", "", "") == {}
+rule text_of(base {Text: Text}, mine {Text: Text}, wid Text, comfy_negative Text, old_negative Text) {Text: Text}
+    out = {"_": ""}
+    _ = out.remove("_")
+    each k from base.keys
+        out[k] = mine.get(k).or(base[k])
+    end
+    neg = comfy_negative.trim
+    if wid == "pictures" and not neg.is_empty and neg != old_negative
+        out["leave"] = neg
+    end
+    out
+end
+
+rule _present(p Prefs, key Text) Bool
+    when key
+        "model" => not p.model.is_empty
+        "steps" => p.steps != 0
+        "cfg" => p.cfg.is_hold
+        "lora" => p.lora.is_hold
+        "denoise" => p.denoise.is_hold
+        "hires" => not p.hires.is_empty
+        "motion" => not p.motion.is_empty
+        "sampler" => not p.sampler.is_empty
+        "versions" => p.versions != 0
+        _ => false
+    end
+end
+
+// several workflow rows: the first one wins for model, steps and tuning; the add/avoid words are all kept
+>> ([Prefs("m1", "a1", "", 20, Absent, Absent, Absent, "", "", "", 0, {}), Prefs("m2", "a2", "v2", 30, Hold(5.0), Absent, Absent, "on", "", "", 0, {})]) == Prefs("m1", "a1, a2", "v2", 20, Hold(5.0), Absent, Absent, "on", "", "", 0, {})
+>> ([]) == _empty_prefs()
+rule merged(rows [Prefs]) Prefs
+    out = _empty_prefs()
+    adds = []
+    avoids = []
+    each p from rows
+        if _present(p, "model") and out.model.is_empty
+            out.model = p.model
+        end
+        if _present(p, "steps") and out.steps == 0
+            out.steps = p.steps
+        end
+        if _present(p, "cfg") and out.cfg.is_absent
+            out.cfg = p.cfg
+        end
+        if _present(p, "lora") and out.lora.is_absent
+            out.lora = p.lora
+        end
+        if _present(p, "denoise") and out.denoise.is_absent
+            out.denoise = p.denoise
+        end
+        if _present(p, "hires") and out.hires.is_empty
+            out.hires = p.hires
+        end
+        if _present(p, "sampler") and out.sampler.is_empty
+            out.sampler = p.sampler
+        end
+        if _present(p, "versions") and out.versions == 0
+            out.versions = p.versions
+        end
+        if _present(p, "motion") and out.motion.is_empty
+            out.motion = p.motion
+        end
+        if not p.add.is_empty
+            adds.add(p.add)
+        end
+        if not p.avoid.is_empty
+            avoids.add(p.avoid)
+        end
+    end
+    out.add = adds.join(", ")
+    out.avoid = avoids.join(", ")
+    out
+end
+
+// what a built-in picture style fixes itself: those Pictures-row values do not replace them
+>> (_empty_prefs(), _empty_prefs(), StyleTune(0.0, true, 0.4, "", "", 0.0, 0)) == _empty_prefs()
+>> (Prefs("", "s", "", 0, Absent, Absent, Absent, "", "", "", 0, {}), Prefs("pm", "p", "pv", 25, Hold(8.0), Absent, Hold(0.6), "off", "", "euler", 2, {"leave": "x"}), StyleTune(-1.5, true, 0.4, "dpmpp_2m", "", 0.0, 0)) == Prefs("pm", "s, p", "pv", 25, Absent, Absent, Hold(0.6), "off", "", "", 2, {"leave": "x"})
+>> (Prefs("own", "", "", 0, Hold(3.0), Absent, Absent, "", "", "", 0, {}), Prefs("pm", "", "", 0, Hold(8.0), Absent, Absent, "off", "", "", 0, {}), StyleTune(0.0, false, 0.4, "", "", 0.0, 0)) == Prefs("own", "", "", 0, Hold(3.0), Absent, Absent, "", "", "", 0, {})
+rule picture_prefs(mine Prefs, pics Prefs, style StyleTune) Prefs
+    out = mine
+    out.add = ""
+    out.avoid = ""
+    own_cfg = style.cfg != 0.0
+    own_sampler = not style.sampler.is_empty
+    own_hires = not style.hires
+    own_denoise = (style.denoise - 0.4).abs > 0.000001
+    own_lora = not style.lora.is_empty
+    own_steps = style.steps != 0
+    if _present(pics, "model") and out.model.is_empty
+        out.model = pics.model
+    end
+    if _present(pics, "steps") and out.steps == 0 and not own_steps
+        out.steps = pics.steps
+    end
+    if _present(pics, "cfg") and out.cfg.is_absent and not own_cfg
+        out.cfg = pics.cfg
+    end
+    if _present(pics, "lora") and out.lora.is_absent and not own_lora
+        out.lora = pics.lora
+    end
+    if _present(pics, "denoise") and out.denoise.is_absent and not own_denoise
+        out.denoise = pics.denoise
+    end
+    if _present(pics, "hires") and out.hires.is_empty and not own_hires
+        out.hires = pics.hires
+    end
+    if _present(pics, "sampler") and out.sampler.is_empty and not own_sampler
+        out.sampler = pics.sampler
+    end
+    if _present(pics, "versions") and out.versions == 0
+        out.versions = pics.versions
+    end
+    if _present(pics, "motion") and out.motion.is_empty
+        out.motion = pics.motion
+    end
+    each k from pics.texts.keys
+        if k not in out.texts
+            out.texts[k] = pics.texts[k]
+        end
+    end
+    adds = []
+    avoids = []
+    each p from [mine, pics]
+        if not p.add.is_empty
+            adds.add(p.add)
+        end
+        if not p.avoid.is_empty
+            avoids.add(p.avoid)
+        end
+    end
+    out.add = adds.join(", ")
+    out.avoid = avoids.join(", ")
+    out
+end
+
+// the prompt with the "always add" words on the end
+// Same as Joe's Python: a prompt of only spaces is kept as it is and the add words are NOT
+// appended (Python: `text or add` with "   " truthy). Likely a Joe quirk; see SOURCES.md.
+>> ("a cat.", "fluffy") == "a cat, fluffy"
+>> ("a cat", "") == "a cat"
+>> ("", "fluffy") == "fluffy"
+>> ("   ", "fluffy") == "   "
+>> ("a cat,, ", "x") == "a cat, x"
+rule with_add(text Text, add Text) Text
+    if not add.is_empty and not text.trim.is_empty
+        return f"{_trim_end_chars(text, " .,")}, {add}"
+    end
+    if text.is_empty
+        return add
+    end
+    text
+end
+
+// the leave-out list with the "always leave out" words on the end
+>> ("blurry, ", "ugly") == "blurry, ugly"
+>> ("", "ugly") == "ugly"
+>> ("blurry", "") == "blurry"
+>> ("blurry,,", "ugly") == "blurry, ugly"
+>> ("   ", "ugly") == "   "
+rule with_avoid(text Text, avoid Text) Text
+    if not avoid.is_empty and not text.trim.is_empty
+        return f"{_trim_end_chars(text, " ,")}, {avoid}"
+    end
+    if text.is_empty
+        return avoid
+    end
+    text
+end
+
+// a workflow id Joe knows: built-in, a picture style, or an imported file
+>> ("pictures") == true
+>> ("style:anime") == true
+>> ("file:mine.json") == true
+>> ("nope") == false
+>> ("") == false
+rule valid_workflow(wid Text) Bool
+    wid in BUILTIN_IDS or wid.starts_with("style:") or wid.starts_with("file:")
+end
+
+// SAVE: for Pictures the leave-out list moves to Setup's own negative setting
+>> ("pictures", Prefs("", "", "", 0, Absent, Absent, Absent, "", "", "", 0, {"leave": "bad hands", "note": "n"})) == Split(Prefs("", "", "", 0, Absent, Absent, Absent, "", "", "", 0, {"note": "n"}), "bad hands")
+>> ("video", Prefs("", "", "", 0, Absent, Absent, Absent, "", "", "", 0, {"leave": "x"})) == Split(Prefs("", "", "", 0, Absent, Absent, Absent, "", "", "", 0, {"leave": "x"}), "")
+rule save_split(wid Text, cleaned Prefs) Split
+    out = cleaned
+    neg = ""
+    if wid == "pictures"
+        neg = out.texts.get("leave").or("")
+        _ = out.texts.remove("leave")
+    end
+    Split(out, neg)
+end
+
+rule main(sys)
+    sys.print(with_add("a cat.", "fluffy"))
+end

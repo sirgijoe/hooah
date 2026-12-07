@@ -1,0 +1,222 @@
+// loader: read the config and missions files into checked records.
+// Every problem becomes an Issue with its line number; loading never stops early.
+use core
+
+record Setting
+    key Text
+    value Text
+
+record ConfigLoad
+    cfg core.Config
+    issues [core.Issue]
+
+record Loaded
+    missions [core.Mission]
+    issues [core.Issue]
+
+FIELDS = 7
+
+>> ("") == true
+>> ("# note") == true
+>> ("a = 1") == false
+fn is_skipped(row Text) Bool
+    row.is_empty or row.starts_with("#")
+
+>> ("fail_write = 20") == Ok(Setting("fail_write", "20"))
+>> ("report=out.json") == Ok(Setting("report", "out.json"))
+>> ("fail_write 20") == Err("expected `key = value`")
+>> ("= 20") == Err("missing key before `=`")
+>> ("report =") == Err("missing value for report")
+fn parse_setting(txt Text) Setting!Text
+    pos = txt.index_of("=").ok_or("expected `key = value`")?
+    key = txt[..pos].trim.lower
+    value = txt.after("=").trim
+    if key.is_empty
+        return Err("missing key before `=`")
+    if value.is_empty
+        return Err(f"missing value for {key}")
+    Ok(Setting(key, value))
+
+>> (Setting("steps", "4"), 1, 100) == Ok(4)
+>> (Setting("steps", "four"), 1, 100) == Err("steps: not a whole number: four")
+>> (Setting("steps", "0"), 1, 100) == Err("steps: 0 is outside 1..100")
+>> (Setting("steps", "101"), 1, 100) == Err("steps: 101 is outside 1..100")
+fn int_in(set Setting, lo Int, hi Int) Int!Text
+    num = Int(set.value).ok_or(f"{set.key}: not a whole number: {set.value}")?
+    if num < lo or num > hi
+        return Err(f"{set.key}: {num} is outside {lo}..{hi}")
+    Ok(num)
+
+>> apply_setting(core.default_config(), Setting("fail_write", "55")).or(core.default_config()).fail_write == 55
+>> apply_setting(core.default_config(), Setting("report", "out.json")).or(core.default_config()).report == "out.json"
+>> (core.default_config(), Setting("report", "out.txt")) == Err("report: must end with .json: out.txt")
+>> (core.default_config(), Setting("colour", "red")) == Err("unknown setting: colour")
+>> (core.default_config(), Setting("fail_picture", "150")) == Err("fail_picture: 150 is outside 0..100")
+fn apply_setting(start core.Config, set Setting) core.Config!Text
+    cfg = start
+    match set.key
+        "fail_write" => cfg.fail_write = int_in(set, 0, 100)?
+        "fail_picture" => cfg.fail_picture = int_in(set, 0, 100)?
+        "fail_command" => cfg.fail_command = int_in(set, 0, 100)?
+        "backoff_base" => cfg.backoff_base = int_in(set, 1, 60)?
+        "backoff_cap" => cfg.backoff_cap = int_in(set, 1, 600)?
+        "step_ticks" => cfg.step_ticks = int_in(set, 1, 60)?
+        "report" =>
+            if not set.value.ends_with(".json")
+                return Err(f"report: must end with .json: {set.value}")
+            cfg.report = set.value
+        other => return Err(f"unknown setting: {other}")
+    Ok(cfg)
+
+>> load_config("fail_write = 5\n\n# x\nbogus\nstep_ticks = 3", "c.txt").cfg.step_ticks == 3
+>> load_config("fail_write = 5\n\n# x\nbogus\nstep_ticks = 3", "c.txt").issues == [core.Issue("c.txt", 4, "expected `key = value`")]
+>> load_config("backoff_base = 40\nbackoff_cap = 10", "c.txt").issues.len == 1
+>> load_config("fail_write = 5\nfail_write = 6", "c.txt").issues == [core.Issue("c.txt", 2, "fail_write is set twice (first on line 1)")]
+fn load_config(txt Text, file Text) ConfigLoad
+    load = ConfigLoad(core.default_config(), [])
+    seen = {Text: Int}()
+    num = 0
+    for line in txt.lines
+        num += 1
+        row = line.trim
+        if is_skipped(row)
+            continue
+        set = match parse_setting(row)
+            Ok(found) => found
+            Err(msg) =>
+                load.issues.add(core.Issue(file, num, msg))
+                continue
+        if set.key in seen
+            load.issues.add(core.Issue(file, num, f"{set.key} is set twice (first on line {seen[set.key]})"))
+            continue
+        match apply_setting(load.cfg, set)
+            Ok(next) =>
+                load.cfg = next
+                seen[set.key] = num
+            Err(msg) => load.issues.add(core.Issue(file, num, msg))
+    if load.cfg.backoff_base > load.cfg.backoff_cap
+        load.issues.add(core.Issue(file, 0, "backoff_base is larger than backoff_cap; using the cap for both"))
+        load.cfg.backoff_base = load.cfg.backoff_cap
+    load
+
+>> ("m1") == true
+>> ("draft-2_b") == true
+>> ("") == false
+>> ("two words") == false
+>> ("m1!") == false
+fn valid_id(id Text) Bool
+    if id.is_empty or id.len > 16
+        return false
+    for c in id
+        if not (c.is_letters or c.is_digits or c in "-_")
+            return false
+    true
+
+>> ("-") == Ok([])
+>> ("  ") == Ok([])
+>> ("a, b,c") == Ok(["a", "b", "c"])
+>> ("a b") == Ok(["a", "b"])
+>> ("a, a") == Err("dependency a is listed twice")
+>> ("a, b!") == Err("bad dependency id: b!")
+fn parse_deps(txt Text) [Text]!Text
+    deps = [Text]()
+    if txt.trim == "-"
+        return Ok(deps)
+    for dep in txt.words(", ")
+        if not valid_id(dep)
+            return Err(f"bad dependency id: {dep}")
+        if dep in deps
+            return Err(f"dependency {dep} is listed twice")
+        deps.add(dep)
+    Ok(deps)
+
+>> ("m1 | Draft post | 5 | - | 4 | 2 | write", 3) == Ok(core.Mission("m1", "Draft post", 5, [], 4, 2, core.Write, 3))
+>> ("m2|Cover art|7|m1, m0|6|1|PICTURE", 9) == Ok(core.Mission("m2", "Cover art", 7, ["m1", "m0"], 6, 1, core.Picture, 9))
+>> ("m1 | Draft post | 5 | - | 4 | 2", 1) == Err("expected 7 fields separated by `|`, found 6")
+>> ("m 1 | Draft post | 5 | - | 4 | 2 | write", 1) == Err("bad mission id: m 1")
+>> ("m1 |  | 5 | - | 4 | 2 | write", 1) == Err("mission m1 has no title")
+>> ("m1 | Draft | high | - | 4 | 2 | write", 1) == Err("priority: not a whole number: high")
+>> ("m1 | Draft | 5 | - | 0 | 2 | write", 1) == Err("steps: 0 is outside 1..100")
+>> ("m1 | Draft | 5 | - | 4 | 9 | write", 1) == Err("retries: 9 is outside 0..5")
+>> ("m1 | Draft | 5 | - | 4 | 2 | sing", 1) == Err("unknown kind: sing (use write, picture, command)")
+fn parse_mission(txt Text, line Int) core.Mission!Text
+    parts = txt.split("|")
+    if parts.len != FIELDS
+        return Err(f"expected {FIELDS} fields separated by `|`, found {parts.len}")
+    id = parts[0].trim
+    if not valid_id(id)
+        return Err(f"bad mission id: {id}")
+    title = parts[1].trim
+    if title.is_empty
+        return Err(f"mission {id} has no title")
+    priority = int_in(Setting("priority", parts[2].trim), core.MIN_PRIORITY, core.MAX_PRIORITY)?
+    deps = parse_deps(parts[3])?
+    steps = int_in(Setting("steps", parts[4].trim), 1, core.MAX_STEPS)?
+    retries = int_in(Setting("retries", parts[5].trim), 0, core.MAX_RETRIES)?
+    kind_txt = parts[6].trim
+    kind = core.parse_kind(kind_txt).ok_or(f"unknown kind: {kind_txt} (use {core.KINDS.join(", ")})")?
+    Ok(core.Mission(id, title, priority, deps, steps, retries, kind, line))
+
+// Why a mission cannot stay, judged against the ids still valid and every id ever seen.
+>> (core.sample("a", 1, ["b"]), ["a", "b"], ["a", "b"]) == None
+>> (core.sample("a", 1, ["a"]), ["a"], ["a"]) == Some("mission a depends on itself")
+>> (core.sample("a", 1, ["zz"]), ["a"], ["a"]) == Some("mission a has unknown dependency zz")
+>> (core.sample("a", 1, ["b"]), ["a"], ["a", "b"]) == Some("mission a depends on rejected mission b")
+fn dep_problem(mission core.Mission, valid [Text], seen [Text]) Text?
+    for dep in mission.deps
+        if dep == mission.id
+            return Some(f"mission {dep} depends on itself")
+        if dep in valid
+            continue
+        if dep in seen
+            return Some(f"mission {mission.id} depends on rejected mission {dep}")
+        return Some(f"mission {mission.id} has unknown dependency {dep}")
+    None
+
+// Drop missions with a bad dependency, again and again, until every one left is sound.
+>> check_deps(Loaded([core.sample("a", 1, []), core.sample("b", 1, ["zz"]), core.sample("c", 1, ["b"])], []), "m.txt").missions.len == 1
+>> check_deps(Loaded([core.sample("a", 1, []), core.sample("b", 1, ["zz"]), core.sample("c", 1, ["b"])], []), "m.txt").issues.len == 2
+>> check_deps(Loaded([core.sample("a", 1, ["b"]), core.sample("b", 1, ["a"])], []), "m.txt").issues.len == 0
+fn check_deps(start Loaded, file Text) Loaded
+    loaded = start
+    seen = core.ids_of(loaded.missions)
+    changed = true
+    while changed
+        changed = false
+        valid = core.ids_of(loaded.missions)
+        kept = [core.Mission]()
+        for mission in loaded.missions
+            problem = dep_problem(mission, valid, seen)
+            match problem
+                None => kept.add(mission)
+                Some(msg) =>
+                    loaded.issues.add(core.Issue(file, mission.line, msg))
+                    changed = true
+        loaded.missions = kept
+    loaded
+
+>> load_missions("a | A | 1 | - | 2 | 0 | write\n\n# c\nrubbish\na | Again | 1 | - | 2 | 0 | write", "m.txt").missions.len == 1
+>> load_missions("a | A | 1 | - | 2 | 0 | write\n\n# c\nrubbish\na | Again | 1 | - | 2 | 0 | write", "m.txt").issues == [core.Issue("m.txt", 4, "expected 7 fields separated by `|`, found 1"), core.Issue("m.txt", 5, "duplicate mission id a (first on line 1)")]
+>> load_missions("b | B | 1 | a | 2 | 0 | write\na | A | 1 | - | 2 | 0 | write", "m.txt").issues.len == 0
+>> load_missions("", "m.txt").missions.is_empty
+fn load_missions(txt Text, file Text) Loaded
+    loaded = Loaded([], [])
+    lines_of = {Text: Int}()
+    num = 0
+    for line in txt.lines
+        num += 1
+        row = line.trim
+        if is_skipped(row)
+            continue
+        match parse_mission(row, num)
+            Err(msg) => loaded.issues.add(core.Issue(file, num, msg))
+            Ok(mission) =>
+                if mission.id in lines_of
+                    first = lines_of[mission.id]
+                    loaded.issues.add(core.Issue(file, num, f"duplicate mission id {mission.id} (first on line {first})"))
+                else
+                    lines_of[mission.id] = num
+                    loaded.missions.add(mission)
+    checked = check_deps(loaded, file)
+    checked.issues = checked.issues.sorted(.line)
+    checked

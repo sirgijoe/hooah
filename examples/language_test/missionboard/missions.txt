@@ -1,0 +1,27 @@
+# id | title | priority | depends on | steps | max retries | kind
+outline  | Outline the blog post        | 8 | -               | 3 | 1 | write
+draft    | Write the first draft        | 6 | outline         | 5 | 2 | write
+cover    | Paint the cover picture      | 7 | outline         | 4 | 3 | picture
+thumbs   | Make three thumbnails        | 3 | cover           | 3 | 2 | picture
+deploy   | Run the deploy script        | 9 | draft, cover    | 6 | 1 | command
+announce | Write the announcement       | 5 | deploy          | 2 | 1 | write
+tidy     | Clean the temp folder        | 2 | -               | 2 | 4 | command
+notes    | Write the release notes      | 5 | draft           | 2 | 0 | write
+
+# a dependency cycle, and a mission stuck behind it
+alpha    | Alpha needs gamma            | 4 | gamma           | 2 | 0 | write
+beta     | Beta needs alpha             | 4 | alpha           | 2 | 0 | picture
+gamma    | Gamma needs beta             | 4 | beta            | 2 | 0 | command
+after    | Runs after the loop          | 4 | beta, outline   | 1 | 0 | write
+
+# broken lines
+draft    | A second draft               | 5 | -               | 2 | 0 | write
+poster   | Print a poster               | high | -            | 2 | 0 | picture
+bad id!  | Not a valid id               | 5 | -               | 2 | 0 | write
+ghost    | Depends on nothing real      | 5 | nowhere         | 2 | 0 | write
+haunted  | Depends on the ghost         | 5 | ghost           | 2 | 0 | write
+selfie   | Depends on itself            | 5 | selfie          | 2 | 0 | picture
+dance    | Unknown kind                 | 5 | -               | 2 | 0 | dance
+long     | Too many steps               | 5 | -               | 500 | 0 | command
+short line | 5
+twice    | Lists a dependency twice     | 5 | outline, outline | 2 | 0 | write

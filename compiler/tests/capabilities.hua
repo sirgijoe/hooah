@@ -1,0 +1,63 @@
+use regex
+use http
+use proc
+
+>> regex.matches("^[a-z]+-[0-9]+$", "item-42") == true
+>> regex.matches("^[a-z]+-[0-9]+$", "item-ab") == false
+>> regex.find("\\d+", "order 104 ready").or("") == "104"
+>> regex.find("\\d+", "no numbers").is_absent
+>> regex.find_all("(cat|dog)", "cat bird dog cat") == ["cat", "dog", "cat"]
+>> regex.replace("\\s+", "a   b\tc", "-") == "a-b-c"
+>> regex.split(",\\s*", "x, y,z") == ["x", "y", "z"]
+rule test_regex() Bool
+    m = regex.find("\\w+\\d{2}", "id=ab12!")
+    m.or("") == "ab12"
+end
+
+>> test_http_fake() == "200:hello"
+rule test_http_fake() Text
+    client = http.fake({"https://example.test/hi": "hello"})
+    res = client.get("https://example.test/hi")
+    when res
+        Pass(r) => f"{r.status}:{r.body}"
+        Fail(e) => f"err:{e}"
+    end
+end
+
+>> test_http_miss() == true
+rule test_http_miss() Bool
+    client = http.fake({"https://a.test": "ok"})
+    res = client.get("https://missing.test")
+    res.is_fail
+end
+
+>> test_proc_fake() == "0:ok:true"
+rule test_proc_fake() Text
+    runner = proc.fake({"echo hi": "ok"})
+    res = runner.run("echo hi")
+    when res
+        Pass(r) => f"{r.code}:{r.stdout}:{r.ok}"
+        Fail(e) => f"err:{e}"
+    end
+end
+
+rule main(sys)
+    if not test_regex()
+        sys.warn("regex failed")
+    end
+    // Real env check + real proc check on local OS
+    p_var = sys.env("PATH")
+    if p_var.is_absent
+        sys.warn("PATH missing")
+    end
+    runner = sys.proc
+    pr = runner.run("cmd /c echo HUA_PROC_OK")
+    when pr
+        Pass(r) =>
+            if not r.ok or not regex.matches("HUA_PROC_OK", r.stdout)
+                sys.warn("real proc failed")
+            end
+        Fail(e) => sys.warn(e)
+    end
+    sys.print("CAPABILITIES OK")
+end

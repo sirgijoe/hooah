@@ -1,0 +1,187 @@
+// Multi-module CLI application: Workspace Audit.
+// Audits .hua modules for Surface-2 leaks, block balance, test coverage, dependency cycles,
+// optional baseline JSON diffs, and CSV/JSON exports.
+
+use ai
+use fs
+use io
+use time
+use model
+use scanner
+use graph
+use report
+
+rule _default_compiler_paths(files fs.Files) [Text]
+    [
+        "compiler/src/ast.hua",
+        "compiler/src/lexer.hua",
+        "compiler/src/parser.hua",
+        "compiler/src/checker.hua",
+        "compiler/src/codegen.hua",
+        "compiler/src/main.hua",
+    ]
+end
+
+rule run_audit(
+    files fs.Files,
+    out io.Out,
+    clock time.Clock,
+    model_cap ai.Model,
+    args [Text],
+) Int fails model.AuditError
+    csv_out = Absent
+    json_out = Absent
+    baseline_path = Absent
+    use_ai = false
+    paths = []
+
+    i = 0
+    while i < args.len
+        arg = args[i]
+        if arg == "--csv" and i + 1 < args.len
+            csv_out = Hold(args[i + 1])
+            i += 2
+        else if arg == "--json" and i + 1 < args.len
+            json_out = Hold(args[i + 1])
+            i += 2
+        else if arg == "--baseline" and i + 1 < args.len
+            baseline_path = Hold(args[i + 1])
+            i += 2
+        else if arg == "--ai"
+            use_ai = true
+            i += 1
+        else
+            paths.add(arg)
+            i += 1
+        end
+    end
+
+    if paths.is_empty
+        paths = _default_compiler_paths(files)
+    end
+
+    reports = []
+    each p from paths
+        src = ""
+        when files.read(p)
+            Pass(txt) => src = txt
+            Fail(e) => return Fail(model.ReadFailed(p, Text(e)))
+        end
+        reports.add(scanner.analyze_source(p, src))
+    end
+
+    bundle = graph.build_bundle(clock, reports)
+    each line from report.render_table(bundle)
+        out.print(line)
+    end
+
+    when baseline_path
+        Hold(bp) =>
+            btxt = ""
+            when files.read(bp)
+                Pass(txt) => btxt = txt
+                Fail(e) => return Fail(model.ReadFailed(bp, Text(e)))
+            end
+            deltas = graph.diff_baseline(bundle, btxt)?
+            out.print("Baseline comparison:")
+            each d from deltas
+                out.print(f"  {d.module_name}: {d.status} (tests {d.prev_tests}->{d.curr_tests}, risk {d.prev_risk}->{d.curr_risk})")
+            end
+        Absent =>
+            out.print("Baseline: none")
+    end
+
+    if use_ai
+        out.print("AI Risk Triage:")
+        each r from bundle.reports
+            when report.triage_module(model_cap, r)
+                Pass(tag) => out.print(f"  {r.module_name}: {report.triage_text(tag)}")
+                Fail(e) => out.warn(f"  {r.module_name}: ai error ({Text(e)})")
+            end
+        end
+    end
+
+    when csv_out
+        Hold(cp) =>
+            when files.write(cp, report.render_csv(bundle))
+                Pass(_) => out.print(f"Wrote CSV -> {cp}")
+                Fail(e) => return Fail(model.WriteFailed(cp, Text(e)))
+            end
+        Absent =>
+            out.print("CSV export: skipped")
+    end
+
+    when json_out
+        Hold(jp) =>
+            when files.write(jp, report.render_json(bundle))
+                Pass(_) => out.print(f"Wrote JSON -> {jp}")
+                Fail(e) => return Fail(model.WriteFailed(jp, Text(e)))
+            end
+        Absent =>
+            out.print("JSON export: skipped")
+    end
+
+    Pass(bundle.blockers)
+end
+
+rule _test_end_to_end_pipeline() Bool
+    fake_files = fs.fake({
+        "a.hua": "use b\n>> (1) == 2\nrule inc(x Int) Int\n  x + 1\nend",
+        "b.hua": ">> (2) == 4\nrule dbl(x Int) Int\n  x * 2\nend",
+    })
+    fake_out = io.fake_out()
+    fake_clock = time.fake_clock(1700000000000)
+    fake_ai = ai.fake(["\"Safe\"", "\"Safe\""])
+
+    rc = -1
+    when run_audit(fake_files, fake_out, fake_clock, fake_ai, ["--csv", "out.csv", "--json", "out.json", "--ai", "a.hua", "b.hua"])
+        Pass(blockers) => rc = blockers
+        Fail(_) => rc = -1
+    end
+
+    printed = fake_out.printed().join("\n")
+    csv_ok = false
+    when fake_files.read("out.csv")
+        Pass(c) => csv_ok = c.contains("a,CLEAN") and c.contains("b,CLEAN")
+        Fail(_) => csv_ok = false
+    end
+    json_ok = false
+    when fake_files.read("out.json")
+        Pass(j) => json_ok = j.contains("\"total_files\": 2")
+        Fail(_) => json_ok = false
+    end
+    rc == 0 and csv_ok and json_ok and printed.contains("AI Risk Triage:") and printed.contains("a: SAFE")
+end
+
+rule _test_baseline_and_error() Bool
+    base_files = fs.fake({
+        "m.hua": "fn bad() Int\n  1\nend",
+        "base.json": "{\"m\": [1, 0]}",
+    })
+    out = io.fake_out()
+    ok1 = false
+    when run_audit(base_files, out, time.fake_clock(0), ai.fake([]), ["--baseline", "base.json", "m.hua"])
+        Pass(blockers) => ok1 = (blockers == 1)
+        Fail(_) => ok1 = false
+    end
+    ok2 = false
+    when run_audit(base_files, out, time.fake_clock(0), ai.fake([]), ["missing.hua"])
+        Pass(_) => ok2 = false
+        Fail(e) => ok2 = Text(e).contains("missing.hua")
+    end
+    ok1 and ok2
+end
+
+>> _test_end_to_end_pipeline() == true
+>> _test_baseline_and_error() == true
+
+rule main(sys) fails Text
+    when run_audit(sys.files, sys.out, sys.clock, sys.model, sys.args)
+        Pass(blockers) =>
+            if blockers > 0
+                sys.warn(f"audit completed with {blockers} blocker(s)")
+            end
+            Pass(Nothing)
+        Fail(e) => Fail(Text(e))
+    end
+end

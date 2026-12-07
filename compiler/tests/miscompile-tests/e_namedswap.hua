@@ -1,0 +1,6 @@
+data Pt
+    x Int
+    y Int
+end
+>> Pt(y: 2, x: 1) == Pt(1, 2)
+>> Pt(1, y: 2) == Pt(1, 2)

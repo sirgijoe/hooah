@@ -1,0 +1,53 @@
+data Item
+    name Text
+    qty Int
+    price Float
+end
+
+choice Outcome
+    Ready
+    Blocked(why Text)
+end
+
+TAX_RATE = 0.1
+
+rule line_total(it Item) Float
+    it.qty * it.price
+end
+
+rule parse_qty(raw Text) Int fails Text
+    n = Int(raw)
+    when n
+        Hold(v) => return Pass(v)
+        Absent => return Fail(f"bad qty: {raw}")
+    end
+    Fail("unreachable")
+end
+
+>> (7 / 2) == 3.5
+>> (7 div 2) == 3
+>> (-7 % 2) == -1
+>> (2.625).round(2) == 2.63
+>> (-2.625).round(2) == -2.63
+>> (58.25).fixed(1) == "58.3"
+>> line_total(Item("mug", 2, 1.5)) == 3.0
+>> parse_qty("4") == Pass(4)
+>> parse_qty("x") == Fail("bad qty: x")
+
+rule main(sys)
+    items = [Item("mug", 2, 1.5), Item("pen", 3, 2.0)]
+    total = 0.0
+    each it from items
+        lt = line_total(it)
+        total += lt
+        sys.print(f"{it.name}: {lt}")
+    end
+    gross = (total * (1.0 + TAX_RATE)).round(2)
+    sys.print(f"gross={gross}")
+
+    st = Ready
+    when st
+        Ready => sys.print("status=ready")
+        Blocked(w) => sys.print(w)
+    end
+end

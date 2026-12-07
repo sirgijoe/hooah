@@ -1,0 +1,59 @@
+data Doc
+    id Int
+    title Text
+    tags [Text]
+    counts {Text: Int}
+end
+
+data Index
+    docs [Doc]
+    postings {Text: [Int]}
+end
+
+rule normalize_word(w Text) Text
+    chars = w.lower.chars
+    out = ""
+    each c from chars
+        if c.is_letters or c.is_digits
+            out += c
+        end
+    end
+    out
+end
+
+rule index_doc(idx Index, id Int, title Text, body Text, tags [Text]) Index
+    counts = {Text: Int}()
+    each raw_w from body.words
+        w = normalize_word(raw_w)
+        if w == ""
+            continue
+        end
+        if w in counts
+            counts[w] += 1
+        else
+            counts[w] = 1
+        end
+        if not (w in idx.postings)
+            idx.postings[w] = [id]
+        else
+            if not (id in idx.postings[w])
+                idx.postings[w].add(id)
+            end
+        end
+    end
+    idx.docs.add(Doc(id, title, tags, counts))
+    idx
+end
+
+rule cow_isolation_check() Bool
+    d1 = Doc(1, "Alpha", ["core"], {"alpha": 1})
+    d2 = d1
+    d2.tags.add("mutated")
+    d2.counts["alpha"] += 4
+    d2.title = "Beta"
+    d1.tags.len == 1 and d2.tags.len == 2 and d1.counts["alpha"] == 1 and d2.counts["alpha"] == 5 and d1.title == "Alpha"
+end
+
+>> normalize_word("Hello, World!") == "helloworld"
+>> normalize_word("v3-beta!") == "v3beta"
+>> cow_isolation_check() == true

@@ -1,0 +1,122 @@
+data FieldDecl
+    name Text
+    ty Text
+end
+
+data VariantDecl
+    name Text
+    fields [FieldDecl]
+end
+
+data DataDecl
+    name Text
+    fields [FieldDecl]
+    line Int
+end
+
+data ChoiceDecl
+    name Text
+    variants [VariantDecl]
+    line Int
+end
+
+data ConstDecl
+    name Text
+    expr_id Int
+    line Int
+end
+
+data ParamDecl
+    name Text
+    ty Text
+end
+
+data RuleDecl
+    name Text
+    params [ParamDecl]
+    ret_ty Text
+    err_ty Text
+    body [Int]
+    line Int
+end
+
+data TestCase
+    expr_id Int
+    line Int
+    label Text
+end
+
+data ArmNode
+    pat_mod Text
+    pat_name Text
+    pat_binds [Text]
+    body [Int]
+    line Int
+end
+
+choice ExprKind
+    EInt(val Text)
+    EFloat(val Text)
+    EBool(val Bool)
+    EStr(val Text)
+    EFStr(lits [Text], parts [Int])
+    ENothing
+    ETodo
+    EIdent(name Text)
+    EList(items [Int])
+    EMap(keys [Int], vals [Int])
+    ECall(callee Int, args [Int], arg_names [Text])
+    EField(base Int, name Text)
+    EIndex(base Int, idx Int)
+    ESlice(base Int, start Int, end_idx Int)
+    EUnary(op Text, rhs Int)
+    ETry(inner Int)
+    EBinary(op Text, lhs Int, rhs Int)
+    EChain(ops [Text], exprs [Int])
+    ERange(lo Int, hi Int)
+end
+
+data ExprNode
+    kind ExprKind
+    line Int
+    ty Text
+end
+
+choice StmtKind
+    SAssign(target Int, op Text, val Int)
+    SExpr(expr Int)
+    SReturn(expr Int)
+    SBreak
+    SContinue
+    SIf(conds [Int], branches [[Int]], else_body [Int])
+    SWhile(cond Int, body [Int])
+    SEach(var_name Text, iter Int, body [Int])
+    SWhen(head Int, arms [ArmNode])
+end
+
+data StmtNode
+    kind StmtKind
+    line Int
+end
+
+data ProgramAst
+    uses [Text]
+    datas [DataDecl]
+    choices [ChoiceDecl]
+    consts [ConstDecl]
+    rules [RuleDecl]
+    tests [TestCase]
+    exprs [ExprNode]
+    stmts [StmtNode]
+    errors [Text]
+end
+
+data LoadedModule
+    name Text
+    prog ProgramAst
+end
+
+data ModuleBundle
+    modules [LoadedModule]
+    errors [Text]
+end

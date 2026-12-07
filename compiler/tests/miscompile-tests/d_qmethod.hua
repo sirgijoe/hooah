@@ -1,0 +1,6 @@
+rule rd(files fs.Read) Int fails fs.Error
+    a = files.read("a.txt")?.len
+    Pass(a)
+end
+>> rd(fs.fake_read({"a.txt": "hi"})) == Pass(2)
+>> rd(fs.fake_read({"b.txt": "hi"})).is_fail

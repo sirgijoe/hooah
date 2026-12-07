@@ -1,0 +1,75 @@
+use ast
+use parser
+use checker
+use codegen
+
+data LoadState
+    bundle ast.ModuleBundle
+    visited [Text]
+    visiting [Text]
+end
+
+rule _load_module(files fs.Read, mod_name Text, file_path Text, st LoadState) LoadState
+    if mod_name in st.visited
+        return st
+    end
+    if mod_name in st.visiting
+        st.bundle.errors.add(f"module cycle involving `{mod_name}`")
+        return st
+    end
+    st.visiting.add(mod_name)
+    src_res = files.read(file_path)
+    when src_res
+        Fail(_) =>
+            st.bundle.errors.add(f"cannot read module `{file_path}`")
+            return st
+        Pass(src) =>
+            prog = parser.parse(src)
+            each dep from prog.uses
+                if not (dep in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex"])
+                    st = _load_module(files, dep, f"{dep}.hua", st)
+                end
+            end
+            st.visited.add(mod_name)
+            st.bundle.modules.add(ast.LoadedModule(mod_name, prog))
+            each err from prog.errors
+                st.bundle.errors.add(f"{mod_name}: {err}")
+            end
+    end
+    st
+end
+
+rule main(sys) fails Text
+    if sys.args.len < 3
+        return Fail("usage: main.hua <build|test> <in.hua> <out.c>")
+    end
+    mode = sys.args[0]
+    in_path = sys.args[1]
+    out_path = sys.args[2]
+
+    base_dir = path.parent(in_path)
+    if base_dir == ""
+        base_dir = "."
+    end
+    entry_name = path.name(in_path)
+    st = LoadState(ast.ModuleBundle([ast.LoadedModule](), [Text]()), [Text](), [Text]())
+    st = _load_module(sys.files.read_only(base_dir), "entry", entry_name, st)
+    if st.bundle.errors.len > 0
+        each err from st.bundle.errors
+            sys.warn(err)
+        end
+        return Fail(f"{st.bundle.errors.len} error(s)")
+    end
+
+    bundle = checker.check_bundle(st.bundle)
+    if bundle.errors.len > 0
+        each err from bundle.errors
+            sys.warn(err)
+        end
+        return Fail(f"{bundle.errors.len} error(s)")
+    end
+
+    c_src = codegen.emit_bundle_c(bundle, mode)
+    sys.write(out_path, c_src).or_err(f"cannot write {out_path}")?
+    sys.print(f"compiled {in_path} ({bundle.modules.len} module(s)) -> {out_path}")
+end

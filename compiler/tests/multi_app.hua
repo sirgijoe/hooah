@@ -1,0 +1,35 @@
+use multi_core
+
+rule summarize(t multi_core.Task, s multi_core.State) Text
+    sc = multi_core.score(t)
+    when s
+        multi_core.Open => return f"{t.title}:open:{sc}"
+        multi_core.Closed(why) => return f"{t.title}:closed:{why}"
+    end
+    ""
+end
+
+rule cap_check() [Text]
+    out = io.fake_out()
+    out.print(["x", "y"])
+    out.printed()
+end
+
+>> summarize(multi_core.Task("a", 2), multi_core.Open) == "a:open:12"
+>> summarize(multi_core.Task("b", 1), multi_core.Closed("done")) == "b:closed:done"
+>> path.ext(path.join("dir", "main.hua")) == ".hua"
+>> time.iso(time.from_ms(0)) == "1970-01-01T00:00:00Z"
+>> cap_check() == ["x", "y"]
+>> fs.fake_read({"a.txt": "hi"}).read("a.txt") == Pass("hi")
+>> rand.fake(7).int(1, 6) >= 1
+>> json.emit(multi_core.Task("a", 2)) == "{\"title\":\"a\",\"weight\":2}"
+
+rule main(sys)
+    t = multi_core.Task("ship", 7)
+    sys.print(summarize(t, multi_core.Open))
+    sys.print(json.emit(t))
+    sys.print(time.iso(time.from_ms(86400000)))
+    r = sys.random
+    roll = r.int(1, 6)
+    sys.print(f"roll={roll}")
+end

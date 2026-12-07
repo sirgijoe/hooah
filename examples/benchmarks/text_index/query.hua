@@ -1,0 +1,34 @@
+use tokenizer
+
+rule search_word(idx tokenizer.Index, term Text) [Int]
+    nt = tokenizer.normalize_word(term)
+    if nt == "" or not (nt in idx.postings)
+        return [Int]()
+    end
+    idx.postings[nt]
+end
+
+rule score_doc(d tokenizer.Doc, terms [Text]) Int
+    score = 0
+    each t from terms
+        nt = tokenizer.normalize_word(t)
+        if nt in d.counts
+            score += d.counts[nt]
+        end
+    end
+    score
+end
+
+rule top_titles(idx tokenizer.Index, query_line Text) [Text]
+    qterms = query_line.words
+    hits = [Text]()
+    each d from idx.docs
+        sc = score_doc(d, qterms)
+        if sc > 0
+            hits.add(f"{d.id}:{d.title}:{sc}")
+        end
+    end
+    hits
+end
+
+>> top_titles(tokenizer.index_doc(tokenizer.Index([tokenizer.Doc](), {Text: [Int]}()), 10, "Compiler", "hooah compiler self hosting compiler", ["core"]), "compiler").join("|") == "10:Compiler:2"

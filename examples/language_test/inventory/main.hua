@@ -1,0 +1,193 @@
+// inventory: apply sales and restocks to a stock list, report value and rejects.
+
+record Item
+    sku Text
+    name Text
+    qty Int
+    price Float
+
+enum Kind
+    Sale
+    Restock
+
+record Tx
+    kind Kind
+    sku Text
+    qty Int
+
+record Reject
+    file Text
+    line Int
+    reason Text
+
+record Stock
+    items {Text: Item}
+    rejects [Reject]
+    applied Int
+
+record Row
+    sku Text
+    name Text
+    qty Int
+    value Float
+
+enum TxError
+    UnknownItem(sku Text) f"unknown item {sku}"
+    NotEnough(sku Text, have Int, want Int) f"cannot sell {want} of {sku}: only {have} in stock"
+
+INV_FILE = "inventory.csv"
+TX_FILE = "transactions.txt"
+
+>> ("mug, Blue Mug, 4, 12.5") == Ok(Item("mug", "Blue Mug", 4, 12.5))
+>> ("mug,Blue Mug,four,12.5") == Err("bad quantity: four")
+>> ("mug,Blue Mug") == Err("expected 4 fields, found 2")
+>> ("mug,Blue Mug,-1,2") == Err("negative quantity: -1")
+fn parse_item(txt Text) Item!Text
+    parts = txt.split(",")
+    if parts.len != 4
+        return Err(f"expected 4 fields, found {parts.len}")
+    sku = parts[0].trim
+    name = parts[1].trim
+    if sku.is_empty
+        return Err("empty sku")
+    qty = Int(parts[2].trim).ok_or(f"bad quantity: {parts[2].trim}")?
+    price = Float(parts[3].trim).ok_or(f"bad price: {parts[3].trim}")?
+    if qty < 0
+        return Err(f"negative quantity: {qty}")
+    if price < 0
+        return Err(f"negative price: {price}")
+    Ok(Item(sku, name, qty, price))
+
+>> ("sale, mug, 2") == Ok(Tx(Sale, "mug", 2))
+>> ("RESTOCK,bowl,10") == Ok(Tx(Restock, "bowl", 10))
+>> ("steal,mug,2") == Err("unknown action: steal")
+>> ("sale,mug,0") == Err("quantity must be positive: 0")
+>> parse_tx("sale mug 2").is_err
+fn parse_tx(txt Text) Tx!Text
+    parts = txt.split(",")
+    if parts.len != 3
+        return Err(f"expected 3 fields, found {parts.len}")
+    kind = match parts[0].trim.lower
+        "sale" => Sale
+        "restock" => Restock
+        other => return Err(f"unknown action: {other}")
+    sku = parts[1].trim
+    qty = Int(parts[2].trim).ok_or(f"bad quantity: {parts[2].trim}")?
+    if qty <= 0
+        return Err(f"quantity must be positive: {qty}")
+    Ok(Tx(kind, sku, qty))
+
+fn _skip(row Text) Bool
+    row.is_empty or row.starts_with("#")
+
+>> load_stock("sku,name,qty,price\nmug,Mug,3,2.0\nbad line\nmug,Mug,1,1").rejects.len == 2
+>> load_stock("mug,Mug,3,2.0\n\n# note\nbowl,Bowl,1,9").items.keys == ["mug", "bowl"]
+fn load_stock(txt Text) Stock
+    stock = Stock({}, [], 0)
+    num = 0
+    for line in txt.lines
+        num += 1
+        row = line.trim
+        if _skip(row)
+            continue
+        if num == 1 and row.lower.starts_with("sku")
+            continue
+        match parse_item(row)
+            Err(msg) => stock.rejects.add(Reject(INV_FILE, num, msg))
+            Ok(item) =>
+                if item.sku in stock.items
+                    stock.rejects.add(Reject(INV_FILE, num, f"duplicate item {item.sku}"))
+                else
+                    stock.items[item.sku] = item
+    stock
+
+>> ({"mug": Item("mug", "Mug", 3, 2.0)}, Tx(Sale, "mug", 5)) == Err(NotEnough("mug", 3, 5))
+>> ({"mug": Item("mug", "Mug", 3, 2.0)}, Tx(Sale, "cup", 1)) == Err(UnknownItem("cup"))
+>> ({"mug": Item("mug", "Mug", 3, 2.0)}, Tx(Restock, "mug", 2)) == Ok({"mug": Item("mug", "Mug", 5, 2.0)})
+fn apply_tx(items {Text: Item}, tx Tx) {Text: Item}!TxError
+    item = items.get(tx.sku).ok_or(UnknownItem(tx.sku))?
+    match tx.kind
+        Sale =>
+            if tx.qty > item.qty
+                return Err(NotEnough(tx.sku, item.qty, tx.qty))
+            item.qty -= tx.qty
+        Restock => item.qty += tx.qty
+    items[tx.sku] = item
+    Ok(items)
+
+>> apply_all(load_stock("mug,Mug,3,2.0"), "sale,mug,1\nsale,mug,9\nnope\nrestock,cup,1").applied == 1
+>> apply_all(load_stock("mug,Mug,3,2.0"), "sale,mug,1\nsale,mug,9\nnope\nrestock,cup,1").rejects.len == 3
+fn apply_all(stock Stock, txt Text) Stock
+    num = 0
+    for line in txt.lines
+        num += 1
+        row = line.trim
+        if _skip(row)
+            continue
+        match parse_tx(row)
+            Err(msg) => stock.rejects.add(Reject(TX_FILE, num, msg))
+            Ok(tx) => match apply_tx(stock.items, tx)
+                Err(e) => stock.rejects.add(Reject(TX_FILE, num, Text(e)))
+                Ok(next) =>
+                    stock.items = next
+                    stock.applied += 1
+    stock
+
+>> ({"a": Item("a", "A", 2, 1.5), "b": Item("b", "B", 1, 10)}) == [Row("b", "B", 1, 10.0), Row("a", "A", 2, 3.0)]
+fn report_rows(items {Text: Item}) [Row]
+    rows = []
+    for item in items.values
+        rows.add(Row(item.sku, item.name, item.qty, item.qty * item.price))
+    rows.sorted(.value, desc)
+
+>> ([Row("b", "B", 1, 10.0), Row("a", "A", 2, 3.0)]) == 13.0
+fn total_value(rows [Row]) Float
+    total = 0.0
+    for row in rows
+        total += row.value
+    total
+
+>> (Row("mug", "Blue Mug", 4, 50.0)) == "mug     Blue Mug            4     50.00"
+fn format_row(row Row) Text
+    sku = row.sku.pad_end(8, " ")
+    name = row.name.pad_end(16, " ")
+    qty = Text(row.qty).pad_start(5, " ")
+    value = row.value.fixed(2).pad_start(10, " ")
+    f"{sku}{name}{qty}{value}"
+
+fn _report(out io.Out, stock Stock)
+    rows = report_rows(stock.items)
+    out.print("STOCK REPORT (highest value first)")
+    out.print("sku     name              qty     value")
+    for row in rows
+        out.print(format_row(row))
+        if row.qty == 0
+            out.print("        ^ out of stock")
+    out.print(f"Items: {rows.len}   Transactions applied: {stock.applied}   Total value: {total_value(rows).fixed(2)}")
+    out.print("")
+    if stock.rejects.is_empty
+        out.print("No rejected lines.")
+        return
+    out.print(f"REJECTED LINES ({stock.rejects.len})")
+    for rej in stock.rejects
+        out.print(f"{rej.file}:{rej.line}: {rej.reason}")
+
+>> _read(fs.fake_read({"a.txt": "hi"}), "a.txt") == Ok("hi")
+>> _read(fs.fake_read({"a.txt": "hi"}), "b.txt") == Err("cannot read b.txt")
+fn _read(files fs.Read, name Text) Text!Text
+    files.read(name).or_err(f"cannot read {name}")
+
+fn main(sys)
+    files = sys.files.read_only(".")
+    inv_txt = match _read(files, INV_FILE)
+        Ok(body) => body
+        Err(msg) =>
+            sys.warn(msg)
+            return
+    tx_txt = match _read(files, TX_FILE)
+        Ok(body) => body
+        Err(msg) =>
+            sys.warn(msg)
+            return
+    stock = apply_all(load_stock(inv_txt), tx_txt)
+    _report(sys.out, stock)

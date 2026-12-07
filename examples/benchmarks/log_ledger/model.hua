@@ -1,0 +1,48 @@
+choice Severity
+    Info
+    Warn
+    Fatal(code Int, detail Text)
+end
+
+data LogEntry
+    id Text
+    service Text
+    sev Severity
+    ms Int
+    dur_ms Int
+end
+
+data ServiceStat
+    service Text
+    total Int
+    errors Int
+    total_dur Int
+end
+
+rule sev_tag(s Severity) Text
+    when s
+        Info => "INFO"
+        Warn => "WARN"
+        Fatal(c, d) => f"ERR({c}:{d})"
+    end
+end
+
+rule is_err(s Severity) Bool
+    when s
+        Fatal(_, _) => true
+        _ => false
+    end
+end
+
+rule avg_ms(st ServiceStat) Float
+    if st.total == 0
+        return 0.0
+    end
+    (st.total_dur / st.total).round(2)
+end
+
+>> sev_tag(Info) == "INFO"
+>> sev_tag(Fatal(503, "timeout")) == "ERR(503:timeout)"
+>> is_err(Warn) == false
+>> is_err(Fatal(500, "boom")) == true
+>> avg_ms(ServiceStat("api", 3, 1, 100)) == 33.33

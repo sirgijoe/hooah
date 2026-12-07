@@ -1,0 +1,88 @@
+// missionboard: a model of the job runner of an AI agent.
+// Usage: hua run main.hua --files DIR --fake-random SEED
+// Reads DIR/config.txt and DIR/missions.txt, plans and simulates the missions,
+// prints a summary and writes the report file named in the config.
+use core
+use loader
+use planner
+use runner
+use summary
+
+CONFIG_FILE = "config.txt"
+MISSIONS_FILE = "missions.txt"
+
+enum BoardError
+    Unreadable(name Text) f"cannot read {name}"
+    Unwritable(name Text) f"cannot write {name}"
+    NothingToRun(name Text) f"{name} has no valid mission"
+
+fn _section(out io.Out, title Text)
+    out.print("")
+    out.print(f"== {title} ==")
+
+fn _print_all(out io.Out, lines [Text])
+    for line in lines
+        out.print(line)
+
+fn _print_issues(out io.Out, issues [core.Issue])
+    if issues.is_empty
+        return
+    _section(out, f"Rejected lines and warnings ({issues.len})")
+    for issue in issues
+        out.print("  " + core.issue_text(issue))
+
+// A missing config is not fatal: the defaults are used and the fact is reported.
+>> _config(fs.fake_read({}), "config.txt").issues == [core.Issue("config.txt", 0, "not found; using the default settings")]
+>> _config(fs.fake_read({"config.txt": "step_ticks = 4"}), "config.txt").cfg.step_ticks == 4
+fn _config(files fs.Read, name Text) loader.ConfigLoad
+    match files.read(name)
+        Ok(body) => loader.load_config(body, name)
+        Err(_) => loader.ConfigLoad(core.default_config(), [core.Issue(name, 0, "not found; using the default settings")])
+
+>> _missions(fs.fake_read({}), "m.txt") == Err(Unreadable("m.txt"))
+>> _missions(fs.fake_read({"m.txt": "# nothing\nrubbish"}), "m.txt") == Err(NothingToRun("m.txt"))
+>> _missions(fs.fake_read({"m.txt": "a | A | 1 | - | 2 | 0 | write"}), "m.txt").is_ok
+fn _missions(files fs.Read, name Text) loader.Loaded!BoardError
+    body = files.read(name).or_err(Unreadable(name))?
+    loaded = loader.load_missions(body, name)
+    if loaded.missions.is_empty and loaded.issues.is_empty
+        return Err(NothingToRun(name))
+    if loaded.missions.is_empty and not body.contains("|")
+        return Err(NothingToRun(name))
+    Ok(loaded)
+
+// The whole job on fakes: two good missions, one bad line, no failures.
+>> _board(fs.fake({"missions.txt": "a | A | 1 | - | 2 | 0 | write\nb | B | 1 | a | 2 | 0 | picture\nbad"}), io.fake_out(), rand.fake(1)).is_err == false
+>> _board(fs.fake({}), io.fake_out(), rand.fake(1)) == Err(Unreadable("missions.txt"))
+fn _board(files fs.Files, out io.Out, dice rand.Source) !BoardError
+    source = files.read_only(".")
+    cfg_load = _config(source, CONFIG_FILE)
+    loaded = _missions(source, MISSIONS_FILE)?
+    cfg = cfg_load.cfg
+    plan = planner.make_plan(loaded.missions)
+    issues = cfg_load.issues.concat(loaded.issues).concat(planner.plan_issues(plan))
+    sim = runner.run_all(loaded.missions, plan, cfg, dice)
+    report = summary.build(loaded.missions, plan, sim, cfg, issues)
+
+    out.print("MISSION BOARD")
+    out.print(f"step failure chance: write {cfg.fail_write}%, picture {cfg.fail_picture}%, command {cfg.fail_command}%")
+    out.print(f"backoff: {cfg.backoff_base} ticks doubling up to {cfg.backoff_cap}; one step = {cfg.step_ticks} ticks")
+    _print_issues(out, issues)
+    _section(out, "Run order")
+    out.print("  " + plan.order.join(" > "))
+    _section(out, "Missions")
+    _print_all(out, summary.table_lines(report.missions))
+    _section(out, "Totals per kind")
+    _print_all(out, summary.totals_lines(report.totals))
+    _section(out, "Time line")
+    _print_all(out, summary.timeline_lines(report.timeline))
+    out.print("")
+    out.print(summary.headline(report.counts, report.finished_at))
+
+    files.write(cfg.report, json.emit_pretty(report) + "\n").or_err(Unwritable(cfg.report))?
+    out.print(f"wrote {cfg.report}")
+
+fn main(sys)
+    match _board(sys.files, sys.out, sys.random)
+        Ok(_) => return
+        Err(e) => sys.warn(f"missionboard: {e}")

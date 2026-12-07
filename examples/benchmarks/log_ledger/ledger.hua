@@ -1,0 +1,99 @@
+use model
+use time
+use rand
+use json
+
+rule parse_severity(tag Text, detail Text) model.Severity fails Text
+    when tag
+        "INFO" => return Pass(model.Info)
+        "WARN" => return Pass(model.Warn)
+        "ERR" =>
+            parts = detail.split(":")
+            if parts.len < 2 or not parts[0].is_digits
+                return Fail(f"bad err detail `{detail}`")
+            end
+            code = Int(parts[0]).ok_or("bad int")?
+            return Pass(model.Fatal(code, parts[1]))
+        _ => return Fail(f"unknown severity `{tag}`")
+    end
+end
+
+rule parse_line(id Text, raw Text) model.LogEntry fails Text
+    cols = raw.trim.split("|")
+    if cols.len < 4
+        return Fail(f"expected 4+ columns in `{raw}`")
+    end
+    svc = cols[0].trim
+    tag = cols[1].trim
+    ms = Int(cols[2].trim).ok_or(f"bad ms `{cols[2]}`")?
+    dur = Int(cols[3].trim).ok_or(f"bad dur `{cols[3]}`")?
+    detail = ""
+    if cols.len >= 5
+        detail = cols[4].trim
+    end
+    sev = parse_severity(tag, detail)?
+    Pass(model.LogEntry(id, svc, sev, ms, dur))
+end
+
+rule aggregate(entries [model.LogEntry]) {Text: model.ServiceStat}
+    stats = {Text: model.ServiceStat}()
+    each e from entries
+        if not (e.service in stats)
+            stats[e.service] = model.ServiceStat(e.service, 0, 0, 0)
+        end
+        stats[e.service].total += 1
+        stats[e.service].total_dur += e.dur_ms
+        if model.is_err(e.sev)
+            stats[e.service].errors += 1
+        end
+    end
+    stats
+end
+
+rule format_report(entries [model.LogEntry], stats {Text: model.ServiceStat}) Text
+    rows = [Text]()
+    each k from stats.keys
+        st = stats[k]
+        avg = model.avg_ms(st).fixed(2)
+        rows.add(f"{st.service}: total={st.total} err={st.errors} avg_ms={avg}")
+    end
+    first_iso = "none"
+    if entries.len > 0
+        first_iso = time.iso(time.from_ms(entries[0].ms))
+    end
+    payload = {
+        "count": entries.len,
+        "first_ts": first_iso,
+        "services": rows
+    }
+    json.emit(payload)
+end
+
+rule generate_entries(seed Int, count Int, clock time.Clock) [model.LogEntry]
+    rng = rand.fake(seed)
+    svcs = ["auth", "api", "worker"]
+    out = [model.LogEntry]()
+    base_ms = clock.now_ms
+    each i from 0..count
+        id_num = rng.int(1000, 9999)
+        svc = rng.pick(svcs)
+        svc_resolved = svc.or("api")
+        kind_roll = rng.int(0, 4)
+        sev = model.Info
+        if kind_roll == 3
+            sev = model.Warn
+        else if kind_roll == 4
+            sev = model.Fatal(502, "upstream")
+        end
+        dur = rng.int(5, 250)
+        ts = base_ms + (i * 1500)
+        out.add(model.LogEntry(f"ev-{id_num}", svc_resolved, sev, ts, dur))
+    end
+    out
+end
+
+>> parse_severity("INFO", "") == Pass(model.Info)
+>> parse_severity("ERR", "404:missing") == Pass(model.Fatal(404, "missing"))
+>> parse_severity("BAD", "") == Fail("unknown severity `BAD`")
+>> parse_line("1", "api|INFO|1700000000000|25").is_pass == true
+>> parse_line("2", "bad").is_fail == true

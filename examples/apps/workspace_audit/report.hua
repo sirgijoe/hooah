@@ -1,0 +1,101 @@
+// Multi-format report rendering (CLI summary table, CSV, pretty JSON) and AI triage.
+
+use ai
+use csv
+use json
+use model
+
+choice TriageTag
+    Safe
+    Review
+    FixFirst
+end
+
+rule triage_text(tag TriageTag) Text
+    when tag
+        Safe => "SAFE"
+        Review => "REVIEW"
+        FixFirst => "FIX_FIRST"
+    end
+end
+
+rule render_table(bundle model.AuditBundle) [Text]
+    out = []
+    out.add(f"=== Hooah Workspace Audit ({bundle.generated_iso}) ===")
+    out.add(f"Files: {bundle.total_files} | Code LOC: {bundle.total_loc} | Rules: {bundle.total_rules} | >> Tests: {bundle.total_tests}")
+    out.add(f"Status: {bundle.clean} CLEAN, {bundle.warnings} WARN, {bundle.blockers} BLOCKER")
+    if not bundle.cycle_notes.is_empty
+        out.add("Dependency notes:")
+        each note from bundle.cycle_notes
+            out.add(f"  - {note}")
+        end
+    end
+    out.add("Module           Sev     LOC  Rules  Tests  Risk  Deps")
+    each r from bundle.reports
+        mcol = r.module_name.pad_start(15, " ")
+        scol = r.severity.pad_start(7, " ")
+        lcol = Text(r.loc).pad_start(5, " ")
+        rcol = Text(r.rule_count).pad_start(6, " ")
+        tcol = Text(r.test_count).pad_start(6, " ")
+        kcol = Text(r.risk_score).pad_start(5, " ")
+        deps_txt = if_deps(r.deps)
+        out.add(f"{mcol} {scol} {lcol} {rcol} {tcol} {kcol}  {deps_txt}")
+        each fmsg from r.findings
+            out.add(f"    * {fmsg}")
+        end
+    end
+    out
+end
+
+rule if_deps(deps [Text]) Text
+    if deps.is_empty
+        return "-"
+    end
+    deps.join(",")
+end
+
+rule render_csv(bundle model.AuditBundle) Text
+    rows = [["module", "severity", "loc", "rules", "tests", "untested_public", "s2_leaks", "block_balance", "risk"]]
+    each r from bundle.reports
+        rows.add([
+            r.module_name,
+            r.severity,
+            Text(r.loc),
+            Text(r.rule_count),
+            Text(r.test_count),
+            Text(r.untested_public),
+            Text(r.s2_leaks),
+            Text(r.block_balance),
+            Text(r.risk_score),
+        ])
+    end
+    csv.emit(rows)
+end
+
+rule render_json(bundle model.AuditBundle) Text
+    json.emit_pretty(bundle)
+end
+
+rule triage_module(m ai.Model, rep model.ModuleReport) TriageTag fails ai.Error
+    prompt = f"Classify Hooah module {rep.module_name}: sev={rep.severity}, loc={rep.loc}, leaks={rep.s2_leaks}, balance={rep.block_balance}, untested={rep.untested_public}. Choose Safe, Review, or FixFirst."
+    m.ask<TriageTag>(prompt)
+end
+
+rule _test_render_and_triage() Bool
+    r = model.ModuleReport("parser", "parser.hua", 200, 10, 2, 1, 5, 4, 6, 0, 0, 0, 0, "CLEAN", ["ast"], [])
+    b = model.AuditBundle("2026-12-05T12:00:00Z", 1, 200, 5, 6, 0, 0, 1, [], [r])
+    tbl = render_table(b)
+    csv_txt = render_csv(b)
+    js_txt = render_json(b)
+    m = ai.fake(["\"Safe\""])
+    tag_ok = false
+    when triage_module(m, r)
+        Pass(tag) => tag_ok = (tag == Safe)
+        Fail(_) => tag_ok = false
+    end
+    tbl.len >= 5 and csv_txt.contains("parser,CLEAN,200,5,6") and js_txt.contains("\"total_files\": 1") and tag_ok
+end
+
+>> if_deps([]) == "-"
+>> if_deps(["a", "b"]) == "a,b"
+>> _test_render_and_triage() == true

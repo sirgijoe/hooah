@@ -1,0 +1,200 @@
+// summary: turn the finished simulation into rows, totals, a printed table and report.json.
+use core
+use planner
+use runner
+
+record Row
+    id Text
+    title Text
+    kind Text
+    priority Int
+    depth Int
+    state Text
+    reason Text
+    attempts Int
+    steps_done Int
+    steps_planned Int
+    started Int
+    ended Int
+    waited Int
+
+record KindTotal
+    kind Text
+    missions Int
+    done Int
+    failed Int
+    skipped Int
+    attempts Int
+    steps_done Int
+    ticks Int
+
+record Counts
+    done Int
+    failed Int
+    skipped Int
+
+record Report
+    config core.Config
+    order [Text]
+    cycles [[Text]]
+    rejected [core.Issue]
+    missions [Row]
+    totals [KindTotal]
+    counts Counts
+    finished_at Int
+    timeline [core.Event]
+
+>> (core.sample("a", 4, []), core.Run("a", core.Failed("boom"), 2, 1, 5, 9, 2), 1) == Row("a", "Mission a", "write", 4, 1, "failed", "boom", 2, 1, 3, 5, 9, 2)
+>> make_row(core.sample("a", 4, []), core.Run("a", core.Done, 1, 3, 0, 3, 0), 0).state == "done"
+fn make_row(mission core.Mission, run core.Run, depth Int) Row
+    Row(
+        id: mission.id,
+        title: mission.title,
+        kind: core.kind_name(mission.kind),
+        priority: mission.priority,
+        depth: depth,
+        state: core.state_name(run.state),
+        reason: core.state_reason(run.state),
+        attempts: run.attempts,
+        steps_done: run.steps_done,
+        steps_planned: mission.steps,
+        started: run.started,
+        ended: run.ended,
+        waited: run.waited,
+    )
+
+// Every id the plan knows, in the order shown: run order, then cycles, then blocked.
+>> (planner.Plan(["d"], [["a", "b"]], ["c"])) == ["d", "a", "b", "c"]
+>> (planner.Plan([], [], [])) == []
+fn shown_order(plan planner.Plan) [Text]
+    ids = plan.order
+    for cycle in plan.cycles
+        ids = ids.concat(cycle)
+    ids.concat(plan.blocked)
+
+>> make_rows([core.sample("a", 1, []), core.sample("b", 1, ["a"])], planner.Plan(["a", "b"], [], []), runner.run_all([core.sample("a", 1, []), core.sample("b", 1, ["a"])], planner.Plan(["a", "b"], [], []), core.flat_config(0), rand.fake(1))).len == 2
+>> make_rows([core.sample("a", 1, []), core.sample("b", 1, ["a"])], planner.Plan(["a", "b"], [], []), runner.run_all([core.sample("a", 1, []), core.sample("b", 1, ["a"])], planner.Plan(["a", "b"], [], []), core.flat_config(0), rand.fake(1)))[1].depth == 1
+>> make_rows([], planner.Plan(["ghost"], [], []), runner.Sim(0, {}, [])) == []
+fn make_rows(missions [core.Mission], plan planner.Plan, sim runner.Sim) [Row]
+    table = core.by_id(missions)
+    depth = planner.depths(missions, plan.order)
+    rows = []
+    for id in shown_order(plan)
+        mission = match table.get(id)
+            Some(found) => found
+            None => continue
+        run = match sim.runs.get(id)
+            Some(found) => found
+            None => continue
+        rows.add(make_row(mission, run, depth.get(id).or(0)))
+    rows
+
+fn _row(id Text, kind Text, state Text) Row
+    Row(id, title: id, kind, priority: 5, depth: 0, state, reason: "", attempts: 2, steps_done: 3, steps_planned: 3, started: 10, ended: 14, waited: 1)
+
+>> ([_row("a", "write", "done"), _row("b", "write", "failed"), _row("c", "picture", "skipped")]) == Counts(1, 1, 1)
+>> ([]) == Counts(0, 0, 0)
+fn count_states(rows [Row]) Counts
+    counts = Counts(0, 0, 0)
+    for row in rows
+        match row.state
+            "done" => counts.done += 1
+            "failed" => counts.failed += 1
+            "skipped" => counts.skipped += 1
+            _ => continue
+    counts
+
+// One total per kind, in the fixed order write, picture, command; kinds with no mission too.
+>> kind_totals([_row("a", "write", "done"), _row("b", "write", "failed"), _row("c", "picture", "skipped")])[0] == KindTotal("write", 2, 1, 1, 0, 4, 6, 8)
+>> kind_totals([_row("a", "write", "done"), _row("b", "write", "failed"), _row("c", "picture", "skipped")])[1].skipped == 1
+>> kind_totals([])[2] == KindTotal("command", 0, 0, 0, 0, 0, 0, 0)
+fn kind_totals(rows [Row]) [KindTotal]
+    totals = []
+    for kind in core.KINDS
+        total = KindTotal(kind, 0, 0, 0, 0, 0, 0, 0)
+        mine = []
+        for row in rows
+            if row.kind == kind
+                mine.add(row)
+                total.attempts += row.attempts
+                total.steps_done += row.steps_done
+                total.ticks += row.ended - row.started
+        counts = count_states(mine)
+        total.missions = mine.len
+        total.done = counts.done
+        total.failed = counts.failed
+        total.skipped = counts.skipped
+        totals.add(total)
+    totals
+
+>> (10, 14) == "10-14"
+>> (7, 7) == "7"
+fn span(started Int, ended Int) Text
+    if started == ended
+        return Text(started)
+    f"{started}-{ended}"
+
+>> row_line(_row("m1", "write", "done")).words == ["m1", "m1", "write", "p5", "done", "2", "3/3", "10-14"]
+>> row_line(_row("m1", "write", "done")).index_of("write") == Some(36)
+fn row_line(row Row) Text
+    id = core.fit(row.id, 10)
+    title = core.fit(row.title, 26)
+    kind = core.fit(row.kind, 8)
+    state = core.fit(row.state, 8)
+    tries = core.right(row.attempts, 3)
+    steps = f"{row.steps_done}/{row.steps_planned}".pad_start(7, " ")
+    ticks = core.fit(span(row.started, row.ended), 8)
+    f"{id}{title}{kind} p{row.priority}  {state}{tries}{steps}   {ticks}  {row.reason}"
+
+>> table_lines([_row("m1", "write", "done")]).len == 3
+>> table_lines([])[0].starts_with("id ")
+fn table_lines(rows [Row]) [Text]
+    head = core.fit("id", 10) + core.fit("title", 26) + core.fit("kind", 8) + " pri " + core.fit("state", 8) + "try  steps   ticks     reason"
+    lines = [head, "-".repeat(head.len)]
+    for row in rows
+        lines.add(row_line(row).trim_end)
+    lines
+
+>> (KindTotal("write", 2, 1, 1, 0, 4, 6, 8)) == "write        2     1     1     0     4     6     8"
+fn total_line(total KindTotal) Text
+    nums = [total.missions, total.done, total.failed, total.skipped, total.attempts, total.steps_done, total.ticks]
+    line = core.fit(total.kind, 8)
+    for num in nums
+        line += core.right(num, 6)
+    line
+
+>> totals_lines([KindTotal("write", 2, 1, 1, 0, 4, 6, 8)]).len == 2
+fn totals_lines(totals [KindTotal]) [Text]
+    lines = ["kind     count  done  fail  skip tries steps ticks"]
+    for total in totals
+        lines.add(total_line(total))
+    lines
+
+>> ([core.Event(3, "a", "started"), core.Event(12, "b", "done")]) == ["  t=  3  a           started", "  t= 12  b           done"]
+fn timeline_lines(events [core.Event]) [Text]
+    lines = []
+    for event in events
+        lines.add(f"  t={core.right(event.tick, 3)}  {core.fit(event.mission, 10)}  {event.what}")
+    lines
+
+>> (Counts(3, 1, 2), 40) == "6 missions: 3 done, 1 failed, 2 skipped; finished at tick 40"
+fn headline(counts Counts, tick Int) Text
+    all = counts.done + counts.failed + counts.skipped
+    f"{all} missions: {counts.done} done, {counts.failed} failed, {counts.skipped} skipped; finished at tick {tick}"
+
+>> build([], planner.Plan([], [], []), runner.Sim(0, {}, []), core.default_config(), []).counts == Counts(0, 0, 0)
+>> build([core.sample("a", 1, [])], planner.Plan(["a"], [], []), runner.run_all([core.sample("a", 1, [])], planner.Plan(["a"], [], []), core.flat_config(0), rand.fake(1)), core.flat_config(0), []).finished_at == 3
+>> json.emit(build([], planner.Plan([], [], []), runner.Sim(0, {}, []), core.default_config(), []).counts) == "{\"done\":0,\"failed\":0,\"skipped\":0}"
+fn build(missions [core.Mission], plan planner.Plan, sim runner.Sim, cfg core.Config, rejected [core.Issue]) Report
+    rows = make_rows(missions, plan, sim)
+    Report(
+        config: cfg,
+        order: plan.order,
+        cycles: plan.cycles,
+        rejected: rejected,
+        missions: rows,
+        totals: kind_totals(rows),
+        counts: count_states(rows),
+        finished_at: sim.tick,
+        timeline: sim.events,
+    )

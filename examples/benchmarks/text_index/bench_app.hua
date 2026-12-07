@@ -1,0 +1,29 @@
+use tokenizer
+use query
+
+rule build_synthetic_corpus(n Int) tokenizer.Index
+    idx = tokenizer.Index([tokenizer.Doc](), {Text: [Int]}())
+    phrases = [
+        "hooah native compiler self hosting pipeline",
+        "copy on write runtime fast value semantics",
+        "deterministic clock and fake fs test harness",
+        "json parser emitter integer div decimal round"
+    ]
+    each i from 0..n
+        p = phrases[i % phrases.len]
+        body = f"{p} doc{i} step{i div 2}"
+        idx = tokenizer.index_doc(idx, i, f"Doc-{i}", body, [f"batch-{i % 3}"])
+    end
+    idx
+end
+
+>> build_synthetic_corpus(20).docs.len == 20
+>> query.search_word(build_synthetic_corpus(20), "compiler").len == 5
+
+rule main(sys)
+    idx = build_synthetic_corpus(400)
+    comp_hits = query.search_word(idx, "compiler")
+    cow_hits = query.search_word(idx, "copy")
+    top = query.top_titles(idx, "compiler self")
+    sys.print(f"indexed_docs={idx.docs.len} vocab={idx.postings.keys.len} compiler_hits={comp_hits.len} cow_hits={cow_hits.len} matched_docs={top.len}")
+end

@@ -1,0 +1,12 @@
+rule main(sys)
+    total = 0
+    each i from 0..500000
+        x = (i * 1103515 + 12345) % 1000000007
+        total = (total + (x div 7)) % 1000000007
+    end
+    acc = 0.0
+    each j from 0..200000
+        acc += Float(j % 97) / 13.0
+    end
+    sys.print(f"{total} {acc.floor}")
+end

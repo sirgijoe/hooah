@@ -1,0 +1,181 @@
+// Port of joeai/suggest.py (joe-ai, GPL-3.0): better-model suggestions by graphics memory.
+// not ported (needs: OS integration / file layer / engine log): vram (reads the GPU), _read (file read; its JSON part is read_suggestions), note (writes suggestions.json, logs through the engine), pending, forget (file write; its map edit is forget_key)
+// Issues are records; a missing optional key in Joe's dicts is "" (pack, style, base) or false (optional, recommended).
+
+use json
+
+NEEDS_GB = {"pack:bg": 2, "pack:upscale": 2, "pack:edit": 12, "pack:music": 6, "pack:sfx": 4, "pack:flux2": 8, "pack:sketch": 8, "pack:illusion": 8, "pack:video-restyle": 12, "pack:3d": 8, "video-turbo": 8}
+BASE_GB = {"sdxl": 8, "sd15": 4, "flux": 12}
+
+data Issue
+    id Text
+    pack Text
+    style Text
+    base Text
+    text Text
+    optional Bool
+    recommended Bool
+end
+
+data Entry
+    why Text
+    times Int
+    last Text
+end
+
+>> ("pack:flux2", "") == 8.0
+>> ("video-turbo", "") == 8.0
+>> ("pack:nothing", "") == 0.0
+>> ("style:anime", "") == 8.0
+>> ("style:anime", "sd15") == 4.0
+>> ("style:anime", "flux") == 12.0
+>> ("style:anime", "other") == 8.0
+rule needs_gb(key Text, base Text) Float
+    if key.starts_with("style:")
+        pick = base
+        if base.is_empty
+            pick = "sdxl"
+        end
+        return Float(BASE_GB.get(pick).or(8))
+    end
+    Float(NEEDS_GB.get(key).or(0))
+end
+
+>> ("pack:flux2", 12.0, "") == true
+>> ("pack:flux2", 8.0, "") == true
+>> ("pack:flux2", 6.0, "") == false
+>> ("pack:flux2", 0.0, "") == false
+>> ("pack:unknown", 1.0, "") == true
+>> ("style:anime", 6.0, "sd15") == true
+rule fits(key Text, gb Float, base Text) Bool
+    gb > 0.0 and gb >= needs_gb(key, base)
+end
+
+// Python's {x:g} for card sizes: 12.0 -> "12", 3.5 -> "3.5"
+>> (12.0) == "12"
+>> (3.5) == "3.5"
+>> (0.0) == "0"
+rule _g(x Float) Text
+    if x == Float(x.floor)
+        return Text(x.floor)
+    end
+    Text(x)
+end
+
+// the log line note() writes once per run
+>> ("FLUX.2", "sharper text", 12.0, "Setup > Start here") == "  Tip: FLUX.2 would do this better (sharper text). It suits this PC's 12 GB graphics card; Setup > Start here offers it."
+rule tip_text(label Text, why Text, gb Float, where Text) Text
+    f"  Tip: {label} would do this better ({why}). It suits this PC's {_g(gb)} GB graphics card; {where} offers it."
+end
+
+// the stored entry after one more suggestion
+>> (Entry("old", 2, "a"), "new", "2026-11-28T10:00:00") == Entry("new", 3, "2026-11-28T10:00:00")
+>> (Entry("", 0, ""), "w", "t") == Entry("w", 1, "t")
+rule bumped(old Entry, why Text, now Text) Entry
+    Entry(why, old.times + 1, now)
+end
+
+// should this run say the tip? (once per key per run)
+>> (["pack:bg"], "pack:bg") == false
+>> (["pack:bg"], "pack:edit") == true
+>> ([], "pack:bg") == true
+rule first_time(said [Text], key Text) Bool
+    key not in said
+end
+
+>> ("{\"pack:bg\": {\"why\": \"w\", \"times\": 2, \"last\": \"d\"}}") == {"pack:bg": Entry("w", 2, "d")}
+>> ("not json") == {}
+>> ("[1, 2]") == {}
+rule read_suggestions(txt Text) {Text: Entry}
+    if not txt.trim.starts_with("{")
+        return {}
+    end
+    out = {}
+    when json.parse<{Text: {Text: Text}}>(txt)
+        Pass(d) =>
+            each k from d.keys
+                row = d[k]
+                why = row.get("why").or("")
+                times = Int(Text(row.get("times").or("0"))).or(0)
+                last = row.get("last").or("")
+                out[k] = Entry(why, times, last)
+            end
+        Fail(_) => return {}
+    end
+    out
+end
+
+>> ({"a": Entry("w", 1, "d"), "b": Entry("x", 1, "d")}, "a") == {"b": Entry("x", 1, "d")}
+>> ({"a": Entry("w", 1, "d")}, "zzz") == {"a": Entry("w", 1, "d")}
+rule forget_key(data_map {Text: Entry}, key Text) {Text: Entry}
+    kept = data_map
+    _ = kept.remove(key)
+    kept
+end
+
+rule _key_of(it Issue) Text
+    if not it.pack.is_empty
+        return "pack:" + it.pack
+    end
+    if it.id == "get-video-turbo"
+        return "video-turbo"
+    end
+    if not it.style.is_empty
+        return "style:" + it.style
+    end
+    ""
+end
+
+rule _rank(it Issue) Int
+    if not it.optional
+        return 0
+    end
+    if it.recommended
+        return 1
+    end
+    2
+end
+
+// System check: recommended offers first (marked), offers too big for the card say so
+>> ([], {}, 12.0) == []
+>> ([Issue("a", "", "", "", "plain", false, false)], {}, 12.0) == [Issue("a", "", "", "", "plain", false, false)]
+>> ([Issue("x", "flux2", "", "", "Get FLUX.2.", true, false), Issue("p", "", "", "", "Fix it.", false, false), Issue("y", "music", "", "", "Get music.", true, false)], {"pack:flux2": Entry("text in pictures", 1, "d")}, 12.0) == [Issue("p", "", "", "", "Fix it.", false, false), Issue("x", "flux2", "", "", "RECOMMENDED for what you make (text in pictures): Get FLUX.2.", true, true), Issue("y", "music", "", "", "Get music.", true, false)]
+>> ([Issue("e", "edit", "", "", "Get edit.", true, false)], {}, 6.0) == [Issue("e", "edit", "", "", "Get edit. Needs about 12 GB of graphics memory; this PC has 6 GB, so it may be very slow or not run.", true, false)]
+>> ([Issue("e", "edit", "", "", "Get edit.", true, false)], {"pack:edit": Entry("w", 1, "d")}, 6.0) == [Issue("e", "edit", "", "", "Get edit. Needs about 12 GB of graphics memory; this PC has 6 GB, so it may be very slow or not run.", true, false)]
+>> ([Issue("t", "", "", "", "Turbo.", true, false)], {"video-turbo": Entry("slow", 1, "d")}, 0.0) == [Issue("t", "", "", "", "Turbo.", true, false)]
+rule mark(issues [Issue], wants {Text: Entry}, gb Float) [Issue]
+    out = []
+    each item from issues
+        it = item
+        key = _key_of(it)
+        if key.is_empty
+            out.add(it)
+            continue
+        end
+        need = needs_gb(key, it.base)
+        why = wants.get(key)
+        handled = false
+        when why
+            Hold(entry) =>
+                if fits(key, gb, it.base)
+                    it.recommended = true
+                    it.text = f"RECOMMENDED for what you make ({entry.why}): " + it.text
+                    out.add(it)
+                    handled = true
+                end
+            Absent => it.text += ""
+        end
+        if handled
+            continue
+        end
+        if gb != 0.0 and need != 0.0 and gb < need
+            it.text += f" Needs about {_g(need)} GB of graphics memory; this PC has {_g(gb)} GB, so it may be very slow or not run."
+        end
+        out.add(it)
+    end
+    out.sorted(_rank)
+end
+
+rule main(sys)
+    sys.print(tip_text("FLUX.2", "sharper text", 12.0, "Setup > Start here"))
+end

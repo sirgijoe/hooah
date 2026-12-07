@@ -1,0 +1,8 @@
+2026-11-23T14:12:00Z INFO job 17 queued
+2026-11-23T14:58:30Z ERROR database timeout
+2026-11-23T16:00:01Z ERROR disk full on sda
+
+2026-11-23T16:20:11Z FATAL kernel panic
+2026-11-23T16:45:59Z error disk full on sda
+2026-11-24T09:15:00Z WARNING retrying job 17
+23-11-2026 10:00 ERROR wrong date shape

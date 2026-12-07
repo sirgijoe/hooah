@@ -1,0 +1,27 @@
+build/
+bin/
+unsloth_compiled_cache/
+**/__pycache__/
+*.pyc
+*.gen.c
+*.obj
+*.pdb
+*.ilk
+
+# Training data, models, results and per-machine state
+training/data/
+training/models/
+training/results/
+training/lambda/lambda-ip.txt
+lambda-ip.txt
+training/lambda/state.txt
+training/lambda/jobs-history.txt
+training/lambda/next-job.txt
+
+# Local scratch, agent notes and sealed-eval files (never published)
+_*.txt
+_*.yml
+AGENTS.md
+CLAUDE.md
+STATE.md
+*sealed*

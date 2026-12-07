@@ -1,0 +1,624 @@
+// Port of joeai/items.py (joe-ai, GPL-3.0, commit fc3708f, dev-3.0): splitting model output into items,
+// word counts, duplicates and flags. The regexes are written by hand (the FM has none):
+// _HEAD, FLAG_RE, _WORD, _CJK, _LOOSE_HEAD, _LIST_LINE, _LEAK, _one_liner's two patterns, norm_title.
+// Differences: is_duplicate drops the unused `threshold` argument (Python kept it only for old callers);
+//   "word characters" are letters, digits 0-9 and "_" (Python's \w also counts digits of other scripts);
+//   lines are cut at \n and \r\n (Python's splitlines knows a few more separators).
+// not ported (needs: regex): none, every function is ported by hand
+STOP = ["a", "an", "the", "and", "or", "of", "for", "to", "in", "on", "with", "my", "your", "our", "its", "this", "that", "is", "are", "be", "it", "at", "by", "from", "as"]
+
+data Item
+    title Text
+    body Text
+end
+
+rule _is_space(c Text) Bool
+    c.trim == ""
+end
+
+rule _trim_start(t Text) Text
+    i = 0
+    while i < t.len and _is_space(t[i])
+        i += 1
+    end
+    t[i..]
+end
+
+rule _trim_end(t Text) Text
+    i = t.len
+    while i > 0 and _is_space(t[i - 1])
+        i -= 1
+    end
+    t[..i]
+end
+
+rule _is_alnum(c Text) Bool
+    c.is_letters or c.is_digits
+end
+
+rule _is_word(c Text) Bool
+    c.is_letters or c.is_digits or c == "_"
+end
+
+rule _is_cjk(c Text) Bool
+    (c >= "ぁ" and c <= "ヿ") or (c >= "㐀" and c <= "䶿") or (c >= "一" and c <= "鿿") or (c >= "豈" and c <= "﫿")
+end
+
+rule _bullet(c Text) Bool
+    c == "-" or c == "*" or c == "•"
+end
+
+rule _dash(c Text) Bool
+    c == "-" or c == "–" or c == "—"
+end
+
+// the number of words made of letters and digits, joined inside by one "-" or "'" (regex _WORD)
+>> ("") == 0
+>> ("hand-thrown mugs, don't_stop 3rd") == 5
+>> ("a - b -- c's") == 3
+rule _count_tokens(txt Text) Int
+    cnt = 0
+    i = 0
+    n = txt.len
+    while i < n
+        if _is_alnum(txt[i])
+            cnt += 1
+            i += 1
+            while i < n
+                c = txt[i]
+                if _is_alnum(c)
+                    i += 1
+                else if (c == "-" or c == "'") and i + 1 < n and _is_alnum(txt[i + 1])
+                    i += 2
+                else
+                    break
+                end
+            end
+        else
+            i += 1
+        end
+    end
+    cnt
+end
+
+// Words; for Chinese and Japanese (written without spaces) about two characters = one word.
+>> ("") == 0
+>> ("Three small words") == 3
+>> ("Hand-thrown mug's glaze") == 3
+>> ("日本語です") == 3
+>> ("Mug 日本語 bowl") == 4
+rule count_words(txt Text) Int
+    cjk = 0
+    rest = ""
+    each c from txt.chars
+        if _is_cjk(c)
+            cjk += 1
+            rest = rest + " "
+        else
+            rest = rest + c
+        end
+    end
+    if cjk == 0
+        return _count_tokens(txt)
+    end
+    _count_tokens(rest) + (cjk + 1) div 2
+end
+
+// the ">= 1 char" title of a "##"/"###" line (regex _HEAD), or Absent
+>> ("## Title") == Hold("Title")
+>> ("  ### Title ###  ") == Hold("Title")
+>> ("#### Title") == Absent
+>> ("# Title") == Absent
+>> ("##Title") == Absent
+>> ("## a #b") == Hold("a #b")
+>> ("## ###") == Hold("#")
+>> ("##  ") == Hold(" ")
+>> ("## ") == Absent
+rule _head_title(line Text) Text?
+    t = _trim_start(line)
+    hashes = 0
+    while hashes < t.len and t[hashes] == "#"
+        hashes += 1
+    end
+    if hashes < 2 or hashes > 3
+        return Absent
+    end
+    rest = t[hashes..]
+    if rest.is_empty or not _is_space(rest[0])
+        return Absent
+    end
+    body = _trim_start(rest)
+    if body.is_empty
+        if rest.len >= 2
+            return Hold(rest[rest.len - 1..])
+        end
+        return Absent
+    end
+    end_pos = _trim_end(body).len
+    e1 = end_pos
+    while e1 > 0 and body[e1 - 1] == "#"
+        e1 -= 1
+    end
+    e2 = e1
+    while e2 > 0 and _is_space(body[e2 - 1])
+        e2 -= 1
+    end
+    if e2 < 1
+        e2 = 1
+    end
+    Hold(body[..e2])
+end
+
+// Model control words that sometimes leak into a heading ("Stoneware Bowl /no_think"): removed with the spaces before them
+>> ("Stoneware Bowl /no_think") == "Stoneware Bowl"
+>> ("Bowl /nothing here") == "Bowl here"
+>> ("Bowl/THINKING hard") == "Bowl hard"
+>> ("a /think") == "a"
+>> ("a /thinker's") == "a's"
+>> ("a /nope") == "a /nope"
+>> ("3/4 cup") == "3/4 cup"
+rule _strip_leak(txt Text) Text
+    out = ""
+    i = 0
+    n = txt.len
+    while i < n
+        if txt[i] == "/"
+            j = i + 1
+            while j < n and _is_word(txt[j])
+                j += 1
+            end
+            word = txt[i + 1..j].lower
+            leak = word.starts_with("think") or word.starts_with("nothink") or word.starts_with("nothing") or word.starts_with("no_think") or word.starts_with("no_thing")
+            if leak
+                out = _trim_end(out)
+                i = j
+                continue
+            end
+        end
+        out = out + txt[i]
+        i += 1
+    end
+    out
+end
+
+// "3. Title" -> "Title"; "Item 2: x" -> "x"; leak words and the markers " *_`" at the ends go
+>> ("3. Title") == "Title"
+>> ("  Item 12) Bolt") == "Bolt"
+>> ("item7- Pip") == "Pip"
+>> ("**Bold title**") == "Bold title"
+>> ("`code` name") == "code` name"
+>> ("2024 mugs") == "2024 mugs"
+>> ("Bowl /no_think") == "Bowl"
+>> ("") == ""
+rule _strip_md(txt Text) Text
+    t = _trim_start(txt)
+    low = t.lower
+    start = 0
+    if low.starts_with("item")
+        start = 4
+        while start < t.len and _is_space(t[start])
+            start += 1
+        end
+    end
+    digits = 0
+    while start + digits < t.len and t[start + digits].is_digits
+        digits += 1
+    end
+    if digits > 0 and start + digits < t.len
+        mark = t[start + digits]
+        if mark == "." or mark == ")" or mark == ":" or mark == "-"
+            t = _trim_start(t[start + digits + 1..])
+        end
+    end
+    t = _strip_leak(t)
+    t.trim(" *_`").trim
+end
+
+>> ("  Blue-Mugs / (set)  ") == "blue mugs set"
+>> ("hand_thrown") == "hand thrown"
+>> ("!!!") == "!!!"
+>> ("a\tb") == "ab"
+>> ("") == ""
+rule norm_title(txt Text) Text
+    low = txt.lower.replace("-", " ").replace("_", " ").replace("/", " ")
+    kept = ""
+    each c from low.chars
+        if _is_word(c) or c == " "
+            kept = kept + c
+        end
+    end
+    n = kept.words.join(" ")
+    if n == ""
+        return low.words.join(" ")
+    end
+    n
+end
+
+// The words that carry meaning, plural-blind ('the blue mugs' -> blue, mug), sorted without repeats.
+>> ("the blue mugs") == ["blue", "mug"]
+>> ("glass class") == ["class", "glass"]
+>> ("bus a an") == ["bus"]
+>> ("mugs mug") == ["mug"]
+rule _content(n Text) [Text]
+    out = []
+    each w from n.words
+        if w in STOP
+            continue
+        end
+        if w.len > 3 and w.ends_with("s") and not w.ends_with("ss")
+            out.add(w[..w.len - 1])
+        else
+            out.add(w)
+        end
+    end
+    out.sorted.unique
+end
+
+// Exact match, or the same meaningful words in any order, plural-blind.
+>> ("Blue Mugs", ["The Blue Mug"]) == true
+>> ("Mug 3", ["Mug 4"]) == false
+>> ("Soap shop for my candle shop", ["Soap shop for my soap shop"]) == false
+>> ("Hand-thrown Bowl", ["hand thrown bowl"]) == true
+>> ("", []) == true
+>> ("!!!", []) == false
+>> ("Bowl", ["Mug", "Cup"]) == false
+>> ("Mugs", ["The Mug"]) == false
+rule is_duplicate(title Text, seen [Text]) Bool
+    n = norm_title(title)
+    if n == ""
+        return true
+    end
+    wlist = _content(n)
+    each raw from seen
+        s = norm_title(raw)
+        if n == s or (wlist.len >= 2 and wlist == _content(s))
+            return true
+        end
+    end
+    false
+end
+
+// [CHECK ...], [PRICE ...], [CONFIRM ...], [SHORT ...], [TODO ...] (the part after the word: up to 60 characters, no "]" or line break)
+>> ("Price [CHECK] and [PRICE $5?] ok") == ["[CHECK]", "[PRICE $5?]"]
+>> ("[todo] [CHECKED so far]") == ["[CHECKED so far]"]
+>> ("[CHECK\nx]") == []
+>> ("") == []
+>> ("[SHORT] [CONFIRM date] [TODO]") == ["[SHORT]", "[CONFIRM date]", "[TODO]"]
+rule find_flags(txt Text) [Text]
+    found = []
+    i = 0
+    n = txt.len
+    while i < n
+        if txt[i] != "["
+            i += 1
+            continue
+        end
+        k = 0
+        each word from ["CHECK", "PRICE", "CONFIRM", "SHORT", "TODO"]
+            if k == 0 and i + 1 + word.len <= n and txt[i + 1..i + 1 + word.len] == word
+                k = word.len
+            end
+        end
+        if k == 0
+            i += 1
+            continue
+        end
+        j = i + 1 + k
+        run = 0
+        while j < n and txt[j] != "]" and txt[j] != "\n"
+            j += 1
+            run += 1
+        end
+        if j < n and txt[j] == "]" and run <= 60
+            found.add(txt[i..j + 1])
+            i = j + 1
+        else
+            i += 1
+        end
+    end
+    found
+end
+
+>> (Item("Bolt", "quick and strong")) == 3
+rule item_words(item Item) Int
+    count_words(item.body)
+end
+
+>> (Item("Bolt", "  quick\n")) == "## Bolt\n\nquick\n"
+rule render(item Item) Text
+    f"## {item.title}\n\n{item.body.trim}\n"
+end
+
+>> ("intro\n## One\nfirst line\n\nsecond\n### Two ##\nbody\n## Three\n") == [Item("One", "first line\n\nsecond"), Item("Two", "body"), Item("Three", "")]
+>> ("no headings here") == []
+>> ("") == []
+>> ("## 1. Alpha /no_think\nx\n## **Beta**\ny") == [Item("Alpha", "x"), Item("Beta", "y")]
+rule split_items(txt Text) [Item]
+    items = []
+    title = ""
+    have = false
+    buf = []
+    each line from txt.lines
+        head = _head_title(line)
+        if head.is_hold
+            if have
+                items.add(Item(title, buf.join("\n").trim))
+            end
+            title = _strip_md(head.or(""))
+            buf = []
+            have = true
+        else if have
+            buf.add(line)
+        end
+    end
+    if have
+        items.add(Item(title, buf.join("\n").trim))
+    end
+    items
+end
+
+// the shortest g (at least 1 character) of v whose tail is  "**:" | "**" | ":" | nothing  (then spaces): the tail of
+// _LOOSE_HEAD's second alternative; Absent when there is none
+rule _lazy_tail(v Text) Text?
+    w = _trim_end(v)
+    each tail from ["**:", "**", ":", ""]
+        if w.ends_with(tail) and w.len > tail.len
+            return Hold(w[..w.len - tail.len])
+        end
+    end
+    Absent
+end
+
+// _LOOSE_HEAD: a bold line, a numbered line or any "#" heading -> the heading text, else Absent
+>> ("**Bold title**") == Hold("Bold title")
+>> ("  **Bold title**:  ") == Hold("Bold title")
+>> ("**Bold** and **more**") == Hold("Bold** and **more")
+>> ("**a**x") == Absent
+>> ("1. **Title**") == Hold("Title")
+>> ("2) Title:") == Hold("Title")
+>> ("3. Plain") == Hold("Plain")
+>> ("4.Plain") == Absent
+>> ("### Heading ") == Hold("Heading")
+>> ("####### Seven") == Absent
+>> ("Just a sentence.") == Absent
+>> ("**:") == Absent
+rule _loose_head(line Text) Text?
+    t = _trim_start(line)
+    if t.starts_with("**")
+        u = _trim_end(t)
+        if u.ends_with("**:") and u.len >= 6
+            return Hold(u[2..u.len - 3])
+        end
+        if u.ends_with("**") and u.len >= 5
+            return Hold(u[2..u.len - 2])
+        end
+    end
+    digits = 0
+    while digits < t.len and t[digits].is_digits
+        digits += 1
+    end
+    if digits > 0 and digits < t.len and (t[digits] == "." or t[digits] == ")")
+        rest = t[digits + 1..]
+        if not rest.is_empty and _is_space(rest[0])
+            v = _trim_start(rest)
+            if v.starts_with("**")
+                got = _lazy_tail(v[2..])
+                if got.is_hold
+                    return got
+                end
+            end
+            return _lazy_tail(v)
+        end
+    end
+    hashes = 0
+    while hashes < t.len and t[hashes] == "#"
+        hashes += 1
+    end
+    if hashes >= 1 and hashes <= 6 and hashes < t.len and _is_space(t[hashes])
+        rest = t[hashes..]
+        body = _trim_start(rest)
+        if body.is_empty
+            if rest.len >= 2
+                return Hold(rest[rest.len - 1..])
+            end
+            return Absent
+        end
+        return Hold(_trim_end(body))
+    end
+    Absent
+end
+
+// where a list marker ("1." "2)" "-" "*" "•") followed by a space ends (after the marker), or -1
+rule _marker_end(t Text) Int
+    if t.is_empty
+        return -1
+    end
+    k = 0
+    if _bullet(t[0])
+        k = 1
+    else
+        while k < t.len and t[k].is_digits
+            k += 1
+        end
+        if k == 0 or k >= t.len or not (t[k] == "." or t[k] == ")")
+            return -1
+        end
+        k += 1
+    end
+    if k >= t.len or not _is_space(t[k])
+        return -1
+    end
+    k
+end
+
+// "1. text", "- text", "* text", "• text": a list line (regex _LIST_LINE)
+>> ("1. Bolt") == true
+>> ("  - Pip") == true
+>> ("12) x") == true
+>> ("•Bolt") == false
+>> ("-") == false
+>> ("1.") == false
+>> ("* ") == false
+rule _is_list_line(line Text) Bool
+    t = _trim_start(line)
+    k = _marker_end(t)
+    k >= 0 and t[k..].trim != ""
+end
+
+rule _either(first Text, second Text) Text
+    if first != ""
+        return first
+    end
+    second
+end
+
+// '1. **Bolt** - quick and strong' -> Item('Bolt', 'quick and strong')
+>> ("1. **Bolt** - quick and strong") == Item("Bolt", "quick and strong")
+>> ("2. Pip: small and friendly") == Item("Pip", "small and friendly")
+>> ("3. Ember — warm") == Item("Ember", "warm")
+>> ("- **Solo**") == Item("Solo", "Solo")
+>> ("* Plain words") == Item("Plain words", "Plain words")
+>> ("**Bold**: text here") == Item("Bold", "text here")
+>> ("a-b - c") == Item("a-b", "c")
+>> ("Name:") == Item("Name:", "Name:")
+>> ("- ") == Item("", "")
+>> ("2. ") == Item("", "")
+rule _one_liner(line Text) Item
+    s = _trim_start(line)
+    k = _marker_end(s)
+    if k >= 0
+        s = s[k..]
+    end
+    s = s.trim
+    if s.starts_with("**") and s.len > 3
+        close = s[3..].index_of("**")
+        if close.is_hold
+            at = close.or(0) + 3
+            g1 = s[2..at]
+            rest = _trim_start(s[at + 2..])
+            if not rest.is_empty and (rest[0] == ":" or _dash(rest[0]))
+                rest = rest[1..]
+            end
+            return Item(_strip_md(g1), _either(_trim_start(rest).trim, _strip_md(g1)))
+        end
+    end
+    top = s.len
+    if top > 60
+        top = 60
+    end
+    each size from 1..top + 1
+        rest = s[size..]
+        t = _trim_start(rest)
+        gap = rest.len - t.len
+        tail = ""
+        if t.starts_with(":")
+            tail = _trim_start(t[1..])
+        else if gap >= 1 and t.len >= 2 and _dash(t[0]) and _is_space(t[1])
+            tail = _trim_start(t[2..])
+        end
+        if tail != ""
+            g1 = s[..size]
+            return Item(_strip_md(g1), _either(tail.trim, _strip_md(g1)))
+        end
+    end
+    cut = _strip_md(s)
+    if cut.len > 60
+        cut = cut[..60]
+    end
+    Item(cut, s)
+end
+
+// A heading that holds a whole item ('Bolt - quick and strong'); a bare name becomes its own text.
+>> ("Bolt - quick and strong") == Item("Bolt", "quick and strong")
+>> ("Pip") == Item("Pip", "Pip")
+rule split_title_line(line Text) Item
+    it = _one_liner(line)
+    if it.body != it.title
+        return it
+    end
+    Item(it.title, it.title)
+end
+
+rule _blocks(txt Text) [Text]
+    out = []
+    cur = ""
+    i = 0
+    n = txt.len
+    while i < n
+        if txt[i] == "\n"
+            j = i + 1
+            while j < n and (txt[j] == " " or txt[j] == "\t")
+                j += 1
+            end
+            if j < n and txt[j] == "\n"
+                out.add(cur)
+                cur = ""
+                i = j + 1
+                continue
+            end
+        end
+        cur = cur + txt[i]
+        i += 1
+    end
+    out.add(cur)
+    out
+end
+
+rule _nonblank(txt Text) [Text]
+    out = []
+    each line from txt.lines
+        if line.trim != ""
+            out.add(line)
+        end
+    end
+    out
+end
+
+// For replies without '## Title' lines: blocks that start with a bold line, a numbered line or any heading count as items.
+>> ("Here are some names:\n1. **Bolt** - quick and strong\n2. Pip: small and friendly\n3. Ember — warm") == [Item("Bolt", "quick and strong"), Item("Pip", "small and friendly"), Item("Ember", "warm")]
+>> ("**Mug**\nround and warm\n\nholds 300 ml\n\n**Bowl**\nwide") == [Item("Mug", "round and warm\n\nholds 300 ml"), Item("Bowl", "wide")]
+>> ("") == []
+>> ("**Alone**") == []
+>> ("loose text first\n\n## Heading\nbody") == [Item("Heading", "body")]
+rule loose_items(txt Text) [Item]
+    items = []
+    all_lines = _nonblank(txt)
+    listed = []
+    each x from all_lines
+        if _is_list_line(x)
+            listed.add(x)
+        end
+    end
+    if listed.len >= 2 and listed.len >= all_lines.len - 2
+        each x from listed
+            items.add(_one_liner(x))
+        end
+        return items
+    end
+    each block from _blocks(txt)
+        lines = _nonblank(block.trim)
+        if lines.is_empty
+            continue
+        end
+        head = _loose_head(lines[0])
+        if head.is_hold and lines.len > 1
+            items.add(Item(_strip_md(head.or("")), lines[1..].join("\n").trim))
+        else if not items.is_empty and head.is_absent
+            prev = items.pop().or(Item("", ""))
+            items.add(Item(prev.title, f"{prev.body}\n\n{block.trim}".trim))
+        end
+    end
+    items
+end
+
+>> split_items("## 001. Handcrafted Vase /no_thing\nA vase.\n## Bowl /no_think\nA bowl.\n## A/B test\nok") == [Item("Handcrafted Vase", "A vase."), Item("Bowl", "A bowl."), Item("A/B test", "ok")]
+>> split_items("Here you go\n## 1. First\nbody one\n### Second\nbody two") == [Item("First", "body one"), Item("Second", "body two")]
+>> is_duplicate("Hand Thrown Speckled Coffee Mugs", [norm_title("Hand-Thrown Speckled Coffee Mug")]) == true
+>> is_duplicate("Speckled Serving Bowl", [norm_title("Hand-Thrown Speckled Coffee Mug")]) == false
+>> is_duplicate("Write 10 Instagram captions for my soap shop", [norm_title("Write 10 Instagram captions for my candle shop")]) == false
+>> is_duplicate("write 10 instagram captions for the candle shop!", [norm_title("Write 10 Instagram captions for my candle shop")]) == true
+>> is_duplicate("Joe is on it. Go to sleep.", [norm_title("Joe is on it. Go to bed.")]) == false
+
+rule main(sys)
+    sys.print(f"items ported: {count_words("Hand-thrown mug")} words")
+end

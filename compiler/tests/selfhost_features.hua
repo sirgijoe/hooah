@@ -1,0 +1,59 @@
+data Box
+    items [Text]
+    score Int
+end
+
+choice PairVal
+    Empty
+    Two(left Text, right Int)
+end
+
+rule eval_pair(p PairVal) Text
+    out = ""
+    when p
+        Two(l, r) =>
+            tag = l.upper
+            out = f"{tag}:{r + 10}"
+        Empty =>
+            out = "none"
+    end
+    out
+end
+
+rule test_mutation() Text
+    b = Box(["a"], 5)
+    b.items.add("b")
+    b.items.add("c")
+    b.score += 7
+    p = b.items.pop()
+    b.items[0] = "z"
+    top = ""
+    when p
+        Hold(v) => top = v
+        Absent => top = "?"
+    end
+    f"{b.items.join(",")}|{b.score}|{top}|{"123".is_digits}|{"abc".is_letters}|{"a1".is_digits}"
+end
+
+rule test_try_standalone(ok Bool) Int fails Text
+    r = Pass(1)
+    if not ok
+        r = Fail("nope")
+    end
+    r.or_err("wrapped")?
+    m = {"k": 42}
+    v = m.get("k").ok_or("missing")?
+    Pass(v)
+end
+
+>> eval_pair(Two("hi", 5)) == "HI:15"
+>> eval_pair(Empty) == "none"
+>> test_mutation() == "z,b|12|c|true|true|false"
+>> test_try_standalone(true) == Pass(42)
+>> test_try_standalone(false) == Fail("wrapped")
+>> f"{1 + 2} {["x", "y"].join("-")}" == "3 x-y"
+
+rule main(sys)
+    sys.print(eval_pair(Two("ok", 1)))
+    sys.print(test_mutation())
+end

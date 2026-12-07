@@ -1,0 +1,8 @@
+rule f(t Text) Int fails Text
+    Int(t).ok_or("bad")
+end
+rule g(t Text) Int fails Text
+    Pass(f(t)? + 1)
+end
+>> g("1") == Pass(2)
+>> g("x") == Fail("bad")

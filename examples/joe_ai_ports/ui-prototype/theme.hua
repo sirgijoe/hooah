@@ -1,0 +1,125 @@
+// theme.hua: a look as plain data. Colours are "#rrggbb" texts.
+// Contrast follows the WCAG formula. Float has no pow, so the 2.4
+// power is done as x*x * x^(1/4) * x^(1/8) * x^(1/32), which is x^2.40625: a ratio comes
+// out within about 0.3% of the true WCAG number, far finer than the 4.5 and 3.0 limits need.
+data Theme
+    name Text
+    fg Text
+    bg Text
+    dim Text
+    accent Text
+    warn Text
+    font Text
+    radius Int
+    scanlines Int
+    glow Int
+end
+
+>> retro_green() == Theme("retro green", "#33ff66", "#001a08", "#2fb55a", "#b6ffc8", "#ffb000", "monospace", 0, 2, 2)
+rule retro_green() Theme
+    Theme("retro green", "#33ff66", "#001a08", "#2fb55a", "#b6ffc8", "#ffb000", "monospace", 0, 2, 2)
+end
+
+>> modern() == Theme("modern", "#1a1a1a", "#ffffff", "#596070", "#0b5cd5", "#b00020", "sans-serif", 8, 0, 0)
+rule modern() Theme
+    Theme("modern", "#1a1a1a", "#ffffff", "#596070", "#0b5cd5", "#b00020", "sans-serif", 8, 0, 0)
+end
+
+>> futuristic() == Theme("futuristic", "#e6f1ff", "#0a0e1a", "#8fa3bd", "#00e5ff", "#ff7a7a", "sans-serif", 14, 0, 3)
+rule futuristic() Theme
+    Theme("futuristic", "#e6f1ff", "#0a0e1a", "#8fa3bd", "#00e5ff", "#ff7a7a", "sans-serif", 14, 0, 3)
+end
+
+rule _digit(ch Text) Int?
+    "0123456789abcdef".index_of(ch)
+end
+
+rule _byte(txt Text) Int?
+    hi = _digit(txt[0])?
+    lo = _digit(txt[1])?
+    Hold(hi * 16 + lo)
+end
+
+rule _lin(num Int) Float
+    c = Float(num) / 255.0
+    if c <= 0.03928
+        return c / 12.92
+    end
+    x = (c + 0.055) / 1.055
+    r4 = x.sqrt.sqrt
+    r8 = r4.sqrt
+    x * x * r4 * r8 * r8.sqrt.sqrt
+end
+
+rule _luminance(color Text) Float?
+    low = color.lower
+    if low.len != 7 or not low.starts_with("#")
+        return Absent
+    end
+    r = _byte(low[1..3])?
+    g = _byte(low[3..5])?
+    b = _byte(low[5..7])?
+    Hold(0.2126 * _lin(r) + 0.7152 * _lin(g) + 0.0722 * _lin(b))
+end
+
+>> ("#ffffff", "#000000") == Hold(21.0)
+>> ("#777777", "#777777") == Hold(1.0)
+>> ("#ffffff", "nope") == Absent
+>> ("#fff", "#000") == Absent
+rule ratio(a Text, b Text) Float?
+    la = _luminance(a)?
+    lb = _luminance(b)?
+    Hold((la.max(lb) + 0.05) / (la.min(lb) + 0.05))
+end
+
+rule _line(what Text, a Text, b Text, need Float) Text
+    when ratio(a, b)
+        Absent => f"{what}: not a #rrggbb colour ({a} on {b})"
+        Hold(r) => _verdict(what, r, need)
+    end
+end
+
+rule _verdict(what Text, r Float, need Float) Text
+    if r < need
+        return f"{what}: contrast {r.fixed(1)} is below {need.fixed(1)}"
+    end
+    ""
+end
+
+>> (modern()) == []
+>> (retro_green()) == []
+>> (futuristic()) == []
+rule check_contrast(theme Theme) [Text]
+    found = []
+    lines = [
+        _line("text on background", theme.fg, theme.bg, 4.5),
+        _line("dim text on background", theme.dim, theme.bg, 4.5),
+        _line("warning on background", theme.warn, theme.bg, 4.5),
+        _line("accent on background", theme.accent, theme.bg, 3.0),
+    ]
+    each line from lines
+        if not line.is_empty
+            found.add(line)
+        end
+    end
+    found
+end
+
+rule _weak() Theme
+    t = modern()
+    t.dim = "#999999"
+    t.warn = "#oops00"
+    t
+end
+
+>> check_contrast(_weak()) == ["dim text on background: contrast 2.9 is below 4.5", "warning on background: not a #rrggbb colour (#oops00 on #ffffff)"]
+>> check_contrast(retro_green()).len == 0
+>> modern().scanlines == 0
+>> retro_green().scanlines > 0 and retro_green().radius == 0
+>> futuristic().glow == 3
+
+rule main(sys)
+    each theme from [retro_green(), modern(), futuristic()]
+        sys.print(f"{theme.name}: {check_contrast(theme).len} problems")
+    end
+end

@@ -1,0 +1,17 @@
+rule main(sys)
+    counts = {Text: Int}()
+    vals = [Int]()
+    each i from 0..30000
+        k = f"k_{i % 250}"
+        cur = counts.get(k).or(0)
+        counts[k] = cur + (i % 7) + 1
+        vals.add((i * 37) % 997)
+    end
+    svals = vals.sorted
+    mkeys = counts.keys.sorted
+    top_sum = 0
+    each j from 0..10
+        top_sum += svals[svals.len - 1 - j]
+    end
+    sys.print(f"{counts.len} {vals.len} {top_sum} {counts[mkeys[0]]}")
+end

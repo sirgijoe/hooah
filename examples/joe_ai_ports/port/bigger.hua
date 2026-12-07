@@ -1,0 +1,555 @@
+// Port of joeai/bigger.py (joe-ai, GPL-3.0, commit fc3708f, dev-3.0): ASK A BIGGER AI, one paste-ready message for any chatbot.
+// The regexes (_NOT_WRITING, _FILE_TALK, _PROBLEM, unflatten, the key-line fixes of tidy) are written by hand.
+// "\w" is letters, digits 0-9 and "_". The pieces Python reads from the app (the graphics card, Ollama's models,
+// the settings, Inbox files, _REPORT.md, the log) are handed in as plain values.
+// not ported (needs: OS integration): _pc_line's hardware.gpu() and doctor.ollama_models lookups (pc_line takes their results),
+//   recent_problems' file read (problem_lines is its filter), the report read inside message()
+// not ported (needs: regex (another module's)): tidy (it calls describe.extract_block, whose regexes live in describe.py),
+//   link_tasks and read_answer (they call mission.parse, describe and app.check); tidy's line fixing IS ported as fix_line()
+// not ported (needs: OS integration): _scrub (support._scrub_text hides the home folder and the user name of this PC)
+// not ported (needs: nothing): format_text's call to describe.planner_text (format_text_from takes that text)
+// Differences: fix_line leaves a STYLE it does not know out (Python first tries the keyword table styles._WORDS, in styles.py)
+VERSION = "2.3.1"
+KEYS = ["PROJECT", "RULES", "TASK", "SAVE", "CHUNKS", "MIN WORDS PER ITEM", "FORMAT", "MODEL", "TYPE", "INPUT", "NOTES", "PART", "HEADER", "WORKFLOW", "NEGATIVE", "SIZE", "VARIANTS", "SEED", "FPS", "PROMPTS", "EXPORT", "OPTIONS", "WATERMARK", "STYLE", "FROM", "RESEARCH", "TEMPLATE"]
+STYLE_NAMES = ["general", "photo", "bw", "anime", "manga", "painting", "watercolor", "concept", "fantasy", "render3d", "scifi", "cyberpunk", "cartoon", "comic", "pixel", "surreal", "abstract", "illustration", "character", "product", "coloring"]
+INTRO = "Hi! I use Joe, a free open-source app that does work overnight on my own PC with local AI\nmodels (Ollama for writing, ComfyUI for pictures and video). Joe's own model is small, so I'm\nasking you to write the plan (\"mission\") for him. Please reply with ONE mission block in the\nexact format below, between the === JOE MISSION === and === END === lines. I'll paste your\nwhole answer back into Joe; he reads the block and ignores everything else.\n\nMy PC: {pc}"
+EXTRA_KEYS_BEFORE = "Extra keys Joe understands (use them only when needed):\n- SAVE: a file name, only for spreadsheets (must end in .csv)\n- TYPE: text (default) | code | image | video | or a tool name from the list above\n- STYLE: one of: "
+EXTRA_KEYS_AFTER = " (bw = black and white; character = mascots and characters)\n- SIZE: 1344 x 768 (pictures)   VARIANTS: 1-4 (pictures per prompt)\n- PROMPTS: as written (use each PART line as the exact picture prompt)\n- NEGATIVE: things to leave out of pictures, comma separated\n- INPUT: file names from Joe's Inbox (for tools)   OPTIONS: tool options, comma separated\n- TEMPLATE: book | manuscript | kids | ebook | report | largeprint | poetry | screenplay | letter | resume |\n  cookbook | recipecard | coloring | school | standard (how the EXPORT copies look); sheet | pricelist (.xlsx)\n- EXPORT: docx | pdf | epub | odt | html | pptx (a finished copy of a document; pptx = PowerPoint, one PART per slide); xlsx (a .csv task's Excel copy); social (posts for a scheduler:\n  csv/json/Postiz lines; also works on a .csv task); gif on a video task\n- FROM: the name of an earlier list or spreadsheet task. Each task is written on its own and\n  can't see the others, so when one task must use the same names as another (a price list\n  for the products just described, one picture per product), add FROM: <that task's name>.\n  Joe then hands over the finished items in order. Use the same item count in both tasks.\n- RESEARCH: yes (Joe looks the task up online first and lists sources; only when I want\n  current facts or research)\n- MODEL: flux2 on an image task whose pictures need readable words or lettering (Joe uses\n  FLUX.2 klein when it's installed); otherwise an exact installed model name, only if I ask"
+HOW_TO_ANSWER = "How to write the answer (Joe reads it word for word):\n- Put the whole block in one plain-text code block.\n- Every key in CAPITALS at the start of its own line, then a colon. No bold, no bullets, no\n  numbering, no extra keys that aren't listed here.\n- Match my numbers exactly. Lists and spreadsheets: 4-10 items per part (30 = CHUNKS: 5 x 6).\n- Facts you can't know (prices, sizes, times, measurements) are written as [CHECK].\n- Example of a correct block:\n=== JOE MISSION ===\nRULES: Friendly tone. Unknown facts are [CHECK].\nTASK: Soap descriptions\nCHUNKS: 2 x 6\nFORMAT: Soap name, then one short friendly description (under 40 words). Every name is different.\nTASK: Soap price list\nFROM: Soap descriptions\nCHUNKS: 2 x 6\nHEADER: Name,Scent,Price\nSAVE: soap-prices.csv\nFORMAT: One row per soap. Price is [CHECK].\nTASK: Soap pictures\nTYPE: image\nFROM: Soap descriptions\nCHUNKS: 3 x 4\nSTYLE: watercolor\nFORMAT: One bar of each soap on a wooden dish, soft light, no text or logos.\n=== END ==="
+
+TYPES = {"images": "image", "picture": "image", "pictures": "image", "img": "image", "art": "image", "illustration": "image", "photo": "image", "videos": "video", "clip": "video", "clips": "video", "list": "text", "document": "text", "doc": "text", "writing": "text", "write": "text", "spreadsheet": "text", "csv": "text", "sheet": "text", "table": "text"}
+STYLE_SAY = {"black and white": "bw", "black & white": "bw", "b&w": "bw", "monochrome": "bw", "3d": "render3d", "3d render": "render3d", "sci-fi": "scifi", "photographic": "photo", "photorealistic": "photo", "realistic": "photo", "oil painting": "painting", "watercolour": "watercolor", "coloring page": "coloring", "coloring book": "coloring", "colouring": "coloring", "mascot": "character", "pixel art": "pixel", "comic book": "comic"}
+NOT_WRITING_PARTS = ["embed", "nomic", "bge", "minilm", "rerank", "vl:", "vision", "llava", "moondream", "clip", "whisper"]
+FILE_NOUNS = ["photo", "picture", "file", "document", "doc", "recording", "audio", "receipt", "scan", "spreadsheet", "sheet", "video", "note", "letter"]
+FILE_EXTS = ["jpeg", "jpg", "png", "pdf", "docx", "doc", "csv", "xlsx", "mp3", "wav", "m4a", "md", "txt"]
+PROBLEM_WORDS = ["fail", "error", "couldn't", "could not", "not queued", "timed out", "stopped", "skipped", "problem"]
+
+data Fixed
+    line Text
+    note Text
+end
+
+data Gpu
+    found Bool
+    name Text
+    vram_mb Int
+    unified Bool
+end
+
+data Chunk
+    parts Int
+    size Int
+end
+
+rule _is_word_char(c Text) Bool
+    c.is_letters or c.is_digits or c == "_"
+end
+
+rule _is_space(c Text) Bool
+    c.trim == ""
+end
+
+// The INTRO with the PC line in place
+>> ("RTX, 12 GB") == "Hi! I use Joe, a free open-source app that does work overnight on my own PC with local AI\nmodels (Ollama for writing, ComfyUI for pictures and video). Joe's own model is small, so I'm\nasking you to write the plan (\"mission\") for him. Please reply with ONE mission block in the\nexact format below, between the === JOE MISSION === and === END === lines. I'll paste your\nwhole answer back into Joe; he reads the block and ignores everything else.\n\nMy PC: RTX, 12 GB"
+rule intro(pc Text) Text
+    INTRO.replace("{pc}", pc)
+end
+
+// the "Extra keys" block with the picture style names listed
+>> extra_keys() == EXTRA_KEYS_BEFORE + "general, photo, bw, anime, manga, painting, watercolor, concept, fantasy, render3d, scifi, cyberpunk, cartoon, comic, pixel, surreal, abstract, illustration, character, product, coloring" + EXTRA_KEYS_AFTER
+rule extra_keys() Text
+    EXTRA_KEYS_BEFORE + STYLE_NAMES.join(", ") + EXTRA_KEYS_AFTER
+end
+
+// 30 -> 5 parts of 6; parts of 4-10 items that add up exactly (tried in the order 8 6 10 5 7 9 4); Absent when no even split exists
+>> (30) == Hold(Chunk(5, 6))
+>> (40) == Hold(Chunk(5, 8))
+>> (13) == Absent
+>> (28) == Hold(Chunk(4, 7))
+>> (4) == Hold(Chunk(1, 4))
+rule _split_chunks(total Int) Chunk?
+    each size from [8, 6, 10, 5, 7, 9, 4]
+        if total % size == 0
+            return Hold(Chunk(total div size, size))
+        end
+    end
+    Absent
+end
+
+// Python's round() (halves go to the even number) for a size in MB over 1024
+rule _round_even(x Float) Int
+    low = x.floor
+    rest = x - Float(low)
+    if rest < 0.5
+        return low
+    end
+    if rest > 0.5
+        return low + 1
+    end
+    if low % 2 == 0
+        return low
+    end
+    low + 1
+end
+
+rule _has_word_end(low Text, part Text) Bool
+    start = 0
+    while start + part.len <= low.len
+        if low[start..start + part.len] == part
+            after = start + part.len
+            if after >= low.len or not _is_word_char(low[after])
+                return true
+            end
+        end
+        start += 1
+    end
+    false
+end
+
+// models that do not write text (embeddings, pictures-in-text, speech): left out of the PC line
+>> ("nomic-embed-text") == true
+>> ("llama3.1:8b") == false
+>> ("qwen2.5vl:7b") == true
+>> ("qwen2.5-vl") == true
+>> ("devl3") == false
+>> ("bge-m3") == true
+>> ("Moondream") == true
+rule _not_writing(name Text) Bool
+    low = name.lower
+    each part from NOT_WRITING_PARTS
+        if low.contains(part)
+            return true
+        end
+    end
+    _has_word_end(low, "vl")
+end
+
+// The one-line description of this PC (a card, the writing models and the quality settings); "unknown" when there is nothing
+>> (Gpu(true, "RTX 4070 Super", 12288, false), ["llama3.1:8b", "nomic-embed-text", "qwen3:14b"], true, "high", "medium", "low") == "RTX 4070 Super, 12 GB; writing models: llama3.1:8b, qwen3:14b; quality: writing high, pictures medium, video low"
+>> (Gpu(false, "", 0, false), [], false, "", "", "") == "no graphics card found (CPU only)"
+>> (Gpu(true, "Apple M3", 0, true), [], false, "", "", "") == "Apple M3 (shares main memory)"
+rule pc_line(gpu Gpu, models [Text], has_quality Bool, writing Text, pictures Text, video Text) Text
+    bits = []
+    if gpu.found
+        label = gpu.name
+        if label == ""
+            label = "graphics card"
+        end
+        if gpu.vram_mb != 0
+            label = label + f", {_round_even(Float(gpu.vram_mb) / 1024.0)} GB"
+        end
+        if gpu.unified
+            label = label + " (shares main memory)"
+        end
+        bits.add(label)
+    else
+        bits.add("no graphics card found (CPU only)")
+    end
+    names = []
+    each m from models
+        if not _not_writing(m) and names.len < 12
+            names.add(m)
+        end
+    end
+    if not names.is_empty
+        bits.add("writing models: " + names.join(", "))
+    end
+    if has_quality
+        bits.add(f"quality: writing {writing}, pictures {pictures}, video {video}")
+    end
+    if bits.is_empty
+        return "unknown"
+    end
+    bits.join("; ")
+end
+
+rule _word_boundary(low Text, i Int) Bool
+    before = i > 0 and _is_word_char(low[i - 1])
+    here = i < low.len and _is_word_char(low[i])
+    before != here
+end
+
+rule _starts_at(low Text, i Int, part Text) Bool
+    i + part.len <= low.len and low[i..i + part.len] == part
+end
+
+// does one of the file-talk phrases start at i (regex _FILE_TALK, after its leading \b)
+rule _file_phrase(low Text, i Int) Bool
+    each lead from ["inbox", "attached", "transcrib", "translat", "proofread", "restore", "resiz", "these photos", "these pictures", "these files", "this photo", "this picture", "this file", "this recording", "this document"]
+        if _starts_at(low, i, lead)
+            return true
+        end
+    end
+    if _starts_at(low, i, "my ")
+        each lead from ["my own ", "my "]
+            each noun from FILE_NOUNS
+                if _starts_at(low, i, lead + noun)
+                    return true
+                end
+            end
+        end
+    end
+    if _starts_at(low, i, "remove ")
+        each lead from ["remove the background", "remove background"]
+            if _starts_at(low, i, lead)
+                return true
+            end
+        end
+    end
+    false
+end
+
+// does the request talk about the person's own files (so the Inbox list is added)? (regex _FILE_TALK)
+>> ("restore my old photos") == true
+>> ("a picture of a raccoon") == false
+>> ("please check my own receipts") == true
+>> ("these files are big") == true
+>> ("rename photo.JPG now") == true
+>> ("a .png") == false
+>> ("hand-thrown mugs") == false
+>> ("Transcribe this") == true
+>> ("remove the backgrounds") == true
+>> ("30 candle descriptions") == false
+>> ("") == false
+rule _file_talk(txt Text) Bool
+    low = txt.lower
+    each i from 0..low.len
+        if _word_boundary(low, i) and _file_phrase(low, i)
+            return true
+        end
+        if low[i] == "." and i > 0 and _is_word_char(low[i - 1])
+            each ext from FILE_EXTS
+                if _starts_at(low, i + 1, ext)
+                    after = i + 1 + ext.len
+                    if after >= low.len or not _is_word_char(low[after])
+                        return true
+                    end
+                end
+            end
+        end
+    end
+    false
+end
+
+// Lines from the end of Joe's log that look like something went wrong (the last `keep` of the last `lines`)
+>> (["all fine", "Task A failed to start", "ok", "Error: x", "could not open", "done"], 400, 25) == ["Task A failed to start", "Error: x", "could not open"]
+>> (["a problem", "a problem 2", "a problem 3"], 400, 2) == ["a problem 2", "a problem 3"]
+>> (["a problem", "fine", "b error"], 2, 25) == ["b error"]
+>> ([], 400, 25) == []
+rule problem_lines(log_lines [Text], line_lim Int, keep Int) [Text]
+    start = (0).max(log_lines.len - line_lim)
+    found = []
+    each line from log_lines[start..]
+        low = line.lower
+        hit = false
+        each w from PROBLEM_WORDS
+            if low.contains(w)
+                hit = true
+            end
+        end
+        if hit
+            found.add(line)
+        end
+    end
+    if found.len > keep
+        return found[found.len - keep..]
+    end
+    found
+end
+
+// Joe's planner format, with the SAVE rule worded for a bigger AI (planner_text is describe.planner_text())
+>> ("intro\nMission block format\n- Do NOT write SAVE lines except for spreadsheets; Joe picks the file names.\nmore\n") == "Mission block format\n- Joe picks the file names: write SAVE only for spreadsheets.\nmore"
+>> ("no marker here - Do NOT write SAVE lines except for spreadsheets; Joe picks the file names. ") == "no marker here - Joe picks the file names: write SAVE only for spreadsheets."
+>> ("Mission block format twice Mission block format again") == "Mission block format twice Mission block format again"
+rule format_text_from(planner Text) Text
+    pieces = planner.split("Mission block format")
+    text = planner
+    if pieces.len == 2
+        text = "Mission block format" + pieces[1]
+    end
+    text.replace("- Do NOT write SAVE lines except for spreadsheets; Joe picks the file names.", "- Joe picks the file names: write SAVE only for spreadsheets.").trim
+end
+
+// The whole paste-ready message (paths and the user name are hidden by the caller). `mine` are the person's own template
+// descriptions (already worded "id (label, for .csv|documents)"); `inbox` the files waiting; `report` and `problems` the last run.
+>> ("PC", "FMT", [], "40 mug blurbs", [], "", false, "", []) == "Hi! I use Joe, a free open-source app that does work overnight on my own PC with local AI\nmodels (Ollama for writing, ComfyUI for pictures and video). Joe's own model is small, so I'm\nasking you to write the plan (\"mission\") for him. Please reply with ONE mission block in the\nexact format below, between the === JOE MISSION === and === END === lines. I'll paste your\nwhole answer back into Joe; he reads the block and ignores everything else.\n\nMy PC: PC\n\n--- THE MISSION FORMAT ---\n\nFMT\n\n" + extra_keys() + "\n\n" + HOW_TO_ANSWER + "\n\n--- WHAT I WANT ---\n40 mug blurbs\n\n(Message made by Joe 2.3.1.)"
+rule message_text(pc Text, fmt_text Text, mine [Text], request Text, inbox [Text], mission Text, with_report Bool, report Text, problems [Text]) Text
+    parts = [intro(pc), "--- THE MISSION FORMAT ---", fmt_text]
+    if not mine.is_empty
+        top = mine.len
+        if top > 20
+            top = 20
+        end
+        parts.add("My own TEMPLATE names (use them when they fit): " + mine[..top].join("; "))
+    end
+    parts.add(extra_keys())
+    parts.add(HOW_TO_ANSWER)
+    want = request.trim
+    if not inbox.is_empty and (_file_talk(want) or _file_talk(mission))
+        listed = []
+        each f from inbox[..inbox.len.min(60)]
+            listed.add("- " + f)
+        end
+        parts.add("Files waiting in Joe's Inbox (use these exact names in INPUT):\n" + listed.join("\n"))
+    else if not inbox.is_empty
+        parts.add(f"({inbox.len} of my files are waiting in Joe's Inbox, but this request doesn't use them.)")
+    end
+    if want.is_empty
+        parts.add("--- WHAT I WANT ---\n(I'll describe it here.)")
+    else
+        parts.add("--- WHAT I WANT ---\n" + want)
+    end
+    if not mission.trim.is_empty
+        plan = mission.trim
+        if plan.len > 8000
+            plan = plan[..8000]
+        end
+        parts.add("--- JOE'S CURRENT PLAN (fix or improve it) ---\n" + plan)
+    end
+    if with_report
+        rep = report
+        if rep.len > 6000
+            rep = rep[..6000]
+        end
+        rep = rep.trim
+        probs = problems
+        if mission.trim.is_empty and rep.contains("- Nothing. All tasks finished.")
+            rep = ""
+            probs = []
+        end
+        if not rep.is_empty
+            parts.add("--- JOE'S LAST REPORT ---\n" + rep)
+        end
+        if not probs.is_empty
+            parts.add("--- PROBLEMS IN JOE'S LOG (newest last) ---\n" + probs.join("\n"))
+        end
+        if not rep.is_empty or not probs.is_empty
+            parts.add("If something above failed, change the plan so it works (smaller parts, a different style or tool), and say in one line before the block what you changed.")
+        end
+    end
+    parts.add(f"(Message made by Joe {VERSION}.)")
+    parts.join("\n\n")
+end
+
+rule _is_blank_end(txt Text) Bool
+    txt[txt.len - 1] == " " or txt[txt.len - 1] == "\t" or txt[txt.len - 1] == "\n"
+end
+
+rule _key_follows(txt Text, at Int) Bool
+    each key from KEYS
+        if at + key.len <= txt.len and txt[at..at + key.len] == key
+            k = at + key.len
+            while k < txt.len and (txt[k] == " " or txt[k] == "\t")
+                k += 1
+            end
+            if k < txt.len and txt[k] == ":"
+                return true
+            end
+        end
+    end
+    false
+end
+
+rule _mission_marker(low Text, i Int) Int
+    n = low.len
+    if i + 3 > n or low[i..i + 3] != "==="
+        return -1
+    end
+    k = i + 3
+    while k < n and _is_space(low[k])
+        k += 1
+    end
+    if k + 3 > n or low[k..k + 3] != "joe"
+        return -1
+    end
+    k += 3
+    if k >= n or not _is_space(low[k])
+        return -1
+    end
+    while k < n and _is_space(low[k])
+        k += 1
+    end
+    if k + 7 > n or low[k..k + 7] != "mission"
+        return -1
+    end
+    k += 7
+    while k < n and _is_space(low[k])
+        k += 1
+    end
+    if k + 3 > n or low[k..k + 3] != "==="
+        return -1
+    end
+    k + 3
+end
+
+rule _end_marker(low Text, i Int) Int
+    n = low.len
+    if i + 3 > n or low[i..i + 3] != "==="
+        return -1
+    end
+    k = i + 3
+    while k < n and _is_space(low[k])
+        k += 1
+    end
+    if k + 3 > n or low[k..k + 3] != "end"
+        return -1
+    end
+    k += 3
+    while k < n and _is_space(low[k])
+        k += 1
+    end
+    if k + 3 > n or low[k..k + 3] != "==="
+        return -1
+    end
+    k + 3
+end
+
+// Put each UPPERCASE key back at the start of its own line (a chat window lost the line breaks): a key is KEY then spaces then ":"
+// and counts when it follows a space or tab; the === JOE MISSION === and === END === lines get their own lines
+>> ("=== JOE MISSION === TASK: x CHUNKS: 5 x 6 FORMAT: y === END ===") == "=== JOE MISSION ===\nTASK: x\nCHUNKS: 5 x 6\nFORMAT: y\n=== END ==="
+>> ("TASK: a\nSAVE: b") == "TASK: a\nSAVE: b"
+>> ("Note: x TASK: y") == "Note: x\nTASK: y"
+>> ("SIZE : 1 x 1") == "SIZE : 1 x 1"
+>> ("MIN WORDS PER ITEM: 5 FORMAT : z") == "MIN WORDS PER ITEM: 5\nFORMAT : z"
+rule unflatten(block Text) Text
+    low = block.lower
+    step1 = ""
+    i = 0
+    while i < block.len
+        e = _mission_marker(low, i)
+        if e >= 0
+            step1 = step1 + block[i..e] + "\n"
+            i = e
+            while i < block.len and (block[i] == " " or block[i] == "\t")
+                i += 1
+            end
+        else
+            step1 = step1 + block[i]
+            i += 1
+        end
+    end
+    low1 = step1.lower
+    step2 = ""
+    i = 0
+    while i < step1.len
+        e = _end_marker(low1, i)
+        if e >= 0
+            cut = step2.len
+            while cut > 0 and (step2[cut - 1] == " " or step2[cut - 1] == "\t")
+                cut -= 1
+            end
+            step2 = step2[..cut] + "\n" + step1[i..e]
+            i = e
+        else
+            step2 = step2 + step1[i]
+            i += 1
+        end
+    end
+    out = ""
+    i = 0
+    while i < step2.len
+        c = step2[i]
+        if (c == " " or c == "\t") and out != "" and not _is_blank_end(out)
+            j = i
+            while j < step2.len and (step2[j] == " " or step2[j] == "\t")
+                j += 1
+            end
+            if _key_follows(step2, j)
+                out = out + "\n"
+                i = j
+                continue
+            end
+        end
+        out = out + c
+        i += 1
+    end
+    out
+end
+
+rule _numbers(txt Text) [Int]
+    out = []
+    cur = ""
+    each c from f"{txt} ".chars
+        if c.is_digits
+            cur = cur + c
+        else if cur != ""
+            out.add(Int(cur).or(0))
+            cur = ""
+        end
+    end
+    out
+end
+
+// tidy's per-line fixes: one "KEY: value" line of a mission block -> the fixed line ("" when the line is dropped) and what it said about it
+>> ("CHUNKS", "1 x 30") == Fixed("CHUNKS: 5 x 6", "split CHUNKS 1 x 30 into 5 x 6 (same total, small parts come out better)")
+>> ("CHUNKS", "30") == Fixed("CHUNKS: 5 x 6", "split CHUNKS 1 x 30 into 5 x 6 (same total, small parts come out better)")
+>> ("CHUNKS", "4 x 6") == Fixed("CHUNKS: 4 x 6", "")
+>> ("CHUNKS", "2 x 11") == Fixed("CHUNKS: 2 x 11", "")
+>> ("CHUNKS", "lots") == Fixed("CHUNKS: lots", "")
+>> ("TYPE", "Pictures.") == Fixed("TYPE: image", "TYPE 'Pictures.' read as image")
+>> ("TYPE", "Text") == Fixed("TYPE: text", "")
+>> ("STYLE", "Black and White") == Fixed("STYLE: bw", "STYLE 'Black and White' read as bw")
+>> ("STYLE", "zqx") == Fixed("", "left out STYLE 'zqx' (Joe doesn't know it); he picks a style from the description")
+>> ("STYLE", "Anime") == Fixed("STYLE: anime", "")
+>> ("SAVE", "./output/x/y.csv") == Fixed("SAVE: x/y.csv", "")
+>> ("SAVE", "output\\a.md") == Fixed("SAVE: a.md", "")
+>> ("FORMAT", "x") == Fixed("FORMAT: x", "")
+rule fix_line(key Text, val0 Text) Fixed
+    val = val0.trim
+    if key == "CHUNKS"
+        nums = _numbers(val)
+        if nums.len == 1
+            nums = [1, nums[0]]
+        end
+        if nums.len >= 2
+            p = nums[0]
+            n = nums[1]
+            note = ""
+            if n > 10 and p * n <= 500
+                sp = _split_chunks(p * n)
+                if sp.is_hold
+                    c = sp.or(Chunk(0, 0))
+                    note = f"split CHUNKS {p} x {n} into {c.parts} x {c.size} (same total, small parts come out better)"
+                    p = c.parts
+                    n = c.size
+                end
+            end
+            return Fixed(f"CHUNKS: {p} x {n}", note)
+        end
+        return Fixed(f"{key}: {val}", "")
+    end
+    if key == "TYPE"
+        t = val.lower.trim(" .")
+        if t in TYPES.keys
+            read_t = TYPES[t]
+            return Fixed(f"TYPE: {read_t}", f"TYPE '{val}' read as {read_t}")
+        end
+        return Fixed(f"TYPE: {t}", "")
+    end
+    if key == "STYLE"
+        t = val.lower.trim(" .")
+        if t not in STYLE_NAMES
+            if t in STYLE_SAY.keys and STYLE_SAY[t] in STYLE_NAMES
+                guess = STYLE_SAY[t]
+                return Fixed(f"STYLE: {guess}", f"STYLE '{val}' read as {guess}")
+            end
+            return Fixed("", f"left out STYLE '{val}' (Joe doesn't know it); he picks a style from the description")
+        end
+        return Fixed(f"STYLE: {t}", "")
+    end
+    if key == "SAVE"
+        v = val.replace("\\", "/")
+        low = v.lower
+        if low.starts_with("./output/")
+            v = v[9..]
+        else if low.starts_with("output/")
+            v = v[7..]
+        end
+        return Fixed(f"SAVE: {v.trim("/ ")}", "")
+    end
+    Fixed(f"{key}: {val}", "")
+end
+
+rule main(sys)
+    sys.print("bigger ported")
+end

@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build the compiler and check that it reproduces itself
+        run: sh ./bootstrap.sh
+
+      - name: Run the compiler tests
+        run: |
+          fail=0
+          for f in compiler/tests/*.hua compiler/tests/miscompile-tests/*.hua; do
+            case "$f" in */probes_bad.hua|*/unknown_methods.hua) continue ;; esac
+            if sh ./hua.sh test "$f" > /tmp/out.txt 2>&1; then
+              echo "PASS $f"
+            else
+              echo "FAIL $f"; cat /tmp/out.txt; fail=1
+            fi
+          done
+          # these files must be rejected by the checker
+          for f in compiler/tests/probes_bad.hua compiler/tests/miscompile-tests/unknown_methods.hua; do
+            if sh ./hua.sh check "$f" > /dev/null 2>&1; then
+              echo "FAIL $f was accepted"; fail=1
+            else
+              echo "PASS $f rejected as expected"
+            fi
+          done
+          exit $fail

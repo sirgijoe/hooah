@@ -1,0 +1,207 @@
+// dungeon: a hero hunts monsters on a small grid. Fully automatic, seeded dice.
+
+record Pos
+    x Int
+    y Int
+
+record Actor
+    name Text
+    glyph Text
+    pos Pos
+    hp Int
+    atk Int
+    armor Int
+
+record Game
+    grid [Text]
+    hero Actor
+    monsters [Actor]
+    log [Text]
+    turn Int
+
+enum Outcome
+    HeroWins
+    MonstersWin
+    Draw
+
+GRID = [
+    "##########",
+    "#........#",
+    "#..##....#",
+    "#........#",
+    "#....#...#",
+    "#........#",
+    "##########",
+]
+MAX_TURNS = 60
+
+>> (Pos(1, 1), Pos(4, 3)) == 5
+>> (Pos(2, 2), Pos(2, 2)) == 0
+fn dist(a Pos, b Pos) Int
+    (a.x - b.x).abs + (a.y - b.y).abs
+
+>> (-4) == -1
+>> (0) == 0
+>> (9) == 1
+fn sign(n Int) Int
+    if n > 0
+        return 1
+    if n < 0
+        return -1
+    0
+
+>> (GRID, Pos(0, 0)) == true
+>> (GRID, Pos(1, 1)) == false
+>> (GRID, Pos(3, 2)) == true
+>> (GRID, Pos(40, 2)) == true
+fn is_wall(grid [Text], p Pos) Bool
+    if p.y < 0 or p.y >= grid.len
+        return true
+    row = grid[p.y]
+    if p.x < 0 or p.x >= row.len
+        return true
+    row[p.x] == "#"
+
+fn _is_free(game Game, p Pos) Bool
+    if is_wall(game.grid, p) or game.hero.pos == p
+        return false
+    for monster in game.monsters
+        if monster.pos == p
+            return false
+    true
+
+fn _new_game() Game
+    hero = Actor("Hero", "@", Pos(1, 1), 30, 5, 2)
+    monsters = [
+        Actor("Goblin", "g", Pos(8, 1), 9, 3, 0),
+        Actor("Orc", "o", Pos(7, 5), 14, 4, 1),
+        Actor("Rat", "r", Pos(2, 5), 5, 2, 0),
+    ]
+    Game(GRID, hero, monsters, [], 0)
+
+// One step from `from` toward `goal`: the longer axis first, the other if blocked.
+>> (_new_game(), Pos(1, 1), Pos(8, 1)) == Pos(2, 1)
+>> (_new_game(), Pos(2, 1), Pos(3, 3)) == Pos(2, 2)
+>> (_new_game(), Pos(3, 1), Pos(3, 3)) == Pos(3, 1)
+fn step_toward(game Game, from Pos, goal Pos) Pos
+    dx = goal.x - from.x
+    dy = goal.y - from.y
+    side = Pos(from.x + sign(dx), from.y)
+    updown = Pos(from.x, from.y + sign(dy))
+    options = [side, updown]
+    if dy.abs > dx.abs
+        options = [updown, side]
+    for opt in options
+        if opt != from and _is_free(game, opt)
+            return opt
+    from
+
+>> (rand.fake(7), 3, 1) == 6
+>> (rand.fake(7), 1, 9) == 0
+fn roll_damage(dice rand.Source, atk Int, armor Int) Int
+    (dice.int(1, 6) + atk - armor).max(0)
+
+>> (Pos(1, 1), _new_game().monsters) == Some(2)
+>> (Pos(8, 2), _new_game().monsters) == Some(0)
+>> (Pos(1, 1), []) == None
+fn nearest(from Pos, monsters [Actor]) Int?
+    best = None
+    best_dist = 0
+    for idx in 0..monsters.len
+        d = dist(from, monsters[idx].pos)
+        if best.is_none or d < best_dist
+            best = Some(idx)
+            best_dist = d
+    best
+
+fn _hero_turn(game Game, dice rand.Source) Game
+    idx = match nearest(game.hero.pos, game.monsters)
+        None => return game
+        Some(found) => found
+    foe = game.monsters[idx]
+    if dist(game.hero.pos, foe.pos) > 1
+        game.hero.pos = step_toward(game, game.hero.pos, foe.pos)
+        game.log.add(f"  Hero moves to ({game.hero.pos.x},{game.hero.pos.y}) hunting the {foe.name}")
+        return game
+    dmg = roll_damage(dice, game.hero.atk, foe.armor)
+    foe.hp -= dmg
+    if foe.hp <= 0
+        game.log.add(f"  Hero hits the {foe.name} for {dmg} and kills it")
+        game.monsters.remove_at(idx)
+    else
+        game.log.add(f"  Hero hits the {foe.name} for {dmg} ({foe.hp} hp left)")
+        game.monsters[idx] = foe
+    game
+
+fn _monsters_turn(game Game, dice rand.Source) Game
+    for idx in 0..game.monsters.len
+        if game.hero.hp <= 0
+            break
+        monster = game.monsters[idx]
+        if dist(monster.pos, game.hero.pos) == 1
+            dmg = roll_damage(dice, monster.atk, game.hero.armor)
+            game.hero.hp = (game.hero.hp - dmg).max(0)
+            game.log.add(f"  {monster.name} bites the Hero for {dmg} ({game.hero.hp} hp left)")
+        else
+            next = step_toward(game, monster.pos, game.hero.pos)
+            if next != monster.pos
+                game.monsters[idx].pos = next
+                game.log.add(f"  {monster.name} moves to ({next.x},{next.y})")
+    game
+
+>> (_new_game()) == None
+fn outcome(game Game) Outcome?
+    if game.hero.hp <= 0
+        return Some(MonstersWin)
+    if game.monsters.is_empty
+        return Some(HeroWins)
+    if game.turn >= MAX_TURNS
+        return Some(Draw)
+    None
+
+>> render(_new_game())[1] == "#@......g#"
+>> render(_new_game()).len == GRID.len
+fn render(game Game) [Text]
+    rows = []
+    for y in 0..game.grid.len
+        row = ""
+        for x in 0..game.grid[y].len
+            here = Pos(x, y)
+            cell = game.grid[y][x]
+            if game.hero.pos == here
+                cell = game.hero.glyph
+            for monster in game.monsters
+                if monster.pos == here
+                    cell = monster.glyph
+            row += cell
+        rows.add(row)
+    rows
+
+// The same seed always plays the same game.
+>> run_game(_new_game(), rand.fake(7)).log == run_game(_new_game(), rand.fake(7)).log
+>> outcome(run_game(_new_game(), rand.fake(7))).is_some
+fn run_game(start Game, dice rand.Source) Game
+    game = start
+    while outcome(game).is_none
+        game.turn += 1
+        game.log.add(f"Turn {game.turn}")
+        game = _hero_turn(game, dice)
+        game = _monsters_turn(game, dice)
+    game
+
+fn _verdict(game Game) Text
+    result = outcome(game).or(Draw)
+    match result
+        HeroWins => f"The Hero wins with {game.hero.hp} hp left after {game.turn} turns."
+        MonstersWin => f"The monsters win on turn {game.turn}; {game.monsters.len} still standing."
+        Draw => f"Draw: nobody won within {MAX_TURNS} turns."
+
+fn main(sys)
+    game = _new_game()
+    sys.print("Start:")
+    sys.print(render(game))
+    game = run_game(game, sys.random)
+    sys.print(game.log)
+    sys.print("End:")
+    sys.print(render(game))
+    sys.print(_verdict(game))

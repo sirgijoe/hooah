@@ -1,0 +1,12 @@
+# day 1
+sale,mug,3
+sale,vase,2
+restock,bowl,10
+sale,teapot,1
+sale,plate,25
+
+refund,mug,1
+sale,bowl,two
+sale,bowl
+restock,plate,-4
+sale,plate,6

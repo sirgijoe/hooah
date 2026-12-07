@@ -1,0 +1,21 @@
+data Task
+    title Text
+    weight Int
+end
+
+choice State
+    Open
+    Closed(reason Text)
+end
+
+BASE_SCORE = 10
+
+rule _boost(n Int) Int
+    n + BASE_SCORE
+end
+
+rule score(t Task) Int
+    _boost(t.weight)
+end
+
+>> score(Task("init", 5)) == 15

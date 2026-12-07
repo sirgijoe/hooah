@@ -1,0 +1,402 @@
+// Port of joeai/mystyle.py (joe-ai, GPL-3.0, commit fc3708f, dev-3.0): write like my own documents.
+// The regexes (CONTRACTION, FIRST_PERSON, SENTENCE_END, _words, the list-marker cleanups) are written by hand.
+// "\w" is: letters, digits 0-9 and "_". The text is handed in (no files here).
+// not ported (needs: OS integration): folder, samples (look in Inbox/My writing, newest files first, via document_text),
+//   the log line of guide (guide_text is its pure body; it takes the sample texts)
+FOLDER = "My writing"
+SAMPLE_EXT = [".txt", ".md", ".markdown", ".docx", ".html", ".htm"]
+MAX_FILES = 8
+FILE_WORDS = 300
+TOTAL_WORDS = 1400
+MIN_PARAGRAPH_WORDS = 12
+MIN_SAMPLE_WORDS = 60
+SUFFIXES = ["s", "t", "re", "ve", "ll", "d", "m"]
+FIRST_PERSON = ["i", "me", "my", "we", "our", "us"]
+
+rule _is_space(c Text) Bool
+    c.trim == ""
+end
+
+rule _is_word_char(c Text) Bool
+    c.is_letters or c.is_digits or c == "_"
+end
+
+rule _ascii_alnum(c Text) Bool
+    (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9")
+end
+
+>> ("notes.TXT") == true
+>> ("a.docx") == true
+>> (".hidden.txt") == false
+>> ("picture.png") == false
+>> ("README") == false
+rule is_sample_name(name Text) Bool
+    if name.starts_with(".")
+        return false
+    end
+    ext = ""
+    low = name.lower
+    pos = low.len
+    while pos > 0
+        pos -= 1
+        if low[pos] == "."
+            ext = low[pos..]
+            break
+        end
+    end
+    ext in SAMPLE_EXT
+end
+
+// Words as the voice counter sees them: a letter or digit (ASCII), then letters, digits, ' and - (also the curly apostrophe)
+>> ("Hey folks, I'm so glad - it's well-known 42") == 8
+>> ("") == 0
+>> ("---") == 0
+rule _count_words(txt Text) Int
+    cnt = 0
+    inside = false
+    each c from txt.chars
+        if inside
+            if not (_ascii_alnum(c) or c == "'" or c == "’" or c == "-")
+                inside = false
+            end
+        else if _ascii_alnum(c)
+            inside = true
+            cnt += 1
+        end
+    end
+    cnt
+end
+
+// where a line-start list marker (and the spaces after it) ends when it begins at p, or -1:
+// "#"s + space (headings, if hashes), one of - * + + space, or digits + "." or ")" + space; the spaces before may include line breaks
+rule _marker_at(txt Text, p Int, hashes Bool) Int
+    q = p
+    while q < txt.len and _is_space(txt[q])
+        q += 1
+    end
+    if q >= txt.len
+        return -1
+    end
+    e = -1
+    c = txt[q]
+    if c == "#" and hashes
+        k = q
+        while k < txt.len and txt[k] == "#"
+            k += 1
+        end
+        e = k
+    else if c == "-" or c == "*" or c == "+"
+        e = q + 1
+    else if c.is_digits
+        k = q
+        while k < txt.len and txt[k].is_digits
+            k += 1
+        end
+        if k < txt.len and (txt[k] == "." or txt[k] == ")")
+            e = k + 1
+        end
+    end
+    if e < 0 or e >= txt.len or not _is_space(txt[e])
+        return -1
+    end
+    while e < txt.len and _is_space(txt[e])
+        e += 1
+    end
+    e
+end
+
+// the text without its list/heading markers at line starts
+>> ("# Title\n- one\n1. two\nplain - text\n  * three") == "Title\none\ntwo\nplain - text\nthree"
+>> ("a\n\n- b") == "a\nb"
+>> ("2024 was good") == "2024 was good"
+>> ("-no space") == "-no space"
+rule _strip_markers(txt Text) Text
+    out = ""
+    i = 0
+    while i < txt.len
+        if i == 0 or txt[i - 1] == "\n"
+            e = _marker_at(txt, i, true)
+            if e >= 0
+                i = e
+                continue
+            end
+        end
+        out = out + txt[i]
+        i += 1
+    end
+    out
+end
+
+rule _count_markers(txt Text) Int
+    cnt = 0
+    i = 0
+    while i < txt.len
+        if i == 0 or txt[i - 1] == "\n"
+            e = _marker_at(txt, i, false)
+            if e >= 0
+                cnt += 1
+                i = e
+                continue
+            end
+        end
+        i += 1
+    end
+    cnt
+end
+
+// word runs (letters, digits, "_")
+rule _runs(txt Text) [Text]
+    out = []
+    cur = ""
+    each c from f"{txt} ".chars
+        if _is_word_char(c)
+            cur = cur + c
+        else if cur != ""
+            out.add(cur)
+            cur = ""
+        end
+    end
+    out
+end
+
+// contractions: a word, an apostrophe, then s t re ve ll d m as a whole word (don't, it's, we're)
+>> ("It's fine, we don't care. We're done.") == 3
+>> ("rock'n'roll") == 0
+>> ("x's't") == 1
+>> ("they'd've") == 1
+>> ("") == 0
+rule _contractions(txt Text) Int
+    cnt = 0
+    i = 0
+    n = txt.len
+    while i < n
+        if not _is_word_char(txt[i])
+            i += 1
+            continue
+        end
+        j = i
+        while j < n and _is_word_char(txt[j])
+            j += 1
+        end
+        if j + 1 < n and txt[j] == "'" and _is_word_char(txt[j + 1])
+            k = j + 1
+            while k < n and _is_word_char(txt[k])
+                k += 1
+            end
+            if txt[j + 1..k].lower in SUFFIXES
+                cnt += 1
+                i = k
+                continue
+            end
+        end
+        i = j
+    end
+    cnt
+end
+
+>> ("I think my team and we, us: Me!") == 5
+>> ("It is time") == 0
+>> ("I'm so") == 1
+rule _first_person(txt Text) Int
+    cnt = 0
+    each w from _runs(txt)
+        if w.lower in FIRST_PERSON
+            cnt += 1
+        end
+    end
+    cnt
+end
+
+// the number of sentences: split where a space follows . ! ? and a capital letter or digit (maybe after one quote or bracket) comes next
+>> ("One. Two! Three? four. Five") == 4
+>> ("Hello. (Bold) move. \"Quoted\" end. 3 tests") == 4
+>> ("a.b. c") == 1
+>> ("") == 0
+rule _sentence_count(txt Text) Int
+    t = txt.words.join(" ")
+    if t.is_empty
+        return 0
+    end
+    cnt = 1
+    each i from 1..t.len
+        if t[i] == " " and (t[i - 1] == "." or t[i - 1] == "!" or t[i - 1] == "?") and i + 1 < t.len
+            nxt = i + 1
+            c = t[nxt]
+            if (c == "\"" or c == "'" or c == "(" or c == "[") and nxt + 1 < t.len
+                nxt += 1
+                c = t[nxt]
+            end
+            if (c >= "A" and c <= "Z") or c.is_digits
+                cnt += 1
+            end
+        end
+    end
+    cnt
+end
+
+// Python's "{x:.0f}": rounds to the even number at exactly .5
+>> (10.5) == "10"
+>> (11.5) == "12"
+>> (12.4) == "12"
+>> (12.6) == "13"
+>> (0.5) == "0"
+rule _fmt0(x Float) Text
+    low = x.floor
+    rest = x - Float(low)
+    if rest < 0.5
+        return Text(low)
+    end
+    if rest > 0.5
+        return Text(low + 1)
+    end
+    if low % 2 == 0
+        return Text(low)
+    end
+    Text(low + 1)
+end
+
+rule _count_char(txt Text, ch Text) Int
+    cnt = 0
+    each c from txt.chars
+        if c == ch
+            cnt += 1
+        end
+    end
+    cnt
+end
+
+// Plain facts about how someone writes, as short lines. Only what can be counted. (Under 60 words: nothing.)
+// the two samples of tests/test_writetools.py
+>> voice_facts("Hey folks, I'm so glad you stopped by! We've been busy at the studio this month, and I can't wait to show you what's new on the shelves.\n\nHonestly, I think the new glaze is my favorite yet. It's warm, it's a little bit wild, and it doesn't behave the way I expect, which is half the fun. We'll have a full batch by Friday!\n\nIf you're nearby, come say hi. I'd love to hear what you think, and we've always got coffee on.") == ["medium-length sentences (about 12 words each)", "uses contractions (don't, it's)", "writes in the first person (I, we, my)", "uses exclamation marks"]
+>> voice_facts("The committee does not consider the proposal to be adequate. It is the view of the board that the following requirements must be satisfied before any further action is taken by the department. Payment shall be made in accordance with the schedule attached to this agreement as an appendix. The committee does not consider the proposal to be adequate. It is the view of the board that the following requirements must be satisfied before any further action is taken by the department. Payment shall be made in accordance with the schedule attached to this agreement as an appendix.") == ["medium-length sentences (about 16 words each)", "rarely uses contractions (writes 'do not', 'it is')", "seldom says I or we", "no exclamation marks"]
+>> ("Too short to learn from.") == []
+rule voice_facts(txt Text) [Text]
+    plain = _strip_markers(txt)
+    n = _count_words(plain)
+    if n < MIN_SAMPLE_WORDS
+        return []
+    end
+    sentences = _sentence_count(plain)
+    per = Float(n) / Float(sentences.max(1))
+    out = []
+    if per < 11.0
+        out.add(f"short sentences (about {_fmt0(per)} words each)")
+    else if per < 19.0
+        out.add(f"medium-length sentences (about {_fmt0(per)} words each)")
+    else
+        out.add(f"long sentences (about {_fmt0(per)} words each)")
+    end
+    contractions = _contractions(plain.replace("’", "'"))
+    if Float(contractions) / Float(n) > 0.012
+        out.add("uses contractions (don't, it's)")
+    else
+        out.add("rarely uses contractions (writes 'do not', 'it is')")
+    end
+    me = Float(_first_person(plain)) / Float(n)
+    if me > 0.03
+        out.add("writes in the first person (I, we, my)")
+    else if me < 0.008
+        out.add("seldom says I or we")
+    end
+    bangs = _count_char(plain, "!")
+    if bangs >= (2).max(sentences div 15)
+        out.add("uses exclamation marks")
+    else if bangs == 0
+        out.add("no exclamation marks")
+    end
+    if _count_markers(txt) >= 4
+        out.add("often uses bullet or numbered lists")
+    end
+    if Float(_count_char(plain, "?")) / Float(sentences.max(1)) > 0.08
+        out.add("asks the reader questions")
+    end
+    out
+end
+
+rule _blocks(txt Text) [Text]
+    out = []
+    cur = ""
+    i = 0
+    n = txt.len
+    while i < n
+        if txt[i] == "\n"
+            j = i + 1
+            while j < n and (txt[j] == " " or txt[j] == "\t")
+                j += 1
+            end
+            if j < n and txt[j] == "\n"
+                out.add(cur)
+                cur = ""
+                i = j + 1
+                continue
+            end
+        end
+        cur = cur + txt[i]
+        i += 1
+    end
+    out.add(cur)
+    out
+end
+
+// The first real paragraphs of a document, up to `limit` words.
+>> ("# Heading\n\nShort one.\n\nThis is a real paragraph with more than twelve words in it so it counts fine.", 100) == "This is a real paragraph with more than twelve words in it so it counts fine."
+>> ("one two three four five six seven eight nine ten eleven twelve thirteen fourteen", 13) == "one two three four five six seven eight nine ten eleven twelve thirteen ..."
+>> ("one two three four five six seven eight nine ten eleven twelve thirteen fourteen", 5) == ""
+>> ("", 50) == ""
+rule _passage(txt Text, limit Int) Text
+    got = []
+    used = 0
+    each raw from _blocks(txt.replace("\r\n", "\n"))
+        block = raw.words.join(" ")
+        n = block.words.len
+        if n < MIN_PARAGRAPH_WORDS or block.starts_with("#")
+            continue
+        end
+        if used + n > limit
+            take = (0).max(limit - used)
+            cut = block.words[..take].join(" ")
+            if cut.words.len >= MIN_PARAGRAPH_WORDS
+                got.add(cut + " ...")
+            end
+            break
+        end
+        got.add(block)
+        used += n
+        if used >= limit
+            break
+        end
+    end
+    got.join("\n\n")
+end
+
+// The voice guide for the writing model from the texts of the sample files, or "" when there is not enough
+>> ([]) == ""
+>> (["Too short."]) == ""
+rule guide_text(texts [Text]) Text
+    everything = texts.join("\n\n")
+    facts = voice_facts(everything)
+    if facts.is_empty
+        return ""
+    end
+    per = (80).max(FILE_WORDS.min(TOTAL_WORDS div texts.len.max(1)))
+    passages = []
+    used = 0
+    each txt from texts
+        p = _passage(txt, per.min(TOTAL_WORDS - used))
+        if not p.is_empty
+            passages.add(p)
+            used += p.words.len
+        end
+        if used >= TOTAL_WORDS
+            break
+        end
+    end
+    if passages.is_empty
+        return ""
+    end
+    "\n\nVOICE GUIDE. The person wants this to sound like their own writing. How they write: " + facts.join("; ") + ". A few passages they wrote (copy the VOICE only: word choice, rhythm, warmth, how they open and close). Never copy their sentences, and never take facts, names or details from these passages into your answer):\n<<<\n" + passages.join("\n---\n") + "\n>>>"
+end
+
+rule main(sys)
+    sys.print("mystyle ported")
+end

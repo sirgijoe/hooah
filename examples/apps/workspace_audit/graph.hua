@@ -1,0 +1,167 @@
+// Dependency graph, cycle detector, baseline JSON diffing, and summary aggregation.
+
+use json
+use time
+use model
+
+rule _is_std_mod(name Text) Bool
+    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai"]
+end
+
+rule find_cycles(reports [model.ModuleReport]) [Text]
+    adj = {}
+    known = {}
+    each r from reports
+        known[r.module_name] = true
+        local_deps = []
+        each d from r.deps
+            if not _is_std_mod(d)
+                local_deps.add(d)
+            end
+        end
+        adj[r.module_name] = local_deps
+    end
+
+    notes = []
+    each r from reports
+        start = r.module_name
+        deps = adj[start]
+        each d from deps
+            if d not in known
+                notes.add(f"missing dependency: {start} -> {d}")
+            end
+        end
+    end
+
+    // Bounded BFS/DFS cycle detection per module
+    each r from reports
+        root = r.module_name
+        frontier = []
+        each d from adj[root]
+            if d in known
+                frontier.add(d)
+            end
+        end
+        seen = {}
+        while not frontier.is_empty
+            cur = frontier.pop().or("")
+            if cur == ""
+                continue
+            end
+            if cur == root
+                msg = f"dependency cycle involving {root}"
+                if msg not in notes
+                    notes.add(msg)
+                end
+                break
+            end
+            if cur in seen
+                continue
+            end
+            seen[cur] = true
+            each nxt from adj[cur]
+                if nxt in known
+                    frontier.add(nxt)
+                end
+            end
+        end
+    end
+    notes.sorted
+end
+
+rule build_bundle(clock time.Clock, reports [model.ModuleReport]) model.AuditBundle
+    ordered = reports.sorted(.risk_score, desc)
+    total_loc = 0
+    total_rules = 0
+    total_tests = 0
+    blockers = 0
+    warnings = 0
+    clean = 0
+
+    each r from ordered
+        total_loc += r.loc
+        total_rules += r.rule_count
+        total_tests += r.test_count
+        if r.severity == "BLOCKER"
+            blockers += 1
+        else if r.severity == "WARN"
+            warnings += 1
+        else
+            clean += 1
+        end
+    end
+
+    cycles = find_cycles(ordered)
+    iso = time.iso(time.from_ms(clock.now_ms()))
+    model.AuditBundle(
+        iso,
+        ordered.len,
+        total_loc,
+        total_rules,
+        total_tests,
+        blockers,
+        warnings,
+        clean,
+        cycles,
+        ordered,
+    )
+end
+
+rule emit_baseline_map(bundle model.AuditBundle) Text
+    snap = {}
+    each r from bundle.reports
+        snap[r.module_name] = [r.test_count, r.risk_score]
+    end
+    json.emit(snap)
+end
+
+rule diff_baseline(curr model.AuditBundle, baseline_json Text) [model.BaselineDelta] fails model.AuditError
+    prev_map = {Text: [Int]}()
+    when json.parse<{Text: [Int]}>(baseline_json)
+        Pass(parsed) => prev_map = parsed
+        Fail(e) => return Fail(model.BadBaseline(e.reason))
+    end
+
+    deltas = []
+    each cr from curr.reports
+        if cr.module_name in prev_map
+            pair = prev_map[cr.module_name]
+            old_tests = pair.get(0).or(0)
+            old_risk = pair.get(1).or(0)
+            status = "UNCHANGED"
+            if cr.risk_score > old_risk
+                status = "REGRESSED"
+            else if cr.risk_score < old_risk or cr.test_count > old_tests
+                status = "IMPROVED"
+            end
+            deltas.add(model.BaselineDelta(cr.module_name, old_tests, cr.test_count, old_risk, cr.risk_score, status))
+        else
+            deltas.add(model.BaselineDelta(cr.module_name, 0, cr.test_count, 0, cr.risk_score, "ADDED"))
+        end
+    end
+    Pass(deltas.sorted(.module_name))
+end
+
+rule _test_cycles_and_bundle() Bool
+    r1 = model.ModuleReport("a", "a.hua", 10, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, "CLEAN", ["b", "json"], [])
+    r2 = model.ModuleReport("b", "b.hua", 15, 0, 0, 0, 1, 1, 1, 0, 0, 0, 5, "WARN", ["a"], [])
+    c = find_cycles([r1, r2])
+    b = build_bundle(time.fake_clock(0), [r1, r2])
+    c.len == 2 and b.generated_iso == "1970-01-01T00:00:00Z" and b.total_loc == 25 and b.reports[0].module_name == "b"
+end
+
+rule _test_diff_baseline() Bool
+    r_old = model.ModuleReport("lexer", "lexer.hua", 100, 5, 1, 0, 3, 2, 2, 1, 0, 0, 5, "WARN", [], [])
+    r_new = model.ModuleReport("lexer", "lexer.hua", 110, 5, 1, 0, 3, 2, 4, 0, 0, 0, 0, "CLEAN", [], [])
+    b_old = build_bundle(time.fake_clock(0), [r_old])
+    b_new = build_bundle(time.fake_clock(1000), [r_new])
+    js = emit_baseline_map(b_old)
+    when diff_baseline(b_new, js)
+        Pass(ds) => ds.len == 1 and ds[0].status == "IMPROVED" and ds[0].prev_tests == 2 and ds[0].curr_tests == 4
+        Fail(_) => false
+    end
+end
+
+>> _test_cycles_and_bundle() == true
+>> _test_diff_baseline() == true
+>> diff_baseline(build_bundle(time.fake_clock(0), []), "{bad").is_fail == true

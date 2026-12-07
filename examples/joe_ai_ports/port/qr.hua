@@ -1,0 +1,658 @@
+// Port of joeai/qr.py (joe-ai, GPL-3.0): a small QR code maker (byte mode, error correction M, versions 1-10).
+// not ported (needs: character codes / UTF-8 bytes): matrix(text) and svg(text) for text beyond printable ASCII. ascii_bytes turns plain ASCII text into bytes; matrix(bytes) and svg(bytes) are the faithful port and take the UTF-8 bytes as [Int].
+// The FM has no bit operators, so xor, shifts and bit_length are written out with + - * div %.
+// Grid cells are Ints while building: -1 not set yet, 0 light, 1 dark.
+
+// level M per version: total codewords, ec per block, blocks in group 1, data per block g1, blocks in group 2, data per block g2
+SPECS = {1: [26, 10, 1, 16, 0, 0], 2: [44, 16, 1, 28, 0, 0], 3: [70, 26, 1, 44, 0, 0], 4: [100, 18, 2, 32, 0, 0], 5: [134, 24, 2, 43, 0, 0], 6: [172, 16, 4, 27, 0, 0], 7: [196, 18, 4, 31, 0, 0], 8: [242, 22, 2, 38, 2, 39], 9: [292, 22, 3, 36, 2, 37], 10: [346, 26, 4, 43, 1, 44]}
+ALIGN = {1: [], 2: [6, 18], 3: [6, 22], 4: [6, 26], 5: [6, 30], 6: [6, 34], 7: [6, 22, 38], 8: [6, 24, 42], 9: [6, 26, 46], 10: [6, 28, 50]}
+PRINTABLE = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+TOO_LONG = "too long for a QR code here (keep it under about 200 characters)"
+
+data Gf
+    exp [Int]
+    log [Int]
+end
+
+data Coded
+    ver Int
+    words_list [Int]
+end
+
+data Scored
+    score Int
+    grid [[Int]]
+end
+
+data Placed
+    grid [[Int]]
+    func [[Bool]]
+end
+
+// ---- integer bit helpers
+
+rule _pow2(exp Int) Int
+    out = 1
+    i = 0
+    while i < exp
+        out *= 2
+        i += 1
+    end
+    out
+end
+
+rule _repeat(s Text, n Int) Text
+    out = ""
+    i = 0
+    while i < n
+        out += s
+        i += 1
+    end
+    out
+end
+
+rule _sum(xs [Int]) Int
+    tot = 0
+    each x from xs
+        tot += x
+    end
+    tot
+end
+
+>> (5, 3) == 6
+>> (0, 0) == 0
+>> (255, 15) == 240
+>> (21522, 1) == 21523
+rule _xor(a Int, b Int) Int
+    x = a
+    y = b
+    res = 0
+    bit = 1
+    while x > 0 or y > 0
+        if x % 2 != y % 2
+            res += bit
+        end
+        x = x div 2
+        y = y div 2
+        bit *= 2
+    end
+    res
+end
+
+>> (0) == 0
+>> (1) == 1
+>> (255) == 8
+>> (256) == 9
+>> (7973) == 13
+rule _bit_length(v Int) Int
+    n = 0
+    x = v
+    while x > 0
+        n += 1
+        x = x div 2
+    end
+    n
+end
+
+rule _bit(v Int, idx Int) Int
+    (v div _pow2(idx)) % 2
+end
+
+rule _zeros(n Int) [Int]
+    out = []
+    each _ from 0..n
+        out.add(0)
+    end
+    out
+end
+
+// ---- GF(256) and Reed-Solomon
+
+rule _gf() Gf
+    exp = []
+    log = _zeros(256)
+    x = 1
+    each i from 0..255
+        exp.add(x)
+        log[x] = i
+        x = x * 2
+        if x >= 256
+            x = _xor(x, 285)
+        end
+    end
+    each i from 255..512
+        exp.add(exp[i - 255])
+    end
+    Gf(exp, log)
+end
+
+>> _gf().exp[8] == 29
+>> _gf().exp[254] == 142
+>> _gf().exp[255] == 1
+>> _gf().log[2] == 1
+>> _gf().log[29] == 8
+>> _gf().exp.len == 512
+
+rule _mul(gf Gf, a Int, b Int) Int
+    if a == 0 or b == 0
+        return 0
+    end
+    gf.exp[gf.log[a] + gf.log[b]]
+end
+
+// Reed-Solomon: the n error-correction codewords of the data
+>> ([32, 91, 11, 120, 209, 114, 220, 77, 67, 64, 236, 17, 236, 17, 236, 17], 10) == [196, 35, 39, 119, 235, 215, 231, 226, 93, 23]
+>> ([1, 2, 3], 2) == [4, 4]
+rule _rs(data_bytes [Int], n Int) [Int]
+    gf = _gf()
+    gen = [1]
+    each i from 0..n
+        nxt = _zeros(gen.len + 1)
+        each j from 0..gen.len
+            g = gen[j]
+            nxt[j] = _xor(nxt[j], g)
+            nxt[j + 1] = _xor(nxt[j + 1], _mul(gf, g, gf.exp[i]))
+        end
+        gen = nxt
+    end
+    rem = data_bytes.concat(_zeros(n))
+    each i from 0..data_bytes.len
+        c = rem[i]
+        if c != 0
+            each j from 1..gen.len
+                rem[i + j] = _xor(rem[i + j], _mul(gf, gen[j], c))
+            end
+        end
+    end
+    rem[data_bytes.len..]
+end
+
+// ---- data codewords
+
+rule _bits_of(v Int, width Int) [Int]
+    out = []
+    each i from 0..width
+        out.add(_bit(v, width - 1 - i))
+    end
+    out
+end
+
+>> ([72, 69, 76, 76, 79]) == Pass(Coded(1, [64, 84, 132, 84, 196, 196, 240, 236, 17, 236, 17, 236, 17, 236, 17, 236, 35, 115, 35, 153, 236, 8, 201, 247, 55, 223]))
+>> codewords(ascii_bytes(_repeat("x", 250)).or([])) == Fail(TOO_LONG)
+// version and the interleaved data + error-correction codewords for these bytes
+rule codewords(data_bytes [Int]) Coded fails Text
+    ver = 0
+    each v from 1..11
+        spec = SPECS[v]
+        cap = spec[2] * spec[3] + spec[4] * spec[5]
+        count_bits = 8
+        if v >= 10
+            count_bits = 16
+        end
+        if 4 + count_bits + 8 * data_bytes.len <= cap * 8
+            ver = v
+            break
+        end
+    end
+    if ver == 0
+        return Fail(TOO_LONG)
+    end
+    spec = SPECS[ver]
+    ec = spec[1]
+    cap = spec[2] * spec[3] + spec[4] * spec[5]
+    count_bits = 8
+    if ver >= 10
+        count_bits = 16
+    end
+    bits = [0, 1, 0, 0].concat(_bits_of(data_bytes.len, count_bits))
+    each byte from data_bytes
+        bits = bits.concat(_bits_of(byte, 8))
+    end
+    bits = bits.concat(_zeros((cap * 8 - bits.len).min(4)))
+    bits = bits.concat(_zeros((8 - bits.len % 8) % 8))
+    words_out = []
+    each k from 0..(bits.len div 8)
+        word = 0
+        each i from 0..8
+            word = word * 2 + bits[k * 8 + i]
+        end
+        words_out.add(word)
+    end
+    start = words_out.len
+    while words_out.len < cap
+        if (words_out.len - start) % 2 == 0
+            words_out.add(236)
+        else
+            words_out.add(17)
+        end
+    end
+    blocks = []
+    at = 0
+    each grp from 0..2
+        cnt = spec[2 + grp * 2]
+        size = spec[3 + grp * 2]
+        each _ from 0..cnt
+            blocks.add(words_out[at..at + size])
+            at += size
+        end
+    end
+    ecs = []
+    each b from blocks
+        ecs.add(_rs(b, ec))
+    end
+    longest = 0
+    each b from blocks
+        longest = longest.max(b.len)
+    end
+    out = []
+    each i from 0..longest
+        each b from blocks
+            if i < b.len
+                out.add(b[i])
+            end
+        end
+    end
+    each i from 0..ec
+        each e from ecs
+            out.add(e[i])
+        end
+    end
+    Pass(Coded(ver, out))
+end
+
+// BCH remainder appended to a value (format and version bits)
+>> (0, 1335) == 0
+>> (0, 7973) == 0
+>> (7, 7973) == 31892
+>> (21, 1335) == 22087
+>> (7, 1335) == 7858
+rule _bch(value Int, poly Int) Int
+    pl = _bit_length(poly)
+    shifted = value * _pow2(pl - 1)
+    v = shifted
+    while _bit_length(v) >= pl
+        v = _xor(v, poly * _pow2(_bit_length(v) - pl))
+    end
+    shifted + v
+end
+
+// ---- the grid
+
+>> (0, 0, 0) == true
+>> (0, 0, 1) == false
+>> (1, 2, 5) == true
+>> (2, 5, 3) == true
+>> (3, 1, 2) == true
+>> (4, 0, 3) == false
+>> (5, 0, 7) == true
+>> (6, 1, 1) == true
+>> (7, 1, 1) == false
+>> (7, 1, 0) == false
+rule _mask_on(m Int, r Int, c Int) Bool
+    when m
+        0 => (r + c) % 2 == 0
+        1 => r % 2 == 0
+        2 => c % 3 == 0
+        3 => (r + c) % 3 == 0
+        4 => (r div 2 + c div 3) % 2 == 0
+        5 => (r * c) % 2 + (r * c) % 3 == 0
+        6 => ((r * c) % 2 + (r * c) % 3) % 2 == 0
+        _ => ((r + c) % 2 + (r * c) % 3) % 2 == 0
+    end
+end
+
+rule _new_grid(n Int) [[Int]]
+    rows = []
+    each _ from 0..n
+        row = []
+        each _ from 0..n
+            row.add(-1)
+        end
+        rows.add(row)
+    end
+    rows
+end
+
+rule _finder(grid [[Int]], r0 Int, c0 Int) [[Int]]
+    g = grid
+    n = g.len
+    each r from -1..8
+        each c from -1..8
+            rr = r0 + r
+            cc = c0 + c
+            if 0 <= rr and rr < n and 0 <= cc and cc < n
+                on = 0 <= r and r <= 6 and 0 <= c and c <= 6 and (r == 0 or r == 6 or c == 0 or c == 6 or (2 <= r and r <= 4 and 2 <= c and c <= 4))
+                if on
+                    g[rr][cc] = 1
+                else
+                    g[rr][cc] = 0
+                end
+            end
+        end
+    end
+    g
+end
+
+// finder, timing, alignment and dark module drawn, format and version areas reserved
+rule _base(ver Int) [[Int]]
+    n = 17 + 4 * ver
+    g = _new_grid(n)
+    g = _finder(g, 0, 0)
+    g = _finder(g, 0, n - 7)
+    g = _finder(g, n - 7, 0)
+    each i from 8..(n - 8)
+        v = 0
+        if i % 2 == 0
+            v = 1
+        end
+        g[6][i] = v
+        g[i][6] = v
+    end
+    pos = ALIGN[ver]
+    each r from pos
+        each c from pos
+            skip = (r == pos[0] and c == pos[0]) or (r == pos[0] and c == pos[pos.len - 1]) or (r == pos[pos.len - 1] and c == pos[0])
+            if skip
+                continue
+            end
+            each dr from -2..3
+                each dc from -2..3
+                    if dr.abs.max(dc.abs) != 1
+                        g[r + dr][c + dc] = 1
+                    else
+                        g[r + dr][c + dc] = 0
+                    end
+                end
+            end
+        end
+    end
+    g[n - 8][8] = 1
+    each i from 0..9
+        if g[8][i] == -1
+            g[8][i] = 0
+        end
+        if g[i][8] == -1
+            g[i][8] = 0
+        end
+    end
+    each i from 0..8
+        if g[8][n - 1 - i] == -1
+            g[8][n - 1 - i] = 0
+        end
+        if g[n - 1 - i][8] == -1
+            g[n - 1 - i][8] = 0
+        end
+    end
+    if ver >= 7
+        v = _bch(ver, 7973)
+        each i from 0..18
+            b = _bit(v, i)
+            g[i div 3][n - 11 + i % 3] = b
+            g[n - 11 + i % 3][i div 3] = b
+        end
+    end
+    g
+end
+
+// zig-zag the codeword bits into the free cells
+rule _place(grid [[Int]], cws [Int]) Placed
+    g = grid
+    n = g.len
+    func = []
+    each row from g
+        fr = []
+        each v from row
+            fr.add(v != -1)
+        end
+        func.add(fr)
+    end
+    bits = []
+    each cw from cws
+        bits = bits.concat(_bits_of(cw, 8))
+    end
+    k = 0
+    up = true
+    c = n - 1
+    while c > 0
+        if c == 6
+            c -= 1
+        end
+        each step from 0..n
+            r = step
+            if up
+                r = n - 1 - step
+            end
+            each cc from [c, c - 1]
+                if not func[r][cc]
+                    if k < bits.len
+                        g[r][cc] = bits[k]
+                    else
+                        g[r][cc] = 0
+                    end
+                    k += 1
+                end
+            end
+        end
+        up = not up
+        c -= 2
+    end
+    Placed(g, func)
+end
+
+rule _format(grid [[Int]], mask Int) [[Int]]
+    g = grid
+    n = g.len
+    v = _xor(_bch(mask, 1335), 21522)
+    b = []
+    each i from 0..15
+        b.add(_bit(v, i))
+    end
+    each i from 0..6
+        g[i][8] = b[i]
+    end
+    g[7][8] = b[6]
+    g[8][8] = b[7]
+    g[8][7] = b[8]
+    each i from 9..15
+        g[8][14 - i] = b[i]
+    end
+    each i from 0..8
+        g[8][n - 1 - i] = b[i]
+    end
+    each i from 8..15
+        g[n - 15 + i][8] = b[i]
+    end
+    g[n - 8][8] = 1
+    g
+end
+
+// non-overlapping count of pat in s
+>> ("0010111010000101", "10111010000") == 1
+>> ("aaaa", "aa") == 2
+>> ("abc", "x") == 0
+rule _count(s Text, pat Text) Int
+    cnt = 0
+    i = 0
+    while i + pat.len <= s.len
+        if s[i..i + pat.len] == pat
+            cnt += 1
+            i += pat.len
+        else
+            i += 1
+        end
+    end
+    cnt
+end
+
+rule _line_penalty(line [Int]) Int
+    p = 0
+    run = 1
+    s = ""
+    each i from 0..line.len
+        s += Text(line[i])
+        if i == 0
+            continue
+        end
+        if line[i] == line[i - 1]
+            run += 1
+        else
+            if run >= 5
+                p += run - 2
+            end
+            run = 1
+        end
+    end
+    if run >= 5
+        p += run - 2
+    end
+    p + 40 * (_count(s, "10111010000") + _count(s, "00001011101"))
+end
+
+// the four penalty rules of ISO 18004
+rule _penalty(g [[Int]]) Int
+    n = g.len
+    p = 0
+    each row from g
+        p += _line_penalty(row)
+    end
+    each c from 0..n
+        col = []
+        each r from 0..n
+            col.add(g[r][c])
+        end
+        p += _line_penalty(col)
+    end
+    each r from 0..(n - 1)
+        each c from 0..(n - 1)
+            if g[r][c] == g[r + 1][c] and g[r][c] == g[r][c + 1] and g[r][c] == g[r + 1][c + 1]
+                p += 3
+            end
+        end
+    end
+    dark = 0
+    each row from g
+        dark += _sum(row)
+    end
+    p + 10 * ((dark * 100 div (n * n) - 50).abs div 5)
+end
+
+>> _summary(ascii_bytes("https://joe.local/pair?code=AB12CD&k=9").or([])) == "29 429 #######..#.#.##..#.#..####### #######.#.##...#...#......#.."
+>> _summary(ascii_bytes(_repeat("x", 150)).or([])) == "49 1218 #######....######.##....##.#.##.....#...#.####### #######.#.#.##.#.####....##...##.#.##..###..#.###"
+>> _summary(ascii_bytes(_repeat("y", 120)).or([])) == "45 1015 #######.##..###.....##....#.#.#.##..#.####### #######.##..##....#.#.#.#.#.#.#.#.##...#....#"
+>> _summary(ascii_bytes(_repeat("x", 250)).or([])) == "too long for a QR code here (keep it under about 200 characters)"
+>> _summary(ascii_bytes(_repeat("q", 140)).or([])) == "49 1199 #######.#...##....###.#.###.#.#.#.#.##..#.####### #######.##.#.##.#.#...###.#.#.#.#.#.#.###..##...#"
+>> _summary(ascii_bytes(_repeat("q", 170)).or([])) == "53 1401 #######.#.#.##...#..###.......#.#.#.#.#.###...####### #######.###.#..##..#.#..#.#..#..#.#.#.#.#.###..##...#"
+>> _summary(ascii_bytes(_repeat("q", 200)).or([])) == "57 1597 #######.##.#.#..####....#.#.#.#.#.#.#.#.#.#.####..####### #######.#..####..#..##....###...#.#.#.#.#.#.#.###..##...#"
+// the finished module grid (true = dark) for these bytes
+rule matrix(data_bytes [Int]) [[Bool]] fails Text
+    coded = codewords(data_bytes)?
+    best = Scored(-1, [])
+    each m from 0..8
+        placed = _place(_base(coded.ver), coded.words_list)
+        g = placed.grid
+        each r from 0..g.len
+            each c from 0..g.len
+                if not placed.func[r][c] and _mask_on(m, r, c)
+                    g[r][c] = 1 - g[r][c]
+                end
+            end
+        end
+        g = _format(g, m)
+        score = _penalty(g)
+        if best.score < 0 or score < best.score
+            best = Scored(score, g)
+        end
+    end
+    out = []
+    each row from best.grid
+        line = []
+        each v from row
+            line.add(v == 1)
+        end
+        out.add(line)
+    end
+    Pass(out)
+end
+
+// ASCII text as bytes; Fail if it holds anything the table below does not know
+>> ("Hi!") == Pass([72, 105, 33])
+>> ("a b") == Pass([97, 32, 98])
+>> ("é") == Fail("non-ASCII")
+>> ("") == Pass([])
+rule ascii_bytes(text Text) [Int] fails Text
+    out = []
+    each c from text.chars
+        if c == "\n"
+            out.add(10)
+            continue
+        end
+        at = PRINTABLE.index_of(c)
+        if at.is_absent
+            return Fail("non-ASCII")
+        end
+        out.add(at.or(0) + 32)
+    end
+    Pass(out)
+end
+
+>> ([[true, false], [false, true]]) == ["#.", ".#"]
+>> ([]) == []
+// the grid as lines of # and .
+rule render_text(g [[Bool]]) [Text]
+    lines = []
+    each row from g
+        line = ""
+        each on from row
+            if on
+                line += "#"
+            else
+                line += "."
+            end
+        end
+        lines.add(line)
+    end
+    lines
+end
+
+>> ([72, 69, 76, 76, 79]) == ["#######.##.#..#######", "#.....#..##.#.#.....#", "#.###.#..####.#.###.#", "#.###.#.#..#..#.###.#", "#.###.#.#...#.#.###.#", "#.....#.#.##..#.....#", "#######.#.#.#.#######", "........#####........", "#...#.######.#####..#", "...###..#.###..#.####", "#.##..#.#.##..###..#.", "###..#...#...##.#....", "..#.###..#..###...##.", "........###.###..#.##", "#######.##..##...#.#.", "#.....#....##..#...#.", "#.###.#.#..#..###.#.#", "#.###.#....##....#.##", "#.###.#..###..####...", "#.....#..#...##......", "#######.#...#####.#.#"]
+rule _grid_text(data_bytes [Int]) [Text]
+    when matrix(data_bytes)
+        Pass(g) => render_text(g)
+        Fail(e) => [e]
+    end
+end
+
+rule _summary(data_bytes [Int]) Text
+    when matrix(data_bytes)
+        Pass(g) =>
+            lines = render_text(g)
+            dark = 0
+            each line from lines
+                dark += line.replace(".", "").len
+            end
+            f"{g.len} {dark} {lines[0]} {lines[lines.len - 1]}"
+        Fail(e) => e
+    end
+end
+
+// the SVG picture of a grid
+>> ([[true, false], [false, true]], 2, 1) == "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 4 4\" width=\"8\" height=\"8\" shape-rendering=\"crispEdges\"><rect width=\"4\" height=\"4\" fill=\"#fff\"/><g fill=\"#000\"><rect x=\"1\" y=\"1\" width=\"1\" height=\"1\"/><rect x=\"2\" y=\"2\" width=\"1\" height=\"1\"/></g></svg>"
+rule svg_of(g [[Bool]], scale Int, quiet Int) Text
+    n = g.len + 2 * quiet
+    rects = ""
+    each r from 0..g.len
+        each c from 0..g.len
+            if g[r][c]
+                rects += f"<rect x=\"{c + quiet}\" y=\"{r + quiet}\" width=\"1\" height=\"1\"/>"
+            end
+        end
+    end
+    f"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {n} {n}\" width=\"{n * scale}\" height=\"{n * scale}\" shape-rendering=\"crispEdges\"><rect width=\"{n}\" height=\"{n}\" fill=\"#fff\"/><g fill=\"#000\">{rects}</g></svg>"
+end
+
+rule main(sys)
+    when ascii_bytes("HELLO")
+        Pass(bytes) => sys.print(_grid_text(bytes).join("\n"))
+        Fail(_) => sys.print("not ASCII")
+    end
+end

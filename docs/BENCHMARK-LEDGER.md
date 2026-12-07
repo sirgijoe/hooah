@@ -1,0 +1,98 @@
+# Hooah vs CPython Results Ledger
+
+Benchmarks compare plain **CPython 3.13.18** against compiled **Hooah** (`cl /nologo /W3 /O2 /std:c11`) on the same Windows x86_64 machine and identical inputs ([run_speed_bench.py](../examples/benchmarks/speed/run_speed_bench.py)). Each workload runs 1 warmup followed by **5 timed runs**, verifying identical stdout and measuring wall time (`time.perf_counter`) and kernel peak working set (`GetProcessMemoryInfo` `PeakWorkingSetSize`). Compile time (`hua.exe` check+codegen and full `hua + cl /O2` link) is reported separately from execution time.
+
+> **Publication status:** **PUBLISHABLE ("After-Fix" Final)** — Change (a) refcounting/drops, Change (b) ordered `HuaMap` hash index, `[T].remove_at(i)`, and 1:1 Unicode UTF-8 `.lower`/`.upper` casing are all built with `/O2`, self-hosting fixpoint verified (generated C, first and second pass identical), DevBench2 `80/80` compiled & passing, `40/40` MSVC ASan + `-DHUA_LEAK_CHECK`, and Linux `gcc -fsanitize=address,leak` verified (`0` leaks).
+
+---
+
+## Run 4 — Final After-Fix (Publishable Baseline: RC + Drops + Hash Map + `remove_at` + 1:1 UTF-8 Casing, 2026-12-06)
+
+- **Scope of change:** Full Change (a) + Change (b) + `[T].remove_at(idx)` (`hua_list_remove_at`) + simple 1-to-1 locale-independent Unicode UTF-8 casing (`.lower`/`.upper` for Latin, Greek, and Cyrillic with fast ASCII path).
+- **Compiler hashes (SHA-256):**
+  - generated C, first and second pass identical: `dd4ae0e947bec7a0ec3a0bb270e117927c034019467d8dc209e494320a5a96e7`
+  - `bin/hua.exe`: `a1959cf9ed3848dfb0acd2e2c9ca74c6d5ca116ea7a3cdbb2265fd4d86eba6b7`
+  - `compiler/runtime/hua_rt.c`: `e5568960af51711e1bcb388ed24be02ab48d76ee347923838169ba637727e895`
+- **Verification:** `40/40` targets passed MSVC `/O2 /fsanitize=address` + `-DHUA_LEAK_CHECK`; Linux Ubuntu `gcc -O2 -fsanitize=address,leak` passed with `0` leaks (including `list_remove_at_and_case`, `map_hash_order`, `w4_maps_lists`, and the self-hosting compiler); **`80/80` DevBench2 tasks** compiled and passed (`0` failures).
+- **Python:** CPython `3.13.18`, `5` measured runs per workload after `1` warmup (`/O2` builds via `hua.cmd build`).
+
+| Workload | `hua` C11 Gen (ms) | Full Build `hua+cl` (ms) | CPython Mean (ms) | Hooah Mean (ms) | Speedup (`py/hua`) | CPython Peak (MiB) | Hooah Peak (MiB) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Loops & math** (`w1_loops_math`) | `26.5` | `1503.5` | `62.37` | **`39.51`** | **`1.58x`** | `10.93` | `16.94` |
+| **Text processing** (`w2_text`) | `6.8` | `1363.9` | **`32.43`** | `47.23` | `0.69x` | `10.90` | **`4.81`** |
+| **File reading (40k lines)** (`w3_files`) | `7.5` | `1375.8` | `30.08` | **`24.11`** | **`1.25x`** | `14.65` | **`8.39`** |
+| **Maps & lists** (`w4_maps_lists`) | `7.7` | `1363.2` | `25.75` | **`18.86`** | **`1.36x`** | `12.30` | **`7.31`** |
+
+### Summary Comparison: Before-Fix Baseline (Run 1) → Final Publishable After-Fix (Run 4)
+- **Loops & math (`w1_loops_math`):** `32.54 ms / 20.91 MiB` → `39.51 ms / 16.94 MiB` (`1.58x` faster than CPython)
+- **Text processing (`w2_text`):** `46.61 ms / 32.83 MiB` → `47.23 ms / 4.81 MiB` (**`6.83×` less RAM** than before-fix; `56%` less RAM than CPython)
+- **File reading (`w3_files`):** `24.55 ms / 24.45 MiB` → **`24.11 ms / 8.39 MiB`** (`1.25x` faster than CPython; **`2.91×` less RAM** than before-fix)
+- **Maps & lists (`w4_maps_lists`):** `167.37 ms / 369.44 MiB` → **`18.86 ms / 7.31 MiB`** (**`8.87×` faster** and **`50.5×` less RAM** than before-fix; **`1.36×` faster** and `41%` less RAM than CPython)
+
+---
+
+## Run 3 — Change (b): + Ordered `HuaMap` Hash Index (2026-12-06)
+
+- **Scope of change:** Added parallel open-addressing hash index (`buckets[]`, `bucket_cap`, `used_slots`) alongside insertion-ordered `entries[]` in `HuaMap` (`hua_rt.h` + `hua_rt.c`), preserving `m.keys`, `m.values`, and `each k from m` insertion order while accelerating lookup/insert/contains/field-access to `O(1)`.
+- **Compiler hashes (SHA-256):**
+  - generated C, first and second pass identical: `3ad2dcb26f670f05189c367e904e02e0769d33581ff4da96ab4060ca73c9f52b`
+  - `bin/hua.exe`: `9a8c1282d0578049ed0dbd0c30ef8bf45a661adf78cac7fa2bda0041e8785c53`
+  - `compiler/runtime/hua_rt.c`: `2cff508aecbf6611bd8ba934f775b93a0ccd6c856d8c128251c643336da62d70`
+- **Sanitizers:** `39/39` targets (including `map_hash_order.hua` + the self-hosting compiler) passed MSVC `/O2 /fsanitize=address` + `-DHUA_LEAK_CHECK` (`g_live_allocs - g_immortal_allocs == 0`). Change (a) and Change (b) also verified on Linux Ubuntu (`gcc -O2 -fsanitize=address,leak`) with `0` leaks.
+- **Python:** CPython `3.13.18`, `5` measured runs per workload after `1` warmup (`/O2` builds via `hua.cmd build`).
+
+| Workload | `hua` C11 Gen (ms) | Full Build `hua+cl` (ms) | CPython Mean (ms) | Hooah Mean (ms) | Speedup (`py/hua`) | CPython Peak (MiB) | Hooah Peak (MiB) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Loops & math** (`w1_loops_math`) | `26.9` | `1497.8` | `61.35` | **`38.72`** | **`1.58x`** | `10.92` | `16.95` |
+| **Text processing** (`w2_text`) | `7.4` | `1345.6` | **`32.83`** | `47.95` | `0.68x` | `10.90` | **`4.80`** |
+| **File reading (40k lines)** (`w3_files`) | `7.9` | `1362.8` | `30.45` | **`24.46`** | **`1.24x`** | `14.61` | **`8.39`** |
+| **Maps & lists** (`w4_maps_lists`) | `7.7` | `1340.4` | `26.03` | **`18.17`** | **`1.43x`** | `12.31` | **`7.45`** |
+
+### Key Takeaways (Change b vs Before-Fix Baseline)
+- **Overall `w4_maps_lists` improvement:** Execution time dropped **`167.37 ms` → `18.17 ms` (`9.21×` faster)**, moving from `0.16×` CPython to **`1.43×` faster than CPython**, while peak memory dropped **`369.44 MiB` → `7.45 MiB` (`49.6×` less RAM**, `39%` lower than CPython's `12.31 MiB`).
+- **Map insertion order preserved:** `m.keys`, `m.values`, and `each k from m` read directly from contiguous `entries[]`; hash buckets hold indices beside `entries[]`.
+- **Peak memory across all heap workloads beats CPython:** `w2_text` (`4.80 MiB` vs `10.90 MiB`), `w3_files` (`8.39 MiB` vs `14.61 MiB`), `w4_maps_lists` (`7.45 MiB` vs `12.31 MiB`).
+
+---
+
+## Run 2 — Change (a): Refcounting + Drops (2026-12-06)
+
+- **Scope of change:** Added `hua_own`/`hua_drop`/`hua_set`/`hua_immortal` refcounting, `hua_text_lit` immortal literals, `HuaStr`/`HuaBox`/`HuaCap` cleanup, `hua_temp_mark`/`hua_temp_sweep` per-statement & per-loop pools, and scope/exit-path (`}`/`return`/`break`/`continue`/`?`) drops in `codegen.hua`. `HuaMap` still uses linear scan (`entries[]`); hash index deferred to Change (b).
+- **Compiler hashes (SHA-256):**
+  - generated C, first and second pass identical: `3ad2dcb26f670f05189c367e904e02e0769d33581ff4da96ab4060ca73c9f52b`
+  - `bin/hua.exe`: `d0b5beaa0926a1a73817f5b25a417c945d0215da41ebde85453044a5ebbadf03`
+  - `compiler/runtime/hua_rt.c`: `6acafee666a87ca18904f1f93e715f5273133568d72be3db9e0cb639868f59fb`
+- **Sanitizers:** `38/38` targets (`compiler\tests`, `miscompile-tests`, apps, benchmarks, ported modules, `w1–w4`, compiler modules, and the self-hosting compiler) passed MSVC `/O2 /fsanitize=address` + `-DHUA_LEAK_CHECK` (`g_live_allocs - g_immortal_allocs == 0`), plus Linux Ubuntu `gcc -O2 -fsanitize=address,leak` verified `0` leaks on `10` uploaded C targets (`map_get_opt`, `optional_methods`, `capabilities`, `bench_app`, `log_ledger`, `report`, `w2_text`, `w4_maps_lists`, `stage2.c`).
+- **Python:** CPython `3.13.18`, `5` measured runs per workload after `1` warmup (`/O2` builds via `hua.cmd build`).
+
+| Workload | `hua` C11 Gen (ms) | Full Build `hua+cl` (ms) | CPython Mean (ms) | Hooah Mean (ms) | Speedup (`py/hua`) | CPython Peak (MiB) | Hooah Peak (MiB) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Loops & math** (`w1_loops_math`) | `6.7` | `1545.5` | `64.36` | **`39.40`** | **`1.63x`** | `10.93` | `16.96` |
+| **Text processing** (`w2_text`) | `7.5` | `1391.1` | **`33.76`** | `48.01` | `0.70x` | `10.90` | **`4.80`** |
+| **File reading (40k lines)** (`w3_files`) | `7.6` | `1421.9` | `32.02` | **`25.06`** | **`1.28x`** | `14.63` | **`8.38`** |
+| **Maps & lists** (`w4_maps_lists`) | `7.6` | `1414.7` | **`27.17`** | `42.27` | `0.64x` | `12.28` | **`7.17`** |
+
+### Key Takeaways (Change a vs Before-Fix)
+- **Peak memory collapsed below CPython on all heap-intensive workloads:** `w4_maps_lists` dropped from **`369.44 MiB` → `7.17 MiB`** (`51.5×` lower RAM, `42%` under CPython's `12.28 MiB`), `w2_text` from `32.83 MiB` → **`4.80 MiB`**, and `w3_files` from `24.45 MiB` → **`8.38 MiB`**.
+- **Runtime speed on `w4_maps_lists` improved `3.96×`** (`167.37 ms` → `42.27 ms`) merely from eliminating `30,000` unnecessary `cow_map` clones (`EIdent` no longer forces `rc == 2`), even while map lookups are still linear (`O(n)`).
+
+---
+
+## Run 1 — Before-Fix Baseline (2026-12-06)
+
+- **Compiler hashes (SHA-256):**
+  - generated C, first and second pass identical: `915dee7b4efd6e6d5ea357f3afab4de49e5c3642e8991ef9aeb1f8fb610a296d`
+  - `bin/hua.exe`: `4db509c583f5f768b1b4b47486356f6615a18876750b46b9443cb4fd1420a501`
+  - `compiler/runtime/hua_rt.c`: `483b5cc58b58eab7e90870f5cdd9a8b9227606f461306395cce9a84a5b0e6d1d`
+- **Python:** CPython `3.13.18`, `5` measured runs per workload after `1` warmup.
+
+| Workload | `hua` C11 Gen (ms) | Full Build `hua+cl` (ms) | CPython Mean (ms) | Hooah Mean (ms) | Speedup (`py/hua`) | CPython Peak (MiB) | Hooah Peak (MiB) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Loops & math** (`w1_loops_math`) | `8.6` | `1517.3` | `61.98` | **`32.54`** | **`1.90x`** | `10.93` | `20.91` |
+| **Text processing** (`w2_text`) | `8.5` | `1368.0` | **`33.02`** | `46.61` | `0.71x` | `10.89` | `32.83` |
+| **File reading (40k lines)** (`w3_files`) | `7.3` | `1360.3` | `30.61` | **`24.55`** | **`1.25x`** | `14.61` | `24.45` |
+| **Maps & lists** (`w4_maps_lists`) | `8.2` | `1371.0` | **`27.09`** | `167.37` | `0.16x` | `12.32` | **`369.44`** |
+
+### Key Takeaways (Before-Fix)
+- Pure compute & file scanning already beat CPython (`1.90x` on `w1_loops_math`, `1.25x` on `w3_files`), and `hua.exe` itself checks and emits C11 in **`7.3–8.6 ms`** (almost all build latency is `vcvars64.bat` + MSVC `cl /O2`).
+- Heap-allocating loops (`w2_text` at `32.83 MiB` and especially `w4_maps_lists` at **`369.44 MiB`** vs Python's `12.32 MiB`) clearly expose the missing `hua_rt.c` temporary/refcount cleanup (`cow_list`/`cow_map`/cloned strings & `Hold` options allocated with `xmalloc` and never freed).

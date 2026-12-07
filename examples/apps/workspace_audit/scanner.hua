@@ -1,0 +1,199 @@
+// Static source analyzer for Hooah modules: extracts declarations, imports,
+// test coverage, block balance, and Surface-2 leak checks.
+
+use path
+use model
+
+rule _strip_strings_and_comment(line Text) Text
+    out = []
+    in_str = false
+    esc = false
+    chs = line.chars
+    i = 0
+    while i < chs.len
+        ch = chs[i]
+        if in_str
+            if esc
+                esc = false
+            else if ch == "\\"
+                esc = true
+            else if ch == "\""
+                in_str = false
+            end
+        else
+            if ch == "/" and i + 1 < chs.len and chs[i + 1] == "/"
+                break
+            else if ch == "\""
+                in_str = true
+                out.add(" ")
+            else
+                out.add(ch)
+            end
+        end
+        i += 1
+    end
+    out.join("")
+end
+
+rule _first_word(txt Text) Text
+    ws = txt.trim.words(" \t()")
+    ws.first.or("")
+end
+
+rule _has_s2_leak(code_no_str Text) Bool
+    ws = code_no_str.words(" \t(),[]{}:!")
+    if ws.is_empty
+        return false
+    end
+    first = ws[0]
+    if first == "fn" or first == "record" or first == "enum"
+        return true
+    end
+    if code_no_str.contains("Ok(") or code_no_str.contains("Err(") or code_no_str.contains("Some(")
+        return true
+    end
+    if first == "for" and ws.len >= 3 and ws[2] == "in"
+        return true
+    end
+    false
+end
+
+rule _is_block_opener(first Text, trimmed Text) Bool
+    if first == "rule" or first == "data" or first == "choice" or first == "while" or first == "each" or first == "when"
+        return true
+    end
+    if first == "if"
+        // Inline `if cond then a else b end` opens and closes on the same line
+        if trimmed.contains(" then ") and trimmed.ends_with(" end")
+            return false
+        end
+        return true
+    end
+    false
+end
+
+rule analyze_source(mod_path Text, src Text) model.ModuleReport
+    mname = path.stem(mod_path)
+    lines = src.lines
+    loc = 0
+    comment_loc = 0
+    data_count = 0
+    choice_count = 0
+    rule_count = 0
+    public_rules = 0
+    test_count = 0
+    untested_public = 0
+    s2_leaks = 0
+    depth = 0
+    pending_tests = 0
+    deps = []
+    findings = []
+
+    each idx from 0..lines.len
+        raw = lines[idx]
+        t = raw.trim
+        if t.is_empty
+            continue
+        end
+        if t.starts_with("//")
+            comment_loc += 1
+            continue
+        end
+        loc += 1
+
+        if t.starts_with(">>")
+            test_count += 1
+            pending_tests += 1
+            continue
+        end
+
+        clean = _strip_strings_and_comment(t)
+        first = _first_word(clean)
+
+        if _has_s2_leak(clean)
+            s2_leaks += 1
+            findings.add(f"{mname}:{idx + 1}: potential Surface-2 syntax")
+        end
+
+        if first == "use"
+            parts = clean.words(" \t")
+            if parts.len >= 2
+                dep = parts[1]
+                if dep not in deps
+                    deps.add(dep)
+                end
+            end
+        else if first == "data"
+            data_count += 1
+            depth += 1
+            pending_tests = 0
+        else if first == "choice"
+            choice_count += 1
+            depth += 1
+            pending_tests = 0
+        else if first == "rule"
+            rule_count += 1
+            depth += 1
+            parts = clean.words(" \t(")
+            rname = ""
+            if parts.len >= 2
+                rname = parts[1]
+            end
+            if not rname.starts_with("_") and rname != "main"
+                public_rules += 1
+                if pending_tests == 0
+                    untested_public += 1
+                    findings.add(f"{mname}:{idx + 1}: public rule `{rname}` has no >> test above it")
+                end
+            end
+            pending_tests = 0
+        else if _is_block_opener(first, clean)
+            depth += 1
+        else if first == "end"
+            depth -= 1
+        end
+    end
+
+    sev = model.classify_severity(s2_leaks, depth, untested_public, rule_count)
+    risk = model.compute_risk(s2_leaks, depth, untested_public, loc)
+    if depth != 0
+        findings.add(f"{mname}: unbalanced block depth {depth}")
+    end
+    model.ModuleReport(
+        mname,
+        mod_path,
+        loc,
+        comment_loc,
+        data_count,
+        choice_count,
+        rule_count,
+        public_rules,
+        test_count,
+        untested_public,
+        s2_leaks,
+        depth,
+        risk,
+        model.severity_text(sev),
+        deps,
+        findings,
+    )
+end
+
+>> _strip_strings_and_comment("x = \"fn a\" // ok") == "x =   "
+>> _has_s2_leak("fn foo(x Int) Int") == true
+>> _has_s2_leak("rule foo(x Int) Int") == false
+>> _has_s2_leak(_strip_strings_and_comment("msg = \"Ok(1)\"")) == false
+rule _test_analyze_clean() Bool
+    sample = "use path\ndata Box\n  v Int\nend\n>> (1) == 2\nrule add1(x Int) Int\n  x + 1\nend"
+    rep = analyze_source("dir/math.hua", sample)
+    rep.module_name == "math" and rep.rule_count == 1 and rep.public_rules == 1 and rep.test_count == 1 and rep.untested_public == 0 and rep.s2_leaks == 0 and rep.block_balance == 0 and rep.severity == "CLEAN" and rep.deps == ["path"]
+end
+
+rule _test_analyze_s2_and_untested() Bool
+    bad = "fn old(x Int) Int\n  Ok(x)\nend\nrule pub_no_test(a Int) Int\n  a\nend"
+    rep = analyze_source("bad.hua", bad)
+    rep.s2_leaks >= 2 and rep.untested_public == 1 and rep.severity == "BLOCKER"
+end
+
+>> _test_analyze_clean() == true
+>> _test_analyze_s2_and_untested() == true

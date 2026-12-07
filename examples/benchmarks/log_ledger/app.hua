@@ -1,0 +1,46 @@
+use model
+use ledger
+use io
+use fs
+use path
+use time
+
+rule process_log_file(files fs.Read, out io.Out, log_path Text) Text fails Text
+    raw = files.read(log_path).or_err(f"cannot read `{log_path}`")?
+    entries = [model.LogEntry]()
+    idx = 0
+    each ln from raw.lines
+        trimmed = ln.trim
+        if trimmed == ""
+            continue
+        end
+        idx += 1
+        ent = ledger.parse_line(f"ln-{idx}", trimmed)?
+        entries.add(ent)
+    end
+    stats = ledger.aggregate(entries)
+    rep = ledger.format_report(entries, stats)
+    out.print(f"{path.stem(log_path)}({path.ext(log_path)}): {rep}")
+    Pass(rep)
+end
+
+rule run_fake_pipeline() Text fails Text
+    sample = "auth|INFO|1700000000000|10\napi|ERR|1700000001500|120|503:busy\napi|WARN|1700000003000|35\nauth|INFO|1700000004500|20"
+    vfiles = fs.fake_read({"logs/prod.log": sample})
+    vout = io.fake_out()
+    rep = process_log_file(vfiles, vout, path.join("logs", "prod.log"))?
+    Pass(f"{vout.printed.len}|{path.parent("logs/prod.log")}|{rep}")
+end
+
+>> run_fake_pipeline().is_pass == true
+
+rule main(sys)
+    clk = time.fake_clock(1700000000000)
+    gen = ledger.generate_entries(7, 12, clk)
+    stats = ledger.aggregate(gen)
+    sys.print(ledger.format_report(gen, stats))
+    when run_fake_pipeline()
+        Pass(msg) => sys.print(msg)
+        Fail(e) => sys.warn(f"pipeline error: {e}")
+    end
+end

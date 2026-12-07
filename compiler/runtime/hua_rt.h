@@ -1,0 +1,333 @@
+#ifndef HUA_RT_H
+#define HUA_RT_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+
+typedef struct HuaVal HuaVal;
+typedef struct HuaList HuaList;
+typedef struct HuaMap HuaMap;
+
+typedef enum {
+    HUA_NOTHING = 0,
+    HUA_INT,
+    HUA_FLOAT,
+    HUA_BOOL,
+    HUA_TEXT,
+    HUA_LIST,
+    HUA_MAP,
+    HUA_OPT,
+    HUA_RES,
+    HUA_DATA,
+    HUA_CAP
+} HuaTag;
+
+typedef struct HuaCap HuaCap;
+
+typedef struct {
+    int64_t rc;
+    const char* name;
+    int64_t count;
+    const char** field_names;
+    HuaVal* fields;
+    int64_t variant_tag;
+    const char* msg;
+} HuaData;
+
+struct HuaVal {
+    HuaTag tag;
+    uint8_t flags;
+    union {
+        int64_t i;
+        double f;
+        bool b;
+        char* t;
+        HuaList* l;
+        HuaMap* m;
+        struct { bool has; HuaVal* inner; } opt;
+        struct { bool ok; HuaVal* val; } res;
+        HuaData* d;
+        HuaCap* cap;
+    } as;
+};
+
+typedef enum {
+    CAP_OUT = 1,
+    CAP_FILES,
+    CAP_CLOCK,
+    CAP_RAND,
+    CAP_MODEL,
+    CAP_HTTP,
+    CAP_PROC
+} HuaCapKind;
+
+#define HUA_IMMORTAL 1
+
+typedef struct {
+    int64_t rc;
+    char data[];
+} HuaStr;
+
+typedef struct {
+    HuaVal val;
+    int64_t rc;
+} HuaBox;
+
+struct HuaCap {
+    int64_t rc;
+    HuaCapKind kind;
+    bool read_only;
+    char* root_dir;
+    HuaVal* fake_files;
+    HuaVal* fake_printed;
+    int64_t fake_ms;
+    bool has_fake_ms;
+    uint64_t rng_state;
+    HuaVal* fake_replies;
+    int64_t reply_idx;
+    HuaVal* fake_http;
+    HuaVal* fake_procs;
+};
+
+struct HuaList {
+    int64_t rc;
+    int64_t len;
+    int64_t cap;
+    HuaVal* items;
+};
+
+typedef struct {
+    HuaVal key;
+    HuaVal val;
+} HuaMapEntry;
+
+struct HuaMap {
+    int64_t rc;
+    int64_t len;
+    int64_t cap;
+    HuaMapEntry* entries;
+    int64_t* buckets;
+    int64_t bucket_cap;
+    int64_t used_slots;
+};
+
+/* Constructors & value helpers */
+HuaVal hua_nothing(void);
+HuaVal hua_int(int64_t v);
+HuaVal hua_float(double v);
+HuaVal hua_bool(bool v);
+HuaVal hua_text(const char* s);
+HuaVal hua_text_lit(const char* s);
+HuaVal hua_text_n(const char* s, size_t n);
+HuaVal hua_list_new(void);
+HuaVal hua_list_of(int64_t count, ...);
+HuaVal hua_map_new(void);
+HuaVal hua_map_of(int64_t count, ...);
+HuaVal hua_range(int64_t lo, int64_t hi);
+HuaVal hua_absent(void);
+HuaVal hua_hold(HuaVal v);
+HuaVal hua_pass(HuaVal v);
+HuaVal hua_fail(HuaVal e);
+HuaVal hua_data(const char* name, int64_t tag, int64_t count, const char** fnames, HuaVal* fvals, const char* msg);
+HuaVal hua_data_of(const char* name, int64_t tag, int64_t count, ...);
+HuaVal hua_choice_of(const char* name, int64_t tag, int64_t count, ...);
+HuaVal hua_field_get(HuaVal rec, const char* fname);
+HuaVal hua_index_get(HuaVal base, HuaVal idx);
+HuaVal hua_slice_get(HuaVal base, int64_t a, int64_t b, bool has_b);
+int64_t hua_any_len(HuaVal v);
+bool hua_any_empty(HuaVal v);
+bool hua_any_contains(HuaVal c, HuaVal x);
+HuaVal hua_any_get(HuaVal c, HuaVal k);
+HuaVal hua_any_or(HuaVal c, HuaVal def);
+double hua_as_float(HuaVal v);
+HuaVal hua_clone(HuaVal v);
+HuaVal hua_own(HuaVal v);
+void hua_drop(HuaVal v);
+void hua_set(HuaVal* dst, HuaVal val);
+HuaVal hua_immortal(HuaVal v);
+HuaVal hua_track(HuaVal v);
+size_t hua_temp_mark(void);
+void hua_temp_sweep(size_t mark);
+void hua_rt_check_leaks(void);
+bool hua_eq(HuaVal a, HuaVal b);
+HuaVal hua_to_text(HuaVal v);
+void hua_fault(const char* code, const char* msg);
+
+/* Checked arithmetic & Do-not-inherit math */
+int64_t hua_iadd(int64_t a, int64_t b);
+int64_t hua_isub(int64_t a, int64_t b);
+int64_t hua_imul(int64_t a, int64_t b);
+int64_t hua_idiv(int64_t a, int64_t b);
+int64_t hua_irem(int64_t a, int64_t b);
+int64_t hua_ineg(int64_t a);
+double hua_fdiv(double a, double b);
+double hua_fcheck(double v);
+double hua_round_digits(double val, int64_t digits);
+HuaVal hua_fixed(double val, int64_t digits);
+int64_t hua_floor_i(double val);
+int64_t hua_ceil_i(double val);
+HuaVal hua_parse_int(HuaVal txt);
+HuaVal hua_parse_float(HuaVal txt);
+
+/* Text operations */
+HuaVal hua_text_cat(HuaVal a, HuaVal b);
+int64_t hua_text_len(HuaVal t);
+HuaVal hua_text_at(HuaVal t, int64_t idx);
+HuaVal hua_text_slice(HuaVal t, int64_t a, int64_t b);
+HuaVal hua_text_trim(HuaVal t);
+HuaVal hua_text_lower(HuaVal t);
+HuaVal hua_text_upper(HuaVal t);
+bool hua_text_contains(HuaVal t, HuaVal part);
+bool hua_text_starts_with(HuaVal t, HuaVal p);
+bool hua_text_ends_with(HuaVal t, HuaVal s);
+HuaVal hua_text_replace(HuaVal t, HuaVal old_s, HuaVal new_s);
+HuaVal hua_text_split(HuaVal t, HuaVal sep);
+HuaVal hua_text_words(HuaVal t);
+HuaVal hua_text_lines(HuaVal t);
+HuaVal hua_text_chars(HuaVal t);
+HuaVal hua_text_index_of(HuaVal t, HuaVal part);
+HuaVal hua_text_after(HuaVal t, HuaVal part);
+bool hua_text_is_digits(HuaVal t);
+bool hua_text_is_letters(HuaVal t);
+HuaVal hua_or_err(HuaVal r, HuaVal e);
+HuaVal hua_ok_or(HuaVal o, HuaVal e);
+HuaVal* hua_field_ptr(HuaVal* rec, const char* fname);
+HuaVal* hua_list_ptr(HuaVal* l, int64_t idx);
+HuaVal* hua_index_ptr(HuaVal* base, HuaVal idx);
+void hua_index_set_ptr(HuaVal* base, HuaVal idx, HuaVal val);
+void hua_index_add_assign_ptr(HuaVal* base, HuaVal idx, HuaVal delta);
+void hua_index_op_assign_ptr(HuaVal* base, HuaVal idx, const char* op, HuaVal rhs);
+HuaVal hua_list_add_val(HuaVal* l, HuaVal v);
+
+/* List operations */
+int64_t hua_list_len(HuaVal l);
+void hua_list_add(HuaVal* l, HuaVal v);
+HuaVal hua_list_get(HuaVal l, int64_t idx);
+HuaVal hua_list_at(HuaVal l, int64_t idx);
+void hua_list_set(HuaVal* l, int64_t idx, HuaVal v);
+HuaVal hua_list_pop(HuaVal* l);
+HuaVal hua_list_remove_at(HuaVal* l, int64_t idx);
+HuaVal hua_list_join(HuaVal l, HuaVal sep);
+bool hua_list_contains(HuaVal l, HuaVal item);
+
+/* Map operations */
+int64_t hua_map_len(HuaVal m);
+HuaVal hua_map_get(HuaVal m, HuaVal k);
+HuaVal hua_map_at(HuaVal m, HuaVal k);
+void hua_map_set(HuaVal* m, HuaVal k, HuaVal v);
+bool hua_map_contains(HuaVal m, HuaVal k);
+HuaVal hua_map_keys(HuaVal m);
+HuaVal hua_map_values(HuaVal m);
+
+/* System I/O & Files */
+void hua_sys_init(int argc, char** argv);
+HuaVal hua_sys_args(void);
+void hua_sys_print(HuaVal v);
+void hua_sys_warn(HuaVal v);
+HuaVal hua_sys_read(HuaVal path);
+HuaVal hua_sys_write(HuaVal path, HuaVal content);
+HuaVal hua_fs_exists(HuaVal path);
+
+/* Capabilities & Standard Modules (io, fs, path, time, rand, json) */
+HuaVal hua_sys_out(void);
+HuaVal hua_sys_files(void);
+HuaVal hua_sys_clock(void);
+HuaVal hua_sys_random(void);
+HuaVal hua_io_fake_out(void);
+void hua_cap_print(HuaVal cap, HuaVal v);
+void hua_cap_warn(HuaVal cap, HuaVal v);
+HuaVal hua_cap_printed(HuaVal cap);
+HuaVal hua_fs_fake(HuaVal files);
+HuaVal hua_fs_fake_read(HuaVal files);
+HuaVal hua_cap_read(HuaVal cap, HuaVal path);
+HuaVal hua_cap_write(HuaVal cap, HuaVal path, HuaVal content);
+HuaVal hua_cap_exists(HuaVal cap, HuaVal path);
+HuaVal hua_cap_read_only(HuaVal cap, HuaVal dir);
+HuaVal hua_path_join(HuaVal base, HuaVal part);
+HuaVal hua_path_name(HuaVal p);
+HuaVal hua_path_stem(HuaVal p);
+HuaVal hua_path_ext(HuaVal p);
+HuaVal hua_path_parent(HuaVal p);
+HuaVal hua_time_fake_clock(int64_t ms);
+int64_t hua_clock_now_ms(HuaVal cap);
+HuaVal hua_time_from_ms(int64_t ms);
+HuaVal hua_time_iso(HuaVal dt);
+HuaVal hua_rand_fake(int64_t seed);
+int64_t hua_rand_int(HuaVal cap, int64_t lo, int64_t hi);
+double hua_rand_float(HuaVal cap);
+HuaVal hua_rand_pick(HuaVal cap, HuaVal list);
+HuaVal hua_json_emit(HuaVal v);
+HuaVal hua_json_emit_pretty(HuaVal v);
+HuaVal hua_json_parse(HuaVal txt);
+HuaVal hua_csv_parse(HuaVal txt);
+HuaVal hua_csv_emit(HuaVal rows);
+
+/* Collection & numeric helpers */
+int hua_cmp(HuaVal a, HuaVal b);
+HuaVal hua_add(HuaVal a, HuaVal b);
+HuaVal hua_list_sorted(HuaVal l, bool desc);
+HuaVal hua_list_sorted_field(HuaVal l, const char* fname, bool desc);
+HuaVal hua_list_sorted_by_fn(HuaVal l, HuaVal (*key_fn)(HuaVal), bool desc);
+HuaVal hua_list_reversed(HuaVal l);
+HuaVal hua_list_first(HuaVal l);
+HuaVal hua_list_last(HuaVal l);
+HuaVal hua_list_min(HuaVal l);
+HuaVal hua_list_max(HuaVal l);
+HuaVal hua_list_sum(HuaVal l);
+HuaVal hua_list_unique(HuaVal l);
+HuaVal hua_list_concat(HuaVal a, HuaVal b);
+HuaVal hua_any_index_of(HuaVal c, HuaVal x);
+int64_t hua_list_count(HuaVal l, HuaVal item);
+HuaVal hua_num_min(HuaVal a, HuaVal b);
+HuaVal hua_num_max(HuaVal a, HuaVal b);
+HuaVal hua_num_abs(HuaVal a);
+
+HuaVal hua_text_words_of(HuaVal t, HuaVal seps);
+HuaVal hua_text_trim_of(HuaVal t, HuaVal chars);
+HuaVal hua_text_pad_start(HuaVal t, int64_t width, HuaVal fill);
+HuaVal hua_map_remove(HuaVal* m, HuaVal k);
+HuaVal hua_cap_list(HuaVal cap, HuaVal dir);
+HuaVal hua_cap_append(HuaVal cap, HuaVal path, HuaVal content);
+HuaVal hua_cap_remove(HuaVal cap, HuaVal path);
+HuaVal hua_cap_move(HuaVal cap, HuaVal src, HuaVal dst);
+HuaVal hua_cap_make_dir(HuaVal cap, HuaVal dir);
+HuaVal hua_rand_shuffled(HuaVal cap, HuaVal list);
+HuaVal hua_sys_model(void);
+HuaVal hua_ai_fake(HuaVal replies);
+HuaVal hua_ai_ask(HuaVal cap, HuaVal prompt, const char* expect_kind, int64_t nvariants, ...);
+HuaVal hua_num_sqrt(HuaVal v);
+
+/* Native Win32 UI canvas */
+HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h);
+HuaVal hua_ui_step(int64_t timeout_ms);
+void hua_ui_clear(int64_t hex);
+void hua_ui_rect(int64_t x, int64_t y, int64_t w, int64_t h, int64_t hex);
+void hua_ui_box(int64_t x, int64_t y, int64_t w, int64_t h, int64_t r, int64_t hex);
+void hua_ui_text(int64_t x, int64_t y, int64_t w, int64_t size, int64_t hex, HuaVal txt);
+void hua_ui_present(void);
+HuaVal hua_ui_copy(HuaVal txt);
+
+/* Environment, stdin, proc, http, and regex */
+HuaVal hua_sys_env(HuaVal name);
+HuaVal hua_sys_read_line(void);
+HuaVal hua_sys_http(void);
+HuaVal hua_http_fake(HuaVal routes);
+HuaVal hua_http_get(HuaVal cap, HuaVal url);
+HuaVal hua_http_post(HuaVal cap, HuaVal url, HuaVal body, HuaVal content_type);
+HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVal headers);
+HuaVal hua_sys_proc(void);
+HuaVal hua_proc_fake(HuaVal cmds);
+HuaVal hua_proc_run(HuaVal cap, HuaVal cmd);
+HuaVal hua_regex_matches(HuaVal pat, HuaVal txt);
+HuaVal hua_regex_find(HuaVal pat, HuaVal txt);
+HuaVal hua_regex_find_all(HuaVal pat, HuaVal txt);
+HuaVal hua_regex_replace(HuaVal pat, HuaVal txt, HuaVal repl);
+HuaVal hua_regex_split(HuaVal pat, HuaVal txt);
+
+/* Test harness */
+void hua_test_assert(bool ok, const char* label);
+void hua_test_assert_eq(HuaVal got, HuaVal want, const char* label);
+int hua_test_summary(void);
+
+#endif

@@ -1,0 +1,993 @@
+// Port of joeai/mission.py (joe-ai, GPL-3.0, commit fc3708f, dev-3.0): the mission text parser and the builder's to_text.
+// Regexes (_BLOCK_RE, _KEY_RE, _CHUNKS_RE, _SIZE_RE, slug, _KEY_IN_VALUE, the INPUT/OPTIONS/EXPORT splits) are written by hand.
+// Differences: a tool task (TYPE: <tool>) is not supported (the tool table, tools.py, is another module): such a TYPE
+//   gives the same "TYPE must be ..." error as an unknown type, listing the tool ids handed in (tool_ids);
+//   TEMPLATE is taken as written (Python checks it against doctemplates); the duplicate-task check compares
+//   slug(name) and SAVE (Python hashes SAVE with SHA-1 for the job id); "\w" means letters, digits 0-9 and "_".
+// not ported (needs: hashing and big numbers): Job.job_id (SHA-1), Mission.spec_hash (SHA-1 over JSON)
+// not ported (needs: OS integration): the TEMPLATE lookup with Settings.load() in _make_job
+// not ported (needs: nothing, plain data conversion): job_to_dict, mission_to_dict (Job and Mission are already records)
+KEYS = ["PROJECT", "RULES", "TASK", "SAVE", "CHUNKS", "MIN WORDS PER ITEM", "FORMAT", "MODEL", "TYPE", "INPUT", "NOTES", "PART", "HEADER", "WORKFLOW", "NEGATIVE", "SIZE", "VARIANTS", "SEED", "FPS", "PROMPTS", "EXPORT", "OPTIONS", "WATERMARK", "STYLE", "FROM", "RESEARCH", "TEMPLATE"]
+EXPORT_FORMATS = ["docx", "pdf", "epub", "odt", "html", "pptx", "social", "xlsx"]
+VIDEO_EXT = [".mp4", ".webm", ".mov", ".mkv", ".gif"]
+IMAGE_EXT = [".png", ".jpg", ".jpeg", ".webp", ".bmp"]
+STYLE_NAMES = ["general", "photo", "bw", "anime", "manga", "painting", "watercolor", "concept", "fantasy", "render3d", "scifi", "cyberpunk", "cartoon", "comic", "pixel", "surreal", "abstract", "illustration", "character", "product", "coloring"]
+
+choice MissionError
+    Bad(msg Text)
+end
+
+data Job
+    name Text
+    save Text
+    parts Int
+    part_size Int
+    min_words Int
+    format Text
+    rules Text
+    model Text
+    type Text
+    inputs [Text]
+    notes Text
+    part_prompts [Text]
+    header Text
+    project Text
+    workflow Text
+    negative Text
+    style Text
+    width Int
+    height Int
+    variants Int
+    seed Text
+    fps Int
+    prompts_as_written Bool
+    export [Text]
+    options [Text]
+    watermark Text
+    source Text
+    research Bool
+    template Text
+end
+
+data Mission
+    project Text
+    rules Text
+    jobs [Job]
+end
+
+data KeyHit
+    key Text
+    start Int
+    end_pos Int
+end
+
+data Chunks
+    parts Int
+    size Int
+end
+
+// the text of an error (Python's str(MissionError))
+>> (Bad("x")) == "x"
+rule message(e MissionError) Text
+    when e
+        Bad(msg) => msg
+    end
+end
+
+rule _is_space(c Text) Bool
+    c.trim == ""
+end
+
+rule _is_blank(c Text) Bool
+    c == " " or c == "\t"
+end
+
+rule _is_word_char(c Text) Bool
+    c.is_letters or c.is_digits or c == "_"
+end
+
+rule _trim_start_ch(t Text, ch Text) Text
+    i = 0
+    while i < t.len and t[i] == ch
+        i += 1
+    end
+    t[i..]
+end
+
+rule _repeat(s Text, n Int) Text
+    out = ""
+    i = 0
+    while i < n
+        out += s
+        i += 1
+    end
+    out
+end
+
+rule _media(j Job) Bool
+    j.type == "image" or j.type == "video"
+end
+
+rule _guided(j Job) Bool
+    not j.part_prompts.is_empty
+end
+
+// A safe file/folder name part: runs of anything that is not a letter, digit or "_"... turn into "-" ("_" too), at most 48 characters.
+>> ("My Shop!") == "my-shop"
+>> ("  Mugs & Bowls  ") == "mugs-bowls"
+>> ("") == "job"
+>> ("___") == "job"
+>> ("日本語 mugs") == "日本語-mugs"
+>> ("A very long task name that goes past forty-eight characters for sure") == "a-very-long-task-name-that-goes-past-forty-eight"
+rule slug(txt Text) Text
+    out = ""
+    pending = false
+    each c from txt.lower.chars
+        if c == "_" or not _is_word_char(c)
+            pending = true
+        else
+            if pending and not out.is_empty
+                out = out + "-"
+            end
+            pending = false
+            out = out + c
+        end
+    end
+    if out.len > 48
+        out = out[..48]
+    end
+    out = out.trim("-")
+    if out.is_empty
+        return "job"
+    end
+    out
+end
+
+// Where a task saves when nobody said: <project>/<task name>(.md|.csv|nothing)
+>> ("Mug blurbs", "", "text") == "mug-blurbs.md"
+>> ("Mug blurbs", "My Shop", "sheet") == "my-shop/mug-blurbs.csv"
+>> ("Pics", "", "image") == "pics"
+>> ("!!!", "  ", "code") == "job.md"
+rule default_save(name Text, project Text, kind Text) Text
+    base = slug(name)
+    if base.len > 40
+        base = base[..40]
+    end
+    base = base.trim("-")
+    if base.is_empty
+        base = "task"
+    end
+    if not project.trim.is_empty
+        head = slug(project)
+        if head.len > 40
+            head = head[..40]
+        end
+        base = head.trim("-") + "/" + base
+    end
+    ext = ""
+    if kind == "text" or kind == "code"
+        ext = ".md"
+    else if kind == "sheet"
+        ext = ".csv"
+    end
+    base + ext
+end
+
+rule _total_items(j Job) Int
+    if _guided(j)
+        return 0
+    end
+    j.parts * j.part_size
+end
+
+// Lines trimmed on both sides and the whole value trimmed
+>> ("  a  \n   b\t\n\n") == "a\nb"
+>> ("") == ""
+rule _clean(v Text) Text
+    out = []
+    each line from v.lines
+        out.add(line.trim)
+    end
+    out.join("\n").trim
+end
+
+// where "===\s*JOE\s+MISSION\s*===" ends when it starts at i (case does not matter), or -1
+rule _mission_marker(low Text, i Int) Int
+    n = low.len
+    if i + 3 > n or low[i..i + 3] != "==="
+        return -1
+    end
+    k = i + 3
+    while k < n and _is_space(low[k])
+        k += 1
+    end
+    if k + 3 > n or low[k..k + 3] != "joe"
+        return -1
+    end
+    k += 3
+    if k >= n or not _is_space(low[k])
+        return -1
+    end
+    while k < n and _is_space(low[k])
+        k += 1
+    end
+    if k + 7 > n or low[k..k + 7] != "mission"
+        return -1
+    end
+    k += 7
+    while k < n and _is_space(low[k])
+        k += 1
+    end
+    if k + 3 > n or low[k..k + 3] != "==="
+        return -1
+    end
+    k + 3
+end
+
+rule _end_marker(low Text, i Int) Int
+    n = low.len
+    if i + 3 > n or low[i..i + 3] != "==="
+        return -1
+    end
+    k = i + 3
+    while k < n and _is_space(low[k])
+        k += 1
+    end
+    if k + 3 > n or low[k..k + 3] != "end"
+        return -1
+    end
+    k += 3
+    while k < n and _is_space(low[k])
+        k += 1
+    end
+    if k + 3 > n or low[k..k + 3] != "==="
+        return -1
+    end
+    k + 3
+end
+
+// the text between the first "=== JOE MISSION ===" and "=== END ===" (or the end); the whole text when there is no start line
+>> ("junk\n=== JOE MISSION ===\nTASK: a\n=== END ===\nafter") == "\nTASK: a\n"
+>> ("=== joe mission ===\nTASK: a") == "\nTASK: a"
+>> ("TASK: a") == "TASK: a"
+rule _block_body(txt Text) Text
+    low = txt.lower
+    each i from 0..txt.len
+        e = _mission_marker(low, i)
+        if e >= 0
+            p = e
+            while p < txt.len
+                if _end_marker(low, p) >= 0
+                    return txt[e..p]
+                end
+                p += 1
+            end
+            return txt[e..]
+        end
+    end
+    txt
+end
+
+// the key whose "KEY[ \t]*:" starts at i: returns the index after the colon, else -1
+rule _key_end(body Text, i Int, key Text) Int
+    if i + key.len > body.len or body[i..i + key.len] != key
+        return -1
+    end
+    k = i + key.len
+    while k < body.len and _is_blank(body[k])
+        k += 1
+    end
+    if k < body.len and body[k] == ":"
+        return k + 1
+    end
+    -1
+end
+
+// Keys are UPPERCASE followed by ":" and must start a line (spaces and tabs before them are fine) or follow 2+ spaces or a tab
+>> ("TASK: a  SAVE: b\nNote: x\n  FORMAT : y") == [KeyHit("TASK", 0, 5), KeyHit("SAVE", 9, 14), KeyHit("FORMAT", 27, 35)]
+>> ("a TASK: no\nb\tTYPE: yes") == [KeyHit("TYPE", 13, 18)]
+>> ("") == []
+rule _find_keys(body Text) [KeyHit]
+    hits = []
+    i = 0
+    blank_line = true
+    while i < body.len
+        c = body[i]
+        allowed = blank_line or (i >= 2 and body[i - 2] == " " and body[i - 1] == " ") or (i >= 1 and body[i - 1] == "\t")
+        if allowed
+            found = false
+            each key from KEYS
+                if not found
+                    e = _key_end(body, i, key)
+                    if e >= 0
+                        found = true
+                        hits.add(KeyHit(key, i, e))
+                        i = e
+                        blank_line = false
+                    end
+                end
+            end
+            if found
+                continue
+            end
+        end
+        if c == "\n"
+            blank_line = true
+        else if not _is_blank(c)
+            blank_line = false
+        end
+        i += 1
+    end
+    hits
+end
+
+// "8 x 10" (x, X, the multiplication sign or * between two whole numbers, spaces anywhere around): the two numbers
+>> ("8 x 10") == Hold(Chunks(8, 10))
+>> (" 4X5 ") == Hold(Chunks(4, 5))
+>> ("3 × 6") == Hold(Chunks(3, 6))
+>> ("2*2") == Hold(Chunks(2, 2))
+>> ("lots") == Absent
+>> ("8 x") == Absent
+>> ("8 x 10 x 2") == Absent
+>> ("") == Absent
+rule _chunks(txt Text) Chunks?
+    t = txt.trim
+    i = 0
+    while i < t.len and t[i].is_digits
+        i += 1
+    end
+    if i == 0
+        return Absent
+    end
+    left = t[..i]
+    while i < t.len and _is_space(t[i])
+        i += 1
+    end
+    if i >= t.len or not (t[i] == "x" or t[i] == "X" or t[i] == "×" or t[i] == "*")
+        return Absent
+    end
+    i += 1
+    while i < t.len and _is_space(t[i])
+        i += 1
+    end
+    j = i
+    while j < t.len and t[j].is_digits
+        j += 1
+    end
+    if j == i or j < t.len
+        return Absent
+    end
+    Hold(Chunks(Int(left).or(0), Int(t[i..j]).or(0)))
+end
+
+rule _get(d {Text: Text}, key Text, fallback Text) Text
+    d.get(key).or(fallback)
+end
+
+// the extension (with its dot, lower case) of the last part of a path, "" when there is none
+>> ("a/b/clip.MP4") == ".mp4"
+>> ("a.b/clip") == ""
+>> ("noext") == ""
+>> ("") == ""
+rule _ext(save Text) Text
+    parts = save.split("/")
+    last_part = parts[parts.len - 1]
+    if not last_part.contains(".")
+        return ""
+    end
+    pieces = last_part.split(".")
+    "." + pieces[pieces.len - 1].lower
+end
+
+// INPUT / OPTIONS lists: cut at commas and line breaks
+rule _split_commas_lines(txt Text) [Text]
+    out = []
+    each line from txt.split("\n")
+        each piece from line.split(",")
+            if not piece.trim.is_empty
+                out.add(piece.trim)
+            end
+        end
+    end
+    out
+end
+
+// option text: lower case, every run of spaces and ":" or "=" becomes one space ("size: 1600" -> "size 1600")
+>> ("size: 1600") == "size 1600"
+>> ("Size = 1600") == "size 1600"
+>> ("subtitles") == "subtitles"
+>> ("a   b") == "a b"
+>> ("k:v:w") == "k v w"
+>> ("a: =b") == "a  b"
+rule _tidy_option(txt Text) Text
+    out = ""
+    i = 0
+    low = txt.trim.lower
+    while i < low.len
+        c = low[i]
+        if _is_space(c) or c == ":" or c == "="
+            j = i
+            seps = 0
+            while j < low.len and (_is_space(low[j]) or low[j] == ":" or low[j] == "=")
+                if low[j] == ":" or low[j] == "="
+                    seps += 1
+                end
+                j += 1
+            end
+            out = out + _repeat(" ", seps.max(1))
+            i = j
+        else
+            out = out + c
+            i += 1
+        end
+    end
+    out
+end
+
+rule _all_digits(t Text) Bool
+    t.is_digits and not t.is_empty
+end
+
+rule _bad(name Text, msg Text) MissionError
+    Bad(f"Task '{name}': {msg}")
+end
+
+rule _make_job(d0 {Text: Text}, part_lines [Text], mission_project Text, tool_ids [Text]) Job fails MissionError
+    d = d0
+    name = _get(d, "TASK", "").trim
+    if name.is_empty
+        return Fail(Bad("TASK needs a name."))
+    end
+    save = _get(d, "SAVE", "").trim
+    ext = _ext(save)
+    if _get(d, "TYPE", "") == "" and ext in VIDEO_EXT
+        d["TYPE"] = "video"
+    else if _get(d, "TYPE", "") == "" and ext in IMAGE_EXT
+        d["TYPE"] = "image"
+    end
+    typ = _get(d, "TYPE", "text").trim.lower
+    if typ == ""
+        typ = "text"
+    end
+    if (typ == "image" or typ == "video") and (ext in VIDEO_EXT or ext in IMAGE_EXT)
+        save = save[..save.len - ext.len]
+    end
+    if (typ == "text" or typ == "code") and (ext in VIDEO_EXT or ext in IMAGE_EXT)
+        what = "picture"
+        kind = "image"
+        if ext in VIDEO_EXT
+            what = "video"
+            kind = "video"
+        end
+        return Fail(_bad(name, f"SAVE ends in {ext}, but this task writes text. For a {what}, add TYPE: {kind}."))
+    end
+    if save.is_empty
+        kind = typ
+        if not _get(d, "HEADER", "").trim.is_empty
+            kind = "sheet"
+        end
+        project = _get(d, "PROJECT", "")
+        if project == ""
+            project = mission_project
+        end
+        save = default_save(name, project, kind)
+    end
+    d["SAVE"] = save
+    part_prompts = []
+    each p from part_lines
+        if not p.trim.is_empty
+            part_prompts.add(p)
+        end
+    end
+    parts = 0
+    size = 0
+    if not part_prompts.is_empty
+        if d.contains("CHUNKS")
+            return Fail(_bad(name, "use CHUNKS or PART lines, not both."))
+        end
+        parts = part_prompts.len
+        if parts > 500
+            return Fail(_bad(name, "too many PART lines (max 500)."))
+        end
+    else
+        chunks = _get(d, "CHUNKS", "1 x 5")
+        cm = _chunks(chunks)
+        if cm.is_absent
+            return Fail(_bad(name, f"CHUNKS must look like '8 x 10' (got '{chunks}')."))
+        end
+        parts = cm.or(Chunks(0, 0)).parts
+        size = cm.or(Chunks(0, 0)).size
+        if not (1 <= parts and parts <= 500 and 1 <= size and size <= 50)
+            return Fail(_bad(name, "CHUNKS out of range (1-500 parts, 1-50 items each)."))
+        end
+    end
+    header = _get(d, "HEADER", "").trim
+    if d["SAVE"].trim.lower.ends_with(".csv")
+        if header.is_empty
+            return Fail(_bad(name, "a .csv SAVE needs a HEADER: line (the column names)."))
+        end
+        if header.contains("\n")
+            return Fail(_bad(name, "HEADER must be one line."))
+        end
+    end
+    mw = _get(d, "MIN WORDS PER ITEM", "0").trim
+    if mw == ""
+        mw = "0"
+    end
+    if not _all_digits(mw)
+        return Fail(_bad(name, "MIN WORDS PER ITEM must be a number."))
+    end
+    jtype = _get(d, "TYPE", "text").trim.lower
+    if jtype == ""
+        jtype = "text"
+    end
+    if jtype not in ["text", "code", "image", "video", "agent"]
+        return Fail(_bad(name, f"TYPE must be text, code, image, video, or a tool ({tool_ids.join(", ")})."))
+    end
+    source = _get(d, "FROM", "").trim
+    research = _get(d, "RESEARCH", "").trim.lower in ["yes", "y", "on", "true", "1"]
+    inputs = _split_commas_lines(_get(d, "INPUT", ""))
+    options = []
+    each o from _split_commas_lines(_get(d, "OPTIONS", ""))
+        options.add(_tidy_option(o))
+    end
+    if not options.is_empty and jtype != "agent"
+        return Fail(_bad(name, "OPTIONS is for tools (like TYPE: transcribe)."))
+    end
+    if jtype == "agent"
+        if options.len != 1 or d.contains("CHUNKS") or not part_prompts.is_empty
+            return Fail(_bad(name, "an agent task needs OPTIONS: <the agent's id> and nothing else."))
+        end
+        cur_save = d["SAVE"].trim
+        low_save = cur_save.lower
+        if low_save.ends_with(".md") or low_save.ends_with(".csv") or low_save.ends_with(".txt")
+            pieces = cur_save.split(".")
+            d["SAVE"] = pieces[..pieces.len - 1].join(".")
+        end
+        parts = 1
+        size = 1
+    end
+    workflow = ""
+    negative = ""
+    style = ""
+    width = 0
+    height = 0
+    variants = 1
+    seed = "random"
+    fps = 16
+    as_written = false
+    if jtype == "image" or jtype == "video"
+        if part_prompts.is_empty and not d.contains("CHUNKS")
+            parts = 1
+            size = 4
+        end
+        if d.contains("SIZE")
+            sm = _chunks(d["SIZE"])
+            if sm.is_absent
+                return Fail(_bad(name, "SIZE must look like '1024 x 1024'."))
+            end
+            width = sm.or(Chunks(0, 0)).parts
+            height = sm.or(Chunks(0, 0)).size
+            if not (64 <= width and width <= 4096 and 64 <= height and height <= 4096)
+                return Fail(_bad(name, "SIZE out of range (64-4096)."))
+            end
+            width = (width div 8) * 8
+            height = (height div 8) * 8
+        end
+        var_text = _get(d, "VARIANTS", "1").trim
+        if var_text == ""
+            var_text = "1"
+        end
+        fps_text = _get(d, "FPS", "16").trim
+        if fps_text == ""
+            fps_text = "16"
+        end
+        v_num = Int(var_text).or(0)
+        f_num = Int(fps_text).or(0)
+        if not _all_digits(var_text) or v_num < 1 or v_num > 16
+            return Fail(_bad(name, "VARIANTS must be 1-16."))
+        end
+        if not _all_digits(fps_text) or f_num < 1 or f_num > 60
+            return Fail(_bad(name, "FPS must be 1-60."))
+        end
+        seed = _get(d, "SEED", "random").trim.lower
+        if seed == ""
+            seed = "random"
+        end
+        if seed != "random" and not _all_digits(seed)
+            return Fail(_bad(name, "SEED must be 'random' or a number."))
+        end
+        pr = _get(d, "PROMPTS", "write").trim.lower
+        if pr == ""
+            pr = "write"
+        end
+        if pr != "write" and pr != "as written"
+            return Fail(_bad(name, "PROMPTS must be 'write' or 'as written'."))
+        end
+        if pr == "as written" and part_prompts.is_empty
+            return Fail(_bad(name, "PROMPTS: as written needs PART lines (one prompt each)."))
+        end
+        if d["SAVE"].trim.lower.ends_with(".csv")
+            return Fail(_bad(name, "image/video SAVE is a folder, not a .csv."))
+        end
+        style = _get(d, "STYLE", "").trim.lower
+        if style != "" and style not in STYLE_NAMES
+            return Fail(_bad(name, f"STYLE can be {STYLE_NAMES.join(", ")}."))
+        end
+        workflow = _get(d, "WORKFLOW", "").trim
+        negative = _get(d, "NEGATIVE", "")
+        variants = Int(var_text).or(1)
+        fps = Int(fps_text).or(16)
+        as_written = pr == "as written"
+    end
+    export = []
+    each x from _get(d, "EXPORT", "").words(", \t\n\r")
+        export.add(_trim_start_ch(x.trim.lower, "."))
+    end
+    if jtype == "video"
+        bad = []
+        each x from export
+            if x != "gif"
+                bad.add(x)
+            end
+        end
+        if not bad.is_empty
+            return Fail(_bad(name, f"a video task can only EXPORT: gif (got {bad.join(", ")})."))
+        end
+    else
+        bad = []
+        each x from export
+            if x not in EXPORT_FORMATS
+                bad.add(x)
+            end
+        end
+        if not bad.is_empty
+            gif_note = ""
+            if "gif" in bad
+                gif_note = " (gif is for video tasks)"
+            end
+            return Fail(_bad(name, f"EXPORT can be {EXPORT_FORMATS.join(", ")}{gif_note} (got {bad.join(", ")})."))
+        end
+        if not export.is_empty and jtype == "image"
+            return Fail(_bad(name, "EXPORT works on writing tasks (not pictures)."))
+        end
+        is_csv = d["SAVE"].trim.lower.ends_with(".csv")
+        if is_csv
+            other = []
+            each x from export
+                if x != "social" and x != "xlsx"
+                    other.add(x)
+                end
+            end
+            if not other.is_empty
+                return Fail(_bad(name, "a spreadsheet (.csv) task can EXPORT: xlsx and social."))
+            end
+        end
+        if "xlsx" in export and not is_csv
+            return Fail(_bad(name, "EXPORT: xlsx is for spreadsheet tasks (SAVE: name.csv)."))
+        end
+    end
+    template = _get(d, "TEMPLATE", "").trim
+    watermark = _get(d, "WATERMARK", "").words.join(" ")
+    if watermark.len > 120
+        watermark = watermark[..120]
+    end
+    if not watermark.is_empty
+        return Fail(_bad(name, "WATERMARK works on photo tools (TYPE: photo-batch)."))
+    end
+    Pass(Job(name, d["SAVE"].trim, parts, size, Int(mw).or(0), _get(d, "FORMAT", ""), _get(d, "RULES", ""), _get(d, "MODEL", "").trim, jtype, inputs, _get(d, "NOTES", ""), part_prompts, header, _get(d, "PROJECT", "").trim, workflow, negative, style, width, height, variants, seed, fps, as_written, export, options, watermark, source, research, template))
+end
+
+rule _names_above(jobs [Job], upto Int) Text
+    names = []
+    each k from 0..upto
+        names.add(jobs[k].name)
+    end
+    names.join(", ")
+end
+
+>> ("=== JOE MISSION ===\nPROJECT: Test Studio\nRULES: Warm tone. Never mention competitors.\nTASK: Mug blurbs  SAVE: test/mugs.md  CHUNKS: 3 x 4\nMIN WORDS PER ITEM: 30\nFORMAT: A title line. Note: keep it simple.\nTASK: Mug pictures\nTYPE: image\nSIZE: 1000 x 700\nVARIANTS: 2\nSTYLE: Watercolor\nFROM: mug blurbs\n=== END ===", []) == Pass(Mission("Test Studio", "Warm tone. Never mention competitors.", [Job("Mug blurbs", "test/mugs.md", 3, 4, 30, "A title line. Note: keep it simple.", "", "", "text", [], "", [], "", "", "", "", "", 0, 0, 1, "random", 16, false, [], [], "", "", false, ""), Job("Mug pictures", "test-studio/mug-pictures", 1, 4, 0, "", "", "", "image", [], "", [], "", "", "", "", "watercolor", 1000, 696, 2, "random", 16, false, [], [], "", "Mug blurbs", false, "")]))
+>> ("=== JOE MISSION ===\nTASK: x  SAVE: a.md\n", []) == Pass(Mission("", "", [Job("x", "a.md", 1, 5, 0, "", "", "", "text", [], "", [], "", "", "", "", "", 0, 0, 1, "random", 16, false, [], [], "", "", false, "")]))
+>> ("=== JOE MISSION ===\nPROJECT: Game Proj\nTASK: Docs\nPART: ## Overview. Goals and player flow.\nPART: ## Data. Tables.\nEXPORT: docx, .PDF\nTASK: Items  SAVE: game/items.csv  CHUNKS: 3 x 2\nHEADER: type,name,caliber\nEXPORT: xlsx\n=== END ===", []) == Pass(Mission("Game Proj", "", [Job("Docs", "game-proj/docs.md", 2, 0, 0, "", "", "", "text", [], "", ["## Overview. Goals and player flow.", "## Data. Tables."], "", "", "", "", "", 0, 0, 1, "random", 16, false, ["docx", "pdf"], [], "", "", false, ""), Job("Items", "game/items.csv", 3, 2, 0, "", "", "", "text", [], "", [], "type,name,caliber", "", "", "", "", 0, 0, 1, "random", 16, false, ["xlsx"], [], "", "", false, "")]))
+>> ("TASK: 20 Instagram captions for a small bakery  CHUNKS: 4 x 5", []) == Pass(Mission("", "", [Job("20 Instagram captions for a small bakery", "20-instagram-captions-for-a-small-bakery.md", 4, 5, 0, "", "", "", "text", [], "", [], "", "", "", "", "", 0, 0, 1, "random", 16, false, [], [], "", "", false, "")]))
+>> ("=== JOE MISSION ===\nTASK: Clip  SAVE: out/clip.mp4  SEED: 42  FPS: 24\nEXPORT: gif\nTASK: Helper  TYPE: agent  OPTIONS: nightly = on\nSAVE: helper.md\n=== END ===", []) == Pass(Mission("", "", [Job("Clip", "out/clip", 1, 4, 0, "", "", "", "video", [], "", [], "", "", "", "", "", 0, 0, 1, "42", 24, false, ["gif"], [], "", "", false, ""), Job("Helper", "helper", 1, 1, 0, "", "", "", "agent", [], "", [], "", "", "", "", "", 0, 0, 1, "random", 16, false, [], ["nightly on"], "", "", false, "")]))
+>> ("=== JOE MISSION ===\nRULES: a\nTASK: t\nRULES: b\nRULES: c\nNOTES: n1\nNOTES: n2\n=== END ===", []) == Pass(Mission("", "a", [Job("t", "t.md", 1, 5, 0, "", "b\nc", "", "text", [], "n1\nn2", [], "", "", "", "", "", 0, 0, 1, "random", 16, false, [], [], "", "", false, "")]))
+>> ("no block here", []) == Fail(Bad("Nothing to do yet: start a line with TASK: and say what you want, e.g. TASK: 20 Instagram captions for my bakery"))
+>> ("=== JOE MISSION ===\nTASK:   \n=== END ===", []) == Fail(Bad("TASK needs a name."))
+>> ("=== JOE MISSION ===\nTASK: x  SAVE: a.md  CHUNKS: lots\n=== END ===", []) == Fail(Bad("Task 'x': CHUNKS must look like '8 x 10' (got 'lots')."))
+>> ("=== JOE MISSION ===\nSAVE: a.md\n=== END ===", []) == Fail(Bad("Nothing to do yet: start a line with TASK: and say what you want, e.g. TASK: 20 Instagram captions for my bakery"))
+>> ("=== JOE MISSION ===\nTASK: x  SAVE: a.csv  CHUNKS: 1 x 1\n=== END ===", []) == Fail(Bad("Task 'x': a .csv SAVE needs a HEADER: line (the column names)."))
+>> ("=== JOE MISSION ===\nTASK: x  SAVE: a.md  CHUNKS: 1 x 1\nPART: y\n=== END ===", []) == Fail(Bad("Task 'x': use CHUNKS or PART lines, not both."))
+>> ("=== JOE MISSION ===\nTASK: x  CHUNKS: 0 x 3\n=== END ===", []) == Fail(Bad("Task 'x': CHUNKS out of range (1-500 parts, 1-50 items each)."))
+>> ("=== JOE MISSION ===\nTASK: x  MIN WORDS PER ITEM: many\n=== END ===", []) == Fail(Bad("Task 'x': MIN WORDS PER ITEM must be a number."))
+>> ("=== JOE MISSION ===\nTASK: x  TYPE: banana\n=== END ===", ["music"]) == Fail(Bad("Task 'x': TYPE must be text, code, image, video, or a tool (music)."))
+>> ("=== JOE MISSION ===\nTASK: x  OPTIONS: a\n=== END ===", []) == Fail(Bad("Task 'x': OPTIONS is for tools (like TYPE: transcribe)."))
+>> ("=== JOE MISSION ===\nTASK: p  TYPE: image  SIZE: 9000 x 100\n=== END ===", []) == Fail(Bad("Task 'p': SIZE out of range (64-4096)."))
+>> ("=== JOE MISSION ===\nTASK: p  TYPE: image  STYLE: zqx\n=== END ===", []) == Fail(Bad("Task 'p': STYLE can be general, photo, bw, anime, manga, painting, watercolor, concept, fantasy, render3d, scifi, cyberpunk, cartoon, comic, pixel, surreal, abstract, illustration, character, product, coloring."))
+>> ("=== JOE MISSION ===\nTASK: p  TYPE: image  VARIANTS: 17\n=== END ===", []) == Fail(Bad("Task 'p': VARIANTS must be 1-16."))
+>> ("=== JOE MISSION ===\nTASK: p  TYPE: image  EXPORT: pdf\n=== END ===", []) == Fail(Bad("Task 'p': EXPORT works on writing tasks (not pictures)."))
+>> ("=== JOE MISSION ===\nTASK: p  EXPORT: mp3\n=== END ===", []) == Fail(Bad("Task 'p': EXPORT can be docx, pdf, epub, odt, html, pptx, social, xlsx (got mp3)."))
+>> ("=== JOE MISSION ===\nTASK: p  EXPORT: xlsx\n=== END ===", []) == Fail(Bad("Task 'p': EXPORT: xlsx is for spreadsheet tasks (SAVE: name.csv)."))
+>> ("=== JOE MISSION ===\nTASK: a\nTASK: b  FROM: zz\n=== END ===", []) == Fail(Bad("Task 'b': FROM: must name a task above it (got 'zz'; tasks above: a)."))
+>> ("=== JOE MISSION ===\nTASK: a\nTASK: b  FROM: a\nTASK: c  TYPE: image  FROM: a\nTASK: d  TYPE: image\nTASK: e  FROM: d\n=== END ===", []) == Fail(Bad("Task 'e': FROM: works with a list or spreadsheet task, not pictures/video ('d'). (Pictures may come FROM a document: one picture per page or section.)"))
+>> ("=== JOE MISSION ===\nTASK: a\nTASK: A  SAVE: a.md\n=== END ===", []) == Fail(Bad("Two tasks share the same name and SAVE path."))
+>> ("=== JOE MISSION ===\nTASK: a\nTASK: a\n=== END ===", []) == Fail(Bad("Two tasks share the same name and SAVE path."))
+>> ("=== JOE MISSION ===\nTASK: a  WATERMARK: hi\n=== END ===", []) == Fail(Bad("Task 'a': WATERMARK works on photo tools (TYPE: photo-batch)."))
+>> ("=== JOE MISSION ===\nTASK: p  TYPE: video  EXPORT: pdf\n=== END ===", []) == Fail(Bad("Task 'p': a video task can only EXPORT: gif (got pdf)."))
+>> ("=== JOE MISSION ===\nTASK: d  PART: a\nTASK: x  FROM: d\n=== END ===", []) == Fail(Bad("Task 'x': FROM: works with a list or spreadsheet task, not a document ('d'). (Pictures may come FROM a document: one picture per page or section.)"))
+>> ("=== JOE MISSION ===\nTASK: p  TYPE: image\nPROMPTS: as written\n=== END ===", []) == Fail(Bad("Task 'p': PROMPTS: as written needs PART lines (one prompt each)."))
+rule parse(txt Text, tool_ids [Text]) Mission fails MissionError
+    body = _block_body(txt)
+    hits = _find_keys(body)
+    has_task = false
+    each h from hits
+        if h.key == "TASK"
+            has_task = true
+        end
+    end
+    if not has_task
+        return Fail(Bad("Nothing to do yet: start a line with TASK: and say what you want, e.g. TASK: 20 Instagram captions for my bakery"))
+    end
+    project = ""
+    global_rules = []
+    jobs = []
+    cur = {"_": ""}
+    _ = cur.remove("_")
+    cur_parts = []
+    have = false
+    each idx from 0..hits.len
+        h = hits[idx]
+        stop = body.len
+        if idx + 1 < hits.len
+            stop = hits[idx + 1].start
+        end
+        val = _clean(body[h.end_pos..stop])
+        if h.key == "TASK"
+            if have
+                j_res = _make_job(cur, cur_parts, project, tool_ids)?
+                jobs.add(j_res)
+            end
+            cur = {"TASK": val}
+            cur_parts = []
+            have = true
+        else if not have
+            if h.key == "PROJECT"
+                project = val
+            else if h.key == "RULES"
+                global_rules.add(val)
+            else if h.key != "NOTES"
+                return Fail(Bad(f"{h.key}: appears before any TASK."))
+            end
+        else if h.key == "PART"
+            cur_parts.add(val)
+        else if h.key in ["RULES", "FORMAT", "INPUT", "NOTES"] and cur.contains(h.key)
+            cur[h.key] = cur[h.key] + "\n" + val
+        else
+            cur[h.key] = val
+        end
+    end
+    if have
+        j_res = _make_job(cur, cur_parts, project, tool_ids)?
+        jobs.add(j_res)
+    end
+    if jobs.is_empty
+        return Fail(Bad("Mission has no TASK."))
+    end
+    keys = []
+    each j from jobs
+        key = slug(j.name) + "|" + j.save
+        if key in keys
+            return Fail(Bad("Two tasks share the same name and SAVE path."))
+        end
+        keys.add(key)
+    end
+    each i from 0..jobs.len
+        j = jobs[i]
+        if j.source.is_empty
+            continue
+        end
+        want = j.source.trim.lower
+        latest = ""
+        first_idx = -1
+        each k from 0..i
+            if jobs[k].name.lower == want
+                latest = jobs[k].name
+                if first_idx < 0
+                    first_idx = k
+                end
+            end
+        end
+        if first_idx < 0
+            above = ""
+            if i > 0
+                above = f"; tasks above: {_names_above(jobs, i)}"
+            end
+            return Fail(_bad(j.name, f"FROM: must name a task above it (got '{j.source}'{above})."))
+        end
+        src = jobs[first_idx]
+        if _media(src) or (_guided(src) and not _media(j))
+            what = "a document"
+            if _media(src)
+                what = "pictures/video"
+            end
+            return Fail(_bad(j.name, f"FROM: works with a list or spreadsheet task, not {what} ('{src.name}'). (Pictures may come FROM a document: one picture per page or section.)"))
+        end
+        jobs[i].source = latest
+    end
+    Pass(Mission(project, global_rules.join("\n"), jobs))
+end
+
+rule _cap(key Text) Text
+    key[..1] + key[1..].lower
+end
+
+// mission._safe: a value that must not be read as a new KEY: ("NOTES: ..." inside a FORMAT becomes "Notes: ...")
+>> ("Warm tone.  NOTES: keep it short") == "Warm tone. Notes: keep it short"
+>> ("  TASK: x") == "Task: x"
+>> ("plain text, no keys") == "plain text, no keys"
+>> ("a\nSAVE : b\nMIN WORDS PER ITEM:5") == "a\nSave : b\nMin words per item:5"
+>> ("Note: fine, one space TASK: stays") == "Note: fine, one space TASK: stays"
+>> ("  ") == ""
+rule _safe(v Text) Text
+    txt = v.trim
+    out = ""
+    i = 0
+    while i < txt.len
+        if i == 0 or txt[i - 1] == "\n" or (_is_blank(txt[i]) and (i == 0 or not _is_blank(txt[i - 1])))
+            j = i
+            while j < txt.len and _is_blank(txt[j])
+                j += 1
+            end
+            run = j - i
+            line_start = i == 0 or txt[i - 1] == "\n"
+            if run >= 2 or line_start
+                hit = ""
+                each key from KEYS
+                    if hit == "" and j + key.len <= txt.len and txt[j..j + key.len] == key
+                        k = j + key.len
+                        while k < txt.len and _is_blank(txt[k])
+                            k += 1
+                        end
+                        if k < txt.len and txt[k] == ":"
+                            hit = key
+                        end
+                    end
+                end
+                if hit != ""
+                    k = j + hit.len
+                    gap = ""
+                    while k < txt.len and _is_blank(txt[k])
+                        gap = gap + txt[k]
+                        k += 1
+                    end
+                    lead = ""
+                    if run > 0
+                        lead = " "
+                    end
+                    out = out + lead + _cap(hit) + gap + ":"
+                    i = k + 1
+                    continue
+                end
+            end
+        end
+        out = out + txt[i]
+        i += 1
+    end
+    out
+end
+
+rule _either(first Text, second Text) Text
+    if first != ""
+        return first
+    end
+    second
+end
+
+// The builder turns tasks back into a mission block (tools: OPTIONS and WATERMARK lines are left out, as for a task with no tool)
+rule _line(label Text, value Text) [Text]
+    if value.trim.is_empty
+        return []
+    end
+    [f"{label}: {_safe(value)}"]
+end
+
+>> ("", "", [Job("x", "a.md", 1, 5, 0, "", "", "", "text", [], "", [], "", "", "", "", "", 0, 0, 1, "random", 16, false, [], [], "", "", false, "")]) == "=== JOE MISSION ===\n\nTASK: x  SAVE: a.md\nCHUNKS: 1 x 5\n=== END ===\n"
+>> ("", "", [Job("20 Instagram captions for a small bakery", "20-instagram-captions-for-a-small-bakery.md", 4, 5, 0, "", "", "", "text", [], "", [], "", "", "", "", "", 0, 0, 1, "random", 16, false, [], [], "", "", false, "")]) == "=== JOE MISSION ===\n\nTASK: 20 Instagram captions for a small bakery  SAVE: 20-instagram-captions-for-a-small-bakery.md\nCHUNKS: 4 x 5\n=== END ===\n"
+>> ("Game Proj", "", [Job("Docs", "game-proj/docs.md", 2, 0, 0, "", "", "", "text", [], "", ["## Overview. Goals and player flow.", "## Data. Tables."], "", "", "", "", "", 0, 0, 1, "random", 16, false, ["docx", "pdf"], [], "", "", false, ""), Job("Items", "game/items.csv", 3, 2, 0, "", "", "", "text", [], "", [], "type,name,caliber", "", "", "", "", 0, 0, 1, "random", 16, false, ["xlsx"], [], "", "", false, "")]) == "=== JOE MISSION ===\nPROJECT: Game Proj\n\nTASK: Docs  SAVE: game-proj/docs.md\nEXPORT: docx, pdf\nPART: ## Overview. Goals and player flow.\nPART: ## Data. Tables.\n\nTASK: Items  SAVE: game/items.csv\nCHUNKS: 3 x 2\nHEADER: type,name,caliber\nEXPORT: xlsx\n=== END ===\n"
+rule to_text(project Text, rules Text, tasks [Job]) Text
+    lines = ["=== JOE MISSION ==="]
+    lines = lines.concat(_line("PROJECT", project))
+    lines = lines.concat(_line("RULES", rules))
+    each t from tasks
+        name = _safe(_either(t.name, "Untitled task")).words.join(" ")
+        save = _safe(t.save).words.join(" ")
+        lines.add("")
+        if save.is_empty
+            lines.add(f"TASK: {name}")
+        else
+            lines.add(f"TASK: {name}  SAVE: {save}")
+        end
+        typ = t.type.trim.lower
+        if typ == ""
+            typ = "text"
+        end
+        if typ != "text"
+            lines.add(f"TYPE: {typ}")
+        end
+        lines = lines.concat(_line("PROJECT", t.project))
+        prompts = []
+        each p from t.part_prompts
+            if not p.trim.is_empty
+                prompts.add(p)
+            end
+        end
+        if prompts.is_empty
+            parts = t.parts
+            if parts == 0
+                parts = 1
+            end
+            size = t.part_size
+            if size == 0
+                size = 5
+            end
+            lines.add(f"CHUNKS: {parts} x {size}")
+        end
+        if t.min_words != 0
+            lines.add(f"MIN WORDS PER ITEM: {t.min_words}")
+        end
+        if t.research
+            lines.add("RESEARCH: yes")
+        end
+        lines = lines.concat(_line("FROM", t.source))
+        lines = lines.concat(_line("HEADER", t.header))
+        lines = lines.concat(_line("FORMAT", t.format))
+        lines = lines.concat(_line("RULES", t.rules))
+        lines = lines.concat(_line("MODEL", t.model))
+        lines = lines.concat(_line("NOTES", t.notes))
+        if not t.export.is_empty and typ != "image"
+            safe_export = []
+            each x from t.export
+                safe_export.add(_safe(x))
+            end
+            lines.add("EXPORT: " + safe_export.join(", "))
+        end
+        lines = lines.concat(_line("TEMPLATE", t.template))
+        if not t.inputs.is_empty
+            safe_inputs = []
+            each x from t.inputs
+                safe_inputs.add(_safe(x))
+            end
+            lines.add("INPUT: " + safe_inputs.join(", "))
+        end
+        if typ == "image" or typ == "video"
+            lines = lines.concat(_line("WORKFLOW", t.workflow))
+            lines = lines.concat(_line("NEGATIVE", t.negative))
+            lines = lines.concat(_line("STYLE", t.style))
+            if t.width != 0 and t.height != 0
+                lines.add(f"SIZE: {t.width} x {t.height}")
+            end
+            if t.variants != 1 and t.variants != 0
+                lines.add(f"VARIANTS: {t.variants}")
+            end
+            if t.seed.trim.lower != "random" and not t.seed.trim.is_empty
+                lines.add(f"SEED: {_safe(t.seed)}")
+            end
+            if typ == "video" and t.fps != 16 and t.fps != 0
+                lines.add(f"FPS: {t.fps}")
+            end
+            if t.prompts_as_written and not prompts.is_empty
+                lines.add("PROMPTS: as written")
+            end
+        end
+        each p from prompts
+            lines.add(f"PART: {_safe(p)}")
+        end
+    end
+    lines.add("=== END ===")
+    lines.add("")
+    lines.join("\n")
+end
+
+rule main(sys)
+    sys.print("mission ported")
+end

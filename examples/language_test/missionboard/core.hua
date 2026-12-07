@@ -1,0 +1,163 @@
+// core: the shared records and enums of the mission board, and small helpers on them.
+
+enum Kind
+    Write
+    Picture
+    Command
+
+enum State
+    Waiting
+    Done
+    Failed(reason Text)
+    Skipped(reason Text)
+
+record Config
+    fail_write Int
+    fail_picture Int
+    fail_command Int
+    backoff_base Int
+    backoff_cap Int
+    step_ticks Int
+    report Text
+
+record Mission
+    id Text
+    title Text
+    priority Int
+    deps [Text]
+    steps Int
+    retries Int
+    kind Kind
+    line Int
+
+record Issue
+    file Text
+    line Int
+    msg Text
+
+record Event
+    tick Int
+    mission Text
+    what Text
+
+record Run
+    id Text
+    state State
+    attempts Int
+    steps_done Int
+    started Int
+    ended Int
+    waited Int
+
+KINDS = ["write", "picture", "command"]
+MIN_PRIORITY = 1
+MAX_PRIORITY = 9
+MAX_STEPS = 100
+MAX_RETRIES = 5
+
+>> default_config().report == "report.json"
+>> default_config().backoff_cap == 30
+fn default_config() Config
+    Config(
+        fail_write: 10,
+        fail_picture: 25,
+        fail_command: 15,
+        backoff_base: 2,
+        backoff_cap: 30,
+        step_ticks: 1,
+        report: "report.json",
+    )
+
+// A config where every kind of step fails with the same chance: handy in examples.
+>> flat_config(100).fail_picture == 100
+>> flat_config(0).fail_command == 0
+fn flat_config(percent Int) Config
+    cfg = default_config()
+    cfg.fail_write = percent
+    cfg.fail_picture = percent
+    cfg.fail_command = percent
+    cfg
+
+>> (Write) == "write"
+>> (Command) == "command"
+fn kind_name(kind Kind) Text
+    match kind
+        Write => "write"
+        Picture => "picture"
+        Command => "command"
+
+>> ("Picture ") == Some(Picture)
+>> ("WRITE") == Some(Write)
+>> ("dance") == None
+fn parse_kind(txt Text) Kind?
+    match txt.trim.lower
+        "write" => Some(Write)
+        "picture" => Some(Picture)
+        "command" => Some(Command)
+        _ => None
+
+>> (Done) == "done"
+>> (Failed("boom")) == "failed"
+>> (Skipped("why")) == "skipped"
+fn state_name(state State) Text
+    match state
+        Waiting => "waiting"
+        Done => "done"
+        Failed(_) => "failed"
+        Skipped(_) => "skipped"
+
+>> (Done) == ""
+>> (Failed("boom")) == "boom"
+fn state_reason(state State) Text
+    match state
+        Failed(reason) => reason
+        Skipped(reason) => reason
+        _ => ""
+
+>> (default_config(), Picture) == 25
+>> (flat_config(40), Write) == 40
+fn fail_percent(cfg Config, kind Kind) Int
+    match kind
+        Write => cfg.fail_write
+        Picture => cfg.fail_picture
+        Command => cfg.fail_command
+
+// A small mission for examples: 3 steps, 1 retry, kind write.
+>> sample("a", 5, ["b"]).deps == ["b"]
+>> sample("a", 5, []).title == "Mission a"
+fn sample(id Text, priority Int, deps [Text]) Mission
+    Mission(id, f"Mission {id}", priority, deps, steps: 3, retries: 1, kind: Write, line: 0)
+
+>> by_id([sample("a", 1, []), sample("b", 2, [])]).keys == ["a", "b"]
+>> by_id([]).len == 0
+fn by_id(missions [Mission]) {Text: Mission}
+    table = {}
+    for mission in missions
+        table[mission.id] = mission
+    table
+
+>> ([sample("a", 1, []), sample("b", 2, [])]) == ["a", "b"]
+fn ids_of(missions [Mission]) [Text]
+    ids = []
+    for mission in missions
+        ids.add(mission.id)
+    ids
+
+>> (Issue("missions.txt", 4, "bad priority")) == "missions.txt:4: bad priority"
+>> (Issue("plan", 0, "cycle")) == "plan: cycle"
+fn issue_text(issue Issue) Text
+    if issue.line <= 0
+        return f"{issue.file}: {issue.msg}"
+    f"{issue.file}:{issue.line}: {issue.msg}"
+
+>> ("abc", 5) == "abc  "
+>> ("abcdefgh", 5) == "abcd~"
+>> ("abcde", 5) == "abcde"
+fn fit(txt Text, width Int) Text
+    if txt.len <= width
+        return txt.pad_end(width, " ")
+    txt[..width - 1] + "~"
+
+>> (7, 4) == "   7"
+fn right(num Int, width Int) Text
+    Text(num).pad_start(width, " ")

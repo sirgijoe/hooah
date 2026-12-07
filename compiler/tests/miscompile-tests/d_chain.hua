@@ -1,0 +1,6 @@
+rule f(i Int, n Int) Bool
+    0 <= i < n
+end
+>> f(1, 3)
+>> not f(3, 3)
+>> not f(-1, 3)

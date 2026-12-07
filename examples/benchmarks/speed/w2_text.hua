@@ -1,0 +1,16 @@
+rule main(sys)
+    char_sum = 0
+    hits = 0
+    each i from 0..25000
+        tag = Text(i).pad_start(5, "0")
+        raw = f"  svc-{i % 7}|LEVEL-{i % 4}|ms={i % 500}|tag=item_{tag}  "
+        cleaned = raw.trim.lower.replace("item_", "k_")
+        parts = cleaned.split("|")
+        joined = parts.join(",")
+        char_sum += joined.len
+        if joined.contains("level-2")
+            hits += 1
+        end
+    end
+    sys.print(f"{char_sum} {hits}")
+end

@@ -1,0 +1,7 @@
+rule main(sys)
+    x = [1,2,3]
+    x.push(4)
+    y = x.size
+    sys.print(Text(x.len) + " " + Text(y))
+    sys.print(Text("abc".length))
+end

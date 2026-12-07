@@ -1,0 +1,1477 @@
+use lexer
+use ast
+
+data ExprParse
+    p Parser
+    id Int
+    ok Bool
+end
+
+data StmtParse
+    p Parser
+    id Int
+    ok Bool
+end
+
+data BlockParse
+    p Parser
+    stmts [Int]
+end
+
+data Parser
+    tokens [lexer.Token]
+    pos Int
+    prog ast.ProgramAst
+end
+
+rule _tok(p Parser) lexer.Token
+    if p.pos < p.tokens.len
+        return p.tokens[p.pos]
+    end
+    lexer.Token("EOF", "", 0, 0)
+end
+
+rule _tok_at(p Parser, offset Int) lexer.Token
+    idx = p.pos + offset
+    if idx < p.tokens.len
+        return p.tokens[idx]
+    end
+    lexer.Token("EOF", "", 0, 0)
+end
+
+rule _bump(p Parser) Parser
+    if p.pos < p.tokens.len
+        p.pos += 1
+    end
+    p
+end
+
+rule _skip_nl(p Parser) Parser
+    while _tok(p).kind == "NL"
+        p = _bump(p)
+    end
+    p
+end
+
+rule _skip_line(p Parser) Parser
+    while _tok(p).kind != "NL" and _tok(p).kind != "EOF"
+        p = _bump(p)
+    end
+    if _tok(p).kind == "NL"
+        p = _bump(p)
+    end
+    p
+end
+
+rule _skip_to_end(p Parser) Parser
+    depth = 1
+    p = _skip_line(p)
+    while _tok(p).kind != "EOF" and depth > 0
+        t = _tok(p)
+        if t.kind == "KW" and t.val in ["rule", "data", "choice", "if", "while", "each", "when"]
+            depth += 1
+        else if t.kind == "KW" and t.val == "end"
+            depth -= 1
+            if depth == 0
+                return _bump(p)
+            end
+        end
+        p = _bump(p)
+    end
+    p
+end
+
+rule _err(p Parser, line Int, msg Text) Parser
+    p.prog.errors.add(f"line {line}: {msg}")
+    p
+end
+
+rule _add_expr(p Parser, kind ast.ExprKind, line Int) ExprParse
+    id = p.prog.exprs.len
+    p.prog.exprs.add(ast.ExprNode(kind, line, "?"))
+    ExprParse(p, id, true)
+end
+
+rule _add_stmt(p Parser, kind ast.StmtKind, line Int) StmtParse
+    id = p.prog.stmts.len
+    p.prog.stmts.add(ast.StmtNode(kind, line))
+    StmtParse(p, id, true)
+end
+
+rule _parse_type(p Parser) ExprParse
+    t = _tok(p)
+    if t.kind == "["
+        p = _bump(p)
+        inner = _parse_type(p)
+        p = inner.p
+        if not inner.ok
+            return inner
+        end
+        if _tok(p).kind != "]"
+            p = _err(p, t.line, "expected `]` in list type")
+            return ExprParse(p, -1, false)
+        end
+        p = _bump(p)
+        name = f"[{p.prog.exprs[inner.id].ty}]"
+        if _tok(p).kind == "?"
+            p = _bump(p)
+            name = f"{name}?"
+        end
+        res = _add_expr(p, ast.EIdent(name), t.line)
+        res.p.prog.exprs[res.id].ty = name
+        return res
+    end
+    if t.kind == "{"
+        p = _bump(p)
+        kt = _parse_type(p)
+        p = kt.p
+        if not kt.ok
+            return kt
+        end
+        if _tok(p).kind != ":"
+            p = _err(p, t.line, "expected `:` in map type")
+            return ExprParse(p, -1, false)
+        end
+        p = _bump(p)
+        vt = _parse_type(p)
+        p = vt.p
+        if not vt.ok
+            return vt
+        end
+        if _tok(p).kind != "}"
+            p = _err(p, t.line, "expected `}` in map type")
+            return ExprParse(p, -1, false)
+        end
+        p = _bump(p)
+        name = "{" + p.prog.exprs[kt.id].ty + ": " + p.prog.exprs[vt.id].ty + "}"
+        if _tok(p).kind == "?"
+            p = _bump(p)
+            name = f"{name}?"
+        end
+        res = _add_expr(p, ast.EIdent(name), t.line)
+        res.p.prog.exprs[res.id].ty = name
+        return res
+    end
+    if t.kind == "IDENT" or (t.kind == "KW" and t.val == "Nothing")
+        p = _bump(p)
+        name = t.val
+        if _tok(p).kind == "."
+            p = _bump(p)
+            nt = _tok(p)
+            if nt.kind == "IDENT"
+                name = f"{name}.{nt.val}"
+                p = _bump(p)
+            end
+        end
+        if _tok(p).kind == "?"
+            p = _bump(p)
+            name = f"{name}?"
+        end
+        res = _add_expr(p, ast.EIdent(name), t.line)
+        res.p.prog.exprs[res.id].ty = name
+        return res
+    end
+    p = _err(p, t.line, f"expected type name, found `{t.val}`")
+    ExprParse(p, -1, false)
+end
+
+rule _read_type_str(p Parser) BlockParse
+    // Reuse a lightweight parser returning [dummy] and storing text in EIdent; returns p + dummy
+    t = _tok(p)
+    if t.kind == "["
+        p = _bump(p)
+        inner = _read_type_str(p)
+        p = inner.p
+        if inner.stmts.len == 0 or _tok(p).kind != "]"
+            return BlockParse(p, [Int]())
+        end
+        p = _bump(p)
+        id = inner.stmts[0]
+        name = f"[{p.prog.exprs[id].ty}]"
+        if _tok(p).kind == "?"
+            p = _bump(p)
+            name = f"{name}?"
+        end
+        p.prog.exprs[id].ty = name
+        return BlockParse(p, [id])
+    end
+    if t.kind == "{"
+        p = _bump(p)
+        k = _read_type_str(p)
+        p = k.p
+        if k.stmts.len == 0 or _tok(p).kind != ":"
+            return BlockParse(p, [Int]())
+        end
+        p = _bump(p)
+        v = _read_type_str(p)
+        p = v.p
+        if v.stmts.len == 0 or _tok(p).kind != "}"
+            return BlockParse(p, [Int]())
+        end
+        p = _bump(p)
+        kt = p.prog.exprs[k.stmts[0]].ty
+        vt = p.prog.exprs[v.stmts[0]].ty
+        name = "{" + kt + ": " + vt + "}"
+        if _tok(p).kind == "?"
+            p = _bump(p)
+            name = f"{name}?"
+        end
+        id = p.prog.exprs.len
+        p.prog.exprs.add(ast.ExprNode(ast.ENothing, t.line, name))
+        return BlockParse(p, [id])
+    end
+    if t.kind == "IDENT" or (t.kind == "KW" and t.val == "Nothing")
+        p = _bump(p)
+        name = t.val
+        if _tok(p).kind == "."
+            p = _bump(p)
+            nt = _tok(p)
+            if nt.kind == "IDENT"
+                name = f"{name}.{nt.val}"
+                p = _bump(p)
+            end
+        end
+        if _tok(p).kind == "?"
+            p = _bump(p)
+            name = f"{name}?"
+        end
+        id = p.prog.exprs.len
+        p.prog.exprs.add(ast.ExprNode(ast.ENothing, t.line, name))
+        return BlockParse(p, [id])
+    end
+    BlockParse(p, [Int]())
+end
+
+rule _parse_expr(p Parser) ExprParse
+    _parse_or(p)
+end
+
+rule _parse_or(p Parser) ExprParse
+    lhs = _parse_and(p)
+    p = lhs.p
+    if not lhs.ok
+        return lhs
+    end
+    cur = lhs.id
+    while _tok(p).kind == "KW" and _tok(p).val == "or"
+        op = _tok(p)
+        p = _bump(p)
+        rhs = _parse_and(p)
+        p = rhs.p
+        if not rhs.ok
+            return rhs
+        end
+        node = _add_expr(p, ast.EBinary("or", cur, rhs.id), op.line)
+        p = node.p
+        cur = node.id
+    end
+    ExprParse(p, cur, true)
+end
+
+rule _parse_and(p Parser) ExprParse
+    lhs = _parse_not(p)
+    p = lhs.p
+    if not lhs.ok
+        return lhs
+    end
+    cur = lhs.id
+    while _tok(p).kind == "KW" and _tok(p).val == "and"
+        op = _tok(p)
+        p = _bump(p)
+        rhs = _parse_not(p)
+        p = rhs.p
+        if not rhs.ok
+            return rhs
+        end
+        node = _add_expr(p, ast.EBinary("and", cur, rhs.id), op.line)
+        p = node.p
+        cur = node.id
+    end
+    ExprParse(p, cur, true)
+end
+
+rule _parse_not(p Parser) ExprParse
+    if _tok(p).kind == "KW" and _tok(p).val == "not"
+        op = _tok(p)
+        p = _bump(p)
+        rhs = _parse_not(p)
+        if not rhs.ok
+            return rhs
+        end
+        return _add_expr(rhs.p, ast.EUnary("not", rhs.id), op.line)
+    end
+    _parse_cmp(p)
+end
+
+rule _parse_cmp(p Parser) ExprParse
+    lhs = _parse_range(p)
+    p = lhs.p
+    if not lhs.ok
+        return lhs
+    end
+    cur = lhs.id
+    cmp_ops = [Text]()
+    cmp_exprs = [Int]()
+    cmp_exprs.add(lhs.id)
+    while true
+        t = _tok(p)
+        if t.kind == "OP" and t.val in ["==", "!=", "<", "<=", ">", ">="]
+            p = _bump(p)
+            rhs = _parse_range(p)
+            p = rhs.p
+            if not rhs.ok
+                return rhs
+            end
+            cmp_ops.add(t.val)
+            cmp_exprs.add(rhs.id)
+            if cmp_ops.len == 1
+                node = _add_expr(p, ast.EBinary(t.val, cur, rhs.id), t.line)
+                p = node.p
+                cur = node.id
+            else
+                node = _add_expr(p, ast.EChain(cmp_ops, cmp_exprs), t.line)
+                p = node.p
+                cur = node.id
+            end
+            continue
+        end
+        if t.kind == "KW" and t.val == "in"
+            p = _bump(p)
+            rhs = _parse_range(p)
+            p = rhs.p
+            if not rhs.ok
+                return rhs
+            end
+            node = _add_expr(p, ast.EBinary("in", cur, rhs.id), t.line)
+            p = node.p
+            cur = node.id
+            continue
+        end
+        if t.kind == "KW" and t.val == "not" and _tok_at(p, 1).kind == "KW" and _tok_at(p, 1).val == "in"
+            p = _bump(_bump(p))
+            rhs = _parse_range(p)
+            p = rhs.p
+            if not rhs.ok
+                return rhs
+            end
+            node = _add_expr(p, ast.EBinary("not in", cur, rhs.id), t.line)
+            p = node.p
+            cur = node.id
+            continue
+        end
+        break
+    end
+    ExprParse(p, cur, true)
+end
+
+rule _parse_range(p Parser) ExprParse
+    lhs = _parse_add(p)
+    p = lhs.p
+    if not lhs.ok
+        return lhs
+    end
+    if _tok(p).kind == "DOTDOT"
+        op = _tok(p)
+        p = _bump(p)
+        rhs = _parse_add(p)
+        if not rhs.ok
+            return rhs
+        end
+        return _add_expr(rhs.p, ast.ERange(lhs.id, rhs.id), op.line)
+    end
+    ExprParse(p, lhs.id, true)
+end
+
+rule _parse_add(p Parser) ExprParse
+    lhs = _parse_mul(p)
+    p = lhs.p
+    if not lhs.ok
+        return lhs
+    end
+    cur = lhs.id
+    while _tok(p).kind == "OP" and _tok(p).val in ["+", "-"]
+        op = _tok(p)
+        p = _bump(p)
+        rhs = _parse_mul(p)
+        p = rhs.p
+        if not rhs.ok
+            return rhs
+        end
+        node = _add_expr(p, ast.EBinary(op.val, cur, rhs.id), op.line)
+        p = node.p
+        cur = node.id
+    end
+    ExprParse(p, cur, true)
+end
+
+rule _parse_mul(p Parser) ExprParse
+    lhs = _parse_unary(p)
+    p = lhs.p
+    if not lhs.ok
+        return lhs
+    end
+    cur = lhs.id
+    while true
+        t = _tok(p)
+        if (t.kind == "OP" and t.val in ["*", "/", "%"]) or (t.kind == "KW" and t.val == "div")
+            p = _bump(p)
+            rhs = _parse_unary(p)
+            p = rhs.p
+            if not rhs.ok
+                return rhs
+            end
+            node = _add_expr(p, ast.EBinary(t.val, cur, rhs.id), t.line)
+            p = node.p
+            cur = node.id
+            continue
+        end
+        break
+    end
+    ExprParse(p, cur, true)
+end
+
+rule _parse_unary(p Parser) ExprParse
+    if _tok(p).kind == "OP" and _tok(p).val == "-"
+        op = _tok(p)
+        p = _bump(p)
+        rhs = _parse_unary(p)
+        if not rhs.ok
+            return rhs
+        end
+        return _add_expr(rhs.p, ast.EUnary("-", rhs.id), op.line)
+    end
+    _parse_postfix(p)
+end
+
+rule _try_skip_type_args(p Parser) Parser
+    if not (_tok(p).kind == "OP" and _tok(p).val == "<")
+        return p
+    end
+    scan = p.pos + 1
+    td = 1
+    while scan < p.tokens.len
+        tk = p.tokens[scan]
+        if tk.kind == "NL" or tk.kind == "EOF"
+            return p
+        end
+        if tk.kind == "OP"
+            if tk.val == "<"
+                td += 1
+            else if tk.val == ">"
+                td -= 1
+                if td == 0
+                    nxt_idx = scan + 1
+                    if nxt_idx < p.tokens.len and p.tokens[nxt_idx].kind == "("
+                        return Parser(p.tokens, nxt_idx, p.prog)
+                    end
+                    return p
+                end
+            else
+                return p
+            end
+        end
+        scan += 1
+    end
+    p
+end
+
+rule _parse_postfix(p Parser) ExprParse
+    base = _parse_primary(p)
+    p = base.p
+    if not base.ok
+        return base
+    end
+    cur = base.id
+    targ_str = ""
+    while true
+        if _tok(p).kind == "OP" and _tok(p).val == "<"
+            old_pos = p.pos
+            p2 = _try_skip_type_args(p)
+            if p2.pos > old_pos
+                parts_t = [Text]()
+                each ti from (old_pos + 1)..(p2.pos - 1)
+                    parts_t.add(p.tokens[ti].val)
+                end
+                targ_str = parts_t.join("")
+                p = p2
+            end
+        end
+        t = _tok(p)
+        if t.kind == "."
+            targ_str = ""
+            p = _bump(p)
+            nt = _tok(p)
+            if nt.kind != "IDENT" and nt.kind != "KW"
+                p = _err(p, nt.line, f"expected field or method name after `.`, found `{nt.val}`")
+                return ExprParse(p, -1, false)
+            end
+            p = _bump(p)
+            node = _add_expr(p, ast.EField(cur, nt.val), nt.line)
+            p = node.p
+            cur = node.id
+            continue
+        end
+        if t.kind == "("
+            p = _bump(p)
+            args = [Int]()
+            anames = [Text]()
+            while _tok(p).kind != ")" and _tok(p).kind != "EOF"
+                aname = ""
+                if _tok(p).kind == "IDENT" and _tok_at(p, 1).kind == ":"
+                    aname = _tok(p).val
+                    p = _bump(_bump(p))
+                end
+                a = ExprParse(p, -1, false)
+                if _tok(p).kind == "." and _tok_at(p, 1).kind == "IDENT"
+                    fkt = _tok_at(p, 1)
+                    p = _bump(_bump(p))
+                    a = _add_expr(p, ast.EField(-1, fkt.val), fkt.line)
+                else
+                    a = _parse_expr(p)
+                end
+                p = a.p
+                if not a.ok
+                    return a
+                end
+                args.add(a.id)
+                anames.add(aname)
+                if _tok(p).kind == ","
+                    p = _bump(p)
+                else
+                    break
+                end
+            end
+            if _tok(p).kind != ")"
+                p = _err(p, t.line, "expected `)` in call")
+                return ExprParse(p, -1, false)
+            end
+            p = _bump(p)
+            if targ_str != ""
+                anames.add(targ_str)
+                targ_str = ""
+            end
+            node = _add_expr(p, ast.ECall(cur, args, anames), t.line)
+            p = node.p
+            cur = node.id
+            continue
+        end
+        if t.kind == "["
+            p = _bump(p)
+            if _tok(p).kind == "DOTDOT"
+                p = _bump(p)
+                end_e = _parse_add(p)
+                p = end_e.p
+                if not end_e.ok or _tok(p).kind != "]"
+                    p = _err(p, t.line, "expected `]` in slice")
+                    return ExprParse(p, -1, false)
+                end
+                p = _bump(p)
+                node = _add_expr(p, ast.ESlice(cur, -1, end_e.id), t.line)
+                p = node.p
+                cur = node.id
+                continue
+            end
+            idx_e = _parse_add(p)
+            p = idx_e.p
+            if not idx_e.ok
+                return idx_e
+            end
+            if _tok(p).kind == "DOTDOT"
+                p = _bump(p)
+                end_id = -1
+                if _tok(p).kind != "]"
+                    ee = _parse_add(p)
+                    p = ee.p
+                    if not ee.ok
+                        return ee
+                    end
+                    end_id = ee.id
+                end
+                if _tok(p).kind != "]"
+                    p = _err(p, t.line, "expected `]` in slice")
+                    return ExprParse(p, -1, false)
+                end
+                p = _bump(p)
+                node = _add_expr(p, ast.ESlice(cur, idx_e.id, end_id), t.line)
+                p = node.p
+                cur = node.id
+                continue
+            end
+            if _tok(p).kind != "]"
+                p = _err(p, t.line, "expected `]` in index")
+                return ExprParse(p, -1, false)
+            end
+            p = _bump(p)
+            node = _add_expr(p, ast.EIndex(cur, idx_e.id), t.line)
+            p = node.p
+            cur = node.id
+            continue
+        end
+        if t.kind == "?"
+            p = _bump(p)
+            node = _add_expr(p, ast.ETry(cur), t.line)
+            p = node.p
+            cur = node.id
+            continue
+        end
+        break
+    end
+    ExprParse(p, cur, true)
+end
+
+rule _parse_primary(p Parser) ExprParse
+    t = _tok(p)
+    if t.kind == "INT"
+        p = _bump(p)
+        return _add_expr(p, ast.EInt(t.val), t.line)
+    end
+    if t.kind == "FLOAT"
+        p = _bump(p)
+        return _add_expr(p, ast.EFloat(t.val), t.line)
+    end
+    if t.kind == "STR"
+        p = _bump(p)
+        if _tok(p).kind == "STR" or _tok(p).kind == "FSTR"
+            p = _err(p, t.line, "adjacent string literals are not allowed; join with `+`")
+            return ExprParse(p, -1, false)
+        end
+        return _add_expr(p, ast.EStr(t.val), t.line)
+    end
+    if t.kind == "FSTR"
+        p = _bump(p)
+        if _tok(p).kind == "STR" or _tok(p).kind == "FSTR"
+            p = _err(p, t.line, "adjacent string literals are not allowed; join with `+`")
+            return ExprParse(p, -1, false)
+        end
+        return _parse_fstr(p, t.val, t.line)
+    end
+    if t.kind == "KW" and t.val in ["true", "false"]
+        p = _bump(p)
+        return _add_expr(p, ast.EBool(t.val == "true"), t.line)
+    end
+    if t.kind == "KW" and t.val == "Nothing"
+        p = _bump(p)
+        return _add_expr(p, ast.ENothing, t.line)
+    end
+    if t.kind == "KW" and t.val == "todo"
+        p = _bump(p)
+        return _add_expr(p, ast.ETodo, t.line)
+    end
+    if t.kind == "IDENT"
+        p = _bump(p)
+        return _add_expr(p, ast.EIdent(t.val), t.line)
+    end
+    if t.kind == "("
+        p = _bump(p)
+        inner = _parse_expr(p)
+        p = inner.p
+        if not inner.ok
+            return inner
+        end
+        if _tok(p).kind != ")"
+            p = _err(p, t.line, "expected `)`")
+            return ExprParse(p, -1, false)
+        end
+        p = _bump(p)
+        return ExprParse(p, inner.id, true)
+    end
+    if t.kind == "["
+        p = _bump(p)
+        items = [Int]()
+        while _tok(p).kind != "]" and _tok(p).kind != "EOF"
+            it = _parse_expr(p)
+            p = it.p
+            if not it.ok
+                return it
+            end
+            items.add(it.id)
+            if _tok(p).kind == ","
+                p = _bump(p)
+            else
+                break
+            end
+        end
+        if _tok(p).kind != "]"
+            p = _err(p, t.line, "expected `]`")
+            return ExprParse(p, -1, false)
+        end
+        p = _bump(p)
+        return _add_expr(p, ast.EList(items), t.line)
+    end
+    if t.kind == "{"
+        p = _bump(p)
+        ks = [Int]()
+        vs = [Int]()
+        while _tok(p).kind != "}" and _tok(p).kind != "EOF"
+            k = _parse_expr(p)
+            p = k.p
+            if not k.ok
+                return k
+            end
+            if _tok(p).kind != ":"
+                p = _err(p, t.line, "expected `:` in map literal")
+                return ExprParse(p, -1, false)
+            end
+            p = _bump(p)
+            v = _parse_expr(p)
+            p = v.p
+            if not v.ok
+                return v
+            end
+            ks.add(k.id)
+            vs.add(v.id)
+            if _tok(p).kind == ","
+                p = _bump(p)
+            else
+                break
+            end
+        end
+        if _tok(p).kind != "}"
+            p = _err(p, t.line, "expected `}`")
+            return ExprParse(p, -1, false)
+        end
+        p = _bump(p)
+        return _add_expr(p, ast.EMap(ks, vs), t.line)
+    end
+    p = _err(p, t.line, f"unexpected `{t.val}`")
+    ExprParse(p, -1, false)
+end
+
+rule _parse_fstr(p Parser, raw Text, ln Int) ExprParse
+    lits = [Text]()
+    parts = [Int]()
+    chars = raw.chars
+    n = chars.len
+    i = 0
+    buf = ""
+    while i < n
+        c = chars[i]
+        if c == "{" and i + 1 < n and chars[i + 1] == "{"
+            buf += "{"
+            i += 2
+            continue
+        end
+        if c == "}" and i + 1 < n and chars[i + 1] == "}"
+            buf += "}"
+            i += 2
+            continue
+        end
+        if c == "{"
+            lits.add(buf)
+            buf = ""
+            i += 1
+            expr_txt = ""
+            depth = 1
+            in_q = false
+            esc = false
+            while i < n and depth > 0
+                ch = chars[i]
+                if esc
+                    expr_txt += ch
+                    esc = false
+                else if in_q
+                    expr_txt += ch
+                    if ch == "\\"
+                        esc = true
+                    else if ch == "\""
+                        in_q = false
+                    end
+                else if ch == "\""
+                    expr_txt += ch
+                    in_q = true
+                else if ch == "{"
+                    depth += 1
+                    expr_txt += ch
+                else if ch == "}"
+                    depth -= 1
+                    if depth > 0
+                        expr_txt += ch
+                    end
+                else
+                    expr_txt += ch
+                end
+                i += 1
+            end
+            if depth > 0
+                p = _err(p, ln, "unclosed `{` in f-string")
+                return ExprParse(p, -1, false)
+            end
+            lr = lexer.lex(expr_txt)
+            if lr.errors.len > 0
+                err0 = lr.errors[0]
+                p = _err(p, ln, f"invalid f-string interpolation: {err0}")
+                return ExprParse(p, -1, false)
+            end
+            sub_p = Parser(lr.tokens, 0, p.prog)
+            ep = _parse_expr(sub_p)
+            p = Parser(p.tokens, p.pos, ep.p.prog)
+            if not ep.ok or _tok(ep.p).kind != "EOF"
+                p = _err(p, ln, f"invalid expression `{expr_txt}` in f-string")
+                return ExprParse(p, -1, false)
+            end
+            parts.add(ep.id)
+            continue
+        end
+        buf += c
+        i += 1
+    end
+    lits.add(buf)
+    _add_expr(p, ast.EFStr(lits, parts), ln)
+end
+
+rule _line_has_arrow(p Parser) Bool
+    i = p.pos
+    while i < p.tokens.len
+        tk = p.tokens[i]
+        if tk.kind == "NL" or tk.kind == "EOF"
+            return false
+        end
+        if tk.kind == "ARROW"
+            return true
+        end
+        i += 1
+    end
+    false
+end
+
+rule _parse_block(p Parser, stop_words [Text]) BlockParse
+    stmts = [Int]()
+    while true
+        p = _skip_nl(p)
+        t = _tok(p)
+        if t.kind == "EOF"
+            break
+        end
+        if t.kind == "KW" and t.val in stop_words
+            break
+        end
+        sp = _parse_stmt(p)
+        p = sp.p
+        if sp.ok
+            stmts.add(sp.id)
+        else
+            // Non-cascading recovery: skip only the offending line
+            p = _skip_line(p)
+        end
+    end
+    BlockParse(p, stmts)
+end
+
+rule _parse_stmt(p Parser) StmtParse
+    t = _tok(p)
+    if t.kind == "KW" and t.val == "return"
+        p = _bump(p)
+        if _tok(p).kind == "NL" or _tok(p).kind == "EOF"
+            p = _skip_nl(p)
+            return _add_stmt(p, ast.SReturn(-1), t.line)
+        end
+        ex = _parse_expr(p)
+        p = ex.p
+        if not ex.ok
+            return StmtParse(p, -1, false)
+        end
+        return _add_stmt(p, ast.SReturn(ex.id), t.line)
+    end
+    if t.kind == "KW" and t.val == "break"
+        return _add_stmt(_bump(p), ast.SBreak, t.line)
+    end
+    if t.kind == "KW" and t.val == "continue"
+        return _add_stmt(_bump(p), ast.SContinue, t.line)
+    end
+    if t.kind == "KW" and t.val == "if"
+        p = _bump(p)
+        c0 = _parse_expr(p)
+        p = c0.p
+        if not c0.ok
+            return StmtParse(p, -1, false)
+        end
+        conds = [c0.id]
+        branches = [[Int]()]
+        branches.pop()
+        b0 = _parse_block(p, ["else", "end"])
+        p = b0.p
+        branches.add(b0.stmts)
+        else_body = [Int]()
+        while _tok(p).kind == "KW" and _tok(p).val == "else"
+            p = _bump(p)
+            if _tok(p).kind == "KW" and _tok(p).val == "if"
+                p = _bump(p)
+                ci = _parse_expr(p)
+                p = ci.p
+                if not ci.ok
+                    return StmtParse(p, -1, false)
+                end
+                conds.add(ci.id)
+                bi = _parse_block(p, ["else", "end"])
+                p = bi.p
+                branches.add(bi.stmts)
+            else
+                eb = _parse_block(p, ["end"])
+                p = eb.p
+                else_body = eb.stmts
+                break
+            end
+        end
+        if _tok(p).kind != "KW" or _tok(p).val != "end"
+            p = _err(p, t.line, "expected `end` to close `if`")
+            return StmtParse(p, -1, false)
+        end
+        p = _bump(p)
+        return _add_stmt(p, ast.SIf(conds, branches, else_body), t.line)
+    end
+    if t.kind == "KW" and t.val == "while"
+        p = _bump(p)
+        cond = _parse_expr(p)
+        p = cond.p
+        if not cond.ok
+            return StmtParse(p, -1, false)
+        end
+        blk = _parse_block(p, ["end"])
+        p = blk.p
+        if _tok(p).kind != "KW" or _tok(p).val != "end"
+            p = _err(p, t.line, "expected `end` to close `while`")
+            return StmtParse(p, -1, false)
+        end
+        p = _bump(p)
+        return _add_stmt(p, ast.SWhile(cond.id, blk.stmts), t.line)
+    end
+    if t.kind == "KW" and t.val == "each"
+        p = _bump(p)
+        vt = _tok(p)
+        if vt.kind != "IDENT"
+            p = _err(p, t.line, "expected loop variable name after `each`")
+            return StmtParse(p, -1, false)
+        end
+        p = _bump(p)
+        if _tok(p).kind != "KW" or _tok(p).val != "from"
+            p = _err(p, t.line, "expected `from` after `each` variable")
+            return StmtParse(p, -1, false)
+        end
+        p = _bump(p)
+        it = _parse_expr(p)
+        p = it.p
+        if not it.ok
+            return StmtParse(p, -1, false)
+        end
+        blk = _parse_block(p, ["end"])
+        p = blk.p
+        if _tok(p).kind != "KW" or _tok(p).val != "end"
+            p = _err(p, t.line, "expected `end` to close `each`")
+            return StmtParse(p, -1, false)
+        end
+        p = _bump(p)
+        return _add_stmt(p, ast.SEach(vt.val, it.id, blk.stmts), t.line)
+    end
+    if t.kind == "KW" and t.val == "when"
+        p = _bump(p)
+        hd = _parse_expr(p)
+        p = hd.p
+        if not hd.ok
+            return StmtParse(p, -1, false)
+        end
+        arms = [ast.ArmNode]()
+        while true
+            p = _skip_nl(p)
+            at = _tok(p)
+            if at.kind == "EOF" or (at.kind == "KW" and at.val == "end")
+                break
+            end
+            pmod = ""
+            pname = at.val
+            pbinds = [Text]()
+            p = _bump(p)
+            if at.kind == "STR"
+                pmod = "STR"
+            else if at.kind == "INT"
+                pmod = "INT"
+            else if at.kind == "KW" and at.val in ["true", "false"]
+                pmod = "BOOL"
+            else if _tok(p).kind == "."
+                p = _bump(p)
+                vt = _tok(p)
+                if vt.kind == "IDENT"
+                    pmod = pname
+                    pname = vt.val
+                    p = _bump(p)
+                end
+            end
+            if _tok(p).kind == "(" and not (pmod in ["STR", "INT", "BOOL"])
+                p = _bump(p)
+                while _tok(p).kind != ")" and _tok(p).kind != "EOF"
+                    bt = _tok(p)
+                    if bt.kind == "IDENT"
+                        pbinds.add(bt.val)
+                        p = _bump(p)
+                    else
+                        p = _err(p, at.line, "expected binding name in pattern")
+                        break
+                    end
+                    if _tok(p).kind == ","
+                        p = _bump(p)
+                    else
+                        break
+                    end
+                end
+                if _tok(p).kind != ")"
+                    p = _err(p, at.line, "expected `)` in pattern")
+                    p = _skip_line(p)
+                    continue
+                end
+                p = _bump(p)
+            end
+            if _tok(p).kind != "ARROW"
+                p = _err(p, at.line, "expected `=>` after `when` pattern")
+                p = _skip_line(p)
+                continue
+            end
+            p = _bump(p)
+            body = [Int]()
+            if _tok(p).kind == "NL"
+                while true
+                    p = _skip_nl(p)
+                    nt = _tok(p)
+                    if nt.kind == "EOF" or (nt.kind == "KW" and nt.val == "end")
+                        break
+                    end
+                    if _line_has_arrow(p)
+                        break
+                    end
+                    arm_st = _parse_stmt(p)
+                    p = arm_st.p
+                    if arm_st.ok
+                        body.add(arm_st.id)
+                    else
+                        p = _skip_line(p)
+                    end
+                end
+            else
+                arm_st = _parse_stmt(p)
+                p = arm_st.p
+                if arm_st.ok
+                    body.add(arm_st.id)
+                end
+            end
+            arms.add(ast.ArmNode(pmod, pname, pbinds, body, at.line))
+        end
+        if _tok(p).kind != "KW" or _tok(p).val != "end"
+            p = _err(p, t.line, "expected `end` to close `when`")
+            return StmtParse(p, -1, false)
+        end
+        p = _bump(p)
+        return _add_stmt(p, ast.SWhen(hd.id, arms), t.line)
+    end
+
+    lhs = _parse_expr(p)
+    p = lhs.p
+    if not lhs.ok
+        return StmtParse(p, -1, false)
+    end
+    op = _tok(p)
+    if op.kind == "OP" and op.val in ["=", "+=", "-=", "*=", "/="]
+        p = _bump(p)
+        rhs = _parse_expr(p)
+        p = rhs.p
+        if not rhs.ok
+            return StmtParse(p, -1, false)
+        end
+        return _add_stmt(p, ast.SAssign(lhs.id, op.val, rhs.id), t.line)
+    end
+    _add_stmt(p, ast.SExpr(lhs.id), t.line)
+end
+
+rule _parse_data(p Parser) Parser
+    t = _tok(p)
+    p = _bump(p)
+    nt = _tok(p)
+    if nt.kind != "IDENT"
+        p = _err(p, t.line, "expected data type name")
+        return _skip_line(p)
+    end
+    name = nt.val
+    p = _bump(p)
+    fields = [ast.FieldDecl]()
+    while true
+        p = _skip_nl(p)
+        ft = _tok(p)
+        if ft.kind == "EOF" or (ft.kind == "KW" and ft.val == "end" and _tok_at(p, 1).kind in ["NL", "EOF"])
+            break
+        end
+        if ft.kind != "IDENT" and ft.kind != "KW"
+            p = _err(p, ft.line, f"expected field name in `data {name}`, found `{ft.val}`")
+            p = _skip_line(p)
+            continue
+        end
+        p = _bump(p)
+        tp = _read_type_str(p)
+        p = tp.p
+        if tp.stmts.len == 0
+            p = _err(p, ft.line, f"expected field type for `{ft.val}`")
+            p = _skip_line(p)
+            continue
+        end
+        fields.add(ast.FieldDecl(ft.val, p.prog.exprs[tp.stmts[0]].ty))
+    end
+    if _tok(p).kind == "KW" and _tok(p).val == "end"
+        p = _bump(p)
+    else
+        p = _err(p, t.line, f"expected `end` for `data {name}`")
+    end
+    p.prog.datas.add(ast.DataDecl(name, fields, t.line))
+    p
+end
+
+rule _parse_choice(p Parser) Parser
+    t = _tok(p)
+    p = _bump(p)
+    nt = _tok(p)
+    if nt.kind != "IDENT"
+        p = _err(p, t.line, "expected choice type name")
+        return _skip_line(p)
+    end
+    name = nt.val
+    p = _bump(p)
+    vars = [ast.VariantDecl]()
+    while true
+        p = _skip_nl(p)
+        vt = _tok(p)
+        if vt.kind == "EOF" or (vt.kind == "KW" and vt.val == "end")
+            break
+        end
+        if vt.kind != "IDENT"
+            p = _err(p, vt.line, f"expected variant name in `choice {name}`")
+            p = _skip_line(p)
+            continue
+        end
+        vname = vt.val
+        p = _bump(p)
+        fields = [ast.FieldDecl]()
+        if _tok(p).kind == "("
+            p = _bump(p)
+            while _tok(p).kind != ")" and _tok(p).kind != "EOF"
+                fnm = _tok(p)
+                if fnm.kind != "IDENT"
+                    p = _err(p, fnm.line, "expected variant field name")
+                    break
+                end
+                p = _bump(p)
+                tp = _read_type_str(p)
+                p = tp.p
+                if tp.stmts.len == 0
+                    p = _err(p, fnm.line, "expected variant field type")
+                    break
+                end
+                fields.add(ast.FieldDecl(fnm.val, p.prog.exprs[tp.stmts[0]].ty))
+                if _tok(p).kind == ","
+                    p = _bump(p)
+                else
+                    break
+                end
+            end
+            if _tok(p).kind == ")"
+                p = _bump(p)
+            end
+        end
+        if _tok(p).kind in ["STR", "FSTR"]
+            p = _bump(p)
+        end
+        vars.add(ast.VariantDecl(vname, fields))
+    end
+    if _tok(p).kind == "KW" and _tok(p).val == "end"
+        p = _bump(p)
+    else
+        p = _err(p, t.line, f"expected `end` for `choice {name}`")
+    end
+    p.prog.choices.add(ast.ChoiceDecl(name, vars, t.line))
+    p
+end
+
+rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int]) Parser
+    t = _tok(p)
+    p = _bump(p)
+    nt = _tok(p)
+    if nt.kind != "IDENT"
+        p = _err(p, t.line, "expected rule name")
+        return _skip_line(p)
+    end
+    name = nt.val
+    p = _bump(p)
+    if _tok(p).kind != "("
+        p = _err(p, t.line, f"expected `(` after `rule {name}`")
+        return _skip_line(p)
+    end
+    p = _bump(p)
+    params = [ast.ParamDecl]()
+    while _tok(p).kind != ")" and _tok(p).kind != "EOF"
+        pt = _tok(p)
+        if pt.kind != "IDENT"
+            p = _err(p, pt.line, "expected parameter name")
+            break
+        end
+        p = _bump(p)
+        ptype = "System"
+        if pt.val != "sys" or (_tok(p).kind != ")" and _tok(p).kind != ",")
+            tp = _read_type_str(p)
+            p = tp.p
+            if tp.stmts.len == 0
+                p = _err(p, pt.line, f"expected type for parameter `{pt.val}`")
+                break
+            end
+            ptype = p.prog.exprs[tp.stmts[0]].ty
+        end
+        params.add(ast.ParamDecl(pt.val, ptype))
+        if _tok(p).kind == ","
+            p = _bump(p)
+        else
+            break
+        end
+    end
+    if _tok(p).kind == ")"
+        p = _bump(p)
+    else
+        p = _err(p, t.line, "expected `)` after parameters")
+    end
+    ret_ty = "Nothing"
+    err_ty = ""
+    if _tok(p).kind != "NL" and _tok(p).kind != "EOF" and not (_tok(p).kind == "KW" and _tok(p).val == "fails")
+        tp = _read_type_str(p)
+        p = tp.p
+        if tp.stmts.len > 0
+            ret_ty = p.prog.exprs[tp.stmts[0]].ty
+        end
+    end
+    if _tok(p).kind == "KW" and _tok(p).val == "fails"
+        p = _bump(p)
+        etp = _read_type_str(p)
+        p = etp.p
+        if etp.stmts.len > 0
+            err_ty = p.prog.exprs[etp.stmts[0]].ty
+        else
+            p = _err(p, t.line, "expected error type after `fails`")
+        end
+    end
+    // Attach short tests >> (args) == val to this rule
+    each ti from 0..pending_tests.len
+        ex_id = pending_tests[ti]
+        ln = pending_lines[ti]
+        ex = p.prog.exprs[ex_id]
+        when ex.kind
+            ast.EBinary(op, lhs_id, rhs_id) =>
+                if op == "=="
+                    lhs = p.prog.exprs[lhs_id]
+                    when lhs.kind
+                        ast.EIdent(nm) =>
+                            if nm == "__SHORT__"
+                                cal = _add_expr(p, ast.EIdent(name), ln)
+                                p = cal.p
+                                call_node = _add_expr(p, ast.ECall(cal.id, [Int](), [Text]()), ln)
+                                p = call_node.p
+                                full = _add_expr(p, ast.EBinary("==", call_node.id, rhs_id), ln)
+                                p = full.p
+                                p.prog.tests.add(ast.TestCase(full.id, ln, f"{name}()"))
+                            else
+                                p.prog.tests.add(ast.TestCase(ex_id, ln, f"line {ln}"))
+                            end
+                        ast.ECall(c_id, c_args, c_names) =>
+                            cn = p.prog.exprs[c_id]
+                            is_short = false
+                            when cn.kind
+                                ast.EIdent(cnm) =>
+                                    if cnm == "__SHORT__"
+                                        is_short = true
+                                    end
+                                _ => _ = 0
+                            end
+                            if is_short
+                                if name == "main" and c_args.len == 1
+                                    full = _add_expr(p, ast.EBinary("==", c_args[0], rhs_id), ln)
+                                    p = full.p
+                                    p.prog.tests.add(ast.TestCase(full.id, ln, f"line {ln}"))
+                                else
+                                    cal = _add_expr(p, ast.EIdent(name), ln)
+                                    p = cal.p
+                                    call_node = _add_expr(p, ast.ECall(cal.id, c_args, c_names), ln)
+                                    p = call_node.p
+                                    full = _add_expr(p, ast.EBinary("==", call_node.id, rhs_id), ln)
+                                    p = full.p
+                                    p.prog.tests.add(ast.TestCase(full.id, ln, f"{name} line {ln}"))
+                                end
+                            else
+                                p.prog.tests.add(ast.TestCase(ex_id, ln, f"line {ln}"))
+                            end
+                        _ => p.prog.tests.add(ast.TestCase(ex_id, ln, f"line {ln}"))
+                    end
+                else
+                    p.prog.tests.add(ast.TestCase(ex_id, ln, f"line {ln}"))
+                end
+            _ => p.prog.tests.add(ast.TestCase(ex_id, ln, f"line {ln}"))
+        end
+    end
+    blk = _parse_block(p, ["end"])
+    p = blk.p
+    if _tok(p).kind == "KW" and _tok(p).val == "end"
+        p = _bump(p)
+    else
+        p = _err(p, t.line, f"expected `end` for `rule {name}`")
+    end
+    p.prog.rules.add(ast.RuleDecl(name, params, ret_ty, err_ty, blk.stmts, t.line))
+    p
+end
+
+>> parse("rule id(x Int) Int\n    x\nend").errors.len == 0
+rule parse(src Text) ast.ProgramAst
+    lr = lexer.lex(src)
+    prog = ast.ProgramAst(
+        [Text](),
+        [ast.DataDecl](),
+        [ast.ChoiceDecl](),
+        [ast.ConstDecl](),
+        [ast.RuleDecl](),
+        [ast.TestCase](),
+        [ast.ExprNode](),
+        [ast.StmtNode](),
+        lr.errors,
+    )
+    p = Parser(lr.tokens, 0, prog)
+    pending_tests = [Int]()
+    pending_lines = [Int]()
+    seen_item = false
+    while true
+        p = _skip_nl(p)
+        t = _tok(p)
+        if t.kind == "EOF"
+            break
+        end
+        if t.kind == "KW" and t.val == "use"
+            p = _bump(p)
+            mt = _tok(p)
+            if seen_item
+                p = _err(p, t.line, "`use` must appear at the top of the file")
+            else if mt.kind != "IDENT"
+                p = _err(p, t.line, "expected module name after `use`")
+            else
+                p.prog.uses.add(mt.val)
+                p = _bump(p)
+            end
+            p = _skip_line(p)
+            continue
+        end
+        if t.kind == "TEST"
+            p = _bump(p)
+            // Short test >> (args) == val or full expression
+            if _tok(p).kind == "("
+                // Scan balanced parens to check if followed by ==
+                scan = p.pos + 1
+                dp = 1
+                has_comma = false
+                empty_parens = _tok_at(p, 1).kind == ")"
+                while scan < p.tokens.len and dp > 0
+                    if p.tokens[scan].kind == "("
+                        dp += 1
+                    else if p.tokens[scan].kind == ")"
+                        dp -= 1
+                    else if p.tokens[scan].kind == "," and dp == 1
+                        has_comma = true
+                    end
+                    scan += 1
+                end
+                is_eq = scan < p.tokens.len and p.tokens[scan].kind == "OP" and p.tokens[scan].val == "=="
+                is_opt_prop = scan + 1 < p.tokens.len and p.tokens[scan].kind == "." and p.tokens[scan + 1].val in ["is_fail", "is_pass", "is_hold", "is_absent"]
+                if not is_eq and (empty_parens or has_comma or is_opt_prop)
+                    p = _err(p, t.line, "short test `>> (args) == value` must end with `== value` (or name the rule explicitly, e.g. `>> rule_name(args).is_fail`)")
+                    p = _skip_line(p)
+                    continue
+                end
+                if is_eq
+                    p = _bump(p)
+                    sargs = [Int]()
+                    snames = [Text]()
+                    while _tok(p).kind != ")" and _tok(p).kind != "EOF"
+                        ae = _parse_expr(p)
+                        p = ae.p
+                        if not ae.ok
+                            break
+                        end
+                        sargs.add(ae.id)
+                        snames.add("")
+                        if _tok(p).kind == ","
+                            p = _bump(p)
+                        else
+                            break
+                        end
+                    end
+                    if _tok(p).kind == ")"
+                        p = _bump(p)
+                    end
+                    if _tok(p).kind == "OP" and _tok(p).val == "=="
+                        p = _bump(p)
+                    end
+                    rhs = _parse_expr(p)
+                    p = rhs.p
+                    if rhs.ok
+                        s_id = _add_expr(p, ast.EIdent("__SHORT__"), t.line)
+                        p = s_id.p
+                        sc_id = _add_expr(p, ast.ECall(s_id.id, sargs, snames), t.line)
+                        p = sc_id.p
+                        eq_id = _add_expr(p, ast.EBinary("==", sc_id.id, rhs.id), t.line)
+                        p = eq_id.p
+                        pending_tests.add(eq_id.id)
+                        pending_lines.add(t.line)
+                    end
+                    continue
+                end
+            end
+            ex = _parse_expr(p)
+            p = ex.p
+            if ex.ok
+                pending_tests.add(ex.id)
+                pending_lines.add(t.line)
+            else
+                p = _skip_line(p)
+            end
+            continue
+        end
+        if t.kind == "KW" and t.val == "data"
+            seen_item = true
+            p = _parse_data(p)
+            continue
+        end
+        if t.kind == "KW" and t.val == "choice"
+            seen_item = true
+            p = _parse_choice(p)
+            continue
+        end
+        if t.kind == "KW" and t.val == "rule"
+            seen_item = true
+            p = _parse_rule(p, pending_tests, pending_lines)
+            pending_tests = [Int]()
+            pending_lines = [Int]()
+            continue
+        end
+        if t.kind == "IDENT" and _tok_at(p, 1).kind == "OP" and _tok_at(p, 1).val == "="
+            p = _bump(_bump(p))
+            ce = _parse_expr(p)
+            p = ce.p
+            if ce.ok
+                p.prog.consts.add(ast.ConstDecl(t.val, ce.id, t.line))
+            else
+                p = _skip_line(p)
+            end
+            continue
+        end
+        // Reject foreign top-level keywords cleanly without cascade
+        if t.val in ["fn", "def", "struct", "enum"]
+            p = _err(p, t.line, f"`{t.val}` is not Hooah; use `rule`, `data`, or `choice`")
+            p = _skip_to_end(p)
+        else if t.val in ["let", "var", "const"]
+            p = _err(p, t.line, f"`{t.val}` is not Hooah; declare with `name = value`")
+            p = _skip_line(p)
+        else
+            p = _err(p, t.line, f"unexpected top-level `{t.val}`")
+            p = _skip_line(p)
+        end
+    end
+    each ti from 0..pending_tests.len
+        p.prog.tests.add(ast.TestCase(pending_tests[ti], pending_lines[ti], f"line {pending_lines[ti]}"))
+    end
+    p.prog
+end

@@ -1,0 +1,324 @@
+choice JsonVal
+    JNull
+    JBool(val Bool)
+    JNum(val Float)
+    JStr(val Text)
+    JArr(items [JsonVal])
+    JObj(entries [JsonEntry])
+end
+
+data JsonEntry
+    key Text
+    val JsonVal
+end
+
+choice ParseErr
+    UnexpectedEnd
+    UnexpectedChar(pos Int, ch Text) f"unexpected {ch} at {pos}"
+    BadNumber(pos Int) f"bad number at {pos}"
+    BadEscape(pos Int) f"bad escape at {pos}"
+    UnterminatedStr(pos Int) f"unterminated string at {pos}"
+end
+
+data StepVal
+    node JsonVal
+    next Int
+end
+
+data StepStr
+    txt Text
+    next Int
+end
+
+data StepEntries
+    items [JsonEntry]
+    next Int
+end
+
+data StepArr
+    items [JsonVal]
+    next Int
+end
+
+rule _is_ws(ch Text) Bool
+    ch == " " or ch == "\n" or ch == "\r" or ch == "\t"
+end
+
+rule _skip_ws(chars [Text], idx Int) Int
+    pos = idx
+    while pos < chars.len and _is_ws(chars[pos])
+        pos += 1
+    end
+    pos
+end
+
+rule _is_digit(ch Text) Bool
+    ch >= "0" and ch <= "9"
+end
+
+rule _hex_val(ch Text) Int
+    when ch
+        "0" => 0
+        "1" => 1
+        "2" => 2
+        "3" => 3
+        "4" => 4
+        "5" => 5
+        "6" => 6
+        "7" => 7
+        "8" => 8
+        "9" => 9
+        "a" => 10
+        "b" => 11
+        "c" => 12
+        "d" => 13
+        "e" => 14
+        "f" => 15
+        "A" => 10
+        "B" => 11
+        "C" => 12
+        "D" => 13
+        "E" => 14
+        "F" => 15
+        _ => -1
+    end
+end
+
+rule _parse_hex4(chars [Text], start Int) Int fails ParseErr
+    if start + 4 > chars.len
+        return Fail(UnexpectedEnd)
+    end
+    acc = 0
+    each i from 0..4
+        hv = _hex_val(chars[start + i])
+        if hv < 0
+            return Fail(BadEscape(start + i))
+        end
+        acc = acc * 16 + hv
+    end
+    Pass(acc)
+end
+
+rule _parse_str(chars [Text], start Int) StepStr fails ParseErr
+    if start >= chars.len
+        return Fail(UnexpectedEnd)
+    end
+    if chars[start] != "\""
+        return Fail(UnexpectedChar(start, chars[start]))
+    end
+    pos = start + 1
+    out = ""
+    while pos < chars.len
+        ch = chars[pos]
+        if ch == "\""
+            return Pass(StepStr(out, pos + 1))
+        end
+        if ch == "\\"
+            pos += 1
+            if pos >= chars.len
+                return Fail(UnterminatedStr(start))
+            end
+            esc = chars[pos]
+            pos += 1
+            if esc == "u"
+                code = _parse_hex4(chars, pos)?
+                pos += 4
+                out = f"{out}U+{code}"
+            else if esc == "\""
+                out = f"{out}\""
+            else if esc == "\\"
+                out = f"{out}\\"
+            else if esc == "/"
+                out = f"{out}/"
+            else if esc == "b" or esc == "f"
+                continue
+            else if esc == "n"
+                out = f"{out}\n"
+            else if esc == "r"
+                out = f"{out}\r"
+            else if esc == "t"
+                out = f"{out}\t"
+            else
+                return Fail(BadEscape(pos - 1))
+            end
+        else
+            out = f"{out}{ch}"
+            pos += 1
+        end
+    end
+    Fail(UnterminatedStr(start))
+end
+
+rule _parse_num(chars [Text], start Int) StepVal fails ParseErr
+    pos = start
+    if pos < chars.len and chars[pos] == "-"
+        pos += 1
+    end
+    if pos >= chars.len or not _is_digit(chars[pos])
+        return Fail(BadNumber(start))
+    end
+    if chars[pos] == "0"
+        pos += 1
+    else
+        while pos < chars.len and _is_digit(chars[pos])
+            pos += 1
+        end
+    end
+    if pos < chars.len and chars[pos] == "."
+        pos += 1
+        if pos >= chars.len or not _is_digit(chars[pos])
+            return Fail(BadNumber(start))
+        end
+        while pos < chars.len and _is_digit(chars[pos])
+            pos += 1
+        end
+    end
+    if pos < chars.len and (chars[pos] == "e" or chars[pos] == "E")
+        pos += 1
+        if pos < chars.len and (chars[pos] == "+" or chars[pos] == "-")
+            pos += 1
+        end
+        if pos >= chars.len or not _is_digit(chars[pos])
+            return Fail(BadNumber(start))
+        end
+        while pos < chars.len and _is_digit(chars[pos])
+            pos += 1
+        end
+    end
+    raw = chars[start..pos].join("")
+    f_opt = Float(raw)
+    when f_opt
+        Absent => Fail(BadNumber(start))
+        Hold(num) => Pass(StepVal(JNum(num), pos))
+    end
+end
+
+rule _expect_literal(chars [Text], start Int, lit Text, node JsonVal) StepVal fails ParseErr
+    end_pos = start + lit.len
+    if end_pos > chars.len
+        return Fail(UnexpectedEnd)
+    end
+    actual = chars[start..end_pos].join("")
+    if actual != lit
+        return Fail(UnexpectedChar(start, chars[start]))
+    end
+    Pass(StepVal(node, end_pos))
+end
+
+rule _parse_arr(chars [Text], start Int) StepArr fails ParseErr
+    pos = _skip_ws(chars, start + 1)
+    items = [JsonVal]()
+    if pos >= chars.len
+        return Fail(UnexpectedEnd)
+    end
+    if chars[pos] == "]"
+        return Pass(StepArr(items, pos + 1))
+    end
+    while pos < chars.len
+        step = _parse_val(chars, pos)?
+        items.add(step.node)
+        pos = _skip_ws(chars, step.next)
+        if pos >= chars.len
+            return Fail(UnexpectedEnd)
+        end
+        if chars[pos] == "]"
+            return Pass(StepArr(items, pos + 1))
+        end
+        if chars[pos] != ","
+            return Fail(UnexpectedChar(pos, chars[pos]))
+        end
+        pos = _skip_ws(chars, pos + 1)
+    end
+    Fail(UnexpectedEnd)
+end
+
+rule _parse_obj(chars [Text], start Int) StepEntries fails ParseErr
+    pos = _skip_ws(chars, start + 1)
+    entries = [JsonEntry]()
+    if pos >= chars.len
+        return Fail(UnexpectedEnd)
+    end
+    if chars[pos] == "}"
+        return Pass(StepEntries(entries, pos + 1))
+    end
+    while pos < chars.len
+        key_step = _parse_str(chars, pos)?
+        pos = _skip_ws(chars, key_step.next)
+        if pos >= chars.len
+            return Fail(UnexpectedEnd)
+        end
+        if chars[pos] != ":"
+            return Fail(UnexpectedChar(pos, chars[pos]))
+        end
+        pos = _skip_ws(chars, pos + 1)
+        val_step = _parse_val(chars, pos)?
+        entries.add(JsonEntry(key_step.txt, val_step.node))
+        pos = _skip_ws(chars, val_step.next)
+        if pos >= chars.len
+            return Fail(UnexpectedEnd)
+        end
+        if chars[pos] == "}"
+            return Pass(StepEntries(entries, pos + 1))
+        end
+        if chars[pos] != ","
+            return Fail(UnexpectedChar(pos, chars[pos]))
+        end
+        pos = _skip_ws(chars, pos + 1)
+    end
+    Fail(UnexpectedEnd)
+end
+
+rule _parse_val(chars [Text], idx Int) StepVal fails ParseErr
+    pos = _skip_ws(chars, idx)
+    if pos >= chars.len
+        return Fail(UnexpectedEnd)
+    end
+    ch = chars[pos]
+    if ch == "{"
+        obj_step = _parse_obj(chars, pos)?
+        Pass(StepVal(JObj(obj_step.items), obj_step.next))
+    else if ch == "["
+        arr_step = _parse_arr(chars, pos)?
+        Pass(StepVal(JArr(arr_step.items), arr_step.next))
+    else if ch == "\""
+        str_step = _parse_str(chars, pos)?
+        Pass(StepVal(JStr(str_step.txt), str_step.next))
+    else if ch == "t"
+        _expect_literal(chars, pos, "true", JBool(true))
+    else if ch == "f"
+        _expect_literal(chars, pos, "false", JBool(false))
+    else if ch == "n"
+        _expect_literal(chars, pos, "null", JNull)
+    else if ch == "-" or _is_digit(ch)
+        _parse_num(chars, pos)
+    else
+        Fail(UnexpectedChar(pos, ch))
+    end
+end
+
+>> ("null") == Pass(JNull)
+>> ("true") == Pass(JBool(true))
+>> (" [ 1 , 2.5 ] ") == Pass(JArr([JNum(1.0), JNum(2.5)]))
+>> ("{\"a\": \"hi\"}") == Pass(JObj([JsonEntry("a", JStr("hi"))]))
+>> parse_json("{\"k\": [true, null, -3.5, \"x\\n\"]}").is_pass
+rule parse_json(raw Text) JsonVal fails ParseErr
+    chars = raw.chars
+    step = _parse_val(chars, 0)?
+    tail = _skip_ws(chars, step.next)
+    if tail != chars.len
+        return Fail(UnexpectedChar(tail, chars[tail]))
+    end
+    Pass(step.node)
+end
+
+rule main(sys)
+    if sys.args.len == 0
+        sys.warn("usage: pass JSON input as first argument")
+        return
+    end
+    res = parse_json(sys.args[0])
+    when res
+        Pass(val) => sys.print(val)
+        Fail(e) => sys.warn(f"parse error: {e}")
+    end
+end

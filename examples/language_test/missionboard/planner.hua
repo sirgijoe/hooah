@@ -1,0 +1,151 @@
+// planner: put missions in running order. Dependencies come first, then the higher
+// priority, then the id. Missions caught in a dependency cycle are reported, not run.
+use core
+
+record Plan
+    order [Text]
+    cycles [[Text]]
+    blocked [Text]
+
+// Missions not yet placed whose dependencies are all placed.
+>> ready([core.sample("a", 1, []), core.sample("b", 1, ["a"])], []) == [core.sample("a", 1, [])]
+>> ready([core.sample("a", 1, []), core.sample("b", 1, ["a"])], ["a"]) == [core.sample("b", 1, ["a"])]
+>> ready([core.sample("a", 1, ["b"]), core.sample("b", 1, ["a"])], []).is_empty
+fn ready(missions [core.Mission], placed [Text]) [core.Mission]
+    found = []
+    for mission in missions
+        if mission.id in placed
+            continue
+        open = true
+        for dep in mission.deps
+            if dep not in placed
+                open = false
+        if open
+            found.add(mission)
+    found
+
+// The mission to run next: highest priority, ties by id.
+>> best([core.sample("b", 5, []), core.sample("a", 5, []), core.sample("c", 2, [])]) == Some(core.sample("a", 5, []))
+>> best([core.sample("b", 5, []), core.sample("c", 9, [])]) == Some(core.sample("c", 9, []))
+>> ([]) == None
+fn best(choices [core.Mission]) core.Mission?
+    choices.sorted(.id).sorted(.priority, desc).first
+
+// The first dependency of a mission that is itself stuck.
+>> (core.sample("a", 1, ["x", "c", "b"]), ["b", "c"]) == Some("c")
+>> (core.sample("a", 1, ["x"]), ["b", "c"]) == None
+fn stuck_dep(mission core.Mission, left [Text]) Text?
+    for dep in mission.deps
+        if dep in left
+            return Some(dep)
+    None
+
+// Turn a cycle so its smallest id comes first: the same loop always reads the same.
+>> (["c", "a", "b"]) == ["a", "b", "c"]
+>> (["a"]) == ["a"]
+>> ([]) == []
+fn rotate(cycle [Text]) [Text]
+    low = match cycle.min
+        None => return cycle
+        Some(found) => found
+    pos = cycle.index_of(low).or(0)
+    cycle[pos..].concat(cycle[..pos])
+
+// Walk from `start` along stuck dependencies until an id repeats; that loop is a cycle.
+>> ("a", core.by_id([core.sample("a", 1, ["b"]), core.sample("b", 1, ["a"])]), ["a", "b"]) == ["a", "b"]
+>> ("c", core.by_id([core.sample("a", 1, ["b"]), core.sample("b", 1, ["a"]), core.sample("c", 1, ["a"])]), ["a", "b", "c"]) == ["a", "b"]
+>> ("a", core.by_id([core.sample("a", 1, [])]), ["a"]) == []
+fn cycle_from(start Text, table {Text: core.Mission}, left [Text]) [Text]
+    trail = [start]
+    cur = start
+    for _ in 0..left.len
+        mission = match table.get(cur)
+            None => return []
+            Some(found) => found
+        next = match stuck_dep(mission, left)
+            None => return []
+            Some(dep) => dep
+        match trail.index_of(next)
+            Some(pos) => return rotate(trail[pos..])
+            None => trail.add(next)
+        cur = next
+    []
+
+>> ([core.sample("a", 1, ["b"]), core.sample("b", 1, ["a"]), core.sample("c", 1, ["a"])], ["a", "b", "c"]) == [["a", "b"]]
+>> ([core.sample("a", 1, ["b"]), core.sample("b", 1, ["a"]), core.sample("x", 1, ["y"]), core.sample("y", 1, ["z"]), core.sample("z", 1, ["x"])], ["a", "b", "x", "y", "z"]) == [["a", "b"], ["x", "y", "z"]]
+>> ([core.sample("a", 1, [])], []) == []
+fn find_cycles(missions [core.Mission], left [Text]) [[Text]]
+    table = core.by_id(missions)
+    cycles = [[Text]]()
+    cyclic = [Text]()
+    for id in left.sorted
+        if id in cyclic
+            continue
+        cycle = cycle_from(id, table, left)
+        if cycle.is_empty or cycle[0] in cyclic
+            continue
+        cycles.add(cycle)
+        for member in cycle
+            cyclic.add(member)
+    cycles
+
+>> (["a", "b"]) == "a -> b -> a"
+>> (["solo"]) == "solo -> solo"
+>> ([]) == ""
+fn cycle_text(cycle [Text]) Text
+    if cycle.is_empty
+        return ""
+    cycle.join(" -> ") + " -> " + cycle[0]
+
+>> make_plan([core.sample("c", 9, ["a"]), core.sample("b", 5, []), core.sample("a", 1, [])]).order == ["b", "a", "c"]
+>> make_plan([core.sample("b", 5, []), core.sample("a", 5, []), core.sample("z", 9, [])]).order == ["z", "a", "b"]
+>> make_plan([core.sample("a", 1, ["b"]), core.sample("b", 1, ["a"]), core.sample("c", 1, ["a"]), core.sample("d", 1, [])]) == Plan(["d"], [["a", "b"]], ["c"])
+>> make_plan([]) == Plan([], [], [])
+fn make_plan(missions [core.Mission]) Plan
+    order = [Text]()
+    for _ in 0..missions.len
+        pick = match best(ready(missions, order))
+            None => break
+            Some(found) => found
+        order.add(pick.id)
+    left = [Text]()
+    for mission in missions
+        if mission.id not in order
+            left.add(mission.id)
+    cycles = find_cycles(missions, left)
+    blocked = [Text]()
+    for id in left.sorted
+        caught = false
+        for cycle in cycles
+            if id in cycle
+                caught = true
+        if not caught
+            blocked.add(id)
+    Plan(order, cycles, blocked)
+
+// How deep each mission sits: 0 with no dependencies, else one more than its deepest.
+>> ([core.sample("a", 1, []), core.sample("b", 1, ["a"]), core.sample("c", 1, ["a", "b"])], ["a", "b", "c"]) == {"a": 0, "b": 1, "c": 2}
+>> ([], []) == {}
+>> ([], ["ghost"]) == {}
+fn depths(missions [core.Mission], order [Text]) {Text: Int}
+    table = core.by_id(missions)
+    depth = {Text: Int}()
+    for id in order
+        deepest = -1
+        deps = match table.get(id)
+            Some(mission) => mission.deps
+            None => continue
+        for dep in deps
+            deepest = deepest.max(depth.get(dep).or(0))
+        depth[id] = deepest + 1
+    depth
+
+>> (Plan(["d"], [["a", "b"]], ["c"])) == [core.Issue("plan", 0, "dependency cycle: a -> b -> a"), core.Issue("plan", 0, "mission c waits on a dependency cycle")]
+>> (Plan(["d"], [], [])) == []
+fn plan_issues(plan Plan) [core.Issue]
+    issues = []
+    for cycle in plan.cycles
+        issues.add(core.Issue("plan", 0, f"dependency cycle: {cycle_text(cycle)}"))
+    for id in plan.blocked
+        issues.add(core.Issue("plan", 0, f"mission {id} waits on a dependency cycle"))
+    issues

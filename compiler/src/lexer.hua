@@ -1,0 +1,276 @@
+data Token
+    kind Text
+    val Text
+    line Int
+    col Int
+end
+
+data LexResult
+    tokens [Token]
+    errors [Text]
+end
+
+rule _is_digit(c Text) Bool
+    c.len == 1 and c.is_digits
+end
+
+rule _is_alpha(c Text) Bool
+    c == "_" or (c.len == 1 and c.is_letters)
+end
+
+rule _is_ident_char(c Text) Bool
+    _is_alpha(c) or _is_digit(c)
+end
+
+rule _is_keyword(w Text) Bool
+    kws = [
+        "use", "rule", "data", "choice", "if", "else", "while", "each", "from",
+        "when", "end", "return", "break", "continue", "and", "or", "not",
+        "true", "false", "div", "in", "fails", "todo", "Nothing",
+    ]
+    w in kws
+end
+
+rule _scan_escape(c Text) Text
+    when c
+        "n" => "\n"
+        "r" => "\r"
+        "t" => "\t"
+        "\"" => "\""
+        "\\" => "\\"
+        _ => c
+    end
+end
+
+>> lex("rule add(a Int) Int\n    a + 1\nend").errors.len == 0
+rule lex(src Text) LexResult
+    tokens = [Token]()
+    errors = [Text]()
+    chars = src.chars
+    n = chars.len
+    idx = 0
+    line = 1
+    col = 1
+    depth = 0
+    while idx < n
+        c = chars[idx]
+        if c == " " or c == "\t" or c == "\r" or c == "\u{feff}"
+            idx += 1
+            col += 1
+            continue
+        end
+        if c == "\n"
+            if depth == 0
+                tokens.add(Token("NL", "\n", line, col))
+            end
+            idx += 1
+            line += 1
+            col = 1
+            continue
+        end
+        if c == "/" and idx + 1 < n and chars[idx + 1] == "/"
+            while idx < n and chars[idx] != "\n"
+                idx += 1
+            end
+            continue
+        end
+        if c == ">" and idx + 1 < n and chars[idx + 1] == ">"
+            tokens.add(Token("TEST", ">>", line, col))
+            idx += 2
+            col += 2
+            continue
+        end
+        if c == "=" and idx + 1 < n and chars[idx + 1] == ">"
+            tokens.add(Token("ARROW", "=>", line, col))
+            idx += 2
+            col += 2
+            continue
+        end
+        if c == "." and idx + 1 < n and chars[idx + 1] == "."
+            tokens.add(Token("DOTDOT", "..", line, col))
+            idx += 2
+            col += 2
+            continue
+        end
+        two = ""
+        if idx + 1 < n
+            two = c + chars[idx + 1]
+        end
+        if two in ["==", "!=", "<=", ">=", "+=", "-=", "*=", "/="]
+            tokens.add(Token("OP", two, line, col))
+            idx += 2
+            col += 2
+            continue
+        end
+        if c in ["(", "[", "{"]
+            depth += 1
+            tokens.add(Token(c, c, line, col))
+            idx += 1
+            col += 1
+            continue
+        end
+        if c in [")", "]", "}"]
+            if depth > 0
+                depth -= 1
+            end
+            tokens.add(Token(c, c, line, col))
+            idx += 1
+            col += 1
+            continue
+        end
+        if c in [",", ":", ".", "?"]
+            tokens.add(Token(c, c, line, col))
+            idx += 1
+            col += 1
+            continue
+        end
+        if c in ["+", "-", "*", "/", "%", "=", "<", ">"]
+            tokens.add(Token("OP", c, line, col))
+            idx += 1
+            col += 1
+            continue
+        end
+        if (c == "f" and idx + 1 < n and chars[idx + 1] == "\"") or c == "\""
+            is_f = c == "f"
+            scol = col
+            if is_f
+                idx += 2
+                col += 2
+            else
+                idx += 1
+                col += 1
+            end
+            buf = ""
+            closed = false
+            fdepth = 0
+            inner_q = false
+            while idx < n
+                ch = chars[idx]
+                if is_f and fdepth > 0
+                    if inner_q
+                        if ch == "\n"
+                            break
+                        end
+                        if ch == "\\" and idx + 1 < n
+                            buf += ch + chars[idx + 1]
+                            idx += 2
+                            col += 2
+                            continue
+                        end
+                        if ch == "\""
+                            inner_q = false
+                        end
+                        buf += ch
+                        idx += 1
+                        col += 1
+                        continue
+                    end
+                    if ch == "\n"
+                        break
+                    end
+                    if ch == "\""
+                        inner_q = true
+                    else if ch == "{"
+                        fdepth += 1
+                    else if ch == "}"
+                        fdepth -= 1
+                    end
+                    buf += ch
+                    idx += 1
+                    col += 1
+                    continue
+                end
+                if ch == "\""
+                    closed = true
+                    idx += 1
+                    col += 1
+                    break
+                end
+                if ch == "\n"
+                    break
+                end
+                if ch == "\\" and idx + 1 < n
+                    buf += _scan_escape(chars[idx + 1])
+                    idx += 2
+                    col += 2
+                    continue
+                end
+                if is_f and ch == "{"
+                    if idx + 1 < n and chars[idx + 1] == "{"
+                        buf += "{{"
+                        idx += 2
+                        col += 2
+                        continue
+                    end
+                    fdepth = 1
+                end
+                if is_f and ch == "}" and idx + 1 < n and chars[idx + 1] == "}"
+                    buf += "}}"
+                    idx += 2
+                    col += 2
+                    continue
+                end
+                buf += ch
+                idx += 1
+                col += 1
+            end
+            if not closed
+                errors.add(f"line {line}:{scol}: unclosed string")
+            else
+                kind = "STR"
+                if is_f
+                    kind = "FSTR"
+                end
+                tokens.add(Token(kind, buf, line, scol))
+            end
+            continue
+        end
+        if _is_digit(c)
+            scol = col
+            buf = ""
+            is_float = false
+            while idx < n and _is_digit(chars[idx])
+                buf += chars[idx]
+                idx += 1
+                col += 1
+            end
+            if idx + 1 < n and chars[idx] == "." and _is_digit(chars[idx + 1])
+                is_float = true
+                buf += "."
+                idx += 1
+                col += 1
+                while idx < n and _is_digit(chars[idx])
+                    buf += chars[idx]
+                    idx += 1
+                    col += 1
+                end
+            end
+            kind = "INT"
+            if is_float
+                kind = "FLOAT"
+            end
+            tokens.add(Token(kind, buf, line, scol))
+            continue
+        end
+        if _is_alpha(c)
+            scol = col
+            buf = ""
+            while idx < n and _is_ident_char(chars[idx])
+                buf += chars[idx]
+                idx += 1
+                col += 1
+            end
+            kind = "IDENT"
+            if _is_keyword(buf)
+                kind = "KW"
+            end
+            tokens.add(Token(kind, buf, line, scol))
+            continue
+        end
+        errors.add(f"line {line}:{col}: unexpected character `{c}`")
+        idx += 1
+        col += 1
+    end
+    tokens.add(Token("EOF", "", line, col))
+    LexResult(tokens, errors)
+end

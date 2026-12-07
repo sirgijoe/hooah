@@ -1,0 +1,122 @@
+// runner: simulate the missions in plan order on a step counter ("ticks").
+// Each step may fail by a dice roll; a failed attempt is retried after a backoff wait.
+use core
+use planner
+
+record Attempt
+    ok Bool
+    steps Int
+    failed_at Int
+
+record Sim
+    tick Int
+    runs {Text: core.Run}
+    events [core.Event]
+
+IN_CYCLE = "part of a dependency cycle"
+BEHIND_CYCLE = "waits on a dependency cycle"
+
+// The wait after failed attempt number `attempt`: base, doubled each time, up to the cap.
+>> (core.default_config(), 1) == 2
+>> (core.default_config(), 3) == 8
+>> (core.default_config(), 9) == 30
+fn backoff(cfg core.Config, attempt Int) Int
+    wait = cfg.backoff_base
+    for _ in 1..attempt
+        if wait >= cfg.backoff_cap
+            break
+        wait *= 2
+    wait.min(cfg.backoff_cap)
+
+// One attempt: roll for each step, stop at the first failure.
+>> (rand.fake(7), 4, 0) == Attempt(true, 4, 0)
+>> (rand.fake(7), 4, 100) == Attempt(false, 0, 1)
+>> try_once(rand.fake(3), 50, 50).ok == false
+fn try_once(dice rand.Source, steps Int, percent Int) Attempt
+    last = steps + 1
+    for step in 1..last
+        if dice.int(1, 100) <= percent
+            return Attempt(false, step - 1, failed_at: step)
+    Attempt(true, steps, 0)
+
+// Why a mission may not start: the first dependency that did not finish.
+>> (core.sample("b", 1, ["a"]), {"a": core.Run("a", core.Done, 1, 3, 0, 3, 0)}) == None
+>> (core.sample("b", 1, ["a"]), {"a": core.Run("a", core.Failed("x"), 1, 3, 0, 3, 0)}) == Some("dependency a failed")
+>> (core.sample("b", 1, ["a"]), {"a": core.Run("a", core.Skipped("x"), 0, 0, 0, 0, 0)}) == Some("dependency a skipped")
+>> (core.sample("b", 1, ["a"]), {}) == Some("dependency a never ran")
+>> (core.sample("b", 1, []), {}) == None
+fn blocker(mission core.Mission, runs {Text: core.Run}) Text?
+    for dep in mission.deps
+        match runs.get(dep)
+            None => return Some(f"dependency {dep} never ran")
+            Some(run) =>
+                if run.state != core.Done
+                    return Some(f"dependency {dep} {core.state_name(run.state)}")
+    None
+
+>> skip(Sim(5, {}, []), "a", "no").runs["a"].state == core.Skipped("no")
+>> skip(Sim(5, {}, []), "a", "no").events == [core.Event(5, "a", "skipped: no")]
+fn skip(start Sim, id Text, why Text) Sim
+    sim = start
+    sim.runs[id] = core.Run(id, core.Skipped(why), 0, 0, started: sim.tick, ended: sim.tick, waited: 0)
+    sim.events.add(core.Event(sim.tick, id, f"skipped: {why}"))
+    sim
+
+// Run one mission to its end state. With 3 steps and 1 retry:
+// always failing costs 1 tick, waits 2, costs 1 more; never failing costs 3 ticks.
+>> run_mission(Sim(0, {}, []), core.sample("a", 1, []), core.flat_config(0), rand.fake(1)).runs["a"] == core.Run("a", core.Done, 1, 3, 0, 3, 0)
+>> run_mission(Sim(0, {}, []), core.sample("a", 1, []), core.flat_config(100), rand.fake(1)).runs["a"] == core.Run("a", core.Failed("step 1 failed on attempt 2 of 2"), 2, 0, 0, 4, 2)
+>> run_mission(Sim(0, {}, []), core.sample("a", 1, []), core.flat_config(100), rand.fake(1)).tick == 4
+>> run_mission(Sim(9, {}, []), core.sample("b", 1, ["a"]), core.flat_config(0), rand.fake(1)).runs["b"].state == core.Skipped("dependency a never ran")
+>> run_mission(Sim(0, {}, []), core.sample("a", 1, []), core.flat_config(100), rand.fake(1)).events.len == 3
+fn run_mission(start Sim, mission core.Mission, cfg core.Config, dice rand.Source) Sim
+    sim = start
+    match blocker(mission, sim.runs)
+        Some(why) => return skip(sim, mission.id, why)
+        None => sim.events.add(core.Event(sim.tick, mission.id, f"started ({core.kind_name(mission.kind)}, {mission.steps} steps)"))
+    run = core.Run(mission.id, core.Waiting, 0, 0, started: sim.tick, ended: sim.tick, waited: 0)
+    percent = core.fail_percent(cfg, mission.kind)
+    tries = mission.retries + 1
+    while run.attempts < tries
+        run.attempts += 1
+        res = try_once(dice, mission.steps, percent)
+        run.steps_done = res.steps
+        spent = res.steps
+        if not res.ok
+            spent += 1
+        sim.tick += spent * cfg.step_ticks
+        if res.ok
+            run.state = core.Done
+            sim.events.add(core.Event(sim.tick, mission.id, f"done on attempt {run.attempts}"))
+            break
+        if run.attempts < tries
+            wait = backoff(cfg, run.attempts)
+            sim.events.add(core.Event(sim.tick, mission.id, f"attempt {run.attempts} failed at step {res.failed_at}; retry in {wait} ticks"))
+            sim.tick += wait
+            run.waited += wait
+        else
+            run.state = core.Failed(f"step {res.failed_at} failed on attempt {run.attempts} of {tries}")
+            sim.events.add(core.Event(sim.tick, mission.id, f"gave up: {core.state_reason(run.state)}"))
+    run.ended = sim.tick
+    sim.runs[mission.id] = run
+    sim
+
+// Run the whole plan: the ordered missions one after another, then mark the stuck ones.
+>> run_all([core.sample("a", 1, []), core.sample("b", 1, ["a"])], planner.Plan(["a", "b"], [], []), core.flat_config(0), rand.fake(1)).tick == 6
+>> run_all([core.sample("a", 1, []), core.sample("b", 1, ["a"])], planner.Plan(["a", "b"], [], []), core.flat_config(100), rand.fake(1)).runs["b"].state == core.Skipped("dependency a failed")
+>> run_all([core.sample("a", 1, ["b"]), core.sample("b", 1, ["a"]), core.sample("c", 1, ["a"])], planner.Plan([], [["a", "b"]], ["c"]), core.flat_config(0), rand.fake(1)).runs.len == 3
+>> run_all([core.sample("a", 1, ["b"]), core.sample("b", 1, ["a"]), core.sample("c", 1, ["a"])], planner.Plan([], [["a", "b"]], ["c"]), core.flat_config(0), rand.fake(1)).runs["c"].state == core.Skipped(BEHIND_CYCLE)
+>> run_all([], planner.Plan([], [], []), core.flat_config(0), rand.fake(1)).tick == 0
+fn run_all(missions [core.Mission], plan planner.Plan, cfg core.Config, dice rand.Source) Sim
+    table = core.by_id(missions)
+    sim = Sim(0, {}, [])
+    for id in plan.order
+        match table.get(id)
+            Some(mission) => sim = run_mission(sim, mission, cfg, dice)
+            None => sim = skip(sim, id, "not in the missions file")
+    for cycle in plan.cycles
+        for member in cycle
+            sim = skip(sim, member, IN_CYCLE)
+    for id in plan.blocked
+        sim = skip(sim, id, BEHIND_CYCLE)
+    sim

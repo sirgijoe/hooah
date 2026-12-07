@@ -1,0 +1,87 @@
+data Shift
+    worker Text
+    day Int
+end
+
+rule _next_run(last Int?, run Int, day Int) Int
+    when last
+        Absent => 1
+        Hold(prev) =>
+            if day == prev
+                run
+            else if day == prev + 1
+                run + 1
+            else
+                1
+            end
+    end
+end
+
+rule _more(best Int, run Int) Int
+    best.max(run)
+end
+
+>> ([Shift("a", 1), Shift("a", 2), Shift("a", 3), Shift("a", 5)]) == {"a": 3}
+>> ([Shift("a", 4)]) == {"a": 1}
+>> ([]) == {}
+>> ([Shift("a", 1), Shift("a", 1), Shift("a", 2)]) == {"a": 2}
+>> ([Shift("a", 1), Shift("b", 5), Shift("a", 2), Shift("b", 7), Shift("a", 3), Shift("b", 8)]) == {"a": 3, "b": 2}
+>> ([Shift("a", -2), Shift("a", -1), Shift("a", 0)]) == {"a": 3}
+rule longest_streaks(shifts [Shift]) {Text: Int}
+    last = {Text: Int}()
+    runs = {Text: Int}()
+    best = {Text: Int}()
+    each shift from shifts
+        worker = shift.worker
+        run = _next_run(last.get(worker), runs.get(worker).or(0), shift.day)
+        runs[worker] = run
+        last[worker] = shift.day
+        best[worker] = _more(best.get(worker).or(0), run)
+    end
+    best
+end
+
+data Sample
+    sensor Text
+    value Int?
+end
+
+rule _choose(own Int?, last Int?, fallback Int) Int
+    when own
+        Hold(v) => v
+        Absent => last.or(fallback)
+    end
+end
+
+rule _remember(known {Text: Int}, sample Sample) {Text: Int}
+    next = known
+    when sample.value
+        Hold(v) => next[sample.sensor] = v
+        Absent => return next
+    end
+    next
+end
+
+>> ([Sample("a", Hold(3)), Sample("a", Absent)], 0) == [3, 3]
+>> ([Sample("a", Absent)], 7) == [7]
+>> ([], 0) == []
+>> ([Sample("a", Hold(5)), Sample("b", Absent), Sample("a", Absent)], -1) == [5, -1, 5]
+>> ([Sample("a", Hold(-3)), Sample("b", Hold(8)), Sample("b", Absent), Sample("a", Absent)], 1) == [-3, 8, 8, -3]
+rule filled(samples [Sample], fallback Int) [Int]
+    known = {Text: Int}()
+    out = [Int]()
+    each sample from samples
+        out.add(_choose(sample.value, known.get(sample.sensor), fallback))
+        known = _remember(known, sample)
+    end
+    out
+end
+
+rule _check_nested(m {Text: [Int]}, xs [Int?], k Text) Int
+    got = m.get(k).or([])
+    u = {}
+    first_u = _next_run(u.get(k), 0, 1)
+    got.len + xs.len + first_u
+end
+
+>> _check_nested({Text: [Int]}(), [Int?](), "k") == 1

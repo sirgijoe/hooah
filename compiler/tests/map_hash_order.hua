@@ -1,0 +1,52 @@
+EMPTY_OR_CONST = {
+    "k00": 0, "k01": 1, "k02": 2, "k03": 3, "k04": 4,
+    "k05": 5, "k06": 6, "k07": 7, "k08": 8, "k09": 9,
+    "k10": 10, "k11": 11
+}
+
+rule verify_order_and_rehash() Bool
+    m = {Text: Int}()
+    each i from 0..120
+        k = f"key_{i}"
+        m[k] = i * 10
+    end
+    // Overwrite existing keys: values update, insertion order stays identical
+    m["key_0"] = 9999
+    m["key_50"] = 8888
+    m["key_119"] = 7777
+    ks = m.keys
+    vs = m.values
+    if ks.len != 120 or vs.len != 120
+        return false
+    end
+    if ks[0] != "key_0" or ks[50] != "key_50" or ks[119] != "key_119"
+        return false
+    end
+    if vs[0] != 9999 or vs[50] != 8888 or vs[119] != 7777
+        return false
+    end
+    // Check full iteration order matches m.keys
+    seen = [Text]()
+    each k from m
+        seen.add(k)
+    end
+    if seen != ks
+        return false
+    end
+    // Copy-on-write on indexed map and immortal constant map
+    m2 = m
+    m2["key_10"] = -42
+    if m["key_10"] != 100 or m2["key_10"] != -42
+        return false
+    end
+    c2 = EMPTY_OR_CONST
+    c2["extra"] = 99
+    if EMPTY_OR_CONST.contains("extra") or c2["k05"] != 5 or c2["extra"] != 99
+        return false
+    end
+    true
+end
+
+>> verify_order_and_rehash() == true
+>> EMPTY_OR_CONST.get("k07").or(-1) == 7
+>> EMPTY_OR_CONST.keys.join(",") == "k00,k01,k02,k03,k04,k05,k06,k07,k08,k09,k10,k11"

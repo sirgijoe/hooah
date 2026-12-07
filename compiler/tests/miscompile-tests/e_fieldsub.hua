@@ -1,0 +1,11 @@
+data P
+    x Int
+    q Float
+end
+rule g(p P) P
+    p.x -= 1
+    p.x += 3
+    p.q *= 2
+    p
+end
+>> g(P(1, 1.5)) == P(3, 3.0)

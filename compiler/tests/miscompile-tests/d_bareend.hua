@@ -1,0 +1,7 @@
+rule f(n Int) fails Text
+    if n < 0
+        return Fail("neg")
+    end
+end
+>> f(1).is_pass
+>> f(-1) == Fail("neg")

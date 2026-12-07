@@ -1,0 +1,13 @@
+rule f(a Int) Int
+    x = 10
+    x -= a
+    x *= 2
+    x
+end
+rule g(xs [Int]) [Int]
+    xs[0] += 5
+    xs[1] -= 1
+    xs
+end
+>> f(3) == 14
+>> g([1, 2]) == [6, 1]

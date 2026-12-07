@@ -1,0 +1,14 @@
+# Mission board settings. Percentages are the chance that one step fails.
+fail_write = 5
+fail_picture = 20
+fail_command = 35
+backoff_base = 2
+backoff_cap = 12
+step_ticks = 1
+report = report.json
+
+# the lines below are wrong on purpose
+fail_write = 99
+speed = fast
+step_ticks = zero
+no equals sign here

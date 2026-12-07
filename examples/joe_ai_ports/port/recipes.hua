@@ -1,0 +1,1009 @@
+// Port of joeai/recipes.py (joe-ai, GPL-3.0): recipe scaling and substitutions for the meal planner.
+// not ported: none of the pure functions. (Python's Fraction is the record Frac, kept in lowest terms; every regex is hand-written below as a small scanner.)
+// Notes on the hand-written regexes: they follow the regex's greedy/backtracking order for the shapes real recipe lines have (unit words are matched in lower case; \d is 0-9 only; the SUBS and _AVOID patterns are phrase lists matched on word boundaries).
+
+UNICODE_FROM = ["½", "⅓", "⅔", "¼", "¾", "⅛", "⅜", "⅝", "⅞"]
+UNICODE_TO = ["1/2", "1/3", "2/3", "1/4", "3/4", "1/8", "3/8", "5/8", "7/8"]
+UNITS = ["cups", "cup", "c.", "tablespoons", "tablespoon", "tbsps", "tbsp", "tbs", "tsps", "tsp", "teaspoons", "teaspoon", "oz", "ounces", "ounce", "lbs", "lb", "pounds", "pound", "g", "grams", "gram", "kg", "ml", "l", "liters", "liter", "litres", "litre", "cans", "can", "cloves", "clove", "pinches", "pinch", "sticks", "stick", "slices", "slice", "eggs", "egg"]
+ASCII_LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+SERVES_WORDS = ["serves", "servings", "serving", "makes", "yields", "yield"]
+// (words of the "for N people" pattern in the order the regex tries them)
+FOR_LEADS = ["for", "feed", "serves", "serve", "scale it to", "scale to", "make it for"]
+FOR_UNITS = ["people", "persons", "servings", "serving", "of us", "kids", "guests"]
+SWAP_LEADS = ["no", "without", "out of", "ran out of", "instead of", "swap", "replace", "free of", "allergic to", "can't have", "cannot have"]
+AVOID_KEYS = ["egg", "eggs", "dairy", "milk", "butter", "buttermilk", "wine", "cream", "cheese", "onion", "garlic", "honey", "beef", "meat"]
+AVOID_PHRASES = [
+    ["egg", "eggs"],
+    ["egg", "eggs"],
+    ["milk", "butter", "cream", "cheese", "cheddar", "yogurt", "buttermilk"],
+    ["milk"],
+    ["butter"],
+    ["buttermilk"],
+    ["wine"],
+    ["cream"],
+    ["cheese", "cheddar"],
+    ["onion", "onions"],
+    ["garlic"],
+    ["honey"],
+    ["ground beef", "mince"],
+    ["ground beef", "mince"],
+]
+// ingredient words -> (swap, note): phrase lists in Joe's order, then the swap and note
+SUB_PHRASES = [
+    ["egg", "eggs"],
+    ["buttermilk"],
+    ["butter"],
+    ["milk"],
+    ["sour cream"],
+    ["heavy cream", "double cream"],
+    ["brown sugar"],
+    ["self-rising flour", "self rising flour", "self-raising flour", "self raising flour"],
+    ["baking powder"],
+    ["cornstarch", "corn starch"],
+    ["breadcrumb", "breadcrumbs"],
+    ["fresh herb", "fresh herbs", "fresh basil", "fresh parsley", "fresh oregano", "fresh thyme"],
+    ["garlic clove", "garlic cloves", "clove garlic", "cloves garlic", "clove of garlic", "cloves of garlic"],
+    ["onion"],
+    ["wine"],
+    ["honey"],
+    ["ground beef", "mince"],
+    ["broth", "stock"],
+    ["cheddar", "cheese"],
+    ["lemon juice"],
+]
+SUB_SWAP = [
+    "for each egg: 1 tbsp ground flaxseed + 3 tbsp water (rest 5 minutes), or 1/4 cup applesauce",
+    "for each cup: 1 cup milk + 1 tbsp lemon juice or white vinegar (rest 5 minutes)",
+    "the same amount of margarine, or 3/4 as much vegetable oil",
+    "the same amount of oat, soy or almond milk, or 1/2 water + 1/2 evaporated milk",
+    "the same amount of plain yogurt",
+    "for each cup: 3/4 cup milk + 1/4 cup melted butter (not for whipping)",
+    "for each cup: 1 cup white sugar + 1 tbsp molasses",
+    "for each cup: 1 cup plain flour + 1 1/2 tsp baking powder + 1/4 tsp salt",
+    "for each tsp: 1/4 tsp baking soda + 1/2 tsp cream of tartar",
+    "for each tbsp: 2 tbsp plain flour",
+    "the same amount of crushed crackers or quick oats",
+    "1/3 as much of the dried herb",
+    "for each clove: 1/8 tsp garlic powder",
+    "for each medium onion: 1 tbsp onion powder",
+    "the same amount of broth + 1 tsp vinegar per cup",
+    "the same amount of maple syrup or golden syrup",
+    "the same weight of ground turkey, or half the meat + cooked lentils",
+    "water + a bouillon cube (1 per 2 cups)",
+    "any melting cheese you have; dairy-free: nutritional yeast for flavor",
+    "the same amount of white vinegar (for acid; not for flavor)",
+]
+SUB_NOTE = [
+    "fine in muffins, pancakes and cakes; not for omelets or meringue",
+    "",
+    "oil makes baked things a little denser",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "a little cloudier sauce",
+    "",
+    "",
+    "",
+    "no crunch",
+    "",
+    "honey isn't for babies under 1 anyway",
+    "cheaper with lentils",
+    "",
+    "",
+    "",
+]
+
+data Frac
+    num Int
+    den Int
+end
+
+data Qty
+    prefix Text
+    first_num Text
+    second_num Text
+    end_pos Int
+end
+
+data Swap
+    line Text
+    swap Text
+    note Text
+end
+
+// ---- character helpers
+
+rule _pow10(exp Int) Int
+    out = 1
+    i = 0
+    while i < exp
+        out *= 10
+        i += 1
+    end
+    out
+end
+
+rule _at(t Text, i Int) Text
+    if i < 0 or i >= t.len
+        return ""
+    end
+    t[i]
+end
+
+rule _is_ws(c Text) Bool
+    not c.is_empty and c.trim.is_empty
+end
+
+rule _is_digit(c Text) Bool
+    not c.is_empty and c.is_digits
+end
+
+rule _is_word(c Text) Bool
+    not c.is_empty and (c == "_" or c.is_letters or c.is_digits)
+end
+
+rule _is_ascii_letter(c Text) Bool
+    not c.is_empty and c in ASCII_LETTERS
+end
+
+rule _boundary(t Text, q Int) Bool
+    _is_word(_at(t, q - 1)) != _is_word(_at(t, q))
+end
+
+rule _skip_ws(t Text, i Int) Int
+    k = i
+    while k < t.len and _is_ws(t[k])
+        k += 1
+    end
+    k
+end
+
+rule _skip_digits(t Text, i Int) Int
+    k = i
+    while k < t.len and _is_digit(t[k])
+        k += 1
+    end
+    k
+end
+
+// ---- fractions
+
+>> (12, 8) == 4
+>> (7, 3) == 1
+>> (0, 5) == 5
+rule _gcd(a Int, b Int) Int
+    x = a.abs
+    y = b.abs
+    while y != 0
+        tmp = x % y
+        x = y
+        y = tmp
+    end
+    x
+end
+
+>> (4, 8) == Frac(1, 2)
+>> (0, 7) == Frac(0, 1)
+>> (6, 3) == Frac(2, 1)
+rule _frac_of(n Int, d Int) Frac
+    g = _gcd(n, d)
+    if g == 0
+        return Frac(0, 1)
+    end
+    Frac(n div g, d div g)
+end
+
+rule _frac_mul(a Frac, b Frac) Frac
+    _frac_of(a.num * b.num, a.den * b.den)
+end
+
+>> ("3/4") == Hold(Frac(3, 4))
+>> ("2") == Hold(Frac(2, 1))
+>> ("1.5") == Hold(Frac(3, 2))
+>> ("1 1/2") == Hold(Frac(3, 2))
+>> ("0.25") == Hold(Frac(1, 4))
+>> ("x") == Absent
+rule _frac(s Text) Frac?
+    t = s.trim
+    if " " in t or "\t" in t
+        parts = t.words
+        if parts.len != 2
+            return Absent
+        end
+        a = _frac(parts[0])?
+        b = _frac(parts[1])?
+        return Hold(_frac_of(a.num * b.den + b.num * a.den, a.den * b.den))
+    end
+    if "/" in t
+        bits = t.split("/")
+        if bits.len != 2
+            return Absent
+        end
+        n = Int(bits[0])?
+        d = Int(bits[1])?
+        if d == 0
+            return Absent
+        end
+        return Hold(_frac_of(n, d))
+    end
+    if "." in t
+        bits = t.split(".")
+        if bits.len != 2
+            return Absent
+        end
+        whole = Int(bits[0])?
+        part = Int(bits[1])?
+        scale = _pow10(bits[1].len)
+        return Hold(_frac_of(whole * scale + part, scale))
+    end
+    n = Int(t)?
+    Hold(_frac_of(n, 1))
+end
+
+// round(n / d) with halves going to the even number (n >= 0, d > 0)
+rule _round_even(n Int, d Int) Int
+    fl = n div d
+    rem = n - fl * d
+    if rem * 2 < d
+        return fl
+    end
+    if rem * 2 > d
+        return fl + 1
+    end
+    if fl % 2 == 0
+        return fl
+    end
+    fl + 1
+end
+
+// kitchen numbers: nearest 1/8, or 1/3s: 3/2 -> "1 1/2", 2.5 -> "2 1/2"
+>> (Frac(3, 2)) == "1 1/2"
+>> (Frac(1, 3)) == "1/3"
+>> (Frac(5, 2)) == "2 1/2"
+>> (Frac(0, 1)) == "0"
+>> (Frac(4, 1)) == "4"
+>> (Frac(1, 16)) == "0"
+>> (Frac(1, 10)) == "1/8"
+>> (Frac(7, 3)) == "2 1/3"
+>> (Frac(11, 8)) == "1 3/8"
+>> (Frac(49, 100)) == "1/2"
+rule nice(q Frac) Text
+    if q.num <= 0
+        return "0"
+    end
+    n8 = _round_even(q.num * 8, q.den)
+    n3 = _round_even(q.num * 3, q.den)
+    diff8 = (n8 * q.den - 8 * q.num).abs * 3
+    diff3 = (n3 * q.den - 3 * q.num).abs * 8
+    n = n8
+    d = 8
+    if diff3 < diff8
+        n = n3
+        d = 3
+    end
+    best = _frac_of(n, d)
+    whole = best.num div best.den
+    rest = _frac_of(best.num - whole * best.den, best.den)
+    if rest.num == 0
+        return Text(whole)
+    end
+    r = f"{rest.num}/{rest.den}"
+    if whole != 0
+        return f"{whole} {r}"
+    end
+    r
+end
+
+// ---- text normalising
+
+rule _replace_frac(text Text, k Text, v Text) Text
+    out = ""
+    each idx from 0..text.len
+        c = text[idx]
+        if c == k
+            if idx > 0 and _is_digit(text[idx - 1])
+                out += " "
+            end
+            out += v
+        else
+            out += c
+        end
+    end
+    out
+end
+
+>> ("1½ cups") == "1 1/2 cups"
+>> ("½ tsp") == "1/2 tsp"
+>> ("¼½") == "1/41/2"
+>> ("¾ cup, 2⅓ oz") == "3/4 cup, 2 1/3 oz"
+>> ("plain") == "plain"
+rule _norm(text Text) Text
+    t = text
+    each idx from 0..UNICODE_FROM.len
+        t = _replace_frac(t, UNICODE_FROM[idx], UNICODE_TO[idx])
+    end
+    t
+end
+
+// ---- number patterns
+
+// where a quantity starting at i can end, in the order the regex tries its choices:
+// "1 1/2", "1/2", "1.5" (then just "1")
+rule _num_ends(t Text, i Int) [Int]
+    ends = []
+    a = _skip_digits(t, i)
+    if a == i
+        return ends
+    end
+    w = _skip_ws(t, a)
+    if w > a
+        b = _skip_digits(t, w)
+        if b > w and _at(t, b) == "/"
+            c = _skip_digits(t, b + 1)
+            if c > b + 1
+                ends.add(c)
+            end
+        end
+    end
+    if _at(t, a) == "/"
+        c = _skip_digits(t, a + 1)
+        if c > a + 1
+            ends.add(c)
+        end
+    end
+    if _at(t, a) == "." and _is_digit(_at(t, a + 1))
+        ends.add(_skip_digits(t, a + 1))
+    end
+    ends.add(a)
+    ends
+end
+
+// the end of the optional list marker ("- ", "* ", "• ", "3. ", "2) ") after leading spaces, then the plain start
+rule _prefix_ends(t Text) [Int]
+    ends = []
+    i0 = _skip_ws(t, 0)
+    c = _at(t, i0)
+    if (c == "-" or c == "*" or c == "•") and _is_ws(_at(t, i0 + 1))
+        ends.add(_skip_ws(t, i0 + 1))
+    end
+    d = _skip_digits(t, i0)
+    if d > i0 and (_at(t, d) == "." or _at(t, d) == ")") and _is_ws(_at(t, d + 1))
+        ends.add(_skip_ws(t, d + 1))
+    end
+    ends.add(i0)
+    ends
+end
+
+rule _look(t Text, p Int) Bool
+    c = _at(t, p)
+    _is_ws(c) or _is_ascii_letter(c)
+end
+
+// the quantity at the start of a line: list marker, number, optional range ("-", "to", "–"), then a space or a letter
+>> ("2 cups flour") == Hold(Qty("", "2", "", 1))
+>> ("- 1 1/2 cups milk") == Hold(Qty("- ", "1 1/2", "", 7))
+>> ("1-2 tbsp oil") == Hold(Qty("", "1", "2", 3))
+>> ("3 to 4 apples") == Hold(Qty("", "3", "4", 6))
+>> ("2. 3 eggs") == Hold(Qty("2. ", "3", "", 4))
+>> ("1.5 kg flour") == Hold(Qty("", "1.5", "", 3))
+>> ("Salt to taste") == Absent
+>> ("2") == Absent
+>> ("") == Absent
+rule qty_match(t Text) Qty?
+    each pe from _prefix_ends(t)
+        each n1 from _num_ends(t, pe)
+            j = _skip_ws(t, n1)
+            each op from ["-", "to", "–"]
+                if t[j..(j + op.len).min(t.len)] == op
+                    k = _skip_ws(t, j + op.len)
+                    each n2 from _num_ends(t, k)
+                        if _look(t, n2)
+                            return Hold(Qty(t[0..pe], t[pe..n1].trim, t[k..n2].trim, n2))
+                        end
+                    end
+                end
+            end
+            if _look(t, n1)
+                return Hold(Qty(t[0..pe], t[pe..n1].trim, "", n1))
+            end
+        end
+    end
+    Absent
+end
+
+rule _tail_ok(t Text, p Int) Bool
+    low = t.lower
+    w = _skip_ws(t, p) - p
+    each k from 0..(w + 1)
+        q = p + w - k
+        each u from UNITS
+            if q + u.len <= low.len and low[q..q + u.len] == u and _boundary(t, q + u.len)
+                return true
+            end
+        end
+        if _boundary(t, q)
+            return true
+        end
+    end
+    false
+end
+
+// does the line start like an ingredient: a quantity (and optional unit)?
+>> ("2 cups flour") == true
+>> ("1/2 tsp salt") == true
+>> ("- 1 1/2 cups milk") == true
+>> ("1½ cups sugar") == true
+>> ("3 eggs") == true
+>> ("Mix well.") == false
+>> ("") == false
+>> ("2x") == false
+>> ("2g salt") == true
+>> ("350 degrees") == true
+>> ("1. Preheat the oven") == true
+>> ("12abc") == false
+rule is_ingredient(line Text) Bool
+    t = _norm(line)
+    each pe from _prefix_ends(t)
+        each n1 from _num_ends(t, pe)
+            j = _skip_ws(t, n1)
+            if _at(t, j) == "-"
+                k = _skip_ws(t, j + 1)
+                each n2 from _num_ends(t, k)
+                    if _tail_ok(t, n2)
+                        return true
+                    end
+                end
+            end
+            if _tail_ok(t, n1)
+                return true
+            end
+        end
+    end
+    false
+end
+
+rule _decimal(s Text) Frac
+    when _frac(s)
+        Hold(f) => f
+        Absent => Frac(1, 1)
+    end
+end
+
+>> ("2 cups flour", Frac(2, 1)) == "4 cups flour"
+>> ("1/2 tsp salt", Frac(2, 1)) == "1 tsp salt"
+>> ("1 1/2 cups milk", Frac(1, 2)) == "3/4 cups milk"
+>> ("- 3 eggs", Frac(3, 1)) == "- 9 eggs"
+>> ("1-2 tbsp oil", Frac(2, 1)) == "2-4 tbsp oil"
+>> ("½ cup sugar", Frac(3, 1)) == "1 1/2 cup sugar"
+>> ("Mix well.", Frac(2, 1)) == "Mix well."
+>> ("Bake at 350 degrees", Frac(2, 1)) == "Bake at 350 degrees"
+>> ("1 cup rice", Frac(1, 3)) == "1/3 cup rice"
+>> ("2 cups flour", Frac(1, 20)) == "1/8 cups flour"
+rule scale_line(line Text, factor Frac) Text
+    t = _norm(line)
+    m = Qty("", "", "", 0)
+    when qty_match(t)
+        Hold(q) => m = q
+        Absent => return line
+    end
+    if not is_ingredient(t)
+        return line
+    end
+    a = _decimal(m.first_num)
+    out = m.prefix + nice(_frac_mul(a, factor))
+    if not m.second_num.is_empty
+        b = _decimal(m.second_num)
+        out += "-" + nice(_frac_mul(b, factor))
+    end
+    out + t[m.end_pos..]
+end
+
+// ---- "Serves 4"
+
+// where the digits of "serves 4" / "makes 12" / "yield: 6" sit if the line starts with them (case-blind)
+>> ("Serves 4", 0) == Hold(Qty("", "4", "", 8))
+>> ("Servings: 12", 0) == Hold(Qty("", "12", "", 12))
+>> ("  makes6", 0) == Hold(Qty("", "6", "", 8))
+>> ("Serves 1000", 0) == Absent
+>> ("Serves many", 0) == Absent
+>> ("serving size 4", 0) == Absent
+>> ("Yield : 3 cups", 0) == Hold(Qty("", "3", "", 9))
+rule _serves_at(t Text, start Int) Qty?
+    p = _skip_ws(t, start)
+    low = t.lower
+    each w from SERVES_WORDS
+        if p + w.len <= low.len and low[p..p + w.len] == w
+            k = _skip_ws(t, p + w.len)
+            if _at(t, k) == ":"
+                k += 1
+            end
+            k = _skip_ws(t, k)
+            d = _skip_digits(t, k)
+            if d > k and d - k <= 3 and not _is_word(_at(t, d))
+                return Hold(Qty("", t[k..d], "", d))
+            end
+        end
+    end
+    Absent
+end
+
+rule _to_int(s Text) Int?
+    Int(s)
+end
+
+// the number of servings a recipe says it makes
+>> ("Pancakes\nServes 4\n2 cups flour") == Hold(4)
+>> ("Makes 12 muffins") == Hold(12)
+>> ("2 cups flour") == Absent
+>> ("") == Absent
+>> ("intro\n\n  Servings: 6") == Hold(6)
+>> ("not serves 4") == Absent
+rule serves(text Text) Int?
+    if text.is_empty
+        return Absent
+    end
+    starts = [0]
+    each i from 0..text.len
+        if text[i] == "\n"
+            starts.add(i + 1)
+        end
+    end
+    each s from starts
+        when _serves_at(text, s)
+            Hold(q) => return _to_int(q.first_num)
+            Absent => s = s
+        end
+    end
+    Absent
+end
+
+// ---- what the person asked for
+
+rule _has_word_start(w Text, word Text) Bool
+    each i from 0..w.len
+        if i + word.len <= w.len and w[i..i + word.len] == word and not _is_word(_at(w, i - 1))
+            return true
+        end
+    end
+    false
+end
+
+// [(number end)] for "2" / "2.5" followed by a word boundary, in the order tried (with the decimals, then without)
+rule _plain_nums(w Text, i Int) [Int]
+    ends = []
+    a = _skip_digits(w, i)
+    if a == i
+        return ends
+    end
+    if _at(w, a) == "." and _is_digit(_at(w, a + 1))
+        ends.add(_skip_digits(w, a + 1))
+    end
+    ends.add(a)
+    ends
+end
+
+rule _scale_nums(w Text, i Int) [Int]
+    ends = []
+    a = _skip_digits(w, i)
+    if a == i
+        return ends
+    end
+    if _at(w, a) == "." and _is_digit(_at(w, a + 1))
+        e = _skip_digits(w, a + 1)
+        if _boundary(w, e)
+            ends.add(e)
+        end
+    end
+    if _boundary(w, a)
+        ends.add(a)
+    end
+    ends
+end
+
+// Python's Fraction.limit_denominator(8) for a positive fraction
+>> (Frac(5, 2)) == Frac(5, 2)
+>> (Frac(13, 4)) == Frac(13, 4)
+>> (Frac(1, 3)) == Frac(1, 3)
+>> (Frac(333, 1000)) == Frac(1, 3)
+>> (Frac(9, 10)) == Frac(7, 8)
+>> (Frac(2, 100)) == Frac(0, 1)
+>> (Frac(1, 11)) == Frac(1, 8)
+rule _limit8(q Frac) Frac
+    if q.den <= 8
+        return q
+    end
+    p0 = 0
+    q0 = 1
+    p1 = 1
+    q1 = 0
+    n = q.num
+    d = q.den
+    while true
+        a = n div d
+        q2 = q0 + a * q1
+        if q2 > 8
+            break
+        end
+        np = p0 + a * p1
+        p0 = p1
+        q0 = q1
+        p1 = np
+        q1 = q2
+        nn = d
+        d = n - a * d
+        n = nn
+    end
+    k = (8 - q0) div q1
+    if 2 * d * (q0 + k * q1) <= q.den
+        return Frac(p1, q1)
+    end
+    Frac(p0 + k * p1, q0 + k * q1)
+end
+
+rule _for_tail_ok(w Text, p Int) Bool
+    if not _is_word(_at(w, p))
+        return true
+    end
+    each u from FOR_UNITS
+        if p + u.len <= w.len and w[p..p + u.len] == u and _boundary(w, p + u.len)
+            return true
+        end
+    end
+    false
+end
+
+// "double it", "half", "x3", "3x", "times 2", "for 10 people" -> the factor (Absent when it is not a scaling wish)
+>> ("double it", Absent) == Hold(Frac(2, 1))
+>> ("Triple the batch", Absent) == Hold(Frac(3, 1))
+>> ("make it half", Absent) == Hold(Frac(1, 2))
+>> ("halve this", Absent) == Hold(Frac(1, 2))
+>> ("x3 please", Absent) == Hold(Frac(3, 1))
+>> ("times 2.5", Absent) == Hold(Frac(5, 2))
+>> ("4x", Absent) == Hold(Frac(4, 1))
+>> ("for 10 people", Hold(4)) == Hold(Frac(5, 2))
+>> ("for 10 people", Absent) == Absent
+>> ("serves 6", Hold(4)) == Hold(Frac(3, 2))
+>> ("feed 8 kids", Hold(4)) == Hold(Frac(2, 1))
+>> ("no eggs", Hold(4)) == Absent
+>> ("", Absent) == Absent
+rule factor_from(wish Text, recipe_serves Int?) Frac?
+    w = wish.lower
+    words_list = ["double", "twice", "triple", "quadruple", "half", "halve"]
+    facs = [Frac(2, 1), Frac(2, 1), Frac(3, 1), Frac(4, 1), Frac(1, 2), Frac(1, 2)]
+    each idx from 0..words_list.len
+        if _has_word_start(w, words_list[idx])
+            return Hold(facs[idx])
+        end
+    end
+    each i from 0..w.len
+        if not _is_word(_at(w, i - 1))
+            each lead from ["x", "times"]
+                if i + lead.len <= w.len and w[i..i + lead.len] == lead
+                    k = _skip_ws(w, i + lead.len)
+                    ends = _scale_nums(w, k)
+                    if not ends.is_empty
+                        return Hold(_limit8(_decimal(w[k..ends[0]])))
+                    end
+                end
+            end
+            if _is_digit(_at(w, i))
+                each e from _plain_nums(w, i)
+                    k = _skip_ws(w, e)
+                    if _at(w, k) == "x" and _boundary(w, k + 1)
+                        return Hold(_limit8(_decimal(w[i..e])))
+                    end
+                end
+            end
+        end
+    end
+    when recipe_serves
+        Hold(have) =>
+            if have != 0
+                each i from 0..w.len
+                    if _is_word(_at(w, i - 1))
+                        continue
+                    end
+                    each lead from FOR_LEADS
+                        if i + lead.len <= w.len and w[i..i + lead.len] == lead
+                            k = _skip_ws(w, i + lead.len)
+                            if k == i + lead.len
+                                continue
+                            end
+                            d = _skip_digits(w, k)
+                            if d > k and d - k <= 3 and _for_tail_ok(w, d)
+                                return Hold(_frac_of(Int(w[k..d]).or(0), have))
+                            end
+                        end
+                    end
+                end
+            end
+        Absent => return Absent
+    end
+    Absent
+end
+
+>> ("double it") == true
+>> ("make it x3") == true
+>> ("2x") == true
+>> ("times 3") == true
+>> ("scale it") == true
+>> ("no eggs") == false
+>> ("") == false
+>> ("tripled") == true
+>> ("what's for dinner") == false
+rule wants_scaling(wish Text) Bool
+    w = wish.lower
+    each word from ["double", "twice", "triple", "quadruple", "half", "halve", "scale"]
+        if _has_word_start(w, word)
+            return true
+        end
+    end
+    each i from 0..w.len
+        if _is_word(_at(w, i - 1))
+            continue
+        end
+        if _at(w, i) == "x" and _is_digit(_at(w, _skip_ws(w, i + 1)))
+            return true
+        end
+        if w[i..(i + 5).min(w.len)] == "times"
+            k = _skip_ws(w, i + 5)
+            if k > i + 5 and _is_digit(_at(w, k))
+                return true
+            end
+        end
+        if _is_digit(_at(w, i))
+            k = _skip_ws(w, i + 1)
+            if _at(w, k) == "x" and _boundary(w, k + 1)
+                return true
+            end
+        end
+    end
+    false
+end
+
+// "Serves 4" -> "Serves 8" on short lines; every other line is scaled as an ingredient line
+>> ("Serves 4\n2 cups flour\n1/2 tsp salt\nMix.", Frac(2, 1)) == "Serves 8\n4 cups flour\n1 tsp salt\nMix."
+>> ("Serves 4", Frac(1, 8)) == "Serves 1"
+>> ("", Frac(2, 1)) == ""
+>> ("2 eggs\n", Frac(3, 1)) == "6 eggs"
+rule scale_recipe(text Text, factor Frac) Text
+    out = []
+    each ln from text.lines
+        done_ln = false
+        if ln.len < 60
+            when _serves_at(ln, 0)
+                Hold(q) =>
+                    n = _round_even(_to_int(q.first_num).or(0) * factor.num, factor.den)
+                    out.add(ln[0..q.end_pos - q.first_num.len] + Text(n.max(1)) + ln[q.end_pos..])
+                    done_ln = true
+                Absent => ln = ln
+            end
+        end
+        if done_ln
+            continue
+        end
+        out.add(scale_line(ln, factor))
+    end
+    out.join("\n")
+end
+
+// ---- swaps
+
+rule _has_phrase(low Text, phrase Text) Bool
+    each i from 0..low.len
+        if i + phrase.len <= low.len and low[i..i + phrase.len] == phrase
+            if not _is_word(_at(low, i - 1)) and not _is_word(_at(low, i + phrase.len))
+                return true
+            end
+        end
+    end
+    false
+end
+
+rule _has_any(low Text, phrases [Text]) Bool
+    each p from phrases
+        if _has_phrase(low, p)
+            return true
+        end
+    end
+    false
+end
+
+// the words in a wish that name something to avoid: 'no eggs', 'out of buttermilk', 'dairy-free'
+>> ("no eggs please") == ["eggs"]
+>> ("out of buttermilk") == ["buttermilk"]
+>> ("dairy-free and without wine") == ["dairy", "wine"]
+>> ("Allergic to honey") == ["honey"]
+>> ("swap the butter") == []
+>> ("no eggs, no eggs") == ["eggs"]
+>> ("") == []
+>> ("gluten free") == []
+rule wanted_swaps(wish Text) [Text]
+    w = wish.lower
+    found = []
+    i = 0
+    while i < w.len
+        word = ""
+        end_pos = -1
+        if not _is_word(_at(w, i - 1))
+            each lead from SWAP_LEADS
+                if end_pos < 0 and i + lead.len <= w.len and w[i..i + lead.len] == lead
+                    k = _skip_ws(w, i + lead.len)
+                    if k > i + lead.len
+                        a = k
+                        while a < w.len and _is_ascii_letter(w[a])
+                            a += 1
+                        end
+                        if a > k
+                            word = w[k..a]
+                            end_pos = a
+                            b = _skip_ws(w, a)
+                            if b > a and w[a] != "\n"
+                                c = b
+                                while c < w.len and _is_ascii_letter(w[c])
+                                    c += 1
+                                end
+                                if c > b
+                                    end_pos = c
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            if end_pos < 0
+                a = i
+                while a < w.len and _is_ascii_letter(w[a])
+                    a += 1
+                end
+                if a > i and (_at(w, a) == "-" or _at(w, a) == " ") and w[a + 1..(a + 5).min(w.len)] == "free" and not _is_word(_at(w, a + 5))
+                    word = w[i..a]
+                    end_pos = a + 5
+                end
+            end
+        end
+        if end_pos >= 0
+            if word in AVOID_KEYS and word not in found
+                found.add(word)
+            end
+            i = end_pos
+        else
+            i += 1
+        end
+    end
+    found
+end
+
+// (ingredient line, swap, note) for each recipe line holding something to avoid
+>> ("2 eggs\n1 cup milk\n1 cup flour\nBake.", ["egg"]) == [Swap("2 eggs", "for each egg: 1 tbsp ground flaxseed + 3 tbsp water (rest 5 minutes), or 1/4 cup applesauce", "fine in muffins, pancakes and cakes; not for omelets or meringue")]
+>> ("1 cup milk\n2 tbsp butter", ["dairy"]) == [Swap("1 cup milk", "the same amount of oat, soy or almond milk, or 1/2 water + 1/2 evaporated milk", ""), Swap("2 tbsp butter", "the same amount of margarine, or 3/4 as much vegetable oil", "oil makes baked things a little denser")]
+>> ("1 cup wine", ["wine"]) == [Swap("1 cup wine", "the same amount of broth + 1 tsp vinegar per cup", "")]
+>> ("1 lb mince", ["beef"]) == [Swap("1 lb mince", "the same weight of ground turkey, or half the meat + cooked lentils", "cheaper with lentils")]
+>> ("1 cup yogurt", ["dairy"]) == [Swap("1 cup yogurt", "", "")]
+>> ("2 eggs", []) == []
+>> ("2 eggs", ["nothing"]) == []
+rule substitutions(recipe Text, avoid [Text]) [Swap]
+    rows = []
+    each ln from recipe.lines
+        if not is_ingredient(ln)
+            continue
+        end
+        low = ln.lower
+        hit = false
+        each a from avoid
+            at = AVOID_KEYS.index_of(a)
+            when at
+                Hold(idx) =>
+                    if _has_any(low, AVOID_PHRASES[idx])
+                        hit = true
+                    end
+                Absent => hit = hit
+            end
+        end
+        if not hit
+            continue
+        end
+        swap = ""
+        note = ""
+        each idx from 0..SUB_PHRASES.len
+            if _has_any(low, SUB_PHRASES[idx])
+                swap = SUB_SWAP[idx]
+                note = SUB_NOTE[idx]
+                break
+            end
+        end
+        rows.add(Swap(ln.trim(" -*•"), swap, note))
+    end
+    rows
+end
+
+// the recipe: from a file, or pasted into the box (3+ ingredient lines)
+>> ("2 eggs\n1 cup milk\n3 tbsp oil", "") == "2 eggs\n1 cup milk\n3 tbsp oil"
+>> ("", "double: 1 cup a\n2 cups b\n3 eggs") == ""
+>> ("", "1 cup a\n2 cups b\n3 eggs") == "1 cup a\n2 cups b\n3 eggs"
+>> ("2 eggs", "") == ""
+>> ("", "") == ""
+rule recipe_text(files_text Text, wish Text) Text
+    each src from [files_text, wish]
+        cnt = 0
+        each ln from src.lines
+            if is_ingredient(ln)
+                cnt += 1
+            end
+        end
+        if cnt >= 3
+            return src
+        end
+    end
+    ""
+end
+
+// the scaled / swapped recipe as Markdown, or Absent when this isn't a recipe request
+>> ("2 cups flour\n1 egg", "hello") == Absent
+>> ("", "double it") == Absent
+>> ("Serves 4\n2 cups flour\n1 egg", "double it") == Hold("# Recipe, scaled x2 (serves 8 instead of 4)\n\nJoe changed every amount himself. Baking times stay about the same for the same pan; a bigger batch in a bigger pan may need a few more minutes. Spices and salt: add the scaled amount a little at a time and taste.\n\nServes 8\n4 cups flour\n2 egg\n")
+>> ("2 cups flour\n1 egg", "no eggs") == Hold("# Recipe\n\n2 cups flour\n1 egg\n\n## Swaps\n\n- **1 egg**: for each egg: 1 tbsp ground flaxseed + 3 tbsp water (rest 5 minutes), or 1/4 cup applesauce (fine in muffins, pancakes and cakes; not for omelets or meringue)\n")
+>> ("2 cups flour", "dairy-free") == Hold("# Recipe\n\n2 cups flour\n\n## Swaps\n\nNothing in this recipe needs swapping for: dairy.\n\n")
+>> ("1 cup yogurt\n2 cups flour", "dairy-free") == Hold("# Recipe\n\n1 cup yogurt\n2 cups flour\n\n## Swaps\n\n- **1 cup yogurt**: Joe has no tried-and-true swap for this one [CHECK]\n")
+rule make(recipe Text, wish Text) Text?
+    avoid = wanted_swaps(wish)
+    if recipe.is_empty
+        return Absent
+    end
+    want = serves(recipe)
+    factor = factor_from(wish, want)
+    if not (wants_scaling(wish) or not avoid.is_empty or factor.is_hold)
+        return Absent
+    end
+    one = Frac(1, 1)
+    f = factor.or(one)
+    body = recipe
+    scaled = factor.is_hold and f != one
+    if scaled
+        body = scale_recipe(recipe, f)
+    end
+    rows = []
+    if scaled
+        head = f"# Recipe, scaled x{nice(f)}"
+        when want
+            Hold(was) => head += f" (serves {_round_even(was * f.num, f.den)} instead of {was})"
+            Absent => head = head
+        end
+        rows.add(head)
+        rows.add("")
+        rows.add("Joe changed every amount himself. Baking times stay about the same for the same pan; a bigger batch in a bigger pan may need a few more minutes. Spices and salt: add the scaled amount a little at a time and taste.")
+        rows.add("")
+    else
+        rows.add("# Recipe")
+        rows.add("")
+    end
+    rows.add(body.trim)
+    rows.add("")
+    if not avoid.is_empty
+        found = substitutions(body, avoid)
+        rows.add("## Swaps")
+        rows.add("")
+        if found.is_empty
+            rows.add(f"Nothing in this recipe needs swapping for: {avoid.join(", ")}.")
+            rows.add("")
+        end
+        each s from found
+            if s.swap.is_empty
+                rows.add(f"- **{s.line}**: Joe has no tried-and-true swap for this one [CHECK]")
+            else if s.note.is_empty
+                rows.add(f"- **{s.line}**: {s.swap}")
+            else
+                rows.add(f"- **{s.line}**: {s.swap} ({s.note})")
+            end
+        end
+        rows.add("")
+    end
+    Hold(rows.join("\n"))
+end
+
+rule main(sys)
+    sys.print(scale_recipe("Serves 4\n2 cups flour", Frac(2, 1)))
+end

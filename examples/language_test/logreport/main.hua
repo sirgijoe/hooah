@@ -1,0 +1,183 @@
+// logreport: read every .log file in logs/, group errors by message and by hour,
+// write a JSON summary to summary.json.
+
+enum Level
+    Debug
+    Info
+    Warn
+    Error
+
+record Entry
+    stamp Text
+    day Text
+    hour Int
+    level Level
+    msg Text
+
+record BadLine
+    file Text
+    line Int
+    reason Text
+
+record Bucket
+    key Text
+    cnt Int
+
+record Tally
+    entries [Entry]
+    bad [BadLine]
+    files [Text]
+
+record Summary
+    files [Text]
+    lines Int
+    malformed [BadLine]
+    levels {Text: Int}
+    errors_by_message [Bucket]
+    errors_by_hour [Bucket]
+    busiest_hour Text
+
+enum LogError
+    NoFolder(dir Text) f"cannot list folder {dir}"
+    NoLogs(dir Text) f"no .log files in {dir}"
+    Unreadable(name Text) f"cannot read {name}"
+    Unwritable(name Text) f"cannot write {name}"
+
+LOG_DIR = "logs"
+OUT_FILE = "summary.json"
+
+>> ("error") == Some(Error)
+>> ("WARNING") == Some(Warn)
+>> ("loud") == None
+fn parse_level(txt Text) Level?
+    match txt.upper
+        "DEBUG" => Some(Debug)
+        "INFO" => Some(Info)
+        "WARN" => Some(Warn)
+        "WARNING" => Some(Warn)
+        "ERROR" => Some(Error)
+        _ => None
+
+>> ("2026-11-23T14:05:09Z") == true
+>> ("2026-11-23 14:05:09Z") == false
+>> ("2026-11-23T14:05") == false
+>> ("2026-1a-23T14:05:09Z") == false
+fn valid_stamp(stamp Text) Bool
+    if stamp.len != 20
+        return false
+    marks = f"{stamp[4]}{stamp[7]}{stamp[10]}{stamp[13]}{stamp[16]}{stamp[19]}"
+    if marks != "--T::Z"
+        return false
+    digits = stamp[0..4] + stamp[5..7] + stamp[8..10] + stamp[11..13] + stamp[14..16] + stamp[17..19]
+    digits.is_digits
+
+>> ("2026-11-23T14:05:09Z ERROR disk full on sda") == Ok(Entry("2026-11-23T14:05:09Z", "2026-11-23", 14, Error, "disk full on sda"))
+>> ("2026-11-23T14:05:09Z ERROR") == Err("expected: TIMESTAMP LEVEL MESSAGE")
+>> ("yesterday ERROR boom") == Err("bad timestamp: yesterday")
+>> ("2026-11-23T25:05:09Z INFO hi") == Err("bad hour: 25")
+>> ("2026-11-23T14:05:09Z FATAL boom") == Err("unknown level: FATAL")
+fn parse_line(txt Text) Entry!Text
+    parts = txt.words
+    if parts.len < 3
+        return Err("expected: TIMESTAMP LEVEL MESSAGE")
+    stamp = parts[0]
+    if not valid_stamp(stamp)
+        return Err(f"bad timestamp: {stamp}")
+    hour = Int(stamp[11..13]).ok_or(f"bad hour: {stamp[11..13]}")?
+    if hour > 23
+        return Err(f"bad hour: {hour}")
+    level = parse_level(parts[1]).ok_or(f"unknown level: {parts[1]}")?
+    Ok(Entry(stamp, stamp[0..10], hour, level, parts[2..].join(" ")))
+
+>> parse_file(Tally([], [], []), "a.log", "2026-11-23T14:05:09Z INFO up\n\nrubbish\n").entries.len == 1
+>> parse_file(Tally([], [], []), "a.log", "2026-11-23T14:05:09Z INFO up\n\nrubbish\n").bad == [BadLine("a.log", 3, "expected: TIMESTAMP LEVEL MESSAGE")]
+fn parse_file(tally Tally, name Text, body Text) Tally
+    tally.files.add(name)
+    num = 0
+    for line in body.lines
+        num += 1
+        if line.trim.is_empty
+            continue
+        match parse_line(line)
+            Ok(entry) => tally.entries.add(entry)
+            Err(reason) => tally.bad.add(BadLine(name, num, reason))
+    tally
+
+>> ({"b": 1, "a": 3, "c": 3}) == [Bucket("a", 3), Bucket("c", 3), Bucket("b", 1)]
+fn by_count(cnt {Text: Int}) [Bucket]
+    buckets = []
+    for key in cnt.keys.sorted
+        buckets.add(Bucket(key, cnt[key]))
+    buckets.sorted(.cnt, desc)
+
+>> ({"b": 1, "a": 3}) == [Bucket("a", 3), Bucket("b", 1)]
+fn by_key(cnt {Text: Int}) [Bucket]
+    buckets = []
+    for key in cnt.keys.sorted
+        buckets.add(Bucket(key, cnt[key]))
+    buckets
+
+>> (Entry("2026-11-23T04:05:09Z", "2026-11-23", 4, Info, "x")) == "2026-11-23 04:00"
+fn hour_key(entry Entry) Text
+    hh = Text(entry.hour).pad_start(2, "0")
+    f"{entry.day} {hh}:00"
+
+>> summarize(Tally([], [], ["a.log"])).busiest_hour == "none"
+>> summarize(parse_file(Tally([], [], []), "a.log", "2026-11-23T14:05:09Z ERROR boom\n2026-11-23T14:59:00Z ERROR boom\n2026-11-23T15:00:00Z WARN hm")).errors_by_message == [Bucket("boom", 2)]
+>> summarize(parse_file(Tally([], [], []), "a.log", "2026-11-23T14:05:09Z ERROR boom\n2026-11-23T15:00:00Z WARN hm")).levels == {"ERROR": 1, "WARN": 1}
+fn summarize(tally Tally) Summary
+    levels = {}
+    messages = {}
+    hours = {}
+    for entry in tally.entries
+        levels[Text(entry.level).upper] += 1
+        if entry.level == Error
+            messages[entry.msg] += 1
+            hours[hour_key(entry)] += 1
+    ranked = by_count(hours)
+    busiest = match ranked.first
+        Some(top) => top.key
+        None => "none"
+    Summary(
+        files: tally.files,
+        lines: tally.entries.len + tally.bad.len,
+        malformed: tally.bad,
+        levels: levels,
+        errors_by_message: by_count(messages),
+        errors_by_hour: by_key(hours),
+        busiest_hour: busiest,
+    )
+
+>> (fs.fake_read({"logs/a.log": "x", "logs/notes.txt": "y", "logs/b.log": "z"}), "logs") == Ok(["logs/a.log", "logs/b.log"])
+>> log_files(fs.fake_read({"other/a.log": "x"}), "logs").is_err
+fn log_files(files fs.Read, dir Text) [Text]!LogError
+    names = files.list(dir).or_err(NoFolder(dir))?
+    found = []
+    for name in names.sorted
+        if name.ends_with(".log")
+            found.add(path.join(dir, path.name(name)))
+    if found.is_empty
+        return Err(NoLogs(dir))
+    Ok(found)
+
+fn _load(files fs.Read, dir Text) Tally!LogError
+    tally = Tally([], [], [])
+    for name in log_files(files, dir)?
+        body = files.read(name).or_err(Unreadable(name))?
+        tally = parse_file(tally, name, body)
+    Ok(tally)
+
+fn _run(files fs.Files, out io.Out) !LogError
+    tally = _load(files.read_only("."), LOG_DIR)?
+    summary = summarize(tally)
+    files.write(OUT_FILE, json.emit_pretty(summary) + "\n").or_err(Unwritable(OUT_FILE))?
+    out.print(f"Read {summary.lines} lines from {summary.files.len} files ({summary.malformed.len} malformed)")
+    for bucket in summary.errors_by_message
+        out.print(f"{Text(bucket.cnt).pad_start(4, " ")}  {bucket.key}")
+    out.print(f"Busiest error hour: {summary.busiest_hour}")
+    out.print(f"Wrote {OUT_FILE}")
+
+fn main(sys)
+    match _run(sys.files, sys.out)
+        Ok(_) => sys.print("done")
+        Err(e) => sys.warn(f"logreport: {e}")

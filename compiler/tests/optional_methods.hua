@@ -1,0 +1,37 @@
+rule _take_i(v Int?) Int
+    v.or(-1)
+end
+
+rule _take_f(v Float?) Float
+    v.or(-1.0)
+end
+
+rule _take_s(v Text?) Text
+    v.or("none")
+end
+
+rule test_pop_first(xs [Int]) Int
+    _take_i(xs.pop())
+end
+
+rule test_remove(k Text) Int
+    m = {Text: Int}()
+    m["a"] = 42
+    _take_i(m.remove(k))
+end
+
+>> _take_i([Int]().get(0)) == -1
+>> _take_i([10, 20].get(1)) == 20
+>> _take_i([10, 20].first) == 10
+>> _take_i([10, 20].last) == 20
+>> _take_i([10, 20].min) == 10
+>> _take_i([10, 20].max) == 20
+>> test_pop_first([10, 20]) == 20
+>> test_pop_first([Int]()) == -1
+>> _take_i(["a", "b"].index_of("b")) == 1
+>> test_remove("a") == 42
+>> test_remove("missing") == -1
+>> _take_i(Int("12")) == 12
+>> _take_f(Float("2.5")) == 2.5
+>> _take_s({Text: Text}().get("k")) == "none"
+>> _take_s([Text]().first) == "none"
