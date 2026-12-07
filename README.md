@@ -8,6 +8,10 @@
   <img src="https://img.shields.io/badge/self--hosting-reproduces%20itself-4ade80?style=for-the-badge&labelColor=0b1220" alt="Self-hosting">
 </p>
 
+<p align="center">
+  <img src="./docs/languages.svg" width="420" alt="Languages: Hooah 80.0%, C 19.1%, PowerShell 0.5%, Shell 0.3%">
+</p>
+
 ## What is Hooah?
 
 > A small, strict language where wrong code fails early, says exactly what to write instead, and can't be mistaken for another language.
@@ -90,6 +94,8 @@ The Windows-only `ui` module is not available there.
 | `docs/` | Field manual, design principles and the benchmark ledger |
 | `training/` | Fine-tuning, evaluation and cloud-GPU scripts used to train models to write Hooah |
 | `compiler/bootstrap/` | The compiler's own C output (`hua.c`), used to build it on Linux and macOS |
+
+> **About the language box:** it is drawn by hand because GitHub does not recognize Hooah yet; its database only adds a language once the `.hua` extension is in wide public use. The numbers count the language, the compiler and the runtime (source bytes, leaving out the generated C seed). The training and benchmark scripts under `training/` and `examples/benchmarks/speed/` are testing tools, not part of Hooah, so they are not counted.
 
 ## Read more
 
