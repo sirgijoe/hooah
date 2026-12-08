@@ -1,0 +1,73 @@
+name: CI Windows
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Build the compiler and check that it reproduces itself
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $rt = "compiler\runtime"
+          New-Item -ItemType Directory -Force build\bootstrap, bin | Out-Null
+          function Build-C($c, $exe) {
+            cl /nologo /O2 /std:c11 /I $rt $c "$rt\hua_rt.c" "/Fe:$exe" /Fo:build\bootstrap\ /link /STACK:16777216
+            if ($LASTEXITCODE -ne 0) { throw "cl failed for $c" }
+          }
+          Build-C "compiler\bootstrap\hua.c" "build\bootstrap\hua_seed.exe"
+          & build\bootstrap\hua_seed.exe build compiler\src\main.hua build\bootstrap\gen1.c
+          if ($LASTEXITCODE -ne 0) { throw "seed build failed" }
+          Build-C "build\bootstrap\gen1.c" "build\bootstrap\hua_gen1.exe"
+          & build\bootstrap\hua_gen1.exe build compiler\src\main.hua build\bootstrap\gen2.c
+          if ($LASTEXITCODE -ne 0) { throw "gen1 build failed" }
+          $h1 = (Get-FileHash -Algorithm SHA256 build\bootstrap\gen1.c).Hash
+          $h2 = (Get-FileHash -Algorithm SHA256 build\bootstrap\gen2.c).Hash
+          Write-Host "gen1.c $h1"
+          Write-Host "gen2.c $h2"
+          if ($h1 -ne $h2) { throw "Self-hosting mismatch" }
+          Write-Host "OK: the compiler reproduces its own output (self-hosting verified)"
+          Copy-Item build\bootstrap\hua_gen1.exe bin\hua.exe -Force
+
+      - name: Run the compiler tests
+        shell: pwsh
+        run: |
+          $rt = "compiler\runtime"
+          $hua = (Resolve-Path bin\hua.exe).Path
+          New-Item -ItemType Directory -Force build\cli | Out-Null
+          function Test-One($f) {
+            $stem = [IO.Path]::GetFileNameWithoutExtension($f)
+            $c = "build\cli\$stem.gen.c"
+            $exe = "build\cli\${stem}_test.exe"
+            $o = & $hua test $f $c 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) { return @{ ok = $false; out = $o } }
+            $o += cl /nologo /O2 /std:c11 /I $rt $c "$rt\hua_rt.c" "/Fe:$exe" /Fo:build\cli\ /link /STACK:16777216 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) { return @{ ok = $false; out = $o } }
+            $o += & $exe 2>&1 | Out-String
+            return @{ ok = ($LASTEXITCODE -eq 0); out = $o }
+          }
+          $fail = 0
+          $files = @(Get-ChildItem compiler\tests\*.hua) + @(Get-ChildItem compiler\tests\miscompile-tests\*.hua)
+          foreach ($f in $files) {
+            $n = $f.Name
+            if ($n -eq "probes_bad.hua" -or $n -eq "unknown_methods.hua" -or $n -like "fails_bare_*" -or $n -like "hint_*") { continue }
+            $r = Test-One $f.FullName
+            if ($r.ok) { Write-Host "PASS $($f.FullName)" }
+            elseif ($n -eq "ui_api.hua") { Write-Host "WARN $($f.FullName) (window test, warn-only for now)"; Write-Host $r.out }
+            else { Write-Host "FAIL $($f.FullName)"; Write-Host $r.out; $fail = 1 }
+          }
+          # these files must be rejected by the checker
+          $bad = @(Get-ChildItem compiler\tests\probes_bad.hua) + @(Get-ChildItem compiler\tests\miscompile-tests\unknown_methods.hua, compiler\tests\miscompile-tests\fails_bare_*.hua, compiler\tests\miscompile-tests\hint_*.hua)
+          foreach ($f in $bad) {
+            & $hua build $f.FullName build\cli\reject.gen.c *> $null
+            if ($LASTEXITCODE -eq 0) { Write-Host "FAIL $($f.FullName) was accepted"; $fail = 1 }
+            else { Write-Host "PASS $($f.FullName) rejected as expected" }
+          }
+          exit $fail
