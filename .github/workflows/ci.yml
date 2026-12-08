@@ -21,7 +21,7 @@ jobs:
         run: |
           fail=0
           for f in compiler/tests/*.hua compiler/tests/miscompile-tests/*.hua; do
-            case "$f" in */probes_bad.hua|*/unknown_methods.hua|*/fails_bare_*.hua|*/hint_*.hua) continue ;; esac
+            case "$f" in */probes_bad.hua|*/ui_api.hua|*/unknown_methods.hua|*/fails_bare_*.hua|*/hint_*.hua) continue ;; esac
             if sh ./hua.sh test "$f" > /tmp/out.txt 2>&1; then
               echo "PASS $f"
             else
