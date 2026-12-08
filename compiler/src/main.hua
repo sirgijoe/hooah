@@ -26,7 +26,7 @@ rule _load_module(files fs.Read, mod_name Text, file_path Text, st LoadState) Lo
         Pass(src) =>
             prog = parser.parse(src)
             each dep from prog.uses
-                if not (dep in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex"])
+                if not (dep in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64"])
                     st = _load_module(files, dep, f"{dep}.hua", st)
                 end
             end

@@ -18,16 +18,18 @@ if ($Found) { $Py = $Found.Source } elseif ($UnslothPy -and (Test-Path -LiteralP
 if (-not $Py) { Write-Host "No Python found."; exit 1 }
 $Have = (& ollama list) -join "`n"
 $Out = Join-Path $Root "training\results"
+$Val = Join-Path $Root "training\data\hooah_val_2.jsonl"
 Set-Location -LiteralPath $Root
 $Summary = @()
 foreach ($m in $Models) {
     if ($Have -notmatch [regex]::Escape($m)) { Write-Host "SKIP $m (not in Ollama)"; continue }
     $Modes = @(,@("1shot", 1)); if ($BestOf4) { $Modes += ,@("bo4", 4) }
     foreach ($mode in $Modes) {
-        $file = Join-Path $Out ("results_{0}_{1}_{2}.json" -f $Tag, $m, $mode[0])
+        $safe = $m -replace "[^A-Za-z0-9._-]+", "_"
+        $file = Join-Path $Out ("results_{0}_{1}_{2}.json" -f $Tag, $safe, $mode[0])
         if (Test-Path -LiteralPath $file) { Write-Host "have $file"; continue }
         Write-Host "== $m $($mode[0])  $(Get-Date -Format s)"
-        $cmd = "call `"$Vcvars`" >nul && `"$Py`" training\scripts\eval_val104.py --model $m --best-of $($mode[1]) --repair 1 --out `"$file`""
+        $cmd = "call `"$Vcvars`" >nul && `"$Py`" training\scripts\eval_val104.py --model $m --val-file `"$Val`" --best-of $($mode[1]) --repair 1 --out `"$file`""
         cmd /c $cmd
         if ($LASTEXITCODE -ne 0) { Write-Host "FAILED $m $($mode[0]) (exit $LASTEXITCODE); continuing"; continue }
         if (Test-Path -LiteralPath $file) {

@@ -13,15 +13,22 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <winhttp.h>
+#include <shellapi.h>
+#pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "winhttp.lib")
+#pragma comment(lib, "advapi32.lib")
+/* RtlGenRandom: the OS random source on Windows (no extra headers needed) */
+BOOLEAN WINAPI SystemFunction036(PVOID RandomBuffer, ULONG RandomBufferLength);
 #else
 #include <sys/wait.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <signal.h>
+#include <poll.h>
 #endif
 
 static int64_t g_live_allocs = 0;
@@ -1844,15 +1851,31 @@ HuaVal hua_sys_clock(void) {
     return v;
 }
 
+/* Fill buf from the operating system's random source. False if the OS would not give any. */
+static bool os_random_bytes(void* buf, size_t n) {
+#ifdef _WIN32
+    return SystemFunction036(buf, (ULONG)n) != 0;
+#else
+    FILE* f = fopen("/dev/urandom", "rb");
+    if (!f) return false;
+    size_t got = fread(buf, 1, n, f);
+    fclose(f);
+    return got == n;
+#endif
+}
+
 HuaVal hua_sys_random(void) {
     HuaVal v = make_cap(CAP_RAND);
-    struct timespec ts;
     uint64_t seed = 0x9E3779B97F4A7C15ULL;
+    struct timespec ts;
     if (timespec_get(&ts, TIME_UTC) == TIME_UTC) {
         seed ^= ((uint64_t)ts.tv_sec * 1000003ULL) ^ ((uint64_t)ts.tv_nsec << 17);
     }
     if (seed == 0) seed = 0x9E3779B97F4A7C15ULL;
     v.as.cap->rng_state = seed;
+    /* Real source: every draw comes straight from the OS, so passwords are not guessable from a clock seed. */
+    uint64_t probe = 0;
+    v.as.cap->rng_secure = os_random_bytes(&probe, sizeof probe);
     return v;
 }
 
@@ -2347,15 +2370,28 @@ HuaVal hua_rand_fake(int64_t seed) {
     return v;
 }
 
+static uint64_t rand_u64(HuaVal cap) {
+    if (cap.as.cap->rng_secure) {
+        uint64_t r = 0;
+        if (os_random_bytes(&r, sizeof r)) return r;
+        cap.as.cap->rng_secure = false; /* the OS stopped answering: carry on with the seeded stream */
+    }
+    return splitmix64(&cap.as.cap->rng_state);
+}
+
 int64_t hua_rand_int(HuaVal cap, int64_t lo, int64_t hi) {
     if (lo > hi) hua_fault("R809", "invalid random range");
     uint64_t span = (uint64_t)(hi - lo) + 1ULL;
-    uint64_t r = splitmix64(&cap.as.cap->rng_state);
+    if (span == 0) return lo + (int64_t)rand_u64(cap);
+    /* throw away the uneven tail so every value is equally likely */
+    uint64_t limit = UINT64_MAX - (UINT64_MAX % span);
+    uint64_t r = rand_u64(cap);
+    while (r >= limit) r = rand_u64(cap);
     return lo + (int64_t)(r % span);
 }
 
 double hua_rand_float(HuaVal cap) {
-    uint64_t r = splitmix64(&cap.as.cap->rng_state) >> 11;
+    uint64_t r = rand_u64(cap) >> 11;
     return (double)r / 9007199254740992.0;
 }
 
@@ -3175,6 +3211,23 @@ static int ui_dpi_percent(HWND hwnd) {
 
 static LRESULT CALLBACK hua_ui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+        case WM_DROPFILES: {
+            HDROP hd = (HDROP)wp;
+            UINT cnt = DragQueryFileW(hd, 0xFFFFFFFFu, NULL, 0);
+            for (UINT i = 0; i < cnt && i < 4; i++) {
+                wchar_t w[1024];
+                UINT n = DragQueryFileW(hd, i, w, 1024);
+                if (n == 0) continue;
+                char u[1024];
+                int k = WideCharToMultiByte(CP_UTF8, 0, w, -1, u, (int)sizeof(u), NULL, NULL);
+                if (k <= 0 || k > 240) continue;
+                char ev[256];
+                snprintf(ev, sizeof(ev), "drop:%s", u);
+                ui_push_event(ev);
+            }
+            DragFinish(hd);
+            return 0;
+        }
         case WM_LBUTTONDOWN: {
             char buf[64];
             snprintf(buf, sizeof(buf), "click:%d,%d", (int)(short)LOWORD(lp), (int)(short)HIWORD(lp));
@@ -3330,6 +3383,7 @@ HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
     g_ui_bmp = CreateCompatibleBitmap(scr, g_ui_w, g_ui_h);
     SelectObject(g_ui_memdc, g_ui_bmp);
     ReleaseDC(g_ui_hwnd, scr);
+    DragAcceptFiles(g_ui_hwnd, TRUE);
     ShowWindow(g_ui_hwnd, SW_SHOW);
     UpdateWindow(g_ui_hwnd);
     if (g_ui_resizable) {
@@ -3554,6 +3608,843 @@ HuaVal hua_proc_run(HuaVal cap, HuaVal cmd) {
     HuaVal out = hua_pass(make_proc_result((int64_t)rc, sb.buf ? sb.buf : ""));
     xfree(sb.buf);
     return out;
+}
+
+/* proc.run_args(exe, args, timeout_ms): no shell, argv array, optional timeout and kill (0 = no timeout).
+   Output (stdout + stderr) is capped at PROC_OUT_CAP bytes. Windows children run in a Job Object that
+   kills the whole tree on timeout or when the program ends. POSIX children get their own process group. */
+#define PROC_OUT_CAP ((size_t)64 * 1024 * 1024)
+
+#ifdef _WIN32
+static wchar_t* proc_wide(const char* s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s ? s : "", -1, NULL, 0);
+    if (n <= 0) n = 1;
+    wchar_t* w = (wchar_t*)xmalloc((size_t)n * sizeof(wchar_t));
+    MultiByteToWideChar(CP_UTF8, 0, s ? s : "", -1, w, n);
+    return w;
+}
+
+/* Quote one argument by the rules CommandLineToArgvW / the C runtime use to split it back. */
+static void proc_quote_arg(SB* sb, const char* a) {
+    bool plain = a[0] != '\0';
+    for (const char* p = a; *p; p++) {
+        if (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\v' || *p == '"') { plain = false; break; }
+    }
+    if (plain) { sb_str(sb, a); return; }
+    sb_append(sb, "\"", 1);
+    for (const char* p = a;; p++) {
+        size_t bs = 0;
+        while (*p == '\\') { bs++; p++; }
+        if (*p == '\0') {
+            for (size_t i = 0; i < bs * 2; i++) sb_append(sb, "\\", 1);
+            break;
+        }
+        if (*p == '"') {
+            for (size_t i = 0; i < bs * 2 + 1; i++) sb_append(sb, "\\", 1);
+            sb_append(sb, "\"", 1);
+        } else {
+            for (size_t i = 0; i < bs; i++) sb_append(sb, "\\", 1);
+            sb_append(sb, p, 1);
+        }
+    }
+    sb_append(sb, "\"", 1);
+}
+#endif
+
+HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms) {
+    const char* ex = (exe.tag == HUA_TEXT && exe.as.t) ? exe.as.t : "";
+    int64_t n = (args.tag == HUA_LIST && args.as.l) ? args.as.l->len : 0;
+    int64_t tmo = (timeout_ms.tag == HUA_INT) ? timeout_ms.as.i : 0;
+    if (tmo < 0) tmo = 0;
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_procs) {
+        /* fake key: the exe and each argument joined by single spaces */
+        SB key = {0};
+        sb_str(&key, ex);
+        for (int64_t i = 0; i < n; i++) {
+            HuaVal a = args.as.l->items[i];
+            sb_append(&key, " ", 1);
+            sb_str(&key, (a.tag == HUA_TEXT && a.as.t) ? a.as.t : "");
+        }
+        HuaVal k = hua_text(key.buf ? key.buf : "");
+        xfree(key.buf);
+        HuaVal opt = hua_map_get(*cap.as.cap->fake_procs, k);
+        if (opt.as.opt.has) {
+            HuaVal s = hua_to_text(*opt.as.opt.inner);
+            return hua_pass(make_proc_result(0, (s.tag == HUA_TEXT && s.as.t) ? s.as.t : ""));
+        }
+        return hua_fail(hua_text("proc: no fake command matched"));
+    }
+    if (!ex[0]) return hua_fail(hua_text("proc: empty program"));
+    for (int64_t i = 0; i < n; i++) {
+        HuaVal a = args.as.l->items[i];
+        if (a.tag != HUA_TEXT) return hua_fail(hua_text("proc: every argument must be Text"));
+    }
+    SB sb = {0};
+    bool timed_out = false, capped = false;
+    int64_t rc = 0;
+#ifdef _WIN32
+    SB cl = {0};
+    proc_quote_arg(&cl, ex);
+    for (int64_t i = 0; i < n; i++) {
+        sb_append(&cl, " ", 1);
+        proc_quote_arg(&cl, args.as.l->items[i].as.t ? args.as.l->items[i].as.t : "");
+    }
+    wchar_t* wcl = proc_wide(cl.buf ? cl.buf : "");
+    xfree(cl.buf);
+    SECURITY_ATTRIBUTES sa;
+    sa.nLength = sizeof(sa); sa.lpSecurityDescriptor = NULL; sa.bInheritHandle = TRUE;
+    HANDLE rd = NULL, wr = NULL;
+    if (!CreatePipe(&rd, &wr, &sa, 0)) { xfree(wcl); return hua_fail(hua_text("proc: could not create a pipe")); }
+    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+    STARTUPINFOW si;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = (nul != INVALID_HANDLE_VALUE) ? nul : NULL;
+    si.hStdOutput = wr;
+    si.hStdError = wr;
+    PROCESS_INFORMATION pi;
+    memset(&pi, 0, sizeof(pi));
+    BOOL ok = CreateProcessW(NULL, wcl, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, NULL, NULL, &si, &pi);
+    xfree(wcl);
+    CloseHandle(wr);
+    if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+    if (!ok) { CloseHandle(rd); return hua_fail(hua_text("proc: failed to start program")); }
+    HANDLE job = CreateJobObjectW(NULL, NULL);
+    if (job) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
+        memset(&jl, 0, sizeof(jl));
+        jl.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &jl, sizeof(jl));
+        if (!AssignProcessToJobObject(job, pi.hProcess)) { CloseHandle(job); job = NULL; }
+    }
+    ResumeThread(pi.hThread);
+    CloseHandle(pi.hThread);
+    ULONGLONG t0 = GetTickCount64();
+    for (;;) {
+        DWORD avail = 0;
+        char buf[4096];
+        if (PeekNamedPipe(rd, NULL, 0, NULL, &avail, NULL) && avail > 0) {
+            DWORD got = 0;
+            if (ReadFile(rd, buf, (DWORD)(avail < sizeof(buf) ? avail : sizeof(buf)), &got, NULL) && got > 0) {
+                if (sb.len + got <= PROC_OUT_CAP) sb_append(&sb, buf, got);
+                else { capped = true; }
+            }
+            if (capped) break;
+            continue;
+        }
+        if (WaitForSingleObject(pi.hProcess, 0) == WAIT_OBJECT_0) {
+            /* process ended: drain what is left, then stop */
+            if (PeekNamedPipe(rd, NULL, 0, NULL, &avail, NULL) && avail > 0) continue;
+            break;
+        }
+        if (tmo > 0 && (int64_t)(GetTickCount64() - t0) >= tmo) { timed_out = true; break; }
+        Sleep(5);
+    }
+    if (timed_out || capped) {
+        if (job) TerminateJobObject(job, 1); else TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, 5000);
+    }
+    DWORD ec = 0;
+    GetExitCodeProcess(pi.hProcess, &ec);
+    rc = (int64_t)ec;
+    CloseHandle(rd);
+    CloseHandle(pi.hProcess);
+    if (job) CloseHandle(job);
+#else
+    int pfd[2];
+    if (pipe(pfd) != 0) return hua_fail(hua_text("proc: could not create a pipe"));
+    char** argv = (char**)xmalloc((size_t)(n + 2) * sizeof(char*));
+    argv[0] = (char*)ex;
+    for (int64_t i = 0; i < n; i++) argv[i + 1] = (char*)args.as.l->items[i].as.t;
+    argv[n + 1] = NULL;
+    pid_t pid = fork();
+    if (pid < 0) { close(pfd[0]); close(pfd[1]); xfree(argv); return hua_fail(hua_text("proc: failed to start program")); }
+    if (pid == 0) {
+        setpgid(0, 0);
+        int dn = open("/dev/null", O_RDONLY);
+        if (dn >= 0) { dup2(dn, 0); close(dn); }
+        dup2(pfd[1], 1);
+        dup2(pfd[1], 2);
+        close(pfd[0]); close(pfd[1]);
+        execvp(ex, argv);
+        _exit(127);
+    }
+    setpgid(pid, pid);
+    close(pfd[1]);
+    xfree(argv);
+    struct timespec ts0;
+    clock_gettime(CLOCK_MONOTONIC, &ts0);
+    for (;;) {
+        int wait_ms = 100;
+        if (tmo > 0) {
+            struct timespec ts;
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            int64_t el = (int64_t)(ts.tv_sec - ts0.tv_sec) * 1000 + (ts.tv_nsec - ts0.tv_nsec) / 1000000;
+            if (el >= tmo) { timed_out = true; break; }
+            if (tmo - el < wait_ms) wait_ms = (int)(tmo - el);
+        }
+        struct pollfd pf;
+        pf.fd = pfd[0]; pf.events = POLLIN; pf.revents = 0;
+        int pr = poll(&pf, 1, wait_ms);
+        if (pr > 0) {
+            char buf[4096];
+            ssize_t got = read(pfd[0], buf, sizeof(buf));
+            if (got > 0) {
+                if (sb.len + (size_t)got <= PROC_OUT_CAP) sb_append(&sb, buf, (size_t)got);
+                else { capped = true; break; }
+            } else if (got == 0) break;
+        }
+    }
+    if (timed_out || capped) kill(-pid, SIGKILL);
+    close(pfd[0]);
+    int st = 0;
+    waitpid(pid, &st, 0);
+    rc = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
+#endif
+    if (timed_out) { xfree(sb.buf); return hua_fail(hua_text("proc: timed out")); }
+    if (capped) { xfree(sb.buf); return hua_fail(hua_text("proc: output over 64 MB")); }
+    HuaVal out = hua_pass(make_proc_result(rc, sb.buf ? sb.buf : ""));
+    xfree(sb.buf);
+    return out;
+}
+
+/* ---------------------------------------------------------------- hash
+   hash.sha1 / hash.sha256 / hash.sha512 (text): hex digest of the text's UTF-8 bytes. Pure. */
+static uint32_t h_rol32(uint32_t x, int n) { return (x << n) | (x >> (32 - n)); }
+static uint32_t h_ror32(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
+static uint64_t h_ror64(uint64_t x, int n) { return (x >> n) | (x << (64 - n)); }
+
+static void h_hex(SB* out, const uint8_t* d, size_t n) {
+    static const char* hx = "0123456789abcdef";
+    for (size_t i = 0; i < n; i++) {
+        char c[2] = { hx[d[i] >> 4], hx[d[i] & 15] };
+        sb_append(out, c, 2);
+    }
+}
+
+/* Pad message: 0x80, zeros, then the bit length (8 bytes big-endian; 16 for sha512). Caller frees. */
+static uint8_t* h_pad(const uint8_t* m, size_t n, size_t block, size_t lenbytes, size_t* outn) {
+    size_t total = ((n + 1 + lenbytes + block - 1) / block) * block;
+    uint8_t* p = (uint8_t*)xmalloc(total);
+    memset(p, 0, total);
+    if (n) memcpy(p, m, n);
+    p[n] = 0x80;
+    uint64_t bits = (uint64_t)n * 8u;
+    for (int i = 0; i < 8; i++) p[total - 1 - i] = (uint8_t)(bits >> (8 * i));
+    *outn = total;
+    return p;
+}
+
+static void h_sha1(const uint8_t* m, size_t n, uint8_t out[20]) {
+    uint32_t h[5] = { 0x67452301u, 0xEFCDAB89u, 0x98BADCFEu, 0x10325476u, 0xC3D2E1F0u };
+    size_t tn; uint8_t* p = h_pad(m, n, 64, 8, &tn);
+    for (size_t off = 0; off < tn; off += 64) {
+        uint32_t w[80];
+        for (int i = 0; i < 16; i++)
+            w[i] = ((uint32_t)p[off+4*i] << 24) | ((uint32_t)p[off+4*i+1] << 16) | ((uint32_t)p[off+4*i+2] << 8) | p[off+4*i+3];
+        for (int i = 16; i < 80; i++) w[i] = h_rol32(w[i-3] ^ w[i-8] ^ w[i-14] ^ w[i-16], 1);
+        uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
+        for (int i = 0; i < 80; i++) {
+            uint32_t f, k;
+            if (i < 20) { f = (b & c) | (~b & d); k = 0x5A827999u; }
+            else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1u; }
+            else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDCu; }
+            else { f = b ^ c ^ d; k = 0xCA62C1D6u; }
+            uint32_t t = h_rol32(a, 5) + f + e + k + w[i];
+            e = d; d = c; c = h_rol32(b, 30); b = a; a = t;
+        }
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
+    }
+    xfree(p);
+    for (int i = 0; i < 5; i++) { out[4*i] = (uint8_t)(h[i] >> 24); out[4*i+1] = (uint8_t)(h[i] >> 16); out[4*i+2] = (uint8_t)(h[i] >> 8); out[4*i+3] = (uint8_t)h[i]; }
+}
+
+static const uint32_t H256K[64] = {
+0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2 };
+
+static void h_sha256(const uint8_t* m, size_t n, uint8_t out[32]) {
+    uint32_t h[8] = { 0x6a09e667u,0xbb67ae85u,0x3c6ef372u,0xa54ff53au,0x510e527fu,0x9b05688cu,0x1f83d9abu,0x5be0cd19u };
+    size_t tn; uint8_t* p = h_pad(m, n, 64, 8, &tn);
+    for (size_t off = 0; off < tn; off += 64) {
+        uint32_t w[64];
+        for (int i = 0; i < 16; i++)
+            w[i] = ((uint32_t)p[off+4*i] << 24) | ((uint32_t)p[off+4*i+1] << 16) | ((uint32_t)p[off+4*i+2] << 8) | p[off+4*i+3];
+        for (int i = 16; i < 64; i++) {
+            uint32_t s0 = h_ror32(w[i-15], 7) ^ h_ror32(w[i-15], 18) ^ (w[i-15] >> 3);
+            uint32_t s1 = h_ror32(w[i-2], 17) ^ h_ror32(w[i-2], 19) ^ (w[i-2] >> 10);
+            w[i] = w[i-16] + s0 + w[i-7] + s1;
+        }
+        uint32_t a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],hh=h[7];
+        for (int i = 0; i < 64; i++) {
+            uint32_t S1 = h_ror32(e, 6) ^ h_ror32(e, 11) ^ h_ror32(e, 25);
+            uint32_t ch = (e & f) ^ (~e & g);
+            uint32_t t1 = hh + S1 + ch + H256K[i] + w[i];
+            uint32_t S0 = h_ror32(a, 2) ^ h_ror32(a, 13) ^ h_ror32(a, 22);
+            uint32_t mj = (a & b) ^ (a & c) ^ (b & c);
+            uint32_t t2 = S0 + mj;
+            hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+        }
+        h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=hh;
+    }
+    xfree(p);
+    for (int i = 0; i < 8; i++) { out[4*i] = (uint8_t)(h[i] >> 24); out[4*i+1] = (uint8_t)(h[i] >> 16); out[4*i+2] = (uint8_t)(h[i] >> 8); out[4*i+3] = (uint8_t)h[i]; }
+}
+
+static const uint64_t H512K[80] = {
+0x428a2f98d728ae22ULL,0x7137449123ef65cdULL,0xb5c0fbcfec4d3b2fULL,0xe9b5dba58189dbbcULL,0x3956c25bf348b538ULL,0x59f111f1b605d019ULL,0x923f82a4af194f9bULL,0xab1c5ed5da6d8118ULL,
+0xd807aa98a3030242ULL,0x12835b0145706fbeULL,0x243185be4ee4b28cULL,0x550c7dc3d5ffb4e2ULL,0x72be5d74f27b896fULL,0x80deb1fe3b1696b1ULL,0x9bdc06a725c71235ULL,0xc19bf174cf692694ULL,
+0xe49b69c19ef14ad2ULL,0xefbe4786384f25e3ULL,0x0fc19dc68b8cd5b5ULL,0x240ca1cc77ac9c65ULL,0x2de92c6f592b0275ULL,0x4a7484aa6ea6e483ULL,0x5cb0a9dcbd41fbd4ULL,0x76f988da831153b5ULL,
+0x983e5152ee66dfabULL,0xa831c66d2db43210ULL,0xb00327c898fb213fULL,0xbf597fc7beef0ee4ULL,0xc6e00bf33da88fc2ULL,0xd5a79147930aa725ULL,0x06ca6351e003826fULL,0x142929670a0e6e70ULL,
+0x27b70a8546d22ffcULL,0x2e1b21385c26c926ULL,0x4d2c6dfc5ac42aedULL,0x53380d139d95b3dfULL,0x650a73548baf63deULL,0x766a0abb3c77b2a8ULL,0x81c2c92e47edaee6ULL,0x92722c851482353bULL,
+0xa2bfe8a14cf10364ULL,0xa81a664bbc423001ULL,0xc24b8b70d0f89791ULL,0xc76c51a30654be30ULL,0xd192e819d6ef5218ULL,0xd69906245565a910ULL,0xf40e35855771202aULL,0x106aa07032bbd1b8ULL,
+0x19a4c116b8d2d0c8ULL,0x1e376c085141ab53ULL,0x2748774cdf8eeb99ULL,0x34b0bcb5e19b48a8ULL,0x391c0cb3c5c95a63ULL,0x4ed8aa4ae3418acbULL,0x5b9cca4f7763e373ULL,0x682e6ff3d6b2b8a3ULL,
+0x748f82ee5defb2fcULL,0x78a5636f43172f60ULL,0x84c87814a1f0ab72ULL,0x8cc702081a6439ecULL,0x90befffa23631e28ULL,0xa4506cebde82bde9ULL,0xbef9a3f7b2c67915ULL,0xc67178f2e372532bULL,
+0xca273eceea26619cULL,0xd186b8c721c0c207ULL,0xeada7dd6cde0eb1eULL,0xf57d4f7fee6ed178ULL,0x06f067aa72176fbaULL,0x0a637dc5a2c898a6ULL,0x113f9804bef90daeULL,0x1b710b35131c471bULL,
+0x28db77f523047d84ULL,0x32caab7b40c72493ULL,0x3c9ebe0a15c9bebcULL,0x431d67c49c100d4cULL,0x4cc5d4becb3e42b6ULL,0x597f299cfc657e2aULL,0x5fcb6fab3ad6faecULL,0x6c44198c4a475817ULL };
+
+static void h_sha512(const uint8_t* m, size_t n, uint8_t out[64]) {
+    uint64_t h[8] = { 0x6a09e667f3bcc908ULL,0xbb67ae8584caa73bULL,0x3c6ef372fe94f82bULL,0xa54ff53a5f1d36f1ULL,
+                      0x510e527fade682d1ULL,0x9b05688c2b3e6c1fULL,0x1f83d9abfb41bd6bULL,0x5be0cd19137e2179ULL };
+    size_t tn; uint8_t* p = h_pad(m, n, 128, 16, &tn);
+    for (size_t off = 0; off < tn; off += 128) {
+        uint64_t w[80];
+        for (int i = 0; i < 16; i++) {
+            uint64_t v = 0;
+            for (int j = 0; j < 8; j++) v = (v << 8) | p[off + 8*i + j];
+            w[i] = v;
+        }
+        for (int i = 16; i < 80; i++) {
+            uint64_t s0 = h_ror64(w[i-15], 1) ^ h_ror64(w[i-15], 8) ^ (w[i-15] >> 7);
+            uint64_t s1 = h_ror64(w[i-2], 19) ^ h_ror64(w[i-2], 61) ^ (w[i-2] >> 6);
+            w[i] = w[i-16] + s0 + w[i-7] + s1;
+        }
+        uint64_t a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],hh=h[7];
+        for (int i = 0; i < 80; i++) {
+            uint64_t S1 = h_ror64(e, 14) ^ h_ror64(e, 18) ^ h_ror64(e, 41);
+            uint64_t ch = (e & f) ^ (~e & g);
+            uint64_t t1 = hh + S1 + ch + H512K[i] + w[i];
+            uint64_t S0 = h_ror64(a, 28) ^ h_ror64(a, 34) ^ h_ror64(a, 39);
+            uint64_t mj = (a & b) ^ (a & c) ^ (b & c);
+            uint64_t t2 = S0 + mj;
+            hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+        }
+        h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=hh;
+    }
+    xfree(p);
+    for (int i = 0; i < 8; i++) for (int j = 0; j < 8; j++) out[8*i + j] = (uint8_t)(h[i] >> (56 - 8*j));
+}
+
+static HuaVal h_digest(HuaVal txt, int which) {
+    const char* s = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
+    size_t n = strlen(s);
+    uint8_t d[64]; size_t dn;
+    if (which == 1) { h_sha1((const uint8_t*)s, n, d); dn = 20; }
+    else if (which == 256) { h_sha256((const uint8_t*)s, n, d); dn = 32; }
+    else { h_sha512((const uint8_t*)s, n, d); dn = 64; }
+    SB sb = {0};
+    h_hex(&sb, d, dn);
+    HuaVal out = hua_text(sb.buf ? sb.buf : "");
+    xfree(sb.buf);
+    return out;
+}
+HuaVal hua_hash_sha1(HuaVal txt) { return h_digest(txt, 1); }
+HuaVal hua_hash_sha256(HuaVal txt) { return h_digest(txt, 256); }
+HuaVal hua_hash_sha512(HuaVal txt) { return h_digest(txt, 512); }
+
+/* ---------------------------------------------------------------- base64
+   base64.encode(text): standard alphabet with = padding, of the text's UTF-8 bytes.
+   base64.decode(text): the decoded text, or absent when the input is not valid base64 (whitespace is
+   ignored) or the bytes are not valid UTF-8 text without a NUL byte. */
+static const char B64A[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+HuaVal hua_base64_encode(HuaVal txt) {
+    const unsigned char* s = (const unsigned char*)((txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "");
+    size_t n = strlen((const char*)s);
+    SB sb = {0};
+    for (size_t i = 0; i < n; i += 3) {
+        uint32_t v = (uint32_t)s[i] << 16;
+        if (i + 1 < n) v |= (uint32_t)s[i + 1] << 8;
+        if (i + 2 < n) v |= s[i + 2];
+        char c[4] = { B64A[(v >> 18) & 63], B64A[(v >> 12) & 63],
+                      (i + 1 < n) ? B64A[(v >> 6) & 63] : '=', (i + 2 < n) ? B64A[v & 63] : '=' };
+        sb_append(&sb, c, 4);
+    }
+    HuaVal out = hua_text(sb.buf ? sb.buf : "");
+    xfree(sb.buf);
+    return out;
+}
+
+static bool b64_valid_utf8(const unsigned char* s, size_t n) {
+    size_t i = 0;
+    while (i < n) {
+        unsigned char c = s[i];
+        size_t len; uint32_t cp;
+        if (c == 0) return false;
+        if (c < 0x80) { i++; continue; }
+        else if ((c & 0xE0) == 0xC0) { len = 2; cp = c & 0x1F; }
+        else if ((c & 0xF0) == 0xE0) { len = 3; cp = c & 0x0F; }
+        else if ((c & 0xF8) == 0xF0) { len = 4; cp = c & 0x07; }
+        else return false;
+        if (i + len > n) return false;
+        for (size_t j = 1; j < len; j++) {
+            if ((s[i + j] & 0xC0) != 0x80) return false;
+            cp = (cp << 6) | (s[i + j] & 0x3F);
+        }
+        if ((len == 2 && cp < 0x80) || (len == 3 && cp < 0x800) || (len == 4 && cp < 0x10000)) return false;
+        if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return false;
+        i += len;
+    }
+    return true;
+}
+
+HuaVal hua_base64_decode(HuaVal txt) {
+    const char* s = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
+    unsigned char* out = (unsigned char*)xmalloc(strlen(s) / 4 * 3 + 4);
+    size_t on = 0;
+    uint32_t acc = 0; int bits = 0, pad = 0;
+    for (const char* p = s; *p; p++) {
+        char c = *p;
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
+        if (c == '=') { pad++; continue; }
+        if (pad) { xfree(out); return hua_absent(); }
+        const char* q = strchr(B64A, c);
+        if (!q || !c) { xfree(out); return hua_absent(); }
+        acc = (acc << 6) | (uint32_t)(q - B64A);
+        bits += 6;
+        if (bits >= 8) { bits -= 8; out[on++] = (unsigned char)((acc >> bits) & 0xFF); }
+    }
+    if (pad > 2 || (bits != 0 && (acc & ((1u << bits) - 1)) != 0) || (bits == 6)) { xfree(out); return hua_absent(); }
+    if (!b64_valid_utf8(out, on)) { xfree(out); return hua_absent(); }
+    out[on] = 0;
+    HuaVal r = hua_hold(hua_text((const char*)out));
+    xfree(out);
+    return r;
+}
+
+/* ---------------------------------------------------------------- zip
+   files.zip_list(zip) -> ["<uncompressed size> <name>", ...]
+   files.unzip(zip, dest_dir): extracts; refuses unsafe names (.., absolute, drive letters, control chars,
+     backslash tricks), existing files, encrypted or ZIP64 entries, and archives over the size/entry caps.
+   files.zip(dest_zip, [paths]): stores the files (no compression) under their relative paths.
+   Real files only (not fake_files). */
+#define ZIP_MAX_ENTRIES 20000
+#define ZIP_MAX_FILE ((uint64_t)512 * 1024 * 1024)
+#define ZIP_MAX_TOTAL ((uint64_t)2048 * 1024 * 1024)
+
+static uint32_t z_crc_table[256];
+static bool z_crc_ready = false;
+static uint32_t z_crc32(const uint8_t* p, size_t n) {
+    if (!z_crc_ready) {
+        for (uint32_t i = 0; i < 256; i++) {
+            uint32_t c = i;
+            for (int k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+            z_crc_table[i] = c;
+        }
+        z_crc_ready = true;
+    }
+    uint32_t c = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; i++) c = z_crc_table[(c ^ p[i]) & 0xFF] ^ (c >> 8);
+    return c ^ 0xFFFFFFFFu;
+}
+
+/* ---- inflate (RFC 1951), bounds-checked; based on the public-domain "puff" design ---- */
+typedef struct { const uint8_t* in; size_t inlen, incnt; uint32_t bitbuf; int bitcnt; uint8_t* out; size_t outlen, outcnt; } ZInf;
+typedef struct { int16_t count[16]; int16_t symbol[288]; } ZHuff;
+
+static int z_bits(ZInf* s, int need) {
+    long val = (long)s->bitbuf;
+    while (s->bitcnt < need) {
+        if (s->incnt >= s->inlen) return -1;
+        val |= (long)s->in[s->incnt++] << s->bitcnt;
+        s->bitcnt += 8;
+    }
+    s->bitbuf = (uint32_t)(val >> need);
+    s->bitcnt -= need;
+    return (int)(val & ((1L << need) - 1));
+}
+static int z_decode(ZInf* s, const ZHuff* h) {
+    int code = 0, first = 0, index = 0;
+    for (int len = 1; len <= 15; len++) {
+        int b = z_bits(s, 1);
+        if (b < 0) return -1;
+        code |= b;
+        int count = h->count[len];
+        if (code - count < first) return h->symbol[index + (code - first)];
+        index += count; first += count; first <<= 1; code <<= 1;
+    }
+    return -2;
+}
+static int z_construct(ZHuff* h, const int16_t* length, int n) {
+    int offs[16];
+    for (int len = 0; len <= 15; len++) h->count[len] = 0;
+    for (int sym = 0; sym < n; sym++) h->count[length[sym]]++;
+    if (h->count[0] == n) return 0;
+    int left = 1;
+    for (int len = 1; len <= 15; len++) { left <<= 1; left -= h->count[len]; if (left < 0) return left; }
+    offs[1] = 0;
+    for (int len = 1; len < 15; len++) offs[len + 1] = offs[len] + h->count[len];
+    for (int sym = 0; sym < n; sym++) if (length[sym] != 0) h->symbol[offs[length[sym]]++] = (int16_t)sym;
+    return left;
+}
+static const int16_t Z_LBASE[29] = {3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258};
+static const int16_t Z_LEXT[29] = {0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0};
+static const int16_t Z_DBASE[30] = {1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577};
+static const int16_t Z_DEXT[30] = {0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13};
+
+static int z_codes(ZInf* s, const ZHuff* lc, const ZHuff* dc) {
+    for (;;) {
+        int sym = z_decode(s, lc);
+        if (sym < 0) return -1;
+        if (sym < 256) {
+            if (s->outcnt >= s->outlen) return -2;
+            s->out[s->outcnt++] = (uint8_t)sym;
+        } else if (sym == 256) {
+            return 0;
+        } else {
+            sym -= 257;
+            if (sym >= 29) return -3;
+            int e = z_bits(s, Z_LEXT[sym]);
+            if (e < 0) return -1;
+            size_t len = (size_t)(Z_LBASE[sym] + e);
+            int ds = z_decode(s, dc);
+            if (ds < 0 || ds >= 30) return -3;
+            e = z_bits(s, Z_DEXT[ds]);
+            if (e < 0) return -1;
+            size_t dist = (size_t)(Z_DBASE[ds] + e);
+            if (dist > s->outcnt) return -3;
+            if (s->outcnt + len > s->outlen) return -2;
+            for (size_t i = 0; i < len; i++) { s->out[s->outcnt] = s->out[s->outcnt - dist]; s->outcnt++; }
+        }
+    }
+}
+static int z_fixed(ZInf* s) {
+    static ZHuff lc, dc; static bool ready = false;
+    if (!ready) {
+        int16_t l[288]; int sym;
+        for (sym = 0; sym < 144; sym++) l[sym] = 8;
+        for (; sym < 256; sym++) l[sym] = 9;
+        for (; sym < 280; sym++) l[sym] = 7;
+        for (; sym < 288; sym++) l[sym] = 8;
+        z_construct(&lc, l, 288);
+        for (sym = 0; sym < 30; sym++) l[sym] = 5;
+        z_construct(&dc, l, 30);
+        ready = true;
+    }
+    return z_codes(s, &lc, &dc);
+}
+static int z_dynamic(ZInf* s) {
+    static const int16_t order[19] = {16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15};
+    int16_t lengths[320];
+    ZHuff lc, dc;
+    int nlen = z_bits(s, 5), ndist = z_bits(s, 5), ncode = z_bits(s, 4);
+    if (nlen < 0 || ndist < 0 || ncode < 0) return -1;
+    nlen += 257; ndist += 1; ncode += 4;
+    if (nlen > 286 || ndist > 30) return -3;
+    int idx;
+    for (idx = 0; idx < ncode; idx++) { int b = z_bits(s, 3); if (b < 0) return -1; lengths[order[idx]] = (int16_t)b; }
+    for (; idx < 19; idx++) lengths[order[idx]] = 0;
+    if (z_construct(&lc, lengths, 19) != 0) return -3;
+    idx = 0;
+    while (idx < nlen + ndist) {
+        int sym = z_decode(s, &lc);
+        if (sym < 0) return -1;
+        if (sym < 16) { lengths[idx++] = (int16_t)sym; }
+        else {
+            int len = 0, rep;
+            if (sym == 16) { if (idx == 0) return -3; len = lengths[idx - 1]; rep = 3 + z_bits(s, 2); }
+            else if (sym == 17) rep = 3 + z_bits(s, 3);
+            else rep = 11 + z_bits(s, 7);
+            if (rep < 3 || idx + rep > nlen + ndist) return -3;
+            while (rep--) lengths[idx++] = (int16_t)len;
+        }
+    }
+    if (lengths[256] == 0) return -3;
+    int err = z_construct(&lc, lengths, nlen);
+    if (err < 0 || (err > 0 && nlen - lc.count[0] != 1)) return -3;
+    err = z_construct(&dc, lengths + nlen, ndist);
+    if (err < 0 || (err > 0 && ndist - dc.count[0] != 1)) return -3;
+    return z_codes(s, &lc, &dc);
+}
+/* Inflates exactly into out[0..outlen); returns true only if the stream ends having produced outlen bytes. */
+static bool z_inflate(const uint8_t* in, size_t inlen, uint8_t* out, size_t outlen) {
+    ZInf s;
+    memset(&s, 0, sizeof(s));
+    s.in = in; s.inlen = inlen; s.out = out; s.outlen = outlen;
+    int last, err = 0;
+    do {
+        last = z_bits(&s, 1);
+        int type = z_bits(&s, 2);
+        if (last < 0 || type < 0) return false;
+        if (type == 0) {
+            s.bitbuf = 0; s.bitcnt = 0;
+            if (s.incnt + 4 > s.inlen) return false;
+            unsigned len = s.in[s.incnt] | (s.in[s.incnt + 1] << 8);
+            unsigned nlen = s.in[s.incnt + 2] | (s.in[s.incnt + 3] << 8);
+            s.incnt += 4;
+            if (len != (~nlen & 0xFFFF)) return false;
+            if (s.incnt + len > s.inlen || s.outcnt + len > s.outlen) return false;
+            if (len) memcpy(s.out + s.outcnt, s.in + s.incnt, len);
+            s.incnt += len; s.outcnt += len;
+        } else if (type == 1) err = z_fixed(&s);
+        else if (type == 2) err = z_dynamic(&s);
+        else return false;
+        if (err != 0) return false;
+    } while (!last);
+    return s.outcnt == outlen;
+}
+
+/* ---- zip container ---- */
+static uint32_t z_u16(const uint8_t* p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8); }
+static uint32_t z_u32(const uint8_t* p) { return z_u16(p) | (z_u16(p + 2) << 16); }
+
+typedef struct { char* name; uint32_t method, crc, csize, usize, lho, flags; } ZEnt;
+
+static FILE* z_fopen(const char* path, bool write) {
+#ifdef _WIN32
+    wchar_t* w = fs_wide(path);
+    FILE* f = _wfopen(w, write ? L"wb" : L"rb");
+    xfree(w);
+    return f;
+#else
+    return fopen(path, write ? "wb" : "rb");
+#endif
+}
+static uint8_t* z_read_file(const char* path, size_t* n, const char** why) {
+    FILE* f = z_fopen(path, false);
+    if (!f) { *why = "cannot open the file"; return NULL; }
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz < 0 || (uint64_t)sz > (uint64_t)ZIP_MAX_TOTAL) { fclose(f); *why = "the file is too large"; return NULL; }
+    uint8_t* buf = (uint8_t*)xmalloc((size_t)sz + 1);
+    size_t got = sz ? fread(buf, 1, (size_t)sz, f) : 0;
+    fclose(f);
+    if (got != (size_t)sz) { xfree(buf); *why = "cannot read the file"; return NULL; }
+    *n = got;
+    return buf;
+}
+static void z_free_ents(ZEnt* e, int n) { for (int i = 0; i < n; i++) xfree(e[i].name); xfree(e); }
+
+/* Parses the central directory. Returns entry count (>=0) or -1 with *why set. */
+static int z_parse(const uint8_t* d, size_t n, ZEnt** outents, const char** why) {
+    *outents = NULL;
+    if (n < 22) { *why = "not a zip file"; return -1; }
+    size_t lo = n > 22 + 65535 ? n - 22 - 65535 : 0;
+    size_t eocd = (size_t)-1;
+    for (size_t i = n - 22 + 1; i-- > lo;) { if (z_u32(d + i) == 0x06054b50u) { eocd = i; break; } }
+    if (eocd == (size_t)-1) { *why = "not a zip file"; return -1; }
+    uint32_t count = z_u16(d + eocd + 10), cdsize = z_u32(d + eocd + 12), cdoff = z_u32(d + eocd + 16);
+    if (count == 0xFFFF || cdsize == 0xFFFFFFFFu || cdoff == 0xFFFFFFFFu) { *why = "zip64 archives are not supported"; return -1; }
+    if (count > ZIP_MAX_ENTRIES) { *why = "too many entries"; return -1; }
+    if ((uint64_t)cdoff + cdsize > n) { *why = "the zip directory is damaged"; return -1; }
+    ZEnt* ents = (ZEnt*)xmalloc(sizeof(ZEnt) * (count ? count : 1));
+    memset(ents, 0, sizeof(ZEnt) * (count ? count : 1));
+    size_t p = cdoff;
+    for (uint32_t i = 0; i < count; i++) {
+        if (p + 46 > n || z_u32(d + p) != 0x02014b50u) { z_free_ents(ents, (int)i); *why = "the zip directory is damaged"; return -1; }
+        uint32_t nl = z_u16(d + p + 28), el = z_u16(d + p + 30), cl = z_u16(d + p + 32);
+        if (p + 46 + nl + el + cl > n) { z_free_ents(ents, (int)i); *why = "the zip directory is damaged"; return -1; }
+        ents[i].flags = z_u16(d + p + 8);
+        ents[i].method = z_u16(d + p + 10);
+        ents[i].crc = z_u32(d + p + 16);
+        ents[i].csize = z_u32(d + p + 20);
+        ents[i].usize = z_u32(d + p + 24);
+        ents[i].lho = z_u32(d + p + 42);
+        ents[i].name = (char*)xmalloc((size_t)nl + 1);
+        memcpy(ents[i].name, d + p + 46, nl);
+        ents[i].name[nl] = '\0';
+        p += 46 + nl + el + cl;
+    }
+    *outents = ents;
+    return (int)count;
+}
+
+/* A name is safe when it is relative, has no .. or . parts, no drive letter or stream colon, no control
+   characters, and no empty name. Backslashes count as separators. */
+static bool z_safe_name(const char* nm) {
+    size_t n = strlen(nm);
+    if (n == 0) return false;
+    if (nm[0] == '/' || nm[0] == '\\') return false;
+    size_t start = 0;
+    for (size_t i = 0; i <= n; i++) {
+        unsigned char c = (unsigned char)nm[i];
+        if (i < n && (c < 32 || c == 127 || c == ':')) return false;
+        if (i == n || c == '/' || c == '\\') {
+            size_t len = i - start;
+            if (len == 2 && nm[start] == '.' && nm[start + 1] == '.') return false;
+            if (len == 1 && nm[start] == '.') return false;
+            start = i + 1;
+        }
+    }
+    return true;
+}
+static bool z_is_dir_name(const char* nm) { size_t n = strlen(nm); return n > 0 && (nm[n - 1] == '/' || nm[n - 1] == '\\'); }
+
+static HuaVal z_real_path(HuaVal cap, HuaVal p) {
+    return (cap.tag == HUA_CAP) ? join_rel_path(cap.as.cap->root_dir, p.as.t ? p.as.t : "") : p;
+}
+
+HuaVal hua_cap_zip_list(HuaVal cap, HuaVal zpath) {
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return fs_failed(zpath, "zip needs real files");
+    HuaVal rp = z_real_path(cap, zpath);
+    size_t n = 0; const char* why = "";
+    uint8_t* d = z_read_file(rp.as.t ? rp.as.t : "", &n, &why);
+    if (!d) return fs_failed(zpath, why);
+    ZEnt* ents = NULL;
+    int cnt = z_parse(d, n, &ents, &why);
+    if (cnt < 0) { xfree(d); return fs_failed(zpath, why); }
+    HuaVal l = hua_list_new();
+    for (int i = 0; i < cnt; i++) {
+        char num[32];
+        snprintf(num, sizeof(num), "%u ", (unsigned)ents[i].usize);
+        SB sb = {0};
+        sb_str(&sb, num);
+        sb_str(&sb, ents[i].name);
+        HuaVal line = hua_text(sb.buf ? sb.buf : "");
+        xfree(sb.buf);
+        hua_list_add_val(&l, line);
+    }
+    z_free_ents(ents, cnt);
+    xfree(d);
+    return hua_pass(l);
+}
+
+HuaVal hua_cap_unzip(HuaVal cap, HuaVal zpath, HuaVal dest) {
+    if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
+        HuaVal fv[1] = { dest };
+        const char* fn[1] = { "path" };
+        return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
+    }
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return fs_failed(zpath, "zip needs real files");
+    HuaVal rp = z_real_path(cap, zpath);
+    HuaVal rd = z_real_path(cap, dest);
+    size_t n = 0; const char* why = "";
+    uint8_t* d = z_read_file(rp.as.t ? rp.as.t : "", &n, &why);
+    if (!d) return fs_failed(zpath, why);
+    ZEnt* ents = NULL;
+    int cnt = z_parse(d, n, &ents, &why);
+    if (cnt < 0) { xfree(d); return fs_failed(zpath, why); }
+    /* pass 1: check everything before writing anything */
+    uint64_t total = 0;
+    for (int i = 0; i < cnt; i++) {
+        ZEnt* e = &ents[i];
+        if (!z_safe_name(e->name)) { why = "an entry has an unsafe name"; goto bad; }
+        if (e->flags & 1) { why = "encrypted entries are not supported"; goto bad; }
+        if (e->method != 0 && e->method != 8) { why = "an entry uses an unsupported compression method"; goto bad; }
+        if (e->csize == 0xFFFFFFFFu || e->usize == 0xFFFFFFFFu) { why = "zip64 archives are not supported"; goto bad; }
+        if (e->usize > ZIP_MAX_FILE) { why = "an entry is too large"; goto bad; }
+        total += e->usize;
+        if (total > ZIP_MAX_TOTAL) { why = "the archive is too large when unpacked"; goto bad; }
+        if (e->method == 0 && e->csize != e->usize) { why = "an entry is damaged"; goto bad; }
+        if ((uint64_t)e->lho + 30 > n || z_u32(d + e->lho) != 0x04034b50u) { why = "an entry is damaged"; goto bad; }
+        {
+            size_t ds = (size_t)e->lho + 30 + z_u16(d + e->lho + 26) + z_u16(d + e->lho + 28);
+            if ((uint64_t)ds + e->csize > n) { why = "an entry is damaged"; goto bad; }
+        }
+    }
+    (void)real_make_dir(rd.as.t ? rd.as.t : "", dest);
+    for (int i = 0; i < cnt; i++) {
+        ZEnt* e = &ents[i];
+        SB out = {0};
+        sb_str(&out, rd.as.t ? rd.as.t : "");
+        size_t base = out.len;
+        if (base && out.buf[base - 1] != '/' && out.buf[base - 1] != '\\') sb_append(&out, "/", 1);
+        for (const char* q = e->name; *q; q++) { char c = (*q == '\\') ? '/' : *q; sb_append(&out, &c, 1); }
+        if (z_is_dir_name(e->name)) {
+            HuaVal mk = real_make_dir(out.buf, hua_text(e->name));
+            (void)mk;
+            xfree(out.buf);
+            continue;
+        }
+        /* parent folders */
+        for (size_t k = out.len; k > base; k--) {
+            if (out.buf[k - 1] == '/') { out.buf[k - 1] = '\0'; (void)real_make_dir(out.buf, hua_text(e->name)); out.buf[k - 1] = '/'; break; }
+        }
+        if (fs_path_exists(out.buf)) { xfree(out.buf); why = "a file already exists there"; goto bad; }
+        size_t ds = (size_t)e->lho + 30 + z_u16(d + e->lho + 26) + z_u16(d + e->lho + 28);
+        uint8_t* data = (uint8_t*)xmalloc((size_t)e->usize + 1);
+        bool ok;
+        if (e->method == 0) { if (e->usize) memcpy(data, d + ds, e->usize); ok = true; }
+        else ok = z_inflate(d + ds, e->csize, data, e->usize);
+        if (ok && z_crc32(data, e->usize) != e->crc) ok = false;
+        if (!ok) { xfree(data); xfree(out.buf); why = "an entry is damaged"; goto bad; }
+        FILE* f = z_fopen(out.buf, true);
+        if (!f) { xfree(data); xfree(out.buf); why = "cannot write a file"; goto bad; }
+        size_t wr = e->usize ? fwrite(data, 1, e->usize, f) : 0;
+        fclose(f);
+        xfree(data);
+        xfree(out.buf);
+        if (wr != e->usize) { why = "cannot write a file"; goto bad; }
+    }
+    z_free_ents(ents, cnt);
+    xfree(d);
+    return hua_pass(hua_nothing());
+bad:
+    z_free_ents(ents, cnt);
+    xfree(d);
+    return fs_failed(zpath, why);
+}
+
+static void z_put16(SB* sb, uint32_t v) { char c[2] = { (char)(v & 255), (char)((v >> 8) & 255) }; sb_append(sb, c, 2); }
+static void z_put32(SB* sb, uint32_t v) { z_put16(sb, v & 0xFFFF); z_put16(sb, v >> 16); }
+
+HuaVal hua_cap_zip(HuaVal cap, HuaVal dest, HuaVal paths) {
+    if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
+        HuaVal fv[1] = { dest };
+        const char* fn[1] = { "path" };
+        return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
+    }
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return fs_failed(dest, "zip needs real files");
+    int64_t cnt = (paths.tag == HUA_LIST && paths.as.l) ? paths.as.l->len : 0;
+    if (cnt > ZIP_MAX_ENTRIES) return fs_failed(dest, "too many files");
+    HuaVal rdest = z_real_path(cap, dest);
+    if (fs_path_exists(rdest.as.t ? rdest.as.t : "")) return fs_failed(dest, "the destination already exists");
+    SB body = {0}, cd = {0};
+    uint64_t total = 0;
+    for (int64_t i = 0; i < cnt; i++) {
+        HuaVal pv = paths.as.l->items[i];
+        const char* nm = (pv.tag == HUA_TEXT && pv.as.t) ? pv.as.t : "";
+        if (!z_safe_name(nm) || z_is_dir_name(nm)) { xfree(body.buf); xfree(cd.buf); return fs_failed(pv, "unsafe or empty file name"); }
+        HuaVal rp = z_real_path(cap, pv);
+        size_t n = 0; const char* why = "";
+        uint8_t* data = z_read_file(rp.as.t ? rp.as.t : "", &n, &why);
+        if (!data) { xfree(body.buf); xfree(cd.buf); return fs_failed(pv, why); }
+        total += n;
+        if (n > ZIP_MAX_FILE || total > ZIP_MAX_TOTAL) { xfree(data); xfree(body.buf); xfree(cd.buf); return fs_failed(pv, "the files are too large to zip"); }
+        char* nn = xstrdup(nm);
+        for (char* q = nn; *q; q++) if (*q == '\\') *q = '/';
+        uint32_t crc = z_crc32(data, n), off = (uint32_t)body.len, nl = (uint32_t)strlen(nn);
+        z_put32(&body, 0x04034b50u); z_put16(&body, 20); z_put16(&body, 0x0800); z_put16(&body, 0);
+        z_put16(&body, 0); z_put16(&body, 0x0021); z_put32(&body, crc); z_put32(&body, (uint32_t)n); z_put32(&body, (uint32_t)n);
+        z_put16(&body, nl); z_put16(&body, 0);
+        sb_append(&body, nn, nl);
+        if (n) sb_append(&body, (const char*)data, n);
+        z_put32(&cd, 0x02014b50u); z_put16(&cd, 20); z_put16(&cd, 20); z_put16(&cd, 0x0800); z_put16(&cd, 0);
+        z_put16(&cd, 0); z_put16(&cd, 0x0021); z_put32(&cd, crc); z_put32(&cd, (uint32_t)n); z_put32(&cd, (uint32_t)n);
+        z_put16(&cd, nl); z_put16(&cd, 0); z_put16(&cd, 0); z_put16(&cd, 0); z_put16(&cd, 0); z_put32(&cd, 0); z_put32(&cd, off);
+        sb_append(&cd, nn, nl);
+        xfree(nn); xfree(data);
+    }
+    uint32_t cdoff = (uint32_t)body.len, cdsz = (uint32_t)cd.len;
+    SB all = {0};
+    if (body.len) sb_append(&all, body.buf, body.len);
+    if (cd.len) sb_append(&all, cd.buf, cd.len);
+    z_put32(&all, 0x06054b50u); z_put16(&all, 0); z_put16(&all, 0); z_put16(&all, (uint32_t)cnt); z_put16(&all, (uint32_t)cnt);
+    z_put32(&all, cdsz); z_put32(&all, cdoff); z_put16(&all, 0);
+    xfree(body.buf); xfree(cd.buf);
+    FILE* f = z_fopen(rdest.as.t ? rdest.as.t : "", true);
+    if (!f) { xfree(all.buf); return fs_failed(dest, "cannot write the zip"); }
+    size_t wr = fwrite(all.buf, 1, all.len, f);
+    fclose(f);
+    bool okw = (wr == all.len);
+    xfree(all.buf);
+    if (!okw) return fs_failed(dest, "cannot write the zip");
+    return hua_pass(hua_nothing());
 }
 
 /* ---------------------------------------------------------------- http */

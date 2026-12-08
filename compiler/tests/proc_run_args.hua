@@ -1,0 +1,49 @@
+// proc_run_args.hua: run_args takes the program and an argument list (no shell), plus a timeout in ms (0 = none).
+use proc
+
+>> () == "0:ok:true"
+rule fake_args() Text
+    runner = proc.fake({"echo hi there": "ok"})
+    res = runner.run_args("echo", ["hi", "there"], 0)
+    when res
+        Pass(r) => f"{r.code}:{r.stdout}:{r.ok}"
+        Fail(e) => f"err:{e}"
+    end
+end
+
+>> () == "err:proc: no fake command matched"
+rule fake_miss() Text
+    runner = proc.fake({"echo hi there": "ok"})
+    res = runner.run_args("echo", ["other"], 0)
+    when res
+        Pass(r) => f"{r.code}"
+        Fail(e) => f"err:{e}"
+    end
+end
+
+>> () == "no args"
+rule fake_no_args() Text
+    runner = proc.fake({"whoami": "no args"})
+    res = runner.run_args("whoami", [], 0)
+    when res
+        Pass(r) => r.stdout
+        Fail(e) => f"err:{e}"
+    end
+end
+
+rule main(sys)
+    runner = sys.proc
+    ok = runner.run_args("cmd", ["/c", "echo", "HUA_ARGS_OK"], 5000)
+    when ok
+        Pass(r) =>
+            if not r.ok
+                sys.warn("run_args failed")
+            end
+        Fail(e) => sys.warn(e)
+    end
+    slow = runner.run_args("ping", ["-n", "6", "127.0.0.1"], 300)
+    if not slow.is_fail
+        sys.warn("run_args did not time out")
+    end
+    sys.print("proc run_args ok")
+end

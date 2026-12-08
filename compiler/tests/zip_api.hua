@@ -1,0 +1,45 @@
+// zip_api.hua: files.zip(dest, [paths]) stores files; files.zip_list(zip) lists "<size> <name>"; files.unzip(zip, dir)
+// extracts (refuses unsafe names and existing files). Real files only: a fake files cap fails with "zip needs real files".
+>> () == "err"
+rule fake_zip_fails() Text
+    files = fs.fake({})
+    res = files.zip_list("a.zip")
+    when res
+        Pass(l) => "pass"
+        Fail(e) => "err"
+    end
+end
+
+rule main(sys)
+    files = sys.files
+    files.make_dir("build/zip_api")
+    files.remove("build/zip_api/in.txt")
+    files.remove("build/zip_api/a.zip")
+    files.remove("build/zip_api/out/in.txt")
+    files.write("build/zip_api/in.txt", "zip me")
+    z = files.zip("build/zip_api/a.zip", ["build/zip_api/in.txt"])
+    if z.is_fail
+        sys.warn("zip failed")
+    end
+    names = files.zip_list("build/zip_api/a.zip")
+    when names
+        Pass(l) =>
+            if l.len != 1
+                sys.warn("zip_list wrong")
+            end
+        Fail(e) => sys.warn("zip_list failed")
+    end
+    u = files.unzip("build/zip_api/a.zip", "build/zip_api/out")
+    if u.is_fail
+        sys.warn("unzip failed")
+    end
+    back = files.read("build/zip_api/out/build/zip_api/in.txt")
+    when back
+        Pass(t) =>
+            if t != "zip me"
+                sys.warn("round trip wrong")
+            end
+        Fail(e) => sys.warn("read back failed")
+    end
+    sys.print("zip api ok")
+end

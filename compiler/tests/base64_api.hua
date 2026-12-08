@@ -1,0 +1,17 @@
+// base64_api.hua: base64.encode / base64.decode on Text (standard alphabet, = padding). decode gives Text? (absent when invalid).
+use base64
+
+>> base64.encode("") == ""
+>> base64.encode("f") == "Zg=="
+>> base64.encode("fo") == "Zm8="
+>> base64.encode("foo") == "Zm9v"
+>> base64.encode("foobar") == "Zm9vYmFy"
+>> base64.decode("Zm9vYmFy").or("?") == "foobar"
+>> base64.decode("Zg==").or("?") == "f"
+>> base64.decode("Zm9v!").or("?") == "?"
+>> base64.decode("/w==").or("?") == "?"
+>> base64.decode(base64.encode("round trip 123")).or("?") == "round trip 123"
+
+rule main(sys)
+    sys.print("base64 api ok")
+end

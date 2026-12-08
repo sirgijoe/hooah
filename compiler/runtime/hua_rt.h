@@ -84,6 +84,7 @@ struct HuaCap {
     int64_t fake_ms;
     bool has_fake_ms;
     uint64_t rng_state;
+    bool rng_secure;
     HuaVal* fake_replies;
     int64_t reply_idx;
     HuaVal* fake_http;
@@ -293,6 +294,9 @@ HuaVal hua_cap_append(HuaVal cap, HuaVal path, HuaVal content);
 HuaVal hua_cap_remove(HuaVal cap, HuaVal path);
 HuaVal hua_cap_move(HuaVal cap, HuaVal src, HuaVal dst);
 HuaVal hua_cap_make_dir(HuaVal cap, HuaVal dir);
+HuaVal hua_cap_zip_list(HuaVal cap, HuaVal zpath);
+HuaVal hua_cap_unzip(HuaVal cap, HuaVal zpath, HuaVal dest);
+HuaVal hua_cap_zip(HuaVal cap, HuaVal dest, HuaVal paths);
 HuaVal hua_rand_shuffled(HuaVal cap, HuaVal list);
 HuaVal hua_sys_model(void);
 HuaVal hua_ai_fake(HuaVal replies);
@@ -326,10 +330,16 @@ HuaVal hua_http_close(HuaVal cap, HuaVal id);
 HuaVal hua_sys_proc(void);
 HuaVal hua_proc_fake(HuaVal cmds);
 HuaVal hua_proc_run(HuaVal cap, HuaVal cmd);
+HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms);
 HuaVal hua_regex_matches(HuaVal pat, HuaVal txt);
 HuaVal hua_regex_find(HuaVal pat, HuaVal txt);
 HuaVal hua_regex_find_all(HuaVal pat, HuaVal txt);
 HuaVal hua_regex_replace(HuaVal pat, HuaVal txt, HuaVal repl);
+HuaVal hua_hash_sha1(HuaVal txt);
+HuaVal hua_hash_sha256(HuaVal txt);
+HuaVal hua_hash_sha512(HuaVal txt);
+HuaVal hua_base64_encode(HuaVal txt);
+HuaVal hua_base64_decode(HuaVal txt);
 HuaVal hua_regex_split(HuaVal pat, HuaVal txt);
 
 /* Test harness */

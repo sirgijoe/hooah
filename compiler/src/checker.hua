@@ -251,7 +251,7 @@ rule _opt_inner(t Text) Text
 end
 
 rule _is_std_mod(name Text) Bool
-    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex"]
+    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64"]
 end
 
 rule _lookup_data_in_mods(env Env, ty Text) ast.DataDecl?
@@ -767,6 +767,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "http.Client"
                     else if bt == "StdMod:proc" and mname == "fake"
                         ty = "proc.Runner"
+                    else if bt == "StdMod:hash" and mname in ["sha1", "sha256", "sha512"]
+                        ty = "Text"
+                    else if bt == "StdMod:base64" and mname == "encode"
+                        ty = "Text"
+                    else if bt == "StdMod:base64" and mname == "decode"
+                        ty = "Text?"
                     else if bt == "StdMod:regex"
                         if mname == "matches"
                             ty = "Bool"
@@ -785,7 +791,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text"
                     else if bt == "http.Client" and mname == "close"
                         ty = "Nothing"
-                    else if bt == "proc.Runner" and mname == "run"
+                    else if bt == "proc.Runner" and mname in ["run", "run_args"]
                         ty = "proc.Result!Text"
                     else if bt == "StdMod:io" and mname == "fake_out"
                         ty = "io.Out"
@@ -855,8 +861,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = f"{_elem_type(prog.exprs[args[0]].ty)}?"
                     else if mname == "read" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read" or bt == "?")
                         ty = "Text!fs.Error"
-                    else if mname in ["write", "append", "move", "make_dir"] and (bt == "System" or bt == "fs.Files" or bt == "?")
+                    else if mname in ["write", "append", "move", "make_dir", "unzip", "zip"] and (bt == "System" or bt == "fs.Files" or bt == "?")
                         ty = "Nothing!fs.Error"
+                    else if mname == "zip_list" and (bt == "System" or bt == "fs.Files" or bt == "?")
+                        ty = "[Text]!fs.Error"
                     else if mname == "remove_at" and (bt.starts_with("[") or bt == "?")
                         if args.len != 1
                             prog.errors.add(f"line {ln}: `.remove_at(...)` expects 1 argument")

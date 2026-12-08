@@ -886,6 +886,12 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             if bname == "proc" and mname == "fake" and args.len == 1
                                 return f"hua_proc_fake({_emit_expr(ctx, args[0])})"
                             end
+                            if bname == "base64" and mname in ["encode", "decode"] and args.len == 1
+                                return f"hua_base64_{mname}({_emit_expr(ctx, args[0])})"
+                            end
+                            if bname == "hash" and mname in ["sha1", "sha256", "sha512"] and args.len == 1
+                                return f"hua_hash_{mname}({_emit_expr(ctx, args[0])})"
+                            end
                             if bname == "regex" and mname == "matches" and args.len == 2
                                 return f"hua_regex_matches({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                             end
@@ -984,6 +990,15 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     if mname == "make_dir" and args.len == 1
                         return f"hua_cap_make_dir({be}, {_emit_expr(ctx, args[0])})"
                     end
+                    if mname == "zip_list" and args.len == 1
+                        return f"hua_cap_zip_list({be}, {_emit_expr(ctx, args[0])})"
+                    end
+                    if mname == "unzip" and args.len == 2
+                        return f"hua_cap_unzip({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                    end
+                    if mname == "zip" and args.len == 2
+                        return f"hua_cap_zip({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                    end
                     if mname == "get" and args.len == 1 and ctx.prog.exprs[base_id].ty == "http.Client"
                         return f"hua_http_get({be}, {_emit_expr(ctx, args[0])})"
                     end
@@ -995,6 +1010,9 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     end
                     if mname == "run" and args.len == 1
                         return f"hua_proc_run({be}, {_emit_expr(ctx, args[0])})"
+                    end
+                    if mname == "run_args" and args.len == 3
+                        return f"hua_proc_run_args({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])})"
                     end
                     if mname == "shuffled" and args.len == 1
                         return f"hua_rand_shuffled({be}, {_emit_expr(ctx, args[0])})"
