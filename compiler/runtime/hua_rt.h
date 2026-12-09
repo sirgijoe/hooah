@@ -59,7 +59,8 @@ typedef enum {
     CAP_RAND,
     CAP_MODEL,
     CAP_HTTP,
-    CAP_PROC
+    CAP_PROC,
+    CAP_JOBS
 } HuaCapKind;
 
 #define HUA_IMMORTAL 1
@@ -89,6 +90,7 @@ struct HuaCap {
     int64_t reply_idx;
     HuaVal* fake_http;
     HuaVal* fake_procs;
+    HuaVal* fake_jobs;
 };
 
 struct HuaList {
@@ -151,6 +153,7 @@ HuaVal hua_track(HuaVal v);
 size_t hua_temp_mark(void);
 void hua_temp_sweep(size_t mark);
 void hua_rt_check_leaks(void);
+void hua_rt_jobs_shutdown(void);
 bool hua_eq(HuaVal a, HuaVal b);
 HuaVal hua_to_text(HuaVal v);
 void hua_fault(const char* code, const char* msg);
@@ -293,6 +296,7 @@ HuaVal hua_cap_list(HuaVal cap, HuaVal dir);
 HuaVal hua_cap_append(HuaVal cap, HuaVal path, HuaVal content);
 HuaVal hua_cap_remove(HuaVal cap, HuaVal path);
 HuaVal hua_cap_move(HuaVal cap, HuaVal src, HuaVal dst);
+HuaVal hua_cap_replace(HuaVal cap, HuaVal src, HuaVal dst);
 HuaVal hua_cap_make_dir(HuaVal cap, HuaVal dir);
 HuaVal hua_cap_zip_list(HuaVal cap, HuaVal zpath);
 HuaVal hua_cap_unzip(HuaVal cap, HuaVal zpath, HuaVal dest);
@@ -329,6 +333,16 @@ HuaVal hua_http_state(HuaVal cap, HuaVal id);
 HuaVal hua_http_close(HuaVal cap, HuaVal id);
 HuaVal hua_sys_proc(void);
 HuaVal hua_proc_fake(HuaVal cmds);
+HuaVal hua_sys_jobs(void);
+HuaVal hua_jobs_fake(HuaVal routes);
+HuaVal hua_jobs_copy(HuaVal cap, HuaVal src, HuaVal dst);
+HuaVal hua_jobs_read(HuaVal cap, HuaVal id);
+HuaVal hua_jobs_state(HuaVal cap, HuaVal id);
+HuaVal hua_jobs_cancel(HuaVal cap, HuaVal id);
+HuaVal hua_jobs_close(HuaVal cap, HuaVal id);
+void hua_clock_sleep(HuaVal cap, int64_t ms);
+void hua_ui_tick(int64_t ms);
+int hua_ui_tick_poll(int64_t now_ms, int ring_empty);
 HuaVal hua_proc_run(HuaVal cap, HuaVal cmd);
 HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms);
 HuaVal hua_regex_matches(HuaVal pat, HuaVal txt);

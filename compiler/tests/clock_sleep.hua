@@ -1,0 +1,35 @@
+// clock_sleep.hua: clock.sleep(ms) waits on a real clock (console and Joe programs only, never inside a window loop)
+// and just moves a fake clock forward (no waiting, so tests stay instant). A negative time counts as 0.
+use time
+
+rule _after(ms Int) Int
+    clock = time.fake_clock(1000)
+    clock.sleep(ms)
+    clock.now_ms
+end
+
+>> _after(250) == 1250
+>> _after(0) == 1000
+>> _after(-500) == 1000
+
+rule _twice() Int
+    clock = time.fake_clock(0)
+    clock.sleep(40)
+    clock.sleep(60)
+    clock.now_ms
+end
+
+>> _twice() == 100
+
+rule main(sys)
+    clock = sys.clock
+    t0 = clock.now_ms
+    clock.sleep(120)
+    waited = clock.now_ms - t0
+    clock.sleep(-5)
+    if waited >= 100 and waited < 2000
+        sys.print("clock_sleep ok")
+    else
+        sys.print(f"WRONG slept 120 ms, measured {waited}")
+    end
+end

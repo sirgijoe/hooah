@@ -41,3 +41,70 @@ Variables bound by a `when` arm over a `choice` were typed `?` by the checker, s
 The Field Manual also does not state the comment syntax or that `if` is statement-only.
 
 **Fix:** `lexer.hua` and `parser.hua` now give these hints. Tests: `miscompile-tests/hint_*.hua` (rejected). The Field Manual lines are still to do (needs Joseph's OK on the wording).
+
+## 4. OPEN: `run_args` with two arguments is accepted, then returns `Nothing`
+
+`runner.run_args(prog, [args])` passes the checker, but `run_args` takes three arguments (program, `[args]`, timeout in ms), and the code generator emits nothing for the two-argument form, so the result is `Nothing`. In a compiled test exe on Windows the same call crashed with `0xC0000005`. `proc.fake` is not at fault: it works with three arguments.
+
+```
+rule run_ok(p Text) Int
+    runner = proc.fake({"rundll32": "ok"})
+    res = runner.run_args("rundll32", [p])
+    when res
+        Pass(r) => r.code
+        Fail(_) => 9
+    end
+end
+
+>> run_ok("C:\\a.txt") == 0
+```
+
+Output on Linux: `FAIL entry: got Nothing, expected 0`.
+
+**Workaround:** pass the timeout: `runner.run_args(prog, [args], 0)` (0 = none).
+
+**Proposed fix (not done):** a checker arity rule, `run_args` must get exactly three arguments, with a must-reject test in `compiler/tests/miscompile-tests/`. A proposal only; this needs Joseph's OK.
+
+## 5. OPEN (rough edge): a constant product that overflows is found only at run time
+
+`BIG_A * BIG_B` with `4000000000` for both is 1.6e19, which does not fit in a 64-bit `Int`. The checker accepts it and the program stops at run time with `fault[R801]: integer overflow`; moving the operands into variables faults the same way. The fault is correct; the gap is that nothing is said when the program is checked, even for two literal constants.
+
+```
+BIG_A = 4000000000
+BIG_B = 4000000000
+
+rule product_const() Int
+    BIG_A * BIG_B
+end
+
+rule main(sys)
+    sys.print(f"{product_const()}")
+end
+```
+
+**Workaround:** keep products inside the 64-bit range.
+
+## 6. FIXED 2026-12-08: `files.move` onto an existing name, and the fake disk disagreed
+
+The real `files.move` refuses to replace a file that is already there (it keeps both files and fails), but `fs.fake`'s `move` silently overwrote it, so tests passed that failed on the real disk. `fsutil.atomic_write_text` had to park the old file as `.bak` first.
+
+**Fix:** `files.move` still never replaces, now on the fake disk too (`fs.Failed(src, "the destination already exists")`). New `files.replace(src, dst)` moves a file onto `dst` and replaces a file already there (a folder as source or destination is refused; same path is a no-op). Runtime `hua_cap_replace`, checker and codegen only for `fs.Files`/`System`, so Text `.replace` is unchanged. Test: `compiler/tests/files_replace.hua` (the fake examples failed before; the real-disk part runs with `hua run`). Windows and Linux checked.
+
+## 7. OPEN: calls with side effects inside one expression run in no defined order
+
+The order in which one expression evaluates its calls is whatever the generated C does, and it is not fixed by the language. `xs.pop()` twice in one f-string came out second call first:
+
+```
+rule _unsafe() Text
+    xs = ["a", "b", "c"]
+    f"{xs.pop().or("?")}{xs.pop().or("?")}"
+end
+
+>> _unsafe() == "cb"
+```
+
+Output on Linux: `FAIL entry: got bc, expected cb`. The same happened with `r.state(id) + "," + r.read(id)` (the `read` ran first).
+
+**Workaround:** bind each call to a variable on its own line, then combine them. The safe form is kept as a passing test: `compiler/tests/call_order_bound.hua`. The Field Manual has one line on it.
+
+**Not fixed.** Options (Joseph's call): define left-to-right order in the code generator, or make the checker reject two side-effecting calls in one expression.

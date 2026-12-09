@@ -1,0 +1,28 @@
+// call_order_bound.hua: calls with side effects inside ONE expression run in an order the language does not define
+// (it is whatever the generated C does). Bind each call to a variable first; then the order is the order of the lines.
+// This file keeps the safe form as a test; the unsafe form is described in docs\KNOWN-BUGS.md (entry 7).
+rule _pops() Text
+    xs = ["a", "b", "c"]
+    first = xs.pop()
+    second = xs.pop()
+    a = first.or("?")
+    b = second.or("?")
+    a + b
+end
+
+>> _pops() == "cb"
+
+rule _clock_steps() Text
+    clock = time.fake_clock(0)
+    clock.sleep(10)
+    a = clock.now_ms
+    clock.sleep(5)
+    b = clock.now_ms
+    f"{a} {b}"
+end
+
+>> _clock_steps() == "10 15"
+
+rule main(sys)
+    sys.print(_pops())
+end

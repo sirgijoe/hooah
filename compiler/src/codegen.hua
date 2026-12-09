@@ -592,6 +592,9 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                         if fname == "proc"
                             return "hua_sys_proc()"
                         end
+                        if fname == "jobs"
+                            return "hua_sys_jobs()"
+                        end
                     end
                     if not (bname in ctx.locals) and ctx.mods.contains(bname)
                         mp = ctx.mods[bname]
@@ -886,6 +889,12 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             if bname == "proc" and mname == "fake" and args.len == 1
                                 return f"hua_proc_fake({_emit_expr(ctx, args[0])})"
                             end
+                            if bname == "jobs" and mname == "fake" and args.len == 1
+                                return f"hua_jobs_fake({_emit_expr(ctx, args[0])})"
+                            end
+                            if bname == "ui" and mname == "tick" and args.len == 1
+                                return f"(hua_ui_tick(({_emit_expr(ctx, args[0])}).as.i), hua_nothing())"
+                            end
                             if bname == "base64" and mname in ["encode", "decode"] and args.len == 1
                                 return f"hua_base64_{mname}({_emit_expr(ctx, args[0])})"
                             end
@@ -936,6 +945,17 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                         _ => _ = 0
                     end
                     be = _emit_expr(ctx, base_id)
+                    if ctx.prog.exprs[base_id].ty == "jobs.Runner"
+                        if mname == "copy" and args.len == 2
+                            return f"hua_jobs_copy({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                        end
+                        if mname in ["read", "state", "cancel", "close"] and args.len == 1
+                            return f"hua_jobs_{mname}({be}, {_emit_expr(ctx, args[0])})"
+                        end
+                    end
+                    if mname == "sleep" and args.len == 1 and ctx.prog.exprs[base_id].ty == "time.Clock"
+                        return f"(hua_clock_sleep({be}, ({_emit_expr(ctx, args[0])}).as.i), hua_nothing())"
+                    end
                     if mname == "print" and args.len == 1
                         return f"(hua_cap_print({be}, {_emit_expr(ctx, args[0])}), hua_nothing())"
                     end
@@ -986,6 +1006,9 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     end
                     if mname == "move" and args.len == 2
                         return f"hua_cap_move({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                    end
+                    if mname == "replace" and args.len == 2 and (ctx.prog.exprs[base_id].ty == "fs.Files" or ctx.prog.exprs[base_id].ty == "System")
+                        return f"hua_cap_replace({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                     end
                     if mname == "make_dir" and args.len == 1
                         return f"hua_cap_make_dir({be}, {_emit_expr(ctx, args[0])})"

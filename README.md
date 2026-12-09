@@ -70,7 +70,7 @@ From the repository root:
 
 ```cmd
 .\hua.cmd test .\compiler\tests\selfhost_features.hua
-.\hua.cmd build .\examples\apps\workspace_audit\app.hua -o .\bin\hua_audit.exe
+.\hua.cmd build .\examples\apps\workspace_audit\app.hua -OutExe .\bin\hua_audit.exe
 .\hua.cmd run .\examples\apps\workspace_audit\app.hua -- .\compiler\src
 ```
 
@@ -115,3 +115,6 @@ The Windows-only `ui` module is not available there.
 <p align="center">
   <sub>Made by Joe, free and open source. More at <a href="https://sirgijoe.com">sirgijoe.com</a></sub>
 </p>
+
+## AI assistance
+This project was built with help from several AI tools: Claude (Anthropic), Codex (OpenAI), Gemini (Google), Grok (xAI), and Joe, a local model that drafts text. Joseph Learn directs the work, reviews every commit, and is the author of record.

@@ -52,4 +52,4 @@ Blocks do **not** rely on indentation to close; every compound header closes wit
   end
   ```
 - **Inline examples (`>>`):** `>> expr` (boolean assertion, e.g. `>> add(2, 3) == 5` or `>> (2, 3) == 5` directly above `rule`).
-- **CLI:** `hua check <file>`, `hua test <file>`, `hua build <file> [-o out.exe]`, `hua run <file>`.
+- **CLI:** `hua check <file>`, `hua test <file>`, `hua build <file> [-OutExe out.exe]`, `hua run <file>` (the launchers `hua.cmd`/`hua.ps1`; `hua.sh` on Linux and macOS takes `-o out` instead). The compiler binary itself is `hua <build|test> <in.hua> <out.c>`.

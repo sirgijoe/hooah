@@ -102,6 +102,7 @@ void hua_temp_sweep(size_t mark) {
 }
 
 void hua_rt_check_leaks(void) {
+    hua_rt_jobs_shutdown();
     hua_temp_sweep(0);
     if (g_temps) {
         free(g_temps);
@@ -615,6 +616,7 @@ void hua_drop(HuaVal v) {
                 drop_cap_box(c->fake_replies);
                 drop_cap_box(c->fake_http);
                 drop_cap_box(c->fake_procs);
+                drop_cap_box(c->fake_jobs);
                 xfree(c);
             }
             return;
@@ -712,6 +714,7 @@ static void mark_immortal_inner(HuaVal* v) {
                 mark_cap_box(c->fake_replies);
                 mark_cap_box(c->fake_http);
                 mark_cap_box(c->fake_procs);
+                mark_cap_box(c->fake_jobs);
             }
             v->flags |= HUA_IMMORTAL;
             return;
@@ -2143,6 +2146,25 @@ static HuaVal real_remove(const char* p, HuaVal orig) {
     return hua_pass(hua_nothing());
 }
 
+/* replace: like move, but a file already at the destination is replaced. A folder at the destination is refused,
+   and so is a folder as the source. Same-path replace leaves the file alone. */
+static HuaVal real_replace(const char* s, const char* d, HuaVal orig) {
+    if (!fs_path_exists(s)) return fs_notfound(orig);
+    if (fs_dir_exists(d)) return fs_failed(orig, "the destination is a folder");
+    if (fs_dir_exists(s)) return fs_failed(orig, "replace moves files, not folders");
+#ifdef _WIN32
+    wchar_t* ws = fs_wide(s);
+    wchar_t* wd = fs_wide(d);
+    BOOL ok = MoveFileExW(ws, wd, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED);
+    xfree(ws);
+    xfree(wd);
+    if (!ok) return fs_failed(orig, "cannot replace (in use, protected, or is the destination folder there?)");
+#else
+    if (rename(s, d) != 0) return fs_failed(orig, "cannot replace (is the destination folder there?)");
+#endif
+    return hua_pass(hua_nothing());
+}
+
 static HuaVal real_move(const char* s, const char* d, HuaVal orig) {
     if (!fs_path_exists(s)) return fs_notfound(orig);
     if (fs_path_exists(d)) return fs_failed(orig, "the destination already exists");
@@ -2197,8 +2219,35 @@ HuaVal hua_cap_move(HuaVal cap, HuaVal src, HuaVal dst) {
         HuaVal rd = (cap.tag == HUA_CAP) ? join_rel_path(cap.as.cap->root_dir, dst.as.t) : dst;
         return real_move(rs.as.t ? rs.as.t : "", rd.as.t ? rd.as.t : "", src);
     }
+    /* fake disk: fail exactly like the real move (never replace a file that is already there) */
     HuaVal r = hua_cap_read(cap, src);
     if (r.tag == HUA_RES && !r.as.res.ok) return r;
+    if (hua_cap_exists(cap, dst).as.b) return fs_failed(src, "the destination already exists");
+    HuaVal w = hua_cap_write(cap, dst, *r.as.res.val);
+    if (w.tag == HUA_RES && !w.as.res.ok) return w;
+    return hua_cap_remove(cap, src);
+}
+
+HuaVal hua_cap_replace(HuaVal cap, HuaVal src, HuaVal dst) {
+    if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
+        HuaVal fv[1] = { src };
+        const char* fn[1] = { "path" };
+        return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
+    }
+    if (cap.tag != HUA_CAP || !cap.as.cap->fake_files) {
+        HuaVal rs = (cap.tag == HUA_CAP) ? join_rel_path(cap.as.cap->root_dir, src.as.t) : src;
+        HuaVal rd = (cap.tag == HUA_CAP) ? join_rel_path(cap.as.cap->root_dir, dst.as.t) : dst;
+        const char* cs = rs.as.t ? rs.as.t : "";
+        const char* cd = rd.as.t ? rd.as.t : "";
+        if (!fs_path_exists(cs)) return fs_notfound(src);
+        if (strcmp(cs, cd) == 0) return hua_pass(hua_nothing());
+        return real_replace(cs, cd, src);
+    }
+    HuaVal r = hua_cap_read(cap, src);
+    if (r.tag == HUA_RES && !r.as.res.ok) return r;
+    HuaVal fs_ = join_rel_path(cap.as.cap->root_dir, src.as.t);
+    HuaVal fd_ = join_rel_path(cap.as.cap->root_dir, dst.as.t);
+    if (strcmp(fs_.as.t, fd_.as.t) == 0) return hua_pass(hua_nothing());
     HuaVal w = hua_cap_write(cap, dst, *r.as.res.val);
     if (w.tag == HUA_RES && !w.as.res.ok) return w;
     return hua_cap_remove(cap, src);
@@ -2286,6 +2335,39 @@ int64_t hua_clock_now_ms(HuaVal cap) {
         return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000L);
     }
     return (int64_t)time(NULL) * 1000LL;
+}
+
+/* clock.sleep(ms): a real clock waits (console and Joe programs only, never inside a window loop); a fake clock
+   moves its time forward and returns at once. Negative values count as 0. */
+void hua_clock_sleep(HuaVal cap, int64_t ms) {
+    if (ms < 0) ms = 0;
+    if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) { cap.as.cap->fake_ms += ms; return; }
+    if (ms == 0) return;
+#ifdef _WIN32
+    Sleep((DWORD)(ms > 0x7fffffffLL ? 0x7fffffffLL : ms));
+#else
+    struct timespec ts;
+    ts.tv_sec = (time_t)(ms / 1000);
+    ts.tv_nsec = (long)((ms % 1000) * 1000000L);
+    while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {}
+#endif
+}
+
+/* ui.tick(ms): a wake-up, not a timer. ui.step answers "tick" at most once per interval, only when no key, mouse or
+   close event is waiting, and never catches up (the next one is due interval after the one that was handed out). */
+static int64_t g_ui_tick_ms = 0;
+static int64_t g_ui_tick_next = 0;
+
+void hua_ui_tick(int64_t ms) {
+    g_ui_tick_ms = ms > 0 ? ms : 0;
+    g_ui_tick_next = g_ui_tick_ms > 0 ? hua_clock_now_ms(hua_nothing()) + g_ui_tick_ms : 0;
+}
+
+int hua_ui_tick_poll(int64_t now_ms, int ring_empty) {
+    if (g_ui_tick_ms <= 0 || !ring_empty) return 0;
+    if (now_ms < g_ui_tick_next) return 0;
+    g_ui_tick_next = now_ms + g_ui_tick_ms;
+    return 1;
 }
 
 /* Minutes this PC's local time is ahead of Zulu at the given instant (negative = behind), daylight saving included.
@@ -3413,6 +3495,7 @@ HuaVal hua_ui_step(int64_t timeout_ms) {
         g_ui_ev_head = (g_ui_ev_head + 1) % 64;
         return out;
     }
+    if (hua_ui_tick_poll(hua_clock_now_ms(hua_nothing()), 1)) return hua_text("tick");
     return hua_text("");
 }
 
@@ -4990,6 +5073,250 @@ HuaVal hua_http_close(HuaVal cap, HuaVal id) {
     if (s->fp) { pclose(s->fp); s->fp = NULL; }
     rt_stream_free(s);
 #endif
+    return hua_nothing();
+}
+
+/* ---------------------------------------------------------------- jobs
+   Background work with ids, like http.stream, but with its own pool (24 jobs; streams keep their own 8, so a job that
+   is never closed cannot starve chat). A job id is gen * 64 + slot: the generation grows each time a slot is
+   started again, so an id of a finished and closed job can never reach the job that took its place (it answers
+   "failed:no such job", and closing it does nothing). Work is time-sliced inside read/state/cancel/close calls (at
+   most 64 chunks of 64 KiB per call), so no thread, no child process and nothing that can block: STOP always works,
+   and hua_rt_jobs_shutdown() (called by hua_rt_check_leaks) closes every file a job still holds. P3-06 adds
+   `spawn` (a child process kept by pid, killed as a group on cancel and reaped with waitpid(WNOHANG); on Windows a
+   Job Object with KILL_ON_JOB_CLOSE) as a second job kind. */
+#define RT_JOBS 24
+#define RT_JOB_SLOTS 64
+#define RT_JOB_CHUNK 65536
+#define RT_JOB_PUMP_CHUNKS 64
+
+typedef struct {
+    int used;
+    int64_t gen;
+    int fake;
+    int state;                 /* 0 running, 1 done, 2 failed */
+    char err[200];
+    char* out; size_t out_len, out_cap;   /* text not yet read */
+    FILE* in; FILE* outf;
+    char* dst; char* part;
+    int64_t total, done; int mark;
+    char** chunks; int nchunks, next_chunk;
+} RtJob;
+
+static RtJob g_jobs[RT_JOBS];
+
+static void job_put(RtJob* j, const char* d) {
+    size_t n = strlen(d);
+    if (j->out_len + n + 1 > j->out_cap) {
+        size_t nc = j->out_cap ? j->out_cap * 2 : 256;
+        while (nc < j->out_len + n + 1) nc *= 2;
+        char* nb = (char*)realloc(j->out, nc);
+        if (!nb) return;
+        j->out = nb; j->out_cap = nc;
+    }
+    memcpy(j->out + j->out_len, d, n + 1);
+    j->out_len += n;
+}
+
+static FILE* job_fopen(const char* path, const char* mode) {
+#ifdef _WIN32
+    wchar_t* wp = fs_wide(path);
+    wchar_t wm[4] = { 0, 0, 0, 0 };
+    for (int i = 0; i < 3 && mode[i]; i++) wm[i] = (wchar_t)mode[i];
+    FILE* f = _wfopen(wp, wm);
+    xfree(wp);
+    return f;
+#else
+    return fopen(path, mode);
+#endif
+}
+
+static void job_close_files(RtJob* j) {
+    if (j->in) { fclose(j->in); j->in = NULL; }
+    if (j->outf) { fclose(j->outf); j->outf = NULL; }
+}
+
+static void job_fail(RtJob* j, const char* why) {
+    job_close_files(j);
+    if (j->part) { (void)remove(j->part); }
+    j->state = 2;
+    snprintf(j->err, sizeof(j->err), "%s", why);
+}
+
+static void job_release(RtJob* j) {
+    job_close_files(j);
+    if (j->state == 0 && j->part) (void)remove(j->part);
+    free(j->out); free(j->dst); free(j->part);
+    for (int i = 0; i < j->nchunks; i++) free(j->chunks[i]);
+    free(j->chunks);
+    int64_t gen = j->gen;
+    memset(j, 0, sizeof(*j));
+    j->gen = gen;
+}
+
+static RtJob* job_get(HuaVal id) {
+    if (id.tag != HUA_INT || id.as.i < RT_JOB_SLOTS) return NULL;
+    int64_t slot = id.as.i % RT_JOB_SLOTS, gen = id.as.i / RT_JOB_SLOTS;
+    if (slot >= RT_JOBS) return NULL;
+    RtJob* j = &g_jobs[slot];
+    return (j->used && j->gen == gen) ? j : NULL;
+}
+
+static RtJob* job_new(int* slot_out) {
+    for (int i = 0; i < RT_JOBS; i++) {
+        if (!g_jobs[i].used) {
+            int64_t gen = g_jobs[i].gen + 1;
+            memset(&g_jobs[i], 0, sizeof(RtJob));
+            g_jobs[i].gen = gen;
+            g_jobs[i].used = 1;
+            *slot_out = i;
+            return &g_jobs[i];
+        }
+    }
+    return NULL;
+}
+
+static HuaVal job_id_of(RtJob* j, int slot) { return hua_int(j->gen * RT_JOB_SLOTS + slot); }
+
+static void job_pump(RtJob* j) {
+    if (j->fake || j->state != 0) return;
+    char* buf = (char*)malloc(RT_JOB_CHUNK);
+    if (!buf) { job_fail(j, "out of memory"); return; }
+    for (int c = 0; c < RT_JOB_PUMP_CHUNKS; c++) {
+        size_t n = fread(buf, 1, RT_JOB_CHUNK, j->in);
+        if (n > 0) {
+            if (fwrite(buf, 1, n, j->outf) != n) { job_fail(j, "cannot write the copy (disk full?)"); free(buf); return; }
+            j->done += (int64_t)n;
+        }
+        if (n < RT_JOB_CHUNK) {
+            if (ferror(j->in)) { job_fail(j, "cannot read the source"); free(buf); return; }
+            break;   /* end of file */
+        }
+    }
+    free(buf);
+    if (feof(j->in)) {
+        if (fclose(j->outf) != 0) { j->outf = NULL; job_fail(j, "cannot finish the copy"); return; }
+        j->outf = NULL;
+        fclose(j->in); j->in = NULL;
+        HuaVal mv = real_move(j->part, j->dst, hua_text(j->dst));
+        if (mv.tag == HUA_RES && !mv.as.res.ok) { job_fail(j, "cannot finish the copy (the destination appeared)"); return; }
+        free(j->part); j->part = NULL;
+        char line[96];
+        snprintf(line, sizeof(line), "%lld/%lld\n", (long long)j->done, (long long)j->done);
+        job_put(j, line);
+        j->state = 1;
+        return;
+    }
+    if (j->total > 0 && j->done * 20 >= (int64_t)j->mark * j->total) {
+        char line[96];
+        snprintf(line, sizeof(line), "%lld/%lld\n", (long long)j->done, (long long)j->total);
+        job_put(j, line);
+        j->mark = (int)(j->done * 20 / j->total) + 1;
+    }
+}
+
+void hua_rt_jobs_shutdown(void) {
+    for (int i = 0; i < RT_JOBS; i++) {
+        if (g_jobs[i].used) job_release(&g_jobs[i]);
+    }
+}
+
+HuaVal hua_sys_jobs(void) { return make_cap(CAP_JOBS); }
+
+HuaVal hua_jobs_fake(HuaVal routes) {
+    HuaVal v = make_cap(CAP_JOBS);
+    v.as.cap->fake_jobs = make_cap_box(routes);
+    return v;
+}
+
+/* .copy(src, dst) -> id (0 = no free job slot or, on a fake runner, no route for src). A real copy that cannot
+   start gives a job that is already "failed:<why>". The copy goes to dst + ".part" and is renamed when complete. */
+HuaVal hua_jobs_copy(HuaVal cap, HuaVal src, HuaVal dst) {
+    const char* s = (src.tag == HUA_TEXT && src.as.t) ? src.as.t : "";
+    const char* d = (dst.tag == HUA_TEXT && dst.as.t) ? dst.as.t : "";
+    int slot = 0;
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_jobs) {
+        HuaVal opt = hua_map_get(*cap.as.cap->fake_jobs, src);
+        if (!opt.as.opt.has) return hua_int(0);
+        RtJob* j = job_new(&slot);
+        if (!j) return hua_int(0);
+        j->fake = 1;
+        HuaVal lst = *opt.as.opt.inner;
+        if (lst.tag == HUA_LIST) {
+            int64_t n = lst.as.l->len;
+            j->chunks = (char**)calloc((size_t)(n > 0 ? n : 1), sizeof(char*));
+            for (int64_t i = 0; i < n && j->chunks; i++) {
+                HuaVal t = hua_to_text(lst.as.l->items[i]);
+                j->chunks[i] = rt_dup(t.tag == HUA_TEXT ? t.as.t : "");
+                j->nchunks++;
+            }
+        }
+        j->state = j->nchunks == 0 ? 1 : 0;
+        return job_id_of(j, slot);
+    }
+    RtJob* j = job_new(&slot);
+    if (!j) return hua_int(0);
+    j->dst = rt_dup(d);
+    size_t pl = strlen(d) + 6;
+    j->part = (char*)malloc(pl);
+    if (!j->part) { job_fail(j, "out of memory"); return job_id_of(j, slot); }
+    snprintf(j->part, pl, "%s.part", d);
+    if (!fs_path_exists(s)) { free(j->part); j->part = NULL; job_fail(j, "source not found"); return job_id_of(j, slot); }
+    if (fs_dir_exists(s)) { free(j->part); j->part = NULL; job_fail(j, "copy needs a file, not a folder"); return job_id_of(j, slot); }
+    if (fs_path_exists(d)) { free(j->part); j->part = NULL; job_fail(j, "the destination already exists"); return job_id_of(j, slot); }
+    j->in = job_fopen(s, "rb");
+    if (!j->in) { free(j->part); j->part = NULL; job_fail(j, "cannot read the source"); return job_id_of(j, slot); }
+    j->outf = job_fopen(j->part, "wb");
+    if (!j->outf) { free(j->part); j->part = NULL; job_fail(j, "cannot create the destination (is the folder there?)"); return job_id_of(j, slot); }
+#ifdef _WIN32
+    _fseeki64(j->in, 0, SEEK_END); j->total = (int64_t)_ftelli64(j->in); _fseeki64(j->in, 0, SEEK_SET);
+#else
+    fseeko(j->in, 0, SEEK_END); j->total = (int64_t)ftello(j->in); fseeko(j->in, 0, SEEK_SET);
+#endif
+    j->mark = 1;
+    return job_id_of(j, slot);
+}
+
+HuaVal hua_jobs_read(HuaVal cap, HuaVal id) {
+    (void)cap;
+    RtJob* j = job_get(id);
+    if (!j) return hua_text("");
+    if (j->fake) {
+        if (j->state != 0 || j->next_chunk >= j->nchunks) return hua_text("");
+        HuaVal out = hua_text(j->chunks[j->next_chunk++]);
+        if (j->next_chunk >= j->nchunks) j->state = 1;
+        return out;
+    }
+    job_pump(j);
+    HuaVal out = hua_text(j->out ? j->out : "");
+    j->out_len = 0;
+    if (j->out) j->out[0] = '\0';
+    return out;
+}
+
+HuaVal hua_jobs_state(HuaVal cap, HuaVal id) {
+    (void)cap;
+    RtJob* j = job_get(id);
+    if (!j) return hua_text("failed:no such job");
+    job_pump(j);
+    if (j->state == 0) return hua_text("running");
+    if (j->state == 1) return hua_text("done");
+    char out[260];
+    snprintf(out, sizeof(out), "failed:%s", j->err);
+    return hua_text(out);
+}
+
+HuaVal hua_jobs_cancel(HuaVal cap, HuaVal id) {
+    (void)cap;
+    RtJob* j = job_get(id);
+    if (j && j->state == 0) job_fail(j, "cancelled");
+    return hua_nothing();
+}
+
+HuaVal hua_jobs_close(HuaVal cap, HuaVal id) {
+    (void)cap;
+    RtJob* j = job_get(id);
+    if (j) job_release(j);
     return hua_nothing();
 }
 

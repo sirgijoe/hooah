@@ -1,0 +1,130 @@
+// jobs_copy_probe.hua: the REAL copy job on the real disk (run it: `hua run compiler/tests/jobs_copy_probe.hua`).
+// Works under build/jobs_copy_probe and prints "jobs_copy ok" or WRONG lines. Not run by `hua test` (no sys there).
+use jobs
+
+rule _wait(r jobs.Runner, id Int) Text
+    st = r.state(id)
+    n = 0
+    while st == "running" and n < 100000
+        st = r.state(id)
+        n = n + 1
+    end
+    st
+end
+
+rule _size(files fs.Files, p Text) Int
+    t = files.read(p)
+    when t
+        Pass(x) => x.len
+        Fail(_) => -1
+    end
+end
+
+rule main(sys)
+    files = sys.files
+    r = sys.jobs
+    base = "build/jobs_copy_probe"
+    files.make_dir(base)
+    bad = [Text]()
+    src = base + "/src.txt"
+    // a 16 MiB source (needs several polls: one poll copies at most 4 MiB)
+    body = "0123456789abcdef"
+    each _i from 0..20
+        body = body + body
+    end
+    _ = files.write(src, body)
+    want = body.len
+
+    // 1) a full copy: running at first, done at the end, the same size, no .part left
+    dst1 = base + "/copy1.txt"
+    id1 = r.copy(src, dst1)
+    first = r.state(id1)
+    if first != "running"
+        bad.add(f"first state: got {first}, want running")
+    end
+    last = _wait(r, id1)
+    if last != "done"
+        bad.add(f"copy end state: got {last}, want done")
+    end
+    got = _size(files, dst1)
+    if got != want
+        bad.add(f"copy size: got {got}, want {want}")
+    end
+    if files.exists(dst1 + ".part")
+        bad.add("a .part file was left behind")
+    end
+    progress = r.read(id1)
+    if not progress.contains("/")
+        bad.add(f"no progress text: got {progress}")
+    end
+    r.close(id1)
+    stale = r.state(id1)
+    if stale != "failed:no such job"
+        bad.add(f"closed id: got {stale}")
+    end
+
+    // 2) STOP in the middle: one poll, then cancel; no destination, no .part
+    dst2 = base + "/copy2.txt"
+    id2 = r.copy(src, dst2)
+    mid = r.state(id2)
+    r.cancel(id2)
+    after = r.state(id2)
+    if mid != "running" or after != "failed:cancelled"
+        bad.add(f"cancel: got {mid} then {after}")
+    end
+    if files.exists(dst2) or files.exists(dst2 + ".part")
+        bad.add("cancel left a file behind")
+    end
+    r.close(id2)
+
+    // 3) the destination already exists, and the source is missing: failed at once, nothing touched
+    id3 = r.copy(src, dst1)
+    s3 = r.state(id3)
+    if s3 != "failed:the destination already exists"
+        bad.add(f"existing destination: got {s3}")
+    end
+    r.close(id3)
+    id4 = r.copy(base + "/nope.txt", base + "/x.txt")
+    s4 = r.state(id4)
+    if s4 != "failed:source not found"
+        bad.add(f"missing source: got {s4}")
+    end
+    r.close(id4)
+
+    // 4) a job left open at the end is cleaned up by the runtime at exit (no leak, no .part; check the folder after the run)
+    dst5 = base + "/copy5.txt"
+    id5 = r.copy(src, dst5)
+    _ = r.state(id5)
+
+    // 5) slot reuse: a stale id never reaches the new job
+    old = r.copy(src, base + "/copy6.txt")
+    r.close(old)
+    fresh = r.copy(src, base + "/copy7.txt")
+    if old == fresh
+        bad.add("a reused slot gave the same id")
+    end
+    s6 = r.state(old)
+    if s6 != "failed:no such job"
+        bad.add(f"stale id: got {s6}")
+    end
+    r.cancel(old)
+    r.close(old)
+    s7 = r.state(fresh)
+    if s7 != "running"
+        bad.add(f"fresh job after stale cancel/close: got {s7}")
+    end
+    r.close(fresh)
+
+    _ = files.remove(dst1)
+    _ = files.remove(src)
+    if not files.exists(dst5 + ".part")
+        bad.add("an open copy job should be writing dst.part")
+    end
+    if bad.is_empty
+        sys.print("jobs_copy ok")
+    else
+        each line from bad
+            sys.print(f"WRONG {line}")
+        end
+    end
+end

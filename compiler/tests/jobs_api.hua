@@ -1,0 +1,120 @@
+// jobs_api.hua: sys.jobs / jobs.fake. A job has an id (generation * 64 + slot); .copy(src, dst) starts one,
+// .read(id) gives new text, .state(id) is "running", "done" or "failed:<why>", .cancel(id) stops it, .close(id) frees it.
+// jobs.fake({source: [chunks]}) hands out one chunk per read and says "running" until the last chunk is read.
+// The real copy is checked by `hua run compiler/tests/jobs_copy_probe.hua`.
+use jobs
+
+rule _walk(r jobs.Runner, id Int, n Int) Text
+    out = ""
+    each _i from 0..n
+        st = r.state(id)
+        rd = r.read(id)
+        out = out + st + "," + rd + ";"
+    end
+    out + r.state(id)
+end
+
+rule _chunks() Text
+    r = jobs.fake({"a": ["one", "two", "three"]})
+    id = r.copy("a", "b")
+    out = _walk(r, id, 3)
+    r.close(id)
+    out
+end
+
+>> _chunks() == "running,one;running,two;running,three;done"
+
+rule _no_route() Int
+    r = jobs.fake({"a": ["x"]})
+    r.copy("zzz", "b")
+end
+
+>> _no_route() == 0
+
+rule _empty() Text
+    r = jobs.fake({"a": []})
+    id = r.copy("a", "b")
+    st = r.state(id)
+    rd = r.read(id)
+    r.close(id)
+    st + "," + rd
+end
+
+>> _empty() == "done,"
+
+// STOP in the middle: one chunk read, then cancel
+rule _cancel_mid() Text
+    r = jobs.fake({"a": ["one", "two", "three"]})
+    id = r.copy("a", "b")
+    first = r.read(id)
+    r.cancel(id)
+    st = r.state(id)
+    rd = r.read(id)
+    r.close(id)
+    gone = r.state(id)
+    f"{first}|{st}|{rd}|{gone}"
+end
+
+>> _cancel_mid() == "one|failed:cancelled||failed:no such job"
+
+// cancel after the job finished changes nothing
+rule _cancel_after_done() Text
+    r = jobs.fake({"a": ["one"]})
+    id = r.copy("a", "b")
+    _ = r.read(id)
+    r.cancel(id)
+    out = r.state(id)
+    r.close(id)
+    out
+end
+
+>> _cancel_after_done() == "done"
+
+// A stale id never reaches the job that reused its slot
+rule _stale() Text
+    r = jobs.fake({"a": ["one", "two"], "c": ["x", "y"]})
+    old = r.copy("a", "b")
+    r.close(old)
+    fresh = r.copy("c", "d")
+    same = old == fresh
+    s1 = r.state(old)
+    s2 = r.read(old)
+    seen = s1 + "," + s2
+    r.cancel(old)
+    r.close(old)
+    a1 = r.state(fresh)
+    a2 = r.read(fresh)
+    alive = a1 + "," + a2
+    r.close(fresh)
+    f"{same}|{seen}|{alive}"
+end
+
+>> _stale() == "false|failed:no such job,|running,x"
+
+>> jobs.fake({}).state(0) == "failed:no such job"
+>> jobs.fake({}).state(7) == "failed:no such job"
+>> jobs.fake({}).state(64) == "failed:no such job"
+>> jobs.fake({}).read(-5) == ""
+
+// 24 jobs fit, the 25th gets 0 (id 0 = nothing started); closing frees a slot
+rule _pool() Text
+    r = jobs.fake({"a": ["x"]})
+    ids = [Int]()
+    each _i from 0..24
+        ids.add(r.copy("a", "b"))
+    end
+    extra = r.copy("a", "b")
+    each id from ids
+        r.close(id)
+    end
+    again = r.copy("a", "b")
+    r.close(again)
+    f"{ids.len} {extra} {again > 0}"
+end
+
+>> _pool() == "24 0 true"
+
+rule main(sys)
+    r = sys.jobs
+    sys.print(f"jobs api: a real runner answers {r.state(0)}")
+end
