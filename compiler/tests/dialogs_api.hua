@@ -1,0 +1,58 @@
+// dialogs_api.hua: sys.dialogs (type dialogs.Picker) asks the person for a file or folder with the system dialog.
+// .open_file(title, exts) -> Text?   .open_files(title, exts) -> [Text]   .save_file(title, default_name, exts) -> Text?
+// .pick_folder(title) -> Text?   (Absent / empty list = the person cancelled). exts is a list of extensions without
+// the dot, [] = all files. dialogs.fake({"open": [...], "save": [...], "folder": [...], "files": [...]}) answers each
+// call from the next entry of its key (no entry left = cancelled); "files" gives its whole list on the first
+// open_files call and [] afterwards. A real runner on Linux and macOS has no dialog yet and always says Absent.
+use dialogs
+
+rule _opens() Text
+    d = dialogs.fake({"open": ["C:\\a.txt", "C:\\b.txt"]})
+    a = d.open_file("Pick", ["txt"]).or("<cancel>")
+    b = d.open_file("Pick", ["txt"]).or("<cancel>")
+    c = d.open_file("Pick", []).or("<cancel>")
+    f"{a}|{b}|{c}"
+end
+
+>> _opens() == "C:\\a.txt|C:\\b.txt|<cancel>"
+
+rule _multi() Text
+    d = dialogs.fake({"files": ["x.png", "y.png"]})
+    first = d.open_files("Pick pictures", ["png", "jpg"])
+    second = d.open_files("Pick pictures", ["png", "jpg"])
+    f"{first.len} {first.join(",")} {second.len}"
+end
+
+>> _multi() == "2 x.png,y.png 0"
+
+rule _save_and_folder() Text
+    d = dialogs.fake({"save": ["out.txt"], "folder": ["D:\\work"]})
+    s = d.save_file("Save as", "notes.txt", ["txt"]).or("<cancel>")
+    f = d.pick_folder("Pick a folder").or("<cancel>")
+    s2 = d.save_file("Save as", "notes.txt", ["txt"]).or("<cancel>")
+    f2 = d.pick_folder("Pick a folder").or("<cancel>")
+    f"{s}|{f}|{s2}|{f2}"
+end
+
+>> _save_and_folder() == "out.txt|D:\\work|<cancel>|<cancel>"
+
+// nothing set up for a kind = the person always cancels
+>> dialogs.fake({}).open_file("t", []).is_absent
+>> dialogs.fake({}).open_files("t", []).len == 0
+>> dialogs.fake({"open": ["a"]}).pick_folder("t").is_absent
+
+// the kinds do not share answers
+rule _kinds_apart() Bool
+    d = dialogs.fake({"open": ["a"]})
+    s = d.save_file("t", "n", [])
+    o = d.open_file("t", [])
+    s.is_absent and o.is_hold
+end
+
+>> _kinds_apart()
+
+rule main(sys)
+    d = sys.dialogs
+    on_linux = d.open_file("probe", ["txt"])
+    sys.print(f"dialogs probe: a real runner here answers cancelled = {on_linux.is_absent}")
+end

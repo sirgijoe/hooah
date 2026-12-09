@@ -595,6 +595,9 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                         if fname == "jobs"
                             return "hua_sys_jobs()"
                         end
+                        if fname == "dialogs"
+                            return "hua_sys_dialogs()"
+                        end
                     end
                     if not (bname in ctx.locals) and ctx.mods.contains(bname)
                         mp = ctx.mods[bname]
@@ -892,6 +895,9 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             if bname == "jobs" and mname == "fake" and args.len == 1
                                 return f"hua_jobs_fake({_emit_expr(ctx, args[0])})"
                             end
+                            if bname == "dialogs" and mname == "fake" and args.len == 1
+                                return f"hua_dialogs_fake({_emit_expr(ctx, args[0])})"
+                            end
                             if bname == "ui" and mname == "tick" and args.len == 1
                                 return f"(hua_ui_tick(({_emit_expr(ctx, args[0])}).as.i), hua_nothing())"
                             end
@@ -951,6 +957,17 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                         end
                         if mname in ["read", "state", "cancel", "close"] and args.len == 1
                             return f"hua_jobs_{mname}({be}, {_emit_expr(ctx, args[0])})"
+                        end
+                    end
+                    if ctx.prog.exprs[base_id].ty == "dialogs.Picker"
+                        if mname in ["open_file", "open_files"] and args.len == 2
+                            return f"hua_dialogs_{mname}({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                        end
+                        if mname == "save_file" and args.len == 3
+                            return f"hua_dialogs_save_file({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])})"
+                        end
+                        if mname == "pick_folder" and args.len == 1
+                            return f"hua_dialogs_pick_folder({be}, {_emit_expr(ctx, args[0])})"
                         end
                     end
                     if mname == "sleep" and args.len == 1 and ctx.prog.exprs[base_id].ty == "time.Clock"

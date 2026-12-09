@@ -251,7 +251,7 @@ rule _opt_inner(t Text) Text
 end
 
 rule _is_std_mod(name Text) Bool
-    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "jobs"]
+    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "jobs", "dialogs"]
 end
 
 rule _lookup_data_in_mods(env Env, ty Text) ast.DataDecl?
@@ -491,6 +491,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "proc.Runner"
                     else if fname == "jobs"
                         ty = "jobs.Runner"
+                    else if fname == "dialogs"
+                        ty = "dialogs.Picker"
                     else
                         prog.errors.add(f"line {ln}: `System` has no field `.{fname}`")
                     end
@@ -771,6 +773,14 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "proc.Runner"
                     else if bt == "StdMod:jobs" and mname == "fake"
                         ty = "jobs.Runner"
+                    else if bt == "StdMod:dialogs" and mname == "fake"
+                        ty = "dialogs.Picker"
+                    else if bt == "dialogs.Picker" and mname in ["open_file", "pick_folder"] and (args.len == 2 or (mname == "pick_folder" and args.len == 1))
+                        ty = "Text?"
+                    else if bt == "dialogs.Picker" and mname == "save_file" and args.len == 3
+                        ty = "Text?"
+                    else if bt == "dialogs.Picker" and mname == "open_files" and args.len == 2
+                        ty = "[Text]"
                     else if bt == "StdMod:hash" and mname in ["sha1", "sha256", "sha512"]
                         ty = "Text"
                     else if bt == "StdMod:base64" and mname == "encode"

@@ -14,11 +14,15 @@
 #include <windows.h>
 #include <winhttp.h>
 #include <shellapi.h>
+#include <commdlg.h>
+#include <shlobj.h>
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "comdlg32.lib")
+#pragma comment(lib, "ole32.lib")
 /* RtlGenRandom: the OS random source on Windows (no extra headers needed) */
 BOOLEAN WINAPI SystemFunction036(PVOID RandomBuffer, ULONG RandomBufferLength);
 #else
@@ -617,6 +621,7 @@ void hua_drop(HuaVal v) {
                 drop_cap_box(c->fake_http);
                 drop_cap_box(c->fake_procs);
                 drop_cap_box(c->fake_jobs);
+                drop_cap_box(c->fake_dialogs);
                 xfree(c);
             }
             return;
@@ -715,6 +720,7 @@ static void mark_immortal_inner(HuaVal* v) {
                 mark_cap_box(c->fake_http);
                 mark_cap_box(c->fake_procs);
                 mark_cap_box(c->fake_jobs);
+                mark_cap_box(c->fake_dialogs);
             }
             v->flags |= HUA_IMMORTAL;
             return;
@@ -5318,6 +5324,198 @@ HuaVal hua_jobs_close(HuaVal cap, HuaVal id) {
     RtJob* j = job_get(id);
     if (j) job_release(j);
     return hua_nothing();
+}
+
+/* ---------------------------------------------------------------- dialogs
+   sys.dialogs: the system file open / save / folder dialogs (Windows now; Linux and macOS answer "cancelled" until the
+   window shims of P3-12). A real dialog never changes the working folder. dialogs.fake({"open": [...], "save": [...],
+   "folder": [...], "files": [...]}) answers each call from the next entry of its key. */
+HuaVal hua_sys_dialogs(void) { return make_cap(CAP_DIALOGS); }
+
+HuaVal hua_dialogs_fake(HuaVal routes) {
+    HuaVal v = make_cap(CAP_DIALOGS);
+    v.as.cap->fake_dialogs = make_cap_box(routes);
+    return v;
+}
+
+/* the next answer of a fake key, or Absent (kind: 0 open, 1 save, 2 folder) */
+static HuaVal dlg_fake_next(HuaVal cap, const char* key, int kind) {
+    HuaVal opt = hua_map_get(*cap.as.cap->fake_dialogs, hua_text(key));
+    if (!opt.as.opt.has) return hua_absent();
+    HuaVal lst = *opt.as.opt.inner;
+    if (lst.tag != HUA_LIST) return hua_absent();
+    int64_t i = cap.as.cap->dlg_idx[kind]++;
+    if (i >= lst.as.l->len) return hua_absent();
+    return hua_hold(hua_to_text(lst.as.l->items[i]));
+}
+
+#ifdef _WIN32
+static HuaVal dlg_text_from_wide(const wchar_t* w) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+    if (n <= 0) return hua_text("");
+    char* b = (char*)xmalloc((size_t)n + 1);
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, b, n, NULL, NULL);
+    HuaVal t = hua_text(b);
+    xfree(b);
+    return t;
+}
+
+/* ["png","jpg"] -> "Files (*.png;*.jpg)\0*.png;*.jpg\0All files\0*.*\0\0"; [] -> all files only. Caller frees. */
+static wchar_t* dlg_filter(HuaVal exts, wchar_t* first_ext, size_t first_cap) {
+    size_t cap = 256;
+    wchar_t* f;
+    size_t n = 0;
+    first_ext[0] = 0;
+    if (exts.tag == HUA_LIST) {
+        for (int64_t i = 0; i < exts.as.l->len; i++) {
+            HuaVal e = exts.as.l->items[i];
+            cap += (e.tag == HUA_TEXT && e.as.t ? strlen(e.as.t) : 0) * 4 + 16;
+        }
+    }
+    f = (wchar_t*)xmalloc(cap * sizeof(wchar_t));
+    if (exts.tag == HUA_LIST && exts.as.l->len > 0) {
+        wchar_t pat[1024]; size_t pn = 0; pat[0] = 0;
+        for (int64_t i = 0; i < exts.as.l->len; i++) {
+            HuaVal e = exts.as.l->items[i];
+            if (e.tag != HUA_TEXT || !e.as.t || !e.as.t[0]) continue;
+            wchar_t* w = fs_wide(e.as.t);
+            size_t wl = wcslen(w);
+            if (i == 0 && wl < first_cap) wcscpy(first_ext, w);
+            if (pn + wl + 4 < 1024) {
+                if (pn) pat[pn++] = L';';
+                pat[pn++] = L'*'; pat[pn++] = L'.';
+                wcscpy(pat + pn, w); pn += wl;
+            }
+            xfree(w);
+        }
+        if (pn) {
+            n += (size_t)swprintf(f + n, cap - n, L"Files (%ls)", pat) + 1;
+            wcscpy(f + n, pat); n += wcslen(pat) + 1;
+        }
+    }
+    wcscpy(f + n, L"All files"); n += 10;
+    wcscpy(f + n, L"*.*"); n += 4;
+    f[n] = 0;
+    return f;
+}
+
+#define DLG_BUF 32768
+
+static int dlg_run_file(HuaVal title, HuaVal exts, const char* deflt, int save, int multi, wchar_t* file) {
+    OPENFILENAMEW ofn;
+    wchar_t first_ext[32];
+    memset(&ofn, 0, sizeof(ofn));
+    wchar_t* filter = dlg_filter(exts, first_ext, 32);
+    wchar_t* wt = fs_wide(title.tag == HUA_TEXT && title.as.t ? title.as.t : "");
+    file[0] = 0;
+    if (deflt && deflt[0]) { wchar_t* wd = fs_wide(deflt); wcsncpy(file, wd, DLG_BUF - 2); file[DLG_BUF - 2] = 0; xfree(wd); }
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = GetActiveWindow();
+    ofn.lpstrFilter = filter;
+    ofn.nFilterIndex = 1;
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = DLG_BUF;
+    ofn.lpstrTitle = wt;
+    if (save && first_ext[0]) ofn.lpstrDefExt = first_ext;
+    ofn.Flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST |
+                (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST) | (multi ? OFN_ALLOWMULTISELECT : 0);
+    int ok = save ? GetSaveFileNameW(&ofn) : GetOpenFileNameW(&ofn);
+    xfree(filter);
+    xfree(wt);
+    return ok;
+}
+#endif
+
+HuaVal hua_dialogs_open_file(HuaVal cap, HuaVal title, HuaVal exts) {
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_dialogs) return dlg_fake_next(cap, "open", 0);
+#ifdef _WIN32
+    wchar_t* file = (wchar_t*)xmalloc(DLG_BUF * sizeof(wchar_t));
+    HuaVal out = hua_absent();
+    if (dlg_run_file(title, exts, NULL, 0, 0, file)) out = hua_hold(dlg_text_from_wide(file));
+    xfree(file);
+    return out;
+#else
+    (void)title; (void)exts;
+    return hua_absent();
+#endif
+}
+
+HuaVal hua_dialogs_save_file(HuaVal cap, HuaVal title, HuaVal deflt, HuaVal exts) {
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_dialogs) return dlg_fake_next(cap, "save", 1);
+#ifdef _WIN32
+    wchar_t* file = (wchar_t*)xmalloc(DLG_BUF * sizeof(wchar_t));
+    HuaVal out = hua_absent();
+    if (dlg_run_file(title, exts, deflt.tag == HUA_TEXT ? deflt.as.t : NULL, 1, 0, file)) out = hua_hold(dlg_text_from_wide(file));
+    xfree(file);
+    return out;
+#else
+    (void)title; (void)deflt; (void)exts;
+    return hua_absent();
+#endif
+}
+
+HuaVal hua_dialogs_open_files(HuaVal cap, HuaVal title, HuaVal exts) {
+    HuaVal list = hua_list_new();
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_dialogs) {
+        HuaVal opt = hua_map_get(*cap.as.cap->fake_dialogs, hua_text("files"));
+        if (opt.as.opt.has && opt.as.opt.inner->tag == HUA_LIST && cap.as.cap->dlg_idx[3]++ == 0) {
+            HuaVal lst = *opt.as.opt.inner;
+            for (int64_t i = 0; i < lst.as.l->len; i++) hua_list_add(&list, hua_to_text(lst.as.l->items[i]));
+        }
+        return list;
+    }
+#ifdef _WIN32
+    wchar_t* file = (wchar_t*)xmalloc(DLG_BUF * sizeof(wchar_t));
+    if (dlg_run_file(title, exts, NULL, 0, 1, file)) {
+        size_t first = wcslen(file);
+        if (file[first + 1] == 0) {
+            hua_list_add(&list, dlg_text_from_wide(file));       /* one file: the full path */
+        } else {                                                  /* folder, then the names */
+            const wchar_t* p = file + first + 1;
+            while (*p) {
+                size_t nl = wcslen(p);
+                size_t need = first + nl + 2;
+                wchar_t* full = (wchar_t*)xmalloc(need * sizeof(wchar_t));
+                wcscpy(full, file);
+                if (first > 0 && file[first - 1] != L'\\' && file[first - 1] != L'/') wcscat(full, L"\\");
+                wcscat(full, p);
+                hua_list_add(&list, dlg_text_from_wide(full));
+                xfree(full);
+                p += nl + 1;
+            }
+        }
+    }
+    xfree(file);
+#else
+    (void)title; (void)exts;
+#endif
+    return list;
+}
+
+HuaVal hua_dialogs_pick_folder(HuaVal cap, HuaVal title) {
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_dialogs) return dlg_fake_next(cap, "folder", 2);
+#ifdef _WIN32
+    HuaVal out = hua_absent();
+    wchar_t* wt = fs_wide(title.tag == HUA_TEXT && title.as.t ? title.as.t : "");
+    wchar_t path[MAX_PATH + 1];
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    BROWSEINFOW bi;
+    memset(&bi, 0, sizeof(bi));
+    bi.hwndOwner = GetActiveWindow();
+    bi.lpszTitle = wt;
+    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+    LPITEMIDLIST pidl = SHBrowseForFolderW(&bi);
+    if (pidl) {
+        if (SHGetPathFromIDListW(pidl, path)) out = hua_hold(dlg_text_from_wide(path));
+        CoTaskMemFree(pidl);
+    }
+    if (SUCCEEDED(hr)) CoUninitialize();
+    xfree(wt);
+    return out;
+#else
+    (void)title;
+    return hua_absent();
+#endif
 }
 
 /* ---------------------------------------------------------------- regex */

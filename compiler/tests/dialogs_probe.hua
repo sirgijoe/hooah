@@ -1,0 +1,83 @@
+// dialogs_probe.hua: hand probe for the real file dialogs (P3-04). Run it on Windows, no fake:
+//   .\hua.cmd run compiler\tests\dialogs_probe.hua
+// It opens each of the four dialogs once and prints what came back. The save dialog does not write a file.
+// For each chosen file it also prints length in characters, exists, and the first 20 chars read back.
+// Text .len counts characters, not bytes: the path C:\Users\Sirgijoe\Desktop\dialog test\ + "cafe" with an e-acute + " test.txt" is 51 characters (52 UTF-8 bytes). 51 means decoded right; 52 means the e-acute came back as two characters.
+// Run it twice: once choosing things, once pressing Cancel in every dialog.
+use dialogs
+
+rule _show(v Text?) Text
+    v.or("cancelled")
+end
+
+rule _cwd(runner proc.Runner) Text
+    out = "unknown"
+    res = runner.run("cd")
+    when res
+        Pass(r) => out = r.stdout.trim
+        Fail(e) => out = f"unknown ({e})"
+    end
+    out
+end
+
+// What came back must really open, whatever the console draws: exists, first 20 chars, length in characters.
+rule _inspect(path Text, files fs.Files, out io.Out)
+    n = path.len
+    out.print(f"  length: {n} characters")
+    found = files.exists(path)
+    if found
+        out.print("  exists: yes")
+        res = files.read(path)
+        when res
+            Pass(body) =>
+                m = body.len
+                if m > 20
+                    m = 20
+                end
+                head = body[0..m].replace("\n", " ").replace("\r", " ")
+                out.print(f"  read: {head}")
+            Fail(e) => out.print("  read: failed")
+        end
+    else
+        out.print("  exists: no")
+    end
+end
+
+rule main(sys)
+    sys.print("dialogs probe: four real dialogs, one after the other")
+    sys.print("run 1: for the open dialogs pick a file whose path has a space or a non-ASCII character")
+    sys.print("run 1: in the multi-select pick several files (Ctrl or Shift click)")
+    sys.print("run 2: press Cancel in every dialog")
+    d = sys.dialogs
+    before = _cwd(sys.proc)
+    sys.print(f"working folder before: {before}")
+
+    one = d.open_file("Probe: pick one file", [])
+    sys.print(f"open_file: {_show(one)}")
+    if one.is_hold
+        _inspect(one.or(""), sys.files, sys.out)
+    end
+
+    many = d.open_files("Probe: pick several files", [])
+    n = many.len
+    sys.print(f"open_files: {n}")
+    each p from many
+        sys.print(f"  {p}")
+        _inspect(p, sys.files, sys.out)
+    end
+
+    folder = d.pick_folder("Probe: pick a folder")
+    sys.print(f"pick_folder: {_show(folder)}")
+
+    saved = d.save_file("Probe: choose a save name (nothing is written)", "probe.txt", ["txt"])
+    sys.print(f"save_file: {_show(saved)}")
+
+    after = _cwd(sys.proc)
+    sys.print(f"working folder after: {after}")
+    if before == after
+        sys.print("working folder unchanged: yes")
+    else
+        sys.print("working folder unchanged: no")
+    end
+    sys.print("probe done")
+end

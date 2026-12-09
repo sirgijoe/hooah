@@ -60,7 +60,8 @@ typedef enum {
     CAP_MODEL,
     CAP_HTTP,
     CAP_PROC,
-    CAP_JOBS
+    CAP_JOBS,
+    CAP_DIALOGS
 } HuaCapKind;
 
 #define HUA_IMMORTAL 1
@@ -91,6 +92,8 @@ struct HuaCap {
     HuaVal* fake_http;
     HuaVal* fake_procs;
     HuaVal* fake_jobs;
+    HuaVal* fake_dialogs;
+    int64_t dlg_idx[4];
 };
 
 struct HuaList {
@@ -333,6 +336,12 @@ HuaVal hua_http_state(HuaVal cap, HuaVal id);
 HuaVal hua_http_close(HuaVal cap, HuaVal id);
 HuaVal hua_sys_proc(void);
 HuaVal hua_proc_fake(HuaVal cmds);
+HuaVal hua_sys_dialogs(void);
+HuaVal hua_dialogs_fake(HuaVal routes);
+HuaVal hua_dialogs_open_file(HuaVal cap, HuaVal title, HuaVal exts);
+HuaVal hua_dialogs_open_files(HuaVal cap, HuaVal title, HuaVal exts);
+HuaVal hua_dialogs_save_file(HuaVal cap, HuaVal title, HuaVal deflt, HuaVal exts);
+HuaVal hua_dialogs_pick_folder(HuaVal cap, HuaVal title);
 HuaVal hua_sys_jobs(void);
 HuaVal hua_jobs_fake(HuaVal routes);
 HuaVal hua_jobs_copy(HuaVal cap, HuaVal src, HuaVal dst);
