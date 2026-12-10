@@ -765,6 +765,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         end
                     else if bt == "System" and mname in ["env", "read_line"]
                         ty = "Text?"
+                    else if bt == "System" and mname == "app_dir" and args.len == 0
+                        ty = "Text"
                     else if bt == "System" and mname in ["print", "warn"]
                         ty = "Nothing"
                     else if bt == "StdMod:http" and mname == "fake"
@@ -781,6 +783,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text?"
                     else if bt == "dialogs.Picker" and mname == "open_files" and args.len == 2
                         ty = "[Text]"
+                    else if bt == "dialogs.Picker" and mname == "available" and args.len == 0
+                        ty = "Bool"
                     else if bt == "StdMod:hash" and mname in ["sha1", "sha256", "sha512"]
                         ty = "Text"
                     else if bt == "StdMod:base64" and mname == "encode"
@@ -807,6 +811,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Nothing"
                     else if bt == "proc.Runner" and mname in ["run", "run_args"]
                         ty = "proc.Result!Text"
+                    else if bt == "proc.Runner" and mname == "start" and args.len == 3
+                        ty = "Int"
+                    else if bt == "proc.Runner" and mname in ["poll", "state"] and args.len == 1
+                        ty = "Text"
+                    else if bt == "proc.Runner" and mname in ["kill", "close"] and args.len == 1
+                        ty = "Nothing"
                     else if bt == "jobs.Runner" and mname == "copy" and args.len == 2
                         ty = "Int"
                     else if bt == "jobs.Runner" and mname in ["read", "state"] and args.len == 1
@@ -853,11 +863,17 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "ai.Model"
                     else if bt == "StdMod:ai" and mname in ["Unavailable", "BadReply"]
                         ty = "ai.Error"
-                    else if bt == "StdMod:ui" and mname in ["open", "copy"]
+                    else if bt == "StdMod:ui" and mname in ["open", "copy", "clip_set", "place"]
                         ty = "Bool"
+                    else if bt == "StdMod:ui" and mname == "clip_get"
+                        ty = "Text"
+                    else if bt == "StdMod:ui" and mname in ["text_width", "text_fit", "fake_pixel", "mods"]
+                        ty = "Int"
+                    else if bt == "StdMod:ui" and mname in ["geometry", "screens", "fit", "font_metrics"]
+                        ty = "[Int]"
                     else if bt == "StdMod:ui" and mname == "step"
                         ty = "Text"
-                    else if bt == "StdMod:ui" and mname in ["clear", "rect", "box", "text", "glyph", "resizable", "present", "tick"]
+                    else if bt == "StdMod:ui" and mname in ["clear", "rect", "box", "text", "glyph", "resizable", "present", "tick", "fake", "fake_event", "fake_mods", "draw_text"]
                         ty = "Nothing"
                     else if bt == "StdMod:fs" and mname in ["NotFound", "Denied", "BadPath", "Failed"]
                         ty = "fs.Error"
@@ -885,7 +901,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text!fs.Error"
                     else if mname == "replace" and args.len == 2 and (bt == "System" or bt == "fs.Files")
                         ty = "Nothing!fs.Error"
-                    else if mname in ["write", "append", "move", "make_dir", "unzip", "zip"] and (bt == "System" or bt == "fs.Files" or bt == "?")
+                    else if mname in ["write", "append", "append_text", "move", "make_dir", "unzip", "zip"] and (bt == "System" or bt == "fs.Files" or bt == "?")
                         ty = "Nothing!fs.Error"
                     else if mname == "zip_list" and (bt == "System" or bt == "fs.Files" or bt == "?")
                         ty = "[Text]!fs.Error"

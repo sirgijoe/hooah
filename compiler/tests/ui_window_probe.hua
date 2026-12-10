@@ -1,0 +1,73 @@
+// ui_window_probe.hua: hand probe for the real window calls (P3-14a clipboard, P3-18 drop and geometry). Windows only.
+//   .\hua.cmd run compiler\tests\ui_window_probe.hua
+// It opens a resizable window and prints one line per event. Try, in this order:
+//   1. drag one file, then three files at once, then a folder onto the window: one "drop:<path>" line each, whole path.
+//   2. press c: the text "probe clip" goes onto the clipboard; paste it in Notepad. Copy other text, press v: it is printed.
+//   3. move and resize the window, press g: x y w h and maximized are printed. Maximize it, press g again (the
+//      rectangle stays the restored one, maximized = 1).
+//   4. press s: the window is moved far off every screen (place 9000, 9000); it must come back, centred on the main screen.
+//   5. press Enter, Shift+Enter and Ctrl+Enter: key:ENTER, key:SHIFT_ENTER, key:CTRL_ENTER are printed, nothing else.
+//   6. move the pointer over the window, press and drag with the left button, release, move out of the window:
+//      "move:x,y" while up (at most about 60 a second), "drag:x,y" with the button down between "click:x,y" and "up:x,y",
+//      "leave" when the pointer leaves the window (positions are window pixels, like click).
+//   8. modifier keys and double-click: hold Shift, Ctrl or Alt (alone or together) while you click, drag and release: each
+//      "click:/drag:/up:/dclick:" line ends with "mods=n" (1 shift, 2 ctrl, 4 alt, added together: Ctrl+Shift = 3).
+//      Click twice quickly in the same spot: "click:x,y" for the first press, then "click:x,y" and "dclick:x,y" for the
+//      second. A third quick press is a plain "click:" again. Two clicks far apart or slow give no "dclick:".
+//   9. right-click (with and without Ctrl/Shift/Alt held): "rclick:x,y mods=n" is printed. For live resizing use
+//      ui_resize_probe.hua; here a "resize:w,h" line is printed too (only the newest size when several were pending).
+//   The window closes itself after 90 seconds so it can never block Joe's runner.
+//   7. press m: place 100, 100, 900, 600 and maximized. Close the window: the last geometry is printed after it closed.
+use ui
+
+rule _show(g [Int]) Text
+    if g.len == 0
+        return "no window"
+    end
+    f"x={g[0]} y={g[1]} w={g[2]} h={g[3]} maximized={g[4]}"
+end
+
+rule main(sys)
+    ui.resizable()
+    opened = ui.open("ui window probe", 640, 400)
+    if not opened
+        sys.print("window did not open")
+        return
+    end
+    sys.print(f"screens: {ui.screens().join(",")}")
+    started = sys.clock.now_ms
+    running = true
+    while running
+        ev = ui.step(30)
+        if sys.clock.now_ms - started > 90000
+            sys.print("probe timeout: closing")
+            running = false
+        end
+        if ev == "quit"
+            running = false
+        else if ev.starts_with("drop:")
+            sys.print(f"{ev}   (length {ev.len} characters)")
+        else if ev.starts_with("move:") or ev.starts_with("drag:") or ev.starts_with("up:") or ev == "leave" or ev.starts_with("click:") or ev.starts_with("dclick:") or ev.starts_with("rclick:")
+            sys.print(f"{ev} mods={ui.mods()}")
+        else if ev.starts_with("resize:")
+            sys.print(ev)
+        else if ev.starts_with("key:") and ev.contains("ENTER")
+            sys.print(f"{ev}")
+        else if ev == "key:c"
+            ok = ui.clip_set("probe clip")
+            sys.print(f"clip_set: {ok}")
+        else if ev == "key:v"
+            got = ui.clip_get()
+            sys.print(f"clip_get: [{got}]")
+        else if ev == "key:g"
+            sys.print(_show(ui.geometry()))
+        else if ev == "key:s"
+            moved = ui.place(9000, 9000, 800, 600, false)
+            sys.print(f"place off screen: {moved}   now {_show(ui.geometry())}")
+        else if ev == "key:m"
+            moved = ui.place(100, 100, 900, 600, true)
+            sys.print(f"place maximized: {moved}   now {_show(ui.geometry())}")
+        end
+    end
+    sys.print(f"after close: {_show(ui.geometry())}")
+end

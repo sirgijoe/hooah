@@ -1,0 +1,44 @@
+// files_append_text.hua: files.append_text(path, text) -> Nothing fails fs.Error (P3-24), for run files written line by line.
+// Appends for real (the file is never rewritten), makes missing parent folders, and flushes to the system on every call,
+// so a crash loses nothing already written. A fake disk behaves like files.append. A read-only handle is refused.
+>> fs.fake({}).append_text("a/b/run.txt", "x").is_pass
+
+rule _fake() Text
+    f = fs.fake({})
+    one = f.append_text("run.txt", "line one\n")
+    two = f.append_text("run.txt", "line two\n")
+    got = f.read("run.txt").or("<none>")
+    f"{one.is_pass} {two.is_pass} {got.lines.len}"
+end
+
+>> _fake() == "true true 2"
+
+// (a read-only handle, fs.fake_read or files.read_only(dir), is refused at compile time)
+
+rule main(sys)
+    files = sys.files
+    base = sys.env("TEMP").or(sys.env("TMPDIR").or("/tmp"))
+    dir = path.join(path.join(base, "hua_append_text_probe"), "deeper")
+    file = path.join(dir, "run.txt")
+    bad = 0
+    old = files.remove(file)
+    a = files.append_text(file, "line one\n")
+    b = files.append_text(file, "line two\n")
+    c = files.append_text(file, "café\n")
+    got = files.read(file).or("<unreadable>")
+    if not (a.is_pass and b.is_pass and c.is_pass)
+        bad += 1
+        sys.print("FAIL append_text returned a failure")
+    end
+    if not got.starts_with("line one\nline two\n")
+        bad += 1
+        sys.print(f"FAIL content is [{got}]")
+    end
+    gone = files.remove(file)
+    gone2 = files.remove(dir)
+    gone3 = files.remove(path.parent(dir))
+    sys.print(f"files_append_text: {bad} failed")
+    if bad == 0
+        sys.print("files_append_text ok")
+    end
+end

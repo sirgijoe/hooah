@@ -1,0 +1,162 @@
+/* ui_px_logic.c: checks the window event ring, the screen clamp rule and the sizing hit test (P3-21) without a window (the window code itself is Windows-only).
+   Build and run from the repo root:  cc -std=gnu11 -I compiler/runtime compiler/tests/ui_px_logic.c compiler/runtime/hua_rt.c -lm -o build/ui_px_logic && build/ui_px_logic
+   Prints "ui_px_logic ok". Rules: events come out in the order they went in; an event of 1099 bytes fits and one of 1100 is
+   dropped whole (never cut); a full ring drops the newest; the clamp keeps a reachable rectangle and centres an unreachable one. */
+#include <stdio.h>
+#include <string.h>
+#include "hua_rt.h"
+static int bad = 0;
+static void expect(long long got, long long want, const char* what) { if (got != want) { printf("WRONG %s: got %lld, want %lld\n", what, got, want); bad = 1; } }
+int main(void) {
+    char out[1200];
+    expect(hua_px_event_pop(out, sizeof(out)), 0, "empty ring");
+    hua_px_event_push("drop:a"); hua_px_event_push("drop:b");
+    expect(hua_px_event_count(), 2, "two waiting");
+    expect(hua_px_event_pop(out, sizeof(out)) && strcmp(out, "drop:a") == 0, 1, "first in, first out");
+    expect(hua_px_event_pop(out, sizeof(out)) && strcmp(out, "drop:b") == 0, 1, "second");
+    char big[1300];
+    memset(big, 'x', sizeof(big)); big[1099] = 0;
+    hua_px_event_push(big);
+    expect(hua_px_event_pop(out, sizeof(out)) && strlen(out) == 1099, 1, "1099 bytes fit");
+    big[1099] = 'x'; big[1100] = 0;
+    hua_px_event_push(big);
+    expect(hua_px_event_count(), 0, "1100 bytes dropped whole");
+    for (int i = 0; i < 600; i++) { char e[32]; snprintf(e, sizeof(e), "drop:%d", i); hua_px_event_push(e); }
+    expect(hua_px_event_count(), 511, "ring holds 511");
+    int n = 0, ordered = 1;
+    while (hua_px_event_pop(out, sizeof(out))) { char e[32]; snprintf(e, sizeof(e), "drop:%d", n); if (strcmp(e, out)) ordered = 0; n++; }
+    expect(n, 511, "all 511 came out"); expect(ordered, 1, "in order");
+    int64_t scr[8] = { 0, 0, 1920, 1040, 1920, 0, 1280, 1024 };
+    int64_t r[4] = { 5000, 5000, 800, 600 };
+    hua_px_fit_rect(r, scr, 8);
+    expect(r[0], 560, "centred x"); expect(r[1], 220, "centred y");
+    int64_t k[4] = { 2100, 100, 800, 600 };
+    hua_px_fit_rect(k, scr, 8);
+    expect(k[0], 2100, "second screen kept");
+    int64_t z[4] = { 9, 9, 9, 9 };
+    hua_px_fit_rect(z, scr, 0);
+    expect(z[0] + z[1] + z[2] + z[3], 36, "no screens: untouched");
+    int64_t huge[4] = { 9000000000000000000LL, -9000000000000000000LL, 9000000000000000000LL, 1 };
+    hua_px_fit_rect(huge, scr, 8);
+    expect(huge[0] >= 0 && huge[0] + huge[2] <= 1920, 1, "huge values stay on the screen");
+    /* sizing grab zone: window 100,100 to 900,700, border 8 (a 100% screen); codes are the Windows HT values */
+    expect(hua_px_hit_test(500, 400, 100, 100, 900, 700, 8, 0), 0, "middle: no opinion");
+    expect(hua_px_hit_test(100, 400, 100, 100, 900, 700, 8, 0), 10, "left edge");
+    expect(hua_px_hit_test(107, 400, 100, 100, 900, 700, 8, 0), 10, "8th pixel in from the left");
+    expect(hua_px_hit_test(108, 400, 100, 100, 900, 700, 8, 0), 0, "9th pixel in is not a grab");
+    expect(hua_px_hit_test(899, 400, 100, 100, 900, 700, 8, 0), 11, "right edge");
+    expect(hua_px_hit_test(500, 100, 100, 100, 900, 700, 8, 0), 12, "top edge (over the title bar too)");
+    expect(hua_px_hit_test(500, 699, 100, 100, 900, 700, 8, 0), 15, "bottom edge");
+    expect(hua_px_hit_test(100, 100, 100, 100, 900, 700, 8, 0), 13, "top left corner");
+    expect(hua_px_hit_test(110, 103, 100, 100, 900, 700, 8, 0), 13, "corner reaches 16 px along the top");
+    expect(hua_px_hit_test(103, 112, 100, 100, 900, 700, 8, 0), 13, "corner reaches 16 px along the left");
+    expect(hua_px_hit_test(899, 100, 100, 100, 900, 700, 8, 0), 14, "top right corner");
+    expect(hua_px_hit_test(100, 699, 100, 100, 900, 700, 8, 0), 16, "bottom left corner");
+    expect(hua_px_hit_test(899, 699, 100, 100, 900, 700, 8, 0), 17, "bottom right corner");
+    expect(hua_px_hit_test(99, 400, 100, 100, 900, 700, 8, 0), 0, "outside the window");
+    expect(hua_px_hit_test(100, 400, 100, 100, 900, 700, 8, 1), 0, "maximized: no resize");
+    expect(hua_px_hit_test(100, 400, 100, 100, 900, 700, 0, 0), 0, "border 0: no opinion");
+    expect(hua_px_hit_test(115, 400, 100, 100, 900, 700, 16, 0), 10, "200% screen: 16 px border");
+    expect(hua_px_hit_test(111, 400, 100, 100, 900, 700, 12, 0), 10, "150% screen: 12 px border");
+    expect(hua_px_hit_test(-1995, 400, -2000, 100, -1200, 700, 8, 0), 10, "window on a monitor left of the main one");
+    /* Enter key events: Shift+Enter and Ctrl+Enter are not plain Enter (P3-23) */
+    char ek[40];
+    hua_px_enter_event(0, 0, ek, sizeof(ek)); expect(strcmp(ek, "key:ENTER") == 0, 1, "Enter");
+    hua_px_enter_event(1, 0, ek, sizeof(ek)); expect(strcmp(ek, "key:SHIFT_ENTER") == 0, 1, "Shift+Enter");
+    hua_px_enter_event(0, 1, ek, sizeof(ek)); expect(strcmp(ek, "key:CTRL_ENTER") == 0, 1, "Ctrl+Enter");
+    hua_px_enter_event(1, 1, ek, sizeof(ek)); expect(strcmp(ek, "key:CTRL_ENTER") == 0, 1, "Ctrl wins over Shift");
+    /* pointer moves: rate limit, never lose the newest position, drag vs move, no duplicates (P3-20) */
+    PxMove mv; char me[64];
+    memset(&mv, 0, sizeof(mv));
+    expect(hua_px_move_note(&mv, 10, 10, 0, 1000, me, sizeof(me)) && strcmp(me, "move:10,10") == 0, 1, "first move goes at once");
+    expect(hua_px_move_note(&mv, 11, 10, 0, 1005, me, sizeof(me)), 0, "5 ms later: held back");
+    expect(hua_px_move_note(&mv, 12, 10, 0, 1008, me, sizeof(me)), 0, "still held, newest replaces older");
+    expect(hua_px_move_flush(&mv, 1010, 0, me, sizeof(me)), 0, "flush before the interval: nothing");
+    expect(hua_px_move_flush(&mv, 1016, 0, me, sizeof(me)) && strcmp(me, "move:12,10") == 0, 1, "after 16 ms the newest goes");
+    expect(hua_px_move_flush(&mv, 1100, 0, me, sizeof(me)), 0, "nothing pending");
+    expect(hua_px_move_note(&mv, 12, 10, 0, 1200, me, sizeof(me)), 0, "same position again: not repeated");
+    expect(hua_px_move_note(&mv, 12, 10, 1, 1300, me, sizeof(me)) && strcmp(me, "drag:12,10") == 0, 1, "button held: drag, even at the same place");
+    expect(hua_px_move_note(&mv, 20, 30, 1, 1302, me, sizeof(me)), 0, "drag held back too");
+    expect(hua_px_move_flush(&mv, 1303, 1, me, sizeof(me)) && strcmp(me, "drag:20,30") == 0, 1, "forced flush (before up) sends it now");
+    expect(hua_px_move_note(&mv, -5, 400, 0, 1400, me, sizeof(me)) && strcmp(me, "move:-5,400") == 0, 1, "negative coordinates (outside while captured)");
+    hua_px_move_reset(&mv);
+    expect(hua_px_move_note(&mv, -5, 400, 0, 1401, me, sizeof(me)), 1, "after reset the same position goes again");
+    /* modifier keys travel with the event that was produced (P3-20b): popping an event makes its mods the current ones */
+    {
+        char eo[64];
+        hua_px_event_push_m("click:1,1", 5);   /* shift + alt */
+        hua_px_event_push_m("up:1,1", 2);      /* ctrl */
+        hua_px_event_push_m("move:2,2", 0);
+        expect(hua_px_last_mods(), 0, "no event popped yet: mods 0");
+        hua_px_event_pop(eo, sizeof(eo)); expect(hua_px_last_mods(), 5, "click: shift + alt");
+        hua_px_event_pop(eo, sizeof(eo)); expect(hua_px_last_mods(), 2, "up: ctrl (the click's mods are gone)");
+        hua_px_event_pop(eo, sizeof(eo)); expect(hua_px_last_mods(), 0, "move: none");
+        hua_px_event_push("key:a");             /* plain push stamps the fake/default mods */
+        hua_px_set_fake_mods(7);
+        hua_px_event_push("click:3,3");
+        hua_px_event_pop(eo, sizeof(eo)); expect(hua_px_last_mods(), 0, "pushed before fake_mods: 0");
+        hua_px_event_pop(eo, sizeof(eo)); expect(hua_px_last_mods(), 7, "pushed after fake_mods(7): 7");
+        hua_px_set_fake_mods(0);
+        hua_px_event_pop(eo, sizeof(eo)); /* empty: mods stay */
+        expect(hua_px_last_mods(), 7, "empty pop leaves the last mods alone");
+    }
+    /* double-click: second press within the time and the distance; a third press starts over (P3-20b) */
+    {
+        PxClick dc;
+        memset(&dc, 0, sizeof(dc));
+        expect(hua_px_dclick_note(&dc, 50, 50, 1000, 500, 2, 2), 0, "first press is a single click");
+        expect(hua_px_dclick_note(&dc, 51, 49, 1300, 500, 2, 2), 1, "second press 300 ms later, 1 px away: double");
+        expect(hua_px_dclick_note(&dc, 51, 49, 1400, 500, 2, 2), 0, "third press right after a double: single again");
+        expect(hua_px_dclick_note(&dc, 51, 49, 1900, 500, 2, 2), 1, "fourth press within time of the third: double");
+        expect(hua_px_dclick_note(&dc, 10, 10, 2000, 500, 2, 2), 0, "new place: single");
+        expect(hua_px_dclick_note(&dc, 10, 13, 2100, 500, 2, 2), 0, "3 px away (limit 2): single, and it is the new first press");
+        expect(hua_px_dclick_note(&dc, 10, 13, 2600, 500, 2, 2), 1, "exactly 500 ms later: double (limit is inclusive)");
+        expect(hua_px_dclick_note(&dc, 10, 13, 3101, 500, 2, 2), 0, "501 ms after a double: single");
+        expect(hua_px_dclick_note(&dc, 10, 13, 3700, 500, 2, 2), 0, "600 ms later: too slow, single");
+        hua_px_dclick_reset(&dc);
+        expect(hua_px_dclick_note(&dc, 10, 13, 3750, 500, 2, 2), 0, "after reset the press is a first press");
+        expect(hua_px_dclick_note(&dc, 10, 13, 3700, 500, 2, 2), 0, "clock going backwards: single, no crash");
+    }
+    /* resize: only the newest pending size matters (P3-20c); and a manual edge drag computes the window rectangle */
+    {
+        char eo[64]; int rc[4];
+        hua_px_event_push_m("click:1,1", 1);
+        hua_px_event_push_m("resize:100,100", 0);
+        hua_px_event_push_m("move:2,2", 0);
+        hua_px_event_push_m("resize:110,100", 0);
+        hua_px_event_put_latest("resize:", "resize:120,130", 2);
+        expect(hua_px_event_count(), 3, "older pending resizes dropped, newest kept: 3 events");
+        hua_px_event_pop(eo, sizeof(eo)); expect(strcmp(eo, "click:1,1") == 0, 1, "order kept: click first");
+        expect(hua_px_last_mods(), 1, "click mods kept");
+        hua_px_event_pop(eo, sizeof(eo)); expect(strcmp(eo, "move:2,2") == 0, 1, "then move");
+        hua_px_event_pop(eo, sizeof(eo)); expect(strcmp(eo, "resize:120,130") == 0, 1, "newest size last");
+        expect(hua_px_last_mods(), 2, "the new resize carries its own mods");
+        hua_px_event_put_latest("resize:", "resize:5,5", 0);
+        expect(hua_px_event_count(), 1, "none pending: it is just pushed");
+        hua_px_event_pop(eo, sizeof(eo));
+        /* edge drag: window 100,100 .. 500,400; hit codes 10 left, 11 right, 12 top, 13 top-left, 14 top-right, 15 bottom, 16 bottom-left, 17 bottom-right */
+        hua_px_size_rect(11, 100, 100, 500, 400, 30, 99, 200, 150, rc); expect(rc[2], 530, "right edge +30");
+        expect(rc[0] == 100 && rc[1] == 100 && rc[3] == 400, 1, "right edge: others stay");
+        hua_px_size_rect(10, 100, 100, 500, 400, -40, 7, 200, 150, rc); expect(rc[0], 60, "left edge -40 grows");
+        expect(rc[2] == 500 && rc[1] == 100, 1, "left edge: right stays");
+        hua_px_size_rect(10, 100, 100, 500, 400, 390, 0, 200, 150, rc); expect(rc[0], 300, "left edge cannot pass min width (right-200)");
+        hua_px_size_rect(17, 100, 100, 500, 400, -400, -400, 200, 150, rc); expect(rc[2] == 300 && rc[3] == 250, 1, "bottom-right stops at the minimum size");
+        hua_px_size_rect(13, 100, 100, 500, 400, 20, 30, 200, 150, rc); expect(rc[0] == 120 && rc[1] == 130 && rc[2] == 500 && rc[3] == 400, 1, "top-left moves two edges");
+        hua_px_size_rect(12, 100, 100, 500, 400, 50, 500, 200, 150, rc); expect(rc[1] == 250 && rc[0] == 100, 1, "top edge stops at min height, x ignored");
+        hua_px_size_rect(16, 100, 100, 500, 400, -10, 10, 200, 150, rc); expect(rc[0] == 90 && rc[3] == 410, 1, "bottom-left");
+        hua_px_size_rect(14, 100, 100, 500, 400, 10, -10, 200, 150, rc); expect(rc[2] == 510 && rc[1] == 90, 1, "top-right");
+        hua_px_size_rect(15, 100, 100, 500, 400, 99, 25, 200, 150, rc); expect(rc[3] == 425 && rc[2] == 500, 1, "bottom edge");
+    }
+    /* dirname for sys.app_dir (P3-24) */
+    char dn[64];
+    hua_px_dirname("/usr/bin/hua", dn, sizeof(dn)); expect(strcmp(dn, "/usr/bin") == 0, 1, "unix dir");
+    hua_px_dirname("C:\\Users\\Joe\\Hooah\\bin\\hua.exe", dn, sizeof(dn)); expect(strcmp(dn, "C:\\Users\\Joe\\Hooah\\bin") == 0, 1, "windows dir");
+    hua_px_dirname("C:\\hua.exe", dn, sizeof(dn)); expect(strcmp(dn, "C:\\") == 0, 1, "drive root keeps its separator");
+    hua_px_dirname("/hua", dn, sizeof(dn)); expect(strcmp(dn, "/") == 0, 1, "unix root");
+    hua_px_dirname("hua", dn, sizeof(dn)); expect(strcmp(dn, ".") == 0, 1, "no separator");
+    hua_px_dirname("/a//b//c", dn, sizeof(dn)); expect(strcmp(dn, "/a//b") == 0, 1, "double separators inside kept, trailing ones cut");
+    hua_px_dirname("/a/b//c", dn, sizeof(dn)); expect(strcmp(dn, "/a/b") == 0, 1, "separator run before the name");
+    hua_px_dirname("/usr/bin/hua", dn, 5); expect(strcmp(dn, "/usr") == 0, 1, "short buffer cuts, never overruns");
+    if (!bad) printf("ui_px_logic ok\n");
+    return bad;
+}

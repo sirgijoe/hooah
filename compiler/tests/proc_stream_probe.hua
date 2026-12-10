@@ -1,0 +1,95 @@
+// proc_stream_probe.hua: real streaming process check (Linux, macOS and Windows). Prints "proc_stream ok" or the failures.
+//   sh ./hua.sh run compiler/tests/proc_stream_probe.hua      or      .\hua.cmd run .\compiler\tests\proc_stream_probe.hua
+// Checks: merged stdout and stderr in order, exit code, cwd, a program that does not exist, kill of a long program,
+// the rest of the output after the program ended, and a program left running at exit (the runtime kills it).
+rule _check(out io.Out, label Text, ok Bool) Int
+    if ok
+        return 0
+    end
+    out.print(f"FAIL {label}")
+    1
+end
+
+rule _wait_done(r proc.Runner, clock time.Clock, id Int) Text
+    text = ""
+    tries = 0
+    st = r.state(id)
+    while st == "running" and tries < 500
+        text += r.poll(id)
+        clock.sleep(20)
+        tries += 1
+        st = r.state(id)
+    end
+    text += r.poll(id)
+    f"{st}|{text}"
+end
+
+rule main(sys)
+    out = sys.out
+    r = sys.proc
+    clock = sys.clock
+    windows = sys.env("OS").or("") == "Windows_NT"
+    bad = 0
+    // 1. merged output in order and the exit code
+    prog = "sh"
+    args = ["-c", "echo one; echo two 1>&2; echo three; exit 3"]
+    if windows
+        prog = "cmd"
+        args = ["/c", "echo one& echo two 1>&2& echo three& exit /b 3"]
+    end
+    id = r.start(prog, args, "")
+    bad += _check(out, "start gives an id", id > 0)
+    res = _wait_done(r, clock, id)
+    bad += _check(out, f"exit 3 and the three lines in order (got {res})", res.starts_with("done:3|") and res.lines.len >= 3)
+    parts = res.after("|").lines
+    bad += _check(out, "one two three", parts.len >= 3 and parts[0].trim == "one" and parts[1].trim == "two" and parts[2].trim == "three")
+    r.close(id)
+    // 2. cwd
+    if windows
+        id = r.start("cmd", ["/c", "cd"], ".")
+    else
+        id = r.start("pwd", [], "/")
+    end
+    res = _wait_done(r, clock, id)
+    bad += _check(out, f"cwd is used (got {res})", res.starts_with("done:0|") and (windows or res.after("|").trim == "/"))
+    r.close(id)
+    // 3. a program that does not exist and a folder that does not exist
+    bad += _check(out, "missing program gives 0", r.start("hua-no-such-program-xyz", [], "") == 0)
+    bad += _check(out, "missing folder gives 0", r.start(prog, args, "/hua-no-such-folder-xyz") == 0)
+    // 4. kill a long program; output so far is still readable
+    if windows
+        id = r.start("cmd", ["/c", "echo started& ping -n 60 127.0.0.1 >nul"], "")
+    else
+        id = r.start("sh", ["-c", "echo started; sleep 60"], "")
+    end
+    seen = ""
+    tries = 0
+    while not seen.contains("started") and tries < 200
+        seen += r.poll(id)
+        clock.sleep(20)
+        tries += 1
+    end
+    bad += _check(out, "first line arrives while the program still runs", seen.contains("started") and r.state(id) == "running")
+    r.kill(id)
+    bad += _check(out, "killed", r.state(id) == "killed")
+    r.close(id)
+    // 5. a last line without a newline arrives once the program has ended (cmd's "set /p" exits 1, so Windows only needs done:N)
+    if windows
+        id = r.start("cmd", ["/c", "<nul set /p =tail"], "")
+    else
+        id = r.start("sh", ["-c", "printf tail"], "")
+    end
+    res = _wait_done(r, clock, id)
+    bad += _check(out, f"last line without newline (got {res})", res.starts_with("done:") and (windows or res.starts_with("done:0|")) and res.contains("tail"))
+    r.close(id)
+    // 6. left running on purpose: the runtime must kill it at exit (no leak, no orphan)
+    if windows
+        id = r.start("cmd", ["/c", "ping -n 60 127.0.0.1 >nul"], "")
+    else
+        id = r.start("sh", ["-c", "sleep 60"], "")
+    end
+    sys.print(f"proc_stream: {bad} failed")
+    if bad == 0
+        sys.print("proc_stream ok")
+    end
+end

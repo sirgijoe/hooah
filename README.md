@@ -62,6 +62,8 @@ The compiler works on its own. The models are what let an AI write Hooah: small 
 
 > **Beta:** both models are still in training. On the 104-task Val-104 benchmark they pass about 40 (4B) and 44 (9B) of 100 tasks after one repair round, and results at this size are only accurate to about plus or minus 10 points. Details are in the [ledger](./docs/BENCHMARK-LEDGER.md).
 
+**Why Qwen, and training your own:** Qwen3.5 is the base because it scored best of the bases tried so far; the ledger also lists a Gemma 4 12B run (39), and differences this small are within the noise noted above. Its content filters do not touch what Hooah needs. The training data and scripts are in [`training/`](./training), so you can train a model on any base you prefer.
+
 ## Quickstart
 
 ### Windows

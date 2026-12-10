@@ -1,0 +1,35 @@
+// ui_text_probe.hua: hand probe for the scalable text (P3-22). Windows only:  .\hua.cmd run compiler\tests\ui_text_probe.hua
+// Opens a window and draws Inter text at 12, 14, 16, 20, 28 px, regular and bold, accents, Greek, Cyrillic and the old
+// 8x16 font for comparison. Look: smooth edges, even spacing, no colour fringes, nothing outside its line. Close to quit.
+use ui
+
+rule line(y Int, px Int, bold Bool, txt Text) Int
+    ui.draw_text(20, y, px, 15658734, 1579032, bold, txt)
+    m = ui.font_metrics(px, bold)
+    y + m[2] + 4
+end
+
+rule main(sys)
+    ok = ui.open("ui text probe", 760, 520)
+    if not ok
+        sys.print("window did not open")
+        return
+    end
+    ui.clear(1579032)
+    y = 16
+    y = line(y, 12, false, "12 px: The quick brown fox jumps over the lazy dog 0123456789")
+    y = line(y, 14, false, "14 px: The quick brown fox jumps over the lazy dog 0123456789")
+    y = line(y, 16, false, "16 px: Joe is thinking... café naïve")
+    y = line(y, 16, true, "16 px bold: Settings  Files  Tools")
+    y = line(y, 20, false, "20 px: Greek Ωμέγα  Cyrillic Привет")
+    y = line(y, 28, true, "28 px bold: Hooah Joe")
+    ui.text(20, y + 8, 760, 1, 15658734, "old 8x16 bitmap font, kept for code and logs")
+    ui.present()
+    running = true
+    while running
+        ev = ui.step(50)
+        if ev == "quit"
+            running = false
+        end
+    end
+end

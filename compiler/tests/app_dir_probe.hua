@@ -1,0 +1,42 @@
+// app_dir_probe.hua: sys.app_dir() -> Text is the folder holding the running program (UTF-8, no trailing separator;
+// "" if the system will not say). On Windows it is the folder of the compiled .exe, on Linux /proc/self/exe's folder,
+// on macOS _NSGetExecutablePath's. ui.fake(...) makes it answer "/fake/app" so tests of app code get a known folder.
+// Run it:  .\hua.cmd run .\compiler\tests\app_dir_probe.hua   (prints "app_dir ok")
+use ui
+
+rule main(sys)
+    d = sys.app_dir()
+    bad = 0
+    if d == ""
+        sys.print("FAIL app_dir is empty")
+        bad += 1
+    end
+    if d.ends_with("/") or d.ends_with("\\")
+        if d.len > 3
+            sys.print(f"FAIL trailing separator: {d}")
+            bad += 1
+        end
+    end
+    // a file next to the program: the program itself is called like the probe, with or without .exe
+    here = path.join(d, "hua_app_dir_probe.tmp")
+    w = sys.files.write(here, "x")
+    if w.is_fail
+        sys.print(f"note: cannot write into {d} (read-only install is fine)")
+    else
+        if not sys.files.exists(here)
+            sys.print("FAIL a file written in app_dir is not found there")
+            bad += 1
+        end
+        gone = sys.files.remove(here)
+    end
+    ui.fake([0, 0, 1024, 768])
+    if sys.app_dir() != "/fake/app"
+        sys.print("FAIL fake app_dir")
+        bad += 1
+    end
+    sys.print(f"app_dir: {d}")
+    sys.print(f"app_dir: {bad} failed")
+    if bad == 0
+        sys.print("app_dir ok")
+    end
+end

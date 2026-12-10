@@ -1,0 +1,179 @@
+// ui_window_api.hua: the window calls that need no real window, checked with the fake window (P3-14a, P3-18).
+//   ui.fake(screens)         turn on the fake window: [x, y, w, h, x, y, w, h, ...] = the work area of each screen,
+//                            the main screen first ([] = no screens known). Clipboard, geometry and events become fake.
+//   ui.fake_event(txt)       queue an event that ui.step hands out next (a real window queues "drop:<path>" itself)
+//   ui.clip_get() -> Text    the clipboard text, "" when there is none (also on Linux and macOS)
+//   ui.clip_set(txt) -> Bool same as ui.copy
+//   ui.geometry() -> [Int]   [x, y, w, h, maximized 0 or 1] in screen pixels; [] when no window is open
+//   ui.place(x, y, w, h, maximized Bool) -> Bool   moves and sizes the window, clamped by ui.fit first
+//   ui.screens() -> [Int]    the work areas, 4 integers per screen, main screen first
+//   ui.fit(x, y, w, h) -> [Int]   the rectangle a saved position becomes on the screens now there
+// Run on any OS (nothing opens a window): .\hua.cmd test compiler\tests\ui_window_api.hua
+use ui
+
+rule _clip() Text
+    ui.fake([0, 0, 1920, 1040])
+    first = ui.clip_get()
+    ok = ui.clip_set("café line one\nline two")
+    got = ui.clip_get()
+    ok2 = ui.clip_set("")
+    empty = ui.clip_get()
+    f"[{first}]|{ok}|{got}|{ok2}|[{empty}]"
+end
+
+>> _clip() == "[]|true|café line one\nline two|true|[]"
+
+rule _drops() Text
+    ui.fake([0, 0, 1920, 1040])
+    ui.fake_event("drop:C:\\Users\\x\\a b.txt")
+    ui.fake_event("drop:C:\\Users\\x\\café folder")
+    ui.fake_event("key:ENTER")
+    e1 = ui.step(0)
+    e2 = ui.step(0)
+    e3 = ui.step(0)
+    e4 = ui.step(0)
+    f"{e1}|{e2}|{e3}|[{e4}]"
+end
+
+>> _drops() == "drop:C:\\Users\\x\\a b.txt|drop:C:\\Users\\x\\café folder|key:ENTER|[]"
+
+// a full-length path and a drop of 300 files: nothing cut, nothing lost, order kept
+rule _many_drops() Text
+    ui.fake([0, 0, 1920, 1040])
+    long = "C:\\" + "d".pad_start(900, "d") + "\\file.txt"
+    ui.fake_event(f"drop:{long}")
+    each i from 0..300
+        ui.fake_event(f"drop:C:\\f{i}.txt")
+    end
+    e0 = ui.step(0)
+    same = e0 == f"drop:{long}"
+    bad = 0
+    each i from 0..300
+        e = ui.step(0)
+        if e != f"drop:C:\\f{i}.txt"
+            bad += 1
+        end
+    end
+    rest = ui.step(0)
+    f"{same}|{bad}|[{rest}]"
+end
+
+>> _many_drops() == "true|0|[]"
+
+rule _geometry() Text
+    ui.fake([0, 0, 1920, 1040])
+    start = ui.geometry()
+    placed = ui.place(50, 60, 900, 700, true)
+    after = ui.geometry()
+    f"{start.join(",")}|{placed}|{after.join(",")}"
+end
+
+>> _geometry() == "100,100,800,600,0|true|50,60,900,700,1"
+
+// a saved position that is off every screen comes back, centred on the main screen
+rule _off_screen() Text
+    ui.fake([0, 0, 1920, 1040])
+    a = ui.fit(5000, 4000, 800, 600)
+    b = ui.fit(-3000, 100, 800, 600)
+    c = ui.fit(100, 1020, 800, 600)
+    d = ui.fit(100, -50, 800, 600)
+    ok = ui.place(5000, 4000, 800, 600, false)
+    g = ui.geometry()
+    f"{a.join(",")}|{b.join(",")}|{c.join(",")}|{d.join(",")}|{ok}|{g.join(",")}"
+end
+
+>> _off_screen() == "560,220,800,600|560,220,800,600|560,220,800,600|560,220,800,600|true|560,220,800,600,0"
+
+// a position that can be reached stays where it is; a tiny size is raised; too big for the screen is shrunk when moved
+rule _reachable() Text
+    ui.fake([0, 0, 1920, 1040])
+    a = ui.fit(-100, 10, 800, 600)
+    b = ui.fit(200, 200, 10, 10)
+    c = ui.fit(9000, 9000, 4000, 3000)
+    f"{a.join(",")}|{b.join(",")}|{c.join(",")}"
+end
+
+>> _reachable() == "-100,10,800,600|200,200,320,240|0,0,1920,1040"
+
+// two screens: the second one counts, and when it is gone a window saved on it is brought back to the main screen
+rule _two_screens() Text
+    ui.fake([0, 0, 1920, 1040, 1920, 0, 1280, 1024])
+    a = ui.fit(2100, 100, 800, 600)
+    s = ui.screens()
+    ui.fake([0, 0, 1920, 1040])
+    b = ui.fit(2100, 100, 800, 600)
+    f"{a.join(",")}|{s.join(",")}|{b.join(",")}"
+end
+
+>> _two_screens() == "2100,100,800,600|0,0,1920,1040,1920,0,1280,1024|560,220,800,600"
+
+// no screens known: nothing is changed
+rule _no_screens() Text
+    ui.fake([Int]())
+    a = ui.fit(5000, 4000, 10, 10)
+    ui.fake([0, 0, 1920, 1040])
+    a.join(",")
+end
+
+>> _no_screens() == "5000,4000,10,10"
+
+// pointer events (P3-20): "move:x,y" (no button), "drag:x,y" (left button down), "click:x,y" (down), "up:x,y" (released),
+// "leave" (pointer left the window); window pixels, at most about 60 moves a second. The fake feeds them like a window.
+rule _pointer() Text
+    ui.fake([0, 0, 1920, 1040])
+    ui.fake_event("move:10,20")
+    ui.fake_event("click:10,20")
+    ui.fake_event("drag:40,25")
+    ui.fake_event("up:41,25")
+    ui.fake_event("leave")
+    got = [Text]()
+    each i from 0..6
+        got.add(ui.step(0))
+    end
+    got.join("|")
+end
+
+>> _pointer() == "move:10,20|click:10,20|drag:40,25|up:41,25|leave|"
+
+// modifier keys and double-click (P3-20b): ui.mods() answers for the event ui.step returned last (1 shift, 2 ctrl,
+// 4 alt); ui.fake_mods(n) sets what events fed with ui.fake_event from then on carry; "dclick:x,y" follows the second
+// "click:x,y" of a double-click. Mods are 0 under the fake unless ui.fake_mods set them.
+rule _mods() Text
+    ui.fake([0, 0, 1920, 1040])
+    ui.fake_event("click:5,5")
+    ui.fake_mods(1)
+    ui.fake_event("click:6,6")
+    ui.fake_mods(6)
+    ui.fake_event("dclick:6,6")
+    ui.fake_mods(0)
+    ui.fake_event("up:6,6")
+    got = [Text]()
+    each i from 0..4
+        ev = ui.step(0)
+        got.add(f"{ev}={ui.mods()}")
+    end
+    got.join("|")
+end
+
+>> _mods() == "click:5,5=0|click:6,6=1|dclick:6,6=6|up:6,6=0"
+
+// right button (P3-20c): "rclick:x,y" is the right button going down, in window pixels, with ui.mods() like click.
+rule _rclick() Text
+    ui.fake([0, 0, 1920, 1040])
+    ui.fake_mods(2)
+    ui.fake_event("rclick:30,40")
+    ui.fake_mods(0)
+    ui.fake_event("rclick:-3,4")
+    got = [Text]()
+    each i from 0..3
+        ev = ui.step(0)
+        got.add(f"{ev}={ui.mods()}")
+    end
+    got.join("|")
+end
+
+>> _rclick() == "rclick:30,40=2|rclick:-3,4=0|=0"
+
+rule main(sys)
+    sys.print("ui window api: the examples above use the fake window; no window was opened")
+end

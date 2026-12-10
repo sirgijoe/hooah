@@ -779,6 +779,9 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                                 if mname == "env" and args.len == 1
                                     return f"hua_sys_env({_emit_expr(ctx, args[0])})"
                                 end
+                                if mname == "app_dir" and args.len == 0
+                                    return "hua_sys_app_dir()"
+                                end
                                 a0 = _emit_expr(ctx, args[0])
                                 if mname == "print"
                                     return f"(hua_sys_print({a0}), hua_nothing())"
@@ -886,6 +889,51 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             if bname == "ui" and mname == "copy" and args.len == 1
                                 return f"hua_ui_copy({_emit_expr(ctx, args[0])})"
                             end
+                            if bname == "ui" and mname == "clip_set" and args.len == 1
+                                return f"hua_ui_copy({_emit_expr(ctx, args[0])})"
+                            end
+                            if bname == "ui" and mname == "clip_get" and args.len == 0
+                                return "hua_ui_clip_get()"
+                            end
+                            if bname == "ui" and mname == "text_width" and args.len == 3
+                                return f"hua_ui_text_width({_emit_expr(ctx, args[0])}, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.b)"
+                            end
+                            if bname == "ui" and mname == "font_metrics" and args.len == 2
+                                return f"hua_ui_font_metrics(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.b)"
+                            end
+                            if bname == "ui" and mname == "text_fit" and args.len == 4
+                                return f"hua_ui_text_fit({_emit_expr(ctx, args[0])}, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.b, ({_emit_expr(ctx, args[3])}).as.i)"
+                            end
+                            if bname == "ui" and mname == "draw_text" and args.len == 7
+                                return f"(hua_ui_draw_text(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i, ({_emit_expr(ctx, args[3])}).as.i, ({_emit_expr(ctx, args[4])}).as.i, ({_emit_expr(ctx, args[5])}).as.b, {_emit_expr(ctx, args[6])}), hua_nothing())"
+                            end
+                            if bname == "ui" and mname == "fake_pixel" and args.len == 2
+                                return f"hua_ui_fake_pixel(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i)"
+                            end
+                            if bname == "ui" and mname == "geometry" and args.len == 0
+                                return "hua_ui_geometry()"
+                            end
+                            if bname == "ui" and mname == "screens" and args.len == 0
+                                return "hua_ui_screens()"
+                            end
+                            if bname == "ui" and mname == "fit" and args.len == 4
+                                return f"hua_ui_fit(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i, ({_emit_expr(ctx, args[3])}).as.i)"
+                            end
+                            if bname == "ui" and mname == "place" and args.len == 5
+                                return f"hua_ui_place(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i, ({_emit_expr(ctx, args[3])}).as.i, ({_emit_expr(ctx, args[4])}).as.b)"
+                            end
+                            if bname == "ui" and mname == "fake" and args.len == 1
+                                return f"(hua_ui_fake({_emit_expr(ctx, args[0])}), hua_nothing())"
+                            end
+                            if bname == "ui" and mname == "mods" and args.len == 0
+                                return "hua_int(hua_ui_mods())"
+                            end
+                            if bname == "ui" and mname == "fake_mods" and args.len == 1
+                                return f"(hua_ui_fake_mods(({_emit_expr(ctx, args[0])}).as.i), hua_nothing())"
+                            end
+                            if bname == "ui" and mname == "fake_event" and args.len == 1
+                                return f"(hua_ui_fake_event({_emit_expr(ctx, args[0])}), hua_nothing())"
+                            end
                             if bname == "http" and mname == "fake" and args.len == 1
                                 return f"hua_http_fake({_emit_expr(ctx, args[0])})"
                             end
@@ -969,6 +1017,9 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                         if mname == "pick_folder" and args.len == 1
                             return f"hua_dialogs_pick_folder({be}, {_emit_expr(ctx, args[0])})"
                         end
+                        if mname == "available" and args.len == 0
+                            return f"hua_dialogs_available({be})"
+                        end
                     end
                     if mname == "sleep" and args.len == 1 and ctx.prog.exprs[base_id].ty == "time.Clock"
                         return f"(hua_clock_sleep({be}, ({_emit_expr(ctx, args[0])}).as.i), hua_nothing())"
@@ -1012,6 +1063,9 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     if mname == "append" and args.len == 2
                         return f"hua_cap_append({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                     end
+                    if mname == "append_text" and args.len == 2
+                        return f"hua_cap_append_text({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                    end
                     if mname == "remove" and args.len == 1
                         if ctx.prog.exprs[base_id].ty.starts_with("{")
                             bp = _emit_lval_ptr(ctx, base_id)
@@ -1050,6 +1104,12 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     end
                     if mname == "run" and args.len == 1
                         return f"hua_proc_run({be}, {_emit_expr(ctx, args[0])})"
+                    end
+                    if mname == "start" and args.len == 3 and ctx.prog.exprs[base_id].ty == "proc.Runner"
+                        return f"hua_proc_start({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])})"
+                    end
+                    if mname in ["poll", "state", "kill", "close"] and args.len == 1 and ctx.prog.exprs[base_id].ty == "proc.Runner"
+                        return f"hua_proc_{mname}({be}, {_emit_expr(ctx, args[0])})"
                     end
                     if mname == "run_args" and args.len == 3
                         return f"hua_proc_run_args({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])})"

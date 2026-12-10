@@ -1,0 +1,86 @@
+// ui_resize_probe.hua: hand probe for live window resizing (P3-20c). Windows only:  .\hua.cmd run compiler\tests\ui_resize_probe.hua
+// Opens a resizable window that redraws a full-window grid of coloured cells, a size line and a frame counter at EVERY
+// "resize:w,h" event it gets. Try, in this order:
+//   1. drag an edge or a corner slowly, then fast, then out to the full screen: the picture must follow the pointer
+//      (the grid and the numbers change while you drag, not after you let go) and must never turn into a black box;
+//      new area shows the dark background colour for a moment at most.
+//   2. do it at a big size (full screen, a second monitor): no gradual fill-in after the button is released.
+//   3. maximize, restore, drag the title bar: the picture stays whole. Right-click: "rclick:x,y mods=n" is printed.
+//   4. close the window (or wait 90 seconds: it closes itself). It prints the totals: resize events seen, frames drawn,
+//      and the slowest and the average draw time in ms. Fewer events than frames is fine (pending sizes are merged).
+use ui
+
+rule draw(w Int, h Int, frames Int) Nothing
+    ui.clear(1579032)
+    cell = 48
+    y = 0
+    odd = false
+    while y < h
+        x = 0
+        flip = odd
+        while x < w
+            shade = 2631720
+            if flip
+                shade = 3684408
+            end
+            ui.rect(x + 1, y + 1, cell - 2, cell - 2, shade)
+            flip = not flip
+            x = x + cell
+        end
+        odd = not odd
+        y = y + cell
+    end
+    ui.draw_text(16, 12, 20, 15658734, 1579032, true, f"{w} x {h}   frame {frames}")
+    ui.present()
+end
+
+rule main(sys)
+    ui.resizable()
+    opened = ui.open("ui resize probe", 900, 600)
+    if not opened
+        sys.print("window did not open")
+        return
+    end
+    w = 900
+    h = 600
+    frames = 1
+    events = 0
+    slowest = 0
+    total = 0
+    draw(w, h, frames)
+    started = sys.clock.now_ms
+    running = true
+    while running
+        ev = ui.step(30)
+        if sys.clock.now_ms - started > 90000
+            sys.print("probe timeout: closing")
+            running = false
+        end
+        if ev == "quit"
+            running = false
+        else if ev.starts_with("resize:")
+            parts = ev.replace("resize:", "").split(",")
+            w = Int(parts[0]).or(w)
+            h = Int(parts[1]).or(h)
+            events = events + 1
+            frames = frames + 1
+            t0 = sys.clock.now_ms
+            draw(w, h, frames)
+            took = sys.clock.now_ms - t0
+            total = total + took
+            if took > slowest
+                slowest = took
+            end
+            if events % 30 == 0
+                sys.print(f"size {w} x {h}   last draw {took} ms")
+            end
+        else if ev.starts_with("rclick:")
+            sys.print(f"{ev} mods={ui.mods()}")
+        end
+    end
+    avg = 0
+    if events > 0
+        avg = total / events
+    end
+    sys.print(f"resize events {events}, frames {frames}, slowest draw {slowest} ms, average {avg} ms")
+end

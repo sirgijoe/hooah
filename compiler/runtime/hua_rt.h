@@ -321,9 +321,46 @@ void hua_ui_glyph(int64_t x, int64_t y, int64_t scale, int64_t hex, HuaVal rows)
 void hua_ui_resizable(void);
 void hua_ui_present(void);
 HuaVal hua_ui_copy(HuaVal txt);
+HuaVal hua_ui_clip_get(void);
+HuaVal hua_ui_text_width(HuaVal txt, int64_t px, bool bold);
+HuaVal hua_ui_font_metrics(int64_t px, bool bold);
+HuaVal hua_ui_text_fit(HuaVal txt, int64_t px, bool bold, int64_t max_w);
+void hua_ui_draw_text(int64_t x, int64_t y, int64_t px, int64_t fg, int64_t bg, bool bold, HuaVal txt);
+HuaVal hua_ui_fake_pixel(int64_t x, int64_t y);
+HuaVal hua_ui_geometry(void);
+HuaVal hua_ui_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized);
+HuaVal hua_ui_screens(void);
+HuaVal hua_ui_fit(int64_t x, int64_t y, int64_t w, int64_t h);
+void hua_ui_fake(HuaVal screens);
+void hua_ui_fake_event(HuaVal ev);
+typedef struct { int64_t last_ms; int lx, ly, lkind; int pend, px, py, pkind; } PxMove;
+/* double-click detection (P3-20b): the last left press, and whether it can still start a double */
+typedef struct { int64_t t; int x, y, armed; } PxClick;
+int hua_px_dclick_note(PxClick* c, int x, int y, int64_t now_ms, int max_ms, int max_dx, int max_dy);
+void hua_px_dclick_reset(PxClick* c);
+/* modifier keys of an event (1 shift, 2 ctrl, 4 alt): stamped when it is queued, current after it is popped */
+void hua_px_event_push_m(const char* ev, int mods);
+/* queue ev, first dropping every pending event that starts with prefix (the newest wins; order of the rest is kept) */
+void hua_px_event_put_latest(const char* prefix, const char* ev, int mods);
+/* the window rectangle after dragging an edge by (dx, dy): hit is the WM_NCHITTEST code 10..17, out is l, t, r, b */
+void hua_px_size_rect(int hit, int l, int t, int r, int b, int dx, int dy, int minw, int minh, int* out);
+int hua_px_last_mods(void);
+void hua_px_set_fake_mods(int mods);
+int64_t hua_ui_mods(void);
+void hua_ui_fake_mods(int64_t mods);
+int hua_px_move_note(PxMove* m, int x, int y, int down, int64_t now_ms, char* out, size_t cap);
+int hua_px_move_flush(PxMove* m, int64_t now_ms, int force, char* out, size_t cap);
+void hua_px_move_reset(PxMove* m);
+void hua_px_event_push(const char* ev);
+int hua_px_event_pop(char* out, size_t cap);
+int64_t hua_px_event_count(void);
+int hua_px_hit_test(int64_t x, int64_t y, int64_t left, int64_t top, int64_t right, int64_t bottom, int64_t border, int maximized);
+void hua_px_fit_rect(int64_t r[4], const int64_t* screens, int64_t nints);
 
 /* Environment, stdin, proc, http, and regex */
 HuaVal hua_sys_env(HuaVal name);
+HuaVal hua_sys_app_dir(void);
+void hua_px_dirname(const char* path, char* out, size_t cap);
 HuaVal hua_sys_read_line(void);
 HuaVal hua_sys_http(void);
 HuaVal hua_http_fake(HuaVal routes);
@@ -342,6 +379,7 @@ HuaVal hua_dialogs_open_file(HuaVal cap, HuaVal title, HuaVal exts);
 HuaVal hua_dialogs_open_files(HuaVal cap, HuaVal title, HuaVal exts);
 HuaVal hua_dialogs_save_file(HuaVal cap, HuaVal title, HuaVal deflt, HuaVal exts);
 HuaVal hua_dialogs_pick_folder(HuaVal cap, HuaVal title);
+HuaVal hua_dialogs_available(HuaVal cap);
 HuaVal hua_sys_jobs(void);
 HuaVal hua_jobs_fake(HuaVal routes);
 HuaVal hua_jobs_copy(HuaVal cap, HuaVal src, HuaVal dst);
@@ -353,6 +391,13 @@ void hua_clock_sleep(HuaVal cap, int64_t ms);
 void hua_ui_tick(int64_t ms);
 int hua_ui_tick_poll(int64_t now_ms, int ring_empty);
 HuaVal hua_proc_run(HuaVal cap, HuaVal cmd);
+HuaVal hua_proc_start(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd);
+HuaVal hua_proc_poll(HuaVal cap, HuaVal id);
+HuaVal hua_proc_state(HuaVal cap, HuaVal id);
+HuaVal hua_proc_kill(HuaVal cap, HuaVal id);
+HuaVal hua_proc_close(HuaVal cap, HuaVal id);
+HuaVal hua_cap_append_text(HuaVal cap, HuaVal path, HuaVal content);
+int hua_px_enter_event(int shift, int ctrl, char* out, size_t cap);
 HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms);
 HuaVal hua_regex_matches(HuaVal pat, HuaVal txt);
 HuaVal hua_regex_find(HuaVal pat, HuaVal txt);

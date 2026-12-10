@@ -32,6 +32,9 @@ BOOLEAN WINAPI SystemFunction036(PVOID RandomBuffer, ULONG RandomBufferLength);
 #include <dirent.h>
 #include <sys/stat.h>
 #include <signal.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #include <poll.h>
 #endif
 
@@ -1715,6 +1718,41 @@ HuaVal hua_map_values(HuaVal m) {
     return list;
 }
 
+/* Windows paths, names and arguments are UTF-8 inside Hooah and UTF-16 for the system: widen before every path call. */
+#ifdef _WIN32
+static wchar_t* fs_wide(const char* s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s ? s : "", -1, NULL, 0);
+    if (n <= 0) n = 1;
+    wchar_t* w = (wchar_t*)xmalloc((size_t)n * sizeof(wchar_t));
+    MultiByteToWideChar(CP_UTF8, 0, s ? s : "", -1, w, n);
+    return w;
+}
+
+/* UTF-16 to a UTF-8 string from plain malloc (never freed: used for the arguments); NULL on failure. */
+static char* rt_utf8_malloc(const wchar_t* w) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+    if (n <= 0) return NULL;
+    char* b = (char*)malloc((size_t)n);
+    if (!b) return NULL;
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, b, n, NULL, NULL);
+    return b;
+}
+#endif
+
+/* fopen with a UTF-8 path: on Windows widen it and use _wfopen; elsewhere plain fopen. */
+static FILE* rt_fopen(const char* path, const char* mode) {
+#ifdef _WIN32
+    wchar_t* wp = fs_wide(path);
+    wchar_t wm[8] = { 0 };
+    for (int i = 0; i < 7 && mode[i]; i++) wm[i] = (wchar_t)mode[i];
+    FILE* f = _wfopen(wp, wm);
+    xfree(wp);
+    return f;
+#else
+    return fopen(path, mode);
+#endif
+}
+
 /* System */
 static int g_argc = 0;
 static char** g_argv = NULL;
@@ -1722,6 +1760,25 @@ static char** g_argv = NULL;
 void hua_sys_init(int argc, char** argv) {
     g_argc = argc;
     g_argv = argv;
+#ifdef _WIN32
+    /* the C runtime hands main() the arguments in the ANSI code page: rebuild them as UTF-8 from the command line */
+    int wn = 0;
+    LPWSTR* wa = CommandLineToArgvW(GetCommandLineW(), &wn);
+    if (wa && wn > 0) {
+        char** u = (char**)malloc(((size_t)wn + 1) * sizeof(char*));
+        bool ok = u != NULL;
+        for (int i = 0; ok && i < wn; i++) {
+            u[i] = rt_utf8_malloc(wa[i]);
+            if (!u[i]) ok = false;
+        }
+        if (ok) {
+            u[wn] = NULL;
+            g_argc = wn;
+            g_argv = u;
+        }
+    }
+    if (wa) LocalFree(wa);
+#endif
 }
 
 HuaVal hua_sys_args(void) {
@@ -1753,7 +1810,7 @@ void hua_sys_warn(HuaVal v) {
 }
 
 HuaVal hua_sys_read(HuaVal path) {
-    FILE* f = fopen(path.as.t, "rb");
+    FILE* f = rt_fopen(path.as.t, "rb");
     if (!f) {
         HuaVal fv[1] = { path };
         const char* fn[1] = { "path" };
@@ -1776,7 +1833,7 @@ HuaVal hua_sys_read(HuaVal path) {
 }
 
 HuaVal hua_sys_write(HuaVal path, HuaVal content) {
-    FILE* f = fopen(path.as.t, "wb");
+    FILE* f = rt_fopen(path.as.t, "wb");
     if (!f) {
         HuaVal fv[2] = { path, hua_text("cannot write file") };
         const char* fn[2] = { "path", "reason" };
@@ -1788,10 +1845,18 @@ HuaVal hua_sys_write(HuaVal path, HuaVal content) {
 }
 
 HuaVal hua_fs_exists(HuaVal path) {
+#ifdef _WIN32
+    /* a file, as before (a folder was never "exists" here); wide so a non-ASCII name is found */
+    wchar_t* w = fs_wide(path.as.t);
+    DWORD a = GetFileAttributesW(w);
+    xfree(w);
+    return hua_bool(a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY));
+#else
     FILE* f = fopen(path.as.t, "rb");
     if (!f) return hua_bool(false);
     fclose(f);
     return hua_bool(true);
+#endif
 }
 
 static int g_test_pass = 0;
@@ -2078,16 +2143,6 @@ static HuaVal fs_notfound(HuaVal path) {
     return hua_fail(hua_data("fs.NotFound", 0, 1, fn, fv, NULL));
 }
 
-#ifdef _WIN32
-static wchar_t* fs_wide(const char* s) {
-    int n = MultiByteToWideChar(CP_UTF8, 0, s ? s : "", -1, NULL, 0);
-    if (n <= 0) n = 1;
-    wchar_t* w = (wchar_t*)xmalloc((size_t)n * sizeof(wchar_t));
-    MultiByteToWideChar(CP_UTF8, 0, s ? s : "", -1, w, n);
-    return w;
-}
-#endif
-
 static bool fs_dir_exists(const char* d) {
 #ifdef _WIN32
     wchar_t* w = fs_wide(d);
@@ -2196,6 +2251,36 @@ HuaVal hua_cap_append(HuaVal cap, HuaVal path, HuaVal content) {
     HuaVal cur = hua_cap_read(cap, path);
     HuaVal prev = (cur.tag == HUA_RES && cur.as.res.ok) ? *cur.as.res.val : hua_text("");
     return hua_cap_write(cap, path, hua_text_cat(prev, content));
+}
+
+/* append_text: real append (never rewrites the file), parent folders are made, flushed to the OS on every call so a crash
+   loses nothing already written. A fake disk behaves like append. */
+HuaVal hua_cap_append_text(HuaVal cap, HuaVal path, HuaVal content) {
+    if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
+        HuaVal fv[1] = { path };
+        const char* fn[1] = { "path" };
+        return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
+    }
+    if (cap.tag != HUA_CAP || cap.as.cap->fake_files) return hua_cap_append(cap, path, content);
+    HuaVal full = join_rel_path(cap.as.cap->root_dir, path.as.t);
+    const char* fp = full.as.t ? full.as.t : "";
+    const char* slash = NULL;
+    for (const char* q = fp; *q; q++) if (*q == '/' || *q == '\\') slash = q;
+    if (slash && slash > fp) {
+        char* dir = xstrdup(fp);
+        dir[slash - fp] = 0;
+        HuaVal r = real_make_dir(dir, path);
+        xfree(dir);
+        if (r.tag == HUA_RES && !r.as.res.ok) return r;
+    }
+    FILE* f = rt_fopen(fp, "ab");
+    if (!f) return fs_failed(path, "cannot open the file to append");
+    const char* t = (content.tag == HUA_TEXT && content.as.t) ? content.as.t : "";
+    size_t n = strlen(t);
+    bool ok = fwrite(t, 1, n, f) == n && fflush(f) == 0;
+    if (fclose(f) != 0) ok = false;
+    if (!ok) return fs_failed(path, "cannot write to the file");
+    return hua_pass(hua_nothing());
 }
 
 HuaVal hua_cap_remove(HuaVal cap, HuaVal path) {
@@ -3216,21 +3301,577 @@ HuaVal hua_json_parse(HuaVal txt) {
     return hua_pass(v);
 }
 
+/* ---------------------------------------------------------------- window events, geometry, clipboard (portable part)
+   Events from the window (and, in fake mode, from ui.fake_event) wait in one ring of 512 slots of 1100 bytes, so a
+   "drop:<path>" for a full-length Windows path always fits and a drop of many files is not cut. An event that is too
+   long is dropped whole, never cut. ui.fake(screens) turns on a fake window for tests: no real window, clipboard,
+   geometry or screens are touched, ui.step answers only what ui.fake_event queued. */
+#define PX_EV_SLOTS 512
+#define PX_EV_LEN 1100
+static char g_px_ev[PX_EV_SLOTS][PX_EV_LEN];
+static int g_px_evm[PX_EV_SLOTS];          /* modifier keys of each queued event (1 shift, 2 ctrl, 4 alt) */
+static int g_px_head = 0, g_px_tail = 0;
+static int g_px_cur_mods = 0;              /* mods of the event ui.step popped last: what ui.mods() answers */
+static int g_px_fake_mods = 0;             /* what events pushed without explicit mods carry (ui.fake_mods) */
+
+void hua_px_event_push_m(const char* ev, int mods) {
+    if (!ev) return;
+    size_t n = strlen(ev);
+    if (n >= PX_EV_LEN) return;
+    int nxt = (g_px_tail + 1) % PX_EV_SLOTS;
+    if (nxt == g_px_head) return;
+    memcpy(g_px_ev[g_px_tail], ev, n + 1);
+    g_px_evm[g_px_tail] = mods & 7;
+    g_px_tail = nxt;
+}
+
+void hua_px_event_push(const char* ev) { hua_px_event_push_m(ev, g_px_fake_mods); }
+
+void hua_px_event_put_latest(const char* prefix, const char* ev, int mods) {
+    size_t pl = strlen(prefix);
+    int w = g_px_head;                       /* write index of the kept events, stable order */
+    for (int r = g_px_head; r != g_px_tail; r = (r + 1) % PX_EV_SLOTS) {
+        if (strncmp(g_px_ev[r], prefix, pl) == 0) continue;
+        if (r != w) { memcpy(g_px_ev[w], g_px_ev[r], PX_EV_LEN); g_px_evm[w] = g_px_evm[r]; }
+        w = (w + 1) % PX_EV_SLOTS;
+    }
+    g_px_tail = w;
+    hua_px_event_push_m(ev, mods);
+}
+
+/* Dragging a sizing edge or corner (hit 10 left, 11 right, 12 top, 13 top-left, 14 top-right, 15 bottom, 16 bottom-left,
+   17 bottom-right): the moved edges follow the pointer, but never closer to the opposite edge than the minimum size. */
+void hua_px_size_rect(int hit, int l, int t, int r, int b, int dx, int dy, int minw, int minh, int* out) {
+    int left = hit == 10 || hit == 13 || hit == 16, right = hit == 11 || hit == 14 || hit == 17;
+    int top = hit == 12 || hit == 13 || hit == 14, bottom = hit == 15 || hit == 16 || hit == 17;
+    if (left) { l += dx; if (r - l < minw) l = r - minw; }
+    if (right) { r += dx; if (r - l < minw) r = l + minw; }
+    if (top) { t += dy; if (b - t < minh) t = b - minh; }
+    if (bottom) { b += dy; if (b - t < minh) b = t + minh; }
+    out[0] = l; out[1] = t; out[2] = r; out[3] = b;
+}
+
+int hua_px_event_pop(char* out, size_t cap) {
+    if (g_px_head == g_px_tail) return 0;
+    snprintf(out, cap, "%s", g_px_ev[g_px_head]);
+    g_px_cur_mods = g_px_evm[g_px_head];
+    g_px_head = (g_px_head + 1) % PX_EV_SLOTS;
+    return 1;
+}
+
+int hua_px_last_mods(void) { return g_px_cur_mods; }
+void hua_px_set_fake_mods(int mods) { g_px_fake_mods = mods & 7; }
+int64_t hua_ui_mods(void) { return g_px_cur_mods; }
+void hua_ui_fake_mods(int64_t mods) { g_px_fake_mods = (int)(mods & 7); }
+
+/* A left press is a double-click when the one before it was within max_ms and within max_dx/max_dy (both inclusive).
+   After a double the next press starts over (so a third press is a single one), and a press that is not a double
+   becomes the first press of the next pair. A clock that went backwards never makes a double. */
+int hua_px_dclick_note(PxClick* c, int x, int y, int64_t now_ms, int max_ms, int max_dx, int max_dy) {
+    if (c->armed) {
+        int64_t dt = now_ms - c->t;
+        int dx = x - c->x, dy = y - c->y;
+        if (dx < 0) dx = -dx;
+        if (dy < 0) dy = -dy;
+        if (dt >= 0 && dt <= max_ms && dx <= max_dx && dy <= max_dy) { c->armed = 0; return 1; }
+    }
+    c->armed = 1; c->t = now_ms; c->x = x; c->y = y;
+    return 0;
+}
+
+void hua_px_dclick_reset(PxClick* c) { memset(c, 0, sizeof(*c)); }
+
+int64_t hua_px_event_count(void) { return (g_px_tail - g_px_head + PX_EV_SLOTS) % PX_EV_SLOTS; }
+
+/* Put a saved window rectangle r = {x, y, w, h} back where a person can reach it. screens = work areas, 4 integers
+   (x, y, w, h) per screen, the main screen first. Rules: no screens known = nothing changes. Size is at least 320 x 240.
+   A rectangle is reachable when some screen shows at least min(w, 100) x min(h, 40) pixels of it and its top edge is
+   not more than 8 pixels above that screen's top and not lower than 40 pixels above its bottom (so the title bar can
+   be grabbed): a reachable rectangle keeps its position. Anything else (off every screen) is shrunk to fit the main
+   screen and centred on it. */
+#define PX_MIN_W 320
+#define PX_MIN_H 240
+#define PX_FAR 1000000000LL
+static int64_t px_clampi(int64_t v, int64_t lo, int64_t hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+void hua_px_fit_rect(int64_t r[4], const int64_t* scr, int64_t nints) {
+    int64_t n = nints / 4;
+    int64_t first = -1;
+    for (int64_t i = 0; i < n; i++) if (scr[i * 4 + 2] > 0 && scr[i * 4 + 3] > 0) { first = i; break; }
+    if (first < 0) return;
+    int64_t x = px_clampi(r[0], -PX_FAR, PX_FAR), y = px_clampi(r[1], -PX_FAR, PX_FAR);
+    int64_t w = px_clampi(r[2], 0, PX_FAR), h = px_clampi(r[3], 0, PX_FAR);
+    if (w < PX_MIN_W) w = PX_MIN_W;
+    if (h < PX_MIN_H) h = PX_MIN_H;
+    for (int64_t i = 0; i < n; i++) {
+        int64_t sx = scr[i * 4], sy = scr[i * 4 + 1], sw = scr[i * 4 + 2], sh = scr[i * 4 + 3];
+        if (sw <= 0 || sh <= 0) continue;
+        int64_t ox = (x + w < sx + sw ? x + w : sx + sw) - (x > sx ? x : sx);
+        int64_t oy = (y + h < sy + sh ? y + h : sy + sh) - (y > sy ? y : sy);
+        if (ox >= (w < 100 ? w : 100) && oy >= (h < 40 ? h : 40) && y >= sy - 8 && y <= sy + sh - 40) {
+            r[0] = x; r[1] = y; r[2] = w; r[3] = h;
+            return;
+        }
+    }
+    int64_t sx = scr[first * 4], sy = scr[first * 4 + 1], sw = scr[first * 4 + 2], sh = scr[first * 4 + 3];
+    if (w > sw) w = sw;
+    if (h > sh) h = sh;
+    r[0] = sx + (sw - w) / 2; r[1] = sy + (sh - h) / 2; r[2] = w; r[3] = h;
+}
+
+/* Where on the window frame is the point (x, y) (screen pixels) for a window rectangle left/top/right/bottom?
+   Returns the Windows hit-test code for a sizing grab (HTLEFT 10, HTRIGHT 11, HTTOP 12, HTTOPLEFT 13, HTTOPRIGHT 14,
+   HTBOTTOM 15, HTBOTTOMLEFT 16, HTBOTTOMRIGHT 17) or 0 for "no opinion, let the system decide". The grab zone is `border`
+   pixels deep on every edge, inside the rectangle; a corner reaches 2 x border along each edge. A maximized window (or a
+   border of 0) never resizes. */
+int hua_px_hit_test(int64_t x, int64_t y, int64_t left, int64_t top, int64_t right, int64_t bottom, int64_t border, int maximized) {
+    if (maximized || border <= 0 || right <= left || bottom <= top) return 0;
+    if (x < left || x >= right || y < top || y >= bottom) return 0;
+    int64_t corner = border * 2;
+    bool l = x < left + border, r = x >= right - border, t = y < top + border, b = y >= bottom - border;
+    bool lc = x < left + corner, rc = x >= right - corner, tc = y < top + corner, bc = y >= bottom - corner;
+    if ((l && tc) || (t && lc)) return 13;
+    if ((r && tc) || (t && rc)) return 14;
+    if ((l && bc) || (b && lc)) return 16;
+    if ((r && bc) || (b && rc)) return 17;
+    if (l) return 10;
+    if (r) return 11;
+    if (t) return 12;
+    if (b) return 15;
+    return 0;
+}
+
+/* the event text for the Enter key: key:CTRL_ENTER (Ctrl wins), key:SHIFT_ENTER, else key:ENTER */
+int hua_px_enter_event(int shift, int ctrl, char* out, size_t cap) {
+    snprintf(out, cap, "%s", ctrl ? "key:CTRL_ENTER" : (shift ? "key:SHIFT_ENTER" : "key:ENTER"));
+    return 1;
+}
+
+/* Pointer moves (P3-20). Events: "move:x,y" (no button), "drag:x,y" (left button held), "up:x,y" (left button released),
+   "leave" (pointer left the window), next to the old "click:x,y" (left button went down). x, y are window pixels. At most
+   one move/drag every PX_MOVE_MS (16 ms, about 60 a second); the newest position is never lost: it waits in `pend` and is
+   sent by the next step after the interval, or just before an up / click / leave. The same position twice in a row is
+   not sent twice. */
+#define PX_MOVE_MS 16
+
+static void px_move_fmt(char* out, size_t cap, int kind, int x, int y) {
+    snprintf(out, cap, "%s:%d,%d", kind == 2 ? "drag" : "move", x, y);
+}
+
+/* a new pointer position: returns 1 and the event text when it should go out now, else keeps it pending (returns 0) */
+int hua_px_move_note(PxMove* m, int x, int y, int down, int64_t now_ms, char* out, size_t cap) {
+    int kind = down ? 2 : 1;
+    if (m->lkind == kind && m->lx == x && m->ly == y && !m->pend) return 0;
+    if (m->last_ms != 0 && now_ms - m->last_ms < PX_MOVE_MS) { m->pend = 1; m->px = x; m->py = y; m->pkind = kind; return 0; }
+    m->pend = 0; m->last_ms = now_ms ? now_ms : 1; m->lx = x; m->ly = y; m->lkind = kind;
+    px_move_fmt(out, cap, kind, x, y);
+    return 1;
+}
+
+/* the waiting position, if the interval has passed (force = 1: whatever the time, used before up / click / leave) */
+int hua_px_move_flush(PxMove* m, int64_t now_ms, int force, char* out, size_t cap) {
+    if (!m->pend) return 0;
+    if (!force && now_ms - m->last_ms < PX_MOVE_MS) return 0;
+    m->pend = 0; m->last_ms = now_ms ? now_ms : 1; m->lx = m->px; m->ly = m->py; m->lkind = m->pkind;
+    px_move_fmt(out, cap, m->pkind, m->px, m->py);
+    return 1;
+}
+
+/* forget the old position (pointer left the window or a new window opened) */
+void hua_px_move_reset(PxMove* m) { memset(m, 0, sizeof(*m)); }
+
+static bool g_px_fake = false;
+static int64_t g_px_fgeo[5] = { 100, 100, 800, 600, 0 };
+static int64_t g_px_fscr[64];
+static int64_t g_px_fscr_n = 0;
+static char* g_px_fclip = NULL;
+
+static void px_fb_reset(void);
+void hua_ui_fake(HuaVal screens) {
+    g_px_fake = true;
+    g_px_fscr_n = 0;
+    if (screens.tag == HUA_LIST) {
+        for (int64_t i = 0; i + 3 < screens.as.l->len && g_px_fscr_n + 4 <= 64; i += 4) {
+            for (int k = 0; k < 4; k++) {
+                HuaVal v = screens.as.l->items[i + k];
+                g_px_fscr[g_px_fscr_n++] = v.tag == HUA_INT ? v.as.i : 0;
+            }
+        }
+    }
+    g_px_fgeo[0] = 100; g_px_fgeo[1] = 100; g_px_fgeo[2] = 800; g_px_fgeo[3] = 600; g_px_fgeo[4] = 0;
+    free(g_px_fclip);
+    g_px_fclip = NULL;
+    g_px_head = g_px_tail = 0;
+    g_px_cur_mods = 0;
+    g_px_fake_mods = 0;
+    px_fb_reset();
+}
+
+void hua_ui_fake_event(HuaVal ev) {
+    hua_px_event_push(ev.tag == HUA_TEXT && ev.as.t ? ev.as.t : "");
+}
+
+/* The folder part of a file path, without a trailing separator ("/" and "C:\\" keep theirs; no separator = ".").
+   Both / and \\ separate, so it also works on a Windows path produced elsewhere. */
+void hua_px_dirname(const char* path, char* out, size_t cap) {
+    size_t n = strlen(path), k = n;
+    while (k > 0 && path[k - 1] != '/' && path[k - 1] != '\\') k--;
+    if (k == 0) { snprintf(out, cap, "."); return; }
+    size_t e = k;                                   /* the directory is path[0..e) minus trailing separators */
+    while (e > 1 && (path[e - 1] == '/' || path[e - 1] == '\\')) e--;
+    if (e == 1 && (path[0] == '/' || path[0] == '\\')) e = 1;
+    else if (e == 2 && path[1] == ':') e = 3 <= n ? 3 : 2;   /* "C:\\" keeps its separator */
+    if (e + 1 > cap) e = cap - 1;
+    memcpy(out, path, e);
+    out[e] = 0;
+}
+
+/* sys.app_dir(): the folder holding the running program (UTF-8, no trailing separator); "" if the system will not say.
+   With the fake window on (ui.fake) it answers "/fake/app", so tests of app code get a known folder. */
+HuaVal hua_sys_app_dir(void) {
+    if (g_px_fake) return hua_text("/fake/app");
+    char* full = NULL;
+#ifdef _WIN32
+    DWORD cap = 512;
+    wchar_t* w = NULL;
+    for (;;) {
+        w = (wchar_t*)xmalloc(cap * sizeof(wchar_t));
+        DWORD got = GetModuleFileNameW(NULL, w, cap);
+        if (got == 0) { xfree(w); return hua_text(""); }
+        if (got < cap) break;
+        xfree(w);
+        if (cap >= 32768) return hua_text("");
+        cap *= 4;
+    }
+    full = rt_utf8_malloc(w);
+    xfree(w);
+#elif defined(__APPLE__)
+    uint32_t sz = 0;
+    _NSGetExecutablePath(NULL, &sz);
+    char* raw = (char*)xmalloc((size_t)sz + 1);
+    if (_NSGetExecutablePath(raw, &sz) == 0) {
+        char* rp = realpath(raw, NULL);
+        full = rp ? rp : strdup(raw);
+    }
+    xfree(raw);
+#else
+    size_t cap = 512;
+    for (;;) {
+        char* b = (char*)xmalloc(cap + 1);
+        ssize_t r = readlink("/proc/self/exe", b, cap);
+        if (r < 0) { xfree(b); return hua_text(""); }
+        if ((size_t)r < cap) { b[r] = 0; full = strdup(b); xfree(b); break; }
+        xfree(b);
+        cap *= 4;
+    }
+#endif
+    if (!full) return hua_text("");
+    char* dir = (char*)xmalloc(strlen(full) + 3);
+    hua_px_dirname(full, dir, strlen(full) + 3);
+    HuaVal out = hua_text(dir);
+    xfree(dir);
+    free(full);
+    return out;
+}
+
+static HuaVal px_int_list(const int64_t* v, int64_t n) {
+    HuaVal l = hua_list_new();
+    for (int64_t i = 0; i < n; i++) hua_list_add(&l, hua_int(v[i]));
+    return l;
+}
+
+
+/* ---------------------------------------------------------------- scalable text (stb_truetype + embedded Inter)
+   ui.text_width, ui.font_metrics, ui.text_fit, ui.draw_text, ui.fake_pixel. Inter Regular and SemiBold (SIL OFL 1.1, see
+   fonts/OFL-Inter.txt) are embedded as hua_font_data.h and rasterized with stb_truetype.h (public domain). Sizes are CSS
+   style pixel sizes (em height). A run is rendered into a software buffer: the caller gives the text colour AND the flat
+   background colour behind it, each glyph's coverage mixes the two (integer, deterministic), and the finished block is
+   copied to the window in one call. The old 8x16 ui.text / ui.glyph stay as they were (code, logs, fallback).
+   Compile with -DHUA_NO_FONT to leave all of this out (the calls then measure and draw nothing). */
+#ifndef HUA_NO_FONT
+#define STB_TRUETYPE_IMPLEMENTATION
+#define STBTT_STATIC
+#include "stb_truetype.h"
+#include "hua_font_data.h"
+
+static stbtt_fontinfo g_ft[2];
+static bool g_ft_ready[2] = { false, false };
+
+static stbtt_fontinfo* ft_get(bool bold) {
+    int k = bold ? 1 : 0;
+    if (!g_ft_ready[k]) {
+        const unsigned char* d = bold ? hua_font_bold : hua_font_regular;
+        if (!stbtt_InitFont(&g_ft[k], d, stbtt_GetFontOffsetForIndex(d, 0))) return NULL;
+        g_ft_ready[k] = true;
+    }
+    return &g_ft[k];
+}
+
+typedef struct { int font; int px; int glyph; unsigned char* bmp; int w, h, xoff, yoff; bool used; } FtGlyph;
+#define FT_CACHE 2048
+static FtGlyph g_ftc[FT_CACHE];
+static int g_ftc_n = 0;
+
+static void ft_cache_clear(void) {
+    for (int i = 0; i < FT_CACHE; i++) {
+        if (g_ftc[i].used && g_ftc[i].bmp) stbtt_FreeBitmap(g_ftc[i].bmp, NULL);
+        g_ftc[i].used = false;
+        g_ftc[i].bmp = NULL;
+    }
+    g_ftc_n = 0;
+}
+
+static FtGlyph* ft_glyph(bool bold, int px, int glyph, float scale) {
+    if (g_ftc_n * 4 >= FT_CACHE * 3) ft_cache_clear();
+    unsigned h = ((unsigned)glyph * 2654435761u) ^ ((unsigned)px * 40503u) ^ (bold ? 0x9e3779b1u : 0);
+    for (unsigned i = 0; i < FT_CACHE; i++) {
+        FtGlyph* g = &g_ftc[(h + i) % FT_CACHE];
+        if (!g->used) {
+            stbtt_fontinfo* f = ft_get(bold);
+            g->used = true; g->font = bold ? 1 : 0; g->px = px; g->glyph = glyph;
+            g->bmp = stbtt_GetGlyphBitmap(f, scale, scale, glyph, &g->w, &g->h, &g->xoff, &g->yoff);
+            if (!g->bmp) { g->w = 0; g->h = 0; }
+            g_ftc_n++;
+            return g;
+        }
+        if (g->font == (bold ? 1 : 0) && g->px == px && g->glyph == glyph) return g;
+    }
+    return NULL;
+}
+
+static int ft_clamp_px(int64_t px) { return px < 4 ? 4 : (px > 200 ? 200 : (int)px); }
+
+/* next UTF-8 code point; bad bytes give U+FFFD and advance one byte */
+static int ft_next(const char** pp) {
+    const unsigned char* p = (const unsigned char*)*pp;
+    int c = p[0], n = 0, cp = 0xFFFD;
+    if (c < 0x80) { cp = c; n = 1; }
+    else if (c >= 0xC2 && c < 0xE0 && (p[1] & 0xC0) == 0x80) { cp = ((c & 0x1F) << 6) | (p[1] & 0x3F); n = 2; }
+    else if (c >= 0xE0 && c < 0xF0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80) { cp = ((c & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F); n = 3; }
+    else if (c >= 0xF0 && c < 0xF5 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80 && (p[3] & 0xC0) == 0x80) { cp = ((c & 0x07) << 18) | ((p[1] & 0x3F) << 12) | ((p[2] & 0x3F) << 6) | (p[3] & 0x3F); n = 4; }
+    else n = 1;
+    *pp += n;
+    return cp;
+}
+
+/* Lay out a run: pen positions (rounded, pixels) of each glyph into gx[] (cap entries), returns the glyph count, and the
+   total width in *w. Tabs and newlines count as a space. */
+#define FT_MAXG 4096
+static int g_ft_end[FT_MAXG];   /* pixel position after each laid-out glyph (the single UI thread owns it) */
+static int ft_layout(const char* s, bool bold, int px, int* gid, int* gx, int* w) {
+    stbtt_fontinfo* f = ft_get(bold);
+    *w = 0;
+    if (!f) return 0;
+    float scale = stbtt_ScaleForMappingEmToPixels(f, (float)px);
+    float pen = 0;
+    int n = 0, prev = 0;
+    while (*s && n < FT_MAXG) {
+        int cp = ft_next(&s);
+        if (cp == '\t' || cp == '\n' || cp == '\r') cp = ' ';
+        int g = stbtt_FindGlyphIndex(f, cp);
+        if (prev && g) pen += scale * (float)stbtt_GetGlyphKernAdvance(f, prev, g);
+        int adv = 0, lsb = 0;
+        stbtt_GetGlyphHMetrics(f, g, &adv, &lsb);
+        gid[n] = g;
+        gx[n] = (int)floorf(pen + 0.5f);
+        pen += scale * (float)adv;
+        g_ft_end[n] = (int)floorf(pen + 0.5f);
+        prev = g;
+        n++;
+    }
+    *w = (int)floorf(pen + 0.5f);
+    return n;
+}
+
+HuaVal hua_ui_text_width(HuaVal txt, int64_t px, bool bold) {
+    const char* s = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
+    int gid[FT_MAXG], gx[FT_MAXG], w;
+    ft_layout(s, bold, ft_clamp_px(px), gid, gx, &w);
+    return hua_int(w);
+}
+
+/* [ascent, descent, line height] in pixels, all positive */
+HuaVal hua_ui_font_metrics(int64_t px, bool bold) {
+    HuaVal l = hua_list_new();
+    stbtt_fontinfo* f = ft_get(bold);
+    int a = 0, d = 0, g = 0;
+    if (f) {
+        float scale = stbtt_ScaleForMappingEmToPixels(f, (float)ft_clamp_px(px));
+        stbtt_GetFontVMetrics(f, &a, &d, &g);
+        int asc = (int)ceilf(scale * (float)a), des = (int)ceilf(scale * (float)(-d)), gap = (int)floorf(scale * (float)g + 0.5f);
+        hua_list_add(&l, hua_int(asc));
+        hua_list_add(&l, hua_int(des));
+        hua_list_add(&l, hua_int(asc + des + gap));
+    } else {
+        hua_list_add(&l, hua_int(0)); hua_list_add(&l, hua_int(0)); hua_list_add(&l, hua_int(0));
+    }
+    return l;
+}
+
+/* how many characters (code points) of txt fit in max_w pixels */
+HuaVal hua_ui_text_fit(HuaVal txt, int64_t px, bool bold, int64_t max_w) {
+    const char* s = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
+    int gid[FT_MAXG], gx[FT_MAXG], w;
+    int p = ft_clamp_px(px);
+    int n = ft_layout(s, bold, p, gid, gx, &w);
+    stbtt_fontinfo* f = ft_get(bold);
+    if (!f || n == 0) return hua_int(0);
+    int fit = 0;
+    for (int i = 0; i < n; i++) {
+        if (g_ft_end[i] > max_w) break;
+        fit = i + 1;
+    }
+    return hua_int(fit);
+}
+
+#define PX_FAKE_W 1024
+#define PX_FAKE_H 768
+static uint32_t* g_px_fb = NULL;
+static void px_blit(int64_t x, int64_t y, int w, int h, const uint32_t* rgb);
+
+void hua_ui_draw_text(int64_t x, int64_t y, int64_t px, int64_t fg, int64_t bg, bool bold, HuaVal txt) {
+    const char* s = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
+    int p = ft_clamp_px(px);
+    stbtt_fontinfo* f = ft_get(bold);
+    if (!f || !*s) return;
+    int* gid = (int*)xmalloc(sizeof(int) * FT_MAXG);
+    int* gx = (int*)xmalloc(sizeof(int) * FT_MAXG);
+    int w = 0;
+    int n = ft_layout(s, bold, p, gid, gx, &w);
+    HuaVal m = hua_ui_font_metrics(p, bold);
+    int asc = (int)m.as.l->items[0].as.i, lh = (int)m.as.l->items[2].as.i;
+    int bh = lh > 0 ? lh : p;
+    if (w > 8192) w = 8192;
+    if (w <= 0 || bh <= 0) { xfree(gid); xfree(gx); return; }
+    uint32_t* buf = (uint32_t*)xmalloc(sizeof(uint32_t) * (size_t)w * (size_t)bh);
+    uint32_t bgc = (uint32_t)(bg & 0xFFFFFF), fgc = (uint32_t)(fg & 0xFFFFFF);
+    for (size_t i = 0; i < (size_t)w * (size_t)bh; i++) buf[i] = bgc;
+    float scale = stbtt_ScaleForMappingEmToPixels(f, (float)p);
+    int fr = (fgc >> 16) & 255, fgg = (fgc >> 8) & 255, fb = fgc & 255;
+    int br = (bgc >> 16) & 255, bgg = (bgc >> 8) & 255, bb = bgc & 255;
+    for (int i = 0; i < n; i++) {
+        FtGlyph* g = ft_glyph(bold, p, gid[i], scale);
+        if (!g || !g->bmp) continue;
+        for (int row = 0; row < g->h; row++) {
+            int yy = asc + g->yoff + row;
+            if (yy < 0 || yy >= bh) continue;
+            for (int col = 0; col < g->w; col++) {
+                int xx = gx[i] + g->xoff + col;
+                if (xx < 0 || xx >= w) continue;
+                int c = g->bmp[row * g->w + col];
+                if (!c) continue;
+                uint32_t cur = buf[(size_t)yy * w + xx];
+                int cr = (cur >> 16) & 255, cg = (cur >> 8) & 255, cb = cur & 255;
+                /* glyphs that overlap add their coverage on top of what is there */
+                cr += ((fr - cr) * c + (fr >= cr ? 127 : -127)) / 255;
+                cg += ((fgg - cg) * c + (fgg >= cg ? 127 : -127)) / 255;
+                cb += ((fb - cb) * c + (fb >= cb ? 127 : -127)) / 255;
+                (void)br; (void)bgg; (void)bb;
+                buf[(size_t)yy * w + xx] = ((uint32_t)cr << 16) | ((uint32_t)cg << 8) | (uint32_t)cb;
+            }
+        }
+    }
+    if (g_px_fake) {
+        if (!g_px_fb) { g_px_fb = (uint32_t*)calloc((size_t)PX_FAKE_W * PX_FAKE_H, sizeof(uint32_t)); }
+        if (g_px_fb) {
+            for (int row = 0; row < bh; row++) {
+                int64_t yy = y + row;
+                if (yy < 0 || yy >= PX_FAKE_H) continue;
+                for (int col = 0; col < w; col++) {
+                    int64_t xx = x + col;
+                    if (xx < 0 || xx >= PX_FAKE_W) continue;
+                    g_px_fb[yy * PX_FAKE_W + xx] = buf[(size_t)row * w + col] | 0x1000000u;
+                }
+            }
+        }
+    } else {
+        px_blit(x, y, w, bh, buf);
+    }
+    xfree(buf); xfree(gid); xfree(gx);
+}
+
+/* 0xRRGGBB of a pixel drawn by ui.draw_text on the fake window, -1 when nothing was drawn there (or outside) */
+HuaVal hua_ui_fake_pixel(int64_t x, int64_t y) {
+    if (!g_px_fb || x < 0 || y < 0 || x >= PX_FAKE_W || y >= PX_FAKE_H) return hua_int(-1);
+    uint32_t v = g_px_fb[y * PX_FAKE_W + x];
+    return hua_int((v & 0x1000000u) ? (int64_t)(v & 0xFFFFFF) : -1);
+}
+#else
+HuaVal hua_ui_text_width(HuaVal txt, int64_t px, bool bold) { (void)txt; (void)px; (void)bold; return hua_int(0); }
+HuaVal hua_ui_font_metrics(int64_t px, bool bold) { (void)px; (void)bold; return hua_list_new(); }
+HuaVal hua_ui_text_fit(HuaVal txt, int64_t px, bool bold, int64_t max_w) { (void)txt; (void)px; (void)bold; (void)max_w; return hua_int(0); }
+void hua_ui_draw_text(int64_t x, int64_t y, int64_t px, int64_t fg, int64_t bg, bool bold, HuaVal txt) { (void)x; (void)y; (void)px; (void)fg; (void)bg; (void)bold; (void)txt; }
+HuaVal hua_ui_fake_pixel(int64_t x, int64_t y) { (void)x; (void)y; return hua_int(-1); }
+static void px_blit(int64_t x, int64_t y, int w, int h, const uint32_t* rgb) { (void)x; (void)y; (void)w; (void)h; (void)rgb; }
+#endif
+
+#ifndef HUA_NO_FONT
+static void px_fb_reset(void) { free(g_px_fb); g_px_fb = NULL; }
+#else
+static void px_fb_reset(void) {}
+#endif
+
+/* the main screen's work area first, then the others (Windows lists them; elsewhere unknown = empty) */
+static int64_t px_real_screens(int64_t* out, int64_t cap);
+
+static int64_t px_screens_now(int64_t* out, int64_t cap) {
+    if (g_px_fake) {
+        int64_t n = g_px_fscr_n < cap ? g_px_fscr_n : cap;
+        for (int64_t i = 0; i < n; i++) out[i] = g_px_fscr[i];
+        return n;
+    }
+    return px_real_screens(out, cap);
+}
+
+HuaVal hua_ui_screens(void) {
+    int64_t s[64];
+    int64_t n = px_screens_now(s, 64);
+    return px_int_list(s, n);
+}
+
+HuaVal hua_ui_fit(int64_t x, int64_t y, int64_t w, int64_t h) {
+    int64_t s[64], r[4] = { x, y, w, h };
+    int64_t n = px_screens_now(s, 64);
+    hua_px_fit_rect(r, s, n);
+    return px_int_list(r, 4);
+}
+
 #ifdef _WIN32
 static HWND g_ui_hwnd = NULL;
 static HDC g_ui_memdc = NULL;
 static HBITMAP g_ui_bmp = NULL;
 static int g_ui_w = 0, g_ui_h = 0;
-static char g_ui_events[64][256];
+static int g_ui_cw = 0, g_ui_ch = 0;          /* the size the back buffer really has (>= g_ui_w, g_ui_h; it only grows) */
+static COLORREF g_ui_bg_ref = RGB(32, 32, 32); /* the last colour ui.clear used: fills what a resize exposes, never black */
+static int g_rs_hit = 0;                        /* sizing edge being dragged by us (10..17) or 0 */
+static RECT g_rs_rect;
+static POINT g_rs_pt;
 static int g_ui_resizable = 0;
+static PxMove g_px_mv;
+static PxClick g_px_dc;
+static bool g_px_tracking = false;
 static wchar_t g_ui_hi = 0;
-static int g_ui_ev_head = 0, g_ui_ev_tail = 0;
 
-static void ui_push_event(const char* ev) {
-    int nxt = (g_ui_ev_tail + 1) % 64;
-    if (nxt == g_ui_ev_head) return;
-    snprintf(g_ui_events[g_ui_ev_tail], 256, "%s", ev);
-    g_ui_ev_tail = nxt;
+/* the modifier keys as Windows sees them while it handles the message being processed */
+static int ui_mods_live(void) {
+    return ((GetKeyState(VK_SHIFT) & 0x8000) ? 1 : 0) | ((GetKeyState(VK_CONTROL) & 0x8000) ? 2 : 0) | ((GetKeyState(VK_MENU) & 0x8000) ? 4 : 0);
+}
+static void ui_push_event(const char* ev) { hua_px_event_push_m(ev, ui_mods_live()); }
+
+/* the window's last normal (not maximized, not minimized) rectangle in screen pixels, and whether it is maximized;
+   kept up to date as the window moves, so it is still known after the window has closed */
+static int64_t g_px_norm[4];
+static bool g_px_have = false, g_px_max = false;
+static void px_win_note(HWND h) {
+    if (!h) return;
+    if (IsZoomed(h)) { g_px_max = true; return; }
+    if (IsIconic(h)) return;
+    RECT r;
+    if (!GetWindowRect(h, &r)) return;
+    g_px_norm[0] = r.left; g_px_norm[1] = r.top;
+    g_px_norm[2] = r.right - r.left; g_px_norm[3] = r.bottom - r.top;
+    g_px_have = true;
+    g_px_max = false;
 }
 
 static COLORREF ui_colorref(int64_t hex) {
@@ -3300,25 +3941,98 @@ static int ui_dpi_percent(HWND hwnd) {
 static LRESULT CALLBACK hua_ui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_DROPFILES: {
+            /* one "drop:<path>" event per dropped file or folder, in the order Windows lists them, any path length */
             HDROP hd = (HDROP)wp;
             UINT cnt = DragQueryFileW(hd, 0xFFFFFFFFu, NULL, 0);
-            for (UINT i = 0; i < cnt && i < 4; i++) {
-                wchar_t w[1024];
-                UINT n = DragQueryFileW(hd, i, w, 1024);
-                if (n == 0) continue;
-                char u[1024];
-                int k = WideCharToMultiByte(CP_UTF8, 0, w, -1, u, (int)sizeof(u), NULL, NULL);
-                if (k <= 0 || k > 240) continue;
-                char ev[256];
-                snprintf(ev, sizeof(ev), "drop:%s", u);
-                ui_push_event(ev);
+            for (UINT i = 0; i < cnt; i++) {
+                UINT need = DragQueryFileW(hd, i, NULL, 0);
+                if (need == 0) continue;
+                wchar_t* w = (wchar_t*)xmalloc(((size_t)need + 1) * sizeof(wchar_t));
+                DragQueryFileW(hd, i, w, need + 1);
+                int k = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+                if (k > 1) {
+                    char* ev = (char*)xmalloc((size_t)k + 8);
+                    memcpy(ev, "drop:", 5);
+                    WideCharToMultiByte(CP_UTF8, 0, w, -1, ev + 5, k, NULL, NULL);
+                    ui_push_event(ev);
+                    xfree(ev);
+                }
+                xfree(w);
             }
             DragFinish(hd);
             return 0;
         }
+        case WM_MOVE:
+            px_win_note(hwnd);
+            return 0;
+        case WM_NCHITTEST: {
+            /* a comfortable sizing border (8 px at 100%, scaled with the screen) even where Windows 11 draws a thin one */
+            if (g_ui_resizable && !IsIconic(hwnd)) {
+                RECT wr;
+                if (GetWindowRect(hwnd, &wr)) {
+                    int64_t border = (8 * (int64_t)ui_dpi_percent(hwnd)) / 100;
+                    int hit = hua_px_hit_test((int)(short)LOWORD(lp), (int)(short)HIWORD(lp), wr.left, wr.top, wr.right, wr.bottom, border, IsZoomed(hwnd) ? 1 : 0);
+                    if (hit) return hit;
+                }
+            }
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
+        case WM_MOUSEMOVE: {
+            char buf[64];
+            int x = (int)(short)LOWORD(lp), y = (int)(short)HIWORD(lp);
+            if (g_rs_hit) {
+                POINT p;
+                int rc[4];
+                GetCursorPos(&p);
+                hua_px_size_rect(g_rs_hit, (int)g_rs_rect.left, (int)g_rs_rect.top, (int)g_rs_rect.right, (int)g_rs_rect.bottom,
+                                 (int)(p.x - g_rs_pt.x), (int)(p.y - g_rs_pt.y), GetSystemMetrics(SM_CXMINTRACK), GetSystemMetrics(SM_CYMINTRACK), rc);
+                SetWindowPos(hwnd, NULL, rc[0], rc[1], rc[2] - rc[0], rc[3] - rc[1], SWP_NOZORDER | SWP_NOACTIVATE);
+                return 0;
+            }
+            if (!g_px_tracking) {
+                TRACKMOUSEEVENT te;
+                memset(&te, 0, sizeof(te));
+                te.cbSize = sizeof(te); te.dwFlags = TME_LEAVE; te.hwndTrack = hwnd;
+                if (TrackMouseEvent(&te)) g_px_tracking = true;
+            }
+            if (hua_px_move_note(&g_px_mv, x, y, (wp & MK_LBUTTON) != 0, (int64_t)GetTickCount64(), buf, sizeof(buf))) ui_push_event(buf);
+            return 0;
+        }
+        case WM_MOUSELEAVE: {
+            char buf[64];
+            g_px_tracking = false;
+            if (hua_px_move_flush(&g_px_mv, 0, 1, buf, sizeof(buf))) ui_push_event(buf);
+            hua_px_move_reset(&g_px_mv);
+            ui_push_event("leave");
+            return 0;
+        }
         case WM_LBUTTONDOWN: {
             char buf[64];
+            if (hua_px_move_flush(&g_px_mv, 0, 1, buf, sizeof(buf))) ui_push_event(buf);
+            SetCapture(hwnd);   /* a drag that leaves the window keeps reporting, and its up arrives */
             snprintf(buf, sizeof(buf), "click:%d,%d", (int)(short)LOWORD(lp), (int)(short)HIWORD(lp));
+            ui_push_event(buf);
+            /* a second press close in time and place also sends dclick, after its (normal) click */
+            if (hua_px_dclick_note(&g_px_dc, (int)(short)LOWORD(lp), (int)(short)HIWORD(lp), (int64_t)GetTickCount64(),
+                                   (int)GetDoubleClickTime(), GetSystemMetrics(SM_CXDOUBLECLK) / 2, GetSystemMetrics(SM_CYDOUBLECLK) / 2)) {
+                snprintf(buf, sizeof(buf), "dclick:%d,%d", (int)(short)LOWORD(lp), (int)(short)HIWORD(lp));
+                ui_push_event(buf);
+            }
+            return 0;
+        }
+        case WM_RBUTTONDOWN: {
+            char buf[64];
+            if (hua_px_move_flush(&g_px_mv, 0, 1, buf, sizeof(buf))) ui_push_event(buf);
+            snprintf(buf, sizeof(buf), "rclick:%d,%d", (int)(short)LOWORD(lp), (int)(short)HIWORD(lp));
+            ui_push_event(buf);
+            return 0;
+        }
+        case WM_LBUTTONUP: {
+            char buf[64];
+            if (g_rs_hit) { g_rs_hit = 0; if (GetCapture() == hwnd) ReleaseCapture(); return 0; }
+            if (hua_px_move_flush(&g_px_mv, 0, 1, buf, sizeof(buf))) ui_push_event(buf);
+            if (GetCapture() == hwnd) ReleaseCapture();
+            snprintf(buf, sizeof(buf), "up:%d,%d", (int)(short)LOWORD(lp), (int)(short)HIWORD(lp));
             ui_push_event(buf);
             return 0;
         }
@@ -3353,25 +4067,72 @@ static LRESULT CALLBACK hua_ui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             return 0;
         }
         case WM_SIZE: {
+            px_win_note(hwnd);
             if (!g_ui_memdc || wp == SIZE_MINIMIZED) return DefWindowProcW(hwnd, msg, wp, lp);
             int nw = (int)LOWORD(lp), nh = (int)HIWORD(lp);
             if (nw > 0 && nh > 0 && (nw != g_ui_w || nh != g_ui_h)) {
-                HDC scr = GetDC(hwnd);
-                HBITMAP nb = CreateCompatibleBitmap(scr, nw, nh);
-                ReleaseDC(hwnd, scr);
-                if (nb) {
-                    SelectObject(g_ui_memdc, nb);
-                    if (g_ui_bmp) DeleteObject(g_ui_bmp);
-                    g_ui_bmp = nb;
+                int ow = g_ui_w, oh = g_ui_h;
+                bool ok = true;
+                if (nw > g_ui_cw || nh > g_ui_ch) {
+                    /* grow the back buffer with some slack, keep the old picture, paint the rest in the theme colour */
+                    int cw = nw > g_ui_cw ? nw + 128 : g_ui_cw, ch = nh > g_ui_ch ? nh + 128 : g_ui_ch;
+                    HDC scr = GetDC(hwnd);
+                    HBITMAP nb = CreateCompatibleBitmap(scr, cw, ch);
+                    ReleaseDC(hwnd, scr);
+                    if (nb) {
+                        HBITMAP old = (HBITMAP)SelectObject(g_ui_memdc, nb);
+                        HDC src = CreateCompatibleDC(NULL);
+                        HBRUSH br = CreateSolidBrush(g_ui_bg_ref);
+                        RECT all = {0, 0, cw, ch};
+                        FillRect(g_ui_memdc, &all, br);
+                        DeleteObject(br);
+                        if (src) {
+                            SelectObject(src, old);
+                            BitBlt(g_ui_memdc, 0, 0, ow < cw ? ow : cw, oh < ch ? oh : ch, src, 0, 0, SRCCOPY);
+                            DeleteDC(src);
+                        }
+                        if (g_ui_bmp) DeleteObject(g_ui_bmp);
+                        g_ui_bmp = nb;
+                        g_ui_cw = cw; g_ui_ch = ch;
+                    } else ok = false;
+                } else {
+                    /* the buffer is big enough: only the newly exposed strips need the theme colour */
+                    HBRUSH br = CreateSolidBrush(g_ui_bg_ref);
+                    if (nw > ow) { RECT r = {ow, 0, nw, nh}; FillRect(g_ui_memdc, &r, br); }
+                    if (nh > oh) { RECT r = {0, oh, nw, nh}; FillRect(g_ui_memdc, &r, br); }
+                    DeleteObject(br);
+                }
+                if (ok) {
                     g_ui_w = nw;
                     g_ui_h = nh;
+                    /* show the kept picture at once, so the window is never a black box while the app catches up */
+                    HDC hdc = GetDC(hwnd);
+                    BitBlt(hdc, 0, 0, g_ui_w, g_ui_h, g_ui_memdc, 0, 0, SRCCOPY);
+                    ReleaseDC(hwnd, hdc);
                     char buf[48];
                     snprintf(buf, sizeof(buf), "resize:%d,%d", nw, nh);
-                    ui_push_event(buf);
+                    hua_px_event_put_latest("resize:", buf, ui_mods_live());   /* only the newest size is worth a redraw */
                 }
             }
             return 0;
         }
+        case WM_NCLBUTTONDOWN:
+            /* Sizing is done here and not in Windows' own modal loop: that loop stops the app, so nothing could be
+               redrawn until the button was released. With our own, ui.step keeps running and the app draws live. */
+            if (g_ui_resizable && wp >= 10 && wp <= 17 && !IsZoomed(hwnd) && !IsIconic(hwnd)) {
+                GetWindowRect(hwnd, &g_rs_rect);
+                GetCursorPos(&g_rs_pt);
+                g_rs_hit = (int)wp;
+                SetCapture(hwnd);
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        case WM_CAPTURECHANGED:
+            g_rs_hit = 0;
+            return 0;
+        case WM_CANCELMODE:
+            if (g_rs_hit) { g_rs_hit = 0; if (GetCapture() == hwnd) ReleaseCapture(); }
+            return DefWindowProcW(hwnd, msg, wp, lp);
         case 0x02E0: { /* WM_DPICHANGED */
             if (g_ui_resizable) {
                 char buf[32];
@@ -3401,7 +4162,7 @@ static LRESULT CALLBACK hua_ui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             else if (wp == VK_PRIOR) snprintf(buf, sizeof(buf), "key:PGUP");
             else if (wp == VK_NEXT) snprintf(buf, sizeof(buf), "key:PGDN");
             else if (wp == VK_SPACE) snprintf(buf, sizeof(buf), "key:SPACE");
-            else if (wp == VK_RETURN) snprintf(buf, sizeof(buf), "key:ENTER");
+            else if (wp == VK_RETURN) hua_px_enter_event((GetKeyState(VK_SHIFT) & 0x8000) != 0, ctrl, buf, sizeof(buf));
             else if (wp == VK_RIGHT) snprintf(buf, sizeof(buf), "key:RIGHT");
             else if (wp == VK_LEFT) snprintf(buf, sizeof(buf), "key:LEFT");
             else if (wp == VK_ESCAPE) snprintf(buf, sizeof(buf), "key:ESC");
@@ -3421,6 +4182,7 @@ static LRESULT CALLBACK hua_ui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         case WM_ERASEBKGND:
             return 1;
         case WM_CLOSE:
+            px_win_note(hwnd);
             ui_push_event("quit");
             DestroyWindow(hwnd);
             g_ui_hwnd = NULL;
@@ -3459,8 +4221,14 @@ HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
     wchar_t* wt = ui_utf8_to_wide(title.tag == HUA_TEXT ? title.as.t : "Hooah");
     g_ui_w = (int)w;
     g_ui_h = (int)h;
-    g_ui_ev_head = g_ui_ev_tail = 0;
+    g_px_head = g_px_tail = 0;
+    hua_px_move_reset(&g_px_mv);
+    hua_px_dclick_reset(&g_px_dc);
+    g_px_cur_mods = 0;
+    g_px_tracking = false;
     g_ui_hi = 0;
+    g_px_have = false;
+    g_px_max = false;
     g_ui_hwnd = CreateWindowExW(0, L"HooahUIClass", wt, style | WS_VISIBLE,
         CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top, NULL, NULL, hi, NULL);
     xfree(wt);
@@ -3470,7 +4238,16 @@ HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
     g_ui_memdc = CreateCompatibleDC(scr);
     g_ui_bmp = CreateCompatibleBitmap(scr, g_ui_w, g_ui_h);
     SelectObject(g_ui_memdc, g_ui_bmp);
+    g_ui_cw = g_ui_w; g_ui_ch = g_ui_h;
+    g_rs_hit = 0;
+    {
+        HBRUSH br0 = CreateSolidBrush(g_ui_bg_ref);
+        RECT r0 = {0, 0, g_ui_w, g_ui_h};
+        FillRect(g_ui_memdc, &r0, br0);
+        DeleteObject(br0);
+    }
     ReleaseDC(g_ui_hwnd, scr);
+    px_win_note(g_ui_hwnd);
     DragAcceptFiles(g_ui_hwnd, TRUE);
     ShowWindow(g_ui_hwnd, SW_SHOW);
     UpdateWindow(g_ui_hwnd);
@@ -3482,31 +4259,37 @@ HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
     return hua_bool(true);
 }
 
+static HuaVal px_fake_step(void) {
+    char ev[PX_EV_LEN];
+    if (hua_px_event_pop(ev, sizeof(ev))) return hua_text(ev);
+    return hua_text("");
+}
+
 HuaVal hua_ui_step(int64_t timeout_ms) {
     MSG msg;
+    if (g_px_fake) return px_fake_step();
     while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
-    if (g_ui_ev_head == g_ui_ev_tail && timeout_ms > 0 && g_ui_hwnd) {
+    if (hua_px_event_count() == 0 && timeout_ms > 0 && g_ui_hwnd) {
         Sleep((DWORD)(timeout_ms > 50 ? 50 : timeout_ms));
         while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
     }
-    if (!g_ui_hwnd && g_ui_ev_head == g_ui_ev_tail) return hua_text("quit");
-    if (g_ui_ev_head != g_ui_ev_tail) {
-        HuaVal out = hua_text(g_ui_events[g_ui_ev_head]);
-        g_ui_ev_head = (g_ui_ev_head + 1) % 64;
-        return out;
-    }
+    if (!g_ui_hwnd && hua_px_event_count() == 0) return hua_text("quit");
+    char ev[PX_EV_LEN];
+    if (hua_px_event_count() == 0 && hua_px_move_flush(&g_px_mv, (int64_t)GetTickCount64(), 0, ev, sizeof(ev))) ui_push_event(ev);
+    if (hua_px_event_pop(ev, sizeof(ev))) return hua_text(ev);
     if (hua_ui_tick_poll(hua_clock_now_ms(hua_nothing()), 1)) return hua_text("tick");
     return hua_text("");
 }
 
 void hua_ui_clear(int64_t hex) {
     if (!g_ui_memdc) return;
+    g_ui_bg_ref = ui_colorref(hex);
     HBRUSH br = CreateSolidBrush(ui_colorref(hex));
     RECT r = {0, 0, g_ui_w, g_ui_h};
     FillRect(g_ui_memdc, &r, br);
@@ -3582,7 +4365,27 @@ void hua_ui_present(void) {
     ReleaseDC(g_ui_hwnd, hdc);
 }
 
+#ifndef HUA_NO_FONT
+static void px_blit(int64_t x, int64_t y, int w, int h, const uint32_t* rgb) {
+    if (!g_ui_memdc) return;
+    BITMAPINFO bi;
+    memset(&bi, 0, sizeof(bi));
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;           /* top-down */
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    SetDIBitsToDevice(g_ui_memdc, (int)x, (int)y, (DWORD)w, (DWORD)h, 0, 0, 0, (UINT)h, rgb, &bi, DIB_RGB_COLORS);
+}
+#endif
+
 HuaVal hua_ui_copy(HuaVal txt) {
+    if (g_px_fake) {
+        free(g_px_fclip);
+        g_px_fclip = _strdup(txt.tag == HUA_TEXT && txt.as.t ? txt.as.t : "");
+        return hua_bool(true);
+    }
     const char* s = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
     wchar_t* ws = ui_utf8_to_wide(s);
     size_t bytes = (wcslen(ws) + 1) * sizeof(wchar_t);
@@ -3606,9 +4409,99 @@ HuaVal hua_ui_copy(HuaVal txt) {
     xfree(ws);
     return hua_bool(ok);
 }
+
+/* the clipboard's text, "" when there is none (or it is not text) */
+HuaVal hua_ui_clip_get(void) {
+    if (g_px_fake) return hua_text(g_px_fclip ? g_px_fclip : "");
+    HuaVal out = hua_text("");
+    for (int tries = 0; tries < 5; tries++) {
+        if (OpenClipboard(g_ui_hwnd)) {
+            HANDLE h = GetClipboardData(CF_UNICODETEXT);
+            if (h) {
+                const wchar_t* w = (const wchar_t*)GlobalLock(h);
+                if (w) {
+                    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+                    if (n > 1) {
+                        char* u = (char*)xmalloc((size_t)n);
+                        WideCharToMultiByte(CP_UTF8, 0, w, -1, u, n, NULL, NULL);
+                        out = hua_text(u);
+                        xfree(u);
+                    }
+                    GlobalUnlock(h);
+                }
+            }
+            CloseClipboard();
+            break;
+        }
+        Sleep(10);
+    }
+    return out;
+}
+
+static BOOL CALLBACK px_monitor_cb(HMONITOR m, HDC dc, LPRECT rc, LPARAM lp) {
+    (void)dc; (void)rc;
+    int64_t* a = (int64_t*)lp;   /* a[0] = count of integers so far, a[1..] = the work areas */
+    MONITORINFO mi;
+    memset(&mi, 0, sizeof(mi));
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(m, &mi) || a[0] + 4 > 60) return TRUE;
+    int64_t at = a[0];
+    bool primary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
+    if (primary) {                       /* the main screen goes first */
+        for (int64_t i = at - 1; i >= 0; i--) a[1 + i + 4] = a[1 + i];
+        at = 0;
+    }
+    a[1 + at] = mi.rcWork.left; a[2 + at] = mi.rcWork.top;
+    a[3 + at] = mi.rcWork.right - mi.rcWork.left; a[4 + at] = mi.rcWork.bottom - mi.rcWork.top;
+    a[0] += 4;
+    return TRUE;
+}
+
+static int64_t px_real_screens(int64_t* out, int64_t cap) {
+    int64_t a[65];
+    memset(a, 0, sizeof(a));
+    EnumDisplayMonitors(NULL, NULL, px_monitor_cb, (LPARAM)a);
+    int64_t n = a[0] < cap ? a[0] : cap;
+    for (int64_t i = 0; i < n; i++) out[i] = a[1 + i];
+    return n;
+}
+
+/* [x, y, w, h, maximized (0 or 1)] of the window in screen pixels (x, y, w, h = the normal rectangle, also while it is
+   maximized); still answers after the window has closed; [] when no window was ever opened */
+HuaVal hua_ui_geometry(void) {
+    if (g_px_fake) { int64_t v[5]; for (int i = 0; i < 5; i++) v[i] = g_px_fgeo[i]; return px_int_list(v, 5); }
+    if (g_ui_hwnd) px_win_note(g_ui_hwnd);
+    if (!g_px_have) return hua_list_new();
+    int64_t v[5] = { g_px_norm[0], g_px_norm[1], g_px_norm[2], g_px_norm[3], g_px_max ? 1 : 0 };
+    return px_int_list(v, 5);
+}
+
+/* move and size the window, clamped by hua_px_fit_rect first; true when a window was there to move */
+HuaVal hua_ui_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized) {
+    int64_t s[64], r[4] = { x, y, w, h };
+    int64_t n = px_screens_now(s, 64);
+    hua_px_fit_rect(r, s, n);
+    if (g_px_fake) {
+        for (int i = 0; i < 4; i++) g_px_fgeo[i] = r[i];
+        g_px_fgeo[4] = maximized ? 1 : 0;
+        return hua_bool(true);
+    }
+    if (!g_ui_hwnd) return hua_bool(false);
+    if (IsIconic(g_ui_hwnd) || IsZoomed(g_ui_hwnd)) ShowWindow(g_ui_hwnd, SW_RESTORE);
+    SetWindowPos(g_ui_hwnd, NULL, (int)r[0], (int)r[1], (int)r[2], (int)r[3], SWP_NOZORDER | SWP_NOACTIVATE);
+    if (maximized) ShowWindow(g_ui_hwnd, SW_MAXIMIZE);
+    px_win_note(g_ui_hwnd);
+    if (maximized) g_px_max = true;
+    return hua_bool(true);
+}
 #else
 HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) { (void)title; (void)w; (void)h; return hua_bool(false); }
-HuaVal hua_ui_step(int64_t timeout_ms) { (void)timeout_ms; return hua_text("quit"); }
+static HuaVal px_fake_step(void) {
+    char ev[PX_EV_LEN];
+    if (hua_px_event_pop(ev, sizeof(ev))) return hua_text(ev);
+    return hua_text("");
+}
+HuaVal hua_ui_step(int64_t timeout_ms) { (void)timeout_ms; if (g_px_fake) return px_fake_step(); return hua_text("quit"); }
 void hua_ui_clear(int64_t hex) { (void)hex; }
 void hua_ui_rect(int64_t x, int64_t y, int64_t w, int64_t h, int64_t hex) { (void)x;(void)y;(void)w;(void)h;(void)hex; }
 void hua_ui_box(int64_t x, int64_t y, int64_t w, int64_t h, int64_t r, int64_t hex) { (void)x;(void)y;(void)w;(void)h;(void)r;(void)hex; }
@@ -3616,7 +4509,32 @@ void hua_ui_text(int64_t x, int64_t y, int64_t w, int64_t size, int64_t hex, Hua
 void hua_ui_glyph(int64_t x, int64_t y, int64_t scale, int64_t hex, HuaVal rows) { (void)x;(void)y;(void)scale;(void)hex;(void)rows; }
 void hua_ui_resizable(void) {}
 void hua_ui_present(void) {}
-HuaVal hua_ui_copy(HuaVal txt) { (void)txt; return hua_bool(false); }
+HuaVal hua_ui_copy(HuaVal txt) {
+    if (g_px_fake) {
+        free(g_px_fclip);
+        g_px_fclip = strdup(txt.tag == HUA_TEXT && txt.as.t ? txt.as.t : "");
+        return hua_bool(true);
+    }
+    return hua_bool(false);
+}
+#ifndef HUA_NO_FONT
+static void px_blit(int64_t x, int64_t y, int w, int h, const uint32_t* rgb) { (void)x; (void)y; (void)w; (void)h; (void)rgb; }
+#endif
+HuaVal hua_ui_clip_get(void) { return hua_text(g_px_fake && g_px_fclip ? g_px_fclip : ""); }
+static int64_t px_real_screens(int64_t* out, int64_t cap) { (void)out; (void)cap; return 0; }
+HuaVal hua_ui_geometry(void) {
+    if (g_px_fake) { int64_t v[5]; for (int i = 0; i < 5; i++) v[i] = g_px_fgeo[i]; return px_int_list(v, 5); }
+    return hua_list_new();
+}
+HuaVal hua_ui_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized) {
+    if (!g_px_fake) return hua_bool(false);
+    int64_t s[64], r[4] = { x, y, w, h };
+    int64_t n = px_screens_now(s, 64);
+    hua_px_fit_rect(r, s, n);
+    for (int i = 0; i < 4; i++) g_px_fgeo[i] = r[i];
+    g_px_fgeo[4] = maximized ? 1 : 0;
+    return hua_bool(true);
+}
 #endif
 
 /* ---------------------------------------------------------------- env & stdin */
@@ -3624,9 +4542,30 @@ HuaVal hua_ui_copy(HuaVal txt) { (void)txt; return hua_bool(false); }
 HuaVal hua_sys_env(HuaVal name) {
     const char* k = (name.tag == HUA_TEXT && name.as.t) ? name.as.t : "";
     if (!k[0]) return hua_absent();
+#ifdef _WIN32
+    /* the environment is UTF-16: look the name up wide and hand back UTF-8 */
+    wchar_t* wk = fs_wide(k);
+    DWORD need = GetEnvironmentVariableW(wk, NULL, 0);
+    if (need == 0) {
+        DWORD err = GetLastError();
+        xfree(wk);
+        return err == ERROR_ENVVAR_NOT_FOUND ? hua_absent() : hua_hold(hua_text(""));
+    }
+    wchar_t* wv = (wchar_t*)xmalloc(((size_t)need + 1) * sizeof(wchar_t));
+    DWORD got = GetEnvironmentVariableW(wk, wv, need + 1);
+    xfree(wk);
+    if (got == 0 || got > need) { xfree(wv); return hua_hold(hua_text("")); }
+    char* u8 = rt_utf8_malloc(wv);
+    xfree(wv);
+    if (!u8) return hua_absent();
+    HuaVal out = hua_hold(hua_text(u8));
+    free(u8);
+    return out;
+#else
     const char* v = getenv(k);
     if (!v) return hua_absent();
     return hua_hold(hua_text(v));
+#endif
 }
 
 HuaVal hua_sys_read_line(void) {
@@ -3677,7 +4616,10 @@ HuaVal hua_proc_run(HuaVal cap, HuaVal cmd) {
     }
     if (!cstr[0]) return hua_fail(hua_text("proc: empty command"));
 #ifdef _WIN32
-    FILE* fp = _popen(cstr, "rb");
+    /* the command is UTF-8 in Hooah: hand it to the shell wide, or a non-ASCII path in it would be read in the ANSI code page */
+    wchar_t* wcmd = fs_wide(cstr);
+    FILE* fp = _wpopen(wcmd, L"rb");
+    xfree(wcmd);
 #else
     FILE* fp = popen(cstr, "r");
 #endif
@@ -3898,6 +4840,301 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
     xfree(sb.buf);
     return out;
 }
+
+/* ---------------------------------------------------------------- proc streaming (start / poll / state / kill / close)
+   proc.start(program, [args], cwd) -> Int id (0 = could not start or no free slot, 16 slots), no shell, stdout and stderr
+   merged, stdin empty. proc.poll(id) -> Text: the COMPLETE new lines since the last poll ("\r\n" becomes "\n"; a last
+   line without a newline is held back until it ends or the program exits). proc.state(id) -> "running" | "done:<exit
+   code>" | "killed" | "failed:<why>". proc.kill(id) stops it and its children. proc.close(id) frees the slot (kills a
+   program still running). Ids carry a generation, so a stale id answers "failed:no such process". Every program still
+   running at exit is killed and freed. proc.fake({"echo hi": "hi\nthere\n"}) (key = program and arguments joined by
+   spaces): start answers an id, the first poll gives the whole text, then state is "done:0". */
+#define PS_SLOTS 16
+#define PS_BUF_CAP ((size_t)8 * 1024 * 1024)
+typedef struct {
+    bool used, fake;
+    int64_t gen;
+    int state;                 /* 0 running, 1 done, 2 killed, 3 failed */
+    int code;
+    char* buf; size_t len, cap;
+    char* fakeout;
+    char err[120];
+#ifdef _WIN32
+    HANDLE rd, proc, job;
+#else
+    int fd; pid_t pid;
+#endif
+} PsSlot;
+static PsSlot g_ps[PS_SLOTS];
+static int64_t g_ps_gen = 0;
+static bool g_ps_atexit = false;
+
+static PsSlot* ps_get(HuaVal id) {
+    if (id.tag != HUA_INT || id.as.i <= 0) return NULL;
+    int64_t slot = (id.as.i & 0xFF) - 1, gen = id.as.i >> 8;
+    if (slot < 0 || slot >= PS_SLOTS) return NULL;
+    PsSlot* s = &g_ps[slot];
+    return (s->used && s->gen == gen) ? s : NULL;
+}
+
+static void ps_stop(PsSlot* s) {
+    if (s->fake || s->state != 0) return;
+#ifdef _WIN32
+    if (s->job) TerminateJobObject(s->job, 1); else if (s->proc) TerminateProcess(s->proc, 1);
+    if (s->proc) WaitForSingleObject(s->proc, 2000);
+#else
+    kill(-s->pid, SIGKILL);
+    kill(s->pid, SIGKILL);
+    int st; while (waitpid(s->pid, &st, 0) < 0 && errno == EINTR) {}
+#endif
+    s->state = 2;
+}
+
+static void ps_release(PsSlot* s) {
+    if (!s->used) return;
+    ps_stop(s);
+#ifdef _WIN32
+    if (!s->fake) { if (s->rd) CloseHandle(s->rd); if (s->proc) CloseHandle(s->proc); if (s->job) CloseHandle(s->job); }
+#else
+    if (!s->fake && s->fd >= 0) close(s->fd);
+#endif
+    free(s->buf); xfree(s->fakeout);
+    memset(s, 0, sizeof(*s));
+}
+
+static void ps_cleanup(void) { for (int i = 0; i < PS_SLOTS; i++) ps_release(&g_ps[i]); }
+
+static void ps_add(PsSlot* s, const char* p, size_t n) {
+    if (s->len + n > PS_BUF_CAP) n = PS_BUF_CAP > s->len ? PS_BUF_CAP - s->len : 0;
+    if (s->len + n + 1 > s->cap) {
+        size_t nc = s->cap ? s->cap : 4096;
+        while (nc < s->len + n + 1) nc *= 2;
+        s->buf = (char*)realloc(s->buf, nc);
+        if (!s->buf) { s->cap = 0; s->len = 0; return; }
+        s->cap = nc;
+    }
+    memcpy(s->buf + s->len, p, n);
+    s->len += n;
+    s->buf[s->len] = 0;
+}
+
+/* pull whatever the program has written, and notice its end */
+static void ps_pump(PsSlot* s) {
+    if (s->fake) return;
+#ifdef _WIN32
+    for (;;) {
+        DWORD avail = 0;
+        if (!PeekNamedPipe(s->rd, NULL, 0, NULL, &avail, NULL) || avail == 0) break;
+        char tmp[4096];
+        DWORD got = 0;
+        if (s->len >= PS_BUF_CAP) break;
+        if (!ReadFile(s->rd, tmp, avail > sizeof(tmp) ? (DWORD)sizeof(tmp) : avail, &got, NULL) || got == 0) break;
+        ps_add(s, tmp, got);
+    }
+    if (s->state == 0 && WaitForSingleObject(s->proc, 0) == WAIT_OBJECT_0) {
+        DWORD ec = 0;
+        GetExitCodeProcess(s->proc, &ec);
+        for (;;) {   /* the rest of the output */
+            DWORD avail = 0;
+            if (!PeekNamedPipe(s->rd, NULL, 0, NULL, &avail, NULL) || avail == 0) break;
+            char tmp[4096]; DWORD got = 0;
+            if (!ReadFile(s->rd, tmp, avail > sizeof(tmp) ? (DWORD)sizeof(tmp) : avail, &got, NULL) || got == 0) break;
+            ps_add(s, tmp, got);
+        }
+        s->code = (int)ec; s->state = 1;
+    }
+#else
+    for (;;) {
+        char tmp[4096];
+        if (s->len >= PS_BUF_CAP) break;
+        ssize_t r = read(s->fd, tmp, sizeof(tmp));
+        if (r > 0) { ps_add(s, tmp, (size_t)r); continue; }
+        if (r < 0 && errno == EINTR) continue;
+        break;   /* EAGAIN: nothing now; 0: closed */
+    }
+    if (s->state == 0) {
+        int st = 0;
+        pid_t w = waitpid(s->pid, &st, WNOHANG);
+        if (w == s->pid) {
+            for (;;) {   /* the rest, after the program ended */
+                char tmp[4096];
+                ssize_t r = read(s->fd, tmp, sizeof(tmp));
+                if (r > 0) { ps_add(s, tmp, (size_t)r); continue; }
+                if (r < 0 && errno == EINTR) continue;
+                break;
+            }
+            s->code = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
+            s->state = 1;
+        }
+    }
+#endif
+}
+
+static HuaVal ps_take(PsSlot* s) {
+    ps_pump(s);
+    size_t upto = 0;
+    if (s->state != 0) upto = s->len;                       /* ended: everything, even a last line with no newline */
+    else for (size_t i = s->len; i > 0; i--) if (s->buf[i - 1] == '\n') { upto = i; break; }
+    if (upto == 0) return hua_text("");
+    char* out = (char*)xmalloc(upto + 1);
+    size_t o = 0;
+    for (size_t i = 0; i < upto; i++) {
+        if (s->buf[i] == '\r' && i + 1 < upto && s->buf[i + 1] == '\n') continue;
+        out[o++] = s->buf[i];
+    }
+    out[o] = 0;
+    HuaVal t = hua_text_n(out, o);
+    xfree(out);
+    memmove(s->buf, s->buf + upto, s->len - upto + 1);
+    s->len -= upto;
+    return t;
+}
+
+HuaVal hua_proc_start(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) {
+    const char* ex = (exe.tag == HUA_TEXT && exe.as.t) ? exe.as.t : "";
+    const char* wd = (cwd.tag == HUA_TEXT && cwd.as.t) ? cwd.as.t : "";
+    int64_t n = (args.tag == HUA_LIST && args.as.l) ? args.as.l->len : 0;
+    if (!ex[0]) return hua_int(0);
+    for (int64_t i = 0; i < n; i++) if (args.as.l->items[i].tag != HUA_TEXT) return hua_int(0);
+    int slot = -1;
+    for (int i = 0; i < PS_SLOTS; i++) if (!g_ps[i].used) { slot = i; break; }
+    if (slot < 0) return hua_int(0);
+    PsSlot* s = &g_ps[slot];
+    memset(s, 0, sizeof(*s));
+    if (!g_ps_atexit) { atexit(ps_cleanup); g_ps_atexit = true; }
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_procs) {
+        SB key = {0};
+        sb_str(&key, ex);
+        for (int64_t i = 0; i < n; i++) {
+            HuaVal a = args.as.l->items[i];
+            sb_append(&key, " ", 1);
+            sb_str(&key, a.as.t ? a.as.t : "");
+        }
+        HuaVal opt = hua_map_get(*cap.as.cap->fake_procs, hua_text(key.buf ? key.buf : ""));
+        xfree(key.buf);
+        if (!opt.as.opt.has) return hua_int(0);
+        HuaVal t = hua_to_text(*opt.as.opt.inner);
+        s->fake = true;
+        s->fakeout = xstrdup(t.tag == HUA_TEXT && t.as.t ? t.as.t : "");
+        s->used = true; s->gen = ++g_ps_gen; s->state = 0;
+        return hua_int((s->gen << 8) | (slot + 1));
+    }
+#ifdef _WIN32
+    SB cl = {0};
+    proc_quote_arg(&cl, ex);
+    for (int64_t i = 0; i < n; i++) { sb_append(&cl, " ", 1); proc_quote_arg(&cl, args.as.l->items[i].as.t); }
+    wchar_t* wcl = proc_wide(cl.buf ? cl.buf : "");
+    xfree(cl.buf);
+    wchar_t* wcwd = wd[0] ? proc_wide(wd) : NULL;
+    SECURITY_ATTRIBUTES sa;
+    sa.nLength = sizeof(sa); sa.lpSecurityDescriptor = NULL; sa.bInheritHandle = TRUE;
+    HANDLE rd = NULL, wr = NULL;
+    if (!CreatePipe(&rd, &wr, &sa, 0)) { xfree(wcl); xfree(wcwd); return hua_int(0); }
+    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+    STARTUPINFOW si;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = (nul != INVALID_HANDLE_VALUE) ? nul : NULL;
+    si.hStdOutput = wr; si.hStdError = wr;
+    PROCESS_INFORMATION pi;
+    memset(&pi, 0, sizeof(pi));
+    BOOL ok = CreateProcessW(NULL, wcl, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, NULL, wcwd, &si, &pi);
+    xfree(wcl); xfree(wcwd);
+    CloseHandle(wr);
+    if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+    if (!ok) { CloseHandle(rd); return hua_int(0); }
+    HANDLE job = CreateJobObjectW(NULL, NULL);
+    if (job) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
+        memset(&jl, 0, sizeof(jl));
+        jl.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &jl, sizeof(jl));
+        if (!AssignProcessToJobObject(job, pi.hProcess)) { CloseHandle(job); job = NULL; }
+    }
+    ResumeThread(pi.hThread);
+    CloseHandle(pi.hThread);
+    s->rd = rd; s->proc = pi.hProcess; s->job = job;
+#else
+    char** av = (char**)xmalloc(sizeof(char*) * (size_t)(n + 2));
+    av[0] = (char*)ex;
+    for (int64_t i = 0; i < n; i++) av[i + 1] = args.as.l->items[i].as.t;
+    av[n + 1] = NULL;
+    int pfd[2], efd[2];
+    if (pipe(pfd) != 0) { xfree(av); return hua_int(0); }
+    if (pipe(efd) != 0) { close(pfd[0]); close(pfd[1]); xfree(av); return hua_int(0); }
+    fcntl(efd[1], F_SETFD, FD_CLOEXEC);
+    pid_t pid = fork();
+    if (pid < 0) { close(pfd[0]); close(pfd[1]); close(efd[0]); close(efd[1]); xfree(av); return hua_int(0); }
+    if (pid == 0) {
+        setpgid(0, 0);
+        int nul = open("/dev/null", O_RDONLY);
+        if (nul >= 0) { dup2(nul, 0); if (nul > 2) close(nul); }
+        dup2(pfd[1], 1); dup2(pfd[1], 2);
+        close(pfd[0]); close(pfd[1]); close(efd[0]);
+        if (wd[0] && chdir(wd) != 0) { char c = 1; if (write(efd[1], &c, 1) < 0) {} _exit(127); }
+        execvp(ex, av);
+        { char c = 1; if (write(efd[1], &c, 1) < 0) {} }
+        _exit(127);
+    }
+    xfree(av);
+    close(pfd[1]); close(efd[1]);
+    char c;
+    ssize_t er;
+    do { er = read(efd[0], &c, 1); } while (er < 0 && errno == EINTR);
+    close(efd[0]);
+    if (er > 0) {   /* exec or chdir failed in the child */
+        int st; while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+        close(pfd[0]);
+        return hua_int(0);
+    }
+    fcntl(pfd[0], F_SETFL, fcntl(pfd[0], F_GETFL) | O_NONBLOCK);
+    fcntl(pfd[0], F_SETFD, FD_CLOEXEC);
+    s->fd = pfd[0]; s->pid = pid;
+#endif
+    s->used = true; s->gen = ++g_ps_gen; s->state = 0;
+    return hua_int((s->gen << 8) | (slot + 1));
+}
+
+HuaVal hua_proc_poll(HuaVal cap, HuaVal id) {
+    (void)cap;
+    PsSlot* s = ps_get(id);
+    if (!s) return hua_text("");
+    if (s->fake) {
+        if (s->state != 0) return hua_text("");
+        s->state = 1; s->code = 0;
+        return hua_text(s->fakeout ? s->fakeout : "");
+    }
+    return ps_take(s);
+}
+
+HuaVal hua_proc_state(HuaVal cap, HuaVal id) {
+    (void)cap;
+    PsSlot* s = ps_get(id);
+    if (!s) return hua_text("failed:no such process");
+    ps_pump(s);
+    if (s->state == 0) return hua_text("running");
+    if (s->state == 2) return hua_text("killed");
+    char out[40];
+    snprintf(out, sizeof(out), "done:%d", s->code);
+    return hua_text(out);
+}
+
+HuaVal hua_proc_kill(HuaVal cap, HuaVal id) {
+    (void)cap;
+    PsSlot* s = ps_get(id);
+    if (s) { ps_pump(s); ps_stop(s); }
+    return hua_nothing();
+}
+
+HuaVal hua_proc_close(HuaVal cap, HuaVal id) {
+    (void)cap;
+    PsSlot* s = ps_get(id);
+    if (s) ps_release(s);
+    return hua_nothing();
+}
+
 
 /* ---------------------------------------------------------------- hash
    hash.sha1 / hash.sha256 / hash.sha512 (text): hex digest of the text's UTF-8 bytes. Pure. */
@@ -5124,18 +6361,7 @@ static void job_put(RtJob* j, const char* d) {
     j->out_len += n;
 }
 
-static FILE* job_fopen(const char* path, const char* mode) {
-#ifdef _WIN32
-    wchar_t* wp = fs_wide(path);
-    wchar_t wm[4] = { 0, 0, 0, 0 };
-    for (int i = 0; i < 3 && mode[i]; i++) wm[i] = (wchar_t)mode[i];
-    FILE* f = _wfopen(wp, wm);
-    xfree(wp);
-    return f;
-#else
-    return fopen(path, mode);
-#endif
-}
+static FILE* job_fopen(const char* path, const char* mode) { return rt_fopen(path, mode); }
 
 static void job_close_files(RtJob* j) {
     if (j->in) { fclose(j->in); j->in = NULL; }
@@ -5339,7 +6565,12 @@ HuaVal hua_dialogs_fake(HuaVal routes) {
 }
 
 /* the next answer of a fake key, or Absent (kind: 0 open, 1 save, 2 folder) */
+static bool dlg_fake_unavailable(HuaVal cap) {
+    return hua_map_get(*cap.as.cap->fake_dialogs, hua_text("unavailable")).as.opt.has;
+}
+
 static HuaVal dlg_fake_next(HuaVal cap, const char* key, int kind) {
+    if (dlg_fake_unavailable(cap)) return hua_absent();
     HuaVal opt = hua_map_get(*cap.as.cap->fake_dialogs, hua_text(key));
     if (!opt.as.opt.has) return hua_absent();
     HuaVal lst = *opt.as.opt.inner;
@@ -5426,6 +6657,255 @@ static int dlg_run_file(HuaVal title, HuaVal exts, const char* deflt, int save, 
 }
 #endif
 
+
+#ifndef _WIN32
+/* ---- Linux and macOS: the dialogs come from a helper program, started WITHOUT a shell (argument by argument), so a
+   title or a name with quotes or spaces is never re-read. Linux: zenity, else kdialog (only when DISPLAY or
+   WAYLAND_DISPLAY says there is a screen); macOS: osascript (AppleScript choose file / choose folder / choose file
+   name, the texts handed over as script arguments, never pasted into the script). No helper = "unavailable": every
+   call answers cancelled and d.available() says false. A helper that exits non-zero or prints nothing = cancelled. */
+enum { DLG_NONE = 0, DLG_ZENITY, DLG_KDIALOG, DLG_OSA };
+
+static bool dlg_have(const char* name) {
+    const char* path = getenv("PATH");
+    if (!path || !*path) return false;
+    size_t nl = strlen(name);
+    const char* p = path;
+    for (;;) {
+        const char* e = strchr(p, ':');
+        size_t dl = e ? (size_t)(e - p) : strlen(p);
+        char* cand = (char*)xmalloc(dl + nl + 3);
+        if (dl == 0) { memcpy(cand, "./", 2); memcpy(cand + 2, name, nl + 1); }
+        else { memcpy(cand, p, dl); cand[dl] = '/'; memcpy(cand + dl + 1, name, nl + 1); }
+        bool ok = access(cand, X_OK) == 0;
+        xfree(cand);
+        if (ok) return true;
+        if (!e) break;
+        p = e + 1;
+    }
+    return false;
+}
+
+static int dlg_backend(void) {
+#ifdef __APPLE__
+    return dlg_have("osascript") ? DLG_OSA : DLG_NONE;
+#else
+    const char* d = getenv("DISPLAY");
+    const char* w = getenv("WAYLAND_DISPLAY");
+    if ((!d || !*d) && (!w || !*w)) return DLG_NONE;
+    if (dlg_have("zenity")) return DLG_ZENITY;
+    if (dlg_have("kdialog")) return DLG_KDIALOG;
+    return DLG_NONE;
+#endif
+}
+
+#define DLG_MAXARGS 96
+typedef struct { char* v[DLG_MAXARGS + 1]; int n; } DlgArgs;
+static void da_add(DlgArgs* a, const char* s) {
+    if (a->n >= DLG_MAXARGS) return;
+    a->v[a->n++] = xstrdup(s ? s : "");
+    a->v[a->n] = NULL;
+}
+static void da_addf(DlgArgs* a, const char* pre, const char* s) {
+    size_t n = strlen(pre) + strlen(s ? s : "") + 1;
+    char* t = (char*)xmalloc(n);
+    snprintf(t, n, "%s%s", pre, s ? s : "");
+    da_add(a, t);
+    xfree(t);
+}
+static void da_free(DlgArgs* a) { for (int i = 0; i < a->n; i++) xfree(a->v[i]); a->n = 0; a->v[0] = NULL; }
+
+/* the extensions of a Hooah list, reduced to letters, digits, '_', '+' and '-' (nothing that could change a filter) */
+static int dlg_exts(HuaVal exts, char out[][24], int max) {
+    int n = 0;
+    if (exts.tag != HUA_LIST) return 0;
+    for (int64_t i = 0; i < exts.as.l->len && n < max; i++) {
+        HuaVal e = exts.as.l->items[i];
+        if (e.tag != HUA_TEXT || !e.as.t) continue;
+        const char* t = e.as.t;
+        while (*t == '.' || *t == '*') t++;
+        int k = 0;
+        for (; *t && k < 20; t++) {
+            if (isalnum((unsigned char)*t) || *t == '_' || *t == '+' || *t == '-') out[n][k++] = *t;
+        }
+        out[n][k] = 0;
+        if (k > 0) n++;
+    }
+    return n;
+}
+
+/* "*.png *.PNG *.jpg *.JPG" and "png, jpg": globs are case sensitive in zenity and kdialog */
+static void dlg_globs(char (*ex)[24], int n, SB* globs, SB* names) {
+    for (int i = 0; i < n; i++) {
+        char up[24];
+        size_t k = strlen(ex[i]);
+        for (size_t j = 0; j <= k; j++) up[j] = (char)toupper((unsigned char)ex[i][j]);
+        if (i > 0) { sb_append(globs, " ", 1); sb_append(names, ", ", 2); }
+        sb_append(globs, "*.", 2); sb_append(globs, ex[i], k);
+        if (strcmp(up, ex[i]) != 0) { sb_append(globs, " *.", 3); sb_append(globs, up, k); }
+        sb_append(names, ex[i], k);
+    }
+}
+
+static void dlg_sb_str(SB* sb, const char* s) { if (s) sb_append(sb, s, strlen(s)); }
+
+/* Run argv (no shell), keep its standard output, drop its error output. Returns the exit code, -1 when it could not
+   start or was killed. */
+static int dlg_spawn(char* const argv[], SB* out) {
+    int pfd[2];
+    if (pipe(pfd) != 0) return -1;
+    pid_t pid = fork();
+    if (pid < 0) { close(pfd[0]); close(pfd[1]); return -1; }
+    if (pid == 0) {
+        int nul = open("/dev/null", O_RDWR);
+        if (nul >= 0) { dup2(nul, 0); dup2(nul, 2); if (nul > 2) close(nul); }
+        dup2(pfd[1], 1);
+        close(pfd[0]); close(pfd[1]);
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    close(pfd[1]);
+    char buf[4096];
+    for (;;) {
+        ssize_t r = read(pfd[0], buf, sizeof(buf));
+        if (r > 0) sb_append(out, buf, (size_t)r);
+        else if (r < 0 && errno == EINTR) continue;
+        else break;
+    }
+    close(pfd[0]);
+    int st = 0;
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
+static const char* DLG_OSA_FILE_ONE =
+    "on run argv\n set t to item 1 of argv\n set ex to {}\n repeat with i from 3 to (count of argv)\n set end of ex to item i of argv\n end repeat\n"
+    " if (count of ex) is 0 then\n return POSIX path of (choose file with prompt t)\n else\n return POSIX path of (choose file with prompt t of type ex)\n end if\nend run\n";
+static const char* DLG_OSA_FILE_MANY =
+    "on run argv\n set t to item 1 of argv\n set ex to {}\n repeat with i from 3 to (count of argv)\n set end of ex to item i of argv\n end repeat\n"
+    " if (count of ex) is 0 then\n set fs to (choose file with prompt t with multiple selections allowed)\n else\n set fs to (choose file with prompt t of type ex with multiple selections allowed)\n end if\n"
+    " set out to \"\"\n repeat with f in fs\n set out to out & (POSIX path of f) & linefeed\n end repeat\n return out\nend run\n";
+static const char* DLG_OSA_SAVE =
+    "on run argv\n set t to item 1 of argv\n set d to item 2 of argv\n if d is \"\" then\n return POSIX path of (choose file name with prompt t)\n else\n return POSIX path of (choose file name with prompt t default name d)\n end if\nend run\n";
+static const char* DLG_OSA_FOLDER =
+    "on run argv\n set t to item 1 of argv\n return POSIX path of (choose folder with prompt t)\nend run\n";
+
+/* what = 0 open one, 1 open many, 2 save, 3 folder. Fills `out` (one path per line); false = cancelled or no helper. */
+static bool dlg_posix(int what, HuaVal title, HuaVal deflt, HuaVal exts, SB* out) {
+    int be = dlg_backend();
+    if (be == DLG_NONE) return false;
+    const char* t = (title.tag == HUA_TEXT && title.as.t) ? title.as.t : "";
+    const char* d = (deflt.tag == HUA_TEXT && deflt.as.t) ? deflt.as.t : "";
+    char ex[24][24];
+    int n = what == 3 ? 0 : dlg_exts(exts, ex, 24);
+    DlgArgs a;
+    memset(&a, 0, sizeof(a));
+    if (be == DLG_ZENITY) {
+        da_add(&a, "zenity");
+        da_add(&a, "--file-selection");
+        da_addf(&a, "--title=", t);
+        if (what == 1) { da_add(&a, "--multiple"); da_add(&a, "--separator=\n"); }
+        if (what == 2) {
+            da_add(&a, "--save"); da_add(&a, "--confirm-overwrite");
+            if (d[0]) da_addf(&a, "--filename=", d);
+        }
+        if (what == 3) da_add(&a, "--directory");
+        if (what != 3) {
+            if (n > 0) {
+                SB g = {0}, nm = {0}, f = {0};
+                dlg_globs(ex, n, &g, &nm);
+                dlg_sb_str(&f, "--file-filter=Files (");
+                dlg_sb_str(&f, nm.buf);
+                dlg_sb_str(&f, ") | ");
+                dlg_sb_str(&f, g.buf);
+                da_add(&a, f.buf);
+                xfree(g.buf); xfree(nm.buf); xfree(f.buf);
+            }
+            da_add(&a, "--file-filter=All files | *");
+        }
+    } else if (be == DLG_KDIALOG) {
+        da_add(&a, "kdialog");
+        da_add(&a, "--title"); da_add(&a, t);
+        if (what == 1) { da_add(&a, "--multiple"); da_add(&a, "--separate-output"); }
+        da_add(&a, what == 2 ? "--getsavefilename" : (what == 3 ? "--getexistingdirectory" : "--getopenfilename"));
+        if (what == 2 && d[0]) {
+            if (d[0] == '/') da_add(&a, d); else da_addf(&a, "./", d);
+        } else {
+            da_add(&a, ".");
+        }
+        if (what != 3) {
+            SB f = {0};
+            if (n > 0) {
+                SB g = {0}, nm = {0};
+                dlg_globs(ex, n, &g, &nm);
+                dlg_sb_str(&f, g.buf);
+                dlg_sb_str(&f, "|Files (");
+                dlg_sb_str(&f, nm.buf);
+                dlg_sb_str(&f, ")\n");
+                xfree(g.buf); xfree(nm.buf);
+            }
+            dlg_sb_str(&f, "*|All files");
+            da_add(&a, f.buf);
+            xfree(f.buf);
+        }
+    } else {
+        const char* script = what == 0 ? DLG_OSA_FILE_ONE : (what == 1 ? DLG_OSA_FILE_MANY : (what == 2 ? DLG_OSA_SAVE : DLG_OSA_FOLDER));
+        da_add(&a, "osascript");
+        char* sc = xstrdup(script);
+        char* line = sc;
+        while (line && *line) {
+            char* nl = strchr(line, '\n');
+            if (nl) *nl = 0;
+            if (*line) { da_add(&a, "-e"); da_add(&a, line); }
+            line = nl ? nl + 1 : NULL;
+        }
+        xfree(sc);
+        da_add(&a, t);
+        da_add(&a, d);
+        for (int i = 0; i < n; i++) da_add(&a, ex[i]);
+    }
+    int rc = dlg_spawn(a.v, out);
+    da_free(&a);
+    return rc == 0 && out->buf && out->buf[0];
+}
+
+/* one path per line, no empty lines, no trailing slash on a folder (macOS ends them with one) */
+static void dlg_lines(SB* raw, HuaVal* list, bool folder) {
+    const char* p = raw->buf ? raw->buf : "";
+    while (*p) {
+        const char* nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        while (len > 0 && p[len - 1] == '\r') len--;
+        if (folder) while (len > 1 && p[len - 1] == '/') len--;
+        if (len > 0) hua_list_add(list, hua_text_n(p, len));
+        if (!nl) break;
+        p = nl + 1;
+    }
+}
+
+static HuaVal dlg_posix_one(int what, HuaVal title, HuaVal deflt, HuaVal exts) {
+    SB out = {0};
+    HuaVal res = hua_absent();
+    if (dlg_posix(what, title, deflt, exts, &out)) {
+        HuaVal list = hua_list_new();
+        dlg_lines(&out, &list, what == 3);
+        if (list.as.l->len > 0) res = hua_hold(list.as.l->items[0]);
+    }
+    xfree(out.buf);
+    return res;
+}
+#endif
+
+HuaVal hua_dialogs_available(HuaVal cap) {
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_dialogs) return hua_bool(!dlg_fake_unavailable(cap));
+#ifdef _WIN32
+    return hua_bool(true);
+#else
+    return hua_bool(dlg_backend() != DLG_NONE);
+#endif
+}
+
+
 HuaVal hua_dialogs_open_file(HuaVal cap, HuaVal title, HuaVal exts) {
     if (cap.tag == HUA_CAP && cap.as.cap->fake_dialogs) return dlg_fake_next(cap, "open", 0);
 #ifdef _WIN32
@@ -5435,8 +6915,7 @@ HuaVal hua_dialogs_open_file(HuaVal cap, HuaVal title, HuaVal exts) {
     xfree(file);
     return out;
 #else
-    (void)title; (void)exts;
-    return hua_absent();
+    return dlg_posix_one(0, title, hua_nothing(), exts);
 #endif
 }
 
@@ -5449,8 +6928,7 @@ HuaVal hua_dialogs_save_file(HuaVal cap, HuaVal title, HuaVal deflt, HuaVal exts
     xfree(file);
     return out;
 #else
-    (void)title; (void)deflt; (void)exts;
-    return hua_absent();
+    return dlg_posix_one(2, title, deflt, exts);
 #endif
 }
 
@@ -5458,6 +6936,7 @@ HuaVal hua_dialogs_open_files(HuaVal cap, HuaVal title, HuaVal exts) {
     HuaVal list = hua_list_new();
     if (cap.tag == HUA_CAP && cap.as.cap->fake_dialogs) {
         HuaVal opt = hua_map_get(*cap.as.cap->fake_dialogs, hua_text("files"));
+        if (dlg_fake_unavailable(cap)) return list;
         if (opt.as.opt.has && opt.as.opt.inner->tag == HUA_LIST && cap.as.cap->dlg_idx[3]++ == 0) {
             HuaVal lst = *opt.as.opt.inner;
             for (int64_t i = 0; i < lst.as.l->len; i++) hua_list_add(&list, hua_to_text(lst.as.l->items[i]));
@@ -5487,7 +6966,9 @@ HuaVal hua_dialogs_open_files(HuaVal cap, HuaVal title, HuaVal exts) {
     }
     xfree(file);
 #else
-    (void)title; (void)exts;
+    SB out = {0};
+    if (dlg_posix(1, title, hua_nothing(), exts, &out)) dlg_lines(&out, &list, false);
+    xfree(out.buf);
 #endif
     return list;
 }
@@ -5513,8 +6994,7 @@ HuaVal hua_dialogs_pick_folder(HuaVal cap, HuaVal title) {
     xfree(wt);
     return out;
 #else
-    (void)title;
-    return hua_absent();
+    return dlg_posix_one(3, title, hua_nothing(), hua_nothing());
 #endif
 }
 

@@ -1,0 +1,70 @@
+// fs_unicode_path.hua: does every sys.files call work on a path with a non-ASCII character (Windows)?
+// Run with: .\hua.cmd run compiler\tests\fs_unicode_path.hua   (real files, in a folder under %TEMP%)
+// Each call prints PASS or FAIL. The name has an e with an acute accent. Cleans up after itself.
+rule _check(out io.Out, label Text, ok Bool) Int
+    if ok
+        out.print(f"PASS {label}")
+        return 0
+    end
+    out.print(f"FAIL {label}")
+    1
+end
+
+rule _got(files fs.Files, path Text) Text
+    files.read(path).or("<unreadable>")
+end
+
+rule _clean(files fs.Files, dir Text)
+    names = files.list(dir).or([])
+    each n from names
+        gone = files.remove(path.join(dir, n))
+    end
+    gone2 = files.remove(dir)
+end
+
+rule _run(out io.Out, files fs.Files, base Text) Int
+    dir = path.join(base, "hua_fs_unicode_probe")
+    uni = path.join(dir, "café test.txt")
+    plain = path.join(dir, "plain test.txt")
+    other = path.join(dir, "other test.txt")
+    bad = 0
+    _clean(files, dir)
+    made = files.make_dir(dir)
+    bad += _check(out, "make_dir", made.is_pass)
+    w1 = files.write(plain, "x")
+    bad += _check(out, "write ascii path", w1.is_pass)
+    bad += _check(out, "read ascii path", _got(files, plain) == "x")
+    // the wide calls (move/replace/list/remove) put a correctly named file on disk
+    m1 = files.move(plain, uni)
+    bad += _check(out, "move to non-ascii path", m1.is_pass)
+    names = files.list(dir).or([])
+    bad += _check(out, "list shows the name intact", "café test.txt" in names)
+    bad += _check(out, "exists non-ascii path", files.exists(uni))
+    bad += _check(out, "read non-ascii path equals x", _got(files, uni) == "x")
+    a1 = files.append(uni, "y")
+    bad += _check(out, "append non-ascii path", a1.is_pass)
+    bad += _check(out, "read after append equals xy", _got(files, uni) == "xy")
+    w2 = files.write(other, "z")
+    r1 = files.replace(other, uni)
+    bad += _check(out, "replace onto non-ascii path", w2.is_pass and r1.is_pass)
+    bad += _check(out, "read after replace equals z", _got(files, uni) == "z")
+    names2 = files.list(dir).or([])
+    bad += _check(out, "list after replace has one entry", names2.len == 1)
+    d1 = files.remove(uni)
+    bad += _check(out, "remove non-ascii path", d1.is_pass)
+    bad += _check(out, "exists is false after remove", not files.exists(uni))
+    // writing straight to a non-ascii path must make that exact name
+    w3 = files.write(uni, "w")
+    names3 = files.list(dir).or([])
+    bad += _check(out, "write non-ascii path makes the right name", "café test.txt" in names3)
+    bad += _check(out, "read back after direct write equals w", _got(files, uni) == "w")
+    _clean(files, dir)
+    bad
+end
+
+rule main(sys)
+    base = sys.env("TEMP").or(".")
+    sys.print(f"temp folder: {base}")
+    bad = _run(sys.out, sys.files, base)
+    sys.print(f"fs_unicode_path: {bad} failed")
+end

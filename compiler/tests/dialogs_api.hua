@@ -3,7 +3,7 @@
 // .pick_folder(title) -> Text?   (Absent / empty list = the person cancelled). exts is a list of extensions without
 // the dot, [] = all files. dialogs.fake({"open": [...], "save": [...], "folder": [...], "files": [...]}) answers each
 // call from the next entry of its key (no entry left = cancelled); "files" gives its whole list on the first
-// open_files call and [] afterwards. A real runner on Linux and macOS has no dialog yet and always says Absent.
+// open_files call and [] afterwards. On Linux and macOS a real runner uses zenity/kdialog/osascript when installed (d.available()), else always Absent.
 use dialogs
 
 rule _opens() Text
@@ -51,8 +51,21 @@ end
 
 >> _kinds_apart()
 
+// available(): is there any dialog at all? (Windows: yes. Linux: zenity or kdialog and a screen. macOS: osascript.)
+// dialogs.fake({"unavailable": []}) plays a machine with no helper: available() is false and every call is cancelled.
+>> dialogs.fake({}).available()
+>> not dialogs.fake({"unavailable": [], "open": ["a"]}).available()
+>> dialogs.fake({"unavailable": [], "open": ["a"]}).open_file("t", []).is_absent
+>> dialogs.fake({"unavailable": [], "files": ["a"]}).open_files("t", []).len == 0
+
+// Linux and macOS call zenity, kdialog or osascript: see dialogs_posix.sh (it puts stub programs on PATH and checks
+// the exact command lines), so a plain `hua run` of this file never opens a dialog when a helper is installed.
 rule main(sys)
     d = sys.dialogs
-    on_linux = d.open_file("probe", ["txt"])
-    sys.print(f"dialogs probe: a real runner here answers cancelled = {on_linux.is_absent}")
+    if d.available()
+        sys.print("dialogs probe: a dialog helper is available here; nothing was opened")
+    else
+        on_linux = d.open_file("probe", ["txt"])
+        sys.print(f"dialogs probe: no dialog helper here, a real runner answers cancelled = {on_linux.is_absent}")
+    end
 end

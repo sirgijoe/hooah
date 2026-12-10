@@ -1,0 +1,77 @@
+// proc_stream_api.hua: streaming processes without blocking the window loop (P3-23). Fakes here; the real thing is
+// checked by proc_stream_probe.hua.
+//   r.start(program, [args], cwd) -> Int   id of a running program, 0 = could not start (or all 16 slots used). No shell:
+//                                          program and arguments are separate. cwd "" = the current folder. stdout and
+//                                          stderr come merged, stdin is empty.
+//   r.poll(id) -> Text                     the new COMPLETE lines since the last poll ("" = nothing new); a last line with
+//                                          no newline is given once the program has ended
+//   r.state(id) -> Text                    "running" | "done:<exit code>" | "killed" | "failed:<why>" (unknown or stale id)
+//   r.kill(id)                             stops it and the programs it started
+//   r.close(id)                            frees the slot (kills a program still running); always call it when done
+// proc.fake({"echo hi there": "hi\nthere\n"}): the key is the program and its arguments joined by spaces; the first poll
+// gives the whole text, then state is "done:0"; an unknown key gives id 0.
+>> proc.fake({}).start("nothing", [], "") == 0
+
+rule _fake_run() Text
+    r = proc.fake({"echo hi there": "hi\nthere\n"})
+    id = r.start("echo", ["hi", "there"], "")
+    before = r.state(id)
+    out = r.poll(id)
+    again = r.poll(id)
+    after = r.state(id)
+    r.close(id)
+    gone = r.state(id)
+    f"{id > 0}|{before}|{out.lines.len}|[{again}]|{after}|{gone}"
+end
+
+>> _fake_run() == "true|running|2|[]|done:0|failed:no such process"
+
+// two programs at once get different ids, and an id from a closed program is not reused for the new one
+rule _ids() Bool
+    r = proc.fake({"a": "x\n"})
+    one = r.start("a", [], "")
+    r.close(one)
+    two = r.start("a", [], "")
+    ok = one != two and r.state(one) == "failed:no such process" and r.state(two) == "running"
+    r.close(two)
+    ok
+end
+
+>> _ids()
+
+// 16 programs at most
+rule _limit() Text
+    r = proc.fake({"a": "x\n"})
+    ids = [Int]()
+    each i from 0..17
+        ids.add(r.start("a", [], ""))
+    end
+    zeros = 0
+    each id from ids
+        if id == 0
+            zeros += 1
+        end
+    end
+    each id from ids
+        r.close(id)
+    end
+    again = r.start("a", [], "")
+    r.close(again)
+    f"{zeros} {again > 0}"
+end
+
+>> _limit() == "1 true"
+
+rule _bad_ids() Text
+    r = proc.fake({})
+    r.kill(0)
+    r.kill(99999)
+    r.close(12345)
+    f"[{r.poll(0)}]|{r.state(7)}"
+end
+
+>> _bad_ids() == "[]|failed:no such process"
+
+rule main(sys)
+    sys.print("proc stream api: the examples above use the fake runner")
+end
