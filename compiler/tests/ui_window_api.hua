@@ -174,6 +174,67 @@ end
 
 >> _rclick() == "rclick:30,40=2|rclick:-3,4=0|=0"
 
+// second windows (P3-25): ui.win_open(title, w, h) -> id (1, 2, 3 ...; 0 = could not open; at most 8 at a time),
+// ui.target(id) chooses the window the paint calls draw into (0 = main), ui.win_close(id). Events of a second
+// window come through ui.step as "w<id>:<event>" ("w2:click:10,20", "w2:close"); main events are unchanged.
+// Under ui.fake the windows are bookkeeping plus one fake_pixel buffer each.
+rule _wins() Text
+    ui.fake([0, 0, 1920, 1040])
+    a = ui.win_open("out one", 400, 300)
+    b = ui.win_open("out two", 400, 300)
+    bad = ui.win_open("no size", 0, 300)
+    t1 = ui.target(a)
+    ui.draw_text(2, 2, 16, 16777215, 0, false, "A")
+    ui.target(b)
+    px_b = ui.fake_pixel(2, 2)
+    ui.target(a)
+    px_a = ui.fake_pixel(3, 3)
+    t0 = ui.target(0)
+    px_main = ui.fake_pixel(3, 3)
+    t_none = ui.target(99)
+    ui.fake_event("w1:click:5,6")
+    ui.fake_event("w2:rclick:7,8")
+    ui.fake_event("click:1,1")
+    ui.fake_event("w1:close")
+    ev = [Text]()
+    each i from 0..4
+        ev.add(ui.step(0))
+    end
+    ui.win_close(a)
+    after = ui.target(a)
+    again = ui.win_open("three", 10, 10)
+    f"{a},{b},{bad},{t1},{t0},{t_none},{px_b},{px_a >= 0},{px_main},{after},{again}|{ev.join(",")}"
+end
+
+>> _wins() == "1,2,0,true,true,false,-1,true,-1,false,3|w1:click:5,6,w2:rclick:7,8,click:1,1,w1:close"
+
+rule _wins_limit() Text
+    ui.fake([0, 0, 1920, 1040])
+    ids = [Int]()
+    each i from 0..9
+        ids.add(ui.win_open("w", 100, 100))
+    end
+    ui.win_close(ids[3])
+    reuse = ui.win_open("w", 100, 100)
+    ids.join(",") + f"|{reuse}"
+end
+
+>> _wins_limit() == "1,2,3,4,5,6,7,8,0|9"
+
+// a target that was closed falls back to main, and ui.fake starts again from id 1
+rule _wins_closed_target() Text
+    ui.fake([0, 0, 1920, 1040])
+    a = ui.win_open("w", 100, 100)
+    ui.target(a)
+    ui.win_close(a)
+    ok = ui.target(a)
+    ui.fake([0, 0, 1920, 1040])
+    n = ui.win_open("w", 100, 100)
+    f"{ok},{n}"
+end
+
+>> _wins_closed_target() == "false,1"
+
 rule main(sys)
     sys.print("ui window api: the examples above use the fake window; no window was opened")
 end

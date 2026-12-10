@@ -863,17 +863,17 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "ai.Model"
                     else if bt == "StdMod:ai" and mname in ["Unavailable", "BadReply"]
                         ty = "ai.Error"
-                    else if bt == "StdMod:ui" and mname in ["open", "copy", "clip_set", "place"]
+                    else if bt == "StdMod:ui" and mname in ["open", "copy", "clip_set", "place", "target"]
                         ty = "Bool"
                     else if bt == "StdMod:ui" and mname == "clip_get"
                         ty = "Text"
-                    else if bt == "StdMod:ui" and mname in ["text_width", "text_fit", "fake_pixel", "mods"]
+                    else if bt == "StdMod:ui" and mname in ["text_width", "text_fit", "fake_pixel", "mods", "win_open"]
                         ty = "Int"
                     else if bt == "StdMod:ui" and mname in ["geometry", "screens", "fit", "font_metrics"]
                         ty = "[Int]"
                     else if bt == "StdMod:ui" and mname == "step"
                         ty = "Text"
-                    else if bt == "StdMod:ui" and mname in ["clear", "rect", "box", "text", "glyph", "resizable", "present", "tick", "fake", "fake_event", "fake_mods", "draw_text"]
+                    else if bt == "StdMod:ui" and mname in ["clear", "rect", "box", "text", "glyph", "resizable", "present", "tick", "fake", "fake_event", "fake_mods", "draw_text", "win_close"]
                         ty = "Nothing"
                     else if bt == "StdMod:fs" and mname in ["NotFound", "Denied", "BadPath", "Failed"]
                         ty = "fs.Error"

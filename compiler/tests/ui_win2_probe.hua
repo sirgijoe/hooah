@@ -1,0 +1,71 @@
+// ui_win2_probe.hua: hand probe for second windows (P3-25). Windows only:  .\hua.cmd run compiler\tests\ui_win2_probe.hua
+// Opens the main window and a pop-out window ("w1"). The pop-out shows a counter that goes up every half second,
+// drawn while the main window runs. Try, in this order:
+//   1. both windows show up, the pop-out does not take the focus; the counter in the pop-out changes by itself.
+//   2. click, right-click, drag, scroll and press keys in each window: a line "w1:click:x,y mods=n" for the pop-out,
+//      "click:x,y mods=n" for the main window, so you can tell them apart.
+//   3. resize the pop-out: "w1:resize:w,h" and its picture follows (its background stays the dark colour, never black).
+//   4. press o in the main window: the pop-out is closed by the program (ui.win_close) and opened again as "w2".
+//   5. close the pop-out with its X: "w1:close" is printed, the main window keeps running.
+//   6. close the MAIN window: every pop-out closes with it and the program ends.
+//   The probe closes itself after 90 seconds so it can never block Joe's runner.
+use ui
+
+rule paint(id Int, title Text, n Int) Nothing
+    ok = ui.target(id)
+    if not ok
+        return
+    end
+    ui.clear(1579032)
+    ui.draw_text(16, 16, 22, 15658734, 1579032, true, title)
+    ui.draw_text(16, 56, 40, 8978312, 1579032, true, f"{n}")
+    ui.present()
+    ui.target(0)
+end
+
+rule main(sys)
+    opened = ui.open("ui win2 probe (main)", 640, 400)
+    if not opened
+        sys.print("window did not open")
+        return
+    end
+    pop = ui.win_open("pop-out output", 420, 240)
+    sys.print(f"pop-out id: {pop}")
+    paint(0, "main window: press o to reopen the pop-out", 0)
+    paint(pop, "pop-out (read-only output)", 0)
+    started = sys.clock.now_ms
+    last = started
+    n = 0
+    running = true
+    while running
+        ev = ui.step(30)
+        now = sys.clock.now_ms
+        if now - started > 90000
+            sys.print("probe timeout: closing")
+            running = false
+        end
+        if now - last >= 500 and pop > 0
+            last = now
+            n = n + 1
+            paint(pop, "pop-out (read-only output)", n)
+        end
+        if ev == "quit"
+            running = false
+        else if ev == "key:o"
+            ui.win_close(pop)
+            pop = ui.win_open("pop-out output (again)", 420, 240)
+            sys.print(f"reopened as id {pop}")
+            paint(pop, "pop-out (read-only output)", n)
+        else if ev.ends_with(":close")
+            sys.print(ev)
+            pop = 0
+        else if ev != "" and ev != "tick"
+            if ev.starts_with("w")
+                sys.print(f"{ev} mods={ui.mods()}")
+            else if ev.starts_with("click:") or ev.starts_with("rclick:") or ev.starts_with("up:") or ev.starts_with("key:") or ev.starts_with("scroll:") or ev.starts_with("resize:")
+                sys.print(f"{ev} mods={ui.mods()}")
+            end
+        end
+    end
+    sys.print("done")
+end

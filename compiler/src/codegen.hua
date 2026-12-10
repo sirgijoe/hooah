@@ -925,6 +925,15 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             if bname == "ui" and mname == "fake" and args.len == 1
                                 return f"(hua_ui_fake({_emit_expr(ctx, args[0])}), hua_nothing())"
                             end
+                            if bname == "ui" and mname == "win_open" and args.len == 3
+                                return f"hua_ui_win_open({_emit_expr(ctx, args[0])}, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i)"
+                            end
+                            if bname == "ui" and mname == "win_close" and args.len == 1
+                                return f"(hua_ui_win_close(({_emit_expr(ctx, args[0])}).as.i), hua_nothing())"
+                            end
+                            if bname == "ui" and mname == "target" and args.len == 1
+                                return f"hua_ui_target(({_emit_expr(ctx, args[0])}).as.i)"
+                            end
                             if bname == "ui" and mname == "mods" and args.len == 0
                                 return "hua_int(hua_ui_mods())"
                             end

@@ -320,6 +320,9 @@ void hua_ui_text(int64_t x, int64_t y, int64_t w, int64_t size, int64_t hex, Hua
 void hua_ui_glyph(int64_t x, int64_t y, int64_t scale, int64_t hex, HuaVal rows);
 void hua_ui_resizable(void);
 void hua_ui_present(void);
+HuaVal hua_ui_win_open(HuaVal title, int64_t w, int64_t h);
+void hua_ui_win_close(int64_t id);
+HuaVal hua_ui_target(int64_t id);
 HuaVal hua_ui_copy(HuaVal txt);
 HuaVal hua_ui_clip_get(void);
 HuaVal hua_ui_text_width(HuaVal txt, int64_t px, bool bold);
