@@ -1,0 +1,6 @@
+rule save(files fs.Files) Int
+    files.remove("nope")
+    files.move("nope", "x")
+    1
+end
+>> save(fs.fake({})) == 1

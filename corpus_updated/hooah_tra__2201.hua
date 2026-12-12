@@ -1,0 +1,14 @@
+use regex
+
+>> is_valid_email("ada@example.org") == true
+>> is_valid_email("bad@@host") == false
+>> is_valid_email("no-domain@") == false
+rule is_valid_email(s Text) Bool
+    regex.matches("^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$", s).or(false)
+end
+
+>> extract_emails("Ping a@x.io and b.2@y.co.uk!") == ["a@x.io", "b.2@y.co.uk"]
+>> extract_emails("none here") == [Text]()
+rule extract_emails(txt Text) [Text]
+    regex.find_all("[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+", txt).or([Text]())
+end

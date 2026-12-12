@@ -1,0 +1,16 @@
+use regex
+
+>> normalize_phone("1-800-555-0199").is_fail
+>> normalize_phone("(415) 555-0142") == Pass("(415) 555-0142")
+>> normalize_phone("415.555.0142") == Pass("(415) 555-0142")
+rule normalize_phone(raw Text) Text fails Text
+    digits = regex.replace("[^0-9]", raw, "").or_err("bad pattern")?
+    ten = regex.matches("^\\d{10}$", digits).or_err("bad pattern")?
+    if not ten
+        return Fail(f"expected 10 digits, got: {raw}")
+    end
+    a = digits[0..3]
+    b = digits[3..6]
+    c = digits[6..10]
+    Pass(f"({a}) {b}-{c}")
+end

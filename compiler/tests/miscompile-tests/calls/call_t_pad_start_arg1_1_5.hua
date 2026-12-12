@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (T.pad_start arg1=1.5); from the S4 sweep
+rule go() Text
+    v = "abc".pad_start(1, 1.5)
+    f"{v}"
+end
+>> go() == "__never__"

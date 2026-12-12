@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (T.starts_with arity 0); from the S4 sweep
+rule go() Text
+    v = "abc".starts_with()
+    f"{v}"
+end
+>> go() == "__never__"

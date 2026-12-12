@@ -1,0 +1,83 @@
+// float_slots.hua: an Int stored into a Float slot is converted at the store, so it prints (and divides) as a Float.
+data P
+    w Float
+    o Float?
+    l [Float]
+    m {Text: Float}
+end
+
+rule stores() Text
+    p = P(1, Hold(2), [1, 2], {"a": 1})
+    p.w = 3
+    xs = [Float]()
+    xs.add(2)
+    ys = [0.5, 0.5]
+    ys[0] = 4
+    m = {Text: Float}()
+    m["a"] = 1
+    f"{p.w} {p.o} {p.l} {p.m} {xs} {ys} {m} {Text(p.w)}"
+end
+
+>> stores() == "3.0 Hold(2.0) [1.0, 2.0] {\"a\": 1.0} [2.0] [4.0, 0.5] {\"a\": 1.0} 3.0"
+
+rule mixed() Text
+    xs = [1, 2.5]
+    ys = {"a": 1, "b": 2.5}
+    f"{xs} {ys}"
+end
+
+>> mixed() == "[1.0, 2.5] {\"a\": 1.0, \"b\": 2.5}"
+
+rule maybe(n Int) Float?
+    if n > 0
+        return Hold(n)
+    end
+    Absent
+end
+
+>> maybe(2) == Hold(2.0)
+>> Text(maybe(2).or(0.0)) == "2.0"
+
+rule safe(n Int) Float fails Text
+    if n < 0
+        return Fail("neg")
+    end
+    Pass(n)
+end
+
+>> Text(safe(3).or(9.0)) == "3.0"
+>> safe(-1).is_fail
+
+rule tail_opt(n Int) Float?
+    Hold(n)
+end
+
+>> Text(tail_opt(4).or(0.0)) == "4.0"
+
+rule reassign() Text
+    x = 1.5
+    x = 3
+    f"{x}"
+end
+
+>> reassign() == "3.0"
+
+rule or_default(m {Text: Float}) Text
+    v = m.get("k").or(0)
+    f"{v}"
+end
+
+>> or_default({"k": 2.5}) == "2.5"
+>> or_default({"z": 2.5}) == "0.0"
+
+data Pair
+    a Float
+    b Float
+end
+
+rule halves(n Int) Float
+    p = Pair(n, 2)
+    p.a / p.b
+end
+
+>> halves(5) == 2.5

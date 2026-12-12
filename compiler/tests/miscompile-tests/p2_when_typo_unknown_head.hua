@@ -1,0 +1,8 @@
+rule f(t Text) Int
+    v = json.parse(t)
+    when v
+        Pas(x) => 1
+        Fail(e) => 0
+    end
+end
+>> f("1") == 0

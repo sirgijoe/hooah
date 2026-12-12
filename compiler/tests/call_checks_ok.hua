@@ -1,0 +1,75 @@
+// call_checks_ok.hua: the argument checks on built-in methods must not reject correct calls
+rule text_calls() Text
+    s = " a-b-c "
+    parts = s.trim.split("-")
+    w = "one two".words
+    x = "a,b".words(",")
+    t = s.trim("-").replace("a", "z").after("z")
+    n = "hello".pad_start(8, "*")
+    c = "banana".count("an")
+    f"{parts} {w} {x} {t} {n} {c} {"abc".starts_with("a")} {"abc".ends_with("c")} {"abc".contains("b")} {"abc".index_of("c")}"
+end
+
+>> text_calls() == "[\"a\", \"b\", \"c\"] [\"one\", \"two\"] [\"a\", \"b\"] -b-c  ***hello 2 true true true Hold(2)"
+
+rule list_calls() Text
+    xs = [3, 1, 2]
+    xs.add(4)
+    last = xs.pop()
+    g = xs.get(0)
+    r = xs.remove_at(0)
+    ys = xs.concat([9])
+    f"{ys} {ys.count(9)} {ys.index_of(9)} {ys.contains(1)} {ys.join("-")} {ys.sum} {ys.first} {ys.sorted(desc)} {g} {r} {last}"
+end
+
+>> list_calls().len > 0
+
+rule map_calls() Text
+    m = {"a": 1}
+    m["b"] = 2
+    v = m.get("a")
+    r = m.remove("b")
+    f"{v} {r} {m.contains("a")} {m.keys} {m.values}"
+end
+
+>> map_calls().len > 0
+
+rule number_calls() Text
+    x = 2.5
+    f"{x.round(0)} {x.fixed(2)} {x.pow(2)} {x.min(1)} {x.max(9)} {x.abs} {x.sqrt} {7.min(3)} {Int("5").or(0)} {Float("1.5").or(0.0)} {Text(5)}"
+end
+
+>> number_calls().len > 0
+
+rule option_calls() Text
+    xs = [1, 2]
+    a = xs.first.or(0)
+    b = xs.get(9).or(5)
+    c = Int("x").ok_or("bad")
+    f"{a} {b} {c.is_fail}"
+end
+
+>> option_calls() == "1 5 true"
+
+rule fake_calls() Text
+    files = fs.fake({"a.txt": "hi"})
+    r = files.read("a.txt").or("")
+    w = files.write("b.txt", "yo").is_pass
+    ex = files.exists("b.txt")
+    out = io.fake_out()
+    out.print("x")
+    rng = rand.fake(1)
+    n = rng.int(1, 3)
+    p = rng.pick([1, 2])
+    h = http.fake({"u": "b"}).get("u").is_pass
+    pr = proc.fake({"a": "b"}).run("a").is_pass
+    f"{r} {w} {ex} {out.printed} {n.abs} {p.is_hold} {h} {pr} {path.join("a", "b")} {regex.matches("a+", "caat").or(false)} {hash.sha1("x").len} {base64.encode("x")} {csv.emit([["a", "b"]]).len} {time.iso(time.from_ms(0)).len}"
+end
+
+>> fake_calls().len > 0
+
+rule lookup(m {Int: Text}, k Float) Text
+    m.get(k).or("none")
+end
+
+>> lookup({1: "one"}, 1.0) == "one"

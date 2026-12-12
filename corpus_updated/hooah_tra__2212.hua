@@ -1,0 +1,20 @@
+use proc
+use regex
+
+>> changed_files(proc.fake({"git status --short": " M src/main.hua\n?? docs/FM-v3.md\n"})) == Pass(["src/main.hua", "docs/FM-v3.md"])
+>> changed_files(proc.fake({"git status --short": ""})) == Pass([Text]())
+rule changed_files(runner proc.Runner) [Text] fails Text
+    res = runner.run("git status --short")?
+    if not res.ok
+        return Fail(f"git failed with code {res.code}")
+    end
+    files = [Text]()
+    each ln from res.stdout.lines
+        t = ln.trim
+        if t != ""
+            cleaned = regex.replace("^[A-Z?]+\\s+", t, "").or_err("bad pattern")?
+            files.add(cleaned)
+        end
+    end
+    Pass(files)
+end

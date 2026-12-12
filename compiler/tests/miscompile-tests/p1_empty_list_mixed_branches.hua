@@ -1,0 +1,12 @@
+rule go(flag Bool) Int
+    xs = []
+    if flag
+        xs.add(1)
+    else
+        xs.add("a")
+    end
+    xs.len
+end
+rule main(sys)
+    sys.print(f"{go(true)}")
+end

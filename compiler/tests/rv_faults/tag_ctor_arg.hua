@@ -1,0 +1,12 @@
+data Item
+    n Int
+    s Text
+end
+rule go(t Text) Int
+    d = json.parse(t).or({})
+    it = Item(d["n"], d["s"])
+    it.n + 1
+end
+rule main(sys)
+    sys.print(f"{go("{\"n\": \"x\", \"s\": \"y\"}")}")
+end

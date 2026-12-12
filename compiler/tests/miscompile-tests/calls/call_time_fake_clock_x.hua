@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (time.fake_clock("x")); from the S4 sweep
+rule go() Text
+    v = time.fake_clock("x")
+    f"{v}"
+end
+>> go() == "__never__"

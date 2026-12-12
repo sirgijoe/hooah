@@ -1,0 +1,24 @@
+data Plan
+    steps [Text]
+    count Int
+end
+
+rule plan(model ai.Model) Plan fails ai.Error
+    model.ask<Plan>("make a plan")
+end
+
+rule describe(model ai.Model) Text
+    when plan(model)
+        Pass(p) => f"{p.steps.len}:{p.count}"
+        Fail(e) => when e
+            ai.Unavailable(why) => "unavailable"
+            ai.BadReply(why, reply) => "bad"
+        end
+    end
+end
+
+>> describe(ai.fake(["{\"steps\": [\"a\", \"b\"], \"count\": 2}"])) == "2:2"
+>> describe(ai.fake(["{\"steps\": 3, \"count\": 2}"])) == "bad"
+>> describe(ai.fake(["{\"steps\": []}"])) == "bad"
+>> describe(ai.fake(["not json"])) == "bad"
+>> describe(ai.fake([])) == "unavailable"

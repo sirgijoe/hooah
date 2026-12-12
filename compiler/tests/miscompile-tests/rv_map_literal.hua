@@ -1,0 +1,4 @@
+rule main(sys)
+    m = {"a": 1, "b": "x"}
+    sys.out.print("x")
+end

@@ -1,0 +1,3 @@
+rule main(sys)
+    sys.out.print("\0" + "\x")
+end

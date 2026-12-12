@@ -1,0 +1,5 @@
+rule main(sys)
+    xs = [1, 2]
+    xs += [3, 4]
+    sys.print(f"{xs}")
+end

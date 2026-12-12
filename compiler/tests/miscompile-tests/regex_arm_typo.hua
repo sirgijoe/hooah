@@ -1,0 +1,14 @@
+use regex
+
+rule go(pat Text) Text
+    when regex.matches(pat, "a")
+        Pass(b) => "ok"
+        Fail(e) => when e
+            regex.BadPatern(p, why) => why
+        end
+    end
+end
+
+rule main(sys)
+    sys.out.print(go("("))
+end

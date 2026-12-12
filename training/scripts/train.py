@@ -9,7 +9,8 @@ adamw_8bit, a "text" column made with the tokenizer's own chat template.
 
 LoRA targets: the MLP and full-attention projections (q/k/v/o/gate/up/down) plus, found at run
 time, the Gated DeltaNet (linear-attention) projections of Qwen3.5's hybrid layers
-(in_proj_qkv, in_proj_z, out_proj). The final list and the module counts are logged and kept in
+(in_proj_qkv, in_proj_z, out_proj). MoE models (--model 35b) also get adapters on the fused expert
+weights (gate_up_proj, down_proj); the run stops if none were created. The final list and the module counts are logged and kept in
 run.json. After training the adapter is merged to 16-bit (out/NAME/merged16, for vLLM) and
 exported as GGUF (for Ollama).
 """
@@ -28,6 +29,7 @@ MODEL_IDS = {
     "4b": "unsloth/Qwen3.5-4B",
     "9b": "unsloth/Qwen3.5-9B",
     "27b": "unsloth/Qwen3.5-27B",
+    "35b": "unsloth/Qwen3.5-35B-A3B",  # MoE (3B active): experts are fused 3-D parameters, see moe_expert_names()
 }
 HOME = os.path.expanduser("~/hooah-train")
 
@@ -109,7 +111,8 @@ def validate(rows, path):
 
 def group_of(row_id):
     """Program id of a row id: 'data-573+t308' and 'data-573+fix' both belong to 'data-573'."""
-    return row_id.split("+", 1)[0]
+    base = row_id.split("+", 1)[0]
+    return base.split("__repair", 1)[0]  # a __repair_Nb row belongs to the same program as its original
 
 
 def split_rows(rows, val_frac, val_seed):
@@ -146,7 +149,8 @@ def discover_lora_targets(linears):
     """
     def is_tower(full):
         low = full.lower()
-        return any(t in low for t in ("visual", "vision", "audio", "image_encoder"))
+        return (any(t in low for t in ("visual", "vision", "audio", "image_encoder"))
+                or low.startswith("mtp.") or ".mtp." in low)  # Qwen4's multi-token-prediction head is not trained
 
     counts, skipped_tower = {}, 0
     for full, leaf in linears:
@@ -160,6 +164,14 @@ def discover_lora_targets(linears):
     return base + extra, {"counts": counts, "added": extra,
                           "base_missing": [n for n in BASE_LORA_TARGETS if not counts.get(n)],
                           "skipped_in_vision_tower": skipped_tower}
+
+
+def moe_expert_names(named_params):
+    """Names of fused MoE expert weights (3-D parameters under ".experts."), e.g. gate_up_proj and
+    down_proj of Qwen3.5-35B-A3B. They are parameters, not Linear modules, so discover_lora_targets
+    cannot see them. named_params: [(full name, ndim)]. Returns a sorted list of leaf names."""
+    return sorted({n.rsplit(".", 1)[-1] for n, nd in named_params
+                   if ".experts." in n and nd == 3 and not n.startswith("mtp.") and ".mtp." not in n})
 
 
 def check_lora_discovery():
@@ -264,7 +276,7 @@ def check_export_helpers():
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--model", choices=sorted(MODEL_IDS), help="4b, 9b or 27b")
+    p.add_argument("--model", choices=sorted(MODEL_IDS), help="4b, 9b, 27b or 35b (35B-A3B MoE)")
     p.add_argument("--model-id", help="Hugging Face id; overrides --model")
     p.add_argument("--qlora", action="store_true",
                    help="load the base in 4-bit (QLoRA) instead of bf16: only when bf16 does not fit in VRAM "
@@ -682,6 +694,21 @@ PARAMETER stop "User:"
 PARAMETER temperature 1"""
 
 
+def tok_kw(hf_id):
+    """Extra AutoTokenizer.from_pretrained arguments. Qwen4's main tokenizer is a custom tiktoken class;
+    its repo ships a transformers-compatible one in the tokenizer-compat subfolder (the masker needs offsets)."""
+    return {"subfolder": "tokenizer-compat"} if "qwen4" in (hf_id or "").lower() else {}
+
+
+QWEN4_MODELFILE_LINES = """PARAMETER top_k 20
+PARAMETER top_p 0.8
+PARAMETER presence_penalty 0
+PARAMETER temperature 0.7"""
+# Ollama had no official Qwen4 renderer/parser when this was written (Dec 2026), so no RENDERER/PARSER/TEMPLATE
+# lines are written here. Serve with `llama-server -m FILE.gguf --jinja --reasoning off` (the chat template is
+# inside the GGUF), or add the right renderer lines once Ollama ships them.
+
+
 def modelfile_text(name, gguf_basename, hf_id=""):
     """The whole Ollama Modelfile as a string."""
     low = (hf_id or name).lower()
@@ -689,6 +716,8 @@ def modelfile_text(name, gguf_basename, hf_id=""):
         lines, ref = DEEPSEEK_V2_MODELFILE_LINES, "deepseek-coder-v2:16b"
     elif "gemma4" in low or "gemma-4" in low:
         lines, ref = GEMMA4_MODELFILE_LINES, "gemma4:12b"
+    elif "qwen4" in low:
+        lines, ref = QWEN4_MODELFILE_LINES, "a Qwen4 build once Ollama has one"
     else:
         lines, ref = MODELFILE_LINES, "qwen3.5:9b"
     return (
@@ -821,7 +850,7 @@ def main():
     # 1. Measure with the real tokenizer BEFORE loading any weights.
     use_trust = bool(a.trust_remote_code or ("deepseek" in a.hf_id.lower()))
     try:
-        tokenizer0 = AutoTokenizer.from_pretrained(a.hf_id, trust_remote_code=use_trust)
+        tokenizer0 = AutoTokenizer.from_pretrained(a.hf_id, trust_remote_code=use_trust, **tok_kw(a.hf_id))
     except Exception as e:
         die("cannot load the tokenizer for %s (check the id on Hugging Face and the network): %s" % (a.hf_id, e))
     tok0 = getattr(tokenizer0, "tokenizer", tokenizer0)
@@ -850,7 +879,7 @@ def main():
             _cls = getattr(_tf, _arch, None) if _arch else None
             if _cls is None:
                 _cls = _tf.AutoModelForCausalLM
-            tokenizer = AutoTokenizer.from_pretrained(a.hf_id, trust_remote_code=use_trust)
+            tokenizer = AutoTokenizer.from_pretrained(a.hf_id, trust_remote_code=use_trust, **tok_kw(a.hf_id))
             _kw = {"dtype": torch.bfloat16, "trust_remote_code": use_trust}
             if a.qlora:
                 from transformers import BitsAndBytesConfig
@@ -868,6 +897,13 @@ def main():
         die("could not load %s: %s\nIf the id is wrong, find the right one on Hugging Face and pass --model-id." % (a.hf_id, e))
     linears = [(n, n.rsplit(".", 1)[-1]) for n, m in model.named_modules() if "Linear" in type(m).__name__]
     targets, tinfo = discover_lora_targets(linears)
+    module_targets = list(targets)  # Linear-module names only (what peft's target_modules can match)
+    moe_names = moe_expert_names([(n, p.ndim) for n, p in model.named_parameters()])
+    if moe_names:
+        for n in moe_names:
+            if n not in targets:
+                targets.append(n)
+        say("MoE model: fused expert weights found (%s); adding them to the LoRA targets" % ", ".join(moe_names))
     say("LoRA targets (%d names): %s" % (len(targets), ", ".join(targets)))
     say("  matched modules per name: %s" % ", ".join("%s x%d" % kv for kv in sorted(tinfo["counts"].items())))
     if tinfo["added"]:
@@ -887,8 +923,10 @@ def main():
         model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
         model.enable_input_require_grads()
         model = get_peft_model(model, LoraConfig(
-            r=a.rank, lora_alpha=a.alpha, target_modules=targets,
-            lora_dropout=0, bias="none", task_type="CAUSAL_LM"))
+            r=a.rank, lora_alpha=a.alpha, target_modules=module_targets,
+            lora_dropout=0, bias="none", task_type="CAUSAL_LM",
+            **({"exclude_modules": r".*mtp\..*"} if "qwen4" in a.hf_id.lower() else {}),
+            **({"target_parameters": ["mlp.experts." + t for t in moe_names]} if moe_names else {})))
     else:
         gc_mode = True if is_gemma4 else "unsloth"
         model = FastLanguageModel.get_peft_model(
@@ -901,6 +939,13 @@ def main():
         if hasattr(m, "lora_A"):
             leaf = n.rsplit(".", 1)[-1]
             lora_counts[leaf] = lora_counts.get(leaf, 0) + 1
+    if moe_names:
+        n_expert_lora = sum(1 for n, p in model.named_parameters() if "lora_" in n and ".experts" in n and p.requires_grad)
+        say("MoE expert LoRA tensors: %d" % n_expert_lora)
+        if n_expert_lora == 0:
+            die("this is a MoE model but no LoRA adapter landed on the expert weights (%s): attention-only training "
+                "leaves the loss high. Stopping instead of wasting a rental; check the Unsloth/PEFT versions "
+                "and the target names above." % ", ".join(moe_names))
     n_train = sum(p.numel() for p in model.parameters() if p.requires_grad)
     n_all = sum(p.numel() for p in model.parameters())
     say("LoRA modules built: %s; trainable parameters %s of %s (%.2f%%)" % (

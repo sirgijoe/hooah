@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (regex.replace("a", "b")); from the S4 sweep
+rule go() Text
+    v = regex.replace("a", "b")
+    f"{v}"
+end
+>> go() == "__never__"

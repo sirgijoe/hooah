@@ -1,0 +1,9 @@
+rule f(b Bool) Int
+    when b
+        true => 1
+        ture => 2
+    end
+end
+rule main(sys)
+    sys.print(f"{f(true)}")
+end

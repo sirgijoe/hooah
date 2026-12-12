@@ -1,0 +1,5 @@
+rule g(x Int) Text
+    when x
+        1 => "one"
+    end
+end

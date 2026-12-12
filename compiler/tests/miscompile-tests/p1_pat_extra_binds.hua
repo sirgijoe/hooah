@@ -1,0 +1,11 @@
+choice C
+    P(a Int)
+end
+rule g(c C) Int
+    when c
+        P(a, b, z) => a + z
+    end
+end
+rule main(sys)
+    sys.print(f"{g(P(1))}")
+end

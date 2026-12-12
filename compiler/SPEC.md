@@ -1,6 +1,6 @@
 # Hooah Surface Specification (Locked for C11 Compiler)
 
-Built from [HOOAH-PRINCIPLES.md](../docs/HOOAH-PRINCIPLES.md) and [LOOKALIKE-TABLE.md](../docs/LOOKALIKE-TABLE.md).
+Short rules for a model are in [FM.md](../docs/FM.md).
 Every rule below is designed to eliminate Python/Rust near-misses, prevent cascading block errors, and compile cleanly to C11 -> native `.exe`.
 
 ## 1. Distinct Keywords & Declarations

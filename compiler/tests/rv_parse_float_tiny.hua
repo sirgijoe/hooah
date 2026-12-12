@@ -1,0 +1,35 @@
+// rv_parse_float_tiny.hua: Float(text) accepts tiny valid numbers (subnormals included) on every system; only infinity or no digits is Absent.
+>> () == true
+rule t_min_normal() Bool
+    Float("2.2250738585072014e-308").or(0.0) > 0.0
+end
+
+>> () == true
+rule t_subnormal_a() Bool
+    Float("2.2e-308").or(0.0) > 0.0
+end
+
+>> () == true
+rule t_subnormal_b() Bool
+    Float("1e-310").or(0.0) > 0.0
+end
+
+>> () == true
+rule t_smallest() Bool
+    Float("4.9e-324").or(0.0) > 0.0
+end
+
+>> () == true
+rule t_underflow_is_zero() Bool
+    Float("1e-400").or(1.0) == 0.0
+end
+
+>> () == true
+rule t_infinity_still_absent() Bool
+    Float("1e999").is_absent and Float("-1e999").is_absent
+end
+
+>> () == true
+rule t_no_digits_still_absent() Bool
+    Float("").is_absent and Float("e5").is_absent and Float("-").is_absent and Float("1e").is_absent
+end

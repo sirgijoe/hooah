@@ -1,0 +1,7 @@
+rule f(n Int) Int
+    t = 0
+    each i from 0..n / 2
+        t += i
+    end
+    t
+end

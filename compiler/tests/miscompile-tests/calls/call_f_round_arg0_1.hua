@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (F.round arg0=[1]); from the S4 sweep
+rule go() Text
+    v = 1.5.round([1])
+    f"{v}"
+end
+>> go() == "__never__"

@@ -1,0 +1,3 @@
+rule f(b Bool, t Text) Bool
+    b == t
+end

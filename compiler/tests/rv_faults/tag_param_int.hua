@@ -1,0 +1,10 @@
+rule twice(n Int) Int
+    n * 2
+end
+rule go(t Text) Int
+    d = json.parse(t).or({})
+    twice(d["a"])
+end
+rule main(sys)
+    sys.print(f"{go("{\"a\": \"text\"}")}")
+end

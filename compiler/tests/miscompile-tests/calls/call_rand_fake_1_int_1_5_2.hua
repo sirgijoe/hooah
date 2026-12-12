@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (rand.fake(1).int(1.5, 2)); from the S4 sweep
+rule go() Text
+    v = rand.fake(1).int(1.5, 2)
+    f"{v}"
+end
+>> go() == "__never__"

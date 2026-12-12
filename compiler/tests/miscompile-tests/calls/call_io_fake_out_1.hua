@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (io.fake_out(1)); from the S4 sweep
+rule go() Text
+    v = io.fake_out(1)
+    f"{v}"
+end
+>> go() == "__never__"

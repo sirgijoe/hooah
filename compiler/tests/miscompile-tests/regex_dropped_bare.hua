@@ -1,0 +1,10 @@
+use regex
+
+rule go(s Text) Nothing
+    regex.matches("(", s)
+end
+
+rule main(sys)
+    go("abc")
+    sys.out.print("done")
+end

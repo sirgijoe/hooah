@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (T.index_of arity 0); from the S4 sweep
+rule go() Text
+    v = "abc".index_of()
+    f"{v}"
+end
+>> go() == "__never__"

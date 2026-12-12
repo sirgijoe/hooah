@@ -1,0 +1,19 @@
+use regex
+
+>> parse_kv_tags("ts=100 level=WARN msg=retry-ok") == {"ts": "100", "level": "WARN", "msg": "retry-ok"}
+>> parse_kv_tags("no tags here") == {Text: Text}()
+rule parse_kv_tags(line Text) {Text: Text}
+    out = {Text: Text}()
+    pairs = regex.find_all("[A-Za-z_][A-Za-z0-9_]*=[^\\s]+", line).or([Text]())
+    each p from pairs
+        idx = p.index_of("=")
+        when idx
+            Hold(i) =>
+                k = p[0..i]
+                v = p[i + 1..p.len]
+                out[k] = v
+            Absent => _ = 0
+        end
+    end
+    out
+end

@@ -1,0 +1,10 @@
+rule a() Int fails Text
+    Pass(1)
+end
+rule b() Int fails Int
+    v = a()?
+    Pass(v)
+end
+rule main(sys)
+    sys.out.print("x")
+end

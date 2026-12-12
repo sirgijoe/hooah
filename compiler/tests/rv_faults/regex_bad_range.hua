@@ -1,0 +1,11 @@
+// A bad pattern is a Fail the program can match, not a fault.
+use regex
+
+rule main(sys)
+    when regex.matches("a{3,1}", "a")
+        Pass(b) => sys.out.print(f"matched {b}")
+        Fail(e) => when e
+            regex.BadPattern(p, why) => sys.out.print(f"regex_bad_range ok: {why}")
+        end
+    end
+end

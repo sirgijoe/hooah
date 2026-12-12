@@ -1,0 +1,11 @@
+choice K
+    Items(xs [Int])
+end
+rule go(k K) Int
+    when k
+        Items(xs) => xs.upper.len + xs
+    end
+end
+rule main(sys)
+    sys.print(f"{go(Items([1]))}")
+end

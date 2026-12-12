@@ -1,0 +1,10 @@
+use proc
+
+rule run_ok(p Text) Int
+    runner = proc.fake({"rundll32": "ok"})
+    res = runner.run_args("rundll32", [p])
+    when res
+        Pass(r) => r.code
+        Fail(_) => 9
+    end
+end

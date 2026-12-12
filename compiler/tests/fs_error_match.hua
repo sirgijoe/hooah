@@ -1,0 +1,50 @@
+// fs_error_match.hua: fs errors match with `when e` on fs.NotFound / fs.Denied / fs.BadPath / fs.Failed.
+
+rule _describe(e fs.Error) Text
+    when e
+        fs.NotFound(path) => "missing " + path
+        fs.Denied(path) => "denied " + path
+        fs.BadPath(path) => "bad " + path
+        fs.Failed(path, why) => "failed " + path + ": " + why
+    end
+end
+
+rule load(files fs.Files, p Text) Text
+    when files.read(p)
+        Pass(t) => t
+        Fail(e) => _describe(e)
+    end
+end
+
+rule load_inline(files fs.Files, p Text) Text
+    when files.read(p)
+        Pass(t) => t
+        Fail(e) => when e
+            fs.NotFound(path) => "missing " + path
+            fs.Denied(path) => "denied " + path
+            fs.BadPath(path) => "bad " + path
+            fs.Failed(path, why) => "failed " + path + ": " + why
+        end
+    end
+end
+
+>> load(fs.fake({}), "nope.txt") == "missing nope.txt"
+>> load_inline(fs.fake({}), "nope.txt") == "missing nope.txt"
+>> load(fs.fake({"a.txt": "hi"}), "a.txt") == "hi"
+>> _describe(fs.Denied("x")) == "denied x"
+>> _describe(fs.BadPath("y")) == "bad y"
+>> _describe(fs.Failed("z", "boom")) == "failed z: boom"
+
+
+// Real disk: a missing file and a missing folder both come back as fs.NotFound, a directory read as a failure we can name.
+rule main(sys)
+    files = sys.files
+    base = sys.env("TEMP").or(sys.env("TMPDIR").or("/tmp"))
+    gone = path.join(base, "hua_fs_error_match_missing.txt")
+    sys.out.print(load(files, gone))
+    sys.out.print(load_inline(files, gone))
+    when files.read_only(base).read("hua_fs_error_match_missing.txt")
+        Pass(t) => sys.out.print("unexpected")
+        Fail(e) => sys.out.print(_describe(e))
+    end
+end

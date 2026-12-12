@@ -1,0 +1,10 @@
+rule g() Int fails Text
+    Pass(1)
+end
+rule f() Int fails Int
+    x = g().or_err("bad")?
+    Pass(x)
+end
+rule main(sys)
+    _ = f()
+end

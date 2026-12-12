@@ -1,0 +1,8 @@
+rule go(t Text) Int
+    d = json.parse(t).or({})
+    x = d["a"]
+    -x
+end
+rule main(sys)
+    sys.print(f"{go("{\"a\": \"s\"}")}")
+end

@@ -290,9 +290,24 @@ rule _parse_and(p Parser) ExprParse
     ExprParse(p, cur, true)
 end
 
+// How many `not` (or `-`) tokens in a row start here? Counted only up to 201.
+rule _prefix_run(p Parser, kind Text, val Text) Int
+    n = 0
+    i = p.pos
+    while i < p.tokens.len and n <= 200 and p.tokens[i].kind == kind and p.tokens[i].val == val
+        n += 1
+        i += 1
+    end
+    n
+end
+
 rule _parse_not(p Parser) ExprParse
     if _tok(p).kind == "KW" and _tok(p).val == "not"
         op = _tok(p)
+        if _prefix_run(p, "KW", "not") > 200
+            p = _err(p, op.line, "more than 200 `not` in a row; write the condition with fewer negations")
+            return ExprParse(p, -1, false)
+        end
         p = _bump(p)
         rhs = _parse_not(p)
         if not rhs.ok
@@ -301,6 +316,15 @@ rule _parse_not(p Parser) ExprParse
         return _add_expr(rhs.p, ast.EUnary("not", rhs.id), op.line)
     end
     _parse_cmp(p)
+end
+
+rule _all_in(items [Text], allowed [Text]) Bool
+    each it from items
+        if not (it in allowed)
+            return false
+        end
+    end
+    true
 end
 
 rule _parse_cmp(p Parser) ExprParse
@@ -324,6 +348,10 @@ rule _parse_cmp(p Parser) ExprParse
             end
             cmp_ops.add(t.val)
             cmp_exprs.add(rhs.id)
+            if cmp_ops.len >= 2 and not (_all_in(cmp_ops, ["<", "<="]) or _all_in(cmp_ops, [">", ">="]))
+                p = _err(p, t.line, "a comparison chain may only use `<` and `<=`, or `>` and `>=`, all pointing the same way (`0 <= i < n`); put the other comparison in parentheses, e.g. `(a < b) == c`")
+                return ExprParse(p, -1, false)
+            end
             if cmp_ops.len == 1
                 node = _add_expr(p, ast.EBinary(t.val, cur, rhs.id), t.line)
                 p = node.p
@@ -430,9 +458,28 @@ rule _parse_mul(p Parser) ExprParse
     ExprParse(p, cur, true)
 end
 
+rule _num_kind(t lexer.Token) ast.ExprKind
+    if t.kind == "FLOAT"
+        return ast.EFloat(t.val)
+    end
+    ast.EInt(t.val)
+end
+
 rule _parse_unary(p Parser) ExprParse
     if _tok(p).kind == "OP" and _tok(p).val == "-"
         op = _tok(p)
+        if _prefix_run(p, "OP", "-") > 200
+            p = _err(p, op.line, "more than 200 `-` in a row; write the expression with fewer negations")
+            return ExprParse(p, -1, false)
+        end
+        // `-2.5.floor` is `(-2.5).floor`: the sign belongs to a number written right before a `.name`
+        if _tok_at(p, 1).kind in ["INT", "FLOAT"] and _tok_at(p, 2).kind == "."
+            lit = _tok_at(p, 1)
+            p = _bump(_bump(p))
+            litn = _add_expr(p, _num_kind(lit), lit.line)
+            neg = _add_expr(litn.p, ast.EUnary("-", litn.id), op.line)
+            return _postfix_on(neg.p, neg)
+        end
         p = _bump(p)
         rhs = _parse_unary(p)
         if not rhs.ok
@@ -449,6 +496,8 @@ rule _try_skip_type_args(p Parser) Parser
     end
     scan = p.pos + 1
     td = 1
+    bad_line = 0
+    bad_val = ""
     while scan < p.tokens.len
         tk = p.tokens[scan]
         if tk.kind == "NL" or tk.kind == "EOF"
@@ -462,6 +511,10 @@ rule _try_skip_type_args(p Parser) Parser
                 if td == 0
                     nxt_idx = scan + 1
                     if nxt_idx < p.tokens.len and p.tokens[nxt_idx].kind == "("
+                        if bad_line > 0
+                            p = _err(p, bad_line, f"`{bad_val}` cannot appear inside `<...>`; a type argument holds only type names, `[ ]`, `{{ }}`, `:`, `,`, `.` and `?`")
+                            return p
+                        end
                         return Parser(p.tokens, nxt_idx, p.prog)
                     end
                     return p
@@ -469,14 +522,32 @@ rule _try_skip_type_args(p Parser) Parser
             else
                 return p
             end
+        else if not (tk.kind in ["IDENT", "[", "]", "{", "}", ":", ",", ".", "?"] or (tk.kind == "KW" and tk.val == "Nothing"))
+            if bad_line == 0
+                bad_line = tk.line
+                bad_val = tk.val
+            end
         end
         scan += 1
     end
     p
 end
 
+// Type arguments `<T>` follow only these names (json.parse<T>, csv.recs<T>, x.ask<T>); anywhere else `<` is less-than.
+rule _generic_callee(p Parser, id Int) Bool
+    when p.prog.exprs[id].kind
+        ast.EField(_, nm) => return nm in ["parse", "recs", "ask"]
+        _ => return false
+    end
+    false
+end
+
 rule _parse_postfix(p Parser) ExprParse
-    base = _parse_primary(p)
+    _postfix_on(p, _parse_primary(p))
+end
+
+// The `.name`, `(..)`, `[..]` and `?` that follow `base`.
+rule _postfix_on(p Parser, base ExprParse) ExprParse
     p = base.p
     if not base.ok
         return base
@@ -484,9 +555,10 @@ rule _parse_postfix(p Parser) ExprParse
     cur = base.id
     targ_str = ""
     while true
-        if _tok(p).kind == "OP" and _tok(p).val == "<"
+        if _tok(p).kind == "OP" and _tok(p).val == "<" and _generic_callee(p, cur)
             old_pos = p.pos
             p2 = _try_skip_type_args(p)
+            p.prog = p2.prog
             if p2.pos > old_pos
                 parts_t = [Text]()
                 each ti from (old_pos + 1)..(p2.pos - 1)
@@ -803,10 +875,20 @@ rule _parse_fstr(p Parser, raw Text, ln Int) ExprParse
             lr = lexer.lex(expr_txt)
             if lr.errors.len > 0
                 err0 = lr.errors[0]
+                cut = err0.index_of(": ")
+                when cut
+                    Hold(ci) => err0 = err0[ci + 2..err0.len]
+                    Absent => _ = 0
+                end
                 p = _err(p, ln, f"invalid f-string interpolation: {err0}")
                 return ExprParse(p, -1, false)
             end
-            sub_p = Parser(lr.tokens, 0, p.prog)
+            // the interpolation was lexed on its own, so its tokens say line 1; give them the string's real line
+            sub_toks = [lexer.Token]()
+            each stk from lr.tokens
+                sub_toks.add(lexer.Token(stk.kind, stk.val, ln, stk.col))
+            end
+            sub_p = Parser(sub_toks, 0, p.prog)
             ep = _parse_expr(sub_p)
             p = Parser(p.tokens, p.pos, ep.p.prog)
             if not ep.ok or _tok(ep.p).kind != "EOF"
@@ -988,6 +1070,16 @@ rule _parse_stmt(p Parser) StmtParse
                 pmod = "STR"
             else if at.kind == "INT"
                 pmod = "INT"
+            else if at.kind == "OP" and at.val == "-" and _tok(p).kind == "INT"
+                pmod = "INT"
+                pname = "-" + _tok(p).val
+                p = _bump(p)
+            else if at.kind == "FLOAT"
+                pmod = "FLOAT"
+            else if at.kind == "OP" and at.val == "-" and _tok(p).kind == "FLOAT"
+                pmod = "FLOAT"
+                pname = "-" + _tok(p).val
+                p = _bump(p)
             else if at.kind == "KW" and at.val in ["true", "false"]
                 pmod = "BOOL"
             else if _tok(p).kind == "."
@@ -999,7 +1091,7 @@ rule _parse_stmt(p Parser) StmtParse
                     p = _bump(p)
                 end
             end
-            if _tok(p).kind == "(" and not (pmod in ["STR", "INT", "BOOL"])
+            if _tok(p).kind == "(" and not (pmod in ["STR", "INT", "BOOL", "FLOAT"])
                 p = _bump(p)
                 while _tok(p).kind != ")" and _tok(p).kind != "EOF"
                     bt = _tok(p)
@@ -1175,10 +1267,12 @@ rule _parse_choice(p Parser) Parser
                 p = _bump(p)
             end
         end
+        has_msg = false
         if _tok(p).kind in ["STR", "FSTR"]
+            has_msg = true
             p = _bump(p)
         end
-        vars.add(ast.VariantDecl(vname, fields))
+        vars.add(ast.VariantDecl(vname, fields, has_msg))
     end
     if _tok(p).kind == "KW" and _tok(p).val == "end"
         p = _bump(p)
@@ -1322,6 +1416,28 @@ rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int]) Parser
 end
 
 >> parse("rule id(x Int) Int\n    x\nend").errors.len == 0
+// Line of the first block nested deeper than 200 inside a rule (0 when none). `else if` opens no new block.
+rule _nesting_overflow(tokens [lexer.Token]) Int
+    depth = 0
+    prev_else = false
+    each tk from tokens
+        if tk.kind == "KW" and tk.val in ["rule", "data", "choice", "if", "while", "each", "when"]
+            if not (tk.val == "if" and prev_else)
+                depth += 1
+                if depth > 201
+                    return tk.line
+                end
+            end
+        else if tk.kind == "KW" and tk.val == "end"
+            if depth > 0
+                depth -= 1
+            end
+        end
+        prev_else = tk.kind == "KW" and tk.val == "else"
+    end
+    0
+end
+
 rule parse(src Text) ast.ProgramAst
     lr = lexer.lex(src)
     prog = ast.ProgramAst(
@@ -1335,6 +1451,11 @@ rule parse(src Text) ast.ProgramAst
         [ast.StmtNode](),
         lr.errors,
     )
+    deep = _nesting_overflow(lr.tokens)
+    if deep > 0
+        prog.errors.add(f"line {deep}: blocks nested more than 200 deep; move the inner part into its own rule")
+        return prog
+    end
     p = Parser(lr.tokens, 0, prog)
     pending_tests = [Int]()
     pending_lines = [Int]()

@@ -1,0 +1,21 @@
+rule show(take Bool) Text
+    v = 0
+    if take
+        v = 2.5
+    end
+    f"{v}"
+end
+
+rule loop_ok(n Int) Int
+    i = 0
+    while true
+        i += 1
+        if i > n
+            return i
+        end
+    end
+end
+
+>> show(false) == "0.0"
+>> show(true) == "2.5"
+>> loop_ok(2) == 3

@@ -1,0 +1,8 @@
+data Box
+    n Int
+end
+rule main(sys)
+    b = Box(1)
+    b.n = "corrupted"
+    sys.out.print(f"{b.n}")
+end

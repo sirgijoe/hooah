@@ -1,0 +1,14 @@
+use json
+
+rule calc() Float
+    d = json.parse("{\"x\": 1.5, \"n\": 4}").or({})
+    a = d["x"] * 2
+    b = d["x"] - 1
+    c = -d["x"]
+    e = d["n"] - 1
+    f = d["n"] * 2
+    g = -d["n"]
+    a + b + c + e + f + g
+end
+
+>> calc() == 3.0 + 0.5 - 1.5 + 3 + 8 - 4

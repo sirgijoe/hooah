@@ -1,0 +1,46 @@
+// branch_widen.hua: a widening done in one `if` branch (Int variable that becomes Float) must not leak into the
+// sibling branches; each branch is checked with the names as they were before the `if`.
+rule halve_or_third(p Int) Int
+    b = 4
+    if p > 0
+        b = b / 2
+        return b.floor
+    else
+        b = b div 3
+        return b
+    end
+    1
+end
+
+>> halve_or_third(1) == 2
+>> halve_or_third(0) == 1
+
+rule add_or_print(p Int) Text
+    c = 0
+    out = ""
+    if p > 5
+        c += 0.5
+    else
+        out += f"{c}"
+    end
+    out
+end
+
+>> add_or_print(1) == "0"
+>> add_or_print(9) == ""
+
+rule pick(xs [Int], p Int) Int
+    i = 1
+    if p > 0
+        i = i / 1
+        return xs[0]
+    else if p < 0
+        return xs[i]
+    else
+        return xs[i]
+    end
+    0
+end
+
+>> pick([7, 8], 1) == 7
+>> pick([7, 8], -1) == 8

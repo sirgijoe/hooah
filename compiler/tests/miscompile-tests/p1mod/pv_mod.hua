@@ -1,0 +1,7 @@
+choice Shape
+    Dot
+    Circle(r Int)
+end
+rule main(sys)
+    sys.print("module")
+end

@@ -1,0 +1,7 @@
+// must be rejected: a Text stored in a list of Int
+rule f() Int
+    xs = [1, 2]
+    xs[0] = "x"
+    xs.len
+end
+>> f() == 2

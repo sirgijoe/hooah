@@ -1,0 +1,4 @@
+rule f(n Int) Int fails Text
+    x = n.ok_or("e")?
+    Pass(x)
+end

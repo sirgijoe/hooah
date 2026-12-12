@@ -1,0 +1,41 @@
+choice Mode
+    Plain
+    Rich(level Int)
+end
+data Item
+    name Text
+    qty Int
+end
+rule by_qty(i Item) Int
+    i.qty
+end
+rule shout(out io.Out, s Text)
+    out.print(s.upper)
+end
+rule pick(m Mode) Int
+    when m
+        Plain => 0
+        Rich(level) => level
+    end
+end
+rule keep_names(items [Item]) [Text]
+    names = [Text]()
+    each i from items.sorted(by_qty)
+        names.add(i.name)
+    end
+    names
+end
+rule total(a [Int], b [Int]) Int
+    c = a.concat(b)
+    c.sum
+end
+rule main(sys) fails Text
+    shout(sys.out, "ok")
+    sys.print(f"{pick(Rich(3))}")
+end
+
+>> pick(Plain) == 0
+>> pick(Rich(4)) == 4
+>> keep_names([Item("b", 2), Item("a", 1)]) == ["a", "b"]
+>> total([1, 2], [3]) == 6
+>> by_qty(Item("z", 9)) == 9

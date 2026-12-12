@@ -1,0 +1,14 @@
+choice Shape
+    Dot
+    Box(w Int, h Int)
+end
+data Pt
+    x Int
+    y Int
+end
+rule mk(n Int) Shape
+    if n > 0
+        return Box(n, n)
+    end
+    Dot
+end

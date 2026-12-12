@@ -8,6 +8,8 @@ Test-Reachable $ip
 $req = @(
     "training\scripts\train.py",
     "training\data\hooah_train_4.jsonl",
+    "training\data\hooah_train_5.jsonl",
+    "training\data\hooah_train_6.jsonl",
     "training\data\hooah_val_2.jsonl",
     "compiler\bootstrap\hua.c",
     "compiler\runtime\hua_rt.h",
@@ -28,26 +30,26 @@ $lambdaFiles = @(
     (Join-Path $PSScriptRoot "job.sh"),
     (Join-Path $PSScriptRoot "run.sh")
 )
-& scp.exe @SshOpts @scripts @lambdaFiles "ubuntu@${ip}:~/training/"
+& scp.exe @($script:ScpArgs) @scripts @lambdaFiles "$($script:SshUser)@$($script:SshHost):~/training/"
 if ($LASTEXITCODE -ne 0) { Fail "scp of training scripts failed." }
 
 Write-Host "Uploading Hooah compiler sources, C11 runtime, and FM.md..."
-& scp.exe @SshOpts "compiler\bootstrap\hua.c" "ubuntu@${ip}:~/hooah/build/bootstrap/"
+& scp.exe @($script:ScpArgs) "compiler\bootstrap\hua.c" "$($script:SshUser)@$($script:SshHost):~/hooah/build/bootstrap/"
 if ($LASTEXITCODE -ne 0) { Fail "scp hua.c failed." }
 $srcHua = @(Get-ChildItem (Join-Path $script:RootDir "compiler\src") -File -Filter "*.hua" | ForEach-Object { $_.FullName })
-& scp.exe @SshOpts @srcHua "ubuntu@${ip}:~/hooah/compiler/src/"
+& scp.exe @($script:ScpArgs) @srcHua "$($script:SshUser)@$($script:SshHost):~/hooah/compiler/src/"
 if ($LASTEXITCODE -ne 0) { Fail "scp compiler/src failed." }
-& scp.exe @SshOpts "compiler\runtime\hua_rt.h" "compiler\runtime\hua_rt.c" "ubuntu@${ip}:~/hooah/compiler/runtime/"
+& scp.exe @($script:ScpArgs) "compiler\runtime\hua_rt.h" "compiler\runtime\hua_rt.c" "$($script:SshUser)@$($script:SshHost):~/hooah/compiler/runtime/"
 if ($LASTEXITCODE -ne 0) { Fail "scp compiler/runtime failed." }
-& scp.exe @SshOpts "compiler\tests\capabilities.hua" "ubuntu@${ip}:~/hooah/compiler/tests/"
-& scp.exe @SshOpts "docs\FM.md" "ubuntu@${ip}:~/hooah/docs/"
+& scp.exe @($script:ScpArgs) "compiler\tests\capabilities.hua" "$($script:SshUser)@$($script:SshHost):~/hooah/compiler/tests/"
+& scp.exe @($script:ScpArgs) "docs\FM.md" "$($script:SshUser)@$($script:SshHost):~/hooah/docs/"
 
 Write-Host "Uploading datasets (train_4, train_3, val_2)..."
-$dataFiles = @("training\data\hooah_train_4.jsonl", "training\data\hooah_val_2.jsonl")
+$dataFiles = @("training\data\hooah_train_4.jsonl", "training\data\hooah_train_5.jsonl", "training\data\hooah_train_6.jsonl", "training\data\hooah_val_2.jsonl")
 if (Test-Path (Join-Path $script:RootDir "training\data\hooah_train_3.jsonl")) {
     $dataFiles += "training\data\hooah_train_3.jsonl"
 }
-& scp.exe @SshOpts @dataFiles "ubuntu@${ip}:~/hooah-train/data/"
+& scp.exe @($script:ScpArgs) @dataFiles "$($script:SshUser)@$($script:SshHost):~/hooah-train/data/"
 if ($LASTEXITCODE -ne 0) { Fail "scp datasets failed." }
 
 Write-Host "Running remote setup.sh (Unsloth, vLLM, and native Linux hua compiler)..."

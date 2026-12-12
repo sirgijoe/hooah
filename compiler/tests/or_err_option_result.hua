@@ -1,0 +1,21 @@
+// or_err_option_result.hua: `.or_err(msg)?` on a result whose value is an Option (`T? fails E`, e.g. `regex.find`) keeps the Option: `m = f(s).or_err("x")?` is a `T?`.
+rule f(s Text) Text? fails Text
+    if s == "bad"
+        return Fail("bad")
+    end
+    if s == ""
+        return Pass(Absent)
+    end
+    Pass(Hold(s))
+end
+rule g(s Text) Text fails Text
+    m = f(s).or_err("wrapped")?
+    v = m.ok_or("none")?
+    Pass(v)
+end
+>> g("a") == Pass("a")
+>> g("").is_fail
+>> g("bad") == Fail("wrapped")
+rule main(sys)
+    sys.out.print("x")
+end

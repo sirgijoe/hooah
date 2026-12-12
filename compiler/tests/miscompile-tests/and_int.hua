@@ -1,0 +1,3 @@
+rule f() Bool
+    3 and true
+end

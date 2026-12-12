@@ -1,0 +1,13 @@
+rule risky(n Int) Int fails Text
+    if n < 0
+        return Fail("neg")
+    end
+    Pass(n)
+end
+rule go() Int
+    risky(-1)
+    1
+end
+rule main(sys)
+    sys.print(f"{go()}")
+end

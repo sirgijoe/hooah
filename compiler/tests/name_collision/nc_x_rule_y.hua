@@ -1,0 +1,6 @@
+// module `nc_x_rule_y` with a rule `c`
+BASE = 200
+
+rule c() Int
+    BASE + 2
+end

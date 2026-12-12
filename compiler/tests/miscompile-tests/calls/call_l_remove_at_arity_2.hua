@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (L.remove_at arity 2); from the S4 sweep
+rule go() Text
+    v = [1, 2].remove_at(1, 1)
+    f"{v}"
+end
+>> go() == "__never__"

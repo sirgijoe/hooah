@@ -1,0 +1,13 @@
+rule total(m {Text: Int}) Int
+    n = 0
+    each k from m.keys
+        n += m[k]
+    end
+    n
+end
+rule go(t Text) Int
+    total(json.parse(t).or({}))
+end
+rule main(sys)
+    sys.print(f"{go("{\"a\": 1, \"b\": \"x\"}")}")
+end

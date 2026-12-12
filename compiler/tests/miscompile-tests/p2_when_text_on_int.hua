@@ -1,0 +1,7 @@
+rule f(x Int) Int
+    when x
+        "1" => 1
+        _ => 0
+    end
+end
+>> f(1) == 0

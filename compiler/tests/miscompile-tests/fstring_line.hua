@@ -1,0 +1,9 @@
+// must be rejected, and the message must name line 7 (the line of the f-string), not line 1
+rule f() Text
+    a = 1
+    b = 2
+    c = 3
+    d = 4
+    f"{a +} and {b}"
+end
+>> f() == "x"

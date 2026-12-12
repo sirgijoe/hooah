@@ -1,0 +1,12 @@
+rule go(flag Bool) Int
+    best = Absent
+    if flag
+        best = Hold(1)
+    else
+        best = Hold("a")
+    end
+    0
+end
+rule main(sys)
+    sys.print(f"{go(true)}")
+end

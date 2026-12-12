@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (T.contains arg0=true); from the S4 sweep
+rule go() Text
+    v = "abc".contains(true)
+    f"{v}"
+end
+>> go() == "__never__"

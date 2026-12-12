@@ -1,0 +1,4 @@
+rule main(sys)
+    x = 9223372036854775808
+    sys.out.print(f"{x}")
+end

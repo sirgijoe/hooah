@@ -1,0 +1,7 @@
+use regex
+
+>> first_word("123 hello world") == "hello"
+>> first_word("123") == ""
+rule first_word(s Text) Text
+    regex.find("[A-Za-z]+", s).or(Absent).or("")
+end

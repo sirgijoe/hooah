@@ -1,0 +1,5 @@
+rule main(sys)
+    xs = [[1], [2]]
+    xs[0] += [3]
+    sys.print(f"{xs}")
+end

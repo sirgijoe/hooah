@@ -1,0 +1,12 @@
+use regex
+
+>> find_iso_dates("start 2026-01-05 end 2026-12-31 bad 26-1-1") == ["2026-01-05", "2026-12-31"]
+rule find_iso_dates(txt Text) [Text]
+    regex.find_all("\\d{4}-\\d{2}-\\d{2}", txt).or([Text]())
+end
+
+>> first_iso_date("due 2026-12-05!") == Hold("2026-12-05")
+>> first_iso_date("no date").is_absent
+rule first_iso_date(txt Text) Text?
+    regex.find("\\d{4}-\\d{2}-\\d{2}", txt).or(Absent)
+end

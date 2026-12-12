@@ -1,0 +1,5 @@
+// must be rejected: Pass() with no value
+rule go() Int fails Text
+    Pass()
+end
+>> go().is_pass

@@ -1,0 +1,7 @@
+// must be rejected: a list inside a constant map is changed with .add
+CFG = {"a": [1]}
+rule f() Int
+    CFG["a"].add(2)
+    CFG["a"].len
+end
+>> f() == 2

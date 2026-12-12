@@ -1,0 +1,13 @@
+// Calls with side effects inside one expression run left to right.
+rule _pops() Text
+    xs = ["a", "b", "c"]
+    f"{xs.pop().or("?")}{xs.pop().or("?")}"
+end
+
+rule _plus() Text
+    xs = ["a", "b", "c"]
+    xs.pop().or("?") + "," + xs.pop().or("?")
+end
+
+>> _pops() == "cb"
+>> _plus() == "c,b"

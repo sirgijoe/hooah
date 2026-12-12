@@ -1,0 +1,7 @@
+// must be rejected: a list has no .remove(x); use .remove_at(i)
+rule f() Int
+    xs = [1, 2]
+    xs.remove(1)
+    xs.len
+end
+>> f() == 1

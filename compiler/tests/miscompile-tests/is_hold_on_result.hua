@@ -1,0 +1,7 @@
+rule _wants_done(raw Text) Bool
+    regex.find("\"done\"[ ]*:[ ]*true", raw).is_hold
+end
+
+rule main(sys)
+    sys.print(f"{_wants_done("{\"done\": true}")}")
+end

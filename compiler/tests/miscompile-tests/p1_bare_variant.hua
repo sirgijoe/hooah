@@ -1,0 +1,14 @@
+choice C
+    A
+    B(n Int, s Text)
+end
+rule go() Int
+    x = B
+    when x
+        A => 0
+        B(n, s) => n + s.len
+    end
+end
+rule main(sys)
+    sys.print(f"{go()}")
+end

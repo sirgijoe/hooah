@@ -1,0 +1,13 @@
+data Item
+    n Int
+    s Text
+end
+rule go(t Text) Text
+    d = json.parse(t).or({})
+    it = Item(1, "a")
+    it.s = d["s"]
+    it.s.upper
+end
+rule main(sys)
+    sys.print(go("{\"s\": 7}"))
+end

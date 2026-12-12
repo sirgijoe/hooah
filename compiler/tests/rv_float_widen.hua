@@ -1,0 +1,28 @@
+// A variable first set to an Int and widened to a Float later must read as what it held at that point.
+rule before() Int
+    n = 3
+    old = n + 1
+    n += 0.5
+    old
+end
+
+rule neg(n Int) Float
+    v = n
+    if n == 0
+        v = 2.5
+    end
+    -v
+end
+
+rule mixed(n Int) Float
+    v = n
+    if n == 0
+        v = 2.5
+    end
+    v * 2
+end
+
+>> before() == 4
+>> neg(3) == -3.0
+>> neg(0) == -2.5
+>> mixed(3) == 6.0

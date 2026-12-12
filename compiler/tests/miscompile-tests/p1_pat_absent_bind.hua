@@ -1,0 +1,9 @@
+rule g(o Int?) Int
+    when o
+        Hold(a) => a
+        Absent(x) => 0
+    end
+end
+rule main(sys)
+    sys.print(f"{g(Hold(1))}")
+end

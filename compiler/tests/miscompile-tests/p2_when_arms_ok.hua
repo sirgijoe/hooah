@@ -1,0 +1,73 @@
+data Point
+    x Int
+    y Int
+end
+choice Shape
+    Dot
+    Box(w Int, h Int)
+end
+rule area(s Shape) Int
+    when s
+        Dot => 0
+        Box(w, h) => w * h
+    end
+end
+rule sign(n Int) Text
+    when n
+        -1 => "minus one"
+        0 => "zero"
+        1 => "one"
+        _ => "many"
+    end
+end
+rule word(t Text) Int
+    when t
+        "a" => 1
+        "b" => 2
+        _ => 0
+    end
+end
+rule yes(b Bool) Text
+    when b
+        true => "yes"
+        false => "no"
+    end
+end
+rule sum_point(p Point) Int
+    when p
+        Point(x, y) => x + y
+    end
+end
+rule safe(o Int?) Int
+    when o
+        Hold(v) => v
+        Absent => -1
+    end
+end
+rule fsname(files fs.Read, p Text) Text
+    r = files.read(p)
+    when r
+        Pass(_) => "ok"
+        Fail(e) => when_err(e)
+    end
+end
+rule when_err(e fs.Error) Text
+    when e
+        fs.NotFound(p) => f"missing {p}"
+        fs.Denied(p) => f"denied {p}"
+        _ => "failed"
+    end
+end
+>> area(Box(2, 3)) == 6
+>> area(Dot) == 0
+>> sign(-1) == "minus one"
+>> sign(0) == "zero"
+>> sign(-7) == "many"
+>> word("b") == 2
+>> yes(false) == "no"
+>> sum_point(Point(3, 4)) == 7
+>> safe(Absent) == -1
+>> fsname(fs.fake_read({"a": "x"}), "a") == "ok"
+>> when_err(fs.NotFound("z")) == "missing z"
+>> when_err(fs.Denied("z")) == "denied z"
+>> when_err(fs.BadPath("z")) == "failed"

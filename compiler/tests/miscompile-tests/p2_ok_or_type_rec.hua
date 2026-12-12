@@ -1,0 +1,10 @@
+data Missing
+    code Int
+end
+rule f(o Int?) Int fails Text
+    x = o.ok_or(Missing(1))?
+    Pass(x)
+end
+rule main(sys)
+    _ = f(Absent)
+end

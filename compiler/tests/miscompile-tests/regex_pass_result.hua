@@ -1,0 +1,9 @@
+use regex
+
+rule words(txt Text) [Text] fails Text
+    Pass(regex.find_all("\\w+", txt))
+end
+
+rule main(sys)
+    sys.out.print("x")
+end

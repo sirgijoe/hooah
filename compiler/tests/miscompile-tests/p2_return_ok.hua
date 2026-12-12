@@ -1,0 +1,27 @@
+rule noop(n Int)
+    if n > 0
+        return
+    end
+end
+rule chained(n Int)
+    if n > 0
+        return noop(n)
+    end
+    noop(n)
+end
+rule fails_nothing(n Int) fails Text
+    if n < 0
+        return Fail("neg")
+    end
+    return Pass(Nothing)
+end
+rule value(n Int) Int
+    if n > 0
+        return n
+    end
+    0
+end
+>> chained(1) == Nothing
+>> fails_nothing(-1) == Fail("neg")
+>> fails_nothing(1).is_pass
+>> value(4) == 4

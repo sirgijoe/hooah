@@ -1,0 +1,12 @@
+choice Color
+    Red
+    Green
+end
+rule f(c Color) Int
+    when c
+        Red => 1
+        2 => 2
+        _ => 0
+    end
+end
+>> f(Green) == 0

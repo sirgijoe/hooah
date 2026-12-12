@@ -1,0 +1,8 @@
+data Text
+    n Int
+end
+rule g() Int
+    t = Text(1)
+    t.n
+end
+>> g() == 1

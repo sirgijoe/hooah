@@ -1,0 +1,8 @@
+rule g(x Bool) Int
+    when x
+        true => 1
+    end
+end
+rule main(sys)
+    sys.out.print(f"{g(true)}")
+end

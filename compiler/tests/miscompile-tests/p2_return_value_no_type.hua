@@ -1,0 +1,4 @@
+rule go()
+    return 5
+end
+>> go() == Nothing

@@ -1,0 +1,9 @@
+>> () == 3
+rule f() Int
+    3
+end
+
+>> f()
+rule g() Int
+    f()
+end

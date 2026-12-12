@@ -1,0 +1,18 @@
+rule count(xs [Int], lo Int) Int
+    n = 0
+    each i from lo..xs.len
+        n += 1
+    end
+    each j from 0..xs.first.or(0)
+        n += 10
+    end
+    each k from -2..xs.len + 1
+        n += 100
+    end
+    n
+end
+rule slice(xs [Int], a Int, b Int) [Int]
+    xs[a..b]
+end
+>> count([3, 4], 0) == 2 + 30 + 500
+>> slice([1, 2, 3, 4], 1, 3) == [2, 3]

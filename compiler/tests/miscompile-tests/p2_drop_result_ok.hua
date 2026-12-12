@@ -1,0 +1,48 @@
+rule risky(n Int) Int fails Text
+    if n < 0
+        return Fail("neg")
+    end
+    Pass(n)
+end
+rule explicit() Int
+    _ = risky(-1)
+    1
+end
+rule propagate(n Int) Int fails Text
+    v = risky(n)?
+    risky(v)?
+    Pass(v)
+end
+rule tail_result(n Int) Int fails Text
+    risky(n)
+end
+rule tail_in_branch(n Int) Int fails Text
+    if n > 5
+        risky(n)
+    else
+        risky(0 - n)
+    end
+end
+rule remove_all(files fs.Files) fails fs.Error
+    files.make_dir("d")?
+    files.remove("d")
+end
+rule handled(n Int) Int
+    when risky(n)
+        Pass(v) => v
+        Fail(_) => 0
+    end
+end
+rule opt_drop(xs [Int]) Int
+    xs.first
+    xs.get(0)
+    xs.len
+end
+>> explicit() == 1
+>> propagate(2) == Pass(2)
+>> propagate(-2) == Fail("neg")
+>> tail_result(4) == Pass(4)
+>> tail_in_branch(9) == Pass(9)
+>> remove_all(fs.fake({})).is_pass
+>> handled(-3) == 0
+>> opt_drop([4]) == 1

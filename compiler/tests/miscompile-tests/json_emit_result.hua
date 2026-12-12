@@ -1,0 +1,7 @@
+rule f() Int fails Text
+    Pass(3)
+end
+
+rule g() Text fails Text
+    json.emit(f())
+end

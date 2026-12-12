@@ -1,0 +1,11 @@
+// Launcher regression: tools/test_hua_sh.sh runs this through hua.sh with a 50000 deep recursion (hua.sh must not lower the stack limit).
+rule down(n Int) Int
+    if n == 0
+        return 0
+    end
+    1 + down(n - 1)
+end
+rule main(sys)
+    n = Int(sys.args.get(0).or("1000")).or(1000)
+    sys.print(f"{down(n)}")
+end

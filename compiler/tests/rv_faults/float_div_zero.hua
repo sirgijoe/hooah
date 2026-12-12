@@ -1,0 +1,4 @@
+rule main(sys)
+    n = 0
+    sys.out.print(f"{1 / n}")
+end

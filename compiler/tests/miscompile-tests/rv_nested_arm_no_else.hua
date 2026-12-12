@@ -1,0 +1,12 @@
+rule g(x Int) Int
+    if x > 1
+        if x > 2
+            return 3
+        end
+    else
+        2
+    end
+end
+rule main(sys)
+    sys.out.print(f"{g(1)}")
+end

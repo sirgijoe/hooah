@@ -1,0 +1,5 @@
+rule go(n Int)
+    if n > 0
+        return "positive"
+    end
+end

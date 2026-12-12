@@ -1,0 +1,10 @@
+rule half(x Float) Float
+    x / 2
+end
+rule go(t Text) Float
+    d = json.parse(t).or({})
+    half(d["a"])
+end
+rule main(sys)
+    sys.print(f"{go("{\"a\": true}")}")
+end

@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (Float(true)); from the S4 sweep
+rule go() Text
+    v = Float(true)
+    f"{v}"
+end
+>> go() == "__never__"

@@ -1,0 +1,21 @@
+use p2_shapes_mod
+rule area(s p2_shapes_mod.Shape) Int
+    when s
+        p2_shapes_mod.Dot => 0
+        p2_shapes_mod.Box(w, h) => w * h
+    end
+end
+rule area2(s p2_shapes_mod.Shape) Int
+    when s
+        Dot => 0
+        Box(w, h) => w * h
+    end
+end
+rule px(p p2_shapes_mod.Pt) Int
+    when p
+        Pt(x, y) => x + y
+    end
+end
+>> area(p2_shapes_mod.mk(2)) == 4
+>> area2(p2_shapes_mod.mk(3)) == 9
+>> px(p2_shapes_mod.Pt(1, 2)) == 3

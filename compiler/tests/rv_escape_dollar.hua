@@ -1,0 +1,6 @@
+// rv_escape_dollar.hua: "\$" is a dollar sign (models write it in prices); other unknown escapes are rejected.
+rule price(n Int) Text
+    f"\${n}.00"
+end
+>> price(5) == "$5.00"
+>> "a\$b" == "a$b"

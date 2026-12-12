@@ -1,0 +1,47 @@
+// rv_variant_print.hua: a choice variant with a payload prints by position, Gray(4), in f-strings, Text(), lists and `hua test` output;
+// the field names stay in json.emit only.
+use json
+choice Shade
+    Gray(level Int, tint Float)
+    Count(n Int)
+    Plain
+end
+
+data Pt
+    x Int
+    y Int
+end
+
+>> () == "Count(4) Plain Gray(4, 0.5)"
+rule t_fstring() Text
+    f"{Count(4)} {Plain} {Gray(4, 0.5)}"
+end
+
+>> () == "[Count(1), Count(2)]"
+rule t_list() Text
+    Text([Count(1), Count(2)])
+end
+
+>> () == "Hold(Count(3))"
+rule t_option() Text
+    Text(Hold(Count(3)))
+end
+
+>> () == "Pt(x: 1, y: 2)"
+rule t_record_keeps_names() Text
+    Text(Pt(1, 2))
+end
+
+>> () == "{\"Count\":{\"n\":4}}"
+rule t_json_keeps_names() Text
+    json.emit(Count(4))
+end
+
+>> () == true
+rule t_json_round_trip() Bool
+    r = json.parse<Shade>(json.emit_pretty(Gray(1, 2.5)))
+    when r
+        Pass(v) => v == Gray(1, 2.5) and Text(v) == "Gray(1, 2.5)"
+        Fail(_) => false
+    end
+end

@@ -1,0 +1,9 @@
+rule risky() Int fails Text
+    Fail("x")
+end
+rule quiet()
+    risky()
+end
+rule main(sys)
+    quiet()
+end

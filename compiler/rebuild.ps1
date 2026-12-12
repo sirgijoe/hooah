@@ -9,7 +9,22 @@ $SeedExe = Join-Path $RepoRoot "bin\hua.exe"
 $EntryHua = Join-Path $CompDir "src\main.hua"
 $RtDir = Join-Path $CompDir "runtime"
 $WorkDir = Join-Path $RepoRoot "build\bootstrap"
-$Vcvars = "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
+
+# MSVC environment, same order as hua.ps1 and bootstrap.cmd: an already-open developer shell (cl on PATH), else vswhere.
+$EnvCmd = ""
+if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+    $Vcvars = $null
+    $vw = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path -LiteralPath $vw) {
+        $vs = & $vw -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+        if ($vs) { $Vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat" }
+    }
+    if (-not $Vcvars -or -not (Test-Path -LiteralPath $Vcvars)) {
+        [Console]::Error.WriteLine("rebuild: MSVC not found. Install Visual Studio Build Tools (C++ workload) or run this from an x64 Native Tools prompt.")
+        exit 1
+    }
+    $EnvCmd = "call `"$Vcvars`" >nul && "
+}
 
 New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
 $Gen1C = Join-Path $WorkDir "gen1.c"
@@ -19,7 +34,7 @@ $Gen2C = Join-Path $WorkDir "gen2.c"
 & $SeedExe build $EntryHua $Gen1C
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$CmdLine = "call `"$Vcvars`" >nul && cl /nologo /W3 /O2 /std:c11 /I `"$RtDir`" `"$Gen1C`" `"$RtDir\hua_rt.c`" /Fe:`"$Gen1Exe`" /Fo:`"$WorkDir\\`" /link /STACK:16777216"
+$CmdLine = "${EnvCmd}cl /nologo /W3 /O2 /std:c11 /I `"$RtDir`" `"$Gen1C`" `"$RtDir\hua_rt.c`" /Fe:`"$Gen1Exe`" /Fo:`"$WorkDir\\`" /link /STACK:268435456"
 cmd /c $CmdLine
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -37,6 +52,6 @@ if ($H2 -ne $H3) {
 Write-Host "OK: the compiler reproduces its own output (self-hosting verified)"
 
 if ($Install) {
-    Copy-Item $Gen1Exe $SeedExe -Force
+    Copy-Item -LiteralPath $Gen1Exe -Destination $SeedExe -Force
     Write-Host "Updated $SeedExe"
 }

@@ -1,0 +1,3 @@
+rule f() Int
+    ["a", "b"].sum
+end

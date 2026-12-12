@@ -1,0 +1,8 @@
+rule go(t Text) Int
+    d = json.parse(t).or({})
+    xs = [10, 20, 30]
+    xs[d["i"]]
+end
+rule main(sys)
+    sys.print(f"{go("{\"i\": \"1\"}")}")
+end

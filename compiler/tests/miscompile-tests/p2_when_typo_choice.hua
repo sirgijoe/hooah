@@ -1,0 +1,13 @@
+choice Color
+    Red
+    Green
+end
+rule f(c Color) Int
+    when c
+        Red => 1
+        Grn => 2
+    end
+end
+rule main(sys)
+    sys.print(f"{f(Green)}")
+end

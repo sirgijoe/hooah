@@ -1,0 +1,30 @@
+// rv_parse_strict.hua: Int(text) and Float(text) take plain decimal text only (no leading space, no hex floats, no inf/nan words).
+>> () == true
+rule t_int_space() Bool
+    Int(" 42").is_absent
+end
+
+>> () == true
+rule t_int_ok() Bool
+    Int("-42").or(0) == -42
+end
+
+>> () == true
+rule t_float_hex() Bool
+    Float("0x1p4").is_absent
+end
+
+>> () == true
+rule t_float_words() Bool
+    Float("inf").is_absent and Float("nan").is_absent and Float("-Infinity").is_absent
+end
+
+>> () == true
+rule t_float_space() Bool
+    Float(" 1.5").is_absent and Float("1.5 ").is_absent
+end
+
+>> () == true
+rule t_float_ok() Bool
+    Float("1e3").or(0.0) == 1000.0 and Float(".5").or(0.0) == 0.5 and Float("-2.25").or(0.0) == -2.25
+end

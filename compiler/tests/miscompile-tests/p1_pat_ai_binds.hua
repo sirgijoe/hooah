@@ -1,0 +1,9 @@
+rule g(e ai.Error) Text
+    when e
+        ai.Unavailable(a, b) => a
+        _ => "other"
+    end
+end
+rule main(sys)
+    sys.print(g(ai.Unavailable("x")))
+end

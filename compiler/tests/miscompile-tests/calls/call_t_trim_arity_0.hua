@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (T.trim arity 0); from the S4 sweep
+rule go() Text
+    v = "abc".trim()
+    f"{v}"
+end
+>> go() == "__never__"

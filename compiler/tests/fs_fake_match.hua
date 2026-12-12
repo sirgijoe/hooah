@@ -1,0 +1,1080 @@
+// fs_fake_match.hua: fs.fake({}) answers like the real disk, for files, folders, trailing slashes, "." and "..",
+// move onto an existing name, append, remove, list and read_only. _script runs the same steps against any fs.Files and
+// writes one line per step. The >> test runs it on fs.fake and compares with the expected lines below; `hua run` on
+// this file runs it on the real disk under build/fs_fake_match and prints "fs_fake_match ok" or the lines that differ.
+use fs
+use path
+
+rule _wipe(files fs.Files, dir Text)
+    names = files.list(dir).or([Text]())
+    each n from names
+        p = path.join(dir, n)
+        if files.exists(p)
+            _ = files.remove(p)
+        else
+            _wipe(files, p)
+            _ = files.remove(p)
+        end
+    end
+end
+
+rule _script(files fs.Files, b Text) [Text]
+    _ = files.make_dir(b)
+    f = files
+    out = [Text]()
+    r1 = f.write(b + "/a.txt", "A")
+    when r1
+        Pass(t1) =>
+            out.add("W a.txt|A: pass" + "")
+        Fail(e1) =>
+            out.add("W a.txt|A: fail " + Text(e1))
+    end
+    r2 = f.write(b + "/d/b.txt", "B")
+    when r2
+        Pass(t2) =>
+            out.add("W d/b.txt|B: pass" + "")
+        Fail(e2) =>
+            out.add("W d/b.txt|B: fail " + Text(e2))
+    end
+    r3 = f.write(b + "/deep/x/y/z.txt", "Z")
+    when r3
+        Pass(t3) =>
+            out.add("W deep/x/y/z.txt|Z: pass" + "")
+        Fail(e3) =>
+            out.add("W deep/x/y/z.txt|Z: fail " + Text(e3))
+    end
+    r4 = f.make_dir(b + "/d")
+    when r4
+        Pass(t4) =>
+            out.add("M d: pass" + "")
+        Fail(e4) =>
+            out.add("M d: fail " + Text(e4))
+    end
+    r5 = f.make_dir(b + "/deep/x/y")
+    when r5
+        Pass(t5) =>
+            out.add("M deep/x/y: pass" + "")
+        Fail(e5) =>
+            out.add("M deep/x/y: fail " + Text(e5))
+    end
+    r6 = f.write(b + "/d/b.txt", "B")
+    when r6
+        Pass(t6) =>
+            out.add("W d/b.txt|B: pass" + "")
+        Fail(e6) =>
+            out.add("W d/b.txt|B: fail " + Text(e6))
+    end
+    r7 = f.write(b + "/deep/x/y/z.txt", "Z")
+    when r7
+        Pass(t7) =>
+            out.add("W deep/x/y/z.txt|Z: pass" + "")
+        Fail(e7) =>
+            out.add("W deep/x/y/z.txt|Z: fail " + Text(e7))
+    end
+    r8 = f.exists(b + "/a.txt")
+    out.add("E a.txt: " + Text(r8))
+    r9 = f.exists(b + "/d")
+    out.add("E d: " + Text(r9))
+    r10 = f.exists(b + "/d/")
+    out.add("E d/: " + Text(r10))
+    r11 = f.read(b + "/d")
+    when r11
+        Pass(t11) =>
+            out.add("R d: pass" + " [" + t11 + "]")
+        Fail(e11) =>
+            out.add("R d: fail " + Text(e11))
+    end
+    r12 = f.read(b + "/d/")
+    when r12
+        Pass(t12) =>
+            out.add("R d/: pass" + " [" + t12 + "]")
+        Fail(e12) =>
+            out.add("R d/: fail " + Text(e12))
+    end
+    r13 = f.list(b + "/a.txt/")
+    when r13
+        Pass(t13) =>
+            out.add("L a.txt/: pass" + " " + t13.join(","))
+        Fail(e13) =>
+            out.add("L a.txt/: fail " + Text(e13))
+    end
+    r14 = f.remove(b + "/a.txt/")
+    when r14
+        Pass(t14) =>
+            out.add("X a.txt/: pass" + "")
+        Fail(e14) =>
+            out.add("X a.txt/: fail " + Text(e14))
+    end
+    r15 = f.exists(b + "/a.txt/")
+    out.add("E a.txt/: " + Text(r15))
+    r16 = f.exists(b + "/d/b.txt/")
+    out.add("E d/b.txt/: " + Text(r16))
+    r17 = f.exists(b + "/deep/x")
+    out.add("E deep/x: " + Text(r17))
+    r18 = f.exists(b + "/nope")
+    out.add("E nope: " + Text(r18))
+    r19 = f.exists(b + "/.")
+    out.add("E .: " + Text(r19))
+    r20 = f.exists("")
+    out.add("E : " + Text(r20))
+    r21 = f.exists(b + "/./a.txt")
+    out.add("E ./a.txt: " + Text(r21))
+    r22 = f.exists(b + "/d/../a.txt")
+    out.add("E d/../a.txt: " + Text(r22))
+    r23 = f.list(b + "/.")
+    when r23
+        Pass(t23) =>
+            out.add("L .: pass" + " " + t23.join(","))
+        Fail(e23) =>
+            out.add("L .: fail " + Text(e23))
+    end
+    r24 = f.list(b + "/d")
+    when r24
+        Pass(t24) =>
+            out.add("L d: pass" + " " + t24.join(","))
+        Fail(e24) =>
+            out.add("L d: fail " + Text(e24))
+    end
+    r25 = f.list(b + "/d/")
+    when r25
+        Pass(t25) =>
+            out.add("L d/: pass" + " " + t25.join(","))
+        Fail(e25) =>
+            out.add("L d/: fail " + Text(e25))
+    end
+    r26 = f.list(b + "/deep")
+    when r26
+        Pass(t26) =>
+            out.add("L deep: pass" + " " + t26.join(","))
+        Fail(e26) =>
+            out.add("L deep: fail " + Text(e26))
+    end
+    r27 = f.list(b + "/deep/x/")
+    when r27
+        Pass(t27) =>
+            out.add("L deep/x/: pass" + " " + t27.join(","))
+        Fail(e27) =>
+            out.add("L deep/x/: fail " + Text(e27))
+    end
+    r28 = f.list(b + "/nope")
+    when r28
+        Pass(t28) =>
+            out.add("L nope: pass" + " " + t28.join(","))
+        Fail(e28) =>
+            out.add("L nope: fail " + Text(e28))
+    end
+    r29 = f.list(b + "/a.txt")
+    when r29
+        Pass(t29) =>
+            out.add("L a.txt: pass" + " " + t29.join(","))
+        Fail(e29) =>
+            out.add("L a.txt: fail " + Text(e29))
+    end
+    r30 = f.read(b + "/d")
+    when r30
+        Pass(t30) =>
+            out.add("R d: pass" + " [" + t30 + "]")
+        Fail(e30) =>
+            out.add("R d: fail " + Text(e30))
+    end
+    r31 = f.read("")
+    when r31
+        Pass(t31) =>
+            out.add("R : pass" + " [" + t31 + "]")
+        Fail(e31) =>
+            out.add("R : fail " + Text(e31))
+    end
+    r32 = f.read(b + "/d/b.txt/")
+    when r32
+        Pass(t32) =>
+            out.add("R d/b.txt/: pass" + " [" + t32 + "]")
+        Fail(e32) =>
+            out.add("R d/b.txt/: fail " + Text(e32))
+    end
+    r33 = f.read(b + "/./a.txt")
+    when r33
+        Pass(t33) =>
+            out.add("R ./a.txt: pass" + " [" + t33 + "]")
+        Fail(e33) =>
+            out.add("R ./a.txt: fail " + Text(e33))
+    end
+    r34 = f.write(b + "/d", "x")
+    when r34
+        Pass(t34) =>
+            out.add("W d|x: pass" + "")
+        Fail(e34) =>
+            out.add("W d|x: fail " + Text(e34))
+    end
+    r35 = f.write("", "x")
+    when r35
+        Pass(t35) =>
+            out.add("W |x: pass" + "")
+        Fail(e35) =>
+            out.add("W |x: fail " + Text(e35))
+    end
+    r36 = f.write(b + "/a.txt/q", "x")
+    when r36
+        Pass(t36) =>
+            out.add("W a.txt/q|x: pass" + "")
+        Fail(e36) =>
+            out.add("W a.txt/q|x: fail " + Text(e36))
+    end
+    r37 = f.make_dir(b + "/m1")
+    when r37
+        Pass(t37) =>
+            out.add("M m1: pass" + "")
+        Fail(e37) =>
+            out.add("M m1: fail " + Text(e37))
+    end
+    r38 = f.exists(b + "/m1")
+    out.add("E m1: " + Text(r38))
+    r39 = f.list(b + "/m1")
+    when r39
+        Pass(t39) =>
+            out.add("L m1: pass" + " " + t39.join(","))
+        Fail(e39) =>
+            out.add("L m1: fail " + Text(e39))
+    end
+    r40 = f.list(b + "/.")
+    when r40
+        Pass(t40) =>
+            out.add("L .: pass" + " " + t40.join(","))
+        Fail(e40) =>
+            out.add("L .: fail " + Text(e40))
+    end
+    r41 = f.make_dir(b + "/m1")
+    when r41
+        Pass(t41) =>
+            out.add("M m1: pass" + "")
+        Fail(e41) =>
+            out.add("M m1: fail " + Text(e41))
+    end
+    r42 = f.make_dir(b + "/p/q/r")
+    when r42
+        Pass(t42) =>
+            out.add("M p/q/r: pass" + "")
+        Fail(e42) =>
+            out.add("M p/q/r: fail " + Text(e42))
+    end
+    r43 = f.exists(b + "/p/q")
+    out.add("E p/q: " + Text(r43))
+    r44 = f.list(b + "/p")
+    when r44
+        Pass(t44) =>
+            out.add("L p: pass" + " " + t44.join(","))
+        Fail(e44) =>
+            out.add("L p: fail " + Text(e44))
+    end
+    r45 = f.make_dir(b + "/m2/")
+    when r45
+        Pass(t45) =>
+            out.add("M m2/: pass" + "")
+        Fail(e45) =>
+            out.add("M m2/: fail " + Text(e45))
+    end
+    r46 = f.exists(b + "/m2")
+    out.add("E m2: " + Text(r46))
+    r47 = f.make_dir(b + "/a.txt")
+    when r47
+        Pass(t47) =>
+            out.add("M a.txt: pass" + "")
+        Fail(e47) =>
+            out.add("M a.txt: fail " + Text(e47))
+    end
+    r48 = f.make_dir(b + "/d")
+    when r48
+        Pass(t48) =>
+            out.add("M d: pass" + "")
+        Fail(e48) =>
+            out.add("M d: fail " + Text(e48))
+    end
+    r49 = f.make_dir("")
+    when r49
+        Pass(t49) =>
+            out.add("M : pass" + "")
+        Fail(e49) =>
+            out.add("M : fail " + Text(e49))
+    end
+    r50 = f.make_dir(b + "/.")
+    when r50
+        Pass(t50) =>
+            out.add("M .: pass" + "")
+        Fail(e50) =>
+            out.add("M .: fail " + Text(e50))
+    end
+    r51 = f.make_dir(b + "/a.txt/sub")
+    when r51
+        Pass(t51) =>
+            out.add("M a.txt/sub: pass" + "")
+        Fail(e51) =>
+            out.add("M a.txt/sub: fail " + Text(e51))
+    end
+    r52 = f.write(b + "/d/b.txt/x", "1")
+    when r52
+        Pass(t52) =>
+            out.add("W d/b.txt/x|1: pass" + "")
+        Fail(e52) =>
+            out.add("W d/b.txt/x|1: fail " + Text(e52))
+    end
+    r53 = f.make_dir(b + "/d/b.txt/x")
+    when r53
+        Pass(t53) =>
+            out.add("M d/b.txt/x: pass" + "")
+        Fail(e53) =>
+            out.add("M d/b.txt/x: fail " + Text(e53))
+    end
+    r54 = f.move(b + "/d/b.txt", b + "/d/b.txt/y")
+    when r54
+        Pass(t54) =>
+            out.add("V d/b.txt|d/b.txt/y: pass" + "")
+        Fail(e54) =>
+            out.add("V d/b.txt|d/b.txt/y: fail " + Text(e54))
+    end
+    r55 = f.move(b + "/deep", b + "/deep/x/inside")
+    when r55
+        Pass(t55) =>
+            out.add("V deep|deep/x/inside: pass" + "")
+        Fail(e55) =>
+            out.add("V deep|deep/x/inside: fail " + Text(e55))
+    end
+    r56 = f.move(b + "/deep/x/y/z.txt", b + "/deep/x/y/z.txt")
+    when r56
+        Pass(t56) =>
+            out.add("V deep/x/y/z.txt|deep/x/y/z.txt: pass" + "")
+        Fail(e56) =>
+            out.add("V deep/x/y/z.txt|deep/x/y/z.txt: fail " + Text(e56))
+    end
+    r57 = f.move(b + "/.", b + "/zzroot")
+    when r57
+        Pass(t57) =>
+            out.add("V .|zzroot: pass" + "")
+        Fail(e57) =>
+            out.add("V .|zzroot: fail " + Text(e57))
+    end
+    r58 = f.move(b + "/d/", b + "/d2/")
+    when r58
+        Pass(t58) =>
+            out.add("V d/|d2/: pass" + "")
+        Fail(e58) =>
+            out.add("V d/|d2/: fail " + Text(e58))
+    end
+    r59 = f.move(b + "/d2/", b + "/d/")
+    when r59
+        Pass(t59) =>
+            out.add("V d2/|d/: pass" + "")
+        Fail(e59) =>
+            out.add("V d2/|d/: fail " + Text(e59))
+    end
+    r60 = f.list(b + "/d/..")
+    when r60
+        Pass(t60) =>
+            out.add("L d/..: pass" + " " + t60.join(","))
+        Fail(e60) =>
+            out.add("L d/..: fail " + Text(e60))
+    end
+    r61 = f.remove(b + "/d/..")
+    when r61
+        Pass(t61) =>
+            out.add("X d/..: pass" + "")
+        Fail(e61) =>
+            out.add("X d/..: fail " + Text(e61))
+    end
+    r62 = f.remove(b + "/nope")
+    when r62
+        Pass(t62) =>
+            out.add("X nope: pass" + "")
+        Fail(e62) =>
+            out.add("X nope: fail " + Text(e62))
+    end
+    r63 = f.remove(b + "/d")
+    when r63
+        Pass(t63) =>
+            out.add("X d: pass" + "")
+        Fail(e63) =>
+            out.add("X d: fail " + Text(e63))
+    end
+    r64 = f.exists(b + "/d")
+    out.add("E d: " + Text(r64))
+    r65 = f.remove(b + "/m1")
+    when r65
+        Pass(t65) =>
+            out.add("X m1: pass" + "")
+        Fail(e65) =>
+            out.add("X m1: fail " + Text(e65))
+    end
+    r66 = f.exists(b + "/m1")
+    out.add("E m1: " + Text(r66))
+    r67 = f.remove(b + "/m2/")
+    when r67
+        Pass(t67) =>
+            out.add("X m2/: pass" + "")
+        Fail(e67) =>
+            out.add("X m2/: fail " + Text(e67))
+    end
+    r68 = f.remove("")
+    when r68
+        Pass(t68) =>
+            out.add("X : pass" + "")
+        Fail(e68) =>
+            out.add("X : fail " + Text(e68))
+    end
+    r69 = f.remove(b + "/.")
+    when r69
+        Pass(t69) =>
+            out.add("X .: pass" + "")
+        Fail(e69) =>
+            out.add("X .: fail " + Text(e69))
+    end
+    r70 = f.remove(b + "/d/b.txt")
+    when r70
+        Pass(t70) =>
+            out.add("X d/b.txt: pass" + "")
+        Fail(e70) =>
+            out.add("X d/b.txt: fail " + Text(e70))
+    end
+    r71 = f.exists(b + "/d")
+    out.add("E d: " + Text(r71))
+    r72 = f.list(b + "/d")
+    when r72
+        Pass(t72) =>
+            out.add("L d: pass" + " " + t72.join(","))
+        Fail(e72) =>
+            out.add("L d: fail " + Text(e72))
+    end
+    r73 = f.remove(b + "/d")
+    when r73
+        Pass(t73) =>
+            out.add("X d: pass" + "")
+        Fail(e73) =>
+            out.add("X d: fail " + Text(e73))
+    end
+    r74 = f.exists(b + "/d")
+    out.add("E d: " + Text(r74))
+    r75 = f.write(b + "/c.txt", "C")
+    when r75
+        Pass(t75) =>
+            out.add("W c.txt|C: pass" + "")
+        Fail(e75) =>
+            out.add("W c.txt|C: fail " + Text(e75))
+    end
+    r76 = f.move(b + "/a.txt", b + "/c.txt")
+    when r76
+        Pass(t76) =>
+            out.add("V a.txt|c.txt: pass" + "")
+        Fail(e76) =>
+            out.add("V a.txt|c.txt: fail " + Text(e76))
+    end
+    r77 = f.read(b + "/a.txt")
+    when r77
+        Pass(t77) =>
+            out.add("R a.txt: pass" + " [" + t77 + "]")
+        Fail(e77) =>
+            out.add("R a.txt: fail " + Text(e77))
+    end
+    r78 = f.read(b + "/c.txt")
+    when r78
+        Pass(t78) =>
+            out.add("R c.txt: pass" + " [" + t78 + "]")
+        Fail(e78) =>
+            out.add("R c.txt: fail " + Text(e78))
+    end
+    r79 = f.move(b + "/a.txt", b + "/e.txt")
+    when r79
+        Pass(t79) =>
+            out.add("V a.txt|e.txt: pass" + "")
+        Fail(e79) =>
+            out.add("V a.txt|e.txt: fail " + Text(e79))
+    end
+    r80 = f.exists(b + "/a.txt")
+    out.add("E a.txt: " + Text(r80))
+    r81 = f.move(b + "/nope", b + "/x")
+    when r81
+        Pass(t81) =>
+            out.add("V nope|x: pass" + "")
+        Fail(e81) =>
+            out.add("V nope|x: fail " + Text(e81))
+    end
+    r82 = f.move(b + "/e.txt", b + "/e.txt")
+    when r82
+        Pass(t82) =>
+            out.add("V e.txt|e.txt: pass" + "")
+        Fail(e82) =>
+            out.add("V e.txt|e.txt: fail " + Text(e82))
+    end
+    r83 = f.read(b + "/e.txt")
+    when r83
+        Pass(t83) =>
+            out.add("R e.txt: pass" + " [" + t83 + "]")
+        Fail(e83) =>
+            out.add("R e.txt: fail " + Text(e83))
+    end
+    r84 = f.move(b + "/e.txt", b + "/newdir/e.txt")
+    when r84
+        Pass(t84) =>
+            out.add("V e.txt|newdir/e.txt: pass" + "")
+        Fail(e84) =>
+            out.add("V e.txt|newdir/e.txt: fail " + Text(e84))
+    end
+    r85 = f.exists(b + "/e.txt")
+    out.add("E e.txt: " + Text(r85))
+    r86 = f.make_dir(b + "/m3")
+    when r86
+        Pass(t86) =>
+            out.add("M m3: pass" + "")
+        Fail(e86) =>
+            out.add("M m3: fail " + Text(e86))
+    end
+    r87 = f.move(b + "/e.txt", b + "/m3")
+    when r87
+        Pass(t87) =>
+            out.add("V e.txt|m3: pass" + "")
+        Fail(e87) =>
+            out.add("V e.txt|m3: fail " + Text(e87))
+    end
+    r88 = f.exists(b + "/e.txt")
+    out.add("E e.txt: " + Text(r88))
+    r89 = f.move(b + "/e.txt", b + "/m3/e.txt")
+    when r89
+        Pass(t89) =>
+            out.add("V e.txt|m3/e.txt: pass" + "")
+        Fail(e89) =>
+            out.add("V e.txt|m3/e.txt: fail " + Text(e89))
+    end
+    r90 = f.list(b + "/m3")
+    when r90
+        Pass(t90) =>
+            out.add("L m3: pass" + " " + t90.join(","))
+        Fail(e90) =>
+            out.add("L m3: fail " + Text(e90))
+    end
+    r91 = f.move(b + "/m3", b + "/m4")
+    when r91
+        Pass(t91) =>
+            out.add("V m3|m4: pass" + "")
+        Fail(e91) =>
+            out.add("V m3|m4: fail " + Text(e91))
+    end
+    r92 = f.exists(b + "/m3")
+    out.add("E m3: " + Text(r92))
+    r93 = f.exists(b + "/m4")
+    out.add("E m4: " + Text(r93))
+    r94 = f.list(b + "/m4")
+    when r94
+        Pass(t94) =>
+            out.add("L m4: pass" + " " + t94.join(","))
+        Fail(e94) =>
+            out.add("L m4: fail " + Text(e94))
+    end
+    r95 = f.move(b + "/deep", b + "/dd")
+    when r95
+        Pass(t95) =>
+            out.add("V deep|dd: pass" + "")
+        Fail(e95) =>
+            out.add("V deep|dd: fail " + Text(e95))
+    end
+    r96 = f.exists(b + "/deep")
+    out.add("E deep: " + Text(r96))
+    r97 = f.exists(b + "/dd/x/y/z.txt")
+    out.add("E dd/x/y/z.txt: " + Text(r97))
+    r98 = f.list(b + "/dd/x")
+    when r98
+        Pass(t98) =>
+            out.add("L dd/x: pass" + " " + t98.join(","))
+        Fail(e98) =>
+            out.add("L dd/x: fail " + Text(e98))
+    end
+    r99 = f.append(b + "/new.txt", "1")
+    when r99
+        Pass(t99) =>
+            out.add("A new.txt|1: pass" + "")
+        Fail(e99) =>
+            out.add("A new.txt|1: fail " + Text(e99))
+    end
+    r100 = f.append(b + "/new.txt", "2")
+    when r100
+        Pass(t100) =>
+            out.add("A new.txt|2: pass" + "")
+        Fail(e100) =>
+            out.add("A new.txt|2: fail " + Text(e100))
+    end
+    r101 = f.read(b + "/new.txt")
+    when r101
+        Pass(t101) =>
+            out.add("R new.txt: pass" + " [" + t101 + "]")
+        Fail(e101) =>
+            out.add("R new.txt: fail " + Text(e101))
+    end
+    r102 = f.append(b + "/deep2/n.txt", "1")
+    when r102
+        Pass(t102) =>
+            out.add("A deep2/n.txt|1: pass" + "")
+        Fail(e102) =>
+            out.add("A deep2/n.txt|1: fail " + Text(e102))
+    end
+    r103 = f.append(b + "/m4", "1")
+    when r103
+        Pass(t103) =>
+            out.add("A m4|1: pass" + "")
+        Fail(e103) =>
+            out.add("A m4|1: fail " + Text(e103))
+    end
+    r104 = f.append("", "1")
+    when r104
+        Pass(t104) =>
+            out.add("A |1: pass" + "")
+        Fail(e104) =>
+            out.add("A |1: fail " + Text(e104))
+    end
+    r105 = f.write(b + "/tr/", "1")
+    when r105
+        Pass(t105) =>
+            out.add("W tr/|1: pass" + "")
+        Fail(e105) =>
+            out.add("W tr/|1: fail " + Text(e105))
+    end
+    r106 = f.exists(b + "/tr")
+    out.add("E tr: " + Text(r106))
+    r107 = f.list(b + "/.")
+    when r107
+        Pass(t107) =>
+            out.add("L .: pass" + " " + t107.join(","))
+        Fail(e107) =>
+            out.add("L .: fail " + Text(e107))
+    end
+    r108 = f.move(b + "/m4/", b + "/m5")
+    when r108
+        Pass(t108) =>
+            out.add("V m4/|m5: pass" + "")
+        Fail(e108) =>
+            out.add("V m4/|m5: fail " + Text(e108))
+    end
+    r109 = f.exists(b + "/m5")
+    out.add("E m5: " + Text(r109))
+    r110 = f.move(b + "/a.txt/", b + "/zz")
+    when r110
+        Pass(t110) =>
+            out.add("V a.txt/|zz: pass" + "")
+        Fail(e110) =>
+            out.add("V a.txt/|zz: fail " + Text(e110))
+    end
+    r111 = f.move(b + "/c.txt", b + "/c.txt/")
+    when r111
+        Pass(t111) =>
+            out.add("V c.txt|c.txt/: pass" + "")
+        Fail(e111) =>
+            out.add("V c.txt|c.txt/: fail " + Text(e111))
+    end
+    r112 = f.exists(b + "/c.txt")
+    out.add("E c.txt: " + Text(r112))
+    r113 = f.move(b + "/c.txt", b + "/./cc.txt")
+    when r113
+        Pass(t113) =>
+            out.add("V c.txt|./cc.txt: pass" + "")
+        Fail(e113) =>
+            out.add("V c.txt|./cc.txt: fail " + Text(e113))
+    end
+    r114 = f.exists(b + "/cc.txt")
+    out.add("E cc.txt: " + Text(r114))
+    r115 = f.move(b + "/cc.txt", b + "/d/../c.txt")
+    when r115
+        Pass(t115) =>
+            out.add("V cc.txt|d/../c.txt: pass" + "")
+        Fail(e115) =>
+            out.add("V cc.txt|d/../c.txt: fail " + Text(e115))
+    end
+    r116 = f.list(b + "/.")
+    when r116
+        Pass(t116) =>
+            out.add("L .: pass" + " " + t116.join(","))
+        Fail(e116) =>
+            out.add("L .: fail " + Text(e116))
+    end
+    ro = f.read_only(b + "/dd")
+    r117 = ro.list(".")
+    when r117
+        Pass(t117) =>
+            out.add("L .: pass" + " " + t117.join(","))
+        Fail(e117) =>
+            out.add("L .: fail " + Text(e117))
+    end
+    r118 = ro.list("x")
+    when r118
+        Pass(t118) =>
+            out.add("L x: pass" + " " + t118.join(","))
+        Fail(e118) =>
+            out.add("L x: fail " + Text(e118))
+    end
+    r119 = ro.exists("x")
+    out.add("E x: " + Text(r119))
+    r120 = ro.read("x")
+    when r120
+        Pass(t120) =>
+            out.add("R x: pass" + " [" + t120 + "]")
+        Fail(e120) =>
+            out.add("R x: fail " + Text(e120))
+    end
+    r121 = ro.read("x/y/z.txt")
+    when r121
+        Pass(t121) =>
+            out.add("R x/y/z.txt: pass" + " [" + t121 + "]")
+        Fail(e121) =>
+            out.add("R x/y/z.txt: fail " + Text(e121))
+    end
+    r122 = ro.exists("x/y/z.txt")
+    out.add("E x/y/z.txt: " + Text(r122))
+    fixed = [Text]()
+    each line from out
+        fixed.add(line.replace(b + "/", ""))
+    end
+    fixed
+end
+
+rule _expected() [Text]
+    [
+        "W a.txt|A: pass",
+        "W d/b.txt|B: fail fs.Failed(path: \"d/b.txt\", reason: \"cannot write file\")",
+        "W deep/x/y/z.txt|Z: fail fs.Failed(path: \"deep/x/y/z.txt\", reason: \"cannot write file\")",
+        "M d: pass",
+        "M deep/x/y: pass",
+        "W d/b.txt|B: pass",
+        "W deep/x/y/z.txt|Z: pass",
+        "E a.txt: true",
+        "E d: false",
+        "E d/: false",
+        "R d: fail fs.NotFound(path: \"d\")",
+        "R d/: fail fs.NotFound(path: \"d/\")",
+        "L a.txt/: fail fs.NotFound(path: \"a.txt/\")",
+        "X a.txt/: fail fs.NotFound(path: \"a.txt/\")",
+        "E a.txt/: false",
+        "E d/b.txt/: false",
+        "E deep/x: false",
+        "E nope: false",
+        "E .: false",
+        "E : false",
+        "E ./a.txt: true",
+        "E d/../a.txt: true",
+        "L .: pass a.txt,d,deep",
+        "L d: pass b.txt",
+        "L d/: pass b.txt",
+        "L deep: pass x",
+        "L deep/x/: pass y",
+        "L nope: fail fs.NotFound(path: \"nope\")",
+        "L a.txt: fail fs.NotFound(path: \"a.txt\")",
+        "R d: fail fs.NotFound(path: \"d\")",
+        "R : fail fs.NotFound(path: \"\")",
+        "R d/b.txt/: fail fs.NotFound(path: \"d/b.txt/\")",
+        "R ./a.txt: pass [A]",
+        "W d|x: fail fs.Failed(path: \"d\", reason: \"cannot write file\")",
+        "W |x: fail fs.Failed(path: \"\", reason: \"cannot write file\")",
+        "W a.txt/q|x: fail fs.Failed(path: \"a.txt/q\", reason: \"cannot write file\")",
+        "M m1: pass",
+        "E m1: false",
+        "L m1: pass ",
+        "L .: pass a.txt,d,deep,m1",
+        "M m1: pass",
+        "M p/q/r: pass",
+        "E p/q: false",
+        "L p: pass q",
+        "M m2/: pass",
+        "E m2: false",
+        "M a.txt: fail fs.Failed(path: \"a.txt\", reason: \"cannot create folder\")",
+        "M d: pass",
+        "M : pass",
+        "M .: pass",
+        "M a.txt/sub: fail fs.Failed(path: \"a.txt/sub\", reason: \"cannot create folder\")",
+        "W d/b.txt/x|1: fail fs.Failed(path: \"d/b.txt/x\", reason: \"cannot write file\")",
+        "M d/b.txt/x: fail fs.Failed(path: \"d/b.txt/x\", reason: \"cannot create folder\")",
+        "V d/b.txt|d/b.txt/y: fail fs.Failed(path: \"d/b.txt\", reason: \"cannot move (is the destination folder there?)\")",
+        "V deep|deep/x/inside: fail fs.Failed(path: \"deep\", reason: \"cannot move (is the destination folder there?)\")",
+        "V deep/x/y/z.txt|deep/x/y/z.txt: fail fs.Failed(path: \"deep/x/y/z.txt\", reason: \"the destination already exists\")",
+        "V .|zzroot: fail fs.Failed(path: \".\", reason: \"cannot move (is the destination folder there?)\")",
+        "V d/|d2/: pass",
+        "V d2/|d/: pass",
+        "L d/..: pass a.txt,d,deep,m1,m2,p",
+        "X d/..: fail fs.Failed(path: \"d/..\", reason: \"cannot remove (in use, protected, or a folder that is not empty)\")",
+        "X nope: fail fs.NotFound(path: \"nope\")",
+        "X d: fail fs.Failed(path: \"d\", reason: \"cannot remove (in use, protected, or a folder that is not empty)\")",
+        "E d: false",
+        "X m1: pass",
+        "E m1: false",
+        "X m2/: pass",
+        "X : fail fs.NotFound(path: \"\")",
+        "X .: fail fs.Failed(path: \".\", reason: \"cannot remove (in use, protected, or a folder that is not empty)\")",
+        "X d/b.txt: pass",
+        "E d: false",
+        "L d: pass ",
+        "X d: pass",
+        "E d: false",
+        "W c.txt|C: pass",
+        "V a.txt|c.txt: fail fs.Failed(path: \"a.txt\", reason: \"the destination already exists\")",
+        "R a.txt: pass [A]",
+        "R c.txt: pass [C]",
+        "V a.txt|e.txt: pass",
+        "E a.txt: false",
+        "V nope|x: fail fs.NotFound(path: \"nope\")",
+        "V e.txt|e.txt: fail fs.Failed(path: \"e.txt\", reason: \"the destination already exists\")",
+        "R e.txt: pass [A]",
+        "V e.txt|newdir/e.txt: fail fs.Failed(path: \"e.txt\", reason: \"cannot move (is the destination folder there?)\")",
+        "E e.txt: true",
+        "M m3: pass",
+        "V e.txt|m3: fail fs.Failed(path: \"e.txt\", reason: \"the destination already exists\")",
+        "E e.txt: true",
+        "V e.txt|m3/e.txt: pass",
+        "L m3: pass e.txt",
+        "V m3|m4: pass",
+        "E m3: false",
+        "E m4: false",
+        "L m4: pass e.txt",
+        "V deep|dd: pass",
+        "E deep: false",
+        "E dd/x/y/z.txt: true",
+        "L dd/x: pass y",
+        "A new.txt|1: pass",
+        "A new.txt|2: pass",
+        "R new.txt: pass [12]",
+        "A deep2/n.txt|1: fail fs.Failed(path: \"deep2/n.txt\", reason: \"cannot write file\")",
+        "A m4|1: fail fs.Failed(path: \"m4\", reason: \"cannot write file\")",
+        "A |1: fail fs.Failed(path: \"\", reason: \"cannot write file\")",
+        "W tr/|1: fail fs.Failed(path: \"tr/\", reason: \"cannot write file\")",
+        "E tr: false",
+        "L .: pass c.txt,dd,m4,new.txt,p",
+        "V m4/|m5: pass",
+        "E m5: false",
+        "V a.txt/|zz: fail fs.NotFound(path: \"a.txt/\")",
+        "V c.txt|c.txt/: fail fs.Failed(path: \"c.txt\", reason: \"the destination already exists\")",
+        "E c.txt: true",
+        "V c.txt|./cc.txt: pass",
+        "E cc.txt: true",
+        "V cc.txt|d/../c.txt: fail fs.Failed(path: \"cc.txt\", reason: \"cannot move (is the destination folder there?)\")",
+        "L .: pass cc.txt,dd,m5,new.txt,p",
+        "L .: pass x",
+        "L x: pass y",
+        "E x: false",
+        "R x: fail fs.NotFound(path: \"x\")",
+        "R x/y/z.txt: pass [Z]",
+        "E x/y/z.txt: true"
+    ]
+end
+
+rule _o7_1(files fs.Files, b Text) [Text]
+    _ = files.make_dir(b + "/s1")
+    f = files
+    out = [Text]()
+    r1 = f.write(b + "/s1/a.txt", "A")
+    when r1
+        Pass(t1) =>
+            out.add("W a.txt|A: pass")
+        Fail(e1) =>
+            out.add("W a.txt|A: fail " + Text(e1))
+    end
+    r2 = f.write(b + "/s1/b.txt", "B")
+    when r2
+        Pass(t2) =>
+            out.add("W b.txt|B: pass")
+        Fail(e2) =>
+            out.add("W b.txt|B: fail " + Text(e2))
+    end
+    r3 = f.move(b + "/s1/b.txt", b + "/s1/a.txt/")
+    when r3
+        Pass(t3) =>
+            out.add("V b.txt|a.txt/: pass")
+        Fail(e3) =>
+            out.add("V b.txt|a.txt/: fail " + Text(e3))
+    end
+    r4 = f.read(b + "/s1/a.txt")
+    when r4
+        Pass(t4) =>
+            out.add("R a.txt: pass" + " [" + t4 + "]")
+        Fail(e4) =>
+            out.add("R a.txt: fail " + Text(e4))
+    end
+    r5 = f.read(b + "/s1/b.txt")
+    when r5
+        Pass(t5) =>
+            out.add("R b.txt: pass" + " [" + t5 + "]")
+        Fail(e5) =>
+            out.add("R b.txt: fail " + Text(e5))
+    end
+    fixed = [Text]()
+    each line from out
+        fixed.add(line.replace(b + "/s1/", ""))
+    end
+    fixed
+end
+
+rule _o7_2(files fs.Files, b Text) [Text]
+    _ = files.make_dir(b + "/s2")
+    f = files
+    out = [Text]()
+    r1 = f.make_dir(b + "/s2/d")
+    when r1
+        Pass(t1) =>
+            out.add("M d: pass")
+        Fail(e1) =>
+            out.add("M d: fail " + Text(e1))
+    end
+    r2 = f.replace(b + "/s2/d", b + "/s2/d")
+    when r2
+        Pass(t2) =>
+            out.add("P d|d: pass")
+        Fail(e2) =>
+            out.add("P d|d: fail " + Text(e2))
+    end
+    r3 = f.exists(b + "/s2/d")
+    out.add("E d: " + Text(r3))
+    fixed = [Text]()
+    each line from out
+        fixed.add(line.replace(b + "/s2/", ""))
+    end
+    fixed
+end
+
+rule _o7_3(files fs.Files, b Text) [Text]
+    _ = files.make_dir(b + "/s3")
+    f = files
+    out = [Text]()
+    r1 = f.write(b + "/s3/a.txt", "A")
+    when r1
+        Pass(t1) =>
+            out.add("W a.txt|A: pass")
+        Fail(e1) =>
+            out.add("W a.txt|A: fail " + Text(e1))
+    end
+    r2 = f.replace(b + "/s3/a.txt", b + "/s3/a.txt/")
+    when r2
+        Pass(t2) =>
+            out.add("P a.txt|a.txt/: pass")
+        Fail(e2) =>
+            out.add("P a.txt|a.txt/: fail " + Text(e2))
+    end
+    r3 = f.read(b + "/s3/a.txt")
+    when r3
+        Pass(t3) =>
+            out.add("R a.txt: pass" + " [" + t3 + "]")
+        Fail(e3) =>
+            out.add("R a.txt: fail " + Text(e3))
+    end
+    fixed = [Text]()
+    each line from out
+        fixed.add(line.replace(b + "/s3/", ""))
+    end
+    fixed
+end
+
+rule _o7_4(files fs.Files, b Text) [Text]
+    _ = files.make_dir(b + "/s4")
+    f = files
+    out = [Text]()
+    r1 = f.make_dir(b + "/s4/d")
+    when r1
+        Pass(t1) =>
+            out.add("M d: pass")
+        Fail(e1) =>
+            out.add("M d: fail " + Text(e1))
+    end
+    r2 = f.write(b + "/s4/a.txt", "A")
+    when r2
+        Pass(t2) =>
+            out.add("W a.txt|A: pass")
+        Fail(e2) =>
+            out.add("W a.txt|A: fail " + Text(e2))
+    end
+    r3 = f.move(b + "/s4/d/", b + "/s4/a.txt/")
+    when r3
+        Pass(t3) =>
+            out.add("V d/|a.txt/: pass")
+        Fail(e3) =>
+            out.add("V d/|a.txt/: fail " + Text(e3))
+    end
+    r4 = f.read(b + "/s4/a.txt")
+    when r4
+        Pass(t4) =>
+            out.add("R a.txt: pass" + " [" + t4 + "]")
+        Fail(e4) =>
+            out.add("R a.txt: fail " + Text(e4))
+    end
+    r5 = f.exists(b + "/s4/d")
+    out.add("E d: " + Text(r5))
+    fixed = [Text]()
+    each line from out
+        fixed.add(line.replace(b + "/s4/", ""))
+    end
+    fixed
+end
+
+rule _script_o7(files fs.Files, b Text) [Text]
+    out = [Text]()
+    each part from [_o7_1(files, b), _o7_2(files, b), _o7_3(files, b), _o7_4(files, b)]
+        each line from part
+            out.add(line)
+        end
+    end
+    out
+end
+
+rule _expected_o7() [Text]
+    [
+        "W a.txt|A: pass",
+        "W b.txt|B: pass",
+        "V b.txt|a.txt/: fail fs.Failed(path: \"b.txt\", reason: \"the destination already exists\")",
+        "R a.txt: pass [A]",
+        "R b.txt: pass [B]",
+        "M d: pass",
+        "P d|d: pass",
+        "E d: false",
+        "W a.txt|A: pass",
+        "P a.txt|a.txt/: fail fs.Failed(path: \"a.txt\", reason: \"cannot replace (is the destination folder there?)\")",
+        "R a.txt: pass [A]",
+        "M d: pass",
+        "W a.txt|A: pass",
+        "V d/|a.txt/: fail fs.Failed(path: \"d/\", reason: \"the destination already exists\")",
+        "R a.txt: pass [A]",
+        "E d: false"
+    ]
+end
+
+>> _script(fs.fake({}), "fkroot") == _expected()
+>> _script_o7(fs.fake({}), "fkroot") == _expected_o7()
+
+rule main(sys)
+    files = sys.files
+    base = "build/fs_fake_match"
+    _wipe(files, base)
+    _ = files.make_dir(base)
+    got = _script(files, base)
+    _wipe(files, base)
+    _ = files.make_dir(base)
+    got2 = _script_o7(files, base)
+    _wipe(files, base)
+    _ = files.remove(base)
+    want = _expected()
+    bad = 0
+    each i from 0..want.len
+        g = got.get(i).or("<missing>")
+        if g != want[i]
+            sys.print(f"WRONG step {i}: got {g}")
+            sys.print(f"            want {want[i]}")
+            bad += 1
+        end
+    end
+    if got.len != want.len
+        sys.print(f"WRONG {got.len} lines, want {want.len}")
+        bad += 1
+    end
+    want2 = _expected_o7()
+    each i from 0..want2.len
+        g = got2.get(i).or("<missing>")
+        if g != want2[i]
+            sys.print(f"WRONG o7 step {i}: got {g}")
+            sys.print(f"            want {want2[i]}")
+            bad += 1
+        end
+    end
+    if got2.len != want2.len
+        sys.print(f"WRONG o7 {got2.len} lines, want {want2.len}")
+        bad += 1
+    end
+    if bad == 0
+        sys.print("fs_fake_match ok")
+    end
+end

@@ -1,0 +1,7 @@
+// must be rejected: a constant map is changed with .remove
+CFG = {"a": 1}
+rule f() Int
+    CFG.remove("a")
+    CFG.len
+end
+>> f() == 0

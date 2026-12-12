@@ -1,0 +1,9 @@
+// must be rejected: a choice and a rule with the same name
+choice Mood
+    Happy
+    Sad
+end
+rule Mood(n Int) Int
+    n + 1
+end
+>> Mood(1) == 2

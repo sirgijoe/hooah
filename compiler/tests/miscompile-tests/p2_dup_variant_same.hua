@@ -1,0 +1,12 @@
+choice X
+    A
+    B(n Int)
+    A
+end
+rule fx(x X) Int
+    when x
+        A => 0
+        B(n) => n
+    end
+end
+>> fx(A) == 0

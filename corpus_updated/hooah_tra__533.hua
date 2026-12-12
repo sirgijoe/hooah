@@ -1,0 +1,11 @@
+>> (fs.fake({"x": "1"}), "c.ini", {"b": "2", "a": "1"}) == Pass(2)
+>> (fs.fake({}), "c.ini", {}) == Pass(0)
+>> (fs.fake({}), "c.ini", {"k": "v"}) == Pass(1)
+rule map_to_config_file(files fs.Files, path Text, cfg {Text: Text}) Int fails fs.Error
+    lines = []
+    each key from cfg.keys.sorted
+        lines.add(f"{key}={cfg[key]}")
+    end
+    files.write(path, lines.join("\n") + "\n")?
+    Pass(lines.len)
+end

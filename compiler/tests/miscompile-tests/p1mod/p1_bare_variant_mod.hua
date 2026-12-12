@@ -1,0 +1,5 @@
+use pv_mod
+rule main(sys)
+    x = pv_mod.Circle
+    sys.print("a")
+end

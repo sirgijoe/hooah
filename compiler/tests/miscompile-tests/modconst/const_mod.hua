@@ -1,0 +1,6 @@
+// const_mod.hua: a module that holds constants; modconst/s3_module_const.hua must not be allowed to change them
+LIMITS = [1, 2]
+CFG = {"a": 1}
+rule main(sys)
+    sys.print("module")
+end

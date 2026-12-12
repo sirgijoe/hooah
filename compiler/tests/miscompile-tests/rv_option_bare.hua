@@ -1,0 +1,4 @@
+rule opt() Int?
+    4
+end
+>> opt().is_hold

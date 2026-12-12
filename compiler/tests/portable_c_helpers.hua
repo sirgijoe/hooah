@@ -1,0 +1,37 @@
+// portable_c_helpers.hua: .is_pass / .is_fail / .is_hold / .is_absent and Float(x) compile to plain helper calls
+// (no GNU statement expressions, which MSVC cannot compile); the receiver is evaluated once.
+rule noisy(out io.Out) Int?
+    out.print("called")
+    Hold(1)
+end
+
+rule checks() [Bool]
+    r = Pass(1)
+    f2 = Fail("no")
+    h = [1].first
+    a = [Int]().first
+    [r.is_pass, r.is_fail, f2.is_pass, f2.is_fail, h.is_hold, h.is_absent, a.is_hold, a.is_absent]
+end
+
+>> checks() == [true, false, false, true, true, false, false, true]
+
+rule once() Int
+    out = io.fake_out()
+    h = noisy(out).is_hold
+    if h
+        return out.printed.len
+    end
+    99
+end
+
+>> once() == 1
+
+rule widen(n Int, t Text) Float
+    a = Float(n)
+    b = Float(t).or(0.5)
+    a + b
+end
+
+>> widen(2, "1.5") == 3.5
+>> widen(2, "zz") == 2.5
+>> Text(Float(3)) == "3.0"

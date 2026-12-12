@@ -1,0 +1,5 @@
+// must be rejected: an Option compared with `<` (it was silently false)
+rule f(xs [Int]) Bool
+    xs.first < 5
+end
+>> f([1]) == true

@@ -1,0 +1,4 @@
+// must be rejected: sys.print with no value
+rule main(sys)
+    sys.print()
+end

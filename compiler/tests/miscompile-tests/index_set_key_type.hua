@@ -1,0 +1,7 @@
+// must be rejected: an Int key stored in a map of Text keys
+rule f() Int
+    m = {"a": 1}
+    m[5] = 2
+    m.len
+end
+>> f() == 2

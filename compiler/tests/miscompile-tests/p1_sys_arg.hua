@@ -1,0 +1,6 @@
+rule helper(s System) Int
+    1
+end
+rule main(sys)
+    sys.print(f"{helper(sys)}")
+end

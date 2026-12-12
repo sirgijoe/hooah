@@ -1,0 +1,4 @@
+rule f(n Int) Int
+    n.or(1)
+end
+>> f(2) == 2

@@ -1,0 +1,64 @@
+// scoped_denied.hua: real disk, Linux/macOS. A folder-scoped handle (files.read_only(dir)) asked for a path outside the
+// folder (.., an absolute path, a symlink that points out) answers Fail(fs.Denied), never a fault.
+//   hua run compiler/tests/rv_faults/scoped_denied.hua     prints "scoped_denied ok" (compiler/tests/rv_faults/run.sh checks it)
+use proc
+
+rule _is_denied(e fs.Error) Bool
+    when e
+        fs.Denied(_) => true
+        _ => false
+    end
+end
+
+rule _verdict(files fs.Read, p Text) Text
+    when files.read(p)
+        Pass(t) => "read " + t
+        Fail(e) => when e
+            fs.Denied(_) => "denied"
+            fs.NotFound(_) => "notfound"
+            _ => "other"
+        end
+    end
+end
+
+rule main(sys)
+    files = sys.files
+    run = sys.proc
+    base = "build/scoped_denied"
+    _ = run.run(f"rm -rf {base}")
+    _ = files.make_dir(base + "/in")
+    _ = files.write(base + "/secret.txt", "S")
+    _ = files.write(base + "/in/ok.txt", "K")
+    _ = run.run(f"ln -s ../secret.txt {base}/in/link.txt")
+    ro = files.read_only(base + "/in")
+    bad = [Text]()
+    checks = [["ok.txt", "read K"], ["../secret.txt", "denied"], ["/etc/hostname", "denied"], ["a/../../secret.txt", "denied"], ["link.txt", "denied"]]
+    each c from checks
+        v = _verdict(ro, c[0])
+        if v != c[1]
+            bad.add(f"read {c[0]}: {v}")
+        end
+    end
+    if ro.exists("../secret.txt")
+        bad.add("exists leaked a file outside the folder")
+    end
+    l = ro.list("..")
+    when l
+        Pass(_) => bad.add("list left the folder")
+        Fail(e) => if not _is_denied(e)
+            bad.add("list: not Denied")
+        end
+    end
+    // a scoped handle over a folder above the working directory: its own children are fine, the parent is not
+    up = files.read_only(base + "/in/..")
+    if _verdict(up, "secret.txt") != "read S"
+        bad.add("a folder reached through .. in the handle's own path was refused")
+    end
+    if bad.is_empty
+        sys.print("scoped_denied ok")
+    else
+        each b from bad
+            sys.print(f"WRONG {b}")
+        end
+    end
+end

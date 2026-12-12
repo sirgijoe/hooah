@@ -1,0 +1,9 @@
+// must be rejected: a constant of another module is changed with .add / .remove / an index store
+use const_mod
+rule go() Int
+    const_mod.LIMITS.add(3)
+    const_mod.CFG.remove("a")
+    const_mod.CFG["b"] = 2
+    const_mod.LIMITS.len
+end
+>> go() == 3

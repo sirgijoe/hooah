@@ -1,0 +1,15 @@
+choice X
+    A
+    B
+end
+choice Y
+    B
+    C
+end
+rule fx(x X) Int
+    when x
+        A => 0
+        B => 1
+    end
+end
+>> fx(A) == 0

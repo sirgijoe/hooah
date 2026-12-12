@@ -1,0 +1,29 @@
+// when_negative_arm.hua: a negative Int literal is a pattern like any other literal
+rule sign_word(n Int) Text
+    when n
+        -1 => "minus one"
+        0 => "zero"
+        -9223372036854775808 => "the smallest"
+        5 => "five"
+        _ => "other"
+    end
+end
+
+>> sign_word(-1) == "minus one"
+>> sign_word(0) == "zero"
+>> sign_word(5) == "five"
+>> sign_word(-2) == "other"
+>> sign_word(-9223372036854775807 - 1) == "the smallest"
+
+rule bucket(n Int) Int
+    when n
+        -10 => return 1
+        -20 => return 2
+        _ => return 0
+    end
+    0
+end
+
+>> bucket(-10) == 1
+>> bucket(-20) == 2
+>> bucket(10) == 0

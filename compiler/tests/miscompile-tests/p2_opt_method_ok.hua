@@ -1,0 +1,35 @@
+data Box
+    xs [Int]
+    o Int?
+end
+rule get(b Box) Int
+    b.xs.first.or(0) + b.o.or(5)
+end
+rule safe(xs [Int]) Bool
+    xs.first.is_hold and xs.get(9).is_absent
+end
+rule parsed(s Text) Int fails Text
+    v = Int(s).ok_or("not a number")?
+    Pass(v)
+end
+rule lookup(m {Text: Int}, k Text) Bool
+    m.get(k).is_hold
+end
+rule isfail(t Text) Bool
+    r = json.parse<Int>(t)
+    r.is_fail
+end
+rule isfail2(t Text) Bool
+    r = Int(t).ok_or("bad")
+    r.is_fail
+end
+>> get(Box([4], Hold(2))) == 6
+>> get(Box([], Absent)) == 5
+>> safe([1])
+>> not safe([])
+>> parsed("12") == Pass(12)
+>> parsed("x") == Fail("not a number")
+>> lookup({"a": 1}, "a")
+>> isfail("x")
+>> not isfail("3")
+>> isfail2("q")

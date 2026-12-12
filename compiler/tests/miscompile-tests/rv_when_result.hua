@@ -1,0 +1,11 @@
+rule f(x Int) Int fails Text
+    Pass(x)
+end
+rule g(x Int) Int
+    when f(x)
+        Pass(v) => v
+    end
+end
+rule main(sys)
+    sys.out.print(f"{g(1)}")
+end

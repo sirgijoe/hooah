@@ -1,0 +1,13 @@
+rule g(xs [Int]) Int
+    step = 4
+    idx = 0
+    total = 0
+    while step > 0
+        total += xs[idx + step]
+        step /= 2
+    end
+    total
+end
+rule main(sys)
+    sys.print(g([1, 2, 3, 4, 5, 6, 7]))
+end

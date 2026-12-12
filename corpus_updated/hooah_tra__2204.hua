@@ -1,0 +1,12 @@
+use regex
+
+>> unique_hashtags("Launch #Hooah and #AI with #hooah today!") == ["#ai", "#hooah"]
+>> unique_hashtags("plain text") == [Text]()
+rule unique_hashtags(post Text) [Text]
+    raw = regex.find_all("#[A-Za-z][A-Za-z0-9_]*", post).or([Text]())
+    low = [Text]()
+    each t from raw
+        low.add(t.lower)
+    end
+    low.unique.sorted
+end

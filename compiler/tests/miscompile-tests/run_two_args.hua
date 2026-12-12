@@ -1,0 +1,10 @@
+use proc
+
+rule run_ok() Int
+    runner = proc.fake({"echo": "ok"})
+    res = runner.run("echo", 5)
+    when res
+        Pass(r) => r.code
+        Fail(_) => 9
+    end
+end

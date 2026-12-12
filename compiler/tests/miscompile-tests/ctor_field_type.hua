@@ -1,0 +1,8 @@
+data P
+    name Text
+    age Int
+end
+
+rule mk() P
+    P("bob", "x")
+end

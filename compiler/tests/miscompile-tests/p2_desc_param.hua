@@ -1,0 +1,4 @@
+rule go(desc Int) [Int]
+    [1, 3, 2].sorted(desc)
+end
+>> go(1) == [3, 2, 1]

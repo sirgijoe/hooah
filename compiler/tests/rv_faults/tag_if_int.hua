@@ -1,0 +1,10 @@
+rule go(t Text) Int
+    d = json.parse(t).or({})
+    if d["a"]
+        return 1
+    end
+    2
+end
+rule main(sys)
+    sys.print(f"{go("{\"a\": 5}")}")
+end

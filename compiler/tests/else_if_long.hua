@@ -1,0 +1,423 @@
+// A 150-branch `if / else if` chain. It used to be emitted as 150 nested C blocks (MSVC allows 128 block levels);
+// chains longer than 20 branches are now emitted flat. Checked by tools/check_portable_c.sh (nesting depth) and the examples below.
+
+rule key(n Int) Int
+    n
+end
+
+rule classify(n Int) Int
+    r = -1
+    if key(n) == 0
+        r = 1000
+    else if key(n) == 1
+        r = 1001
+    else if key(n) == 2
+        r = 1002
+    else if key(n) == 3
+        r = 1003
+    else if key(n) == 4
+        r = 1004
+    else if key(n) == 5
+        r = 1005
+    else if key(n) == 6
+        r = 1006
+    else if key(n) == 7
+        r = 1007
+    else if key(n) == 8
+        r = 1008
+    else if key(n) == 9
+        r = 1009
+    else if key(n) == 10
+        r = 1010
+    else if key(n) == 11
+        r = 1011
+    else if key(n) == 12
+        r = 1012
+    else if key(n) == 13
+        r = 1013
+    else if key(n) == 14
+        r = 1014
+    else if key(n) == 15
+        r = 1015
+    else if key(n) == 16
+        r = 1016
+    else if key(n) == 17
+        r = 1017
+    else if key(n) == 18
+        r = 1018
+    else if key(n) == 19
+        r = 1019
+    else if key(n) == 20
+        r = 1020
+    else if key(n) == 21
+        r = 1021
+    else if key(n) == 22
+        r = 1022
+    else if key(n) == 23
+        r = 1023
+    else if key(n) == 24
+        r = 1024
+    else if key(n) == 25
+        r = 1025
+    else if key(n) == 26
+        r = 1026
+    else if key(n) == 27
+        r = 1027
+    else if key(n) == 28
+        r = 1028
+    else if key(n) == 29
+        r = 1029
+    else if key(n) == 30
+        r = 1030
+    else if key(n) == 31
+        r = 1031
+    else if key(n) == 32
+        r = 1032
+    else if key(n) == 33
+        r = 1033
+    else if key(n) == 34
+        r = 1034
+    else if key(n) == 35
+        r = 1035
+    else if key(n) == 36
+        r = 1036
+    else if key(n) == 37
+        r = 1037
+    else if key(n) == 38
+        r = 1038
+    else if key(n) == 39
+        r = 1039
+    else if key(n) == 40
+        r = 1040
+    else if key(n) == 41
+        r = 1041
+    else if key(n) == 42
+        r = 1042
+    else if key(n) == 43
+        r = 1043
+    else if key(n) == 44
+        r = 1044
+    else if key(n) == 45
+        r = 1045
+    else if key(n) == 46
+        r = 1046
+    else if key(n) == 47
+        r = 1047
+    else if key(n) == 48
+        r = 1048
+    else if key(n) == 49
+        r = 1049
+    else if key(n) == 50
+        r = 1050
+    else if key(n) == 51
+        r = 1051
+    else if key(n) == 52
+        r = 1052
+    else if key(n) == 53
+        r = 1053
+    else if key(n) == 54
+        r = 1054
+    else if key(n) == 55
+        r = 1055
+    else if key(n) == 56
+        r = 1056
+    else if key(n) == 57
+        r = 1057
+    else if key(n) == 58
+        r = 1058
+    else if key(n) == 59
+        r = 1059
+    else if key(n) == 60
+        r = 1060
+    else if key(n) == 61
+        r = 1061
+    else if key(n) == 62
+        r = 1062
+    else if key(n) == 63
+        r = 1063
+    else if key(n) == 64
+        r = 1064
+    else if key(n) == 65
+        r = 1065
+    else if key(n) == 66
+        r = 1066
+    else if key(n) == 67
+        r = 1067
+    else if key(n) == 68
+        r = 1068
+    else if key(n) == 69
+        r = 1069
+    else if key(n) == 70
+        r = 1070
+    else if key(n) == 71
+        r = 1071
+    else if key(n) == 72
+        r = 1072
+    else if key(n) == 73
+        r = 1073
+    else if key(n) == 74
+        r = 1074
+    else if key(n) == 75
+        r = 1075
+    else if key(n) == 76
+        r = 1076
+    else if key(n) == 77
+        r = 1077
+    else if key(n) == 78
+        r = 1078
+    else if key(n) == 79
+        r = 1079
+    else if key(n) == 80
+        r = 1080
+    else if key(n) == 81
+        r = 1081
+    else if key(n) == 82
+        r = 1082
+    else if key(n) == 83
+        r = 1083
+    else if key(n) == 84
+        r = 1084
+    else if key(n) == 85
+        r = 1085
+    else if key(n) == 86
+        r = 1086
+    else if key(n) == 87
+        r = 1087
+    else if key(n) == 88
+        r = 1088
+    else if key(n) == 89
+        r = 1089
+    else if key(n) == 90
+        r = 1090
+    else if key(n) == 91
+        r = 1091
+    else if key(n) == 92
+        r = 1092
+    else if key(n) == 93
+        r = 1093
+    else if key(n) == 94
+        r = 1094
+    else if key(n) == 95
+        r = 1095
+    else if key(n) == 96
+        r = 1096
+    else if key(n) == 97
+        r = 1097
+    else if key(n) == 98
+        r = 1098
+    else if key(n) == 99
+        r = 1099
+    else if key(n) == 100
+        r = 1100
+    else if key(n) == 101
+        r = 1101
+    else if key(n) == 102
+        r = 1102
+    else if key(n) == 103
+        r = 1103
+    else if key(n) == 104
+        r = 1104
+    else if key(n) == 105
+        r = 1105
+    else if key(n) == 106
+        r = 1106
+    else if key(n) == 107
+        r = 1107
+    else if key(n) == 108
+        r = 1108
+    else if key(n) == 109
+        r = 1109
+    else if key(n) == 110
+        r = 1110
+    else if key(n) == 111
+        r = 1111
+    else if key(n) == 112
+        r = 1112
+    else if key(n) == 113
+        r = 1113
+    else if key(n) == 114
+        r = 1114
+    else if key(n) == 115
+        r = 1115
+    else if key(n) == 116
+        r = 1116
+    else if key(n) == 117
+        r = 1117
+    else if key(n) == 118
+        r = 1118
+    else if key(n) == 119
+        r = 1119
+    else if key(n) == 120
+        r = 1120
+    else if key(n) == 121
+        r = 1121
+    else if key(n) == 122
+        r = 1122
+    else if key(n) == 123
+        r = 1123
+    else if key(n) == 124
+        r = 1124
+    else if key(n) == 125
+        r = 1125
+    else if key(n) == 126
+        r = 1126
+    else if key(n) == 127
+        r = 1127
+    else if key(n) == 128
+        r = 1128
+    else if key(n) == 129
+        r = 1129
+    else if key(n) == 130
+        r = 1130
+    else if key(n) == 131
+        r = 1131
+    else if key(n) == 132
+        r = 1132
+    else if key(n) == 133
+        r = 1133
+    else if key(n) == 134
+        r = 1134
+    else if key(n) == 135
+        r = 1135
+    else if key(n) == 136
+        r = 1136
+    else if key(n) == 137
+        r = 1137
+    else if key(n) == 138
+        r = 1138
+    else if key(n) == 139
+        r = 1139
+    else if key(n) == 140
+        r = 1140
+    else if key(n) == 141
+        r = 1141
+    else if key(n) == 142
+        r = 1142
+    else if key(n) == 143
+        r = 1143
+    else if key(n) == 144
+        r = 1144
+    else if key(n) == 145
+        r = 1145
+    else if key(n) == 146
+        r = 1146
+    else if key(n) == 147
+        r = 1147
+    else if key(n) == 148
+        r = 1148
+    else if key(n) == 149
+        r = 1149
+    else
+        r = -2
+    end
+    r
+end
+
+>> classify(0) == 1000
+>> classify(1) == 1001
+>> classify(77) == 1077
+>> classify(149) == 1149
+>> classify(150) == -2
+>> classify(-5) == -2
+
+// a chain with a side-effecting condition and a loop inside a branch (break must still leave the loop)
+rule loop_chain(n Int) Int
+    total = 0
+    each i from 0..10
+        if i == 100
+            total += 1000
+        else if i == 101 or n == 1
+            total += 1
+        else if i == 102 or n == 2
+            total += 2
+        else if i == 103 or n == 3
+            total += 3
+        else if i == 104 or n == 4
+            total += 4
+        else if i == 105 or n == 5
+            total += 5
+        else if i == 106 or n == 6
+            total += 6
+        else if i == 107 or n == 7
+            total += 7
+        else if i == 108 or n == 8
+            total += 8
+        else if i == 109 or n == 9
+            total += 9
+        else if i == 110 or n == 10
+            total += 10
+        else if i == 111 or n == 11
+            total += 11
+        else if i == 112 or n == 12
+            total += 12
+        else if i == 113 or n == 13
+            total += 13
+        else if i == 114 or n == 14
+            total += 14
+        else if i == 115 or n == 15
+            total += 15
+        else if i == 116 or n == 16
+            total += 16
+        else if i == 117 or n == 17
+            total += 17
+        else if i == 118 or n == 18
+            total += 18
+        else if i == 119 or n == 19
+            total += 19
+        else if i == 120 or n == 20
+            total += 20
+        else if i == 121 or n == 21
+            total += 21
+        else if i == 122 or n == 22
+            total += 22
+        else if i == 123 or n == 23
+            total += 23
+        else if i == 124 or n == 24
+            total += 24
+        else if i == 125 or n == 25
+            total += 25
+        else if i == 126 or n == 26
+            total += 26
+        else if i == 127 or n == 27
+            total += 27
+        else if i == 128 or n == 28
+            total += 28
+        else if i == 129 or n == 29
+            total += 29
+        else if i == 130 or n == 30
+            total += 30
+        else if i == 131 or n == 31
+            total += 31
+        else if i == 132 or n == 32
+            total += 32
+        else if i == 133 or n == 33
+            total += 33
+        else if i == 134 or n == 34
+            total += 34
+        else if i == 135 or n == 35
+            total += 35
+        else if i == 136 or n == 36
+            total += 36
+        else if i == 137 or n == 37
+            total += 37
+        else if i == 138 or n == 38
+            total += 38
+        else if i == 139 or n == 39
+            total += 39
+        else
+            if i == 5
+                break
+            end
+            total += 1
+        end
+    end
+    total
+end
+
+>> loop_chain(0) == 5
+>> loop_chain(3) == 30
+>> loop_chain(39) == 390
+
+rule main(sys)
+    sys.out.print(classify(42))
+end

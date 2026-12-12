@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (M.remove arity 2); from the S4 sweep
+rule go() Text
+    v = {"a": 1}.remove("b", 1)
+    f"{v}"
+end
+>> go() == "__never__"

@@ -1,0 +1,11 @@
+use regex
+
+>> split_fields("alpha, beta ;  gamma ,delta") == ["alpha", "beta", "gamma", "delta"]
+rule split_fields(line Text) [Text]
+    regex.split("\\s*[,;]\\s*", line.trim).or([line.trim])
+end
+
+>> strip_digits("room 404B floor 2") == "room B floor "
+rule strip_digits(s Text) Text
+    regex.replace("\\d+", s, "").or(s)
+end

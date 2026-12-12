@@ -1,0 +1,9 @@
+// `xs[i][j] = rhs` where rhs grows `xs` (the element pointer must be taken after rhs ran)
+rule grow() Int
+    xs = [[1], [2], [3], [4]]
+    xs[0][0] = [xs.add([9]), xs.add([8])].len
+    xs[1][0] += [xs.add([7]), xs.add([6])].len
+    xs[0][0] * 100 + xs[1][0] * 10 + xs.len
+end
+
+>> grow() == 200 + 40 + 8

@@ -1,0 +1,83 @@
+// csv.recs<T> builds records of T: columns are matched to fields by header name and each cell is converted to the field's type.
+data Row
+    name Text
+    qty Int
+    price Float
+    paid Bool
+    note Text?
+    code Int?
+end
+
+data Plan
+    title Text
+    tags [Text]
+    pos Pos
+    kind Kind
+end
+
+data Pos
+    x Int
+    y Int
+end
+
+choice Kind
+    Big
+    Small
+end
+
+rule _rows(txt Text) Text
+    r = csv.recs<Row>(txt)
+    when r
+        Pass(rs) =>
+            parts = [Text]()
+            each x from rs
+                note = x.note.or("-")
+                code = x.code.or(0)
+                parts.add(f"{x.name}/{x.qty}/{x.price}/{x.paid}/{note}/{code}")
+            end
+            parts.join(";")
+        Fail(e) => e.message
+    end
+end
+
+rule _plans(txt Text) Text
+    r = csv.recs<Plan>(txt)
+    when r
+        Pass(rs) =>
+            parts = [Text]()
+            each x from rs
+                n = x.tags.len
+                parts.add(f"{x.title}/{n}/{x.pos.x},{x.pos.y}")
+            end
+            parts.join(";")
+        Fail(e) => e.message
+    end
+end
+
+>> _rows("name,qty,price,paid,note,code\nmug,2,3.5,true,hi,7\nbowl,10,4,FALSE,,\n") == "mug/2/3.5/true/hi/7;bowl/10/4.0/false/-/0"
+// column order does not matter, extra columns are ignored, Option columns may be missing, blank lines are skipped
+>> _rows("paid,extra,price,qty,name\ntrue,zz,1.5,3,cup\n\nfalse,yy,2,4,jug") == "cup/3/1.5/true/-/0;jug/4/2.0/false/-/0"
+// quoted cells and a UTF-8 BOM
+>> _rows("﻿name,qty,price,paid\n\"a,b\",1,1,true\n") == "a,b/1/1.0/true/-/0"
+// empty input and header only: no records
+>> _rows("") == ""
+>> _rows("name,qty,price,paid\n") == ""
+// wrong cell types name the row and column
+>> _rows("name,qty,price,paid\nmug,two,3.5,true\n") == "row 2, column `qty`: expected Int, found \"two\""
+>> _rows("name,qty,price,paid\nmug,2,abc,true\n") == "row 2, column `price`: expected Float, found \"abc\""
+>> _rows("name,qty,price,paid\nmug,2,1,maybe\n") == "row 2, column `paid`: expected Bool, found \"maybe\""
+>> _rows("name,qty,price,paid,code\nmug,2,1,true,x\n") == "row 2, column `code`: expected Int, found \"x\""
+>> _rows("name,qty,price,paid\nmug,,1,true\n") == "row 2, column `qty`: expected Int, found \"\""
+// huge numbers
+>> _rows("name,qty,price,paid\nmug,99999999999999999999,1,true\n") == "row 2, column `qty`: expected Int, found \"99999999999999999999\""
+>> _rows("name,qty,price,paid\nmug,9223372036854775807,1e999,true\n") == "row 2, column `price`: expected Float, found \"1e999\""
+>> _rows("name,qty,price,paid\nmug,-9223372036854775808,1e3,true\n") == "mug/-9223372036854775808/1000.0/true/-/0"
+// missing column, ragged row, bad quoting
+>> _rows("name,qty,paid\nmug,2,true\n") == "missing column `price` (expected Float)"
+>> _rows("name,qty,price,paid\nmug,2,1\n") == "row 2: expected 4 cells, found 3"
+>> _rows("name,qty,price,paid\n\"mug,2,1,true\n") == "unclosed quote in csv"
+// list, nested data and choice cells hold JSON
+>> _plans("title,tags,pos,kind\nA,\"[\"\"x\"\",\"\"y\"\"]\",\"{\"\"x\"\":1,\"\"y\"\":2}\",Big\n") == "A/2/1,2"
+>> _plans("title,tags,pos,kind\nA,\"[1]\",\"{\"\"x\"\":1,\"\"y\"\":2}\",Big\n") == "row 2, column `tags`: field `[0]`: expected Text, found Int"
+>> _plans("title,tags,pos,kind\nA,[],\"{\"\"x\"\":1}\",Big\n") == "row 2, column `pos`: field `y`: missing (expected Int)"
+>> _plans("title,tags,pos,kind\nA,[],\"{\"\"x\"\":1,\"\"y\"\":2}\",Huge\n") == "row 2, column `kind`: expected Kind (one of Big, Small), found \"Huge\""

@@ -1,0 +1,5 @@
+rule f() Int
+    n = 5
+    v = n?
+    v
+end

@@ -1,5 +1,5 @@
-// call_order_bound.hua: calls with side effects inside ONE expression run in an order the language does not define
-// (it is whatever the generated C does). Bind each call to a variable first; then the order is the order of the lines.
+// call_order_bound.hua: calls with side effects inside ONE expression run left to right in the common forms (see call_order.hua),
+// but not in every form (docs\KNOWN-BUGS.md, entry 7). Binding each call to a variable first is always safe; the order is then the order of the lines.
 // This file keeps the safe form as a test; the unsafe form is described in docs\KNOWN-BUGS.md (entry 7).
 rule _pops() Text
     xs = ["a", "b", "c"]

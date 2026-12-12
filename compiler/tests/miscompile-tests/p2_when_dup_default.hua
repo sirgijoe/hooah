@@ -1,0 +1,8 @@
+rule f(x Int) Text
+    when x
+        1 => "a"
+        _ => "o"
+        _ => "p"
+    end
+end
+>> f(2) == "o"

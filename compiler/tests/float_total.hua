@@ -1,0 +1,39 @@
+data Item
+    price Float
+end
+
+rule total(items [Item]) Float
+    t = 0
+    each it from items
+        t += it.price
+    end
+    t
+end
+
+rule total2(items [Item]) Float
+    t = 0
+    each it from items
+        if it.price > 1.0
+            t = t + it.price
+        end
+    end
+    t
+end
+
+rule first_big(xs [Int]) Int
+    i = 0
+    while true
+        if xs[i] > 3
+            return xs[i]
+        end
+        i += 1
+    end
+end
+
+>> () == true
+rule t_float() Bool
+    total([Item(1.5), Item(2.0)]) == 3.5 and total2([Item(0.5), Item(2.0)]) == 2.0 and first_big([1, 5, 9]) == 5
+end
+
+rule main(sys)
+end

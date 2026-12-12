@@ -1,6 +1,6 @@
 # Hooah vs CPython Results Ledger
 
-Benchmarks compare plain **CPython 3.13.18** against compiled **Hooah** (`cl /nologo /W3 /O2 /std:c11`) on the same Windows x86_64 machine and identical inputs ([run_speed_bench.py](../examples/benchmarks/speed/run_speed_bench.py)). Each workload runs 1 warmup followed by **5 timed runs**, verifying identical stdout and measuring wall time (`time.perf_counter`) and kernel peak working set (`GetProcessMemoryInfo` `PeakWorkingSetSize`). Compile time (`hua.exe` check+codegen and full `hua + cl /O2` link) is reported separately from execution time.
+Benchmarks compare plain **CPython 3.13.18** against compiled **Hooah** (`cl /nologo /W3 /O2 /std:c11`) on the same Windows x86_64 machine and identical inputs (`run_speed_bench.py`, not included in this tree). Each workload runs 1 warmup followed by **5 timed runs**, verifying identical stdout and measuring wall time (`time.perf_counter`) and kernel peak working set (`GetProcessMemoryInfo` `PeakWorkingSetSize`). Compile time (`hua.exe` check+codegen and full `hua + cl /O2` link) is reported separately from execution time.
 
 > **Publication status:** **PUBLISHABLE ("After-Fix" Final)** — Change (a) refcounting/drops, Change (b) ordered `HuaMap` hash index, `[T].remove_at(i)`, and 1:1 Unicode UTF-8 `.lower`/`.upper` casing are all built with `/O2`, self-hosting fixpoint verified (generated C, first and second pass identical), DevBench2 `80/80` compiled & passing, `40/40` MSVC ASan + `-DHUA_LEAK_CHECK`, and Linux `gcc -fsanitize=address,leak` verified (`0` leaks).
 

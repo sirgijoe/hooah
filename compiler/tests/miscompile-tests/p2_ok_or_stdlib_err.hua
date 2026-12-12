@@ -1,0 +1,15 @@
+rule f(o Int?) Int fails fs.Error
+    x = o.ok_or(fs.NotFound("p"))?
+    Pass(x)
+end
+rule g(files fs.Read) Text fails fs.Error
+    t = files.read("a")?
+    u = files.read("b").or_err(fs.Denied("b"))?
+    Pass(t + u)
+end
+rule h(m ai.Model) Int fails ai.Error
+    v = m.ask<Int>("q")?
+    w = Absent.ok_or(ai.Unavailable("x"))?
+    Pass(v)
+end
+>> f(Absent) == Fail(fs.NotFound("p"))

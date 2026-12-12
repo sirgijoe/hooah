@@ -1,0 +1,6 @@
+// must be rejected: looking for a Text in a list of Int
+rule go() Bool
+    xs = [1, 2]
+    xs.contains("a")
+end
+>> go() == false

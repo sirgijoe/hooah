@@ -1,0 +1,45 @@
+rule compound_target() [Int]
+    ws = [10, 20, 30]
+    vs = [1, 2, 3]
+    ws[vs.remove_at(0)] += vs.remove_at(0) + vs.remove_at(0)
+    ws
+end
+
+rule nested_target() [[Int]]
+    g = [[1, 2], [3, 4]]
+    hs = [1, 0]
+    g[hs.pop().or(9)][hs.pop().or(9)] = hs.len + 7
+    g
+end
+
+rule read_then_pop() Text
+    ps = ["a", "b", "c"]
+    qs = ["x", "y", "z"]
+    qs[ps.len - 1] + ps.pop().or("?")
+end
+
+rule fstr_len_pop() Text
+    ls = [1, 2, 3]
+    f"{ls.len}{ls.pop().or(0)}{ls.len}{ls.pop().or(0)}{ls.len}"
+end
+
+rule index_target_pop() [Int]
+    c = [5, 6]
+    xs = [0, 0, 0]
+    xs[c.len] = c.pop().or(7)
+    xs
+end
+
+rule map_key_pop() {Text: [Int]}
+    ks = ["a", "b"]
+    mm = {"a": [0]}
+    mm[ks.pop().or("")] = [ks.len]
+    mm
+end
+
+>> compound_target() == [10, 25, 30]
+>> nested_target() == [[1, 7], [3, 4]]
+>> read_then_pop() == "zc"
+>> fstr_len_pop() == "33221"
+>> index_target_pop() == [0, 0, 6]
+>> map_key_pop() == {"a": [0], "b": [1]}

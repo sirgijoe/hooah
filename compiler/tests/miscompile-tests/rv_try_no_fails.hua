@@ -1,0 +1,9 @@
+rule boom() Int fails Text
+    Fail("hidden failure")
+end
+rule lies() Int
+    boom()?
+end
+rule main(sys)
+    sys.out.print(f"{lies()}")
+end

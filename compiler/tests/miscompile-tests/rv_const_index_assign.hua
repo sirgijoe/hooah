@@ -1,0 +1,5 @@
+NAMES = ["a"]
+rule main(sys)
+    NAMES[0] = "b"
+    sys.out.print("x")
+end

@@ -108,10 +108,11 @@ end
 >> parse_semver("01.2.3").is_fail
 >> parse_semver("1.2").is_fail
 rule parse_semver(s Text) SemVer fails Text
-    if not regex.matches("^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$", s)
+    ok = regex.matches("^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$", s).or_err("bad pattern")?
+    if not ok
         return Fail(f"invalid semver: {s}")
     end
-    parts = regex.split("\\.", s)
+    parts = regex.split("\\.", s).or_err("bad pattern")?
     maj = Int(parts[0]).ok_or("bad major")?
     min = Int(parts[1]).ok_or("bad minor")?
     pat = Int(parts[2]).ok_or("bad patch")?
@@ -126,13 +127,13 @@ end"""),
 >> is_valid_email("bad@@host") == false
 >> is_valid_email("no-domain@") == false
 rule is_valid_email(s Text) Bool
-    regex.matches("^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$", s)
+    regex.matches("^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$", s).or(false)
 end
 
 >> extract_emails("Ping a@x.io and b.2@y.co.uk!") == ["a@x.io", "b.2@y.co.uk"]
 >> extract_emails("none here") == [Text]()
 rule extract_emails(txt Text) [Text]
-    regex.find_all("[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+", txt)
+    regex.find_all("[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+", txt).or([Text]())
 end"""),
 
     ("regex-redact",
@@ -142,9 +143,9 @@ end"""),
 >> redact_secrets("user   tok_abc99  ssn 123-45-6789") == "user [TOKEN] ssn ***-**-****"
 >> redact_secrets("clean\t\tline") == "clean line"
 rule redact_secrets(log Text) Text
-    s = regex.replace("tok_[A-Za-z0-9]+", log, "[TOKEN]")
-    s = regex.replace("\\d{3}-\\d{2}-\\d{4}", s, "***-**-****")
-    regex.replace("\\s+", s, " ").trim
+    s = regex.replace("tok_[A-Za-z0-9]+", log, "[TOKEN]").or(log)
+    s = regex.replace("\\d{3}-\\d{2}-\\d{4}", s, "***-**-****").or(s)
+    regex.replace("\\s+", s, " ").or(s).trim
 end"""),
 
     ("regex-kv-log",
@@ -155,7 +156,7 @@ end"""),
 >> parse_kv_tags("no tags here") == {Text: Text}()
 rule parse_kv_tags(line Text) {Text: Text}
     out = {Text: Text}()
-    pairs = regex.find_all("[A-Za-z_][A-Za-z0-9_]*=[^\\s]+", line)
+    pairs = regex.find_all("[A-Za-z_][A-Za-z0-9_]*=[^\\s]+", line).or([Text]())
     each p from pairs
         idx = p.index_of("=")
         when idx
@@ -176,7 +177,7 @@ end"""),
 >> unique_hashtags("Launch #Hooah and #AI with #hooah today!") == ["#ai", "#hooah"]
 >> unique_hashtags("plain text") == [Text]()
 rule unique_hashtags(post Text) [Text]
-    raw = regex.find_all("#[A-Za-z][A-Za-z0-9_]*", post)
+    raw = regex.find_all("#[A-Za-z][A-Za-z0-9_]*", post).or([Text]())
     low = [Text]()
     each t from raw
         low.add(t.lower)
@@ -190,13 +191,13 @@ end"""),
 
 >> find_iso_dates("start 2026-01-05 end 2026-12-31 bad 26-1-1") == ["2026-01-05", "2026-12-31"]
 rule find_iso_dates(txt Text) [Text]
-    regex.find_all("\\d{4}-\\d{2}-\\d{2}", txt)
+    regex.find_all("\\d{4}-\\d{2}-\\d{2}", txt).or([Text]())
 end
 
 >> first_iso_date("due 2026-12-05!") == Hold("2026-12-05")
 >> first_iso_date("no date").is_absent
 rule first_iso_date(txt Text) Text?
-    regex.find("\\d{4}-\\d{2}-\\d{2}", txt)
+    regex.find("\\d{4}-\\d{2}-\\d{2}", txt).or(Absent)
 end"""),
 
     ("regex-csv-tokens",
@@ -205,12 +206,12 @@ end"""),
 
 >> split_fields("alpha, beta ;  gamma ,delta") == ["alpha", "beta", "gamma", "delta"]
 rule split_fields(line Text) [Text]
-    regex.split("\\s*[,;]\\s*", line.trim)
+    regex.split("\\s*[,;]\\s*", line.trim).or([line.trim])
 end
 
 >> strip_digits("room 404B floor 2") == "room B floor "
 rule strip_digits(s Text) Text
-    regex.replace("\\d+", s, "")
+    regex.replace("\\d+", s, "").or(s)
 end"""),
 
     ("http-json-fetch",
@@ -289,7 +290,8 @@ rule extract_prices(client http.Client, url Text) [Text] fails Text
     if not res.ok
         return Fail(f"status {res.status}")
     end
-    Pass(regex.find_all("\\$\\d+\\.\\d{2}", res.body))
+    prices = regex.find_all("\\$\\d+\\.\\d{2}", res.body).or_err("bad pattern")?
+    Pass(prices)
 end"""),
 
     ("proc-version-check",
@@ -305,7 +307,8 @@ rule parse_tool_version(runner proc.Runner, cmd Text) Text fails Text
     if not res.ok
         return Fail(f"exit {res.code}")
     end
-    v = regex.find("\\d+\\.\\d+\\.\\d+", res.stdout).ok_or("no version found")?
+    found = regex.find("\\d+\\.\\d+\\.\\d+", res.stdout).or_err("bad pattern")?
+    v = found.ok_or("no version found")?
     Pass(v)
 end"""),
 
@@ -325,7 +328,7 @@ rule changed_files(runner proc.Runner) [Text] fails Text
     each ln from res.stdout.lines
         t = ln.trim
         if t != ""
-            cleaned = regex.replace("^[A-Z?]+\\s+", t, "")
+            cleaned = regex.replace("^[A-Z?]+\\s+", t, "").or_err("bad pattern")?
             files.add(cleaned)
         end
     end
@@ -445,7 +448,8 @@ use regex
 >> fetch_auth_json(http.fake({"https://api.test/me": "{\"ok\":true}"}), "https://api.test/me", "tok_valid123") == Pass("{\"ok\":true}")
 >> fetch_auth_json(http.fake({"https://api.test/me": "ok"}), "https://api.test/me", "bad").is_fail
 rule fetch_auth_json(client http.Client, url Text, token Text) Text fails Text
-    if not regex.matches("^tok_[A-Za-z0-9]{6,}$", token)
+    shaped = regex.matches("^tok_[A-Za-z0-9]{6,}$", token).or_err("bad pattern")?
+    if not shaped
         return Fail("invalid api token format")
     end
     hdrs = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
@@ -464,8 +468,9 @@ end"""),
 >> normalize_phone("(415) 555-0142") == Pass("(415) 555-0142")
 >> normalize_phone("415.555.0142") == Pass("(415) 555-0142")
 rule normalize_phone(raw Text) Text fails Text
-    digits = regex.replace("[^0-9]", raw, "")
-    if not regex.matches("^\\d{10}$", digits)
+    digits = regex.replace("[^0-9]", raw, "").or_err("bad pattern")?
+    ten = regex.matches("^\\d{10}$", digits).or_err("bad pattern")?
+    if not ten
         return Fail(f"expected 10 digits, got: {raw}")
     end
     a = digits[0..3]
@@ -484,7 +489,8 @@ use regex
 >> smoke_check(proc.fake({"ping": "down"}), http.fake({"https://app.test/ok": "healthy"}), "ping", "https://app.test/ok").is_fail
 rule smoke_check(runner proc.Runner, client http.Client, cmd Text, url Text) Text fails Text
     pr = runner.run(cmd)?
-    if not pr.ok or not regex.matches("ready", pr.stdout)
+    ready = regex.matches("ready", pr.stdout).or_err("bad pattern")?
+    if not pr.ok or not ready
         return Fail("service process not ready")
     end
     hr = client.get(url)?
@@ -510,7 +516,7 @@ end""",
 >> extract_digits("a1 b22") == ["1", "22"]
 >> extract_digits("none") == [Text]()
 rule extract_digits(s Text) [Text]
-    regex.find_all("\\d+", s)
+    regex.find_all("\\d+", s).or([Text]())
 end"""),
 
     ("repair-regex-find-opt",
@@ -527,7 +533,7 @@ end""",
 >> first_word("123 hello world") == "hello"
 >> first_word("123") == ""
 rule first_word(s Text) Text
-    regex.find("[A-Za-z]+", s).or("")
+    regex.find("[A-Za-z]+", s).or(Absent).or("")
 end"""),
 
     ("repair-http-unwrap",
@@ -558,7 +564,8 @@ end"""),
 >> parse_pos_num("42") == Pass(42)
 >> ("bad").is_fail
 rule parse_pos_num(s Text) Int fails Text
-    if not regex.matches("^\\d+$", s)
+    digits = regex.matches("^\\d+$", s).or_err("bad pattern")?
+    if not digits
         return Fail("not digits")
     end
     Int(s).ok_or("bad int")
@@ -568,7 +575,8 @@ end""",
 >> parse_pos_num("42") == Pass(42)
 >> parse_pos_num("bad").is_fail
 rule parse_pos_num(s Text) Int fails Text
-    if not regex.matches("^\\d+$", s)
+    digits = regex.matches("^\\d+$", s).or_err("bad pattern")?
+    if not digits
         return Fail("not digits")
     end
     n = Int(s).ok_or("bad int")?

@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (Int([1])); from the S4 sweep
+rule go() Text
+    v = Int([1])
+    f"{v}"
+end
+>> go() == "__never__"

@@ -1,0 +1,10 @@
+rule ticks(t Text) [Int]
+    when regex.find("\"done\"[ ]*:[ ]*\\[[^\\]]*\\]", t)
+        Hold(m) => [1, 3]
+        Absent => []
+    end
+end
+
+rule main(sys)
+    sys.print(f"{ticks("{\"done\": [1, 3]}")}")
+end

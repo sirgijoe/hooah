@@ -1,0 +1,8 @@
+data P
+    a Int
+    b Text
+end
+rule main(sys)
+    c = P(b: 1, a: 2)
+    sys.out.print("x")
+end

@@ -1,0 +1,9 @@
+rule go(t Text) Int
+    d = json.parse(t).or({})
+    xs = [1, 2]
+    xs.add(d["x"])
+    xs.sum
+end
+rule main(sys)
+    sys.print(f"{go("{\"x\": \"s\"}")}")
+end

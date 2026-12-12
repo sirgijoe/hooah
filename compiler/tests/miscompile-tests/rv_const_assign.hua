@@ -1,0 +1,5 @@
+LIMIT = 10
+rule main(sys)
+    LIMIT += 1
+    sys.out.print(f"{LIMIT}")
+end

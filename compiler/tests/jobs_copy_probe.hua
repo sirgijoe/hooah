@@ -24,7 +24,7 @@ rule main(sys)
     files = sys.files
     r = sys.jobs
     base = "build/jobs_copy_probe"
-    files.make_dir(base)
+    _ = files.make_dir(base)
     bad = [Text]()
     src = base + "/src.txt"
     // a 16 MiB source (needs several polls: one poll copies at most 4 MiB)

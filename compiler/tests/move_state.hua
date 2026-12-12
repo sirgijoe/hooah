@@ -1,0 +1,61 @@
+data S
+    items [Int]
+    n Int
+end
+
+rule push(s S, v Int) S
+    s.items.add(v)
+    s.n += 1
+    s
+end
+
+rule twice(xs [Int], k Int) [Int]
+    xs.add(k)
+    xs.add(k)
+    xs
+end
+
+rule t_alias_keeps_original() Bool
+    a = S([Int](), 0)
+    b = a
+    a = push(a, 7)
+    b.n == 0 and b.items.len == 0 and a.n == 1 and a.items.len == 1
+end
+
+rule t_chain() Bool
+    s = S([Int](), 0)
+    each i from 0..100
+        s = push(s, i)
+    end
+    s.n == 100 and s.items.len == 100 and s.items[99] == 99
+end
+
+rule t_list_alias() Bool
+    xs = [1, 2]
+    ys = xs
+    xs = twice(xs, 3)
+    xs.len == 4 and ys.len == 2
+end
+
+rule t_self_twice() Bool
+    xs = [1]
+    xs = twice(xs, xs.len)
+    xs.len == 3 and xs[1] == 1
+end
+
+rule t_text() Bool
+    s = "ab"
+    t = s
+    s = ident_text(s)
+    s == "ab" and t == "ab"
+end
+
+rule ident_text(s Text) Text
+    s
+end
+
+>> t_alias_keeps_original() == true
+>> t_chain() == true
+>> t_list_alias() == true
+>> t_self_twice() == true
+>> t_text() == true

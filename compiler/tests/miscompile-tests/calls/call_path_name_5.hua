@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (path.name(5)); from the S4 sweep
+rule go() Text
+    v = path.name(5)
+    f"{v}"
+end
+>> go() == "__never__"

@@ -1,0 +1,7 @@
+data Item
+    count Int
+end
+rule main(sys)
+    i = Item(count: "wrong")
+    sys.out.print(f"{i.count}")
+end

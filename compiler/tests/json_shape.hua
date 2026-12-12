@@ -1,0 +1,125 @@
+// json.parse<T> checks the parsed JSON against T and builds a real T; wrong shapes fail with a message naming the field.
+data Tag
+    name Text
+    weight Float
+end
+
+choice Color
+    Red
+    Green
+    Custom(r Int, g Int)
+end
+
+data Pet
+    name Text
+    age Int
+    nick Text?
+    ok Bool
+    tags [Tag]
+    scores {Text: Int}
+    color Color
+end
+
+data Wrap
+    pet Pet?
+    ids [Int]?
+end
+
+data One
+    n Int
+end
+
+_GOOD = "{\"name\":\"a\",\"age\":3,\"ok\":true,\"tags\":[{\"name\":\"x\",\"weight\":2}],\"scores\":{\"m\":1},\"color\":\"Green\",\"extra\":[1,2]}"
+
+rule _pet_msg(txt Text) Text
+    r = json.parse<Pet>(txt)
+    when r
+        Pass(p) => "ok"
+        Fail(e) => e.message
+    end
+end
+
+rule _one_msg(txt Text) Text
+    r = json.parse<One>(txt)
+    when r
+        Pass(p) => f"ok {p.n}"
+        Fail(e) => e.message
+    end
+end
+
+rule _color_name(c Color) Text
+    when c
+        Red => "red"
+        Green => "green"
+        Custom(r, g) => f"custom {r} {g}"
+    end
+end
+
+rule _good_fields() Text
+    r = json.parse<Pet>(_GOOD)
+    when r
+        Pass(p) =>
+            w = p.tags[0].weight
+            nick = p.nick.or("none")
+            m = p.scores["m"]
+            c = _color_name(p.color)
+            f"{p.name} {p.age} {p.ok} {w} {nick} {m} {c}"
+        Fail(e) => e.message
+    end
+end
+
+rule _wrap_msg(txt Text) Text
+    r = json.parse<Wrap>(txt)
+    when r
+        Pass(w) =>
+            if w.pet.is_hold
+                "pet"
+            else
+                "nopet"
+            end
+        Fail(e) => e.message
+    end
+end
+
+>> _good_fields() == "a 3 true 2.0 none 1 green"
+>> _pet_msg(_GOOD) == "ok"
+// missing field
+>> _pet_msg("{\"name\":\"a\"}") == "field `age`: missing (expected Int)"
+// wrong type
+>> _pet_msg("{\"name\":1,\"age\":3,\"ok\":true,\"tags\":[],\"scores\":{},\"color\":\"Red\"}") == "field `name`: expected Text, found Int"
+>> _pet_msg("{\"name\":\"a\",\"age\":\"3\",\"ok\":true,\"tags\":[],\"scores\":{},\"color\":\"Red\"}") == "field `age`: expected Int, found Text"
+>> _pet_msg("{\"name\":\"a\",\"age\":3.5,\"ok\":true,\"tags\":[],\"scores\":{},\"color\":\"Red\"}") == "field `age`: expected Int, found Float"
+>> _pet_msg("{\"name\":\"a\",\"age\":3,\"ok\":1,\"tags\":[],\"scores\":{},\"color\":\"Red\"}") == "field `ok`: expected Bool, found Int"
+// nested
+>> _pet_msg("{\"name\":\"a\",\"age\":3,\"ok\":true,\"tags\":[{\"name\":\"x\",\"weight\":\"w\"}],\"scores\":{},\"color\":\"Red\"}") == "field `tags[0].weight`: expected Float, found Text"
+>> _pet_msg("{\"name\":\"a\",\"age\":3,\"ok\":true,\"tags\":[{\"name\":\"x\",\"weight\":1},{\"weight\":1}],\"scores\":{},\"color\":\"Red\"}") == "field `tags[1].name`: missing (expected Text)"
+>> _pet_msg("{\"name\":\"a\",\"age\":3,\"ok\":true,\"tags\":{},\"scores\":{},\"color\":\"Red\"}") == "field `tags`: expected [Tag], found an object"
+>> _pet_msg("{\"name\":\"a\",\"age\":3,\"ok\":true,\"tags\":[],\"scores\":{\"m\":\"s\"},\"color\":\"Red\"}") == "field `scores.m`: expected Int, found Text"
+// choices
+>> _pet_msg("{\"name\":\"a\",\"age\":3,\"ok\":true,\"tags\":[],\"scores\":{},\"color\":\"Blue\"}") == "field `color`: expected Color (one of Red, Green, Custom), found \"Blue\""
+>> _pet_msg("{\"name\":\"a\",\"age\":3,\"ok\":true,\"tags\":[],\"scores\":{},\"color\":{\"Custom\":{\"r\":1,\"g\":2}}}") == "ok"
+>> _pet_msg("{\"name\":\"a\",\"age\":3,\"ok\":true,\"tags\":[],\"scores\":{},\"color\":{\"Custom\":{\"r\":1}}}") == "field `color.Custom.g`: missing (expected Int)"
+// null, empty and non-object input
+>> _pet_msg("null") == "expected Pet (an object), found null"
+>> _pet_msg("[]") == "expected Pet (an object), found a list"
+>> _pet_msg("") == "unexpected end of input"
+>> _pet_msg("{") == "expected '\"'"
+// options: null and a missing field are Absent, a present value is Hold
+>> _wrap_msg("{}") == "nopet"
+>> _wrap_msg("{\"pet\":null}") == "nopet"
+>> _wrap_msg("{\"pet\":5}") == "field `pet`: expected Pet (an object), found Int"
+>> _wrap_msg("{\"ids\":[1,\"x\"]}") == "field `ids[1]`: expected Int, found Text"
+// extra fields are allowed
+>> _one_msg("{\"n\":4,\"other\":\"x\"}") == "ok 4"
+// huge numbers: an Int beyond 64 bits fails, a Float takes it
+>> _one_msg("{\"n\":99999999999999999999}") == "field `n`: expected Int, found Float"
+>> _one_msg("{\"n\":9223372036854775807}") == "ok 9223372036854775807"
+>> _one_msg("{\"n\":9223372036854775808}") == "field `n`: expected Int, found Float"
+>> _one_msg("{\"n\":-9223372036854775808}") == "ok -9223372036854775808"
+>> _one_msg("{\"n\":1e999}") == "number out of range"
+// bad escapes (invalid UTF-8 input cannot be written in a test literal; it fails with "invalid UTF-8 at byte N")
+>> _one_msg("{\"n\":1,\"s\":\"\\ud83d\\ude00\"}") == "ok 1"
+>> _one_msg("{\"n\":\"\\ud800\"}") == "lone surrogate in \\u escape"
+>> _one_msg("{\"n\":\"\\u0000\"}") == "NUL character in string"
+// deep nesting is an error, not a crash
+>> _one_msg("[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[") == "nesting too deep"

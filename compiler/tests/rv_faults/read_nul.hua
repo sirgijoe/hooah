@@ -1,0 +1,58 @@
+// read_nul.hua: a real file with a NUL byte is never read as its silent prefix: files.read gives
+// Fail(fs.Failed(path, "the file contains a NUL byte")). Real disk, Linux/macOS:
+//   hua run compiler/tests/rv_faults/read_nul.hua     prints "read_nul ok" (compiler/tests/rv_faults/run.sh checks it)
+use proc
+
+rule _why(files fs.Files, p Text) Text
+    when files.read(p)
+        Pass(t) => f"read {t.len} chars"
+        Fail(e) => when e
+            fs.NotFound(q) => "missing " + q
+            fs.Denied(q) => "denied " + q
+            fs.BadPath(q) => "bad " + q
+            fs.Failed(q, why) => why
+        end
+    end
+end
+
+rule _why_ro(files fs.Read, p Text) Text
+    when files.read(p)
+        Pass(t) => f"read {t.len} chars"
+        Fail(e) => when e
+            fs.NotFound(q) => "missing " + q
+            fs.Denied(q) => "denied " + q
+            fs.BadPath(q) => "bad " + q
+            fs.Failed(q, why) => why
+        end
+    end
+end
+
+rule main(sys)
+    files = sys.files
+    run = sys.proc
+    base = "build/read_nul"
+    _ = run.run(f"rm -rf {base}")
+    _ = files.make_dir(base)
+    bad = [Text]()
+    _ = run.run(f"printf 'abc\\000def' > {base}/nul.txt")
+    _ = run.run(f"printf 'abcdef' > {base}/plain.txt")
+    w = _why(files, base + "/nul.txt")
+    if w != "the file contains a NUL byte"
+        bad.add(f"nul.txt: {w}")
+    end
+    w2 = _why(files, base + "/plain.txt")
+    if w2 != "read 6 chars"
+        bad.add(f"plain.txt: {w2}")
+    end
+    w3 = _why_ro(files.read_only(base), "nul.txt")
+    if w3 != "the file contains a NUL byte"
+        bad.add(f"read_only nul.txt: {w3}")
+    end
+    if bad.is_empty
+        sys.print("read_nul ok")
+    else
+        each b from bad
+            sys.print(f"WRONG {b}")
+        end
+    end
+end

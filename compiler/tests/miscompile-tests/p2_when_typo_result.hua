@@ -1,0 +1,12 @@
+rule g(n Int) Int fails Text
+    Pass(n)
+end
+rule f(n Int) Int
+    when g(n)
+        Pas(v) => v
+        Fail(e) => 0
+    end
+end
+rule main(sys)
+    sys.print(f"{f(1)}")
+end

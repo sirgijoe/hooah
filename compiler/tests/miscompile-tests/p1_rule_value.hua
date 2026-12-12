@@ -1,0 +1,7 @@
+rule helper(n Int) Int
+    n
+end
+rule main(sys)
+    x = helper
+    sys.print("a")
+end

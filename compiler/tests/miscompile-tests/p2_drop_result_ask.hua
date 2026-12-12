@@ -1,0 +1,7 @@
+rule go(m ai.Model, t Text) Int
+    m.ask<Int>("q")
+    json.parse<Int>(t)
+    csv.parse(t)
+    1
+end
+>> go(ai.fake(["1"]), "2") == 1

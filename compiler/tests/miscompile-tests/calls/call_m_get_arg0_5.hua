@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (M.get arg0=5); from the S4 sweep
+rule go() Text
+    v = {"a": 1}.get(5)
+    f"{v}"
+end
+>> go() == "__never__"

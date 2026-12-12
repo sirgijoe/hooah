@@ -1,0 +1,4 @@
+rule main(sys)
+    r = 0..9223372036854775807
+    sys.out.print(f"{r.len}")
+end

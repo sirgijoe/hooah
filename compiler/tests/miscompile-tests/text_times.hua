@@ -1,0 +1,3 @@
+rule f() Text
+    "-" * 3
+end

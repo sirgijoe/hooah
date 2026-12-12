@@ -1,0 +1,4 @@
+rule main(sys)
+    s = "x".pad_start(9223372036854775807, "ab")
+    sys.out.print(f"{s.len}")
+end

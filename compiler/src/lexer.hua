@@ -11,11 +11,19 @@ data LexResult
 end
 
 rule _is_digit(c Text) Bool
-    c.len == 1 and c.is_digits
+    c.len == 1 and "0123456789".contains(c)
 end
 
 rule _is_alpha(c Text) Bool
-    c == "_" or (c.len == 1 and c.is_letters)
+    c == "_" or (c.len == 1 and "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ".contains(c))
+end
+
+// Is this token the end of a value, so that a `-` right after it is a subtraction and not a sign?
+rule _ends_value(tk Token) Bool
+    if tk.kind in ["INT", "FLOAT", "STR", "FSTR", "IDENT", ")", "]", "}"]
+        return true
+    end
+    tk.kind == "KW" and tk.val in ["true", "false", "Nothing", "todo"]
 end
 
 rule _is_ident_char(c Text) Bool
@@ -54,7 +62,7 @@ rule lex(src Text) LexResult
     depth = 0
     while idx < n
         c = chars[idx]
-        if c == " " or c == "\t" or c == "\r" or c == "\u{feff}"
+        if c == " " or c == "\t" or c == "\r"
             idx += 1
             col += 1
             continue
@@ -104,6 +112,9 @@ rule lex(src Text) LexResult
         end
         if c in ["(", "[", "{"]
             depth += 1
+            if depth == 201
+                errors.add(f"line {line}:{col}: brackets nested more than 200 deep; split the expression into smaller steps")
+            end
             tokens.add(Token(c, c, line, col))
             idx += 1
             col += 1
@@ -198,6 +209,15 @@ rule lex(src Text) LexResult
                     break
                 end
                 if ch == "\\" and idx + 1 < n
+                    if not (chars[idx + 1] in ["n", "r", "t", "\"", "\\", "$"])
+                        shown = chars[idx + 1]
+                        if shown == "\n"
+                            shown = "end of line"
+                        else
+                            shown = f"\\{shown}"
+                        end
+                        errors.add(f"line {line}:{col}: unknown escape `{shown}` in a string; only \\n \\r \\t \\$ \\\" and \\\\ are allowed (write `\\\\` for a backslash)")
+                    end
                     buf += _scan_escape(chars[idx + 1])
                     idx += 2
                     col += 2
@@ -260,6 +280,31 @@ rule lex(src Text) LexResult
             kind = "INT"
             if is_float
                 kind = "FLOAT"
+                // a literal that does not parse to a finite double (400 digits) would become C `inf`
+                if Float(buf).is_absent
+                    errors.add(f"line {line}:{scol}: float literal is out of range for Float (64-bit: about 1.8e308 at most)")
+                    buf = "0.0"
+                end
+            else
+                // decimal only: drop leading zeros so C never reads `010` as octal
+                while buf.len > 1 and buf.starts_with("0")
+                    buf = buf[1..buf.len]
+                end
+                too_big = buf.len > 19 or (buf.len == 19 and buf > "9223372036854775807")
+                if too_big
+                    unary_minus = false
+                    if tokens.len >= 1 and tokens[tokens.len - 1].kind == "OP" and tokens[tokens.len - 1].val == "-"
+                        unary_minus = tokens.len == 1 or not _ends_value(tokens[tokens.len - 2])
+                    end
+                    if buf == "9223372036854775808" and unary_minus
+                        mt = tokens[tokens.len - 1]
+                        tokens.remove_at(tokens.len - 1)
+                        tokens.add(Token("INT", "-9223372036854775808", mt.line, mt.col))
+                        continue
+                    end
+                    errors.add(f"line {line}:{scol}: integer literal {buf} is out of range for Int (64-bit: -9223372036854775808 to 9223372036854775807)")
+                    buf = "0"
+                end
             end
             tokens.add(Token(kind, buf, line, scol))
             continue
@@ -281,6 +326,14 @@ rule lex(src Text) LexResult
         end
         if c == "#"
             errors.add(f"line {line}:{col}: `#` is not a comment in Hooah; comments start with `//`")
+        else if c == "&"
+            errors.add(f"line {line}:{col}: `&` is not an operator in Hooah; write `and`")
+        else if c == "|"
+            errors.add(f"line {line}:{col}: `|` is not an operator in Hooah; write `or`")
+        else if c == "!"
+            errors.add(f"line {line}:{col}: `!` alone is not an operator in Hooah; write `not x` (`!=` is fine)")
+        else if c.len == 1 and not (" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~".contains(c))
+            errors.add(f"line {line}:{col}: unexpected character `{c}`; names may only use ASCII letters, digits and `_`")
         else
             errors.add(f"line {line}:{col}: unexpected character `{c}`")
         end
@@ -288,5 +341,30 @@ rule lex(src Text) LexResult
         col += 1
     end
     tokens.add(Token("EOF", "", line, col))
+    each ti from 0..tokens.len
+        tk0 = tokens[ti]
+        if tk0.kind == "IDENT" and tk0.val == "for" and ti + 2 < tokens.len and tokens[ti + 1].kind == "IDENT" and tokens[ti + 2].val == "in"
+            errors.add(f"line {tk0.line}: there is no `for` loop; write `each {tokens[ti + 1].val} from <list>` ... `end`")
+        end
+        if (tk0.kind == "INT" or tk0.kind == "FLOAT") and ti + 1 < tokens.len and tokens[ti + 1].kind == "IDENT" and tokens[ti + 1].line == tk0.line and tokens[ti + 1].val.starts_with("e") and tokens[ti + 1].col == tk0.col + tk0.val.len
+            errors.add(f"line {tk0.line}: Hooah has no exponent numbers like `{tk0.val}{tokens[ti + 1].val}`; write the full number, such as `1000.0`")
+        end
+    end
+    // Guard against chains of operators so long that the compiler would run out of stack.
+    chain = 0
+    chain_line = 0
+    each tk from tokens
+        if tk.kind == "OP" or tk.val == "and" or tk.val == "or"
+            if chain == 0
+                chain_line = tk.line
+            end
+            chain += 1
+            if chain == 1501
+                errors.add(f"line {chain_line}: more than 1500 operators in one expression; split it into smaller steps")
+            end
+        else if tk.kind in ["NL", ",", "(", "[", "{", ")", "]", "}"]
+            chain = 0
+        end
+    end
     LexResult(tokens, errors)
 end

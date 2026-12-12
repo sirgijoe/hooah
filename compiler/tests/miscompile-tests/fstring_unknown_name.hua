@@ -1,0 +1,8 @@
+// must be rejected, and the message must name line 6 (an unknown name inside an f-string)
+rule f() Text
+    a = 1
+    b = 2
+    c = 3
+    f"{a} {nope}"
+end
+>> f() == "x"

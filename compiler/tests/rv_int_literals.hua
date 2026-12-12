@@ -1,0 +1,20 @@
+rule octal() Int
+    010
+end
+
+rule eight() Int
+    08
+end
+
+rule min_int() Int
+    -9223372036854775808
+end
+
+rule max_int() Int
+    9223372036854775807
+end
+
+>> octal() == 10
+>> eight() == 8
+>> min_int() == 0 - 9223372036854775807 - 1
+>> max_int() - 1 == 9223372036854775806

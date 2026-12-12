@@ -1,0 +1,11 @@
+rule count(files fs.Files) Int
+    n = 0
+    each name from files.list("d")
+        n += 1
+    end
+    n
+end
+
+rule main(sys)
+    sys.out.print(f"{count(sys.files)}")
+end

@@ -1,0 +1,10 @@
+rule f(n Int) Int
+    if n > 0
+        "text"
+    else
+        1
+    end
+end
+rule main(sys)
+    sys.out.print(f"{f(1)}")
+end

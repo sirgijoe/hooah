@@ -1,0 +1,14 @@
+rule remaining() Int
+    xs = [1, 2]
+    ok = xs.pop().is_hold
+    xs.len
+end
+
+rule rem_absent() Int
+    xs = [1, 2]
+    ok = xs.pop().is_absent
+    xs.len
+end
+
+>> remaining() == 1
+>> rem_absent() == 1

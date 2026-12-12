@@ -1,0 +1,12 @@
+// module for hold_foreign_main.hua: has its own `Chat` record
+data Chat
+    id Text
+    title Text
+end
+
+rule load(i Text) Chat?
+    if i == ""
+        return Absent
+    end
+    Hold(Chat(i, "t"))
+end

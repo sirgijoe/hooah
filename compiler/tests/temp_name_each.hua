@@ -1,0 +1,22 @@
+// Variables named like the compiler's own `each` temporary (_it_N) must not clash with it.
+// The parameters are _it_0.._it_11, so one of them has the number of the temporary.
+rule _each_clash(xs [Int], _it_0 Int, _it_1 Int, _it_2 Int, _it_3 Int, _it_4 Int, _it_5 Int, _it_6 Int, _it_7 Int, _it_8 Int, _it_9 Int, _it_10 Int, _it_11 Int) Int
+    total = 0
+    each x from xs
+        total += x + _it_0 + _it_1 + _it_2 + _it_3 + _it_4 + _it_5 + _it_6 + _it_7 + _it_8 + _it_9 + _it_10 + _it_11
+    end
+    total
+end
+
+rule _loop_var_clash() Int
+    total = 0
+    each _it_1 from [1, 2]
+        each _wh_2 from [10, 20]
+            total += _it_1 + _wh_2
+        end
+    end
+    total
+end
+
+>> _each_clash([1, 2, 3], 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100) == 3606
+>> _loop_var_clash() == 66

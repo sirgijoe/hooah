@@ -1,0 +1,50 @@
+// int_float_exact_eq.hua: an Int and a Float are equal only when they are exactly the same number, so == stays
+// transitive above 2^53 (9007199254740993 is not equal to 9007199254740992.0, nor to 9007199254740992).
+
+rule _probe() Text
+    a = 9007199254740992
+    b = 9007199254740993
+    f = 9007199254740992.0
+    f"{a == f} {b == f} {a == b}"
+end
+
+>> _probe() == "true false false"
+
+rule _above(i Int, f Float) Bool
+    i > f
+end
+
+rule _below(i Int, f Float) Bool
+    i < f
+end
+
+>> _above(9007199254740993, 9007199254740992.0)
+>> not _below(9007199254740993, 9007199254740992.0)
+>> _below(9007199254740991, 9007199254740992.0)
+>> _below(3, 3.5)
+>> _above(4, 3.5)
+>> not (3 == 3.5)
+>> 3 == 3.0
+>> -2 == -2.0
+>> 0 == -0.0
+>> 9223372036854775807 != 9223372036854775807.0
+>> -9223372036854775807 - 1 == -9223372036854775808.0
+
+rule _in_list() Bool
+    xs = [9007199254740993]
+    f = 9007199254740992.0
+    not (f in xs)
+end
+
+>> _in_list()
+
+rule _in_floats() Bool
+    xs = [9007199254740992.0, 2.5]
+    9007199254740992 in xs
+end
+
+>> _in_floats()
+
+rule main(sys)
+    sys.print(_probe())
+end

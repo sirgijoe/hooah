@@ -1,0 +1,26 @@
+// A Text literal holding "??/" followed by a quote: with a C trigraph "??/" becomes a backslash and the C literal breaks.
+// Every "?" is written as \? in the generated C, so no trigraph can form (checked by tools/check_portable_c.sh with -std=c11).
+
+>> trigraph_backslash() == "??/\""
+rule trigraph_backslash() Text
+    "??/\""
+end
+
+>> trigraph_all() == "??= ??( ??) ??< ??> ??! ??' ??- ??/"
+rule trigraph_all() Text
+    "??= ??( ??) ??< ??> ??! ??' ??- ??/"
+end
+
+>> trigraph_len() == 5
+rule trigraph_len() Int
+    "??/\"?".len
+end
+
+>> trigraph_interp(7) == "??/7??/"
+rule trigraph_interp(n Int) Text
+    f"??/{n}??/"
+end
+
+rule main(sys)
+    sys.out.print(trigraph_backslash())
+end

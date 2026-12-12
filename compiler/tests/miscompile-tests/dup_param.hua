@@ -1,0 +1,5 @@
+// must be rejected: two parameters with the same name (the C compiler said "redefinition of parameter")
+rule f(a Int, a Int) Int
+    a
+end
+>> f(1, 2) == 1

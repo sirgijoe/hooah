@@ -1,0 +1,7 @@
+rule bad(a Int, b Int) Int
+    a + b
+end
+rule main(sys)
+    xs = [2, 1].sorted(bad)
+    sys.out.print(f"{xs.len}")
+end

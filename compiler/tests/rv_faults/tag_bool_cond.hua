@@ -1,0 +1,14 @@
+rule pick(b Bool) Int
+    if b
+        1
+    else
+        2
+    end
+end
+rule go(t Text) Int
+    d = json.parse(t).or({})
+    pick(d["a"])
+end
+rule main(sys)
+    sys.print(f"{go("{\"a\": 3}")}")
+end

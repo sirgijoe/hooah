@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (LT.join arg0=5); from the S4 sweep
+rule go() Text
+    v = ["a", "b"].join(5)
+    f"{v}"
+end
+>> go() == "__never__"

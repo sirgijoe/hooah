@@ -2,16 +2,15 @@ use regex
 use http
 use proc
 
->> regex.matches("^[a-z]+-[0-9]+$", "item-42") == true
->> regex.matches("^[a-z]+-[0-9]+$", "item-ab") == false
->> regex.find("\\d+", "order 104 ready").or("") == "104"
->> regex.find("\\d+", "no numbers").is_absent
->> regex.find_all("(cat|dog)", "cat bird dog cat") == ["cat", "dog", "cat"]
->> regex.replace("\\s+", "a   b\tc", "-") == "a-b-c"
->> regex.split(",\\s*", "x, y,z") == ["x", "y", "z"]
+>> regex.matches("^[a-z]+-[0-9]+$", "item-42") == Pass(true)
+>> regex.matches("^[a-z]+-[0-9]+$", "item-ab") == Pass(false)
+>> regex.find("\\d+", "order 104 ready") == Pass(Hold("104"))
+>> regex.find("\\d+", "no numbers") == Pass(Absent)
+>> regex.find_all("(cat|dog)", "cat bird dog cat") == Pass(["cat", "dog", "cat"])
+>> regex.replace("\\s+", "a   b\tc", "-") == Pass("a-b-c")
+>> regex.split(",\\s*", "x, y,z") == Pass(["x", "y", "z"])
 rule test_regex() Bool
-    m = regex.find("\\w+\\d{2}", "id=ab12!")
-    m.or("") == "ab12"
+    regex.find("\\w+\\d{2}", "id=ab12!") == Pass(Hold("ab12"))
 end
 
 >> test_http_fake() == "200:hello"
@@ -54,7 +53,7 @@ rule main(sys)
     pr = runner.run("cmd /c echo HUA_PROC_OK")
     when pr
         Pass(r) =>
-            if not r.ok or not regex.matches("HUA_PROC_OK", r.stdout)
+            if not r.ok or not regex.matches("HUA_PROC_OK", r.stdout).or(false)
                 sys.warn("real proc failed")
             end
         Fail(e) => sys.warn(e)

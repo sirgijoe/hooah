@@ -1,0 +1,3 @@
+rule main(sys)
+    continue
+end

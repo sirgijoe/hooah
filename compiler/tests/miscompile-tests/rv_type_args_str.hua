@@ -1,0 +1,4 @@
+use json
+rule main(sys)
+    _ = json.parse<"\"); printf(\"pwn\\n\"); (\"">("{}")
+end

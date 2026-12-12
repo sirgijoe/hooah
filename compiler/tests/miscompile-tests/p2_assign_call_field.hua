@@ -1,0 +1,9 @@
+data P
+    n Int
+end
+rule mk() P
+    P(1)
+end
+rule go()
+    mk().n = 4
+end

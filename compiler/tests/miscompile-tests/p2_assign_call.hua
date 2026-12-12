@@ -1,0 +1,6 @@
+rule f() Int
+    1
+end
+rule go()
+    f() = 1
+end

@@ -1,0 +1,19 @@
+choice Mood
+    Happy
+    Sad
+end
+
+rule pick(n Int) Mood fails Text
+    if n == 0
+        return Pass(Happy)
+    end
+    Fail("x")
+end
+
+rule name(n Int) Text
+    when pick(n)
+        Pass(Happy) => "happy"
+        Pass(Sad) => "sad"
+        Fail(e) => e
+    end
+end

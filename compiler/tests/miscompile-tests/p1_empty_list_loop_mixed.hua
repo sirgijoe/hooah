@@ -1,0 +1,11 @@
+rule go(n Int) Int
+    xs = []
+    each i from 0..n
+        xs.add(i)
+    end
+    xs.add("tail")
+    xs.len
+end
+rule main(sys)
+    sys.print(f"{go(2)}")
+end

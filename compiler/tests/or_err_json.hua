@@ -1,0 +1,21 @@
+data P
+    n Int
+end
+rule inner(n Int) Int
+    n + 1
+end
+rule go(s Text) Int fails Text
+    a = json.parse<Int>(s).or_err("j")?
+    b = json.parse<P>(s).or_err("j")?
+    c = json.parse<[Int]>(s).or_err("j")?
+    Pass(inner(a) + b.n + c.sum)
+end
+
+rule show(s Text) Text
+    when go(s)
+        Pass(v) => f"ok {v}"
+        Fail(e) => f"fail {e}"
+    end
+end
+
+>> show("5") == "fail j"

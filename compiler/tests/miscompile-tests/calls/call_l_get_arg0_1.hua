@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (L.get arg0=[1]); from the S4 sweep
+rule go() Text
+    v = [1, 2].get([1])
+    f"{v}"
+end
+>> go() == "__never__"

@@ -1,0 +1,8 @@
+rule go() Int
+    n = 0
+    each desc from [1, 2]
+        n += desc
+    end
+    n
+end
+>> go() == 3

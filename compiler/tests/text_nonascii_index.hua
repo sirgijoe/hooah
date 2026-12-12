@@ -1,0 +1,52 @@
+rule build(n Int) Text
+    s = ""
+    each i from 0..n
+        s += "aé€😀z"
+    end
+    s
+end
+
+rule walk(s Text) Int
+    i = 0
+    total = 0
+    while i < s.len
+        c = s[i]
+        if c == "€"
+            total += 1
+        end
+        i += 1
+    end
+    total
+end
+
+rule walk_back(s Text) Int
+    i = s.len - 1
+    total = 0
+    while i >= 0
+        if s[i] == "😀"
+            total += 1
+        end
+        i -= 1
+    end
+    total
+end
+
+rule slices(s Text) Int
+    i = 0
+    total = 0
+    while i + 3 <= s.len
+        if s[i..i + 3] == "é€😀"
+            total += 1
+        end
+        i += 1
+    end
+    total
+end
+
+>> walk(build(3000)) == 3000
+>> walk_back(build(3000)) == 3000
+>> slices(build(3000)) == 3000
+>> build(40)[7..12] == "€😀zaé"
+>> build(40)[199] == "z"
+>> build(40)[0..0] == ""
+>> build(40)[0..200].len == 200

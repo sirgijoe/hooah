@@ -1,0 +1,7 @@
+data P
+    a Int
+end
+rule main(sys)
+    x = P
+    sys.print("a")
+end

@@ -1,0 +1,17 @@
+use http
+use regex
+
+>> fetch_auth_json(http.fake({"https://api.test/me": "{\"ok\":true}"}), "https://api.test/me", "tok_valid123") == Pass("{\"ok\":true}")
+>> fetch_auth_json(http.fake({"https://api.test/me": "ok"}), "https://api.test/me", "bad").is_fail
+rule fetch_auth_json(client http.Client, url Text, token Text) Text fails Text
+    shaped = regex.matches("^tok_[A-Za-z0-9]{6,}$", token).or_err("bad pattern")?
+    if not shaped
+        return Fail("invalid api token format")
+    end
+    hdrs = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    res = client.request("GET", url, "", hdrs)?
+    if not res.ok
+        return Fail(f"http error {res.status}")
+    end
+    Pass(res.body)
+end

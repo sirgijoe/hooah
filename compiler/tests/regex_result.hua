@@ -1,0 +1,68 @@
+// regex_result.hua: the regex functions return a Result (`T fails regex.Error`); a bad pattern is `Fail(regex.BadPattern(pattern, reason))`, never a fault.
+use regex
+
+rule _describe(e regex.Error) Text
+    when e
+        regex.BadPattern(p, why) => f"bad {p}: {why}"
+    end
+end
+
+rule _try_matches(pat Text) Text
+    when regex.matches(pat, "abc")
+        Pass(b) => f"ok {b}"
+        Fail(e) => _describe(e)
+    end
+end
+
+rule _try_inline(pat Text) Text
+    when regex.matches(pat, "abc")
+        Pass(b) => f"ok {b}"
+        Fail(e) => when e
+            regex.BadPattern(p, why) => "bad " + p
+        end
+    end
+end
+
+rule _count(pat Text, txt Text) Int fails regex.Error
+    parts = regex.split(pat, txt)?
+    hits = regex.find_all(pat, txt)?
+    Pass(parts.len * 10 + hits.len)
+end
+
+rule _pipeline(pat Text, txt Text) Text fails regex.Error
+    ok = regex.matches(pat, txt)?
+    first = regex.find(pat, txt)?
+    all = regex.find_all(pat, txt)?
+    cleaned = regex.replace(pat, txt, "-")?
+    Pass(f"{ok} {first.or("none")} {all.len} {cleaned}")
+end
+
+rule _safe_pipeline(pat Text, txt Text) Text
+    when _pipeline(pat, txt)
+        Pass(s) => s
+        Fail(e) => "FAIL " + _describe(e)
+    end
+end
+
+>> _try_matches("b+") == "ok true"
+>> _try_matches("^x") == "ok false"
+>> _try_matches("(") == "bad (: unmatched parenthesis"
+>> _try_matches("[a-") == "bad [a-: unclosed character class"
+>> _try_matches("a\\") == "bad a\\: trailing backslash"
+>> _try_matches("*a") == "bad *a: nothing to repeat"
+>> _try_matches("a{3,1}") == "bad a{3,1}: repeat range is backwards"
+>> _try_inline("(") == "bad ("
+>> _try_inline("b") == "ok true"
+>> regex.matches("(", "a").is_fail
+>> regex.matches("a", "a").is_pass
+>> regex.find("(", "a").is_fail
+>> regex.find_all("(", "a").is_fail
+>> regex.replace("(", "a", "x").is_fail
+>> regex.split("(", "a").is_fail
+>> regex.find("z", "abc").is_pass
+>> _count(",", "a,b,c") == Pass(32)
+>> _count("(", "a,b,c").is_fail
+>> _safe_pipeline("\\d+", "a1b22") == "true 1 2 a-b-"
+>> _safe_pipeline("x", "abc") == "false none 0 abc"
+>> _safe_pipeline("(x", "abc") == "FAIL bad (x: unmatched parenthesis"
+>> _describe(regex.BadPattern("p", "r")) == "bad p: r"

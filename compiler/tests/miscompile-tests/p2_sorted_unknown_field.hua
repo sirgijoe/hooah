@@ -1,0 +1,8 @@
+data P
+    name Text
+    age Int
+end
+rule go(ps [P]) Int
+    ps.sorted(.zzz).len
+end
+>> go([P("a", 1)]) == 1

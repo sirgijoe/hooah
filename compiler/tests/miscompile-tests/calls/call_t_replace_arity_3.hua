@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (T.replace arity 3); from the S4 sweep
+rule go() Text
+    v = "abc".replace("b", "b", 1)
+    f"{v}"
+end
+>> go() == "__never__"

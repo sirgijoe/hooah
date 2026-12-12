@@ -1,0 +1,9 @@
+rule go() Int
+    xs = []
+    xs.add(1)
+    xs.add("a")
+    xs.sum
+end
+rule main(sys)
+    sys.print(f"{go()}")
+end

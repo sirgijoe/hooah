@@ -1,0 +1,96 @@
+choice Color
+    Red
+    Green(n Int)
+end
+
+data Pt
+    x Int
+    y Float
+end
+
+LIMIT = 3
+
+>> f(Red) == 1
+>> f(Green(7)) == 7
+rule f(c Color) Int
+    when c
+        Red => 1
+        Green(n) => n
+    end
+end
+
+>> g(Hold(2)) == Hold(3)
+>> g(Absent) == Absent
+rule g(o Int?) Int?
+    when o
+        Hold(v) => Hold(v + 1)
+        Absent => Absent
+    end
+end
+
+>> h(true) == "y"
+>> h(false) == "n"
+rule h(b Bool) Text
+    when b
+        true => "y"
+        false => "n"
+    end
+end
+
+>> k("2") == Pass(2)
+>> k("9") == Fail("big")
+>> k("-4") == Fail("neg")
+>> k("x") == Fail("bad")
+rule k(s Text) Int fails Text
+    v = Int(s).ok_or("bad")?
+    if v > LIMIT
+        return Fail("big")
+    else if v < 0
+        Fail("neg")
+    else
+        Pass(v)
+    end
+end
+
+>> m([4, 5]) == Hold(4)
+rule m(xs [Int]) Int?
+    xs.first
+end
+
+>> o(Pt(1, 1.5)).x == 2
+rule o(p Pt) Pt
+    p.y = 2
+    p.x += 1
+    p
+end
+
+>> q("3") == Hold(3)
+rule q(s Text) Int?
+    return Int(s)
+end
+
+>> mixed() == 5
+rule mixed() Int
+    xs = [1, 2.5]
+    ys = {"a": 1, "b": 2}
+    n = 0
+    each i from 0..5
+        if i == 1
+            continue
+        end
+        if i == 3
+            break
+        end
+        n += 1
+    end
+    n + xs.len + ys.len - 1
+end
+
+>> by_len(["bb", "a"]) == ["a", "bb"]
+rule _len_of(s Text) Int
+    s.len
+end
+
+rule by_len(xs [Text]) [Text]
+    xs.sorted(_len_of)
+end

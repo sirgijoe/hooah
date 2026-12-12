@@ -1,0 +1,4 @@
+rule b(xs [Int]) [Int]
+    xs[0..true]
+end
+>> b([1, 2, 3]) == [1]

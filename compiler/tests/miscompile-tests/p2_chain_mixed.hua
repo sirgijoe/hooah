@@ -1,0 +1,4 @@
+rule f() Bool
+    1 < 2 == true
+end
+>> f()

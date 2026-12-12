@@ -1,0 +1,116 @@
+// rv_fs_real.hua: real-disk checks for the file safety fixes (run it: `hua run compiler/tests/rv_fs_real.hua`, Linux/macOS).
+// It works under build/rv_fs_real and prints "rv_fs_real ok" or WRONG lines. `hua test` has no sys, so it runs no examples.
+use jobs
+use proc
+
+rule _wait(r jobs.Runner, id Int) Text
+    st = r.state(id)
+    n = 0
+    while st == "running" and n < 100000
+        st = r.state(id)
+        n = n + 1
+    end
+    st
+end
+
+rule _text(files fs.Files, p Text) Text
+    t = files.read(p)
+    when t
+        Pass(x) => x
+        Fail(_) => "<missing>"
+    end
+end
+
+rule main(sys)
+    files = sys.files
+    run = sys.proc
+    jr = sys.jobs
+    base = "build/rv_fs_real"
+    _ = run.run(f"rm -rf {base}")
+    _ = files.make_dir(base)
+    bad = [Text]()
+
+    // C1: a write that works gives Pass, and the bytes are all there
+    p1 = base + "/w.txt"
+    w1 = files.write(p1, "hello")
+    if w1.is_fail or _text(files, p1) != "hello"
+        bad.add("write did not store the text")
+    end
+
+    // C2: a .part file that is already there is never overwritten or removed by a copy job
+    src = base + "/src.txt"
+    _ = files.write(src, "payload")
+    dst = base + "/copy.txt"
+    _ = files.write(dst + ".part", "someone else")
+    id = jr.copy(src, dst)
+    st = _wait(jr, id)
+    jr.close(id)
+    if st != "done" or _text(files, dst) != "payload"
+        bad.add(f"copy with a foreign .part: state {st}")
+    end
+    if _text(files, dst + ".part") != "someone else"
+        bad.add("the copy job touched a .part file it did not create")
+    end
+    // a copy cancelled half way removes only its own temporary file
+    dst2 = base + "/copy2.txt"
+    _ = files.write(dst2 + ".part", "mine not")
+    big = "0123456789abcdef"
+    each _i from 0..20
+        big = big + big
+    end
+    _ = files.write(base + "/big.txt", big)
+    id2 = jr.copy(base + "/big.txt", dst2)
+    _ = jr.state(id2)
+    jr.cancel(id2)
+    jr.close(id2)
+    if _text(files, dst2 + ".part") != "mine not" or files.exists(dst2)
+        bad.add("a cancelled copy removed a file it did not create or left a destination")
+    end
+
+    // C3: unzip refuses to write through a link that leaves the folder, and never overwrites
+    _ = files.make_dir(base + "/src/link")
+    _ = files.write(base + "/src/link/evil.txt", "evil")
+    zip_name = base + "/z.zip"
+    zr = files.zip(zip_name, [base + "/src/link/evil.txt"])
+    if zr.is_fail
+        bad.add("could not make the test zip")
+    end
+    _ = files.make_dir(base + "/outside")
+    _ = files.make_dir(base + "/out")
+    _ = run.run(f"ln -s ../outside {base}/out/build")
+    ur = files.unzip(zip_name, base + "/out")
+    if ur.is_pass
+        bad.add("unzip went through a link")
+    end
+    if files.exists(base + "/outside/rv_fs_real/src/link/evil.txt")
+        bad.add("unzip wrote outside the folder")
+    end
+    _ = files.make_dir(base + "/out2")
+    _ = files.make_dir(base + "/out2/build/rv_fs_real/src/link")
+    _ = files.write(base + "/out2/build/rv_fs_real/src/link/evil.txt", "keep")
+    ur2 = files.unzip(zip_name, base + "/out2")
+    if ur2.is_pass or _text(files, base + "/out2/build/rv_fs_real/src/link/evil.txt") != "keep"
+        bad.add("unzip overwrote an existing file")
+    end
+
+    // C4: move never replaces an existing destination
+    _ = files.write(base + "/m1.txt", "one")
+    _ = files.write(base + "/m2.txt", "two")
+    mv = files.move(base + "/m1.txt", base + "/m2.txt")
+    if mv.is_pass or _text(files, base + "/m2.txt") != "two" or _text(files, base + "/m1.txt") != "one"
+        bad.add("move replaced or lost a file")
+    end
+    mv2 = files.move(base + "/m1.txt", base + "/m3.txt")
+    if mv2.is_fail or files.exists(base + "/m1.txt") or _text(files, base + "/m3.txt") != "one"
+        bad.add("a plain move did not work")
+    end
+
+    _ = run.run(f"rm -rf {base}")
+    if bad.is_empty
+        sys.print("rv_fs_real ok")
+    else
+        each line from bad
+            sys.print(f"WRONG {line}")
+        end
+    end
+end

@@ -1,0 +1,3 @@
+rule f() Bool
+    1 < "x"
+end

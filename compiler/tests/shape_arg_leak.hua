@@ -1,0 +1,14 @@
+// Passing a still-untyped list to a rule that wants a typed list must not leak the moved original (HUA_LEAK_CHECK).
+rule fill(xs [Text]) [Text]
+    xs.add("a")
+    xs
+end
+rule go() Int
+    xs = []
+    xs = fill(xs)
+    xs.len
+end
+>> go() == 1
+rule main(sys)
+    sys.print(f"{go()}")
+end

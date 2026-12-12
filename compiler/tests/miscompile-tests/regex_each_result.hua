@@ -1,0 +1,13 @@
+use regex
+
+rule count(txt Text) Int
+    n = 0
+    each w from regex.find_all("\\w+", txt)
+        n += 1
+    end
+    n
+end
+
+rule main(sys)
+    sys.out.print(f"{count("a b")}")
+end

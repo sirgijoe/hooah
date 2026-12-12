@@ -1,0 +1,24 @@
+// json_emit_literal.hua: a map or list literal handed straight to json.emit may mix value types
+rule order_json(name Text, count Int) Text
+    json.emit({"name": name, "count": count, "ok": true})
+end
+
+>> order_json("mug", 3) == "{\"name\":\"mug\",\"count\":3,\"ok\":true}"
+
+rule nested_json() Text
+    json.emit({"id": 7, "tags": ["a", "b"], "meta": {"w": 2.5, "label": "x"}})
+end
+
+>> nested_json() == "{\"id\":7,\"tags\":[\"a\",\"b\"],\"meta\":{\"w\":2.5,\"label\":\"x\"}}"
+
+rule mixed_list_json() Text
+    json.emit([1, "two", 3.5, true])
+end
+
+>> mixed_list_json() == "[1,\"two\",3.5,true]"
+
+rule pretty_json() Text
+    json.emit_pretty({"a": 1, "b": "x"})
+end
+
+>> pretty_json().contains("\"b\": \"x\"")

@@ -1,0 +1,6 @@
+rule f(sys, n Int) Int
+    n + 1
+end
+rule main(sys)
+    sys.print(f(sys, 1))
+end

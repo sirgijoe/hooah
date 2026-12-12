@@ -1,0 +1,62 @@
+// unzip_atomic.hua: files.unzip checks every entry before it writes the first one. A later entry that already exists
+// (or is damaged, or goes through a link) leaves the folder untouched. Real disk, Linux/macOS:
+//   hua run compiler/tests/rv_faults/unzip_atomic.hua     prints "unzip_atomic ok" (compiler/tests/rv_faults/run.sh checks it)
+use proc
+
+rule _text(files fs.Files, p Text) Text
+    t = files.read(p)
+    when t
+        Pass(x) => x
+        Fail(_) => "<missing>"
+    end
+end
+
+rule main(sys)
+    files = sys.files
+    run = sys.proc
+    base = "build/unzip_atomic"
+    _ = run.run(f"rm -rf {base}")
+    _ = files.make_dir(base)
+    bad = [Text]()
+    _ = files.make_dir(base + "/src/sub")
+    _ = files.write(base + "/src/a.txt", "A")
+    _ = files.write(base + "/src/sub/b.txt", "B")
+    zip_name = base + "/z.zip"
+    zr = files.zip(zip_name, [base + "/src/a.txt", base + "/src/sub/b.txt"])
+    if zr.is_fail
+        bad.add("could not make the test zip")
+    end
+    // the second entry already exists: nothing at all may be written
+    inner = base + "/out/" + base + "/src"
+    _ = files.make_dir(inner + "/sub")
+    _ = files.write(inner + "/sub/b.txt", "keep")
+    ur = files.unzip(zip_name, base + "/out")
+    if ur.is_pass
+        bad.add("unzip replaced or ignored an existing file")
+    end
+    if files.exists(inner + "/a.txt")
+        bad.add("unzip left a partial extraction (a.txt was written before b.txt was refused)")
+    end
+    if _text(files, inner + "/sub/b.txt") != "keep"
+        bad.add("unzip changed an existing file")
+    end
+    // remove the clash: now the whole archive unpacks
+    _ = files.remove(inner + "/sub/b.txt")
+    ur2 = files.unzip(zip_name, base + "/out")
+    if ur2.is_fail or _text(files, inner + "/a.txt") != "A" or _text(files, inner + "/sub/b.txt") != "B"
+        bad.add("a clean unzip did not write every file")
+    end
+    // unzipping again refuses (everything exists) and changes nothing
+    ur3 = files.unzip(zip_name, base + "/out")
+    if ur3.is_pass or _text(files, inner + "/a.txt") != "A"
+        bad.add("a second unzip did not refuse")
+    end
+    _ = run.run(f"rm -rf {base}")
+    if bad.is_empty
+        sys.print("unzip_atomic ok")
+    else
+        each b from bad
+            sys.print(f"WRONG {b}")
+        end
+    end
+end

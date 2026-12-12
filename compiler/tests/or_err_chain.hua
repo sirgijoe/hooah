@@ -1,0 +1,38 @@
+// or_err_chain.hua: `.or_err(msg)?` on a result keeps its value type, so chains type-check.
+rule half(n Int) Int fails Text
+    if n % 2 == 0
+        return Pass(n div 2)
+    end
+    Fail("odd")
+end
+
+rule twice(n Int) Int fails Text
+    a = half(n).or_err("bad")?
+    b = half(a).or_err("bad2")?
+    Pass(a + b)
+end
+
+rule first_or_fail(xs [Int]) Int fails Text
+    v = xs.first().or_err("empty")?
+    Pass(v + 1)
+end
+
+rule show(n Int) Text
+    when twice(n)
+        Pass(v) => return f"{v}"
+        Fail(e) => return e
+    end
+    ""
+end
+
+>> show(8) == "6"
+>> show(6) == "bad2"
+>> show(3) == "bad"
+>> show(0) == "0"
+
+rule main(sys)
+    when twice(8)
+        Pass(v) => sys.print(v)
+        Fail(e) => sys.print(e)
+    end
+end

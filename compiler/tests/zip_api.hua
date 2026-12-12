@@ -12,11 +12,11 @@ end
 
 rule main(sys)
     files = sys.files
-    files.make_dir("build/zip_api")
-    files.remove("build/zip_api/in.txt")
-    files.remove("build/zip_api/a.zip")
-    files.remove("build/zip_api/out/in.txt")
-    files.write("build/zip_api/in.txt", "zip me")
+    _ = files.make_dir("build/zip_api")
+    _ = files.remove("build/zip_api/in.txt")
+    _ = files.remove("build/zip_api/a.zip")
+    _ = files.remove("build/zip_api/out/in.txt")
+    _ = files.write("build/zip_api/in.txt", "zip me")
     z = files.zip("build/zip_api/a.zip", ["build/zip_api/in.txt"])
     if z.is_fail
         sys.warn("zip failed")

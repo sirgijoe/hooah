@@ -1,0 +1,7 @@
+// must be rejected: a Text stored in a map of Int values
+rule f() Int
+    m = {"a": 1}
+    m["b"] = "x"
+    m.len
+end
+>> f() == 2

@@ -10,11 +10,86 @@ data EmitCtx
     hoisted {Int: Text}
     scopes [[Text]]
     loop_depths [Int]
+    wide [Text]
 end
 
 data HoistRes
     pre Text
     ctx EmitCtx
+end
+
+// Names a rule body assigns a Float (or `/=`) and also assigns an Int or a Float literal with `=` (or takes as an Int
+// parameter): such a variable was first set to an Int and widened later, so it can hold either representation and
+// reads of it convert to the type the checker saw at that point. Names that only ever get Float-typed values are left alone.
+rule _wide_names(prog ast.ProgramAst, body [Int], int_params [Text]) [Text]
+    tags = [Text]()
+    each p from int_params
+        tags.add(f"I:{p}")
+    end
+    tags = _collect_wide(prog, body, tags)
+    out = [Text]()
+    each t from tags
+        if t.starts_with("F:") and (f"I:{t[2..t.len]}" in tags) and not (t[2..t.len] in out)
+            out.add(t[2..t.len])
+        end
+    end
+    out
+end
+
+rule _collect_wide(prog ast.ProgramAst, body [Int], tags [Text]) [Text]
+    each sid from body
+        if sid < 0 or sid >= prog.stmts.len
+            continue
+        end
+        when prog.stmts[sid].kind
+            ast.SAssign(target, op, val) =>
+                when prog.exprs[target].kind
+                    ast.EIdent(nm) =>
+                        if op == "/=" or prog.exprs[val].ty == "Float"
+                            tags.add(f"F:{nm}")
+                        end
+                        if op == "="
+                            when prog.exprs[val].kind
+                                ast.EFloat(_) => tags.add(f"I:{nm}")
+                                _ => _ = 0
+                            end
+                            if prog.exprs[val].ty == "Int"
+                                tags.add(f"I:{nm}")
+                            end
+                        end
+                    _ => _ = 0
+                end
+            ast.SIf(_, branches, else_body) =>
+                each br from branches
+                    tags = _collect_wide(prog, br, tags)
+                end
+                tags = _collect_wide(prog, else_body, tags)
+            ast.SWhile(_, b) => tags = _collect_wide(prog, b, tags)
+            ast.SEach(_, _, b) => tags = _collect_wide(prog, b, tags)
+            ast.SWhen(_, arms) =>
+                each arm from arms
+                    tags = _collect_wide(prog, arm.body, tags)
+                end
+            _ => _ = 0
+        end
+    end
+    tags
+end
+
+rule _int_params(r ast.RuleDecl) [Text]
+    out = [Text]()
+    each pm from r.params
+        if pm.ty == "Int"
+            out.add(pm.name)
+        end
+    end
+    out
+end
+
+// C name prefix of a module: the length comes first so that no two (module, item) pairs give the same text
+// (module `a` rule `b_rule_c` and module `a_rule_b` rule `c` used to collide).
+rule _cm(mod Text) Text
+    f"m{mod.len}_{mod}"
 end
 
 rule _esc_c(s Text) Text
@@ -30,6 +105,9 @@ rule _esc_c(s Text) Text
             out += "\\r"
         else if c == "\t"
             out += "\\t"
+        else if c == "?"
+            // `\?` so that no C trigraph (`??/`, `??=` ...) can form in a literal
+            out += "\\?"
         else
             out += c
         end
@@ -37,12 +115,52 @@ rule _esc_c(s Text) Text
     out
 end
 
+// MSVC refuses a C string literal over about 16,000 bytes (C2026) and adjacent ones over 65,535 bytes in total, so a Text
+// literal of more than BIG_LIT characters is never written as one C literal: an f-string piece becomes several pieces of
+// BIG_LIT characters (2,000 characters are at most 8,000 bytes), and a plain literal becomes a function that builds the
+// value piece by piece the first time it is used and keeps it for good (see _emit_big_lit_fn).
+BIG_LIT = 2000
+
+rule _big_lit_name(ctx EmitCtx, id Int) Text
+    f"{_cm(ctx.mod_name)}_big_{id}"
+end
+
+rule _emit_big_lit_fn(cname Text, s Text) Text
+    out = f"static HuaVal {cname}(void) {{\n"
+    out += "    static HuaVal v;\n    static bool ready = false;\n    if (!ready) {\n"
+    out += "        size_t tm = hua_temp_mark();\n"
+    pos = 0
+    first = true
+    while pos < s.len
+        stop = pos + BIG_LIT
+        if stop > s.len
+            stop = s.len
+        end
+        piece = s[pos..stop]
+        if first
+            out += f"        HuaVal t = hua_text(\"{_esc_c(piece)}\");\n"
+            first = false
+        else
+            out += f"        t = hua_text_cat(t, hua_text_lit(\"{_esc_c(piece)}\"));\n"
+        end
+        pos = stop
+    end
+    out += "        v = hua_immortal(t);\n        hua_temp_sweep(tm);\n        ready = true;\n    }\n    return v;\n}\n\n"
+    out
+end
+
 rule _emit_fstr(ctx EmitCtx, lits [Text], parts [Int]) Text
     args = [Text]()
     each i from 0..lits.len
         lit = lits[i]
-        if lit != ""
-            args.add(f"hua_text(\"{_esc_c(lit)}\")")
+        lpos = 0
+        while lpos < lit.len
+            lstop = lpos + BIG_LIT
+            if lstop > lit.len
+                lstop = lit.len
+            end
+            args.add(f"hua_text(\"{_esc_c(lit[lpos..lstop])}\")")
+            lpos = lstop
         end
         if i < parts.len
             pe = _emit_expr(ctx, parts[i])
@@ -66,7 +184,7 @@ rule _emit_lval_ptr(ctx EmitCtx, id Int) Text
             if nm in ctx.locals
                 return f"&v_{nm}"
             end
-            f"&m_{ctx.mod_name}_g_{nm}"
+            f"&{_cm(ctx.mod_name)}_g_{nm}"
         ast.EField(base, fname) =>
             bp = _emit_lval_ptr(ctx, base)
             if bp == ""
@@ -106,6 +224,21 @@ rule _variant_tag(prog ast.ProgramAst, name Text) Int
     0
 end
 
+rule _variant_field_names(prog ast.ProgramAst, name Text) Text
+    each c from prog.choices
+        each v from c.variants
+            if v.name == name
+                names = [Text]()
+                each fd from v.fields
+                    names.add(fd.name)
+                end
+                return names.join("|")
+            end
+        end
+    end
+    ""
+end
+
 rule _has_data_field(ctx EmitCtx, ty Text, fname Text) Bool
     each dd from ctx.prog.datas
         if dd.name == ty
@@ -138,6 +271,87 @@ rule _has_data_field(ctx EmitCtx, ty Text, fname Text) Bool
     false
 end
 
+// Shape descriptor for json.parse<T> / csv.recs<T>: one record per reachable data type or choice variant, joined by ";".
+// `D|key|Name|field|type|...` for a data type, `V|key|Choice|Variant|field|type|...` for a choice variant; key is module.Name.
+rule _prog_of(ctx EmitCtx, mname Text) ast.ProgramAst?
+    if mname == ctx.mod_name
+        return Hold(ctx.prog)
+    end
+    if ctx.mods.contains(mname)
+        return Hold(ctx.mods[mname])
+    end
+    Absent
+end
+
+rule _shape_defs(ctx EmitCtx, root Text) Text
+    out = ""
+    seen = [Text]()
+    queue = [root]
+    scopes = [ctx.mod_name]
+    qi = 0
+    while qi < queue.len
+        ty = queue[qi]
+        sc = scopes[qi]
+        qi += 1
+        ws = ty.words("[]{}:?, ")
+        each w from ws
+            if w in ["Int", "Float", "Text", "Bool", "Nothing"]
+                continue
+            end
+            mname = sc
+            dname = w
+            dot = w.index_of(".")
+            when dot
+                Hold(di) =>
+                    mname = w[0..di]
+                    dname = w[di + 1..w.len]
+                Absent => _ = 0
+            end
+            key = f"{mname}.{dname}"
+            if key in seen
+                continue
+            end
+            pp = _prog_of(ctx, mname)
+            when pp
+                Hold(pr) =>
+                    each dd from pr.datas
+                        if dd.name == dname
+                            seen.add(key)
+                            out += "D|" + key + "|" + dname
+                            each fd from dd.fields
+                                out += "|" + fd.name + "|" + fd.ty
+                                queue.add(fd.ty)
+                                scopes.add(mname)
+                            end
+                            out += ";"
+                        end
+                    end
+                    each cd from pr.choices
+                        if cd.name == dname
+                            seen.add(key)
+                            each vd from cd.variants
+                                out += "V|" + key + "|" + dname + "|" + vd.name
+                                each fd from vd.fields
+                                    out += "|" + fd.name + "|" + fd.ty
+                                    queue.add(fd.ty)
+                                    scopes.add(mname)
+                                end
+                                out += ";"
+                            end
+                        end
+                    end
+                Absent => _ = 0
+            end
+        end
+    end
+    out
+end
+
+rule _shape_call(ctx EmitCtx, cfunc Text, arg Text, tname Text) Text
+    defs = _shape_defs(ctx, tname)
+    f"{cfunc}({arg}, \"{_esc_c(tname)}\", \"{_esc_c(ctx.mod_name)}\", \"{_esc_c(defs)}\")"
+end
+
 rule _emit_data_args(ctx EmitCtx, dname Text, dd ast.DataDecl, args [Int], arg_names [Text]) Text
     if args.len == 0
         return f"hua_data_of(\"{dname}\", 0LL, 0LL)"
@@ -156,7 +370,7 @@ rule _emit_data_args(ctx EmitCtx, dname Text, dd ast.DataDecl, args [Int], arg_n
         end
         dargs.add(f"\"{fnm}\"")
         if aidx >= 0
-            dargs.add(_emit_expr(ctx, args[aidx]))
+            dargs.add(_checked(ctx, args[aidx], dd.fields[fi].ty, _emit_expr(ctx, args[aidx])))
         else
             dargs.add("hua_nothing()")
         end
@@ -177,9 +391,293 @@ rule _is_type_ctor_call(prog ast.ProgramAst, callee Int, args [Int]) Bool
     false
 end
 
+rule _count_ident(prog ast.ProgramAst, id Int, name Text) Int
+    if id < 0 or id >= prog.exprs.len
+        return 0
+    end
+    n = 0
+    when prog.exprs[id].kind
+        ast.EIdent(nm) =>
+            if nm == name
+                n = 1
+            end
+        ast.ECall(callee, args, _) =>
+            n = _count_ident(prog, callee, name)
+            each a from args
+                n += _count_ident(prog, a, name)
+            end
+        ast.EField(base, _) => n = _count_ident(prog, base, name)
+        _ =>
+            each k from _all_kids(prog, id)
+                n += _count_ident(prog, k, name)
+            end
+    end
+    n
+end
+
+// For `x = rule(.., x, ..)`: the argument id whose reference can be moved into the callee.
+rule _move_arg(ctx EmitCtx, val Int, nm Text) Int
+    if nm == "_" or not (nm in ctx.locals) or val < 0 or val >= ctx.prog.exprs.len
+        return -1
+    end
+    when ctx.prog.exprs[val].kind
+        ast.ECall(callee, args, _) =>
+            cn = ctx.prog.exprs[callee]
+            when cn.kind
+                ast.EIdent(cname) =>
+                    if cname in ctx.locals
+                        return -1
+                    end
+                    is_rule = false
+                    each r from ctx.prog.rules
+                        if r.name == cname
+                            is_rule = true
+                        end
+                    end
+                    if not is_rule or _count_ident(ctx.prog, val, nm) != 1
+                        return -1
+                    end
+                    each a from args
+                        an = ctx.prog.exprs[a]
+                        when an.kind
+                            ast.EIdent(an_name) =>
+                                if an_name == nm and not ctx.hoisted.contains(a)
+                                    return a
+                                end
+                            _ => _ = 0
+                        end
+                    end
+                _ => _ = 0
+            end
+        _ => _ = 0
+    end
+    -1
+end
+
+rule _all_kids(prog ast.ProgramAst, id Int) [Int]
+    kids = [Int]()
+    if id < 0 or id >= prog.exprs.len
+        return kids
+    end
+    when prog.exprs[id].kind
+        ast.EFStr(_, parts) =>
+            each p from parts
+                kids.add(p)
+            end
+        ast.EList(items) =>
+            each it from items
+                kids.add(it)
+            end
+        ast.EMap(ks, vs) =>
+            each k from ks
+                kids.add(k)
+            end
+            each v from vs
+                kids.add(v)
+            end
+        ast.ECall(callee, args, _) =>
+            if not _is_type_ctor_call(prog, callee, args)
+                when prog.exprs[callee].kind
+                    ast.EField(cbase, _) =>
+                        if _has_call(prog, cbase)
+                            kids.add(cbase)
+                        end
+                    _ => kids = kids
+                end
+            end
+            each a from args
+                kids.add(a)
+            end
+        ast.EField(base, _) => kids.add(base)
+        ast.EIndex(base, idx_id) =>
+            kids.add(base)
+            kids.add(idx_id)
+        ast.ESlice(base, st, en) =>
+            kids.add(base)
+            kids.add(st)
+            kids.add(en)
+        ast.EUnary(_, rhs) => kids.add(rhs)
+        ast.ETry(inner) => kids.add(inner)
+        ast.EChain(_, items) =>
+            each it from items
+                kids.add(it)
+            end
+        ast.EBinary(_, lhs, rhs) =>
+            kids.add(lhs)
+            kids.add(rhs)
+        ast.ERange(lo, hi) =>
+            kids.add(lo)
+            kids.add(hi)
+        _ => return kids
+    end
+    kids
+end
+
+rule _has_call(prog ast.ProgramAst, id Int) Bool
+    if id < 0 or id >= prog.exprs.len
+        return false
+    end
+    when prog.exprs[id].kind
+        ast.ECall(callee, args, _) =>
+            if not _is_type_ctor_call(prog, callee, args)
+                return true
+            end
+        _ => return _has_call_in(prog, id)
+    end
+    _has_call_in(prog, id)
+end
+
+rule _has_call_in(prog ast.ProgramAst, id Int) Bool
+    each k from _all_kids(prog, id)
+        if _has_call(prog, k)
+            return true
+        end
+    end
+    false
+end
+
+rule _is_literal(prog ast.ProgramAst, id Int) Bool
+    when prog.exprs[id].kind
+        ast.EInt(_) => return true
+        ast.EFloat(_) => return true
+        ast.EBool(_) => return true
+        ast.EStr(_) => return true
+        _ => return false
+    end
+    false
+end
+
+// Operands whose evaluation order the language fixes as left to right: f-string parts, list items,
+// call callee and arguments, and both sides of an arithmetic or comparison operator (not and/or).
+rule _order_kids(prog ast.ProgramAst, id Int) [Int]
+    when prog.exprs[id].kind
+        ast.EFStr(_, _) => return _all_kids(prog, id)
+        ast.EList(_) => return _all_kids(prog, id)
+        ast.ECall(_, _, _) => return _all_kids(prog, id)
+        ast.EIndex(_, _) => return _all_kids(prog, id)
+        ast.ESlice(sb, ss, se) =>
+            sl = [Int]()
+            each sk from [sb, ss, se]
+                if sk >= 0
+                    sl.add(sk)
+                end
+            end
+            return sl
+        ast.EMap(ks, vs) =>
+            ml = [Int]()
+            each i from 0..ks.len
+                ml.add(ks[i])
+                ml.add(vs[i])
+            end
+            return ml
+        ast.EBinary(op, _, _) =>
+            if op != "and" and op != "or"
+                return _all_kids(prog, id)
+            end
+        _ => return [Int]()
+    end
+    [Int]()
+end
+
+// Names of variables that an in-place method (`xs.add(..)`, `.pop()`, `.remove_at(..)`, map `.remove(..)`) changes inside this expression.
+rule _mutated_names(prog ast.ProgramAst, id Int) [Text]
+    names = [Text]()
+    if id < 0 or id >= prog.exprs.len
+        return names
+    end
+    when prog.exprs[id].kind
+        ast.ECall(callee, args, _) =>
+            when prog.exprs[callee].kind
+                ast.EField(cb, mn) =>
+                    if mn == "add" or mn == "pop" or mn == "remove_at" or mn == "remove"
+                        when prog.exprs[cb].kind
+                            ast.EIdent(vn) => names.add(vn)
+                            _ => _ = 0
+                        end
+                    end
+                    each x from _mutated_names(prog, cb)
+                        names.add(x)
+                    end
+                _ => _ = 0
+            end
+            each a from args
+                each x from _mutated_names(prog, a)
+                    names.add(x)
+                end
+            end
+        _ =>
+            each k from _all_kids(prog, id)
+                each x from _mutated_names(prog, k)
+                    names.add(x)
+                end
+            end
+    end
+    names
+end
+
+// Index of the last operand that must be evaluated in order: one that has a call, or one that reads a
+// variable an earlier operand changes in place.
+rule _order_last(prog ast.ProgramAst, okids [Int]) Int
+    last = 0
+    each i from 0..okids.len
+        if _has_call(prog, okids[i])
+            last = i
+        end
+    end
+    if _order_conflict(prog, okids)
+        last = okids.len - 1
+    end
+    last
+end
+
+// True when two or more operands contain a call, or an operand reads a variable that an earlier one changes in place: C would then run them in any order.
+rule _needs_order(prog ast.ProgramAst, id Int) Bool
+    if id < 0 or id >= prog.exprs.len
+        return false
+    end
+    n = 0
+    oks = _order_kids(prog, id)
+    each k from oks
+        if _has_call(prog, k)
+            n += 1
+        end
+    end
+    if n >= 2
+        return true
+    end
+    _order_conflict(prog, oks)
+end
+
+rule _order_conflict(prog ast.ProgramAst, okids [Int]) Bool
+    each j from 0..okids.len
+        each x from _mutated_names(prog, okids[j])
+            each i from 0..okids.len
+                if i != j and _count_ident(prog, okids[i], x) > 0
+                    return true
+                end
+            end
+        end
+    end
+    false
+end
+
+rule _range_parts(prog ast.ProgramAst, id Int) [Int]
+    if id < 0 or id >= prog.exprs.len
+        return [Int]()
+    end
+    when prog.exprs[id].kind
+        ast.ERange(lo, hi) => return [lo, hi]
+        _ => return [Int]()
+    end
+    [Int]()
+end
+
 rule _has_hoistable(prog ast.ProgramAst, id Int) Bool
     if id < 0 or id >= prog.exprs.len
         return false
+    end
+    if _needs_order(prog, id)
+        return true
     end
     when prog.exprs[id].kind
         ast.ETry(_) => return true
@@ -222,11 +720,16 @@ rule _has_hoistable(prog ast.ProgramAst, id Int) Bool
     false
 end
 
+// A scope entry that starts with "@" is a compiler temporary (named without the user's `v_` prefix); any other entry is a user variable.
 rule _emit_drop_scope(vars [Text], indent Text) Text
     out = ""
     i = vars.len - 1
     while i >= 0
-        out += f"{indent}hua_drop(v_{vars[i]});\n"
+        if vars[i].starts_with("@")
+            out += f"{indent}hua_drop({vars[i].after("@")});\n"
+        else
+            out += f"{indent}hua_drop(v_{vars[i]});\n"
+        end
         i -= 1
     end
     out
@@ -242,6 +745,115 @@ rule _emit_drop_scopes(scopes [[Text]], from_idx Int, indent Text) Text
     out
 end
 
+// Runtime kind checks at the edges of typed code: a value that came from untyped JSON may be of any kind, so a rule
+// checks the kind of each parameter it receives and of the value it returns (R813 "expected Int, found Text").
+rule _want_macro(ty Text) Text
+    if ty == "Int"
+        return "HUA_WANT_INT"
+    end
+    if ty == "Float"
+        return "HUA_WANT_FLOAT"
+    end
+    if ty == "Text"
+        return "HUA_WANT_TEXT"
+    end
+    if ty == "Bool"
+        return "HUA_WANT_BOOL"
+    end
+    if ty.starts_with("[") and ty.ends_with("]")
+        return "HUA_WANT_LIST"
+    end
+    if ty.starts_with("{") and ty.ends_with("}")
+        return "HUA_WANT_MAP"
+    end
+    ""
+end
+
+// Is the static type unknown (or partly unknown), as for an untyped json.parse value?
+rule _unknown_ty(t Text) Bool
+    x = t
+    while x.len > 1 and x.ends_with("?")
+        x = x[0..x.len - 1]
+    end
+    x == "" or x == "?" or x.contains("?") or t == "Option?" or t == "??"
+end
+
+// The Int (or Bool) inside the C value `e` of expression `id`: when the static type is unknown (an untyped JSON value),
+// the kind is checked first (R813).
+rule _int_of(ctx EmitCtx, id Int, e Text) Text
+    if id >= 0 and id < ctx.prog.exprs.len and _unknown_ty(ctx.prog.exprs[id].ty)
+        return f"hua_want_int({e}).as.i"
+    end
+    f"({e}).as.i"
+end
+
+rule _bool_of(ctx EmitCtx, id Int, e Text) Text
+    if id >= 0 and id < ctx.prog.exprs.len and _unknown_ty(ctx.prog.exprs[id].ty)
+        return f"hua_want_bool({e}).as.b"
+    end
+    f"({e}).as.b"
+end
+
+// A value of unknown static type that goes into a slot of a known type is checked at run time (R813); a whole number
+// given to a Float slot becomes a Float.
+rule _checked(ctx EmitCtx, vid Int, want Text, e Text) Text
+    if vid < 0 or vid >= ctx.prog.exprs.len or not _unknown_ty(ctx.prog.exprs[vid].ty)
+        return e
+    end
+    wm = _want_macro(want)
+    if wm == "HUA_WANT_INT"
+        return f"hua_want_int({e})"
+    end
+    if wm == "HUA_WANT_FLOAT"
+        return f"hua_want_float({e})"
+    end
+    if wm == "HUA_WANT_TEXT"
+        return f"hua_want_text({e})"
+    end
+    if wm == "HUA_WANT_BOOL"
+        return f"hua_want_bool({e})"
+    end
+    if wm == "HUA_WANT_LIST" or wm == "HUA_WANT_MAP"
+        return f"hua_check_shape({e}, \"{_esc_c(want)}\")"
+    end
+    e
+end
+
+rule _find_rule(prog ast.ProgramAst, name Text) ast.RuleDecl?
+    each r from prog.rules
+        if r.name == name
+            return Hold(r)
+        end
+    end
+    Absent
+end
+
+// The C text of each argument of a call to the rule `rname` in `prog`. An argument of unknown static type that goes into a
+// list or map parameter is shape-checked element by element at run time (the callee only checks the outer kind).
+rule _call_args(ctx EmitCtx, prog ast.ProgramAst, rname Text, args [Int]) [Text]
+    alist = [Text]()
+    pdecl = _find_rule(prog, rname)
+    each ai from 0..args.len
+        ae = _emit_expr(ctx, args[ai])
+        when pdecl
+            Hold(rd) =>
+                if ai < rd.params.len and _unknown_ty(ctx.prog.exprs[args[ai]].ty)
+                    pty = rd.params[ai].ty
+                    if _want_macro(pty) in ["HUA_WANT_LIST", "HUA_WANT_MAP"]
+                        if ae.starts_with("hua_move(")
+                            ae = f"hua_check_shape_own({ae}, \"{_esc_c(pty)}\")"
+                        else
+                            ae = f"hua_check_shape({ae}, \"{_esc_c(pty)}\")"
+                        end
+                    end
+                end
+            Absent => _ = 0
+        end
+        alist.add(ae)
+    end
+    alist
+end
+
 rule _emit_ret(ctx EmitCtx, expr_c Text, indent Text, wrap_pass Bool) Text
     out = f"{indent}{{\n"
     if wrap_pass
@@ -249,6 +861,10 @@ rule _emit_ret(ctx EmitCtx, expr_c Text, indent Text, wrap_pass Bool) Text
         out += f"{indent}    HuaVal _ret = hua_own((_rv.tag == HUA_RES ? _rv : hua_pass(_rv)));\n"
     else
         out += f"{indent}    HuaVal _ret = hua_own({expr_c});\n"
+        wm = _want_macro(ctx.ret_ty)
+        if wm != "" and not ctx.has_err
+            out += f"{indent}    {wm}(_ret);\n"
+        end
     end
     out += _emit_drop_scopes(ctx.scopes, 0, indent + "    ")
     out += f"{indent}    hua_temp_sweep(_tm_fn);\n"
@@ -275,12 +891,61 @@ rule _block_ends_with_jump(prog ast.ProgramAst, body [Int], is_tail Bool) Bool
     false
 end
 
+rule _reads_changed(prog ast.ProgramAst, id Int, other Int) Bool
+    each x from _mutated_names(prog, other)
+        if _count_ident(prog, id, x) > 0
+            return true
+        end
+    end
+    false
+end
+
+// Index expressions that contain calls in an assignment target (`g[a()][b()] = v`) run first, left to right.
+rule _target_hoist(ctx EmitCtx, id Int, val Int, indent Text) HoistRes
+    if id < 0 or id >= ctx.prog.exprs.len
+        return HoistRes("", ctx)
+    end
+    when ctx.prog.exprs[id].kind
+        ast.EIndex(tb, ti) =>
+            sub = _target_hoist(ctx, tb, val, indent)
+            ctx = sub.ctx
+            pre = sub.pre
+            si = _hoist_expr_stmts(ctx, ti, indent, true)
+            ctx = si.ctx
+            pre += si.pre
+            if (_has_call(ctx.prog, ti) or _reads_changed(ctx.prog, ti, val)) and not ctx.hoisted.contains(ti)
+                pre += f"{indent}HuaVal _ord_{ti} = hua_clone({_emit_expr(ctx, ti)});\n"
+                ctx.hoisted[ti] = f"_ord_{ti}"
+            end
+            return HoistRes(pre, ctx)
+        ast.EField(fb, _) => return _target_hoist(ctx, fb, val, indent)
+        _ => return HoistRes("", ctx)
+    end
+    HoistRes("", ctx)
+end
+
 rule _hoist_expr_stmts(ctx EmitCtx, id Int, indent Text, allow_return Bool) HoistRes
     if id < 0 or id >= ctx.prog.exprs.len
         return HoistRes("", ctx)
     end
     if ctx.hoisted.contains(id) or not _has_hoistable(ctx.prog, id)
         return HoistRes("", ctx)
+    end
+    if _needs_order(ctx.prog, id)
+        okids = _order_kids(ctx.prog, id)
+        last = _order_last(ctx.prog, okids)
+        opre = ""
+        each i from 0..okids.len
+            okid = okids[i]
+            osub = _hoist_expr_stmts(ctx, okid, indent, allow_return)
+            ctx = osub.ctx
+            opre += osub.pre
+            if i < last and not _is_literal(ctx.prog, okid) and not ctx.hoisted.contains(okid)
+                opre += f"{indent}HuaVal _ord_{okid} = hua_clone({_emit_expr(ctx, okid)});\n"
+                ctx.hoisted[okid] = f"_ord_{okid}"
+            end
+        end
+        return HoistRes(opre, ctx)
     end
     node = ctx.prog.exprs[id]
     when node.kind
@@ -395,7 +1060,7 @@ rule _hoist_expr_stmts(ctx EmitCtx, id Int, indent Text, allow_return Bool) Hois
             if (op == "and" or op == "or") and _has_hoistable(ctx.prog, rhs)
                 le = _emit_expr(ctx, lhs)
                 pre = subl.pre
-                pre += f"{indent}bool _lg_{id} = ({le}).as.b;\n"
+                pre += f"{indent}bool _lg_{id} = {_bool_of(ctx, lhs, le)};\n"
                 subr = _hoist_expr_stmts(ctx, rhs, indent + "    ", allow_return)
                 ctx = subr.ctx
                 re = _emit_expr(ctx, rhs)
@@ -405,7 +1070,7 @@ rule _hoist_expr_stmts(ctx EmitCtx, id Int, indent Text, allow_return Bool) Hois
                     pre += f"{indent}if (!_lg_{id}) {{\n"
                 end
                 pre += subr.pre
-                pre += f"{indent}    _lg_{id} = ({re}).as.b;\n"
+                pre += f"{indent}    _lg_{id} = {_bool_of(ctx, rhs, re)};\n"
                 pre += f"{indent}}}\n"
                 ctx.hoisted[id] = f"hua_bool(_lg_{id})"
                 return HoistRes(pre, ctx)
@@ -426,17 +1091,25 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
     end
     node = ctx.prog.exprs[id]
     when node.kind
-        ast.EInt(v) => f"hua_int({v}LL)"
+        ast.EInt(v) =>
+            if v == "-9223372036854775808"
+                return "hua_int((-9223372036854775807LL - 1))"
+            end
+            f"hua_int({v}LL)"
         ast.EFloat(v) => f"hua_float({v})"
         ast.EBool(b) =>
             if b
                 return "hua_bool(true)"
             end
             "hua_bool(false)"
-        ast.EStr(s) => f"hua_text_lit(\"{_esc_c(s)}\")"
+        ast.EStr(s) =>
+            if s.len > BIG_LIT
+                return f"{_big_lit_name(ctx, id)}()"
+            end
+            f"hua_text_lit(\"{_esc_c(s)}\")"
         ast.EFStr(lits, parts) => _emit_fstr(ctx, lits, parts)
         ast.ENothing => "hua_nothing()"
-        ast.ETodo => "hua_fault(\"R805\", \"reached todo\"), hua_nothing()"
+        ast.ETodo => "(hua_fault(\"R805\", \"reached todo\"), hua_nothing())"
         ast.EIdent(nm) =>
             if nm == "Absent"
                 return "hua_absent()"
@@ -446,9 +1119,17 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                 return f"hua_choice_of(\"{nm}\", {tg}LL, 0LL)"
             end
             if nm in ctx.locals
+                if nm in ctx.wide
+                    if node.ty == "Float"
+                        return f"hua_float(hua_as_float(v_{nm}))"
+                    end
+                    if node.ty == "Int"
+                        return f"(v_{nm}.tag == HUA_FLOAT ? hua_int((int64_t)v_{nm}.as.f) : v_{nm})"
+                    end
+                end
                 return f"v_{nm}"
             end
-            f"m_{ctx.mod_name}_g_{nm}"
+            f"{_cm(ctx.mod_name)}_g_{nm}"
         ast.EList(items) =>
             if items.len == 0
                 return "hua_list_new()"
@@ -473,9 +1154,12 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
         ast.EUnary(op, rhs) =>
             r = _emit_expr(ctx, rhs)
             if op == "not"
-                return f"hua_bool(!({r}).as.b)"
+                return f"hua_bool(!{_bool_of(ctx, rhs, r)})"
             end
             rt = ctx.prog.exprs[rhs].ty
+            if rt == "?"
+                return f"hua_neg({r})"
+            end
             if rt == "Float"
                 return f"hua_float(-({r}).as.f)"
             end
@@ -485,7 +1169,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
         ast.ERange(lo, hi) =>
             le = _emit_expr(ctx, lo)
             he = _emit_expr(ctx, hi)
-            f"hua_range(({le}).as.i, ({he}).as.i)"
+            f"hua_range({_int_of(ctx, lo, le)}, {_int_of(ctx, hi, he)})"
         ast.EBinary(op, lhs, rhs) =>
             le = _emit_expr(ctx, lhs)
             re = _emit_expr(ctx, rhs)
@@ -495,10 +1179,10 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                 return f"hua_float(hua_fdiv(hua_as_float({le}), hua_as_float({re})))"
             end
             if op == "div"
-                return f"hua_int(hua_idiv(({le}).as.i, ({re}).as.i))"
+                return f"hua_int(hua_idiv({_int_of(ctx, lhs, le)}, {_int_of(ctx, rhs, re)}))"
             end
             if op == "%"
-                return f"hua_int(hua_irem(({le}).as.i, ({re}).as.i))"
+                return f"hua_int(hua_irem({_int_of(ctx, lhs, le)}, {_int_of(ctx, rhs, re)}))"
             end
             if op == "+"
                 if lt == "?" or rt == "?"
@@ -513,12 +1197,18 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                 return f"hua_int(hua_iadd(({le}).as.i, ({re}).as.i))"
             end
             if op == "-"
+                if lt == "?" or rt == "?"
+                    return f"hua_sub({le}, {re})"
+                end
                 if lt == "Float" or rt == "Float"
                     return f"hua_float(hua_as_float({le}) - hua_as_float({re}))"
                 end
                 return f"hua_int(hua_isub(({le}).as.i, ({re}).as.i))"
             end
             if op == "*"
+                if lt == "?" or rt == "?"
+                    return f"hua_mul({le}, {re})"
+                end
                 if lt == "Float" or rt == "Float"
                     return f"hua_float(hua_as_float({le}) * hua_as_float({re}))"
                 end
@@ -534,10 +1224,10 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                 return f"hua_bool(hua_cmp({le}, {re}) {op} 0)"
             end
             if op == "and"
-                return f"hua_bool(({le}).as.b && ({re}).as.b)"
+                return f"hua_bool({_bool_of(ctx, lhs, le)} && {_bool_of(ctx, rhs, re)})"
             end
             if op == "or"
-                return f"hua_bool(({le}).as.b || ({re}).as.b)"
+                return f"hua_bool({_bool_of(ctx, lhs, le)} || {_bool_of(ctx, rhs, re)})"
             end
             if op == "in"
                 return f"hua_bool(hua_any_contains({re}, {le}))"
@@ -554,12 +1244,12 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
             be = _emit_expr(ctx, base)
             se = "0LL"
             if st >= 0
-                se = f"({_emit_expr(ctx, st)}).as.i"
+                se = _int_of(ctx, st, _emit_expr(ctx, st))
             end
             ee = "0LL"
             has_b = "false"
             if en >= 0
-                ee = f"({_emit_expr(ctx, en)}).as.i"
+                ee = _int_of(ctx, en, _emit_expr(ctx, en))
                 has_b = "true"
             end
             f"hua_slice_get({be}, {se}, {ee}, {has_b})"
@@ -605,7 +1295,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             tg = _variant_tag(mp, fname)
                             return f"hua_choice_of(\"{fname}\", {tg}LL, 0LL)"
                         end
-                        return f"m_{bname}_g_{fname}"
+                        return f"{_cm(bname)}_g_{fname}"
                     end
                 _ => _ = 0
             end
@@ -621,16 +1311,16 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                 return f"hua_bool(hua_any_empty({be}))"
             end
             if fname == "is_pass"
-                return f"hua_bool(({be}).tag == HUA_RES && ({be}).as.res.ok)"
+                return f"hua_is_pass({be})"
             end
             if fname == "is_fail"
-                return f"hua_bool(({be}).tag == HUA_RES && !({be}).as.res.ok)"
+                return f"hua_is_fail({be})"
             end
             if fname == "is_hold"
-                return f"hua_bool(({be}).tag == HUA_OPT && ({be}).as.opt.has)"
+                return f"hua_is_hold({be})"
             end
             if fname == "is_absent"
-                return f"hua_bool(({be}).tag == HUA_OPT && !({be}).as.opt.has)"
+                return f"hua_is_absent({be})"
             end
             if fname == "trim"
                 return f"hua_text_trim({be})"
@@ -657,10 +1347,10 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                 return f"hua_map_values({be})"
             end
             if fname == "floor"
-                return f"hua_int(hua_floor_i(({be}).as.f))"
+                return f"hua_int(hua_floor_i(hua_as_float({be})))"
             end
             if fname == "ceil"
-                return f"hua_int(hua_ceil_i(({be}).as.f))"
+                return f"hua_int(hua_ceil_i(hua_as_float({be})))"
             end
             if fname == "now_ms"
                 return f"hua_int(hua_clock_now_ms({be}))"
@@ -718,7 +1408,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                         if at == "Text"
                             return f"hua_parse_int({ae})"
                         end
-                        return f"hua_int(({ae}).tag == HUA_FLOAT ? (int64_t)({ae}).as.f : ({ae}).as.i)"
+                        return f"hua_int(hua_to_int_val({ae}))"
                     end
                     if cname == "Float" and args.len == 1
                         at = ctx.prog.exprs[args[0]].ty
@@ -726,7 +1416,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                         if at == "Text"
                             return f"hua_parse_float({ae})"
                         end
-                        return f"hua_float(({ae}).tag == HUA_INT ? (double)({ae}).as.i : ({ae}).as.f)"
+                        return f"hua_to_float_val({ae})"
                     end
                     if cname == "Pass" and args.len == 1
                         return f"hua_pass({_emit_expr(ctx, args[0])})"
@@ -747,7 +1437,8 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             cargs.add(_emit_expr(ctx, a))
                         end
                         cjoined = cargs.join(", ")
-                        return f"hua_choice_of(\"{cname}\", {tg}LL, {args.len}LL, {cjoined})"
+                        cfn = _variant_field_names(ctx.prog, cname)
+                        return f"hua_choice_named(\"{cname}\", {tg}LL, \"{cfn}\", {args.len}LL, {cjoined})"
                     end
                     is_data = false
                     each d from ctx.prog.datas
@@ -762,12 +1453,9 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             end
                         end
                     end
-                    alist = [Text]()
-                    each a from args
-                        alist.add(_emit_expr(ctx, a))
-                    end
+                    alist = _call_args(ctx, ctx.prog, cname, args)
                     joined = alist.join(", ")
-                    return f"m_{ctx.mod_name}_rule_{cname}({joined})"
+                    return f"{_cm(ctx.mod_name)}_rule_{cname}({joined})"
                 ast.EField(base_id, mname) =>
                     bn = ctx.prog.exprs[base_id]
                     when bn.kind
@@ -817,6 +1505,9 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             if bname == "fs" and mname == "Failed" and args.len == 2
                                 return f"hua_data_of(\"fs.Failed\", 3LL, 2LL, \"path\", {_emit_expr(ctx, args[0])}, \"reason\", {_emit_expr(ctx, args[1])})"
                             end
+                            if bname == "regex" and mname == "BadPattern" and args.len == 2
+                                return f"hua_data_of(\"regex.BadPattern\", 0LL, 2LL, \"pattern\", {_emit_expr(ctx, args[0])}, \"reason\", {_emit_expr(ctx, args[1])})"
+                            end
                             if bname == "ai" and mname == "fake"
                                 return f"hua_ai_fake({_emit_expr(ctx, args[0])})"
                             end
@@ -851,7 +1542,13 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                                 return f"hua_json_emit_pretty({_emit_expr(ctx, args[0])})"
                             end
                             if bname == "json" and mname == "parse"
+                                if arg_names.len > args.len and arg_names[args.len] != "" and arg_names[args.len] != "?"
+                                    return _shape_call(ctx, "hua_json_parse_as", _emit_expr(ctx, args[0]), arg_names[args.len])
+                                end
                                 return f"hua_json_parse({_emit_expr(ctx, args[0])})"
+                            end
+                            if bname == "csv" and mname == "recs" and arg_names.len > args.len and arg_names[args.len] != "" and arg_names[args.len] != "?"
+                                return _shape_call(ctx, "hua_csv_recs", _emit_expr(ctx, args[0]), arg_names[args.len])
                             end
                             if bname == "csv" and (mname == "parse" or mname == "recs")
                                 return f"hua_csv_parse({_emit_expr(ctx, args[0])})"
@@ -991,19 +1688,17 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                                         cargs.add(_emit_expr(ctx, a))
                                     end
                                     cjoined = cargs.join(", ")
-                                    return f"hua_choice_of(\"{mname}\", {tg}LL, {args.len}LL, {cjoined})"
+                                    cfn = _variant_field_names(mp, mname)
+                                    return f"hua_choice_named(\"{mname}\", {tg}LL, \"{cfn}\", {args.len}LL, {cjoined})"
                                 end
                                 each md from mp.datas
                                     if md.name == mname
                                         return _emit_data_args(ctx, mname, md, args, arg_names)
                                     end
                                 end
-                                alist = [Text]()
-                                each a from args
-                                    alist.add(_emit_expr(ctx, a))
-                                end
+                                alist = _call_args(ctx, mp, mname, args)
                                 joined = alist.join(", ")
-                                return f"m_{bname}_rule_{mname}({joined})"
+                                return f"{_cm(bname)}_rule_{mname}({joined})"
                             end
                         _ => _ = 0
                     end
@@ -1079,7 +1774,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                         if ctx.prog.exprs[base_id].ty.starts_with("{")
                             bp = _emit_lval_ptr(ctx, base_id)
                             if bp != ""
-                                return f"hua_map_remove({bp}, {_emit_expr(ctx, args[0])})"
+                                return f"(hua_pend_push({_emit_expr(ctx, args[0])}), hua_map_remove_pend({bp}))"
                             end
                         end
                         return f"hua_cap_remove({be}, {_emit_expr(ctx, args[0])})"
@@ -1147,15 +1842,21 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                         each c from ctx.prog.choices
                             if c.name == tname
                                 each v from c.variants
-                                    vstrs.add(f"\"{v.name}\"")
+                                    vstrs.add(f"\"{_esc_c(v.name)}\"")
                                 end
+                            end
+                        end
+                        each dd from ctx.prog.datas
+                            if dd.name == tname
+                                dfs = _shape_defs(ctx, tname)
+                                return f"hua_ai_ask_as({be}, {_emit_expr(ctx, args[0])}, \"{_esc_c(tname)}\", \"{_esc_c(ctx.mod_name)}\", \"{_esc_c(dfs)}\")"
                             end
                         end
                         if vstrs.len > 0
                             vjoined = vstrs.join(", ")
-                            return f"hua_ai_ask({be}, {_emit_expr(ctx, args[0])}, \"{tname}\", {vstrs.len}LL, {vjoined})"
+                            return f"hua_ai_ask({be}, {_emit_expr(ctx, args[0])}, \"{_esc_c(tname)}\", {vstrs.len}LL, {vjoined})"
                         end
-                        return f"hua_ai_ask({be}, {_emit_expr(ctx, args[0])}, \"{tname}\", 0LL)"
+                        return f"hua_ai_ask({be}, {_emit_expr(ctx, args[0])}, \"{_esc_c(tname)}\", 0LL)"
                     end
                     if mname == "now_ms" and args.len == 0
                         return f"hua_int(hua_clock_now_ms({be}))"
@@ -1173,10 +1874,10 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                         return f"hua_rand_pick({be}, {_emit_expr(ctx, args[0])})"
                     end
                     if mname == "round" and args.len == 1
-                        return f"hua_float(hua_round_digits(({be}).as.f, ({_emit_expr(ctx, args[0])}).as.i))"
+                        return f"hua_float(hua_round_digits(hua_as_float({be}), ({_emit_expr(ctx, args[0])}).as.i))"
                     end
                     if mname == "fixed" and args.len == 1
-                        return f"hua_fixed(({be}).as.f, ({_emit_expr(ctx, args[0])}).as.i)"
+                        return f"hua_fixed(hua_as_float({be}), ({_emit_expr(ctx, args[0])}).as.i)"
                     end
                     if mname == "contains" and args.len == 1
                         return f"hua_bool(hua_any_contains({be}, {_emit_expr(ctx, args[0])}))"
@@ -1217,7 +1918,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     if mname == "add" and args.len == 1
                         bp = _emit_lval_ptr(ctx, base_id)
                         if bp != ""
-                            return f"hua_list_add_val({bp}, {_emit_expr(ctx, args[0])})"
+                            return f"(hua_pend_push({_emit_expr(ctx, args[0])}), hua_list_add_pend({bp}))"
                         end
                     end
                     if mname == "pop" and args.len == 0
@@ -1229,7 +1930,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     if mname == "remove_at" and args.len == 1
                         bp = _emit_lval_ptr(ctx, base_id)
                         if bp != ""
-                            return f"hua_list_remove_at({bp}, ({_emit_expr(ctx, args[0])}).as.i)"
+                            return f"(hua_pend_push({_emit_expr(ctx, args[0])}), hua_list_remove_at_pend({bp}))"
                         end
                     end
                     if mname == "sorted"
@@ -1255,7 +1956,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             return f"hua_list_sorted_field({be}, \"{kf}\", {desc_s})"
                         end
                         if rfn != ""
-                            return f"hua_list_sorted_by_fn({be}, m_{ctx.mod_name}_rule_{rfn}, {desc_s})"
+                            return f"hua_list_sorted_by_fn({be}, {_cm(ctx.mod_name)}_rule_{rfn}, {desc_s})"
                         end
                         return f"hua_list_sorted({be}, {desc_s})"
                     end
@@ -1324,13 +2025,34 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
         when st.kind
             ast.SAssign(target, op, val) =>
                 out += f"{indent}size_t _tm_s_{sid} = hua_temp_mark();\n"
-                hrt = _hoist_expr_stmts(ctx, target, indent, true)
+                hrt = HoistRes("", ctx)
+                when ctx.prog.exprs[target].kind
+                    ast.EIndex(_, _) => hrt = HoistRes("", ctx)
+                    ast.EField(_, _) => hrt = HoistRes("", ctx)
+                    _ => hrt = _hoist_expr_stmts(ctx, target, indent, true)
+                end
                 hrv = _hoist_expr_stmts(hrt.ctx, val, indent, true)
                 ctx = hrv.ctx
                 out += hrt.pre
+                tix_h = _target_hoist(ctx, target, val, indent)
+                ctx = tix_h.ctx
+                out += tix_h.pre
                 out += hrv.pre
-                ve = _emit_expr(ctx, val)
                 tn = ctx.prog.exprs[target]
+                when tn.kind
+                    ast.EIdent(mvn) =>
+                        if op == "="
+                            mvid = _move_arg(ctx, val, mvn)
+                            if mvid >= 0
+                                ctx.hoisted[mvid] = f"hua_move(&v_{mvn})"
+                            end
+                        end
+                    _ => _ = 0
+                end
+                ve = _emit_expr(ctx, val)
+                if op == "="
+                    ve = _checked(ctx, val, tn.ty, ve)
+                end
                 when tn.kind
                     ast.EIdent(nm) =>
                         if op == "="
@@ -1346,11 +2068,11 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                                 out += f"{indent}HuaVal v_{nm} = hua_own({ve});\n"
                             end
                         else if op == "+="
-                            out += f"{indent}{{ HuaVal _nv = {ve}; if (v_{nm}.tag == HUA_INT) hua_set(&v_{nm}, hua_int(hua_iadd(v_{nm}.as.i, _nv.as.i))); else if (v_{nm}.tag == HUA_TEXT) hua_set(&v_{nm}, hua_text_cat(v_{nm}, _nv)); else hua_set(&v_{nm}, hua_float(hua_as_float(v_{nm}) + hua_as_float(_nv))); }}\n"
+                            out += f"{indent}{{ HuaVal _nv = {ve}; if (v_{nm}.tag == HUA_INT && _nv.tag == HUA_INT) hua_set(&v_{nm}, hua_int(hua_iadd(v_{nm}.as.i, _nv.as.i))); else if (v_{nm}.tag == HUA_TEXT) hua_set(&v_{nm}, hua_text_cat(v_{nm}, _nv)); else hua_set(&v_{nm}, hua_float(hua_as_float(v_{nm}) + hua_as_float(_nv))); }}\n"
                         else if op == "-="
-                            out += f"{indent}{{ HuaVal _nv = {ve}; if (v_{nm}.tag == HUA_INT) hua_set(&v_{nm}, hua_int(hua_isub(v_{nm}.as.i, _nv.as.i))); else hua_set(&v_{nm}, hua_float(hua_as_float(v_{nm}) - hua_as_float(_nv))); }}\n"
+                            out += f"{indent}{{ HuaVal _nv = {ve}; if (v_{nm}.tag == HUA_INT && _nv.tag == HUA_INT) hua_set(&v_{nm}, hua_int(hua_isub(v_{nm}.as.i, _nv.as.i))); else hua_set(&v_{nm}, hua_float(hua_as_float(v_{nm}) - hua_as_float(_nv))); }}\n"
                         else if op == "*="
-                            out += f"{indent}{{ HuaVal _nv = {ve}; if (v_{nm}.tag == HUA_INT) hua_set(&v_{nm}, hua_int(hua_imul(v_{nm}.as.i, _nv.as.i))); else hua_set(&v_{nm}, hua_float(hua_as_float(v_{nm}) * hua_as_float(_nv))); }}\n"
+                            out += f"{indent}{{ HuaVal _nv = {ve}; if (v_{nm}.tag == HUA_INT && _nv.tag == HUA_INT) hua_set(&v_{nm}, hua_int(hua_imul(v_{nm}.as.i, _nv.as.i))); else hua_set(&v_{nm}, hua_float(hua_as_float(v_{nm}) * hua_as_float(_nv))); }}\n"
                         else if op == "/="
                             out += f"{indent}hua_set(&v_{nm}, hua_float(hua_fdiv(hua_as_float(v_{nm}), hua_as_float({ve}))));\n"
                         end
@@ -1358,13 +2080,13 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                         fp = _emit_lval_ptr(ctx, target)
                         if fp != ""
                             if op == "="
-                                out += f"{indent}{{ HuaVal _nv = {ve}; HuaVal* _lp = {fp}; hua_set(_lp, _nv); }}\n"
+                                out += f"{indent}{{ HuaVal _nv = hua_clone({ve}); HuaVal* _lp = {fp}; hua_set(_lp, _nv); }}\n"
                             else if op == "+="
-                                out += f"{indent}{{ HuaVal _nv = {ve}; HuaVal* _lp = {fp}; if (_lp->tag == HUA_INT) hua_set(_lp, hua_int(hua_iadd(_lp->as.i, _nv.as.i))); else if (_lp->tag == HUA_TEXT) hua_set(_lp, hua_text_cat(*_lp, _nv)); else hua_set(_lp, hua_float(hua_as_float(*_lp) + hua_as_float(_nv))); }}\n"
+                                out += f"{indent}{{ HuaVal _nv = {ve}; HuaVal* _lp = {fp}; if (_lp->tag == HUA_INT && _nv.tag == HUA_INT) hua_set(_lp, hua_int(hua_iadd(_lp->as.i, _nv.as.i))); else if (_lp->tag == HUA_TEXT) hua_set(_lp, hua_text_cat(*_lp, _nv)); else hua_set(_lp, hua_float(hua_as_float(*_lp) + hua_as_float(_nv))); }}\n"
                             else if op == "-="
-                                out += f"{indent}{{ HuaVal _nv = {ve}; HuaVal* _lp = {fp}; if (_lp->tag == HUA_INT) hua_set(_lp, hua_int(hua_isub(_lp->as.i, _nv.as.i))); else hua_set(_lp, hua_float(hua_as_float(*_lp) - hua_as_float(_nv))); }}\n"
+                                out += f"{indent}{{ HuaVal _nv = {ve}; HuaVal* _lp = {fp}; if (_lp->tag == HUA_INT && _nv.tag == HUA_INT) hua_set(_lp, hua_int(hua_isub(_lp->as.i, _nv.as.i))); else hua_set(_lp, hua_float(hua_as_float(*_lp) - hua_as_float(_nv))); }}\n"
                             else if op == "*="
-                                out += f"{indent}{{ HuaVal _nv = {ve}; HuaVal* _lp = {fp}; if (_lp->tag == HUA_INT) hua_set(_lp, hua_int(hua_imul(_lp->as.i, _nv.as.i))); else hua_set(_lp, hua_float(hua_as_float(*_lp) * hua_as_float(_nv))); }}\n"
+                                out += f"{indent}{{ HuaVal _nv = {ve}; HuaVal* _lp = {fp}; if (_lp->tag == HUA_INT && _nv.tag == HUA_INT) hua_set(_lp, hua_int(hua_imul(_lp->as.i, _nv.as.i))); else hua_set(_lp, hua_float(hua_as_float(*_lp) * hua_as_float(_nv))); }}\n"
                             else if op == "/="
                                 out += f"{indent}{{ HuaVal _nv = {ve}; HuaVal* _lp = {fp}; hua_set(_lp, hua_float(hua_fdiv(hua_as_float(*_lp), hua_as_float(_nv)))); }}\n"
                             end
@@ -1374,9 +2096,9 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                         if bp != ""
                             ie = _emit_expr(ctx, idx_id)
                             if op == "="
-                                out += f"{indent}hua_index_set_ptr({bp}, {ie}, {ve});\n"
+                                out += f"{indent}{{ HuaVal _rv = hua_clone({ve}); hua_index_set_ptr({bp}, {ie}, _rv); }}\n"
                             else if op in ["+=", "-=", "*=", "/="]
-                                out += f"{indent}hua_index_op_assign_ptr({bp}, {ie}, \"{op}\", {ve});\n"
+                                out += f"{indent}{{ HuaVal _rv = {ve}; hua_index_op_assign_ptr({bp}, {ie}, \"{op}\", _rv); }}\n"
                             end
                         end
                     _ => _ = 0
@@ -1429,14 +2151,35 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
             ast.SIf(conds, branches, else_body) =>
                 cur_indent = indent
                 extra_closes = [Text]()
+                // A long chain is emitted flat: each later branch is `if (!_d) { ... }` at the same depth, instead of
+                // one more nested `else {` per branch (MSVC allows only 128 block levels).
+                flat = conds.len > 20
+                if flat
+                    out += f"{indent}bool _d_{sid} = false;\n"
+                end
                 each bi from 0..conds.len
                     hrc = HoistRes("", ctx)
-                    if bi == 0
+                    if flat
+                        if bi > 0
+                            out += f"{indent}if (!_d_{sid}) {{\n"
+                        else
+                            out += f"{indent}{{\n"
+                        end
+                        cur_indent = indent + "    "
+                        out += f"{cur_indent}size_t _tm_c_{sid}_{bi} = hua_temp_mark();\n"
+                        hrc = _hoist_expr_stmts(ctx, conds[bi], cur_indent, true)
+                        out += hrc.pre
+                        ce = _emit_expr(hrc.ctx, conds[bi])
+                        out += f"{cur_indent}bool _c_{sid}_{bi} = {_bool_of(hrc.ctx, conds[bi], ce)};\n"
+                        out += f"{cur_indent}hua_temp_sweep(_tm_c_{sid}_{bi});\n"
+                        out += f"{cur_indent}if (_c_{sid}_{bi}) {{\n"
+                        out += f"{cur_indent}    _d_{sid} = true;\n"
+                    else if bi == 0
                         out += f"{cur_indent}size_t _tm_c_{sid}_0 = hua_temp_mark();\n"
                         hrc = _hoist_expr_stmts(ctx, conds[0], cur_indent, true)
                         out += hrc.pre
                         ce = _emit_expr(hrc.ctx, conds[0])
-                        out += f"{cur_indent}bool _c_{sid}_0 = ({ce}).as.b;\n"
+                        out += f"{cur_indent}bool _c_{sid}_0 = {_bool_of(hrc.ctx, conds[0], ce)};\n"
                         out += f"{cur_indent}hua_temp_sweep(_tm_c_{sid}_0);\n"
                         out += f"{cur_indent}if (_c_{sid}_0) {{\n"
                     else
@@ -1447,7 +2190,7 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                         hrc = _hoist_expr_stmts(ctx, conds[bi], cur_indent, true)
                         out += hrc.pre
                         ce = _emit_expr(hrc.ctx, conds[bi])
-                        out += f"{cur_indent}bool _c_{sid}_{bi} = ({ce}).as.b;\n"
+                        out += f"{cur_indent}bool _c_{sid}_{bi} = {_bool_of(hrc.ctx, conds[bi], ce)};\n"
                         out += f"{cur_indent}hua_temp_sweep(_tm_c_{sid}_{bi});\n"
                         out += f"{cur_indent}if (_c_{sid}_{bi}) {{\n"
                     end
@@ -1459,9 +2202,17 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                         out += _emit_drop_scope(sub.ctx.scopes[sub.ctx.scopes.len - 1], cur_indent + "    ")
                     end
                     out += f"{cur_indent}}}\n"
+                    if flat
+                        out += f"{indent}}}\n"
+                    end
                 end
                 if else_body.len > 0
-                    out += f"{cur_indent}else {{\n"
+                    if flat
+                        out += f"{indent}if (!_d_{sid}) {{\n"
+                        cur_indent = indent
+                    else
+                        out += f"{cur_indent}else {{\n"
+                    end
                     ectx = ctx
                     ectx.scopes.add([Text]())
                     sub = _emit_block(ectx, else_body, cur_indent + "    ", last)
@@ -1483,7 +2234,7 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                 out += f"{indent}while (true) {{\n"
                 out += f"{indent}    size_t _tm_w_{sid} = hua_temp_mark();\n"
                 out += hrw.pre
-                out += f"{indent}    bool _wc_{sid} = ({ce}).as.b;\n"
+                out += f"{indent}    bool _wc_{sid} = {_bool_of(hrw.ctx, cond, ce)};\n"
                 out += f"{indent}    hua_temp_sweep(_tm_w_{sid});\n"
                 out += f"{indent}    if (!_wc_{sid}) break;\n"
                 wctx = hrw.ctx
@@ -1501,16 +2252,28 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                 out += f"{indent}{{\n"
                 out += f"{indent}    size_t _tm_e_{sid} = hua_temp_mark();\n"
                 out += hre.pre
-                ie = _emit_expr(ctx, iter)
-                out += f"{indent}    HuaVal _it_raw_{sid} = {ie};\n"
-                out += f"{indent}    HuaVal v__it_{sid} = hua_own((_it_raw_{sid}.tag == HUA_TEXT ? hua_text_chars(_it_raw_{sid}) : (_it_raw_{sid}.tag == HUA_MAP ? hua_map_keys(_it_raw_{sid}) : _it_raw_{sid})));\n"
-                out += f"{indent}    hua_temp_sweep(_tm_e_{sid});\n"
-                out += f"{indent}    for (int64_t _idx_{sid} = 0; _idx_{sid} < hua_list_len(v__it_{sid}); _idx_{sid}++) {{\n"
-                out += f"{indent}        size_t _tm_i_{sid} = hua_temp_mark();\n"
-                out += f"{indent}        HuaVal v_{vname} = hua_own(hua_list_at(v__it_{sid}, _idx_{sid}));\n"
-                out += f"{indent}        hua_temp_sweep(_tm_i_{sid});\n"
+                rparts = _range_parts(ctx.prog, iter)
+                if rparts.len == 2
+                    rlo = _emit_expr(ctx, rparts[0])
+                    rhi = _emit_expr(ctx, rparts[1])
+                    out += f"{indent}    int64_t _rlo_{sid} = {_int_of(ctx, rparts[0], rlo)};\n"
+                    out += f"{indent}    int64_t _rhi_{sid} = {_int_of(ctx, rparts[1], rhi)};\n"
+                    out += f"{indent}    HuaVal it_{sid} = hua_nothing();\n"
+                    out += f"{indent}    hua_temp_sweep(_tm_e_{sid});\n"
+                    out += f"{indent}    for (int64_t _idx_{sid} = _rlo_{sid}; _idx_{sid} < _rhi_{sid}; _idx_{sid}++) {{\n"
+                    out += f"{indent}        HuaVal v_{vname} = hua_int(_idx_{sid});\n"
+                else
+                    ie = _emit_expr(ctx, iter)
+                    out += f"{indent}    HuaVal _it_raw_{sid} = {ie};\n"
+                    out += f"{indent}    HuaVal it_{sid} = hua_own((_it_raw_{sid}.tag == HUA_TEXT ? hua_text_chars(_it_raw_{sid}) : (_it_raw_{sid}.tag == HUA_MAP ? hua_map_keys(_it_raw_{sid}) : hua_iter_list(_it_raw_{sid}))));\n"
+                    out += f"{indent}    hua_temp_sweep(_tm_e_{sid});\n"
+                    out += f"{indent}    for (int64_t _idx_{sid} = 0; _idx_{sid} < hua_list_len(it_{sid}); _idx_{sid}++) {{\n"
+                    out += f"{indent}        size_t _tm_i_{sid} = hua_temp_mark();\n"
+                    out += f"{indent}        HuaVal v_{vname} = hua_own(hua_list_at(it_{sid}, _idx_{sid}));\n"
+                    out += f"{indent}        hua_temp_sweep(_tm_i_{sid});\n"
+                end
                 inner_ctx = ctx
-                inner_ctx.scopes.add([f"_it_{sid}"])
+                inner_ctx.scopes.add([f"@it_{sid}"])
                 inner_ctx.scopes.add([vname])
                 inner_ctx.locals.add(vname)
                 inner_ctx.loop_depths.add(inner_ctx.scopes.len - 1)
@@ -1520,7 +2283,7 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                     out += _emit_drop_scope(sub.ctx.scopes[sub.ctx.scopes.len - 1], indent + "        ")
                 end
                 out += f"{indent}    }}\n"
-                out += f"{indent}    hua_drop(v__it_{sid});\n"
+                out += f"{indent}    hua_drop(it_{sid});\n"
                 out += f"{indent}}}\n"
             ast.SWhen(head, arms) =>
                 hrh = _hoist_expr_stmts(ctx, head, indent, true)
@@ -1529,10 +2292,19 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                 out += f"{indent}    size_t _tm_h_{sid} = hua_temp_mark();\n"
                 out += hrh.pre
                 he = _emit_expr(ctx, head)
-                out += f"{indent}    HuaVal v__wh_{sid} = hua_own({he});\n"
+                out += f"{indent}    HuaVal w_{sid} = hua_own({he});\n"
                 out += f"{indent}    hua_temp_sweep(_tm_h_{sid});\n"
+                long_pat = false
+                each la from arms
+                    if la.pat_mod == "STR" and la.pat_name.len > BIG_LIT
+                        long_pat = true
+                    end
+                end
+                if long_pat
+                    out += f"{indent}    const char* pp_{sid} = NULL;\n"
+                end
                 wh_ctx = ctx
-                wh_ctx.scopes.add([f"_wh_{sid}"])
+                wh_ctx.scopes.add([f"@w_{sid}"])
                 each ai from 0..arms.len
                     arm = arms[ai]
                     kw = "if"
@@ -1544,42 +2316,63 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                     bind_inits = [Text]()
                     if arm.pat_name == "_"
                         cond = "true"
+                    else if arm.pat_mod == "STR" and arm.pat_name.len > BIG_LIT
+                        // a long pattern is compared piece by piece: MSVC refuses one C literal over about 16,000 bytes
+                        cond = f"w_{sid}.tag == HUA_TEXT && (pp_{sid} = w_{sid}.as.t"
+                        ppos = 0
+                        while ppos < arm.pat_name.len
+                            pstop = ppos + BIG_LIT
+                            if pstop > arm.pat_name.len
+                                pstop = arm.pat_name.len
+                            end
+                            cond += f", pp_{sid} = hua_eat(pp_{sid}, \"{_esc_c(arm.pat_name[ppos..pstop])}\")"
+                            ppos = pstop
+                        end
+                        cond += f", hua_eat_end(pp_{sid}))"
                     else if arm.pat_mod == "STR"
-                        cond = f"v__wh_{sid}.tag == HUA_TEXT && strcmp(v__wh_{sid}.as.t, \"{_esc_c(arm.pat_name)}\") == 0"
+                        cond = f"w_{sid}.tag == HUA_TEXT && strcmp(w_{sid}.as.t, \"{_esc_c(arm.pat_name)}\") == 0"
                     else if arm.pat_mod == "INT"
-                        cond = f"v__wh_{sid}.tag == HUA_INT && v__wh_{sid}.as.i == {arm.pat_name}LL"
+                        pat_lit = f"{arm.pat_name}LL"
+                        if arm.pat_name == "-9223372036854775808"
+                            pat_lit = "(-9223372036854775807LL - 1)"
+                        end
+                        cond = f"w_{sid}.tag == HUA_INT && w_{sid}.as.i == {pat_lit}"
                     else if arm.pat_mod == "BOOL"
-                        cond = f"v__wh_{sid}.tag == HUA_BOOL && v__wh_{sid}.as.b == {arm.pat_name}"
+                        cond = f"w_{sid}.tag == HUA_BOOL && w_{sid}.as.b == {arm.pat_name}"
                     else if arm.pat_name == "Pass"
-                        cond = f"v__wh_{sid}.tag == HUA_RES && v__wh_{sid}.as.res.ok"
+                        cond = f"w_{sid}.tag == HUA_RES && w_{sid}.as.res.ok"
                         if arm.pat_binds.len > 0 and arm.pat_binds[0] != "_" and arm.pat_binds[0] != ""
                             bn0 = arm.pat_binds[0]
                             bind_names.add(bn0)
-                            bind_inits.add(f"HuaVal v_{bn0} = hua_own(*v__wh_{sid}.as.res.val);")
+                            bind_inits.add(f"HuaVal v_{bn0} = hua_own(*w_{sid}.as.res.val);")
                         end
                     else if arm.pat_name == "Fail"
-                        cond = f"v__wh_{sid}.tag == HUA_RES && !v__wh_{sid}.as.res.ok"
+                        cond = f"w_{sid}.tag == HUA_RES && !w_{sid}.as.res.ok"
                         if arm.pat_binds.len > 0 and arm.pat_binds[0] != "_" and arm.pat_binds[0] != ""
                             bn0 = arm.pat_binds[0]
                             bind_names.add(bn0)
-                            bind_inits.add(f"HuaVal v_{bn0} = hua_own(*v__wh_{sid}.as.res.val);")
+                            bind_inits.add(f"HuaVal v_{bn0} = hua_own(*w_{sid}.as.res.val);")
                         end
                     else if arm.pat_name == "Hold"
-                        cond = f"v__wh_{sid}.tag == HUA_OPT && v__wh_{sid}.as.opt.has"
+                        cond = f"w_{sid}.tag == HUA_OPT && w_{sid}.as.opt.has"
                         if arm.pat_binds.len > 0 and arm.pat_binds[0] != "_" and arm.pat_binds[0] != ""
                             bn0 = arm.pat_binds[0]
                             bind_names.add(bn0)
-                            bind_inits.add(f"HuaVal v_{bn0} = hua_own(*v__wh_{sid}.as.opt.inner);")
+                            bind_inits.add(f"HuaVal v_{bn0} = hua_own(*w_{sid}.as.opt.inner);")
                         end
                     else if arm.pat_name == "Absent"
-                        cond = f"v__wh_{sid}.tag == HUA_OPT && !v__wh_{sid}.as.opt.has"
+                        cond = f"w_{sid}.tag == HUA_OPT && !w_{sid}.as.opt.has"
                     else
-                        cond = f"v__wh_{sid}.tag == HUA_DATA && strcmp(v__wh_{sid}.as.d->name, \"{arm.pat_name}\") == 0"
+                        rt_name = arm.pat_name
+                        if arm.pat_mod == "fs" or arm.pat_mod == "ai" or arm.pat_mod == "regex"
+                            rt_name = f"{arm.pat_mod}.{arm.pat_name}"
+                        end
+                        cond = f"w_{sid}.tag == HUA_DATA && strcmp(w_{sid}.as.d->name, \"{rt_name}\") == 0"
                         each bi from 0..arm.pat_binds.len
                             bname = arm.pat_binds[bi]
                             if bname != "_" and bname != ""
                                 bind_names.add(bname)
-                                bind_inits.add(f"HuaVal v_{bname} = hua_own(v__wh_{sid}.as.d->fields[{bi}]);")
+                                bind_inits.add(f"HuaVal v_{bname} = hua_own(w_{sid}.as.d->fields[{bi}]);")
                             end
                         end
                     end
@@ -1601,7 +2394,7 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                     end
                     out += f"{indent}    }}\n"
                 end
-                out += f"{indent}    hua_drop(v__wh_{sid});\n"
+                out += f"{indent}    hua_drop(w_{sid});\n"
                 out += f"{indent}}}\n"
         end
     end
@@ -1618,7 +2411,7 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text) Text
 
     each m from bundle.modules
         each k from m.prog.consts
-            out += f"static HuaVal m_{m.name}_g_{k.name};\n"
+            out += f"static HuaVal {_cm(m.name)}_g_{k.name};\n"
         end
     end
     out += "\n"
@@ -1635,10 +2428,23 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text) Text
             if pstr == ""
                 pstr = "void"
             end
-            out += f"static HuaVal m_{m.name}_rule_{r.name}({pstr});\n"
+            out += f"static HuaVal {_cm(m.name)}_rule_{r.name}({pstr});\n"
         end
     end
     out += "\n"
+
+    each m from bundle.modules
+        each bi from 0..m.prog.exprs.len
+            bnode = m.prog.exprs[bi]
+            when bnode.kind
+                ast.EStr(bs) =>
+                    if bs.len > BIG_LIT
+                        out += _emit_big_lit_fn(f"{_cm(m.name)}_big_{bi}", bs)
+                    end
+                _ => _ = 0
+            end
+        end
+    end
 
     each m from bundle.modules
         each r from m.prog.rules
@@ -1654,15 +2460,23 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text) Text
             if pstr == ""
                 pstr = "void"
             end
-            out += f"static HuaVal m_{m.name}_rule_{r.name}({pstr}) {{\n"
+            out += f"static HuaVal {_cm(m.name)}_rule_{r.name}({pstr}) {{\n"
             out += "    size_t _tm_fn = hua_temp_mark();\n"
             pscope = [Text]()
+            each pm from r.params
+                if pm.name != "sys"
+                    wm = _want_macro(pm.ty)
+                    if wm != ""
+                        out += f"    {wm}(v_{pm.name});\n"
+                    end
+                end
+            end
             each ln from locals
                 pscope.add(ln)
-                out += f"    (void)hua_own(v_{ln});\n"
+                out += f"    hua_adopt(&v_{ln});\n"
             end
             tail = r.ret_ty != "Nothing" or r.err_ty != ""
-            ctx = EmitCtx(m.name, m.prog, mods, locals, r.err_ty != "", r.ret_ty, {Int: Text}(), [pscope], [Int]())
+            ctx = EmitCtx(m.name, m.prog, mods, locals, r.err_ty != "", r.ret_ty, {Int: Text}(), [pscope], [Int](), _wide_names(m.prog, r.body, _int_params(r)))
             blk = _emit_block(ctx, r.body, "    ", tail)
             out += blk.code
             if not _block_ends_with_jump(m.prog, r.body, tail)
@@ -1681,20 +2495,20 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text) Text
     out += "int main(int argc, char** argv) {\n"
     out += "    hua_sys_init(argc, argv);\n"
     each m from bundle.modules
-        ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int]())
+        ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text]())
         each k from m.prog.consts
             out += "    {\n        size_t _tm_k = hua_temp_mark();\n"
             hrk = _hoist_expr_stmts(ctx, k.expr_id, "        ", false)
             ctx = hrk.ctx
             out += hrk.pre
-            out += f"        m_{m.name}_g_{k.name} = hua_immortal({_emit_expr(ctx, k.expr_id)});\n"
+            out += f"        {_cm(m.name)}_g_{k.name} = hua_immortal({_emit_expr(ctx, k.expr_id)});\n"
             out += "        hua_temp_sweep(_tm_k);\n    }\n"
         end
     end
 
     if mode == "test"
         each m from bundle.modules
-            ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int]())
+            ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text]())
             each t from m.prog.tests
                 out += "    {\n        size_t _tm_t = hua_temp_mark();\n"
                 when m.prog.exprs[t.expr_id].kind
@@ -1738,7 +2552,7 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text) Text
         if has_main
             out += "    int _ec = 0;\n"
             out += "    {\n        size_t _tm_m = hua_temp_mark();\n"
-            out += f"        HuaVal _res = m_{entry.name}_rule_main();\n"
+            out += f"        HuaVal _res = {_cm(entry.name)}_rule_main();\n"
             out += "        if (_res.tag == HUA_RES && !_res.as.res.ok) { hua_sys_warn(*_res.as.res.val); _ec = 1; }\n"
             out += "        hua_temp_sweep(_tm_m);\n    }\n"
             out += "    hua_rt_check_leaks();\n"

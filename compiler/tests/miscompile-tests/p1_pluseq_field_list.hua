@@ -1,0 +1,8 @@
+data D
+    xs [Int]
+end
+rule main(sys)
+    d = D([1, 2])
+    d.xs += [3, 4]
+    sys.print(f"{d.xs}")
+end

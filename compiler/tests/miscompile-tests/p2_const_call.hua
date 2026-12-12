@@ -1,0 +1,8 @@
+rule f() Int
+    41
+end
+A = f()
+rule g() Int
+    A
+end
+>> g() == 41

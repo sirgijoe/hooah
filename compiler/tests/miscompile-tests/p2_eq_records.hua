@@ -1,0 +1,9 @@
+data A
+    n Int
+end
+data B
+    n Int
+end
+rule f(a A, b B) Bool
+    a == b
+end

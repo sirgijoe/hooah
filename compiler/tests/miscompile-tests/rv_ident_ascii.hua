@@ -1,0 +1,4 @@
+rule main(sys)
+    😀 = 1
+    sys.out.print(f"{😀}")
+end

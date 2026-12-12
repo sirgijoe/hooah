@@ -1,0 +1,13 @@
+// .round, .fixed, .floor and .ceil work on an Int as well as a Float.
+rule _a() Text
+    n = 5
+    n.round(1).fixed(2)
+end
+
+rule _b() Int
+    n = 7
+    n.floor + n.ceil
+end
+
+>> _a() == "5.00"
+>> _b() == 14

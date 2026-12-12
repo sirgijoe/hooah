@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (csv.emit(5)); from the S4 sweep
+rule go() Text
+    v = csv.emit(5)
+    f"{v}"
+end
+>> go() == "__never__"

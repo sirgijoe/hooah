@@ -1,0 +1,5 @@
+rule main(sys)
+    x = json.parse("[1]").or(0.5)
+    y = x * 2.0
+    sys.out.print(f"{y}")
+end

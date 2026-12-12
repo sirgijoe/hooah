@@ -1,0 +1,4 @@
+rule main(sys)
+    z = 0.0
+    sys.out.print(f"{0.0 / z}")
+end

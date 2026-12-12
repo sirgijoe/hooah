@@ -1,0 +1,18 @@
+use proc
+use http
+use regex
+
+>> smoke_check(proc.fake({"ping": "ready 10ms"}), http.fake({"https://app.test/ok": "healthy"}), "ping", "https://app.test/ok") == Pass("ready|healthy")
+>> smoke_check(proc.fake({"ping": "down"}), http.fake({"https://app.test/ok": "healthy"}), "ping", "https://app.test/ok").is_fail
+rule smoke_check(runner proc.Runner, client http.Client, cmd Text, url Text) Text fails Text
+    pr = runner.run(cmd)?
+    ready = regex.matches("ready", pr.stdout).or_err("bad pattern")?
+    if not pr.ok or not ready
+        return Fail("service process not ready")
+    end
+    hr = client.get(url)?
+    if not hr.ok
+        return Fail(f"http {hr.status}")
+    end
+    Pass(f"ready|{hr.body.trim}")
+end

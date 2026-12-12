@@ -1,0 +1,40 @@
+// fs_scope_denied.hua: a folder-scoped file handle (files.read_only(dir)) that is asked for a path outside its folder
+// answers Fail(fs.Denied(path)), a value the program can handle; it never ends the program with a fault.
+
+rule _is_denied(e fs.Error) Bool
+    when e
+        fs.Denied(_) => true
+        _ => false
+    end
+end
+
+rule _read(files fs.Files, p Text) Bool
+    ro = files.read_only("sub")
+    when ro.read(p)
+        Pass(_) => false
+        Fail(e) => _is_denied(e)
+    end
+end
+
+>> _read(fs.fake({"sub/a.txt": "A", "x": "X"}), "../x")
+>> _read(fs.fake({"sub/a.txt": "A", "x": "X"}), "/etc/passwd")
+>> _read(fs.fake({"sub/a.txt": "A", "x": "X"}), "d/../../x")
+>> not _read(fs.fake({"sub/a.txt": "A", "x": "X"}), "a.txt")
+
+rule _exists(files fs.Files) Bool
+    ro = files.read_only("sub")
+    ro.exists("../x")
+end
+
+>> not _exists(fs.fake({"x": "X"}))
+
+rule _list(files fs.Files) Bool
+    ro = files.read_only("sub")
+    r = ro.list("../..")
+    when r
+        Pass(_) => false
+        Fail(e) => _is_denied(e)
+    end
+end
+
+>> _list(fs.fake({"x": "X"}))

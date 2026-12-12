@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (fs.fake({"a": "1"}).list()); from the S4 sweep
+rule go() Text
+    v = fs.fake({"a": "1"}).list()
+    f"{v}"
+end
+>> go() == "__never__"

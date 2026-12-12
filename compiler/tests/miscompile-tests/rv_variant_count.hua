@@ -1,0 +1,8 @@
+choice C
+    A(n Int)
+    B
+end
+rule main(sys)
+    c = A(1, 2)
+    sys.out.print("x")
+end

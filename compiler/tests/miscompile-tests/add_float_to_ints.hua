@@ -1,0 +1,7 @@
+// must be rejected: a Float added to a list of Int
+rule f() Int
+    xs = [1, 2]
+    xs.add(2.5)
+    xs.len
+end
+>> f() == 3

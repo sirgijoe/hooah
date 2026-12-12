@@ -1,0 +1,28 @@
+data Point
+    x Int
+    y Int
+end
+choice Mode
+    Fast
+    Slow(n Int)
+end
+HOUR = 3600
+DAY = 24 * HOUR
+NEG = -5
+RATE = 0.25
+NAMES = ["a", "b"]
+LOOKUP = {"k": [1, 2]}
+ORIGIN = Point(0, 0)
+START = Slow(3)
+GREETING = "hi"
+rule g() Int
+    DAY + NEG + ORIGIN.x + NAMES.len + LOOKUP["k"].len + GREETING.len
+end
+rule slow() Bool
+    when START
+        Slow(n) => n == 3
+        Fast => false
+    end
+end
+>> g() == 86400 - 5 + 0 + 2 + 2 + 2
+>> slow()

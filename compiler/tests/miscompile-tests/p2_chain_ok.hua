@@ -1,0 +1,20 @@
+rule inside(i Int, n Int) Bool
+    0 <= i < n
+end
+rule down(a Int, b Int, c Int) Bool
+    a > b >= c
+end
+rule paren(a Int) Bool
+    (a < 5) == true
+end
+rule eqs(a Int, b Int) Bool
+    a == b
+end
+>> inside(2, 5)
+>> not inside(5, 5)
+>> not inside(-1, 5)
+>> down(3, 2, 2)
+>> not down(3, 3, 2)
+>> paren(1)
+>> not paren(9)
+>> eqs(4, 4)

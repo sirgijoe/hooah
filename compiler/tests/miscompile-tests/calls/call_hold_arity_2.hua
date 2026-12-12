@@ -1,0 +1,5 @@
+// must be rejected: Hold with two values
+rule go() Int?
+    Hold(1, 2)
+end
+>> go().is_hold

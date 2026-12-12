@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (json.emit()); from the S4 sweep
+rule go() Text
+    v = json.emit()
+    f"{v}"
+end
+>> go() == "__never__"

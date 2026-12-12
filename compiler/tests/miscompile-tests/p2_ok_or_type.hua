@@ -1,0 +1,8 @@
+rule f() Int fails Int
+    o = Hold(1)
+    x = o.ok_or("bad")?
+    Pass(x)
+end
+rule main(sys)
+    _ = f()
+end

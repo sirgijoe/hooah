@@ -1,0 +1,9 @@
+rule bad() Int fails Text
+    Pass("not an int")
+end
+rule main(sys)
+    when bad()
+        Pass(v) => sys.out.print(f"{v + 1}")
+        Fail(e) => sys.out.print("fail")
+    end
+end

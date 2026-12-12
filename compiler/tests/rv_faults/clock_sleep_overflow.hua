@@ -1,0 +1,7 @@
+use time
+
+rule main(sys)
+    clock = time.fake_clock(9223372036854775807)
+    clock.sleep(10)
+    sys.out.print(f"{clock.now_ms}")
+end

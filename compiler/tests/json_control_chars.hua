@@ -1,0 +1,8 @@
+rule roundtrip() Bool
+    t = json.parse<Text>("\"a\\u0001b\\u001fc\"").or("?")
+    e = json.emit(t)
+    e.len == 17 and json.parse<Text>(e).or("?") == t
+end
+
+>> roundtrip() == true
+>> json.emit(json.parse<Text>("\"x\\u0007y\"").or("?")) == "\"x\\u0007y\""

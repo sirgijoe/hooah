@@ -1,0 +1,76 @@
+// each over a..b counts without building a list: break, continue, return, nesting, empty ranges
+>> () == true
+rule t_sum() Bool
+    total = 0
+    each i from 0..10
+        total = total + i
+    end
+    total == 45
+end
+
+>> () == true
+rule t_empty() Bool
+    n = 0
+    each i from 5..5
+        n = n + 1
+    end
+    each i from 7..3
+        n = n + 1
+    end
+    n == 0
+end
+
+>> () == true
+rule t_break_continue() Bool
+    total = 0
+    each i from 0..100
+        if i % 2 == 1
+            continue
+        end
+        if i > 10
+            break
+        end
+        total = total + i
+    end
+    total == 30
+end
+
+rule _first_over(limit Int) Int
+    each i from 1..1000
+        if i * i > limit
+            return i
+        end
+    end
+    0
+end
+
+>> () == true
+rule t_return() Bool
+    _first_over(50) == 8 and _first_over(1000000) == 0
+end
+
+>> () == true
+rule t_nested() Bool
+    names = ["a", "b"]
+    out = ""
+    each i from 0..names.len
+        each j from i..names.len
+            out = out + f"{names[i]}{names[j]},"
+        end
+    end
+    out == "aa,ab,bb,"
+end
+
+>> () == true
+rule t_bounds_once() Bool
+    n = 3
+    count = 0
+    each i from 0..n
+        n = n + 1
+        count = count + 1
+    end
+    count == 3 and n == 6
+end
+
+rule main(sys)
+end

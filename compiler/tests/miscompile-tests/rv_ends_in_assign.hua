@@ -1,0 +1,6 @@
+rule g(x Int) Int
+    y = x
+end
+rule main(sys)
+    sys.out.print(f"{g(1)}")
+end

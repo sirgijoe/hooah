@@ -1,0 +1,9 @@
+rule sum(xs [Int]) Int
+    xs.sum
+end
+rule go(t Text) Int
+    sum(json.parse(t).or([]))
+end
+rule main(sys)
+    sys.print(f"{go("[1, \"a\", 3]")}")
+end

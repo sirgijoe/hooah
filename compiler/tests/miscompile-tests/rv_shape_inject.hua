@@ -1,0 +1,8 @@
+use json
+
+rule try_it() Bool
+    r = json.parse<"\"); printf(\"pwn\\n\"); (\"">("{}")
+    r.is_fail or r.is_pass
+end
+
+>> try_it()

@@ -1,0 +1,14 @@
+rule t_dd() Bool
+    files = fs.fake({})
+    r = files.make_dir("d/../a.txt")
+    files.exists("a.txt") == false and files.list("d").is_pass
+end
+
+rule t_plain() Bool
+    files = fs.fake({})
+    _ = files.make_dir("x/y/z")
+    files.list("x/y").is_pass
+end
+
+>> t_plain() == true
+>> t_dd() == true

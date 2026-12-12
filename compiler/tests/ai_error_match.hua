@@ -1,0 +1,17 @@
+choice Mood
+    Happy
+    Sad
+end
+
+rule ask_it(m ai.Model) Text
+    when m.ask<Mood>("how")
+        Pass(v) => "ok"
+        Fail(e) => when e
+            ai.Unavailable(why) => "unavailable " + why
+            ai.BadReply(why, reply) => "bad " + why + " [" + reply + "]"
+        end
+    end
+end
+
+>> ask_it(ai.fake(["meh"])) == "bad unexpected choice variant [meh]"
+>> ask_it(ai.fake([])) == "unavailable no model reply"

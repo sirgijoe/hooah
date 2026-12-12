@@ -1,0 +1,6 @@
+data Hold
+    n Int
+end
+rule g(h Hold) Int
+    h.n
+end

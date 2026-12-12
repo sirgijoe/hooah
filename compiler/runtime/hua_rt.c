@@ -14,6 +14,8 @@
 #include <windows.h>
 #include <winhttp.h>
 #include <shellapi.h>
+#include <io.h>
+#include <fcntl.h>
 #include <commdlg.h>
 #include <shlobj.h>
 #pragma comment(lib, "shell32.lib")
@@ -27,6 +29,7 @@
 BOOLEAN WINAPI SystemFunction036(PVOID RandomBuffer, ULONG RandomBufferLength);
 #else
 #include <sys/wait.h>
+#include <sys/resource.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <dirent.h>
@@ -36,7 +39,18 @@ BOOLEAN WINAPI SystemFunction036(PVOID RandomBuffer, ULONG RandomBufferLength);
 #include <mach-o/dyld.h>
 #endif
 #include <poll.h>
+#include <sys/syscall.h>
 #endif
+
+
+/* ASCII-only character classes: never locale dependent, never true for bytes >= 0x80 */
+static int hua_isspace_a(int c) { return c == ' ' || (c >= 9 && c <= 13); }
+static int hua_isdigit_a(int c) { return c >= '0' && c <= '9'; }
+static int hua_isalpha_a(int c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+static int hua_isalnum_a(int c) { return hua_isalpha_a(c) || hua_isdigit_a(c); }
+static int hua_isxdigit_a(int c) { return hua_isdigit_a(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+static int hua_tolower_a(int c) { return (c >= 'A' && c <= 'Z') ? c + 32 : c; }
+static int hua_toupper_a(int c) { return (c >= 'a' && c <= 'z') ? c - 32 : c; }
 
 static int64_t g_live_allocs = 0;
 static int64_t g_immortal_allocs = 0;
@@ -132,6 +146,132 @@ void hua_fault(const char* code, const char* msg) {
     exit(1);
 }
 
+/* Runtime tag checks: typed code trusts the kind of every value it holds, but a value that came from untyped JSON
+   (json.parse without <T>) can be of any kind. Where such a value reaches a typed operation, the program stops with
+   "fault[R813]: expected Int, found Text" instead of reading the wrong member of the value (garbage or a crash). */
+static const char* tag_kind_name(HuaVal v) {
+    switch (v.tag) {
+        case HUA_NOTHING: return "Nothing";
+        case HUA_INT: return "Int";
+        case HUA_FLOAT: return "Float";
+        case HUA_BOOL: return "Bool";
+        case HUA_TEXT: return "Text";
+        case HUA_LIST: return "a list";
+        case HUA_MAP: return "a map";
+        case HUA_OPT: return "an option";
+        case HUA_RES: return "a result";
+        case HUA_DATA: return "a record";
+        case HUA_CAP: return "a capability";
+    }
+    return "a value of another kind";
+}
+
+void hua_tag_fault(const char* want, HuaVal got) {
+    char msg[160];
+    snprintf(msg, sizeof msg, "expected %s, found %s", want, tag_kind_name(got));
+    hua_fault("R813", msg);
+}
+
+HuaVal hua_want_int(HuaVal v) { if (v.tag != HUA_INT) hua_tag_fault("Int", v); return v; }
+HuaVal hua_want_text(HuaVal v) { if (v.tag != HUA_TEXT || !v.as.t) hua_tag_fault("Text", v); return v; }
+HuaVal hua_want_bool(HuaVal v) { if (v.tag != HUA_BOOL) hua_tag_fault("Bool", v); return v; }
+HuaVal hua_want_list(HuaVal v) { if (v.tag != HUA_LIST || !v.as.l) hua_tag_fault("a list", v); return v; }
+HuaVal hua_want_map(HuaVal v) { if (v.tag != HUA_MAP || !v.as.m) hua_tag_fault("a map", v); return v; }
+HuaVal hua_want_float(HuaVal v) {   /* an Int is accepted and becomes a Float, as in json.parse<T> */
+    if (v.tag == HUA_INT) return hua_float((double)v.as.i);
+    if (v.tag != HUA_FLOAT) hua_tag_fault("Float", v);
+    return v;
+}
+/* the list an `each` walks: a number or Bool (an untyped JSON value of the wrong kind) is a fault, not an empty loop */
+HuaVal hua_iter_list(HuaVal v) {
+    if (v.tag == HUA_INT || v.tag == HUA_FLOAT || v.tag == HUA_BOOL) hua_tag_fault("a list, map or Text", v);
+    return v;
+}
+#define NEED_TEXT(v) do { if ((v).tag != HUA_TEXT || !(v).as.t) hua_tag_fault("Text", (v)); } while (0)
+#define NEED_LIST(v) do { if ((v).tag != HUA_LIST || !(v).as.l) hua_tag_fault("a list", (v)); } while (0)
+#define NEED_MAP(v) do { if ((v).tag != HUA_MAP || !(v).as.m) hua_tag_fault("a map", (v)); } while (0)
+#define NEED_INT(v) do { if ((v).tag != HUA_INT) hua_tag_fault("Int", (v)); } while (0)
+
+/* hua_check_shape(v, "[Int]"): the elements of an untyped list or map (json.parse without <T>) must have the kind the
+   parameter's type names; an Int where a Float is wanted is converted. Names it does not know (records, choices,
+   capabilities) are not checked. Used only where the value's static type was unknown. */
+static const char* sh_end(const char* t) {
+    const char* p = t;
+    if (*p == '[' || *p == '{') {
+        int depth = 0;
+        for (; *p; p++) {
+            if (*p == '[' || *p == '{') depth++;
+            else if (*p == ']' || *p == '}') { depth--; if (depth == 0) { p++; break; } }
+        }
+    } else {
+        while ((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_' || *p == '.') p++;
+    }
+    while (*p == '?') p++;
+    return p;
+}
+
+static HuaVal sh_conv(HuaVal v, const char* t, const char* te) {
+    size_t n = (size_t)(te - t);
+    if (n > 0 && t[n - 1] == '?') {
+        if (v.tag == HUA_NOTHING || (v.tag == HUA_OPT && !v.as.opt.has)) return v;
+        if (v.tag == HUA_OPT) return v;
+        n--;
+        te = t + n;
+    }
+    if (n == 3 && strncmp(t, "Int", 3) == 0) { if (v.tag != HUA_INT) hua_tag_fault("Int", v); return v; }
+    if (n == 5 && strncmp(t, "Float", 5) == 0) {
+        if (v.tag == HUA_INT) return hua_float((double)v.as.i);
+        if (v.tag != HUA_FLOAT) hua_tag_fault("Float", v);
+        return v;
+    }
+    if (n == 4 && strncmp(t, "Text", 4) == 0) { if (v.tag != HUA_TEXT) hua_tag_fault("Text", v); return v; }
+    if (n == 4 && strncmp(t, "Bool", 4) == 0) { if (v.tag != HUA_BOOL) hua_tag_fault("Bool", v); return v; }
+    if (n >= 2 && t[0] == '[' && te[-1] == ']') {
+        if (v.tag != HUA_LIST || !v.as.l) hua_tag_fault("a list", v);
+        const char* et = t + 1;
+        const char* ee = te - 1;
+        HuaVal out = hua_list_new();
+        for (int64_t i = 0; i < v.as.l->len; i++) hua_list_add(&out, sh_conv(v.as.l->items[i], et, ee));
+        return out;
+    }
+    if (n >= 2 && t[0] == '{' && te[-1] == '}') {
+        if (v.tag != HUA_MAP || !v.as.m) hua_tag_fault("a map", v);
+        const char* kt = t + 1;
+        const char* ke = sh_end(kt);
+        const char* vt = ke;
+        while (*vt == ':' || *vt == ' ') vt++;
+        const char* ve = te - 1;
+        HuaVal out = hua_map_new();
+        for (int64_t i = 0; i < v.as.m->len; i++) {
+            HuaVal k = sh_conv(v.as.m->entries[i].key, kt, ke);
+            hua_map_set(&out, k, sh_conv(v.as.m->entries[i].val, vt, ve));
+        }
+        return out;
+    }
+    return v;
+}
+
+HuaVal hua_check_shape(HuaVal v, const char* ty) {
+    return sh_conv(v, ty, sh_end(ty));
+}
+
+/* Like hua_check_shape, but takes ownership of v: when a new list or map is built, the argument is released. */
+HuaVal hua_check_shape_own(HuaVal v, const char* ty) {
+    HuaVal out = sh_conv(v, ty, sh_end(ty));
+    if (v.tag == HUA_LIST && out.tag == HUA_LIST && out.as.l == v.as.l) return out;
+    if (v.tag == HUA_MAP && out.tag == HUA_MAP && out.as.m == v.as.m) return out;
+    if (v.tag == HUA_LIST || v.tag == HUA_MAP) hua_drop(v);
+    return out;
+}
+
+/* A long when-pattern is matched in pieces: hua_eat returns the rest of s after piece, or NULL when s does not start with it. */
+const char* hua_eat(const char* s, const char* piece) {
+    if (!s) return NULL;
+    size_t n = strlen(piece);
+    return strncmp(s, piece, n) == 0 ? s + n : NULL;
+}
+bool hua_eat_end(const char* s) { return s != NULL && *s == '\0'; }
+
 HuaVal hua_nothing(void) {
     HuaVal v = {0};
     v.tag = HUA_NOTHING;
@@ -163,6 +303,20 @@ HuaVal hua_text(const char* s) {
     if (!s) s = "";
     return hua_text_n(s, strlen(s));
 }
+
+
+#if !defined(_WIN32) && defined(__GNUC__)
+/* Deeply nested data and long expressions recurse; ask for a bigger stack (up to 256 MB) before main. */
+__attribute__((constructor)) static void rt_raise_stack(void) {
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_STACK, &rl) != 0) return;
+    rlim_t want = (rlim_t)256 * 1024 * 1024;
+    if (rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < want) {
+        rl.rlim_cur = (rl.rlim_max == RLIM_INFINITY || rl.rlim_max >= want) ? want : rl.rlim_max;
+        setrlimit(RLIMIT_STACK, &rl);
+    }
+}
+#endif
 
 HuaVal hua_text_lit(const char* s) {
     HuaVal v = {0};
@@ -232,14 +386,12 @@ static uint64_t hua_val_hash(HuaVal k) {
         case HUA_NOTHING: return 0x200ULL;
         case HUA_BOOL: return k.as.b ? 0x101ULL : 0x100ULL;
         case HUA_INT: {
-            if (k.as.i >= -9007199254740991LL && k.as.i <= 9007199254740991LL) {
-                double d = (double)k.as.i;
-                if (d == 0.0) d = 0.0;
-                uint64_t bits = 0;
-                memcpy(&bits, &d, sizeof(bits));
-                return hua_mix64(bits);
-            }
-            return hua_mix64((uint64_t)k.as.i ^ 0x9E3779B97F4A7C15ULL);
+            /* an Int equal to a Float is exactly that Float's value, so hashing an Int as its (rounded) double keeps equal keys equal */
+            double d = (double)k.as.i;
+            if (d == 0.0) d = 0.0;
+            uint64_t bits = 0;
+            memcpy(&bits, &d, sizeof(bits));
+            return hua_mix64(bits);
         }
         case HUA_FLOAT: {
             double d = k.as.f == 0.0 ? 0.0 : k.as.f;
@@ -332,7 +484,13 @@ HuaVal hua_map_of(int64_t count, ...) {
     return out;
 }
 
+/* Largest size a program may ask for in one step (a stored range, a padded text); above it is a fault, not a hang or OOM. */
+#define HUA_MAX_ITEMS (1LL << 26)
+#define HUA_MAX_TEXT (1LL << 27)
+
 HuaVal hua_range(int64_t lo, int64_t hi) {
+    if (hi > lo && (uint64_t)hi - (uint64_t)lo > (uint64_t)HUA_MAX_ITEMS)
+        hua_fault("R809", "range too large to store (more than 67108864 items)");
     HuaVal out = hua_list_new();
     for (int64_t i = lo; i < hi; i++) hua_list_add(&out, hua_int(i));
     return out;
@@ -361,6 +519,31 @@ HuaVal hua_choice_of(const char* name, int64_t tag, int64_t count, ...) {
     for (int64_t i = 0; i < count; i++) fvals[i] = va_arg(ap, HuaVal);
     va_end(ap);
     HuaVal out = hua_data(name, tag, count, NULL, fvals, NULL);
+    if (count > 0) out.as.d->is_variant = 1;
+    xfree(fvals);
+    return out;
+}
+
+/* a choice variant with a payload: fnames is the field names joined by '|' so json.emit can write {"Gray":{"level":4}} */
+HuaVal hua_choice_named(const char* name, int64_t tag, const char* fnames, int64_t count, ...) {
+    HuaVal* fvals = count > 0 ? (HuaVal*)xmalloc((size_t)count * sizeof(HuaVal)) : NULL;
+    const char** names = count > 0 ? (const char**)xmalloc((size_t)count * sizeof(char*)) : NULL;
+    char* copy = xstrdup(fnames ? fnames : "");
+    char* cur = copy;
+    for (int64_t i = 0; i < count; i++) {
+        char* bar = cur ? strchr(cur, '|') : NULL;
+        if (bar) *bar = '\0';
+        names[i] = (cur && *cur) ? cur : NULL;
+        cur = bar ? bar + 1 : NULL;
+    }
+    va_list ap;
+    va_start(ap, count);
+    for (int64_t i = 0; i < count; i++) fvals[i] = va_arg(ap, HuaVal);
+    va_end(ap);
+    HuaVal out = hua_data(name, tag, count, names, fvals, NULL);
+    if (count > 0) out.as.d->is_variant = 1;
+    xfree(copy);
+    xfree((void*)names);
     xfree(fvals);
     return out;
 }
@@ -381,7 +564,9 @@ HuaVal hua_field_get(HuaVal rec, const char* fname) {
 
 HuaVal hua_index_get(HuaVal base, HuaVal idx) {
     if (base.tag == HUA_MAP) return hua_map_at(base, idx);
-    if (base.tag == HUA_TEXT) return hua_text_at(base, idx.as.i);
+    if (base.tag == HUA_TEXT) { NEED_INT(idx); return hua_text_at(base, idx.as.i); }
+    NEED_LIST(base);
+    NEED_INT(idx);
     return hua_list_at(base, idx.as.i);
 }
 
@@ -402,6 +587,7 @@ int64_t hua_any_len(HuaVal v) {
     if (v.tag == HUA_TEXT) return hua_text_len(v);
     if (v.tag == HUA_MAP) return hua_map_len(v);
     if (v.tag == HUA_LIST && v.as.l) return hua_list_len(v);
+    if (v.tag == HUA_INT || v.tag == HUA_FLOAT || v.tag == HUA_BOOL) hua_tag_fault("a list, map or Text", v);
     return 0;
 }
 
@@ -426,7 +612,14 @@ HuaVal hua_any_or(HuaVal c, HuaVal def) {
 }
 
 double hua_as_float(HuaVal v) {
-    return v.tag == HUA_INT ? (double)v.as.i : v.as.f;
+    if (v.tag == HUA_INT) return (double)v.as.i;
+    if (v.tag == HUA_FLOAT) return v.as.f;
+    {
+        char msg[160];
+        snprintf(msg, sizeof msg, "value is not a number (expected Float, found %s)", tag_kind_name(v));
+        hua_fault("R813", msg);
+    }
+    return 0.0;
 }
 
 HuaVal hua_absent(void) {
@@ -475,6 +668,7 @@ HuaVal hua_data(const char* name, int64_t tag, int64_t count, const char** fname
     d->rc = 1;
     d->name = xstrdup(name);
     d->variant_tag = tag;
+    d->is_variant = 0;
     d->count = count;
     d->msg = msg ? xstrdup(msg) : NULL;
     if (count > 0) {
@@ -492,6 +686,19 @@ HuaVal hua_data(const char* name, int64_t tag, int64_t count, const char** fname
     v.tag = HUA_DATA;
     v.as.d = d;
     return hua_track(v);
+}
+
+#define HUA_MOVED 2
+HuaVal hua_move(HuaVal* v) {
+    HuaVal t = *v;
+    if ((t.flags & HUA_IMMORTAL) || t.tag == HUA_NOTHING || t.tag == HUA_INT || t.tag == HUA_FLOAT || t.tag == HUA_BOOL) return t;
+    *v = hua_nothing();
+    t.flags |= HUA_MOVED;
+    return t;
+}
+void hua_adopt(HuaVal* v) {
+    if (v->flags & HUA_MOVED) { v->flags &= (uint8_t)~HUA_MOVED; return; }
+    (void)hua_own(*v);
 }
 
 HuaVal hua_own(HuaVal v) {
@@ -545,6 +752,15 @@ static void drop_cap_box(HuaVal* p) {
     }
 }
 
+/* One-entry cache for the character count of the Text a loop is working on.
+   Cleared whenever that Text is freed, so a reused address can never match. */
+static const char* g_tc_ptr = NULL;
+static int64_t g_tc_chars = 0;
+static size_t g_tc_bytes = 0;
+static int64_t g_tc_cur_c = 0;   /* cursor: character index ... */
+static size_t g_tc_cur_b = 0;    /* ... and its byte offset */
+static bool g_tc_clean = false;  /* every character is exactly its lead byte's length, so we can step backward */
+
 void hua_drop(HuaVal v) {
     if (v.flags & HUA_IMMORTAL) return;
     switch (v.tag) {
@@ -556,7 +772,7 @@ void hua_drop(HuaVal v) {
         case HUA_TEXT:
             if (v.as.t) {
                 HuaStr* hs = HUA_STR_HDR(v.as.t);
-                if (hs->rc > 0 && --hs->rc == 0) xfree(hs);
+                if (hs->rc > 0 && --hs->rc == 0) { if (g_tc_ptr == v.as.t) g_tc_ptr = NULL; xfree(hs); }
             }
             return;
         case HUA_LIST: {
@@ -790,6 +1006,7 @@ static void cow_data(HuaVal* rec) {
     nd->rc = 1;
     nd->name = xstrdup(old->name);
     nd->variant_tag = old->variant_tag;
+    nd->is_variant = old->is_variant;
     nd->count = old->count;
     nd->msg = old->msg ? xstrdup(old->msg) : NULL;
     if (old->count > 0) {
@@ -808,10 +1025,25 @@ static void cow_data(HuaVal* rec) {
     rec->as.d = nd;
 }
 
+/* Exact Int/Float comparison (no rounding of the Int to double), so == is transitive above 2^53:
+   9007199254740993 == 9007199254740992.0 is false. Returns -1, 0, 1 for i < f, i == f, i > f; 2 when f is NaN. */
+static int cmp_int_float(int64_t i, double f) {
+    if (f != f) return 2;
+    if (f >= 9223372036854775808.0) return -1;
+    if (f < -9223372036854775808.0) return 1;
+    double fl = floor(f);
+    int64_t fi = (int64_t)fl;
+    if (i < fi) return -1;
+    if (i > fi) return 1;
+    return f > fl ? -1 : 0;
+}
+
 bool hua_eq(HuaVal a, HuaVal b) {
     if (a.tag != b.tag) {
-        if (a.tag == HUA_INT && b.tag == HUA_FLOAT) return (double)a.as.i == b.as.f;
-        if (a.tag == HUA_FLOAT && b.tag == HUA_INT) return a.as.f == (double)b.as.i;
+        if (a.tag == HUA_OPT) return a.as.opt.has && hua_eq(*a.as.opt.inner, b);
+        if (b.tag == HUA_OPT) return b.as.opt.has && hua_eq(a, *b.as.opt.inner);
+        if (a.tag == HUA_INT && b.tag == HUA_FLOAT) return cmp_int_float(a.as.i, b.as.f) == 0;
+        if (a.tag == HUA_FLOAT && b.tag == HUA_INT) return cmp_int_float(b.as.i, a.as.f) == 0;
         return false;
     }
     switch (a.tag) {
@@ -934,7 +1166,8 @@ static void show_val(SB* sb, HuaVal v, bool top_level) {
                 sb_str(sb, "(");
                 for (int64_t i = 0; i < v.as.d->count; i++) {
                     if (i > 0) sb_str(sb, ", ");
-                    if (v.as.d->field_names[i] && v.as.d->field_names[i][0]) {
+                    /* a choice variant prints its payload by position, Gray(4); the names are kept for json.emit only */
+                    if (!v.as.d->is_variant && v.as.d->field_names[i] && v.as.d->field_names[i][0]) {
                         sb_str(sb, v.as.d->field_names[i]);
                         sb_str(sb, ": ");
                     }
@@ -998,6 +1231,7 @@ double hua_fcheck(double v) {
 }
 
 double hua_fdiv(double a, double b) {
+    if (b == 0.0) hua_fault("R802", "division by zero");
     return hua_fcheck(a / b);
 }
 
@@ -1007,7 +1241,11 @@ static void format_decimal_rounded(double val, int64_t digits, char* out, size_t
     if (digits < 0) digits = 0;
     if (digits > 15) digits = 15;
     char raw[64];
-    snprintf(raw, sizeof(raw), "%.15g", fabs(val));
+    /* shortest decimal that round-trips to the same double (15, 16, then 17 significant digits) */
+    for (int prec = 15; prec <= 17; prec++) {
+        snprintf(raw, sizeof(raw), "%.*g", prec, fabs(val));
+        if (strtod(raw, NULL) == fabs(val)) break;
+    }
     /* Parse mantissa digits + base-10 exponent */
     char digs[64];
     int dlen = 0;
@@ -1096,19 +1334,28 @@ HuaVal hua_fixed(double val, int64_t digits) {
     return hua_text(buf);
 }
 
+/* Float -> Int: range-checked before the cast (NaN and infinities fail the test too) */
+static int64_t hua_f2i_checked(double v) {
+    if (!(v >= -9223372036854775808.0 && v < 9223372036854775808.0)) hua_fault("R801", "integer overflow");
+    return (int64_t)v;
+}
+
 int64_t hua_floor_i(double val) {
-    hua_fcheck(val);
-    return (int64_t)floor(val);
+    return hua_f2i_checked(floor(val));
 }
 
 int64_t hua_ceil_i(double val) {
-    hua_fcheck(val);
-    return (int64_t)ceil(val);
+    return hua_f2i_checked(ceil(val));
+}
+
+int64_t hua_to_int_val(HuaVal v) {
+    if (v.tag == HUA_FLOAT) return hua_f2i_checked(trunc(v.as.f));
+    return v.as.i;
 }
 
 HuaVal hua_parse_int(HuaVal txt) {
     const char* s = txt.as.t;
-    if (!s || !*s) return hua_absent();
+    if (!s || !*s || hua_isspace_a((unsigned char)*s)) return hua_absent();
     char* end = NULL;
     errno = 0;
     long long v = strtoll(s, &end, 10);
@@ -1119,10 +1366,15 @@ HuaVal hua_parse_int(HuaVal txt) {
 HuaVal hua_parse_float(HuaVal txt) {
     const char* s = txt.as.t;
     if (!s || !*s) return hua_absent();
+    {   /* plain decimal only: no leading space, no hex floats, no inf/nan words */
+        const char* q = s;
+        if (*q == '+' || *q == '-') q++;
+        if (!(hua_isdigit_a((unsigned char)*q) || (*q == '.' && hua_isdigit_a((unsigned char)q[1])))) return hua_absent();
+        if (q[0] == '0' && (q[1] == 'x' || q[1] == 'X')) return hua_absent();
+    }
     char* end = NULL;
-    errno = 0;
-    double v = strtod(s, &end);
-    if (errno != 0 || end == s || *end != '\0' || !isfinite(v)) return hua_absent();
+    double v = strtod(s, &end);   /* errno is not looked at: ERANGE also marks a valid subnormal (2.2e-308) on some libcs; only infinity is refused */
+    if (end == s || *end != '\0' || !isfinite(v)) return hua_absent();
     return hua_hold(hua_float(v));
 }
 
@@ -1135,13 +1387,20 @@ static int utf8_cp_bytes(unsigned char c) {
     return 1;
 }
 
+static size_t utf8_step(const char* s, size_t i) {
+    size_t n = (size_t)utf8_cp_bytes((unsigned char)s[i]);
+    size_t k = 1;
+    while (k < n && s[i + k] && (((unsigned char)s[i + k]) & 0xC0) == 0x80) k++;
+    return k;
+}
+
 static size_t utf8_byte_offset(const char* s, int64_t char_idx, int64_t* total_chars) {
     int64_t count = 0;
     size_t i = 0;
     size_t target = (size_t)-1;
     while (s[i]) {
         if (count == char_idx) target = i;
-        i += (size_t)utf8_cp_bytes((unsigned char)s[i]);
+        i += utf8_step(s, i);
         count++;
     }
     if (count == char_idx) target = i;
@@ -1161,35 +1420,91 @@ HuaVal hua_text_cat(HuaVal a, HuaVal b) {
     return hua_track(v);
 }
 
+/* Fills the cache for t and returns the character count. */
+static int64_t text_info(const char* s, size_t* bytes) {
+    if (s == g_tc_ptr) { *bytes = g_tc_bytes; return g_tc_chars; }
+    size_t i = 0;
+    int64_t count = 0;
+    bool clean = true;
+    while (s[i]) {
+        size_t k = utf8_step(s, i);
+        unsigned char lead = (unsigned char)s[i];
+        if ((lead & 0xC0) == 0x80 || k != (size_t)utf8_cp_bytes(lead)) clean = false;
+        i += k;
+        count++;
+    }
+    if (i >= 64) { g_tc_ptr = s; g_tc_chars = count; g_tc_bytes = i; g_tc_cur_c = 0; g_tc_cur_b = 0; g_tc_clean = clean; }
+    *bytes = i;
+    return count;
+}
+
+/* Byte offset of character idx (0 <= idx <= number of characters). Long texts remember where the last
+   lookup ended, so a loop over the characters costs a few steps per lookup instead of a walk from the start. */
+static size_t text_offset(const char* s, int64_t idx) {
+    int64_t c = 0;
+    size_t b = 0;
+    bool cached = (s == g_tc_ptr);
+    if (cached) {
+        if (idx >= g_tc_cur_c) { c = g_tc_cur_c; b = g_tc_cur_b; }
+        else if (g_tc_clean && g_tc_cur_c - idx < idx) {
+            c = g_tc_cur_c; b = g_tc_cur_b;
+            while (c > idx) {
+                b--;
+                while (b > 0 && (((unsigned char)s[b]) & 0xC0) == 0x80) b--;
+                c--;
+            }
+        }
+    }
+    while (c < idx && s[b]) { b += utf8_step(s, b); c++; }
+    if (cached) { g_tc_cur_c = c; g_tc_cur_b = b; }
+    return b;
+}
+
 int64_t hua_text_len(HuaVal t) {
-    int64_t n = 0;
-    utf8_byte_offset(t.as.t, -1, &n);
-    return n;
+    NEED_TEXT(t);
+    size_t b;
+    return text_info(t.as.t, &b);
 }
 
 HuaVal hua_text_at(HuaVal t, int64_t idx) {
-    int64_t n = 0;
+    NEED_TEXT(t);
     if (idx < 0) hua_fault("R803", "text index out of range");
-    size_t off = utf8_byte_offset(t.as.t, idx, &n);
-    if (idx >= n || off == (size_t)-1) hua_fault("R803", "text index out of range");
-    int b = utf8_cp_bytes((unsigned char)t.as.t[off]);
-    return hua_text_n(t.as.t + off, (size_t)b);
+    const char* s = t.as.t;
+    size_t i = 0;
+    int64_t count = 0;
+    {
+        size_t nb;
+        int64_t nc = text_info(s, &nb);
+        if (idx >= nc) hua_fault("R803", "text index out of range");
+        if ((size_t)nc == nb) return hua_text_n(s + idx, 1);
+    }
+    i = text_offset(s, idx);
+    (void)count;
+    if (!s[i]) hua_fault("R803", "text index out of range");
+    return hua_text_n(s + i, utf8_step(s, i));
 }
 
 HuaVal hua_text_slice(HuaVal t, int64_t a, int64_t b) {
-    int64_t n = 0;
-    utf8_byte_offset(t.as.t, 0, &n);
-    if (a < 0 || b < a || b > n) hua_fault("R803", "text slice out of range");
-    size_t ba = utf8_byte_offset(t.as.t, a, NULL);
-    size_t bb = utf8_byte_offset(t.as.t, b, NULL);
-    return hua_text_n(t.as.t + ba, bb - ba);
+    NEED_TEXT(t);
+    if (a < 0 || b < a) hua_fault("R803", "text slice out of range");
+    const char* s = t.as.t;
+    {
+        size_t nb;
+        int64_t nc = text_info(s, &nb);
+        if (b > nc) hua_fault("R803", "text slice out of range");
+        if ((size_t)nc == nb) return hua_text_n(s + a, (size_t)(b - a));
+    }
+    size_t ba = text_offset(s, a);
+    size_t bb = text_offset(s, b);
+    return hua_text_n(s + ba, bb - ba);
 }
 
 HuaVal hua_text_trim(HuaVal t) {
+    NEED_TEXT(t);
     const char* s = t.as.t;
-    while (*s && isspace((unsigned char)*s)) s++;
+    while (*s && hua_isspace_a((unsigned char)*s)) s++;
     size_t len = strlen(s);
-    while (len > 0 && isspace((unsigned char)s[len - 1])) len--;
+    while (len > 0 && hua_isspace_a((unsigned char)s[len - 1])) len--;
     return hua_text_n(s, len);
 }
 
@@ -1293,7 +1608,8 @@ static uint32_t unicode_cp_upper(uint32_t cp) {
 }
 
 static HuaVal hua_text_case_conv(HuaVal t, bool to_upper) {
-    const char* s = (t.tag == HUA_TEXT && t.as.t) ? t.as.t : "";
+    NEED_TEXT(t);
+    const char* s = t.as.t;
     size_t n = 0;
     while (s[n] && ((unsigned char)s[n]) < 0x80) n++;
     if (!s[n]) {
@@ -1342,17 +1658,24 @@ HuaVal hua_text_upper(HuaVal t) {
     return hua_text_case_conv(t, true);
 }
 
-bool hua_text_contains(HuaVal t, HuaVal part) { return strstr(t.as.t, part.as.t) != NULL; }
+bool hua_text_contains(HuaVal t, HuaVal part) { NEED_TEXT(t); NEED_TEXT(part); return strstr(t.as.t, part.as.t) != NULL; }
 bool hua_text_starts_with(HuaVal t, HuaVal p) {
+    NEED_TEXT(t);
+    NEED_TEXT(p);
     size_t lp = strlen(p.as.t);
     return strncmp(t.as.t, p.as.t, lp) == 0;
 }
 bool hua_text_ends_with(HuaVal t, HuaVal s) {
+    NEED_TEXT(t);
+    NEED_TEXT(s);
     size_t lt = strlen(t.as.t), ls = strlen(s.as.t);
     return lt >= ls && strcmp(t.as.t + (lt - ls), s.as.t) == 0;
 }
 
 HuaVal hua_text_replace(HuaVal t, HuaVal old_s, HuaVal new_s) {
+    NEED_TEXT(t);
+    NEED_TEXT(old_s);
+    NEED_TEXT(new_s);
     const char* s = t.as.t;
     const char* o = old_s.as.t;
     const char* nw = new_s.as.t;
@@ -1374,13 +1697,19 @@ HuaVal hua_text_replace(HuaVal t, HuaVal old_s, HuaVal new_s) {
 }
 
 HuaVal hua_text_split(HuaVal t, HuaVal sep) {
+    NEED_TEXT(t);
+    NEED_TEXT(sep);
     HuaVal list = hua_list_new();
     const char* s = t.as.t;
     const char* sp = sep.as.t;
     size_t ls = strlen(sp);
     if (ls == 0) {
-        int64_t n = hua_text_len(t);
-        for (int64_t i = 0; i < n; i++) hua_list_add(&list, hua_text_at(t, i));
+        size_t i = 0;
+        while (s[i]) {
+            size_t b = utf8_step(s, i);
+            hua_list_add(&list, hua_text_n(s + i, b));
+            i += b;
+        }
         return list;
     }
     const char* cur = s;
@@ -1394,19 +1723,21 @@ HuaVal hua_text_split(HuaVal t, HuaVal sep) {
 }
 
 HuaVal hua_text_words(HuaVal t) {
+    NEED_TEXT(t);
     HuaVal list = hua_list_new();
     const char* s = t.as.t;
     while (*s) {
-        while (*s && isspace((unsigned char)*s)) s++;
+        while (*s && hua_isspace_a((unsigned char)*s)) s++;
         if (!*s) break;
         const char* start = s;
-        while (*s && !isspace((unsigned char)*s)) s++;
+        while (*s && !hua_isspace_a((unsigned char)*s)) s++;
         hua_list_add(&list, hua_text_n(start, (size_t)(s - start)));
     }
     return list;
 }
 
 HuaVal hua_text_lines(HuaVal t) {
+    NEED_TEXT(t);
     HuaVal list = hua_list_new();
     const char* s = t.as.t;
     if (!*s) return list;
@@ -1426,36 +1757,42 @@ HuaVal hua_text_lines(HuaVal t) {
 }
 
 HuaVal hua_text_chars(HuaVal t) {
+    NEED_TEXT(t);
     HuaVal list = hua_list_new();
     const char* s = t.as.t;
     size_t i = 0;
     while (s[i]) {
-        int b = utf8_cp_bytes((unsigned char)s[i]);
-        hua_list_add(&list, hua_text_n(s + i, (size_t)b));
-        i += (size_t)b;
+        size_t b = utf8_step(s, i);
+        hua_list_add(&list, hua_text_n(s + i, b));
+        i += b;
     }
     return list;
 }
 
 HuaVal hua_text_index_of(HuaVal t, HuaVal part) {
+    NEED_TEXT(t);
+    NEED_TEXT(part);
     const char* hit = strstr(t.as.t, part.as.t);
     if (!hit) return hua_absent();
     int64_t chars = 0;
     const char* p = t.as.t;
     while (p < hit) {
-        p += utf8_cp_bytes((unsigned char)*p);
+        p += utf8_step(p, 0);
         chars++;
     }
     return hua_hold(hua_int(chars));
 }
 
 HuaVal hua_text_after(HuaVal t, HuaVal part) {
+    NEED_TEXT(t);
+    NEED_TEXT(part);
     const char* hit = strstr(t.as.t, part.as.t);
     if (!hit) return hua_text("");
     return hua_text(hit + strlen(part.as.t));
 }
 
 bool hua_text_is_digits(HuaVal t) {
+    NEED_TEXT(t);
     const char* s = t.as.t;
     if (!s || !*s) return false;
     for (size_t i = 0; s[i]; i++) {
@@ -1465,11 +1802,24 @@ bool hua_text_is_digits(HuaVal t) {
 }
 
 bool hua_text_is_letters(HuaVal t) {
+    NEED_TEXT(t);
     const char* s = t.as.t;
     if (!s || !*s) return false;
-    for (size_t i = 0; s[i]; i++) {
-        unsigned char c = (unsigned char)s[i];
-        if (c < 128 && !isalpha(c)) return false;
+    const unsigned char* us = (const unsigned char*)s;
+    size_t pos = 0;
+    while (us[pos]) {
+        uint32_t cp = 0;
+        if (!utf8_decode_one(us, &pos, &cp)) return false;
+        if (cp < 0x80) { if (!hua_isalpha_a((int)cp)) return false; continue; }
+        /* non-ASCII: letters of Latin, Greek, Cyrillic, Hebrew, Arabic, kana, CJK, Hangul; symbols and emoji are not letters */
+        bool letter = (cp >= 0xC0 && cp <= 0x24F && cp != 0xD7 && cp != 0xF7) || cp == 0xAA || cp == 0xB5 || cp == 0xBA
+            || (cp >= 0x250 && cp <= 0x2AF) || (cp >= 0x370 && cp <= 0x3FF && cp != 0x375 && cp != 0x37E && cp != 0x384 && cp != 0x385 && cp != 0x387)
+            || (cp >= 0x400 && cp <= 0x481) || (cp >= 0x48A && cp <= 0x52F)
+            || (cp >= 0x5D0 && cp <= 0x5EA) || (cp >= 0x620 && cp <= 0x64A)
+            || (cp >= 0x1E00 && cp <= 0x1FFF)
+            || (cp >= 0x3041 && cp <= 0x3096) || (cp >= 0x30A1 && cp <= 0x30FA)
+            || (cp >= 0x3400 && cp <= 0x4DBF) || (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0xAC00 && cp <= 0xD7A3);
+        if (!letter) return false;
     }
     return true;
 }
@@ -1511,13 +1861,19 @@ HuaVal* hua_index_ptr(HuaVal* base, HuaVal idx) {
         if (i >= 0) return &mp->entries[i].val;
         hua_fault("R804", "key is not in the map");
     }
+    if (base->tag != HUA_LIST) hua_tag_fault("a list or map", *base);
+    NEED_INT(idx);
     return hua_list_ptr(base, idx.as.i);
 }
 
 void hua_index_set_ptr(HuaVal* base, HuaVal idx, HuaVal val) {
     if (!base) return;
     if (base->tag == HUA_MAP) hua_map_set(base, idx, val);
-    else hua_list_set(base, idx.as.i, val);
+    else {
+        if (base->tag != HUA_LIST) hua_tag_fault("a list or map", *base);
+        NEED_INT(idx);
+        hua_list_set(base, idx.as.i, val);
+    }
 }
 
 void hua_index_op_assign_ptr(HuaVal* base, HuaVal idx, const char* op, HuaVal rhs) {
@@ -1572,10 +1928,53 @@ HuaVal hua_list_add_val(HuaVal* l, HuaVal v) {
     return hua_nothing();
 }
 
+/* Pending arguments of in-place calls (xs.add(v), xs.remove_at(i), m.remove(k)).
+   The generated code runs (hua_pend_push(arg), hua_list_add_pend(place_pointer)): the comma operator makes the argument
+   run first and be owned (a tracked reference) before the place pointer is taken, so an argument that aliases the place
+   (t.kids.add(t)) makes the pointer step copy the shared value instead of storing a value into itself.
+   Pushes and pops nest like a stack: an argument or an index that contains another in-place call finishes it first. */
+static HuaVal* g_pend = NULL;
+static size_t g_pend_len = 0;
+static size_t g_pend_cap = 0;
+
+void hua_pend_push(HuaVal v) {
+    HuaVal own = hua_clone(v);
+    if (g_pend_len >= g_pend_cap) {
+        size_t nc = g_pend_cap ? g_pend_cap * 2 : 16;
+        HuaVal* np = (HuaVal*)realloc(g_pend, nc * sizeof(HuaVal));
+        if (!np) hua_fault("R809", "out of memory");
+        g_pend = np;
+        g_pend_cap = nc;
+    }
+    g_pend[g_pend_len++] = own;
+}
+
+static HuaVal pend_pop(void) {
+    if (g_pend_len == 0) hua_fault("R809", "internal error: no pending argument");
+    return g_pend[--g_pend_len];
+}
+
+HuaVal hua_list_add_pend(HuaVal* l) {
+    HuaVal v = pend_pop();
+    return hua_list_add_val(l, v);
+}
+
+HuaVal hua_list_remove_at_pend(HuaVal* l) {
+    HuaVal i = pend_pop();
+    return hua_list_remove_at(l, i.as.i);
+}
+
+HuaVal hua_map_remove_pend(HuaVal* m) {
+    HuaVal k = pend_pop();
+    return hua_map_remove(m, k);
+}
+
 /* List ops */
 int64_t hua_list_len(HuaVal l) { return (l.tag == HUA_LIST && l.as.l) ? l.as.l->len : 0; }
 
 void hua_list_add(HuaVal* l, HuaVal v) {
+    if (l && (l->tag == HUA_INT || l->tag == HUA_FLOAT || l->tag == HUA_BOOL || l->tag == HUA_TEXT || l->tag == HUA_MAP || l->tag == HUA_DATA))
+        hua_tag_fault("a list", *l);
     if (!l || l->tag != HUA_LIST || !l->as.l) return;
     HuaVal nv = hua_own(v);
     cow_list(l);
@@ -1631,6 +2030,8 @@ HuaVal hua_list_remove_at(HuaVal* l, int64_t idx) {
 }
 
 HuaVal hua_list_join(HuaVal l, HuaVal sep) {
+    NEED_LIST(l);
+    NEED_TEXT(sep);
     SB sb = {0};
     sb_str(&sb, "");
     for (int64_t i = 0; i < l.as.l->len; i++) {
@@ -1644,6 +2045,7 @@ HuaVal hua_list_join(HuaVal l, HuaVal sep) {
 }
 
 bool hua_list_contains(HuaVal l, HuaVal item) {
+    NEED_LIST(l);
     for (int64_t i = 0; i < l.as.l->len; i++) {
         if (hua_eq(l.as.l->items[i], item)) return true;
     }
@@ -1651,15 +2053,17 @@ bool hua_list_contains(HuaVal l, HuaVal item) {
 }
 
 /* Map ops */
-int64_t hua_map_len(HuaVal m) { return m.as.m->len; }
+int64_t hua_map_len(HuaVal m) { NEED_MAP(m); return m.as.m->len; }
 
 HuaVal hua_map_get(HuaVal m, HuaVal k) {
+    NEED_MAP(m);
     int64_t i = map_find_idx(m.as.m, k);
     if (i >= 0) return hua_hold(m.as.m->entries[i].val);
     return hua_absent();
 }
 
 HuaVal hua_map_at(HuaVal m, HuaVal k) {
+    NEED_MAP(m);
     int64_t i = map_find_idx(m.as.m, k);
     if (i >= 0) return hua_clone(m.as.m->entries[i].val);
     hua_fault("R804", "key is not in the map");
@@ -1667,6 +2071,7 @@ HuaVal hua_map_at(HuaVal m, HuaVal k) {
 }
 
 void hua_map_set(HuaVal* m, HuaVal k, HuaVal v) {
+    if (m->tag != HUA_MAP || !m->as.m) hua_tag_fault("a map", *m);
     HuaVal nv = hua_own(v);
     cow_map(m);
     HuaMap* mp = m->as.m;
@@ -1703,16 +2108,19 @@ void hua_map_set(HuaVal* m, HuaVal k, HuaVal v) {
 }
 
 bool hua_map_contains(HuaVal m, HuaVal k) {
+    NEED_MAP(m);
     return map_find_idx(m.as.m, k) >= 0;
 }
 
 HuaVal hua_map_keys(HuaVal m) {
+    NEED_MAP(m);
     HuaVal list = hua_list_new();
     for (int64_t i = 0; i < m.as.m->len; i++) hua_list_add(&list, m.as.m->entries[i].key);
     return list;
 }
 
 HuaVal hua_map_values(HuaVal m) {
+    NEED_MAP(m);
     HuaVal list = hua_list_new();
     for (int64_t i = 0; i < m.as.m->len; i++) hua_list_add(&list, m.as.m->entries[i].val);
     return list;
@@ -1757,10 +2165,31 @@ static FILE* rt_fopen(const char* path, const char* mode) {
 static int g_argc = 0;
 static char** g_argv = NULL;
 
+#ifdef _WIN32
+static UINT g_old_out_cp = 0, g_old_in_cp = 0;
+static void rt_restore_console_cp(void) {
+    if (g_old_out_cp) SetConsoleOutputCP(g_old_out_cp);
+    if (g_old_in_cp) SetConsoleCP(g_old_in_cp);
+}
+#endif
+
 void hua_sys_init(int argc, char** argv) {
     g_argc = argc;
     g_argv = argv;
 #ifdef _WIN32
+    /* Bytes in, bytes out: text mode would turn every "\n" into "\r\n" and read Ctrl-Z as end of input, so redirected output
+       was not byte-exact. Binary mode also keeps UTF-8 text untouched. */
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+    _setmode(_fileno(stderr), _O_BINARY);
+    /* On a console, show and read UTF-8 (all Hooah Text is UTF-8). Both calls fail harmlessly when there is no console
+       (output redirected); the old code pages are put back when the program ends so the user's shell is left as it was. */
+    {
+        UINT oo = GetConsoleOutputCP(), oi = GetConsoleCP();
+        if (oo != 0 && oo != CP_UTF8 && SetConsoleOutputCP(CP_UTF8)) g_old_out_cp = oo;
+        if (oi != 0 && oi != CP_UTF8 && SetConsoleCP(CP_UTF8)) g_old_in_cp = oi;
+        if (g_old_out_cp || g_old_in_cp) atexit(rt_restore_console_cp);
+    }
     /* the C runtime hands main() the arguments in the ANSI code page: rebuild them as UTF-8 from the command line */
     int wn = 0;
     LPWSTR* wa = CommandLineToArgvW(GetCommandLineW(), &wn);
@@ -1809,40 +2238,87 @@ void hua_sys_warn(HuaVal v) {
     fprintf(stderr, "%s\n", s.as.t);
 }
 
-HuaVal hua_sys_read(HuaVal path) {
+/* `orig` is the path the program gave (what an error names); `path` is where the bytes really are */
+static HuaVal sys_read_as(HuaVal path, HuaVal orig) {
+#ifndef _WIN32
+    {   /* a folder is not a file: the same NotFound that Windows gives */
+        struct stat st0;
+        if (stat(path.as.t, &st0) == 0 && S_ISDIR(st0.st_mode)) {
+            HuaVal fv0[1] = { orig };
+            const char* fn0[1] = { "path" };
+            return hua_fail(hua_data("fs.NotFound", 0, 1, fn0, fv0, NULL));
+        }
+    }
+#endif
     FILE* f = rt_fopen(path.as.t, "rb");
     if (!f) {
-        HuaVal fv[1] = { path };
+        HuaVal fv[1] = { orig };
         const char* fn[1] = { "path" };
         return hua_fail(hua_data("fs.NotFound", 0, 1, fn, fv, NULL));
     }
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
+#ifdef _WIN32
+    _fseeki64(f, 0, SEEK_END);
+    int64_t sz = (int64_t)_ftelli64(f);
+    _fseeki64(f, 0, SEEK_SET);
+#else
+    fseeko(f, 0, SEEK_END);
+    int64_t sz = (int64_t)ftello(f);
+    fseeko(f, 0, SEEK_SET);
+#endif
+    if (sz < 0 || (uint64_t)sz >= (uint64_t)SIZE_MAX / 2) {
+        fclose(f);
+        HuaVal fv[2] = { orig, hua_text("the file is too large to read") };
+        const char* fn[2] = { "path", "reason" };
+        return hua_fail(hua_data("fs.Failed", 3, 2, fn, fv, NULL));
+    }
     char* buf = (char*)xmalloc((size_t)(sz > 0 ? sz : 0) + 1);
     size_t rd = sz > 0 ? fread(buf, 1, (size_t)sz, f) : 0;
     buf[rd] = '\0';
+    bool read_bad = ferror(f) || (sz > 0 && rd != (size_t)sz);
     fclose(f);
+    if (read_bad) {
+        xfree(buf);
+        HuaVal fv[2] = { orig, hua_text("cannot read the whole file") };
+        const char* fn[2] = { "path", "reason" };
+        return hua_fail(hua_data("fs.Failed", 3, 2, fn, fv, NULL));
+    }
     const char* text_start = buf;
     if (rd >= 3 && (unsigned char)buf[0] == 0xEF && (unsigned char)buf[1] == 0xBB && (unsigned char)buf[2] == 0xBF) {
         text_start = buf + 3;
+    }
+    /* Text is NUL-terminated: a file with a NUL byte would be silently cut at the first one, so refuse it */
+    if (strlen(text_start) != rd - (size_t)(text_start - buf)) {
+        xfree(buf);
+        HuaVal fv[2] = { orig, hua_text("the file contains a NUL byte") };
+        const char* fn[2] = { "path", "reason" };
+        return hua_fail(hua_data("fs.Failed", 3, 2, fn, fv, NULL));
     }
     HuaVal out = hua_pass(hua_text(text_start));
     xfree(buf);
     return out;
 }
 
-HuaVal hua_sys_write(HuaVal path, HuaVal content) {
+HuaVal hua_sys_read(HuaVal path) { return sys_read_as(path, path); }
+
+static HuaVal sys_write_as(HuaVal path, HuaVal content, HuaVal orig) {
     FILE* f = rt_fopen(path.as.t, "wb");
     if (!f) {
-        HuaVal fv[2] = { path, hua_text("cannot write file") };
+        HuaVal fv[2] = { orig, hua_text("cannot write file") };
         const char* fn[2] = { "path", "reason" };
         return hua_fail(hua_data("fs.Failed", 3, 2, fn, fv, NULL));
     }
-    fwrite(content.as.t, 1, strlen(content.as.t), f);
-    fclose(f);
+    size_t want = strlen(content.as.t);
+    bool wok = fwrite(content.as.t, 1, want, f) == want && fflush(f) == 0 && !ferror(f);
+    if (fclose(f) != 0) wok = false;
+    if (!wok) {   /* the file was opened (and so truncated) by this call; it is left as it is, nothing else is touched */
+        HuaVal fv[2] = { orig, hua_text("cannot write to the file (disk full?)") };
+        const char* fn[2] = { "path", "reason" };
+        return hua_fail(hua_data("fs.Failed", 3, 2, fn, fv, NULL));
+    }
     return hua_pass(hua_nothing());
 }
+
+HuaVal hua_sys_write(HuaVal path, HuaVal content) { return sys_write_as(path, content, path); }
 
 HuaVal hua_fs_exists(HuaVal path) {
 #ifdef _WIN32
@@ -1852,10 +2328,9 @@ HuaVal hua_fs_exists(HuaVal path) {
     xfree(w);
     return hua_bool(a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY));
 #else
-    FILE* f = fopen(path.as.t, "rb");
-    if (!f) return hua_bool(false);
-    fclose(f);
-    return hua_bool(true);
+    /* a file, like on Windows: a folder is not "exists" here */
+    struct stat st;
+    return hua_bool(stat(path.as.t, &st) == 0 && !S_ISDIR(st.st_mode));
 #endif
 }
 
@@ -1950,6 +2425,7 @@ HuaVal hua_sys_random(void) {
     /* Real source: every draw comes straight from the OS, so passwords are not guessable from a clock seed. */
     uint64_t probe = 0;
     v.as.cap->rng_secure = os_random_bytes(&probe, sizeof probe);
+    v.as.cap->rng_real = true;
     return v;
 }
 
@@ -1987,11 +2463,346 @@ HuaVal hua_cap_printed(HuaVal cap) {
     return hua_list_new();
 }
 
+/* ---- fs.fake: an in-memory disk that answers like the real one.
+   The map holds files under canonical names ("a/b.txt") and every folder as a marker key ending in "/" ("a/", "a/b/"),
+   so an empty folder exists and a folder stays after its last file is removed, as on a real disk. The paths the
+   program gives are made canonical first: "." and "//" vanish, ".." is resolved (the folder before it must exist),
+   a trailing slash means "must be a folder". A path that climbs above the start folder never exists. */
+#define FFS_SEP(c) ((c) == '/' || (c) == '\\')
+
+typedef struct { char* p; bool slash; bool bad; } FfsPath;
+
+static bool ffs_root(const char* c) { return c[0] == '\0' || (c[0] == '/' && c[1] == '\0'); }
+
+static bool ffs_has_key(HuaVal mp, const char* key) { return hua_map_contains(mp, hua_text(key)); }
+
+static char* ffs_marker(const char* c) {
+    size_t n = strlen(c);
+    char* m = (char*)xmalloc(n + 2);
+    memcpy(m, c, n);
+    m[n] = '/';
+    m[n + 1] = '\0';
+    return m;
+}
+
+static bool ffs_dir(HuaVal mp, const char* c) {
+    if (ffs_root(c)) return true;
+    char* m = ffs_marker(c);
+    bool r = ffs_has_key(mp, m);
+    xfree(m);
+    return r;
+}
+
+static bool ffs_file(HuaVal mp, const char* c) { return !ffs_root(c) && ffs_has_key(mp, c); }
+
+static FfsPath ffs_canon(HuaVal mp, const char* raw, bool check_dd) {
+    FfsPath r;
+    size_t n = strlen(raw);
+    r.slash = n > 0 && FFS_SEP(raw[n - 1]);
+    r.bad = (n == 0);
+    char* acc = (char*)xmalloc(n + 2);
+    size_t al = 0;
+    acc[0] = '\0';
+    if (n > 0 && FFS_SEP(raw[0])) { acc[0] = '/'; acc[1] = '\0'; al = 1; }
+    const char* p = raw;
+    while (*p) {
+        while (FFS_SEP(*p)) p++;
+        if (!*p) break;
+        const char* st = p;
+        while (*p && !FFS_SEP(*p)) p++;
+        size_t cl = (size_t)(p - st);
+        if (cl == 1 && st[0] == '.') continue;
+        if (cl == 2 && st[0] == '.' && st[1] == '.') {
+            if (al == 0) { r.bad = true; continue; }
+            if (al == 1 && acc[0] == '/') continue;
+            if (check_dd && !ffs_dir(mp, acc)) r.bad = true;
+            long i = (long)al - 1;
+            while (i >= 0 && acc[i] != '/') i--;
+            al = (i < 0) ? 0 : (i == 0 ? 1 : (size_t)i);
+            acc[al] = '\0';
+            continue;
+        }
+        if (al > 0 && acc[al - 1] != '/') acc[al++] = '/';
+        memcpy(acc + al, st, cl);
+        al += cl;
+        acc[al] = '\0';
+    }
+    r.p = acc;
+    return r;
+}
+
+static char* ffs_parent(const char* c) {
+    const char* sl = strrchr(c, '/');
+    if (!sl) return xstrdup("");
+    if (sl == c) return xstrdup("/");
+    size_t n = (size_t)(sl - c);
+    char* o = (char*)xmalloc(n + 1);
+    memcpy(o, c, n);
+    o[n] = '\0';
+    return o;
+}
+
+static const char* ffs_base(const char* c) {
+    const char* sl = strrchr(c, '/');
+    return sl ? sl + 1 : c;
+}
+
+static char* ffs_cat3(const char* a, const char* b, const char* c) {
+    size_t la = strlen(a), lb = strlen(b), lc = strlen(c);
+    char* o = (char*)xmalloc(la + lb + lc + 1);
+    memcpy(o, a, la);
+    memcpy(o + la, b, lb);
+    memcpy(o + la + lb, c, lc);
+    o[la + lb + lc] = '\0';
+    return o;
+}
+
+static void ffs_put_marker(HuaVal* mp, const char* c) {
+    if (ffs_root(c)) return;
+    char* m = ffs_marker(c);
+    hua_map_set(mp, hua_text(m), hua_text(""));
+    xfree(m);
+}
+
+/* the folders for every part of c (c itself only when `self`); false when a file is in the way */
+static bool ffs_mkdirs(HuaVal* mp, const char* c, bool self) {
+    size_t n = strlen(c);
+    for (size_t i = 1; i <= n; i++) {
+        if (c[i] == '/' || c[i] == '\0') {
+            if (c[i] == '\0' && !self) break;
+            char* pre = (char*)xmalloc(i + 1);
+            memcpy(pre, c, i);
+            pre[i] = '\0';
+            if (!ffs_root(pre)) {
+                if (ffs_file(*mp, pre)) { xfree(pre); return false; }
+                if (!ffs_dir(*mp, pre)) ffs_put_marker(mp, pre);
+            }
+            xfree(pre);
+        }
+    }
+    return true;
+}
+
+/* any key below folder c (its own marker does not count) */
+static bool ffs_has_children(HuaVal mp, const char* c) {
+    char* pre = ffs_marker(c);
+    if (c[0] == '/' && c[1] == '\0') pre[1] = '\0';
+    size_t pl = strlen(pre);
+    bool found = false;
+    for (int64_t i = 0; i < mp.as.m->len && !found; i++) {
+        const char* k = mp.as.m->entries[i].key.as.t;
+        if (k && strncmp(k, pre, pl) == 0 && k[pl] != '\0') found = true;
+    }
+    xfree(pre);
+    return found;
+}
+
 HuaVal hua_fs_fake(HuaVal files) {
     HuaVal v = make_cap(CAP_FILES);
-    v.as.cap->fake_files = make_cap_box(files);
+    HuaVal mp = hua_map_new();
+    if (files.tag == HUA_MAP && files.as.m) {
+        for (int64_t i = 0; i < files.as.m->len; i++) {
+            const char* k = files.as.m->entries[i].key.as.t;
+            if (!k) continue;
+            FfsPath cp = ffs_canon(mp, k, false);
+            if (!cp.bad && !ffs_root(cp.p)) {
+                ffs_mkdirs(&mp, cp.p, cp.slash);
+                if (!cp.slash) hua_map_set(&mp, hua_text(cp.p), files.as.m->entries[i].val);
+            }
+            xfree(cp.p);
+        }
+    }
+    v.as.cap->fake_files = make_cap_box(mp);
     v.as.cap->root_dir = xstrdup(".");
     return v;
+}
+
+static HuaVal ffs_fail_path(const char* tag, HuaVal path) {
+    HuaVal fv[1] = { path };
+    const char* fn[1] = { "path" };
+    return hua_fail(hua_data(tag, 0, 1, fn, fv, NULL));
+}
+
+static HuaVal ffs_failed(HuaVal path, const char* why) {
+    HuaVal fv[2] = { path, hua_text(why) };
+    const char* fn[2] = { "path", "reason" };
+    return hua_fail(hua_data("fs.Failed", 3, 2, fn, fv, NULL));
+}
+
+static HuaVal ffs_read(HuaVal* mpp, const char* full, HuaVal orig) {
+    FfsPath c = ffs_canon(*mpp, full, true);
+    HuaVal r;
+    if (c.bad || c.slash || !ffs_file(*mpp, c.p)) r = ffs_fail_path("fs.NotFound", orig);
+    else r = hua_pass(*hua_map_get(*mpp, hua_text(c.p)).as.opt.inner);
+    xfree(c.p);
+    return r;
+}
+
+static HuaVal ffs_write(HuaVal* mpp, const char* full, HuaVal content, HuaVal orig) {
+    FfsPath c = ffs_canon(*mpp, full, true);
+    bool ok = !c.bad && !c.slash && !ffs_root(c.p) && !ffs_dir(*mpp, c.p);
+    if (ok) {
+        char* par = ffs_parent(c.p);
+        ok = ffs_dir(*mpp, par);
+        xfree(par);
+    }
+    if (ok) hua_map_set(mpp, hua_text(c.p), content);
+    xfree(c.p);
+    return ok ? hua_pass(hua_nothing()) : ffs_failed(orig, "cannot write file");
+}
+
+static bool ffs_exists(HuaVal* mpp, const char* full) {
+    FfsPath c = ffs_canon(*mpp, full, true);
+    bool r = !c.bad && !c.slash && ffs_file(*mpp, c.p);
+    xfree(c.p);
+    return r;
+}
+
+static HuaVal ffs_list(HuaVal* mpp, const char* full, HuaVal orig) {
+    FfsPath c = ffs_canon(*mpp, full[0] ? full : ".", true);
+    if (c.bad || !ffs_dir(*mpp, c.p)) { xfree(c.p); return ffs_fail_path("fs.NotFound", orig); }
+    HuaVal names = hua_list_new();
+    HuaVal mp = *mpp;
+    for (int64_t i = 0; i < mp.as.m->len; i++) {
+        const char* k = mp.as.m->entries[i].key.as.t;
+        if (!k || !k[0]) continue;
+        size_t kl = strlen(k);
+        char* kc = xstrdup(k);
+        if (kc[kl - 1] == '/' && kl > 1) kc[kl - 1] = '\0';
+        char* par = ffs_parent(kc);
+        if (strcmp(par, c.p) == 0) {
+            HuaVal child = hua_text(ffs_base(kc));
+            if (!hua_list_contains(names, child)) hua_list_add(&names, child);
+        }
+        xfree(par);
+        xfree(kc);
+    }
+    xfree(c.p);
+    return hua_pass(hua_list_sorted(names, false));
+}
+
+static HuaVal ffs_make_dir(HuaVal* mpp, const char* full, HuaVal orig) {
+    if (full[0] == '\0') return hua_pass(hua_nothing());
+    /* The real call makes every folder on the way, even ones a later `..` walks back out of
+       ("d/../a" creates d and a), so make each raw prefix first. */
+    bool ok = true;
+    size_t fl = strlen(full);
+    for (size_t i = 1; i <= fl && ok; i++) {
+        if (!(FFS_SEP(full[i]) || full[i] == '\0')) continue;
+        char* pre = (char*)xmalloc(i + 1);
+        memcpy(pre, full, i);
+        pre[i] = '\0';
+        FfsPath pc = ffs_canon(*mpp, pre, false);
+        ok = !pc.bad && ffs_mkdirs(mpp, pc.p, true);
+        xfree(pc.p);
+        xfree(pre);
+    }
+    return ok ? hua_pass(hua_nothing()) : ffs_failed(orig, "cannot create folder");
+}
+
+static HuaVal ffs_remove(HuaVal* mpp, const char* full, HuaVal orig) {
+    FfsPath c = ffs_canon(*mpp, full, true);
+    HuaVal r;
+    const char* why = "cannot remove (in use, protected, or a folder that is not empty)";
+    if (c.bad) r = ffs_fail_path("fs.NotFound", orig);
+    else if (ffs_root(c.p)) r = ffs_failed(orig, why);
+    else if (ffs_file(*mpp, c.p)) {
+        if (c.slash) r = ffs_fail_path("fs.NotFound", orig);
+        else { hua_map_remove(mpp, hua_text(c.p)); r = hua_pass(hua_nothing()); }
+    } else if (ffs_dir(*mpp, c.p)) {
+        if (ffs_has_children(*mpp, c.p)) r = ffs_failed(orig, why);
+        else {
+            char* m = ffs_marker(c.p);
+            hua_map_remove(mpp, hua_text(m));
+            xfree(m);
+            r = hua_pass(hua_nothing());
+        }
+    } else r = ffs_fail_path("fs.NotFound", orig);
+    xfree(c.p);
+    return r;
+}
+
+/* move a file, or a folder with everything in it, from s to d (both canonical, checks already made) */
+static void ffs_rename(HuaVal* mpp, const char* s, const char* d, bool is_dir) {
+    if (!is_dir) {
+        HuaVal val = *hua_map_get(*mpp, hua_text(s)).as.opt.inner;
+        hua_map_remove(mpp, hua_text(s));
+        hua_map_set(mpp, hua_text(d), val);
+        return;
+    }
+    char* spre = ffs_marker(s);
+    size_t sl = strlen(spre);
+    HuaVal keys = hua_list_new();
+    for (int64_t i = 0; i < (*mpp).as.m->len; i++) {
+        const char* k = (*mpp).as.m->entries[i].key.as.t;
+        if (k && strncmp(k, spre, sl) == 0) hua_list_add(&keys, hua_text(k));
+    }
+    for (int64_t i = 0; i < keys.as.l->len; i++) {
+        const char* k = keys.as.l->items[i].as.t;
+        HuaVal val = *hua_map_get(*mpp, hua_text(k)).as.opt.inner;
+        hua_map_remove(mpp, hua_text(k));
+        char* nk = ffs_cat3(d, "/", k + sl);
+        hua_map_set(mpp, hua_text(nk), val);
+        xfree(nk);
+    }
+    ffs_put_marker(mpp, d);
+    xfree(spre);
+}
+
+/* replace: also a file already at d is replaced (never a folder). move: nothing is replaced. */
+static HuaVal ffs_move(HuaVal* mpp, const char* sfull, const char* dfull, HuaVal orig, bool replace) {
+    FfsPath s = ffs_canon(*mpp, sfull, true);
+    FfsPath d = ffs_canon(*mpp, dfull, true);
+    HuaVal r = hua_pass(hua_nothing());
+    bool s_file = !s.bad && ffs_file(*mpp, s.p);
+    bool s_dir = !s.bad && ffs_dir(*mpp, s.p);
+    bool d_file = !d.bad && ffs_file(*mpp, d.p);   /* with or without a trailing slash: the real move says "already exists" too */
+    bool d_dir = !d.bad && ffs_dir(*mpp, d.p);
+    const char* mv = replace ? "cannot replace (is the destination folder there?)" : "cannot move (is the destination folder there?)";
+    if (!s_dir && !(s_file && !s.slash)) r = ffs_fail_path("fs.NotFound", orig);
+    else if (replace && strcmp(sfull, dfull) == 0) r = hua_pass(hua_nothing());   /* the same text twice is a no-op, file or folder (as on the real disk) */
+    else if (replace && d_dir) r = ffs_failed(orig, "the destination is a folder");
+    else if (replace && s_dir) r = ffs_failed(orig, "replace moves files, not folders");
+    else if (!replace && (d_file || d_dir)) r = ffs_failed(orig, "the destination already exists");
+    else {
+        bool ok = !d.bad && !ffs_root(s.p) && !ffs_root(d.p);
+        if (ok) {
+            char* par = ffs_parent(d.p);
+            ok = ffs_dir(*mpp, par);
+            xfree(par);
+        }
+        if (ok && !s_dir && d.slash) ok = false;
+        if (ok && s_dir) {
+            char* pre = ffs_marker(s.p);
+            if (strncmp(d.p, pre, strlen(pre)) == 0) ok = false;
+            xfree(pre);
+        }
+        if (!ok) r = ffs_failed(orig, mv);
+        else ffs_rename(mpp, s.p, d.p, s_dir);
+    }
+    xfree(s.p);
+    xfree(d.p);
+    return r;
+}
+
+/* append_text on a fake disk: parent folders are made, then the text goes on the end (like the real one) */
+static HuaVal ffs_append_text(HuaVal* mpp, const char* full, HuaVal content, HuaVal orig) {
+    FfsPath c = ffs_canon(*mpp, full, true);
+    HuaVal r;
+    const char* opn = "cannot open the file to append";
+    if (c.bad || ffs_root(c.p)) { r = ffs_failed(orig, opn); xfree(c.p); return r; }
+    char* par = c.slash ? xstrdup(c.p) : ffs_parent(c.p);
+    bool ok = ffs_mkdirs(mpp, par, true);
+    xfree(par);
+    if (!ok) r = ffs_failed(orig, "cannot create folder");
+    else if (c.slash || ffs_dir(*mpp, c.p)) r = ffs_failed(orig, opn);
+    else {
+        HuaVal prev = ffs_file(*mpp, c.p) ? *hua_map_get(*mpp, hua_text(c.p)).as.opt.inner : hua_text("");
+        hua_map_set(mpp, hua_text(c.p), hua_text_cat(prev, content));
+        r = hua_pass(hua_nothing());
+    }
+    xfree(c.p);
+    return r;
 }
 
 HuaVal hua_fs_fake_read(HuaVal files) {
@@ -2000,22 +2811,137 @@ HuaVal hua_fs_fake_read(HuaVal files) {
     return v;
 }
 
-static HuaVal join_rel_path(const char* root, const char* rel) {
+/* A capability scoped to a folder may not leave it: no absolute paths, no `..` that climbs out,
+   and (where the OS allows) no symlink that points outside. */
+static bool rel_leaves_root(const char* rel) {
+    if (!rel) return false;
+    if (rel[0] == '/' || rel[0] == '\\') return true;
+    if (rel[0] && rel[1] == ':') return true;
+    int depth = 0;
+    const char* p = rel;
+    while (*p) {
+        while (*p == '/' || *p == '\\') p++;
+        if (!*p) break;
+        const char* start = p;
+        while (*p && *p != '/' && *p != '\\') p++;
+        size_t n = (size_t)(p - start);
+        if (n == 2 && start[0] == '.' && start[1] == '.') {
+            depth--;
+            if (depth < 0) return true;
+        } else if (!(n == 1 && start[0] == '.')) {
+            depth++;
+        }
+    }
+    return false;
+}
+
+#ifdef _WIN32
+/* The real, final path of an existing file or folder (junctions and symlinks followed). NULL when it does not exist. */
+static wchar_t* win_final_path(const wchar_t* w) {
+    HANDLE h = CreateFileW(w, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    DWORD n = GetFinalPathNameByHandleW(h, NULL, 0, VOLUME_NAME_DOS);
+    wchar_t* out = NULL;
+    if (n > 0) {
+        out = (wchar_t*)malloc(((size_t)n + 2) * sizeof(wchar_t));
+        if (out && GetFinalPathNameByHandleW(h, out, n + 1, VOLUME_NAME_DOS) == 0) { free(out); out = NULL; }
+    }
+    CloseHandle(h);
+    return out;
+}
+
+/* False when `full` (or, for a file not made yet, the nearest folder above it that exists) resolves outside `root`.
+   This is what stops a junction or symlink inside the folder from pointing out of it. It fails closed: a root that exists
+   but cannot be opened, or a path with no existing part that can be resolved, is a fault. A root that does not exist at
+   all has nothing below it to reach through a link, so access to it is left to the file operation (NotFound, or created). */
+static bool win_confine(const char* root, const char* full) {
+    wchar_t* wr = fs_wide(root);
+    wchar_t* rr = win_final_path(wr);
+    if (!rr) {
+        DWORD a = GetFileAttributesW(wr);
+        xfree(wr);
+        if (a == INVALID_FILE_ATTRIBUTES) return true;
+        return false;
+    }
+    xfree(wr);
+    wchar_t* wf = fs_wide(full);
+    size_t n = wcslen(wf);
+    wchar_t* rf = win_final_path(wf);
+    while (!rf && n > 0) {   /* a file not made yet: resolve the nearest folder above it that exists */
+        while (n > 0 && (wf[n - 1] == L'/' || wf[n - 1] == L'\\')) n--;
+        while (n > 0 && wf[n - 1] != L'/' && wf[n - 1] != L'\\') n--;
+        while (n > 0 && (wf[n - 1] == L'/' || wf[n - 1] == L'\\')) n--;
+        if (n == 0) break;
+        wf[n] = L'\0';
+        rf = win_final_path(wf);
+    }
+    xfree(wf);
+    bool ok = false;
+    if (rf) {
+        size_t m = wcslen(rr);
+        while (m > 0 && rr[m - 1] == L'\\') m--;
+        ok = _wcsnicmp(rf, rr, m) == 0 && (rf[m] == L'\0' || rf[m] == L'\\');
+        free(rf);
+    }
+    free(rr);
+    return ok;
+}
+#endif
+
+/* A path that leaves the folder a capability was limited to is never a fault: *denied is set, the result is "" and the
+   file call answers Fail(fs.Denied(path)) (or false for exists). */
+static HuaVal join_rel_try(const char* root, const char* rel, bool* denied) {
     if (!root || strcmp(root, ".") == 0 || root[0] == '\0') return hua_text(rel);
-    return hua_path_join(hua_text(root), hua_text(rel));
+    if (rel_leaves_root(rel)) { *denied = true; return hua_text(""); }
+    HuaVal full = hua_path_join(hua_text(root), hua_text(rel));
+#ifndef _WIN32
+    {
+        char rr[4096], rf[4096], parent[4096];
+        bool have = false;
+        if (realpath(full.as.t, rf)) have = true;
+        else {
+            /* target does not exist yet (a write): check the folder it would go in */
+            size_t fl = strlen(full.as.t);
+            if (fl < sizeof parent) {
+                memcpy(parent, full.as.t, fl + 1);
+                char* slash = strrchr(parent, '/');
+                if (slash && slash != parent) { *slash = '\0'; have = realpath(parent, rf) != NULL; }
+            }
+        }
+        if (have && realpath(root, rr)) {
+            size_t n = strlen(rr);
+            if (strncmp(rf, rr, n) != 0 || (rf[n] != '\0' && rf[n] != '/')) {
+                *denied = true;
+                return hua_text("");
+            }
+        }
+    }
+#else
+    if (!win_confine(root, full.as.t)) { *denied = true; return hua_text(""); }
+#endif
+    return full;
+}
+
+/* the capability's own root, or a root that nothing is inside (a read_only("../x") that left its folder) */
+static HuaVal cap_join(HuaVal cap, const char* rel, bool* denied) {
+    if (cap.as.cap->deny_all) { *denied = true; return hua_text(""); }
+    return join_rel_try(cap.as.cap->root_dir, rel, denied);
+}
+
+static HuaVal fs_denied(HuaVal path) {
+    HuaVal fv[1] = { path };
+    const char* fn[1] = { "path" };
+    return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
 }
 
 HuaVal hua_cap_read(HuaVal cap, HuaVal path) {
     if (cap.tag != HUA_CAP) return hua_sys_read(path);
-    HuaVal full = join_rel_path(cap.as.cap->root_dir, path.as.t);
-    if (cap.as.cap->fake_files) {
-        HuaVal opt = hua_map_get(*cap.as.cap->fake_files, full);
-        if (opt.as.opt.has) return hua_pass(*opt.as.opt.inner);
-        HuaVal fv[1] = { path };
-        const char* fn[1] = { "path" };
-        return hua_fail(hua_data("fs.NotFound", 0, 1, fn, fv, NULL));
-    }
-    return hua_sys_read(full);
+    bool den = false;
+    HuaVal full = cap_join(cap, path.as.t, &den);
+    if (den) return fs_denied(path);
+    if (cap.as.cap->fake_files) return ffs_read(cap.as.cap->fake_files, full.as.t, path);
+    return sys_read_as(full, path);
 }
 
 HuaVal hua_cap_write(HuaVal cap, HuaVal path, HuaVal content) {
@@ -2025,26 +2951,32 @@ HuaVal hua_cap_write(HuaVal cap, HuaVal path, HuaVal content) {
         const char* fn[1] = { "path" };
         return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
     }
-    HuaVal full = join_rel_path(cap.as.cap->root_dir, path.as.t);
-    if (cap.as.cap->fake_files) {
-        hua_map_set(cap.as.cap->fake_files, full, content);
-        return hua_pass(hua_nothing());
-    }
-    return hua_sys_write(full, content);
+    bool den = false;
+    HuaVal full = cap_join(cap, path.as.t, &den);
+    if (den) return fs_denied(path);
+    if (cap.as.cap->fake_files) return ffs_write(cap.as.cap->fake_files, full.as.t, content, path);
+    return sys_write_as(full, content, path);
 }
 
 HuaVal hua_cap_exists(HuaVal cap, HuaVal path) {
     if (cap.tag != HUA_CAP) return hua_fs_exists(path);
-    HuaVal full = join_rel_path(cap.as.cap->root_dir, path.as.t);
-    if (cap.as.cap->fake_files) return hua_bool(hua_map_contains(*cap.as.cap->fake_files, full));
+    bool den = false;
+    HuaVal full = cap_join(cap, path.as.t, &den);
+    if (den) return hua_bool(false);
+    if (cap.as.cap->fake_files) return hua_bool(ffs_exists(cap.as.cap->fake_files, full.as.t));
     return hua_fs_exists(full);
 }
 
 HuaVal hua_cap_read_only(HuaVal cap, HuaVal dir) {
     HuaVal v = make_cap(CAP_FILES);
     v.as.cap->read_only = true;
-    HuaVal joined = (cap.tag == HUA_CAP) ? join_rel_path(cap.as.cap->root_dir, dir.as.t) : dir;
-    v.as.cap->root_dir = xstrdup(joined.as.t);
+    bool den = false;
+    HuaVal joined = (cap.tag == HUA_CAP) ? cap_join(cap, dir.as.t, &den) : dir;
+    if (den) v.as.cap->deny_all = true;   /* the folder is outside this one: every call on the new handle answers Denied */
+    const char* jr = joined.as.t;
+    bool fake = (cap.tag == HUA_CAP && cap.as.cap->fake_files);
+    /* "." or "" would mean "no folder limit" to cap_join; "./" keeps the limit */
+    v.as.cap->root_dir = xstrdup((!fake && (jr[0] == '\0' || strcmp(jr, ".") == 0)) ? "./" : jr);
     if (cap.tag == HUA_CAP && cap.as.cap->fake_files) {
         HuaBox* bx = (HuaBox*)cap.as.cap->fake_files;
         if (bx->rc > 0) bx->rc++;
@@ -2100,33 +3032,16 @@ static HuaVal list_real_dir(const char* d, HuaVal orig) {
 HuaVal hua_cap_list(HuaVal cap, HuaVal dir) {
     HuaVal names = hua_list_new();
     if (cap.tag == HUA_CAP && !cap.as.cap->fake_files) {
-        HuaVal real = join_rel_path(cap.as.cap->root_dir, dir.as.t);
+        bool den = false;
+        HuaVal real = cap_join(cap, dir.as.t, &den);
+        if (den) return fs_denied(dir);
         return list_real_dir(real.as.t ? real.as.t : "", dir);
     }
     if (cap.tag != HUA_CAP || !cap.as.cap->fake_files) return hua_pass(hua_list_sorted(names, false));
-    HuaVal full = join_rel_path(cap.as.cap->root_dir, dir.as.t);
-    const char* d = full.as.t ? full.as.t : "";
-    if (strcmp(d, ".") == 0) d = "";
-    size_t dlen = strlen(d);
-    while (dlen > 0 && (d[dlen - 1] == '/' || d[dlen - 1] == '\\')) dlen--;
-    HuaVal mp = *cap.as.cap->fake_files;
-    for (int64_t i = 0; i < mp.as.m->len; i++) {
-        const char* k = mp.as.m->entries[i].key.as.t;
-        if (!k) continue;
-        const char* rem = NULL;
-        if (dlen == 0) {
-            rem = k;
-        } else if (strncmp(k, d, dlen) == 0 && (k[dlen] == '/' || k[dlen] == '\\')) {
-            rem = k + dlen + 1;
-        }
-        if (rem && *rem) {
-            const char* sl = rem;
-            while (*sl && *sl != '/' && *sl != '\\') sl++;
-            HuaVal child = hua_text_n(rem, (size_t)(sl - rem));
-            if (!hua_list_contains(names, child)) hua_list_add(&names, child);
-        }
-    }
-    return hua_pass(hua_list_sorted(names, false));
+    bool den = false;
+    HuaVal full = cap_join(cap, dir.as.t, &den);
+    if (den) return fs_denied(dir);
+    return ffs_list(cap.as.cap->fake_files, full.as.t ? full.as.t : "", dir);
 }
 
 /* ---- real-disk folder work: make_dir (with parents), remove (a file or an empty folder), move (a rename;
@@ -2207,6 +3122,34 @@ static HuaVal real_remove(const char* p, HuaVal orig) {
     return hua_pass(hua_nothing());
 }
 
+#ifdef _WIN32
+/* Windows folds "d/.." and a trailing "/" away by itself. Linux does not, and the language has one rule for
+   both: a `..` needs the folder before it to exist, and a destination may end in a separator only when a folder is being moved (as rename does). */
+static bool fs_win_path_strict(const char* p, bool dest) {
+    size_t n = strlen(p);
+    if (dest && n > 0 && (p[n - 1] == '/' || p[n - 1] == '\\')) return false;
+    size_t i = 0;
+    while (i < n) {
+        while (i < n && (p[i] == '/' || p[i] == '\\')) i++;
+        size_t st = i;
+        while (i < n && p[i] != '/' && p[i] != '\\') i++;
+        if (i - st == 2 && p[st] == '.' && p[st + 1] == '.' && st > 0) {
+            size_t e = st;
+            while (e > 0 && (p[e - 1] == '/' || p[e - 1] == '\\')) e--;
+            if (e > 0) {
+                char* pre = (char*)xmalloc(e + 1);
+                memcpy(pre, p, e);
+                pre[e] = '\0';
+                bool ok = fs_dir_exists(pre);
+                xfree(pre);
+                if (!ok) return false;
+            }
+        }
+    }
+    return true;
+}
+#endif
+
 /* replace: like move, but a file already at the destination is replaced. A folder at the destination is refused,
    and so is a folder as the source. Same-path replace leaves the file alone. */
 static HuaVal real_replace(const char* s, const char* d, HuaVal orig) {
@@ -2214,6 +3157,8 @@ static HuaVal real_replace(const char* s, const char* d, HuaVal orig) {
     if (fs_dir_exists(d)) return fs_failed(orig, "the destination is a folder");
     if (fs_dir_exists(s)) return fs_failed(orig, "replace moves files, not folders");
 #ifdef _WIN32
+    if (!fs_win_path_strict(s, false) || !fs_win_path_strict(d, !fs_dir_exists(s)))
+        return fs_failed(orig, "cannot replace (is the destination folder there?)");
     wchar_t* ws = fs_wide(s);
     wchar_t* wd = fs_wide(d);
     BOOL ok = MoveFileExW(ws, wd, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED);
@@ -2226,10 +3171,54 @@ static HuaVal real_replace(const char* s, const char* d, HuaVal orig) {
     return hua_pass(hua_nothing());
 }
 
+#ifndef _WIN32
+/* rename that fails with EEXIST instead of replacing: renameat2(RENAME_NOREPLACE) on Linux, renamex_np(RENAME_EXCL) on
+   macOS; where the kernel or file system lacks it, link()+unlink() for a file, and the checked rename for the rest. */
+static int hua_rename_noreplace(const char* s, const char* d) {
+#if defined(__linux__) && defined(SYS_renameat2)
+    if (syscall(SYS_renameat2, AT_FDCWD, s, AT_FDCWD, d, 1u /* RENAME_NOREPLACE */) == 0) return 0;
+    if (errno != ENOSYS && errno != EINVAL && errno != ENOTSUP) return -1;
+#elif defined(__APPLE__) && defined(RENAME_EXCL)
+    if (renamex_np(s, d, RENAME_EXCL) == 0) return 0;
+    if (errno != ENOSYS && errno != EINVAL && errno != ENOTSUP) return -1;
+#endif
+    struct stat st;
+    if (lstat(s, &st) == 0 && !S_ISDIR(st.st_mode)) {
+        if (link(s, d) == 0) {
+            if (unlink(s) != 0 && errno != ENOENT) { /* both names exist now: undo ours */ (void)unlink(d); return -1; }
+            return 0;
+        }
+        if (errno == EEXIST) return -1;
+        if (errno != EPERM && errno != EOPNOTSUPP && errno != ENOTSUP && errno != EXDEV && errno != EMLINK) return -1;
+    }
+    {   struct stat st2;
+        if (lstat(d, &st2) == 0) { errno = EEXIST; return -1; }
+    }
+    return rename(s, d);
+}
+#endif
+
+/* True when `d` names something that exists, also when it is written with a trailing slash behind a file
+   ("a.txt/"): the same answer on every system, so the fake disk can match it. */
+static bool fs_path_exists_noslash(const char* d) {
+    if (fs_path_exists(d)) return true;
+    size_t n = strlen(d);
+    if (n < 2 || (d[n - 1] != '/' && d[n - 1] != '\\')) return false;
+    while (n > 1 && (d[n - 1] == '/' || d[n - 1] == '\\')) n--;
+    char* t = (char*)xmalloc(n + 1);
+    memcpy(t, d, n);
+    t[n] = '\0';
+    bool r = fs_path_exists(t);
+    xfree(t);
+    return r;
+}
+
 static HuaVal real_move(const char* s, const char* d, HuaVal orig) {
     if (!fs_path_exists(s)) return fs_notfound(orig);
-    if (fs_path_exists(d)) return fs_failed(orig, "the destination already exists");
+    if (fs_path_exists_noslash(d)) return fs_failed(orig, "the destination already exists");
 #ifdef _WIN32
+    if (!fs_win_path_strict(s, false) || !fs_win_path_strict(d, !fs_dir_exists(s)))
+        return fs_failed(orig, "cannot move (is the destination folder there?)");
     wchar_t* ws = fs_wide(s);
     wchar_t* wd = fs_wide(d);
     BOOL ok = MoveFileExW(ws, wd, MOVEFILE_COPY_ALLOWED);
@@ -2237,7 +3226,13 @@ static HuaVal real_move(const char* s, const char* d, HuaVal orig) {
     xfree(wd);
     if (!ok) return fs_failed(orig, "cannot move (is the destination folder there?)");
 #else
-    if (rename(s, d) != 0) return fs_failed(orig, "cannot move (is the destination folder there?)");
+    {   /* never replace a destination that appeared after the check above */
+        int rc = hua_rename_noreplace(s, d);
+        if (rc != 0) {
+            if (errno == EEXIST || errno == ENOTEMPTY) return fs_failed(orig, "the destination already exists");
+            return fs_failed(orig, "cannot move (is the destination folder there?)");
+        }
+    }
 #endif
     return hua_pass(hua_nothing());
 }
@@ -2261,8 +3256,11 @@ HuaVal hua_cap_append_text(HuaVal cap, HuaVal path, HuaVal content) {
         const char* fn[1] = { "path" };
         return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
     }
-    if (cap.tag != HUA_CAP || cap.as.cap->fake_files) return hua_cap_append(cap, path, content);
-    HuaVal full = join_rel_path(cap.as.cap->root_dir, path.as.t);
+    if (cap.tag != HUA_CAP) return hua_cap_append(cap, path, content);
+    bool den = false;
+    HuaVal full = cap_join(cap, path.as.t, &den);
+    if (den) return fs_denied(path);
+    if (cap.as.cap->fake_files) return ffs_append_text(cap.as.cap->fake_files, full.as.t ? full.as.t : "", content, path);
     const char* fp = full.as.t ? full.as.t : "";
     const char* slash = NULL;
     for (const char* q = fp; *q; q++) if (*q == '/' || *q == '\\') slash = q;
@@ -2290,12 +3288,14 @@ HuaVal hua_cap_remove(HuaVal cap, HuaVal path) {
         return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
     }
     if (cap.tag == HUA_CAP && cap.as.cap->fake_files) {
-        HuaVal full = join_rel_path(cap.as.cap->root_dir, path.as.t);
-        HuaVal opt = hua_map_remove(cap.as.cap->fake_files, full);
-        if (opt.as.opt.has) return hua_pass(hua_nothing());
-        return fs_notfound(path);
+        bool den = false;
+        HuaVal full = cap_join(cap, path.as.t, &den);
+        if (den) return fs_denied(path);
+        return ffs_remove(cap.as.cap->fake_files, full.as.t ? full.as.t : "", path);
     }
-    HuaVal real = (cap.tag == HUA_CAP) ? join_rel_path(cap.as.cap->root_dir, path.as.t) : path;
+    bool den = false;
+    HuaVal real = (cap.tag == HUA_CAP) ? cap_join(cap, path.as.t, &den) : path;
+    if (den) return fs_denied(path);
     return real_remove(real.as.t ? real.as.t : "", path);
 }
 
@@ -2306,17 +3306,20 @@ HuaVal hua_cap_move(HuaVal cap, HuaVal src, HuaVal dst) {
         return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
     }
     if (cap.tag != HUA_CAP || !cap.as.cap->fake_files) {
-        HuaVal rs = (cap.tag == HUA_CAP) ? join_rel_path(cap.as.cap->root_dir, src.as.t) : src;
-        HuaVal rd = (cap.tag == HUA_CAP) ? join_rel_path(cap.as.cap->root_dir, dst.as.t) : dst;
+        bool den = false, den2 = false;
+        HuaVal rs = (cap.tag == HUA_CAP) ? cap_join(cap, src.as.t, &den) : src;
+        HuaVal rd = (cap.tag == HUA_CAP) ? cap_join(cap, dst.as.t, &den2) : dst;
+        if (den) return fs_denied(src);
+        if (den2) return fs_denied(dst);
         return real_move(rs.as.t ? rs.as.t : "", rd.as.t ? rd.as.t : "", src);
     }
-    /* fake disk: fail exactly like the real move (never replace a file that is already there) */
-    HuaVal r = hua_cap_read(cap, src);
-    if (r.tag == HUA_RES && !r.as.res.ok) return r;
-    if (hua_cap_exists(cap, dst).as.b) return fs_failed(src, "the destination already exists");
-    HuaVal w = hua_cap_write(cap, dst, *r.as.res.val);
-    if (w.tag == HUA_RES && !w.as.res.ok) return w;
-    return hua_cap_remove(cap, src);
+    /* fake disk: the same answers as the real move (never replaces what is already there) */
+    bool den = false, den2 = false;
+    HuaVal fs0 = cap_join(cap, src.as.t, &den);
+    HuaVal fd0 = cap_join(cap, dst.as.t, &den2);
+    if (den) return fs_denied(src);
+    if (den2) return fs_denied(dst);
+    return ffs_move(cap.as.cap->fake_files, fs0.as.t ? fs0.as.t : "", fd0.as.t ? fd0.as.t : "", src, false);
 }
 
 HuaVal hua_cap_replace(HuaVal cap, HuaVal src, HuaVal dst) {
@@ -2326,22 +3329,23 @@ HuaVal hua_cap_replace(HuaVal cap, HuaVal src, HuaVal dst) {
         return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
     }
     if (cap.tag != HUA_CAP || !cap.as.cap->fake_files) {
-        HuaVal rs = (cap.tag == HUA_CAP) ? join_rel_path(cap.as.cap->root_dir, src.as.t) : src;
-        HuaVal rd = (cap.tag == HUA_CAP) ? join_rel_path(cap.as.cap->root_dir, dst.as.t) : dst;
+        bool den = false, den2 = false;
+        HuaVal rs = (cap.tag == HUA_CAP) ? cap_join(cap, src.as.t, &den) : src;
+        HuaVal rd = (cap.tag == HUA_CAP) ? cap_join(cap, dst.as.t, &den2) : dst;
+        if (den) return fs_denied(src);
+        if (den2) return fs_denied(dst);
         const char* cs = rs.as.t ? rs.as.t : "";
         const char* cd = rd.as.t ? rd.as.t : "";
         if (!fs_path_exists(cs)) return fs_notfound(src);
         if (strcmp(cs, cd) == 0) return hua_pass(hua_nothing());
         return real_replace(cs, cd, src);
     }
-    HuaVal r = hua_cap_read(cap, src);
-    if (r.tag == HUA_RES && !r.as.res.ok) return r;
-    HuaVal fs_ = join_rel_path(cap.as.cap->root_dir, src.as.t);
-    HuaVal fd_ = join_rel_path(cap.as.cap->root_dir, dst.as.t);
-    if (strcmp(fs_.as.t, fd_.as.t) == 0) return hua_pass(hua_nothing());
-    HuaVal w = hua_cap_write(cap, dst, *r.as.res.val);
-    if (w.tag == HUA_RES && !w.as.res.ok) return w;
-    return hua_cap_remove(cap, src);
+    bool den = false, den2 = false;
+    HuaVal fs0 = cap_join(cap, src.as.t, &den);
+    HuaVal fd0 = cap_join(cap, dst.as.t, &den2);
+    if (den) return fs_denied(src);
+    if (den2) return fs_denied(dst);
+    return ffs_move(cap.as.cap->fake_files, fs0.as.t ? fs0.as.t : "", fd0.as.t ? fd0.as.t : "", src, true);
 }
 
 HuaVal hua_cap_make_dir(HuaVal cap, HuaVal dir) {
@@ -2351,10 +3355,15 @@ HuaVal hua_cap_make_dir(HuaVal cap, HuaVal dir) {
         return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
     }
     if (cap.tag != HUA_CAP || !cap.as.cap->fake_files) {
-        HuaVal real = (cap.tag == HUA_CAP) ? join_rel_path(cap.as.cap->root_dir, dir.as.t) : dir;
+        bool den = false;
+        HuaVal real = (cap.tag == HUA_CAP) ? cap_join(cap, dir.as.t, &den) : dir;
+        if (den) return fs_denied(dir);
         return real_make_dir(real.as.t ? real.as.t : "", dir);
     }
-    return hua_pass(hua_nothing());
+    bool den = false;
+    HuaVal full = cap_join(cap, dir.as.t, &den);
+    if (den) return fs_denied(dir);
+    return ffs_make_dir(cap.as.cap->fake_files, full.as.t ? full.as.t : "", dir);
 }
 
 /* path */
@@ -2432,7 +3441,7 @@ int64_t hua_clock_now_ms(HuaVal cap) {
    moves its time forward and returns at once. Negative values count as 0. */
 void hua_clock_sleep(HuaVal cap, int64_t ms) {
     if (ms < 0) ms = 0;
-    if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) { cap.as.cap->fake_ms += ms; return; }
+    if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) { cap.as.cap->fake_ms = hua_iadd(cap.as.cap->fake_ms, ms); return; }
     if (ms == 0) return;
 #ifdef _WIN32
     Sleep((DWORD)(ms > 0x7fffffffLL ? 0x7fffffffLL : ms));
@@ -2544,23 +3553,30 @@ HuaVal hua_rand_fake(int64_t seed) {
 }
 
 static uint64_t rand_u64(HuaVal cap) {
+    if (cap.as.cap->rng_real) {
+        /* the real source never falls back to a clock-seeded stream: no OS randomness is a fault, not a weaker random */
+        uint64_t r = 0;
+        if (os_random_bytes(&r, sizeof r)) return r;
+        hua_fault("R811", "the operating system random source is not available");
+    }
     if (cap.as.cap->rng_secure) {
         uint64_t r = 0;
         if (os_random_bytes(&r, sizeof r)) return r;
-        cap.as.cap->rng_secure = false; /* the OS stopped answering: carry on with the seeded stream */
+        cap.as.cap->rng_secure = false;
     }
     return splitmix64(&cap.as.cap->rng_state);
 }
 
 int64_t hua_rand_int(HuaVal cap, int64_t lo, int64_t hi) {
     if (lo > hi) hua_fault("R809", "invalid random range");
-    uint64_t span = (uint64_t)(hi - lo) + 1ULL;
-    if (span == 0) return lo + (int64_t)rand_u64(cap);
+    /* all arithmetic in unsigned values: hi - lo can exceed the signed range (full-range rng.int is not UB) */
+    uint64_t span = (uint64_t)hi - (uint64_t)lo + 1ULL;
+    if (span == 0) return (int64_t)((uint64_t)lo + rand_u64(cap));
     /* throw away the uneven tail so every value is equally likely */
     uint64_t limit = UINT64_MAX - (UINT64_MAX % span);
     uint64_t r = rand_u64(cap);
     while (r >= limit) r = rand_u64(cap);
-    return lo + (int64_t)(r % span);
+    return (int64_t)((uint64_t)lo + (r % span));
 }
 
 double hua_rand_float(HuaVal cap) {
@@ -2582,7 +3598,12 @@ static void emit_json_val(SB* sb, HuaVal v) {
         case HUA_NOTHING: sb_str(sb, "null"); break;
         case HUA_INT: snprintf(tmp, sizeof(tmp), "%lld", (long long)v.as.i); sb_str(sb, tmp); break;
         case HUA_FLOAT:
-            snprintf(tmp, sizeof(tmp), "%.15g", v.as.f);
+            for (int prec = 15; prec <= 17; prec++) {   /* shortest text that parses back to the same double */
+                snprintf(tmp, sizeof(tmp), "%.*g", prec, v.as.f);
+                if (strtod(tmp, NULL) == v.as.f) break;
+            }
+            /* a whole float keeps its ".0" so an untyped json.parse reads it back as a Float, not an Int */
+            if (!strpbrk(tmp, ".eEnN")) strcat(tmp, ".0");
             sb_str(sb, tmp);
             break;
         case HUA_BOOL: sb_str(sb, v.as.b ? "true" : "false"); break;
@@ -2593,6 +3614,11 @@ static void emit_json_val(SB* sb, HuaVal v) {
                 else if (*p == '\n') sb_str(sb, "\\n");
                 else if (*p == '\r') sb_str(sb, "\\r");
                 else if (*p == '\t') sb_str(sb, "\\t");
+                else if ((unsigned char)*p < 0x20) {
+                    char esc[8];
+                    snprintf(esc, sizeof(esc), "\\u%04x", (unsigned)(unsigned char)*p);
+                    sb_str(sb, esc);
+                }
                 else sb_append(sb, p, 1);
             }
             sb_str(sb, "\"");
@@ -2624,6 +3650,7 @@ static void emit_json_val(SB* sb, HuaVal v) {
             if (v.as.d->count == 0) {
                 emit_json_val(sb, hua_text(v.as.d->name));
             } else {
+                if (v.as.d->is_variant) { sb_str(sb, "{"); emit_json_val(sb, hua_text(v.as.d->name)); sb_str(sb, ":"); }
                 sb_str(sb, "{");
                 for (int64_t i = 0; i < v.as.d->count; i++) {
                     if (i > 0) sb_str(sb, ",");
@@ -2633,6 +3660,7 @@ static void emit_json_val(SB* sb, HuaVal v) {
                     emit_json_val(sb, v.as.d->fields[i]);
                 }
                 sb_str(sb, "}");
+                if (v.as.d->is_variant) sb_str(sb, "}");
             }
             break;
         default: sb_str(sb, "null"); break;
@@ -2673,6 +3701,19 @@ static void emit_json_pretty_val(SB* sb, HuaVal v, int depth) {
             break;
         case HUA_DATA:
             if (!v.as.d || v.as.d->count == 0) { emit_json_val(sb, v); break; }
+            if (v.as.d->is_variant) {
+                sb_str(sb, "{\n");
+                emit_json_indent(sb, depth + 1);
+                emit_json_val(sb, hua_text(v.as.d->name));
+                sb_str(sb, ": ");
+                HuaData pd = *v.as.d; pd.is_variant = 0;
+                HuaVal pv = v; pv.as.d = &pd;
+                emit_json_pretty_val(sb, pv, depth + 1);
+                sb_str(sb, "\n");
+                emit_json_indent(sb, depth);
+                sb_str(sb, "}");
+                break;
+            }
             sb_str(sb, "{\n");
             for (int64_t i = 0; i < v.as.d->count; i++) {
                 if (i > 0) sb_str(sb, ",\n");
@@ -2716,6 +3757,8 @@ static int cmp_hua_val(HuaVal a, HuaVal b) {
         return (a.as.i < b.as.i) ? -1 : (a.as.i > b.as.i ? 1 : 0);
     }
     if ((a.tag == HUA_INT || a.tag == HUA_FLOAT) && (b.tag == HUA_INT || b.tag == HUA_FLOAT)) {
+        if (a.tag == HUA_INT && b.tag == HUA_FLOAT) { int c = cmp_int_float(a.as.i, b.as.f); return c == 2 ? 0 : c; }
+        if (a.tag == HUA_FLOAT && b.tag == HUA_INT) { int c = cmp_int_float(b.as.i, a.as.f); return c == 2 ? 0 : -c; }
         double da = hua_as_float(a), db = hua_as_float(b);
         return (da < db) ? -1 : (da > db ? 1 : 0);
     }
@@ -2730,13 +3773,52 @@ static int cmp_hua_val(HuaVal a, HuaVal b) {
 }
 
 int hua_cmp(HuaVal a, HuaVal b) {
+    /* < and > between two kinds that cannot be ordered against each other (an untyped value of the wrong kind) */
+    bool an = a.tag == HUA_INT || a.tag == HUA_FLOAT, bn = b.tag == HUA_INT || b.tag == HUA_FLOAT;
+    if (a.tag != b.tag && !(an && bn) && (a.tag == HUA_TEXT || b.tag == HUA_TEXT || an || bn)
+        && (a.tag == HUA_TEXT || a.tag == HUA_BOOL || an) && (b.tag == HUA_TEXT || b.tag == HUA_BOOL || bn)) {
+        if (an) hua_tag_fault(a.tag == HUA_INT ? "Int" : "Float", b);
+        if (bn) hua_tag_fault(b.tag == HUA_INT ? "Int" : "Float", a);
+        hua_tag_fault(tag_kind_name(a), b);
+    }
     return cmp_hua_val(a, b);
 }
 
 HuaVal hua_add(HuaVal a, HuaVal b) {
-    if (a.tag == HUA_TEXT || b.tag == HUA_TEXT) return hua_text_cat(a, b);
+    if (a.tag == HUA_TEXT || b.tag == HUA_TEXT) {
+        /* Text + a number is not Text arithmetic: name the kind the Text side should have been */
+        if (a.tag == HUA_INT || a.tag == HUA_FLOAT) hua_tag_fault(a.tag == HUA_INT ? "Int" : "Float", b);
+        if (b.tag == HUA_INT || b.tag == HUA_FLOAT) hua_tag_fault(b.tag == HUA_INT ? "Int" : "Float", a);
+        NEED_TEXT(a); NEED_TEXT(b);
+        return hua_text_cat(a, b);
+    }
     if (a.tag == HUA_FLOAT || b.tag == HUA_FLOAT) return hua_float(hua_as_float(a) + hua_as_float(b));
+    NEED_INT(a); NEED_INT(b);
     return hua_int(hua_iadd(a.as.i, b.as.i));
+}
+
+HuaVal hua_sub(HuaVal a, HuaVal b) {
+    if (a.tag == HUA_FLOAT || b.tag == HUA_FLOAT) return hua_float(hua_as_float(a) - hua_as_float(b));
+    NEED_INT(a); NEED_INT(b);
+    return hua_int(hua_isub(a.as.i, b.as.i));
+}
+
+HuaVal hua_is_pass(HuaVal v) { return hua_bool(v.tag == HUA_RES && v.as.res.ok); }
+HuaVal hua_is_fail(HuaVal v) { return hua_bool(v.tag == HUA_RES && !v.as.res.ok); }
+HuaVal hua_is_hold(HuaVal v) { return hua_bool(v.tag == HUA_OPT && v.as.opt.has); }
+HuaVal hua_is_absent(HuaVal v) { return hua_bool(v.tag == HUA_OPT && !v.as.opt.has); }
+HuaVal hua_to_float_val(HuaVal v) { return hua_float(v.tag == HUA_INT ? (double)v.as.i : v.as.f); }
+
+HuaVal hua_mul(HuaVal a, HuaVal b) {
+    if (a.tag == HUA_FLOAT || b.tag == HUA_FLOAT) return hua_float(hua_as_float(a) * hua_as_float(b));
+    NEED_INT(a); NEED_INT(b);
+    return hua_int(hua_imul(a.as.i, b.as.i));
+}
+
+HuaVal hua_neg(HuaVal a) {
+    if (a.tag == HUA_FLOAT) return hua_float(-a.as.f);
+    NEED_INT(a);
+    return hua_int(hua_ineg(a.as.i));
 }
 
 typedef struct {
@@ -2844,6 +3926,7 @@ HuaVal hua_list_max(HuaVal l) {
 }
 
 HuaVal hua_list_sum(HuaVal l) {
+    if (l.tag == HUA_INT || l.tag == HUA_FLOAT || l.tag == HUA_BOOL || l.tag == HUA_TEXT || l.tag == HUA_MAP) hua_tag_fault("a list", l);
     if (l.tag != HUA_LIST || !l.as.l || l.as.l->len == 0) return hua_int(0);
     bool is_f = false;
     for (int64_t i = 0; i < l.as.l->len; i++) {
@@ -2855,14 +3938,32 @@ HuaVal hua_list_sum(HuaVal l) {
         return hua_float(acc);
     }
     int64_t acc = 0;
-    for (int64_t i = 0; i < l.as.l->len; i++) acc = hua_iadd(acc, l.as.l->items[i].as.i);
+    for (int64_t i = 0; i < l.as.l->len; i++) { NEED_INT(l.as.l->items[i]); acc = hua_iadd(acc, l.as.l->items[i].as.i); }
     return hua_int(acc);
 }
 
 HuaVal hua_list_unique(HuaVal l) {
     HuaVal out = hua_list_new();
     if (l.tag != HUA_LIST || !l.as.l) return out;
-    for (int64_t i = 0; i < l.as.l->len; i++) {
+    int64_t n = l.as.l->len;
+    /* all Int or all Text: use a hash set so large lists stay linear */
+    bool fast = n > 32;
+    for (int64_t i = 0; fast && i < n; i++) {
+        HuaTag tg = l.as.l->items[i].tag;
+        if (tg != l.as.l->items[0].tag || (tg != HUA_INT && tg != HUA_TEXT)) fast = false;
+    }
+    if (fast) {
+        HuaVal seen = hua_map_new();
+        for (int64_t i = 0; i < n; i++) {
+            HuaVal it = l.as.l->items[i];
+            if (!hua_map_contains(seen, it)) {
+                hua_map_set(&seen, it, hua_int(1));
+                hua_list_add(&out, it);
+            }
+        }
+        return out;
+    }
+    for (int64_t i = 0; i < n; i++) {
         if (!hua_list_contains(out, l.as.l->items[i])) hua_list_add(&out, l.as.l->items[i]);
     }
     return out;
@@ -2890,6 +3991,14 @@ HuaVal hua_any_index_of(HuaVal c, HuaVal x) {
 }
 
 int64_t hua_list_count(HuaVal l, HuaVal item) {
+    if (l.tag == HUA_TEXT && l.as.t) {
+        if (item.tag != HUA_TEXT || !item.as.t || !item.as.t[0]) return 0;
+        int64_t cnt = 0;
+        size_t nl = strlen(item.as.t);
+        const char* p = l.as.t;
+        while ((p = strstr(p, item.as.t)) != NULL) { cnt++; p += nl; }
+        return cnt;
+    }
     if (l.tag != HUA_LIST || !l.as.l) return 0;
     int64_t cnt = 0;
     for (int64_t i = 0; i < l.as.l->len; i++) {
@@ -2924,8 +4033,9 @@ HuaVal hua_num_sqrt(HuaVal v) {
 }
 
 HuaVal hua_text_words_of(HuaVal t, HuaVal seps) {
+    NEED_TEXT(t);
     HuaVal list = hua_list_new();
-    const char* s = (t.tag == HUA_TEXT && t.as.t) ? t.as.t : "";
+    const char* s = t.as.t;
     const char* sp = (seps.tag == HUA_TEXT && seps.as.t) ? seps.as.t : " \t\n\r";
     while (*s) {
         while (*s && strchr(sp, *s)) s++;
@@ -2938,7 +4048,8 @@ HuaVal hua_text_words_of(HuaVal t, HuaVal seps) {
 }
 
 HuaVal hua_text_trim_of(HuaVal t, HuaVal chars) {
-    const char* s = (t.tag == HUA_TEXT && t.as.t) ? t.as.t : "";
+    NEED_TEXT(t);
+    const char* s = t.as.t;
     const char* cs = (chars.tag == HUA_TEXT && chars.as.t) ? chars.as.t : " \t\n\r";
     size_t len = strlen(s);
     size_t a = 0;
@@ -2949,13 +4060,29 @@ HuaVal hua_text_trim_of(HuaVal t, HuaVal chars) {
 }
 
 HuaVal hua_text_pad_start(HuaVal t, int64_t width, HuaVal fill) {
+    NEED_TEXT(t);
     const char* s = (t.tag == HUA_TEXT && t.as.t) ? t.as.t : "";
     const char* f = (fill.tag == HUA_TEXT && fill.as.t && fill.as.t[0]) ? fill.as.t : " ";
     int64_t slen = hua_text_len(t);
     if (slen >= width) return hua_clone(t);
+    if (width > HUA_MAX_TEXT) hua_fault("R809", "text too long (pad_start width above 134217728)");
+    /* pad with whole characters of f, cycling, until exactly width characters */
+    size_t flen = strlen(f);
     SB sb = {0};
     sb_str(&sb, "");
-    for (int64_t i = slen; i < width; i++) sb_str(&sb, f);
+    size_t fi = 0;
+    for (int64_t i = slen; i < width; i++) {
+        size_t start = fi;
+        fi++;
+        while (fi < flen && (((unsigned char)f[fi]) & 0xC0) == 0x80) fi++;
+        char piece[8];
+        size_t pl = fi - start;
+        if (pl >= sizeof piece) pl = sizeof piece - 1;
+        memcpy(piece, f + start, pl);
+        piece[pl] = 0;
+        sb_str(&sb, piece);
+        if (fi >= flen) fi = 0;
+    }
     sb_str(&sb, s);
     HuaVal out = hua_text(sb.buf);
     xfree(sb.buf);
@@ -3012,6 +4139,18 @@ HuaVal hua_ai_fake(HuaVal replies) {
     return v;
 }
 
+static HuaVal ai_bad_reply(const char* why, HuaVal raw) {
+    HuaVal fv[2] = { hua_text(why), raw };
+    const char* fn[2] = { "reason", "reply" };
+    return hua_fail(hua_data("ai.BadReply", 1, 2, fn, fv, why));
+}
+
+/* model.ask<T>(prompt). A fake model (ai.fake(replies)) answers with the next reply and treats it the way a real
+   model's text would be read:
+     Text      the reply as it is; a JSON string ("hi" with its quotes) is unquoted
+     a choice  the variant's name, bare (Happy) or as a JSON string ("Happy"), spaces around it ignored
+     Int, Float, Bool, [T], {K: V}, a data type   the reply must be JSON of that kind
+   anything else is ai.BadReply(reason, reply), never a crash; no reply left is ai.Unavailable. */
 HuaVal hua_ai_ask(HuaVal cap, HuaVal prompt, const char* expect_kind, int64_t nvariants, ...) {
     (void)prompt;
     if (cap.tag != HUA_CAP || !cap.as.cap->fake_replies ||
@@ -3021,29 +4160,44 @@ HuaVal hua_ai_ask(HuaVal cap, HuaVal prompt, const char* expect_kind, int64_t nv
         return hua_fail(hua_data("ai.Unavailable", 0, 1, fn, fv, "no model reply"));
     }
     HuaVal raw = hua_list_at(*cap.as.cap->fake_replies, cap.as.cap->reply_idx++);
+    if (raw.tag != HUA_TEXT || !raw.as.t) raw = hua_to_text(raw);
+    const char* tn = expect_kind ? expect_kind : "";
     HuaVal parsed = hua_json_parse(raw);
-    if (parsed.tag == HUA_RES && !parsed.as.res.ok) {
-        HuaVal fv[2] = { hua_text("invalid json reply"), raw };
-        const char* fn[2] = { "reason", "reply" };
-        return hua_fail(hua_data("ai.BadReply", 1, 2, fn, fv, "invalid json reply"));
-    }
-    HuaVal pv = *parsed.as.res.val;
-    if (nvariants > 0 && pv.tag == HUA_TEXT && pv.as.t) {
+    bool json_ok = !(parsed.tag == HUA_RES && !parsed.as.res.ok);
+    HuaVal pv = json_ok ? *parsed.as.res.val : hua_nothing();
+    if (nvariants > 0) {
+        HuaVal name = hua_nothing();
+        if (json_ok && pv.tag == HUA_TEXT && pv.as.t) name = pv;
+        else if (!json_ok) name = hua_text_trim(raw);
+        if (name.tag != HUA_TEXT) return ai_bad_reply("reply is not a variant name", raw);
         va_list ap;
         va_start(ap, nvariants);
         for (int64_t i = 0; i < nvariants; i++) {
             const char* vn = va_arg(ap, const char*);
-            if (strcmp(vn, pv.as.t) == 0) {
+            if (strcmp(vn, name.as.t) == 0) {
                 va_end(ap);
                 return hua_pass(hua_choice_of(vn, i, 0));
             }
         }
         va_end(ap);
-        HuaVal fv[2] = { hua_text("unexpected choice variant"), raw };
-        const char* fn[2] = { "reason", "reply" };
-        return hua_fail(hua_data("ai.BadReply", 1, 2, fn, fv, "unexpected choice variant"));
+        return ai_bad_reply("unexpected choice variant", raw);
     }
-    (void)expect_kind;
+    if (strcmp(tn, "Text") == 0) {
+        if (json_ok && pv.tag == HUA_TEXT) return hua_pass(pv);
+        return hua_pass(raw);
+    }
+    if (!json_ok) return ai_bad_reply("invalid json reply", raw);
+    bool shape_ok = true;
+    if (strcmp(tn, "Int") == 0) shape_ok = pv.tag == HUA_INT;
+    else if (strcmp(tn, "Float") == 0) {
+        shape_ok = pv.tag == HUA_INT || pv.tag == HUA_FLOAT;
+        if (shape_ok && pv.tag == HUA_INT) pv = hua_float((double)pv.as.i);
+    }
+    else if (strcmp(tn, "Bool") == 0) shape_ok = pv.tag == HUA_BOOL;
+    else if (tn[0] == '[') shape_ok = pv.tag == HUA_LIST;
+    else if (tn[0] == '{') shape_ok = pv.tag == HUA_MAP;
+    else if (tn[0] && !strchr(tn, '?') && !strchr(tn, ' ') && strcmp(tn, "Nothing") != 0) shape_ok = pv.tag == HUA_MAP;
+    if (!shape_ok) return ai_bad_reply("reply has the wrong shape", raw);
     return hua_pass(pv);
 }
 
@@ -3147,7 +4301,10 @@ HuaVal hua_csv_emit(HuaVal rows) {
 typedef struct {
     const char* p;
     const char* err;
+    int depth;
 } JsonP;
+
+#define JSON_MAX_DEPTH 256
 
 static void jp_ws(JsonP* jp) {
     while (*jp->p == ' ' || *jp->p == '\t' || *jp->p == '\n' || *jp->p == '\r') jp->p++;
@@ -3178,19 +4335,43 @@ static HuaVal jp_str(JsonP* jp) {
                 for (int i = 0; i < 4; i++) {
                     jp->p++;
                     char h = *jp->p;
-                    if (!isxdigit((unsigned char)h)) { xfree(sb.buf); jp->err = "bad \\u escape"; return hua_nothing(); }
+                    if (!hua_isxdigit_a((unsigned char)h)) { xfree(sb.buf); jp->err = "bad \\u escape"; return hua_nothing(); }
                     cp <<= 4;
                     if (h >= '0' && h <= '9') cp |= (unsigned int)(h - '0');
                     else if (h >= 'a' && h <= 'f') cp |= (unsigned int)(h - 'a' + 10);
                     else cp |= (unsigned int)(h - 'A' + 10);
                 }
+                if (cp >= 0xD800 && cp <= 0xDBFF) {
+                    /* high surrogate: must be followed by \uDC00..\uDFFF, together one code point */
+                    unsigned int lo = 0;
+                    bool okp = jp->p[1] == '\\' && jp->p[2] == 'u';
+                    if (okp) {
+                        for (int i = 0; i < 4; i++) {
+                            char h = jp->p[3 + i];
+                            if (!hua_isxdigit_a((unsigned char)h)) { okp = false; break; }
+                            lo <<= 4;
+                            if (h >= '0' && h <= '9') lo |= (unsigned int)(h - '0');
+                            else if (h >= 'a' && h <= 'f') lo |= (unsigned int)(h - 'a' + 10);
+                            else lo |= (unsigned int)(h - 'A' + 10);
+                        }
+                    }
+                    if (!okp || lo < 0xDC00 || lo > 0xDFFF) { xfree(sb.buf); jp->err = "lone surrogate in \\u escape"; return hua_nothing(); }
+                    cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                    jp->p += 6;
+                } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+                    xfree(sb.buf); jp->err = "lone surrogate in \\u escape"; return hua_nothing();
+                }
+                if (cp == 0) { xfree(sb.buf); jp->err = "NUL character in string"; return hua_nothing(); }
                 if (cp < 0x80) { char ch = (char)cp; sb_append(&sb, &ch, 1); }
                 else if (cp < 0x800) {
                     char u[2] = { (char)(0xC0 | (cp >> 6)), (char)(0x80 | (cp & 0x3F)) };
                     sb_append(&sb, u, 2);
-                } else {
+                } else if (cp < 0x10000) {
                     char u[3] = { (char)(0xE0 | (cp >> 12)), (char)(0x80 | ((cp >> 6) & 0x3F)), (char)(0x80 | (cp & 0x3F)) };
                     sb_append(&sb, u, 3);
+                } else {
+                    char u[4] = { (char)(0xF0 | (cp >> 18)), (char)(0x80 | ((cp >> 12) & 0x3F)), (char)(0x80 | ((cp >> 6) & 0x3F)), (char)(0x80 | (cp & 0x3F)) };
+                    sb_append(&sb, u, 4);
                 }
             } else {
                 xfree(sb.buf);
@@ -3218,13 +4399,16 @@ static HuaVal jp_val(JsonP* jp) {
     if (c == 'n' && strncmp(jp->p, "null", 4) == 0) { jp->p += 4; return hua_nothing(); }
     if (c == 't' && strncmp(jp->p, "true", 4) == 0) { jp->p += 4; return hua_bool(true); }
     if (c == 'f' && strncmp(jp->p, "false", 5) == 0) { jp->p += 5; return hua_bool(false); }
+    if ((c == '[' || c == '{') && jp->depth >= JSON_MAX_DEPTH) { jp->err = "nesting too deep"; return hua_nothing(); }
     if (c == '[') {
         jp->p++;
         HuaVal arr = hua_list_new();
         jp_ws(jp);
         if (*jp->p == ']') { jp->p++; return arr; }
         while (true) {
+            jp->depth++;
             HuaVal el = jp_val(jp);
+            jp->depth--;
             if (jp->err) return hua_nothing();
             hua_list_add(&arr, el);
             jp_ws(jp);
@@ -3246,7 +4430,9 @@ static HuaVal jp_val(JsonP* jp) {
             jp_ws(jp);
             if (*jp->p != ':') { jp->err = "expected ':'"; return hua_nothing(); }
             jp->p++;
+            jp->depth++;
             HuaVal v = jp_val(jp);
+            jp->depth--;
             if (jp->err) return hua_nothing();
             hua_map_set(&mp, k, v);
             jp_ws(jp);
@@ -3278,8 +4464,15 @@ static HuaVal jp_val(JsonP* jp) {
         char* buf = (char*)xmalloc(len + 1);
         memcpy(buf, start, len);
         buf[len] = '\0';
-        HuaVal out = is_f ? hua_float(strtod(buf, NULL)) : hua_int(strtoll(buf, NULL, 10));
+        HuaVal out;
+        double dv = strtod(buf, NULL);
+        errno = 0;
+        long long iv = is_f ? 0 : strtoll(buf, NULL, 10);
+        /* an integer literal beyond Int range becomes a Float instead of silently saturating */
+        bool as_float = is_f || errno == ERANGE;
         xfree(buf);
+        if (as_float && !isfinite(dv)) { jp->err = "number out of range"; return hua_nothing(); }
+        out = as_float ? hua_float(dv) : hua_int((int64_t)iv);
         return out;
     }
     jp->err = "unexpected token";
@@ -3287,7 +4480,7 @@ static HuaVal jp_val(JsonP* jp) {
 }
 
 HuaVal hua_json_parse(HuaVal txt) {
-    JsonP jp = { (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "", NULL };
+    JsonP jp = { (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "", NULL, 0 };
     HuaVal v = jp_val(&jp);
     if (!jp.err) {
         jp_ws(&jp);
@@ -3299,6 +4492,567 @@ HuaVal hua_json_parse(HuaVal txt) {
         return hua_fail(hua_data("json.Error", 0, 2, fn, fv, jp.err));
     }
     return hua_pass(v);
+}
+
+/* ---------------------------------------------------------------- typed json.parse<T> and csv.recs<T>
+   The compiler passes the type text of T, the module it was written in, and a descriptor of every data type and choice
+   variant T can reach: records joined by ';', fields by '|':  D|mod.Name|Name|field|type|...  and
+   V|mod.Choice|Choice|Variant|field|type|...  A parsed JSON value is checked against T and rebuilt as a real T. */
+typedef struct {
+    const char* defs;
+    SB path;            /* where we are, e.g. items[2].price */
+    char* err;          /* first error, malloc'd; NULL while all is well */
+} Shape;
+
+typedef struct { const char* p; size_t n; } Tk;
+
+static bool utf8_valid_at(const char* s, size_t* bad) {
+    const unsigned char* p = (const unsigned char*)s;
+    while (*p) {
+        unsigned char c = *p;
+        int need = 0;
+        unsigned int cp = 0, minv = 0;
+        if (c < 0x80) { p++; continue; }
+        else if (c >= 0xC2 && c <= 0xDF) { need = 1; cp = c & 0x1F; minv = 0x80; }
+        else if (c >= 0xE0 && c <= 0xEF) { need = 2; cp = c & 0x0F; minv = 0x800; }
+        else if (c >= 0xF0 && c <= 0xF4) { need = 3; cp = c & 0x07; minv = 0x10000; }
+        else { *bad = (size_t)(p - (const unsigned char*)s); return false; }
+        for (int i = 1; i <= need; i++) {
+            if ((p[i] & 0xC0) != 0x80) { *bad = (size_t)(p - (const unsigned char*)s); return false; }
+            cp = (cp << 6) | (p[i] & 0x3F);
+        }
+        if (cp < minv || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) { *bad = (size_t)(p - (const unsigned char*)s); return false; }
+        p += need + 1;
+    }
+    return true;
+}
+
+static void shape_fail(Shape* sh, const char* fmt, ...) {
+    if (sh->err) return;
+    char body[700];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(body, sizeof body, fmt, ap);
+    va_end(ap);
+    size_t n = strlen(body) + (sh->path.buf ? sh->path.len : 0) + 32;
+    sh->err = (char*)xmalloc(n);
+    if (sh->path.buf && sh->path.len > 0) snprintf(sh->err, n, "field `%s`: %s", sh->path.buf, body);
+    else snprintf(sh->err, n, "%s", body);
+}
+
+static char* shape_dup_n(const char* p, size_t n) {
+    char* o = (char*)xmalloc(n + 1);
+    memcpy(o, p, n);
+    o[n] = '\0';
+    return o;
+}
+
+static void tk_trim(Tk* t) {
+    while (t->n > 0 && (t->p[0] == ' ' || t->p[0] == '\t')) { t->p++; t->n--; }
+    while (t->n > 0 && (t->p[t->n - 1] == ' ' || t->p[t->n - 1] == '\t')) t->n--;
+}
+
+static bool tk_is(Tk t, const char* s) { return strlen(s) == t.n && strncmp(t.p, s, t.n) == 0; }
+static bool tk_is_option(Tk t) { return t.n > 1 && t.p[t.n - 1] == '?'; }
+
+static const char* shape_rec_end(const char* p) {
+    const char* e = strchr(p, ';');
+    return e ? e : p + strlen(p);
+}
+
+static bool shape_rec_is(const char* p, char kind, const char* key, size_t kl) {
+    return p[0] == kind && p[1] == '|' && strncmp(p + 2, key, kl) == 0 && p[2 + kl] == '|';
+}
+
+/* Finds a record `kind|key|...` (for kind 'V' also the one whose variant is `variant`, and its index among the
+   variants of that choice in *index); returns its token count and tokens (caller frees), 0 if there is none. */
+static int shape_rec(const char* defs, char kind, const char* key, const char* variant, Tk** toks, int* index) {
+    size_t kl = strlen(key);
+    int idx = 0;
+    const char* p = defs;
+    while (*p) {
+        const char* e = shape_rec_end(p);
+        if (shape_rec_is(p, kind, key, kl)) {
+            int cnt = 1;
+            for (const char* q = p; q < e; q++) if (*q == '|') cnt++;
+            Tk* tk = (Tk*)xmalloc((size_t)cnt * sizeof(Tk));
+            int k = 0;
+            const char* s = p;
+            for (const char* q = p; q <= e; q++) {
+                if (q == e || *q == '|') { tk[k].p = s; tk[k].n = (size_t)(q - s); k++; s = q + 1; }
+            }
+            if (!variant || (cnt > 3 && tk_is(tk[3], variant))) { *toks = tk; if (index) *index = idx; return cnt; }
+            xfree(tk);
+            idx++;
+        }
+        p = *e ? e + 1 : e;
+    }
+    return 0;
+}
+
+static char* shape_key(Tk name, const char* scope) {
+    bool dotted = memchr(name.p, '.', name.n) != NULL;
+    size_t sl = strlen(scope);
+    char* k = (char*)xmalloc(name.n + sl + 2);
+    if (dotted) { memcpy(k, name.p, name.n); k[name.n] = '\0'; }
+    else { memcpy(k, scope, sl); k[sl] = '.'; memcpy(k + sl + 1, name.p, name.n); k[sl + 1 + name.n] = '\0'; }
+    return k;
+}
+
+static const char* shape_kind(HuaVal v) {
+    switch (v.tag) {
+        case HUA_NOTHING: return "null";
+        case HUA_INT: return "Int";
+        case HUA_FLOAT: return "Float";
+        case HUA_BOOL: return "Bool";
+        case HUA_TEXT: return "Text";
+        case HUA_LIST: return "a list";
+        case HUA_MAP: return "an object";
+        default: return "another kind of value";
+    }
+}
+
+static HuaVal shape_val(Shape* sh, HuaVal v, Tk ty, const char* scope);
+
+static size_t path_push(Shape* sh, const char* name, size_t n, bool idx) {
+    size_t mark = sh->path.buf ? sh->path.len : 0;
+    if (!sh->path.buf) sb_str(&sh->path, "");
+    if (!idx && sh->path.len > 0) sb_str(&sh->path, ".");
+    sb_append(&sh->path, name, n);
+    return mark;
+}
+static void path_pop(Shape* sh, size_t mark) {
+    if (sh->path.buf) { sh->path.len = mark; sh->path.buf[mark] = '\0'; }
+}
+
+/* Builds the fields (tokens first.. are name,type pairs) of a data type or variant from the JSON object `obj`. */
+static bool shape_fields(Shape* sh, HuaVal obj, Tk* toks, int first, int ntok, const char* scope, HuaVal** out_vals, const char*** out_names, int* out_n) {
+    int nf = (ntok - first) / 2;
+    HuaVal* vals = nf > 0 ? (HuaVal*)xmalloc((size_t)nf * sizeof(HuaVal)) : NULL;
+    const char** names = nf > 0 ? (const char**)xmalloc((size_t)nf * sizeof(char*)) : NULL;
+    bool ok = true;
+    int made = 0;
+    for (int i = 0; i < nf && ok; i++) {
+        Tk fname = toks[first + 2 * i], fty = toks[first + 2 * i + 1];
+        tk_trim(&fty);
+        char* fn = shape_dup_n(fname.p, fname.n);
+        names[i] = fn;
+        made = i + 1;
+        int64_t idx = obj.tag == HUA_MAP && obj.as.m ? map_find_idx(obj.as.m, hua_text(fn)) : -1;
+        size_t mark = path_push(sh, fname.p, fname.n, false);
+        if (idx < 0) {
+            if (tk_is_option(fty)) vals[i] = hua_absent();
+            else {
+                char* tn = shape_dup_n(fty.p, fty.n);
+                shape_fail(sh, "missing (expected %s)", tn);
+                xfree(tn);
+                ok = false;
+            }
+        } else {
+            vals[i] = shape_val(sh, obj.as.m->entries[idx].val, fty, scope);
+            if (sh->err) ok = false;
+        }
+        path_pop(sh, mark);
+    }
+    if (!ok) {
+        for (int i = 0; i < made; i++) xfree((void*)names[i]);
+        xfree(vals); xfree((void*)names);
+        return false;
+    }
+    *out_vals = vals; *out_names = names; *out_n = nf;
+    return true;
+}
+
+static void shape_free_names(const char** names, int n) {
+    for (int i = 0; i < n; i++) xfree((void*)names[i]);
+    xfree((void*)names);
+}
+
+static HuaVal shape_choice(Shape* sh, HuaVal v, Tk ty, const char* key, const char* newscope) {
+    const char* want = NULL;
+    HuaVal body = hua_nothing();
+    bool has_body = false;
+    if (v.tag == HUA_TEXT && v.as.t) want = v.as.t;
+    else if (v.tag == HUA_MAP && v.as.m && v.as.m->len == 1) {
+        HuaVal k = v.as.m->entries[0].key;
+        want = k.tag == HUA_TEXT ? k.as.t : NULL;
+        body = v.as.m->entries[0].val; has_body = true;
+    }
+    Tk* vtk = NULL; int tag = 0;
+    int nvt = want ? shape_rec(sh->defs, 'V', key, want, &vtk, &tag) : 0;
+    char* tn = shape_dup_n(ty.p, ty.n);
+    if (nvt == 0) {
+        SB names = {0}; sb_str(&names, "");
+        size_t kl = strlen(key); int cnt = 0;
+        for (const char* p = sh->defs; *p; ) {
+            const char* e = shape_rec_end(p);
+            if (shape_rec_is(p, 'V', key, kl)) {
+                const char* q = p + 2 + kl + 1;
+                q = strchr(q, '|');
+                if (q && q < e) {
+                    q++;
+                    const char* r = q; while (r < e && *r != '|') r++;
+                    if (cnt++) sb_str(&names, ", ");
+                    sb_append(&names, q, (size_t)(r - q));
+                }
+            }
+            p = *e ? e + 1 : e;
+        }
+        if (want) shape_fail(sh, "expected %s (one of %s), found \"%.60s\"", tn, names.buf, want);
+        else shape_fail(sh, "expected %s (one of %s), found %s", tn, names.buf, shape_kind(v));
+        xfree(names.buf); xfree(tn);
+        return hua_nothing();
+    }
+    xfree(tn);
+    char* vn = shape_dup_n(vtk[3].p, vtk[3].n);
+    int nf0 = (nvt - 4) / 2;
+    HuaVal result = hua_nothing();
+    if (nf0 == 0) {
+        bool body_ok = !has_body || body.tag == HUA_NOTHING || (body.tag == HUA_MAP && body.as.m && body.as.m->len == 0);
+        if (!body_ok) shape_fail(sh, "variant %s takes no fields", vn);
+        else result = hua_choice_of(vn, tag, 0);
+    } else if (!has_body) {
+        shape_fail(sh, "variant %s needs fields: write {\"%s\": {...}}", vn, vn);
+    } else {
+        size_t mark = path_push(sh, vn, strlen(vn), false);
+        HuaVal* vals = NULL; const char** names = NULL; int nf = 0;
+        if (body.tag != HUA_MAP) shape_fail(sh, "expected an object, found %s", shape_kind(body));
+        else if (shape_fields(sh, body, vtk, 4, nvt, newscope, &vals, &names, &nf)) {
+            result = hua_data(vn, tag, nf, names, vals, NULL);
+            if (nf > 0) result.as.d->is_variant = 1;
+            xfree(vals); shape_free_names(names, nf);
+        }
+        path_pop(sh, mark);
+    }
+    xfree(vn); xfree(vtk);
+    return result;
+}
+
+static HuaVal shape_val(Shape* sh, HuaVal v, Tk ty, const char* scope) {
+    tk_trim(&ty);
+    char* tn = NULL;
+#define SHAPE_MISMATCH() do { tn = shape_dup_n(ty.p, ty.n); shape_fail(sh, "expected %s, found %s", tn, shape_kind(v)); xfree(tn); return hua_nothing(); } while (0)
+    if (ty.n == 0) return v;
+    if (tk_is_option(ty)) {
+        if (v.tag == HUA_NOTHING) return hua_absent();
+        Tk in = { ty.p, ty.n - 1 };
+        HuaVal r = shape_val(sh, v, in, scope);
+        return sh->err ? hua_nothing() : hua_hold(r);
+    }
+    if (tk_is(ty, "Int")) { if (v.tag != HUA_INT) SHAPE_MISMATCH(); return v; }
+    if (tk_is(ty, "Float")) {
+        if (v.tag == HUA_INT) return hua_float((double)v.as.i);
+        if (v.tag != HUA_FLOAT) SHAPE_MISMATCH();
+        if (!isfinite(v.as.f)) { shape_fail(sh, "expected Float, found a number out of range"); return hua_nothing(); }
+        return v;
+    }
+    if (tk_is(ty, "Text")) { if (v.tag != HUA_TEXT) SHAPE_MISMATCH(); return v; }
+    if (tk_is(ty, "Bool")) { if (v.tag != HUA_BOOL) SHAPE_MISMATCH(); return v; }
+    if (tk_is(ty, "Nothing")) { if (v.tag != HUA_NOTHING) SHAPE_MISMATCH(); return v; }
+    if (ty.p[0] == '[' && ty.p[ty.n - 1] == ']') {
+        if (v.tag != HUA_LIST || !v.as.l) SHAPE_MISMATCH();
+        Tk in = { ty.p + 1, ty.n - 2 };
+        HuaVal out = hua_list_new();
+        for (int64_t i = 0; i < v.as.l->len; i++) {
+            char nb[32];
+            snprintf(nb, sizeof nb, "[%lld]", (long long)i);
+            size_t mark = path_push(sh, nb, strlen(nb), true);
+            HuaVal el = shape_val(sh, v.as.l->items[i], in, scope);
+            path_pop(sh, mark);
+            if (sh->err) return hua_nothing();
+            hua_list_add(&out, el);
+        }
+        return out;
+    }
+    if (ty.p[0] == '{' && ty.p[ty.n - 1] == '}') {
+        if (v.tag != HUA_MAP || !v.as.m) SHAPE_MISMATCH();
+        int depth = 0; size_t colon = 0; bool found = false;
+        for (size_t i = 1; i + 1 < ty.n; i++) {
+            char c = ty.p[i];
+            if (c == '[' || c == '{') depth++;
+            else if (c == ']' || c == '}') depth--;
+            else if (c == ':' && depth == 0) { colon = i; found = true; break; }
+        }
+        if (!found) { tn = shape_dup_n(ty.p, ty.n); shape_fail(sh, "unsupported type %s", tn); xfree(tn); return hua_nothing(); }
+        Tk kt = { ty.p + 1, colon - 1 }, vt = { ty.p + colon + 1, ty.n - colon - 2 };
+        tk_trim(&kt);
+        bool int_keys = tk_is(kt, "Int");
+        if (!int_keys && !tk_is(kt, "Text")) { tn = shape_dup_n(ty.p, ty.n); shape_fail(sh, "unsupported map key type in %s (use Text or Int)", tn); xfree(tn); return hua_nothing(); }
+        HuaVal out = hua_map_new();
+        for (int64_t i = 0; i < v.as.m->len; i++) {
+            HuaVal k = v.as.m->entries[i].key;
+            const char* ks = k.tag == HUA_TEXT && k.as.t ? k.as.t : "";
+            size_t mark = path_push(sh, ks, strlen(ks), false);
+            HuaVal key = k;
+            if (int_keys) {
+                char* end = NULL;
+                errno = 0;
+                long long iv = strtoll(ks, &end, 10);
+                if (!*ks || *end || errno == ERANGE) { shape_fail(sh, "expected an Int key, found \"%.60s\"", ks); path_pop(sh, mark); return hua_nothing(); }
+                key = hua_int((int64_t)iv);
+            }
+            HuaVal el = shape_val(sh, v.as.m->entries[i].val, vt, scope);
+            path_pop(sh, mark);
+            if (sh->err) return hua_nothing();
+            hua_map_set(&out, key, el);
+        }
+        return out;
+    }
+    /* a data type or a choice */
+    char* key = shape_key(ty, scope);
+    const char* kdot = strrchr(key, '.');
+    char* newscope = shape_dup_n(key, kdot ? (size_t)(kdot - key) : 0);
+    Tk* toks = NULL;
+    int nt = shape_rec(sh->defs, 'D', key, NULL, &toks, NULL);
+    HuaVal result = hua_nothing();
+    if (nt > 0) {
+        if (v.tag != HUA_MAP || !v.as.m) {
+            tn = shape_dup_n(ty.p, ty.n);
+            shape_fail(sh, "expected %s (an object), found %s", tn, shape_kind(v));
+            xfree(tn);
+        } else {
+            HuaVal* vals = NULL; const char** names = NULL; int nf = 0;
+            if (shape_fields(sh, v, toks, 3, nt, newscope, &vals, &names, &nf)) {
+                char* dn = shape_dup_n(toks[2].p, toks[2].n);
+                result = hua_data(dn, 0, nf, names, vals, NULL);
+                xfree(dn); xfree(vals); shape_free_names(names, nf);
+            }
+        }
+        xfree(toks);
+    } else {
+        Tk* vt0 = NULL;
+        int nv = shape_rec(sh->defs, 'V', key, NULL, &vt0, NULL);
+        if (nv > 0) { xfree(vt0); result = shape_choice(sh, v, ty, key, newscope); }
+        else result = v; /* a type the compiler gave no shape for: keep the value as parsed */
+    }
+    xfree(key); xfree(newscope);
+    return result;
+#undef SHAPE_MISMATCH
+}
+
+static HuaVal shape_error(const char* kind, const char* msg) {
+    HuaVal fv[2] = { hua_text(msg), hua_text(msg) };
+    const char* fn[2] = { "message", "reason" };
+    return hua_fail(hua_data(kind, 0, 2, fn, fv, msg));
+}
+
+HuaVal hua_json_parse_as(HuaVal txt, const char* type_text, const char* scope, const char* defs) {
+    const char* s = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
+    size_t bad = 0;
+    if (!utf8_valid_at(s, &bad)) {
+        char m[80];
+        snprintf(m, sizeof m, "invalid UTF-8 at byte %zu", bad);
+        return shape_error("json.Error", m);
+    }
+    HuaVal parsed = hua_json_parse(txt);
+    if (parsed.tag != HUA_RES || !parsed.as.res.ok) return parsed;
+    Shape sh = { defs, {0}, NULL };
+    Tk ty = { type_text, strlen(type_text) };
+    HuaVal r = shape_val(&sh, *parsed.as.res.val, ty, scope);
+    xfree(sh.path.buf);
+    if (sh.err) {
+        HuaVal out = shape_error("json.Error", sh.err);
+        xfree(sh.err);
+        return out;
+    }
+    return hua_pass(r);
+}
+
+/* model.ask<Record>: the (fake) reply is JSON and is checked against the record exactly like json.parse<T>. */
+HuaVal hua_ai_ask_as(HuaVal cap, HuaVal prompt, const char* type_text, const char* scope, const char* defs) {
+    (void)prompt;
+    if (cap.tag != HUA_CAP || !cap.as.cap->fake_replies ||
+        cap.as.cap->reply_idx >= hua_list_len(*cap.as.cap->fake_replies)) {
+        HuaVal fv[1] = { hua_text("no model reply") };
+        const char* fn[1] = { "reason" };
+        return hua_fail(hua_data("ai.Unavailable", 0, 1, fn, fv, "no model reply"));
+    }
+    HuaVal raw = hua_list_at(*cap.as.cap->fake_replies, cap.as.cap->reply_idx++);
+    if (raw.tag != HUA_TEXT || !raw.as.t) raw = hua_to_text(raw);
+    HuaVal r = hua_json_parse_as(raw, type_text, scope, defs);
+    if (r.tag == HUA_RES && !r.as.res.ok) {
+        const char* why = "reply has the wrong shape";
+        HuaVal* pl = r.as.res.val;
+        if (pl && pl->tag == HUA_DATA && pl->as.d && pl->as.d->count > 0 &&
+            pl->as.d->fields[0].tag == HUA_TEXT && pl->as.d->fields[0].as.t)
+            why = pl->as.d->fields[0].as.t;
+        return ai_bad_reply(why, raw);
+    }
+    return r;
+}
+
+/* csv.recs<T>: the first row names the columns; every later row becomes a T, each cell converted to its field's type. */
+static bool csv_ieq(const char* a, const char* b) {
+    for (; *a && *b; a++, b++) if (hua_tolower_a((unsigned char)*a) != hua_tolower_a((unsigned char)*b)) return false;
+    return *a == *b;
+}
+
+static bool csv_number_ok(const char* s, bool want_float) {
+    const char* p = s;
+    if (*p == '+' || *p == '-') p++;
+    const char* d = p;
+    while (*p >= '0' && *p <= '9') p++;
+    size_t intd = (size_t)(p - d), fracd = 0;
+    if (want_float) {
+        if (*p == '.') { p++; const char* f = p; while (*p >= '0' && *p <= '9') p++; fracd = (size_t)(p - f); }
+        if (intd + fracd == 0) return false;
+        if (*p == 'e' || *p == 'E') {
+            p++;
+            if (*p == '+' || *p == '-') p++;
+            const char* x = p;
+            while (*p >= '0' && *p <= '9') p++;
+            if (p == x) return false;
+        }
+    } else if (intd == 0) return false;
+    return *p == '\0';
+}
+
+HuaVal hua_csv_recs(HuaVal txt, const char* type_text, const char* scope, const char* defs) {
+    const char* s = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
+    size_t bad = 0;
+    if (!utf8_valid_at(s, &bad)) {
+        char m[80];
+        snprintf(m, sizeof m, "invalid UTF-8 at byte %zu", bad);
+        return shape_error("csv.Error", m);
+    }
+    if ((unsigned char)s[0] == 0xEF && (unsigned char)s[1] == 0xBB && (unsigned char)s[2] == 0xBF) txt = hua_text(s + 3);
+    HuaVal parsed = hua_csv_parse(txt);
+    if (parsed.tag != HUA_RES || !parsed.as.res.ok) return parsed;
+    HuaVal rows = *parsed.as.res.val;
+    HuaVal out = hua_list_new();
+    if (!rows.as.l || rows.as.l->len == 0) return hua_pass(out);
+
+    Tk ty = { type_text, strlen(type_text) };
+    tk_trim(&ty);
+    char* key = shape_key(ty, scope);
+    const char* kdot = strrchr(key, '.');
+    char* newscope = shape_dup_n(key, kdot ? (size_t)(kdot - key) : 0);
+    Tk* toks = NULL;
+    int nt = shape_rec(defs, 'D', key, NULL, &toks, NULL);
+    xfree(key);
+    if (nt == 0) {
+        xfree(newscope);
+        char* tn = shape_dup_n(ty.p, ty.n);
+        char m[300];
+        snprintf(m, sizeof m, "csv.recs needs a data type, found %.200s", tn);
+        xfree(tn);
+        return shape_error("csv.Error", m);
+    }
+    int nf = (nt - 3) / 2;
+    HuaVal hdr = rows.as.l->items[0];
+    int64_t ncols = hdr.as.l->len;
+    int64_t* col = (int64_t*)xmalloc((size_t)(nf > 0 ? nf : 1) * sizeof(int64_t));
+    Shape sh = { defs, {0}, NULL };
+    bool ok = true;
+    for (int i = 0; i < nf && ok; i++) {
+        Tk fname = toks[3 + 2 * i], fty = toks[3 + 2 * i + 1];
+        tk_trim(&fty);
+        col[i] = -1;
+        for (int64_t c = 0; c < ncols && col[i] < 0; c++) {
+            const char* h = hdr.as.l->items[c].as.t;
+            Tk ht = { h, strlen(h) };
+            tk_trim(&ht);
+            if (ht.n == fname.n && strncmp(ht.p, fname.p, ht.n) == 0) col[i] = c;
+        }
+        if (col[i] < 0 && !tk_is_option(fty)) {
+            char m[500];
+            snprintf(m, sizeof m, "missing column `%.*s` (expected %.*s)", (int)fname.n, fname.p, (int)fty.n, fty.p);
+            sh.err = shape_dup_n(m, strlen(m));
+            ok = false;
+        }
+    }
+    for (int64_t r = 1; ok && r < rows.as.l->len; r++) {
+        HuaVal row = rows.as.l->items[r];
+        int64_t nc = row.as.l->len;
+        if (nc == 1 && ncols > 1 && row.as.l->items[0].as.t[0] == '\0') continue; /* blank line */
+        if (nc != ncols) {
+            char m[160];
+            snprintf(m, sizeof m, "row %lld: expected %lld cells, found %lld", (long long)r + 1, (long long)ncols, (long long)nc);
+            sh.err = shape_dup_n(m, strlen(m));
+            ok = false;
+            break;
+        }
+        HuaVal* vals = nf > 0 ? (HuaVal*)xmalloc((size_t)nf * sizeof(HuaVal)) : NULL;
+        const char** names = nf > 0 ? (const char**)xmalloc((size_t)nf * sizeof(char*)) : NULL;
+        int made = 0;
+        for (int i = 0; i < nf && ok; i++) {
+            Tk fname = toks[3 + 2 * i], fty = toks[3 + 2 * i + 1];
+            tk_trim(&fty);
+            names[i] = shape_dup_n(fname.p, fname.n);
+            made = i + 1;
+            bool opt = tk_is_option(fty);
+            Tk base = fty;
+            if (opt) base.n--;
+            tk_trim(&base);
+            bool is_text = tk_is(base, "Text");
+            const char* cell = col[i] >= 0 ? row.as.l->items[col[i]].as.t : "";
+            Tk ct = { cell, strlen(cell) };
+            if (!is_text) tk_trim(&ct);
+            char* cs = shape_dup_n(ct.p, ct.n);
+            HuaVal v = hua_nothing();
+            bool bad_cell = false;
+            if (cs[0] == '\0' && opt) {
+                v = hua_absent();
+            } else if (is_text) {
+                v = hua_text(cs);
+                if (opt) v = hua_hold(v);
+            } else if (tk_is(base, "Int")) {
+                if (!csv_number_ok(cs, false)) bad_cell = true;
+                else {
+                    errno = 0;
+                    long long iv = strtoll(cs, NULL, 10);
+                    if (errno == ERANGE) bad_cell = true; else v = hua_int((int64_t)iv);
+                }
+                if (!bad_cell && opt) v = hua_hold(v);
+            } else if (tk_is(base, "Float")) {
+                if (!csv_number_ok(cs, true)) bad_cell = true;
+                else {
+                    double dv = strtod(cs, NULL);
+                    if (!isfinite(dv)) bad_cell = true; else v = hua_float(dv);
+                }
+                if (!bad_cell && opt) v = hua_hold(v);
+            } else if (tk_is(base, "Bool")) {
+                if (csv_ieq(cs, "true")) v = hua_bool(true);
+                else if (csv_ieq(cs, "false")) v = hua_bool(false);
+                else bad_cell = true;
+                if (!bad_cell && opt) v = hua_hold(v);
+            } else {
+                /* lists, maps, nested data, choices: the cell holds JSON (or, for a choice, a variant name) */
+                HuaVal pj = hua_json_parse(hua_text(cs));
+                HuaVal jv = (pj.tag == HUA_RES && pj.as.res.ok) ? *pj.as.res.val : hua_text(cs);
+                v = shape_val(&sh, jv, base, newscope);
+                if (sh.err) {
+                    char m[900];
+                    snprintf(m, sizeof m, "row %lld, column `%.*s`: %.700s", (long long)r + 1, (int)fname.n, fname.p, sh.err);
+                    xfree(sh.err);
+                    sh.err = shape_dup_n(m, strlen(m));
+                    ok = false;
+                } else if (opt) v = hua_hold(v);
+            }
+            if (bad_cell) {
+                char m[700];
+                snprintf(m, sizeof m, "row %lld, column `%.*s`: expected %.*s, found \"%.100s\"", (long long)r + 1, (int)fname.n, fname.p, (int)base.n, base.p, cs);
+                sh.err = shape_dup_n(m, strlen(m));
+                ok = false;
+            }
+            vals[i] = v;
+            xfree(cs);
+        }
+        if (ok) {
+            char* dn = shape_dup_n(toks[2].p, toks[2].n);
+            hua_list_add(&out, hua_data(dn, 0, nf, names, vals, NULL));
+            xfree(dn);
+        }
+        for (int i = 0; i < made; i++) xfree((void*)names[i]);
+        xfree(vals); xfree((void*)names);
+    }
+    xfree(toks); xfree(col); xfree(newscope); xfree(sh.path.buf);
+    if (!ok) {
+        HuaVal e = shape_error("csv.Error", sh.err ? sh.err : "bad row");
+        xfree(sh.err);
+        return e;
+    }
+    return hua_pass(out);
 }
 
 /* ---------------------------------------------------------------- window events, geometry, clipboard (portable part)
@@ -5900,9 +7654,15 @@ static FILE* z_fopen(const char* path, bool write) {
 static uint8_t* z_read_file(const char* path, size_t* n, const char** why) {
     FILE* f = z_fopen(path, false);
     if (!f) { *why = "cannot open the file"; return NULL; }
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
+#ifdef _WIN32
+    _fseeki64(f, 0, SEEK_END);
+    int64_t sz = (int64_t)_ftelli64(f);
+    _fseeki64(f, 0, SEEK_SET);
+#else
+    fseeko(f, 0, SEEK_END);
+    int64_t sz = (int64_t)ftello(f);
+    fseeko(f, 0, SEEK_SET);
+#endif
     if (sz < 0 || (uint64_t)sz > (uint64_t)ZIP_MAX_TOTAL) { fclose(f); *why = "the file is too large"; return NULL; }
     uint8_t* buf = (uint8_t*)xmalloc((size_t)sz + 1);
     size_t got = sz ? fread(buf, 1, (size_t)sz, f) : 0;
@@ -5968,13 +7728,15 @@ static bool z_safe_name(const char* nm) {
 }
 static bool z_is_dir_name(const char* nm) { size_t n = strlen(nm); return n > 0 && (nm[n - 1] == '/' || nm[n - 1] == '\\'); }
 
-static HuaVal z_real_path(HuaVal cap, HuaVal p) {
-    return (cap.tag == HUA_CAP) ? join_rel_path(cap.as.cap->root_dir, p.as.t ? p.as.t : "") : p;
+static HuaVal z_real_path(HuaVal cap, HuaVal p, bool* den) {
+    return (cap.tag == HUA_CAP) ? cap_join(cap, p.as.t ? p.as.t : "", den) : p;
 }
 
 HuaVal hua_cap_zip_list(HuaVal cap, HuaVal zpath) {
     if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return fs_failed(zpath, "zip needs real files");
-    HuaVal rp = z_real_path(cap, zpath);
+    bool den = false;
+    HuaVal rp = z_real_path(cap, zpath, &den);
+    if (den) return fs_denied(zpath);
     size_t n = 0; const char* why = "";
     uint8_t* d = z_read_file(rp.as.t ? rp.as.t : "", &n, &why);
     if (!d) return fs_failed(zpath, why);
@@ -5997,6 +7759,97 @@ HuaVal hua_cap_zip_list(HuaVal cap, HuaVal zpath) {
     return hua_pass(l);
 }
 
+
+/* ---- unzip safety: exclusive creation, no link or junction on the way, resolved parent inside the root ---- */
+static bool z_is_link(const char* path) {
+#ifdef _WIN32
+    /* only a symbolic link or a junction (mount point) counts: other reparse points, such as a OneDrive placeholder,
+       are ordinary files and folders for this purpose */
+    if (strchr(path, '*') || strchr(path, '?')) return true;   /* not a real name; never let FindFirstFile glob it */
+    wchar_t* w = fs_wide(path);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(w, &fd);
+    xfree(w);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    FindClose(h);
+    if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+    return fd.dwReserved0 == 0xA000000Cu /* IO_REPARSE_TAG_SYMLINK */ || fd.dwReserved0 == 0xA0000003u /* IO_REPARSE_TAG_MOUNT_POINT */;
+#else
+    struct stat st;
+    return lstat(path, &st) == 0 && S_ISLNK(st.st_mode);
+#endif
+}
+
+/* root + each leading part of rel (rel uses '/'): none of them may be a link/junction. Parts that do not exist yet are fine. */
+static bool z_chain_clean(const char* root, const char* rel) {
+    SB p = {0};
+    sb_str(&p, root);
+    for (const char* q = rel; *q; ) {
+        const char* e = q;
+        while (*e && *e != '/') e++;
+        if (e > q) {
+            if (p.len && p.buf[p.len - 1] != '/') sb_append(&p, "/", 1);
+            sb_append(&p, q, (size_t)(e - q));
+            if (z_is_link(p.buf)) { xfree(p.buf); return false; }
+        }
+        q = *e ? e + 1 : e;
+    }
+    xfree(p.buf);
+    return true;
+}
+
+/* the real location of dir (links resolved) must be root itself or inside it */
+static bool z_inside_root(const char* root, const char* dir) {
+#ifdef _WIN32
+    wchar_t* wr = fs_wide(root); wchar_t* wd = fs_wide(dir);
+    HANDLE hr = CreateFileW(wr, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    HANDLE hd = CreateFileW(wd, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    xfree(wr); xfree(wd);
+    bool ok = false;
+    if (hr != INVALID_HANDLE_VALUE && hd != INVALID_HANDLE_VALUE) {
+        wchar_t br[2048], bd[2048];
+        DWORD nr = GetFinalPathNameByHandleW(hr, br, 2048, 0), nd = GetFinalPathNameByHandleW(hd, bd, 2048, 0);
+        if (nr > 0 && nr < 2048 && nd > 0 && nd < 2048) {
+            ok = nd >= nr && _wcsnicmp(br, bd, nr) == 0 && (nd == nr || bd[nr] == L'\\' || br[nr - 1] == L'\\');
+        }
+    }
+    if (hr != INVALID_HANDLE_VALUE) CloseHandle(hr);
+    if (hd != INVALID_HANDLE_VALUE) CloseHandle(hd);
+    return ok;
+#else
+    char* r1 = realpath(root, NULL);
+    char* r2 = realpath(dir, NULL);
+    bool ok = false;
+    if (r1 && r2) {
+        size_t l1 = strlen(r1);
+        ok = strncmp(r1, r2, l1) == 0 && (r2[l1] == '\0' || r2[l1] == '/' || (l1 == 1 && r1[0] == '/'));
+    }
+    free(r1); free(r2);
+    return ok;
+#endif
+}
+
+/* create path for writing, failing if anything is already there (and never through a final link) */
+static FILE* z_fopen_excl(const char* path) {
+#ifdef _WIN32
+    wchar_t* w = fs_wide(path);
+    FILE* f = _wfopen(w, L"wbx");
+    xfree(w);
+    return f;
+#else
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0666);
+    if (fd < 0) return NULL;
+    FILE* f = fdopen(fd, "wb");
+    if (!f) close(fd);
+    return f;
+#endif
+}
+
+typedef struct { char* key; bool dir; } ZKey;
+static int z_cmp_keys(const void* a, const void* b) {
+    return strcmp(((const ZKey*)a)->key, ((const ZKey*)b)->key);
+}
+
 HuaVal hua_cap_unzip(HuaVal cap, HuaVal zpath, HuaVal dest) {
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
         HuaVal fv[1] = { dest };
@@ -6004,8 +7857,11 @@ HuaVal hua_cap_unzip(HuaVal cap, HuaVal zpath, HuaVal dest) {
         return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
     }
     if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return fs_failed(zpath, "zip needs real files");
-    HuaVal rp = z_real_path(cap, zpath);
-    HuaVal rd = z_real_path(cap, dest);
+    bool den = false, den2 = false;
+    HuaVal rp = z_real_path(cap, zpath, &den);
+    HuaVal rd = z_real_path(cap, dest, &den2);
+    if (den) return fs_denied(zpath);
+    if (den2) return fs_denied(dest);
     size_t n = 0; const char* why = "";
     uint8_t* d = z_read_file(rp.as.t ? rp.as.t : "", &n, &why);
     if (!d) return fs_failed(zpath, why);
@@ -6030,6 +7886,95 @@ HuaVal hua_cap_unzip(HuaVal cap, HuaVal zpath, HuaVal dest) {
             if ((uint64_t)ds + e->csize > n) { why = "an entry is damaged"; goto bad; }
         }
     }
+    /* pass 2: check every entry against the disk and against the other entries, still writing nothing: no link on the
+       way, nothing already there, no name twice, no file that is also a folder, every entry unpacks and its CRC matches */
+    {
+        const char* rroot = rd.as.t ? rd.as.t : "";
+        ZKey* keys = (ZKey*)xmalloc(((size_t)cnt + 1) * sizeof(ZKey));
+        bool* is_dir = (bool*)xmalloc(((size_t)cnt + 1) * sizeof(bool));
+        for (int i = 0; i < cnt; i++) {
+            SB k = {0};
+            sb_str(&k, "");
+            for (const char* q = ents[i].name; *q; q++) {
+                char c = (*q == '\\') ? '/' : *q;
+#if defined(_WIN32) || defined(__APPLE__)
+                if (c >= 'A' && c <= 'Z') c = (char)(c + 32);   /* these disks treat A.txt and a.txt as one file */
+#endif
+                sb_append(&k, &c, 1);
+            }
+            is_dir[i] = z_is_dir_name(ents[i].name);
+            while (k.len > 0 && k.buf[k.len - 1] == '/') k.buf[--k.len] = '\0';
+            keys[i].key = k.buf;
+            keys[i].dir = is_dir[i];
+        }
+        ZKey* sorted = (ZKey*)xmalloc(((size_t)cnt + 1) * sizeof(ZKey));
+        for (int i = 0; i < cnt; i++) sorted[i] = keys[i];
+        qsort(sorted, (size_t)cnt, sizeof(ZKey), z_cmp_keys);
+        const char* clash = NULL;
+        for (int i = 1; i < cnt && !clash; i++) {
+            if (strcmp(sorted[i - 1].key, sorted[i].key) == 0) clash = "the archive holds the same name twice";
+        }
+        for (int i = 0; i < cnt && !clash; i++) {   /* a file name that another entry uses as a folder */
+            char* tmp = xstrdup(keys[i].key);
+            for (size_t k = 0; tmp[k] && !clash; k++) {
+                if (tmp[k] != '/') continue;
+                tmp[k] = '\0';
+                ZKey probe; probe.key = tmp; probe.dir = false;
+                ZKey* hit = (ZKey*)bsearch(&probe, sorted, (size_t)cnt, sizeof(ZKey), z_cmp_keys);
+                if (hit && !hit->dir) clash = "an entry is both a file and a folder";
+                tmp[k] = '/';
+            }
+            xfree(tmp);
+        }
+        for (int i = 0; i < cnt && !clash; i++) {
+            ZEnt* e = &ents[i];
+            SB out = {0};
+            sb_str(&out, rroot);
+            size_t base = out.len;
+            if (base && out.buf[base - 1] != '/' && out.buf[base - 1] != '\\') sb_append(&out, "/", 1);
+            base = out.len;
+            for (const char* q = e->name; *q; q++) { char c = (*q == '\\') ? '/' : *q; sb_append(&out, &c, 1); }
+            if (!z_chain_clean(rroot, out.buf + base)) clash = "an entry goes through a link outside the folder";
+            if (!clash && fs_path_exists(rroot)) {   /* the deepest folder that exists must resolve inside the root */
+                size_t k = out.len;
+                while (k > base && out.buf[k - 1] == '/') k--;
+                char save = '\0';
+                for (;;) {
+                    save = out.buf[k]; out.buf[k] = '\0';
+                    bool there = fs_path_exists(out.buf);
+                    out.buf[k] = save;
+                    if (there || k <= base) break;
+                    size_t m = k;
+                    while (m > base && out.buf[m - 1] != '/') m--;
+                    while (m > base && out.buf[m - 1] == '/') m--;
+                    k = m;
+                }
+                save = out.buf[k]; out.buf[k] = '\0';
+                bool inside = (k <= base) ? z_inside_root(rroot, rroot) : z_inside_root(rroot, out.buf);
+                out.buf[k] = save;
+                if (!inside) clash = "an entry goes through a link outside the folder";
+            }
+            if (!clash && is_dir[i]) {
+                if (fs_path_exists(out.buf) && !fs_dir_exists(out.buf)) clash = "a file already exists there";
+            } else if (!clash) {
+                if (fs_path_exists(out.buf)) clash = "a file already exists there";
+            }
+            xfree(out.buf);
+            if (!clash && !is_dir[i]) {   /* the entry must unpack and match its CRC */
+                size_t ds = (size_t)e->lho + 30 + z_u16(d + e->lho + 26) + z_u16(d + e->lho + 28);
+                uint8_t* data = (uint8_t*)xmalloc((size_t)e->usize + 1);
+                bool ok;
+                if (e->method == 0) { if (e->usize) memcpy(data, d + ds, e->usize); ok = true; }
+                else ok = z_inflate(d + ds, e->csize, data, e->usize);
+                if (ok && z_crc32(data, e->usize) != e->crc) ok = false;
+                xfree(data);
+                if (!ok) clash = "an entry is damaged";
+            }
+        }
+        for (int i = 0; i < cnt; i++) xfree(keys[i].key);
+        xfree(keys); xfree(sorted); xfree(is_dir);
+        if (clash) { why = clash; goto bad; }
+    }
     (void)real_make_dir(rd.as.t ? rd.as.t : "", dest);
     for (int i = 0; i < cnt; i++) {
         ZEnt* e = &ents[i];
@@ -6038,15 +7983,32 @@ HuaVal hua_cap_unzip(HuaVal cap, HuaVal zpath, HuaVal dest) {
         size_t base = out.len;
         if (base && out.buf[base - 1] != '/' && out.buf[base - 1] != '\\') sb_append(&out, "/", 1);
         for (const char* q = e->name; *q; q++) { char c = (*q == '\\') ? '/' : *q; sb_append(&out, &c, 1); }
+        {   /* no link or junction on the way down from the extraction root (checked before anything is made) */
+            SB rel = {0};
+            sb_str(&rel, out.buf + base);
+            bool clean = z_chain_clean(rd.as.t ? rd.as.t : "", rel.buf ? rel.buf : "");
+            xfree(rel.buf);
+            if (!clean) { xfree(out.buf); why = "an entry goes through a link outside the folder"; goto bad; }
+        }
         if (z_is_dir_name(e->name)) {
             HuaVal mk = real_make_dir(out.buf, hua_text(e->name));
             (void)mk;
+            bool inside = z_inside_root(rd.as.t ? rd.as.t : "", out.buf);
             xfree(out.buf);
+            if (!inside) { why = "an entry goes through a link outside the folder"; goto bad; }
             continue;
         }
         /* parent folders */
         for (size_t k = out.len; k > base; k--) {
             if (out.buf[k - 1] == '/') { out.buf[k - 1] = '\0'; (void)real_make_dir(out.buf, hua_text(e->name)); out.buf[k - 1] = '/'; break; }
+        }
+        {   /* re-verify just before creating: the resolved parent folder must be inside the root */
+            size_t k = out.len;
+            while (k > base && out.buf[k - 1] != '/') k--;
+            bool inside;
+            if (k > base) { out.buf[k - 1] = '\0'; inside = z_inside_root(rd.as.t ? rd.as.t : "", out.buf); out.buf[k - 1] = '/'; }
+            else inside = z_inside_root(rd.as.t ? rd.as.t : "", rd.as.t ? rd.as.t : "");
+            if (!inside) { xfree(out.buf); why = "an entry goes through a link outside the folder"; goto bad; }
         }
         if (fs_path_exists(out.buf)) { xfree(out.buf); why = "a file already exists there"; goto bad; }
         size_t ds = (size_t)e->lho + 30 + z_u16(d + e->lho + 26) + z_u16(d + e->lho + 28);
@@ -6056,13 +8018,14 @@ HuaVal hua_cap_unzip(HuaVal cap, HuaVal zpath, HuaVal dest) {
         else ok = z_inflate(d + ds, e->csize, data, e->usize);
         if (ok && z_crc32(data, e->usize) != e->crc) ok = false;
         if (!ok) { xfree(data); xfree(out.buf); why = "an entry is damaged"; goto bad; }
-        FILE* f = z_fopen(out.buf, true);
-        if (!f) { xfree(data); xfree(out.buf); why = "cannot write a file"; goto bad; }
+        FILE* f = z_fopen_excl(out.buf);
+        if (!f) { bool had = (errno == EEXIST); xfree(data); xfree(out.buf); why = had ? "a file already exists there" : "cannot write a file"; goto bad; }
         size_t wr = e->usize ? fwrite(data, 1, e->usize, f) : 0;
-        fclose(f);
+        bool wok = (wr == e->usize) && fflush(f) == 0 && !ferror(f);
+        if (fclose(f) != 0) wok = false;
         xfree(data);
         xfree(out.buf);
-        if (wr != e->usize) { why = "cannot write a file"; goto bad; }
+        if (!wok) { why = "cannot write a file"; goto bad; }
     }
     z_free_ents(ents, cnt);
     xfree(d);
@@ -6085,7 +8048,9 @@ HuaVal hua_cap_zip(HuaVal cap, HuaVal dest, HuaVal paths) {
     if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return fs_failed(dest, "zip needs real files");
     int64_t cnt = (paths.tag == HUA_LIST && paths.as.l) ? paths.as.l->len : 0;
     if (cnt > ZIP_MAX_ENTRIES) return fs_failed(dest, "too many files");
-    HuaVal rdest = z_real_path(cap, dest);
+    bool den_d = false;
+    HuaVal rdest = z_real_path(cap, dest, &den_d);
+    if (den_d) return fs_denied(dest);
     if (fs_path_exists(rdest.as.t ? rdest.as.t : "")) return fs_failed(dest, "the destination already exists");
     SB body = {0}, cd = {0};
     uint64_t total = 0;
@@ -6093,7 +8058,9 @@ HuaVal hua_cap_zip(HuaVal cap, HuaVal dest, HuaVal paths) {
         HuaVal pv = paths.as.l->items[i];
         const char* nm = (pv.tag == HUA_TEXT && pv.as.t) ? pv.as.t : "";
         if (!z_safe_name(nm) || z_is_dir_name(nm)) { xfree(body.buf); xfree(cd.buf); return fs_failed(pv, "unsafe or empty file name"); }
-        HuaVal rp = z_real_path(cap, pv);
+        bool den_p = false;
+        HuaVal rp = z_real_path(cap, pv, &den_p);
+        if (den_p) { xfree(body.buf); xfree(cd.buf); return fs_denied(pv); }
         size_t n = 0; const char* why = "";
         uint8_t* data = z_read_file(rp.as.t ? rp.as.t : "", &n, &why);
         if (!data) { xfree(body.buf); xfree(cd.buf); return fs_failed(pv, why); }
@@ -6120,11 +8087,11 @@ HuaVal hua_cap_zip(HuaVal cap, HuaVal dest, HuaVal paths) {
     z_put32(&all, 0x06054b50u); z_put16(&all, 0); z_put16(&all, 0); z_put16(&all, (uint32_t)cnt); z_put16(&all, (uint32_t)cnt);
     z_put32(&all, cdsz); z_put32(&all, cdoff); z_put16(&all, 0);
     xfree(body.buf); xfree(cd.buf);
-    FILE* f = z_fopen(rdest.as.t ? rdest.as.t : "", true);
+    FILE* f = z_fopen_excl(rdest.as.t ? rdest.as.t : "");
     if (!f) { xfree(all.buf); return fs_failed(dest, "cannot write the zip"); }
     size_t wr = fwrite(all.buf, 1, all.len, f);
-    fclose(f);
-    bool okw = (wr == all.len);
+    bool okw = (wr == all.len) && fflush(f) == 0 && !ferror(f);
+    if (fclose(f) != 0) okw = false;
     xfree(all.buf);
     if (!okw) return fs_failed(dest, "cannot write the zip");
     return hua_pass(hua_nothing());
@@ -6698,7 +8665,7 @@ typedef struct {
     char err[200];
     char* out; size_t out_len, out_cap;   /* text not yet read */
     FILE* in; FILE* outf;
-    char* dst; char* part;
+    char* dst; char* part; int own_part;   /* own_part: this job created the .part file, so only it may remove it */
     int64_t total, done; int mark;
     char** chunks; int nchunks, next_chunk;
 } RtJob;
@@ -6720,6 +8687,22 @@ static void job_put(RtJob* j, const char* d) {
 
 static FILE* job_fopen(const char* path, const char* mode) { return rt_fopen(path, mode); }
 
+/* create a file that must not exist yet (never through a link, never over something else); NULL with errno EEXIST if taken */
+static FILE* job_fopen_new(const char* path) {
+#ifdef _WIN32
+    wchar_t* w = fs_wide(path);
+    FILE* f = _wfopen(w, L"wbx");
+    xfree(w);
+    return f;
+#else
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0666);
+    if (fd < 0) return NULL;
+    FILE* f = fdopen(fd, "wb");
+    if (!f) { close(fd); (void)unlink(path); }
+    return f;
+#endif
+}
+
 static void job_close_files(RtJob* j) {
     if (j->in) { fclose(j->in); j->in = NULL; }
     if (j->outf) { fclose(j->outf); j->outf = NULL; }
@@ -6727,14 +8710,14 @@ static void job_close_files(RtJob* j) {
 
 static void job_fail(RtJob* j, const char* why) {
     job_close_files(j);
-    if (j->part) { (void)remove(j->part); }
+    if (j->part && j->own_part) { (void)remove(j->part); j->own_part = 0; }
     j->state = 2;
     snprintf(j->err, sizeof(j->err), "%s", why);
 }
 
 static void job_release(RtJob* j) {
     job_close_files(j);
-    if (j->state == 0 && j->part) (void)remove(j->part);
+    if (j->state == 0 && j->part && j->own_part) (void)remove(j->part);
     free(j->out); free(j->dst); free(j->part);
     for (int i = 0; i < j->nchunks; i++) free(j->chunks[i]);
     free(j->chunks);
@@ -6789,7 +8772,7 @@ static void job_pump(RtJob* j) {
         fclose(j->in); j->in = NULL;
         HuaVal mv = real_move(j->part, j->dst, hua_text(j->dst));
         if (mv.tag == HUA_RES && !mv.as.res.ok) { job_fail(j, "cannot finish the copy (the destination appeared)"); return; }
-        free(j->part); j->part = NULL;
+        free(j->part); j->part = NULL; j->own_part = 0;
         char line[96];
         snprintf(line, sizeof(line), "%lld/%lld\n", (long long)j->done, (long long)j->done);
         job_put(j, line);
@@ -6846,7 +8829,7 @@ HuaVal hua_jobs_copy(HuaVal cap, HuaVal src, HuaVal dst) {
     RtJob* j = job_new(&slot);
     if (!j) return hua_int(0);
     j->dst = rt_dup(d);
-    size_t pl = strlen(d) + 6;
+    size_t pl = strlen(d) + 32;
     j->part = (char*)malloc(pl);
     if (!j->part) { job_fail(j, "out of memory"); return job_id_of(j, slot); }
     snprintf(j->part, pl, "%s.part", d);
@@ -6855,8 +8838,16 @@ HuaVal hua_jobs_copy(HuaVal cap, HuaVal src, HuaVal dst) {
     if (fs_path_exists(d)) { free(j->part); j->part = NULL; job_fail(j, "the destination already exists"); return job_id_of(j, slot); }
     j->in = job_fopen(s, "rb");
     if (!j->in) { free(j->part); j->part = NULL; job_fail(j, "cannot read the source"); return job_id_of(j, slot); }
-    j->outf = job_fopen(j->part, "wb");
+    /* dst.part if it is free, else dst.<random>.part: always created exclusively, so a file that was already there is never touched */
+    j->outf = job_fopen_new(j->part);
+    for (int attempt = 0; !j->outf && errno == EEXIST && attempt < 50; attempt++) {
+        uint32_t r = 0;
+        if (!os_random_bytes(&r, sizeof r)) r = (uint32_t)(attempt * 2654435761u) ^ (uint32_t)time(NULL);
+        snprintf(j->part, pl, "%s.%08x.part", d, (unsigned)r);
+        j->outf = job_fopen_new(j->part);
+    }
     if (!j->outf) { free(j->part); j->part = NULL; job_fail(j, "cannot create the destination (is the folder there?)"); return job_id_of(j, slot); }
+    j->own_part = j->outf ? 1 : 0;   /* only a file this job really created may be removed by it */
 #ifdef _WIN32
     _fseeki64(j->in, 0, SEEK_END); j->total = (int64_t)_ftelli64(j->in); _fseeki64(j->in, 0, SEEK_SET);
 #else
@@ -7083,7 +9074,7 @@ static int dlg_exts(HuaVal exts, char out[][24], int max) {
         while (*t == '.' || *t == '*') t++;
         int k = 0;
         for (; *t && k < 20; t++) {
-            if (isalnum((unsigned char)*t) || *t == '_' || *t == '+' || *t == '-') out[n][k++] = *t;
+            if (hua_isalnum_a((unsigned char)*t) || *t == '_' || *t == '+' || *t == '-') out[n][k++] = *t;
         }
         out[n][k] = 0;
         if (k > 0) n++;
@@ -7096,7 +9087,7 @@ static void dlg_globs(char (*ex)[24], int n, SB* globs, SB* names) {
     for (int i = 0; i < n; i++) {
         char up[24];
         size_t k = strlen(ex[i]);
-        for (size_t j = 0; j <= k; j++) up[j] = (char)toupper((unsigned char)ex[i][j]);
+        for (size_t j = 0; j <= k; j++) up[j] = (char)hua_toupper_a((unsigned char)ex[i][j]);
         if (i > 0) { sb_append(globs, " ", 1); sb_append(names, ", ", 2); }
         sb_append(globs, "*.", 2); sb_append(globs, ex[i], k);
         if (strcmp(up, ex[i]) != 0) { sb_append(globs, " *.", 3); sb_append(globs, up, k); }
@@ -7384,50 +9375,73 @@ static const char* rx_find_close(const char* p, const char* p_end, char open_c, 
     return p_end;
 }
 
-static bool rx_match_esc(char ec, unsigned char ch) {
+/* The regex engine works on UTF-8 code points: `.`, a class and a literal each take one whole character, so
+   "é" is one match for `.` and not two bytes. A byte sequence that is not valid UTF-8 counts as one byte per character. */
+static uint32_t rx_cp(const char* s, size_t* len) {
+    unsigned char c = (unsigned char)s[0];
+    size_t n = (size_t)utf8_cp_bytes(c);
+    if (n > 1) {
+        bool ok = true;
+        for (size_t k = 1; k < n; k++) if ((((unsigned char)s[k]) & 0xC0) != 0x80) { ok = false; break; }
+        if (ok) {
+            uint32_t cp = n == 2 ? (uint32_t)(c & 0x1F) : n == 3 ? (uint32_t)(c & 0x0F) : (uint32_t)(c & 0x07);
+            for (size_t k = 1; k < n; k++) cp = (cp << 6) | (uint32_t)(((unsigned char)s[k]) & 0x3F);
+            *len = n;
+            return cp;
+        }
+    }
+    *len = 1;
+    return (uint32_t)c;
+}
+
+static bool rx_match_esc(char ec, uint32_t ch) {
+    bool ascii = ch < 0x80;
     switch (ec) {
-        case 'd': return isdigit(ch) != 0;
-        case 'D': return isdigit(ch) == 0;
-        case 'w': return isalnum(ch) != 0 || ch == '_';
-        case 'W': return !(isalnum(ch) || ch == '_');
-        case 's': return isspace(ch) != 0;
-        case 'S': return isspace(ch) == 0;
+        case 'd': return ascii && hua_isdigit_a((int)ch) != 0;
+        case 'D': return !(ascii && hua_isdigit_a((int)ch) != 0);
+        case 'w': return ascii && (hua_isalnum_a((int)ch) != 0 || ch == '_');
+        case 'W': return !(ascii && (hua_isalnum_a((int)ch) != 0 || ch == '_'));
+        case 's': return ascii && hua_isspace_a((int)ch) != 0;
+        case 'S': return !(ascii && hua_isspace_a((int)ch) != 0);
         case 'n': return ch == '\n';
         case 'r': return ch == '\r';
         case 't': return ch == '\t';
-        default: return ch == (unsigned char)ec;
+        default: return false;
     }
 }
 
-static bool rx_match_class(const char* cls, const char* cls_end, unsigned char ch) {
+static bool rx_match_class(const char* cls, const char* cls_end, uint32_t ch) {
     bool neg = false;
     const char* p = cls;
     if (p < cls_end && *p == '^') { neg = true; p++; }
     bool matched = false;
-    bool first = true;
     while (p < cls_end) {
-        unsigned char c1 = 0;
+        uint32_t c1 = 0;
+        size_t n = 1;
         if (*p == '\\' && p + 1 < cls_end) {
             char ec = p[1];
             if (ec == 'd' || ec == 'D' || ec == 'w' || ec == 'W' || ec == 's' || ec == 'S') {
                 if (rx_match_esc(ec, ch)) matched = true;
-                p += 2; first = false; continue;
+                p += 2; continue;
             }
-            c1 = (unsigned char)(ec == 'n' ? '\n' : ec == 'r' ? '\r' : ec == 't' ? '\t' : ec);
-            p += 2;
+            if (ec == 'n') { c1 = '\n'; n = 1; }
+            else if (ec == 'r') { c1 = '\r'; n = 1; }
+            else if (ec == 't') { c1 = '\t'; n = 1; }
+            else c1 = rx_cp(p + 1, &n);
+            p += 1 + n;
         } else {
-            c1 = (unsigned char)*p++;
+            c1 = rx_cp(p, &n);
+            p += n;
         }
         if (p + 1 < cls_end && *p == '-' && p[1] != ']') {
             p++;
-            unsigned char c2 = 0;
-            if (*p == '\\' && p + 1 < cls_end) { c2 = (unsigned char)p[1]; p += 2; }
-            else { c2 = (unsigned char)*p++; }
+            uint32_t c2 = 0;
+            if (*p == '\\' && p + 1 < cls_end) { c2 = rx_cp(p + 1, &n); p += 1 + n; }
+            else { c2 = rx_cp(p, &n); p += n; }
             if (ch >= c1 && ch <= c2) matched = true;
         } else if (c1 == ch) {
             matched = true;
         }
-        first = false;
     }
     return neg ? !matched : matched;
 }
@@ -7439,10 +9453,11 @@ static bool rx_match_atom(const char* atom, const char* atom_end, const char* tx
         return rx_match_seq(atom + 1, close, txt, s, out_end, depth + 1);
     }
     if (!*s) return false;
-    unsigned char ch = (unsigned char)*s;
+    size_t sl = 1;
+    uint32_t ch = rx_cp(s, &sl);
     if (*atom == '.') {
         if (ch == '\n') return false;
-        *out_end = s + 1;
+        *out_end = s + sl;
         return true;
     }
     if (*atom == '[') {
@@ -7454,21 +9469,29 @@ static bool rx_match_atom(const char* atom, const char* atom_end, const char* tx
             else p++;
         }
         if (rx_match_class(atom + 1, p, ch)) {
-            *out_end = s + 1;
+            *out_end = s + sl;
             return true;
         }
         return false;
     }
     if (*atom == '\\' && atom + 1 < atom_end) {
-        if (rx_match_esc(atom[1], ch)) {
-            *out_end = s + 1;
+        char ec = atom[1];
+        bool hit;
+        if (ec == 'd' || ec == 'D' || ec == 'w' || ec == 'W' || ec == 's' || ec == 'S' || ec == 'n' || ec == 'r' || ec == 't') hit = rx_match_esc(ec, ch);
+        else { size_t en = 1; hit = rx_cp(atom + 1, &en) == ch; }   /* an escaped literal, ASCII or not */
+        if (hit) {
+            *out_end = s + sl;
             return true;
         }
         return false;
     }
-    if (ch == (unsigned char)*atom) {
-        *out_end = s + 1;
-        return true;
+    {
+        size_t an = 1;
+        uint32_t ac = rx_cp(atom, &an);
+        if (ac == ch) {
+            *out_end = s + sl;
+            return true;
+        }
     }
     return false;
 }
@@ -7500,9 +9523,15 @@ static bool rx_match_branch(const char* pat, const char* p_end, const char* txt,
         }
         next = (q < p_end) ? q + 1 : p_end;
     } else if (*atom == '\\' && atom + 1 < p_end) {
-        next = atom + 2;
+        size_t en = 1;
+        (void)rx_cp(atom + 1, &en);
+        next = atom + 1 + en;
+        if (next > p_end) next = p_end;
     } else {
-        next = atom + 1;
+        size_t en = 1;
+        (void)rx_cp(atom, &en);
+        next = atom + en;
+        if (next > p_end) next = p_end;
     }
     int64_t qmin = 1, qmax = 1;
     bool lazy = false;
@@ -7553,9 +9582,15 @@ static bool rx_match_branch(const char* pat, const char* p_end, const char* txt,
         }
         atom_end = (q < p_end) ? q + 1 : p_end;
     } else if (*atom == '\\' && atom + 1 < p_end) {
-        atom_end = atom + 2;
+        size_t en = 1;
+        (void)rx_cp(atom + 1, &en);
+        atom_end = atom + 1 + en;
+        if (atom_end > p_end) atom_end = p_end;
     } else {
-        atom_end = atom + 1;
+        size_t en = 1;
+        (void)rx_cp(atom, &en);
+        atom_end = atom + en;
+        if (atom_end > p_end) atom_end = p_end;
     }
 
     if (lazy) {
@@ -7627,10 +9662,103 @@ static bool rx_match_seq(const char* pat, const char* p_end, const char* txt, co
     return false;
 }
 
+/* A pattern that cannot be a regex is `Fail(regex.BadPattern(pattern, reason))`, never a quiet "no match" and never a fault
+   (R812 is retired for these calls): unbalanced ( or ), a [ without its ], a trailing backslash, a repeat (* + ?) with nothing
+   before it, and {m,n} with m greater than n. `*why` names the first problem found. */
+static bool rx_valid(const char* pat, const char** why) {
+    const char* dummy = NULL;
+    if (!why) why = &dummy;
+    int depth = 0;
+    bool atom = false;   /* something that can be repeated stands just before */
+    const char* p = pat;
+    while (*p) {
+        char c = *p;
+        if (c == '\\') {
+            if (!p[1]) { *why = "trailing backslash"; return false; }
+            size_t en = 1;
+            (void)rx_cp(p + 1, &en);
+            p += 1 + en;
+            atom = true;
+        } else if (c == '[') {
+            p++;
+            if (*p == '^') p++;
+            if (*p == ']') p++;
+            while (*p && *p != ']') {
+                if (*p == '\\' && p[1]) p += 2;
+                else p++;
+            }
+            if (!*p) { *why = "unclosed character class"; return false; }
+            p++;
+            atom = true;
+        } else if (c == '(') {
+            depth++; p++; atom = false;
+        } else if (c == ')') {
+            if (depth == 0) { *why = "unmatched parenthesis"; return false; }
+            depth--; p++; atom = true;
+        } else if (c == '|') {
+            p++; atom = false;
+        } else if (c == '^') {
+            p++; atom = false;
+        } else if (c == '*' || c == '+' || c == '?') {
+            if (!atom) { *why = "nothing to repeat"; return false; }
+            p++;
+            if (*p == '?') p++;   /* lazy */
+        } else if (c == '{' && atom) {
+            char* ep = NULL;
+            long long m1 = strtoll(p + 1, &ep, 10);
+            if (ep > p + 1 && (*ep == '}' || *ep == ',')) {
+                long long m2 = m1;
+                const char* after = ep + 1;
+                bool ok = true;
+                if (*ep == ',') {
+                    if (*after == '}') { m2 = -1; after++; }
+                    else {
+                        char* ep2 = NULL;
+                        m2 = strtoll(after, &ep2, 10);
+                        if (ep2 > after && *ep2 == '}') after = ep2 + 1; else ok = false;
+                    }
+                }
+                if (ok) {
+                    if (m2 >= 0 && m1 > m2) { *why = "repeat range is backwards"; return false; }
+                    p = after;
+                    if (*p == '?') p++;
+                    continue;
+                }
+            }
+            p++;   /* not a repeat: an ordinary { */
+        } else {
+            size_t en = 1;
+            (void)rx_cp(p, &en);
+            p += en;
+            atom = true;
+        }
+    }
+    if (depth != 0) { *why = "unmatched parenthesis"; return false; }
+    return true;
+}
+
+/* true, with the `Fail(regex.BadPattern(pattern, reason))` value in *err, when the pattern is not a valid regex */
+static bool rx_bad(const char* pat, HuaVal* err) {
+    const char* why = NULL;
+    if (rx_valid(pat, &why)) return false;
+    HuaVal fv[2] = { hua_text(pat), hua_text(why ? why : "bad pattern") };
+    const char* fn[2] = { "pattern", "reason" };
+    *err = hua_fail(hua_data("regex.BadPattern", 0, 2, fn, fv, NULL));
+    return true;
+}
+
+/* the length in bytes of the character at s (1 at the end of the text) */
+static size_t rx_step(const char* s) {
+    if (!*s) return 1;
+    size_t n = 1;
+    (void)rx_cp(s, &n);
+    return n;
+}
+
 static bool rx_search(const char* pat, const char* txt, const char* start, const char** m_start, const char** m_end) {
     size_t plen = strlen(pat);
     const char* p_end = pat + plen;
-    for (const char* s = start; ; s++) {
+    for (const char* s = start; ; s += rx_step(s)) {
         const char* end = NULL;
         if (rx_match_seq(pat, p_end, txt, s, &end, 0)) {
             *m_start = s;
@@ -7645,23 +9773,29 @@ static bool rx_search(const char* pat, const char* txt, const char* start, const
 HuaVal hua_regex_matches(HuaVal pat, HuaVal txt) {
     const char* ps = (pat.tag == HUA_TEXT && pat.as.t) ? pat.as.t : "";
     const char* ts = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
+    HuaVal bad;
+    if (rx_bad(ps, &bad)) return bad;
     const char* ms = NULL;
     const char* me = NULL;
-    return hua_bool(rx_search(ps, ts, ts, &ms, &me));
+    return hua_pass(hua_bool(rx_search(ps, ts, ts, &ms, &me)));
 }
 
 HuaVal hua_regex_find(HuaVal pat, HuaVal txt) {
     const char* ps = (pat.tag == HUA_TEXT && pat.as.t) ? pat.as.t : "";
     const char* ts = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
+    HuaVal bad;
+    if (rx_bad(ps, &bad)) return bad;
     const char* ms = NULL;
     const char* me = NULL;
-    if (!rx_search(ps, ts, ts, &ms, &me)) return hua_absent();
-    return hua_hold(hua_text_n(ms, (size_t)(me - ms)));
+    if (!rx_search(ps, ts, ts, &ms, &me)) return hua_pass(hua_absent());
+    return hua_pass(hua_hold(hua_text_n(ms, (size_t)(me - ms))));
 }
 
 HuaVal hua_regex_find_all(HuaVal pat, HuaVal txt) {
     const char* ps = (pat.tag == HUA_TEXT && pat.as.t) ? pat.as.t : "";
     const char* ts = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
+    HuaVal bad;
+    if (rx_bad(ps, &bad)) return bad;
     HuaVal out = hua_list_new();
     const char* cur = ts;
     for (;;) {
@@ -7672,15 +9806,17 @@ HuaVal hua_regex_find_all(HuaVal pat, HuaVal txt) {
         if (me > ms) cur = me;
         else {
             if (*ms == '\0') break;
-            cur = ms + 1;
+            cur = ms + rx_step(ms);
         }
     }
-    return out;
+    return hua_pass(out);
 }
 
 HuaVal hua_regex_replace(HuaVal pat, HuaVal txt, HuaVal repl) {
     const char* ps = (pat.tag == HUA_TEXT && pat.as.t) ? pat.as.t : "";
     const char* ts = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
+    HuaVal bad;
+    if (rx_bad(ps, &bad)) return bad;
     const char* rs = (repl.tag == HUA_TEXT && repl.as.t) ? repl.as.t : "";
     SB sb = {0};
     const char* cur = ts;
@@ -7693,19 +9829,21 @@ HuaVal hua_regex_replace(HuaVal pat, HuaVal txt, HuaVal repl) {
         if (me > ms) cur = me;
         else {
             if (*ms == '\0') break;
-            sb_append(&sb, ms, 1);
-            cur = ms + 1;
+            sb_append(&sb, ms, rx_step(ms));
+            cur = ms + rx_step(ms);
         }
     }
     sb_str(&sb, cur);
     HuaVal out = hua_text(sb.buf ? sb.buf : "");
     xfree(sb.buf);
-    return out;
+    return hua_pass(out);
 }
 
 HuaVal hua_regex_split(HuaVal pat, HuaVal txt) {
     const char* ps = (pat.tag == HUA_TEXT && pat.as.t) ? pat.as.t : "";
     const char* ts = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
+    HuaVal bad;
+    if (rx_bad(ps, &bad)) return bad;
     HuaVal out = hua_list_new();
     const char* cur = ts;
     for (;;) {
@@ -7717,9 +9855,9 @@ HuaVal hua_regex_split(HuaVal pat, HuaVal txt) {
         if (me > ms) cur = me;
         else {
             if (*ms == '\0') break;
-            cur = ms + 1;
+            cur = ms + rx_step(ms);
         }
     }
     hua_list_add(&out, hua_text(cur));
-    return out;
+    return hua_pass(out);
 }

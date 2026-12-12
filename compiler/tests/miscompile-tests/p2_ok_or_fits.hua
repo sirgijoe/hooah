@@ -1,0 +1,43 @@
+data Missing
+    code Int
+end
+choice Why
+    Gone
+    Broken(code Int)
+end
+rule find(n Int) Int?
+    if n > 0
+        return Hold(n)
+    end
+    Absent
+end
+rule by_text(n Int) Int fails Text
+    x = find(n).ok_or("none")?
+    Pass(x)
+end
+rule by_rec(n Int) Int fails Missing
+    x = find(n).ok_or(Missing(404))?
+    Pass(x)
+end
+rule by_choice(n Int) Int fails Why
+    x = find(n).ok_or(Gone)?
+    Pass(x)
+end
+rule conv(n Int) Int fails Missing
+    r = by_text(n)
+    x = r.or_err(Missing(500))?
+    Pass(x)
+end
+rule conv_text(n Int) Int fails Text
+    r = by_text(n)
+    x = r.or_err("wrapped")?
+    Pass(x)
+end
+>> by_text(2) == Pass(2)
+>> by_text(0) == Fail("none")
+>> by_rec(0) == Fail(Missing(404))
+>> by_choice(0) == Fail(Gone)
+>> by_choice(3) == Pass(3)
+>> conv(0) == Fail(Missing(500))
+>> conv(3) == Pass(3)
+>> conv_text(0) == Fail("wrapped")

@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (O.ok_or arg0=1.5); from the S4 sweep
+rule go() Text
+    v = [1].first.ok_or(1.5)
+    f"{v}"
+end
+>> go() == "__never__"

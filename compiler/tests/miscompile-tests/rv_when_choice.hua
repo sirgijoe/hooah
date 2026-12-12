@@ -1,0 +1,14 @@
+choice C
+    A
+    B
+    D
+end
+rule g(x C) Int
+    when x
+        A => 1
+        B => 2
+    end
+end
+rule main(sys)
+    sys.out.print(f"{g(A)}")
+end

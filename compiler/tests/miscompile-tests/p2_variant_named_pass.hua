@@ -1,0 +1,10 @@
+choice Verdict
+    Pass
+    Fail(why Text)
+end
+rule g(v Verdict) Int
+    when v
+        Pass => 1
+        Fail(w) => 2
+    end
+end

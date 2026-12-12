@@ -1,0 +1,19 @@
+// A Hold(x) binder over a call into another module must not take the bare type name from this file:
+// this file has its own `Chat`, and `lc.id` belongs to hf_store.Chat.
+use hf_store
+
+data Chat
+    n Int
+end
+
+rule pick(i Text) Text
+    cur_id = ""
+    when hf_store.load(i)
+        Hold(lc) => cur_id = lc.id
+        Absent => cur_id = "none"
+    end
+    cur_id
+end
+
+>> pick("abc") == "abc"
+>> pick("") == "none"

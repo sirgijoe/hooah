@@ -1,0 +1,56 @@
+// json_untyped_kinds.hua: values from an untyped json.parse flow into typed rules when their kinds are right (a whole
+// number given to a Float slot becomes a Float); a wrong kind stops with fault R813 (see rv_faults/tag_*.hua).
+
+rule twice(n Int) Int
+    n * 2
+end
+
+rule half(x Float) Float
+    x / 2
+end
+
+rule total(xs [Float]) Float
+    xs.sum
+end
+
+rule count_all(m {Text: Int}) Int
+    n = 0
+    each k from m.keys
+        n += m[k]
+    end
+    n
+end
+
+rule shout(s Text) Text
+    s.upper
+end
+
+rule _pick(t Text) Int
+    d = json.parse(t).or({})
+    twice(d["a"])
+end
+
+rule _pick_half(t Text) Float
+    d = json.parse(t).or({})
+    half(d["a"])
+end
+
+rule _sum_list(t Text) Float
+    total(json.parse(t).or([]))
+end
+
+rule _sum_map(t Text) Int
+    count_all(json.parse(t).or({}))
+end
+
+rule _loud(t Text) Text
+    d = json.parse(t).or({})
+    shout(d["a"])
+end
+
+>> _pick("{\"a\": 21}") == 42
+>> _pick_half("{\"a\": 3}") == 1.5
+>> _pick_half("{\"a\": 3.0}") == 1.5
+>> _sum_list("[1, 2.5, 3]") == 6.5
+>> _sum_map("{\"a\": 1, \"b\": 2}") == 3
+>> _loud("{\"a\": \"hi\"}") == "HI"

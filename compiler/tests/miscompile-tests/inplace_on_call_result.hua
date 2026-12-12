@@ -1,0 +1,12 @@
+rule mk() [Int]
+    [1, 2, 3]
+end
+
+rule t_pop() Bool
+    x = mk().pop()
+    y = mk().first
+    x == 3 and y == 1
+end
+
+rule main(sys)
+end

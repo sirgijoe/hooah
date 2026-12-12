@@ -1,0 +1,93 @@
+// ai_fake_replies.hua: ai.fake(replies) reads each reply the way a real model's text is read.
+//   ask<Text>   the reply as it is (a JSON string is unquoted), so plain words work
+//   ask<Choice> the variant name, bare or as a JSON string, spaces around it ignored
+//   Int, Float, Bool, lists, maps and data: the reply must be JSON of that kind
+// A reply of the wrong shape is ai.BadReply(reason, reply), never a crash. No reply left is ai.Unavailable.
+use ai
+
+choice Mood
+    Happy
+    Sad
+end
+
+// what Text(e) gives for an ai error: the reason
+rule _shown(e ai.Error) Text
+    Text(e)
+end
+
+rule _text(replies [Text]) Text
+    m = ai.fake(replies)
+    r = m.ask<Text>("hi")
+    when r
+        Pass(t) => f"pass {t}"
+        Fail(e) => _shown(e)
+    end
+end
+
+rule _mood(replies [Text]) Text
+    m = ai.fake(replies)
+    r = m.ask<Mood>("hi")
+    when r
+        Pass(v) => f"pass {v}"
+        Fail(e) => _shown(e)
+    end
+end
+
+rule _int(replies [Text]) Text
+    m = ai.fake(replies)
+    r = m.ask<Int>("hi")
+    when r
+        Pass(n) => f"pass {n}"
+        Fail(e) => _shown(e)
+    end
+end
+
+rule _float(replies [Text]) Text
+    m = ai.fake(replies)
+    r = m.ask<Float>("hi")
+    when r
+        Pass(n) => f"pass {n}"
+        Fail(e) => _shown(e)
+    end
+end
+
+rule _list(replies [Text]) Text
+    m = ai.fake(replies)
+    r = m.ask<[Int]>("hi")
+    when r
+        Pass(xs) => f"pass {xs.len}"
+        Fail(e) => _shown(e)
+    end
+end
+
+rule _bool(replies [Text]) Text
+    m = ai.fake(replies)
+    r = m.ask<Bool>("hi")
+    when r
+        Pass(b) => f"pass {b}"
+        Fail(e) => _shown(e)
+    end
+end
+
+>> _text(["plain words"]) == "pass plain words"
+>> _text(["\"quoted\""]) == "pass quoted"
+>> _text(["42"]) == "pass 42"
+>> _text([]) == "no model reply"
+>> _mood(["Happy"]) == "pass Happy"
+>> _mood(["\"Sad\""]) == "pass Sad"
+>> _mood(["  Sad \n"]) == "pass Sad"
+>> _mood(["Meh"]) == "unexpected choice variant"
+>> _mood(["\"Meh\""]) == "unexpected choice variant"
+>> _mood(["7"]) == "reply is not a variant name"
+>> _mood([]) == "no model reply"
+>> _int(["42"]) == "pass 42"
+>> _int(["oops"]) == "invalid json reply"
+>> _int(["true"]) == "reply has the wrong shape"
+>> _int(["\"42\""]) == "reply has the wrong shape"
+>> _float(["3"]) == "pass 3.0"
+>> _float(["2.5"]) == "pass 2.5"
+>> _float(["[1]"]) == "reply has the wrong shape"
+>> _list(["[1, 2, 3]"]) == "pass 3"
+>> _list(["{\"a\": 1}"]) == "reply has the wrong shape"
+>> _bool(["true"]) == "pass true"
+>> _bool(["yes"]) == "invalid json reply"

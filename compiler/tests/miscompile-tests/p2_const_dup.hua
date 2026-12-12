@@ -1,0 +1,6 @@
+A = 1
+A = 2
+rule g() Int
+    A
+end
+>> g() == 2

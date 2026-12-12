@@ -1,0 +1,36 @@
+// rv_json_float_emit.hua: (a literal that mixes Int and Float items is one Float list, so the Int items emit as 1.0) json.emit writes a whole Float with ".0", so an untyped json.parse reads it back as a Float, not an Int.
+use json
+
+>> () == "2.0"
+rule t_whole() Text
+    json.emit(2.0)
+end
+
+>> () == "[1.0,2.0,-3.0,0.5]"
+rule t_list() Text
+    json.emit([1, 2.0, -3.0, 0.5])
+end
+
+>> () == "{\"w\":3.0,\"n\":3.0}"
+rule t_record_like() Text
+    json.emit({"w": 3.0, "n": 3})
+end
+
+>> () == true
+rule t_untyped_back_is_float() Bool
+    r = json.parse(json.emit(2.0))
+    when r
+        Pass(v) => Text(v) == "2.0"
+        Fail(_) => false
+    end
+end
+
+>> () == "1e+20"
+rule t_big() Text
+    json.emit(100000000000000000000.0)
+end
+
+>> () == "0.1"
+rule t_fraction() Text
+    json.emit(0.1)
+end

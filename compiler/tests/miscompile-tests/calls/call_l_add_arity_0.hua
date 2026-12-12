@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (L.add arity 0); from the S4 sweep
+rule go() Text
+    v = [1, 2].add()
+    f"{v}"
+end
+>> go() == "__never__"

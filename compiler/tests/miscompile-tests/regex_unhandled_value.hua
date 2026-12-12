@@ -1,0 +1,12 @@
+use regex
+
+rule has_digit(s Text) Bool
+    if regex.matches("\\d", s)
+        return true
+    end
+    false
+end
+
+rule main(sys)
+    sys.out.print(f"{has_digit("a1")}")
+end

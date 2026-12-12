@@ -1,0 +1,60 @@
+choice K
+    Items(xs [Int], label Text)
+    Empty
+end
+rule evens(n Int) [Int]
+    out = []
+    each i from 0..n
+        if i % 2 == 0
+            out.add(i)
+        end
+    end
+    out
+end
+rule tally(ws [Text]) {Text: Int}
+    m = {}
+    each w from ws
+        if w in m
+            m[w] += 1
+        else
+            m[w] = 1
+        end
+    end
+    m
+end
+rule best(xs [Int]) Int?
+    b = Absent
+    each x from xs
+        if b.or(0) < x
+            b = Hold(x)
+        end
+    end
+    b
+end
+rule branch(flag Bool) [Text]
+    xs = []
+    if flag
+        xs.add("a")
+    else
+        xs.add("b")
+    end
+    xs.add("c")
+    xs
+end
+rule total(k K) Int
+    when k
+        Items(xs, label) => xs.sum + label.len
+        Empty => 0
+    end
+end
+rule main(sys)
+    sys.print(f"{evens(5)} {tally(["a", "b", "a"])} {best([1, 3, 2])} {branch(true)}")
+end
+
+>> evens(5) == [0, 2, 4]
+>> tally(["a", "b", "a"])["a"] == 2
+>> best([1, 3, 2]) == Hold(3)
+>> best([]) == Absent
+>> branch(false) == ["b", "c"]
+>> total(Items([1, 2], "ab")) == 5
+>> total(Empty) == 0

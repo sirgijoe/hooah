@@ -1,0 +1,12 @@
+rule mk() Int fails Text
+    Pass(1)
+end
+rule g() Int
+    when mk()
+        Pass(a) => a
+        Fail(e, f) => 0
+    end
+end
+rule main(sys)
+    sys.print(f"{g()}")
+end

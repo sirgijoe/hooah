@@ -17,8 +17,10 @@ rule _state(files fs.Files, passed Bool, src Text, dst Text) Text
     f"{passed} {a} {b}"
 end
 
+// (a folder must exist before a file is written into it, on the fake disk as on the real one)
 // move onto a free name works; the source is gone afterwards
 rule _move_free(files fs.Files) Text
+    _ = files.make_dir("d")
     _ = files.write("d/a.txt", "A")
     m = files.move("d/a.txt", "d/b.txt")
     _state(files, m.is_pass, "d/a.txt", "d/b.txt")
@@ -26,6 +28,7 @@ end
 
 // move onto an existing name fails and keeps both files
 rule _move_onto_existing(files fs.Files) Text
+    _ = files.make_dir("d")
     _ = files.write("d/a.txt", "A")
     _ = files.write("d/b.txt", "B")
     m = files.move("d/a.txt", "d/b.txt")
@@ -34,6 +37,7 @@ end
 
 // replace onto an existing name works, the old text is gone, the source is gone
 rule _replace_existing(files fs.Files) Text
+    _ = files.make_dir("d")
     _ = files.write("d/a.txt", "A")
     _ = files.write("d/b.txt", "B")
     m = files.replace("d/a.txt", "d/b.txt")
@@ -42,6 +46,7 @@ end
 
 // replace onto a free name behaves like move
 rule _replace_free(files fs.Files) Text
+    _ = files.make_dir("d")
     _ = files.write("d/a.txt", "A")
     m = files.replace("d/a.txt", "d/c.txt")
     _state(files, m.is_pass, "d/a.txt", "d/c.txt")
@@ -49,6 +54,7 @@ end
 
 // replace with a missing source fails and leaves the destination alone
 rule _replace_missing_source(files fs.Files) Text
+    _ = files.make_dir("d")
     _ = files.write("d/b.txt", "B")
     m = files.replace("d/nope.txt", "d/b.txt")
     _state(files, m.is_pass, "d/nope.txt", "d/b.txt")
@@ -56,6 +62,7 @@ end
 
 // replace onto itself keeps the file
 rule _replace_self(files fs.Files) Text
+    _ = files.make_dir("d")
     _ = files.write("d/a.txt", "A")
     m = files.replace("d/a.txt", "d/a.txt")
     _state(files, m.is_pass, "d/zzz.txt", "d/a.txt")
@@ -101,7 +108,7 @@ rule _real_checks(files fs.Files, base Text) [Text]
     end
     _ = files.write(c, "C")
     d = base + "/sub"
-    files.make_dir(d)
+    _ = files.make_dir(d)
     m5 = files.replace(c, d)
     s5 = _state(files, m5.is_pass, c, c)
     if s5 != "false true C"
@@ -116,7 +123,7 @@ end
 rule main(sys)
     files = sys.files
     base = "build/files_replace"
-    files.make_dir(base)
+    _ = files.make_dir(base)
     bad = _real_checks(files, base)
     _ = files.remove(base)
     if bad.is_empty

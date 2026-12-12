@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (proc.fake({"a": "b"}).run_args("a", [1], 0)); from the S4 sweep
+rule go() Text
+    v = proc.fake({"a": "b"}).run_args("a", [1], 0)
+    f"{v}"
+end
+>> go() == "__never__"

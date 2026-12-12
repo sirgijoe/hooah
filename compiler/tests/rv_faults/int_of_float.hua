@@ -1,0 +1,4 @@
+rule main(sys)
+    x = 1000000000000000000000000000000.0
+    sys.out.print(f"{Int(x)}")
+end

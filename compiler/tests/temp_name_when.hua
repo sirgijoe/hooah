@@ -1,0 +1,13 @@
+// Variables named like the compiler's own `when` temporary (_wh_N) must not clash with it.
+// The parameters are _wh_0.._wh_11, so one of them has the number of the temporary.
+rule _when_clash(k Int, _wh_0 Int, _wh_1 Int, _wh_2 Int, _wh_3 Int, _wh_4 Int, _wh_5 Int, _wh_6 Int, _wh_7 Int, _wh_8 Int, _wh_9 Int, _wh_10 Int, _wh_11 Int) Int
+    total = 0
+    when k
+        1 => total = _wh_0 + _wh_1 + _wh_2 + _wh_3 + _wh_4 + _wh_5 + _wh_6 + _wh_7 + _wh_8 + _wh_9 + _wh_10 + _wh_11
+        _ => total = 0
+    end
+    total
+end
+
+>> _when_clash(1, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100) == 1200
+>> _when_clash(2, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100) == 0

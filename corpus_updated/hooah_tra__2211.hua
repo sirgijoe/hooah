@@ -1,0 +1,15 @@
+use proc
+use regex
+
+>> parse_tool_version(proc.fake({"hua3 --version": "hua3 v3.1.4 (win64)\n"}), "hua3 --version") == Pass("3.1.4")
+>> parse_tool_version(proc.fake({"hua3 --version": "unknown"}), "hua3 --version").is_fail
+>> parse_tool_version(proc.fake({Text: Text}()), "missing").is_fail
+rule parse_tool_version(runner proc.Runner, cmd Text) Text fails Text
+    res = runner.run(cmd)?
+    if not res.ok
+        return Fail(f"exit {res.code}")
+    end
+    found = regex.find("\\d+\\.\\d+\\.\\d+", res.stdout).or_err("bad pattern")?
+    v = found.ok_or("no version found")?
+    Pass(v)
+end

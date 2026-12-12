@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (fs.fake(5)); from the S4 sweep
+rule go() Text
+    v = fs.fake(5)
+    f"{v}"
+end
+>> go() == "__never__"

@@ -1,0 +1,8 @@
+// must be rejected: a data type and a rule with the same name (the record silently won)
+data Item
+    n Int
+end
+rule Item(n Int) Int
+    n + 1
+end
+>> Item(1).n == 1

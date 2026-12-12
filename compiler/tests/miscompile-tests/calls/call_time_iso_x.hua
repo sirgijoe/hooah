@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (time.iso("x")); from the S4 sweep
+rule go() Text
+    v = time.iso("x")
+    f"{v}"
+end
+>> go() == "__never__"

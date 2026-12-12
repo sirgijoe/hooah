@@ -1,0 +1,9 @@
+rule find_it(xs [Text], want Text) Text
+    name = "outer"
+    each name from xs
+        if name == want
+            return name
+        end
+    end
+    name
+end

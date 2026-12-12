@@ -1,0 +1,6 @@
+// must be rejected: an Int key read from a map of Text keys
+rule f() Int
+    m = {"a": 1}
+    m[5]
+end
+>> f() == 1

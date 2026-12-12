@@ -1,0 +1,6 @@
+// `entry` is the internal name of the program's own file; `use entry` (or a module called entry) must be rejected, not silently alias the entry file.
+use entry
+
+rule main(sys)
+    sys.out.print("x")
+end

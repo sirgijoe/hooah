@@ -1,0 +1,16 @@
+// `<` is less-than unless it follows json.parse, csv.recs or .ask (type arguments).
+rule _both(i Int, n Int) Bool
+    i < 5 and n > (8)
+end
+
+>> _both(1, 9) == true
+>> _both(7, 9) == false
+
+>> () == true
+rule t_lt_names() Bool
+    parse = 3
+    recs = 9
+    ask = 4
+    (parse < 5 and recs > (8)) and ask < 5
+end
+

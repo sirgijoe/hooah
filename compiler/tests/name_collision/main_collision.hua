@@ -1,0 +1,18 @@
+// Two modules whose generated C names used to be the same text: module `nc_x` rule `y_rule_c` and module `nc_x_rule_y`
+// rule `c` (both were m_nc_x_rule_y_rule_c). The module part of every C name is now length-prefixed.
+use nc_x
+use nc_x_rule_y
+
+>> both() == 303
+rule both() Int
+    nc_x.y_rule_c() + nc_x_rule_y.c()
+end
+
+>> bases() == 300
+rule bases() Int
+    nc_x.BASE + nc_x_rule_y.BASE
+end
+
+rule main(sys)
+    sys.out.print(both())
+end

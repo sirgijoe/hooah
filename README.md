@@ -62,25 +62,32 @@ The compiler works on its own. The models are what let an AI write Hooah: small 
 
 > **Beta:** both models are still in training. On the 104-task Val-104 benchmark they pass about 40 (4B) and 44 (9B) of 100 tasks after one repair round, and results at this size are only accurate to about plus or minus 10 points. Details are in the [ledger](./docs/BENCHMARK-LEDGER.md).
 
-**Why Qwen, and training your own:** Qwen3.5 is the base because it scored best of the bases tried so far; the ledger also lists a Gemma 4 12B run (39), and differences this small are within the noise noted above. Its content filters do not touch what Hooah needs. The training data and scripts are in [`training/`](./training), so you can train a model on any base you prefer.
+**Why Qwen, and training your own:** Qwen3.5 is the base because it scored best of the bases tried so far; the ledger also lists a Gemma 4 12B run (39), and differences this small are within the noise noted above. Its content filters do not touch what Hooah needs. The training and scoring scripts are in [`training/`](./training), so you can train a model on any base you prefer. The training data itself (`training/data`) is gitignored and is not in the repository.
 
 ## Quickstart
 
 ### Windows
 
-From the repository root:
+You need Visual Studio or the Build Tools with the C++ workload (MSVC). From the repository root, build `bin\hua.exe` once from the committed C seed (it finds MSVC with `vswhere`, or uses a developer prompt you already opened; no PowerShell and no execution-policy setting involved):
+
+```cmd
+.\bootstrap.cmd
+```
+
+Then:
 
 ```cmd
 .\hua.cmd test .\compiler\tests\selfhost_features.hua
-.\hua.cmd build .\examples\apps\workspace_audit\app.hua -OutExe .\bin\hua_audit.exe
-.\hua.cmd run .\examples\apps\workspace_audit\app.hua -- .\compiler\src
+.\hua.cmd run .\compiler\tests\hello_basic.hua
 ```
 
-Check that the compiler still reproduces itself:
+Check that the compiler still reproduces itself (runs `bootstrap.cmd` first if `bin\hua.exe` is missing):
 
 ```cmd
 .\compiler\rebuild.cmd
 ```
+
+> The Windows scripts (`bootstrap.cmd`, `compiler\rebuild.cmd`) were written on Linux and have not been run on Windows yet.
 
 ### Linux and macOS
 
@@ -90,7 +97,10 @@ You only need a C compiler (`cc`). Build the compiler from the committed C seed 
 sh ./bootstrap.sh
 sh ./hua.sh run ./compiler/tests/hello_basic.hua
 sh ./hua.sh test ./compiler/tests/map_get_opt.hua
+sh ./hua.sh run ./compiler/tests/proc_run_args.hua -- first second
 ```
+
+Anything after `--` is passed to the program. An unknown command prints the usage line and exits with status 2.
 
 The Windows-only `ui` module is not available there.
 
@@ -101,16 +111,16 @@ The Windows-only `ui` module is not available there.
 | Folder | What it is |
 |---|---|
 | `compiler/` | The self-hosting compiler (`src/`), the C11 runtime (`runtime/`), the locked surface spec (`SPEC.md`) and its tests |
-| `examples/` | Multi-module apps, benchmark suites, 20 ported modules (20/20, 1,017/1,017 examples passing) and field-manual-only app proofs |
-| `docs/` | Field manual, design principles and the benchmark ledger |
+| `examples/` | Only `examples/legacy/` for now: a note on old programs written in syntax the current compiler no longer accepts (the programs themselves are not included) |
+| `docs/` | Field manual, engineering notes, known bugs and the benchmark ledger |
 | `training/` | Fine-tuning, evaluation and cloud-GPU scripts used to train models to write Hooah |
 | `compiler/bootstrap/` | The compiler's own C output (`hua.c`), used to build it on Linux and macOS |
 
-> **About the language box:** it is drawn by hand because GitHub does not recognize Hooah yet; its database only adds a language once the `.hua` extension is in wide public use. The numbers count the language, the compiler and the runtime (source bytes, leaving out the generated C seed). The training and benchmark scripts under `training/` and `examples/benchmarks/speed/` are testing tools, not part of Hooah, so they are not counted.
+> **About the language box:** it is drawn by hand because GitHub does not recognize Hooah yet; its database only adds a language once the `.hua` extension is in wide public use. The numbers count the language, the compiler and the runtime (source bytes, leaving out the generated C seed). The training and benchmark scripts under `training/` are testing tools, not part of Hooah, so they are not counted.
 
 ## Read more
 
-- [`docs/HOOAH-PRINCIPLES.md`](./docs/HOOAH-PRINCIPLES.md): the rules every feature is judged by
+- [`docs/FM.md`](./docs/FM.md): the field manual, the current rules in short form
 - [`compiler/SPEC.md`](./compiler/SPEC.md): the language surface
 - [`docs/BENCHMARK-LEDGER.md`](./docs/BENCHMARK-LEDGER.md): every measured result, with the compiler hash
 

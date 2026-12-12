@@ -1,0 +1,11 @@
+rule go(t Text) Int
+    d = json.parse(t).or({})
+    n = 0
+    each i from 0..d["n"]
+        n += i
+    end
+    n
+end
+rule main(sys)
+    sys.print(f"{go("{\"n\": \"s\"}")}")
+end

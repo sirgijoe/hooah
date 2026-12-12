@@ -1,0 +1,17 @@
+data P
+    name Text
+    age Int
+end
+rule by_age(p P) Int
+    p.age
+end
+rule go() Text
+    ps = [P("b", 30), P("a", 40), P("c", 20)]
+    a = ps.sorted(.name)
+    b = ps.sorted(.age, desc)
+    c = ps.sorted(by_age)
+    d = ps.sorted(by_age, desc)
+    e = [3, 1, 2].sorted(desc)
+    f"{a[0].name}{b[0].name}{c[0].name}{d[0].name}{e}"
+end
+>> go() == "aaca[3, 2, 1]"

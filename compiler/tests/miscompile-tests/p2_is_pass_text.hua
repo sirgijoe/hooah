@@ -1,0 +1,3 @@
+rule f(t Text) Bool
+    t.is_pass
+end

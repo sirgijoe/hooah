@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (path.join("a")); from the S4 sweep
+rule go() Text
+    v = path.join("a")
+    f"{v}"
+end
+>> go() == "__never__"

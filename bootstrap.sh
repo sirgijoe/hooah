@@ -9,8 +9,7 @@ OUT="$ROOT/build/bootstrap"
 CC=${CC:-cc}
 mkdir -p "$OUT" "$ROOT/bin"
 EXTRA=""
-[ "$(uname)" = "Darwin" ] && EXTRA="-Wl,-stack_size,0x1000000"
-ulimit -s 16384 2>/dev/null || true
+[ "$(uname)" = "Darwin" ] && EXTRA="-Wl,-stack_size,0x10000000"
 
 build() { "$CC" -std=gnu11 -O2 -w -I"$RT" "$1" "$RT/hua_rt.c" -lm $EXTRA -o "$2"; }
 

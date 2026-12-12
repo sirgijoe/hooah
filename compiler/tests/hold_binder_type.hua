@@ -1,0 +1,19 @@
+// A Hold(x) binder takes the type inside the Option, so Int(d.started).or(..) is typed and works.
+data DevRun
+    started Text
+end
+
+data State
+    dev DevRun?
+end
+
+rule started_of(state State) Int
+    when state.dev
+        Hold(d) => Int(d.started).or(-1)
+        Absent => -1
+    end
+end
+
+>> started_of(State(Hold(DevRun("42")))) == 42
+>> started_of(State(Hold(DevRun("x")))) == -1
+>> started_of(State(Absent)) == -1

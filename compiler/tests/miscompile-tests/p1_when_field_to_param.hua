@@ -1,0 +1,16 @@
+choice K
+    Name(s Text)
+    Nums(xs [Int])
+end
+rule take(t Text) Int
+    t.len
+end
+rule go(k K) Int
+    when k
+        Nums(xs) => take(xs)
+        Name(s) => 0
+    end
+end
+rule main(sys)
+    sys.print(f"{go(Nums([1]))}")
+end

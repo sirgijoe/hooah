@@ -1,0 +1,7 @@
+// must be rejected: a Text added to a list of Int
+rule f() Int
+    xs = [1, 2]
+    xs.add("three")
+    xs.len
+end
+>> f() == 3

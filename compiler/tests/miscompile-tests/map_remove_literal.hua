@@ -1,0 +1,6 @@
+// must be rejected: `.remove` on a map literal with a key of the wrong type (it ran the file method)
+rule f() Text
+    r = {"a": 1}.remove(5)
+    f"{r}"
+end
+>> f() == "Absent"

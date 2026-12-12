@@ -1,0 +1,9 @@
+rule go(n Int) Int
+    i = 0
+    while true
+        i += 1
+        if i > n
+            break
+        end
+    end
+end

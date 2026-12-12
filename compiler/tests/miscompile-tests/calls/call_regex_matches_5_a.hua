@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (regex.matches(5, "a")); from the S4 sweep
+rule go() Text
+    v = regex.matches(5, "a")
+    f"{v}"
+end
+>> go() == "__never__"

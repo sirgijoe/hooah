@@ -1,0 +1,7 @@
+// must be rejected: a constant list is changed with .pop
+ITEMS = ["a"]
+rule f() Int
+    ITEMS.pop()
+    ITEMS.len
+end
+>> f() == 0

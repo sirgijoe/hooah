@@ -1,0 +1,76 @@
+// An argument that aliases the place a mutating call changes is copied first: no cycle, no leak, printing ends.
+data Tree
+    v Int
+    kids [Tree]
+end
+
+data Wrap
+    t Tree
+end
+
+rule _add_self() Text
+    t = Tree(1, [])
+    t.kids.add(t)
+    t.kids.add(t)
+    f"{t}"
+end
+
+rule _add_element() Text
+    ts = [Tree(1, [])]
+    ts[0].kids.add(ts[0])
+    f"{ts}"
+end
+
+rule _add_nested() Text
+    w = Wrap(Tree(2, []))
+    t = w.t
+    w.t.kids.add(w.t)
+    f"{w} {t}"
+end
+
+rule _set_index_self() Text
+    t = Tree(1, [Tree(2, [])])
+    t.kids[0] = t
+    f"{t}"
+end
+
+rule _set_index_element() Text
+    ts = [Tree(1, []), Tree(2, [])]
+    ts[1] = ts[0]
+    ts[0].kids.add(ts[1])
+    f"{ts}"
+end
+
+rule _remove_at_len() Text
+    xs = [[1, 2, 3]]
+    gone = xs[0].remove_at(xs[0].len - 1)
+    f"{xs} {gone}"
+end
+
+rule _remove_at_outer_len() Text
+    xs = [[1, 2]]
+    gone = xs[0].remove_at(xs.len - 1)
+    f"{xs} {gone}"
+end
+
+rule _add_after_pop() Text
+    xs = [[1], [2, 3]]
+    xs[0].add(xs[1].pop().or(0))
+    f"{xs}"
+end
+
+rule _map_remove() Text
+    m = {"a": [1, 2], "b": [3]}
+    gone = m.remove("a").or([])
+    f"{m} {gone}"
+end
+
+>> _add_self() == "Tree(v: 1, kids: [Tree(v: 1, kids: []), Tree(v: 1, kids: [Tree(v: 1, kids: [])])])"
+>> _add_element() == "[Tree(v: 1, kids: [Tree(v: 1, kids: [])])]"
+>> _add_nested() == "Wrap(t: Tree(v: 2, kids: [Tree(v: 2, kids: [])])) Tree(v: 2, kids: [])"
+>> _set_index_self() == "Tree(v: 1, kids: [Tree(v: 1, kids: [Tree(v: 2, kids: [])])])"
+>> _remove_at_len() == "[[1, 2]] 3"
+>> _remove_at_outer_len() == "[[2]] 1"
+>> _add_after_pop() == "[[1, 3], [2]]"
+>> _map_remove() == "{\"b\": [3]} [1, 2]"
+>> _set_index_element() == "[Tree(v: 1, kids: [Tree(v: 1, kids: [])]), Tree(v: 1, kids: [])]"

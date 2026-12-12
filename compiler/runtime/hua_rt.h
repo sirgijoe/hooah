@@ -33,6 +33,7 @@ typedef struct {
     HuaVal* fields;
     int64_t variant_tag;
     const char* msg;
+    int64_t is_variant; /* 1 for a choice variant that carries fields (json.emit wraps it as {"Name":{...}}) */
 } HuaData;
 
 struct HuaVal {
@@ -80,6 +81,7 @@ struct HuaCap {
     int64_t rc;
     HuaCapKind kind;
     bool read_only;
+    bool deny_all;   /* a read_only(dir) whose dir left the folder it was made from: every call answers fs.Denied */
     char* root_dir;
     HuaVal* fake_files;
     HuaVal* fake_printed;
@@ -87,6 +89,7 @@ struct HuaCap {
     bool has_fake_ms;
     uint64_t rng_state;
     bool rng_secure;
+    bool rng_real;   /* sys.random: OS randomness only, a failure is a fault (R811), never a clock-seeded fallback */
     HuaVal* fake_replies;
     int64_t reply_idx;
     HuaVal* fake_http;
@@ -138,6 +141,7 @@ HuaVal hua_fail(HuaVal e);
 HuaVal hua_data(const char* name, int64_t tag, int64_t count, const char** fnames, HuaVal* fvals, const char* msg);
 HuaVal hua_data_of(const char* name, int64_t tag, int64_t count, ...);
 HuaVal hua_choice_of(const char* name, int64_t tag, int64_t count, ...);
+HuaVal hua_choice_named(const char* name, int64_t tag, const char* fnames, int64_t count, ...);
 HuaVal hua_field_get(HuaVal rec, const char* fname);
 HuaVal hua_index_get(HuaVal base, HuaVal idx);
 HuaVal hua_slice_get(HuaVal base, int64_t a, int64_t b, bool has_b);
@@ -149,6 +153,8 @@ HuaVal hua_any_or(HuaVal c, HuaVal def);
 double hua_as_float(HuaVal v);
 HuaVal hua_clone(HuaVal v);
 HuaVal hua_own(HuaVal v);
+HuaVal hua_move(HuaVal* v);
+void hua_adopt(HuaVal* v);
 void hua_drop(HuaVal v);
 void hua_set(HuaVal* dst, HuaVal val);
 HuaVal hua_immortal(HuaVal v);
@@ -160,6 +166,25 @@ void hua_rt_jobs_shutdown(void);
 bool hua_eq(HuaVal a, HuaVal b);
 HuaVal hua_to_text(HuaVal v);
 void hua_fault(const char* code, const char* msg);
+void hua_tag_fault(const char* want, HuaVal got);
+HuaVal hua_want_int(HuaVal v);
+HuaVal hua_want_float(HuaVal v);
+HuaVal hua_want_text(HuaVal v);
+HuaVal hua_want_bool(HuaVal v);
+HuaVal hua_want_list(HuaVal v);
+HuaVal hua_want_map(HuaVal v);
+HuaVal hua_check_shape(HuaVal v, const char* ty);
+HuaVal hua_check_shape_own(HuaVal v, const char* ty);
+const char* hua_eat(const char* s, const char* piece);
+bool hua_eat_end(const char* s);
+HuaVal hua_iter_list(HuaVal v);
+/* kind checks on the parameters and results of typed rules (the macros keep the common case to one comparison) */
+#define HUA_WANT_INT(v) do { if ((v).tag != HUA_INT) hua_tag_fault("Int", (v)); } while (0)
+#define HUA_WANT_FLOAT(v) do { if ((v).tag == HUA_INT) (v) = hua_float((double)(v).as.i); else if ((v).tag != HUA_FLOAT) hua_tag_fault("Float", (v)); } while (0)
+#define HUA_WANT_TEXT(v) do { if ((v).tag != HUA_TEXT) hua_tag_fault("Text", (v)); } while (0)
+#define HUA_WANT_BOOL(v) do { if ((v).tag != HUA_BOOL) hua_tag_fault("Bool", (v)); } while (0)
+#define HUA_WANT_LIST(v) do { if ((v).tag != HUA_LIST) hua_tag_fault("a list", (v)); } while (0)
+#define HUA_WANT_MAP(v) do { if ((v).tag != HUA_MAP) hua_tag_fault("a map", (v)); } while (0)
 
 /* Checked arithmetic & Do-not-inherit math */
 int64_t hua_iadd(int64_t a, int64_t b);
@@ -173,6 +198,7 @@ double hua_fcheck(double v);
 double hua_round_digits(double val, int64_t digits);
 HuaVal hua_fixed(double val, int64_t digits);
 int64_t hua_floor_i(double val);
+int64_t hua_to_int_val(HuaVal v);
 int64_t hua_ceil_i(double val);
 HuaVal hua_parse_int(HuaVal txt);
 HuaVal hua_parse_float(HuaVal txt);
@@ -206,6 +232,10 @@ void hua_index_set_ptr(HuaVal* base, HuaVal idx, HuaVal val);
 void hua_index_add_assign_ptr(HuaVal* base, HuaVal idx, HuaVal delta);
 void hua_index_op_assign_ptr(HuaVal* base, HuaVal idx, const char* op, HuaVal rhs);
 HuaVal hua_list_add_val(HuaVal* l, HuaVal v);
+void hua_pend_push(HuaVal v);
+HuaVal hua_list_add_pend(HuaVal* l);
+HuaVal hua_list_remove_at_pend(HuaVal* l);
+HuaVal hua_map_remove_pend(HuaVal* m);
 
 /* List operations */
 int64_t hua_list_len(HuaVal l);
@@ -269,11 +299,22 @@ HuaVal hua_json_emit(HuaVal v);
 HuaVal hua_json_emit_pretty(HuaVal v);
 HuaVal hua_json_parse(HuaVal txt);
 HuaVal hua_csv_parse(HuaVal txt);
+HuaVal hua_ai_ask_as(HuaVal cap, HuaVal prompt, const char* type_text, const char* scope, const char* defs);
+HuaVal hua_json_parse_as(HuaVal txt, const char* type_text, const char* scope, const char* defs);
+HuaVal hua_csv_recs(HuaVal txt, const char* type_text, const char* scope, const char* defs);
 HuaVal hua_csv_emit(HuaVal rows);
 
 /* Collection & numeric helpers */
 int hua_cmp(HuaVal a, HuaVal b);
 HuaVal hua_add(HuaVal a, HuaVal b);
+HuaVal hua_sub(HuaVal a, HuaVal b);
+HuaVal hua_is_pass(HuaVal v);
+HuaVal hua_is_fail(HuaVal v);
+HuaVal hua_is_hold(HuaVal v);
+HuaVal hua_is_absent(HuaVal v);
+HuaVal hua_to_float_val(HuaVal v);
+HuaVal hua_mul(HuaVal a, HuaVal b);
+HuaVal hua_neg(HuaVal a);
 HuaVal hua_list_sorted(HuaVal l, bool desc);
 HuaVal hua_list_sorted_field(HuaVal l, const char* fname, bool desc);
 HuaVal hua_list_sorted_by_fn(HuaVal l, HuaVal (*key_fn)(HuaVal), bool desc);

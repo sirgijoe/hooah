@@ -1,0 +1,68 @@
+// regex_utf8.hua: the regex engine works on UTF-8 characters, not bytes: `.`, classes, ranges, escapes and quantified
+// literals each take one whole character. (A bad pattern is `Fail(regex.BadPattern(..))`: see regex_result.hua.)
+use regex
+
+>> () == 1
+rule t_dot_one_char() Int
+    regex.find_all(".", "é").or([Text]()).len
+end
+
+>> () == 5
+rule t_dot_mixed() Int
+    regex.find_all(".", "aé€😀b").or([Text]()).len
+end
+
+>> () == true
+rule t_anchored_dot() Bool
+    regex.matches("^.$", "😀").or(false) and not regex.matches("^.$", "ab").or(false)
+end
+
+>> () == true
+rule t_class_literal() Bool
+    regex.matches("^[é]$", "é").or(false) and not regex.matches("^[é]$", "e").or(false)
+end
+
+>> () == true
+rule t_negated_class() Bool
+    regex.matches("^[^a]$", "é").or(false) and not regex.matches("^[^a]$", "a").or(false)
+end
+
+>> () == true
+rule t_class_range() Bool
+    regex.matches("^[à-ü]+$", "éü").or(false) and not regex.matches("^[à-ü]+$", "z").or(false)
+end
+
+>> () == "éé"
+rule t_quantified_literal() Text
+    regex.find("é+", "caféé!").or(Absent).or("")
+end
+
+>> () == "cafee"
+rule t_replace() Text
+    regex.replace("é", "caféé", "e").or("")
+end
+
+>> () == ["aé", "bé"]
+rule t_split() [Text]
+    regex.split(",", "aé,bé").or([Text]())
+end
+
+>> () == "-é-€-"
+rule t_empty_pattern_steps_by_char() Text
+    regex.replace("", "é€", "-").or("")
+end
+
+>> () == true
+rule t_word_is_ascii() Bool
+    not regex.matches("^\\w+$", "é").or(false) and regex.matches("^\\W$", "é").or(false)
+end
+
+>> () == ["12", "34"]
+rule t_digits() [Text]
+    regex.find_all("\\d+", "a12é34").or([Text]())
+end
+
+>> () == true
+rule t_literal_brace_still_ok() Bool
+    regex.matches("a{2,3}", "aa").or(false) and regex.matches("{x}", "{x}").or(false)
+end

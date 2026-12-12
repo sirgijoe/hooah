@@ -1,0 +1,5 @@
+WORDS = "a b c".split(" ")
+rule g() Int
+    WORDS.len
+end
+>> g() == 3

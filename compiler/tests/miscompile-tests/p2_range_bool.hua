@@ -1,0 +1,8 @@
+rule count() Int
+    n = 0
+    each j from 0..true
+        n += 1
+    end
+    n
+end
+>> count() == 1

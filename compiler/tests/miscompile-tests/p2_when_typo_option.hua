@@ -1,0 +1,9 @@
+rule f(o Int?) Int
+    when o
+        Hodl(v) => v
+        Absent => 0
+    end
+end
+rule main(sys)
+    sys.print(f"{f(Hold(1))}")
+end

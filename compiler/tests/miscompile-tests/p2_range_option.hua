@@ -1,0 +1,8 @@
+rule count(xs [Int]) Int
+    n = 0
+    each j from 0..xs.first
+        n += 1
+    end
+    n
+end
+>> count([3]) == 3

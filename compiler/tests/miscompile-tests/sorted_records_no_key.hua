@@ -1,0 +1,8 @@
+data P
+    n Int
+end
+rule f() Int
+    ps = [P(2), P(1)]
+    q = ps.sorted
+    q.len
+end

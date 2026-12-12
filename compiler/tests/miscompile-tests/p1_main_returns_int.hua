@@ -1,0 +1,4 @@
+rule main(sys) Int
+    sys.print("x")
+    0
+end

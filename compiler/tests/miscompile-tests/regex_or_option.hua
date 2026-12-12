@@ -1,0 +1,9 @@
+use regex
+
+rule first_word(s Text) Text
+    regex.find("[A-Za-z]+", s).or("")
+end
+
+rule main(sys)
+    sys.out.print(first_word("a"))
+end

@@ -1,0 +1,7 @@
+rule f(x Float) Text
+    when x
+        1.5 => "f"
+        _ => "o"
+    end
+end
+>> f(1.5) == "f"

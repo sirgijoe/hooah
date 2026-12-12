@@ -17,23 +17,8 @@ jobs:
       - name: Build the compiler and check that it reproduces itself
         run: sh ./bootstrap.sh
 
-      - name: Run the compiler tests
-        run: |
-          fail=0
-          for f in compiler/tests/*.hua compiler/tests/miscompile-tests/*.hua; do
-            case "$f" in */probes_bad.hua|*/ui_api.hua|*/unknown_methods.hua|*/fails_bare_*.hua|*/hint_*.hua) continue ;; esac
-            if sh ./hua.sh test "$f" > /tmp/out.txt 2>&1; then
-              echo "PASS $f"
-            else
-              echo "FAIL $f"; cat /tmp/out.txt; fail=1
-            fi
-          done
-          # these files must be rejected by the checker
-          for f in compiler/tests/probes_bad.hua compiler/tests/miscompile-tests/unknown_methods.hua compiler/tests/miscompile-tests/fails_bare_*.hua compiler/tests/miscompile-tests/hint_*.hua; do
-            if sh ./hua.sh check "$f" > /dev/null 2>&1; then
-              echo "FAIL $f was accepted"; fail=1
-            else
-              echo "PASS $f rejected as expected"
-            fi
-          done
-          exit $fail
+      - name: Launcher checks
+        run: sh ./tools/test_hua_sh.sh
+
+      - name: Run the compiler tests (fixtures and expected outcomes come from compiler/tests/MANIFEST.txt)
+        run: sh ./tools/run_manifest.sh -j 2

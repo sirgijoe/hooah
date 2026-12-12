@@ -1,0 +1,5 @@
+rule main(sys)
+    x = json.parse("\"s\"").or(0)
+    x -= 1
+    sys.out.print(f"{x}")
+end

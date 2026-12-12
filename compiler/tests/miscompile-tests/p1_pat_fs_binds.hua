@@ -1,0 +1,9 @@
+rule g(e fs.Error) Text
+    when e
+        fs.NotFound(p, q, r) => p + q
+        _ => "other"
+    end
+end
+rule main(sys)
+    sys.print(g(fs.NotFound("x")))
+end

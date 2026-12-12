@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (http.fake({"u": "b"}).post("u")); from the S4 sweep
+rule go() Text
+    v = http.fake({"u": "b"}).post("u")
+    f"{v}"
+end
+>> go() == "__never__"

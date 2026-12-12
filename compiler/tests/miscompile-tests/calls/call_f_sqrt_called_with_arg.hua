@@ -1,0 +1,6 @@
+// must be rejected: a wrong call to a built-in (F.sqrt called with arg); from the S4 sweep
+rule go() Text
+    v = 1.5.sqrt(1)
+    f"{v}"
+end
+>> go() == "__never__"
