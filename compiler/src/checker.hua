@@ -367,6 +367,45 @@ rule is_std_mod(name Text) Bool
     name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "jobs", "dialogs", "math"]
 end
 
+// The functions each std module offers (from the checker's and codegen's call tables); empty for a module not listed.
+rule _std_mod_fns(m Text) [Text]
+    fns = [Text]()
+    if m == "io"
+        fns = ["fake_out"]
+    else if m == "fs"
+        fns = ["fake", "fake_read", "NotFound", "Denied", "BadPath", "Failed"]
+    else if m == "path"
+        fns = ["join", "name", "stem", "ext", "parent"]
+    else if m == "time"
+        fns = ["fake_clock", "from_ms", "iso"]
+    else if m == "rand"
+        fns = ["fake"]
+    else if m == "json"
+        fns = ["emit", "emit_pretty", "parse", "Null", "Bool", "Int", "Float", "Text", "List", "Map"]
+    else if m == "csv"
+        fns = ["parse", "recs", "emit", "emit_pretty"]
+    else if m == "ai"
+        fns = ["fake", "Unavailable", "BadReply"]
+    else if m == "http"
+        fns = ["fake"]
+    else if m == "proc"
+        fns = ["fake"]
+    else if m == "regex"
+        fns = ["matches", "find", "find_all", "replace", "split", "BadPattern"]
+    else if m == "hash"
+        fns = ["sha1", "sha256", "sha512"]
+    else if m == "base64"
+        fns = ["encode", "decode", "decode_bytes"]
+    else if m == "jobs"
+        fns = ["fake"]
+    else if m == "dialogs"
+        fns = ["fake"]
+    else if m == "ui"
+        fns = ["open", "copy", "clip_set", "place", "target", "clip_get", "text_width", "text_fit", "fake_pixel", "mods", "win_open", "geometry", "screens", "fit", "font_metrics", "step", "clear", "rect", "box", "text", "glyph", "resizable", "present", "tick", "fake", "fake_event", "fake_mods", "draw_text", "win_close"]
+    end
+    fns
+end
+
 rule _lookup_data_in_mods(env Env, ty Text) ast.DataDecl?
     if env.datas.contains(ty)
         return Hold(env.datas[ty])
@@ -2939,6 +2978,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     if mname in ["map", "keep", "any"] and bt.starts_with("[")
                         prog = _check_fn_arg(prog, env, ln, args, bt, mname)
                     end
+                    if mname == "or_err" and bt.len > 1 and _is_opt(bt) and not (_top_bang(bt) > 0) and not bt.starts_with("StdMod:") and not bt.starts_with("UserMod:")
+                        prog.errors.add(f"line {ln}: `.or_err(..)` is for a Result (`T fails E`), not an Option ({bt}); write `.ok_or(e)?` to turn an Option into a failure")
+                    end
                     if mname in ["or", "ok_or", "or_err"]
                         nr2 = _not_opt_or_result(prog, env, base_id)
                         if nr2 != ""
@@ -3110,6 +3152,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Int"
                     else if bt == "StdMod:math"
                         prog.errors.add(f"line {ln}: `math` has no function `{mname}`; see FM.md for the list")
+                    else if bt.starts_with("StdMod:") and _std_mod_fns(bt.after("StdMod:")).len > 0 and not (mname in _std_mod_fns(bt.after("StdMod:")))
+                        smod = bt.after("StdMod:")
+                        prog.errors.add(f"line {ln}: `{smod}` has no function `{mname}`; see FM.md for the list")
                     else if bt == "StdMod:regex"
                         if mname == "matches"
                             ty = "Bool!regex.Error"

@@ -34,7 +34,7 @@
 
 ## FM Errors & Options
 - Option `T?`: wrap with `Hold(x)` or `Absent`. Unwrap with `.or(default)` or `.ok_or(err)` (turns `T?` into `T fails E`).
-- Result `T fails E`: wrap with `Pass(x)` or `Fail(e)`. Propagate early with `?` (`v = fallible()?` or `fallible().or_err("msg")?`); `?` is only valid in a rule that `fails` or returns an Option, and `?` on an Option inside a `fails E` rule needs `.ok_or(e)?`.
+- Result `T fails E`: wrap with `Pass(x)` or `Fail(e)`. Propagate early with `?` (`v = fallible()?` or `fallible().or_err("msg")?`); `?` is only valid in a rule that `fails` or returns an Option, and `?` on an Option inside a `fails E` rule needs `.ok_or(e)?`. `.or_err(msg)` is for a Result only; on an Option it is an error (use `.ok_or(e)?`); an unknown function on a std module (`hash.nope(..)`) is an error.
 - Predicates: `.is_pass`, `.is_fail`, `.is_hold`, `.is_absent`.
 - A call that can fail may not be dropped as a bare statement; use `v = call()?`, a `when`, or `_ = call()` to ignore it on purpose. `.ok_or(e)?` / `.or_err(e)?` need `e` to match the rule's `fails` type.
 - `when` arms must be real cases of the value (a variant, `Pass`/`Fail`/`Hold`/`Absent`, `true`/`false`, an Int/Text literal) or `_`; a misspelt arm, a duplicate arm, a Float arm or an empty `when` is an error.

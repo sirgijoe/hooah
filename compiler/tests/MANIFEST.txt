@@ -860,3 +860,11 @@ probe	compiler/tests/rv_faults/math_round_big.hua
 probe	compiler/tests/rv_faults/math_abs_int_min.hua
 probe	compiler/tests/rv_faults/math_clamp_f_bad.hua
 probe	compiler/tests/rv_faults/math_clamp_i_bad.hua
+reject	compiler/tests/miscompile-tests/or_err_option/or_err_on_option.hua	.or_err(..)` is for a Result
+reject	compiler/tests/miscompile-tests/or_err_option/or_err_on_get.hua	.ok_or(e)?
+pass	compiler/tests/miscompile-tests/or_err_option/ok_or_on_option_pass.hua
+reject	compiler/tests/miscompile-tests/std_unknown_fn/base64_nope.hua	`base64` has no function `nope`
+reject	compiler/tests/miscompile-tests/std_unknown_fn/hash_nope.hua	`hash` has no function `nope`
+reject	compiler/tests/miscompile-tests/std_unknown_fn/json_nope.hua	`json` has no function `nope`
+reject	compiler/tests/miscompile-tests/std_unknown_fn/path_nope.hua	`path` has no function `nope`
+reject	compiler/tests/miscompile-tests/std_unknown_fn/regex_nope.hua	`regex` has no function `nope`

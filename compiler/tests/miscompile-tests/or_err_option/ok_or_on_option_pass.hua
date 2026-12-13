@@ -1,0 +1,20 @@
+// .ok_or(e)? on an Option still works, and .or_err(e)? still works on a Result
+rule f(xs [Int]) Int fails Text
+    v = xs.first.ok_or("empty")?
+    Pass(v)
+end
+rule g(s Text) Int fails Text
+    r = Int(s).ok_or("bad")?
+    Pass(r)
+end
+rule h(s Text) Int fails Text
+    v = g(s).or_err("wrapped")?
+    Pass(v)
+end
+>> f([4]) == Pass(4)
+>> f([]).is_fail
+>> h("7") == Pass(7)
+>> h("x") == Fail("wrapped")
+rule main(sys)
+    sys.out.print("x")
+end

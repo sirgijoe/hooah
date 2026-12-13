@@ -1,0 +1,8 @@
+// or_err on a plain Option is rejected: use .ok_or(e)?
+rule f(xs [Int]) Int fails Text
+    v = xs.first.or_err("empty")?
+    Pass(v)
+end
+rule main(sys)
+    sys.out.print("x")
+end

@@ -1,0 +1,8 @@
+// or_err on a map .get (an Option) is rejected too
+rule f(m {Text: Int}) Int fails Text
+    v = m.get("a").or_err("missing")?
+    Pass(v)
+end
+rule main(sys)
+    sys.out.print("x")
+end

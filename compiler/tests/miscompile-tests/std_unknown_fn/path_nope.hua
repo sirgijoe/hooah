@@ -1,0 +1,4 @@
+rule main(sys)
+    x = path.nope("a")
+    sys.out.print(x)
+end

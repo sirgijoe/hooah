@@ -13,7 +13,7 @@ rule twice(n Int) Int fails Text
 end
 
 rule first_or_fail(xs [Int]) Int fails Text
-    v = xs.first().or_err("empty")?
+    v = xs.first().ok_or("empty")?
     Pass(v + 1)
 end
 

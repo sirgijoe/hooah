@@ -1,0 +1,4 @@
+rule main(sys)
+    x = regex.nope("a", "b")
+    sys.out.print("x")
+end

@@ -1,0 +1,4 @@
+rule main(sys)
+    x = base64.nope("a")
+    sys.out.print(x)
+end
