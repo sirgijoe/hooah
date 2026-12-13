@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "plugins": {
+    "html": {
+      "version": "0.1.0",
+      "manifest": "sha256:d18147e88017e0c4928cfb74918b4cf1491bb0612049205b18cfc2a9ea5bd611"
+    }
+  }
+}

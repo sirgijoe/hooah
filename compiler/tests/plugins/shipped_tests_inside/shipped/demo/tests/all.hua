@@ -1,0 +1,6 @@
+use demo
+
+>> demo.shout("z") == "Z!"
+rule main(sys)
+    sys.print("x")
+end

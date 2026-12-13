@@ -1,0 +1,530 @@
+// html: read, query and write HTML. Pure: it needs no capability, so it cannot touch files or the network.
+// Reading is forgiving like a browser: unknown tags are kept, stray end tags are dropped, <p> and <li> close
+// themselves. Only broken syntax (an unterminated tag, quote or comment) or absurd nesting is an Error.
+
+MAX_DEPTH = 200
+ASCII = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+
+choice Node
+    Element(tag Text, attrs {Text: Text}, kids [Node])
+    TextNode(txt Text)
+    Comment(txt Text)
+end
+
+choice Error
+    Unterminated(what Text, at Int)
+    TooDeep(limit Int)
+end
+
+choice _Tok
+    _Open(tag Text, attrs {Text: Text}, closed Bool)
+    _Close(tag Text)
+    _Txt(txt Text)
+    _Cmt(txt Text)
+end
+
+data _Scan
+    pos Int
+    tok _Tok
+end
+
+data _Built
+    nodes [Node]
+    pos Int
+end
+
+// ---- writing -------------------------------------------------------------------------------------------
+
+// Escape text for use inside HTML text or a quoted attribute.
+>> escape("a < b & \"c\"") == "a &lt; b &amp; &quot;c&quot;"
+>> escape("plain") == "plain"
+rule escape(txt Text) Text
+    out = ""
+    each c from txt.chars
+        when c
+            "&" => out = out + "&amp;"
+            "<" => out = out + "&lt;"
+            ">" => out = out + "&gt;"
+            "\"" => out = out + "&quot;"
+            _ => out = out + c
+        end
+    end
+    out
+end
+
+rule _is_void(tag Text) Bool
+    tag in ["br", "hr", "img", "input", "meta", "link", "area", "base", "col", "embed", "source", "track", "wbr"]
+end
+
+rule _is_raw(tag Text) Bool
+    tag in ["script", "style"]
+end
+
+rule _attrs_text(attrs {Text: Text}) Text
+    out = ""
+    each k from attrs.keys.sorted
+        out = out + " " + k + "=\"" + escape(attrs[k]) + "\""
+    end
+    out
+end
+
+// Write a node back out as HTML text. The wrapper `parse` returns (empty tag) writes only its kids.
+>> emit(Element("p", {"class": "x"}, [TextNode("a<b"), Element("br", {}, [])])) == "<p class=\"x\">a&lt;b<br></p>"
+>> emit(Comment("hi")) == "<!--hi-->"
+rule emit(node Node) Text
+    when node
+        TextNode(t) => return escape(t)
+        Comment(t) => return "<!--" + t + "-->"
+        Element(tag, attrs, kids) =>
+            if tag == ""
+                inner = ""
+                each k from kids
+                    inner = inner + emit(k)
+                end
+                return inner
+            end
+            open = "<" + tag + _attrs_text(attrs) + ">"
+            if _is_void(tag)
+                return open
+            end
+            body = ""
+            each k from kids
+                if _is_raw(tag)
+                    body = body + _raw_text(k)
+                else
+                    body = body + emit(k)
+                end
+            end
+            return open + body + "</" + tag + ">"
+    end
+end
+
+rule _raw_text(node Node) Text
+    when node
+        TextNode(t) => return t
+        _ => return emit(node)
+    end
+end
+
+// ---- reading: text to tokens ---------------------------------------------------------------------------
+
+>> decode("a &amp; b &lt;&#65;&gt; &quot;x&quot; &#x42; &nbsp;&bogus;") == "a & b <A> \"x\" B  &bogus;"
+rule decode(txt Text) Text
+    if not txt.contains("&")
+        return txt
+    end
+    cs = txt.chars
+    n = cs.len
+    out = ""
+    i = 0
+    while i < n
+        c = cs[i]
+        if c != "&"
+            out = out + c
+            i += 1
+            continue
+        end
+        // look for ';' within the next 10 characters
+        end_at = -1
+        j = i + 1
+        while j < n and j < i + 11 and end_at < 0
+            if cs[j] == ";"
+                end_at = j
+            end
+            j += 1
+        end
+        if end_at < 0
+            out = out + c
+            i += 1
+            continue
+        end
+        name = cs[i + 1..end_at].join("")
+        val = _entity(name)
+        when val
+            Hold(v) =>
+                out = out + v
+                i = end_at + 1
+            Absent =>
+                out = out + c
+                i += 1
+        end
+    end
+    out
+end
+
+// The text an entity name stands for, or Absent. Numeric references work for ASCII (32..126).
+rule _entity(name Text) Text?
+    when name
+        "amp" => return Hold("&")
+        "lt" => return Hold("<")
+        "gt" => return Hold(">")
+        "quot" => return Hold("\"")
+        "apos" => return Hold("'")
+        "nbsp" => return Hold(" ")
+        _ => _ = 0
+    end
+    if name.starts_with("#x") or name.starts_with("#X")
+        return _from_code(_hex(name[2..name.len]))
+    end
+    if name.starts_with("#")
+        digits = name[1..name.len]
+        if digits.is_digits and digits.len > 0 and digits.len < 8
+            n = Int(digits)
+            when n
+                Hold(v) => return _from_code(Hold(v))
+                Absent => return Absent
+            end
+        end
+    end
+    Absent
+end
+
+rule _hex(s Text) Int?
+    if s.len == 0 or s.len > 6
+        return Absent
+    end
+    total = 0
+    each c from s.lower.chars
+        pos = "0123456789abcdef".index_of(c)
+        when pos
+            Hold(p) => total = total * 16 + p
+            Absent => return Absent
+        end
+    end
+    Hold(total)
+end
+
+rule _from_code(code Int?) Text?
+    when code
+        Hold(c) =>
+            if c >= 32 and c <= 126
+                return Hold(ASCII[c - 32..c - 31])
+            end
+            return Absent
+        Absent => return Absent
+    end
+end
+
+rule _is_space(c Text) Bool
+    c in [" ", "\t", "\n", "\r"]
+end
+
+rule _is_tag_start(c Text) Bool
+    c.is_letters
+end
+
+// From `start` up to (not including) the first stop character; returns the position reached.
+rule _until(cs [Text], start Int, stops [Text]) Int
+    i = start
+    while i < cs.len and not (cs[i] in stops)
+        i += 1
+    end
+    i
+end
+
+rule _skip_space(cs [Text], start Int) Int
+    i = start
+    while i < cs.len and _is_space(cs[i])
+        i += 1
+    end
+    i
+end
+
+// <tag a="1" b='2' c=3 d> starting at the "<"; returns the token and the position after ">".
+rule _open_tag(cs [Text], at Int) _Scan fails Error
+    n = cs.len
+    name_end = _until(cs, at + 1, [" ", "\t", "\n", "\r", "/", ">"])
+    tag = cs[at + 1..name_end].join("").lower
+    attrs = {Text: Text}()
+    i = name_end
+    closed = false
+    while true
+        i = _skip_space(cs, i)
+        if i >= n
+            return Fail(Unterminated("tag <" + tag + ">", at))
+        end
+        if cs[i] == ">"
+            return Pass(_Scan(i + 1, _Open(tag, attrs, closed)))
+        end
+        if cs[i] == "/"
+            closed = true
+            i += 1
+            continue
+        end
+        closed = false
+        key_end = _until(cs, i, [" ", "\t", "\n", "\r", "=", ">", "/"])
+        if key_end == i
+            i += 1
+            continue
+        end
+        key = cs[i..key_end].join("").lower
+        i = _skip_space(cs, key_end)
+        value = ""
+        if i < n and cs[i] == "="
+            i = _skip_space(cs, i + 1)
+            if i < n and (cs[i] == "\"" or cs[i] == "'")
+                quote = cs[i]
+                stop = _until(cs, i + 1, [quote])
+                if stop >= n
+                    return Fail(Unterminated("quote in <" + tag + ">", i))
+                end
+                value = decode(cs[i + 1..stop].join(""))
+                i = stop + 1
+            else
+                stop = _until(cs, i, [" ", "\t", "\n", "\r", ">"])
+                value = decode(cs[i..stop].join(""))
+                i = stop
+            end
+        end
+        if not (key in attrs)
+            attrs[key] = value
+        end
+    end
+    Fail(Unterminated("tag <" + tag + ">", at))
+end
+
+// Does the text at `at` (just after "</") spell `tag`, in any letter case?
+rule _closes(cs [Text], at Int, tag Text) Bool
+    end_at = at + tag.len
+    if end_at > cs.len
+        return false
+    end
+    cs[at..end_at].join("").lower == tag
+end
+
+>> parse("<p>hi</p>").is_pass
+>> parse("<p class=\"a").is_fail
+rule _tokens(txt Text) [_Tok] fails Error
+    cs = txt.chars
+    n = cs.len
+    toks = [_Tok]()
+    buf = ""
+    i = 0
+    while i < n
+        c = cs[i]
+        if c != "<"
+            buf = buf + c
+            i += 1
+            continue
+        end
+        nxt = ""
+        if i + 1 < n
+            nxt = cs[i + 1]
+        end
+        starts_comment = i + 3 < n and cs[i + 1] == "!" and cs[i + 2] == "-" and cs[i + 3] == "-"
+        if starts_comment
+            j = i + 4
+            found = -1
+            while j + 2 < n + 0 and found < 0
+                if cs[j] == "-" and cs[j + 1] == "-" and cs[j + 2] == ">"
+                    found = j
+                end
+                j += 1
+            end
+            if found < 0
+                return Fail(Unterminated("comment", i))
+            end
+            if buf != ""
+                toks.add(_Txt(decode(buf)))
+                buf = ""
+            end
+            toks.add(_Cmt(cs[i + 4..found].join("")))
+            i = found + 3
+        else if nxt == "!" or nxt == "?"
+            stop = _until(cs, i, [">"])
+            if stop >= n
+                return Fail(Unterminated("declaration", i))
+            end
+            i = stop + 1
+        else if nxt == "/"
+            stop = _until(cs, i, [">"])
+            if stop >= n
+                return Fail(Unterminated("end tag", i))
+            end
+            if buf != ""
+                toks.add(_Txt(decode(buf)))
+                buf = ""
+            end
+            toks.add(_Close(cs[i + 2..stop].join("").trim.lower))
+            i = stop + 1
+        else if _is_tag_start(nxt)
+            if buf != ""
+                toks.add(_Txt(decode(buf)))
+                buf = ""
+            end
+            sc = _open_tag(cs, i)?
+            toks.add(sc.tok)
+            i = sc.pos
+            when sc.tok
+                _Open(tag, _, closed) =>
+                    if _is_raw(tag) and not closed
+                        j = i
+                        while j < n and not (cs[j] == "<" and j + 1 < n and cs[j + 1] == "/" and _closes(cs, j + 2, tag))
+                            j += 1
+                        end
+                        if j > i
+                            toks.add(_Txt(cs[i..j].join("")))
+                        end
+                        i = j
+                    end
+                _ => _ = 0
+            end
+        else
+            buf = buf + c
+            i += 1
+        end
+    end
+    if buf != ""
+        toks.add(_Txt(decode(buf)))
+    end
+    Pass(toks)
+end
+
+// ---- reading: tokens to a tree -------------------------------------------------------------------------
+
+// Tags that end an open tag of the same family when they start.
+rule _auto_closes(open_tag Text, new_tag Text) Bool
+    if open_tag == "p"
+        return new_tag in ["p", "div", "ul", "ol", "table", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote"]
+    end
+    if open_tag in ["li", "dt", "dd", "option", "tr", "td", "th"]
+        if open_tag == "li"
+            return new_tag == "li"
+        end
+        if open_tag in ["dt", "dd"]
+            return new_tag in ["dt", "dd"]
+        end
+        if open_tag == "option"
+            return new_tag == "option"
+        end
+        if open_tag == "tr"
+            return new_tag == "tr"
+        end
+        return new_tag in ["td", "th", "tr"]
+    end
+    false
+end
+
+// Build the nodes up to the end tag of `stop` (or the end of the tokens). `open` lists the tags still open.
+rule _build(toks [_Tok], start Int, stop Text, open [Text]) _Built fails Error
+    if open.len > MAX_DEPTH
+        return Fail(TooDeep(MAX_DEPTH))
+    end
+    nodes = [Node]()
+    i = start
+    while i < toks.len
+        when toks[i]
+            _Txt(t) =>
+                nodes.add(TextNode(t))
+                i += 1
+            _Cmt(t) =>
+                nodes.add(Comment(t))
+                i += 1
+            _Close(t) =>
+                if t == stop or t in open
+                    return Pass(_Built(nodes, i))
+                end
+                i += 1
+            _Open(tag, attrs, closed) =>
+                if stop != "" and _auto_closes(stop, tag)
+                    return Pass(_Built(nodes, i))
+                end
+                if closed or _is_void(tag)
+                    nodes.add(Element(tag, attrs, [Node]()))
+                    i += 1
+                else
+                    deeper = open.concat([tag])
+                    inner = _build(toks, i + 1, tag, deeper)?
+                    nodes.add(Element(tag, attrs, inner.nodes))
+                    i = inner.pos
+                    if i < toks.len
+                        when toks[i]
+                            _Close(t) =>
+                                if t == tag
+                                    i += 1
+                                end
+                            _ => _ = 0
+                        end
+                    end
+                end
+        end
+    end
+    Pass(_Built(nodes, i))
+end
+
+// Read HTML text. The result is a single node: the document's one top-level element, or a `Element("", {}, ...)`
+// wrapper (empty tag) when there are several top-level nodes.
+>> parse("<ul><li>a<li>b</ul>").or(TextNode("")) == Element("", {}, [Element("ul", {}, [Element("li", {}, [TextNode("a")]), Element("li", {}, [TextNode("b")])])])
+>> text(parse("<p>one &amp; <b>two</b><script>x<1</script></p>").or(TextNode(""))) == "one & two"
+rule parse(txt Text) Node fails Error
+    toks = _tokens(txt)?
+    built = _build(toks, 0, "", [Text]())?
+    Pass(Element("", {Text: Text}(), built.nodes))
+end
+
+// ---- querying ------------------------------------------------------------------------------------------
+
+// Every element named `tag` (lower case) below or at `node`, in document order.
+>> find_all(parse("<a>1</a><b><a>2</a></b>").or(TextNode("")), "a").len == 2
+rule find_all(node Node, tag Text) [Node]
+    found = [Node]()
+    when node
+        Element(t, _, kids) =>
+            if t == tag
+                found.add(node)
+            end
+            each k from kids
+                found = found.concat(find_all(k, tag))
+            end
+        _ => _ = 0
+    end
+    found
+end
+
+// The first such element, if any.
+rule find_first(node Node, tag Text) Node?
+    all = find_all(node, tag)
+    all.first
+end
+
+// An attribute's value, if the node is an element that has it.
+>> attr(Element("a", {"href": "/x"}, []), "href") == Hold("/x")
+>> attr(TextNode("t"), "href") == Absent
+rule attr(node Node, name Text) Text?
+    when node
+        Element(_, attrs, _) => return attrs.get(name)
+        _ => return Absent
+    end
+end
+
+// The tag name of an element (empty for the wrapper `parse` makes), Absent for text and comments.
+rule tag(node Node) Text?
+    when node
+        Element(t, _, _) => return Hold(t)
+        _ => return Absent
+    end
+end
+
+rule kids(node Node) [Node]
+    when node
+        Element(_, _, ks) => return ks
+        _ => return [Node]()
+    end
+end
+
+// All the text inside a node, without script and style contents, as a reader would see it.
+rule text(node Node) Text
+    when node
+        TextNode(t) => return t
+        Comment(_) => return ""
+        Element(t, _, ks) =>
+            if _is_raw(t)
+                return ""
+            end
+            out = ""
+            each k from ks
+                out = out + text(k)
+            end
+            return out
+    end
+end

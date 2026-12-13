@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "html",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "html"
+  ],
+  "fm": "FM-html.md",
+  "fake": "",
+  "files": {
+    "html.hua": "sha256:b4104ef37a6e6190b221c5274641da44b09e6e87d08cfdb3ca3a602fc0e9064c",
+    "FM-html.md": "sha256:6e089d6b6644dbb0eafefa7103b784739b24d4b4ba6ddff9cf2a6c7c93026143"
+  }
+}

@@ -13,3 +13,7 @@ compiler/runtime/* linguist-vendored=true
 *.py linguist-vendored=true
 training/** linguist-documentation=true
 examples/** linguist-documentation=true
+
+# Plugin files are pinned by hash: git must never change their line endings.
+**/plugins/** -text
+**/shipped/** -text

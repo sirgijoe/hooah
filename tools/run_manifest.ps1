@@ -39,6 +39,11 @@ foreach ($e in $entries) {
     $f = $e.Path -replace "/", "\"
     $verb = if ($e.Class -eq "pass") { "test" } elseif ($e.Class -eq "rejectbuild") { "build" } else { "check" }
     $extra = if ($e.Class -eq "rejectbuild") { " -OutExe `"$env:TEMP\manifest_rb.exe`"" } else { "" }
+    $fdir = (Split-Path -Parent $f) -replace "\\", "/"   # each fixture sees only its own shipped\ folder (the nearest one above a fixture that lives inside it)
+    $cut = $fdir.IndexOf("/shipped/")
+    if ($cut -ge 0) { $fdir = $fdir.Substring(0, $cut) }
+    $env:HUA_PLUGIN_ROOT = Join-Path (Join-Path (Get-Location).Path $fdir) "shipped"
+    if ($fdir -like "plugins/*") { $env:HUA_PLUGIN_ROOT = Join-Path (Get-Location).Path "plugins" }   # Hooah's own plugins are tested against the real shipped set
     $errFile = Join-Path $env:TEMP "manifest_err.txt"
     $out = & cmd /c "`"$Hua`" $verb `"$f`"$extra 2>&1"
     $rc = $LASTEXITCODE
@@ -50,7 +55,7 @@ foreach ($e in $entries) {
         Remove-Item -LiteralPath $errFile -ErrorAction SilentlyContinue
     }
     $ok = switch ($e.Class) {
-        "pass"   { $rc -eq 0 }
+        "pass"   { $rc -eq 0 -and ($e.Want -eq "" -or ([string]($out | Out-String)).Contains($e.Want)) }
         "probe"  { $rc -eq 0 }
         "rejectbuild" { $rc -gt 0 -and $rc -lt 126 -and (($out | Out-String).Trim() -ne "") -and $stderrHasWant }
         "reject" { $rc -gt 0 -and $rc -lt 126 -and (($out | Out-String).Trim() -ne "") -and $stderrHasWant }

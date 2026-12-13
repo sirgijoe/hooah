@@ -23,6 +23,8 @@ data LoadState
     visited [Text]
     visiting [Text]
     manifests [Manifest]
+    shipped [Text]
+    warnings [Text]
 end
 
 
@@ -151,13 +153,92 @@ rule _required_version(m Manifest, dep Text) Text
     ""
 end
 
-rule _load_plugin(files fs.Read, name Text, st LoadState) LoadState
+// plugins/CHECKED.json in the shipped root: the plugins Hooah vouches for, each pinned by the hash of its plugin.json.
+data CheckedEntry
+    version Text
+    manifest Text
+end
+
+data CheckedList
+    format Int
+    plugins {Text: CheckedEntry}
+end
+
+// Line endings never change a hash: git on Windows may turn LF into CRLF.
+rule _norm(txt Text) Text
+    txt.replace("\r\n", "\n")
+end
+
+rule _sha(txt Text) Text
+    "sha256:" + hash.sha256(_norm(txt))
+end
+
+// The capability and folder prefix for a plugin's files: the shipped root or this project's plugins folder.
+rule _cap_for(files fs.Read, shipped fs.Read, st LoadState, origin Text) fs.Read
+    if origin in st.shipped
+        return shipped
+    end
+    files
+end
+
+rule _prefix_for(st LoadState, name Text) Text
+    if name in st.shipped
+        return f"{name}/"
+    end
+    f"plugins/{name}/"
+end
+
+// Shipped plugins must be listed in CHECKED.json with the same version and plugin.json hash.
+rule _check_shipped(shipped fs.Read, name Text, m Manifest, manifest_txt Text) Text
+    read_res = shipped.read("CHECKED.json")
+    when read_res
+        Fail(_) => return "CHECKED.json is missing from Hooah's plugins folder; shipped plugins must be listed in it"
+        Pass(ctxt) =>
+            parsed = json.parse<CheckedList>(ctxt)
+            when parsed
+                Fail(je) => return f"CHECKED.json: {je}"
+                Pass(cl) =>
+                    when cl.plugins.get(name)
+                        Absent => return f"plugin `{name}` is in Hooah's plugins folder but not listed in CHECKED.json"
+                        Hold(ent) =>
+                            if ent.version != m.version or ent.manifest != _sha(manifest_txt)
+                                return f"plugin `{name}` does not match CHECKED.json (version or plugin.json changed after it was checked)"
+                            end
+                    end
+            end
+    end
+    ""
+end
+
+// Files named in `files` against their recorded hashes: one message per file that differs or cannot be read.
+rule _hash_problems(cap fs.Read, prefix Text, m Manifest) [Text]
+    bad = [Text]()
+    each fk from m.files.keys
+        res = cap.read(f"{prefix}{fk}")
+        when res
+            Fail(e) => bad.add(f"{fk} cannot be read: {_read_reason(e)}")
+            Pass(txt) =>
+                if _sha(txt) != m.files[fk]
+                    bad.add(f"{fk} does not match its recorded hash; the plugin was changed after it was pinned (run `hua pin {m.name}` to record the change)")
+                end
+        end
+    end
+    bad
+end
+
+rule _load_plugin(files fs.Read, shipped fs.Read, name Text, is_shipped Bool, st LoadState) LoadState
     when _manifest_of(st, name)
         Hold(_) => return st
         Absent => _ = 0
     end
+    cap = files
     folder = f"plugins/{name}"
-    read_res = files.read(f"{folder}/plugin.json")
+    if is_shipped
+        cap = shipped
+        folder = name
+        st.shipped.add(name)
+    end
+    read_res = cap.read(f"{folder}/plugin.json")
     when read_res
         Fail(e) =>
             st.bundle.errors.add(f"plugin `{name}`: cannot read plugin.json: {_read_reason(e)}")
@@ -183,27 +264,46 @@ rule _load_plugin(files fs.Read, name Text, st LoadState) LoadState
                             return st
                         end
                     end
+                    problems = _hash_problems(cap, f"{folder}/", m)
+                    if is_shipped
+                        why = _check_shipped(shipped, name, m, txt)
+                        if why != ""
+                            st.bundle.errors.add(f"plugin `{name}`: {why}")
+                            return st
+                        end
+                        each pr from problems
+                            st.bundle.errors.add(f"plugin `{name}`: {pr}")
+                        end
+                        if problems.len > 0
+                            return st
+                        end
+                    else
+                        st.warnings.add(f"note: plugin `{name}` {m.version} is outside Hooah's checked set (plugins/{name})")
+                        each pr from problems
+                            st.warnings.add(f"warning: plugin `{name}`: {pr}")
+                        end
+                    end
                     st.manifests.add(m)
-                    return _load_module(files, name, f"{folder}/{name}.hua", name, st)
+                    return _load_module(files, shipped, name, f"{folder}/{name}.hua", name, st)
             end
     end
     st
 end
 
 // `use dep` seen in a module of `origin` ("" = the user's own files).
-rule _resolve_dep(files fs.Read, origin Text, dep Text, st LoadState) LoadState
+rule _resolve_dep(files fs.Read, shipped fs.Read, origin Text, dep Text, st LoadState) LoadState
     if origin != ""
         when _manifest_of(st, origin)
             Hold(m) =>
                 if dep in m.modules
-                    return _load_module(files, dep, f"plugins/{origin}/{dep}.hua", origin, st)
+                    return _load_module(files, shipped, dep, f"{_prefix_for(st, origin)}{dep}.hua", origin, st)
                 end
                 want = _required_version(m, dep)
                 if want == ""
                     st.bundle.errors.add(f"plugin `{origin}`: `use {dep}` is not one of its modules and not in its `requires`")
                     return st
                 end
-                st = _load_plugin(files, dep, st)
+                st = _load_plugin(files, shipped, dep, shipped.exists(f"{dep}/plugin.json") and not files.exists(f"plugins/{dep}/plugin.json"), st)
                 when _manifest_of(st, dep)
                     Hold(other) =>
                         if other.version != want
@@ -217,24 +317,32 @@ rule _resolve_dep(files fs.Read, origin Text, dep Text, st LoadState) LoadState
     end
     has_file = files.exists(f"{dep}.hua")
     has_plugin = files.exists(f"plugins/{dep}/plugin.json")
-    if has_file and has_plugin
+    has_shipped = shipped.exists(f"{dep}/plugin.json")
+    if has_file and (has_plugin or has_shipped)
         st.bundle.errors.add(f"`{dep}` is both a file ({dep}.hua) and a plugin (plugins/{dep}); rename {dep}.hua")
         return st
     end
+    if has_plugin and has_shipped
+        st.bundle.errors.add(f"plugin `{dep}` exists in this project and in Hooah's shipped set; remove or rename plugins/{dep}")
+        return st
+    end
     if has_plugin
-        return _load_plugin(files, dep, st)
+        return _load_plugin(files, shipped, dep, false, st)
+    end
+    if has_shipped
+        return _load_plugin(files, shipped, dep, true, st)
     end
     if not has_file and dep.contains("_")
         prefix = dep.split("_")[0]
-        if files.exists(f"plugins/{prefix}/plugin.json")
+        if files.exists(f"plugins/{prefix}/plugin.json") or shipped.exists(f"{prefix}/plugin.json")
             st.bundle.errors.add(f"`{dep}` is an internal part of plugin `{prefix}`; write `use {prefix}`")
             return st
         end
     end
-    _load_module(files, dep, f"{dep}.hua", "", st)
+    _load_module(files, shipped, dep, f"{dep}.hua", "", st)
 end
 
-rule _load_module(files fs.Read, mod_name Text, file_path Text, origin Text, st LoadState) LoadState
+rule _load_module(files fs.Read, shipped fs.Read, mod_name Text, file_path Text, origin Text, st LoadState) LoadState
     if mod_name in st.visited
         return st
     end
@@ -243,7 +351,8 @@ rule _load_module(files fs.Read, mod_name Text, file_path Text, origin Text, st 
         return st
     end
     st.visiting.add(mod_name)
-    src_res = files.read(file_path)
+    cap = _cap_for(files, shipped, st, origin)
+    src_res = cap.read(file_path)
     when src_res
         Fail(e) =>
             st.bundle.errors.add(_read_fail(mod_name, file_path, origin, e))
@@ -254,7 +363,7 @@ rule _load_module(files fs.Read, mod_name Text, file_path Text, origin Text, st 
                 if dep == "entry"
                     st.bundle.errors.add("module name `entry` is reserved (it is the name of the program's own file); rename entry.hua")
                 else if not checker.is_std_mod(dep)
-                    st = _resolve_dep(files, origin, dep, st)
+                    st = _resolve_dep(files, shipped, origin, dep, st)
                 end
             end
             st.visited.add(mod_name)
@@ -266,7 +375,109 @@ rule _load_module(files fs.Read, mod_name Text, file_path Text, origin Text, st 
     st
 end
 
+// Hooah's shipped plugins: HUA_PLUGIN_ROOT when set (fixtures use it), else plugins/ beside the folder holding this compiler.
+rule plugin_root(env_root Text?, app_dir Text) Text
+    when env_root
+        Hold(r) => return r
+        Absent => _ = 0
+    end
+    path.join(path.parent(app_dir), "plugins")
+end
+
+// The capability a parameter type stands for, in the words of plugin.json `needs` ("" if it is not one).
+rule _cap_word(ty Text) Text
+    when ty
+        "fs.Files" => return "fs"
+        "fs.Read" => return "fs"
+        "time.Clock" => return "clock"
+        "rand.Source" => return "rand"
+        "http.Client" => return "http"
+        "proc.Runner" => return "proc"
+        "jobs.Runner" => return "jobs"
+        "ai.Model" => return "model"
+        _ => return ""
+    end
+end
+
+// Plugin rules: no `main`, no `sys`, no `ui` or `dialogs`, capability parameters only for what `needs` lists,
+// and every `needs` entry used by some rule of the plugin.
+rule _plugin_errors(mods [ast.LoadedModule], ms [Manifest]) [Text]
+    bad = [Text]()
+    each m from ms
+        used = [Text]()
+        each lm from mods
+            if lm.origin != m.name
+                continue
+            end
+            each u from lm.prog.uses
+                if u in ["ui", "dialogs"]
+                    bad.add(f"plugin `{m.name}`: module `{lm.name}` uses `{u}`; a plugin cannot open windows or dialogs")
+                end
+            end
+            each r from lm.prog.rules
+                if r.name == "main"
+                    bad.add(f"plugin `{m.name}`: module `{lm.name}` has a rule named `main`; only a program has `main`")
+                end
+                each pa from r.params
+                    if pa.ty == "System" or pa.ty == "io.Out"
+                        bad.add(f"plugin `{m.name}`: rule `{r.name}` takes `{pa.ty}`; a plugin gets authority only through the capabilities in `needs`")
+                    end
+                    cw = _cap_word(pa.ty)
+                    if cw != ""
+                        if not (cw in m.needs)
+                            bad.add(f"plugin `{m.name}` takes `{pa.ty}` in rule `{r.name}` but plugin.json needs only {m.needs}; add \"{cw}\" to needs or remove the parameter")
+                        end
+                        used.add(cw)
+                    end
+                end
+            end
+        end
+        each nd from m.needs
+            if not (nd in used)
+                bad.add(f"plugin `{m.name}` lists \"{nd}\" in needs but no rule takes it")
+            end
+        end
+    end
+    bad
+end
+
+// A plugin's own `>>` examples run only when the entry file sits inside that plugin's folder
+// (plugins/<name>/ or shipped/<name>/), so `hua test app.hua` never runs the tests of plugins it uses.
+rule _strip_plugin_tests(mods [ast.LoadedModule], entry_path Text) [ast.LoadedModule]
+    norm = entry_path.replace("\\", "/")
+    kept = [ast.LoadedModule]()
+    each lm from mods
+        inside = lm.origin == "" or norm.contains(f"plugins/{lm.origin}/") or norm.contains(f"shipped/{lm.origin}/")
+        if inside
+            kept.add(lm)
+        else
+            pr = lm.prog
+            pr.tests = [ast.TestCase]()
+            kept.add(ast.LoadedModule(lm.name, pr, lm.origin))
+        end
+    end
+    kept
+end
+
+// `hua pin <plugin folder>`: record the current hash of every file listed in plugin.json.
+rule _pin(folder Text, files fs.Files, out io.Out) fails Text
+    rd = files.read_only(folder)
+    txt = rd.read("plugin.json").or_err(f"cannot read plugin.json in {folder}")?
+    m = json.parse<Manifest>(txt).or_err("plugin.json: cannot read it as a plugin manifest")?
+    fresh = {Text: Text}()
+    each fk from m.files.keys
+        body = rd.read(fk).or_err(f"cannot read {fk} (listed in plugin.json)")?
+        fresh[fk] = _sha(body)
+    end
+    pinned = Manifest(m.format, m.name, m.version, m.kind, m.hua, m.needs, m.requires, m.modules, m.fm, m.fake, fresh)
+    files.write(path.join(folder, "plugin.json"), json.emit_pretty(pinned) + "\n").or_err("cannot write plugin.json")?
+    out.print(f"pinned {m.name} {m.version}: {fresh.len} file(s)")
+end
+
 rule main(sys) fails Text
+    if sys.args.len == 2 and sys.args[0] == "pin"
+        return _pin(sys.args[1], sys.files, sys.out)
+    end
     if sys.args.len < 3
         return Fail("usage: main.hua <build|test> <in.hua> <out.c>")
     end
@@ -279,8 +490,16 @@ rule main(sys) fails Text
         base_dir = "."
     end
     entry_name = path.name(in_path)
-    st = LoadState(ast.ModuleBundle([ast.LoadedModule](), [Text]()), [Text](), [Text](), [Manifest]())
-    st = _load_module(sys.files.read_only(base_dir), "entry", entry_name, "", st)
+    st = LoadState(ast.ModuleBundle([ast.LoadedModule](), [Text]()), [Text](), [Text](), [Manifest](), [Text](), [Text]())
+    root = plugin_root(sys.env("HUA_PLUGIN_ROOT"), sys.app_dir())
+    st = _load_module(sys.files.read_only(base_dir), sys.files.read_only(root), "entry", entry_name, "", st)
+    st.bundle.modules = _strip_plugin_tests(st.bundle.modules, in_path)
+    each pe from _plugin_errors(st.bundle.modules, st.manifests)
+        st.bundle.errors.add(pe)
+    end
+    each wn from st.warnings
+        sys.warn(wn)
+    end
     if st.bundle.errors.len > 0
         each err from st.bundle.errors
             sys.warn(err)

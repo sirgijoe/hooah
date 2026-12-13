@@ -8,8 +8,15 @@ $usage = "usage: hua.cmd <check|build|test|run> file.hua [-OutExe out.exe] [-Gui
 $all = @($args)
 if ($all.Count -lt 2) { [Console]::Error.WriteLine($usage); exit 2 }
 $Command = $all[0]
-if (@("check", "build", "test", "run") -notcontains $Command) {
+if (@("check", "build", "test", "run", "pin") -notcontains $Command) {
     [Console]::Error.WriteLine("hua: unknown command '$Command'"); [Console]::Error.WriteLine($usage); exit 2
+}
+if ($Command -eq "pin") {   # hua pin <plugin folder>: record the current hash of each file plugin.json lists
+    $HuaPin = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "bin\hua.exe"
+    if (-not (Test-Path -LiteralPath $HuaPin)) { [Console]::Error.WriteLine("Missing $HuaPin. Run .\bootstrap.cmd first."); exit 1 }
+    if (-not (Test-Path -LiteralPath $all[1] -PathType Container)) { [Console]::Error.WriteLine("hua: no such plugin folder: $($all[1])"); exit 1 }
+    & $HuaPin pin (Resolve-Path -LiteralPath $all[1]).Path
+    exit $LASTEXITCODE
 }
 $EntryHua = $all[1]
 $OutExe = ""; $Gui = $false; $PassArgs = @()

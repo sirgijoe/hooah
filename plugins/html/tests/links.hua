@@ -1,0 +1,18 @@
+// A user program written against the plugin: no second language, no second build step.
+use html
+
+rule links(page Text) [Text]
+    doc = html.parse(page).or(html.TextNode(""))
+    out = [Text]()
+    each a from html.find_all(doc, "a")
+        out.add(html.attr(a, "href").or("") + " " + html.text(a))
+    end
+    out
+end
+
+>> links("<p>See <a href=\"/x\">this</a> and <a href=\"/y\">that</a>.</p>") == ["/x this", "/y that"]
+rule main(sys)
+    each l from links("<a href=u>t</a>")
+        sys.print(l)
+    end
+end

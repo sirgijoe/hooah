@@ -621,7 +621,7 @@ reject	compiler/tests/list_fns/reject_variable.hua	`.map(f)` needs a rule name, 
 reject	compiler/tests/list_fns/reject_no_arg.hua	`.keep(..)` takes one rule name, found 0 arguments
 reject	compiler/tests/list_fns/reject_result_type.hua	cannot join Int and Text
 # plugin loader (M1): fixtures under plugins/<case>/, plugin files are `support`
-pass	compiler/tests/plugins/local_use/entry.hua
+pass	compiler/tests/plugins/local_use/entry.hua	is outside Hooah's checked set
 reject	compiler/tests/plugins/both_file_and_plugin/entry.hua	`demo` is both a file (demo.hua) and a plugin (plugins/demo)
 reject	compiler/tests/plugins/internal_part/entry.hua	`demo_part` is an internal part of plugin `demo`; write `use demo`
 reject	compiler/tests/plugins/bad_manifest/entry.hua	plugin `demo`: plugin.json: field `needs`
@@ -631,6 +631,23 @@ reject	compiler/tests/plugins/source_escapes/entry.hua	files entry `../outside.h
 reject	compiler/tests/plugins/format_two/entry.hua	plugin.json is format 2; this compiler reads format 1
 reject	compiler/tests/plugins/native_kind/entry.hua	kind `native` is not supported by this compiler yet
 reject	compiler/tests/plugins/plugin_bad_use/entry.hua	`use helpers` is not one of its modules
+# plugin hashes and the shipped set (M2a): shipped/ beside an entry is that fixture's Hooah plugins folder
+pass	compiler/tests/plugins/shipped_ok/entry.hua	2 examples: 2 passed
+reject	compiler/tests/plugins/shipped_tampered/entry.hua	demo_part.hua does not match its recorded hash
+reject	compiler/tests/plugins/shipped_unlisted/entry.hua	not listed in CHECKED.json
+reject	compiler/tests/plugins/shipped_version/entry.hua	does not match CHECKED.json
+reject	compiler/tests/plugins/shipped_and_local/entry.hua	exists in this project and in Hooah's shipped set
+pass	compiler/tests/plugins/local_tampered/entry.hua	warning: plugin `demo`: demo_part.hua does not match its recorded hash
+pass	compiler/tests/plugins/shipped_tests_inside/shipped/demo/tests/all.hua	3 examples: 3 passed
+# the html plugin (M3): its own tests run against the real plugins/ folder
+pass	plugins/html/tests/all.hua	27 examples: 27 passed
+pass	plugins/html/tests/links.hua	PASS entry: line 13
+# plugin checker rules (M2b)
+reject	compiler/tests/plugins/plugin_has_main/entry.hua	has a rule named `main`
+reject	compiler/tests/plugins/plugin_needs_missing/entry.hua	needs only []; add "fs" to needs
+reject	compiler/tests/plugins/plugin_needs_unused/entry.hua	lists "fs" in needs but no rule takes it
+reject	compiler/tests/plugins/plugin_uses_ui/entry.hua	a plugin cannot open windows or dialogs
+reject	compiler/tests/plugins/plugin_takes_sys/entry.hua	a plugin gets authority only through the capabilities in `needs`
 support	compiler/tests/plugins/bad_manifest/plugins/demo/demo.hua
 support	compiler/tests/plugins/bad_manifest/plugins/demo/demo_part.hua
 support	compiler/tests/plugins/both_file_and_plugin/demo.hua
@@ -640,6 +657,10 @@ support	compiler/tests/plugins/format_two/plugins/demo/demo.hua
 support	compiler/tests/plugins/format_two/plugins/demo/demo_part.hua
 support	compiler/tests/plugins/internal_part/plugins/demo/demo.hua
 support	compiler/tests/plugins/internal_part/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/local_tampered/plugins/demo/FM-demo.md
+support	compiler/tests/plugins/local_tampered/plugins/demo/demo.hua
+support	compiler/tests/plugins/local_tampered/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/local_tampered/plugins/demo/plugin.json
 support	compiler/tests/plugins/local_use/plugins/demo/demo.hua
 support	compiler/tests/plugins/local_use/plugins/demo/demo_part.hua
 support	compiler/tests/plugins/name_mismatch/plugins/demo/demo.hua
@@ -649,7 +670,61 @@ support	compiler/tests/plugins/native_kind/plugins/demo/demo_part.hua
 support	compiler/tests/plugins/plugin_bad_use/helpers.hua
 support	compiler/tests/plugins/plugin_bad_use/plugins/demo/demo.hua
 support	compiler/tests/plugins/plugin_bad_use/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/plugin_has_main/plugins/demo/FM-demo.md
+support	compiler/tests/plugins/plugin_has_main/plugins/demo/demo.hua
+support	compiler/tests/plugins/plugin_has_main/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/plugin_has_main/plugins/demo/plugin.json
+support	compiler/tests/plugins/plugin_needs_missing/plugins/demo/FM-demo.md
+support	compiler/tests/plugins/plugin_needs_missing/plugins/demo/demo.hua
+support	compiler/tests/plugins/plugin_needs_missing/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/plugin_needs_missing/plugins/demo/plugin.json
+support	compiler/tests/plugins/plugin_needs_unused/plugins/demo/FM-demo.md
+support	compiler/tests/plugins/plugin_needs_unused/plugins/demo/demo.hua
+support	compiler/tests/plugins/plugin_needs_unused/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/plugin_needs_unused/plugins/demo/plugin.json
+support	compiler/tests/plugins/plugin_takes_sys/plugins/demo/FM-demo.md
+support	compiler/tests/plugins/plugin_takes_sys/plugins/demo/demo.hua
+support	compiler/tests/plugins/plugin_takes_sys/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/plugin_takes_sys/plugins/demo/plugin.json
+support	compiler/tests/plugins/plugin_uses_ui/plugins/demo/FM-demo.md
+support	compiler/tests/plugins/plugin_uses_ui/plugins/demo/demo.hua
+support	compiler/tests/plugins/plugin_uses_ui/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/plugin_uses_ui/plugins/demo/plugin.json
+support	compiler/tests/plugins/shipped_and_local/plugins/demo/FM-demo.md
+support	compiler/tests/plugins/shipped_and_local/plugins/demo/demo.hua
+support	compiler/tests/plugins/shipped_and_local/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/shipped_and_local/plugins/demo/plugin.json
+support	compiler/tests/plugins/shipped_and_local/shipped/CHECKED.json
+support	compiler/tests/plugins/shipped_and_local/shipped/demo/FM-demo.md
+support	compiler/tests/plugins/shipped_and_local/shipped/demo/demo.hua
+support	compiler/tests/plugins/shipped_and_local/shipped/demo/demo_part.hua
+support	compiler/tests/plugins/shipped_and_local/shipped/demo/plugin.json
+support	compiler/tests/plugins/shipped_ok/shipped/CHECKED.json
+support	compiler/tests/plugins/shipped_ok/shipped/demo/FM-demo.md
+support	compiler/tests/plugins/shipped_ok/shipped/demo/demo.hua
+support	compiler/tests/plugins/shipped_ok/shipped/demo/demo_part.hua
+support	compiler/tests/plugins/shipped_ok/shipped/demo/plugin.json
+support	compiler/tests/plugins/shipped_tampered/shipped/CHECKED.json
+support	compiler/tests/plugins/shipped_tampered/shipped/demo/FM-demo.md
+support	compiler/tests/plugins/shipped_tampered/shipped/demo/demo.hua
+support	compiler/tests/plugins/shipped_tampered/shipped/demo/demo_part.hua
+support	compiler/tests/plugins/shipped_tampered/shipped/demo/plugin.json
+support	compiler/tests/plugins/shipped_unlisted/shipped/CHECKED.json
+support	compiler/tests/plugins/shipped_unlisted/shipped/demo/FM-demo.md
+support	compiler/tests/plugins/shipped_unlisted/shipped/demo/demo.hua
+support	compiler/tests/plugins/shipped_unlisted/shipped/demo/demo_part.hua
+support	compiler/tests/plugins/shipped_unlisted/shipped/demo/plugin.json
+support	compiler/tests/plugins/shipped_version/shipped/CHECKED.json
+support	compiler/tests/plugins/shipped_version/shipped/demo/FM-demo.md
+support	compiler/tests/plugins/shipped_version/shipped/demo/demo.hua
+support	compiler/tests/plugins/shipped_version/shipped/demo/demo_part.hua
+support	compiler/tests/plugins/shipped_version/shipped/demo/plugin.json
 support	compiler/tests/plugins/source_escapes/plugins/demo/demo.hua
 support	compiler/tests/plugins/source_escapes/plugins/demo/demo_part.hua
 support	compiler/tests/plugins/unknown_field/plugins/demo/demo.hua
 support	compiler/tests/plugins/unknown_field/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/shipped_tests_inside/shipped/CHECKED.json
+support	compiler/tests/plugins/shipped_tests_inside/shipped/demo/FM-demo.md
+support	compiler/tests/plugins/shipped_tests_inside/shipped/demo/demo.hua
+support	compiler/tests/plugins/shipped_tests_inside/shipped/demo/demo_part.hua
+support	compiler/tests/plugins/shipped_tests_inside/shipped/demo/plugin.json

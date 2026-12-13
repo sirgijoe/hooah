@@ -1,0 +1,43 @@
+// Run with: hua test plugins/html/tests/all.hua  (also runs the examples inside html.hua)
+use html
+
+PAGE = "<!DOCTYPE html>\n<html lang=en><head><meta charset=utf-8><title>T &amp; U</title><style>p{a<b}</style></head>\n<body class='x y'><!-- c --><h1>Hi</h1><p>one<p>two <a href=\"/a?x=1&amp;y=2\" data-k>link</a><br/>\n<ul><li>a<li>b<ul><li>c</ul></ul><script>if (a<b && c) {}</script></body></html>"
+
+rule _doc() html.Node
+    html.parse(PAGE).or(html.TextNode(""))
+end
+
+>> html.find_all(_doc(), "li").len == 3
+>> html.find_all(_doc(), "p").len == 2
+>> html.attr(html.find_first(_doc(), "a").or(html.TextNode("")), "href") == Hold("/a?x=1&y=2")
+>> html.attr(html.find_first(_doc(), "a").or(html.TextNode("")), "data-k") == Hold("")
+>> html.attr(html.find_first(_doc(), "body").or(html.TextNode("")), "class") == Hold("x y")
+>> html.text(html.find_first(_doc(), "title").or(html.TextNode(""))) == "T & U"
+>> html.text(html.find_first(_doc(), "h1").or(html.TextNode(""))) == "Hi"
+>> html.find_all(_doc(), "script").len == 1
+>> html.text(_doc()).contains("if (a") == false
+>> html.parse("<div><span>x</div>").is_pass
+>> html.parse("<!-- never ends").is_fail
+>> html.parse("<a href='x>").is_fail
+
+rule roundtrip(txt Text) Text
+    node = html.parse(txt).or(html.TextNode(""))
+    html.emit(node)
+end
+
+>> roundtrip("<p class=\"a\">x &amp; y</p>") == "<p class=\"a\">x &amp; y</p>"
+
+rule deep(n Int) Text
+    out = ""
+    each i from 0..n
+        out = out + "<div>"
+    end
+    out
+end
+
+>> html.parse(deep(300)).is_fail
+>> html.parse(deep(50)).is_pass
+
+rule main(sys)
+    sys.print("html plugin tests")
+end

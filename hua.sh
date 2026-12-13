@@ -4,15 +4,16 @@
 # Each invocation works in its own temporary directory (removed on exit), so concurrent runs never share files.
 ROOT=$(cd "$(dirname "$0")" && pwd)
 HUA="$ROOT/bin/hua"; RT="$ROOT/compiler/runtime"; CC=${CC:-cc}
-USAGE="usage: $0 <check|build|test|run> file.hua [-o out] [-- args]"
+USAGE="usage: $0 <check|build|test|run> file.hua [-o out] [-- args]   or   $0 pin <plugin folder>"
 [ $# -ge 1 ] || { echo "$USAGE" >&2; exit 2; }
 CMD=$1
 case "$CMD" in
-  check|build|test|run) ;;
+  check|build|test|run|pin) ;;
   *) echo "hua.sh: unknown command '$CMD'" >&2; echo "$USAGE" >&2; exit 2 ;;
 esac
 [ $# -ge 2 ] || { echo "$USAGE" >&2; exit 2; }
 [ -x "$HUA" ] || { echo "Missing bin/hua. Run ./bootstrap.sh first." >&2; exit 1; }
+if [ "$CMD" = "pin" ]; then [ -d "$2" ] || { echo "hua.sh: no such plugin folder: $2" >&2; exit 1; }; exec "$HUA" pin "$2"; fi
 ENTRY=$2; shift 2
 OUT=""
 if [ "$1" = "-o" ]; then

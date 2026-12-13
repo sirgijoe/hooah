@@ -3,7 +3,8 @@
 #   usage: tools/run_manifest.sh [-j N] [manifest]      (default manifest: compiler/tests/MANIFEST.txt)
 # Manifest lines: "<class><TAB><path relative to the repo root>[<TAB><text>]"; blank lines and # lines are ignored.
 #   A line written "<class> <path>" with spaces and no tab is still accepted (paths contain no spaces).
-#   <text> (reject and rejectbuild only) must appear in the diagnostic on stderr; it may contain spaces and quotes, but no tab; trailing blanks are stripped.
+#   <text> must appear in the diagnostic on stderr (reject, rejectbuild) or in the output (pass); it may contain spaces and quotes, but no tab; trailing blanks are stripped.
+#   Each fixture runs with HUA_PLUGIN_ROOT set to <its folder>/shipped, so shipped plugins are per-fixture.
 #   pass    must pass `hua.sh test` (its >> examples hold, and it builds and runs)
 #   reject  must be rejected by `hua.sh check`: non-zero exit, no crash, and a diagnostic on stderr
 #   probe   must pass `hua.sh check`; a program to compile that has no >> examples to test
@@ -21,9 +22,15 @@ if [ "$1" = "--one" ]; then            # worker: --one "<class><TAB><path>[<TAB>
 $2
 EOF_ONE
   tmp=$(mktemp "${TMPDIR:-/tmp}/manifest.XXXXXX"); trap 'rm -f "$tmp" "$tmp.err"' EXIT
+  fdir=$(dirname "$f")   # each fixture sees only its own shipped/ folder (the nearest one above a fixture that lives inside it)
+  case "$fdir" in plugins/*) HUA_PLUGIN_ROOT="$ROOT/plugins" ;; */shipped/*) HUA_PLUGIN_ROOT="$ROOT/${fdir%%/shipped/*}/shipped" ;; *) HUA_PLUGIN_ROOT="$ROOT/$fdir/shipped" ;; esac
+  export HUA_PLUGIN_ROOT
   case "$cls" in
     pass)
-      if "$HUASH" test "$f" >"$tmp" 2>&1; then echo "ok   pass   $f"; exit 0; fi
+      if "$HUASH" test "$f" >"$tmp" 2>&1; then
+        if [ -n "$want" ] && ! grep -Fq -- "$want" "$tmp"; then printf 'FAIL pass   %s (output lacks: %s)\n' "$f" "$want"; exit 1; fi
+        echo "ok   pass   $f"; exit 0
+      fi
       printf 'FAIL pass   %s (hua test failed)\n' "$f"; exit 1 ;;
     reject)
       "$HUASH" check "$f" >"$tmp" 2>"$tmp.err"; rc=$?

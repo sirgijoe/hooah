@@ -1,0 +1,17 @@
+// demo: the public module of a two-module test plugin.
+use demo_part
+
+// shout a word
+>> shout("hi") == "HI!"
+rule shout(w Text) Text
+    demo_part.bang(w.upper)
+end
+
+>> twice_len("ab") == 4
+rule twice_len(w Text) Int
+    w.len * 2
+end
+
+rule load(files fs.Files, p Text) Text
+    p
+end
