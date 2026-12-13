@@ -1,0 +1,5 @@
+// json.emit cannot encode Bytes.
+rule main(sys)
+    b = Bytes("abc")
+    sys.print(json.emit(b))
+end

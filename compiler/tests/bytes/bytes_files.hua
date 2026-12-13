@@ -1,0 +1,110 @@
+// bytes_files.hua: files.write_bytes / read_bytes on the fake disk keep every byte value; reading the same file as
+// Text fails when it holds a NUL byte; Text written with write reads back as Bytes.
+rule _all_bytes() Bytes
+    xs = [Int]()
+    each i from 0..256
+        xs.add(i)
+    end
+    Bytes(xs).or(Bytes(""))
+end
+
+rule _msg(e fs.Error) Text
+    when e
+        fs.NotFound(p) => f"missing {p}"
+        fs.Denied(p) => f"denied {p}"
+        fs.BadPath(p) => f"bad {p}"
+        fs.Failed(p, why) => why
+    end
+end
+
+rule check(files fs.Files) Text fails fs.Error
+    all = _all_bytes()
+    files.write_bytes("blob.bin", all)?
+    back = files.read_bytes("blob.bin")?
+    if back != all
+        return Pass("bytes changed")
+    end
+    if back.len != 256 or back[0] != 0 or back[255] != 255
+        return Pass("wrong shape")
+    end
+    as_txt = files.read("blob.bin")
+    if as_txt.is_pass
+        return Pass("read of a NUL file should fail")
+    end
+    when as_txt
+        Fail(e) =>
+            if _msg(e) != "the file contains a NUL byte"
+                return Pass(_msg(e))
+            end
+        Pass(_) => _ = 0
+    end
+    // text written with write reads back as bytes; valid bytes read back as text
+    files.write("note.txt", "héllo")?
+    nb = files.read_bytes("note.txt")?
+    if nb != Bytes("héllo")
+        return Pass("text did not read back as bytes")
+    end
+    files.write_bytes("copy.txt", nb)?
+    again = files.read("copy.txt")?
+    if again != "héllo"
+        return Pass("bytes of text did not read back as text")
+    end
+    // overwrite with shorter bytes, and an empty file
+    files.write_bytes("blob.bin", Bytes("ab"))?
+    short = files.read_bytes("blob.bin")?
+    if short != Bytes("ab")
+        return Pass("overwrite failed")
+    end
+    files.write_bytes("empty.bin", Bytes(""))?
+    e0 = files.read_bytes("empty.bin")?
+    if not e0.is_empty
+        return Pass("empty file not empty")
+    end
+    Pass("ok")
+end
+
+rule run_check() Text
+    files = fs.fake({"seed.txt": "x"})
+    when check(files)
+        Pass(t) => t
+        Fail(e) => f"failed: {_msg(e)}"
+    end
+end
+
+>> run_check() == "ok"
+
+// a missing file, and a folder that does not exist
+rule missing() Text
+    files = fs.fake({"a.txt": "x"})
+    when files.read_bytes("nope.bin")
+        Pass(_) => "found"
+        Fail(e) => _msg(e)
+    end
+end
+
+>> missing() == "missing nope.bin"
+
+rule no_folder() Text
+    files = fs.fake({"a.txt": "x"})
+    when files.write_bytes("dir/x.bin", Bytes("a"))
+        Pass(_) => "wrote"
+        Fail(e) => _msg(e)
+    end
+end
+
+>> no_folder() == "cannot write file"
+
+// a read-only handle reads bytes
+rule ro() Text
+    files = fs.fake_read({"r.bin": "abc"})
+    when files.read_bytes("r.bin")
+        Pass(b) => f"{b}"
+        Fail(e) => _msg(e)
+    end
+end
+
+>> ro() == "Bytes(616263)"
+
+rule main(sys)
+    sys.print(run_check())
+end

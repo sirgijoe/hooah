@@ -1,0 +1,7 @@
+// Bytes and Text are never equal.
+rule main(sys)
+    b = Bytes("a")
+    if b == "a"
+        sys.print("same")
+    end
+end

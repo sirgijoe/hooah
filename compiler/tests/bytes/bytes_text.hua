@@ -1,0 +1,36 @@
+// bytes_text.hua: b.as_text is Hold(text) for valid UTF-8; Absent for a bad byte, a cut-off sequence, an overlong form,
+// a surrogate and a NUL byte (Text cannot hold one).
+rule _b(xs [Int]) Bytes
+    Bytes(xs).or(Bytes(""))
+end
+
+>> Bytes("hello").as_text == Hold("hello")
+>> Bytes("héé€😀").as_text == Hold("héé€😀")
+>> Bytes("").as_text == Hold("")
+>> _b([255]).as_text == Absent
+>> _b([104, 128]).as_text == Absent
+>> _b([195]).as_text == Absent
+>> _b([226, 130]).as_text == Absent
+>> _b([240, 159, 152]).as_text == Absent
+>> _b([192, 175]).as_text == Absent
+>> _b([237, 160, 128]).as_text == Absent
+>> _b([244, 144, 128, 128]).as_text == Absent
+>> _b([104, 0, 105]).as_text == Absent
+>> _b([0]).as_text == Absent
+
+// a cut slice of a multi-byte character is not text, the whole one is
+>> Bytes("é")[0..1].as_text == Absent
+>> Bytes("é")[0..2].as_text == Hold("é")
+
+rule roundtrip(s Text) Bool
+    s.len >= 0 and Bytes(s).as_text == Hold(s)
+end
+
+>> roundtrip("ünï©ødé 😀")
+
+rule main(sys)
+    when Bytes("ok").as_text
+        Hold(t) => sys.print(t)
+        Absent => sys.print("not text")
+    end
+end

@@ -1,0 +1,5 @@
+// Bytes has no search methods.
+rule main(sys)
+    b = Bytes("abc")
+    sys.print(f"{b.starts_with(b)}")
+end

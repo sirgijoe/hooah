@@ -1,0 +1,7 @@
+// each does not walk Bytes.
+rule main(sys)
+    b = Bytes("abc")
+    each x from b
+        sys.print(f"{x}")
+    end
+end

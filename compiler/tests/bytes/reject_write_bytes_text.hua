@@ -1,0 +1,5 @@
+// files.write_bytes takes Bytes, not Text.
+rule main(sys)
+    files = sys.files
+    _ = files.write_bytes("a.bin", "abc")
+end

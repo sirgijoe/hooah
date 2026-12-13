@@ -20,10 +20,18 @@ typedef enum {
     HUA_OPT,
     HUA_RES,
     HUA_DATA,
-    HUA_CAP
+    HUA_CAP,
+    HUA_BYTES   /* appended last so no existing tag number moves */
 } HuaTag;
 
 typedef struct HuaCap HuaCap;
+
+/* Bytes: an immutable run of bytes with its length (may hold NUL); rc < 0 means immortal */
+typedef struct {
+    int64_t rc;
+    int64_t len;
+    unsigned char data[];
+} HuaBytes;
 
 typedef struct {
     int64_t rc;
@@ -50,6 +58,7 @@ struct HuaVal {
         struct { bool ok; HuaVal* val; } res;
         HuaData* d;
         HuaCap* cap;
+        HuaBytes* y;
     } as;
 };
 
@@ -71,6 +80,7 @@ typedef struct {
     int64_t rc;
     char data[];
 } HuaStr;
+
 
 typedef struct {
     HuaVal val;
@@ -193,6 +203,7 @@ HuaVal hua_iter_list(HuaVal v);
 #define HUA_WANT_TEXT(v) do { if ((v).tag != HUA_TEXT) hua_tag_fault("Text", (v)); } while (0)
 #define HUA_WANT_BOOL(v) do { if ((v).tag != HUA_BOOL) hua_tag_fault("Bool", (v)); } while (0)
 #define HUA_WANT_LIST(v) do { if ((v).tag != HUA_LIST) hua_tag_fault("a list", (v)); } while (0)
+#define HUA_WANT_BYTES(v) do { if ((v).tag != HUA_BYTES) hua_tag_fault("Bytes", (v)); } while (0)
 #define HUA_WANT_MAP(v) do { if ((v).tag != HUA_MAP) hua_tag_fault("a map", (v)); } while (0)
 
 /* Checked arithmetic & Do-not-inherit math */
@@ -290,6 +301,8 @@ HuaVal hua_fs_fake(HuaVal files);
 HuaVal hua_fs_fake_read(HuaVal files);
 HuaVal hua_cap_read(HuaVal cap, HuaVal path);
 HuaVal hua_cap_write(HuaVal cap, HuaVal path, HuaVal content);
+HuaVal hua_cap_read_bytes(HuaVal cap, HuaVal path);
+HuaVal hua_cap_write_bytes(HuaVal cap, HuaVal path, HuaVal content);
 HuaVal hua_cap_exists(HuaVal cap, HuaVal path);
 HuaVal hua_cap_read_only(HuaVal cap, HuaVal dir);
 HuaVal hua_path_join(HuaVal base, HuaVal part);
@@ -469,6 +482,20 @@ HuaVal hua_hash_sha256(HuaVal txt);
 HuaVal hua_hash_sha512(HuaVal txt);
 HuaVal hua_base64_encode(HuaVal txt);
 HuaVal hua_base64_decode(HuaVal txt);
+HuaVal hua_base64_decode_bytes(HuaVal txt);
+
+/* Bytes */
+HuaVal hua_bytes_n(const void* p, size_t n);
+HuaVal hua_bytes_of_text(HuaVal t);
+HuaVal hua_bytes_of_list(HuaVal l);
+HuaVal hua_bytes_make(HuaVal v);
+HuaVal hua_bytes_as_text(HuaVal b);
+HuaVal hua_bytes_to_list(HuaVal b);
+HuaVal hua_bytes_concat(HuaVal a, HuaVal b);
+HuaVal hua_bytes_at(HuaVal b, int64_t i);
+HuaVal hua_bytes_get(HuaVal b, int64_t i);
+HuaVal hua_bytes_slice(HuaVal b, int64_t a, int64_t end);
+HuaVal hua_want_bytes(HuaVal v);
 HuaVal hua_regex_split(HuaVal pat, HuaVal txt);
 
 /* Test harness */

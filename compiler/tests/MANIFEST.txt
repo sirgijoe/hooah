@@ -796,3 +796,36 @@ reject	compiler/tests/miscompile-tests/sets/set_discard_hint.hua	use `.remove(x)
 reject	compiler/tests/miscompile-tests/sets/set_reassign_type.hua	`s` holds {Int} but this assigns {Text}
 reject	compiler/tests/miscompile-tests/sets/set_field_wrong.hua	field `members` of `Team` is {Text}, found {Int}
 reject	compiler/tests/miscompile-tests/sets/set_plus_eq.hua	`+=` does not join sets
+pass	compiler/tests/bytes/bytes_basic.hua
+pass	compiler/tests/bytes/bytes_text.hua
+pass	compiler/tests/bytes/bytes_files.hua
+pass	compiler/tests/bytes/bytes_hash_b64.hua
+pass	compiler/tests/bytes/bytes_containers.hua
+reject	compiler/tests/bytes/reject_as_text_param.hua	convert it with `b.as_text` (a `Text?`: Absent when the bytes are not valid UTF-8 text)
+reject	compiler/tests/bytes/reject_index_assign.hua	Bytes cannot be changed in place; build a new value with `.concat` or a slice
+reject	compiler/tests/bytes/reject_each.hua	`each` cannot walk Bytes; write `each i from 0..b.len` and read `b[i]`
+reject	compiler/tests/bytes/reject_json_emit.hua	`json.emit` cannot encode Bytes; encode it first with `base64.encode(b)`
+reject	compiler/tests/bytes/reject_json_emit_nested.hua	`json.emit` cannot encode Bytes
+reject	compiler/tests/bytes/reject_json_emit_list.hua	`json.emit` cannot encode Bytes
+reject	compiler/tests/bytes/reject_json_parse.hua	`json.parse` cannot read Bytes
+reject	compiler/tests/bytes/reject_user_type.hua	`Bytes` is a built-in name and cannot name a data type
+reject	compiler/tests/bytes/reject_user_choice.hua	`Bytes` is a built-in name and cannot name a choice
+reject	compiler/tests/bytes/reject_write_text.hua	`files.write` takes Text; to write Bytes use `files.write_bytes(p, b)`
+reject	compiler/tests/bytes/reject_write_bytes_text.hua	argument 2 of `fs.Files.write_bytes` must be Bytes, found Text
+reject	compiler/tests/bytes/reject_ctor_float.hua	`Bytes(..)` takes Text or [Int], found Float
+reject	compiler/tests/bytes/reject_ctor_bytes.hua	`Bytes(..)` takes Text or [Int], found Bytes
+reject	compiler/tests/bytes/reject_plus.hua	use `.concat(other)` to join Bytes
+reject	compiler/tests/bytes/reject_order.hua	Bytes has no order
+reject	compiler/tests/bytes/reject_eq_text.hua	`==` compares Bytes with Text, which are never equal
+reject	compiler/tests/bytes/reject_in.hua	`in` needs a list, map or Text on the right, found Bytes
+reject	compiler/tests/bytes/reject_hex.hua	`Bytes` has no field or property `.hex`
+reject	compiler/tests/bytes/reject_method.hua	`Bytes` has no method `.starts_with(..)`
+reject	compiler/tests/bytes/reject_decode_hint.hua	use `b.as_text` to turn Bytes into Text
+reject	compiler/tests/bytes/reject_var_type.hua	`s` holds Text but this assigns Bytes
+reject	compiler/tests/bytes/reject_hash_int.hua	argument 1 of `hash.sha256` must be Text or Bytes, found Int
+reject	compiler/tests/bytes/reject_call_bytearray.hua	unknown call `bytearray` (write `Bytes(x)` with a Text or an [Int])
+reject	compiler/tests/bytes/reject_index_text.hua	a Bytes index must be Int, found Text
+reject	compiler/tests/bytes/reject_sorted.hua	`.sorted` with no key cannot order `Bytes` items
+probe	compiler/tests/rv_faults/bytes_index_range.hua
+probe	compiler/tests/rv_faults/bytes_slice_range.hua
+probe	compiler/tests/rv_faults/bytes_real_file.hua

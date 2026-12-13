@@ -1,0 +1,128 @@
+// bytes_containers.hua: Bytes inside lists, maps, records, Options and Results behaves as a value (copied, compared, dropped).
+rule _b(xs [Int]) Bytes
+    Bytes(xs).or(Bytes(""))
+end
+
+data Chunk
+    id Int
+    body Bytes
+    tag Bytes?
+end
+
+choice Packet
+    Empty
+    Data(body Bytes)
+end
+
+rule make(n Int) [Bytes]
+    out = [Bytes]()
+    each i from 0..n
+        out.add(_b([i, i + 1]))
+    end
+    out
+end
+
+>> make(3) == [_b([0, 1]), _b([1, 2]), _b([2, 3])]
+>> make(3).len == 3
+>> make(3)[2][1] == 3
+>> make(0).is_empty
+
+rule joined(xs [Bytes]) Bytes
+    acc = Bytes("")
+    each x from xs
+        acc = acc.concat(x)
+    end
+    acc
+end
+
+>> joined(make(3)) == _b([0, 1, 1, 2, 2, 3])
+>> joined([Bytes]()) == Bytes("")
+
+rule in_map() Bool
+    m = {Text: Bytes}()
+    m["a"] = Bytes("xy")
+    m["b"] = Bytes("z")
+    m["a"] = m["a"].concat(m["b"])
+    m["a"] == Bytes("xyz") and m.get("c") == Absent and m.get("b") == Hold(Bytes("z"))
+end
+
+>> in_map()
+
+rule in_list_ops() Bool
+    xs = [Bytes("b"), Bytes("a"), Bytes("b")]
+    ys = xs
+    ys.add(Bytes("c"))
+    xs.len == 3 and ys.len == 4 and Bytes("a") in xs and Bytes("q") not in xs and xs.index_of(Bytes("b")) == Hold(0)
+end
+
+>> in_list_ops()
+
+rule record_copy() Bool
+    a = Chunk(1, Bytes("one"), Absent)
+    b = a
+    b.body = Bytes("two")
+    c = Chunk(2, Bytes("x"), Hold(Bytes("t")))
+    a.body == Bytes("one") and b.body == Bytes("two") and c.tag == Hold(Bytes("t")) and a.tag == Absent
+end
+
+>> record_copy()
+
+rule describe(p Packet) Text
+    when p
+        Empty => "empty"
+        Data(b) => f"data {b.len}"
+    end
+end
+
+>> describe(Empty) == "empty"
+>> describe(Data(Bytes("abcd"))) == "data 4"
+>> Data(Bytes("a")) == Data(Bytes("a"))
+>> Data(Bytes("a")) != Data(Bytes("b"))
+
+rule first_or_empty(xs [Bytes]) Bytes
+    if xs.is_empty
+        return Bytes("")
+    end
+    xs[0]
+end
+
+>> first_or_empty(make(2)) == _b([0, 1])
+>> first_or_empty([Bytes]()) == Bytes("")
+
+rule maybe(n Int) Bytes?
+    if n < 0
+        return Absent
+    end
+    Hold(Bytes("ok"))
+end
+
+rule use_maybe(n Int) Text
+    when maybe(n)
+        Hold(b) => f"{b.len}"
+        Absent => "none"
+    end
+end
+
+>> use_maybe(1) == "2"
+>> use_maybe(-1) == "none"
+
+rule ok_or_fail(n Int) Bytes fails Text
+    if n < 0
+        return Fail("negative")
+    end
+    Pass(Bytes("fine"))
+end
+
+rule use_result(n Int) Text
+    when ok_or_fail(n)
+        Pass(b) => f"{b}"
+        Fail(e) => e
+    end
+end
+
+>> use_result(1) == "Bytes(66696e65)"
+>> use_result(-1) == "negative"
+
+rule main(sys)
+    sys.print(f"{joined(make(2))}")
+end

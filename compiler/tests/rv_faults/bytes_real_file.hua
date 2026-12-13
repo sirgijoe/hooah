@@ -1,0 +1,79 @@
+// bytes_real_file.hua: on the real disk files.write_bytes / read_bytes keep every byte exactly (NUL, CR, LF, 0x1A, 0xFF;
+// no newline translation, no BOM removal), and files.read of a file with a NUL byte is still fs.Failed. Linux/macOS:
+//   hua run compiler/tests/rv_faults/bytes_real_file.hua     prints "bytes_real_file ok" (compiler/tests/rv_faults/run.sh checks it)
+use proc
+
+rule _all() Bytes
+    xs = [Int]()
+    each i from 0..256
+        xs.add(i)
+    end
+    Bytes(xs).or(Bytes(""))
+end
+
+rule main(sys)
+    files = sys.files
+    run = sys.proc
+    base = "build/bytes_real_file"
+    _ = run.run(f"rm -rf {base}")
+    _ = files.make_dir(base)
+    bad = [Text]()
+    all = _all()
+    when files.write_bytes(base + "/all.bin", all)
+        Pass(_) => _ = 0
+        Fail(_) => bad.add("write_bytes failed")
+    end
+    when files.read_bytes(base + "/all.bin")
+        Pass(b) =>
+            if b != all
+                bad.add("all.bin changed")
+            end
+        Fail(_) => bad.add("read_bytes failed")
+    end
+    size = run.run(f"wc -c < {base}/all.bin")
+    when size
+        Pass(r) =>
+            if r.stdout.trim != "256"
+                sz = r.stdout.trim
+                bad.add(f"size {sz}")
+            end
+        Fail(e) => bad.add(e)
+    end
+    // a file made by the shell: NUL, CR LF, Ctrl-Z, 0xFF and a BOM at the start
+    _ = run.run(f"printf '\\357\\273\\277a\\000\\r\\n\\032\\377' > {base}/odd.bin")
+    when files.read_bytes(base + "/odd.bin")
+        Pass(b) =>
+            if b.to_list != [239, 187, 191, 97, 0, 13, 10, 26, 255]
+                got = Text(b)
+                bad.add(f"odd.bin {got}")
+            end
+        Fail(_) => bad.add("read odd.bin failed")
+    end
+    when files.read(base + "/odd.bin")
+        Pass(_) => bad.add("read of a NUL file should fail")
+        Fail(_) => _ = 0
+    end
+    when files.read_bytes(base + "/missing.bin")
+        Pass(_) => bad.add("missing file read")
+        Fail(e) =>
+            when e
+                fs.NotFound(_) => _ = 0
+                _ => bad.add("missing file: wrong error")
+            end
+    end
+    ro = files.read_only(base)
+    when ro.read_bytes("all.bin")
+        Pass(b) =>
+            if b.len != 256
+                bad.add("read_only length")
+            end
+        Fail(_) => bad.add("read_only read_bytes failed")
+    end
+    if bad.is_empty
+        sys.print("bytes_real_file ok")
+    else
+        each b2 from bad
+            sys.print(f"WRONG {b2}")
+        end
+    end
+end

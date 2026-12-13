@@ -1,0 +1,10 @@
+// json.emit refuses Bytes inside a record, too.
+data Blob
+    name Text
+    body Bytes
+end
+
+rule main(sys)
+    x = Blob("a", Bytes("abc"))
+    sys.print(json.emit(x))
+end

@@ -1,0 +1,7 @@
+// in does not search Bytes.
+rule main(sys)
+    b = Bytes("abc")
+    if 97 in b
+        sys.print("found")
+    end
+end

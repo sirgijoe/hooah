@@ -1,0 +1,5 @@
+// .decode is a Python-ism: the message names as_text.
+rule main(sys)
+    b = Bytes("abc")
+    sys.print(b.decode())
+end

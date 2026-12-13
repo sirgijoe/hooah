@@ -1,0 +1,9 @@
+// A Bytes value is not a Text: a Text parameter refuses it and the message names the conversion.
+rule shout(s Text) Text
+    s.upper
+end
+
+rule main(sys)
+    b = Bytes("hi")
+    sys.print(shout(b))
+end

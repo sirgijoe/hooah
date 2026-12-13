@@ -1,0 +1,6 @@
+// Bytes is immutable: a byte cannot be stored into it.
+rule main(sys)
+    b = Bytes("abc")
+    b[0] = 65
+    sys.print(f"{b}")
+end

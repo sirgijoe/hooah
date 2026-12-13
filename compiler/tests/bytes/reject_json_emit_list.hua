@@ -1,0 +1,5 @@
+// json.emit refuses a list of Bytes.
+rule main(sys)
+    xs = [Bytes("a"), Bytes("b")]
+    sys.print(json.emit(xs))
+end

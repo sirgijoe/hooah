@@ -1,0 +1,88 @@
+// bytes_basic.hua: Bytes is an immutable run of bytes: make it from Text or [Int], read it, slice it, join it, compare it, show it.
+rule _b(xs [Int]) Bytes
+    Bytes(xs).or(Bytes(""))
+end
+
+data Blob
+    name Text
+    body Bytes
+end
+
+>> Bytes("hé").len == 3
+>> Bytes("").len == 0
+>> Bytes("").is_empty
+>> not Bytes("a").is_empty
+>> Bytes("abc")[0] == 97
+>> Bytes("abc")[2] == 99
+>> Bytes("é")[0] == 195
+>> Bytes("abc").get(1) == Hold(98)
+>> Bytes("abc").get(3) == Absent
+>> Bytes("abc").get(-1) == Absent
+>> Bytes("hé").to_list == [104, 195, 169]
+>> Bytes("").to_list == [Int]()
+>> Bytes([0, 255, 10]) == Hold(_b([0, 255, 10]))
+>> Bytes([0, 256]) == Absent
+>> Bytes([-1]) == Absent
+>> Bytes([Int]()) == Hold(Bytes(""))
+>> _b([0, 255, 10]).to_list == [0, 255, 10]
+>> Bytes("abcdef")[1..4] == Bytes("bcd")
+>> Bytes("abcdef")[0..0] == Bytes("")
+>> Bytes("abcdef")[0..6] == Bytes("abcdef")
+>> Bytes("ab").concat(Bytes("cd")) == Bytes("abcd")
+>> Bytes("").concat(Bytes("")) == Bytes("")
+>> Bytes("ab") == Bytes("ab")
+>> Bytes("ab") != Bytes("ac")
+>> Bytes("ab") != Bytes("abc")
+>> _b([0, 1]) != _b([0, 2])
+>> _b([0, 1]) == _b([0, 1])
+>> Text(_b([10, 255, 0])) == "Bytes(0aff00)"
+>> Text(Bytes("")) == "Bytes()"
+>> [_b([1]), _b([2])] == [_b([1]), _b([2])]
+>> Blob("a", Bytes("xy")) == Blob("a", Bytes("xy"))
+>> Blob("a", Bytes("xy")) != Blob("a", Bytes("xz"))
+>> Blob("a", Bytes("xy")).body.len == 2
+
+rule show(b Bytes) Text
+    f"got {b}"
+end
+
+>> show(_b([1, 171])) == "got Bytes(01ab)"
+
+// a loop that reads every byte by index and builds a new value with .concat
+rule reversed(b Bytes) Bytes
+    out = Bytes("")
+    i = b.len - 1
+    while i >= 0
+        out = out.concat(b[i..i + 1])
+        i -= 1
+    end
+    out
+end
+
+>> reversed(Bytes("abc")) == Bytes("cba")
+>> reversed(Bytes("")) == Bytes("")
+
+rule total(b Bytes) Int
+    t = 0
+    each i from 0..b.len
+        t += b[i]
+    end
+    t
+end
+
+>> total(Bytes("abc")) == 294
+
+// the original is never changed
+rule untouched() Bool
+    a = Bytes("abc")
+    c = a.concat(Bytes("d"))
+    s = a[1..3]
+    a.len == 3 and c.len == 4 and s.len == 2
+end
+
+>> untouched()
+
+rule main(sys)
+    b = Bytes("hello")
+    sys.print(f"{b.len} {b}")
+end

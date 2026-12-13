@@ -1,0 +1,8 @@
+// Bytes is a reserved type name.
+data Bytes
+    n Int
+end
+
+rule main(sys)
+    sys.print("x")
+end

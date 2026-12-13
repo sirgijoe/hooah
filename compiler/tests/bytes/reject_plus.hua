@@ -1,0 +1,7 @@
+// + does not join Bytes; .concat does.
+rule main(sys)
+    a = Bytes("a")
+    b = Bytes("b")
+    c = a + b
+    sys.print(f"{c}")
+end

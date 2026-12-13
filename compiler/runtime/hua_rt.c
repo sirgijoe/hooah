@@ -162,6 +162,7 @@ static const char* tag_kind_name(HuaVal v) {
         case HUA_RES: return "a result";
         case HUA_DATA: return "a record";
         case HUA_CAP: return "a capability";
+        case HUA_BYTES: return "Bytes";
     }
     return "a value of another kind";
 }
@@ -174,6 +175,7 @@ void hua_tag_fault(const char* want, HuaVal got) {
 
 HuaVal hua_want_int(HuaVal v) { if (v.tag != HUA_INT) hua_tag_fault("Int", v); return v; }
 HuaVal hua_want_text(HuaVal v) { if (v.tag != HUA_TEXT || !v.as.t) hua_tag_fault("Text", v); return v; }
+HuaVal hua_want_bytes(HuaVal v) { if (v.tag != HUA_BYTES || !v.as.y) hua_tag_fault("Bytes", v); return v; }
 HuaVal hua_want_bool(HuaVal v) { if (v.tag != HUA_BOOL) hua_tag_fault("Bool", v); return v; }
 HuaVal hua_want_list(HuaVal v) { if (v.tag != HUA_LIST || !v.as.l) hua_tag_fault("a list", v); return v; }
 HuaVal hua_want_map(HuaVal v) { if (v.tag != HUA_MAP || !v.as.m) hua_tag_fault("a map", v); return v; }
@@ -184,12 +186,13 @@ HuaVal hua_want_float(HuaVal v) {   /* an Int is accepted and becomes a Float, a
 }
 /* the list an `each` walks: a number or Bool (an untyped JSON value of the wrong kind) is a fault, not an empty loop */
 HuaVal hua_iter_list(HuaVal v) {
-    if (v.tag == HUA_INT || v.tag == HUA_FLOAT || v.tag == HUA_BOOL) hua_tag_fault("a list, map or Text", v);
+    if (v.tag == HUA_INT || v.tag == HUA_FLOAT || v.tag == HUA_BOOL || v.tag == HUA_BYTES) hua_tag_fault("a list, map or Text", v);
     return v;
 }
 #define NEED_TEXT(v) do { if ((v).tag != HUA_TEXT || !(v).as.t) hua_tag_fault("Text", (v)); } while (0)
 #define NEED_LIST(v) do { if ((v).tag != HUA_LIST || !(v).as.l) hua_tag_fault("a list", (v)); } while (0)
 #define NEED_MAP(v) do { if ((v).tag != HUA_MAP || !(v).as.m) hua_tag_fault("a map", (v)); } while (0)
+#define NEED_BYTES(v) do { if ((v).tag != HUA_BYTES || !(v).as.y) hua_tag_fault("Bytes", (v)); } while (0)
 #define NEED_INT(v) do { if ((v).tag != HUA_INT) hua_tag_fault("Int", (v)); } while (0)
 
 /* hua_check_shape(v, "[Int]"): the elements of an untyped list or map (json.parse without <T>) must have the kind the
@@ -448,6 +451,13 @@ static uint64_t hua_val_hash(HuaVal k) {
             return hua_mix64((uint64_t)(k.as.m ? k.as.m->len : 0) ^ 0x600ULL);
         case HUA_CAP:
             return hua_mix64((uint64_t)(uintptr_t)k.as.cap);
+        case HUA_BYTES: {
+            uint64_t h = 14695981039346656037ULL ^ 0x700ULL;
+            if (k.as.y) {
+                for (int64_t i = 0; i < k.as.y->len; i++) { h ^= (uint64_t)k.as.y->data[i]; h *= 1099511628211ULL; }
+            }
+            return hua_mix64(h);
+        }
     }
     return 0;
 }
@@ -632,6 +642,7 @@ HuaVal hua_field_get(HuaVal rec, const char* fname) {
 HuaVal hua_index_get(HuaVal base, HuaVal idx) {
     if (base.tag == HUA_MAP) return hua_map_at(base, idx);
     if (base.tag == HUA_TEXT) { NEED_INT(idx); return hua_text_at(base, idx.as.i); }
+    if (base.tag == HUA_BYTES) { NEED_INT(idx); return hua_bytes_at(base, idx.as.i); }
     NEED_LIST(base);
     NEED_INT(idx);
     return hua_list_at(base, idx.as.i);
@@ -642,6 +653,7 @@ HuaVal hua_slice_get(HuaVal base, int64_t a, int64_t b, bool has_b) {
         int64_t end = has_b ? b : hua_text_len(base);
         return hua_text_slice(base, a, end);
     }
+    if (base.tag == HUA_BYTES) return hua_bytes_slice(base, a, has_b ? b : (base.as.y ? base.as.y->len : 0));
     int64_t len = base.as.l->len;
     int64_t end = has_b ? b : len;
     if (a < 0 || end < a || end > len) hua_fault("R803", "list slice out of range");
@@ -654,6 +666,7 @@ int64_t hua_any_len(HuaVal v) {
     if (v.tag == HUA_TEXT) return hua_text_len(v);
     if (v.tag == HUA_MAP) return hua_map_len(v);
     if (v.tag == HUA_LIST && v.as.l) return hua_list_len(v);
+    if (v.tag == HUA_BYTES) return v.as.y ? v.as.y->len : 0;
     if (v.tag == HUA_INT || v.tag == HUA_FLOAT || v.tag == HUA_BOOL) hua_tag_fault("a list, map or Text", v);
     return 0;
 }
@@ -669,6 +682,7 @@ bool hua_any_contains(HuaVal c, HuaVal x) {
 HuaVal hua_any_get(HuaVal c, HuaVal k) {
     if (c.tag == HUA_CAP && c.as.cap && c.as.cap->kind == CAP_HTTP) return hua_http_get(c, k);
     if (c.tag == HUA_MAP) return hua_map_get(c, k);
+    if (c.tag == HUA_BYTES) { NEED_INT(k); return hua_bytes_get(c, k.as.i); }
     return hua_list_get(c, k.as.i);
 }
 
@@ -806,6 +820,9 @@ HuaVal hua_own(HuaVal v) {
         case HUA_CAP:
             if (v.as.cap && v.as.cap->rc > 0) v.as.cap->rc++;
             return v;
+        case HUA_BYTES:
+            if (v.as.y && v.as.y->rc > 0) v.as.y->rc++;
+            return v;
     }
     return v;
 }
@@ -912,6 +929,9 @@ void hua_drop(HuaVal v) {
             }
             return;
         }
+        case HUA_BYTES:
+            if (v.as.y && v.as.y->rc > 0 && --v.as.y->rc == 0) xfree(v.as.y);
+            return;
     }
 }
 
@@ -1008,6 +1028,10 @@ static void mark_immortal_inner(HuaVal* v) {
                 mark_cap_box(c->fake_jobs);
                 mark_cap_box(c->fake_dialogs);
             }
+            v->flags |= HUA_IMMORTAL;
+            return;
+        case HUA_BYTES:
+            if (v->as.y && v->as.y->rc > 0) { v->as.y->rc = -1; g_immortal_allocs += 1; }
             v->flags |= HUA_IMMORTAL;
             return;
     }
@@ -1148,6 +1172,8 @@ bool hua_eq(HuaVal a, HuaVal b) {
             return true;
         case HUA_CAP:
             return a.as.cap == b.as.cap;
+        case HUA_BYTES:
+            return a.as.y->len == b.as.y->len && memcmp(a.as.y->data, b.as.y->data, (size_t)a.as.y->len) == 0;
     }
     return false;
 }
@@ -1248,6 +1274,18 @@ static void show_val(SB* sb, HuaVal v, bool top_level) {
         case HUA_CAP:
             sb_str(sb, "<capability>");
             break;
+        case HUA_BYTES: {
+            static const char HX[] = "0123456789abcdef";
+            sb_str(sb, "Bytes(");
+            if (v.as.y) {
+                for (int64_t i = 0; i < v.as.y->len; i++) {
+                    char two[2] = { HX[v.as.y->data[i] >> 4], HX[v.as.y->data[i] & 15] };
+                    sb_append(sb, two, 2);
+                }
+            }
+            sb_str(sb, ")");
+            break;
+        }
     }
 }
 
@@ -2352,7 +2390,7 @@ void hua_sys_warn(HuaVal v) {
 }
 
 /* `orig` is the path the program gave (what an error names); `path` is where the bytes really are */
-static HuaVal sys_read_as(HuaVal path, HuaVal orig) {
+static HuaVal sys_read_impl(HuaVal path, HuaVal orig, bool as_bytes) {
 #ifndef _WIN32
     {   /* a folder is not a file: the same NotFound that Windows gives */
         struct stat st0;
@@ -2395,6 +2433,11 @@ static HuaVal sys_read_as(HuaVal path, HuaVal orig) {
         const char* fn[2] = { "path", "reason" };
         return hua_fail(hua_data("fs.Failed", 3, 2, fn, fv, NULL));
     }
+    if (as_bytes) {   /* the file as it is: no BOM removal, NUL bytes kept */
+        HuaVal ob = hua_pass(hua_bytes_n(buf, rd));
+        xfree(buf);
+        return ob;
+    }
     const char* text_start = buf;
     if (rd >= 3 && (unsigned char)buf[0] == 0xEF && (unsigned char)buf[1] == 0xBB && (unsigned char)buf[2] == 0xBF) {
         text_start = buf + 3;
@@ -2411,17 +2454,18 @@ static HuaVal sys_read_as(HuaVal path, HuaVal orig) {
     return out;
 }
 
+static HuaVal sys_read_as(HuaVal path, HuaVal orig) { return sys_read_impl(path, orig, false); }
+
 HuaVal hua_sys_read(HuaVal path) { return sys_read_as(path, path); }
 
-static HuaVal sys_write_as(HuaVal path, HuaVal content, HuaVal orig) {
+static HuaVal sys_write_raw(HuaVal path, const void* data, size_t want, HuaVal orig) {
     FILE* f = rt_fopen(path.as.t, "wb");
     if (!f) {
         HuaVal fv[2] = { orig, hua_text("cannot write file") };
         const char* fn[2] = { "path", "reason" };
         return hua_fail(hua_data("fs.Failed", 3, 2, fn, fv, NULL));
     }
-    size_t want = strlen(content.as.t);
-    bool wok = fwrite(content.as.t, 1, want, f) == want && fflush(f) == 0 && !ferror(f);
+    bool wok = (want == 0 || fwrite(data, 1, want, f) == want) && fflush(f) == 0 && !ferror(f);
     if (fclose(f) != 0) wok = false;
     if (!wok) {   /* the file was opened (and so truncated) by this call; it is left as it is, nothing else is touched */
         HuaVal fv[2] = { orig, hua_text("cannot write to the file (disk full?)") };
@@ -2429,6 +2473,10 @@ static HuaVal sys_write_as(HuaVal path, HuaVal content, HuaVal orig) {
         return hua_fail(hua_data("fs.Failed", 3, 2, fn, fv, NULL));
     }
     return hua_pass(hua_nothing());
+}
+
+static HuaVal sys_write_as(HuaVal path, HuaVal content, HuaVal orig) {
+    return sys_write_raw(path, content.as.t, strlen(content.as.t), orig);
 }
 
 HuaVal hua_sys_write(HuaVal path, HuaVal content) { return sys_write_as(path, content, path); }
@@ -2746,7 +2794,31 @@ static HuaVal ffs_read(HuaVal* mpp, const char* full, HuaVal orig) {
     FfsPath c = ffs_canon(*mpp, full, true);
     HuaVal r;
     if (c.bad || c.slash || !ffs_file(*mpp, c.p)) r = ffs_fail_path("fs.NotFound", orig);
-    else r = hua_pass(*hua_map_get(*mpp, hua_text(c.p)).as.opt.inner);
+    else {
+        HuaVal stored = *hua_map_get(*mpp, hua_text(c.p)).as.opt.inner;
+        if (stored.tag == HUA_BYTES) {   /* written with write_bytes: text only when it has no NUL byte (as on the real disk) */
+            const unsigned char* d = stored.as.y ? stored.as.y->data : (const unsigned char*)"";
+            size_t n = stored.as.y ? (size_t)stored.as.y->len : 0;
+            if (n > 0 && memchr(d, 0, n)) r = ffs_failed(orig, "the file contains a NUL byte");
+            else {
+                if (n >= 3 && d[0] == 0xEF && d[1] == 0xBB && d[2] == 0xBF) { d += 3; n -= 3; }
+                r = hua_pass(hua_text_n((const char*)d, n));
+            }
+        } else r = hua_pass(stored);
+    }
+    xfree(c.p);
+    return r;
+}
+
+static HuaVal ffs_read_bytes(HuaVal* mpp, const char* full, HuaVal orig) {
+    FfsPath c = ffs_canon(*mpp, full, true);
+    HuaVal r;
+    if (c.bad || c.slash || !ffs_file(*mpp, c.p)) r = ffs_fail_path("fs.NotFound", orig);
+    else {
+        HuaVal stored = *hua_map_get(*mpp, hua_text(c.p)).as.opt.inner;
+        if (stored.tag == HUA_BYTES) r = hua_pass(stored);
+        else r = hua_pass(hua_bytes_of_text(stored));
+    }
     xfree(c.p);
     return r;
 }
@@ -3069,6 +3141,30 @@ HuaVal hua_cap_write(HuaVal cap, HuaVal path, HuaVal content) {
     if (den) return fs_denied(path);
     if (cap.as.cap->fake_files) return ffs_write(cap.as.cap->fake_files, full.as.t, content, path);
     return sys_write_as(full, content, path);
+}
+
+HuaVal hua_cap_read_bytes(HuaVal cap, HuaVal path) {
+    if (cap.tag != HUA_CAP) return sys_read_impl(path, path, true);
+    bool den = false;
+    HuaVal full = cap_join(cap, path.as.t, &den);
+    if (den) return fs_denied(path);
+    if (cap.as.cap->fake_files) return ffs_read_bytes(cap.as.cap->fake_files, full.as.t, path);
+    return sys_read_impl(full, path, true);
+}
+
+HuaVal hua_cap_write_bytes(HuaVal cap, HuaVal path, HuaVal content) {
+    NEED_BYTES(content);
+    if (cap.tag != HUA_CAP) return sys_write_raw(path, content.as.y->data, (size_t)content.as.y->len, path);
+    if (cap.as.cap->read_only) {
+        HuaVal fv[1] = { path };
+        const char* fn[1] = { "path" };
+        return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
+    }
+    bool den = false;
+    HuaVal full = cap_join(cap, path.as.t, &den);
+    if (den) return fs_denied(path);
+    if (cap.as.cap->fake_files) return ffs_write(cap.as.cap->fake_files, full.as.t, content, path);
+    return sys_write_raw(full, content.as.y->data, (size_t)content.as.y->len, path);
 }
 
 HuaVal hua_cap_exists(HuaVal cap, HuaVal path) {
@@ -3785,6 +3881,7 @@ static void emit_json_val(SB* sb, HuaVal v) {
                 if (v.as.d->is_variant) sb_str(sb, "}");
             }
             break;
+        case HUA_BYTES: hua_fault("R813", "json.emit cannot encode Bytes; encode it first with base64.encode(b)"); break;
         default: sb_str(sb, "null"); break;
     }
 }
@@ -3903,6 +4000,12 @@ static int cmp_hua_val(HuaVal a, HuaVal b) {
     }
     if (a.tag == HUA_BOOL && b.tag == HUA_BOOL) {
         return ((int)a.as.b - (int)b.as.b);
+    }
+    if (a.tag == HUA_BYTES && b.tag == HUA_BYTES) {
+        int64_t n = a.as.y->len < b.as.y->len ? a.as.y->len : b.as.y->len;
+        int r = n > 0 ? memcmp(a.as.y->data, b.as.y->data, (size_t)n) : 0;
+        if (r != 0) return r < 0 ? -1 : 1;
+        return a.as.y->len < b.as.y->len ? -1 : (a.as.y->len > b.as.y->len ? 1 : 0);
     }
     return 0;
 }
@@ -4793,6 +4896,7 @@ static const char* shape_kind(HuaVal v) {
         case HUA_TEXT: return "Text";
         case HUA_LIST: return "a list";
         case HUA_MAP: return "an object";
+        case HUA_BYTES: return "Bytes";
         default: return "another kind of value";
     }
 }
@@ -7579,6 +7683,7 @@ static void h_sha512(const uint8_t* m, size_t n, uint8_t out[64]) {
 static HuaVal h_digest(HuaVal txt, int which) {
     const char* s = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
     size_t n = strlen(s);
+    if (txt.tag == HUA_BYTES && txt.as.y) { s = (const char*)txt.as.y->data; n = (size_t)txt.as.y->len; }
     uint8_t d[64]; size_t dn;
     if (which == 1) { h_sha1((const uint8_t*)s, n, d); dn = 20; }
     else if (which == 256) { h_sha256((const uint8_t*)s, n, d); dn = 32; }
@@ -7602,6 +7707,7 @@ static const char B64A[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
 HuaVal hua_base64_encode(HuaVal txt) {
     const unsigned char* s = (const unsigned char*)((txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "");
     size_t n = strlen((const char*)s);
+    if (txt.tag == HUA_BYTES && txt.as.y) { s = txt.as.y->data; n = (size_t)txt.as.y->len; }
     SB sb = {0};
     for (size_t i = 0; i < n; i += 3) {
         uint32_t v = (uint32_t)s[i] << 16;
@@ -7639,8 +7745,8 @@ static bool b64_valid_utf8(const unsigned char* s, size_t n) {
     return true;
 }
 
-HuaVal hua_base64_decode(HuaVal txt) {
-    const char* s = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
+/* The bytes of a base64 text (whitespace ignored), or NULL when it is not valid base64. The caller frees *out (xfree). */
+static unsigned char* b64_decode_raw(const char* s, size_t* out_n) {
     unsigned char* out = (unsigned char*)xmalloc(strlen(s) / 4 * 3 + 4);
     size_t on = 0;
     uint32_t acc = 0; int bits = 0, pad = 0;
@@ -7648,19 +7754,128 @@ HuaVal hua_base64_decode(HuaVal txt) {
         char c = *p;
         if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
         if (c == '=') { pad++; continue; }
-        if (pad) { xfree(out); return hua_absent(); }
+        if (pad) { xfree(out); return NULL; }
         const char* q = strchr(B64A, c);
-        if (!q || !c) { xfree(out); return hua_absent(); }
+        if (!q || !c) { xfree(out); return NULL; }
         acc = (acc << 6) | (uint32_t)(q - B64A);
         bits += 6;
         if (bits >= 8) { bits -= 8; out[on++] = (unsigned char)((acc >> bits) & 0xFF); }
     }
-    if (pad > 2 || (bits != 0 && (acc & ((1u << bits) - 1)) != 0) || (bits == 6)) { xfree(out); return hua_absent(); }
+    if (pad > 2 || (bits != 0 && (acc & ((1u << bits) - 1)) != 0) || (bits == 6)) { xfree(out); return NULL; }
+    *out_n = on;
+    return out;
+}
+
+HuaVal hua_base64_decode(HuaVal txt) {
+    const char* s = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
+    size_t on = 0;
+    unsigned char* out = b64_decode_raw(s, &on);
+    if (!out) return hua_absent();
     if (!b64_valid_utf8(out, on)) { xfree(out); return hua_absent(); }
     out[on] = 0;
     HuaVal r = hua_hold(hua_text((const char*)out));
     xfree(out);
     return r;
+}
+
+/* base64.decode_bytes(text): the decoded Bytes (any byte values, NUL included), or Absent when the input is not valid base64 */
+HuaVal hua_base64_decode_bytes(HuaVal txt) {
+    NEED_TEXT(txt);
+    size_t on = 0;
+    unsigned char* out = b64_decode_raw(txt.as.t, &on);
+    if (!out) return hua_absent();
+    HuaVal r = hua_hold(hua_bytes_n(out, on));
+    xfree(out);
+    return r;
+}
+
+/* ---------------------------------------------------------------- Bytes
+   An immutable run of bytes (HuaBytes: rc, len, data). Never changed in place; every operation makes a new value. */
+HuaVal hua_bytes_n(const void* p, size_t n) {
+    HuaBytes* y = (HuaBytes*)xmalloc(sizeof(HuaBytes) + n + 1);
+    y->rc = 1;
+    y->len = (int64_t)n;
+    if (n > 0 && p) memcpy(y->data, p, n);
+    y->data[n] = 0;
+    HuaVal v = {0};
+    v.tag = HUA_BYTES;
+    v.as.y = y;
+    return hua_track(v);
+}
+
+HuaVal hua_bytes_of_text(HuaVal t) {
+    NEED_TEXT(t);
+    return hua_bytes_n(t.as.t, strlen(t.as.t));
+}
+
+/* Bytes(x) where the static type of x was unknown: a Text gives Bytes, a list gives Bytes? */
+HuaVal hua_bytes_make(HuaVal v) {
+    if (v.tag == HUA_TEXT) return hua_bytes_of_text(v);
+    if (v.tag == HUA_LIST) return hua_bytes_of_list(v);
+    hua_tag_fault("Text or a list", v);
+    return hua_nothing();
+}
+
+HuaVal hua_bytes_of_list(HuaVal l) {
+    NEED_LIST(l);
+    int64_t n = l.as.l->len;
+    unsigned char* buf = (unsigned char*)xmalloc((size_t)n + 1);
+    for (int64_t i = 0; i < n; i++) {
+        HuaVal it = l.as.l->items[i];
+        if (it.tag != HUA_INT) { xfree(buf); hua_tag_fault("Int", it); }
+        if (it.as.i < 0 || it.as.i > 255) { xfree(buf); return hua_absent(); }
+        buf[i] = (unsigned char)it.as.i;
+    }
+    HuaVal r = hua_hold(hua_bytes_n(buf, (size_t)n));
+    xfree(buf);
+    return r;
+}
+
+/* Hold(text) when the bytes are valid UTF-8 with no NUL byte (Text cannot hold one), otherwise Absent */
+HuaVal hua_bytes_as_text(HuaVal b) {
+    NEED_BYTES(b);
+    if (!b64_valid_utf8(b.as.y->data, (size_t)b.as.y->len)) return hua_absent();
+    return hua_hold(hua_text_n((const char*)b.as.y->data, (size_t)b.as.y->len));
+}
+
+HuaVal hua_bytes_to_list(HuaVal b) {
+    NEED_BYTES(b);
+    HuaVal out = hua_list_new();
+    for (int64_t i = 0; i < b.as.y->len; i++) hua_list_add(&out, hua_int(b.as.y->data[i]));
+    return out;
+}
+
+HuaVal hua_bytes_concat(HuaVal a, HuaVal b) {
+    NEED_BYTES(a); NEED_BYTES(b);
+    size_t na = (size_t)a.as.y->len, nb = (size_t)b.as.y->len;
+    HuaBytes* y = (HuaBytes*)xmalloc(sizeof(HuaBytes) + na + nb + 1);
+    y->rc = 1;
+    y->len = (int64_t)(na + nb);
+    memcpy(y->data, a.as.y->data, na);
+    memcpy(y->data + na, b.as.y->data, nb);
+    y->data[na + nb] = 0;
+    HuaVal v = {0};
+    v.tag = HUA_BYTES;
+    v.as.y = y;
+    return hua_track(v);
+}
+
+HuaVal hua_bytes_at(HuaVal b, int64_t i) {
+    NEED_BYTES(b);
+    if (i < 0 || i >= b.as.y->len) hua_fault("R803", "bytes index out of range");
+    return hua_int(b.as.y->data[i]);
+}
+
+HuaVal hua_bytes_get(HuaVal b, int64_t i) {
+    NEED_BYTES(b);
+    if (i < 0 || i >= b.as.y->len) return hua_absent();
+    return hua_hold(hua_int(b.as.y->data[i]));
+}
+
+HuaVal hua_bytes_slice(HuaVal b, int64_t a, int64_t end) {
+    NEED_BYTES(b);
+    if (a < 0 || end < a || end > b.as.y->len) hua_fault("R803", "bytes slice out of range");
+    return hua_bytes_n(b.as.y->data + a, (size_t)(end - a));
 }
 
 /* ---------------------------------------------------------------- zip

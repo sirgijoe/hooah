@@ -1,0 +1,49 @@
+// bytes_hash_b64.hua: hash.* and base64.encode take Text or Bytes (same digest for the same bytes);
+// base64.decode_bytes gives any bytes back, NUL included; base64.decode (Text) still refuses what is not text.
+use hash
+use base64
+
+rule _b(xs [Int]) Bytes
+    Bytes(xs).or(Bytes(""))
+end
+
+>> hash.sha256(Bytes("abc")) == hash.sha256("abc")
+>> hash.sha1(Bytes("abc")) == hash.sha1("abc")
+>> hash.sha512(Bytes("abc")) == hash.sha512("abc")
+>> hash.sha256(Bytes("")) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+>> hash.sha256(Bytes("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+>> hash.sha256(_b([0])) != hash.sha256(Bytes(""))
+>> hash.sha256(_b([0, 0])) != hash.sha256(_b([0]))
+>> base64.encode(Bytes("abc")) == base64.encode("abc")
+>> base64.encode(Bytes("abc")) == "YWJj"
+>> base64.encode(_b([0, 255, 0])) == "AP8A"
+>> base64.encode(Bytes("")) == ""
+>> base64.decode_bytes("YWJj") == Hold(Bytes("abc"))
+>> base64.decode_bytes("AP8A") == Hold(_b([0, 255, 0]))
+>> base64.decode_bytes("") == Hold(Bytes(""))
+>> base64.decode_bytes("not base64!") == Absent
+>> base64.decode_bytes("AP8A") != Absent
+>> base64.decode("AP8A") == Absent
+>> base64.decode("YWJj") == Hold("abc")
+
+rule roundtrip(b Bytes) Bool
+    base64.decode_bytes(base64.encode(b)) == Hold(b)
+end
+
+>> roundtrip(_b([0, 1, 2, 253, 254, 255, 0]))
+>> roundtrip(Bytes(""))
+>> roundtrip(Bytes("héllo"))
+
+rule all_values() Bytes
+    xs = [Int]()
+    each i from 0..256
+        xs.add(i)
+    end
+    _b(xs)
+end
+
+>> roundtrip(all_values())
+
+rule main(sys)
+    sys.print(hash.sha256(Bytes("abc")))
+end

@@ -1,0 +1,6 @@
+// Bytes has no order: a list of Bytes cannot be sorted without a key.
+rule main(sys)
+    xs = [Bytes("b"), Bytes("a")]
+    ys = xs.sorted
+    sys.print(f"{ys.len}")
+end

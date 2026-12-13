@@ -1,0 +1,8 @@
+// Bytes has no order.
+rule main(sys)
+    a = Bytes("a")
+    b = Bytes("b")
+    if a < b
+        sys.print("less")
+    end
+end

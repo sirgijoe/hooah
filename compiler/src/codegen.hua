@@ -781,6 +781,9 @@ rule _want_macro(ty Text) Text
     if ty == "Bool"
         return "HUA_WANT_BOOL"
     end
+    if ty == "Bytes"
+        return "HUA_WANT_BYTES"
+    end
     if ty.starts_with("[") and ty.ends_with("]")
         return "HUA_WANT_LIST"
     end
@@ -833,6 +836,9 @@ rule _checked(ctx EmitCtx, vid Int, want Text, e Text) Text
     end
     if wm == "HUA_WANT_BOOL"
         return f"hua_want_bool({e})"
+    end
+    if wm == "HUA_WANT_BYTES"
+        return f"hua_want_bytes({e})"
     end
     if wm == "HUA_WANT_LIST" or wm == "HUA_WANT_MAP"
         return f"hua_check_shape({e}, \"{_esc_c(want)}\")"
@@ -1351,6 +1357,12 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     _ => _ = 0
                 end
             end
+            if bt == "Bytes" and fname == "as_text"
+                return f"hua_bytes_as_text({be})"
+            end
+            if bt == "Bytes" and fname == "to_list"
+                return f"hua_bytes_to_list({be})"
+            end
             if _has_data_field(ctx, bt, fname)
                 return f"hua_field_get({be}, \"{fname}\")"
             end
@@ -1466,6 +1478,16 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                 ast.EIdent(cname) =>
                     if cname == "Text" and args.len == 1
                         return f"hua_to_text({_emit_expr(ctx, args[0])})"
+                    end
+                    if cname == "Bytes" and args.len == 1 and not _is_choice_variant(ctx.prog, cname)
+                        bat = ctx.prog.exprs[args[0]].ty
+                        if bat == "Text"
+                            return f"hua_bytes_of_text({_emit_expr(ctx, args[0])})"
+                        end
+                        if bat.starts_with("[")
+                            return f"hua_bytes_of_list({_emit_expr(ctx, args[0])})"
+                        end
+                        return f"hua_bytes_make({_emit_expr(ctx, args[0])})"
                     end
                     if cname == "Int" and args.len == 1
                         at = ctx.prog.exprs[args[0]].ty
@@ -1724,7 +1746,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             if bname == "ui" and mname == "tick" and args.len == 1
                                 return f"(hua_ui_tick(({_emit_expr(ctx, args[0])}).as.i), hua_nothing())"
                             end
-                            if bname == "base64" and mname in ["encode", "decode"] and args.len == 1
+                            if bname == "base64" and mname in ["encode", "decode", "decode_bytes"] and args.len == 1
                                 return f"hua_base64_{mname}({_emit_expr(ctx, args[0])})"
                             end
                             if bname == "hash" and mname in ["sha1", "sha256", "sha512"] and args.len == 1
@@ -1790,6 +1812,14 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             return f"hua_list_sorted(hua_map_keys({be}), false)"
                         end
                     end
+                    if sbt == "Bytes"
+                        if mname == "get" and args.len == 1
+                            return f"hua_bytes_get({be}, ({_emit_expr(ctx, args[0])}).as.i)"
+                        end
+                        if mname == "concat" and args.len == 1
+                            return f"hua_bytes_concat({be}, {_emit_expr(ctx, args[0])})"
+                        end
+                    end
                     if ctx.prog.exprs[base_id].ty == "jobs.Runner"
                         if mname == "copy" and args.len == 2
                             return f"hua_jobs_copy({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
@@ -1838,6 +1868,12 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     end
                     if mname == "read" and args.len == 1
                         return f"hua_cap_read({be}, {_emit_expr(ctx, args[0])})"
+                    end
+                    if mname == "read_bytes" and args.len == 1
+                        return f"hua_cap_read_bytes({be}, {_emit_expr(ctx, args[0])})"
+                    end
+                    if mname == "write_bytes" and args.len == 2
+                        return f"hua_cap_write_bytes({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                     end
                     if mname == "write" and args.len == 2
                         return f"hua_cap_write({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"

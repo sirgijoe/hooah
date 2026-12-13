@@ -1,0 +1,5 @@
+rule main(sys)
+    b = Bytes("abc")
+    n = b.len + 1
+    sys.out.print(f"{b[0..n]}")
+end

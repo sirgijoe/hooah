@@ -67,6 +67,8 @@ rule _call_hint(name Text) Text
         "abs" => " (write `x.abs`)"
         "input" => " (write `sys.read_line()`)"
         "set" => " (write `{Text}()` for an empty set, or `xs.to_set`)"
+        "bytes" => " (write `Bytes(x)` with a Text or an [Int])"
+        "bytearray" => " (write `Bytes(x)` with a Text or an [Int])"
         _ => ""
     end
 end
@@ -104,6 +106,8 @@ rule _method_hint(name Text) Text
         "intersection" => "use `.intersect(t)` on sets in Hooah"
         "is_some" => "use `.is_hold` or `when` in Hooah"
         "is_none" => "use `.is_absent` or `when` in Hooah"
+        "encode" => "use `Bytes(s)` for the bytes of a Text, or `base64.encode(x)` in Hooah"
+        "decode" => "use `b.as_text` to turn Bytes into Text, or `base64.decode(t)` in Hooah"
         "unwrap" => "use `when` or `.or(default)` in Hooah"
         "expect" => "use `when` or `.or(default)` in Hooah"
         _ => ""
@@ -281,7 +285,7 @@ rule _plain_nonnum(t Text) Bool
     if t.contains("!") or t.ends_with("?")
         return false
     end
-    t == "Text" or t == "Bool" or t.starts_with("[") or t.starts_with("{")
+    t == "Text" or t == "Bool" or t == "Bytes" or t.starts_with("[") or t.starts_with("{")
 end
 
 // A fully known plain type (no Option, Result, record or module type).
@@ -1253,6 +1257,9 @@ rule _recv_kind(bt Text) Text
     if bt == "Float"
         return "float"
     end
+    if bt == "Bytes"
+        return "bytes"
+    end
     if bt.ends_with("?") and _known_ty(bt) and not bt.contains("!")
         return "opt"
     end
@@ -1311,6 +1318,8 @@ rule _builtin_sig(kind Text, name Text) Text
         "list.last" => return "-"
         "list.sum" => return "-"
         "list.unique" => return "-"
+        "bytes.get" => return "I"
+        "bytes.concat" => return "Y"
         "map.get" => return "K"
         "map.remove" => return "K"
         "map.contains" => return "K"
@@ -1407,11 +1416,12 @@ rule _builtin_sig(kind Text, name Text) Text
         "mod:ai.fake" => return "TL"
         "mod:ai.Unavailable" => return "T"
         "mod:ai.BadReply" => return "T,T"
-        "mod:hash.sha1" => return "T"
-        "mod:hash.sha256" => return "T"
-        "mod:hash.sha512" => return "T"
-        "mod:base64.encode" => return "T"
+        "mod:hash.sha1" => return "TY"
+        "mod:hash.sha256" => return "TY"
+        "mod:hash.sha512" => return "TY"
+        "mod:base64.encode" => return "TY"
         "mod:base64.decode" => return "T"
+        "mod:base64.decode_bytes" => return "T"
         _ => _ = 0
     end
     ""
@@ -1421,6 +1431,8 @@ rule _fs_sig(name Text) Text
     when name
         "read" => return "T"
         "write" => return "T,T"
+        "read_bytes" => return "T"
+        "write_bytes" => return "T,Y"
         "append" => return "T,T"
         "append_text" => return "T,T"
         "exists" => return "T"
@@ -1460,6 +1472,8 @@ rule _cls_name(c Text) Text
         "M" => return "a map"
         "TL" => return "[Text]"
         "TM" => return "{Text: Text}"
+        "Y" => return "Bytes"
+        "TY" => return "Text or Bytes"
         "CR" => return "a list of rows"
         "DT" => return "time.DateTime"
         "ER" => return "an error value (Text, a record or a choice)"
@@ -1479,6 +1493,8 @@ rule _cls_ok(aty Text, cls Text, bt Text) Bool
     end
     when cls
         "T" => return aty == "Text"
+        "Y" => return aty == "Bytes"
+        "TY" => return aty == "Text" or aty == "Bytes"
         "I" => return aty == "Int"
         "N" => return aty == "Int" or aty == "Float"
         "A" => return true
@@ -1566,7 +1582,13 @@ rule _check_builtin(prog ast.ProgramAst, ln Int, bt Text, mname Text, args [Int]
         parts = chosen.split(",")
         each pi from 0..parts.len
             aty = prog.exprs[args[pi]].ty
-            if not _cls_ok(aty, parts[pi], bt)
+            if aty == "Bytes" and parts[pi] == "T" and kind in ["sys", "fs"] and mname in ["write", "append", "append_text", "replace"]
+                if mname == "write"
+                    prog.errors.add(f"line {ln}: `files.write` takes Text; to write Bytes use `files.write_bytes(p, b)`")
+                else
+                    prog.errors.add(f"line {ln}: `files.{mname}` takes Text and cannot add Bytes; read the file with `files.read_bytes(p)`, join with `.concat`, and write it back with `files.write_bytes(p, b)`")
+                end
+            else if not _cls_ok(aty, parts[pi], bt)
                 wrap_hint = ""
                 if parts[pi] in ["JL", "JM"]
                     wrap_hint = "; wrap each item (`json.Int(n)`)"
@@ -1828,6 +1850,47 @@ rule _jv_take(acc Text, want Text) Text
         "Bool" => return f"take the value out with `{acc}.as_bool` (a `Bool?`) or a `when` with `json.Bool(b) =>`"
         _ => return f"take the number out with `{acc}.as_int` (an `Int?`) or a `when` with `json.Int(n) =>`"
     end
+end
+
+// The hint added when a Bytes value is given to a Text slot (a rule argument): how to get the text out.
+rule _bytes_hint(prog ast.ProgramAst, aid Int, got Text, want Text) Text
+    if got != "Bytes" or want != "Text"
+        return ""
+    end
+    lb = _expr_label(prog, aid)
+    if lb == ""
+        lb = "b"
+    end
+    f"; `{lb}` is Bytes, not Text; convert it with `{lb}.as_text` (a `Text?`: Absent when the bytes are not valid UTF-8 text)"
+end
+
+// Does the type `t` hold Bytes anywhere inside it (a list, map, option, a record field or a choice payload)?
+rule _ty_has_bytes(env Env, t Text, depth Int) Bool
+    if depth > 4
+        return false
+    end
+    each w from t.words("[]{}:?!, ")
+        if w == "Bytes"
+            return true
+        end
+        if env.datas.contains(w)
+            each fd from env.datas[w].fields
+                if _ty_has_bytes(env, fd.ty, depth + 1)
+                    return true
+                end
+            end
+        end
+        if env.choices.contains(w)
+            each cv from env.choices[w].variants
+                each cf from cv.fields
+                    if _ty_has_bytes(env, cf.ty, depth + 1)
+                        return true
+                    end
+                end
+            end
+        end
+    end
+    false
 end
 
 // The hint added when a json.Value is given to a typed slot (a rule argument, a field, a returned value).
@@ -2333,6 +2396,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     hint = ""
                     if op == "+" and lt.starts_with("[") and rt.starts_with("[")
                         hint = "; use `.concat(other)` to join lists"
+                    else if op == "+" and lt == "Bytes" and rt == "Bytes"
+                        hint = "; use `.concat(other)` to join Bytes"
                     else if op == "*" and (lt == "Text" or rt == "Text")
                         hint = "; Hooah has no text repetition"
                     end
@@ -2350,6 +2415,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 if op in ["<", "<=", ">", ">="] and ((_is_opt(lt) and _known_ty(lt)) or (_is_opt(rt) and _known_ty(rt)) or lt.contains("!") or rt.contains("!"))
                     prog.errors.add(f"line {ln}: cannot compare {lt} with {rt} using `{op}`; an Option or Result has no order, unwrap it first (`.or(default)` or `when`)")
                 end
+                if op in ["<", "<=", ">", ">="] and (lt == "Bytes" or rt == "Bytes")
+                    prog.errors.add(f"line {ln}: Bytes has no order, so `{op}` cannot compare {lt} with {rt}; compare with `==` or read single bytes with `b[i]`")
+                end
                 if op in ["==", "!="] and _types_clash(lt, rt)
                     prog.errors.add(f"line {ln}: `{op}` compares {lt} with {rt}, which are never equal; compare values of the same type (convert one first, e.g. `Text(n)` or `Int(s)`)")
                 end
@@ -2362,7 +2430,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 if op in ["<", "<=", ">", ">="] and ((_is_set(lt) and lt.ends_with("}")) or (_is_set(rt) and rt.ends_with("}")))
                     prog.errors.add(f"line {ln}: a set has no order, so `{op}` cannot compare {lt} with {rt}; compare with `==` or test items with `in`")
                 end
-                if op in ["in", "not in"] and (rt == "Int" or rt == "Float" or rt == "Bool")
+                if op in ["in", "not in"] and (rt == "Int" or rt == "Float" or rt == "Bool" or rt == "Bytes")
                     prog.errors.add(f"line {ln}: `{op}` needs a list, map or Text on the right, found {rt}")
                 end
                 ty = "Bool"
@@ -2480,6 +2548,24 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                 prog.errors.add(f"line {ln}: `json.Value` has no field or property `.{fname}`; take the list, map or text first: `{acc_j}.as_list.or([]).{fname}`")
                             else
                                 prog.errors.add(f"line {ln}: `json.Value` has no field or property `.{fname}`; read it with `.as_int`, `.as_float`, `.as_text`, `.as_bool`, `.as_list`, `.as_map`, `.get(key)` or a `when`")
+                            end
+                    end
+                else if bt == "Bytes"
+                    when fname
+                        "len" => ty = "Int"
+                        "is_empty" => ty = "Bool"
+                        "as_text" => ty = "Text?"
+                        "to_list" => ty = "[Int]"
+                        "is_pass" => ty = "Bool"
+                        "is_fail" => ty = "Bool"
+                        "is_hold" => ty = "Bool"
+                        "is_absent" => ty = "Bool"
+                        _ =>
+                            bmh = _method_hint(fname)
+                            if bmh != ""
+                                prog.errors.add(f"line {ln}: `Bytes` has no field or property `.{fname}` ({bmh}); it has `.len`, `.is_empty`, `.as_text`, `.to_list`, `.get(i)`, `.concat(b)`, `b[i]` and `b[a..b]`")
+                            else
+                                prog.errors.add(f"line {ln}: `Bytes` has no field or property `.{fname}`; it has `.len`, `.is_empty`, `.as_text`, `.to_list`, `.get(i)`, `.concat(b)`, `b[i]` and `b[a..b]`")
                             end
                     end
                 else if bt == "http.Response"
@@ -2601,7 +2687,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             else if bt.starts_with("[") and _known_ty(bt) and _known_ty(prog.exprs[idx_id].ty) and not (prog.exprs[idx_id].ty in ["Int", "Float"])
                 prog.errors.add(f"line {ln}: a list index must be Int, found {prog.exprs[idx_id].ty}")
             end
-            if _is_map(bt)
+            if bt == "Bytes" and _known_ty(prog.exprs[idx_id].ty) and prog.exprs[idx_id].ty != "Int" and prog.exprs[idx_id].ty != "Float"
+                prog.errors.add(f"line {ln}: a Bytes index must be Int, found {prog.exprs[idx_id].ty}")
+            end
+            if bt == "Bytes"
+                ty = "Int"
+            else if _is_map(bt)
                 ty = _map_val_type(bt)
             else
                 ty = _elem_type(bt)
@@ -2705,6 +2796,22 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             prog.errors.add(f"line {ln}: `Text(..)` takes 1 argument, found {args.len}")
                         end
                         ty = "Text"
+                    else if cname == "Bytes"
+                        if args.len != 1
+                            prog.errors.add(f"line {ln}: `Bytes(..)` takes 1 argument (a Text or an [Int]), found {args.len}")
+                            ty = "Bytes"
+                        else
+                            bay = prog.exprs[args[0]].ty
+                            ty = "?"
+                            if bay == "Text"
+                                ty = "Bytes"
+                            else if bay == "[Int]" or bay == "[?]"
+                                ty = "Bytes?"
+                            else if _known_ty(bay)
+                                prog.errors.add(f"line {ln}: `Bytes(..)` takes Text or [Int], found {bay}")
+                                ty = "Bytes"
+                            end
+                        end
                     else if cname == "Pass"
                         if args.len != 1 and not env.datas.contains(cname) and not env.variant_to_choice.contains(cname)
                             prog.errors.add(f"line {ln}: `Pass(..)` takes 1 argument (the value; write `Pass(Nothing)` for none), found {args.len}")
@@ -2733,7 +2840,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                 aty = prog.exprs[args[ai]].ty
                                 pty = rd.params[ai].ty
                                 if not _type_compat(aty, pty)
-                                    prog.errors.add(f"line {ln}: argument `{rd.params[ai].name}` of `{cname}` expects {pty}, found {aty}{_jv_hint(aty, pty)}")
+                                    prog.errors.add(f"line {ln}: argument `{rd.params[ai].name}` of `{cname}` expects {pty}, found {aty}{_jv_hint(aty, pty)}{_bytes_hint(prog, args[ai], aty, pty)}")
                                 end
                             end
                         end
@@ -2859,7 +2966,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                             aty = prog.exprs[args[ai]].ty
                                             pty = mr.params[ai].ty
                                             if not _type_compat(aty, pty)
-                                                prog.errors.add(f"line {ln}: argument `{mr.params[ai].name}` of `{mname_mod}.{mname}` expects {pty}, found {aty}{_jv_hint(aty, pty)}")
+                                                prog.errors.add(f"line {ln}: argument `{mr.params[ai].name}` of `{mname_mod}.{mname}` expects {pty}, found {aty}{_jv_hint(aty, pty)}{_bytes_hint(prog, args[ai], aty, pty)}")
                                             end
                                         end
                                     end
@@ -2926,6 +3033,21 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         else
                             prog.errors.add(f"line {ln}: `json.Value` has no method `.{mname}(..)`; read it with `.as_int`, `.as_text`, `.as_list`, `.as_map` (and the rest), `.get(key)` or a `when`")
                         end
+                    else if bt == "Bytes"
+                        if mname == "get"
+                            ty = "Int?"
+                        else if mname == "concat"
+                            ty = "Bytes"
+                        else if mname in ["len", "is_empty", "as_text", "to_list"]
+                            prog.errors.add(f"line {ln}: `.{mname}` is a property; write it without parentheses")
+                        else
+                            bmh2 = _method_hint(mname)
+                            if bmh2 != ""
+                                prog.errors.add(f"line {ln}: `Bytes` has no method `.{mname}(..)` ({bmh2}); it has `.get(i)` and `.concat(b)`")
+                            else
+                                prog.errors.add(f"line {ln}: `Bytes` has no method `.{mname}(..)`; it has `.get(i)` and `.concat(b)`")
+                            end
+                        end
                     else if bt == "System" and mname in ["env", "read_line"]
                         ty = "Text?"
                     else if bt == "System" and mname == "app_dir" and args.len == 0
@@ -2954,6 +3076,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text"
                     else if bt == "StdMod:base64" and mname == "decode"
                         ty = "Text?"
+                    else if bt == "StdMod:base64" and mname == "decode_bytes"
+                        ty = "Bytes?"
                     else if bt == "StdMod:regex"
                         if mname == "matches"
                             ty = "Bool!regex.Error"
@@ -3016,8 +3140,14 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         if args.len == 1 and prog.exprs[args[0]].ty.contains("!")
                             prog.errors.add(f"line {ln}: `json.{mname}` cannot encode a result (`{prog.exprs[args[0]].ty}`); unwrap it with `?` or `when` first")
                         end
+                        if args.len == 1 and _ty_has_bytes(env, prog.exprs[args[0]].ty, 0)
+                            prog.errors.add(f"line {ln}: `json.{mname}` cannot encode Bytes; encode it first with `base64.encode(b)`")
+                        end
                         ty = "Text"
                     else if bt == "StdMod:json" and mname == "parse"
+                        if arg_names.len > args.len and _ty_has_bytes(env, arg_names[args.len], 0)
+                            prog.errors.add(f"line {ln}: `json.parse` cannot read Bytes; read the field as Text and decode it with `base64.decode_bytes(t)`")
+                        end
                         if arg_names.len > args.len
                             ty = arg_names[args.len]
                         else
@@ -3091,6 +3221,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = f"{_elem_type(prog.exprs[args[0]].ty)}?"
                     else if mname == "read" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read" or bt == "?")
                         ty = "Text!fs.Error"
+                    else if mname == "read_bytes" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read" or bt == "?")
+                        ty = "Bytes!fs.Error"
+                    else if mname == "write_bytes" and (bt == "System" or bt == "fs.Files" or bt == "?")
+                        ty = "Nothing!fs.Error"
                     else if mname == "replace" and args.len == 2 and (bt == "System" or bt == "fs.Files")
                         ty = "Nothing!fs.Error"
                     else if mname in ["write", "append", "append_text", "move", "make_dir", "unzip", "zip"] and (bt == "System" or bt == "fs.Files" or bt == "?")
@@ -3275,7 +3409,7 @@ rule _ty_class(t Text) Text
     if t == "Int" or t == "Float"
         return "num"
     end
-    if t == "Text" or t == "Bool"
+    if t == "Text" or t == "Bool" or t == "Bytes"
         return t
     end
     if t.starts_with("[") and not t.contains("!") and not t.ends_with("?")
@@ -3923,6 +4057,8 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                                             prog.errors.add(f"line {st.line}: this map holds {slot_v}, so `{op}` cannot use {vty}")
                                         end
                                     end
+                                else if bty == "Bytes"
+                                    prog.errors.add(f"line {st.line}: Bytes cannot be changed in place; build a new value with `.concat` or a slice")
                                 else if bty.starts_with("[") and _known_ty(bty)
                                     slot_e = _elem_type(bty)
                                     if op == "+=" and _plus_eq_hint(slot_e) != ""
@@ -4002,6 +4138,9 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
             ast.SEach(vname, iter, b) =>
                 prog = _check_expr(prog, env, iter, "")
                 prog = _plain_use(prog, env, iter, st.line, "each", vname)
+                if prog.exprs[iter].ty == "Bytes"
+                    prog.errors.add(f"line {st.line}: `each` cannot walk Bytes; write `each i from 0..b.len` and read `b[i]`")
+                end
                 if vname != "_" and env.names.contains(vname)
                     prog.errors.add(f"line {st.line}: loop variable `{vname}` has the same name as a variable already in scope; use another name")
                 end
@@ -4102,9 +4241,9 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
         seen_d.add(d.name)
     end
     // a type, choice or variant may not take the name of a built-in type or of `Pass`, `Fail`, `Hold`, `Absent`
-    reserved = ["Int", "Float", "Bool", "Text", "Nothing", "Hold", "Absent", "Pass", "Fail", "System"]
+    reserved = ["Int", "Float", "Bool", "Text", "Bytes", "Nothing", "Hold", "Absent", "Pass", "Fail", "System"]
     each dr from prog.datas
-        if dr.name in ["Int", "Float", "Bool", "Text", "Nothing", "System"]
+        if dr.name in ["Int", "Float", "Bool", "Text", "Bytes", "Nothing", "System"]
             prog.errors.add(f"line {dr.line}: `{dr.name}` is a built-in name and cannot name a data type; choose another name")
         else if (dr.name in ["Pass", "Fail", "Hold"] and dr.fields.len == 1) or (dr.name == "Absent" and dr.fields.len == 0)
             prog.errors.add(f"line {dr.line}: a data type named `{dr.name}` with that many fields cannot be told from the built-in `{dr.name}`; choose another name")

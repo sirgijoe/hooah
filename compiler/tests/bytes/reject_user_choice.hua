@@ -1,0 +1,9 @@
+// Bytes is a reserved name for a choice, too.
+choice Bytes
+    One
+    Two
+end
+
+rule main(sys)
+    sys.print("x")
+end

@@ -1,0 +1,5 @@
+// bytearray(..) is not Hooah; the message names Bytes(..).
+rule main(sys)
+    b = bytearray("abc")
+    sys.print("x")
+end

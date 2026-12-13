@@ -1,0 +1,5 @@
+// a Bytes index must be Int.
+rule main(sys)
+    b = Bytes("abc")
+    sys.print(f"{b["a"]}")
+end

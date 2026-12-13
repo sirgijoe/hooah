@@ -1,0 +1,6 @@
+// a variable keeps one type: Text then Bytes is refused.
+rule main(sys)
+    s = "abc"
+    s = Bytes("abc")
+    sys.print("x")
+end

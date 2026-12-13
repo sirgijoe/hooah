@@ -1,0 +1,5 @@
+// Bytes has no .hex.
+rule main(sys)
+    b = Bytes("abc")
+    sys.print(b.hex)
+end

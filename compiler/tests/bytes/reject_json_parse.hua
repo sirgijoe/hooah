@@ -1,0 +1,10 @@
+// json.parse<T> cannot build a Bytes field.
+data Blob
+    name Text
+    body Bytes
+end
+
+rule main(sys)
+    r = json.parse<Blob>("{}")
+    sys.print(f"{r.is_pass}")
+end

@@ -1,0 +1,4 @@
+// hash.* take Text or Bytes.
+rule main(sys)
+    sys.print(hash.sha256(5))
+end

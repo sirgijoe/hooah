@@ -19,6 +19,8 @@ chk pad_start_huge "fault[R809]: text too long"
 chk range_huge "fault[R809]: range too large"
 chk r813_first_use_len "fault[R813]: expected a list, map or Text, found Int"
 chk r813_first_use_param "fault[R813]: expected Int, found Text"
+chk bytes_index_range "fault[R803]: bytes index out of range"
+chk bytes_slice_range "fault[R803]: bytes slice out of range"
 # a program that must run to the end and print this text (exit 0)
 chk_ok() {
     out=$("$ROOT/hua.sh" run "$D/$1.hua" 2>&1); rc=$?
@@ -33,4 +35,5 @@ chk_ok regex_bad_range "regex_bad_range ok: repeat range is backwards"
 chk_ok unzip_atomic "unzip_atomic ok"
 chk_ok read_nul "read_nul ok"
 chk_ok scoped_denied "scoped_denied ok"
+chk_ok bytes_real_file "bytes_real_file ok"
 exit $bad

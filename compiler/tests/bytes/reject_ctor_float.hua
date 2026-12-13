@@ -1,0 +1,5 @@
+// Bytes(..) takes Text or [Int].
+rule main(sys)
+    b = Bytes(1.5)
+    sys.print(f"{b}")
+end
