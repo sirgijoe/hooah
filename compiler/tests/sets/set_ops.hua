@@ -1,0 +1,30 @@
+// union keeps the left's order then new items of the right; intersect and minus keep the left's order
+>> {3, 1, 2}.union({5, 1, 4}).to_list == [3, 1, 2, 5, 4]
+>> {3, 1, 2}.intersect({2, 9, 3}).to_list == [3, 2]
+>> {3, 1, 2}.minus({1}).to_list == [3, 2]
+>> {"a"}.union({Text}()) == {"a"}
+>> {"a", "b"}.intersect({Text}()).is_empty
+>> {"a", "b"}.minus({"a", "b"}).is_empty
+
+rule seen_twice(xs [Text]) {Text}
+    seen = {Text}()
+    twice = {Text}()
+    each x from xs
+        if x in seen
+            twice.add(x)
+        end
+        seen.add(x)
+    end
+    twice
+end
+
+>> seen_twice(["a", "b", "a", "c", "b", "a"]).to_list == ["a", "b"]
+
+rule main(sys)
+    a = {1, 2, 3}
+    b = {2, 3, 4}
+    sys.print(Text(a.union(b)))
+    sys.print(Text(a.intersect(b)))
+    sys.print(Text(a.minus(b)))
+    sys.print(Text(a))
+end

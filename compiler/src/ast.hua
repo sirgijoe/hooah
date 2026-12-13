@@ -75,6 +75,7 @@ choice ExprKind
     EBinary(op Text, lhs Int, rhs Int)
     EChain(ops [Text], exprs [Int])
     ERange(lo Int, hi Int)
+    ESet(items [Int])
 end
 
 data ExprNode

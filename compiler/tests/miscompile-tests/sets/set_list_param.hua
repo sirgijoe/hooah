@@ -1,0 +1,6 @@
+rule total(xs [Int]) Int
+    xs.sum
+end
+rule main(sys)
+    sys.print(total({1, 2}))
+end

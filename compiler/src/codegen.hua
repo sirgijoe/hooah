@@ -386,6 +386,7 @@ rule _is_type_ctor_call(prog ast.ProgramAst, callee Int, args [Int]) Bool
     when prog.exprs[callee].kind
         ast.EList(_) => return true
         ast.EMap(_, _) => return true
+        ast.ESet(_) => return true
         _ => return false
     end
     false
@@ -467,6 +468,10 @@ rule _all_kids(prog ast.ProgramAst, id Int) [Int]
         ast.EList(items) =>
             each it from items
                 kids.add(it)
+            end
+        ast.ESet(set_items) =>
+            each sit from set_items
+                kids.add(sit)
             end
         ast.EMap(ks, vs) =>
             each k from ks
@@ -553,6 +558,7 @@ rule _order_kids(prog ast.ProgramAst, id Int) [Int]
     when prog.exprs[id].kind
         ast.EFStr(_, _) => return _all_kids(prog, id)
         ast.EList(_) => return _all_kids(prog, id)
+        ast.ESet(_) => return _all_kids(prog, id)
         ast.ECall(_, _, _) => return _all_kids(prog, id)
         ast.EIndex(_, _) => return _all_kids(prog, id)
         ast.ESlice(sb, ss, se) =>
@@ -694,6 +700,12 @@ rule _has_hoistable(prog ast.ProgramAst, id Int) Bool
                     return true
                 end
             end
+        ast.ESet(set_items) =>
+            each sit from set_items
+                if _has_hoistable(prog, sit)
+                    return true
+                end
+            end
         ast.EMap(ks, vs) =>
             each i from 0..ks.len
                 if _has_hoistable(prog, ks[i]) or _has_hoistable(prog, vs[i])
@@ -747,6 +759,15 @@ end
 
 // Runtime kind checks at the edges of typed code: a value that came from untyped JSON may be of any kind, so a rule
 // checks the kind of each parameter it receives and of the value it returns (R813 "expected Int, found Text").
+// A set type `{T}` never holds a `:`; `{K: V}` is a map (same test as the checker's).
+rule _is_set(t Text) Bool
+    t.starts_with("{") and not t.contains(":")
+end
+
+rule _is_map(t Text) Bool
+    t.starts_with("{") and not _is_set(t)
+end
+
 rule _want_macro(ty Text) Text
     if ty == "Int"
         return "HUA_WANT_INT"
@@ -1011,6 +1032,14 @@ rule _hoist_expr_stmts(ctx EmitCtx, id Int, indent Text, allow_return Bool) Hois
                 pre += sub.pre
             end
             return HoistRes(pre, ctx)
+        ast.ESet(set_items) =>
+            pre = ""
+            each sit from set_items
+                sub = _hoist_expr_stmts(ctx, sit, indent, allow_return)
+                ctx = sub.ctx
+                pre += sub.pre
+            end
+            return HoistRes(pre, ctx)
         ast.EMap(ks, vs) =>
             pre = ""
             each i from 0..ks.len
@@ -1140,6 +1169,13 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
             end
             joined = args.join(", ")
             f"hua_list_of({items.len}LL, {joined})"
+        ast.ESet(set_items) =>
+            sargs = [Text]()
+            each sit from set_items
+                sargs.add(_emit_expr(ctx, sit))
+            end
+            sjoined = sargs.join(", ")
+            f"hua_set_of({set_items.len}LL, {sjoined})"
         ast.EMap(ks, vs) =>
             if ks.len == 0
                 return "hua_map_new()"
@@ -1359,6 +1395,15 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
             end
             if fname == "char"
                 return f"hua_int_char({be})"
+            end
+            if _is_set(bt) and (fname == "to_list" or fname == "sorted")
+                if fname == "sorted"
+                    return f"hua_list_sorted(hua_map_keys({be}), false)"
+                end
+                return f"hua_map_keys({be})"
+            end
+            if fname == "to_set"
+                return f"hua_list_to_set({be})"
             end
             if fname == "keys"
                 return f"hua_map_keys({be})"
@@ -1727,6 +1772,24 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                         _ => _ = 0
                     end
                     be = _emit_expr(ctx, base_id)
+                    sbt = ctx.prog.exprs[base_id].ty
+                    if _is_set(sbt) and sbt.ends_with("}")
+                        if mname in ["add", "remove"] and args.len == 1
+                            sbp = _emit_lval_ptr(ctx, base_id)
+                            if sbp != ""
+                                return f"(hua_pend_push({_emit_expr(ctx, args[0])}), hua_set_{mname}_pend({sbp}))"
+                            end
+                        end
+                        if mname in ["union", "intersect", "minus"] and args.len == 1
+                            return f"hua_set_{mname}({be}, {_emit_expr(ctx, args[0])})"
+                        end
+                        if mname == "sorted"
+                            if args.len == 1
+                                return f"hua_list_sorted(hua_map_keys({be}), true)"
+                            end
+                            return f"hua_list_sorted(hua_map_keys({be}), false)"
+                        end
+                    end
                     if ctx.prog.exprs[base_id].ty == "jobs.Runner"
                         if mname == "copy" and args.len == 2
                             return f"hua_jobs_copy({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
@@ -1795,7 +1858,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                         return f"hua_cap_append_text({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                     end
                     if mname == "remove" and args.len == 1
-                        if ctx.prog.exprs[base_id].ty.starts_with("{")
+                        if _is_map(ctx.prog.exprs[base_id].ty)
                             bp = _emit_lval_ptr(ctx, base_id)
                             if bp != ""
                                 return f"(hua_pend_push({_emit_expr(ctx, args[0])}), hua_map_remove_pend({bp}))"
@@ -2044,6 +2107,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     "hua_nothing()"
                 ast.EList(_) => "hua_list_new()"
                 ast.EMap(_, _) => "hua_map_new()"
+                ast.ESet(_) => "hua_set_new()"
                 _ => "hua_nothing()"
             end
     end

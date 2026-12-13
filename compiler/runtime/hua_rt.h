@@ -119,6 +119,7 @@ struct HuaMap {
     int64_t* buckets;
     int64_t bucket_cap;
     int64_t used_slots;
+    bool is_set;   /* a set `{T}`: the items are the keys, every value is true */
 };
 
 /* Constructors & value helpers */
@@ -133,6 +134,14 @@ HuaVal hua_list_new(void);
 HuaVal hua_list_of(int64_t count, ...);
 HuaVal hua_map_new(void);
 HuaVal hua_map_of(int64_t count, ...);
+HuaVal hua_set_new(void);
+HuaVal hua_set_of(int64_t count, ...);
+HuaVal hua_set_add_pend(HuaVal* s);
+HuaVal hua_set_remove_pend(HuaVal* s);
+HuaVal hua_list_to_set(HuaVal l);
+HuaVal hua_set_union(HuaVal a, HuaVal b);
+HuaVal hua_set_intersect(HuaVal a, HuaVal b);
+HuaVal hua_set_minus(HuaVal a, HuaVal b);
 HuaVal hua_range(int64_t lo, int64_t hi);
 HuaVal hua_absent(void);
 HuaVal hua_hold(HuaVal v);

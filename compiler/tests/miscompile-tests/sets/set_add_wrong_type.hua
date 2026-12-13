@@ -1,0 +1,5 @@
+rule main(sys)
+    s = {"a", "b"}
+    s.add(3)
+    sys.print(s)
+end

@@ -1,0 +1,7 @@
+rule big(n Int) Bool
+    n > 1
+end
+rule main(sys)
+    s = {1, 2, 3}
+    sys.print(s.keep(big))
+end

@@ -1,0 +1,7 @@
+rule key(n Int) Int
+    0 - n
+end
+rule main(sys)
+    s = {1, 2, 3}
+    sys.print(s.sorted(key))
+end

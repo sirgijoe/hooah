@@ -1,0 +1,7 @@
+rule mk() {Int}
+    {1}
+end
+rule main(sys)
+    mk().add(2)
+    sys.print(0)
+end

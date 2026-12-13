@@ -1,0 +1,5 @@
+rule main(sys)
+    s = {"a"}
+    xs = ["b"]
+    sys.print(s.union(xs))
+end

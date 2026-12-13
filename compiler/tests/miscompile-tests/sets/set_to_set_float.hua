@@ -1,0 +1,4 @@
+rule main(sys)
+    xs = [1.5, 2.5]
+    sys.print(xs.to_set)
+end

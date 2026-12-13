@@ -1,0 +1,4 @@
+rule main(sys)
+    s = {1, 2, 3}
+    sys.print(s[0..1])
+end

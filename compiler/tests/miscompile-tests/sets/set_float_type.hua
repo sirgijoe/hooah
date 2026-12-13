@@ -1,0 +1,6 @@
+rule count(s {Float}) Int
+    s.len
+end
+rule main(sys)
+    sys.print(0)
+end

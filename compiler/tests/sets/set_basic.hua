@@ -1,0 +1,37 @@
+// Sets: literal `{a, b}`, empty `{T}()`, add, remove, in, not in, len, is_empty
+rule tags() {Text}
+    s = {Text}()
+    s.add("red")
+    s.add("blue")
+    s.add("red")
+    s
+end
+
+rule without(x Int) {Int}
+    s = {1, 2, 3}
+    s.remove(x)
+    s
+end
+
+>> tags().len == 2
+>> "red" in tags()
+>> "green" not in tags()
+>> {Int}().is_empty
+>> not tags().is_empty
+>> without(2) == {1, 3}
+>> without(9) == {1, 2, 3}
+>> {1, 1, 2}.len == 2
+>> {"a", "b",}.len == 2
+
+rule main(sys)
+    s = tags()
+    s.remove("red")
+    s.remove("nope")
+    sys.print(f"{s.len} {s}")
+    n = {Int}()
+    each i from 0..5
+        n.add(i % 3)
+    end
+    sys.print(Text(n))
+    sys.print(Text({Int}()))
+end

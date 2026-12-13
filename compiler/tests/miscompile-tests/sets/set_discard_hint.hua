@@ -1,0 +1,5 @@
+rule main(sys)
+    s = {1, 2}
+    s.discard(1)
+    sys.print(s)
+end

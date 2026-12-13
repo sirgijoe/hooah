@@ -98,6 +98,14 @@ rule _add_stmt(p Parser, kind ast.StmtKind, line Int) StmtParse
     StmtParse(p, id, true)
 end
 
+// A set type `{T}` holds Text or Int items only (they are its keys at run time).
+rule _set_item_check(p Parser, ln Int, item Text) Parser
+    if item == "Text" or item == "Int"
+        return p
+    end
+    _err(p, ln, f"a set holds Text or Int items, not {item}; for other items keep a list and use `.unique`")
+end
+
 rule _parse_type(p Parser) ExprParse
     t = _tok(p)
     if t.kind == "["
@@ -127,6 +135,18 @@ rule _parse_type(p Parser) ExprParse
         p = kt.p
         if not kt.ok
             return kt
+        end
+        if _tok(p).kind == "}"
+            p = _bump(p)
+            name = "{" + p.prog.exprs[kt.id].ty + "}"
+            p = _set_item_check(p, t.line, p.prog.exprs[kt.id].ty)
+            if _tok(p).kind == "?"
+                p = _bump(p)
+                name = f"{name}?"
+            end
+            res = _add_expr(p, ast.EIdent(name), t.line)
+            res.p.prog.exprs[res.id].ty = name
+            return res
         end
         if _tok(p).kind != ":"
             p = _err(p, t.line, "expected `:` in map type")
@@ -199,6 +219,19 @@ rule _read_type_str(p Parser) BlockParse
         p = _bump(p)
         k = _read_type_str(p)
         p = k.p
+        if k.stmts.len > 0 and _tok(p).kind == "}"
+            p = _bump(p)
+            st = p.prog.exprs[k.stmts[0]].ty
+            p = _set_item_check(p, t.line, st)
+            sname = "{" + st + "}"
+            if _tok(p).kind == "?"
+                p = _bump(p)
+                sname = f"{sname}?"
+            end
+            sid = p.prog.exprs.len
+            p.prog.exprs.add(ast.ExprNode(ast.ENothing, t.line, sname))
+            return BlockParse(p, [sid])
+        end
         if k.stmts.len == 0 or _tok(p).kind != ":"
             return BlockParse(p, [Int]())
         end
@@ -779,6 +812,9 @@ rule _parse_primary(p Parser) ExprParse
             p = k.p
             if not k.ok
                 return k
+            end
+            if ks.len == 0 and (_tok(p).kind == "," or _tok(p).kind == "}")
+                return _parse_set_rest(p, k.id, t.line)
             end
             if _tok(p).kind != ":"
                 p = _err(p, t.line, "expected `:` in map literal")
@@ -1599,4 +1635,31 @@ rule parse(src Text) ast.ProgramAst
         p.prog.tests.add(ast.TestCase(pending_tests[ti], pending_lines[ti], f"line {pending_lines[ti]}"))
     end
     p.prog
+end
+
+// The rest of a set literal `{a, b, c}` after its first item: more items separated by `,`, then `}`.
+rule _parse_set_rest(p Parser, first Int, ln Int) ExprParse
+    items = [first]
+    while _tok(p).kind == ","
+        p = _bump(p)
+        if _tok(p).kind == "}"
+            break
+        end
+        it = _parse_expr(p)
+        p = it.p
+        if not it.ok
+            return it
+        end
+        if _tok(p).kind == ":"
+            p = _err(p, ln, "a literal is a set (`{a, b}`) or a map (`{k: v}`), not both")
+            return ExprParse(p, -1, false)
+        end
+        items.add(it.id)
+    end
+    if _tok(p).kind != "}"
+        p = _err(p, ln, "expected `}`")
+        return ExprParse(p, -1, false)
+    end
+    p = _bump(p)
+    _add_expr(p, ast.ESet(items), ln)
 end

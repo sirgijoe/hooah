@@ -1,0 +1,4 @@
+rule main(sys)
+    s = set()
+    sys.print(s)
+end

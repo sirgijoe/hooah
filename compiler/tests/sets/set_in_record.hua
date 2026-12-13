@@ -1,0 +1,30 @@
+// A set as a record field and as a parameter
+data Team
+    name Text
+    members {Text}
+end
+
+rule join(t Team, who Text) Team
+    m = t.members
+    m.add(who)
+    Team(t.name, m)
+end
+
+rule count_common(a {Text}, b {Text}) Int
+    a.intersect(b).len
+end
+
+>> join(Team("x", {"ann"}), "bob").members == {"ann", "bob"}
+>> join(Team("x", {"ann"}), "ann").members.len == 1
+>> count_common({"a", "b", "c"}, {"c", "a", "z"}) == 2
+
+rule main(sys)
+    t = Team("core", {Text}())
+    t = join(t, "kim")
+    t = join(t, "lee")
+    t.members.add("max")
+    sys.print(Text(t))
+    each who from t.members
+        sys.print(who)
+    end
+end

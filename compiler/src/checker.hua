@@ -66,6 +66,7 @@ rule _call_hint(name Text) Text
         "max" => " (write `xs.max`, or `a.max(b)` for two numbers)"
         "abs" => " (write `x.abs`)"
         "input" => " (write `sys.read_line()`)"
+        "set" => " (write `{Text}()` for an empty set, or `xs.to_set`)"
         _ => ""
     end
 end
@@ -98,6 +99,9 @@ rule _method_hint(name Text) Text
         "includes" => "use `.contains(x)` in Hooah"
         "has_key" => "use `.contains(k)` in Hooah"
         "format" => "use f-strings in Hooah"
+        "discard" => "use `.remove(x)` on sets in Hooah"
+        "difference" => "use `.minus(t)` on sets in Hooah"
+        "intersection" => "use `.intersect(t)` on sets in Hooah"
         "is_some" => "use `.is_hold` or `when` in Hooah"
         "is_none" => "use `.is_absent` or `when` in Hooah"
         "unwrap" => "use `when` or `.or(default)` in Hooah"
@@ -122,6 +126,15 @@ rule _top_bang(t Text) Int
     -1
 end
 
+// A set type `{T}` (items are Text or Int, so a set type never holds a `:`); `{K: V}` is a map.
+rule _is_set(t Text) Bool
+    t.starts_with("{") and not t.contains(":")
+end
+
+rule _is_map(t Text) Bool
+    t.starts_with("{") and not _is_set(t)
+end
+
 rule _type_compat(got Text, want Text) Bool
     if got == "?" or want == "?" or want == "" or got == want
         return true
@@ -135,10 +148,22 @@ rule _type_compat(got Text, want Text) Bool
     if (want.starts_with("[") or want.starts_with("{")) and _top_bang(got) >= 0 and _top_bang(want) < 0
         return false
     end
+    // a set `{T}` fits only a set of a fitting item type, never a list or a map (and no list or map fits a set)
+    if _is_set(want) and want.ends_with("}")
+        if _is_set(got) and got.ends_with("}")
+            return _type_compat(_elem_type(got), _elem_type(want))
+        end
+        if (got.starts_with("[") and got.ends_with("]")) or (_is_map(got) and got.ends_with("}"))
+            return false
+        end
+    end
+    if _is_set(got) and got.ends_with("}") and ((want.starts_with("[") and want.ends_with("]")) or (_is_map(want) and want.ends_with("}")))
+        return false
+    end
     if want.starts_with("[") and got.starts_with("[")
         return _type_compat(_elem_type(got), _elem_type(want))
     end
-    if want.starts_with("{") and got.starts_with("{")
+    if _is_map(want) and _is_map(got)
         return _type_compat(_map_key_type(got), _map_key_type(want)) and _type_compat(_map_val_type(got), _map_val_type(want))
     end
     if _is_opt(want)
@@ -292,14 +317,17 @@ rule _elem_type(t Text) Text
     if t == "Text"
         return "Text"
     end
-    if t.starts_with("{") and t.ends_with("}")
+    if _is_set(t) and t.ends_with("}")
+        return t[1..t.len - 1]
+    end
+    if _is_map(t) and t.ends_with("}")
         return _map_key_type(t)
     end
     "?"
 end
 
 rule _map_key_type(t Text) Text
-    if t.starts_with("{") and t.ends_with("}")
+    if _is_map(t) and t.ends_with("}")
         idx = t.index_of(": ")
         when idx
             Hold(i) => return t[1..i]
@@ -310,7 +338,7 @@ rule _map_key_type(t Text) Text
 end
 
 rule _map_val_type(t Text) Text
-    if t.starts_with("{") and t.ends_with("}")
+    if _is_map(t) and t.ends_with("}")
         idx = t.index_of(": ")
         when idx
             Hold(i) => return t[i + 2..t.len - 1]
@@ -392,6 +420,11 @@ rule _expr_as_type_str(prog ast.ProgramAst, eid Int) Text
                 return "{" + kt + ": " + vt + "}"
             end
             return "{?: ?}"
+        ast.ESet(items) =>
+            if items.len == 1
+                return "{" + _expr_as_type_str(prog, items[0]) + "}"
+            end
+            return "?"
         ast.ETry(inner) => return f"{_expr_as_type_str(prog, inner)}?"
         _ => return "?"
     end
@@ -415,6 +448,9 @@ end
 
 // Does a value of type `got` fit a slot of type `want`? Unknown types always fit; numbers fit numbers except Float into Int.
 rule _value_fits(got Text, want Text) Bool
+    if got == "{?: ?}" and _is_set(want) and want.ends_with("}")
+        return false
+    end
     if not _known_ty(got) or not _known_ty(want)
         return true
     end
@@ -1116,7 +1152,7 @@ rule _coerce_to(prog ast.ProgramAst, id Int, slot Text, scalar Bool) ast.Program
                 end
             end
         ast.EMap(ks, vs) =>
-            if slot.starts_with("{") and slot.ends_with("}") and not slot.ends_with("?")
+            if _is_map(slot) and slot.ends_with("}") and not slot.ends_with("?")
                 vt = _map_val_type(slot)
                 all_fit = true
                 each v from vs
@@ -1223,7 +1259,7 @@ rule _recv_kind(bt Text) Text
     if bt.starts_with("[") and _known_ty(bt) and not bt.contains("!")
         return "list"
     end
-    if bt.starts_with("{") and _known_ty(bt) and not bt.contains("!")
+    if _is_map(bt) and _known_ty(bt) and not bt.contains("!")
         return "map"
     end
     when bt
@@ -1451,7 +1487,7 @@ rule _cls_ok(aty Text, cls Text, bt Text) Bool
         "V" => return _value_fits(aty, _opt_inner(bt))
         "S" => return _value_fits(aty, bt)
         "L" => return aty.starts_with("[") and not aty.ends_with("?")
-        "M" => return aty.starts_with("{") and not aty.ends_with("?")
+        "M" => return _is_map(aty) and not aty.ends_with("?")
         "TL" => return _value_fits(aty, "[Text]")
         "TM" => return _value_fits(aty, "{Text: Text}")
         "CR" =>
@@ -1809,7 +1845,7 @@ rule _jv_hint(got Text, want Text) Text
     if want.starts_with("[")
         return "; take the list out with `.as_list` or a `when`, or parse with `json.parse<T>`"
     end
-    if want.starts_with("{")
+    if _is_map(want)
         return "; take the map out with `.as_map` or a `when`, or parse with `json.parse<T>`"
     end
     "; take the value out with a `when`, or parse with `json.parse<T>`"
@@ -2005,6 +2041,28 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             else
                 prog.errors.add(f"line {ln}: unknown name `{nm}`")
             end
+        ast.ESet(items) =>
+            sfirst = ""
+            each sit from items
+                prog = _check_expr(prog, env, sit, "")
+                sty = prog.exprs[sit].ty
+                if _known_ty(sty)
+                    if sfirst == ""
+                        sfirst = sty
+                        if not (sty in ["Text", "Int"])
+                            prog.errors.add(f"line {prog.exprs[sit].line}: a set holds Text or Int items, not {sty}; for other items keep a list and use `.unique`")
+                        end
+                    else if sty != sfirst
+                        prog.errors.add(f"line {prog.exprs[sit].line}: a set literal holds one type, found {sfirst} and {sty}")
+                        break
+                    end
+                end
+            end
+            if sfirst != ""
+                ty = "{" + sfirst + "}"
+            else
+                ty = "?"
+            end
         ast.EList(items) =>
             // a list literal passed straight to json.emit may mix item types (it only becomes JSON)
             json_lit = want == "~json"
@@ -2109,7 +2167,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             want_key = ""
             want_val = ""
             mixed_vals = false
-            if want.starts_with("{") and want.ends_with("}")
+            if _is_map(want) and want.ends_with("}")
                 want_key = _map_key_type(want)
                 want_val = _map_val_type(want)
             end
@@ -2171,7 +2229,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             if mixed_vals
                 vty = "?"
             end
-            if kty == "?" and want.starts_with("{")
+            if kty == "?" and _is_map(want)
                 ty = want
             else
                 ty = "{" + kty + ": " + vty + "}"
@@ -2297,6 +2355,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 end
                 if op in ["and", "or"] and ((_plain_type(lt) and lt != "Bool") or (_plain_type(rt) and rt != "Bool"))
                     prog.errors.add(f"line {ln}: `{op}` needs Bool operands, found {lt} and {rt}")
+                end
+                if op in ["in", "not in"] and _is_set(rt) and rt.ends_with("}") and _known_ty(rt) and _known_ty(lt) and not _value_fits(lt, _elem_type(rt))
+                    prog.errors.add(f"line {ln}: this set holds {_elem_type(rt)}, so `{op}` cannot look for {lt}")
+                end
+                if op in ["<", "<=", ">", ">="] and ((_is_set(lt) and lt.ends_with("}")) or (_is_set(rt) and rt.ends_with("}")))
+                    prog.errors.add(f"line {ln}: a set has no order, so `{op}` cannot compare {lt} with {rt}; compare with `==` or test items with `in`")
                 end
                 if op in ["in", "not in"] and (rt == "Int" or rt == "Float" or rt == "Bool")
                     prog.errors.add(f"line {ln}: `{op}` needs a list, map or Text on the right, found {rt}")
@@ -2468,13 +2532,20 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             ty = "[Int]"
                         else if fname == "char" and (bt == "Int" or bt == "?")
                             ty = "Text?"
-                        else if fname == "keys" and (bt.starts_with("{") or bt == "?")
-                            if bt.starts_with("{")
+                        else if fname in ["to_list", "sorted"] and _is_set(bt) and bt.ends_with("}") and _known_ty(bt)
+                            ty = f"[{_elem_type(bt)}]"
+                        else if fname == "to_set" and bt.starts_with("[") and bt.ends_with("]") and _known_ty(bt)
+                            if not (_elem_type(bt) in ["Text", "Int"])
+                                prog.errors.add(f"line {ln}: a set holds Text or Int items, not {_elem_type(bt)}; for other items keep a list and use `.unique`")
+                            end
+                            ty = "{" + _elem_type(bt) + "}"
+                        else if fname == "keys" and (_is_map(bt) or bt == "?")
+                            if _is_map(bt)
                                 ty = f"[{_map_key_type(bt)}]"
                             else
                                 ty = "[Text]"
                             end
-                        else if fname == "values" and (bt.starts_with("{") or bt == "?")
+                        else if fname == "values" and (_is_map(bt) or bt == "?")
                             ty = f"[{_map_val_type(bt)}]"
                         else if fname in ["sorted", "reversed", "reverse", "unique"] and (bt.starts_with("[") or bt == "Text" or bt == "?")
                             if fname == "sorted" and bt.starts_with("[") and not _orderable_elem(_elem_type(bt))
@@ -2519,14 +2590,18 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             if prog.errors.len > n_err_i
                 bt = "?"
             end
-            if prog.exprs[idx_id].ty == "Float" and not bt.starts_with("{")
+            if _is_set(bt) and bt.ends_with("}") and _known_ty(bt)
+                prog.errors.add(f"line {ln}: a set has no order to index; write `x in s`, or `s.to_list[0]`")
+                bt = "?"
+            end
+            if prog.exprs[idx_id].ty == "Float" and not _is_map(bt)
                 prog.errors.add(f"line {ln}: an index must be Int, found Float; use `div` for integer division (`n div 2`)")
-            else if bt.starts_with("{") and _known_ty(bt) and not _key_fits(prog.exprs[idx_id].ty, _map_key_type(bt))
+            else if _is_map(bt) and _known_ty(bt) and not _key_fits(prog.exprs[idx_id].ty, _map_key_type(bt))
                 prog.errors.add(f"line {ln}: this map has {_map_key_type(bt)} keys, but the key is {prog.exprs[idx_id].ty}")
             else if bt.starts_with("[") and _known_ty(bt) and _known_ty(prog.exprs[idx_id].ty) and not (prog.exprs[idx_id].ty in ["Int", "Float"])
                 prog.errors.add(f"line {ln}: a list index must be Int, found {prog.exprs[idx_id].ty}")
             end
-            if bt.starts_with("{")
+            if _is_map(bt)
                 ty = _map_val_type(bt)
             else
                 ty = _elem_type(bt)
@@ -2534,6 +2609,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
         ast.ESlice(base, st, en) =>
             prog = _check_expr(prog, env, base, "")
             prog = _plain_use(prog, env, base, ln, "slice", "")
+            if _is_set(prog.exprs[base].ty) and prog.exprs[base].ty.ends_with("}") and _known_ty(prog.exprs[base].ty)
+                prog.errors.add(f"line {ln}: a set has no order to slice; take a list first with `s.to_list` or `s.sorted`")
+            end
             if st >= 0
                 prog = _check_expr(prog, env, st, "Int")
             end
@@ -2737,7 +2815,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     if mname in ["add", "pop", "remove_at"] and bt.starts_with("[") and not _is_place(prog, base_id)
                         prog.errors.add(f"line {ln}: `.{mname}(..)` changes a list in place, but this is not a variable; bind it to a name first")
                     end
-                    if mname == "remove" and bt.starts_with("{") and _known_ty(bt) and not _is_place(prog, base_id)
+                    if mname == "remove" and _is_map(bt) and _known_ty(bt) and not _is_place(prog, base_id)
                         prog.errors.add(f"line {ln}: `.remove(..)` changes a map in place, but this is not a variable; bind it to a name first")
                     end
                     if mname == "remove" and bt.starts_with("[") and _known_ty(bt)
@@ -2978,6 +3056,15 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text"
                     else if bt == "StdMod:ui" and mname in ["clear", "rect", "box", "text", "glyph", "resizable", "present", "tick", "fake", "fake_event", "fake_mods", "draw_text", "win_close"]
                         ty = "Nothing"
+                    else if _is_set(bt) and bt.ends_with("}") and _known_ty(bt)
+                        prog = _check_set_method(prog, ln, bt, mname, args, base_id)
+                        if mname in ["add", "remove"]
+                            ty = "Nothing"
+                        else if mname == "sorted"
+                            ty = f"[{_elem_type(bt)}]"
+                        else
+                            ty = bt
+                        end
                     else if bt == "StdMod:fs" and mname in ["NotFound", "Denied", "BadPath", "Failed"]
                         ty = "fs.Error"
                     else if mname == "ask"
@@ -2988,6 +3075,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         end
                     else if mname == "print" or mname == "warn"
                         ty = "Nothing"
+                    else if mname == "add" and bt == "{?: ?}"
+                        prog.errors.add(f"line {ln}: `" + "{}" + "` is an empty map; for an empty set write `{Text}()` (or `{Int}()`)")
                     else if mname == "add" and (bt.starts_with("[") or bt == "?")
                         ty = "Nothing"
                     else if mname == "printed"
@@ -3015,8 +3104,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             prog.errors.add(f"line {ln}: `.remove_at(...)` index must be Int, got `{prog.exprs[args[0]].ty}`")
                         end
                         ty = _elem_type(bt)
-                    else if mname == "remove" and (bt.starts_with("{") or bt.starts_with("[") or bt == "System" or bt == "fs.Files" or bt == "?")
-                        if bt.starts_with("{")
+                    else if mname == "remove" and (_is_map(bt) or bt.starts_with("[") or bt == "System" or bt == "fs.Files" or bt == "?")
+                        if _is_map(bt)
                             ty = f"{_map_val_type(bt)}?"
                         else if bt == "System" or bt == "fs.Files"
                             ty = "Nothing!fs.Error"
@@ -3041,12 +3130,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text"
                     else if mname in ["split", "words"] and (bt == "Text" or bt == "?")
                         ty = "[Text]"
-                    else if mname in ["contains", "starts_with", "ends_with"] and (bt == "Text" or bt.starts_with("[") or bt.starts_with("{") or bt == "?")
+                    else if mname in ["contains", "starts_with", "ends_with"] and (bt == "Text" or bt.starts_with("[") or _is_map(bt) or bt == "?")
                         ty = "Bool"
                     else if mname == "index_of" and (bt == "Text" or bt.starts_with("[") or bt == "?")
                         ty = "Int?"
-                    else if mname == "get" and (bt.starts_with("{") or bt.starts_with("[") or bt == "?")
-                        if bt.starts_with("{")
+                    else if mname == "get" and (_is_map(bt) or bt.starts_with("[") or bt == "?")
+                        if _is_map(bt)
                             ty = f"{_map_val_type(bt)}?"
                         else
                             ty = f"{_elem_type(bt)}?"
@@ -3127,6 +3216,16 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     else
                         prog = _check_expr(prog, env, callee, "")
                     end
+                ast.ESet(set_items) =>
+                    if args.len == 0 and set_items.len == 1
+                        sit_ty = _expr_as_type_str(prog, set_items[0])
+                        if not (sit_ty in ["Text", "Int"])
+                            prog.errors.add(f"line {ln}: a set holds Text or Int items, not {sit_ty}; for other items keep a list and use `.unique`")
+                        end
+                        ty = "{" + sit_ty + "}"
+                    else
+                        prog = _check_expr(prog, env, callee, "")
+                    end
                 ast.EMap(ks, vs) =>
                     if args.len == 0 and ks.len == 1 and vs.len == 1
                         kt = _expr_as_type_str(prog, ks[0])
@@ -3181,6 +3280,10 @@ rule _ty_class(t Text) Text
     end
     if t.starts_with("[") and not t.contains("!") and not t.ends_with("?")
         return "list"
+    end
+    // a set's item type is Text or Int, so the set type itself is its class (`{Int}` next to `{Text}` is a clash)
+    if _is_set(t) and t.ends_with("}") and _known_ty(t)
+        return t
     end
     ""
 end
@@ -3254,8 +3357,11 @@ rule _slot_class(t Text) Text
     if t.starts_with("[") and not t.contains("!") and not t.ends_with("?")
         return "[" + _cls_or_name(_elem_type(t)) + "]"
     end
-    if t.starts_with("{") and not t.contains("!") and not t.ends_with("?")
+    if _is_map(t) and not t.contains("!") and not t.ends_with("?")
         return "{" + _cls_or_name(_map_key_type(t)) + ":" + _cls_or_name(_map_val_type(t)) + "}"
+    end
+    if _is_set(t) and t.ends_with("}")
+        return "{" + _cls_or_name(_elem_type(t)) + "}"
     end
     if _is_opt(t)
         return _cls_or_name(_opt_inner(t)) + "?"
@@ -3709,8 +3815,11 @@ rule _plus_eq_hint(ty Text) Text
     if ty.starts_with("[") and not ty.contains("!") and not ty.ends_with("?")
         return "`+=` does not join lists; use `xs = xs.concat(other)` to join two lists or `xs.add(x)` for one item"
     end
-    if ty.starts_with("{") and not ty.contains("!") and not ty.ends_with("?")
+    if _is_map(ty) and not ty.contains("!") and not ty.ends_with("?")
         return "`+=` does not merge maps; set each key with `m[k] = v`"
+    end
+    if _is_set(ty) and ty.ends_with("}")
+        return "`+=` does not join sets; use `s.add(x)` for one item or `s = s.union(t)`"
     end
     ""
 end
@@ -3752,7 +3861,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                             if op == "=" and env.names[nm] == "Float" and vty == "Int"
                                 prog = _coerce_to(prog, val, "Float", true)
                                 vty = prog.exprs[val].ty
-                            else if op == "=" and _known_ty(env.names[nm]) and (env.names[nm].starts_with("[") or env.names[nm].starts_with("{") or _is_opt(env.names[nm]))
+                            else if op == "=" and _known_ty(env.names[nm]) and (env.names[nm].starts_with("[") or _is_map(env.names[nm]) or _is_opt(env.names[nm]))
                                 prog = _coerce_to(prog, val, env.names[nm], true)
                                 vty = prog.exprs[val].ty
                             end
@@ -3797,7 +3906,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                                 end
                             ast.EIndex(ib, ii) =>
                                 bty = prog.exprs[ib].ty
-                                if bty.starts_with("{") and _known_ty(bty)
+                                if _is_map(bty) and _known_ty(bty)
                                     slot_k = _map_key_type(bty)
                                     slot_v = _map_val_type(bty)
                                     if op == "+=" and _plus_eq_hint(slot_v) != ""
@@ -4252,4 +4361,71 @@ end
 >> check(ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text]())).errors.len == 0
 rule check(prog ast.ProgramAst) ast.ProgramAst
     _check_module("main", prog, {Text: ast.ProgramAst}())
+end
+
+// A method call on a set `{T}` (`bt`): `.add(x)` / `.remove(x)` change it in place; `.union`, `.intersect`, `.minus` take a set
+// of the same type; `.sorted` / `.sorted(desc)` give a list. Anything else is an error with the one way to write it.
+rule _check_set_method(prog ast.ProgramAst, ln Int, bt Text, mname Text, args [Int], base_id Int) ast.ProgramAst
+    et = _elem_type(bt)
+    if mname in ["add", "remove"]
+        if args.len != 1
+            prog.errors.add(f"line {ln}: `.{mname}(..)` on a set takes 1 argument (an item), found {args.len}")
+            return prog
+        end
+        aty = prog.exprs[args[0]].ty
+        if _known_ty(aty) and not _value_fits(aty, et)
+            prog.errors.add(f"line {ln}: this set holds {et}, so `.{mname}` cannot use {aty}")
+        end
+        if not _is_place(prog, base_id)
+            prog.errors.add(f"line {ln}: `.{mname}(..)` changes a set in place, but this is not a variable; bind it to a name first")
+        end
+        return prog
+    end
+    if mname in ["union", "intersect", "minus"]
+        if args.len != 1
+            prog.errors.add(f"line {ln}: `.{mname}(..)` takes 1 argument (a set of the same type), found {args.len}")
+            return prog
+        end
+        aty = prog.exprs[args[0]].ty
+        if _known_ty(aty) and not _type_compat(aty, bt)
+            if aty.starts_with("[") and aty.ends_with("]")
+                prog.errors.add(f"line {ln}: `.{mname}` needs a set of the same type, found {aty}; write `s.{mname}(xs.to_set)`")
+            else
+                prog.errors.add(f"line {ln}: `.{mname}` needs a set of the same type ({bt}), found {aty}")
+            end
+        end
+        return prog
+    end
+    if mname == "sorted"
+        ok = args.len == 0
+        if args.len == 1
+            when prog.exprs[args[0]].kind
+                ast.EIdent(dn) => ok = dn == "desc"
+                _ => ok = false
+            end
+        end
+        if not ok
+            prog.errors.add(f"line {ln}: `.sorted` on a set takes no key: write `s.sorted` or `s.sorted(desc)`")
+        end
+        return prog
+    end
+    if mname == "contains"
+        prog.errors.add(f"line {ln}: `{bt}` has no method `.contains(..)`; write `x in s`")
+        return prog
+    end
+    if mname in ["map", "keep", "any"]
+        if mname == "keep"
+            prog.errors.add(f"line {ln}: a set has no `.keep(..)`; write `s.to_list.keep(rule).to_set`")
+        else
+            prog.errors.add(f"line {ln}: a set has no `.{mname}(..)`; write `s.to_list.{mname}(rule)`")
+        end
+        return prog
+    end
+    mhint = _method_hint(mname)
+    if mhint != ""
+        prog.errors.add(f"line {ln}: `{bt}` has no method `.{mname}(..)` ({mhint})")
+    else
+        prog.errors.add(f"line {ln}: `{bt}` has no method `.{mname}(..)`")
+    end
+    prog
 end

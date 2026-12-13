@@ -1,0 +1,31 @@
+// json.emit writes a set as an array; json.parse<{T}> takes an array and keeps a repeated item once
+data Doc
+    name Text
+    tags {Text}
+end
+
+>> json.emit({3, 1, 2}) == "[3,1,2]"
+>> json.emit({Text}()) == "[]"
+>> json.emit(Doc("a", {"x", "y"})) == "{\"name\":\"a\",\"tags\":[\"x\",\"y\"]}"
+
+rule parsed() {Int} fails json.Error
+    s = json.parse<{Int}>("[5, 3, 5, 1, 3]")?
+    Pass(s)
+end
+
+>> parsed().or({Int}()).to_list == [5, 3, 1]
+
+rule doc() Doc fails json.Error
+    d = json.parse<Doc>("{\"name\": \"n\", \"tags\": [\"b\", \"a\", \"b\"]}")?
+    Pass(d)
+end
+
+>> doc().or(Doc("", {Text}())).tags == {"a", "b"}
+>> doc().or(Doc("", {Text}())).tags.to_list == ["b", "a"]
+>> json.parse<{Int}>("[1, \"x\"]").is_fail
+>> json.parse<{Int}>("{}").is_fail
+
+rule main(sys)
+    sys.print(json.emit_pretty({"p", "q"}))
+    sys.print(json.emit_pretty(Doc("z", {Text}())))
+end

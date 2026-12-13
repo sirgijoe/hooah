@@ -1,0 +1,6 @@
+rule count(s {Int}) Int
+    s.len
+end
+rule main(sys)
+    sys.print(count({}))
+end

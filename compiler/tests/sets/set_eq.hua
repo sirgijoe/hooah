@@ -1,0 +1,35 @@
+// Equality ignores order; a copied set does not change with the original (copy-on-write)
+>> {1, 2} == {2, 1}
+>> {1, 2} != {1, 2, 3}
+>> {"a"} != {"b"}
+>> {Int}() == {Int}()
+
+rule copy_apart() Bool
+    a = {1, 2}
+    b = a
+    a.add(3)
+    b.remove(1)
+    a == {1, 2, 3} and b == {2}
+end
+
+>> copy_apart()
+
+rule grow(s {Int}) {Int}
+    s.add(99)
+    s
+end
+
+rule caller_unchanged() Bool
+    a = {1}
+    b = grow(a)
+    a == {1} and b == {1, 99}
+end
+
+>> caller_unchanged()
+
+rule main(sys)
+    a = {"x", "y"}
+    b = a
+    b.add("z")
+    sys.print(f"{a} {b} {a == b}")
+end

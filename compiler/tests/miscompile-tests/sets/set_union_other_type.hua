@@ -1,0 +1,4 @@
+rule main(sys)
+    s = {"a"}
+    sys.print(s.minus({1}))
+end

@@ -16,7 +16,7 @@
   - A rule that returns a value must end in a value on every path: an `if` without `else`, a loop, or a literal `when` with no `_` arm as the last statement is an error. When the last statement is a `when`, it must cover every variant (or `Hold` and `Absent`, `Pass` and `Fail`, `true` and `false`) or end in `_`.
   - `.add`, `.pop` and `.remove_at` change a list in place, so call them on a variable (`xs.pop()`), not on a call result (`mk().pop()`).
 - **Types, Math & Text:**
-  - Core types: `Int` (64-bit), `Float` (IEEE 64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `T?`, `T fails E`.
+  - Core types: `Int` (64-bit), `Float` (IEEE 64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - Division: `/` ALWAYS returns `Float` (`7 / 2 == 3.5`); use `div` for integer division (`7 div 2 == 3`). `%` keeps dividend sign (`-7 % 2 == -1`); for non-negative Euclidean mod use `((n % b) + b) % b`.
   - Decimal tie-away-from-zero rounding: `x.round(digits)` -> `Float`, `x.fixed(digits)` -> `Text`; `x.floor` / `x.ceil` -> `Int`; `x.abs`, `x.sqrt`.
   - Literals: no exponent numbers (`1e3` is an error; write `1000.0`); names are ASCII only; in strings the only escapes are `\n \r \t \$ \" \\` (`\$` is a literal `$`), any other `\x` is an error. A list or map literal holds one type (`[1, "a"]` is an error; use a `data` record), except a literal passed directly to `json.emit`.
@@ -45,6 +45,7 @@
 - Per-item rules: `xs.map(rule)` -> list of the rule's results, `xs.keep(rule)` -> the items for which it gives `true`, `xs.any(rule)` -> `Bool`. The rule takes exactly one parameter (the item), cannot be `fails`, and for `keep`/`any` returns `Bool`; write a rule of this file (`xs.map(double)`) or of a module (`xs.map(helper.double)`), never an inline expression.
 - Sorting: `xs.sorted`, `xs.sorted(desc)`, `xs.sorted(.field)`, `xs.sorted(.field, desc)`, `xs.sorted(key_rule)`.
 - Maps `{K: V}`: `{}` or `{K: V}()`, `m[k] = v`, `m[k] += delta`, `m.get(k)` -> `V?`, `m.remove(k)` -> `V?`, `k in m`, `m.keys`, `m.values`.
+- Sets `{T}` (`T` is `Text` or `Int`): `{a, b}`, empty `{Text}()` (`{}` is always an empty map), `s.add(x)` / `s.remove(x)` (in place, no result), `x in s`, `x not in s`, `.len`, `.is_empty`, `each x from s`, `.to_list`, `xs.to_set`, `.sorted` / `.sorted(desc)` -> `[T]`, `s.union(t)`, `s.intersect(t)`, `s.minus(t)` -> `{T}`. Items keep the order first added (`each`, `to_list`, `Text(s)` show `{"a", "b"}`); `==` ignores order; no index, no `<`, no `.contains` (write `x in s`); `json.emit` writes an array and `json.parse<{T}>` reads one.
 - Text helpers: `.trim`, `.trim(chars)`, `.lower`, `.upper` (simple 1-to-1 locale-independent Unicode case mapping for Latin, Greek, and Cyrillic: e.g. `É` <-> `é`, while length-changing/locale-specific forms like `ß` stay `ß`), `.words`, `.words(seps)`, `.lines`, `.chars`, `.split(sep)`, `.replace(a, b)`, `.after(p)`, `.starts_with(p)`, `.ends_with(p)`, `.contains(p)`, `.index_of(p)`, `.pad_start(w, fill)`, `.is_digits`, `.is_letters`, `xs.join(sep)`.
 
 ## FM Capabilities & Stdlib

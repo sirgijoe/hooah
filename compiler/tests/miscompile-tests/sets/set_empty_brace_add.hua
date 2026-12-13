@@ -1,0 +1,5 @@
+rule main(sys)
+    s = {}
+    s.add(1)
+    sys.print(s)
+end

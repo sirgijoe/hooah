@@ -1,0 +1,30 @@
+// Sets inside maps, lists, Options, constants and json.emit
+S = {3, 1}
+rule grp() {Text: {Int}}
+    m = {Text: {Int}}()
+    m["a"] = {1}
+    inner = m["a"]
+    inner.add(2)
+    m["a"] = inner
+    m["b"] = {Int}()
+    m
+end
+>> grp()["a"] == {1, 2}
+>> grp().get("a").or({Int}()).len == 2
+>> grp().get("zz").or({Int}()).is_empty
+>> S.len == 2 and 3 in S
+>> [{1}, {2, 3}].len == 2
+>> [{1}, {2, 3}][1] == {3, 2}
+rule opt(b Bool) {Int}?
+    if b
+        return Hold({7})
+    end
+    Absent
+end
+>> opt(true).or({Int}()) == {7}
+>> json.emit({"k": {1, 2}}) == "{\"k\":[1,2]}"
+rule main(sys)
+    s = {"a"}
+    s.add("b")
+    sys.print(f"{s.len} {S} {grp()}")
+end

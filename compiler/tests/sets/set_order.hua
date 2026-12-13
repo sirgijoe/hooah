@@ -1,0 +1,30 @@
+// A set keeps insertion order: each, to_list and Text show items in the order first added
+rule order() [Text]
+    s = {"c", "a", "b"}
+    s.add("a")
+    s.remove("c")
+    s.add("d")
+    s.add("c")
+    out = [Text]()
+    each x from s
+        out.add(x)
+    end
+    out
+end
+
+>> order() == ["a", "b", "d", "c"]
+>> {3, 1, 2}.to_list == [3, 1, 2]
+>> {3, 1, 2}.sorted == [1, 2, 3]
+>> {3, 1, 2}.sorted(desc) == [3, 2, 1]
+>> {"b", "a"}.sorted == ["a", "b"]
+>> Text({"x", "y"}) == "{\"x\", \"y\"}"
+>> [4, 2, 4, 1, 2].to_set.to_list == [4, 2, 1]
+
+rule main(sys)
+    s = {"c", "a", "b"}
+    s.add("a")
+    s.remove("c")
+    s.add("c")
+    sys.print(f"{s}")
+    sys.print(s.to_list.join(","))
+end

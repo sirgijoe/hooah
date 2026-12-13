@@ -764,3 +764,35 @@ reject	compiler/tests/miscompile-tests/json_value/jv_keys.hua	`json.Value` has n
 reject	compiler/tests/miscompile-tests/json_value/jv_list_ctor.hua	argument 1 of `json.List` must be [json.Value], found [Int]; wrap each item (`json.Int(n)`)
 reject	compiler/tests/miscompile-tests/json_value/jv_join.hua	`.join` cannot join json.Value items
 reject	compiler/tests/miscompile-tests/json_value/jv_when_result.hua	so this `when` is over a Result
+pass	compiler/tests/sets/set_basic.hua
+pass	compiler/tests/sets/set_order.hua
+pass	compiler/tests/sets/set_ops.hua
+pass	compiler/tests/sets/set_eq.hua
+pass	compiler/tests/sets/set_json.hua
+pass	compiler/tests/sets/set_in_record.hua
+pass	compiler/tests/sets/set_nested.hua
+reject	compiler/tests/miscompile-tests/sets/set_float_item.hua	a set holds Text or Int items, not Float
+reject	compiler/tests/miscompile-tests/sets/set_float_type.hua	a set holds Text or Int items, not Float
+reject	compiler/tests/miscompile-tests/sets/set_record_ctor.hua	a set holds Text or Int items, not [Int]
+reject	compiler/tests/miscompile-tests/sets/set_to_set_float.hua	a set holds Text or Int items, not Float
+reject	compiler/tests/miscompile-tests/sets/set_empty_brace_add.hua	is an empty map; for an empty set write
+reject	compiler/tests/miscompile-tests/sets/set_empty_brace_param.hua	argument `s` of `count` expects {Int}, found {?: ?}
+reject	compiler/tests/miscompile-tests/sets/set_add_wrong_type.hua	this set holds Text, so `.add` cannot use Int
+reject	compiler/tests/miscompile-tests/sets/set_add_not_place.hua	changes a set in place, but this is not a variable
+reject	compiler/tests/miscompile-tests/sets/set_index.hua	a set has no order to index
+reject	compiler/tests/miscompile-tests/sets/set_slice.hua	a set has no order to slice
+reject	compiler/tests/miscompile-tests/sets/set_mixed_literal.hua	a set literal holds one type, found Int and Text
+reject	compiler/tests/miscompile-tests/sets/set_contains.hua	has no method `.contains(..)`; write `x in s`
+reject	compiler/tests/miscompile-tests/sets/set_union_list.hua	`.union` needs a set of the same type, found [Text]; write `s.union(xs.to_set)`
+reject	compiler/tests/miscompile-tests/sets/set_union_other_type.hua	`.minus` needs a set of the same type
+reject	compiler/tests/miscompile-tests/sets/set_order_compare.hua	a set has no order, so `<` cannot compare
+reject	compiler/tests/miscompile-tests/sets/set_in_wrong_type.hua	this set holds Text, so `in` cannot look for Int
+reject	compiler/tests/miscompile-tests/sets/set_eq_list.hua	compares {Int} with [Int], which are never equal
+reject	compiler/tests/miscompile-tests/sets/set_list_param.hua	argument `xs` of `total` expects [Int], found {Int}
+reject	compiler/tests/miscompile-tests/sets/set_keep.hua	a set has no `.keep(..)`
+reject	compiler/tests/miscompile-tests/sets/set_sorted_key.hua	`.sorted` on a set takes no key
+reject	compiler/tests/miscompile-tests/sets/set_call_hint.hua	unknown call `set` (write `{Text}()` for an empty set
+reject	compiler/tests/miscompile-tests/sets/set_discard_hint.hua	use `.remove(x)` on sets
+reject	compiler/tests/miscompile-tests/sets/set_reassign_type.hua	`s` holds {Int} but this assigns {Text}
+reject	compiler/tests/miscompile-tests/sets/set_field_wrong.hua	field `members` of `Team` is {Text}, found {Int}
+reject	compiler/tests/miscompile-tests/sets/set_plus_eq.hua	`+=` does not join sets

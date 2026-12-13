@@ -210,6 +210,7 @@ static const char* sh_end(const char* t) {
     return p;
 }
 
+static void set_put(HuaVal* s, HuaVal k);
 static HuaVal sh_conv(HuaVal v, const char* t, const char* te) {
     size_t n = (size_t)(te - t);
     if (n > 0 && t[n - 1] == '?') {
@@ -232,6 +233,18 @@ static HuaVal sh_conv(HuaVal v, const char* t, const char* te) {
         const char* ee = te - 1;
         HuaVal out = hua_list_new();
         for (int64_t i = 0; i < v.as.l->len; i++) hua_list_add(&out, sh_conv(v.as.l->items[i], et, ee));
+        return out;
+    }
+    if (n >= 2 && t[0] == '{' && te[-1] == '}' && !memchr(t, ':', n)) {   /* a set {T}: from a set, or from a list */
+        const char* et = t + 1;
+        const char* ee = te - 1;
+        HuaVal out = hua_set_new();
+        if (v.tag == HUA_MAP && v.as.m) {
+            for (int64_t i = 0; i < v.as.m->len; i++) set_put(&out, sh_conv(v.as.m->entries[i].key, et, ee));
+        } else {
+            if (v.tag != HUA_LIST || !v.as.l) hua_tag_fault("a set", v);
+            for (int64_t i = 0; i < v.as.l->len; i++) set_put(&out, sh_conv(v.as.l->items[i], et, ee));
+        }
         return out;
     }
     if (n >= 2 && t[0] == '{' && te[-1] == '}') {
@@ -370,6 +383,7 @@ HuaVal hua_map_new(void) {
     v.as.m->buckets = NULL;
     v.as.m->bucket_cap = 0;
     v.as.m->used_slots = 0;
+    v.as.m->is_set = false;
     return hua_track(v);
 }
 
@@ -481,6 +495,59 @@ HuaVal hua_map_of(int64_t count, ...) {
         hua_map_set(&out, k, v);
     }
     va_end(ap);
+    return out;
+}
+
+/* Sets: a HuaMap with is_set, the items as keys (in the order first added) and true as every value. */
+HuaVal hua_set_new(void) {
+    HuaVal out = hua_map_new();
+    out.as.m->is_set = true;
+    return out;
+}
+
+static void set_put(HuaVal* s, HuaVal k) {
+    if (s->tag != HUA_MAP || !s->as.m) hua_tag_fault("a set", *s);
+    if (map_find_idx(s->as.m, k) >= 0) return;   /* already there: it keeps its place */
+    hua_map_set(s, k, hua_bool(true));
+}
+
+HuaVal hua_set_of(int64_t count, ...) {
+    HuaVal out = hua_set_new();
+    va_list ap;
+    va_start(ap, count);
+    for (int64_t i = 0; i < count; i++) set_put(&out, va_arg(ap, HuaVal));
+    va_end(ap);
+    return out;
+}
+
+HuaVal hua_list_to_set(HuaVal l) {
+    NEED_LIST(l);
+    HuaVal out = hua_set_new();
+    for (int64_t i = 0; i < l.as.l->len; i++) set_put(&out, l.as.l->items[i]);
+    return out;
+}
+
+HuaVal hua_set_union(HuaVal a, HuaVal b) {
+    NEED_MAP(a); NEED_MAP(b);
+    HuaVal out = hua_set_new();
+    for (int64_t i = 0; i < a.as.m->len; i++) set_put(&out, a.as.m->entries[i].key);
+    for (int64_t i = 0; i < b.as.m->len; i++) set_put(&out, b.as.m->entries[i].key);
+    return out;
+}
+
+HuaVal hua_set_intersect(HuaVal a, HuaVal b) {
+    NEED_MAP(a); NEED_MAP(b);
+    HuaVal out = hua_set_new();
+    for (int64_t i = 0; i < a.as.m->len; i++)
+        if (map_find_idx(b.as.m, a.as.m->entries[i].key) >= 0) set_put(&out, a.as.m->entries[i].key);
+    return out;
+}
+
+HuaVal hua_set_minus(HuaVal a, HuaVal b) {
+    NEED_MAP(a); NEED_MAP(b);
+    HuaVal out = hua_set_new();
+    for (int64_t i = 0; i < a.as.m->len; i++)
+        if (map_find_idx(b.as.m, a.as.m->entries[i].key) < 0) set_put(&out, a.as.m->entries[i].key);
     return out;
 }
 
@@ -979,6 +1046,7 @@ static void cow_map(HuaVal* m) {
     nm->rc = 1;
     nm->len = old->len;
     nm->cap = old->len > 0 ? old->len : 8;
+    nm->is_set = old->is_set;
     nm->entries = (HuaMapEntry*)xmalloc((size_t)nm->cap * sizeof(HuaMapEntry));
     for (int64_t i = 0; i < old->len; i++) {
         nm->entries[i].key = hua_own(old->entries[i].key);
@@ -1142,6 +1210,7 @@ static void show_val(SB* sb, HuaVal v, bool top_level) {
             for (int64_t i = 0; i < v.as.m->len; i++) {
                 if (i > 0) sb_str(sb, ", ");
                 show_val(sb, v.as.m->entries[i].key, false);
+                if (v.as.m->is_set) continue;
                 sb_str(sb, ": ");
                 show_val(sb, v.as.m->entries[i].val, false);
             }
@@ -1999,6 +2068,18 @@ HuaVal hua_list_remove_at_pend(HuaVal* l) {
 HuaVal hua_map_remove_pend(HuaVal* m) {
     HuaVal k = pend_pop();
     return hua_map_remove(m, k);
+}
+
+HuaVal hua_set_add_pend(HuaVal* s) {
+    HuaVal k = pend_pop();
+    set_put(s, k);
+    return hua_nothing();
+}
+
+HuaVal hua_set_remove_pend(HuaVal* s) {
+    HuaVal k = pend_pop();
+    (void)hua_map_remove(s, k);
+    return hua_nothing();
 }
 
 /* List ops */
@@ -3664,6 +3745,15 @@ static void emit_json_val(SB* sb, HuaVal v) {
             sb_str(sb, "]");
             break;
         case HUA_MAP:
+            if (v.as.m && v.as.m->is_set) {   /* a set is a JSON array of its items */
+                sb_str(sb, "[");
+                for (int64_t i = 0; i < v.as.m->len; i++) {
+                    if (i > 0) sb_str(sb, ",");
+                    emit_json_val(sb, v.as.m->entries[i].key);
+                }
+                sb_str(sb, "]");
+                break;
+            }
             sb_str(sb, "{");
             for (int64_t i = 0; i < v.as.m->len; i++) {
                 if (i > 0) sb_str(sb, ",");
@@ -3718,6 +3808,19 @@ static void emit_json_pretty_val(SB* sb, HuaVal v, int depth) {
             sb_str(sb, "]");
             break;
         case HUA_MAP:
+            if (v.as.m && v.as.m->is_set) {
+                if (v.as.m->len == 0) { sb_str(sb, "[]"); break; }
+                sb_str(sb, "[\n");
+                for (int64_t i = 0; i < v.as.m->len; i++) {
+                    if (i > 0) sb_str(sb, ",\n");
+                    emit_json_indent(sb, depth + 1);
+                    emit_json_val(sb, v.as.m->entries[i].key);
+                }
+                sb_str(sb, "\n");
+                emit_json_indent(sb, depth);
+                sb_str(sb, "]");
+                break;
+            }
             if (!v.as.m || v.as.m->len == 0) { sb_str(sb, "{}"); break; }
             sb_str(sb, "{\n");
             for (int64_t i = 0; i < v.as.m->len; i++) {
@@ -4848,7 +4951,6 @@ static HuaVal shape_val(Shape* sh, HuaVal v, Tk ty, const char* scope) {
         return out;
     }
     if (ty.p[0] == '{' && ty.p[ty.n - 1] == '}') {
-        if (v.tag != HUA_MAP || !v.as.m) SHAPE_MISMATCH();
         int depth = 0; size_t colon = 0; bool found = false;
         for (size_t i = 1; i + 1 < ty.n; i++) {
             char c = ty.p[i];
@@ -4856,7 +4958,22 @@ static HuaVal shape_val(Shape* sh, HuaVal v, Tk ty, const char* scope) {
             else if (c == ']' || c == '}') depth--;
             else if (c == ':' && depth == 0) { colon = i; found = true; break; }
         }
-        if (!found) { tn = shape_dup_n(ty.p, ty.n); shape_fail(sh, "unsupported type %s", tn); xfree(tn); return hua_nothing(); }
+        if (found && (v.tag != HUA_MAP || !v.as.m)) SHAPE_MISMATCH();
+        if (!found) {   /* a set {T}: a JSON array; a repeated item is kept once */
+            if (v.tag != HUA_LIST || !v.as.l) { tn = shape_dup_n(ty.p, ty.n); shape_fail(sh, "expected %s (an array), found %s", tn, shape_kind(v)); xfree(tn); return hua_nothing(); }
+            Tk in = { ty.p + 1, ty.n - 2 };
+            HuaVal out = hua_set_new();
+            for (int64_t i = 0; i < v.as.l->len; i++) {
+                char nb[32];
+                snprintf(nb, sizeof nb, "[%lld]", (long long)i);
+                size_t mark = path_push(sh, nb, strlen(nb), true);
+                HuaVal el = shape_val(sh, v.as.l->items[i], in, scope);
+                path_pop(sh, mark);
+                if (sh->err) return hua_nothing();
+                set_put(&out, el);
+            }
+            return out;
+        }
         Tk kt = { ty.p + 1, colon - 1 }, vt = { ty.p + colon + 1, ty.n - colon - 2 };
         tk_trim(&kt);
         bool int_keys = tk_is(kt, "Int");

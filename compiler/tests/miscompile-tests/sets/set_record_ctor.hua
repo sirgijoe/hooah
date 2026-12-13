@@ -1,0 +1,4 @@
+rule main(sys)
+    s = {[Int]}()
+    sys.print(s.len)
+end

@@ -1,0 +1,4 @@
+rule main(sys)
+    s = {1.5, 2.5}
+    sys.print(s.len)
+end
