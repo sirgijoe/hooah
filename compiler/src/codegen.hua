@@ -1289,6 +1289,9 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             return "hua_sys_dialogs()"
                         end
                     end
+                    if bname == "json" and fname == "Null" and not (bname in ctx.locals) and not ctx.mods.contains(bname)
+                        return "hua_nothing()"
+                    end
                     if not (bname in ctx.locals) and ctx.mods.contains(bname)
                         mp = ctx.mods[bname]
                         if _is_choice_variant(mp, fname)
@@ -1301,6 +1304,17 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
             end
             be = _emit_expr(ctx, base)
             bt = ctx.prog.exprs[base].ty
+            if bt == "json.Value" and fname.starts_with("as_")
+                when fname
+                    "as_int" => return f"hua_json_as({be}, HUA_INT)"
+                    "as_float" => return f"hua_json_as({be}, HUA_FLOAT)"
+                    "as_text" => return f"hua_json_as({be}, HUA_TEXT)"
+                    "as_bool" => return f"hua_json_as({be}, HUA_BOOL)"
+                    "as_list" => return f"hua_json_as({be}, HUA_LIST)"
+                    "as_map" => return f"hua_json_as({be}, HUA_MAP)"
+                    _ => _ = 0
+                end
+            end
             if _has_data_field(ctx, bt, fname)
                 return f"hua_field_get({be}, \"{fname}\")"
             end
@@ -1339,6 +1353,12 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
             end
             if fname == "chars"
                 return f"hua_text_chars({be})"
+            end
+            if fname == "codes"
+                return f"hua_text_codes({be})"
+            end
+            if fname == "char"
+                return f"hua_int_char({be})"
             end
             if fname == "keys"
                 return f"hua_map_keys({be})"
@@ -1537,6 +1557,10 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             end
                             if bname == "json" and mname == "emit"
                                 return f"hua_json_emit({_emit_expr(ctx, args[0])})"
+                            end
+                            // the json.Value cases are the parsed values themselves: building one is the value
+                            if bname == "json" and mname in ["Bool", "Int", "Float", "Text", "List", "Map"] and args.len == 1
+                                return _emit_expr(ctx, args[0])
                             end
                             if bname == "json" and mname == "emit_pretty"
                                 return f"hua_json_emit_pretty({_emit_expr(ctx, args[0])})"
@@ -1799,6 +1823,9 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     end
                     if mname == "get" and args.len == 1 and ctx.prog.exprs[base_id].ty == "http.Client"
                         return f"hua_http_get({be}, {_emit_expr(ctx, args[0])})"
+                    end
+                    if mname == "get" and args.len == 1 and ctx.prog.exprs[base_id].ty == "json.Value"
+                        return f"hua_json_get({be}, {_emit_expr(ctx, args[0])})"
                     end
                     if mname == "post" and args.len == 3
                         return f"hua_http_post({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])})"
@@ -2353,6 +2380,24 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                         cond = f"w_{sid}.tag == HUA_INT && w_{sid}.as.i == {pat_lit}"
                     else if arm.pat_mod == "BOOL"
                         cond = f"w_{sid}.tag == HUA_BOOL && w_{sid}.as.b == {arm.pat_name}"
+                    else if arm.pat_mod == "json"
+                        // a json.Value case is a test of the value's own kind; the one binder is the value itself
+                        jtag = "HUA_NOTHING"
+                        when arm.pat_name
+                            "Bool" => jtag = "HUA_BOOL"
+                            "Int" => jtag = "HUA_INT"
+                            "Float" => jtag = "HUA_FLOAT"
+                            "Text" => jtag = "HUA_TEXT"
+                            "List" => jtag = "HUA_LIST"
+                            "Map" => jtag = "HUA_MAP"
+                            _ => jtag = "HUA_NOTHING"
+                        end
+                        cond = f"w_{sid}.tag == {jtag}"
+                        if arm.pat_binds.len > 0 and arm.pat_binds[0] != "_" and arm.pat_binds[0] != ""
+                            bn0 = arm.pat_binds[0]
+                            bind_names.add(bn0)
+                            bind_inits.add(f"HuaVal v_{bn0} = hua_own(w_{sid});")
+                        end
                     else if arm.pat_name == "Pass"
                         cond = f"w_{sid}.tag == HUA_RES && w_{sid}.as.res.ok"
                         if arm.pat_binds.len > 0 and arm.pat_binds[0] != "_" and arm.pat_binds[0] != ""

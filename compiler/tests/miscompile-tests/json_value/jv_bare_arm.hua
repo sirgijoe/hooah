@@ -1,0 +1,8 @@
+// The json.Value cases are written with the `json.` prefix: a bare `Int(n)` arm would never match.
+rule main(sys)
+    v = json.parse("1").or(json.Null)
+    when v
+        Int(n) => sys.print(Text(n))
+        _ => sys.print("other")
+    end
+end

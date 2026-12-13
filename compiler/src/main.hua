@@ -250,7 +250,7 @@ rule _load_plugin(files fs.Read, shipped fs.Read, name Text, is_shipped Bool, st
                     st.bundle.errors.add(f"plugin `{name}`: plugin.json: {je}")
                     return st
                 Pass(m) =>
-                    raw = json.parse(txt).or({})
+                    raw = json.parse<{Text: json.Value}>(txt).or({})
                     errs = _manifest_errors(m, raw.keys, name)
                     each er from errs
                         st.bundle.errors.add(f"plugin `{name}`: {er}")

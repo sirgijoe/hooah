@@ -1,0 +1,16 @@
+// A `Fail(e)` binder takes the error type of a `T fails E` head: `e` is Text, so `e + 1` is an error.
+rule half(n Int) Int fails Text
+    if n % 2 == 1
+        return Fail("odd")
+    end
+    Pass(n div 2)
+end
+rule go(n Int) Int
+    when half(n)
+        Pass(h) => h
+        Fail(e) => e + 1
+    end
+end
+rule main(sys)
+    sys.print(Text(go(3)))
+end

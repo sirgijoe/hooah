@@ -1,0 +1,7 @@
+// `json.parse` can fail: its value is a Result, so a `when` over it names `Pass` / `Fail`, not the json.Value cases.
+rule main(sys)
+    when json.parse("1")
+        json.Int(n) => sys.print(Text(n))
+        _ => sys.print("other")
+    end
+end

@@ -1,5 +1,6 @@
-// json_untyped_kinds.hua: values from an untyped json.parse flow into typed rules when their kinds are right (a whole
-// number given to a Float slot becomes a Float); a wrong kind stops with fault R813 (see rv_faults/tag_*.hua).
+// json_untyped_kinds.hua: an untyped json.parse gives a json.Value; its parts reach typed rules through the accessors
+// (`.as_int`, `.as_float`, `.as_list`, ...), which give Absent on the wrong kind (`.as_float` takes a whole number too).
+// Handing a json.Value straight to a typed slot is a compile error (see miscompile-tests/json_value).
 
 rule twice(n Int) Int
     n * 2
@@ -25,27 +26,42 @@ rule shout(s Text) Text
     s.upper
 end
 
+rule _field(t Text, key Text) json.Value
+    d = json.parse(t).or(json.Null)
+    d.get(key).or(json.Null)
+end
+
 rule _pick(t Text) Int
-    d = json.parse(t).or({})
-    twice(d["a"])
+    twice(_field(t, "a").as_int.or(0))
 end
 
 rule _pick_half(t Text) Float
-    d = json.parse(t).or({})
-    half(d["a"])
+    half(_field(t, "a").as_float.or(0.0))
 end
 
 rule _sum_list(t Text) Float
-    total(json.parse(t).or([]))
+    xs = [Float]()
+    each v from json.parse(t).or(json.Null).as_list.or([])
+        xs.add(v.as_float.or(0.0))
+    end
+    total(xs)
 end
 
 rule _sum_map(t Text) Int
-    count_all(json.parse(t).or({}))
+    m = {Text: Int}()
+    src = json.parse(t).or(json.Null).as_map.or({})
+    each k from src.keys
+        m[k] = src[k].as_int.or(0)
+    end
+    count_all(m)
 end
 
 rule _loud(t Text) Text
-    d = json.parse(t).or({})
-    shout(d["a"])
+    shout(_field(t, "a").as_text.or(""))
+end
+
+rule _wrong_kind(t Text) Int
+    twice(_field(t, "a").as_int.or(-1))
 end
 
 >> _pick("{\"a\": 21}") == 42
@@ -54,3 +70,4 @@ end
 >> _sum_list("[1, 2.5, 3]") == 6.5
 >> _sum_map("{\"a\": 1, \"b\": 2}") == 3
 >> _loud("{\"a\": \"hi\"}") == "HI"
+>> _wrong_kind("{\"a\": \"text\"}") == -2

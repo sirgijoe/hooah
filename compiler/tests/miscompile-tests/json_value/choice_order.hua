@@ -1,0 +1,12 @@
+// A choice has no order: `<` between two of them is an error.
+choice Size
+    Small
+    Big
+end
+rule main(sys)
+    a = Small
+    b = Big
+    if a < b
+        sys.print("less")
+    end
+end

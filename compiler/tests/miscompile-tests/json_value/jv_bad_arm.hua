@@ -1,0 +1,8 @@
+// A misspelt json.Value case is an error.
+rule main(sys)
+    v = json.parse("\"a\"").or(json.Null)
+    when v
+        json.Strng(s) => sys.print(s)
+        _ => sys.print("other")
+    end
+end

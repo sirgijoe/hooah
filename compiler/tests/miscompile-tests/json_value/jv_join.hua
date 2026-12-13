@@ -1,0 +1,5 @@
+// `.join` needs a list of Text, not of json.Value.
+rule main(sys)
+    xs = json.parse("[\"a\"]").or(json.Null).as_list.or([])
+    sys.print(xs.join(","))
+end

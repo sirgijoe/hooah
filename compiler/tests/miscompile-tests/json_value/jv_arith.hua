@@ -1,0 +1,6 @@
+// A json.Value is not a number.
+rule main(sys)
+    v = json.parse("2").or(json.Null)
+    n = v * 2
+    sys.print(Text(n))
+end

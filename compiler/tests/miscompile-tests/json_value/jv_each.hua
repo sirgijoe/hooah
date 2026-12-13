@@ -1,0 +1,7 @@
+// `each` cannot walk a json.Value.
+rule main(sys)
+    v = json.parse("[1, 2]").or(json.Null)
+    each x from v
+        sys.print(Text(x))
+    end
+end

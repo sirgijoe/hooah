@@ -1,0 +1,16 @@
+// A list whose item type is still open (`xs = []`) gets it from `fill`; the Int added later is not checked by the
+// checker, so the run-time kind check (R813) is what stops `x.len` on it. Keeps the R813 net tested without JSON.
+rule fill(xs [Text]) [Text]
+    xs.add("ab")
+    xs
+end
+rule main(sys)
+    xs = []
+    xs = fill(xs)
+    xs.add(5)
+    n = 0
+    each x from xs
+        n += x.len
+    end
+    sys.print(Text(n))
+end

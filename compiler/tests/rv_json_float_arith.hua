@@ -1,13 +1,16 @@
 use json
 
+// Numbers read from an untyped json.parse: `.as_float` turns a whole number into a Float, `.as_int` keeps an Int.
 rule calc() Float
-    d = json.parse("{\"x\": 1.5, \"n\": 4}").or({})
-    a = d["x"] * 2
-    b = d["x"] - 1
-    c = -d["x"]
-    e = d["n"] - 1
-    f = d["n"] * 2
-    g = -d["n"]
+    d = json.parse("{\"x\": 1.5, \"n\": 4}").or(json.Null)
+    x = d.get("x").or(json.Null).as_float.or(0.0)
+    k = d.get("n").or(json.Null).as_int.or(0)
+    a = x * 2
+    b = x - 1
+    c = -x
+    e = k - 1
+    f = k * 2
+    g = -k
     a + b + c + e + f + g
 end
 

@@ -20,7 +20,7 @@ end
 rule t_untyped_back_is_float() Bool
     r = json.parse(json.emit(2.0))
     when r
-        Pass(v) => Text(v) == "2.0"
+        Pass(v) => v.as_float == Hold(2.0) and v.as_int.is_absent and Text(v) == "2.0"
         Fail(_) => false
     end
 end

@@ -1,0 +1,10 @@
+// A json.Value does not fit the Int value of a choice variant.
+choice Shape
+    Square(side Int)
+    Dot
+end
+rule main(sys)
+    v = json.parse("2").or(json.Null)
+    s = Square(v)
+    sys.print(Text(s))
+end

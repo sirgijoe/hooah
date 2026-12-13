@@ -1,0 +1,35 @@
+// json_value_build.hua: a json.Value is built with json.Null, json.Bool(..), json.Int(..), json.Float(..), json.Text(..),
+// json.List([..]) and json.Map({..}); it emits as JSON and parses back equal.
+
+rule build() json.Value
+    tags = [json.Text("a"), json.Text("b")]
+    json.Map({"id": json.Int(7), "w": json.Float(2), "ok": json.Bool(true), "none": json.Null, "tags": json.List(tags)})
+end
+
+rule emitted() Text
+    json.emit(build())
+end
+
+rule round_trip() Bool
+    back = json.parse(emitted()).or(json.Null)
+    back == build()
+end
+
+rule nulls() [Bool]
+    out = [Bool]()
+    out.add(json.Null == json.Null)
+    out.add(json.parse("null").or(json.Int(1)) == json.Null)
+    out.add(json.Int(0) == json.Null)
+    out
+end
+
+rule shown() Text
+    v = json.List([json.Int(1), json.Text("x")])
+    f"{v}"
+end
+
+>> emitted() == "{\"id\":7,\"w\":2.0,\"ok\":true,\"none\":null,\"tags\":[\"a\",\"b\"]}"
+>> round_trip()
+>> nulls() == [true, true, false]
+>> json.emit(json.List([])) == "[]"
+>> json.emit_pretty(json.Map({})) == "{}"

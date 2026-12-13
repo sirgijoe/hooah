@@ -1,0 +1,18 @@
+// Same open-list hole as r813_first_use_len.hua: a Text reaches an Int parameter and the callee's R813 check stops it.
+rule fill(xs [Text]) [Text]
+    xs.add("a")
+    xs
+end
+rule twice(n Int) Int
+    n * 2
+end
+rule main(sys)
+    xs = []
+    xs = fill(xs)
+    xs.add(1)
+    t = 0
+    each x from xs
+        t += twice(x)
+    end
+    sys.print(Text(t))
+end

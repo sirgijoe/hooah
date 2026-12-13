@@ -1,0 +1,5 @@
+// A json.Value cannot be indexed; `.get(key)` reads into it.
+rule main(sys)
+    d = json.parse("{\"a\": 1}").or(json.Null)
+    sys.print(Text(d["a"]))
+end

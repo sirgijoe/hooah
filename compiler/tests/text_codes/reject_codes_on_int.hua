@@ -1,0 +1,3 @@
+rule f() Int
+    "a".char.or("x").len + 5.codes.len
+end

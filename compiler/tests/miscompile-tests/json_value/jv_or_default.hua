@@ -1,0 +1,5 @@
+// The default of `.or(..)` on an untyped json.parse must be a json.Value (the old `.or({})` form).
+rule main(sys)
+    d = json.parse("{}").or({})
+    sys.print(Text(d.len))
+end

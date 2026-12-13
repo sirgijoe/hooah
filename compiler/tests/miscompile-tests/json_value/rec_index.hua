@@ -1,0 +1,8 @@
+// A record cannot be indexed; read a field instead.
+data P
+    name Text
+end
+rule main(sys)
+    p = P("a")
+    sys.print(p["name"])
+end

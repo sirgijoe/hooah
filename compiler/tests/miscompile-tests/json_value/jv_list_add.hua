@@ -1,0 +1,7 @@
+// A json.Value cannot be added to a list of Int.
+rule main(sys)
+    v = json.parse("2").or(json.Null)
+    xs = [1, 2]
+    xs.add(v)
+    sys.print(Text(xs.len))
+end

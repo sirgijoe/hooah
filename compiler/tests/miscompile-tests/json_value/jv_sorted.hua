@@ -1,0 +1,6 @@
+// A list of json.Value has no order.
+rule main(sys)
+    xs = json.parse("[3, 1]").or(json.Null).as_list.or([])
+    ys = xs.sorted
+    sys.print(Text(ys.len))
+end

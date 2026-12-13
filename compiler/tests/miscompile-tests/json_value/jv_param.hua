@@ -1,0 +1,8 @@
+// A json.Value does not fit an Int parameter.
+rule twice(n Int) Int
+    n * 2
+end
+rule main(sys)
+    v = json.parse("2").or(json.Null)
+    sys.print(Text(twice(v)))
+end

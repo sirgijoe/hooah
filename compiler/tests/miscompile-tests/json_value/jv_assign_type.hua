@@ -1,0 +1,6 @@
+// A variable keeps one type: an Int variable cannot take a json.Value.
+rule main(sys)
+    n = 0
+    n = json.parse("2").or(json.Null)
+    sys.print(Text(n))
+end

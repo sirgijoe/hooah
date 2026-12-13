@@ -1,0 +1,10 @@
+// `each` cannot walk a record.
+data P
+    name Text
+end
+rule main(sys)
+    p = P("a")
+    each x from p
+        sys.print(Text(x))
+    end
+end

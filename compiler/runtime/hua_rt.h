@@ -219,6 +219,8 @@ HuaVal hua_text_split(HuaVal t, HuaVal sep);
 HuaVal hua_text_words(HuaVal t);
 HuaVal hua_text_lines(HuaVal t);
 HuaVal hua_text_chars(HuaVal t);
+HuaVal hua_text_codes(HuaVal t);
+HuaVal hua_int_char(HuaVal n);
 HuaVal hua_text_index_of(HuaVal t, HuaVal part);
 HuaVal hua_text_after(HuaVal t, HuaVal part);
 bool hua_text_is_digits(HuaVal t);
@@ -298,6 +300,9 @@ HuaVal hua_rand_pick(HuaVal cap, HuaVal list);
 HuaVal hua_json_emit(HuaVal v);
 HuaVal hua_json_emit_pretty(HuaVal v);
 HuaVal hua_json_parse(HuaVal txt);
+/* json.Value: `v.as_int` and friends (Option; HUA_FLOAT also takes an Int), `v.get(key)` (Text key into a Map, Int index into a List). */
+HuaVal hua_json_as(HuaVal v, HuaTag want);
+HuaVal hua_json_get(HuaVal v, HuaVal key);
 HuaVal hua_csv_parse(HuaVal txt);
 HuaVal hua_ai_ask_as(HuaVal cap, HuaVal prompt, const char* type_text, const char* scope, const char* defs);
 HuaVal hua_json_parse_as(HuaVal txt, const char* type_text, const char* scope, const char* defs);

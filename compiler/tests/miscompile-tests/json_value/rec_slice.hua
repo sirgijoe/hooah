@@ -1,0 +1,8 @@
+// A record cannot be sliced.
+data P
+    name Text
+end
+rule main(sys)
+    p = P("abc")
+    sys.print(Text(p[0..1]))
+end

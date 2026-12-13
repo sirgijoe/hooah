@@ -485,8 +485,8 @@ pass compiler/tests/miscompile-tests/p1_first_use_ok.hua
 pass compiler/tests/place_arg_alias.hua
 pass compiler/tests/temp_name_when.hua
 pass compiler/tests/temp_name_each.hua
-probe compiler/tests/rv_faults/as_float_text.hua
-probe compiler/tests/rv_faults/as_float_text_sub.hua
+reject	compiler/tests/miscompile-tests/json_value/as_float_text.hua	`x` is a json.Value, not Float
+reject	compiler/tests/miscompile-tests/json_value/as_float_text_sub.hua	`x -= ..` mixes json.Value with Int
 reject compiler/tests/miscompile-tests/p2_when_typo_choice.hua
 reject compiler/tests/miscompile-tests/p2_when_typo_option.hua
 reject compiler/tests/miscompile-tests/p2_when_typo_result.hua
@@ -567,30 +567,30 @@ probe compiler/tests/rv_faults/pad_start_huge.hua
 probe compiler/tests/rv_faults/range_huge.hua
 probe compiler/tests/rv_faults/read_nul.hua
 probe compiler/tests/rv_faults/scoped_denied.hua
-probe compiler/tests/rv_faults/tag_param_int.hua
-probe compiler/tests/rv_faults/tag_text_receiver.hua
-probe compiler/tests/rv_faults/tag_list_elem.hua
-probe compiler/tests/rv_faults/tag_add_text_int.hua
-probe compiler/tests/rv_faults/tag_len_int.hua
-probe compiler/tests/rv_faults/tag_return_int.hua
-probe compiler/tests/rv_faults/tag_map_value.hua
-probe compiler/tests/rv_faults/tag_float_param.hua
-probe compiler/tests/rv_faults/tag_bool_cond.hua
+reject	compiler/tests/miscompile-tests/json_value/tag_param_int.hua	(untyped JSON), so it cannot be indexed
+reject	compiler/tests/miscompile-tests/json_value/tag_text_receiver.hua	(untyped JSON), so it cannot be indexed
+reject	compiler/tests/miscompile-tests/json_value/tag_list_elem.hua	argument `xs` of `sum` expects [Int], found json.Value
+reject	compiler/tests/miscompile-tests/json_value/tag_add_text_int.hua	(untyped JSON), so it cannot be indexed
+reject	compiler/tests/miscompile-tests/json_value/tag_len_int.hua	(untyped JSON), so it cannot be indexed
+reject	compiler/tests/miscompile-tests/json_value/tag_return_int.hua	(untyped JSON), so it cannot be indexed
+reject	compiler/tests/miscompile-tests/json_value/tag_map_value.hua	argument `m` of `total` expects {Text: Int}, found json.Value
+reject	compiler/tests/miscompile-tests/json_value/tag_float_param.hua	(untyped JSON), so it cannot be indexed
+reject	compiler/tests/miscompile-tests/json_value/tag_bool_cond.hua	(untyped JSON), so it cannot be indexed
 reject compiler/tests/miscompile-tests/nul_in_source.hua
-probe compiler/tests/rv_faults/tag_each_int.hua
-probe compiler/tests/rv_faults/tag_if_int.hua
-probe compiler/tests/rv_faults/tag_ctor_arg.hua
-probe compiler/tests/rv_faults/tag_field_assign.hua
-probe compiler/tests/rv_faults/tag_div_text.hua
-probe compiler/tests/rv_faults/tag_range_text.hua
-probe compiler/tests/rv_faults/tag_compare_text.hua
-probe compiler/tests/rv_faults/tag_index_assign.hua
-probe compiler/tests/rv_faults/tag_rem_text.hua
-probe compiler/tests/rv_faults/tag_neg_text.hua
-probe compiler/tests/rv_faults/tag_add_elem.hua
-probe compiler/tests/rv_faults/tag_index_text.hua
-probe compiler/tests/rv_faults/tag_join_int.hua
-probe compiler/tests/rv_faults/tag_upper_int.hua
+reject	compiler/tests/miscompile-tests/json_value/tag_each_int.hua	(untyped JSON), so it cannot be indexed
+reject	compiler/tests/miscompile-tests/json_value/tag_if_int.hua	(untyped JSON), so it cannot be indexed
+reject	compiler/tests/miscompile-tests/json_value/tag_ctor_arg.hua	(untyped JSON), so it cannot be indexed
+reject	compiler/tests/miscompile-tests/json_value/tag_field_assign.hua	(untyped JSON), so it cannot be indexed
+reject	compiler/tests/miscompile-tests/json_value/tag_div_text.hua	(untyped JSON), so it cannot be indexed
+reject	compiler/tests/miscompile-tests/json_value/tag_range_text.hua	(untyped JSON), so it cannot be indexed
+reject	compiler/tests/miscompile-tests/json_value/tag_compare_text.hua	(untyped JSON), so it cannot be indexed
+reject	compiler/tests/miscompile-tests/json_value/tag_index_assign.hua	(untyped JSON), so it cannot be indexed
+reject	compiler/tests/miscompile-tests/json_value/tag_rem_text.hua	(untyped JSON), so it cannot be indexed
+reject	compiler/tests/miscompile-tests/json_value/tag_neg_text.hua	(untyped JSON), so it cannot be indexed
+reject	compiler/tests/miscompile-tests/json_value/tag_add_elem.hua	(untyped JSON), so it cannot be indexed
+reject	compiler/tests/miscompile-tests/json_value/tag_index_text.hua	(untyped JSON), so it cannot be indexed
+reject	compiler/tests/miscompile-tests/json_value/tag_join_int.hua	(untyped JSON), so it cannot be indexed
+reject	compiler/tests/miscompile-tests/json_value/tag_upper_int.hua	(untyped JSON), so it cannot be indexed
 pass compiler/tests/text_trigraph.hua
 pass compiler/tests/float_literal_range.hua
 reject compiler/tests/miscompile-tests/float_literal_inf.hua
@@ -728,3 +728,39 @@ support	compiler/tests/plugins/shipped_tests_inside/shipped/demo/FM-demo.md
 support	compiler/tests/plugins/shipped_tests_inside/shipped/demo/demo.hua
 support	compiler/tests/plugins/shipped_tests_inside/shipped/demo/demo_part.hua
 support	compiler/tests/plugins/shipped_tests_inside/shipped/demo/plugin.json
+pass	compiler/tests/text_codes/text_codes.hua
+reject	compiler/tests/text_codes/reject_codes_on_int.hua	`Text` has no field or property `.char`
+reject	compiler/tests/miscompile-tests/json_value/jv_pass_binder.hua	argument `n` of `twice` expects Int, found P
+reject	compiler/tests/miscompile-tests/json_value/res_fail_binder.hua	cannot join Text and Int
+reject	compiler/tests/miscompile-tests/json_value/res_pass_binder_list.hua	found [Text] and Int
+reject	compiler/tests/miscompile-tests/json_value/rec_index.hua	`p` is a record (`P`), so it cannot be indexed; read a field with `p.name`
+reject	compiler/tests/miscompile-tests/json_value/rec_slice.hua	so it cannot be sliced
+reject	compiler/tests/miscompile-tests/json_value/rec_each.hua	so it cannot be walked by `each`
+reject	compiler/tests/miscompile-tests/json_value/rec_arith.hua	so it cannot be used in arithmetic
+reject	compiler/tests/miscompile-tests/json_value/choice_order.hua	is a choice (`Size`), so it cannot be ordered
+reject	compiler/tests/miscompile-tests/json_value/cap_index.hua	is a capability (`fs.Files`), so it cannot be indexed
+probe	compiler/tests/rv_faults/r813_first_use_len.hua
+probe	compiler/tests/rv_faults/r813_first_use_param.hua
+pass	compiler/tests/json_value_when.hua
+pass	compiler/tests/json_value_access.hua
+pass	compiler/tests/json_value_build.hua
+pass	compiler/tests/json_value_in_record.hua
+reject	compiler/tests/miscompile-tests/json_value/jv_param.hua	argument `n` of `twice` expects Int, found json.Value; take the number out with `.as_int.or(0)` or a `when`
+reject	compiler/tests/miscompile-tests/json_value/jv_ctor_arg.hua	field `side` of `Square` is Int, found json.Value
+reject	compiler/tests/miscompile-tests/json_value/jv_opt_param.hua	argument `n` of `show` expects Int?, found json.Value
+reject	compiler/tests/miscompile-tests/json_value/jv_fails_result.hua	`Pass(..)` holds json.Value
+reject	compiler/tests/miscompile-tests/json_value/jv_data_field.hua	field `qty` of `Item` is Int, found json.Value
+reject	compiler/tests/miscompile-tests/json_value/jv_list_add.hua	must be an item of the list, found json.Value
+reject	compiler/tests/miscompile-tests/json_value/jv_index.hua	`d` is a json.Value (untyped JSON), so it cannot be indexed; write `d.get("a")` (a `json.Value?`), or parse with `json.parse<T>`
+reject	compiler/tests/miscompile-tests/json_value/jv_arith.hua	`v` is a json.Value, not Int; take the number out with `v.as_int` (an `Int?`) or a `when` with `json.Int(n) =>`
+reject	compiler/tests/miscompile-tests/json_value/jv_each.hua	`each` cannot walk a json.Value; write `each x from v.as_list.or([])`
+reject	compiler/tests/miscompile-tests/json_value/jv_if.hua	`v` is a json.Value, not Bool
+reject	compiler/tests/miscompile-tests/json_value/jv_sorted.hua	cannot order `json.Value` items
+reject	compiler/tests/miscompile-tests/json_value/jv_bad_arm.hua	`Strng` is not a case of json.Value (its cases: Null, Bool, Int, Float, Text, List, Map); check the spelling, or use `_` for everything else
+reject	compiler/tests/miscompile-tests/json_value/jv_bare_arm.hua	written with their module: `json.Int`
+reject	compiler/tests/miscompile-tests/json_value/jv_or_default.hua	the default of `.or(..)` on an untyped `json.parse` must be a json.Value
+reject	compiler/tests/miscompile-tests/json_value/jv_assign_type.hua	`n` holds Int but this assigns json.Value
+reject	compiler/tests/miscompile-tests/json_value/jv_keys.hua	`json.Value` has no field or property `.keys`; take the map first: `v.as_map.or({}).keys`
+reject	compiler/tests/miscompile-tests/json_value/jv_list_ctor.hua	argument 1 of `json.List` must be [json.Value], found [Int]; wrap each item (`json.Int(n)`)
+reject	compiler/tests/miscompile-tests/json_value/jv_join.hua	`.join` cannot join json.Value items
+reject	compiler/tests/miscompile-tests/json_value/jv_when_result.hua	so this `when` is over a Result

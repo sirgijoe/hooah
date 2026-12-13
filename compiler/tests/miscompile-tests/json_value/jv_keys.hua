@@ -1,0 +1,5 @@
+// A json.Value has no `.keys`; take the map first.
+rule main(sys)
+    v = json.parse("{}").or(json.Null)
+    sys.print(Text(v.keys.len))
+end

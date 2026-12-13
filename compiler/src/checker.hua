@@ -126,6 +126,10 @@ rule _type_compat(got Text, want Text) Bool
     if got == "?" or want == "?" or want == "" or got == want
         return true
     end
+    // json.Value is its own type: only a json.Value fits it, and it fits nothing else (not even a user type named `Value`)
+    if got == "json.Value" or want == "json.Value"
+        return false
+    end
     // A Result value (`T!E` outside any brackets) is never a plain `T`: `Pass(regex.find_all(..))` or a list-typed slot given
     // `files.list(d)` must be unwrapped first. (Only the bracketed kinds are decided here; the rest fall through as before.)
     if (want.starts_with("[") or want.starts_with("{")) and _top_bang(got) >= 0 and _top_bang(want) < 0
@@ -574,6 +578,9 @@ rule _when_missing(env Env, head_ty Text, arms [ast.ArmNode]) Text
     variants = _choice_variants(env, head_ty)
     if variants.len > 0
         return _missing_of(names, variants)
+    end
+    if head_ty == "json.Value"
+        return _missing_of(names, _stdlib_variants(head_ty))
     end
     ""
 end
@@ -1230,6 +1237,7 @@ rule _recv_kind(bt Text) Text
         "proc.Runner" => return "proc"
         "jobs.Runner" => return "jobs"
         "ai.Model" => return "model"
+        "json.Value" => return "jval"
         _ => _ = 0
     end
     if bt.starts_with("StdMod:")
@@ -1342,6 +1350,13 @@ rule _builtin_sig(kind Text, name Text) Text
         "mod:json.emit" => return "A"
         "mod:json.emit_pretty" => return "A"
         "mod:json.parse" => return "T"
+        "mod:json.Bool" => return "B"
+        "mod:json.Int" => return "I"
+        "mod:json.Float" => return "N"
+        "mod:json.Text" => return "T"
+        "mod:json.List" => return "JL"
+        "mod:json.Map" => return "JM"
+        "jval.get" => return "KJ"
         "mod:csv.parse" => return "T"
         "mod:csv.recs" => return "T"
         "mod:csv.emit" => return "CR"
@@ -1412,6 +1427,10 @@ rule _cls_name(c Text) Text
         "CR" => return "a list of rows"
         "DT" => return "time.DateTime"
         "ER" => return "an error value (Text, a record or a choice)"
+        "B" => return "Bool"
+        "JL" => return "[json.Value]"
+        "JM" => return "{Text: json.Value}"
+        "KJ" => return "Text (a key) or Int (an index)"
         _ => return c
     end
     c
@@ -1442,6 +1461,10 @@ rule _cls_ok(aty Text, cls Text, bt Text) Bool
             return not (_elem_type(aty) in ["Int", "Float", "Text", "Bool"])
         "DT" => return aty == "time.DateTime"
         "ER" => return not (_plain_type(aty) and aty != "Text")
+        "B" => return aty == "Bool"
+        "JL" => return _value_fits(aty, "[json.Value]")
+        "JM" => return _value_fits(aty, "{Text: json.Value}")
+        "KJ" => return aty == "Text" or aty == "Int"
         _ => return true
     end
     true
@@ -1508,7 +1531,11 @@ rule _check_builtin(prog ast.ProgramAst, ln Int, bt Text, mname Text, args [Int]
         each pi from 0..parts.len
             aty = prog.exprs[args[pi]].ty
             if not _cls_ok(aty, parts[pi], bt)
-                prog.errors.add(f"line {ln}: argument {pi + 1} of `{label}` must be {_cls_name(parts[pi])}, found {aty}")
+                wrap_hint = ""
+                if parts[pi] in ["JL", "JM"]
+                    wrap_hint = "; wrap each item (`json.Int(n)`)"
+                end
+                prog.errors.add(f"line {ln}: argument {pi + 1} of `{label}` must be {_cls_name(parts[pi])}, found {aty}{wrap_hint}")
             end
         end
     end
@@ -1626,7 +1653,7 @@ rule _not_opt_or_result(prog ast.ProgramAst, env Env, base Int) Text
     if not _known_ty(bt) or _is_opt(bt) or bt.contains("!")
         return ""
     end
-    if not (_plain_type(bt) or env.datas.contains(bt) or env.choices.contains(bt))
+    if not (_plain_type(bt) or env.datas.contains(bt) or env.choices.contains(bt) or bt == "json.Value")
         return ""
     end
     if _yields_result(prog, base)
@@ -1713,6 +1740,201 @@ rule _const_call(prog ast.ProgramAst, env Env, id Int) Text
         _ => _ = 0
     end
     ""
+end
+
+// The name a diagnostic uses for expression `id`: a variable or a field path (`p`, `cfg.items`); "" for anything else.
+rule _expr_label(prog ast.ProgramAst, id Int) Text
+    if id < 0 or id >= prog.exprs.len
+        return ""
+    end
+    when prog.exprs[id].kind
+        ast.EIdent(nm) => return nm
+        ast.EField(b, fnm) =>
+            bl = _expr_label(prog, b)
+            if bl != "" and fnm != ""
+                return f"{bl}.{fnm}"
+            end
+            return ""
+        _ => return ""
+    end
+    ""
+end
+
+rule _capability_ty(t Text) Bool
+    t in ["System", "fs.Files", "fs.Read", "io.Out", "time.Clock", "rand.Source", "http.Client", "proc.Runner", "jobs.Runner", "ai.Model", "dialogs.Picker"]
+end
+
+// What kind of named type `t` is: "json" (json.Value), "record", "choice" or "capability"; "" for anything else.
+rule _nominal_kind(env Env, t Text) Text
+    if t == "json.Value"
+        return "json"
+    end
+    if not _known_ty(t) or t.contains("!") or t.ends_with("?") or t.starts_with("[") or t.starts_with("{") or _plain_type(t)
+        return ""
+    end
+    if _capability_ty(t)
+        return "capability"
+    end
+    if t in ["http.Response", "proc.Result", "time.DateTime"] or _lookup_data_in_mods(env, t).is_hold
+        return "record"
+    end
+    if _choice_variants(env, t).len > 0 or _stdlib_variants(t).len > 0
+        return "choice"
+    end
+    ""
+end
+
+// How a json.Value is turned into a plain `want` (Int, Float, Text, Bool): the accessor and the `when` arm to suggest.
+rule _jv_take(acc Text, want Text) Text
+    when want
+        "Float" => return f"take the number out with `{acc}.as_float` (a `Float?`) or a `when` with `json.Float(x) =>`"
+        "Text" => return f"take the text out with `{acc}.as_text` (a `Text?`) or a `when` with `json.Text(s) =>`"
+        "Bool" => return f"take the value out with `{acc}.as_bool` (a `Bool?`) or a `when` with `json.Bool(b) =>`"
+        _ => return f"take the number out with `{acc}.as_int` (an `Int?`) or a `when` with `json.Int(n) =>`"
+    end
+end
+
+// The hint added when a json.Value is given to a typed slot (a rule argument, a field, a returned value).
+rule _jv_hint(got Text, want Text) Text
+    if got != "json.Value"
+        return ""
+    end
+    when want
+        "Int" => return "; take the number out with `.as_int.or(0)` or a `when`"
+        "Float" => return "; take the number out with `.as_float.or(0.0)` or a `when`"
+        "Text" => return "; take the text out with `.as_text` or a `when`"
+        "Bool" => return "; take the value out with `.as_bool.or(false)` or a `when`"
+        _ => _ = 0
+    end
+    if want.starts_with("[")
+        return "; take the list out with `.as_list` or a `when`, or parse with `json.parse<T>`"
+    end
+    if want.starts_with("{")
+        return "; take the map out with `.as_map` or a `when`, or parse with `json.parse<T>`"
+    end
+    "; take the value out with a `when`, or parse with `json.parse<T>`"
+end
+
+// A value of a named type (json.Value, a record, a choice, a capability) used where only a plain value works: indexed,
+// sliced, in arithmetic or an order comparison, negated, walked by `each`, or as a condition. `use` says which; `other` is
+// the plain type wanted (or the index key, or the loop variable) for the json.Value message. `site` says which use it is.
+rule _plain_use(prog ast.ProgramAst, env Env, id Int, ln Int, site Text, other Text) ast.ProgramAst
+    if id < 0 or id >= prog.exprs.len
+        return prog
+    end
+    t = prog.exprs[id].ty
+    kind = _nominal_kind(env, t)
+    if kind == ""
+        return prog
+    end
+    nm = _expr_label(prog, id)
+    subj = "this value"
+    acc = "v"
+    if nm != ""
+        subj = f"`{nm}`"
+        acc = nm
+    end
+    verb = "used here"
+    when site
+        "index" => verb = "indexed"
+        "slice" => verb = "sliced"
+        "each" => verb = "walked by `each`"
+        "cond" => verb = "used as a condition"
+        "arith" => verb = "used in arithmetic"
+        "order" => verb = "ordered with `<` or `>`"
+        "neg" => verb = "negated with `-`"
+        "not" => verb = "used with `not`"
+        "logic" => verb = "used with `and` / `or`"
+        _ => _ = 0
+    end
+    if kind == "json"
+        if site == "index"
+            prog.errors.add(f"line {ln}: {subj} is a json.Value (untyped JSON), so it cannot be indexed; write `{acc}.get(" + other + ")` (a `json.Value?`), or parse with `json.parse<T>`")
+        else if site == "slice"
+            prog.errors.add(f"line {ln}: {subj} is a json.Value (untyped JSON), so it cannot be sliced; take the list or the text out first with `{acc}.as_list` or `{acc}.as_text`")
+        else if site == "each"
+            prog.errors.add(f"line {ln}: `each` cannot walk a json.Value; write `each {other} from {acc}.as_list.or([])`")
+        else
+            prog.errors.add(f"line {ln}: {subj} is a json.Value, not {other}; {_jv_take(acc, other)}")
+        end
+        return prog
+    end
+    if kind == "record"
+        fld = "field"
+        when _lookup_data_in_mods(env, t)
+            Hold(dd) =>
+                if dd.fields.len > 0
+                    fld = dd.fields[0].name
+                end
+            Absent => _ = 0
+        end
+        prog.errors.add(f"line {ln}: {subj} is a record (`{t}`), so it cannot be {verb}; read a field with `{acc}.{fld}`")
+    else if kind == "choice"
+        prog.errors.add(f"line {ln}: {subj} is a choice (`{t}`), so it cannot be {verb}; match its cases with `when`")
+    else
+        prog.errors.add(f"line {ln}: {subj} is a capability (`{t}`), so it cannot be {verb}; call its methods instead")
+    end
+    prog
+end
+
+// The plain type the other side of a binary operator asks of a json.Value (for the message only).
+rule _jv_want_for(op Text, other_ty Text) Text
+    if op in ["and", "or"]
+        return "Bool"
+    end
+    if op == "+" and other_ty == "Text"
+        return "Text"
+    end
+    if other_ty == "Float" or op == "/"
+        return "Float"
+    end
+    if other_ty == "Text" and op in ["<", "<=", ">", ">="]
+        return "Text"
+    end
+    "Int"
+end
+
+// The text of an index key for a message: a literal as written, a variable by name, otherwise `key`.
+rule _key_label(prog ast.ProgramAst, id Int) Text
+    if id < 0 or id >= prog.exprs.len
+        return "key"
+    end
+    when prog.exprs[id].kind
+        ast.EStr(s) => return "\"" + s + "\""
+        ast.EInt(v) => return v
+        ast.EIdent(nm) => return nm
+        _ => return "key"
+    end
+    "key"
+end
+
+// The type a `Pass(v)` / `Fail(e)` binder takes from the head of its `when`: the value or the error part of `T fails E`;
+// for a head the checker types as its payload (`json.parse<P>(..)`, `x.ok_or(..)`, or a variable holding one) the payload
+// `T` (and json.Error for a failed `json.parse`). "?" when the head says nothing.
+rule _result_binder_ty(prog ast.ProgramAst, env Env, head Int, pat Text) Text
+    if head < 0 or head >= prog.exprs.len
+        return "?"
+    end
+    ht = prog.exprs[head].ty
+    tb = _top_bang(ht)
+    if tb > 0 and not ht.starts_with("StdMod:") and not ht.starts_with("UserMod:")
+        if pat == "Pass"
+            return ht[0..tb]
+        end
+        return ht[tb + 1..ht.len]
+    end
+    payload = _yields_result(prog, head)
+    when prog.exprs[head].kind
+        ast.EIdent(hn) => payload = payload or hn in env.resvars
+        _ => _ = 0
+    end
+    if not payload or not _known_ty(ht)
+        return "?"
+    end
+    if pat == "Pass"
+        return ht
+    end
+    "?"
 end
 
 rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
@@ -1957,6 +2179,15 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
         ast.EUnary(op, rhs) =>
             prog = _check_expr(prog, env, rhs, "")
             rty = prog.exprs[rhs].ty
+            n_err_u = prog.errors.len
+            if op == "not"
+                prog = _plain_use(prog, env, rhs, ln, "not", "Bool")
+            else
+                prog = _plain_use(prog, env, rhs, ln, "neg", "Int")
+            end
+            if prog.errors.len > n_err_u
+                rty = "?"
+            end
             if op == "not"
                 if rty != "Bool" and rty != "?"
                     prog.errors.add(f"line {ln}: `not` needs Bool, found {rty}")
@@ -2004,6 +2235,26 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             prog = _check_expr(prog, env, rhs, "")
             lt = prog.exprs[lhs].ty
             rt = prog.exprs[rhs].ty
+            pu_use = ""
+            if op in ["+", "-", "*", "/", "div", "%"]
+                pu_use = "arith"
+            else if op in ["<", "<=", ">", ">="]
+                pu_use = "order"
+            else if op in ["and", "or"]
+                pu_use = "logic"
+            end
+            if pu_use != ""
+                n_err_l = prog.errors.len
+                prog = _plain_use(prog, env, lhs, ln, pu_use, _jv_want_for(op, rt))
+                n_err_r = prog.errors.len
+                prog = _plain_use(prog, env, rhs, ln, pu_use, _jv_want_for(op, lt))
+                if n_err_r > n_err_l
+                    lt = "?"
+                end
+                if prog.errors.len > n_err_r
+                    rt = "?"
+                end
+            end
             if op == "/"
                 if (not _is_numeric(lt) and lt != "?") or (not _is_numeric(rt) and rt != "?")
                     prog.errors.add(f"line {ln}: `/` needs Int or Float")
@@ -2138,8 +2389,35 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             prog.errors.add(f"line {ln}: module `{mname}` has no `{fname}`")
                         end
                     end
+                else if bt == "StdMod:json" and fname == "Null"
+                    ty = "json.Value"
                 else if bt.starts_with("StdMod:")
                     ty = "Method"
+                else if bt == "json.Value"
+                    when fname
+                        "as_int" => ty = "Int?"
+                        "as_float" => ty = "Float?"
+                        "as_text" => ty = "Text?"
+                        "as_bool" => ty = "Bool?"
+                        "as_list" => ty = "[json.Value]?"
+                        "as_map" => ty = "{Text: json.Value}?"
+                        "is_pass" => ty = "Bool"
+                        "is_fail" => ty = "Bool"
+                        "is_hold" => ty = "Bool"
+                        "is_absent" => ty = "Bool"
+                        _ =>
+                            acc_j = _expr_label(prog, base)
+                            if acc_j == ""
+                                acc_j = "v"
+                            end
+                            if fname in ["keys", "values"]
+                                prog.errors.add(f"line {ln}: `json.Value` has no field or property `.{fname}`; take the map first: `{acc_j}.as_map.or(" + "{}" + f").{fname}`")
+                            else if fname in ["len", "is_empty"]
+                                prog.errors.add(f"line {ln}: `json.Value` has no field or property `.{fname}`; take the list, map or text first: `{acc_j}.as_list.or([]).{fname}`")
+                            else
+                                prog.errors.add(f"line {ln}: `json.Value` has no field or property `.{fname}`; read it with `.as_int`, `.as_float`, `.as_text`, `.as_bool`, `.as_list`, `.as_map`, `.get(key)` or a `when`")
+                            end
+                    end
                 else if bt == "http.Response"
                     if fname == "status"
                         ty = "Int"
@@ -2186,6 +2464,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             ty = "Text"
                         else if fname in ["words", "lines", "chars", "printed"]
                             ty = "[Text]"
+                        else if fname == "codes" and (bt == "Text" or bt == "?")
+                            ty = "[Int]"
+                        else if fname == "char" and (bt == "Int" or bt == "?")
+                            ty = "Text?"
                         else if fname == "keys" and (bt.starts_with("{") or bt == "?")
                             if bt.starts_with("{")
                                 ty = f"[{_map_key_type(bt)}]"
@@ -2232,6 +2514,11 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             prog = _check_expr(prog, env, base, "")
             prog = _check_expr(prog, env, idx_id, "")
             bt = prog.exprs[base].ty
+            n_err_i = prog.errors.len
+            prog = _plain_use(prog, env, base, ln, "index", _key_label(prog, idx_id))
+            if prog.errors.len > n_err_i
+                bt = "?"
+            end
             if prog.exprs[idx_id].ty == "Float" and not bt.starts_with("{")
                 prog.errors.add(f"line {ln}: an index must be Int, found Float; use `div` for integer division (`n div 2`)")
             else if bt.starts_with("{") and _known_ty(bt) and not _key_fits(prog.exprs[idx_id].ty, _map_key_type(bt))
@@ -2246,6 +2533,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             end
         ast.ESlice(base, st, en) =>
             prog = _check_expr(prog, env, base, "")
+            prog = _plain_use(prog, env, base, ln, "slice", "")
             if st >= 0
                 prog = _check_expr(prog, env, st, "Int")
             end
@@ -2367,7 +2655,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                 aty = prog.exprs[args[ai]].ty
                                 pty = rd.params[ai].ty
                                 if not _type_compat(aty, pty)
-                                    prog.errors.add(f"line {ln}: argument `{rd.params[ai].name}` of `{cname}` expects {pty}, found {aty}")
+                                    prog.errors.add(f"line {ln}: argument `{rd.params[ai].name}` of `{cname}` expects {pty}, found {aty}{_jv_hint(aty, pty)}")
                                 end
                             end
                         end
@@ -2468,6 +2756,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         prog = _coerce_to(prog, args[0], bt, false)
                     end
                     prog = _check_builtin(prog, ln, bt, mname, args)
+                    if mname == "join" and bt.starts_with("[") and _elem_type(bt) == "json.Value"
+                        prog.errors.add(f"line {ln}: `.join` cannot join json.Value items; take the text out of each first (`.as_text` or a `when`)")
+                    end
                     if mname in ["add", "pop", "remove_at", "remove"]
                         croot = _const_root(prog, env, base_id)
                         if croot != "" and (bt.starts_with("[") or bt.starts_with("{") or bt == "?")
@@ -2490,7 +2781,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                             aty = prog.exprs[args[ai]].ty
                                             pty = mr.params[ai].ty
                                             if not _type_compat(aty, pty)
-                                                prog.errors.add(f"line {ln}: argument `{mr.params[ai].name}` of `{mname_mod}.{mname}` expects {pty}, found {aty}")
+                                                prog.errors.add(f"line {ln}: argument `{mr.params[ai].name}` of `{mname_mod}.{mname}` expects {pty}, found {aty}{_jv_hint(aty, pty)}")
                                             end
                                         end
                                     end
@@ -2540,6 +2831,22 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             if not matched
                                 prog.errors.add(f"line {ln}: module `{mname_mod}` has no `{mname}`")
                             end
+                        end
+                    else if bt == "json.Value"
+                        if mname == "get"
+                            ty = "json.Value?"
+                        else if mname == "or" and args.len == 1
+                            dty = prog.exprs[args[0]].ty
+                            if dty != "json.Value" and dty != "?"
+                                prog.errors.add(f"line {ln}: the default of `.or(..)` on an untyped `json.parse` must be a json.Value, found {dty}; write `json.Null` (or `json.Map(..)`, `json.List(..)`), or parse with `json.parse<T>`")
+                            end
+                            ty = "json.Value"
+                        else if mname in ["ok_or", "or_err"]
+                            ty = "json.Value"
+                        else if mname in ["as_int", "as_float", "as_text", "as_bool", "as_list", "as_map"]
+                            prog.errors.add(f"line {ln}: `.{mname}` is a property; write it without parentheses")
+                        else
+                            prog.errors.add(f"line {ln}: `json.Value` has no method `.{mname}(..)`; read it with `.as_int`, `.as_text`, `.as_list`, `.as_map` (and the rest), `.get(key)` or a `when`")
                         end
                     else if bt == "System" and mname in ["env", "read_line"]
                         ty = "Text?"
@@ -2636,8 +2943,15 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         if arg_names.len > args.len
                             ty = arg_names[args.len]
                         else
-                            ty = "?"
+                            ty = "json.Value"
                         end
+                    else if bt == "StdMod:json" and mname in ["Null", "Bool", "Int", "Float", "Text", "List", "Map"]
+                        if mname == "Null"
+                            prog.errors.add(f"line {ln}: `json.Null` holds no value; write it without parentheses")
+                        else if mname == "Float" and args.len == 1
+                            prog = _coerce_to(prog, args[0], "Float", true)
+                        end
+                        ty = "json.Value"
                     else if bt == "StdMod:csv" and mname == "parse"
                         ty = "[[Text]]"
                     else if bt == "StdMod:csv" and mname == "recs"
@@ -2744,6 +3058,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             prog = _coerce_to(prog, args[0], _opt_inner(bt), true)
                         end
                         ty = prog.exprs[args[0]].ty
+                        // `v.as_list.or([])`: an open default (`[]`, `{}`) takes the Option's json.Value type
+                        if _is_opt(bt) and _known_ty(bt) and not bt.contains("!") and not _known_ty(ty) and _opt_inner(bt).contains("json.Value")
+                            ty = _opt_inner(bt)
+                        end
                         // `.or(d)` on a Result gives the Result's value type: `regex.find(..).or("")` is still a `Text?`, not a Text.
                         if _top_bang(bt) > 0 and not _is_opt(bt)
                             ok_part = bt[0.._top_bang(bt)]
@@ -3111,7 +3429,30 @@ rule _stdlib_variants(ty Text) [Text]
     if ty == "regex.Error"
         return ["BadPattern"]
     end
+    if ty == "json.Value"
+        return ["Null", "Bool", "Int", "Float", "Text", "List", "Map"]
+    end
     [Text]()
+end
+
+// The type of the value a built-in case binds (`json.Int(n)`: Int, `json.List(xs)`: [json.Value]; the fs, ai and regex
+// error cases hold Text). "?" when the case is not known.
+rule _stdlib_variant_field_ty(pmod Text, name Text) Text
+    if pmod == "json"
+        when name
+            "Bool" => return "Bool"
+            "Int" => return "Int"
+            "Float" => return "Float"
+            "Text" => return "Text"
+            "List" => return "[json.Value]"
+            "Map" => return "{Text: json.Value}"
+            _ => return "?"
+        end
+    end
+    if pmod in ["fs", "ai", "regex"]
+        return "Text"
+    end
+    "?"
 end
 
 // Is `ty` a record type (of this module, or `mod.Name` of another one)? Its name is the one pattern a `when` over it may use.
@@ -3170,6 +3511,8 @@ rule _check_arm_names(prog ast.ProgramAst, env Env, arms [ast.ArmNode]) ast.Prog
             known = arm.pat_name in _stdlib_variants("ai.Error")
         else if arm.pat_mod == "regex"
             known = arm.pat_name in _stdlib_variants("regex.Error")
+        else if arm.pat_mod == "json"
+            known = arm.pat_name in _stdlib_variants("json.Value")
         else if env.mods.contains(arm.pat_mod)
             each mc2 from env.mods[arm.pat_mod].choices
                 each mv2 from mc2.variants
@@ -3273,6 +3616,8 @@ rule _check_when_arms(prog ast.ProgramAst, env Env, head_ty Text, arms [ast.ArmN
         if mode == "variants"
             if is_lit
                 prog.errors.add(f"line {arm2.line}: this `when` is over {what}, so its arms are {cases} (or `_`), not the literal `{arm2.pat_name}`")
+            else if ht == "json.Value" and arm2.pat_mod != "json" and arm2.pat_name in allowed
+                prog.errors.add(f"line {arm2.line}: the cases of json.Value are written with their module: `json.{arm2.pat_name}`, not `{arm2.pat_name}`")
             else if not (arm2.pat_name in allowed)
                 prog.errors.add(f"line {arm2.line}: `{arm2.pat_name}` is not a case of {what} (its cases: {cases}); check the spelling, or use `_` for everything else")
             end
@@ -3320,6 +3665,15 @@ rule _pattern_arity(env Env, arm ast.ArmNode) Int
     if arm.pat_mod == "regex"
         if arm.pat_name == "BadPattern"
             return 2
+        end
+        return -1
+    end
+    if arm.pat_mod == "json"
+        if arm.pat_name == "Null"
+            return 0
+        end
+        if arm.pat_name in _stdlib_variants("json.Value")
+            return 1
         end
         return -1
     end
@@ -3410,6 +3764,10 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type")
                             else if op != "=" and c_old != "" and c_new != "" and c_old != c_new and not (c_old == "list" and op == "+=")
                                 prog.errors.add(f"line {st.line}: `{nm} {op} ..` mixes {env.names[nm]} with {vty}")
+                            else if op != "=" and (env.names[nm] == "json.Value" or vty == "json.Value")
+                                prog.errors.add(f"line {st.line}: `{nm} {op} ..` mixes {env.names[nm]} with {vty}; a json.Value is not a number: take the number out with `.as_int` or a `when`")
+                            else if op == "=" and _known_ty(env.names[nm]) and _known_ty(vty) and env.names[nm] != vty and (env.names[nm] == "json.Value" or vty == "json.Value")
+                                prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type")
                             end
                         end
                     _ =>
@@ -3498,6 +3856,11 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                 each i from 0..conds.len
                     prog = _check_expr(prog, base_env, conds[i], "Bool")
                     cty = prog.exprs[conds[i]].ty
+                    n_err_c = prog.errors.len
+                    prog = _plain_use(prog, base_env, conds[i], st.line, "cond", "Bool")
+                    if prog.errors.len > n_err_c
+                        cty = "?"
+                    end
                     if cty != "Bool" and cty != "?"
                         prog.errors.add(f"line {st.line}: `if` condition must be Bool, found {cty}")
                     end
@@ -3517,6 +3880,11 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
             ast.SWhile(cond, b) =>
                 prog = _check_expr(prog, env, cond, "Bool")
                 wty = prog.exprs[cond].ty
+                n_err_w = prog.errors.len
+                prog = _plain_use(prog, env, cond, st.line, "cond", "Bool")
+                if prog.errors.len > n_err_w
+                    wty = "?"
+                end
                 if wty != "Bool" and wty != "?"
                     prog.errors.add(f"line {st.line}: `while` condition must be Bool, found {wty}")
                 end
@@ -3524,6 +3892,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                 env = _widen_env(prog, env, b)
             ast.SEach(vname, iter, b) =>
                 prog = _check_expr(prog, env, iter, "")
+                prog = _plain_use(prog, env, iter, st.line, "each", vname)
                 if vname != "_" and env.names.contains(vname)
                     prog.errors.add(f"line {st.line}: loop variable `{vname}` has the same name as a variable already in scope; use another name")
                 end
@@ -3537,6 +3906,14 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
             ast.SWhen(head, arms) =>
                 prog = _check_expr(prog, env, head, "")
                 prog = _check_when_arms(prog, env, prog.exprs[head].ty, arms, st.line)
+                if prog.exprs[head].ty == "json.Value" and _result_binder_ty(prog, env, head, "Pass") == "json.Value"
+                    each jarm from arms
+                        if jarm.pat_mod == "json"
+                            prog.errors.add(f"line {jarm.line}: `json.parse` can fail, so this `when` is over a Result: match `Pass(v)` and `Fail(e)` (then `when v` for its cases), or unwrap it first with `?` or `.or(json.Null)`")
+                            break
+                        end
+                    end
+                end
                 each arm from arms
                     arm_env = env
                     max_binds = _pattern_arity(env, arm)
@@ -3558,8 +3935,12 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                             head_ty = prog.exprs[head].ty
                             if arm.pat_mod == "" and arm.pat_name == "Hold" and head_ty.len > 1 and head_ty.ends_with("?") and not head_ty.ends_with("??") and not (_is_foreign_call(prog, head) and (env.datas.contains(head_ty[0..head_ty.len - 1]) or env.choices.contains(head_ty[0..head_ty.len - 1])))
                                 arm_env.names[pb] = head_ty[0..head_ty.len - 1]
+                            else if arm.pat_mod == "" and arm.pat_name in ["Pass", "Fail"] and not env.variant_to_choice.contains(arm.pat_name)
+                                arm_env.names[pb] = _result_binder_ty(prog, env, head, arm.pat_name)
                             else if arm.pat_mod == ""
                                 arm_env.names[pb] = _variant_field_ty(env, arm.pat_name, pbi)
+                            else if arm.pat_mod in ["json", "fs", "ai", "regex"] and not env.mods.contains(arm.pat_mod)
+                                arm_env.names[pb] = _stdlib_variant_field_ty(arm.pat_mod, arm.pat_name)
                             else
                                 arm_env.names[pb] = "?"
                             end

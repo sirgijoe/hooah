@@ -1,0 +1,26 @@
+// s.codes gives the code points; n.char turns one back into a character
+>> "hé".codes == [104, 233]
+>> "€".codes == [8364]
+>> "😀".codes == [128512]
+>> "".codes == [Int]()
+>> 233.char == Hold("é")
+>> 8364.char == Hold("€")
+>> 128512.char == Hold("😀")
+>> 65.char == Hold("A")
+>> 0.char == Absent
+>> -5.char == Absent
+>> 55296.char == Absent
+>> 1114112.char == Absent
+
+rule round(s Text) Text
+    out = ""
+    each c from s.codes
+        out = out + c.char.or("?")
+    end
+    out
+end
+
+>> round("aé€😀z") == "aé€😀z"
+rule main(sys)
+    sys.print(round("ok"))
+end

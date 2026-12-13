@@ -1769,6 +1769,38 @@ HuaVal hua_text_chars(HuaVal t) {
     return list;
 }
 
+// The Unicode code point of each character, as a list of Int (text is valid UTF-8 already).
+HuaVal hua_text_codes(HuaVal t) {
+    NEED_TEXT(t);
+    HuaVal list = hua_list_new();
+    const unsigned char* s = (const unsigned char*)t.as.t;
+    size_t i = 0;
+    while (s[i]) {
+        size_t b = utf8_step((const char*)s, i);
+        int64_t cp = s[i];
+        if (b == 2) cp = ((s[i] & 0x1F) << 6) | (s[i + 1] & 0x3F);
+        else if (b == 3) cp = ((s[i] & 0x0F) << 12) | ((s[i + 1] & 0x3F) << 6) | (s[i + 2] & 0x3F);
+        else if (b == 4) cp = ((int64_t)(s[i] & 0x07) << 18) | ((s[i + 1] & 0x3F) << 12) | ((s[i + 2] & 0x3F) << 6) | (s[i + 3] & 0x3F);
+        hua_list_add(&list, hua_int(cp));
+        i += b;
+    }
+    return list;
+}
+
+// The one-character text for a code point; Absent for 0, surrogates and values past U+10FFFF.
+HuaVal hua_int_char(HuaVal n) {
+    if (n.tag != HUA_INT) hua_tag_fault("Int", n);
+    int64_t c = n.as.i;
+    if (c <= 0 || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) return hua_absent();
+    char buf[5];
+    size_t k = 0;
+    if (c < 0x80) { buf[k++] = (char)c; }
+    else if (c < 0x800) { buf[k++] = (char)(0xC0 | (c >> 6)); buf[k++] = (char)(0x80 | (c & 0x3F)); }
+    else if (c < 0x10000) { buf[k++] = (char)(0xE0 | (c >> 12)); buf[k++] = (char)(0x80 | ((c >> 6) & 0x3F)); buf[k++] = (char)(0x80 | (c & 0x3F)); }
+    else { buf[k++] = (char)(0xF0 | (c >> 18)); buf[k++] = (char)(0x80 | ((c >> 12) & 0x3F)); buf[k++] = (char)(0x80 | ((c >> 6) & 0x3F)); buf[k++] = (char)(0x80 | (c & 0x3F)); }
+    return hua_hold(hua_text_n(buf, k));
+}
+
 HuaVal hua_text_index_of(HuaVal t, HuaVal part) {
     NEED_TEXT(t);
     NEED_TEXT(part);
@@ -4516,6 +4548,19 @@ static HuaVal jp_val(JsonP* jp) {
     return hua_nothing();
 }
 
+/* A json.Value is the parsed value itself (no wrapper): these read it as one kind, or step into it, giving an Option. */
+HuaVal hua_json_as(HuaVal v, HuaTag want) {
+    if (v.tag == want) return hua_hold(v);
+    if (want == HUA_FLOAT && v.tag == HUA_INT) return hua_hold(hua_float((double)v.as.i));
+    return hua_absent();
+}
+
+HuaVal hua_json_get(HuaVal v, HuaVal key) {
+    if (v.tag == HUA_MAP && v.as.m && key.tag == HUA_TEXT) return hua_map_get(v, key);
+    if (v.tag == HUA_LIST && v.as.l && key.tag == HUA_INT) return hua_list_get(v, key.as.i);
+    return hua_absent();
+}
+
 HuaVal hua_json_parse(HuaVal txt) {
     JsonP jp = { (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "", NULL, 0 };
     HuaVal v = jp_val(&jp);
@@ -4786,6 +4831,7 @@ static HuaVal shape_val(Shape* sh, HuaVal v, Tk ty, const char* scope) {
     if (tk_is(ty, "Text")) { if (v.tag != HUA_TEXT) SHAPE_MISMATCH(); return v; }
     if (tk_is(ty, "Bool")) { if (v.tag != HUA_BOOL) SHAPE_MISMATCH(); return v; }
     if (tk_is(ty, "Nothing")) { if (v.tag != HUA_NOTHING) SHAPE_MISMATCH(); return v; }
+    if (tk_is(ty, "json.Value")) return v; /* the open part of a typed shape: kept as parsed */
     if (ty.p[0] == '[' && ty.p[ty.n - 1] == ']') {
         if (v.tag != HUA_LIST || !v.as.l) SHAPE_MISMATCH();
         Tk in = { ty.p + 1, ty.n - 2 };

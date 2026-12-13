@@ -1,0 +1,5 @@
+// A capability cannot be indexed.
+rule main(sys)
+    f = sys.files
+    sys.print(Text(f[0]))
+end

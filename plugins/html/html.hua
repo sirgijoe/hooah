@@ -3,7 +3,6 @@
 // themselves. Only broken syntax (an unterminated tag, quote or comment) or absurd nesting is an Error.
 
 MAX_DEPTH = 200
-ASCII = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
 
 choice Node
     Element(tag Text, attrs {Text: Text}, kids [Node])
@@ -108,7 +107,7 @@ end
 
 // ---- reading: text to tokens ---------------------------------------------------------------------------
 
->> decode("a &amp; b &lt;&#65;&gt; &quot;x&quot; &#x42; &nbsp;&bogus;") == "a & b <A> \"x\" B  &bogus;"
+>> decode("a &amp; b &lt;&#65;&gt; &quot;x&quot; &#x42; &#233;&#8364; &nbsp;&bogus;") == "a & b <A> \"x\" B é€  &bogus;"
 rule decode(txt Text) Text
     if not txt.contains("&")
         return txt
@@ -152,7 +151,7 @@ rule decode(txt Text) Text
     out
 end
 
-// The text an entity name stands for, or Absent. Numeric references work for ASCII (32..126).
+// The text an entity name stands for, or Absent (unknown name, or a number that is not a character).
 rule _entity(name Text) Text?
     when name
         "amp" => return Hold("&")
@@ -196,11 +195,7 @@ end
 
 rule _from_code(code Int?) Text?
     when code
-        Hold(c) =>
-            if c >= 32 and c <= 126
-                return Hold(ASCII[c - 32..c - 31])
-            end
-            return Absent
+        Hold(c) => return c.char
         Absent => return Absent
     end
 end

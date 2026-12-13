@@ -1,0 +1,8 @@
+// `Pass(v)` with a json.Value in a rule declared `Int fails Text`.
+rule read(t Text) Int fails Text
+    v = json.parse(t).or(json.Null)
+    Pass(v)
+end
+rule main(sys)
+    sys.print(Text(read("2").or(0)))
+end

@@ -1,0 +1,10 @@
+// A `Pass(xs)` binder over `[Text] fails regex.Error` is a list of Text: Int arithmetic on it is an error.
+rule go(s Text) Int
+    when regex.find_all("[0-9]+", s)
+        Pass(xs) => xs * 2
+        Fail(_) => 0
+    end
+end
+rule main(sys)
+    sys.print(Text(go("a1b22")))
+end

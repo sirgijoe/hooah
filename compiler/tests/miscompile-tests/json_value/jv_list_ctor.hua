@@ -1,0 +1,5 @@
+// json.List takes a list of json.Value.
+rule main(sys)
+    v = json.List([1, 2])
+    sys.print(json.emit(v))
+end

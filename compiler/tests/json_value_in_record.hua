@@ -1,0 +1,42 @@
+// json_value_in_record.hua: `json.parse<T>` checks the typed part of T up front and keeps a json.Value field (or the
+// values of a `{Text: json.Value}`) open, so a fixed envelope can carry free-form arguments.
+
+data Call
+    id Int
+    args json.Value
+end
+
+rule tool_arg(t Text) Text
+    c = json.parse<Call>(t).or(Call(0, json.Null))
+    path = c.args.get("path").or(json.Null).as_text.or("?")
+    f"{c.id}:{path}"
+end
+
+rule bad_envelope(t Text) Bool
+    json.parse<Call>(t).is_fail
+end
+
+rule keys(t Text) Text
+    m = json.parse<{Text: json.Value}>(t).or({})
+    m.keys.sorted.join(",")
+end
+
+rule mixed_count(t Text) Int
+    m = json.parse<{Text: json.Value}>(t).or({})
+    n = 0
+    each k from m.keys
+        when m[k]
+            json.Int(i) => n += i
+            json.List(xs) => n += xs.len
+            _ => n += 0
+        end
+    end
+    n
+end
+
+>> tool_arg("{\"id\": 3, \"args\": {\"path\": \"a.txt\", \"n\": [1]}}") == "3:a.txt"
+>> tool_arg("{\"id\": 4, \"args\": [1, 2]}") == "4:?"
+>> bad_envelope("{\"id\": \"x\", \"args\": null}")
+>> bad_envelope("{\"args\": 1}")
+>> keys("{\"b\": 1, \"a\": [true], \"c\": null}") == "a,b,c"
+>> mixed_count("{\"a\": 5, \"b\": [1, 2, 3], \"c\": \"x\"}") == 8

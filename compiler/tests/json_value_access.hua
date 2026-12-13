@@ -1,0 +1,66 @@
+// json_value_access.hua: the json.Value accessors: `.as_int` / `.as_float` / `.as_text` / `.as_bool` / `.as_list` /
+// `.as_map` give an Option (Absent on the wrong kind; `.as_float` also takes a whole number), `.get(key)` steps into a
+// Map by Text key or into a List by Int index (Absent when missing, out of range or the wrong kind).
+
+DOC = "{\"user\": {\"name\": \"Ann\", \"age\": 41, \"tags\": [\"a\", \"b\"], \"ok\": true, \"w\": 3}, \"n\": null}"
+
+rule doc() json.Value
+    json.parse(DOC).or(json.Null)
+end
+
+rule name() Text?
+    d = doc()
+    d.get("user")?.get("name")?.as_text
+end
+
+rule age() Int
+    doc().get("user").or(json.Null).get("age").or(json.Null).as_int.or(-1)
+end
+
+rule second_tag() Text?
+    u = doc().get("user")?
+    tags = u.get("tags")?
+    t = tags.get(1)?
+    t.as_text
+end
+
+rule wrong_kinds() [Bool]
+    u = doc().get("user").or(json.Null)
+    out = [Bool]()
+    out.add(u.get("name").or(json.Null).as_int.is_absent)
+    out.add(u.get("age").or(json.Null).as_text.is_absent)
+    out.add(u.get("missing").is_absent)
+    out.add(u.get(0).is_absent)
+    tags = u.get("tags").or(json.Null)
+    out.add(tags.get(5).is_absent)
+    out.add(tags.get(-1).is_absent)
+    out.add(tags.get("a").is_absent)
+    out.add(u.get("name").or(json.Null).get("x").is_absent)
+    out
+end
+
+rule w_as_float() Float
+    doc().get("user").or(json.Null).get("w").or(json.Null).as_float.or(0.0)
+end
+
+rule counts() Int
+    u = doc().get("user").or(json.Null)
+    n = u.as_map.or({}).keys.len
+    n += u.get("tags").or(json.Null).as_list.or([]).len
+    if u.get("ok").or(json.Null).as_bool.or(false)
+        n += 100
+    end
+    n
+end
+
+rule null_is_null() Bool
+    doc().get("n").or(json.Int(0)) == json.Null
+end
+
+>> name() == Hold("Ann")
+>> age() == 41
+>> second_tag() == Hold("b")
+>> wrong_kinds() == [true, true, true, true, true, true, true, true]
+>> w_as_float() == 3.0
+>> counts() == 107
+>> null_is_null()

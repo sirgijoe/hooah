@@ -1,0 +1,10 @@
+// A json.Value does not fit an Int field of a record.
+data Item
+    name Text
+    qty Int
+end
+rule main(sys)
+    v = json.parse("2").or(json.Null)
+    it = Item("mug", v)
+    sys.print(it.name)
+end

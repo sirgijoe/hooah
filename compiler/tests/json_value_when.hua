@@ -1,0 +1,55 @@
+// json_value_when.hua: an untyped json.parse gives a json.Value; a `when` over it names the seven cases (json.Null ...
+// json.Map), binds the payload with its type, and a `when` that is the last value must cover every case.
+
+rule kind(v json.Value) Text
+    when v
+        json.Null => "null"
+        json.Bool(b) => f"bool {b}"
+        json.Int(n) => f"int {n + 1}"
+        json.Float(x) => f"float {x * 2.0}"
+        json.Text(s) => "text " + s.upper
+        json.List(xs) => f"list {xs.len}"
+        json.Map(m) => "map " + m.keys.sorted.join(",")
+    end
+end
+
+rule kind_of(t Text) Text
+    when json.parse(t)
+        Pass(v) => kind(v)
+        Fail(_) => "bad"
+    end
+end
+
+// nested: the List and Map binders hold json.Values again
+rule total(v json.Value) Int
+    n = 0
+    when v
+        json.Int(i) => n = i
+        json.List(xs) =>
+            each x from xs
+                n += total(x)
+            end
+        json.Map(m) =>
+            each k from m.keys
+                n += total(m[k])
+            end
+        _ => n = 0
+    end
+    n
+end
+
+rule total_of(t Text) Int fails Text
+    v = json.parse(t).or_err("bad json")?
+    Pass(total(v))
+end
+
+>> kind_of("null") == "null"
+>> kind_of("true") == "bool true"
+>> kind_of("41") == "int 42"
+>> kind_of("1.25") == "float 2.5"
+>> kind_of("\"hi\"") == "text HI"
+>> kind_of("[1, 2, 3]") == "list 3"
+>> kind_of("{\"b\": 1, \"a\": 2}") == "map a,b"
+>> kind_of("{") == "bad"
+>> total_of("[1, [2, 3], {\"a\": 4, \"b\": [5]}, \"x\", null]").or(0) == 15
+>> total_of("[").is_fail

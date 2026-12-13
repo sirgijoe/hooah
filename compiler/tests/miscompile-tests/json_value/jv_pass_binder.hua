@@ -1,0 +1,17 @@
+// A `Pass(p)` binder takes the payload type of the head: here a `P`, which does not fit an Int parameter.
+data P
+    a Int
+end
+rule twice(n Int) Int
+    n * 2
+end
+rule go(t Text) Int
+    r = json.parse<P>(t)
+    when r
+        Pass(p) => twice(p)
+        Fail(_) => 0
+    end
+end
+rule main(sys)
+    sys.print(Text(go("{\"a\": 1}")))
+end

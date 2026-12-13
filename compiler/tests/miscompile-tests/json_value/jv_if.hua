@@ -1,0 +1,7 @@
+// A json.Value is not a Bool.
+rule main(sys)
+    v = json.parse("true").or(json.Null)
+    if v
+        sys.print("yes")
+    end
+end
