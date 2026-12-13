@@ -1,0 +1,7 @@
+// Helper module for the A3 pending fixtures (loaded by `use a3_helper`; not a test by itself).
+rule neg(a Int) Int
+    0 - a
+end
+rule two(a Int, b Int) Int
+    a + b
+end

@@ -1,0 +1,62 @@
+// An ordinary program using the xml plugin: list the books of a catalog file.
+// Run: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/xml/tests/use_xml.hua
+use xml
+
+SAMPLE = "<?xml version=\"1.0\"?>\n<catalog>\n  <book id=\"b1\"><title>Dune</title><price>9.5</price></book>\n  <book id=\"b2\"><title>R&amp;D</title><price>12</price></book>\n  <!-- more later -->\n</catalog>"
+
+// one line per book: id, title, price
+rule report(txt Text) Text fails Text
+    doc = xml.parse(txt)?
+    lines = [Text]()
+    each b from xml.kids_named(doc, "book")
+        id = xml.attr(b, "id").or("?")
+        title = xml.text(xml.find_first(b, "title").or(xml.TextNode("")))
+        price = xml.text(xml.find_first(b, "price").or(xml.TextNode("")))
+        lines.add(id + ": " + title + " (" + price + ")")
+    end
+    Pass(lines.join("\n"))
+end
+
+// add a book and write the catalog back
+rule add_book(txt Text, id Text, title Text) Text fails Text
+    doc = xml.parse(txt)?
+    when doc
+        xml.Element(name, attrs, ks) =>
+            ks.add(xml.Element("book", {"id": id}, [xml.Element("title", {}, [xml.TextNode(title)])]))
+            return Pass(xml.emit(xml.Element(name, attrs, ks)))
+        _ => return Fail("1:1: the root is not an element; write <catalog/>")
+    end
+end
+
+rule shown(txt Text) Text
+    r = report(txt)
+    when r
+        Pass(t) => return t
+        Fail(e) => return "error: " + e
+    end
+end
+
+rule added(txt Text, id Text, title Text) Text
+    r = add_book(txt, id, title)
+    when r
+        Pass(t) => return t
+        Fail(e) => return "error: " + e
+    end
+end
+
+>> shown(SAMPLE) == "b1: Dune (9.5)\nb2: R&D (12)"
+>> shown("<catalog/>") == ""
+>> shown("<catalog><book></catalog>") == "error: 1:16: end tag </catalog> does not match <book>; write </book>"
+>> shown("<!DOCTYPE catalog><catalog/>") == "error: 1:1: a DTD is not allowed; remove the <!DOCTYPE ...> and write the data in the document itself"
+>> added("<catalog/>", "b9", "A < B") == "<catalog><book id=\"b9\"><title>A &lt; B</title></book></catalog>"
+>> shown(added(SAMPLE, "b3", "Emma")) == "b1: Dune (9.5)\nb2: R&D (12)\nb3: Emma ()"
+
+rule main(sys) fails Text
+    if sys.args.len != 1
+        return Fail("usage: use_xml <file.xml>")
+    end
+    txt = sys.files.read(sys.args[0]).or_err("cannot read " + sys.args[0])?
+    out = report(txt)?
+    sys.print(out)
+    Pass(Nothing)
+end

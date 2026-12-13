@@ -1,0 +1,15 @@
+// A9: a pattern over a module-qualified variant binds its values with the declared types, so `Int(v)` of a Text
+// is an Option (it used to be an open type and gave a bare Int).
+use a9_kinds
+
+rule number(k a9_kinds.Kind) Int?
+    when k
+        a9_kinds.Num(v) => return Int(v)
+        a9_kinds.Pair(n, _) => return Hold(n)
+    end
+    Absent
+end
+
+>> number(a9_kinds.Num("12")).is_hold
+>> number(a9_kinds.Num("zz")).is_absent
+>> number(a9_kinds.Pair(4, "x")) == Hold(4)

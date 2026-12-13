@@ -1,0 +1,8 @@
+// one fault: an Int tested for membership in a map whose keys are Text
+rule main(sys)
+    m = {"a": 1}
+    if 5 in m
+        sys.out.print("found")
+    end
+    sys.out.print("done")
+end

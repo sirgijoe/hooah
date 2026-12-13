@@ -1,0 +1,11 @@
+rule known(s Text) Bool fails Text
+    if s == ""
+        return Fail("empty")
+    end
+    return Pass(s == "yes")
+end
+
+rule main(sys)
+    b = known("yes").or(1)
+    sys.out.print(Text(b))
+end

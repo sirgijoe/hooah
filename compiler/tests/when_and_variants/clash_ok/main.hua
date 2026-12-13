@@ -1,0 +1,17 @@
+// A10 pass: two modules with distinct variant names still work together.
+use colors
+use shade
+
+>> shade.shade_label(shade.Dark) == "dark"
+rule check_shade() Text
+    shade.shade_label(shade.Dark)
+end
+
+>> colors.color_label(colors.Green) == "green"
+rule check_color() Text
+    colors.color_label(colors.Green)
+end
+
+rule main(sys)
+    sys.print(check_shade())
+end

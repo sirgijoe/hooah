@@ -1,0 +1,625 @@
+// url: percent-encoding, URL parsing and building, query strings, relative resolution (RFC 3986 subset).
+// Pure: no capability needed. A Url keeps every component as written (still percent-encoded); nothing is decoded
+// except by decode(). Absent and empty differ: "a" has no query, "a?" has an empty query.
+
+// A parsed URI reference. scheme, userinfo, host, query and fragment are Absent when not written.
+// host keeps its [ ] for an IPv6 literal. query and fragment are stored without their ? and # marks.
+data Url
+    scheme Text?
+    userinfo Text?
+    host Text?
+    port Int?
+    path Text
+    query Text?
+    fragment Text?
+end
+
+// One query parameter, decoded.
+data Pair
+    name Text
+    value Text
+end
+
+data _Auth
+    userinfo Text?
+    host Text?
+    port Int?
+end
+
+_ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+_UNRESERVED = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+_SUBDELIMS = "!$&'()*+,;="
+_HEXD = "0123456789ABCDEF"
+_ASCII = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+
+// ---- small helpers -------------------------------------------------------------------------------------
+
+rule _slice(cs [Text], a Int, b Int) Text
+    e = b
+    if e > cs.len
+        e = cs.len
+    end
+    if e <= a
+        return ""
+    end
+    cs[a..e].join("")
+end
+
+// Index of the first c at or after start, or -1.
+rule _find(cs [Text], c Text, start Int) Int
+    i = start
+    while i < cs.len
+        if cs[i] == c
+            return i
+        end
+        i += 1
+    end
+    -1
+end
+
+// Index of the last c, or -1.
+rule _rfind(cs [Text], c Text) Int
+    i = cs.len - 1
+    while i >= 0
+        if cs[i] == c
+            return i
+        end
+        i -= 1
+    end
+    -1
+end
+
+rule _opt(has Bool, t Text) Text?
+    if has
+        return Hold(t)
+    end
+    Absent
+end
+
+// Value of one hex digit, either case; Absent for anything else.
+rule _hex(c Text) Int?
+    if c.len != 1
+        return Absent
+    end
+    "0123456789ABCDEF".index_of(c.upper)
+end
+
+rule _hex2(b Int) Text
+    _HEXD.chars[b div 16] + _HEXD.chars[b % 16]
+end
+
+// "" when every character is in allowed (plus unreserved and well-formed %XX); else the error sentence.
+rule _check(cs [Text], allowed Text, what Text) Text
+    i = 0
+    while i < cs.len
+        c = cs[i]
+        if c == "%"
+            ok = false
+            if i + 2 < cs.len
+                ok = _hex(cs[i + 1]).is_hold and _hex(cs[i + 2]).is_hold
+            end
+            if not ok
+                tail = _slice(cs, i, i + 3)
+                return f"bad percent escape '{tail}' at position {i} in {what}; write a literal % as %25, otherwise % needs two hex digits such as %20"
+            end
+            i += 3
+            continue
+        end
+        if not (_UNRESERVED.contains(c) or allowed.contains(c))
+            fix = encode(c)
+            return f"character '{c}' is not allowed in {what} at position {i}; write it as {fix}"
+        end
+        i += 1
+    end
+    ""
+end
+
+// ---- percent-encoding ----------------------------------------------------------------------------------
+
+rule _enc(text Text, keep Text) Text
+    out = []
+    each c from text.chars
+        if keep.contains(c)
+            out.add(c)
+        else
+            each b from Bytes(c).to_list
+                out.add("%" + _hex2(b))
+            end
+        end
+    end
+    out.join("")
+end
+
+// Encode for use as one URL component (a path segment, a query key or value, userinfo): everything except
+// A-Z a-z 0-9 - . _ ~ becomes %XX over the UTF-8 bytes, uppercase hex. Space is %20, "/" is %2F, "+" is %2B.
+>> encode("") == ""
+>> encode("abc-._~XYZ019") == "abc-._~XYZ019"
+>> encode("a b") == "a%20b"
+>> encode("a/b?c=d&e#f") == "a%2Fb%3Fc%3Dd%26e%23f"
+>> encode("100%") == "100%25"
+>> encode("é") == "%C3%A9"
+>> encode("€") == "%E2%82%AC"
+rule encode(text Text) Text
+    _enc(text, _UNRESERVED)
+end
+
+// Encode a whole path: like encode, but "/" is kept as the separator.
+>> encode_path("/a b/c") == "/a%20b/c"
+>> encode_path("dir/é.txt") == "dir/%C3%A9.txt"
+rule encode_path(text Text) Text
+    _enc(text, _UNRESERVED + "/")
+end
+
+// Decode %XX escapes (UTF-8). "+" stays "+" (only query_parse reads it as a space). Fails on a bad escape,
+// on bytes that are not valid UTF-8, and on %00 (Hooah text holds no NUL).
+>> decode("a%20b").or("?") == "a b"
+>> decode("%C3%A9").or("?") == "é"
+>> decode("a+b").or("?") == "a+b"
+>> decode("é%41").or("?") == "éA"
+>> decode("").or("?") == ""
+rule decode(text Text) Text fails Text
+    if text == ""
+        return Pass("")
+    end
+    cs = text.chars
+    bytes = []
+    i = 0
+    while i < cs.len
+        c = cs[i]
+        if c == "%"
+            if i + 2 >= cs.len
+                tail = _slice(cs, i, cs.len)
+                return Fail(f"bad percent escape '{tail}' at position {i}; % needs two hex digits such as %20 (write a literal % as %25)")
+            end
+            h1 = _hex(cs[i + 1])
+            h2 = _hex(cs[i + 2])
+            if h1.is_absent or h2.is_absent
+                tail = _slice(cs, i, i + 3)
+                return Fail(f"bad percent escape '{tail}' at position {i}; % needs two hex digits such as %20 (write a literal % as %25)")
+            end
+            bytes.add(h1.or(0) * 16 + h2.or(0))
+            i += 3
+        else
+            each b from Bytes(c).to_list
+                bytes.add(b)
+            end
+            i += 1
+        end
+    end
+    raw = Bytes(bytes).ok_or("decoded value is not a byte string; check the input")?
+    raw.as_text.ok_or("decoded bytes are not valid UTF-8 text (or hold %00); encode text with url.encode so it decodes back")
+end
+
+// ---- parsing -------------------------------------------------------------------------------------------
+
+rule _valid_scheme(s Text) Bool
+    if s == ""
+        return false
+    end
+    cs = s.chars
+    if not _ALNUM.contains(cs[0]) or "0123456789".contains(cs[0])
+        return false
+    end
+    each c from cs
+        if not (_ALNUM.contains(c) or "+-.".contains(c))
+            return false
+        end
+    end
+    true
+end
+
+rule _parse_auth(a Text) _Auth fails Text
+    cs = a.chars
+    at = _find(cs, "@", 0)
+    userinfo = ""
+    has_user = false
+    hp = cs
+    if at >= 0
+        if _find(cs, "@", at + 1) >= 0
+            return Fail(f"two @ signs in the authority '{a}'; write a literal @ in the user name as %40")
+        end
+        userinfo = _slice(cs, 0, at)
+        has_user = true
+        bad = _check(userinfo.chars, _SUBDELIMS + ":", "the user info")
+        if bad != ""
+            return Fail(bad)
+        end
+        hp = cs[at + 1..cs.len]
+    end
+    host = ""
+    port_text = ""
+    has_port = false
+    if hp.len > 0 and hp[0] == "["
+        close = _find(hp, "]", 0)
+        if close < 0
+            return Fail(f"missing ] in the host '{a}'; write an IPv6 address as [::1]")
+        end
+        host = _slice(hp, 0, close + 1)
+        inner = _slice(hp, 1, close)
+        if inner == ""
+            return Fail("empty IPv6 address []; write for example [::1]")
+        end
+        each c from inner.chars
+            if not "0123456789abcdefABCDEF:.".contains(c)
+                return Fail(f"character '{c}' is not allowed in the IPv6 address '{host}'; use hex digits, : and . only")
+            end
+        end
+        if close + 1 < hp.len
+            if hp[close + 1] != ":"
+                return Fail(f"text after ] in the host '{a}'; only :port may follow, as in [::1]:80")
+            end
+            has_port = true
+            port_text = _slice(hp, close + 2, hp.len)
+        end
+    else
+        colon = _rfind(hp, ":")
+        if colon >= 0
+            host = _slice(hp, 0, colon)
+            has_port = true
+            port_text = _slice(hp, colon + 1, hp.len)
+        else
+            host = _slice(hp, 0, hp.len)
+        end
+        bad = _check(host.chars, _SUBDELIMS, "the host")
+        if bad != ""
+            return Fail(bad)
+        end
+    end
+    port = Absent
+    if has_port and port_text != ""
+        if not port_text.is_digits or port_text.len > 5
+            return Fail(f"bad port '{port_text}'; a port is a whole number from 0 to 65535, as in host:8080")
+        end
+        p = Int(port_text).or(-1)
+        if p < 0 or p > 65535
+            return Fail(f"port {port_text} is out of range; write a port from 0 to 65535")
+        end
+        port = Hold(p)
+    end
+    Pass(_Auth(_opt(has_user, userinfo), Hold(host), port))
+end
+
+// Parse a URI reference. A text with a scheme is absolute (mailto:a@b.c, http://h/p?q#f); a text without one is a
+// relative reference ("../x", "/p", "?q", "") that join can resolve. Components stay percent-encoded as written.
+// Fails on a space, control or non-ASCII character, a bad %XX, a bad scheme, port or host, and on http/https
+// without a host or mailto starting with //.
+>> parse("http://example.com/a?b#c").is_pass
+>> parse("http://example.com:99999/").is_fail
+rule parse(text Text) Url fails Text
+    cs = text.chars
+    bad = _check(cs, _SUBDELIMS + ":@/?#[]", "the URL")
+    if bad != ""
+        return Fail(bad)
+    end
+    h = _find(cs, "#", 0)
+    frag = ""
+    has_frag = false
+    if h >= 0
+        frag = _slice(cs, h + 1, cs.len)
+        has_frag = true
+        cs = cs[0..h]
+        bad = _check(frag.chars, _SUBDELIMS + ":@/?", "the fragment")
+        if bad != ""
+            return Fail(bad)
+        end
+    end
+    qi = _find(cs, "?", 0)
+    query = ""
+    has_query = false
+    if qi >= 0
+        query = _slice(cs, qi + 1, cs.len)
+        has_query = true
+        cs = cs[0..qi]
+        bad = _check(query.chars, _SUBDELIMS + ":@/?", "the query")
+        if bad != ""
+            return Fail(bad)
+        end
+    end
+    colon = _find(cs, ":", 0)
+    slash = _find(cs, "/", 0)
+    scheme = ""
+    has_scheme = false
+    start = 0
+    if colon >= 0 and (slash < 0 or colon < slash)
+        scheme = _slice(cs, 0, colon)
+        if not _valid_scheme(scheme)
+            return Fail(f"bad scheme '{scheme}' before the first colon; a scheme starts with a letter and has only letters, digits, + - . (write a relative path with ./ in front if the colon is part of a name)")
+        end
+        has_scheme = true
+        start = colon + 1
+    end
+    rest = cs[start..cs.len]
+    auth = _Auth(Absent, Absent, Absent)
+    if rest.len >= 2
+        if rest[0] == "/" and rest[1] == "/"
+            e = _find(rest, "/", 2)
+            if e < 0
+                e = rest.len
+            end
+            auth = _parse_auth(_slice(rest, 2, e))?
+            rest = rest[e..rest.len]
+        end
+    end
+    path = _slice(rest, 0, rest.len)
+    bad = _check(path.chars, _SUBDELIMS + ":@/", "the path")
+    if bad != ""
+        return Fail(bad)
+    end
+    ls = scheme.lower
+    if ls == "http" or ls == "https"
+        if auth.host.or("") == ""
+            return Fail(f"{ls} URL has no host; write {ls}://example.com/path")
+        end
+    end
+    if ls == "mailto" and auth.host.is_hold
+        return Fail("mailto URL starts with //; write mailto:user@example.com")
+    end
+    Pass(Url(_opt(has_scheme, scheme), auth.userinfo, auth.host, auth.port, path, _opt(has_query, query), _opt(has_frag, frag)))
+end
+
+// ---- building ------------------------------------------------------------------------------------------
+
+// Write a Url back as text: scheme:, //userinfo@host:port, path, ?query, #fragment, each only when present.
+// parse then emit gives back the same text, except an empty port (host:) and leading zeros in a port.
+>> emit(Url(Hold("http"), Absent, Hold("h"), Hold(8080), "/p", Hold("q=1"), Hold("f"))) == "http://h:8080/p?q=1#f"
+>> emit(Url(Absent, Absent, Absent, Absent, "", Absent, Absent)) == ""
+rule emit(u Url) Text
+    s = ""
+    if u.scheme.is_hold
+        s = u.scheme.or("") + ":"
+    end
+    if u.host.is_hold
+        s += "//"
+        if u.userinfo.is_hold
+            s += u.userinfo.or("") + "@"
+        end
+        s += u.host.or("")
+        if u.port.is_hold
+            s += ":" + Text(u.port.or(0))
+        end
+    end
+    s += u.path
+    if u.query.is_hold
+        s += "?" + u.query.or("")
+    end
+    if u.fragment.is_hold
+        s += "#" + u.fragment.or("")
+    end
+    s
+end
+
+// True when the reference has a scheme.
+>> is_absolute(Url(Hold("a"), Absent, Absent, Absent, "", Absent, Absent)) == true
+rule is_absolute(u Url) Bool
+    u.scheme.is_hold
+end
+
+// ---- query strings -------------------------------------------------------------------------------------
+
+rule _qdecode(s Text) Text
+    r = decode(s.replace("+", " "))
+    when r
+        Pass(v) => v
+        Fail(e) => s
+    end
+end
+
+// Parse "a=1&b=2" (no leading ?) into decoded pairs, in order, repeated keys kept. "+" and %20 both mean a space;
+// %2B is a plus. Empty pieces ("a=1&&b=2") are skipped; "a" gives value ""; "a=b=c" splits at the first =.
+// A piece that is not valid percent-encoding is kept as written (this rule never fails).
+>> query_parse("") == []
+>> query_parse("a=1").len == 1
+rule query_parse(text Text) [Pair]
+    out = []
+    each seg from text.split("&")
+        if seg == ""
+            continue
+        end
+        cs = seg.chars
+        eq = _find(cs, "=", 0)
+        if eq < 0
+            out.add(Pair(_qdecode(seg), ""))
+        else
+            out.add(Pair(_qdecode(_slice(cs, 0, eq)), _qdecode(_slice(cs, eq + 1, cs.len))))
+        end
+    end
+    out
+end
+
+// Build "a=1&b=2" from pairs, in order. Keys and values are encoded with encode: a space is %20 (not +),
+// a plus is %2B. A pair is always written as name=value, so an empty value gives "a=". No leading ?.
+>> query_emit([]) == ""
+>> query_emit([Pair("a", "1"), Pair("b", "x y")]) == "a=1&b=x%20y"
+rule query_emit(pairs [Pair]) Text
+    parts = []
+    each p from pairs
+        parts.add(encode(p.name) + "=" + encode(p.value))
+    end
+    parts.join("&")
+end
+
+// First value for a name, or Absent.
+>> query_get([Pair("a", "1"), Pair("a", "2")], "a") == Hold("1")
+rule query_get(pairs [Pair], name Text) Text?
+    each p from pairs
+        if p.name == name
+            return Hold(p.value)
+        end
+    end
+    Absent
+end
+
+// Every value for a name, in order.
+>> query_all([Pair("a", "1"), Pair("b", "9"), Pair("a", "2")], "a") == ["1", "2"]
+rule query_all(pairs [Pair], name Text) [Text]
+    out = []
+    each p from pairs
+        if p.name == name
+            out.add(p.value)
+        end
+    end
+    out
+end
+
+// The Url with its query replaced by the pairs (an empty list gives an empty query "?").
+>> emit(with_query(Url(Absent, Absent, Absent, Absent, "/p", Absent, Absent), [Pair("a", "b c")])) == "/p?a=b%20c"
+rule with_query(u Url, pairs [Pair]) Url
+    Url(u.scheme, u.userinfo, u.host, u.port, u.path, Hold(query_emit(pairs)), u.fragment)
+end
+
+// ---- resolving a relative reference (RFC 3986 section 5) -----------------------------------------------
+
+// RFC 3986 5.2.4: drop "." and ".." segments. A ".." above the root is dropped.
+>> remove_dot_segments("/a/b/c/./../../g") == "/a/g"
+>> remove_dot_segments("mid/content=5/../6") == "mid/6"
+rule remove_dot_segments(path Text) Text
+    if path == ""
+        return ""
+    end
+    absolute = path.starts_with("/")
+    segs = path.split("/")
+    if absolute
+        segs = segs[1..segs.len]
+    end
+    out = []
+    each i from 0..segs.len
+        s = segs[i]
+        last = i == segs.len - 1
+        if s == "."
+            if last
+                out.add("")
+            end
+        else if s == ".."
+            if out.len > 0
+                out.remove_at(out.len - 1)
+            end
+            if last
+                out.add("")
+            end
+        else
+            out.add(s)
+        end
+    end
+    r = out.join("/")
+    if absolute
+        r = "/" + r
+    end
+    r
+end
+
+rule _merge(base Url, ref_path Text) Text
+    if base.host.is_hold and base.path == ""
+        return "/" + ref_path
+    end
+    cs = base.path.chars
+    k = _rfind(cs, "/")
+    if k < 0
+        return ref_path
+    end
+    _slice(cs, 0, k + 1) + ref_path
+end
+
+// Resolve ref against base with the strict algorithm of RFC 3986 5.2.2. base must have a scheme.
+// The result keeps ref's fragment (and no fragment of base).
+>> join(parse("http://a/b/c/d;p?q").or(Url(Absent, Absent, Absent, Absent, "", Absent, Absent)), parse("../g").or(Url(Absent, Absent, Absent, Absent, "", Absent, Absent))).or(Url(Absent, Absent, Absent, Absent, "", Absent, Absent)).path == "/b/g"
+rule join(base Url, ref Url) Url fails Text
+    if base.scheme.is_absent
+        return Fail("the base URL has no scheme; join needs an absolute base such as http://example.com/dir/file")
+    end
+    if ref.scheme.is_hold
+        return Pass(Url(ref.scheme, ref.userinfo, ref.host, ref.port, remove_dot_segments(ref.path), ref.query, ref.fragment))
+    end
+    if ref.host.is_hold
+        return Pass(Url(base.scheme, ref.userinfo, ref.host, ref.port, remove_dot_segments(ref.path), ref.query, ref.fragment))
+    end
+    if ref.path == ""
+        q = ref.query
+        if q.is_absent
+            q = base.query
+        end
+        return Pass(Url(base.scheme, base.userinfo, base.host, base.port, base.path, q, ref.fragment))
+    end
+    p = ""
+    if ref.path.starts_with("/")
+        p = remove_dot_segments(ref.path)
+    else
+        p = remove_dot_segments(_merge(base, ref.path))
+    end
+    Pass(Url(base.scheme, base.userinfo, base.host, base.port, p, ref.query, ref.fragment))
+end
+
+// join on text: parse both, resolve, emit. Errors from either parse are returned as they are.
+>> join_text("http://a/b/c/d;p?q", "g").or("?") == "http://a/b/c/g"
+rule join_text(base Text, ref Text) Text fails Text
+    b = parse(base)?
+    r = parse(ref)?
+    Pass(emit(join(b, r)?))
+end
+
+// ---- normalising ---------------------------------------------------------------------------------------
+
+// Uppercase the hex of every %XX and turn escapes of unreserved characters (%41 is A) back into the character.
+rule _norm_pct(s Text) Text
+    cs = s.chars
+    out = []
+    i = 0
+    while i < cs.len
+        c = cs[i]
+        if c == "%" and i + 2 < cs.len
+            h1 = _hex(cs[i + 1])
+            h2 = _hex(cs[i + 2])
+            if h1.is_hold and h2.is_hold
+                b = h1.or(0) * 16 + h2.or(0)
+                if b >= 32 and b < 127 and _UNRESERVED.contains(_ASCII.chars[b - 32])
+                    out.add(_ASCII.chars[b - 32])
+                else
+                    out.add("%" + cs[i + 1].upper + cs[i + 2].upper)
+                end
+                i += 3
+                continue
+            end
+        end
+        out.add(c)
+        i += 1
+    end
+    out.join("")
+end
+
+rule _norm_opt(t Text?) Text?
+    if t.is_hold
+        return Hold(_norm_pct(t.or("")))
+    end
+    Absent
+end
+
+// Equivalent URL in one standard form: scheme and host in lowercase, %XX in uppercase hex, escapes of unreserved
+// characters decoded, "." and ".." segments removed, the default port dropped (http 80, https 443), and an empty
+// path written "/" for http and https. Nothing else changes (no trailing-slash or query-order guessing).
+>> emit(normalize(parse("HTTP://Example.COM:80/a/./b/../c%7e%2f?q#f").or(Url(Absent, Absent, Absent, Absent, "", Absent, Absent)))) == "http://example.com/a/c~%2F?q#f"
+rule normalize(u Url) Url
+    scheme = Absent
+    ls = ""
+    if u.scheme.is_hold
+        ls = u.scheme.or("").lower
+        scheme = Hold(ls)
+    end
+    host = Absent
+    if u.host.is_hold
+        host = Hold(_norm_pct(u.host.or("").lower))
+    end
+    port = u.port
+    if (ls == "http" and port == Hold(80)) or (ls == "https" and port == Hold(443))
+        port = Absent
+    end
+    path = remove_dot_segments(_norm_pct(u.path))
+    if path == "" and host.is_hold and (ls == "http" or ls == "https")
+        path = "/"
+    end
+    Url(scheme, _norm_opt(u.userinfo), host, port, path, _norm_opt(u.query), _norm_opt(u.fragment))
+end
+
+// normalize on text.
+>> normalize_text("HTTP://EXAMPLE.com").or("?") == "http://example.com/"
+rule normalize_text(text Text) Text fails Text
+    Pass(emit(normalize(parse(text)?)))
+end

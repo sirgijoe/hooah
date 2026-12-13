@@ -1,0 +1,16 @@
+// A14 pass: the bound-first form of a slice works today: both bounds are bound on their own lines before the slice.
+rule note(out io.Out, t Text, v Int) Int
+    out.print(t)
+    v
+end
+
+rule _slice_bound() Text
+    out = io.fake_out()
+    ys = [1, 2, 3, 4, 5]
+    lo = note(out, "a", 1)
+    hi = note(out, "b", 3)
+    zs = ys[lo..hi]
+    out.printed.join(",")
+end
+
+>> _slice_bound() == "a,b"

@@ -35,6 +35,83 @@ rule _variant_field_ty(env Env, vname Text, idx Int) Text
     "?"
 end
 
+// The type text `t`, written inside module `modn`, as it reads from outside: its own data and choice names get the `modn.` prefix.
+rule _qualify_ty(modn Text, mp ast.ProgramAst, t Text) Text
+    out = ""
+    word = ""
+    each ch from t.chars
+        is_w = ch.is_letters or ch.is_digits or ch == "_" or ch == "."
+        if is_w
+            word = word + ch
+        else
+            if word != ""
+                own = false
+                each dd from mp.datas
+                    if dd.name == word
+                        own = true
+                    end
+                end
+                each cc from mp.choices
+                    if cc.name == word
+                        own = true
+                    end
+                end
+                if own
+                    word = f"{modn}.{word}"
+                end
+                out = out + word
+                word = ""
+            end
+            out = out + ch
+        end
+    end
+    if word != ""
+        own2 = false
+        each dd2 from mp.datas
+            if dd2.name == word
+                own2 = true
+            end
+        end
+        each cc2 from mp.choices
+            if cc2.name == word
+                own2 = true
+            end
+        end
+        if own2
+            word = f"{modn}.{word}"
+        end
+        out = out + word
+    end
+    out
+end
+
+// The type of the idx-th value of the variant `vname` of a used module `modn` (`ast.EInt(v)` binds `v` as Text), or "?".
+rule _mod_variant_field_ty(env Env, modn Text, vname Text, idx Int) Text
+    if not env.mods.contains(modn)
+        return "?"
+    end
+    mp = env.mods[modn]
+    each c from mp.choices
+        each v from c.variants
+            if v.name == vname and idx < v.fields.len
+                fty = v.fields[idx].ty
+                if _known_ty(fty)
+                    return _qualify_ty(modn, mp, fty)
+                end
+            end
+        end
+    end
+    each d from mp.datas
+        if d.name == vname and idx < d.fields.len
+            dty = d.fields[idx].ty
+            if _known_ty(dty)
+                return _qualify_ty(modn, mp, dty)
+            end
+        end
+    end
+    "?"
+end
+
 rule _foreign_hint(name Text) Text
     when name
         "Ok" => "use `Pass(...)` in Hooah"
@@ -1062,6 +1139,8 @@ rule _check_sort_key(prog ast.ProgramAst, env Env, ln Int, aid Int, list_ty Text
                             found = true
                             if mr.params.len != 1
                                 prog.errors.add(f"line {ln}: `.sorted({modn}.{mname})` needs a rule that takes exactly 1 parameter (the item), but it takes {mr.params.len}")
+                            else if list_ty.starts_with("[") and _known_ty(list_ty) and not _value_fits(_elem_type(list_ty), mr.params[0].ty)
+                                prog.errors.add(f"line {ln}: `.sorted({modn}.{mname})` passes each {_elem_type(list_ty)} to `{modn}.{mname}`, which expects {mr.params[0].ty}")
                             end
                         end
                     end
@@ -1153,6 +1232,15 @@ rule _wrap_float(prog ast.ProgramAst, id Int) ast.ProgramAst
     old = prog.exprs[id]
     when old.kind
         ast.EInt(iv) =>
+            lit_n = _int_of_text(iv)
+            when lit_n
+                Hold(ln_val) =>
+                    lit_f = Float(ln_val)
+                    if lit_f != ln_val
+                        prog.errors.add(f"line {old.line}: the Int literal {iv} cannot be held exactly by a Float (above 9007199254740992 only some whole numbers fit); keep it an Int, or write the Float you mean, e.g. `{lit_f.fixed(0)}.0`")
+                    end
+                Absent => _ = 0
+            end
             prog.exprs[id] = ast.ExprNode(ast.EFloat(iv + ".0"), old.line, "Float")
             return prog
         _ => _ = 0
@@ -1190,7 +1278,7 @@ rule _coerce_to(prog ast.ProgramAst, id Int, slot Text, scalar Bool) ast.Program
                         all_fit = false
                     end
                 end
-                if all_fit and items.len > 0 and _known_ty(slot)
+                if all_fit and _known_ty(slot)
                     prog.exprs[id].ty = slot
                 end
             end
@@ -1204,7 +1292,7 @@ rule _coerce_to(prog ast.ProgramAst, id Int, slot Text, scalar Bool) ast.Program
                         all_fit = false
                     end
                 end
-                if all_fit and vs.len > 0 and _known_ty(slot)
+                if all_fit and _known_ty(slot)
                     prog.exprs[id].ty = slot
                 end
             end
@@ -1515,8 +1603,11 @@ rule _fs_sig(name Text) Text
     ""
 end
 
-// A map key: numbers look each other up (`1` and `1.0` are the same key), otherwise the type must fit.
+// A map key: the type must fit; a Float is never a key.
 rule _key_fits(got Text, want Text) Bool
+    if got == "Float" and _known_ty(want)
+        return false
+    end
     if _is_numeric(got) and _is_numeric(want)
         return true
     end
@@ -2101,6 +2192,348 @@ rule _result_binder_ty(prog ast.ProgramAst, env Env, head Int, pat Text) Text
     "?"
 end
 
+// ---- constant folding for Int (A11): a constant expression that cannot fit in 64 bits is found when checking ----
+
+// Does `a op b` leave the 64-bit range? (op is + - *). Checked before the operation, so the compiler itself never overflows.
+rule _int_op_overflows(op Text, a Int, b Int) Bool
+    top = 9223372036854775807
+    low = -9223372036854775807 - 1
+    if op == "+"
+        if b > 0
+            return a > top - b
+        end
+        if b < 0
+            return a < low - b
+        end
+        return false
+    end
+    if op == "-"
+        if b > 0
+            return a < low + b
+        end
+        if b < 0
+            return a > top + b
+        end
+        return false
+    end
+    if a == 0 or b == 0
+        return false
+    end
+    if a == low
+        return b != 1
+    end
+    if b == low
+        return a != 1
+    end
+    na = a
+    if na < 0
+        na = 0 - na
+    end
+    nb = b
+    if nb < 0
+        nb = 0 - nb
+    end
+    na > top div nb
+end
+
+rule _int_of_text(t Text) Int?
+    Int(t)
+end
+
+// The value of an Int expression made only of literals and constants, or Absent when it is not one (or does not fit).
+rule _const_int(prog ast.ProgramAst, env Env, id Int, depth Int) Int?
+    if id < 0 or id >= prog.exprs.len or depth > 20
+        return Absent
+    end
+    when prog.exprs[id].kind
+        ast.EInt(v) => return _int_of_text(v)
+        ast.EIdent(nm) =>
+            if nm in env.consts
+                each k from prog.consts
+                    if k.name == nm
+                        return _const_int(prog, env, k.expr_id, depth + 1)
+                    end
+                end
+            end
+            return Absent
+        ast.EUnary(op, rhs) =>
+            if op == "-"
+                rv = _const_int(prog, env, rhs, depth + 1)
+                when rv
+                    Hold(x) =>
+                        if x == -9223372036854775807 - 1
+                            return Absent
+                        end
+                        return Hold(0 - x)
+                    Absent => return Absent
+                end
+            end
+            return Absent
+        ast.EBinary(op, lhs, rhs) =>
+            if op in ["+", "-", "*"]
+                lv = _const_int(prog, env, lhs, depth + 1)
+                rv2 = _const_int(prog, env, rhs, depth + 1)
+                when lv
+                    Hold(a) =>
+                        when rv2
+                            Hold(b) =>
+                                if _int_op_overflows(op, a, b)
+                                    return Absent
+                                end
+                                if op == "+"
+                                    return Hold(a + b)
+                                end
+                                if op == "-"
+                                    return Hold(a - b)
+                                end
+                                return Hold(a * b)
+                            Absent => return Absent
+                        end
+                    Absent => return Absent
+                end
+            end
+            return Absent
+        _ => return Absent
+    end
+    Absent
+end
+
+// ---- order of evaluation (A14): a call with a side effect inside a form whose order is not defined is an error ----
+
+// The parts of an expression that are evaluated as its operands.
+rule _kids_of(prog ast.ProgramAst, id Int) [Int]
+    kids = [Int]()
+    if id < 0 or id >= prog.exprs.len
+        return kids
+    end
+    when prog.exprs[id].kind
+        ast.EFStr(_, parts) => kids = parts
+        ast.EList(items) => kids = items
+        ast.ESet(items) => kids = items
+        ast.EMap(ks, vs) =>
+            each mi from 0..ks.len
+                kids.add(ks[mi])
+                kids.add(vs[mi])
+            end
+        ast.ECall(callee, args, _) =>
+            kids.add(callee)
+            kids = kids.concat(args)
+        ast.EField(b, _) => kids.add(b)
+        ast.EIndex(b, ix) =>
+            kids.add(b)
+            kids.add(ix)
+        ast.ESlice(b, a, z) =>
+            kids.add(b)
+            kids.add(a)
+            kids.add(z)
+        ast.EUnary(_, r) => kids.add(r)
+        ast.ETry(inner) => kids.add(inner)
+        ast.EBinary(_, l, r) =>
+            kids.add(l)
+            kids.add(r)
+        ast.EChain(_, es) => kids = es
+        ast.ERange(lo, hi) =>
+            kids.add(lo)
+            kids.add(hi)
+        _ => _ = 0
+    end
+    kids
+end
+
+// Does the method `m` on a capability of type `cty` change something (write, print, draw a random number, wait)? Queries do not.
+rule _cap_effect(cty Text, m Text) Bool
+    if not _capability_ty(cty) or cty == "fs.Read"
+        return false
+    end
+    if cty == "fs.Files"
+        return m in ["write", "append", "make_dir", "move", "remove", "write_bytes", "copy"]
+    end
+    if cty == "time.Clock"
+        return m == "sleep"
+    end
+    if cty == "System"
+        return m in ["read_line"]
+    end
+    true
+end
+
+// The names an expression changes by a side effect: the variable behind `.pop()`, `.add(..)`, `.remove_at(..)`, `.remove(..)`,
+// and the capability behind any call that receives or uses one (`out.print(..)`, `note(out, ..)`, `rng.int(..)`).
+rule _fx_roots(prog ast.ProgramAst, id Int, depth Int) [Text]
+    roots = [Text]()
+    if id < 0 or id >= prog.exprs.len or depth > 40
+        return roots
+    end
+    when prog.exprs[id].kind
+        ast.ECall(callee, args, _) =>
+            when prog.exprs[callee].kind
+                ast.EField(cb, cm) =>
+                    if cb >= 0
+                        cty = prog.exprs[cb].ty
+                        if cm in ["pop", "add", "remove_at", "remove"] and (cty.starts_with("[") or cty.starts_with("{"))
+                            rt = _root_ident(prog, cb)
+                            if rt == ""
+                                rt = "?"
+                            end
+                            roots.add(rt)
+                        else if _cap_effect(cty, cm)
+                            rt2 = _root_ident(prog, cb)
+                            if rt2 == ""
+                                rt2 = "?"
+                            end
+                            roots.add(rt2)
+                        end
+                    end
+                _ => _ = 0
+            end
+            each a from args
+                if _capability_ty(prog.exprs[a].ty) and prog.exprs[a].ty != "fs.Read"
+                    rt3 = _root_ident(prog, a)
+                    if rt3 == ""
+                        rt3 = "?"
+                    end
+                    roots.add(rt3)
+                end
+            end
+        _ => _ = 0
+    end
+    each k from _kids_of(prog, id)
+        roots = roots.concat(_fx_roots(prog, k, depth + 1))
+    end
+    roots
+end
+
+// Does the expression mention the variable `name`?
+rule _mentions(prog ast.ProgramAst, id Int, name Text, depth Int) Bool
+    if id < 0 or id >= prog.exprs.len or depth > 40
+        return false
+    end
+    when prog.exprs[id].kind
+        ast.EIdent(nm) =>
+            if nm == name
+                return true
+            end
+        _ => _ = 0
+    end
+    each k from _kids_of(prog, id)
+        if _mentions(prog, k, name, depth + 1)
+            return true
+        end
+    end
+    false
+end
+
+// Operands that are evaluated in no defined order (`unordered`), or in order but with a plain read of a name another operand changes.
+// Returns the name that is in conflict, or "" when the operands are fine.
+rule _order_conflict(prog ast.ProgramAst, kids [Int], unordered Bool) Text
+    rootsets = [[Text]]()
+    n_eff = 0
+    first_root = ""
+    each k from kids
+        rs = _fx_roots(prog, k, 0)
+        rootsets.add(rs)
+        if rs.len > 0
+            n_eff += 1
+            if first_root == ""
+                first_root = rs[0]
+            end
+        end
+    end
+    if unordered and n_eff >= 2
+        return first_root
+    end
+    if n_eff == 0
+        return ""
+    end
+    each i from 0..kids.len
+        each r from rootsets[i]
+            if r == "?"
+                continue
+            end
+            each j from 0..kids.len
+                if j != i and not (r in rootsets[j]) and _mentions(prog, kids[j], r, 0)
+                    return r
+                end
+            end
+        end
+    end
+    ""
+end
+
+rule _order_error(prog ast.ProgramAst, ln Int, root Text) ast.ProgramAst
+    msg = f"line {ln}: the order is not defined here: this expression has a call that changes `{root}` (or does I/O) next to another part that also uses `{root}` or has its own side effect; bind the call to a variable first (`v = ...` on its own line), then use `v`"
+    if not (msg in prog.errors)
+        prog.errors.add(msg)
+    end
+    prog
+end
+
+// The check run on every expression after its parts are typed.
+rule _check_order(prog ast.ProgramAst, id Int) ast.ProgramAst
+    node = prog.exprs[id]
+    kids = [Int]()
+    unordered = false
+    when node.kind
+        ast.EMap(_, _) =>
+            kids = _kids_of(prog, id)
+            unordered = true
+        ast.ERange(_, _) =>
+            kids = _kids_of(prog, id)
+            unordered = true
+        ast.ESlice(_, _, _) =>
+            kids = _kids_of(prog, id)
+            unordered = true
+        ast.EIndex(_, _) =>
+            kids = _kids_of(prog, id)
+            unordered = true
+        ast.EFStr(_, parts) => kids = parts
+        ast.EList(items) => kids = items
+        ast.EBinary(op, l, r) =>
+            if op not in ["and", "or"]
+                kids = [l, r]
+            end
+        ast.ECall(_, args, _) => kids = args
+        _ => _ = 0
+    end
+    if kids.len < 2
+        return prog
+    end
+    root = _order_conflict(prog, kids, unordered)
+    if root != ""
+        prog = _order_error(prog, node.line, root)
+    end
+    prog
+end
+
+// An assignment: the index parts of its target and its value (the target's own variable is not a read).
+rule _target_idx_kids(prog ast.ProgramAst, id Int) [Int]
+    kids = [Int]()
+    if id < 0 or id >= prog.exprs.len
+        return kids
+    end
+    when prog.exprs[id].kind
+        ast.EIndex(b, ix) =>
+            kids.add(ix)
+            kids = kids.concat(_target_idx_kids(prog, b))
+        ast.EField(b, _) => kids = _target_idx_kids(prog, b)
+        _ => _ = 0
+    end
+    kids
+end
+
+rule _check_order_assign(prog ast.ProgramAst, ln Int, target Int, val Int) ast.ProgramAst
+    kids = _target_idx_kids(prog, target)
+    if kids.len == 0
+        return prog
+    end
+    kids.add(val)
+    root = _order_conflict(prog, kids, true)
+    if root != ""
+        prog = _order_error(prog, ln, root)
+    end
+    prog
+end
+
 rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
     if id < 0 or id >= prog.exprs.len
         return prog
@@ -2302,6 +2735,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             each mi from 0..ks.len
                 k2 = prog.exprs[ks[mi]].ty
                 v2 = prog.exprs[vs[mi]].ty
+                if _known_ty(k2) and mi == 0 and (k2 in ["Float", "Bool", "Bytes", "json.Value"] or k2.starts_with("[") or k2.starts_with("{"))
+                    prog.errors.add(f"line {prog.exprs[ks[mi]].line}: a map key must be Text or Int, found {k2}; use a list of records, or convert the key (`Text(x)`)")
+                end
                 if _known_ty(k2)
                     if first_key == ""
                         first_key = k2
@@ -2429,6 +2865,21 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             else if op in ["and", "or"]
                 pu_use = "logic"
             end
+            if op in ["+", "-", "*"] and lt == "Int" and rt == "Int"
+                c_lv = _const_int(prog, env, lhs, 0)
+                c_rv = _const_int(prog, env, rhs, 0)
+                when c_lv
+                    Hold(ca) =>
+                        when c_rv
+                            Hold(cb) =>
+                                if _int_op_overflows(op, ca, cb)
+                                    prog.errors.add(f"line {ln}: `{ca} {op} {cb}` does not fit in a 64-bit Int (largest 9223372036854775807); this would fault at run time, so use smaller numbers or Float")
+                                end
+                            Absent => _ = 0
+                        end
+                    Absent => _ = 0
+                end
+            end
             if pu_use != ""
                 n_err_l = prog.errors.len
                 prog = _plain_use(prog, env, lhs, ln, pu_use, _jv_want_for(op, rt))
@@ -2491,6 +2942,33 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 end
                 if op in ["in", "not in"] and _is_set(rt) and rt.ends_with("}") and _known_ty(rt) and _known_ty(lt) and not _value_fits(lt, _elem_type(rt))
                     prog.errors.add(f"line {ln}: this set holds {_elem_type(rt)}, so `{op}` cannot look for {lt}")
+                end
+                if op in ["in", "not in"] and _nominal_kind(env, rt) != ""
+                    in_nm = _expr_label(prog, rhs)
+                    if in_nm == ""
+                        in_nm = "v"
+                    end
+                    if rt == "json.Value"
+                        prog.errors.add(f"line {ln}: `{op}` needs a list, map, set or Text on the right, but `{in_nm}` is a json.Value (untyped JSON); step into it first: `{in_nm}.as_list`, `{in_nm}.as_map` or `{in_nm}.get(key)`")
+                    else
+                        prog.errors.add(f"line {ln}: `{op}` needs a list, map, set or Text on the right, found {rt}")
+                    end
+                else if op in ["in", "not in"] and not _is_set(rt) and (rt.starts_with("[") or _is_map(rt) or rt == "Text") and _known_ty(rt) and _known_ty(lt) and not _value_fits(lt, _elem_type(rt)) and not (_is_numeric(lt) and _is_numeric(_elem_type(rt)) and not (_is_map(rt) and lt == "Float"))
+                    in_what = "list"
+                    if rt == "Text"
+                        in_what = "text"
+                    else if _is_map(rt)
+                        in_what = "map"
+                    end
+                    in_keys = ""
+                    if in_what == "map"
+                        in_keys = " keys"
+                    end
+                    in_hint = ""
+                    if lt == "json.Value"
+                        in_hint = "; a json.Value is untyped JSON, take the value out first (`.as_int`, `.as_text`, ...)"
+                    end
+                    prog.errors.add(f"line {ln}: this {in_what} holds {_elem_type(rt)}{in_keys}, so `{op}` cannot look for {lt}{in_hint}")
                 end
                 if op in ["<", "<=", ">", ">="] and ((_is_set(lt) and lt.ends_with("}")) or (_is_set(rt) and rt.ends_with("}")))
                     prog.errors.add(f"line {ln}: a set has no order, so `{op}` cannot compare {lt} with {rt}; compare with `==` or test items with `in`")
@@ -2661,16 +3139,33 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     end
                 else
                     dd_opt = _lookup_data_in_mods(env, bt)
+                    is_rec = false
                     when dd_opt
                         Hold(dd) =>
+                            is_rec = true
+                            rec_has = false
                             each fd from dd.fields
                                 if fd.name == fname
                                     ty = fd.ty
+                                    rec_has = true
                                 end
+                            end
+                            if not rec_has and fname in ["is_pass", "is_fail", "is_hold", "is_absent"]
+                                ty = "Bool"
+                            else if not rec_has
+                                rec_names = [Text]()
+                                each fd2 from dd.fields
+                                    rec_names.add(fd2.name)
+                                end
+                                rec_list = rec_names.join(", ")
+                                prog.errors.add(f"line {ln}: `{bt}` has no field or property `.{fname}`; its fields are: {rec_list}")
                             end
                         Absent => _ = 0
                     end
-                    if ty == "?"
+                    if ty == "?" and not is_rec and bt in ["Int", "Float", "Bool"] and fname in ["len", "is_empty", "trim", "lower", "upper", "words", "lines", "chars", "codes", "is_digits", "is_letters", "first", "last", "min", "max", "sum", "unique", "reversed", "reverse", "sorted", "keys", "values", "to_list", "to_set", "printed"]
+                        prog.errors.add(f"line {ln}: `{bt}` has no field or property `.{fname}`; it works on a list, map, set or Text, not on {bt} values")
+                        ty = "?"
+                    else if ty == "?" and not is_rec
                         if fname in ["is_pass", "is_fail", "is_hold", "is_absent", "is_empty", "is_digits", "is_letters"]
                             ty = "Bool"
                         else if fname in ["len", "floor", "ceil", "now_ms", "count"]
@@ -2745,6 +3240,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 prog.errors.add(f"line {ln}: a set has no order to index; write `x in s`, or `s.to_list[0]`")
                 bt = "?"
             end
+            if bt in ["Int", "Float", "Bool"]
+                prog.errors.add(f"line {ln}: a value of type {bt} cannot be indexed; only a list, map, Text or Bytes can")
+                bt = "?"
+            end
             if prog.exprs[idx_id].ty == "Float" and not _is_map(bt)
                 prog.errors.add(f"line {ln}: an index must be Int, found Float; use `div` for integer division (`n div 2`)")
             else if _is_map(bt) and _known_ty(bt) and not _key_fits(prog.exprs[idx_id].ty, _map_key_type(bt))
@@ -2812,10 +3311,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 if is_sorted_call
                     when prog.exprs[a].kind
                         ast.EIdent(_) => a_want = "~key"
-                        ast.EField(_, _) =>
-                            if is_fn_call
-                                a_want = "~key"
-                            end
+                        ast.EField(_, _) => a_want = "~key"
                         _ => _ = 0
                     end
                 end
@@ -2980,6 +3476,52 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     end
                     if mname == "or_err" and bt.len > 1 and _is_opt(bt) and not (_top_bang(bt) > 0) and not bt.starts_with("StdMod:") and not bt.starts_with("UserMod:")
                         prog.errors.add(f"line {ln}: `.or_err(..)` is for a Result (`T fails E`), not an Option ({bt}); write `.ok_or(e)?` to turn an Option into a failure")
+                    end
+                    if mname == "or" and args.len == 1 and not bt.starts_with("StdMod:") and not bt.starts_with("UserMod:") and bt != "json.Value"
+                        // `.or(d)` on a Result (`T fails E`, or a call the checker types as its payload `T`): the default must be a `T`
+                        or_ok = ""
+                        if _top_bang(bt) > 0
+                            or_ok = bt[0.._top_bang(bt)]
+                        else if not _is_opt(bt) and _yields_result(prog, base_id)
+                            or_ok = bt
+                        else if not _is_opt(bt)
+                            when prog.exprs[base_id].kind
+                                ast.EIdent(or_hn) =>
+                                    if or_hn in env.resvars
+                                        or_ok = bt
+                                    end
+                                _ => _ = 0
+                            end
+                        end
+                        or_aty = prog.exprs[args[0]].ty
+                        if or_ok != "" and _known_ty(or_ok) and _known_ty(or_aty) and not _value_fits(or_aty, or_ok)
+                            prog.errors.add(f"line {ln}: argument 1 of `.or` must be a value of the Result's type ({or_ok}), found {or_aty}")
+                        end
+                    end
+                    if mname in ["fixed", "round"] and args.len == 1 and (_is_numeric(bt) or bt == "?")
+                        // a literal digit count outside 0..15 is silently clamped by the runtime: say so now
+                        dg_txt = ""
+                        when prog.exprs[args[0]].kind
+                            ast.EInt(dg_v) => dg_txt = dg_v
+                            ast.EUnary(dg_op, dg_r) =>
+                                if dg_op == "-"
+                                    when prog.exprs[dg_r].kind
+                                        ast.EInt(dg_v2) => dg_txt = "-" + dg_v2
+                                        _ => _ = 0
+                                    end
+                                end
+                            _ => _ = 0
+                        end
+                        if dg_txt != ""
+                            dg_n = _int_of_text(dg_txt)
+                            when dg_n
+                                Hold(dg_x) =>
+                                    if dg_x > 15 or dg_x < 0
+                                        prog.errors.add(f"line {ln}: `.{mname}({dg_txt})`: the digit count must be from 0 to 15 (a Float holds about 15 to 17 significant digits, so more digits would be made up)")
+                                    end
+                                Absent => _ = 0
+                            end
+                        end
                     end
                     if mname in ["or", "ok_or", "or_err"]
                         nr2 = _not_opt_or_result(prog, env, base_id)
@@ -3369,6 +3911,20 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                 ty = ok_part
                             end
                         end
+                        // an empty default (`.or([])`, `.or({})`) takes the type of the value it stands in for
+                        if _open_ty(ty)
+                            or_val = ""
+                            if _top_bang(bt) > 0 and not _is_opt(bt)
+                                or_val = bt[0.._top_bang(bt)]
+                            else if _is_opt(bt) and not bt.contains("!")
+                                or_val = _opt_inner(bt)
+                            else if not _is_opt(bt) and (_yields_result(prog, base_id) or bt != "?")
+                                or_val = bt
+                            end
+                            if or_val != "" and _known_ty(or_val) and _value_fits(ty, or_val)
+                                ty = or_val
+                            end
+                        end
                     else if mname == "ok_or" or mname == "or_err"
                         ty = _opt_inner(bt)
                         if not _is_opt(bt) and bt.contains("!")
@@ -3424,6 +3980,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 ast.EList(el_items) =>
                     if args.len == 0 and el_items.len == 1
                         ty = f"[{_expr_as_type_str(prog, el_items[0])}]"
+                        prog = _check_written_type(prog, env, ln, ty)
                     else
                         prog = _check_expr(prog, env, callee, "")
                     end
@@ -3434,6 +3991,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             prog.errors.add(f"line {ln}: a set holds Text or Int items, not {sit_ty}; for other items keep a list and use `.unique`")
                         end
                         ty = "{" + sit_ty + "}"
+                        if sit_ty in ["Text", "Int"]
+                            prog = _check_written_type(prog, env, ln, ty)
+                        end
                     else
                         prog = _check_expr(prog, env, callee, "")
                     end
@@ -3442,6 +4002,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         kt = _expr_as_type_str(prog, ks[0])
                         vt = _expr_as_type_str(prog, vs[0])
                         ty = "{" + kt + ": " + vt + "}"
+                        prog = _check_written_type(prog, env, ln, ty)
                     else
                         prog = _check_expr(prog, env, callee, "")
                     end
@@ -3449,6 +4010,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             end
     end
     prog.exprs[id].ty = ty
+    prog = _check_order(prog, id)
     prog
 end
 
@@ -3504,11 +4066,57 @@ rule _unknown_slot(t Text) Bool
     t == "[?]" or t == "{?: ?}" or t == "Option?"
 end
 
+// Is the type still open: an empty list or map literal, or `Absent`, that nothing has filled in yet?
+rule _open_ty(t Text) Bool
+    t == "Option?" or t.contains("[?]") or t.contains("{?: ?}") or t.contains("{?}")
+end
+
+// `xs.concat(other)` in an expression: an open `xs` takes the type of a known `other`, and an open `other` takes the type of a known `xs`.
+rule _concat_refine(prog ast.ProgramAst, env Env, id Int, depth Int) Env
+    if id < 0 or id >= prog.exprs.len or depth > 30
+        return env
+    end
+    when prog.exprs[id].kind
+        ast.ECall(callee, args, _) =>
+            if args.len == 1 and callee >= 0
+                when prog.exprs[callee].kind
+                    ast.EField(cb, mname) =>
+                        if mname == "concat" and cb >= 0
+                            bty = prog.exprs[cb].ty
+                            aty = prog.exprs[args[0]].ty
+                            when prog.exprs[cb].kind
+                                ast.EIdent(nm) =>
+                                    if env.names.contains(nm) and env.names[nm] == "[?]" and aty.starts_with("[") and _known_ty(aty)
+                                        env.names[nm] = aty
+                                    end
+                                _ => _ = 0
+                            end
+                            when prog.exprs[args[0]].kind
+                                ast.EIdent(nm2) =>
+                                    if env.names.contains(nm2) and env.names[nm2] == "[?]" and bty.starts_with("[") and _known_ty(bty)
+                                        env.names[nm2] = bty
+                                    end
+                                _ => _ = 0
+                            end
+                        end
+                    _ => _ = 0
+                end
+            end
+        _ => _ = 0
+    end
+    each k from _kids_of(prog, id)
+        env = _concat_refine(prog, env, k, depth + 1)
+    end
+    env
+end
+
 // First-use typing. `xs = []` / `m = {}` / `b = Absent` take their type from the first statement that stores something:
-// `xs.add(e)`, `m[k] = v`, `b = Hold(e)`. Only a statement already checked is looked at (its expression types are set).
+// `xs.add(e)`, `xs[i] = e`, `m[k] = v`, `m[k] += d`, `xs.concat(known)`, `xs = call()`, `b = Hold(e)`.
+// Only a statement already checked is looked at (its expression types are set).
 rule _refine_stmt(prog ast.ProgramAst, env Env, st ast.StmtNode) Env
     when st.kind
         ast.SExpr(ex) =>
+            env = _concat_refine(prog, env, ex, 0)
             when prog.exprs[ex].kind
                 ast.ECall(callee, args, _) =>
                     if args.len == 1
@@ -3530,25 +4138,32 @@ rule _refine_stmt(prog ast.ProgramAst, env Env, st ast.StmtNode) Env
                 _ => _ = 0
             end
         ast.SAssign(target, op, val) =>
-            if op == "="
-                when prog.exprs[target].kind
-                    ast.EIdent(nm) =>
-                        vty = prog.exprs[val].ty
-                        if env.names.contains(nm) and env.names[nm] == "Option?" and _is_opt(vty) and _known_ty(vty)
+            env = _concat_refine(prog, env, val, 0)
+            when prog.exprs[target].kind
+                ast.EIdent(nm) =>
+                    vty = prog.exprs[val].ty
+                    if op == "=" and env.names.contains(nm)
+                        if env.names[nm] == "Option?" and _is_opt(vty) and _known_ty(vty)
+                            env.names[nm] = vty
+                        else if env.names[nm] == "[?]" and vty.starts_with("[") and _known_ty(vty) and not vty.contains("!")
+                            env.names[nm] = vty
+                        else if env.names[nm] == "{?: ?}" and _is_map(vty) and _known_ty(vty) and not vty.contains("!")
                             env.names[nm] = vty
                         end
-                    ast.EIndex(ib, ii) =>
-                        when prog.exprs[ib].kind
-                            ast.EIdent(nm) =>
-                                kty = prog.exprs[ii].ty
-                                vty = prog.exprs[val].ty
-                                if env.names.contains(nm) and env.names[nm] == "{?: ?}" and _known_ty(kty) and _known_ty(vty)
-                                    env.names[nm] = "{" + kty + ": " + vty + "}"
-                                end
-                            _ => _ = 0
-                        end
-                    _ => _ = 0
-                end
+                    end
+                ast.EIndex(ib, ii) =>
+                    when prog.exprs[ib].kind
+                        ast.EIdent(nm) =>
+                            kty = prog.exprs[ii].ty
+                            vty = prog.exprs[val].ty
+                            if env.names.contains(nm) and env.names[nm] == "{?: ?}" and _known_ty(kty) and _known_ty(vty)
+                                env.names[nm] = "{" + kty + ": " + vty + "}"
+                            else if env.names.contains(nm) and env.names[nm] == "[?]" and _known_ty(vty) and vty != "Nothing"
+                                env.names[nm] = "[" + vty + "]"
+                            end
+                        _ => _ = 0
+                    end
+                _ => _ = 0
             end
         _ => _ = 0
     end
@@ -3861,7 +4476,19 @@ rule _check_when_arms(prog ast.ProgramAst, env Env, head_ty Text, arms [ast.ArmN
         return prog
     end
     seen = [Text]()
+    seen_wild = false
     each arm from arms
+        if seen_wild
+            arm_what = arm.pat_name
+            if arm.pat_mod in ["STR", "INT", "BOOL", "FLOAT"]
+                arm_what = f"{arm.pat_name} (a literal)"
+            end
+            prog.errors.add(f"line {arm.line}: the `{arm_what}` arm comes after `_`, which already matches everything, so it can never run; put `_` last")
+            break
+        end
+        if arm.pat_name == "_"
+            seen_wild = true
+        end
         key = f"{arm.pat_mod}:{arm.pat_name}"
         if key in seen
             prog.errors.add(f"line {arm.line}: the arm `{arm.pat_name}` appears twice in this `when`; the second one can never run")
@@ -4036,16 +4663,40 @@ rule _plus_eq_hint(ty Text) Text
 end
 
 rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.ProgramAst
+    declared = {Text: Int}()
     each sid from body
         if sid < 0 or sid >= prog.stmts.len
             continue
         end
         st = prog.stmts[sid]
         when st.kind
+            ast.SAssign(dtarget, dop, _) =>
+                when prog.exprs[dtarget].kind
+                    ast.EIdent(dnm) =>
+                        if dop == "=" and dnm != "_" and not env.names.contains(dnm) and not declared.contains(dnm)
+                            declared[dnm] = st.line
+                        end
+                    _ => _ = 0
+                end
+            _ => _ = 0
+        end
+        when st.kind
             ast.SAssign(target, op, val) =>
                 prog = _check_expr(prog, env, val, "")
                 vty = prog.exprs[val].ty
                 tnode = prog.exprs[target]
+                // `r = Pass([])`: the Result's payload is an empty list or map that nothing can fill in later
+                when prog.exprs[val].kind
+                    ast.ECall(pcallee, pargs, _) =>
+                        when prog.exprs[pcallee].kind
+                            ast.EIdent(pcn) =>
+                                if pcn in ["Pass", "Fail"] and pargs.len == 1 and _open_ty(prog.exprs[pargs[0]].ty) and not env.variant_to_choice.contains(pcn)
+                                    prog.errors.add(f"line {st.line}: cannot tell what the value inside `{pcn}(..)` holds; build it with its type, e.g. `{pcn}([Int]())`")
+                                end
+                            _ => _ = 0
+                        end
+                    _ => _ = 0
+                end
                 root_nm = _root_ident(prog, target)
                 if root_nm != "" and root_nm in env.consts
                     prog.errors.add(f"line {st.line}: `{root_nm}` is a constant and cannot be changed; keep a value that changes in a variable")
@@ -4081,6 +4732,8 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                             if op == "=" and _is_opt(env.names[nm]) and _is_opt(vty) and _known_ty(env.names[nm]) and _known_ty(vty) and _slot_class(env.names[nm]) != _slot_class(vty)
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type")
                             else if op == "=" and c_old != "" and c_new != "" and c_old != c_new
+                                prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type")
+                            else if op == "=" and _known_ty(env.names[nm]) and _known_ty(vty) and (env.names[nm].starts_with("[") or _is_map(env.names[nm]) or _is_set(env.names[nm])) and not _type_compat(vty, env.names[nm])
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type")
                             else if op != "=" and c_old != "" and c_new != "" and c_old != c_new and not (c_old == "list" and op == "+=")
                                 prog.errors.add(f"line {st.line}: `{nm} {op} ..` mixes {env.names[nm]} with {vty}")
@@ -4156,6 +4809,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                             _ => _ = 0
                         end
                 end
+                prog = _check_order_assign(prog, st.line, target, val)
             ast.SExpr(ex) => prog = _check_expr(prog, env, ex, "")
             ast.SReturn(ex) =>
                 if ex >= 0
@@ -4266,6 +4920,8 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                                 arm_env.names[pb] = _variant_field_ty(env, arm.pat_name, pbi)
                             else if arm.pat_mod in ["json", "fs", "ai", "regex"] and not env.mods.contains(arm.pat_mod)
                                 arm_env.names[pb] = _stdlib_variant_field_ty(arm.pat_mod, arm.pat_name)
+                            else if env.mods.contains(arm.pat_mod)
+                                arm_env.names[pb] = _mod_variant_field_ty(env, arm.pat_mod, arm.pat_name, pbi)
                             else
                                 arm_env.names[pb] = "?"
                             end
@@ -4277,6 +4933,20 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
             _ => _ = 0
         end
         env = _refine_stmt(prog, env, st)
+    end
+    // A variable still open at the end of its block (an empty list or map, or `Absent`, that nothing has filled in) is an error:
+    // later code could put anything into it.
+    each dn from declared.keys
+        if env.names.contains(dn) and _open_ty(env.names[dn])
+            dty = env.names[dn]
+            dfix = f"write `{dn} = [Int]()` (or the item type you mean)"
+            if dty.contains("{")
+                dfix = f"write `{dn} = " + "{Text: Int}()` (or the key and value types you mean)"
+            else if dty == "Option?"
+                dfix = f"give `{dn}` a `Hold(..)` value of the type you mean before it is used"
+            end
+            prog.errors.add(f"line {declared[dn]}: cannot tell what `{dn}` holds, since nothing in this block says; {dfix}")
+        end
     end
     prog
 end
@@ -4306,6 +4976,157 @@ rule _build_env(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAst})
         const_names.add(k.name)
     end
     Env(mod_name, names, rules, datas, choices, v2c, mods, prog.uses, const_names, "", "", "", [Text]())
+end
+
+// A map key must be Text or Int (never a Float, Bool, Bytes, json.Value, list, map, set or Option). Returns the first bad key type written anywhere in the type text `t`; "" when fine.
+rule _bad_key_in(t Text) Text
+    if t.len < 2
+        return ""
+    end
+    if t.ends_with("?") and t.len > 1
+        return _bad_key_in(t[0..t.len - 1])
+    end
+    if t.starts_with("[") and t.ends_with("]")
+        return _bad_key_in(t[1..t.len - 1])
+    end
+    if _is_set(t) and t.ends_with("}")
+        return ""
+    end
+    if _is_map(t) and t.ends_with("}")
+        k = _map_key_type(t)
+        if k in ["Float", "Bool", "Bytes", "json.Value"] or k.starts_with("[") or k.starts_with("{") or (k.ends_with("?") and k != "?")
+            return k
+        end
+        inner_k = _bad_key_in(k)
+        if inner_k != ""
+            return inner_k
+        end
+        return _bad_key_in(_map_val_type(t))
+    end
+    ""
+end
+
+// The checks for a type written in an expression (`[T]()`, `{K: V}()`, `{T}()`): known type names and legal map keys.
+rule _check_written_type(prog ast.ProgramAst, env Env, ln Int, t Text) ast.ProgramAst
+    uw = _unknown_type_name(env, t)
+    if uw != ""
+        here = "here"
+        prog.errors.add(f"line {ln}: {_unknown_type_msg(env, uw, here)}")
+        return prog
+    end
+    bk = _bad_key_in(t)
+    if bk != ""
+        prog.errors.add(f"line {ln}: a map key must be Text or Int, found {bk}; use a list of records, or convert the key (`Text(x)`)")
+    end
+    prog
+end
+
+// Edit distance between two names (for the "did you mean" hint on an unknown type).
+rule _edit_dist(a Text, b Text) Int
+    ac = a.chars
+    bc = b.chars
+    prev = [Int]()
+    each j from 0..bc.len + 1
+        prev.add(j)
+    end
+    each i from 0..ac.len
+        cur = [i + 1]
+        each j from 0..bc.len
+            cost = 1
+            if ac[i] == bc[j]
+                cost = 0
+            end
+            best = prev[j] + cost
+            if prev[j + 1] + 1 < best
+                best = prev[j + 1] + 1
+            end
+            if cur[j] + 1 < best
+                best = cur[j] + 1
+            end
+            cur.add(best)
+        end
+        prev = cur
+    end
+    prev[bc.len]
+end
+
+// The first name in the type text `t` that is not a type (a built-in, a data or choice of this file or of a used file, or a std type); "" when all are known.
+rule _unknown_type_name(env Env, t Text) Text
+    each w from t.words("[]{}:?!, ")
+        if w in ["Int", "Float", "Bool", "Text", "Nothing", "Bytes", "System", "fails", "?", "Method"]
+            continue
+        end
+        dot = w.index_of(".")
+        when dot
+            Hold(di) =>
+                mname = w[0..di]
+                dname = w[di + 1..w.len]
+                if env.mods.contains(mname) and not is_std_mod(mname)
+                    found = false
+                    each dd from env.mods[mname].datas
+                        if dd.name == dname
+                            found = true
+                        end
+                    end
+                    each cc from env.mods[mname].choices
+                        if cc.name == dname
+                            found = true
+                        end
+                    end
+                    if not found
+                        return w
+                    end
+                end
+            Absent =>
+                if env.datas.contains(w) or env.choices.contains(w)
+                    continue
+                end
+                found2 = false
+                each u from env.uses
+                    if env.mods.contains(u)
+                        each dd2 from env.mods[u].datas
+                            if dd2.name == w
+                                found2 = true
+                            end
+                        end
+                        each cc2 from env.mods[u].choices
+                            if cc2.name == w
+                                found2 = true
+                            end
+                        end
+                    end
+                end
+                if not found2
+                    return w
+                end
+        end
+    end
+    ""
+end
+
+// "unknown type" message for the name `w`, naming the closest known type when there is one.
+rule _unknown_type_msg(env Env, w Text, where Text) Text
+    best = ""
+    best_d = 3
+    cands = ["Int", "Float", "Bool", "Text", "Bytes", "Nothing"]
+    each dn from env.datas.keys
+        cands.add(dn)
+    end
+    each cn from env.choices.keys
+        cands.add(cn)
+    end
+    each c from cands
+        d = _edit_dist(w.lower, c.lower)
+        if d < best_d
+            best_d = d
+            best = c
+        end
+    end
+    hint = ""
+    if best != ""
+        hint = f"; did you mean `{best}`?"
+    end
+    f"unknown type `{w}` {where}{hint}"
 end
 
 rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAst}) ast.ProgramAst
@@ -4363,6 +5184,57 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
         seen_r.add(r.name)
     end
 
+    // every type name in a field, a variant payload, a parameter or a return type must exist
+    each ud from prog.datas
+        each uf from ud.fields
+            uw = _unknown_type_name(env, uf.ty)
+            if uw != ""
+                uwhere = f"in field `{uf.name}` of `{ud.name}`"
+                prog.errors.add(f"line {ud.line}: {_unknown_type_msg(env, uw, uwhere)}")
+            end
+            ubk = _bad_key_in(uf.ty)
+            if ubk != ""
+                prog.errors.add(f"line {ud.line}: a map key must be Text or Int, found {ubk} (field `{uf.name}` of `{ud.name}`)")
+            end
+        end
+    end
+    each uc from prog.choices
+        each uv from uc.variants
+            each uvf from uv.fields
+                uw2 = _unknown_type_name(env, uvf.ty)
+                if uw2 != ""
+                    uwhere2 = f"in `{uv.name}` of `{uc.name}`"
+                    prog.errors.add(f"line {uc.line}: {_unknown_type_msg(env, uw2, uwhere2)}")
+                end
+            end
+        end
+    end
+    each ur from prog.rules
+        each up from ur.params
+            uw3 = _unknown_type_name(env, up.ty)
+            if uw3 != ""
+                uwhere3 = f"in parameter `{up.name}` of rule `{ur.name}`"
+                prog.errors.add(f"line {ur.line}: {_unknown_type_msg(env, uw3, uwhere3)}")
+            end
+            ubk3 = _bad_key_in(up.ty)
+            if ubk3 != ""
+                prog.errors.add(f"line {ur.line}: a map key must be Text or Int, found {ubk3} (parameter `{up.name}` of rule `{ur.name}`)")
+            end
+        end
+        uw4 = _unknown_type_name(env, ur.ret_ty)
+        if uw4 == ""
+            uw4 = _unknown_type_name(env, ur.err_ty)
+        end
+        if uw4 != ""
+            uwhere4 = f"in the result of rule `{ur.name}`"
+            prog.errors.add(f"line {ur.line}: {_unknown_type_msg(env, uw4, uwhere4)}")
+        end
+        ubk4 = _bad_key_in(ur.ret_ty)
+        if ubk4 != ""
+            prog.errors.add(f"line {ur.line}: a map key must be Text or Int, found {ubk4} (result of rule `{ur.name}`)")
+        end
+    end
+
     // a variant is found by its name alone, so a name may be declared once
     seen_v = {Text: Text}()
     each c4 from prog.choices
@@ -4375,6 +5247,22 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
                 end
             else
                 seen_v[v4.name] = c4.name
+            end
+        end
+    end
+
+    // two used modules may not declare the same variant name: a bare `Red` in a `when` arm would not say which one
+    seen_uv = {Text: Text}()
+    each um from env.uses
+        if env.mods.contains(um)
+            each uc2 from env.mods[um].choices
+                each uv2 from uc2.variants
+                    if seen_uv.contains(uv2.name) and seen_uv[uv2.name] != um
+                        prog.errors.add(f"the variant `{uv2.name}` is declared in both `{seen_uv[uv2.name]}` and `{um}`, which this file uses; a variant name can belong to one module only, so rename one of them")
+                    else
+                        seen_uv[uv2.name] = um
+                    end
+                end
             end
         end
     end
@@ -4525,7 +5413,12 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
     end
 
     each t from prog.tests
+        n_before_t = prog.errors.len
         prog = _check_expr(prog, env, t.expr_id, "Bool")
+        // an error found in a `>>` example says so (they are type-checked by `check` and `build` too, never run there)
+        each ei from n_before_t..prog.errors.len
+            prog.errors[ei] = prog.errors[ei] + " (in a `>>` example)"
+        end
         tty = prog.exprs[t.expr_id].ty
         if tty != "Bool" and tty != "?" and tty != ""
             prog.errors.add(f"line {t.line}: a `>>` example must be a Bool (`>> expr == expected` or `>> rule(args).is_fail`), found {tty}")

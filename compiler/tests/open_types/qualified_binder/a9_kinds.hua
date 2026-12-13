@@ -1,0 +1,5 @@
+// support module: a choice whose payload types a `when` over it from another file must know
+choice Kind
+    Num(text Text)
+    Pair(a Int, b Text)
+end

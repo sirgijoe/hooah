@@ -1,0 +1,21 @@
+// correct forms that must keep working: record fields by name, and the .len of a list field and a Text field
+data Person
+    name Text
+    tags [Text]
+end
+
+rule name_len(p Person) Int
+    p.name.len
+end
+
+>> name_len(Person("bob", ["a", "b"])) == 3
+
+rule tag_count(p Person) Int
+    p.tags.len
+end
+
+>> tag_count(Person("bob", ["a", "b"])) == 2
+
+rule main(sys)
+    sys.out.print(Text(tag_count(Person("bob", ["a", "b"]))))
+end

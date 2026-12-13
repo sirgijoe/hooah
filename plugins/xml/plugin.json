@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "xml",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "xml"
+  ],
+  "fm": "FM-xml.md",
+  "fake": "",
+  "files": {
+    "xml.hua": "sha256:4a80f7aea33b9c1bd1ef7035fe7f2da0a0cbcd86b4bb07665e042ce5de94b0c1",
+    "FM-xml.md": "sha256:e32e6dd0973c2689323b357e8e7c525a42bda3afd678a6d5babd05732ebc5ef4"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "bignum",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "bignum"
+  ],
+  "fm": "FM-bignum.md",
+  "fake": "",
+  "files": {
+    "bignum.hua": "sha256:047a403ff6a8a119eb1187e713b7e76c06895d85676ba0025dbebadb62d437f0",
+    "FM-bignum.md": "sha256:4c786d86e43eb19a057a0a14b0d3d27ec11d113401f5de9d5c46c3c9ecc675b2"
+  }
+}

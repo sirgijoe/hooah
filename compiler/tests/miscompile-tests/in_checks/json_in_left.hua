@@ -1,0 +1,5 @@
+// `in` with a json.Value on the left against a list of Int: the json.Value is not an Int and has not been checked.
+rule listed(txt Text) Bool fails json.Error
+    v = json.parse(txt)?
+    Pass(v in [1, 2, 3])
+end

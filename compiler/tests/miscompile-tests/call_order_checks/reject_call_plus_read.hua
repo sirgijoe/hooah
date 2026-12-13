@@ -1,0 +1,8 @@
+// A14 reject: one call (pop) and a plain read (xs.len) in one index-and-add expression. Its order is unspecified today; after A14 this must be a compile error.
+rule _read_then_pop() Text
+    ys = ["x", "y", "z"]
+    xs = ["a", "b", "c"]
+    ys[xs.len - 1] + xs.pop().or("?")
+end
+
+>> _read_then_pop() == "zc"

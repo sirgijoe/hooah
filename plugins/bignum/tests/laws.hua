@@ -1,0 +1,283 @@
+// bignum tests (generated expected values checked against Python). Run: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/bignum/tests/laws.hua
+use bignum
+
+>> law_trunc()
+>> law_floor()
+>> law_addsub()
+>> law_mul()
+>> law_roundtrip()
+>> law_gcd()
+>> law_pow()
+>> law_cmp()
+>> law_fact()
+>> law_knuth()
+
+rule p(s Text) bignum.Big
+    bignum.parse(s).or(bignum.zero())
+end
+
+rule vals() [bignum.Big]
+    texts = ["0",
+    "1",
+    "-1",
+    "2",
+    "-7",
+    "999999999",
+    "1000000000",
+    "-1000000000",
+    "1000000001",
+    "4294967296",
+    "9223372036854775807",
+    "-9223372036854775808",
+    "18446744073709551616",
+    "123456789012345678901234567890",
+    "-98765432109876543210987654321",
+    "1000000000000000000000000000",
+    "340282366920938463463374607431768211456",
+    "-200000000000000000000000000000000000000007",
+    "799999999999999999999999999999999999",
+    "30000000000000000001",
+    "12345678901234567890123456789012345678901234567890"]
+    out = []
+    each s from texts
+        out.add(p(s))
+    end
+    out
+end
+
+// a == q*b + r and |r| < |b| and r has the sign of a (truncating); for every pair with b not zero
+rule law_trunc() Bool
+    vs = vals()
+    each a from vs
+        each b from vs
+            if bignum.is_zero(b)
+                continue
+            end
+            r = bignum.divmod(a, b)
+            when r
+                Fail(_e) => return false
+                Pass(x) =>
+                    back = bignum.add(bignum.mul(x.q, b), x.r)
+                    if bignum.cmp(back, a) != 0
+                        return false
+                    end
+                    if bignum.cmp(bignum.abs(x.r), bignum.abs(b)) >= 0
+                        return false
+                    end
+                    if not bignum.is_zero(x.r) and bignum.sign(x.r) != bignum.sign(a)
+                        return false
+                    end
+            end
+        end
+    end
+    true
+end
+
+// a == q*b + r with r zero or of the sign of b, and |r| < |b| (floor)
+rule law_floor() Bool
+    vs = vals()
+    each a from vs
+        each b from vs
+            if bignum.is_zero(b)
+                continue
+            end
+            r = bignum.divmod_floor(a, b)
+            when r
+                Fail(_e) => return false
+                Pass(x) =>
+                    back = bignum.add(bignum.mul(x.q, b), x.r)
+                    if bignum.cmp(back, a) != 0
+                        return false
+                    end
+                    if bignum.cmp(bignum.abs(x.r), bignum.abs(b)) >= 0
+                        return false
+                    end
+                    if not bignum.is_zero(x.r) and bignum.sign(x.r) != bignum.sign(b)
+                        return false
+                    end
+            end
+        end
+    end
+    true
+end
+
+// (a + b) - b == a, a - b == -(b - a), a + b == b + a
+rule law_addsub() Bool
+    vs = vals()
+    each a from vs
+        each b from vs
+            if bignum.cmp(bignum.sub(bignum.add(a, b), b), a) != 0
+                return false
+            end
+            if bignum.cmp(bignum.sub(a, b), bignum.neg(bignum.sub(b, a))) != 0
+                return false
+            end
+            if bignum.cmp(bignum.add(a, b), bignum.add(b, a)) != 0
+                return false
+            end
+        end
+    end
+    true
+end
+
+// a * b == b * a, a * (b + 1) == a*b + a, (a*b) div b == a
+rule law_mul() Bool
+    vs = vals()
+    one = bignum.from_int(1)
+    each a from vs
+        each b from vs
+            ab = bignum.mul(a, b)
+            if bignum.cmp(ab, bignum.mul(b, a)) != 0
+                return false
+            end
+            if bignum.cmp(bignum.mul(a, bignum.add(b, one)), bignum.add(ab, a)) != 0
+                return false
+            end
+            if not bignum.is_zero(b)
+                r = bignum.divmod(ab, b)
+                when r
+                    Fail(_e) => return false
+                    Pass(x) =>
+                        if bignum.cmp(x.q, a) != 0 or not bignum.is_zero(x.r)
+                            return false
+                        end
+                end
+            end
+        end
+    end
+    true
+end
+
+// text, hex and Int-range round trips
+rule law_roundtrip() Bool
+    each a from vals()
+        again = bignum.parse(bignum.to_text(a))
+        when again
+            Fail(_e) => return false
+            Pass(x) =>
+                if bignum.cmp(x, a) != 0
+                    return false
+                end
+        end
+        h = bignum.from_hex(bignum.to_hex(a))
+        when h
+            Fail(_e) => return false
+            Pass(y) =>
+                if bignum.cmp(y, a) != 0
+                    return false
+                end
+        end
+    end
+    true
+end
+
+// the gcd divides both numbers, and gcd(a, b) == gcd(b, a)
+rule law_gcd() Bool
+    vs = vals()
+    each a from vs
+        each b from vs
+            g = bignum.gcd(a, b)
+            if bignum.cmp(g, bignum.gcd(b, a)) != 0
+                return false
+            end
+            if not bignum.is_zero(g)
+                ra = bignum.divmod(a, g)
+                rb = bignum.divmod(b, g)
+                when ra
+                    Fail(_e) => return false
+                    Pass(x) =>
+                        if not bignum.is_zero(x.r)
+                            return false
+                        end
+                end
+                when rb
+                    Fail(_e) => return false
+                    Pass(y) =>
+                        if not bignum.is_zero(y.r)
+                            return false
+                        end
+                end
+            end
+        end
+    end
+    true
+end
+
+// pow(x, n) * pow(x, m) == pow(x, n + m), and pow(x, n) agrees with repeated multiplication
+rule law_pow() Bool
+    each a from vals()
+        pn = bignum.pow(a, 5).or(bignum.zero())
+        pm = bignum.pow(a, 7).or(bignum.zero())
+        pnm = bignum.pow(a, 12).or(bignum.zero())
+        if bignum.cmp(bignum.mul(pn, pm), pnm) != 0
+            return false
+        end
+        rep = bignum.from_int(1)
+        each _k from 0..5
+            rep = bignum.mul(rep, a)
+        end
+        if bignum.cmp(rep, pn) != 0
+            return false
+        end
+    end
+    true
+end
+
+// comparison is consistent with subtraction
+rule law_cmp() Bool
+    vs = vals()
+    each a from vs
+        each b from vs
+            if bignum.cmp(a, b) != bignum.sign(bignum.sub(a, b))
+                return false
+            end
+            if bignum.cmp(a, b) != 0 - bignum.cmp(b, a)
+                return false
+            end
+        end
+    end
+    true
+end
+
+// n! built by multiplying equals n! built by dividing back down to 1
+rule law_fact() Bool
+    f = p("265252859812191058636308480000000")
+    k = 30
+    cur = f
+    while k > 1
+        r = bignum.divmod(cur, bignum.from_int(k))
+        when r
+            Fail(_e) => return false
+            Pass(x) =>
+                if not bignum.is_zero(x.r)
+                    return false
+                end
+                cur = x.q
+        end
+        k = k - 1
+    end
+    bignum.cmp(cur, bignum.from_int(1)) == 0
+end
+
+// division of a product by one factor, with the divisor in the add-back range (top limb about half the base)
+rule law_knuth() Bool
+    seeds = [1, 2, 3, 12345, 999999999, 500000000, 500000001, 499999999]
+    each s from seeds
+        b = bignum.add(bignum.mul(bignum.from_int(500000000 + s), p("1000000000000000000")), bignum.from_int(s * 77 + 999999999))
+        each t2 from seeds
+            a = bignum.add(bignum.mul(b, bignum.from_int(t2 * 1000003)), bignum.from_int(s + t2))
+            r = bignum.divmod(a, b)
+            when r
+                Fail(_e) => return false
+                Pass(x) =>
+                    if bignum.cmp(bignum.add(bignum.mul(x.q, b), x.r), a) != 0
+                        return false
+                    end
+                    if bignum.cmp(x.r, b) >= 0
+                        return false
+                    end
+            end
+        end
+    end
+    true
+end

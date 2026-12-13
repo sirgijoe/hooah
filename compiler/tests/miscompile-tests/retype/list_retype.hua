@@ -1,0 +1,5 @@
+rule go() Text
+    xs = [1, 2]
+    xs = ["a"]
+    f"{xs.len}"
+end

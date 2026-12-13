@@ -1,0 +1,130 @@
+// toml tests: valid documents (arrays, inline tables, tables, comments, whitespace, spec examples). Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/toml/tests/valid_structures.hua  (also runs the examples inside toml.hua)
+use toml
+
+// parse and show the value as JSON text, or the error text
+rule ok(txt Text) Text
+    r = toml.parse(txt)
+    when r
+        Pass(v) => json.emit(v)
+        Fail(e) => "ERR " + toml.message(e)
+    end
+end
+
+// the kind and position of the failure, or "parsed" when it did not fail
+rule bad(txt Text) Text
+    r = toml.parse(txt)
+    when r
+        Pass(_) => "parsed"
+        Fail(e) => kind(e)
+    end
+end
+
+rule kind(e toml.Error) Text
+    when e
+        toml.Syntax(l, c, _) => f"Syntax {l}:{c}"
+        toml.Unsupported(l, c, _) => f"Unsupported {l}:{c}"
+        toml.Duplicate(l, c, _) => f"Duplicate {l}:{c}"
+        toml.OutOfRange(l, c, _) => f"OutOfRange {l}:{c}"
+        toml.TooLarge(l, c, _) => f"TooLarge {l}:{c}"
+        toml.CannotEmit(_, _) => "CannotEmit"
+    end
+end
+
+// valid/array
+>> ok("a = []") == "{\"a\":[]}"
+>> ok("a = [ ]") == "{\"a\":[]}"
+>> ok("a = [1, 2, 3]") == "{\"a\":[1,2,3]}"
+>> ok("a = [1,2,3,]") == "{\"a\":[1,2,3]}"
+>> ok("a = [\n  1,\n  2,\n]") == "{\"a\":[1,2]}"
+>> ok("a = [ \"x\", 'y' ]") == "{\"a\":[\"x\",\"y\"]}"
+>> ok("a = [[1, 2], [3]]") == "{\"a\":[[1,2],[3]]}"
+>> ok("a = [1, \"a\", true, 2.5]") == "{\"a\":[1,\"a\",true,2.5]}"
+>> ok("a = [\n# c\n1, # c2\n2\n]") == "{\"a\":[1,2]}"
+>> ok("a = [[[]]]") == "{\"a\":[[[]]]}"
+>> ok("a = [{b = 1}, {b = 2}]") == "{\"a\":[{\"b\":1},{\"b\":2}]}"
+>> ok("a = [ 1 , 2 ]") == "{\"a\":[1,2]}"
+>> ok("a = [\n]") == "{\"a\":[]}"
+>> ok("a = [\"a,b\", \"]\"]") == "{\"a\":[\"a,b\",\"]\"]}"
+>> ok("a = [[], [[]]]") == "{\"a\":[[],[[]]]}"
+>> ok("a = [1, [2, [3, [4]]]]") == "{\"a\":[1,[2,[3,[4]]]]}"
+>> ok("a = [\n  [ 1, 2 ], [ \"a\", \"b\" ],\n]") == "{\"a\":[[1,2],[\"a\",\"b\"]]}"
+>> ok("a = [0x10, 0o10, 0b10]") == "{\"a\":[16,8,2]}"
+// valid/inline-table
+>> ok("a = {}") == "{\"a\":{}}"
+>> ok("a = { }") == "{\"a\":{}}"
+>> ok("a = {x = 1}") == "{\"a\":{\"x\":1}}"
+>> ok("a = {x = 1, y = \"s\"}") == "{\"a\":{\"x\":1,\"y\":\"s\"}}"
+>> ok("a = {x = {y = {z = 1}}}") == "{\"a\":{\"x\":{\"y\":{\"z\":1}}}}"
+>> ok("a = {x.y = 1, x.z = 2}") == "{\"a\":{\"x\":{\"y\":1,\"z\":2}}}"
+>> ok("a = {\"k k\" = 1}") == "{\"a\":{\"k k\":1}}"
+>> ok("a = {x = [1, 2]}") == "{\"a\":{\"x\":[1,2]}}"
+>> ok("a = {x = [\n1,\n2]}") == "{\"a\":{\"x\":[1,2]}}"
+>> ok("a = { x = 1 , y = 2 }") == "{\"a\":{\"x\":1,\"y\":2}}"
+>> ok("a = [{x = 1}]\nb = 2") == "{\"a\":[{\"x\":1}],\"b\":2}"
+>> ok("a = {x = {}}") == "{\"a\":{\"x\":{}}}"
+>> ok("a = {x = 1}\nb = {y = 2}") == "{\"a\":{\"x\":1},\"b\":{\"y\":2}}"
+// valid/table
+>> ok("[a]") == "{\"a\":{}}"
+>> ok("[a]\nb = 1") == "{\"a\":{\"b\":1}}"
+>> ok("[a.b]\nc = 1") == "{\"a\":{\"b\":{\"c\":1}}}"
+>> ok("[a]\n[b]\n[c]") == "{\"a\":{},\"b\":{},\"c\":{}}"
+>> ok("[a.b.c]\nd = 1\n[a]\ne = 2") == "{\"a\":{\"b\":{\"c\":{\"d\":1}},\"e\":2}}"
+>> ok("[ a . b ]\nc = 1") == "{\"a\":{\"b\":{\"c\":1}}}"
+>> ok("[a]\nb.c = 1\nb.d = 2") == "{\"a\":{\"b\":{\"c\":1,\"d\":2}}}"
+>> ok("[a]\n[a.b]\n[a.c]") == "{\"a\":{\"b\":{},\"c\":{}}}"
+>> ok("[a.b]\n[a]\nx = 1") == "{\"a\":{\"b\":{},\"x\":1}}"
+>> ok("x = 1\n[a]\ny = 2") == "{\"x\":1,\"a\":{\"y\":2}}"
+>> ok("[\"a b\"]\nc = 1") == "{\"a b\":{\"c\":1}}"
+>> ok("[a.\"b.c\"]\nd = 1") == "{\"a\":{\"b.c\":{\"d\":1}}}"
+>> ok("[[a]]\nb = 1\n[[a]]\nb = 2") == "{\"a\":[{\"b\":1},{\"b\":2}]}"
+>> ok("[[a]]\n[a.b]\nc = 1\n[[a]]\n[a.b]\nc = 2") == "{\"a\":[{\"b\":{\"c\":1}},{\"b\":{\"c\":2}}]}"
+>> ok("[[a.b]]\nc = 1\n[[a.b]]\nc = 2") == "{\"a\":{\"b\":[{\"c\":1},{\"c\":2}]}}"
+>> ok("[[a]]\n[[a.b]]\nx = 1\n[[a.b]]\nx = 2\n[[a]]\n[[a.b]]\nx = 3") == "{\"a\":[{\"b\":[{\"x\":1},{\"x\":2}]},{\"b\":[{\"x\":3}]}]}"
+>> ok("a.b = 1\n[c]") == "{\"a\":{\"b\":1},\"c\":{}}"
+>> ok("a.b = 1\n[a.c]\nd = 1") == "{\"a\":{\"b\":1,\"c\":{\"d\":1}}}"
+>> ok("[a]\nb.c = 1\n[a.b.d]\ny = 1") == "{\"a\":{\"b\":{\"c\":1,\"d\":{\"y\":1}}}}"
+>> ok("[[a]]\nb.c = 1\n[[a]]\nb.c = 2") == "{\"a\":[{\"b\":{\"c\":1}},{\"b\":{\"c\":2}}]}"
+>> ok("[[a]]\n[a.b]\n[a.b.c]\nd = 1") == "{\"a\":[{\"b\":{\"c\":{\"d\":1}}}]}"
+>> ok("[a]\nb = 1\n[c]\nb = 2") == "{\"a\":{\"b\":1},\"c\":{\"b\":2}}"
+>> ok("[a]    # c\nx = 1") == "{\"a\":{\"x\":1}}"
+>> ok("[[a]] # c\nx = 1") == "{\"a\":[{\"x\":1}]}"
+>> ok("[a.b.c]\nz = 9\n[a]\nb.x = 1") == "{\"a\":{\"b\":{\"c\":{\"z\":9},\"x\":1}}}"
+>> ok("[[x.y]]\n[x]\nz = 1") == "{\"x\":{\"y\":[{}],\"z\":1}}"
+// valid/comment
+>> ok("# only a comment") == "{}"
+>> ok("a = 1 # trailing") == "{\"a\":1}"
+>> ok("# c\na = 1\n# c2") == "{\"a\":1}"
+>> ok("a = \"#not\"") == "{\"a\":\"#not\"}"
+>> ok("#\n#\n") == "{}"
+>> ok("a = 1\t# tab") == "{\"a\":1}"
+>> ok("# é 😀 comment") == "{}"
+>> ok("a = [1, # x\n2]") == "{\"a\":[1,2]}"
+>> ok("\n\n# c\n\n[a] # c\nb = 1 # c\n") == "{\"a\":{\"b\":1}}"
+// valid/whitespace
+>> ok("") == "{}"
+>> ok("\n") == "{}"
+>> ok("   \n\t\n") == "{}"
+>> ok("a=1") == "{\"a\":1}"
+>> ok("a  =  1") == "{\"a\":1}"
+>> ok("  a = 1") == "{\"a\":1}"
+>> ok("\ta = 1") == "{\"a\":1}"
+>> ok("a = 1\n\n\nb = 2") == "{\"a\":1,\"b\":2}"
+>> ok("a = 1\r\nb = 2\r\n") == "{\"a\":1,\"b\":2}"
+>> ok("a = 1\r\n[t]\r\nb = 2") == "{\"a\":1,\"t\":{\"b\":2}}"
+>> ok("a = 1   ") == "{\"a\":1}"
+>> ok("﻿a = 1") == "{\"a\":1}"
+>> ok("\n\n[a]\n\n\nb = 1\n\n") == "{\"a\":{\"b\":1}}"
+// valid/spec-example
+>> ok("# This is a TOML document\n\ntitle = \"TOML Example\"\n\n[owner]\nname = \"Tom Preston-Werner\"\n\n[database]\nenabled = true\nports = [ 8000, 8001, 8002 ]\ndata = [ [\"delta\", \"phi\"], [3.14] ]\ntemp_targets = { cpu = 79.5, case = 72.0 }\n\n[servers]\n\n[servers.alpha]\nip = \"10.0.0.1\"\nrole = \"frontend\"\n\n[servers.beta]\nip = \"10.0.0.2\"\nrole = \"backend\"\n") == "{\"title\":\"TOML Example\",\"owner\":{\"name\":\"Tom Preston-Werner\"},\"database\":{\"enabled\":true,\"ports\":[8000,8001,8002],\"data\":[[\"delta\",\"phi\"],[3.14]],\"temp_targets\":{\"cpu\":79.5,\"case\":72.0}},\"servers\":{\"alpha\":{\"ip\":\"10.0.0.1\",\"role\":\"frontend\"},\"beta\":{\"ip\":\"10.0.0.2\",\"role\":\"backend\"}}}"
+>> ok("[[products]]\nname = \"Hammer\"\nsku = 738594937\n\n[[products]]  # empty table within the array\n\n[[products]]\nname = \"Nail\"\nsku = 284758393\n\ncolor = \"gray\"\n") == "{\"products\":[{\"name\":\"Hammer\",\"sku\":738594937},{},{\"name\":\"Nail\",\"sku\":284758393,\"color\":\"gray\"}]}"
+>> ok("[fruit.apple]\n[fruit.orange]\n") == "{\"fruit\":{\"apple\":{},\"orange\":{}}}"
+>> ok("[[fruits]]\nname = \"apple\"\n\n[fruits.physical]  # subtable\ncolor = \"red\"\nshape = \"round\"\n\n[[fruits.varieties]]  # nested array of tables\nname = \"red delicious\"\n\n[[fruits.varieties]]\nname = \"granny smith\"\n\n[[fruits]]\nname = \"banana\"\n\n[[fruits.varieties]]\nname = \"plantain\"\n") == "{\"fruits\":[{\"name\":\"apple\",\"physical\":{\"color\":\"red\",\"shape\":\"round\"},\"varieties\":[{\"name\":\"red delicious\"},{\"name\":\"granny smith\"}]},{\"name\":\"banana\",\"varieties\":[{\"name\":\"plantain\"}]}]}"
+>> ok("name = { first = \"Tom\", last = \"Preston-Werner\" }\npoint = { x = 1, y = 2 }\nanimal = { type.name = \"pug\" }\n") == "{\"name\":{\"first\":\"Tom\",\"last\":\"Preston-Werner\"},\"point\":{\"x\":1,\"y\":2},\"animal\":{\"type\":{\"name\":\"pug\"}}}"
+>> ok("fruit.name = \"banana\"     # this is best practice\nfruit. color = \"yellow\"    # same as fruit.color\nfruit . flavor = \"banana\"   # same as fruit.flavor\n") == "{\"fruit\":{\"name\":\"banana\",\"color\":\"yellow\",\"flavor\":\"banana\"}}"
+>> ok("apple.type = \"fruit\"\norange.type = \"fruit\"\n\napple.skin = \"thin\"\norange.skin = \"thick\"\n\napple.color = \"red\"\norange.color = \"orange\"\n") == "{\"apple\":{\"type\":\"fruit\",\"skin\":\"thin\",\"color\":\"red\"},\"orange\":{\"type\":\"fruit\",\"skin\":\"thick\",\"color\":\"orange\"}}"
+>> ok("str1 = \"\"\"\nRoses are red\nViolets are blue\"\"\"\n\nstr2 = \"Roses are red\\nViolets are blue\"\n") == "{\"str1\":\"Roses are red\\nViolets are blue\",\"str2\":\"Roses are red\\nViolets are blue\"}"
+>> ok("int1 = +99\nint2 = 42\nint3 = 0\nint4 = -17\nint5 = 1_000\nhex1 = 0xDEADBEEF\noct1 = 0o01234567\nbin1 = 0b11010110\nflt1 = +1.0\nflt2 = 3.1415\nflt3 = -0.01\nflt4 = 5e+22\nflt5 = 1e06\nflt6 = -2E-2\nflt7 = 6.626e-34\n") == "{\"int1\":99,\"int2\":42,\"int3\":0,\"int4\":-17,\"int5\":1000,\"hex1\":3735928559,\"oct1\":342391,\"bin1\":214,\"flt1\":1.0,\"flt2\":3.1415,\"flt3\":-0.01,\"flt4\":5e+22,\"flt5\":1000000.0,\"flt6\":-0.02,\"flt7\":6.626e-34}"
+>> ok("integers = [ 1, 2, 3 ]\ncolors = [ \"red\", \"yellow\", \"green\" ]\nnested_arrays_of_ints = [ [ 1, 2 ], [3, 4, 5] ]\nnested_mixed_array = [ [ 1, 2 ], [\"a\", \"b\", \"c\"] ]\nstring_array = [ \"all\", 'strings', \"\"\"are the same\"\"\", '''type''' ]\nnumbers = [ 0.1, 0.2, 0.5, 1, 2, 5 ]\ncontributors = [\n  \"Foo Bar <foo@example.com>\",\n  { name = \"Baz Qux\", email = \"bazqux@example.com\", url = \"https://example.com/bazqux\" }\n]\n") == "{\"integers\":[1,2,3],\"colors\":[\"red\",\"yellow\",\"green\"],\"nested_arrays_of_ints\":[[1,2],[3,4,5]],\"nested_mixed_array\":[[1,2],[\"a\",\"b\",\"c\"]],\"string_array\":[\"all\",\"strings\",\"are the same\",\"type\"],\"numbers\":[0.1,0.2,0.5,1,2,5],\"contributors\":[\"Foo Bar <foo@example.com>\",{\"name\":\"Baz Qux\",\"email\":\"bazqux@example.com\",\"url\":\"https://example.com/bazqux\"}]}"
+>> ok("[dog.\"tater.man\"]\ntype.name = \"pug\"\n") == "{\"dog\":{\"tater.man\":{\"type\":{\"name\":\"pug\"}}}}"
+>> ok("[a.b.c]            # this is best practice\n[ d.e.f ]          # same as [d.e.f]\n[ g .  h  . i ]    # same as [g.h.i]\n[ j . \"ʞ\" . 'l' ]  # same as [j.\"ʞ\".'l']\n[x] # defining a super-table afterward is ok\n") == "{\"a\":{\"b\":{\"c\":{}}},\"d\":{\"e\":{\"f\":{}}},\"g\":{\"h\":{\"i\":{}}},\"j\":{\"ʞ\":{\"l\":{}}},\"x\":{}}"
+>> ok("regex2 = '''I [dw]on't need \\d{2} apples'''\nlines  = '''\nThe first newline is\ntrimmed in raw strings.\n   All other whitespace\n   is preserved.\n'''\n") == "{\"regex2\":\"I [dw]on't need \\\\d{2} apples\",\"lines\":\"The first newline is\\ntrimmed in raw strings.\\n   All other whitespace\\n   is preserved.\\n\"}"

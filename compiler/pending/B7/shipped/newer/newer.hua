@@ -1,0 +1,3 @@
+rule hi() Text
+    "hi"
+end

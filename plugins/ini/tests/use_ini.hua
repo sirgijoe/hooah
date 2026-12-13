@@ -1,0 +1,67 @@
+// An ordinary program using the ini plugin. Run: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/ini/tests/use_ini.hua
+use ini
+
+data Server
+    host Text
+    port Text
+end
+
+data Config
+    name Text
+    server Server
+end
+
+// text in, summary line out, so the examples run the whole program without a System
+>> describe("name = demo\n[server]\nhost = example.org\nport = 8080\n") == "demo at example.org:8080 (port 8080 ok)"
+>> describe("name = demo\n[server]\nhost = h\nport = abc\n") == "demo at h:abc (port abc is not a number)"
+>> describe("name = demo\n[server]\nhost = h\n") == "config.ini: wrong shape: field `server.port`: missing (expected Text)"
+>> describe("name = demo\nname = other\n") == "config.ini:2:1: duplicate key `name`; it was already set in this section"
+>> describe("name: demo\n").starts_with("config.ini:1:1: ")
+
+rule describe(txt Text) Text
+    r = ini.parse(txt)
+    when r
+        Fail(e) => "config.ini:" + ini.message(e)
+        Pass(v) => typed(v)
+    end
+end
+
+// every INI value is Text, so a typed record of Text fields reads straight from the tree; convert with Int(s) after
+rule typed(v json.Value) Text
+    c = json.parse<Config>(json.emit(v))
+    when c
+        Fail(e) => f"config.ini: wrong shape: {e}"
+        Pass(cfg) => show(cfg)
+    end
+end
+
+rule show(cfg Config) Text
+    n = Int(cfg.server.port)
+    verdict = ""
+    when n
+        Hold(p) => verdict = f"port {p} ok"
+        Absent => verdict = f"port {cfg.server.port} is not a number"
+    end
+    f"{cfg.name} at {cfg.server.host}:{cfg.server.port} ({verdict})"
+end
+
+// reading one key without a record
+>> pick("[a]\nb = 1\n", "a", "b").or("missing") == "1"
+>> pick("[a]\nb = 1\n", "a", "c").or("missing") == "missing"
+rule pick(txt Text, sec Text, key Text) Text?
+    v = ini.parse(txt).or(json.Null)
+    v.get(sec)?.get(key)?.as_text
+end
+
+// write a config back out
+>> render() == "name = demo\n\n[server]\nhost = h\nport = 80\n"
+rule render() Text
+    doc = json.Map({"name": json.Text("demo"), "server": json.Map({"host": json.Text("h"), "port": json.Int(80)})})
+    ini.emit(doc).or("failed")
+end
+
+rule main(sys) fails Text
+    p = sys.args.first.or("config.ini")
+    txt = sys.files.read(p).or_err(f"cannot read {p}")?
+    sys.print(describe(txt))
+end

@@ -1,0 +1,18 @@
+// A10 pass: the correct form, with the `_` arm last, still works.
+choice Color
+    Red
+    Green
+end
+
+>> name_of(Red) == "red"
+>> name_of(Green) == "other"
+rule name_of(c Color) Text
+    when c
+        Red => "red"
+        _ => "other"
+    end
+end
+
+rule main(sys)
+    sys.print(name_of(Red))
+end

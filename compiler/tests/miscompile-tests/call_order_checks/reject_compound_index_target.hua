@@ -1,0 +1,14 @@
+// A14 reject: a side-effecting call as the index of a compound assignment, plus one as the value. Their order is unspecified today; after A14 this must be a compile error.
+rule note(out io.Out, t Text, v Int) Int
+    out.print(t)
+    v
+end
+
+rule _compound_target() Text
+    out = io.fake_out()
+    ws = [10, 20, 30]
+    ws[note(out, "i", 0)] += note(out, "v", 5)
+    out.printed.join(",")
+end
+
+>> _compound_target() == "i,v"

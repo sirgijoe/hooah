@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "ini",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "ini"
+  ],
+  "fm": "FM-ini.md",
+  "fake": "",
+  "files": {
+    "ini.hua": "sha256:561a1956195276fc9c8dcef19dfdb5178628d721d5e2515cf9ba1ad40189ccde",
+    "FM-ini.md": "sha256:624fcc8c3305fb781ed5b815f6f47fd1dfef0a95c3951abc31dbf3c382439d4c"
+  }
+}

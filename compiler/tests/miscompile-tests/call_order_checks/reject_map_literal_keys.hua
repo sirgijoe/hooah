@@ -1,0 +1,13 @@
+// A14 reject: two side-effecting calls as map literal keys. Their order is unspecified today; after A14 this must be a compile error.
+rule note(out io.Out, t Text, v Int) Int
+    out.print(t)
+    v
+end
+
+rule _map_keys() Text
+    out = io.fake_out()
+    m = {note(out, "k1", 1): 10, note(out, "k2", 2): 20}
+    out.printed.join(",")
+end
+
+>> _map_keys() == "k1,k2"

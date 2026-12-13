@@ -1,0 +1,14 @@
+// B2 (pending): recursing 1,000,000 deep must be a clean fault with a rule trace, not a segfault.
+// Today this program crashes (segfault). After the fix it stops with a fault naming recursion.
+rule down(n Int) Int
+    if n == 0
+        return 0
+    end
+    1 + down(n - 1)
+end
+
+>> down(1000000) == 1000000
+
+rule main(sys)
+    sys.print(Text(down(1000000)))
+end

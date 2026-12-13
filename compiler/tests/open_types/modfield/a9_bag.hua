@@ -1,0 +1,4 @@
+// support module for the A9 module-qualified field fixtures (not a test by itself)
+data Bag
+    items [Int]
+end

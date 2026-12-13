@@ -1,0 +1,104 @@
+// uuid: version-4 UUIDs (RFC 4122) and checks of UUID text. Pure except v4, which takes the random
+// capability as a parameter (`source rand.Source`, from `sys.random`); tests pass `rand.fake(seed)`.
+// Canonical form: lowercase, 8-4-4-4-12 hex digits with dashes, e.g. 6f1c2a3e-9b7d-4c10-8e2f-5a6b7c8d9e0f.
+
+// One byte as two lowercase hex digits.
+>> _byte_hex(0) == "00"
+>> _byte_hex(171) == "ab"
+>> _byte_hex(255) == "ff"
+>> _byte_hex(16) == "10"
+rule _byte_hex(n Int) Text
+    digits = "0123456789abcdef"
+    hi = n div 16
+    lo = n % 16
+    digits[hi..hi + 1] + digits[lo..lo + 1]
+end
+
+// Build the canonical text from 16 bytes (each 0..255): the version nibble becomes 4 and the
+// variant bits become 10xxxxxx. Only v4 calls this, with bytes from the random source.
+>> _from_bytes([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]) == "00010203-0405-4607-8809-0a0b0c0d0e0f"
+>> _from_bytes([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) == "00000000-0000-4000-8000-000000000000"
+>> _from_bytes([255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]) == "ffffffff-ffff-4fff-bfff-ffffffffffff"
+>> _from_bytes([0, 0, 0, 0, 0, 0, 240, 0, 127, 0, 0, 0, 0, 0, 0, 0]) == "00000000-0000-4000-bf00-000000000000"
+>> _from_bytes([0, 0, 0, 0, 0, 0, 58, 0, 192, 0, 0, 0, 0, 0, 0, 0]) == "00000000-0000-4a00-8000-000000000000"
+>> _from_bytes([0, 0, 0, 0, 0, 0, 18, 0, 64, 0, 0, 0, 0, 0, 0, 0]) == "00000000-0000-4200-8000-000000000000"
+>> _from_bytes([0, 0, 0, 0, 0, 0, 63, 0, 63, 0, 0, 0, 0, 0, 0, 0]) == "00000000-0000-4f00-bf00-000000000000"
+rule _from_bytes(b [Int]) Text
+    v = b
+    v[6] = v[6] % 16 + 64
+    v[8] = v[8] % 64 + 128
+    out = ""
+    each i from 0..16
+        if i == 4 or i == 6 or i == 8 or i == 10
+            out = out + "-"
+        end
+        out = out + _byte_hex(v[i])
+    end
+    out
+end
+
+// A random version-4 UUID drawn from the source (16 draws of 0..255).
+>> v4(rand.fake(1)).len == 36
+rule v4(source rand.Source) Text
+    b = []
+    each _i from 0..16
+        b.add(source.int(0, 255))
+    end
+    _from_bytes(b)
+end
+
+// True when a character is one of 0-9 a-f (lowercase; the caller lowercases first).
+rule _is_hex(c Text) Bool
+    "0123456789abcdef".index_of(c) != Absent
+end
+
+// The canonical lowercase form of a UUID text, or a sentence saying what is wrong with it.
+// Accepts upper or lower case and the 36-character dashed form only (no braces, no urn: prefix, no bare hex).
+>> parse("123E4567-E89B-12D3-A456-426614174000").is_pass
+>> parse("nope").is_fail
+rule parse(text Text) Text fails Text
+    t = text.lower
+    if t.len != 36
+        return Fail(f"a UUID has 36 characters, got {t.len}")
+    end
+    cs = t.chars
+    each i from 0..36
+        c = cs[i]
+        if i == 8 or i == 13 or i == 18 or i == 23
+            if c != "-"
+                return Fail(f"expected '-' at position {i + 1}, got '{c}'")
+            end
+        else if not _is_hex(c)
+            return Fail(f"'{c}' at position {i + 1} is not a hex digit")
+        end
+    end
+    Pass(t)
+end
+
+// True when the text is a well-formed UUID (any version).
+>> is_valid("00000000-0000-4000-8000-000000000000") == true
+>> is_valid("{00000000-0000-4000-8000-000000000000}") == false
+rule is_valid(text Text) Bool
+    parse(text).is_pass
+end
+
+// The version digit (1 to 8 for RFC 4122 UUIDs) of a well-formed UUID.
+>> version("123e4567-e89b-12d3-a456-426614174000").or(-1) == 1
+>> version("00000000-0000-4000-8000-000000000000").or(-1) == 4
+>> version("00000000-0000-A000-8000-000000000000").or(-1) == 10
+>> version("not a uuid").is_fail
+rule version(text Text) Int fails Text
+    t = parse(text)?
+    Pass(_hex_value(t[14..15]))
+end
+
+// The value 0..15 of one lowercase hex digit.
+rule _hex_value(c Text) Int
+    "0123456789abcdef".index_of(c).or(0)
+end
+
+// The nil UUID: all zeros.
+>> nil() == "00000000-0000-0000-0000-000000000000"
+rule nil() Text
+    "00000000-0000-0000-0000-000000000000"
+end

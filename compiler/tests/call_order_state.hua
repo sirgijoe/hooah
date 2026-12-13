@@ -1,39 +1,58 @@
+// The bound-first forms of the state-changing expressions (the unbound forms are compile errors, see
+// miscompile-tests/call_order_checks): each call sits on its own line, so the order is the order of the lines.
 rule compound_target() [Int]
     ws = [10, 20, 30]
     vs = [1, 2, 3]
-    ws[vs.remove_at(0)] += vs.remove_at(0) + vs.remove_at(0)
+    i = vs.remove_at(0)
+    a = vs.remove_at(0)
+    b = vs.remove_at(0)
+    ws[i] += a + b
     ws
 end
 
 rule nested_target() [[Int]]
     g = [[1, 2], [3, 4]]
     hs = [1, 0]
-    g[hs.pop().or(9)][hs.pop().or(9)] = hs.len + 7
+    i = hs.pop().or(9)
+    j = hs.pop().or(9)
+    n = hs.len + 7
+    g[i][j] = n
     g
 end
 
 rule read_then_pop() Text
     ps = ["a", "b", "c"]
     qs = ["x", "y", "z"]
-    qs[ps.len - 1] + ps.pop().or("?")
+    k = ps.len - 1
+    v = ps.pop().or("?")
+    qs[k] + v
 end
 
 rule fstr_len_pop() Text
     ls = [1, 2, 3]
-    f"{ls.len}{ls.pop().or(0)}{ls.len}{ls.pop().or(0)}{ls.len}"
+    a = ls.len
+    b = ls.pop().or(0)
+    c = ls.len
+    d = ls.pop().or(0)
+    e = ls.len
+    f"{a}{b}{c}{d}{e}"
 end
 
 rule index_target_pop() [Int]
     c = [5, 6]
     xs = [0, 0, 0]
-    xs[c.len] = c.pop().or(7)
+    i = c.len
+    v = c.pop().or(7)
+    xs[i] = v
     xs
 end
 
 rule map_key_pop() {Text: [Int]}
     ks = ["a", "b"]
     mm = {"a": [0]}
-    mm[ks.pop().or("")] = [ks.len]
+    k = ks.pop().or("")
+    n = ks.len
+    mm[k] = [n]
     mm
 end
 

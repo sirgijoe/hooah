@@ -1,0 +1,14 @@
+// A14 reject: a side-effecting call as the index and another as the value of one assignment. Their order is unspecified today; after A14 this must be a compile error.
+rule note(out io.Out, t Text, v Int) Int
+    out.print(t)
+    v
+end
+
+rule _index_target() Text
+    out = io.fake_out()
+    xs = [0, 0, 0]
+    xs[note(out, "i", 1)] = note(out, "v", 5)
+    out.printed.join(",")
+end
+
+>> _index_target() == "i,v"

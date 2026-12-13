@@ -1,0 +1,630 @@
+// xml: read, query and write XML, a strict safe subset. Pure: it needs no capability, so it cannot touch files or the network.
+// Strict means well-formed or an error: matching tags, quoted attributes, one root, no duplicate attributes.
+// Safe means: no DTD (a <!DOCTYPE> is refused), no entity expansion beyond &amp; &lt; &gt; &quot; &apos; and numeric
+// references, no XPath, no schema, no external anything. Namespaces are not resolved: `svg:rect` is just a tag name,
+// `xmlns:svg` just an attribute. Limits: nesting 100 deep, input 4,000,000 characters.
+
+MAX_DEPTH = 100
+MAX_SIZE = 4000000
+
+choice Node
+    Element(tag Text, attrs {Text: Text}, kids [Node])
+    TextNode(txt Text)
+    CData(txt Text)
+    Comment(txt Text)
+    PI(target Text, body Text)
+end
+
+data _Built
+    node Node
+    pos Int
+end
+
+data _Attr
+    name Text
+    value Text
+    pos Int
+end
+
+// ---- writing -------------------------------------------------------------------------------------------
+
+// Escape text for XML text or a quoted attribute: & < > and the double quote.
+>> escape("a < b & \"c\" > d") == "a &lt; b &amp; &quot;c&quot; &gt; d"
+>> escape("plain") == "plain"
+rule escape(txt Text) Text
+    txt.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+end
+
+rule _escape_text(txt Text) Text
+    txt.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\r", "&#13;")
+end
+
+rule _escape_attr(txt Text) Text
+    escape(txt).replace("\t", "&#9;").replace("\n", "&#10;").replace("\r", "&#13;")
+end
+
+rule _attrs_text(attrs {Text: Text}) Text
+    parts = [Text]()
+    each k from attrs.keys.sorted
+        parts.add(" " + k + "=\"" + _escape_attr(attrs[k]) + "\"")
+    end
+    parts.join("")
+end
+
+// Write a node as XML text: attributes sorted, text and attribute values escaped, an element with no kids as `<a/>`.
+// Reading the result gives the same tree back (for any tree `parse` made).
+>> emit(Element("p", {"class": "x"}, [TextNode("a<b"), Element("br", {}, [])])) == "<p class=\"x\">a&lt;b<br/></p>"
+>> emit(Comment("hi")) == "<!--hi-->"
+>> emit(CData("a<b")) == "<![CDATA[a<b]]>"
+>> emit(PI("go", "now")) == "<?go now?>"
+rule emit(node Node) Text
+    when node
+        TextNode(t) => return _escape_text(t)
+        CData(t) => return "<![CDATA[" + t.replace("]]>", "]]]]><![CDATA[>") + "]]>"
+        Comment(t) => return "<!--" + t + "-->"
+        PI(target, b) =>
+            if b == ""
+                return "<?" + target + "?>"
+            end
+            return "<?" + target + " " + b + "?>"
+        Element(name, attrs, ks) =>
+            open = "<" + name + _attrs_text(attrs)
+            if ks.len == 0
+                return open + "/>"
+            end
+            pieces = [Text]()
+            each k from ks
+                pieces.add(emit(k))
+            end
+            return open + ">" + pieces.join("") + "</" + name + ">"
+    end
+end
+
+// ---- reading: helpers ----------------------------------------------------------------------------------
+
+// "line:col: what; what to write" for the character index `pos`.
+rule _err(cs [Text], pos Int, msg Text) Text
+    line = 1
+    last = -1
+    stop = pos
+    if stop > cs.len
+        stop = cs.len
+    end
+    i = 0
+    while i < stop
+        if cs[i] == "\n"
+            line += 1
+            last = i
+        end
+        i += 1
+    end
+    Text(line) + ":" + Text(pos - last) + ": " + msg
+end
+
+rule _is_space(c Int) Bool
+    c == 32 or c == 9 or c == 10 or c == 13
+end
+
+rule _name_start(c Int) Bool
+    (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95 or c == 58 or c >= 128
+end
+
+rule _name_char(c Int) Bool
+    _name_start(c) or (c >= 48 and c <= 57) or c == 45 or c == 46
+end
+
+rule _skip_space(cc [Int], start Int) Int
+    i = start
+    while i < cc.len and _is_space(cc[i])
+        i += 1
+    end
+    i
+end
+
+// The position after the name that starts at `start` (equal to `start` when no name is there).
+rule _name_end(cc [Int], start Int) Int
+    i = start
+    if i < cc.len and _name_start(cc[i])
+        i += 1
+        while i < cc.len and _name_char(cc[i])
+            i += 1
+        end
+    end
+    i
+end
+
+rule _valid_code(n Int) Bool
+    n == 9 or n == 10 or n == 13 or (n >= 32 and n <= 55295) or (n >= 57344 and n <= 65533) or (n >= 65536 and n <= 1114111)
+end
+
+rule _hex(s Text) Int?
+    if s.len == 0 or s.len > 6
+        return Absent
+    end
+    total = 0
+    each c from s.lower.chars
+        pos = "0123456789abcdef".index_of(c)
+        when pos
+            Hold(p) => total = total * 16 + p
+            Absent => return Absent
+        end
+    end
+    Hold(total)
+end
+
+// The number in `#65` or `#x41`, or Absent.
+rule _numeric(name Text) Int?
+    if name.starts_with("#x")
+        return _hex(name[2..name.len])
+    end
+    if name.starts_with("#")
+        digits = name[1..name.len]
+        if digits.is_digits and digits.len > 0 and digits.len < 8
+            return Int(digits)
+        end
+    end
+    Absent
+end
+
+// The text a reference name stands for (`amp`, `#65`, `#x41`), or Absent.
+rule _entity(name Text) Text?
+    when name
+        "amp" => return Hold("&")
+        "lt" => return Hold("<")
+        "gt" => return Hold(">")
+        "quot" => return Hold("\"")
+        "apos" => return Hold("'")
+        _ => _ = 0
+    end
+    code = _numeric(name)
+    when code
+        Hold(c) =>
+            if _valid_code(c)
+                return c.char
+            end
+            return Absent
+        Absent => return Absent
+    end
+end
+
+// Decode the characters cs[a..b]: references become characters; in an attribute value a tab or newline becomes a space.
+rule _decode(cs [Text], cc [Int], a Int, b Int, attr Bool) Text fails Text
+    parts = [Text]()
+    run = a
+    i = a
+    while i < b
+        c = cc[i]
+        if c == 38
+            if i > run
+                parts.add(cs[run..i].join(""))
+            end
+            j = i + 1
+            while j < b and j < i + 12 and cc[j] != 59
+                j += 1
+            end
+            if j >= b or cc[j] != 59
+                return Fail(_err(cs, i, "'&' starts a reference that never ends with ';'; write &amp; for a literal &"))
+            end
+            name = cs[i + 1..j].join("")
+            v = _entity(name)
+            when v
+                Hold(t) => parts.add(t)
+                Absent =>
+                    if name.starts_with("#")
+                        return Fail(_err(cs, i, "&" + name + "; is not a character XML allows; write a code like &#65; or &#x41; that is a printable character"))
+                    end
+                    return Fail(_err(cs, i, "unknown reference &" + name + "; only &amp; &lt; &gt; &quot; &apos; and numeric references like &#65; are allowed"))
+            end
+            i = j + 1
+            run = i
+        else if attr and (c == 9 or c == 10)
+            if i > run
+                parts.add(cs[run..i].join(""))
+            end
+            parts.add(" ")
+            i += 1
+            run = i
+        else
+            i += 1
+        end
+    end
+    if b > run
+        parts.add(cs[run..b].join(""))
+    end
+    Pass(parts.join(""))
+end
+
+// ---- reading: markup pieces ----------------------------------------------------------------------------
+
+// A comment starting at "<!--"; returns the node and the position after "-->".
+rule _comment(cs [Text], cc [Int], at Int) _Built fails Text
+    n = cc.len
+    j = at + 4
+    while j < n
+        if cc[j] == 45 and j + 1 < n and cc[j + 1] == 45
+            if j + 2 < n and cc[j + 2] == 62
+                return Pass(_Built(Comment(cs[at + 4..j].join("")), j + 3))
+            end
+            return Fail(_err(cs, j, "'--' is not allowed inside a comment; use a single '-'"))
+        end
+        j += 1
+    end
+    Fail(_err(cs, at, "comment never ends; add -->"))
+end
+
+// A processing instruction starting at "<?"; returns the node and the position after "?>".
+rule _pi(cs [Text], cc [Int], at Int) _Built fails Text
+    n = cc.len
+    name_at = at + 2
+    stop = _name_end(cc, name_at)
+    if stop == name_at
+        return Fail(_err(cs, name_at, "'<?' must be followed by a target name; write <?name ...?>"))
+    end
+    target = cs[name_at..stop].join("")
+    if target.lower == "xml"
+        return Fail(_err(cs, at, "the xml declaration is only allowed at the very start of the document; remove this <?xml ...?>"))
+    end
+    j = _skip_space(cc, stop)
+    if j == stop and j < n and cc[j] != 63
+        return Fail(_err(cs, stop, "a space or '?>' must follow the processing instruction target; write <?" + target + " ...?>"))
+    end
+    body_at = j
+    while j < n
+        if cc[j] == 63 and j + 1 < n and cc[j + 1] == 62
+            return Pass(_Built(PI(target, cs[body_at..j].join("")), j + 2))
+        end
+        j += 1
+    end
+    Fail(_err(cs, at, "processing instruction never ends; add ?>"))
+end
+
+// One name="value" or name='value' pair starting at `at`; the value is decoded.
+rule _attribute(cs [Text], cc [Int], at Int) _Attr fails Text
+    n = cc.len
+    stop = _name_end(cc, at)
+    if stop == at
+        return Fail(_err(cs, at, "expected an attribute name; write name=\"value\""))
+    end
+    name = cs[at..stop].join("")
+    j = _skip_space(cc, stop)
+    if j >= n or cc[j] != 61
+        return Fail(_err(cs, j, "attribute " + name + " has no value; write " + name + "=\"value\""))
+    end
+    j = _skip_space(cc, j + 1)
+    if j >= n or (cc[j] != 34 and cc[j] != 39)
+        return Fail(_err(cs, j, "the value of attribute " + name + " must be quoted; write " + name + "=\"value\""))
+    end
+    q = cc[j]
+    k = j + 1
+    while k < n and cc[k] != q
+        if cc[k] == 60
+            return Fail(_err(cs, k, "'<' is not allowed in an attribute value; write &lt;"))
+        end
+        k += 1
+    end
+    if k >= n
+        return Fail(_err(cs, j, "the value of attribute " + name + " never ends; add the closing quote"))
+    end
+    v = _decode(cs, cc, j + 1, k, true)?
+    Pass(_Attr(name, v, k + 1))
+end
+
+// The <?xml ...?> declaration at `at`; returns the position after it.
+rule _xml_decl(cs [Text], cc [Int], at Int) Int fails Text
+    n = cc.len
+    j = at + 5
+    stage = 0
+    while true
+        k = _skip_space(cc, j)
+        if k + 1 < n and cc[k] == 63 and cc[k + 1] == 62
+            if stage == 0
+                return Fail(_err(cs, at, "the xml declaration needs a version; write <?xml version=\"1.0\"?>"))
+            end
+            return Pass(k + 2)
+        end
+        if k == j
+            return Fail(_err(cs, k, "a space must separate parts of the xml declaration; write <?xml version=\"1.0\"?>"))
+        end
+        a = _attribute(cs, cc, k)?
+        idx = ["version", "encoding", "standalone"].index_of(a.name)
+        when idx
+            Absent => return Fail(_err(cs, k, "unknown part " + a.name + " in the xml declaration; use version, encoding, standalone"))
+            Hold(x) =>
+                if x < stage or (stage == 0 and x != 0)
+                    return Fail(_err(cs, k, "the xml declaration parts go in the order version, encoding, standalone, each once"))
+                end
+                stage = x + 1
+                if x == 0 and a.value != "1.0"
+                    return Fail(_err(cs, k, "only XML version 1.0 is supported; write version=\"1.0\""))
+                end
+                if x == 1 and a.value.lower != "utf-8"
+                    return Fail(_err(cs, k, "only UTF-8 text is supported; write encoding=\"UTF-8\" or leave it out"))
+                end
+                if x == 2 and not (a.value in ["yes", "no"])
+                    return Fail(_err(cs, k, "standalone must be \"yes\" or \"no\""))
+                end
+        end
+        j = a.pos
+    end
+    Fail(_err(cs, at, "the xml declaration never ends; add ?>"))
+end
+
+// An element starting at "<" (position `at`), with everything inside it.
+rule _element(cs [Text], cc [Int], at Int, depth Int) _Built fails Text
+    n = cc.len
+    if depth > MAX_DEPTH
+        return Fail(_err(cs, at, "elements are nested deeper than 100; flatten the document"))
+    end
+    name_end = _name_end(cc, at + 1)
+    if name_end == at + 1
+        return Fail(_err(cs, at + 1, "'<' must be followed by a tag name; write &lt; for a literal <"))
+    end
+    name = cs[at + 1..name_end].join("")
+    attrs = {Text: Text}()
+    j = name_end
+    while true
+        k = _skip_space(cc, j)
+        if k >= n
+            return Fail(_err(cs, at, "start tag <" + name + " never ends; add >"))
+        end
+        if cc[k] == 62
+            j = k + 1
+            break
+        end
+        if cc[k] == 47
+            if k + 1 < n and cc[k + 1] == 62
+                return Pass(_Built(Element(name, attrs, [Node]()), k + 2))
+            end
+            return Fail(_err(cs, k, "'/' in a start tag must be followed by '>'; write <" + name + "/>"))
+        end
+        if k == j
+            return Fail(_err(cs, k, "a space must separate attributes; write name=\"value\" name2=\"value\""))
+        end
+        a = _attribute(cs, cc, k)?
+        if a.name in attrs
+            return Fail(_err(cs, k, "duplicate attribute " + a.name + "; remove or rename one"))
+        end
+        attrs[a.name] = a.value
+        j = a.pos
+    end
+    kids = [Node]()
+    i = j
+    while i < n
+        if cc[i] != 60
+            stop = i
+            while stop < n and cc[stop] != 60
+                if cc[stop] == 93 and stop + 2 < n and cc[stop + 1] == 93 and cc[stop + 2] == 62
+                    return Fail(_err(cs, stop, "']]>' is not allowed in text; write ]]&gt;"))
+                end
+                stop += 1
+            end
+            t = _decode(cs, cc, i, stop, false)?
+            kids.add(TextNode(t))
+            i = stop
+            continue
+        end
+        if i + 1 >= n
+            return Fail(_err(cs, i, "'<' at the end of the document; write &lt; for a literal <"))
+        end
+        nxt = cc[i + 1]
+        if nxt == 47
+            e = _name_end(cc, i + 2)
+            close = cs[i + 2..e].join("")
+            if e == i + 2
+                return Fail(_err(cs, i + 2, "'</' must be followed by a tag name; write </" + name + ">"))
+            end
+            if close != name
+                return Fail(_err(cs, i, "end tag </" + close + "> does not match <" + name + ">; write </" + name + ">"))
+            end
+            g = _skip_space(cc, e)
+            if g >= n or cc[g] != 62
+                return Fail(_err(cs, g, "end tag </" + name + " must end with '>'; write </" + name + ">"))
+            end
+            return Pass(_Built(Element(name, attrs, kids), g + 1))
+        else if nxt == 33
+            if i + 3 < n and cc[i + 2] == 45 and cc[i + 3] == 45
+                r = _comment(cs, cc, i)?
+                kids.add(r.node)
+                i = r.pos
+            else if _at(cs, i, "<![CDATA[")
+                j2 = i + 9
+                found = -1
+                while j2 + 2 < n and found < 0
+                    if cc[j2] == 93 and cc[j2 + 1] == 93 and cc[j2 + 2] == 62
+                        found = j2
+                    end
+                    j2 += 1
+                end
+                if found < 0
+                    return Fail(_err(cs, i, "CDATA section never ends; add ]]>"))
+                end
+                kids.add(CData(cs[i + 9..found].join("")))
+                i = found + 3
+            else if _at(cs, i, "<!DOCTYPE")
+                return Fail(_err(cs, i, "a DTD is not allowed; remove the <!DOCTYPE ...> and write the data in the document itself"))
+            else
+                return Fail(_err(cs, i, "'<!' must start a comment or a CDATA section; write <!-- ... --> or <![CDATA[ ... ]]>"))
+            end
+        else if nxt == 63
+            r = _pi(cs, cc, i)?
+            kids.add(r.node)
+            i = r.pos
+        else
+            r = _element(cs, cc, i, depth + 1)?
+            kids.add(r.node)
+            i = r.pos
+        end
+    end
+    Fail(_err(cs, at, "element <" + name + "> is never closed; add </" + name + ">"))
+end
+
+// Does the literal `lit` appear in cs at `at`?
+rule _at(cs [Text], at Int, lit Text) Bool
+    ls = lit.chars
+    if at + ls.len > cs.len
+        return false
+    end
+    each k from 0..ls.len
+        if cs[at + k] != ls[k]
+            return false
+        end
+    end
+    true
+end
+
+// Skip blank space, comments and processing instructions (the parts allowed before and after the root).
+rule _misc(cs [Text], cc [Int], start Int) Int fails Text
+    n = cc.len
+    i = start
+    while true
+        i = _skip_space(cc, i)
+        if i + 1 < n and cc[i] == 60 and cc[i + 1] == 33 and i + 3 < n and cc[i + 2] == 45 and cc[i + 3] == 45
+            r = _comment(cs, cc, i)?
+            i = r.pos
+        else if i + 1 < n and cc[i] == 60 and cc[i + 1] == 63
+            r = _pi(cs, cc, i)?
+            i = r.pos
+        else
+            return Pass(i)
+        end
+    end
+    Pass(i)
+end
+
+// ---- reading -------------------------------------------------------------------------------------------
+
+// Read XML text; the result is the root element. Anything outside the root (the xml declaration, comments, processing
+// instructions) is checked and dropped. Errors read `line:col: what is wrong; what to write`.
+>> parse("<a x=\"1\"><b>hi</b></a>").or(TextNode("")) == Element("a", {"x": "1"}, [Element("b", {}, [TextNode("hi")])])
+>> parse("<a>").is_fail
+>> parse("<a></b>").is_fail
+rule parse(txt Text) Node fails Text
+    if txt.len > MAX_SIZE
+        return Fail("1:1: the input is " + Text(txt.len) + " characters and the limit is 4000000; split the document")
+    end
+    src = txt.replace("\r\n", "\n").replace("\r", "\n")
+    cs = src.chars
+    cc = src.codes
+    n = cc.len
+    each p from 0..n
+        c = cc[p]
+        if (c < 32 and c != 9 and c != 10) or c == 65534 or c == 65535
+            return Fail(_err(cs, p, "character code " + Text(c) + " is not allowed in XML; remove it"))
+        end
+    end
+    i = 0
+    if n > 0 and cc[0] == 65279
+        i = 1
+    end
+    if _at(cs, i, "<?xml") and i + 5 < n and _is_space(cc[i + 5])
+        i = _xml_decl(cs, cc, i)?
+    end
+    i = _misc(cs, cc, i)?
+    if i >= n
+        return Fail(_err(cs, i, "the document has no root element; write <root/>"))
+    end
+    if _at(cs, i, "<!DOCTYPE")
+        return Fail(_err(cs, i, "a DTD is not allowed; remove the <!DOCTYPE ...> and write the data in the document itself"))
+    end
+    if cc[i] != 60
+        return Fail(_err(cs, i, "text outside the root element; put all content inside one root tag"))
+    end
+    root = _element(cs, cc, i, 1)?
+    after = _misc(cs, cc, root.pos)?
+    if after < n
+        return Fail(_err(cs, after, "more content after the root element; XML has exactly one root, so wrap everything in a single tag"))
+    end
+    Pass(root.node)
+end
+
+// ---- querying ------------------------------------------------------------------------------------------
+
+// Every element named `name` below or at `node`, in document order.
+>> find_all(parse("<a><b>1</b><c><b>2</b></c></a>").or(TextNode("")), "b").len == 2
+rule find_all(node Node, name Text) [Node]
+    found = [Node]()
+    when node
+        Element(t, _, ks) =>
+            if t == name
+                found.add(node)
+            end
+            each k from ks
+                sub = find_all(k, name)
+                each s from sub
+                    found.add(s)
+                end
+            end
+        _ => _ = 0
+    end
+    found
+end
+
+// The first such element, if any.
+rule find_first(node Node, name Text) Node?
+    all = find_all(node, name)
+    all.first
+end
+
+// The direct child elements of `node` named `name`.
+>> kids_named(parse("<a><b/><c/><b/></a>").or(TextNode("")), "b").len == 2
+rule kids_named(node Node, name Text) [Node]
+    found = [Node]()
+    each k from kids(node)
+        if tag(k) == Hold(name)
+            found.add(k)
+        end
+    end
+    found
+end
+
+// An attribute's value, if the node is an element that has it.
+>> attr(Element("a", {"href": "/x"}, []), "href") == Hold("/x")
+>> attr(TextNode("t"), "href") == Absent
+rule attr(node Node, name Text) Text?
+    when node
+        Element(_, attrs, _) => return attrs.get(name)
+        _ => return Absent
+    end
+end
+
+// All the attributes of an element (empty for other nodes).
+rule attrs(node Node) {Text: Text}
+    when node
+        Element(_, a, _) => return a
+        _ => return {Text: Text}()
+    end
+end
+
+// The tag name of an element, Absent for text, CDATA, comments and processing instructions.
+>> tag(Element("svg:rect", {}, [])) == Hold("svg:rect")
+>> tag(Comment("c")) == Absent
+rule tag(node Node) Text?
+    when node
+        Element(t, _, _) => return Hold(t)
+        _ => return Absent
+    end
+end
+
+rule kids(node Node) [Node]
+    when node
+        Element(_, _, ks) => return ks
+        _ => return [Node]()
+    end
+end
+
+// All the text and CDATA inside a node, in order; comments and processing instructions leave nothing.
+>> text(parse("<a>x<![CDATA[<y>]]><!--no--><b>z&amp;</b></a>").or(TextNode(""))) == "x<y>z&"
+rule text(node Node) Text
+    when node
+        TextNode(t) => return t
+        CData(t) => return t
+        Comment(_) => return ""
+        PI(_, _) => return ""
+        Element(_, _, ks) =>
+            pieces = [Text]()
+            each k from ks
+                pieces.add(text(k))
+            end
+            return pieces.join("")
+    end
+end

@@ -1,0 +1,18 @@
+>> shown(1.5) == "1.5"
+rule shown(x Float) Text
+    x.fixed(1)
+end
+
+>> mixed() == [1.0, 2.5]
+rule mixed() [Float]
+    [1, 2.5]
+end
+
+>> edge() == [9007199254740992.0, 2.5]
+rule edge() [Float]
+    [9007199254740992, 2.5]
+end
+
+rule main(sys)
+    sys.out.print(shown(1.5))
+end

@@ -1,5 +1,5 @@
-// A list whose item type is still open (`xs = []`) gets it from `fill`; the Int added later is not checked by the
-// checker, so the run-time kind check (R813) is what stops `x.len` on it. Keeps the R813 net tested without JSON.
+// An open list (`xs = []`) takes its item type from `xs = fill(xs)` (A9), so adding an Int next to the Text items is a compile error
+// (it used to be left to the run-time R813 check). Kept as a reject fixture.
 rule fill(xs [Text]) [Text]
     xs.add("ab")
     xs

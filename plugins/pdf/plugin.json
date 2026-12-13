@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "pdf",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "pdf"
+  ],
+  "fm": "FM-pdf.md",
+  "fake": "",
+  "files": {
+    "pdf.hua": "sha256:3dcdc96310878f323e745c38a311943fa6a18b3bafe93148ef81840c6fa09b4a",
+    "FM-pdf.md": "sha256:26d6402619de315308ac919be7b9afcee134047c9bdd46d7d255456f9a46d492"
+  }
+}

@@ -1,0 +1,110 @@
+// Block scalars | and >: chomping, indentation indicators, folding, spec chapter 8
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/yaml/tests/bscalars.hua
+use yaml
+
+// parse and show: the value as JSON text, or the error kind and position
+rule p(t Text) Text
+    when yaml.parse(t)
+        Pass(v) => json.emit(v)
+        Fail(e) => kind(e)
+    end
+end
+
+rule kind(e yaml.Error) Text
+    when e
+        yaml.Syntax(l, c, m) => f"Syntax {l}:{c}"
+        yaml.Unsupported(l, c, w) => f"Unsupported {l}:{c}"
+        yaml.Duplicate(l, c, k) => f"Duplicate {l}:{c} {k}"
+        yaml.OutOfRange(l, c, w) => f"OutOfRange {l}:{c}"
+        yaml.TooLarge(l, c, w) => f"TooLarge {l}:{c}"
+    end
+end
+
+
+// literal block scalars |
+>> p("a: |\n  x\n") == "{\"a\":\"x\\n\"}"
+>> p("a: |\n  x") == "{\"a\":\"x\\n\"}"
+>> p("a: |-\n  x\n") == "{\"a\":\"x\"}"
+>> p("a: |+\n  x\n") == "{\"a\":\"x\\n\"}"
+>> p("a: |+\n  x\n\n") == "{\"a\":\"x\\n\\n\"}"
+>> p("a: |+\n  x\n\n\nb: 1") == "{\"a\":\"x\\n\\n\\n\",\"b\":1}"
+>> p("a: |\n  x\n\n\nb: 1") == "{\"a\":\"x\\n\",\"b\":1}"
+>> p("a: |-\n  x\n\n") == "{\"a\":\"x\"}"
+>> p("a: |\n  x\n  y\n") == "{\"a\":\"x\\ny\\n\"}"
+>> p("a: |\n  x\n\n  y\n") == "{\"a\":\"x\\n\\ny\\n\"}"
+>> p("a: |\n\n  x\n") == "{\"a\":\"\\nx\\n\"}"
+>> p("a: |\n\n\n  x\n") == "{\"a\":\"\\n\\nx\\n\"}"
+>> p("a: |\n  x\n   y\n") == "{\"a\":\"x\\n y\\n\"}"
+>> p("a: |\n    x\n    y\n") == "{\"a\":\"x\\ny\\n\"}"
+>> p("a: |\n x\n y\n") == "{\"a\":\"x\\ny\\n\"}"
+>> p("a: |2\n   x\n") == "{\"a\":\" x\\n\"}"
+>> p("a: |1\n  x\n") == "{\"a\":\" x\\n\"}"
+>> p("a: |2+\n  x\n\n") == "{\"a\":\"x\\n\\n\"}"
+>> p("a: |-2\n  x\n") == "{\"a\":\"x\"}"
+>> p("- |1\n  x") == "[\" x\\n\"]"
+>> p("a: |\nb: 1") == "{\"a\":\"\",\"b\":1}"
+>> p("a: |+\nb: 1") == "{\"a\":\"\",\"b\":1}"
+>> p("a: |+\n\nb: 1") == "{\"a\":\"\\n\",\"b\":1}"
+>> p("a: |\n\nb: 1") == "{\"a\":\"\",\"b\":1}"
+>> p("a: |-\nb: 1") == "{\"a\":\"\",\"b\":1}"
+>> p("a: |\n  x  \n") == "{\"a\":\"x  \\n\"}"
+>> p("a: |\n  # not a comment\n  x: 1\n") == "{\"a\":\"# not a comment\\nx: 1\\n\"}"
+>> p("a: | # comment\n  x\n") == "{\"a\":\"x\\n\"}"
+>> p("a: |\n  x\ty\n") == "{\"a\":\"x\\ty\\n\"}"
+>> p("a: |\n  \tx\n") == "{\"a\":\"\\tx\\n\"}"
+>> p("- |\n  a\n- |-\n  b") == "[\"a\\n\",\"b\"]"
+>> p("a: |\n  x\n# c\nb: 1") == "{\"a\":\"x\\n\",\"b\":1}"
+>> p("a: |\n  x\n    \n  y\n") == "{\"a\":\"x\\n  \\ny\\n\"}"
+>> p("|\n x\n") == "\"x\\n\""
+>> p("|\n  x\n y\n") == "Unsupported 3:2"
+>> p("--- |\n  x\n  y\n") == "\"x\\ny\\n\""
+>> p("a:\n  b: |\n    x\n    y\n  c: 1\nd: 2") == "{\"a\":{\"b\":\"x\\ny\\n\",\"c\":1},\"d\":2}"
+>> p("- a: |\n    x\n  b: |-\n    y\n") == "[{\"a\":\"x\\n\",\"b\":\"y\"}]"
+>> p("k: |\n  \"q\" 'r' [s] {t}: u\n") == "{\"k\":\"\\\"q\\\" 'r' [s] {t}: u\\n\"}"
+>> p("k: |\n  - not a list\n  - really\n") == "{\"k\":\"- not a list\\n- really\\n\"}"
+>> p("k: |\n  &a !b *c\n") == "{\"k\":\"&a !b *c\\n\"}"
+>> p("k: |\n  ---\n") == "{\"k\":\"---\\n\"}"
+
+// folded block scalars >
+>> p("a: >\n  x\n  y\n") == "{\"a\":\"x y\\n\"}"
+>> p("a: >\n  x\n\n  y\n") == "{\"a\":\"x\\ny\\n\"}"
+>> p("a: >\n  x\n\n\n  y\n") == "{\"a\":\"x\\n\\ny\\n\"}"
+>> p("a: >\n  x\n    y\n  z\n") == "{\"a\":\"x\\n  y\\nz\\n\"}"
+>> p("a: >\n  x\n\n    y\n\n  z\n") == "{\"a\":\"x\\n\\n  y\\n\\nz\\n\"}"
+>> p("a: >-\n  x\n  y\n") == "{\"a\":\"x y\"}"
+>> p("a: >+\n  x\n  y\n\n") == "{\"a\":\"x y\\n\\n\"}"
+>> p("a: >\n\n  x\n") == "{\"a\":\"\\nx\\n\"}"
+>> p("a: >\n  x\n  y\n  z\n") == "{\"a\":\"x y z\\n\"}"
+>> p("a: >\n  one two\n  three\n") == "{\"a\":\"one two three\\n\"}"
+>> p("a: >2\n   x\n   y\n") == "{\"a\":\" x\\n y\\n\"}"
+>> p("a: >\n    x\n   \n    y\n") == "{\"a\":\"x\\ny\\n\"}"
+>> p("a: >\nb: 1") == "{\"a\":\"\",\"b\":1}"
+>> p("a: >-\n\nb: 1") == "{\"a\":\"\",\"b\":1}"
+>> p("- >\n  a\n  b\n- >-\n  c\n  d") == "[\"a b\\n\",\"c d\"]"
+>> p("a: > # c\n  x\n  y\n") == "{\"a\":\"x y\\n\"}"
+
+// spec chapter 8 examples
+>> p("strip: |-\n  text\nclip: |\n  text\nkeep: |+\n  text\n") == "{\"strip\":\"text\",\"clip\":\"text\\n\",\"keep\":\"text\\n\"}"
+>> p("- |\n detected\n- >\n \n  \n  # detected\n- |1\n  explicit\n- >\n \t\n detected\n") == "[\"detected\\n\",\"\\n\\n# detected\\n\",\" explicit\\n\",\"\\t\\ndetected\\n\"]"
+>> p("strip: >-\n\nclip: >\n\nkeep: |+\n\n") == "{\"strip\":\"\",\"clip\":\"\",\"keep\":\"\\n\"}"
+>> p("|\n literal\n \ttext\n") == "\"literal\\n\\ttext\\n\""
+>> p("|\n \n  \n  literal\n   \n  \n  text\n\n # Comment\n") == "\"\\n\\nliteral\\n \\n\\ntext\\n\""
+>> p(">\n folded\n text\n\n") == "\"folded text\\n\""
+>> p(">\n\n folded\n line\n\n next\n line\n   * bullet\n\n   * list\n   * lines\n\n last\n line\n\n# Comment\n") == "\"\\nfolded line\\nnext line\\n  * bullet\\n\\n  * list\\n  * lines\\n\\nlast line\\n\""
+>> p(" # Strip\n  # Comments:\nstrip: |-\n  # text\n  \n # Clip\n  # comments:\n\nclip: |\n  # text\n \n # Keep\n  # comments:\n\nkeep: |+\n  # text\n\n # Trail\n  # comments.\n") == "{\"strip\":\"# text\",\"clip\":\"# text\\n\",\"keep\":\"# text\\n\\n\"}"
+>> p("block sequence:\n  - one\n  - two : three\n") == "{\"block sequence\":[\"one\",{\"two\":\"three\"}]}"
+>> p("? a\n: -\tb\n  -  -\tc\n     - d\n") == "Unsupported 1:1"
+
+// invalid block scalars
+>> p("a: |x\n  y") == "Syntax 1:5"
+>> p("a: |+-\n  y") == "Syntax 1:6"
+>> p("a: |--\n  y") == "Syntax 1:6"
+>> p("a: |0\n  y") == "Syntax 1:5"
+>> p("a: |11\n  y") == "Syntax 1:6"
+>> p("a: > text\n  y") == "Syntax 1:6"
+>> p("a: |#c\n  y") == "Syntax 1:5"
+>> p("a: |\n     \n  x") == "Syntax 2:3"
+>> p("a: |\n  x\n y\n") == "Unsupported 3:2"
+>> p("- |\n x\n- |\n y\n z\n") == "[\"x\\n\",\"y\\nz\\n\"]"
+>> p("a: |\n  x\nb\n") == "Syntax 3:1"
+>> p("a: >\n\tx\n") == "Syntax 2:2"

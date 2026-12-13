@@ -1,0 +1,87 @@
+// An ordinary program using the toml plugin: load a typed config from TOML text, report errors as "<name>:<line>:<col>: ...",
+// and write the config back. Run: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/toml/tests/use_toml.hua
+use toml
+
+data Tls
+    enabled Bool
+    cert Text
+end
+
+data Server
+    host Text
+    port Int
+    tls Tls
+end
+
+data Config
+    name Text
+    retries Int
+    ratio Float
+    tags [Text]
+    servers [Server]
+end
+
+// typed read: parse, then check the shape with json.parse<T>(json.emit(v)) (a wrong shape names the field)
+rule load(name Text, txt Text) Config fails Text
+    v = toml.parse(txt)
+    when v
+        Fail(e) => return Fail(f"{name}:{toml.message(e)}")
+        Pass(doc) =>
+            c = json.parse<Config>(json.emit(doc))
+            when c
+                Fail(e) => return Fail(f"{name}: wrong shape: {e}")
+                Pass(cfg) => return Pass(cfg)
+            end
+    end
+end
+
+SAMPLE = "# app config\nname = \"demo\"\nretries = 3\nratio = 0.5\ntags = [\"a\", \"b\"]\n\n[[servers]]\nhost = \"one.example\"\nport = 8080\ntls = { enabled = true, cert = \"one.pem\" }\n\n[[servers]]\nhost = \"two.example\"\nport = 8081\n[servers.tls]\nenabled = false\ncert = \"\"\n"
+
+rule summary(name Text, txt Text) Text
+    r = load(name, txt)
+    when r
+        Fail(e) => e
+        Pass(c) => f"{c.name} {c.retries} {c.ratio} {c.tags.join("+")} {c.servers.len} {c.servers[0].host}:{c.servers[0].port} {c.servers[1].tls.enabled}"
+    end
+end
+
+>> summary("app.toml", SAMPLE) == "demo 3 0.5 a+b 2 one.example:8080 false"
+>> summary("app.toml", "name = \"x\"\nname = \"y\"") == "app.toml:2:1: duplicate key `name`; it was already set in this table"
+>> summary("app.toml", "name = ") == "app.toml:1:8: expected a value"
+>> summary("app.toml", "name = \"x\"\nretries = 99999999999999999999") == "app.toml:2:11: integer does not fit in 64 bits"
+>> load("a", "retries = \"many\"").is_fail
+>> load("a", "name = \"x\"\nretries = 1\nratio = 0.5\ntags = []\nservers = []").is_pass
+
+// read single values without a record
+rule port_of(txt Text) Int
+    v = toml.parse(txt).or(json.Null)
+    v.get("server").or(json.Null).get("port").or(json.Null).as_int.or(-1)
+end
+
+>> port_of("[server]\nport = 8080") == 8080
+>> port_of("server.port = 9") == 9
+>> port_of("server = {port = 7}") == 7
+>> port_of("[server]\nport = \"8080\"") == -1
+>> port_of("") == -1
+
+// read, change, write back (comments are dropped; dates become quoted strings)
+rule bump(txt Text) Text
+    v = toml.parse(txt).or(json.Null)
+    mp = v.as_map.or({})
+    mp["count"] = json.Int(mp.get("count").or(json.Int(0)).as_int.or(0) + 1)
+    toml.emit(json.Map(mp)).or("")
+end
+
+>> bump("count = 1\nname = \"n\"") == "count = 2\nname = \"n\"\n"
+>> bump("# note\n[t]\nx = 1") == "count = 1\n\n[t]\nx = 1\n"
+
+// dates and times are Text in RFC 3339 form
+rule when_is(txt Text) Text
+    v = toml.parse(txt).or(json.Null)
+    v.get("at").or(json.Null).as_text.or("?")
+end
+
+>> when_is("at = 2026-12-13T07:05:09Z") == "2026-12-13T07:05:09Z"
+>> when_is("at = 2026-12-13 07:05:09-08:00") == "2026-12-13T07:05:09-08:00"
+>> when_is("at = 2026-12-13") == "2026-12-13"
+>> when_is("at = 07:05:09") == "07:05:09"

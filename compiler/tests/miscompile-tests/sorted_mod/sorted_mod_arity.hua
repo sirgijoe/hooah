@@ -1,0 +1,5 @@
+use a3_helper
+rule go() Text
+    xs = [1, 2].sorted(a3_helper.two)
+    f"{xs}"
+end

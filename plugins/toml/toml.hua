@@ -1,0 +1,1265 @@
+// toml: TOML 1.0 reading and writing. Pure: the caller reads the file (sys.files) and passes the Text in.
+// parse(txt) gives a json.Value (always a json.Map at the top); emit(doc) writes one back. Dates and times stay json.Text in
+// RFC 3339 form. Errors are typed and carry line and column (both start at 1). inf and nan are refused (a Hooah Float cannot hold them).
+
+MAX_DEPTH = 100
+MAX_CHARS = 4000000
+
+// Syntax: not TOML. Unsupported: valid TOML this plugin refuses (inf, nan, NUL). Duplicate: a key or table defined twice
+// (key is the dotted name). OutOfRange: an integer, float or date that does not fit. TooLarge: input or nesting over the limits.
+// CannotEmit: emit was given a value TOML cannot hold (path says where).
+choice Error
+    Syntax(line Int, col Int, msg Text)
+    Unsupported(line Int, col Int, what Text)
+    Duplicate(line Int, col Int, key Text)
+    OutOfRange(line Int, col Int, what Text)
+    TooLarge(line Int, col Int, what Text)
+    CannotEmit(path Text, why Text)
+end
+
+// One line of text for an error: "<line>:<col>: <what is wrong>" (CannotEmit has no position).
+>> message(Syntax(3, 9, "expected a value")) == "3:9: expected a value"
+>> message(Duplicate(2, 1, "port")) == "2:1: duplicate key `port`; it was already set in this table"
+>> message(CannotEmit("a.b", "null has no TOML form; remove the key")) == "cannot write TOML at a.b: null has no TOML form; remove the key"
+rule message(e Error) Text
+    when e
+        Syntax(l, c, m) => f"{l}:{c}: {m}"
+        Unsupported(l, c, w) => f"{l}:{c}: {w}"
+        Duplicate(l, c, k) => f"{l}:{c}: duplicate key `{k}`; it was already set in this table"
+        OutOfRange(l, c, w) => f"{l}:{c}: {w}"
+        TooLarge(l, c, w) => f"{l}:{c}: {w}"
+        CannotEmit(p, w) => f"cannot write TOML at {p}: {w}"
+    end
+end
+
+// ---- internal records ----------------------------------------------------------------------------------
+
+// A parsed value and the position after it.
+data _R
+    v json.Value
+    pos Int
+end
+
+// A parsed string and the position after it.
+data _TR
+    text Text
+    pos Int
+end
+
+// A parsed (possibly dotted) key: its parts, where each part starts, and the position after the key.
+data _K
+    parts [Text]
+    poses [Int]
+    pos Int
+end
+
+// One entry of a table in the build arena. kind 0 = plain value (val), 1 = table (ref is its id), 2 = array of tables
+// (ref is its id). tab is the owning table and key its key.
+data _Slot
+    kind Int
+    tab Int
+    key Text
+    ref Int
+    val json.Value
+end
+
+// The document being built. slots is keyed "<table id>/<key>". tstate per table: 0 made implicitly by a header path,
+// 1 defined by a header, 2 made by a dotted key. aelems is keyed "<array id>/<n>" and holds table ids.
+data _S
+    slots {Text: _Slot}
+    tstate [Int]
+    tdepth [Int]
+    acount [Int]
+    aelems {Text: Int}
+    cur Int
+    pos Int
+    errs [Error]
+end
+
+// ---- characters and positions --------------------------------------------------------------------------
+
+rule _isd(c Text) Bool
+    c >= "0" and c <= "9"
+end
+
+rule _isbare(c Text) Bool
+    if c == "_" or c == "-"
+        return true
+    end
+    if c >= "0" and c <= "9"
+        return true
+    end
+    if c >= "a" and c <= "z"
+        return true
+    end
+    c >= "A" and c <= "Z"
+end
+
+rule _hexv(c Text) Int
+    "0123456789abcdef".index_of(c.lower).or(-1)
+end
+
+// line and column (from 1, in characters) of position at
+rule _lc(cs [Text], at Int) [Int]
+    line = 1
+    col = 1
+    top = at
+    if top > cs.len
+        top = cs.len
+    end
+    each j from 0..top
+        if cs[j] == "\n"
+            line += 1
+            col = 1
+        else
+            col += 1
+        end
+    end
+    [line, col]
+end
+
+rule _syn(cs [Text], at Int, msg Text) Error
+    lc = _lc(cs, at)
+    Syntax(lc[0], lc[1], msg)
+end
+
+rule _uns(cs [Text], at Int, msg Text) Error
+    lc = _lc(cs, at)
+    Unsupported(lc[0], lc[1], msg)
+end
+
+rule _dup(cs [Text], at Int, name Text) Error
+    lc = _lc(cs, at)
+    Duplicate(lc[0], lc[1], name)
+end
+
+rule _rng(cs [Text], at Int, msg Text) Error
+    lc = _lc(cs, at)
+    OutOfRange(lc[0], lc[1], msg)
+end
+
+rule _big(cs [Text], at Int, msg Text) Error
+    lc = _lc(cs, at)
+    TooLarge(lc[0], lc[1], msg)
+end
+
+rule _skip_ws(cs [Text], i Int) Int
+    n = cs.len
+    j = i
+    while j < n
+        if cs[j] != " " and cs[j] != "\t"
+            break
+        end
+        j += 1
+    end
+    j
+end
+
+// from a "#", the position of the line's newline (or the end)
+rule _skip_comment(cs [Text], i Int) Int
+    n = cs.len
+    j = i
+    while j < n
+        if cs[j] == "\n"
+            break
+        end
+        j += 1
+    end
+    j
+end
+
+// blanks, newlines and comments (inside arrays)
+rule _skip_all(cs [Text], i Int) Int
+    n = cs.len
+    j = i
+    while j < n
+        c = cs[j]
+        if c == " " or c == "\t" or c == "\n"
+            j += 1
+        else if c == "#"
+            j = _skip_comment(cs, j)
+        else
+            break
+        end
+    end
+    j
+end
+
+// after a statement: blanks, an optional comment, then a newline or the end; gives the position after the newline
+rule _eol(cs [Text], i Int) Int fails Error
+    n = cs.len
+    j = _skip_ws(cs, i)
+    if j >= n
+        return Pass(n)
+    end
+    if cs[j] == "#"
+        j = _skip_comment(cs, j)
+        if j >= n
+            return Pass(n)
+        end
+    end
+    if cs[j] == "\n"
+        return Pass(j + 1)
+    end
+    Fail(_syn(cs, j, "expected the end of the line here; put one key and value on each line"))
+end
+
+// ---- strings -------------------------------------------------------------------------------------------
+
+rule _escape(cs [Text], j Int) _TR fails Error
+    n = cs.len
+    if j + 1 >= n
+        return Fail(_syn(cs, j, "a backslash needs a character after it"))
+    end
+    e = cs[j + 1]
+    if e == "b"
+        return Pass(_TR(8.char.or(""), j + 2))
+    end
+    if e == "t"
+        return Pass(_TR("\t", j + 2))
+    end
+    if e == "n"
+        return Pass(_TR("\n", j + 2))
+    end
+    if e == "f"
+        return Pass(_TR(12.char.or(""), j + 2))
+    end
+    if e == "r"
+        return Pass(_TR(13.char.or(""), j + 2))
+    end
+    if e == "\""
+        return Pass(_TR("\"", j + 2))
+    end
+    if e == "\\"
+        return Pass(_TR("\\", j + 2))
+    end
+    if e == "u" or e == "U"
+        width = 4
+        if e == "U"
+            width = 8
+        end
+        if j + 2 + width > n
+            return Fail(_syn(cs, j, "the escape needs more hexadecimal digits"))
+        end
+        v = 0
+        each q from 0..width
+            d = _hexv(cs[j + 2 + q])
+            if d < 0
+                return Fail(_syn(cs, j + 2 + q, "expected a hexadecimal digit in the escape"))
+            end
+            v = v * 16 + d
+        end
+        if v == 0
+            return Fail(_uns(cs, j, "the escape for NUL (U+0000) is not supported; Hooah Text cannot hold it"))
+        end
+        if v > 1114111 or (v >= 55296 and v <= 57343)
+            return Fail(_syn(cs, j, "the escape is not a Unicode scalar value"))
+        end
+        ch = v.char.or("")
+        if ch == ""
+            return Fail(_syn(cs, j, "the escape is not a Unicode scalar value"))
+        end
+        return Pass(_TR(ch, j + 2 + width))
+    end
+    if e == "e" or e == "x"
+        return Fail(_uns(cs, j, "this escape is from TOML 1.1; use \\u00XX"))
+    end
+    Fail(_syn(cs, j, f"unknown escape `\\{e}`; the escapes are \\b \\t \\n \\f \\r \\\" \\\\ \\uXXXX \\UXXXXXXXX"))
+end
+
+// "..." on one line; cs[i] is the opening quote
+rule _basic(cs [Text], i Int) _TR fails Error
+    n = cs.len
+    out = [Text]()
+    j = i + 1
+    while j < n
+        c = cs[j]
+        if c == "\""
+            return Pass(_TR(out.join(""), j + 1))
+        end
+        if c == "\n"
+            return Fail(_syn(cs, j, "this string is not closed on its line; use three quotes for a string over several lines"))
+        end
+        if c == "\\"
+            r = _escape(cs, j)?
+            out.add(r.text)
+            j = r.pos
+        else
+            out.add(c)
+            j += 1
+        end
+    end
+    Fail(_syn(cs, i, "this string is never closed"))
+end
+
+// '...' on one line
+rule _literal(cs [Text], i Int) _TR fails Error
+    n = cs.len
+    j = i + 1
+    while j < n
+        c = cs[j]
+        if c == "'"
+            return Pass(_TR(cs[(i + 1)..j].join(""), j + 1))
+        end
+        if c == "\n"
+            return Fail(_syn(cs, j, "this string is not closed on its line; use three single quotes for a string over several lines"))
+        end
+        j += 1
+    end
+    Fail(_syn(cs, i, "this string is never closed"))
+end
+
+// the extra quotes (0 to 2) kept in front of a closing triple quote
+rule _extra(q Text, count Int) Text
+    if count == 0
+        return ""
+    end
+    if count == 1
+        return q
+    end
+    q + q
+end
+
+// """...""" ; cs[i] is the first of the three opening quotes
+rule _mbasic(cs [Text], i Int) _TR fails Error
+    n = cs.len
+    j = i + 3
+    if j < n and cs[j] == "\n"
+        j += 1
+    end
+    out = [Text]()
+    while j < n
+        c = cs[j]
+        if c == "\""
+            k = j
+            while k < n and cs[k] == "\""
+                k += 1
+            end
+            run = k - j
+            if run >= 3
+                if run > 5
+                    return Fail(_syn(cs, j + 5, "too many quotes in a row at the end of the string"))
+                end
+                out.add(_extra("\"", run - 3))
+                return Pass(_TR(out.join(""), k))
+            end
+            out.add(_extra("\"", run))
+            j = k
+        else if c == "\\"
+            k = _skip_ws(cs, j + 1)
+            if k < n and cs[k] == "\n"
+                while k < n and (cs[k] == " " or cs[k] == "\t" or cs[k] == "\n")
+                    k += 1
+                end
+                j = k
+            else
+                r = _escape(cs, j)?
+                out.add(r.text)
+                j = r.pos
+            end
+        else
+            out.add(c)
+            j += 1
+        end
+    end
+    Fail(_syn(cs, i, "this string is never closed"))
+end
+
+// '''...'''
+rule _mliteral(cs [Text], i Int) _TR fails Error
+    n = cs.len
+    j = i + 3
+    if j < n and cs[j] == "\n"
+        j += 1
+    end
+    out = [Text]()
+    while j < n
+        c = cs[j]
+        if c == "'"
+            k = j
+            while k < n and cs[k] == "'"
+                k += 1
+            end
+            run = k - j
+            if run >= 3
+                if run > 5
+                    return Fail(_syn(cs, j + 5, "too many quotes in a row at the end of the string"))
+                end
+                out.add(_extra("'", run - 3))
+                return Pass(_TR(out.join(""), k))
+            end
+            out.add(_extra("'", run))
+            j = k
+        else
+            out.add(c)
+            j += 1
+        end
+    end
+    Fail(_syn(cs, i, "this string is never closed"))
+end
+
+// ---- keys ----------------------------------------------------------------------------------------------
+
+// a bare, "quoted" or 'literal' key, possibly dotted; stops before whatever follows (= or ])
+rule _key(cs [Text], i Int) _K fails Error
+    n = cs.len
+    parts = [Text]()
+    poses = [Int]()
+    j = _skip_ws(cs, i)
+    while true
+        if j >= n
+            return Fail(_syn(cs, j, "expected a key"))
+        end
+        c = cs[j]
+        poses.add(j)
+        if c == "\""
+            r = _basic(cs, j)?
+            parts.add(r.text)
+            j = r.pos
+        else if c == "'"
+            r = _literal(cs, j)?
+            parts.add(r.text)
+            j = r.pos
+        else if _isbare(c)
+            k = j
+            while k < n and _isbare(cs[k])
+                k += 1
+            end
+            parts.add(cs[j..k].join(""))
+            j = k
+        else
+            return Fail(_syn(cs, j, "expected a key (letters, digits, - and _, or a quoted string)"))
+        end
+        if parts.len > MAX_DEPTH
+            return Fail(_big(cs, poses[parts.len - 1], f"a dotted key is longer than {MAX_DEPTH} parts"))
+        end
+        j = _skip_ws(cs, j)
+        if j < n and cs[j] == "."
+            j = _skip_ws(cs, j + 1)
+        else
+            break
+        end
+    end
+    Pass(_K(parts, poses, j))
+end
+
+rule _dotted(parts [Text], upto Int) Text
+    parts[0..(upto + 1)].join(".")
+end
+
+// ---- values --------------------------------------------------------------------------------------------
+
+rule _m(pat Text, t Text) Bool
+    regex.matches(pat, t).or(false)
+end
+
+rule _token_end(cs [Text], i Int) Int
+    n = cs.len
+    j = i
+    while j < n
+        c = cs[j]
+        if c == " " or c == "\t" or c == "\n" or c == "," or c == "]" or c == "}" or c == "#"
+            break
+        end
+        j += 1
+    end
+    j
+end
+
+rule _leap(y Int) Bool
+    (y % 4 == 0 and y % 100 != 0) or y % 400 == 0
+end
+
+rule _dim(y Int, m Int) Int
+    if m == 2
+        if _leap(y)
+            return 29
+        end
+        return 28
+    end
+    if m == 4 or m == 6 or m == 9 or m == 11
+        return 30
+    end
+    31
+end
+
+// t is "YYYY-MM-DD"
+rule _check_date(cs [Text], at Int, t Text) Nothing fails Error
+    y = Int(t[0..4]).or(0)
+    m = Int(t[5..7]).or(0)
+    d = Int(t[8..10]).or(0)
+    if m < 1 or m > 12
+        return Fail(_rng(cs, at, f"`{t}` has no month {m}; months are 01 to 12"))
+    end
+    if d < 1 or d > _dim(y, m)
+        return Fail(_rng(cs, at, f"`{t}` is not a real day; that month has {_dim(y, m)} days"))
+    end
+    Pass(Nothing)
+end
+
+// t starts with "HH:MM:SS"
+rule _check_time(cs [Text], at Int, t Text) Nothing fails Error
+    h = Int(t[0..2]).or(0)
+    mi = Int(t[3..5]).or(0)
+    s = Int(t[6..8]).or(0)
+    if h > 23
+        return Fail(_rng(cs, at, f"`{t}` has hour {h}; hours are 00 to 23"))
+    end
+    if mi > 59
+        return Fail(_rng(cs, at, f"`{t}` has minute {mi}; minutes are 00 to 59"))
+    end
+    if s > 59
+        return Fail(_rng(cs, at, f"`{t}` has second {s}; seconds are 00 to 59"))
+    end
+    Pass(Nothing)
+end
+
+rule _radix(cs [Text], at Int, t Text, base Int, pat Text) json.Value fails Error
+    if not _m(pat, t)
+        return Fail(_syn(cs, at, f"`{t}` is not a valid number; digits need a letter prefix (0x 0o 0b) and single _ between digits"))
+    end
+    ds = t[2..t.len].replace("_", "")
+    limit = 9223372036854775807
+    acc = 0
+    each c from ds.chars
+        d = _hexv(c)
+        if acc > (limit - d) div base
+            return Fail(_rng(cs, at, "integer does not fit in 64 bits"))
+        end
+        acc = acc * base + d
+    end
+    Pass(json.Int(acc))
+end
+
+// a bare token that is not a string, array or table: bool, number, date or time
+rule _classify(cs [Text], at Int, t Text) json.Value fails Error
+    if t == "true"
+        return Pass(json.Bool(true))
+    end
+    if t == "false"
+        return Pass(json.Bool(false))
+    end
+    if t.len <= 18 and t.is_digits and (t == "0" or not t.starts_with("0"))
+        return Pass(json.Int(Int(t).or(0)))
+    end
+    if t == "inf" or t == "+inf" or t == "-inf" or t == "nan" or t == "+nan" or t == "-nan"
+        return Fail(_uns(cs, at, "inf and nan are not supported (a Hooah Float cannot hold them); write the value as a string"))
+    end
+    if _m("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", t)
+        _check_date(cs, at, t)?
+        return Pass(json.Text(t))
+    end
+    if _m("^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|z|[+-][0-9]{2}:[0-9]{2})?$", t)
+        _check_date(cs, at, t[0..10])?
+        _check_time(cs, at, t[11..t.len])?
+        out = t[0..10] + "T" + t[11..t.len]
+        if out.ends_with("z")
+            out = out[0..(out.len - 1)] + "Z"
+        end
+        if _m("[+-][0-9]{2}:[0-9]{2}$", t)
+            oh = Int(t[(t.len - 5)..(t.len - 3)]).or(0)
+            om = Int(t[(t.len - 2)..t.len]).or(0)
+            if oh > 23 or om > 59
+                return Fail(_rng(cs, at, f"`{t}` has an offset that is not real; use 00:00 to 23:59"))
+            end
+        end
+        return Pass(json.Text(out))
+    end
+    if _m("^[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?$", t)
+        _check_time(cs, at, t)?
+        return Pass(json.Text(t))
+    end
+    if t.starts_with("0x")
+        return _radix(cs, at, t, 16, "^0x[0-9A-Fa-f](_?[0-9A-Fa-f])*$")
+    end
+    if t.starts_with("0o")
+        return _radix(cs, at, t, 8, "^0o[0-7](_?[0-7])*$")
+    end
+    if t.starts_with("0b")
+        return _radix(cs, at, t, 2, "^0b[01](_?[01])*$")
+    end
+    if _m("^[+-]?(0|[1-9](_?[0-9])*)$", t)
+        s = t.replace("_", "")
+        if s.starts_with("+")
+            s = s[1..s.len]
+        end
+        r = Int(s)
+        if r.is_absent
+            return Fail(_rng(cs, at, "integer does not fit in 64 bits"))
+        end
+        return Pass(json.Int(r.or(0)))
+    end
+    if _m("^[+-]?(0|[1-9](_?[0-9])*)(\\.[0-9](_?[0-9])*([eE][+-]?[0-9](_?[0-9])*)?|[eE][+-]?[0-9](_?[0-9])*)$", t)
+        s = t.replace("_", "")
+        if s.starts_with("+")
+            s = s[1..s.len]
+        end
+        r = Float(s)
+        if r.is_absent
+            return Fail(_rng(cs, at, "float is too large for a 64-bit float"))
+        end
+        return Pass(json.Float(r.or(0.0)))
+    end
+    if _m("^[+-]?0[0-9_]+$", t)
+        return Fail(_syn(cs, at, f"`{t}` has a leading zero; write it without, or use 0o for octal"))
+    end
+    Fail(_syn(cs, at, f"`{t}` is not a value; strings need quotes, numbers and dates must follow TOML's form"))
+end
+
+rule _scalar(cs [Text], i Int) _R fails Error
+    n = cs.len
+    j = _token_end(cs, i)
+    if j == i
+        return Fail(_syn(cs, i, "expected a value"))
+    end
+    t = cs[i..j].join("")
+    if t.len == 10 and j + 3 < n and cs[j] == " " and _isd(cs[j + 1]) and _isd(cs[j + 2]) and cs[j + 3] == ":"
+        j2 = _token_end(cs, j + 1)
+        t = t + " " + cs[(j + 1)..j2].join("")
+        j = j2
+    end
+    v = _classify(cs, i, t)?
+    Pass(_R(v, j))
+end
+
+rule _value(cs [Text], i Int, depth Int) _R fails Error
+    n = cs.len
+    if i >= n
+        return Fail(_syn(cs, i, "expected a value"))
+    end
+    c = cs[i]
+    if c == "\""
+        if i + 2 < n and cs[i + 1] == "\"" and cs[i + 2] == "\""
+            r = _mbasic(cs, i)?
+            return Pass(_R(json.Text(r.text), r.pos))
+        end
+        r = _basic(cs, i)?
+        return Pass(_R(json.Text(r.text), r.pos))
+    end
+    if c == "'"
+        if i + 2 < n and cs[i + 1] == "'" and cs[i + 2] == "'"
+            r = _mliteral(cs, i)?
+            return Pass(_R(json.Text(r.text), r.pos))
+        end
+        r = _literal(cs, i)?
+        return Pass(_R(json.Text(r.text), r.pos))
+    end
+    if c == "["
+        return _array(cs, i, depth)
+    end
+    if c == "{"
+        return _inline(cs, i, depth)
+    end
+    _scalar(cs, i)
+end
+
+rule _array(cs [Text], i Int, depth Int) _R fails Error
+    n = cs.len
+    if depth + 1 > MAX_DEPTH
+        return Fail(_big(cs, i, f"nesting is deeper than {MAX_DEPTH}"))
+    end
+    items = [json.Value]()
+    j = i + 1
+    while true
+        j = _skip_all(cs, j)
+        if j >= n
+            return Fail(_syn(cs, i, "this array is never closed"))
+        end
+        if cs[j] == "]"
+            return Pass(_R(json.List(items), j + 1))
+        end
+        r = _value(cs, j, depth + 1)?
+        items.add(r.v)
+        j = _skip_all(cs, r.pos)
+        if j >= n
+            return Fail(_syn(cs, i, "this array is never closed"))
+        end
+        if cs[j] == ","
+            j += 1
+        else if cs[j] == "]"
+            return Pass(_R(json.List(items), j + 1))
+        else
+            return Fail(_syn(cs, j, "expected , or ] after the array item"))
+        end
+    end
+    Fail(_syn(cs, i, "this array is never closed"))
+end
+
+// result of putting one dotted key into an inline table
+data _PR
+    m {Text: json.Value}
+    dk {Text}
+end
+
+// put v at parts[idx..] in m; dk holds the length-prefixed paths of tables made by dotted keys here (only those may be extended)
+rule _put(m {Text: json.Value}, dk {Text}, prefix Text, parts [Text], poses [Int], idx Int, v json.Value, cs [Text]) _PR fails Error
+    k = parts[idx]
+    if idx == parts.len - 1
+        if k in m
+            return Fail(_dup(cs, poses[idx], _dotted(parts, idx)))
+        end
+        m[k] = v
+        return Pass(_PR(m, dk))
+    end
+    pk = prefix + f"{k.len}:{k}/"
+    sub = {Text: json.Value}()
+    if k in m
+        if pk not in dk
+            return Fail(_dup(cs, poses[idx], _dotted(parts, idx)))
+        end
+        sub = m[k].as_map.or({})
+    else
+        dk.add(pk)
+    end
+    r = _put(sub, dk, pk, parts, poses, idx + 1, v, cs)?
+    m[k] = json.Map(r.m)
+    Pass(_PR(m, r.dk))
+end
+
+rule _inline(cs [Text], i Int, depth Int) _R fails Error
+    n = cs.len
+    if depth + 1 > MAX_DEPTH
+        return Fail(_big(cs, i, f"nesting is deeper than {MAX_DEPTH}"))
+    end
+    m = {Text: json.Value}()
+    dk = {Text}()
+    j = _skip_ws(cs, i + 1)
+    if j < n and cs[j] == "}"
+        return Pass(_R(json.Map(m), j + 1))
+    end
+    while true
+        if j >= n
+            return Fail(_syn(cs, i, "this inline table is never closed"))
+        end
+        if cs[j] == "\n"
+            return Fail(_syn(cs, j, "a newline is not allowed inside an inline table; keep it on one line"))
+        end
+        k = _key(cs, j)?
+        j = _skip_ws(cs, k.pos)
+        if j >= n or cs[j] != "="
+            return Fail(_syn(cs, j, "expected = after the key"))
+        end
+        j = _skip_ws(cs, j + 1)
+        r = _value(cs, j, depth + 1)?
+        pr = _put(m, dk, "", k.parts, k.poses, 0, r.v, cs)?
+        m = pr.m
+        dk = pr.dk
+        j = _skip_ws(cs, r.pos)
+        if j >= n
+            return Fail(_syn(cs, i, "this inline table is never closed"))
+        end
+        if cs[j] == ","
+            j = _skip_ws(cs, j + 1)
+            if j < n and cs[j] == "}"
+                return Fail(_syn(cs, j, "a trailing comma is not allowed in an inline table"))
+            end
+        else if cs[j] == "}"
+            return Pass(_R(json.Map(m), j + 1))
+        else
+            return Fail(_syn(cs, j, "expected , or } after the value"))
+        end
+    end
+    Fail(_syn(cs, i, "this inline table is never closed"))
+end
+
+// ---- tables --------------------------------------------------------------------------------------------
+
+// add an empty table with the given state; its id is the old s.tstate.len. Errors go in s.errs (state is threaded through
+// rules that return _S, not Pass(_S): wrapping a big record in Pass makes every call copy it).
+rule _add_table(s _S, state Int, depth Int, cs [Text], at Int) _S
+    if depth > MAX_DEPTH
+        s.errs.add(_big(cs, at, f"tables are nested deeper than {MAX_DEPTH}"))
+        return s
+    end
+    s.tstate.add(state)
+    s.tdepth.add(depth)
+    s
+end
+
+rule _walk_header(s _S, cs [Text], k _K, is_arr Bool) _S
+    t = 0
+    last = k.parts.len - 1
+    none = _Slot(0, 0, "", 0, json.Null)
+    each idx from 0..k.parts.len
+        key = k.parts[idx]
+        at = k.poses[idx]
+        sk = f"{t}/{key}"
+        ex = s.slots.get(sk)
+        found = ex.is_hold
+        x = ex.or(none)
+        if idx < last
+            if not found
+                nid = s.tstate.len
+                dep = s.tdepth[t] + 1
+                s = _add_table(s, 0, dep, cs, at)
+                if not s.errs.is_empty
+                    return s
+                end
+                s.slots[sk] = _Slot(1, t, key, nid, json.Null)
+                t = nid
+            else if x.kind == 1
+                t = x.ref
+            else if x.kind == 2
+                t = s.aelems[f"{x.ref}/{s.acount[x.ref] - 1}"]
+            else
+                s.errs.add(_dup(cs, at, _dotted(k.parts, idx)))
+                return s
+            end
+        else if not is_arr
+            if not found
+                tid = s.tstate.len
+                dep = s.tdepth[t] + 1
+                s = _add_table(s, 1, dep, cs, at)
+                if not s.errs.is_empty
+                    return s
+                end
+                s.slots[sk] = _Slot(1, t, key, tid, json.Null)
+                t = tid
+            else if x.kind == 1 and s.tstate[x.ref] == 0
+                s.tstate[x.ref] = 1
+                t = x.ref
+            else
+                s.errs.add(_dup(cs, at, _dotted(k.parts, idx)))
+                return s
+            end
+        else
+            if not found
+                aid = s.acount.len
+                eid = s.tstate.len
+                dep = s.tdepth[t] + 1
+                s = _add_table(s, 1, dep, cs, at)
+                if not s.errs.is_empty
+                    return s
+                end
+                s.acount.add(1)
+                s.aelems[f"{aid}/0"] = eid
+                s.slots[sk] = _Slot(2, t, key, aid, json.Null)
+                t = eid
+            else if x.kind == 2
+                cnt = s.acount[x.ref]
+                fid = s.tstate.len
+                dep = s.tdepth[t] + 1
+                s = _add_table(s, 1, dep, cs, at)
+                if not s.errs.is_empty
+                    return s
+                end
+                s.aelems[f"{x.ref}/{cnt}"] = fid
+                s.acount[x.ref] = cnt + 1
+                t = fid
+            else
+                s.errs.add(_dup(cs, at, _dotted(k.parts, idx)))
+                return s
+            end
+        end
+    end
+    s.cur = t
+    s
+end
+
+rule _table_header(s _S, cs [Text], i Int) _S
+    n = cs.len
+    is_arr = false
+    if i + 1 < n and cs[i + 1] == "["
+        is_arr = true
+    end
+    start = i + 1
+    if is_arr
+        start = i + 2
+    end
+    kr = _key(cs, start)
+    if kr.is_fail
+        ek = Syntax(1, 1, "internal")
+        when kr
+            Fail(e) => ek = e
+            Pass(_) => ek = Syntax(1, 1, "internal")
+        end
+        s.errs.add(ek)
+        return s
+    end
+    k = kr.or(_K([], [], 0))
+    j = k.pos
+    if j >= n or cs[j] != "]"
+        s.errs.add(_syn(cs, j, "expected ] to close the table name"))
+        return s
+    end
+    j += 1
+    if is_arr
+        if j >= n or cs[j] != "]"
+            s.errs.add(_syn(cs, j, "expected ]] to close the array-of-tables name (no space between the brackets)"))
+            return s
+        end
+        j += 1
+    end
+    s = _walk_header(s, cs, k, is_arr)
+    s.pos = j
+    s
+end
+
+rule _key_value(s _S, cs [Text], i Int) _S
+    kr = _key(cs, i)
+    if kr.is_fail
+        ek = Syntax(1, 1, "internal")
+        when kr
+            Fail(e) => ek = e
+            Pass(_) => ek = Syntax(1, 1, "internal")
+        end
+        s.errs.add(ek)
+        return s
+    end
+    k = kr.or(_K([], [], 0))
+    n = cs.len
+    j = k.pos
+    if j >= n or cs[j] != "="
+        s.errs.add(_syn(cs, j, "expected = after the key"))
+        return s
+    end
+    j = _skip_ws(cs, j + 1)
+    vr = _value(cs, j, 0)
+    if vr.is_fail
+        ev = Syntax(1, 1, "internal")
+        when vr
+            Fail(e) => ev = e
+            Pass(_) => ev = Syntax(1, 1, "internal")
+        end
+        s.errs.add(ev)
+        return s
+    end
+    r = vr.or(_R(json.Null, 0))
+    s = _store(s, cs, k, r)
+    s
+end
+
+rule _store(s _S, cs [Text], k _K, r _R) _S
+    t = s.cur
+    last = k.parts.len - 1
+    none = _Slot(0, 0, "", 0, json.Null)
+    each idx from 0..last
+        key = k.parts[idx]
+        at = k.poses[idx]
+        sk = f"{t}/{key}"
+        ex = s.slots.get(sk)
+        x = ex.or(none)
+        if ex.is_absent
+            nid = s.tstate.len
+            dep = s.tdepth[t] + 1
+            s = _add_table(s, 2, dep, cs, at)
+            if not s.errs.is_empty
+                return s
+            end
+            s.slots[sk] = _Slot(1, t, key, nid, json.Null)
+            t = nid
+        else if x.kind == 1 and s.tstate[x.ref] != 1
+            s.tstate[x.ref] = 2
+            t = x.ref
+        else
+            s.errs.add(_dup(cs, at, _dotted(k.parts, idx)))
+            return s
+        end
+    end
+    lk = k.parts[last]
+    lsk = f"{t}/{lk}"
+    if lsk in s.slots
+        s.errs.add(_dup(cs, k.poses[last], _dotted(k.parts, last)))
+        return s
+    end
+    s.slots[lsk] = _Slot(0, t, lk, 0, r.v)
+    s.pos = r.pos
+    s
+end
+
+rule _build(s _S, kids [[Text]], t Int) json.Value
+    m = {Text: json.Value}()
+    each k from kids[t]
+        sl = s.slots[f"{t}/{k}"]
+        if sl.kind == 0
+            m[k] = sl.val
+        else if sl.kind == 1
+            m[k] = _build(s, kids, sl.ref)
+        else
+            items = [json.Value]()
+            each q from 0..s.acount[sl.ref]
+                items.add(_build(s, kids, s.aelems[f"{sl.ref}/{q}"]))
+            end
+            m[k] = json.List(items)
+        end
+    end
+    json.Map(m)
+end
+
+rule _del() Text
+    127.char.or("")
+end
+
+// ---- parse ---------------------------------------------------------------------------------------------
+
+// Read TOML 1.0 text into a json.Value (a json.Map at the top). Comments are dropped; dates stay Text; keys keep document order.
+>> parse("a = 1").or(json.Null) == json.Map({"a": json.Int(1)})
+>> json.emit(parse("a = 1\nb = 2.5\nc = \"x\"\nd = true").or(json.Null)) == "{\"a\":1,\"b\":2.5,\"c\":\"x\",\"d\":true}"
+>> json.emit(parse("[server]\nport = 8080\nhost = 'h'\n[server.tls]\non = false").or(json.Null)) == "{\"server\":{\"port\":8080,\"host\":\"h\",\"tls\":{\"on\":false}}}"
+>> json.emit(parse("a.b.c = 1\na.b.d = [1, 2,]").or(json.Null)) == "{\"a\":{\"b\":{\"c\":1,\"d\":[1,2]}}}"
+>> json.emit(parse("[[p]]\nn = 1\n[[p]]\nn = 2").or(json.Null)) == "{\"p\":[{\"n\":1},{\"n\":2}]}"
+>> json.emit(parse("t = {x = 1, y.z = 2}").or(json.Null)) == "{\"t\":{\"x\":1,\"y\":{\"z\":2}}}"
+>> json.emit(parse("d = 1979-05-27 07:32:00z\ne = 1979-05-27\nf = 07:32:00.5").or(json.Null)) == "{\"d\":\"1979-05-27T07:32:00Z\",\"e\":\"1979-05-27\",\"f\":\"07:32:00.5\"}"
+>> json.emit(parse("n = 0xff\nm = 1_000\no = 0o17\nb = 0b101\nf = 1e3").or(json.Null)) == "{\"n\":255,\"m\":1000,\"o\":15,\"b\":5,\"f\":1000.0}"
+>> parse("a = 1\na = 2").is_fail
+>> parse("a = 9223372036854775808").is_fail
+>> parse("a = nan").is_fail
+>> parse("").or(json.Null) == json.Map({})
+rule parse(txt Text) json.Value fails Error
+    if txt.len > MAX_CHARS
+        return Fail(TooLarge(1, 1, f"input is longer than {MAX_CHARS} characters"))
+    end
+    t = txt
+    if t.contains("\r")
+        t = t.replace("\r\n", "\n")
+    end
+    cs = t.chars
+    n = cs.len
+    if n > 0 and cs[0] == 65279.char.or("")
+        cs = cs[1..n]
+        n = cs.len
+    end
+    del = _del()
+    each j from 0..n
+        c = cs[j]
+        if c < " " and c != "\n" and c != "\t"
+            return Fail(_syn(cs, j, "a control character is not allowed here; write it as an escape such as \\u0001 inside a string"))
+        end
+        if c == del
+            return Fail(_syn(cs, j, "the DEL control character is not allowed here; write it as \\u007F inside a string"))
+        end
+    end
+    s = _S({}, [1], [0], [], {}, 0, 0, [])
+    i = 0
+    while true
+        i = _skip_ws(cs, i)
+        if i >= n
+            break
+        end
+        c = cs[i]
+        if c == "\n"
+            i += 1
+            continue
+        end
+        if c == "#"
+            i = _skip_comment(cs, i)
+            continue
+        end
+        if c == "["
+            s = _table_header(s, cs, i)
+        else
+            s = _key_value(s, cs, i)
+        end
+        if not s.errs.is_empty
+            return Fail(s.errs[0])
+        end
+        i = _eol(cs, s.pos)?
+    end
+    kids = [[Text]]()
+    each q from 0..s.tstate.len
+        kids.add([])
+    end
+    each sl from s.slots.values
+        kids[sl.tab].add(sl.key)
+    end
+    Pass(_build(s, kids, 0))
+end
+
+// ---- emit ----------------------------------------------------------------------------------------------
+
+_HEX = "0123456789ABCDEF"
+
+rule _hex2(n Int) Text
+    a = n div 16
+    b = n % 16
+    _HEX[a..(a + 1)] + _HEX[b..(b + 1)]
+end
+
+rule _ctrl() [Text]
+    out = [""]
+    each q from 1..32
+        out.add(q.char.or(""))
+    end
+    out
+end
+
+// the \uXXXX escape for a control character
+rule _uesc(c Text) Text
+    if c == _del()
+        return "\\u007F"
+    end
+    code = _ctrl().index_of(c).or(0)
+    "\\u00" + _hex2(code)
+end
+
+rule _qstr(s Text) Text
+    out = ["\""]
+    each c from s.chars
+        if c == "\""
+            out.add("\\\"")
+        else if c == "\\"
+            out.add("\\\\")
+        else if c == "\n"
+            out.add("\\n")
+        else if c == "\t"
+            out.add("\\t")
+        else if c == "\r"
+            out.add("\\r")
+        else if c < " " or c == _del()
+            out.add(_uesc(c))
+        else
+            out.add(c)
+        end
+    end
+    out.add("\"")
+    out.join("")
+end
+
+rule _qkey(k Text) Text
+    if k == ""
+        return "\"\""
+    end
+    each c from k.chars
+        if not _isbare(c)
+            return _qstr(k)
+        end
+    end
+    k
+end
+
+rule _hdr(parts [Text]) Text
+    parts.map(_qkey).join(".")
+end
+
+rule _hp(human Text, k Text) Text
+    if human == ""
+        return k
+    end
+    human + "." + k
+end
+
+rule _is_aot(xs [json.Value]) Bool
+    if xs.is_empty
+        return false
+    end
+    each x from xs
+        if x.as_map.is_absent
+            return false
+        end
+    end
+    true
+end
+
+// a value written inline: scalars, [a, b], {k = v}
+rule _inline_value(v json.Value, hp Text, depth Int) Text fails Error
+    if depth > MAX_DEPTH
+        return Fail(CannotEmit(hp, f"nesting is deeper than {MAX_DEPTH}"))
+    end
+    when v
+        json.Null => return Fail(CannotEmit(hp, "null has no TOML form; remove the key"))
+        json.Bool(b) => return Pass(Text(b))
+        json.Int(x) => return Pass(Text(x))
+        json.Float(x) => return Pass(json.emit(json.Float(x)))
+        json.Text(s) => return Pass(_qstr(s))
+        json.List(xs) =>
+            parts = [Text]()
+            each idx from 0..xs.len
+                parts.add(_inline_value(xs[idx], f"{hp}[{idx}]", depth + 1)?)
+            end
+            return Pass("[" + parts.join(", ") + "]")
+        json.Map(m) =>
+            parts = [Text]()
+            each k from m.keys
+                one = _inline_value(m[k], _hp(hp, k), depth + 1)?
+                parts.add(f"{_qkey(k)} = {one}")
+            end
+            if parts.is_empty
+                return Pass("{}")
+            end
+            return Pass("{" + parts.join(", ") + "}")
+    end
+end
+
+data _E
+    lines [Text]
+    errs [Error]
+end
+
+// state is threaded through a rule that returns _E (not Pass(_E)): wrapping a big record in Pass makes every call copy it
+rule _emit_body(e _E, m {Text: json.Value}, path [Text], human Text, depth Int) _E
+    if depth > MAX_DEPTH
+        e.errs.add(CannotEmit(human, f"nesting is deeper than {MAX_DEPTH}"))
+        return e
+    end
+    each k from m.keys
+        v = m[k]
+        mp = v.as_map
+        ls = v.as_list
+        is_table = mp.is_hold
+        if ls.is_hold
+            is_table = _is_aot(ls.or([]))
+        end
+        if not is_table
+            one = _inline_value(v, _hp(human, k), depth + 1)
+            when one
+                Fail(err) =>
+                    e.errs.add(err)
+                    return e
+                Pass(txt) => e.lines.add(f"{_qkey(k)} = {txt}")
+            end
+        end
+    end
+    each k2 from m.keys
+        v2 = m[k2]
+        np = path.concat([k2])
+        hp = _hp(human, k2)
+        mp2 = v2.as_map
+        ls2 = v2.as_list
+        if mp2.is_hold
+            if not e.lines.is_empty
+                e.lines.add("")
+            end
+            e.lines.add(f"[{_hdr(np)}]")
+            e = _emit_body(e, mp2.or({}), np, hp, depth + 1)
+            if not e.errs.is_empty
+                return e
+            end
+        else if ls2.is_hold
+            xs = ls2.or([])
+            if _is_aot(xs)
+                each idx from 0..xs.len
+                    if not e.lines.is_empty
+                        e.lines.add("")
+                    end
+                    e.lines.add(f"[[{_hdr(np)}]]")
+                    e = _emit_body(e, xs[idx].as_map.or({}), np, f"{hp}[{idx}]", depth + 1)
+                    if not e.errs.is_empty
+                        return e
+                    end
+                end
+            end
+        end
+    end
+    e
+end
+
+// Write a json.Map as TOML: plain values first, then [tables], then [[arrays of tables]]; strings always "basic".
+// Fails (CannotEmit) on null, a non-map top level, or nesting over MAX_DEPTH. Dates written back are quoted strings.
+>> emit(json.Map({"a": json.Int(1), "b": json.Text("x")})).or("") == "a = 1\nb = \"x\"\n"
+>> emit(json.Map({"a": json.Map({"b": json.Int(1)}), "c": json.Bool(true)})).or("") == "c = true\n\n[a]\nb = 1\n"
+>> emit(json.Map({"p": json.List([json.Map({"n": json.Int(1)}), json.Map({"n": json.Int(2)})])})).or("") == "[[p]]\nn = 1\n\n[[p]]\nn = 2\n"
+>> emit(json.Map({"a": json.Null})).is_fail
+>> emit(json.Int(1)).is_fail
+>> emit(json.Map({})).or("x") == ""
+rule emit(doc json.Value) Text fails Error
+    m = doc.as_map.ok_or(CannotEmit("$", "the top level must be a table (a map)"))?
+    e = _E([], [])
+    e = _emit_body(e, m, [], "", 0)
+    if not e.errs.is_empty
+        return Fail(e.errs[0])
+    end
+    if e.lines.is_empty
+        return Pass("")
+    end
+    Pass(e.lines.join("\n") + "\n")
+end

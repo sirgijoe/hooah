@@ -1,0 +1,10 @@
+// An ordinary program using the uuid plugin. Run: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh run plugins/uuid/tests/use_uuid.hua
+use uuid
+
+// Print one new id, and say whether a pasted id is usable.
+rule main(sys) fails Text
+    id = uuid.v4(sys.random)
+    ver = uuid.version(id)?
+    sys.print([id, f"version {ver}"])
+    sys.print([f"valid: {uuid.is_valid(id)}"])
+end

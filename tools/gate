@@ -1,0 +1,16 @@
+#!/bin/sh
+# One pass/fail for Hooah: seed fixpoint, manifest, runtime-fault probes, pending (expected-failing) fixtures.
+# Usage: sh tools/gate [-j N]   Prints only a short summary; full logs go to build/gate.log.
+ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT" || exit 1
+J=${2:-4}; LOG=build/gate.log; mkdir -p build; : > "$LOG"; FAIL=0
+step() { printf '%-28s' "$1"; shift; if "$@" >>"$LOG" 2>&1; then echo ok; else echo FAILED; FAIL=1; fi; }
+step "bootstrap + fixpoint"    sh bootstrap.sh
+step "seed is current"         sh -c 'cmp -s build/bootstrap/gen2.c compiler/bootstrap/hua.c'
+step "run_manifest"            sh tools/run_manifest.sh -j "$J"
+step "runtime fault probes"    sh compiler/tests/rv_faults/run.sh
+if [ -f compiler/pending/PENDING.txt ]; then
+  r=$(sh tools/run_manifest.sh -j "$J" compiler/pending/PENDING.txt 2>&1 | tail -n 1); echo "$r" >>"$LOG"
+  echo "pending (expected to fail)  $r"
+fi
+tail -n 1 "$LOG" >/dev/null
+[ $FAIL -eq 0 ] && echo "GATE: PASS" || { echo "GATE: FAIL (see build/gate.log)"; exit 1; }

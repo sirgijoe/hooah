@@ -1,0 +1,1632 @@
+// yaml: a strict, safe subset of YAML 1.2. Pure: no capability needed; the caller reads the file.
+// parse(txt) reads one document, parse_all(txt) a whole stream, emit(value) writes block-style YAML,
+// message(error) gives "line:col: what is wrong; what to write". Everything is a json.Value.
+// Not supported (a typed Unsupported error, never a guess): anchors, aliases, tags, merge keys, complex keys,
+// multi-line plain and quoted scalars. Plain scalars use the YAML 1.2 core schema only: no/off/yes/on stay Text.
+
+MAX_DEPTH = 100
+MAX_CHARS = 4000000
+HEXD = "0123456789abcdef"
+
+choice Error
+    Syntax(line Int, col Int, msg Text)
+    Unsupported(line Int, col Int, what Text)
+    Duplicate(line Int, col Int, key Text)
+    OutOfRange(line Int, col Int, what Text)
+    TooLarge(line Int, col Int, what Text)
+end
+
+// One physical line: where it starts and stops in the character list, where its content starts, and its kind.
+data _Line
+    num Int
+    start Int
+    stop Int
+    cstart Int
+    blank Bool
+    comment Bool
+    tabbed Bool
+end
+
+// The scanned input: every character (LF only), the lines, and the end of the document being read.
+data _Src
+    cs [Text]
+    lines [_Line]
+    endc Int
+end
+
+// A block node's value and the index of the first line not used by it.
+data _Res
+    v json.Value
+    li Int
+end
+
+// A flow node's value and the index just after it.
+data _FRes
+    v json.Value
+    i Int
+end
+
+// A quoted or plain text and the index just after it.
+data _Q
+    t Text
+    i Int
+end
+
+data _Key
+    ok Bool
+    t Text
+    colon Int
+end
+
+// Lines first..last-1 of the stream form one document; marker is true when it starts with ---.
+data _Doc
+    first Int
+    last Int
+    marker Bool
+end
+
+// ---- public API ----------------------------------------------------------------------------------------
+
+// Reads exactly one document (an empty text is null); use parse_all for a stream with several.
+>> parse("a: 1\nb: [x, 2]\n") == Pass(json.Map({"a": json.Int(1), "b": json.List([json.Text("x"), json.Int(2)])}))
+>> parse("") == Pass(json.Null)
+>> parse("- 1\n- two\n") == Pass(json.List([json.Int(1), json.Text("two")]))
+>> parse("a: 1\na: 2\n").is_fail
+>> message(Duplicate(2, 1, "a")) == "2:1: duplicate key `a`; it was already set in this mapping"
+rule parse(txt Text) json.Value fails Error
+    s = _lex(txt)?
+    docs = _split(s)?
+    if docs.is_empty
+        return Pass(json.Null)
+    end
+    if docs.len > 1
+        d2 = docs[1]
+        l2 = s.lines[d2.first]
+        return Fail(_syn(s, l2.start, "found a second document; use parse_all to read a stream"))
+    end
+    v = _doc(s, docs[0])?
+    Pass(v)
+end
+
+// Reads a stream of documents separated by --- (and optionally ended by ...). Comments only give no documents.
+>> parse_all("a: 1\n---\nb: 2\n") == Pass([json.Map({"a": json.Int(1)}), json.Map({"b": json.Int(2)})])
+>> parse_all("") == Pass([])
+>> parse_all("---\n---\nx\n") == Pass([json.Null, json.Text("x")])
+rule parse_all(txt Text) [json.Value] fails Error
+    s = _lex(txt)?
+    docs = _split(s)?
+    out = [json.Value]()
+    each d from docs
+        v = _doc(s, d)?
+        out.add(v)
+    end
+    Pass(out)
+end
+
+// One line describing the error: line:col: what is wrong; what to write.
+rule message(e Error) Text
+    when e
+        Syntax(l, c, m) => f"{l}:{c}: {m}"
+        Unsupported(l, c, w) => f"{l}:{c}: {w}"
+        Duplicate(l, c, k) => f"{l}:{c}: duplicate key `{k}`; it was already set in this mapping"
+        OutOfRange(l, c, w) => f"{l}:{c}: {w}"
+        TooLarge(l, c, w) => f"{l}:{c}: {w}"
+    end
+end
+
+// ---- errors --------------------------------------------------------------------------------------------
+
+// line and column (both from 1) of character index i
+rule _pos(s _Src, i Int) [Int]
+    ln = 1
+    col = 1
+    each l from s.lines
+        if l.start <= i
+            ln = l.num
+            col = i - l.start + 1
+        end
+    end
+    [ln, col]
+end
+
+rule _syn(s _Src, i Int, msg Text) Error
+    p = _pos(s, i)
+    Syntax(p[0], p[1], msg)
+end
+
+rule _uns(s _Src, i Int, msg Text) Error
+    p = _pos(s, i)
+    Unsupported(p[0], p[1], msg)
+end
+
+rule _oor(s _Src, i Int, msg Text) Error
+    p = _pos(s, i)
+    OutOfRange(p[0], p[1], msg)
+end
+
+rule _big(s _Src, i Int) Error
+    p = _pos(s, i)
+    TooLarge(p[0], p[1], f"nesting is deeper than {MAX_DEPTH}")
+end
+
+rule _dup(s _Src, i Int, key Text) Error
+    p = _pos(s, i)
+    Duplicate(p[0], p[1], key)
+end
+
+// ---- character helpers ---------------------------------------------------------------------------------
+
+rule _ws(c Text) Bool
+    c == " " or c == "\t"
+end
+
+rule _digit(c Text) Bool
+    c >= "0" and c <= "9"
+end
+
+rule _alnum(c Text) Bool
+    (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9")
+end
+
+rule _slice(cs [Text], a Int, b Int) Text
+    if b <= a
+        return ""
+    end
+    cs[a..b].join("")
+end
+
+// value of a hex digit, or -1
+rule _hex(c Text) Int
+    if c.len != 1
+        return -1
+    end
+    HEXD.index_of(c.lower).or(-1)
+end
+
+// the character at i, or "" past the end of the document
+rule _c(s _Src, i Int) Text
+    if i < 0 or i >= s.endc
+        return ""
+    end
+    s.cs[i]
+end
+
+// first index at or after i that is not a space or tab (stops at stop)
+rule _skip_ws(cs [Text], i Int, stop Int) Int
+    j = i
+    while j < stop and (cs[j] == " " or cs[j] == "\t")
+        j += 1
+    end
+    j
+end
+
+// ---- lexer: characters and lines -----------------------------------------------------------------------
+
+rule _bom() Text
+    65279.char.or("")
+end
+
+rule _del() Text
+    127.char.or("")
+end
+
+rule _lex(txt Text) _Src fails Error
+    n = txt.len
+    if n > MAX_CHARS
+        return Fail(TooLarge(1, 1, f"the input is longer than {MAX_CHARS} characters"))
+    end
+    raw = txt.chars
+    cs = [Text]()
+    lines = [_Line]()
+    i = 0
+    if n > 0 and raw[0] == _bom()
+        i = 1
+    end
+    del = _del()
+    num = 1
+    start = 0
+    lead = true
+    cstart = 0
+    first = ""
+    tab = false
+    while i < n
+        c = raw[i]
+        if c == "\r"
+            if i + 1 < n and raw[i + 1] == "\n"
+                i += 1
+                continue
+            end
+            return Fail(Syntax(num, cs.len - start + 1, "a lone carriage return is not a line break; use LF or CRLF"))
+        end
+        if c == "\n"
+            stop = cs.len
+            if lead
+                cstart = stop
+            end
+            lines.add(_Line(num, start, stop, cstart, lead, (not lead) and first == "#", tab and not lead))
+            cs.add(c)
+            num += 1
+            start = cs.len
+            lead = true
+            tab = false
+            first = ""
+            i += 1
+            continue
+        end
+        if (c < " " and c != "\t") or c == del
+            return Fail(Syntax(num, cs.len - start + 1, "control characters are not allowed; write them as an escape inside double quotes"))
+        end
+        if lead
+            if c == " "
+            else if c == "\t"
+                tab = true
+            else
+                lead = false
+                cstart = cs.len
+                first = c
+            end
+        end
+        cs.add(c)
+        i += 1
+    end
+    if cs.len > start or lines.is_empty
+        stop = cs.len
+        if lead
+            cstart = stop
+        end
+        lines.add(_Line(num, start, stop, cstart, lead, (not lead) and first == "#", tab and not lead))
+    end
+    Pass(_Src(cs, lines, cs.len))
+end
+
+// ---- documents ------------------------------------------------------------------------------------------
+
+// 1 for a --- line, 2 for a ... line, else 0 (only at column 0, followed by a space or the end of the line)
+rule _marker(s _Src, l _Line) Int
+    if l.stop - l.start < 3 or l.cstart != l.start
+        return 0
+    end
+    a = s.cs[l.start]
+    if a != "-" and a != "."
+        return 0
+    end
+    if s.cs[l.start + 1] != a or s.cs[l.start + 2] != a
+        return 0
+    end
+    if l.stop > l.start + 3 and not _ws(s.cs[l.start + 3])
+        return 0
+    end
+    if a == "-"
+        return 1
+    end
+    2
+end
+
+rule _check_directive(s _Src, l _Line) Int fails Error
+    ws = _slice(s.cs, l.start, l.stop).words
+    name = ws[0]
+    if name == "%YAML"
+        if ws.len < 2
+            return Fail(_syn(s, l.start, "%YAML needs a version; write %YAML 1.2"))
+        end
+        if ws[1] != "1.2"
+            return Fail(_uns(s, l.start, f"only YAML 1.2 is supported, not {ws[1]}; change the directive to %YAML 1.2"))
+        end
+        return Pass(0)
+    end
+    if name == "%TAG"
+        return Fail(_uns(s, l.start, "%TAG directives are not supported; write the full text where it is used"))
+    end
+    Fail(_uns(s, l.start, f"the directive {name} is not supported"))
+end
+
+rule _split(s _Src) [_Doc] fails Error
+    docs = [_Doc]()
+    n = s.lines.len
+    open = false
+    first = 0
+    marker = false
+    content = false
+    pending = false
+    pend_at = 0
+    each li from 0..n
+        l = s.lines[li]
+        kind = _marker(s, l)
+        if kind == 1
+            if open and (marker or content)
+                docs.add(_Doc(first, li, marker))
+            end
+            open = true
+            first = li
+            marker = true
+            content = false
+            pending = false
+        else if kind == 2
+            if not _rest_ok(s, l.start + 3, l.stop)
+                return Fail(_syn(s, l.start + 3, "text after ... is not allowed; start a new line"))
+            end
+            if open and (marker or content)
+                docs.add(_Doc(first, li, marker))
+            end
+            if pending
+                return Fail(_syn(s, l.start, "a directive must be followed by a --- line"))
+            end
+            open = false
+            marker = false
+            content = false
+        else if not l.blank and not l.comment
+            if (not open) and l.cstart == l.start and s.cs[l.start] == "%"
+                _ = _check_directive(s, l)?
+                if not pending
+                    pend_at = l.start
+                end
+                pending = true
+            else
+                if pending and not open
+                    return Fail(_syn(s, l.start, "a directive must be followed by a --- line"))
+                end
+                if not open
+                    open = true
+                    first = li
+                    marker = false
+                end
+                content = true
+            end
+        end
+    end
+    if pending and not open
+        return Fail(_syn(s, pend_at, "a directive must be followed by a --- line"))
+    end
+    if open and (marker or content)
+        docs.add(_Doc(first, n, marker))
+    end
+    Pass(docs)
+end
+
+// the value of one document
+rule _doc(s _Src, d _Doc) json.Value fails Error
+    sub = _Src(s.cs, s.lines[d.first..d.last], s.lines[d.last - 1].stop)
+    n = sub.lines.len
+    start = 0
+    if d.marker
+        l0 = sub.lines[0]
+        j = _skip_ws(sub.cs, l0.start + 3, l0.stop)
+        if j < l0.stop and sub.cs[j] != "#"
+            r = _root_inline(sub, j)?
+            after = _next(sub, r.li)?
+            if after < n
+                return Fail(_syn(sub, sub.lines[after].cstart, "unexpected content after the value on the --- line"))
+            end
+            return Pass(r.v)
+        end
+        start = 1
+    end
+    li = _next(sub, start)?
+    if li >= n
+        return Pass(json.Null)
+    end
+    l = sub.lines[li]
+    r = _node(sub, li, l.cstart, l.cstart - l.start, -1, 0)?
+    after = _next(sub, r.li)?
+    if after < n
+        return Fail(_overindent(sub, sub.lines[after]))
+    end
+    Pass(r.v)
+end
+
+// the value written on the same line as ---
+rule _root_inline(s _Src, j Int) _Res fails Error
+    ce = s.lines[0].stop
+    c = s.cs[j]
+    nx = _c(s, j + 1)
+    if c == "-" and (j + 1 >= ce or _ws(nx))
+        return Fail(_syn(s, j, "a block sequence cannot start on the --- line; put it on the next line"))
+    end
+    if c != "|" and c != ">" and c != "[" and c != "{" and c != "&" and c != "*" and c != "!"
+        k = _try_key(s, j, ce)?
+        if k.ok
+            return Fail(_syn(s, j, "a block mapping cannot start on the --- line; put it on the next line"))
+        end
+    end
+    _value_inline(s, 0, j, -1, 0, ce)
+end
+
+// ---- block structure -----------------------------------------------------------------------------------
+
+// index of the next line at or after `lo` that holds content (not blank, not a comment); lines.len when none
+rule _next(s _Src, lo Int) Int fails Error
+    i = lo
+    n = s.lines.len
+    while i < n
+        l = s.lines[i]
+        if (not l.blank) and (not l.comment)
+            if l.tabbed
+                return Fail(_syn(s, l.cstart, "tabs cannot be used for indentation; use spaces"))
+            end
+            return Pass(i)
+        end
+        i += 1
+    end
+    Pass(n)
+end
+
+// the error for a content line that does not belong anywhere: a continued plain scalar, or a bad indent
+rule _overindent(s _Src, l _Line) Error
+    c = s.cs[l.cstart]
+    if _dash(s, l) or c == "[" or c == "{" or c == "\"" or c == "'" or c == "|" or c == ">" or c == "&" or c == "*" or c == "!" or c == "?" or _colon_at(s.cs, l.cstart, l.stop) >= 0
+        return _syn(s, l.cstart, "unexpected content here; check the indentation")
+    end
+    _uns(s, l.cstart, "a plain scalar cannot continue on the next line; keep it on one line or use | or >")
+end
+
+// the line (index) that holds character i, searching forward from line li
+rule _line_of(s _Src, li Int, i Int) Int
+    k = li
+    n = s.lines.len
+    while k + 1 < n and s.lines[k + 1].start <= i
+        k += 1
+    end
+    k
+end
+
+// only blanks and a comment follow index i on its line?
+rule _rest_ok(s _Src, i Int, ce Int) Bool
+    j = _skip_ws(s.cs, i, ce)
+    if j >= ce
+        return true
+    end
+    s.cs[j] == "#" and j > i
+end
+
+rule _dash(s _Src, l _Line) Bool
+    if s.cs[l.cstart] != "-"
+        return false
+    end
+    l.cstart + 1 >= l.stop or _ws(s.cs[l.cstart + 1])
+end
+
+// index of the ":" that ends a plain key on this line (followed by a space or the end), or -1
+rule _colon_at(cs [Text], i Int, ce Int) Int
+    j = i
+    while j < ce
+        c = cs[j]
+        if c == "#" and j > i and _ws(cs[j - 1])
+            return -1
+        end
+        if c == ":" and (j + 1 >= ce or _ws(cs[j + 1]))
+            return j
+        end
+        j += 1
+    end
+    -1
+end
+
+// end (exclusive) of a plain scalar that starts at i, without trailing spaces and before any comment
+rule _plain_end(cs [Text], i Int, ce Int) Int
+    j = i
+    last = i
+    while j < ce
+        c = cs[j]
+        if c == "#" and j > i and _ws(cs[j - 1])
+            break
+        end
+        if c != " " and c != "\t"
+            last = j + 1
+        end
+        j += 1
+    end
+    last
+end
+
+// indicators that start something this plugin does not support
+rule _indicator(s _Src, i Int, c Text) Error
+    if c == "&"
+        return _uns(s, i, "anchors (&name) are not supported; write the value out where it is used")
+    end
+    if c == "*"
+        return _uns(s, i, "aliases (*name) are not supported; write the value out where it is used")
+    end
+    _uns(s, i, "tags (!x) are not supported; write the plain value or quote it")
+end
+
+// can a plain scalar start with the character at i? (flow: inside [ ] or { })
+rule _check_start(s _Src, i Int, flow Bool) Int fails Error
+    c = s.cs[i]
+    nx = _c(s, i + 1)
+    sp = nx == "" or _ws(nx) or nx == "\n"
+    if c == "%"
+        return Fail(_syn(s, i, "a plain value cannot start with %; put it in quotes"))
+    end
+    if c == "@" or c == _backtick()
+        return Fail(_uns(s, i, f"a plain value cannot start with {c} (reserved); put it in quotes"))
+    end
+    if c == "," or c == "]" or c == "}"
+        return Fail(_syn(s, i, f"unexpected {c}; a value is missing"))
+    end
+    if flow and (c == "|" or c == ">")
+        return Fail(_syn(s, i, f"a plain value cannot start with {c}; put it in quotes"))
+    end
+    if (c == "-" or c == "?" or c == ":") and (sp or (flow and nx in [",", "[", "]", "{", "}"]))
+        return Fail(_syn(s, i, f"unexpected {c}; a value is missing or the line is mis-indented"))
+    end
+    Pass(0)
+end
+
+rule _backtick() Text
+    96.char.or("")
+end
+
+// reads the key of a mapping entry that starts at ci (ok is false when the text is not a key)
+rule _try_key(s _Src, ci Int, ce Int) _Key fails Error
+    cs = s.cs
+    c = cs[ci]
+    nx = _c(s, ci + 1)
+    sp = ci + 1 >= ce or _ws(nx)
+    if c == "-" and sp
+        return Fail(_syn(s, ci, "a `- ` sequence entry cannot be inside a mapping at this indent; check the indentation"))
+    end
+    if c == "?" and sp
+        return Fail(_uns(s, ci, "complex keys (? ) are not supported; use a plain or quoted key"))
+    end
+    if c == "&" or c == "*" or c == "!"
+        return Fail(_indicator(s, ci, c))
+    end
+    if c == "[" or c == "{"
+        return Fail(_uns(s, ci, "a list or map as a key is not supported; use a plain or quoted key"))
+    end
+    if c == "|" or c == ">"
+        return Fail(_syn(s, ci, "a block scalar needs a key before it, like key: |"))
+    end
+    if c == "\"" or c == "'"
+        q = _quoted(s, ci)?
+        j = _skip_ws(cs, q.i, ce)
+        if j < ce and cs[j] == ":" and (j + 1 >= ce or _ws(cs[j + 1]))
+            return Pass(_Key(true, q.t, j))
+        end
+        return Pass(_Key(false, "", 0))
+    end
+    _ = _check_start(s, ci, false)?
+    p = _colon_at(cs, ci, ce)
+    if p < 0
+        return Pass(_Key(false, "", 0))
+    end
+    Pass(_Key(true, _slice(cs, ci, p).trim, p))
+end
+
+// A block node whose first character is at ci on line li. col is its column, pn the parent's indent.
+rule _node(s _Src, li Int, ci Int, col Int, pn Int, depth Int) _Res fails Error
+    cs = s.cs
+    ce = s.lines[li].stop
+    c = cs[ci]
+    nx = _c(s, ci + 1)
+    sp = ci + 1 >= ce or _ws(nx)
+    if c == "-" and sp
+        return _seq(s, li, ci, col, depth)
+    end
+    if c == "?" and sp
+        return Fail(_uns(s, ci, "complex keys (? ) are not supported; use a plain or quoted key"))
+    end
+    if c == "&" or c == "*" or c == "!"
+        return Fail(_indicator(s, ci, c))
+    end
+    if c == "|" or c == ">"
+        return _block(s, li, ci, pn)
+    end
+    if c == "[" or c == "{"
+        r = _fval(s, ci, depth)?
+        li2 = _line_of(s, li, r.i)
+        ce2 = s.lines[li2].stop
+        j = _skip_ws(cs, r.i, ce2)
+        if j < ce2 and cs[j] == ":" and (j + 1 >= ce2 or _ws(cs[j + 1]))
+            return Fail(_uns(s, ci, "a list or map as a key is not supported; use a plain or quoted key"))
+        end
+        if not _rest_ok(s, r.i, ce2)
+            return Fail(_syn(s, j, "unexpected text after the closing bracket"))
+        end
+        return Pass(_Res(r.v, li2 + 1))
+    end
+    k = _try_key(s, ci, ce)?
+    if k.ok
+        return _map(s, li, ci, col, depth)
+    end
+    _value_inline(s, li, ci, pn, depth, ce)
+end
+
+// A scalar or flow value that starts at j on line li (not a block collection). pn is the parent's indent.
+rule _value_inline(s _Src, li Int, j Int, pn Int, depth Int, ce Int) _Res fails Error
+    cs = s.cs
+    c = cs[j]
+    nx = _c(s, j + 1)
+    sp = j + 1 >= ce or _ws(nx)
+    if c == "|" or c == ">"
+        return _block(s, li, j, pn)
+    end
+    if c == "&" or c == "*" or c == "!"
+        return Fail(_indicator(s, j, c))
+    end
+    if c == "-" and sp
+        return Fail(_syn(s, j, "a block sequence cannot start on the same line as its key; put it on the next line"))
+    end
+    if c == "?" and sp
+        return Fail(_uns(s, j, "complex keys (? ) are not supported; use a plain or quoted key"))
+    end
+    if c == "[" or c == "{"
+        r = _fval(s, j, depth)?
+        li2 = _line_of(s, li, r.i)
+        ce2 = s.lines[li2].stop
+        k2 = _skip_ws(cs, r.i, ce2)
+        if k2 < ce2 and cs[k2] == ":" and (k2 + 1 >= ce2 or _ws(cs[k2 + 1]))
+            return Fail(_syn(s, k2, "a mapping value is not allowed here"))
+        end
+        if not _rest_ok(s, r.i, ce2)
+            return Fail(_syn(s, k2, "unexpected text after the closing bracket"))
+        end
+        return Pass(_Res(r.v, li2 + 1))
+    end
+    if c == "\"" or c == "'"
+        q = _quoted(s, j)?
+        k3 = _skip_ws(cs, q.i, ce)
+        if k3 < ce and cs[k3] == ":" and (k3 + 1 >= ce or _ws(cs[k3 + 1]))
+            return Fail(_syn(s, k3, "a mapping value is not allowed here"))
+        end
+        if not _rest_ok(s, q.i, ce)
+            return Fail(_syn(s, k3, "unexpected text after the quoted scalar"))
+        end
+        return Pass(_Res(json.Text(q.t), li + 1))
+    end
+    _ = _check_start(s, j, false)?
+    p = _colon_at(cs, j, ce)
+    if p >= 0
+        return Fail(_syn(s, p, "a mapping value is not allowed here; put the key on its own line or quote the text"))
+    end
+    e = _plain_end(cs, j, ce)
+    v = _resolve(s, j, _slice(cs, j, e))?
+    Pass(_Res(v, li + 1))
+end
+
+rule _map(s _Src, li0 Int, ci0 Int, col Int, depth Int) _Res fails Error
+    nd = depth + 1
+    if nd > MAX_DEPTH
+        return Fail(_big(s, ci0))
+    end
+    cs = s.cs
+    nl = s.lines.len
+    m = {Text: json.Value}()
+    li = li0
+    ci = ci0
+    while true
+        ce = s.lines[li].stop
+        k = _try_key(s, ci, ce)?
+        if not k.ok
+            return Fail(_syn(s, ci, "expected `key: value` here; check the indentation, or quote text that contains a colon"))
+        end
+        if k.t == "<<" and cs[ci] != "\"" and cs[ci] != "'"
+            return Fail(_uns(s, ci, "merge keys (<<) are not supported; write the keys out where they are used"))
+        end
+        if k.t in m
+            return Fail(_dup(s, ci, k.t))
+        end
+        j = _skip_ws(cs, k.colon + 1, ce)
+        val = json.Null
+        nli = li + 1
+        if j >= ce or cs[j] == "#"
+            nx = _next(s, li + 1)?
+            if nx < nl
+                l2 = s.lines[nx]
+                ind = l2.cstart - l2.start
+                if ind > col
+                    r = _node(s, nx, l2.cstart, ind, col, nd)?
+                    val = r.v
+                    nli = r.li
+                else if ind == col and _dash(s, l2)
+                    r = _seq(s, nx, l2.cstart, col, nd)?
+                    val = r.v
+                    nli = r.li
+                end
+            end
+        else
+            r = _value_inline(s, li, j, col, nd, ce)?
+            val = r.v
+            nli = r.li
+        end
+        m[k.t] = val
+        nx = _next(s, nli)?
+        if nx >= nl
+            return Pass(_Res(json.Map(m), nx))
+        end
+        l3 = s.lines[nx]
+        ind3 = l3.cstart - l3.start
+        if ind3 < col
+            return Pass(_Res(json.Map(m), nx))
+        end
+        if ind3 > col
+            return Fail(_overindent(s, l3))
+        end
+        li = nx
+        ci = l3.cstart
+    end
+    Pass(_Res(json.Null, 0))
+end
+
+rule _seq(s _Src, li0 Int, ci0 Int, col Int, depth Int) _Res fails Error
+    nd = depth + 1
+    if nd > MAX_DEPTH
+        return Fail(_big(s, ci0))
+    end
+    cs = s.cs
+    nl = s.lines.len
+    items = [json.Value]()
+    li = li0
+    ci = ci0
+    while true
+        ce = s.lines[li].stop
+        j = _skip_ws(cs, ci + 1, ce)
+        val = json.Null
+        nli = li + 1
+        if j >= ce or cs[j] == "#"
+            nx = _next(s, li + 1)?
+            if nx < nl
+                l2 = s.lines[nx]
+                ind = l2.cstart - l2.start
+                if ind > col
+                    r = _node(s, nx, l2.cstart, ind, col, nd)?
+                    val = r.v
+                    nli = r.li
+                end
+            end
+        else
+            r = _node(s, li, j, j - s.lines[li].start, col, nd)?
+            val = r.v
+            nli = r.li
+        end
+        items.add(val)
+        nx = _next(s, nli)?
+        if nx >= nl
+            return Pass(_Res(json.List(items), nx))
+        end
+        l3 = s.lines[nx]
+        ind3 = l3.cstart - l3.start
+        if ind3 < col
+            return Pass(_Res(json.List(items), nx))
+        end
+        if ind3 > col
+            return Fail(_overindent(s, l3))
+        end
+        if not _dash(s, l3)
+            return Pass(_Res(json.List(items), nx))
+        end
+        li = nx
+        ci = l3.cstart
+    end
+    Pass(_Res(json.Null, 0))
+end
+
+// ---- block scalars | and > -----------------------------------------------------------------------------
+
+// number of leading spaces of a line
+rule _spaces(s _Src, l _Line) Int
+    i = l.start
+    while i < l.stop and s.cs[i] == " "
+        i += 1
+    end
+    i - l.start
+end
+
+rule _repeat(t Text, n Int) Text
+    out = ""
+    each i from 0..n
+        out = out + t
+    end
+    out
+end
+
+rule _block(s _Src, li Int, ci Int, pn Int) _Res fails Error
+    cs = s.cs
+    ce = s.lines[li].stop
+    n = s.lines.len
+    style = cs[ci]
+    chomp = "clip"
+    digit = 0
+    j = ci + 1
+    while j < ce and (cs[j] == "+" or cs[j] == "-" or _digit(cs[j]))
+        c = cs[j]
+        if c == "+" or c == "-"
+            if chomp != "clip"
+                return Fail(_syn(s, j, "a block scalar header can have only one chomping indicator (+ or -)"))
+            end
+            chomp = "keep"
+            if c == "-"
+                chomp = "strip"
+            end
+        else
+            if digit != 0 or c == "0"
+                return Fail(_syn(s, j, "the indentation indicator must be one digit from 1 to 9, once"))
+            end
+            digit = Int(c).or(0)
+        end
+        j += 1
+    end
+    if not _rest_ok(s, j, ce)
+        return Fail(_syn(s, _skip_ws(cs, j, ce), "unexpected text after the block scalar header; only a comment may follow"))
+    end
+    k = li + 1
+    bi = 1000000000
+    if digit > 0
+        bi = pn + digit
+    else
+        f = k
+        while f < n and s.lines[f].blank
+            f += 1
+        end
+        if f < n
+            ind = _spaces(s, s.lines[f])
+            if ind > pn
+                bi = ind
+                g = k
+                while g < f
+                    if _spaces(s, s.lines[g]) > bi
+                        return Fail(_syn(s, s.lines[g].start + bi, "a leading empty line has more spaces than the first line of the text"))
+                    end
+                    g += 1
+                end
+            end
+        end
+    end
+    body = [Text]()
+    while k < n
+        l = s.lines[k]
+        if l.blank
+            if l.stop - l.start > bi
+                body.add(_slice(cs, l.start + bi, l.stop))
+            else
+                body.add("")
+            end
+        else
+            if _spaces(s, l) < bi
+                break
+            end
+            body.add(_slice(cs, l.start + bi, l.stop))
+        end
+        k += 1
+    end
+    t = 0
+    while body.len > 0 and body[body.len - 1] == ""
+        body.pop()
+        t += 1
+    end
+    text = ""
+    if style == "|"
+        text = body.join("\n")
+    else
+        text = _fold(body)
+    end
+    if body.is_empty
+        if chomp == "keep"
+            text = _repeat("\n", t)
+        end
+    else
+        if chomp == "clip"
+            text = text + "\n"
+        else if chomp == "keep"
+            text = text + "\n" + _repeat("\n", t)
+        end
+    end
+    Pass(_Res(json.Text(text), k))
+end
+
+// fold the lines of a > scalar: a single break between ordinary lines becomes a space, empty lines become breaks
+rule _fold(body [Text]) Text
+    out = ""
+    pending = 0
+    started = false
+    prev_more = false
+    each line from body
+        if line == ""
+            pending += 1
+            continue
+        end
+        more = line.starts_with(" ") or line.starts_with("\t")
+        if not started
+            out = _repeat("\n", pending) + line
+            started = true
+        else if prev_more or more
+            out = out + _repeat("\n", pending + 1) + line
+        else if pending == 0
+            out = out + " " + line
+        else
+            out = out + _repeat("\n", pending) + line
+        end
+        pending = 0
+        prev_more = more
+    end
+    out
+end
+
+// ---- quoted scalars --------------------------------------------------------------------------------------
+
+rule _unterminated(s _Src, i Int, j Int) Error
+    k = j
+    while k < s.endc
+        c = s.cs[k]
+        if c != " " and c != "\t" and c != "\n"
+            return _uns(s, i, "multi-line quoted scalars are not supported; use a block scalar (| or >) or keep the text on one line")
+        end
+        k += 1
+    end
+    _syn(s, i, "the quoted text is not closed")
+end
+
+// the character code of a one-letter escape, or -1
+rule _esc_code(d Text) Int
+    if d == "a"
+        return 7
+    end
+    if d == "b"
+        return 8
+    end
+    if d == "t" or d == "\t"
+        return 9
+    end
+    if d == "n"
+        return 10
+    end
+    if d == "v"
+        return 11
+    end
+    if d == "f"
+        return 12
+    end
+    if d == "r"
+        return 13
+    end
+    if d == "e"
+        return 27
+    end
+    if d == " "
+        return 32
+    end
+    if d == "\""
+        return 34
+    end
+    if d == "/"
+        return 47
+    end
+    if d == "\\"
+        return 92
+    end
+    if d == "N"
+        return 133
+    end
+    if d == "_"
+        return 160
+    end
+    if d == "L"
+        return 8232
+    end
+    if d == "P"
+        return 8233
+    end
+    -1
+end
+
+// the text of a '...' or "..." scalar that starts at i (one line only) and the index after its closing quote
+rule _quoted(s _Src, i Int) _Q fails Error
+    cs = s.cs
+    q = cs[i]
+    e = s.endc
+    j = i + 1
+    parts = [Text]()
+    while true
+        if j >= e or cs[j] == "\n"
+            return Fail(_unterminated(s, i, j))
+        end
+        c = cs[j]
+        if c == q
+            if q == "'" and j + 1 < e and cs[j + 1] == "'"
+                parts.add("'")
+                j += 2
+                continue
+            end
+            return Pass(_Q(parts.join(""), j + 1))
+        end
+        if q == "\"" and c == "\\"
+            if j + 1 >= e or cs[j + 1] == "\n"
+                return Fail(_uns(s, j, "multi-line quoted scalars are not supported; keep the text on one line or use a block scalar"))
+            end
+            d = cs[j + 1]
+            code = _esc_code(d)
+            width = 0
+            if d == "x"
+                width = 2
+            else if d == "u"
+                width = 4
+            else if d == "U"
+                width = 8
+            end
+            if width > 0
+                if j + 1 + width >= e
+                    return Fail(_syn(s, j, f"the escape \\{d} needs {width} hex digits"))
+                end
+                code = 0
+                each h from 0..width
+                    hv = _hex(cs[j + 2 + h])
+                    if hv < 0
+                        return Fail(_syn(s, j, f"the escape \\{d} needs {width} hex digits"))
+                    end
+                    code = code * 16 + hv
+                end
+                if code == 0
+                    return Fail(_syn(s, j, "the escape for the NUL character is not allowed"))
+                end
+                ch = code.char
+                if ch.is_absent
+                    return Fail(_syn(s, j, "this escape is not a valid Unicode character"))
+                end
+                parts.add(ch.or(""))
+                j += 2 + width
+                continue
+            end
+            if code < 0
+                return Fail(_syn(s, j, f"unknown escape \\{d}; valid escapes are \\n \\t \\r \\\\ \\\" \\/ \\xHH \\uHHHH \\UHHHHHHHH and a few more"))
+            end
+            parts.add(code.char.or(""))
+            j += 2
+            continue
+        end
+        parts.add(c)
+        j += 1
+    end
+    Pass(_Q("", j))
+end
+
+// ---- plain scalars: the core schema ----------------------------------------------------------------------
+
+// 0 Text, 1 decimal Int, 2 Float, 3 0o octal, 4 0x hex, 5 .inf or .nan
+rule _classify(t Text) Int
+    cs = t.chars
+    n = cs.len
+    if n == 0
+        return 0
+    end
+    i = 0
+    if cs[0] == "-" or cs[0] == "+"
+        i = 1
+    end
+    if i >= n
+        return 0
+    end
+    body = _slice(cs, i, n)
+    if body in [".inf", ".Inf", ".INF"]
+        return 5
+    end
+    if i == 0 and body in [".nan", ".NaN", ".NAN"]
+        return 5
+    end
+    if i == 0 and n > 2 and cs[0] == "0" and (cs[1] == "o" or cs[1] == "x")
+        base = 8
+        if cs[1] == "x"
+            base = 16
+        end
+        ok = true
+        each p from 2..n
+            h = _hex(cs[p])
+            if h < 0 or h >= base
+                ok = false
+            end
+        end
+        if ok
+            if base == 8
+                return 3
+            end
+            return 4
+        end
+        return 0
+    end
+    j = i
+    d1 = 0
+    while j < n and _digit(cs[j])
+        j += 1
+        d1 += 1
+    end
+    d2 = 0
+    dot = false
+    if j < n and cs[j] == "."
+        dot = true
+        j += 1
+        while j < n and _digit(cs[j])
+            j += 1
+            d2 += 1
+        end
+    end
+    if d1 == 0 and d2 == 0
+        return 0
+    end
+    ex = false
+    if j < n and (cs[j] == "e" or cs[j] == "E")
+        ex = true
+        j += 1
+        if j < n and (cs[j] == "+" or cs[j] == "-")
+            j += 1
+        end
+        d3 = 0
+        while j < n and _digit(cs[j])
+            j += 1
+            d3 += 1
+        end
+        if d3 == 0
+            return 0
+        end
+    end
+    if j != n
+        return 0
+    end
+    if dot or ex
+        return 2
+    end
+    1
+end
+
+// the value of digits in a base (8 or 16), or -1 when it does not fit in 63 bits
+rule _radix(cs [Text], lo Int, base Int) Int
+    acc = 0
+    each p from lo..cs.len
+        h = _hex(cs[p])
+        if acc > (9223372036854775807 - h) div base
+            return -1
+        end
+        acc = acc * base + h
+    end
+    acc
+end
+
+rule _resolve(s _Src, at Int, t Text) json.Value fails Error
+    if t in ["", "~", "null", "Null", "NULL"]
+        return Pass(json.Null)
+    end
+    if t in ["true", "True", "TRUE"]
+        return Pass(json.Bool(true))
+    end
+    if t in ["false", "False", "FALSE"]
+        return Pass(json.Bool(false))
+    end
+    k = _classify(t)
+    if k == 0
+        return Pass(json.Text(t))
+    end
+    cs = t.chars
+    if k == 5
+        return Fail(_uns(s, at, f"`{t}` has no Float here; write it as a quoted string"))
+    end
+    if k == 3 or k == 4
+        base = 8
+        if k == 4
+            base = 16
+        end
+        r = _radix(cs, 2, base)
+        if r < 0
+            return Fail(_oor(s, at, f"`{t}` does not fit in 64 bits"))
+        end
+        return Pass(json.Int(r))
+    end
+    if k == 1
+        digits = t
+        if cs[0] == "-" or cs[0] == "+"
+            digits = _slice(cs, 1, cs.len)
+        end
+        if digits.len > 1 and digits.starts_with("0")
+            stripped = digits
+            while stripped.len > 1 and stripped.starts_with("0")
+                stripped = _slice(stripped.chars, 1, stripped.len)
+            end
+            oct = true
+            each ch from stripped.chars
+                if ch == "8" or ch == "9"
+                    oct = false
+                end
+            end
+            if oct
+                return Fail(_syn(s, at, f"`{t}` has a leading zero; write {stripped}, 0o{stripped}, or quote it"))
+            end
+            return Fail(_syn(s, at, f"`{t}` has a leading zero; write {stripped} or quote it"))
+        end
+        v = Int(t)
+        if v.is_absent
+            return Fail(_oor(s, at, f"integer `{t}` does not fit in 64 bits"))
+        end
+        return Pass(json.Int(v.or(0)))
+    end
+    f = Float(t)
+    if f.is_absent
+        return Fail(_oor(s, at, f"number `{t}` is out of range"))
+    end
+    x = f.or(0.0)
+    if x == 0.0
+        x = 0.0
+    end
+    Pass(json.Float(x))
+end
+
+// ---- flow collections [ ] and { } ------------------------------------------------------------------------
+
+// skip spaces, tabs, line breaks and comments inside a flow collection
+rule _fskip(s _Src, i Int) Int
+    cs = s.cs
+    e = s.endc
+    j = i
+    while j < e
+        c = cs[j]
+        if c == " " or c == "\t" or c == "\n"
+            j += 1
+        else if c == "#" and j > 0 and (cs[j - 1] == " " or cs[j - 1] == "\t" or cs[j - 1] == "\n")
+            while j < e and cs[j] != "\n"
+                j += 1
+            end
+        else
+            break
+        end
+    end
+    j
+end
+
+rule _has_nl(s _Src, a Int, b Int) Bool
+    j = a
+    while j < b and j < s.endc
+        if s.cs[j] == "\n"
+            return true
+        end
+        j += 1
+    end
+    false
+end
+
+// a plain scalar inside [ ] or { }: its text and the index after it
+rule _fplain_text(s _Src, i Int) _Q fails Error
+    _ = _check_start(s, i, true)?
+    cs = s.cs
+    e = s.endc
+    j = i
+    last = i
+    while j < e
+        c = cs[j]
+        if c == "\n" or c == "," or c == "[" or c == "]" or c == "{" or c == "}"
+            break
+        end
+        if c == ":"
+            nx = _c(s, j + 1)
+            if nx == "" or _ws(nx) or nx == "\n" or nx in [",", "[", "]", "{", "}"]
+                break
+            end
+        end
+        if c == "#" and j > i and _ws(cs[j - 1])
+            break
+        end
+        if c != " " and c != "\t"
+            last = j + 1
+        end
+        j += 1
+    end
+    Pass(_Q(_slice(cs, i, last), last))
+end
+
+// a value inside a flow collection, at i (spaces already skipped)
+rule _fval(s _Src, i Int, depth Int) _FRes fails Error
+    c = s.cs[i]
+    if c == "["
+        return _fseq(s, i, depth)
+    end
+    if c == "{"
+        return _fmap(s, i, depth)
+    end
+    if c == "\"" or c == "'"
+        q = _quoted(s, i)?
+        return Pass(_FRes(json.Text(q.t), q.i))
+    end
+    if c == "&" or c == "*" or c == "!"
+        return Fail(_indicator(s, i, c))
+    end
+    p = _fplain_text(s, i)?
+    v = _resolve(s, i, p.t)?
+    Pass(_FRes(v, p.i))
+end
+
+rule _fseq(s _Src, i Int, depth Int) _FRes fails Error
+    nd = depth + 1
+    if nd > MAX_DEPTH
+        return Fail(_big(s, i))
+    end
+    items = [json.Value]()
+    j = i + 1
+    while true
+        j = _fskip(s, j)
+        c = _c(s, j)
+        if c == ""
+            return Fail(_syn(s, i, "the [ list is not closed"))
+        end
+        if c == "]"
+            return Pass(_FRes(json.List(items), j + 1))
+        end
+        if c == ","
+            return Fail(_syn(s, j, "unexpected comma; an item is missing"))
+        end
+        r = _fval(s, j, nd)?
+        items.add(r.v)
+        k = _fskip(s, r.i)
+        d = _c(s, k)
+        if d == ","
+            j = k + 1
+            continue
+        end
+        if d == "]"
+            return Pass(_FRes(json.List(items), k + 1))
+        end
+        if d == ":"
+            return Fail(_uns(s, k, "a key: value pair inside [ ] is not supported; use a { } mapping"))
+        end
+        if d == ""
+            return Fail(_syn(s, i, "the [ list is not closed"))
+        end
+        if _has_nl(s, r.i, k)
+            return Fail(_uns(s, r.i, "multi-line plain scalars are not supported; separate items with commas or quote the text"))
+        end
+        return Fail(_syn(s, k, "expected a comma or ] after the item"))
+    end
+    Pass(_FRes(json.Null, 0))
+end
+
+rule _fmap(s _Src, i Int, depth Int) _FRes fails Error
+    nd = depth + 1
+    if nd > MAX_DEPTH
+        return Fail(_big(s, i))
+    end
+    m = {Text: json.Value}()
+    j = i + 1
+    while true
+        j = _fskip(s, j)
+        c = _c(s, j)
+        if c == ""
+            return Fail(_syn(s, i, "the { map is not closed"))
+        end
+        if c == "}"
+            return Pass(_FRes(json.Map(m), j + 1))
+        end
+        if c == ","
+            return Fail(_syn(s, j, "unexpected comma; an entry is missing"))
+        end
+        key = ""
+        after = j
+        if c == "\"" or c == "'"
+            q = _quoted(s, j)?
+            key = q.t
+            after = q.i
+        else if c == "[" or c == "{"
+            return Fail(_uns(s, j, "a list or map as a key is not supported; use a plain or quoted key"))
+        else if c == "&" or c == "*" or c == "!"
+            return Fail(_indicator(s, j, c))
+        else if c == "?" and (_ws(_c(s, j + 1)) or _c(s, j + 1) == "\n")
+            return Fail(_uns(s, j, "complex keys (? ) are not supported; use a plain or quoted key"))
+        else
+            p = _fplain_text(s, j)?
+            key = p.t
+            after = p.i
+            if key == "<<"
+                return Fail(_uns(s, j, "merge keys (<<) are not supported; write the keys out where they are used"))
+            end
+        end
+        if key in m
+            return Fail(_dup(s, j, key))
+        end
+        k = _fskip(s, after)
+        d = _c(s, k)
+        val = json.Null
+        pos = k
+        if d == ":"
+            vs = _fskip(s, k + 1)
+            e = _c(s, vs)
+            if e == "," or e == "}"
+                pos = vs
+            else
+                if e == ""
+                    return Fail(_syn(s, i, "the { map is not closed"))
+                end
+                r = _fval(s, vs, nd)?
+                val = r.v
+                pos = r.i
+            end
+        else if d != "," and d != "}"
+            if d == ""
+                return Fail(_syn(s, i, "the { map is not closed"))
+            end
+            if _has_nl(s, after, k)
+                return Fail(_uns(s, after, "multi-line plain scalars are not supported; keep a key on one line or quote it"))
+            end
+            return Fail(_syn(s, k, "expected : , or } after the key"))
+        end
+        m[key] = val
+        k2 = _fskip(s, pos)
+        d2 = _c(s, k2)
+        if d2 == ","
+            j = k2 + 1
+            continue
+        end
+        if d2 == "}"
+            return Pass(_FRes(json.Map(m), k2 + 1))
+        end
+        if d2 == ""
+            return Fail(_syn(s, i, "the { map is not closed"))
+        end
+        if _has_nl(s, pos, k2)
+            return Fail(_uns(s, pos, "multi-line plain scalars are not supported; separate entries with commas or quote the text"))
+        end
+        return Fail(_syn(s, k2, "expected a comma or } after the value"))
+    end
+    Pass(_FRes(json.Null, 0))
+end
+
+// ---- emit ------------------------------------------------------------------------------------------------
+
+// Writes block-style YAML: two spaces per level, [] and {} for empty collections, a trailing newline.
+// Text is plain when it cannot be read as anything else, otherwise double-quoted. Comments are not written.
+>> emit(json.Map({"a": json.Int(1), "b": json.List([json.Text("x"), json.Null])})) == "a: 1\nb:\n  - x\n  - null\n"
+>> emit(json.List([])) == "[]\n"
+>> emit(json.Text("no")) == "no\n"
+>> emit(json.Text("true")) == "\"true\"\n"
+>> emit(json.Text("a\nb")) == "\"a\\nb\"\n"
+rule emit(doc json.Value) Text
+    x = _inline(doc)
+    if x.is_hold
+        return x.or("") + "\n"
+    end
+    _block_lines(doc, 0).join("\n") + "\n"
+end
+
+rule _float_text(x Float) Text
+    t = Text(x)
+    if t.contains(".") or t.contains("e") or t.contains("E")
+        return t
+    end
+    t + ".0"
+end
+
+// one-line form of a scalar or empty collection; Absent for a non-empty list or map
+rule _inline(v json.Value) Text?
+    when v
+        json.Null => Hold("null")
+        json.Bool(b) => Hold(Text(b))
+        json.Int(n) => Hold(Text(n))
+        json.Float(x) => Hold(_float_text(x))
+        json.Text(t) => Hold(_text_form(t))
+        json.List(xs) => _inline_list(xs)
+        json.Map(m) => _inline_map(m)
+    end
+end
+
+rule _inline_list(xs [json.Value]) Text?
+    if xs.is_empty
+        return Hold("[]")
+    end
+    Absent
+end
+
+rule _inline_map(m {Text: json.Value}) Text?
+    if m.is_empty
+        return Hold("{}")
+    end
+    Absent
+end
+
+// lines of a non-empty list or map at the given indent
+rule _block_lines(v json.Value, ind Int) [Text]
+    pad = "".pad_start(ind, " ")
+    out = [Text]()
+    if v.as_map.is_hold
+        m = v.as_map.or({})
+        each k from m.keys
+            val = m.get(k).or(json.Null)
+            kt = _key_form(k)
+            x = _inline(val)
+            if x.is_hold
+                out.add(pad + kt + ": " + x.or(""))
+            else
+                out.add(pad + kt + ":")
+                sub = _block_lines(val, ind + 2)
+                out = out.concat(sub)
+            end
+        end
+    else
+        xs = v.as_list.or([])
+        each item from xs
+            x = _inline(item)
+            if x.is_hold
+                out.add(pad + "- " + x.or(""))
+            else
+                sub = _block_lines(item, ind + 2)
+                head = sub[0]
+                out.add(pad + "- " + _slice(head.chars, ind + 2, head.len))
+                each q from 1..sub.len
+                    out.add(sub[q])
+                end
+            end
+        end
+    end
+    out
+end
+
+// letters, digits and a few safe signs only; no leading or trailing space, no ": ", no " #"
+rule _lex_plain(t Text) Bool
+    cs = t.chars
+    n = cs.len
+    if n == 0
+        return false
+    end
+    c0 = cs[0]
+    if not (_alnum(c0) or c0 == "_" or c0 == "/" or c0 == "~" or c0 == ".")
+        return false
+    end
+    if t.starts_with("...")
+        return false
+    end
+    if cs[n - 1] == " " or cs[n - 1] == ":"
+        return false
+    end
+    each i from 0..n
+        c = cs[i]
+        if _alnum(c) or c in ["_", "-", ".", "/", "+", "(", ")", "=", ",", "@", "~", "%", "!", "?", "*", "&", "<", ">", "'", ";", " "]
+        else if c == ":"
+            if cs[i + 1] == " "
+                return false
+            end
+        else
+            return false
+        end
+    end
+    true
+end
+
+rule _text_form(t Text) Text
+    if _lex_plain(t) and _classify(t) == 0 and not (t in ["~", "null", "Null", "NULL", "true", "True", "TRUE", "false", "False", "FALSE"])
+        return t
+    end
+    _dq(t)
+end
+
+rule _key_form(t Text) Text
+    if _lex_plain(t)
+        return t
+    end
+    _dq(t)
+end
+
+rule _dq(t Text) Text
+    parts = ["\""]
+    del = _del()
+    each c from t.chars
+        if c == "\""
+            parts.add("\\\"")
+        else if c == "\\"
+            parts.add("\\\\")
+        else if c == "\n"
+            parts.add("\\n")
+        else if c == "\t"
+            parts.add("\\t")
+        else if c == "\r"
+            parts.add("\\r")
+        else if c < " " or c == del
+            code = Bytes(c)[0]
+            parts.add("\\x" + HEXD.chars[code div 16] + HEXD.chars[code % 16])
+        else if c > "~" and c in [_bom(), 133.char.or(""), 8232.char.or(""), 8233.char.or("")]
+            if c == _bom()
+                parts.add("\\uFEFF")
+            else if c == 133.char.or("")
+                parts.add("\\N")
+            else if c == 8232.char.or("")
+                parts.add("\\L")
+            else
+                parts.add("\\P")
+            end
+        else
+            parts.add(c)
+        end
+    end
+    parts.add("\"")
+    parts.join("")
+end

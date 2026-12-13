@@ -1,0 +1,116 @@
+// Block mappings and sequences, indentation, spec chapter 2 examples
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/yaml/tests/block.hua
+use yaml
+
+// parse and show: the value as JSON text, or the error kind and position
+rule p(t Text) Text
+    when yaml.parse(t)
+        Pass(v) => json.emit(v)
+        Fail(e) => kind(e)
+    end
+end
+
+rule kind(e yaml.Error) Text
+    when e
+        yaml.Syntax(l, c, m) => f"Syntax {l}:{c}"
+        yaml.Unsupported(l, c, w) => f"Unsupported {l}:{c}"
+        yaml.Duplicate(l, c, k) => f"Duplicate {l}:{c} {k}"
+        yaml.OutOfRange(l, c, w) => f"OutOfRange {l}:{c}"
+        yaml.TooLarge(l, c, w) => f"TooLarge {l}:{c}"
+    end
+end
+
+
+// block mappings
+>> p("a: 1") == "{\"a\":1}"
+>> p("a: 1\n") == "{\"a\":1}"
+>> p("a: 1\nb: 2\nc: 3") == "{\"a\":1,\"b\":2,\"c\":3}"
+>> p("a:\n  b: 1\n  c: 2\nd: 3") == "{\"a\":{\"b\":1,\"c\":2},\"d\":3}"
+>> p("a:\n  b:\n    c:\n      d: 1") == "{\"a\":{\"b\":{\"c\":{\"d\":1}}}}"
+>> p("a:\n    b: 1\n    c: 2\n") == "{\"a\":{\"b\":1,\"c\":2}}"
+>> p("a:\n b: 1\n c: 2") == "{\"a\":{\"b\":1,\"c\":2}}"
+>> p("a:\n  b: 1\nc:\n  d: 2") == "{\"a\":{\"b\":1},\"c\":{\"d\":2}}"
+>> p("a:\n  b: 1\n\n\n  c: 2\n") == "{\"a\":{\"b\":1,\"c\":2}}"
+>> p("a: 1\n\n\nb: 2") == "{\"a\":1,\"b\":2}"
+>> p("a: 1  \nb: 2   ") == "{\"a\":1,\"b\":2}"
+>> p("a:\nb:\nc:") == "{\"a\":null,\"b\":null,\"c\":null}"
+>> p("a:\n  b:\nc: 1") == "{\"a\":{\"b\":null},\"c\":1}"
+>> p("a:\n\n  b: 1") == "{\"a\":{\"b\":1}}"
+>> p("a: # c\n  b: 1") == "{\"a\":{\"b\":1}}"
+>> p("a:\n  # c\n  b: 1\n# d\n  c: 2\n") == "{\"a\":{\"b\":1,\"c\":2}}"
+>> p("# top\na: 1 # one\n# mid\nb: 2\n# end") == "{\"a\":1,\"b\":2}"
+>> p("  a: 1\n  b: 2") == "{\"a\":1,\"b\":2}"
+>> p("\n\na: 1") == "{\"a\":1}"
+>> p("a:\n  - x\n  - y\nb: z") == "{\"a\":[\"x\",\"y\"],\"b\":\"z\"}"
+>> p("a:\n- x\n- y\nb: z") == "{\"a\":[\"x\",\"y\"],\"b\":\"z\"}"
+>> p("a:\n- x\nb:\n- y") == "{\"a\":[\"x\"],\"b\":[\"y\"]}"
+>> p("a:\n  b:\n  - x\n  - y\n  c: 1") == "{\"a\":{\"b\":[\"x\",\"y\"],\"c\":1}}"
+>> p("a:\n  b:\n    - x\n  c: 1") == "{\"a\":{\"b\":[\"x\"],\"c\":1}}"
+>> p("k:\n  value") == "{\"k\":\"value\"}"
+>> p("k:\n  \"quoted\"") == "{\"k\":\"quoted\"}"
+>> p("k:\n  [1, 2]") == "{\"k\":[1,2]}"
+>> p("k:\n  {a: 1}") == "{\"k\":{\"a\":1}}"
+>> p("k:\n\n  1.5") == "{\"k\":1.5}"
+>> p("a: 1\r\nb:\r\n  c: 2\r\n") == "{\"a\":1,\"b\":{\"c\":2}}"
+>> p("﻿a: 1") == "{\"a\":1}"
+>> p("a: 1\nb: 2") == "{\"a\":1,\"b\":2}"
+>> p("a:\tb\nc:\t d") == "{\"a\":\"b\",\"c\":\"d\"}"
+>> p("a: {x: 1}\nb: [y]\nc: \"z\"\nd: 'w'\ne: 5\nf:") == "{\"a\":{\"x\":1},\"b\":[\"y\"],\"c\":\"z\",\"d\":\"w\",\"e\":5,\"f\":null}"
+>> p("outer:\n  inner: 1\nouter2:\n  inner: 2") == "{\"outer\":{\"inner\":1},\"outer2\":{\"inner\":2}}"
+>> p("a:\n  b: 1\nc:\n  b: 2") == "{\"a\":{\"b\":1},\"c\":{\"b\":2}}"
+>> p("a: 1\n  # indented comment\nb: 2") == "{\"a\":1,\"b\":2}"
+>> p("a:\n    # deep comment\n  b: 1") == "{\"a\":{\"b\":1}}"
+
+// block sequences
+>> p("- a") == "[\"a\"]"
+>> p("- a\n- b\n- c") == "[\"a\",\"b\",\"c\"]"
+>> p("-\n  a") == "[\"a\"]"
+>> p("- 1\n-\n- 3") == "[1,null,3]"
+>> p("- a  \n- b  ") == "[\"a\",\"b\"]"
+>> p("-   a\n-   b") == "[\"a\",\"b\"]"
+>> p("- - a\n  - b\n- - c") == "[[\"a\",\"b\"],[\"c\"]]"
+>> p("- - - a") == "[[[\"a\"]]]"
+>> p("-\n  - a\n  - b\n-\n  - c") == "[[\"a\",\"b\"],[\"c\"]]"
+>> p("- a: 1\n  b: 2\n- c: 3") == "[{\"a\":1,\"b\":2},{\"c\":3}]"
+>> p("- a: 1\n- b: 2") == "[{\"a\":1},{\"b\":2}]"
+>> p("-\n  a: 1\n  b: 2\n-\n  c: 3") == "[{\"a\":1,\"b\":2},{\"c\":3}]"
+>> p("- name: x\n  tags:\n    - p\n    - q\n  size: 3\n- name: y\n  tags: []\n  size: 4") == "[{\"name\":\"x\",\"tags\":[\"p\",\"q\"],\"size\":3},{\"name\":\"y\",\"tags\":[],\"size\":4}]"
+>> p("- name: x\n  tags:\n  - p\n  - q\n  size: 3") == "[{\"name\":\"x\",\"tags\":[\"p\",\"q\"],\"size\":3}]"
+>> p("- a: 1\n  b:\n    c: 2\n  d: 3") == "[{\"a\":1,\"b\":{\"c\":2},\"d\":3}]"
+>> p("- - a: 1\n    b: 2\n  - c") == "[[{\"a\":1,\"b\":2},\"c\"]]"
+>> p("  - a\n  - b") == "[\"a\",\"b\"]"
+>> p("- a\n\n- b\n\n\n- c") == "[\"a\",\"b\",\"c\"]"
+>> p("- a # one\n# between\n- b") == "[\"a\",\"b\"]"
+>> p("- [1, 2]\n- {a: 1}\n- \"q\"\n- 'r'\n- s") == "[[1,2],{\"a\":1},\"q\",\"r\",\"s\"]"
+>> p("-\t a") == "[\"a\"]"
+>> p("- ") == "[null]"
+>> p("-") == "[null]"
+>> p("- -") == "[[null]]"
+>> p("- - -\n  - x") == "[[[null],\"x\"]]"
+>> p("- |\n  text\n- >\n  folded") == "[\"text\\n\",\"folded\\n\"]"
+>> p("- a: |\n    t\n  b: 1") == "[{\"a\":\"t\\n\",\"b\":1}]"
+>> p("a:\n  - b:\n      - c\n    d: 1\n  - e") == "{\"a\":[{\"b\":[\"c\"],\"d\":1},\"e\"]}"
+>> p("- key: v\n  list:\n  - 1\n  - 2\n- key: w") == "[{\"key\":\"v\",\"list\":[1,2]},{\"key\":\"w\"}]"
+
+// spec chapter 2 examples (hand copied)
+>> p("- Mark McGwire\n- Sammy Sosa\n- Ken Griffey\n") == "[\"Mark McGwire\",\"Sammy Sosa\",\"Ken Griffey\"]"
+>> p("hr:  65    # Home runs\navg: 0.278 # Batting average\nrbi: 147   # Runs Batted In\n") == "{\"hr\":65,\"avg\":0.278,\"rbi\":147}"
+>> p("american:\n  - Boston Red Sox\n  - Detroit Tigers\n  - New York Yankees\nnational:\n  - New York Mets\n  - Chicago Cubs\n  - Atlanta Braves\n") == "{\"american\":[\"Boston Red Sox\",\"Detroit Tigers\",\"New York Yankees\"],\"national\":[\"New York Mets\",\"Chicago Cubs\",\"Atlanta Braves\"]}"
+>> p("-\n  name: Mark McGwire\n  hr:   65\n  avg:  0.278\n-\n  name: Sammy Sosa\n  hr:   63\n  avg:  0.288\n") == "[{\"name\":\"Mark McGwire\",\"hr\":65,\"avg\":0.278},{\"name\":\"Sammy Sosa\",\"hr\":63,\"avg\":0.288}]"
+>> p("- [name        , hr, avg  ]\n- [Mark McGwire, 65, 0.278]\n- [Sammy Sosa  , 63, 0.288]\n") == "[[\"name\",\"hr\",\"avg\"],[\"Mark McGwire\",65,0.278],[\"Sammy Sosa\",63,0.288]]"
+>> p("Mark McGwire: {hr: 65, avg: 0.278}\nSammy Sosa: {\n    hr: 63,\n    avg: 0.288\n  }\n") == "{\"Mark McGwire\":{\"hr\":65,\"avg\":0.278},\"Sammy Sosa\":{\"hr\":63,\"avg\":0.288}}"
+>> p("---\nhr:\n  - Mark McGwire\n  # Following node labeled SS\n  - Sammy Sosa\nrbi:\n  - Sammy Sosa\n  - Ken Griffey\n") == "{\"hr\":[\"Mark McGwire\",\"Sammy Sosa\"],\"rbi\":[\"Sammy Sosa\",\"Ken Griffey\"]}"
+>> p("---\ntime: 20:03:20\nplayer: Sammy Sosa\naction: strike (miss)\n") == "{\"time\":\"20:03:20\",\"player\":\"Sammy Sosa\",\"action\":\"strike (miss)\"}"
+>> p("# Ranking of 1998 home runs\n---\n- Mark McGwire\n- Sammy Sosa\n- Ken Griffey\n\n# Team ranking\n---\n- Chicago Cubs\n- St Louis Cardinals\n") == "Syntax 8:1"
+>> p("--- |\n  \\//||\\/||\n  // ||  ||__\n") == "\"\\\\//||\\\\/||\\n// ||  ||__\\n\""
+>> p("--- >\n  Mark McGwire's\n  year was crippled\n  by a knee injury.\n") == "\"Mark McGwire's year was crippled by a knee injury.\\n\""
+>> p("name: Mark McGwire\naccomplishment: >\n  Mark set a major league\n  home run record in 1998.\nstats: |\n  65 Home Runs\n  0.278 Batting Average\n") == "{\"name\":\"Mark McGwire\",\"accomplishment\":\"Mark set a major league home run record in 1998.\\n\",\"stats\":\"65 Home Runs\\n0.278 Batting Average\\n\"}"
+>> p("unicode: \"Sosa did fine.\\u263A\"\ncontrol: \"\\b1998\\t1999\\t2000\\n\"\nhex esc: \"\\x0d\\x0a is \\r\\n\"\n\nsingle: '\"Howdy!\" he cried.'\nquoted: ' # Not a ''comment''.'\ntie-fighter: '|\\-*-/|'\n") == "{\"unicode\":\"Sosa did fine.☺\",\"control\":\"\\u00081998\\t1999\\t2000\\n\",\"hex esc\":\"\\r\\n is \\r\\n\",\"single\":\"\\\"Howdy!\\\" he cried.\",\"quoted\":\" # Not a 'comment'.\",\"tie-fighter\":\"|\\\\-*-/|\"}"
+>> p("canonical: 12345\ndecimal: +12345\noctal: 0o14\nhexadecimal: 0xC\n") == "{\"canonical\":12345,\"decimal\":12345,\"octal\":12,\"hexadecimal\":12}"
+>> p("canonical: 1.23015e+3\nexponential: 12.3015e+02\nfixed: 1230.15\n") == "{\"canonical\":1230.15,\"exponential\":1230.15,\"fixed\":1230.15}"
+>> p("null:\nbooleans: [ true, false ]\nstring: '012345'\n") == "{\"null\":null,\"booleans\":[true,false],\"string\":\"012345\"}"
+>> p("---\nnot-date: !!str 2002-04-28\n") == "Unsupported 2:11"
+>> p("---\n# Products purchased\n- item    : Super Hoop\n  quantity: 1\n- item    : Basketball\n  quantity: 4\n- item    : Big Shoes\n  quantity: 1\n") == "[{\"item\":\"Super Hoop\",\"quantity\":1},{\"item\":\"Basketball\",\"quantity\":4},{\"item\":\"Big Shoes\",\"quantity\":1}]"
+>> p("# Ordered maps\n--- \nSammy Sosa: 63\nMark McGwire: 70\n") == "{\"Sammy Sosa\":63,\"Mark McGwire\":70}"
+>> p("---\nXXX: >\n  Fred\n  Barney\n\n  Wilma\n") == "{\"XXX\":\"Fred Barney\\nWilma\\n\"}"
+>> p("plain:\n  This unquoted scalar\n  spans many lines.\n") == "Unsupported 3:3"

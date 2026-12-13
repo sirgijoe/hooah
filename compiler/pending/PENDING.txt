@@ -1,0 +1,10 @@
+# A10 and A11 pending fixtures (fail today, pass once the fixes land). Format: <class><TAB><path><TAB><text>.
+# A12 and A13 pending fixtures (FINISH-PLAN section 2A). Pending: these fail until the fixes land.
+# Pending fixtures for plan items A7 and A8 (FINISH-PLAN section 2, table A). Format: <class><TAB><path><TAB><expected text>.
+# Not in compiler/tests/MANIFEST.txt; the reject and pass lines run once the fixes land.
+# Pending fixtures for finish-plan items B1, B2, B4, B7 (tests that fail until the fix lands).
+pass	compiler/pending/B1/or_lazy_default.hua	2 examples: 2 passed
+pass	compiler/pending/B2/deep_recursion.hua	recursion
+pass	compiler/pending/B4/fs_fake_bytes.hua	1 examples: 1 passed
+reject	compiler/pending/B7/entry.hua	needs hua
+support	compiler/pending/B7/shipped/newer/newer.hua

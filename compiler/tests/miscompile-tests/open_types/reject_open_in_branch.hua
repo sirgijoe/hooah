@@ -1,0 +1,9 @@
+// A9 reject: an empty list made inside an `if` branch and never filled stays open there.
+rule f(c Bool) Int
+    n = 0
+    if c
+        tmp = []
+        n = tmp.len
+    end
+    n
+end

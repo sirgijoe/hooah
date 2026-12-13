@@ -1,0 +1,14 @@
+// A14 reject: two side-effecting calls as the bounds of a slice. Their order is unspecified today; after A14 this must be a compile error.
+rule note(out io.Out, t Text, v Int) Int
+    out.print(t)
+    v
+end
+
+rule _slice_bounds() Text
+    out = io.fake_out()
+    ys = [1, 2, 3, 4, 5]
+    zs = ys[note(out, "a", 1)..note(out, "b", 3)]
+    out.printed.join(",")
+end
+
+>> _slice_bounds() == "a,b"

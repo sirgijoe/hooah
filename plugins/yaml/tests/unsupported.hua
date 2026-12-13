@@ -1,0 +1,136 @@
+// Constructs outside the supported subset: each is a typed Unsupported error
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/yaml/tests/unsupported.hua
+use yaml
+
+// parse and show: the value as JSON text, or the error kind and position
+rule p(t Text) Text
+    when yaml.parse(t)
+        Pass(v) => json.emit(v)
+        Fail(e) => kind(e)
+    end
+end
+
+rule kind(e yaml.Error) Text
+    when e
+        yaml.Syntax(l, c, m) => f"Syntax {l}:{c}"
+        yaml.Unsupported(l, c, w) => f"Unsupported {l}:{c}"
+        yaml.Duplicate(l, c, k) => f"Duplicate {l}:{c} {k}"
+        yaml.OutOfRange(l, c, w) => f"OutOfRange {l}:{c}"
+        yaml.TooLarge(l, c, w) => f"TooLarge {l}:{c}"
+    end
+end
+
+
+// anchors
+>> p("a: &x 1") == "Unsupported 1:4"
+>> p("&x a: 1") == "Unsupported 1:1"
+>> p("- &x a") == "Unsupported 1:3"
+>> p("&x\na: 1") == "Unsupported 1:1"
+>> p("[&a 1]") == "Unsupported 1:2"
+>> p("{a: &b 1}") == "Unsupported 1:5"
+>> p("--- &a x") == "Unsupported 1:5"
+>> p("a: &x\n  b: 1") == "Unsupported 1:4"
+>> p("a: &anchor [1, 2]") == "Unsupported 1:4"
+>> p("&a [x]") == "Unsupported 1:1"
+>> p("- &a\n  - b") == "Unsupported 1:3"
+>> p("{&k a: 1}") == "Unsupported 1:2"
+>> p("a: 1\n&x b: 2") == "Unsupported 2:1"
+>> p("a: &x 1\nb: *x") == "Unsupported 1:4"
+>> p("lol1: &a [\"lol\",\"lol\"]\nlol2: &b [*a,*a]\n") == "Unsupported 1:7"
+
+// aliases
+>> p("*a") == "Unsupported 1:1"
+>> p("a: *b") == "Unsupported 1:4"
+>> p("- *x") == "Unsupported 1:3"
+>> p("[*a]") == "Unsupported 1:2"
+>> p("{a: *b}") == "Unsupported 1:5"
+>> p("*a : 1") == "Unsupported 1:1"
+>> p("a: [*x, *y]") == "Unsupported 1:5"
+>> p("- a\n- *a") == "Unsupported 2:3"
+
+// merge keys
+>> p("<<: {a: 1}") == "Unsupported 1:1"
+>> p("base: {a: 1}\nx:\n  <<: {b: 2}") == "Unsupported 3:3"
+>> p("{<<: {a: 1}}") == "Unsupported 1:2"
+>> p("<<: *base") == "Unsupported 1:1"
+>> p("- <<: {a: 1}") == "Unsupported 1:3"
+>> p("\"<<\": 1") == "{\"<<\":1}"
+>> p("'<<': 1") == "{\"<<\":1}"
+>> p("a: <<") == "{\"a\":\"<<\"}"
+>> p("<<x: 1") == "{\"<<x\":1}"
+>> p("x<<: 1") == "{\"x<<\":1}"
+
+// tags
+>> p("!x a") == "Unsupported 1:1"
+>> p("a: !!str 1") == "Unsupported 1:4"
+>> p("!!map {}") == "Unsupported 1:1"
+>> p("- !t x") == "Unsupported 1:3"
+>> p("[!a b]") == "Unsupported 1:2"
+>> p("{a: !b c}") == "Unsupported 1:5"
+>> p("--- !t\na") == "Unsupported 1:5"
+>> p("a: !<tag:yaml.org,2002:str> x") == "Unsupported 1:4"
+>> p("a: !!binary |\n  R0lG") == "Unsupported 1:4"
+>> p("!!set\n? a") == "Unsupported 1:1"
+>> p("%TAG ! tag:example.com,2000:\n---\na") == "Unsupported 1:1"
+>> p("%TAG !e! tag:e.com,2000:app/\n---\n!e!foo x") == "Unsupported 1:1"
+>> p("a: 1\n!x b: 2") == "Unsupported 2:1"
+>> p("not-date: !!str 2002-04-28") == "Unsupported 1:11"
+
+// directives
+>> p("%YAML 1.1\n---\na") == "Unsupported 1:1"
+>> p("%YAML 1.3\n---\na") == "Unsupported 1:1"
+>> p("%FOO bar\n---\na") == "Unsupported 1:1"
+>> p("%YAML 1.2\n---\na: 1") == "{\"a\":1}"
+>> p("%YAML 1.2\n# c\n---\n- x") == "[\"x\"]"
+>> p("%YAML 1.2 # c\n---\nx") == "\"x\""
+
+// complex keys
+>> p("? a\n: b") == "Unsupported 1:1"
+>> p("? [a, b]\n: c") == "Unsupported 1:1"
+>> p("[a, b]: c") == "Unsupported 1:1"
+>> p("{a: 1}: b") == "Unsupported 1:1"
+>> p("- ? a\n  : b") == "Unsupported 1:3"
+>> p("a: 1\n? b\n: 2") == "Unsupported 2:1"
+>> p("?\n  a\n: b") == "Unsupported 1:1"
+>> p("{? a: b}") == "Unsupported 1:2"
+>> p("{[a]: b}") == "Unsupported 1:2"
+>> p("{{a: 1}: b}") == "Unsupported 1:2"
+>> p("a: ? b") == "Unsupported 1:4"
+>> p("? |\n  block key\n: value") == "Unsupported 1:1"
+
+// multi-line plain and quoted scalars
+>> p("a: b\n  c") == "Unsupported 2:3"
+>> p("a: b\n  c\n  d") == "Unsupported 2:3"
+>> p("- a\n  b") == "Unsupported 2:3"
+>> p("a\nb") == "Unsupported 2:1"
+>> p("a:\n  b\n  c") == "Unsupported 3:3"
+>> p("a: \"b\n  c\"") == "Unsupported 1:4"
+>> p("a: 'b\n  c'") == "Unsupported 1:4"
+>> p("a: \"b \\\n  c\"") == "Unsupported 1:7"
+>> p("\"a\n\nb\"") == "Unsupported 1:1"
+>> p("k: [a\n  b]") == "Unsupported 1:6"
+>> p("k: {a: b\n  c}") == "Unsupported 1:9"
+>> p("a: b\n  # comment\n  c") == "Unsupported 3:3"
+>> p("key: word1\n  word2\nnext: 1") == "Unsupported 2:3"
+
+// flow single pairs, special floats, reserved starts
+>> p("[a: 1]") == "Unsupported 1:3"
+>> p("[\"a\": 1, b]") == "Unsupported 1:5"
+>> p("[a, b: c]") == "Unsupported 1:6"
+>> p(".inf") == "Unsupported 1:1"
+>> p("-.inf") == "Unsupported 1:1"
+>> p("+.INF") == "Unsupported 1:1"
+>> p(".nan") == "Unsupported 1:1"
+>> p(".NaN") == "Unsupported 1:1"
+>> p(".NAN") == "Unsupported 1:1"
+>> p("a: .inf") == "Unsupported 1:4"
+>> p("[.Inf]") == "Unsupported 1:2"
+>> p("{a: .nan}") == "Unsupported 1:5"
+>> p("\".inf\"") == "\".inf\""
+>> p("-.nan") == "\"-.nan\""
+>> p(".infinity") == "\".infinity\""
+>> p(".Nan") == "\".Nan\""
+>> p("[@a]") == "Unsupported 1:2"
+>> p("a: `b") == "Unsupported 1:4"
+>> p("{a: @b}") == "Unsupported 1:5"
+>> p("- `x") == "Unsupported 1:3"

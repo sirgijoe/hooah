@@ -1,0 +1,17 @@
+// A14 pass: the bound-first form of an index assignment works today: index and value are bound on their own lines.
+rule note(out io.Out, t Text, v Int) Int
+    out.print(t)
+    v
+end
+
+rule _index_bound() Text
+    out = io.fake_out()
+    xs = [0, 0, 0]
+    i = note(out, "i", 1)
+    v = note(out, "v", 5)
+    xs[i] = v
+    shown = out.printed.join(",")
+    f"{xs[1]} {shown}"
+end
+
+>> _index_bound() == "5 i,v"

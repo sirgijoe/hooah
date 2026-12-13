@@ -1,0 +1,7 @@
+rule mixed() [Float]
+    [9007199254740993, 2.5]
+end
+
+rule main(sys)
+    sys.out.print(mixed())
+end

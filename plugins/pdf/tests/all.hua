@@ -1,0 +1,934 @@
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins hua test plugins/pdf/tests/all.hua  (also runs the examples inside pdf.hua)
+// Structural checks on emitted bytes (written here, independent of the plugin), widths against the Adobe metrics,
+// escaping, wrapping, drawing operators and every error path.
+use pdf
+
+// ---- helpers: a structural validator for emitted PDFs --------------------------------------------------
+
+rule be(xs [Int]) Bytes
+    Bytes(xs).or(Bytes(""))
+end
+
+// index of pat inside xs at or after start, or -1
+rule find_seq(xs [Int], pat [Int], start Int) Int
+    i = start
+    while i + pat.len <= xs.len
+        ok = true
+        each k from 0..pat.len
+            if xs[i + k] != pat[k]
+                ok = false
+                break
+            end
+        end
+        if ok
+            return i
+        end
+        i = i + 1
+    end
+    -1
+end
+
+// the xref offsets of objects 1..N-1 plus the startxref value as the last item; empty list when the tail is broken
+rule offsets_of(b Bytes) [Int]
+    t = b[b.len - 40..b.len].as_text.or("")
+    if not t.ends_with("%%EOF\n")
+        return []
+    end
+    sx = Int(t.after("startxref\n").split("\n")[0]).or(-1)
+    if sx < 0 or sx >= b.len
+        return []
+    end
+    lines = b[sx..b.len].as_text.or("").split("\n")
+    n = Int(lines[1].after("0 ")).or(0)
+    out = []
+    each k from 1..n
+        out.add(Int(lines[2 + k][0..10]).or(-1))
+    end
+    out.add(sx)
+    out
+end
+
+// "" when the file is a well-formed PDF 1.4, else what is wrong
+rule check(b Bytes) Text
+    if b.len < 60 or b[0..9] != Bytes("%PDF-1.4\n")
+        return "bad header"
+    end
+    if b[9] != 37 or b[14] != 10
+        return "bad binary comment"
+    end
+    offs = offsets_of(b)
+    if offs.is_empty
+        return "bad tail"
+    end
+    sx = offs.last.or(0)
+    xt = b[sx..b.len].as_text.or("")
+    lines = xt.split("\n")
+    if lines[0] != "xref"
+        return "startxref does not point at xref"
+    end
+    n = Int(lines[1].after("0 ")).or(0)
+    if lines[2] != "0000000000 65535 f "
+        return "bad free entry"
+    end
+    if lines[2 + n] != "trailer"
+        return "no trailer after the entries"
+    end
+    if not lines[3 + n].contains(f"/Size {n} /Root 1 0 R")
+        return "bad trailer"
+    end
+    count = offs.len - 1
+    if count != n - 1
+        return "entry count differs from /Size"
+    end
+    each k from 1..n
+        e = lines[2 + k]
+        if e.len != 19 or not e.ends_with(" 00000 n ")
+            return f"entry {k} is not 20 bytes: {e}"
+        end
+        off = offs[k - 1]
+        hdr = Bytes(f"{k} 0 obj\n")
+        if b[off..off + hdr.len] != hdr
+            return f"offset of object {k} does not point at its header"
+        end
+        stop = offs[k]
+        if k == n - 1
+            stop = sx
+        end
+        if stop <= off
+            return f"object {k} offsets are not increasing"
+        end
+        r = b[off..stop]
+        if r[r.len - 7..r.len] != Bytes("endobj\n")
+            return f"object {k} does not end with endobj"
+        end
+        rl = r.to_list
+        si = find_seq(rl, [115, 116, 114, 101, 97, 109, 10], 0)
+        if si >= 0
+            head = be(rl[0..si]).as_text.or("")
+            len_text = head.after("/Length ")
+            ln = Int(len_text.split(" ")[0]).or(-1)
+            start = si + 7
+            if ln < 0 or start + ln > r.len
+                return f"object {k} has a bad /Length"
+            end
+            if r[start + ln..r.len] != Bytes("\nendstream\nendobj\n")
+                return f"object {k}: /Length {ln} does not match the stream"
+            end
+        end
+    end
+    ""
+end
+
+// ---- helpers: sample documents -------------------------------------------------------------------------
+
+rule pattern(n Int) Bytes
+    xs = []
+    each i from 0..n
+        xs.add((i * 7 + 3) % 256)
+    end
+    be(xs)
+end
+
+// a JPEG header with just enough structure for the parser: SOI, SOF with the given marker, precision, size, components
+rule jpeg_hdr(marker Int, prec Int, h Int, w Int, nc Int) Bytes
+    be([255, 216, 255, marker, 0, 17, prec, h div 256, h % 256, w div 256, w % 256, nc, 1, 34, 0, 2, 17, 1, 3, 17, 1, 255, 217])
+end
+
+rule build(kind Text) Bytes fails Text
+    d = pdf.new_doc()
+    if kind == "empty_page"
+        d = pdf.add_page(d, 100.0, 100.0)?
+    else if kind == "one"
+        d = pdf.add_a4(d)?
+        d = pdf.text(d, "Helvetica", 12.0, 72.0, 700.0, "Hello (world)")?
+    else if kind == "two"
+        d = pdf.add_a4(d)?
+        d = pdf.text(d, "Helvetica", 12.0, 72.0, 700.0, "one")?
+        d = pdf.add_letter(d)?
+        d = pdf.text(d, "Times-Roman", 10.0, 72.0, 700.0, "two")?
+        d = pdf.text(d, "Helvetica", 10.0, 72.0, 680.0, "again")?
+    else if kind == "fonts14"
+        d = pdf.add_page(d, 300.0, 400.0)?
+        y = 380.0
+        each f from pdf.font_names()
+            d = pdf.text(d, f, 10.0, 10.0, y, "ABC abc 123")?
+            y = y - 20.0
+        end
+    else if kind == "jpeg"
+        d = pdf.add_page(d, 300.0, 400.0)?
+        d = pdf.add_jpeg(d, jpeg_hdr(192, 8, 30, 40, 3))?
+        d = pdf.draw_image(d, pdf.last_image(d), 10.0, 10.0, 80.0, 60.0)?
+    else if kind == "rgb_small"
+        d = pdf.add_page(d, 300.0, 400.0)?
+        d = pdf.add_rgb(d, 2, 2, pattern(12))?
+        d = pdf.draw_image(d, 0, 10.0, 10.0, 50.0, 50.0)?
+    else if kind == "rgb_two_blocks"
+        d = pdf.add_page(d, 300.0, 400.0)?
+        d = pdf.add_rgb(d, 150, 150, pattern(67500))?
+        d = pdf.draw_image(d, 0, 10.0, 10.0, 150.0, 150.0)?
+    else if kind == "rgb_exact"
+        d = pdf.add_page(d, 300.0, 400.0)?
+        d = pdf.add_rgb(d, 21845, 1, pattern(65535))?
+        d = pdf.draw_image(d, 0, 10.0, 10.0, 150.0, 10.0)?
+    else if kind == "gray_exact"
+        d = pdf.add_page(d, 300.0, 400.0)?
+        d = pdf.add_gray(d, 255, 257, pattern(65535))?
+        d = pdf.draw_image(d, 0, 10.0, 10.0, 100.0, 100.0)?
+    else if kind == "gray_over"
+        d = pdf.add_page(d, 300.0, 400.0)?
+        d = pdf.add_gray(d, 256, 256, pattern(65536))?
+        d = pdf.draw_image(d, 0, 10.0, 10.0, 100.0, 100.0)?
+    else if kind == "wikipedia"
+        d = pdf.add_page(d, 300.0, 400.0)?
+        d = pdf.add_rgb(d, 3, 1, Bytes("Wikipedia"))?
+        d = pdf.draw_image(d, 0, 10.0, 10.0, 30.0, 10.0)?
+    else if kind == "unused_image"
+        d = pdf.add_page(d, 300.0, 400.0)?
+        d = pdf.add_gray(d, 1, 1, be([200]))?
+    else if kind == "image_twice"
+        d = pdf.add_page(d, 300.0, 400.0)?
+        d = pdf.add_gray(d, 1, 1, be([200]))?
+        d = pdf.draw_image(d, 0, 10.0, 10.0, 30.0, 10.0)?
+        d = pdf.draw_image(d, 0, 50.0, 10.0, 30.0, 10.0)?
+    else if kind == "images_mixed"
+        d = pdf.add_page(d, 300.0, 400.0)?
+        d = pdf.text(d, "Courier", 9.0, 5.0, 5.0, "x")?
+        d = pdf.add_jpeg(d, jpeg_hdr(194, 8, 10, 10, 1))?
+        d = pdf.add_rgb(d, 1, 1, be([1, 2, 3]))?
+        d = pdf.draw_image(d, 1, 10.0, 10.0, 30.0, 10.0)?
+        d = pdf.add_page(d, 300.0, 400.0)?
+        d = pdf.draw_image(d, 0, 10.0, 10.0, 30.0, 10.0)?
+        d = pdf.draw_image(d, 1, 50.0, 10.0, 30.0, 10.0)?
+    else if kind == "info"
+        d = pdf.set_title(d, "Sample (x) \\ y")?
+        d = pdf.set_author(d, "José")?
+        d = pdf.add_a4(d)?
+    else if kind == "shapes"
+        d = pdf.add_page(d, 300.0, 400.0)?
+        d = pdf.set_stroke_rgb(d, 0.0, 0.0, 1.0)?
+        d = pdf.set_fill_gray(d, 0.9)?
+        d = pdf.set_line_width(d, 2.5)?
+        d = pdf.line(d, 10.0, 10.0, 200.0, 10.0)?
+        d = pdf.rect(d, 10.0, 20.0, 50.0, 30.0)?
+        d = pdf.fill_rect(d, 70.0, 20.0, 50.0, 30.0)?
+        d = pdf.fill_stroke_rect(d, 130.0, 20.0, 50.0, 30.0)?
+    else if kind == "many_pages"
+        each k from 0..25
+            d = pdf.add_a4(d)?
+            d = pdf.text(d, "Helvetica", 12.0, 72.0, 700.0, f"page {k}")?
+        end
+    else if kind == "latin1"
+        d = pdf.add_page(d, 300.0, 400.0)?
+        d = pdf.text(d, "Helvetica", 10.0, 10.0, 10.0, "àéîõü € “q” — •")?
+    end
+    pdf.emit(d)
+end
+
+// "" when the emitted file is well formed
+rule verdict(kind Text) Text
+    r = build(kind)
+    when r
+        Pass(b) => check(b)
+        Fail(e) => f"build failed: {e}"
+    end
+end
+
+// the whole file after the binary comment as Text, with every byte that is not printable ASCII (or a line feed) shown as ?
+rule body(kind Text) Text
+    r = build(kind)
+    when r
+        Pass(b) => lossy(b[15..b.len])
+        Fail(e) => f"build failed: {e}"
+    end
+end
+
+rule lossy(b Bytes) Text
+    xs = b.to_list
+    each i from 0..xs.len
+        if (xs[i] < 32 and xs[i] != 10) or xs[i] > 126
+            xs[i] = 63
+        end
+    end
+    be(xs).as_text.or("NOT TEXT")
+end
+
+rule size_of(kind Text) Int
+    r = build(kind)
+    when r
+        Pass(b) => b.len
+        Fail(e) => -1
+    end
+end
+
+// the raw stream data of object number num in a built file
+rule stream_of(kind Text, num Int) Bytes fails Text
+    b = build(kind)?
+    offs = offsets_of(b)
+    off = offs[num - 1]
+    stop = offs[num]
+    r = b[off..stop]
+    rl = r.to_list
+    si = find_seq(rl, [115, 116, 114, 101, 97, 109, 10], 0)
+    head = be(rl[0..si]).as_text.or("")
+    ln = Int(head.after("/Length ").split(" ")[0]).or(0)
+    Pass(r[si + 7..si + 7 + ln])
+end
+
+rule adler(b Bytes) Int
+    s1 = 1
+    s2 = 0
+    each i from 0..b.len
+        s1 = (s1 + b[i]) % 65521
+        s2 = (s2 + s1) % 65521
+    end
+    s2 * 65536 + s1
+end
+
+// undo stored deflate blocks; "" payload and an error text when the stream is not what was promised
+rule inflate_ok(z Bytes, original Bytes) Text
+    zl = z.to_list
+    if zl[0] != 120 or zl[1] != 1
+        return "bad zlib header"
+    end
+    pos = 2
+    got = Bytes("")
+    blocks = 0
+    while true
+        fin = zl[pos]
+        n = zl[pos + 1] + 256 * zl[pos + 2]
+        nn = zl[pos + 3] + 256 * zl[pos + 4]
+        if n + nn != 65535
+            return "bad NLEN"
+        end
+        got = got.concat(z[pos + 5..pos + 5 + n])
+        pos = pos + 5 + n
+        blocks = blocks + 1
+        if fin == 1
+            break
+        end
+        if fin != 0
+            return "bad block header"
+        end
+    end
+    if pos + 4 != z.len
+        return "stream length is not blocks plus 4"
+    end
+    if got != original
+        return "payload differs"
+    end
+    ad = zl[pos] * 16777216 + zl[pos + 1] * 65536 + zl[pos + 2] * 256 + zl[pos + 3]
+    if ad != adler(original)
+        return "adler differs"
+    end
+    f"ok {blocks}"
+end
+
+rule flate_of(kind Text, num Int, original Bytes) Text
+    r = stream_of(kind, num)
+    when r
+        Pass(z) => inflate_ok(z, original)
+        Fail(e) => e
+    end
+end
+
+// ---- drawing operators on a 200 x 300 page -------------------------------------------------------------
+
+rule ops(kind Text, a Float, b Float, c Float, d Float) Text fails Text
+    doc = pdf.new_doc()
+    doc = pdf.add_page(doc, 200.0, 300.0)?
+    if kind == "line"
+        doc = pdf.line(doc, a, b, c, d)?
+    else if kind == "rect"
+        doc = pdf.rect(doc, a, b, c, d)?
+    else if kind == "fill"
+        doc = pdf.fill_rect(doc, a, b, c, d)?
+    else if kind == "fillstroke"
+        doc = pdf.fill_stroke_rect(doc, a, b, c, d)?
+    else if kind == "gray_f"
+        doc = pdf.set_fill_gray(doc, a)?
+    else if kind == "gray_s"
+        doc = pdf.set_stroke_gray(doc, a)?
+    else if kind == "rgb_f"
+        doc = pdf.set_fill_rgb(doc, a, b, c)?
+    else if kind == "rgb_s"
+        doc = pdf.set_stroke_rgb(doc, a, b, c)?
+    else if kind == "lw"
+        doc = pdf.set_line_width(doc, a)?
+    end
+    Pass(doc.pages[0].content)
+end
+
+rule op(kind Text, a Float, b Float, c Float, d Float) Text
+    r = ops(kind, a, b, c, d)
+    when r
+        Pass(t) => t
+        Fail(e) => e
+    end
+end
+
+rule tx_ops(font Text, size Float, x Float, y Float, s Text) Text fails Text
+    doc = pdf.new_doc()
+    doc = pdf.add_page(doc, 200.0, 300.0)?
+    doc = pdf.text(doc, font, size, x, y, s)?
+    Pass(doc.pages[0].content)
+end
+
+rule tx(font Text, size Float, x Float, y Float, s Text) Text
+    r = tx_ops(font, size, x, y, s)
+    when r
+        Pass(t) => t
+        Fail(e) => e
+    end
+end
+
+rule tw(font Text, s Text) Text
+    r = pdf.text_width_units(font, s)
+    when r
+        Pass(n) => Text(n)
+        Fail(e) => e
+    end
+end
+
+rule twf(font Text, size Float, s Text) Text
+    r = pdf.text_width(font, size, s)
+    when r
+        Pass(x) => x.fixed(3)
+        Fail(e) => e
+    end
+end
+
+rule wr(font Text, size Float, width Float, s Text) Text
+    r = pdf.wrap(font, size, width, s)
+    when r
+        Pass(lines) => lines.join("|")
+        Fail(e) => e
+    end
+end
+
+rule wn(font Text, size Float, width Float, s Text) Int
+    r = pdf.wrap(font, size, width, s)
+    when r
+        Pass(lines) => lines.len
+        Fail(e) => -1
+    end
+end
+
+// every line fits the width (a single character may overflow a too-narrow width)
+rule all_fit(font Text, size Float, width Float, s Text) Bool
+    r = pdf.wrap(font, size, width, s)
+    when r
+        Pass(lines) => fits(lines, font, size, width)
+        Fail(e) => false
+    end
+end
+
+rule fits(lines [Text], font Text, size Float, width Float) Bool
+    each ln from lines
+        w = pdf.text_width(font, size, ln).or(0.0)
+        if w > width and ln.len > 1
+            return false
+        end
+    end
+    true
+end
+
+// joining the lines with spaces gives back the words
+rule words_kept(font Text, size Float, width Float, s Text) Bool
+    r = pdf.wrap(font, size, width, s)
+    when r
+        Pass(lines) => lines.join(" ").replace(" ", "") == s.replace(" ", "")
+        Fail(e) => false
+    end
+end
+
+rule err(r Text) Text
+    r
+end
+
+rule doc_err(kind Text) Text
+    d = pdf.new_doc()
+    r = misuse(kind, d)
+    when r
+        Pass(x) => "no error"
+        Fail(e) => e
+    end
+end
+
+// calls that must fail, one per kind
+rule misuse(kind Text, d pdf.Doc) pdf.Doc fails Text
+    if kind == "text_no_page"
+        return pdf.text(d, "Helvetica", 12.0, 0.0, 0.0, "x")
+    end
+    if kind == "line_no_page"
+        return pdf.line(d, 0.0, 0.0, 1.0, 1.0)
+    end
+    if kind == "rect_no_page"
+        return pdf.rect(d, 0.0, 0.0, 1.0, 1.0)
+    end
+    if kind == "color_no_page"
+        return pdf.set_fill_gray(d, 0.5)
+    end
+    if kind == "page_small"
+        return pdf.add_page(d, 2.0, 100.0)
+    end
+    if kind == "page_big"
+        return pdf.add_page(d, 100.0, 14401.0)
+    end
+    if kind == "title_euro"
+        return pdf.set_title(d, "price €")
+    end
+    if kind == "author_cjk"
+        return pdf.set_author(d, "日")
+    end
+    p = pdf.add_page(d, 100.0, 100.0)?
+    if kind == "font_unknown"
+        return pdf.text(p, "Arial", 12.0, 0.0, 0.0, "x")
+    end
+    if kind == "font_size_zero"
+        return pdf.text(p, "Helvetica", 0.0, 0.0, 0.0, "x")
+    end
+    if kind == "font_size_neg"
+        return pdf.text(p, "Helvetica", -3.0, 0.0, 0.0, "x")
+    end
+    if kind == "text_newline"
+        return pdf.text(p, "Helvetica", 12.0, 0.0, 0.0, "a\nb")
+    end
+    if kind == "text_tab"
+        return pdf.text(p, "Helvetica", 12.0, 0.0, 0.0, "a\tb")
+    end
+    if kind == "text_cjk"
+        return pdf.text(p, "Helvetica", 12.0, 0.0, 0.0, "ok 日本")
+    end
+    if kind == "symbol_latin"
+        return pdf.text(p, "Symbol", 12.0, 0.0, 0.0, "é")
+    end
+    if kind == "x_huge"
+        return pdf.text(p, "Helvetica", 12.0, 2000000.0, 0.0, "x")
+    end
+    if kind == "gray_high"
+        return pdf.set_fill_gray(p, 1.5)
+    end
+    if kind == "rgb_low"
+        return pdf.set_stroke_rgb(p, 0.0, -0.1, 0.0)
+    end
+    if kind == "lw_neg"
+        return pdf.set_line_width(p, -1.0)
+    end
+    if kind == "rect_neg"
+        return pdf.fill_rect(p, 0.0, 0.0, -5.0, 5.0)
+    end
+    if kind == "img_none"
+        return pdf.draw_image(p, 0, 0.0, 0.0, 10.0, 10.0)
+    end
+    if kind == "jpeg_garbage"
+        return pdf.add_jpeg(p, Bytes("hello world, not a jpeg"))
+    end
+    if kind == "jpeg_empty"
+        return pdf.add_jpeg(p, Bytes(""))
+    end
+    if kind == "jpeg_cmyk"
+        return pdf.add_jpeg(p, jpeg_hdr(192, 8, 10, 10, 4))
+    end
+    if kind == "jpeg_12bit"
+        return pdf.add_jpeg(p, jpeg_hdr(193, 12, 10, 10, 3))
+    end
+    if kind == "jpeg_lossless"
+        return pdf.add_jpeg(p, jpeg_hdr(195, 8, 10, 10, 3))
+    end
+    if kind == "jpeg_zero"
+        return pdf.add_jpeg(p, jpeg_hdr(192, 8, 0, 10, 3))
+    end
+    if kind == "jpeg_nosof"
+        return pdf.add_jpeg(p, be([255, 216, 255, 218, 0, 4, 1, 2, 255, 217]))
+    end
+    if kind == "jpeg_cut"
+        return pdf.add_jpeg(p, be([255, 216, 255, 192, 0, 17, 8]))
+    end
+    if kind == "rgb_short"
+        return pdf.add_rgb(p, 2, 2, pattern(11))
+    end
+    if kind == "rgb_zero"
+        return pdf.add_rgb(p, 0, 2, pattern(0))
+    end
+    if kind == "gray_long"
+        return pdf.add_gray(p, 2, 2, pattern(5))
+    end
+    q = pdf.add_gray(p, 1, 1, be([1]))?
+    if kind == "img_bad_id"
+        return pdf.draw_image(q, 1, 0.0, 0.0, 10.0, 10.0)
+    end
+    if kind == "img_neg_id"
+        return pdf.draw_image(q, -1, 0.0, 0.0, 10.0, 10.0)
+    end
+    if kind == "img_zero_w"
+        return pdf.draw_image(q, 0, 0.0, 0.0, 0.0, 10.0)
+    end
+    Pass(q)
+end
+
+rule emit_err(kind Text) Text
+    d = pdf.new_doc()
+    if kind == "one_page"
+        d = pdf.add_page(d, 100.0, 100.0).or(d)
+    end
+    r = pdf.emit(d)
+    when r
+        Pass(b) => "ok"
+        Fail(e) => e
+    end
+end
+
+// ---- structure of emitted files ------------------------------------------------------------------------
+
+>> verdict("empty_page") == ""
+>> verdict("one") == ""
+>> verdict("two") == ""
+>> verdict("fonts14") == ""
+>> verdict("jpeg") == ""
+>> verdict("rgb_small") == ""
+>> verdict("rgb_two_blocks") == ""
+>> verdict("rgb_exact") == ""
+>> verdict("gray_exact") == ""
+>> verdict("gray_over") == ""
+>> verdict("wikipedia") == ""
+>> verdict("unused_image") == ""
+>> verdict("image_twice") == ""
+>> verdict("images_mixed") == ""
+>> verdict("info") == ""
+>> verdict("shapes") == ""
+>> verdict("many_pages") == ""
+>> verdict("latin1") == ""
+
+// the checker itself must reject broken files (so a passing verdict means something)
+rule broken(kind Text) Text
+    r = build("one")
+    when r
+        Pass(b) => check(mangle(b, kind))
+        Fail(e) => e
+    end
+end
+
+rule mangle(b Bytes, kind Text) Bytes
+    xs = b.to_list
+    if kind == "magic"
+        xs[5] = 50
+    else if kind == "offset"
+        // bump the last digit of the first xref entry
+        j = find_seq(xs, [32, 48, 48, 48, 48, 48, 32, 110, 32], 0)
+        xs[j - 1] = (xs[j - 1] - 48 + 1) % 10 + 48
+    else if kind == "eof"
+        xs[xs.len - 3] = 88
+    else if kind == "length"
+        i = find_seq(xs, [47, 76, 101, 110, 103, 116, 104, 32], 0)
+        xs[i + 8] = 57
+    else if kind == "startxref"
+        i = find_seq(xs, [115, 116, 97, 114, 116, 120, 114, 101, 102, 10], 0)
+        xs[i + 10] = 49
+    end
+    be(xs)
+end
+
+>> broken("none") == ""
+>> broken("magic") == "bad header"
+>> broken("offset") != ""
+>> broken("eof") == "bad tail"
+>> broken("length") != ""
+>> broken("startxref") != ""
+
+>> body("one").starts_with("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n")
+>> body("one").contains("<< /Type /Pages /Kids [5 0 R] /Count 1 >>")
+>> body("one").contains("/MediaBox [0 0 595.28 841.89]")
+>> body("one").contains("/BaseFont /Helvetica /Encoding /WinAnsiEncoding")
+>> body("one").contains("BT /F1 12 Tf 72 700 Td (Hello \\(world\\)) Tj ET\n")
+>> body("one").contains("/Font << /F1 4 0 R >>")
+>> body("one").contains("/Contents 6 0 R")
+>> body("one").contains("trailer\n<< /Size 7 /Root 1 0 R /Info 3 0 R >>\nstartxref\n")
+>> body("one").ends_with("\n%%EOF\n")
+>> body("one").contains("/Producer (Hooah pdf 0.1.0)")
+>> body("two").contains("/Kids [6 0 R 8 0 R] /Count 2")
+>> body("two").contains("/MediaBox [0 0 612 792]")
+>> body("two").contains("/Font << /F1 4 0 R >>")
+>> body("two").contains("/Font << /F1 4 0 R /F5 5 0 R >>")
+>> body("two").contains("/BaseFont /Times-Roman /Encoding /WinAnsiEncoding")
+>> body("empty_page").contains("<< /Length 0 >>\nstream\n\nendstream")
+>> body("fonts14").contains("/BaseFont /Symbol >>")
+>> body("fonts14").contains("/BaseFont /ZapfDingbats >>")
+>> body("fonts14").contains("/BaseFont /Courier-BoldOblique /Encoding /WinAnsiEncoding")
+>> body("fonts14").contains("/F14 17 0 R")
+>> body("fonts14").contains("/Size 20 ")
+>> body("info").contains("/Title (Sample \\(x\\) \\\\ y)")
+>> body("info").contains("/Author (Jos\\351)")
+>> body("latin1").contains("(\\340\\351\\356\\365\\374 \\200 \\223q\\224 \\227 \\225)")
+>> body("shapes").contains("0 0 1 RG\n0.9 g\n2.5 w\n10 10 m 200 10 l S\n10 20 50 30 re S\n70 20 50 30 re f\n130 20 50 30 re B\n")
+>> body("many_pages").contains("/Count 25")
+>> body("many_pages").contains("(page 24)")
+>> body("image_twice").contains("q 30 0 0 10 10 10 cm /Im1 Do Q\nq 30 0 0 10 50 10 cm /Im1 Do Q\n")
+>> body("unused_image").contains("/Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray")
+>> size_of("one") > 500
+>> size_of("one") == size_of("one")
+>> size_of("one") < size_of("two")
+>> size_of("many_pages") > size_of("two")
+>> emit_err("no_pages") == "pdf: the document has no pages; call add_page first"
+>> emit_err("one_page") == "ok"
+
+// ---- images --------------------------------------------------------------------------------------------
+
+>> flate_of("rgb_small", 4, pattern(12)) == "ok 1"
+>> flate_of("rgb_exact", 4, pattern(65535)) == "ok 1"
+>> flate_of("rgb_two_blocks", 4, pattern(67500)) == "ok 2"
+>> flate_of("gray_exact", 4, pattern(65535)) == "ok 1"
+>> flate_of("gray_over", 4, pattern(65536)) == "ok 2"
+>> flate_of("wikipedia", 4, Bytes("Wikipedia")) == "ok 1"
+>> adler(Bytes("Wikipedia")) == 300286872
+>> stream_of("wikipedia", 4).or(Bytes("")).to_list == [120, 1, 1, 9, 0, 246, 255, 87, 105, 107, 105, 112, 101, 100, 105, 97, 17, 230, 3, 152]
+>> stream_of("jpeg", 4).or(Bytes("")) == jpeg_hdr(192, 8, 30, 40, 3)
+
+// the dictionary text of an object that has a stream
+rule dict_of(kind Text, num Int) Text
+    b = build(kind).or(Bytes(""))
+    offs = offsets_of(b)
+    r = b[offs[num - 1]..offs[num]]
+    rl = r.to_list
+    si = find_seq(rl, [115, 116, 114, 101, 97, 109, 10], 0)
+    be(rl[0..si]).as_text.or("")
+end
+
+>> dict_of("jpeg", 4) == "4 0 obj\n<< /Type /XObject /Subtype /Image /Width 40 /Height 30 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length 23 >>\n"
+>> dict_of("images_mixed", 5).contains("/Width 10 /Height 10 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode")
+>> dict_of("images_mixed", 6).contains("/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length 14 >>")
+>> dict_of("gray_exact", 4).contains("/Width 255 /Height 257 /ColorSpace /DeviceGray")
+>> dict_of("rgb_small", 4).contains("/Filter /FlateDecode /Length 23 >>")
+>> dict_of("rgb_two_blocks", 4).contains("/Length 67516 >>")
+>> dict_of("rgb_exact", 4).contains("/Length 65546 >>")
+>> dict_of("gray_over", 4).contains("/Length 65552 >>")
+>> body("image_twice").contains("/XObject << /Im1 4 0 R >>")
+>> verdict("images_mixed") == ""
+
+// ---- widths against the Adobe metrics -----------------------------------------------------------------
+
+>> tw("Helvetica", "") == "0"
+>> tw("Helvetica", "Hello") == "2278"
+>> tw("Helvetica", "Hello, World!") == "5723"
+>> tw("Helvetica", "The quick brown fox jumps over the lazy dog") == "19786"
+>> tw("Helvetica", "(parentheses) \\ slash") == "9337"
+>> tw("Helvetica", "ÀÉÎÕÜ àéîõü ß ÿ") == "7559"
+>> tw("Helvetica", "€ “quoted” — – • … ™") == "9854"
+>> tw("Helvetica", "0123456789") == "5560"
+>> tw("Helvetica", "WAVE Typography") == "8503"
+>> tw("Helvetica", "iiiiiiii MMMMMMMM") == "8718"
+>> tw("Helvetica-Bold", "") == "0"
+>> tw("Helvetica-Bold", "Hello") == "2445"
+>> tw("Helvetica-Bold", "Hello, World!") == "6167"
+>> tw("Helvetica-Bold", "The quick brown fox jumps over the lazy dog") == "21394"
+>> tw("Helvetica-Bold", "(parentheses) \\ slash") == "9948"
+>> tw("Helvetica-Bold", "ÀÉÎÕÜ àéîõü ß ÿ") == "7780"
+>> tw("Helvetica-Bold", "€ “quoted” — – • … ™") == "10463"
+>> tw("Helvetica-Bold", "0123456789") == "5560"
+>> tw("Helvetica-Bold", "WAVE Typography") == "9001"
+>> tw("Helvetica-Bold", "iiiiiiii MMMMMMMM") == "9166"
+>> tw("Times-Roman", "") == "0"
+>> tw("Times-Roman", "Hello") == "2222"
+>> tw("Times-Roman", "Hello, World!") == "5610"
+>> tw("Times-Roman", "The quick brown fox jumps over the lazy dog") == "18275"
+>> tw("Times-Roman", "(parentheses) \\ slash") == "8109"
+>> tw("Times-Roman", "ÀÉÎÕÜ àéîõü ß ÿ") == "7026"
+>> tw("Times-Roman", "€ “quoted” — – • … ™") == "9440"
+>> tw("Times-Roman", "0123456789") == "5000"
+>> tw("Times-Roman", "WAVE Typography") == "8137"
+>> tw("Times-Roman", "iiiiiiii MMMMMMMM") == "9586"
+>> tw("Times-Bold", "") == "0"
+>> tw("Times-Bold", "Hello") == "2278"
+>> tw("Times-Bold", "Hello, World!") == "5889"
+>> tw("Times-Bold", "The quick brown fox jumps over the lazy dog") == "19334"
+>> tw("Times-Bold", "(parentheses) \\ slash") == "8611"
+>> tw("Times-Bold", "ÀÉÎÕÜ àéîõü ß ÿ") == "7362"
+>> tw("Times-Bold", "€ “quoted” — – • … ™") == "9795"
+>> tw("Times-Bold", "0123456789") == "5000"
+>> tw("Times-Bold", "WAVE Typography") == "8640"
+>> tw("Times-Bold", "iiiiiiii MMMMMMMM") == "10026"
+>> tw("Times-Italic", "") == "0"
+>> tw("Times-Italic", "Hello") == "2222"
+>> tw("Times-Italic", "Hello, World!") == "5555"
+>> tw("Times-Italic", "The quick brown fox jumps over the lazy dog") == "17943"
+>> tw("Times-Italic", "(parentheses) \\ slash") == "8277"
+>> tw("Times-Italic", "ÀÉÎÕÜ àéîõü ß ÿ") == "6915"
+>> tw("Times-Italic", "€ “quoted” — – • … ™") == "9442"
+>> tw("Times-Italic", "0123456789") == "5000"
+>> tw("Times-Italic", "WAVE Typography") == "7749"
+>> tw("Times-Italic", "iiiiiiii MMMMMMMM") == "9138"
+>> tw("Times-BoldItalic", "") == "0"
+>> tw("Times-BoldItalic", "Hello") == "2278"
+>> tw("Times-BoldItalic", "Hello, World!") == "5723"
+>> tw("Times-BoldItalic", "The quick brown fox jumps over the lazy dog") == "18501"
+>> tw("Times-BoldItalic", "(parentheses) \\ slash") == "8445"
+>> tw("Times-BoldItalic", "ÀÉÎÕÜ àéîõü ß ÿ") == "7139"
+>> tw("Times-BoldItalic", "€ “quoted” — – • … ™") == "9628"
+>> tw("Times-BoldItalic", "0123456789") == "5000"
+>> tw("Times-BoldItalic", "WAVE Typography") == "8084"
+>> tw("Times-BoldItalic", "iiiiiiii MMMMMMMM") == "9586"
+>> tw("Helvetica-Oblique", "Hello, World!") == "5723"
+>> tw("Helvetica-BoldOblique", "Hello, World!") == "6167"
+>> tw("Courier", "Hello, World!") == "7800"
+>> tw("Courier-Bold", "Hello, World!") == "7800"
+>> tw("Courier-Oblique", "Hello, World!") == "7800"
+>> tw("Courier-BoldOblique", "Hello, World!") == "7800"
+>> tw("Courier", "") == "0"
+>> tw("Courier", "iiiiiiiiii") == "6000"
+>> tw("Helvetica", "Hello") == "2278"
+>> tw("Times-Roman", "Hello") == "2222"
+>> tw("Arial", "x").starts_with("pdf: unknown font 'Arial'")
+>> tw("Symbol", "abc").starts_with("pdf: no width table for Symbol")
+>> tw("ZapfDingbats", "abc").starts_with("pdf: no width table for ZapfDingbats")
+>> tw("Helvetica", "日本").starts_with("pdf: character '日' at position 0 is not in WinAnsi")
+>> tw("Helvetica", "ab日").starts_with("pdf: character '日' at position 2")
+>> tw("Helvetica", "a\nb").starts_with("pdf: a line break or tab at position 1")
+>> twf("Helvetica", 10.0, "Hello") == "22.780"
+>> twf("Times-Roman", 12.0, "Hello") == "26.664"
+>> twf("Courier", 12.0, "abc") == "21.600"
+>> twf("Helvetica-Bold", 0.0, "abc") == "0.000"
+>> twf("Courier", 10.0, "x😀").starts_with("pdf: character")
+
+// ---- wrapping ------------------------------------------------------------------------------------------
+
+>> wr("Helvetica", 12.0, 100.0, "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs!") == "The quick brown|fox jumps over the|lazy dog. Pack my|box with five|dozen liquor jugs!"
+>> wr("Helvetica", 12.0, 200.0, "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs!") == "The quick brown fox jumps over the|lazy dog. Pack my box with five|dozen liquor jugs!"
+>> wr("Helvetica", 12.0, 60.0, "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs!") == "The quick|brown fox|jumps over|the lazy|dog. Pack|my box|with five|dozen|liquor jugs!"
+>> wr("Times-Roman", 11.0, 150.0, "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs!") == "The quick brown fox jumps over|the lazy dog. Pack my box with|five dozen liquor jugs!"
+>> wr("Times-Bold", 14.0, 120.0, "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs!") == "The quick brown|fox jumps over the|lazy dog. Pack my|box with five dozen|liquor jugs!"
+>> wr("Times-Italic", 10.0, 80.0, "Supercalifragilisticexpialidocious is long") == "Supercalifragilistic|expialidocious is|long"
+>> wr("Helvetica-Bold", 9.0, 45.0, "Antidisestablishmentarianism x") == "Antidisest|ablishmen|tarianism|x"
+>> wr("Helvetica", 12.0, 300.0, "Para one is here.\n\nPara two follows with more words than fit.") == "Para one is here.||Para two follows with more words than fit."
+>> wr("Times-Roman", 12.0, 95.5, "Café olé — “quoted” text (ok) wraps €5 well") == "Café olé —|“quoted” text (ok)|wraps €5 well"
+>> wr("Courier", 10.0, 30.0, "") == ""
+>> wn("Courier", 10.0, 30.0, "") == 1
+>> wr("Courier", 10.0, 30.0, "ab cd ef") == "ab cd|ef"
+>> wr("Courier", 10.0, 30.0, "abcde") == "abcde"
+>> wr("Courier", 10.0, 30.0, "abcdef") == "abcde|f"
+>> wr("Courier", 10.0, 30.0, "abc defgh") == "abc|defgh"
+>> wr("Courier", 10.0, 30.0, "a b c d e f") == "a b c|d e f"
+>> wr("Courier", 10.0, 30.0, "ab    cd") == "ab cd"
+>> wr("Courier", 10.0, 30.0, "  ab  ") == "ab"
+>> wr("Courier", 10.0, 30.0, "   ") == ""
+>> wr("Courier", 10.0, 30.0, "ab\ncd") == "ab|cd"
+>> wr("Courier", 10.0, 30.0, "ab\n\ncd") == "ab||cd"
+>> wr("Courier", 10.0, 30.0, "ab\r\ncd") == "ab|cd"
+>> wr("Courier", 10.0, 30.0, "ab\n") == "ab|"
+>> wr("Courier", 10.0, 30.0, "abcdefghijkl") == "abcde|fghij|kl"
+>> wr("Courier", 10.0, 30.0, "ab cdefghijk") == "ab|cdefg|hijk"
+>> wr("Courier", 10.0, 30.0, "abcde fghij") == "abcde|fghij"
+>> wr("Courier", 10.0, 3.0, "abc") == "a|b|c"
+>> wr("Courier", 10.0, 3.0, "ab cd") == "a|b|c|d"
+>> wr("Courier", 10.0, 1000.0, "one line only") == "one line only"
+>> wr("Courier", 20.0, 60.0, "ab cd ef") == "ab cd|ef"
+>> wr("Courier-Bold", 10.0, 30.0, "ab cd ef") == "ab cd|ef"
+>> wr("Helvetica", 12.0, 0.0, "x") == "pdf: wrap needs a size and a width above zero"
+>> wr("Helvetica", 0.0, 10.0, "x") == "pdf: wrap needs a size and a width above zero"
+>> wr("Helvetica", 12.0, -5.0, "x") == "pdf: wrap needs a size and a width above zero"
+>> wr("Nope", 12.0, 100.0, "x").starts_with("pdf: unknown font")
+>> wr("Symbol", 12.0, 100.0, "x").starts_with("pdf: no width table")
+>> wr("Helvetica", 12.0, 100.0, "ab 日本").starts_with("pdf: character '日'")
+>> all_fit("Helvetica", 12.0, 100.0, "The quick brown fox jumps over the lazy dog and runs away from here")
+>> all_fit("Times-Roman", 10.0, 55.0, "The quick brown fox jumps over the lazy dog and runs away from here")
+>> all_fit("Helvetica-Bold", 14.0, 70.0, "Pneumonoultramicroscopicsilicovolcanoconiosis is a long word")
+>> all_fit("Courier", 9.0, 40.0, "x yy zzz wwww vvvvv uuuuuu ttttttt ssssssss")
+>> words_kept("Helvetica", 12.0, 80.0, "The quick brown fox jumps over the lazy dog")
+>> words_kept("Times-Italic", 9.0, 33.0, "Pneumonoultramicroscopic words broken apart")
+>> wn("Helvetica", 12.0, 500.0, "The quick brown fox") == 1
+>> wn("Helvetica", 12.0, 50.0, "The quick brown fox") > 2
+
+// ---- text escaping and the content stream --------------------------------------------------------------
+
+>> tx("Helvetica", 12.0, 72.0, 700.0, "Hi") == "BT /F1 12 Tf 72 700 Td (Hi) Tj ET\n"
+>> tx("Helvetica", 12.0, 72.0, 700.0, "a(b)c") == "BT /F1 12 Tf 72 700 Td (a\\(b\\)c) Tj ET\n"
+>> tx("Helvetica", 12.0, 72.0, 700.0, "a\\b") == "BT /F1 12 Tf 72 700 Td (a\\\\b) Tj ET\n"
+>> tx("Helvetica", 12.0, 72.0, 700.0, "\\(") == "BT /F1 12 Tf 72 700 Td (\\\\\\() Tj ET\n"
+>> tx("Helvetica", 12.0, 72.0, 700.0, "((()))") == "BT /F1 12 Tf 72 700 Td (\\(\\(\\(\\)\\)\\)) Tj ET\n"
+>> tx("Helvetica", 12.0, 72.0, 700.0, "") == "BT /F1 12 Tf 72 700 Td () Tj ET\n"
+>> tx("Helvetica", 12.0, 72.0, 700.0, "café") == "BT /F1 12 Tf 72 700 Td (caf\\351) Tj ET\n"
+>> tx("Helvetica", 12.0, 72.0, 700.0, "€5") == "BT /F1 12 Tf 72 700 Td (\\2005) Tj ET\n"
+>> tx("Helvetica", 12.0, 72.0, 700.0, "ÿ") == "BT /F1 12 Tf 72 700 Td (\\377) Tj ET\n"
+>> tx("Helvetica", 12.0, 72.0, 700.0, " ") == "BT /F1 12 Tf 72 700 Td (\\240) Tj ET\n"
+>> tx("Times-Bold", 9.5, 10.25, 20.0, "x") == "BT /F6 9.5 Tf 10.25 20 Td (x) Tj ET\n"
+>> tx("Courier", 8.0, 0.0, 0.0, "x") == "BT /F9 8 Tf 0 0 Td (x) Tj ET\n"
+>> tx("ZapfDingbats", 8.0, 0.0, 0.0, "abc") == "BT /F14 8 Tf 0 0 Td (abc) Tj ET\n"
+>> tx("Symbol", 8.0, 0.0, 0.0, "a(b") == "BT /F13 8 Tf 0 0 Td (a\\(b) Tj ET\n"
+>> tx("Helvetica", 12.0, -5.5, -0.5, "x") == "BT /F1 12 Tf -5.5 -0.5 Td (x) Tj ET\n"
+>> tx("Helvetica", 12.0, 0.0004, 0.0005, "x") == "BT /F1 12 Tf 0 0.001 Td (x) Tj ET\n"
+>> tx("Helvetica", 12.0, 1.9996, -0.0001, "x") == "BT /F1 12 Tf 2 0 Td (x) Tj ET\n"
+>> tx("Helvetica", 12.0, 123456.789, 1000000.0, "x") == "BT /F1 12 Tf 123456.789 1000000 Td (x) Tj ET\n"
+>> tx("Helvetica", 12.0, 100.0, 0.1, "x") == "BT /F1 12 Tf 100 0.1 Td (x) Tj ET\n"
+
+// ---- drawing operators ---------------------------------------------------------------------------------
+
+>> op("line", 10.5, 20.25, 30.0, 40.0) == "10.5 20.25 m 30 40 l S\n"
+>> op("rect", 1.0, 2.0, 3.0, 4.0) == "1 2 3 4 re S\n"
+>> op("fill", 1.0, 2.0, 3.0, 4.0) == "1 2 3 4 re f\n"
+>> op("fillstroke", 1.0, 2.0, 3.0, 4.0) == "1 2 3 4 re B\n"
+>> op("rect", 0.0, 0.0, 0.0, 0.0) == "0 0 0 0 re S\n"
+>> op("gray_f", 0.5, 0.0, 0.0, 0.0) == "0.5 g\n"
+>> op("gray_s", 0.25, 0.0, 0.0, 0.0) == "0.25 G\n"
+>> op("gray_f", 0.0, 0.0, 0.0, 0.0) == "0 g\n"
+>> op("gray_f", 1.0, 0.0, 0.0, 0.0) == "1 g\n"
+>> op("rgb_f", 1.0, 0.5, 0.0, 0.0) == "1 0.5 0 rg\n"
+>> op("rgb_s", 0.1, 0.2, 0.3, 0.0) == "0.1 0.2 0.3 RG\n"
+>> op("lw", 2.5, 0.0, 0.0, 0.0) == "2.5 w\n"
+>> op("lw", 0.0, 0.0, 0.0, 0.0) == "0 w\n"
+>> op("gray_f", 1.5, 0.0, 0.0, 0.0) == "pdf: gray must be between 0.0 and 1.0"
+>> op("gray_s", -0.5, 0.0, 0.0, 0.0) == "pdf: gray must be between 0.0 and 1.0"
+>> op("rgb_f", 2.0, 0.0, 0.0, 0.0) == "pdf: red must be between 0.0 and 1.0"
+>> op("rgb_f", 0.0, 2.0, 0.0, 0.0) == "pdf: green must be between 0.0 and 1.0"
+>> op("rgb_s", 0.0, 0.0, 2.0, 0.0) == "pdf: blue must be between 0.0 and 1.0"
+>> op("lw", -1.0, 0.0, 0.0, 0.0) == "pdf: line width cannot be negative"
+>> op("rect", 0.0, 0.0, -1.0, 1.0) == "pdf: rectangle width and height cannot be negative"
+>> op("line", 0.0, 0.0, 5000000.0, 1.0).starts_with("pdf: number out of range")
+>> op("line", 0.0, -1000000.5, 1.0, 1.0).starts_with("pdf: number out of range")
+>> tx("Helvetica", 12.0, 0.0, 0.0, "a\nb").starts_with("pdf: a line break or tab")
+
+// ---- errors from the building calls --------------------------------------------------------------------
+
+>> doc_err("text_no_page") == "pdf: there is no page yet; call add_page first"
+>> doc_err("line_no_page") == "pdf: there is no page yet; call add_page first"
+>> doc_err("rect_no_page") == "pdf: there is no page yet; call add_page first"
+>> doc_err("color_no_page") == "pdf: there is no page yet; call add_page first"
+>> doc_err("page_small") == "pdf: page width and height must be between 3.0 and 14400.0 points"
+>> doc_err("page_big") == "pdf: page width and height must be between 3.0 and 14400.0 points"
+>> doc_err("title_euro").starts_with("pdf: document info takes ASCII and Latin-1 only")
+>> doc_err("author_cjk").starts_with("pdf: character '日'")
+>> doc_err("font_unknown").starts_with("pdf: unknown font 'Arial'")
+>> doc_err("font_size_zero") == "pdf: font size must be above 0.0 and at most 1000.0"
+>> doc_err("font_size_neg") == "pdf: font size must be above 0.0 and at most 1000.0"
+>> doc_err("text_newline").starts_with("pdf: a line break or tab at position 1")
+>> doc_err("text_tab").starts_with("pdf: a line break or tab at position 1")
+>> doc_err("text_cjk").starts_with("pdf: character '日' at position 3")
+>> doc_err("symbol_latin") == "pdf: Symbol and ZapfDingbats take ASCII text only (position 0)"
+>> doc_err("x_huge").starts_with("pdf: number out of range")
+>> doc_err("gray_high") == "pdf: gray must be between 0.0 and 1.0"
+>> doc_err("rgb_low") == "pdf: green must be between 0.0 and 1.0"
+>> doc_err("lw_neg") == "pdf: line width cannot be negative"
+>> doc_err("rect_neg") == "pdf: rectangle width and height cannot be negative"
+>> doc_err("img_none") == "pdf: there is no image number 0"
+>> doc_err("jpeg_garbage") == "pdf: not a JPEG (the data does not start with FF D8)"
+>> doc_err("jpeg_empty") == "pdf: not a JPEG (the data does not start with FF D8)"
+>> doc_err("jpeg_cmyk").starts_with("pdf: JPEG has 4 colour components")
+>> doc_err("jpeg_12bit") == "pdf: only 8-bit JPEG is supported, this one has 12 bits"
+>> doc_err("jpeg_lossless").starts_with("pdf: this JPEG type")
+>> doc_err("jpeg_zero") == "pdf: JPEG has a zero width or height"
+>> doc_err("jpeg_nosof") == "pdf: JPEG has no frame header before its image data"
+>> doc_err("jpeg_cut").starts_with("pdf: JPEG is truncated")
+>> doc_err("rgb_short") == "pdf: image data is 11 bytes but 2 x 2 x 3 needs 12"
+>> doc_err("rgb_zero") == "pdf: image width and height must be between 1 and 30000"
+>> doc_err("gray_long") == "pdf: image data is 5 bytes but 2 x 2 x 1 needs 4"
+>> doc_err("img_bad_id") == "pdf: there is no image number 1"
+>> doc_err("img_neg_id") == "pdf: there is no image number -1"
+>> doc_err("img_zero_w") == "pdf: image width and height must be above zero"
+
+// ---- small facts ---------------------------------------------------------------------------------------
+
+>> pdf.font_names().len == 14
+>> pdf.font_names().unique.len == 14
+>> pdf.page_count(pdf.new_doc()) == 0
+>> pdf.image_count(pdf.new_doc()) == 0
+>> pdf.last_image(pdf.new_doc()) == -1
+>> pdf.new_doc().title == ""
+>> pdf.encode_text("Courier", "x(y)").or("") == "(x\\(y\\))"
+>> pdf.encode_text("Courier", "x\ny").is_fail

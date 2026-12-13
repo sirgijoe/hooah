@@ -1,0 +1,8 @@
+// A9 pass: the typed empty list [Int]() is used with .concat.
+rule f() Int
+    xs = [Int]()
+    ys = xs.concat([1, 2])
+    ys.len
+end
+
+>> f() == 2

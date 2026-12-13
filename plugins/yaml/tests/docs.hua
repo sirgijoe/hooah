@@ -1,0 +1,132 @@
+// Documents, streams, comments, line endings
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/yaml/tests/docs.hua
+use yaml
+
+// parse_all: the documents as JSON texts joined with " | ", or the error kind and position
+rule pa(t Text) Text
+    when yaml.parse_all(t)
+        Pass(vs) => show(vs)
+        Fail(e) => kind(e)
+    end
+end
+
+rule show(vs [json.Value]) Text
+    out = [Text]()
+    each v from vs
+        out.add(json.emit(v))
+    end
+    f"{vs.len}: " + out.join(" | ")
+end
+
+rule p(t Text) Text
+    when yaml.parse(t)
+        Pass(v) => json.emit(v)
+        Fail(e) => kind(e)
+    end
+end
+
+rule kind(e yaml.Error) Text
+    when e
+        yaml.Syntax(l, c, m) => f"Syntax {l}:{c}"
+        yaml.Unsupported(l, c, w) => f"Unsupported {l}:{c}"
+        yaml.Duplicate(l, c, k) => f"Duplicate {l}:{c} {k}"
+        yaml.OutOfRange(l, c, w) => f"OutOfRange {l}:{c}"
+        yaml.TooLarge(l, c, w) => f"TooLarge {l}:{c}"
+    end
+end
+
+
+// streams
+>> pa("a: 1\n---\nb: 2\n") == "2: {\"a\":1} | {\"b\":2}"
+>> pa("---\na: 1\n---\nb: 2\n") == "2: {\"a\":1} | {\"b\":2}"
+>> pa("---\na\n...\n---\nb\n...\n") == "2: \"a\" | \"b\""
+>> pa("a\n...\n") == "1: \"a\""
+>> pa("---\n---\n---\nx") == "3: null | null | \"x\""
+>> pa("") == "0: "
+>> pa("\n\n") == "0: "
+>> pa("# only a comment\n") == "0: "
+>> pa("# c1\n\n# c2\n") == "0: "
+>> pa("---") == "1: null"
+>> pa("--- \n") == "1: null"
+>> pa("---\n...\n") == "1: null"
+>> pa("...\n") == "0: "
+>> pa("...\n...\n") == "0: "
+>> pa("a\n---\n") == "2: \"a\" | null"
+>> pa("- 1\n---\n- 2\n") == "2: [1] | [2]"
+>> pa("--- text\n--- [1]\n--- {a: 1}\n--- \"q\"\n") == "4: \"text\" | [1] | {\"a\":1} | \"q\""
+>> pa("--- |\n  lit\n--- >\n  fol\n  ded\n") == "2: \"lit\\n\" | \"fol ded\\n\""
+>> pa("# first\n---\na: 1\n# between\n---\nb: 2\n# last") == "2: {\"a\":1} | {\"b\":2}"
+>> pa("%YAML 1.2\n---\na\n...\n%YAML 1.2\n---\nb\n") == "2: \"a\" | \"b\""
+>> pa("a: 1\r\n---\r\nb: 2\r\n") == "2: {\"a\":1} | {\"b\":2}"
+>> pa("---\na: |\n  x\n---\nb: 1\n") == "2: {\"a\":\"x\\n\"} | {\"b\":1}"
+>> pa("a: 1\n--- # comment\nb: 2") == "2: {\"a\":1} | {\"b\":2}"
+>> pa("---\n- a\n- b\n...\n# trailing\n") == "1: [\"a\",\"b\"]"
+>> pa("... # c\n---\na") == "1: \"a\""
+>> pa("x: 1\n...x\n") == "Syntax 2:1"
+>> pa("a: 1\n--- b\n") == "2: {\"a\":1} | \"b\""
+>> pa("a\n---x\n") == "Unsupported 2:1"
+>> pa("a: 1\n---\n  b: 2\n") == "2: {\"a\":1} | {\"b\":2}"
+>> pa("---\na: 1\n  b: 2\n") == "Syntax 3:3"
+>> pa("---\na: [1,\n  2]\n---\nb\n") == "2: {\"a\":[1,2]} | \"b\""
+
+// one document with parse
+>> p("a: 1\n") == "{\"a\":1}"
+>> p("---\na: 1\n") == "{\"a\":1}"
+>> p("---\na: 1\n...\n") == "{\"a\":1}"
+>> p("a: 1\n...\n") == "{\"a\":1}"
+>> p("# c\n---\na: 1\n") == "{\"a\":1}"
+>> p("--- # c\na: 1\n") == "{\"a\":1}"
+>> p("") == "null"
+>> p("---") == "null"
+>> p("# c") == "null"
+>> p("a: 1\n---\nb: 2") == "Syntax 2:1"
+
+// comments
+>> p("a: 1 # c") == "{\"a\":1}"
+>> p("a: 1 #c") == "{\"a\":1}"
+>> p("a: 1\t# c") == "{\"a\":1}"
+>> p("a: 'x' # c") == "{\"a\":\"x\"}"
+>> p("a: \"x\" # c") == "{\"a\":\"x\"}"
+>> p("a: [1] # c") == "{\"a\":[1]}"
+>> p("a: {b: 1} # c") == "{\"a\":{\"b\":1}}"
+>> p("a: 1\n# c\nb: 2") == "{\"a\":1,\"b\":2}"
+>> p("a:\n# c\n  b: 1") == "{\"a\":{\"b\":1}}"
+>> p("a:\n  # c\nb: 1") == "{\"a\":null,\"b\":1}"
+>> p("- a\n# c\n- b") == "[\"a\",\"b\"]"
+>> p("-  # c\n  a") == "[\"a\"]"
+>> p("a: # c\n  - b") == "{\"a\":[\"b\"]}"
+>> p("#c\n#d\na: 1\n#e") == "{\"a\":1}"
+>> p("  # indented\na: 1") == "{\"a\":1}"
+>> p("a: b#c") == "{\"a\":\"b#c\"}"
+>> p("a: b #c") == "{\"a\":\"b\"}"
+>> p("a:#c") == "\"a:#c\""
+>> p("a: #c") == "{\"a\":null}"
+>> p("- #c\n- x") == "[null,\"x\"]"
+>> p("a: \"#c\"") == "{\"a\":\"#c\"}"
+>> p("a: '#c'") == "{\"a\":\"#c\"}"
+>> p("[a, #c\n b]") == "[\"a\",\"b\"]"
+>> p("[a #c\n]") == "[\"a\"]"
+>> p("{a: 1, #c\n b: 2}") == "{\"a\":1,\"b\":2}"
+>> p("a: |\n  #c\n  x\n") == "{\"a\":\"#c\\nx\\n\"}"
+>> p("a: 1 # c # d") == "{\"a\":1}"
+>> p("# --- not a marker\na: 1") == "{\"a\":1}"
+>> p("#") == "null"
+>> p("# \n# \n") == "null"
+>> p("a: 1\n    # deeper comment\n  # shallower comment\nb: 2") == "{\"a\":1,\"b\":2}"
+
+// line endings, BOM, blank lines
+>> p("a: 1\r\nb: [1,\r\n 2]\r\n") == "{\"a\":1,\"b\":[1,2]}"
+>> p("a: |\r\n  x\r\n  y\r\n") == "{\"a\":\"x\\ny\\n\"}"
+>> p("﻿- a") == "[\"a\"]"
+>> p("﻿---\na") == "\"a\""
+>> p("a: 1\n\n\n\n") == "{\"a\":1}"
+>> p("\n\n\na: 1\n\n") == "{\"a\":1}"
+>> p("a: 1\r\n\r\nb: 2") == "{\"a\":1,\"b\":2}"
+>> p("a: 1\n   \nb: 2") == "{\"a\":1,\"b\":2}"
+>> p("a: 1") == "{\"a\":1}"
+>> p("a: 1\n") == "{\"a\":1}"
+>> p("a: 1\r") == "Syntax 1:5"
+>> p("a: 1\rb: 2") == "Syntax 1:5"
+>> p("\r\n\r\na: 1") == "{\"a\":1}"
+>> p("a: 'x'\r\n") == "{\"a\":\"x\"}"
+>> p("- |\r\n  x\r\n- y\r\n") == "[\"x\\n\",\"y\"]"

@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "toml",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "toml"
+  ],
+  "fm": "FM-toml.md",
+  "fake": "",
+  "files": {
+    "toml.hua": "sha256:8ab04e61a357047f693676f72b30a868af3633fbb1e119ae43623d0cc73d99ba",
+    "FM-toml.md": "sha256:f35bed58e6a14bf540a3361e6b6eccbecb32260153e47bb0a2e594f86d9c4fae"
+  }
+}

@@ -1,0 +1,5 @@
+// one fault: a Float key read from a map whose keys are Int
+rule main(sys)
+    m = {1: "a", 2: "b"}
+    sys.out.print(m[2.5])
+end

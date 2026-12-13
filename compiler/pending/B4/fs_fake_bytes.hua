@@ -1,0 +1,19 @@
+// B4 (pending): fs.fake accepts Bytes values as seed data, and files.read_bytes reads them back unchanged.
+rule _raw() Bytes
+    Bytes([0, 255, 10]).or(Bytes(""))
+end
+
+rule _seeded() Text fails fs.Error
+    files = fs.fake({"a.bin": _raw()})
+    b = files.read_bytes("a.bin")?
+    if b != _raw()
+        return Pass("bytes changed")
+    end
+    Pass("bytes kept")
+end
+
+>> _seeded().is_pass
+
+rule main(sys)
+    sys.print("b4 ok")
+end

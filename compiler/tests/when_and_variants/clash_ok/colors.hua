@@ -1,0 +1,12 @@
+// Module for A10 pass: its variants have names no other used module declares.
+choice Color
+    Red
+    Green
+end
+
+rule color_label(c Color) Text
+    when c
+        Red => "red"
+        Green => "green"
+    end
+end

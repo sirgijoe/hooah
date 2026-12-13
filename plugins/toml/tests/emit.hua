@@ -1,0 +1,242 @@
+// toml tests: emit, the parse/emit laws, error messages. Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/toml/tests/emit.hua
+use toml
+
+rule out(v json.Value) Text
+    r = toml.emit(v)
+    when r
+        Pass(t) => t
+        Fail(e) => "ERR " + toml.message(e)
+    end
+end
+
+rule m(pairs {Text: json.Value}) json.Value
+    json.Map(pairs)
+end
+
+rule parsed(txt Text) json.Value
+    toml.parse(txt).or(json.Null)
+end
+
+// ---- emit: shapes ----
+>> out(m({})) == ""
+>> out(m({"a": json.Int(1)})) == "a = 1\n"
+>> out(m({"a": json.Int(-5), "b": json.Float(2.5), "c": json.Bool(false), "d": json.Text("x")})) == "a = -5\nb = 2.5\nc = false\nd = \"x\"\n"
+>> out(m({"f": json.Float(1.0)})) == "f = 1.0\n"
+>> out(m({"f": json.Float(0.1)})) == "f = 0.1\n"
+>> out(m({"f": json.Float(1000000.0)})) == "f = 1000000.0\n"
+>> out(m({"e": json.List([])})) == "e = []\n"
+>> out(m({"l": json.List([json.Int(1), json.Int(2)])})) == "l = [1, 2]\n"
+>> out(m({"l": json.List([json.Int(1), json.Text("a"), json.Bool(true)])})) == "l = [1, \"a\", true]\n"
+>> out(m({"l": json.List([json.List([json.Int(1)]), json.List([])])})) == "l = [[1], []]\n"
+>> out(m({"t": m({"x": json.Int(1)})})) == "[t]\nx = 1\n"
+>> out(m({"t": m({})})) == "[t]\n"
+>> out(m({"v": json.Int(1), "t": m({"x": json.Int(2)}), "w": json.Int(3)})) == "v = 1\nw = 3\n\n[t]\nx = 2\n"
+>> out(m({"a": m({"b": m({"c": json.Int(1)})})})) == "[a]\n\n[a.b]\nc = 1\n" or out(m({"a": m({"b": m({"c": json.Int(1)})})})) == "[a]\n\n[a.b]\nc = 1\n"
+>> out(m({"a": m({"b": m({"c": json.Int(1)})})})) == "[a]\n\n[a.b]\nc = 1\n"
+>> out(m({"p": json.List([m({"n": json.Int(1)}), m({"n": json.Int(2)})])})) == "[[p]]\nn = 1\n\n[[p]]\nn = 2\n"
+>> out(m({"p": json.List([m({}), m({"n": json.Int(1)})])})) == "[[p]]\n\n[[p]]\nn = 1\n"
+>> out(m({"x": json.Int(0), "p": json.List([m({"q": json.List([m({"z": json.Int(1)})])})])})) == "x = 0\n\n[[p]]\n\n[[p.q]]\nz = 1\n"
+>> out(m({"l": json.List([m({"a": json.Int(1)}), json.Int(2)])})) == "l = [{a = 1}, 2]\n"
+>> out(m({"l": json.List([json.List([m({"a": json.Int(1)})])])})) == "l = [[{a = 1}]]\n"
+>> out(m({"l": json.List([m({})])})) == "[[l]]\n"
+>> out(m({"l": json.List([m({"a": m({"b": json.Int(1)})})])})) == "[[l]]\n\n[l.a]\nb = 1\n"
+// dates read from a file are Text, so they are written back quoted
+>> out(parsed("d = 1979-05-27")) == "d = \"1979-05-27\"\n"
+// ---- emit: keys and strings ----
+>> out(m({"a-b_1": json.Int(1)})) == "a-b_1 = 1\n"
+>> out(m({"a b": json.Int(1)})) == "\"a b\" = 1\n"
+>> out(m({"a.b": json.Int(1)})) == "\"a.b\" = 1\n"
+>> out(m({"": json.Int(1)})) == "\"\" = 1\n"
+>> out(m({"é": json.Int(1)})) == "\"é\" = 1\n"
+>> out(m({"a.b": m({"c d": json.Int(1)})})) == "[\"a.b\"]\n\"c d\" = 1\n"
+>> out(m({"s": json.Text("")})) == "s = \"\"\n"
+>> out(m({"s": json.Text("q\"b\\n")})) == "s = \"q\\\"b\\\\n\"\n"
+>> out(m({"s": json.Text("l1\nl2\tt\rr")})) == "s = \"l1\\nl2\\tt\\rr\"\n"
+>> out(m({"s": json.Text("é😀")})) == "s = \"é😀\"\n"
+>> out(m({"s": json.Text("a" + 1.char.or("") + "b" + 31.char.or("") + 127.char.or(""))})) == "s = \"a\\u0001b\\u001F\\u007F\"\n"
+>> out(m({"s": json.Text("a" + 8.char.or("") + 12.char.or(""))})) == "s = \"a\\u0008\\u000C\"\n"
+>> out(m({"s": json.Text("# not a comment")})) == "s = \"# not a comment\"\n"
+// ---- emit: refusals ----
+>> out(m({"a": json.Null})) == "ERR cannot write TOML at a: null has no TOML form; remove the key"
+>> out(m({"s": json.List([m({"n": json.Int(1)}), m({"n": json.Null})])})) == "ERR cannot write TOML at s[1].n: null has no TOML form; remove the key"
+>> out(m({"s": json.List([json.Int(1), json.Null])})) == "ERR cannot write TOML at s[1]: null has no TOML form; remove the key"
+>> out(m({"a": m({"b": json.Null})})) == "ERR cannot write TOML at a.b: null has no TOML form; remove the key"
+>> out(json.Int(1)) == "ERR cannot write TOML at $: the top level must be a table (a map)"
+>> out(json.Null) == "ERR cannot write TOML at $: the top level must be a table (a map)"
+>> out(json.List([])) == "ERR cannot write TOML at $: the top level must be a table (a map)"
+>> toml.emit(m({"a": json.Null})).is_fail
+
+// ---- emit then parse gives the same value ----
+rule same(v json.Value) Bool
+    r = toml.emit(v)
+    when r
+        Fail(_) => false
+        Pass(t) =>
+            back = toml.parse(t)
+            when back
+                Fail(_) => false
+                Pass(w) => w == v and toml.emit(w).or("") == t
+            end
+    end
+end
+
+>> same(m({}))
+>> same(m({"a": json.Int(1), "b": json.Float(2.0), "c": json.Text("x"), "d": json.Bool(true)}))
+>> same(m({"a": m({"b": m({"c": json.List([json.Int(1)])})})}))
+>> same(m({"p": json.List([m({"n": json.Int(1), "q": json.List([m({"z": json.Text("t")})])}), m({})])}))
+>> same(m({"l": json.List([json.List([m({"a": json.Int(1)}), json.Int(2)]), json.List([])])}))
+>> same(m({"k k": json.Int(1), "": json.Int(2), "a.b": m({"c": json.Int(3)}), "é": json.Text("é")}))
+>> same(m({"s": json.Text("q\"b\\n\n\t\r" + 1.char.or("") + 127.char.or("") + "#=[]{}")}))
+>> same(m({"i": json.Int(9223372036854775807), "j": json.Int(-9223372036854775808), "f": json.Float(0.30000000000000004), "g": json.Float(123456789012.5)}))
+>> same(parsed("a = 1\n[b]\nc = [1, {d = 2}]\n[[e]]\nf = 1979-05-27T07:32:00Z"))
+
+// ---- the laws, over 500 generated values each ----
+ALPHABET = ["a", "Z", "0", " ", "\"", "\\", "#", "=", "[", "]", "{", "}", ".", ",", "'", "\n", "\t", "é", "😀", "-", "_", "$", "/"]
+KEYS = ["a", "b", "c", "k-1", "a b", "a.b", "", "é", "x_y", "0", "\"q\"", "[t]", "#c", "true"]
+FLOATS = [0.0, 1.0, -1.5, 3.14, 0.1, 1000000.0, 0.000001, 123456789.125, 2.5, -0.001]
+
+rule gen_text(rng rand.Source) Text
+    n = rng.int(0, 6)
+    out = [Text]()
+    each q from 0..n
+        out.add(ALPHABET[rng.int(0, ALPHABET.len - 1)])
+    end
+    out.join("")
+end
+
+rule gen_map(rng rand.Source, depth Int) json.Value
+    n = rng.int(0, 4)
+    mp = {Text: json.Value}()
+    each q from 0..n
+        k = KEYS[rng.int(0, KEYS.len - 1)]
+        mp[k] = gen_val(rng, depth)
+    end
+    json.Map(mp)
+end
+
+rule gen_val(rng rand.Source, depth Int) json.Value
+    top = 6
+    if depth <= 0
+        top = 3
+    end
+    pick = rng.int(0, top)
+    if pick == 0
+        return json.Int(rng.int(-1000000, 1000000))
+    end
+    if pick == 1
+        return json.Bool(rng.int(0, 1) == 1)
+    end
+    if pick == 2
+        return json.Text(gen_text(rng))
+    end
+    if pick == 3
+        return json.Float(FLOATS[rng.int(0, FLOATS.len - 1)])
+    end
+    if pick == 4
+        return gen_map(rng, depth - 1)
+    end
+    n = rng.int(0, 3)
+    items = [json.Value]()
+    allmaps = rng.int(0, 1) == 1
+    each q from 0..n
+        if allmaps
+            items.add(gen_map(rng, depth - 1))
+        else
+            items.add(gen_val(rng, depth - 1))
+        end
+    end
+    json.List(items)
+end
+
+// L1: parse(emit(v)) == v (order aside); L2: emit(parse(emit(v))) == emit(v). Returns the number of values that failed.
+rule law_failures(seed Int, count Int) Int
+    rng = rand.fake(seed)
+    bad = 0
+    each q from 0..count
+        v = gen_map(rng, 5)
+        t1 = toml.emit(v)
+        when t1
+            Fail(_) => bad += 1
+            Pass(t) =>
+                back = toml.parse(t)
+                when back
+                    Fail(_) => bad += 1
+                    Pass(w) =>
+                        if not (w == v)
+                            bad += 1
+                        else
+                            t2 = toml.emit(w)
+                            when t2
+                                Fail(_) => bad += 1
+                                Pass(t3) =>
+                                    if t3 != t
+                                        bad += 1
+                                    end
+                            end
+                        end
+                end
+        end
+    end
+    bad
+end
+
+>> law_failures(1, 500) == 0
+>> law_failures(2, 500) == 0
+>> law_failures(12345, 500) == 0
+
+// the generator really makes nested values (guards against a law that tests only empty maps)
+rule nested_count(seed Int) Int
+    rng = rand.fake(seed)
+    n = 0
+    each q from 0..200
+        v = gen_map(rng, 5)
+        t = toml.emit(v).or("")
+        if t.contains("[[") or t.contains("\n[")
+            n += 1
+        end
+    end
+    n
+end
+
+>> nested_count(7) > 40
+
+// L4: every invalid input is a typed Fail with a position from 1; never a fault
+rule position_ok(txt Text) Bool
+    r = toml.parse(txt)
+    when r
+        Pass(_) => false
+        Fail(e) =>
+            when e
+                toml.Syntax(l, c, _) => l >= 1 and c >= 1
+                toml.Unsupported(l, c, _) => l >= 1 and c >= 1
+                toml.Duplicate(l, c, _) => l >= 1 and c >= 1
+                toml.OutOfRange(l, c, _) => l >= 1 and c >= 1
+                toml.TooLarge(l, c, _) => l >= 1 and c >= 1
+                toml.CannotEmit(_, _) => false
+            end
+    end
+end
+
+>> position_ok("a")
+>> position_ok("a = ")
+>> position_ok("[a")
+>> position_ok("a = \"x")
+>> position_ok("a = [1,")
+>> position_ok("a = {x")
+>> position_ok("a = 1\na = 2")
+>> position_ok("a = nan")
+>> position_ok("a = 99999999999999999999")
+>> position_ok("a = 2026-02-30")
+>> position_ok("\n\n\n=")
+>> position_ok("[a]\n[a]")
+>> position_ok("a = '''x")
+>> position_ok("a = \"\"\"x")
+>> position_ok("a = 1\r\nb = ")
+>> position_ok("é")
+
+// ---- messages ----
+>> toml.message(toml.Syntax(1, 2, "m")) == "1:2: m"
+>> toml.message(toml.Unsupported(4, 5, "w")) == "4:5: w"
+>> toml.message(toml.OutOfRange(1, 1, "w")) == "1:1: w"
+>> toml.message(toml.TooLarge(1, 1, "w")) == "1:1: w"
+>> toml.message(toml.Duplicate(3, 9, "port")) == "3:9: duplicate key `port`; it was already set in this table"

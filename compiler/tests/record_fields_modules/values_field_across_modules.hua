@@ -1,0 +1,29 @@
+use rec_values
+
+>> total_of(3) == 7
+>> count_of(3) == 2
+>> first_of(3) == 3
+
+rule total_of(n Int) Int
+    b = rec_values.make(n)
+    s = 0
+    each v from b.values
+        s += v
+    end
+    return s
+end
+
+rule count_of(n Int) Int
+    b = rec_values.make(n)
+    return b.values.len
+end
+
+rule first_of(n Int) Int
+    b = rec_values.make(n)
+    xs = b.values
+    return xs[0]
+end
+
+rule main(sys)
+    sys.out.print(f"total {total_of(3)}")
+end

@@ -1,0 +1,119 @@
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/uuid/tests/all.hua  (also runs the examples inside uuid.hua)
+use uuid
+
+// The parse result as one line: the canonical text, or "fail: " and the problem.
+rule shown(text Text) Text
+    r = uuid.parse(text)
+    when r
+        Pass(t) => return t
+        Fail(e) => return "fail: " + e
+    end
+end
+
+// ---- parse: case and canonical form ---------------------------------------------------------------
+
+>> shown("123e4567-e89b-12d3-a456-426614174000") == "123e4567-e89b-12d3-a456-426614174000"
+>> shown("123E4567-E89B-12D3-A456-426614174000") == "123e4567-e89b-12d3-a456-426614174000"
+>> shown("123e4567-E89B-12d3-A456-426614174000") == "123e4567-e89b-12d3-a456-426614174000"
+>> shown("ABCDEF01-2345-6789-ABCD-EF0123456789") == "abcdef01-2345-6789-abcd-ef0123456789"
+>> shown("00000000-0000-0000-0000-000000000000") == "00000000-0000-0000-0000-000000000000"
+>> shown("ffffffff-ffff-ffff-ffff-ffffffffffff") == "ffffffff-ffff-ffff-ffff-ffffffffffff"
+
+// ---- parse: wrong length --------------------------------------------------------------------------
+
+>> shown("") == "fail: a UUID has 36 characters, got 0"
+>> shown("123e4567-e89b-12d3-a456-42661417400") == "fail: a UUID has 36 characters, got 35"
+>> shown("123e4567-e89b-12d3-a456-4266141740000") == "fail: a UUID has 36 characters, got 37"
+>> shown("{123e4567-e89b-12d3-a456-426614174000}") == "fail: a UUID has 36 characters, got 38"
+>> shown("123e4567e89b12d3a456426614174000") == "fail: a UUID has 36 characters, got 32"
+>> shown("urn:uuid:123e4567-e89b-12d3-a456-426614174000") == "fail: a UUID has 36 characters, got 45"
+>> shown(" 123e4567-e89b-12d3-a456-426614174000") == "fail: a UUID has 36 characters, got 37"
+
+// ---- parse: wrong dashes --------------------------------------------------------------------------
+
+>> shown("123e4567_e89b-12d3-a456-426614174000") == "fail: expected '-' at position 9, got '_'"
+>> shown("123e4567-e89b012d3-a456-426614174000") == "fail: expected '-' at position 14, got '0'"
+>> shown("123e4567-e89b-12d3aa456-426614174000") == "fail: expected '-' at position 19, got 'a'"
+>> shown("123e4567-e89b-12d3-a456x426614174000") == "fail: expected '-' at position 24, got 'x'"
+>> shown("-23e4567-e89b-12d3-a456-426614174000") == "fail: '-' at position 1 is not a hex digit"
+
+// ---- parse: bad hex ------------------------------------------------------------------------------
+
+>> shown("g23e4567-e89b-12d3-a456-426614174000") == "fail: 'g' at position 1 is not a hex digit"
+>> shown("123e4567-e89b-12d3-a456-42661417400z") == "fail: 'z' at position 36 is not a hex digit"
+>> shown("123e4567-e89b-12d3-a456-42661417400 ") == "fail: ' ' at position 36 is not a hex digit"
+>> shown("123e4567-e89b-12d3-a45G-426614174000") == "fail: 'g' at position 23 is not a hex digit"
+>> shown("é23e4567-e89b-12d3-a456-426614174000") == "fail: 'é' at position 1 is not a hex digit"
+
+// ---- is_valid and version -------------------------------------------------------------------------
+
+>> uuid.is_valid("123E4567-E89B-12D3-A456-426614174000") == true
+>> uuid.is_valid("abc") == false
+>> uuid.is_valid("123e4567e89b12d3a456426614174000") == false
+>> uuid.version("123e4567-e89b-12d3-a456-426614174000").or(-1) == 1
+>> uuid.version("ABCDEF01-2345-6789-ABCD-EF0123456789").or(-1) == 6
+>> uuid.version("00000000-0000-f000-8000-000000000000").or(-1) == 15
+>> uuid.version("zzz").is_fail
+
+// ---- v4 with a fake random source -----------------------------------------------------------------
+
+>> v4_shape(1) == true
+rule v4_shape(seed Int) Bool
+    id = uuid.v4(rand.fake(seed))
+    if id.len != 36 or id[8..9] != "-" or id[13..14] != "-" or id[18..19] != "-" or id[23..24] != "-"
+        return false
+    end
+    uuid.version(id).or(0) == 4 and uuid.is_valid(id)
+end
+
+>> v4_variant_ok(1) == true
+rule v4_variant_ok(seed Int) Bool
+    id = uuid.v4(rand.fake(seed))
+    v = id[19..20]
+    v == "8" or v == "9" or v == "a" or v == "b"
+end
+
+>> v4_seeds_ok() == true
+rule v4_seeds_ok() Bool
+    each seed from 0..60
+        if not v4_shape(seed) or not v4_variant_ok(seed)
+            return false
+        end
+    end
+    true
+end
+
+>> v4_same_seed_same_id() == true
+rule v4_same_seed_same_id() Bool
+    uuid.v4(rand.fake(7)) == uuid.v4(rand.fake(7))
+end
+
+>> v4_other_seed_other_id() == true
+rule v4_other_seed_other_id() Bool
+    uuid.v4(rand.fake(7)) != uuid.v4(rand.fake(8))
+end
+
+>> v4_is_lowercase(4) == true
+rule v4_is_lowercase(seed Int) Bool
+    id = uuid.v4(rand.fake(seed))
+    id == id.lower
+end
+
+>> v4_one_source_gives_new_ids() == true
+rule v4_one_source_gives_new_ids() Bool
+    src = rand.fake(3)
+    a = uuid.v4(src)
+    b = uuid.v4(src)
+    a != b
+end
+
+>> v4_round_trips() == true
+rule v4_round_trips() Bool
+    id = uuid.v4(rand.fake(11))
+    shown(id) == id
+end
+
+// ---- nil ------------------------------------------------------------------------------------------
+
+>> uuid.is_valid(uuid.nil()) == true
+>> uuid.version(uuid.nil()).or(-1) == 0

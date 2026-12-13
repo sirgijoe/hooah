@@ -1,0 +1,283 @@
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/url/tests/all.hua  (also runs the examples inside url.hua)
+use url
+
+// text of the Fail, or "ok"
+rule err(t Text) Text
+    r = url.parse(t)
+    when r
+        Fail(e) => e
+        Pass(u) => "ok"
+    end
+end
+
+// "scheme|userinfo|host|port|path|query|fragment" with - for Absent
+rule show(t Text) Text
+    r = url.parse(t)
+    when r
+        Fail(e) => "ERR " + e
+        Pass(u) => fmt(u)
+    end
+end
+
+rule fmt(u url.Url) Text
+    port = "-"
+    if u.port.is_hold
+        port = Text(u.port.or(0))
+    end
+    [u.scheme.or("-"), u.userinfo.or("-"), u.host.or("-"), port, u.path, u.query.or("-"), u.fragment.or("-")].join("|")
+end
+
+rule rt(t Text) Text
+    r = url.parse(t)
+    when r
+        Fail(e) => "ERR " + e
+        Pass(u) => url.emit(u)
+    end
+end
+
+rule j(base Text, ref Text) Text
+    r = url.join_text(base, ref)
+    when r
+        Fail(e) => "ERR " + e
+        Pass(t) => t
+    end
+end
+
+rule dec(t Text) Text
+    r = url.decode(t)
+    when r
+        Fail(e) => "ERR " + e
+        Pass(v) => v
+    end
+end
+
+rule norm(t Text) Text
+    r = url.normalize_text(t)
+    when r
+        Fail(e) => "ERR " + e
+        Pass(v) => v
+    end
+end
+
+rule qp(t Text) Text
+    parts = []
+    each p from url.query_parse(t)
+        parts.add(p.name + "=" + p.value)
+    end
+    parts.join(";")
+end
+
+// ---- encode / decode ------------------------------------------------------------------------------------
+>> url.encode("hello world") == "hello%20world"
+>> url.encode("a+b") == "a%2Bb"
+>> url.encode("~user") == "~user"
+>> url.encode("a=b&c=d") == "a%3Db%26c%3Dd"
+>> url.encode("%41") == "%2541"
+>> url.encode("日本") == "%E6%97%A5%E6%9C%AC"
+>> url.encode("line\nbreak") == "line%0Abreak"
+>> url.encode("tab\there") == "tab%09here"
+>> url.encode("😀") == "%F0%9F%98%80"
+>> url.encode_path("/a/b c/d") == "/a/b%20c/d"
+>> url.encode_path("a?b#c") == "a%3Fb%23c"
+>> url.encode_path("") == ""
+>> dec("%41%42") == "AB"
+>> dec("%e2%82%ac") == "€"
+>> dec("%E2%82%AC") == "€"
+>> dec("%") == "ERR bad percent escape '%' at position 0; % needs two hex digits such as %20 (write a literal % as %25)"
+>> dec("ab%2") == "ERR bad percent escape '%2' at position 2; % needs two hex digits such as %20 (write a literal % as %25)"
+>> dec("%zz").starts_with("ERR bad percent escape '%zz'")
+>> dec("%C3").starts_with("ERR decoded bytes are not valid UTF-8")
+>> dec("%FF").starts_with("ERR decoded bytes are not valid UTF-8")
+>> dec("%00").starts_with("ERR decoded bytes")
+>> dec("100%25") == "100%"
+>> dec("%2541") == "%41"
+>> dec("a%20b+c") == "a b+c"
+>> url.decode("%zz").is_fail
+>> dec(url.encode("a b/c?d=é€😀%+&")) == "a b/c?d=é€😀%+&"
+>> dec(url.encode("")) == ""
+>> dec(url.encode_path("/dir one/é/x")) == "/dir one/é/x"
+
+// ---- parse: pieces ----------------------------------------------------------------------------------------
+>> show("http://example.com/a/b?x=1&y=2#top") == "http|-|example.com|-|/a/b|x=1&y=2|top"
+>> show("https://user:pw@host.org:8443/p") == "https|user:pw|host.org|8443|/p|-|-"
+>> show("http://example.com") == "http|-|example.com|-||-|-"
+>> show("http://example.com/") == "http|-|example.com|-|/|-|-"
+>> show("http://example.com:80") == "http|-|example.com|80||-|-"
+>> show("http://example.com:/x") == "http|-|example.com|-|/x|-|-"
+>> show("http://h/p?") == "http|-|h|-|/p||-"
+>> show("http://h/p#") == "http|-|h|-|/p|-|"
+>> show("http://[::1]:8080/x") == "http|-|[::1]|8080|/x|-|-"
+>> show("http://[2001:db8::7]/c") == "http|-|[2001:db8::7]|-|/c|-|-"
+>> show("file:///etc/hosts") == "file|-||-|/etc/hosts|-|-"
+>> show("file://server/share/f.txt") == "file|-|server|-|/share/f.txt|-|-"
+>> show("file:/tmp/x") == "file|-|-|-|/tmp/x|-|-"
+>> show("mailto:joe@example.com") == "mailto|-|-|-|joe@example.com|-|-"
+>> show("mailto:joe@example.com?subject=Hi%20there") == "mailto|-|-|-|joe@example.com|subject=Hi%20there|-"
+>> show("urn:isbn:0451450523") == "urn|-|-|-|isbn:0451450523|-|-"
+>> show("ftp://ftp.is.co.za/rfc/rfc1808.txt") == "ftp|-|ftp.is.co.za|-|/rfc/rfc1808.txt|-|-"
+>> show("a/b/c") == "-|-|-|-|a/b/c|-|-"
+>> show("//host/p") == "-|-|host|-|/p|-|-"
+>> show("?q=1") == "-|-|-|-||q=1|-"
+>> show("#frag") == "-|-|-|-||-|frag"
+>> show("") == "-|-|-|-||-|-"
+>> show("./a:b") == "-|-|-|-|./a:b|-|-"
+>> show("http://h/a%20b?c%26d#e%23f") == "http|-|h|-|/a%20b|c%26d|e%23f"
+>> show("http://h/?a=b?c/d") == "http|-|h|-|/|a=b?c/d|-"
+>> show("http://u@h") == "http|u|h|-||-|-"
+>> show("HTTP://Example.COM/") == "HTTP|-|Example.COM|-|/|-|-"
+
+// ---- parse: errors ----------------------------------------------------------------------------------------
+>> err("http://exa mple.com/") == "character ' ' is not allowed in the URL at position 10; write it as %20"
+>> err("http://h/é") == "character 'é' is not allowed in the URL at position 9; write it as %C3%A9"
+>> err("http://h/a<b") == "character '<' is not allowed in the URL at position 10; write it as %3C"
+>> err("http://h/a%2") .starts_with("bad percent escape '%2'")
+>> err("http://h/a%zzb") == "bad percent escape '%zz' at position 10 in the URL; write a literal % as %25, otherwise % needs two hex digits such as %20"
+>> err("1http://h/").starts_with("bad scheme '1http'")
+>> err(":x").starts_with("bad scheme ''")
+>> err("ht tp://h/").starts_with("character ' '")
+>> err("http://").starts_with("http URL has no host; write http://example.com/path")
+>> err("https:///x") == "https URL has no host; write https://example.com/path"
+>> err("http://h:99999/") == "port 99999 is out of range; write a port from 0 to 65535"
+>> err("http://h:123456/") == "bad port '123456'; a port is a whole number from 0 to 65535, as in host:8080"
+>> err("http://h:70000/") == "port 70000 is out of range; write a port from 0 to 65535"
+>> err("http://h:abc/") == "bad port 'abc'; a port is a whole number from 0 to 65535, as in host:8080"
+>> err("http://h:65535/") == "ok"
+>> err("http://a@b@h/") == "two @ signs in the authority 'a@b@h'; write a literal @ in the user name as %40"
+>> err("http://[::1/") .starts_with("missing ] in the host")
+>> err("http://[::1]x/").starts_with("text after ] in the host")
+>> err("http://[zz::1]/").starts_with("character 'z' is not allowed in the IPv6 address")
+>> err("http://[]/") == "empty IPv6 address []; write for example [::1]"
+>> err("mailto://x@y") == "mailto URL starts with //; write mailto:user@example.com"
+>> err("http://h/a#b#c").starts_with("character '#' is not allowed in the fragment")
+>> err("http://ho[st/").starts_with("character '[' is not allowed in the host")
+>> err("http://h/[x]").starts_with("character '[' is not allowed in the path")
+>> err("http://h/\"") == "character '\"' is not allowed in the URL at position 9; write it as %22"
+
+// ---- emit and round trips ---------------------------------------------------------------------------------
+>> rt("http://example.com/a/b?x=1&y=2#top") == "http://example.com/a/b?x=1&y=2#top"
+>> rt("https://user:pw@host.org:8443/p") == "https://user:pw@host.org:8443/p"
+>> rt("http://[::1]:8080/x") == "http://[::1]:8080/x"
+>> rt("file:///etc/hosts") == "file:///etc/hosts"
+>> rt("mailto:joe@example.com?subject=Hi") == "mailto:joe@example.com?subject=Hi"
+>> rt("urn:isbn:0451450523") == "urn:isbn:0451450523"
+>> rt("//host/p") == "//host/p"
+>> rt("?q") == "?q"
+>> rt("#f") == "#f"
+>> rt("") == ""
+>> rt("http://h/p?") == "http://h/p?"
+>> rt("http://h/p#") == "http://h/p#"
+>> rt("http://h:/x") == "http://h/x"
+>> rt("http://h:080/x") == "http://h:80/x"
+>> rt("../a/./b") == "../a/./b"
+>> rt("HTTP://Example.COM/A%2fb") == "HTTP://Example.COM/A%2fb"
+
+// ---- query strings ----------------------------------------------------------------------------------------
+>> qp("a=1&b=2") == "a=1;b=2"
+>> qp("a=1&a=2&a=3") == "a=1;a=2;a=3"
+>> qp("b=1&a=2&b=0") == "b=1;a=2;b=0"
+>> qp("a=x+y") == "a=x y"
+>> qp("a=x%20y") == "a=x y"
+>> qp("a=x%2By") == "a=x+y"
+>> qp("a") == "a="
+>> qp("a=") == "a="
+>> qp("=v") == "=v"
+>> qp("a=b=c") == "a=b=c"
+>> qp("a=1&&b=2&") == "a=1;b=2"
+>> qp("") == ""
+>> qp("%C3%A9=%E2%82%AC") == "é=€"
+>> qp("a=%zz") == "a=%zz"
+>> qp("k%3Dx=v%26w") == "k=x=v&w"
+>> url.query_emit([url.Pair("a", "1"), url.Pair("a", "2")]) == "a=1&a=2"
+>> url.query_emit([url.Pair("a b", "c d")]) == "a%20b=c%20d"
+>> url.query_emit([url.Pair("a", "x+y")]) == "a=x%2By"
+>> url.query_emit([url.Pair("k", "")]) == "k="
+>> url.query_emit([url.Pair("é", "&=#")]) == "%C3%A9=%26%3D%23"
+>> qp(url.query_emit([url.Pair("a", "1"), url.Pair("b", ""), url.Pair("", "v"), url.Pair("", ""), url.Pair("a", "é +&=%")])) == "a=1;b=;=v;=;a=é +&=%"
+>> url.query_emit(url.query_parse("a=1&b=x+y&a=%E2%82%AC")) == "a=1&b=x%20y&a=%E2%82%AC"
+>> url.query_get(url.query_parse("a=1&b=2&a=3"), "a") == Hold("1")
+>> url.query_get(url.query_parse("a=1"), "z") == Absent
+>> url.query_all(url.query_parse("a=1&b=2&a=3"), "a") == ["1", "3"]
+>> url.query_all(url.query_parse(""), "a") == []
+
+// ---- join: RFC 3986 section 5.4.1 (normal examples), base http://a/b/c/d;p?q ------------------------------
+>> j("http://a/b/c/d;p?q", "g:h") == "g:h"
+>> j("http://a/b/c/d;p?q", "g") == "http://a/b/c/g"
+>> j("http://a/b/c/d;p?q", "./g") == "http://a/b/c/g"
+>> j("http://a/b/c/d;p?q", "g/") == "http://a/b/c/g/"
+>> j("http://a/b/c/d;p?q", "/g") == "http://a/g"
+>> j("http://a/b/c/d;p?q", "//g") == "http://g"
+>> j("http://a/b/c/d;p?q", "?y") == "http://a/b/c/d;p?y"
+>> j("http://a/b/c/d;p?q", "g?y") == "http://a/b/c/g?y"
+>> j("http://a/b/c/d;p?q", "#s") == "http://a/b/c/d;p?q#s"
+>> j("http://a/b/c/d;p?q", "g#s") == "http://a/b/c/g#s"
+>> j("http://a/b/c/d;p?q", "g?y#s") == "http://a/b/c/g?y#s"
+>> j("http://a/b/c/d;p?q", ";x") == "http://a/b/c/;x"
+>> j("http://a/b/c/d;p?q", "g;x") == "http://a/b/c/g;x"
+>> j("http://a/b/c/d;p?q", "g;x?y#s") == "http://a/b/c/g;x?y#s"
+>> j("http://a/b/c/d;p?q", "") == "http://a/b/c/d;p?q"
+>> j("http://a/b/c/d;p?q", ".") == "http://a/b/c/"
+>> j("http://a/b/c/d;p?q", "./") == "http://a/b/c/"
+>> j("http://a/b/c/d;p?q", "..") == "http://a/b/"
+>> j("http://a/b/c/d;p?q", "../") == "http://a/b/"
+>> j("http://a/b/c/d;p?q", "../g") == "http://a/b/g"
+>> j("http://a/b/c/d;p?q", "../..") == "http://a/"
+>> j("http://a/b/c/d;p?q", "../../") == "http://a/"
+>> j("http://a/b/c/d;p?q", "../../g") == "http://a/g"
+
+// ---- join: RFC 3986 section 5.4.2 (abnormal examples) -----------------------------------------------------
+>> j("http://a/b/c/d;p?q", "../../../g") == "http://a/g"
+>> j("http://a/b/c/d;p?q", "../../../../g") == "http://a/g"
+>> j("http://a/b/c/d;p?q", "/./g") == "http://a/g"
+>> j("http://a/b/c/d;p?q", "/../g") == "http://a/g"
+>> j("http://a/b/c/d;p?q", "g.") == "http://a/b/c/g."
+>> j("http://a/b/c/d;p?q", ".g") == "http://a/b/c/.g"
+>> j("http://a/b/c/d;p?q", "g..") == "http://a/b/c/g.."
+>> j("http://a/b/c/d;p?q", "..g") == "http://a/b/c/..g"
+>> j("http://a/b/c/d;p?q", "./../g") == "http://a/b/g"
+>> j("http://a/b/c/d;p?q", "./g/.") == "http://a/b/c/g/"
+>> j("http://a/b/c/d;p?q", "g/./h") == "http://a/b/c/g/h"
+>> j("http://a/b/c/d;p?q", "g/../h") == "http://a/b/c/h"
+>> j("http://a/b/c/d;p?q", "g;x=1/./y") == "http://a/b/c/g;x=1/y"
+>> j("http://a/b/c/d;p?q", "g;x=1/../y") == "http://a/b/c/y"
+>> j("http://a/b/c/d;p?q", "g?y/./x") == "http://a/b/c/g?y/./x"
+>> j("http://a/b/c/d;p?q", "g?y/../x") == "http://a/b/c/g?y/../x"
+>> j("http://a/b/c/d;p?q", "g#s/./x") == "http://a/b/c/g#s/./x"
+>> j("http://a/b/c/d;p?q", "g#s/../x") == "http://a/b/c/g#s/../x"
+// RFC example "http:g" (same scheme, strict parser) is rejected on purpose: http needs a host in this plugin
+>> j("http://a/b/c/d;p?q", "http:g") == "ERR http URL has no host; write http://example.com/path"
+>> j("http://a/b/c/d;p?q", "x:g") == "x:g"
+
+// ---- join: other cases ------------------------------------------------------------------------------------
+>> j("http://a", "g") == "http://a/g"
+>> j("http://a", "?x") == "http://a?x"
+>> j("http://a/b/c/d;p?q#old", "e") == "http://a/b/c/e"
+>> j("http://a/b/c/d;p?q#old", "") == "http://a/b/c/d;p?q"
+>> j("http://u@a:81/b", "c") == "http://u@a:81/c"
+>> j("http://a/b", "https://z/y/../x") == "https://z/x"
+>> j("b/c", "d").starts_with("ERR the base URL has no scheme")
+>> j("http://a/b", "http://exa mple").starts_with("ERR character ' '")
+>> j("mailto:x@y", "z") == "mailto:z"
+>> url.remove_dot_segments("/a/b/c/./../../g") == "/a/g"
+>> url.remove_dot_segments("/..") == "/"
+>> url.remove_dot_segments("a/..") == ""
+>> url.remove_dot_segments("../a") == "a"
+>> url.remove_dot_segments("/a//b/../c") == "/a//c"
+
+// ---- normalize --------------------------------------------------------------------------------------------
+>> norm("HTTP://EXAMPLE.com/") == "http://example.com/"
+>> norm("http://example.com") == "http://example.com/"
+>> norm("http://example.com:80/x") == "http://example.com/x"
+>> norm("https://example.com:443/x") == "https://example.com/x"
+>> norm("http://example.com:8080/x") == "http://example.com:8080/x"
+>> norm("http://example.com:443/x") == "http://example.com:443/x"
+>> norm("http://h/%7euser/%41") == "http://h/~user/A"
+>> norm("http://h/a%2fb") == "http://h/a%2Fb"
+>> norm("http://h/a/./b/../c") == "http://h/a/c"
+>> norm("http://h/a%20b?x=%7e&y=%3d#%61") == "http://h/a%20b?x=~&y=%3D#a"
+>> norm("http://h/p?") == "http://h/p?"
+>> norm("http://U@h/") == "http://U@h/"
+>> norm("mailto:A@B.com") == "mailto:A@B.com"
+>> norm("file:///a/../b") == "file:///b"
+>> norm("http://h/%2e%2e/x") == "http://h/x"
+>> norm("http://h/a b").starts_with("ERR character ' '")
+>> norm(norm("HTTP://H:80/a/../B%2f%7e")) == norm("HTTP://H:80/a/../B%2f%7e")

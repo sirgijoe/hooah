@@ -1,0 +1,24 @@
+// correct forms that must keep working: Int keys with Int lookups, Text keys with Text lookups
+rule count_by_id() Int
+    m = {1: "one", 2: "two"}
+    m[3] = "three"
+    if 2 in m
+        return m.len
+    end
+    0
+end
+
+>> count_by_id() == 3
+
+rule text_keys() Int
+    m = {"a": 1}
+    m["b"] = 2
+    m["a"] += 5
+    m.get("c").or(0) + m["a"] + m.len
+end
+
+>> text_keys() == 6 + 2 + 0
+
+rule main(sys)
+    sys.out.print(Text(count_by_id()))
+end

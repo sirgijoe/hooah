@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "newer",
+  "version": "1.0.0",
+  "kind": "hooah",
+  "hua": "99.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "newer"
+  ],
+  "fm": "FM-newer.md",
+  "fake": "",
+  "files": {
+    "newer.hua": "sha256:1121a95e913b6b997fcfc13cccbf0f83a7effe4b2837c1975d67aa6d13a9a65f",
+    "FM-newer.md": "sha256:aee4c9bbdbcf4830b3b825d2abd1a87dd50ae9c30206ad6ba897220d2c4ab5cf"
+  }
+}

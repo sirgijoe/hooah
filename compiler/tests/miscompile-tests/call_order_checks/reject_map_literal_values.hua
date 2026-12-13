@@ -1,0 +1,13 @@
+// A14 reject: two side-effecting calls as map literal values. Their order is unspecified today; after A14 this must be a compile error.
+rule note(out io.Out, t Text, v Int) Int
+    out.print(t)
+    v
+end
+
+rule _map_values() Text
+    out = io.fake_out()
+    m = {"a": note(out, "v1", 1), "b": note(out, "v2", 2)}
+    out.printed.join(",")
+end
+
+>> _map_values() == "v1,v2"

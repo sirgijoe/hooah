@@ -51,6 +51,7 @@ foreach ($e in $entries) {
     if ($e.Want -ne "" -and ($e.Class -eq "reject" -or $e.Class -eq "rejectbuild")) {   # the text must be on stderr, so the diagnostic is rerun with stderr alone
         & cmd /c "`"$Hua`" $verb `"$f`"$extra 2>`"$errFile`" >nul" | Out-Null
         $errText = [string](Get-Content -Raw -LiteralPath $errFile -ErrorAction SilentlyContinue)
+        if ($null -eq $errText) { $errText = "" }
         $stderrHasWant = $errText.Contains($e.Want)
         Remove-Item -LiteralPath $errFile -ErrorAction SilentlyContinue
     }

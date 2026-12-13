@@ -1,0 +1,98 @@
+// An ordinary program using the bignum plugin. Run: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/bignum/tests/use_bignum.hua
+use bignum
+
+>> factorial(25) == "15511210043330985984000000"
+>> factorial(30) == "265252859812191058636308480000000"
+>> factorial(0) == "1"
+>> power("2", 200) == "1606938044258990275541962092341162602522202993782792835301376"
+>> power("2", -1) == "error: bignum.pow: negative exponent"
+>> power("x", 2) == "error: bignum.parse: not a decimal number: 'x'"
+>> fib(100) == "354224848179261915075"
+>> fib(300) == "222232244629420445529739893461909967206666939096499764990979600"
+>> divide("100000000000000000000", "7") == "14285714285714285714 and 2 left over"
+>> divide("-100000000000000000000", "7") == "-14285714285714285714 and -2 left over"
+>> divide("5", "0") == "error: bignum.divmod: division by zero"
+>> hex_of("18446744073709551616") == "10000000000000000"
+>> money("19.99", "3", "0.0825") == "total 64.92"
+>> money("0.10", "3", "0.00") == "total 0.30"
+>> average(["1.5", "2.5", "3.25"]) == "2.4167"
+
+rule factorial(n Int) Text
+    acc = bignum.from_int(1)
+    each i from 1..(n + 1)
+        acc = bignum.mul(acc, bignum.from_int(i))
+    end
+    bignum.to_text(acc)
+end
+
+rule power(base Text, n Int) Text
+    r = _power(base, n)
+    when r
+        Fail(e) => "error: " + e
+        Pass(t) => t
+    end
+end
+
+rule _power(base Text, n Int) Text fails Text
+    b = bignum.parse(base)?
+    Pass(bignum.to_text(bignum.pow(b, n)?))
+end
+
+rule fib(n Int) Text
+    a = bignum.zero()
+    b = bignum.from_int(1)
+    each _i from 0..n
+        c = bignum.add(a, b)
+        a = b
+        b = c
+    end
+    bignum.to_text(a)
+end
+
+rule divide(x Text, y Text) Text
+    r = _divide(x, y)
+    when r
+        Fail(e) => "error: " + e
+        Pass(t) => t
+    end
+end
+
+rule _divide(x Text, y Text) Text fails Text
+    a = bignum.parse(x)?
+    b = bignum.parse(y)?
+    p = bignum.divmod(a, b)?
+    Pass(f"{bignum.to_text(p.q)} and {bignum.to_text(p.r)} left over")
+end
+
+rule hex_of(x Text) Text
+    bignum.to_hex(bignum.parse(x).or(bignum.zero()))
+end
+
+// price * quantity plus tax, rounded half-even to cents
+rule money(price Text, qty Text, tax Text) Text
+    p = bignum.dec_parse(price).or(bignum.dec_from_int(0))
+    q = bignum.dec_parse(qty).or(bignum.dec_from_int(0))
+    t = bignum.dec_parse(tax).or(bignum.dec_from_int(0))
+    net = bignum.dec_mul(p, q)
+    gross = bignum.dec_add(net, bignum.dec_mul(net, t))
+    cents = bignum.dec_rescale(gross, 2, bignum.HalfEven)
+    "total " + bignum.dec_to_text(cents)
+end
+
+rule average(items [Text]) Text
+    sum = bignum.dec_from_int(0)
+    each s from items
+        sum = bignum.dec_add(sum, bignum.dec_parse(s).or(bignum.dec_from_int(0)))
+    end
+    r = bignum.dec_div(sum, bignum.dec_from_int(items.len), 4, bignum.HalfEven)
+    when r
+        Fail(e) => e
+        Pass(d) => bignum.dec_to_text(d)
+    end
+end
+
+rule main(sys)
+    sys.print("30! = " + factorial(30))
+    sys.print("2^200 = " + power("2", 200))
+    sys.print(money("19.99", "3", "0.0825"))
+end

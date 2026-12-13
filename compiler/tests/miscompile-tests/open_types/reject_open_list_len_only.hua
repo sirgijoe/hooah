@@ -1,0 +1,5 @@
+// A9 reject: an empty list that is only measured stays open (nothing says what it would hold).
+rule f() Int
+    xs = []
+    xs.len
+end

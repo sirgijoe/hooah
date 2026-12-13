@@ -1,0 +1,8 @@
+>> twice(2)[0] == 4
+rule twice(n Int) Int
+    n * 2
+end
+
+rule main(sys)
+    sys.out.print(twice(2))
+end

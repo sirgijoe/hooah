@@ -1,0 +1,6 @@
+rule go() Text
+    m = {Text: Int}()
+    m["a"] = 1
+    m = {Int: Int}()
+    f"{m.len}"
+end

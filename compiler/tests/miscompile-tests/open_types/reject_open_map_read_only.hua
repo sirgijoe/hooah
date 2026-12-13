@@ -1,0 +1,5 @@
+// A9 reject: an empty map that is only read stays open (nothing says its key and value types).
+rule f() Int
+    m = {}
+    m.len
+end

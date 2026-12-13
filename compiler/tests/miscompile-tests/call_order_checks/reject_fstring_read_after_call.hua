@@ -1,0 +1,7 @@
+// A14 reject: a plain read of xs.len after a call in one f-string, with the call between two reads. Its order is unspecified today; after A14 this must be a compile error.
+rule _len_pop() Text
+    xs = [1, 2, 3]
+    f"{xs.len}{xs.pop().or(0)}{xs.len}"
+end
+
+>> _len_pop() == "332"

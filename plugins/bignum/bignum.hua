@@ -1,0 +1,802 @@
+// bignum: arbitrary-size integers (Big) and exact decimals (Dec) in pure Hooah. No operators: bignum.add(a, b).
+// A Big is a sign (-1, 0, 1) and a magnitude: a list of limbs in base 1000000000, least significant first,
+// no leading (high) zero limbs. Zero is sign 0 with the empty list. Always build a Big with parse, from_int,
+// from_hex or the rules below; a hand-built Big that breaks those rules gives wrong answers.
+// Limb math: a product of two limbs is below 10^18, and adding one limb and one carry (each below 10^9) stays
+// below 9.2 * 10^18, so no step overflows Int.
+
+BASE = 1000000000
+HEX_CHUNK = 268435456
+
+data Big
+    sign Int
+    mag [Int]
+end
+
+// A quotient and a remainder, as returned by divmod and divmod_floor.
+data Pair
+    q Big
+    r Big
+end
+
+// An exact decimal: the value is coef / 10^scale. scale is 0 or more and is kept as written
+// (12.340 has coef 12340 and scale 3; it equals 12.34 under dec_cmp but formats with its three places).
+data Dec
+    coef Big
+    scale Int
+end
+
+// Rounding for dec_div and dec_rescale. HalfEven: nearest, a tie goes to the even last digit. HalfUp: nearest,
+// a tie goes away from zero. Down: toward zero (cut off).
+choice Round
+    HalfEven
+    HalfUp
+    Down
+end
+
+data _Mq
+    q [Int]
+    r [Int]
+end
+
+// ---- magnitude helpers (lists of limbs) ----------------------------------------------------------------
+
+rule _trim(m [Int]) [Int]
+    xs = m
+    while xs.len > 0 and xs[xs.len - 1] == 0
+        _ = xs.pop()
+    end
+    xs
+end
+
+rule _cmp_mag(a [Int], b [Int]) Int
+    if a.len != b.len
+        if a.len < b.len
+            return -1
+        end
+        return 1
+    end
+    i = a.len - 1
+    while i >= 0
+        if a[i] != b[i]
+            if a[i] < b[i]
+                return -1
+            end
+            return 1
+        end
+        i = i - 1
+    end
+    0
+end
+
+rule _add_mag(a [Int], b [Int]) [Int]
+    n = a.len
+    if b.len > n
+        n = b.len
+    end
+    out = []
+    carry = 0
+    i = 0
+    while i < n
+        s = carry
+        if i < a.len
+            s = s + a[i]
+        end
+        if i < b.len
+            s = s + b[i]
+        end
+        if s >= BASE
+            out.add(s - BASE)
+            carry = 1
+        else
+            out.add(s)
+            carry = 0
+        end
+        i = i + 1
+    end
+    if carry > 0
+        out.add(carry)
+    end
+    out
+end
+
+// a - b where a >= b in magnitude
+rule _sub_mag(a [Int], b [Int]) [Int]
+    out = []
+    borrow = 0
+    i = 0
+    while i < a.len
+        d = a[i] - borrow
+        if i < b.len
+            d = d - b[i]
+        end
+        if d < 0
+            d = d + BASE
+            borrow = 1
+        else
+            borrow = 0
+        end
+        out.add(d)
+        i = i + 1
+    end
+    _trim(out)
+end
+
+rule _mul_small(a [Int], k Int) [Int]
+    if k == 0 or a.is_empty
+        return []
+    end
+    out = []
+    carry = 0
+    each x from a
+        cur = x * k + carry
+        out.add(cur % BASE)
+        carry = cur div BASE
+    end
+    while carry > 0
+        out.add(carry % BASE)
+        carry = carry div BASE
+    end
+    out
+end
+
+rule _add_small(a [Int], k Int) [Int]
+    out = a
+    carry = k
+    i = 0
+    while carry > 0
+        if i >= out.len
+            out.add(0)
+        end
+        s = out[i] + carry
+        out[i] = s % BASE
+        carry = s div BASE
+        i = i + 1
+    end
+    out
+end
+
+// divide by d with 0 < d <= 2^31 (the remainder times BASE stays below 2^31 * 10^9, which fits)
+rule _divmod_small(a [Int], d Int) _Mq
+    q = []
+    r = 0
+    i = a.len - 1
+    while i >= 0
+        cur = r * BASE + a[i]
+        q.add(cur div d)
+        r = cur % d
+        i = i - 1
+    end
+    q = _trim(q.reversed)
+    rm = []
+    if r > 0
+        rm = [r]
+    end
+    _Mq(q, rm)
+end
+
+rule _mul_mag(a [Int], b [Int]) [Int]
+    if a.is_empty or b.is_empty
+        return []
+    end
+    res = []
+    each _k from 0..(a.len + b.len)
+        res.add(0)
+    end
+    i = 0
+    while i < a.len
+        ai = a[i]
+        carry = 0
+        if ai != 0
+            j = 0
+            while j < b.len
+                cur = res[i + j] + ai * b[j] + carry
+                res[i + j] = cur % BASE
+                carry = cur div BASE
+                j = j + 1
+            end
+            res[i + b.len] = carry
+        end
+        i = i + 1
+    end
+    _trim(res)
+end
+
+// magnitude division, b not zero. Knuth algorithm D for two or more limbs in the divisor.
+rule _divmod_mag(a [Int], b [Int]) _Mq
+    if _cmp_mag(a, b) < 0
+        return _Mq([], a)
+    end
+    if b.len == 1
+        return _divmod_small(a, b[0])
+    end
+    d = BASE div (b[b.len - 1] + 1)
+    u = _mul_small(a, d)
+    while u.len < a.len + 1
+        u.add(0)
+    end
+    v = _mul_small(b, d)
+    n = v.len
+    vt = v[n - 1]
+    vs = v[n - 2]
+    m = a.len - n
+    q = []
+    each _k from 0..(m + 1)
+        q.add(0)
+    end
+    j = m
+    while j >= 0
+        num = u[j + n] * BASE + u[j + n - 1]
+        qhat = num div vt
+        rhat = num % vt
+        while qhat >= BASE or qhat * vs > rhat * BASE + u[j + n - 2]
+            qhat = qhat - 1
+            rhat = rhat + vt
+            if rhat >= BASE
+                break
+            end
+        end
+        // multiply and subtract qhat * v from u[j .. j+n]
+        borrow = 0
+        carry = 0
+        i = 0
+        while i < n
+            p = qhat * v[i] + carry
+            carry = p div BASE
+            sub = u[i + j] - (p % BASE) - borrow
+            if sub < 0
+                sub = sub + BASE
+                borrow = 1
+            else
+                borrow = 0
+            end
+            u[i + j] = sub
+            i = i + 1
+        end
+        top = u[j + n] - carry - borrow
+        if top < 0
+            // qhat was one too big: add v back
+            u[j + n] = top + BASE
+            qhat = qhat - 1
+            c2 = 0
+            i = 0
+            while i < n
+                s = u[i + j] + v[i] + c2
+                if s >= BASE
+                    u[i + j] = s - BASE
+                    c2 = 1
+                else
+                    u[i + j] = s
+                    c2 = 0
+                end
+                i = i + 1
+            end
+            u[j + n] = (u[j + n] + c2) % BASE
+        else
+            u[j + n] = top
+        end
+        q[j] = qhat
+        j = j - 1
+    end
+    rem = _divmod_small(_trim(u[0..n]), d)
+    _Mq(_trim(q), rem.q)
+end
+
+rule _mk(sign Int, mag [Int]) Big
+    m = _trim(mag)
+    if m.is_empty
+        return Big(0, [])
+    end
+    Big(sign, m)
+end
+
+// ---- Big: construction and conversion ------------------------------------------------------------------
+
+// The Big zero.
+>> is_zero(zero())
+rule zero() Big
+    Big(0, [])
+end
+
+// A Big from an Int, including the smallest Int.
+>> to_text(from_int(0)) == "0"
+>> to_text(from_int(-42)) == "-42"
+>> to_text(from_int(9223372036854775807)) == "9223372036854775807"
+rule from_int(n Int) Big
+    if n == 0
+        return Big(0, [])
+    end
+    r = n
+    limbs = []
+    while r != 0
+        rem = r % BASE
+        limbs.add(abs_int(rem))
+        r = (r - rem) div BASE
+    end
+    if n < 0
+        return Big(-1, limbs)
+    end
+    Big(1, limbs)
+end
+
+rule abs_int(n Int) Int
+    if n < 0
+        return 0 - n
+    end
+    n
+end
+
+// Parse optional sign (+ or -) then one or more decimal digits. No spaces, no underscores, no exponent.
+>> parse("123").is_pass
+>> parse("").is_fail
+>> parse("1_000").is_fail
+>> parse("-").is_fail
+rule parse(text Text) Big fails Text
+    s = text
+    sign = 1
+    if s.starts_with("-")
+        sign = -1
+        s = s[1..s.len]
+    else if s.starts_with("+")
+        s = s[1..s.len]
+    end
+    if s.is_empty
+        return Fail("bignum.parse: no digits in '" + text + "'")
+    end
+    each c from s.chars
+        if not (c in "0123456789")
+            return Fail("bignum.parse: not a decimal number: '" + text + "'")
+        end
+    end
+    limbs = []
+    hi = s.len
+    while hi > 0
+        lo = hi - 9
+        if lo < 0
+            lo = 0
+        end
+        limbs.add(Int(s[lo..hi]).or(0))
+        hi = lo
+    end
+    Pass(_mk(sign, limbs))
+end
+
+// Decimal text, a leading - for negatives, no padding.
+>> to_text(parse("-000123").or(zero())) == "-123"
+rule to_text(b Big) Text
+    if b.sign == 0
+        return "0"
+    end
+    parts = []
+    i = b.mag.len - 1
+    first = true
+    while i >= 0
+        if first
+            parts.add(Text(b.mag[i]))
+            first = false
+        else
+            parts.add(Text(b.mag[i]).pad_start(9, "0"))
+        end
+        i = i - 1
+    end
+    t = parts.join("")
+    if b.sign < 0
+        return "-" + t
+    end
+    t
+end
+
+// The Int value, or a failure when it does not fit in 64 bits.
+>> to_int(from_int(-9223372036854775807 - 1)) == Pass(-9223372036854775807 - 1)
+>> to_int(pow(from_int(2), 63).or(zero())).is_fail
+rule to_int(b Big) Int fails Text
+    if b.sign == 0
+        return Pass(0)
+    end
+    if b.mag.len > 3
+        return Fail("bignum.to_int: does not fit in Int: " + to_text(b))
+    end
+    hi = parse("9223372036854775807").or(zero())
+    lo = parse("-9223372036854775808").or(zero())
+    if cmp(b, hi) > 0 or cmp(b, lo) < 0
+        return Fail("bignum.to_int: does not fit in Int: " + to_text(b))
+    end
+    acc = 0
+    i = b.mag.len - 1
+    while i >= 0
+        acc = acc * BASE - b.mag[i]
+        i = i - 1
+    end
+    if b.sign > 0
+        return Pass(0 - acc)
+    end
+    Pass(acc)
+end
+
+// ---- Big: comparison and sign --------------------------------------------------------------------------
+
+// -1, 0 or 1.
+>> cmp(from_int(2), from_int(3)) == -1
+>> cmp(from_int(-2), from_int(-3)) == 1
+rule cmp(a Big, b Big) Int
+    if a.sign != b.sign
+        if a.sign < b.sign
+            return -1
+        end
+        return 1
+    end
+    if a.sign == 0
+        return 0
+    end
+    c = _cmp_mag(a.mag, b.mag)
+    c * a.sign
+end
+
+>> is_zero(from_int(0))
+rule is_zero(b Big) Bool
+    b.sign == 0
+end
+
+// -1, 0 or 1.
+rule sign(b Big) Int
+    b.sign
+end
+
+>> to_text(neg(from_int(5))) == "-5"
+rule neg(b Big) Big
+    Big(0 - b.sign, b.mag)
+end
+
+>> to_text(abs(from_int(-5))) == "5"
+rule abs(b Big) Big
+    if b.sign < 0
+        return Big(1, b.mag)
+    end
+    b
+end
+
+// ---- Big: arithmetic -----------------------------------------------------------------------------------
+
+>> to_text(add(from_int(9223372036854775807), from_int(1))) == "9223372036854775808"
+rule add(a Big, b Big) Big
+    if a.sign == 0
+        return b
+    end
+    if b.sign == 0
+        return a
+    end
+    if a.sign == b.sign
+        return Big(a.sign, _add_mag(a.mag, b.mag))
+    end
+    c = _cmp_mag(a.mag, b.mag)
+    if c == 0
+        return Big(0, [])
+    end
+    if c > 0
+        return Big(a.sign, _sub_mag(a.mag, b.mag))
+    end
+    Big(b.sign, _sub_mag(b.mag, a.mag))
+end
+
+>> to_text(sub(from_int(1), from_int(3))) == "-2"
+rule sub(a Big, b Big) Big
+    add(a, neg(b))
+end
+
+// Schoolbook multiply (Karatsuba is not used).
+>> to_text(mul(from_int(-3), from_int(4))) == "-12"
+rule mul(a Big, b Big) Big
+    if a.sign == 0 or b.sign == 0
+        return Big(0, [])
+    end
+    Big(a.sign * b.sign, _mul_mag(a.mag, b.mag))
+end
+
+// Truncating division: q is cut toward zero and r takes the sign of a, so a == q*b + r and |r| < |b|.
+// Fails when b is zero. (-7 divmod 2 gives q -3, r -1.)
+>> divmod(from_int(1), zero()).is_fail
+rule divmod(a Big, b Big) Pair fails Text
+    if b.sign == 0
+        return Fail("bignum.divmod: division by zero")
+    end
+    r = _divmod_mag(a.mag, b.mag)
+    Pass(Pair(_mk(a.sign * b.sign, r.q), _mk(a.sign, r.r)))
+end
+
+// Floor division: q is rounded toward negative infinity and r takes the sign of b (or is zero), so
+// a == q*b + r and 0 <= |r| < |b|. Fails when b is zero. (-7 divmod_floor 2 gives q -4, r 1.)
+rule divmod_floor(a Big, b Big) Pair fails Text
+    p = divmod(a, b)?
+    if p.r.sign != 0 and p.r.sign != b.sign
+        return Pass(Pair(sub(p.q, from_int(1)), add(p.r, b)))
+    end
+    Pass(p)
+end
+
+// b to the power n. Fails when n is negative. pow(x, 0) is 1, also for x = 0.
+>> to_text(pow(from_int(2), 10).or(zero())) == "1024"
+>> pow(from_int(2), -1).is_fail
+rule pow(b Big, n Int) Big fails Text
+    if n < 0
+        return Fail("bignum.pow: negative exponent")
+    end
+    result = from_int(1)
+    base = b
+    e = n
+    while e > 0
+        if e % 2 == 1
+            result = mul(result, base)
+        end
+        e = e div 2
+        if e > 0
+            base = mul(base, base)
+        end
+    end
+    Pass(result)
+end
+
+// Greatest common divisor, never negative; gcd(0, 0) is 0.
+>> to_text(gcd(from_int(12), from_int(-18))) == "6"
+rule gcd(a Big, b Big) Big
+    x = abs(a)
+    y = abs(b)
+    while y.sign != 0
+        r = _divmod_mag(x.mag, y.mag)
+        x = y
+        y = _mk(1, r.r)
+    end
+    x
+end
+
+// ---- Big: hexadecimal ----------------------------------------------------------------------------------
+
+// Lowercase hex, a leading - for negatives, no 0x prefix; zero is "0".
+>> to_hex(from_int(255)) == "ff"
+>> to_hex(from_int(-4096)) == "-1000"
+rule to_hex(b Big) Text
+    if b.sign == 0
+        return "0"
+    end
+    digits = "0123456789abcdef"
+    chunks = []
+    m = b.mag
+    while not m.is_empty
+        qr = _divmod_small(m, HEX_CHUNK)
+        v = 0
+        if not qr.r.is_empty
+            v = qr.r[0]
+        end
+        chunks.add(v)
+        m = qr.q
+    end
+    out = ""
+    i = chunks.len - 1
+    while i >= 0
+        v = chunks[i]
+        piece = ""
+        each _k from 0..7
+            piece = digits[(v % 16)..(v % 16) + 1] + piece
+            v = v div 16
+        end
+        out = out + piece
+        i = i - 1
+    end
+    while out.len > 1 and out.starts_with("0")
+        out = out[1..out.len]
+    end
+    if b.sign < 0
+        return "-" + out
+    end
+    out
+end
+
+rule _hex_val(c Text) Int
+    i = "0123456789abcdef".index_of(c.lower).or(-1)
+    i
+end
+
+// Parse hex: optional sign, then one or more hex digits (either case). No 0x prefix.
+>> to_text(from_hex("ff").or(zero())) == "255"
+>> from_hex("0x1").is_fail
+>> from_hex("").is_fail
+rule from_hex(text Text) Big fails Text
+    s = text
+    sign = 1
+    if s.starts_with("-")
+        sign = -1
+        s = s[1..s.len]
+    else if s.starts_with("+")
+        s = s[1..s.len]
+    end
+    if s.is_empty
+        return Fail("bignum.from_hex: no digits in '" + text + "'")
+    end
+    acc = []
+    each c from s.chars
+        h = _hex_val(c)
+        if h < 0 or c.len != 1
+            return Fail("bignum.from_hex: not a hex number: '" + text + "'")
+        end
+        acc = _add_small(_mul_small(acc, 16), h)
+    end
+    Pass(_mk(sign, acc))
+end
+
+// ---- Dec: exact decimals -------------------------------------------------------------------------------
+
+rule _pow10(n Int) Big
+    pow(from_int(10), n).or(zero())
+end
+
+// Build a Dec from a Big coefficient and a scale (0 or more; a negative scale is taken as 0).
+rule dec(coef Big, scale Int) Dec
+    s = scale
+    if s < 0
+        s = 0
+    end
+    Dec(coef, s)
+end
+
+rule dec_from_int(n Int) Dec
+    Dec(from_int(n), 0)
+end
+
+// Parse [sign] digits [. digits]: digits on both sides of the point when there is a point. The scale is the
+// number of digits after the point and trailing zeros are kept. No exponent, no underscores.
+>> dec_to_text(dec_parse("12.340").or(dec_from_int(0))) == "12.340"
+>> dec_parse(".5").is_fail
+>> dec_parse("1.").is_fail
+>> dec_parse("1.2.3").is_fail
+rule dec_parse(text Text) Dec fails Text
+    s = text
+    neg_sign = ""
+    if s.starts_with("-")
+        neg_sign = "-"
+        s = s[1..s.len]
+    else if s.starts_with("+")
+        s = s[1..s.len]
+    end
+    parts = s.split(".")
+    if parts.len > 2
+        return Fail("bignum.dec_parse: not a decimal: '" + text + "'")
+    end
+    whole = parts[0]
+    frac = ""
+    if parts.len == 2
+        frac = parts[1]
+        if frac.is_empty
+            return Fail("bignum.dec_parse: not a decimal: '" + text + "'")
+        end
+    end
+    if whole.is_empty
+        return Fail("bignum.dec_parse: not a decimal: '" + text + "'")
+    end
+    c = parse(neg_sign + whole + frac)
+    when c
+        Fail(_e) => Fail("bignum.dec_parse: not a decimal: '" + text + "'")
+        Pass(big) => Pass(Dec(big, frac.len))
+    end
+end
+
+// Text with exactly `scale` places after the point (none when scale is 0). Negative values keep a leading -.
+>> dec_to_text(Dec(from_int(-5), 2)) == "-0.05"
+>> dec_to_text(Dec(from_int(7), 0)) == "7"
+rule dec_to_text(d Dec) Text
+    if d.scale == 0
+        return to_text(d.coef)
+    end
+    t = to_text(abs(d.coef))
+    t = t.pad_start(d.scale + 1, "0")
+    cut = t.len - d.scale
+    out = t[0..cut] + "." + t[cut..t.len]
+    if d.coef.sign < 0
+        return "-" + out
+    end
+    out
+end
+
+rule _align(a Dec, b Dec) [Big]
+    if a.scale == b.scale
+        return [a.coef, b.coef]
+    end
+    if a.scale < b.scale
+        return [mul(a.coef, _pow10(b.scale - a.scale)), b.coef]
+    end
+    [a.coef, mul(b.coef, _pow10(a.scale - b.scale))]
+end
+
+// The result scale is the larger of the two scales.
+>> dec_to_text(dec_add(dec_parse("1.5").or(dec_from_int(0)), dec_parse("2.25").or(dec_from_int(0)))) == "3.75"
+rule dec_add(a Dec, b Dec) Dec
+    p = _align(a, b)
+    s = a.scale
+    if b.scale > s
+        s = b.scale
+    end
+    Dec(add(p[0], p[1]), s)
+end
+
+rule dec_sub(a Dec, b Dec) Dec
+    p = _align(a, b)
+    s = a.scale
+    if b.scale > s
+        s = b.scale
+    end
+    Dec(sub(p[0], p[1]), s)
+end
+
+// The result scale is the sum of the two scales (exact).
+>> dec_to_text(dec_mul(dec_parse("1.5").or(dec_from_int(0)), dec_parse("-0.2").or(dec_from_int(0)))) == "-0.30"
+rule dec_mul(a Dec, b Dec) Dec
+    Dec(mul(a.coef, b.coef), a.scale + b.scale)
+end
+
+rule dec_neg(d Dec) Dec
+    Dec(neg(d.coef), d.scale)
+end
+
+// Compares by value: 2.0 and 2.00 are equal. -1, 0 or 1.
+>> dec_cmp(dec_parse("2.0").or(dec_from_int(0)), dec_parse("2.00").or(dec_from_int(0))) == 0
+rule dec_cmp(a Dec, b Dec) Int
+    p = _align(a, b)
+    cmp(p[0], p[1])
+end
+
+// Round the magnitude quotient q (remainder r against divisor dv, all magnitudes) by mode; sign applied after.
+rule _round_div(sign Int, n Big, dv Big, mode Round) Big
+    qr = _divmod_mag(n.mag, dv.mag)
+    q = qr.q
+    up = false
+    if not qr.r.is_empty
+        c = _cmp_mag(_mul_small(qr.r, 2), dv.mag)
+        when mode
+            Down => up = false
+            HalfUp => up = c >= 0
+            HalfEven => up = c > 0 or (c == 0 and not q.is_empty and q[0] % 2 == 1)
+        end
+    end
+    if up
+        q = _add_small(q, 1)
+    end
+    _mk(sign, q)
+end
+
+// Change the scale, rounding by mode when digits are dropped (a larger scale is exact). A negative scale is
+// taken as 0.
+>> dec_to_text(dec_rescale(dec_parse("2.345").or(dec_from_int(0)), 2, HalfEven)) == "2.34"
+>> dec_to_text(dec_rescale(dec_parse("2.345").or(dec_from_int(0)), 2, HalfUp)) == "2.35"
+>> dec_to_text(dec_rescale(dec_parse("-2.349").or(dec_from_int(0)), 2, Down)) == "-2.34"
+>> dec_to_text(dec_rescale(dec_parse("1.5").or(dec_from_int(0)), 3, Down)) == "1.500"
+rule dec_rescale(d Dec, scale Int, mode Round) Dec
+    s = scale
+    if s < 0
+        s = 0
+    end
+    if s >= d.scale
+        return Dec(mul(d.coef, _pow10(s - d.scale)), s)
+    end
+    if d.coef.sign == 0
+        return Dec(d.coef, s)
+    end
+    Dec(_round_div(d.coef.sign, d.coef, _pow10(d.scale - s), mode), s)
+end
+
+// a / b rounded to `scale` places by mode. Fails when b is zero. A negative scale is taken as 0.
+>> dec_to_text(dec_div(dec_from_int(1), dec_from_int(3), 4, HalfEven).or(dec_from_int(0))) == "0.3333"
+>> dec_div(dec_from_int(1), dec_from_int(0), 2, Down).is_fail
+rule dec_div(a Dec, b Dec, scale Int, mode Round) Dec fails Text
+    if b.coef.sign == 0
+        return Fail("bignum.dec_div: division by zero")
+    end
+    s = scale
+    if s < 0
+        s = 0
+    end
+    // a/b * 10^s = (ca * 10^(sb + s)) / (cb * 10^sa)
+    n = mul(a.coef, _pow10(b.scale + s))
+    dv = mul(b.coef, _pow10(a.scale))
+    if n.sign == 0
+        return Pass(Dec(zero(), s))
+    end
+    Pass(Dec(_round_div(n.sign * dv.sign, n, abs(dv), mode), s))
+end

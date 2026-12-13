@@ -79,7 +79,7 @@ end
 
 rule _check_nested(m {Text: [Int]}, xs [Int?], k Text) Int
     got = m.get(k).or([])
-    u = {}
+    u = {Text: Int}()
     first_u = _next_run(u.get(k), 0, 1)
     got.len + xs.len + first_u
 end

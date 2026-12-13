@@ -1,0 +1,5 @@
+// Module for A10: declares the variant `Red`.
+choice Color
+    Red
+    Green
+end

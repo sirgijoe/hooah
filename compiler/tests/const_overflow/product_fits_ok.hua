@@ -1,0 +1,12 @@
+// A11 pass: a constant product that still fits in a 64-bit Int must keep working.
+BIG_A = 3000000000
+BIG_B = 3000000000
+
+>> product_const() == 9000000000000000000
+rule product_const() Int
+    BIG_A * BIG_B
+end
+
+rule main(sys)
+    sys.print(f"{product_const()}")
+end

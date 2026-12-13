@@ -1,0 +1,4 @@
+// A parameter whose type name is misspelt: `Itn` is not a known type. The body does not use it, so the only error is the name.
+rule is_ok(n Itn) Bool
+    true
+end

@@ -1,0 +1,18 @@
+use rec_values
+
+>> label_of(3) == "k"
+>> size_of(3) == 1
+
+rule label_of(n Int) Text
+    b = rec_values.make(n)
+    return b.keys
+end
+
+rule size_of(n Int) Int
+    b = rec_values.make(n)
+    return b.keys.len
+end
+
+rule main(sys)
+    sys.out.print(label_of(3))
+end

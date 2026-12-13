@@ -1,0 +1,121 @@
+// Hostile and large input: limits, depth, long lines, many keys, many documents. Inputs are built by rules
+// because a one-megabyte string literal in a test file would be the test.
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/yaml/tests/hostile.hua
+use yaml
+
+rule kind(e yaml.Error) Text
+    when e
+        yaml.Syntax(l, c, m) => f"Syntax {l}:{c}"
+        yaml.Unsupported(l, c, w) => f"Unsupported {l}:{c}"
+        yaml.Duplicate(l, c, k) => f"Duplicate {l}:{c} {k}"
+        yaml.OutOfRange(l, c, w) => f"OutOfRange {l}:{c}"
+        yaml.TooLarge(l, c, w) => f"TooLarge {l}:{c}"
+    end
+end
+
+// the error kind, or "ok"
+rule k(t Text) Text
+    when yaml.parse(t)
+        Pass(v) => "ok"
+        Fail(e) => kind(e)
+    end
+end
+
+rule rep(t Text, n Int) Text
+    parts = [Text]()
+    each i from 0..n
+        parts.add(t)
+    end
+    parts.join("")
+end
+
+// ---- limits ----------------------------------------------------------------------------------------------
+>> k(rep("a", 4000001)) == "TooLarge 1:1"
+>> k(rep("[", 1000000)) == "TooLarge 1:101"
+>> k(rep("- ", 500000)) == "TooLarge 1:201"
+>> k(rep("[", 100) + rep("]", 100)) == "ok"
+>> k(rep("[", 101) + rep("]", 101)) == "TooLarge 1:101"
+>> k(rep("{a: ", 101) + "1" + rep("}", 101)) == "TooLarge 1:401"
+>> k(rep("- ", 1000) + "x") == "TooLarge 1:201"
+>> k("a: 1\n" + rep("[", 200) + rep("]", 200)) == "Unsupported 2:1"
+
+// ---- long and wide input finishes quickly ---------------------------------------------------------------
+>> k("a: " + rep("x", 1000000)) == "ok"
+>> k(rep("a ", 100000)) == "ok"
+>> k(rep("#", 300000)) == "ok"
+>> k("\"" + rep("x", 1000000)) == "Syntax 1:1"
+
+rule many_keys(n Int) Text
+    parts = [Text]()
+    each i from 0..n
+        parts.add(f"key{i}: {i}\n")
+    end
+    parts.join("")
+end
+
+rule count_keys(t Text) Int
+    when yaml.parse(t)
+        Pass(v) => v.as_map.or({}).keys.len
+        Fail(e) => -1
+    end
+end
+
+>> count_keys(many_keys(100000)) == 100000
+>> k(many_keys(20000) + "key5: x\n") == "Duplicate 20001:1 key5"
+
+rule many_items(n Int) Text
+    parts = ["["]
+    each i from 0..n
+        parts.add(f"{i},")
+    end
+    parts.add("]")
+    parts.join("")
+end
+
+rule count_items(t Text) Int
+    when yaml.parse(t)
+        Pass(v) => v.as_list.or([]).len
+        Fail(e) => -1
+    end
+end
+
+>> count_items(many_items(200000)) == 200000
+>> count_items(rep("- x\n", 100000)) == 100000
+>> count_items(rep("- a: 1\n  b: [1, 2]\n", 20000)) == 20000
+
+rule doc_count(t Text) Int
+    when yaml.parse_all(t)
+        Pass(vs) => vs.len
+        Fail(e) => -1
+    end
+end
+
+>> doc_count(rep("---\nx: 1\n", 10000)) == 10000
+>> doc_count(rep("a\n...\n", 10000)) == 10000
+
+rule block_len(t Text) Int
+    when yaml.parse(t)
+        Pass(v) => v.get("k").or(json.Null).as_text.or("").len
+        Fail(e) => -1
+    end
+end
+
+>> block_len("k: |\n" + rep("  line of text\n", 50000)) == 650000
+>> block_len("k: >\n" + rep("  word word\n", 50000)) == 500000
+
+// ---- the first & stops it: no expansion, the "billion laughs" file ---------------------------------------
+rule laughs() Text
+    "a: &a [\"lol\",\"lol\",\"lol\",\"lol\",\"lol\",\"lol\",\"lol\",\"lol\",\"lol\"]\nb: &b [*a,*a,*a,*a,*a,*a,*a,*a,*a]\nc: &c [*b,*b,*b,*b,*b,*b,*b,*b,*b]\nd: &d [*c,*c,*c,*c,*c,*c,*c,*c,*c]\n"
+end
+>> k(laughs()) == "Unsupported 1:4"
+>> k("a: &a x\nb: *a\n") == "Unsupported 1:4"
+
+// ---- emit of a deep value does not fault -----------------------------------------------------------------
+rule deep(n Int) json.Value
+    v = json.Int(1)
+    each i from 0..n
+        v = json.List([v])
+    end
+    v
+end
+>> yaml.emit(deep(3000)).len == 6002

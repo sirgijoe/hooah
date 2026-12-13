@@ -1,0 +1,9 @@
+// A9 pass: the typed empty list [Int]() takes an index store.
+rule f() Int
+    xs = [Int]()
+    xs.add(0)
+    xs[0] = 1
+    xs[0]
+end
+
+>> f() == 1

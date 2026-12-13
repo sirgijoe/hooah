@@ -1,0 +1,6 @@
+// A9 reject: a Pass binder wraps an empty list literal that is never typed.
+// Fixed checker must reject it: type could not be inferred.
+rule f() Bool
+    r = Pass([])
+    r.is_pass
+end

@@ -1,0 +1,63 @@
+// An ordinary program using the yaml plugin. Run: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/yaml/tests/use_yaml.hua
+// It reads a YAML config into typed records (the json.parse<T>(json.emit(v)) line), reports errors as path:line:col,
+// and writes the config back with yaml.emit.
+use yaml
+
+data Server
+    host Text
+    port Int
+    tags [Text]
+end
+
+data Config
+    name Text
+    debug Bool
+    servers [Server]
+end
+
+rule sample() Text
+    "# demo config\nname: demo\ndebug: no  # stays the text \"no\" in YAML 1.2, so read it as Text below\nservers:\n  - host: a.example.com\n    port: 80\n    tags: [web, edge]\n  - host: b.example.com\n    port: 8080\n    tags: []\n"
+end
+
+// the file's text to a Config, or one printable error line
+rule load(path Text, txt Text) Config fails Text
+    when yaml.parse(txt)
+        Fail(e) => return Fail(f"{path}:{yaml.message(e)}")
+        Pass(v) =>
+            when json.parse<Config>(json.emit(v))
+                Fail(e) => return Fail(f"{path}: wrong shape: {e}")
+                Pass(c) => return Pass(c)
+            end
+    end
+end
+
+>> describe("name: x\ndebug: true\nservers:\n  - host: h\n    port: 1\n    tags: [t]\n") == "x 1 server(s)"
+>> describe(sample()) == "error: c.yaml: wrong shape: field `debug`: expected Bool, found Text"
+>> describe("name: x\nname: y\n") == "error: c.yaml:2:1: duplicate key `name`; it was already set in this mapping"
+>> describe("name: x\n\tdebug: true\n") == "error: c.yaml:2:2: tabs cannot be used for indentation; use spaces"
+>> describe("name: &n x\n") == "error: c.yaml:1:7: anchors (&name) are not supported; write the value out where it is used"
+>> describe("name: x\ndebug: true\nservers:\n  - host: h\n    port: \"80\"\n    tags: []\n").starts_with("error: c.yaml: wrong shape: field `servers[0].port`")
+
+rule describe(txt Text) Text
+    when load("c.yaml", txt)
+        Pass(c) => f"{c.name} {c.servers.len} server(s)"
+        Fail(e) => "error: " + e
+    end
+end
+
+// read one value by path and write the document back
+>> port_of("a:\n  b:\n    port: 8080\n") == 8080
+>> port_of("a: 1\n") == -1
+>> yaml.emit(yaml.parse("b: [1, 2]\na: {x: null}\n").or(json.Null)) == "b:\n  - 1\n  - 2\na:\n  x: null\n"
+
+rule port_of(txt Text) Int
+    when yaml.parse(txt)
+        Pass(v) => v.get("a").or(json.Null).get("b").or(json.Null).get("port").or(json.Null).as_int.or(-1)
+        Fail(e) => -2
+    end
+end
+
+rule main(sys) fails Text
+    c = load("sample.yaml", sample())?
+    sys.print(f"{c.name}: {c.servers.len} servers")
+end

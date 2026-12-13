@@ -1,0 +1,265 @@
+// emit: exact output for each kind of value, parse(emit(v)) == v, and the laws over 300 generated values.
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/yaml/tests/emit.hua
+use yaml
+
+// emit the value written as JSON
+rule e(j Text) Text
+    yaml.emit(json.parse(j).or(json.Null))
+end
+
+// L1 for one JSON text: parse(emit(v)) gives v back, in both == and JSON text
+rule rt(j Text) Bool
+    v = json.parse(j).or(json.Null)
+    when yaml.parse(yaml.emit(v))
+        Pass(w) => w == v and json.emit(w) == json.emit(v)
+        Fail(x) => false
+    end
+end
+
+// ---- law generator: a small random value from a seeded source -----------------------------------------
+
+rule pool() [Text]
+    ["", "a", "no", "true", "null", "~", "12", "1.5", "0x1F", "0o7", "-", "- a", "a: b", "a #b", "#x", "x # y", " lead", "trail ", "multi\nline", "tab\there", "q\"uote", "single'q", "back\\slash", "é", "---", "...", "[a]", "{a}", "&a", "*a", "!a", "%a", "@a", "|", ">", "? a", "0644", ".inf", "1e3", "1:30", "yes", "On", "a:b", "http://x/y", "key:", ":x", "cr\rx", "a,b", "100%", "x y z", "-5", "+1", "0", "1_000", "2026-12-13", "<<", "a\\nb"]
+end
+
+rule pick_text(rng rand.Source) Text
+    xs = pool()
+    xs[rng.int(0, xs.len - 1)]
+end
+
+rule gen_value(rng rand.Source, depth Int) json.Value
+    top = 6
+    if depth > 0
+        top = 8
+    end
+    k = rng.int(0, top)
+    if k == 0
+        return json.Null
+    end
+    if k == 1
+        return json.Bool(rng.int(0, 1) == 1)
+    end
+    if k == 2
+        ints = [0, 1, -1, 42, 9223372036854775807, -9223372036854775808, 1000000]
+        return json.Int(ints[rng.int(0, ints.len - 1)])
+    end
+    if k == 3
+        fl = [0.0, 1.5, -2.25, 100.0, 0.1, 1.0, 0.0000001, 10000000000000000000000.0, 3.14159]
+        return json.Float(fl[rng.int(0, fl.len - 1)])
+    end
+    if k == 4 or k == 5 or k == 6
+        return json.Text(pick_text(rng))
+    end
+    n = rng.int(0, 4)
+    if k == 7
+        items = [json.Value]()
+        each i from 0..n
+            items.add(gen_value(rng, depth - 1))
+        end
+        return json.List(items)
+    end
+    m = {Text: json.Value}()
+    each i from 0..n
+        key = pick_text(rng)
+        m[key] = gen_value(rng, depth - 1)
+    end
+    json.Map(m)
+end
+
+// "" when L1, L2 and L3 hold for the value made from this seed, else a description of the failure
+rule law_check(seed Int) Text
+    v = gen_value(rand.fake(seed), 4)
+    y = yaml.emit(v)
+    when yaml.parse(y)
+        Fail(x) => return f"seed {seed}: emit gave text that does not parse: {yaml.message(x)}"
+        Pass(w) =>
+            if not (w == v) or json.emit(w) != json.emit(v)
+                return f"seed {seed}: parse(emit(v)) differs: {json.emit(v)} vs {json.emit(w)}"
+            end
+            if yaml.emit(w) != y
+                return f"seed {seed}: emit is not canonical"
+            end
+    end
+    j = json.emit(v)
+    when yaml.parse(j)
+        Fail(x) => return f"seed {seed}: JSON does not parse: {yaml.message(x)} in {j}"
+        Pass(w) =>
+            if not (w == v) or json.emit(w) != j
+                return f"seed {seed}: parse(json) differs: {j} vs {json.emit(w)}"
+            end
+    end
+    ""
+end
+
+// L4: cutting the emitted text anywhere gives a value or a typed error with line >= 1 and col >= 1
+rule cut_check(seed Int) Text
+    v = gen_value(rand.fake(seed), 4)
+    y = yaml.emit(v)
+    cs = y.chars
+    rng = rand.fake(seed + 100000)
+    each t from 0..6
+        at = rng.int(0, cs.len)
+        part = cs[0..at].join("")
+        when yaml.parse(part)
+            Pass(w) => continue
+            Fail(x) =>
+                if not good_pos(x)
+                    return f"seed {seed}: bad position for cut at {at}"
+                end
+        end
+    end
+    ""
+end
+
+rule good_pos(e yaml.Error) Bool
+    when e
+        yaml.Syntax(l, c, m) => l >= 1 and c >= 1
+        yaml.Unsupported(l, c, w) => l >= 1 and c >= 1
+        yaml.Duplicate(l, c, k) => l >= 1 and c >= 1
+        yaml.OutOfRange(l, c, w) => l >= 1 and c >= 1
+        yaml.TooLarge(l, c, w) => l >= 1 and c >= 1
+    end
+end
+
+rule first_failure(lo Int, hi Int) Text
+    each seed from lo..hi
+        r = law_check(seed)
+        if r != ""
+            return r
+        end
+        c = cut_check(seed)
+        if c != ""
+            return c
+        end
+    end
+    ""
+end
+
+// laws L1 (round trip), L2 (emit is canonical), L3 (parse of JSON), L4 (cut text never faults)
+>> first_failure(1, 100) == ""
+>> first_failure(101, 200) == ""
+>> first_failure(201, 300) == ""
+
+
+// scalars
+>> e("null") == "null\n"
+>> e("true") == "true\n"
+>> e("false") == "false\n"
+>> e("0") == "0\n"
+>> e("-5") == "-5\n"
+>> e("9223372036854775807") == "9223372036854775807\n"
+>> e("1.5") == "1.5\n"
+>> e("1.0") == "1.0\n"
+>> e("-0.25") == "-0.25\n"
+>> e("100.0") == "100.0\n"
+>> e("\"x\"") == "x\n"
+>> e("\"\"") == "\"\"\n"
+>> e("\"no\"") == "no\n"
+>> e("\"yes\"") == "yes\n"
+>> e("\"true\"") == "\"true\"\n"
+>> e("\"False\"") == "\"False\"\n"
+>> e("\"null\"") == "\"null\"\n"
+>> e("\"~\"") == "\"~\"\n"
+>> e("\"12\"") == "\"12\"\n"
+>> e("\"1.5\"") == "\"1.5\"\n"
+>> e("\"0x1F\"") == "\"0x1F\"\n"
+>> e("\"0o7\"") == "\"0o7\"\n"
+>> e("\"0644\"") == "\"0644\"\n"
+>> e("\"1:30\"") == "1:30\n"
+>> e("\"a: b\"") == "\"a: b\"\n"
+>> e("\"a #b\"") == "\"a #b\"\n"
+>> e("\"#x\"") == "\"#x\"\n"
+>> e("\" lead\"") == "\" lead\"\n"
+>> e("\"trail \"") == "\"trail \"\n"
+>> e("\"multi\\nline\"") == "\"multi\\nline\"\n"
+>> e("\"tab\\there\"") == "\"tab\\there\"\n"
+>> e("\"q\\\"x\"") == "\"q\\\"x\"\n"
+>> e("\"back\\\\slash\"") == "\"back\\\\slash\"\n"
+>> e("\"é\"") == "\"é\"\n"
+>> e("\"---\"") == "\"---\"\n"
+>> e("\"...\"") == "\"...\"\n"
+>> e("\"- a\"") == "\"- a\"\n"
+>> e("\"[a]\"") == "\"[a]\"\n"
+>> e("\"*a\"") == "\"*a\"\n"
+>> e("\"&a\"") == "\"&a\"\n"
+>> e("\"!a\"") == "\"!a\"\n"
+>> e("\"%a\"") == "\"%a\"\n"
+>> e("\"@a\"") == "\"@a\"\n"
+>> e("\"|\"") == "\"|\"\n"
+>> e("\">\"") == "\">\"\n"
+>> e("\"? a\"") == "\"? a\"\n"
+>> e("\".inf\"") == "\".inf\"\n"
+>> e("\"1e3\"") == "\"1e3\"\n"
+>> e("\"-\"") == "\"-\"\n"
+>> e("\":x\"") == "\":x\"\n"
+>> e("\"key:\"") == "\"key:\"\n"
+>> e("\"http://x/y\"") == "http://x/y\n"
+>> e("\"a/b.c-d_e\"") == "a/b.c-d_e\n"
+>> e("\"a,b\"") == "a,b\n"
+>> e("\"it's\"") == "it's\n"
+>> e("\"50%\"") == "50%\n"
+>> e("\"x y z\"") == "x y z\n"
+>> e("\"\\u0001\"") == "\"\\x01\"\n"
+>> e("\"\\r\"") == "\"\\r\"\n"
+>> e("\"\\u007f\"") == "\"\\x7f\"\n"
+>> e("\"2026-12-13\"") == "2026-12-13\n"
+>> e("\"<<\"") == "\"<<\"\n"
+
+// collections
+>> e("[]") == "[]\n"
+>> e("{}") == "{}\n"
+>> e("[1,2]") == "- 1\n- 2\n"
+>> e("{\"a\":1,\"b\":2}") == "a: 1\nb: 2\n"
+>> e("{\"a\":{\"b\":{\"c\":1}}}") == "a:\n  b:\n    c: 1\n"
+>> e("{\"a\":[1,2]}") == "a:\n  - 1\n  - 2\n"
+>> e("[[1,2],[3]]") == "- - 1\n  - 2\n- - 3\n"
+>> e("[{\"a\":1,\"b\":2},{\"c\":3}]") == "- a: 1\n  b: 2\n- c: 3\n"
+>> e("{\"a\":[],\"b\":{}}") == "a: []\nb: {}\n"
+>> e("[[],{}]") == "- []\n- {}\n"
+>> e("{\"\":1}") == "\"\": 1\n"
+>> e("{\"a b\":1}") == "a b: 1\n"
+>> e("{\"on\":1,\"1\":2,\"null\":3}") == "on: 1\n1: 2\nnull: 3\n"
+>> e("{\"a: b\":1}") == "\"a: b\": 1\n"
+>> e("{\"k\":\"multi\\nline\"}") == "k: \"multi\\nline\"\n"
+>> e("[null,null]") == "- null\n- null\n"
+>> e("[{\"a\":[{\"b\":1}]}]") == "- a:\n    - b: 1\n"
+>> e("[[[1]]]") == "- - - 1\n"
+>> e("[[{\"a\":1}]]") == "- - a: 1\n"
+>> e("{\"a\":{\"b\":[1,{\"c\":2}],\"d\":\"x\"},\"e\":null}") == "a:\n  b:\n    - 1\n    - c: 2\n  d: x\ne: null\n"
+>> e("{\"z\":1,\"a\":2}") == "z: 1\na: 2\n"
+>> e("[1e22]") == "- 1e+22\n"
+>> e("{\"k\":\"- x\",\"j\":\"#y\"}") == "k: \"- x\"\nj: \"#y\"\n"
+>> e("{\"a\":[[],[1]],\"b\":[{}]}") == "a:\n  - []\n  - - 1\nb:\n  - {}\n"
+>> e("{\"é\":\"ü\"}") == "\"é\": \"ü\"\n"
+>> e("{\"a\":\"b: c\"}") == "a: \"b: c\"\n"
+>> e("[true,false,null,0,\"0\"]") == "- true\n- false\n- null\n- 0\n- \"0\"\n"
+
+// round trip: parse(emit(v)) == v
+>> rt("null")
+>> rt("true")
+>> rt("0")
+>> rt("-1")
+>> rt("1.5")
+>> rt("\"\"")
+>> rt("\"x\"")
+>> rt("\"true\"")
+>> rt("\"12\"")
+>> rt("\"a: b\"")
+>> rt("\"multi\\nline\"")
+>> rt("\"q\\\"\\\\\"")
+>> rt("\"é😀\"")
+>> rt("\"\\u0001\\u007f\"")
+>> rt("[]")
+>> rt("{}")
+>> rt("[1,[2,[3,[4]]]]")
+>> rt("{\"a\":{\"b\":{\"c\":{}}}}")
+>> rt("[{\"a\":1},{\"a\":[]},[]]")
+>> rt("{\"k\":[\"x\",\"y\",{\"z\":null}],\"j\":\"\"}")
+>> rt("{\"\":\"\",\"a b\":\"c d\",\"e:f\":\"g\"}")
+>> rt("[\"-\",\"- a\",\"#\",\"# a\",\"?\",\"? a\",\":\"]")
+>> rt("{\"on\":\"yes\",\"off\":\"no\",\"n\":\"N\"}")
+>> rt("[0.1,1.0,-0.5,1e22,5e-07]")
+>> rt("[\"0644\",\"0o17\",\"0x1F\",\".inf\",\"1_000\"]")
+>> rt("{\"a\":\"x\\ny\",\"b\":\" \"}")
+>> rt("[\"...\",\"---\",\"--- a\"]")
+>> rt("[\"[a]\",\"{a: 1}\",\"*a\",\"&a\",\"!t\"]")

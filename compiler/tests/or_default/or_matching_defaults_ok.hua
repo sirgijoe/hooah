@@ -1,0 +1,29 @@
+rule count(s Text) Int fails Text
+    if s == ""
+        return Fail("empty")
+    end
+    return Pass(s.len)
+end
+
+>> count_or("abc") == 3
+>> count_or("") == 0
+rule count_or(s Text) Int
+    return count(s).or(0)
+end
+
+>> name_or("a") == "x"
+>> name_or("b") == "none"
+rule name_or(k Text) Text
+    m = {"a": "x"}
+    return m.get(k).or("none")
+end
+
+>> first_or([4, 5]) == 4
+>> first_or([]) == 9
+rule first_or(xs [Int]) Int
+    return xs.first.or(9)
+end
+
+rule main(sys)
+    sys.out.print(f"{count_or("abcd")}")
+end

@@ -1,0 +1,9 @@
+// `hua build` type-checks the `>>` examples too (it does not run them): this example calls `twice` with Text.
+>> twice("a") == 4
+rule twice(n Int) Int
+    n * 2
+end
+
+rule main(sys)
+    sys.out.print(f"{twice(2)}")
+end

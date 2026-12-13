@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "yaml",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "yaml"
+  ],
+  "fm": "FM-yaml.md",
+  "fake": "",
+  "files": {
+    "yaml.hua": "sha256:134108e91f792006336600801948b37430fd9bfc118d6dc7ee920ccf83fc5711",
+    "FM-yaml.md": "sha256:1dbf5c9149d0a9c1da12d1bb4684d9a6c4746ce2bb4249255f165aa090e657f1"
+  }
+}

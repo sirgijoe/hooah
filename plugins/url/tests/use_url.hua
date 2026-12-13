@@ -1,0 +1,24 @@
+// An ordinary program using the url plugin. Run: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/url/tests/use_url.hua
+use url
+
+// Link checker core: list the absolute, normalised addresses a page links to, with an extra query parameter.
+rule links(base Text, hrefs [Text], tag Text) Text fails Text
+    out = []
+    each h from hrefs
+        r = url.parse(h)?
+        full = url.join(url.parse(base)?, r)?
+        pairs = url.query_parse(full.query.or(""))
+        pairs.add(url.Pair("ref", tag))
+        out.add(url.emit(url.normalize(url.with_query(full, pairs))))
+    end
+    Pass(out.join("\n"))
+end
+
+>> links("http://Example.com/docs/index.html", ["a.html", "../img/x.png?v=2", "//cdn.test/lib.js#top"], "t 1").or("?") == "http://example.com/docs/a.html?ref=t%201\nhttp://example.com/img/x.png?v=2&ref=t%201\nhttp://cdn.test/lib.js?ref=t%201#top"
+>> links("http://h/", ["a b"], "x") == Fail("character ' ' is not allowed in the URL at position 1; write it as %20")
+>> links("nothing", ["a"], "x").is_fail
+
+rule main(sys) fails Text
+    text = links(sys.args[0], sys.args[1..sys.args.len], "cli")?
+    sys.print(text)
+end

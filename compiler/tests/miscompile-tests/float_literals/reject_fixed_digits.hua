@@ -1,0 +1,7 @@
+rule shown(x Float) Text
+    x.fixed(40)
+end
+
+rule main(sys)
+    sys.out.print(shown(1.5))
+end

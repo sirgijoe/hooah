@@ -1,0 +1,10 @@
+// one fault: `.len` is a list property, not a field of the record
+data Person
+    name Text
+    age Int
+end
+
+rule main(sys)
+    p = Person("bob", 3)
+    sys.out.print(Text(p.len))
+end

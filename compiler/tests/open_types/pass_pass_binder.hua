@@ -1,0 +1,7 @@
+// A9 pass: a Pass binder wraps the typed empty list [Int]().
+rule f() Bool
+    r = Pass([Int]())
+    r.is_pass
+end
+
+>> f() == true

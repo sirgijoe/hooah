@@ -1,0 +1,6 @@
+use a3_helper
+>> go() == "[2, 1]"
+rule go() Text
+    xs = [1, 2].sorted(a3_helper.neg)
+    f"{xs}"
+end

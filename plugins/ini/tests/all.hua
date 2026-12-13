@@ -1,0 +1,248 @@
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/ini/tests/all.hua  (also runs the examples inside ini.hua)
+use ini
+
+// parse and reduce to one line: the json text of the result, or the error message
+rule run(txt Text) Text
+    when ini.parse(txt)
+        Pass(v) => json.emit(v)
+        Fail(e) => ini.message(e)
+    end
+end
+
+// emit and reduce to the text or the error message
+rule wr(v json.Value) Text
+    when ini.emit(v)
+        Pass(t) => t
+        Fail(e) => ini.message(e)
+    end
+end
+
+// ---- valid input ---------------------------------------------------------------------------------------
+>> run("a=1") == "{\"a\":\"1\"}"
+>> run("  a  =  1  ") == "{\"a\":\"1\"}"
+>> run("a = 1\r\nb = 2\r\n") == "{\"a\":\"1\",\"b\":\"2\"}"
+>> run("[s]\na = 1\n[t]\nb = 2") == "{\"s\":{\"a\":\"1\"},\"t\":{\"b\":\"2\"}}"
+>> run("g = 1\n[s]\nk = 2") == "{\"g\":\"1\",\"s\":{\"k\":\"2\"}}"
+>> run("[a.b]\nk = v") == "{\"a.b\":{\"k\":\"v\"}}"
+>> run("[ spaced name ]\nk = v") == "{\"spaced name\":{\"k\":\"v\"}}"
+>> run("[s]") == "{\"s\":{}}"
+>> run("a =") == "{\"a\":\"\"}"
+>> run("a = \"\"") == "{\"a\":\"\"}"
+>> run("a = b = c") == "{\"a\":\"b = c\"}"
+>> run("url = http://x.y/z?q=1") == "{\"url\":\"http://x.y/z?q=1\"}"
+>> run("path = C:\\dir\\file") == "{\"path\":\"C:\\\\dir\\\\file\"}"
+>> run("c = #ff0000") == "{\"c\":\"#ff0000\"}"
+>> run("a = b ; c") == "{\"a\":\"b ; c\"}"
+>> run("a = b # c") == "{\"a\":\"b # c\"}"
+>> run("; c1\n# c2\n  ; c3\na = 1\n\n") == "{\"a\":\"1\"}"
+>> run("a = \"x y\"") == "{\"a\":\"x y\"}"
+>> run("a = \"  pad  \"") == "{\"a\":\"  pad  \"}"
+>> run("a = \"q\\\"q\"") == "{\"a\":\"q\\\"q\"}"
+>> run("a = \"l1\\nl2\\tT\\\\\"") == "{\"a\":\"l1\\nl2\\tT\\\\\"}"
+>> run("a = it's") == "{\"a\":\"it's\"}"
+>> run("a = x\"y\"") == "{\"a\":\"x\\\"y\\\"\"}"
+>> run("A = 1\na = 2") == "{\"A\":\"1\",\"a\":\"2\"}"
+>> run("[s]\nk = 1\n[S]\nk = 2") == "{\"s\":{\"k\":\"1\"},\"S\":{\"k\":\"2\"}}"
+>> run("%(x)s = 1\ny = %(x)s") == "{\"%(x)s\":\"1\",\"y\":\"%(x)s\"}"
+>> run("a:b = 1") == "{\"a:b\":\"1\"}"
+>> run("café = 1") == "{\"café\":\"1\"}"
+// a leading BOM is skipped; with LF/CRLF mixed
+>> run(Bytes([239, 187, 191, 97, 61, 49]).or(Bytes("")).as_text.or("")) == "{\"a\":\"1\"}"
+>> run("a = 1\r\n\r\n[s]\r\nb = 2") == "{\"a\":\"1\",\"s\":{\"b\":\"2\"}}"
+// document order is kept
+>> json.emit(ini.parse("z = 1\ny = 2\n[b]\nq = 1\n[a]\nr = 2").or(json.Null)) == "{\"z\":\"1\",\"y\":\"2\",\"b\":{\"q\":\"1\"},\"a\":{\"r\":\"2\"}}"
+
+// ---- invalid input: the error names line:col ----------------------------------------------------------
+>> run("a: 1") == "1:1: not a section, a key = value pair or a comment; only = separates a key from its value"
+>> run("ok = 1\n  junk line") == "2:3: not a section, a key = value pair or a comment; only = separates a key from its value"
+>> run("[s\nk = 1") == "1:1: section header has no closing ]; write [name]"
+>> run("[s] x") == "1:4: text after the closing ]; put nothing after [name]"
+>> run("[]") == "1:1: section name is empty; write [name]"
+>> run("[   ]") == "1:1: section name is empty; write [name]"
+>> run("= 1") == "1:1: the key is empty; write key = value"
+>> run("  = 1") == "1:3: the key is empty; write key = value"
+>> run("a = 1\na = 2") == "2:1: duplicate key `a`; it was already set in this section"
+>> run("[s]\nk = 1\n k = 2") == "3:2: duplicate key `k`; it was already set in this section"
+>> run("[s]\n[s]") == "2:1: duplicate key `s`; it was already set in this section"
+>> run("s = 1\n[s]") == "2:1: duplicate key `s`; it was already set in this section"
+>> run("[s]\n[ s ]") == "2:1: duplicate key `s`; it was already set in this section"
+>> run("a = 'x'") == "1:5: single-quoted values are not supported; use double quotes"
+>> run("a = \"x") == "1:5: quoted value is not closed; add a closing \""
+>> run("a = \"x\\") == "1:7: the quoted value ends inside an escape; write \\\\ for a backslash"
+>> run("a = \"x\\q\"") == "1:7: unknown escape \\q; use one of \\\\ \\\" \\n \\r \\t"
+>> run("a = \"x\\u0041\"") == "1:7: unknown escape \\u; use one of \\\\ \\\" \\n \\r \\t"
+>> run("a = \"x\" ; c") == "1:8: text after the closing quote; inline comments are not supported"
+>> run("a = \"x\"y") == "1:8: text after the closing quote; inline comments are not supported"
+>> run("a = 1\rb = 2") == "1:6: a carriage return inside a line; end lines with LF or CRLF"
+>> run("a = 1\r\r\nb = 2") == "1:6: a carriage return inside a line; end lines with LF or CRLF"
+>> run("a = 1\nb\nc = 3").starts_with("2:1:")
+>> run("a = \"\\\"").starts_with("1:5:")
+>> run("\n\n\n[x").starts_with("4:1:")
+>> ini.parse("a = 1\na = 2").is_fail
+>> ini.parse("a = 1").is_pass
+
+// ---- emit ----------------------------------------------------------------------------------------------
+>> wr(json.Map({"a": json.Text("1"), "b": json.Text("2")})) == "a = 1\nb = 2\n"
+>> wr(json.Map({"s": json.Map({"k": json.Text("v")}), "t": json.Map({"j": json.Text("w")})})) == "[s]\nk = v\n\n[t]\nj = w\n"
+>> wr(json.Map({"s": json.Map({}), "g": json.Text("1")})) == "g = 1\n\n[s]\n"
+>> wr(json.Map({"a": json.Text("")})) == "a =\n"
+>> wr(json.Map({"a": json.Text("x\ny")})) == "a = \"x\\ny\"\n"
+>> wr(json.Map({"a": json.Text("say \"hi\"")})) == "a = say \"hi\"\n"
+>> wr(json.Map({"a": json.Text("\"q\"")})) == "a = \"\\\"q\\\"\"\n"
+>> wr(json.Map({"a": json.Text("p\\q")})) == "a = p\\q\n"
+>> wr(json.Map({"a": json.Text("'x'")})) == "a = \"'x'\"\n"
+>> wr(json.Map({"a": json.Text("x ")})) == "a = \"x \"\n"
+>> wr(json.Map({"a": json.Int(-3), "b": json.Float(2.5), "c": json.Bool(false)})) == "a = -3\nb = 2.5\nc = false\n"
+>> wr(json.Map({"a": json.Null})) == "cannot write INI at a: null has no INI form; remove the key"
+>> wr(json.Map({"a": json.List([json.Int(1)])})) == "cannot write INI at a: a list has no INI form; write one key per item"
+>> wr(json.Map({"s": json.Map({"t": json.Map({})})})) == "cannot write INI at s.t: sections cannot nest; INI has one level of sections"
+>> wr(json.Map({"s": json.Map({"k": json.Null})})) == "cannot write INI at s.k: null has no INI form; remove the key"
+>> wr(json.Text("x")) == "cannot write INI at (top level): the top level must be a map; wrap the keys in a map"
+>> wr(json.Map({"a=b": json.Text("1")})).starts_with("cannot write INI at a=b:")
+>> wr(json.Map({"": json.Text("1")})).starts_with("cannot write INI at :")
+>> wr(json.Map({"[x": json.Text("1")})).starts_with("cannot write INI at [x:")
+>> wr(json.Map({";x": json.Text("1")})).starts_with("cannot write INI at ;x:")
+>> wr(json.Map({"s]": json.Map({})})).starts_with("cannot write INI at s]:")
+>> wr(json.Map({"": json.Map({})})).starts_with("cannot write INI at :")
+>> wr(json.Map({" a": json.Text("1")})).starts_with("cannot write INI at  a:")
+
+// ---- laws: generated documents (rand.fake) -------------------------------------------------------------
+// a name that is safe as a key or section name, unique by index
+rule name_of(rng rand.Source, tag Text, i Int) Text
+    letters = ["a", "b", "c", "x", "y", "z", "1", ".", "_", "-", " "]
+    out = tag + Text(i)
+    each k from 0..rng.int(0, 3)
+        out = out + rng.pick(letters).or("q")
+    end
+    out + "z"
+end
+
+// a value drawn from an alphabet that includes every character that needs quoting
+rule value_of(rng rand.Source) Text
+    alpha = ["a", "b", " ", "=", "\"", "\\", ";", "#", "[", "]", "'", ":", "\n", "\t", "\r", "7", "%", "(", ")"]
+    out = ""
+    each k from 0..rng.int(0, 8)
+        out = out + rng.pick(alpha).or("a")
+    end
+    out
+end
+
+// a random document: 0-3 globals and 0-3 sections of 0-3 keys, all Text
+rule doc_of(seed Int) json.Value
+    rng = rand.fake(seed)
+    m = {Text: json.Value}()
+    each i from 0..rng.int(0, 3)
+        nm = name_of(rng, "g", i)
+        vl = value_of(rng)
+        m[nm] = json.Text(vl)
+    end
+    each i from 0..rng.int(0, 3)
+        s = {Text: json.Value}()
+        each j from 0..rng.int(0, 3)
+            nm = name_of(rng, "k", j)
+            vl = value_of(rng)
+            s[nm] = json.Text(vl)
+        end
+        m[name_of(rng, "s", i)] = json.Map(s)
+    end
+    json.Map(m)
+end
+
+// L1: parse(emit(v)) == v, and the json text agrees (so order is kept too). L2: emit is canonical.
+rule law1(seed Int) Bool
+    v = doc_of(seed)
+    t = ini.emit(v).or("")
+    back = ini.parse(t).or(json.Null)
+    t2 = ini.emit(back).or("!")
+    back == v and json.emit(back) == json.emit(v) and t2 == t
+end
+
+rule all_laws(n Int) Int
+    bad = 0
+    each seed from 0..n
+        if not law1(seed)
+            bad = bad + 1
+        end
+    end
+    bad
+end
+
+>> law1(1)
+>> law1(2)
+>> all_laws(500) == 0
+
+// numbers and bools become text: emit then parse gives the text forms
+>> json.emit(ini.parse(wr(json.Map({"n": json.Int(5), "b": json.Bool(true), "s": json.Map({"f": json.Float(1.5)})}))).or(json.Null)) == "{\"n\":\"5\",\"b\":\"true\",\"s\":{\"f\":\"1.5\"}}"
+
+// ---- hostile input: never a fault, always a position ---------------------------------------------------
+// L4: random text from a hostile alphabet either parses or fails with line >= 1 and col >= 1
+rule pos_ok(e ini.Error) Bool
+    when e
+        ini.Syntax(l, c, m) => l >= 1 and c >= 1
+        ini.Duplicate(l, c, k) => l >= 1 and c >= 1
+        ini.TooLarge(l, c, w) => l >= 1 and c >= 1
+        ini.CannotEmit(p, w) => false
+    end
+end
+
+rule junk(seed Int) Text
+    rng = rand.fake(seed)
+    alpha = ["a", "b", " ", "=", "\"", "\\", ";", "#", "[", "]", "'", ":", "\n", "\r", "\t", "n"]
+    out = ""
+    each k from 0..rng.int(0, 40)
+        out = out + rng.pick(alpha).or("a")
+    end
+    out
+end
+
+rule junk_bad(n Int) Int
+    bad = 0
+    each seed from 0..n
+        r = ini.parse(junk(seed))
+        when r
+            Fail(e) => if not pos_ok(e)
+                bad = bad + 1
+            end
+            Pass(v) => bad = bad
+        end
+    end
+    bad
+end
+
+>> junk_bad(1000) == 0
+
+rule many_keys(n Int) Text
+    xs = []
+    each i from 0..n
+        xs.add(f"k{i} = {i}")
+    end
+    xs.join("\n")
+end
+
+rule many_sections(n Int) Text
+    xs = []
+    each i from 0..n
+        xs.add(f"[s{i}]\nk = {i}")
+    end
+    xs.join("\n")
+end
+
+rule key_count(txt Text) Int
+    when ini.parse(txt)
+        Pass(v) => v.as_map.or({Text: json.Value}()).len
+        Fail(e) => -1
+    end
+end
+
+// a 100,000-key file, 20,000 sections, a one-megabyte line
+>> key_count(many_keys(100000)) == 100000
+>> key_count(many_sections(20000)) == 20000
+>> key_count("a = " + "x".pad_start(1000000, "x")) == 1
+>> run("a = \"" + "x".pad_start(1000000, "x")) == "1:5: quoted value is not closed; add a closing \""
+// an unterminated string at the end of the file, an unterminated header
+>> run("a = 1\nb = \"unterminated") == "2:5: quoted value is not closed; add a closing \""
+>> run("a = 1\n[unterminated").starts_with("2:1:")
+// the size limit: MAX_CHARS is fine, one more is TooLarge before any scanning
+>> run("x".pad_start(4000001, "x")).starts_with("1:1: input is 4000001 characters; the limit is 4000000")
+>> key_count("a = " + "x".pad_start(3999996, "x")) == 1
+>> ini.parse("x".pad_start(4000001, "x")).is_fail

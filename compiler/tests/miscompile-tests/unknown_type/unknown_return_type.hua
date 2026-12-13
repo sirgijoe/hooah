@@ -1,0 +1,4 @@
+// A return type whose name is misspelt: `Txt` is not a known type. The body returns Absent, which fits any Option.
+rule find(name Text) Txt?
+    Absent
+end

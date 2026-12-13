@@ -1,0 +1,29 @@
+// B1 (pending): `.or(default)` must evaluate the default only when the value is absent.
+// `_fallback` prints through the output handle, so a call shows up in `out.printed`.
+rule _fallback(out io.Out) Int
+    out.print("default ran")
+    7
+end
+
+rule _pick(out io.Out, v Int?) Int
+    v.or(_fallback(out))
+end
+
+rule _present_skips() Bool
+    out = io.fake_out()
+    v = _pick(out, Hold(5))
+    v == 5 and out.printed.is_empty
+end
+
+rule _absent_calls() Bool
+    out = io.fake_out()
+    v = _pick(out, Absent)
+    v == 7 and out.printed.len == 1
+end
+
+>> _present_skips() == true
+>> _absent_calls() == true
+
+rule main(sys)
+    sys.print("b1 ok")
+end

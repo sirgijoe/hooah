@@ -1,0 +1,5 @@
+// `in` with a json.Value on the right: a json.Value is untyped JSON and must be stepped into first, not searched.
+rule has_one(txt Text) Bool fails json.Error
+    v = json.parse(txt)?
+    Pass(1 in v)
+end

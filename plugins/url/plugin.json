@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "url",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "url"
+  ],
+  "fm": "FM-url.md",
+  "fake": "",
+  "files": {
+    "url.hua": "sha256:8c9c1c8efc9ab3532d25e48fec81ec723cdcc11fae25e482445815826d362a98",
+    "FM-url.md": "sha256:41f5d47d6e1a3f7c12fb77cede1524228d7bfdc9420cc3ce23109e3152163f92"
+  }
+}

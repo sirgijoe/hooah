@@ -1,0 +1,12 @@
+// Module for A10 pass: distinct variant names (Dark, Light), so no clash.
+choice Shade
+    Dark
+    Light
+end
+
+rule shade_label(s Shade) Text
+    when s
+        Dark => "dark"
+        Light => "light"
+    end
+end

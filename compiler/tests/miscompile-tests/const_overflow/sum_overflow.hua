@@ -1,0 +1,10 @@
+// A11 reject: a constant sum that is one past the largest 64-bit Int.
+TOP = 9223372036854775807
+
+rule over_top() Int
+    TOP + 1
+end
+
+rule main(sys)
+    sys.print(f"{over_top()}")
+end

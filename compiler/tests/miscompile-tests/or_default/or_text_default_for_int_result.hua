@@ -1,0 +1,11 @@
+rule count(s Text) Int fails Text
+    if s == ""
+        return Fail("empty")
+    end
+    return Pass(s.len)
+end
+
+rule main(sys)
+    n = count("abc").or("zero")
+    sys.out.print(Text(n))
+end

@@ -1,0 +1,11 @@
+rule digits(s Text) [Int] fails Text
+    if s == ""
+        return Fail("empty")
+    end
+    return Pass([s.len])
+end
+
+rule main(sys)
+    xs = digits("abc").or(["none"])
+    sys.out.print(Text(xs))
+end

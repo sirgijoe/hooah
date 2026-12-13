@@ -1,0 +1,20 @@
+data Bag
+    values [Int]
+    keys Text
+end
+
+rule make(n Int) Bag
+    return Bag([n, n + 1], "k")
+end
+
+rule total(b Bag) Int
+    s = 0
+    each v from b.values
+        s += v
+    end
+    return s
+end
+
+rule label(b Bag) Text
+    return b.keys
+end

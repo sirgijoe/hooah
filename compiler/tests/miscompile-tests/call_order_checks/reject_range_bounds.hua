@@ -1,0 +1,16 @@
+// A14 reject: two side-effecting calls as the bounds of a range in an each loop. Their order is unspecified today; after A14 this must be a compile error.
+rule note(out io.Out, t Text, v Int) Int
+    out.print(t)
+    v
+end
+
+rule _range_bounds() Text
+    out = io.fake_out()
+    total = 0
+    each i from note(out, "lo", 0)..note(out, "hi", 2)
+        total += i
+    end
+    out.printed.join(",")
+end
+
+>> _range_bounds() == "lo,hi"

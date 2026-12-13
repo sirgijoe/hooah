@@ -1,0 +1,9 @@
+// A14 reject: a mutating index (pop) inside a place path, twice in one assignment target. Its order is unspecified today; after A14 this must be a compile error.
+rule _place_path() [[Int]]
+    g = [[1, 2], [3, 4]]
+    hs = [1, 0]
+    g[hs.pop().or(9)][hs.pop().or(9)] = 7
+    g
+end
+
+>> _place_path() == [[1, 7], [3, 4]]

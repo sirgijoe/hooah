@@ -744,8 +744,8 @@ reject	compiler/tests/miscompile-tests/json_value/rec_each.hua	so it cannot be w
 reject	compiler/tests/miscompile-tests/json_value/rec_arith.hua	so it cannot be used in arithmetic
 reject	compiler/tests/miscompile-tests/json_value/choice_order.hua	is a choice (`Size`), so it cannot be ordered
 reject	compiler/tests/miscompile-tests/json_value/cap_index.hua	is a capability (`fs.Files`), so it cannot be indexed
-probe	compiler/tests/rv_faults/r813_first_use_len.hua
-probe	compiler/tests/rv_faults/r813_first_use_param.hua
+reject	compiler/tests/rv_faults/r813_first_use_len.hua	must be an item of the list
+reject	compiler/tests/rv_faults/r813_first_use_param.hua	must be an item of the list
 pass	compiler/tests/json_value_when.hua
 pass	compiler/tests/json_value_access.hua
 pass	compiler/tests/json_value_build.hua
@@ -872,3 +872,110 @@ pass	plugins/log/tests/all.hua	47 examples: 47 passed
 pass	plugins/log/tests/use_log.hua	46 examples: 46 passed
 pass	plugins/flags/tests/all.hua	99 examples: 99 passed
 pass	plugins/flags/tests/use_flags.hua	34 examples: 34 passed
+reject	compiler/tests/miscompile-tests/unknown_type/unknown_field_type.hua	unknown type
+reject	compiler/tests/miscompile-tests/unknown_type/unknown_param_type.hua	unknown type
+reject	compiler/tests/miscompile-tests/unknown_type/unknown_return_type.hua	unknown type
+reject	compiler/tests/miscompile-tests/in_checks/json_in_right.hua	untyped JSON
+reject	compiler/tests/miscompile-tests/in_checks/json_in_left.hua	untyped JSON
+pass	compiler/tests/json_in/pass_in_collections.hua	0 failed
+support	compiler/tests/miscompile-tests/sorted_mod/a3_helper.hua
+support	compiler/tests/sorted_mod/pass/a3_helper.hua
+pass	compiler/tests/sorted_mod/pass/sorted_mod_ok.hua
+reject	compiler/tests/miscompile-tests/sorted_mod/sorted_mod_type.hua	which expects Int
+reject	compiler/tests/miscompile-tests/sorted_mod/sorted_mod_arity.hua	takes exactly 1 parameter
+reject	compiler/tests/miscompile-tests/retype/map_value_retype.hua	a variable keeps one type
+reject	compiler/tests/miscompile-tests/retype/map_key_retype.hua	a variable keeps one type
+reject	compiler/tests/miscompile-tests/retype/list_retype.hua	a variable keeps one type
+pass	compiler/tests/retype/map_same_type_ok.hua
+reject	compiler/tests/miscompile-tests/map_keys/float_key_literal.hua	map key
+reject	compiler/tests/miscompile-tests/map_keys/float_key_type.hua	map key
+reject	compiler/tests/miscompile-tests/map_keys/float_read_int_map.hua	but the key is
+reject	compiler/tests/miscompile-tests/map_keys/in_wrong_key.hua	cannot look for Int
+pass	compiler/tests/map_keys/map_keys_ok.hua
+reject	compiler/tests/miscompile-tests/record_fields/record_len.hua	no field or property
+reject	compiler/tests/miscompile-tests/record_fields/record_len_nested.hua	no field or property
+pass	compiler/tests/record_fields/record_fields_ok.hua
+reject	compiler/tests/miscompile-tests/or_default/or_text_default_for_int_result.hua	must be a value of the
+reject	compiler/tests/miscompile-tests/or_default/or_int_default_for_bool_result.hua	must be a value of the
+reject	compiler/tests/miscompile-tests/or_default/or_list_default_for_int_result.hua	must be a value of the
+pass	compiler/tests/or_default/or_matching_defaults_ok.hua	0 failed
+reject	compiler/tests/miscompile-tests/or_default/or_default_json_parse.hua	must be a value of the
+pass	compiler/tests/record_fields_modules/values_field_across_modules.hua	0 failed
+pass	compiler/tests/record_fields_modules/keys_field_across_modules.hua	0 failed
+support	compiler/tests/record_fields_modules/rec_values.hua
+reject	compiler/tests/miscompile-tests/when_and_variants/clash/main.hua	declared in both
+support	compiler/tests/miscompile-tests/when_and_variants/clash/colors.hua
+support	compiler/tests/miscompile-tests/when_and_variants/clash/shade.hua
+reject	compiler/tests/miscompile-tests/when_and_variants/arm_after_wildcard.hua	after `_`
+pass	compiler/tests/when_and_variants/wildcard_last_ok.hua	0 failed
+pass	compiler/tests/when_and_variants/clash_ok/main.hua	0 failed
+support	compiler/tests/when_and_variants/clash_ok/colors.hua
+support	compiler/tests/when_and_variants/clash_ok/shade.hua
+reject	compiler/tests/miscompile-tests/const_overflow/product_overflow.hua	does not fit in a 64-bit Int
+reject	compiler/tests/miscompile-tests/const_overflow/sum_overflow.hua	does not fit in a 64-bit Int
+pass	compiler/tests/const_overflow/product_fits_ok.hua	0 failed
+reject	compiler/tests/miscompile-tests/float_literals/reject_fixed_digits.hua	digits
+reject	compiler/tests/miscompile-tests/float_literals/reject_int_literal_not_float.hua	exactly
+pass	compiler/tests/float_literals/pass_fixed_and_mixed_ok.hua	0 failed
+reject	compiler/tests/miscompile-tests/example_checks/reject_example_len_on_int.hua	example
+reject	compiler/tests/miscompile-tests/example_checks/reject_example_index_on_int.hua	example
+pass	compiler/tests/example_checks/pass_examples_ok.hua	0 failed
+rejectbuild	compiler/tests/miscompile-tests/example_checks/reject_example_in_build.hua	(in a `>>` example)
+reject	compiler/tests/miscompile-tests/call_order_checks/reject_map_literal_keys.hua	bind the call to a variable first
+reject	compiler/tests/miscompile-tests/call_order_checks/reject_map_literal_values.hua	bind the call to a variable first
+reject	compiler/tests/miscompile-tests/call_order_checks/reject_range_bounds.hua	bind the call to a variable first
+reject	compiler/tests/miscompile-tests/call_order_checks/reject_slice_bounds.hua	bind the call to a variable first
+reject	compiler/tests/miscompile-tests/call_order_checks/reject_index_target.hua	bind the call to a variable first
+reject	compiler/tests/miscompile-tests/call_order_checks/reject_compound_index_target.hua	bind the call to a variable first
+reject	compiler/tests/miscompile-tests/call_order_checks/reject_place_path_mutating_index.hua	bind the call to a variable first
+reject	compiler/tests/miscompile-tests/call_order_checks/reject_fstring_read_after_call.hua	bind the call to a variable first
+reject	compiler/tests/miscompile-tests/call_order_checks/reject_call_plus_read.hua	bind the call to a variable first
+pass	compiler/tests/call_order_checks/pass_bound_map_literal.hua	
+pass	compiler/tests/call_order_checks/pass_bound_index_target.hua	
+pass	compiler/tests/call_order_checks/pass_bound_slice.hua	
+reject	compiler/tests/miscompile-tests/open_types/reject_concat.hua	cannot tell what
+reject	compiler/tests/miscompile-tests/open_types/reject_pass_binder.hua	cannot tell what
+pass	compiler/tests/open_types/pass_index_assign.hua
+pass	compiler/tests/open_types/pass_map_compound.hua
+pass	compiler/tests/open_types/pass_concat.hua
+pass	compiler/tests/open_types/pass_assign_from_call.hua
+pass	compiler/tests/open_types/pass_pass_binder.hua
+pass	compiler/tests/open_types/modfield/pass_module_field.hua
+support	compiler/tests/open_types/modfield/a9_bag.hua
+reject	compiler/tests/miscompile-tests/open_types/reject_open_list_len_only.hua	cannot tell what
+reject	compiler/tests/miscompile-tests/open_types/reject_open_map_read_only.hua	cannot tell what
+reject	compiler/tests/miscompile-tests/open_types/reject_open_in_branch.hua	cannot tell what
+support	compiler/tests/open_types/qualified_binder/a9_kinds.hua
+pass	compiler/tests/open_types/qualified_binder/binder_types.hua	3 examples: 3 passed
+# library plugins batch 2: ini, uuid, url, bignum, pdf, xml, toml, yaml (their own tests run against the real plugins/ folder)
+pass	plugins/ini/tests/all.hua	110 examples: 110 passed
+pass	plugins/ini/tests/use_ini.hua	23 examples: 23 passed
+pass	plugins/uuid/tests/all.hua	61 examples: 61 passed
+pass	plugins/uuid/tests/use_uuid.hua	21 examples: 21 passed
+pass	plugins/url/tests/all.hua	228 examples: 228 passed
+pass	plugins/url/tests/use_url.hua	35 examples: 35 passed
+pass	plugins/bignum/tests/all.hua	335 examples: 335 passed
+pass	plugins/bignum/tests/laws.hua	53 examples: 53 passed
+pass	plugins/bignum/tests/dec.hua	224 examples: 224 passed
+pass	plugins/bignum/tests/use_bignum.hua	58 examples: 58 passed
+pass	plugins/pdf/tests/all.hua	302 examples: 302 passed
+pass	plugins/pdf/tests/use_pdf.hua	39 examples: 39 passed
+pass	plugins/xml/tests/all.hua	195 examples: 195 passed
+pass	plugins/xml/tests/use_xml.hua	22 examples: 22 passed
+pass	plugins/toml/tests/all.hua	121 examples: 121 passed
+pass	plugins/toml/tests/valid_structures.hua	113 examples: 113 passed
+pass	plugins/toml/tests/invalid_values.hua	169 examples: 169 passed
+pass	plugins/toml/tests/invalid_structures.hua	154 examples: 154 passed
+pass	plugins/toml/tests/emit.hua	99 examples: 99 passed
+pass	plugins/toml/tests/hostile.hua	59 examples: 59 passed
+pass	plugins/toml/tests/use_toml.hua	38 examples: 38 passed
+pass	plugins/yaml/tests/scalars.hua	247 examples: 247 passed
+pass	plugins/yaml/tests/flow.hua	130 examples: 130 passed
+pass	plugins/yaml/tests/block.hua	101 examples: 101 passed
+pass	plugins/yaml/tests/bscalars.hua	93 examples: 93 passed
+pass	plugins/yaml/tests/docs.hua	100 examples: 100 passed
+pass	plugins/yaml/tests/invalid.hua	142 examples: 142 passed
+pass	plugins/yaml/tests/unsupported.hua	111 examples: 111 passed
+pass	plugins/yaml/tests/emit.hua	133 examples: 133 passed
+pass	plugins/yaml/tests/hostile.hua	37 examples: 37 passed
+pass	plugins/yaml/tests/use_yaml.hua	22 examples: 22 passed

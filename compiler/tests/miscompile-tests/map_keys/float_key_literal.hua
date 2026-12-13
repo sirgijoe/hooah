@@ -1,0 +1,5 @@
+// one fault: a map literal whose key is a Float (map keys must be Text or Int)
+rule main(sys)
+    m = {1.5: "a"}
+    sys.out.print(Text(m.len))
+end

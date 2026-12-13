@@ -1,0 +1,7 @@
+// A9 reject: an empty list literal is never typed; its only use is .concat.
+// Fixed checker must reject it: type could not be inferred.
+rule f() Int
+    xs = []
+    ys = xs.concat(xs)
+    ys.len
+end

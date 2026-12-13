@@ -1,0 +1,14 @@
+// one fault: `.len` read through a record field that holds a record
+data Person
+    name Text
+    age Int
+end
+
+data Wrap
+    who Person
+end
+
+rule main(sys)
+    w = Wrap(Person("bob", 3))
+    sys.out.print(Text(w.who.len))
+end

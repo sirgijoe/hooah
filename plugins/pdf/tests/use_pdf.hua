@@ -1,0 +1,128 @@
+// An ordinary program using the pdf plugin: an invoice with a wrapped note, a table and automatic page breaks.
+// Run: HUA_PLUGIN_ROOT=$PWD/plugins hua test plugins/pdf/tests/use_pdf.hua   (write the file with: hua run ... -- out.pdf)
+use pdf
+
+data Item
+    name Text
+    qty Int
+    cents Int
+end
+
+rule money(cents Int) Text
+    whole = cents div 100
+    rest = cents % 100
+    f"{whole}.{Text(rest).pad_start(2, "0")}"
+end
+
+// one page of rows starting at the given row; returns the document with the page drawn
+rule draw_rows(doc pdf.Doc, items [Item], first Int, per_page Int) pdf.Doc fails Text
+    d = pdf.add_a4(doc)?
+    d = pdf.text(d, "Helvetica-Bold", 18.0, 72.0, 780.0, "Invoice")?
+    y = 740.0
+    last = first + per_page
+    if last > items.len
+        last = items.len
+    end
+    each i from first..last
+        it = items[i]
+        d = pdf.text(d, "Helvetica", 11.0, 72.0, y, it.name)?
+        qty = Text(it.qty)
+        d = pdf.text(d, "Courier", 11.0, 360.0, y, qty)?
+        amount = money(it.qty * it.cents)
+        w = pdf.text_width("Courier", 11.0, amount)?
+        d = pdf.text(d, "Courier", 11.0, 520.0 - w, y, amount)?
+        d = pdf.line(d, 72.0, y - 4.0, 520.0, y - 4.0)?
+        y = y - 20.0
+    end
+    Pass(d)
+end
+
+rule invoice(items [Item], note Text) Bytes fails Text
+    d = pdf.new_doc()
+    d = pdf.set_title(d, "Invoice")?
+    d = pdf.set_author(d, "Hooah")?
+    first = 0
+    while first < items.len or first == 0
+        d = draw_rows(d, items, first, 5)?
+        first = first + 5
+    end
+    lines = pdf.wrap("Times-Italic", 10.0, 300.0, note)?
+    y = 100.0
+    each ln from lines
+        d = pdf.text(d, "Times-Italic", 10.0, 72.0, y, ln)?
+        y = y - 12.0
+    end
+    pdf.emit(d)
+end
+
+rule items(n Int) [Item]
+    out = []
+    each i from 0..n
+        out.add(Item(f"Widget number {i + 1}", i + 1, 250))
+    end
+    out
+end
+
+// the emitted file as Text with unprintable bytes shown as ? (this program has no images, so nothing is lost)
+rule shown(n Int, note Text) Text
+    r = invoice(items(n), note)
+    when r
+        Pass(b) => lossy(b)
+        Fail(e) => e
+    end
+end
+
+rule lossy(b Bytes) Text
+    xs = b.to_list
+    each i from 0..xs.len
+        if (xs[i] < 32 and xs[i] != 10) or xs[i] > 126
+            xs[i] = 63
+        end
+    end
+    Bytes(xs).or(Bytes("")).as_text.or("NOT TEXT")
+end
+
+rule size_of(n Int, note Text) Int
+    r = invoice(items(n), note)
+    when r
+        Pass(b) => b.len
+        Fail(e) => -1
+    end
+end
+
+>> money(0) == "0.00"
+>> money(5) == "0.05"
+>> money(250) == "2.50"
+>> money(123456) == "1234.56"
+>> shown(3, "x").starts_with("%PDF-1.4\n%????\n1 0 obj")
+>> shown(3, "x").ends_with("%%EOF\n")
+>> shown(3, "x").contains("/Count 1 >>")
+>> shown(5, "x").contains("/Count 1 >>")
+>> shown(6, "x").contains("/Count 2 >>")
+>> shown(11, "x").contains("/Count 3 >>")
+>> shown(0, "x").contains("/Count 1 >>")
+>> shown(3, "x").contains("/Title (Invoice) /Author (Hooah)")
+>> shown(3, "x").contains("BT /F2 18 Tf 72 780 Td (Invoice) Tj ET")
+>> shown(3, "x").contains("(Widget number 1) Tj")
+>> shown(3, "x").contains("72 736 m 520 736 l S")
+>> shown(1, "x").contains("(2.50) Tj")
+>> shown(2, "x").contains("(5.00) Tj")
+>> shown(3, "x").contains("/BaseFont /Courier /Encoding")
+>> shown(3, "x").contains("/BaseFont /Times-Italic /Encoding")
+>> shown(3, "x").contains("/BaseFont /Helvetica-Bold /Encoding")
+>> shown(3, "A (very) \\ odd note").contains("(A \\(very\\) \\\\ odd note) Tj")
+>> shown(1, "café").contains("(caf\\351) Tj")
+>> shown(1, "price 日").starts_with("pdf: character")
+>> size_of(3, "x") == size_of(3, "x")
+>> size_of(6, "x") > size_of(3, "x")
+>> size_of(3, "a note long enough to wrap onto several lines when the column is only three hundred points wide") > size_of(3, "a note")
+
+rule main(sys) fails Text
+    path = "invoice.pdf"
+    if not sys.args.is_empty
+        path = sys.args[0]
+    end
+    b = invoice(items(12), "Thank you for your business. Payment is due within thirty days of the invoice date.")?
+    sys.files.write_bytes(path, b).or_err("could not write the file")?
+    sys.print(f"wrote {path} ({b.len} bytes)")
+end

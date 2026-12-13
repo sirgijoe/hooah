@@ -266,7 +266,19 @@ rule _has_data_field(ctx EmitCtx, ty Text, fname Text) Bool
                     end
                 end
             end
-        Absent => _ = 0
+        Absent =>
+            // a record that came back from a call into another module is typed by its bare name: look in every module
+            each mk from ctx.mods.keys
+                each dd2 from ctx.mods[mk].datas
+                    if dd2.name == ty
+                        each fd2 from dd2.fields
+                            if fd2.name == fname
+                                return true
+                            end
+                        end
+                    end
+                end
+            end
     end
     false
 end
@@ -2085,6 +2097,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                         desc_s = "false"
                         kf = ""
                         rfn = ""
+                        mfn = ""
                         each aid from args
                             when ctx.prog.exprs[aid].kind
                                 ast.EIdent(anm) =>
@@ -2096,12 +2109,17 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                                 ast.EField(kb, kfn) =>
                                     if kb < 0
                                         kf = kfn
+                                    else if ctx.prog.exprs[kb].ty.starts_with("UserMod:")
+                                        mfn = f"{_cm(ctx.prog.exprs[kb].ty.after("UserMod:"))}_rule_{kfn}"
                                     end
                                 _ => _ = 0
                             end
                         end
                         if kf != ""
                             return f"hua_list_sorted_field({be}, \"{kf}\", {desc_s})"
+                        end
+                        if mfn != ""
+                            return f"hua_list_sorted_by_fn({be}, {mfn}, {desc_s})"
                         end
                         if rfn != ""
                             return f"hua_list_sorted_by_fn({be}, {_cm(ctx.mod_name)}_rule_{rfn}, {desc_s})"

@@ -5,7 +5,9 @@ param(
 $ErrorActionPreference = "Stop"
 $CompDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = Split-Path -Parent $CompDir
-$SeedExe = Join-Path $RepoRoot "bin\hua.exe"
+$InstalledExe = Join-Path $RepoRoot "bin\hua.exe"
+$SeedC = Join-Path $CompDir "bootstrap\hua.c"
+$SeedExe = Join-Path $RepoRoot "build\bootstrap\hua_seed.exe"
 $EntryHua = Join-Path $CompDir "src\main.hua"
 $RtDir = Join-Path $CompDir "runtime"
 $WorkDir = Join-Path $RepoRoot "build\bootstrap"
@@ -31,6 +33,11 @@ $Gen1C = Join-Path $WorkDir "gen1.c"
 $Gen1Exe = Join-Path $WorkDir "hua_gen1.exe"
 $Gen2C = Join-Path $WorkDir "gen2.c"
 
+# Stage 0 is built from the committed seed (compiler\bootstrap\hua.c), like bootstrap.sh does, so a compiler change never depends on the installed bin\hua.exe being current.
+$SeedLine = "${EnvCmd}cl /nologo /W3 /O2 /std:c11 /I `"$RtDir`" `"$SeedC`" `"$RtDir\hua_rt.c`" /Fe:`"$SeedExe`" /Fo:`"$WorkDir\\`" /link /STACK:268435456"
+cmd /c $SeedLine
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 & $SeedExe build $EntryHua $Gen1C
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -52,6 +59,6 @@ if ($H2 -ne $H3) {
 Write-Host "OK: the compiler reproduces its own output (self-hosting verified)"
 
 if ($Install) {
-    Copy-Item -LiteralPath $Gen1Exe -Destination $SeedExe -Force
-    Write-Host "Updated $SeedExe"
+    Copy-Item -LiteralPath $Gen1Exe -Destination $InstalledExe -Force
+    Write-Host "Updated $InstalledExe"
 }

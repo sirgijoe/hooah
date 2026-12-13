@@ -1,0 +1,7 @@
+// A10 reject: `Red` is a variant of two choices, one in each used module.
+use colors
+use shade
+
+rule main(sys)
+    sys.print("x")
+end

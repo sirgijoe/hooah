@@ -1,0 +1,9 @@
+// A field whose type name is misspelt: `Wieght` is not a known type (the fix should name `Int` or reject it).
+data Pet
+    name Text
+    weight Wieght
+end
+
+rule pet_name(p Pet) Text
+    p.name
+end

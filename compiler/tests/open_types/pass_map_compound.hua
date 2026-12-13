@@ -1,0 +1,9 @@
+// A9 pass: the typed empty map {Text: Int}() takes a compound store m[k] += d.
+rule f() Int
+    m = {Text: Int}()
+    m["a"] = 0
+    m["a"] += 1
+    m["a"]
+end
+
+>> f() == 1

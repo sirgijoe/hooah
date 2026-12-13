@@ -1,0 +1,9 @@
+// A9 pass: a module-qualified record is built from the typed empty list [Int]().
+use a9_bag
+
+rule f() Int
+    b = a9_bag.Bag([Int]())
+    b.items.len
+end
+
+>> f() == 0

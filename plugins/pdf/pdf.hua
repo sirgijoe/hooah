@@ -1,0 +1,719 @@
+// pdf: write-only PDF 1.4 generation in pure Hooah (reading PDFs is out of scope). Pure: no capability needed;
+// emit(doc) gives Bytes, and the caller writes them with sys.files.write_bytes(path, bytes).
+// A Doc is a value: every call that changes it returns the new Doc, so write  d = pdf.text(d, ...)?  (never drop the result).
+// Numbers are Float (write 72.0, not 72). Units are PDF points (1/72 inch); the origin is the bottom-left corner of the page.
+// Text uses the 14 standard fonts and WinAnsi (Windows-1252: ASCII, Latin-1 and the Windows punctuation set, e.g. the euro sign,
+// curly quotes, dashes, bullet). Anything else is a Fail naming the character. No font embedding, no kerning, no compression of text.
+
+// An image registered in the document (created by add_jpeg, add_rgb, add_gray). kind is "jpeg" or "raw".
+data Image
+    kind Text
+    width Int
+    height Int
+    channels Int
+    blob Bytes
+end
+
+// One page: size in points, its content-stream operators (ASCII text), and the fonts and images it uses.
+data Page
+    width Float
+    height Float
+    content Text
+    fonts [Int]
+    images [Int]
+end
+
+// A document under construction.
+data Doc
+    pages [Page]
+    images [Image]
+    title Text
+    author Text
+end
+
+// ---- tables --------------------------------------------------------------------------------------------
+
+// WinAnsi characters for codes 32..255 in order; codes with no character (127, 129, 141, 143, 144, 157) hold a tab.
+_WINANSI = " !\"#\$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\t€\t‚ƒ„…†‡ˆ‰Š‹Œ\tŽ\t\t‘’“”•–—˜™š›œ\tžŸ ¡¢£¤¥¦§¨©ª«¬­®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ"
+// Advance widths (1/1000 em) for codes 32..255, from the Adobe standard 14 font metrics.
+_W_H = "278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 278 278 584 584 584 556 1015 667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 667 667 611 278 278 278 469 556 333 556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 556 556 333 500 278 556 500 722 500 500 500 334 260 334 584 0 556 0 222 556 333 1000 556 556 333 1000 667 333 1000 0 611 0 0 222 222 333 333 350 556 1000 333 1000 500 333 944 0 500 667 278 333 556 556 556 556 260 556 333 737 370 556 584 333 737 333 400 584 333 333 333 556 537 278 333 333 365 556 834 834 834 611 667 667 667 667 667 667 1000 722 667 667 667 667 278 278 278 278 722 722 778 778 778 778 778 584 778 722 722 722 722 667 667 611 556 556 556 556 556 556 889 500 556 556 556 556 278 278 278 278 556 556 556 556 556 556 556 584 611 556 556 556 556 500 556 500"
+_W_HB = "278 333 474 556 556 889 722 238 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 333 333 584 584 584 611 975 722 722 722 722 667 611 778 722 278 556 722 611 833 722 778 667 778 722 667 611 722 667 944 667 667 611 333 278 333 584 556 333 556 611 556 611 556 333 611 611 278 278 556 278 889 611 611 611 611 389 556 333 611 556 778 556 556 500 389 280 389 584 0 556 0 278 556 500 1000 556 556 333 1000 667 333 1000 0 611 0 0 278 278 500 500 350 556 1000 333 1000 556 333 944 0 500 667 278 333 556 556 556 556 280 556 333 737 370 556 584 333 737 333 400 584 333 333 333 611 556 278 333 333 365 556 834 834 834 611 722 722 722 722 722 722 1000 722 667 667 667 667 278 278 278 278 722 722 778 778 778 778 778 584 778 722 722 722 722 667 667 611 556 556 556 556 556 556 889 556 556 556 556 556 278 278 278 278 611 611 611 611 611 611 611 584 611 611 611 611 611 556 611 556"
+_W_T = "250 333 408 500 500 833 778 180 333 333 500 564 250 333 250 278 500 500 500 500 500 500 500 500 500 500 278 278 564 564 564 444 921 722 667 667 722 611 556 722 722 333 389 722 611 889 722 722 556 722 667 556 611 722 722 944 722 722 611 333 278 333 469 500 333 444 500 444 500 444 333 500 500 278 278 500 278 778 500 500 500 500 333 389 278 500 500 722 500 500 444 480 200 480 541 0 500 0 333 500 444 1000 500 500 333 1000 556 333 889 0 611 0 0 333 333 444 444 350 500 1000 333 980 389 333 722 0 444 722 250 333 500 500 500 500 200 500 333 760 276 500 564 333 760 333 400 564 300 300 333 500 453 250 333 300 310 500 750 750 750 444 722 722 722 722 722 722 889 667 611 611 611 611 333 333 333 333 722 722 722 722 722 722 722 564 722 722 722 722 722 722 556 500 444 444 444 444 444 444 667 444 444 444 444 444 278 278 278 278 500 500 500 500 500 500 500 564 500 500 500 500 500 500 500 500"
+_W_TB = "250 333 555 500 500 1000 833 278 333 333 500 570 250 333 250 278 500 500 500 500 500 500 500 500 500 500 333 333 570 570 570 500 930 722 667 722 722 667 611 778 778 389 500 778 667 944 722 778 611 778 722 556 667 722 722 1000 722 722 667 333 278 333 581 500 333 500 556 444 556 444 333 500 556 278 333 556 278 833 556 500 556 556 444 389 333 556 500 722 500 500 444 394 220 394 520 0 500 0 333 500 500 1000 500 500 333 1000 556 333 1000 0 667 0 0 333 333 500 500 350 500 1000 333 1000 389 333 722 0 444 722 250 333 500 500 500 500 220 500 333 747 300 500 570 333 747 333 400 570 300 300 333 556 540 250 333 300 330 500 750 750 750 500 722 722 722 722 722 722 1000 722 667 667 667 667 389 389 389 389 722 722 778 778 778 778 778 570 778 722 722 722 722 722 611 556 500 500 500 500 500 500 722 444 444 444 444 444 278 278 278 278 500 556 500 500 500 500 500 570 500 556 556 556 556 500 556 500"
+_W_TI = "250 333 420 500 500 833 778 214 333 333 500 675 250 333 250 278 500 500 500 500 500 500 500 500 500 500 333 333 675 675 675 500 920 611 611 667 722 611 611 722 722 333 444 667 556 833 667 722 611 722 611 500 556 722 611 833 611 556 556 389 278 389 422 500 333 500 500 444 500 444 278 500 500 278 278 444 278 722 500 500 500 500 389 389 278 500 444 667 444 444 389 400 275 400 541 0 500 0 333 500 556 889 500 500 333 1000 500 333 944 0 556 0 0 333 333 556 556 350 500 889 333 980 389 333 667 0 389 556 250 389 500 500 500 500 275 500 333 760 276 500 675 333 760 333 400 675 300 300 333 500 523 250 333 300 310 500 750 750 750 500 611 611 611 611 611 611 889 667 611 611 611 611 333 333 333 333 722 667 722 722 722 722 722 675 722 722 722 722 722 556 611 500 500 500 500 500 500 500 667 444 444 444 444 444 278 278 278 278 500 500 500 500 500 500 500 675 500 500 500 500 500 444 500 444"
+_W_TBI = "250 389 555 500 500 833 778 278 333 333 500 570 250 333 250 278 500 500 500 500 500 500 500 500 500 500 333 333 570 570 570 500 832 667 667 667 722 667 667 722 778 389 500 667 611 889 722 722 611 722 667 556 611 722 667 889 667 611 611 333 278 333 570 500 333 500 500 444 500 444 333 500 556 278 278 500 278 778 556 500 500 500 389 389 278 556 444 667 500 444 389 348 220 348 570 0 500 0 333 500 500 1000 500 500 333 1000 556 333 944 0 611 0 0 333 333 500 500 350 500 1000 333 1000 389 333 722 0 389 611 250 389 500 500 500 500 220 500 333 747 266 500 606 333 747 333 400 570 300 300 333 576 500 250 333 300 300 500 750 750 750 500 667 667 667 667 667 667 944 667 667 667 667 667 389 389 389 389 722 722 722 722 722 722 722 570 722 722 722 722 722 611 611 500 500 500 500 500 500 500 722 444 444 444 444 444 278 278 278 278 500 556 500 500 500 500 500 570 500 556 556 556 556 444 500 444"
+
+// The 14 standard font names, in the order used for resource names /F1 .. /F14.
+>> font_names().len == 14
+>> font_names()[0] == "Helvetica"
+rule font_names() [Text]
+    ["Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique", "Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic", "Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique", "Symbol", "ZapfDingbats"]
+end
+
+rule _font_index(font Text) Int fails Text
+    msg = f"pdf: unknown font '{font}'; use one of the 14 standard names (see font_names())"
+    i = font_names().index_of(font).ok_or(msg)?
+    Pass(i)
+end
+
+rule _to_int(s Text) Int
+    Int(s).or(0)
+end
+
+// Widths for codes 32..255 of a font.
+rule _widths(font Text) [Int] fails Text
+    fi = _font_index(font)?
+    src = ""
+    if fi == 0 or fi == 2
+        src = _W_H
+    else if fi == 1 or fi == 3
+        src = _W_HB
+    else if fi == 4
+        src = _W_T
+    else if fi == 5
+        src = _W_TB
+    else if fi == 6
+        src = _W_TI
+    else if fi == 7
+        src = _W_TBI
+    else if fi >= 8 and fi <= 11
+        fixed = []
+        each k from 0..224
+            fixed.add(600)
+        end
+        return Pass(fixed)
+    else
+        return Fail(f"pdf: no width table for {font}; Symbol and ZapfDingbats can be drawn but not measured")
+    end
+    Pass(src.words.map(_to_int))
+end
+
+// ---- text encoding -------------------------------------------------------------------------------------
+
+rule _code(c Text, pos Int) Int fails Text
+    if c == "\n" or c == "\r" or c == "\t"
+        return Fail(f"pdf: a line break or tab at position {pos} cannot be drawn; split the text into lines (see wrap) and draw each with its own text call")
+    end
+    msg = f"pdf: character '{c}' at position {pos} is not in WinAnsi (ASCII, Latin-1 and the Windows punctuation set); font embedding is not supported in v0.1"
+    i = _WINANSI.index_of(c).ok_or(msg)?
+    Pass(i + 32)
+end
+
+rule _octal(code Int) Text
+    "\\" + Text(code div 64) + Text((code div 8) % 8) + Text(code % 8)
+end
+
+// mode 0: WinAnsi text; 1: document info (ASCII and Latin-1 only, PDFDocEncoding); 2: symbolic fonts (ASCII only)
+rule _escape(s Text, mode Int) Text fails Text
+    out = "("
+    pos = 0
+    each c from s.chars
+        code = _code(c, pos)?
+        if mode == 2 and code > 126
+            return Fail(f"pdf: Symbol and ZapfDingbats take ASCII text only (position {pos})")
+        end
+        if mode == 1 and code >= 128 and code < 160
+            return Fail(f"pdf: document info takes ASCII and Latin-1 only (position {pos})")
+        end
+        if c == "("
+            out = out + "\\("
+        else if c == ")"
+            out = out + "\\)"
+        else if c == "\\"
+            out = out + "\\\\"
+        else if code >= 128
+            out = out + _octal(code)
+        else
+            out = out + c
+        end
+        pos = pos + 1
+    end
+    Pass(out + ")")
+end
+
+// The PDF literal string for text drawn in a font: parentheses included, ( ) and backslash escaped, codes 128..255 as octal.
+>> encode_text("Helvetica", "Hi") == Pass("(Hi)")
+>> encode_text("Helvetica", "a(b)c\\d") == Pass("(a\\(b\\)c\\\\d)")
+rule encode_text(font Text, s Text) Text fails Text
+    fi = _font_index(font)?
+    mode = 0
+    if fi >= 12
+        mode = 2
+    end
+    _escape(s, mode)
+end
+
+// ---- numbers -------------------------------------------------------------------------------------------
+
+// A Float as PDF number text: up to 3 decimals, no trailing zeros, no exponent. Fails beyond +-1000000.
+>> _num(1.0) == Pass("1")
+>> _num(0.5) == Pass("0.5")
+>> _num(-2.25) == Pass("-2.25")
+rule _num(x Float) Text fails Text
+    if x > 1000000.0 or x < -1000000.0
+        return Fail("pdf: number out of range (more than 1000000 points from the origin)")
+    end
+    t = x.fixed(3)
+    if t.contains(".")
+        while t.ends_with("0")
+            t = t[0..t.len - 1]
+        end
+        if t.ends_with(".")
+            t = t[0..t.len - 1]
+        end
+    end
+    if t == "-0"
+        t = "0"
+    end
+    Pass(t)
+end
+
+rule _unit(x Float, what Text) Text fails Text
+    if x < 0.0 or x > 1.0
+        return Fail(f"pdf: {what} must be between 0.0 and 1.0")
+    end
+    _num(x)
+end
+
+// ---- measuring and wrapping ----------------------------------------------------------------------------
+
+rule _units(tbl [Int], s Text) Int fails Text
+    total = 0
+    pos = 0
+    each c from s.chars
+        code = _code(c, pos)?
+        total = total + tbl[code - 32]
+        pos = pos + 1
+    end
+    Pass(total)
+end
+
+// Width of text in 1/1000 em units (exact integers). Courier is 600 per character. No kerning.
+rule text_width_units(font Text, s Text) Int fails Text
+    tbl = _widths(font)?
+    _units(tbl, s)
+end
+
+// Width of text in points at a font size. Fails for characters outside WinAnsi, unknown fonts, Symbol and ZapfDingbats.
+rule text_width(font Text, size Float, s Text) Float fails Text
+    u = text_width_units(font, s)?
+    Pass(Float(u) * size / 1000.0)
+end
+
+// Greedy word wrap into lines no wider than width points. Line breaks in the text (\n or \r\n) start a new paragraph (an empty
+// paragraph gives an empty line); runs of spaces collapse to one; a word wider than width is broken between characters.
+// An empty text gives [""].
+rule wrap(font Text, size Float, width Float, s Text) [Text] fails Text
+    if size <= 0.0 or width <= 0.0
+        return Fail("pdf: wrap needs a size and a width above zero")
+    end
+    tbl = _widths(font)?
+    lim = width * 1000.0 / size
+    space = tbl[0]
+    out = []
+    paras = s.replace("\r\n", "\n").split("\n")
+    each para from paras
+        cur_line = ""
+        cur_u = 0
+        each word from para.split(" ")
+            if word == ""
+                continue
+            end
+            wu = _units(tbl, word)?
+            if cur_line != "" and Float(cur_u + space + wu) <= lim
+                cur_line = cur_line + " " + word
+                cur_u = cur_u + space + wu
+            else
+                if cur_line != ""
+                    out.add(cur_line)
+                end
+                piece = ""
+                piece_u = 0
+                each ch from word.chars
+                    cw = _units(tbl, ch)?
+                    if piece != "" and Float(piece_u + cw) > lim
+                        out.add(piece)
+                        piece = ""
+                        piece_u = 0
+                    end
+                    piece = piece + ch
+                    piece_u = piece_u + cw
+                end
+                cur_line = piece
+                cur_u = piece_u
+            end
+        end
+        out.add(cur_line)
+    end
+    Pass(out)
+end
+
+// ---- building a document -------------------------------------------------------------------------------
+
+>> new_doc().pages.is_empty
+rule new_doc() Doc
+    Doc([], [], "", "")
+end
+
+rule _check_info(s Text) Text fails Text
+    e = _escape(s, 1)?
+    Pass(e)
+end
+
+// Set the document title (ASCII and Latin-1 only).
+rule set_title(doc Doc, title Text) Doc fails Text
+    _ = _check_info(title)?
+    doc.title = title
+    Pass(doc)
+end
+
+// Set the document author (ASCII and Latin-1 only).
+rule set_author(doc Doc, author Text) Doc fails Text
+    _ = _check_info(author)?
+    doc.author = author
+    Pass(doc)
+end
+
+// Start a new page of width x height points (each 3.0 to 14400.0); later drawing calls draw on it. A4 is 595.28 x 841.89, Letter 612.0 x 792.0.
+rule add_page(doc Doc, width Float, height Float) Doc fails Text
+    if width < 3.0 or width > 14400.0 or height < 3.0 or height > 14400.0
+        return Fail("pdf: page width and height must be between 3.0 and 14400.0 points")
+    end
+    doc.pages.add(Page(width, height, "", [], []))
+    Pass(doc)
+end
+
+// A4 portrait page.
+rule add_a4(doc Doc) Doc fails Text
+    add_page(doc, 595.28, 841.89)
+end
+
+// US Letter portrait page.
+rule add_letter(doc Doc) Doc fails Text
+    add_page(doc, 612.0, 792.0)
+end
+
+>> page_count(new_doc()) == 0
+rule page_count(doc Doc) Int
+    doc.pages.len
+end
+
+>> image_count(new_doc()) == 0
+rule image_count(doc Doc) Int
+    doc.images.len
+end
+
+// Number of the most recently added image (use with draw_image), or -1 when there is none.
+rule last_image(doc Doc) Int
+    doc.images.len - 1
+end
+
+rule _push(doc Doc, op Text) Doc fails Text
+    n = doc.pages.len
+    if n == 0
+        return Fail("pdf: there is no page yet; call add_page first")
+    end
+    doc.pages[n - 1].content = doc.pages[n - 1].content + op + "\n"
+    Pass(doc)
+end
+
+// Draw one line of text with its baseline starting at (x, y) in the current fill colour. No line breaks (see wrap).
+rule text(doc Doc, font Text, size Float, x Float, y Float, s Text) Doc fails Text
+    fi = _font_index(font)?
+    if size <= 0.0 or size > 1000.0
+        return Fail("pdf: font size must be above 0.0 and at most 1000.0")
+    end
+    body = encode_text(font, s)?
+    fs = _num(size)?
+    xs = _num(x)?
+    ys = _num(y)?
+    fname = f"F{fi + 1}"
+    op = f"BT /{fname} {fs} Tf {xs} {ys} Td {body} Tj ET"
+    d = _push(doc, op)?
+    n = d.pages.len
+    if fi not in d.pages[n - 1].fonts
+        d.pages[n - 1].fonts.add(fi)
+    end
+    Pass(d)
+end
+
+// Fill colour for text and filled shapes: gray 0.0 (black) to 1.0 (white). Colours reset at the start of every page (black).
+rule set_fill_gray(doc Doc, g Float) Doc fails Text
+    gs = _unit(g, "gray")?
+    _push(doc, f"{gs} g")
+end
+
+// Stroke colour for lines and outlines: gray 0.0 to 1.0.
+rule set_stroke_gray(doc Doc, g Float) Doc fails Text
+    gs = _unit(g, "gray")?
+    _push(doc, f"{gs} G")
+end
+
+// Fill colour from red, green, blue, each 0.0 to 1.0.
+rule set_fill_rgb(doc Doc, r Float, g Float, b Float) Doc fails Text
+    rs = _unit(r, "red")?
+    gs = _unit(g, "green")?
+    bs = _unit(b, "blue")?
+    _push(doc, f"{rs} {gs} {bs} rg")
+end
+
+// Stroke colour from red, green, blue, each 0.0 to 1.0.
+rule set_stroke_rgb(doc Doc, r Float, g Float, b Float) Doc fails Text
+    rs = _unit(r, "red")?
+    gs = _unit(g, "green")?
+    bs = _unit(b, "blue")?
+    _push(doc, f"{rs} {gs} {bs} RG")
+end
+
+// Line width in points (0.0 is the thinnest line the device can draw).
+rule set_line_width(doc Doc, w Float) Doc fails Text
+    if w < 0.0
+        return Fail("pdf: line width cannot be negative")
+    end
+    ws = _num(w)?
+    _push(doc, f"{ws} w")
+end
+
+// Stroke a straight line from (x1, y1) to (x2, y2).
+rule line(doc Doc, x1 Float, y1 Float, x2 Float, y2 Float) Doc fails Text
+    a = _num(x1)?
+    b = _num(y1)?
+    c = _num(x2)?
+    d = _num(y2)?
+    _push(doc, f"{a} {b} m {c} {d} l S")
+end
+
+rule _rect(doc Doc, x Float, y Float, w Float, h Float, paint Text) Doc fails Text
+    if w < 0.0 or h < 0.0
+        return Fail("pdf: rectangle width and height cannot be negative")
+    end
+    a = _num(x)?
+    b = _num(y)?
+    c = _num(w)?
+    d = _num(h)?
+    _push(doc, f"{a} {b} {c} {d} re {paint}")
+end
+
+// Outline a rectangle whose bottom-left corner is (x, y).
+rule rect(doc Doc, x Float, y Float, w Float, h Float) Doc fails Text
+    _rect(doc, x, y, w, h, "S")
+end
+
+// Fill a rectangle with the fill colour.
+rule fill_rect(doc Doc, x Float, y Float, w Float, h Float) Doc fails Text
+    _rect(doc, x, y, w, h, "f")
+end
+
+// Fill a rectangle and outline it.
+rule fill_stroke_rect(doc Doc, x Float, y Float, w Float, h Float) Doc fails Text
+    _rect(doc, x, y, w, h, "B")
+end
+
+// ---- images --------------------------------------------------------------------------------------------
+
+rule _bytes(xs [Int]) Bytes
+    Bytes(xs).or(Bytes(""))
+end
+
+// Join pieces in order; pairwise so the copying stays n log n.
+rule _cat(parts [Bytes]) Bytes
+    if parts.is_empty
+        return Bytes("")
+    end
+    cur = parts
+    while cur.len > 1
+        nxt = []
+        i = 0
+        while i < cur.len
+            if i + 1 < cur.len
+                a = cur[i]
+                nxt.add(a.concat(cur[i + 1]))
+            else
+                nxt.add(cur[i])
+            end
+            i = i + 2
+        end
+        cur = nxt
+    end
+    cur[0]
+end
+
+rule _adler32(b Bytes) Int
+    s1 = 1
+    s2 = 0
+    each i from 0..b.len
+        s1 = (s1 + b[i]) % 65521
+        s2 = (s2 + s1) % 65521
+    end
+    s2 * 65536 + s1
+end
+
+rule _be32(n Int) Bytes
+    _bytes([(n div 16777216) % 256, (n div 65536) % 256, (n div 256) % 256, n % 256])
+end
+
+// A zlib stream holding the data in stored (uncompressed) deflate blocks of at most 65535 bytes, with the Adler-32 check.
+>> _zlib_stored(Bytes("")).len == 11
+>> _zlib_stored(Bytes("abc")).len == 14
+>> _zlib_stored(Bytes("abc")).to_list == [120, 1, 1, 3, 0, 252, 255, 97, 98, 99, 2, 77, 1, 39]
+rule _zlib_stored(blob Bytes) Bytes
+    parts = [_bytes([120, 1])]
+    pos = 0
+    while true
+        n = blob.len - pos
+        if n > 65535
+            n = 65535
+        end
+        final = 0
+        if pos + n >= blob.len
+            final = 1
+        end
+        nlen = 65535 - n
+        parts.add(_bytes([final, n % 256, n div 256, nlen % 256, nlen div 256]))
+        parts.add(blob[pos..pos + n])
+        pos = pos + n
+        if final == 1
+            break
+        end
+    end
+    parts.add(_be32(_adler32(blob)))
+    _cat(parts)
+end
+
+// Read width, height and components from the first SOF marker (baseline, extended sequential or progressive, 8 bits).
+rule _parse_jpeg(b Bytes) Image fails Text
+    if b.len < 4 or b[0] != 255 or b[1] != 216
+        return Fail("pdf: not a JPEG (the data does not start with FF D8)")
+    end
+    i = 2
+    while i + 4 <= b.len
+        if b[i] != 255
+            return Fail(f"pdf: bad JPEG marker at byte {i}")
+        end
+        m = b[i + 1]
+        if m == 255
+            i = i + 1
+            continue
+        end
+        if m == 216 or m == 1 or (m >= 208 and m <= 215)
+            i = i + 2
+            continue
+        end
+        if m == 217 or m == 218
+            return Fail("pdf: JPEG has no frame header before its image data")
+        end
+        seglen = b[i + 2] * 256 + b[i + 3]
+        if m == 192 or m == 193 or m == 194
+            if i + 10 > b.len
+                return Fail("pdf: JPEG is truncated in its frame header")
+            end
+            prec = b[i + 4]
+            h = b[i + 5] * 256 + b[i + 6]
+            w = b[i + 7] * 256 + b[i + 8]
+            nc = b[i + 9]
+            if prec != 8
+                return Fail(f"pdf: only 8-bit JPEG is supported, this one has {prec} bits")
+            end
+            if h == 0 or w == 0
+                return Fail("pdf: JPEG has a zero width or height")
+            end
+            if nc != 1 and nc != 3
+                return Fail(f"pdf: JPEG has {nc} colour components; only gray (1) and RGB (3) are supported in v0.1 (no CMYK)")
+            end
+            return Pass(Image("jpeg", w, h, nc, b))
+        end
+        if (m >= 195 and m <= 207) and m != 196 and m != 200 and m != 204
+            return Fail("pdf: this JPEG type (lossless, arithmetic or hierarchical) is not supported; use baseline or progressive")
+        end
+        i = i + 2 + seglen
+    end
+    Fail("pdf: JPEG is truncated before its frame header")
+end
+
+// Register a JPEG file's bytes (baseline or progressive, gray or RGB, 8 bit) and keep them as they are (DCTDecode passthrough).
+// The image number is last_image(doc); draw it with draw_image.
+rule add_jpeg(doc Doc, blob Bytes) Doc fails Text
+    img = _parse_jpeg(blob)?
+    doc.images.add(img)
+    Pass(doc)
+end
+
+rule _add_raw(doc Doc, w Int, h Int, ch Int, blob Bytes) Doc fails Text
+    if w < 1 or h < 1 or w > 30000 or h > 30000
+        return Fail("pdf: image width and height must be between 1 and 30000")
+    end
+    want = w * h * ch
+    if blob.len != want
+        return Fail(f"pdf: image data is {blob.len} bytes but {w} x {h} x {ch} needs {want}")
+    end
+    doc.images.add(Image("raw", w, h, ch, blob))
+    Pass(doc)
+end
+
+// Register an image from raw 8-bit RGB pixels, rows top to bottom, 3 bytes per pixel (no padding); length must be w * h * 3.
+// It is stored in the PDF with FlateDecode using stored (uncompressed) blocks.
+rule add_rgb(doc Doc, width Int, height Int, blob Bytes) Doc fails Text
+    _add_raw(doc, width, height, 3, blob)
+end
+
+// Register an image from raw 8-bit gray pixels, 1 byte per pixel; length must be w * h.
+rule add_gray(doc Doc, width Int, height Int, blob Bytes) Doc fails Text
+    _add_raw(doc, width, height, 1, blob)
+end
+
+// Draw image number id (from last_image) with its bottom-left corner at (x, y), scaled to w x h points.
+rule draw_image(doc Doc, id Int, x Float, y Float, w Float, h Float) Doc fails Text
+    if id < 0 or id >= doc.images.len
+        return Fail(f"pdf: there is no image number {id}")
+    end
+    if w <= 0.0 or h <= 0.0
+        return Fail("pdf: image width and height must be above zero")
+    end
+    ws = _num(w)?
+    hs = _num(h)?
+    xs = _num(x)?
+    ys = _num(y)?
+    iname = f"Im{id + 1}"
+    d = _push(doc, f"q {ws} 0 0 {hs} {xs} {ys} cm /{iname} Do Q")?
+    n = d.pages.len
+    if id not in d.pages[n - 1].images
+        d.pages[n - 1].images.add(id)
+    end
+    Pass(d)
+end
+
+// ---- writing the file ----------------------------------------------------------------------------------
+
+rule _obj(num Int, body Text) Bytes
+    Bytes(f"{num} 0 obj\n{body}\nendobj\n")
+end
+
+rule _stream_obj(num Int, dict Text, blob Bytes) Bytes
+    sep = ""
+    if dict != ""
+        sep = " "
+    end
+    head = Bytes(f"{num} 0 obj\n<< {dict}{sep}/Length {blob.len} >>\nstream\n")
+    tail = Bytes("\nendstream\nendobj\n")
+    _cat([head, blob, tail])
+end
+
+rule _pad10(n Int) Text
+    Text(n).pad_start(10, "0")
+end
+
+// The finished file: PDF 1.4 with header, numbered objects, a cross-reference table with exact byte offsets and a trailer.
+// Fails when the document has no pages. The output is deterministic (no dates, no random ids).
+rule emit(doc Doc) Bytes fails Text
+    if doc.pages.is_empty
+        return Fail("pdf: the document has no pages; call add_page first")
+    end
+    np = doc.pages.len
+    ni = doc.images.len
+    used = []
+    each pg from doc.pages
+        each f from pg.fonts
+            if f not in used
+                used.add(f)
+            end
+        end
+    end
+    used = used.sorted
+    nf = used.len
+    img_base = 4 + nf
+    page_base = img_base + ni
+    total = page_base + 2 * np
+    names = font_names()
+    objs = []
+    // 1 catalog, 2 page tree, 3 info
+    objs.add(_obj(1, "<< /Type /Catalog /Pages 2 0 R >>"))
+    kids = []
+    each k from 0..np
+        pnum = page_base + 2 * k
+        kids.add(f"{pnum} 0 R")
+    end
+    kids_text = kids.join(" ")
+    objs.add(_obj(2, f"<< /Type /Pages /Kids [{kids_text}] /Count {np} >>"))
+    info = "/Producer (Hooah pdf 0.1.0)"
+    if doc.title != ""
+        t = _escape(doc.title, 1)?
+        info = info + " /Title " + t
+    end
+    if doc.author != ""
+        a = _escape(doc.author, 1)?
+        info = info + " /Author " + a
+    end
+    objs.add(_obj(3, f"<< {info} >>"))
+    // fonts
+    each j from 0..nf
+        fname = names[used[j]]
+        enc = " /Encoding /WinAnsiEncoding"
+        if used[j] >= 12
+            enc = ""
+        end
+        objs.add(_obj(4 + j, f"<< /Type /Font /Subtype /Type1 /BaseFont /{fname}{enc} >>"))
+    end
+    // images
+    each j from 0..ni
+        im = doc.images[j]
+        space = "/DeviceRGB"
+        if im.channels == 1
+            space = "/DeviceGray"
+        end
+        dict = f"/Type /XObject /Subtype /Image /Width {im.width} /Height {im.height} /ColorSpace {space} /BitsPerComponent 8"
+        if im.kind == "jpeg"
+            objs.add(_stream_obj(img_base + j, dict + " /Filter /DCTDecode", im.blob))
+        else
+            objs.add(_stream_obj(img_base + j, dict + " /Filter /FlateDecode", _zlib_stored(im.blob)))
+        end
+    end
+    // pages and their content streams
+    each k from 0..np
+        pg = doc.pages[k]
+        pnum = page_base + 2 * k
+        fonts_res = ""
+        if not pg.fonts.is_empty
+            ents = []
+            each f from pg.fonts.sorted
+                pos = used.index_of(f).or(0)
+                ents.add(f"/F{f + 1} {4 + pos} 0 R")
+            end
+            ents_text = ents.join(" ")
+            fonts_res = f" /Font << {ents_text} >>"
+        end
+        xobj_res = ""
+        if not pg.images.is_empty
+            ents = []
+            each id from pg.images.sorted
+                ents.add(f"/Im{id + 1} {img_base + id} 0 R")
+            end
+            ents_text = ents.join(" ")
+            xobj_res = f" /XObject << {ents_text} >>"
+        end
+        wtxt = _num(pg.width)?
+        htxt = _num(pg.height)?
+        cnum = pnum + 1
+        res = f"/Resources << /ProcSet [/PDF /Text /ImageB /ImageC]{fonts_res}{xobj_res} >>"
+        objs.add(_obj(pnum, f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {wtxt} {htxt}] {res} /Contents {cnum} 0 R >>"))
+        objs.add(_stream_obj(cnum, "", Bytes(pg.content)))
+    end
+    // assemble with exact offsets
+    header = _cat([Bytes("%PDF-1.4\n%"), _bytes([226, 227, 207, 211]), Bytes("\n")])
+    parts = [header]
+    offset = header.len
+    offsets = []
+    each ob from objs
+        offsets.add(offset)
+        parts.add(ob)
+        offset = offset + ob.len
+    end
+    size = total
+    xref = f"xref\n0 {size}\n0000000000 65535 f \n"
+    each off from offsets
+        padded = _pad10(off)
+        xref = xref + padded + " 00000 n \n"
+    end
+    xref = xref + f"trailer\n<< /Size {size} /Root 1 0 R /Info 3 0 R >>\nstartxref\n{offset}\n%%EOF\n"
+    parts.add(Bytes(xref))
+    Pass(_cat(parts))
+end

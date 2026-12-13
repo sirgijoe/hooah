@@ -1,0 +1,16 @@
+// `in` on a list, a map and a set must keep working: these are the correct forms A2 must not break.
+>> (2, [1, 2, 3]) == true
+>> (9, [1, 2, 3]) == false
+rule has_item(x Int, xs [Int]) Bool
+    x in xs
+end
+
+>> ("a", {"a": 1}) == true
+rule has_key(k Text, m {Text: Int}) Bool
+    k in m
+end
+
+>> ("y", {"x", "y"}) == true
+rule has_word(w Text, s {Text}) Bool
+    w in s
+end

@@ -1,0 +1,12 @@
+// A9 pass: the typed empty list [Int]() is then assigned from a call.
+rule fetch() [Int]
+    [1, 2]
+end
+
+rule f() Int
+    xs = [Int]()
+    xs = fetch()
+    xs.len
+end
+
+>> f() == 2

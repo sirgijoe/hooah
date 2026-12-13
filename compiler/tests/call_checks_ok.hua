@@ -68,8 +68,8 @@ end
 
 >> fake_calls().len > 0
 
-rule lookup(m {Int: Text}, k Float) Text
+rule lookup(m {Int: Text}, k Int) Text
     m.get(k).or("none")
 end
 
->> lookup({1: "one"}, 1.0) == "one"
+>> lookup({1: "one"}, 1) == "one"

@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "name": "uuid",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [
+    "rand"
+  ],
+  "requires": [],
+  "modules": [
+    "uuid"
+  ],
+  "fm": "FM-uuid.md",
+  "fake": "",
+  "files": {
+    "uuid.hua": "sha256:3ce363176bbd56ce63a4857dab4f9d56c90957efea33335a8313c6bb40b4958b",
+    "FM-uuid.md": "sha256:5f338e41184e6293a89114cd7af7d2cb97ad734bf463c2a009ae5a0a9ff81436"
+  }
+}

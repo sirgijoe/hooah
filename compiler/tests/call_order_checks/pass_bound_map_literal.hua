@@ -1,0 +1,17 @@
+// A14 pass: the bound-first form of a map literal with side-effecting keys and values works today.
+rule note(out io.Out, t Text, v Int) Int
+    out.print(t)
+    v
+end
+
+rule _map_bound() Text
+    out = io.fake_out()
+    k1 = note(out, "k1", 1)
+    v1 = note(out, "v1", 10)
+    k2 = note(out, "k2", 2)
+    v2 = note(out, "v2", 20)
+    m = {k1: v1, k2: v2}
+    out.printed.join(",")
+end
+
+>> _map_bound() == "k1,v1,k2,v2"

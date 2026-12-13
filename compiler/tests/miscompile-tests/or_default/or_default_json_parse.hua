@@ -1,0 +1,8 @@
+// one fault: the default of `.or(..)` on `json.parse<P>` must be a `P`, not an Int
+data P
+    n Int
+end
+
+rule load(t Text) P
+    json.parse<P>(t).or(5)
+end

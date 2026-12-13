@@ -1,0 +1,16 @@
+// A10 reject: the `Red` arm comes after the `_` arm, so it can never match.
+choice Color
+    Red
+    Green
+end
+
+rule name_of(c Color) Text
+    when c
+        _ => "other"
+        Red => "red"
+    end
+end
+
+rule main(sys)
+    sys.print(name_of(Red))
+end

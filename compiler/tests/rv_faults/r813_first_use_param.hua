@@ -1,4 +1,4 @@
-// Same open-list hole as r813_first_use_len.hua: a Text reaches an Int parameter and the callee's R813 check stops it.
+// Same as r813_first_use_len.hua: the Int added to the Text list is rejected when checking, so no Text can reach `twice` (it used to be caught by R813).
 rule fill(xs [Text]) [Text]
     xs.add("a")
     xs

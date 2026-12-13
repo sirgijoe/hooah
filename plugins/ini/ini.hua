@@ -1,0 +1,316 @@
+// ini: a strict INI reader and writer. Pure: the caller reads the file and passes the Text in.
+// parse(txt) gives a json.Map: a key before the first header is a json.Text, a section is a json.Map of json.Text.
+// There is no INI standard; this is one strict dialect (see FM-ini.md). Names are case-sensitive; every value is Text.
+
+// What went wrong. line and col start at 1 (a column counts characters, a tab counts 1).
+choice Error
+    Syntax(line Int, col Int, msg Text)
+    Duplicate(line Int, col Int, key Text)
+    TooLarge(line Int, col Int, what Text)
+    CannotEmit(path Text, why Text)
+end
+
+MAX_DEPTH = 100
+MAX_CHARS = 4000000
+
+// ---- messages -----------------------------------------------------------------------------------------
+
+// One line for people: "<line>:<col>: <what is wrong>; <what to write>", or "cannot write INI at <path>: <why>".
+>> message(Syntax(3, 9, "x")) == "3:9: x"
+>> message(Duplicate(2, 1, "port")) == "2:1: duplicate key `port`; it was already set in this section"
+>> message(TooLarge(1, 1, "big")) == "1:1: big"
+>> message(CannotEmit("a.b", "null has no INI form")) == "cannot write INI at a.b: null has no INI form"
+rule message(e Error) Text
+    when e
+        Syntax(l, c, m) => f"{l}:{c}: {m}"
+        Duplicate(l, c, k) => f"{l}:{c}: duplicate key `{k}`; it was already set in this section"
+        TooLarge(l, c, w) => f"{l}:{c}: {w}"
+        CannotEmit(p, w) => f"cannot write INI at {p}: {w}"
+    end
+end
+
+// ---- parse --------------------------------------------------------------------------------------------
+
+// Read INI text. Result: json.Map. A global key is json.Text; a section is json.Map of json.Text.
+>> parse("a = 1\n[s]\nb = 2\n").or(json.Null) == json.Map({"a": json.Text("1"), "s": json.Map({"b": json.Text("2")})})
+>> parse("").or(json.Null) == json.Map({})
+>> parse("; only a comment\n# another\n\n").or(json.Null) == json.Map({})
+>> json.emit(parse("[s]\nk =\n").or(json.Null)) == "{\"s\":{\"k\":\"\"}}"
+>> json.emit(parse("a=\"x\\ty\"").or(json.Null)) == "{\"a\":\"x\\ty\"}"
+>> parse("a: 1").is_fail
+rule parse(txt Text) json.Value fails Error
+    all = txt.chars
+    if all.len > MAX_CHARS
+        return Fail(TooLarge(1, 1, f"input is {all.len} characters; the limit is {MAX_CHARS}; split the file"))
+    end
+    bom = Bytes([239, 187, 191]).or(Bytes("")).as_text.or("")
+    if all.len > 0 and all[0] == bom
+        txt = txt.after(bom)
+    end
+    doc = {Text: json.Value}()
+    cur = {Text: json.Value}()
+    cur_name = ""
+    in_sec = false
+    lines = txt.split("\n")
+    n = 0
+    each raw from lines
+        n = n + 1
+        line = raw
+        if line.ends_with("\r")
+            line = line[0..(line.chars.len - 1)]
+        end
+        cs = line.chars
+        each j from 0..cs.len
+            if cs[j] == "\r"
+                return Fail(Syntax(n, j + 1, "a carriage return inside a line; end lines with LF or CRLF"))
+            end
+        end
+        lead = 0
+        while lead < cs.len and _is_ws(cs[lead])
+            lead = lead + 1
+        end
+        if lead == cs.len
+            continue
+        end
+        first = cs[lead]
+        if first == ";" or first == "#"
+            continue
+        end
+        end_i = cs.len
+        while end_i > lead and _is_ws(cs[end_i - 1])
+            end_i = end_i - 1
+        end
+        if first == "["
+            close = _find(cs, "]", lead)
+            if close < 0
+                return Fail(Syntax(n, lead + 1, "section header has no closing ]; write [name]"))
+            end
+            if close + 1 < end_i
+                return Fail(Syntax(n, close + 2, "text after the closing ]; put nothing after [name]"))
+            end
+            name = cs[(lead + 1)..close].join("").trim
+            if name == ""
+                return Fail(Syntax(n, lead + 1, "section name is empty; write [name]"))
+            end
+            if in_sec
+                doc[cur_name] = json.Map(cur)
+                cur = {Text: json.Value}()
+            end
+            if name in doc
+                return Fail(Duplicate(n, lead + 1, name))
+            end
+            cur_name = name
+            in_sec = true
+            continue
+        end
+        eq = _find(cs, "=", lead)
+        if eq < 0
+            return Fail(Syntax(n, lead + 1, "not a section, a key = value pair or a comment; only = separates a key from its value"))
+        end
+        ke = eq
+        while ke > lead and _is_ws(cs[ke - 1])
+            ke = ke - 1
+        end
+        if ke == lead
+            return Fail(Syntax(n, lead + 1, "the key is empty; write key = value"))
+        end
+        key = cs[lead..ke].join("")
+        vs = eq + 1
+        while vs < end_i and _is_ws(cs[vs])
+            vs = vs + 1
+        end
+        value = _value(cs, vs, end_i, n)?
+        if in_sec
+            if key in cur
+                return Fail(Duplicate(n, lead + 1, key))
+            end
+            cur[key] = json.Text(value)
+        else
+            if key in doc
+                return Fail(Duplicate(n, lead + 1, key))
+            end
+            doc[key] = json.Text(value)
+        end
+    end
+    if in_sec
+        doc[cur_name] = json.Map(cur)
+    end
+    Pass(json.Map(doc))
+end
+
+// Space or tab.
+rule _is_ws(c Text) Bool
+    c == " " or c == "\t"
+end
+
+// Index of the first ch in cs at or after from, or -1.
+rule _find(cs [Text], ch Text, from_i Int) Int
+    i = from_i
+    while i < cs.len
+        if cs[i] == ch
+            return i
+        end
+        i = i + 1
+    end
+    -1
+end
+
+// The value text from cs[vs..ve) (already trimmed): plain text, or one "..." with escapes.
+rule _value(cs [Text], vs Int, ve Int, n Int) Text fails Error
+    if vs >= ve
+        return Pass("")
+    end
+    if cs[vs] == "'" and ve - vs >= 2 and cs[ve - 1] == "'"
+        return Fail(Syntax(n, vs + 1, "single-quoted values are not supported; use double quotes"))
+    end
+    if cs[vs] != "\""
+        return Pass(cs[vs..ve].join(""))
+    end
+    parts = []
+    i = vs + 1
+    closed = false
+    while i < ve
+        c = cs[i]
+        if c == "\\"
+            if i + 1 >= ve
+                return Fail(Syntax(n, i + 1, "the quoted value ends inside an escape; write \\\\ for a backslash"))
+            end
+            d = cs[i + 1]
+            if d == "n"
+                parts.add("\n")
+            else if d == "t"
+                parts.add("\t")
+            else if d == "r"
+                parts.add("\r")
+            else if d == "\\"
+                parts.add("\\")
+            else if d == "\""
+                parts.add("\"")
+            else
+                return Fail(Syntax(n, i + 1, f"unknown escape \\{d}; use one of \\\\ \\\" \\n \\r \\t"))
+            end
+            i = i + 2
+            continue
+        end
+        if c == "\""
+            closed = true
+            break
+        end
+        parts.add(c)
+        i = i + 1
+    end
+    if not closed
+        return Fail(Syntax(n, vs + 1, "quoted value is not closed; add a closing \""))
+    end
+    if i + 1 < ve
+        return Fail(Syntax(n, i + 2, "text after the closing quote; inline comments are not supported"))
+    end
+    Pass(parts.join(""))
+end
+
+// ---- emit ---------------------------------------------------------------------------------------------
+
+// Write INI text: global keys, a blank line, then [section] blocks. Values are quoted only when needed.
+// Accepts a top-level Map of Text/Int/Float/Bool and of Maps of those (one level).
+>> emit(json.Map({"a": json.Text("1"), "s": json.Map({"b": json.Text("2")})})).or("?") == "a = 1\n\n[s]\nb = 2\n"
+>> emit(json.Map({})).or("?") == ""
+>> emit(json.Map({"n": json.Int(5), "f": json.Float(1.5), "b": json.Bool(true)})).or("?") == "n = 5\nf = 1.5\nb = true\n"
+>> emit(json.Map({"a": json.Text(" x")})).or("?") == "a = \" x\"\n"
+>> emit(json.Map({"a": json.Null})).is_fail
+rule emit(doc json.Value) Text fails Error
+    top = doc.as_map.ok_or(CannotEmit("(top level)", "the top level must be a map; wrap the keys in a map"))?
+    globals = []
+    blocks = []
+    each name from top.keys
+        v = top.get(name).or(json.Null)
+        sec = v.as_map
+        if sec.is_absent
+            _check_key(name, name)?
+            globals.add(_pair(name, _scalar(v, name)?))
+        else
+            m = sec.or({Text: json.Value}())
+            _check_section(name)?
+            lines = ["[" + name + "]"]
+            each k from m.keys
+                path = f"{name}.{k}"
+                _check_key(k, path)?
+                lines.add(_pair(k, _scalar(m.get(k).or(json.Null), path)?))
+            end
+            blocks.add(lines.join("\n") + "\n")
+        end
+    end
+    out = ""
+    if globals.len > 0
+        out = globals.join("\n") + "\n"
+        if blocks.len > 0
+            out = out + "\n"
+        end
+    end
+    out = out + blocks.join("\n")
+    Pass(out)
+end
+
+// "key = value", or "key =" when the value is empty (no trailing space).
+rule _pair(k Text, v Text) Text
+    if v == ""
+        return k + " ="
+    end
+    k + " = " + v
+end
+
+// A key must read back as itself: not empty, no padding, no =, not starting a header or comment, one line.
+rule _check_key(k Text, path Text) Nothing fails Error
+    if k == "" or k != k.trim or k.contains("=") or k.contains("\n") or k.contains("\r") or k.starts_with("[") or k.starts_with(";") or k.starts_with("#")
+        return Fail(CannotEmit(path, "this key cannot be read back; use a non-empty key without =, newlines, outer spaces or a leading [ ; #"))
+    end
+    Pass(Nothing)
+end
+
+// A section name must read back as itself: not empty, no padding, no ], one line.
+rule _check_section(name Text) Nothing fails Error
+    if name == "" or name != name.trim or name.contains("]") or name.contains("\n") or name.contains("\r")
+        return Fail(CannotEmit(name, "this section name cannot be read back; use a non-empty name without ], newlines or outer spaces"))
+    end
+    Pass(Nothing)
+end
+
+// The text of one scalar value, quoted when plain text would not read back.
+rule _scalar(v json.Value, path Text) Text fails Error
+    when v
+        json.Text(s) => Pass(_quote_if_needed(s))
+        json.Int(i) => Pass(Text(i))
+        json.Float(x) => Pass(Text(x))
+        json.Bool(b) => Pass(Text(b))
+        json.Null => Fail(CannotEmit(path, "null has no INI form; remove the key"))
+        json.List(xs) => Fail(CannotEmit(path, "a list has no INI form; write one key per item"))
+        json.Map(m) => Fail(CannotEmit(path, "sections cannot nest; INI has one level of sections"))
+    end
+end
+
+rule _quote_if_needed(s Text) Text
+    if s == ""
+        return s
+    end
+    need = s != s.trim or s.starts_with("\"") or s.starts_with("'") or s.contains("\n") or s.contains("\r") or s.contains("\t")
+    if not need
+        return s
+    end
+    out = ["\""]
+    each c from s.chars
+        if c == "\\"
+            out.add("\\\\")
+        else if c == "\""
+            out.add("\\\"")
+        else if c == "\n"
+            out.add("\\n")
+        else if c == "\r"
+            out.add("\\r")
+        else if c == "\t"
+            out.add("\\t")
+        else
+            out.add(c)
+        end
+    end
+    out.add("\"")
+    out.join("")
+end

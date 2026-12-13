@@ -1,0 +1,9 @@
+// B7 (pending): plugin.json field `hua` is a compiler version requirement. This compiler is older than "99.0",
+// so the plugin must be rejected with "needs hua" once the fix lands. Today it is accepted.
+use newer
+
+>> newer.hi() == "hi"
+
+rule main(sys)
+    sys.print(newer.hi())
+end

@@ -1,0 +1,5 @@
+// one fault: a map type with a Float key, written in an empty map constructor
+rule main(sys)
+    m = {Float: Int}()
+    sys.out.print(Text(m.len))
+end

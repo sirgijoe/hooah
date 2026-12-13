@@ -1,6 +1,10 @@
 {
   "format": 1,
   "plugins": {
+    "bignum": {
+      "version": "0.1.0",
+      "manifest": "sha256:4cda1300f6403ce14a3201e501ea75d6679e68a987cfdfe84383ba06591cdb30"
+    },
     "dates": {
       "version": "0.1.0",
       "manifest": "sha256:c72f4d3606989c048613f01bbd5f2d8e33eda550d9a31a86bc04240987f7e8dd"
@@ -13,6 +17,10 @@
       "version": "0.1.0",
       "manifest": "sha256:1891e54b303fa011ec1a05f11f758ba26acaa1dc16fecac5d920f515cbd70b3e"
     },
+    "ini": {
+      "version": "0.1.0",
+      "manifest": "sha256:e2f1103f479c80ce806d6b06d8f74a237f4949210476efe9a29c348517e36fb8"
+    },
     "log": {
       "version": "0.1.0",
       "manifest": "sha256:fcca7da548fa697c5d5068acf7bbb83b5d13a8a7a46cd1c17cf570d0bc1b5249"
@@ -20,6 +28,30 @@
     "markdown": {
       "version": "0.1.0",
       "manifest": "sha256:f92e03efb1c1bf8707eb21775204f64ef9a90b1e43b0864136723e66857f47b6"
+    },
+    "pdf": {
+      "version": "0.1.0",
+      "manifest": "sha256:0de4c3a9afc04abf0f19aebe07636866fe79d2e45678c017b93398c0eb326b82"
+    },
+    "toml": {
+      "version": "0.1.0",
+      "manifest": "sha256:e1df5abc8c4d47bef50a40d8d89227ae25fb033d3a3da5080ea4b93a65a3fe74"
+    },
+    "url": {
+      "version": "0.1.0",
+      "manifest": "sha256:969190f2385d8912bd3d9037029b9bdbc495e45e0726010e3f06dba6ce3f4bbc"
+    },
+    "uuid": {
+      "version": "0.1.0",
+      "manifest": "sha256:106619e658f5490821f2c1d8de7eb9357ee88baa6e4e1b18f4f7fc28eedfc6b2"
+    },
+    "xml": {
+      "version": "0.1.0",
+      "manifest": "sha256:7badf25a25ea9229f9d6e6545554361f82446f75402cbfd27d15d38ee6d7099e"
+    },
+    "yaml": {
+      "version": "0.1.0",
+      "manifest": "sha256:311b22acfdd085ea00aa977158846603b2288740d8eb09fcc901ff99a01115d9"
     }
   }
 }
