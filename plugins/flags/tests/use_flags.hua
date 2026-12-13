@@ -1,0 +1,46 @@
+// An ordinary program using the flags plugin. Run: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/flags/tests/use_flags.hua
+use flags
+
+// the whole program as a rule over the argument list, so the examples run it without a System
+rule spec() [flags.Flag]
+    [flags.bool_flag("loud", "l", "shout"), flags.int_flag("times", "t", 1, "repeat count"), flags.text_flag("greeting", "g", "hello", "what to say")]
+end
+
+>> greet(["-l", "-t", "2", "Ann", "Bob"]) == "HELLO Ann Bob\nHELLO Ann Bob\n"
+>> greet(["--greeting=hi"]) == "hi \n"
+>> greet(["--times", "x"]) == "error: flag --times expects a whole number, got 'x'"
+>> greet(["--help"]).starts_with("Usage: greet [options] [args]")
+>> greet(["--bogus"]) == "error: unknown flag --bogus"
+
+rule greet(args [Text]) Text
+    if flags.wants_help(args)
+        return flags.usage(spec(), "greet")
+    end
+    r = flags.parse(spec(), args)
+    when r
+        Fail(e) => "error: " + e
+        Pass(p) => render(p)
+    end
+end
+
+rule render(p flags.Parsed) Text
+    word = flags.get_text(p, "greeting").or("")
+    if flags.get_bool(p, "loud").or(false)
+        word = word.upper
+    end
+    line = word + " " + flags.positional(p).join(" ") + "\n"
+    out = ""
+    each i from 0..flags.get_int(p, "times").or(1)
+        out = out + line
+    end
+    out
+end
+
+rule main(sys)
+    text = greet(sys.args)
+    if text.starts_with("error: ")
+        sys.warn(text)
+    else
+        sys.print(text)
+    end
+end

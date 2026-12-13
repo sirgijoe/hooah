@@ -1,0 +1,238 @@
+// log: structured, leveled log lines. Formatting and filtering are pure; the only effects are the two
+// capabilities taken as parameters: `time.Clock` (timestamps) and `fs.Files` (append a line to a file).
+// Never writes to stdout: callers print the returned Text. Line formats:
+//   text: 2026-12-13T05:40:00Z INFO name msg key=value key2="two words"
+//   json: {"ts":"2026-12-13T05:40:00Z","level":"INFO","name":"name","msg":"...","key":"value"}
+
+choice Level
+    Debug
+    Info
+    Warn
+    Error
+end
+
+data Field
+    key Text
+    value Text
+end
+
+data Logger
+    min Level
+    name Text
+    fields [Field]
+end
+
+// ---- levels --------------------------------------------------------------------------------------------
+
+>> rank(Debug) == 0
+>> rank(Error) == 3
+rule rank(l Level) Int
+    when l
+        Debug => return 0
+        Info => return 1
+        Warn => return 2
+        Error => return 3
+    end
+end
+
+>> level_name(Warn) == "WARN"
+>> level_name(Debug) == "DEBUG"
+rule level_name(l Level) Text
+    when l
+        Debug => return "DEBUG"
+        Info => return "INFO"
+        Warn => return "WARN"
+        Error => return "ERROR"
+    end
+end
+
+// Case-insensitive, trimmed: debug, info, warn, warning, error, err.
+>> parse_level("INFO") == Hold(Info)
+>> parse_level("  Warning ") == Hold(Warn)
+>> parse_level("err") == Hold(Error)
+>> parse_level("loud").is_absent
+>> parse_level("").is_absent
+rule parse_level(txt Text) Level?
+    t = txt.trim.lower
+    when t
+        "debug" => return Hold(Debug)
+        "info" => return Hold(Info)
+        "warn" => return Hold(Warn)
+        "warning" => return Hold(Warn)
+        "error" => return Hold(Error)
+        "err" => return Hold(Error)
+        _ => return Absent
+    end
+end
+
+// ---- loggers -------------------------------------------------------------------------------------------
+
+// A logger with minimum level Info, a name (may be empty) and no fields.
+>> logger("app").min == Info
+>> logger("app").name == "app"
+rule logger(name Text) Logger
+    Logger(Info, name, [])
+end
+
+>> with_level(logger("a"), Debug).min == Debug
+rule with_level(lg Logger, min Level) Logger
+    Logger(min, lg.name, lg.fields)
+end
+
+// A copy of the logger that adds a field to every line it formats.
+>> with_field(logger("a"), "run", "7").fields.len == 1
+rule with_field(lg Logger, key Text, value Text) Logger
+    fs2 = lg.fields.concat([Field(key, value)])
+    Logger(lg.min, lg.name, fs2)
+end
+
+// True when a record at level `l` passes the logger's minimum.
+>> enabled(logger("a"), Debug) == false
+>> enabled(logger("a"), Info)
+>> enabled(with_level(logger("a"), Error), Warn) == false
+rule enabled(lg Logger, l Level) Bool
+    rank(l) >= rank(lg.min)
+end
+
+// ---- formatting ----------------------------------------------------------------------------------------
+
+// UTC timestamp "YYYY-MM-DDTHH:MM:SSZ" (sub-second part dropped).
+>> timestamp(0) == "1970-01-01T00:00:00Z"
+>> timestamp(1797140400123) == "2026-12-13T05:40:00Z"
+rule timestamp(ms Int) Text
+    time.iso(time.from_ms(ms))
+end
+
+rule _escape(s Text) Text
+    s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+end
+
+// A value for key=value: unchanged when plain, else double-quoted with \" \\ \n \r \t escaped.
+// Quoted when empty or when it holds a space, tab, newline, =, " or a backslash.
+>> quote("abc") == "abc"
+>> quote("two words") == "\"two words\""
+>> quote("") == "\"\""
+>> quote("a=b") == "\"a=b\""
+>> quote("say \"hi\"") == "\"say \\\"hi\\\"\""
+>> quote("l1\nl2") == "\"l1\\nl2\""
+rule quote(v Text) Text
+    if v == "" or v.contains(" ") or v.contains("\t") or v.contains("\n") or v.contains("\r") or v.contains("=") or v.contains("\"") or v.contains("\\")
+        return "\"" + _escape(v) + "\""
+    end
+    v
+end
+
+// A message with newlines written as the two characters \n, so a record stays on one line.
+rule _one_line(s Text) Text
+    s.replace("\r", "\\r").replace("\n", "\\n")
+end
+
+// Logger fields first, then the call's extra fields.
+rule _all_fields(lg Logger, extra [Field]) [Field]
+    lg.fields.concat(extra)
+end
+
+// One text line (no trailing newline). Formats whatever level it is given; use `enabled` to filter.
+>> text_line(logger("app"), Info, 1797140400000, "started", []) == "2026-12-13T05:40:00Z INFO app started"
+>> text_line(logger(""), Warn, 0, "low disk", [Field("free", "2 GB")]) == "1970-01-01T00:00:00Z WARN low disk free=\"2 GB\""
+>> text_line(with_field(logger("a"), "run", "7"), Error, 0, "x", [Field("code", "5")]) == "1970-01-01T00:00:00Z ERROR a x run=7 code=5"
+>> text_line(logger("a"), Info, 0, "two\nlines", []) == "1970-01-01T00:00:00Z INFO a two\\nlines"
+rule text_line(lg Logger, l Level, ms Int, msg Text, extra [Field]) Text
+    out = timestamp(ms) + " " + level_name(l)
+    if lg.name != ""
+        out = out + " " + lg.name
+    end
+    out = out + " " + _one_line(msg)
+    each f from _all_fields(lg, extra)
+        out = out + " " + f.key + "=" + quote(f.value)
+    end
+    out
+end
+
+// One JSON object per line: ts, level, name (only when set), msg, then every field as a string.
+// A field named ts, level, name or msg replaces the built-in one (last wins).
+>> json_line(logger("app"), Info, 0, "hi", []) == "{\"ts\":\"1970-01-01T00:00:00Z\",\"level\":\"INFO\",\"name\":\"app\",\"msg\":\"hi\"}"
+>> json_line(logger(""), Warn, 0, "x", [Field("n", "1")]) == "{\"ts\":\"1970-01-01T00:00:00Z\",\"level\":\"WARN\",\"msg\":\"x\",\"n\":\"1\"}"
+>> json_line(logger(""), Info, 0, "a\"b", []).contains("\"msg\":\"a\\\"b\"")
+rule json_line(lg Logger, l Level, ms Int, msg Text, extra [Field]) Text
+    m = {"ts": json.Text(timestamp(ms))}
+    m["level"] = json.Text(level_name(l))
+    if lg.name != ""
+        m["name"] = json.Text(lg.name)
+    end
+    m["msg"] = json.Text(msg)
+    each f from _all_fields(lg, extra)
+        m[f.key] = json.Text(f.value)
+    end
+    json.emit(json.Map(m))
+end
+
+// ---- reading lines back --------------------------------------------------------------------------------
+
+// The level of a text line made by text_line (its second word); Absent for anything else.
+>> line_level("1970-01-01T00:00:00Z WARN a x") == Hold(Warn)
+>> line_level("1970-01-01T00:00:00Z DEBUG") == Hold(Debug)
+>> line_level("garbage").is_absent
+>> line_level("").is_absent
+>> line_level("1970-01-01T00:00:00Z warn a x").is_absent
+rule line_level(line Text) Level?
+    ws = line.split(" ")
+    if ws.len < 2
+        return Absent
+    end
+    w = ws[1]
+    when w
+        "DEBUG" => return Hold(Debug)
+        "INFO" => return Hold(Info)
+        "WARN" => return Hold(Warn)
+        "ERROR" => return Hold(Error)
+        _ => return Absent
+    end
+end
+
+// Keep the text lines whose level is at least `min`; lines with no readable level are dropped.
+>> keep_at_least(["t INFO a", "t DEBUG a", "junk", "t ERROR a"], Info) == ["t INFO a", "t ERROR a"]
+>> keep_at_least(["t WARN a"], Error) == []
+rule keep_at_least(lines [Text], min Level) [Text]
+    out = []
+    each ln from lines
+        lv = line_level(ln)
+        when lv
+            Hold(x) =>
+                if rank(x) >= rank(min)
+                    out.add(ln)
+                end
+            Absent => out = out
+        end
+    end
+    out
+end
+
+// ---- effects (capabilities as parameters) --------------------------------------------------------------
+
+// Format with the clock's current time. Returns "" when the record is below the logger's minimum.
+// as_json true gives json_line, false gives text_line.
+>> render(logger("a"), Debug, time.fake_clock(0), "x", [], false) == ""
+>> render(logger("a"), Info, time.fake_clock(1797140400000), "x", [], false) == "2026-12-13T05:40:00Z INFO a x"
+>> render(logger("a"), Info, time.fake_clock(0), "x", [], true).starts_with("{\"ts\"")
+rule render(lg Logger, l Level, clock time.Clock, msg Text, extra [Field], as_json Bool) Text
+    if not enabled(lg, l)
+        return ""
+    end
+    ms = clock.now_ms
+    if as_json
+        return json_line(lg, l, ms, msg, extra)
+    end
+    text_line(lg, l, ms, msg, extra)
+end
+
+// Append one line (plus "\n") to `path`. A record below the logger's minimum writes nothing and returns false;
+// true means a line was appended. The caller decides json or text with as_json.
+rule write(files fs.Files, path Text, lg Logger, l Level, clock time.Clock, msg Text, extra [Field], as_json Bool) Bool fails fs.Error
+    line = render(lg, l, clock, msg, extra, as_json)
+    if line == ""
+        return Pass(false)
+    end
+    files.append(path, line + "\n")?
+    Pass(true)
+end

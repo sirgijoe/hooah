@@ -1,0 +1,42 @@
+// An ordinary program using the log plugin. Run: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/log/tests/use_log.hua
+use log
+
+// Keep only the warnings and errors of a log file's text.
+>> problems("t INFO a x\nt WARN a y\nt ERROR a z\n") == ["t WARN a y", "t ERROR a z"]
+rule problems(text Text) [Text]
+    log.keep_at_least(text.lines, log.Warn)
+end
+
+>> level_from_arg("debug") == log.Debug
+>> level_from_arg("nonsense") == log.Info
+rule level_from_arg(arg Text) log.Level
+    log.parse_level(arg).or(log.Info)
+end
+
+>> app_line(time.fake_clock(1797140400000)) == "2026-12-13T05:40:00Z INFO app listening port=8080 host=\"my host\""
+rule app_line(clock time.Clock) Text
+    lg = log.with_field(log.logger("app"), "port", "8080")
+    log.render(lg, log.Info, clock, "listening", [log.Field("host", "my host")], false)
+end
+
+>> two_lines_in_file() == "1970-01-01T00:00:00Z INFO app one\n1970-01-01T00:00:00Z ERROR app two\n"
+rule two_lines_in_file() Text
+    files = fs.fake({})
+    clock = time.fake_clock(0)
+    lg = log.logger("app")
+    a = log.write(files, "a.log", lg, log.Info, clock, "one", [], false)
+    b = log.write(files, "a.log", lg, log.Debug, clock, "hidden", [], false)
+    c = log.write(files, "a.log", lg, log.Error, clock, "two", [], false)
+    r = files.read("a.log")
+    when r
+        Pass(t) => return t
+        Fail(e) => return "<fail>"
+    end
+end
+
+rule main(sys) fails Text
+    lg = log.with_level(log.logger("demo"), level_from_arg("info"))
+    sys.print([log.render(lg, log.Info, sys.clock, "hello", [log.Field("who", "world")], false)])
+    wrote = log.write(sys.files, "demo.log", lg, log.Warn, sys.clock, "careful", [], true).or_err("could not write demo.log")?
+    sys.print([f"wrote: {wrote}"])
+end

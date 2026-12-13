@@ -5,9 +5,17 @@
       "version": "0.1.0",
       "manifest": "sha256:c72f4d3606989c048613f01bbd5f2d8e33eda550d9a31a86bc04240987f7e8dd"
     },
+    "flags": {
+      "version": "0.1.0",
+      "manifest": "sha256:c498df6cf514b9fb744d42acd49c7eee1fdb67bcaf3a6f89ea7445afb6678f41"
+    },
     "html": {
       "version": "0.1.0",
       "manifest": "sha256:1891e54b303fa011ec1a05f11f758ba26acaa1dc16fecac5d920f515cbd70b3e"
+    },
+    "log": {
+      "version": "0.1.0",
+      "manifest": "sha256:fcca7da548fa697c5d5068acf7bbb83b5d13a8a7a46cd1c17cf570d0bc1b5249"
     },
     "markdown": {
       "version": "0.1.0",

@@ -1,0 +1,133 @@
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/flags/tests/all.hua  (also runs the examples inside flags.hua)
+use flags
+
+rule spec() [flags.Flag]
+    [flags.bool_flag("verbose", "v", "more output"), flags.bool_flag("all", "a", "everything"), flags.bool_flag("force", "f", "no questions"), flags.int_flag("count", "n", 3, "how many"), flags.text_flag("out", "o", "a.txt", "output file"), flags.float_flag("ratio", "r", 1.5, "scale"), flags.list_flag("include", "I", "search path"), flags.required(flags.text_flag("name", "", "", "who"))]
+end
+
+// parse and reduce to a one-line summary (or the error text) so each example is one comparison
+rule run(args [Text]) Text
+    r = flags.parse(spec(), args)
+    when r
+        Fail(e) => e
+        Pass(p) => summary(p)
+    end
+end
+
+rule summary(p flags.Parsed) Text
+    v = p.given.get("verbose")
+    parts = [Text(flags.get_bool(p, "verbose").or(false)), Text(flags.get_bool(p, "all").or(false)), Text(flags.get_bool(p, "force").or(false)), Text(flags.get_int(p, "count").or(-1)), flags.get_text(p, "out").or("?"), Text(flags.get_float(p, "ratio").or(-1.0)), flags.get_list(p, "include").or([]).join("+"), flags.get_text(p, "name").or("?"), flags.positional(p).join("+")]
+    parts.join("|")
+end
+
+// defaults and the required flag
+>> run(["--name", "x"]) == "false|false|false|3|a.txt|1.5||x|"
+>> run([]) == "missing required flag --name"
+// long forms: space, equals, bools
+>> run(["--name=x", "--count", "7", "--out=b.txt", "--verbose"]) == "true|false|false|7|b.txt|1.5||x|"
+>> run(["--name=x", "--count=-2"]) == "false|false|false|-2|a.txt|1.5||x|"
+>> run(["--name=x", "--verbose=true"]) == "true|false|false|3|a.txt|1.5||x|"
+>> run(["--name=x", "--ratio", "2"]) == "false|false|false|3|a.txt|2.0||x|"
+>> run(["--name=x", "--out="]) == "false|false|false|3||1.5||x|"
+// --no-name
+>> run(["--name=x", "--no-verbose"]) == "false|false|false|3|a.txt|1.5||x|"
+>> run(["--name=x", "--verbose", "--no-verbose"]) == "flag --verbose was given more than once"
+>> run(["--name=x", "--no-count"]) == "--no-count only works on a switch; --count takes a value"
+>> run(["--name=x", "--no-verbose=1"]) == "unknown flag --no-verbose"
+// short forms
+>> run(["--name=x", "-n", "5", "-o", "z"]) == "false|false|false|5|z|1.5||x|"
+>> run(["--name=x", "-n5"]) == "false|false|false|5|a.txt|1.5||x|"
+>> run(["--name=x", "-n=5"]) == "false|false|false|5|a.txt|1.5||x|"
+>> run(["--name=x", "-vaf"]) == "true|true|true|3|a.txt|1.5||x|"
+>> run(["--name=x", "-vn", "8"]) == "true|false|false|8|a.txt|1.5||x|"
+>> run(["--name=x", "-vn8"]) == "true|false|false|8|a.txt|1.5||x|"
+>> run(["--name=x", "-nv"]) == "flag --count expects a whole number, got 'v'"
+>> run(["--name=x", "-vx"]) == "unknown flag -x"
+>> run(["--name=x", "-n"]) == "flag -n (--count) needs a value"
+>> run(["--name=x", "-vv"]) == "flag --verbose was given more than once"
+// lists repeat; others do not
+>> run(["--name=x", "-I", "a", "--include=b", "-Ic"]) == "false|false|false|3|a.txt|1.5|a+b+c|x|"
+>> run(["--name=x", "--count", "1", "--count", "2"]) == "flag --count was given more than once"
+>> run(["--name=x", "--name=y"]) == "flag --name was given more than once"
+// positional arguments and the -- terminator
+>> run(["a", "--name=x", "b", "-v", "c"]) == "true|false|false|3|a.txt|1.5||x|a+b+c"
+>> run(["--name=x", "--", "-v", "--count", "x"]) == "false|false|false|3|a.txt|1.5||x|-v+--count+x"
+>> run(["--name=x", "-"]) == "false|false|false|3|a.txt|1.5||x|-"
+>> run(["--name=x", "--", "--"]) == "false|false|false|3|a.txt|1.5||x|--"
+>> run(["--name", "--", "x"]) == "false|false|false|3|a.txt|1.5||--|x"
+// errors
+>> run(["--name=x", "--nope"]) == "unknown flag --nope"
+>> run(["--name=x", "--nope=1"]) == "unknown flag --nope"
+>> run(["--name=x", "--count"]) == "flag --count needs a value"
+>> run(["--name=x", "--count", "abc"]) == "flag --count expects a whole number, got 'abc'"
+>> run(["--name=x", "--count", "3.5"]) == "flag --count expects a whole number, got '3.5'"
+>> run(["--name=x", "--ratio", "fast"]) == "flag --ratio expects a number, got 'fast'"
+>> run(["--name=x", "--verbose=yes"]) == "flag --verbose expects true or false, got 'yes'"
+>> run(["--name=x", "-5"]) == "unknown flag -5"
+
+// was_set, accessors misuse
+rule parsed(args [Text]) flags.Parsed
+    flags.parse(spec(), args).or(flags.Parsed({}, [], []))
+end
+
+>> flags.was_set(parsed(["--name=x", "-n", "4"]), "count") == true
+>> flags.was_set(parsed(["--name=x"]), "count") == false
+>> flags.was_set(parsed(["--name=x"]), "nope") == false
+>> flags.get_int(parsed(["--name=x"]), "nope").is_fail
+>> flags.get_int(parsed(["--name=x"]), "verbose").is_fail
+>> flags.get_text(parsed(["--name=x"]), "count").is_fail
+>> flags.get_list(parsed(["--name=x"]), "out").is_fail
+>> flags.get_bool(parsed(["--name=x"]), "count").is_fail
+>> flags.get_float(parsed(["--name=x"]), "count").is_fail
+>> flags.get_int(parsed(["--name=x"]), "nope").or(-9) == -9
+
+// spec checking
+>> flags.check_spec(spec()) == ""
+>> flags.check_spec([flags.bool_flag("x", "", "")]) == "flag name 'x' is not valid (2+ letters, digits, - or _; not starting with 'no-')"
+>> flags.check_spec([flags.bool_flag("no-x", "", "")]).starts_with("flag name 'no-x'")
+>> flags.check_spec([flags.bool_flag("help", "", "")]) == "flag name 'help' is reserved for --help"
+>> flags.check_spec([flags.bool_flag("aa", "h", "")]) == "short name 'h' is reserved for -h"
+>> flags.check_spec([flags.bool_flag("aa", "ab", "")]) == "short name 'ab' of --aa must be one letter"
+>> flags.check_spec([flags.bool_flag("aa", "1", "")]) == "short name '1' of --aa must be one letter"
+>> flags.check_spec([flags.bool_flag("aa", "", ""), flags.bool_flag("aa", "", "")]) == "flag 'aa' is declared twice"
+>> flags.check_spec([flags.bool_flag("aa", "x", ""), flags.bool_flag("bb", "x", "")]) == "short name '-x' is used twice"
+
+rule bad_spec_msg() Text
+    r = flags.parse([flags.bool_flag("help", "", "")], [])
+    when r
+        Fail(e) => e
+        Pass(p) => "ok"
+    end
+end
+
+>> bad_spec_msg() == "bad flag spec: flag name 'help' is reserved for --help"
+
+// help
+>> flags.wants_help(["--name=x", "-h"]) == true
+>> flags.wants_help(["--help"]) == true
+>> flags.wants_help(["--", "--help"]) == false
+>> flags.wants_help([]) == false
+
+>> flags.usage(spec(), "tool") == "Usage: tool [options] [args]\n\nOptions:\n  -v, --verbose         more output\n  -a, --all             everything\n  -f, --force           no questions\n  -n, --count <int>     how many (default: 3)\n  -o, --out <text>      output file (default: a.txt)\n  -r, --ratio <float>   scale (default: 1.5)\n  -I, --include <text>  search path (repeatable)\n      --name <text>     who (required)\n  -h, --help            show this help\n"
+
+// subcommands
+rule cmds() [flags.Command]
+    [flags.command("add", "add an item", [flags.bool_flag("force", "f", "overwrite"), flags.int_flag("qty", "q", 1, "amount")]), flags.command("remove", "remove an item", [])]
+end
+
+rule run_cmd(args [Text]) Text
+    r = flags.parse_command(cmds(), args)
+    when r
+        Fail(e) => e
+        Pass(inv) => inv.command + ":" + Text(flags.get_bool(inv.parsed, "force").or(false)) + ":" + Text(flags.get_int(inv.parsed, "qty").or(-1)) + ":" + flags.positional(inv.parsed).join("+")
+    end
+end
+
+>> run_cmd(["add", "-f", "thing", "--qty", "4"]) == "add:true:4:thing"
+>> run_cmd(["add"]) == "add:false:1:"
+>> run_cmd(["remove", "a", "b"]) == "remove:false:-1:a+b"
+>> run_cmd(["remove", "-f"]) == "unknown flag -f"
+>> run_cmd([]) == "missing command; expected one of: add, remove"
+>> run_cmd(["del"]) == "unknown command 'del'; expected one of: add, remove"
+>> run_cmd(["-v", "add"]) == "unknown command '-v'; expected one of: add, remove"
+>> flags.commands_usage(cmds(), "tool") == "Usage: tool <command> [options] [args]\n\nCommands:\n  add     add an item\n  remove  remove an item\n"

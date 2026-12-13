@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "name": "log",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [
+    "fs",
+    "clock"
+  ],
+  "requires": [],
+  "modules": [
+    "log"
+  ],
+  "fm": "FM-log.md",
+  "fake": "",
+  "files": {
+    "log.hua": "sha256:09d720379d699b647290f06da218f3c6f714ff82a8c72e102d66f96609e35910",
+    "FM-log.md": "sha256:331f6b3b424d3103770d48050101f37ab1caa2b7eb8b9a06a62c8303858d91d4"
+  }
+}

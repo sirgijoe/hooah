@@ -1,0 +1,519 @@
+// flags: command-line flag and argument parsing. Pure: the caller passes the argument list (sys.args) in.
+// Declare a spec (a list of Flag built with bool_flag, int_flag, ...), call parse(spec, args), read the result
+// with get_bool / get_int / get_text / get_float / get_list / positional / was_set.
+
+// One declared flag. Build it with the *_flag rules, not directly. kind is "bool", "int", "float", "text" or "list".
+// default_value is the default in text form ("" for none); short is "" or one letter.
+data Flag
+    name Text
+    short Text
+    kind Text
+    default_value Text
+    is_required Bool
+    help Text
+end
+
+// The result of parse: raw values per flag name, the positional arguments, and the spec it was parsed with.
+data Parsed
+    given {Text: [Text]}
+    rest [Text]
+    spec [Flag]
+end
+
+// A subcommand: its name, one line of help, and the spec of its own flags.
+data Command
+    name Text
+    help Text
+    spec [Flag]
+end
+
+// The outcome of parse_command: which command was named and the parse of the arguments after it.
+data Invoked
+    command Text
+    parsed Parsed
+end
+
+// ---- declaring flags -----------------------------------------------------------------------------------
+
+// A switch: absent means false, --name or -s means true, --no-name means false. short is "" for none.
+>> bool_flag("verbose", "v", "more output").kind == "bool"
+rule bool_flag(name Text, short Text, help Text) Flag
+    Flag(name, short, "bool", "false", false, help)
+end
+
+// An integer flag with a default.
+>> int_flag("count", "n", 3, "how many").default_value == "3"
+rule int_flag(name Text, short Text, default_value Int, help Text) Flag
+    Flag(name, short, "int", Text(default_value), false, help)
+end
+
+// A float flag with a default.
+>> float_flag("ratio", "", 1.5, "scale").default_value == "1.5"
+rule float_flag(name Text, short Text, default_value Float, help Text) Flag
+    Flag(name, short, "float", Text(default_value), false, help)
+end
+
+// A text flag with a default ("" for none).
+>> text_flag("out", "o", "a.txt", "output file").default_value == "a.txt"
+rule text_flag(name Text, short Text, default_value Text, help Text) Flag
+    Flag(name, short, "text", default_value, false, help)
+end
+
+// A repeatable text flag: every use adds one item; absent means the empty list.
+>> list_flag("include", "I", "search path").kind == "list"
+rule list_flag(name Text, short Text, help Text) Flag
+    Flag(name, short, "list", "", false, help)
+end
+
+// The same flag, but parse fails when it is not given.
+>> required(text_flag("out", "o", "", "output")).is_required
+rule required(f Flag) Flag
+    Flag(f.name, f.short, f.kind, f.default_value, true, f.help)
+end
+
+// ---- spec checking -------------------------------------------------------------------------------------
+
+rule _valid_name(s Text) Bool
+    if s.len < 2
+        return false
+    end
+    each c from s.chars
+        ok = c.is_letters or c.is_digits or c == "-" or c == "_"
+        if not ok
+            return false
+        end
+    end
+    first = s[0..1]
+    if first == "-" or first.is_digits
+        return false
+    end
+    if s.starts_with("no-")
+        return false
+    end
+    true
+end
+
+// An empty Text when the spec is fine, otherwise what is wrong with it.
+>> check_spec([bool_flag("a", "", "x")]) != ""
+>> check_spec([bool_flag("verbose", "v", "x"), int_flag("count", "v", 1, "y")]) != ""
+>> check_spec([bool_flag("verbose", "v", "x"), int_flag("count", "n", 1, "y")]) == ""
+rule check_spec(spec [Flag]) Text
+    names = {Text}()
+    shorts = {Text}()
+    each f from spec
+        if not _valid_name(f.name)
+            return f"flag name '{f.name}' is not valid (2+ letters, digits, - or _; not starting with 'no-')"
+        end
+        if f.name == "help"
+            return "flag name 'help' is reserved for --help"
+        end
+        if f.name in names
+            return f"flag '{f.name}' is declared twice"
+        end
+        names.add(f.name)
+        if f.short != ""
+            ok = f.short.len == 1 and f.short.is_letters
+            if not ok
+                return f"short name '{f.short}' of --{f.name} must be one letter"
+            end
+            if f.short == "h"
+                return "short name 'h' is reserved for -h"
+            end
+            if f.short in shorts
+                return f"short name '-{f.short}' is used twice"
+            end
+            shorts.add(f.short)
+        end
+        if f.kind == "int" and Int(f.default_value) == Absent
+            return f"default of --{f.name} is not an integer"
+        end
+    end
+    ""
+end
+
+// ---- parsing -------------------------------------------------------------------------------------------
+
+rule _find_long(spec [Flag], name Text) Flag?
+    each f from spec
+        if f.name == name
+            return Hold(f)
+        end
+    end
+    Absent
+end
+
+rule _find_short(spec [Flag], c Text) Flag?
+    each f from spec
+        if f.short == c
+            return Hold(f)
+        end
+    end
+    Absent
+end
+
+// Check one raw value against the flag's kind. Empty Text when fine, otherwise the problem.
+rule _check_value(f Flag, v Text) Text
+    if f.kind == "int"
+        if Int(v) == Absent
+            return f"flag --{f.name} expects a whole number, got '{v}'"
+        end
+    else if f.kind == "float"
+        if Float(v) == Absent
+            return f"flag --{f.name} expects a number, got '{v}'"
+        end
+    else if f.kind == "bool"
+        if v != "true" and v != "false"
+            return f"flag --{f.name} expects true or false, got '{v}'"
+        end
+    end
+    ""
+end
+
+// Problem with storing v for f given what is already stored (empty Text when fine).
+rule _problem(values {Text: [Text]}, f Flag, v Text) Text
+    bad = _check_value(f, v)
+    if bad != ""
+        return bad
+    end
+    if f.kind != "list" and values.get(f.name) != Absent
+        return f"flag --{f.name} was given more than once"
+    end
+    ""
+end
+
+// The values map with v added under the flag's name (collections are values: the caller reassigns).
+rule _put(values {Text: [Text]}, name Text, v Text) {Text: [Text]}
+    cur = values.get(name).or([])
+    cur.add(v)
+    values[name] = cur
+    values
+end
+
+// Parse args against spec. Fails with a message fit to print.
+>> parse([bool_flag("v", "", "x")], []).is_fail
+>> parse([int_flag("count", "n", 3, "c")], ["-n", "x"]).is_fail
+>> parse([int_flag("count", "n", 3, "c")], ["--nope"]).is_fail
+rule parse(spec [Flag], args [Text]) Parsed fails Text
+    problem = check_spec(spec)
+    if problem != ""
+        return Fail("bad flag spec: " + problem)
+    end
+    values = {Text: [Text]}()
+    rest = []
+    i = 0
+    while i < args.len
+        arg = args[i]
+        i = i + 1
+        if arg == "--"
+            while i < args.len
+                rest.add(args[i])
+                i = i + 1
+            end
+            break
+        end
+        if arg.starts_with("--")
+            body = arg[2..arg.len]
+            name = body
+            inline = ""
+            has_inline = false
+            eq = body.index_of("=")
+            if eq != Absent
+                at = eq.or(0)
+                name = body[0..at]
+                inline = body[at + 1..body.len]
+                has_inline = true
+            end
+            found = _find_long(spec, name)
+            if found == Absent
+                neg = Absent
+                if name.starts_with("no-") and not has_inline
+                    neg = _find_long(spec, name[3..name.len])
+                end
+                if neg == Absent
+                    return Fail(f"unknown flag --{name}")
+                end
+                nf = neg.or(Flag("", "", "", "", false, ""))
+                if nf.kind != "bool"
+                    return Fail(f"--no-{nf.name} only works on a switch; --{nf.name} takes a value")
+                end
+                msg = _problem(values, nf, "false")
+                if msg != ""
+                    return Fail(msg)
+                end
+                values = _put(values, nf.name, "false")
+                continue
+            end
+            f = found.or(Flag("", "", "", "", false, ""))
+            val = ""
+            if f.kind == "bool"
+                val = "true"
+                if has_inline
+                    val = inline
+                end
+            else if has_inline
+                val = inline
+            else
+                if i >= args.len
+                    return Fail(f"flag --{f.name} needs a value")
+                end
+                val = args[i]
+                i = i + 1
+            end
+            msg = _problem(values, f, val)
+            if msg != ""
+                return Fail(msg)
+            end
+            values = _put(values, f.name, val)
+        else if arg.starts_with("-") and arg.len > 1
+            letters = arg[1..arg.len].chars
+            k = 0
+            while k < letters.len
+                c = letters[k]
+                k = k + 1
+                found = _find_short(spec, c)
+                if found == Absent
+                    return Fail(f"unknown flag -{c}")
+                end
+                f = found.or(Flag("", "", "", "", false, ""))
+                if f.kind == "bool"
+                    msg = _problem(values, f, "true")
+                    if msg != ""
+                        return Fail(msg)
+                    end
+                    values = _put(values, f.name, "true")
+                    continue
+                end
+                // a value flag takes the rest of the group (-n5, -n=5) or else the next argument
+                val = ""
+                if k < letters.len
+                    val = letters[k..letters.len].join("")
+                    if val.starts_with("=")
+                        val = val[1..val.len]
+                    end
+                    k = letters.len
+                else
+                    if i >= args.len
+                        return Fail(f"flag -{c} (--{f.name}) needs a value")
+                    end
+                    val = args[i]
+                    i = i + 1
+                end
+                msg = _problem(values, f, val)
+                if msg != ""
+                    return Fail(msg)
+                end
+                values = _put(values, f.name, val)
+            end
+        else
+            rest.add(arg)
+        end
+    end
+    each f from spec
+        if f.is_required and values.get(f.name) == Absent
+            return Fail(f"missing required flag --{f.name}")
+        end
+    end
+    Pass(Parsed(values, rest, spec))
+end
+
+// True when args ask for help: --help or -h before any "--".
+>> wants_help(["a", "--help"]) == true
+>> wants_help(["-h"]) == true
+>> wants_help(["--", "-h"]) == false
+>> wants_help(["-v", "x"]) == false
+rule wants_help(args [Text]) Bool
+    each a from args
+        if a == "--"
+            return false
+        end
+        if a == "--help" or a == "-h"
+            return true
+        end
+    end
+    false
+end
+
+// ---- reading the result --------------------------------------------------------------------------------
+
+rule _declared(p Parsed, name Text, kind Text) Flag fails Text
+    found = _find_long(p.spec, name)
+    if found == Absent
+        return Fail(f"flag --{name} is not in the spec")
+    end
+    f = found.or(Flag("", "", "", "", false, ""))
+    if f.kind != kind
+        return Fail(f"flag --{name} is a {f.kind} flag, not {kind}")
+    end
+    Pass(f)
+end
+
+// The last (only) raw value of a flag, or its default.
+rule _raw(p Parsed, f Flag) Text
+    vals = p.given.get(f.name).or([])
+    if vals.is_empty
+        return f.default_value
+    end
+    vals.last.or("")
+end
+
+// True when the flag appeared in the arguments (a default does not count). Unknown names are false.
+>> was_set(parse([int_flag("count", "n", 3, "c")], ["-n", "4"]).or(Parsed({}, [], [])), "count") == true
+>> was_set(parse([int_flag("count", "n", 3, "c")], []).or(Parsed({}, [], [])), "count") == false
+rule was_set(p Parsed, name Text) Bool
+    p.given.get(name) != Absent
+end
+
+// A switch; false when absent.
+>> get_bool(parse([bool_flag("verbose", "v", "x")], ["-v"]).or(Parsed({}, [], [])), "verbose").or(false) == true
+>> parse([bool_flag("verbose", "v", "x")], ["--verbose", "--no-verbose"]).is_fail == true
+rule get_bool(p Parsed, name Text) Bool fails Text
+    f = _declared(p, name, "bool")?
+    Pass(_raw(p, f) == "true")
+end
+
+// An integer flag.
+>> get_int(parse([int_flag("count", "n", 3, "c")], ["--count=9"]).or(Parsed({}, [], [])), "count").or(0) == 9
+>> get_int(parse([int_flag("count", "n", 3, "c")], []).or(Parsed({}, [], [])), "count").or(0) == 3
+rule get_int(p Parsed, name Text) Int fails Text
+    f = _declared(p, name, "int")?
+    Pass(Int(_raw(p, f)).or(0))
+end
+
+// A float flag.
+rule get_float(p Parsed, name Text) Float fails Text
+    f = _declared(p, name, "float")?
+    Pass(Float(_raw(p, f)).or(0.0))
+end
+
+// A text flag.
+rule get_text(p Parsed, name Text) Text fails Text
+    f = _declared(p, name, "text")?
+    Pass(_raw(p, f))
+end
+
+// A list flag: every value in the order given.
+rule get_list(p Parsed, name Text) [Text] fails Text
+    f = _declared(p, name, "list")?
+    Pass(p.given.get(f.name).or([]))
+end
+
+// The positional arguments in order (everything not a flag, plus everything after "--").
+>> positional(parse([], ["a", "--", "-b"]).or(Parsed({}, [], []))) == ["a", "-b"]
+rule positional(p Parsed) [Text]
+    p.rest
+end
+
+// ---- help text -----------------------------------------------------------------------------------------
+
+rule _pad_end(s Text, w Int) Text
+    out = s
+    while out.len < w
+        out = out + " "
+    end
+    out
+end
+
+rule _left(f Flag) Text
+    lead = "      --"
+    if f.short != ""
+        lead = f"  -{f.short}, --"
+    end
+    lead + f.name + _value_hint(f)
+end
+
+rule _value_hint(f Flag) Text
+    if f.kind == "bool"
+        return ""
+    end
+    if f.kind == "list"
+        return " <text>"
+    end
+    " <" + f.kind + ">"
+end
+
+rule _note(f Flag) Text
+    note = f.help
+    if f.is_required
+        note = note + " (required)"
+    else if f.kind != "bool" and f.kind != "list" and f.default_value != ""
+        note = note + f" (default: {f.default_value})"
+    else if f.kind == "list"
+        note = note + " (repeatable)"
+    end
+    note
+end
+
+// An aligned help text: "Usage: prog [options] [args]" then one line per flag, then the -h line.
+>> usage([bool_flag("verbose", "v", "more output")], "tool").starts_with("Usage: tool [options] [args]")
+>> usage([int_flag("count", "n", 3, "how many")], "tool").contains("--count <int>  how many (default: 3)")
+rule usage(spec [Flag], program Text) Text
+    width = 0
+    lefts = []
+    each f from spec
+        l = _left(f)
+        lefts.add(l)
+        if l.len > width
+            width = l.len
+        end
+    end
+    help_left = "  -h, --help"
+    if help_left.len > width
+        width = help_left.len
+    end
+    lines = [f"Usage: {program} [options] [args]", "", "Options:"]
+    each i from 0..spec.len
+        f = spec[i]
+        lines.add(_pad_end(lefts[i], width) + "  " + _note(f))
+    end
+    lines.add(_pad_end(help_left, width) + "  show this help")
+    lines.join("\n") + "\n"
+end
+
+// ---- subcommands ---------------------------------------------------------------------------------------
+
+>> command("add", "add an item", [bool_flag("force", "f", "x")]).name == "add"
+rule command(name Text, help Text, spec [Flag]) Command
+    Command(name, help, spec)
+end
+
+rule _command_names(commands [Command]) Text
+    names = []
+    each c from commands
+        names.add(c.name)
+    end
+    names.join(", ")
+end
+
+// The first argument names the command; the rest is parsed with that command's spec.
+// Fails on a missing or unknown command, or on anything parse would fail on.
+>> parse_command([command("add", "x", [])], []).is_fail
+>> parse_command([command("add", "x", [])], ["del"]).is_fail
+rule parse_command(commands [Command], args [Text]) Invoked fails Text
+    if args.is_empty
+        return Fail("missing command; expected one of: " + _command_names(commands))
+    end
+    first = args[0]
+    each c from commands
+        if c.name == first
+            p = parse(c.spec, args[1..args.len])?
+            return Pass(Invoked(c.name, p))
+        end
+    end
+    Fail(f"unknown command '{first}'; expected one of: " + _command_names(commands))
+end
+
+// Help for a program with subcommands: one line per command. Use usage(c.spec, program + " " + c.name) for one command.
+>> commands_usage([command("add", "add an item", [])], "tool").contains("  add  add an item")
+rule commands_usage(commands [Command], program Text) Text
+    width = 0
+    each c from commands
+        if c.name.len > width
+            width = c.name.len
+        end
+    end
+    lines = [f"Usage: {program} <command> [options] [args]", "", "Commands:"]
+    each c from commands
+        lines.add("  " + _pad_end(c.name, width) + "  " + c.help)
+    end
+    lines.join("\n") + "\n"
+end

@@ -1,0 +1,92 @@
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/log/tests/all.hua  (also runs the examples inside log.hua)
+use log
+
+rule write_one(files fs.Files, lg log.Logger, l log.Level, ms Int, as_json Bool) Bool
+    clock = time.fake_clock(ms)
+    r = log.write(files, "app.log", lg, l, clock, "hello world", [log.Field("k", "a b")], as_json)
+    when r
+        Pass(b) => return b
+        Fail(e) => return false
+    end
+end
+
+rule file_text(files fs.Files, p Text) Text
+    r = files.read(p)
+    when r
+        Pass(t) => return t
+        Fail(e) => return "<fail>"
+    end
+end
+
+>> file_after_two() == "2026-12-13T05:40:00Z INFO app hello world k=\"a b\"\n2026-12-13T05:40:00Z INFO app hello world k=\"a b\"\n"
+rule file_after_two() Text
+    files = fs.fake({})
+    lg = log.logger("app")
+    _ = write_one(files, lg, log.Info, 1797140400000, false)
+    _ = write_one(files, lg, log.Info, 1797140400000, false)
+    file_text(files, "app.log")
+end
+
+>> below_min_writes_nothing() == "<fail>"
+rule below_min_writes_nothing() Text
+    files = fs.fake({})
+    wrote = write_one(files, log.logger("app"), log.Debug, 0, false)
+    if wrote
+        return "wrote"
+    end
+    file_text(files, "app.log")
+end
+
+>> write_returns_true() == true
+rule write_returns_true() Bool
+    write_one(fs.fake({}), log.logger("app"), log.Warn, 0, false)
+end
+
+rule json_msg(v json.Value) Text
+    m = v.get("msg")
+    when m
+        Hold(x) => return x.as_text.or("none")
+        Absent => return "none"
+    end
+end
+
+>> json_file_line_parses() == "hello world"
+rule json_file_line_parses() Text
+    files = fs.fake({})
+    _ = write_one(files, log.logger("app"), log.Error, 0, true)
+    t = file_text(files, "app.log")
+    d = json.parse(t.trim)
+    when d
+        Pass(v) => return json_msg(v)
+        Fail(e) => return "bad json"
+    end
+end
+
+>> append_keeps_existing() == "old\n1970-01-01T00:00:00Z INFO app hello world k=\"a b\"\n"
+rule append_keeps_existing() Text
+    files = fs.fake({"app.log": "old\n"})
+    _ = write_one(files, log.logger("app"), log.Info, 0, false)
+    file_text(files, "app.log")
+end
+
+// Every level round-trips through its name and through line_level.
+rule levels() [log.Level]
+    [log.Debug, log.Info, log.Warn, log.Error]
+end
+
+>> roundtrip_levels() == true
+rule roundtrip_levels() Bool
+    each l from levels()
+        lg = log.with_level(log.logger("x"), log.Debug)
+        ln = log.text_line(lg, l, 0, "m", [])
+        got = log.line_level(ln)
+        if got != Hold(l)
+            return false
+        end
+        back = log.parse_level(log.level_name(l))
+        if back != Hold(l)
+            return false
+        end
+    end
+    true
+end

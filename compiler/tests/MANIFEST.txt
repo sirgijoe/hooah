@@ -868,3 +868,7 @@ reject	compiler/tests/miscompile-tests/std_unknown_fn/hash_nope.hua	`hash` has n
 reject	compiler/tests/miscompile-tests/std_unknown_fn/json_nope.hua	`json` has no function `nope`
 reject	compiler/tests/miscompile-tests/std_unknown_fn/path_nope.hua	`path` has no function `nope`
 reject	compiler/tests/miscompile-tests/std_unknown_fn/regex_nope.hua	`regex` has no function `nope`
+pass	plugins/log/tests/all.hua	47 examples: 47 passed
+pass	plugins/log/tests/use_log.hua	46 examples: 46 passed
+pass	plugins/flags/tests/all.hua	99 examples: 99 passed
+pass	plugins/flags/tests/use_flags.hua	34 examples: 34 passed

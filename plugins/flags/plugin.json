@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "flags",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "flags"
+  ],
+  "fm": "FM-flags.md",
+  "fake": "",
+  "files": {
+    "flags.hua": "sha256:2c98bb26f9ce076af18e6d42b06acf97c379926fcac848ca3c0f5f7342965df6",
+    "FM-flags.md": "sha256:711a4c70eabdf3a0902b7e255b739eef698d65790fde2be26778c2b97f0a7f0d"
+  }
+}
