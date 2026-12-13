@@ -1,0 +1,5 @@
+// must be rejected: read_line takes the id of a started program
+rule main(sys)
+    r = sys.proc
+    _ = r.read_line()
+end

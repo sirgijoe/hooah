@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "name": "httpd",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [
+    "net",
+    "signal"
+  ],
+  "requires": [
+    "url 0.1.0"
+  ],
+  "modules": [
+    "httpd"
+  ],
+  "fm": "FM-httpd.md",
+  "fake": "",
+  "files": {
+    "httpd.hua": "sha256:db349e82f82f29d210a3b0c341da3f6807eca4c5b18626df0469cedd8532b177",
+    "FM-httpd.md": "sha256:a13658c649b7a408020964a6f4c1b10159fa34f6d4e5777b3c6bd6648ff21a9d"
+  }
+}

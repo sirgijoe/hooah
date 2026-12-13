@@ -2,6 +2,10 @@ use ast
 use parser
 use checker
 use codegen
+use devtools
+
+// The language version this compiler implements (MAJOR.MINOR). A plugin.json `hua` field is the oldest compiler the plugin works with.
+HUA_VERSION = "3.0"
 
 // The parsed plugin.json (format 1). Unknown fields are caught separately, from the untyped keys.
 data Manifest
@@ -54,12 +58,35 @@ end
 
 // Names a plugin may not take: Hooah's own modules and the compiler's source modules.
 rule _reserved_name(nm Text) Bool
-    checker.is_std_mod(nm) or nm in ["entry", "sys", "native", "lexer", "ast", "parser", "checker", "codegen", "main"]
+    checker.is_std_mod(nm) or nm in ["entry", "sys", "native", "lexer", "ast", "parser", "checker", "codegen", "devtools", "main"]
 end
 
 // A path inside a plugin.json `files` table: relative, no `..`, no drive or backslash.
 rule _bad_manifest_path(p Text) Bool
     p == "" or p.starts_with("/") or p.contains("\\") or p.contains("..") or p.contains(":")
+end
+
+// True when version `req` (MAJOR.MINOR or MAJOR.MINOR.PATCH) is newer than this compiler's HUA_VERSION.
+rule _newer_than_compiler(req Text) Bool
+    have = HUA_VERSION.split(".")
+    want = req.split(".")
+    each i from 0..3
+        h = 0
+        w = 0
+        if i < have.len
+            h = Int(have[i]).or(0)
+        end
+        if i < want.len
+            w = Int(want[i]).or(0)
+        end
+        if w > h
+            return true
+        end
+        if w < h
+            return false
+        end
+    end
+    false
 end
 
 rule _matches(pat Text, txt Text) Bool
@@ -74,6 +101,11 @@ rule _manifest_errors(m Manifest, keys [Text], folder Text) [Text]
         if not (k in known)
             errs.add(f"plugin.json has an unknown field `{k}`; the fields are {known.join(", ")}")
         end
+    end
+    if not _matches("^[0-9]+[.][0-9]+([.][0-9]+)?$", m.hua)
+        errs.add(f"hua `{m.hua}` must be a compiler version such as 3.0")
+    else if _newer_than_compiler(m.hua)
+        errs.add(f"needs hua {m.hua} or newer; this compiler is hua {HUA_VERSION}; update Hooah")
     end
     if m.format != 1
         errs.add(f"plugin.json is format {m.format}; this compiler reads format 1; update Hooah")
@@ -95,8 +127,8 @@ rule _manifest_errors(m Manifest, keys [Text], folder Text) [Text]
         errs.add(f"kind `{m.kind}` must be `hooah` or `native`")
     end
     each need from m.needs
-        if not (need in ["fs", "clock", "rand", "http", "proc", "model", "jobs"])
-            errs.add(f"needs lists `{need}`; allowed: fs, clock, rand, http, proc, model, jobs")
+        if not (need in ["fs", "clock", "rand", "http", "proc", "model", "jobs", "net", "signal"])
+            errs.add(f"needs lists `{need}`; allowed: fs, clock, rand, http, proc, model, jobs, net, signal")
         end
     end
     each rq from m.requires
@@ -394,6 +426,8 @@ rule _cap_word(ty Text) Text
         "http.Client" => return "http"
         "proc.Runner" => return "proc"
         "jobs.Runner" => return "jobs"
+        "net.Net" => return "net"
+        "signal.Watch" => return "signal"
         "ai.Model" => return "model"
         _ => return ""
     end
@@ -421,6 +455,9 @@ rule _plugin_errors(mods [ast.LoadedModule], ms [Manifest]) [Text]
                 each pa from r.params
                     if pa.ty == "System" or pa.ty == "io.Out"
                         bad.add(f"plugin `{m.name}`: rule `{r.name}` takes `{pa.ty}`; a plugin gets authority only through the capabilities in `needs`")
+                    end
+                    if pa.ty == "ui.Ui" or pa.ty == "dialogs.Picker"
+                        bad.add(f"plugin `{m.name}`: rule `{r.name}` takes `{pa.ty}`; a plugin cannot open windows or dialogs")
                     end
                     cw = _cap_word(pa.ty)
                     if cw != ""
@@ -464,9 +501,22 @@ rule _pin(folder Text, files fs.Files, out io.Out) fails Text
     rd = files.read_only(folder)
     txt = rd.read("plugin.json").or_err(f"cannot read plugin.json in {folder}")?
     m = json.parse<Manifest>(txt).or_err("plugin.json: cannot read it as a plugin manifest")?
+    // Pin every file the manifest names, not only the ones already in `files`: each module and the fm file.
+    names = m.files.keys
+    each md from m.modules
+        if not (f"{md}.hua" in names)
+            names.add(f"{md}.hua")
+        end
+    end
+    if m.fm != "" and not (m.fm in names)
+        names.add(m.fm)
+    end
     fresh = {Text: Text}()
-    each fk from m.files.keys
-        body = rd.read(fk).or_err(f"cannot read {fk} (listed in plugin.json)")?
+    each fk from names
+        if _bad_manifest_path(fk)
+            return Fail(f"plugin.json names `{fk}`, which is not a relative path inside the plugin folder")
+        end
+        body = rd.read(fk).or_err(f"cannot read {fk} (named in plugin.json)")?
         fresh[fk] = _sha(body)
     end
     pinned = Manifest(m.format, m.name, m.version, m.kind, m.hua, m.needs, m.requires, m.modules, m.fm, m.fake, fresh)
@@ -474,9 +524,106 @@ rule _pin(folder Text, files fs.Files, out io.Out) fails Text
     out.print(f"pinned {m.name} {m.version}: {fresh.len} file(s)")
 end
 
+// `hua fmt <file> [--check|--stdout]`: rewrite the whitespace of a source file (see devtools.hua); --check only reports, --stdout prints.
+rule _fmt(args [Text], files fs.Files, out io.Out) fails Text
+    file = args[1]
+    flag = ""
+    if args.len > 2
+        flag = args[2]
+    end
+    if args.len > 3 or not (flag in ["", "--check", "--stdout"])
+        return Fail("usage: hua fmt <file.hua> [--check|--stdout]")
+    end
+    src = files.read(file).or_err(f"cannot read {file}")?
+    res = devtools.format(src)?
+    if flag == "--stdout"
+        if res.len > 0
+            out.print(res[0..res.len - 1])
+        end
+    else if res != src
+        if flag == "--check"
+            return Fail(f"{file} is not formatted; run `hua fmt {file}`")
+        end
+        files.write(file, res).or_err(f"cannot write {file}")?
+        out.print(f"formatted {file}")
+    end
+end
+
+// `hua outline <file>`: the uses, types, constants and rules of one file, with line numbers.
+rule _outline(file Text, files fs.Files, out io.Out) fails Text
+    src = files.read(file).or_err(f"cannot read {file}")?
+    each line from devtools.outline(src)?
+        out.print(line)
+    end
+end
+
+// The FM text of the plugin `name` (its fm file), looked up beside the file first, then in Hooah's plugins folder; "" when there is none.
+rule _plugin_fm(files fs.Files, local_dir Text, root Text, name Text) Text
+    dirs = [path.join(local_dir, f"plugins/{name}"), path.join(root, name)]
+    each d from dirs
+        mt = files.read(path.join(d, "plugin.json"))
+        when mt
+            Fail(_) => _ = 0
+            Pass(txt) =>
+                when json.parse<Manifest>(txt)
+                    Fail(_) => _ = 0
+                    Pass(m) =>
+                        when files.read(path.join(d, m.fm))
+                            Fail(_) => _ = 0
+                            Pass(body) => return body
+                        end
+                end
+        end
+    end
+    ""
+end
+
+// `hua fm <file>`: FM Core, then the FM volumes the file uses, then the FM files of the plugins it uses.
+rule _fm(file Text, files fs.Files, app_dir Text, env_root Text?, out io.Out) fails Text
+    src = files.read(file).or_err(f"cannot read {file}")?
+    docs = path.join(path.parent(app_dir), "docs/FM.md")
+    fm = files.read(docs).or_err(f"cannot read {docs}")?
+    needs = devtools.fm_needs(src)
+    out.print(devtools.fm_section(fm, "FM Core"))
+    each v from ["FM Data & Choice", "FM Errors & Options", "FM Containers & Sorting", "FM Capabilities & Stdlib"]
+        if v in needs.volumes
+            out.print("")
+            out.print(devtools.fm_section(fm, v))
+        end
+    end
+    local_dir = path.parent(file)
+    if local_dir == ""
+        local_dir = "."
+    end
+    root = plugin_root(env_root, app_dir)
+    each pn from needs.plugins
+        body = _plugin_fm(files, local_dir, root, pn)
+        if body != ""
+            out.print("")
+            out.print(body)
+        end
+    end
+end
+
+rule _version(out io.Out) fails Text
+    out.print(f"hua {HUA_VERSION}")
+end
+
 rule main(sys) fails Text
+    if sys.args.len == 1 and sys.args[0] == "version"
+        return _version(sys.out)
+    end
     if sys.args.len == 2 and sys.args[0] == "pin"
         return _pin(sys.args[1], sys.files, sys.out)
+    end
+    if sys.args.len >= 2 and sys.args[0] == "fmt"
+        return _fmt(sys.args, sys.files, sys.out)
+    end
+    if sys.args.len == 2 and sys.args[0] == "outline"
+        return _outline(sys.args[1], sys.files, sys.out)
+    end
+    if sys.args.len == 2 and sys.args[0] == "fm"
+        return _fm(sys.args[1], sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.out)
     end
     if sys.args.len < 3
         return Fail("usage: main.hua <build|test> <in.hua> <out.c>")

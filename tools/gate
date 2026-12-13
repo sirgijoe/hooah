@@ -8,6 +8,11 @@ step "bootstrap + fixpoint"    sh bootstrap.sh
 step "seed is current"         sh -c 'cmp -s build/bootstrap/gen2.c compiler/bootstrap/hua.c'
 step "run_manifest"            sh tools/run_manifest.sh -j "$J"
 step "runtime fault probes"    sh compiler/tests/rv_faults/run.sh
+step "http (curl, local server)" sh compiler/tests/http_real/run.sh
+step "sockets, files, signals, pipes" sh compiler/tests/net_real/run.sh
+step "hua pin"                 sh compiler/tests/pin_empty_files/run.sh
+step "fmt, outline, fm, fm_audit, ship_plugins" sh compiler/tests/dev_tools/run.sh
+step "compiler selection"      sh compiler/tests/toolchain_select/run.sh
 if [ -f compiler/pending/PENDING.txt ]; then
   r=$(sh tools/run_manifest.sh -j "$J" compiler/pending/PENDING.txt 2>&1 | tail -n 1); echo "$r" >>"$LOG"
   echo "pending (expected to fail)  $r"

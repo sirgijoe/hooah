@@ -1,0 +1,5 @@
+use demo
+
+rule main(sys)
+    sys.print(demo.shout("ok"))
+end

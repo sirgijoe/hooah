@@ -1,0 +1,7 @@
+// must be rejected: a net call that can fail may not be dropped as a bare statement
+use net
+rule main(sys)
+    n = sys.net
+    n.write(1, "x")
+    sys.print("hi")
+end

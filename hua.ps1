@@ -4,8 +4,21 @@
 # Each run uses its own work directory (removed at the end) and the runtime object is compiled once per
 # key (hash of the runtime sources plus the compiler flags) in build\rt\<key>, so concurrent runs never share files.
 $ErrorActionPreference = "Stop"
-$usage = "usage: hua.cmd <check|build|test|run> file.hua [-OutExe out.exe] [-Gui] [-- args]"
+$usage = "usage: hua.cmd <check|build|test|run> file.hua [-OutExe out.exe] [-Gui] [-- args]   or   hua.cmd toolchain [status|path]"
 $all = @($args)
+# hua.cmd toolchain: fetch the bundled C compiler (zig cc) once; see tools\toolchain.ps1. UNTESTED-WIN.
+if ($all.Count -ge 1 -and [string]$all[0] -eq "toolchain") {
+    $rest = if ($all.Count -gt 1) { @($all[1..($all.Count - 1)]) } else { @() }
+    & (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "tools\toolchain.ps1") @rest
+    exit $LASTEXITCODE
+}
+# source tools: hua fmt <file> [--check|--stdout], hua outline <file>, hua fm <file>. UNTESTED-WIN.
+if ($all.Count -ge 2 -and @("fmt", "outline", "fm") -contains [string]$all[0]) {
+    $HuaTool = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "bin\hua.exe"
+    if (-not (Test-Path -LiteralPath $HuaTool)) { [Console]::Error.WriteLine("Missing $HuaTool. Run .\bootstrap.cmd first."); exit 1 }
+    & $HuaTool @all
+    exit $LASTEXITCODE
+}
 if ($all.Count -lt 2) { [Console]::Error.WriteLine($usage); exit 2 }
 $Command = $all[0]
 if (@("check", "build", "test", "run", "pin") -notcontains $Command) {
@@ -52,8 +65,22 @@ try {
     $IsGuiBuild = ($Command -eq "build") -and ($Gui -or ($EntryRaw -match "(?m)^\s*use\s+ui\b"))
     $LinkExtra = if ($IsGuiBuild) { "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup" } else { "" }
 
+    # C compiler (UNTESTED-WIN for the zig and HUA_CC branches): HUA_CC=msvc forces Visual Studio; HUA_CC=<program> uses that
+    # gcc/clang-style compiler; else the bundled zig cc (hua.cmd toolchain); else Visual Studio, as before.
+    . (Join-Path $RepoRoot "tools\toolchain.lib.ps1")
+    $CcKind = "msvc"; $CcPath = $null; $CcPre = @(); $CcId = "msvc"
+    if ($env:HUA_CC -and $env:HUA_CC -ine "msvc") {
+        $cc = Get-Command $env:HUA_CC -ErrorAction SilentlyContinue
+        if (-not $cc) { [Console]::Error.WriteLine("hua: HUA_CC is set to '$($env:HUA_CC)', which is not a program on this machine"); $code = 1; break }
+        $CcKind = "gnu"; $CcPath = $cc.Source; $CcId = "override:$CcPath"
+    }
+    elseif (-not $env:HUA_CC) {
+        $zig = Get-HuaTcZig
+        if ($zig) { $p = Get-HuaTcPin; $CcKind = "gnu"; $CcPath = $zig; $CcPre = @("cc"); $CcId = "zig-$($p.Version)-$($p.Sha)" }
+    }
+
     # keyed runtime object: one compile per (runtime sources + flags)
-    $Flags = "/nologo /W3 /O2 /std:c11"
+    $Flags = if ($CcKind -eq "gnu") { "-std=gnu11 -O2 -w $CcId" } else { "/nologo /W3 /O2 /std:c11" }
     $sb = New-Object System.Text.StringBuilder
     foreach ($n in "hua_rt.c", "hua_rt.h", "hua_font_data.h", "stb_truetype.h") {
         [void]$sb.Append((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $RtDir $n)).Hash)
@@ -62,7 +89,7 @@ try {
     $sha = [System.Security.Cryptography.SHA256]::Create()
     $Key = ([System.BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($sb.ToString()))) -replace "-", "").Substring(0, 16)
     $RtCache = Join-Path $RepoRoot "build\rt\$Key"
-    $RtObj = Join-Path $RtCache "hua_rt.obj"
+    $RtObj = Join-Path $RtCache $(if ($CcKind -eq "gnu") { "hua_rt.o" } else { "hua_rt.obj" })
     $NeedRt = -not (Test-Path -LiteralPath $RtObj)
     $RtTmp = Join-Path $Work "rt"
     if ($NeedRt) { New-Item -ItemType Directory -Force -Path $RtTmp | Out-Null }
@@ -70,27 +97,42 @@ try {
     $OutAbs = $null
     $Built = Join-Path $Work "$Stem.exe"
 
-    # MSVC environment: an already-open developer shell, else vswhere, else the old fixed path
-    $EnvCmd = ""
-    if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
-        $vcvars = $null
-        $vw = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
-        if (Test-Path -LiteralPath $vw) {
-            $vs = & $vw -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
-            if ($vs) { $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat" }
+    if ($CcKind -eq "gnu") {
+        $GnuFlags = @("-std=gnu11", "-O2", "-w", "-I", $RtDir)
+        $GnuLibs = @("-lshell32", "-luser32", "-lgdi32", "-lwinhttp", "-lws2_32", "-ladvapi32", "-lcomdlg32", "-lole32", "-Wl,--stack,268435456")
+        if ($IsGuiBuild) { $GnuLibs += "-mwindows" }
+        if ($NeedRt) {
+            & $CcPath @CcPre @GnuFlags -c (Join-Path $RtDir "hua_rt.c") -o (Join-Path $RtTmp "hua_rt.o")
+            if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
         }
-        if (-not $vcvars -or -not (Test-Path -LiteralPath $vcvars)) { $vcvars = "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" }
-        $EnvCmd = "call `"$vcvars`" >nul && "
+        $ObjForLink = if ($NeedRt) { Join-Path $RtTmp "hua_rt.o" } else { $RtObj }
+        & $CcPath @CcPre @GnuFlags $GenC $ObjForLink @GnuLibs -o $Built
+        if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
     }
-    $Cmd = $EnvCmd
-    if ($NeedRt) { $Cmd += "cl $Flags /c /I `"$RtDir`" `"$RtDir\hua_rt.c`" /Fo:`"$RtTmp\hua_rt.obj`" && " }
-    $ObjForLink = if ($NeedRt) { "$RtTmp\hua_rt.obj" } else { $RtObj }
-    $Cmd += "cl $Flags /I `"$RtDir`" `"$GenC`" `"$ObjForLink`" /Fe:`"$Built`" /Fo:`"$Work\\`" /link /STACK:268435456 $LinkExtra"
-    cmd /c $Cmd
-    if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
+    else {
+        # MSVC environment: an already-open developer shell, else vswhere, else the old fixed path
+        $EnvCmd = ""
+        if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+            $vcvars = $null
+            $vw = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+            if (Test-Path -LiteralPath $vw) {
+                $vs = & $vw -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+                if ($vs) { $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat" }
+            }
+            if (-not $vcvars -or -not (Test-Path -LiteralPath $vcvars)) { $vcvars = "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" }
+            if (-not (Test-Path -LiteralPath $vcvars)) { [Console]::Error.WriteLine("hua: no C compiler found. Run 'hua.cmd toolchain' once to fetch the bundled one (about 100 MB, checked against a pinned SHA-256), or install Visual Studio Build Tools, or set HUA_CC."); $code = 1; break }
+            $EnvCmd = "call `"$vcvars`" >nul && "
+        }
+        $Cmd = $EnvCmd
+        if ($NeedRt) { $Cmd += "cl $Flags /c /I `"$RtDir`" `"$RtDir\hua_rt.c`" /Fo:`"$RtTmp\hua_rt.obj`" && " }
+        $ObjForLink = if ($NeedRt) { "$RtTmp\hua_rt.obj" } else { $RtObj }
+        $Cmd += "cl $Flags /I `"$RtDir`" `"$GenC`" `"$ObjForLink`" /Fe:`"$Built`" /Fo:`"$Work\\`" /link /STACK:268435456 $LinkExtra"
+        cmd /c $Cmd
+        if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
+    }
     if ($NeedRt) {
         New-Item -ItemType Directory -Force -Path $RtCache | Out-Null
-        try { Move-Item -LiteralPath "$RtTmp\hua_rt.obj" -Destination $RtObj -ErrorAction Stop } catch { }   # another run may have won
+        try { Move-Item -LiteralPath (Join-Path $RtTmp (Split-Path -Leaf $RtObj)) -Destination $RtObj -ErrorAction Stop } catch { }   # another run may have won
     }
 
     if ($Command -eq "build") {

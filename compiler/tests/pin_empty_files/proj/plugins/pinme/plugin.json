@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "name": "pinme",
+  "version": "1.0.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "pinme"
+  ],
+  "fm": "FM-pinme.md",
+  "fake": "",
+  "files": {}
+}

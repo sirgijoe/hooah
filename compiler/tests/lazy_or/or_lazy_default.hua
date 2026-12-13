@@ -21,6 +21,29 @@ rule _absent_calls() Bool
     v == 7 and out.printed.len == 1
 end
 
+rule _failing(out io.Out) Int fails Text
+    out.print("failing ran")
+    Fail("no")
+end
+
+rule _pick_try(out io.Out, v Int?) Int fails Text
+    Pass(v.or(_failing(out)?))
+end
+
+rule _try_present_skips() Bool
+    out = io.fake_out()
+    r = _pick_try(out, Hold(5))
+    r.is_pass and out.printed.is_empty
+end
+
+rule _try_absent_returns() Bool
+    out = io.fake_out()
+    r = _pick_try(out, Absent)
+    r.is_fail and out.printed.len == 1
+end
+
+>> _try_present_skips() == true
+>> _try_absent_returns() == true
 >> _present_skips() == true
 >> _absent_calls() == true
 

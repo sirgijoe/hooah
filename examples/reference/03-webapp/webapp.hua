@@ -1,0 +1,309 @@
+// Reference program 3: a small web app with storage, entirely in Hooah: an HTTP/1.1 server on the `net` capability,
+// a JSON API and an HTML page for notes, the notes kept in one JSON file.
+// GAP: there is no sqlite plugin yet and no HTTP-server plugin. This program therefore contains its own small HTTP
+// parser and keeps its data in a JSON file behind the rules load_notes / save_notes; a sqlite plugin would replace only those two.
+use html
+use url
+use uuid
+use log
+
+data Note
+    id Text
+    title Text
+    body Text
+    created_ms Int
+end
+
+data Request
+    method Text
+    target Text
+    headers {Text: Text}
+    body Text
+end
+
+data Response
+    status Int
+    ctype Text
+    body Text
+end
+
+data Outcome
+    resp Response
+    notes [Note]
+    changed Bool
+end
+
+data NewNote
+    title Text
+    body Text
+end
+
+MAX_REQUEST = 65536
+
+// ---------- storage ----------
+
+rule load_notes(files fs.Files, p Text) [Note] fails Text
+    if not files.exists(p)
+        return Pass([Note]())
+    end
+    txt = files.read(p).or_err(f"cannot read {p}")?
+    when json.parse<[Note]>(txt)
+        Pass(ns) => Pass(ns)
+        Fail(_) => Fail(f"{p} is not a notes file")
+    end
+end
+
+// write a new file and move it over the old one, so a crash never leaves half a file
+rule save_notes(files fs.Files, p Text, notes [Note]) Nothing fails Text
+    tmp = p + ".tmp"
+    files.write(tmp, json.emit(notes)).or_err(f"cannot write {tmp}")?
+    if files.exists(p)
+        files.remove(p).or_err(f"cannot replace {p}")?
+    end
+    files.move(tmp, p).or_err(f"cannot move {tmp}")?
+    Pass(Nothing)
+end
+
+// ---------- HTTP reading and writing ----------
+
+rule reason(status Int) Text
+    when status
+        200 => "OK"
+        201 => "Created"
+        204 => "No Content"
+        400 => "Bad Request"
+        404 => "Not Found"
+        405 => "Method Not Allowed"
+        408 => "Request Timeout"
+        413 => "Payload Too Large"
+        _ => "Internal Server Error"
+    end
+end
+
+rule render(r Response) Bytes
+    head = f"HTTP/1.1 {r.status} {reason(r.status)}\r\nContent-Type: {r.ctype}\r\nContent-Length: {Bytes(r.body).len}\r\nConnection: close\r\n\r\n"
+    Bytes(head).concat(Bytes(r.body))
+end
+
+>> render(Response(204, "text/plain", "")).as_text == Hold("HTTP/1.1 204 No Content\r\nContent-Type: text/plain\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+
+// the head of a request (everything before the blank line) -> method, target, headers
+rule parse_head(head Text) Request fails Int
+    lines = head.split("\r\n")
+    first = lines[0].split(" ")
+    if first.len != 3 or not first[2].starts_with("HTTP/1.")
+        return Fail(400)
+    end
+    hs = {Text: Text}()
+    each i from 1..lines.len
+        at = lines[i].index_of(":")
+        if at.is_absent
+            return Fail(400)
+        end
+        k = lines[i][0..at.or(0)].trim.lower
+        hs[k] = lines[i][(at.or(0) + 1)..lines[i].len].trim
+    end
+    Pass(Request(first[0], first[1], hs, ""))
+end
+
+>> parse_head("GET /a?b=1 HTTP/1.1\r\nHost: x\r\nContent-Length: 3").or(Request("", "", {}, "")).target == "/a?b=1"
+>> parse_head("GET /a?b=1 HTTP/1.1\r\nHost: x\r\nContent-Length: 3").or(Request("", "", {}, "")).headers["content-length"] == "3"
+>> parse_head("nonsense").is_fail
+>> parse_head("GET / HTTP/1.1\r\nbroken header").is_fail
+
+// read one whole request from a connection: the head, then Content-Length bytes of body
+rule read_request(n net.Net, conn Int, wait_ms Int) Request fails Int
+    buf = Bytes("")
+    while true
+        if buf.len > MAX_REQUEST
+            return Fail(413)
+        end
+        txt = buf.as_text
+        if txt.is_hold
+            at = txt.or("").index_of("\r\n\r\n")
+            if at.is_hold
+                head = txt.or("")[0..at.or(0)]
+                req = parse_head(head)?
+                want = Int(req.headers.get("content-length").or("0")).or(-1)
+                if want < 0 or want > MAX_REQUEST
+                    return Fail(413)
+                end
+                start = Bytes(head + "\r\n\r\n").len
+                if buf.len - start >= want
+                    body = buf[start..(start + want)].as_text
+                    if body.is_absent
+                        return Fail(400)
+                    end
+                    return Pass(Request(req.method, req.target, req.headers, body.or("")))
+                end
+            end
+        end
+        when n.read(conn, 4096, wait_ms)
+            Fail(_) => return Fail(408)
+            Pass(more) =>
+                if more.is_empty
+                    return Fail(400)
+                end
+                buf = buf.concat(more)
+        end
+    end
+    Fail(500)
+end
+
+// ---------- the app: a pure rule from request and notes to response and notes ----------
+
+rule json_reply(status Int, v json.Value) Response
+    Response(status, "application/json", json.emit(v))
+end
+
+rule error_reply(status Int, why Text) Response
+    json_reply(status, json.Map({"error": json.Text(why)}))
+end
+
+rule page(notes [Note], q Text) Response
+    rows = [Text]()
+    each nt from notes.sorted(.created_ms, desc)
+        if q == "" or nt.title.lower.contains(q.lower) or nt.body.lower.contains(q.lower)
+            rows.add("<li><b>" + html.escape(nt.title) + "</b>: " + html.escape(nt.body) + "</li>")
+        end
+    end
+    shown = rows.len
+    list = "<p>nothing here yet</p>"
+    if shown > 0
+        list = "<ul>" + rows.join("") + "</ul>"
+    end
+    doc = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Notes</title></head><body><h1>Notes</h1><p>" + Text(shown) + " shown, search: " + html.escape(q) + "</p>" + list + "</body></html>"
+    Response(200, "text/html; charset=utf-8", doc)
+end
+
+rule _query_of(target Text) Text
+    parts = target.split("?")
+    if parts.len < 2
+        return ""
+    end
+    pairs = url.query_parse(parts[1])
+    url.query_get(pairs, "q").or("")
+end
+
+rule _path_of(target Text) Text
+    target.split("?")[0]
+end
+
+rule create_note(req Request, notes [Note], source rand.Source, now_ms Int) Outcome
+    parsed = json.parse<NewNote>(req.body)
+    when parsed
+        Fail(_) => return Outcome(error_reply(400, "body must be {\"title\": text, \"body\": text}"), notes, false)
+        Pass(nn) =>
+            title = nn.title.trim
+            if title == "" or title.len > 100
+                return Outcome(error_reply(400, "title must be 1 to 100 characters"), notes, false)
+            end
+            note = Note(uuid.v4(source), title, nn.body, now_ms)
+            more = notes.concat([note])
+            Outcome(Response(201, "application/json", json.emit(note)), more, true)
+    end
+end
+
+rule delete_note(id Text, notes [Note]) Outcome
+    kept = [Note]()
+    found = false
+    each nt from notes
+        if nt.id == id
+            found = true
+        else
+            kept.add(nt)
+        end
+    end
+    if not found
+        return Outcome(error_reply(404, "no such note"), notes, false)
+    end
+    Outcome(Response(204, "text/plain", ""), kept, true)
+end
+
+rule handle(req Request, notes [Note], source rand.Source, now_ms Int) Outcome
+    p = _path_of(req.target)
+    keep = Outcome(error_reply(404, "not found"), notes, false)
+    if p == "/"
+        if req.method != "GET"
+            return Outcome(error_reply(405, "GET only"), notes, false)
+        end
+        return Outcome(page(notes, _query_of(req.target)), notes, false)
+    end
+    if p == "/api/notes"
+        if req.method == "GET"
+            return Outcome(Response(200, "application/json", json.emit(notes)), notes, false)
+        end
+        if req.method == "POST"
+            return create_note(req, notes, source, now_ms)
+        end
+        return Outcome(error_reply(405, "GET or POST"), notes, false)
+    end
+    if p.starts_with("/api/notes/")
+        if req.method != "DELETE"
+            return Outcome(error_reply(405, "DELETE only"), notes, false)
+        end
+        return delete_note(p[11..p.len], notes)
+    end
+    keep
+end
+
+// ---------- the server ----------
+
+data Server
+    listener Int
+    path Text
+    notes [Note]
+    log_lines [Text]
+end
+
+// serve one connection (if one arrives within wait_ms); true when a request was handled
+rule serve_one(n net.Net, files fs.Files, source rand.Source, clock time.Clock, lg log.Logger, srv Server, wait_ms Int) Server fails Text
+    got = n.accept(srv.listener, wait_ms)
+    when got
+        Fail(_) => return Pass(srv)
+        Pass(conn) =>
+            next = srv
+            when read_request(n, conn, 2000)
+                Fail(status) =>
+                    _ = n.write(conn, render(error_reply(status, reason(status))))
+                    next.log_lines.add(log.render(lg, log.Warn, clock, "bad request", [log.Field("status", Text(status))], false))
+                Pass(req) =>
+                    out = handle(req, srv.notes, source, clock.now_ms)
+                    if out.changed
+                        save_notes(files, srv.path, out.notes)?
+                        next.notes = out.notes
+                    end
+                    _ = n.write(conn, render(out.resp))
+                    next.log_lines.add(log.render(lg, log.Info, clock, "request", [log.Field("method", req.method), log.Field("path", req.target), log.Field("status", Text(out.resp.status))], false))
+            end
+            n.close(conn)
+            Pass(next)
+    end
+end
+
+rule serve(n net.Net, files fs.Files, source rand.Source, clock time.Clock, w signal.Watch, out io.Out, addr Text, store Text) Int fails Text
+    notes = load_notes(files, store)?
+    ls = n.listen(addr).or_err(f"cannot listen on {addr}")?
+    lg = log.logger("notes")
+    srv = Server(ls, store, notes, [Text]())
+    out.print(f"listening on {addr} with {notes.len} notes")
+    handled = 0
+    while not w.requested()
+        before = srv.log_lines.len
+        srv = serve_one(n, files, source, clock, lg, srv, 200)?
+        if srv.log_lines.len > before
+            handled += 1
+            out.print(srv.log_lines.last.or(""))
+        end
+    end
+    n.close(ls)
+    out.print(f"stopped ({w.reason()}) after {handled} requests")
+    Pass(handled)
+end
+
+rule main(sys) fails Text
+    if sys.args.len != 2
+        return Fail("usage: webapp <host:port> <notes.json>")
+    end
+    _ = serve(sys.net, sys.files, sys.random, sys.clock, sys.signals, sys.out, sys.args[0], sys.args[1])?
+end

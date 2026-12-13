@@ -1,0 +1,158 @@
+// Tests for the web app: a real HTTP exchange over net.fake() (client and server in one program), fs.fake storage,
+// rand.fake ids, a fake clock. Run: ./hua.sh test examples/reference/03-webapp/tests.hua
+use webapp
+use log
+
+ADDR = "app.test:8080"
+
+data Rig
+    n net.Net
+    files fs.Files
+    source rand.Source
+    clock time.Clock
+    lg log.Logger
+    srv webapp.Server
+end
+
+rule _rig(seed Text) Rig
+    n = net.fake()
+    files = fs.fake({"data/notes.json": seed})
+    ls = n.listen(ADDR).or(0)
+    notes = webapp.load_notes(files, "data/notes.json").or([webapp.Note]())
+    Rig(n, files, rand.fake(7), time.fake_clock(1796000000000), log.logger("t"), webapp.Server(ls, "data/notes.json", notes, [Text]()))
+end
+
+data Turn
+    answer Text
+    rig Rig
+end
+
+// send raw bytes as a client, let the server handle one connection, return the whole answer and the rig with the server's new state
+rule _ask(r Rig, raw Text) Turn
+    c = r.n.connect(ADDR, 100).or(0)
+    _ = r.n.write(c, raw)
+    after = r
+    when webapp.serve_one(r.n, r.files, r.source, r.clock, r.lg, r.srv, 0)
+        Pass(s) => after.srv = s
+        Fail(e) => return Turn("server error " + e, r)
+    end
+    got = r.n.read(c, 100000, 0)
+    r.n.close(c)
+    when got
+        Pass(b) => return Turn(b.as_text.or("(binary)"), after)
+        Fail(_) => return Turn("(no answer)", after)
+    end
+end
+
+rule _req(method Text, target Text, body Text) Text
+    f"{method} {target} HTTP/1.1\r\nHost: app.test\r\nContent-Length: {Bytes(body).len}\r\n\r\n{body}"
+end
+
+rule _status(answer Text) Text
+    answer.lines[0]
+end
+
+rule _body(answer Text) Text
+    at = answer.index_of("\r\n\r\n").or(0)
+    answer[(at + 4)..answer.len]
+end
+
+// an empty store: the page, the empty list, then create, list, search, delete
+rule _story() Text
+    r = _rig("[]")
+    out = [Text]()
+    t = _ask(r, _req("GET", "/", ""))
+    r = t.rig
+    out.add(_status(t.answer))
+    t = _ask(r, _req("GET", "/api/notes", ""))
+    r = t.rig
+    out.add(_body(t.answer))
+    t = _ask(r, _req("POST", "/api/notes", "{\"title\": \"Milk <b>\", \"body\": \"2 litres & eggs\"}"))
+    r = t.rig
+    out.add(_status(t.answer))
+    id = json.parse(_body(t.answer)).or(json.Null).get("id").or(json.Null).as_text.or("?")
+    out.add(Text(id.len))
+    t = _ask(r, _req("GET", "/", ""))
+    r = t.rig
+    out.add(Text(_body(t.answer).contains("<b>Milk &lt;b&gt;</b>: 2 litres &amp; eggs")))
+    t = _ask(r, _req("GET", "/?q=zzz", ""))
+    r = t.rig
+    out.add(Text(_body(t.answer).contains("<p>nothing here yet</p>")))
+    t = _ask(r, _req("DELETE", "/api/notes/" + id, ""))
+    r = t.rig
+    out.add(_status(t.answer))
+    t = _ask(r, _req("DELETE", "/api/notes/" + id, ""))
+    r = t.rig
+    out.add(_status(t.answer))
+    t = _ask(r, _req("GET", "/api/notes", ""))
+    out.add(_body(t.answer))
+    out.join("|")
+end
+
+>> _story() == "HTTP/1.1 200 OK|[]|HTTP/1.1 201 Created|36|true|true|HTTP/1.1 204 No Content|HTTP/1.1 404 Not Found|[]"
+
+// the note really reached the file, and a restart reads it back
+rule _persist() Text
+    r = _rig("[]")
+    t = _ask(r, _req("POST", "/api/notes", "{\"title\": \"a\", \"body\": \"b\"}"))
+    saved = r.files.read("data/notes.json").or("?")
+    again = webapp.load_notes(r.files, "data/notes.json").or([webapp.Note]())
+    f"{saved.contains("\"title\":\"a\"")} {again.len} {again[0].created_ms} {r.files.exists("data/notes.json.tmp")} {t.rig.srv.notes.len}"
+end
+
+>> _persist() == "true 1 1796000000000 false 1"
+
+// bad input never changes the store
+rule _bad() Text
+    r = _rig("[]")
+    a = _status(_ask(r, _req("POST", "/api/notes", "not json")).answer)
+    b = _status(_ask(r, _req("POST", "/api/notes", "{\"title\": \"  \", \"body\": \"x\"}")).answer)
+    c = _status(_ask(r, _req("PUT", "/api/notes", "{}")).answer)
+    d = _status(_ask(r, _req("GET", "/nope", "")).answer)
+    e = _status(_ask(r, "BROKEN\r\n\r\n").answer)
+    f = _status(_ask(r, _req("GET", "/api/notes/x", "")).answer)
+    f"{a}|{b}|{c}|{d}|{e}|{f}|{r.files.read("data/notes.json").or("?")}"
+end
+
+>> _bad() == "HTTP/1.1 400 Bad Request|HTTP/1.1 400 Bad Request|HTTP/1.1 405 Method Not Allowed|HTTP/1.1 404 Not Found|HTTP/1.1 400 Bad Request|HTTP/1.1 405 Method Not Allowed|[]"
+
+// a body that is bigger than the limit is refused, and a request cut short times out
+rule _limits() Text
+    r = _rig("[]")
+    big = "x".pad_start(70000, "x")
+    a = _status(_ask(r, "POST /api/notes HTTP/1.1\r\nContent-Length: 70000\r\n\r\n" + big).answer)
+    b = _status(_ask(r, "POST /api/notes HTTP/1.1\r\nContent-Length: 10\r\n\r\nabc").answer)
+    f"{a}|{b}"
+end
+
+>> _limits() == "HTTP/1.1 413 Payload Too Large|HTTP/1.1 408 Request Timeout"
+
+// a stored file that is not a notes file stops the server at start with a clear message
+rule _start(seed Text) Text
+    n = net.fake()
+    files = fs.fake({"d.json": seed})
+    out = io.fake_out()
+    w = signal.fake()
+    w.trigger("SIGTERM")
+    when webapp.serve(n, files, rand.fake(1), time.fake_clock(0), w, out, "a.test:1", "d.json")
+        Pass(k) => out.printed.join("|") + f" #{k}"
+        Fail(e) => e
+    end
+end
+
+>> _start("[]") == "listening on a.test:1 with 0 notes|stopped (SIGTERM) after 0 requests #0"
+>> _start("{oops") == "d.json is not a notes file"
+
+// the access log has one line per request, bad ones as warnings
+rule _log() Text
+    r = _rig("[]")
+    t = _ask(r, _req("GET", "/", ""))
+    t = _ask(t.rig, "BROKEN\r\n\r\n")
+    t.rig.srv.log_lines.join("\n")
+end
+
+>> _log() == "2026-11-30T00:53:20Z INFO t request method=GET path=/ status=200\n2026-11-30T00:53:20Z WARN t bad request status=400"
+
+rule main(sys)
+    sys.print("run with: hua test tests.hua")
+end

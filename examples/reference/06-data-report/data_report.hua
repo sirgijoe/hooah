@@ -1,0 +1,189 @@
+// Reference program 6: data cleaning and reports, written entirely in Hooah.
+// Reads a messy sales CSV, cleans it (trim, case, dates, money), drops exact duplicates,
+// lists every rejected row with its reason, then prints totals by region and month and flags outliers.
+// Run: ./hua.sh run examples/reference/06-data-report/data_report.hua -- sales.csv
+use dates
+use math
+
+data Sale
+    day dates.Date
+    region Text
+    product Text
+    amount Float
+end
+
+data Cleaned
+    sales [Sale]
+    rejects [Text]
+    dupes Int
+end
+
+// One CSV row to a Sale, or the reason it is not usable.
+rule clean_row(cells [Text]) Sale fails Text
+    if cells.len != 4
+        return Fail(f"expected 4 columns, got {cells.len}")
+    end
+    raw_day = cells[0].trim
+    day = dates.parse_date(raw_day).or_err("bad date " + raw_day)?
+    region = cells[1].trim.lower
+    if region == ""
+        return Fail("empty region")
+    end
+    raw_amount = cells[3].trim.replace("\$", "")
+    amount = Float(raw_amount).ok_or("bad amount '" + raw_amount + "'")?
+    if amount < 0.0
+        return Fail("negative amount")
+    end
+    Pass(Sale(day, region, cells[2].trim.lower, amount))
+end
+
+>> clean_row(["2026-01-05", " North ", "Mug", "$12.50"]).is_pass
+>> clean_row(["2026-01-05", "North", "Mug"]).is_fail
+>> clean_row(["2026-13-05", "North", "Mug", "1"]).is_fail
+>> clean_row(["2026-01-05", "North", "Mug", "-1"]).is_fail
+>> clean_row(["2026-01-05", "North", "Mug", ""]).is_fail
+
+rule _key(s Sale) Text
+    d = dates.format_date(s.day)
+    a = s.amount.fixed(2)
+    f"{d}|{s.region}|{s.product}|{a}"
+end
+
+// Clean every data row (the first row is the header); exact repeats are counted, bad rows are listed with their line number.
+rule clean(txt Text) Cleaned fails Text
+    rows = csv.parse(txt).or_err("not a CSV file")?
+    sales = [Sale]()
+    rejects = [Text]()
+    seen = {Text}()
+    dupes = 0
+    each i from 1..rows.len
+        got = clean_row(rows[i])
+        when got
+            Pass(s) =>
+                k = _key(s)
+                if k in seen
+                    dupes = dupes + 1
+                else
+                    seen.add(k)
+                    sales.add(s)
+                end
+            Fail(why) => rejects.add(f"line {i + 1}: {why}")
+        end
+    end
+    Pass(Cleaned(sales, rejects, dupes))
+end
+
+rule _clean_or_empty(txt Text) Cleaned
+    clean(txt).or(Cleaned([Sale](), [Text](), 0))
+end
+
+>> _clean_or_empty("date,region,product,amount\n2026-01-05,N,Mug,1\n2026-01-05,n,mug,1.0\nx,N,Mug,1").dupes == 1
+>> _clean_or_empty("date,region,product,amount\n2026-01-05,N,Mug,1\nx,N,Mug,1").rejects == ["line 3: bad date x"]
+>> _clean_or_empty("date,region,product,amount").sales.len == 0
+
+rule _mean(sales [Sale]) Float
+    if sales.is_empty
+        return 0.0
+    end
+    total = 0.0
+    each s from sales
+        total = total + s.amount
+    end
+    total / Float(sales.len)
+end
+
+rule _stddev(sales [Sale], mean Float) Float
+    if sales.len < 2
+        return 0.0
+    end
+    acc = 0.0
+    each s from sales
+        diff = s.amount - mean
+        acc = acc + diff * diff
+    end
+    math.sqrt(acc / Float(sales.len))
+end
+
+>> _mean([Sale(dates.Date(2026, 1, 1), "n", "m", 2.0), Sale(dates.Date(2026, 1, 2), "n", "m", 4.0)]) == 3.0
+>> _stddev([Sale(dates.Date(2026, 1, 1), "n", "m", 2.0), Sale(dates.Date(2026, 1, 2), "n", "m", 4.0)], 3.0) == 1.0
+
+rule _is_big(s Sale) Bool
+    s.amount >= 100.0
+end
+
+rule _totals_by(sales [Sale], by_month Bool) {Text: Float}
+    t = {Text: Float}()
+    each s from sales
+        k = s.region
+        if by_month
+            k = dates.format_date(s.day)[0..7]
+        end
+        if k in t
+            t[k] += s.amount
+        else
+            t[k] = s.amount
+        end
+    end
+    t
+end
+
+>> _totals_by([Sale(dates.Date(2026, 1, 1), "n", "m", 2.0), Sale(dates.Date(2026, 2, 2), "n", "m", 4.0)], false)["n"] == 6.0
+>> _totals_by([Sale(dates.Date(2026, 1, 1), "n", "m", 2.0), Sale(dates.Date(2026, 2, 2), "n", "m", 4.0)], true).keys.sorted == ["2026-01", "2026-02"]
+
+rule _table(title Text, t {Text: Float}) [Text]
+    lines = [title]
+    each k from t.keys.sorted
+        v = t[k]
+        lines.add("  " + k.pad_start(8, " ") + "  " + v.fixed(2).pad_start(10, " "))
+    end
+    lines
+end
+
+// The whole report as lines of text.
+rule report(c Cleaned) [Text]
+    lines = [f"rows kept: {c.sales.len}", f"rows rejected: {c.rejects.len}", f"duplicates dropped: {c.dupes}"]
+    each r from c.rejects
+        lines.add("  rejected " + r)
+    end
+    lines = lines.concat(_table("by region:", _totals_by(c.sales, false)))
+    lines = lines.concat(_table("by month:", _totals_by(c.sales, true)))
+    mean = _mean(c.sales)
+    sd = _stddev(c.sales, mean)
+    lines.add(f"mean {mean.fixed(2)} stddev {sd.fixed(2)}")
+    if c.sales.any(_is_big)
+        each s from c.sales
+            if s.amount > mean + 2.0 * sd
+                d = dates.format_date(s.day)
+                a = s.amount.fixed(2)
+                lines.add(f"outlier {d} {s.region} {a} ({dates.weekday_name(s.day)})")
+            end
+        end
+    end
+    lines
+end
+
+// Read the input file, write the report file; the capability comes in as a parameter, so tests use a fake.
+rule run(files fs.Files, input Text, output Text) Int fails Text
+    txt = files.read(input).or_err("cannot read " + input)?
+    c = clean(txt)?
+    lines = report(c)
+    files.write(output, lines.join("\n") + "\n").or_err("cannot write " + output)?
+    Pass(lines.len)
+end
+
+rule _end_to_end() Text
+    csv_txt = "date,region,product,amount\n2026-01-05,North,Mug,10\n2026-01-05, north ,Mug,10.00\n2026-02-10,South,Bowl,\$20\n2026-02-11,South,Bowl,abc\n2026-03-01,East,Vase,10\n2026-03-02,East,Vase,10\n2026-03-03,East,Vase,10\n2026-03-04,East,Vase,500\nshort"
+    files = fs.fake({"in.csv": csv_txt})
+    n = run(files, "in.csv", "out.txt").or(0)
+    out = files.read("out.txt").or("missing")
+    f"{n}\n" + out
+end
+
+>> _end_to_end() == "15\nrows kept: 6\nrows rejected: 2\nduplicates dropped: 1\n  rejected line 5: bad amount 'abc'\n  rejected line 10: expected 4 columns, got 1\nby region:\n      east      530.00\n     north       10.00\n     south       20.00\nby month:\n   2026-01       10.00\n   2026-02       20.00\n   2026-03      530.00\nmean 93.33 stddev 181.90\noutlier 2026-03-04 east 500.00 (Wednesday)\n"
+
+rule main(sys) fails Text
+    input = sys.args.get(0).ok_or("usage: data_report <sales.csv> [report.txt]")?
+    output = sys.args.get(1).or("report.txt")
+    n = run(sys.files, input, output)?
+    sys.print(f"wrote {n} lines to {output}")
+end

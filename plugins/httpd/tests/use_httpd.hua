@@ -1,0 +1,195 @@
+// An ordinary program using the httpd plugin: a tiny notes service. Run (real sockets, Ctrl-C stops it cleanly):
+//   HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh run plugins/httpd/tests/use_httpd.hua -- 127.0.0.1:8080
+// The examples below run it on net.fake() and signal.fake() instead (HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/httpd/tests/use_httpd.hua).
+use httpd
+use url
+
+// notes live in a list the loop threads through; a handler is a rule from request to response
+data Notes
+    items [Text]
+end
+
+data Reply
+    notes Notes
+    resp httpd.Response
+end
+
+rule routes() [httpd.Route]
+    [httpd.Route("GET", "/notes", "list"),
+     httpd.Route("POST", "/notes", "add"),
+     httpd.Route("GET", "/notes/:n", "show")]
+end
+
+rule show_note(notes Notes, ps [url.Pair]) httpd.Response
+    i = Int(url.query_get(ps, "n").or("")).or(-1)
+    if i < 0 or i >= notes.items.len
+        return httpd.not_found()
+    end
+    httpd.text_response(200, notes.items[i])
+end
+
+rule handle(notes Notes, req httpd.Request) Reply
+    d = httpd.dispatch(routes(), req)
+    when d
+        httpd.RouteMissing => return Reply(notes, httpd.not_found())
+        httpd.RouteWrongMethod(allow) => return Reply(notes, httpd.method_not_allowed(allow))
+        httpd.RouteFound(name, ps) =>
+            when name
+                "list" => return Reply(notes, httpd.text_response(200, notes.items.join("\n")))
+                "show" => return Reply(notes, show_note(notes, ps))
+                _ =>
+                    text = httpd.body_text(req)
+                    if text.is_absent or text.or("").is_empty
+                        return Reply(notes, httpd.text_response(400, "send the note as the body\n"))
+                    end
+                    items = notes.items
+                    items.add(text.or(""))
+                    return Reply(Notes(items), httpd.with_header(httpd.text_response(201, "saved\n"), "location", f"/notes/{items.len - 1}"))
+            end
+    end
+end
+
+// one loop turn: step, answer every job, keep the notes
+data Turn
+    srv httpd.Server
+    notes Notes
+    done Bool
+end
+
+rule turn(n net.Net, srv httpd.Server, notes Notes, stop signal.Watch, ms Int) Turn
+    st = httpd.step(n, srv, stop, ms)
+    s = st.server
+    cur = notes
+    each job from st.jobs
+        r = handle(cur, job.req)
+        cur = r.notes
+        s = httpd.respond(n, s, job, r.resp)
+    end
+    Turn(s, cur, st.done)
+end
+
+rule serve(n net.Net, srv httpd.Server, stop signal.Watch) Nothing
+    notes = Notes([Text]())
+    s = srv
+    done = false
+    while not done
+        t = turn(n, s, notes, stop, 200)
+        s = t.srv
+        notes = t.notes
+        done = t.done
+    end
+end
+
+// ---- on the fakes ------------------------------------------------------------------------------------------
+
+rule ask(n net.Net, c Int, s httpd.Server, notes Notes, stop signal.Watch, raw Text) Text
+    _ = n.write(c, raw)
+    t1 = turn(n, s, notes, stop, 0)
+    t2 = turn(n, t1.srv, t1.notes, stop, 0)
+    r = n.read(c, 65536, 0)
+    when r
+        Pass(b) => return b.as_text.or("<binary>").replace("\r\n", "|")
+        Fail(e) => return "<nothing>"
+    end
+end
+
+rule session() Text
+    n = net.fake()
+    ls = n.listen("notes.test:80").or(0)
+    c = n.connect("notes.test:80", 100).or(0)
+    stop = signal.fake()
+    s = httpd.new_server(ls, httpd.default_limits())
+    notes = Notes([Text]())
+    a = ask(n, c, s, notes, stop, "GET /notes HTTP/1.1\r\nHost: h\r\n\r\n")
+    n.close(c)
+    n.close(ls)
+    a
+end
+
+>> session() == "HTTP/1.1 200 OK|content-type: text/plain; charset=utf-8|content-length: 0|server: hooah-httpd||"
+
+// the notes are kept from one turn to the next
+rule two_posts() Text
+    n = net.fake()
+    ls = n.listen("notes.test:80").or(0)
+    c = n.connect("notes.test:80", 100).or(0)
+    stop = signal.fake()
+    t0 = turn(n, httpd.new_server(ls, httpd.default_limits()), Notes([Text]()), stop, 0)
+    _ = n.write(c, "POST /notes HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nfirst")
+    t1 = turn(n, t0.srv, t0.notes, stop, 0)
+    t2 = turn(n, t1.srv, t1.notes, stop, 0)
+    _ = n.write(c, "POST /notes HTTP/1.1\r\nHost: h\r\nContent-Length: 6\r\n\r\nsecond")
+    t3 = turn(n, t2.srv, t2.notes, stop, 0)
+    t4 = turn(n, t3.srv, t3.notes, stop, 0)
+    _ = n.write(c, "GET /notes/1 HTTP/1.1\r\nHost: h\r\n\r\nGET /notes/5 HTTP/1.1\r\nHost: h\r\n\r\n")
+    t5 = turn(n, t4.srv, t4.notes, stop, 0)
+    t6 = turn(n, t5.srv, t5.notes, stop, 0)
+    t7 = turn(n, t6.srv, t6.notes, stop, 0)
+    out = drain(n, c)
+    n.close(c)
+    n.close(ls)
+    f"{t4.notes.items.len} {out.contains("201 Created")} {out.contains("location: /notes/1|")} {out.contains("||second")} {out.contains("404 Not Found")}"
+end
+
+rule drain(n net.Net, c Int) Text
+    out = Bytes("")
+    while true
+        r = n.read(c, 65536, 0)
+        when r
+            Fail(e) => break
+            Pass(b) =>
+                if b.is_empty
+                    break
+                end
+                out = out.concat(b)
+        end
+    end
+    out.as_text.or("<binary>").replace("\r\n", "|")
+end
+
+>> two_posts() == "2 true true true true"
+
+// a body that is not valid text is a 400 from the app, not a crash
+rule bad_post() Text
+    n = net.fake()
+    ls = n.listen("notes.test:80").or(0)
+    c = n.connect("notes.test:80", 100).or(0)
+    stop = signal.fake()
+    s = httpd.new_server(ls, httpd.default_limits())
+    notes = Notes([Text]())
+    a = ask(n, c, s, notes, stop, "POST /notes HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n")
+    n.close(c)
+    n.close(ls)
+    a.split("|")[0]
+end
+
+>> bad_post() == "HTTP/1.1 400 Bad Request"
+
+// serve ends after a stop: one turn with a stop already asked closes everything
+rule stops() Bool
+    n = net.fake()
+    ls = n.listen("notes.test:80").or(0)
+    stop = signal.fake()
+    stop.trigger("SIGTERM")
+    t = turn(n, httpd.new_server(ls, httpd.default_limits()), Notes([Text]()), stop, 0)
+    t.done
+end
+
+>> stops()
+
+rule main(sys)
+    addr = "127.0.0.1:8080"
+    if sys.args.len > 0
+        addr = sys.args[0]
+    end
+    n = sys.net
+    stop = sys.signals
+    r = httpd.start(n, addr, httpd.default_limits())
+    when r
+        Fail(e) => sys.print(f"cannot listen on {addr}")
+        Pass(srv) =>
+            sys.print(f"listening on port {httpd.port(n, srv)}")
+            serve(n, srv, stop)
+            sys.print("stopped")
+    end
+end

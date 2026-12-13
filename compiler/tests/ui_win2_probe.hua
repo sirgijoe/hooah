@@ -11,34 +11,35 @@
 //   The probe closes itself after 90 seconds so it can never block Joe's runner.
 use ui
 
-rule paint(id Int, title Text, n Int) Nothing
-    ok = ui.target(id)
+rule paint(u ui.Ui, id Int, title Text, n Int) Nothing
+    ok = u.target(id)
     if not ok
         return
     end
-    ui.clear(1579032)
-    ui.draw_text(16, 16, 22, 15658734, 1579032, true, title)
-    ui.draw_text(16, 56, 40, 8978312, 1579032, true, f"{n}")
-    ui.present()
-    ui.target(0)
+    u.clear(1579032)
+    u.draw_text(16, 16, 22, 15658734, 1579032, true, title)
+    u.draw_text(16, 56, 40, 8978312, 1579032, true, f"{n}")
+    u.present()
+    u.target(0)
 end
 
 rule main(sys)
-    opened = ui.open("ui win2 probe (main)", 640, 400)
+    u = sys.ui
+    opened = u.open("ui win2 probe (main)", 640, 400)
     if not opened
         sys.print("window did not open")
         return
     end
-    pop = ui.win_open("pop-out output", 420, 240)
+    pop = u.win_open("pop-out output", 420, 240)
     sys.print(f"pop-out id: {pop}")
-    paint(0, "main window: press o to reopen the pop-out", 0)
-    paint(pop, "pop-out (read-only output)", 0)
+    paint(u, 0, "main window: press o to reopen the pop-out", 0)
+    paint(u, pop, "pop-out (read-only output)", 0)
     started = sys.clock.now_ms
     last = started
     n = 0
     running = true
     while running
-        ev = ui.step(30)
+        ev = u.step(30)
         now = sys.clock.now_ms
         if now - started > 90000
             sys.print("probe timeout: closing")
@@ -47,23 +48,23 @@ rule main(sys)
         if now - last >= 500 and pop > 0
             last = now
             n = n + 1
-            paint(pop, "pop-out (read-only output)", n)
+            paint(u, pop, "pop-out (read-only output)", n)
         end
         if ev == "quit"
             running = false
         else if ev == "key:o"
-            ui.win_close(pop)
-            pop = ui.win_open("pop-out output (again)", 420, 240)
+            u.win_close(pop)
+            pop = u.win_open("pop-out output (again)", 420, 240)
             sys.print(f"reopened as id {pop}")
-            paint(pop, "pop-out (read-only output)", n)
+            paint(u, pop, "pop-out (read-only output)", n)
         else if ev.ends_with(":close")
             sys.print(ev)
             pop = 0
         else if ev != "" and ev != "tick"
             if ev.starts_with("w")
-                sys.print(f"{ev} mods={ui.mods()}")
+                sys.print(f"{ev} mods={u.mods()}")
             else if ev.starts_with("click:") or ev.starts_with("rclick:") or ev.starts_with("up:") or ev.starts_with("key:") or ev.starts_with("scroll:") or ev.starts_with("resize:")
-                sys.print(f"{ev} mods={ui.mods()}")
+                sys.print(f"{ev} mods={u.mods()}")
             end
         end
     end

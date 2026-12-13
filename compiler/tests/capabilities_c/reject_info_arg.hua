@@ -1,0 +1,4 @@
+// must be rejected: files.info takes a path (Text), not a number
+rule main(sys)
+    _ = sys.files.info(5)
+end

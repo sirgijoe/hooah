@@ -2,12 +2,12 @@
 // Nothing here opens a window: the calls sit behind a flag that is false in the tests.
 use ui
 
->> (false) == true
->> (true) == false
-rule draw_never(show Bool) Bool
+>> (ui.fake([]), false) == true
+>> (ui.fake([]), true) == false
+rule draw_never(u ui.Ui, show Bool) Bool
     if show
-        ui.resizable()
-        ui.glyph(0, 0, 1, 255, "00000000000000000000000000000000")
+        u.resizable()
+        u.glyph(0, 0, 1, 255, "00000000000000000000000000000000")
     end
     not show
 end

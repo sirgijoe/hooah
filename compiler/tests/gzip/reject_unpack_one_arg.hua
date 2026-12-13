@@ -1,0 +1,4 @@
+// gzip.unpack needs the output limit
+rule f(b Bytes) Bool
+    gzip.unpack(b).is_pass
+end

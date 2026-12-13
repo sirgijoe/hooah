@@ -1,0 +1,136 @@
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/httpd/tests/hostile.hua
+// Hostile input: every prefix of a valid request, random byte changes, random garbage. The parser must always answer
+// (NeedMore, Got or a typed error) and never fault; a valid request cut short is always NeedMore, never an error.
+use httpd
+
+// "more" / "got" / "err"
+rule kind(b Bytes, l httpd.Limits) Text
+    r = httpd.parse_request(b, l)
+    when r
+        Fail(e) => return "err"
+        Pass(p) =>
+            when p
+                httpd.NeedMore => return "more"
+                httpd.Got(req, used) => return "got"
+            end
+    end
+end
+
+// how many proper prefixes of raw are not NeedMore (0 when the parser is right), plus 1 if the whole is not a Got
+rule prefix_faults(raw Text) Int
+    b = Bytes(raw)
+    bad = 0
+    each i from 0..b.len
+        if kind(b[0..i], httpd.default_limits()) != "more"
+            bad += 1
+        end
+    end
+    if kind(b, httpd.default_limits()) != "got"
+        bad += 1
+    end
+    bad
+end
+
+>> prefix_faults("GET /a?b=c HTTP/1.1\r\nHost: h\r\nAccept: */*\r\n\r\n") == 0
+>> prefix_faults("GET / HTTP/1.0\r\n\r\n") == 0
+>> prefix_faults("POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 11\r\n\r\nhello world") == 0
+>> prefix_faults("POST /c HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6;x=y\r\n world\r\n0\r\nT: 1\r\n\r\n") == 0
+>> prefix_faults("POST /c HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n") == 0
+>> prefix_faults("OPTIONS * HTTP/1.1\r\nHost: h\r\n\r\n") == 0
+
+rule mutate(raw Text, rng rand.Source, n Int) Text
+    xs = Bytes(raw).to_list
+    k = rng.int(1, 4)
+    each i from 0..k
+        pos = rng.int(0, xs.len - 1)
+        xs[pos] = rng.int(0, 255)
+    end
+    b = Bytes(xs).or(Bytes(""))
+    kind(b, httpd.default_limits())
+end
+
+// n random mutations of raw; the count of results that are not one of the three kinds (always 0)
+rule fuzz(raw Text, seed Int, n Int) Int
+    rng = rand.fake(seed)
+    odd = 0
+    each i from 0..n
+        t = mutate(raw, rng, i)
+        if t != "more" and t != "got" and t != "err"
+            odd += 1
+        end
+    end
+    odd
+end
+
+>> fuzz("GET /a?b=c HTTP/1.1\r\nHost: h\r\nAccept: */*\r\n\r\n", 1, 400) == 0
+>> fuzz("POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 11\r\n\r\nhello world", 2, 400) == 0
+>> fuzz("POST /c HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6;x=y\r\n world\r\n0\r\nT: 1\r\n\r\n", 3, 400) == 0
+
+rule garbage(seed Int, len Int, l httpd.Limits) Text
+    rng = rand.fake(seed)
+    xs = [Int]()
+    each i from 0..len
+        xs.add(rng.int(0, 255))
+    end
+    kind(Bytes(xs).or(Bytes("")), l)
+end
+
+// random bytes are an error or still "more" (when too short to tell), never a request
+rule garbage_ok(seed Int, len Int) Bool
+    k = garbage(seed, len, httpd.default_limits())
+    k == "err" or k == "more"
+end
+
+>> garbage_ok(1, 0)
+>> garbage_ok(2, 1)
+>> garbage_ok(3, 40)
+>> garbage_ok(4, 500)
+>> garbage_ok(5, 20000)
+>> garbage_ok(6, 100000)
+
+// huge input is refused by the limits, not parsed to the end
+rule long_line(n Int) Text
+    s = "GET /"
+    each i from 0..n
+        s = s + "a"
+    end
+    kind(Bytes(s), httpd.default_limits())
+end
+
+>> long_line(8000) == "more"
+>> long_line(8300) == "err"
+>> long_line(70000) == "err"
+
+rule many_headers(n Int) Text
+    s = "GET / HTTP/1.1\r\nHost: h\r\n"
+    each i from 0..n
+        s = s + "X: 1\r\n"
+    end
+    kind(Bytes(s + "\r\n"), httpd.default_limits())
+end
+
+>> many_headers(10) == "got"
+>> many_headers(63) == "got"
+>> many_headers(64) == "err"
+>> many_headers(5000) == "err"
+
+// many small chunks are fine while they stay under the body limit, and the whole body is joined
+rule chunk_flood(n Int) Text
+    s = "POST /c HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n"
+    each i from 0..n
+        s = s + "1\r\nx\r\n"
+    end
+    r = httpd.parse_request(Bytes(s + "0\r\n\r\n"), httpd.default_limits())
+    when r
+        Fail(e) => return "err"
+        Pass(p) =>
+            when p
+                httpd.NeedMore => return "more"
+                httpd.Got(req, used) => return f"got {req.body.len}"
+            end
+    end
+end
+
+>> chunk_flood(1) == "got 1"
+>> chunk_flood(200) == "got 200"
+>> chunk_flood(2000) == "got 2000"

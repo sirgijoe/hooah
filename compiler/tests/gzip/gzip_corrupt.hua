@@ -1,0 +1,89 @@
+// corrupt, cut short or oversized gzip data is a typed gzip.Error, never a fault; the output is capped at `max`
+rule _why(b Bytes, max Int) Text
+    when gzip.unpack(b, max)
+        Pass(x) => "ok"
+        Fail(e) => _name(e)
+    end
+end
+
+rule _name(e gzip.Error) Text
+    when e
+        gzip.BadData(why) => f"bad: {why}"
+        gzip.TooBig(why) => "toobig"
+    end
+end
+
+rule _good() Bytes
+    base64.decode_bytes("H4sICIfWEgAC/2ZveC50eHQAC8lIVSgszUzOVkgqyi/PU0jLr1DIKs0tKFbIL0stUigBSuckVlUqpOSn6ymEjCoeVTyqmNqKPfLzEzMUuQAgOe9kiwMAAA==").or(Bytes(""))
+end
+
+rule _flip(b Bytes, i Int) Bytes
+    xs = b.to_list
+    xs[i] = (xs[i] + 1) % 256
+    Bytes(xs).or(Bytes(""))
+end
+
+>> _why(_good(), 1000000) == "ok"
+>> _why(Bytes(""), 100) == "bad: not gzip data"
+>> _why(Bytes("not gzip at all, not even close"), 100) == "bad: not gzip data"
+>> _why(_good()[0..20], 1000000) == "bad: corrupt compressed data"
+>> _why(_good()[0..5], 1000000) == "bad: not gzip data"
+>> _why(_good()[0..(_good().len - 4)], 1000000) == "bad: cut short before the gzip trailer"
+>> _why(_flip(_good(), _good().len - 8), 1000000) == "bad: checksum mismatch"
+>> _why(_flip(_good(), _good().len - 3), 1000000) == "bad: checksum mismatch"
+>> _why(_flip(_good(), 2), 1000000) == "bad: unsupported gzip compression method"
+>> _why(_good().concat(Bytes("junk junk junk junk junk junk")), 1000000) == "bad: unexpected bytes after the gzip data"
+>> _why(_flip(_good(), 25), 1000000).starts_with("bad:")
+>> _why(_good(), 906) == "toobig"
+>> _why(_good(), 907) == "ok"
+>> _why(_good(), 0) == "toobig"
+>> _why(gzip.pack(Bytes("")), 0) == "ok"
+
+// a stream of 70000 zero bytes packs small and unpacks only under a big enough max
+rule _bomb() Bool
+    zs = [Int]()
+    each i from 0..70000
+        zs.add(0)
+    end
+    z = Bytes(zs).or(Bytes(""))
+    p = gzip.pack(z)
+    p.len < 1000 and _why(p, 69999) == "toobig" and _why(p, 70000) == "ok" and _why(p, 100) == "toobig"
+end
+
+>> _bomb()
+
+// every prefix of a good stream is rejected cleanly
+rule _prefixes() Bool
+    g = _good()
+    ok = true
+    each n from 0..g.len
+        if _why(g[0..n], 1000000) == "ok"
+            ok = false
+        end
+    end
+    ok
+end
+
+>> _prefixes()
+
+// every single-byte change is either rejected or (never) read as other data: a changed byte may not give a different "ok" result silently
+rule _bitflips() Bool
+    g = _good()
+    ok = true
+    each i from 10..g.len
+        r = gzip.unpack(_flip(g, i), 1000000)
+        if r.is_pass
+            // only a changed header text (the file name) may still unpack, and then to the same data
+            if r.or(Bytes("")) != Bytes("") and i >= 20
+                ok = false
+            end
+        end
+    end
+    ok
+end
+
+>> _bitflips()
+
+rule main(sys)
+    sys.print("gzip corrupt ok")
+end

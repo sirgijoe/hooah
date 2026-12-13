@@ -29,7 +29,7 @@ rule main(sys)
         end
         gone = sys.files.remove(here)
     end
-    ui.fake([0, 0, 1024, 768])
+    u = ui.fake([0, 0, 1024, 768])
     if sys.app_dir() != "/fake/app"
         sys.print("FAIL fake app_dir")
         bad += 1

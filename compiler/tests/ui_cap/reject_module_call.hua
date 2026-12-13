@@ -1,0 +1,5 @@
+// ui functions are not module functions any more: they need the ui.Ui capability
+use ui
+rule main(sys)
+    ui.rect(0, 0, 10, 10, 255)
+end

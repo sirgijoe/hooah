@@ -1,0 +1,215 @@
+// fs_info_copy.hua: files.info(p) -> fs.Info(size, modified, is_folder) and files.copy(src, dst) answer the same on fs.fake and on
+// the real disk. _script runs the same steps on any fs.Files and writes one line per step; the >> examples run it on fs.fake and
+// compare with the expected lines. `hua run` on this file runs it on the real disk under build/fs_info_copy and prints
+// "fs_info_copy ok" or the lines that differ (compiler/tests/rv_faults/run.sh runs it).
+//   info: size in bytes (0 for a folder), modified in ms since 1970 (on the fake: a counter that rises with every write, 0 for a
+//   folder), is_folder. A missing path, or a file written with a trailing slash, is fs.NotFound.
+//   copy: one file to a new name; never replaces; the folder of dst must exist; a folder as src is refused.
+use fs
+use path
+
+rule _wipe(files fs.Files, dir Text)
+    names = files.list(dir).or([Text]())
+    each n from names
+        p = path.join(dir, n)
+        if files.exists(p)
+            _ = files.remove(p)
+        else
+            _wipe(files, p)
+            _ = files.remove(p)
+        end
+    end
+end
+
+rule _why(e fs.Error) Text
+    when e
+        fs.NotFound(_) => "NotFound"
+        fs.Denied(_) => "Denied"
+        fs.BadPath(_) => "BadPath"
+        fs.Failed(_, why) => f"Failed: {why}"
+    end
+end
+
+rule _info(files fs.Files, p Text) Text
+    when files.info(p)
+        Pass(i) => f"size={i.size} folder={i.is_folder}"
+        Fail(e) => _why(e)
+    end
+end
+
+rule _write(files fs.Files, p Text, txt Text) Text
+    when files.write(p, txt)
+        Pass(_) => "pass"
+        Fail(e) => _why(e)
+    end
+end
+
+rule _write_bytes(files fs.Files, p Text, b Bytes) Text
+    when files.write_bytes(p, b)
+        Pass(_) => "pass"
+        Fail(e) => _why(e)
+    end
+end
+
+rule _copy(files fs.Files, src Text, dst Text) Text
+    when files.copy(src, dst)
+        Pass(_) => "pass"
+        Fail(e) => _why(e)
+    end
+end
+
+rule _move(files fs.Files, src Text, dst Text) Text
+    when files.move(src, dst)
+        Pass(_) => "pass"
+        Fail(e) => _why(e)
+    end
+end
+
+rule _mod(files fs.Files, p Text) Int
+    when files.info(p)
+        Pass(i) => i.modified
+        Fail(_) => -1
+    end
+end
+
+rule _bytes4() Bytes
+    Bytes([0, 1, 2, 255]).or(Bytes(""))
+end
+
+rule _script(files fs.Files, clock time.Clock, b Text) [Text]
+    _ = files.make_dir(b)
+    out = [Text]()
+    a = b + "/a.txt"
+    out.add("write a: " + _write(files, a, "hello"))
+    out.add("info a: " + _info(files, a))
+    out.add("info dir: " + _info(files, b))
+    out.add("info missing: " + _info(files, b + "/missing.txt"))
+    out.add("info a/: " + _info(files, a + "/"))
+    out.add("write bin: " + _write_bytes(files, b + "/bin", _bytes4()))
+    out.add("info bin: " + _info(files, b + "/bin"))
+    out.add("copy a c: " + _copy(files, a, b + "/c.txt"))
+    out.add("info c: " + _info(files, b + "/c.txt"))
+    out.add("read c: " + files.read(b + "/c.txt").or("?"))
+    out.add("copy a c again: " + _copy(files, a, b + "/c.txt"))
+    out.add("copy a onto dir: " + _copy(files, a, b))
+    out.add("copy missing: " + _copy(files, b + "/missing.txt", b + "/x.txt"))
+    out.add("copy dir: " + _copy(files, b, b + "/z"))
+    out.add("copy to missing dir: " + _copy(files, a, b + "/nodir/y.txt"))
+    out.add("copy to a/: " + _copy(files, a, b + "/e.txt/"))
+    out.add("copy bin: " + _copy(files, b + "/bin", b + "/bin2"))
+    out.add("info bin2: " + _info(files, b + "/bin2"))
+    out.add("copy onto itself: " + _copy(files, a, a))
+    out.add("a unchanged: " + files.read(a).or("?"))
+    // the copy is a separate file: changing one leaves the other
+    out.add("rewrite c: " + _write(files, b + "/c.txt", "changed!"))
+    out.add("info c: " + _info(files, b + "/c.txt"))
+    out.add("info a: " + _info(files, a))
+    // moving keeps the size
+    out.add("move c d: " + _move(files, b + "/c.txt", b + "/d.txt"))
+    out.add("info d: " + _info(files, b + "/d.txt"))
+    out.add("info c gone: " + _info(files, b + "/c.txt"))
+    // modified moves forward when a file is written later
+    _ = files.write(b + "/old.txt", "1")
+    clock.sleep(30)
+    _ = files.write(b + "/new.txt", "2")
+    out.add(f"new >= old: {_mod(files, b + "/new.txt") >= _mod(files, b + "/old.txt")}")
+    out.add(f"new > 0: {_mod(files, b + "/new.txt") > 0 or files.exists(b + "/zzz")}")
+    // a read-only view answers info too
+    ro = files.read_only(b)
+    when ro.info("a.txt")
+        Pass(i) => out.add(f"ro info a: size={i.size}")
+        Fail(e) => out.add("ro info a: " + _why(e))
+    end
+    when ro.info("../outside.txt")
+        Pass(_) => out.add("ro outside: pass")
+        Fail(e) => out.add("ro outside: " + _why(e))
+    end
+    out
+end
+
+rule _expected() [Text]
+    [
+        "write a: pass",
+        "info a: size=5 folder=false",
+        "info dir: size=0 folder=true",
+        "info missing: NotFound",
+        "info a/: NotFound",
+        "write bin: pass",
+        "info bin: size=4 folder=false",
+        "copy a c: pass",
+        "info c: size=5 folder=false",
+        "read c: hello",
+        "copy a c again: Failed: the destination already exists",
+        "copy a onto dir: Failed: the destination already exists",
+        "copy missing: NotFound",
+        "copy dir: Failed: copy copies files, not folders",
+        "copy to missing dir: Failed: cannot copy (is the destination folder there?)",
+        "copy to a/: Failed: cannot copy (is the destination folder there?)",
+        "copy bin: pass",
+        "info bin2: size=4 folder=false",
+        "copy onto itself: Failed: the destination already exists",
+        "a unchanged: hello",
+        "rewrite c: pass",
+        "info c: size=8 folder=false",
+        "info a: size=5 folder=false",
+        "move c d: pass",
+        "info d: size=8 folder=false",
+        "info c gone: NotFound",
+        "new >= old: true",
+        "new > 0: true",
+        "ro info a: size=5",
+        "ro outside: Denied"
+    ]
+end
+
+rule _diff(got [Text], want [Text]) [Text]
+    bad = [Text]()
+    each i from 0..want.len
+        g = got.get(i).or("<missing>")
+        if g != want[i]
+            bad.add(f"step {i}: got {g}")
+            bad.add(f"        want {want[i]}")
+        end
+    end
+    if got.len != want.len
+        bad.add(f"{got.len} lines, want {want.len}")
+    end
+    bad
+end
+
+>> _diff(_script(fs.fake({}), time.fake_clock(0), "work"), _expected()) == [Text]()
+
+// on the fake disk the modified value is a counter: a later write is strictly later, a file never written is 0
+rule _fake_order() Text
+    files = fs.fake({"seed.txt": "s"})
+    _ = files.write("w1.txt", "1")
+    _ = files.write("w2.txt", "2")
+    _ = files.append("w1.txt", "more")
+    _ = files.copy("seed.txt", "copy.txt")
+    seed = _mod(files, "seed.txt")
+    w1 = _mod(files, "w1.txt")
+    w2 = _mod(files, "w2.txt")
+    cp = _mod(files, "copy.txt")
+    _ = files.move("w2.txt", "moved.txt")
+    mv = _mod(files, "moved.txt")
+    f"{seed} {w1 > w2} {cp > w1} {mv == w2} {_mod(files, "w2.txt")}"
+end
+
+>> _fake_order() == "0 true true true -1"
+
+rule main(sys)
+    files = sys.files
+    base = "build/fs_info_copy"
+    _wipe(files, base)
+    _ = files.make_dir(base)
+    got = _script(files, sys.clock, base)
+    _wipe(files, base)
+    _ = files.remove(base)
+    bad = _diff(got, _expected())
+    each line from bad
+        sys.print("WRONG " + line)
+    end
+    if bad.is_empty
+        sys.print("fs_info_copy ok")
+    end
+end

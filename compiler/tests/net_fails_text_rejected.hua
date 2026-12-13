@@ -1,0 +1,10 @@
+// must be rejected: `?` on a net call needs a rule that `fails net.Error` (net calls fail with the typed net.Error, never Text)
+use net
+rule go(n net.Net) Int fails Text
+    c = n.connect("a:1", 10)?
+    c
+end
+rule main(sys)
+    n = sys.net
+    sys.print(Text(go(n).is_pass))
+end

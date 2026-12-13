@@ -1,0 +1,13 @@
+date,region,product,amount
+2026-01-05,North,Mug,12.50
+2026-01-05, north ,Mug,12.50
+2026-01-09,South,Bowl,30.00
+2026-01-17,South,Mug,$14.00
+2026-02-02,North,Bowl,28.00
+2026-02-30,North,Bowl,28.00
+2026-02-11,East,Vase,95.00
+2026-02-14,East,Mug,-3.00
+2026-03-01,South,Vase,
+2026-03-03,North,Mug,13.00
+2026-03-09,East,Bowl,1000.00
+short,row

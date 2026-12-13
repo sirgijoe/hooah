@@ -1,0 +1,145 @@
+// fs_stream_fake.hua: streaming file reads (F1) on a fake: open, read a chunk as Bytes or a line at a time, close.
+//   id = files.open(p)                -> Int fails fs.Error (NotFound for a missing file or a folder)
+//   files.read_chunk(id, max)         -> Bytes? fails fs.Error: up to max bytes (exactly max unless the end came first), Absent at the end
+//   files.read_line(id)               -> Text? fails fs.Error: one line without "\n" / "\r\n", the last line even with no newline, Absent at the end
+//   files.close(id)                   -> Nothing
+// Chunks and lines can be mixed on one reader. The real reader is checked by compiler/tests/net_real/run.sh (a 5 MB file).
+use fs
+
+rule _lines(files fs.Read, p Text) Text fails fs.Error
+    id = files.open(p)?
+    out = [Text]()
+    more = true
+    while more
+        when files.read_line(id)?
+            Hold(t) => out.add(t)
+            Absent => more = false
+        end
+    end
+    again = files.read_line(id)?
+    files.close(id)
+    Pass(f"{out.join("|")} #{out.len} {again.is_absent}")
+end
+
+rule _text(files fs.Read, p Text) Text
+    when _lines(files, p)
+        Pass(t) => t
+        Fail(e) => f"error {e}"
+    end
+end
+
+>> _text(fs.fake_read({"a.txt": "one\ntwo\r\n\nthree"}), "a.txt") == "one|two||three #4 true"
+>> _text(fs.fake_read({"a.txt": "only\n"}), "a.txt") == "only #1 true"
+>> _text(fs.fake_read({"a.txt": ""}), "a.txt") == " #0 true"
+>> _text(fs.fake_read({"a.txt": "x"}), "b.txt") == "error fs.NotFound(path: \"b.txt\")"
+
+// chunks: full chunks, then the short rest, then Absent
+rule _chunks(files fs.Files, p Text, n Int) Text fails fs.Error
+    id = files.open(p)?
+    sizes = [Int]()
+    glued = Bytes("")
+    more = true
+    while more
+        when files.read_chunk(id, n)?
+            Hold(b) =>
+                sizes.add(b.len)
+                glued = glued.concat(b)
+            Absent => more = false
+        end
+    end
+    files.close(id)
+    Pass(f"{sizes.len} {glued.as_text.or("?")}")
+end
+
+rule _chunk_text(files fs.Files, p Text, n Int) Text
+    when _chunks(files, p, n)
+        Pass(t) => t
+        Fail(e) => f"error {e}"
+    end
+end
+
+>> _chunk_text(fs.fake({"a.bin": "abcdefg"}), "a.bin", 3) == "3 abcdefg"
+>> _chunk_text(fs.fake({"a.bin": "abcdef"}), "a.bin", 3) == "2 abcdef"
+>> _chunk_text(fs.fake({"a.bin": ""}), "a.bin", 3) == "0 "
+>> _chunk_text(fs.fake({"a.bin": "abc"}), "a.bin", 1000) == "1 abc"
+
+// a line first, then chunks from where the line stopped; a Bytes file with a NUL byte reads as chunks
+rule _mixed(files fs.Files) Text fails fs.Error
+    id = files.open("m.txt")?
+    first = files.read_line(id)?.or("?")
+    rest = files.read_chunk(id, 100)?
+    n = 0
+    when rest
+        Hold(b) => n = b.len
+        Absent => n = -1
+    end
+    files.close(id)
+    Pass(f"{first}/{n}")
+end
+
+>> _mixed(fs.fake({"m.txt": "head\nbody-bytes"})).or("fail") == "head/10"
+
+// a leading byte-order mark is dropped from the first line, as in files.read; a NUL byte in a line is fs.Failed
+rule _bom() Text
+    b = Bytes([239, 187, 191, 104, 105, 10, 97, 0, 98, 10]).or(Bytes(""))
+    files = fs.fake({"b.txt": b})
+    id = files.open("b.txt").or(0)
+    first = files.read_line(id).or(Hold("?")).or("?")
+    second = "ok"
+    when files.read_line(id)
+        Pass(_) => second = "ok"
+        Fail(e) => second = _reason(e)
+    end
+    f"{first}/{second}"
+end
+
+rule _reason(e fs.Error) Text
+    when e
+        fs.Failed(_, why) => why
+        _ => "other"
+    end
+end
+
+>> _bom() == "hi/the line contains a NUL byte"
+
+// bad ids and sizes are fs.Failed, closing twice is harmless, a closed reader is gone
+rule _line_state(files fs.Files, id Int) Text
+    when files.read_line(id)
+        Pass(_) => "ok"
+        Fail(_) => "failed"
+    end
+end
+
+rule _chunk_state(files fs.Files, id Int, n Int) Text
+    when files.read_chunk(id, n)
+        Pass(_) => "ok"
+        Fail(_) => "failed"
+    end
+end
+
+rule _bad(files fs.Files) Text
+    a = _line_state(files, 0)
+    b = _chunk_state(files, 99999, 5)
+    id = files.open("a.txt").or(0)
+    c = _chunk_state(files, id, 0)
+    files.close(id)
+    files.close(id)
+    d = _line_state(files, id)
+    f"{a} {b} {c} {d}"
+end
+
+>> _bad(fs.fake({"a.txt": "x"})) == "failed failed failed failed"
+
+// a read_only capability can read too; a path outside it is Denied
+rule _ro(files fs.Files) Text
+    ro = files.read_only("data")
+    a = _lines(ro, "x.txt").or("failed")
+    b = _lines(ro, "../secret.txt").or("denied")
+    f"{a} / {b}"
+end
+
+>> _ro(fs.fake({"data/x.txt": "l1\nl2", "secret.txt": "s"})) == "l1|l2 #2 true / denied"
+
+rule main(sys)
+    sys.print("fs stream fake ok")
+end

@@ -1,0 +1,24 @@
+#!/bin/sh
+# Checks that every code example in the FM files compiles: each ``` block of docs/FM.md and plugins/*/FM-*.md that holds a `rule` line
+# is written to a temporary file and run through `hua check` (plugins resolve from plugins/). Blocks without a `rule` line are output
+# samples and are skipped. Prints one line per failing block; the last line is the summary. usage: sh tools/fm_audit   (FM_AUDIT_FILES="a.md b.md" audits other files, for the tests)
+ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT" || exit 1
+T=$(mktemp -d "${TMPDIR:-/tmp}/fm_audit.XXXXXX"); trap 'rm -rf "$T"' EXIT
+total=0; bad=0
+for md in ${FM_AUDIT_FILES:-docs/FM.md plugins/*/FM-*.md}; do
+  [ -f "$md" ] || continue
+  rm -f "$T"/b*.hua
+  awk -v dir="$T" '
+    /^```/ { if (inb) { close(f); inb = 0 } else { n++; f = sprintf("%s/b%03d.hua", dir, n); inb = 1; print NR > (f ".line") ; close(f ".line") } next }
+    inb { print > f }' "$md"
+  for b in "$T"/b*.hua; do
+    [ -f "$b" ] || continue
+    grep -q '^[[:space:]]*rule ' "$b" || continue
+    total=$((total + 1))
+    if ! HUA_PLUGIN_ROOT="$ROOT/plugins" "$ROOT/hua.sh" check "$b" >"$T/out" 2>&1; then
+      bad=$((bad + 1)); echo "FAIL $md line $(cat "$b.line"): $(grep -v '^compiled\|^note:' "$T/out" | head -n 1)"
+    fi
+  done
+done
+echo "fm_audit: $total example(s), $bad failed"
+[ "$bad" -eq 0 ]

@@ -1,0 +1,8 @@
+// must be rejected: hash.sha256_raw is Bytes, not Text
+rule show(t Text) Text
+    t
+end
+
+rule main(sys)
+    sys.print(show(hash.sha256_raw("a")))
+end

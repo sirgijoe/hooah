@@ -1,0 +1,173 @@
+// Reference program 10: system glue, written entirely in Hooah. A small backup tool.
+//   backup <src folder> <dst folder> [--dry-run]   gzip every file into dst, write dst/manifest.json (sha-256, sizes, git revision, time)
+//   verify <dst folder>                            unpack every file, check its sha-256 against the manifest, list problems
+// Every authority is a parameter (files, proc, clock) so tests run on fakes.
+// Run: ./hua.sh run examples/reference/10-system-glue/backup.hua -- backup some/folder /tmp/bk
+use flags
+
+MANIFEST = "manifest.json"
+MAX_FILE = 100000000
+
+data Entry
+    name Text
+    size Int
+    sha256 Text
+    packed Int
+end
+
+data Manifest
+    made Text
+    host Text
+    rev Text
+    entries [Entry]
+end
+
+// The git revision of the folder being saved, or "unknown" when git or the repository is missing.
+rule revision(runner proc.Runner) Text
+    got = runner.run("git rev-parse --short HEAD")
+    when got
+        Pass(r) =>
+            if r.ok and r.stdout.trim != ""
+                return r.stdout.trim
+            end
+        Fail(why) => _ = 0
+    end
+    "unknown"
+end
+
+>> revision(proc.fake({"git rev-parse --short HEAD": "abc1234\n"})) == "abc1234"
+>> revision(proc.fake({})) == "unknown"
+
+rule _pack_one(files fs.Files, src Text, dst Text, name Text) Entry fails Text
+    content = files.read_bytes(path.join(src, name)).or_err("cannot read " + name)?
+    packed = gzip.pack(content)
+    files.write_bytes(path.join(dst, name + ".gz"), packed).or_err("cannot write " + name + ".gz")?
+    Pass(Entry(name, content.len, hash.sha256(content), packed.len))
+end
+
+// Save every file of src into dst. With dry_run nothing is written (the manifest is still returned).
+rule backup(files fs.Files, runner proc.Runner, clock time.Clock, host Text, src Text, dst Text, dry_run Bool) Manifest fails Text
+    names = files.list(src).or_err("cannot list " + src)?.sorted
+    entries = [Entry]()
+    if not dry_run
+        files.make_dir(dst).or_err("cannot make " + dst)?
+    end
+    each name from names
+        if dry_run
+            content = files.read_bytes(path.join(src, name)).or_err("cannot read " + name)?
+            entries.add(Entry(name, content.len, hash.sha256(content), gzip.pack(content).len))
+        else
+            entries.add(_pack_one(files, src, dst, name)?)
+        end
+    end
+    m = Manifest(time.iso(time.from_ms(clock.now_ms)), host, revision(runner), entries)
+    if not dry_run
+        files.write(path.join(dst, MANIFEST), json.emit_pretty(m)).or_err("cannot write manifest")?
+    end
+    Pass(m)
+end
+
+// Check a saved folder against its manifest. Returns the problems found (empty when everything matches).
+rule verify(files fs.Files, dst Text) [Text] fails Text
+    raw = files.read(path.join(dst, MANIFEST)).or_err("no manifest in " + dst)?
+    m = json.parse<Manifest>(raw).or_err("manifest is not valid")?
+    problems = [Text]()
+    each e from m.entries
+        got = files.read_bytes(path.join(dst, e.name + ".gz"))
+        when got
+            Fail(why) => problems.add(e.name + ": missing")
+            Pass(packed) =>
+                when gzip.unpack(packed, MAX_FILE)
+                    Fail(why) => problems.add(e.name + ": damaged archive")
+                    Pass(content) =>
+                        if hash.sha256(content) != e.sha256
+                            problems.add(e.name + ": checksum differs")
+                        end
+                end
+        end
+    end
+    Pass(problems)
+end
+
+rule _fake_world() fs.Files
+    fs.fake({"src/a.txt": Bytes("hello hello hello hello"), "src/b.bin": Bytes([0, 255, 1, 254]).or(Bytes("")), "src/empty": Bytes("")})
+end
+
+rule _run_backup(files fs.Files, dry Bool) Manifest
+    fallback = Manifest("", "", "", [Entry]())
+    backup(files, proc.fake({"git rev-parse --short HEAD": "abc1234\n"}), time.fake_clock(1796640998000), "pottery-pc", "src", "dst", dry).or(fallback)
+end
+
+>> _run_backup(_fake_world(), false).entries.len == 3
+>> _run_backup(_fake_world(), false).rev == "abc1234"
+>> _run_backup(_fake_world(), false).host == "pottery-pc"
+>> _run_backup(_fake_world(), false).made == "2026-12-07T10:56:38Z"
+>> _run_backup(_fake_world(), false).entries[0].sha256 == hash.sha256("hello hello hello hello")
+>> _run_backup(_fake_world(), false).entries[0].packed <= 23 + 18
+
+// a dry run writes nothing
+rule _dry_run_writes() Bool
+    files = _fake_world()
+    _ = _run_backup(files, true)
+    files.exists("dst/manifest.json") == false and files.exists("dst/a.txt.gz") == false
+end
+
+>> _dry_run_writes()
+
+// round trip: save, then verify on the same fake disk finds nothing wrong
+rule _round_trip() [Text]
+    files = _fake_world()
+    _ = _run_backup(files, false)
+    verify(files, "dst").or(["verify failed"])
+end
+
+>> _round_trip() == [Text]()
+
+// damage one saved file, delete another, change the content of a third (still a valid archive)
+rule _damaged() [Text]
+    files = _fake_world()
+    _ = _run_backup(files, false)
+    _ = files.write_bytes("dst/a.txt.gz", Bytes("not gzip"))
+    _ = files.remove("dst/b.bin.gz")
+    _ = files.write_bytes("dst/empty.gz", gzip.pack(Bytes("surprise")))
+    verify(files, "dst").or(["verify failed"])
+end
+
+>> _damaged() == ["a.txt: damaged archive", "b.bin: missing", "empty: checksum differs"]
+>> verify(fs.fake({}), "dst").is_fail
+
+rule _spec() [flags.Flag]
+    [flags.bool_flag("dry-run", "n", "show what would be saved, write nothing")]
+end
+
+rule _usage() Text
+    "usage: backup backup <src> <dst> [--dry-run] | backup verify <dst>"
+end
+
+rule _line(e Entry) Text
+    f"{e.name} {e.size} bytes -> {e.packed} packed, sha256 {e.sha256[0..12]}"
+end
+
+>> _line(Entry("a", 10, "0123456789abcdef", 5)) == "a 10 bytes -> 5 packed, sha256 0123456789ab"
+
+rule main(sys) fails Text
+    cmd = sys.args.get(0).ok_or(_usage())?
+    p = flags.parse(_spec(), sys.args[1..sys.args.len])?
+    rest = flags.positional(p)
+    if cmd == "backup" and rest.len == 2
+        dry = flags.get_bool(p, "dry-run")?
+        m = backup(sys.files, sys.proc, sys.clock, sys.env("HOSTNAME").or(sys.env("COMPUTERNAME").or("unknown")), rest[0], rest[1], dry)?
+        each e from m.entries
+            sys.print(_line(e))
+        end
+        sys.print(f"{m.entries.len} file(s), revision {m.rev}, host {m.host}")
+    else if cmd == "verify" and rest.len == 1
+        problems = verify(sys.files, rest[0])?
+        each pr from problems
+            sys.warn(pr)
+        end
+        sys.print(f"{problems.len} problem(s)")
+    else
+        return Fail(_usage())
+    end
+end

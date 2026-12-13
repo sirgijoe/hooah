@@ -1,0 +1,60 @@
+// http_bytes_fake.hua: binary HTTP bodies. A request body (post, request) may be Text or Bytes; `http.Response` has `.bytes`
+// (every byte of the reply, exact) next to `.body` (the same reply as Text, cut at the first NUL byte). http.fake({url: body})
+// takes Text or Bytes bodies. The real client keeps every byte too (rv_faults/http_real_bytes.hua, compiler/tests/http_real/run.sh).
+use http
+
+rule _bin() Bytes
+    Bytes([0, 1, 255, 0, 65]).or(Bytes(""))
+end
+
+rule _len(c http.Client, url Text) Int
+    when c.get(url)
+        Pass(r) => r.bytes.len
+        Fail(_) => -1
+    end
+end
+
+rule _body(c http.Client, url Text) Text
+    when c.get(url)
+        Pass(r) => r.body
+        Fail(_) => "fail"
+    end
+end
+
+>> _len(http.fake({"u": _bin()}), "u") == 5
+>> _body(http.fake({"u": _bin()}), "u") == ""
+
+// Text routes: .bytes is the UTF-8 of the text
+>> _len(http.fake({"u": "héllo"}), "u") == 6
+>> _body(http.fake({"u": "hello"}), "u") == "hello"
+
+rule _round(c http.Client) Bool
+    when c.get("u")
+        Pass(r) => r.bytes == _bin()
+        Fail(_) => false
+    end
+end
+
+>> _round(http.fake({"u": _bin()}))
+
+// a Bytes body goes out with post and request (the fake does not look at it)
+rule _post_bytes(c http.Client) Text
+    when c.post("u", _bin(), "application/octet-stream")
+        Pass(r) => f"{r.status}"
+        Fail(_) => "fail"
+    end
+end
+
+rule _request_bytes(c http.Client) Text
+    when c.request("PUT", "u", _bin(), {"X-Mode": "raw"})
+        Pass(r) => f"{r.status}"
+        Fail(_) => "fail"
+    end
+end
+
+>> _post_bytes(http.fake({"u": "ok"})) == "200"
+>> _request_bytes(http.fake({"u": "ok"})) == "200"
+
+rule main(sys)
+    sys.print("http bytes fake ok")
+end

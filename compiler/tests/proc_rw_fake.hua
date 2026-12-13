@@ -1,0 +1,72 @@
+// proc_rw_fake.hua: two-way pipes (C3 follow-up): write to a started program's input while reading its output.
+//   id = r.start_rw(program, [args], cwd)   like start (0 = could not start), but the program's standard input is a pipe
+//                                           (plain start still gives it an empty input)
+//   r.write(id, data)  -> Nothing fails Text    data is Text or Bytes; Fail("...") when the program has ended or closed its input
+//   r.close_input(id)  -> Nothing               the program sees the end of its input
+//   read_line, poll, wait, state, kill, close as before.
+// On a fake the canned answer comes first, then everything written is echoed back; after close_input it ends done:0. With the input
+// still open and nothing left to read, read_line is Absent (a real program would be waited for). Real programs: net_real/run.sh.
+use proc
+
+rule _talk(r proc.Runner) Text fails Text
+    id = r.start_rw("filter", ["-x"], "")
+    r.write(id, "alpha\n")?
+    r.write(id, Bytes("beta\ngam"))?
+    r.write(id, "ma\n")?
+    mid = r.read_line(id).or("none")
+    r.close_input(id)
+    rest = r.poll(id)
+    code = r.wait(id).or(-9)
+    st = r.state(id)
+    again = r.write(id, "late")
+    late = "ok"
+    when again
+        Pass(_) => late = "ok"
+        Fail(e) => late = "failed"
+    end
+    r.close(id)
+    Pass(f"{mid}/{rest.lines.join("+")} {code} {st} {late}")
+end
+
+rule _run(r proc.Runner) Text
+    when _talk(r)
+        Pass(t) => t
+        Fail(e) => f"error {e}"
+    end
+end
+
+>> _run(proc.fake({"filter -x": "ready\n"})) == "ready/alpha+beta+gamma 0 done:0 failed"
+
+// the input is still open and nothing is left: Absent, and the state is still running
+rule _open(r proc.Runner) Text
+    id = r.start_rw("filter", [], "")
+    a = r.read_line(id).is_absent
+    st = r.state(id)
+    r.close(id)
+    f"{a} {st}"
+end
+
+>> _open(proc.fake({"filter": ""})) == "true running"
+
+// a program started with plain start has no input to write to; an unknown id and a program that is not faked
+rule _plain(r proc.Runner) Text
+    id = r.start("filter", [], "")
+    a = _w(r, id)
+    b = _w(r, 99999)
+    c = r.start_rw("nothing", [], "")
+    r.close(id)
+    f"{a} {b} {c}"
+end
+
+rule _w(r proc.Runner, id Int) Text
+    when r.write(id, "x")
+        Pass(_) => "ok"
+        Fail(_) => "failed"
+    end
+end
+
+>> _plain(proc.fake({"filter": ""})) == "failed failed 0"
+
+rule main(sys)
+    sys.print("proc rw fake ok")
+end

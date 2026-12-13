@@ -1,0 +1,10 @@
+// must be rejected: start_rw takes (program, [args], cwd), write takes (Int id, Text or Bytes), close_input takes (Int id)
+use proc
+
+rule main(sys)
+    r = sys.proc
+    a = r.start_rw("x")
+    b = r.write(1)
+    r.close_input()
+    sys.print("hi")
+end

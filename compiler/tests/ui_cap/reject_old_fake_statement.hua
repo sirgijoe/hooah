@@ -1,0 +1,6 @@
+// ui.fake(...) now returns the ui.Ui: dropping it and calling ui.rect is the old, ambient form
+use ui
+rule f() Nothing
+    ui.fake([0, 0, 800, 600])
+    ui.clear(0)
+end

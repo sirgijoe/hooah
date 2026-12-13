@@ -111,10 +111,10 @@ rule _parse_type(p Parser) ExprParse
     if t.kind == "["
         p = _bump(p)
         inner = _parse_type(p)
-        p = inner.p
         if not inner.ok
             return inner
         end
+        p = inner.p
         if _tok(p).kind != "]"
             p = _err(p, t.line, "expected `]` in list type")
             return ExprParse(p, -1, false)
@@ -132,10 +132,10 @@ rule _parse_type(p Parser) ExprParse
     if t.kind == "{"
         p = _bump(p)
         kt = _parse_type(p)
-        p = kt.p
         if not kt.ok
             return kt
         end
+        p = kt.p
         if _tok(p).kind == "}"
             p = _bump(p)
             name = "{" + p.prog.exprs[kt.id].ty + "}"
@@ -154,10 +154,10 @@ rule _parse_type(p Parser) ExprParse
         end
         p = _bump(p)
         vt = _parse_type(p)
-        p = vt.p
         if not vt.ok
             return vt
         end
+        p = vt.p
         if _tok(p).kind != "}"
             p = _err(p, t.line, "expected `}` in map type")
             return ExprParse(p, -1, false)
@@ -281,19 +281,19 @@ end
 
 rule _parse_or(p Parser) ExprParse
     lhs = _parse_and(p)
-    p = lhs.p
     if not lhs.ok
         return lhs
     end
+    p = lhs.p
     cur = lhs.id
     while _tok(p).kind == "KW" and _tok(p).val == "or"
         op = _tok(p)
         p = _bump(p)
         rhs = _parse_and(p)
-        p = rhs.p
         if not rhs.ok
             return rhs
         end
+        p = rhs.p
         node = _add_expr(p, ast.EBinary("or", cur, rhs.id), op.line)
         p = node.p
         cur = node.id
@@ -303,19 +303,19 @@ end
 
 rule _parse_and(p Parser) ExprParse
     lhs = _parse_not(p)
-    p = lhs.p
     if not lhs.ok
         return lhs
     end
+    p = lhs.p
     cur = lhs.id
     while _tok(p).kind == "KW" and _tok(p).val == "and"
         op = _tok(p)
         p = _bump(p)
         rhs = _parse_not(p)
-        p = rhs.p
         if not rhs.ok
             return rhs
         end
+        p = rhs.p
         node = _add_expr(p, ast.EBinary("and", cur, rhs.id), op.line)
         p = node.p
         cur = node.id
@@ -362,10 +362,10 @@ end
 
 rule _parse_cmp(p Parser) ExprParse
     lhs = _parse_range(p)
-    p = lhs.p
     if not lhs.ok
         return lhs
     end
+    p = lhs.p
     cur = lhs.id
     cmp_ops = [Text]()
     cmp_exprs = [Int]()
@@ -375,10 +375,10 @@ rule _parse_cmp(p Parser) ExprParse
         if t.kind == "OP" and t.val in ["==", "!=", "<", "<=", ">", ">="]
             p = _bump(p)
             rhs = _parse_range(p)
-            p = rhs.p
             if not rhs.ok
                 return rhs
             end
+            p = rhs.p
             cmp_ops.add(t.val)
             cmp_exprs.add(rhs.id)
             if cmp_ops.len >= 2 and not (_all_in(cmp_ops, ["<", "<="]) or _all_in(cmp_ops, [">", ">="]))
@@ -399,10 +399,10 @@ rule _parse_cmp(p Parser) ExprParse
         if t.kind == "KW" and t.val == "in"
             p = _bump(p)
             rhs = _parse_range(p)
-            p = rhs.p
             if not rhs.ok
                 return rhs
             end
+            p = rhs.p
             node = _add_expr(p, ast.EBinary("in", cur, rhs.id), t.line)
             p = node.p
             cur = node.id
@@ -411,10 +411,10 @@ rule _parse_cmp(p Parser) ExprParse
         if t.kind == "KW" and t.val == "not" and _tok_at(p, 1).kind == "KW" and _tok_at(p, 1).val == "in"
             p = _bump(_bump(p))
             rhs = _parse_range(p)
-            p = rhs.p
             if not rhs.ok
                 return rhs
             end
+            p = rhs.p
             node = _add_expr(p, ast.EBinary("not in", cur, rhs.id), t.line)
             p = node.p
             cur = node.id
@@ -427,10 +427,10 @@ end
 
 rule _parse_range(p Parser) ExprParse
     lhs = _parse_add(p)
-    p = lhs.p
     if not lhs.ok
         return lhs
     end
+    p = lhs.p
     if _tok(p).kind == "DOTDOT"
         op = _tok(p)
         p = _bump(p)
@@ -445,19 +445,19 @@ end
 
 rule _parse_add(p Parser) ExprParse
     lhs = _parse_mul(p)
-    p = lhs.p
     if not lhs.ok
         return lhs
     end
+    p = lhs.p
     cur = lhs.id
     while _tok(p).kind == "OP" and _tok(p).val in ["+", "-"]
         op = _tok(p)
         p = _bump(p)
         rhs = _parse_mul(p)
-        p = rhs.p
         if not rhs.ok
             return rhs
         end
+        p = rhs.p
         node = _add_expr(p, ast.EBinary(op.val, cur, rhs.id), op.line)
         p = node.p
         cur = node.id
@@ -467,20 +467,20 @@ end
 
 rule _parse_mul(p Parser) ExprParse
     lhs = _parse_unary(p)
-    p = lhs.p
     if not lhs.ok
         return lhs
     end
+    p = lhs.p
     cur = lhs.id
     while true
         t = _tok(p)
         if (t.kind == "OP" and t.val in ["*", "/", "%"]) or (t.kind == "KW" and t.val == "div")
             p = _bump(p)
             rhs = _parse_unary(p)
-            p = rhs.p
             if not rhs.ok
                 return rhs
             end
+            p = rhs.p
             node = _add_expr(p, ast.EBinary(t.val, cur, rhs.id), t.line)
             p = node.p
             cur = node.id
@@ -511,7 +511,7 @@ rule _parse_unary(p Parser) ExprParse
             p = _bump(_bump(p))
             litn = _add_expr(p, _num_kind(lit), lit.line)
             neg = _add_expr(litn.p, ast.EUnary("-", litn.id), op.line)
-            return _postfix_on(neg.p, neg)
+            return _postfix_on(neg)
         end
         p = _bump(p)
         rhs = _parse_unary(p)
@@ -576,15 +576,15 @@ rule _generic_callee(p Parser, id Int) Bool
 end
 
 rule _parse_postfix(p Parser) ExprParse
-    _postfix_on(p, _parse_primary(p))
+    _postfix_on(_parse_primary(p))
 end
 
 // The `.name`, `(..)`, `[..]` and `?` that follow `base`.
-rule _postfix_on(p Parser, base ExprParse) ExprParse
-    p = base.p
+rule _postfix_on(base ExprParse) ExprParse
     if not base.ok
         return base
     end
+    p = base.p
     cur = base.id
     targ_str = ""
     while true
@@ -634,10 +634,10 @@ rule _postfix_on(p Parser, base ExprParse) ExprParse
                 else
                     a = _parse_expr(p)
                 end
-                p = a.p
                 if not a.ok
                     return a
                 end
+                p = a.p
                 args.add(a.id)
                 anames.add(aname)
                 if _tok(p).kind == ","
@@ -677,19 +677,19 @@ rule _postfix_on(p Parser, base ExprParse) ExprParse
                 continue
             end
             idx_e = _parse_add(p)
-            p = idx_e.p
             if not idx_e.ok
                 return idx_e
             end
+            p = idx_e.p
             if _tok(p).kind == "DOTDOT"
                 p = _bump(p)
                 end_id = -1
                 if _tok(p).kind != "]"
                     ee = _parse_add(p)
-                    p = ee.p
                     if not ee.ok
                         return ee
                     end
+                    p = ee.p
                     end_id = ee.id
                 end
                 if _tok(p).kind != "]"
@@ -769,10 +769,10 @@ rule _parse_primary(p Parser) ExprParse
     if t.kind == "("
         p = _bump(p)
         inner = _parse_expr(p)
-        p = inner.p
         if not inner.ok
             return inner
         end
+        p = inner.p
         if _tok(p).kind != ")"
             p = _err(p, t.line, "expected `)`")
             return ExprParse(p, -1, false)
@@ -785,10 +785,10 @@ rule _parse_primary(p Parser) ExprParse
         items = [Int]()
         while _tok(p).kind != "]" and _tok(p).kind != "EOF"
             it = _parse_expr(p)
-            p = it.p
             if not it.ok
                 return it
             end
+            p = it.p
             items.add(it.id)
             if _tok(p).kind == ","
                 p = _bump(p)
@@ -809,10 +809,10 @@ rule _parse_primary(p Parser) ExprParse
         vs = [Int]()
         while _tok(p).kind != "}" and _tok(p).kind != "EOF"
             k = _parse_expr(p)
-            p = k.p
             if not k.ok
                 return k
             end
+            p = k.p
             if ks.len == 0 and (_tok(p).kind == "," or _tok(p).kind == "}")
                 return _parse_set_rest(p, k.id, t.line)
             end
@@ -822,10 +822,10 @@ rule _parse_primary(p Parser) ExprParse
             end
             p = _bump(p)
             v = _parse_expr(p)
-            p = v.p
             if not v.ok
                 return v
             end
+            p = v.p
             ks.add(k.id)
             vs.add(v.id)
             if _tok(p).kind == ","
@@ -988,10 +988,10 @@ rule _parse_stmt(p Parser) StmtParse
             return _add_stmt(p, ast.SReturn(-1), t.line)
         end
         ex = _parse_expr(p)
-        p = ex.p
         if not ex.ok
-            return StmtParse(p, -1, false)
+            return StmtParse(ex.p, -1, false)
         end
+        p = ex.p
         return _add_stmt(p, ast.SReturn(ex.id), t.line)
     end
     if t.kind == "KW" and t.val == "break"
@@ -1003,10 +1003,10 @@ rule _parse_stmt(p Parser) StmtParse
     if t.kind == "KW" and t.val == "if"
         p = _bump(p)
         c0 = _parse_expr(p)
-        p = c0.p
         if not c0.ok
-            return StmtParse(p, -1, false)
+            return StmtParse(c0.p, -1, false)
         end
+        p = c0.p
         conds = [c0.id]
         branches = [[Int]()]
         branches.pop()
@@ -1019,10 +1019,10 @@ rule _parse_stmt(p Parser) StmtParse
             if _tok(p).kind == "KW" and _tok(p).val == "if"
                 p = _bump(p)
                 ci = _parse_expr(p)
-                p = ci.p
                 if not ci.ok
-                    return StmtParse(p, -1, false)
+                    return StmtParse(ci.p, -1, false)
                 end
+                p = ci.p
                 conds.add(ci.id)
                 bi = _parse_block(p, ["else", "end"])
                 p = bi.p
@@ -1044,10 +1044,10 @@ rule _parse_stmt(p Parser) StmtParse
     if t.kind == "KW" and t.val == "while"
         p = _bump(p)
         cond = _parse_expr(p)
-        p = cond.p
         if not cond.ok
-            return StmtParse(p, -1, false)
+            return StmtParse(cond.p, -1, false)
         end
+        p = cond.p
         blk = _parse_block(p, ["end"])
         p = blk.p
         if _tok(p).kind != "KW" or _tok(p).val != "end"
@@ -1071,10 +1071,10 @@ rule _parse_stmt(p Parser) StmtParse
         end
         p = _bump(p)
         it = _parse_expr(p)
-        p = it.p
         if not it.ok
-            return StmtParse(p, -1, false)
+            return StmtParse(it.p, -1, false)
         end
+        p = it.p
         blk = _parse_block(p, ["end"])
         p = blk.p
         if _tok(p).kind != "KW" or _tok(p).val != "end"
@@ -1087,10 +1087,10 @@ rule _parse_stmt(p Parser) StmtParse
     if t.kind == "KW" and t.val == "when"
         p = _bump(p)
         hd = _parse_expr(p)
-        p = hd.p
         if not hd.ok
-            return StmtParse(p, -1, false)
+            return StmtParse(hd.p, -1, false)
         end
+        p = hd.p
         arms = [ast.ArmNode]()
         while true
             p = _skip_nl(p)
@@ -1194,18 +1194,18 @@ rule _parse_stmt(p Parser) StmtParse
     end
 
     lhs = _parse_expr(p)
-    p = lhs.p
     if not lhs.ok
-        return StmtParse(p, -1, false)
+        return StmtParse(lhs.p, -1, false)
     end
+    p = lhs.p
     op = _tok(p)
     if op.kind == "OP" and op.val in ["=", "+=", "-=", "*=", "/="]
         p = _bump(p)
         rhs = _parse_expr(p)
-        p = rhs.p
         if not rhs.ok
-            return StmtParse(p, -1, false)
+            return StmtParse(rhs.p, -1, false)
         end
+        p = rhs.p
         return _add_stmt(p, ast.SAssign(lhs.id, op.val, rhs.id), t.line)
     end
     _add_stmt(p, ast.SExpr(lhs.id), t.line)
@@ -1646,10 +1646,10 @@ rule _parse_set_rest(p Parser, first Int, ln Int) ExprParse
             break
         end
         it = _parse_expr(p)
-        p = it.p
         if not it.ok
             return it
         end
+        p = it.p
         if _tok(p).kind == ":"
             p = _err(p, ln, "a literal is a set (`{a, b}`) or a map (`{k: v}`), not both")
             return ExprParse(p, -1, false)

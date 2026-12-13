@@ -1,0 +1,46 @@
+// The configuration file: TOML in, a typed Config out. It is its own module because the toml and dates plugins
+// both declare a variant called OutOfRange, and one file may not use both (plugin gap, see README).
+use toml
+
+data Site
+    name Text
+    url Text
+    expect Int
+end
+
+data Config
+    interval_s Int
+    fail_after Int
+    report_hour Int
+    webhook Text
+    sites [Site]
+end
+
+// ---------- configuration ----------
+
+rule parse_config(txt Text) Config fails Text
+    v = toml.parse(txt).or_err("config: not valid TOML")?
+    cfg = json.parse<Config>(json.emit(v)).or_err("config: missing or wrong field (need interval_s, fail_after, report_hour, webhook, [[sites]] with name, url, expect)")?
+    if cfg.interval_s < 1 or cfg.interval_s > 86400
+        return Fail("config: interval_s must be 1 to 86400")
+    end
+    if cfg.fail_after < 1
+        return Fail("config: fail_after must be at least 1")
+    end
+    if cfg.report_hour < 0 or cfg.report_hour > 23
+        return Fail("config: report_hour must be 0 to 23")
+    end
+    if cfg.sites.is_empty
+        return Fail("config: no sites")
+    end
+    Pass(cfg)
+end
+
+SAMPLE = "interval_s = 1\nfail_after = 2\nreport_hour = 6\nwebhook = \"https://hooks.test/in\"\n\n[[sites]]\nname = \"shop\"\nurl = \"https://shop.test/\"\nexpect = 200\n"
+
+>> parse_config(SAMPLE).or(Config(0, 0, 0, "", [])).sites[0].url == "https://shop.test/"
+>> parse_config("interval_s = 0\n").is_fail
+>> parse_config(SAMPLE.replace("interval_s = 1", "interval_s = 0")).is_fail
+>> parse_config(SAMPLE.replace("fail_after = 2", "fail_after = \"x\"")).is_fail
+>> parse_config("this is = = not toml").is_fail
+

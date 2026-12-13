@@ -1,0 +1,21 @@
+// B2: a very deep linked chain is dropped, compared and shown without a crash. Dropping is iterative; eq and show stop with fault R815
+// when the chain is deeper than the stack allows (here the drop of the 2,000,000 deep chain must simply work).
+data Node
+    val Int
+    next Node?
+end
+
+rule _chain(n Int) Node
+    head = Node(0, Absent)
+    i = 1
+    while i < n
+        head = Node(i, Hold(head))
+        i += 1
+    end
+    head
+end
+
+rule main(sys)
+    c = _chain(2000000)
+    sys.print(f"deep_data ok: {c.val}")
+end

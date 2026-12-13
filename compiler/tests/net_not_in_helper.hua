@@ -1,0 +1,9 @@
+// must be rejected: sys (and so sys.net) reaches only main; a helper rule cannot create the capability
+use net
+rule helper(sys) Int
+    n = sys.net
+    1
+end
+rule main(sys)
+    sys.print("hi")
+end

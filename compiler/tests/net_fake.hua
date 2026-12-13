@@ -1,0 +1,188 @@
+// net_fake.hua: sys.net on its in-memory fake (C5). net.fake() is a private network inside the program: listen names an
+// address, connect gets a connected pair at once, accept gives the other end, bytes go from one end to the other in order.
+// Times are milliseconds (0 = do not wait, -1 = wait without limit); a fake never really waits: a read with nothing queued
+// and the peer still open is TimedOut at once.
+use net
+
+rule _why(e net.Error) Text
+    when e
+        net.BadAddress(a) => f"bad address {a}"
+        net.Unreachable(a, why) => f"unreachable {a}: {why}"
+        net.TimedOut(a) => f"timed out {a}"
+        net.Closed(a) => f"closed {a}"
+        net.Failed(a, why) => f"failed {a}: {why}"
+    end
+end
+
+// a request / answer exchange between a client and a server end of the same program
+rule _echo(n net.Net) Text fails net.Error
+    ls = n.listen("127.0.0.1:8080")?
+    c = n.connect("127.0.0.1:8080", 1000)?
+    s = n.accept(ls, 1000)?
+    n.write(c, "hello ")?
+    n.write(c, Bytes("world"))?
+    got = n.read(s, 100, 1000)?
+    n.write(s, got)?
+    back = n.read(c, 100, 1000)?
+    n.close(c)
+    end_of = n.read(s, 10, 1000)?
+    n.close(s)
+    n.close(ls)
+    Pass(f"{back.as_text.or("?")}|{end_of.len}")
+end
+
+// the case only, without the address (the fake's own ports are not the point)
+rule _short(e net.Error) Text
+    when e
+        net.BadAddress(_) => "bad address"
+        net.Unreachable(_, _) => "unreachable"
+        net.TimedOut(_) => "timed out"
+        net.Closed(_) => "closed"
+        net.Failed(_, _) => "failed"
+    end
+end
+
+rule _run(n net.Net) Text
+    when _echo(n)
+        Pass(t) => t
+        Fail(e) => _why(e)
+    end
+end
+
+>> _run(net.fake()) == "hello world|0"
+
+// an address nobody listens on, a bad address, the same address twice
+rule _errs(n net.Net) Text
+    a = _run_connect(n, "10.0.0.1:80")
+    b = _run_connect(n, "nonsense")
+    c = _run_connect(n, "host:99999")
+    d = _run_connect(n, ":80")
+    ls = n.listen("a.test:1")
+    when ls
+        Pass(_) => _ = 0
+        Fail(_) => _ = 0
+    end
+    e = _listen_text(n, "a.test:1")
+    f"{a}/{b}/{c}/{d}/{e}"
+end
+
+rule _run_connect(n net.Net, addr Text) Text
+    when n.connect(addr, 100)
+        Pass(_) => "connected"
+        Fail(e) => _why(e)
+    end
+end
+
+rule _listen_text(n net.Net, addr Text) Text
+    when n.listen(addr)
+        Pass(_) => "listening"
+        Fail(e) => _why(e)
+    end
+end
+
+>> _errs(net.fake()) == "unreachable 10.0.0.1:80: connection refused/bad address nonsense/bad address host:99999/bad address :80/failed a.test:1: address already in use"
+
+// timeouts: nothing to accept, nothing to read while the peer is open
+rule _timeouts(n net.Net) Text
+    ls = n.listen("h:7").or(0)
+    a = _accept_text(n, ls)
+    c = n.connect("h:7", 100).or(0)
+    s = n.accept(ls, 100).or(0)
+    b = _read_text(n, s)
+    f"{a}/{b}"
+end
+
+rule _accept_text(n net.Net, ls Int) Text
+    when n.accept(ls, 10)
+        Pass(_) => "accepted"
+        Fail(e) => _why(e)
+    end
+end
+
+rule _read_text(n net.Net, c Int) Text
+    when n.read(c, 10, 10)
+        Pass(b) => f"read {b.len}"
+        Fail(e) => _short(e)
+    end
+end
+
+>> _timeouts(net.fake()) == "timed out h:7/timed out"
+
+// a closed or unknown id is Closed; port 0 picks a port; peer and local_port
+rule _closed(n net.Net) Text
+    ls = n.listen("127.0.0.1:0").or(0)
+    port = n.local_port(ls)
+    c = n.connect(f"127.0.0.1:{port}", 100).or(0)
+    s = n.accept(ls, 100).or(0)
+    n.close(s)
+    w = n.write(c, "x")
+    wt = ""
+    when w
+        Pass(_) => wt = "wrote"
+        Fail(e) => wt = _short(e)
+    end
+    unknown = _read_text(n, 424242)
+    ok = port > 0
+    f"{ok} {wt} {unknown} {n.peer(c) == f"127.0.0.1:{port}"}"
+end
+
+>> _closed(net.fake()) == "true closed closed true"
+
+// net.wait: which ids are ready
+rule _wait(n net.Net) Text
+    ls = n.listen("h:9").or(0)
+    r0 = n.wait([ls], 0).len
+    c = n.connect("h:9", 100).or(0)
+    r1 = n.wait([ls], 0).len
+    s = n.accept(ls, 0).or(0)
+    r2 = n.wait([s, c], 0).len
+    n.write(c, "x").or(Nothing)
+    r3 = n.wait([s, c], 0)
+    f"{r0}{r1}{r2} {r3.len} {r3[0] == s}"
+end
+
+>> _wait(net.fake()) == "010 1 true"
+
+// UDP: bind, send to a bound name, receive with the sender; sending to nobody is dropped; two fakes never meet
+rule _udp(n net.Net) Text
+    a = n.udp_bind("h:5000").or(0)
+    b = n.udp_bind("h:5001").or(0)
+    n.udp_send(a, "h:5001", "ping").or(Nothing)
+    n.udp_send(a, "h:6000", "lost").or(Nothing)
+    got = n.udp_recv(b, 100, 10)
+    when got
+        Pass(d) => f"{d.from} {d.data.as_text.or("?")}"
+        Fail(e) => _why(e)
+    end
+end
+
+>> _udp(net.fake()) == "h:5000 ping"
+
+rule _udp_empty(n net.Net) Text
+    b = n.udp_bind("h:5001").or(0)
+    when n.udp_recv(b, 100, 10)
+        Pass(d) => "got"
+        Fail(e) => _why(e)
+    end
+end
+
+>> _udp_empty(net.fake()) == "timed out h:5001"
+
+rule _two_fakes() Text
+    n1 = net.fake()
+    n2 = net.fake()
+    ls = n1.listen("h:1").or(0)
+    _run_connect(n2, "h:1")
+end
+
+>> _two_fakes() == "unreachable h:1: connection refused"
+
+// the errors can be built, compared and shown
+>> net.TimedOut("x") == net.TimedOut("x")
+>> net.Closed("x") != net.TimedOut("x")
+>> _why(net.Unreachable("a:1", "no route")) == "unreachable a:1: no route"
+>> Text(net.Failed("u", "r")) == "net.Failed(addr: \"u\", reason: \"r\")"
+
+rule main(sys)
+    sys.print("net fake ok")
+end

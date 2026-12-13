@@ -23,7 +23,7 @@ $2
 EOF_ONE
   tmp=$(mktemp "${TMPDIR:-/tmp}/manifest.XXXXXX"); trap 'rm -f "$tmp" "$tmp.err"' EXIT
   fdir=$(dirname "$f")   # each fixture sees only its own shipped/ folder (the nearest one above a fixture that lives inside it)
-  case "$fdir" in plugins/*) HUA_PLUGIN_ROOT="$ROOT/plugins" ;; */shipped/*) HUA_PLUGIN_ROOT="$ROOT/${fdir%%/shipped/*}/shipped" ;; *) HUA_PLUGIN_ROOT="$ROOT/$fdir/shipped" ;; esac
+  case "$fdir" in plugins/*|examples/*) HUA_PLUGIN_ROOT="$ROOT/plugins" ;; */shipped/*) HUA_PLUGIN_ROOT="$ROOT/${fdir%%/shipped/*}/shipped" ;; *) HUA_PLUGIN_ROOT="$ROOT/$fdir/shipped" ;; esac
   export HUA_PLUGIN_ROOT
   case "$cls" in
     pass)

@@ -1,0 +1,203 @@
+// Reference program 9: a game, written entirely in Hooah. Catch the falling clay balls in your basket.
+// Keys: a / LEFT and d / RIGHT move the basket, q or closing the window quits. Three misses end the game.
+// The rules are plain rules on plain data (`advance`, `press`); drawing and the event loop only use the `ui` capability,
+// so tests run the whole game on `ui.fake` and `rand.fake` with queued events: no window, same result every time.
+// Run (Windows opens a window; Linux and macOS have no real window yet): ./hua.sh run examples/reference/09-game/catch.hua
+use ui
+use math
+
+WIDTH = 400
+HEIGHT = 300
+BASKET_W = 60
+BASKET_H = 12
+BALL = 10
+LIVES = 3
+TICK_MS = 40
+SPAWN_ONE_IN = 12
+MOVE = 24
+
+data Drop
+    x Int
+    y Int
+end
+
+data World
+    basket Int
+    drops [Drop]
+    score Int
+    lives Int
+end
+
+rule new_world() World
+    World(WIDTH div 2, [Drop](), 0, LIVES)
+end
+
+// Balls fall faster as the score grows: 3 pixels per tick, plus the square root of the score.
+rule speed(score Int) Int
+    3 + math.floor(math.sqrt(score))
+end
+
+>> speed(0) == 3
+>> speed(4) == 5
+>> speed(15) == 6
+
+rule press(w World, key Text) World
+    moved = w
+    if key == "key:a" or key == "key:LEFT"
+        moved.basket = math.max_i(BASKET_W div 2, w.basket - MOVE)
+    else if key == "key:d" or key == "key:RIGHT"
+        moved.basket = math.min_i(WIDTH - BASKET_W div 2, w.basket + MOVE)
+    end
+    moved
+end
+
+>> press(new_world(), "key:a").basket == 176
+>> press(new_world(), "key:RIGHT").basket == 224
+>> press(new_world(), "key:x").basket == 200
+
+rule _wall(key Text, times Int) Int
+    w = new_world()
+    each i from 0..times
+        w = press(w, key)
+    end
+    w.basket
+end
+
+// the basket never leaves the window
+>> _wall("key:a", 50) == 30
+>> _wall("key:d", 50) == 370
+
+rule _caught(d Drop, basket Int) Bool
+    math.abs_int(d.x - basket) <= BASKET_W div 2 + BALL div 2
+end
+
+// One tick of the world: move every ball, score the catches, lose a life for each ball that reaches the floor, maybe drop a new one.
+rule advance(w World, rng rand.Source) World
+    next = w
+    fall = speed(w.score)
+    kept = [Drop]()
+    each d from w.drops
+        y = d.y + fall
+        if y >= HEIGHT - BASKET_H - BALL
+            if _caught(d, w.basket)
+                next.score = next.score + 1
+            else
+                next.lives = next.lives - 1
+            end
+        else
+            kept.add(Drop(d.x, y))
+        end
+    end
+    if rng.int(1, SPAWN_ONE_IN) == 1
+        kept.add(Drop(rng.int(BALL, WIDTH - BALL), 0))
+    end
+    next.drops = kept
+    next
+end
+
+>> advance(World(200, [Drop(200, 276)], 0, 3), rand.fake(1)).score == 1
+>> advance(World(50, [Drop(300, 276)], 0, 3), rand.fake(1)).lives == 2
+>> advance(World(200, [Drop(200, 10)], 0, 3), rand.fake(1)).drops[0].y == 13
+
+rule over(w World) Bool
+    w.lives <= 0
+end
+
+rule draw(u ui.Ui, w World)
+    u.clear(1579032)
+    each d from w.drops
+        u.rect(d.x - BALL div 2, d.y, BALL, BALL, 14980159)
+    end
+    u.rect(w.basket - BASKET_W div 2, HEIGHT - BASKET_H, BASKET_W, BASKET_H, 4513477)
+    u.draw_text(8, 6, 16, 15658734, 1579032, false, f"score {w.score}   lives {w.lives}")
+    u.present()
+end
+
+// The event loop. `tick` events (set by u.tick) advance the world; keys steer; stops on quit, game over or after max_waits waits.
+rule play(u ui.Ui, rng rand.Source, max_waits Int) World
+    w = new_world()
+    u.tick(TICK_MS)
+    draw(u, w)
+    each n from 0..max_waits
+        ev = u.step(100)
+        if ev == "quit" or ev == "key:q"
+            break
+        else if ev == "tick"
+            w = advance(w, rng)
+            draw(u, w)
+            if over(w)
+                break
+            end
+        else if ev.starts_with("key:")
+            w = press(w, ev)
+        end
+    end
+    w
+end
+
+rule _queue(u ui.Ui, events [Text])
+    each e from events
+        u.fake_event(e)
+    end
+end
+
+rule _ticks(n Int) [Text]
+    t = [Text]()
+    each i from 0..n
+        t.add("tick")
+    end
+    t
+end
+
+// A game with no steering: the same seed gives the same game, and with no basket movement the game ends (all lives lost).
+rule _idle_game(seed Int) World
+    u = ui.fake([0, 0, 800, 600])
+    _queue(u, _ticks(2000))
+    play(u, rand.fake(seed), 2000)
+end
+
+>> over(_idle_game(7))
+>> _idle_game(7) == _idle_game(7)
+>> _idle_game(7) != _idle_game(8)
+
+rule _quit_early() World
+    u = ui.fake([0, 0, 800, 600])
+    _queue(u, ["tick", "tick", "key:q", "tick", "tick"])
+    play(u, rand.fake(3), 50)
+end
+
+>> _quit_early().lives == 3
+
+// steering through events: three presses of `a` from the middle
+rule _steered() Int
+    u = ui.fake([0, 0, 800, 600])
+    _queue(u, ["key:a", "key:a", "key:LEFT", "key:d", "key:z", "quit"])
+    play(u, rand.fake(3), 50).basket
+end
+
+>> _steered() == 200 - 3 * MOVE + MOVE
+
+// the score text is really drawn (fake_pixel finds ink where draw_text put it)
+rule _score_drawn() Bool
+    u = ui.fake([0, 0, 800, 600])
+    draw(u, World(200, [Drop](), 5, 3))
+    seen = 0
+    each x from 8..80
+        if u.fake_pixel(x, 12) >= 0
+            seen += 1
+        end
+    end
+    seen > 5
+end
+
+>> _score_drawn()
+
+rule main(sys)
+    u = sys.ui
+    if not u.open("Catch", WIDTH, HEIGHT)
+        sys.print("no window on this system yet (ui is Windows-only); run the tests with: hua test catch.hua")
+        return
+    end
+    w = play(u, sys.random, 1000000000)
+    sys.print(f"final score {w.score}")
+end

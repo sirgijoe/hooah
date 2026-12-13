@@ -1,0 +1,11 @@
+// must be rejected: the failure of client.get is an http.Error, not Text (it used to be Text)
+rule show(t Text) Text
+    t
+end
+
+rule main(sys)
+    when sys.http.get("http://x.test/")
+        Pass(_) => sys.print("ok")
+        Fail(e) => sys.print(show(e))
+    end
+end

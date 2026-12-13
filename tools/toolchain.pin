@@ -1,0 +1,11 @@
+# Pinned bundled C compiler (zig cc). Read by tools/toolchain.sh and tools/toolchain.ps1.
+# Source: the PyPI "ziglang" wheels (a wheel is a zip holding the zig binary and its library folder).
+# Format: version <v>   or   <platform> <sha256 of the wheel> <size in bytes> <url>
+# To move the pin: change the version and every line, from https://pypi.org/pypi/ziglang/<v>/json (urls[].digests.sha256).
+version 0.17.1
+linux-x86_64 ea6cc5d87b033cf0aedfbc8f9549a908cae6c50ac31f1698188fa48a74524b54 101083562 https://files.pythonhosted.org/packages/59/e3/2a34676370a11c36b7cd04ffb2439c1089c0530cf4b01408c77cf7f8d9c3/ziglang-0.17.1-py3-none-manylinux_2_12_x86_64.manylinux2010_x86_64.musllinux_1_1_x86_64.whl
+linux-aarch64 b7c5f02fccd40f89b999ee16a1f5ddced56e6182370f8affe494bcf8a28cf07e 98063064 https://files.pythonhosted.org/packages/91/72/bb7c4f098ba3e535fa2ebefd9f26327ba63fb0672562959255cb5dd37aff/ziglang-0.17.1-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64.whl
+macos-x86_64 4e0b4b9c02b8d0d220e9948010f860b62ff11d96abb39762eca5fa2ef3f7bc97 104485232 https://files.pythonhosted.org/packages/17/f6/f4dfc8cf0e510980fda251a8edf99823b9446f5d7a2a6a24801e55e09c28/ziglang-0.17.1-py3-none-macosx_13_0_x86_64.whl
+macos-arm64 09953b6af7f64168b915180a42774f520f92d86ef6331b28e33915c7e1f0bb23 100390379 https://files.pythonhosted.org/packages/ea/e1/4a9a97324fcf2d292c14a2e0121ea0df86c01d0c307ea24fa35aebaccd15/ziglang-0.17.1-py3-none-macosx_13_0_arm64.whl
+windows-x86_64 69c3dfc3aff6a297ec4017aa904782c0e450eb988982d7f675d83edce27526fb 101924940 https://files.pythonhosted.org/packages/c8/6c/2013114fa780f0cf490cdc98bdd5bf7dce706a5dbd86e50ec4132cf7d4b1/ziglang-0.17.1-py3-none-win_amd64.whl
+windows-aarch64 27a8da5f8eaa0e76ebbc7c2594130ed4646c1101ada2ce0aa86fe580c74154b9 97412346 https://files.pythonhosted.org/packages/70/34/a1d775ceaf325b08c3aca909865e057919d0fe1355e2b59081500ef230a1/ziglang-0.17.1-py3-none-win_arm64.whl

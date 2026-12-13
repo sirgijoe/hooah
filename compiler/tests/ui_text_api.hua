@@ -1,53 +1,53 @@
-// ui_text_api.hua: scalable proportional text (P3-22), checked on the fake window (no window is opened, any OS).
-//   ui.text_width(txt, px, bold) -> Int       width in pixels of one line at CSS-style size px (4..200); bold = SemiBold
-//   ui.font_metrics(px, bold) -> [Int]        [ascent, descent, line height], all positive pixels
-//   ui.text_fit(txt, px, bold, max_w) -> Int  how many characters fit in max_w pixels
-//   ui.draw_text(x, y, px, fg, bg, bold, txt) draws one line, top of the line box at y, colours as one number R*65536+G*256+B; bg MUST be the
+// ui_text_api.hua: scalable proportional text (P3-22), checked on the fake window (no window is opened, any OS). u is a ui.Ui: sys.ui in main, ui.fake(screens) in tests.
+//   u.text_width(txt, px, bold) -> Int       width in pixels of one line at CSS-style size px (4..200); bold = SemiBold
+//   u.font_metrics(px, bold) -> [Int]        [ascent, descent, line height], all positive pixels
+//   u.text_fit(txt, px, bold, max_w) -> Int  how many characters fit in max_w pixels
+//   u.draw_text(x, y, px, fg, bg, bold, txt) draws one line, top of the line box at y, colours as one number R*65536+G*256+B; bg MUST be the
 //                                             flat colour behind the text: each glyph's coverage mixes fg with bg.
-//   ui.fake_pixel(x, y) -> Int                the colour number of a pixel ui.draw_text put on the fake window, -1 if none
-// The embedded font is Inter (SIL OFL 1.1) with Latin, Greek and Cyrillic; the 8x16 ui.text stays for code and logs.
+//   ui.fake_pixel(x, y) -> Int                the colour number of a pixel u.draw_text put on the fake window, -1 if none
+// The embedded font is Inter (SIL OFL 1.1) with Latin, Greek and Cyrillic; the 8x16 u.text stays for code and logs.
 use ui
 
->> ui.text_width("", 14, false) == 0
->> ui.text_width("iiiiiiiiii", 14, false) < ui.text_width("mmmmmmmmmm", 14, false)
->> ui.text_width("Hello world", 28, false) > ui.text_width("Hello world", 14, false) * 3 div 2
->> ui.text_width("Hello world", 14, true) > ui.text_width("Hello world", 14, false)
+>> ui.fake([]).text_width("", 14, false) == 0
+>> ui.fake([]).text_width("iiiiiiiiii", 14, false) < ui.fake([]).text_width("mmmmmmmmmm", 14, false)
+>> ui.fake([]).text_width("Hello world", 28, false) > ui.fake([]).text_width("Hello world", 14, false) * 3 div 2
+>> ui.fake([]).text_width("Hello world", 14, true) > ui.fake([]).text_width("Hello world", 14, false)
 // not monospace, and every character is wider than nothing, also accents, Greek and Cyrillic
->> ui.text_width("é", 16, false) > 4
->> ui.text_width("Ωж", 16, false) > 10
+>> ui.fake([]).text_width("é", 16, false) > 4
+>> ui.fake([]).text_width("Ωж", 16, false) > 10
 // a character the font lacks still takes space (a box), so layout never collapses
->> ui.text_width("中", 16, false) > 4
+>> ui.fake([]).text_width("中", 16, false) > 4
 
-rule _metrics() Bool
-    m = ui.font_metrics(16, false)
+rule _metrics(u ui.Ui) Bool
+    m = u.font_metrics(16, false)
     m.len == 3 and m[0] > 8 and m[0] < 20 and m[1] > 1 and m[2] >= m[0] + m[1]
 end
 
->> _metrics()
+>> _metrics(ui.fake([]))
 
-rule _fit() Text
-    w = ui.text_width("abcdefghij", 14, false)
-    all = ui.text_fit("abcdefghij", 14, false, w)
-    most = ui.text_fit("abcdefghij", 14, false, w - 1)
-    none = ui.text_fit("abcdefghij", 14, false, 1)
+rule _fit(u ui.Ui) Text
+    w = u.text_width("abcdefghij", 14, false)
+    all = u.text_fit("abcdefghij", 14, false, w)
+    most = u.text_fit("abcdefghij", 14, false, w - 1)
+    none = u.text_fit("abcdefghij", 14, false, 1)
     f"{all} {most} {none}"
 end
 
->> _fit() == "10 9 0"
+>> _fit(ui.fake([])) == "10 9 0"
 
 // draw: nothing outside the line box, every pixel inside is between bg and fg, some pixels are a real mix, some nearly fg
 rule _draw() Text
-    ui.fake([0, 0, 1024, 768])
-    w = ui.text_width("Hello é", 20, false)
-    m = ui.font_metrics(20, false)
-    ui.draw_text(10, 30, 20, 16777215, 1056816, false, "Hello é")
+    u = ui.fake([0, 0, 1024, 768])
+    w = u.text_width("Hello é", 20, false)
+    m = u.font_metrics(20, false)
+    u.draw_text(10, 30, 20, 16777215, 1056816, false, "Hello é")
     outside = 0
     inside_bad = 0
     mixed = 0
     bright = 0
     each y from 25..(30 + m[2] + 5)
         each x from 5..(10 + w + 5)
-            p = ui.fake_pixel(x, y)
+            p = u.fake_pixel(x, y)
             in_box = x >= 10 and x < 10 + w and y >= 30 and y < 30 + m[2]
             if not in_box
                 if p != -1
@@ -76,12 +76,12 @@ end
 
 // the same text twice gives the same pixels (cache or not), and a different size gives different pixels
 rule _repeat() Bool
-    ui.fake([0, 0, 1024, 768])
-    ui.draw_text(0, 0, 16, 16777215, 0, false, "Joe")
-    a = ui.fake_pixel(3, 8) + ui.fake_pixel(5, 10) * 7 + ui.fake_pixel(9, 6) * 13
-    ui.fake([0, 0, 1024, 768])
-    ui.draw_text(0, 0, 16, 16777215, 0, false, "Joe")
-    b = ui.fake_pixel(3, 8) + ui.fake_pixel(5, 10) * 7 + ui.fake_pixel(9, 6) * 13
+    u = ui.fake([0, 0, 1024, 768])
+    u.draw_text(0, 0, 16, 16777215, 0, false, "Joe")
+    a = u.fake_pixel(3, 8) + u.fake_pixel(5, 10) * 7 + u.fake_pixel(9, 6) * 13
+    u = ui.fake([0, 0, 1024, 768])
+    u.draw_text(0, 0, 16, 16777215, 0, false, "Joe")
+    b = u.fake_pixel(3, 8) + u.fake_pixel(5, 10) * 7 + u.fake_pixel(9, 6) * 13
     a == b
 end
 
@@ -89,12 +89,12 @@ end
 
 // bold puts more ink on the page than regular at the same size
 rule _ink(bold Bool) Int
-    ui.fake([0, 0, 1024, 768])
-    ui.draw_text(0, 0, 18, 16777215, 0, bold, "Hamburgefonstiv")
+    u = ui.fake([0, 0, 1024, 768])
+    u.draw_text(0, 0, 18, 16777215, 0, bold, "Hamburgefonstiv")
     total = 0
     each y from 0..30
         each x from 0..200
-            p = ui.fake_pixel(x, y)
+            p = u.fake_pixel(x, y)
             if p > 0
                 total += p % 256
             end

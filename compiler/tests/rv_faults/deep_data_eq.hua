@@ -1,0 +1,23 @@
+// B2: comparing two chains deeper than the stack allows is a fault with a trace, not a crash.
+data Node
+    val Int
+    next Node?
+end
+
+rule _chain(n Int) Node
+    head = Node(0, Absent)
+    i = 1
+    while i < n
+        head = Node(i, Hold(head))
+        i += 1
+    end
+    head
+end
+
+rule main(sys)
+    a = _chain(3000000)
+    b = _chain(3000000)
+    if a == b
+        sys.print("equal")
+    end
+end

@@ -1,0 +1,13 @@
+// must be rejected: an arm that is not a case of net.Error (the real cases: BadAddress, Unreachable, TimedOut, Closed, Failed)
+use net
+
+rule why(e net.Error) Text
+    when e
+        net.Refused(a, r) => "x"
+        _ => "other"
+    end
+end
+
+rule main(sys)
+    sys.print(why(net.TimedOut("a")))
+end

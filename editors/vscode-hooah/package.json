@@ -1,0 +1,17 @@
+{
+  "name": "hooah",
+  "displayName": "Hooah",
+  "description": "Syntax highlighting for the Hooah language (.hua). No build step: copy this folder into your VS Code extensions folder.",
+  "version": "0.1.0",
+  "publisher": "hooah",
+  "engines": { "vscode": "^1.60.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      { "id": "hooah", "aliases": ["Hooah", "hua"], "extensions": [".hua"], "configuration": "./language-configuration.json" }
+    ],
+    "grammars": [
+      { "language": "hooah", "scopeName": "source.hooah", "path": "./syntaxes/hooah.tmLanguage.json" }
+    ]
+  }
+}

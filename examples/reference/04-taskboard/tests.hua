@@ -1,0 +1,127 @@
+// Tests for the task board on ui.fake and fs.fake: typed text, clicks, clipboard, drawing, saving and restoring.
+// Run: ./hua.sh test examples/reference/04-taskboard/tests.hua   (any system: no window is opened)
+use taskboard
+use ui
+
+rule _app(tasks [taskboard.Task]) taskboard.App
+    taskboard.App(tasks, "", false, 720, 520, false)
+end
+
+rule _feed(u ui.Ui, events [Text])
+    each e from events
+        u.fake_event(e)
+    end
+end
+
+rule _names(tasks [taskboard.Task]) Text
+    parts = [Text]()
+    each t from tasks
+        mark = " "
+        if t.done
+            mark = "x"
+        end
+        parts.add(f"[{mark}]{t.text}")
+    end
+    parts.join(",")
+end
+
+// type, edit and add
+rule _typing() Text
+    u = ui.fake([0, 0, 1920, 1040])
+    _feed(u, ["text:b", "text:uy ", "text:milk", "key:BACKSPACE", "key:ENTER", "key:ENTER", "text:  ", "key:ENTER", "text:abc", "key:ESC", "quit"])
+    app = taskboard.loop(u, _app([taskboard.Task("first", false)]), 100)
+    f"{_names(app.tasks)}|draft=[{app.draft}]|{app.quit}"
+end
+
+>> _typing() == "[ ]first,[ ]buy mil|draft=[]|true"
+
+// click a row to toggle, the red x to delete; clicks outside rows do nothing
+rule _clicks() Text
+    u = ui.fake([0, 0, 1920, 1040])
+    start = _app([taskboard.Task("a", false), taskboard.Task("b", false), taskboard.Task("c", true)])
+    _feed(u, ["click:50,100", "click:50,200", "click:50,400", "click:5,10", "click:700,132", "quit"])
+    app = taskboard.loop(u, start, 100)
+    _names(app.tasks)
+end
+
+>> _clicks() == "[x]a,[x]c"
+
+// theme switch and resize
+rule _view() Text
+    u = ui.fake([0, 0, 1920, 1040])
+    _feed(u, ["key:TAB", "resize:900,600", "quit"])
+    app = taskboard.loop(u, _app([]), 100)
+    f"{app.dark} {app.w}x{app.h}"
+end
+
+>> _view() == "true 900x600"
+
+// Ctrl+C puts the open tasks on the clipboard
+rule _clipboard() Text
+    u = ui.fake([0, 0, 1920, 1040])
+    _feed(u, ["key:CTRL_C", "quit"])
+    _ = taskboard.loop(u, _app([taskboard.Task("a", false), taskboard.Task("b", true), taskboard.Task("c", false)]), 100)
+    u.clip_get()
+end
+
+>> _clipboard() == "a\nc"
+
+// the drawing reaches the window (the fake keeps the pixels of drawn text): the title is there in the text colour, far corners are empty
+rule _count_pixels(u ui.Ui, color Int) Int
+    n = 0
+    each y from 8..40
+        each x from 10..300
+            if u.fake_pixel(x, y) == color
+                n += 1
+            end
+        end
+    end
+    n
+end
+
+rule _pixels(dark Bool) Text
+    u = ui.fake([0, 0, 1920, 1040])
+    app = _app([taskboard.Task("a", false)])
+    app.dark = dark
+    taskboard.draw(u, app)
+    fg = 1579032
+    if dark
+        fg = 15658734
+    end
+    f"{_count_pixels(u, fg) > 50} {u.fake_pixel(700, 300)}"
+end
+
+>> _pixels(false) == "true -1"
+>> _pixels(true) == "true -1"
+
+// settings: a first run gets the sample task, a broken file the empty defaults, save then load round-trips
+>> taskboard.load(fs.fake({}), "s.json").tasks.len == 1
+>> taskboard.load(fs.fake({"s.json": "{not json"}), "s.json").tasks.len == 0
+
+rule _roundtrip() Text
+    files = fs.fake({})
+    app = taskboard.App([taskboard.Task("x", true), taskboard.Task("y é", false)], "", true, 640, 480, false)
+    ok = taskboard.save(files, "s.json", app, [10, 20, 640, 480, 0])
+    back = taskboard.load(files, "s.json")
+    f"{ok} {back.tasks[1].text} {back.tasks[0].done} {back.dark} {back.x},{back.y} {back.w}x{back.h}"
+end
+
+>> _roundtrip() == "true y é true true 10,20 640x480"
+
+// the whole program: start from a saved file with an off-screen position, change something, quit, and the file has the change
+rule _run_whole() Text
+    u = ui.fake([0, 0, 1920, 1040])
+    files = fs.fake({"s.json": "{\"tasks\":[{\"text\":\"keep\",\"done\":false}],\"dark\":false,\"x\":5000,\"y\":4000,\"w\":800,\"h\":600}"})
+    _feed(u, ["text:new one", "key:ENTER", "click:60,100", "quit"])
+    s = taskboard.load(files, "s.json")
+    fit = taskboard.start_geometry(u, s)
+    taskboard.session(u, files, "s.json", fit, s, 100)
+    after = taskboard.load(files, "s.json")
+    f"{_names(after.tasks)} {after.x != 5000} {after.w}x{after.h}"
+end
+
+>> _run_whole() == "[x]keep,[ ]new one true 800x600"
+
+rule main(sys)
+    sys.print("run with: hua test tests.hua")
+end

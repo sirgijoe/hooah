@@ -1,0 +1,366 @@
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/httpd/tests/all.hua  (also runs the examples inside httpd.hua)
+// Everything runs on net.fake(): no real socket. A raw request is plain text with \r\n.
+use httpd
+use url
+
+rule lim() httpd.Limits
+    httpd.default_limits()
+end
+
+// small limits: line 40, head 100, 4 headers, body 20, 3 requests per connection, 3 connections
+rule small() httpd.Limits
+    httpd.Limits(40, 100, 4, 20, 3, 3, 64)
+end
+
+rule sumb(raw Bytes, l httpd.Limits) Text
+    r = httpd.parse_request(raw, l)
+    when r
+        Fail(e) => return f"err {httpd.error_status(e)} {httpd.error_text(e)}"
+        Pass(p) =>
+            when p
+                httpd.NeedMore => return "more"
+                httpd.Got(req, used) =>
+                    body = req.body.as_text.or("?")
+                    return f"ok {req.method} {req.path} q={req.query} v{req.version} h={req.headers.len} b={body} used={used}"
+            end
+    end
+end
+
+rule t(raw Text) Text
+    sumb(Bytes(raw), lim())
+end
+
+rule ts(raw Text) Text
+    sumb(Bytes(raw), small())
+end
+
+H = "Host: h\r\n"
+
+// ---- request line and headers --------------------------------------------------------------------------
+
+>> t("GET /a HTTP/1.1\r\nHost: h\r\n\r\n") == "ok GET /a q= v1.1 h=1 b= used=28"
+>> t("GET / HTTP/1.1\r\nHost: h\r\n\r\n") == "ok GET / q= v1.1 h=1 b= used=27"
+>> t("GET /a/b?x=1&y=2 HTTP/1.1\r\nHost: h\r\n\r\n") == "ok GET /a/b q=x=1&y=2 v1.1 h=1 b= used=38"
+>> t("GET /a? HTTP/1.1\r\nHost: h\r\n\r\n") == "ok GET /a q= v1.1 h=1 b= used=29"
+>> t("GET /a%20b HTTP/1.1\r\nHost: h\r\n\r\n") == "ok GET /a%20b q= v1.1 h=1 b= used=32"
+>> t("GET /a HTTP/1.0\r\n\r\n") == "ok GET /a q= v1.0 h=0 b= used=19"
+>> t("GET /a HTTP/1.0\r\nHost: h\r\n\r\n") == "ok GET /a q= v1.0 h=1 b= used=28"
+>> t("OPTIONS * HTTP/1.1\r\nHost: h\r\n\r\n") == "ok OPTIONS * q= v1.1 h=1 b= used=31"
+>> t("DELETE /x HTTP/1.1\r\nHost: h\r\nX-A: 1\r\nX-B:   two  \r\n\r\n") == "ok DELETE /x q= v1.1 h=3 b= used=53"
+>> t("") == "more"
+>> t("GET /a HT") == "more"
+>> t("GET /a HTTP/1.1\r\nHost: h\r\n") == "more"
+>> t("GET /a HTTP/1.1\r\nHost: h\r\n\r") == "more"
+>> t("GET /a HTTP/1.1\r\nHost: h\r\n\r\nGET /b HTTP/1.1\r\nHost: h\r\n\r\n") == "ok GET /a q= v1.1 h=1 b= used=28"
+>> t("GET /a HTTP/1.1\nHost: h\n\n") == "more"
+>> t("GET /a HTTP/1.1\r\nHost: h\r\nbad header\r\n\r\n") == "err 400 bad request: a header line needs a colon"
+>> t("GET /a HTTP/1.1\r\nHost : h\r\n\r\n") == "err 400 bad request: bad header name"
+>> t("GET /a HTTP/1.1\r\nHost: h\r\n x: folded\r\n\r\n") == "err 400 bad request: obsolete header line folding is not accepted"
+>> t("GET /a HTTP/1.1\r\nHost: h\r\n\tx: folded\r\n\r\n") == "err 400 bad request: obsolete header line folding is not accepted"
+>> t("GET /a HTTP/1.1\r\nHost: h\rX: 1\r\n\r\n") == "err 400 bad request: bare CR or LF in a header"
+>> t("GET /a HTTP/1.1\r\nHost: h\r\nX: a\nb\r\n\r\n") == "err 400 bad request: bare CR or LF in a header"
+>> t("GET /a HTTP/1.1\r\n: v\r\nHost: h\r\n\r\n") == "err 400 bad request: bad header name"
+>> t("GET /a HTTP/1.1\r\nHost: h\r\nHost: g\r\n\r\n") == "err 400 bad request: exactly one Host header is required"
+>> t("GET /a HTTP/1.1\r\n\r\n") == "err 400 bad request: exactly one Host header is required"
+>> t("GET /a HTTP/1.0\r\nHost: h\r\nHost: g\r\n\r\n") == "err 400 bad request: more than one Host header"
+
+// the request line
+>> t("GET /a\r\nHost: h\r\n\r\n") == "err 400 bad request: the request line must be METHOD SP TARGET SP VERSION"
+>> t("GET /a b HTTP/1.1\r\nHost: h\r\n\r\n") == "err 400 bad request: the request line must be METHOD SP TARGET SP VERSION"
+>> t("GET  /a HTTP/1.1\r\nHost: h\r\n\r\n") == "err 400 bad request: the request line must be METHOD SP TARGET SP VERSION"
+>> t("get /a HTTP/1.1\r\nHost: h\r\n\r\n") == "err 400 bad request: the method must be upper-case letters"
+>> t("G3T /a HTTP/1.1\r\nHost: h\r\n\r\n") == "err 400 bad request: the method must be upper-case letters"
+>> t(" GET /a HTTP/1.1\r\nHost: h\r\n\r\n") == "err 400 bad request: the request line must be METHOD SP TARGET SP VERSION"
+>> t("GET a HTTP/1.1\r\nHost: h\r\n\r\n") == "err 400 bad request: the target must be a path starting with /"
+>> t("GET //evil/a HTTP/1.1\r\nHost: h\r\n\r\n") == "err 400 bad request: the target must be a path starting with /"
+>> t("GET http://h/a HTTP/1.1\r\nHost: h\r\n\r\n") == "err 400 bad request: the target must be a path starting with /"
+>> t("GET /a#top HTTP/1.1\r\nHost: h\r\n\r\n") == "err 400 bad request: a target holds no #fragment"
+>> t("GET /a<b HTTP/1.1\r\nHost: h\r\n\r\n").starts_with("err 400 bad request: bad target: ")
+>> t("GET /a%zz HTTP/1.1\r\nHost: h\r\n\r\n").starts_with("err 400 bad request: bad target: ")
+>> t("GET /a HTTP/2.0\r\nHost: h\r\n\r\n") == "err 505 HTTP version 2.0 is not supported"
+>> t("GET /a HTTP/0.9\r\nHost: h\r\n\r\n") == "err 505 HTTP version 0.9 is not supported"
+>> t("GET /a HTTP/1.2\r\nHost: h\r\n\r\n") == "err 505 HTTP version 1.2 is not supported"
+>> t("GET /a http/1.1\r\nHost: h\r\n\r\n") == "err 400 bad request: the version must be HTTP/1.1 or HTTP/1.0"
+>> t("GET /a FTP/1.1\r\nHost: h\r\n\r\n") == "err 400 bad request: the version must be HTTP/1.1 or HTTP/1.0"
+>> t("\r\nGET /a HTTP/1.1\r\nHost: h\r\n\r\n") == "err 400 bad request: the request line must be METHOD SP TARGET SP VERSION"
+
+// text that is not text
+rule bad_utf8() Text
+    tail = Bytes([255, 254, 13, 10, 13, 10]).or(Bytes(""))
+    sumb(Bytes("GET /a HTTP/1.1\r\nHost: h\r\nX: ").concat(tail), lim())
+end
+
+>> bad_utf8() == "err 400 bad request: the head is not valid UTF-8 text"
+>> sumb(Bytes([71, 69, 84, 32, 47, 0, 32, 72, 84, 84, 80, 47, 49, 46, 48, 13, 10, 13, 10]).or(Bytes("")), lim()) == "err 400 bad request: the head is not valid UTF-8 text"
+
+// ---- limits --------------------------------------------------------------------------------------------
+
+rule rep(s Text, n Int) Text
+    out = ""
+    each i from 0..n
+        out = out + s
+    end
+    out
+end
+
+// request line: 40 allowed, 41 not; refused as soon as it is clear, also before the line ends
+>> ts("GET /" + rep("a", 26) + " HTTP/1.1\r\nHost: h\r\n\r\n") == "ok GET /" + rep("a", 26) + " q= v1.1 h=1 b= used=" + Text(40 + 2 + 9 + 2)
+>> ts("GET /" + rep("a", 27) + " HTTP/1.1\r\nHost: h\r\n\r\n") == "err 414 request line too long"
+>> ts("GET /" + rep("a", 60)) == "err 414 request line too long"
+>> ts("GET /" + rep("a", 37)) == "err 414 request line too long"
+>> ts("GET /" + rep("a", 31)) == "more"
+>> ts("GET /" + rep("a", 20)) == "more"
+>> t("GET /" + rep("a", 9000) + " HTTP/1.1\r\nHost: h\r\n\r\n") == "err 414 request line too long"
+>> t("GET /" + rep("a", 9000)) == "err 414 request line too long"
+>> t("GET /" + rep("a", 8000) + " HTTP/1.1\r\nHost: h\r\n\r\n").starts_with("ok GET /aaa")
+
+// one header line over max_line
+>> ts("GET / HTTP/1.1\r\nHost: h\r\nX: " + rep("v", 40) + "\r\n\r\n") == "err 431 header line or header block too large"
+>> ts("GET / HTTP/1.1\r\nHost: h\r\nX: " + rep("v", 30) + "\r\n\r\n") == "ok GET / q= v1.1 h=2 b= used=" + Text(16 + 9 + 3 + 30 + 2 + 2)
+
+// whole head over max_head (100 bytes here), complete or still arriving
+>> ts("GET / HTTP/1.1\r\nHost: h\r\nA: " + rep("v", 30) + "\r\nB: " + rep("v", 30) + "\r\nC: " + rep("v", 30) + "\r\n\r\n") == "err 431 header line or header block too large"
+>> ts("GET / HTTP/1.1\r\nHost: h\r\nA: " + rep("v", 30) + "\r\nB: " + rep("v", 30) + "\r\nC: " + rep("v", 30) + "\r\n") == "err 431 header line or header block too large"
+>> ts("GET / HTTP/1.1\r\nHost: h\r\nA: " + rep("v", 30) + "\r\nB: " + rep("v", 30)) == "more"
+
+// header count: 4 allowed, a fifth refused
+>> ts("GET / HTTP/1.1\r\nHost: h\r\nA: 1\r\nB: 2\r\nC: 3\r\n\r\n").starts_with("ok GET / q= v1.1 h=4")
+>> ts("GET / HTTP/1.1\r\nHost: h\r\nA: 1\r\nB: 2\r\nC: 3\r\nD: 4\r\n\r\n") == "err 431 too many headers"
+>> t("GET / HTTP/1.1\r\nHost: h\r\n" + rep("X: 1\r\n", 63) + "\r\n").starts_with("ok GET / q= v1.1 h=64")
+>> t("GET / HTTP/1.1\r\nHost: h\r\n" + rep("X: 1\r\n", 64) + "\r\n") == "err 431 too many headers"
+
+// ---- bodies with Content-Length ------------------------------------------------------------------------
+
+>> t("POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nhello") == "ok POST /p q= v1.1 h=2 b=hello used=" + Text(18 + 9 + 19 + 2 + 5)
+>> t("POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n") == "ok POST /p q= v1.1 h=2 b= used=" + Text(18 + 9 + 19 + 2)
+>> t("POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nhel") == "more"
+>> t("POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\n") == "more"
+>> t("POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nhelloGET /next") == "ok POST /p q= v1.1 h=2 b=hello used=" + Text(18 + 9 + 19 + 2 + 5)
+>> t("POST /p HTTP/1.1\r\nHost: h\r\ncontent-length: 2\r\n\r\nhi") == "ok POST /p q= v1.1 h=2 b=hi used=" + Text(18 + 9 + 19 + 2 + 2)
+>> t("POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: abc\r\n\r\n") == "err 400 bad request: bad Content-Length"
+>> t("POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: -1\r\n\r\n") == "err 400 bad request: bad Content-Length"
+>> t("POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 1.5\r\n\r\n") == "err 400 bad request: bad Content-Length"
+>> t("POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: \r\n\r\n") == "err 400 bad request: bad Content-Length"
+>> t("POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 1234567890123456789\r\n\r\n") == "err 400 bad request: bad Content-Length"
+>> t("POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\nx") == "err 400 bad request: more than one Content-Length"
+>> t("POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nxx") == "err 400 bad request: more than one Content-Length"
+>> t("POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 1048576\r\n\r\n").starts_with("more")
+>> t("POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 1048577\r\n\r\n") == "err 413 request body too large"
+>> t("POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 999999999999\r\n\r\n") == "err 413 request body too large"
+>> ts("POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 20\r\n\r\n" + rep("x", 20)).starts_with("ok POST /p q= v1.1 h=2 b=xxxx")
+>> ts("POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 21\r\n\r\n") == "err 413 request body too large"
+>> t("GET /a HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\n\r\nabc") == "ok GET /a q= v1.1 h=2 b=abc used=" + Text(17 + 9 + 19 + 2 + 3)
+
+// ---- chunked bodies ------------------------------------------------------------------------------------
+
+CH = "POST /c HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n"
+CHL = 18 + 9 + 28 + 2
+
+>> t(CH + "5\r\nhello\r\n0\r\n\r\n") == "ok POST /c q= v1.1 h=2 b=hello used=" + Text(CHL + 15)
+>> t(CH + "5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n") == "ok POST /c q= v1.1 h=2 b=hello world used=" + Text(CHL + 10 + 11 + 5)
+>> t(CH + "0\r\n\r\n") == "ok POST /c q= v1.1 h=2 b= used=" + Text(CHL + 5)
+>> t(CH + "A\r\n0123456789\r\n0\r\n\r\n") == "ok POST /c q= v1.1 h=2 b=0123456789 used=" + Text(CHL + 20)
+>> t(CH + "a\r\n0123456789\r\n0\r\n\r\n") == "ok POST /c q= v1.1 h=2 b=0123456789 used=" + Text(CHL + 20)
+>> t(CH + "5;name=value\r\nhello\r\n0\r\n\r\n") == "ok POST /c q= v1.1 h=2 b=hello used=" + Text(CHL + 26)
+>> t(CH + "5\r\nhello\r\n0\r\nX-Trail: 1\r\nY-Trail: 2\r\n\r\n") == "ok POST /c q= v1.1 h=2 b=hello used=" + Text(CHL + 39)
+>> t(CH + "5\r\nhello\r\n0\r\n\r\nGET /next HTTP/1.1\r\n") == "ok POST /c q= v1.1 h=2 b=hello used=" + Text(CHL + 15)
+>> t("POST /c HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: Chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n").starts_with("ok POST /c q= v1.1 h=2 b=abc")
+// chunks still arriving
+>> t(CH) == "more"
+>> t(CH + "5") == "more"
+>> t(CH + "5\r\n") == "more"
+>> t(CH + "5\r\nhel") == "more"
+>> t(CH + "5\r\nhello") == "more"
+>> t(CH + "5\r\nhello\r\n") == "more"
+>> t(CH + "5\r\nhello\r\n0") == "more"
+>> t(CH + "5\r\nhello\r\n0\r\n") == "more"
+>> t(CH + "5\r\nhello\r\n0\r\nX-T: 1\r\n") == "more"
+// refusals
+>> t(CH + "xyz\r\nabc\r\n0\r\n\r\n") == "err 400 bad request: bad chunk size"
+>> t(CH + "\r\nabc\r\n") == "err 400 bad request: bad chunk size"
+>> t(CH + "-5\r\nabc\r\n") == "err 400 bad request: bad chunk size"
+>> t(CH + "123456789\r\n") == "err 400 bad request: bad chunk size"
+>> t(CH + "3\r\nabcXY0\r\n\r\n") == "err 400 bad request: a chunk must end with CRLF"
+>> t(CH + rep("1", 120)) == "err 400 bad request: chunk size line too long"
+>> t(CH + "100001\r\n") == "err 413 request body too large"
+>> ts(CH.replace("POST /c", "POST /c") + "A\r\n0123456789\r\nB\r\n0123456789a\r\n0\r\n\r\n") == "err 413 request body too large"
+>> ts(CH + "A\r\n0123456789\r\nA\r\n0123456789\r\n0\r\n\r\n").starts_with("ok POST /c q= v1.1 h=2 b=01234567890123456789")
+>> t("POST /c HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n5\r\nhello\r\n0\r\n\r\n") == "err 400 bad request: both Content-Length and Transfer-Encoding"
+>> t("POST /c HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: gzip\r\n\r\n") == "err 501 not implemented: only the chunked transfer coding is supported"
+>> t("POST /c HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: gzip, chunked\r\n\r\n") == "err 501 not implemented: only the chunked transfer coding is supported"
+>> t("POST /c HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n") == "err 501 not implemented: only the chunked transfer coding is supported"
+>> t("POST /c HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n") == "err 400 bad request: chunked needs HTTP/1.1"
+>> ts("POST /c HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nA: 1\r\nB: 2\r\nC: 3\r\nD: 4\r\nE: 5\r\n\r\n") == "err 431 too many headers"
+>> ts("POST /c HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nA: " + rep("t", 50) + "\r\n\r\n") == "err 431 header line or header block too large"
+
+// ---- request helpers -----------------------------------------------------------------------------------
+
+rule parse_ok(raw Text) httpd.Request
+    r = httpd.parse_request(Bytes(raw), lim())
+    when r
+        Fail(e) => return httpd.Request("", "", "", "", "", [httpd.Header]() , Bytes(""))
+        Pass(p) =>
+            when p
+                httpd.NeedMore => return httpd.Request("", "", "", "", "", [httpd.Header](), Bytes(""))
+                httpd.Got(req, used) => return req
+            end
+    end
+end
+
+rule kal(raw Text) Bool
+    httpd.wants_keep_alive(parse_ok(raw))
+end
+
+>> kal("GET / HTTP/1.1\r\nHost: h\r\n\r\n")
+>> not kal("GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
+>> not kal("GET / HTTP/1.1\r\nHost: h\r\nConnection: Close\r\n\r\n")
+>> not kal("GET / HTTP/1.1\r\nHost: h\r\nConnection: keep-alive, close\r\n\r\n")
+>> kal("GET / HTTP/1.1\r\nHost: h\r\nConnection: keep-alive\r\n\r\n")
+>> not kal("GET / HTTP/1.0\r\n\r\n")
+>> kal("GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n")
+>> kal("GET / HTTP/1.0\r\nConnection: Keep-Alive\r\n\r\n")
+>> not kal("GET / HTTP/1.0\r\nConnection: close\r\n\r\n")
+>> httpd.header(parse_ok("GET / HTTP/1.1\r\nHost: Example.org\r\nX-Thing:  A b \r\n\r\n"), "x-thing") == Hold("A b")
+>> httpd.header(parse_ok("GET / HTTP/1.1\r\nHost: Example.org\r\nX-Thing:  A b \r\n\r\n"), "X-THING") == Hold("A b")
+>> httpd.header(parse_ok("GET / HTTP/1.1\r\nHost: Example.org\r\n\r\n"), "host") == Hold("Example.org")
+>> httpd.header(parse_ok("GET / HTTP/1.1\r\nHost: h\r\n\r\n"), "x-none").is_absent
+>> httpd.header(parse_ok("GET / HTTP/1.1\r\nHost: h\r\nA: 1\r\na: 2\r\n\r\n"), "a") == Hold("1")
+>> parse_ok("GET /x?a=1&b=two%20words&a=3 HTTP/1.1\r\nHost: h\r\n\r\n").query == "a=1&b=two%20words&a=3"
+
+rule qp(raw Text, name Text) Text
+    url.query_all(httpd.query_pairs(parse_ok(raw)), name).join(",")
+end
+
+>> qp("GET /x?a=1&b=two%20words&a=3 HTTP/1.1\r\nHost: h\r\n\r\n", "a") == "1,3"
+>> qp("GET /x?a=1&b=two%20words&a=3 HTTP/1.1\r\nHost: h\r\n\r\n", "b") == "two words"
+>> qp("GET /x?q=a+b HTTP/1.1\r\nHost: h\r\n\r\n", "q") == "a b"
+>> qp("GET /x HTTP/1.1\r\nHost: h\r\n\r\n", "q") == ""
+
+rule fp(raw Text, name Text) Text
+    url.query_all(httpd.form_pairs(parse_ok(raw)), name).join(",")
+end
+
+>> fp("POST /f HTTP/1.1\r\nHost: h\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 11\r\n\r\nname=Joe+Q&", "name") == "Joe Q"
+>> fp("POST /f HTTP/1.1\r\nHost: h\r\nContent-Type: application/x-www-form-urlencoded; charset=utf-8\r\nContent-Length: 7\r\n\r\na=1&a=2", "a") == "1,2"
+>> fp("POST /f HTTP/1.1\r\nHost: h\r\nContent-Type: text/plain\r\nContent-Length: 3\r\n\r\na=1", "a") == ""
+>> fp("POST /f HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\n\r\na=1", "a") == ""
+>> httpd.body_text(parse_ok("POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 2\r\n\r\nhi")) == Hold("hi")
+>> httpd.body_text(parse_ok("GET /p HTTP/1.1\r\nHost: h\r\n\r\n")) == Hold("")
+
+// ---- routing -------------------------------------------------------------------------------------------
+
+rule routes() [httpd.Route]
+    [httpd.Route("GET", "/", "home"),
+     httpd.Route("GET", "/hello", "hello"),
+     httpd.Route("POST", "/echo", "echo"),
+     httpd.Route("GET", "/users/:id", "user"),
+     httpd.Route("PUT", "/users/:id", "user_put"),
+     httpd.Route("GET", "/users/:id/posts/:pid", "post"),
+     httpd.Route("GET", "/files/*", "file"),
+     httpd.Route("GET", "/fail", "fail"),
+     httpd.Route("GET", "/q", "q")]
+end
+
+rule route(method Text, target Text) Text
+    req = parse_ok(f"{method} {target} HTTP/1.1\r\nHost: h\r\n\r\n")
+    d = httpd.dispatch(routes(), req)
+    when d
+        httpd.RouteMissing => return "missing"
+        httpd.RouteWrongMethod(allow) => return "wrong " + allow.join(",")
+        httpd.RouteFound(name, ps) =>
+            parts = [name]
+            each p from ps
+                parts.add(f"{p.name}={p.value}")
+            end
+            return parts.join(" ")
+    end
+end
+
+rule route_path(method Text, path Text) Text
+    req = httpd.Request(method, path, path, "", "1.1", [httpd.Header]() , Bytes(""))
+    d = httpd.dispatch(routes(), req)
+    when d
+        httpd.RouteMissing => return "missing"
+        httpd.RouteWrongMethod(allow) => return "wrong " + allow.join(",")
+        httpd.RouteFound(name, ps) => return name
+    end
+end
+
+>> route("GET", "/") == "home"
+>> route("GET", "/hello") == "hello"
+>> route("GET", "/hello?x=1") == "hello"
+>> route("HEAD", "/hello") == "hello"
+>> route("POST", "/echo") == "echo"
+>> route("GET", "/nope") == "missing"
+>> route("GET", "/hello/") == "missing"
+>> route("GET", "/hello/x") == "missing"
+>> route("POST", "/hello") == "wrong GET,HEAD"
+>> route("DELETE", "/hello") == "wrong GET,HEAD"
+>> route("GET", "/echo") == "wrong POST"
+>> route("HEAD", "/echo") == "wrong POST"
+>> route("DELETE", "/users/7") == "wrong GET,HEAD,PUT"
+>> route("GET", "/users/42") == "user id=42"
+>> route("PUT", "/users/42") == "user_put id=42"
+>> route("GET", "/users/a%20b") == "user id=a b"
+>> route("GET", "/users/a%2Fb") == "user id=a/b"
+>> route("GET", "/users/") == "missing"
+>> route("GET", "/users") == "missing"
+>> route("GET", "/users/7/posts/9") == "post id=7 pid=9"
+>> route("GET", "/users/7/posts") == "missing"
+>> route("GET", "/files/a/b/c.txt") == "file *=a/b/c.txt"
+>> route("GET", "/files/x") == "file *=x"
+>> route("GET", "/files") == "file *="
+>> route("GET", "/files/") == "file *="
+>> route_path("GET", "/files/%zz") == "missing"
+>> route_path("GET", "//") == "missing"
+>> route_path("GET", "*") == "missing"
+>> route_path("GET", "/hello") == "hello"
+>> route("GET", "/%68ello") == "hello"
+>> route_path("GET", "/users/%zz") == "missing"
+>> route_path("GET", "/users/%") == "missing"
+>> httpd.dispatch([httpd.Route]() , parse_ok("GET / HTTP/1.1\r\nHost: h\r\n\r\n")) == httpd.RouteMissing
+
+// ---- rendering responses -------------------------------------------------------------------------------
+
+rule wire(r httpd.Response, method Text, keep Bool) Text
+    httpd.render(r, method, keep).as_text.or("<binary>").replace("\r\n", "|")
+end
+
+>> wire(httpd.text_response(200, "hi"), "GET", true) == "HTTP/1.1 200 OK|content-type: text/plain; charset=utf-8|content-length: 2|server: hooah-httpd||hi"
+>> wire(httpd.text_response(200, "hi"), "GET", false) == "HTTP/1.1 200 OK|content-type: text/plain; charset=utf-8|content-length: 2|connection: close|server: hooah-httpd||hi"
+>> wire(httpd.text_response(200, "hi"), "HEAD", true) == "HTTP/1.1 200 OK|content-type: text/plain; charset=utf-8|content-length: 2|server: hooah-httpd||"
+>> wire(httpd.text_response(404, ""), "GET", true) == "HTTP/1.1 404 Not Found|content-type: text/plain; charset=utf-8|content-length: 0|server: hooah-httpd||"
+>> wire(httpd.empty_response(204), "GET", true) == "HTTP/1.1 204 No Content|server: hooah-httpd||"
+>> wire(httpd.redirect(302, "/x"), "GET", true) == "HTTP/1.1 302 Found|location: /x|content-length: 0|server: hooah-httpd||"
+>> wire(httpd.redirect(304, "/x"), "GET", true) == "HTTP/1.1 304 Not Modified|location: /x|server: hooah-httpd||"
+>> wire(httpd.text_response(100, "x"), "GET", true) == "HTTP/1.1 100 Continue|content-type: text/plain; charset=utf-8|server: hooah-httpd||"
+>> wire(httpd.json_response(201, "{}"), "POST", true) == "HTTP/1.1 201 Created|content-type: application/json|content-length: 2|server: hooah-httpd||{}"
+>> wire(httpd.html_response(200, "<p>"), "GET", true) == "HTTP/1.1 200 OK|content-type: text/html; charset=utf-8|content-length: 3|server: hooah-httpd||<p>"
+>> wire(httpd.bytes_response(200, "image/png", Bytes("ab")), "GET", true) == "HTTP/1.1 200 OK|content-type: image/png|content-length: 2|server: hooah-httpd||ab"
+>> wire(httpd.method_not_allowed(["GET", "HEAD"]), "POST", true) == "HTTP/1.1 405 Method Not Allowed|content-type: text/plain; charset=utf-8|allow: GET, HEAD|content-length: 19|server: hooah-httpd||method not allowed\n"
+>> wire(httpd.not_found(), "GET", true) == "HTTP/1.1 404 Not Found|content-type: text/plain; charset=utf-8|content-length: 10|server: hooah-httpd||not found\n"
+>> wire(httpd.server_error(), "GET", false) == "HTTP/1.1 500 Internal Server Error|content-type: text/plain; charset=utf-8|content-length: 22|connection: close|server: hooah-httpd||internal server error\n"
+// a given Content-Length, Transfer-Encoding and Connection are replaced by the real ones
+>> wire(httpd.with_header(httpd.with_header(httpd.text_response(200, "abc"), "Content-Length", "99"), "Transfer-Encoding", "chunked"), "GET", true) == "HTTP/1.1 200 OK|content-type: text/plain; charset=utf-8|content-length: 3|server: hooah-httpd||abc"
+>> wire(httpd.with_header(httpd.text_response(200, "abc"), "Connection", "upgrade"), "GET", true) == "HTTP/1.1 200 OK|content-type: text/plain; charset=utf-8|content-length: 3|server: hooah-httpd||abc"
+>> wire(httpd.with_header(httpd.text_response(200, "abc"), "X-One", "1"), "GET", true) == "HTTP/1.1 200 OK|content-type: text/plain; charset=utf-8|X-One: 1|content-length: 3|server: hooah-httpd||abc"
+// header injection and bad statuses become a plain 500
+>> wire(httpd.with_header(httpd.text_response(200, "abc"), "X-A", "1\r\nSet-Cookie: evil=1"), "GET", true).starts_with("HTTP/1.1 500 Internal Server Error|")
+>> wire(httpd.with_header(httpd.text_response(200, "abc"), "X-A", "1\nb"), "GET", true).starts_with("HTTP/1.1 500 Internal Server Error|")
+>> wire(httpd.with_header(httpd.text_response(200, "abc"), "X A", "1"), "GET", true).starts_with("HTTP/1.1 500 Internal Server Error|")
+>> wire(httpd.with_header(httpd.text_response(200, "abc"), "", "1"), "GET", true).starts_with("HTTP/1.1 500 Internal Server Error|")
+>> wire(httpd.with_header(httpd.text_response(200, "abc"), "X:A", "1"), "GET", true).starts_with("HTTP/1.1 500 Internal Server Error|")
+>> wire(httpd.text_response(99, "abc"), "GET", true).starts_with("HTTP/1.1 500 Internal Server Error|")
+>> wire(httpd.text_response(600, "abc"), "GET", true).starts_with("HTTP/1.1 500 Internal Server Error|")
+>> wire(httpd.text_response(-1, "abc"), "GET", true).starts_with("HTTP/1.1 500 Internal Server Error|")
+>> wire(httpd.text_response(418, "tea"), "GET", true).starts_with("HTTP/1.1 418 Status|")
+// a non-text body is written as it is
+>> httpd.render(httpd.bytes_response(200, "x/y", Bytes([0, 255, 10]).or(Bytes(""))), "GET", true).len == httpd.render(httpd.bytes_response(200, "x/y", Bytes("")), "GET", true).len + 3
+>> httpd.render(httpd.bytes_response(200, "x/y", Bytes([0, 255, 10]).or(Bytes(""))), "GET", true).as_text.is_absent
+>> httpd.reason(200) == "OK"
+>> httpd.reason(404) == "Not Found"
+>> httpd.reason(431) == "Request Header Fields Too Large"
+>> httpd.header_of(httpd.text_response(200, ""), "Content-Type") == "text/plain; charset=utf-8"
+>> httpd.header_of(httpd.text_response(200, ""), "x-none") == ""
+>> httpd.error_response(httpd.BodyTooLarge).status == 413
+>> httpd.error_response(httpd.BadRequest("x")).body == Bytes("bad request: x\n")

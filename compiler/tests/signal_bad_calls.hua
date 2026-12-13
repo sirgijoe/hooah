@@ -1,0 +1,10 @@
+// must be rejected: signal.Watch has no `poll`, `wait` takes an Int (milliseconds), `trigger` takes the name as Text
+use signal
+
+rule main(sys)
+    w = sys.signals
+    a = w.poll()
+    b = w.wait("soon")
+    w.trigger(3)
+    sys.print("hi")
+end

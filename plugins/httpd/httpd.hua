@@ -1,0 +1,904 @@
+// httpd: an HTTP/1.1 server in Hooah over the `net.Net` capability (and `signal.Watch` for a clean stop).
+// Hooah has no rule values, so the server cannot call a handler for you. Instead one loop step is a rule:
+//   st = httpd.step(n, srv, stop, 100)        waits (net.wait), accepts, reads, parses; returns ready requests
+//   each job from st.jobs                     your code routes them (httpd.dispatch) and builds a Response
+//       srv = httpd.respond(n, srv, job, resp)
+// Parsing is strict and limited (Limits); every refusal is a typed ParseError with a status and a short text.
+// Pure parts (parse_request, render, dispatch, helpers) need no capability and are tested without sockets.
+use url
+
+// ---- types ---------------------------------------------------------------------------------------------
+
+// A header. Request header names are lowercased; response header names are written as given.
+data Header
+    name Text
+    value Text
+end
+
+// One parsed request. path and query are the raw (still percent-encoded) parts of the target; query is "" when absent.
+// version is "1.0" or "1.1". body is the decoded body (chunked bodies are joined).
+data Request
+    method Text
+    target Text
+    path Text
+    query Text
+    version Text
+    headers [Header]
+    body Bytes
+end
+
+data Response
+    status Int
+    headers [Header]
+    body Bytes
+end
+
+// Every limit of the server. A request over one of them is refused with the matching ParseError.
+data Limits
+    max_line Int
+    max_head Int
+    max_headers Int
+    max_body Int
+    max_requests Int
+    max_conns Int
+    read_size Int
+end
+
+choice ParseError
+    BadRequest(why Text)
+    RequestLineTooLong
+    HeaderTooLarge
+    TooManyHeaders
+    BodyTooLarge
+    UnsupportedVersion(version Text)
+    NotImplemented(why Text)
+end
+
+// parse_request found no complete request yet (NeedMore) or one request and how many bytes it used.
+choice Parsed
+    NeedMore
+    Got(req Request, used Int)
+end
+
+data Route
+    method Text
+    pattern Text
+    name Text
+end
+
+choice Dispatch
+    RouteFound(name Text, params [url.Pair])
+    RouteWrongMethod(allow [Text])
+    RouteMissing
+end
+
+data Conn
+    id Int
+    buf Bytes
+    served Int
+    pending Bool
+end
+
+data Server
+    listener Int
+    conns [Conn]
+    limits Limits
+    stopping Bool
+end
+
+data Job
+    conn Int
+    req Request
+end
+
+data Stepped
+    server Server
+    jobs [Job]
+    done Bool
+end
+
+data _Step
+    conn Conn
+    alive Bool
+    job Job?
+end
+
+data _Chunked
+    done Bool
+    body Bytes
+    end_at Int
+end
+
+data _M
+    ok Bool
+    params [url.Pair]
+end
+
+_TCHAR = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&'*+-.^_`|~"
+_HEXD = "0123456789abcdef"
+
+// ---- limits --------------------------------------------------------------------------------------------
+
+// 8 KiB per line, 16 KiB for the whole head, 64 headers, 1 MiB body, 100 requests per connection,
+// 100 connections, reads of 16 KiB.
+>> default_limits().max_body == 1048576
+>> default_limits().max_conns < 128
+rule default_limits() Limits
+    Limits(8192, 16384, 64, 1048576, 100, 100, 16384)
+end
+
+// ---- errors --------------------------------------------------------------------------------------------
+
+>> error_status(BadRequest("x")) == 400
+>> error_status(BodyTooLarge) == 413
+>> error_status(RequestLineTooLong) == 414
+>> error_status(HeaderTooLarge) == 431
+>> error_status(TooManyHeaders) == 431
+>> error_status(NotImplemented("x")) == 501
+>> error_status(UnsupportedVersion("2.0")) == 505
+rule error_status(e ParseError) Int
+    when e
+        BadRequest(w) => 400
+        RequestLineTooLong => 414
+        HeaderTooLarge => 431
+        TooManyHeaders => 431
+        BodyTooLarge => 413
+        UnsupportedVersion(v) => 505
+        NotImplemented(w) => 501
+    end
+end
+
+>> error_text(BadRequest("no host")) == "bad request: no host"
+>> error_text(BodyTooLarge) == "request body too large"
+rule error_text(e ParseError) Text
+    when e
+        BadRequest(w) => f"bad request: {w}"
+        RequestLineTooLong => "request line too long"
+        HeaderTooLarge => "header line or header block too large"
+        TooManyHeaders => "too many headers"
+        BodyTooLarge => "request body too large"
+        UnsupportedVersion(v) => f"HTTP version {v} is not supported"
+        NotImplemented(w) => f"not implemented: {w}"
+    end
+end
+
+// ---- parsing helpers -----------------------------------------------------------------------------------
+
+rule _all_in(s Text, set Text) Bool
+    each c from s.chars
+        if c not in set
+            return false
+        end
+    end
+    true
+end
+
+rule _token(s Text) Bool
+    if s.is_empty
+        return false
+    end
+    _all_in(s, _TCHAR)
+end
+
+// Index of the first CRLF starting at or after `at` and ending before upto (so the pair must fit), or -1.
+rule _find_crlf(b Bytes, at Int, upto Int) Int
+    stop = upto
+    if stop > b.len
+        stop = b.len
+    end
+    i = at
+    while i + 1 < stop
+        if b[i] == 13 and b[i + 1] == 10
+            return i
+        end
+        i += 1
+    end
+    -1
+end
+
+// Index of the first CRLF CRLF at or after 0 inside the first upto bytes, or -1.
+rule _find_head_end(b Bytes, upto Int) Int
+    stop = upto
+    if stop > b.len
+        stop = b.len
+    end
+    i = 0
+    while i + 3 < stop
+        if b[i + 3] == 10 and b[i + 2] == 13 and b[i + 1] == 10 and b[i] == 13
+            return i
+        end
+        i += 1
+    end
+    -1
+end
+
+rule _hexval(c Text) Int
+    i = _HEXD.index_of(c.lower)
+    i.or(-1)
+end
+
+// Value of a hex chunk size of 1 to 8 digits; -1 when it is not one.
+rule _hex_size(s Text) Int
+    if s.is_empty or s.len > 8
+        return -1
+    end
+    v = 0
+    each c from s.chars
+        d = _hexval(c)
+        if d < 0
+            return -1
+        end
+        v = v * 16 + d
+    end
+    v
+end
+
+// All values of the header called name (lowercase) in order.
+rule _values(hs [Header], name Text) [Text]
+    out = [Text]()
+    each h from hs
+        if h.name == name
+            out.add(h.value)
+        end
+    end
+    out
+end
+
+// The head: lines already cut at CRLF. Returns method, target, version and headers.
+data _Head
+    method Text
+    target Text
+    version Text
+    headers [Header]
+end
+
+rule _parse_head(text Text, lim Limits) _Head fails ParseError
+    lines = text.split("\r\n")
+    first = lines[0]
+    if first.len > lim.max_line
+        return Fail(RequestLineTooLong)
+    end
+    if first.contains("\n") or first.contains("\r")
+        return Fail(BadRequest("bare CR or LF in the request line"))
+    end
+    parts = first.split(" ")
+    if parts.len != 3
+        return Fail(BadRequest("the request line must be METHOD SP TARGET SP VERSION"))
+    end
+    method = parts[0]
+    target = parts[1]
+    ver = parts[2]
+    if not _token(method) or not _all_in(method, "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        return Fail(BadRequest("the method must be upper-case letters"))
+    end
+    if target.is_empty
+        return Fail(BadRequest("empty request target"))
+    end
+    version = ""
+    if ver == "HTTP/1.1"
+        version = "1.1"
+    else if ver == "HTTP/1.0"
+        version = "1.0"
+    else if ver.starts_with("HTTP/")
+        return Fail(UnsupportedVersion(ver.after("HTTP/")))
+    else
+        return Fail(BadRequest("the version must be HTTP/1.1 or HTTP/1.0"))
+    end
+    hs = [Header]()
+    i = 1
+    while i < lines.len
+        line = lines[i]
+        i += 1
+        if line.len > lim.max_line
+            return Fail(HeaderTooLarge)
+        end
+        if line.contains("\n") or line.contains("\r")
+            return Fail(BadRequest("bare CR or LF in a header"))
+        end
+        if line.starts_with(" ") or line.starts_with("\t")
+            return Fail(BadRequest("obsolete header line folding is not accepted"))
+        end
+        if not line.contains(":")
+            return Fail(BadRequest("a header line needs a colon"))
+        end
+        name = line.split(":")[0]
+        if not _token(name)
+            return Fail(BadRequest("bad header name"))
+        end
+        if hs.len >= lim.max_headers
+            return Fail(TooManyHeaders)
+        end
+        hs.add(Header(name.lower, line.after(":").trim(" \t")))
+    end
+    Pass(_Head(method, target, version, hs))
+end
+
+// Chunked body starting at pos. done false = more bytes are needed.
+rule _chunked(b Bytes, start Int, lim Limits) _Chunked fails ParseError
+    body = Bytes("")
+    pos = start
+    while true
+        le = _find_crlf(b, pos, pos + 102)
+        if le < 0
+            if b.len - pos > 100
+                return Fail(BadRequest("chunk size line too long"))
+            end
+            return Pass(_Chunked(false, body, 0))
+        end
+        line = b[pos..le].as_text.or("")
+        size_txt = line.split(";")[0].trim(" \t")
+        size = _hex_size(size_txt)
+        if size < 0
+            return Fail(BadRequest("bad chunk size"))
+        end
+        pos = le + 2
+        if size == 0
+            // trailers: skipped, but bounded
+            count = 0
+            while true
+                te = _find_crlf(b, pos, pos + lim.max_line + 2)
+                if te < 0
+                    if b.len - pos > lim.max_line + 1
+                        return Fail(HeaderTooLarge)
+                    end
+                    return Pass(_Chunked(false, body, 0))
+                end
+                if te == pos
+                    return Pass(_Chunked(true, body, pos + 2))
+                end
+                count += 1
+                if count > lim.max_headers
+                    return Fail(TooManyHeaders)
+                end
+                pos = te + 2
+            end
+        end
+        if size > lim.max_body - body.len
+            return Fail(BodyTooLarge)
+        end
+        if b.len < pos + size + 2
+            return Pass(_Chunked(false, body, 0))
+        end
+        if b[pos + size] != 13 or b[pos + size + 1] != 10
+            return Fail(BadRequest("a chunk must end with CRLF"))
+        end
+        body = body.concat(b[pos..pos + size])
+        pos = pos + size + 2
+    end
+    Pass(_Chunked(false, body, 0))
+end
+
+// ---- parse_request -------------------------------------------------------------------------------------
+
+// Parse the first request in b. NeedMore: the bytes are a valid start but not all of a request. Got: the request and
+// how many bytes it used (more bytes after it belong to the next, pipelined, request). A Fail is final for the connection.
+rule parse_request(b Bytes, lim Limits) Parsed fails ParseError
+    cr = _find_crlf(b, 0, lim.max_line + 2)
+    if cr < 0 and b.len > lim.max_line + 1
+        return Fail(RequestLineTooLong)
+    end
+    e = _find_head_end(b, lim.max_head + 4)
+    if e < 0
+        if b.len > lim.max_head + 3
+            return Fail(HeaderTooLarge)
+        end
+        return Pass(NeedMore)
+    end
+    if e > lim.max_head
+        return Fail(HeaderTooLarge)
+    end
+    text = b[0..e].as_text
+    if text.is_absent
+        return Fail(BadRequest("the head is not valid UTF-8 text"))
+    end
+    head = _parse_head(text.or(""), lim)?
+    // the target
+    path = ""
+    query = ""
+    if head.target == "*"
+        path = "*"
+    else
+        if not head.target.starts_with("/") or head.target.starts_with("//")
+            return Fail(BadRequest("the target must be a path starting with /"))
+        end
+        u = url.parse(head.target)
+        when u
+            Fail(why) => return Fail(BadRequest(f"bad target: {why}"))
+            Pass(pu) =>
+                if pu.fragment.is_hold
+                    return Fail(BadRequest("a target holds no #fragment"))
+                end
+                path = pu.path
+                query = pu.query.or("")
+        end
+    end
+    hosts = _values(head.headers, "host")
+    if head.version == "1.1" and hosts.len != 1
+        return Fail(BadRequest("exactly one Host header is required"))
+    end
+    if hosts.len > 1
+        return Fail(BadRequest("more than one Host header"))
+    end
+    cls = _values(head.headers, "content-length")
+    tes = _values(head.headers, "transfer-encoding")
+    body_at = e + 4
+    body = Bytes("")
+    used = body_at
+    if not tes.is_empty
+        if not cls.is_empty
+            return Fail(BadRequest("both Content-Length and Transfer-Encoding"))
+        end
+        if head.version != "1.1"
+            return Fail(BadRequest("chunked needs HTTP/1.1"))
+        end
+        if tes.len != 1 or tes[0].lower != "chunked"
+            return Fail(NotImplemented("only the chunked transfer coding is supported"))
+        end
+        ch = _chunked(b, body_at, lim)?
+        if not ch.done
+            return Pass(NeedMore)
+        end
+        body = ch.body
+        used = ch.end_at
+    else if not cls.is_empty
+        if cls.len != 1
+            return Fail(BadRequest("more than one Content-Length"))
+        end
+        v = cls[0]
+        if not v.is_digits or v.len > 15
+            return Fail(BadRequest("bad Content-Length"))
+        end
+        n = Int(v).or(0)
+        if n > lim.max_body
+            return Fail(BodyTooLarge)
+        end
+        if b.len < body_at + n
+            return Pass(NeedMore)
+        end
+        body = b[body_at..body_at + n]
+        used = body_at + n
+    end
+    Pass(Got(Request(head.method, head.target, path, query, head.version, head.headers, body), used))
+end
+
+// ---- request helpers -----------------------------------------------------------------------------------
+
+// First value of a request header (name in any case).
+rule header(req Request, name Text) Text?
+    vs = _values(req.headers, name.lower)
+    vs.first
+end
+
+// Does the client want the connection kept open? HTTP/1.1: yes unless "Connection: close"; HTTP/1.0: only "keep-alive".
+rule wants_keep_alive(req Request) Bool
+    toks = [Text]()
+    each v from _values(req.headers, "connection")
+        each t from v.split(",")
+            toks.add(t.trim(" \t").lower)
+        end
+    end
+    if "close" in toks
+        return false
+    end
+    if req.version == "1.1"
+        return true
+    end
+    "keep-alive" in toks
+end
+
+// The query string as decoded pairs.
+rule query_pairs(req Request) [url.Pair]
+    url.query_parse(req.query)
+end
+
+// The body as text when it is valid UTF-8 without NUL.
+rule body_text(req Request) Text?
+    req.body.as_text
+end
+
+// An application/x-www-form-urlencoded body as decoded pairs (empty for any other content type).
+rule form_pairs(req Request) [url.Pair]
+    ct = header(req, "content-type").or("").lower
+    if not ct.starts_with("application/x-www-form-urlencoded")
+        return [url.Pair]()
+    end
+    url.query_parse(body_text(req).or(""))
+end
+
+// ---- routing -------------------------------------------------------------------------------------------
+
+rule _segs(p Text) [Text]
+    s = p
+    if s.starts_with("/")
+        s = s.after("/")
+    end
+    s.split("/")
+end
+
+rule _dec(s Text) Text?
+    when url.decode(s)
+        Pass(t) => Hold(t)
+        Fail(w) => Absent
+    end
+end
+
+// A pattern segment list against the path segments. ":name" takes one non-empty segment, a last "*" takes the rest.
+rule _match(pat [Text], seg [Text]) _M
+    params = [url.Pair]()
+    i = 0
+    while i < pat.len
+        p = pat[i]
+        if p == "*" and i == pat.len - 1
+            rest = [Text]()
+            j = i
+            while j < seg.len
+                rest.add(seg[j])
+                j += 1
+            end
+            d = _dec(rest.join("/"))
+            if d.is_absent
+                return _M(false, params)
+            end
+            params.add(url.Pair("*", d.or("")))
+            return _M(true, params)
+        end
+        if i >= seg.len
+            return _M(false, params)
+        end
+        d = _dec(seg[i])
+        if d.is_absent
+            return _M(false, params)
+        end
+        if p.starts_with(":")
+            if d.or("").is_empty
+                return _M(false, params)
+            end
+            params.add(url.Pair(p.after(":"), d.or("")))
+        else if d.or("") != p
+            return _M(false, params)
+        end
+        i += 1
+    end
+    _M(seg.len == pat.len, params)
+end
+
+// Find the route for a request: the first route whose method and pattern match (HEAD matches GET routes).
+// RouteWrongMethod lists the allowed methods when only the path matched; RouteMissing when nothing did.
+rule dispatch(routes [Route], req Request) Dispatch
+    segs = _segs(req.path)
+    allow = [Text]()
+    each r from routes
+        m = _match(_segs(r.pattern), segs)
+        if m.ok
+            if r.method == req.method or (req.method == "HEAD" and r.method == "GET")
+                return RouteFound(r.name, m.params)
+            end
+            if r.method not in allow
+                allow.add(r.method)
+            end
+            if r.method == "GET" and "HEAD" not in allow
+                allow.add("HEAD")
+            end
+        end
+    end
+    if allow.is_empty
+        return RouteMissing
+    end
+    RouteWrongMethod(allow.sorted)
+end
+
+// ---- responses -----------------------------------------------------------------------------------------
+
+rule reason(status Int) Text
+    when status
+        100 => "Continue"
+        200 => "OK"
+        201 => "Created"
+        202 => "Accepted"
+        204 => "No Content"
+        206 => "Partial Content"
+        301 => "Moved Permanently"
+        302 => "Found"
+        303 => "See Other"
+        304 => "Not Modified"
+        307 => "Temporary Redirect"
+        308 => "Permanent Redirect"
+        400 => "Bad Request"
+        401 => "Unauthorized"
+        403 => "Forbidden"
+        404 => "Not Found"
+        405 => "Method Not Allowed"
+        408 => "Request Timeout"
+        409 => "Conflict"
+        410 => "Gone"
+        411 => "Length Required"
+        413 => "Content Too Large"
+        414 => "URI Too Long"
+        415 => "Unsupported Media Type"
+        422 => "Unprocessable Content"
+        429 => "Too Many Requests"
+        431 => "Request Header Fields Too Large"
+        500 => "Internal Server Error"
+        501 => "Not Implemented"
+        502 => "Bad Gateway"
+        503 => "Service Unavailable"
+        504 => "Gateway Timeout"
+        505 => "HTTP Version Not Supported"
+        _ => "Status"
+    end
+end
+
+>> text_response(200, "hi").body == Bytes("hi")
+>> header_of(text_response(200, "hi"), "content-type") == "text/plain; charset=utf-8"
+rule text_response(status Int, body Text) Response
+    Response(status, [Header("content-type", "text/plain; charset=utf-8")], Bytes(body))
+end
+
+rule html_response(status Int, body Text) Response
+    Response(status, [Header("content-type", "text/html; charset=utf-8")], Bytes(body))
+end
+
+rule json_response(status Int, body Text) Response
+    Response(status, [Header("content-type", "application/json")], Bytes(body))
+end
+
+rule bytes_response(status Int, content_type Text, body Bytes) Response
+    Response(status, [Header("content-type", content_type)], body)
+end
+
+rule empty_response(status Int) Response
+    Response(status, [Header("content-length", "0")], Bytes(""))
+end
+
+rule redirect(status Int, location Text) Response
+    Response(status, [Header("location", location)], Bytes(""))
+end
+
+rule with_header(r Response, name Text, value Text) Response
+    hs = r.headers
+    hs.add(Header(name, value))
+    Response(r.status, hs, r.body)
+end
+
+rule not_found() Response
+    text_response(404, "not found\n")
+end
+
+// 405 with the Allow header (the list RouteWrongMethod carries).
+rule method_not_allowed(allow [Text]) Response
+    with_header(text_response(405, "method not allowed\n"), "allow", allow.join(", "))
+end
+
+// What to send when a handler failed: a plain 500 that does not repeat the failure text (keep that for your own log).
+rule server_error() Response
+    text_response(500, "internal server error\n")
+end
+
+// The response for a request the parser refused.
+rule error_response(e ParseError) Response
+    text_response(error_status(e), error_text(e) + "\n")
+end
+
+// First header of a response by name (any case).
+rule header_of(r Response, name Text) Text
+    each h from r.headers
+        if h.name.lower == name.lower
+            return h.value
+        end
+    end
+    ""
+end
+
+rule _header_ok(h Header) Bool
+    if not _token(h.name)
+        return false
+    end
+    not (h.value.contains("\r") or h.value.contains("\n"))
+end
+
+rule _bodiless(status Int) Bool
+    status < 200 or status == 204 or status == 304
+end
+
+// The wire bytes of a response. Content-Length is always computed (a given one is dropped; Transfer-Encoding too),
+// `connection: close` is added when keep is false, HEAD and 1xx/204/304 get no body (HEAD keeps the length).
+// A status outside 100..599 or a header with a bad name or a CR/LF in its value becomes a plain 500.
+rule render(resp Response, method Text, keep Bool) Bytes
+    r = resp
+    good = r.headers.keep(_header_ok).len
+    if r.status < 100 or r.status > 599 or good != r.headers.len
+        r = server_error()
+    end
+    lines = [f"HTTP/1.1 {r.status} {reason(r.status)}"]
+    each h from r.headers
+        n = h.name.lower
+        if n != "content-length" and n != "transfer-encoding" and n != "connection"
+            lines.add(f"{h.name}: {h.value}")
+        end
+    end
+    if r.status >= 200 and r.status != 204 and r.status != 304
+        lines.add(f"content-length: {r.body.len}")
+    end
+    if not keep
+        lines.add("connection: close")
+    end
+    lines.add("server: hooah-httpd")
+    head = Bytes(lines.join("\r\n") + "\r\n\r\n")
+    if method == "HEAD" or _bodiless(r.status)
+        return head
+    end
+    head.concat(r.body)
+end
+
+// ---- the server loop -----------------------------------------------------------------------------------
+
+// A server on an existing listener id (`n.listen(addr)?`), with the given limits.
+rule new_server(listener Int, lim Limits) Server
+    Server(listener, [Conn](), lim, false)
+end
+
+// Listen on addr ("0.0.0.0:8080", port 0 picks one; see `port`) and make a server.
+rule start(n net.Net, addr Text, lim Limits) Server fails net.Error
+    id = n.listen(addr)?
+    Pass(new_server(id, lim))
+end
+
+// The port the server listens on (0 when unknown or stopped).
+rule port(n net.Net, srv Server) Int
+    n.local_port(srv.listener)
+end
+
+rule _conn_index(conns [Conn], id Int) Int
+    i = 0
+    while i < conns.len
+        if conns[i].id == id
+            return i
+        end
+        i += 1
+    end
+    -1
+end
+
+// Read what is ready on one idle connection, then try to parse one request from its buffer.
+rule _conn_step(n net.Net, c Conn, readable Bool, lim Limits) _Step
+    if c.pending
+        return _Step(c, true, Absent)
+    end
+    cur = c
+    if readable
+        r = n.read(c.id, lim.read_size, 0)
+        when r
+            Fail(e) =>
+                n.close(c.id)
+                return _Step(c, false, Absent)
+            Pass(chunk) =>
+                if chunk.is_empty
+                    n.close(c.id)
+                    return _Step(c, false, Absent)
+                end
+                cur = Conn(c.id, c.buf.concat(chunk), c.served, false)
+        end
+    end
+    if cur.buf.is_empty
+        return _Step(cur, true, Absent)
+    end
+    p = parse_request(cur.buf, lim)
+    when p
+        Fail(e) =>
+            _ = n.write(cur.id, render(error_response(e), "GET", false))
+            n.close(cur.id)
+            return _Step(cur, false, Absent)
+        Pass(got) =>
+            when got
+                NeedMore => return _Step(cur, true, Absent)
+                Got(req, used) =>
+                    nc = Conn(cur.id, cur.buf[used..cur.buf.len], cur.served + 1, true)
+                    return _Step(nc, true, Hold(Job(cur.id, req)))
+            end
+    end
+end
+
+// Close the listener and every idle connection; connections waiting for their answer stay until respond.
+rule _begin_stop(n net.Net, srv Server) Server
+    n.close(srv.listener)
+    kept = [Conn]()
+    each c from srv.conns
+        if c.pending
+            kept.add(c)
+        else
+            n.close(c.id)
+        end
+    end
+    Server(srv.listener, kept, srv.limits, true)
+end
+
+// One turn of the loop: n.wait for up to ms on the listener and every idle connection, accept, read and parse.
+// Returns the new server and the requests that are complete (answer each with `respond`). When `stop.requested()`
+// the listener and idle connections close, answers still owed are sent with `connection: close`, and `done` becomes
+// true once no connection is left. Call it again until done.
+rule step(n net.Net, srv Server, stop signal.Watch, ms Int) Stepped
+    s = srv
+    if stop.requested() and not s.stopping
+        s = _begin_stop(n, s)
+    end
+    if s.stopping and s.conns.is_empty
+        return Stepped(s, [Job](), true)
+    end
+    ids = [Int]()
+    buffered = false
+    if not s.stopping
+        ids.add(s.listener)
+    end
+    each cc from s.conns
+        if not cc.pending
+            ids.add(cc.id)
+            if not cc.buf.is_empty
+                buffered = true
+            end
+        end
+    end
+    wait_ms = ms
+    if buffered
+        wait_ms = 0
+    end
+    ready = n.wait(ids, wait_ms).to_set
+    conns = s.conns
+    if not s.stopping and s.listener in ready
+        k = 0
+        while k < 16 and conns.len < s.limits.max_conns
+            a = n.accept(s.listener, 0)
+            when a
+                Fail(e) => break
+                Pass(cid) => conns.add(Conn(cid, Bytes(""), 0, false))
+            end
+            k += 1
+        end
+        // over the connection limit: accept and close at once rather than leave them queued
+        if conns.len >= s.limits.max_conns
+            a = n.accept(s.listener, 0)
+            when a
+                Fail(e) => k = k
+                Pass(cid) => n.close(cid)
+            end
+        end
+    end
+    kept = [Conn]()
+    jobs = [Job]()
+    each c from conns
+        st = _conn_step(n, c, c.id in ready, s.limits)
+        if st.alive
+            kept.add(st.conn)
+        end
+        if st.job.is_hold
+            jobs.add(st.job.or(Job(0, Request("", "", "", "", "", [Header](), Bytes("")))))
+        end
+    end
+    s = Server(s.listener, kept, s.limits, s.stopping)
+    Stepped(s, jobs, s.stopping and kept.is_empty)
+end
+
+// Send the response for a job (keep-alive unless the client, the request limit or a stop says close) and give back the
+// server. A connection that is gone, or whose write fails, is dropped.
+rule respond(n net.Net, srv Server, job Job, resp Response) Server
+    i = _conn_index(srv.conns, job.conn)
+    if i < 0
+        return srv
+    end
+    c = srv.conns[i]
+    keep = wants_keep_alive(job.req) and c.served < srv.limits.max_requests and not srv.stopping
+    w = n.write(job.conn, render(resp, job.req.method, keep))
+    kept = [Conn]()
+    j = 0
+    while j < srv.conns.len
+        if j != i
+            kept.add(srv.conns[j])
+        else if w.is_pass and keep
+            kept.add(Conn(c.id, c.buf, c.served, false))
+        end
+        j += 1
+    end
+    if w.is_fail or not keep
+        n.close(job.conn)
+    end
+    Server(srv.listener, kept, srv.limits, srv.stopping)
+end

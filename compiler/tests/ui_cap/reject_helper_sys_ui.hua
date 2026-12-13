@@ -1,0 +1,9 @@
+// sys (and so sys.ui) reaches only main; a helper rule cannot create the capability
+use ui
+rule helper(sys) Bool
+    u = sys.ui
+    u.open("x", 10, 10)
+end
+rule main(sys)
+    sys.print("hi")
+end

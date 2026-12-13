@@ -1,0 +1,181 @@
+// Reference program 7: an AI agent (like Joe) written entirely in Hooah.
+// The model answers with a Step (a tool name and JSON arguments). The agent runs the tool, adds what it saw
+// to the transcript and asks again, until the model says `finish` or the step limit is reached.
+// Every authority is a parameter (model, files, http, proc), so the tests run the whole loop on fakes.
+// Run (needs a real model): ./hua.sh run examples/reference/07-ai-agent/agent.hua -- "what is in notes.txt?"
+use ai
+
+MAX_STEPS = 6
+MAX_OBSERVATION = 200
+MAX_OUTPUT_LINES = 5
+
+// What the model must answer with; `args` is free-form JSON checked by the tool, not by the type.
+data Step
+    tool Text
+    args json.Value
+end
+
+data Outcome
+    answer Text
+    log [Text]
+    steps Int
+end
+
+// One named text argument of a step.
+rule _arg(args json.Value, name Text) Text fails Text
+    v = args.get(name).ok_or("missing argument " + name)?
+    v.as_text.ok_or("argument " + name + " must be text")
+end
+
+>> _arg(json.Map({"path": json.Text("a.txt")}), "path").or("") == "a.txt"
+>> _arg(json.Map({"path": json.Int(3)}), "path").is_fail
+>> _arg(json.Null, "path").is_fail
+
+rule _short(t Text) Text
+    clean = t.replace("\n", " ").trim
+    if clean.len > MAX_OBSERVATION
+        return clean[0..MAX_OBSERVATION] + "..."
+    end
+    clean
+end
+
+>> _short("a\nb") == "a b"
+>> _short("x".pad_start(300, "x")).len == 203
+
+rule _read_file(files fs.Files, args json.Value) Text fails Text
+    path = _arg(args, "path")?
+    Pass(files.read(path).or_err("cannot read " + path)?)
+end
+
+rule _fetch(client http.Client, args json.Value) Text fails Text
+    url = _arg(args, "url")?
+    r = client.get(url).or_err("cannot fetch " + url)?
+    Pass(f"status {r.status}: {r.body}")
+end
+
+// Run a program and read its output line by line (streaming), keeping the first few lines.
+rule _run(runner proc.Runner, args json.Value) Text fails Text
+    words = _arg(args, "cmd")?.words
+    if words.is_empty
+        return Fail("empty command")
+    end
+    id = runner.start(words[0], words[1..words.len], "")
+    if id == 0
+        return Fail("could not start " + words[0])
+    end
+    lines = [Text]()
+    while lines.len < MAX_OUTPUT_LINES
+        line = runner.read_line(id)
+        when line
+            Hold(l) => lines.add(l)
+            Absent => break
+        end
+    end
+    code = runner.wait(id).or(-1)
+    runner.close(id)
+    Pass(f"exit {code}: " + lines.join(" / "))
+end
+
+rule _dispatch(step Step, files fs.Files, client http.Client, runner proc.Runner) Text fails Text
+    when step.tool
+        "read_file" => return _read_file(files, step.args)
+        "fetch" => return _fetch(client, step.args)
+        "run" => return _run(runner, step.args)
+        _ => return Fail("unknown tool " + step.tool)
+    end
+end
+
+// Run the tool a step asks for. A tool that fails is not the end: the model is told and may try something else.
+rule act(step Step, files fs.Files, client http.Client, runner proc.Runner) Text
+    when _dispatch(step, files, client, runner)
+        Pass(t) => _short(t)
+        Fail(why) => "error: " + why
+    end
+end
+
+rule _prompt(task Text, log [Text]) Text
+    "Task: " + task + "\nTools: read_file(path), fetch(url), run(cmd), finish(answer).\nSo far:\n" + log.join("\n")
+end
+
+>> _prompt("t", ["a", "b"]) == "Task: t\nTools: read_file(path), fetch(url), run(cmd), finish(answer).\nSo far:\na\nb"
+
+// The agent loop. Stops on `finish`, on a model that is gone, or at MAX_STEPS.
+rule solve(task Text, model ai.Model, files fs.Files, client http.Client, runner proc.Runner) Outcome
+    log = [Text]()
+    each n from 1..MAX_STEPS + 1
+        asked = model.ask<Step>(_prompt(task, log))
+        when asked
+            Pass(step) =>
+                if step.tool == "finish"
+                    answer = _arg(step.args, "answer").or("(no answer)")
+                    return Outcome(answer, log, n)
+                end
+                seen = act(step, files, client, runner)
+                log.add(f"{n}. {step.tool} -> {seen}")
+            Fail(e) =>
+                when e
+                    ai.Unavailable(why) =>
+                        return Outcome("stopped: model unavailable", log, n)
+                    ai.BadReply(why, reply) =>
+                        log.add(f"{n}. model gave a bad reply; answer with a step")
+                end
+        end
+    end
+    Outcome("stopped: step limit", log, MAX_STEPS)
+end
+
+rule _call(tool Text, key Text, val Text) Text
+    "{\"tool\": \"" + tool + "\", \"args\": {\"" + key + "\": \"" + val + "\"}}"
+end
+
+rule _world() fs.Files
+    fs.fake({"notes.txt": "buy clay\nfire the kiln"})
+end
+
+rule _web() http.Client
+    http.fake({"http://shop.test/price": "mug 12.50"})
+end
+
+rule _procs() proc.Runner
+    proc.fake({"echo hello": "hello\nworld"})
+end
+
+rule _solve(replies [Text]) Outcome
+    solve("do it", ai.fake(replies), _world(), _web(), _procs())
+end
+
+rule _finish(answer Text) Text
+    _call("finish", "answer", answer)
+end
+
+// read a file, then finish
+>> _solve([_call("read_file", "path", "notes.txt"), _finish("2 notes")]).answer == "2 notes"
+>> _solve([_call("read_file", "path", "notes.txt"), _finish("2 notes")]).log == ["1. read_file -> buy clay fire the kiln"]
+// fetch over fake http; a url with no route is an observation, not a crash
+>> _solve([_call("fetch", "url", "http://shop.test/price"), _finish("x")]).log == ["1. fetch -> status 200: mug 12.50"]
+>> _solve([_call("fetch", "url", "http://nowhere.test/"), _finish("x")]).log.len == 1
+// a streamed process
+>> _solve([_call("run", "cmd", "echo hello"), _finish("x")]).log == ["1. run -> exit 0: hello / world"]
+// a missing file, an unknown tool and a missing argument keep the loop going
+>> _solve([_call("read_file", "path", "nope.txt"), _finish("x")]).log == ["1. read_file -> error: cannot read nope.txt"]
+>> _solve([_call("dance", "a", "b"), _finish("x")]).log == ["1. dance -> error: unknown tool dance"]
+>> _solve([_call("read_file", "oops", "b"), _finish("x")]).log == ["1. read_file -> error: missing argument path"]
+// a bad reply (not a Step) is noted and the agent asks again
+>> _solve(["not json", _finish("ok")]).answer == "ok"
+>> _solve(["not json", _finish("ok")]).steps == 2
+// the model runs out of replies
+>> _solve([]).answer == "stopped: model unavailable"
+// a model that never finishes hits the step limit
+>> _solve([_call("run", "cmd", "echo hello"), _call("run", "cmd", "echo hello"), _call("run", "cmd", "echo hello"), _call("run", "cmd", "echo hello"), _call("run", "cmd", "echo hello"), _call("run", "cmd", "echo hello"), _finish("late")]).answer == "stopped: step limit"
+
+rule main(sys) fails Text
+    task = sys.args.join(" ")
+    if task == ""
+        return Fail("usage: agent <task words>")
+    end
+    out = solve(task, sys.model, sys.files, sys.http, sys.proc)
+    each line from out.log
+        sys.print(line)
+    end
+    sys.print(f"answer after {out.steps} step(s): {out.answer}")
+end

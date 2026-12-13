@@ -1,0 +1,241 @@
+// B3, B10, B11: a variable (or a field, or a list slot) that is not read again is handed to the callee instead of copied. Value
+// semantics must not change: every example below also holds with copying. Speed is in move_speed.hua.
+data Box
+    items [Int]
+    n Int
+end
+
+rule push(b Box, v Int) Box
+    b.items.add(v)
+    b.n += 1
+    b
+end
+
+rule addl(xs [Int], k Int) [Int]
+    xs.add(k)
+    xs
+end
+
+rule step(b Box) Box fails Text
+    b.items.add(1)
+    Pass(b)
+end
+
+rule count_steps(n Int) Int fails Text
+    b = Box([Int](), 0)
+    each i from 0..n
+        b = step(b)?
+    end
+    Pass(b.items.len)
+end
+
+>> count_steps(50).or(-1) == 50
+
+rule t_alias_after() Bool
+    xs = [1, 2]
+    ys = addl(xs, 3)
+    xs.len == 2 and ys.len == 3
+end
+
+>> t_alias_after()
+
+rule t_dead_after() Bool
+    xs = [1, 2]
+    ys = addl(xs, 3)
+    ys.len == 3
+end
+
+>> t_dead_after()
+
+rule t_loop_reassign() Bool
+    xs = [Int]()
+    each i from 0..100
+        xs = addl(xs, i)
+    end
+    xs.len == 100 and xs[99] == 99
+end
+
+>> t_loop_reassign()
+
+rule t_loop_live() Int
+    xs = [1]
+    total = 0
+    each i from 0..5
+        ys = addl(xs, i)
+        total += ys.len + xs.len
+    end
+    total
+end
+
+>> t_loop_live() == 15
+
+rule t_break_live() Bool
+    xs = [Int]()
+    i = 0
+    while true
+        ys = addl(xs, i)
+        if i == 3
+            xs = ys
+            break
+        end
+        xs = ys
+        i += 1
+    end
+    xs.len == 4
+end
+
+>> t_break_live()
+
+rule t_sibling_read() Bool
+    b = Box([Int](), 0)
+    each i from 0..10
+        b = push(b, b.n)
+    end
+    b.n == 10 and b.items[9] == 9 and b.items[0] == 0
+end
+
+>> t_sibling_read()
+
+rule t_same_twice() Bool
+    xs = [1]
+    ys = addl(xs, xs.len)
+    xs.len == 1 and ys.len == 2 and ys[1] == 1
+end
+
+>> t_same_twice()
+
+rule t_field_then_whole() Bool
+    b = push(Box([1], 1), 2)
+    xs = b.items
+    c = push(b, 5)
+    xs.len == 2 and c.items.len == 3 and b.items.len == 2
+end
+
+>> t_field_then_whole()
+
+rule t_field_only() Bool
+    b = push(Box([1], 1), 2)
+    items = b.items
+    n = b.n
+    items.len == 2 and n == 2
+end
+
+>> t_field_only()
+
+rule t_slot() Bool
+    ll = [[1], [2]]
+    ll[0] = addl(ll[0], 9)
+    ll[1] = addl(ll[1], 8)
+    ll[0].len == 2 and ll[1].len == 2 and ll[0][1] == 9 and ll[1][1] == 8
+end
+
+>> t_slot()
+
+rule t_slot_shared() Bool
+    inner = [1]
+    ll = [inner, [2]]
+    ll[0] = addl(ll[0], 7)
+    inner.len == 1 and ll[0].len == 2 and ll[1].len == 1
+end
+
+>> t_slot_shared()
+
+rule t_slot_copy_kept() Bool
+    ll = [[1], [2]]
+    keep = ll
+    ll[0] = addl(ll[0], 7)
+    keep[0].len == 1 and ll[0].len == 2
+end
+
+>> t_slot_copy_kept()
+
+rule t_field_slot() Bool
+    b = Box([1], 1)
+    keep = b
+    b.items = addl(b.items, 4)
+    keep.items.len == 1 and b.items.len == 2
+end
+
+>> t_field_slot()
+
+rule t_map_slot() Bool
+    m = {"a": [1], "b": [2]}
+    m["a"] = addl(m["a"], 5)
+    m["a"].len == 2 and m["b"].len == 1
+end
+
+>> t_map_slot()
+
+rule t_nested_call() Bool
+    xs = [1]
+    ys = addl(addl(xs, 2), 3)
+    ys.len == 3
+end
+
+>> t_nested_call()
+
+rule tail_add(b Box, i Int) Box
+    if i == 0
+        return b
+    end
+    b.items.add(i)
+    tail_add(b, i - 1)
+end
+
+>> tail_add(Box([Int](), 0), 5).items.len == 5
+
+rule t_tail_alias() Bool
+    b = Box([Int](), 0)
+    c = tail_add(b, 3)
+    b.items.len == 0 and c.items.len == 3
+end
+
+>> t_tail_alias()
+
+rule t_text_append() Bool
+    a = "x"
+    b = a
+    a += "y"
+    c = a
+    a += "z"
+    b == "x" and c == "xy" and a == "xyz"
+end
+
+>> t_text_append()
+
+rule t_text_append_self() Bool
+    a = "ab"
+    a += a
+    a == "abab"
+end
+
+>> t_text_append_self()
+
+rule t_text_big() Bool
+    s = ""
+    each i from 0..2000
+        s += "ab"
+    end
+    t = s
+    s += "!"
+    s.len == 4001 and t.len == 4000 and s.ends_with("ab!") and t.ends_with("ab")
+end
+
+>> t_text_big()
+
+data Doc
+    text Text
+end
+
+rule t_text_field() Bool
+    d = Doc("a")
+    e = d
+    d.text += "b"
+    e.text == "a" and d.text == "ab"
+end
+
+>> t_text_field()
+
+rule main(sys)
+    sys.print("moves ok")
+end

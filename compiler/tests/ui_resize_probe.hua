@@ -10,8 +10,8 @@
 //      and the slowest and the average draw time in ms. Fewer events than frames is fine (pending sizes are merged).
 use ui
 
-rule draw(w Int, h Int, frames Int) Nothing
-    ui.clear(1579032)
+rule draw(u ui.Ui, w Int, h Int, frames Int) Nothing
+    u.clear(1579032)
     cell = 48
     y = 0
     odd = false
@@ -23,20 +23,21 @@ rule draw(w Int, h Int, frames Int) Nothing
             if flip
                 shade = 3684408
             end
-            ui.rect(x + 1, y + 1, cell - 2, cell - 2, shade)
+            u.rect(x + 1, y + 1, cell - 2, cell - 2, shade)
             flip = not flip
             x = x + cell
         end
         odd = not odd
         y = y + cell
     end
-    ui.draw_text(16, 12, 20, 15658734, 1579032, true, f"{w} x {h}   frame {frames}")
-    ui.present()
+    u.draw_text(16, 12, 20, 15658734, 1579032, true, f"{w} x {h}   frame {frames}")
+    u.present()
 end
 
 rule main(sys)
-    ui.resizable()
-    opened = ui.open("ui resize probe", 900, 600)
+    u = sys.ui
+    u.resizable()
+    opened = u.open("ui resize probe", 900, 600)
     if not opened
         sys.print("window did not open")
         return
@@ -47,11 +48,11 @@ rule main(sys)
     events = 0
     slowest = 0
     total = 0
-    draw(w, h, frames)
+    draw(u, w, h, frames)
     started = sys.clock.now_ms
     running = true
     while running
-        ev = ui.step(30)
+        ev = u.step(30)
         if sys.clock.now_ms - started > 90000
             sys.print("probe timeout: closing")
             running = false
@@ -65,7 +66,7 @@ rule main(sys)
             events = events + 1
             frames = frames + 1
             t0 = sys.clock.now_ms
-            draw(w, h, frames)
+            draw(u, w, h, frames)
             took = sys.clock.now_ms - t0
             total = total + took
             if took > slowest
@@ -75,7 +76,7 @@ rule main(sys)
                 sys.print(f"size {w} x {h}   last draw {took} ms")
             end
         else if ev.starts_with("rclick:")
-            sys.print(f"{ev} mods={ui.mods()}")
+            sys.print(f"{ev} mods={u.mods()}")
         end
     end
     avg = 0

@@ -11,6 +11,11 @@ data EmitCtx
     scopes [[Text]]
     loop_depths [Int]
     wide [Text]
+    blk_out {Text}
+    brk {Text}
+    cont {Text}
+    st_out {Text}
+    mpre Text
 end
 
 data HoistRes
@@ -359,6 +364,95 @@ rule _shape_defs(ctx EmitCtx, root Text) Text
     out
 end
 
+// The code for a call on a `ui.Ui` value (`u.rect(...)`): the window, drawing, clipboard and test-driving calls of the runtime. "" for an unknown call.
+rule _emit_ui_call(ctx EmitCtx, mname Text, args [Int]) Text
+    if mname == "open" and args.len == 3
+        return f"hua_ui_open({_emit_expr(ctx, args[0])}, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i)"
+    end
+    if mname == "step" and args.len == 1
+        return f"hua_ui_step(({_emit_expr(ctx, args[0])}).as.i)"
+    end
+    if mname == "clear" and args.len == 1
+        return f"(hua_ui_clear(({_emit_expr(ctx, args[0])}).as.i), hua_nothing())"
+    end
+    if mname == "rect" and args.len == 5
+        return f"(hua_ui_rect(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i, ({_emit_expr(ctx, args[3])}).as.i, ({_emit_expr(ctx, args[4])}).as.i), hua_nothing())"
+    end
+    if mname == "box" and args.len == 6
+        return f"(hua_ui_box(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i, ({_emit_expr(ctx, args[3])}).as.i, ({_emit_expr(ctx, args[4])}).as.i, ({_emit_expr(ctx, args[5])}).as.i), hua_nothing())"
+    end
+    if mname == "text" and args.len == 6
+        return f"(hua_ui_text(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i, ({_emit_expr(ctx, args[3])}).as.i, ({_emit_expr(ctx, args[4])}).as.i, {_emit_expr(ctx, args[5])}), hua_nothing())"
+    end
+    if mname == "glyph" and args.len == 5
+        return f"(hua_ui_glyph(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i, ({_emit_expr(ctx, args[3])}).as.i, {_emit_expr(ctx, args[4])}), hua_nothing())"
+    end
+    if mname == "resizable" and args.len == 0
+        return "(hua_ui_resizable(), hua_nothing())"
+    end
+    if mname == "present" and args.len == 0
+        return "(hua_ui_present(), hua_nothing())"
+    end
+    if mname == "copy" and args.len == 1
+        return f"hua_ui_copy({_emit_expr(ctx, args[0])})"
+    end
+    if mname == "clip_set" and args.len == 1
+        return f"hua_ui_copy({_emit_expr(ctx, args[0])})"
+    end
+    if mname == "clip_get" and args.len == 0
+        return "hua_ui_clip_get()"
+    end
+    if mname == "text_width" and args.len == 3
+        return f"hua_ui_text_width({_emit_expr(ctx, args[0])}, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.b)"
+    end
+    if mname == "font_metrics" and args.len == 2
+        return f"hua_ui_font_metrics(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.b)"
+    end
+    if mname == "text_fit" and args.len == 4
+        return f"hua_ui_text_fit({_emit_expr(ctx, args[0])}, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.b, ({_emit_expr(ctx, args[3])}).as.i)"
+    end
+    if mname == "draw_text" and args.len == 7
+        return f"(hua_ui_draw_text(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i, ({_emit_expr(ctx, args[3])}).as.i, ({_emit_expr(ctx, args[4])}).as.i, ({_emit_expr(ctx, args[5])}).as.b, {_emit_expr(ctx, args[6])}), hua_nothing())"
+    end
+    if mname == "fake_pixel" and args.len == 2
+        return f"hua_ui_fake_pixel(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i)"
+    end
+    if mname == "geometry" and args.len == 0
+        return "hua_ui_geometry()"
+    end
+    if mname == "screens" and args.len == 0
+        return "hua_ui_screens()"
+    end
+    if mname == "fit" and args.len == 4
+        return f"hua_ui_fit(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i, ({_emit_expr(ctx, args[3])}).as.i)"
+    end
+    if mname == "place" and args.len == 5
+        return f"hua_ui_place(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i, ({_emit_expr(ctx, args[3])}).as.i, ({_emit_expr(ctx, args[4])}).as.b)"
+    end
+    if mname == "win_open" and args.len == 3
+        return f"hua_ui_win_open({_emit_expr(ctx, args[0])}, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i)"
+    end
+    if mname == "win_close" and args.len == 1
+        return f"(hua_ui_win_close(({_emit_expr(ctx, args[0])}).as.i), hua_nothing())"
+    end
+    if mname == "target" and args.len == 1
+        return f"hua_ui_target(({_emit_expr(ctx, args[0])}).as.i)"
+    end
+    if mname == "mods" and args.len == 0
+        return "hua_int(hua_ui_mods())"
+    end
+    if mname == "fake_mods" and args.len == 1
+        return f"(hua_ui_fake_mods(({_emit_expr(ctx, args[0])}).as.i), hua_nothing())"
+    end
+    if mname == "fake_event" and args.len == 1
+        return f"(hua_ui_fake_event({_emit_expr(ctx, args[0])}), hua_nothing())"
+    end
+    if mname == "tick" and args.len == 1
+        return f"(hua_ui_tick(({_emit_expr(ctx, args[0])}).as.i), hua_nothing())"
+    end
+    ""
+end
+
 rule _shape_call(ctx EmitCtx, cfunc Text, arg Text, tname Text) Text
     defs = _shape_defs(ctx, tname)
     f"{cfunc}({arg}, \"{_esc_c(tname)}\", \"{_esc_c(ctx.mod_name)}\", \"{_esc_c(defs)}\")"
@@ -428,45 +522,6 @@ rule _count_ident(prog ast.ProgramAst, id Int, name Text) Int
     n
 end
 
-// For `x = rule(.., x, ..)`: the argument id whose reference can be moved into the callee.
-rule _move_arg(ctx EmitCtx, val Int, nm Text) Int
-    if nm == "_" or not (nm in ctx.locals) or val < 0 or val >= ctx.prog.exprs.len
-        return -1
-    end
-    when ctx.prog.exprs[val].kind
-        ast.ECall(callee, args, _) =>
-            cn = ctx.prog.exprs[callee]
-            when cn.kind
-                ast.EIdent(cname) =>
-                    if cname in ctx.locals
-                        return -1
-                    end
-                    is_rule = false
-                    each r from ctx.prog.rules
-                        if r.name == cname
-                            is_rule = true
-                        end
-                    end
-                    if not is_rule or _count_ident(ctx.prog, val, nm) != 1
-                        return -1
-                    end
-                    each a from args
-                        an = ctx.prog.exprs[a]
-                        when an.kind
-                            ast.EIdent(an_name) =>
-                                if an_name == nm and not ctx.hoisted.contains(a)
-                                    return a
-                                end
-                            _ => _ = 0
-                        end
-                    end
-                _ => _ = 0
-            end
-        _ => _ = 0
-    end
-    -1
-end
-
 rule _all_kids(prog ast.ProgramAst, id Int) [Int]
     kids = [Int]()
     if id < 0 or id >= prog.exprs.len
@@ -530,6 +585,41 @@ rule _all_kids(prog ast.ProgramAst, id Int) [Int]
     kids
 end
 
+// `v.or(default)` on an Option or Result: the base's expression id when `default` must run only if `v` is absent or failed, else -1.
+// A literal or a plain name is cheap and cannot fault, so it stays an ordinary argument.
+rule _lazy_or_base(prog ast.ProgramAst, id Int) Int
+    if id < 0 or id >= prog.exprs.len
+        return -1
+    end
+    when prog.exprs[id].kind
+        ast.ECall(callee, args, _) =>
+            if args.len != 1 or callee < 0 or args[0] < 0
+                return -1
+            end
+            when prog.exprs[callee].kind
+                ast.EField(b, fname) =>
+                    if fname != "or" or b < 0
+                        return -1
+                    end
+                    bt = prog.exprs[b].ty
+                    if bt.starts_with("StdMod:") or bt.starts_with("UserMod:") or bt == "json.Value"
+                        return -1
+                    end
+                    when prog.exprs[args[0]].kind
+                        ast.EIdent(_) => return -1
+                        ast.EInt(_) => return -1
+                        ast.EFloat(_) => return -1
+                        ast.EBool(_) => return -1
+                        ast.EStr(_) => return -1
+                        _ => return b
+                    end
+                _ => return -1
+            end
+        _ => return -1
+    end
+    -1
+end
+
 rule _has_call(prog ast.ProgramAst, id Int) Bool
     if id < 0 or id >= prog.exprs.len
         return false
@@ -567,6 +657,9 @@ end
 // Operands whose evaluation order the language fixes as left to right: f-string parts, list items,
 // call callee and arguments, and both sides of an arithmetic or comparison operator (not and/or).
 rule _order_kids(prog ast.ProgramAst, id Int) [Int]
+    if _lazy_or_base(prog, id) >= 0
+        return [Int]()
+    end
     when prog.exprs[id].kind
         ast.EFStr(_, _) => return _all_kids(prog, id)
         ast.EList(_) => return _all_kids(prog, id)
@@ -907,6 +1000,7 @@ rule _emit_ret(ctx EmitCtx, expr_c Text, indent Text, wrap_pass Bool) Text
     end
     out += _emit_drop_scopes(ctx.scopes, 0, indent + "    ")
     out += f"{indent}    hua_temp_sweep(_tm_fn);\n"
+    out += f"{indent}    hua_depth_leave();\n"
     out += f"{indent}    return hua_track(_ret);\n"
     out += f"{indent}}}\n"
     out
@@ -1071,6 +1165,23 @@ rule _hoist_expr_stmts(ctx EmitCtx, id Int, indent Text, allow_return Bool) Hois
             return HoistRes(pre, ctx)
         ast.ECall(callee, args, _) =>
             pre = ""
+            lazy_b = _lazy_or_base(ctx.prog, id)
+            if lazy_b >= 0 and _has_hoistable(ctx.prog, args[0])
+                subb = _hoist_expr_stmts(ctx, lazy_b, indent, allow_return)
+                ctx = subb.ctx
+                pre = subb.pre
+                pre += f"{indent}HuaVal _orr_{id} = hua_nothing();\n"
+                pre += f"{indent}if (hua_or_test({_emit_expr(ctx, lazy_b)})) {{\n"
+                pre += f"{indent}    _orr_{id} = hua_or_val();\n"
+                pre += f"{indent}}} else {{\n"
+                subd = _hoist_expr_stmts(ctx, args[0], indent + "    ", allow_return)
+                ctx = subd.ctx
+                pre += subd.pre
+                pre += f"{indent}    _orr_{id} = hua_clone({_emit_expr(ctx, args[0])});\n"
+                pre += f"{indent}}}\n"
+                ctx.hoisted[id] = f"_orr_{id}"
+                return HoistRes(pre, ctx)
+            end
             if not _is_type_ctor_call(ctx.prog, callee, args)
                 subc = _hoist_expr_stmts(ctx, callee, indent, allow_return)
                 ctx = subc.ctx
@@ -1342,6 +1453,15 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                         if fname == "dialogs"
                             return "hua_sys_dialogs()"
                         end
+                        if fname == "ui"
+                            return "hua_sys_ui()"
+                        end
+                        if fname == "net"
+                            return "hua_sys_net()"
+                        end
+                        if fname == "signals"
+                            return "hua_sys_signals()"
+                        end
                     end
                     if bname == "json" and fname == "Null" and not (bname in ctx.locals) and not ctx.mods.contains(bname)
                         return "hua_nothing()"
@@ -1607,6 +1727,42 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             if bname == "regex" and mname == "BadPattern" and args.len == 2
                                 return f"hua_data_of(\"regex.BadPattern\", 0LL, 2LL, \"pattern\", {_emit_expr(ctx, args[0])}, \"reason\", {_emit_expr(ctx, args[1])})"
                             end
+                            if bname == "http" and mname == "BadUrl" and args.len == 1
+                                return f"hua_data_of(\"http.BadUrl\", 0LL, 1LL, \"url\", {_emit_expr(ctx, args[0])})"
+                            end
+                            if bname == "http" and mname == "Unreachable" and args.len == 2
+                                return f"hua_data_of(\"http.Unreachable\", 1LL, 2LL, \"url\", {_emit_expr(ctx, args[0])}, \"reason\", {_emit_expr(ctx, args[1])})"
+                            end
+                            if bname == "http" and mname == "TimedOut" and args.len == 1
+                                return f"hua_data_of(\"http.TimedOut\", 2LL, 1LL, \"url\", {_emit_expr(ctx, args[0])})"
+                            end
+                            if bname == "http" and mname == "Tls" and args.len == 2
+                                return f"hua_data_of(\"http.Tls\", 3LL, 2LL, \"url\", {_emit_expr(ctx, args[0])}, \"reason\", {_emit_expr(ctx, args[1])})"
+                            end
+                            if bname == "net" and mname == "BadAddress" and args.len == 1
+                                return f"hua_data_of(\"net.BadAddress\", 0LL, 1LL, \"addr\", {_emit_expr(ctx, args[0])})"
+                            end
+                            if bname == "net" and mname == "Unreachable" and args.len == 2
+                                return f"hua_data_of(\"net.Unreachable\", 1LL, 2LL, \"addr\", {_emit_expr(ctx, args[0])}, \"reason\", {_emit_expr(ctx, args[1])})"
+                            end
+                            if bname == "net" and mname == "TimedOut" and args.len == 1
+                                return f"hua_data_of(\"net.TimedOut\", 2LL, 1LL, \"addr\", {_emit_expr(ctx, args[0])})"
+                            end
+                            if bname == "net" and mname == "Closed" and args.len == 1
+                                return f"hua_data_of(\"net.Closed\", 3LL, 1LL, \"addr\", {_emit_expr(ctx, args[0])})"
+                            end
+                            if bname == "net" and mname == "Failed" and args.len == 2
+                                return f"hua_data_of(\"net.Failed\", 4LL, 2LL, \"addr\", {_emit_expr(ctx, args[0])}, \"reason\", {_emit_expr(ctx, args[1])})"
+                            end
+                            if bname == "gzip" and mname == "BadData" and args.len == 1
+                                return f"hua_data_of(\"gzip.BadData\", 0LL, 1LL, \"reason\", {_emit_expr(ctx, args[0])})"
+                            end
+                            if bname == "gzip" and mname == "TooBig" and args.len == 1
+                                return f"hua_data_of(\"gzip.TooBig\", 1LL, 1LL, \"reason\", {_emit_expr(ctx, args[0])})"
+                            end
+                            if bname == "http" and mname == "Failed" and args.len == 2
+                                return f"hua_data_of(\"http.Failed\", 4LL, 2LL, \"url\", {_emit_expr(ctx, args[0])}, \"reason\", {_emit_expr(ctx, args[1])})"
+                            end
                             if bname == "ai" and mname == "fake"
                                 return f"hua_ai_fake({_emit_expr(ctx, args[0])})"
                             end
@@ -1659,89 +1815,8 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             if bname == "csv" and mname in ["emit", "emit_pretty"]
                                 return f"hua_csv_emit({_emit_expr(ctx, args[0])})"
                             end
-                            if bname == "ui" and mname == "open" and args.len == 3
-                                return f"hua_ui_open({_emit_expr(ctx, args[0])}, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i)"
-                            end
-                            if bname == "ui" and mname == "step" and args.len == 1
-                                return f"hua_ui_step(({_emit_expr(ctx, args[0])}).as.i)"
-                            end
-                            if bname == "ui" and mname == "clear" and args.len == 1
-                                return f"(hua_ui_clear(({_emit_expr(ctx, args[0])}).as.i), hua_nothing())"
-                            end
-                            if bname == "ui" and mname == "rect" and args.len == 5
-                                return f"(hua_ui_rect(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i, ({_emit_expr(ctx, args[3])}).as.i, ({_emit_expr(ctx, args[4])}).as.i), hua_nothing())"
-                            end
-                            if bname == "ui" and mname == "box" and args.len == 6
-                                return f"(hua_ui_box(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i, ({_emit_expr(ctx, args[3])}).as.i, ({_emit_expr(ctx, args[4])}).as.i, ({_emit_expr(ctx, args[5])}).as.i), hua_nothing())"
-                            end
-                            if bname == "ui" and mname == "text" and args.len == 6
-                                return f"(hua_ui_text(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i, ({_emit_expr(ctx, args[3])}).as.i, ({_emit_expr(ctx, args[4])}).as.i, {_emit_expr(ctx, args[5])}), hua_nothing())"
-                            end
-                            if bname == "ui" and mname == "glyph" and args.len == 5
-                                return f"(hua_ui_glyph(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i, ({_emit_expr(ctx, args[3])}).as.i, {_emit_expr(ctx, args[4])}), hua_nothing())"
-                            end
-                            if bname == "ui" and mname == "resizable" and args.len == 0
-                                return "(hua_ui_resizable(), hua_nothing())"
-                            end
-                            if bname == "ui" and mname == "present" and args.len == 0
-                                return "(hua_ui_present(), hua_nothing())"
-                            end
-                            if bname == "ui" and mname == "copy" and args.len == 1
-                                return f"hua_ui_copy({_emit_expr(ctx, args[0])})"
-                            end
-                            if bname == "ui" and mname == "clip_set" and args.len == 1
-                                return f"hua_ui_copy({_emit_expr(ctx, args[0])})"
-                            end
-                            if bname == "ui" and mname == "clip_get" and args.len == 0
-                                return "hua_ui_clip_get()"
-                            end
-                            if bname == "ui" and mname == "text_width" and args.len == 3
-                                return f"hua_ui_text_width({_emit_expr(ctx, args[0])}, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.b)"
-                            end
-                            if bname == "ui" and mname == "font_metrics" and args.len == 2
-                                return f"hua_ui_font_metrics(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.b)"
-                            end
-                            if bname == "ui" and mname == "text_fit" and args.len == 4
-                                return f"hua_ui_text_fit({_emit_expr(ctx, args[0])}, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.b, ({_emit_expr(ctx, args[3])}).as.i)"
-                            end
-                            if bname == "ui" and mname == "draw_text" and args.len == 7
-                                return f"(hua_ui_draw_text(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i, ({_emit_expr(ctx, args[3])}).as.i, ({_emit_expr(ctx, args[4])}).as.i, ({_emit_expr(ctx, args[5])}).as.b, {_emit_expr(ctx, args[6])}), hua_nothing())"
-                            end
-                            if bname == "ui" and mname == "fake_pixel" and args.len == 2
-                                return f"hua_ui_fake_pixel(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i)"
-                            end
-                            if bname == "ui" and mname == "geometry" and args.len == 0
-                                return "hua_ui_geometry()"
-                            end
-                            if bname == "ui" and mname == "screens" and args.len == 0
-                                return "hua_ui_screens()"
-                            end
-                            if bname == "ui" and mname == "fit" and args.len == 4
-                                return f"hua_ui_fit(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i, ({_emit_expr(ctx, args[3])}).as.i)"
-                            end
-                            if bname == "ui" and mname == "place" and args.len == 5
-                                return f"hua_ui_place(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i, ({_emit_expr(ctx, args[3])}).as.i, ({_emit_expr(ctx, args[4])}).as.b)"
-                            end
                             if bname == "ui" and mname == "fake" and args.len == 1
-                                return f"(hua_ui_fake({_emit_expr(ctx, args[0])}), hua_nothing())"
-                            end
-                            if bname == "ui" and mname == "win_open" and args.len == 3
-                                return f"hua_ui_win_open({_emit_expr(ctx, args[0])}, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i)"
-                            end
-                            if bname == "ui" and mname == "win_close" and args.len == 1
-                                return f"(hua_ui_win_close(({_emit_expr(ctx, args[0])}).as.i), hua_nothing())"
-                            end
-                            if bname == "ui" and mname == "target" and args.len == 1
-                                return f"hua_ui_target(({_emit_expr(ctx, args[0])}).as.i)"
-                            end
-                            if bname == "ui" and mname == "mods" and args.len == 0
-                                return "hua_int(hua_ui_mods())"
-                            end
-                            if bname == "ui" and mname == "fake_mods" and args.len == 1
-                                return f"(hua_ui_fake_mods(({_emit_expr(ctx, args[0])}).as.i), hua_nothing())"
-                            end
-                            if bname == "ui" and mname == "fake_event" and args.len == 1
-                                return f"(hua_ui_fake_event({_emit_expr(ctx, args[0])}), hua_nothing())"
+                                return f"hua_ui_fake_cap({_emit_expr(ctx, args[0])})"
                             end
                             if bname == "http" and mname == "fake" and args.len == 1
                                 return f"hua_http_fake({_emit_expr(ctx, args[0])})"
@@ -1749,17 +1824,26 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             if bname == "proc" and mname == "fake" and args.len == 1
                                 return f"hua_proc_fake({_emit_expr(ctx, args[0])})"
                             end
+                            if bname == "net" and mname == "fake" and args.len == 0
+                                return "hua_net_fake()"
+                            end
+                            if bname == "signal" and mname == "fake" and args.len == 0
+                                return "hua_signal_fake()"
+                            end
                             if bname == "jobs" and mname == "fake" and args.len == 1
                                 return f"hua_jobs_fake({_emit_expr(ctx, args[0])})"
                             end
                             if bname == "dialogs" and mname == "fake" and args.len == 1
                                 return f"hua_dialogs_fake({_emit_expr(ctx, args[0])})"
                             end
-                            if bname == "ui" and mname == "tick" and args.len == 1
-                                return f"(hua_ui_tick(({_emit_expr(ctx, args[0])}).as.i), hua_nothing())"
-                            end
                             if bname == "base64" and mname in ["encode", "decode", "decode_bytes"] and args.len == 1
                                 return f"hua_base64_{mname}({_emit_expr(ctx, args[0])})"
+                            end
+                            if bname == "gzip" and mname == "pack" and args.len == 1
+                                return f"hua_gzip_pack({_emit_expr(ctx, args[0])})"
+                            end
+                            if bname == "gzip" and mname == "unpack" and args.len == 2
+                                return f"hua_gzip_unpack({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                             end
                             if bname == "math" and mname in ["pow", "sqrt", "exp", "log", "log10", "log2", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "floor", "ceil", "round", "abs", "abs_int", "min_f", "max_f", "min_i", "max_i", "clamp_f", "clamp_i", "pi", "e"]
                                 margs = [Text]()
@@ -1769,8 +1853,11 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                                 margs_txt = margs.join(", ")
                                 return f"hua_math_{mname}({margs_txt})"
                             end
-                            if bname == "hash" and mname in ["sha1", "sha256", "sha512"] and args.len == 1
+                            if bname == "hash" and mname in ["sha1", "sha256", "sha512", "sha1_raw", "sha256_raw", "sha512_raw"] and args.len == 1
                                 return f"hua_hash_{mname}({_emit_expr(ctx, args[0])})"
+                            end
+                            if bname == "hash" and mname in ["hmac_sha256", "hmac_sha256_raw"] and args.len == 2
+                                return f"hua_hash_{mname}({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                             end
                             if bname == "regex" and mname == "matches" and args.len == 2
                                 return f"hua_regex_matches({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
@@ -1840,12 +1927,54 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             return f"hua_bytes_concat({be}, {_emit_expr(ctx, args[0])})"
                         end
                     end
+                    if mname == "write" and args.len == 2 and ctx.prog.exprs[base_id].ty == "proc.Runner"
+                        return f"hua_proc_write({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                    end
+                    if ctx.prog.exprs[base_id].ty == "net.Net"
+                        if mname in ["listen", "local_port", "peer", "close", "udp_bind"] and args.len == 1
+                            return f"hua_net_{mname}({be}, {_emit_expr(ctx, args[0])})"
+                        end
+                        if mname in ["accept", "connect", "write", "wait"] and args.len == 2
+                            return f"hua_net_{mname}({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                        end
+                        if mname in ["read", "udp_send", "udp_recv"] and args.len == 3
+                            return f"hua_net_{mname}({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])})"
+                        end
+                    end
+                    if ctx.prog.exprs[base_id].ty == "signal.Watch"
+                        if mname in ["requested", "reason"] and args.len == 0
+                            return f"hua_signal_{mname}({be})"
+                        end
+                        if mname in ["wait", "trigger"] and args.len == 1
+                            return f"(hua_signal_{mname}({be}, {_emit_expr(ctx, args[0])}))"
+                        end
+                    end
+                    if ctx.prog.exprs[base_id].ty in ["fs.Files", "fs.Read"]
+                        if mname == "open" and args.len == 1
+                            return f"hua_cap_open({be}, {_emit_expr(ctx, args[0])})"
+                        end
+                        if mname == "read_chunk" and args.len == 2
+                            return f"hua_cap_read_chunk({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                        end
+                        if mname == "read_line" and args.len == 1
+                            return f"hua_cap_read_line({be}, {_emit_expr(ctx, args[0])})"
+                        end
+                        if mname == "close" and args.len == 1
+                            return f"hua_cap_close_file({be}, {_emit_expr(ctx, args[0])})"
+                        end
+                    end
                     if ctx.prog.exprs[base_id].ty == "jobs.Runner"
                         if mname == "copy" and args.len == 2
                             return f"hua_jobs_copy({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                         end
                         if mname in ["read", "state", "cancel", "close"] and args.len == 1
                             return f"hua_jobs_{mname}({be}, {_emit_expr(ctx, args[0])})"
+                        end
+                    end
+                    if ctx.prog.exprs[base_id].ty == "ui.Ui"
+                        ui_code = _emit_ui_call(ctx, mname, args)
+                        if ui_code != ""
+                            return f"((void)({be}), {ui_code})"
                         end
                     end
                     if ctx.prog.exprs[base_id].ty == "dialogs.Picker"
@@ -1925,6 +2054,12 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     if mname == "move" and args.len == 2
                         return f"hua_cap_move({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                     end
+                    if mname == "copy" and args.len == 2 and ctx.prog.exprs[base_id].ty in ["System", "fs.Files"]
+                        return f"hua_cap_copy({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                    end
+                    if mname == "info" and args.len == 1 and ctx.prog.exprs[base_id].ty in ["System", "fs.Files", "fs.Read"]
+                        return f"hua_cap_info({be}, {_emit_expr(ctx, args[0])})"
+                    end
                     if mname == "replace" and args.len == 2 and (ctx.prog.exprs[base_id].ty == "fs.Files" or ctx.prog.exprs[base_id].ty == "System")
                         return f"hua_cap_replace({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                     end
@@ -1955,10 +2090,16 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     if mname == "run" and args.len == 1
                         return f"hua_proc_run({be}, {_emit_expr(ctx, args[0])})"
                     end
+                    if mname == "start_rw" and args.len == 3 and ctx.prog.exprs[base_id].ty == "proc.Runner"
+                        return f"hua_proc_start_rw({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])})"
+                    end
+                    if mname == "close_input" and args.len == 1 and ctx.prog.exprs[base_id].ty == "proc.Runner"
+                        return f"hua_proc_close_input({be}, {_emit_expr(ctx, args[0])})"
+                    end
                     if mname == "start" and args.len == 3 and ctx.prog.exprs[base_id].ty == "proc.Runner"
                         return f"hua_proc_start({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])})"
                     end
-                    if mname in ["poll", "state", "kill", "close"] and args.len == 1 and ctx.prog.exprs[base_id].ty == "proc.Runner"
+                    if mname in ["poll", "state", "kill", "close", "read_line", "wait"] and args.len == 1 and ctx.prog.exprs[base_id].ty == "proc.Runner"
                         return f"hua_proc_{mname}({be}, {_emit_expr(ctx, args[0])})"
                     end
                     if mname == "run_args" and args.len == 3
@@ -2053,6 +2194,9 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                         return f"hua_any_get({be}, {_emit_expr(ctx, args[0])})"
                     end
                     if mname == "or" and args.len == 1
+                        if _lazy_or_base(ctx.prog, id) >= 0
+                            return f"(hua_or_test({be}) ? hua_or_val() : {_emit_expr(ctx, args[0])})"
+                        end
                         return f"hua_any_or({be}, {_emit_expr(ctx, args[0])})"
                     end
                     if mname == "or_err" and args.len == 1
@@ -2180,18 +2324,467 @@ data StmtEmit
     ctx EmitCtx
 end
 
+// ---- Liveness: which variables are still read after a statement. A variable that is dead after a call can be moved into the callee,
+// so the callee holds the only reference and changes the value in place instead of copying it. A live set holds `x` (the whole variable is
+// read later) and `x.f` (only that field of a record variable is read later).
+
+// Names read by an expression: `x` for a variable, `x.f` for a field of a record variable.
+rule _uses_of(ctx EmitCtx, id Int) [Text]
+    names = [Text]()
+    if id < 0 or id >= ctx.prog.exprs.len
+        return names
+    end
+    when ctx.prog.exprs[id].kind
+        ast.EIdent(nm) =>
+            names.add(nm)
+        ast.EField(base, fname) =>
+            if base < 0
+                return names
+            end
+            bn = ctx.prog.exprs[base]
+            when bn.kind
+                ast.EIdent(bnm) =>
+                    if _has_data_field(ctx, bn.ty, fname)
+                        names.add(f"{bnm}.{fname}")
+                    else
+                        names.add(bnm)
+                    end
+                _ => names = _uses_of(ctx, base)
+            end
+        ast.ECall(callee, args, _) =>
+            // the callee counts too: `out.printed.join(..)` reads `out` (_all_kids leaves the callee out unless it holds a call)
+            names = _uses_of(ctx, callee)
+            each a from args
+                names = names.concat(_uses_of(ctx, a))
+            end
+        _ =>
+            each k from _all_kids(ctx.prog, id)
+                names = names.concat(_uses_of(ctx, k))
+            end
+    end
+    names
+end
+
+// The variable a place (`x`, `x.f`, `x[i].f`) is rooted in, plus everything read inside it: assigning into a place reads the whole root.
+rule _place_uses(ctx EmitCtx, id Int) [Text]
+    names = [Text]()
+    if id < 0 or id >= ctx.prog.exprs.len
+        return names
+    end
+    when ctx.prog.exprs[id].kind
+        ast.EIdent(nm) => names.add(nm)
+        ast.EField(base, _) => names = _place_uses(ctx, base)
+        ast.EIndex(base, idx) =>
+            names = _place_uses(ctx, base)
+            names = names.concat(_uses_of(ctx, idx))
+        _ => names = _uses_of(ctx, id)
+    end
+    names
+end
+
+rule _kill(live {Text}, name Text) {Text}
+    kept = {Text}()
+    pre = name + "."
+    each n from live
+        if n != name and not n.starts_with(pre)
+            kept.add(n)
+        end
+    end
+    kept
+end
+
+// Variables live before a block whose end has `out` live.
+rule _live_block(ctx EmitCtx, body [Int], out {Text}) {Text}
+    cur = out
+    i = body.len - 1
+    while i >= 0
+        cur = _live_stmt(ctx, body[i], cur)
+        i -= 1
+    end
+    cur
+end
+
+// The live set at the top of a `while` (or `each`) loop: the loop may run again, so it is found by repeating until nothing is added.
+rule _live_loop(ctx EmitCtx, head_uses {Text}, body [Int], out {Text}, loop_var Text) {Text}
+    head = out.union(head_uses)
+    n = 0
+    while n < 12
+        lctx = ctx
+        lctx.brk = out
+        lctx.cont = head
+        inner = _live_block(lctx, body, head)
+        if loop_var != ""
+            inner = _kill(inner, loop_var)
+        end
+        grown = head.union(inner)
+        if grown == head
+            break
+        end
+        head = grown
+        n += 1
+    end
+    head
+end
+
+// Variables live before statement `sid` when `out` is live after it (ctx.brk and ctx.cont say what `break` and `continue` reach).
+rule _live_stmt(ctx EmitCtx, sid Int, out {Text}) {Text}
+    if sid < 0 or sid >= ctx.prog.stmts.len
+        return out
+    end
+    when ctx.prog.stmts[sid].kind
+        ast.SAssign(target, op, val) =>
+            vu = _uses_of(ctx, val).to_set
+            when ctx.prog.exprs[target].kind
+                ast.EIdent(x) =>
+                    if op == "="
+                        return _kill(out, x).union(vu)
+                    end
+                    r = out.union(vu)
+                    r.add(x)
+                    return r
+                _ => return out.union(vu).union(_place_uses(ctx, target).to_set)
+            end
+        ast.SExpr(e) => return out.union(_uses_of(ctx, e).to_set)
+        ast.SReturn(e) => return _uses_of(ctx, e).to_set
+        ast.SBreak => return ctx.brk
+        ast.SContinue => return ctx.cont
+        ast.SIf(conds, branches, else_body) =>
+            rest = out
+            if else_body.len > 0
+                rest = _live_block(ctx, else_body, out)
+            end
+            i = conds.len - 1
+            while i >= 0
+                bin = _live_block(ctx, branches[i], out)
+                rest = _uses_of(ctx, conds[i]).to_set.union(bin).union(rest)
+                i -= 1
+            end
+            return rest
+        ast.SWhile(cond, body) => return _live_loop(ctx, _uses_of(ctx, cond).to_set, body, out, "")
+        ast.SEach(vname, iter, body) => return _uses_of(ctx, iter).to_set.union(_live_loop(ctx, {Text}(), body, out, vname))
+        ast.SWhen(head, arms) =>
+            res = out.union(_uses_of(ctx, head).to_set)
+            each arm from arms
+                ain = _live_block(ctx, arm.body, out)
+                each bn from arm.pat_binds
+                    ain = _kill(ain, bn)
+                end
+                res = res.union(ain)
+            end
+            return res
+    end
+    out
+end
+
+// Is `nm` not read again after this statement (`out`)? A whole variable needs neither `nm` nor any `nm.f` live.
+rule _dead_in(out {Text}, nm Text) Bool
+    pre = nm + "."
+    each n from out
+        if n == nm or n.starts_with(pre)
+            return false
+        end
+    end
+    true
+end
+
+// The rule a call goes to when it is a call of a rule written in this program (this module or a used one); "" otherwise.
+rule _user_rule_callee(ctx EmitCtx, callee Int) Text
+    if callee < 0 or callee >= ctx.prog.exprs.len
+        return ""
+    end
+    when ctx.prog.exprs[callee].kind
+        ast.EIdent(cname) =>
+            if cname in ctx.locals
+                return ""
+            end
+            each r from ctx.prog.rules
+                if r.name == cname
+                    return cname
+                end
+            end
+        ast.EField(fb, fnm) =>
+            if fb >= 0 and ctx.prog.exprs[fb].ty.starts_with("UserMod:")
+                mname = ctx.prog.exprs[fb].ty.after("UserMod:")
+                if ctx.mods.contains(mname)
+                    each mr from ctx.mods[mname].rules
+                        if mr.name == fnm
+                            return fnm
+                        end
+                    end
+                end
+            end
+        _ => return ""
+    end
+    ""
+end
+
+// Marks (in ctx.hoisted) each argument of a call to a rule of this program that is a plain variable, is read nowhere else in the
+// statement and is not read after it: that argument is moved into the callee. `stmt_ids` are the statement's expression roots;
+// `target` is the variable the statement assigns ("" when it assigns none): reading it just before it is overwritten is not a later read.
+rule _plan_moves(ctx EmitCtx, roots [Int], target Text, indent Text) EmitCtx
+    each root from roots
+        ctx = _plan_moves_in(ctx, root, roots, target, indent)
+    end
+    ctx
+end
+
+rule _plan_moves_in(ctx EmitCtx, id Int, roots [Int], target Text, indent Text) EmitCtx
+    if id < 0 or id >= ctx.prog.exprs.len
+        return ctx
+    end
+    when ctx.prog.exprs[id].kind
+        ast.ECall(callee, args, _) =>
+            if _user_rule_callee(ctx, callee) != ""
+                each a from args
+                    when ctx.prog.exprs[a].kind
+                        ast.EIdent(an) =>
+                            if an in ctx.locals and an != "_" and not ctx.hoisted.contains(a)
+                                total = 0
+                                each rt from roots
+                                    total += _count_ident(ctx.prog, rt, an)
+                                end
+                                // other reads of the variable are fine when they are the other arguments of this call and
+                                // are plain reads: they are taken into temporaries first, then the variable moves
+                                sibs = [Int]()
+                                covered = 1
+                                if total > 1
+                                    each sb from args
+                                        sc = _count_ident(ctx.prog, sb, an)
+                                        if sb != a and sc > 0 and not _has_call(ctx.prog, sb) and not _has_hoistable(ctx.prog, sb) and not ctx.hoisted.contains(sb)
+                                            sibs.add(sb)
+                                            covered += sc
+                                        end
+                                    end
+                                end
+                                if total == covered and (an == target or _dead_in(ctx.st_out, an))
+                                    each sb2 from sibs
+                                        ctx.mpre += f"{indent}HuaVal _mv_{sb2} = hua_clone({_emit_expr(ctx, sb2)});\n"
+                                        ctx.hoisted[sb2] = f"_mv_{sb2}"
+                                    end
+                                    ctx.hoisted[a] = f"hua_move(&v_{an})"
+                                end
+                            end
+                        ast.EField(fb, ffn) =>
+                            // `f(sp.p)`: the field moves out of `sp` when nothing else reads `sp` or that field afterwards
+                            if fb >= 0 and not ctx.hoisted.contains(a)
+                                when ctx.prog.exprs[fb].kind
+                                    ast.EIdent(bn) =>
+                                        if bn in ctx.locals and bn != target and _has_data_field(ctx, ctx.prog.exprs[fb].ty, ffn) and not (bn in ctx.st_out) and not (f"{bn}.{ffn}" in ctx.st_out)
+                                            seen = [Text]()
+                                            each rt2 from roots
+                                                seen = seen.concat(_uses_of(ctx, rt2))
+                                            end
+                                            if seen.count(bn) == 0 and seen.count(f"{bn}.{ffn}") == 1
+                                                ctx.hoisted[a] = f"hua_take_field_arg(&v_{bn}, \"{ffn}\")"
+                                            end
+                                        end
+                                    _ => _ = 0
+                                end
+                            end
+                        _ => _ = 0
+                    end
+                end
+            end
+        _ => _ = 0
+    end
+    each k from _all_kids(ctx.prog, id)
+        ctx = _plan_moves_in(ctx, k, roots, target, indent)
+    end
+    ctx
+end
+
+// Two places written the same way: `x`, `x.f`, `x[3]`, `x[i]`, `x["k"]` (an index must be a plain literal or name).
+rule _same_place(prog ast.ProgramAst, a Int, b Int) Bool
+    if a < 0 or b < 0 or a >= prog.exprs.len or b >= prog.exprs.len
+        return false
+    end
+    when prog.exprs[a].kind
+        ast.EIdent(n1) =>
+            when prog.exprs[b].kind
+                ast.EIdent(n2) => return n1 == n2
+                _ => return false
+            end
+        ast.EField(b1, f1) =>
+            when prog.exprs[b].kind
+                ast.EField(b2, f2) => return f1 == f2 and _same_place(prog, b1, b2)
+                _ => return false
+            end
+        ast.EIndex(b1, i1) =>
+            if not _same_place(prog, b1, _index_base(prog, b)) or _index_base(prog, b) < 0
+                return false
+            end
+            return _same_index(prog, i1, _index_of(prog, b))
+        _ => return false
+    end
+    false
+end
+
+rule _index_base(prog ast.ProgramAst, id Int) Int
+    when prog.exprs[id].kind
+        ast.EIndex(b, _) => return b
+        _ => return -1
+    end
+    -1
+end
+
+rule _index_of(prog ast.ProgramAst, id Int) Int
+    when prog.exprs[id].kind
+        ast.EIndex(_, i) => return i
+        _ => return -1
+    end
+    -1
+end
+
+rule _same_index(prog ast.ProgramAst, a Int, b Int) Bool
+    if a < 0 or b < 0
+        return false
+    end
+    when prog.exprs[a].kind
+        ast.EInt(v1) =>
+            when prog.exprs[b].kind
+                ast.EInt(v2) => return v1 == v2
+                _ => return false
+            end
+        ast.EStr(v1) =>
+            when prog.exprs[b].kind
+                ast.EStr(v2) => return v1 == v2
+                _ => return false
+            end
+        ast.EIdent(v1) =>
+            when prog.exprs[b].kind
+                ast.EIdent(v2) => return v1 == v2
+                _ => return false
+            end
+        _ => return false
+    end
+    false
+end
+
+// The variable a place is rooted in ("" when it is not rooted in a plain variable).
+rule _place_root(prog ast.ProgramAst, id Int) Text
+    if id < 0 or id >= prog.exprs.len
+        return ""
+    end
+    when prog.exprs[id].kind
+        ast.EIdent(n) => return n
+        ast.EField(b, _) => return _place_root(prog, b)
+        ast.EIndex(b, _) => return _place_root(prog, b)
+        _ => return ""
+    end
+    ""
+end
+
+// `xs[i] = f(xs[i], ..)` / `s.f = f(s.f, ..)`: the argument id that reads the very place being assigned, which then moves out of the
+// place into the call (the place holds Nothing meanwhile), so a callee that changes it works in place. -1 when the form does not fit.
+rule _take_slot_arg(ctx EmitCtx, target Int, op Text, val Int) Int
+    if op != "=" or val < 0 or target < 0
+        return -1
+    end
+    root = _place_root(ctx.prog, target)
+    if root == "" or not (root in ctx.locals)
+        return -1
+    end
+    when ctx.prog.exprs[target].kind
+        ast.EIndex(tb, _) =>
+            tt = ctx.prog.exprs[tb].ty
+            if not (tt.starts_with("[") or _is_map(tt))
+                return -1
+            end
+        ast.EField(_, _) => _ = 0
+        _ => return -1
+    end
+    if _has_hoistable(ctx.prog, val)
+        return -1
+    end
+    when ctx.prog.exprs[val].kind
+        ast.ECall(callee, args, _) =>
+            if _user_rule_callee(ctx, callee) == ""
+                return -1
+            end
+            each a from args
+                if not ctx.hoisted.contains(a) and _same_place(ctx.prog, a, target) and _count_ident(ctx.prog, val, root) == _count_ident(ctx.prog, a, root)
+                    return a
+                end
+            end
+        _ => return -1
+    end
+    -1
+end
+
+// `p = sp.p`: when `sp` is not read as a whole later and `sp.p` is not read later, the field moves out of `sp` instead of being copied.
+rule _plan_take_field(ctx EmitCtx, val Int, target Text) EmitCtx
+    if val < 0 or val >= ctx.prog.exprs.len
+        return ctx
+    end
+    when ctx.prog.exprs[val].kind
+        ast.EField(vb, vf) =>
+            if vb < 0
+                return ctx
+            end
+            when ctx.prog.exprs[vb].kind
+                ast.EIdent(bv) =>
+                    if bv in ctx.locals and bv != target and _has_data_field(ctx, ctx.prog.exprs[vb].ty, vf) and not (bv in ctx.st_out) and not (f"{bv}.{vf}" in ctx.st_out) and not ctx.hoisted.contains(val)
+                        ctx.hoisted[val] = f"hua_take_field(&v_{bv}, \"{vf}\")"
+                    end
+                _ => _ = 0
+            end
+        _ => _ = 0
+    end
+    ctx
+end
+
 rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
     out = ""
+    // what is still read after each statement of this block (found from the end), used to move dead variables into calls
+    outs_rev = [{Text}]()
+    live_cur = ctx.blk_out
+    li = body.len - 1
+    while li >= 0
+        outs_rev.add(live_cur)
+        live_cur = _live_stmt(ctx, body[li], live_cur)
+        li -= 1
+    end
     each idx from 0..body.len
         sid = body[idx]
         if sid < 0 or sid >= ctx.prog.stmts.len
             continue
         end
         st = ctx.prog.stmts[sid]
+        ctx.st_out = outs_rev[body.len - 1 - idx]
         last = is_tail and idx == body.len - 1
+        // a statement that leaves the rule reads nothing afterwards
+        when st.kind
+            ast.SReturn(_) => ctx.st_out = {Text}()
+            ast.SExpr(_) =>
+                if last
+                    ctx.st_out = {Text}()
+                end
+            _ => _ = 0
+        end
         when st.kind
             ast.SAssign(target, op, val) =>
                 out += f"{indent}size_t _tm_s_{sid} = hua_temp_mark();\n"
+                mroots = [val]
+                mtarget = ""
+                when ctx.prog.exprs[target].kind
+                    ast.EIdent(tnm0) =>
+                        if op == "="
+                            mtarget = tnm0
+                        else
+                            mroots.add(target)
+                        end
+                    _ => mroots.add(target)
+                end
+                ctx = _plan_moves(ctx, mroots, mtarget, indent)
+                tk = _take_slot_arg(ctx, target, op, val)
+                if tk >= 0
+                    ctx.hoisted[tk] = "hua_take_slot(_tp)"
+                end
+                out += ctx.mpre
+                ctx.mpre = ""
+                if mtarget != ""
+                    ctx = _plan_take_field(ctx, val, mtarget)
+                end
                 hrt = HoistRes("", ctx)
                 when ctx.prog.exprs[target].kind
                     ast.EIndex(_, _) => hrt = HoistRes("", ctx)
@@ -2206,16 +2799,6 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                 out += tix_h.pre
                 out += hrv.pre
                 tn = ctx.prog.exprs[target]
-                when tn.kind
-                    ast.EIdent(mvn) =>
-                        if op == "="
-                            mvid = _move_arg(ctx, val, mvn)
-                            if mvid >= 0
-                                ctx.hoisted[mvid] = f"hua_move(&v_{mvn})"
-                            end
-                        end
-                    _ => _ = 0
-                end
                 ve = _emit_expr(ctx, val)
                 if op == "="
                     ve = _checked(ctx, val, tn.ty, ve)
@@ -2235,7 +2818,7 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                                 out += f"{indent}HuaVal v_{nm} = hua_own({ve});\n"
                             end
                         else if op == "+="
-                            out += f"{indent}{{ HuaVal _nv = {ve}; if (v_{nm}.tag == HUA_INT && _nv.tag == HUA_INT) hua_set(&v_{nm}, hua_int(hua_iadd(v_{nm}.as.i, _nv.as.i))); else if (v_{nm}.tag == HUA_TEXT) hua_set(&v_{nm}, hua_text_cat(v_{nm}, _nv)); else hua_set(&v_{nm}, hua_float(hua_as_float(v_{nm}) + hua_as_float(_nv))); }}\n"
+                            out += f"{indent}{{ HuaVal _nv = {ve}; if (v_{nm}.tag == HUA_INT && _nv.tag == HUA_INT) hua_set(&v_{nm}, hua_int(hua_iadd(v_{nm}.as.i, _nv.as.i))); else if (v_{nm}.tag == HUA_TEXT) hua_text_append(&v_{nm}, _nv); else hua_set(&v_{nm}, hua_float(hua_as_float(v_{nm}) + hua_as_float(_nv))); }}\n"
                         else if op == "-="
                             out += f"{indent}{{ HuaVal _nv = {ve}; if (v_{nm}.tag == HUA_INT && _nv.tag == HUA_INT) hua_set(&v_{nm}, hua_int(hua_isub(v_{nm}.as.i, _nv.as.i))); else hua_set(&v_{nm}, hua_float(hua_as_float(v_{nm}) - hua_as_float(_nv))); }}\n"
                         else if op == "*="
@@ -2246,10 +2829,12 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                     ast.EField(_, _) =>
                         fp = _emit_lval_ptr(ctx, target)
                         if fp != ""
-                            if op == "="
+                            if op == "=" and tk >= 0
+                                out += f"{indent}{{ HuaVal* _tp = {fp}; HuaVal _nv = hua_clone({ve}); hua_set(_tp, _nv); }}\n"
+                            else if op == "="
                                 out += f"{indent}{{ HuaVal _nv = hua_clone({ve}); HuaVal* _lp = {fp}; hua_set(_lp, _nv); }}\n"
                             else if op == "+="
-                                out += f"{indent}{{ HuaVal _nv = {ve}; HuaVal* _lp = {fp}; if (_lp->tag == HUA_INT && _nv.tag == HUA_INT) hua_set(_lp, hua_int(hua_iadd(_lp->as.i, _nv.as.i))); else if (_lp->tag == HUA_TEXT) hua_set(_lp, hua_text_cat(*_lp, _nv)); else hua_set(_lp, hua_float(hua_as_float(*_lp) + hua_as_float(_nv))); }}\n"
+                                out += f"{indent}{{ HuaVal _nv = {ve}; HuaVal* _lp = {fp}; if (_lp->tag == HUA_INT && _nv.tag == HUA_INT) hua_set(_lp, hua_int(hua_iadd(_lp->as.i, _nv.as.i))); else if (_lp->tag == HUA_TEXT) hua_text_append(_lp, _nv); else hua_set(_lp, hua_float(hua_as_float(*_lp) + hua_as_float(_nv))); }}\n"
                             else if op == "-="
                                 out += f"{indent}{{ HuaVal _nv = {ve}; HuaVal* _lp = {fp}; if (_lp->tag == HUA_INT && _nv.tag == HUA_INT) hua_set(_lp, hua_int(hua_isub(_lp->as.i, _nv.as.i))); else hua_set(_lp, hua_float(hua_as_float(*_lp) - hua_as_float(_nv))); }}\n"
                             else if op == "*="
@@ -2262,7 +2847,9 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                         bp = _emit_lval_ptr(ctx, base_id)
                         if bp != ""
                             ie = _emit_expr(ctx, idx_id)
-                            if op == "="
+                            if op == "=" and tk >= 0
+                                out += f"{indent}{{ HuaVal* _tp = {_emit_lval_ptr(ctx, target)}; HuaVal _rv = hua_clone({ve}); hua_set(_tp, _rv); }}\n"
+                            else if op == "="
                                 out += f"{indent}{{ HuaVal _rv = hua_clone({ve}); hua_index_set_ptr({bp}, {ie}, _rv); }}\n"
                             else if op in ["+=", "-=", "*=", "/="]
                                 out += f"{indent}{{ HuaVal _rv = {ve}; hua_index_op_assign_ptr({bp}, {ie}, \"{op}\", _rv); }}\n"
@@ -2275,12 +2862,16 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                 if ex < 0
                     out += _emit_drop_scopes(ctx.scopes, 0, indent)
                     out += f"{indent}hua_temp_sweep(_tm_fn);\n"
+                    out += f"{indent}hua_depth_leave();\n"
                     if ctx.has_err and ctx.ret_ty == "Nothing"
                         out += f"{indent}return hua_pass(hua_nothing());\n"
                     else
                         out += f"{indent}return hua_nothing();\n"
                     end
                 else
+                    ctx = _plan_moves(ctx, [ex], "", indent)
+                    out += ctx.mpre
+                    ctx.mpre = ""
                     hr = _hoist_expr_stmts(ctx, ex, indent, true)
                     ctx = hr.ctx
                     out += hr.pre
@@ -2300,6 +2891,9 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                 end
                 out += f"{indent}continue;\n"
             ast.SExpr(ex) =>
+                ctx = _plan_moves(ctx, [ex], "", indent)
+                out += ctx.mpre
+                ctx.mpre = ""
                 if last
                     hr = _hoist_expr_stmts(ctx, ex, indent, true)
                     ctx = hr.ctx
@@ -2362,6 +2956,7 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                         out += f"{cur_indent}if (_c_{sid}_{bi}) {{\n"
                     end
                     bctx = hrc.ctx
+                    bctx.blk_out = ctx.st_out
                     bctx.scopes.add([Text]())
                     sub = _emit_block(bctx, branches[bi], cur_indent + "    ", last)
                     out += sub.code
@@ -2381,6 +2976,7 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                         out += f"{cur_indent}else {{\n"
                     end
                     ectx = ctx
+                    ectx.blk_out = ctx.st_out
                     ectx.scopes.add([Text]())
                     sub = _emit_block(ectx, else_body, cur_indent + "    ", last)
                     out += sub.code
@@ -2405,6 +3001,10 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                 out += f"{indent}    hua_temp_sweep(_tm_w_{sid});\n"
                 out += f"{indent}    if (!_wc_{sid}) break;\n"
                 wctx = hrw.ctx
+                w_head = _live_loop(ctx, _uses_of(ctx, cond).to_set, b, ctx.st_out, "")
+                wctx.blk_out = w_head
+                wctx.brk = ctx.st_out
+                wctx.cont = w_head
                 wctx.scopes.add([Text]())
                 wctx.loop_depths.add(wctx.scopes.len - 1)
                 sub = _emit_block(wctx, b, indent + "    ", false)
@@ -2440,6 +3040,10 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                     out += f"{indent}        hua_temp_sweep(_tm_i_{sid});\n"
                 end
                 inner_ctx = ctx
+                e_head = _live_loop(ctx, {Text}(), b, ctx.st_out, vname)
+                inner_ctx.blk_out = e_head
+                inner_ctx.brk = ctx.st_out
+                inner_ctx.cont = e_head
                 inner_ctx.scopes.add([f"@it_{sid}"])
                 inner_ctx.scopes.add([vname])
                 inner_ctx.locals.add(vname)
@@ -2549,7 +3153,7 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                         cond = f"w_{sid}.tag == HUA_OPT && !w_{sid}.as.opt.has"
                     else
                         rt_name = arm.pat_name
-                        if arm.pat_mod == "fs" or arm.pat_mod == "ai" or arm.pat_mod == "regex"
+                        if arm.pat_mod == "fs" or arm.pat_mod == "ai" or arm.pat_mod == "regex" or arm.pat_mod == "http" or arm.pat_mod == "net" or arm.pat_mod == "gzip"
                             rt_name = f"{arm.pat_mod}.{arm.pat_name}"
                         end
                         cond = f"w_{sid}.tag == HUA_DATA && strcmp(w_{sid}.as.d->name, \"{rt_name}\") == 0"
@@ -2563,6 +3167,7 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                     end
                     out += f"{indent}    {kw} ({cond}) {{\n"
                     arm_ctx = wh_ctx
+                    arm_ctx.blk_out = ctx.st_out
                     arm_scope = [Text]()
                     each bname from bind_names
                         arm_ctx.locals.add(bname)
@@ -2646,6 +3251,7 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text) Text
                 pstr = "void"
             end
             out += f"static HuaVal {_cm(m.name)}_rule_{r.name}({pstr}) {{\n"
+            out += f"    hua_depth_enter(\"{m.name}.{r.name} (line {r.line})\");\n"
             out += "    size_t _tm_fn = hua_temp_mark();\n"
             pscope = [Text]()
             each pm from r.params
@@ -2661,12 +3267,13 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text) Text
                 out += f"    hua_adopt(&v_{ln});\n"
             end
             tail = r.ret_ty != "Nothing" or r.err_ty != ""
-            ctx = EmitCtx(m.name, m.prog, mods, locals, r.err_ty != "", r.ret_ty, {Int: Text}(), [pscope], [Int](), _wide_names(m.prog, r.body, _int_params(r)))
+            ctx = EmitCtx(m.name, m.prog, mods, locals, r.err_ty != "", r.ret_ty, {Int: Text}(), [pscope], [Int](), _wide_names(m.prog, r.body, _int_params(r)), {Text}(), {Text}(), {Text}(), {Text}(), "")
             blk = _emit_block(ctx, r.body, "    ", tail)
             out += blk.code
             if not _block_ends_with_jump(m.prog, r.body, tail)
                 out += _emit_drop_scope(blk.ctx.scopes[0], "    ")
                 out += "    hua_temp_sweep(_tm_fn);\n"
+                out += "    hua_depth_leave();\n"
             end
             if r.err_ty != "" and r.ret_ty == "Nothing"
                 out += "    return hua_pass(hua_nothing());\n"
@@ -2680,7 +3287,7 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text) Text
     out += "int main(int argc, char** argv) {\n"
     out += "    hua_sys_init(argc, argv);\n"
     each m from bundle.modules
-        ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text]())
+        ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "")
         each k from m.prog.consts
             out += "    {\n        size_t _tm_k = hua_temp_mark();\n"
             hrk = _hoist_expr_stmts(ctx, k.expr_id, "        ", false)
@@ -2693,7 +3300,7 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text) Text
 
     if mode == "test"
         each m from bundle.modules
-            ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text]())
+            ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "")
             each t from m.prog.tests
                 out += "    {\n        size_t _tm_t = hua_temp_mark();\n"
                 when m.prog.exprs[t.expr_id].kind

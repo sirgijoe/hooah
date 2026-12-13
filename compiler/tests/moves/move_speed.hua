@@ -1,0 +1,66 @@
+// B10, B11: a loop that hands a big value back and forth through a rule must not copy it each time. 30000 iterations of an
+// O(n) copy take over a minute; moved, they take milliseconds. The examples only check the results (a copy would time out).
+data Bag
+    items [Int]
+    tabs [[Int]]
+end
+
+rule grow(b Bag, v Int) Bag
+    b.items.add(v)
+    b
+end
+
+rule grow_ok(b Bag, v Int) Bag fails Text
+    b.items.add(v)
+    Pass(b)
+end
+
+rule addl(xs [Int], k Int) [Int]
+    xs.add(k)
+    xs
+end
+
+rule run_assign(n Int) Int
+    b = Bag([Int](), [[Int]()])
+    each i from 0..n
+        b = grow(b, i)
+    end
+    b.items.len
+end
+
+>> run_assign(60000) == 60000
+
+rule run_try(n Int) Int fails Text
+    b = Bag([Int](), [[Int]()])
+    each i from 0..n
+        b = grow_ok(b, i)?
+    end
+    Pass(b.items.len)
+end
+
+>> run_try(60000).or(-1) == 60000
+
+rule run_slot(n Int) Int
+    b = Bag([Int](), [[Int](), [Int]()])
+    each i from 0..n
+        b.items = addl(b.items, i)
+        b.tabs[1] = addl(b.tabs[1], i)
+    end
+    b.items.len + b.tabs[1].len
+end
+
+>> run_slot(60000) == 120000
+
+rule run_text(n Int) Int
+    s = ""
+    each i from 0..n
+        s += "ab"
+    end
+    s.len
+end
+
+>> run_text(300000) == 600000
+
+rule main(sys)
+    sys.print("speed ok")
+end

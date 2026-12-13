@@ -1,0 +1,80 @@
+// proc_read_line_fake.hua: streaming a program's output one line at a time (C3), on a fake runner. The real runner is checked by
+// rv_faults/proc_lines_real.hua.
+//   id = r.start(program, [args], cwd)     (as before: an Int, 0 = could not start)
+//   r.read_line(id) -> Text?     waits for one whole line (without its "\n" or "\r\n"); the last line even without a newline;
+//                                Absent once the output has ended, for an unknown or closed id, and for id 0
+//   r.wait(id) -> Int?           waits for the program to end: its exit code; Absent for an unknown id or a killed program;
+//                                lines nobody has read yet stay readable
+//   (poll, state, kill, close work as before; poll gives what read_line has not taken)
+use proc
+
+rule _lines(r proc.Runner, id Int) [Text]
+    out = [Text]()
+    more = true
+    while more
+        when r.read_line(id)
+            Hold(t) => out.add(t)
+            Absent => more = false
+        end
+    end
+    out
+end
+
+rule _all(r proc.Runner) Text
+    id = r.start("gen", ["x"], "")
+    lines = _lines(r, id)
+    again = r.read_line(id)
+    st = r.state(id)
+    code = r.wait(id).or(-9)
+    r.close(id)
+    gone = r.read_line(id)
+    f"{lines.join("|")} #{lines.len} {again.is_absent} {st} {code} {gone.is_absent}"
+end
+
+// the last line has no newline; a "\r\n" ending loses both characters; a blank line is a line
+>> _all(proc.fake({"gen x": "one\ntwo\r\n\nthree"})) == "one|two||three #4 true done:0 0 true"
+>> _all(proc.fake({"gen x": "only\n"})) == "only #1 true done:0 0 true"
+>> _all(proc.fake({"gen x": ""})) == " #0 true done:0 0 true"
+
+// a Bytes answer reads the same way
+>> _all(proc.fake({"gen x": Bytes("a\nb\n")})) == "a|b #2 true done:0 0 true"
+
+// wait first: the lines are still there afterwards
+rule _wait_first(r proc.Runner) Text
+    id = r.start("gen", ["x"], "")
+    code = r.wait(id).or(-9)
+    st = r.state(id)
+    lines = _lines(r, id)
+    r.close(id)
+    f"{code} {st} {lines.join("|")}"
+end
+
+>> _wait_first(proc.fake({"gen x": "a\nb\n"})) == "0 done:0 a|b"
+
+// some lines by read_line, the rest by poll
+rule _mixed(r proc.Runner) Text
+    id = r.start("gen", ["x"], "")
+    first = r.read_line(id).or("?")
+    rest = r.poll(id)
+    r.close(id)
+    f"{first}/{rest.lines.join("+")}"
+end
+
+>> _mixed(proc.fake({"gen x": "a\nb\nc\n"})) == "a/b+c"
+
+// unknown, zero and closed ids
+rule _bad(r proc.Runner) Text
+    a = r.read_line(0).is_absent
+    b = r.read_line(99999).is_absent
+    c = r.wait(0).is_absent
+    d = r.wait(99999).is_absent
+    id = r.start("nothing", [], "")
+    e = r.read_line(id).is_absent
+    f"{a} {b} {c} {d} {id} {e}"
+end
+
+>> _bad(proc.fake({"gen x": "a\n"})) == "true true true true 0 true"
+
+rule main(sys)
+    sys.print("proc read_line fake ok")
+end

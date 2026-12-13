@@ -1,0 +1,7 @@
+// must be rejected: http.Response has status, body, ok and bytes
+rule main(sys)
+    when sys.http.get("http://x.test/")
+        Pass(r) => sys.print(r.headers)
+        Fail(_) => sys.print("no")
+    end
+end

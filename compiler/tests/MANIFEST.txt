@@ -102,12 +102,12 @@ probe compiler/tests/dialogs_posix_probe.hua
 probe compiler/tests/dialogs_probe.hua
 probe compiler/tests/fs_unicode_path.hua
 probe compiler/tests/proc_stream_probe.hua
-probe compiler/tests/ui_api.hua
+pass	compiler/tests/ui_api.hua	2 examples: 2 passed
 probe compiler/tests/ui_resize_probe.hua
-probe compiler/tests/ui_text_api.hua
+pass	compiler/tests/ui_text_api.hua	12 examples: 12 passed
 probe compiler/tests/ui_text_probe.hua
 probe compiler/tests/ui_win2_probe.hua
-probe compiler/tests/ui_window_api.hua
+pass	compiler/tests/ui_window_api.hua	14 examples: 14 passed
 probe compiler/tests/ui_window_probe.hua
 probe compiler/tests/win_unicode_probe.hua
 probe compiler/tests/rv_fs_real.hua
@@ -979,3 +979,107 @@ pass	plugins/yaml/tests/unsupported.hua	111 examples: 111 passed
 pass	plugins/yaml/tests/emit.hua	133 examples: 133 passed
 pass	plugins/yaml/tests/hostile.hua	37 examples: 37 passed
 pass	plugins/yaml/tests/use_yaml.hua	22 examples: 22 passed
+pass	compiler/tests/lazy_or/or_lazy_default.hua	4 examples: 4 passed
+probe	compiler/tests/rv_faults/deep_recursion.hua
+probe	compiler/tests/rv_faults/deep_data.hua
+probe	compiler/tests/rv_faults/deep_data_eq.hua
+reject	compiler/tests/plugin_hua_version/entry.hua	needs hua 99.0
+support	compiler/tests/plugin_hua_version/shipped/newer/newer.hua
+pass	compiler/tests/fs_fake_bytes/fs_fake_bytes.hua	3 examples: 3 passed
+pass	compiler/tests/float_text/float_text_shortest.hua	10 examples: 10 passed
+pass	compiler/tests/regex_group/non_capturing.hua	11 examples: 11 passed
+support	compiler/tests/pin_empty_files/proj/plugins/pinme/pinme.hua
+pass	compiler/tests/moves/move_semantics.hua	22 examples: 22 passed
+pass	compiler/tests/moves/move_speed.hua	4 examples: 4 passed
+pass compiler/tests/toolchain_select/hello.hua
+pass	compiler/tests/fs_info_copy.hua	2 examples: 2 passed
+pass	compiler/tests/hash_hmac_raw.hua	15 examples: 15 passed
+pass	compiler/tests/http_error_typed.hua	16 examples: 16 passed
+pass	compiler/tests/http_bytes_fake.hua	7 examples: 7 passed
+pass	compiler/tests/proc_bytes_fake.hua	5 examples: 5 passed
+pass	compiler/tests/proc_read_line_fake.hua	7 examples: 7 passed
+pass	compiler/tests/capabilities_c/info_walk.hua	3 examples: 3 passed
+reject	compiler/tests/http_fails_text_rejected.hua	this `?` can fail with http.Error, but rule `fetch` fails with Text
+reject	compiler/tests/http_error_wrong_case.hua	`NoSuchCase` is not a case of http.Error
+reject	compiler/tests/http_error_wrong_arity.hua	`BadUrl` has 1 value(s), but the pattern names 2
+reject	compiler/tests/capabilities_c/reject_ro_copy.hua	`fs.Read` has no method `.copy(..)`
+reject	compiler/tests/capabilities_c/reject_info_arg.hua	argument 1 of `fs.Files.info` must be Text, found Int
+reject	compiler/tests/capabilities_c/reject_info_field.hua	`fs.Info` has no field `.length`
+reject	compiler/tests/capabilities_c/reject_copy_arg.hua	`fs.Files.copy` takes 2 argument(s)
+reject	compiler/tests/capabilities_c/reject_hmac_args.hua	`hash.hmac_sha256` takes 2 argument(s)
+reject	compiler/tests/capabilities_c/reject_hmac_type.hua	argument 1 of `hash.hmac_sha256` must be Text or Bytes, found Int
+reject	compiler/tests/capabilities_c/reject_raw_is_bytes.hua	expects Text, found Bytes
+reject	compiler/tests/capabilities_c/reject_read_line_args.hua	`proc.Runner.read_line` takes 1 argument(s)
+reject	compiler/tests/capabilities_c/reject_wait_type.hua	argument 1 of `proc.Runner.wait` must be Int, found Text
+reject	compiler/tests/capabilities_c/reject_read_line_is_option.hua	expects Text, found Text?
+reject	compiler/tests/capabilities_c/reject_response_field.hua	`http.Response` has no field `.headers`
+reject	compiler/tests/capabilities_c/reject_post_int_body.hua	argument 2 of `http.Client.post` must be Text or Bytes, found Int
+reject	compiler/tests/capabilities_c/reject_result_stdout_bytes_text.hua	cannot join Bytes and Text
+reject	compiler/tests/capabilities_c/reject_http_text_error.hua	expects Text, found http.Error
+probe	compiler/tests/rv_faults/proc_lines_real.hua
+probe	compiler/tests/rv_faults/proc_bytes_real.hua
+probe	compiler/tests/http_real/driver.hua
+pass	compiler/tests/net_fake.hua	12 examples: 12 passed
+pass	compiler/tests/fs_stream_fake.hua	12 examples: 12 passed
+pass	compiler/tests/signal_fake.hua	6 examples: 6 passed
+pass	compiler/tests/proc_rw_fake.hua	3 examples: 3 passed
+reject	compiler/tests/net_error_wrong_case.hua	`Refused` is not a case of net.Error
+reject	compiler/tests/net_fails_text_rejected.hua	this `?` can fail with net.Error, but rule `go` fails with Text
+reject	compiler/tests/net_bad_calls.hua	`net.Net` has no method `.listn(..)`
+reject	compiler/tests/net_dropped_error.hua	this call can fail with net.Error, but the failure is dropped
+reject	compiler/tests/net_not_in_helper.hua	only `main` receives `sys`
+reject	compiler/tests/signal_bad_calls.hua	`signal.Watch` has no method `.poll(..)`
+reject	compiler/tests/signal_not_in_helper.hua	only `main` receives `sys`
+probe	compiler/tests/net_real/driver.hua
+reject	compiler/tests/fs_stream_bad_calls.hua	argument 1 of `fs.Files.open` must be Text
+reject	compiler/tests/proc_rw_bad_calls.hua	`proc.Runner.write` takes 2 argument(s)
+pass	compiler/tests/plugins/plugin_net_ok/entry.hua	1 examples: 1 passed
+reject	compiler/tests/plugins/plugin_net_missing/entry.hua	needs only []; add "net" to needs
+support	compiler/tests/plugins/plugin_net_missing/plugins/demo/FM-demo.md
+support	compiler/tests/plugins/plugin_net_missing/plugins/demo/demo.hua
+support	compiler/tests/plugins/plugin_net_missing/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/plugin_net_missing/plugins/demo/plugin.json
+support	compiler/tests/plugins/plugin_net_ok/plugins/demo/FM-demo.md
+support	compiler/tests/plugins/plugin_net_ok/plugins/demo/demo.hua
+support	compiler/tests/plugins/plugin_net_ok/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/plugin_net_ok/plugins/demo/plugin.json
+# finish plan 4c: gzip on Bytes
+pass	compiler/tests/gzip/gzip_roundtrip.hua	12 examples: 12 passed
+pass	compiler/tests/gzip/gzip_vectors.hua	5 examples: 5 passed
+pass	compiler/tests/gzip/gzip_corrupt.hua	18 examples: 18 passed
+reject	compiler/tests/gzip/reject_unpack_text.hua	argument 1 of `gzip.unpack` must be Bytes
+reject	compiler/tests/gzip/reject_unpack_one_arg.hua	`gzip.unpack` takes 2 argument(s)
+reject	compiler/tests/gzip/reject_fails_text.hua	can fail with gzip.Error
+reject	compiler/tests/gzip/reject_pack_text.hua	argument 1 of `gzip.pack` must be Bytes
+# finish plan 4c: ui as a capability (sys.ui, type ui.Ui)
+pass	compiler/tests/ui_cap/ui_cap_fake.hua	5 examples: 5 passed
+reject	compiler/tests/ui_cap/reject_module_call.hua	is not a module function
+reject	compiler/tests/ui_cap/reject_old_fake_statement.hua	is not a module function
+reject	compiler/tests/ui_cap/reject_helper_sys_ui.hua	only `main` receives `sys`
+reject	compiler/tests/ui_cap/reject_bad_arg.hua	must be Int, found Text
+reject	compiler/tests/ui_cap/reject_arg_count.hua	takes 5 argument(s)
+reject	compiler/tests/ui_cap/reject_unknown_call.hua	has no method
+reject	compiler/tests/plugins/plugin_ui_param/entry.hua	a plugin cannot open windows or dialogs
+support	compiler/tests/plugins/plugin_ui_param/plugins/demo/FM-demo.md
+support	compiler/tests/plugins/plugin_ui_param/plugins/demo/demo.hua
+support	compiler/tests/plugins/plugin_ui_param/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/plugin_ui_param/plugins/demo/plugin.json
+# finish plan 4c: hua fmt input
+probe	compiler/tests/fmt/messy.hua
+# reference programs 6 to 10 (finish plan E2): whole programs with their own tests, run against fakes
+pass	examples/reference/06-data-report/data_report.hua	13 examples: 13 passed
+pass	examples/reference/07-ai-agent/agent.hua	18 examples: 18 passed
+pass	examples/reference/08-site-generator/site.hua	21 examples: 21 passed
+pass	examples/reference/09-game/catch.hua	17 examples: 17 passed
+pass	examples/reference/10-system-glue/backup.hua	13 examples: 13 passed
+# reference programs 1 to 5 (finish plan E2): whole programs with their own tests, run against fakes
+pass	examples/reference/01-filetool/tests.hua	22 examples: 22 passed
+pass	examples/reference/02-scraper/tests.hua	17 examples: 17 passed
+pass	examples/reference/03-webapp/tests.hua	12 examples: 12 passed
+pass	examples/reference/04-taskboard/tests.hua	14 examples: 14 passed
+pass	examples/reference/05-watchbot/tests.hua	18 examples: 18 passed
+# library plugin: httpd (HTTP/1.1 server over net.Net; tests run on net.fake and signal.fake against the real plugins/ folder)
+pass	plugins/httpd/tests/all.hua	222 examples: 222 passed
+pass	plugins/httpd/tests/server.hua	69 examples: 69 passed
+pass	plugins/httpd/tests/hostile.hua	38 examples: 38 passed
+pass	plugins/httpd/tests/use_httpd.hua	17 examples: 17 passed

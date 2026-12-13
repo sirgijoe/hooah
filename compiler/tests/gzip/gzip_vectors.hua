@@ -1,0 +1,26 @@
+// gzip.unpack reads gzip files made by other tools (gzip -9 with a file name, an empty file, two members, a stored block, extra field and comment)
+rule _fox() Bytes
+    b = Bytes("")
+    each i from 0..20
+        b = b.concat(Bytes("The quick brown fox jumps over the lazy dog. "))
+    end
+    b.concat(Bytes("Hooah!\n"))
+end
+
+rule _un(t Text) Bytes
+    raw = base64.decode_bytes(t).or(Bytes("BADB64"))
+    when gzip.unpack(raw, 1000000)
+        Pass(x) => x
+        Fail(e) => Bytes("FAILED")
+    end
+end
+
+>> _un("H4sICIfWEgAC/2ZveC50eHQAC8lIVSgszUzOVkgqyi/PU0jLr1DIKs0tKFbIL0stUigBSuckVlUqpOSn6ymEjCoeVTyqmNqKPfLzEzMUuQAgOe9kiwMAAA==") == _fox()
+>> _un("H4sIAAAAAAAC/wMAAAAAAAAAAAA=") == Bytes("")
+>> _un("H4sIAAAAAAAC/0tMSgYAwkEkNQMAAAAfiwgAAAAAAAL/S0lNAwBh4cQMAwAAAA==") == Bytes("abcdef")
+>> _un("H4sIAAAAAAAA/wERAO7/c3RvcmVkIGJsb2NrIGRhdGHfZaClEQAAAA==") == Bytes("stored block data")
+>> _un("H4sIFAAAAAAAAwMAYWJjaGkAS60oKUpUBAAJVf6jBgAAAA==") == Bytes("extra!")
+
+rule main(sys)
+    sys.print("gzip vectors ok")
+end

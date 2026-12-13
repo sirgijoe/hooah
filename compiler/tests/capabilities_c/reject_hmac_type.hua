@@ -1,0 +1,4 @@
+// must be rejected: an Int is not a key
+rule main(sys)
+    sys.print(hash.hmac_sha256(1, "msg"))
+end

@@ -1,0 +1,13 @@
+// must be rejected: http.BadUrl holds one value (the url), the arm binds two
+use http
+
+rule why(e http.Error) Text
+    when e
+        http.BadUrl(u, more) => u
+        _ => "other"
+    end
+end
+
+rule main(sys)
+    sys.print(why(http.BadUrl("u")))
+end

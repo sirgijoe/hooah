@@ -13,6 +13,15 @@ rule _seeded() Text fails fs.Error
 end
 
 >> _seeded().is_pass
+>> _seeded().or("failed") == "bytes kept"
+
+rule _text_and_bytes() Bool
+    files = fs.fake_read({"b.bin": _raw()})
+    r = files.read_bytes("b.bin")
+    r.is_pass
+end
+
+>> _text_and_bytes()
 
 rule main(sys)
     sys.print("b4 ok")

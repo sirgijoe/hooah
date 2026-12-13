@@ -1,0 +1,57 @@
+// messy.hua: a valid program with every kind of bad whitespace; hua fmt must give messy.expected, and the same meaning.
+use path
+
+data Item
+    name Text
+    qty Int
+end
+
+choice Status
+    Info
+    Blocked(why Text)
+end
+
+>> total([Item("a", 2), Item("b", 3)]) == 5
+rule total(xs [Item]) Int
+    n = 0
+    each x from xs
+        n += x.qty
+    end
+    n
+end
+
+// a comment above a rule
+rule describe(s Status) Text
+    when s
+        Info => "info"
+        Blocked(why) =>
+            // inside an arm
+            if why == ""
+                "blocked"
+            else if why == "x"
+                "blocked x"
+            else
+                f"blocked {why}"
+            end
+    end
+end
+
+rule names() [Text]
+    kws = [
+        "one", "two",
+        "three",
+    ]
+    r = path.join("a",
+        "b")
+    // trailing comment
+    kws.add(r)   // keep this spacing
+    kws
+end
+
+rule main(sys)
+    sys.print(describe(Info))
+    sys.print(f"{total([Item("a", 1)])}")
+    sys.print(names().join(","))
+end
+
+// last comment

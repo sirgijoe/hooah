@@ -1,0 +1,124 @@
+// proc_lines_real.hua: streaming a REAL program's output one line at a time (C3): read_line waits for a whole line, wait gives the
+// exit code, output nobody read stays readable, a kill gives Absent. Linux and macOS (uses sh); the Windows part (cmd) is
+// UNTESTED-WIN. `hua run` prints "proc_lines_real ok" (compiler/tests/rv_faults/run.sh checks it).
+use proc
+
+rule _lines(r proc.Runner, id Int) [Text]
+    out = [Text]()
+    more = true
+    while more
+        when r.read_line(id)
+            Hold(t) => out.add(t)
+            Absent => more = false
+        end
+    end
+    out
+end
+
+rule main(sys)
+    r = sys.proc
+    clock = sys.clock
+    windows = sys.env("OS").or("") == "Windows_NT"
+    bad = [Text]()
+    // 1. lines in order, the last one without a newline, then Absent; the exit code from wait
+    prog = "sh"
+    args = ["-c", "echo one; echo two 1>&2; printf 'three\\r\\n'; printf tail; exit 3"]
+    if windows
+        prog = "cmd"
+        args = ["/c", "echo one& echo two 1>&2& echo three& exit /b 3"]
+    end
+    id = r.start(prog, args, "")
+    if id == 0
+        bad.add("start failed")
+    end
+    lines = _lines(r, id)
+    got = lines.join("|")
+    if windows
+        got = got.replace(" ", "")
+    end
+    if windows and got != "one|two|three"
+        bad.add(f"windows lines [{got}]")
+    end
+    if not windows and got != "one|two|three|tail"
+        bad.add(f"lines [{got}]")
+    end
+    if r.read_line(id).is_hold
+        bad.add("a line after the end")
+    end
+    code = r.wait(id).or(-1)
+    if code != 3
+        bad.add(f"exit code {code}")
+    end
+    if r.state(id) != "done:3"
+        st = r.state(id)
+        bad.add(f"state {st}")
+    end
+    r.close(id)
+    if r.read_line(id).is_hold or r.wait(id).is_hold
+        bad.add("a closed id still answers")
+    end
+    // 2. the first line arrives while the program is still running (it sleeps after it)
+    if not windows
+        id2 = r.start("sh", ["-c", "echo first; sleep 1; echo second"], "")
+        t0 = clock.now_ms
+        first = r.read_line(id2).or("?")
+        t1 = clock.now_ms
+        if first != "first" or t1 - t0 > 800 or r.state(id2) != "running"
+            bad.add(f"first line [{first}] after {t1 - t0} ms, state {r.state(id2)}")
+        end
+        second = r.read_line(id2).or("?")
+        if second != "second"
+            bad.add(f"second line [{second}]")
+        end
+        if r.wait(id2).or(-1) != 0
+            bad.add("wait 0")
+        end
+        r.close(id2)
+    end
+    // 3. wait first, then read what was never read
+    if not windows
+        id3 = r.start("sh", ["-c", "echo a; echo b; exit 7"], "")
+        c3 = r.wait(id3).or(-1)
+        l3 = _lines(r, id3).join("|")
+        if c3 != 7 or l3 != "a|b"
+            bad.add(f"wait first: {c3} [{l3}]")
+        end
+        r.close(id3)
+    end
+    // 4. a long output (20000 lines) read line by line, and a long output that is only waited for (no deadlock)
+    if not windows
+        id4 = r.start("sh", ["-c", "i=0; while [ $i -lt 20000 ]; do echo line$i; i=$((i+1)); done"], "")
+        l4 = _lines(r, id4)
+        if l4.len != 20000 or l4[19999] != "line19999"
+            bad.add(f"20000 lines: got {l4.len}")
+        end
+        r.close(id4)
+        id5 = r.start("sh", ["-c", "yes | head -c 30000000; exit 4"], "")
+        c5 = r.wait(id5).or(-1)
+        if c5 != 4
+            bad.add(f"wait over a big output: {c5}")
+        end
+        r.close(id5)
+    end
+    // 5. kill: wait gives Absent, what was written is still readable
+    if not windows
+        id6 = r.start("sh", ["-c", "echo started; sleep 60"], "")
+        s6 = r.read_line(id6).or("?")
+        r.kill(id6)
+        if s6 != "started" or r.wait(id6).is_hold or r.state(id6) != "killed"
+            bad.add(f"kill: [{s6}] {r.state(id6)}")
+        end
+        r.close(id6)
+    end
+    // 6. a program that does not exist
+    if r.start("hua-no-such-program-xyz", [], "") != 0
+        bad.add("missing program gave an id")
+    end
+    if bad.is_empty
+        sys.print("proc_lines_real ok")
+    else
+        each b from bad
+            sys.print(f"WRONG {b}")
+        end
+    end
+end

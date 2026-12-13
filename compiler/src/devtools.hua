@@ -1,0 +1,435 @@
+// devtools: the source tools behind `hua fmt`, `hua outline` and `hua fm`. Pure text in, text out; main.hua does the file work.
+use lexer
+use parser
+use ast
+
+// ---- hua fmt -------------------------------------------------------------------------------------------------------
+// The formatter rewrites only whitespace: the indentation of each line (4 spaces per block level), trailing spaces, runs of blank
+// lines, and the final newline. It never joins, splits or reorders lines and never touches the text inside a line. Before it
+// answers it lexes the result and checks that the tokens are the same as before and that formatting the result again changes
+// nothing; if either check fails it refuses (Fail) and the file stays as it was.
+
+data LogicalLine
+    start Int
+    stop Int
+    first_kind Text
+    first_val Text
+    arrow_last Bool
+    has_arrow Bool
+end
+
+// Width of the leading whitespace of a line (a tab counts 4).
+rule _lead(line Text) Int
+    n = 0
+    each c from line.chars
+        if c == " "
+            n += 1
+        else if c == "\t"
+            n += 4
+        else
+            break
+        end
+    end
+    n
+end
+
+rule _spaces(n Int) Text
+    s = ""
+    each i from 0..n
+        s += " "
+    end
+    s
+end
+
+rule _is_blank(line Text) Bool
+    line.trim == ""
+end
+
+// The logical lines of the tokens: a run of tokens between two NL tokens (a line inside brackets belongs to the line that opened them).
+rule _logical_lines(toks [lexer.Token]) [LogicalLine]
+    res = [LogicalLine]()
+    cur = [lexer.Token]()
+    each tk from toks
+        if tk.kind == "NL" or tk.kind == "EOF"
+            if cur.len > 0
+                f = cur[0]
+                l = cur[cur.len - 1]
+                has_arrow = false
+                each t2 from cur
+                    if t2.kind == "ARROW"
+                        has_arrow = true
+                    end
+                end
+                res.add(LogicalLine(f.line, l.line, f.kind, f.val, l.kind == "ARROW", has_arrow))
+                cur = [lexer.Token]()
+            end
+        else
+            cur.add(tk)
+        end
+    end
+    res
+end
+
+data Plan
+    indent [Int]
+    pre [Int]
+end
+
+// For each physical line (index = line - 1): the indent of a line that starts a logical line (-1 if none), and the indent a comment
+// directly above it takes (-1 if none).
+rule _plan(ll [LogicalLine], count Int) Plan
+    ind_of = [Int]()
+    pre_of = [Int]()
+    each i from 0..count + 2
+        ind_of.add(-1)
+        pre_of.add(-1)
+    end
+    stack = [Text]()
+    each l from ll
+        top = ""
+        if stack.len > 0
+            top = stack[stack.len - 1]
+        end
+        ind = stack.len
+        pre = stack.len
+        is_kw = l.first_kind == "KW"
+        if top == "w"
+            if is_kw and l.first_val == "end"
+                stack.pop()
+                ind = stack.len
+                pre = stack.len + 1
+            else
+                if l.arrow_last
+                    stack.add("a")
+                end
+            end
+        else if top == "a" and is_kw and l.first_val == "end"
+            pre = stack.len
+            stack.pop()
+            stack.pop()
+            ind = stack.len
+        else if top == "a" and l.has_arrow and not (is_kw and l.first_val in ["if", "while", "each", "when", "return"])
+            stack.pop()
+            ind = stack.len
+            pre = ind
+            if l.arrow_last
+                stack.add("a")
+            end
+        else if is_kw and l.first_val == "end"
+            pre = stack.len
+            if stack.len > 0
+                stack.pop()
+            end
+            ind = stack.len
+        else if is_kw and l.first_val == "else"
+            if stack.len > 0
+                ind = stack.len - 1
+            else
+                ind = 0
+            end
+        else if is_kw and l.first_val in ["rule", "data", "choice", "if", "while", "each"]
+            stack.add("b")
+        else if is_kw and l.first_val == "when"
+            stack.add("w")
+        end
+        ind_of[l.start - 1] = ind
+        pre_of[l.start - 1] = pre
+    end
+    Plan(ind_of, pre_of)
+end
+
+// For each physical line (index = line - 1) that starts with a token inside brackets: how many open brackets, counted by the line they
+// were opened on, enclose it (a line that starts with a closing bracket does not count the bracket it closes). -1 for every other line.
+rule _cont_depths(toks [lexer.Token], count Int) [Int]
+    dep = [Int]()
+    each i from 0..count + 2
+        dep.add(-1)
+    end
+    stack = [Int]()
+    prev_line = 0
+    each tk from toks
+        if tk.kind == "EOF"
+            break
+        end
+        if tk.kind == "NL"
+            continue
+        end
+        popped = false
+        if tk.kind in [")", "]", "}"] and stack.len > 0
+            stack.pop()
+            popped = true
+        end
+        if tk.line != prev_line and (stack.len > 0 or popped) and tk.line - 1 < dep.len
+            dep[tk.line - 1] = stack.unique.len
+        end
+        prev_line = tk.line
+        if tk.kind in ["(", "[", "{"]
+            stack.add(tk.line)
+        end
+    end
+    dep
+end
+
+rule _format_once(src Text) Text fails Text
+    crlf = src.contains("\r\n")
+    lr = lexer.lex(src)
+    if lr.errors.len > 0
+        return Fail(f"cannot format: {lr.errors[0]}")
+    end
+    raw = src.split("\n")
+    lines = [Text]()
+    each r from raw
+        if r.ends_with("\r")
+            lines.add(r[0..r.len - 1])
+        else
+            lines.add(r)
+        end
+    end
+    ll = _logical_lines(lr.tokens)
+    plan = _plan(ll, lines.len)
+    // the new indent of every physical line that holds code (-1: not decided yet)
+    new_ind = [Int]()
+    each i from 0..lines.len
+        new_ind.add(-1)
+    end
+    deps = _cont_depths(lr.tokens, lines.len)
+    each l from ll
+        base = plan.indent[l.start - 1] * 4
+        new_ind[l.start - 1] = base
+        each ln from l.start + 1..l.stop + 1
+            if ln - 1 < lines.len and not _is_blank(lines[ln - 1])
+                d = deps[ln - 1]
+                if d < 0
+                    // a comment line between the lines of one statement takes the place of the next line that holds code
+                    d = 1
+                    j = ln
+                    while j < l.stop
+                        if deps[j] >= 0
+                            d = deps[j]
+                            break
+                        end
+                        j += 1
+                    end
+                end
+                new_ind[ln - 1] = base + d * 4
+            end
+        end
+    end
+    // a comment line above a line takes that line's place; a blank line stays blank
+    inside = [Bool]()
+    each i from 0..lines.len
+        inside.add(false)
+    end
+    each l from ll
+        each ln from l.start..l.stop + 1
+            if ln - 1 < lines.len
+                inside[ln - 1] = true
+            end
+        end
+    end
+    next_c = 0
+    each k from 0..lines.len
+        i = lines.len - 1 - k
+        if inside[i]
+            if plan.pre[i] >= 0
+                next_c = plan.pre[i] * 4
+            end
+        else if not _is_blank(lines[i])
+            new_ind[i] = next_c
+        end
+    end
+    out = [Text]()
+    last_blank = true
+    each i from 0..lines.len
+        if _is_blank(lines[i])
+            if not last_blank
+                out.add("")
+                last_blank = true
+            end
+        else
+            out.add(_spaces(new_ind[i]) + lines[i].trim)
+            last_blank = false
+        end
+    end
+    while out.len > 0 and out[out.len - 1] == ""
+        out.pop()
+    end
+    nl = "\n"
+    if crlf
+        nl = "\r\n"
+    end
+    if out.len == 0
+        return Pass("")
+    end
+    Pass(out.join(nl) + nl)
+end
+
+// The tokens as comparable text, with every run of NL tokens counted once.
+rule _token_list(src Text) [Text]
+    res = [Text]()
+    prev_nl = true
+    each tk from lexer.lex(src).tokens
+        if tk.kind == "NL"
+            if not prev_nl
+                res.add("NL")
+            end
+            prev_nl = true
+        else
+            res.add(f"{tk.kind} {tk.val}")
+            prev_nl = false
+        end
+    end
+    res
+end
+
+rule format(src Text) Text fails Text
+    once = _format_once(src)?
+    if _token_list(once) != _token_list(src)
+        return Fail("cannot format: the result would change the program (a bug in hua fmt); the file was not changed")
+    end
+    twice = _format_once(once)?
+    if twice != once
+        return Fail("cannot format: formatting is not stable for this file (a bug in hua fmt); the file was not changed")
+    end
+    Pass(once)
+end
+
+// ---- hua outline ---------------------------------------------------------------------------------------------------
+
+data Entry
+    line Int
+    text Text
+end
+
+rule _params(ps [ast.ParamDecl]) Text
+    xs = [Text]()
+    each p from ps
+        xs.add(f"{p.name} {p.ty}")
+    end
+    xs.join(", ")
+end
+
+rule outline(src Text) [Text] fails Text
+    prog = parser.parse(src)
+    if prog.errors.len > 0
+        return Fail(prog.errors[0])
+    end
+    es = [Entry]()
+    each u from prog.uses
+        es.add(Entry(0, f"use {u}"))
+    end
+    each d from prog.datas
+        dfields = [Text]()
+        each df from d.fields
+            dfields.add(f"{df.name} {df.ty}")
+        end
+        es.add(Entry(d.line, f"data {d.name}({dfields.join(", ")})"))
+    end
+    each c from prog.choices
+        vs = [Text]()
+        each v from c.variants
+            vfields = [Text]()
+            each vf from v.fields
+                vfields.add(f"{vf.name} {vf.ty}")
+            end
+            if vfields.len > 0
+                vs.add(f"{v.name}({vfields.join(", ")})")
+            else
+                vs.add(v.name)
+            end
+        end
+        es.add(Entry(c.line, f"choice {c.name}: {vs.join(" | ")}"))
+    end
+    each k from prog.consts
+        es.add(Entry(k.line, f"const {k.name}"))
+    end
+    each r from prog.rules
+        sig = f"rule {r.name}({_params(r.params)})"
+        if r.ret_ty != ""
+            sig = f"{sig} {r.ret_ty}"
+        end
+        if r.err_ty != ""
+            sig = f"{sig} fails {r.err_ty}"
+        end
+        es.add(Entry(r.line, sig))
+    end
+    res = [Text]()
+    each e from es.sorted(.line)
+        if e.line == 0
+            res.add(e.text)
+        else
+            res.add(f"{e.text}  // line {e.line}")
+        end
+    end
+    Pass(res)
+end
+
+// ---- hua fm --------------------------------------------------------------------------------------------------------
+
+// The FM sections a file needs besides Core, as the words after "## " in FM.md, and the plugins it uses.
+data FmNeeds
+    volumes [Text]
+    plugins [Text]
+end
+
+rule _fm_modules() [Text]
+    ["io", "fs", "path", "time", "rand", "json", "csv", "regex", "http", "proc", "net", "signal", "hash", "base64", "gzip", "math", "ai", "jobs", "ui", "dialogs"]
+end
+
+rule _fm_methods() [Text]
+    ["add", "pop", "remove_at", "get", "first", "last", "min", "max", "sum", "unique", "reversed", "concat", "count", "index_of", "map", "keep", "any", "sorted", "keys", "values", "remove", "union", "intersect", "minus", "to_list", "to_set", "join", "len", "is_empty", "split", "trim", "lower", "upper", "words", "lines", "chars", "replace", "after", "starts_with", "ends_with", "contains", "pad_start", "is_digits", "is_letters", "as_text", "read_bytes", "write_bytes"]
+end
+
+rule fm_needs(src Text) FmNeeds
+    toks = lexer.lex(src).tokens
+    vols = [Text]()
+    plugins = [Text]()
+    mods = _fm_modules()
+    meths = _fm_methods()
+    each i from 0..toks.len
+        t = toks[i]
+        nxt = lexer.Token("EOF", "", 0, 0)
+        if i + 1 < toks.len
+            nxt = toks[i + 1]
+        end
+        if t.kind == "KW" and t.val in ["data", "choice", "when"]
+            vols.add("FM Data & Choice")
+        end
+        if (t.kind == "KW" and t.val == "fails") or (t.kind == "IDENT" and t.val in ["Hold", "Absent", "Pass", "Fail"]) or t.kind == "?"
+            vols.add("FM Errors & Options")
+        end
+        if t.kind == "." and nxt.kind == "IDENT" and nxt.val in meths
+            vols.add("FM Containers & Sorting")
+        end
+        if t.kind == "IDENT" and t.val in ["Bytes", "Int", "Float"] and nxt.kind == "("
+            vols.add("FM Containers & Sorting")
+        end
+        if t.kind == "IDENT" and t.val in mods and nxt.kind == "."
+            vols.add("FM Capabilities & Stdlib")
+        end
+        if t.kind == "IDENT" and t.val == "sys" and nxt.kind == "." and i + 2 < toks.len and not (toks[i + 2].val in ["print", "warn", "args"])
+            vols.add("FM Capabilities & Stdlib")
+        end
+        if t.kind == "KW" and t.val == "use" and nxt.kind == "IDENT"
+            if not (nxt.val in mods)
+                plugins.add(nxt.val)
+            end
+        end
+    end
+    FmNeeds(vols.unique, plugins.unique)
+end
+
+// The text of the section that starts with "## <name>" (up to the next "## " line), "" when there is none.
+rule fm_section(fm Text, name Text) Text
+    res = [Text]()
+    on = false
+    each line from fm.lines
+        if line.starts_with("## ")
+            on = line.starts_with(f"## {name}")
+        end
+        if on
+            res.add(line)
+        end
+    end
+    res.join("\n")
+end

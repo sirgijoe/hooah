@@ -1,0 +1,5 @@
+// must be rejected: copy changes the disk, so a read-only view (fs.Read) has no `.copy`
+rule main(sys)
+    ro = sys.files.read_only("d")
+    _ = ro.copy("a", "b")
+end

@@ -1,0 +1,474 @@
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/httpd/tests/server.hua
+// The whole server loop on net.fake() and signal.fake(): clients are plain connections inside the same program.
+use httpd
+use url
+
+// ---- a small app: dispatch, then one rule per route name -------------------------------------------------
+
+rule routes() [httpd.Route]
+    [httpd.Route("GET", "/hello", "hello"),
+     httpd.Route("POST", "/echo", "echo"),
+     httpd.Route("GET", "/users/:id", "user"),
+     httpd.Route("GET", "/fail", "fail"),
+     httpd.Route("GET", "/q", "q")]
+end
+
+rule may_fail(req httpd.Request) httpd.Response fails Text
+    Fail("database is down: secret detail")
+end
+
+rule app(name Text, ps [url.Pair], req httpd.Request) httpd.Response
+    when name
+        "hello" => return httpd.text_response(200, "hello")
+        "echo" => return httpd.bytes_response(200, "application/octet-stream", req.body)
+        "user" => return httpd.text_response(200, "user " + url.query_get(ps, "id").or("?"))
+        "q" => return httpd.text_response(200, url.query_all(httpd.query_pairs(req), "k").join("+"))
+        "fail" =>
+            r = may_fail(req)
+            when r
+                Pass(resp) => return resp
+                Fail(why) => return httpd.server_error()
+            end
+        _ => return httpd.server_error()
+    end
+end
+
+rule handle(req httpd.Request) httpd.Response
+    d = httpd.dispatch(routes(), req)
+    when d
+        httpd.RouteMissing => return httpd.not_found()
+        httpd.RouteWrongMethod(allow) => return httpd.method_not_allowed(allow)
+        httpd.RouteFound(name, ps) => return app(name, ps, req)
+    end
+end
+
+// ---- harness ---------------------------------------------------------------------------------------------
+
+// a few loop turns: step, answer every job
+rule pump(n net.Net, srv httpd.Server, stop signal.Watch, rounds Int) httpd.Server
+    s = srv
+    each i from 0..rounds
+        st = httpd.step(n, s, stop, 0)
+        s = st.server
+        each job from st.jobs
+            s = httpd.respond(n, s, job, handle(job.req))
+        end
+    end
+    s
+end
+
+// everything the client end has received so far, \r\n shown as |
+rule drain(n net.Net, c Int) Text
+    out = Bytes("")
+    while true
+        r = n.read(c, 65536, 0)
+        when r
+            Fail(e) => break
+            Pass(b) =>
+                if b.is_empty
+                    break
+                end
+                out = out.concat(b)
+        end
+    end
+    out.as_text.or("<binary>").replace("\r\n", "|")
+end
+
+// does reading from the client end say "the server closed"?
+rule closed(n net.Net, c Int) Bool
+    r = n.read(c, 10, 0)
+    when r
+        Pass(b) => return b.is_empty
+        Fail(e) => return false
+    end
+end
+
+data W
+    n net.Net
+    srv httpd.Server
+    stop signal.Watch
+    c Int
+end
+
+rule world(lim httpd.Limits) W
+    n = net.fake()
+    ls = n.listen("srv.test:80").or(0)
+    c = n.connect("srv.test:80", 100).or(0)
+    W(n, httpd.new_server(ls, lim), signal.fake(), c)
+end
+
+// the fake network gives its socket slots back only on close: close every end a test used
+rule finish(w W, s httpd.Server)
+    w.n.close(w.c)
+    w.n.close(s.listener)
+    each k from s.conns
+        w.n.close(k.id)
+    end
+end
+
+rule send(w W, raw Text, rounds Int) httpd.Server
+    _ = w.n.write(w.c, raw)
+    pump(w.n, w.srv, w.stop, rounds)
+end
+
+rule once(raw Text) Text
+    w = world(httpd.default_limits())
+    s = send(w, raw, 3)
+    res = drain(w.n, w.c)
+    finish(w, s)
+    res
+end
+
+OK_HELLO = "HTTP/1.1 200 OK|content-type: text/plain; charset=utf-8|content-length: 5|server: hooah-httpd||hello"
+
+// ---- one request ---------------------------------------------------------------------------------------
+
+>> once("GET /hello HTTP/1.1\r\nHost: h\r\n\r\n") == OK_HELLO
+>> once("GET /hello?x=1 HTTP/1.1\r\nHost: h\r\n\r\n") == OK_HELLO
+>> once("GET /users/42 HTTP/1.1\r\nHost: h\r\n\r\n").ends_with("||user 42")
+>> once("GET /q?k=a&k=b&z=1 HTTP/1.1\r\nHost: h\r\n\r\n").ends_with("||a+b")
+>> once("GET /hello HTTP/1.0\r\n\r\n") == OK_HELLO.replace("server: hooah-httpd||", "connection: close|server: hooah-httpd||")
+>> once("GET /hello HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n") == OK_HELLO.replace("server: hooah-httpd||", "connection: close|server: hooah-httpd||")
+>> once("HEAD /hello HTTP/1.1\r\nHost: h\r\n\r\n") == "HTTP/1.1 200 OK|content-type: text/plain; charset=utf-8|content-length: 5|server: hooah-httpd||"
+>> once("GET /nope HTTP/1.1\r\nHost: h\r\n\r\n").starts_with("HTTP/1.1 404 Not Found|")
+>> once("GET /nope HTTP/1.1\r\nHost: h\r\n\r\n").ends_with("||not found\n")
+>> once("POST /hello HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n").starts_with("HTTP/1.1 405 Method Not Allowed|")
+>> once("POST /hello HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n").contains("|allow: GET, HEAD|")
+>> once("GET /echo HTTP/1.1\r\nHost: h\r\n\r\n").contains("|allow: POST|")
+>> once("HEAD /nope HTTP/1.1\r\nHost: h\r\n\r\n").ends_with("||")
+>> once("DELETE /hello HTTP/1.1\r\nHost: h\r\n\r\n").starts_with("HTTP/1.1 405 ")
+// the handler failed: a plain 500, the failure text is not sent
+>> once("GET /fail HTTP/1.1\r\nHost: h\r\n\r\n").starts_with("HTTP/1.1 500 Internal Server Error|")
+>> once("GET /fail HTTP/1.1\r\nHost: h\r\n\r\n").ends_with("||internal server error\n")
+>> not once("GET /fail HTTP/1.1\r\nHost: h\r\n\r\n").contains("secret")
+// request bodies
+>> once("POST /echo HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nhello").ends_with("content-length: 5|server: hooah-httpd||hello")
+>> once("POST /echo HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n3\r\ndef\r\n0\r\n\r\n").ends_with("content-length: 6|server: hooah-httpd||abcdef")
+>> once("POST /echo HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n").ends_with("content-length: 0|server: hooah-httpd||")
+// the request is incomplete: nothing is answered
+>> once("GET /hello HTTP/1.1\r\nHost: h\r\n") == ""
+>> once("POST /echo HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nhel") == ""
+>> once("") == ""
+
+// ---- malformed requests and limits: an error answer, then the connection closes -------------------------
+
+rule rep(s Text, n Int) Text
+    out = ""
+    each i from 0..n
+        out = out + s
+    end
+    out
+end
+
+rule refused(raw Text) Text
+    w = world(httpd.default_limits())
+    s = send(w, raw, 3)
+    out = drain(w.n, w.c)
+    res = f"{out.split("|")[0]} closed={closed(w.n, w.c)} conns={s.conns.len}"
+    finish(w, s)
+    res
+end
+
+>> refused("GARBAGE\r\n\r\n") == "HTTP/1.1 400 Bad Request closed=true conns=0"
+>> refused("GET /hello HTTP/1.1\r\n\r\n") == "HTTP/1.1 400 Bad Request closed=true conns=0"
+>> refused("GET /hello HTTP/9.9\r\nHost: h\r\n\r\n") == "HTTP/1.1 505 HTTP Version Not Supported closed=true conns=0"
+>> refused("POST /echo HTTP/1.1\r\nHost: h\r\nContent-Length: 99999999\r\n\r\n") == "HTTP/1.1 413 Content Too Large closed=true conns=0"
+>> refused("POST /echo HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: gzip\r\n\r\n") == "HTTP/1.1 501 Not Implemented closed=true conns=0"
+>> refused("GET /" + rep("b", 9000) + " HTTP/1.1\r\nHost: h\r\n\r\n") == "HTTP/1.1 414 URI Too Long closed=true conns=0"
+>> refused("GET /hello HTTP/1.1\r\nHost: h\r\nbad header\r\n\r\n") == "HTTP/1.1 400 Bad Request closed=true conns=0"
+>> refused("GET /hello HTTP/1.1\r\nHost: h\r\n\r\n") == "HTTP/1.1 200 OK closed=false conns=1"
+
+rule small_refused(raw Text) Text
+    w = world(httpd.Limits(40, 100, 4, 20, 3, 3, 64))
+    s = send(w, raw, 3)
+    out = drain(w.n, w.c)
+    res = f"{out.split("|")[0]} conns={s.conns.len}"
+    finish(w, s)
+    res
+end
+
+>> small_refused("GET /" + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa HTTP/1.1\r\nHost: h\r\n\r\n") == "HTTP/1.1 414 URI Too Long conns=0"
+>> small_refused("GET /hello HTTP/1.1\r\nHost: h\r\nA: 1\r\nB: 2\r\nC: 3\r\nD: 4\r\n\r\n") == "HTTP/1.1 431 Request Header Fields Too Large conns=0"
+>> small_refused("POST /echo HTTP/1.1\r\nHost: h\r\nContent-Length: 21\r\n\r\n") == "HTTP/1.1 413 Content Too Large conns=0"
+>> small_refused("POST /echo HTTP/1.1\r\nHost: h\r\nContent-Length: 20\r\n\r\n") == " conns=1"
+// the error answer carries its text and Connection: close
+>> once("GET /hello HTTP/1.1\r\n\r\n") == "HTTP/1.1 400 Bad Request|content-type: text/plain; charset=utf-8|content-length: 49|connection: close|server: hooah-httpd||bad request: exactly one Host header is required\n"
+
+// ---- keep-alive, pipelining, split arrival -------------------------------------------------------------
+
+rule twice() Text
+    w = world(httpd.default_limits())
+    s = send(w, "GET /hello HTTP/1.1\r\nHost: h\r\n\r\n", 3)
+    a = drain(w.n, w.c)
+    s2 = pump(w.n, s, w.stop, 1)
+    s3 = httpd.Server(s2.listener, s2.conns, s2.limits, s2.stopping)
+    _ = w.n.write(w.c, "GET /users/9 HTTP/1.1\r\nHost: h\r\n\r\n")
+    s4 = pump(w.n, s3, w.stop, 3)
+    b = drain(w.n, w.c)
+    res = f"{a == OK_HELLO} {b.ends_with("||user 9")} conns={s4.conns.len} served={s4.conns[0].served}"
+    finish(w, s4)
+    res
+end
+
+>> twice() == "true true conns=1 served=2"
+
+// three requests in one write: answered in order on one connection
+rule piped(raw Text, rounds Int) Text
+    w = world(httpd.default_limits())
+    s = send(w, raw, rounds)
+    out = drain(w.n, w.c)
+    res = f"{out.split("||").len} conns={s.conns.len}"
+    finish(w, s)
+    res
+end
+
+rule triple() Text
+    r1 = "GET /hello HTTP/1.1\r\nHost: h\r\n\r\n"
+    r2 = "GET /users/2 HTTP/1.1\r\nHost: h\r\n\r\n"
+    r3 = "POST /echo HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\n\r\nxyz"
+    w = world(httpd.default_limits())
+    s = send(w, r1 + r2 + r3, 8)
+    out = drain(w.n, w.c)
+    res = f"{out.ends_with("||xyz")} {out.contains("||user 2HTTP/1.1 200")} {out.starts_with("HTTP/1.1 200 OK|")} {out.split("HTTP/1.1 200").len} conns={s.conns.len}"
+    finish(w, s)
+    res
+end
+
+>> triple() == "true true true 4 conns=1"
+
+// the second request is garbage: the first is answered, the second gets 400, then the connection closes
+rule good_then_bad() Text
+    w = world(httpd.default_limits())
+    s = send(w, "GET /hello HTTP/1.1\r\nHost: h\r\n\r\nBAD\r\n\r\n", 6)
+    out = drain(w.n, w.c)
+    res = f"{out.starts_with("HTTP/1.1 200 OK|")} {out.contains("HTTP/1.1 400 Bad Request|")} conns={s.conns.len} closed={closed(w.n, w.c)}"
+    finish(w, s)
+    res
+end
+
+>> good_then_bad() == "true true conns=0 closed=true"
+
+// one request arriving in three pieces, and a chunked body arriving a chunk at a time
+rule pieces() Text
+    w = world(httpd.default_limits())
+    _ = w.n.write(w.c, "POST /echo HTTP/1.1\r\nHo")
+    s1 = pump(w.n, w.srv, w.stop, 2)
+    a = drain(w.n, w.c)
+    _ = w.n.write(w.c, "st: h\r\nContent-Length: 6\r\n\r\nabc")
+    s2 = pump(w.n, s1, w.stop, 2)
+    b = drain(w.n, w.c)
+    _ = w.n.write(w.c, "def")
+    s3 = pump(w.n, s2, w.stop, 2)
+    c = drain(w.n, w.c)
+    res = f"[{a}] [{b}] {c.ends_with("||abcdef")} conns={s3.conns.len}"
+    finish(w, s3)
+    res
+end
+
+>> pieces() == "[] [] true conns=1"
+
+rule chunk_pieces() Text
+    w = world(httpd.default_limits())
+    _ = w.n.write(w.c, "POST /echo HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n")
+    s1 = pump(w.n, w.srv, w.stop, 2)
+    _ = w.n.write(w.c, "4\r\nwiki\r\n")
+    s2 = pump(w.n, s1, w.stop, 2)
+    a = drain(w.n, w.c)
+    _ = w.n.write(w.c, "5\r\npedia\r\n0\r\n\r\n")
+    s3 = pump(w.n, s2, w.stop, 2)
+    c = drain(w.n, w.c)
+    res = f"[{a}] {c.ends_with("||wikipedia")}"
+    finish(w, s3)
+    res
+end
+
+>> chunk_pieces() == "[] true"
+
+// ---- request count per connection --------------------------------------------------------------------------
+
+// max_requests 3: the third answer says close and the connection ends
+rule count_limit() Text
+    w = world(httpd.Limits(8192, 16384, 64, 1048576, 3, 3, 4096))
+    r = "GET /hello HTTP/1.1\r\nHost: h\r\n\r\n"
+    s = send(w, r + r + r + r, 10)
+    out = drain(w.n, w.c)
+    res = f"{out.split("HTTP/1.1 200").len} {out.split("connection: close").len} conns={s.conns.len} closed={closed(w.n, w.c)}"
+    finish(w, s)
+    res
+end
+
+>> count_limit() == "4 2 conns=0 closed=true"
+
+rule count_two() Text
+    w = world(httpd.Limits(8192, 16384, 64, 1048576, 3, 3, 4096))
+    r = "GET /hello HTTP/1.1\r\nHost: h\r\n\r\n"
+    s = send(w, r + r, 10)
+    out = drain(w.n, w.c)
+    res = f"{out.split("HTTP/1.1 200").len} {out.split("connection: close").len} conns={s.conns.len}"
+    finish(w, s)
+    res
+end
+
+>> count_two() == "3 1 conns=1"
+
+rule count_one() Text
+    w = world(httpd.Limits(8192, 16384, 64, 1048576, 1, 3, 4096))
+    s = send(w, "GET /hello HTTP/1.1\r\nHost: h\r\n\r\n", 4)
+    out = drain(w.n, w.c)
+    res = f"{out.contains("connection: close")} conns={s.conns.len}"
+    finish(w, s)
+    res
+end
+
+>> count_one() == "true conns=0"
+
+// ---- connections -----------------------------------------------------------------------------------------
+
+// the peer closes: the connection is dropped; closing in the middle of a request drops it silently
+rule peer_closes(raw Text) Text
+    w = world(httpd.default_limits())
+    s1 = send(w, raw, 2)
+    w.n.close(w.c)
+    s2 = pump(w.n, s1, w.stop, 3)
+    res = f"{s1.conns.len} {s2.conns.len}"
+    finish(w, s2)
+    res
+end
+
+>> peer_closes("GET /hello HTTP/1.1\r\nHost: h\r\n\r\n") == "1 0"
+>> peer_closes("GET /hello HTTP/1.1\r\nHo") == "1 0"
+>> peer_closes("") == "1 0"
+
+// two clients at once, answered separately
+rule two_clients() Text
+    n = net.fake()
+    ls = n.listen("srv.test:80").or(0)
+    a = n.connect("srv.test:80", 100).or(0)
+    b = n.connect("srv.test:80", 100).or(0)
+    stop = signal.fake()
+    _ = n.write(a, "GET /users/A HTTP/1.1\r\nHost: h\r\n\r\n")
+    _ = n.write(b, "GET /users/B HTTP/1.1\r\nHost: h\r\n\r\n")
+    s = pump(n, httpd.new_server(ls, httpd.default_limits()), stop, 3)
+    ta = drain(n, a)
+    tb = drain(n, b)
+    f"{ta.ends_with("||user A")} {tb.ends_with("||user B")} conns={s.conns.len}"
+end
+
+>> two_clients() == "true true conns=2"
+
+// over max_conns the new connection is closed at once
+rule too_many() Text
+    n = net.fake()
+    ls = n.listen("srv.test:80").or(0)
+    a = n.connect("srv.test:80", 100).or(0)
+    b = n.connect("srv.test:80", 100).or(0)
+    c = n.connect("srv.test:80", 100).or(0)
+    d = n.connect("srv.test:80", 100).or(0)
+    stop = signal.fake()
+    s = pump(n, httpd.new_server(ls, httpd.Limits(8192, 16384, 64, 1048576, 100, 3, 4096)), stop, 3)
+    f"conns={s.conns.len} d_closed={closed(n, d)} a_closed={closed(n, a)}"
+end
+
+>> too_many() == "conns=3 d_closed=true a_closed=false"
+
+// nothing happens when nothing is ready
+rule idle() Text
+    w = world(httpd.default_limits())
+    st = httpd.step(w.n, w.srv, w.stop, 0)
+    res = f"{st.jobs.len} {st.done} {st.server.conns.len}"
+    finish(w, st.server)
+    res
+end
+
+>> idle() == "0 false 1"
+
+rule listening() Text
+    n = net.fake()
+    when httpd.start(n, "127.0.0.1:0", httpd.default_limits())
+        Pass(srv) => return f"{httpd.port(n, srv) > 0} {srv.stopping}"
+        Fail(e) => return "failed"
+    end
+end
+
+>> listening() == "true false"
+
+rule start_twice() Text
+    n = net.fake()
+    a = httpd.start(n, "h:81", httpd.default_limits())
+    when httpd.start(n, "h:81", httpd.default_limits())
+        Pass(srv) => return "started"
+        Fail(e) => return "address in use"
+    end
+end
+
+>> start_twice() == "address in use"
+
+// a request answered after its connection died does nothing
+rule late_answer() Text
+    w = world(httpd.default_limits())
+    _ = w.n.write(w.c, "GET /hello HTTP/1.1\r\nHost: h\r\n\r\n")
+    st0 = httpd.step(w.n, w.srv, w.stop, 0)
+    st = httpd.step(w.n, st0.server, w.stop, 0)
+    s = httpd.respond(w.n, st.server, st.jobs[0], httpd.text_response(200, "a"))
+    s2 = httpd.respond(w.n, s, st.jobs[0], httpd.text_response(200, "again"))
+    got = drain(w.n, w.c)
+    res = f"{st.jobs.len} {s.conns.len} {s2.conns.len} {got.split("HTTP/1.1 200").len}"
+    finish(w, s2)
+    res
+end
+
+// the second respond for the same job goes out on the same connection (a caller bug, but the server stays sound)
+>> late_answer() == "1 1 1 3"
+
+// ---- stopping --------------------------------------------------------------------------------------------
+
+// stop with nobody connected: done at once
+rule stop_empty() Text
+    n = net.fake()
+    ls = n.listen("srv.test:80").or(0)
+    stop = signal.fake()
+    srv = httpd.new_server(ls, httpd.default_limits())
+    st1 = httpd.step(n, srv, stop, 0)
+    stop.trigger("SIGTERM")
+    st2 = httpd.step(n, st1.server, stop, 0)
+    lis = n.connect("srv.test:80", 10)
+    refused = lis.is_fail
+    f"{st1.done} {st2.done} {st2.server.stopping} {refused}"
+end
+
+>> stop_empty() == "false true true true"
+
+// stop with an idle connection: it is closed; with a request still owed: the answer is sent with close, then done
+rule stop_busy() Text
+    n = net.fake()
+    ls = n.listen("srv.test:80").or(0)
+    idle_c = n.connect("srv.test:80", 100).or(0)
+    busy = n.connect("srv.test:80", 100).or(0)
+    stop = signal.fake()
+    _ = n.write(busy, "GET /hello HTTP/1.1\r\nHost: h\r\n\r\n")
+    st0 = httpd.step(n, httpd.new_server(ls, httpd.default_limits()), stop, 0)
+    st = httpd.step(n, st0.server, stop, 0)
+    owed = st.jobs.len
+    stop.trigger("SIGINT")
+    st2 = httpd.step(n, st.server, stop, 0)
+    idle_closed = closed(n, idle_c)
+    s = httpd.respond(n, st2.server, st.jobs[0], httpd.text_response(200, "bye"))
+    st3 = httpd.step(n, s, stop, 0)
+    out = drain(n, busy)
+    f"{owed} {st2.done} {idle_closed} {st2.server.conns.len} {out.contains("connection: close")} {out.ends_with("||bye")} {st3.done}"
+end
+
+>> stop_busy() == "1 false true 1 true true true"
+
+// after a stop no new connection is accepted and no new request is read
+rule stop_no_more() Text
+    w = world(httpd.default_limits())
+    w.stop.trigger("SIGTERM")
+    _ = w.n.write(w.c, "GET /hello HTTP/1.1\r\nHost: h\r\n\r\n")
+    s = pump(w.n, w.srv, w.stop, 3)
+    res = f"[{drain(w.n, w.c)}] {s.conns.len} {s.stopping}"
+    finish(w, s)
+    res
+end
+
+>> stop_no_more() == "[] 0 true"

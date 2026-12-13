@@ -1,0 +1,4 @@
+// must be rejected: hash.hmac_sha256 takes a key and a message (Text or Bytes)
+rule main(sys)
+    sys.print(hash.hmac_sha256("key"))
+end

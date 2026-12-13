@@ -1,0 +1,56 @@
+// driver.hua: one real http call, driven by compiler/tests/http_real/run.sh (a local server and a stand-in curl).
+//   driver get <url>     prints  status=<n> ok=<bool> len=<bytes> sha256=<hex of the bytes> body=<the Text body>
+//   driver echo <url>    posts the 256 byte values 0..255 and checks the reply is the same bytes: prints  echo ok  or  echo MISMATCH
+//   driver stream <url>  starts client.stream and prints the state it ends in
+//   on a failure it prints  error <Case> <url> <reason>
+use http
+use hash
+
+rule _why(e http.Error) Text
+    when e
+        http.BadUrl(u) => f"error BadUrl {u}"
+        http.Unreachable(u, why) => f"error Unreachable {u} {why}"
+        http.TimedOut(u) => f"error TimedOut {u}"
+        http.Tls(u, why) => f"error Tls {u} {why}"
+        http.Failed(u, why) => f"error Failed {u} {why}"
+    end
+end
+
+rule _all() Bytes
+    xs = [Int]()
+    each i from 0..256
+        xs.add(i)
+    end
+    Bytes(xs).or(Bytes(""))
+end
+
+rule main(sys)
+    args = sys.args
+    mode = args.get(0).or("get")
+    url = args.get(1).or("")
+    c = sys.http
+    if mode == "get"
+        when c.get(url)
+            Pass(r) =>
+                h = hash.sha256(r.bytes)
+                sys.print(f"status={r.status} ok={r.ok} len={r.bytes.len} sha256={h} body={r.body}")
+            Fail(e) => sys.print(_why(e))
+        end
+    else if mode == "echo"
+        sent = _all()
+        when c.post(url, sent, "application/octet-stream")
+            Pass(r) =>
+                if r.bytes == sent
+                    sys.print("echo ok")
+                else
+                    sys.print(f"echo MISMATCH {r.bytes.len}")
+                end
+            Fail(e) => sys.print(_why(e))
+        end
+    else if mode == "stream"
+        id = c.stream("GET", url, "", {})
+        st = c.state(id)
+        c.close(id)
+        sys.print(st)
+    end
+end

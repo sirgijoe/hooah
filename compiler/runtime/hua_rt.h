@@ -71,13 +71,18 @@ typedef enum {
     CAP_HTTP,
     CAP_PROC,
     CAP_JOBS,
-    CAP_DIALOGS
+    CAP_DIALOGS,
+    CAP_NET,
+    CAP_SIGNAL,
+    CAP_UI
 } HuaCapKind;
 
 #define HUA_IMMORTAL 1
 
 typedef struct {
     int64_t rc;
+    int64_t cap;   /* bytes of data[] reserved (without the NUL); x += y grows a text nobody else holds in place */
+    int64_t len;   /* bytes in use (what strlen would say) */
     char data[];
 } HuaStr;
 
@@ -107,6 +112,10 @@ struct HuaCap {
     HuaVal* fake_jobs;
     HuaVal* fake_dialogs;
     int64_t dlg_idx[4];
+    bool is_fake;      /* net.fake() / signal.fake(): in-memory, never touches the system */
+    int64_t world;     /* a fake network's private id */
+    int sig_which;     /* a fake signal watcher's pending stop (0 none) */
+    int64_t fake_seq;  /* a fake network's counter for the ports it hands out */
 };
 
 struct HuaList {
@@ -169,6 +178,12 @@ bool hua_any_empty(HuaVal v);
 bool hua_any_contains(HuaVal c, HuaVal x);
 HuaVal hua_any_get(HuaVal c, HuaVal k);
 HuaVal hua_any_or(HuaVal c, HuaVal def);
+void hua_text_append(HuaVal* dst, HuaVal b);
+HuaVal hua_take_field(HuaVal* rec, const char* fname);
+HuaVal hua_take_slot(HuaVal* slot);
+HuaVal hua_take_field_arg(HuaVal* rec, const char* fname);
+bool hua_or_test(HuaVal c);
+HuaVal hua_or_val(void);
 double hua_as_float(HuaVal v);
 HuaVal hua_clone(HuaVal v);
 HuaVal hua_own(HuaVal v);
@@ -185,6 +200,19 @@ void hua_rt_jobs_shutdown(void);
 bool hua_eq(HuaVal a, HuaVal b);
 HuaVal hua_to_text(HuaVal v);
 void hua_fault(const char* code, const char* msg);
+
+/* Recursion limit (B2): every generated rule calls hua_depth_enter("name") first and hua_depth_leave() on each exit. */
+#define HUA_MAX_DEPTH 400000
+extern int64_t hua_depth;
+extern const char* hua_rule_stack[HUA_MAX_DEPTH];
+extern char* hua_stack_floor;
+void hua_depth_fault(void);
+static inline void hua_depth_enter(const char* name) {
+    char sp;
+    if (hua_depth >= HUA_MAX_DEPTH || (hua_stack_floor && &sp < hua_stack_floor)) hua_depth_fault();
+    hua_rule_stack[hua_depth++] = name;
+}
+static inline void hua_depth_leave(void) { hua_depth--; }
 void hua_tag_fault(const char* want, HuaVal got);
 HuaVal hua_want_int(HuaVal v);
 HuaVal hua_want_float(HuaVal v);
@@ -305,6 +333,8 @@ HuaVal hua_cap_read_bytes(HuaVal cap, HuaVal path);
 HuaVal hua_cap_write_bytes(HuaVal cap, HuaVal path, HuaVal content);
 HuaVal hua_cap_exists(HuaVal cap, HuaVal path);
 HuaVal hua_cap_read_only(HuaVal cap, HuaVal dir);
+HuaVal hua_cap_info(HuaVal cap, HuaVal path);
+HuaVal hua_cap_copy(HuaVal cap, HuaVal src, HuaVal dst);
 HuaVal hua_path_join(HuaVal base, HuaVal part);
 HuaVal hua_path_name(HuaVal p);
 HuaVal hua_path_stem(HuaVal p);
@@ -406,6 +436,8 @@ HuaVal hua_ui_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized);
 HuaVal hua_ui_screens(void);
 HuaVal hua_ui_fit(int64_t x, int64_t y, int64_t w, int64_t h);
 void hua_ui_fake(HuaVal screens);
+HuaVal hua_sys_ui(void);
+HuaVal hua_ui_fake_cap(HuaVal screens);
 void hua_ui_fake_event(HuaVal ev);
 typedef struct { int64_t last_ms; int lx, ly, lkind; int pend, px, py, pkind; } PxMove;
 /* double-click detection (P3-20b): the last left press, and whether it can still start a double */
@@ -467,9 +499,38 @@ int hua_ui_tick_poll(int64_t now_ms, int ring_empty);
 HuaVal hua_proc_run(HuaVal cap, HuaVal cmd);
 HuaVal hua_proc_start(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd);
 HuaVal hua_proc_poll(HuaVal cap, HuaVal id);
+HuaVal hua_proc_read_line(HuaVal cap, HuaVal id);
+HuaVal hua_proc_wait(HuaVal cap, HuaVal id);
 HuaVal hua_proc_state(HuaVal cap, HuaVal id);
 HuaVal hua_proc_kill(HuaVal cap, HuaVal id);
 HuaVal hua_proc_close(HuaVal cap, HuaVal id);
+HuaVal hua_proc_start_rw(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd);
+HuaVal hua_proc_write(HuaVal cap, HuaVal id, HuaVal data);
+HuaVal hua_proc_close_input(HuaVal cap, HuaVal id);
+HuaVal hua_sys_signals(void);
+HuaVal hua_signal_fake(void);
+HuaVal hua_signal_requested(HuaVal cap);
+HuaVal hua_signal_reason(HuaVal cap);
+HuaVal hua_signal_wait(HuaVal cap, HuaVal ms);
+HuaVal hua_signal_trigger(HuaVal cap, HuaVal name);
+HuaVal hua_cap_open(HuaVal cap, HuaVal path);
+HuaVal hua_cap_read_chunk(HuaVal cap, HuaVal id, HuaVal max);
+HuaVal hua_cap_read_line(HuaVal cap, HuaVal id);
+HuaVal hua_cap_close_file(HuaVal cap, HuaVal id);
+HuaVal hua_sys_net(void);
+HuaVal hua_net_fake(void);
+HuaVal hua_net_listen(HuaVal cap, HuaVal addr);
+HuaVal hua_net_local_port(HuaVal cap, HuaVal id);
+HuaVal hua_net_peer(HuaVal cap, HuaVal id);
+HuaVal hua_net_close(HuaVal cap, HuaVal id);
+HuaVal hua_net_accept(HuaVal cap, HuaVal id, HuaVal timeout);
+HuaVal hua_net_connect(HuaVal cap, HuaVal addr, HuaVal timeout);
+HuaVal hua_net_read(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout);
+HuaVal hua_net_write(HuaVal cap, HuaVal id, HuaVal data);
+HuaVal hua_net_wait(HuaVal cap, HuaVal ids, HuaVal timeout);
+HuaVal hua_net_udp_bind(HuaVal cap, HuaVal addr);
+HuaVal hua_net_udp_send(HuaVal cap, HuaVal id, HuaVal addr, HuaVal data);
+HuaVal hua_net_udp_recv(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout);
 HuaVal hua_cap_append_text(HuaVal cap, HuaVal path, HuaVal content);
 int hua_px_enter_event(int shift, int ctrl, char* out, size_t cap);
 HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms);
@@ -480,9 +541,16 @@ HuaVal hua_regex_replace(HuaVal pat, HuaVal txt, HuaVal repl);
 HuaVal hua_hash_sha1(HuaVal txt);
 HuaVal hua_hash_sha256(HuaVal txt);
 HuaVal hua_hash_sha512(HuaVal txt);
+HuaVal hua_hash_sha1_raw(HuaVal txt);
+HuaVal hua_hash_sha256_raw(HuaVal txt);
+HuaVal hua_hash_sha512_raw(HuaVal txt);
+HuaVal hua_hash_hmac_sha256(HuaVal key, HuaVal msg);
+HuaVal hua_hash_hmac_sha256_raw(HuaVal key, HuaVal msg);
 HuaVal hua_base64_encode(HuaVal txt);
 HuaVal hua_base64_decode(HuaVal txt);
 HuaVal hua_base64_decode_bytes(HuaVal txt);
+HuaVal hua_gzip_pack(HuaVal b);
+HuaVal hua_gzip_unpack(HuaVal b, HuaVal max);
 HuaVal hua_math_pi(void);
 HuaVal hua_math_e(void);
 HuaVal hua_math_sqrt(HuaVal x);

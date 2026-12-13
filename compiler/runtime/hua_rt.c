@@ -9,8 +9,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <signal.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <winhttp.h>
 #include <shellapi.h>
@@ -22,6 +25,7 @@
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "winhttp.lib")
+#pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "comdlg32.lib")
 #pragma comment(lib, "ole32.lib")
@@ -34,14 +38,23 @@ BOOLEAN WINAPI SystemFunction036(PVOID RandomBuffer, ULONG RandomBufferLength);
 #include <fcntl.h>
 #include <dirent.h>
 #include <sys/stat.h>
-#include <signal.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <arpa/inet.h>
+#include <netdb.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
+#include <pthread.h>
 #endif
 #include <poll.h>
-#include <sys/syscall.h>
+#ifdef __linux__
+#include <sys/syscall.h>   /* renameat2 only; macOS (and the zig cc macOS headers) have no such use */
+#endif
 #endif
 
+
+#define HUA_MOVED 2   /* set by hua_move / hua_take_field_arg: the callee takes this reference as its own (hua_adopt) */
 
 /* ASCII-only character classes: never locale dependent, never true for bytes >= 0x80 */
 static int hua_isspace_a(int c) { return c == ' ' || (c >= 9 && c <= 13); }
@@ -139,6 +152,60 @@ void hua_rt_check_leaks(void) {
         exit(2);
     }
 #endif
+}
+
+/* Recursion limit (B2). Every generated rule calls hua_depth_enter(name) first and hua_depth_leave() on every exit, so a rule
+   that calls itself without end stops with fault[R815] and a trace of the rules instead of crashing. The count is the same on
+   every system; hua_stack_floor is a backstop for rules with very large frames (and for deeply nested data walked by
+   eq, ordering, show, json.emit): the lowest stack address that is still safe, set once at start by hua_stack_init. */
+int64_t hua_depth = 0;
+const char* hua_rule_stack[HUA_MAX_DEPTH];
+char* hua_stack_floor = NULL;
+
+void hua_depth_fault(void) {
+    int64_t n = hua_depth;
+    if (n > HUA_MAX_DEPTH) n = HUA_MAX_DEPTH;
+    hua_stack_floor = NULL;   /* the trace below needs a little stack */
+    fprintf(stderr, "fault[R815]: recursion too deep (more than %d nested rule calls, or the stack is full)\n", HUA_MAX_DEPTH);
+    int groups = 0;
+    int64_t i = n - 1;
+    while (i >= 0 && groups < 6) {
+        int64_t j = i;
+        while (j > 0 && hua_rule_stack[j - 1] == hua_rule_stack[i]) j--;
+        fprintf(stderr, "  in %s%s", hua_rule_stack[i], "");
+        if (i - j + 1 > 1) fprintf(stderr, " (called %lld times in a row)", (long long)(i - j + 1));
+        fprintf(stderr, "\n");
+        i = j - 1;
+        groups++;
+    }
+    if (i >= 0) fprintf(stderr, "  ... and %lld more calls below\n", (long long)(i + 1));
+    exit(1);
+}
+
+#define STACK_GUARD() do { char _sg; if (hua_stack_floor && &_sg < hua_stack_floor) hua_depth_fault(); } while (0)
+
+/* The lowest safe stack address, from the stack size this system gave the main thread (256 MiB where the runtime or the
+   linker could raise it). One place, three systems; a size it cannot learn leaves the floor off and only the rule count applies. */
+static void hua_stack_init(void) {
+    char here;
+    size_t margin = (size_t)1024 * 1024;
+#if defined(_WIN32)
+    /* UNTESTED-WIN: GetCurrentThreadStackLimits (Windows 8 and later) gives the committed-and-reserved range of this thread. */
+    ULONG_PTR lo = 0, hi = 0;
+    GetCurrentThreadStackLimits(&lo, &hi);
+    if (lo && (size_t)(hi - lo) > margin * 2) hua_stack_floor = (char*)lo + margin;
+#elif defined(__APPLE__)
+    /* UNTESTED-MAC: the main thread's size is what the linker's -stack_size gave it; getrlimit does not report that. */
+    pthread_t self = pthread_self();
+    char* top = (char*)pthread_get_stackaddr_np(self);
+    size_t size = pthread_get_stacksize_np(self);
+    if (top && size > margin * 2) hua_stack_floor = top - size + margin;
+#else
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY && (size_t)rl.rlim_cur > margin * 2)
+        hua_stack_floor = &here - (size_t)rl.rlim_cur + margin;
+#endif
+    (void)here;
 }
 
 void hua_fault(const char* code, const char* msg) {
@@ -347,6 +414,8 @@ HuaVal hua_text_n(const char* s, size_t n) {
     v.tag = HUA_TEXT;
     HuaStr* hs = (HuaStr*)xmalloc(sizeof(HuaStr) + n + 1);
     hs->rc = 1;
+    hs->cap = (int64_t)n;
+    hs->len = (int64_t)n;
     if (n > 0 && s) memcpy(hs->data, s, n);
     hs->data[n] = '\0';
     v.as.t = hs->data;
@@ -639,6 +708,49 @@ HuaVal hua_field_get(HuaVal rec, const char* fname) {
     return hua_nothing();
 }
 
+/* `p = sp.p` where sp is dead afterwards: when the record is not shared the field moves out (the record keeps Nothing there and the
+   temporary list owns the reference until the statement ends), so the value is not shared and a later change to it needs no copy. */
+HuaVal hua_take_field(HuaVal* rec, const char* fname) {
+    if (rec->tag == HUA_DATA && rec->as.d && rec->as.d->rc == 1 && !(rec->flags & HUA_IMMORTAL)) {
+        HuaData* d = rec->as.d;
+        for (int64_t i = 0; i < d->count; i++) {
+            if (d->field_names[i] && strcmp(d->field_names[i], fname) == 0) {
+                HuaVal v = d->fields[i];
+                d->fields[i] = hua_nothing();
+                return hua_track(v);
+            }
+        }
+    }
+    return hua_field_get(*rec, fname);
+}
+
+/* The same for an argument of a call of a rule: the field's reference goes to the callee itself (flagged like hua_move) so the callee
+   holds the only reference. A shared record just gives a copy. */
+HuaVal hua_take_field_arg(HuaVal* rec, const char* fname) {
+    if (rec->tag == HUA_DATA && rec->as.d && rec->as.d->rc == 1 && !(rec->flags & HUA_IMMORTAL)) {
+        HuaData* d = rec->as.d;
+        for (int64_t i = 0; i < d->count; i++) {
+            if (d->field_names[i] && strcmp(d->field_names[i], fname) == 0) {
+                HuaVal v = d->fields[i];
+                d->fields[i] = hua_nothing();
+                if ((v.flags & HUA_IMMORTAL) || v.tag == HUA_NOTHING || v.tag == HUA_INT || v.tag == HUA_FLOAT || v.tag == HUA_BOOL) return v;
+                v.flags |= HUA_MOVED;
+                return v;
+            }
+        }
+    }
+    return hua_field_get(*rec, fname);
+}
+
+/* The value in a place goes to a callee that will return its replacement: the place holds Nothing meanwhile (see _take_slot_arg). */
+HuaVal hua_take_slot(HuaVal* slot) {
+    HuaVal v = *slot;
+    if ((v.flags & HUA_IMMORTAL) || v.tag == HUA_NOTHING || v.tag == HUA_INT || v.tag == HUA_FLOAT || v.tag == HUA_BOOL) return v;
+    *slot = hua_nothing();
+    v.flags |= HUA_MOVED;
+    return v;
+}
+
 HuaVal hua_index_get(HuaVal base, HuaVal idx) {
     if (base.tag == HUA_MAP) return hua_map_at(base, idx);
     if (base.tag == HUA_TEXT) { NEED_INT(idx); return hua_text_at(base, idx.as.i); }
@@ -690,6 +802,21 @@ HuaVal hua_any_or(HuaVal c, HuaVal def) {
     if (c.tag == HUA_OPT) return c.as.opt.has ? hua_clone(*c.as.opt.inner) : def;
     if (c.tag == HUA_RES) return c.as.res.ok ? hua_clone(*c.as.res.val) : def;
     return def;
+}
+
+/* Lazy `.or(default)`: the generated code is (hua_or_test(v) ? hua_or_val() : default), so the default runs only when v is absent or failed.
+   hua_or_test keeps v in a one-slot holder that hua_or_val reads straight away (nothing runs in between). */
+static HuaVal g_or_slot;
+bool hua_or_test(HuaVal c) {
+    g_or_slot = c;
+    if (c.tag == HUA_OPT) return c.as.opt.has != 0;
+    if (c.tag == HUA_RES) return c.as.res.ok != 0;
+    return false;
+}
+HuaVal hua_or_val(void) {
+    HuaVal c = g_or_slot;
+    if (c.tag == HUA_OPT) return hua_clone(*c.as.opt.inner);
+    return hua_clone(*c.as.res.val);
 }
 
 double hua_as_float(HuaVal v) {
@@ -769,7 +896,6 @@ HuaVal hua_data(const char* name, int64_t tag, int64_t count, const char** fname
     return hua_track(v);
 }
 
-#define HUA_MOVED 2
 HuaVal hua_move(HuaVal* v) {
     HuaVal t = *v;
     if ((t.flags & HUA_IMMORTAL) || t.tag == HUA_NOTHING || t.tag == HUA_INT || t.tag == HUA_FLOAT || t.tag == HUA_BOOL) return t;
@@ -845,7 +971,36 @@ static int64_t g_tc_cur_c = 0;   /* cursor: character index ... */
 static size_t g_tc_cur_b = 0;    /* ... and its byte offset */
 static bool g_tc_clean = false;  /* every character is exactly its lead byte's length, so we can step backward */
 
+/* Dropping a very deep value (a long linked chain) must not recurse without end: past a small depth the values still to be
+   dropped wait in a list that the outermost call empties, so the C stack stays flat. */
+static void drop_one(HuaVal v);
+static int g_drop_depth = 0;
+static HuaVal* g_drop_q = NULL;
+static size_t g_drop_q_len = 0, g_drop_q_cap = 0;
+
 void hua_drop(HuaVal v) {
+    if (v.flags & HUA_IMMORTAL) return;
+    switch (v.tag) { case HUA_NOTHING: case HUA_INT: case HUA_FLOAT: case HUA_BOOL: return; default: break; }
+    if (g_drop_depth >= 256) {
+        if (g_drop_q_len >= g_drop_q_cap) {
+            size_t nc = g_drop_q_cap ? g_drop_q_cap * 2 : 1024;
+            HuaVal* nq = (HuaVal*)realloc(g_drop_q, nc * sizeof(HuaVal));
+            if (!nq) { fprintf(stderr, "fault[R809]: out of memory\n"); exit(1); }
+            g_drop_q = nq;
+            g_drop_q_cap = nc;
+        }
+        g_drop_q[g_drop_q_len++] = v;
+        return;
+    }
+    g_drop_depth++;
+    drop_one(v);
+    if (g_drop_depth == 1) {
+        while (g_drop_q_len > 0) drop_one(g_drop_q[--g_drop_q_len]);
+    }
+    g_drop_depth--;
+}
+
+static void drop_one(HuaVal v) {
     if (v.flags & HUA_IMMORTAL) return;
     switch (v.tag) {
         case HUA_NOTHING:
@@ -955,6 +1110,7 @@ static void mark_cap_box(HuaVal* p) {
 }
 
 static void mark_immortal_inner(HuaVal* v) {
+    STACK_GUARD();
     if (!v) return;
     if (v->flags & HUA_IMMORTAL) return;
     switch (v->tag) {
@@ -1131,6 +1287,7 @@ static int cmp_int_float(int64_t i, double f) {
 }
 
 bool hua_eq(HuaVal a, HuaVal b) {
+    STACK_GUARD();
     if (a.tag != b.tag) {
         if (a.tag == HUA_OPT) return a.as.opt.has && hua_eq(*a.as.opt.inner, b);
         if (b.tag == HUA_OPT) return b.as.opt.has && hua_eq(a, *b.as.opt.inner);
@@ -1200,12 +1357,17 @@ static void sb_append(SB* sb, const char* s, size_t n) {
 static void sb_str(SB* sb, const char* s) { sb_append(sb, s, strlen(s)); }
 
 static void show_val(SB* sb, HuaVal v, bool top_level) {
+    STACK_GUARD();
     char tmp[128];
     switch (v.tag) {
         case HUA_NOTHING: sb_str(sb, "Nothing"); break;
         case HUA_INT: snprintf(tmp, sizeof(tmp), "%lld", (long long)v.as.i); sb_str(sb, tmp); break;
         case HUA_FLOAT: {
-            snprintf(tmp, sizeof(tmp), "%.15g", v.as.f);
+            /* B15: the shortest text that parses back to the same Float, the same text json.emit writes (0.1 + 0.2 shows 0.30000000000000004) */
+            for (int prec = 15; prec <= 17; prec++) {
+                snprintf(tmp, sizeof(tmp), "%.*g", prec, v.as.f);
+                if (strtod(tmp, NULL) == v.as.f) break;
+            }
             if (!strchr(tmp, '.') && !strchr(tmp, 'e') && !strchr(tmp, 'E')) strcat(tmp, ".0");
             sb_str(sb, tmp);
             break;
@@ -1519,12 +1681,40 @@ HuaVal hua_text_cat(HuaVal a, HuaVal b) {
     size_t la = strlen(a.as.t), lb = strlen(b.as.t);
     HuaStr* hs = (HuaStr*)xmalloc(sizeof(HuaStr) + la + lb + 1);
     hs->rc = 1;
+    hs->cap = (int64_t)(la + lb);
+    hs->len = (int64_t)(la + lb);
     memcpy(hs->data, a.as.t, la);
     memcpy(hs->data + la, b.as.t, lb + 1);
     HuaVal v = {0};
     v.tag = HUA_TEXT;
     v.as.t = hs->data;
     return hua_track(v);
+}
+
+/* `x += y` on a Text: when the variable holds the only reference, the text grows in place (capacity doubles), so building a long
+   text piece by piece costs time in proportion to its length, not its length squared. Otherwise it is a new text, as before. */
+void hua_text_append(HuaVal* dst, HuaVal b) {
+    NEED_TEXT(*dst);
+    NEED_TEXT(b);
+    if ((dst->flags & HUA_IMMORTAL) || b.as.t == dst->as.t || HUA_STR_HDR(dst->as.t)->rc != 1) {
+        hua_set(dst, hua_text_cat(*dst, b));
+        return;
+    }
+    HuaStr* hs = HUA_STR_HDR(dst->as.t);
+    size_t la = (size_t)hs->len, lb = strlen(b.as.t);
+    if (lb == 0) return;
+    size_t need = la + lb;
+    if (g_tc_ptr == dst->as.t) g_tc_ptr = NULL;
+    if ((size_t)hs->cap < need) {
+        size_t nc = (size_t)hs->cap * 2;
+        if (nc < need) nc = need;
+        HuaStr* nh = (HuaStr*)xrealloc(hs, sizeof(HuaStr) + nc + 1);
+        nh->cap = (int64_t)nc;
+        hs = nh;
+        dst->as.t = hs->data;
+    }
+    memcpy(hs->data + la, b.as.t, lb + 1);
+    hs->len = (int64_t)need;
 }
 
 /* Fills the cache for t and returns the character count. */
@@ -1722,6 +1912,8 @@ static HuaVal hua_text_case_conv(HuaVal t, bool to_upper) {
     if (!s[n]) {
         HuaStr* hs = (HuaStr*)xmalloc(sizeof(HuaStr) + n + 1);
         hs->rc = 1;
+        hs->cap = (int64_t)n;
+        hs->len = (int64_t)n;
         for (size_t i = 0; i < n; i++) {
             unsigned char c = (unsigned char)s[i];
             if (to_upper) hs->data[i] = (c >= 'a' && c <= 'z') ? (char)(c - 32) : (char)c;
@@ -2325,6 +2517,7 @@ static void rt_restore_console_cp(void) {
 #endif
 
 void hua_sys_init(int argc, char** argv) {
+    hua_stack_init();
     g_argc = argc;
     g_argv = argv;
 #ifdef _WIN32
@@ -2758,6 +2951,43 @@ static bool ffs_has_children(HuaVal mp, const char* c) {
     return found;
 }
 
+/* Modification stamps of the fake disk: a counter that rises with every write, so only the ORDER of two stamps means
+   something (a file that was seeded and never written has stamp 0). They are kept in a map under the key "" (never a path,
+   and ffs_list skips it), so a read_only handle on the same disk shares them. */
+/* the stamp map, OWNED by the caller (hua_drop it when done) */
+static HuaVal ffs_stamps(HuaVal mp) {
+    HuaVal o = hua_map_get(mp, hua_text(""));
+    if (o.as.opt.has && o.as.opt.inner->tag == HUA_MAP) return hua_own(*o.as.opt.inner);
+    return hua_own(hua_map_new());   /* a new map is also held by the temporary list: take our own reference */
+}
+
+static int64_t ffs_mtime(HuaVal mp, const char* c) {
+    HuaVal sm = ffs_stamps(mp);
+    HuaVal o = hua_map_get(sm, hua_text(c));
+    int64_t t = (o.as.opt.has && o.as.opt.inner->tag == HUA_INT) ? o.as.opt.inner->as.i : 0;
+    hua_drop(sm);
+    return t;
+}
+
+/* t <= 0 removes the stamp of c; the counter itself is the entry "" of the stamp map */
+static void ffs_set_stamp(HuaVal* mpp, const char* c, int64_t t) {
+    HuaVal sm = ffs_stamps(*mpp);
+    if (t > 0) hua_map_set(&sm, hua_text(c), hua_int(t));
+    else if (hua_map_get(sm, hua_text(c)).as.opt.has) hua_map_remove(&sm, hua_text(c));
+    hua_map_set(mpp, hua_text(""), sm);
+    hua_drop(sm);
+}
+
+static void ffs_stamp(HuaVal* mpp, const char* c) {
+    HuaVal sm = ffs_stamps(*mpp);
+    HuaVal cur = hua_map_get(sm, hua_text(""));
+    int64_t n = ((cur.as.opt.has && cur.as.opt.inner->tag == HUA_INT) ? cur.as.opt.inner->as.i : 0) + 1;
+    hua_map_set(&sm, hua_text(""), hua_int(n));
+    hua_map_set(&sm, hua_text(c), hua_int(n));
+    hua_map_set(mpp, hua_text(""), sm);
+    hua_drop(sm);
+}
+
 HuaVal hua_fs_fake(HuaVal files) {
     HuaVal v = make_cap(CAP_FILES);
     HuaVal mp = hua_map_new();
@@ -2831,7 +3061,7 @@ static HuaVal ffs_write(HuaVal* mpp, const char* full, HuaVal content, HuaVal or
         ok = ffs_dir(*mpp, par);
         xfree(par);
     }
-    if (ok) hua_map_set(mpp, hua_text(c.p), content);
+    if (ok) { hua_map_set(mpp, hua_text(c.p), content); ffs_stamp(mpp, c.p); }
     xfree(c.p);
     return ok ? hua_pass(hua_nothing()) : ffs_failed(orig, "cannot write file");
 }
@@ -2893,7 +3123,7 @@ static HuaVal ffs_remove(HuaVal* mpp, const char* full, HuaVal orig) {
     else if (ffs_root(c.p)) r = ffs_failed(orig, why);
     else if (ffs_file(*mpp, c.p)) {
         if (c.slash) r = ffs_fail_path("fs.NotFound", orig);
-        else { hua_map_remove(mpp, hua_text(c.p)); r = hua_pass(hua_nothing()); }
+        else { hua_map_remove(mpp, hua_text(c.p)); ffs_set_stamp(mpp, c.p, 0); r = hua_pass(hua_nothing()); }
     } else if (ffs_dir(*mpp, c.p)) {
         if (ffs_has_children(*mpp, c.p)) r = ffs_failed(orig, why);
         else {
@@ -2911,8 +3141,11 @@ static HuaVal ffs_remove(HuaVal* mpp, const char* full, HuaVal orig) {
 static void ffs_rename(HuaVal* mpp, const char* s, const char* d, bool is_dir) {
     if (!is_dir) {
         HuaVal val = *hua_map_get(*mpp, hua_text(s)).as.opt.inner;
+        int64_t st = ffs_mtime(*mpp, s);
         hua_map_remove(mpp, hua_text(s));
         hua_map_set(mpp, hua_text(d), val);
+        ffs_set_stamp(mpp, s, 0);
+        ffs_set_stamp(mpp, d, st);
         return;
     }
     char* spre = ffs_marker(s);
@@ -2925,9 +3158,12 @@ static void ffs_rename(HuaVal* mpp, const char* s, const char* d, bool is_dir) {
     for (int64_t i = 0; i < keys.as.l->len; i++) {
         const char* k = keys.as.l->items[i].as.t;
         HuaVal val = *hua_map_get(*mpp, hua_text(k)).as.opt.inner;
+        int64_t st = ffs_mtime(*mpp, k);
         hua_map_remove(mpp, hua_text(k));
         char* nk = ffs_cat3(d, "/", k + sl);
         hua_map_set(mpp, hua_text(nk), val);
+        ffs_set_stamp(mpp, k, 0);
+        ffs_set_stamp(mpp, nk, st);
         xfree(nk);
     }
     ffs_put_marker(mpp, d);
@@ -2984,6 +3220,7 @@ static HuaVal ffs_append_text(HuaVal* mpp, const char* full, HuaVal content, Hua
     else {
         HuaVal prev = ffs_file(*mpp, c.p) ? *hua_map_get(*mpp, hua_text(c.p)).as.opt.inner : hua_text("");
         hua_map_set(mpp, hua_text(c.p), hua_text_cat(prev, content));
+        ffs_stamp(mpp, c.p);
         r = hua_pass(hua_nothing());
     }
     xfree(c.p);
@@ -3802,6 +4039,7 @@ HuaVal hua_rand_pick(HuaVal cap, HuaVal list) {
 
 /* json.emit */
 static void emit_json_val(SB* sb, HuaVal v) {
+    STACK_GUARD();
     char tmp[128];
     switch (v.tag) {
         case HUA_NOTHING: sb_str(sb, "null"); break;
@@ -3891,6 +4129,7 @@ static void emit_json_indent(SB* sb, int depth) {
 }
 
 static void emit_json_pretty_val(SB* sb, HuaVal v, int depth) {
+    STACK_GUARD();
     switch (v.tag) {
         case HUA_LIST:
             if (!v.as.l || v.as.l->len == 0) { sb_str(sb, "[]"); break; }
@@ -4011,6 +4250,7 @@ static int cmp_hua_val(HuaVal a, HuaVal b) {
 }
 
 int hua_cmp(HuaVal a, HuaVal b) {
+    STACK_GUARD();
     /* < and > between two kinds that cannot be ordered against each other (an untyped value of the wrong kind) */
     bool an = a.tag == HUA_INT || a.tag == HUA_FLOAT, bn = b.tag == HUA_INT || b.tag == HUA_FLOAT;
     if (a.tag != b.tag && !(an && bn) && (a.tag == HUA_TEXT || b.tag == HUA_TEXT || an || bn)
@@ -5567,6 +5807,15 @@ void hua_ui_fake(HuaVal screens) {
     px_win_reset_all();
 }
 
+/* sys.ui: the capability for windows, drawing and the clipboard (type ui.Ui); ui.fake(screens) turns the program's ui into the in-memory fake and returns the fake. */
+HuaVal hua_sys_ui(void) { return make_cap(CAP_UI); }
+HuaVal hua_ui_fake_cap(HuaVal screens) {
+    hua_ui_fake(screens);
+    HuaVal v = make_cap(CAP_UI);
+    v.as.cap->is_fake = true;
+    return v;
+}
+
 void hua_ui_fake_event(HuaVal ev) {
     hua_px_event_push(ev.tag == HUA_TEXT && ev.as.t ? ev.as.t : "");
 }
@@ -7001,10 +7250,19 @@ HuaVal hua_sys_read_line(void) {
 
 /* ---------------------------------------------------------------- proc */
 
-static HuaVal make_proc_result(int64_t code, const char* out_s) {
-    const char* fn[3] = { "code", "stdout", "ok" };
-    HuaVal fv[3] = { hua_int(code), hua_text(out_s ? out_s : ""), hua_bool(code == 0) };
-    return hua_data("proc.Result", 0, 3, fn, fv, NULL);
+/* proc.Result(code, stdout, ok, stdout_bytes): `stdout` is the output as Text up to its first NUL byte, `stdout_bytes` is every byte */
+static HuaVal make_proc_result_n(int64_t code, const char* out_s, size_t n) {
+    const char* fn[4] = { "code", "stdout", "ok", "stdout_bytes" };
+    HuaVal fv[4] = { hua_int(code), hua_text_n(out_s ? out_s : "", out_s ? strnlen(out_s, n) : 0), hua_bool(code == 0), hua_bytes_n(out_s ? out_s : "", out_s ? n : 0) };
+    return hua_data("proc.Result", 0, 4, fn, fv, NULL);
+}
+
+/* the bytes of a fake's answer: Bytes as they are, Text as its UTF-8 */
+static HuaVal make_proc_result_val(int64_t code, HuaVal v) {
+    if (v.tag == HUA_BYTES && v.as.y) return make_proc_result_n(code, (const char*)v.as.y->data, (size_t)v.as.y->len);
+    HuaVal s = hua_to_text(v);
+    const char* t = (s.tag == HUA_TEXT && s.as.t) ? s.as.t : "";
+    return make_proc_result_n(code, t, strlen(t));
 }
 
 HuaVal hua_sys_proc(void) {
@@ -7024,8 +7282,7 @@ HuaVal hua_proc_run(HuaVal cap, HuaVal cmd) {
     if (cap.tag == HUA_CAP && cap.as.cap->fake_procs) {
         HuaVal opt = hua_map_get(*cap.as.cap->fake_procs, cmd);
         if (opt.as.opt.has) {
-            HuaVal s = hua_to_text(*opt.as.opt.inner);
-            return hua_pass(make_proc_result(0, (s.tag == HUA_TEXT && s.as.t) ? s.as.t : ""));
+            return hua_pass(make_proc_result_val(0, *opt.as.opt.inner));
         }
         return hua_fail(hua_text("proc: no fake command matched"));
     }
@@ -7051,7 +7308,7 @@ HuaVal hua_proc_run(HuaVal cap, HuaVal cmd) {
     int st = pclose(fp);
     int rc = WIFEXITED(st) ? WEXITSTATUS(st) : st;
 #endif
-    HuaVal out = hua_pass(make_proc_result((int64_t)rc, sb.buf ? sb.buf : ""));
+    HuaVal out = hua_pass(make_proc_result_n((int64_t)rc, sb.buf ? sb.buf : "", sb.len));
     xfree(sb.buf);
     return out;
 }
@@ -7115,8 +7372,7 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
         xfree(key.buf);
         HuaVal opt = hua_map_get(*cap.as.cap->fake_procs, k);
         if (opt.as.opt.has) {
-            HuaVal s = hua_to_text(*opt.as.opt.inner);
-            return hua_pass(make_proc_result(0, (s.tag == HUA_TEXT && s.as.t) ? s.as.t : ""));
+            return hua_pass(make_proc_result_val(0, *opt.as.opt.inner));
         }
         return hua_fail(hua_text("proc: no fake command matched"));
     }
@@ -7251,7 +7507,7 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
 #endif
     if (timed_out) { xfree(sb.buf); return hua_fail(hua_text("proc: timed out")); }
     if (capped) { xfree(sb.buf); return hua_fail(hua_text("proc: output over 64 MB")); }
-    HuaVal out = hua_pass(make_proc_result(rc, sb.buf ? sb.buf : ""));
+    HuaVal out = hua_pass(make_proc_result_n(rc, sb.buf ? sb.buf : "", sb.len));
     xfree(sb.buf);
     return out;
 }
@@ -7272,12 +7528,13 @@ typedef struct {
     int state;                 /* 0 running, 1 done, 2 killed, 3 failed */
     int code;
     char* buf; size_t len, cap;
-    char* fakeout;
+    char* fakeout; size_t fakelen, fakepos;   /* a fake's whole answer, and how much of it was already read */
     char err[120];
+    bool rw, in_closed;        /* start_rw: the program's input is a pipe; in_closed once close_input ran (or the program ended) */
 #ifdef _WIN32
-    HANDLE rd, proc, job;
+    HANDLE rd, proc, job, wr_in;
 #else
-    int fd; pid_t pid;
+    int fd; pid_t pid; int infd;
 #endif
 } PsSlot;
 static PsSlot g_ps[PS_SLOTS];
@@ -7309,11 +7566,12 @@ static void ps_release(PsSlot* s) {
     if (!s->used) return;
     ps_stop(s);
 #ifdef _WIN32
-    if (!s->fake) { if (s->rd) CloseHandle(s->rd); if (s->proc) CloseHandle(s->proc); if (s->job) CloseHandle(s->job); }
+    if (!s->fake) { if (s->rd) CloseHandle(s->rd); if (s->proc) CloseHandle(s->proc); if (s->job) CloseHandle(s->job); if (s->wr_in) CloseHandle(s->wr_in); }
 #else
     if (!s->fake && s->fd >= 0) close(s->fd);
+    if (!s->fake && s->rw && !s->in_closed && s->infd >= 0) close(s->infd);
 #endif
-    free(s->buf); xfree(s->fakeout);
+    free(s->buf); free(s->fakeout);
     memset(s, 0, sizeof(*s));
 }
 
@@ -7405,7 +7663,7 @@ static HuaVal ps_take(PsSlot* s) {
     return t;
 }
 
-HuaVal hua_proc_start(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) {
+static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, bool rw) {
     const char* ex = (exe.tag == HUA_TEXT && exe.as.t) ? exe.as.t : "";
     const char* wd = (cwd.tag == HUA_TEXT && cwd.as.t) ? cwd.as.t : "";
     int64_t n = (args.tag == HUA_LIST && args.as.l) ? args.as.l->len : 0;
@@ -7428,9 +7686,15 @@ HuaVal hua_proc_start(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) {
         HuaVal opt = hua_map_get(*cap.as.cap->fake_procs, hua_text(key.buf ? key.buf : ""));
         xfree(key.buf);
         if (!opt.as.opt.has) return hua_int(0);
-        HuaVal t = hua_to_text(*opt.as.opt.inner);
-        s->fake = true;
-        s->fakeout = xstrdup(t.tag == HUA_TEXT && t.as.t ? t.as.t : "");
+        HuaVal fvv = *opt.as.opt.inner;
+        HuaVal t = (fvv.tag == HUA_BYTES) ? fvv : hua_to_text(fvv);
+        const char* ftx = (t.tag == HUA_BYTES && t.as.y) ? (const char*)t.as.y->data : (t.tag == HUA_TEXT && t.as.t ? t.as.t : "");
+        size_t fln = (t.tag == HUA_BYTES) ? (t.as.y ? (size_t)t.as.y->len : 0) : strlen(ftx);
+        s->fake = true; s->rw = rw;
+        s->fakeout = (char*)malloc(fln + 1);
+        if (fln) memcpy(s->fakeout, ftx, fln);
+        s->fakeout[fln] = 0;
+        s->fakelen = fln; s->fakepos = 0;
         s->used = true; s->gen = ++g_ps_gen; s->state = 0;
         return hua_int((s->gen << 8) | (slot + 1));
     }
@@ -7443,23 +7707,28 @@ HuaVal hua_proc_start(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) {
     wchar_t* wcwd = wd[0] ? proc_wide(wd) : NULL;
     SECURITY_ATTRIBUTES sa;
     sa.nLength = sizeof(sa); sa.lpSecurityDescriptor = NULL; sa.bInheritHandle = TRUE;
-    HANDLE rd = NULL, wr = NULL;
-    if (!CreatePipe(&rd, &wr, &sa, 0)) { xfree(wcl); xfree(wcwd); return hua_int(0); }
+    HANDLE rd = NULL, wr = NULL, in_rd = NULL, in_wr = NULL;
+    if (!CreatePipe(&rd, &wr, &sa, rw ? 65536 : 0)) { xfree(wcl); xfree(wcwd); return hua_int(0); }
     SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
-    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+    if (rw) {   /* the program's input: a pipe whose write end stays with us (UNTESTED-WIN) */
+        if (!CreatePipe(&in_rd, &in_wr, &sa, 65536)) { CloseHandle(rd); CloseHandle(wr); xfree(wcl); xfree(wcwd); return hua_int(0); }
+        SetHandleInformation(in_wr, HANDLE_FLAG_INHERIT, 0);
+    }
+    HANDLE nul = rw ? INVALID_HANDLE_VALUE : CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
     STARTUPINFOW si;
     memset(&si, 0, sizeof(si));
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = (nul != INVALID_HANDLE_VALUE) ? nul : NULL;
+    si.hStdInput = rw ? in_rd : ((nul != INVALID_HANDLE_VALUE) ? nul : NULL);
     si.hStdOutput = wr; si.hStdError = wr;
     PROCESS_INFORMATION pi;
     memset(&pi, 0, sizeof(pi));
     BOOL ok = CreateProcessW(NULL, wcl, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, NULL, wcwd, &si, &pi);
     xfree(wcl); xfree(wcwd);
     CloseHandle(wr);
+    if (rw) CloseHandle(in_rd);
     if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
-    if (!ok) { CloseHandle(rd); return hua_int(0); }
+    if (!ok) { CloseHandle(rd); if (rw) CloseHandle(in_wr); return hua_int(0); }
     HANDLE job = CreateJobObjectW(NULL, NULL);
     if (job) {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
@@ -7471,21 +7740,27 @@ HuaVal hua_proc_start(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) {
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
     s->rd = rd; s->proc = pi.hProcess; s->job = job;
+    if (rw) { s->wr_in = in_wr; s->rw = true; }
 #else
     char** av = (char**)xmalloc(sizeof(char*) * (size_t)(n + 2));
     av[0] = (char*)ex;
     for (int64_t i = 0; i < n; i++) av[i + 1] = args.as.l->items[i].as.t;
     av[n + 1] = NULL;
-    int pfd[2], efd[2];
+    int pfd[2], efd[2], ifd[2] = { -1, -1 };
     if (pipe(pfd) != 0) { xfree(av); return hua_int(0); }
     if (pipe(efd) != 0) { close(pfd[0]); close(pfd[1]); xfree(av); return hua_int(0); }
+    if (rw && pipe(ifd) != 0) { close(pfd[0]); close(pfd[1]); close(efd[0]); close(efd[1]); xfree(av); return hua_int(0); }
     fcntl(efd[1], F_SETFD, FD_CLOEXEC);
+    if (rw) { signal(SIGPIPE, SIG_IGN); fcntl(ifd[1], F_SETFD, FD_CLOEXEC); }
     pid_t pid = fork();
-    if (pid < 0) { close(pfd[0]); close(pfd[1]); close(efd[0]); close(efd[1]); xfree(av); return hua_int(0); }
+    if (pid < 0) { close(pfd[0]); close(pfd[1]); close(efd[0]); close(efd[1]); if (rw) { close(ifd[0]); close(ifd[1]); } xfree(av); return hua_int(0); }
     if (pid == 0) {
         setpgid(0, 0);
-        int nul = open("/dev/null", O_RDONLY);
-        if (nul >= 0) { dup2(nul, 0); if (nul > 2) close(nul); }
+        if (rw) { dup2(ifd[0], 0); close(ifd[0]); close(ifd[1]); }
+        else {
+            int nul = open("/dev/null", O_RDONLY);
+            if (nul >= 0) { dup2(nul, 0); if (nul > 2) close(nul); }
+        }
         dup2(pfd[1], 1); dup2(pfd[1], 2);
         close(pfd[0]); close(pfd[1]); close(efd[0]);
         if (wd[0] && chdir(wd) != 0) { char c = 1; if (write(efd[1], &c, 1) < 0) {} _exit(127); }
@@ -7495,6 +7770,7 @@ HuaVal hua_proc_start(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) {
     }
     xfree(av);
     close(pfd[1]); close(efd[1]);
+    if (rw) close(ifd[0]);
     char c;
     ssize_t er;
     do { er = read(efd[0], &c, 1); } while (er < 0 && errno == EINTR);
@@ -7502,15 +7778,21 @@ HuaVal hua_proc_start(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) {
     if (er > 0) {   /* exec or chdir failed in the child */
         int st; while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
         close(pfd[0]);
+        if (rw) close(ifd[1]);
         return hua_int(0);
     }
     fcntl(pfd[0], F_SETFL, fcntl(pfd[0], F_GETFL) | O_NONBLOCK);
     fcntl(pfd[0], F_SETFD, FD_CLOEXEC);
     s->fd = pfd[0]; s->pid = pid;
+    s->infd = -1;
+    if (rw) { fcntl(ifd[1], F_SETFL, fcntl(ifd[1], F_GETFL) | O_NONBLOCK); s->infd = ifd[1]; s->rw = true; }
 #endif
     s->used = true; s->gen = ++g_ps_gen; s->state = 0;
     return hua_int((s->gen << 8) | (slot + 1));
 }
+
+HuaVal hua_proc_start(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) { return proc_start_impl(cap, exe, args, cwd, false); }
+HuaVal hua_proc_start_rw(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) { return proc_start_impl(cap, exe, args, cwd, true); }
 
 HuaVal hua_proc_poll(HuaVal cap, HuaVal id) {
     (void)cap;
@@ -7518,10 +7800,80 @@ HuaVal hua_proc_poll(HuaVal cap, HuaVal id) {
     if (!s) return hua_text("");
     if (s->fake) {
         if (s->state != 0) return hua_text("");
-        s->state = 1; s->code = 0;
-        return hua_text(s->fakeout ? s->fakeout : "");
+        if (!s->rw || s->in_closed) { s->state = 1; s->code = 0; }
+        HuaVal rest = hua_text_n(s->fakeout ? s->fakeout + s->fakepos : "", s->fakeout ? s->fakelen - s->fakepos : 0);
+        s->fakepos = s->fakelen;
+        return rest;
     }
     return ps_take(s);
+}
+
+/* Wait a moment (at most about 100 ms) for the program to write or end, so a blocking read does not spin.
+   UNTESTED-WIN (Sleep and PeekNamedPipe in ps_pump), UNTESTED-MAC (poll on the pipe, same as Linux). */
+static void ps_wait_data(PsSlot* s) {
+#ifdef _WIN32
+    (void)s;
+    Sleep(5);
+#else
+    struct pollfd pf;
+    pf.fd = s->fd; pf.events = POLLIN; pf.revents = 0;
+    int pr = poll(&pf, 1, 100);
+    if (pr > 0 && (pf.revents & (POLLHUP | POLLERR)) && !(pf.revents & POLLIN)) usleep(2000);   /* closed, not reaped yet */
+#endif
+}
+
+/* proc.read_line(id) -> Text?: waits until the program has written a whole line (the line without its "\n" or "\r\n"), or ended:
+   then the last line that had no newline, and after that Absent for good. An unknown or closed id is Absent. A line longer than
+   8 MB is given in 8 MB pieces. On a fake, the lines of its answer one at a time. */
+HuaVal hua_proc_read_line(HuaVal cap, HuaVal id) {
+    (void)cap;
+    PsSlot* s = ps_get(id);
+    if (!s) return hua_absent();
+    if (s->fake) {
+        if (s->fakepos >= s->fakelen) { if (s->state == 0 && (!s->rw || s->in_closed)) { s->state = 1; s->code = 0; } return hua_absent(); }
+        const char* st = s->fakeout + s->fakepos;
+        size_t left = s->fakelen - s->fakepos;
+        const char* nl = (const char*)memchr(st, '\n', left);
+        size_t ln = nl ? (size_t)(nl - st) : left;
+        s->fakepos += nl ? ln + 1 : ln;
+        if (ln > 0 && st[ln - 1] == '\r') ln--;
+        return hua_hold(hua_text_n(st, ln));
+    }
+    for (;;) {
+        ps_pump(s);
+        char* nl = s->len ? (char*)memchr(s->buf, '\n', s->len) : NULL;
+        size_t ln = 0, used = 0;
+        if (nl) { ln = (size_t)(nl - s->buf); used = ln + 1; }
+        else if (s->state != 0 || s->len >= PS_BUF_CAP) { ln = s->len; used = s->len; }
+        else { ps_wait_data(s); continue; }
+        if (used == 0) return hua_absent();
+        size_t tl = ln;
+        if (tl > 0 && s->buf[tl - 1] == '\r' && nl) tl--;
+        HuaVal t = hua_text_n(s->buf, tl);
+        memmove(s->buf, s->buf + used, s->len - used + 1);
+        s->len -= used;
+        return hua_hold(t);
+    }
+}
+
+/* proc.wait(id) -> Int?: waits for the program to end and gives its exit code; Absent for an unknown id or a program that was
+   killed. Output nobody has read yet stays for read_line (up to 8 MB; beyond that it is dropped so the program never blocks). */
+HuaVal hua_proc_wait(HuaVal cap, HuaVal id) {
+    (void)cap;
+    PsSlot* s = ps_get(id);
+    if (!s) return hua_absent();
+    if (s->fake) {
+        if (s->state == 0) { s->state = 1; s->code = 0; }
+        return hua_hold(hua_int(s->state == 1 ? s->code : 0));
+    }
+    for (;;) {
+        ps_pump(s);
+        if (s->len >= PS_BUF_CAP) { s->len = 0; if (s->buf) s->buf[0] = 0; }
+        if (s->state != 0) break;
+        ps_wait_data(s);
+    }
+    if (s->state == 2) return hua_absent();
+    return hua_hold(hua_int(s->code));
 }
 
 HuaVal hua_proc_state(HuaVal cap, HuaVal id) {
@@ -7548,6 +7900,1134 @@ HuaVal hua_proc_close(HuaVal cap, HuaVal id) {
     PsSlot* s = ps_get(id);
     if (s) ps_release(s);
     return hua_nothing();
+}
+
+/* ---------------------------------------------------------------- small time helpers for the blocking calls below */
+static int64_t rt_mono_ms(void) {
+#ifdef _WIN32
+    return (int64_t)GetTickCount64();
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);
+#endif
+}
+
+static void rt_sleep_ms(int ms) {
+    if (ms <= 0) return;
+#ifdef _WIN32
+    Sleep((DWORD)ms);
+#else
+    usleep((useconds_t)ms * 1000u);
+#endif
+}
+
+/* ---------------------------------------------------------------- proc: two-way pipes (start_rw / write / close_input)
+   start_rw gives the program a pipe for its standard input. write puts bytes into it (draining the program's output while it
+   waits, so neither side can block the other); close_input ends the program's input. On a fake the canned answer comes first and
+   everything written is echoed after it. The Windows half is UNTESTED-WIN (anonymous pipes, 64 KB buffers). */
+static void proc_data_of(HuaVal v, const char** p, size_t* n) {
+    if (v.tag == HUA_BYTES && v.as.y) { *p = (const char*)v.as.y->data; *n = (size_t)v.as.y->len; return; }
+    *p = (v.tag == HUA_TEXT && v.as.t) ? v.as.t : "";
+    *n = strlen(*p);
+}
+
+HuaVal hua_proc_write(HuaVal cap, HuaVal id, HuaVal data) {
+    (void)cap;
+    PsSlot* s = ps_get(id);
+    if (!s) return hua_fail(hua_text("proc: no such process"));
+    if (!s->rw) return hua_fail(hua_text("proc: the program was started with start, not start_rw: it has no input to write to"));
+    if (s->in_closed) return hua_fail(hua_text("proc: the input is already closed"));
+    const char* p; size_t n;
+    proc_data_of(data, &p, &n);
+    if (s->fake) {
+        char* nb = (char*)realloc(s->fakeout, s->fakelen + n + 1);
+        if (!nb) hua_fault("R809", "out of memory");
+        s->fakeout = nb;
+        if (n) memcpy(s->fakeout + s->fakelen, p, n);
+        s->fakelen += n;
+        s->fakeout[s->fakelen] = 0;
+        return hua_pass(hua_nothing());
+    }
+    size_t off = 0;
+    int64_t idle = rt_mono_ms();
+#ifdef _WIN32
+    while (off < n) {
+        ps_pump(s);
+        DWORD chunk = (DWORD)((n - off) < 4096 ? (n - off) : 4096), w = 0;
+        if (!WriteFile(s->wr_in, p + off, chunk, &w, NULL)) return hua_fail(hua_text("proc: the program closed its input or ended"));
+        off += w;
+    }
+#else
+    while (off < n) {
+        ssize_t w = write(s->infd, p + off, n - off);
+        if (w > 0) { off += (size_t)w; idle = rt_mono_ms(); continue; }
+        if (w < 0 && errno == EINTR) continue;
+        if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            ps_pump(s);   /* take the program's output so it can go on reading ours */
+            if (rt_mono_ms() - idle > 30000) return hua_fail(hua_text("proc: the program does not read its input (waited 30 s)"));
+            struct pollfd pf;
+            pf.fd = s->infd; pf.events = POLLOUT; pf.revents = 0;
+            poll(&pf, 1, 20);
+            continue;
+        }
+        return hua_fail(hua_text("proc: the program closed its input or ended"));
+    }
+#endif
+    (void)idle;
+    return hua_pass(hua_nothing());
+}
+
+HuaVal hua_proc_close_input(HuaVal cap, HuaVal id) {
+    (void)cap;
+    PsSlot* s = ps_get(id);
+    if (!s || !s->rw || s->in_closed) return hua_nothing();
+    s->in_closed = true;
+    if (s->fake) return hua_nothing();
+#ifdef _WIN32
+    if (s->wr_in) { CloseHandle(s->wr_in); s->wr_in = NULL; }
+#else
+    if (s->infd >= 0) { close(s->infd); s->infd = -1; }
+#endif
+    return hua_nothing();
+}
+
+/* ---------------------------------------------------------------- signals (sys.signals, signal.fake())
+   A stop request (SIGINT, SIGTERM; Ctrl-C, Ctrl-Break, window close on Windows) only sets a flag; the program polls
+   requested() or waits with wait(ms). Handlers are installed when a program evaluates `sys.signals`, never before. A second
+   request while one is pending restores the default action and ends the program, so a stuck program can still be killed.
+   A fake has its own flag; trigger(name) sets it (on the real one it is the program asking itself). The Windows handler is
+   UNTESTED-WIN. */
+static volatile sig_atomic_t g_sig_which = 0;   /* 0 none, 1 SIGINT, 2 SIGTERM, 3 CTRL_C, 4 CTRL_BREAK, 5 CLOSE, 6 STOP (from trigger) */
+static bool g_sig_installed = false;
+static const char* const g_sig_names[] = { "", "SIGINT", "SIGTERM", "CTRL_C", "CTRL_BREAK", "CLOSE", "STOP" };
+
+#ifdef _WIN32
+static BOOL WINAPI sig_ctrl(DWORD t) {
+    if (t == CTRL_CLOSE_EVENT || t == CTRL_LOGOFF_EVENT || t == CTRL_SHUTDOWN_EVENT) {
+        if (!g_sig_which) g_sig_which = 5;
+        Sleep(4000);   /* the system ends the program when this returns: give it time to finish its work */
+        return TRUE;
+    }
+    if (g_sig_which) return FALSE;   /* second request: the default action ends the program */
+    g_sig_which = (t == CTRL_BREAK_EVENT) ? 4 : 3;
+    return TRUE;
+}
+#else
+static void sig_handler(int sig) {
+    if (g_sig_which) { signal(sig, SIG_DFL); raise(sig); return; }
+    g_sig_which = (sig == SIGINT) ? 1 : 2;
+}
+#endif
+
+static void sig_install(void) {
+    if (g_sig_installed) return;
+    g_sig_installed = true;
+#ifdef _WIN32
+    SetConsoleCtrlHandler(sig_ctrl, TRUE);
+#else
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = sig_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART;
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+#endif
+}
+
+HuaVal hua_sys_signals(void) {
+    sig_install();
+    return make_cap(CAP_SIGNAL);
+}
+
+HuaVal hua_signal_fake(void) {
+    HuaVal v = make_cap(CAP_SIGNAL);
+    v.as.cap->is_fake = true;
+    return v;
+}
+
+static int sig_get(HuaVal cap) {
+    if (cap.tag == HUA_CAP && cap.as.cap->is_fake) return cap.as.cap->sig_which;
+    return (int)g_sig_which;
+}
+
+HuaVal hua_signal_requested(HuaVal cap) { return hua_bool(sig_get(cap) != 0); }
+
+HuaVal hua_signal_reason(HuaVal cap) {
+    int w = sig_get(cap);
+    return hua_text(g_sig_names[(w >= 0 && w <= 6) ? w : 6]);
+}
+
+HuaVal hua_signal_wait(HuaVal cap, HuaVal ms) {
+    int64_t t = (ms.tag == HUA_INT) ? ms.as.i : 0;
+    int64_t t0 = rt_mono_ms();
+    for (;;) {
+        if (sig_get(cap) != 0) return hua_bool(true);
+        if (cap.tag == HUA_CAP && cap.as.cap->is_fake) return hua_bool(false);   /* nothing outside can set it: do not really wait */
+        if (t >= 0 && rt_mono_ms() - t0 >= t) return hua_bool(false);
+        int64_t left = (t < 0) ? 20 : t - (rt_mono_ms() - t0);
+        rt_sleep_ms((int)(left < 10 ? (left > 0 ? left : 1) : 10));
+    }
+}
+
+HuaVal hua_signal_trigger(HuaVal cap, HuaVal name) {
+    const char* nm = (name.tag == HUA_TEXT && name.as.t) ? name.as.t : "";
+    int w = 6;
+    for (int i = 1; i <= 5; i++) if (strcmp(nm, g_sig_names[i]) == 0) w = i;
+    if (cap.tag == HUA_CAP && cap.as.cap->is_fake) { if (!cap.as.cap->sig_which) cap.as.cap->sig_which = w; }
+    else if (!g_sig_which) g_sig_which = w;
+    return hua_nothing();
+}
+
+/* ---------------------------------------------------------------- streaming file reads (files.open / read_chunk / read_line / close)
+   A reader id works on one open file; memory use is the chunk or the line, never the file. 32 readers at once. A fake opens a
+   snapshot of the stored file. read_chunk(id, max) gives up to max bytes (exactly max unless the end came first; max is capped
+   at 8 MB), Absent at the end. read_line(id) gives one line without its "\n" or "\r\n" (the last line even with no newline; a
+   leading UTF-8 BOM is dropped; a line over 64 MB or with a NUL byte is fs.Failed). Ids carry a generation like proc ids. */
+#define FR_SLOTS 32
+#define FR_BUF 65536
+#define FR_LINE_CAP ((size_t)64 * 1024 * 1024)
+typedef struct {
+    bool used, at_start;
+    int64_t gen;
+    FILE* f;
+    unsigned char* fdata; size_t flen, fpos;   /* a fake's snapshot, and the read position in it */
+    unsigned char* buf; size_t bpos, blen;     /* read-ahead */
+    char* path;
+} FrSlot;
+static FrSlot g_fr[FR_SLOTS];
+static int64_t g_fr_gen = 0;
+static bool g_fr_atexit = false;
+
+static FrSlot* fr_get(HuaVal id) {
+    if (id.tag != HUA_INT || id.as.i <= 0) return NULL;
+    int64_t slot = (id.as.i & 0xFF) - 1, gen = id.as.i >> 8;
+    if (slot < 0 || slot >= FR_SLOTS) return NULL;
+    FrSlot* s = &g_fr[slot];
+    return (s->used && s->gen == gen) ? s : NULL;
+}
+
+static void fr_release(FrSlot* s) {
+    if (!s->used) return;
+    if (s->f) fclose(s->f);
+    free(s->fdata); free(s->buf); free(s->path);
+    memset(s, 0, sizeof(*s));
+}
+
+static void fr_cleanup(void) { for (int i = 0; i < FR_SLOTS; i++) fr_release(&g_fr[i]); }
+
+static HuaVal fr_failed(const char* path, const char* why) {
+    HuaVal fv[2] = { hua_text(path ? path : ""), hua_text(why) };
+    const char* fn[2] = { "path", "reason" };
+    return hua_fail(hua_data("fs.Failed", 3, 2, fn, fv, NULL));
+}
+
+/* bytes the read-ahead holds after a refill: >0 some, 0 the end, -1 a read error */
+static int64_t fr_fill(FrSlot* s) {
+    if (s->bpos < s->blen) return (int64_t)(s->blen - s->bpos);
+    s->bpos = s->blen = 0;
+    if (s->f) {
+        size_t got = fread(s->buf, 1, FR_BUF, s->f);
+        if (got == 0 && ferror(s->f)) return -1;
+        s->blen = got;
+    } else {
+        size_t left = s->flen - s->fpos;
+        size_t got = left < FR_BUF ? left : FR_BUF;
+        if (got) memcpy(s->buf, s->fdata + s->fpos, got);
+        s->fpos += got;
+        s->blen = got;
+    }
+    return (int64_t)s->blen;
+}
+
+HuaVal hua_cap_open(HuaVal cap, HuaVal path) {
+    bool den = false;
+    HuaVal full = (cap.tag == HUA_CAP) ? cap_join(cap, path.as.t, &den) : path;
+    if (den) return fs_denied(path);
+    int slot = -1;
+    for (int i = 0; i < FR_SLOTS; i++) if (!g_fr[i].used) { slot = i; break; }
+    if (slot < 0) return fr_failed(path.as.t, "too many open files (32 readers at once)");
+    FrSlot* s = &g_fr[slot];
+    memset(s, 0, sizeof(*s));
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_files) {
+        HuaVal r = ffs_read_bytes(cap.as.cap->fake_files, full.as.t, path);
+        if (!r.as.res.ok) return r;
+        HuaVal b = *r.as.res.val;
+        s->flen = (b.tag == HUA_BYTES && b.as.y) ? (size_t)b.as.y->len : 0;
+        s->fdata = (unsigned char*)malloc(s->flen + 1);
+        if (!s->fdata) hua_fault("R809", "out of memory");
+        if (s->flen) memcpy(s->fdata, b.as.y->data, s->flen);
+    } else {
+#ifndef _WIN32
+        struct stat st0;
+        if (stat(full.as.t, &st0) == 0 && S_ISDIR(st0.st_mode)) {
+            HuaVal fv0[1] = { path };
+            const char* fn0[1] = { "path" };
+            return hua_fail(hua_data("fs.NotFound", 0, 1, fn0, fv0, NULL));
+        }
+#endif
+        s->f = rt_fopen(full.as.t, "rb");
+        if (!s->f) {
+            HuaVal fv0[1] = { path };
+            const char* fn0[1] = { "path" };
+            return hua_fail(hua_data("fs.NotFound", 0, 1, fn0, fv0, NULL));
+        }
+    }
+    s->buf = (unsigned char*)malloc(FR_BUF);
+    if (!s->buf) hua_fault("R809", "out of memory");
+    s->path = (char*)malloc(strlen(path.as.t) + 1);
+    if (!s->path) hua_fault("R809", "out of memory");
+    strcpy(s->path, path.as.t);
+    s->used = true; s->at_start = true; s->gen = ++g_fr_gen;
+    if (!g_fr_atexit) { atexit(fr_cleanup); g_fr_atexit = true; }
+    return hua_pass(hua_int((s->gen << 8) | (slot + 1)));
+}
+
+HuaVal hua_cap_read_chunk(HuaVal cap, HuaVal id, HuaVal max) {
+    (void)cap;
+    FrSlot* s = fr_get(id);
+    if (!s) return fr_failed("", "no such open file");
+    int64_t want = (max.tag == HUA_INT) ? max.as.i : 0;
+    if (want < 1) return fr_failed(s->path, "the chunk size must be at least 1");
+    if (want > (int64_t)8 * 1024 * 1024) want = (int64_t)8 * 1024 * 1024;
+    s->at_start = false;
+    unsigned char* out = (unsigned char*)malloc((size_t)want);
+    if (!out) hua_fault("R809", "out of memory");
+    size_t o = 0;
+    while (o < (size_t)want) {
+        int64_t have = fr_fill(s);
+        if (have < 0) { free(out); return fr_failed(s->path, "cannot read the file"); }
+        if (have == 0) break;
+        size_t take = (size_t)have < (size_t)want - o ? (size_t)have : (size_t)want - o;
+        memcpy(out + o, s->buf + s->bpos, take);
+        s->bpos += take; o += take;
+    }
+    HuaVal r = o == 0 ? hua_pass(hua_absent()) : hua_pass(hua_hold(hua_bytes_n(out, o)));
+    free(out);
+    return r;
+}
+
+HuaVal hua_cap_read_line(HuaVal cap, HuaVal id) {
+    (void)cap;
+    FrSlot* s = fr_get(id);
+    if (!s) return fr_failed("", "no such open file");
+    SB sb = {0};
+    bool got_any = false, ended_nl = false;
+    for (;;) {
+        int64_t have = fr_fill(s);
+        if (have < 0) { xfree(sb.buf); return fr_failed(s->path, "cannot read the file"); }
+        if (have == 0) break;
+        got_any = true;
+        unsigned char* st = s->buf + s->bpos;
+        unsigned char* nl = (unsigned char*)memchr(st, '\n', (size_t)have);
+        size_t take = nl ? (size_t)(nl - st) : (size_t)have;
+        if (sb.len + take > FR_LINE_CAP) { xfree(sb.buf); return fr_failed(s->path, "a line is longer than 64 MB"); }
+        sb_append(&sb, (const char*)st, take);
+        s->bpos += take + (nl ? 1 : 0);
+        if (nl) { ended_nl = true; break; }
+    }
+    (void)ended_nl;
+    if (!got_any) { xfree(sb.buf); return hua_pass(hua_absent()); }
+    const char* b = sb.buf ? sb.buf : "";
+    size_t n = sb.len;
+    if (s->at_start && n >= 3 && (unsigned char)b[0] == 0xEF && (unsigned char)b[1] == 0xBB && (unsigned char)b[2] == 0xBF) { b += 3; n -= 3; }
+    s->at_start = false;
+    if (n > 0 && b[n - 1] == '\r') n--;
+    if (n && memchr(b, 0, n)) { xfree(sb.buf); return fr_failed(s->path, "the line contains a NUL byte"); }
+    HuaVal t = hua_text_n(b, n);
+    xfree(sb.buf);
+    return hua_pass(hua_hold(t));
+}
+
+HuaVal hua_cap_close_file(HuaVal cap, HuaVal id) {
+    (void)cap;
+    FrSlot* s = fr_get(id);
+    if (s) fr_release(s);
+    return hua_nothing();
+}
+
+/* ---------------------------------------------------------------- sockets (sys.net, net.fake())
+   See design/NET-DESIGN.md. Handles are Int ids (generation << 8 | slot + 1), 128 slots. Real code: POSIX sockets or Winsock2
+   behind the ns_* helpers (every socket non-blocking; every wait is a poll with a deadline). The fake is an in-memory network
+   private to one fake capability (`world`). Times: ms, 0 = do not wait, -1 = wait without limit (connect: 0 or less = no limit).
+   UNTESTED-WIN (Winsock), UNTESTED-MAC (Darwin: SO_NOSIGPIPE). */
+#ifdef _WIN32
+typedef SOCKET ns_sock;
+typedef WSAPOLLFD ns_pollfd;
+#define NS_INVALID INVALID_SOCKET
+#define NS_E_INTR WSAEINTR
+#define NS_E_AGAIN WSAEWOULDBLOCK
+#define NS_E_INPROGRESS WSAEWOULDBLOCK
+#define NS_E_REFUSED WSAECONNREFUSED
+#define NS_E_RESET WSAECONNRESET
+#define NS_E_ABORTED WSAECONNABORTED
+#define NS_E_PIPE WSAESHUTDOWN
+#define NS_E_TIMEDOUT WSAETIMEDOUT
+#define NS_E_ADDRINUSE WSAEADDRINUSE
+#define NS_E_NETUNREACH WSAENETUNREACH
+#define NS_E_HOSTUNREACH WSAEHOSTUNREACH
+#define NS_E_MSGSIZE WSAEMSGSIZE
+static int ns_err(void) { return WSAGetLastError(); }
+static void ns_closesock(ns_sock s) { closesocket(s); }
+static int ns_poll(ns_pollfd* f, int n, int ms) { return WSAPoll(f, (ULONG)n, ms); }
+static void ns_nonblock(ns_sock s) { u_long m = 1; ioctlsocket(s, FIONBIO, &m); }
+static void ns_cloexec(ns_sock s) { SetHandleInformation((HANDLE)s, HANDLE_FLAG_INHERIT, 0); }
+static void ns_errtext(int e, char* out, size_t n) {
+    char* msg = NULL;
+    DWORD got = FormatMessageA(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, (DWORD)e, 0, (LPSTR)&msg, 0, NULL);
+    if (got && msg) {
+        while (got > 0 && (msg[got - 1] == '\r' || msg[got - 1] == '\n' || msg[got - 1] == ' ' || msg[got - 1] == '.')) got--;
+        snprintf(out, n, "%.*s", (int)got, msg);
+        LocalFree(msg);
+    } else snprintf(out, n, "socket error %d", e);
+}
+static bool g_ns_wsa = false;
+static void ns_init(void) {
+    if (g_ns_wsa) return;
+    WSADATA wd;
+    WSAStartup(MAKEWORD(2, 2), &wd);
+    g_ns_wsa = true;
+}
+#else
+typedef int ns_sock;
+typedef struct pollfd ns_pollfd;
+#define NS_INVALID (-1)
+#define NS_E_INTR EINTR
+#define NS_E_AGAIN EAGAIN
+#define NS_E_INPROGRESS EINPROGRESS
+#define NS_E_REFUSED ECONNREFUSED
+#define NS_E_RESET ECONNRESET
+#define NS_E_ABORTED ECONNABORTED
+#define NS_E_PIPE EPIPE
+#define NS_E_TIMEDOUT ETIMEDOUT
+#define NS_E_ADDRINUSE EADDRINUSE
+#define NS_E_NETUNREACH ENETUNREACH
+#define NS_E_HOSTUNREACH EHOSTUNREACH
+#define NS_E_MSGSIZE EMSGSIZE
+static int ns_err(void) { return errno; }
+static void ns_closesock(ns_sock s) { close(s); }
+static int ns_poll(ns_pollfd* f, int n, int ms) { return poll(f, (nfds_t)n, ms); }
+static void ns_nonblock(ns_sock s) { fcntl(s, F_SETFL, fcntl(s, F_GETFL) | O_NONBLOCK); }
+static void ns_cloexec(ns_sock s) { fcntl(s, F_SETFD, FD_CLOEXEC); }
+static void ns_errtext(int e, char* out, size_t n) { snprintf(out, n, "%s", strerror(e)); }
+static void ns_init(void) {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    signal(SIGPIPE, SIG_IGN);
+}
+#endif
+
+#define NS_SLOTS 128
+#define NS_PEND 64
+typedef struct NsDgram { struct NsDgram* next; char from[100]; size_t n; unsigned char* data; } NsDgram;
+typedef struct {
+    bool used, fake, peer_closed;
+    int64_t gen, world;
+    int kind;                       /* 1 listener, 2 connection, 3 UDP socket */
+    ns_sock sock;
+    int family;
+    char name[100];                 /* local address; a fake's registered name */
+    char peer[100];
+    unsigned char* in; size_t inlen, incap;   /* fake connection: bytes waiting to be read */
+    int link; int64_t link_gen;               /* fake connection: the other end */
+    int64_t pend[NS_PEND]; int npend;         /* fake listener: server ends waiting for accept */
+    NsDgram *dq, *dq_tail;                    /* fake UDP socket: datagrams waiting */
+} NsSlot;
+static NsSlot g_ns[NS_SLOTS];
+static int64_t g_ns_gen = 0;
+static int64_t g_ns_world = 0;
+static bool g_ns_atexit = false;
+
+static int64_t ns_id_of(int slot) { return (g_ns[slot].gen << 8) | (slot + 1); }
+
+static NsSlot* ns_get_raw(int64_t id, int* slot_out) {
+    if (id <= 0) return NULL;
+    int64_t slot = (id & 0xFF) - 1, gen = id >> 8;
+    if (slot < 0 || slot >= NS_SLOTS) return NULL;
+    NsSlot* s = &g_ns[slot];
+    if (!s->used || s->gen != gen) return NULL;
+    if (slot_out) *slot_out = (int)slot;
+    return s;
+}
+
+static bool ns_cap_fake(HuaVal cap) { return cap.tag == HUA_CAP && cap.as.cap->is_fake; }
+
+/* the slot of an id that belongs to this capability (a real id never answers a fake and the other way round) */
+static NsSlot* ns_get(HuaVal cap, HuaVal id, int* slot_out) {
+    if (id.tag != HUA_INT) return NULL;
+    NsSlot* s = ns_get_raw(id.as.i, slot_out);
+    if (!s) return NULL;
+    if (s->fake != ns_cap_fake(cap)) return NULL;
+    if (s->fake && s->world != cap.as.cap->world) return NULL;
+    return s;
+}
+
+static void ns_dq_clear(NsSlot* s) {
+    while (s->dq) { NsDgram* d = s->dq; s->dq = d->next; free(d->data); free(d); }
+    s->dq_tail = NULL;
+}
+
+static void ns_release(int slot);
+
+/* close a slot: a real socket is closed; a fake connection tells its other end; a fake listener drops what waited */
+static void ns_release(int slot) {
+    NsSlot* s = &g_ns[slot];
+    if (!s->used) return;
+    if (!s->fake) {
+        if (s->sock != NS_INVALID) ns_closesock(s->sock);
+    } else if (s->kind == 2) {
+        if (s->link >= 0) {
+            NsSlot* o = &g_ns[s->link];
+            if (o->used && o->gen == s->link_gen) o->peer_closed = true;
+        }
+    } else if (s->kind == 1) {
+        for (int i = 0; i < s->npend; i++) {
+            int sl = -1;
+            NsSlot* b = ns_get_raw(s->pend[i], &sl);
+            if (b) {
+                if (b->link >= 0) { NsSlot* a = &g_ns[b->link]; if (a->used && a->gen == b->link_gen) a->peer_closed = true; }
+                free(b->in);
+                memset(b, 0, sizeof(*b));
+            }
+        }
+    }
+    free(s->in);
+    ns_dq_clear(s);
+    memset(s, 0, sizeof(*s));
+}
+
+static void ns_cleanup(void) { for (int i = 0; i < NS_SLOTS; i++) if (g_ns[i].used) ns_release(i); }
+
+static int ns_alloc(bool fake, int64_t world, int kind) {
+    for (int i = 0; i < NS_SLOTS; i++) {
+        if (g_ns[i].used) continue;
+        memset(&g_ns[i], 0, sizeof(NsSlot));
+        g_ns[i].used = true; g_ns[i].fake = fake; g_ns[i].world = world; g_ns[i].kind = kind;
+        g_ns[i].gen = ++g_ns_gen; g_ns[i].sock = NS_INVALID; g_ns[i].link = -1;
+        if (!g_ns_atexit) { atexit(ns_cleanup); g_ns_atexit = true; }
+        return i;
+    }
+    return -1;
+}
+
+/* the errors: net.BadAddress(addr), net.Unreachable(addr, reason), net.TimedOut(addr), net.Closed(addr), net.Failed(addr, reason) */
+static HuaVal ns_fail1(const char* name, int64_t tag, const char* addr) {
+    const char* fn[1] = { "addr" };
+    HuaVal fv[1] = { hua_text(addr ? addr : "") };
+    return hua_fail(hua_data(name, tag, 1, fn, fv, NULL));
+}
+static HuaVal ns_fail2(const char* name, int64_t tag, const char* addr, const char* why) {
+    const char* fn[2] = { "addr", "reason" };
+    HuaVal fv[2] = { hua_text(addr ? addr : ""), hua_text(why ? why : "") };
+    return hua_fail(hua_data(name, tag, 2, fn, fv, NULL));
+}
+#define NS_BAD_ADDR(a)        ns_fail1("net.BadAddress", 0, (a))
+#define NS_UNREACHABLE(a, w)  ns_fail2("net.Unreachable", 1, (a), (w))
+#define NS_TIMED_OUT(a)       ns_fail1("net.TimedOut", 2, (a))
+#define NS_CLOSED(a)          ns_fail1("net.Closed", 3, (a))
+#define NS_FAILED(a, w)       ns_fail2("net.Failed", 4, (a), (w))
+
+/* an error number to the error case it means */
+static HuaVal ns_fail_errno(const char* addr, int e) {
+    char why[160];
+    ns_errtext(e, why, sizeof why);
+    if (e == NS_E_REFUSED || e == NS_E_NETUNREACH || e == NS_E_HOSTUNREACH) return NS_UNREACHABLE(addr, why);
+    if (e == NS_E_TIMEDOUT) return NS_TIMED_OUT(addr);
+    if (e == NS_E_RESET || e == NS_E_PIPE || e == NS_E_ABORTED) return NS_CLOSED(addr);
+    return NS_FAILED(addr, why);
+}
+
+/* "host:port", "[v6]:port", ":port": host (may be empty) and port number; false when it is not an address */
+static bool ns_parse_addr(const char* a, char* host, size_t hn, int* port) {
+    if (!a) return false;
+    const char* colon = strrchr(a, ':');
+    if (!colon) return false;
+    size_t hl = (size_t)(colon - a);
+    const char* h = a;
+    if (hl >= 2 && a[0] == '[' && a[hl - 1] == ']') { h = a + 1; hl -= 2; }
+    else if (memchr(a, ':', hl) != NULL) return false;   /* a bare IPv6 address needs brackets */
+    if (hl >= hn) return false;
+    memcpy(host, h, hl);
+    host[hl] = 0;
+    const char* p = colon + 1;
+    if (!*p || strlen(p) > 5) return false;
+    int v = 0;
+    for (; *p; p++) { if (*p < '0' || *p > '9') return false; v = v * 10 + (*p - '0'); }
+    if (v > 65535) return false;
+    *port = v;
+    return true;
+}
+
+/* wait until sock is ready for events, or the deadline passes (deadline < 0: no limit). 1 ready, 0 timed out, -1 error */
+static int ns_wait_one(ns_sock sock, short events, int64_t deadline) {
+    for (;;) {
+        int64_t left = deadline < 0 ? 100 : deadline - rt_mono_ms();
+        if (deadline >= 0 && left < 0) left = 0;
+        if (left > 100) left = 100;
+        ns_pollfd pf;
+        memset(&pf, 0, sizeof pf);
+        pf.fd = sock; pf.events = events;
+        int r = ns_poll(&pf, 1, (int)left);
+        if (r > 0) return 1;
+        if (r < 0 && ns_err() != NS_E_INTR) return -1;
+        if (deadline >= 0 && rt_mono_ms() >= deadline) return 0;
+    }
+}
+
+static int64_t ns_deadline(int64_t timeout_ms) { return timeout_ms < 0 ? -1 : rt_mono_ms() + timeout_ms; }
+
+static void ns_sockname(NsSlot* s, bool peer) {
+    struct sockaddr_storage ss;
+#ifdef _WIN32
+    int sl = (int)sizeof ss;
+#else
+    socklen_t sl = (socklen_t)sizeof ss;
+#endif
+    char hb[80], pb[16];
+    int r = peer ? getpeername(s->sock, (struct sockaddr*)&ss, &sl) : getsockname(s->sock, (struct sockaddr*)&ss, &sl);
+    if (r != 0) return;
+    if (getnameinfo((struct sockaddr*)&ss, sl, hb, sizeof hb, pb, sizeof pb, NI_NUMERICHOST | NI_NUMERICSERV) != 0) return;
+    char* dst = peer ? s->peer : s->name;
+    if (strchr(hb, ':')) snprintf(dst, 100, "[%s]:%s", hb, pb); else snprintf(dst, 100, "%s:%s", hb, pb);
+}
+
+static void ns_tune(ns_sock sock) {
+    ns_nonblock(sock);
+    ns_cloexec(sock);
+#ifdef SO_NOSIGPIPE
+    { int one = 1; setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, (const char*)&one, sizeof one); }
+#endif
+}
+
+static int ns_resolve(const char* host, int port, int socktype, bool passive, struct addrinfo** res, char* why, size_t wn) {
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof hints);
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = socktype;
+    if (passive) hints.ai_flags = AI_PASSIVE;
+    char pb[16];
+    snprintf(pb, sizeof pb, "%d", port);
+    int r = getaddrinfo(host[0] ? host : NULL, pb, &hints, res);
+    if (r != 0) {
+#ifdef _WIN32
+        snprintf(why, wn, "cannot resolve the host (error %d)", r);
+#else
+        snprintf(why, wn, "%s", gai_strerror(r));
+#endif
+        return r;
+    }
+    return 0;
+}
+
+/* ---- the fake network: names are "host:port"; a listener on "", "0.0.0.0" or "::" answers any host with its port */
+static bool ns_host_any(const char* h) { return !h[0] || strcmp(h, "0.0.0.0") == 0 || strcmp(h, "::") == 0; }
+
+static int ns_fake_find(int64_t world, int kind, const char* name, int skip) {
+    char hh[100], h2[100];
+    int pp = 0, p2 = 0;
+    if (!ns_parse_addr(name, hh, sizeof hh, &pp)) return -1;
+    for (int i = 0; i < NS_SLOTS; i++) {
+        NsSlot* s = &g_ns[i];
+        if (!s->used || !s->fake || s->world != world || s->kind != kind || i == skip) continue;
+        if (strcmp(s->name, name) == 0) return i;
+        if (ns_parse_addr(s->name, h2, sizeof h2, &p2) && p2 == pp && (ns_host_any(h2) || ns_host_any(hh))) return i;
+    }
+    return -1;
+}
+
+static void ns_fake_name(char* out, const char* host, int port) {
+    if (strchr(host, ':')) snprintf(out, 100, "[%s]:%d", host, port); else snprintf(out, 100, "%s:%d", host, port);
+}
+
+static void ns_in_add(NsSlot* s, const void* p, size_t n) {
+    if (s->inlen + n > s->incap) {
+        size_t nc = s->incap ? s->incap : 256;
+        while (nc < s->inlen + n) nc *= 2;
+        unsigned char* nb = (unsigned char*)realloc(s->in, nc);
+        if (!nb) hua_fault("R809", "out of memory");
+        s->in = nb; s->incap = nc;
+    }
+    if (n) memcpy(s->in + s->inlen, p, n);
+    s->inlen += n;
+}
+
+static void ns_data_of(HuaVal v, const char** p, size_t* n) { proc_data_of(v, p, n); }
+
+static const char* ns_addr_text(HuaVal a) { return (a.tag == HUA_TEXT && a.as.t) ? a.as.t : ""; }
+
+HuaVal hua_sys_net(void) { ns_init(); return make_cap(CAP_NET); }
+
+HuaVal hua_net_fake(void) {
+    HuaVal v = make_cap(CAP_NET);
+    v.as.cap->is_fake = true;
+    v.as.cap->world = ++g_ns_world;
+    return v;
+}
+
+HuaVal hua_net_listen(HuaVal cap, HuaVal addr) {
+    const char* a = ns_addr_text(addr);
+    char host[100]; int port = 0;
+    if (!ns_parse_addr(a, host, sizeof host, &port)) return NS_BAD_ADDR(a);
+    if (ns_cap_fake(cap)) {
+        int64_t w = cap.as.cap->world;
+        if (port == 0) { port = (int)(40000 + cap.as.cap->fake_seq++); }
+        char nm[100];
+        ns_fake_name(nm, host, port);
+        if (ns_fake_find(w, 1, nm, -1) >= 0) return NS_FAILED(a, "address already in use");
+        int sl = ns_alloc(true, w, 1);
+        if (sl < 0) return NS_FAILED(a, "too many open sockets (128)");
+        strcpy(g_ns[sl].name, nm);
+        return hua_pass(hua_int(ns_id_of(sl)));
+    }
+    ns_init();
+    struct addrinfo* res = NULL;
+    char why[160];
+    if (ns_resolve(host, port, SOCK_STREAM, true, &res, why, sizeof why) != 0) return NS_UNREACHABLE(a, why);
+    int sl = ns_alloc(false, 0, 1);
+    if (sl < 0) { freeaddrinfo(res); return NS_FAILED(a, "too many open sockets (128)"); }
+    int last = 0;
+    ns_sock sock = NS_INVALID;
+    for (struct addrinfo* ai = res; ai; ai = ai->ai_next) {
+        sock = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (sock == NS_INVALID) { last = ns_err(); continue; }
+#ifndef _WIN32
+        { int one = 1; setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, (const char*)&one, sizeof one); }
+#endif
+        if (bind(sock, ai->ai_addr, (int)ai->ai_addrlen) == 0 && listen(sock, 64) == 0) { g_ns[sl].family = ai->ai_family; break; }
+        last = ns_err();
+        ns_closesock(sock);
+        sock = NS_INVALID;
+    }
+    freeaddrinfo(res);
+    if (sock == NS_INVALID) { g_ns[sl].used = false; memset(&g_ns[sl], 0, sizeof(NsSlot)); return ns_fail_errno(a, last ? last : NS_E_REFUSED); }
+    ns_tune(sock);
+    g_ns[sl].sock = sock;
+    ns_sockname(&g_ns[sl], false);
+    if (!g_ns[sl].name[0]) snprintf(g_ns[sl].name, sizeof g_ns[sl].name, "%s", a);
+    return hua_pass(hua_int(ns_id_of(sl)));
+}
+
+HuaVal hua_net_local_port(HuaVal cap, HuaVal id) {
+    NsSlot* s = ns_get(cap, id, NULL);
+    if (!s) return hua_int(0);
+    const char* c = strrchr(s->name, ':');
+    return hua_int(c ? (int64_t)atoi(c + 1) : 0);
+}
+
+HuaVal hua_net_peer(HuaVal cap, HuaVal id) {
+    NsSlot* s = ns_get(cap, id, NULL);
+    return hua_text(s ? s->peer : "");
+}
+
+HuaVal hua_net_close(HuaVal cap, HuaVal id) {
+    int sl = -1;
+    NsSlot* s = ns_get(cap, id, &sl);
+    if (s) ns_release(sl);
+    return hua_nothing();
+}
+
+HuaVal hua_net_accept(HuaVal cap, HuaVal id, HuaVal timeout) {
+    int sl = -1;
+    NsSlot* s = ns_get(cap, id, &sl);
+    int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
+    if (!s || s->kind != 1) return NS_CLOSED("no such listener");
+    if (s->fake) {
+        if (s->npend == 0) return NS_TIMED_OUT(s->name);
+        int64_t cid = s->pend[0];
+        memmove(s->pend, s->pend + 1, (size_t)(s->npend - 1) * sizeof(int64_t));
+        s->npend--;
+        return hua_pass(hua_int(cid));
+    }
+    int64_t dl = ns_deadline(tmo);
+    for (;;) {
+        struct sockaddr_storage ss;
+#ifdef _WIN32
+        int sln = (int)sizeof ss;
+#else
+        socklen_t sln = (socklen_t)sizeof ss;
+#endif
+        ns_sock c = accept(s->sock, (struct sockaddr*)&ss, &sln);
+        if (c != NS_INVALID) {
+            int cs = ns_alloc(false, 0, 2);
+            if (cs < 0) { ns_closesock(c); return NS_FAILED(s->name, "too many open sockets (128)"); }
+            ns_tune(c);
+#ifdef TCP_NODELAY
+            { int one = 1; setsockopt(c, IPPROTO_TCP, TCP_NODELAY, (const char*)&one, sizeof one); }
+#endif
+            g_ns[cs].sock = c;
+            g_ns[cs].family = ss.ss_family;
+            ns_sockname(&g_ns[cs], false);
+            ns_sockname(&g_ns[cs], true);
+            return hua_pass(hua_int(ns_id_of(cs)));
+        }
+        int e = ns_err();
+        if (e == NS_E_INTR || e == NS_E_ABORTED) continue;
+        if (e != NS_E_AGAIN
+#ifndef _WIN32
+            && e != EWOULDBLOCK
+#endif
+            ) return ns_fail_errno(s->name, e);
+        int w = ns_wait_one(s->sock, POLLIN, dl);
+        if (w == 0) return NS_TIMED_OUT(s->name);
+        if (w < 0) return ns_fail_errno(s->name, ns_err());
+    }
+}
+
+HuaVal hua_net_connect(HuaVal cap, HuaVal addr, HuaVal timeout) {
+    const char* a = ns_addr_text(addr);
+    char host[100]; int port = 0;
+    int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
+    if (!ns_parse_addr(a, host, sizeof host, &port) || !host[0] || port == 0) return NS_BAD_ADDR(a);
+    if (ns_cap_fake(cap)) {
+        int64_t w = cap.as.cap->world;
+        char nm[100];
+        ns_fake_name(nm, host, port);
+        int ls = ns_fake_find(w, 1, nm, -1);
+        if (ls < 0) return NS_UNREACHABLE(a, "connection refused");
+        if (g_ns[ls].npend >= NS_PEND) return NS_UNREACHABLE(a, "connection refused (too many waiting)");
+        int ca = ns_alloc(true, w, 2);
+        int cb = ca >= 0 ? ns_alloc(true, w, 2) : -1;
+        if (ca < 0 || cb < 0) { if (ca >= 0) { memset(&g_ns[ca], 0, sizeof(NsSlot)); } return NS_FAILED(a, "too many open sockets (128)"); }
+        g_ns[ca].link = cb; g_ns[ca].link_gen = g_ns[cb].gen;
+        g_ns[cb].link = ca; g_ns[cb].link_gen = g_ns[ca].gen;
+        snprintf(g_ns[ca].name, sizeof g_ns[ca].name, "fake-client:%d", (int)(40000 + cap.as.cap->fake_seq));
+        snprintf(g_ns[cb].peer, sizeof g_ns[cb].peer, "fake-client:%d", (int)(40000 + cap.as.cap->fake_seq));
+        cap.as.cap->fake_seq++;
+        snprintf(g_ns[ca].peer, sizeof g_ns[ca].peer, "%s", g_ns[ls].name);
+        snprintf(g_ns[cb].name, sizeof g_ns[cb].name, "%s", g_ns[ls].name);
+        g_ns[ls].pend[g_ns[ls].npend++] = ns_id_of(cb);
+        return hua_pass(hua_int(ns_id_of(ca)));
+    }
+    ns_init();
+    struct addrinfo* res = NULL;
+    char why[160];
+    if (ns_resolve(host, port, SOCK_STREAM, false, &res, why, sizeof why) != 0) return NS_UNREACHABLE(a, why);
+    int sl = ns_alloc(false, 0, 2);
+    if (sl < 0) { freeaddrinfo(res); return NS_FAILED(a, "too many open sockets (128)"); }
+    int64_t dl = tmo > 0 ? ns_deadline(tmo) : -1;
+    int last = 0;
+    bool timed = false;
+    ns_sock sock = NS_INVALID;
+    for (struct addrinfo* ai = res; ai; ai = ai->ai_next) {
+        sock = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (sock == NS_INVALID) { last = ns_err(); continue; }
+        ns_tune(sock);
+        int r = connect(sock, ai->ai_addr, (int)ai->ai_addrlen);
+        if (r == 0) { g_ns[sl].family = ai->ai_family; break; }
+        int e = ns_err();
+        if (e == NS_E_INPROGRESS || e == NS_E_INTR || e == NS_E_AGAIN) {
+            int w = ns_wait_one(sock, POLLOUT, dl);
+            if (w == 0) { timed = true; ns_closesock(sock); sock = NS_INVALID; break; }
+            if (w > 0) {
+                int soerr = 0;
+#ifdef _WIN32
+                int sol = (int)sizeof soerr;
+#else
+                socklen_t sol = (socklen_t)sizeof soerr;
+#endif
+                getsockopt(sock, SOL_SOCKET, SO_ERROR, (char*)&soerr, &sol);
+                if (soerr == 0) { g_ns[sl].family = ai->ai_family; break; }
+                e = soerr;
+            }
+        }
+        last = e;
+        ns_closesock(sock);
+        sock = NS_INVALID;
+    }
+    freeaddrinfo(res);
+    if (sock == NS_INVALID) {
+        memset(&g_ns[sl], 0, sizeof(NsSlot));
+        if (timed) return NS_TIMED_OUT(a);
+        return ns_fail_errno(a, last ? last : NS_E_REFUSED);
+    }
+#ifdef TCP_NODELAY
+    { int one = 1; setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, (const char*)&one, sizeof one); }
+#endif
+    g_ns[sl].sock = sock;
+    ns_sockname(&g_ns[sl], false);
+    snprintf(g_ns[sl].peer, sizeof g_ns[sl].peer, "%s", a);
+    ns_sockname(&g_ns[sl], true);
+    return hua_pass(hua_int(ns_id_of(sl)));
+}
+
+HuaVal hua_net_read(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout) {
+    int sl = -1;
+    NsSlot* s = ns_get(cap, id, &sl);
+    int64_t mx = (max.tag == HUA_INT) ? max.as.i : 0;
+    int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
+    if (!s || s->kind != 2) return NS_CLOSED("no such connection");
+    if (mx < 1) return NS_FAILED(s->peer, "the read size must be at least 1");
+    if (mx > 1024 * 1024) mx = 1024 * 1024;
+    if (s->fake) {
+        if (s->inlen > 0) {
+            size_t take = s->inlen < (size_t)mx ? s->inlen : (size_t)mx;
+            HuaVal b = hua_bytes_n(s->in, take);
+            memmove(s->in, s->in + take, s->inlen - take);
+            s->inlen -= take;
+            return hua_pass(b);
+        }
+        if (s->peer_closed) return hua_pass(hua_bytes_n("", 0));
+        return NS_TIMED_OUT(s->peer);
+    }
+    unsigned char* buf = (unsigned char*)malloc((size_t)mx);
+    if (!buf) hua_fault("R809", "out of memory");
+    int64_t dl = ns_deadline(tmo);
+    for (;;) {
+        int r = (int)recv(s->sock, (char*)buf, (int)mx, 0);
+        if (r >= 0) {
+            HuaVal b = hua_bytes_n(buf, (size_t)r);
+            free(buf);
+            return hua_pass(b);
+        }
+        int e = ns_err();
+        if (e == NS_E_INTR) continue;
+        if (e == NS_E_AGAIN
+#ifndef _WIN32
+            || e == EWOULDBLOCK
+#endif
+            ) {
+            int w = ns_wait_one(s->sock, POLLIN, dl);
+            if (w > 0) continue;
+            free(buf);
+            if (w == 0) return NS_TIMED_OUT(s->peer);
+            return ns_fail_errno(s->peer, ns_err());
+        }
+        free(buf);
+        return ns_fail_errno(s->peer, e);
+    }
+}
+
+HuaVal hua_net_write(HuaVal cap, HuaVal id, HuaVal data) {
+    int sl = -1;
+    NsSlot* s = ns_get(cap, id, &sl);
+    if (!s || s->kind != 2) return NS_CLOSED("no such connection");
+    const char* p; size_t n;
+    ns_data_of(data, &p, &n);
+    if (s->fake) {
+        NsSlot* o = (s->link >= 0 && g_ns[s->link].used && g_ns[s->link].gen == s->link_gen) ? &g_ns[s->link] : NULL;
+        if (!o || s->peer_closed) return NS_CLOSED(s->peer);
+        ns_in_add(o, p, n);
+        return hua_pass(hua_nothing());
+    }
+    size_t off = 0;
+    while (off < n) {
+        int flags = 0;
+#ifdef MSG_NOSIGNAL
+        flags = MSG_NOSIGNAL;
+#endif
+        int w = (int)send(s->sock, p + off, (int)(n - off > 1048576 ? 1048576 : n - off), flags);
+        if (w >= 0) { off += (size_t)w; continue; }
+        int e = ns_err();
+        if (e == NS_E_INTR) continue;
+        if (e == NS_E_AGAIN
+#ifndef _WIN32
+            || e == EWOULDBLOCK
+#endif
+            ) {
+            int wr = ns_wait_one(s->sock, POLLOUT, -1);
+            if (wr < 0) return ns_fail_errno(s->peer, ns_err());
+            continue;
+        }
+        return ns_fail_errno(s->peer, e);
+    }
+    return hua_pass(hua_nothing());
+}
+
+HuaVal hua_net_udp_bind(HuaVal cap, HuaVal addr) {
+    const char* a = ns_addr_text(addr);
+    char host[100]; int port = 0;
+    if (!ns_parse_addr(a, host, sizeof host, &port)) return NS_BAD_ADDR(a);
+    if (ns_cap_fake(cap)) {
+        int64_t w = cap.as.cap->world;
+        if (port == 0) port = (int)(40000 + cap.as.cap->fake_seq++);
+        char nm[100];
+        ns_fake_name(nm, host, port);
+        if (ns_fake_find(w, 3, nm, -1) >= 0) return NS_FAILED(a, "address already in use");
+        int sl = ns_alloc(true, w, 3);
+        if (sl < 0) return NS_FAILED(a, "too many open sockets (128)");
+        strcpy(g_ns[sl].name, nm);
+        return hua_pass(hua_int(ns_id_of(sl)));
+    }
+    ns_init();
+    struct addrinfo* res = NULL;
+    char why[160];
+    if (ns_resolve(host, port, SOCK_DGRAM, true, &res, why, sizeof why) != 0) return NS_UNREACHABLE(a, why);
+    int sl = ns_alloc(false, 0, 3);
+    if (sl < 0) { freeaddrinfo(res); return NS_FAILED(a, "too many open sockets (128)"); }
+    int last = 0;
+    ns_sock sock = NS_INVALID;
+    for (struct addrinfo* ai = res; ai; ai = ai->ai_next) {
+        sock = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (sock == NS_INVALID) { last = ns_err(); continue; }
+        if (bind(sock, ai->ai_addr, (int)ai->ai_addrlen) == 0) { g_ns[sl].family = ai->ai_family; break; }
+        last = ns_err();
+        ns_closesock(sock);
+        sock = NS_INVALID;
+    }
+    freeaddrinfo(res);
+    if (sock == NS_INVALID) { memset(&g_ns[sl], 0, sizeof(NsSlot)); return ns_fail_errno(a, last ? last : NS_E_REFUSED); }
+    ns_tune(sock);
+    g_ns[sl].sock = sock;
+    ns_sockname(&g_ns[sl], false);
+    if (!g_ns[sl].name[0]) snprintf(g_ns[sl].name, sizeof g_ns[sl].name, "%s", a);
+    return hua_pass(hua_int(ns_id_of(sl)));
+}
+
+HuaVal hua_net_udp_send(HuaVal cap, HuaVal id, HuaVal addr, HuaVal data) {
+    int sl = -1;
+    NsSlot* s = ns_get(cap, id, &sl);
+    const char* a = ns_addr_text(addr);
+    if (!s || s->kind != 3) return NS_CLOSED("no such socket");
+    char host[100]; int port = 0;
+    if (!ns_parse_addr(a, host, sizeof host, &port) || !host[0] || port == 0) return NS_BAD_ADDR(a);
+    const char* p; size_t n;
+    ns_data_of(data, &p, &n);
+    if (n > 65507) return NS_FAILED(a, "a datagram holds at most 65507 bytes");
+    if (s->fake) {
+        char nm[100];
+        ns_fake_name(nm, host, port);
+        int d = ns_fake_find(s->world, 3, nm, -1);
+        if (d < 0) return hua_pass(hua_nothing());   /* nobody there: UDP drops it without a word */
+        NsDgram* g = (NsDgram*)malloc(sizeof(NsDgram));
+        if (!g) hua_fault("R809", "out of memory");
+        g->next = NULL; g->n = n;
+        g->data = (unsigned char*)malloc(n ? n : 1);
+        if (!g->data) hua_fault("R809", "out of memory");
+        if (n) memcpy(g->data, p, n);
+        snprintf(g->from, sizeof g->from, "%s", s->name);
+        if (g_ns[d].dq_tail) g_ns[d].dq_tail->next = g; else g_ns[d].dq = g;
+        g_ns[d].dq_tail = g;
+        return hua_pass(hua_nothing());
+    }
+    struct addrinfo* res = NULL;
+    char why[160];
+    if (ns_resolve(host, port, SOCK_DGRAM, false, &res, why, sizeof why) != 0) return NS_UNREACHABLE(a, why);
+    struct addrinfo* pick = NULL;
+    for (struct addrinfo* ai = res; ai; ai = ai->ai_next) if (ai->ai_family == s->family) { pick = ai; break; }
+    if (!pick) { freeaddrinfo(res); return NS_FAILED(a, "the address is of another family than the socket"); }
+    HuaVal out = hua_pass(hua_nothing());
+    for (;;) {
+        int w = (int)sendto(s->sock, p, (int)n, 0, pick->ai_addr, (int)pick->ai_addrlen);
+        if (w >= 0) break;
+        int e = ns_err();
+        if (e == NS_E_INTR) continue;
+        if (e == NS_E_AGAIN
+#ifndef _WIN32
+            || e == EWOULDBLOCK
+#endif
+            ) { if (ns_wait_one(s->sock, POLLOUT, -1) < 0) { out = ns_fail_errno(a, ns_err()); break; } continue; }
+        out = (e == NS_E_MSGSIZE) ? NS_FAILED(a, "the datagram is too large") : ns_fail_errno(a, e);
+        break;
+    }
+    freeaddrinfo(res);
+    return out;
+}
+
+HuaVal hua_net_udp_recv(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout) {
+    int sl = -1;
+    NsSlot* s = ns_get(cap, id, &sl);
+    int64_t mx = (max.tag == HUA_INT) ? max.as.i : 0;
+    int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
+    if (!s || s->kind != 3) return NS_CLOSED("no such socket");
+    if (mx < 1) return NS_FAILED(s->name, "the read size must be at least 1");
+    if (mx > 65507) mx = 65507;
+    const char* fn[2] = { "from", "data" };
+    if (s->fake) {
+        NsDgram* g = s->dq;
+        if (!g) return NS_TIMED_OUT(s->name);
+        s->dq = g->next;
+        if (!s->dq) s->dq_tail = NULL;
+        size_t take = g->n < (size_t)mx ? g->n : (size_t)mx;
+        HuaVal fv[2] = { hua_text(g->from), hua_bytes_n(g->data, take) };
+        free(g->data); free(g);
+        return hua_pass(hua_data("net.Datagram", 0, 2, fn, fv, NULL));
+    }
+    unsigned char* buf = (unsigned char*)malloc((size_t)mx);
+    if (!buf) hua_fault("R809", "out of memory");
+    int64_t dl = ns_deadline(tmo);
+    for (;;) {
+        struct sockaddr_storage ss;
+#ifdef _WIN32
+        int sln = (int)sizeof ss;
+#else
+        socklen_t sln = (socklen_t)sizeof ss;
+#endif
+        int r = (int)recvfrom(s->sock, (char*)buf, (int)mx, 0, (struct sockaddr*)&ss, &sln);
+        if (r >= 0) {
+            char hb[80] = "", pb[16] = "", from[100];
+            if (getnameinfo((struct sockaddr*)&ss, sln, hb, sizeof hb, pb, sizeof pb, NI_NUMERICHOST | NI_NUMERICSERV) != 0) { hb[0] = 0; pb[0] = 0; }
+            if (strchr(hb, ':')) snprintf(from, sizeof from, "[%s]:%s", hb, pb); else snprintf(from, sizeof from, "%s:%s", hb, pb);
+            HuaVal fv[2] = { hua_text(from), hua_bytes_n(buf, (size_t)r) };
+            free(buf);
+            return hua_pass(hua_data("net.Datagram", 0, 2, fn, fv, NULL));
+        }
+        int e = ns_err();
+        if (e == NS_E_INTR) continue;
+#ifdef _WIN32
+        if (e == WSAECONNRESET) continue;   /* an earlier send was refused: not an error of this socket */
+#endif
+        if (e == NS_E_AGAIN
+#ifndef _WIN32
+            || e == EWOULDBLOCK
+#endif
+            ) {
+            int w = ns_wait_one(s->sock, POLLIN, dl);
+            if (w > 0) continue;
+            free(buf);
+            if (w == 0) return NS_TIMED_OUT(s->name);
+            return ns_fail_errno(s->name, ns_err());
+        }
+        free(buf);
+        return ns_fail_errno(s->name, e);
+    }
+}
+
+/* net.wait(ids, timeout_ms) -> the ids ready now: a listener with a connection to accept, a connection with data or an end to
+   read, a UDP socket with a datagram. Unknown ids are left out. Blocks until one is ready or the time is up. */
+static bool ns_fake_ready(NsSlot* s) {
+    if (s->kind == 1) return s->npend > 0;
+    if (s->kind == 2) return s->inlen > 0 || s->peer_closed;
+    return s->dq != NULL;
+}
+
+HuaVal hua_net_wait(HuaVal cap, HuaVal ids, HuaVal timeout) {
+    int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
+    HuaVal out = hua_list_new();
+    int64_t n = (ids.tag == HUA_LIST && ids.as.l) ? ids.as.l->len : 0;
+    if (n > NS_SLOTS) n = NS_SLOTS;
+    int64_t dl = ns_deadline(tmo);
+    for (;;) {
+        ns_pollfd pf[NS_SLOTS];
+        int64_t map[NS_SLOTS];
+        int np = 0;
+        bool any = false;
+        for (int64_t i = 0; i < n; i++) {
+            HuaVal iv = ids.as.l->items[i];
+            NsSlot* s = ns_get(cap, iv, NULL);
+            if (!s) continue;
+            if (s->fake) { if (ns_fake_ready(s)) { hua_list_add(&out, iv); any = true; } continue; }
+            memset(&pf[np], 0, sizeof(pf[np]));
+            pf[np].fd = s->sock; pf[np].events = POLLIN;
+            map[np++] = i;
+        }
+        if (any) return out;
+        if (np > 0) {
+            int64_t left = dl < 0 ? 100 : dl - rt_mono_ms();
+            if (left < 0) left = 0;
+            if (left > 100) left = 100;
+            int r = ns_poll(pf, np, (int)left);
+            if (r > 0) {
+                for (int i = 0; i < np; i++)
+                    if (pf[i].revents & (POLLIN | POLLHUP | POLLERR)) hua_list_add(&out, ids.as.l->items[map[i]]);
+                return out;
+            }
+        } else {
+            return out;   /* nothing real to wait for, and a fake never really waits */
+        }
+        if (dl >= 0 && rt_mono_ms() >= dl) return out;
+    }
 }
 
 
@@ -7697,6 +9177,64 @@ static HuaVal h_digest(HuaVal txt, int which) {
 HuaVal hua_hash_sha1(HuaVal txt) { return h_digest(txt, 1); }
 HuaVal hua_hash_sha256(HuaVal txt) { return h_digest(txt, 256); }
 HuaVal hua_hash_sha512(HuaVal txt) { return h_digest(txt, 512); }
+
+/* The raw digest (Bytes) and HMAC-SHA256 (RFC 2104). Text and Bytes arguments are read as their bytes. */
+static void h_arg(HuaVal v, const uint8_t** p, size_t* n) {
+    if (v.tag == HUA_BYTES && v.as.y) { *p = v.as.y->data; *n = (size_t)v.as.y->len; return; }
+    const char* s = (v.tag == HUA_TEXT && v.as.t) ? v.as.t : "";
+    *p = (const uint8_t*)s; *n = strlen(s);
+}
+
+HuaVal hua_hash_sha1_raw(HuaVal txt) {
+    const uint8_t* p; size_t n; uint8_t d[20];
+    h_arg(txt, &p, &n); h_sha1(p, n, d);
+    return hua_bytes_n(d, 20);
+}
+HuaVal hua_hash_sha256_raw(HuaVal txt) {
+    const uint8_t* p; size_t n; uint8_t d[32];
+    h_arg(txt, &p, &n); h_sha256(p, n, d);
+    return hua_bytes_n(d, 32);
+}
+HuaVal hua_hash_sha512_raw(HuaVal txt) {
+    const uint8_t* p; size_t n; uint8_t d[64];
+    h_arg(txt, &p, &n); h_sha512(p, n, d);
+    return hua_bytes_n(d, 64);
+}
+
+static void h_hmac_sha256(const uint8_t* key, size_t kn, const uint8_t* msg, size_t mn, uint8_t out[32]) {
+    uint8_t k[64];
+    memset(k, 0, sizeof(k));
+    if (kn > 64) h_sha256(key, kn, k);
+    else if (kn) memcpy(k, key, kn);
+    uint8_t* buf = (uint8_t*)xmalloc(64 + mn + 1);
+    for (int i = 0; i < 64; i++) buf[i] = k[i] ^ 0x36;
+    if (mn) memcpy(buf + 64, msg, mn);
+    uint8_t inner[32];
+    h_sha256(buf, 64 + mn, inner);
+    xfree(buf);
+    uint8_t ob[96];
+    for (int i = 0; i < 64; i++) ob[i] = k[i] ^ 0x5c;
+    memcpy(ob + 64, inner, 32);
+    h_sha256(ob, 96, out);
+}
+
+HuaVal hua_hash_hmac_sha256_raw(HuaVal key, HuaVal msg) {
+    const uint8_t *kp, *mp; size_t kn, mn; uint8_t d[32];
+    h_arg(key, &kp, &kn); h_arg(msg, &mp, &mn);
+    h_hmac_sha256(kp, kn, mp, mn, d);
+    return hua_bytes_n(d, 32);
+}
+
+HuaVal hua_hash_hmac_sha256(HuaVal key, HuaVal msg) {
+    const uint8_t *kp, *mp; size_t kn, mn; uint8_t d[32];
+    h_arg(key, &kp, &kn); h_arg(msg, &mp, &mn);
+    h_hmac_sha256(kp, kn, mp, mn, d);
+    SB sb = {0};
+    h_hex(&sb, d, 32);
+    HuaVal out = hua_text(sb.buf ? sb.buf : "");
+    xfree(sb.buf);
+    return out;
+}
 
 /* ---------------------------------------------------------------- base64
    base64.encode(text): standard alphabet with = padding, of the text's UTF-8 bytes.
@@ -8096,8 +9634,9 @@ static int z_dynamic(ZInf* s) {
     if (err < 0 || (err > 0 && ndist - dc.count[0] != 1)) return -3;
     return z_codes(s, &lc, &dc);
 }
-/* Inflates exactly into out[0..outlen); returns true only if the stream ends having produced outlen bytes. */
-static bool z_inflate(const uint8_t* in, size_t inlen, uint8_t* out, size_t outlen) {
+/* Inflates into out[0..outlen). Returns 0 when the stream ended well (*produced bytes written, *used input bytes read),
+   1 when the data is corrupt or cut short, 2 when it would not fit in outlen bytes. */
+static int z_inflate_ex(const uint8_t* in, size_t inlen, uint8_t* out, size_t outlen, size_t* produced, size_t* used) {
     ZInf s;
     memset(&s, 0, sizeof(s));
     s.in = in; s.inlen = inlen; s.out = out; s.outlen = outlen;
@@ -8105,23 +9644,172 @@ static bool z_inflate(const uint8_t* in, size_t inlen, uint8_t* out, size_t outl
     do {
         last = z_bits(&s, 1);
         int type = z_bits(&s, 2);
-        if (last < 0 || type < 0) return false;
+        if (last < 0 || type < 0) return 1;
         if (type == 0) {
             s.bitbuf = 0; s.bitcnt = 0;
-            if (s.incnt + 4 > s.inlen) return false;
+            if (s.incnt + 4 > s.inlen) return 1;
             unsigned len = s.in[s.incnt] | (s.in[s.incnt + 1] << 8);
             unsigned nlen = s.in[s.incnt + 2] | (s.in[s.incnt + 3] << 8);
             s.incnt += 4;
-            if (len != (~nlen & 0xFFFF)) return false;
-            if (s.incnt + len > s.inlen || s.outcnt + len > s.outlen) return false;
+            if (len != (~nlen & 0xFFFF)) return 1;
+            if (s.incnt + len > s.inlen) return 1;
+            if (s.outcnt + len > s.outlen) return 2;
             if (len) memcpy(s.out + s.outcnt, s.in + s.incnt, len);
             s.incnt += len; s.outcnt += len;
         } else if (type == 1) err = z_fixed(&s);
         else if (type == 2) err = z_dynamic(&s);
-        else return false;
-        if (err != 0) return false;
+        else return 1;
+        if (err == -2) return 2;
+        if (err != 0) return 1;
     } while (!last);
-    return s.outcnt == outlen;
+    *produced = s.outcnt; *used = s.incnt;
+    return 0;
+}
+/* Inflates exactly into out[0..outlen); returns true only if the stream ends having produced outlen bytes. */
+static bool z_inflate(const uint8_t* in, size_t inlen, uint8_t* out, size_t outlen) {
+    size_t produced = 0, used = 0;
+    return z_inflate_ex(in, inlen, out, outlen, &produced, &used) == 0 && produced == outlen;
+}
+
+/* ---- gzip (RFC 1952) on Bytes: gzip.pack / gzip.unpack ----
+   pack writes one member: fixed-Huffman deflate with a greedy 32 KiB-window matcher (stored blocks when that is smaller), no name, mtime 0,
+   so the same input gives the same bytes on every system. unpack reads one or more members, checks CRC-32 and length, and never writes
+   past max bytes: corrupt or cut-short data is gzip.BadData(reason), output over max is gzip.TooBig(reason). */
+static uint32_t z_u32(const uint8_t* p);
+typedef struct { uint8_t* p; size_t n, cap; uint32_t acc; int nb; } GzOut;
+static void gz_put(GzOut* o, uint8_t c) {
+    if (o->n >= o->cap) { o->cap = o->cap ? o->cap * 2 : 1024; o->p = (uint8_t*)xrealloc(o->p, o->cap); }
+    o->p[o->n++] = c;
+}
+static void gz_bits_lsb(GzOut* o, uint32_t v, int n) {   /* extra bits and block headers: low bit first */
+    o->acc |= v << o->nb; o->nb += n;
+    while (o->nb >= 8) { gz_put(o, (uint8_t)(o->acc & 0xFF)); o->acc >>= 8; o->nb -= 8; }
+}
+static void gz_code(GzOut* o, uint32_t code, int n) {    /* Huffman codes: high bit first */
+    uint32_t r = 0;
+    for (int i = 0; i < n; i++) { r = (r << 1) | (code & 1); code >>= 1; }
+    gz_bits_lsb(o, r, n);
+}
+static void gz_lit(GzOut* o, int sym) {
+    if (sym < 144) gz_code(o, 0x30u + (uint32_t)sym, 8);
+    else if (sym < 256) gz_code(o, 0x190u + (uint32_t)(sym - 144), 9);
+    else if (sym < 280) gz_code(o, (uint32_t)(sym - 256), 7);
+    else gz_code(o, 0xC0u + (uint32_t)(sym - 280), 8);
+}
+static void gz_match(GzOut* o, size_t len, size_t dist) {
+    int ls = 28; while (Z_LBASE[ls] > (int)len) ls--;
+    gz_lit(o, 257 + ls); gz_bits_lsb(o, (uint32_t)(len - (size_t)Z_LBASE[ls]), Z_LEXT[ls]);
+    int ds = 29; while (Z_DBASE[ds] > (int)dist) ds--;
+    gz_code(o, (uint32_t)ds, 5); gz_bits_lsb(o, (uint32_t)(dist - (size_t)Z_DBASE[ds]), Z_DEXT[ds]);
+}
+#define GZ_WIN 32768
+static void gz_deflate_fixed(GzOut* o, const uint8_t* d, size_t n) {
+    int64_t head[1 << 15], prev[GZ_WIN];
+    for (int i = 0; i < (1 << 15); i++) head[i] = -1;
+    gz_bits_lsb(o, 1, 1); gz_bits_lsb(o, 1, 2);   /* last block, fixed codes */
+    size_t i = 0;
+    while (i < n) {
+        size_t best = 0, bdist = 0;
+        if (i + 3 <= n) {
+            uint32_t h = (((uint32_t)d[i] << 10) ^ ((uint32_t)d[i + 1] << 5) ^ d[i + 2]) & 0x7FFF;
+            int64_t c = head[h]; int tries = 32;
+            while (c >= 0 && (int64_t)i - c <= GZ_WIN && tries-- > 0) {
+                size_t l = 0, mx = n - i < 258 ? n - i : 258;
+                while (l < mx && d[(size_t)c + l] == d[i + l]) l++;
+                if (l > best) { best = l; bdist = i - (size_t)c; if (l == mx) break; }
+                c = prev[c & (GZ_WIN - 1)];
+            }
+        }
+        size_t adv = 1;
+        if (best >= 3) { gz_match(o, best, bdist); adv = best; } else gz_lit(o, d[i]);
+        for (size_t k = 0; k < adv; k++, i++) {
+            if (i + 3 <= n) {
+                uint32_t h = (((uint32_t)d[i] << 10) ^ ((uint32_t)d[i + 1] << 5) ^ d[i + 2]) & 0x7FFF;
+                prev[i & (GZ_WIN - 1)] = head[h]; head[h] = (int64_t)i;
+            }
+        }
+    }
+    gz_lit(o, 256);
+    if (o->nb > 0) gz_bits_lsb(o, 0, 8 - o->nb);
+}
+static void gz_u32le(GzOut* o, uint32_t v) { for (int i = 0; i < 4; i++) gz_put(o, (uint8_t)(v >> (8 * i))); }
+
+HuaVal hua_gzip_pack(HuaVal b) {
+    HUA_WANT_BYTES(b);
+    const uint8_t* d = b.as.y->data; size_t n = (size_t)b.as.y->len;
+    GzOut o = {0};
+    static const uint8_t hdr[10] = {0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff};
+    for (int i = 0; i < 10; i++) gz_put(&o, hdr[i]);
+    size_t start = o.n;
+    gz_deflate_fixed(&o, d, n);
+    size_t stored = n + 5 * (n ? (n + 65534) / 65535 : 1);
+    if (o.n - start > stored) {   /* did not shrink: store the bytes */
+        o.n = start; o.acc = 0; o.nb = 0;
+        size_t off = 0;
+        do {
+            size_t k = n - off > 65535 ? 65535 : n - off;
+            gz_put(&o, off + k >= n ? 1 : 0);
+            gz_put(&o, (uint8_t)(k & 0xFF)); gz_put(&o, (uint8_t)(k >> 8));
+            gz_put(&o, (uint8_t)(~k & 0xFF)); gz_put(&o, (uint8_t)((~k >> 8) & 0xFF));
+            for (size_t j = 0; j < k; j++) gz_put(&o, d[off + j]);
+            off += k;
+        } while (off < n);
+    }
+    gz_u32le(&o, z_crc32(d, n)); gz_u32le(&o, (uint32_t)(n & 0xFFFFFFFFu));
+    HuaVal r = hua_bytes_n(o.p, o.n);
+    xfree(o.p);
+    return r;
+}
+
+static HuaVal gz_err(int64_t tag, const char* name, const char* why) {
+    return hua_fail(hua_data_of(name, tag, 1, "reason", hua_text(why)));
+}
+HuaVal hua_gzip_unpack(HuaVal b, HuaVal maxv) {
+    HUA_WANT_BYTES(b);
+    const uint8_t* d = b.as.y->data; size_t n = (size_t)b.as.y->len;
+    size_t limit = maxv.as.i < 0 ? 0 : (size_t)maxv.as.i;
+    size_t cap = n * 4 + 4096; if (cap > limit) cap = limit;
+    uint8_t* out = (uint8_t*)xmalloc(cap + 1);
+    size_t total = 0, pos = 0;
+    const char* bad = NULL;
+    bool too_big = false;
+    if (n == 0) bad = "not gzip data";
+    while (!bad && pos < n) {
+        if (n - pos < 18 || d[pos] != 0x1f || d[pos + 1] != 0x8b) { bad = pos == 0 ? "not gzip data" : (n - pos < 18 ? "cut short after a gzip member" : "unexpected bytes after the gzip data"); break; }
+        if (d[pos + 2] != 8) { bad = "unsupported gzip compression method"; break; }
+        unsigned flg = d[pos + 3];
+        if (flg & 0xE0) { bad = "reserved gzip flag bits are set"; break; }
+        size_t p = pos + 10;
+        if (flg & 4) {
+            if (p + 2 > n) { bad = "cut short in the gzip header"; break; }
+            p += 2 + (size_t)(d[p] | (d[p + 1] << 8));
+        }
+        for (int f = 8; f <= 16 && !bad; f <<= 1) {
+            if (flg & (unsigned)f) { while (p < n && d[p]) p++; p++; }
+        }
+        if (flg & 2) p += 2;
+        if (p > n) { bad = "cut short in the gzip header"; break; }
+        size_t prod = 0, used = 0; int r;
+        for (;;) {
+            r = z_inflate_ex(d + p, n - p, out + total, cap - total, &prod, &used);
+            if (r != 2) break;
+            if (cap >= limit) break;
+            size_t nc = cap < 4096 ? 4096 : cap * 2; if (nc > limit) nc = limit;
+            out = (uint8_t*)xrealloc(out, nc + 1); cap = nc;
+        }
+        if (r == 2) { too_big = true; break; }
+        if (r != 0) { bad = "corrupt compressed data"; break; }
+        p += used;
+        if (p + 8 > n) { bad = "cut short before the gzip trailer"; break; }
+        if (z_crc32(out + total, prod) != z_u32(d + p) || (uint32_t)(prod & 0xFFFFFFFFu) != z_u32(d + p + 4)) { bad = "checksum mismatch"; break; }
+        total += prod; pos = p + 8;
+    }
+    HuaVal r;
+    if (too_big) r = gz_err(1, "gzip.TooBig", "the unpacked data is larger than the limit");
+    else if (bad) r = gz_err(0, "gzip.BadData", bad);
+    else r = hua_pass(hua_bytes_n(out, total));
+    xfree(out);
+    return r;
 }
 
 /* ---- zip container ---- */
@@ -8586,12 +10274,165 @@ HuaVal hua_cap_zip(HuaVal cap, HuaVal dest, HuaVal paths) {
     return hua_pass(hua_nothing());
 }
 
+/* ---------------------------------------------------------------- fs info and copy
+   files.info(p) -> fs.Info(size, modified, is_folder) fails fs.Error: size in bytes (0 for a folder), modified in milliseconds
+   since 1970-01-01 UTC, is_folder. On the fake disk `modified` is a counter that rises with every write (0 for a file that was
+   seeded and never written, 0 for a folder): only the order of two values means something there.
+   files.copy(src, dst) -> Nothing fails fs.Error: copies one file's bytes to a new name. Never replaces what is there (Failed
+   "the destination already exists"), the folder of dst must exist, a folder as src is refused. UNTESTED-WIN, UNTESTED-MAC. */
+static HuaVal make_fs_info(int64_t size, int64_t modified, bool is_folder) {
+    const char* fn[3] = { "size", "modified", "is_folder" };
+    HuaVal fv[3] = { hua_int(size), hua_int(modified), hua_bool(is_folder) };
+    return hua_data("fs.Info", 0, 3, fn, fv, NULL);
+}
+
+static HuaVal real_info(const char* p, HuaVal orig) {
+#ifdef _WIN32
+    wchar_t* w = fs_wide(p);
+    WIN32_FILE_ATTRIBUTE_DATA fa;
+    BOOL ok = GetFileAttributesExW(w, GetFileExInfoStandard, &fa);
+    xfree(w);
+    if (!ok) {
+        DWORD e = GetLastError();
+        if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND || e == ERROR_INVALID_NAME || e == ERROR_BAD_PATHNAME) return fs_notfound(orig);
+        return fs_failed(orig, "cannot read the file information");
+    }
+    bool dir = (fa.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    uint64_t sz = ((uint64_t)fa.nFileSizeHigh << 32) | (uint64_t)fa.nFileSizeLow;
+    uint64_t ft = ((uint64_t)fa.ftLastWriteTime.dwHighDateTime << 32) | (uint64_t)fa.ftLastWriteTime.dwLowDateTime;
+    int64_t ms = ft >= 116444736000000000ULL ? (int64_t)((ft - 116444736000000000ULL) / 10000ULL) : 0;
+    return hua_pass(make_fs_info(dir ? 0 : (int64_t)sz, ms, dir));
+#else
+    struct stat st;
+    if (stat(p, &st) != 0) {
+        if (errno == ENOENT || errno == ENOTDIR || errno == ENAMETOOLONG) return fs_notfound(orig);
+        return fs_failed(orig, "cannot read the file information");
+    }
+    bool dir = S_ISDIR(st.st_mode);
+#if defined(__APPLE__)
+    int64_t ms = (int64_t)st.st_mtimespec.tv_sec * 1000 + (int64_t)(st.st_mtimespec.tv_nsec / 1000000);
+#else
+    int64_t ms = (int64_t)st.st_mtim.tv_sec * 1000 + (int64_t)(st.st_mtim.tv_nsec / 1000000);
+#endif
+    return hua_pass(make_fs_info(dir ? 0 : (int64_t)st.st_size, ms, dir));
+#endif
+}
+
+static HuaVal ffs_info(HuaVal* mpp, const char* full, HuaVal orig) {
+    FfsPath c = ffs_canon(*mpp, full, true);
+    HuaVal r;
+    if (c.bad) r = fs_notfound(orig);
+    else if (ffs_dir(*mpp, c.p)) r = hua_pass(make_fs_info(0, 0, true));
+    else if (!c.slash && ffs_file(*mpp, c.p)) {
+        HuaVal stored = *hua_map_get(*mpp, hua_text(c.p)).as.opt.inner;
+        int64_t n = 0;
+        if (stored.tag == HUA_BYTES) n = stored.as.y ? stored.as.y->len : 0;
+        else if (stored.tag == HUA_TEXT && stored.as.t) n = (int64_t)strlen(stored.as.t);
+        r = hua_pass(make_fs_info(n, ffs_mtime(*mpp, c.p), false));
+    } else r = fs_notfound(orig);
+    xfree(c.p);
+    return r;
+}
+
+HuaVal hua_cap_info(HuaVal cap, HuaVal path) {
+    bool den = false;
+    HuaVal full = (cap.tag == HUA_CAP) ? cap_join(cap, path.as.t, &den) : path;
+    if (den) return fs_denied(path);
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return ffs_info(cap.as.cap->fake_files, full.as.t ? full.as.t : "", path);
+    return real_info(full.as.t ? full.as.t : "", path);
+}
+
+static void fs_unlink_path(const char* p) {
+#ifdef _WIN32
+    wchar_t* w = fs_wide(p);
+    _wremove(w);
+    xfree(w);
+#else
+    unlink(p);
+#endif
+}
+
+static HuaVal real_copy(const char* s, const char* d, HuaVal src) {
+    if (!fs_path_exists(s)) return fs_notfound(src);
+    if (fs_dir_exists(s)) return fs_failed(src, "copy copies files, not folders");
+    if (fs_path_exists_noslash(d)) return fs_failed(src, "the destination already exists");
+    const char* nodest = "cannot copy (is the destination folder there?)";
+#ifdef _WIN32
+    if (!fs_win_path_strict(s, false) || !fs_win_path_strict(d, true)) return fs_failed(src, nodest);
+#endif
+    FILE* in = rt_fopen(s, "rb");
+    if (!in) return fs_failed(src, "cannot read the file");
+    FILE* out = z_fopen_excl(d);
+    if (!out) {
+        fclose(in);
+        if (fs_path_exists_noslash(d)) return fs_failed(src, "the destination already exists");
+        return fs_failed(src, nodest);
+    }
+    char* buf = (char*)xmalloc(65536);
+    bool ok = true;
+    for (;;) {
+        size_t got = fread(buf, 1, 65536, in);
+        if (got > 0 && fwrite(buf, 1, got, out) != got) { ok = false; break; }
+        if (got < 65536) { if (ferror(in)) ok = false; break; }
+    }
+    xfree(buf);
+    fclose(in);
+    if (fflush(out) != 0 || ferror(out)) ok = false;
+    if (fclose(out) != 0) ok = false;
+    if (!ok) { fs_unlink_path(d); return fs_failed(src, "cannot copy the file"); }
+    return hua_pass(hua_nothing());
+}
+
+static HuaVal ffs_copy(HuaVal* mpp, const char* sfull, const char* dfull, HuaVal orig) {
+    FfsPath s = ffs_canon(*mpp, sfull, true);
+    FfsPath d = ffs_canon(*mpp, dfull, true);
+    HuaVal r;
+    bool s_file = !s.bad && !s.slash && ffs_file(*mpp, s.p);
+    bool s_dir = !s.bad && ffs_dir(*mpp, s.p);
+    bool d_any = !d.bad && (ffs_file(*mpp, d.p) || ffs_dir(*mpp, d.p));
+    if (!s_file && s_dir) r = ffs_failed(orig, "copy copies files, not folders");
+    else if (!s_file) r = ffs_fail_path("fs.NotFound", orig);
+    else if (d_any) r = ffs_failed(orig, "the destination already exists");
+    else {
+        bool ok = !d.bad && !d.slash && !ffs_root(d.p);
+        if (ok) {
+            char* par = ffs_parent(d.p);
+            ok = ffs_dir(*mpp, par);
+            xfree(par);
+        }
+        if (!ok) r = ffs_failed(orig, "cannot copy (is the destination folder there?)");
+        else {
+            HuaVal val = *hua_map_get(*mpp, hua_text(s.p)).as.opt.inner;
+            hua_map_set(mpp, hua_text(d.p), val);
+            ffs_stamp(mpp, d.p);
+            r = hua_pass(hua_nothing());
+        }
+    }
+    xfree(s.p);
+    xfree(d.p);
+    return r;
+}
+
+HuaVal hua_cap_copy(HuaVal cap, HuaVal src, HuaVal dst) {
+    if (cap.tag == HUA_CAP && cap.as.cap->read_only) return fs_denied(src);
+    bool den = false, den2 = false;
+    HuaVal rs = (cap.tag == HUA_CAP) ? cap_join(cap, src.as.t, &den) : src;
+    HuaVal rd = (cap.tag == HUA_CAP) ? cap_join(cap, dst.as.t, &den2) : dst;
+    if (den) return fs_denied(src);
+    if (den2) return fs_denied(dst);
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_files)
+        return ffs_copy(cap.as.cap->fake_files, rs.as.t ? rs.as.t : "", rd.as.t ? rd.as.t : "", src);
+    return real_copy(rs.as.t ? rs.as.t : "", rd.as.t ? rd.as.t : "", src);
+}
+
 /* ---------------------------------------------------------------- http */
 
-static HuaVal make_http_response(int64_t status, const char* body) {
-    const char* fn[3] = { "status", "body", "ok" };
-    HuaVal fv[3] = { hua_int(status), hua_text(body ? body : ""), hua_bool(status >= 200 && status < 300) };
-    return hua_data("http.Response", 0, 3, fn, fv, NULL);
+/* http.Response(status, body, ok, bytes): `body` is the reply as Text up to its first NUL byte, `bytes` is every byte of it */
+static HuaVal make_http_response(int64_t status, const char* body, size_t n) {
+    const char* fn[4] = { "status", "body", "ok", "bytes" };
+    const char* b = body ? body : "";
+    HuaVal fv[4] = { hua_int(status), hua_text_n(b, body ? strnlen(b, n) : 0), hua_bool(status >= 200 && status < 300), hua_bytes_n(b, body ? n : 0) };
+    return hua_data("http.Response", 0, 4, fn, fv, NULL);
 }
 
 HuaVal hua_sys_http(void) {
@@ -8626,21 +10467,260 @@ static void sb_sh_quote(SB* sb, const char* s) {
 }
 #endif
 
+/* The errors of a failed request: http.BadUrl(url), http.Unreachable(url, reason), http.TimedOut(url), http.Tls(url, reason),
+   http.Failed(url, reason). A reply with any status (404, 500 ...) is not a failure: it is a Response with ok false. */
+static HuaVal http_fail1(const char* name, int64_t tag, HuaVal url) {
+    const char* fn[1] = { "url" };
+    HuaVal fv[1] = { url };
+    return hua_fail(hua_data(name, tag, 1, fn, fv, NULL));
+}
+
+static HuaVal http_fail2(const char* name, int64_t tag, HuaVal url, const char* reason) {
+    const char* fn[2] = { "url", "reason" };
+    HuaVal fv[2] = { url, hua_text(reason ? reason : "") };
+    return hua_fail(hua_data(name, tag, 2, fn, fv, NULL));
+}
+
+#define HTTP_BAD_URL(u)          http_fail1("http.BadUrl", 0, (u))
+#define HTTP_UNREACHABLE(u, why) http_fail2("http.Unreachable", 1, (u), (why))
+#define HTTP_TIMED_OUT(u)        http_fail1("http.TimedOut", 2, (u))
+#define HTTP_TLS(u, why)         http_fail2("http.Tls", 3, (u), (why))
+#define HTTP_FAILED(u, why)      http_fail2("http.Failed", 4, (u), (why))
+
+#define HTTP_OUT_CAP ((size_t)512 * 1024 * 1024)
+
+/* the bytes of a request body or a fake answer: Bytes as they are, Text as its UTF-8, anything else empty */
+static void http_body_of(HuaVal v, const char** p, size_t* n) {
+    if (v.tag == HUA_BYTES && v.as.y) { *p = (const char*)v.as.y->data; *n = (size_t)v.as.y->len; return; }
+    *p = (v.tag == HUA_TEXT && v.as.t) ? v.as.t : "";
+    *n = strlen(*p);
+}
+
+#ifdef _WIN32
+/* WinHTTP error numbers -> the http.Error cases. UNTESTED-WIN */
+static HuaVal http_win_error(HuaVal url, DWORD e) {
+    char why[64];
+    snprintf(why, sizeof(why), e ? "Windows error %lu" : "request failed", (unsigned long)e);
+    if (e == 12002) return HTTP_TIMED_OUT(url);
+    if (e == 12005 || e == 12006) return HTTP_BAD_URL(url);
+    if (e == 12007 || e == 12029 || e == 12030 || e == 12163) return HTTP_UNREACHABLE(url, why);
+    if (e == 12175 || e == 12037 || e == 12038 || e == 12045 || e == 12057 || e == 12157 || e == 12169 || e == 12170 || e == 12179) return HTTP_TLS(url, why);
+    return HTTP_FAILED(url, why);
+}
+#endif
+
+#ifndef _WIN32
+/* UNTESTED-MAC: the curl run below was only run on Linux (macOS ships /usr/bin/curl with the same options).
+   HTTP on Linux and macOS runs the curl program (no shell; the arguments are passed one by one). Whether curl exists is checked
+   when HTTP is first used: a missing curl is http.Failed(url, "curl is needed ..."), never a crash. */
+#define HTTP_NO_CURL "curl is needed for http on this system and was not found; install curl (for example `sudo apt install curl` or `brew install curl`)"
+static bool g_curl_found = false;
+
+static bool http_curl_available(void) {
+    if (g_curl_found) return true;
+    const char* path = getenv("PATH");
+    if (!path || !path[0]) path = "/usr/local/bin:/usr/bin:/bin";
+    const char* p = path;
+    for (;;) {
+        const char* e = strchr(p, ':');
+        size_t n = e ? (size_t)(e - p) : strlen(p);
+        char cand[4096];
+        if (n + 6 < sizeof(cand)) {
+            if (n == 0) { memcpy(cand, "curl", 5); }
+            else { memcpy(cand, p, n); memcpy(cand + n, "/curl", 6); }
+            struct stat st;
+            if (stat(cand, &st) == 0 && S_ISREG(st.st_mode) && access(cand, X_OK) == 0) { g_curl_found = true; return true; }
+        }
+        if (!e) break;
+        p = e + 1;
+    }
+    return false;
+}
+
+/* what the end of a curl run means (curl's exit codes) */
+static HuaVal http_curl_error(HuaVal url, int code, const char* errtext) {
+    char why[300];
+    why[0] = 0;
+    if (errtext) {   /* the last line of curl's message, without its "curl: (N) " start */
+        size_t n = strlen(errtext);
+        while (n > 0 && (errtext[n - 1] == '\n' || errtext[n - 1] == '\r' || errtext[n - 1] == ' ')) n--;
+        size_t st = n;
+        while (st > 0 && errtext[st - 1] != '\n') st--;
+        const char* ln = errtext + st;
+        size_t ll = n - st;
+        if (ll > 8 && strncmp(ln, "curl: (", 7) == 0) { const char* cp = (const char*)memchr(ln, ')', ll); if (cp && cp + 2 <= ln + ll) { ll -= (size_t)(cp + 2 - ln); ln = cp + 2; } }
+        if (ll >= sizeof(why)) ll = sizeof(why) - 1;
+        memcpy(why, ln, ll);
+        why[ll] = 0;
+    }
+    if (!why[0]) snprintf(why, sizeof(why), "curl exit code %d", code);
+    switch (code) {
+        case 1: case 3: return HTTP_BAD_URL(url);
+        case 5: case 6: case 7: return HTTP_UNREACHABLE(url, why);
+        case 28: return HTTP_TIMED_OUT(url);
+        case 35: case 51: case 53: case 54: case 58: case 59: case 60: case 64: case 66: case 77: case 80: case 82: case 83: case 90: case 91:
+            return HTTP_TLS(url, why);
+        default: return HTTP_FAILED(url, why);
+    }
+}
+
+static HuaVal http_curl_request(const char* mstr, HuaVal url, const char* body, size_t blen, HuaVal headers) {
+    const char* ustr = url.as.t;
+    if (!http_curl_available()) return HTTP_FAILED(url, HTTP_NO_CURL);
+    char tmpl[512];
+    char* bodyfile = NULL;
+    if (blen > 0) {   /* the body goes in a private temporary file: it may hold any byte */
+        const char* td = getenv("TMPDIR");
+        if (!td || !td[0] || strlen(td) > 400) td = "/tmp";
+        snprintf(tmpl, sizeof(tmpl), "%s/hua_http_XXXXXX", td);
+        int bfd = mkstemp(tmpl);
+        if (bfd < 0) return HTTP_FAILED(url, "cannot make a temporary file for the request body");
+        size_t off = 0;
+        while (off < blen) {
+            ssize_t w = write(bfd, body + off, blen - off);
+            if (w < 0 && errno == EINTR) continue;
+            if (w <= 0) break;
+            off += (size_t)w;
+        }
+        close(bfd);
+        if (off < blen) { unlink(tmpl); return HTTP_FAILED(url, "cannot write the request body to a temporary file"); }
+        bodyfile = tmpl;
+    }
+    /* argv */
+    int cap_n = 24 + (headers.tag == HUA_MAP && headers.as.m ? (int)headers.as.m->len * 2 : 0);
+    char** av = (char**)xmalloc(sizeof(char*) * (size_t)cap_n);
+    char** own = (char**)xmalloc(sizeof(char*) * (size_t)cap_n);
+    int ac = 0, no = 0;
+    av[ac++] = (char*)"curl";
+    av[ac++] = (char*)"-sS";
+    av[ac++] = (char*)"--proto"; av[ac++] = (char*)"=http,https";
+    av[ac++] = (char*)"--connect-timeout"; av[ac++] = (char*)"10";
+    av[ac++] = (char*)"--speed-time"; av[ac++] = (char*)"30";
+    av[ac++] = (char*)"--speed-limit"; av[ac++] = (char*)"1";
+    av[ac++] = (char*)"-X"; av[ac++] = (char*)mstr;
+    if (headers.tag == HUA_MAP && headers.as.m) {
+        for (int64_t i = 0; i < headers.as.m->len; i++) {
+            HuaVal hk = hua_to_text(headers.as.m->entries[i].key);
+            HuaVal hv = hua_to_text(headers.as.m->entries[i].val);
+            if (hk.tag == HUA_TEXT && hk.as.t && hv.tag == HUA_TEXT && hv.as.t) {
+                SB hl = {0};
+                sb_str(&hl, hk.as.t); sb_str(&hl, ": "); sb_str(&hl, hv.as.t);
+                av[ac++] = (char*)"-H";
+                own[no] = xstrdup(hl.buf ? hl.buf : "");
+                av[ac++] = own[no++];
+                xfree(hl.buf);
+            }
+        }
+    }
+    char dataarg[560];
+    if (bodyfile) {
+        snprintf(dataarg, sizeof(dataarg), "@%s", bodyfile);
+        av[ac++] = (char*)"--data-binary"; av[ac++] = dataarg;
+    }
+    av[ac++] = (char*)"-w"; av[ac++] = (char*)"\n%{http_code}";
+    av[ac++] = (char*)"--";
+    av[ac++] = (char*)ustr;
+    av[ac] = NULL;
+    int op[2], ep[2], xp[2];
+    HuaVal result;
+    bool started = false;
+    int status_code = 0;
+    SB out = {0}, errb = {0};
+    if (pipe(op) != 0) { result = HTTP_FAILED(url, "cannot start curl (no pipe)"); goto done; }
+    if (pipe(ep) != 0) { close(op[0]); close(op[1]); result = HTTP_FAILED(url, "cannot start curl (no pipe)"); goto done; }
+    if (pipe(xp) != 0) { close(op[0]); close(op[1]); close(ep[0]); close(ep[1]); result = HTTP_FAILED(url, "cannot start curl (no pipe)"); goto done; }
+    fcntl(xp[1], F_SETFD, FD_CLOEXEC);
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(op[0]); close(op[1]); close(ep[0]); close(ep[1]); close(xp[0]); close(xp[1]);
+        result = HTTP_FAILED(url, "cannot start curl"); goto done;
+    }
+    if (pid == 0) {
+        int dn = open("/dev/null", O_RDONLY);
+        if (dn >= 0) { dup2(dn, 0); if (dn > 2) close(dn); }
+        dup2(op[1], 1); dup2(ep[1], 2);
+        close(op[0]); close(op[1]); close(ep[0]); close(ep[1]); close(xp[0]);
+        execvp("curl", av);
+        { char c = 1; if (write(xp[1], &c, 1) < 0) {} }
+        _exit(127);
+    }
+    started = true;
+    close(op[1]); close(ep[1]); close(xp[1]);
+    {
+        char c;
+        ssize_t er;
+        do { er = read(xp[0], &c, 1); } while (er < 0 && errno == EINTR);
+        close(xp[0]);
+        if (er > 0) {   /* curl could not be run after all */
+            int st0; while (waitpid(pid, &st0, 0) < 0 && errno == EINTR) {}
+            close(op[0]); close(ep[0]);
+            result = HTTP_FAILED(url, HTTP_NO_CURL); goto done;
+        }
+    }
+    {
+        bool oo = true, eo = true, too_big = false;
+        while ((oo || eo) && !too_big) {
+            struct pollfd pf[2];
+            int np = 0, io = -1, ie = -1;
+            if (oo) { pf[np].fd = op[0]; pf[np].events = POLLIN; pf[np].revents = 0; io = np++; }
+            if (eo) { pf[np].fd = ep[0]; pf[np].events = POLLIN; pf[np].revents = 0; ie = np++; }
+            int pr = poll(pf, (nfds_t)np, -1);
+            if (pr < 0) { if (errno == EINTR) continue; break; }
+            char buf[16384];
+            if (io >= 0 && (pf[io].revents & (POLLIN | POLLHUP | POLLERR))) {
+                ssize_t got = read(op[0], buf, sizeof(buf));
+                if (got > 0) { if (out.len + (size_t)got > HTTP_OUT_CAP) too_big = true; else sb_append(&out, buf, (size_t)got); }
+                else if (got == 0 || (errno != EINTR && errno != EAGAIN)) oo = false;
+            }
+            if (ie >= 0 && (pf[ie].revents & (POLLIN | POLLHUP | POLLERR))) {
+                ssize_t got = read(ep[0], buf, sizeof(buf));
+                if (got > 0) { if (errb.len < 8192) sb_append(&errb, buf, (size_t)got); }
+                else if (got == 0 || (errno != EINTR && errno != EAGAIN)) eo = false;
+            }
+        }
+        close(op[0]); close(ep[0]);
+        if (too_big) kill(pid, SIGKILL);
+        int st = 0;
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+        if (too_big) { result = HTTP_FAILED(url, "the response is larger than 512 MB"); goto done; }
+        int rc = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
+        if (rc != 0) { result = http_curl_error(url, rc, errb.buf); goto done; }
+    }
+    {   /* the body, then "\n" and the status code */
+        size_t nl = out.len;
+        while (nl > 0 && out.buf[nl - 1] != '\n') nl--;
+        if (nl == 0) { result = HTTP_FAILED(url, "curl gave no status code"); goto done; }
+        status_code = (int)strtol(out.buf + nl, NULL, 10);
+        result = hua_pass(make_http_response(status_code, out.buf, nl - 1));
+    }
+done:
+    (void)started;
+    if (bodyfile) unlink(bodyfile);
+    for (int i = 0; i < no; i++) xfree(own[i]);
+    xfree(own); xfree(av);
+    xfree(out.buf); xfree(errb.buf);
+    return result;
+}
+#endif
+
 HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVal headers) {
+    const char* bptr; size_t blen;
+    http_body_of(body, &bptr, &blen);
     if (cap.tag == HUA_CAP && cap.as.cap->fake_http) {
         HuaVal opt = hua_map_get(*cap.as.cap->fake_http, url);
         if (opt.as.opt.has) {
-            HuaVal s = hua_to_text(*opt.as.opt.inner);
-            return hua_pass(make_http_response(200, (s.tag == HUA_TEXT && s.as.t) ? s.as.t : ""));
+            const char* fp; size_t fl;
+            HuaVal fv = *opt.as.opt.inner;
+            if (fv.tag != HUA_BYTES) fv = hua_to_text(fv);
+            http_body_of(fv, &fp, &fl);
+            return hua_pass(make_http_response(200, fp, fl));
         }
-        return hua_fail(hua_text("http: no fake route matched"));
+        return HTTP_UNREACHABLE(url, "no fake route matched");
     }
+    /* UNTESTED-WIN: the WinHTTP half below (binary bodies, the error mapping to http.Error) was not run on Windows. */
     const char* mstr = (method.tag == HUA_TEXT && method.as.t && method.as.t[0]) ? method.as.t : "GET";
     const char* ustr = (url.tag == HUA_TEXT && url.as.t) ? url.as.t : "";
-    const char* bstr = (body.tag == HUA_TEXT && body.as.t) ? body.as.t : "";
-    if (!ustr[0]) return hua_fail(hua_text("http: empty url"));
-    if (strncmp(ustr, "http://", 7) != 0 && strncmp(ustr, "https://", 8) != 0)
-        return hua_fail(hua_text("http: url must start with http:// or https://"));
+    if (!ustr[0] || (strncmp(ustr, "http://", 7) != 0 && strncmp(ustr, "https://", 8) != 0)) return HTTP_BAD_URL(url);
 #ifdef _WIN32
     wchar_t* wurl = rt_to_wide(ustr);
     wchar_t* wmeth = rt_to_wide(mstr);
@@ -8653,7 +10733,7 @@ HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaV
     if (!WinHttpCrackUrl(wurl, 0, 0, &uc) || !uc.lpszHostName || uc.dwHostNameLength == 0) {
         xfree(wurl);
         xfree(wmeth);
-        return hua_fail(hua_text("http: invalid url"));
+        return HTTP_BAD_URL(url);
     }
     wchar_t* whost = (wchar_t*)xmalloc(((size_t)uc.dwHostNameLength + 1) * sizeof(wchar_t));
     memcpy(whost, uc.lpszHostName, (size_t)uc.dwHostNameLength * sizeof(wchar_t));
@@ -8678,6 +10758,7 @@ HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaV
     HINTERNET hSess = WinHttpOpen(L"Hooah/3.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     HINTERNET hConn = hSess ? WinHttpConnect(hSess, whost, uc.nPort, 0) : NULL;
     HINTERNET hReq = hConn ? WinHttpOpenRequest(hConn, wmeth, wpath, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags) : NULL;
+    DWORD open_err = GetLastError();
     xfree(whost);
     xfree(wpath);
     xfree(wurl);
@@ -8685,7 +10766,7 @@ HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaV
     if (!hReq) {
         if (hConn) WinHttpCloseHandle(hConn);
         if (hSess) WinHttpCloseHandle(hSess);
-        return hua_fail(hua_text("http: connection failed"));
+        return http_win_error(url, open_err);
     }
     WinHttpSetTimeouts(hReq, 10000, 10000, 15000, 30000);
     if (headers.tag == HUA_MAP && headers.as.m) {
@@ -8707,84 +10788,45 @@ HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaV
         }
         xfree(hb.buf);
     }
-    DWORD blen = (DWORD)strlen(bstr);
-    BOOL ok = WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, blen ? (LPVOID)bstr : WINHTTP_NO_REQUEST_DATA, blen, blen, 0);
+    DWORD wlen = (DWORD)blen;
+    BOOL ok = WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, wlen ? (LPVOID)bptr : WINHTTP_NO_REQUEST_DATA, wlen, wlen, 0);
     if (ok) ok = WinHttpReceiveResponse(hReq, NULL);
     if (!ok) {
+        DWORD le = GetLastError();
         WinHttpCloseHandle(hReq);
         WinHttpCloseHandle(hConn);
         WinHttpCloseHandle(hSess);
-        return hua_fail(hua_text("http: request failed"));
+        return http_win_error(url, le);
     }
     DWORD status = 0;
     DWORD slen = sizeof(status);
     WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &slen, WINHTTP_NO_HEADER_INDEX);
     SB resp = {0};
     DWORD avail = 0;
+    bool read_failed = false;
+    DWORD read_err = 0;
     while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
+        if (resp.len + (size_t)avail > HTTP_OUT_CAP) { read_failed = true; read_err = 0; break; }
         char* chunk = (char*)xmalloc((size_t)avail);
         DWORD got = 0;
-        if (WinHttpReadData(hReq, chunk, avail, &got) && got > 0) sb_append(&resp, chunk, (size_t)got);
+        BOOL rd_ok = WinHttpReadData(hReq, chunk, avail, &got);
+        if (!rd_ok) { read_err = GetLastError(); read_failed = true; xfree(chunk); break; }
+        if (got == 0) { xfree(chunk); break; }
+        sb_append(&resp, chunk, (size_t)got);
         xfree(chunk);
     }
     WinHttpCloseHandle(hReq);
     WinHttpCloseHandle(hConn);
     WinHttpCloseHandle(hSess);
-    HuaVal res = hua_pass(make_http_response((int64_t)status, resp.buf ? resp.buf : ""));
+    if (read_failed) {
+        xfree(resp.buf);
+        return read_err ? http_win_error(url, read_err) : HTTP_FAILED(url, "the response is larger than 512 MB");
+    }
+    HuaVal res = hua_pass(make_http_response((int64_t)status, resp.buf ? resp.buf : "", resp.len));
     xfree(resp.buf);
     return res;
 #else
-    SB cmd = {0};
-    sb_str(&cmd, "curl -sS -w '\\n%{http_code}' -X ");
-    sb_sh_quote(&cmd, mstr);
-    if (headers.tag == HUA_MAP && headers.as.m) {
-        for (int64_t i = 0; i < headers.as.m->len; i++) {
-            HuaVal hk = hua_to_text(headers.as.m->entries[i].key);
-            HuaVal hv = hua_to_text(headers.as.m->entries[i].val);
-            if (hk.tag == HUA_TEXT && hk.as.t && hv.tag == HUA_TEXT && hv.as.t) {
-                SB hline = {0};
-                sb_str(&hline, hk.as.t);
-                sb_str(&hline, ": ");
-                sb_str(&hline, hv.as.t);
-                sb_str(&cmd, " -H ");
-                sb_sh_quote(&cmd, hline.buf ? hline.buf : "");
-                xfree(hline.buf);
-            }
-        }
-    }
-    if (bstr[0]) {
-        sb_str(&cmd, " --data-raw ");
-        sb_sh_quote(&cmd, bstr);
-    }
-    sb_str(&cmd, " --proto =http,https -- ");
-    sb_sh_quote(&cmd, ustr);
-    FILE* fp = popen(cmd.buf, "r");
-    xfree(cmd.buf);
-    if (!fp) return hua_fail(hua_text("http: failed to invoke curl"));
-    SB out = {0};
-    char buf[4096];
-    size_t nr;
-    while ((nr = fread(buf, 1, sizeof(buf), fp)) > 0) sb_append(&out, buf, nr);
-    int st = pclose(fp);
-    if (!out.buf || (WIFEXITED(st) && WEXITSTATUS(st) != 0)) {
-        xfree(out.buf);
-        return hua_fail(hua_text("http: request failed"));
-    }
-    size_t len = out.len;
-    while (len > 0 && (out.buf[len - 1] == '\n' || out.buf[len - 1] == '\r')) len--;
-    out.buf[len] = '\0';
-    char* nl = strrchr(out.buf, '\n');
-    int64_t status = 0;
-    if (nl) {
-        status = strtoll(nl + 1, NULL, 10);
-        *nl = '\0';
-    } else {
-        status = strtoll(out.buf, NULL, 10);
-        out.buf[0] = '\0';
-    }
-    HuaVal res = hua_pass(make_http_response(status, out.buf));
-    xfree(out.buf);
-    return res;
+    return http_curl_request(mstr, url, bptr, blen, headers);
 #endif
 }
 
@@ -9017,8 +11059,12 @@ HuaVal hua_http_stream(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVa
         HuaVal opt = hua_map_get(*cap.as.cap->fake_http, url);
         s->used = 1;
         if (opt.as.opt.has) {
-            HuaVal t = hua_to_text(*opt.as.opt.inner);
-            if (t.tag == HUA_TEXT && t.as.t) rt_stream_put(s, t.as.t, strlen(t.as.t));
+            HuaVal fvv = *opt.as.opt.inner;
+            if (fvv.tag == HUA_BYTES && fvv.as.y) { if (fvv.as.y->len) rt_stream_put(s, (const char*)fvv.as.y->data, (size_t)fvv.as.y->len); }
+            else {
+                HuaVal t = hua_to_text(fvv);
+                if (t.tag == HUA_TEXT && t.as.t) rt_stream_put(s, t.as.t, strlen(t.as.t));
+            }
             s->status = 200;
             s->state = 1;
         } else {
@@ -9042,6 +11088,11 @@ HuaVal hua_http_stream(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVa
     CloseHandle(s->th);
     s->th = NULL;
 #else
+    if (!http_curl_available()) {   /* the stream fails at once: state() says why */
+        snprintf(s->err, sizeof(s->err), "curl is needed for http and was not found; install curl");
+        s->used = 1; s->state = 2;
+        return hua_int(slot + 1);
+    }
     SB cmd = {0};
     sb_str(&cmd, "curl -sS -N -w '\\n%{http_code}' -X ");
     sb_sh_quote(&cmd, mstr);
@@ -9939,7 +11990,8 @@ static bool rx_match_atom(const char* atom, const char* atom_end, const char* tx
     if (depth > 4096 || atom >= atom_end) return false;
     if (*atom == '(') {
         const char* close = rx_find_close(atom + 1, atom_end, '(', ')');
-        return rx_match_seq(atom + 1, close, txt, s, out_end, depth + 1);
+        const char* inner = (atom[1] == '?' && atom[2] == ':') ? atom + 3 : atom + 1;   /* (?:...) groups like (...): there are no captures */
+        return rx_match_seq(inner, close, txt, s, out_end, depth + 1);
     }
     if (!*s) return false;
     size_t sl = 1;
@@ -10180,6 +12232,10 @@ static bool rx_valid(const char* pat, const char** why) {
             p++;
             atom = true;
         } else if (c == '(') {
+            if (p[1] == '?') {
+                if (p[2] != ':') { *why = "unsupported group syntax (only (?:...) is supported)"; return false; }
+                p += 2;   /* (?: is a plain group: no captures exist */
+            }
             depth++; p++; atom = false;
         } else if (c == ')') {
             if (depth == 0) { *why = "unmatched parenthesis"; return false; }

@@ -1,0 +1,10 @@
+// must be rejected: files.open takes a path (Text), read_chunk takes (Int id, Int size), read_line takes (Int id)
+use fs
+
+rule main(sys)
+    files = sys.files
+    a = files.open(1)
+    b = files.read_chunk("x", 5)
+    c = files.read_line()
+    sys.print("hi")
+end

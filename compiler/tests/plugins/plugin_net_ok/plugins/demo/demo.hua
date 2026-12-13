@@ -1,0 +1,16 @@
+// demo: a test plugin that takes the net capability as a parameter (needs: net). It cannot create one: only main has `sys`.
+use demo_part
+
+rule shout(w Text) Text
+    demo_part.bang(w.upper)
+end
+
+// one exchange: listen, connect, accept, send a word, give back what the server end read
+rule roundtrip(n net.Net, word Text) Text fails net.Error
+    ls = n.listen("demo.test:1")?
+    c = n.connect("demo.test:1", 100)?
+    s = n.accept(ls, 100)?
+    n.write(c, word)?
+    got = n.read(s, 100, 100)?
+    Pass(got.as_text.or("?"))
+end

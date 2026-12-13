@@ -1,0 +1,12 @@
+// must be rejected: client.get now fails with http.Error, so `?` inside a rule that `fails Text` is an error (the breaking change C1).
+// Fix: declare `fails http.Error`, or turn it into Text first with a `when` on the Result.
+use http
+
+rule fetch(c http.Client, url Text) Text fails Text
+    r = c.get(url)?
+    Pass(r.body)
+end
+
+rule main(sys)
+    sys.print("never built")
+end

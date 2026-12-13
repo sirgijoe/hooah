@@ -1,0 +1,238 @@
+// Reference program 1: a command-line file tool written entirely in Hooah.
+// Commands: ls, du, dupes, sync. Capabilities come in as parameters, so the tests run on fs.fake.
+use flags
+
+data Entry
+    path Text
+    size Int
+    is_folder Bool
+end
+
+data Group
+    ext Text
+    count Int
+    bytes Int
+end
+
+// every file under root, folders first-visited, paths relative to root with "/" separators
+rule walk(files fs.Read, root Text, rel Text, depth Int) [Entry] fails Text
+    out = [Entry]()
+    if depth > 32
+        return Pass(out)
+    end
+    here = root
+    if rel != ""
+        here = path.join(root, rel)
+    end
+    names = files.list(here).or_err(f"cannot list {here}")?
+    each name from names.sorted
+        child = name
+        if rel != ""
+            child = rel + "/" + name
+        end
+        info = files.info(path.join(root, child)).or_err(f"cannot stat {child}")?
+        out.add(Entry(child, info.size, info.is_folder))
+        if info.is_folder
+            out = out.concat(walk(files, root, child, depth + 1)?)
+        end
+    end
+    Pass(out)
+end
+
+>> _walk_names(fs.fake_read({"a/b.txt": "hi", "a/c/d.md": "yo!", "e.txt": "x"})) == "a,a/b.txt,a/c,a/c/d.md,e.txt"
+
+rule _walk_names(files fs.Read) Text
+    when walk(files, "", "", 0)
+        Pass(es) => es.map(_path_of).join(",")
+        Fail(e) => e
+    end
+end
+
+rule _path_of(e Entry) Text
+    e.path
+end
+
+rule _is_file(e Entry) Bool
+    not e.is_folder
+end
+
+// "report.final.TXT" -> "txt", "Makefile" -> "(none)"
+rule ext_of(p Text) Text
+    e = path.ext(p).lower
+    if e == ""
+        return "(none)"
+    end
+    e.replace(".", "")
+end
+
+>> ext_of("a/report.final.TXT") == "txt"
+>> ext_of("Makefile") == "(none)"
+
+rule human(n Int) Text
+    if n < 1024
+        return f"{n} B"
+    end
+    if n < 1048576
+        return f"{(n / 1024).fixed(1)} KiB"
+    end
+    f"{(n / 1048576).fixed(1)} MiB"
+end
+
+>> human(10) == "10 B"
+>> human(1536) == "1.5 KiB"
+>> human(3145728) == "3.0 MiB"
+
+rule cmd_ls(files fs.Read, out io.Out, pattern Text, min_size Int) Int fails Text
+    all = walk(files, "", "", 0)?
+    shown = 0
+    each e from all.keep(_is_file)
+        ok = e.size >= min_size
+        if ok and pattern != ""
+            ok = regex.matches(pattern, e.path).or_err(f"bad pattern {pattern}")?
+        end
+        if ok
+            out.print(f"{Text(e.size).pad_start(8, " ")}  {e.path}")
+            shown += 1
+        end
+    end
+    Pass(shown)
+end
+
+rule cmd_du(files fs.Read, out io.Out) Int fails Text
+    all = walk(files, "", "", 0)?
+    counts = {Text: Int}()
+    bytes = {Text: Int}()
+    total = 0
+    each e from all.keep(_is_file)
+        x = ext_of(e.path)
+        counts[x] += 1
+        bytes[x] += e.size
+        total += e.size
+    end
+    groups = [Group]()
+    each x from counts.keys
+        groups.add(Group(x, counts[x], bytes[x]))
+    end
+    each g from groups.sorted(.bytes, desc)
+        out.print(f"{g.ext.pad_start(8, " ")}  {Text(g.count).pad_start(4, " ")} files  {human(g.bytes)}")
+    end
+    out.print(f"total {human(total)}")
+    Pass(total)
+end
+
+// groups of files with identical content (same size first, then SHA-256 of the bytes)
+rule find_dupes(files fs.Read) [[Text]] fails Text
+    all = walk(files, "", "", 0)?
+    by_hash = {Text: [Text]}()
+    each e from all.keep(_is_file)
+        if e.size == 0
+            continue
+        end
+        content = files.read_bytes(e.path).or_err(f"cannot read {e.path}")?
+        h = hash.sha256(content)
+        if h not in by_hash
+            by_hash[h] = [e.path]
+        else
+            list = by_hash[h]
+            list.add(e.path)
+            by_hash[h] = list
+        end
+    end
+    groups = [[Text]]()
+    each h from by_hash.keys.sorted
+        list = by_hash[h]
+        if list.len > 1
+            groups.add(list)
+        end
+    end
+    Pass(groups)
+end
+
+rule cmd_dupes(files fs.Read, out io.Out) Int fails Text
+    groups = find_dupes(files)?
+    each g from groups
+        out.print(g.join(" == "))
+    end
+    Pass(groups.len)
+end
+
+// exists() is false for a folder, so ask info() whether the folder is there
+rule _ensure_folder(files fs.Files, p Text) Nothing fails Text
+    if files.info(p).is_pass
+        return Pass(Nothing)
+    end
+    files.make_dir(p).or_err(f"cannot make {p}")?
+    Pass(Nothing)
+end
+
+// copy files that are missing in dst (never replaces), making folders as needed; returns how many were copied
+rule cmd_sync(files fs.Files, out io.Out, src Text, dst Text, dry Bool) Int fails Text
+    all = walk(files.read_only(src), "", "", 0)?
+    copied = 0
+    if not dry
+        _ensure_folder(files, dst)?
+    end
+    each e from all
+        target = path.join(dst, e.path)
+        if e.is_folder
+            if not dry
+                _ensure_folder(files, target)?
+            end
+            continue
+        end
+        if files.exists(target)
+            continue
+        end
+        out.print(f"copy {e.path}")
+        if not dry
+            files.copy(path.join(src, e.path), target).or_err(f"cannot copy {e.path}")?
+        end
+        copied += 1
+    end
+    Pass(copied)
+end
+
+// the command line; returns the exit code. Everything it needs is a parameter.
+rule run(files fs.Files, out io.Out, args [Text]) Int fails Text
+    cmds = [
+        flags.command("ls", "list files with their size", [flags.int_flag("min-size", "m", 0, "smallest size in bytes"), flags.text_flag("match", "", "", "regex the path must match")]),
+        flags.command("du", "size per extension", []),
+        flags.command("dupes", "files with identical content", []),
+        flags.command("sync", "copy files missing in the destination", [flags.bool_flag("dry-run", "n", "only say what would be copied")])
+    ]
+    if args.is_empty or flags.wants_help(args)
+        out.print(flags.commands_usage(cmds, "filetool"))
+        return Pass(0)
+    end
+    inv = flags.parse_command(cmds, args)?
+    pos = flags.positional(inv.parsed)
+    if pos.is_empty
+        return Fail("missing folder: filetool " + inv.command + " <folder>")
+    end
+    when inv.command
+        "ls" =>
+            n = cmd_ls(files.read_only(pos[0]), out, flags.get_text(inv.parsed, "match")?, flags.get_int(inv.parsed, "min-size")?)?
+            out.print(f"{n} files")
+        "du" =>
+            _ = cmd_du(files.read_only(pos[0]), out)?
+        "dupes" =>
+            n = cmd_dupes(files.read_only(pos[0]), out)?
+            out.print(f"{n} groups")
+        "sync" =>
+            if pos.len < 2
+                return Fail("sync needs <src> <dst>")
+            end
+            n = cmd_sync(files, out, pos[0], pos[1], flags.get_bool(inv.parsed, "dry-run")?)?
+            out.print(f"{n} copied")
+        _ =>
+            return Fail("unknown command")
+    end
+    Pass(0)
+end
+
+rule main(sys) fails Text
+    code = run(sys.files, sys.out, sys.args)?
+    if code != 0
+        sys.warn("failed")
+    end
+end

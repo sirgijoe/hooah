@@ -1,0 +1,13 @@
+// must be rejected: an arm that is not a case of http.Error (the real cases: BadUrl, Unreachable, TimedOut, Tls, Failed)
+use http
+
+rule why(e http.Error) Text
+    when e
+        http.NoSuchCase(u) => "x"
+        _ => "other"
+    end
+end
+
+rule main(sys)
+    sys.print(why(http.BadUrl("u")))
+end

@@ -34,6 +34,9 @@ chk math_round_big "fault[R801]: integer overflow"
 chk math_abs_int_min "fault[R801]: integer overflow"
 chk math_clamp_f_bad "fault[R814]: math domain error"
 chk math_clamp_i_bad "fault[R814]: math domain error"
+chk deep_recursion "fault[R815]: recursion too deep"
+chk deep_recursion "in entry.down (line 3)"
+chk deep_data_eq "fault[R815]: recursion too deep"
 # a program that must run to the end and print this text (exit 0)
 chk_ok() {
     out=$("$ROOT/hua.sh" run "$D/$1.hua" 2>&1); rc=$?
@@ -49,4 +52,10 @@ chk_ok unzip_atomic "unzip_atomic ok"
 chk_ok read_nul "read_nul ok"
 chk_ok scoped_denied "scoped_denied ok"
 chk_ok bytes_real_file "bytes_real_file ok"
+chk_ok deep_data "deep_data ok: 1999999"
+# finish plan phase 4a (real processes and the real disk; Linux and macOS)
+chk_ok proc_lines_real "proc_lines_real ok"
+chk_ok proc_bytes_real "proc_bytes_real ok"
+out=$("$ROOT/hua.sh" run "$ROOT/compiler/tests/fs_info_copy.hua" 2>&1); rc=$?
+case "$out" in *"fs_info_copy ok"*) [ $rc -eq 0 ] && echo "ok   fs_info_copy" || { echo "FAIL fs_info_copy (rc=$rc): $out"; bad=1; } ;; *) echo "FAIL fs_info_copy (rc=$rc): $out"; bad=1 ;; esac
 exit $bad

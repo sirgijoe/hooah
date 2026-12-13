@@ -1,0 +1,66 @@
+// ship_plugins: re-pin every plugin under <root>/plugins and rewrite plugins/CHECKED.json. No python, runs on Windows, Linux and macOS.
+//   sh tools/ship_plugins.sh <repo root>        or        hua.cmd run tools\ship_plugins.hua -- <repo root>
+data Entry
+    version Text
+    manifest Text
+end
+
+data Checked
+    format Int
+    plugins {Text: Entry}
+end
+
+data Head
+    name Text
+    version Text
+end
+
+rule _pin(runner proc.Runner, hua Text, folder Text) Text fails Text
+    id = runner.start(hua, ["pin", folder], ".")
+    if id == 0
+        return Fail(f"cannot start {hua}")
+    end
+    while true
+        line = runner.read_line(id)
+        when line
+            Absent => break
+            Hold(_) => _ = 0
+        end
+    end
+    code = runner.wait(id).or(1)
+    runner.close(id)
+    if code != 0
+        return Fail(f"hua pin {folder} failed")
+    end
+    Pass("")
+end
+
+rule _run(files fs.Files, runner proc.Runner, root Text, out io.Out) fails Text
+    hua = path.join(root, "bin/hua")
+    if files.exists(path.join(root, "bin/hua.exe"))
+        hua = path.join(root, "bin/hua.exe")
+    end
+    plugins = path.join(root, "plugins")
+    names = files.list(plugins).or_err("cannot list plugins")?.sorted
+    entries = {Text: Entry}()
+    each n from names
+        mpath = path.join(path.join(plugins, n), "plugin.json")
+        if not files.exists(mpath)
+            continue
+        end
+        _pin(runner, hua, path.join(plugins, n))?
+        txt = files.read(mpath).or_err(f"cannot read {mpath}")?
+        head = json.parse<Head>(txt).or_err(f"{mpath}: not a plugin manifest")?
+        entries[head.name] = Entry(head.version, "sha256:" + hash.sha256(txt.replace("\r\n", "\n")))
+    end
+    body = json.emit_pretty(Checked(1, entries)) + "\n"
+    files.write(path.join(plugins, "CHECKED.json"), body).or_err("cannot write CHECKED.json")?
+    out.print(f"shipped {entries.len} plugin(s)")
+end
+
+rule main(sys) fails Text
+    if sys.args.len != 1
+        return Fail("usage: ship_plugins <repo root>")
+    end
+    _run(sys.files, sys.proc, sys.args[0], sys.out)?
+end

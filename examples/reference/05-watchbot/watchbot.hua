@@ -1,0 +1,261 @@
+// Reference program 5: a background service, entirely in Hooah: a site watcher that checks URLs on a schedule,
+// tells a webhook when a site goes down or comes back, keeps its state in a JSON file across restarts, writes a log
+// and a daily summary, and stops cleanly on Ctrl-C or SIGTERM.
+// Capabilities used: http, fs, time, signal, io; plugins: toml (in config.hua), log, dates.
+// GAP: no time-zone data (dates are UTC, the `zones` plugin does not exist yet); the schedule is "every N seconds from start".
+use config
+use log
+use dates
+
+data SiteState
+    name Text
+    up Bool
+    fails Int
+    checks Int
+    oks Int
+    since_ms Int
+    reason Text
+end
+
+data State
+    sites [SiteState]
+    last_report Text
+end
+
+data Tick
+    state State
+    alerts [Text]
+    lines [Text]
+end
+
+// ---------- state ----------
+
+rule fresh_state(cfg config.Config, now_ms Int) State
+    out = [SiteState]()
+    each s from cfg.sites
+        out.add(SiteState(s.name, true, 0, 0, 0, now_ms, ""))
+    end
+    State(out, "")
+end
+
+rule load_state(files fs.Files, p Text, cfg config.Config, now_ms Int) State
+    if not files.exists(p)
+        return fresh_state(cfg, now_ms)
+    end
+    when json.parse<State>(files.read(p).or(""))
+        Pass(s) => s
+        Fail(_) => fresh_state(cfg, now_ms)
+    end
+end
+
+// write a new file, then replace the old one with it (fs.move does not replace), so a crash leaves a whole file or the old one
+rule save_state(files fs.Files, p Text, st State) Bool
+    if files.write(p + ".tmp", json.emit(st)).is_fail
+        return false
+    end
+    if files.exists(p) and files.remove(p).is_fail
+        return false
+    end
+    files.move(p + ".tmp", p).is_pass
+end
+
+// ---------- checking ----------
+
+rule _why(e http.Error) Text
+    when e
+        http.BadUrl(_) => "bad url"
+        http.Unreachable(_, r) => f"unreachable ({r})"
+        http.TimedOut(_) => "timed out"
+        http.Tls(_, r) => f"tls ({r})"
+        http.Failed(_, r) => f"failed ({r})"
+    end
+end
+
+// "" when the site answers as expected, else the reason
+rule check_site(client http.Client, s config.Site) Text
+    when client.get(s.url)
+        Fail(e) => _why(e)
+        Pass(r) =>
+            if r.status == s.expect
+                ""
+            else
+                f"status {r.status}, wanted {s.expect}"
+            end
+    end
+end
+
+rule _seconds(ms Int) Text
+    f"{ms div 1000}s"
+end
+
+// one pass over every site; the alerts to send and the log lines to write
+rule check_all(client http.Client, cfg config.Config, st State, now_ms Int) Tick
+    sites = [SiteState]()
+    alerts = [Text]()
+    lines = [Text]()
+    each i from 0..cfg.sites.len
+        site = cfg.sites[i]
+        old = st.sites[i]
+        why = check_site(client, site)
+        next = old
+        next.checks = old.checks + 1
+        if why == ""
+            next.oks = old.oks + 1
+            next.fails = 0
+            next.reason = ""
+            if not old.up
+                next.up = true
+                next.since_ms = now_ms
+                alerts.add(f"UP {site.name} again after {_seconds(now_ms - old.since_ms)}")
+            end
+        else
+            next.fails = old.fails + 1
+            next.reason = why
+            if old.up and next.fails >= cfg.fail_after
+                next.up = false
+                next.since_ms = now_ms
+                alerts.add(f"DOWN {site.name}: {why}")
+            end
+        end
+        if why != ""
+            lines.add(f"check failed {site.name}: {why} ({next.fails} in a row)")
+        end
+        sites.add(next)
+    end
+    Tick(State(sites, st.last_report), alerts, lines)
+end
+
+// ---------- reporting ----------
+
+rule today_of(now_ms Int) Text
+    dates.format_date(dates.from_ms(now_ms, 0).date)
+end
+
+rule hour_of(now_ms Int) Int
+    dates.from_ms(now_ms, 0).hour
+end
+
+>> today_of(1796000000000) == "2026-11-30"
+>> hour_of(1796000000000) == 0
+
+// the daily summary is due once per date, from report_hour on
+rule report_due(cfg config.Config, st State, now_ms Int) Bool
+    hour_of(now_ms) >= cfg.report_hour and st.last_report != today_of(now_ms)
+end
+
+rule summary_lines(st State, now_ms Int) [Text]
+    out = [f"summary {today_of(now_ms)}"]
+    each s from st.sites
+        pct = 100
+        if s.checks > 0
+            pct = (s.oks * 100) div s.checks
+        end
+        state = "up"
+        if not s.up
+            state = "DOWN"
+        end
+        out.add(f"{s.name}: {state}, {s.oks}/{s.checks} checks ok ({pct}%)")
+    end
+    out
+end
+
+rule reset_counters(st State, now_ms Int) State
+    sites = [SiteState]()
+    each s from st.sites
+        n = s
+        n.checks = 0
+        n.oks = 0
+        sites.add(n)
+    end
+    State(sites, today_of(now_ms))
+end
+
+// ---------- the schedule ----------
+
+data Out
+    client http.Client
+    files fs.Files
+    clock time.Clock
+    out io.Out
+end
+
+rule _emit(o Out, lg log.Logger, log_path Text, level log.Level, msg Text)
+    line = log.render(lg, level, o.clock, msg, [], false)
+    o.out.print(line)
+    _ = log.write(o.files, log_path, lg, level, o.clock, msg, [], false)
+end
+
+// the webhook gets {"text": "..."}; a webhook that is down is logged, never fatal
+rule send_alert(o Out, lg log.Logger, log_path Text, cfg config.Config, msg Text)
+    _emit(o, lg, log_path, log.Warn, "alert: " + msg)
+    body = json.emit(json.Map({"text": json.Text(msg)}))
+    when o.client.post(cfg.webhook, body, "application/json")
+        Fail(e) => _emit(o, lg, log_path, log.Error, "webhook failed: " + _why(e))
+        Pass(r) =>
+            if not r.ok
+                _emit(o, lg, log_path, log.Error, f"webhook answered {r.status}")
+            end
+    end
+end
+
+// one scheduled round: check, alert, maybe summarise, save
+rule round(o Out, lg log.Logger, log_path Text, cfg config.Config, st State, state_path Text) State
+    now = o.clock.now_ms
+    t = check_all(o.client, cfg, st, now)
+    each l from t.lines
+        _emit(o, lg, log_path, log.Info, l)
+    end
+    each a from t.alerts
+        send_alert(o, lg, log_path, cfg, a)
+    end
+    next = t.state
+    if report_due(cfg, next, now)
+        each l from summary_lines(next, now)
+            _emit(o, lg, log_path, log.Info, l)
+        end
+        next = reset_counters(next, now)
+    end
+    if not save_state(o.files, state_path, next)
+        _emit(o, lg, log_path, log.Error, "cannot save state")
+    end
+    next
+end
+
+// run rounds every interval until a stop is asked (or max_rounds, which tests use; 0 = no limit).
+// Sleeping is in steps of at most one second, so a stop is noticed within a second.
+rule serve(o Out, w signal.Watch, cfg config.Config, log_path Text, state_path Text, max_rounds Int) Int
+    lg = log.logger("watchbot")
+    st = load_state(o.files, state_path, cfg, o.clock.now_ms)
+    _emit(o, lg, log_path, log.Info, f"started, {cfg.sites.len} sites every {cfg.interval_s}s")
+    rounds = 0
+    next_due = o.clock.now_ms
+    while not w.requested() and (max_rounds == 0 or rounds < max_rounds)
+        now = o.clock.now_ms
+        if now >= next_due
+            st = round(o, lg, log_path, cfg, st, state_path)
+            rounds += 1
+            next_due = now + cfg.interval_s * 1000
+        else
+            step = next_due - now
+            if step > 1000
+                step = 1000
+            end
+            o.clock.sleep(step)
+        end
+    end
+    why = w.reason()
+    if why == ""
+        why = "limit reached"
+    end
+    _emit(o, lg, log_path, log.Info, f"stopped ({why}) after {rounds} rounds")
+    rounds
+end
+
+rule main(sys) fails Text
+    if sys.args.len != 3
+        return Fail("usage: watchbot <config.toml> <state.json> <log file>")
+    end
+    cfg = config.parse_config(sys.files.read(sys.args[0]).or_err(f"cannot read {sys.args[0]}")?)?
+    o = Out(sys.http, sys.files, sys.clock, sys.out)
+    _ = serve(o, sys.signals, cfg, sys.args[2], sys.args[1], 0)
+end

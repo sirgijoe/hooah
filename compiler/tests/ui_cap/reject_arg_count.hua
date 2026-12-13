@@ -1,0 +1,5 @@
+// the argument count of a ui call is checked
+use ui
+rule f(u ui.Ui) Nothing
+    u.rect(0, 0, 10)
+end

@@ -441,7 +441,7 @@ rule _opt_inner(t Text) Text
 end
 
 rule is_std_mod(name Text) Bool
-    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "jobs", "dialogs", "math"]
+    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "gzip", "jobs", "dialogs", "math", "net", "signal"]
 end
 
 // The functions each std module offers (from the checker's and codegen's call tables); empty for a module not listed.
@@ -464,21 +464,27 @@ rule _std_mod_fns(m Text) [Text]
     else if m == "ai"
         fns = ["fake", "Unavailable", "BadReply"]
     else if m == "http"
-        fns = ["fake"]
+        fns = ["fake", "BadUrl", "Unreachable", "TimedOut", "Tls", "Failed"]
     else if m == "proc"
         fns = ["fake"]
     else if m == "regex"
         fns = ["matches", "find", "find_all", "replace", "split", "BadPattern"]
     else if m == "hash"
-        fns = ["sha1", "sha256", "sha512"]
+        fns = ["sha1", "sha256", "sha512", "sha1_raw", "sha256_raw", "sha512_raw", "hmac_sha256", "hmac_sha256_raw"]
     else if m == "base64"
         fns = ["encode", "decode", "decode_bytes"]
+    else if m == "gzip"
+        fns = ["pack", "unpack", "BadData", "TooBig"]
     else if m == "jobs"
+        fns = ["fake"]
+    else if m == "net"
+        fns = ["fake", "BadAddress", "Unreachable", "TimedOut", "Closed", "Failed"]
+    else if m == "signal"
         fns = ["fake"]
     else if m == "dialogs"
         fns = ["fake"]
     else if m == "ui"
-        fns = ["open", "copy", "clip_set", "place", "target", "clip_get", "text_width", "text_fit", "fake_pixel", "mods", "win_open", "geometry", "screens", "fit", "font_metrics", "step", "clear", "rect", "box", "text", "glyph", "resizable", "present", "tick", "fake", "fake_event", "fake_mods", "draw_text", "win_close"]
+        fns = ["fake"]
     end
     fns
 end
@@ -1406,6 +1412,9 @@ rule _recv_kind(bt Text) Text
         "http.Client" => return "http"
         "proc.Runner" => return "proc"
         "jobs.Runner" => return "jobs"
+        "net.Net" => return "net"
+        "signal.Watch" => return "signal"
+        "ui.Ui" => return "ui"
         "ai.Model" => return "model"
         "json.Value" => return "jval"
         _ => _ = 0
@@ -1483,8 +1492,8 @@ rule _builtin_sig(kind Text, name Text) Text
         "rand.pick" => return "L"
         "rand.shuffled" => return "L"
         "http.get" => return "T"
-        "http.post" => return "T,T,T"
-        "http.request" => return "T,T,T,M"
+        "http.post" => return "T,TY,T"
+        "http.request" => return "T,T,TY,M"
         "http.stream" => return "T,T,T,M"
         "http.read" => return "I"
         "http.state" => return "I"
@@ -1496,6 +1505,63 @@ rule _builtin_sig(kind Text, name Text) Text
         "proc.state" => return "I"
         "proc.kill" => return "I"
         "proc.close" => return "I"
+        "proc.read_line" => return "I"
+        "proc.wait" => return "I"
+        "proc.start_rw" => return "T,TL,T"
+        "proc.write" => return "I,TY"
+        "proc.close_input" => return "I"
+        "net.listen" => return "T"
+        "net.local_port" => return "I"
+        "net.accept" => return "I,I"
+        "net.connect" => return "T,I"
+        "net.read" => return "I,I,I"
+        "net.write" => return "I,TY"
+        "net.peer" => return "I"
+        "net.close" => return "I"
+        "net.wait" => return "IL,I"
+        "net.udp_bind" => return "T"
+        "net.udp_send" => return "I,T,TY"
+        "net.udp_recv" => return "I,I,I"
+        "ui.open" => return "T,I,I"
+        "ui.step" => return "I"
+        "ui.clear" => return "I"
+        "ui.rect" => return "I,I,I,I,I"
+        "ui.box" => return "I,I,I,I,I,I"
+        "ui.text" => return "I,I,I,I,I,T"
+        "ui.glyph" => return "I,I,I,I,T"
+        "ui.resizable" => return "-"
+        "ui.present" => return "-"
+        "ui.copy" => return "T"
+        "ui.clip_set" => return "T"
+        "ui.clip_get" => return "-"
+        "ui.text_width" => return "T,I,B"
+        "ui.font_metrics" => return "I,B"
+        "ui.text_fit" => return "T,I,B,I"
+        "ui.draw_text" => return "I,I,I,I,I,B,T"
+        "ui.fake_pixel" => return "I,I"
+        "ui.geometry" => return "-"
+        "ui.screens" => return "-"
+        "ui.fit" => return "I,I,I,I"
+        "ui.place" => return "I,I,I,I,B"
+        "ui.win_open" => return "T,I,I"
+        "ui.win_close" => return "I"
+        "ui.target" => return "I"
+        "ui.mods" => return "-"
+        "ui.fake_mods" => return "I"
+        "ui.fake_event" => return "T"
+        "ui.tick" => return "I"
+        "mod:ui.fake" => return "IL"
+        "signal.requested" => return "-"
+        "signal.reason" => return "-"
+        "signal.wait" => return "I"
+        "signal.trigger" => return "T"
+        "mod:net.fake" => return "-"
+        "mod:net.BadAddress" => return "T"
+        "mod:net.Unreachable" => return "T,T"
+        "mod:net.TimedOut" => return "T"
+        "mod:net.Closed" => return "T"
+        "mod:net.Failed" => return "T,T"
+        "mod:signal.fake" => return "-"
         "jobs.copy" => return "T,T"
         "jobs.read" => return "I"
         "jobs.state" => return "I"
@@ -1512,8 +1578,8 @@ rule _builtin_sig(kind Text, name Text) Text
         "mod:time.iso" => return "DT"
         "mod:rand.fake" => return "I"
         "mod:io.fake_out" => return "-"
-        "mod:fs.fake" => return "TM"
-        "mod:fs.fake_read" => return "TM"
+        "mod:fs.fake" => return "FM"
+        "mod:fs.fake_read" => return "FM"
         "mod:fs.NotFound" => return "T"
         "mod:fs.Denied" => return "T"
         "mod:fs.BadPath" => return "T"
@@ -1538,17 +1604,31 @@ rule _builtin_sig(kind Text, name Text) Text
         "mod:regex.find_all" => return "T,T"
         "mod:regex.replace" => return "T,T,T"
         "mod:regex.split" => return "T,T"
-        "mod:http.fake" => return "TM"
-        "mod:proc.fake" => return "TM"
+        "mod:http.fake" => return "FM"
+        "mod:http.BadUrl" => return "T"
+        "mod:http.Unreachable" => return "T,T"
+        "mod:http.TimedOut" => return "T"
+        "mod:http.Tls" => return "T,T"
+        "mod:http.Failed" => return "T,T"
+        "mod:proc.fake" => return "FM"
         "mod:ai.fake" => return "TL"
         "mod:ai.Unavailable" => return "T"
         "mod:ai.BadReply" => return "T,T"
         "mod:hash.sha1" => return "TY"
         "mod:hash.sha256" => return "TY"
         "mod:hash.sha512" => return "TY"
+        "mod:hash.sha1_raw" => return "TY"
+        "mod:hash.sha256_raw" => return "TY"
+        "mod:hash.sha512_raw" => return "TY"
+        "mod:hash.hmac_sha256" => return "TY,TY"
+        "mod:hash.hmac_sha256_raw" => return "TY,TY"
         "mod:base64.encode" => return "TY"
         "mod:base64.decode" => return "T"
         "mod:base64.decode_bytes" => return "T"
+        "mod:gzip.pack" => return "Y"
+        "mod:gzip.unpack" => return "Y,I"
+        "mod:gzip.BadData" => return "T"
+        "mod:gzip.TooBig" => return "T"
         "mod:math.pow" => return "N,N"
         "mod:math.sqrt" => return "N"
         "mod:math.exp" => return "N"
@@ -1594,10 +1674,16 @@ rule _fs_sig(name Text) Text
         "move" => return "T,T"
         "remove" => return "T"
         "read_only" => return "T"
+        "info" => return "T"
+        "copy" => return "T,T"
         "replace" => return "T,T"
         "zip_list" => return "T"
         "unzip" => return "T,T"
         "zip" => return "T,TL"
+        "open" => return "T"
+        "read_chunk" => return "I,I"
+        "read_line" => return "I"
+        "close" => return "I"
         _ => return ""
     end
     ""
@@ -1627,7 +1713,9 @@ rule _cls_name(c Text) Text
         "L" => return "a list"
         "M" => return "a map"
         "TL" => return "[Text]"
+        "IL" => return "[Int]"
         "TM" => return "{Text: Text}"
+        "FM" => return "{Text: Text} or {Text: Bytes}"
         "Y" => return "Bytes"
         "TY" => return "Text or Bytes"
         "CR" => return "a list of rows"
@@ -1661,7 +1749,9 @@ rule _cls_ok(aty Text, cls Text, bt Text) Bool
         "L" => return aty.starts_with("[") and not aty.ends_with("?")
         "M" => return _is_map(aty) and not aty.ends_with("?")
         "TL" => return _value_fits(aty, "[Text]")
+        "IL" => return _value_fits(aty, "[Int]")
         "TM" => return _value_fits(aty, "{Text: Text}")
+        "FM" => return _value_fits(aty, "{Text: Text}") or _value_fits(aty, "{Text: Bytes}")
         "CR" =>
             if not aty.starts_with("[") or aty.ends_with("?")
                 return false
@@ -1975,7 +2065,7 @@ rule _expr_label(prog ast.ProgramAst, id Int) Text
 end
 
 rule _capability_ty(t Text) Bool
-    t in ["System", "fs.Files", "fs.Read", "io.Out", "time.Clock", "rand.Source", "http.Client", "proc.Runner", "jobs.Runner", "ai.Model", "dialogs.Picker"]
+    t in ["System", "fs.Files", "fs.Read", "io.Out", "time.Clock", "rand.Source", "http.Client", "proc.Runner", "jobs.Runner", "net.Net", "signal.Watch", "ai.Model", "dialogs.Picker", "ui.Ui"]
 end
 
 // What kind of named type `t` is: "json" (json.Value), "record", "choice" or "capability"; "" for anything else.
@@ -1989,7 +2079,7 @@ rule _nominal_kind(env Env, t Text) Text
     if _capability_ty(t)
         return "capability"
     end
-    if t in ["http.Response", "proc.Result", "time.DateTime"] or _lookup_data_in_mods(env, t).is_hold
+    if t in ["http.Response", "proc.Result", "time.DateTime", "fs.Info", "net.Datagram"] or _lookup_data_in_mods(env, t).is_hold
         return "record"
     end
     if _choice_variants(env, t).len > 0 or _stdlib_variants(t).len > 0
@@ -3023,8 +3113,14 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "proc.Runner"
                     else if fname == "jobs"
                         ty = "jobs.Runner"
+                    else if fname == "net"
+                        ty = "net.Net"
+                    else if fname == "signals"
+                        ty = "signal.Watch"
                     else if fname == "dialogs"
                         ty = "dialogs.Picker"
+                    else if fname == "ui"
+                        ty = "ui.Ui"
                     else
                         prog.errors.add(f"line {ln}: `System` has no field `.{fname}`")
                     end
@@ -3118,6 +3214,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text"
                     else if fname == "ok"
                         ty = "Bool"
+                    else if fname == "bytes"
+                        ty = "Bytes"
                     else
                         prog.errors.add(f"line {ln}: `http.Response` has no field `.{fname}`")
                     end
@@ -3128,8 +3226,26 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text"
                     else if fname == "ok"
                         ty = "Bool"
+                    else if fname == "stdout_bytes"
+                        ty = "Bytes"
                     else
                         prog.errors.add(f"line {ln}: `proc.Result` has no field `.{fname}`")
+                    end
+                else if bt == "net.Datagram"
+                    if fname == "from"
+                        ty = "Text"
+                    else if fname == "data"
+                        ty = "Bytes"
+                    else
+                        prog.errors.add(f"line {ln}: `net.Datagram` has no field `.{fname}`; it has `.from` and `.data`")
+                    end
+                else if bt == "fs.Info"
+                    if fname in ["size", "modified"]
+                        ty = "Int"
+                    else if fname == "is_folder"
+                        ty = "Bool"
+                    else
+                        prog.errors.add(f"line {ln}: `fs.Info` has no field `.{fname}`; it has `.size`, `.modified` and `.is_folder`")
                     end
                 else if bt == "time.DateTime"
                     if fname in ["year", "month", "day", "hour", "minute", "second"]
@@ -3670,6 +3786,42 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "proc.Runner"
                     else if bt == "StdMod:jobs" and mname == "fake"
                         ty = "jobs.Runner"
+                    else if bt == "StdMod:net" and mname == "fake"
+                        ty = "net.Net"
+                    else if bt == "StdMod:net" and mname in ["BadAddress", "Unreachable", "TimedOut", "Closed", "Failed"]
+                        ty = "net.Error"
+                    else if bt == "StdMod:signal" and mname == "fake"
+                        ty = "signal.Watch"
+                    else if bt == "net.Net" and mname in ["listen", "accept", "connect", "udp_bind"]
+                        ty = "Int!net.Error"
+                    else if bt == "net.Net" and mname in ["local_port"]
+                        ty = "Int"
+                    else if bt == "net.Net" and mname == "peer"
+                        ty = "Text"
+                    else if bt == "net.Net" and mname == "read"
+                        ty = "Bytes!net.Error"
+                    else if bt == "net.Net" and mname in ["write", "udp_send"]
+                        ty = "Nothing!net.Error"
+                    else if bt == "net.Net" and mname == "udp_recv"
+                        ty = "net.Datagram!net.Error"
+                    else if bt == "net.Net" and mname == "wait"
+                        ty = "[Int]"
+                    else if bt == "net.Net" and mname == "close"
+                        ty = "Nothing"
+                    else if bt == "signal.Watch" and mname in ["requested", "wait"]
+                        ty = "Bool"
+                    else if bt == "signal.Watch" and mname == "reason"
+                        ty = "Text"
+                    else if bt == "signal.Watch" and mname == "trigger"
+                        ty = "Nothing"
+                    else if bt in ["fs.Files", "fs.Read"] and mname == "open"
+                        ty = "Int!fs.Error"
+                    else if bt in ["fs.Files", "fs.Read"] and mname == "read_chunk"
+                        ty = "Bytes?!fs.Error"
+                    else if bt in ["fs.Files", "fs.Read"] and mname == "read_line"
+                        ty = "Text?!fs.Error"
+                    else if bt in ["fs.Files", "fs.Read"] and mname == "close"
+                        ty = "Nothing"
                     else if bt == "StdMod:dialogs" and mname == "fake"
                         ty = "dialogs.Picker"
                     else if bt == "dialogs.Picker" and mname in ["open_file", "pick_folder"] and (args.len == 2 or (mname == "pick_folder" and args.len == 1))
@@ -3680,20 +3832,31 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "[Text]"
                     else if bt == "dialogs.Picker" and mname == "available" and args.len == 0
                         ty = "Bool"
-                    else if bt == "StdMod:hash" and mname in ["sha1", "sha256", "sha512"]
+                    else if bt == "StdMod:hash" and mname in ["sha1", "sha256", "sha512", "hmac_sha256"]
                         ty = "Text"
+                    else if bt == "StdMod:hash" and mname in ["sha1_raw", "sha256_raw", "sha512_raw", "hmac_sha256_raw"]
+                        ty = "Bytes"
                     else if bt == "StdMod:base64" and mname == "encode"
                         ty = "Text"
                     else if bt == "StdMod:base64" and mname == "decode"
                         ty = "Text?"
                     else if bt == "StdMod:base64" and mname == "decode_bytes"
                         ty = "Bytes?"
+                    else if bt == "StdMod:gzip" and mname == "pack"
+                        ty = "Bytes"
+                    else if bt == "StdMod:gzip" and mname == "unpack"
+                        ty = "Bytes!gzip.Error"
+                    else if bt == "StdMod:gzip" and mname in ["BadData", "TooBig"]
+                        ty = "gzip.Error"
                     else if bt == "StdMod:math" and mname in ["pow", "sqrt", "exp", "log", "log10", "log2", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "min_f", "max_f", "clamp_f", "pi", "e"]
                         ty = "Float"
                     else if bt == "StdMod:math" and mname in ["floor", "ceil", "round", "abs_int", "min_i", "max_i", "clamp_i"]
                         ty = "Int"
                     else if bt == "StdMod:math"
                         prog.errors.add(f"line {ln}: `math` has no function `{mname}`; see FM.md for the list")
+                    else if bt == "StdMod:ui" and mname in ["open", "copy", "clip_set", "place", "target", "clip_get", "text_width", "text_fit", "fake_pixel", "mods", "win_open", "geometry", "screens", "fit", "font_metrics", "step", "clear", "rect", "box", "text", "glyph", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "win_close"]
+                        prog.errors.add(f"line {ln}: `ui.{mname}` is not a module function; windows and drawing need the capability: call it on `sys.ui` in `main`, or on a `ui.Ui` parameter (`u.{mname}(...)`)")
+                        ty = "?"
                     else if bt.starts_with("StdMod:") and _std_mod_fns(bt.after("StdMod:")).len > 0 and not (mname in _std_mod_fns(bt.after("StdMod:")))
                         smod = bt.after("StdMod:")
                         prog.errors.add(f"line {ln}: `{smod}` has no function `{mname}`; see FM.md for the list")
@@ -3709,8 +3872,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         else if mname == "BadPattern"
                             ty = "regex.Error"
                         end
+                    else if bt == "StdMod:http" and mname in ["BadUrl", "Unreachable", "TimedOut", "Tls", "Failed"]
+                        ty = "http.Error"
                     else if bt == "http.Client" and mname in ["get", "post", "request"]
-                        ty = "http.Response!Text"
+                        ty = "http.Response!http.Error"
                     else if bt == "http.Client" and mname == "stream"
                         ty = "Int"
                     else if bt == "http.Client" and mname in ["read", "state"]
@@ -3727,10 +3892,20 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "proc.Result!Text"
                     else if bt == "proc.Runner" and mname == "start" and args.len == 3
                         ty = "Int"
+                    else if bt == "proc.Runner" and mname == "start_rw"
+                        ty = "Int"
+                    else if bt == "proc.Runner" and mname == "write"
+                        ty = "Nothing!Text"
+                    else if bt == "proc.Runner" and mname == "close_input"
+                        ty = "Nothing"
                     else if bt == "proc.Runner" and mname in ["poll", "state"] and args.len == 1
                         ty = "Text"
                     else if bt == "proc.Runner" and mname in ["kill", "close"] and args.len == 1
                         ty = "Nothing"
+                    else if bt == "proc.Runner" and mname == "read_line" and args.len == 1
+                        ty = "Text?"
+                    else if bt == "proc.Runner" and mname == "wait" and args.len == 1
+                        ty = "Int?"
                     else if bt == "jobs.Runner" and mname == "copy" and args.len == 2
                         ty = "Int"
                     else if bt == "jobs.Runner" and mname in ["read", "state"] and args.len == 1
@@ -3793,17 +3968,17 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "ai.Model"
                     else if bt == "StdMod:ai" and mname in ["Unavailable", "BadReply"]
                         ty = "ai.Error"
-                    else if bt == "StdMod:ui" and mname in ["open", "copy", "clip_set", "place", "target"]
+                    else if bt == "StdMod:ui" and mname == "fake"
+                        ty = "ui.Ui"
+                    else if bt == "ui.Ui" and mname in ["open", "copy", "clip_set", "place", "target"]
                         ty = "Bool"
-                    else if bt == "StdMod:ui" and mname == "clip_get"
+                    else if bt == "ui.Ui" and mname in ["clip_get", "step"]
                         ty = "Text"
-                    else if bt == "StdMod:ui" and mname in ["text_width", "text_fit", "fake_pixel", "mods", "win_open"]
+                    else if bt == "ui.Ui" and mname in ["text_width", "text_fit", "fake_pixel", "mods", "win_open"]
                         ty = "Int"
-                    else if bt == "StdMod:ui" and mname in ["geometry", "screens", "fit", "font_metrics"]
+                    else if bt == "ui.Ui" and mname in ["geometry", "screens", "fit", "font_metrics"]
                         ty = "[Int]"
-                    else if bt == "StdMod:ui" and mname == "step"
-                        ty = "Text"
-                    else if bt == "StdMod:ui" and mname in ["clear", "rect", "box", "text", "glyph", "resizable", "present", "tick", "fake", "fake_event", "fake_mods", "draw_text", "win_close"]
+                    else if bt == "ui.Ui" and mname in ["clear", "rect", "box", "text", "glyph", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "win_close"]
                         ty = "Nothing"
                     else if _is_set(bt) and bt.ends_with("}") and _known_ty(bt)
                         prog = _check_set_method(prog, ln, bt, mname, args, base_id)
@@ -3842,6 +4017,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text!fs.Error"
                     else if mname == "read_bytes" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read" or bt == "?")
                         ty = "Bytes!fs.Error"
+                    else if mname == "info" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read")
+                        ty = "fs.Info!fs.Error"
+                    else if mname == "copy" and (bt == "System" or bt == "fs.Files")
+                        ty = "Nothing!fs.Error"
                     else if mname == "write_bytes" and (bt == "System" or bt == "fs.Files" or bt == "?")
                         ty = "Nothing!fs.Error"
                     else if mname == "replace" and args.len == 2 and (bt == "System" or bt == "fs.Files")
@@ -4361,6 +4540,15 @@ rule _stdlib_variants(ty Text) [Text]
     if ty == "regex.Error"
         return ["BadPattern"]
     end
+    if ty == "http.Error"
+        return ["BadUrl", "Unreachable", "TimedOut", "Tls", "Failed"]
+    end
+    if ty == "net.Error"
+        return ["BadAddress", "Unreachable", "TimedOut", "Closed", "Failed"]
+    end
+    if ty == "gzip.Error"
+        return ["BadData", "TooBig"]
+    end
     if ty == "json.Value"
         return ["Null", "Bool", "Int", "Float", "Text", "List", "Map"]
     end
@@ -4381,7 +4569,7 @@ rule _stdlib_variant_field_ty(pmod Text, name Text) Text
             _ => return "?"
         end
     end
-    if pmod in ["fs", "ai", "regex"]
+    if pmod in ["fs", "ai", "regex", "http", "net", "gzip"]
         return "Text"
     end
     "?"
@@ -4443,6 +4631,12 @@ rule _check_arm_names(prog ast.ProgramAst, env Env, arms [ast.ArmNode]) ast.Prog
             known = arm.pat_name in _stdlib_variants("ai.Error")
         else if arm.pat_mod == "regex"
             known = arm.pat_name in _stdlib_variants("regex.Error")
+        else if arm.pat_mod == "http"
+            known = arm.pat_name in _stdlib_variants("http.Error")
+        else if arm.pat_mod == "net"
+            known = arm.pat_name in _stdlib_variants("net.Error")
+        else if arm.pat_mod == "gzip"
+            known = arm.pat_name in _stdlib_variants("gzip.Error")
         else if arm.pat_mod == "json"
             known = arm.pat_name in _stdlib_variants("json.Value")
         else if env.mods.contains(arm.pat_mod)
@@ -4609,6 +4803,30 @@ rule _pattern_arity(env Env, arm ast.ArmNode) Int
     if arm.pat_mod == "regex"
         if arm.pat_name == "BadPattern"
             return 2
+        end
+        return -1
+    end
+    if arm.pat_mod == "http"
+        if arm.pat_name in ["BadUrl", "TimedOut"]
+            return 1
+        end
+        if arm.pat_name in ["Unreachable", "Tls", "Failed"]
+            return 2
+        end
+        return -1
+    end
+    if arm.pat_mod == "net"
+        if arm.pat_name in ["BadAddress", "TimedOut", "Closed"]
+            return 1
+        end
+        if arm.pat_name in ["Unreachable", "Failed"]
+            return 2
+        end
+        return -1
+    end
+    if arm.pat_mod == "gzip"
+        if arm.pat_name in ["BadData", "TooBig"]
+            return 1
         end
         return -1
     end
@@ -4918,7 +5136,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                                 arm_env.names[pb] = _result_binder_ty(prog, env, head, arm.pat_name)
                             else if arm.pat_mod == ""
                                 arm_env.names[pb] = _variant_field_ty(env, arm.pat_name, pbi)
-                            else if arm.pat_mod in ["json", "fs", "ai", "regex"] and not env.mods.contains(arm.pat_mod)
+                            else if arm.pat_mod in ["json", "fs", "ai", "regex", "http", "net", "gzip"] and not env.mods.contains(arm.pat_mod)
                                 arm_env.names[pb] = _stdlib_variant_field_ty(arm.pat_mod, arm.pat_name)
                             else if env.mods.contains(arm.pat_mod)
                                 arm_env.names[pb] = _mod_variant_field_ty(env, arm.pat_mod, arm.pat_name, pbi)

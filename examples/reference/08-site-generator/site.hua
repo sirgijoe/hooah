@@ -1,0 +1,149 @@
+// Reference program 8: a static site generator, written entirely in Hooah.
+// content/*.md (with a front-matter header) + template.html -> out/*.html, with a navigation bar,
+// drafts skipped, and a check that every relative link points at a page that was built.
+// Run: ./hua.sh run examples/reference/08-site-generator/site.hua -- examples/reference/08-site-generator /tmp/site_out
+use markdown
+use html
+use template
+
+SITE_NAME = "Blooming Lotus"
+
+data Page
+    slug Text
+    title Text
+    order Int
+    body Text
+end
+
+rule _is_markdown(name Text) Bool
+    name.ends_with(".md")
+end
+
+>> _is_markdown("a.md")
+>> _is_markdown("a.txt") == false
+
+// One Markdown file to a Page; the title comes from the header, else the first heading, else the file name.
+rule load_page(files fs.Files, dir Text, name Text) Page fails Text
+    src = files.read(path.join(dir, name)).or_err("cannot read " + name)?
+    meta = markdown.front_matter(src)
+    body = markdown.body(src)
+    slug = path.stem(name)
+    title = meta.get("title").or(markdown.title(body).or(slug))
+    order = Int(meta.get("order").or("100")).or(100)
+    Pass(Page(slug, title, order, markdown.to_html(body)))
+end
+
+rule _is_draft(src Text) Bool
+    markdown.front_matter(src).get("draft").or("false") == "true"
+end
+
+>> _is_draft("---\ndraft: true\n---\nx")
+>> _is_draft("---\ntitle: a\n---\nx") == false
+>> _is_draft("x") == false
+
+rule _nav(pages [Page]) Text
+    items = [Text]()
+    each p from pages
+        items.add("<a href=\"" + html.escape(p.slug) + ".html\">" + html.escape(p.title) + "</a>")
+    end
+    items.join(" | ")
+end
+
+>> _nav([Page("a", "A&B", 1, "")]) == "<a href=\"a.html\">A&amp;B</a>"
+
+// Every relative link in a built page, for the link check.
+rule links_in(page_html Text) [Text]
+    found = [Text]()
+    when html.parse(page_html)
+        Pass(root) =>
+            each a from html.find_all(root, "a")
+                when html.attr(a, "href")
+                    Hold(h) => found.add(h)
+                    Absent => _ = 0
+                end
+            end
+        Fail(e) => _ = 0
+    end
+    found
+end
+
+>> links_in("<p><a href=\"x.html\">x</a> <a name=\"n\">n</a></p>") == ["x.html"]
+
+rule _is_local(href Text) Bool
+    not href.starts_with("http") and not href.starts_with("mailto:") and not href.starts_with("#")
+end
+
+>> _is_local("a.html")
+>> _is_local("https://x.test") == false
+>> _is_local("#top") == false
+
+// Build the whole site. Returns the list of problems found (broken links); a file that cannot be read is an error.
+rule build(files fs.Files, src_dir Text, out_dir Text, tpl_path Text) [Text] fails Text
+    tpl = files.read(tpl_path).or_err("cannot read template " + tpl_path)?
+    names = files.list(src_dir).or_err("cannot list " + src_dir)?.keep(_is_markdown).sorted
+    pages = [Page]()
+    each name from names
+        src = files.read(path.join(src_dir, name)).or_err("cannot read " + name)?
+        if not _is_draft(src)
+            pages.add(load_page(files, src_dir, name)?)
+        end
+    end
+    pages = pages.sorted(.order)
+    files.make_dir(out_dir).or_err("cannot make " + out_dir)?
+    nav = _nav(pages)
+    slugs = {Text}()
+    each p from pages
+        slugs.add(p.slug + ".html")
+    end
+    problems = [Text]()
+    each p from pages
+        vars = {"title": html.escape(p.title), "site": SITE_NAME, "nav": nav, "body": p.body}
+        out = template.render(tpl, vars)?
+        files.write(path.join(out_dir, p.slug + ".html"), out).or_err("cannot write " + p.slug)?
+        each href from links_in(out)
+            if _is_local(href) and href not in slugs
+                problems.add(f"{p.slug}.html links to missing {href}")
+            end
+        end
+    end
+    Pass(problems)
+end
+
+rule _fake_site() fs.Files
+    fs.fake({"c/b.md": "---\ntitle: Bee\norder: 2\n---\n# Bee\n\nSee [a](a.html) and [gone](gone.html).", "c/a.md": "---\ntitle: A & B\norder: 1\n---\n# A\n\n*hi*", "c/d.md": "---\ndraft: true\n---\nsecret", "c/notes.txt": "ignored", "t.html": "<title>{{title}}|{{site}}</title><nav>{{nav}}</nav>{{body}}"})
+end
+
+rule _built(name Text) Text
+    files = _fake_site()
+    _ = build(files, "c", "o", "t.html")
+    files.read(path.join("o", name)).or("MISSING")
+end
+
+>> _built("a.html") == "<title>A &amp; B|Blooming Lotus</title><nav><a href=\"a.html\">A &amp; B</a> | <a href=\"b.html\">Bee</a></nav><h1>A</h1>\n<p><em>hi</em></p>"
+>> _built("b.html") == "<title>Bee|Blooming Lotus</title><nav><a href=\"a.html\">A &amp; B</a> | <a href=\"b.html\">Bee</a></nav><h1>Bee</h1>\n<p>See <a href=\"a.html\">a</a> and <a href=\"gone.html\">gone</a>.</p>"
+// drafts and non-Markdown files are not built
+>> _built("d.html") == "MISSING"
+>> _built("notes.html") == "MISSING"
+
+rule _problems() [Text]
+    build(_fake_site(), "c", "o", "t.html").or(["build failed"])
+end
+
+>> _problems() == ["b.html links to missing gone.html"]
+
+rule _bad_template() Bool
+    files = fs.fake({"c/a.md": "# A", "t.html": "{{nope}}"})
+    build(files, "c", "o", "t.html").is_fail
+end
+
+>> _bad_template()
+
+rule main(sys) fails Text
+    root = sys.args.get(0).ok_or("usage: site <site folder> <output folder>")?
+    out_dir = sys.args.get(1).ok_or("usage: site <site folder> <output folder>")?
+    problems = build(sys.files, path.join(root, "content"), out_dir, path.join(root, "template.html"))?
+    each p from problems
+        sys.warn("broken link: " + p)
+    end
+    sys.print(f"built {out_dir} with {problems.len} broken link(s)")
+end

@@ -1,0 +1,4 @@
+// gzip.unpack takes Bytes, not Text
+rule f() Bool
+    gzip.unpack("abc", 10).is_pass
+end

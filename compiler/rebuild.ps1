@@ -1,5 +1,6 @@
 param(
-    [switch]$Install
+    [switch]$Install,
+    [switch]$UpdateSeed
 )
 
 $ErrorActionPreference = "Stop"
@@ -48,17 +49,40 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $Gen1Exe build $EntryHua $Gen2C
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+# UNTESTED-WIN: the second round below was written on Linux and has not run on Windows.
+# After a code generator change gen1.c (made by the old code generator) and gen2.c (made by the new one) legitimately differ.
+# That used to need a manual second pass; this script now does it: it builds gen2.c, runs it to make gen3.c, and the fixpoint is gen2.c == gen3.c.
 $H2 = (Get-FileHash -Algorithm SHA256 $Gen1C).Hash
 $H3 = (Get-FileHash -Algorithm SHA256 $Gen2C).Hash
 Write-Host "gen1.c SHA256: $H2"
 Write-Host "gen2.c SHA256: $H3"
+$Final = $Gen1Exe
 if ($H2 -ne $H3) {
-    Write-Error "Fixpoint mismatch between gen1.c and gen2.c!"
-    exit 1
+    Write-Host "gen1.c and gen2.c differ: the code generator changed. Building a second round (gen2 -> gen3)."
+    $Gen2Exe = Join-Path $WorkDir "hua_gen2.exe"
+    $Gen3C = Join-Path $WorkDir "gen3.c"
+    $Cmd2 = "${EnvCmd}cl /nologo /W3 /O2 /std:c11 /I `"$RtDir`" `"$Gen2C`" `"$RtDir\hua_rt.c`" /Fe:`"$Gen2Exe`" /Fo:`"$WorkDir\\`" /link /STACK:268435456"
+    cmd /c $Cmd2
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    & $Gen2Exe build $EntryHua $Gen3C
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $H4 = (Get-FileHash -Algorithm SHA256 $Gen3C).Hash
+    Write-Host "gen3.c SHA256: $H4"
+    if ($H3 -ne $H4) {
+        Write-Error "Fixpoint mismatch between gen2.c and gen3.c!"
+        exit 1
+    }
+    $Final = $Gen2Exe
+    if ($UpdateSeed) {
+        Copy-Item -LiteralPath $Gen2C -Destination $SeedC -Force
+        Write-Host "Updated the seed $SeedC (run rebuild again to confirm it reproduces itself)"
+    } else {
+        Write-Host "The committed seed is older than this code generator. Run rebuild.ps1 -UpdateSeed to refresh it."
+    }
 }
 Write-Host "OK: the compiler reproduces its own output (self-hosting verified)"
 
 if ($Install) {
-    Copy-Item -LiteralPath $Gen1Exe -Destination $InstalledExe -Force
+    Copy-Item -LiteralPath $Final -Destination $InstalledExe -Force
     Write-Host "Updated $InstalledExe"
 }

@@ -1,0 +1,5 @@
+// the arguments of a ui call are checked now
+use ui
+rule f(u ui.Ui) Nothing
+    u.rect(0, 0, 10, "red", 255)
+end

@@ -1,0 +1,5 @@
+// a ui.Ui value has no call that is not in the list
+use ui
+rule f(u ui.Ui) Nothing
+    u.explode()
+end

@@ -1,0 +1,11 @@
+// must be rejected: the signal capability reaches a helper rule only as a parameter from main, never from `sys` inside the helper
+use signal
+
+rule helper(sys) Bool
+    w = sys.signals
+    w.requested()
+end
+
+rule main(sys)
+    sys.print("hi")
+end

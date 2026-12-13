@@ -1,0 +1,14 @@
+use demo
+
+rule _try(n net.Net) Text
+    when demo.roundtrip(n, "hello")
+        Pass(t) => t
+        Fail(_) => "failed"
+    end
+end
+
+>> _try(net.fake()) == "hello"
+
+rule main(sys)
+    sys.print(_try(sys.net))
+end

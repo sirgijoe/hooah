@@ -1,0 +1,357 @@
+// driver.hua: real sockets, real files, real signals and a real child program, driven by compiler/tests/net_real/run.sh.
+//   driver self                 TCP + UDP on 127.0.0.1 inside one process (listen, connect, accept, read, write, timeouts, wait, refused, EOF)
+//   driver serve <portfile>     echo server on a free port until it is asked to stop (SIGINT / SIGTERM); writes its port to <portfile>
+//   driver stuck <readyfile>   asks for stop signals but never looks at them (a hung program): the second signal must still end it
+//   driver client <port>        connects, sends "hello", prints what the echo gives back
+//   driver lines <file>         streams a file line by line: prints the line count and the sum of the line lengths
+//   driver chunks <file> <n>    streams a file in chunks of n bytes: prints the chunk count and the sha256 of all the bytes
+//   driver rw <program>         starts the program with start_rw, writes 2000 lines (about 1 MB) while reading its output, prints counts
+// "SKIP ..." as the first line means the system forbids sockets; everything else prints "ok <name>" or "FAIL <name>: <why>".
+use net
+use hash
+use proc
+use fs
+use signal
+
+rule _why(e net.Error) Text
+    when e
+        net.BadAddress(a) => f"bad address {a}"
+        net.Unreachable(a, why) => f"unreachable {a}: {why}"
+        net.TimedOut(a) => f"timed out {a}"
+        net.Closed(a) => f"closed {a}"
+        net.Failed(a, why) => f"failed {a}: {why}"
+    end
+end
+
+rule _kind(e net.Error) Text
+    when e
+        net.BadAddress(_) => "BadAddress"
+        net.Unreachable(_, _) => "Unreachable"
+        net.TimedOut(_) => "TimedOut"
+        net.Closed(_) => "Closed"
+        net.Failed(_, _) => "Failed"
+    end
+end
+
+rule _bytes_of(n Int) Bytes
+    xs = [Int]()
+    each i from 0..n
+        xs.add((i * 7 + i div 251) % 256)
+    end
+    Bytes(xs).or(Bytes(""))
+end
+
+rule _read_all(n net.Net, c Int, want Int) Bytes fails net.Error
+    got = Bytes("")
+    while got.len < want
+        piece = n.read(c, 65536, 2000)?
+        if piece.len == 0
+            return Pass(got)
+        end
+        got = got.concat(piece)
+    end
+    Pass(got)
+end
+
+rule _check(out io.Out, name Text, good Bool, why Text)
+    if good
+        out.print(f"ok {name}")
+    else
+        out.print(f"FAIL {name}: {why}")
+    end
+end
+
+rule _tcp(out io.Out, n net.Net) Text fails net.Error
+    ls = n.listen("127.0.0.1:0")?
+    port = n.local_port(ls)
+    _check(out, "listen port", port > 0, f"port {port}")
+    // nothing to accept yet
+    a = "accepted"
+    when n.accept(ls, 50)
+        Pass(_) => a = "accepted"
+        Fail(e) => a = _kind(e)
+    end
+    _check(out, "accept times out", a == "TimedOut", a)
+    c = n.connect(f"127.0.0.1:{port}", 2000)?
+    ready = n.wait([ls], 2000)
+    _check(out, "wait sees the pending connection", ready.len == 1, f"{ready.len}")
+    s = n.accept(ls, 2000)?
+    _check(out, "peer text", n.peer(c) == f"127.0.0.1:{port}", n.peer(c))
+    // nothing to read yet
+    r = "read"
+    when n.read(s, 10, 50)
+        Pass(_) => r = "read"
+        Fail(e) => r = _kind(e)
+    end
+    _check(out, "read times out", r == "TimedOut", r)
+    // a small exchange, Text one way and Bytes the other
+    n.write(c, "ping")?
+    got = n.read(s, 100, 2000)?
+    _check(out, "small write and read", got.as_text.or("?") == "ping", f"{got.len} bytes")
+    n.write(s, Bytes("pong"))?
+    got2 = _read_all(n, c, 4)?
+    _check(out, "reply", got2.as_text.or("?") == "pong", f"{got2.len} bytes")
+    // 600000 bytes client to server in pieces, the server reading as it goes, then the same back
+    blob = _bytes_of(20000)
+    sent = 0
+    recv = Bytes("")
+    while sent < 600000
+        n.write(c, blob)?
+        sent += blob.len
+        while recv.len < sent
+            ready2 = n.wait([s], 500)
+            if ready2.len == 0
+                break
+            end
+            piece = n.read(s, 65536, 500)?
+            recv = recv.concat(piece)
+        end
+    end
+    want = hash.sha256(_bytes_of(20000))
+    _check(out, "600000 bytes arrive", recv.len == 600000, f"{recv.len}")
+    _check(out, "bytes intact", recv.len == 600000 and hash.sha256(recv[0..20000]) == want and hash.sha256(recv[580000..600000]) == want, "content differs")
+    // the client closes: the server reads what is left, then an empty Bytes
+    n.close(c)
+    end_of = n.read(s, 10, 2000)?
+    _check(out, "peer close reads as empty", end_of.len == 0, f"{end_of.len}")
+    n.close(s)
+    // an old id is Closed
+    stale = "read"
+    when n.read(s, 10, 10)
+        Pass(_) => stale = "read"
+        Fail(e) => stale = _kind(e)
+    end
+    _check(out, "closed id is Closed", stale == "Closed", stale)
+    // connecting to the port after the listener is gone is refused
+    n.close(ls)
+    refused = "connected"
+    when n.connect(f"127.0.0.1:{port}", 2000)
+        Pass(_) => refused = "connected"
+        Fail(e) => refused = _kind(e)
+    end
+    _check(out, "refused", refused == "Unreachable", refused)
+    bad = "connected"
+    when n.connect("no-port-here", 100)
+        Pass(_) => bad = "connected"
+        Fail(e) => bad = _kind(e)
+    end
+    _check(out, "bad address", bad == "BadAddress", bad)
+    // the same address twice
+    l1 = n.listen("127.0.0.1:0")?
+    again = "listening"
+    when n.listen(f"127.0.0.1:{n.local_port(l1)}")
+        Pass(_) => again = "listening"
+        Fail(e) => again = _kind(e)
+    end
+    _check(out, "address in use", again == "Failed", again)
+    n.close(l1)
+    Pass("tcp done")
+end
+
+rule _udp(out io.Out, n net.Net) Text fails net.Error
+    a = n.udp_bind("127.0.0.1:0")?
+    b = n.udp_bind("127.0.0.1:0")?
+    pa = n.local_port(a)
+    pb = n.local_port(b)
+    _check(out, "udp ports", pa > 0 and pb > 0 and pa != pb, f"{pa} {pb}")
+    quiet = "got"
+    when n.udp_recv(b, 100, 50)
+        Pass(_) => quiet = "got"
+        Fail(e) => quiet = _kind(e)
+    end
+    _check(out, "udp_recv times out", quiet == "TimedOut", quiet)
+    n.udp_send(a, f"127.0.0.1:{pb}", "datagram one")?
+    n.udp_send(a, f"127.0.0.1:{pb}", Bytes("two"))?
+    ready = n.wait([b], 2000)
+    _check(out, "wait sees a datagram", ready.len == 1, f"{ready.len}")
+    d1 = n.udp_recv(b, 100, 2000)?
+    d2 = n.udp_recv(b, 100, 2000)?
+    _check(out, "datagram one", d1.data.as_text.or("?") == "datagram one" and d1.from == f"127.0.0.1:{pa}", f"{d1.from} {d1.data.len}")
+    _check(out, "datagram two", d2.data.as_text.or("?") == "two", f"{d2.data.len}")
+    n.udp_send(b, d1.from, "back")?
+    d3 = n.udp_recv(a, 100, 2000)?
+    _check(out, "reply to the sender", d3.data.as_text.or("?") == "back", f"{d3.data.len}")
+    n.udp_send(a, f"127.0.0.1:{pb}", "0123456789")?
+    d4 = n.udp_recv(b, 4, 2000)?
+    _check(out, "udp_recv cuts at max", d4.data.len == 4, f"{d4.data.len}")
+    n.close(a)
+    n.close(b)
+    Pass("udp done")
+end
+
+rule _self(out io.Out, n net.Net)
+    when _tcp(out, n)
+        Pass(_) => _ = 0
+        Fail(e) => out.print(f"FAIL tcp: {_why(e)}")
+    end
+    when _udp(out, n)
+        Pass(_) => _ = 0
+        Fail(e) => out.print(f"FAIL udp: {_why(e)}")
+    end
+end
+
+rule _drop(conns [Int], c Int) [Int]
+    keep = [Int]()
+    each x from conns
+        if x != c
+            keep.add(x)
+        end
+    end
+    keep
+end
+
+rule _serve(n net.Net, w signal.Watch, files fs.Files, portfile Text) Text fails net.Error
+    ls = n.listen("127.0.0.1:0")?
+    _ = files.write(portfile, Text(n.local_port(ls)))
+    conns = [Int]()
+    served = 0
+    while not w.requested()
+        ids = [ls].concat(conns)
+        ready = n.wait(ids, 100)
+        each id from ready
+            if id == ls
+                c = n.accept(ls, 0)?
+                conns.add(c)
+            else
+                piece = n.read(id, 4096, 0)?
+                if piece.len == 0
+                    n.close(id)
+                    conns = _drop(conns, id)
+                else
+                    n.write(id, piece)?
+                    served += 1
+                end
+            end
+        end
+    end
+    each c2 from conns
+        n.close(c2)
+    end
+    n.close(ls)
+    Pass(f"stopped reason={w.reason()} served={served}")
+end
+
+rule _client(n net.Net, port Int) Text fails net.Error
+    c = n.connect(f"127.0.0.1:{port}", 2000)?
+    n.write(c, "hello")?
+    got = _read_all(n, c, 5)?
+    n.close(c)
+    Pass(f"echo={got.as_text.or("?")}")
+end
+
+rule _lines(files fs.Files, p Text) Text fails fs.Error
+    id = files.open(p)?
+    count = 0
+    total = 0
+    more = true
+    while more
+        when files.read_line(id)?
+            Hold(t) =>
+                count += 1
+                total += t.len
+            Absent => more = false
+        end
+    end
+    files.close(id)
+    Pass(f"lines={count} chars={total}")
+end
+
+rule _chunks(files fs.Files, p Text, size Int) Text fails fs.Error
+    id = files.open(p)?
+    count = 0
+    all = Bytes("")
+    more = true
+    while more
+        when files.read_chunk(id, size)?
+            Hold(b) =>
+                count += 1
+                all = all.concat(b)
+            Absent => more = false
+        end
+    end
+    files.close(id)
+    Pass(f"chunks={count} bytes={all.len} sha256={hash.sha256(all)}")
+end
+
+rule _rw(r proc.Runner, program Text) Text fails Text
+    id = r.start_rw(program, [], "")
+    if id == 0
+        return Fail("could not start")
+    end
+    line = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    sent = 0
+    while sent < 2000
+        r.write(id, line + "\n")?
+        sent += 1
+    end
+    r.close_input(id)
+    got = 0
+    more = true
+    while more
+        when r.read_line(id)
+            Hold(t) =>
+                if t == line
+                    got += 1
+                end
+            Absent => more = false
+        end
+    end
+    code = r.wait(id).or(-9)
+    r.close(id)
+    Pass(f"sent={sent} echoed={got} code={code}")
+end
+
+rule main(sys)
+    args = sys.args
+    mode = args.get(0).or("")
+    a1 = args.get(1).or("")
+    a2 = args.get(2).or("")
+    out = sys.out
+    if mode == "self"
+        n = sys.net
+        probe = n.listen("127.0.0.1:0")
+        when probe
+            Fail(e) =>
+                out.print(f"SKIP sockets are not available here: {_why(e)}")
+                return
+            Pass(id) => n.close(id)
+        end
+        _self(out, n)
+    else if mode == "serve"
+        n = sys.net
+        w = sys.signals
+        when _serve(n, w, sys.files, a1)
+            Pass(t) => out.print(t)
+            Fail(e) => out.print(f"serve failed: {_why(e)}")
+        end
+    else if mode == "stuck"
+        w = sys.signals
+        _ = sys.files.write(a1, "up")
+        while true
+            sys.clock.sleep(20)
+        end
+    else if mode == "client"
+        n = sys.net
+        when _client(n, Int(a1).or(0))
+            Pass(t) => out.print(t)
+            Fail(e) => out.print(f"client failed: {_why(e)}")
+        end
+    else if mode == "lines"
+        when _lines(sys.files, a1)
+            Pass(t) => out.print(t)
+            Fail(e) => out.print(f"error {e}")
+        end
+    else if mode == "chunks"
+        when _chunks(sys.files, a1, Int(a2).or(65536))
+            Pass(t) => out.print(t)
+            Fail(e) => out.print(f"error {e}")
+        end
+    else if mode == "rw"
+        when _rw(sys.proc, a1)
+            Pass(t) => out.print(t)
+            Fail(e) => out.print(f"error {e}")
+        end
+    else
+        out.print("usage: driver self | serve <portfile> | client <port> | lines <file> | chunks <file> <n> | rw <program>")
+    end
+end

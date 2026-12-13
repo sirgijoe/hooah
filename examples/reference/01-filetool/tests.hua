@@ -1,0 +1,68 @@
+// Tests for the file tool. Run: ./hua.sh test examples/reference/01-filetool/tests.hua
+use filetool
+
+rule _tree() fs.Files
+    fs.fake({"in/a.txt": "hello", "in/b.txt": "hello", "in/sub/c.md": "# title", "in/sub/d.txt": "other text", "in/empty.bin": "", "out/a.txt": "old"})
+end
+
+// run one command line against a fresh fake tree; the lines it printed, then the exit code
+rule _go(args [Text]) Text
+    files = _tree()
+    out = io.fake_out()
+    when filetool.run(files, out, args)
+        Pass(code) => out.printed.join("|") + f" #{code}"
+        Fail(e) => "error: " + e
+    end
+end
+
+>> _go(["ls", "in"]) == "       5  a.txt|       5  b.txt|       0  empty.bin|       7  sub/c.md|      10  sub/d.txt|5 files #0"
+>> _go(["ls", "--min-size", "6", "in"]) == "       7  sub/c.md|      10  sub/d.txt|2 files #0"
+>> _go(["ls", "--match", "\\.md$", "in"]) == "       7  sub/c.md|1 files #0"
+>> _go(["ls", "--match", "(", "in"]) == "error: bad pattern ("
+>> _go(["du", "in"]) == "     txt     3 files  20 B|      md     1 files  7 B|     bin     1 files  0 B|total 27 B #0"
+>> _go(["dupes", "in"]) == "a.txt == b.txt|1 groups #0"
+>> _go(["ls"]).starts_with("error: missing folder")
+>> _go(["ls", "nowhere"]).starts_with("error: cannot list")
+>> _go(["ls", "--bogus", "in"]) == "error: unknown flag --bogus"
+>> _go(["nope", "in"]).starts_with("error:")
+>> _go([]).contains("sync")
+>> _go(["--help"]).contains("dupes")
+
+// sync: copies only what is missing, keeps the existing file, makes folders, a dry run changes nothing
+rule _sync_check(dry Bool) Text
+    files = _tree()
+    out = io.fake_out()
+    args = ["sync", "in", "out"]
+    if dry
+        args = ["sync", "--dry-run", "in", "out"]
+    end
+    when filetool.run(files, out, args)
+        Pass(_) => _ = 0
+        Fail(e) => return "error: " + e
+    end
+    kept = files.read("out/a.txt").or("?")
+    made = files.exists("out/sub/c.md")
+    f"{out.printed.join("|")} kept={kept} made={made}"
+end
+
+>> _sync_check(false) == "copy b.txt|copy empty.bin|copy sub/c.md|copy sub/d.txt|4 copied kept=old made=true"
+>> _sync_check(true) == "copy b.txt|copy empty.bin|copy sub/c.md|copy sub/d.txt|4 copied kept=old made=false"
+
+// the destination folder does not have to exist yet
+rule _sync_new_dst() Text
+    files = _tree()
+    out = io.fake_out()
+    when filetool.run(files, out, ["sync", "in", "fresh/copy"])
+        Pass(_) => _ = 0
+        Fail(e) => return "error: " + e
+    end
+    f"{out.printed.last.or("")} {files.exists("fresh/copy/sub/d.txt")}"
+end
+
+>> _sync_new_dst() == "5 copied true"
+
+>> filetool.ext_of("x/Y.TAR.GZ") == "gz"
+
+rule main(sys)
+    sys.print("run with: hua test tests.hua")
+end

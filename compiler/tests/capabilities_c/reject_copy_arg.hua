@@ -1,0 +1,4 @@
+// must be rejected: files.copy takes two paths
+rule main(sys)
+    _ = sys.files.copy("a")
+end

@@ -1,0 +1,25 @@
+// Templates for the site generator: `{{name}}` is replaced by the value of `name`. No logic in templates.
+// An unknown name or an unclosed `{{` is an error, so a typo shows up when the site is built, not in the browser.
+
+rule render(tpl Text, vars {Text: Text}) Text fails Text
+    parts = tpl.split("{{")
+    out = parts[0]
+    each i from 1..parts.len
+        seg = parts[i]
+        stop = seg.index_of("}}")
+        when stop
+            Absent => return Fail("unclosed {{ in template")
+            Hold(n) =>
+                name = seg[0..n].trim
+                v = vars.get(name).ok_or("unknown template variable " + name)?
+                out = out + v + seg[n + 2..seg.len]
+        end
+    end
+    Pass(out)
+end
+
+>> render("a {{x}} b {{ y }}", {"x": "1", "y": "2"}) == Pass("a 1 b 2")
+>> render("no vars", {"x": "1"}) == Pass("no vars")
+>> render("{{x}}{{x}}", {"x": "ab"}) == Pass("abab")
+>> render("{{z}}", {"x": "1"}) == Fail("unknown template variable z")
+>> render("a {{x", {"x": "1"}) == Fail("unclosed {{ in template")

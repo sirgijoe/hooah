@@ -1,0 +1,4 @@
+// must be rejected: a request body is Text or Bytes
+rule main(sys)
+    _ = sys.http.post("http://x.test/", 5, "text/plain")
+end

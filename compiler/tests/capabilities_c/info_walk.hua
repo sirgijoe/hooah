@@ -1,0 +1,62 @@
+// info_walk.hua: what C4 is for: a recursive size of a folder tree is a short rule over `list` and `info` (no new built-in), and
+// `fs.Info` can be a parameter or result type. Runs on a fake disk.
+use fs
+use path
+
+rule _kind(i fs.Info) Text
+    if i.is_folder
+        return "folder"
+    end
+    f"file {i.size}"
+end
+
+rule total(files fs.Files, dir Text) Int
+    sum = 0
+    names = files.list(dir).or([Text]())
+    each n from names
+        p = path.join(dir, n)
+        when files.info(p)
+            Pass(i) =>
+                if i.is_folder
+                    sum += total(files, p)
+                else
+                    sum += i.size
+                end
+            Fail(_) => sum += 0
+        end
+    end
+    sum
+end
+
+rule _newest(files fs.Files, dir Text) Text
+    best = ""
+    best_t = -1
+    each n from files.list(dir).or([Text]())
+        when files.info(path.join(dir, n))
+            Pass(i) =>
+                if i.modified > best_t
+                    best_t = i.modified
+                    best = n
+                end
+            Fail(_) => best += ""
+        end
+    end
+    best
+end
+
+>> total(fs.fake({"d/a.txt": "12345", "d/sub/b.txt": "123", "d/sub/deep/c.txt": "1"}), "d") == 9
+>> total(fs.fake({}), "d") == 0
+
+// the newest file by modified time (on the fake: the last one written)
+rule _newest_demo() Text
+    files = fs.fake({"x/a": "1", "x/b": "2"})
+    _ = files.write("x/b", "22")
+    _ = files.write("x/a", "11")
+    _newest(files, "x")
+end
+
+>> _newest_demo() == "a"
+
+rule main(sys)
+    sys.print("info walk ok")
+end

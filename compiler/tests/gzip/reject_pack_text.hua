@@ -1,0 +1,4 @@
+// gzip.pack takes Bytes: use Bytes(text) first
+rule f() Bytes
+    gzip.pack("abc")
+end

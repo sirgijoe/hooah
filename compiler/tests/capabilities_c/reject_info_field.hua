@@ -1,0 +1,7 @@
+// must be rejected: fs.Info has size, modified and is_folder, nothing else
+rule main(sys)
+    when sys.files.info("a")
+        Pass(i) => sys.print(Text(i.length))
+        Fail(_) => sys.print("no")
+    end
+end

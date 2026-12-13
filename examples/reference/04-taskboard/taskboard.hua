@@ -1,0 +1,261 @@
+// Reference program 4: a local desktop app, entirely in Hooah: a task board in its own window (self-drawn `ui`),
+// with typed input, mouse clicks, the clipboard and a JSON settings file that remembers the tasks, the theme and the
+// window position (put back on a screen that is still there). Every rule below the loop is pure or takes `ui.Ui`,
+// so the tests drive the whole app with ui.fake and fake events.
+// GAP: `ui` opens a real window on Windows only; on Linux and macOS u.open answers false (the tests use the fake window).
+use ui
+
+data Task
+    text Text
+    done Bool
+end
+
+// what is saved between runs
+data Saved
+    tasks [Task]
+    dark Bool
+    x Int
+    y Int
+    w Int
+    h Int
+end
+
+data App
+    tasks [Task]
+    draft Text
+    dark Bool
+    w Int
+    h Int
+    quit Bool
+end
+
+ROW_TOP = 96
+ROW_H = 32
+DEL_W = 40
+MAX_TASKS = 200
+MAX_LEN = 120
+
+// ---------- settings ----------
+
+rule default_saved() Saved
+    Saved([Task("buy clay", false)], false, 100, 100, 720, 520)
+end
+
+rule parse_saved(txt Text) Saved
+    when json.parse<Saved>(txt)
+        Pass(s) => s
+        Fail(_) => Saved([Task](), false, 100, 100, 720, 520)
+    end
+end
+
+rule load(files fs.Files, p Text) Saved
+    if not files.exists(p)
+        return default_saved()
+    end
+    parse_saved(files.read(p).or(""))
+end
+
+rule save(files fs.Files, p Text, app App, geo [Int]) Bool
+    x = 100
+    y = 100
+    if geo.len >= 4
+        x = geo[0]
+        y = geo[1]
+    end
+    s = Saved(app.tasks, app.dark, x, y, app.w, app.h)
+    files.write(p, json.emit_pretty(s)).is_pass
+end
+
+// ---------- layout and pure logic ----------
+
+// which task row a click at (x, y) hits: -1 none
+rule row_at(y Int, count Int) Int
+    if y < ROW_TOP
+        return -1
+    end
+    i = (y - ROW_TOP) div ROW_H
+    if i >= count
+        return -1
+    end
+    i
+end
+
+>> row_at(10, 3) == -1
+>> row_at(96, 3) == 0
+>> row_at(96 + 32 * 2 + 31, 3) == 2
+>> row_at(96 + 32 * 3, 3) == -1
+
+rule add_task(app App) App
+    t = app.draft.trim
+    if t == "" or app.tasks.len >= MAX_TASKS
+        return app
+    end
+    next = app
+    next.tasks.add(Task(t, false))
+    next.draft = ""
+    next
+end
+
+rule toggle(app App, i Int) App
+    next = app
+    t = app.tasks[i]
+    next.tasks[i] = Task(t.text, not t.done)
+    next
+end
+
+rule remove_task(app App, i Int) App
+    next = app
+    gone = next.tasks.remove_at(i)
+    next
+end
+
+rule _pending(app App) [Text]
+    out = [Text]()
+    each t from app.tasks
+        if not t.done
+            out.add(t.text)
+        end
+    end
+    out
+end
+
+// one event in, the next state out (the clipboard is the only side effect)
+rule update(u ui.Ui, app App, ev Text) App
+    next = app
+    if ev == "quit"
+        next.quit = true
+    else if ev.starts_with("text:")
+        more = ev.after("text:")
+        if app.draft.len + more.len <= MAX_LEN
+            next.draft = app.draft + more
+        end
+    else if ev == "key:BACKSPACE"
+        if not app.draft.is_empty
+            next.draft = app.draft[0..(app.draft.len - 1)]
+        end
+    else if ev == "key:ENTER"
+        next = add_task(app)
+    else if ev == "key:ESC"
+        next.draft = ""
+    else if ev == "key:CTRL_C"
+        ok = u.clip_set(_pending(app).join("\n"))
+    else if ev == "key:TAB"
+        next.dark = not app.dark
+    else if ev.starts_with("resize:")
+        parts = ev.after("resize:").split(",")
+        next.w = Int(parts[0]).or(app.w)
+        next.h = Int(parts[1]).or(app.h)
+    else if ev.starts_with("click:")
+        parts = ev.after("click:").split(",")
+        x = Int(parts[0]).or(-1)
+        y = Int(parts[1]).or(-1)
+        i = row_at(y, app.tasks.len)
+        if i >= 0 and x >= 0
+            if x >= app.w - DEL_W
+                next = remove_task(app, i)
+            else
+                next = toggle(app, i)
+            end
+        end
+    end
+    next
+end
+
+// ---------- drawing ----------
+
+rule _bg(app App) Int
+    if app.dark
+        return 1579032
+    end
+    16316664
+end
+
+rule _fg(app App) Int
+    if app.dark
+        return 15658734
+    end
+    1579032
+end
+
+DONE_COLOR = 8421504
+BOX_COLOR = 3355443
+
+rule draw(u ui.Ui, app App) Nothing
+    bg = _bg(app)
+    fg = _fg(app)
+    u.clear(bg)
+    open_count = _pending(app).len
+    u.draw_text(16, 10, 22, fg, bg, true, f"Tasks: {open_count} open of {app.tasks.len}")
+    u.rect(16, 48, app.w - 32, 32, BOX_COLOR)
+    shown = app.draft
+    if shown == ""
+        shown = "type a task, Enter adds it"
+    end
+    u.draw_text(24, 54, 16, 12632256, BOX_COLOR, false, shown)
+    each i from 0..app.tasks.len
+        y = ROW_TOP + i * ROW_H
+        if y + ROW_H > app.h
+            break
+        end
+        t = app.tasks[i]
+        color = fg
+        mark = "[ ]"
+        if t.done
+            color = DONE_COLOR
+            mark = "[x]"
+        end
+        u.draw_text(16, y + 6, 16, color, bg, false, f"{mark} {t.text}")
+        u.draw_text(app.w - DEL_W + 10, y + 6, 16, 13369344, bg, true, "x")
+    end
+    u.present()
+end
+
+// ---------- the program ----------
+
+// run events until quit; `max_events` stops a test that never quits
+rule loop(u ui.Ui, app App, max_events Int) App
+    state = app
+    draw(u, state)
+    n = 0
+    while not state.quit and n < max_events
+        ev = u.step(30)
+        n += 1
+        if ev != ""
+            state = update(u, state, ev)
+            draw(u, state)
+        end
+    end
+    state
+end
+
+// the window size and place the saved settings give on the screens that exist now: [x, y, w, h]
+rule start_geometry(u ui.Ui, s Saved) [Int]
+    u.fit(s.x, s.y, s.w, s.h)
+end
+
+// everything after the window is open: restore, run the events, save. The fake window has no `open`, so tests call this.
+rule session(u ui.Ui, files fs.Files, settings Text, fit [Int], s Saved, max_events Int) Nothing
+    if fit.len == 4
+        ok = u.place(fit[0], fit[1], fit[2], fit[3], false)
+    end
+    app = loop(u, App(s.tasks, "", s.dark, fit[2], fit[3], false), max_events)
+    ok = save(files, settings, app, u.geometry())
+end
+
+// open the window, then run the session; false when no window could be opened
+rule run(u ui.Ui, files fs.Files, settings Text, title Text, max_events Int) Bool
+    s = load(files, settings)
+    fit = start_geometry(u, s)
+    if not u.open(title, fit[2], fit[3])
+        return false
+    end
+    session(u, files, settings, fit, s, max_events)
+    true
+end
+
+rule main(sys) fails Text
+    settings = path.join(sys.app_dir(), "taskboard.json")
+    if not run(sys.ui, sys.files, settings, "Task board", 100000000)
+        return Fail("could not open a window (the self-drawn window is available on Windows today)")
+    end
+end

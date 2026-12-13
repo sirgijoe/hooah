@@ -1,0 +1,25 @@
+// B12: (?:...) is a plain group; other (?...) forms are a BadPattern, not a quiet wrong match.
+rule _m(pat Text, txt Text) Bool
+    regex.matches(pat, txt).or(false)
+end
+
+rule _f(pat Text, txt Text) Text
+    regex.find(pat, txt).or(Absent).or("none")
+end
+
+rule _bad(pat Text) Bool
+    r = regex.matches(pat, "x")
+    r.is_fail
+end
+
+>> _m("^(?:ab)+$", "abab")
+>> _m("^(?:ab)+$", "aba") == false
+>> _f("(?:foo|bar)baz", "xxbarbaz") == "barbaz"
+>> _f("a(?:b|c)?d", "acd") == "acd"
+>> _f("a(?:b|c)?d", "ad") == "ad"
+>> regex.find_all("(?:\\d+)-(?:\\d+)", "1-2 33-44").or([Text]()).len == 2
+>> regex.replace("(?:a|b)+", "xaabby", "-").or("failed") == "x-y"
+>> _bad("(?=x)")
+>> _bad("(?<n>x)")
+>> _bad("(?:x")
+>> _bad("(?")

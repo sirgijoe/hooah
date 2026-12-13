@@ -28,17 +28,18 @@ rule _show(g [Int]) Text
 end
 
 rule main(sys)
-    ui.resizable()
-    opened = ui.open("ui window probe", 640, 400)
+    u = sys.ui
+    u.resizable()
+    opened = u.open("ui window probe", 640, 400)
     if not opened
         sys.print("window did not open")
         return
     end
-    sys.print(f"screens: {ui.screens().join(",")}")
+    sys.print(f"screens: {u.screens().join(",")}")
     started = sys.clock.now_ms
     running = true
     while running
-        ev = ui.step(30)
+        ev = u.step(30)
         if sys.clock.now_ms - started > 90000
             sys.print("probe timeout: closing")
             running = false
@@ -48,26 +49,26 @@ rule main(sys)
         else if ev.starts_with("drop:")
             sys.print(f"{ev}   (length {ev.len} characters)")
         else if ev.starts_with("move:") or ev.starts_with("drag:") or ev.starts_with("up:") or ev == "leave" or ev.starts_with("click:") or ev.starts_with("dclick:") or ev.starts_with("rclick:")
-            sys.print(f"{ev} mods={ui.mods()}")
+            sys.print(f"{ev} mods={u.mods()}")
         else if ev.starts_with("resize:")
             sys.print(ev)
         else if ev.starts_with("key:") and ev.contains("ENTER")
             sys.print(f"{ev}")
         else if ev == "key:c"
-            ok = ui.clip_set("probe clip")
+            ok = u.clip_set("probe clip")
             sys.print(f"clip_set: {ok}")
         else if ev == "key:v"
-            got = ui.clip_get()
+            got = u.clip_get()
             sys.print(f"clip_get: [{got}]")
         else if ev == "key:g"
-            sys.print(_show(ui.geometry()))
+            sys.print(_show(u.geometry()))
         else if ev == "key:s"
-            moved = ui.place(9000, 9000, 800, 600, false)
-            sys.print(f"place off screen: {moved}   now {_show(ui.geometry())}")
+            moved = u.place(9000, 9000, 800, 600, false)
+            sys.print(f"place off screen: {moved}   now {_show(u.geometry())}")
         else if ev == "key:m"
-            moved = ui.place(100, 100, 900, 600, true)
-            sys.print(f"place maximized: {moved}   now {_show(ui.geometry())}")
+            moved = u.place(100, 100, 900, 600, true)
+            sys.print(f"place maximized: {moved}   now {_show(u.geometry())}")
         end
     end
-    sys.print(f"after close: {_show(ui.geometry())}")
+    sys.print(f"after close: {_show(u.geometry())}")
 end

@@ -1,0 +1,3 @@
+rule one() Int
+    1
+end

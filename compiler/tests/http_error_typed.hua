@@ -1,0 +1,84 @@
+// http_error_typed.hua: client.get / post / request answer `http.Response fails http.Error` (they used to be `fails Text`).
+// http.Error cases: BadUrl(url), Unreachable(url, reason), TimedOut(url), Tls(url, reason), Failed(url, reason).
+// A reply with any status (404, 500) is NOT a failure: it is a Response whose `ok` is false. A fake client has no network:
+// a url with no route is Unreachable(url, "no fake route matched").
+use http
+
+rule _why(e http.Error) Text
+    when e
+        http.BadUrl(u) => f"bad url {u}"
+        http.Unreachable(u, why) => f"unreachable {u}: {why}"
+        http.TimedOut(u) => f"timed out {u}"
+        http.Tls(u, why) => f"tls {u}: {why}"
+        http.Failed(u, why) => f"failed {u}: {why}"
+    end
+end
+
+rule _get(c http.Client, url Text) Text
+    when c.get(url)
+        Pass(r) => f"{r.status}:{r.body}:{r.ok}"
+        Fail(e) => _why(e)
+    end
+end
+
+>> _get(http.fake({"https://a.test/x": "hello"}), "https://a.test/x") == "200:hello:true"
+>> _get(http.fake({"https://a.test/x": "hello"}), "https://a.test/y") == "unreachable https://a.test/y: no fake route matched"
+
+// `?` carries an http.Error up through a rule that fails with it
+rule _fetch(c http.Client, url Text) Text fails http.Error
+    r = c.get(url)?
+    Pass(r.body)
+end
+
+rule _fetch_or(c http.Client, url Text) Text
+    when _fetch(c, url)
+        Pass(t) => t
+        Fail(e) => _why(e)
+    end
+end
+
+>> _fetch_or(http.fake({"https://a.test/x": "body"}), "https://a.test/x") == "body"
+>> _fetch_or(http.fake({}), "https://a.test/x") == "unreachable https://a.test/x: no fake route matched"
+
+// post and request take the same error
+rule _post(c http.Client, url Text) Text
+    when c.post(url, "{}", "application/json")
+        Pass(r) => r.body
+        Fail(e) => _why(e)
+    end
+end
+
+rule _request(c http.Client, url Text) Text
+    when c.request("PUT", url, "data", {"X-Key": "k"})
+        Pass(r) => r.body
+        Fail(e) => _why(e)
+    end
+end
+
+>> _post(http.fake({"https://a.test/p": "posted"}), "https://a.test/p") == "posted"
+>> _post(http.fake({}), "https://a.test/p") == "unreachable https://a.test/p: no fake route matched"
+>> _request(http.fake({"https://a.test/p": "put"}), "https://a.test/p") == "put"
+
+// the cases can be built, compared and shown
+>> http.BadUrl("x") == http.BadUrl("x")
+>> http.BadUrl("x") != http.TimedOut("x")
+>> _why(http.Tls("https://t.test", "certificate has expired")) == "tls https://t.test: certificate has expired"
+>> _why(http.TimedOut("u")) == "timed out u"
+>> _why(http.Failed("u", "boom")) == "failed u: boom"
+>> _why(http.BadUrl("ftp://x")) == "bad url ftp://x"
+>> Text(http.Unreachable("u", "r")) == "http.Unreachable(url: \"u\", reason: \"r\")"
+
+// a catch-all arm is fine; so is naming only the cases you care about
+rule _is_timeout(e http.Error) Bool
+    when e
+        http.TimedOut(_) => true
+        _ => false
+    end
+end
+
+>> _is_timeout(http.TimedOut("u"))
+>> not _is_timeout(http.BadUrl("u"))
+
+rule main(sys)
+    sys.print("http error typed ok")
+end

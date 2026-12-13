@@ -1,0 +1,62 @@
+// signal_fake.hua: clean shutdown (F2). `sys.signals` is a signal.Watch: the program asks whether it was told to stop.
+//   w.requested() -> Bool       true once a stop was asked (Ctrl-C, SIGINT, SIGTERM; Ctrl-Break and window close on Windows), and it stays true
+//   w.wait(ms) -> Bool          waits up to ms (-1: without limit) for a stop request; true as soon as there is one
+//   w.reason() -> Text          "" none yet, else SIGINT, SIGTERM, CTRL_C, CTRL_BREAK or CLOSE (STOP for a trigger with another name)
+//   w.trigger(name)             act as if that stop was asked: how a fake gets one (on the real one it is the program asking itself)
+// signal.fake() has its own flag that nothing outside the program can set. The real handlers are checked by net_real/run.sh.
+use signal
+
+rule _work(w signal.Watch, limit Int) Int
+    done = 0
+    while done < limit and not w.requested()
+        done += 1
+        if done == 3
+            w.trigger("SIGTERM")
+        end
+    end
+    done
+end
+
+>> _work(signal.fake(), 10) == 3
+>> _work(signal.fake(), 2) == 2
+
+rule _state(w signal.Watch) Text
+    before = f"{w.requested()}/{w.reason()}"
+    w.trigger("SIGINT")
+    w.trigger("SIGTERM")
+    after = f"{w.requested()}/{w.reason()}"
+    f"{before} {after}"
+end
+
+// the first request wins; a second one does not change the reason
+>> _state(signal.fake()) == "false/ true/SIGINT"
+
+rule _wait(w signal.Watch) Text
+    a = w.wait(5)
+    w.trigger("CLOSE")
+    b = w.wait(-1)
+    f"{a} {b} {w.reason()}"
+end
+
+>> _wait(signal.fake()) == "false true CLOSE"
+
+rule _other(w signal.Watch) Text
+    w.trigger("whatever")
+    w.reason()
+end
+
+>> _other(signal.fake()) == "STOP"
+
+// two fakes are independent
+rule _two() Text
+    a = signal.fake()
+    b = signal.fake()
+    a.trigger("CTRL_C")
+    f"{a.requested()} {b.requested()}"
+end
+
+>> _two() == "true false"
+
+rule main(sys)
+    sys.print("signal fake ok")
+end

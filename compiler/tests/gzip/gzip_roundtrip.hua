@@ -1,0 +1,52 @@
+// gzip.pack(b) -> Bytes   gzip.unpack(b, max) -> Bytes fails gzip.Error   (round trips, size, repeatable output)
+rule _fox() Bytes
+    b = Bytes("")
+    each i from 0..20
+        b = b.concat(Bytes("The quick brown fox jumps over the lazy dog. "))
+    end
+    b.concat(Bytes("Hooah!\n"))
+end
+
+rule _noise(n Int) Bytes
+    rng = rand.fake(7)
+    xs = [Int]()
+    each i from 0..n
+        xs.add(rng.int(0, 255))
+    end
+    Bytes(xs).or(Bytes(""))
+end
+
+rule _back(b Bytes) Bytes
+    when gzip.unpack(gzip.pack(b), 100000000)
+        Pass(x) => x
+        Fail(e) => Bytes("FAILED")
+    end
+end
+
+>> _back(Bytes("")) == Bytes("")
+>> _back(Bytes("a")) == Bytes("a")
+>> _back(Bytes("hello hello hello hello")) == Bytes("hello hello hello hello")
+>> _back(_fox()) == _fox()
+>> gzip.pack(_fox()).len < 120
+>> _back(_noise(70000)) == _noise(70000)
+>> gzip.pack(_noise(70000)).len <= 70000 + 30 + 10
+>> _back(_noise(3)) == _noise(3)
+
+rule _long() Bool
+    b = _fox()
+    each i from 0..10
+        b = b.concat(b)
+    end
+    gzip.unpack(gzip.pack(b), 100000000).or(Bytes("x")) == b and gzip.pack(b).len < 12000
+end
+
+>> _long()
+
+// the same input always gives the same bytes (no timestamp, no name), on every system
+>> gzip.pack(Bytes("hello")) == gzip.pack(Bytes("hello"))
+>> base64.encode(gzip.pack(Bytes(""))) == "H4sIAAAAAAAA/wMAAAAAAAAAAAA="
+>> base64.encode(gzip.pack(Bytes("hello"))) == "H4sIAAAAAAAA/8tIzcnJBwCGphA2BQAAAA=="
+
+rule main(sys)
+    sys.print("gzip roundtrip ok")
+end

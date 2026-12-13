@@ -17,6 +17,10 @@
       "version": "0.1.0",
       "manifest": "sha256:1891e54b303fa011ec1a05f11f758ba26acaa1dc16fecac5d920f515cbd70b3e"
     },
+    "httpd": {
+      "version": "0.1.0",
+      "manifest": "sha256:fd430562c9a252a44fdcdbea823fde2277166847dc6cd8206caf8b8b4c314f86"
+    },
     "ini": {
       "version": "0.1.0",
       "manifest": "sha256:e2f1103f479c80ce806d6b06d8f74a237f4949210476efe9a29c348517e36fb8"

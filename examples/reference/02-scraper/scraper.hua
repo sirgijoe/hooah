@@ -1,0 +1,209 @@
+// Reference program 2: a web scraper and report builder, entirely in Hooah.
+// Reads a shop's index page, follows each item link, pulls name and price out of the HTML,
+// then writes items.csv, items.json and report.html (the report is Markdown turned into HTML).
+// The http capability is a parameter: tests use http.fake, the real program uses sys.http.
+use html
+use markdown
+use dates
+
+data Item
+    name Text
+    price_cents Int
+    url Text
+end
+
+data Failure
+    url Text
+    why Text
+end
+
+data Crawl
+    items [Item]
+    failures [Failure]
+end
+
+rule _why(e http.Error) Text
+    when e
+        http.BadUrl(u) => f"bad url {u}"
+        http.Unreachable(u, r) => f"unreachable: {r}"
+        http.TimedOut(u) => "timed out"
+        http.Tls(u, r) => f"tls: {r}"
+        http.Failed(u, r) => f"failed: {r}"
+    end
+end
+
+rule _fetch(client http.Client, url Text) html.Node fails Text
+    r = client.get(url)
+    when r
+        Fail(e) => return Fail(_why(e))
+        Pass(resp) =>
+            if not resp.ok
+                return Fail(f"status {resp.status}")
+            end
+            when html.parse(resp.body)
+                Pass(n) => return Pass(n)
+                Fail(_) => return Fail("not readable HTML")
+            end
+    end
+end
+
+// "$1,234.50" -> 123450 ; anything else is Absent
+rule parse_price(txt Text) Int?
+    t = txt.trim.replace("$", "").replace(",", "")
+    parts = t.split(".")
+    if parts.len == 1
+        whole = Int(parts[0])
+        if whole.is_absent
+            return Absent
+        end
+        return Hold(whole.or(0) * 100)
+    end
+    if parts.len != 2 or parts[1].len != 2
+        return Absent
+    end
+    whole = Int(parts[0])
+    frac = Int(parts[1])
+    if whole.is_absent or frac.is_absent
+        return Absent
+    end
+    Hold(whole.or(0) * 100 + frac.or(0))
+end
+
+>> parse_price("$12.50") == Hold(1250)
+>> parse_price(" $1,234.05 ") == Hold(123405)
+>> parse_price("7") == Hold(700)
+>> parse_price("free").is_absent
+>> parse_price("1.5").is_absent
+
+rule money(cents Int) Text
+    f"${cents div 100}.{Text(cents % 100).pad_start(2, "0")}"
+end
+
+>> money(1250) == "$12.50"
+>> money(5) == "$0.05"
+
+// links on the index page that point at an item, made absolute against the site root
+rule item_links(page html.Node, root Text) [Text]
+    out = [Text]()
+    each a from html.find_all(page, "a")
+        h = html.attr(a, "href").or("")
+        if h.starts_with("/item/")
+            full = root + h
+            if full not in out
+                out.add(full)
+            end
+        end
+    end
+    out
+end
+
+rule _class_text(page html.Node, tag Text, cls Text) Text?
+    each n from html.find_all(page, tag)
+        if html.attr(n, "class").or("") == cls
+            return Hold(html.text(n).trim)
+        end
+    end
+    Absent
+end
+
+rule read_item(page html.Node, url Text) Item fails Text
+    h1 = html.find_first(page, "h1")
+    if h1.is_absent
+        return Fail("no title")
+    end
+    name = html.text(h1.or(html.TextNode(""))).trim
+    raw = _class_text(page, "span", "price")
+    if raw.is_absent
+        return Fail(f"{name}: no price")
+    end
+    cents = parse_price(raw.or(""))
+    if cents.is_absent
+        return Fail(f"{name}: odd price {raw.or("")}")
+    end
+    Pass(Item(name, cents.or(0), url))
+end
+
+rule crawl(client http.Client, root Text) Crawl fails Text
+    index = _fetch(client, root + "/")?
+    items = [Item]()
+    failures = [Failure]()
+    each url from item_links(index, root)
+        when _fetch(client, url)
+            Fail(why) => failures.add(Failure(url, why))
+            Pass(page) =>
+                when read_item(page, url)
+                    Pass(it) => items.add(it)
+                    Fail(why) => failures.add(Failure(url, why))
+                end
+        end
+    end
+    Pass(Crawl(items, failures))
+end
+
+rule items_csv(items [Item]) Text
+    rows = [["name", "price", "url"]]
+    each it from items
+        rows.add([it.name, money(it.price_cents), it.url])
+    end
+    csv.emit(rows)
+end
+
+rule items_json(items [Item]) Text
+    json.emit_pretty(items)
+end
+
+// the report is written as Markdown (so it reads well as a plain file) and shipped as HTML
+rule report_markdown(c Crawl, today Text) Text
+    lines = [f"# Price report {today}", "", f"{c.items.len} items, {c.failures.len} problems.", ""]
+    if not c.items.is_empty
+        total = 0
+        each it from c.items
+            total += it.price_cents
+        end
+        cheapest = c.items.sorted(.price_cents)[0]
+        dearest = c.items.sorted(.price_cents, desc)[0]
+        lines.add(f"Cheapest: **{cheapest.name}** at {money(cheapest.price_cents)}.")
+        lines.add("")
+        lines.add(f"Dearest: **{dearest.name}** at {money(dearest.price_cents)}.")
+        lines.add("")
+        lines.add(f"Average: {money(total div c.items.len)}.")
+        lines.add("")
+        lines.add("## Items")
+        lines.add("")
+        each it from c.items.sorted(.name)
+            lines.add(f"- [{it.name}]({it.url}): {money(it.price_cents)}")
+        end
+    end
+    if not c.failures.is_empty
+        lines.add("")
+        lines.add("## Problems")
+        lines.add("")
+        each f from c.failures
+            lines.add(f"- {f.url}: {f.why}")
+        end
+    end
+    lines.join("\n")
+end
+
+rule report_html(c Crawl, today Text) Text
+    md = report_markdown(c, today)
+    title = markdown.title(md).or("Report")
+    "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>" + html.escape(title) + "</title></head>\n<body>\n" + markdown.to_html(md) + "\n</body></html>\n"
+end
+
+rule run(client http.Client, files fs.Files, clock time.Clock, out io.Out, root Text, dest Text) Int fails Text
+    c = crawl(client, root)?
+    today = dates.format_date(dates.from_ms(clock.now_ms, 0).date)
+    files.write(path.join(dest, "items.csv"), items_csv(c.items)).or_err("cannot write items.csv")?
+    files.write(path.join(dest, "items.json"), items_json(c.items)).or_err("cannot write items.json")?
+    files.write(path.join(dest, "report.html"), report_html(c, today)).or_err("cannot write report.html")?
+    out.print(f"{c.items.len} items, {c.failures.len} problems")
+    Pass(c.failures.len)
+end
+
+rule main(sys) fails Text
+    if sys.args.len != 2
+        return Fail("usage: scraper <site root url> <output folder>")
+    end
+    _ = run(sys.http, sys.files, sys.clock, sys.out, sys.args[0], sys.args[1])?
+end

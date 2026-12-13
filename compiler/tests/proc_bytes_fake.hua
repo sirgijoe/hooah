@@ -1,0 +1,40 @@
+// proc_bytes_fake.hua: `proc.Result` has `.stdout_bytes` (every byte the program wrote, exact) next to `.stdout` (the same output
+// as Text, cut at the first NUL byte). proc.fake({cmd: output}) takes Text or Bytes output. The real runner keeps every byte too
+// (rv_faults/proc_bytes_real.hua).
+use proc
+
+rule _bin() Bytes
+    Bytes([0, 1, 255, 0, 65]).or(Bytes(""))
+end
+
+rule _run_len(r proc.Runner, cmd Text) Int
+    when r.run(cmd)
+        Pass(x) => x.stdout_bytes.len
+        Fail(_) => -1
+    end
+end
+
+rule _run_out(r proc.Runner, cmd Text) Text
+    when r.run(cmd)
+        Pass(x) => x.stdout
+        Fail(_) => "fail"
+    end
+end
+
+>> _run_len(proc.fake({"emit": _bin()}), "emit") == 5
+>> _run_out(proc.fake({"emit": _bin()}), "emit") == ""
+>> _run_len(proc.fake({"say": "héllo"}), "say") == 6
+>> _run_out(proc.fake({"say": "hello"}), "say") == "hello"
+
+rule _args_bytes(r proc.Runner) Bool
+    when r.run_args("emit", ["a", "b"], 0)
+        Pass(x) => x.stdout_bytes == _bin() and x.ok and x.code == 0
+        Fail(_) => false
+    end
+end
+
+>> _args_bytes(proc.fake({"emit a b": _bin()}))
+
+rule main(sys)
+    sys.print("proc bytes fake ok")
+end

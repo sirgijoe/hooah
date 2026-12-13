@@ -1,0 +1,19 @@
+// B15: Text(Float), f-strings, out.print and json.emit all write the shortest text that reads back as the same Float.
+>> Text(0.1 + 0.2) == "0.30000000000000004"
+>> Text(0.1) == "0.1"
+>> Text(2.5) == "2.5"
+>> Text(3.0) == "3.0"
+>> f"{0.1 + 0.2}" == json.emit(0.1 + 0.2)
+rule _same(x Float) Bool
+    Text(x) == json.emit(x)
+end
+
+>> _same(1.0 / 3.0)
+>> _same(100.0 * 1.1)
+>> _same(0.000001)
+>> _same(123456789.123456789)
+>> Float(Text(1.0 / 3.0)).or(0.0) == 1.0 / 3.0
+
+rule main(sys)
+    sys.print(Text(0.1 + 0.2))
+end

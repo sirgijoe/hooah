@@ -1,0 +1,4 @@
+// demo_part: an internal part of the demo plugin.
+rule bang(s Text) Text
+    s + "!"
+end

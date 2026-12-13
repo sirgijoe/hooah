@@ -1,0 +1,8 @@
+// must be rejected: an unknown net method and an argument of the wrong type (read takes Int, Int, Int)
+use net
+rule main(sys)
+    n = sys.net
+    x = n.listn("a:1")
+    c = n.read(1, "x", 5)
+    sys.print("hi")
+end

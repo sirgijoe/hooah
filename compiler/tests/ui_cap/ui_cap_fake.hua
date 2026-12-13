@@ -1,0 +1,53 @@
+// ui is a capability: `sys.ui` (type ui.Ui) in main, handed to helper rules as a parameter; ui.fake(screens) is the in-memory fake
+// that tests use (any OS, no window opens). Before this the calls were module functions (ui.rect(...)) with ambient authority.
+use ui
+
+rule _paint(u ui.Ui) Int
+    u.clear(0)
+    u.rect(1, 2, 3, 4, 255)
+    u.present()
+    u.mods()
+end
+
+>> _paint(ui.fake([0, 0, 800, 600])) == 0
+
+rule _clip(u ui.Ui) Text
+    ok = u.clip_set("hello")
+    if not ok
+        return "no clipboard"
+    end
+    u.clip_get()
+end
+
+>> _clip(ui.fake([])) == "hello"
+
+rule _events(u ui.Ui) Text
+    u.fake_event("key:a")
+    u.fake_event("click:3,4")
+    a = u.step(0)
+    b = u.step(0)
+    c = u.step(0)
+    f"{a}|{b}|{c}"
+end
+
+>> _events(ui.fake([])) == "key:a|click:3,4|"
+
+// two fakes are separate values; the window state is the program's one fake screen set
+rule _screens() Text
+    u = ui.fake([0, 0, 1920, 1040, 1920, 0, 1280, 1024])
+    u.screens().join(",")
+end
+
+>> _screens() == "0,0,1920,1040,1920,0,1280,1024"
+
+rule _text() Int
+    u = ui.fake([])
+    u.text_width("abc", 14, false)
+end
+
+>> _text() > 0
+
+rule main(sys)
+    u = sys.ui
+    sys.print(f"ui capability ok {u.mods()}")
+end

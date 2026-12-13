@@ -1,0 +1,11 @@
+// demo: a test plugin whose rule takes the net capability without listing "net" in needs (must be rejected).
+use demo_part
+
+rule shout(w Text) Text
+    demo_part.bang(w.upper)
+end
+
+rule serve_once(n net.Net, addr Text) Int fails net.Error
+    ls = n.listen(addr)?
+    Pass(ls)
+end

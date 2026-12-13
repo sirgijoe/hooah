@@ -1,0 +1,5 @@
+// the error is a gzip.Error, not Text
+rule f(b Bytes) Bytes fails Text
+    x = gzip.unpack(b, 100)?
+    Pass(x)
+end

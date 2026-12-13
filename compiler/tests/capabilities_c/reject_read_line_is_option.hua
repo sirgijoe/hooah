@@ -1,0 +1,10 @@
+// must be rejected: read_line gives Text? (Absent at the end), not Text
+rule show(t Text) Text
+    t
+end
+
+rule main(sys)
+    r = sys.proc
+    id = r.start("x", [], "")
+    sys.print(show(r.read_line(id)))
+end

@@ -1,0 +1,78 @@
+// Tests for the scraper on http.fake and fs.fake. Run: ./hua.sh test examples/reference/02-scraper/tests.hua
+use scraper
+
+INDEX = "<html><body><h1>Shop</h1><ul><li><a href=\"/item/1\">One</a><li><a href=\"/item/2\">Two</a><li><a href=\"/item/3\">Three</a><li><a href=\"/item/2\">Two again</a><li><a href=\"/about\">About</a></ul></body></html>"
+ITEM1 = "<html><body><h1>Blue mug</h1><span class=\"price\">$12.50</span></body></html>"
+ITEM2 = "<html><body><h1>Tea &amp; cup</h1><p>nice<span class=\"price\"> $1,020.05 </span></body></html>"
+ITEM3 = "<html><body><h1>Mystery</h1><span class=\"price\">ask us</span></body></html>"
+
+rule _site() http.Client
+    http.fake({"https://shop.test/": INDEX, "https://shop.test/item/1": ITEM1, "https://shop.test/item/2": ITEM2, "https://shop.test/item/3": ITEM3})
+end
+
+rule _summary() Text
+    when scraper.crawl(_site(), "https://shop.test")
+        Pass(c) => f"{c.items.len} items, {c.failures.len} failures: {c.items.map(_name).join("|")} / {c.failures.map(_fail_text).join("|")}"
+        Fail(e) => "error " + e
+    end
+end
+
+rule _name(i scraper.Item) Text
+    f"{i.name}={i.price_cents}"
+end
+
+rule _fail_text(f scraper.Failure) Text
+    f"{f.url}: {f.why}"
+end
+
+// three links (the repeat and /about are skipped); the bad price is a failure, not a crash
+>> _summary() == "2 items, 1 failures: Blue mug=1250|Tea & cup=102005 / https://shop.test/item/3: Mystery: odd price ask us"
+
+// a site that is down, and a page that is missing
+>> _crawl_error(http.fake({})) == "error unreachable: no fake route matched"
+
+rule _crawl_error(c http.Client) Text
+    when scraper.crawl(c, "https://shop.test")
+        Pass(_) => "ok"
+        Fail(e) => "error " + e
+    end
+end
+
+>> _missing_item() == "1 failures: https://shop.test/item/1: unreachable: no fake route matched"
+
+rule _missing_item() Text
+    c = http.fake({"https://shop.test/": "<a href=\"/item/1\">x</a>"})
+    when scraper.crawl(c, "https://shop.test")
+        Pass(r) => f"{r.failures.len} failures: {r.failures.map(_fail_text).join("|")}"
+        Fail(e) => "error " + e
+    end
+end
+
+// the whole run: three files are written, the report is HTML made from Markdown
+rule _run_files() Text
+    files = fs.fake({"out/.keep": ""})
+    out = io.fake_out()
+    clock = time.fake_clock(1796000000000)
+    when scraper.run(_site(), files, clock, out, "https://shop.test", "out")
+        Fail(e) => return "error " + e
+        Pass(n) => _ = n
+    end
+    csv_txt = files.read("out/items.csv").or("?")
+    json_txt = files.read("out/items.json").or("?")
+    page = files.read("out/report.html").or("?")
+    f"{out.printed.join("|")}\n{csv_txt}{json_txt.contains("\"price_cents\": 102005")}\n{page}"
+end
+
+>> _run_files().starts_with("2 items, 1 problems\nname,price,url\nBlue mug,$12.50,https://shop.test/item/1\n")
+>> _run_files().contains("Tea & cup,$1020.05,https://shop.test/item/2\n")
+>> _run_files().contains("<h1>Price report 2026-")
+>> _run_files().contains("<li><a href=\"https://shop.test/item/1\">Blue mug</a>: $12.50</li>")
+>> _run_files().contains("Tea &amp; cup")
+>> _run_files().contains("<h2>Problems</h2>")
+
+// a report with nothing found still builds
+>> scraper.report_markdown(scraper.Crawl([], []), "2026-01-01") == "# Price report 2026-01-01\n\n0 items, 0 problems.\n"
+
+rule main(sys)
+    sys.print("run with: hua test tests.hua")
+end

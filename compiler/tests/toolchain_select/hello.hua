@@ -1,0 +1,10 @@
+// H1: program built through the compiler hua.sh picks (HUA_CC, bundled zig cc, or an installed compiler).
+>> greet() == "built with the chosen compiler"
+
+rule greet() Text
+    return "built with the chosen compiler"
+end
+
+rule main(sys)
+    sys.print(greet())
+end

@@ -1,37 +1,37 @@
-// ui_window_api.hua: the window calls that need no real window, checked with the fake window (P3-14a, P3-18).
-//   ui.fake(screens)         turn on the fake window: [x, y, w, h, x, y, w, h, ...] = the work area of each screen,
+// ui_window_api.hua: the window calls that need no real window, checked with the fake window (P3-14a, P3-18). u is a ui.Ui: sys.ui in main, ui.fake(screens) in tests.
+//   u = ui.fake(screens)         turn on the fake window: [x, y, w, h, x, y, w, h, ...] = the work area of each screen,
 //                            the main screen first ([] = no screens known). Clipboard, geometry and events become fake.
-//   ui.fake_event(txt)       queue an event that ui.step hands out next (a real window queues "drop:<path>" itself)
-//   ui.clip_get() -> Text    the clipboard text, "" when there is none (also on Linux and macOS)
-//   ui.clip_set(txt) -> Bool same as ui.copy
-//   ui.geometry() -> [Int]   [x, y, w, h, maximized 0 or 1] in screen pixels; [] when no window is open
-//   ui.place(x, y, w, h, maximized Bool) -> Bool   moves and sizes the window, clamped by ui.fit first
-//   ui.screens() -> [Int]    the work areas, 4 integers per screen, main screen first
-//   ui.fit(x, y, w, h) -> [Int]   the rectangle a saved position becomes on the screens now there
+//   ui.fake_event(txt)       queue an event that u.step hands out next (a real window queues "drop:<path>" itself)
+//   u.clip_get() -> Text    the clipboard text, "" when there is none (also on Linux and macOS)
+//   u.clip_set(txt) -> Bool same as u.copy
+//   u.geometry() -> [Int]   [x, y, w, h, maximized 0 or 1] in screen pixels; [] when no window is open
+//   u.place(x, y, w, h, maximized Bool) -> Bool   moves and sizes the window, clamped by ui.fit first
+//   u.screens() -> [Int]    the work areas, 4 integers per screen, main screen first
+//   u.fit(x, y, w, h) -> [Int]   the rectangle a saved position becomes on the screens now there
 // Run on any OS (nothing opens a window): .\hua.cmd test compiler\tests\ui_window_api.hua
 use ui
 
 rule _clip() Text
-    ui.fake([0, 0, 1920, 1040])
-    first = ui.clip_get()
-    ok = ui.clip_set("café line one\nline two")
-    got = ui.clip_get()
-    ok2 = ui.clip_set("")
-    empty = ui.clip_get()
+    u = ui.fake([0, 0, 1920, 1040])
+    first = u.clip_get()
+    ok = u.clip_set("café line one\nline two")
+    got = u.clip_get()
+    ok2 = u.clip_set("")
+    empty = u.clip_get()
     f"[{first}]|{ok}|{got}|{ok2}|[{empty}]"
 end
 
 >> _clip() == "[]|true|café line one\nline two|true|[]"
 
 rule _drops() Text
-    ui.fake([0, 0, 1920, 1040])
-    ui.fake_event("drop:C:\\Users\\x\\a b.txt")
-    ui.fake_event("drop:C:\\Users\\x\\café folder")
-    ui.fake_event("key:ENTER")
-    e1 = ui.step(0)
-    e2 = ui.step(0)
-    e3 = ui.step(0)
-    e4 = ui.step(0)
+    u = ui.fake([0, 0, 1920, 1040])
+    u.fake_event("drop:C:\\Users\\x\\a b.txt")
+    u.fake_event("drop:C:\\Users\\x\\café folder")
+    u.fake_event("key:ENTER")
+    e1 = u.step(0)
+    e2 = u.step(0)
+    e3 = u.step(0)
+    e4 = u.step(0)
     f"{e1}|{e2}|{e3}|[{e4}]"
 end
 
@@ -39,32 +39,32 @@ end
 
 // a full-length path and a drop of 300 files: nothing cut, nothing lost, order kept
 rule _many_drops() Text
-    ui.fake([0, 0, 1920, 1040])
+    u = ui.fake([0, 0, 1920, 1040])
     long = "C:\\" + "d".pad_start(900, "d") + "\\file.txt"
-    ui.fake_event(f"drop:{long}")
+    u.fake_event(f"drop:{long}")
     each i from 0..300
-        ui.fake_event(f"drop:C:\\f{i}.txt")
+        u.fake_event(f"drop:C:\\f{i}.txt")
     end
-    e0 = ui.step(0)
+    e0 = u.step(0)
     same = e0 == f"drop:{long}"
     bad = 0
     each i from 0..300
-        e = ui.step(0)
+        e = u.step(0)
         if e != f"drop:C:\\f{i}.txt"
             bad += 1
         end
     end
-    rest = ui.step(0)
+    rest = u.step(0)
     f"{same}|{bad}|[{rest}]"
 end
 
 >> _many_drops() == "true|0|[]"
 
 rule _geometry() Text
-    ui.fake([0, 0, 1920, 1040])
-    start = ui.geometry()
-    placed = ui.place(50, 60, 900, 700, true)
-    after = ui.geometry()
+    u = ui.fake([0, 0, 1920, 1040])
+    start = u.geometry()
+    placed = u.place(50, 60, 900, 700, true)
+    after = u.geometry()
     f"{start.join(",")}|{placed}|{after.join(",")}"
 end
 
@@ -72,13 +72,13 @@ end
 
 // a saved position that is off every screen comes back, centred on the main screen
 rule _off_screen() Text
-    ui.fake([0, 0, 1920, 1040])
-    a = ui.fit(5000, 4000, 800, 600)
-    b = ui.fit(-3000, 100, 800, 600)
-    c = ui.fit(100, 1020, 800, 600)
-    d = ui.fit(100, -50, 800, 600)
-    ok = ui.place(5000, 4000, 800, 600, false)
-    g = ui.geometry()
+    u = ui.fake([0, 0, 1920, 1040])
+    a = u.fit(5000, 4000, 800, 600)
+    b = u.fit(-3000, 100, 800, 600)
+    c = u.fit(100, 1020, 800, 600)
+    d = u.fit(100, -50, 800, 600)
+    ok = u.place(5000, 4000, 800, 600, false)
+    g = u.geometry()
     f"{a.join(",")}|{b.join(",")}|{c.join(",")}|{d.join(",")}|{ok}|{g.join(",")}"
 end
 
@@ -86,10 +86,10 @@ end
 
 // a position that can be reached stays where it is; a tiny size is raised; too big for the screen is shrunk when moved
 rule _reachable() Text
-    ui.fake([0, 0, 1920, 1040])
-    a = ui.fit(-100, 10, 800, 600)
-    b = ui.fit(200, 200, 10, 10)
-    c = ui.fit(9000, 9000, 4000, 3000)
+    u = ui.fake([0, 0, 1920, 1040])
+    a = u.fit(-100, 10, 800, 600)
+    b = u.fit(200, 200, 10, 10)
+    c = u.fit(9000, 9000, 4000, 3000)
     f"{a.join(",")}|{b.join(",")}|{c.join(",")}"
 end
 
@@ -97,11 +97,11 @@ end
 
 // two screens: the second one counts, and when it is gone a window saved on it is brought back to the main screen
 rule _two_screens() Text
-    ui.fake([0, 0, 1920, 1040, 1920, 0, 1280, 1024])
-    a = ui.fit(2100, 100, 800, 600)
-    s = ui.screens()
-    ui.fake([0, 0, 1920, 1040])
-    b = ui.fit(2100, 100, 800, 600)
+    u = ui.fake([0, 0, 1920, 1040, 1920, 0, 1280, 1024])
+    a = u.fit(2100, 100, 800, 600)
+    s = u.screens()
+    u = ui.fake([0, 0, 1920, 1040])
+    b = u.fit(2100, 100, 800, 600)
     f"{a.join(",")}|{s.join(",")}|{b.join(",")}"
 end
 
@@ -109,9 +109,9 @@ end
 
 // no screens known: nothing is changed
 rule _no_screens() Text
-    ui.fake([Int]())
-    a = ui.fit(5000, 4000, 10, 10)
-    ui.fake([0, 0, 1920, 1040])
+    u = ui.fake([Int]())
+    a = u.fit(5000, 4000, 10, 10)
+    u = ui.fake([0, 0, 1920, 1040])
     a.join(",")
 end
 
@@ -120,15 +120,15 @@ end
 // pointer events (P3-20): "move:x,y" (no button), "drag:x,y" (left button down), "click:x,y" (down), "up:x,y" (released),
 // "leave" (pointer left the window); window pixels, at most about 60 moves a second. The fake feeds them like a window.
 rule _pointer() Text
-    ui.fake([0, 0, 1920, 1040])
-    ui.fake_event("move:10,20")
-    ui.fake_event("click:10,20")
-    ui.fake_event("drag:40,25")
-    ui.fake_event("up:41,25")
-    ui.fake_event("leave")
+    u = ui.fake([0, 0, 1920, 1040])
+    u.fake_event("move:10,20")
+    u.fake_event("click:10,20")
+    u.fake_event("drag:40,25")
+    u.fake_event("up:41,25")
+    u.fake_event("leave")
     got = [Text]()
     each i from 0..6
-        got.add(ui.step(0))
+        got.add(u.step(0))
     end
     got.join("|")
 end
@@ -139,18 +139,18 @@ end
 // 4 alt); ui.fake_mods(n) sets what events fed with ui.fake_event from then on carry; "dclick:x,y" follows the second
 // "click:x,y" of a double-click. Mods are 0 under the fake unless ui.fake_mods set them.
 rule _mods() Text
-    ui.fake([0, 0, 1920, 1040])
-    ui.fake_event("click:5,5")
-    ui.fake_mods(1)
-    ui.fake_event("click:6,6")
-    ui.fake_mods(6)
-    ui.fake_event("dclick:6,6")
-    ui.fake_mods(0)
-    ui.fake_event("up:6,6")
+    u = ui.fake([0, 0, 1920, 1040])
+    u.fake_event("click:5,5")
+    u.fake_mods(1)
+    u.fake_event("click:6,6")
+    u.fake_mods(6)
+    u.fake_event("dclick:6,6")
+    u.fake_mods(0)
+    u.fake_event("up:6,6")
     got = [Text]()
     each i from 0..4
-        ev = ui.step(0)
-        got.add(f"{ev}={ui.mods()}")
+        ev = u.step(0)
+        got.add(f"{ev}={u.mods()}")
     end
     got.join("|")
 end
@@ -159,15 +159,15 @@ end
 
 // right button (P3-20c): "rclick:x,y" is the right button going down, in window pixels, with ui.mods() like click.
 rule _rclick() Text
-    ui.fake([0, 0, 1920, 1040])
-    ui.fake_mods(2)
-    ui.fake_event("rclick:30,40")
-    ui.fake_mods(0)
-    ui.fake_event("rclick:-3,4")
+    u = ui.fake([0, 0, 1920, 1040])
+    u.fake_mods(2)
+    u.fake_event("rclick:30,40")
+    u.fake_mods(0)
+    u.fake_event("rclick:-3,4")
     got = [Text]()
     each i from 0..3
-        ev = ui.step(0)
-        got.add(f"{ev}={ui.mods()}")
+        ev = u.step(0)
+        got.add(f"{ev}={u.mods()}")
     end
     got.join("|")
 end
@@ -179,43 +179,43 @@ end
 // window come through ui.step as "w<id>:<event>" ("w2:click:10,20", "w2:close"); main events are unchanged.
 // Under ui.fake the windows are bookkeeping plus one fake_pixel buffer each.
 rule _wins() Text
-    ui.fake([0, 0, 1920, 1040])
-    a = ui.win_open("out one", 400, 300)
-    b = ui.win_open("out two", 400, 300)
-    bad = ui.win_open("no size", 0, 300)
-    t1 = ui.target(a)
-    ui.draw_text(2, 2, 16, 16777215, 0, false, "A")
-    ui.target(b)
-    px_b = ui.fake_pixel(2, 2)
-    ui.target(a)
-    px_a = ui.fake_pixel(3, 3)
-    t0 = ui.target(0)
-    px_main = ui.fake_pixel(3, 3)
-    t_none = ui.target(99)
-    ui.fake_event("w1:click:5,6")
-    ui.fake_event("w2:rclick:7,8")
-    ui.fake_event("click:1,1")
-    ui.fake_event("w1:close")
+    u = ui.fake([0, 0, 1920, 1040])
+    a = u.win_open("out one", 400, 300)
+    b = u.win_open("out two", 400, 300)
+    bad = u.win_open("no size", 0, 300)
+    t1 = u.target(a)
+    u.draw_text(2, 2, 16, 16777215, 0, false, "A")
+    u.target(b)
+    px_b = u.fake_pixel(2, 2)
+    u.target(a)
+    px_a = u.fake_pixel(3, 3)
+    t0 = u.target(0)
+    px_main = u.fake_pixel(3, 3)
+    t_none = u.target(99)
+    u.fake_event("w1:click:5,6")
+    u.fake_event("w2:rclick:7,8")
+    u.fake_event("click:1,1")
+    u.fake_event("w1:close")
     ev = [Text]()
     each i from 0..4
-        ev.add(ui.step(0))
+        ev.add(u.step(0))
     end
-    ui.win_close(a)
-    after = ui.target(a)
-    again = ui.win_open("three", 10, 10)
+    u.win_close(a)
+    after = u.target(a)
+    again = u.win_open("three", 10, 10)
     f"{a},{b},{bad},{t1},{t0},{t_none},{px_b},{px_a >= 0},{px_main},{after},{again}|{ev.join(",")}"
 end
 
 >> _wins() == "1,2,0,true,true,false,-1,true,-1,false,3|w1:click:5,6,w2:rclick:7,8,click:1,1,w1:close"
 
 rule _wins_limit() Text
-    ui.fake([0, 0, 1920, 1040])
+    u = ui.fake([0, 0, 1920, 1040])
     ids = [Int]()
     each i from 0..9
-        ids.add(ui.win_open("w", 100, 100))
+        ids.add(u.win_open("w", 100, 100))
     end
-    ui.win_close(ids[3])
-    reuse = ui.win_open("w", 100, 100)
+    u.win_close(ids[3])
+    reuse = u.win_open("w", 100, 100)
     ids.join(",") + f"|{reuse}"
 end
 
@@ -223,13 +223,13 @@ end
 
 // a target that was closed falls back to main, and ui.fake starts again from id 1
 rule _wins_closed_target() Text
-    ui.fake([0, 0, 1920, 1040])
-    a = ui.win_open("w", 100, 100)
-    ui.target(a)
-    ui.win_close(a)
-    ok = ui.target(a)
-    ui.fake([0, 0, 1920, 1040])
-    n = ui.win_open("w", 100, 100)
+    u = ui.fake([0, 0, 1920, 1040])
+    a = u.win_open("w", 100, 100)
+    u.target(a)
+    u.win_close(a)
+    ok = u.target(a)
+    u = ui.fake([0, 0, 1920, 1040])
+    n = u.win_open("w", 100, 100)
     f"{ok},{n}"
 end
 
