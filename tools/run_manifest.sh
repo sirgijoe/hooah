@@ -1,7 +1,9 @@
 #!/bin/sh
 # Runs every fixture listed in compiler/tests/MANIFEST.txt with hua.sh and checks the expected outcome.
 #   usage: tools/run_manifest.sh [-j N] [manifest]      (default manifest: compiler/tests/MANIFEST.txt)
-# Manifest lines: "<class> <path relative to the repo root>" (no spaces in paths); blank lines and # lines are ignored.
+# Manifest lines: "<class><TAB><path relative to the repo root>[<TAB><text>]"; blank lines and # lines are ignored.
+#   A line written "<class> <path>" with spaces and no tab is still accepted (paths contain no spaces).
+#   <text> (reject and rejectbuild only) must appear in the diagnostic on stderr; it may contain spaces and quotes, but no tab; trailing blanks are stripped.
 #   pass    must pass `hua.sh test` (its >> examples hold, and it builds and runs)
 #   reject  must be rejected by `hua.sh check`: non-zero exit, no crash, and a diagnostic on stderr
 #   probe   must pass `hua.sh check`; a program to compile that has no >> examples to test
@@ -12,8 +14,11 @@ HUASH="$ROOT/hua.sh"
 SELF="$ROOT/tools/run_manifest.sh"
 cd "$ROOT" || exit 2
 
-if [ "$1" = "--one" ]; then            # worker: --one <class> <path>
-  cls=$2; f=$3
+TAB=$(printf '\t')
+if [ "$1" = "--one" ]; then            # worker: --one "<class><TAB><path>[<TAB><text>]"
+  IFS=$TAB read -r cls f want <<EOF_ONE
+$2
+EOF_ONE
   tmp=$(mktemp "${TMPDIR:-/tmp}/manifest.XXXXXX"); trap 'rm -f "$tmp" "$tmp.err"' EXIT
   case "$cls" in
     pass)
@@ -24,12 +29,14 @@ if [ "$1" = "--one" ]; then            # worker: --one <class> <path>
       if [ $rc -eq 0 ]; then printf 'FAIL reject %s (was accepted)\n' "$f"; exit 1; fi
       if [ $rc -ge 126 ]; then printf 'FAIL reject %s (compiler crashed, exit %s)\n' "$f" "$rc"; exit 1; fi
       if [ ! -s "$tmp.err" ]; then printf 'FAIL reject %s (rejected with no diagnostic)\n' "$f"; exit 1; fi
+      if [ -n "$want" ] && ! grep -Fq -- "$want" "$tmp.err"; then printf 'FAIL reject %s (diagnostic lacks: %s)\n' "$f" "$want"; exit 1; fi
       echo "ok   reject $f"; exit 0 ;;
     rejectbuild)   # must be rejected by `hua.sh build` (rules that only build/run enforce, e.g. a missing main)
       "$HUASH" build "$f" -o "$tmp.bin" >"$tmp" 2>"$tmp.err"; rc=$?; rm -f "$tmp.bin"
       if [ $rc -eq 0 ]; then printf 'FAIL rejectbuild %s (was accepted)\n' "$f"; exit 1; fi
       if [ $rc -ge 126 ]; then printf 'FAIL rejectbuild %s (compiler crashed, exit %s)\n' "$f" "$rc"; exit 1; fi
       if [ ! -s "$tmp.err" ]; then printf 'FAIL rejectbuild %s (rejected with no diagnostic)\n' "$f"; exit 1; fi
+      if [ -n "$want" ] && ! grep -Fq -- "$want" "$tmp.err"; then printf 'FAIL rejectbuild %s (diagnostic lacks: %s)\n' "$f" "$want"; exit 1; fi
       echo "ok   rejectbuild $f"; exit 0 ;;
     probe)
       if "$HUASH" check "$f" >"$tmp" 2>&1; then echo "ok   probe  $f"; exit 0; fi
@@ -43,21 +50,23 @@ if [ "$1" = "-j" ]; then JOBS=$2; shift 2; fi
 MANIFEST=${1:-$ROOT/compiler/tests/MANIFEST.txt}
 [ -f "$MANIFEST" ] || { echo "run_manifest: no manifest at $MANIFEST" >&2; exit 2; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/manifest.XXXXXX"); trap 'rm -rf "$T"' EXIT
-tr -d '\r' <"$MANIFEST" | grep -v '^[[:space:]]*\(#\|$\)' | sed 's/[[:space:]]*$//' >"$T/list"
+# Normalise to "<class><TAB><path>[<TAB><text>]": only the whitespace after the class becomes a tab.
+tr -d '\r' <"$MANIFEST" | grep -v '^[[:space:]]*\(#\|$\)' | sed 's/[[:space:]]*$//' | sed 's/^[[:space:]]*//' | sed "s/^\([a-z]*\)[[:space:]][[:space:]]*/\1$TAB/" >"$T/list"
 
 bad=0
-while read -r cls f; do
+while IFS=$TAB read -r cls f want; do
   case "$cls" in pass|reject|rejectbuild|probe) ;; *) echo "FAIL bad class '$cls' for $f"; bad=1 ;; esac
   [ -f "$f" ] || { echo "FAIL listed but missing: $f"; bad=1; }
 done <"$T/list"
-find compiler/tests -name '*.hua' | sort >"$T/disk"
-awk '{print $2}' "$T/list" | sort >"$T/listed"
+MDIR=$(dirname "$MANIFEST"); case "$MDIR" in "$ROOT"/*) MDIR=${MDIR#"$ROOT"/} ;; esac   # fixtures live beside their manifest
+find "$MDIR" -name '*.hua' | sed 's|^\./||' | sort >"$T/disk"
+cut -f2 "$T/list" | sort >"$T/listed"
 comm -23 "$T/disk" "$T/listed" | sed 's/^/FAIL not classified in the manifest: /' >"$T/problems"
 uniq -d "$T/listed" | sed 's/^/FAIL listed twice: /' >>"$T/problems"
 if [ -s "$T/problems" ]; then cat "$T/problems"; bad=1; fi
 [ $bad -eq 0 ] || { echo "run_manifest: the manifest is inconsistent"; exit 1; }
 
-xargs -L 1 -P "$JOBS" "$SELF" --one <"$T/list" >"$T/out"
+tr '\n' '\0' <"$T/list" | xargs -0 -n 1 -P "$JOBS" "$SELF" --one >"$T/out"
 sort -k3 "$T/out"
 fails=$(grep -c '^FAIL' "$T/out"); total=$(wc -l <"$T/list" | tr -d ' ')
 got=$(grep -c '^\(ok\|FAIL\)' "$T/out")

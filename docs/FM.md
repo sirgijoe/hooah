@@ -42,6 +42,7 @@
 
 ## FM Containers & Sorting
 - Lists `[T]`: `.len`, `.is_empty`, `.add(x)` (mutates in place), `.pop()`, `.remove_at(i)` -> `T`, `.get(i)` -> `T?`, `.first` / `.last` / `.min` / `.max` -> `T?`, `.sum`, `.unique`, `.reversed`, `.concat(other)`, `.count(x)`, `.index_of(x)` -> `Int?`, `xs[a..b]`, `x in xs`.
+- Per-item rules: `xs.map(rule)` -> list of the rule's results, `xs.keep(rule)` -> the items for which it gives `true`, `xs.any(rule)` -> `Bool`. The rule takes exactly one parameter (the item), cannot be `fails`, and for `keep`/`any` returns `Bool`; write a rule of this file (`xs.map(double)`) or of a module (`xs.map(helper.double)`), never an inline expression.
 - Sorting: `xs.sorted`, `xs.sorted(desc)`, `xs.sorted(.field)`, `xs.sorted(.field, desc)`, `xs.sorted(key_rule)`.
 - Maps `{K: V}`: `{}` or `{K: V}()`, `m[k] = v`, `m[k] += delta`, `m.get(k)` -> `V?`, `m.remove(k)` -> `V?`, `k in m`, `m.keys`, `m.values`.
 - Text helpers: `.trim`, `.trim(chars)`, `.lower`, `.upper` (simple 1-to-1 locale-independent Unicode case mapping for Latin, Greek, and Cyrillic: e.g. `É` <-> `é`, while length-changing/locale-specific forms like `ß` stay `ß`), `.words`, `.words(seps)`, `.lines`, `.chars`, `.split(sep)`, `.replace(a, b)`, `.after(p)`, `.starts_with(p)`, `.ends_with(p)`, `.contains(p)`, `.index_of(p)`, `.pad_start(w, fill)`, `.is_digits`, `.is_letters`, `xs.join(sep)`.

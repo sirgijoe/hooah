@@ -1,0 +1,14 @@
+// A module-qualified rule works too: xs.map(helper.double). Module rules need no `helper.` inside their own file.
+use list_fns_helper
+
+rule _doubled(xs [Int]) [Int]
+    xs.map(list_fns_helper.double)
+end
+
+rule _big(xs [Int]) [Int]
+    xs.keep(list_fns_helper.is_big)
+end
+
+>> _doubled([1, 2, 3]) == [2, 4, 6]
+>> _big([1, 5, 9]) == [5, 9]
+>> [1, 5].any(list_fns_helper.is_big)

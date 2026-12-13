@@ -1,0 +1,6 @@
+// A `use` of a module that is neither built in nor a file beside this one: the error must say "no module".
+use nosuchmod
+
+rule main(sys)
+    sys.print("unreachable")
+end

@@ -1,0 +1,7 @@
+rule double(n Int) Int
+    n * 2
+end
+
+rule is_big(n Int) Bool
+    n > 4
+end

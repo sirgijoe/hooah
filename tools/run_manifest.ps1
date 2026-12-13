@@ -1,5 +1,6 @@
 # Windows twin of tools/run_manifest.sh (written on Linux, NOT run on Windows). Reads compiler\tests\MANIFEST.txt.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_manifest.ps1 [-Manifest path]
+# Manifest lines: "<class><TAB><path>[<TAB><text>]" (a line "<class> <path>" with spaces and no tab is still accepted); <text> must appear in the diagnostic on stderr (reject, rejectbuild).
 # pass = `hua.cmd test` succeeds; reject = `hua.cmd check` fails with a diagnostic and no crash (exit code 1..125; a negative code such as 0xC0000005 is a crash); probe = `hua.cmd check` succeeds.
 param([string]$Manifest = "")
 $ErrorActionPreference = "Stop"
@@ -11,8 +12,11 @@ $entries = @()
 foreach ($line in Get-Content -LiteralPath $Manifest) {
     $t = $line.Trim()
     if ($t -eq "" -or $t.StartsWith("#")) { continue }
-    $p = $t -split "\s+", 2
-    $entries += [pscustomobject]@{ Class = $p[0]; Path = $p[1] }
+    $cls = ($t -split "\s+", 2)[0]
+    $rest = $t.Substring($cls.Length).TrimStart()
+    $p = $rest -split "`t", 2          # tab form: path, then optional text; legacy form has no tab
+    $want = if ($p.Count -gt 1) { $p[1].Trim() } else { "" }
+    $entries += [pscustomobject]@{ Class = $cls; Path = $p[0].Trim(); Want = $want }
 }
 $bad = 0
 foreach ($e in $entries) {
@@ -20,7 +24,9 @@ foreach ($e in $entries) {
     if (-not (Test-Path -LiteralPath $e.Path)) { Write-Host "FAIL listed but missing: $($e.Path)"; $bad = 1 }
 }
 $listed = $entries | ForEach-Object { ($_.Path -replace "\\", "/") }
-foreach ($f in Get-ChildItem -Recurse -Filter *.hua "compiler\tests") {
+$MDir = Split-Path -Parent (Resolve-Path -LiteralPath $Manifest).Path   # fixtures live beside their manifest
+foreach ($f in Get-ChildItem -Recurse -Filter *.hua $MDir) {
+    if (-not $f.FullName.StartsWith($Root + "\")) { continue }
     $rel = ($f.FullName.Substring($Root.Length + 1) -replace "\\", "/")
     if ($listed -notcontains $rel) { Write-Host "FAIL not classified in the manifest: $rel"; $bad = 1 }
 }
@@ -32,13 +38,21 @@ foreach ($e in $entries) {
     $f = $e.Path -replace "/", "\"
     $verb = if ($e.Class -eq "pass") { "test" } elseif ($e.Class -eq "rejectbuild") { "build" } else { "check" }
     $extra = if ($e.Class -eq "rejectbuild") { " -OutExe `"$env:TEMP\manifest_rb.exe`"" } else { "" }
+    $errFile = Join-Path $env:TEMP "manifest_err.txt"
     $out = & cmd /c "`"$Hua`" $verb `"$f`"$extra 2>&1"
     $rc = $LASTEXITCODE
+    $stderrHasWant = $true
+    if ($e.Want -ne "" -and ($e.Class -eq "reject" -or $e.Class -eq "rejectbuild")) {   # the text must be on stderr, so the diagnostic is rerun with stderr alone
+        & cmd /c "`"$Hua`" $verb `"$f`"$extra 2>`"$errFile`" >nul" | Out-Null
+        $errText = [string](Get-Content -Raw -LiteralPath $errFile -ErrorAction SilentlyContinue)
+        $stderrHasWant = $errText.Contains($e.Want)
+        Remove-Item -LiteralPath $errFile -ErrorAction SilentlyContinue
+    }
     $ok = switch ($e.Class) {
         "pass"   { $rc -eq 0 }
         "probe"  { $rc -eq 0 }
-        "rejectbuild" { $rc -gt 0 -and $rc -lt 126 -and (($out | Out-String).Trim() -ne "") }
-        "reject" { $rc -gt 0 -and $rc -lt 126 -and (($out | Out-String).Trim() -ne "") }
+        "rejectbuild" { $rc -gt 0 -and $rc -lt 126 -and (($out | Out-String).Trim() -ne "") -and $stderrHasWant }
+        "reject" { $rc -gt 0 -and $rc -lt 126 -and (($out | Out-String).Trim() -ne "") -and $stderrHasWant }
     }
     if ($ok) { Write-Host "ok   $($e.Class) $($e.Path)" } else { Write-Host "FAIL $($e.Class) $($e.Path) (exit $rc)"; $fails++ }
 }

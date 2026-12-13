@@ -1,0 +1,9 @@
+rule shout(s Text) Text
+    s.upper
+end
+
+rule main(sys)
+    xs = [1, 2]
+    ys = xs.map(shout)
+    sys.print(ys.len)
+end

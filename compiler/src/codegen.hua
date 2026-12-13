@@ -1933,6 +1933,20 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             return f"(hua_pend_push({_emit_expr(ctx, args[0])}), hua_list_remove_at_pend({bp}))"
                         end
                     end
+                    if mname in ["map", "keep", "any"] and args.len == 1
+                        fn_c = ""
+                        when ctx.prog.exprs[args[0]].kind
+                            ast.EIdent(fnm) => fn_c = f"{_cm(ctx.mod_name)}_rule_{fnm}"
+                            ast.EField(fb, fnm) =>
+                                if fb >= 0 and ctx.prog.exprs[fb].ty.starts_with("UserMod:")
+                                    fn_c = f"{_cm(ctx.prog.exprs[fb].ty.after("UserMod:"))}_rule_{fnm}"
+                                end
+                            _ => _ = 0
+                        end
+                        if fn_c != ""
+                            return f"hua_list_{mname}_fn({be}, {fn_c})"
+                        end
+                    end
                     if mname == "sorted"
                         desc_s = "false"
                         kf = ""

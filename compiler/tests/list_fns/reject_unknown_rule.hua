@@ -1,0 +1,5 @@
+rule main(sys)
+    xs = [1, 2]
+    ys = xs.map(nope)
+    sys.print(ys.len)
+end

@@ -1,0 +1,9 @@
+rule add2(a Int, b Int) Int
+    a + b
+end
+
+rule main(sys)
+    xs = [1, 2]
+    ys = xs.map(add2)
+    sys.print(ys.len)
+end

@@ -1,0 +1,14 @@
+rule parse(s Text) Int fails Text
+    n = Int(s)
+    when n
+        Hold(v) => return Pass(v)
+        Absent => return Fail("bad")
+    end
+    Fail("unreachable")
+end
+
+rule main(sys)
+    xs = ["1", "2"]
+    ys = xs.map(parse)
+    sys.print(ys.len)
+end

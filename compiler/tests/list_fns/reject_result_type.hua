@@ -1,0 +1,10 @@
+rule double(n Int) Int
+    n * 2
+end
+
+rule main(sys)
+    xs = [1, 2]
+    ys = xs.map(double)
+    bad = ys[0] + "x"
+    sys.print(bad)
+end

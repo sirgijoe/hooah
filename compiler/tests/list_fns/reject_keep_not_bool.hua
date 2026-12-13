@@ -1,0 +1,9 @@
+rule double(n Int) Int
+    n * 2
+end
+
+rule main(sys)
+    xs = [1, 2]
+    ys = xs.keep(double)
+    sys.print(ys.len)
+end

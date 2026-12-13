@@ -607,3 +607,16 @@ pass compiler/tests/hold_foreign/hold_foreign_main.hua
 probe compiler/tests/hold_foreign/hf_store.hua
 pass compiler/tests/when_long_pattern.hua
 pass compiler/tests/shape_arg_leak.hua
+reject	compiler/tests/plugins/unknown/entry.hua	no module `nosuchmod`
+pass	compiler/tests/list_fns/list_fns.hua
+pass	compiler/tests/list_fns/with_module.hua
+probe	compiler/tests/list_fns/list_fns_helper.hua
+reject	compiler/tests/list_fns/reject_two_params.hua	`.map(add2)` needs a rule that takes exactly 1 parameter
+reject	compiler/tests/list_fns/reject_keep_not_bool.hua	`.keep(double)` needs a rule that returns Bool
+reject	compiler/tests/list_fns/reject_any_not_bool.hua	`.any(label)` needs a rule that returns Bool
+reject	compiler/tests/list_fns/reject_item_type.hua	`.map(shout)` passes each Int to `shout`, which expects Text
+reject	compiler/tests/list_fns/reject_fails_rule.hua	`.map(parse)` needs a rule that cannot fail
+reject	compiler/tests/list_fns/reject_unknown_rule.hua	unknown name `nope`
+reject	compiler/tests/list_fns/reject_variable.hua	`.map(f)` needs a rule name, but `f` is a variable
+reject	compiler/tests/list_fns/reject_no_arg.hua	`.keep(..)` takes one rule name, found 0 arguments
+reject	compiler/tests/list_fns/reject_result_type.hua	cannot join Int and Text

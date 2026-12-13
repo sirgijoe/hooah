@@ -156,7 +156,7 @@ rule _type_compat(got Text, want Text) Bool
             Absent => _ = 0
         end
     end
-    if _is_std_mod(want) or want.starts_with("StdMod:") or want.starts_with("UserMod:")
+    if is_std_mod(want) or want.starts_with("StdMod:") or want.starts_with("UserMod:")
         return true
     end
     if want == "System" and got == "System"
@@ -327,7 +327,7 @@ rule _opt_inner(t Text) Text
     "?"
 end
 
-rule _is_std_mod(name Text) Bool
+rule is_std_mod(name Text) Bool
     name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "jobs", "dialogs"]
 end
 
@@ -820,6 +820,110 @@ rule _check_try_ctx(prog ast.ProgramAst, env Env, inner Int, ln Int) ast.Program
         end
     end
     prog
+end
+
+// `.map(rule)`, `.keep(rule)`, `.any(rule)`: the argument is a rule of this file or `module.rule`.
+rule _fn_arg_rule(prog ast.ProgramAst, env Env, aid Int) ast.RuleDecl?
+    if aid < 0 or aid >= prog.exprs.len
+        return Absent
+    end
+    when prog.exprs[aid].kind
+        ast.EIdent(nm) =>
+            if env.rules.contains(nm)
+                return Hold(env.rules[nm])
+            end
+        ast.EField(sb, mname) =>
+            if sb >= 0 and prog.exprs[sb].ty.starts_with("UserMod:")
+                modn = prog.exprs[sb].ty.after("UserMod:")
+                if env.mods.contains(modn)
+                    each mr from env.mods[modn].rules
+                        if mr.name == mname
+                            return Hold(mr)
+                        end
+                    end
+                end
+            end
+        _ => _ = 0
+    end
+    Absent
+end
+
+rule _fn_arg_name(prog ast.ProgramAst, aid Int) Text
+    name = "rule"
+    when prog.exprs[aid].kind
+        ast.EIdent(nm) => name = nm
+        ast.EField(sb, mname) =>
+            if sb >= 0 and prog.exprs[sb].ty.starts_with("UserMod:")
+                name = f"{prog.exprs[sb].ty.after("UserMod:")}.{mname}"
+            else
+                name = mname
+            end
+        _ => _ = 0
+    end
+    name
+end
+
+rule _fn_ret_text(rd ast.RuleDecl) Text
+    if rd.ret_ty == "" or rd.ret_ty == "Nothing"
+        return "nothing"
+    end
+    rd.ret_ty
+end
+
+rule _check_fn_arg(prog ast.ProgramAst, env Env, ln Int, args [Int], list_ty Text, mname Text) ast.ProgramAst
+    if args.len != 1
+        prog.errors.add(f"line {ln}: `.{mname}(..)` takes one rule name, found {args.len} arguments; write `xs.{mname}(rule_name)`")
+        return prog
+    end
+    aid = args[0]
+    found = _fn_arg_rule(prog, env, aid)
+    when found
+        Hold(rd) =>
+            shown = _fn_arg_name(prog, aid)
+            if rd.params.len != 1
+                prog.errors.add(f"line {ln}: `.{mname}({shown})` needs a rule that takes exactly 1 parameter (the item), but `{shown}` takes {rd.params.len}")
+            else if list_ty.starts_with("[") and _known_ty(list_ty) and not _value_fits(_elem_type(list_ty), rd.params[0].ty)
+                prog.errors.add(f"line {ln}: `.{mname}({shown})` passes each {_elem_type(list_ty)} to `{shown}`, which expects {rd.params[0].ty}")
+            end
+            if rd.err_ty != ""
+                prog.errors.add(f"line {ln}: `.{mname}({shown})` needs a rule that cannot fail, but `{shown}` is `fails {rd.err_ty}`; handle the failure inside the rule with `when`")
+            else if mname != "map" and rd.ret_ty != "Bool"
+                prog.errors.add(f"line {ln}: `.{mname}({shown})` needs a rule that returns Bool, but `{shown}` returns {_fn_ret_text(rd)}")
+            else if mname == "map" and (rd.ret_ty == "" or rd.ret_ty == "Nothing")
+                prog.errors.add(f"line {ln}: `.map({shown})` needs a rule that returns a value, but `{shown}` returns nothing")
+            end
+        Absent =>
+            when prog.exprs[aid].kind
+                ast.EIdent(nm) =>
+                    if env.names.contains(nm) and _known_ty(env.names[nm])
+                        prog.errors.add(f"line {ln}: `.{mname}({nm})` needs a rule name, but `{nm}` is a variable")
+                    end
+                _ =>
+                    prog.errors.add(f"line {ln}: `.{mname}(..)` needs a rule name (a rule of this file or `module.rule`)")
+            end
+    end
+    prog
+end
+
+// The type of `xs.map(rule)` (a list of the rule's results), `xs.keep(rule)` (the same list type) and `xs.any(rule)` (Bool).
+rule _fn_call_type(prog ast.ProgramAst, env Env, args [Int], list_ty Text, mname Text) Text
+    if mname == "any"
+        return "Bool"
+    end
+    if mname == "keep"
+        return list_ty
+    end
+    if args.len == 1
+        found = _fn_arg_rule(prog, env, args[0])
+        when found
+            Hold(rd) =>
+                if rd.ret_ty != "" and rd.ret_ty != "Nothing" and rd.err_ty == ""
+                    return f"[{rd.ret_ty}]"
+                end
+            Absent => _ = 0
+        end
+    end
+    "?"
 end
 
 // `.sorted(key)`: a key rule must exist and take exactly one parameter (the item).
@@ -1662,7 +1766,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             else if env.datas.contains(nm)
                 ty = nm
                 prog.errors.add(f"line {ln}: `{nm}` is a data type, not a value; build one with `{nm}(..)`")
-            else if _is_std_mod(nm)
+            else if is_std_mod(nm)
                 ty = f"StdMod:{nm}"
                 if want != "~base"
                     prog.errors.add(f"line {ln}: `{nm}` is a module, not a value; use `{nm}.name(..)`")
@@ -2022,6 +2126,14 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                 end
                             end
                         end
+                        if not found and want == "~key"
+                            each mr from mp.rules
+                                if mr.name == fname
+                                    ty = mr.ret_ty
+                                    found = true
+                                end
+                            end
+                        end
                         if not found
                             prog.errors.add(f"line {ln}: module `{mname}` has no `{fname}`")
                         end
@@ -2166,8 +2278,11 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 _ => _ = 0
             end
             is_sorted_call = false
+            is_fn_call = false
             when prog.exprs[callee].kind
-                ast.EField(_, sm) => is_sorted_call = sm == "sorted"
+                ast.EField(_, sm) =>
+                    is_sorted_call = sm in ["sorted", "map", "keep", "any"]
+                    is_fn_call = sm in ["map", "keep", "any"]
                 _ => _ = 0
             end
             each a from args
@@ -2175,6 +2290,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 if is_sorted_call
                     when prog.exprs[a].kind
                         ast.EIdent(_) => a_want = "~key"
+                        ast.EField(_, _) =>
+                            if is_fn_call
+                                a_want = "~key"
+                            end
                         _ => _ = 0
                     end
                 end
@@ -2317,6 +2436,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     bt = prog.exprs[base_id].ty
                     if mname == "sorted" and args.len >= 1 and (bt.starts_with("[") or bt == "?")
                         prog = _check_sort_key(prog, env, ln, args[0], bt)
+                    end
+                    if mname in ["map", "keep", "any"] and bt.starts_with("[")
+                        prog = _check_fn_arg(prog, env, ln, args, bt, mname)
                     end
                     if mname in ["or", "ok_or", "or_err"]
                         nr2 = _not_opt_or_result(prog, env, base_id)
@@ -2646,6 +2768,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         else if not _is_opt(bt) and bt != "?" and bt != ""
                             ty = bt
                         end
+                    else if mname in ["map", "keep", "any"] and bt.starts_with("[")
+                        ty = _fn_call_type(prog, env, args, bt, mname)
                     else if mname in ["sorted", "reversed", "reverse", "unique", "concat"] and (bt.starts_with("[") or bt == "Text" or bt == "?")
                         if mname == "sorted" and args.len == 0 and bt.starts_with("[") and not _orderable_elem(_elem_type(bt))
                             prog.errors.add(f"line {ln}: `.sorted` with no key cannot order `{_elem_type(bt)}` items (they would keep their old order); use `.sorted(field)` or `.sorted(rule)`")
