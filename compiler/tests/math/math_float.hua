@@ -1,0 +1,49 @@
+// math_float.hua: math.* on Float (exact values only; inexact results are rounded to fixed digits).
+use math
+
+>> math.pow(2.0, 10.0) == 1024.0
+>> math.pow(2, 3) == 8.0
+>> math.pow(9.0, 0.5) == 3.0
+>> math.sqrt(16.0) == 4.0
+>> math.sqrt(0.0) == 0.0
+>> math.exp(0.0) == 1.0
+>> math.log(1.0) == 0.0
+>> math.log10(1000.0) == 3.0
+>> math.log2(1024.0) == 10.0
+>> math.log2(0.5) == -1.0
+>> math.sin(0.0) == 0.0
+>> math.cos(0.0) == 1.0
+>> math.tan(0.0) == 0.0
+>> math.asin(0.0) == 0.0
+>> math.acos(1.0) == 0.0
+>> math.atan(0.0) == 0.0
+>> math.atan2(0.0, 1.0) == 0.0
+>> math.pi().round(5) == 3.14159
+>> math.e().round(5) == 2.71828
+>> math.sin(math.pi() / 2.0).round(6) == 1.0
+>> math.cos(math.pi()).round(6) == -1.0
+>> math.atan2(1.0, 1.0).round(6) == 0.785398
+>> math.atan(1.0).round(6) == 0.785398
+>> math.exp(1.0).round(5) == 2.71828
+>> math.log(math.e()).round(6) == 1.0
+>> math.asin(1.0).round(6) == 1.570796
+>> math.abs(-2.5) == 2.5
+>> math.abs(2.5) == 2.5
+>> math.abs(-0.0) == 0.0
+>> math.min_f(1.5, -2.0) == -2.0
+>> math.max_f(1.5, -2.0) == 1.5
+>> math.min_f(1, 2.5) == 1.0
+>> math.clamp_f(5.5, 0.0, 1.0) == 1.0
+>> math.clamp_f(-5.5, 0.0, 1.0) == 0.0
+>> math.clamp_f(0.25, 0.0, 1.0) == 0.25
+>> Text(math.pow(2.0, 3.0)) == "8.0"
+
+rule hyp(a Float, b Float) Float
+    math.sqrt(a * a + b * b)
+end
+
+>> hyp(3.0, 4.0) == 5.0
+
+rule main(sys)
+    sys.print("math float ok")
+end

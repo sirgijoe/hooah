@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "dates",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "dates"
+  ],
+  "fm": "FM-dates.md",
+  "fake": "",
+  "files": {
+    "dates.hua": "sha256:e3b71e8777934120d5fe9efb05dc65b12b37f60181f7ded880aaf886644a1329",
+    "FM-dates.md": "sha256:74df2c77e5c5631173349a5669c8b915f9d8e8d7d5ef92713e9621876a9cf8d3"
+  }
+}

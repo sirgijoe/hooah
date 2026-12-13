@@ -642,6 +642,11 @@ pass	compiler/tests/plugins/shipped_tests_inside/shipped/demo/tests/all.hua	3 ex
 # the html plugin (M3): its own tests run against the real plugins/ folder
 pass	plugins/html/tests/all.hua	27 examples: 27 passed
 pass	plugins/html/tests/links.hua	PASS entry: line 13
+# library plugins: dates, markdown (their own tests run against the real plugins/ folder)
+pass	plugins/dates/tests/all.hua	161 examples: 161 passed
+pass	plugins/dates/tests/use_dates.hua	103 examples: 103 passed
+pass	plugins/markdown/tests/all.hua	200 examples: 200 passed
+pass	plugins/markdown/tests/use_markdown.hua	71 examples: 71 passed
 # plugin checker rules (M2b)
 reject	compiler/tests/plugins/plugin_has_main/entry.hua	has a rule named `main`
 reject	compiler/tests/plugins/plugin_needs_missing/entry.hua	needs only []; add "fs" to needs
@@ -829,3 +834,29 @@ reject	compiler/tests/bytes/reject_sorted.hua	`.sorted` with no key cannot order
 probe	compiler/tests/rv_faults/bytes_index_range.hua
 probe	compiler/tests/rv_faults/bytes_slice_range.hua
 probe	compiler/tests/rv_faults/bytes_real_file.hua
+pass	compiler/tests/math/math_float.hua
+pass	compiler/tests/math/math_int.hua
+reject	compiler/tests/miscompile-tests/math/text_arg.hua	argument 1 of `math.sqrt` must be Int or Float, found Text
+reject	compiler/tests/miscompile-tests/math/too_many_args.hua	`math.sqrt` takes
+reject	compiler/tests/miscompile-tests/math/too_few_args.hua	`math.pow` takes
+reject	compiler/tests/miscompile-tests/math/pi_with_arg.hua	`math.pi` takes
+reject	compiler/tests/miscompile-tests/math/abs_int_float.hua	argument 1 of `math.abs_int` must be Int, found Float
+reject	compiler/tests/miscompile-tests/math/min_i_float.hua	argument 2 of `math.min_i` must be Int, found Float
+reject	compiler/tests/miscompile-tests/math/clamp_i_float.hua	argument 3 of `math.clamp_i` must be Int, found Float
+reject	compiler/tests/miscompile-tests/math/floor_result_float.hua	expects Int, found Float
+reject	compiler/tests/miscompile-tests/math/no_such_fn.hua	`math` has no function `cbrt`
+probe	compiler/tests/rv_faults/math_sqrt_neg.hua
+probe	compiler/tests/rv_faults/math_log_zero.hua
+probe	compiler/tests/rv_faults/math_log10_neg.hua
+probe	compiler/tests/rv_faults/math_log2_zero.hua
+probe	compiler/tests/rv_faults/math_asin_range.hua
+probe	compiler/tests/rv_faults/math_acos_range.hua
+probe	compiler/tests/rv_faults/math_pow_nan.hua
+probe	compiler/tests/rv_faults/math_pow_zero_neg.hua
+probe	compiler/tests/rv_faults/math_exp_big.hua
+probe	compiler/tests/rv_faults/math_floor_big.hua
+probe	compiler/tests/rv_faults/math_ceil_big.hua
+probe	compiler/tests/rv_faults/math_round_big.hua
+probe	compiler/tests/rv_faults/math_abs_int_min.hua
+probe	compiler/tests/rv_faults/math_clamp_f_bad.hua
+probe	compiler/tests/rv_faults/math_clamp_i_bad.hua

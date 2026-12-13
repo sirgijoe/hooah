@@ -1,0 +1,4 @@
+use math
+rule main(sys)
+    sys.out.print(Text(math.sqrt(-1.0)))
+end

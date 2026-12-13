@@ -1,0 +1,4 @@
+use math
+rule main(sys)
+    sys.print(Text(math.sqrt("4")))
+end

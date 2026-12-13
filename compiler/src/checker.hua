@@ -364,7 +364,7 @@ rule _opt_inner(t Text) Text
 end
 
 rule is_std_mod(name Text) Bool
-    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "jobs", "dialogs"]
+    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "jobs", "dialogs", "math"]
 end
 
 rule _lookup_data_in_mods(env Env, ty Text) ast.DataDecl?
@@ -1422,6 +1422,32 @@ rule _builtin_sig(kind Text, name Text) Text
         "mod:base64.encode" => return "TY"
         "mod:base64.decode" => return "T"
         "mod:base64.decode_bytes" => return "T"
+        "mod:math.pow" => return "N,N"
+        "mod:math.sqrt" => return "N"
+        "mod:math.exp" => return "N"
+        "mod:math.log" => return "N"
+        "mod:math.log10" => return "N"
+        "mod:math.log2" => return "N"
+        "mod:math.sin" => return "N"
+        "mod:math.cos" => return "N"
+        "mod:math.tan" => return "N"
+        "mod:math.asin" => return "N"
+        "mod:math.acos" => return "N"
+        "mod:math.atan" => return "N"
+        "mod:math.atan2" => return "N,N"
+        "mod:math.floor" => return "N"
+        "mod:math.ceil" => return "N"
+        "mod:math.round" => return "N"
+        "mod:math.abs" => return "N"
+        "mod:math.abs_int" => return "I"
+        "mod:math.min_f" => return "N,N"
+        "mod:math.max_f" => return "N,N"
+        "mod:math.min_i" => return "I,I"
+        "mod:math.max_i" => return "I,I"
+        "mod:math.clamp_f" => return "N,N,N"
+        "mod:math.clamp_i" => return "I,I,I"
+        "mod:math.pi" => return "-"
+        "mod:math.e" => return "-"
         _ => _ = 0
     end
     ""
@@ -3078,6 +3104,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text?"
                     else if bt == "StdMod:base64" and mname == "decode_bytes"
                         ty = "Bytes?"
+                    else if bt == "StdMod:math" and mname in ["pow", "sqrt", "exp", "log", "log10", "log2", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "min_f", "max_f", "clamp_f", "pi", "e"]
+                        ty = "Float"
+                    else if bt == "StdMod:math" and mname in ["floor", "ceil", "round", "abs_int", "min_i", "max_i", "clamp_i"]
+                        ty = "Int"
+                    else if bt == "StdMod:math"
+                        prog.errors.add(f"line {ln}: `math` has no function `{mname}`; see FM.md for the list")
                     else if bt == "StdMod:regex"
                         if mname == "matches"
                             ty = "Bool!regex.Error"

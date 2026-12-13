@@ -1,0 +1,221 @@
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/markdown/tests/all.hua  (also runs the examples inside markdown.hua)
+use markdown
+use rand
+
+rule _h(s Text) Text
+    markdown.to_html(s)
+end
+
+rule _rep(s Text, n Int) Text
+    parts = [Text]()
+    each i from 0..n
+        parts.add(s)
+    end
+    parts.join("")
+end
+
+// headings
+>> _h("# One") == "<h1>One</h1>"
+>> _h("###### Six") == "<h6>Six</h6>"
+>> _h("####### Seven") == "<p>####### Seven</p>"
+>> _h("#NoSpace") == "<p>#NoSpace</p>"
+>> _h("## Closed ##") == "<h2>Closed</h2>"
+>> _h("# *em* `c`") == "<h1><em>em</em> <code>c</code></h1>"
+>> _h("Title\n=====") == "<h1>Title</h1>"
+>> _h("Sub\n---") == "<h2>Sub</h2>"
+>> _h("Two\nlines\n===") == "<h1>Two\nlines</h1>"
+
+// paragraphs and breaks
+>> _h("a\n\nb") == "<p>a</p>\n<p>b</p>"
+>> _h("a\nb") == "<p>a\nb</p>"
+>> _h("a  \nb") == "<p>a<br />\nb</p>"
+>> _h("a\\\nb") == "<p>a<br />\nb</p>"
+>> _h("a \nb") == "<p>a\nb</p>"
+>> _h("\n\n  \n") == ""
+
+// emphasis
+>> _h("*a* _b_") == "<p><em>a</em> <em>b</em></p>"
+>> _h("**a** __b__") == "<p><strong>a</strong> <strong>b</strong></p>"
+>> _h("***a***") == "<p><em><strong>a</strong></em></p>"
+>> _h("snake_case_name") == "<p>snake_case_name</p>"
+>> _h("2 * 3 * 4") == "<p>2 * 3 * 4</p>"
+>> _h("*unterminated") == "<p>*unterminated</p>"
+>> _h("**a *b") == "<p>**a *b</p>"
+>> _h("foo*bar*baz") == "<p>foo<em>bar</em>baz</p>"
+>> _h("**a*b*c**") == "<p><strong>a<em>b</em>c</strong></p>"
+
+// code
+>> _h("`a<b`") == "<p><code>a&lt;b</code></p>"
+>> _h("``a ` b``") == "<p><code>a ` b</code></p>"
+>> _h("`open") == "<p>`open</p>"
+>> _h("`` ` ``") == "<p><code>`</code></p>"
+>> _h("```\nx < y\n```") == "<pre><code>x &lt; y\n</code></pre>"
+>> _h("```rust\nfn f() {}\n```") == "<pre><code class=\"language-rust\">fn f() {}\n</code></pre>"
+>> _h("~~~py\nx\n~~~") == "<pre><code class=\"language-py\">x\n</code></pre>"
+>> _h("```\nunclosed") == "<pre><code>unclosed\n</code></pre>"
+>> _h("```\n```") == "<pre><code></code></pre>"
+>> _h("````\n```\n````") == "<pre><code>```\n</code></pre>"
+>> _h("    a\n    b") == "<pre><code>a\nb\n</code></pre>"
+>> _h("    a\n\n    b") == "<pre><code>a\n\nb\n</code></pre>"
+>> _h("```\n# not heading\n- not list\n```") == "<pre><code># not heading\n- not list\n</code></pre>"
+
+// quotes
+>> _h("> a") == "<blockquote>\n<p>a</p>\n</blockquote>"
+>> _h("> a\n> b") == "<blockquote>\n<p>a\nb</p>\n</blockquote>"
+>> _h("> a\nlazy") == "<blockquote>\n<p>a\nlazy</p>\n</blockquote>"
+>> _h("> > in") == "<blockquote>\n<blockquote>\n<p>in</p>\n</blockquote>\n</blockquote>"
+>> _h("> # h\n> text") == "<blockquote>\n<h1>h</h1>\n<p>text</p>\n</blockquote>"
+>> _h(">") == "<blockquote>\n</blockquote>"
+
+// lists
+>> _h("- a\n- b") == "<ul>\n<li>a</li>\n<li>b</li>\n</ul>"
+>> _h("* a\n* b") == "<ul>\n<li>a</li>\n<li>b</li>\n</ul>"
+>> _h("+ a") == "<ul>\n<li>a</li>\n</ul>"
+>> _h("- a\n* b") == "<ul>\n<li>a</li>\n</ul>\n<ul>\n<li>b</li>\n</ul>"
+>> _h("1. a\n2. b") == "<ol>\n<li>a</li>\n<li>b</li>\n</ol>"
+>> _h("3. a\n4. b") == "<ol start=\"3\">\n<li>a</li>\n<li>b</li>\n</ol>"
+>> _h("1) a\n2) b") == "<ol>\n<li>a</li>\n<li>b</li>\n</ol>"
+>> _h("- a\n  - b\n  - c\n- d") == "<ul>\n<li>a\n<ul>\n<li>b</li>\n<li>c</li>\n</ul>\n</li>\n<li>d</li>\n</ul>"
+>> _h("- a\n\n- b") == "<ul>\n<li>\n<p>a</p>\n</li>\n<li>\n<p>b</p>\n</li>\n</ul>"
+>> _h("- a\n\n  b") == "<ul>\n<li>\n<p>a</p>\n<p>b</p>\n</li>\n</ul>"
+>> _h("1. a\n   - b") == "<ol>\n<li>a\n<ul>\n<li>b</li>\n</ul>\n</li>\n</ol>"
+>> _h("- a\n  ```\n  c\n  ```") == "<ul>\n<li>a\n<pre><code>c\n</code></pre>\n</li>\n</ul>"
+>> _h("- *a* **b**") == "<ul>\n<li><em>a</em> <strong>b</strong></li>\n</ul>"
+>> _h("text\n- item") == "<p>text</p>\n<ul>\n<li>item</li>\n</ul>"
+>> _h("- a\n  lazy\ncont") == "<ul>\n<li>a\nlazy\ncont</li>\n</ul>"
+>> _h("-a") == "<p>-a</p>"
+>> _h("> - a\n> - b") == "<blockquote>\n<ul>\n<li>a</li>\n<li>b</li>\n</ul>\n</blockquote>"
+
+// thematic breaks
+>> _h("---") == "<hr />"
+>> _h("***") == "<hr />"
+>> _h("___") == "<hr />"
+>> _h("- - -") == "<hr />"
+>> _h("a\n\n---\n\nb") == "<p>a</p>\n<hr />\n<p>b</p>"
+>> _h("--") == "<p>--</p>"
+
+// links and images
+>> _h("[t](/p)") == "<p><a href=\"/p\">t</a></p>"
+>> _h("[t](http://x.org \"Ti\")") == "<p><a href=\"http://x.org\" title=\"Ti\">t</a></p>"
+>> _h("[t](#frag)") == "<p><a href=\"#frag\">t</a></p>"
+>> _h("[t](mailto:a@b.c)") == "<p><a href=\"mailto:a@b.c\">t</a></p>"
+>> _h("[*e*](/p)") == "<p><a href=\"/p\"><em>e</em></a></p>"
+>> _h("![alt](/i.png)") == "<p><img src=\"/i.png\" alt=\"alt\" /></p>"
+>> _h("![alt](/i.png \"T\")") == "<p><img src=\"/i.png\" alt=\"alt\" title=\"T\" /></p>"
+>> _h("<https://x.org/a?b=1&c=2>") == "<p><a href=\"https://x.org/a?b=1&amp;c=2\">https://x.org/a?b=1&amp;c=2</a></p>"
+>> _h("<me@x.org>") == "<p><a href=\"mailto:me@x.org\">me@x.org</a></p>"
+>> _h("[a](/u(1))") == "<p><a href=\"/u(1)\">a</a></p>"
+>> _h("[a](<b c>)") == "<p><a href=\"b%20c\">a</a></p>"
+>> _h("[open") == "<p>[open</p>"
+>> _h("[a]( )") == "<p><a href=\"\">a</a></p>"
+>> _h("[a](/x \"unclosed)") == "<p>[a](/x &quot;unclosed)</p>"
+
+// escapes and malicious input
+>> _h("\\*not em\\*") == "<p>*not em*</p>"
+>> _h("a \\q b") == "<p>a \\q b</p>"
+>> _h("<script>alert(1)</script>") == "<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>"
+>> _h("<div onclick=\"x\">a</div>") == "<p>&lt;div onclick=&quot;x&quot;&gt;a&lt;/div&gt;</p>"
+>> _h("a & b") == "<p>a &amp; b</p>"
+>> _h("<!-- c -->") == "<p>&lt;!-- c --&gt;</p>"
+>> _h("[x](javascript:alert(1))") == "<p>x</p>"
+>> _h("[x](JAVASCRIPT:alert(1))") == "<p>x</p>"
+>> _h("[x](  javascript:alert(1))") == "<p>x</p>"
+>> _h("[x](java\tscript:alert(1))") == "<p>[x](java    script:alert(1))</p>"
+>> _h("[x](vbscript:y)") == "<p>x</p>"
+>> _h("[x](data:text/html;base64,AAAA)") == "<p>x</p>"
+>> _h("![x](javascript:alert(1))") == "<p>x</p>"
+>> _h("<javascript:alert(1)>") == "<p>&lt;javascript:alert(1)&gt;</p>"
+>> _h("[<b>x</b>](/a\"onmouseover=\"y)") == "<p><a href=\"/a&quot;onmouseover=&quot;y\">&lt;b&gt;x&lt;/b&gt;</a></p>"
+>> _h("![\"><script>](/i.png)") == "<p><img src=\"/i.png\" alt=\"&quot;&gt;&lt;script&gt;\" /></p>"
+>> _h("```\"><script>\n</script>\n```") == "<pre><code class=\"language-&quot;&gt;&lt;script&gt;\">&lt;/script&gt;\n</code></pre>"
+>> _h("␤") == ""
+
+// line endings
+>> _h("a\r\nb\r\n\r\nc") == "<p>a\nb</p>\n<p>c</p>"
+>> _h("# t\r\n- a\r\n- b\r\n") == "<h1>t</h1>\n<ul>\n<li>a</li>\n<li>b</li>\n</ul>"
+>> _h("a\rb") == "<p>a\nb</p>"
+>> _h("") == ""
+>> _h("   ") == ""
+
+// public helpers
+>> markdown.title("# Doc *Title*\n\ntext") == Hold("Doc Title")
+>> markdown.title("para\n\n## Second") == Hold("Second")
+>> markdown.title("no headings here") == Absent
+>> markdown.title("```\n# in code\n```") == Absent
+>> markdown.to_text("# H\n\n- a\n- b\n\n> q") == "H\na\nb\nq"
+>> markdown.to_text("**bold** <b>raw</b>") == "bold <b>raw</b>"
+>> markdown.to_text("![pic](/i.png) and [l](https://x.org)") == "pic and l"
+>> markdown.front_matter("---\ntitle: My Post\ndate: 2026-12-13\n---\n# Hi") == {"title": "My Post", "date": "2026-12-13"}
+>> markdown.front_matter("---\r\na: 1\r\n---\r\nx") == {"a": "1"}
+>> markdown.front_matter("---\na: 'q'\n---") == {"a": "q"}
+>> markdown.front_matter("# Hi\n---\na: 1\n---").is_empty
+>> markdown.body("---\ntitle: T\n---\n# Hi\n\ntext") == "# Hi\n\ntext"
+>> markdown.body("---\ntitle: T\n---\n") == ""
+>> markdown.body("---\nnever closed") == "---\nnever closed"
+
+// size, depth, and never faulting
+rule _long_line() Bool
+    s = _rep("word *em* `c` [l](/u) ", 3000)
+    out = markdown.to_html(s)
+    out.starts_with("<p>word <em>em</em> <code>c</code> <a href=\"/u\">l</a> ")
+end
+
+>> _long_line()
+
+rule _deep_quote(n Int) Bool
+    out = markdown.to_html(_rep("> ", n) + "deep")
+    out.contains("deep") and out.starts_with("<blockquote>")
+end
+
+>> _deep_quote(50)
+>> _deep_quote(500)
+
+rule _deep_list(n Int) Bool
+    lines = [Text]()
+    each i from 0..n
+        lines.add(_rep("  ", i) + "- item" + Text(i))
+    end
+    out = markdown.to_html(lines.join("\n"))
+    out.contains("item" + Text(n - 1)) and out.starts_with("<ul>")
+end
+
+>> _deep_list(50)
+>> _deep_list(300)
+
+rule _deep_emphasis(n Int) Bool
+    out = markdown.to_html(_rep("*a ", n) + "x" + _rep("* ", n))
+    out.starts_with("<p>")
+end
+
+>> _deep_emphasis(50)
+>> _deep_emphasis(2000)
+
+>> markdown.to_html(_rep("[", 3000)).starts_with("<p>[[[")
+>> markdown.to_html(_rep("`a", 3000)).starts_with("<p><code>a</code>a<code>a</code>")
+>> markdown.to_html(_rep("_a*", 2000)).starts_with("<p>")
+>> markdown.to_html(_rep("a  \n", 500)).contains("<br />")
+
+rule _fuzz(seed Int, rounds Int) Bool
+    r = rand.fake(seed)
+    syms = ["*", "_", "`", "[", "]", "(", ")", "!", "<", ">", "\\", "\n", "\r\n", " ", "#", "-", "+", "1.", "2)", "~~~", "```", "a", "  ", "\"", "&", ":", "http", "javascript:", "    ", "=", "---", "\t", "ü"]
+    each t from 0..rounds
+        parts = [Text]()
+        each q from 0..80
+            parts.add(r.pick(syms).or(""))
+        end
+        z = parts.join("")
+        h = markdown.to_html(z)
+        x = markdown.to_text(z)
+        y = markdown.title(z)
+        f = markdown.front_matter(z)
+        b = markdown.body(z)
+        if h.contains("<script") or h.contains("href=\"javascript")
+            return false
+        end
+    end
+    true
+end
+
+>> _fuzz(1, 150)
+>> _fuzz(2, 150)
+>> _fuzz(12345, 150)

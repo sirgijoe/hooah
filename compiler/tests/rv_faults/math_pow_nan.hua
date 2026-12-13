@@ -1,0 +1,4 @@
+use math
+rule main(sys)
+    sys.out.print(Text(math.pow(-8.0, 0.5)))
+end

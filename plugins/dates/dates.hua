@@ -1,0 +1,505 @@
+// dates: calendar dates and times of day without a time-zone database. Pure: no capability needed.
+// Proleptic Gregorian calendar (Howard Hinnant's civil-from-days algorithms), exact for every year.
+// A DateTime carries a fixed UTC offset in minutes; named zones and daylight saving are not known here.
+
+data Date
+    year Int
+    month Int
+    day Int
+end
+
+data DateTime
+    date Date
+    hour Int
+    minute Int
+    second Int
+    offset_min Int
+end
+
+choice Error
+    BadFormat(text Text)
+    OutOfRange(what Text)
+end
+
+// ---- integer helpers -----------------------------------------------------------------------------------
+
+// Euclidean modulo: result is always 0..b-1 for b > 0.
+rule _emod(a Int, b Int) Int
+    ((a % b) + b) % b
+end
+
+// Floor division for b > 0.
+rule _fdiv(a Int, b Int) Int
+    (a - _emod(a, b)) div b
+end
+
+rule _pad(n Int, w Int) Text
+    Text(n).pad_start(w, "0")
+end
+
+// ---- calendar basics -----------------------------------------------------------------------------------
+
+>> is_leap(2000) == true
+>> is_leap(1900) == false
+>> is_leap(2024) == true
+>> is_leap(2026) == false
+>> is_leap(0) == true
+>> is_leap(-4) == true
+>> is_leap(-1) == false
+rule is_leap(year Int) Bool
+    if _emod(year, 400) == 0
+        return true
+    end
+    if _emod(year, 100) == 0
+        return false
+    end
+    _emod(year, 4) == 0
+end
+
+// Days in a month (1..12); any other month gives 0.
+>> days_in_month(2024, 2) == 29
+>> days_in_month(1900, 2) == 28
+>> days_in_month(2026, 12) == 31
+>> days_in_month(2026, 4) == 30
+>> days_in_month(2026, 13) == 0
+rule days_in_month(year Int, month Int) Int
+    if month < 1 or month > 12
+        return 0
+    end
+    if month == 2
+        if is_leap(year)
+            return 29
+        end
+        return 28
+    end
+    if month in [4, 6, 9, 11]
+        return 30
+    end
+    31
+end
+
+// Days since 1970-01-01 (negative before it). The date is not validated.
+>> to_days(Date(1970, 1, 1)) == 0
+>> to_days(Date(1970, 1, 2)) == 1
+>> to_days(Date(1969, 12, 31)) == -1
+>> to_days(Date(2000, 3, 1)) == 11017
+>> to_days(Date(2026, 12, 13)) == 20800
+>> to_days(Date(1, 1, 1)) == -719162
+rule to_days(d Date) Int
+    y = d.year
+    if d.month <= 2
+        y = y - 1
+    end
+    era = _fdiv(y, 400)
+    yoe = y - era * 400
+    mp = d.month - 3
+    if d.month <= 2
+        mp = d.month + 9
+    end
+    doy = (153 * mp + 2) div 5 + d.day - 1
+    doe = yoe * 365 + yoe div 4 - yoe div 100 + doy
+    era * 146097 + doe - 719468
+end
+
+>> from_days(0) == Date(1970, 1, 1)
+>> from_days(-1) == Date(1969, 12, 31)
+>> from_days(11017) == Date(2000, 3, 1)
+>> from_days(11016) == Date(2000, 2, 29)
+>> from_days(-719162) == Date(1, 1, 1)
+>> from_days(-719528) == Date(0, 1, 1)
+rule from_days(n Int) Date
+    z = n + 719468
+    era = _fdiv(z, 146097)
+    doe = z - era * 146097
+    yoe = (doe - doe div 1460 + doe div 36524 - doe div 146096) div 365
+    y = yoe + era * 400
+    doy = doe - (365 * yoe + yoe div 4 - yoe div 100)
+    mp = (5 * doy + 2) div 153
+    day = doy - (153 * mp + 2) div 5 + 1
+    month = mp + 3
+    if mp >= 10
+        month = mp - 9
+    end
+    if month <= 2
+        y = y + 1
+    end
+    Date(y, month, day)
+end
+
+>> add_days(Date(2026, 12, 31), 1) == Date(2027, 1, 1)
+>> add_days(Date(2024, 2, 28), 1) == Date(2024, 2, 29)
+>> add_days(Date(2023, 2, 28), 1) == Date(2023, 3, 1)
+>> add_days(Date(2000, 1, 1), -1) == Date(1999, 12, 31)
+>> add_days(Date(1970, 1, 1), -365) == Date(1969, 1, 1)
+rule add_days(d Date, n Int) Date
+    from_days(to_days(d) + n)
+end
+
+// Add months; the day is clamped to the end of a shorter month (Jan 31 + 1 month = Feb 28/29).
+>> add_months(Date(2026, 1, 31), 1) == Date(2026, 2, 28)
+>> add_months(Date(2024, 1, 31), 1) == Date(2024, 2, 29)
+>> add_months(Date(2026, 12, 15), 1) == Date(2027, 1, 15)
+>> add_months(Date(2026, 1, 15), -1) == Date(2025, 12, 15)
+>> add_months(Date(2026, 3, 31), -1) == Date(2026, 2, 28)
+>> add_months(Date(2026, 5, 10), 24) == Date(2028, 5, 10)
+rule add_months(d Date, n Int) Date
+    total = d.year * 12 + (d.month - 1) + n
+    y = _fdiv(total, 12)
+    m = _emod(total, 12) + 1
+    dim = days_in_month(y, m)
+    day = d.day
+    if day > dim
+        day = dim
+    end
+    Date(y, m, day)
+end
+
+// Add years; Feb 29 becomes Feb 28 in a non-leap target year.
+>> add_years(Date(2024, 2, 29), 1) == Date(2025, 2, 28)
+>> add_years(Date(2024, 2, 29), 4) == Date(2028, 2, 29)
+>> add_years(Date(2026, 6, 1), -26) == Date(2000, 6, 1)
+rule add_years(d Date, n Int) Date
+    add_months(d, n * 12)
+end
+
+// b minus a, in days.
+>> diff_days(Date(2026, 1, 1), Date(2026, 12, 13)) == 346
+>> diff_days(Date(2026, 12, 13), Date(2026, 1, 1)) == -346
+>> diff_days(Date(1999, 12, 31), Date(2000, 1, 1)) == 1
+>> diff_days(Date(1900, 2, 28), Date(1900, 3, 1)) == 1
+rule diff_days(a Date, b Date) Int
+    to_days(b) - to_days(a)
+end
+
+// 0 = Monday .. 6 = Sunday.
+>> weekday(Date(1970, 1, 1)) == 3
+>> weekday(Date(2000, 2, 29)) == 1
+>> weekday(Date(2026, 12, 13)) == 6
+>> weekday(Date(1969, 12, 31)) == 2
+>> weekday(Date(1900, 1, 1)) == 0
+rule weekday(d Date) Int
+    _emod(to_days(d) + 3, 7)
+end
+
+>> weekday_name(Date(2026, 12, 13)) == "Sunday"
+>> weekday_name(Date(1970, 1, 1)) == "Thursday"
+>> weekday_name(Date(2000, 2, 29)) == "Tuesday"
+rule weekday_name(d Date) Text
+    names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    names[weekday(d)]
+end
+
+>> day_of_year(Date(2026, 1, 1)) == 1
+>> day_of_year(Date(2026, 12, 31)) == 365
+>> day_of_year(Date(2024, 12, 31)) == 366
+>> day_of_year(Date(2024, 3, 1)) == 61
+rule day_of_year(d Date) Int
+    to_days(d) - to_days(Date(d.year, 1, 1)) + 1
+end
+
+// -1, 0 or 1 comparing two dates.
+>> compare(Date(2026, 1, 1), Date(2026, 1, 2)) == -1
+>> compare(Date(2026, 1, 1), Date(2026, 1, 1)) == 0
+>> compare(Date(2027, 1, 1), Date(2026, 12, 31)) == 1
+>> compare(Date(-5, 1, 1), Date(5, 1, 1)) == -1
+rule compare(a Date, b Date) Int
+    if a.year != b.year
+        if a.year < b.year
+            return -1
+        end
+        return 1
+    end
+    if a.month != b.month
+        if a.month < b.month
+            return -1
+        end
+        return 1
+    end
+    if a.day < b.day
+        return -1
+    end
+    if a.day > b.day
+        return 1
+    end
+    0
+end
+
+// ---- date and time of day ------------------------------------------------------------------------------
+
+>> at_midnight(Date(2026, 12, 13)) == DateTime(Date(2026, 12, 13), 0, 0, 0, 0)
+rule at_midnight(d Date) DateTime
+    DateTime(d, 0, 0, 0, 0)
+end
+
+// UTC milliseconds since 1970-01-01T00:00:00Z, applying the offset.
+>> to_ms(DateTime(Date(1970, 1, 1), 0, 0, 0, 0)) == 0
+>> to_ms(DateTime(Date(1970, 1, 1), 0, 0, 1, 0)) == 1000
+>> to_ms(DateTime(Date(1970, 1, 1), 5, 30, 0, 330)) == 0
+>> to_ms(DateTime(Date(1969, 12, 31), 23, 59, 59, 0)) == -1000
+>> to_ms(DateTime(Date(2026, 12, 13), 7, 5, 9, 0)) == 1797145509000
+>> to_ms(DateTime(Date(2026, 12, 13), 1, 0, 0, -120)) == 1797130800000
+rule to_ms(dt DateTime) Int
+    secs = to_days(dt.date) * 86400 + dt.hour * 3600 + dt.minute * 60 + dt.second - dt.offset_min * 60
+    secs * 1000
+end
+
+// DateTime shown at the given offset for UTC milliseconds (sub-second part is dropped, rounding down).
+>> from_ms(0, 0) == DateTime(Date(1970, 1, 1), 0, 0, 0, 0)
+>> from_ms(-1000, 0) == DateTime(Date(1969, 12, 31), 23, 59, 59, 0)
+>> from_ms(-1, 0) == DateTime(Date(1969, 12, 31), 23, 59, 59, 0)
+>> from_ms(0, 330) == DateTime(Date(1970, 1, 1), 5, 30, 0, 330)
+>> from_ms(0, -60) == DateTime(Date(1969, 12, 31), 23, 0, 0, -60)
+>> from_ms(1797145509000, 0) == DateTime(Date(2026, 12, 13), 7, 5, 9, 0)
+rule from_ms(ms Int, offset_min Int) DateTime
+    secs = _fdiv(ms, 1000) + offset_min * 60
+    days = _fdiv(secs, 86400)
+    rem = secs - days * 86400
+    DateTime(from_days(days), rem div 3600, (rem % 3600) div 60, rem % 60, offset_min)
+end
+
+// ---- formatting ----------------------------------------------------------------------------------------
+
+>> format_date(Date(2026, 12, 13)) == "2026-12-13"
+>> format_date(Date(5, 1, 2)) == "0005-01-02"
+rule format_date(d Date) Text
+    _pad(d.year, 4) + "-" + _pad(d.month, 2) + "-" + _pad(d.day, 2)
+end
+
+rule _offset_text(off Int, colon Bool) Text
+    if off == 0
+        return "Z"
+    end
+    sign = "+"
+    a = off
+    if off < 0
+        sign = "-"
+        a = 0 - off
+    end
+    sep = ""
+    if colon
+        sep = ":"
+    end
+    sign + _pad(a div 60, 2) + sep + _pad(a % 60, 2)
+end
+
+>> format_datetime(DateTime(Date(2026, 12, 13), 7, 5, 9, 0)) == "2026-12-13T07:05:09Z"
+>> format_datetime(DateTime(Date(2026, 12, 13), 7, 5, 9, 330)) == "2026-12-13T07:05:09+05:30"
+>> format_datetime(DateTime(Date(2026, 12, 13), 0, 0, 0, -90)) == "2026-12-13T00:00:00-01:30"
+rule format_datetime(dt DateTime) Text
+    format_date(dt.date) + "T" + _pad(dt.hour, 2) + ":" + _pad(dt.minute, 2) + ":" + _pad(dt.second, 2) + _offset_text(dt.offset_min, true)
+end
+
+rule _month_abbr(m Int) Text
+    names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    if m < 1 or m > 12
+        return "???"
+    end
+    names[m - 1]
+end
+
+rule _starts(cs [Text], i Int, tok Text) Bool
+    n = tok.chars.len
+    if i + n > cs.len
+        return false
+    end
+    cs[i..i + n].join("") == tok
+end
+
+// Pattern tokens: YYYY MM DD HH mm ss ddd (Mon) MMM (Jan) ZZ (+05:30, or Z); anything else is copied as is.
+>> format(DateTime(Date(2026, 12, 13), 7, 5, 9, 0), "YYYY/MM/DD HH:mm:ss") == "2026/12/13 07:05:09"
+>> format(DateTime(Date(2026, 12, 13), 7, 5, 9, 0), "ddd, DD MMM YYYY") == "Sun, 13 Dec 2026"
+>> format(DateTime(Date(2000, 2, 29), 23, 59, 0, 330), "YYYY-MM-DDTHH:mm ZZ") == "2000-02-29T23:59 +05:30"
+>> format(DateTime(Date(2026, 1, 5), 0, 0, 0, 0), "no tokens: x") == "no tokens: x"
+rule format(dt DateTime, pattern Text) Text
+    cs = pattern.chars
+    out = ""
+    i = 0
+    day_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    while i < cs.len
+        if _starts(cs, i, "YYYY")
+            out = out + _pad(dt.date.year, 4)
+            i = i + 4
+        else if _starts(cs, i, "MMM")
+            out = out + _month_abbr(dt.date.month)
+            i = i + 3
+        else if _starts(cs, i, "MM")
+            out = out + _pad(dt.date.month, 2)
+            i = i + 2
+        else if _starts(cs, i, "DD")
+            out = out + _pad(dt.date.day, 2)
+            i = i + 2
+        else if _starts(cs, i, "HH")
+            out = out + _pad(dt.hour, 2)
+            i = i + 2
+        else if _starts(cs, i, "mm")
+            out = out + _pad(dt.minute, 2)
+            i = i + 2
+        else if _starts(cs, i, "ss")
+            out = out + _pad(dt.second, 2)
+            i = i + 2
+        else if _starts(cs, i, "ddd")
+            out = out + day_names[weekday(dt.date)]
+            i = i + 3
+        else if _starts(cs, i, "ZZ")
+            out = out + _offset_text(dt.offset_min, true)
+            i = i + 2
+        else
+            out = out + cs[i]
+            i = i + 1
+        end
+    end
+    out
+end
+
+// ---- parsing -------------------------------------------------------------------------------------------
+
+// All characters digits and count within lo..hi, else Absent.
+rule _digits(s Text, lo Int, hi Int) Int?
+    n = s.chars.len
+    if n < lo or n > hi
+        return Absent
+    end
+    if not s.is_digits
+        return Absent
+    end
+    Int(s)
+end
+
+// Parse YYYY-MM-DD (four-digit year, 0000..9999), checking month, day and leap years.
+>> parse_date("2026-12-13") == Pass(Date(2026, 12, 13))
+>> parse_date("2024-02-29") == Pass(Date(2024, 2, 29))
+>> parse_date("2023-02-29").is_fail
+>> parse_date("1900-02-29").is_fail
+>> parse_date("2000-02-29").is_pass
+>> parse_date("2026-13-01").is_fail
+>> parse_date("2026-04-31").is_fail
+>> parse_date("2026-1-1").is_fail
+>> parse_date("20261213").is_fail
+>> parse_date("").is_fail
+rule parse_date(txt Text) Date fails Error
+    parts = txt.split("-")
+    if parts.len != 3
+        return Fail(BadFormat(txt))
+    end
+    if parts[0].chars.len != 4 or parts[1].chars.len != 2 or parts[2].chars.len != 2
+        return Fail(BadFormat(txt))
+    end
+    y = _digits(parts[0], 4, 4).ok_or(BadFormat(txt))?
+    m = _digits(parts[1], 2, 2).ok_or(BadFormat(txt))?
+    d = _digits(parts[2], 2, 2).ok_or(BadFormat(txt))?
+    if m < 1 or m > 12
+        return Fail(OutOfRange("month"))
+    end
+    if d < 1 or d > days_in_month(y, m)
+        return Fail(OutOfRange("day"))
+    end
+    Pass(Date(y, m, d))
+end
+
+// "HH:MM[:SS]" into hour, minute, second.
+rule _parse_time(t Text, whole Text) [Int] fails Error
+    parts = t.split(":")
+    if parts.len < 2 or parts.len > 3
+        return Fail(BadFormat(whole))
+    end
+    h = _digits(parts[0], 2, 2).ok_or(BadFormat(whole))?
+    mi = _digits(parts[1], 2, 2).ok_or(BadFormat(whole))?
+    s = 0
+    if parts.len == 3
+        s = _digits(parts[2], 2, 2).ok_or(BadFormat(whole))?
+    end
+    if h > 23
+        return Fail(OutOfRange("hour"))
+    end
+    if mi > 59
+        return Fail(OutOfRange("minute"))
+    end
+    if s > 59
+        return Fail(OutOfRange("second"))
+    end
+    Pass([h, mi, s])
+end
+
+// Offset text after Z/+/-: "HH", "HHMM" or "HH:MM", as minutes (unsigned).
+rule _parse_offset(t Text, whole Text) Int fails Error
+    h = 0
+    mi = 0
+    if t.contains(":")
+        parts = t.split(":")
+        if parts.len != 2
+            return Fail(BadFormat(whole))
+        end
+        h = _digits(parts[0], 2, 2).ok_or(BadFormat(whole))?
+        mi = _digits(parts[1], 2, 2).ok_or(BadFormat(whole))?
+    else
+        n = t.chars.len
+        if n == 2
+            h = _digits(t, 2, 2).ok_or(BadFormat(whole))?
+        else if n == 4
+            h = _digits(t[0..2], 2, 2).ok_or(BadFormat(whole))?
+            mi = _digits(t[2..4], 2, 2).ok_or(BadFormat(whole))?
+        else
+            return Fail(BadFormat(whole))
+        end
+    end
+    if h > 23 or mi > 59
+        return Fail(OutOfRange("offset"))
+    end
+    Pass(h * 60 + mi)
+end
+
+// ISO 8601: date, then "T" or a space, then HH:MM[:SS], then Z or +HH:MM / -HH:MM / +HHMM / +HH.
+// No offset at all means UTC (offset 0). Fractions of a second are not accepted.
+>> parse_datetime("2026-12-13T07:05:09Z") == Pass(DateTime(Date(2026, 12, 13), 7, 5, 9, 0))
+>> parse_datetime("2026-12-13 07:05:09Z") == Pass(DateTime(Date(2026, 12, 13), 7, 5, 9, 0))
+>> parse_datetime("2026-12-13T07:05Z") == Pass(DateTime(Date(2026, 12, 13), 7, 5, 0, 0))
+>> parse_datetime("2026-12-13T07:05:09+05:30") == Pass(DateTime(Date(2026, 12, 13), 7, 5, 9, 330))
+>> parse_datetime("2026-12-13T07:05:09-0800") == Pass(DateTime(Date(2026, 12, 13), 7, 5, 9, -480))
+>> parse_datetime("2026-12-13T07:05:09+02") == Pass(DateTime(Date(2026, 12, 13), 7, 5, 9, 120))
+>> parse_datetime("2026-12-13T07:05:09") == Pass(DateTime(Date(2026, 12, 13), 7, 5, 9, 0))
+>> parse_datetime("2026-12-13T24:00:00Z").is_fail
+>> parse_datetime("2026-02-30T00:00:00Z").is_fail
+>> parse_datetime("2026-12-13T07:05:09+25:00").is_fail
+>> parse_datetime("2026-12-13").is_fail
+>> parse_datetime("garbage").is_fail
+rule parse_datetime(txt Text) DateTime fails Error
+    sep = txt.index_of("T")
+    if sep.is_absent
+        sep = txt.index_of(" ")
+    end
+    if sep.is_absent
+        return Fail(BadFormat(txt))
+    end
+    cs = txt.chars
+    at = sep.or(0)
+    date = parse_date(cs[0..at].join(""))?
+    rest = cs[at + 1..cs.len].join("")
+    // find where the offset starts: Z, + or - after the time
+    k = -1
+    rcs = rest.chars
+    each i from 0..rcs.len
+        c = rcs[i]
+        if k < 0 and (c == "Z" or c == "z" or c == "+" or c == "-")
+            k = i
+        end
+    end
+    time_txt = rest
+    offset = 0
+    if k >= 0
+        time_txt = rcs[0..k].join("")
+        mark = rcs[k]
+        if mark == "Z" or mark == "z"
+            if k != rcs.len - 1
+                return Fail(BadFormat(txt))
+            end
+        else
+            mins = _parse_offset(rcs[k + 1..rcs.len].join(""), txt)?
+            offset = mins
+            if mark == "-"
+                offset = 0 - mins
+            end
+        end
+    end
+    hms = _parse_time(time_txt, txt)?
+    Pass(DateTime(date, hms[0], hms[1], hms[2], offset))
+end

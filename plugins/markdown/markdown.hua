@@ -1,0 +1,1227 @@
+// markdown: a documented CommonMark subset to HTML text. Pure: no capability.
+// Safe by default: raw HTML in the input is always escaped, and a link or image whose address is not http,
+// https, mailto, a relative path or a fragment is written as plain text. Never faults on any input.
+// Output: block elements separated by one newline, no trailing newline (CommonMark's reference output
+// without its final newline). Limits are listed in FM-markdown.md.
+use html
+
+MAX_NEST = 64
+MAX_INL = 24
+LINK_SCAN = 2000
+DELIM_SCAN = 200
+BRK = "␤"
+PUNCT = "!\"#\$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+SPECIAL = "\\`*_[!<\n␤"
+
+data _B
+    h Text
+    inl Bool
+end
+
+data _Got
+    b _B
+    next Int
+end
+
+data _Mk
+    ok Bool
+    ordered Bool
+    ch Text
+    num Int
+    ind Int
+    col Int
+    empty Bool
+end
+
+data _Fn
+    len Int
+    ch Text
+    ind Int
+    info Text
+end
+
+data _Lk
+    ok Bool
+    h Text
+    next Int
+end
+
+data _Tk
+    txt Text
+    ch Text
+    n Int
+    orig Int
+    op Bool
+    cl Bool
+    opens Text
+    closes Text
+end
+
+// ---- small helpers -------------------------------------------------------------------------------------
+
+rule _sub(cs [Text], a Int, b Int) Text
+    if b <= a
+        return ""
+    end
+    cs[a..b].join("")
+end
+
+>> _indent("   x") == 3
+>> _indent("") == 0
+rule _indent(line Text) Int
+    cs = line.chars
+    i = 0
+    while i < cs.len and cs[i] == " "
+        i += 1
+    end
+    i
+end
+
+rule _blank(line Text) Bool
+    line.trim == ""
+end
+
+// drop up to k leading spaces
+>> _drop("    ab", 2) == "  ab"
+>> _drop(" ab", 4) == "ab"
+rule _drop(line Text, k Int) Text
+    cs = line.chars
+    i = 0
+    while i < k and i < cs.len and cs[i] == " "
+        i += 1
+    end
+    _sub(cs, i, cs.len)
+end
+
+// remove a backslash that escapes ASCII punctuation
+>> _unesc("a\\*b\\q") == "a*b\\q"
+rule _unesc(t Text) Text
+    if not t.contains("\\")
+        return t
+    end
+    cs = t.chars
+    out = [Text]()
+    i = 0
+    while i < cs.len
+        if cs[i] == "\\" and i + 1 < cs.len and PUNCT.contains(cs[i + 1])
+            out.add(cs[i + 1])
+            i += 2
+        else
+            out.add(cs[i])
+            i += 1
+        end
+    end
+    out.join("")
+end
+
+// Text of an HTML fragment this module wrote: tags removed, entities decoded, img alt kept.
+>> _untag("<p>a &lt; <em>b</em> &amp;amp;</p>") == "a < b &amp;"
+>> _untag("<img src=\"x\" alt=\"pic\" />") == "pic"
+rule _untag(h Text) Text
+    out = [Text]()
+    cs = h.chars
+    n = cs.len
+    i = 0
+    while i < n
+        c = cs[i]
+        if c == "<"
+            j = i + 1
+            while j < n and cs[j] != ">"
+                j += 1
+            end
+            tag = _sub(cs, i, j)
+            if tag.starts_with("<img ")
+                a = tag.index_of(" alt=\"").or(-1)
+                if a >= 0
+                    rest = tag.chars
+                    q = a + 6
+                    while q < rest.len and rest[q] != "\""
+                        out.add(rest[q])
+                        q += 1
+                    end
+                end
+            end
+            i = j + 1
+        else
+            out.add(c)
+            i += 1
+        end
+    end
+    t = out.join("")
+    t.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
+end
+
+// A link address is safe when it has no scheme (relative path, fragment, query) or the scheme is http, https or mailto.
+>> _safe_url("https://x.org/a") == true
+>> _safe_url("javascript:alert(1)") == false
+>> _safe_url("JaVaScRiPt:alert(1)") == false
+>> _safe_url("java\tscript:x") == false
+>> _safe_url("data:text/html,x") == false
+>> _safe_url("/a/b:c") == true
+>> _safe_url("#top") == true
+>> _safe_url("mailto:a@b.c") == true
+rule _safe_url(u Text) Bool
+    t = u.trim.lower
+    if t.contains("\t") or t.contains("\n") or t.contains("\r")
+        return false
+    end
+    cs = t.chars
+    each k from 0..cs.len
+        c = cs[k]
+        if c == "/" or c == "?" or c == "#"
+            return true
+        end
+        if c == ":"
+            sch = _sub(cs, 0, k)
+            return sch in ["http", "https", "mailto"]
+        end
+    end
+    true
+end
+
+// ---- block line tests ----------------------------------------------------------------------------------
+
+>> _hr("---") == true
+>> _hr(" * * *") == true
+>> _hr("--") == false
+>> _hr("-*-") == false
+>> _hr("    ---") == false
+rule _hr(line Text) Bool
+    if _indent(line) > 3
+        return false
+    end
+    t = line.trim
+    if t == ""
+        return false
+    end
+    first = t.chars[0]
+    if not (first in ["-", "*", "_"])
+        return false
+    end
+    cnt = 0
+    each c from t.chars
+        if c == first
+            cnt += 1
+        else if c != " "
+            return false
+        end
+    end
+    cnt >= 3
+end
+
+>> _atx("## a") == 2
+>> _atx("#a") == 0
+>> _atx("####### a") == 0
+>> _atx("#") == 1
+rule _atx(line Text) Int
+    ind = _indent(line)
+    if ind > 3
+        return 0
+    end
+    cs = line.chars
+    j = ind
+    while j < cs.len and cs[j] == "#"
+        j += 1
+    end
+    k = j - ind
+    if k < 1 or k > 6
+        return 0
+    end
+    if j < cs.len and cs[j] != " "
+        return 0
+    end
+    k
+end
+
+>> _atx_text("## a b ##") == "a b"
+>> _atx_text("# a#") == "a#"
+>> _atx_text("###") == ""
+rule _atx_text(line Text) Text
+    cs = line.trim.chars
+    j = 0
+    while j < cs.len and cs[j] == "#"
+        j += 1
+    end
+    rest = _sub(cs, j, cs.len).trim
+    rc = rest.chars
+    e = rc.len
+    while e > 0 and rc[e - 1] == "#"
+        e -= 1
+    end
+    if e < rc.len
+        if e == 0
+            return ""
+        end
+        if rc[e - 1] == " "
+            return _sub(rc, 0, e).trim
+        end
+    end
+    rest
+end
+
+// 1 for "===", 2 for "---", else 0
+>> _setext("===") == 1
+>> _setext("--- ") == 2
+>> _setext("- -") == 0
+>> _setext("a") == 0
+rule _setext(line Text) Int
+    if _indent(line) > 3
+        return 0
+    end
+    t = line.trim
+    if t == "" or t.contains(" ")
+        return 0
+    end
+    if t.replace("=", "") == ""
+        return 1
+    end
+    if t.replace("-", "") == ""
+        return 2
+    end
+    0
+end
+
+rule _bq(line Text) Bool
+    ind = _indent(line)
+    cs = line.chars
+    ind <= 3 and ind < cs.len and cs[ind] == ">"
+end
+
+rule _bq_strip(line Text) Text
+    ind = _indent(line)
+    cs = line.chars
+    j = ind + 1
+    if j < cs.len and cs[j] == " "
+        j += 1
+    end
+    _sub(cs, j, cs.len)
+end
+
+>> _fence("```rust").len == 3
+>> _fence("~~~~ x").len == 4
+>> _fence("``` a`b").len == 0
+>> _fence("``").len == 0
+rule _fence(line Text) _Fn
+    nf = _Fn(0, "", 0, "")
+    ind = _indent(line)
+    if ind > 3
+        return nf
+    end
+    cs = line.chars
+    if ind >= cs.len
+        return nf
+    end
+    ch = cs[ind]
+    if ch != "`" and ch != "~"
+        return nf
+    end
+    j = ind
+    while j < cs.len and cs[j] == ch
+        j += 1
+    end
+    k = j - ind
+    if k < 3
+        return nf
+    end
+    info = _sub(cs, j, cs.len).trim
+    if ch == "`" and info.contains("`")
+        return nf
+    end
+    _Fn(k, ch, ind, info)
+end
+
+>> _marker("- a").ok == true
+>> _marker("-a").ok == false
+>> _marker("12. a").num == 12
+>> _marker("1) a").ch == ")"
+>> _marker("- a").col == 2
+>> _marker("-     a").col == 2
+>> _marker("1234567890. a").ok == false
+>> _marker("-").empty == true
+rule _marker(line Text) _Mk
+    nm = _Mk(false, false, "", 0, 0, 0, false)
+    ind = _indent(line)
+    if ind > 3
+        return nm
+    end
+    cs = line.chars
+    n = cs.len
+    if ind >= n
+        return nm
+    end
+    c = cs[ind]
+    j = ind
+    ordered = false
+    num = 0
+    delim = c
+    if c == "-" or c == "*" or c == "+"
+        j = ind + 1
+    else if c.is_digits
+        while j < n and j - ind < 10 and cs[j].is_digits
+            j += 1
+        end
+        if j - ind > 9 or j >= n
+            return nm
+        end
+        d = cs[j]
+        if d != "." and d != ")"
+            return nm
+        end
+        num = Int(_sub(cs, ind, j)).or(0)
+        ordered = true
+        delim = d
+        j += 1
+    else
+        return nm
+    end
+    if j < n and cs[j] != " "
+        return nm
+    end
+    sp = 0
+    k = j
+    while k < n and cs[k] == " "
+        sp += 1
+        k += 1
+    end
+    if k >= n
+        return _Mk(true, ordered, delim, num, ind, j + 1, true)
+    end
+    if sp >= 5
+        sp = 1
+    end
+    _Mk(true, ordered, delim, num, ind, j + sp, false)
+end
+
+// A line that can interrupt a paragraph.
+rule _starts_block(line Text) Bool
+    if _atx(line) > 0 or _fence(line).len > 0 or _hr(line) or _bq(line)
+        return true
+    end
+    mk = _marker(line)
+    mk.ok and (not mk.ordered or mk.num == 1) and not mk.empty
+end
+
+// A line a lazy continuation may follow: paragraph text.
+rule _para_like(line Text) Bool
+    if _blank(line) or _indent(line) >= 4
+        return false
+    end
+    _atx(line) == 0 and _fence(line).len == 0 and not _hr(line)
+end
+
+// ---- blocks --------------------------------------------------------------------------------------------
+
+rule _do_icode(lines [Text], i Int) _Got
+    n = lines.len
+    j = i
+    acc = [Text]()
+    keep = 0
+    while j < n
+        l = lines[j]
+        if _blank(l)
+            acc.add(_drop(l, 4))
+        else if _indent(l) >= 4
+            acc.add(_drop(l, 4))
+            keep = acc.len
+        else
+            break
+        end
+        j += 1
+    end
+    parts = [Text]()
+    each k from 0..keep
+        parts.add(html.escape(acc[k]) + "\n")
+    end
+    _Got(_B("<pre><code>" + parts.join("") + "</code></pre>", false), j)
+end
+
+rule _do_fence(lines [Text], i Int) _Got
+    n = lines.len
+    fnc = _fence(lines[i])
+    j = i + 1
+    parts = [Text]()
+    while j < n
+        l = lines[j]
+        f2 = _fence(l)
+        if f2.len >= fnc.len and f2.ch == fnc.ch and f2.info == ""
+            j += 1
+            break
+        end
+        parts.add(html.escape(_drop(l, fnc.ind)) + "\n")
+        j += 1
+    end
+    open = "<pre><code"
+    lang = fnc.info.words.first.or("")
+    if lang != ""
+        open = open + " class=\"language-" + html.escape(_unesc(lang)) + "\""
+    end
+    _Got(_B(open + ">" + parts.join("") + "</code></pre>", false), j)
+end
+
+rule _do_quote(lines [Text], i Int, depth Int) _Got
+    n = lines.len
+    inner = [Text]()
+    j = i
+    while j < n
+        l = lines[j]
+        if _bq(l)
+            inner.add(_bq_strip(l))
+            j += 1
+        else
+            prev = inner.last.or("")
+            if not _blank(l) and _para_like(prev) and not _starts_block(l)
+                inner.add(_drop(l, _indent(l)))
+                j += 1
+            else
+                break
+            end
+        end
+    end
+    bs = _blocks(inner, depth + 1, false)
+    parts = [Text]()
+    each b from bs
+        parts.add(b.h + "\n")
+    end
+    _Got(_B("<blockquote>\n" + parts.join("") + "</blockquote>", false), j)
+end
+
+// Is a blank line followed by another direct child of the item? (item lines already lose the item's indent)
+rule _item_loose(cur [Text]) Bool
+    in_fence = false
+    last0 = false
+    seen = false
+    prev_blank = false
+    each l from cur
+        if _blank(l)
+            prev_blank = true
+        else
+            fl = _fence(l).len > 0
+            if prev_blank and seen and not in_fence and _indent(l) == 0
+                if not (_marker(l).ok and last0)
+                    return true
+                end
+            end
+            if fl
+                in_fence = not in_fence
+            end
+            if not in_fence and _indent(l) == 0
+                last0 = _marker(l).ok
+            end
+            prev_blank = false
+            seen = true
+        end
+    end
+    false
+end
+
+rule _li(bs [_B], loose Bool) Text
+    if bs.is_empty
+        return "<li></li>"
+    end
+    parts = [Text]()
+    if loose
+        each b from bs
+            parts.add(b.h)
+        end
+        return "<li>\n" + parts.join("\n") + "\n</li>"
+    end
+    s = "<li>"
+    last = bs.len - 1
+    each k from 0..bs.len
+        b = bs[k]
+        if k > 0
+            s = s + "\n"
+        else if not b.inl
+            s = s + "\n"
+        end
+        s = s + b.h
+        if k == last and not b.inl
+            s = s + "\n"
+        end
+    end
+    s + "</li>"
+end
+
+rule _do_list(lines [Text], i Int, depth Int) _Got
+    n = lines.len
+    first = _marker(lines[i])
+    items = [[Text]]()
+    loose = false
+    j = i
+    going = true
+    while going and j < n
+        mk = _marker(lines[j])
+        cs = lines[j].chars
+        cur = [Text]()
+        if mk.empty
+            cur.add("")
+        else
+            cur.add(_sub(cs, mk.col, cs.len))
+        end
+        j += 1
+        ended = false
+        while j < n and not ended
+            l = lines[j]
+            if _blank(l)
+                cur.add("")
+                j += 1
+            else if _indent(l) >= mk.col
+                cur.add(_drop(l, mk.col))
+                j += 1
+            else
+                prev = cur.last.or("")
+                if _para_like(prev) and not _starts_block(l) and not _marker(l).ok
+                    cur.add(_drop(l, _indent(l)))
+                    j += 1
+                else
+                    ended = true
+                end
+            end
+        end
+        trailing = 0
+        while cur.len > 0 and _blank(cur[cur.len - 1])
+            _ = cur.pop()
+            trailing += 1
+        end
+        if _item_loose(cur)
+            loose = true
+        end
+        items.add(cur)
+        going = false
+        if ended and j < n
+            m2 = _marker(lines[j])
+            if m2.ok and m2.ordered == first.ordered and m2.ch == first.ch and not _hr(lines[j])
+                if trailing > 0
+                    loose = true
+                end
+                going = true
+            end
+        end
+    end
+    parts = [Text]()
+    each it from items
+        bs = _blocks(it, depth + 1, not loose)
+        parts.add(_li(bs, loose))
+    end
+    open = "<ul>"
+    close = "</ul>"
+    if first.ordered
+        close = "</ol>"
+        open = "<ol>"
+        if first.num != 1
+            open = "<ol start=\"" + Text(first.num) + "\">"
+        end
+    end
+    _Got(_B(open + "\n" + parts.join("\n") + "\n" + close, false), j)
+end
+
+rule _do_para(lines [Text], i Int, tight Bool) _Got
+    n = lines.len
+    pl = [Text]()
+    j = i
+    level = 0
+    while j < n
+        l = lines[j]
+        if _blank(l)
+            break
+        end
+        if pl.len > 0
+            su = _setext(l)
+            if su > 0
+                level = su
+                j += 1
+                break
+            end
+            if _starts_block(l)
+                break
+            end
+        end
+        pl.add(l)
+        j += 1
+    end
+    parts = [Text]()
+    last = pl.len - 1
+    each k from 0..pl.len
+        t = pl[k].trim
+        if k < last and pl[k].ends_with("  ")
+            t = t + BRK
+        end
+        parts.add(t)
+    end
+    inner = _inline(parts.join("\n"), 0, true)
+    if level > 0
+        tag = "h" + Text(level)
+        return _Got(_B("<" + tag + ">" + inner + "</" + tag + ">", false), j)
+    end
+    if tight
+        return _Got(_B(inner, true), j)
+    end
+    _Got(_B("<p>" + inner + "</p>", false), j)
+end
+
+rule _one(lines [Text], i Int, depth Int, tight Bool) _Got
+    line = lines[i]
+    if _indent(line) >= 4
+        return _do_icode(lines, i)
+    end
+    if _fence(line).len > 0
+        return _do_fence(lines, i)
+    end
+    lv = _atx(line)
+    if lv > 0
+        tag = "h" + Text(lv)
+        return _Got(_B("<" + tag + ">" + _inline(_atx_text(line), 0, true) + "</" + tag + ">", false), i + 1)
+    end
+    if _hr(line)
+        return _Got(_B("<hr />", false), i + 1)
+    end
+    if depth < MAX_NEST
+        if _bq(line)
+            return _do_quote(lines, i, depth)
+        end
+        if _marker(line).ok
+            return _do_list(lines, i, depth)
+        end
+    end
+    _do_para(lines, i, tight)
+end
+
+rule _blocks(lines [Text], depth Int, tight Bool) [_B]
+    out = [_B]()
+    n = lines.len
+    i = 0
+    while i < n
+        if _blank(lines[i])
+            i += 1
+            continue
+        end
+        got = _one(lines, i, depth, tight)
+        out.add(got.b)
+        if got.next > i
+            i = got.next
+        else
+            i += 1
+        end
+    end
+    out
+end
+
+// ---- inline --------------------------------------------------------------------------------------------
+
+rule _plain(t Text) _Tk
+    _Tk(t, "", 0, 0, false, false, "", "")
+end
+
+rule _is_ws(c Text) Bool
+    c == " " or c == "\n" or c == "\t" or c == BRK
+end
+
+rule _is_punct(c Text) Bool
+    PUNCT.contains(c)
+end
+
+// Code span starting at cs[i] (a backtick): the span or a literal run of backticks.
+rule _code(cs [Text], i Int) _Lk
+    n = cs.len
+    k = 0
+    while i + k < n and cs[i + k] == "`"
+        k += 1
+    end
+    j = i + k
+    found = -1
+    while j < n
+        if cs[j] == "`"
+            m = 0
+            while j + m < n and cs[j + m] == "`"
+                m += 1
+            end
+            if m == k
+                found = j
+                break
+            end
+            j += m
+        else
+            j += 1
+        end
+    end
+    if found < 0
+        return _Lk(false, _sub(cs, i, i + k), i + k)
+    end
+    body = _sub(cs, i + k, found).replace("\n", " ").replace(BRK, "")
+    bc = body.chars
+    if bc.len >= 2 and bc[0] == " " and bc[bc.len - 1] == " " and body.trim != ""
+        body = _sub(bc, 1, bc.len - 1)
+    end
+    _Lk(true, "<code>" + html.escape(body) + "</code>", found + k)
+end
+
+rule _scheme_ok(s Text) Bool
+    cs = s.chars
+    if cs.len < 2 or cs.len > 32 or not cs[0].is_letters
+        return false
+    end
+    each c from cs
+        if not (c.is_letters or c.is_digits or c == "+" or c == "." or c == "-")
+            return false
+        end
+    end
+    true
+end
+
+// <https://x> or <a@b.c>
+rule _autolink(cs [Text], i Int) _Lk
+    bad = _Lk(false, "", i)
+    n = cs.len
+    j = i + 1
+    while j < n and cs[j] != ">" and cs[j] != "<" and cs[j] != " " and cs[j] != "\n" and cs[j] != BRK
+        j += 1
+    end
+    if j >= n or cs[j] != ">"
+        return bad
+    end
+    body = _sub(cs, i + 1, j)
+    if body == ""
+        return bad
+    end
+    e = html.escape(body)
+    colon = body.index_of(":").or(-1)
+    if colon > 0 and _scheme_ok(_sub(body.chars, 0, colon))
+        if not _safe_url(body)
+            return _Lk(true, html.escape("<" + body + ">"), j + 1)
+        end
+        return _Lk(true, "<a href=\"" + e + "\">" + e + "</a>", j + 1)
+    end
+    at = body.index_of("@").or(-1)
+    if colon < 0 and at > 0 and at < body.chars.len - 1
+        return _Lk(true, "<a href=\"mailto:" + e + "\">" + e + "</a>", j + 1)
+    end
+    bad
+end
+
+// Link or image at cs[i] ("[" or "!["): inline link form only.
+rule _link(cs [Text], i Int, depth Int, img Bool) _Lk
+    bad = _Lk(false, "", i)
+    n = cs.len
+    start = i
+    if img
+        start = i + 1
+    end
+    limit = start + LINK_SCAN
+    if limit > n
+        limit = n
+    end
+    j = start
+    b = 0
+    found = -1
+    while j < limit
+        c = cs[j]
+        if c == "\\"
+            j += 2
+            continue
+        end
+        if c == "["
+            b += 1
+        else if c == "]"
+            b -= 1
+            if b == 0
+                found = j
+                break
+            end
+        end
+        j += 1
+    end
+    if found < 0 or found + 1 >= n or cs[found + 1] != "("
+        return bad
+    end
+    p = found + 2
+    while p < n and (cs[p] == " " or cs[p] == "\n")
+        p += 1
+    end
+    dest = ""
+    if p < n and cs[p] == "<"
+        q = p + 1
+        while q < n and cs[q] != ">" and cs[q] != "\n" and cs[q] != "<"
+            if cs[q] == "\\" and q + 1 < n
+                q += 1
+            end
+            q += 1
+        end
+        if q >= n or cs[q] != ">"
+            return bad
+        end
+        dest = _unesc(_sub(cs, p + 1, q))
+        p = q + 1
+    else
+        q = p
+        pd = 0
+        while q < n
+            c = cs[q]
+            if c == " " or c == "\n"
+                break
+            end
+            if c == "\\" and q + 1 < n
+                q += 2
+                continue
+            end
+            if c == "("
+                pd += 1
+            else if c == ")"
+                if pd == 0
+                    break
+                end
+                pd -= 1
+            end
+            q += 1
+        end
+        if q > n
+            q = n
+        end
+        dest = _unesc(_sub(cs, p, q))
+        p = q
+    end
+    while p < n and (cs[p] == " " or cs[p] == "\n")
+        p += 1
+    end
+    title = ""
+    has_title = false
+    if p < n and (cs[p] == "\"" or cs[p] == "'" or cs[p] == "(")
+        closer = cs[p]
+        if closer == "("
+            closer = ")"
+        end
+        q = p + 1
+        while q < n and cs[q] != closer
+            if cs[q] == "\\" and q + 1 < n
+                q += 1
+            end
+            q += 1
+        end
+        if q >= n
+            return bad
+        end
+        title = _unesc(_sub(cs, p + 1, q))
+        has_title = true
+        p = q + 1
+        while p < n and (cs[p] == " " or cs[p] == "\n")
+            p += 1
+        end
+    end
+    if p >= n or cs[p] != ")"
+        return bad
+    end
+    nxt = p + 1
+    label = _sub(cs, start + 1, found)
+    safe = _safe_url(dest)
+    if img
+        alt = _untag(_inline(label, depth + 1, false))
+        if not safe
+            return _Lk(true, html.escape(alt), nxt)
+        end
+        h = "<img src=\"" + html.escape(dest.replace(" ", "%20")) + "\" alt=\"" + html.escape(alt) + "\""
+        if has_title
+            h = h + " title=\"" + html.escape(title) + "\""
+        end
+        return _Lk(true, h + " />", nxt)
+    end
+    inner = _inline(label, depth + 1, false)
+    if not safe
+        return _Lk(true, inner, nxt)
+    end
+    h = "<a href=\"" + html.escape(dest.replace(" ", "%20")) + "\""
+    if has_title
+        h = h + " title=\"" + html.escape(title) + "\""
+    end
+    _Lk(true, h + ">" + inner + "</a>", nxt)
+end
+
+// Resolve emphasis over the token list with the usual delimiter-run rules (scan back at most DELIM_SCAN tokens).
+rule _emph(toks [_Tk]) [_Tk]
+    c = 0
+    while c < toks.len
+        tc = toks[c]
+        if tc.ch == "" or not tc.cl or tc.n == 0
+            c += 1
+            continue
+        end
+        found = -1
+        k = c - 1
+        scanned = 0
+        while k >= 0 and scanned < DELIM_SCAN
+            tk = toks[k]
+            if tk.ch == tc.ch and tk.op and tk.n > 0
+                odd = (tk.cl or tc.op) and (tk.orig + tc.orig) % 3 == 0 and not (tk.orig % 3 == 0 and tc.orig % 3 == 0)
+                if not odd
+                    found = k
+                    break
+                end
+            end
+            scanned += 1
+            k -= 1
+        end
+        if found < 0
+            if not tc.op
+                tc.cl = false
+                toks[c] = tc
+            end
+            c += 1
+            continue
+        end
+        o = toks[found]
+        take = 1
+        tag = "em"
+        if o.n >= 2 and tc.n >= 2
+            take = 2
+            tag = "strong"
+        end
+        o.n = o.n - take
+        o.opens = "<" + tag + ">" + o.opens
+        if o.n == 0
+            o.op = false
+        end
+        tc.n = tc.n - take
+        tc.closes = tc.closes + "</" + tag + ">"
+        toks[found] = o
+        toks[c] = tc
+        each q from found + 1..c
+            tq = toks[q]
+            if tq.ch != ""
+                tq.op = false
+                tq.cl = false
+                toks[q] = tq
+            end
+        end
+    end
+    toks
+end
+
+rule _render(toks [_Tk]) Text
+    parts = [Text]()
+    each t from toks
+        if t.ch == ""
+            parts.add(t.txt)
+        else
+            lit = ""
+            if t.n > 0
+                lit = t.ch.pad_start(t.n, t.ch)
+            end
+            parts.add(t.closes + lit + t.opens)
+        end
+    end
+    parts.join("")
+end
+
+// Inline markup of one block's text. `links` is false inside a link label (no nested links).
+rule _inline(s Text, depth Int, links Bool) Text
+    if depth > MAX_INL
+        return html.escape(s)
+    end
+    cs = s.chars
+    n = cs.len
+    toks = [_Tk]()
+    i = 0
+    while i < n
+        c = cs[i]
+        if not SPECIAL.contains(c)
+            j = i
+            while j < n and not SPECIAL.contains(cs[j])
+                j += 1
+            end
+            toks.add(_plain(html.escape(_sub(cs, i, j))))
+            i = j
+        else if c == "\n"
+            toks.add(_plain("\n"))
+            i += 1
+        else if c == BRK
+            toks.add(_plain("<br />"))
+            i += 1
+        else if c == "\\"
+            if i + 1 < n and PUNCT.contains(cs[i + 1])
+                toks.add(_plain(html.escape(cs[i + 1])))
+                i += 2
+            else if i + 1 < n and cs[i + 1] == "\n"
+                toks.add(_plain("<br />"))
+                i += 1
+            else
+                toks.add(_plain("\\"))
+                i += 1
+            end
+        else if c == "`"
+            r = _code(cs, i)
+            toks.add(_plain(r.h))
+            i = r.next
+        else if c == "*" or c == "_"
+            j = i
+            while j < n and cs[j] == c
+                j += 1
+            end
+            prev = " "
+            if i > 0
+                prev = cs[i - 1]
+            end
+            nxt = " "
+            if j < n
+                nxt = cs[j]
+            end
+            left = not _is_ws(nxt) and (not _is_punct(nxt) or _is_ws(prev) or _is_punct(prev))
+            right = not _is_ws(prev) and (not _is_punct(prev) or _is_ws(nxt) or _is_punct(nxt))
+            op = left
+            cl = right
+            if c == "_"
+                op = left and (not right or _is_punct(prev))
+                cl = right and (not left or _is_punct(nxt))
+            end
+            toks.add(_Tk("", c, j - i, j - i, op, cl, "", ""))
+            i = j
+        else if c == "[" and links
+            r = _link(cs, i, depth, false)
+            if r.ok
+                toks.add(_plain(r.h))
+                i = r.next
+            else
+                toks.add(_plain("["))
+                i += 1
+            end
+        else if c == "!" and links and i + 1 < n and cs[i + 1] == "["
+            r = _link(cs, i, depth, true)
+            if r.ok
+                toks.add(_plain(r.h))
+                i = r.next
+            else
+                toks.add(_plain("!"))
+                i += 1
+            end
+        else if c == "<" and links
+            r = _autolink(cs, i)
+            if r.ok
+                toks.add(_plain(r.h))
+                i = r.next
+            else
+                toks.add(_plain("&lt;"))
+                i += 1
+            end
+        else
+            toks.add(_plain(html.escape(c)))
+            i += 1
+        end
+    end
+    toks = _emph(toks)
+    _render(toks)
+end
+
+// ---- public --------------------------------------------------------------------------------------------
+
+rule _norm(txt Text) Text
+    txt.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
+end
+
+// Markdown to HTML. Raw HTML in the input is escaped; unsafe link addresses become plain text.
+>> to_html("") == ""
+>> to_html("hello") == "<p>hello</p>"
+>> to_html("# Title") == "<h1>Title</h1>"
+>> to_html("a *b* **c**") == "<p>a <em>b</em> <strong>c</strong></p>"
+>> to_html("<script>alert(1)</script>") == "<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>"
+>> to_html("[x](javascript:alert(1))") == "<p>x</p>"
+>> to_html("[x](https://a.org \"T\")") == "<p><a href=\"https://a.org\" title=\"T\">x</a></p>"
+>> to_html("- a\n- b") == "<ul>\n<li>a</li>\n<li>b</li>\n</ul>"
+>> to_html("> q") == "<blockquote>\n<p>q</p>\n</blockquote>"
+rule to_html(txt Text) Text
+    t = _norm(txt.replace(BRK, " "))
+    bs = _blocks(t.split("\n"), 0, false)
+    parts = [Text]()
+    each b from bs
+        parts.add(b.h)
+    end
+    parts.join("\n")
+end
+
+// Plain text of the first heading, or Absent.
+>> title("intro\n\n# Hello *world*\n## Two") == Hold("Hello world")
+>> title("Setext\n======") == Hold("Setext")
+>> title("no heading") == Absent
+>> title("") == Absent
+rule title(txt Text) Text?
+    h = to_html(txt)
+    each l from h.split("\n")
+        cs = l.chars
+        if cs.len > 3 and cs[0] == "<" and cs[1] == "h" and cs[2].is_digits and cs[3] == ">"
+            return Hold(_untag(l).trim)
+        end
+    end
+    Absent
+end
+
+// The text without markup: tags gone, entities decoded, one block per line, no empty lines.
+>> to_text("# Hi\n\nsome *bold* and `code` and [a link](/x)") == "Hi\nsome bold and code and a link"
+>> to_text("a < b & c") == "a < b & c"
+>> to_text("![alt text](/i.png)") == "alt text"
+>> to_text("") == ""
+rule to_text(txt Text) Text
+    h = _untag(to_html(txt))
+    out = [Text]()
+    each l from h.split("\n")
+        t = l.trim
+        if t != ""
+            out.add(t)
+        end
+    end
+    out.join("\n")
+end
+
+rule _fm_end(lines [Text]) Int
+    if lines.is_empty or lines[0].trim != "---"
+        return -1
+    end
+    each k from 1..lines.len
+        if lines[k].trim == "---"
+            return k
+        end
+    end
+    -1
+end
+
+// The `key: value` header between two `---` lines at the top; {} when there is none.
+>> front_matter("---\ntitle: Hi\ntags: \"a, b\"\n---\nbody") == {"title": "Hi", "tags": "a, b"}
+>> front_matter("---\nnope\n---\n") == {Text: Text}()
+>> front_matter("no header") == {Text: Text}()
+>> front_matter("---\nunterminated: 1\n") == {Text: Text}()
+>> front_matter("---\r\nk: v: w\r\n---\r\n") == {"k": "v: w"}
+rule front_matter(txt Text) {Text: Text}
+    m = {Text: Text}()
+    lines = _norm(txt).split("\n")
+    e = _fm_end(lines)
+    if e < 0
+        return m
+    end
+    each k from 1..e
+        l = lines[k]
+        idx = l.index_of(":").or(-1)
+        if idx <= 0 or l.starts_with(" ") or l.starts_with("#")
+            continue
+        end
+        cs = l.chars
+        key = _sub(cs, 0, idx).trim
+        val = _sub(cs, idx + 1, cs.len).trim
+        vc = val.chars
+        if vc.len >= 2 and vc[0] == vc[vc.len - 1] and (vc[0] == "\"" or vc[0] == "'")
+            val = _sub(vc, 1, vc.len - 1)
+        end
+        if key != ""
+            m[key] = val
+        end
+    end
+    m
+end
+
+// The text after the front matter (all of it when there is no front matter).
+>> body("---\ntitle: Hi\n---\n# Body\n\ntext") == "# Body\n\ntext"
+>> body("# no header") == "# no header"
+>> body("---\nk: v\n---") == ""
+>> body("") == ""
+rule body(txt Text) Text
+    lines = _norm(txt).split("\n")
+    e = _fm_end(lines)
+    if e < 0
+        return txt
+    end
+    lines[e + 1..lines.len].join("\n")
+end

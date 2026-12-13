@@ -1,0 +1,4 @@
+use math
+rule main(sys)
+    sys.out.print(Text(math.abs_int(-9223372036854775807 - 1)))
+end

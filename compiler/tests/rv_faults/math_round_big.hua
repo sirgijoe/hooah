@@ -1,0 +1,4 @@
+use math
+rule main(sys)
+    sys.out.print(Text(math.round(100000000000000000000.0)))
+end

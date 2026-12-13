@@ -1749,6 +1749,14 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             if bname == "base64" and mname in ["encode", "decode", "decode_bytes"] and args.len == 1
                                 return f"hua_base64_{mname}({_emit_expr(ctx, args[0])})"
                             end
+                            if bname == "math" and mname in ["pow", "sqrt", "exp", "log", "log10", "log2", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "floor", "ceil", "round", "abs", "abs_int", "min_f", "max_f", "min_i", "max_i", "clamp_f", "clamp_i", "pi", "e"]
+                                margs = [Text]()
+                                each ma from args
+                                    margs.add(_emit_expr(ctx, ma))
+                                end
+                                margs_txt = margs.join(", ")
+                                return f"hua_math_{mname}({margs_txt})"
+                            end
                             if bname == "hash" and mname in ["sha1", "sha256", "sha512"] and args.len == 1
                                 return f"hua_hash_{mname}({_emit_expr(ctx, args[0])})"
                             end

@@ -7789,6 +7789,80 @@ HuaVal hua_base64_decode_bytes(HuaVal txt) {
     return r;
 }
 
+/* ---------------------------------------------------------------- math
+   math.*: libm functions on Float. A result that is not a number is never returned: a domain error is fault R814,
+   an infinite result is R806 (hua_fcheck), an Int that does not fit is R801. Int arguments are widened to Float. */
+#define MATH_DOMAIN(cond, what) do { if (cond) hua_fault("R814", "math domain error: " what); } while (0)
+
+HuaVal hua_math_pi(void) { return hua_float(3.14159265358979323846); }
+HuaVal hua_math_e(void) { return hua_float(2.71828182845904523536); }
+HuaVal hua_math_pow(HuaVal x, HuaVal y) {
+    double a = hua_as_float(x), b = hua_as_float(y);
+    double r = pow(a, b);
+    MATH_DOMAIN(isnan(r), "pow has no real result (negative base with a fractional exponent)");
+    MATH_DOMAIN(a == 0.0 && b < 0.0, "pow of zero with a negative exponent");
+    return hua_float(hua_fcheck(r));
+}
+HuaVal hua_math_sqrt(HuaVal x) {
+    double a = hua_as_float(x);
+    MATH_DOMAIN(a < 0.0, "sqrt of a negative number");
+    return hua_float(hua_fcheck(sqrt(a)));
+}
+HuaVal hua_math_exp(HuaVal x) { return hua_float(hua_fcheck(exp(hua_as_float(x)))); }
+HuaVal hua_math_log(HuaVal x) {
+    double a = hua_as_float(x);
+    MATH_DOMAIN(a <= 0.0, "log of a number that is not positive");
+    return hua_float(hua_fcheck(log(a)));
+}
+HuaVal hua_math_log10(HuaVal x) {
+    double a = hua_as_float(x);
+    MATH_DOMAIN(a <= 0.0, "log10 of a number that is not positive");
+    return hua_float(hua_fcheck(log10(a)));
+}
+HuaVal hua_math_log2(HuaVal x) {
+    double a = hua_as_float(x);
+    MATH_DOMAIN(a <= 0.0, "log2 of a number that is not positive");
+    return hua_float(hua_fcheck(log2(a)));
+}
+HuaVal hua_math_sin(HuaVal x) { return hua_float(hua_fcheck(sin(hua_as_float(x)))); }
+HuaVal hua_math_cos(HuaVal x) { return hua_float(hua_fcheck(cos(hua_as_float(x)))); }
+HuaVal hua_math_tan(HuaVal x) { return hua_float(hua_fcheck(tan(hua_as_float(x)))); }
+HuaVal hua_math_asin(HuaVal x) {
+    double a = hua_as_float(x);
+    MATH_DOMAIN(a < -1.0 || a > 1.0, "asin outside -1..1");
+    return hua_float(hua_fcheck(asin(a)));
+}
+HuaVal hua_math_acos(HuaVal x) {
+    double a = hua_as_float(x);
+    MATH_DOMAIN(a < -1.0 || a > 1.0, "acos outside -1..1");
+    return hua_float(hua_fcheck(acos(a)));
+}
+HuaVal hua_math_atan(HuaVal x) { return hua_float(hua_fcheck(atan(hua_as_float(x)))); }
+HuaVal hua_math_atan2(HuaVal y, HuaVal x) { return hua_float(hua_fcheck(atan2(hua_as_float(y), hua_as_float(x)))); }
+HuaVal hua_math_floor(HuaVal x) { return hua_int(hua_floor_i(hua_as_float(x))); }
+HuaVal hua_math_ceil(HuaVal x) { return hua_int(hua_ceil_i(hua_as_float(x))); }
+HuaVal hua_math_round(HuaVal x) { return hua_int(hua_f2i_checked(round(hua_as_float(x)))); }
+HuaVal hua_math_abs(HuaVal x) { return hua_float(hua_fcheck(fabs(hua_as_float(x)))); }
+HuaVal hua_math_abs_int(HuaVal x) {
+    int64_t a = x.as.i;
+    if (a == INT64_MIN) hua_fault("R801", "integer overflow");
+    return hua_int(a < 0 ? -a : a);
+}
+HuaVal hua_math_min_f(HuaVal x, HuaVal y) { double a = hua_as_float(x), b = hua_as_float(y); return hua_float(hua_fcheck(b < a ? b : a)); }
+HuaVal hua_math_max_f(HuaVal x, HuaVal y) { double a = hua_as_float(x), b = hua_as_float(y); return hua_float(hua_fcheck(b > a ? b : a)); }
+HuaVal hua_math_min_i(HuaVal x, HuaVal y) { return hua_int(y.as.i < x.as.i ? y.as.i : x.as.i); }
+HuaVal hua_math_max_i(HuaVal x, HuaVal y) { return hua_int(y.as.i > x.as.i ? y.as.i : x.as.i); }
+HuaVal hua_math_clamp_f(HuaVal x, HuaVal lo, HuaVal hi) {
+    double a = hua_as_float(x), l = hua_as_float(lo), h = hua_as_float(hi);
+    MATH_DOMAIN(l > h, "clamp_f with lo greater than hi");
+    return hua_float(hua_fcheck(a < l ? l : (a > h ? h : a)));
+}
+HuaVal hua_math_clamp_i(HuaVal x, HuaVal lo, HuaVal hi) {
+    int64_t a = x.as.i, l = lo.as.i, h = hi.as.i;
+    MATH_DOMAIN(l > h, "clamp_i with lo greater than hi");
+    return hua_int(a < l ? l : (a > h ? h : a));
+}
+
 /* ---------------------------------------------------------------- Bytes
    An immutable run of bytes (HuaBytes: rc, len, data). Never changed in place; every operation makes a new value. */
 HuaVal hua_bytes_n(const void* p, size_t n) {

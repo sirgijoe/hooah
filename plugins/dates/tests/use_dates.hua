@@ -1,0 +1,14 @@
+// An ordinary program using the dates plugin. Run: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/dates/tests/use_dates.hua
+use dates
+
+>> days_until_new_year(dates.Date(2026, 12, 13)) == 19
+
+rule days_until_new_year(d dates.Date) Int
+    dates.diff_days(d, dates.Date(d.year + 1, 1, 1))
+end
+
+rule main(sys)
+    d = dates.parse_date("2026-12-13").or(dates.Date(1970, 1, 1))
+    sys.print(dates.format_date(d) + " is a " + dates.weekday_name(d))
+    sys.print(f"{days_until_new_year(d)} days until the new year")
+end

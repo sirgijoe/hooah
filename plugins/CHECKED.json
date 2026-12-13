@@ -1,9 +1,17 @@
 {
   "format": 1,
   "plugins": {
+    "dates": {
+      "version": "0.1.0",
+      "manifest": "sha256:c72f4d3606989c048613f01bbd5f2d8e33eda550d9a31a86bc04240987f7e8dd"
+    },
     "html": {
       "version": "0.1.0",
       "manifest": "sha256:1891e54b303fa011ec1a05f11f758ba26acaa1dc16fecac5d920f515cbd70b3e"
+    },
+    "markdown": {
+      "version": "0.1.0",
+      "manifest": "sha256:f92e03efb1c1bf8707eb21775204f64ef9a90b1e43b0864136723e66857f47b6"
     }
   }
 }

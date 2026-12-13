@@ -1,0 +1,18 @@
+// The static-site-generator shape: read Markdown text, print an HTML page.
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh run plugins/markdown/tests/use_markdown.hua -- page.md
+use markdown
+use html
+
+// A page around the converted body; the title comes from the first heading.
+>> page("---\ntitle: Hi\n---\n# Hello\n\nSome *text*.") == "<!doctype html>\n<title>Hello</title>\n<h1>Hello</h1>\n<p>Some <em>text</em>.</p>"
+>> page("plain") == "<!doctype html>\n<title>untitled</title>\n<p>plain</p>"
+rule page(src Text) Text
+    head = markdown.title(markdown.body(src)).or("untitled")
+    "<!doctype html>\n<title>" + html.escape(head) + "</title>\n" + markdown.to_html(markdown.body(src))
+end
+
+rule main(sys) fails Text
+    path = sys.args.get(0).ok_or("usage: use_markdown <file.md>")?
+    src = sys.files.read(path).or_err("cannot read " + path)?
+    sys.print(page(src))
+end
