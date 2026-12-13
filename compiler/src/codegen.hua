@@ -2415,7 +2415,7 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
     StmtEmit(out, ctx)
 end
 
->> emit_bundle_c(ast.ModuleBundle([ast.LoadedModule("main", ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text]()))], [Text]()), "build").contains("hua_rt.h")
+>> emit_bundle_c(ast.ModuleBundle([ast.LoadedModule("main", ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text]()), "")], [Text]()), "build").contains("hua_rt.h")
 rule emit_bundle_c(bundle ast.ModuleBundle, mode Text) Text
     out = "#include \"hua_rt.h\"\n#include <stdio.h>\n#include <string.h>\n\n"
     mods = {Text: ast.ProgramAst}()
@@ -2582,5 +2582,5 @@ end
 
 >> emit_c(ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text]()), "build").contains("#include \"hua_rt.h\"")
 rule emit_c(prog ast.ProgramAst, mode Text) Text
-    emit_bundle_c(ast.ModuleBundle([ast.LoadedModule("main", prog)], [Text]()), mode)
+    emit_bundle_c(ast.ModuleBundle([ast.LoadedModule("main", prog, "")], [Text]()), mode)
 end

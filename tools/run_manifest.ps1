@@ -1,7 +1,7 @@
 # Windows twin of tools/run_manifest.sh (written on Linux, NOT run on Windows). Reads compiler\tests\MANIFEST.txt.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_manifest.ps1 [-Manifest path]
 # Manifest lines: "<class><TAB><path>[<TAB><text>]" (a line "<class> <path>" with spaces and no tab is still accepted); <text> must appear in the diagnostic on stderr (reject, rejectbuild).
-# pass = `hua.cmd test` succeeds; reject = `hua.cmd check` fails with a diagnostic and no crash (exit code 1..125; a negative code such as 0xC0000005 is a crash); probe = `hua.cmd check` succeeds.
+# pass = `hua.cmd test` succeeds; reject = `hua.cmd check` fails with a diagnostic and no crash (exit code 1..125; a negative code such as 0xC0000005 is a crash); probe = `hua.cmd check` succeeds; support = a file only another fixture loads (listed, not run).
 param([string]$Manifest = "")
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
@@ -20,7 +20,7 @@ foreach ($line in Get-Content -LiteralPath $Manifest) {
 }
 $bad = 0
 foreach ($e in $entries) {
-    if (@("pass", "reject", "rejectbuild", "probe") -notcontains $e.Class) { Write-Host "FAIL bad class '$($e.Class)' for $($e.Path)"; $bad = 1 }
+    if (@("pass", "reject", "rejectbuild", "probe", "support") -notcontains $e.Class) { Write-Host "FAIL bad class '$($e.Class)' for $($e.Path)"; $bad = 1 }
     if (-not (Test-Path -LiteralPath $e.Path)) { Write-Host "FAIL listed but missing: $($e.Path)"; $bad = 1 }
 }
 $listed = $entries | ForEach-Object { ($_.Path -replace "\\", "/") }
@@ -35,6 +35,7 @@ if ($bad) { Write-Host "run_manifest: the manifest is inconsistent"; exit 1 }
 
 $fails = 0
 foreach ($e in $entries) {
+    if ($e.Class -eq "support") { Write-Host "ok   support $($e.Path)"; continue }   # loaded by another fixture, not run by itself
     $f = $e.Path -replace "/", "\"
     $verb = if ($e.Class -eq "pass") { "test" } elseif ($e.Class -eq "rejectbuild") { "build" } else { "check" }
     $extra = if ($e.Class -eq "rejectbuild") { " -OutExe `"$env:TEMP\manifest_rb.exe`"" } else { "" }

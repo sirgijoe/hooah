@@ -620,3 +620,36 @@ reject	compiler/tests/list_fns/reject_unknown_rule.hua	unknown name `nope`
 reject	compiler/tests/list_fns/reject_variable.hua	`.map(f)` needs a rule name, but `f` is a variable
 reject	compiler/tests/list_fns/reject_no_arg.hua	`.keep(..)` takes one rule name, found 0 arguments
 reject	compiler/tests/list_fns/reject_result_type.hua	cannot join Int and Text
+# plugin loader (M1): fixtures under plugins/<case>/, plugin files are `support`
+pass	compiler/tests/plugins/local_use/entry.hua
+reject	compiler/tests/plugins/both_file_and_plugin/entry.hua	`demo` is both a file (demo.hua) and a plugin (plugins/demo)
+reject	compiler/tests/plugins/internal_part/entry.hua	`demo_part` is an internal part of plugin `demo`; write `use demo`
+reject	compiler/tests/plugins/bad_manifest/entry.hua	plugin `demo`: plugin.json: field `needs`
+reject	compiler/tests/plugins/unknown_field/entry.hua	plugin.json has an unknown field `colour`
+reject	compiler/tests/plugins/name_mismatch/entry.hua	name `other` must equal its folder name `demo`
+reject	compiler/tests/plugins/source_escapes/entry.hua	files entry `../outside.hua` must be a relative path
+reject	compiler/tests/plugins/format_two/entry.hua	plugin.json is format 2; this compiler reads format 1
+reject	compiler/tests/plugins/native_kind/entry.hua	kind `native` is not supported by this compiler yet
+reject	compiler/tests/plugins/plugin_bad_use/entry.hua	`use helpers` is not one of its modules
+support	compiler/tests/plugins/bad_manifest/plugins/demo/demo.hua
+support	compiler/tests/plugins/bad_manifest/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/both_file_and_plugin/demo.hua
+support	compiler/tests/plugins/both_file_and_plugin/plugins/demo/demo.hua
+support	compiler/tests/plugins/both_file_and_plugin/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/format_two/plugins/demo/demo.hua
+support	compiler/tests/plugins/format_two/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/internal_part/plugins/demo/demo.hua
+support	compiler/tests/plugins/internal_part/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/local_use/plugins/demo/demo.hua
+support	compiler/tests/plugins/local_use/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/name_mismatch/plugins/demo/demo.hua
+support	compiler/tests/plugins/name_mismatch/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/native_kind/plugins/demo/demo.hua
+support	compiler/tests/plugins/native_kind/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/plugin_bad_use/helpers.hua
+support	compiler/tests/plugins/plugin_bad_use/plugins/demo/demo.hua
+support	compiler/tests/plugins/plugin_bad_use/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/source_escapes/plugins/demo/demo.hua
+support	compiler/tests/plugins/source_escapes/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/unknown_field/plugins/demo/demo.hua
+support	compiler/tests/plugins/unknown_field/plugins/demo/demo_part.hua

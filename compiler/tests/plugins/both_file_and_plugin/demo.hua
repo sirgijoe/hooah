@@ -1,0 +1,3 @@
+rule shout(w Text) Text
+    w
+end

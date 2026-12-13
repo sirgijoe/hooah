@@ -3,11 +3,28 @@ use parser
 use checker
 use codegen
 
+// The parsed plugin.json (format 1). Unknown fields are caught separately, from the untyped keys.
+data Manifest
+    format Int
+    name Text
+    version Text
+    kind Text
+    hua Text
+    needs [Text]
+    requires [Text]
+    modules [Text]
+    fm Text
+    fake Text
+    files {Text: Text}
+end
+
 data LoadState
     bundle ast.ModuleBundle
     visited [Text]
     visiting [Text]
+    manifests [Manifest]
 end
+
 
 rule _read_reason(e fs.Error) Text
     when e
@@ -18,19 +35,206 @@ rule _read_reason(e fs.Error) Text
     end
 end
 
-rule _read_fail(mod_name Text, file_path Text, e fs.Error) Text
+rule _read_fail(mod_name Text, file_path Text, origin Text, e fs.Error) Text
     missing = false
     when e
         fs.NotFound(_) => missing = true
         _ => missing = false
     end
+    if missing and origin != ""
+        return f"plugin `{origin}`: module file {file_path} is missing"
+    end
     if missing and mod_name != "entry"
-        return f"no module `{mod_name}`: there is no {file_path} beside the entry file"
+        return f"no module `{mod_name}`: there is no {file_path} beside the entry file and no plugin named `{mod_name}` (plugins/{mod_name}/plugin.json)"
     end
     f"cannot read module `{file_path}`: {_read_reason(e)}"
 end
 
-rule _load_module(files fs.Read, mod_name Text, file_path Text, st LoadState) LoadState
+// Names a plugin may not take: Hooah's own modules and the compiler's source modules.
+rule _reserved_name(nm Text) Bool
+    checker.is_std_mod(nm) or nm in ["entry", "sys", "native", "lexer", "ast", "parser", "checker", "codegen", "main"]
+end
+
+// A path inside a plugin.json `files` table: relative, no `..`, no drive or backslash.
+rule _bad_manifest_path(p Text) Bool
+    p == "" or p.starts_with("/") or p.contains("\\") or p.contains("..") or p.contains(":")
+end
+
+rule _matches(pat Text, txt Text) Bool
+    regex.matches(pat, txt).or(false)
+end
+
+// Everything wrong with a parsed plugin.json, one message each (empty when it is fine).
+rule _manifest_errors(m Manifest, keys [Text], folder Text) [Text]
+    errs = [Text]()
+    known = ["format", "name", "version", "kind", "hua", "needs", "requires", "modules", "fm", "fake", "files", "native"]
+    each k from keys
+        if not (k in known)
+            errs.add(f"plugin.json has an unknown field `{k}`; the fields are {known.join(", ")}")
+        end
+    end
+    if m.format != 1
+        errs.add(f"plugin.json is format {m.format}; this compiler reads format 1; update Hooah")
+    end
+    if not _matches("^[a-z][a-z0-9]{1,15}$", m.name)
+        errs.add(f"name `{m.name}` must be 2 to 16 lowercase letters or digits, starting with a letter (no underscore)")
+    else if _reserved_name(m.name)
+        errs.add(f"name `{m.name}` is reserved (a built-in module or a compiler module); choose another")
+    end
+    if m.name != folder
+        errs.add(f"name `{m.name}` must equal its folder name `{folder}`")
+    end
+    if not _matches("^[0-9]+[.][0-9]+[.][0-9]+$", m.version)
+        errs.add(f"version `{m.version}` must be MAJOR.MINOR.PATCH, for example 1.0.0")
+    end
+    if m.kind == "native"
+        errs.add("kind `native` is not supported by this compiler yet")
+    else if m.kind != "hooah"
+        errs.add(f"kind `{m.kind}` must be `hooah` or `native`")
+    end
+    each need from m.needs
+        if not (need in ["fs", "clock", "rand", "http", "proc", "model", "jobs"])
+            errs.add(f"needs lists `{need}`; allowed: fs, clock, rand, http, proc, model, jobs")
+        end
+    end
+    each rq from m.requires
+        if not _matches("^[a-z][a-z0-9]{1,15} [0-9]+[.][0-9]+[.][0-9]+$", rq)
+            errs.add(f"requires entry `{rq}` must be `name MAJOR.MINOR.PATCH`")
+        end
+    end
+    if m.modules.len == 0
+        errs.add("modules is empty; list the public module first")
+    else
+        if m.modules[0] != m.name
+            errs.add(f"the first module must be the public one, `{m.name}`, not `{m.modules[0]}`")
+        end
+        each ai from 1..m.modules.len
+            if not m.modules[ai].starts_with(m.name + "_")
+                errs.add(f"internal module `{m.modules[ai]}` must be named `{m.name}_<part>`")
+            end
+        end
+        each md from m.modules
+            if not (f"{md}.hua" in m.files)
+                errs.add(f"module file {md}.hua is not listed in files")
+            end
+        end
+    end
+    if m.fm == "" or not (m.fm in m.files)
+        errs.add(f"the fm file `{m.fm}` must be listed in files")
+    end
+    each fk from m.files.keys
+        if _bad_manifest_path(fk)
+            errs.add(f"files entry `{fk}` must be a relative path inside the plugin folder (no `..`, `:` or leading `/`)")
+        else if not _matches("^sha256:[0-9a-f]{64}$", m.files[fk])
+            errs.add(f"files entry `{fk}` must be `sha256:` followed by 64 lowercase hex digits")
+        end
+    end
+    errs
+end
+
+rule _manifest_of(st LoadState, nm Text) Manifest?
+    each mf from st.manifests
+        if mf.name == nm
+            return Hold(mf)
+        end
+    end
+    Absent
+end
+
+// The version a plugin asked for in `requires`, or "" when `dep` is not listed.
+rule _required_version(m Manifest, dep Text) Text
+    each rq from m.requires
+        if rq.starts_with(dep + " ")
+            return rq.after(dep + " ")
+        end
+    end
+    ""
+end
+
+rule _load_plugin(files fs.Read, name Text, st LoadState) LoadState
+    when _manifest_of(st, name)
+        Hold(_) => return st
+        Absent => _ = 0
+    end
+    folder = f"plugins/{name}"
+    read_res = files.read(f"{folder}/plugin.json")
+    when read_res
+        Fail(e) =>
+            st.bundle.errors.add(f"plugin `{name}`: cannot read plugin.json: {_read_reason(e)}")
+            return st
+        Pass(txt) =>
+            parsed = json.parse<Manifest>(txt)
+            when parsed
+                Fail(je) =>
+                    st.bundle.errors.add(f"plugin `{name}`: plugin.json: {je}")
+                    return st
+                Pass(m) =>
+                    raw = json.parse(txt).or({})
+                    errs = _manifest_errors(m, raw.keys, name)
+                    each er from errs
+                        st.bundle.errors.add(f"plugin `{name}`: {er}")
+                    end
+                    if errs.len > 0
+                        return st
+                    end
+                    each pi from 1..m.modules.len
+                        if files.exists(f"{m.modules[pi]}.hua")
+                            st.bundle.errors.add(f"plugin `{name}`: the file {m.modules[pi]}.hua beside your program has the name of an internal part of this plugin; rename it")
+                            return st
+                        end
+                    end
+                    st.manifests.add(m)
+                    return _load_module(files, name, f"{folder}/{name}.hua", name, st)
+            end
+    end
+    st
+end
+
+// `use dep` seen in a module of `origin` ("" = the user's own files).
+rule _resolve_dep(files fs.Read, origin Text, dep Text, st LoadState) LoadState
+    if origin != ""
+        when _manifest_of(st, origin)
+            Hold(m) =>
+                if dep in m.modules
+                    return _load_module(files, dep, f"plugins/{origin}/{dep}.hua", origin, st)
+                end
+                want = _required_version(m, dep)
+                if want == ""
+                    st.bundle.errors.add(f"plugin `{origin}`: `use {dep}` is not one of its modules and not in its `requires`")
+                    return st
+                end
+                st = _load_plugin(files, dep, st)
+                when _manifest_of(st, dep)
+                    Hold(other) =>
+                        if other.version != want
+                            st.bundle.errors.add(f"plugin `{origin}` requires `{dep} {want}` but {other.version} is installed")
+                        end
+                    Absent => _ = 0
+                end
+                return st
+            Absent => return st
+        end
+    end
+    has_file = files.exists(f"{dep}.hua")
+    has_plugin = files.exists(f"plugins/{dep}/plugin.json")
+    if has_file and has_plugin
+        st.bundle.errors.add(f"`{dep}` is both a file ({dep}.hua) and a plugin (plugins/{dep}); rename {dep}.hua")
+        return st
+    end
+    if has_plugin
+        return _load_plugin(files, dep, st)
+    end
+    if not has_file and dep.contains("_")
+        prefix = dep.split("_")[0]
+        if files.exists(f"plugins/{prefix}/plugin.json")
+            st.bundle.errors.add(f"`{dep}` is an internal part of plugin `{prefix}`; write `use {prefix}`")
+            return st
+        end
+    end
+    _load_module(files, dep, f"{dep}.hua", "", st)
+end
+
+rule _load_module(files fs.Read, mod_name Text, file_path Text, origin Text, st LoadState) LoadState
     if mod_name in st.visited
         return st
     end
@@ -42,7 +246,7 @@ rule _load_module(files fs.Read, mod_name Text, file_path Text, st LoadState) Lo
     src_res = files.read(file_path)
     when src_res
         Fail(e) =>
-            st.bundle.errors.add(_read_fail(mod_name, file_path, e))
+            st.bundle.errors.add(_read_fail(mod_name, file_path, origin, e))
             return st
         Pass(src) =>
             prog = parser.parse(src)
@@ -50,11 +254,11 @@ rule _load_module(files fs.Read, mod_name Text, file_path Text, st LoadState) Lo
                 if dep == "entry"
                     st.bundle.errors.add("module name `entry` is reserved (it is the name of the program's own file); rename entry.hua")
                 else if not checker.is_std_mod(dep)
-                    st = _load_module(files, dep, f"{dep}.hua", st)
+                    st = _resolve_dep(files, origin, dep, st)
                 end
             end
             st.visited.add(mod_name)
-            st.bundle.modules.add(ast.LoadedModule(mod_name, prog))
+            st.bundle.modules.add(ast.LoadedModule(mod_name, prog, origin))
             each err from prog.errors
                 st.bundle.errors.add(f"{mod_name}: {err}")
             end
@@ -75,8 +279,8 @@ rule main(sys) fails Text
         base_dir = "."
     end
     entry_name = path.name(in_path)
-    st = LoadState(ast.ModuleBundle([ast.LoadedModule](), [Text]()), [Text](), [Text]())
-    st = _load_module(sys.files.read_only(base_dir), "entry", entry_name, st)
+    st = LoadState(ast.ModuleBundle([ast.LoadedModule](), [Text]()), [Text](), [Text](), [Manifest]())
+    st = _load_module(sys.files.read_only(base_dir), "entry", entry_name, "", st)
     if st.bundle.errors.len > 0
         each err from st.bundle.errors
             sys.warn(err)

@@ -1,0 +1,5 @@
+use demo_part
+
+rule main(sys)
+    sys.print(demo_part.bang("x"))
+end

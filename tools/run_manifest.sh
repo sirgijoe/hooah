@@ -7,6 +7,7 @@
 #   pass    must pass `hua.sh test` (its >> examples hold, and it builds and runs)
 #   reject  must be rejected by `hua.sh check`: non-zero exit, no crash, and a diagnostic on stderr
 #   probe   must pass `hua.sh check`; a program to compile that has no >> examples to test
+#   support a file only another fixture loads (a plugin module, a helper); listed so nothing is unclassified, not run by itself
 # Also fails when a .hua file under compiler/tests (miscompile-tests included) is missing from the manifest,
 # is listed twice, or the manifest names a file that does not exist.
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -38,6 +39,7 @@ EOF_ONE
       if [ ! -s "$tmp.err" ]; then printf 'FAIL rejectbuild %s (rejected with no diagnostic)\n' "$f"; exit 1; fi
       if [ -n "$want" ] && ! grep -Fq -- "$want" "$tmp.err"; then printf 'FAIL rejectbuild %s (diagnostic lacks: %s)\n' "$f" "$want"; exit 1; fi
       echo "ok   rejectbuild $f"; exit 0 ;;
+    support) echo "ok   support $f"; exit 0 ;;
     probe)
       if "$HUASH" check "$f" >"$tmp" 2>&1; then echo "ok   probe  $f"; exit 0; fi
       printf 'FAIL probe  %s (check failed)\n' "$f"; exit 1 ;;
@@ -55,7 +57,7 @@ tr -d '\r' <"$MANIFEST" | grep -v '^[[:space:]]*\(#\|$\)' | sed 's/[[:space:]]*$
 
 bad=0
 while IFS=$TAB read -r cls f want; do
-  case "$cls" in pass|reject|rejectbuild|probe) ;; *) echo "FAIL bad class '$cls' for $f"; bad=1 ;; esac
+  case "$cls" in pass|reject|rejectbuild|probe|support) ;; *) echo "FAIL bad class '$cls' for $f"; bad=1 ;; esac
   [ -f "$f" ] || { echo "FAIL listed but missing: $f"; bad=1; }
 done <"$T/list"
 MDIR=$(dirname "$MANIFEST"); case "$MDIR" in "$ROOT"/*) MDIR=${MDIR#"$ROOT"/} ;; esac   # fixtures live beside their manifest

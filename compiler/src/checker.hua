@@ -3860,7 +3860,7 @@ rule check_bundle(bundle ast.ModuleBundle) ast.ModuleBundle
         m = bundle.modules[idx]
         checked = _check_module(m.name, m.prog, mods)
         mods[m.name] = checked
-        bundle.modules[idx] = ast.LoadedModule(m.name, checked)
+        bundle.modules[idx] = ast.LoadedModule(m.name, checked, m.origin)
         each e from checked.errors
             bundle.errors.add(f"{m.name}: {e}")
         end

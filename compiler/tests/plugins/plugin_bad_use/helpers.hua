@@ -1,0 +1,3 @@
+rule h() Int
+    1
+end

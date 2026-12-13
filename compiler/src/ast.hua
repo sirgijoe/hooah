@@ -115,6 +115,7 @@ end
 data LoadedModule
     name Text
     prog ProgramAst
+    origin Text
 end
 
 data ModuleBundle
