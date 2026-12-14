@@ -1,0 +1,6 @@
+use mt_mod
+
+rule c() Int
+  b = mt_mod.mkbox()
+  b.items + 1
+end

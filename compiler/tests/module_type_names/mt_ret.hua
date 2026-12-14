@@ -1,0 +1,5 @@
+use mt_mod
+
+rule d() Text
+  mt_mod.mk()
+end

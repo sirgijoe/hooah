@@ -1,0 +1,20 @@
+use sn_mod
+
+choice Error
+  Mine
+  Yours
+end
+
+rule g() Error
+  Mine
+end
+
+rule same() Bool
+  r = sn_mod.f(1)
+  when r
+    Pass(_) => false
+    Fail(e) => e == g()
+  end
+end
+
+>> same() == false

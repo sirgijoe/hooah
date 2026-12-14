@@ -1,0 +1,10 @@
+rule keys_of(t Text) Int
+  m = json.parse<{Text: json.Value}>(t).or({})
+  when m.get("a")
+    Hold(v) => v.as_map.or({}).len
+    Absent => 0
+  end
+end
+
+>> keys_of("{\"a\": {\"x\": 1, \"y\": 2}}") == 2
+>> keys_of("{}") == 0

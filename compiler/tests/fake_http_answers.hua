@@ -1,0 +1,16 @@
+// http.fake: a route whose value is a list answers once per request, in order; when the list is used up the route is Unreachable.
+rule poll(c http.Client) [Text]
+    out = [Text]()
+    each i from 0..4
+        r = c.get("http://x/status")
+        when r
+            Pass(resp) => out.add(resp.body)
+            Fail(_) => out.add("none")
+        end
+    end
+    out
+end
+
+>> poll(http.fake({"http://x/status": ["pending", "pending", "done"]})) == ["pending", "pending", "done", "none"]
+>> poll(http.fake({"http://x/status": "same"})) == ["same", "same", "same", "same"]
+>> poll(http.fake({"http://y/": ["a"]})) == ["none", "none", "none", "none"]

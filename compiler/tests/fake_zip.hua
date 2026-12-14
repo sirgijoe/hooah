@@ -1,0 +1,35 @@
+// fs.fake can zip, list and unzip like the real disk (stored entries; names relative; nothing is replaced; a damaged or unsafe archive is fs.Failed).
+rule roundtrip(f fs.Files) [Text] fails fs.Error
+    f.zip("z/a.zip", ["w/a.txt", "w/b.txt"])?
+    names = f.zip_list("z/a.zip")?
+    f.unzip("z/a.zip", "out")?
+    names.add(f.read("out/w/a.txt")?)
+    names.add(f.read("out/w/b.txt")?)
+    Pass(names)
+end
+
+
+rule second_zip_fails(f fs.Files) Bool
+    _ = f.zip("z/a.zip", ["w/a.txt"])
+    f.zip("z/a.zip", ["w/a.txt"]).is_fail
+end
+
+rule unzip_twice_fails(f fs.Files) Bool
+    _ = f.zip("z/a.zip", ["w/a.txt"])
+    _ = f.unzip("z/a.zip", "out")
+    f.unzip("z/a.zip", "out").is_fail
+end
+
+rule bad_name(f fs.Files) Bool
+    f.zip("z/b.zip", ["/etc/passwd"]).is_fail
+end
+
+rule not_a_zip(f fs.Files) Bool
+    f.zip_list("w/a.txt").is_fail
+end
+
+>> roundtrip(fs.fake({"w/a.txt": "hello", "w/b.txt": "world!", "z/": ""})).or([]) == ["5 w/a.txt", "6 w/b.txt", "hello", "world!"]
+>> second_zip_fails(fs.fake({"w/a.txt": "hello", "z/": ""}))
+>> unzip_twice_fails(fs.fake({"w/a.txt": "hello", "z/": ""}))
+>> bad_name(fs.fake({"z/": ""}))
+>> not_a_zip(fs.fake({"w/a.txt": "hello"}))

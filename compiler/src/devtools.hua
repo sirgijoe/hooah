@@ -373,7 +373,7 @@ data FmNeeds
 end
 
 rule _fm_modules() [Text]
-    ["io", "fs", "path", "time", "rand", "json", "csv", "regex", "http", "proc", "net", "signal", "hash", "base64", "gzip", "math", "ai", "jobs", "ui", "dialogs"]
+    ["io", "fs", "path", "time", "rand", "json", "csv", "regex", "http", "proc", "net", "signal", "env", "hash", "base64", "gzip", "math", "ai", "jobs", "ui", "dialogs"]
 end
 
 rule _fm_methods() [Text]

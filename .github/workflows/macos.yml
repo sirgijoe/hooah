@@ -1,0 +1,17 @@
+# macOS check: builds the compiler from the seed (fixpoint) and runs the whole manifest on a GitHub Mac.
+# Headless only: a real window on a real screen still needs a person (see STATE.md). Runs on every push to main and by hand.
+name: macos
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bootstrap (seed, gen1, gen2, fixpoint)
+        run: sh bootstrap.sh
+      - name: Manifest
+        run: sh tools/run_manifest.sh -j 3

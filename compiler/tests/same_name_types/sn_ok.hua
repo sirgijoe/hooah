@@ -1,0 +1,17 @@
+use sn_mod
+
+choice Error
+  Mine
+  Yours
+end
+
+rule g(n Int) Int fails Error
+  r = sn_mod.f(n)
+  when r
+    Pass(v) => Pass(v)
+    Fail(_) => Fail(Yours)
+  end
+end
+
+>> g(1).is_pass
+>> g(-1).is_fail

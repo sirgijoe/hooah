@@ -1,5 +1,5 @@
 // zip_api.hua: files.zip(dest, [paths]) stores files; files.zip_list(zip) lists "<size> <name>"; files.unzip(zip, dir)
-// extracts (refuses unsafe names and existing files). Real files only: a fake files cap fails with "zip needs real files".
+// extracts (refuses unsafe names and existing files). On a fake disk it works too (compiler/tests/fake_zip.hua); a missing archive is an error there.
 >> () == "err"
 rule fake_zip_fails() Text
     files = fs.fake({})

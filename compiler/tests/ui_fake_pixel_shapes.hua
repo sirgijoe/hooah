@@ -1,0 +1,19 @@
+// u.fake_pixel reads what rect, box, glyph, clear and draw_image drew on the fake window, not only draw_text.
+rule shapes(u ui.Ui) [Int]
+    before = u.fake_pixel(2, 2)
+    u.rect(1, 1, 4, 4, 255)
+    r = u.fake_pixel(2, 2)
+    out = u.fake_pixel(6, 6)
+    u.box(10, 10, 8, 8, 0, 65280)
+    b = u.fake_pixel(12, 12)
+    u.glyph(30, 30, 1, 16711935, "ff000000000000000000000000000000")
+    g = u.fake_pixel(30, 30)
+    g2 = u.fake_pixel(30, 31)
+    u.clear(16711680)
+    c = u.fake_pixel(500, 500)
+    u.draw_image(0, 0, 1, 1, Bytes([1, 2, 3, 255]).or(Bytes("")))
+    d = u.fake_pixel(0, 0)
+    [before, r, out, b, g, g2, c, d]
+end
+
+>> shapes(ui.fake([])) == [-1, 255, -1, 65280, 16711935, -1, 16711680, 66051]

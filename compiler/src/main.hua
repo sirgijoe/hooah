@@ -266,8 +266,8 @@ rule _manifest_errors(m Manifest, keys [Text], nkeys [Text], folder Text) [Text]
     errs = _native_errors(m, nkeys, errs)
     errs = _data_errors(m, errs)
     each need from m.needs
-        if not (need in ["fs", "clock", "rand", "http", "proc", "model", "jobs", "net", "signal"])
-            errs.add(f"needs lists `{need}`; allowed: fs, clock, rand, http, proc, model, jobs, net, signal")
+        if not (need in ["fs", "clock", "rand", "http", "proc", "model", "jobs", "net", "signal", "env"])
+            errs.add(f"needs lists `{need}`; allowed: fs, clock, rand, http, proc, model, jobs, net, signal, env")
         end
     end
     each rq from m.requires
@@ -718,6 +718,7 @@ rule _cap_word(ty Text) Text
         "jobs.Runner" => return "jobs"
         "net.Net" => return "net"
         "signal.Watch" => return "signal"
+        "env.Env" => return "env"
         "ai.Model" => return "model"
         _ => return ""
     end
@@ -1057,6 +1058,15 @@ rule _version(out io.Out) fails Text
     out.print(f"hua {HUA_VERSION}")
 end
 
+// When the entry file sits next to a plugin.json it is a source file of a plugin, which is meant to be loaded through `use <plugin>`
+// (native and data parts only exist inside a loaded plugin). Say so after the errors, or "" when it is not.
+rule _plugin_entry_hint(base fs.Read, in_path Text) Text
+    if not base.exists("plugin.json")
+        return ""
+    end
+    f"note: {in_path} is a source file of a plugin (plugin.json is in its folder). A plugin that is native or has data files cannot be the entry itself: test it through a file that writes `use <plugin>`, such as its tests/all.hua"
+end
+
 rule main(sys) fails Text
     if sys.args.len == 1 and sys.args[0] == "version"
         return _version(sys.out)
@@ -1115,12 +1125,20 @@ rule main(sys) fails Text
             each err from st.bundle.errors
                 sys.warn(err)
             end
+            hint = _plugin_entry_hint(base_files, in_path)
+            if hint != ""
+                sys.warn(hint)
+            end
             return Fail(f"{st.bundle.errors.len} error(s)")
         end
         bundle = checker.check_bundle_mode(st.bundle, mode)
         if bundle.errors.len > 0
             each err from bundle.errors
                 sys.warn(err)
+            end
+            hint = _plugin_entry_hint(base_files, in_path)
+            if hint != ""
+                sys.warn(hint)
             end
             return Fail(f"{bundle.errors.len} error(s)")
         end

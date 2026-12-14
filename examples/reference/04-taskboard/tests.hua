@@ -91,8 +91,9 @@ rule _pixels(dark Bool) Text
     f"{_count_pixels(u, fg) > 50} {u.fake_pixel(700, 300)}"
 end
 
->> _pixels(false) == "true -1"
->> _pixels(true) == "true -1"
+// (700, 300) is empty board: the fake now records the background that rect and clear draw, so it reads the background colour, not -1
+>> _pixels(false) == "true 16316664"
+>> _pixels(true) == "true 1579032"
 
 // settings: a first run gets the sample task, a broken file the empty defaults, save then load round-trips
 >> taskboard.load(fs.fake({}), "s.json").tasks.len == 1

@@ -85,6 +85,29 @@ rule _qualify_ty(modn Text, mp ast.ProgramAst, t Text) Text
     out
 end
 
+// The fields of a record or variant of module `modn`, with their types as they read from outside (`modn.Type`).
+rule _qual_fields(modn Text, mp ast.ProgramAst, fields [ast.FieldDecl]) [ast.FieldDecl]
+    out = [ast.FieldDecl]()
+    each f from fields
+        out.add(ast.FieldDecl(f.name, _qualify_ty(modn, mp, f.ty)))
+    end
+    out
+end
+
+// The type text `fty` of a field of a record of type `bt` (`mod.Rec`), as the code outside that module reads it.
+rule _field_ty_from(env Env, bt Text, fty Text) Text
+    dot = bt.index_of(".")
+    when dot
+        Hold(di) =>
+            modn = bt[0..di]
+            if env.mods.contains(modn)
+                return _qualify_ty(modn, env.mods[modn], fty)
+            end
+        Absent => _ = 0
+    end
+    fty
+end
+
 // The type of the idx-th value of the variant `vname` of a used module `modn` (`ast.EInt(v)` binds `v` as Text), or "?".
 rule _mod_variant_field_ty(env Env, modn Text, vname Text, idx Int) Text
     if not env.mods.contains(modn)
@@ -283,12 +306,6 @@ rule _type_compat(got Text, want Text) Bool
     if want == "System" and got == "System"
         return true
     end
-    if want.contains(".") and (not got.contains(".")) and want.ends_with("." + got)
-        return true
-    end
-    if got.contains(".") and (not want.contains(".")) and got.ends_with("." + want)
-        return true
-    end
     false
 end
 
@@ -429,6 +446,23 @@ rule _map_key_type(t Text) Text
     "?"
 end
 
+// The type text the parser keeps for `parse<{Text: Int}>` has its tokens joined with no blanks (`{Text:Int}`); every other type here
+// is written `{Text: Int}`, so put the blank back after each `:`.
+rule _canon_ty(t Text) Text
+    if not t.contains(":")
+        return t
+    end
+    parts = [Text]()
+    each i from 0..t.len
+        c = t[i..i + 1]
+        parts.add(c)
+        if c == ":" and i + 1 < t.len and t[i + 1..i + 2] != " "
+            parts.add(" ")
+        end
+    end
+    parts.join("")
+end
+
 rule _map_val_type(t Text) Text
     if _is_map(t) and t.ends_with("}")
         idx = t.index_of(": ")
@@ -452,7 +486,7 @@ rule _opt_inner(t Text) Text
 end
 
 rule is_std_mod(name Text) Bool
-    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "gzip", "jobs", "dialogs", "math", "net", "signal"]
+    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "gzip", "jobs", "dialogs", "math", "net", "signal", "env"]
 end
 
 // The functions each std module offers (from the checker's and codegen's call tables); empty for a module not listed.
@@ -491,6 +525,8 @@ rule _std_mod_fns(m Text) [Text]
     else if m == "net"
         fns = ["fake", "BadAddress", "Unreachable", "TimedOut", "Closed", "Failed"]
     else if m == "signal"
+        fns = ["fake"]
+    else if m == "env"
         fns = ["fake"]
     else if m == "dialogs"
         fns = ["fake"]
@@ -1425,6 +1461,7 @@ rule _recv_kind(bt Text) Text
         "jobs.Runner" => return "jobs"
         "net.Net" => return "net"
         "signal.Watch" => return "signal"
+        "env.Env" => return "env"
         "ui.Ui" => return "ui"
         "ai.Model" => return "model"
         "json.Value" => return "jval"
@@ -1567,6 +1604,8 @@ rule _builtin_sig(kind Text, name Text) Text
         "signal.reason" => return "-"
         "signal.wait" => return "I"
         "signal.trigger" => return "T"
+        "env.get" => return "T"
+        "mod:env.fake" => return "TM"
         "mod:net.fake" => return "-"
         "mod:net.BadAddress" => return "T"
         "mod:net.Unreachable" => return "T,T"
@@ -1616,13 +1655,13 @@ rule _builtin_sig(kind Text, name Text) Text
         "mod:regex.find_all" => return "T,T"
         "mod:regex.replace" => return "T,T,T"
         "mod:regex.split" => return "T,T"
-        "mod:http.fake" => return "FM"
+        "mod:http.fake" => return "HM"
         "mod:http.BadUrl" => return "T"
         "mod:http.Unreachable" => return "T,T"
         "mod:http.TimedOut" => return "T"
         "mod:http.Tls" => return "T,T"
         "mod:http.Failed" => return "T,T"
-        "mod:proc.fake" => return "FM"
+        "mod:proc.fake" => return "FM|FM,IM"
         "mod:ai.fake" => return "TL"
         "mod:ai.Unavailable" => return "T"
         "mod:ai.BadReply" => return "T,T"
@@ -1728,6 +1767,8 @@ rule _cls_name(c Text) Text
         "IL" => return "[Int]"
         "TM" => return "{Text: Text}"
         "FM" => return "{Text: Text} or {Text: Bytes}"
+        "HM" => return "{Text: Text}, {Text: Bytes}, or a map whose answers are lists ({Text: [Text]}, {Text: [Bytes]})"
+        "IM" => return "{Text: Int}"
         "Y" => return "Bytes"
         "TY" => return "Text or Bytes"
         "CR" => return "a list of rows"
@@ -1764,6 +1805,8 @@ rule _cls_ok(aty Text, cls Text, bt Text) Bool
         "IL" => return _value_fits(aty, "[Int]")
         "TM" => return _value_fits(aty, "{Text: Text}")
         "FM" => return _value_fits(aty, "{Text: Text}") or _value_fits(aty, "{Text: Bytes}")
+        "HM" => return _value_fits(aty, "{Text: Text}") or _value_fits(aty, "{Text: Bytes}") or _value_fits(aty, "{Text: [Text]}") or _value_fits(aty, "{Text: [Bytes]}")
+        "IM" => return _value_fits(aty, "{Text: Int}")
         "CR" =>
             if not aty.starts_with("[") or aty.ends_with("?")
                 return false
@@ -2077,7 +2120,7 @@ rule _expr_label(prog ast.ProgramAst, id Int) Text
 end
 
 rule _capability_ty(t Text) Bool
-    t in ["System", "fs.Files", "fs.Read", "io.Out", "time.Clock", "rand.Source", "http.Client", "proc.Runner", "jobs.Runner", "net.Net", "signal.Watch", "ai.Model", "dialogs.Picker", "ui.Ui"]
+    t in ["System", "fs.Files", "fs.Read", "io.Out", "time.Clock", "rand.Source", "http.Client", "proc.Runner", "jobs.Runner", "net.Net", "signal.Watch", "env.Env", "ai.Model", "dialogs.Picker", "ui.Ui"]
 end
 
 // What kind of named type `t` is: "json" (json.Value), "record", "choice" or "capability"; "" for anything else.
@@ -3130,6 +3173,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "net.Net"
                     else if fname == "signals"
                         ty = "signal.Watch"
+                    else if fname == "vars"
+                        ty = "env.Env"
                     else if fname == "dialogs"
                         ty = "dialogs.Picker"
                     else if fname == "ui"
@@ -3289,7 +3334,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             rec_has = false
                             each fd from dd.fields
                                 if fd.name == fname
-                                    ty = fd.ty
+                                    ty = _field_ty_from(env, bt, fd.ty)
                                     rec_has = true
                                 end
                             end
@@ -3315,7 +3360,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             ty = "Int"
                         else if fname in ["trim", "lower", "upper", "join"]
                             ty = "Text"
-                        else if fname in ["words", "lines", "chars", "printed"]
+                        else if fname in ["words", "lines", "chars", "printed", "asked"]
                             ty = "[Text]"
                         else if fname == "codes" and (bt == "Text" or bt == "?")
                             ty = "[Int]"
@@ -3720,16 +3765,17 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                     else
                                         each ai from 0..args.len
                                             aty = prog.exprs[args[ai]].ty
-                                            pty = mr.params[ai].ty
+                                            pty = _qualify_ty(mname_mod, mp, mr.params[ai].ty)
                                             if not _type_compat(aty, pty)
                                                 prog.errors.add(f"line {ln}: argument `{mr.params[ai].name}` of `{mname_mod}.{mname}` expects {pty}, found {aty}{_jv_hint(aty, pty)}{_bytes_hint(prog, args[ai], aty, pty)}")
                                             end
                                         end
                                     end
+                                    // the module writes its own types bare; from here they read `mod.Type`, so a local type of the same name stays a different type
                                     if mr.err_ty != ""
-                                        ty = f"{mr.ret_ty}!{mr.err_ty}"
+                                        ty = _qualify_ty(mname_mod, mp, f"{mr.ret_ty}!{mr.err_ty}")
                                     else
-                                        ty = mr.ret_ty
+                                        ty = _qualify_ty(mname_mod, mp, mr.ret_ty)
                                     end
                                     matched = true
                                 end
@@ -3757,7 +3803,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                         end
                                     end
                                     if args.len > 0 and args.len == md.fields.len
-                                        prog = _check_ctor_types(prog, ln, f"{mname_mod}.{mname}", md.fields, args, arg_names, false)
+                                        prog = _check_ctor_types(prog, ln, f"{mname_mod}.{mname}", _qual_fields(mname_mod, mp, md.fields), args, arg_names, false)
                                     end
                                     ty = f"{mname_mod}.{mname}"
                                     matched = true
@@ -3766,7 +3812,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             each mc from mp.choices
                                 each mv from mc.variants
                                     if mv.name == mname
-                                        prog = _check_variant_ctor(prog, ln, f"{mname_mod}.{mname}", mv, args, arg_names)
+                                        prog = _check_variant_ctor(prog, ln, f"{mname_mod}.{mname}", ast.VariantDecl(mv.name, _qual_fields(mname_mod, mp, mv.fields), mv.has_msg), args, arg_names)
                                         ty = f"{mname_mod}.{mc.name}"
                                         matched = true
                                     end
@@ -3825,6 +3871,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "net.Error"
                     else if bt == "StdMod:signal" and mname == "fake"
                         ty = "signal.Watch"
+                    else if bt == "StdMod:env" and mname == "fake"
+                        ty = "env.Env"
+                    else if bt == "env.Env" and mname == "get"
+                        ty = "Text?"
                     else if bt == "net.Net" and mname in ["listen", "accept", "connect", "udp_bind"]
                         ty = "Int!net.Error"
                     else if bt == "net.Net" and mname in ["local_port"]
@@ -3976,7 +4026,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             prog.errors.add(f"line {ln}: `json.parse` cannot read Bytes; read the field as Text and decode it with `base64.decode_bytes(t)`")
                         end
                         if arg_names.len > args.len
-                            ty = arg_names[args.len]
+                            ty = _canon_ty(arg_names[args.len])
                         else
                             ty = "json.Value"
                         end
@@ -3991,7 +4041,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "[[Text]]"
                     else if bt == "StdMod:csv" and mname == "recs"
                         if arg_names.len > args.len
-                            ty = f"[{arg_names[args.len]}]"
+                            ty = f"[{_canon_ty(arg_names[args.len])}]"
                         else
                             ty = "[?]"
                         end
@@ -4026,7 +4076,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "fs.Error"
                     else if mname == "ask"
                         if arg_names.len > args.len
-                            ty = arg_names[args.len]
+                            ty = _canon_ty(arg_names[args.len])
                         else
                             ty = "?"
                         end
@@ -4036,7 +4086,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         prog.errors.add(f"line {ln}: `" + "{}" + "` is an empty map; for an empty set write `{Text}()` (or `{Int}()`)")
                     else if mname == "add" and (bt.starts_with("[") or bt == "?")
                         ty = "Nothing"
-                    else if mname == "printed"
+                    else if mname == "printed" or mname == "asked"
                         ty = "[Text]"
                     else if mname == "read_only" and (bt == "System" or bt == "fs.Files" or bt == "?")
                         ty = "fs.Read"

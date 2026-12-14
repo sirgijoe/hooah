@@ -1,0 +1,13 @@
+use sn_mod
+
+choice Error
+  Mine
+  Yours
+end
+
+rule g(n Int) Int fails Error
+  v = sn_mod.f(n)?
+  Pass(v)
+end
+
+>> g(1).is_pass

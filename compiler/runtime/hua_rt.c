@@ -1081,6 +1081,8 @@ static void drop_one(HuaVal v) {
                 drop_cap_box(c->fake_replies);
                 drop_cap_box(c->fake_http);
                 drop_cap_box(c->fake_procs);
+                drop_cap_box(c->fake_codes);
+                drop_cap_box(c->fake_env);
                 drop_cap_box(c->fake_jobs);
                 drop_cap_box(c->fake_dialogs);
                 xfree(c);
@@ -1184,6 +1186,8 @@ static void mark_immortal_inner(HuaVal* v) {
                 mark_cap_box(c->fake_replies);
                 mark_cap_box(c->fake_http);
                 mark_cap_box(c->fake_procs);
+                mark_cap_box(c->fake_codes);
+                mark_cap_box(c->fake_env);
                 mark_cap_box(c->fake_jobs);
                 mark_cap_box(c->fake_dialogs);
             }
@@ -4653,8 +4657,13 @@ HuaVal hua_sys_model(void) {
 HuaVal hua_ai_fake(HuaVal replies) {
     HuaVal v = make_cap(CAP_MODEL);
     v.as.cap->fake_replies = make_cap_box(replies);
+    v.as.cap->fake_printed = make_cap_box(hua_list_new());   /* the prompts asked, in order (model.asked) */
     v.as.cap->reply_idx = 0;
     return v;
+}
+
+static void ai_record_prompt(HuaVal cap, HuaVal prompt) {
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_printed) hua_list_add(cap.as.cap->fake_printed, prompt.tag == HUA_TEXT ? prompt : hua_to_text(prompt));
 }
 
 static HuaVal ai_bad_reply(const char* why, HuaVal raw) {
@@ -4670,7 +4679,7 @@ static HuaVal ai_bad_reply(const char* why, HuaVal raw) {
      Int, Float, Bool, [T], {K: V}, a data type   the reply must be JSON of that kind
    anything else is ai.BadReply(reason, reply), never a crash; no reply left is ai.Unavailable. */
 HuaVal hua_ai_ask(HuaVal cap, HuaVal prompt, const char* expect_kind, int64_t nvariants, ...) {
-    (void)prompt;
+    ai_record_prompt(cap, prompt);
     if (cap.tag != HUA_CAP || !cap.as.cap->fake_replies ||
         cap.as.cap->reply_idx >= hua_list_len(*cap.as.cap->fake_replies)) {
         HuaVal fv[1] = { hua_text("no model reply") };
@@ -5407,7 +5416,7 @@ HuaVal hua_json_parse_as(HuaVal txt, const char* type_text, const char* scope, c
 
 /* model.ask<Record>: the (fake) reply is JSON and is checked against the record exactly like json.parse<T>. */
 HuaVal hua_ai_ask_as(HuaVal cap, HuaVal prompt, const char* type_text, const char* scope, const char* defs) {
-    (void)prompt;
+    ai_record_prompt(cap, prompt);
     if (cap.tag != HUA_CAP || !cap.as.cap->fake_replies ||
         cap.as.cap->reply_idx >= hua_list_len(*cap.as.cap->fake_replies)) {
         HuaVal fv[1] = { hua_text("no model reply") };
@@ -6041,6 +6050,54 @@ HuaVal hua_ui_text_fit(HuaVal txt, int64_t px, bool bold, int64_t max_w) {
 static uint32_t* g_px_fb = NULL;
 static void px_blit(int64_t x, int64_t y, int w, int h, const uint32_t* rgb);
 
+/* ui.fake: a filled rectangle (rect, box rows, glyph runs, clear) lands in the buffer ui.fake_pixel reads, like draw_text and draw_image */
+static void px_fake_fill(int64_t x0, int64_t y0, int64_t x1, int64_t y1, uint32_t rgb) {
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > PX_FAKE_W) x1 = PX_FAKE_W;
+    if (y1 > PX_FAKE_H) y1 = PX_FAKE_H;
+    if (x0 >= x1 || y0 >= y1) return;
+    if (!g_px_fb) g_px_fb = (uint32_t*)calloc((size_t)PX_FAKE_W * PX_FAKE_H, sizeof(uint32_t));
+    if (!g_px_fb) return;
+    for (int64_t yy = y0; yy < y1; yy++)
+        for (int64_t xx = x0; xx < x1; xx++) g_px_fb[yy * PX_FAKE_W + xx] = (rgb & 0xFFFFFFu) | 0x1000000u;
+}
+
+static void px_fake_box(int64_t x, int64_t y, int64_t w, int64_t h, int64_t r, uint32_t rgb) {
+    if (w <= 0 || h <= 0 || w > 100000 || h > 100000 || x < -100000 || y < -100000 || x > 100000 || y > 100000) return;
+    double rad = (double)r / 2.0;
+    if (rad > (double)w / 2.0) rad = (double)w / 2.0;
+    if (rad > (double)h / 2.0) rad = (double)h / 2.0;
+    if (rad < 0) rad = 0;
+    for (int64_t row = 0; row < h; row++) {
+        double dy = 0;
+        if ((double)row + 0.5 < rad) dy = rad - ((double)row + 0.5);
+        else if ((double)(h - row) - 0.5 < rad) dy = rad - ((double)(h - row) - 0.5);
+        int64_t inset = 0;
+        if (dy > 0) inset = (int64_t)floor(rad - sqrt(rad * rad - dy * dy) + 0.5);
+        px_fake_fill(x + inset, y + row, x + w - inset, y + row + 1, rgb);
+    }
+}
+
+static void px_fake_glyph(int64_t x, int64_t y, int64_t scale, uint32_t rgb, HuaVal rows) {
+    if (scale < 1 || scale > 16 || x < -1000000 || x > 1000000 || y < -1000000 || y > 1000000) return;
+    const char* t = (rows.tag == HUA_TEXT && rows.as.t) ? rows.as.t : "";
+    if (strlen(t) < 32) return;
+    for (int row = 0; row < 16; row++) {
+        char a = t[row * 2], b = t[row * 2 + 1];
+        int hi = a >= '0' && a <= '9' ? a - '0' : (a >= 'a' && a <= 'f' ? a - 'a' + 10 : (a >= 'A' && a <= 'F' ? a - 'A' + 10 : -1));
+        int lo = b >= '0' && b <= '9' ? b - '0' : (b >= 'a' && b <= 'f' ? b - 'a' + 10 : (b >= 'A' && b <= 'F' ? b - 'A' + 10 : -1));
+        if (hi < 0 || lo < 0) continue;
+        int bits = hi * 16 + lo, col = 0;
+        while (col < 8) {
+            if (!(bits & (0x80 >> col))) { col++; continue; }
+            int start = col;
+            while (col < 8 && (bits & (0x80 >> col))) col++;
+            px_fake_fill(x + start * scale, y + row * scale, x + col * scale, y + (row + 1) * scale, rgb);
+        }
+    }
+}
+
 void hua_ui_draw_text(int64_t x, int64_t y, int64_t px, int64_t fg, int64_t bg, bool bold, HuaVal txt) {
     const char* s = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
     int p = ft_clamp_px(px);
@@ -6115,6 +6172,9 @@ HuaVal hua_ui_text_fit(HuaVal txt, int64_t px, bool bold, int64_t max_w) { (void
 void hua_ui_draw_text(int64_t x, int64_t y, int64_t px, int64_t fg, int64_t bg, bool bold, HuaVal txt) { (void)x; (void)y; (void)px; (void)fg; (void)bg; (void)bold; (void)txt; }
 HuaVal hua_ui_fake_pixel(int64_t x, int64_t y) { (void)x; (void)y; return hua_int(-1); }
 static void px_blit(int64_t x, int64_t y, int w, int h, const uint32_t* rgb) { (void)x; (void)y; (void)w; (void)h; (void)rgb; }
+static void px_fake_fill(int64_t x0, int64_t y0, int64_t x1, int64_t y1, uint32_t rgb) { (void)x0; (void)y0; (void)x1; (void)y1; (void)rgb; }
+static void px_fake_box(int64_t x, int64_t y, int64_t w, int64_t h, int64_t r, uint32_t rgb) { (void)x; (void)y; (void)w; (void)h; (void)r; (void)rgb; }
+static void px_fake_glyph(int64_t x, int64_t y, int64_t scale, uint32_t rgb, HuaVal rows) { (void)x; (void)y; (void)scale; (void)rgb; (void)rows; }
 #endif
 
 #ifndef HUA_NO_FONT
@@ -6947,6 +7007,7 @@ HuaVal hua_ui_step(int64_t timeout_ms) {
 }
 
 void hua_ui_clear(int64_t hex) {
+    if (g_px_fake) { px_fake_fill(0, 0, PX_FAKE_W, PX_FAKE_H, (uint32_t)(hex & 0xFFFFFF)); return; }
     if (!g_ui_memdc) return;
     g_ui_bg_ref = ui_colorref(hex);
     HBRUSH br = CreateSolidBrush(ui_colorref(hex));
@@ -6956,6 +7017,7 @@ void hua_ui_clear(int64_t hex) {
 }
 
 void hua_ui_rect(int64_t x, int64_t y, int64_t w, int64_t h, int64_t hex) {
+    if (g_px_fake) { if (w > 0 && h > 0) px_fake_fill(x, y, x + w, y + h, (uint32_t)(hex & 0xFFFFFF)); return; }
     if (!g_ui_memdc) return;
     HBRUSH br = CreateSolidBrush(ui_colorref(hex));
     RECT r = {(LONG)x, (LONG)y, (LONG)(x + w), (LONG)(y + h)};
@@ -6964,6 +7026,7 @@ void hua_ui_rect(int64_t x, int64_t y, int64_t w, int64_t h, int64_t hex) {
 }
 
 void hua_ui_box(int64_t x, int64_t y, int64_t w, int64_t h, int64_t r, int64_t hex) {
+    if (g_px_fake) { px_fake_box(x, y, w, h, r, (uint32_t)(hex & 0xFFFFFF)); return; }
     if (!g_ui_memdc) return;
     COLORREF c = ui_colorref(hex);
     HBRUSH br = CreateSolidBrush(c);
@@ -6997,6 +7060,7 @@ void hua_ui_text(int64_t x, int64_t y, int64_t w, int64_t size, int64_t hex, Hua
 /* One 8x16 bitmap glyph: rows is 32 hex digits (16 rows, leftmost pixel = high bit). Each
    horizontal run of set pixels is one fill, scaled by a whole number, with a single brush. */
 void hua_ui_glyph(int64_t x, int64_t y, int64_t scale, int64_t hex, HuaVal rows) {
+    if (g_px_fake) { px_fake_glyph(x, y, scale, (uint32_t)(hex & 0xFFFFFF), rows); return; }
     if (!g_ui_memdc || scale < 1 || scale > 16) return;
     const char* s = (rows.tag == HUA_TEXT && rows.as.t) ? rows.as.t : "";
     if (strlen(s) < 32) return;
@@ -7525,6 +7589,7 @@ HuaVal hua_ui_step(int64_t timeout_ms) {
 }
 
 void hua_ui_clear(int64_t hex) {
+    if (g_px_fake) { px_fake_fill(0, 0, PX_FAKE_W, PX_FAKE_H, (uint32_t)(hex & 0xFFFFFF)); return; }
     SwWin* s = sw_cur();
     if (!s) return;
     s->bg = (uint32_t)(hex & 0xFFFFFF);
@@ -7532,6 +7597,7 @@ void hua_ui_clear(int64_t hex) {
 }
 
 void hua_ui_rect(int64_t x, int64_t y, int64_t w, int64_t h, int64_t hex) {
+    if (g_px_fake) { if (w > 0 && h > 0) px_fake_fill(x, y, x + w, y + h, (uint32_t)(hex & 0xFFFFFF)); return; }
     SwWin* s = sw_cur();
     if (!s || w <= 0 || h <= 0) return;
     int64_t x1 = x + w, y1 = y + h;
@@ -7544,6 +7610,7 @@ void hua_ui_rect(int64_t x, int64_t y, int64_t w, int64_t h, int64_t hex) {
 
 /* a filled rounded rectangle; r is the corner ellipse's width and height (as Windows RoundRect takes it), so the radius is r / 2 */
 void hua_ui_box(int64_t x, int64_t y, int64_t w, int64_t h, int64_t r, int64_t hex) {
+    if (g_px_fake) { px_fake_box(x, y, w, h, r, (uint32_t)(hex & 0xFFFFFF)); return; }
     SwWin* s = sw_cur();
     if (!s || w <= 0 || h <= 0 || w > 100000 || h > 100000 || x < -100000 || y < -100000 || x > 100000 || y > 100000) return;
     double rad = (double)r / 2.0;
@@ -7699,6 +7766,7 @@ void hua_ui_text(int64_t x, int64_t y, int64_t w, int64_t size, int64_t hex, Hua
 
 /* One 8x16 bitmap glyph: rows is 32 hex digits (16 rows, leftmost pixel = high bit), scaled by a whole number */
 void hua_ui_glyph(int64_t x, int64_t y, int64_t scale, int64_t hex, HuaVal rows) {
+    if (g_px_fake) { px_fake_glyph(x, y, scale, (uint32_t)(hex & 0xFFFFFF), rows); return; }
     SwWin* s = sw_cur();
     if (!s || scale < 1 || scale > 16) return;
     const char* t = (rows.tag == HUA_TEXT && rows.as.t) ? rows.as.t : "";
@@ -8747,6 +8815,25 @@ HuaVal hua_sys_env(HuaVal name) {
 #endif
 }
 
+/* env.Env: `sys.vars` reads the real environment (same answers as sys.env); env.fake(map) is a read-only map of names -> values
+   that never touches the process. `v.get(name)` is Hold(value) or Absent. */
+HuaVal hua_sys_vars(void) { return make_cap(CAP_ENV); }
+
+HuaVal hua_env_fake(HuaVal vars) {
+    HuaVal v = make_cap(CAP_ENV);
+    v.as.cap->fake_env = make_cap_box(vars);
+    return v;
+}
+
+HuaVal hua_env_get(HuaVal cap, HuaVal name) {
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_env) {
+        HuaVal o = hua_map_get(*cap.as.cap->fake_env, name);
+        if (o.as.opt.has) return hua_hold(hua_to_text(*o.as.opt.inner));
+        return hua_absent();
+    }
+    return hua_sys_env(name);
+}
+
 HuaVal hua_sys_read_line(void) {
     SB sb = {0};
     int ch = fgetc(stdin);
@@ -8792,12 +8879,25 @@ HuaVal hua_proc_fake(HuaVal cmds) {
     return v;
 }
 
+/* proc.fake(routes, codes): the exit code a fake command ends with (0 when its key is not in codes) */
+HuaVal hua_proc_fake_codes(HuaVal cmds, HuaVal codes) {
+    HuaVal v = hua_proc_fake(cmds);
+    v.as.cap->fake_codes = make_cap_box(codes);
+    return v;
+}
+
+static int64_t proc_fake_code(HuaVal cap, HuaVal key) {
+    if (cap.tag != HUA_CAP || !cap.as.cap->fake_codes) return 0;
+    HuaVal o = hua_map_get(*cap.as.cap->fake_codes, key);
+    return (o.as.opt.has && o.as.opt.inner->tag == HUA_INT) ? o.as.opt.inner->as.i : 0;
+}
+
 HuaVal hua_proc_run(HuaVal cap, HuaVal cmd) {
     const char* cstr = (cmd.tag == HUA_TEXT && cmd.as.t) ? cmd.as.t : "";
     if (cap.tag == HUA_CAP && cap.as.cap->fake_procs) {
         HuaVal opt = hua_map_get(*cap.as.cap->fake_procs, cmd);
         if (opt.as.opt.has) {
-            return hua_pass(make_proc_result_val(0, *opt.as.opt.inner));
+            return hua_pass(make_proc_result_val(proc_fake_code(cap, cmd), *opt.as.opt.inner));
         }
         return hua_fail(hua_text("proc: no fake command matched"));
     }
@@ -8887,7 +8987,7 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
         xfree(key.buf);
         HuaVal opt = hua_map_get(*cap.as.cap->fake_procs, k);
         if (opt.as.opt.has) {
-            return hua_pass(make_proc_result_val(0, *opt.as.opt.inner));
+            return hua_pass(make_proc_result_val(proc_fake_code(cap, k), *opt.as.opt.inner));
         }
         return hua_fail(hua_text("proc: no fake command matched"));
     }
@@ -9042,6 +9142,7 @@ typedef struct {
     int64_t gen;
     int state;                 /* 0 running, 1 done, 2 killed, 3 failed */
     int code;
+    int fakecode;              /* a fake's exit code (proc.fake with codes) */
     char* buf; size_t len, cap;
     char* fakeout; size_t fakelen, fakepos;   /* a fake's whole answer, and how much of it was already read */
     char err[120];
@@ -9198,9 +9299,11 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
             sb_append(&key, " ", 1);
             sb_str(&key, a.as.t ? a.as.t : "");
         }
-        HuaVal opt = hua_map_get(*cap.as.cap->fake_procs, hua_text(key.buf ? key.buf : ""));
+        HuaVal fkey = hua_text(key.buf ? key.buf : "");
+        HuaVal opt = hua_map_get(*cap.as.cap->fake_procs, fkey);
         xfree(key.buf);
         if (!opt.as.opt.has) return hua_int(0);
+        s->fakecode = (int)proc_fake_code(cap, fkey);
         HuaVal fvv = *opt.as.opt.inner;
         HuaVal t = (fvv.tag == HUA_BYTES) ? fvv : hua_to_text(fvv);
         const char* ftx = (t.tag == HUA_BYTES && t.as.y) ? (const char*)t.as.y->data : (t.tag == HUA_TEXT && t.as.t ? t.as.t : "");
@@ -9315,7 +9418,7 @@ HuaVal hua_proc_poll(HuaVal cap, HuaVal id) {
     if (!s) return hua_text("");
     if (s->fake) {
         if (s->state != 0) return hua_text("");
-        if (!s->rw || s->in_closed) { s->state = 1; s->code = 0; }
+        if (!s->rw || s->in_closed) { s->state = 1; s->code = s->fakecode; }
         HuaVal rest = hua_text_n(s->fakeout ? s->fakeout + s->fakepos : "", s->fakeout ? s->fakelen - s->fakepos : 0);
         s->fakepos = s->fakelen;
         return rest;
@@ -9345,7 +9448,7 @@ HuaVal hua_proc_read_line(HuaVal cap, HuaVal id) {
     PsSlot* s = ps_get(id);
     if (!s) return hua_absent();
     if (s->fake) {
-        if (s->fakepos >= s->fakelen) { if (s->state == 0 && (!s->rw || s->in_closed)) { s->state = 1; s->code = 0; } return hua_absent(); }
+        if (s->fakepos >= s->fakelen) { if (s->state == 0 && (!s->rw || s->in_closed)) { s->state = 1; s->code = s->fakecode; } return hua_absent(); }
         const char* st = s->fakeout + s->fakepos;
         size_t left = s->fakelen - s->fakepos;
         const char* nl = (const char*)memchr(st, '\n', left);
@@ -9378,7 +9481,7 @@ HuaVal hua_proc_wait(HuaVal cap, HuaVal id) {
     PsSlot* s = ps_get(id);
     if (!s) return hua_absent();
     if (s->fake) {
-        if (s->state == 0) { s->state = 1; s->code = 0; }
+        if (s->state == 0) { s->state = 1; s->code = s->fakecode; }
         return hua_hold(hua_int(s->state == 1 ? s->code : 0));
     }
     for (;;) {
@@ -11429,8 +11532,12 @@ static HuaVal z_real_path(HuaVal cap, HuaVal p, bool* den) {
     return (cap.tag == HUA_CAP) ? cap_join(cap, p.as.t ? p.as.t : "", den) : p;
 }
 
+static HuaVal zfake_list(HuaVal cap, HuaVal zpath);
+static HuaVal zfake_unzip(HuaVal cap, HuaVal zpath, HuaVal dest);
+static HuaVal zfake_zip(HuaVal cap, HuaVal dest, HuaVal paths);
+
 HuaVal hua_cap_zip_list(HuaVal cap, HuaVal zpath) {
-    if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return fs_failed(zpath, "zip needs real files");
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return zfake_list(cap, zpath);
     bool den = false;
     HuaVal rp = z_real_path(cap, zpath, &den);
     if (den) return fs_denied(zpath);
@@ -11553,7 +11660,7 @@ HuaVal hua_cap_unzip(HuaVal cap, HuaVal zpath, HuaVal dest) {
         const char* fn[1] = { "path" };
         return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
     }
-    if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return fs_failed(zpath, "zip needs real files");
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return zfake_unzip(cap, zpath, dest);
     bool den = false, den2 = false;
     HuaVal rp = z_real_path(cap, zpath, &den);
     HuaVal rd = z_real_path(cap, dest, &den2);
@@ -11742,7 +11849,7 @@ HuaVal hua_cap_zip(HuaVal cap, HuaVal dest, HuaVal paths) {
         const char* fn[1] = { "path" };
         return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
     }
-    if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return fs_failed(dest, "zip needs real files");
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return zfake_zip(cap, dest, paths);
     int64_t cnt = (paths.tag == HUA_LIST && paths.as.l) ? paths.as.l->len : 0;
     if (cnt > ZIP_MAX_ENTRIES) return fs_failed(dest, "too many files");
     bool den_d = false;
@@ -11792,6 +11899,205 @@ HuaVal hua_cap_zip(HuaVal cap, HuaVal dest, HuaVal paths) {
     xfree(all.buf);
     if (!okw) return fs_failed(dest, "cannot write the zip");
     return hua_pass(hua_nothing());
+}
+
+/* ---- zip on fs.fake: the archive is a file of the fake disk, written and read like the real one (stored entries, the same
+   checks: safe names, no repeated name, no file that is also a folder, nothing already there, CRC), with no links to worry about. */
+static uint8_t* zfake_read(HuaVal cap, HuaVal path, size_t* n, HuaVal* fail) {
+    HuaVal r = hua_cap_read_bytes(cap, path);
+    if (r.tag == HUA_RES && !r.as.res.ok) { *fail = r; return NULL; }
+    HuaVal b = *r.as.res.val;
+    *n = (b.tag == HUA_BYTES && b.as.y) ? (size_t)b.as.y->len : 0;
+    uint8_t* d = (uint8_t*)xmalloc(*n + 1);
+    if (*n) memcpy(d, b.as.y->data, *n);
+    d[*n] = 0;
+    return d;
+}
+
+static HuaVal zfake_join(HuaVal dest, const char* name) {
+    SB out = {0};
+    sb_str(&out, dest.tag == HUA_TEXT && dest.as.t ? dest.as.t : "");
+    if (out.len && out.buf[out.len - 1] != '/' && out.buf[out.len - 1] != '\\') sb_append(&out, "/", 1);
+    for (const char* q = name; *q; q++) { char c = (*q == '\\') ? '/' : *q; sb_append(&out, &c, 1); }
+    HuaVal t = hua_text(out.buf ? out.buf : "");
+    xfree(out.buf);
+    return t;
+}
+
+static HuaVal zfake_list(HuaVal cap, HuaVal zpath) {
+    size_t n = 0; HuaVal fail = hua_nothing(); const char* why = "";
+    uint8_t* d = zfake_read(cap, zpath, &n, &fail);
+    if (!d) return fail;
+    ZEnt* ents = NULL;
+    int cnt = z_parse(d, n, &ents, &why);
+    if (cnt < 0) { xfree(d); return fs_failed(zpath, why); }
+    HuaVal l = hua_list_new();
+    for (int i = 0; i < cnt; i++) {
+        char num[32];
+        snprintf(num, sizeof(num), "%u ", (unsigned)ents[i].usize);
+        SB sb = {0};
+        sb_str(&sb, num);
+        sb_str(&sb, ents[i].name);
+        HuaVal line = hua_text(sb.buf ? sb.buf : "");
+        xfree(sb.buf);
+        hua_list_add_val(&l, line);
+    }
+    z_free_ents(ents, cnt);
+    xfree(d);
+    return hua_pass(l);
+}
+
+static HuaVal zfake_unzip(HuaVal cap, HuaVal zpath, HuaVal dest) {
+    size_t n = 0; HuaVal fail = hua_nothing(); const char* why = "";
+    uint8_t* d = zfake_read(cap, zpath, &n, &fail);
+    if (!d) return fail;
+    ZEnt* ents = NULL;
+    int cnt = z_parse(d, n, &ents, &why);
+    if (cnt < 0) { xfree(d); return fs_failed(zpath, why); }
+    uint64_t total = 0;
+    for (int i = 0; i < cnt; i++) {
+        ZEnt* e = &ents[i];
+        if (!z_safe_name(e->name)) { why = "an entry has an unsafe name"; goto bad; }
+        if (e->flags & 1) { why = "encrypted entries are not supported"; goto bad; }
+        if (e->method != 0 && e->method != 8) { why = "an entry uses an unsupported compression method"; goto bad; }
+        if (e->csize == 0xFFFFFFFFu || e->usize == 0xFFFFFFFFu) { why = "zip64 archives are not supported"; goto bad; }
+        if (e->usize > ZIP_MAX_FILE) { why = "an entry is too large"; goto bad; }
+        total += e->usize;
+        if (total > ZIP_MAX_TOTAL) { why = "the archive is too large when unpacked"; goto bad; }
+        if (e->method == 0 && e->csize != e->usize) { why = "an entry is damaged"; goto bad; }
+        if ((uint64_t)e->lho + 30 > n || z_u32(d + e->lho) != 0x04034b50u) { why = "an entry is damaged"; goto bad; }
+        {
+            size_t ds = (size_t)e->lho + 30 + z_u16(d + e->lho + 26) + z_u16(d + e->lho + 28);
+            if ((uint64_t)ds + e->csize > n) { why = "an entry is damaged"; goto bad; }
+        }
+    }
+    {
+        ZKey* keys = (ZKey*)xmalloc(((size_t)cnt + 1) * sizeof(ZKey));
+        for (int i = 0; i < cnt; i++) {
+            SB k = {0};
+            sb_str(&k, "");
+            for (const char* q = ents[i].name; *q; q++) { char c = (*q == '\\') ? '/' : *q; sb_append(&k, &c, 1); }
+            keys[i].dir = z_is_dir_name(ents[i].name);
+            while (k.len > 0 && k.buf[k.len - 1] == '/') k.buf[--k.len] = '\0';
+            keys[i].key = k.buf;
+        }
+        ZKey* sorted = (ZKey*)xmalloc(((size_t)cnt + 1) * sizeof(ZKey));
+        for (int i = 0; i < cnt; i++) sorted[i] = keys[i];
+        qsort(sorted, (size_t)cnt, sizeof(ZKey), z_cmp_keys);
+        const char* clash = NULL;
+        for (int i = 1; i < cnt && !clash; i++) if (strcmp(sorted[i - 1].key, sorted[i].key) == 0) clash = "the archive holds the same name twice";
+        for (int i = 0; i < cnt && !clash; i++) {
+            char* tmp = xstrdup(keys[i].key);
+            for (size_t k = 0; tmp[k] && !clash; k++) {
+                if (tmp[k] != '/') continue;
+                tmp[k] = '\0';
+                ZKey probe; probe.key = tmp; probe.dir = false;
+                ZKey* hit = (ZKey*)bsearch(&probe, sorted, (size_t)cnt, sizeof(ZKey), z_cmp_keys);
+                if (hit && !hit->dir) clash = "an entry is both a file and a folder";
+                tmp[k] = '/';
+            }
+            xfree(tmp);
+        }
+        for (int i = 0; i < cnt && !clash; i++) {
+            ZEnt* e = &ents[i];
+            HuaVal target = zfake_join(dest, e->name);
+            if (!keys[i].dir && hua_cap_exists(cap, target).as.b) clash = "a file already exists there";
+            if (!clash && !keys[i].dir) {
+                size_t ds = (size_t)e->lho + 30 + z_u16(d + e->lho + 26) + z_u16(d + e->lho + 28);
+                uint8_t* data = (uint8_t*)xmalloc((size_t)e->usize + 1);
+                bool ok;
+                if (e->method == 0) { if (e->usize) memcpy(data, d + ds, e->usize); ok = true; }
+                else ok = z_inflate(d + ds, e->csize, data, e->usize);
+                if (ok && z_crc32(data, e->usize) != e->crc) ok = false;
+                xfree(data);
+                if (!ok) clash = "an entry is damaged";
+            }
+        }
+        for (int i = 0; i < cnt; i++) xfree(keys[i].key);
+        xfree(keys); xfree(sorted);
+        if (clash) { why = clash; goto bad; }
+    }
+    {
+        HuaVal mk = hua_cap_make_dir(cap, dest);
+        if (mk.tag == HUA_RES && !mk.as.res.ok) { z_free_ents(ents, cnt); xfree(d); return mk; }
+    }
+    for (int i = 0; i < cnt; i++) {
+        ZEnt* e = &ents[i];
+        HuaVal target = zfake_join(dest, e->name);
+        if (z_is_dir_name(e->name)) {
+            HuaVal mk = hua_cap_make_dir(cap, target);
+            if (mk.tag == HUA_RES && !mk.as.res.ok) { z_free_ents(ents, cnt); xfree(d); return mk; }
+            continue;
+        }
+        const char* tp = target.as.t;
+        size_t k = strlen(tp);
+        while (k > 0 && tp[k - 1] != '/') k--;
+        if (k > 1) {
+            char* par = (char*)xmalloc(k);
+            memcpy(par, tp, k - 1);
+            par[k - 1] = '\0';
+            HuaVal mk = hua_cap_make_dir(cap, hua_text(par));
+            xfree(par);
+            if (mk.tag == HUA_RES && !mk.as.res.ok) { z_free_ents(ents, cnt); xfree(d); return mk; }
+        }
+        size_t ds = (size_t)e->lho + 30 + z_u16(d + e->lho + 26) + z_u16(d + e->lho + 28);
+        uint8_t* data = (uint8_t*)xmalloc((size_t)e->usize + 1);
+        bool ok;
+        if (e->method == 0) { if (e->usize) memcpy(data, d + ds, e->usize); ok = true; }
+        else ok = z_inflate(d + ds, e->csize, data, e->usize);
+        if (!ok) { xfree(data); why = "an entry is damaged"; goto bad; }
+        HuaVal wr = hua_cap_write_bytes(cap, target, hua_bytes_n((const char*)data, e->usize));
+        xfree(data);
+        if (wr.tag == HUA_RES && !wr.as.res.ok) { z_free_ents(ents, cnt); xfree(d); return wr; }
+    }
+    z_free_ents(ents, cnt);
+    xfree(d);
+    return hua_pass(hua_nothing());
+bad:
+    z_free_ents(ents, cnt);
+    xfree(d);
+    return fs_failed(zpath, why);
+}
+
+static HuaVal zfake_zip(HuaVal cap, HuaVal dest, HuaVal paths) {
+    int64_t cnt = (paths.tag == HUA_LIST && paths.as.l) ? paths.as.l->len : 0;
+    if (cnt > ZIP_MAX_ENTRIES) return fs_failed(dest, "too many files");
+    if (hua_cap_exists(cap, dest).as.b) return fs_failed(dest, "the destination already exists");
+    SB body = {0}, cd = {0};
+    uint64_t total = 0;
+    for (int64_t i = 0; i < cnt; i++) {
+        HuaVal pv = paths.as.l->items[i];
+        const char* nm = (pv.tag == HUA_TEXT && pv.as.t) ? pv.as.t : "";
+        if (!z_safe_name(nm) || z_is_dir_name(nm)) { xfree(body.buf); xfree(cd.buf); return fs_failed(pv, "unsafe or empty file name"); }
+        size_t n = 0; HuaVal fail = hua_nothing();
+        uint8_t* data = zfake_read(cap, pv, &n, &fail);
+        if (!data) { xfree(body.buf); xfree(cd.buf); return fail; }
+        total += n;
+        if (n > ZIP_MAX_FILE || total > ZIP_MAX_TOTAL) { xfree(data); xfree(body.buf); xfree(cd.buf); return fs_failed(pv, "the files are too large to zip"); }
+        char* nn = xstrdup(nm);
+        for (char* q = nn; *q; q++) if (*q == '\\') *q = '/';
+        uint32_t crc = z_crc32(data, n), off = (uint32_t)body.len, nl = (uint32_t)strlen(nn);
+        z_put32(&body, 0x04034b50u); z_put16(&body, 20); z_put16(&body, 0x0800); z_put16(&body, 0);
+        z_put16(&body, 0); z_put16(&body, 0x0021); z_put32(&body, crc); z_put32(&body, (uint32_t)n); z_put32(&body, (uint32_t)n);
+        z_put16(&body, nl); z_put16(&body, 0);
+        sb_append(&body, nn, nl);
+        if (n) sb_append(&body, (const char*)data, n);
+        z_put32(&cd, 0x02014b50u); z_put16(&cd, 20); z_put16(&cd, 20); z_put16(&cd, 0x0800); z_put16(&cd, 0);
+        z_put16(&cd, 0); z_put16(&cd, 0x0021); z_put32(&cd, crc); z_put32(&cd, (uint32_t)n); z_put32(&cd, (uint32_t)n);
+        z_put16(&cd, nl); z_put16(&cd, 0); z_put16(&cd, 0); z_put16(&cd, 0); z_put16(&cd, 0); z_put32(&cd, 0); z_put32(&cd, off);
+        sb_append(&cd, nn, nl);
+        xfree(nn); xfree(data);
+    }
+    uint32_t cdoff = (uint32_t)body.len, cdsz = (uint32_t)cd.len;
+    SB all = {0};
+    if (body.len) sb_append(&all, body.buf, body.len);
+    if (cd.len) sb_append(&all, cd.buf, cd.len);
+    z_put32(&all, 0x06054b50u); z_put16(&all, 0); z_put16(&all, 0); z_put16(&all, (uint32_t)cnt); z_put16(&all, (uint32_t)cnt);
+    z_put32(&all, cdsz); z_put32(&all, cdoff); z_put16(&all, 0);
+    xfree(body.buf); xfree(cd.buf);
+    HuaVal wr = hua_cap_write_bytes(cap, dest, hua_bytes_n(all.buf ? all.buf : "", all.len));
+    xfree(all.buf);
+    return wr;
 }
 
 /* ---------------------------------------------------------------- fs info and copy
@@ -12982,19 +13288,36 @@ static HuaVal http_native_request(const char* mstr, HuaVal url, const char* body
 void hua_http_tls_install(const HuaTlsFns* f, const HuaVal* roots) { (void)f; (void)roots; }
 #endif
 
+/* http.fake route lookup. A route whose value is a list gives its answers one per request, in order (the list shrinks); once they are
+   all used the route answers "no fake answers left". Returns 0 no route, 1 answer in *out, 2 the list is used up. */
+static int http_fake_take(HuaVal cap, HuaVal url, HuaVal* out) {
+    HuaVal* routes = cap.as.cap->fake_http;
+    HuaVal opt = hua_map_get(*routes, url);
+    if (!opt.as.opt.has) return 0;
+    HuaVal fv = *opt.as.opt.inner;
+    if (fv.tag != HUA_LIST) { *out = fv; return 1; }
+    if (!fv.as.l || fv.as.l->len == 0) return 2;
+    HuaVal first = fv.as.l->items[0];
+    HuaVal rest = hua_list_new();
+    for (int64_t i = 1; i < fv.as.l->len; i++) hua_list_add(&rest, fv.as.l->items[i]);
+    *out = hua_clone(first);
+    hua_map_set(routes, url, rest);
+    return 1;
+}
+
 HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVal headers) {
     const char* bptr; size_t blen;
     http_body_of(body, &bptr, &blen);
     if (cap.tag == HUA_CAP && cap.as.cap->fake_http) {
-        HuaVal opt = hua_map_get(*cap.as.cap->fake_http, url);
-        if (opt.as.opt.has) {
+        HuaVal fv;
+        int ft = http_fake_take(cap, url, &fv);
+        if (ft == 1) {
             const char* fp; size_t fl;
-            HuaVal fv = *opt.as.opt.inner;
             if (fv.tag != HUA_BYTES) fv = hua_to_text(fv);
             http_body_of(fv, &fp, &fl);
             return hua_pass(make_http_response(200, fp, fl));
         }
-        return HTTP_UNREACHABLE(url, "no fake route matched");
+        return HTTP_UNREACHABLE(url, ft == 2 ? "no fake answers left" : "no fake route matched");
     }
     /* UNTESTED-WIN: the WinHTTP half below (binary bodies, the error mapping to http.Error) was not run on Windows. */
     const char* mstr = (method.tag == HUA_TEXT && method.as.t && method.as.t[0]) ? method.as.t : "GET";
@@ -13327,10 +13650,10 @@ HuaVal hua_http_stream(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVa
     if (!g_stream_cs_ready[slot]) { InitializeCriticalSection(&g_stream_cs[slot]); g_stream_cs_ready[slot] = 1; }
 #endif
     if (cap.tag == HUA_CAP && cap.as.cap->fake_http) {
-        HuaVal opt = hua_map_get(*cap.as.cap->fake_http, url);
+        HuaVal fvv;
+        int ft = http_fake_take(cap, url, &fvv);
         s->used = 1;
-        if (opt.as.opt.has) {
-            HuaVal fvv = *opt.as.opt.inner;
+        if (ft == 1) {
             if (fvv.tag == HUA_BYTES && fvv.as.y) { if (fvv.as.y->len) rt_stream_put(s, (const char*)fvv.as.y->data, (size_t)fvv.as.y->len); }
             else {
                 HuaVal t = hua_to_text(fvv);
@@ -13339,7 +13662,7 @@ HuaVal hua_http_stream(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVa
             s->status = 200;
             s->state = 1;
         } else {
-            strcpy(s->err, "no fake route matched");
+            strcpy(s->err, ft == 2 ? "no fake answers left" : "no fake route matched");
             s->state = 2;
         }
         return hua_int(slot + 1);

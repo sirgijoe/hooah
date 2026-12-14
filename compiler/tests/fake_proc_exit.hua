@@ -1,0 +1,42 @@
+// proc.fake(routes, codes): the exit code a fake command ends with (0 when it is not in codes), for run, run_args and start/wait.
+rule run_code(r proc.Runner, cmd Text) Int
+    res = r.run(cmd)
+    when res
+        Pass(x) => x.code
+        Fail(_) => -1
+    end
+end
+
+rule run_ok(r proc.Runner, cmd Text) Bool
+    res = r.run(cmd)
+    when res
+        Pass(x) => x.ok
+        Fail(_) => false
+    end
+end
+
+rule args_code(r proc.Runner) Int
+    res = r.run_args("git", ["push"], 0)
+    when res
+        Pass(x) => x.code
+        Fail(_) => -1
+    end
+end
+
+rule wait_code(r proc.Runner) Int
+    id = r.start("git", ["push"], "")
+    code = r.wait(id).or(-1)
+    st = r.state(id)
+    r.close(id)
+    if st == "done:128"
+        return code
+    end
+    -2
+end
+
+>> run_code(proc.fake({"make": "built"}, {"make": 2}), "make") == 2
+>> run_ok(proc.fake({"make": "built"}, {"make": 2}), "make") == false
+>> run_code(proc.fake({"make": "built", "ls": "x"}, {"make": 2}), "ls") == 0
+>> run_code(proc.fake({"make": "built"}), "make") == 0
+>> args_code(proc.fake({"git push": "rejected"}, {"git push": 1})) == 1
+>> wait_code(proc.fake({"git push": "no"}, {"git push": 128})) == 128

@@ -1466,6 +1466,9 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                         if fname == "signals"
                             return "hua_sys_signals()"
                         end
+                        if fname == "vars"
+                            return "hua_sys_vars()"
+                        end
                     end
                     if bname == "json" and fname == "Null" and not (bname in ctx.locals) and not ctx.mods.contains(bname)
                         return "hua_nothing()"
@@ -1568,7 +1571,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
             if fname == "now_ms"
                 return f"hua_int(hua_clock_now_ms({be}))"
             end
-            if fname == "printed"
+            if fname == "printed" or fname == "asked"
                 return f"hua_cap_printed({be})"
             end
             if fname == "is_digits"
@@ -1828,8 +1831,14 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             if bname == "proc" and mname == "fake" and args.len == 1
                                 return f"hua_proc_fake({_emit_expr(ctx, args[0])})"
                             end
+                            if bname == "proc" and mname == "fake" and args.len == 2
+                                return f"hua_proc_fake_codes({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                            end
                             if bname == "net" and mname == "fake" and args.len == 0
                                 return "hua_net_fake()"
+                            end
+                            if bname == "env" and mname == "fake" and args.len == 1
+                                return f"hua_env_fake({_emit_expr(ctx, args[0])})"
                             end
                             if bname == "signal" and mname == "fake" and args.len == 0
                                 return "hua_signal_fake()"
@@ -1945,6 +1954,9 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             return f"hua_net_{mname}({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])})"
                         end
                     end
+                    if ctx.prog.exprs[base_id].ty == "env.Env" and mname == "get" and args.len == 1
+                        return f"hua_env_get({be}, {_emit_expr(ctx, args[0])})"
+                    end
                     if ctx.prog.exprs[base_id].ty == "signal.Watch"
                         if mname in ["requested", "reason"] and args.len == 0
                             return f"hua_signal_{mname}({be})"
@@ -2004,7 +2016,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     if mname == "warn" and args.len == 1
                         return f"(hua_cap_warn({be}, {_emit_expr(ctx, args[0])}), hua_nothing())"
                     end
-                    if mname == "printed" and args.len == 0
+                    if (mname == "printed" or mname == "asked") and args.len == 0
                         return f"hua_cap_printed({be})"
                     end
                     if mname == "stream" and args.len == 4 and ctx.prog.exprs[base_id].ty == "http.Client"

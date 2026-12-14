@@ -74,6 +74,7 @@ typedef enum {
     CAP_DIALOGS,
     CAP_NET,
     CAP_SIGNAL,
+    CAP_ENV,
     CAP_UI,
     CAP_PLUGIN   /* a native plugin's handle: ptr, closed by close_fn when the last reference goes */
 } HuaCapKind;
@@ -110,6 +111,8 @@ struct HuaCap {
     int64_t reply_idx;
     HuaVal* fake_http;
     HuaVal* fake_procs;
+    HuaVal* fake_env;     /* env.fake(map): the read-only names -> values */
+    HuaVal* fake_codes;   /* proc.fake(routes, codes): exit code per command key (default 0) */
     HuaVal* fake_jobs;
     HuaVal* fake_dialogs;
     int64_t dlg_idx[4];
@@ -470,6 +473,9 @@ void hua_px_fit_rect(int64_t r[4], const int64_t* screens, int64_t nints);
 
 /* Environment, stdin, proc, http, and regex */
 HuaVal hua_sys_env(HuaVal name);
+HuaVal hua_sys_vars(void);
+HuaVal hua_env_fake(HuaVal vars);
+HuaVal hua_env_get(HuaVal cap, HuaVal name);
 HuaVal hua_sys_app_dir(void);
 void hua_px_dirname(const char* path, char* out, size_t cap);
 HuaVal hua_sys_read_line(void);
@@ -484,6 +490,7 @@ HuaVal hua_http_state(HuaVal cap, HuaVal id);
 HuaVal hua_http_close(HuaVal cap, HuaVal id);
 HuaVal hua_sys_proc(void);
 HuaVal hua_proc_fake(HuaVal cmds);
+HuaVal hua_proc_fake_codes(HuaVal cmds, HuaVal codes);
 HuaVal hua_sys_dialogs(void);
 HuaVal hua_dialogs_fake(HuaVal routes);
 HuaVal hua_dialogs_open_file(HuaVal cap, HuaVal title, HuaVal exts);

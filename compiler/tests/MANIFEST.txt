@@ -1220,3 +1220,22 @@ pass	plugins/postgres/tests/use_postgres.hua	202 examples: 202 passed
 support	plugins/postgres/tests/fixtures.hua
 support	plugins/postgres/tests/tls_certs.hua
 probe	plugins/postgres/tests/real_pg.hua
+pass	compiler/tests/json_parse_or_open_map.hua
+probe	compiler/tests/same_name_types/sn_mod.hua
+reject	compiler/tests/same_name_types/sn_reject.hua	can fail with sn_mod.Error
+reject	compiler/tests/same_name_types/sn_reject_eq.hua	never equal
+pass	compiler/tests/same_name_types/sn_ok.hua
+pass	compiler/tests/json_emit_pretty_hold.hua
+pass	compiler/tests/ui_fake_pixel_shapes.hua
+pass	compiler/tests/fake_env.hua
+pass	compiler/tests/fake_http_answers.hua
+pass	compiler/tests/fake_proc_exit.hua
+pass	compiler/tests/fake_ai_prompts.hua
+pass	compiler/tests/fake_zip.hua
+probe	compiler/tests/module_type_names/mt_mod.hua
+reject	compiler/tests/module_type_names/mt_arg.hua	expects mt_mod.Item, found Int
+reject	compiler/tests/module_type_names/mt_ret.hua	returns mt_mod.Item, expected Text
+reject	compiler/tests/module_type_names/mt_list.hua	found [mt_mod.Item] and Int
+reject	compiler/tests/module_type_names/mt_opt.hua	found mt_mod.Item?
+reject	plugins/nativedemo/nativedemo.hua	is a source file of a plugin
+reject	plugins/zones/zones.hua	is a source file of a plugin

@@ -1,0 +1,9 @@
+// env.fake(map): a read-only map of names -> values for a helper that takes an `env.Env` (sys.vars is the real one).
+rule home_of(e env.Env) Text
+    e.get("HOME").or("/nowhere")
+end
+
+>> home_of(env.fake({"HOME": "/home/ann"})) == "/home/ann"
+>> home_of(env.fake({"USER": "ann"})) == "/nowhere"
+>> env.fake({"EMPTY": ""}).get("EMPTY") == Hold("")
+>> env.fake({"A": "1"}).get("B").is_absent

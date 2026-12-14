@@ -1,0 +1,14 @@
+// ai.fake records every prompt asked, in order: `model.asked` -> [Text].
+choice Mood
+    Happy
+    Sad
+end
+
+rule ask_two(m ai.Model) [Text]
+    _ = m.ask<Text>("first question")
+    _ = m.ask<Mood>("how is it?")
+    m.asked
+end
+
+>> ask_two(ai.fake(["a", "Happy"])) == ["first question", "how is it?"]
+>> ai.fake(["x"]).asked.len == 0

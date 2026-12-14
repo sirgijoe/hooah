@@ -1,0 +1,17 @@
+// emit and emit_pretty agree on Absent: both write `null` (a missing optional field reads back as Absent with json.parse<T>).
+// A Hold(list) or Hold(map) stays on one line in emit_pretty (the shipped plugin.json files are written that way, so it is kept).
+data Q
+  a [Int]?
+  b {Text: Int}?
+  c Text?
+end
+
+rule mk() Q
+  Q(Hold([1, 2]), Hold({"k": 1}), Absent)
+end
+
+>> json.emit(mk()) == "{\"a\":[1,2],\"b\":{\"k\":1},\"c\":null}"
+>> json.emit_pretty(mk()) == "{\n  \"a\": [1,2],\n  \"b\": {\"k\":1},\n  \"c\": null\n}"
+>> json.emit_pretty(Q(Absent, Absent, Absent)) == "{\n  \"a\": null,\n  \"b\": null,\n  \"c\": null\n}"
+>> json.emit_pretty([Hold(1), Absent]) == "[\n  1,\n  null\n]"
+>> json.parse<Q>(json.emit_pretty(Q(Absent, Absent, Hold("x")))).or(mk()).c == Hold("x")

@@ -1,0 +1,25 @@
+data Item
+  name Text
+  n Int
+end
+
+data Box
+  items [Item]
+  first Item
+end
+
+rule mk() Item
+  Item("a", 1)
+end
+
+rule mkbox() Box
+  Box([mk()], mk())
+end
+
+rule take(i Item) Int
+  i.n
+end
+
+rule maybe() Item?
+  Hold(mk())
+end

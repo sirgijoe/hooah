@@ -1,0 +1,11 @@
+choice Error
+  Bad
+  Worse
+end
+
+rule f(n Int) Int fails Error
+  if n < 0
+    return Fail(Bad)
+  end
+  Pass(n)
+end
