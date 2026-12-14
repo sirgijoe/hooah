@@ -83,7 +83,7 @@ try {
     $Flags = if ($CcKind -eq "gnu") { "-std=gnu11 -O2 -w $CcId" } else { "/nologo /W3 /O2 /std:c11" }
     $sb = New-Object System.Text.StringBuilder
     foreach ($n in "hua_rt.c", "hua_rt.h", "hua_plugin.h", "hua_font_data.h", "stb_truetype.h") {
-        [void]$sb.Append((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $RtDir $n)).Hash)
+        [void]$sb.Append([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes((Join-Path $RtDir $n)))).Replace("-", ""))
     }
     [void]$sb.Append($Flags)
     $sha = [System.Security.Cryptography.SHA256]::Create()

@@ -22,7 +22,7 @@ try {
     $zip = Join-Path $t "zig.zip"   # a wheel is a zip file; Expand-Archive wants the .zip name
     if ($pin.Url -like "file://*") { Copy-Item -LiteralPath ([Uri]$pin.Url).LocalPath -Destination $zip }
     else { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri $pin.Url -OutFile $zip }
-    $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLower()
+    $got = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($zip))).Replace("-", "").ToLower()
     if ($got -ne $pin.Sha.ToLower()) {
         [Console]::Error.WriteLine("toolchain: SHA-256 MISMATCH, nothing installed"); [Console]::Error.WriteLine("  pinned: $($pin.Sha)"); [Console]::Error.WriteLine("  got:    $got"); exit 1
     }
