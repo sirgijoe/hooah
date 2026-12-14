@@ -61,7 +61,7 @@ foreach ($e in $entries) {
         "rejectbuild" { $rc -gt 0 -and $rc -lt 126 -and (($out | Out-String).Trim() -ne "") -and $stderrHasWant }
         "reject" { $rc -gt 0 -and $rc -lt 126 -and (($out | Out-String).Trim() -ne "") -and $stderrHasWant }
     }
-    if ($ok) { Write-Host "ok   $($e.Class) $($e.Path)" } else { Write-Host "FAIL $($e.Class) $($e.Path) (exit $rc)"; $fails++ }
+    if ($ok) { Write-Host "ok   $($e.Class) $($e.Path)" } else { Write-Host "FAIL $($e.Class) $($e.Path) (exit $rc)"; ($out | Out-String -Stream | Select-Object -First 8) | ForEach-Object { Write-Host "        | $_" }; $fails++ }
 }
 Write-Host "run_manifest: $($entries.Count) fixtures, $fails failed"
 exit ([int]($fails -gt 0))
