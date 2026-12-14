@@ -1,0 +1,12 @@
+// H3 S3: the `while` condition overflows after some rounds: R801 in both modes, after the same output.
+rule grow(n Int) Int
+    x = n
+    while x * 3 > 0
+        x = x * 2
+    end
+    x
+end
+
+rule main(sys)
+    sys.out.print(f"{grow(1)}")
+end

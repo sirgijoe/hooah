@@ -1,0 +1,234 @@
+// typed_raw_locals.hua (H3 step S4): Int, Float and Bool locals, compound assignment and range variables.
+// The answers do not depend on HUA_TYPED: `HUA_TYPED=1 sh tools/run_manifest.sh` runs this file with unboxed locals, the default run with boxed ones.
+
+rule _sum_to(n Int) Int
+    acc = 0
+    each i from 0..n
+        acc += i
+    end
+    acc
+end
+
+>> _sum_to(0) == 0
+>> _sum_to(10) == 45
+
+rule _mix(n Int) Int
+    acc = 1
+    each i from 1..n
+        acc = (acc * 7 + i) % 1000003
+        acc -= 1
+        acc *= 2
+    end
+    acc
+end
+
+>> _mix(5) == 38870
+
+rule _fsum(n Int) Float
+    s = 0.0
+    each i from 0..n
+        s += 0.5
+        s *= 1.0
+        s -= 0.25
+    end
+    s
+end
+
+>> _fsum(4) == 1.0
+
+rule _fdiv_assign(a Float) Float
+    x = a
+    x /= 4
+    x += 1
+    x
+end
+
+>> _fdiv_assign(2.0) == 1.5
+
+rule _int_into_float(n Int) Float
+    x = 1.5
+    x += n
+    x
+end
+
+>> _int_into_float(2) == 3.5
+
+rule _flag(n Int) Bool
+    ok = true
+    each i from 0..n
+        ok = ok and i < 3
+    end
+    ok
+end
+
+>> _flag(3)
+>> not _flag(4)
+
+// raw locals are boxed where a list, a map, a record or text takes them
+data Pt
+    x Int
+    y Float
+end
+
+rule _boxed_uses(n Int) Text
+    xs = [Int]()
+    m = {Text: Int}()
+    each i from 0..n
+        k = i * 2
+        xs.add(k)
+        m[f"k{i}"] = k + 1
+    end
+    f = 0.5
+    p = Pt(n, f * 3.0)
+    t = f"{n} {f} {p.x} {p.y} {xs} {m.len}"
+    t
+end
+
+>> _boxed_uses(3) == "3 0.5 3 1.5 [0, 2, 4] 3"
+
+// a raw local read by a call, a method and a comparison chain
+rule _twice(a Int) Int
+    a * 2
+end
+
+rule _calls(n Int) Text
+    a = n + 1
+    b = _twice(a)
+    c = 2.5
+    d = c.round(0)
+    e = 1 < a and a < 10
+    f"{a} {b} {c.fixed(1)} {d} {e}"
+end
+
+>> _calls(3) == "4 8 2.5 3.0 true"
+
+// a name reused for separate loops and branches, each with its own scope
+rule _reuse(n Int) Int
+    total = 0
+    each i from 0..n
+        total += i
+    end
+    each i from 0..n
+        total += i * 10
+    end
+    if n > 2
+        t = n * 2
+        total += t
+    else
+        t = 1
+        total += t
+    end
+    total
+end
+
+>> _reuse(3) == 39
+>> _reuse(2) == 12
+
+// a range variable assigned inside its own loop
+rule _loop_var_set(n Int) Int
+    acc = 0
+    each i from 0..n
+        i = i + 100
+        acc += i
+    end
+    acc
+end
+
+>> _loop_var_set(3) == 303
+
+// loop control and early return with raw locals
+rule _find(n Int, target Int) Int
+    found = -1
+    each i from 0..n
+        if i == target
+            found = i
+            break
+        end
+        if i % 2 == 0
+            continue
+        end
+    end
+    found
+end
+
+>> _find(10, 7) == 7
+>> _find(10, 70) == -1
+
+rule _early(n Int) Int
+    k = n * 3
+    while k > 0
+        k -= 4
+        if k == 5
+            return k + 100
+        end
+    end
+    k
+end
+
+>> _early(3) == 105
+>> _early(4) == 0
+
+// a parameter that is assigned stays boxed; a name that is a parameter in one rule and a local in another is not mixed up
+rule _param_assigned(n Int) Int
+    n = n + 1
+    n
+end
+
+rule _same_name_local(n Int) Int
+    x = _param_assigned(n)
+    n = x * 2
+    n
+end
+
+>> _same_name_local(4) == 10
+
+// a `when` binder and an each item that share a name with a scalar local elsewhere stay boxed
+choice Shape
+    Dot(r Int)
+    Bar(w Int, h Int)
+end
+
+rule _binder(s Shape) Int
+    when s
+        Dot(r) => r * 2
+        Bar(w, h) => w * h
+    end
+end
+
+rule _binder_use(n Int) Int
+    r = n + 1
+    w = 0
+    each h from [1, 2, 3]
+        w += h
+    end
+    r + w + _binder(Dot(n)) + _binder(Bar(2, 3))
+end
+
+>> _binder_use(1) == 2 + 6 + 2 + 6
+
+// temporaries inside a statement next to raw ones: a text built from a raw local is freed as before
+rule _text_loop(n Int) Int
+    k = 0
+    total = 0
+    while k < n
+        s = f"{k}-{k * 2}"
+        total += s.len
+        k += 1
+    end
+    total
+end
+
+>> _text_loop(12) == 45
+
+// the checker types `.ok_or(..)` as its payload although the value is a Result: such a name, and a name copied from it, stays boxed
+rule _result_local(t Text) Text
+    r = Int(t).ok_or("bad")
+    s = r
+    when s
+        Pass(v) => f"{r.is_fail} pass {v}"
+        Fail(e) => f"{r.is_fail} fail {e}"
+    end
+end
+
+>> _result_local("x") == "true fail bad"
+>> _result_local("4") == "false pass 4"

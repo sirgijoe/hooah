@@ -1150,7 +1150,26 @@ rule main(sys) fails Text
 
     typed = sys.env("HUA_TYPED").or("") == "1"   // H3: typed code generation, off unless HUA_TYPED=1
     c_src = codegen.emit_bundle_c(bundle, mode, typed)
+    if typed and sys.env("HUA_TYPED_STATS").or("") == "1"
+        sys.warn(_typed_stats(c_src))
+    end
     sys.write(out_path, c_src).or_err(f"cannot write {out_path}")?
     _write_native(sys.files, bundle, st, out_path)?
     sys.print(f"compiled {in_path} ({bundle.modules.len} module(s)) -> {out_path}")
+end
+
+// H3: HUA_TYPED_STATS=1 prints how many raw operators (calls of the huaT_* helpers), typed entries and direct typed calls the typed C holds.
+rule _typed_stats(c Text) Text
+    names = ["huaT_iadd(", "huaT_isub(", "huaT_imul(", "huaT_idiv(", "huaT_irem(", "huaT_ineg(", "huaT_fcheck(", "huaT_fdiv(", "huaT_fcmp(", "huaT_i(", "huaT_f(", "huaT_b("]
+    parts = [Text]()
+    total = 0
+    each nm from names
+        n = c.split(nm).len - 1
+        total += n
+        parts.add(f"{nm}){n}")
+    end
+    // H3 S5: a typed entry has one prototype, one definition and one wrapper that calls it (the wrapper starts with `hua_depth_probe`)
+    entries = c.split("    hua_depth_probe();\n").len - 1
+    direct = c.split("_ruleT_").len - 1 - 3 * entries
+    f"typed stats: {total} raw helper uses: " + parts.join(" ") + f"; typed entries {entries}, direct typed calls {direct}"
 end

@@ -1,0 +1,38 @@
+#!/bin/sh
+# H3 typed-vs-boxed fuzz check (H3-DESIGN.md section 5, step S3 budget: 500 programs).
+# Usage: sh tools/proof/fuzz_typed.sh [COUNT] [SEED0] [-j N]      defaults 500, 1, -j 2
+# tools/proof/gen_typed.py writes COUNT programs (each a function of its seed); each runs boxed and with HUA_TYPED=1 (hua.sh run, C compiler HUA_CC, default `cc`);
+# stdout, stderr and exit code must be equal. Also reports how many programs ended in a fault. A disagreement leaves its program and outputs in build/fuzz-typed/<seed>/.
+ROOT=$(cd "$(dirname "$0")/../.." && pwd) || exit 2
+cd "$ROOT" || exit 2
+if [ "$1" = "--one" ]; then   # worker: --one <program>
+  f=$2; s=$(basename "$f" .hua); W=$(dirname "$f")/w_$s; mkdir -p "$W"
+  HUA_TYPED=0 timeout 120 ./hua.sh run "$f" >"$W/b.out" 2>"$W/b.err" </dev/null; echo $? >"$W/b.rc"
+  HUA_TYPED=1 timeout 120 ./hua.sh run "$f" >"$W/t.out" 2>"$W/t.err" </dev/null; echo $? >"$W/t.rc"
+  # the compile line names a work directory: drop it before comparing
+  for x in b t; do grep -v '^compiled ' "$W/$x.out" >"$W/$x.o2"; done
+  if cmp -s "$W/b.o2" "$W/t.o2" && cmp -s "$W/b.err" "$W/t.err" && cmp -s "$W/b.rc" "$W/t.rc"; then
+    if [ "$(cat "$W/b.rc")" = 0 ]; then echo "ok $s"; else
+      case "$(head -c 300 "$W/b.err")" in *fault\[*) echo "okfault $s" ;; *) echo "okreject $s" ;; esac
+    fi
+    rm -rf "$W"
+  else echo "DIFF $s"; D=build/fuzz-typed/$s; rm -rf "$D"; mkdir -p "$D"; cp "$f" "$W"/* "$D"/; rm -rf "$W"; fi
+  exit 0
+fi
+COUNT=500; SEED0=1; JOBS=2
+n=0
+while [ $# -gt 0 ]; do
+  case "$1" in -j) JOBS=$2; shift 2 ;; *) if [ $n -eq 0 ]; then COUNT=$1; elif [ $n -eq 1 ]; then SEED0=$1; fi; n=$((n + 1)); shift ;; esac
+done
+export HUA_CC=${HUA_CC:-cc}
+[ -x bin/hua ] || { echo "fuzz_typed: missing bin/hua" >&2; exit 2; }
+T=$(mktemp -d "${TMPDIR:-/tmp}/fzt.XXXXXX"); trap 'rm -rf "$T"' EXIT
+python3 -I tools/proof/gen_typed.py "$T" "$COUNT" "$SEED0" || exit 2
+ls "$T"/p*.hua | tr '\n' '\0' | xargs -0 -n 1 -P "$JOBS" sh tools/proof/fuzz_typed.sh --one >"$T/out"
+ok=$(grep -c '^ok ' "$T/out"); fl=$(grep -c '^okfault' "$T/out"); rj=$(grep -c '^okreject' "$T/out"); d=$(grep -c '^DIFF' "$T/out")
+grep '^DIFF' "$T/out" | sort
+tot=$((ok + fl + rj + d))
+[ "$tot" -eq "$COUNT" ] || { echo "fuzz_typed: $((COUNT - tot)) program(s) produced no result"; d=$((d + COUNT - tot)); }
+[ "$d" -eq 0 ] && st=PASS || st=FAIL
+echo "fuzz_typed: $st: $COUNT programs (seeds $SEED0..$((SEED0 + COUNT - 1))), $d disagree; $fl ended in a fault, $ok ran clean, $rj rejected by the checker (same in both modes)"
+[ "$d" -eq 0 ]

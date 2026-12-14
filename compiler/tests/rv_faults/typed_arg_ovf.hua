@@ -1,0 +1,13 @@
+// H3 S5: an argument overflows before the call: R801 in both modes, the callee never runs.
+rule show(n Int) Int
+    n + 1
+end
+
+rule big(n Int) Int
+    n * 4611686018427387904
+end
+
+rule main(sys)
+    sys.out.print("start")
+    sys.out.print(f"{show(big(3))}")
+end

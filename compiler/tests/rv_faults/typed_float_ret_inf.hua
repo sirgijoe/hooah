@@ -1,0 +1,13 @@
+// H3 S5: a Float result that is not finite faults R806 in the callee (raw return), the same in both modes.
+rule blow(x Float, n Int) Float
+    r = x
+    each i from 0..n
+        r = r * 1000000000.0
+    end
+    r
+end
+
+rule main(sys)
+    sys.out.print(f"{blow(1.0, 5)}")
+    sys.out.print(f"{blow(1.0, 40)}")
+end

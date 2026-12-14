@@ -1,0 +1,28 @@
+// H3 S3: `div`, `/` and `%` by zero in raw operators give the same faults as boxed code (R802, the `%` text differs).
+rule q(a Int, b Int) Int
+    r = 0
+    if a div b >= 0
+        r = 1
+    end
+    r
+end
+
+rule f(a Int, b Int) Float
+    a / b
+end
+
+rule m(a Int, b Int) Bool
+    a % b == 0
+end
+
+rule main(sys)
+    sys.out.print(f"{q(7, 2)} {f(7, 2)} {m(8, 2)}")
+    which = sys.args.len
+    if which == 0
+        sys.out.print(f"{q(7, 0)}")
+    else if which == 1
+        sys.out.print(f"{f(7, 0)}")
+    else
+        sys.out.print(f"{m(7, 0)}")
+    end
+end

@@ -1,0 +1,12 @@
+// H3 S4: `*=` on a raw local overflows after some rounds: R801 in both modes, after the same output.
+rule grow(n Int) Int
+    x = n
+    each i from 0..100
+        x *= 3
+    end
+    x
+end
+
+rule main(sys)
+    sys.out.print(f"{grow(1)}")
+end

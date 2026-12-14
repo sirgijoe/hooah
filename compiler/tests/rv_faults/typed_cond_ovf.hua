@@ -1,0 +1,12 @@
+// H3 S3: an Int overflow inside an `if` condition is R801 in both modes (HUA_TYPED=1 gives the raw condition).
+rule big(n Int) Bool
+    if n * 2 > 0
+        return true
+    end
+    false
+end
+
+rule main(sys)
+    sys.out.print(f"{big(3)}")
+    sys.out.print(f"{big(4611686018427387904)}")
+end

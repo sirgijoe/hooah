@@ -2,8 +2,9 @@
 # H3 differential for typed code generation (H3-DESIGN.md, sections 4 and 5).
 # Usage: sh tools/proof/typed_diff.sh save     write the flag-off C of every pass and probe fixture in the manifest to build/typed_ref/
 #        sh tools/proof/typed_diff.sh [check]  regenerate the flag-off C and compare with the saved reference; exit 0 when every file is unchanged
-# When HUA_TYPED support exists (compiler/src/main.hua names HUA_TYPED), check also generates C with HUA_TYPED=1 and compares that C
-# with the flag-off C (differing files are listed). Output: one summary line; details in build/typed_ref/log.txt. Exit 2 when the setup is missing.
+# When HUA_TYPED support exists (compiler/src/main.hua names HUA_TYPED), check also generates C with HUA_TYPED=1: it must generate
+# (a failure is a FAIL). From step S3 on the typed C is expected to differ from the flag-off C (raw operators); the count is reported, not judged.
+# The runtime half of the differential (identical stdout, stderr and exit code) is tools/proof/typed_run_diff.sh. Output: one summary line; details in build/typed_ref/log.txt. Exit 2 when the setup is missing.
 ROOT=$(cd "$(dirname "$0")/../.." && pwd) || exit 2
 cd "$ROOT" || exit 2
 MODE=${1:-check}
@@ -47,7 +48,7 @@ fi
 # check: flag-off C must equal the saved reference
 [ -d "$REF" ] && [ -n "$(ls "$REF" 2>/dev/null | grep -v '^log.txt$')" ] || { echo "typed_diff: no reference in $REF (run: sh tools/proof/typed_diff.sh save)" >&2; exit 2; }
 typed=0; grep -q 'HUA_TYPED' compiler/src/main.hua && typed=1
-tdiff=0
+tdiff=0; tfail=0
 while read -r f; do
   total=$((total + 1))
   k=$(key "$f")
@@ -56,14 +57,14 @@ while read -r f; do
   if [ -f "$REF/$k.c" ] && cmp -s "$REF/$k.c" "$GEN/$k.c"; then same=$((same + 1))
   else changed=$((changed + 1)); echo "flag-off C changed: $f" >>"$LOG"; fi
   if [ "$typed" -eq 1 ]; then
-    if ! gen "$f" "$GEN/$k.typed.c" 1; then echo "typed generation failed $f" >>"$LOG"; tdiff=$((tdiff + 1))
+    if ! gen "$f" "$GEN/$k.typed.c" 1; then echo "typed generation failed $f" >>"$LOG"; tfail=$((tfail + 1))
     elif ! cmp -s "$GEN/$k.c" "$GEN/$k.typed.c"; then tdiff=$((tdiff + 1)); echo "typed C differs: $f" >>"$LOG"; fi
   fi
 done <"$GEN/fixtures.txt"
-[ "$typed" -eq 1 ] && extra=", typed C differs in $tdiff" || extra=", typed mode not built yet"
+[ "$typed" -eq 1 ] && extra=", typed C differs in $tdiff, typed generation failed $tfail" || extra=", typed mode not built yet"
 ok=1
 [ "$fail" -eq 0 ] && [ "$changed" -eq 0 ] && [ "$missing" -eq 0 ] || ok=0
-[ "$typed" -eq 0 ] || [ "$tdiff" -eq 0 ] || ok=0
+[ "$tfail" -eq 0 ] || ok=0
 [ "$ok" -eq 1 ] && st=PASS || st=FAIL
 echo "typed_diff: $st: $same of $total flag-off C unchanged, $changed changed, $fail failed, $missing missing$extra (details $LOG)"
 [ "$ok" -eq 1 ]

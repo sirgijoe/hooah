@@ -19,6 +19,7 @@ data EmitCtx
     typed Bool
     raw {Text: Text}
     hraw {Int: Text}
+    no_tm Bool
 end
 
 data HoistRes
@@ -199,6 +200,9 @@ rule _emit_lval_ptr(ctx EmitCtx, id Int) Text
     node = ctx.prog.exprs[id]
     when node.kind
         ast.EIdent(nm) =>
+            if _is_raw_local(ctx, nm)
+                return ""
+            end
             if nm in ctx.locals
                 return f"&v_{nm}"
             end
@@ -1044,26 +1048,30 @@ end
 
 // The C text of each argument of a call to the rule `rname` in `prog`. An argument of unknown static type that goes into a
 // list or map parameter is shape-checked element by element at run time (the callee only checks the outer kind).
+rule _call_arg(ctx EmitCtx, pdecl ast.RuleDecl?, ai Int, aid Int) Text
+    ae = _emit_expr(ctx, aid)
+    when pdecl
+        Hold(rd) =>
+            if ai < rd.params.len and _unknown_ty(ctx.prog.exprs[aid].ty)
+                pty = rd.params[ai].ty
+                if _want_macro(pty) in ["HUA_WANT_LIST", "HUA_WANT_MAP"]
+                    if ae.starts_with("hua_move(")
+                        ae = f"hua_check_shape_own({ae}, \"{_esc_c(pty)}\")"
+                    else
+                        ae = f"hua_check_shape({ae}, \"{_esc_c(pty)}\")"
+                    end
+                end
+            end
+        Absent => _ = 0
+    end
+    ae
+end
+
 rule _call_args(ctx EmitCtx, prog ast.ProgramAst, rname Text, args [Int]) [Text]
     alist = [Text]()
     pdecl = _find_rule(prog, rname)
     each ai from 0..args.len
-        ae = _emit_expr(ctx, args[ai])
-        when pdecl
-            Hold(rd) =>
-                if ai < rd.params.len and _unknown_ty(ctx.prog.exprs[args[ai]].ty)
-                    pty = rd.params[ai].ty
-                    if _want_macro(pty) in ["HUA_WANT_LIST", "HUA_WANT_MAP"]
-                        if ae.starts_with("hua_move(")
-                            ae = f"hua_check_shape_own({ae}, \"{_esc_c(pty)}\")"
-                        else
-                            ae = f"hua_check_shape({ae}, \"{_esc_c(pty)}\")"
-                        end
-                    end
-                end
-            Absent => _ = 0
-        end
-        alist.add(ae)
+        alist.add(_call_arg(ctx, pdecl, ai, args[ai]))
     end
     alist
 end
@@ -1081,9 +1089,40 @@ rule _emit_ret(ctx EmitCtx, expr_c Text, indent Text, wrap_pass Bool) Text
         end
     end
     out += _emit_drop_scopes(ctx.scopes, 0, indent + "    ")
-    out += f"{indent}    hua_temp_sweep(_tm_fn);\n"
+    if not ctx.no_tm
+        out += f"{indent}    hua_temp_sweep(_tm_fn);\n"
+    end
     out += f"{indent}    hua_depth_leave();\n"
     out += f"{indent}    return hua_track(_ret);\n"
+    out += f"{indent}}}\n"
+    out
+end
+
+// H3 S5: does this rule return a raw `int64_t` / `double` / `bool` (typed code, an exact scalar result, no `fails`)?
+rule _ctx_raw_ret(ctx EmitCtx) Bool
+    ctx.typed and not ctx.has_err and _scalar_ty(ctx.ret_ty) != ""
+end
+
+// The return of expression `ex` from a typed entry with a raw result: the value is computed first, then the boxed locals are dropped.
+rule _emit_ret_raw(ctx EmitCtx, ex Int, indent Text) Text
+    rt = _scalar_ty(ctx.ret_ty)
+    et = ctx.prog.exprs[ex].ty
+    rv = ""
+    if et == rt
+        rv = _emit_raw(ctx, ex)
+    else if rt == "Float" and et == "Int"
+        rv = _raw_as_float(ctx, ex)
+    else
+        rv = _unbox_raw(rt, _emit_expr(ctx, ex))
+    end
+    out = f"{indent}{{\n"
+    out += f"{indent}    {_c_scalar(rt)} _ret = {rv};\n"
+    out += _emit_drop_scopes(ctx.scopes, 0, indent + "    ")
+    if not ctx.no_tm
+        out += f"{indent}    hua_temp_sweep(_tm_fn);\n"
+    end
+    out += f"{indent}    hua_depth_leave();\n"
+    out += f"{indent}    return _ret;\n"
     out += f"{indent}}}\n"
     out
 end
@@ -1156,8 +1195,16 @@ rule _hoist_expr_stmts(ctx EmitCtx, id Int, indent Text, allow_return Bool) Hois
             ctx = osub.ctx
             opre += osub.pre
             if i < last and not _is_literal(ctx.prog, okid) and not ctx.hoisted.contains(okid)
-                opre += f"{indent}HuaVal _ord_{okid} = hua_clone({_emit_expr(ctx, okid)});\n"
-                ctx.hoisted[okid] = f"_ord_{okid}"
+                if ctx.typed and not ctx.hraw.contains(okid) and _raw_kind(ctx, okid)
+                    // a scalar operand: a raw temporary, no clone
+                    oty = ctx.prog.exprs[okid].ty
+                    opre += f"{indent}{_c_scalar(oty)} _ordr_{okid} = {_emit_raw(ctx, okid)};\n"
+                    ctx.hraw[okid] = f"_ordr_{okid}"
+                    ctx.hoisted[okid] = _box_raw(oty, f"_ordr_{okid}")
+                else
+                    opre += f"{indent}HuaVal _ord_{okid} = hua_clone({_emit_expr(ctx, okid)});\n"
+                    ctx.hoisted[okid] = f"_ord_{okid}"
+                end
             end
         end
         return HoistRes(opre, ctx)
@@ -1322,12 +1369,816 @@ rule _hoist_expr_stmts(ctx EmitCtx, id Int, indent Text, allow_return Bool) Hois
     HoistRes("", ctx)
 end
 
+// ---- H3 S4: raw locals ----
+// What one pass over a rule body learns about each name: the scalar type all its occurrences share, the names that cannot be raw
+// (a parameter, a `when` binder, an `each` item that is not a range variable, a name whose uses disagree), and the names the rule
+// declares (assigns, or uses as a range variable).
+data RawScan
+    tys {Text: Text}
+    bad {Text}
+    decl {Text}
+    st_nm [Text]
+    st_op [Text]
+    st_ty [Text]
+    st_src [Text]
+end
+
+// The checker types `x.ok_or(..)`, `x.or_err(..)`, `m.ask<T>(..)`, `json.parse<T>(..)` and `csv.recs<T>(..)` as the payload `T`, but the value is
+// a Result (see `_yields_result` in the checker): a name that is stored such a value, or a name that is stored from such a name, is not raw.
+// "U" for such a call, "N:<name>" for a plain name, "" for anything else.
+rule _rs_source(prog ast.ProgramAst, id Int) Text
+    if id < 0 or id >= prog.exprs.len
+        return ""
+    end
+    when prog.exprs[id].kind
+        ast.EIdent(nm) => f"N:{nm}"
+        ast.ECall(callee, _, _) =>
+            if callee >= 0 and callee < prog.exprs.len
+                when prog.exprs[callee].kind
+                    ast.EField(_, mname) =>
+                        if mname in ["ok_or", "or_err", "ask", "parse", "recs"]
+                            return "U"
+                        end
+                    _ => _ = 0
+                end
+            end
+            ""
+        _ => ""
+    end
+end
+
+rule _rs_note(sc RawScan, name Text, ty Text) RawScan
+    if _scalar_ty(ty) == "" or name == "_"
+        sc.bad.add(name)
+        return sc
+    end
+    if sc.tys.contains(name)
+        if sc.tys[name] != ty
+            sc.bad.add(name)
+        end
+    else
+        sc.tys[name] = ty
+    end
+    sc
+end
+
+rule _rs_expr(prog ast.ProgramAst, id Int, sc RawScan) RawScan
+    if id < 0 or id >= prog.exprs.len
+        return sc
+    end
+    when prog.exprs[id].kind
+        ast.EIdent(nm) => sc = _rs_note(sc, nm, prog.exprs[id].ty)
+        ast.ECall(callee, args, _) =>
+            sc = _rs_expr(prog, callee, sc)
+            each a from args
+                sc = _rs_expr(prog, a, sc)
+            end
+        ast.EField(base, _) => sc = _rs_expr(prog, base, sc)
+        ast.EIndex(base, ix) =>
+            sc = _rs_expr(prog, base, sc)
+            sc = _rs_expr(prog, ix, sc)
+        ast.ESlice(base, st, en) =>
+            sc = _rs_expr(prog, base, sc)
+            sc = _rs_expr(prog, st, sc)
+            sc = _rs_expr(prog, en, sc)
+        ast.EUnary(_, rhs) => sc = _rs_expr(prog, rhs, sc)
+        ast.ETry(inner) => sc = _rs_expr(prog, inner, sc)
+        ast.EBinary(_, lhs, rhs) =>
+            sc = _rs_expr(prog, lhs, sc)
+            sc = _rs_expr(prog, rhs, sc)
+        ast.EChain(_, items) =>
+            each it from items
+                sc = _rs_expr(prog, it, sc)
+            end
+        ast.ERange(lo, hi) =>
+            sc = _rs_expr(prog, lo, sc)
+            sc = _rs_expr(prog, hi, sc)
+        ast.EList(items) =>
+            each it from items
+                sc = _rs_expr(prog, it, sc)
+            end
+        ast.ESet(items) =>
+            each it from items
+                sc = _rs_expr(prog, it, sc)
+            end
+        ast.EFStr(_, parts) =>
+            each pt from parts
+                sc = _rs_expr(prog, pt, sc)
+            end
+        ast.EMap(ks, vs) =>
+            each k from ks
+                sc = _rs_expr(prog, k, sc)
+            end
+            each v from vs
+                sc = _rs_expr(prog, v, sc)
+            end
+        _ => _ = 0
+    end
+    sc
+end
+
+// May a value of type `vt` be stored into the raw name of type `tt` with `op` without a representation change the raw store would miss?
+rule _raw_store_ok(tt Text, op Text, vt Text) Bool
+    if op == "="
+        return vt == tt or (tt == "Float" and vt == "Int")
+    end
+    if op == "+=" or op == "-=" or op == "*="
+        return (tt == "Int" and vt == "Int") or (tt == "Float" and _is_num_ty(vt))
+    end
+    if op == "/="
+        return tt == "Float" and _is_num_ty(vt)
+    end
+    false
+end
+
+rule _rs_block(prog ast.ProgramAst, body [Int], sc RawScan) RawScan
+    each sid from body
+        if sid < 0 or sid >= prog.stmts.len
+            continue
+        end
+        when prog.stmts[sid].kind
+            ast.SAssign(target, op, val) =>
+                // the checker leaves the type of a plain assigned name unset: its type comes from the value stored with `=`, from
+                // the reads, and (for `+=` and the like) from the first two
+                sc = _rs_expr(prog, val, sc)
+                tkind = ast.ENothing
+                if target >= 0 and target < prog.exprs.len
+                    tkind = prog.exprs[target].kind
+                end
+                when tkind
+                    ast.EIdent(nm) =>
+                        sc.decl.add(nm)
+                        if val < 0 or val >= prog.exprs.len
+                            sc.bad.add(nm)
+                        else
+                            vty = prog.exprs[val].ty
+                            if op == "="
+                                sc = _rs_note(sc, nm, vty)
+                            end
+                            sc.st_nm.add(nm)
+                            sc.st_op.add(op)
+                            sc.st_ty.add(vty)
+                            sc.st_src.add(_rs_source(prog, val))
+                        end
+                    _ => sc = _rs_expr(prog, target, sc)
+                end
+            ast.SExpr(ex) => sc = _rs_expr(prog, ex, sc)
+            ast.SReturn(ex) => sc = _rs_expr(prog, ex, sc)
+            ast.SBreak => _ = 0
+            ast.SContinue => _ = 0
+            ast.SIf(conds, branches, else_body) =>
+                each c from conds
+                    sc = _rs_expr(prog, c, sc)
+                end
+                each br from branches
+                    sc = _rs_block(prog, br, sc)
+                end
+                sc = _rs_block(prog, else_body, sc)
+            ast.SWhile(cond, b) =>
+                sc = _rs_expr(prog, cond, sc)
+                sc = _rs_block(prog, b, sc)
+            ast.SEach(vname, iter, b) =>
+                sc = _rs_expr(prog, iter, sc)
+                if iter >= 0 and iter < prog.exprs.len
+                    when prog.exprs[iter].kind
+                        ast.ERange(_, _) =>
+                            sc.decl.add(vname)
+                            sc = _rs_note(sc, vname, "Int")
+                        _ => sc.bad.add(vname)
+                    end
+                else
+                    sc.bad.add(vname)
+                end
+                sc = _rs_block(prog, b, sc)
+            ast.SWhen(head, arms) =>
+                sc = _rs_expr(prog, head, sc)
+                each arm from arms
+                    each bn from arm.pat_binds
+                        sc.bad.add(bn)
+                    end
+                    sc = _rs_block(prog, arm.body, sc)
+                end
+        end
+    end
+    sc
+end
+
+// The names of rule `r` that live unboxed (`r_<name>`) in typed code: name -> `Int`, `Float` or `Bool`. A name is raw when the rule
+// declares it (assigns it, or uses it as a range variable), every occurrence has the same exact scalar type, every store into it keeps
+// that type (an Int into a Float name is converted), and it is not a parameter, a `when` binder, an `each` item over a list, a
+// module constant or a `wide` name. A scalar parameter of a typed entry (`tentry`) is raw too; any other parameter stays boxed.
+rule _raw_names(prog ast.ProgramAst, r ast.RuleDecl, wide [Text], tentry Bool) {Text: Text}
+    sc = RawScan({Text: Text}(), {Text}(), {Text}(), [Text](), [Text](), [Text](), [Text]())
+    each pm from r.params
+        if tentry and pm.name != "sys" and _scalar_ty(pm.ty) != ""
+            // a scalar parameter of a typed entry arrives raw; its declared type is the type every use must have
+            sc.decl.add(pm.name)
+            sc = _rs_note(sc, pm.name, pm.ty)
+        else
+            sc.bad.add(pm.name)
+        end
+    end
+    sc = _rs_block(prog, r.body, sc)
+    each si from 0..sc.st_nm.len
+        if sc.tys.contains(sc.st_nm[si])
+            if not _raw_store_ok(sc.tys[sc.st_nm[si]], sc.st_op[si], sc.st_ty[si])
+                sc.bad.add(sc.st_nm[si])
+            end
+        else
+            sc.bad.add(sc.st_nm[si])
+        end
+    end
+    // names that hold a Result typed as its payload, and the names copied from them
+    tainted = {Text}()
+    grown = true
+    while grown
+        grown = false
+        each si from 0..sc.st_nm.len
+            src = sc.st_src[si]
+            if not (sc.st_nm[si] in tainted) and (src == "U" or (src.starts_with("N:") and (src[2..src.len] in tainted)))
+                tainted.add(sc.st_nm[si])
+                grown = true
+            end
+        end
+    end
+    out = {Text: Text}()
+    each nm from sc.tys.keys
+        // a `wide` name stays boxed, except a Float name whose every store is exactly Float (`x = 1.0` makes a name wide, but
+        // an Int store or an Int parameter would have made its uses disagree on the type already)
+        wide_ok = not (nm in wide) or sc.tys[nm] == "Float"
+        if nm in sc.decl and not (nm in tainted) and not (nm in sc.bad) and wide_ok and nm != "_"
+            isconst = false
+            each k from prog.consts
+                if k.name == nm
+                    isconst = true
+                end
+            end
+            if not isconst
+                out[nm] = sc.tys[nm]
+            end
+        end
+    end
+    out
+end
+
+rule _c_scalar(ty Text) Text
+    if ty == "Int"
+        return "int64_t"
+    end
+    if ty == "Float"
+        return "double"
+    end
+    "bool"
+end
+
+// The raw C value of expression `id` stored into a raw name of type `tt` (an Int into a Float name is converted).
+rule _raw_for(ctx EmitCtx, id Int, tt Text) Text
+    if tt == "Float"
+        return _raw_as_float(ctx, id)
+    end
+    _emit_raw(ctx, id)
+end
+
+// A scalar-pure expression holds only literals, raw locals, raw operators, `.len` of a plain name and direct calls of typed rules whose
+// parameters and result are all raw: it creates no temporary (its `_needs_order` hoists are raw too), so the statement around it needs
+// no `hua_temp_mark` / `hua_temp_sweep`.
+rule _pure_expr(ctx EmitCtx, id Int) Bool
+    if not ctx.typed or id < 0 or id >= ctx.prog.exprs.len
+        return false
+    end
+    if ctx.hraw.contains(id)
+        return true
+    end
+    if ctx.hoisted.contains(id) or not _raw_kind(ctx, id)
+        return false
+    end
+    when ctx.prog.exprs[id].kind
+        ast.EInt(_) => true
+        ast.EFloat(_) => true
+        ast.EBool(_) => true
+        ast.EIdent(_) => true
+        ast.EUnary(_, rhs) => _pure_expr(ctx, rhs)
+        ast.EBinary(_, lhs, rhs) => _pure_expr(ctx, lhs) and _pure_expr(ctx, rhs)
+        ast.EField(base, _) =>
+            when ctx.prog.exprs[base].kind
+                ast.EIdent(_) => not ctx.hoisted.contains(base)
+                _ => false
+            end
+        ast.ECall(_, args, _) =>
+            tg = _call_target(ctx, id)
+            when tg
+                Hold(t) =>
+                    if not _raw_sig(t.rd)
+                        return false
+                    end
+                    each a from args
+                        if not _pure_expr(ctx, a)
+                            return false
+                        end
+                    end
+                    true
+                Absent => false
+            end
+        _ => false
+    end
+end
+
+// Is `nm` one of the names this rule keeps unboxed (the C name is `r_<nm>`)?
+rule _is_raw_name(ctx EmitCtx, nm Text) Bool
+    ctx.typed and ctx.raw.contains(nm) and ctx.raw[nm] == "Int"
+end
+
+// Is `nm` a raw local of this rule that is declared in the code being emitted?
+rule _is_raw_local(ctx EmitCtx, nm Text) Bool
+    ctx.typed and ctx.raw.contains(nm) and nm in ctx.locals
+end
+
+// ---- H3 S5: typed entries and direct calls ----
+// A rule with an exact scalar parameter, or an exact scalar result without `fails`, has a typed entry `<mod>_ruleT_<name>` (raw
+// parameters and result) plus the boxed wrapper under the old name `<mod>_rule_<name>` (same signature and checks as before).
+data DTarget
+    cm Text
+    rd ast.RuleDecl
+end
+
+rule _raw_ret_rule(r ast.RuleDecl) Bool
+    r.err_ty == "" and _scalar_ty(r.ret_ty) != ""
+end
+
+// Every parameter and the result are exact scalars: a call of such a rule creates no temporary.
+rule _raw_sig(r ast.RuleDecl) Bool
+    if not _raw_ret_rule(r)
+        return false
+    end
+    each pm from r.params
+        if _scalar_ty(pm.ty) == ""
+            return false
+        end
+    end
+    true
+end
+
+rule _has_typed_entry(mp ast.ProgramAst, r ast.RuleDecl) Bool
+    if f"rule {r.name}" in mp.natives
+        return false
+    end
+    any_scalar = false
+    each pm from r.params
+        if pm.name == "sys"
+            return false
+        end
+        if _scalar_ty(pm.ty) != ""
+            any_scalar = true
+        end
+    end
+    any_scalar or _raw_ret_rule(r)
+end
+
+// The C parameter list (types only) of the typed entry of `r`.
+rule _entry_proto(r ast.RuleDecl) Text
+    ps = [Text]()
+    each pm from r.params
+        sct = _scalar_ty(pm.ty)
+        if sct == ""
+            ps.add("HuaVal")
+        else
+            ps.add(_c_scalar(sct))
+        end
+    end
+    if ps.len == 0
+        return "void"
+    end
+    ps.join(", ")
+end
+
+rule _entry_ret_c(r ast.RuleDecl) Text
+    if _raw_ret_rule(r)
+        return _c_scalar(r.ret_ty)
+    end
+    "HuaVal"
+end
+
+rule _has_data_named(mp ast.ProgramAst, name Text) Bool
+    each d from mp.datas
+        if d.name == name
+            return true
+        end
+    end
+    false
+end
+
+// The rule `rname` of module `cm` (program `mp`) when the call expression `id` may call its typed entry directly: every scalar
+// parameter gets an argument of exactly that type (an Int may go into a Float parameter). Anything else keeps the boxed wrapper.
+rule _target_in(ctx EmitCtx, cm Text, mp ast.ProgramAst, rname Text, args [Int]) DTarget?
+    found = _find_rule(mp, rname)
+    when found
+        Hold(rd) =>
+            if not _has_typed_entry(mp, rd) or rd.params.len != args.len
+                return Absent
+            end
+            each ai from 0..args.len
+                pt = _scalar_ty(rd.params[ai].ty)
+                if pt != ""
+                    if args[ai] < 0 or args[ai] >= ctx.prog.exprs.len
+                        return Absent
+                    end
+                    at = ctx.prog.exprs[args[ai]].ty
+                    if not (at == pt or (pt == "Float" and at == "Int"))
+                        return Absent
+                    end
+                end
+            end
+            return Hold(DTarget(cm, rd))
+        Absent => return Absent
+    end
+    Absent
+end
+
+rule _call_target(ctx EmitCtx, id Int) DTarget?
+    if not ctx.typed or id < 0 or id >= ctx.prog.exprs.len
+        return Absent
+    end
+    when ctx.prog.exprs[id].kind
+        ast.ECall(callee, args, _) =>
+            if callee < 0 or callee >= ctx.prog.exprs.len
+                return Absent
+            end
+            when ctx.prog.exprs[callee].kind
+                ast.EIdent(cname) =>
+                    if cname in ctx.locals or cname in ["Text", "Bytes", "Int", "Float", "Pass", "Fail", "Hold"]
+                        return Absent
+                    end
+                    if _is_choice_variant(ctx.prog, cname) or _has_data_named(ctx.prog, cname)
+                        return Absent
+                    end
+                    return _target_in(ctx, ctx.mod_name, ctx.prog, cname, args)
+                ast.EField(base_id, mname) =>
+                    if base_id < 0 or base_id >= ctx.prog.exprs.len
+                        return Absent
+                    end
+                    when ctx.prog.exprs[base_id].kind
+                        ast.EIdent(bname) =>
+                            if bname in ctx.locals or not ctx.mods.contains(bname)
+                                return Absent
+                            end
+                            if ctx.prog.exprs[base_id].ty != f"UserMod:{bname}"
+                                return Absent
+                            end
+                            mp = ctx.mods[bname]
+                            if _is_choice_variant(mp, mname) or _has_data_named(mp, mname)
+                                return Absent
+                            end
+                            return _target_in(ctx, bname, mp, mname, args)
+                        _ => return Absent
+                    end
+                _ => return Absent
+            end
+        _ => return Absent
+    end
+    Absent
+end
+
+// The C call of the typed entry: raw arguments for the scalar parameters, boxed arguments (as `_call_args` writes them) for the rest.
+rule _emit_direct(ctx EmitCtx, id Int, tg DTarget) Text
+    args = [Int]()
+    when ctx.prog.exprs[id].kind
+        ast.ECall(_, a, _) => args = a
+        _ => _ = 0
+    end
+    pd = Hold(tg.rd)
+    parts = [Text]()
+    each ai from 0..args.len
+        pt = _scalar_ty(tg.rd.params[ai].ty)
+        if pt == "Float"
+            parts.add(_raw_as_float(ctx, args[ai]))
+        else if pt != ""
+            parts.add(_emit_raw(ctx, args[ai]))
+        else
+            parts.add(_call_arg(ctx, pd, ai, args[ai]))
+        end
+    end
+    joined = parts.join(", ")
+    f"{_cm(tg.cm)}_ruleT_{tg.rd.name}({joined})"
+end
+
+// Can the rule `r` leave out its function-level `hua_temp_mark`? Only when every statement is scalar-pure (see `_pure_expr`): it
+// assigns raw locals, ifs, loops over raw ranges, and returns raw values, so nothing outside a statement mark creates a temporary.
+rule _block_pure(ctx EmitCtx, body [Int], is_tail Bool) Bool
+    each idx from 0..body.len
+        sid = body[idx]
+        if sid < 0 or sid >= ctx.prog.stmts.len
+            return false
+        end
+        last = is_tail and idx == body.len - 1
+        when ctx.prog.stmts[sid].kind
+            ast.SAssign(target, _, val) =>
+                ok = false
+                when ctx.prog.exprs[target].kind
+                    ast.EIdent(nm) => ok = ctx.raw.contains(nm) and _pure_expr(ctx, val)
+                    _ => ok = false
+                end
+                if not ok
+                    return false
+                end
+            ast.SReturn(ex) =>
+                if ex >= 0 and not (_ctx_raw_ret(ctx) and _pure_expr(ctx, ex))
+                    return false
+                end
+            ast.SExpr(ex) =>
+                if not (last and _ctx_raw_ret(ctx) and _pure_expr(ctx, ex))
+                    return false
+                end
+            ast.SBreak => _ = 0
+            ast.SContinue => _ = 0
+            ast.SIf(conds, branches, else_body) =>
+                each c from conds
+                    if not _pure_expr(ctx, c)
+                        return false
+                    end
+                end
+                each br from branches
+                    if not _block_pure(ctx, br, last)
+                        return false
+                    end
+                end
+                if not _block_pure(ctx, else_body, last)
+                    return false
+                end
+            ast.SWhile(cond, b) =>
+                if not _pure_expr(ctx, cond) or not _block_pure(ctx, b, false)
+                    return false
+                end
+            ast.SEach(vname, iter, b) =>
+                rparts = _range_parts(ctx.prog, iter)
+                if rparts.len != 2 or not _is_raw_name(ctx, vname)
+                    return false
+                end
+                if ctx.prog.exprs[rparts[0]].ty != "Int" or ctx.prog.exprs[rparts[1]].ty != "Int"
+                    return false
+                end
+                if not _pure_expr(ctx, rparts[0]) or not _pure_expr(ctx, rparts[1]) or not _block_pure(ctx, b, false)
+                    return false
+                end
+            _ => return false
+        end
+    end
+    true
+end
+
+// ---- H3 S3: raw (unboxed) expressions, only with HUA_TYPED=1 ----
+// A raw expression is a C `int64_t`, `double` or `bool`. Every Int and Float operator still goes through a `huaT_*` helper, so a
+// fault has the same code and text as in boxed code. Locals, calls and everything else stay boxed (S4 and S5 change that).
+rule _scalar_ty(t Text) Text
+    if t == "Int" or t == "Float" or t == "Bool"
+        return t
+    end
+    ""
+end
+
+rule _is_num_ty(t Text) Bool
+    t == "Int" or t == "Float"
+end
+
+// A container type whose `.len` / `.is_empty` is the plain runtime length (not a record, Option, Result or untyped value).
+rule _len_base_ok(bt Text) Bool
+    if bt == "Text" or bt == "Bytes"
+        return true
+    end
+    if bt.contains("!") or bt.contains("?")
+        return false
+    end
+    (bt.starts_with("[") and bt.ends_with("]")) or (bt.starts_with("{") and bt.ends_with("}"))
+end
+
+// Does expression `id` have an unboxed form? Every case checks the exact scalar types of the node and of its operands.
+rule _raw_kind(ctx EmitCtx, id Int) Bool
+    if id < 0 or id >= ctx.prog.exprs.len
+        return false
+    end
+    node = ctx.prog.exprs[id]
+    nt = _scalar_ty(node.ty)
+    if nt == ""
+        return false
+    end
+    when node.kind
+        ast.EInt(_) => nt == "Int"
+        ast.EFloat(_) => nt == "Float"
+        ast.EBool(_) => nt == "Bool"
+        ast.EIdent(nm) => ctx.raw.contains(nm) and nm in ctx.locals and ctx.raw[nm] == nt
+        ast.EUnary(op, rhs) =>
+            if rhs < 0 or rhs >= ctx.prog.exprs.len
+                return false
+            end
+            rt = ctx.prog.exprs[rhs].ty
+            if op == "not"
+                return nt == "Bool" and rt == "Bool"
+            end
+            if op == "-"
+                return _is_num_ty(nt) and rt == nt
+            end
+            false
+        ast.EBinary(op, lhs, rhs) =>
+            if lhs < 0 or lhs >= ctx.prog.exprs.len or rhs < 0 or rhs >= ctx.prog.exprs.len
+                return false
+            end
+            lt = ctx.prog.exprs[lhs].ty
+            rt = ctx.prog.exprs[rhs].ty
+            if _scalar_ty(lt) == "" or _scalar_ty(rt) == ""
+                return false
+            end
+            both_num = _is_num_ty(lt) and _is_num_ty(rt)
+            both_int = lt == "Int" and rt == "Int"
+            if op == "+" or op == "-" or op == "*"
+                if nt == "Int"
+                    return both_int
+                end
+                return nt == "Float" and both_num
+            end
+            if op == "/"
+                return nt == "Float" and both_num
+            end
+            if op == "div" or op == "%"
+                return nt == "Int" and both_int
+            end
+            if nt != "Bool"
+                return false
+            end
+            if op == "==" or op == "!="
+                return lt == rt or both_num
+            end
+            if op == "<" or op == "<=" or op == ">" or op == ">="
+                return both_num
+            end
+            if op == "and" or op == "or"
+                return lt == "Bool" and rt == "Bool"
+            end
+            false
+        ast.EField(base, fname) =>
+            if base < 0 or base >= ctx.prog.exprs.len
+                return false
+            end
+            if not (fname == "len" and nt == "Int") and not (fname == "is_empty" and nt == "Bool")
+                return false
+            end
+            bt = ctx.prog.exprs[base].ty
+            _len_base_ok(bt) and not _has_data_field(ctx, bt, fname)
+        ast.ECall(_, _, _) =>
+            tg = _call_target(ctx, id)
+            when tg
+                Hold(t) => return _raw_ret_rule(t.rd) and t.rd.ret_ty == nt
+                Absent => return false
+            end
+            false
+        _ => false
+    end
+end
+
+// raw -> boxed
+rule _box_raw(ty Text, e Text) Text
+    if ty == "Int"
+        return f"huaT_int({e})"
+    end
+    if ty == "Float"
+        return f"huaT_float({e})"
+    end
+    f"huaT_bool({e})"
+end
+
+// boxed -> raw (checked: a wrong tag is the same R813 as boxed code gives)
+rule _unbox_raw(ty Text, e Text) Text
+    if ty == "Int"
+        return f"huaT_i({e})"
+    end
+    if ty == "Float"
+        return f"huaT_f({e})"
+    end
+    f"huaT_b({e})"
+end
+
+// An operand of a Float operation: an Int operand is widened to double, the same value `hua_as_float` gives.
+rule _raw_as_float(ctx EmitCtx, id Int) Text
+    e = _emit_raw(ctx, id)
+    if ctx.prog.exprs[id].ty == "Int"
+        return f"((double)({e}))"
+    end
+    e
+end
+
+// The C expression of type int64_t / double / bool for expression `id`; its checker type must be exactly Int, Float or Bool.
+rule _emit_raw(ctx EmitCtx, id Int) Text
+    node = ctx.prog.exprs[id]
+    if ctx.hraw.contains(id)
+        return ctx.hraw[id]
+    end
+    if ctx.hoisted.contains(id) or not _raw_kind(ctx, id)
+        return _unbox_raw(node.ty, _emit_expr(ctx, id))
+    end
+    nt = node.ty
+    when node.kind
+        ast.EInt(v) =>
+            if v == "-9223372036854775808"
+                return "(-9223372036854775807LL - 1)"
+            end
+            f"{v}LL"
+        ast.EFloat(v) => f"huaT_fcheck({v})"
+        ast.EIdent(nm) => f"r_{nm}"
+        ast.EBool(b) =>
+            if b
+                return "true"
+            end
+            "false"
+        ast.EUnary(op, rhs) =>
+            if op == "not"
+                return f"(!{_emit_raw(ctx, rhs)})"
+            end
+            if nt == "Float"
+                return f"huaT_fcheck(-({_emit_raw(ctx, rhs)}))"
+            end
+            f"huaT_ineg({_emit_raw(ctx, rhs)})"
+        ast.EBinary(op, lhs, rhs) =>
+            lt = ctx.prog.exprs[lhs].ty
+            rt = ctx.prog.exprs[rhs].ty
+            if op == "+" or op == "-" or op == "*"
+                if nt == "Int"
+                    hfn = "huaT_iadd"
+                    if op == "-"
+                        hfn = "huaT_isub"
+                    end
+                    if op == "*"
+                        hfn = "huaT_imul"
+                    end
+                    return f"{hfn}({_emit_raw(ctx, lhs)}, {_emit_raw(ctx, rhs)})"
+                end
+                return f"huaT_fcheck({_raw_as_float(ctx, lhs)} {op} {_raw_as_float(ctx, rhs)})"
+            end
+            if op == "/"
+                return f"huaT_fdiv({_raw_as_float(ctx, lhs)}, {_raw_as_float(ctx, rhs)})"
+            end
+            if op == "div"
+                return f"huaT_idiv({_emit_raw(ctx, lhs)}, {_emit_raw(ctx, rhs)})"
+            end
+            if op == "%"
+                return f"huaT_irem({_emit_raw(ctx, lhs)}, {_emit_raw(ctx, rhs)})"
+            end
+            if op == "and"
+                return f"({_emit_raw(ctx, lhs)} && {_emit_raw(ctx, rhs)})"
+            end
+            if op == "or"
+                return f"({_emit_raw(ctx, lhs)} || {_emit_raw(ctx, rhs)})"
+            end
+            if lt != rt
+                // Int against Float: the exact comparison lives in the runtime
+                bl = _box_raw(lt, _emit_raw(ctx, lhs))
+                br = _box_raw(rt, _emit_raw(ctx, rhs))
+                if op == "=="
+                    return f"hua_eq({bl}, {br})"
+                end
+                if op == "!="
+                    return f"(!hua_eq({bl}, {br}))"
+                end
+                return f"(hua_cmp({bl}, {br}) {op} 0)"
+            end
+            if op == "==" or op == "!="
+                return f"({_emit_raw(ctx, lhs)} {op} {_emit_raw(ctx, rhs)})"
+            end
+            if lt == "Float"
+                return f"(huaT_fcmp({_emit_raw(ctx, lhs)}, {_emit_raw(ctx, rhs)}) {op} 0)"
+            end
+            f"({_emit_raw(ctx, lhs)} {op} {_emit_raw(ctx, rhs)})"
+        ast.EField(base, fname) =>
+            be = _emit_expr(ctx, base)
+            if fname == "len"
+                return f"hua_any_len({be})"
+            end
+            f"hua_any_empty({be})"
+        ast.ECall(_, _, _) =>
+            tg = _call_target(ctx, id)
+            when tg
+                Hold(t) => return _emit_direct(ctx, id, t)
+                Absent => return _unbox_raw(nt, _emit_expr(ctx, id))
+            end
+            _unbox_raw(nt, _emit_expr(ctx, id))
+        _ => _unbox_raw(nt, _emit_expr(ctx, id))
+    end
+end
+
+// The C `bool` of an `if` / `while` condition.
+rule _cond_c(ctx EmitCtx, id Int) Text
+    if ctx.typed and (ctx.hraw.contains(id) or (not ctx.hoisted.contains(id) and _raw_kind(ctx, id)))
+        return _emit_raw(ctx, id)
+    end
+    _bool_of(ctx, id, _emit_expr(ctx, id))
+end
+
 rule _emit_expr(ctx EmitCtx, id Int) Text
     if id < 0 or id >= ctx.prog.exprs.len
         return "hua_nothing()"
     end
     if ctx.hoisted.contains(id)
         return ctx.hoisted[id]
+    end
+    if ctx.typed and _raw_kind(ctx, id)
+        return _box_raw(ctx.prog.exprs[id].ty, _emit_raw(ctx, id))
     end
     node = ctx.prog.exprs[id]
     when node.kind
@@ -1758,6 +2609,13 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             end
                         end
                     end
+                    if ctx.typed
+                        dtg = _call_target(ctx, id)
+                        when dtg
+                            Hold(dt) => return _emit_direct(ctx, id, dt)
+                            Absent => _ = 0
+                        end
+                    end
                     alist = _call_args(ctx, ctx.prog, cname, args)
                     joined = alist.join(", ")
                     return f"{_cm(ctx.mod_name)}_rule_{cname}({joined})"
@@ -1984,6 +2842,13 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                                 each md from mp.datas
                                     if md.name == mname
                                         return _emit_data_args(ctx, mname, md, args, arg_names)
+                                    end
+                                end
+                                if ctx.typed
+                                    dtg = _call_target(ctx, id)
+                                    when dtg
+                                        Hold(dt) => return _emit_direct(ctx, id, dt)
+                                        Absent => _ = 0
                                     end
                                 end
                                 alist = _call_args(ctx, mp, mname, args)
@@ -2633,7 +3498,7 @@ rule _plan_moves_in(ctx EmitCtx, id Int, roots [Int], target Text, indent Text) 
                 each a from args
                     when ctx.prog.exprs[a].kind
                         ast.EIdent(an) =>
-                            if an in ctx.locals and an != "_" and not ctx.hoisted.contains(a)
+                            if an in ctx.locals and an != "_" and not ctx.hoisted.contains(a) and not _is_raw_local(ctx, an)
                                 total = 0
                                 each rt from roots
                                     total += _count_ident(ctx.prog, rt, an)
@@ -2664,7 +3529,7 @@ rule _plan_moves_in(ctx EmitCtx, id Int, roots [Int], target Text, indent Text) 
                             if fb >= 0 and not ctx.hoisted.contains(a)
                                 when ctx.prog.exprs[fb].kind
                                     ast.EIdent(bn) =>
-                                        if bn in ctx.locals and bn != target and _has_data_field(ctx, ctx.prog.exprs[fb].ty, ffn) and not (bn in ctx.st_out) and not (f"{bn}.{ffn}" in ctx.st_out)
+                                        if bn in ctx.locals and not _is_raw_local(ctx, bn) and bn != target and _has_data_field(ctx, ctx.prog.exprs[fb].ty, ffn) and not (bn in ctx.st_out) and not (f"{bn}.{ffn}" in ctx.st_out)
                                             seen = [Text]()
                                             each rt2 from roots
                                                 seen = seen.concat(_uses_of(ctx, rt2))
@@ -2818,7 +3683,7 @@ rule _plan_take_field(ctx EmitCtx, val Int, target Text) EmitCtx
             end
             when ctx.prog.exprs[vb].kind
                 ast.EIdent(bv) =>
-                    if bv in ctx.locals and bv != target and _has_data_field(ctx, ctx.prog.exprs[vb].ty, vf) and not (bv in ctx.st_out) and not (f"{bv}.{vf}" in ctx.st_out) and not ctx.hoisted.contains(val)
+                    if bv in ctx.locals and not _is_raw_local(ctx, bv) and bv != target and _has_data_field(ctx, ctx.prog.exprs[vb].ty, vf) and not (bv in ctx.st_out) and not (f"{bv}.{vf}" in ctx.st_out) and not ctx.hoisted.contains(val)
                         ctx.hoisted[val] = f"hua_take_field(&v_{bv}, \"{vf}\")"
                     end
                 _ => _ = 0
@@ -2858,7 +3723,18 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
         end
         when st.kind
             ast.SAssign(target, op, val) =>
-                out += f"{indent}size_t _tm_s_{sid} = hua_temp_mark();\n"
+                raw_tgt = ""
+                when ctx.prog.exprs[target].kind
+                    ast.EIdent(rnm) =>
+                        if ctx.typed and ctx.raw.contains(rnm)
+                            raw_tgt = rnm
+                        end
+                    _ => _ = 0
+                end
+                pure_st = raw_tgt != "" and _pure_expr(ctx, val)
+                if not pure_st
+                    out += f"{indent}size_t _tm_s_{sid} = hua_temp_mark();\n"
+                end
                 mroots = [val]
                 mtarget = ""
                 when ctx.prog.exprs[target].kind
@@ -2894,13 +3770,47 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                 out += tix_h.pre
                 out += hrv.pre
                 tn = ctx.prog.exprs[target]
-                ve = _emit_expr(ctx, val)
-                if op == "="
-                    ve = _checked(ctx, val, tn.ty, ve)
+                ve = ""
+                if raw_tgt == ""
+                    ve = _emit_expr(ctx, val)
+                    if op == "="
+                        ve = _checked(ctx, val, tn.ty, ve)
+                    end
                 end
                 when tn.kind
                     ast.EIdent(nm) =>
-                        if op == "="
+                        if raw_tgt != ""
+                            rty = ctx.raw[nm]
+                            rv = _raw_for(ctx, val, rty)
+                            if op == "="
+                                if nm in ctx.locals
+                                    out += f"{indent}r_{nm} = {rv};\n"
+                                else
+                                    ctx.locals.add(nm)
+                                    out += f"{indent}{_c_scalar(rty)} r_{nm} = {rv};\n"
+                                end
+                            else if op == "+="
+                                if rty == "Int"
+                                    out += f"{indent}r_{nm} = huaT_iadd(r_{nm}, {rv});\n"
+                                else
+                                    out += f"{indent}r_{nm} = huaT_fcheck(r_{nm} + {rv});\n"
+                                end
+                            else if op == "-="
+                                if rty == "Int"
+                                    out += f"{indent}r_{nm} = huaT_isub(r_{nm}, {rv});\n"
+                                else
+                                    out += f"{indent}r_{nm} = huaT_fcheck(r_{nm} - {rv});\n"
+                                end
+                            else if op == "*="
+                                if rty == "Int"
+                                    out += f"{indent}r_{nm} = huaT_imul(r_{nm}, {rv});\n"
+                                else
+                                    out += f"{indent}r_{nm} = huaT_fcheck(r_{nm} * {rv});\n"
+                                end
+                            else if op == "/="
+                                out += f"{indent}r_{nm} = huaT_fdiv(r_{nm}, {rv});\n"
+                            end
+                        else if op == "="
                             if nm == "_"
                                 out += f"{indent}(void)({ve});\n"
                             else if nm in ctx.locals
@@ -2952,11 +3862,15 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                         end
                     _ => _ = 0
                 end
-                out += f"{indent}hua_temp_sweep(_tm_s_{sid});\n"
+                if not pure_st
+                    out += f"{indent}hua_temp_sweep(_tm_s_{sid});\n"
+                end
             ast.SReturn(ex) =>
                 if ex < 0
                     out += _emit_drop_scopes(ctx.scopes, 0, indent)
-                    out += f"{indent}hua_temp_sweep(_tm_fn);\n"
+                    if not ctx.no_tm
+                        out += f"{indent}hua_temp_sweep(_tm_fn);\n"
+                    end
                     out += f"{indent}hua_depth_leave();\n"
                     if ctx.has_err and ctx.ret_ty == "Nothing"
                         out += f"{indent}return hua_pass(hua_nothing());\n"
@@ -2970,8 +3884,12 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                     hr = _hoist_expr_stmts(ctx, ex, indent, true)
                     ctx = hr.ctx
                     out += hr.pre
-                    re = _emit_expr(ctx, ex)
-                    out += _emit_ret(ctx, re, indent, false)
+                    if _ctx_raw_ret(ctx)
+                        out += _emit_ret_raw(ctx, ex, indent)
+                    else
+                        re = _emit_expr(ctx, ex)
+                        out += _emit_ret(ctx, re, indent, false)
+                    end
                 end
             ast.SBreak =>
                 if ctx.loop_depths.len > 0
@@ -2993,8 +3911,12 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                     hr = _hoist_expr_stmts(ctx, ex, indent, true)
                     ctx = hr.ctx
                     out += hr.pre
-                    ee = _emit_expr(ctx, ex)
-                    out += _emit_ret(ctx, ee, indent, ctx.has_err and ctx.ret_ty == "Nothing")
+                    if _ctx_raw_ret(ctx)
+                        out += _emit_ret_raw(ctx, ex, indent)
+                    else
+                        ee = _emit_expr(ctx, ex)
+                        out += _emit_ret(ctx, ee, indent, ctx.has_err and ctx.ret_ty == "Nothing")
+                    end
                 else
                     out += f"{indent}size_t _tm_s_{sid} = hua_temp_mark();\n"
                     hr = _hoist_expr_stmts(ctx, ex, indent, true)
@@ -3022,32 +3944,44 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                             out += f"{indent}{{\n"
                         end
                         cur_indent = indent + "    "
-                        out += f"{cur_indent}size_t _tm_c_{sid}_{bi} = hua_temp_mark();\n"
+                        pure_c = _pure_expr(ctx, conds[bi])
+                        if not pure_c
+                            out += f"{cur_indent}size_t _tm_c_{sid}_{bi} = hua_temp_mark();\n"
+                        end
                         hrc = _hoist_expr_stmts(ctx, conds[bi], cur_indent, true)
                         out += hrc.pre
-                        ce = _emit_expr(hrc.ctx, conds[bi])
-                        out += f"{cur_indent}bool _c_{sid}_{bi} = {_bool_of(hrc.ctx, conds[bi], ce)};\n"
-                        out += f"{cur_indent}hua_temp_sweep(_tm_c_{sid}_{bi});\n"
+                        out += f"{cur_indent}bool _c_{sid}_{bi} = {_cond_c(hrc.ctx, conds[bi])};\n"
+                        if not pure_c
+                            out += f"{cur_indent}hua_temp_sweep(_tm_c_{sid}_{bi});\n"
+                        end
                         out += f"{cur_indent}if (_c_{sid}_{bi}) {{\n"
                         out += f"{cur_indent}    _d_{sid} = true;\n"
                     else if bi == 0
-                        out += f"{cur_indent}size_t _tm_c_{sid}_0 = hua_temp_mark();\n"
+                        pure_c = _pure_expr(ctx, conds[0])
+                        if not pure_c
+                            out += f"{cur_indent}size_t _tm_c_{sid}_0 = hua_temp_mark();\n"
+                        end
                         hrc = _hoist_expr_stmts(ctx, conds[0], cur_indent, true)
                         out += hrc.pre
-                        ce = _emit_expr(hrc.ctx, conds[0])
-                        out += f"{cur_indent}bool _c_{sid}_0 = {_bool_of(hrc.ctx, conds[0], ce)};\n"
-                        out += f"{cur_indent}hua_temp_sweep(_tm_c_{sid}_0);\n"
+                        out += f"{cur_indent}bool _c_{sid}_0 = {_cond_c(hrc.ctx, conds[0])};\n"
+                        if not pure_c
+                            out += f"{cur_indent}hua_temp_sweep(_tm_c_{sid}_0);\n"
+                        end
                         out += f"{cur_indent}if (_c_{sid}_0) {{\n"
                     else
                         out += f"{cur_indent}else {{\n"
                         extra_closes.add(cur_indent)
                         cur_indent += "    "
-                        out += f"{cur_indent}size_t _tm_c_{sid}_{bi} = hua_temp_mark();\n"
+                        pure_c = _pure_expr(ctx, conds[bi])
+                        if not pure_c
+                            out += f"{cur_indent}size_t _tm_c_{sid}_{bi} = hua_temp_mark();\n"
+                        end
                         hrc = _hoist_expr_stmts(ctx, conds[bi], cur_indent, true)
                         out += hrc.pre
-                        ce = _emit_expr(hrc.ctx, conds[bi])
-                        out += f"{cur_indent}bool _c_{sid}_{bi} = {_bool_of(hrc.ctx, conds[bi], ce)};\n"
-                        out += f"{cur_indent}hua_temp_sweep(_tm_c_{sid}_{bi});\n"
+                        out += f"{cur_indent}bool _c_{sid}_{bi} = {_cond_c(hrc.ctx, conds[bi])};\n"
+                        if not pure_c
+                            out += f"{cur_indent}hua_temp_sweep(_tm_c_{sid}_{bi});\n"
+                        end
                         out += f"{cur_indent}if (_c_{sid}_{bi}) {{\n"
                     end
                     bctx = hrc.ctx
@@ -3088,12 +4022,16 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                 end
             ast.SWhile(cond, b) =>
                 hrw = _hoist_expr_stmts(ctx, cond, indent + "    ", true)
-                ce = _emit_expr(hrw.ctx, cond)
                 out += f"{indent}while (true) {{\n"
-                out += f"{indent}    size_t _tm_w_{sid} = hua_temp_mark();\n"
+                pure_w = _pure_expr(ctx, cond)
+                if not pure_w
+                    out += f"{indent}    size_t _tm_w_{sid} = hua_temp_mark();\n"
+                end
                 out += hrw.pre
-                out += f"{indent}    bool _wc_{sid} = {_bool_of(hrw.ctx, cond, ce)};\n"
-                out += f"{indent}    hua_temp_sweep(_tm_w_{sid});\n"
+                out += f"{indent}    bool _wc_{sid} = {_cond_c(hrw.ctx, cond)};\n"
+                if not pure_w
+                    out += f"{indent}    hua_temp_sweep(_tm_w_{sid});\n"
+                end
                 out += f"{indent}    if (!_wc_{sid}) break;\n"
                 wctx = hrw.ctx
                 w_head = _live_loop(ctx, _uses_of(ctx, cond).to_set, b, ctx.st_out, "")
@@ -3112,18 +4050,35 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                 hre = _hoist_expr_stmts(ctx, iter, indent, true)
                 ctx = hre.ctx
                 out += f"{indent}{{\n"
-                out += f"{indent}    size_t _tm_e_{sid} = hua_temp_mark();\n"
-                out += hre.pre
                 rparts = _range_parts(ctx.prog, iter)
+                pure_e = false
                 if rparts.len == 2
-                    rlo = _emit_expr(ctx, rparts[0])
-                    rhi = _emit_expr(ctx, rparts[1])
-                    out += f"{indent}    int64_t _rlo_{sid} = {_int_of(ctx, rparts[0], rlo)};\n"
-                    out += f"{indent}    int64_t _rhi_{sid} = {_int_of(ctx, rparts[1], rhi)};\n"
+                    pure_e = _pure_expr(ctx, rparts[0]) and _pure_expr(ctx, rparts[1]) and ctx.prog.exprs[rparts[0]].ty == "Int" and ctx.prog.exprs[rparts[1]].ty == "Int"
+                end
+                if not pure_e
+                    out += f"{indent}    size_t _tm_e_{sid} = hua_temp_mark();\n"
+                end
+                out += hre.pre
+                if rparts.len == 2
+                    if ctx.typed and ctx.prog.exprs[rparts[0]].ty == "Int" and ctx.prog.exprs[rparts[1]].ty == "Int"
+                        out += f"{indent}    int64_t _rlo_{sid} = {_emit_raw(ctx, rparts[0])};\n"
+                        out += f"{indent}    int64_t _rhi_{sid} = {_emit_raw(ctx, rparts[1])};\n"
+                    else
+                        rlo = _emit_expr(ctx, rparts[0])
+                        rhi = _emit_expr(ctx, rparts[1])
+                        out += f"{indent}    int64_t _rlo_{sid} = {_int_of(ctx, rparts[0], rlo)};\n"
+                        out += f"{indent}    int64_t _rhi_{sid} = {_int_of(ctx, rparts[1], rhi)};\n"
+                    end
                     out += f"{indent}    HuaVal it_{sid} = hua_nothing();\n"
-                    out += f"{indent}    hua_temp_sweep(_tm_e_{sid});\n"
+                    if not pure_e
+                        out += f"{indent}    hua_temp_sweep(_tm_e_{sid});\n"
+                    end
                     out += f"{indent}    for (int64_t _idx_{sid} = _rlo_{sid}; _idx_{sid} < _rhi_{sid}; _idx_{sid}++) {{\n"
-                    out += f"{indent}        HuaVal v_{vname} = hua_int(_idx_{sid});\n"
+                    if _is_raw_name(ctx, vname)
+                        out += f"{indent}        int64_t r_{vname} = _idx_{sid};\n"
+                    else
+                        out += f"{indent}        HuaVal v_{vname} = hua_int(_idx_{sid});\n"
+                    end
                 else
                     ie = _emit_expr(ctx, iter)
                     out += f"{indent}    HuaVal _it_raw_{sid} = {ie};\n"
@@ -3140,7 +4095,11 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                 inner_ctx.brk = ctx.st_out
                 inner_ctx.cont = e_head
                 inner_ctx.scopes.add([f"@it_{sid}"])
-                inner_ctx.scopes.add([vname])
+                if rparts.len == 2 and _is_raw_name(ctx, vname)
+                    inner_ctx.scopes.add([Text]())
+                else
+                    inner_ctx.scopes.add([vname])
+                end
                 inner_ctx.locals.add(vname)
                 inner_ctx.loop_depths.add(inner_ctx.scopes.len - 1)
                 sub = _emit_block(inner_ctx, b, indent + "        ", false)
@@ -3635,6 +4594,9 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text, typed Bool) Text
                 pstr = "void"
             end
             out += f"static HuaVal {_cm(m.name)}_rule_{r.name}({pstr});\n"
+            if typed and _has_typed_entry(m.prog, r)
+                out += f"static {_entry_ret_c(r)} {_cm(m.name)}_ruleT_{r.name}({_entry_proto(r)});\n"
+            end
         end
     end
     out += "\n"
@@ -3658,56 +4620,144 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text, typed Bool) Text
                 out += _emit_native_glue(mods, origins, m, r)
                 continue
             end
-            ps = [Text]()
+            tentry = typed and _has_typed_entry(m.prog, r)
             locals = [Text]()
             each pm from r.params
                 if pm.name != "sys"
-                    ps.add(f"HuaVal v_{pm.name}")
                     locals.add(pm.name)
+                end
+            end
+            rwide = _wide_names(m.prog, r.body, _int_params(r))
+            rraw = {Text: Text}()
+            if typed
+                rraw = _raw_names(m.prog, r, rwide, tentry)
+            end
+            no_tm = false
+            if tentry
+                // a rule made only of scalar-pure statements needs no function-level temp mark
+                actx = EmitCtx(m.name, m.prog, mods, locals.concat(rraw.keys), r.err_ty != "", r.ret_ty, {Int: Text}(), [[Text]()], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), false)
+                no_tm = _block_pure(actx, r.body, r.ret_ty != "Nothing" or r.err_ty != "")
+            end
+            ps = [Text]()
+            each pm from r.params
+                if pm.name != "sys"
+                    sct = _scalar_ty(pm.ty)
+                    if not tentry or sct == ""
+                        ps.add(f"HuaVal v_{pm.name}")
+                    else if rraw.contains(pm.name)
+                        ps.add(f"{_c_scalar(sct)} r_{pm.name}")
+                    else
+                        ps.add(f"{_c_scalar(sct)} p_{pm.name}")
+                    end
                 end
             end
             pstr = ps.join(", ")
             if pstr == ""
                 pstr = "void"
             end
-            out += f"static HuaVal {_cm(m.name)}_rule_{r.name}({pstr}) {{\n"
+            if tentry
+                out += f"static {_entry_ret_c(r)} {_cm(m.name)}_ruleT_{r.name}({pstr}) {{\n"
+            else
+                out += f"static HuaVal {_cm(m.name)}_rule_{r.name}({pstr}) {{\n"
+            end
             out += f"    hua_depth_enter(\"{m.name}.{r.name} (line {r.line})\");\n"
-            out += "    size_t _tm_fn = hua_temp_mark();\n"
+            if not no_tm
+                out += "    size_t _tm_fn = hua_temp_mark();\n"
+            end
             pscope = [Text]()
             each pm from r.params
                 if pm.name != "sys"
                     wm = _want_macro(pm.ty)
-                    if wm != ""
+                    if wm != "" and not (tentry and _scalar_ty(pm.ty) != "")
                         out += f"    {wm}(v_{pm.name});\n"
                     end
                 end
             end
-            each ln from locals
-                pscope.add(ln)
-                out += f"    hua_adopt(&v_{ln});\n"
+            each pm from r.params
+                if pm.name != "sys"
+                    ln = pm.name
+                    sct = _scalar_ty(pm.ty)
+                    if tentry and sct != "" and rraw.contains(ln)
+                        continue
+                    end
+                    if tentry and sct != ""
+                        pn = f"p_{ln}"
+                        out += f"    HuaVal v_{ln} = {_box_raw(sct, pn)};\n"
+                    end
+                    pscope.add(ln)
+                    out += f"    hua_adopt(&v_{ln});\n"
+                end
             end
             tail = r.ret_ty != "Nothing" or r.err_ty != ""
-            ctx = EmitCtx(m.name, m.prog, mods, locals, r.err_ty != "", r.ret_ty, {Int: Text}(), [pscope], [Int](), _wide_names(m.prog, r.body, _int_params(r)), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}())
+            ctx = EmitCtx(m.name, m.prog, mods, locals, r.err_ty != "", r.ret_ty, {Int: Text}(), [pscope], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), no_tm)
             blk = _emit_block(ctx, r.body, "    ", tail)
             out += blk.code
             if not _block_ends_with_jump(m.prog, r.body, tail)
                 out += _emit_drop_scope(blk.ctx.scopes[0], "    ")
-                out += "    hua_temp_sweep(_tm_fn);\n"
+                if not no_tm
+                    out += "    hua_temp_sweep(_tm_fn);\n"
+                end
                 out += "    hua_depth_leave();\n"
             end
-            if r.err_ty != "" and r.ret_ty == "Nothing"
+            if tentry and _raw_ret_rule(r)
+                if r.ret_ty == "Int"
+                    out += "    return 0;\n"
+                else if r.ret_ty == "Float"
+                    out += "    return 0.0;\n"
+                else
+                    out += "    return false;\n"
+                end
+            else if r.err_ty != "" and r.ret_ty == "Nothing"
                 out += "    return hua_pass(hua_nothing());\n"
             else
                 out += "    return hua_nothing();\n"
             end
             out += "}\n\n"
+            if tentry
+                // the wrapper keeps the old name, signature and checks; it is what map/sorted, tests, main and unknown-typed calls use
+                wps = [Text]()
+                wchecks = ""
+                wargs = [Text]()
+                each pm from r.params
+                    wps.add(f"HuaVal v_{pm.name}")
+                    wm = _want_macro(pm.ty)
+                    if wm != ""
+                        wchecks += f"    {wm}(v_{pm.name});\n"
+                    end
+                    sct = _scalar_ty(pm.ty)
+                    if sct == "Int"
+                        wargs.add(f"v_{pm.name}.as.i")
+                    else if sct == "Float"
+                        wargs.add(f"v_{pm.name}.as.f")
+                    else if sct == "Bool"
+                        wargs.add(f"v_{pm.name}.as.b")
+                    else
+                        wargs.add(f"v_{pm.name}")
+                    end
+                end
+                wpstr = wps.join(", ")
+                if wpstr == ""
+                    wpstr = "void"
+                end
+                wjoined = wargs.join(", ")
+                wcall = f"{_cm(m.name)}_ruleT_{r.name}({wjoined})"
+                out += f"static HuaVal {_cm(m.name)}_rule_{r.name}({wpstr}) {{\n"
+                out += "    hua_depth_probe();\n"
+                out += wchecks
+                if _raw_ret_rule(r)
+                    out += f"    return {_box_raw(r.ret_ty, wcall)};\n"
+                else
+                    out += f"    return {wcall};\n"
+                end
+                out += "}\n\n"
+            end
         end
     end
 
     out += "int main(int argc, char** argv) {\n"
     out += "    hua_sys_init(argc, argv);\n"
     each m from bundle.modules
-        ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}())
+        ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false)
         each k from m.prog.consts
             out += "    {\n        size_t _tm_k = hua_temp_mark();\n"
             hrk = _hoist_expr_stmts(ctx, k.expr_id, "        ", false)
@@ -3736,7 +4786,7 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text, typed Bool) Text
 
     if mode == "test"
         each m from bundle.modules
-            ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}())
+            ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false)
             each t from m.prog.tests
                 out += "    {\n        size_t _tm_t = hua_temp_mark();\n"
                 when m.prog.exprs[t.expr_id].kind

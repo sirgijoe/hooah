@@ -1,0 +1,49 @@
+// typed_split_name.hua (H3 step S4): one name holds an Int in one branch and a Float in the other, so it must stay boxed in typed code.
+// Another name is an Int in both branches and may be unboxed; the answers are the same either way.
+rule _split(n Int) Text
+    r = ""
+    if n > 0
+        v = n * 2
+        w = 1
+        r = f"{v} {w}"
+    else
+        v = 0.5
+        w = 2
+        r = f"{v} {w}"
+    end
+    r
+end
+
+>> _split(3) == "6 1"
+>> _split(-3) == "0.5 2"
+
+rule _split_loop(n Int) Text
+    out = ""
+    each i from 0..n
+        if i % 2 == 0
+            q = i + 1
+            out += f"{q},"
+        else
+            q = i / 2
+            out += f"{q},"
+        end
+    end
+    out
+end
+
+>> _split_loop(4) == "1,0.5,3,1.5,"
+
+// a name widened from Int to Float stays boxed and reads convert as before
+rule _widen(n Int) Text
+    a = n
+    b = f"{a}"
+    a = a / 2
+    c = f"{a}"
+    f"{b} {c}"
+end
+
+>> _widen(3) == "3 1.5"
+
+rule main(sys)
+    sys.out.print(f"{_split(3)} {_split(-3)} {_split_loop(4)} {_widen(3)}")
+end

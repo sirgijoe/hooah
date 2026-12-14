@@ -1,0 +1,24 @@
+// typed_lib.hua (H3 step S5): the module typed_entries.hua calls as `typed_lib.rule(..)`; scalar parameters and results.
+rule twice(n Int) Int
+    n * 2
+end
+
+rule mix(x Float, n Int) Float
+    x * n
+end
+
+rule positive(n Int) Bool
+    n > 0
+end
+
+rule total(xs [Int], k Int) Int
+    t = 0
+    each x from xs
+        t += x * k
+    end
+    t
+end
+
+rule label(n Int) Text
+    f"n={n}"
+end

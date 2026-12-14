@@ -44,6 +44,23 @@ chk_cc() {
 }
 chk_cc order_call_then_div "fault[R801]: integer overflow"
 chk_cc order_div_then_mul "fault[R802]: division by zero"
+# H3 S3: raw operators and conditions fault exactly like boxed code, with and without HUA_TYPED=1
+for tmode in 0 1; do
+    HUA_TYPED=$tmode chk typed_cond_ovf "fault[R801]: integer overflow"
+    HUA_TYPED=$tmode chk typed_while_ovf "fault[R801]: integer overflow"
+    HUA_TYPED=$tmode chk typed_float_inf "fault[R806]: result is not a finite number"
+    HUA_TYPED=$tmode chk typed_div_zero "fault[R802]: division by zero"
+    HUA_TYPED=$tmode chk typed_local_ovf "fault[R801]: integer overflow"
+    HUA_TYPED=$tmode chk typed_local_finf "fault[R806]: result is not a finite number"
+    HUA_TYPED=$tmode chk typed_call_ovf "fault[R801]: integer overflow"
+    HUA_TYPED=$tmode chk typed_arg_ovf "fault[R801]: integer overflow"
+    HUA_TYPED=$tmode chk typed_float_ret_inf "fault[R806]: result is not a finite number"
+    for extra in "x" "x y"; do   # one argument: Int / Int by zero; two: the remainder
+        out=$(HUA_TYPED=$tmode "$ROOT/hua.sh" run "$D/typed_div_zero.hua" -- $extra 2>&1); rc=$?
+        case "$extra" in x) want="fault[R802]: division by zero" ;; *) want="fault[R802]: remainder of division by zero" ;; esac
+        case "$out" in *"$want"*) [ $rc -ne 0 ] && echo "ok   typed_div_zero ($extra, HUA_TYPED=$tmode)" || { echo "FAIL typed_div_zero (rc=0)"; bad=1; } ;; *) echo "FAIL typed_div_zero ($extra, HUA_TYPED=$tmode): $out"; bad=1 ;; esac
+    done
+done
 # a program that must run to the end and print this text (exit 0)
 chk_ok() {
     out=$("$ROOT/hua.sh" run "$D/$1.hua" 2>&1); rc=$?

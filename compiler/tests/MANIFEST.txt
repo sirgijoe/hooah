@@ -1249,3 +1249,20 @@ probe	compiler/tests/perf/lists.hua
 pass	compiler/tests/or_float_result_default.hua
 probe	compiler/tests/rv_faults/order_call_then_div.hua
 probe	compiler/tests/rv_faults/order_div_then_mul.hua
+# H3 step S3: raw Int/Float/Bool operators, .len and conditions (run flag off and with HUA_TYPED=1); fault probes run in compiler/tests/rv_faults/run.sh in both modes
+pass	compiler/tests/typed_raw_ops.hua
+probe	compiler/tests/rv_faults/typed_cond_ovf.hua
+probe	compiler/tests/rv_faults/typed_while_ovf.hua
+probe	compiler/tests/rv_faults/typed_float_inf.hua
+probe	compiler/tests/rv_faults/typed_div_zero.hua
+# H3 step S4: raw locals, range variables and scalar-pure statements (run flag off and with HUA_TYPED=1); fault probes run in compiler/tests/rv_faults/run.sh.
+pass	compiler/tests/typed_raw_locals.hua
+pass	compiler/tests/typed_split_name.hua
+probe	compiler/tests/rv_faults/typed_local_ovf.hua
+probe	compiler/tests/rv_faults/typed_local_finf.hua
+# H3 step S5: typed entries, wrappers, direct calls, raw parameters and results, raw order hoists (run flag off and with HUA_TYPED=1); typed_lib.hua is the module typed_entries.hua uses.
+pass	compiler/tests/typed_entries.hua
+pass	compiler/tests/typed_lib.hua
+probe	compiler/tests/rv_faults/typed_call_ovf.hua
+probe	compiler/tests/rv_faults/typed_arg_ovf.hua
+probe	compiler/tests/rv_faults/typed_float_ret_inf.hua

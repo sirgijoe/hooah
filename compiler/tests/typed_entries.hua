@@ -1,0 +1,164 @@
+// typed_entries.hua (H3 step S5): typed entries with raw parameters and results, direct calls, the boxed wrappers, operand-order hoists.
+// Every answer is the same with the flag off and with HUA_TYPED=1.
+use typed_lib
+
+rule add3(a Int, b Int, c Int) Int
+    a + b + c
+end
+
+rule step(x Float, d Float) Float
+    x * 0.5 + d
+end
+
+rule below(x Float, limit Int) Bool
+    x < limit
+end
+
+rule fib(n Int) Int
+    if n < 2
+        return n
+    end
+    fib(n - 1) + fib(n - 2)
+end
+
+>> fib(15) == 610
+>> add3(1, 2, 3) == 6
+>> step(2.0, 1.0) == 2.0
+>> below(2.5, 3)
+>> not below(3.5, 3)
+
+// a converted Int goes into a Float parameter
+rule use_step() Float
+    step(Float(4), 1.0)
+end
+
+>> use_step() == 3.0
+
+// a boxed parameter beside scalar ones
+rule weigh(xs [Int], k Int, scale Float) Float
+    t = 0
+    each x from xs
+        t += x * k
+    end
+    t * scale
+end
+
+>> weigh([1, 2, 3], 2, 0.5) == 6.0
+
+// a parameter assigned in the body (a raw parameter is a plain C variable)
+rule collatz(n Int) Int
+    steps = 0
+    while n != 1
+        if n % 2 == 0
+            n = n div 2
+        else
+            n = 3 * n + 1
+        end
+        steps += 1
+    end
+    steps
+end
+
+>> collatz(27) == 111
+
+// a parameter that is widened from Int to Float stays boxed inside the entry
+rule widen(n Int) Text
+    a = f"{n}"
+    n = n / 2
+    f"{a} {n}"
+end
+
+>> widen(3) == "3 1.5"
+
+// a parameter used as the receiver of a method keeps its boxed shadow
+rule absval(n Int) Int
+    n.abs
+end
+
+>> absval(-4) == 4
+
+// both operands call: the first call runs first (a raw hoist), the second one inline
+rule both(a Int, b Int) Int
+    add3(a, 1, 2) * add3(b, 3, 4)
+end
+
+>> both(1, 2) == 36
+
+rule nested(a Int) Int
+    add3(add3(a, 1, 1), add3(a, 2, 2), add3(a, 3, 3))
+end
+
+>> nested(1) == 15
+
+// a call as a statement of its own, and a result stored in a local
+rule locals(n Int) Int
+    t = 0
+    each i from 0..n
+        t = t + add3(i, i, 1)
+    end
+    t
+end
+
+>> locals(4) == 16
+
+// a rule that returns Nothing, with a scalar parameter (a statement of its own), and a list handed in and out
+rule tick(n Int)
+    t = n * 2
+    t += 1
+end
+
+rule bump(n Int, out [Int]) [Int]
+    out.add(n * 2)
+    out
+end
+
+rule use_bump() [Int]
+    xs = [Int]()
+    tick(5)
+    xs = bump(3, xs)
+    xs = bump(4, xs)
+    xs
+end
+
+>> use_bump() == [6, 8]
+
+// rules of the module typed_lib, also through the wrapper
+rule lib_calls() Text
+    a = typed_lib.twice(21)
+    b = typed_lib.mix(1.5, 2)
+    c = typed_lib.mix(Float(2), 3)
+    d = typed_lib.positive(a)
+    e = typed_lib.total([1, 2, 3], 4)
+    f"{a} {b} {c} {d} {e} {typed_lib.label(a)}"
+end
+
+>> lib_calls() == "42 3.0 6.0 true 24 n=42"
+
+// a rule handed to map, keep, any and sorted is called through its wrapper
+rule dbl(n Int) Int
+    n * 2
+end
+
+rule odd(n Int) Bool
+    n % 2 == 1
+end
+
+rule neg(n Int) Int
+    0 - n
+end
+
+rule half(x Float) Float
+    x / 2
+end
+
+>> [1, 2, 3].map(dbl) == [2, 4, 6]
+>> [1, 2, 3, 4, 5].keep(odd) == [1, 3, 5]
+>> [2, 4, 5].any(odd)
+>> [3, 1, 2].sorted(neg) == [3, 2, 1]
+>> [1, 2, 3].map(typed_lib.twice) == [2, 4, 6]
+>> [3, 1, 2].sorted(typed_lib.twice) == [1, 2, 3]
+>> [1.0, 3.0].map(half) == [0.5, 1.5]
+
+rule main(sys)
+    sys.out.print(f"{fib(20)} {use_step()} {weigh([1, 2, 3], 2, 0.5)} {collatz(27)} {widen(3)} {absval(-4)} {both(1, 2)} {nested(1)} {locals(4)} {use_bump()} {lib_calls()}")
+end

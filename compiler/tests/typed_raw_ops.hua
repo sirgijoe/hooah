@@ -1,0 +1,143 @@
+// typed_raw_ops.hua (H3 step S3): raw Int, Float and Bool operators, `.len`, `.is_empty` and `if` / `while` conditions.
+// The answers do not depend on HUA_TYPED: `HUA_TYPED=1 sh tools/run_manifest.sh` runs this file with unboxed operators, the default run with boxed ones.
+
+rule _iadd(a Int, b Int) Int
+    a + b
+end
+
+rule _isub(a Int, b Int) Int
+    a - b
+end
+
+rule _imul(a Int, b Int) Int
+    a * b
+end
+
+rule _idiv(a Int, b Int) Int
+    a div b
+end
+
+rule _irem(a Int, b Int) Int
+    a % b
+end
+
+rule _ineg(a Int) Int
+    -a
+end
+
+>> _iadd(9223372036854775806, 1) == 9223372036854775807
+>> _isub(-9223372036854775807, 1) == -9223372036854775808
+>> _imul(3037000499, 3037000499) == 9223372030926249001
+>> _idiv(-7, 2) == -3
+>> _irem(-7, 2) == -1
+>> _irem(7, -2) == 1
+>> _ineg(-9223372036854775807) == 9223372036854775807
+>> _ineg(0) == 0
+
+rule _fadd(a Float, b Float) Float
+    a + b
+end
+
+rule _fsub(a Float, b Float) Float
+    a - b
+end
+
+rule _fmul(a Float, b Float) Float
+    a * b
+end
+
+rule _fdivi(a Int, b Int) Float
+    a / b
+end
+
+rule _fneg(a Float) Float
+    -a
+end
+
+rule _mixed(a Int, b Float) Float
+    a * b + a
+end
+
+>> _fadd(0.1, 0.2) == 0.30000000000000004
+>> _fsub(0.5, 0.5) == 0.0
+>> Text(_fmul(-2.0, 0.0)) == "0.0"
+>> Text(_fneg(0.0)) == "0.0"
+>> _fdivi(7, 2) == 3.5
+>> _mixed(3, 0.5) == 4.5
+
+rule _cmp_i(a Int, b Int) Text
+    f"{a < b} {a <= b} {a > b} {a >= b} {a == b} {a != b}"
+end
+
+rule _cmp_f(a Float, b Float) Text
+    f"{a < b} {a <= b} {a > b} {a >= b} {a == b} {a != b}"
+end
+
+rule _cmp_m(a Int, b Float) Text
+    f"{a < b} {a <= b} {a > b} {a >= b} {a == b} {a != b}"
+end
+
+rule _cmp_b(a Bool, b Bool) Text
+    f"{a == b} {a != b} {a and b} {a or b} {not a}"
+end
+
+>> _cmp_i(1, 2) == "true true false false false true"
+>> _cmp_i(2, 2) == "false true false true true false"
+>> _cmp_f(-1.5, 2.5) == "true true false false false true"
+>> _cmp_f(0.1, 0.1) == "false true false true true false"
+>> _cmp_m(3, 3.5) == "true true false false false true"
+>> _cmp_m(3, 3.0) == "false true false true true false"
+>> _cmp_m(9007199254740993, 9007199254740992.0) == "false false true true false true"
+>> _cmp_b(true, false) == "false true false true false"
+>> _cmp_b(false, false) == "true false false false true"
+
+rule _sized(xs [Int], t Text) Text
+    a = xs.len + t.len
+    b = xs.is_empty
+    c = t.is_empty
+    f"{a} {b} {c} {xs.len * 2 - 1}"
+end
+
+>> _sized([1, 2, 3], "ab") == "5 false false 5"
+>> _sized([Int](), "") == "0 true true -1"
+
+rule _collatz(n Int) Int
+    steps = 0
+    x = n
+    while x != 1 and steps < 1000
+        if x % 2 == 0
+            x = x div 2
+        else if x > 3 and not (x == 5)
+            x = 3 * x + 1
+        else
+            x = x * 3 + 1
+        end
+        steps = steps + 1
+    end
+    steps
+end
+
+>> _collatz(1) == 0
+>> _collatz(27) == 111
+>> _collatz(97) == 118
+
+rule _chain(a Int, f Float, ok Bool) Bool
+    (a * 2 > 10 and f / 2 < 3.0) or (not ok and a + 1 == 4)
+end
+
+>> _chain(6, 5.0, true)
+>> not _chain(6, 7.0, true)
+>> _chain(3, 9.0, false)
+>> not _chain(3, 9.0, true)
+
+rule _loop_f(n Int) Float
+    s = 0.0
+    i = 0
+    while i < n
+        s = s + 0.5 * i
+        i = i + 1
+    end
+    s
+end
+
+>> _loop_f(5) == 5.0

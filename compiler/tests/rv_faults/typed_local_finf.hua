@@ -1,0 +1,12 @@
+// H3 S4: `*=` on a raw Float local goes past the largest Float: R806 in both modes.
+rule grow(n Float) Float
+    x = n
+    each i from 0..1000
+        x *= 10.0
+    end
+    x
+end
+
+rule main(sys)
+    sys.out.print(f"{grow(1.5)}")
+end

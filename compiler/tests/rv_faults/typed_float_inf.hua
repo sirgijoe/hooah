@@ -1,0 +1,14 @@
+// H3 S3: a Float operator in a condition that leaves the finite range is R806 in both modes.
+rule blow(a Float) Int
+    x = a
+    n = 0
+    while x * x > 0.0
+        x = x * 1000000.0
+        n = n + 1
+    end
+    n
+end
+
+rule main(sys)
+    sys.out.print(f"{blow(1.0)}")
+end
