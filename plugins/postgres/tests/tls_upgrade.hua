@@ -1,0 +1,203 @@
+// The TLS upgrade of the postgres plugin with REAL encryption on net.fake(): the test plays the server end with the tls plugin's own server
+// (a throwaway certificate, tls_certs.hua). The client sends the SSLRequest, the server answers S, both run the handshake side by side
+// (the plugin's `tls_step` and the tls plugin's `advance`, never waiting), then the login and a query go through the encrypted channel.
+// Run: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/postgres/tests/tls_upgrade.hua
+use postgres
+use tls
+use tls_certs
+
+rule be32(n Int) [Int]
+    v = ((n % 4294967296) + 4294967296) % 4294967296
+    [v div 16777216, (v div 65536) % 256, (v div 256) % 256, v % 256]
+end
+
+rule cs(t Text) [Int]
+    Bytes(t).to_list.concat([0])
+end
+
+rule msg(kind Int, body [Int]) [Int]
+    [kind].concat(be32(body.len + 4)).concat(body)
+end
+
+rule raw(xs [Int]) Bytes
+    Bytes(xs).or(Bytes(""))
+end
+
+rule happy() [Int]
+    msg(82, be32(0)).concat(msg(83, cs("server_version").concat(cs("16.0")))).concat(msg(75, be32(7).concat(be32(8)))).concat(msg(90, [73]))
+end
+
+rule answer() [Int]
+    msg(49, []).concat(msg(50, [])).concat(msg(84, [0, 1, 97, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 23, 0, 4, 255, 255, 255, 255, 0, 0])).concat(msg(68, [0, 1, 0, 0, 0, 1, 55])).concat(msg(67, cs("SELECT 1"))).concat(msg(90, [73]))
+end
+
+// A server session of the tls plugin on socket `sock` of network `f`: the tls plugin starts its own connections, so the session is made on a
+// private network and put on our socket.
+rule server_conn(sock Int) tls.Conn fails tls.Error
+    pn = net.fake()
+    l = pn.listen("srv:1").or(0)
+    _ = pn.connect("srv:1", 0)
+    t = tls.start_server(pn, l, Bytes(tls_certs.CERT_PEM), Bytes(tls_certs.KEY_PEM), 0)?
+    Pass(tls.Conn(sock, t.sess, "", false))
+end
+
+rule opts(roots Bytes, insecure Bool, mode postgres.TlsMode) postgres.Options
+    o = postgres.with_tls(postgres.with_password(postgres.options("u", "d"), "pw"), mode)
+    o = postgres.with_roots(o, roots)
+    if insecure
+        o = postgres.insecure_for_tests(o)
+    end
+    o
+end
+
+data Setup
+    f net.Net
+    srv Int
+    cli Int
+end
+
+rule setup(answer Text) Setup
+    f = net.fake()
+    l = f.listen("pg:5432").or(0)
+    c = f.connect("pg:5432", 0).or(0)
+    s = f.accept(l, 0).or(0)
+    _ = f.write(s, Bytes(answer))
+    Setup(f, s, c)
+end
+
+// Run the upgrade and the handshake with the server answering S. Says what the client concluded; with `deep` it goes on to log in and
+// query through the encrypted channel and reports what the server decrypted.
+rule run_tls(host Text, roots Bytes, insecure Bool, deep Bool) Text
+    st = setup("S")
+    o = opts(roots, insecure, postgres.TlsRequire)
+    db0 = postgres.new_db(st.cli, host, o)
+    when postgres.negotiate_tls(st.f, db0, o)
+        Fail(e) => return postgres.error_text(e)
+        Pass(db1) =>
+            _ = st.f.read(st.srv, 8, 0)
+            when server_conn(st.srv)
+                Fail(e) => return "server session failed"
+                Pass(sconn) =>
+                    steps = 0
+                    cdone = false
+                    sdone = false
+                    while steps < 60 and not (cdone and sdone)
+                        steps += 1
+                        if not cdone
+                            when postgres.tls_step(st.f, db1, 0)
+                                Fail(e) => return postgres.error_text(e)
+                                Pass(d) => cdone = d
+                            end
+                        end
+                        if not sdone
+                            when tls.advance(st.f, sconn, 0)
+                                Fail(e) => return "server: handshake failed"
+                                Pass(d) => sdone = d
+                            end
+                        end
+                    end
+                    if not (cdone and sdone)
+                        return "the handshake did not finish"
+                    end
+                    if not deep
+                        return "handshake done"
+                    end
+                    _ = tls.write(st.f, sconn, raw(happy()))
+                    when postgres.login(st.f, rand.fake(1), db1, o)
+                        Fail(e) => return postgres.error_text(e)
+                        Pass(db2) =>
+                            hello = tls.read(st.f, sconn, 65536, 0).or(Bytes(""))
+                            _ = tls.write(st.f, sconn, raw(answer()))
+                            when postgres.query(st.f, db2, "SELECT 1", [])
+                                Fail(e) => return postgres.error_text(e)
+                                Pass(rows) =>
+                                    seen = tls.read(st.f, sconn, 65536, 0).or(Bytes(""))
+                                    sql_seen = postgres.to_hex(seen).contains(postgres.to_hex(Bytes("SELECT 1")))
+                                    user_seen = postgres.to_hex(hello).contains(postgres.to_hex(Bytes("user")))
+                                    pid = db2.pid
+                                    cell = "none"
+                                    if rows.len == 1
+                                        cell = Text(postgres.get_int(rows[0], "a"))
+                                    end
+                                    postgres.close(st.f, db2)
+                                    return f"rows {rows.len} cell {cell} pid {pid} server saw startup {user_seen} query {sql_seen}"
+                            end
+                    end
+            end
+    end
+end
+
+>> run_tls("localhost", Bytes(tls_certs.CERT_PEM), false, false) == "handshake done"
+>> run_tls("localhost", Bytes(tls_certs.CERT_PEM), false, true) == "rows 1 cell Hold(7) pid 7 server saw startup true query true"
+>> run_tls("127.0.0.1", Bytes(tls_certs.CERT_PEM), false, false) == "handshake done"
+>> run_tls("localhost", Bytes(tls_certs.CERT_PEM), true, true) == "rows 1 cell Hold(7) pid 7 server saw startup true query true"
+>> run_tls("wrong.example", Bytes(tls_certs.CERT_PEM), false, false).starts_with("TLS: the server's certificate was not accepted:")
+>> run_tls("wrong.example", Bytes(tls_certs.CERT_PEM), true, false) == "handshake done"
+>> run_tls("localhost", Bytes("not a certificate"), false, false).starts_with("TLS:")
+>> run_tls("localhost", postgres.options("a", "b").roots, false, false).starts_with("TLS: the server's certificate was not accepted:")
+>> run_tls("", Bytes(tls_certs.CERT_PEM), false, false).starts_with("network:")
+
+// What goes on the wire after "S" is a TLS record, not the protocol: the first bytes are a handshake record (22, 3, x)
+rule first_record() Text
+    st = setup("S")
+    o = opts(Bytes(tls_certs.CERT_PEM), false, postgres.TlsRequire)
+    db0 = postgres.new_db(st.cli, "localhost", o)
+    when postgres.negotiate_tls(st.f, db0, o)
+        Fail(e) => return postgres.error_text(e)
+        Pass(db1) =>
+            _ = st.f.read(st.srv, 8, 0)
+            _ = postgres.tls_step(st.f, db1, 0)
+            b = st.f.read(st.srv, 5, 0).or(Bytes(""))
+            return postgres.to_hex(b[0..3])
+    end
+end
+
+>> first_record().starts_with("1603")
+>> first_record().starts_with("16")
+
+// the one byte answer to the SSLRequest
+rule answer_probe(answer Text, mode postgres.TlsMode) Text
+    st = setup(answer)
+    o = opts(Bytes(tls_certs.CERT_PEM), false, mode)
+    when postgres.negotiate_tls(st.f, postgres.new_db(st.cli, "localhost", o), o)
+        Fail(e) => return postgres.error_text(e)
+        Pass(db) => return f"went on, encrypted {db.conn.is_hold}"
+    end
+end
+
+>> answer_probe("N", postgres.TlsRequire) == "TLS: the server does not support TLS, and TLS is required"
+>> answer_probe("N", postgres.TlsPrefer) == "went on, encrypted false"
+>> answer_probe("N", postgres.TlsOff) == "went on, encrypted false"
+>> answer_probe("S", postgres.TlsOff) == "went on, encrypted false"
+>> answer_probe("S", postgres.TlsPrefer) == "went on, encrypted true"
+>> answer_probe("S", postgres.TlsRequire) == "went on, encrypted true"
+>> answer_probe("E", postgres.TlsRequire) == "protocol: the server answered the TLS request with something other than S or N"
+>> answer_probe("X", postgres.TlsPrefer) == "protocol: the server answered the TLS request with something other than S or N"
+>> answer_probe("", postgres.TlsRequire) == "timeout: no answer from pg:5432 in time"
+
+// garbage after the S: the handshake fails with a typed error, the run does not hang
+rule garbage_after_s() Text
+    st = setup("S")
+    o = opts(Bytes(tls_certs.CERT_PEM), false, postgres.TlsRequire)
+    db0 = postgres.new_db(st.cli, "localhost", o)
+    when postgres.negotiate_tls(st.f, db0, o)
+        Fail(e) => return postgres.error_text(e)
+        Pass(db1) =>
+            _ = st.f.read(st.srv, 8, 0)
+            _ = st.f.write(st.srv, Bytes("HTTP/1.1 400 Bad Request\r\n\r\n"))
+            steps = 0
+            while steps < 20
+                steps += 1
+                when postgres.tls_step(st.f, db1, 0)
+                    Fail(e) => return postgres.error_text(e)
+                    Pass(d) =>
+                        if d
+                            return "handshake done"
+                        end
+                end
+            end
+            return "still waiting"
+    end
+end
+
+>> garbage_after_s().starts_with("TLS: TLS handshake failed:")

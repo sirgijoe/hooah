@@ -1,0 +1,875 @@
+// websocket plugin tests, part 3: a client and a server of the plugin talking over net.fake() (messages, fragments, ping/pong, the close
+// handshake, limits), hostile peers written as raw frames, and the same over real TLS (wss) in memory. Run:
+//   HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/websocket/tests/loopback.hua
+use websocket
+use tls
+use fixtures
+
+rule _en(e websocket.Error) Text
+    when e
+        websocket.WsHandshake(w) => "Handshake"
+        websocket.WsProtocol(w) => "Protocol"
+        websocket.WsTooBig(w) => "TooBig"
+        websocket.WsBadUtf8(w) => "BadUtf8"
+        websocket.WsClosed(w) => "Closed"
+        websocket.WsTimeout(w) => "Timeout"
+        websocket.WsConnect(w) => "Connect"
+        websocket.WsTls(w) => "Tls"
+        websocket.WsIo(w) => "Io"
+    end
+end
+
+rule _hx(c Text) Int
+    "0123456789abcdef".index_of(c.lower).or(0)
+end
+
+rule hex(t Text) Bytes
+    cs = t.replace(" ", "").chars
+    xs = [Int]()
+    i = 0
+    while i + 1 < cs.len
+        xs.add(_hx(cs[i]) * 16 + _hx(cs[i + 1]))
+        i += 2
+    end
+    Bytes(xs).or(Bytes(""))
+end
+
+rule _fill(n Int, v Int) Bytes
+    xs = [Int]()
+    each i from 0..n
+        xs.add(v)
+    end
+    Bytes(xs).or(Bytes(""))
+end
+
+rule _text(n Int) Text
+    "ab".pad_start(n, "x")
+end
+
+// ---- a connected pair on one fake net
+
+data Pair
+    n net.Net
+    c websocket.Conn
+    s websocket.Conn
+end
+
+rule _spare() websocket.Conn
+    websocket.server_over(websocket.plain_link(0), websocket.default_config())
+end
+
+rule pair(ccfg websocket.Config, scfg websocket.Config) Pair fails Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:80").or(0)
+    c = websocket.start_client(n, rand.fake(7), "ws://example.test/chat", ccfg).or_err("start_client")?
+    s = websocket.start_server(n, l, scfg, 0).or_err("start_server")?
+    s = websocket.advance(n, s, 0).or_err("server advance")?
+    c = websocket.advance(n, c, 0).or_err("client advance")?
+    if c.state != 1 or s.state != 1
+        return Fail("not open")
+    end
+    Pass(Pair(n, c, s))
+end
+
+rule dpair() Pair
+    pair(websocket.default_config(), websocket.default_config()).or(Pair(net.fake(), _spare(), _spare()))
+end
+
+data Got
+    text Text
+    conn websocket.Conn
+end
+
+rule _show(ev websocket.Event) Text
+    when ev
+        websocket.TextMessage(t) => "T:" + t
+        websocket.BinaryMessage(b) => f"B:{b.len}"
+        websocket.PingFrame(b) => "P:" + b.as_text.or("?")
+        websocket.PongFrame(b) => "O:" + b.as_text.or("?")
+        websocket.CloseFrame(code, reason) => f"C:{code}:{reason}"
+        websocket.NoMessage => "none"
+    end
+end
+
+// one recv, shown as text ("E:<error>" on failure, the connection unchanged then)
+rule get(n net.Net, c websocket.Conn, ms Int) Got
+    when websocket.recv(n, c, ms)
+        Fail(e) => Got("E:" + _en(e), c)
+        Pass(r) => Got(_show(r.event), r.conn)
+    end
+end
+
+// ---- plain messages in both directions
+rule c2s(text Text) Text
+    p = dpair()
+    _ = websocket.send_text(p.n, p.c, text)
+    get(p.n, p.s, 0).text
+end
+
+rule s2c(text Text) Text
+    p = dpair()
+    _ = websocket.send_text(p.n, p.s, text)
+    get(p.n, p.c, 0).text
+end
+
+>> c2s("hello") == "T:hello"
+>> s2c("hello") == "T:hello"
+>> c2s("") == "T:"
+>> s2c("") == "T:"
+>> c2s("héllo ✓") == "T:héllo ✓"
+>> c2s("line1\r\nline2\n") == "T:line1\r\nline2\n"
+>> c2s(_text(125)) == "T:" + _text(125)
+>> c2s(_text(126)) == "T:" + _text(126)
+>> c2s(_text(65535)) == "T:" + _text(65535)
+>> c2s(_text(65536)) == "T:" + _text(65536)
+>> s2c(_text(200000)).len == 200002 or s2c(_text(200000)) == "E:TooBig"
+
+rule bin_c2s(b Bytes) Text
+    p = dpair()
+    _ = websocket.send_binary(p.n, p.c, b)
+    get(p.n, p.s, 0).text
+end
+
+>> bin_c2s(_fill(0, 1)) == "B:0"
+>> bin_c2s(_fill(1, 1)) == "B:1"
+>> bin_c2s(_fill(300, 255)) == "B:300"
+>> bin_c2s(_fill(70000, 0)) == "B:70000"
+
+// the bytes survive exactly (binary with every value)
+rule bin_exact() Bool
+    xs = [Int]()
+    each i from 0..256
+        xs.add(i)
+    end
+    b = Bytes(xs).or(Bytes(""))
+    p = dpair()
+    _ = websocket.send_binary(p.n, p.c, b)
+    when websocket.recv(p.n, p.s, 0)
+        Fail(e) => false
+        Pass(r) =>
+            when r.event
+                websocket.BinaryMessage(got) => got == b
+                _ => false
+            end
+    end
+end
+
+>> bin_exact()
+
+// nothing queued: NoMessage, also with a wait
+rule quiet(ms Int) Text
+    p = dpair()
+    get(p.n, p.s, ms).text
+end
+>> quiet(0) == "none"
+>> quiet(30) == "none"
+>> quiet(-1) == "none"
+
+// several messages written before the first is read, then read in order
+rule burst() Text
+    p = dpair()
+    _ = websocket.send_text(p.n, p.c, "one")
+    _ = websocket.send_binary(p.n, p.c, _fill(3, 1))
+    _ = websocket.send_text(p.n, p.c, "three")
+    a = get(p.n, p.s, 0)
+    b = get(p.n, a.conn, 0)
+    c = get(p.n, b.conn, 0)
+    d = get(p.n, c.conn, 0)
+    a.text + " " + b.text + " " + c.text + " " + d.text
+end
+
+>> burst() == "T:one B:3 T:three none"
+
+// ---- fragmentation
+rule parts(ps [Text]) Text
+    p = dpair()
+    _ = websocket.send_text_parts(p.n, p.c, ps)
+    get(p.n, p.s, 0).text
+end
+
+>> parts(["Hel", "lo"]) == "T:Hello"
+>> parts(["Hello"]) == "T:Hello"
+>> parts(["a", "b", "c", "d"]) == "T:abcd"
+>> parts(["", "x", ""]) == "T:x"
+>> parts([""]) == "T:"
+>> parts([_text(1000), _text(1000)]) == "T:" + _text(1000) + _text(1000)
+
+rule bparts() Text
+    p = dpair()
+    _ = websocket.send_binary_parts(p.n, p.s, [_fill(10, 1), _fill(20, 2), _fill(30, 3)])
+    get(p.n, p.c, 0).text
+end
+
+>> bparts() == "B:60"
+
+rule noparts() Text
+    p = dpair()
+    when websocket.send_text_parts(p.n, p.c, [Text]())
+        Fail(e) => _en(e)
+        Pass(v) => "ok"
+    end
+end
+
+>> noparts() == "Io"
+
+// a long message is cut into frames of cfg.frame_size; the receiver sees one message. The raw bytes show the cut.
+rule cut(size Int, len Int) Text
+    p = pair(websocket.with_frame_size(websocket.default_config(), size), websocket.default_config()).or(dpair())
+    _ = websocket.send_text(p.n, p.c, _text(len))
+    raw = p.n.read(p.s.link.id, 1000000, 0).or(Bytes(""))
+    frames = 0
+    buf = raw
+    fins = 0
+    while buf.len > 0
+        when websocket.parse_frame(buf, true, 1000000)
+            Fail(e) => return "bad"
+            Pass(pr) =>
+                when pr
+                    websocket.FrameMore => return "more"
+                    websocket.FrameGot(f, used) =>
+                        frames += 1
+                        if f.fin
+                            fins += 1
+                        end
+                        buf = buf[used..buf.len]
+                end
+        end
+    end
+    f"{frames} frames {fins} fin"
+end
+
+>> cut(10, 25) == "3 frames 1 fin"
+>> cut(10, 20) == "2 frames 1 fin"
+>> cut(10, 10) == "1 frames 1 fin"
+>> cut(10, 0) == "1 frames 1 fin"
+>> cut(1, 5) == "5 frames 1 fin"
+>> cut(16384, 100000) == "7 frames 1 fin"
+
+rule cut_recv(size Int, len Int) Text
+    p = pair(websocket.with_frame_size(websocket.default_config(), size), websocket.default_config()).or(dpair())
+    _ = websocket.send_text(p.n, p.c, _text(len))
+    g = get(p.n, p.s, 0)
+    if g.text == "T:" + _text(len)
+        return "same"
+    end
+    g.text
+end
+
+>> cut_recv(10, 25) == "same"
+>> cut_recv(1, 50) == "same"
+>> cut_recv(7, 1000) == "same"
+
+// raw frames written by the client side with its own mask keys
+rule raw(p Pair, op Int, fin Bool, payload Bytes)
+    f = websocket.encode_frame(op, fin, payload, hex("0a0b0c0d")).or(Bytes(""))
+    _ = p.n.write(p.c.link.id, f)
+end
+
+// a ping between the fragments of a message: answered at once, the message still arrives whole
+rule ping_inside() Text
+    p = dpair()
+    raw(p, 1, false, Bytes("Hel"))
+    raw(p, 9, true, Bytes("mid"))
+    raw(p, 0, true, Bytes("lo"))
+    a = get(p.n, p.s, 0)
+    b = get(p.n, a.conn, 0)
+    pong = get(p.n, p.c, 0)
+    a.text + " " + b.text + " " + pong.text
+end
+
+>> ping_inside() == "P:mid T:Hello O:mid"
+
+// the same bytes arriving one at a time
+rule drip() Text
+    p = dpair()
+    f = websocket.encode_frame(1, true, Bytes("slow"), hex("01020304")).or(Bytes(""))
+    cur = p.s
+    seen = ""
+    each i from 0..f.len
+        _ = p.n.write(p.c.link.id, f[i..i + 1])
+        g = get(p.n, cur, 0)
+        cur = g.conn
+        seen = g.text
+        if i < f.len - 1 and seen != "none"
+            return "early " + seen
+        end
+    end
+    seen
+end
+
+>> drip() == "T:slow"
+
+// ---- ping and pong
+rule ping_pong(on Bool) Text
+    p = pair(websocket.default_config(), websocket.with_auto_pong(websocket.default_config(), on)).or(dpair())
+    _ = websocket.ping(p.n, p.c, Bytes("are you there"))
+    a = get(p.n, p.s, 0)
+    b = get(p.n, p.c, 0)
+    a.text + " | " + b.text
+end
+
+>> ping_pong(true) == "P:are you there | O:are you there"
+>> ping_pong(false) == "P:are you there | none"
+
+rule pong_manual() Text
+    p = pair(websocket.default_config(), websocket.with_auto_pong(websocket.default_config(), false)).or(dpair())
+    _ = websocket.ping(p.n, p.c, Bytes("x"))
+    a = get(p.n, p.s, 0)
+    _ = websocket.pong(p.n, a.conn, Bytes("x"))
+    b = get(p.n, p.c, 0)
+    b.text
+end
+
+>> pong_manual() == "O:x"
+
+rule unsolicited_pong() Text
+    p = dpair()
+    _ = websocket.pong(p.n, p.s, Bytes("hi"))
+    get(p.n, p.c, 0).text
+end
+
+>> unsolicited_pong() == "O:hi"
+
+rule ping_big() Text
+    p = dpair()
+    when websocket.ping(p.n, p.c, _fill(126, 1))
+        Fail(e) => _en(e)
+        Pass(v) => "ok"
+    end
+end
+
+>> ping_big() == "Io"
+
+rule ping_max() Bool
+    p = dpair()
+    _ = websocket.ping(p.n, p.c, _fill(125, 1))
+    get(p.n, p.s, 0).text.len > 0 and true
+end
+
+>> ping_max()
+
+rule pong_big() Text
+    p = dpair()
+    when websocket.pong(p.n, p.c, _fill(126, 1))
+        Fail(e) => _en(e)
+        Pass(v) => "ok"
+    end
+end
+
+>> pong_big() == "Io"
+
+// ---- the close handshake
+rule close_dance() Text
+    p = dpair()
+    c1 = websocket.close(p.n, p.c, 1000, "bye").or(p.c)
+    a = get(p.n, p.s, 0)
+    b = get(p.n, p.c, 0)
+    c2 = b.conn
+    again = get(p.n, a.conn, 0)
+    f"{c1.state} {a.text} {a.conn.state} {b.text} {c2.state} {again.text}"
+end
+
+>> close_dance() == "2 C:1000:bye 3 C:1000: 3 E:Closed"
+
+rule close_from_server() Text
+    p = dpair()
+    _ = websocket.close(p.n, p.s, 1001, "going away")
+    a = get(p.n, p.c, 0)
+    b = get(p.n, p.s, 0)
+    a.text + " " + b.text
+end
+
+>> close_from_server() == "C:1001:going away C:1001:"
+
+rule close_no_code() Text
+    p = dpair()
+    _ = websocket.close(p.n, p.c, 1005, "")
+    a = get(p.n, p.s, 0)
+    b = get(p.n, p.c, 0)
+    a.text + " " + b.text
+end
+
+>> close_no_code() == "C:1005: C:1005:"
+
+rule close_err(code Int, reason Text) Text
+    p = dpair()
+    when websocket.close(p.n, p.c, code, reason)
+        Fail(e) => _en(e)
+        Pass(c) => f"ok {c.state}"
+    end
+end
+
+>> close_err(1000, "") == "ok 2"
+>> close_err(3500, "app") == "ok 2"
+>> close_err(1005, "reason without code") == "Io"
+>> close_err(1006, "") == "Io"
+>> close_err(1004, "") == "Io"
+>> close_err(999, "") == "Io"
+>> close_err(5000, "") == "Io"
+>> close_err(1000, _text(124)) == "Io"
+>> close_err(1000, _text(123)) == "ok 2"
+
+rule close_twice() Text
+    p = dpair()
+    c1 = websocket.close(p.n, p.c, 1000, "a").or(p.c)
+    c2 = websocket.close(p.n, c1, 1000, "b").or(p.c)
+    a = get(p.n, p.s, 0)
+    b = get(p.n, a.conn, 0)
+    f"{c2.state} {a.text} {b.text}"
+end
+
+>> close_twice() == "2 C:1000:a E:Closed"
+
+rule send_after_close() Text
+    p = dpair()
+    c1 = websocket.close(p.n, p.c, 1000, "").or(p.c)
+    when websocket.send_text(p.n, c1, "late")
+        Fail(e) => _en(e)
+        Pass(v) => "ok"
+    end
+end
+
+>> send_after_close() == "Closed"
+
+rule send_after_peer_close() Text
+    p = dpair()
+    _ = websocket.close(p.n, p.c, 1000, "")
+    a = get(p.n, p.s, 0)
+    when websocket.send_text(p.n, a.conn, "late")
+        Fail(e) => _en(e)
+        Pass(v) => "ok"
+    end
+end
+
+>> send_after_peer_close() == "Closed"
+
+rule data_after_close_frame() Text
+    p = dpair()
+    raw(p, 8, true, hex("03e8"))
+    raw(p, 1, true, Bytes("ignored"))
+    a = get(p.n, p.s, 0)
+    b = get(p.n, a.conn, 0)
+    a.text + " " + b.text
+end
+
+>> data_after_close_frame() == "C:1000: E:Closed"
+
+// a close frame with a bad body
+rule bad_close(body Text) Text
+    p = dpair()
+    raw(p, 8, true, hex(body))
+    a = get(p.n, p.s, 0)
+    a.text
+end
+
+>> bad_close("") == "C:1005:"
+>> bad_close("03") == "E:Protocol"
+>> bad_close("03e8") == "C:1000:"
+>> bad_close("03e8686579") == "C:1000:hey"
+>> bad_close("03ed") == "E:Protocol"
+>> bad_close("0000") == "E:Protocol"
+>> bad_close("03ee") == "E:Protocol"
+>> bad_close("03f7") == "E:Protocol"
+>> bad_close("03e8ff") == "E:BadUtf8"
+>> bad_close("0bb8") == "C:3000:"
+
+// the peer vanishes without a close frame, and a failed read closes the socket
+rule vanish() Text
+    p = dpair()
+    p.n.close(p.c.link.id)
+    get(p.n, p.s, 0).text
+end
+
+>> vanish() == "E:Closed"
+
+rule vanish_midframe() Text
+    p = dpair()
+    f = websocket.encode_frame(1, true, Bytes("abcdef"), hex("01020304")).or(Bytes(""))
+    _ = p.n.write(p.c.link.id, f[0..6])
+    p.n.close(p.c.link.id)
+    get(p.n, p.s, 0).text
+end
+
+>> vanish_midframe() == "E:Closed"
+
+// ---- limits
+rule limit_msg(max Int, len Int) Text
+    p = pair(websocket.default_config(), websocket.with_limits(websocket.default_config(), max, max)).or(dpair())
+    _ = websocket.send_binary(p.n, p.c, _fill(len, 1))
+    a = get(p.n, p.s, 0)
+    b = get(p.n, p.c, 0)
+    a.text + " " + b.text
+end
+
+>> limit_msg(100, 100) == "B:100 none"
+>> limit_msg(100, 101) == "E:TooBig C:1009:"
+>> limit_msg(100, 0) == "B:0 none"
+>> limit_msg(1000000, 300000) == "B:300000 none"
+
+// fragments that add up past max_message, though no single frame does
+rule limit_frag() Text
+    p = pair(websocket.with_frame_size(websocket.default_config(), 40), websocket.with_limits(websocket.default_config(), 100, 100)).or(dpair())
+    _ = websocket.send_binary(p.n, p.c, _fill(150, 1))
+    a = get(p.n, p.s, 0)
+    b = get(p.n, p.c, 0)
+    a.text + " " + b.text
+end
+
+>> limit_frag() == "E:TooBig C:1009:"
+
+rule limit_frame_only() Text
+    p = pair(websocket.with_frame_size(websocket.default_config(), 1000), websocket.with_limits(websocket.default_config(), 5000, 100)).or(dpair())
+    _ = websocket.send_binary(p.n, p.c, _fill(500, 1))
+    a = get(p.n, p.s, 0)
+    a.text
+end
+
+>> limit_frame_only() == "E:TooBig"
+
+rule client_limit() Text
+    p = pair(websocket.with_limits(websocket.default_config(), 10, 10), websocket.default_config()).or(dpair())
+    _ = websocket.send_text(p.n, p.s, _text(11))
+    get(p.n, p.c, 0).text
+end
+
+>> client_limit() == "E:TooBig"
+
+// after a failure the socket is closed: the peer sees a close frame and then the end
+rule after_fail() Text
+    p = dpair()
+    raw(p, 3, true, Bytes(""))
+    a = get(p.n, p.s, 0)
+    b = get(p.n, p.c, 0)
+    c = get(p.n, b.conn, 0)
+    a.text + " " + b.text + " " + c.text
+end
+
+>> after_fail() == "E:Protocol C:1002: E:Closed"
+
+// ---- hostile peers: raw frames
+rule hostile(op Int, fin Bool, body Bytes) Text
+    p = dpair()
+    raw(p, op, fin, body)
+    get(p.n, p.s, 0).text
+end
+
+>> hostile(1, true, Bytes("ok")) == "T:ok"
+>> hostile(1, true, hex("ff")) == "E:BadUtf8"
+>> hostile(1, true, hex("c0af")) == "E:BadUtf8"
+>> hostile(1, true, hex("eda080")) == "E:BadUtf8"
+>> hostile(1, true, hex("f4908080")) == "E:BadUtf8"
+>> hostile(1, true, hex("e282")) == "E:BadUtf8"
+>> hostile(1, true, hex("6100 62")) == "E:BadUtf8"
+>> hostile(1, true, hex("00")) == "E:BadUtf8"
+>> hostile(2, true, hex("ff00fe")) == "B:3"
+>> hostile(0, true, Bytes("x")) == "E:Protocol"
+>> hostile(0, false, Bytes("x")) == "E:Protocol"
+>> hostile(8, false, Bytes("")) == "E:Protocol"
+>> hostile(9, false, Bytes("")) == "E:Protocol"
+>> hostile(10, false, Bytes("")) == "E:Protocol"
+>> hostile(3, true, Bytes("")) == "E:Protocol"
+>> hostile(7, true, Bytes("")) == "E:Protocol"
+>> hostile(11, true, Bytes("")) == "E:Protocol"
+>> hostile(15, true, Bytes("")) == "E:Protocol"
+>> hostile(9, true, _fill(126, 1)) == "E:Protocol"
+>> hostile(9, true, _fill(125, 1)).starts_with("P:")
+
+// a data frame in the middle of a fragmented message, a continuation with nothing before it
+rule two_starts() Text
+    p = dpair()
+    raw(p, 1, false, Bytes("a"))
+    raw(p, 1, true, Bytes("b"))
+    get(p.n, p.s, 0).text
+end
+
+>> two_starts() == "E:Protocol"
+
+rule bin_in_text() Text
+    p = dpair()
+    raw(p, 1, false, Bytes("a"))
+    raw(p, 2, true, Bytes("b"))
+    get(p.n, p.s, 0).text
+end
+
+>> bin_in_text() == "E:Protocol"
+
+rule split_utf8() Text
+    p = dpair()
+    raw(p, 1, false, hex("e2"))
+    raw(p, 0, false, hex("9c"))
+    raw(p, 0, true, hex("93"))
+    get(p.n, p.s, 0).text
+end
+
+>> split_utf8() == "T:✓"
+
+rule split_utf8_bad() Text
+    p = dpair()
+    raw(p, 1, false, hex("e2"))
+    raw(p, 0, true, hex("9c"))
+    get(p.n, p.s, 0).text
+end
+
+>> split_utf8_bad() == "E:BadUtf8"
+
+// unmasked frame from a client, masked frame from a server, reserved bits
+rule unmasked_client() Text
+    p = dpair()
+    f = websocket.encode_frame(1, true, Bytes("x"), Bytes("")).or(Bytes(""))
+    _ = p.n.write(p.c.link.id, f)
+    a = get(p.n, p.s, 0)
+    b = get(p.n, p.c, 0)
+    a.text + " " + b.text
+end
+
+>> unmasked_client() == "E:Protocol C:1002:"
+
+rule masked_server() Text
+    p = dpair()
+    f = websocket.encode_frame(1, true, Bytes("x"), hex("01020304")).or(Bytes(""))
+    _ = p.n.write(p.s.link.id, f)
+    get(p.n, p.c, 0).text
+end
+
+>> masked_server() == "E:Protocol"
+
+rule rsv_bits() Text
+    p = dpair()
+    _ = p.n.write(p.c.link.id, hex("c1 80 01 02 03 04"))
+    get(p.n, p.s, 0).text
+end
+
+>> rsv_bits() == "E:Protocol"
+
+rule garbage_bytes() Text
+    p = dpair()
+    _ = p.n.write(p.c.link.id, Bytes("GET / HTTP/1.1\r\n\r\n"))
+    get(p.n, p.s, 0).text
+end
+
+>> garbage_bytes() == "E:Protocol"
+
+// ---- misuse
+rule before_open(which Int) Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:80").or(0)
+    c = websocket.start_client(n, rand.fake(1), "ws://example.test/", websocket.default_config()).or(_spare())
+    if which == 0
+        when websocket.send_text(n, c, "x")
+            Fail(e) => return _en(e)
+            Pass(v) => return "ok"
+        end
+    end
+    if which == 1
+        return get(n, c, 0).text
+    end
+    when websocket.close(n, c, 1000, "")
+        Fail(e) => _en(e)
+        Pass(v) => "ok"
+    end
+end
+
+>> before_open(0) == "Io"
+>> before_open(1) == "E:Io"
+>> before_open(2) == "Io"
+
+rule shutdown_twice() Text
+    p = dpair()
+    websocket.shutdown(p.n, p.c)
+    websocket.shutdown(p.n, p.c)
+    a = get(p.n, p.s, 0)
+    a.text
+end
+
+>> shutdown_twice() == "E:Closed"
+
+>> websocket.is_open(dpair().c)
+>> websocket.is_open(dpair().s)
+>> dpair().c.path == "/chat"
+>> dpair().s.path == "/chat"
+>> dpair().c.server == false
+>> dpair().s.server
+
+// ---- an echo server and a client in one program (what the loopback looks like in an application)
+rule echo_step(n net.Net, s websocket.Conn) websocket.Conn
+    when websocket.recv(n, s, 0)
+        Fail(e) => s
+        Pass(r) =>
+            when r.event
+                websocket.TextMessage(t) =>
+                    _ = websocket.send_text(n, r.conn, t)
+                websocket.BinaryMessage(b) =>
+                    _ = websocket.send_binary(n, r.conn, b)
+                _ => 0
+            end
+            r.conn
+    end
+end
+
+rule echo_run(sizes [Int], frame Int) Text
+    p = pair(websocket.with_frame_size(websocket.default_config(), frame), websocket.with_frame_size(websocket.default_config(), frame)).or(dpair())
+    c = p.c
+    s = p.s
+    bad = 0
+    each size from sizes
+        _ = websocket.send_text(p.n, c, _text(size))
+        s = echo_step(p.n, s)
+        g = get(p.n, c, 0)
+        c = g.conn
+        if g.text != "T:" + _text(size)
+            bad += 1
+        end
+        _ = websocket.send_binary(p.n, c, _fill(size, 5))
+        s = echo_step(p.n, s)
+        g2 = get(p.n, c, 0)
+        c = g2.conn
+        if g2.text != f"B:{size}"
+            bad += 1
+        end
+    end
+    f"{bad} bad of {sizes.len * 2}"
+end
+
+>> echo_run([0, 1, 2, 125, 126, 127, 1000], 16384) == "0 bad of 14"
+>> echo_run([65535, 65536, 65537, 100000], 16384) == "0 bad of 8"
+>> echo_run([5, 50, 500, 5000], 7) == "0 bad of 8"
+>> echo_run([300000], 65536) == "0 bad of 2"
+
+// ---- blocking helpers
+rule accept_blocking() Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:80").or(0)
+    cl = n.connect("example.test:80", 0).or(0)
+    _ = n.write(cl, Bytes("GET /x HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"))
+    when websocket.accept(n, l, websocket.default_config(), 0)
+        Fail(e) => _en(e)
+        Pass(c) => f"{c.state} {c.path}"
+    end
+end
+
+>> accept_blocking() == "1 /x"
+
+rule connect_silent() Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:80").or(0)
+    cfg = websocket.with_timeout(websocket.default_config(), 30)
+    when websocket.connect(n, rand.fake(1), "ws://example.test/", cfg)
+        Fail(e) => _en(e)
+        Pass(c) => "ok"
+    end
+end
+
+>> connect_silent() == "Timeout"
+
+rule connect_nobody() Text
+    n = net.fake()
+    when websocket.connect(n, rand.fake(1), "ws://example.test/", websocket.default_config())
+        Fail(e) => _en(e)
+        Pass(c) => "ok"
+    end
+end
+
+>> connect_nobody() == "Connect"
+
+rule accept_nobody() Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:80").or(0)
+    when websocket.accept(n, l, websocket.default_config(), 0)
+        Fail(e) => _en(e)
+        Pass(c) => "ok"
+    end
+end
+
+>> accept_nobody() == "Timeout"
+
+// ---- wss: the same over real TLS 1.3 (Mbed TLS) in memory
+rule _b(t Text) Bytes
+    base64.decode_bytes(t).or(Bytes(""))
+end
+
+data Secure
+    n net.Net
+    c websocket.Conn
+    s websocket.Conn
+end
+
+rule secure_pair(roots Bytes) Secure fails Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:443").or(0)
+    o = tls.Options(roots, 0, false)
+    tc = tls.start_client(n, "example.test", 443, o).or_err("tls client")?
+    ts = tls.start_server(n, l, _b(fixtures.EC_CERT), _b(fixtures.EC_KEY), 0).or_err("tls server")?
+    cd = false
+    sd = false
+    i = 0
+    while i < 60 and not (cd and sd)
+        i += 1
+        if not cd
+            cd = tls.advance(n, tc, 0).or_err("client handshake")?
+        end
+        if not sd
+            sd = tls.advance(n, ts, 0).or_err("server handshake")?
+        end
+    end
+    if not (cd and sd)
+        return Fail("tls did not finish")
+    end
+    cfg = websocket.default_config()
+    c = websocket.client_over(n, rand.fake(9), websocket.tls_link(tc), "example.test", "/chat", cfg).or_err("client_over")?
+    s = websocket.server_over(websocket.tls_link(ts), cfg)
+    s = websocket.advance(n, s, 0).or_err("server ws")?
+    c = websocket.advance(n, c, 0).or_err("client ws")?
+    Pass(Secure(n, c, s))
+end
+
+rule spair() Secure
+    secure_pair(_b(fixtures.CA_CERT)).or(Secure(net.fake(), _spare(), _spare()))
+end
+
+>> spair().c.state == 1
+>> spair().s.state == 1
+>> spair().s.path == "/chat"
+
+rule wss_talk() Text
+    p = spair()
+    _ = websocket.send_text(p.n, p.c, "secret")
+    a = get(p.n, p.s, 0)
+    _ = websocket.send_binary(p.n, a.conn, _fill(40000, 3))
+    b = get(p.n, p.c, 0)
+    _ = websocket.ping(p.n, b.conn, Bytes("p"))
+    c = get(p.n, a.conn, 0)
+    d = get(p.n, b.conn, 0)
+    a.text + " " + b.text + " " + c.text + " " + d.text
+end
+
+>> wss_talk() == "T:secret B:40000 P:p O:p"
+
+rule wss_close() Text
+    p = spair()
+    c1 = websocket.close(p.n, p.c, 1000, "done").or(p.c)
+    a = get(p.n, p.s, 0)
+    b = get(p.n, c1, 0)
+    a.text + " " + b.text
+end
+
+>> wss_close() == "C:1000:done C:1000:"
+
+rule wss_quiet() Text
+    p = spair()
+    get(p.n, p.s, 0).text
+end
+
+>> wss_quiet() == "none"
+
+rule wss_hostile() Text
+    p = spair()
+    when p.c.link.sec
+        Hold(tc) => _ = tls.write(p.n, tc, hex("81 05 48 65 6c 6c 6f"))
+        Absent => 0
+    end
+    get(p.n, p.s, 0).text
+end
+
+>> wss_hostile() == "E:Protocol"
+
+>> secure_pair(_b(fixtures.OTHER_CERT)).is_fail

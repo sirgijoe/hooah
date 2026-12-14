@@ -1,0 +1,336 @@
+// postgres_auth: the small crypto pieces the PostgreSQL login needs, written in Hooah because `hash` has no md5 and no pbkdf2:
+//   md5 (the old "md5" password method), HMAC-SHA-256 based PBKDF2 and the SCRAM-SHA-256 proof (RFC 5802, RFC 7677).
+// Hooah has no bit operators, so a 32-bit AND is done nibble by nibble from a table; OR, XOR and NOT follow from AND and plain sums.
+// These rules are public only so that `postgres` can call them; a program should use `postgres`, not this module.
+
+NIB_AND = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 2, 2, 0, 0, 2, 2, 0, 0, 2, 2, 0, 0, 2, 2, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 0, 0, 0, 4, 4, 4, 4, 0, 0, 0, 0, 4, 4, 4, 4, 0, 1, 0, 1, 4, 5, 4, 5, 0, 1, 0, 1, 4, 5, 4, 5, 0, 0, 2, 2, 4, 4, 6, 6, 0, 0, 2, 2, 4, 4, 6, 6, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 8, 8, 8, 8, 8, 0, 1, 0, 1, 0, 1, 0, 1, 8, 9, 8, 9, 8, 9, 8, 9, 0, 0, 2, 2, 0, 0, 2, 2, 8, 8, 10, 10, 8, 8, 10, 10, 0, 1, 2, 3, 0, 1, 2, 3, 8, 9, 10, 11, 8, 9, 10, 11, 0, 0, 0, 0, 4, 4, 4, 4, 8, 8, 8, 8, 12, 12, 12, 12, 0, 1, 0, 1, 4, 5, 4, 5, 8, 9, 8, 9, 12, 13, 12, 13, 0, 0, 2, 2, 4, 4, 6, 6, 8, 8, 10, 10, 12, 12, 14, 14, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+MD5_K = [3614090360, 3905402710, 606105819, 3250441966, 4118548399, 1200080426, 2821735955, 4249261313, 1770035416, 2336552879, 4294925233, 2304563134, 1804603682, 4254626195, 2792965006, 1236535329, 4129170786, 3225465664, 643717713, 3921069994, 3593408605, 38016083, 3634488961, 3889429448, 568446438, 3275163606, 4107603335, 1163531501, 2850285829, 4243563512, 1735328473, 2368359562, 4294588738, 2272392833, 1839030562, 4259657740, 2763975236, 1272893353, 4139469664, 3200236656, 681279174, 3936430074, 3572445317, 76029189, 3654602809, 3873151461, 530742520, 3299628645, 4096336452, 1126891415, 2878612391, 4237533241, 1700485571, 2399980690, 4293915773, 2240044497, 1873313359, 4264355552, 2734768916, 1309151649, 4149444226, 3174756917, 718787259, 3951481745]
+MD5_S = [7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21]
+POW2 = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864, 134217728, 268435456, 536870912, 1073741824, 2147483648, 4294967296]
+HEXDIGITS = "0123456789abcdef"
+
+// ---- bits on small numbers ---------------------------------------------------------------------------------
+
+// AND of two bytes (0..255).
+>> and8(240, 60) == 48
+>> and8(255, 255) == 255
+>> and8(0, 255) == 0
+>> and8(170, 85) == 0
+rule and8(a Int, b Int) Int
+    NIB_AND[(a div 16) * 16 + b div 16] * 16 + NIB_AND[(a % 16) * 16 + b % 16]
+end
+
+// XOR of two bytes.
+>> xor8(240, 60) == 204
+>> xor8(7, 7) == 0
+>> xor8(0, 255) == 255
+>> xor8(170, 85) == 255
+rule xor8(a Int, b Int) Int
+    a + b - 2 * and8(a, b)
+end
+
+// AND of two 32-bit numbers (0..4294967295).
+>> and32(4294967295, 65535) == 65535
+>> and32(4278190080, 16777215) == 0
+>> and32(3735928559, 4294967295) == 3735928559
+rule and32(a Int, b Int) Int
+    x = a
+    y = b
+    total = 0
+    scale = 1
+    each _i from 0..8
+        total += NIB_AND[(x % 16) * 16 + y % 16] * scale
+        x = x div 16
+        y = y div 16
+        scale = scale * 16
+    end
+    total
+end
+
+>> or32(240, 15) == 255
+>> or32(0, 0) == 0
+rule or32(a Int, b Int) Int
+    a + b - and32(a, b)
+end
+
+>> xor32(4294967295, 1) == 4294967294
+>> xor32(305419896, 305419896) == 0
+rule xor32(a Int, b Int) Int
+    a + b - 2 * and32(a, b)
+end
+
+>> not32(0) == 4294967295
+>> not32(4294967295) == 0
+rule not32(a Int) Int
+    4294967295 - a
+end
+
+// Rotate a 32-bit number left by s bits (1..31).
+>> rotl32(2147483648, 1) == 1
+>> rotl32(1, 31) == 2147483648
+>> rotl32(305419896, 8) == 878082066
+rule rotl32(x Int, s Int) Int
+    keep = POW2[32 - s]
+    (x % keep) * POW2[s] + x div keep
+end
+
+// ---- hex ---------------------------------------------------------------------------------------------------
+
+// Lowercase hex of some bytes.
+>> hex(Bytes("abc")) == "616263"
+>> hex(Bytes("")) == ""
+>> hex(Bytes([0, 255, 16]).or(Bytes(""))) == "00ff10"
+rule hex(b Bytes) Text
+    out = [Text]()
+    each x from b.to_list
+        out.add(HEXDIGITS[x div 16..x div 16 + 1] + HEXDIGITS[x % 16..x % 16 + 1])
+    end
+    out.join("")
+end
+
+// The bytes of a hex text (upper or lower case); Absent when the text is not whole hex pairs.
+>> unhex("616263") == Hold(Bytes("abc"))
+>> unhex("00FF10") == Hold(Bytes([0, 255, 16]).or(Bytes("")))
+>> unhex("") == Hold(Bytes(""))
+>> unhex("6").is_absent
+>> unhex("zz").is_absent
+>> unhex("6g").is_absent
+rule unhex(t Text) Bytes?
+    if t.len % 2 != 0
+        return Absent
+    end
+    xs = [Int]()
+    low = t.lower
+    i = 0
+    while i < low.len
+        hi = HEXDIGITS.index_of(low[i..i + 1]).or(-1)
+        lo = HEXDIGITS.index_of(low[i + 1..i + 2]).or(-1)
+        if hi < 0 or lo < 0
+            return Absent
+        end
+        xs.add(hi * 16 + lo)
+        i += 2
+    end
+    Bytes(xs)
+end
+
+// ---- md5 ---------------------------------------------------------------------------------------------------
+
+// One 64-byte block (16 little-endian words in w) applied to the state [a, b, c, d].
+rule _md5_block(st [Int], w [Int]) [Int]
+    a = st[0]
+    b = st[1]
+    c = st[2]
+    d = st[3]
+    each i from 0..64
+        f = 0
+        g = 0
+        if i < 16
+            f = or32(and32(b, c), and32(not32(b), d))
+            g = i
+        else if i < 32
+            f = or32(and32(d, b), and32(not32(d), c))
+            g = (5 * i + 1) % 16
+        else if i < 48
+            f = xor32(xor32(b, c), d)
+            g = (3 * i + 5) % 16
+        else
+            f = xor32(c, or32(b, not32(d)))
+            g = (7 * i) % 16
+        end
+        f = (f + a + MD5_K[i] + w[g]) % 4294967296
+        a = d
+        d = c
+        c = b
+        b = (b + rotl32(f, MD5_S[i])) % 4294967296
+    end
+    [(st[0] + a) % 4294967296, (st[1] + b) % 4294967296, (st[2] + c) % 4294967296, (st[3] + d) % 4294967296]
+end
+
+// The 16 raw bytes of the MD5 of some bytes.
+>> hex(md5_raw(Bytes(""))) == "d41d8cd98f00b204e9800998ecf8427e"
+>> hex(md5_raw(Bytes("abc"))) == "900150983cd24fb0d6963f7d28e17f72"
+>> hex(md5_raw(Bytes("message digest"))) == "f96b697d7cb7938d525a2f31aaf161d0"
+>> hex(md5_raw(Bytes("The quick brown fox jumps over the lazy dog"))) == "9e107d9d372bb6826bd81d3542a419d6"
+>> hex(md5_raw(Bytes("12345678901234567890123456789012345678901234567890123456789012345678901234567890"))) == "57edf4a22be3c955ac49da2e2107b67a"
+>> hex(md5_raw(Bytes("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"))) == "d174ab98d277d9f5a5611c2c9f419d9f"
+>> md5_raw(Bytes("a")).len == 16
+rule md5_raw(input Bytes) Bytes
+    xs = input.to_list
+    n = xs.len
+    xs.add(128)
+    while xs.len % 64 != 56
+        xs.add(0)
+    end
+    bits = n * 8
+    each _k from 0..8
+        xs.add(bits % 256)
+        bits = bits div 256
+    end
+    st = [1732584193, 4023233417, 2562383102, 271733878]
+    off = 0
+    while off < xs.len
+        w = [Int]()
+        each j from 0..16
+            p = off + j * 4
+            w.add(xs[p] + xs[p + 1] * 256 + xs[p + 2] * 65536 + xs[p + 3] * 16777216)
+        end
+        st = _md5_block(st, w)
+        off += 64
+    end
+    out = [Int]()
+    each word from st
+        v = word
+        each _k from 0..4
+            out.add(v % 256)
+            v = v div 256
+        end
+    end
+    Bytes(out).or(Bytes(""))
+end
+
+// The PostgreSQL "md5" password answer: "md5" + md5hex(md5hex(password + user) + salt), salt = the 4 bytes the server sent.
+>> md5_password("postgres", "secret", Bytes([1, 2, 3, 4]).or(Bytes(""))) == "md5" + hex(md5_raw(Bytes(hex(md5_raw(Bytes("secretpostgres")))).concat(Bytes([1, 2, 3, 4]).or(Bytes("")))))
+>> md5_password("u", "p", Bytes([0, 0, 0, 0]).or(Bytes(""))).len == 35
+>> md5_password("u", "p", Bytes([0, 0, 0, 0]).or(Bytes(""))).starts_with("md5")
+rule md5_password(user Text, password Text, salt Bytes) Text
+    inner = hex(md5_raw(Bytes(password + user)))
+    "md5" + hex(md5_raw(Bytes(inner).concat(salt)))
+end
+
+// ---- pbkdf2 and SCRAM-SHA-256 ------------------------------------------------------------------------------
+
+// XOR of two equal-length byte lists (the shorter one decides the length).
+>> xor_lists([1, 2, 255], [3, 2, 1]) == [2, 0, 254]
+>> xor_lists([], [1]) == []
+rule xor_lists(a [Int], b [Int]) [Int]
+    out = [Int]()
+    n = a.len
+    if b.len < n
+        n = b.len
+    end
+    each i from 0..n
+        out.add(xor8(a[i], b[i]))
+    end
+    out
+end
+
+// PBKDF2 with HMAC-SHA-256, one 32-byte block (RFC 8018): the "Hi" function of SCRAM.
+>> hex(pbkdf2_sha256(Bytes("password"), Bytes("salt"), 1)) == "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"
+>> hex(pbkdf2_sha256(Bytes("password"), Bytes("salt"), 2)) == "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43"
+>> hex(pbkdf2_sha256(Bytes("password"), Bytes("salt"), 4096)) == "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a"
+rule pbkdf2_sha256(password Bytes, salt Bytes, iterations Int) Bytes
+    u = hash.hmac_sha256_raw(password, salt.concat(Bytes([0, 0, 0, 1]).or(Bytes(""))))
+    acc = u.to_list
+    each _i from 1..iterations
+        u = hash.hmac_sha256_raw(password, u)
+        acc = xor_lists(acc, u.to_list)
+    end
+    Bytes(acc).or(Bytes(""))
+end
+
+// What the server sent in its first SCRAM message ("r=<nonce>,s=<salt base64>,i=<iterations>").
+data ServerFirst
+    nonce Text
+    salt Bytes
+    iterations Int
+end
+
+// The most PBKDF2 iterations a server may ask for (a larger count is refused: the client would stall).
+MAX_ITERATIONS = 1000000
+
+// Read "r=...,s=...,i=..." (attributes in this order; a server may add later attributes after i, which are ignored).
+>> parse_server_first("r=abcdef,s=c2FsdA==,i=4096", "abc").is_pass
+>> parse_server_first("r=abcdef,s=c2FsdA==,i=4096", "abc").or(ServerFirst("", Bytes(""), 0)).iterations == 4096
+>> parse_server_first("r=abcdef,s=c2FsdA==,i=4096", "abc").or(ServerFirst("", Bytes(""), 0)).nonce == "abcdef"
+>> parse_server_first("r=abcdef,s=c2FsdA==,i=4096", "abc").or(ServerFirst("", Bytes(""), 0)).salt == Bytes("salt")
+>> parse_server_first("r=abcdef,s=c2FsdA==,i=4096,x=1", "abc").is_pass
+>> parse_server_first("r=zzz,s=c2FsdA==,i=4096", "abc").is_fail
+>> parse_server_first("r=abc,s=c2FsdA==,i=4096", "abc").is_fail
+>> parse_server_first("r=abcdef,s=c2FsdA==,i=0", "abc").is_fail
+>> parse_server_first("r=abcdef,s=c2FsdA==,i=-5", "abc").is_fail
+>> parse_server_first("r=abcdef,s=c2FsdA==,i=1000001", "abc").is_fail
+>> parse_server_first("r=abcdef,s=c2FsdA==,i=1000000", "abc").is_pass
+>> parse_server_first("r=abcdef,s=c2FsdA==,i=x", "abc").is_fail
+>> parse_server_first("r=abcdef,s=!!!,i=4096", "abc").is_fail
+>> parse_server_first("r=abcdef,s=,i=4096", "abc").is_fail
+>> parse_server_first("", "abc").is_fail
+>> parse_server_first("m=ext,r=abcdef,s=c2FsdA==,i=4096", "abc").is_fail
+>> parse_server_first("e=invalid-proof", "abc").is_fail
+rule parse_server_first(msg Text, client_nonce Text) ServerFirst fails Text
+    parts = msg.split(",")
+    if parts.len < 3
+        return Fail("the server's first SCRAM message is malformed")
+    end
+    if not parts[0].starts_with("r=") or not parts[1].starts_with("s=") or not parts[2].starts_with("i=")
+        return Fail("the server's first SCRAM message is malformed")
+    end
+    nonce = parts[0][2..parts[0].len]
+    if not nonce.starts_with(client_nonce) or nonce.len <= client_nonce.len
+        return Fail("the server's SCRAM nonce does not extend ours")
+    end
+    salt = base64.decode_bytes(parts[1][2..parts[1].len]).ok_or("the server's SCRAM salt is not base64")?
+    if salt.len == 0
+        return Fail("the server's SCRAM salt is empty")
+    end
+    iters = Int(parts[2][2..parts[2].len]).ok_or("the server's SCRAM iteration count is not a number")?
+    if iters < 1 or iters > MAX_ITERATIONS
+        return Fail(f"the server's SCRAM iteration count {iters} is outside 1..1000000")
+    end
+    Pass(ServerFirst(nonce, salt, iters))
+end
+
+// The first client message: "n,,n=,r=<nonce>" (no channel binding; the user name is the one of the startup message).
+>> scram_client_first("abc") == "n,,n=,r=abc"
+rule scram_client_first(nonce Text) Text
+    "n,,n=,r=" + nonce
+end
+
+// What the client computes for its final message: the text to send and the signature it expects back from the server.
+data ClientFinal
+    message Text
+    expected Bytes
+end
+
+// Compute the client-final message ("c=biws,r=<nonce>,p=<proof>") and the server signature to check (RFC 5802 / 7677).
+// The test vector is RFC 7677's, with the user name part "n=user" in place of PostgreSQL's empty "n=".
+>> _rfc7677().message == "c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ="
+>> hex(_rfc7677().expected) == hex(base64.decode_bytes("6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=").or(Bytes("")))
+rule scram_client_final(password Bytes, first_bare Text, server_first Text, sf ServerFirst) ClientFinal
+    salted = pbkdf2_sha256(password, sf.salt, sf.iterations)
+    client_key = hash.hmac_sha256_raw(salted, "Client Key")
+    stored_key = hash.sha256_raw(client_key)
+    without_proof = "c=biws,r=" + sf.nonce
+    auth_message = first_bare + "," + server_first + "," + without_proof
+    signature = hash.hmac_sha256_raw(stored_key, auth_message)
+    proof = Bytes(xor_lists(client_key.to_list, signature.to_list)).or(Bytes(""))
+    server_key = hash.hmac_sha256_raw(salted, "Server Key")
+    expected = hash.hmac_sha256_raw(server_key, auth_message)
+    ClientFinal(without_proof + ",p=" + base64.encode(proof), expected)
+end
+
+rule _rfc7677() ClientFinal
+    sf = parse_server_first("r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096", "rOprNGfwEbeRWgbNEkqO").or(ServerFirst("", Bytes(""), 1))
+    scram_client_final(Bytes("pencil"), "n=user,r=rOprNGfwEbeRWgbNEkqO", "r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096", sf)
+end
+
+// Check the server's last SCRAM message ("v=<signature base64>") against the signature we expect. Pass(Nothing) when it matches.
+>> check_server_final("v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=", _rfc7677().expected).is_pass
+>> check_server_final("v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=", Bytes("x")).is_fail
+>> check_server_final("v=AAAA", _rfc7677().expected).is_fail
+>> check_server_final("e=invalid-proof", _rfc7677().expected).is_fail
+>> check_server_final("", _rfc7677().expected).is_fail
+>> check_server_final("v=!!", _rfc7677().expected).is_fail
+rule check_server_final(msg Text, expected Bytes) Nothing fails Text
+    if msg.starts_with("e=")
+        return Fail(f"the server refused the SCRAM proof ({msg[2..msg.len]})")
+    end
+    if not msg.starts_with("v=")
+        return Fail("the server's last SCRAM message is malformed")
+    end
+    got = base64.decode_bytes(msg[2..msg.len]).ok_or("the server's SCRAM signature is not base64")?
+    if got != expected
+        return Fail("the server's SCRAM signature does not match: it does not know the password")
+    end
+    Pass(Nothing)
+end

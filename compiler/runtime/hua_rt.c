@@ -11976,15 +11976,6 @@ static wchar_t* rt_to_wide(const char* s) {
     MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n);
     return w;
 }
-#else
-static void sb_sh_quote(SB* sb, const char* s) {
-    sb_append(sb, "'", 1);
-    for (const char* p = s ? s : ""; *p; p++) {
-        if (*p == '\'') sb_str(sb, "'\\''");
-        else sb_append(sb, p, 1);
-    }
-    sb_append(sb, "'", 1);
-}
 #endif
 
 /* The errors of a failed request: http.BadUrl(url), http.Unreachable(url, reason), http.TimedOut(url), http.Tls(url, reason),
@@ -12030,197 +12021,965 @@ static HuaVal http_win_error(HuaVal url, DWORD e) {
 #endif
 
 #ifndef _WIN32
-/* UNTESTED-MAC: the curl run below was only run on Linux (macOS ships /usr/bin/curl with the same options).
-   HTTP on Linux and macOS runs the curl program (no shell; the arguments are passed one by one). Whether curl exists is checked
-   when HTTP is first used: a missing curl is http.Failed(url, "curl is needed ..."), never a crash. */
-#define HTTP_NO_CURL "curl is needed for http on this system and was not found; install curl (for example `sudo apt install curl` or `brew install curl`)"
-static bool g_curl_found = false;
+/* UNTESTED-MAC: written and run on Linux only (the same POSIX calls exist on macOS).
+   HTTP and HTTPS on Linux and macOS without any other program (finish plan G1). One non-blocking client per request:
+   resolve, connect (10 s), optional proxy CONNECT, optional TLS (the `tls` plugin's engine, handed over by hua_http_tls_install),
+   send, head, body (content-length, chunked, or until the peer closes). `client.get/post/request` pump it to the end and wait with
+   poll; `client.stream` pumps it a little on every read/state call and never waits. No data for 30 s is TimedOut (curl's old
+   --speed-time 30 --speed-limit 1). Up to 10 redirects are followed. */
+static HuaTlsFns g_tls;
+static const HuaVal* g_tls_roots = NULL;
+static bool g_tls_on = false;
 
-static bool http_curl_available(void) {
-    if (g_curl_found) return true;
-    const char* path = getenv("PATH");
-    if (!path || !path[0]) path = "/usr/local/bin:/usr/bin:/bin";
-    const char* p = path;
+void hua_http_tls_install(const HuaTlsFns* f, const HuaVal* roots) { g_tls = *f; g_tls_roots = roots; g_tls_on = true; }
+
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+#define HC_CONNECT_MS 10000
+#define HC_IDLE_MS 30000
+#define HC_MAX_REDIRECTS 10
+#define HC_HEAD_MAX 65536
+#define HC_NO_TLS "https needs TLS and this program was built without it (the compiler found only http:// urls in it); build it with an https:// url in the source or `use tls`"
+
+enum { HCS_RESOLVE, HCS_TRY, HCS_CONNECTING, HCS_CONNECTED, HCS_PROXY, HCS_TLS_INIT, HCS_TLS_HS, HCS_SEND, HCS_HEAD, HCS_BODY, HCS_DONE };
+enum { HCW_NONE = 0, HCW_IN = 1, HCW_OUT = 2 };
+enum { HCE_BADURL = 0, HCE_UNREACH, HCE_TIMEOUT, HCE_TLS, HCE_FAILED };
+
+typedef struct {
+    char scheme_https;
+    char host[256];      /* without brackets */
+    int port;
+    char* path;          /* path and query, percent-encoded, starts with / */
+    char* userinfo;      /* user:password, or NULL */
+} HcTarget;
+
+typedef struct {
+    int st;
+    int stream;                 /* 1: body goes to the stream's sink, no gzip */
+    void* sink;                 /* the stream (RtStream*) */
+    void (*sink_put)(void*, const char*, size_t);
+    void (*sink_reset)(void*);
+    int req_queued;
+    char* method;
+    char* body; size_t blen;
+    char* hdrs;                 /* user headers, "Name: value\r\n" lines */
+    char* url0;                 /* the url as the program wrote it (for errors) */
+    HcTarget t;
+    int nred;
+    /* proxy */
+    int via_proxy, tunnel;
+    char phost[256]; int pport; char* pauth;
+    /* socket */
+    int fd;
+    struct addrinfo *ai0, *ai;
+    int64_t conn_deadline, idle_deadline;
+    char lasterr[200];
+    /* buffers */
+    char* wbuf; size_t wlen, woff, wcap;
+    char* rbuf; size_t rlen, rpos, rcap;
+    int eof, eof_clean, wfail;
+    /* tls */
+    void* tls; int tls_open;
+    /* response */
+    int status; int64_t clen; int chunked, gz, ask_gz, nobody, until_close;
+    int cst; uint64_t cleft;
+    char* loc;
+    SB body_out;
+    uint64_t got;
+    /* result */
+    int failed; int ekind; char ewhy[300];
+} HttpC;
+
+static void hc_fail(HttpC* c, int kind, const char* fmt, ...) {
+    if (c->failed) return;
+    va_list ap;
+    c->failed = 1; c->ekind = kind;
+    va_start(ap, fmt);
+    vsnprintf(c->ewhy, sizeof c->ewhy, fmt, ap);
+    va_end(ap);
+    c->st = HCS_DONE;
+}
+
+static void hc_buf_add(char** b, size_t* len, size_t* cap, const void* d, size_t n) {
+    if (*len + n + 1 > *cap) {
+        size_t nc = *cap ? *cap : 4096;
+        while (nc < *len + n + 1) nc *= 2;
+        *b = (char*)xrealloc(*b, nc);
+        *cap = nc;
+    }
+    if (n) memcpy(*b + *len, d, n);
+    *len += n;
+    (*b)[*len] = 0;
+}
+
+static void hc_target_free(HcTarget* t) { xfree(t->path); xfree(t->userinfo); t->path = NULL; t->userinfo = NULL; }
+
+static int hc_pct_keep(unsigned char ch) {
+    if (ch <= 0x20 || ch >= 0x7f) return 0;
+    return strchr("\"<>\\^`{|}", ch) == NULL;
+}
+
+static int hc_hexv(int ch) { return ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1; }
+
+/* http://[user:pass@]host[:port][/path][?query][#frag] -> t; 0 ok, -1 not a usable address */
+static int hc_parse_url(const char* url, HcTarget* t) {
+    memset(t, 0, sizeof *t);
+    const char* p;
+    if (strncmp(url, "http://", 7) == 0) { p = url + 7; t->scheme_https = 0; t->port = 80; }
+    else if (strncmp(url, "https://", 8) == 0) { p = url + 8; t->scheme_https = 1; t->port = 443; }
+    else return -1;
+    const char* auth_end = p;
+    while (*auth_end && *auth_end != '/' && *auth_end != '?' && *auth_end != '#') auth_end++;
+    const char* at = NULL;
+    for (const char* q = p; q < auth_end; q++) if (*q == '@') at = q;
+    if (at) {
+        size_t n = (size_t)(at - p);
+        char* u = (char*)xmalloc(n + 1);
+        size_t o = 0;
+        for (size_t i = 0; i < n; i++) {   /* percent-decode */
+            if (p[i] == '%' && i + 2 < n + 0 + 1 && hc_hexv(p[i + 1]) >= 0 && i + 2 < n && hc_hexv(p[i + 2]) >= 0) { u[o++] = (char)(hc_hexv(p[i + 1]) * 16 + hc_hexv(p[i + 2])); i += 2; }
+            else u[o++] = p[i];
+        }
+        u[o] = 0;
+        t->userinfo = u;
+        p = at + 1;
+    }
+    const char* hs = p; const char* he;
+    if (*p == '[') {
+        he = strchr(p, ']');
+        if (!he || he > auth_end) { hc_target_free(t); return -1; }
+        hs = p + 1;
+        p = he + 1;
+    } else {
+        he = p;
+        while (he < auth_end && *he != ':') he++;
+        p = he;
+    }
+    size_t hn = (size_t)(he - hs);
+    if (hn == 0 || hn >= sizeof t->host) { hc_target_free(t); return -1; }
+    for (size_t i = 0; i < hn; i++) {
+        unsigned char ch = (unsigned char)hs[i];
+        if (ch <= 0x20 || ch >= 0x7f || strchr("/?#@\\<>\"", ch)) { hc_target_free(t); return -1; }
+    }
+    memcpy(t->host, hs, hn); t->host[hn] = 0;
+    if (p < auth_end) {
+        if (*p != ':') { hc_target_free(t); return -1; }
+        p++;
+        if (p < auth_end) {
+            int port = 0;
+            for (const char* q = p; q < auth_end; q++) {
+                if (*q < '0' || *q > '9' || port > 65535) { hc_target_free(t); return -1; }
+                port = port * 10 + (*q - '0');
+            }
+            if (port < 1 || port > 65535) { hc_target_free(t); return -1; }
+            t->port = port;
+        }
+    }
+    p = auth_end;
+    SB sb = {0};
+    if (*p != '/') sb_append(&sb, "/", 1);
+    for (; *p && *p != '#'; p++) {
+        unsigned char ch = (unsigned char)*p;
+        if (hc_pct_keep(ch)) sb_append(&sb, (const char*)&ch, 1);
+        else { char e[4]; snprintf(e, sizeof e, "%%%02X", ch); sb_append(&sb, e, 3); }
+    }
+    t->path = sb.buf ? sb.buf : xstrdup("/");
+    return 0;
+}
+
+static int hc_is_ip6(const char* h) { return strchr(h, ':') != NULL; }
+
+/* the Host header / authority text */
+static void hc_authority(const HcTarget* t, char* out, size_t n) {
+    int dflt = t->scheme_https ? 443 : 80;
+    const char* b1 = hc_is_ip6(t->host) ? "[" : "", *b2 = hc_is_ip6(t->host) ? "]" : "";
+    if (t->port == dflt) snprintf(out, n, "%s%s%s", b1, t->host, b2);
+    else snprintf(out, n, "%s%s%s:%d", b1, t->host, b2, t->port);
+}
+
+static int hc_ieq_n(const char* a, const char* b, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i])) return 0;
+    }
+    return 1;
+}
+
+/* is there a header line `name:` in a "Name: value\r\n" list */
+static int hc_has_header(const char* hdrs, const char* name) {
+    size_t nl = strlen(name);
+    const char* p = hdrs ? hdrs : "";
+    while (*p) {
+        const char* e = strstr(p, "\r\n");
+        size_t ln = e ? (size_t)(e - p) : strlen(p);
+        if (ln > nl && p[nl] == ':' && hc_ieq_n(p, name, nl)) return 1;
+        p += ln + (e ? 2 : 0);
+    }
+    return 0;
+}
+
+/* a copy of the header list without the named headers (comma separated, lower case) */
+static char* hc_drop_headers(const char* hdrs, const char* names) {
+    SB out = {0};
+    const char* p = hdrs ? hdrs : "";
+    while (*p) {
+        const char* e = strstr(p, "\r\n");
+        size_t ln = e ? (size_t)(e - p) : strlen(p);
+        const char* colon = (const char*)memchr(p, ':', ln);
+        int drop = 0;
+        if (colon) {
+            size_t nl = (size_t)(colon - p);
+            const char* q = names;
+            while (*q) {
+                const char* c2 = strchr(q, ',');
+                size_t ql = c2 ? (size_t)(c2 - q) : strlen(q);
+                if (ql == nl && hc_ieq_n(p, q, nl)) drop = 1;
+                q += ql + (c2 ? 1 : 0);
+            }
+        }
+        if (!drop) { sb_append(&out, p, ln); sb_append(&out, "\r\n", 2); }
+        p += ln + (e ? 2 : 0);
+    }
+    return out.buf ? out.buf : xstrdup("");
+}
+
+static char* hc_b64(const char* s) {
+    static const char T[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t n = strlen(s);
+    char* o = (char*)xmalloc(n * 4 / 3 + 8);
+    size_t k = 0;
+    for (size_t i = 0; i < n; i += 3) {
+        unsigned v = (unsigned char)s[i] << 16;
+        if (i + 1 < n) v |= (unsigned char)s[i + 1] << 8;
+        if (i + 2 < n) v |= (unsigned char)s[i + 2];
+        o[k++] = T[(v >> 18) & 63]; o[k++] = T[(v >> 12) & 63];
+        o[k++] = i + 1 < n ? T[(v >> 6) & 63] : '=';
+        o[k++] = i + 2 < n ? T[v & 63] : '=';
+    }
+    o[k] = 0;
+    return o;
+}
+
+/* ---- proxies from the environment (http_proxy, https_proxy, all_proxy, no_proxy; either case) */
+static const char* hc_env2(const char* a, const char* b) {
+    const char* v = getenv(a);
+    if (v && v[0]) return v;
+    v = getenv(b);
+    return (v && v[0]) ? v : NULL;
+}
+
+static int hc_no_proxy(const char* host) {
+    const char* np = hc_env2("no_proxy", "NO_PROXY");
+    if (!np) return 0;
+    size_t hl = strlen(host);
+    const char* p = np;
+    while (*p) {
+        while (*p == ' ' || *p == ',') p++;
+        const char* e = p;
+        while (*e && *e != ',' && *e != ' ') e++;
+        size_t n = (size_t)(e - p);
+        if (n == 1 && *p == '*') return 1;
+        if (n > 0) {
+            const char* q = p; size_t qn = n;
+            if (*q == '.') { q++; qn--; }
+            if (qn > 0 && hl >= qn && hc_ieq_n(host + hl - qn, q, qn) && (hl == qn || host[hl - qn - 1] == '.' || n != qn)) return 1;
+        }
+        p = e;
+    }
+    return 0;
+}
+
+static void hc_pick_proxy(HttpC* c) {
+    c->via_proxy = 0; c->tunnel = 0;
+    xfree(c->pauth); c->pauth = NULL;
+    if (hc_no_proxy(c->t.host)) return;
+    const char* pv = c->t.scheme_https ? hc_env2("https_proxy", "HTTPS_PROXY") : hc_env2("http_proxy", "HTTP_PROXY");
+    if (!pv) pv = hc_env2("all_proxy", "ALL_PROXY");
+    if (!pv) return;
+    char buf[1100];
+    if (strstr(pv, "://") == NULL) snprintf(buf, sizeof buf, "http://%s", pv); else snprintf(buf, sizeof buf, "%s", pv);
+    if (strncmp(buf, "http://", 7) != 0) return;   /* other proxy kinds are not supported: go direct */
+    HcTarget pt;
+    if (hc_parse_url(buf, &pt) != 0) return;
+    snprintf(c->phost, sizeof c->phost, "%s", pt.host);
+    c->pport = pt.port;
+    if (pt.userinfo) { char* b = hc_b64(pt.userinfo); size_t n = strlen(b) + 8; c->pauth = (char*)xmalloc(n); snprintf(c->pauth, n, "Basic %s", b); xfree(b); }
+    hc_target_free(&pt);
+    c->via_proxy = 1;
+    c->tunnel = c->t.scheme_https;
+}
+
+/* ---- sockets and buffers */
+static void hc_close_sock(HttpC* c) {
+    if (c->fd >= 0) { close(c->fd); c->fd = -1; }
+}
+
+static void hc_close_tls(HttpC* c) {
+    if (c->tls) { g_tls.close(c->tls); c->tls = NULL; }
+    c->tls_open = 0;
+}
+
+static void hc_reset_conn(HttpC* c) {
+    hc_close_tls(c);
+    hc_close_sock(c);
+    if (c->ai0) { freeaddrinfo(c->ai0); c->ai0 = NULL; c->ai = NULL; }
+    c->wlen = c->woff = 0; c->rlen = c->rpos = 0;
+    c->eof = c->eof_clean = c->wfail = 0;
+    c->req_queued = 0;
+}
+
+static void hc_free(HttpC* c) {
+    if (!c) return;
+    hc_reset_conn(c);
+    hc_target_free(&c->t);
+    xfree(c->method); xfree(c->body); xfree(c->hdrs); xfree(c->url0); xfree(c->pauth); xfree(c->loc);
+    xfree(c->wbuf); xfree(c->rbuf); xfree(c->body_out.buf);
+    xfree(c);
+}
+
+typedef struct { int64_t rc; int64_t code; char msg[240]; } HcTlsRes;
+
+/* run one engine call: returns its result code; takes the failure text out of the HpCall */
+static void hc_tls_res(HpCall* hc, int32_t rc, HcTlsRes* r) {
+    r->rc = rc; r->code = hc->code; r->msg[0] = 0;
+    if (hc->msg) { snprintf(r->msg, sizeof r->msg, "%s", hc->msg); }
+    free(hc->msg); free(hc->data);
+}
+
+static void hc_tls_error(HttpC* c, const HcTlsRes* r) {
+    const char* m = r->msg[0] ? r->msg : "TLS failed";
+    if (r->code == 100) hc_fail(c, HCE_TLS, "%s", m);
+    else if (r->code == 101) hc_fail(c, HCE_TLS, "TLS handshake failed: %s", m);
+    else hc_fail(c, HCE_FAILED, "TLS: %s", m);
+}
+
+/* move what the engine wants sent into the write buffer */
+static int hc_tls_take(HttpC* c) {
+    HpCall hc; hua_hp_begin(&hc, "tls.take");
+    int32_t rc = g_tls.take(&hc, c->tls);
+    if (rc == 0 && hc.data_n > 0) hc_buf_add(&c->wbuf, &c->wlen, &c->wcap, hc.data, hc.data_n);
+    HcTlsRes r; hc_tls_res(&hc, rc, &r);
+    if (rc != 0) { hc_tls_error(c, &r); return -1; }
+    return 0;
+}
+
+/* queue application bytes to send (plain: as they are; TLS: encrypted in records) */
+static int hc_queue(HttpC* c, const char* d, size_t n) {
+    if (!c->tls_open) { hc_buf_add(&c->wbuf, &c->wlen, &c->wcap, d, n); return 0; }
+    size_t off = 0;
+    while (off < n) {
+        size_t k = n - off > 16384 ? 16384 : n - off;
+        HpCall hc; hua_hp_begin(&hc, "tls.send");
+        int64_t out = 0;
+        int32_t rc = g_tls.send(&hc, c->tls, (const uint8_t*)d + off, (int64_t)k, &out);
+        HcTlsRes r; hc_tls_res(&hc, rc, &r);
+        if (rc != 0) { hc_tls_error(c, &r); return -1; }
+        if (out <= 0) { hc_fail(c, HCE_FAILED, "TLS could not send the request"); return -1; }
+        off += (size_t)out;
+        if (hc_tls_take(c) != 0) return -1;
+    }
+    return 0;
+}
+
+/* send what is queued; HCW_NONE when all went, HCW_OUT when the socket is full, -1 on an error (c->wfail) */
+static int hc_flush(HttpC* c) {
+    while (c->woff < c->wlen) {
+        ssize_t w = send(c->fd, c->wbuf + c->woff, c->wlen - c->woff, MSG_NOSIGNAL);
+        if (w > 0) { c->woff += (size_t)w; c->idle_deadline = rt_mono_ms() + HC_IDLE_MS; continue; }
+        if (w < 0 && errno == EINTR) continue;
+        if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return HCW_OUT;
+        c->wfail = 1; c->wlen = c->woff = 0;
+        return -1;
+    }
+    c->wlen = c->woff = 0;
+    return HCW_NONE;
+}
+
+/* read from the socket into rbuf (decrypting): >0 plaintext bytes added, 0 = nothing yet (would block), -2 = the peer ended */
+static int hc_read_more(HttpC* c) {
+    if (c->eof) return -2;
+    char tmp[16384];
     for (;;) {
-        const char* e = strchr(p, ':');
-        size_t n = e ? (size_t)(e - p) : strlen(p);
-        char cand[4096];
-        if (n + 6 < sizeof(cand)) {
-            if (n == 0) { memcpy(cand, "curl", 5); }
-            else { memcpy(cand, p, n); memcpy(cand + n, "/curl", 6); }
-            struct stat st;
-            if (stat(cand, &st) == 0 && S_ISREG(st.st_mode) && access(cand, X_OK) == 0) { g_curl_found = true; return true; }
+        ssize_t n = recv(c->fd, tmp, sizeof tmp, 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return 0;
+        if (n < 0) {
+            if (errno == ECONNRESET || errno == EPIPE) { c->eof = 1; return -2; }
+            hc_fail(c, HCE_FAILED, "receive failed: %s", strerror(errno));
+            return -3;
         }
-        if (!e) break;
-        p = e + 1;
-    }
-    return false;
-}
-
-/* what the end of a curl run means (curl's exit codes) */
-static HuaVal http_curl_error(HuaVal url, int code, const char* errtext) {
-    char why[300];
-    why[0] = 0;
-    if (errtext) {   /* the last line of curl's message, without its "curl: (N) " start */
-        size_t n = strlen(errtext);
-        while (n > 0 && (errtext[n - 1] == '\n' || errtext[n - 1] == '\r' || errtext[n - 1] == ' ')) n--;
-        size_t st = n;
-        while (st > 0 && errtext[st - 1] != '\n') st--;
-        const char* ln = errtext + st;
-        size_t ll = n - st;
-        if (ll > 8 && strncmp(ln, "curl: (", 7) == 0) { const char* cp = (const char*)memchr(ln, ')', ll); if (cp && cp + 2 <= ln + ll) { ll -= (size_t)(cp + 2 - ln); ln = cp + 2; } }
-        if (ll >= sizeof(why)) ll = sizeof(why) - 1;
-        memcpy(why, ln, ll);
-        why[ll] = 0;
-    }
-    if (!why[0]) snprintf(why, sizeof(why), "curl exit code %d", code);
-    switch (code) {
-        case 1: case 3: return HTTP_BAD_URL(url);
-        case 5: case 6: case 7: return HTTP_UNREACHABLE(url, why);
-        case 28: return HTTP_TIMED_OUT(url);
-        case 35: case 51: case 53: case 54: case 58: case 59: case 60: case 64: case 66: case 77: case 80: case 82: case 83: case 90: case 91:
-            return HTTP_TLS(url, why);
-        default: return HTTP_FAILED(url, why);
+        if (n == 0) { c->eof = 1; if (!c->tls_open) c->eof_clean = 1; return -2; }
+        c->idle_deadline = rt_mono_ms() + HC_IDLE_MS;
+        if (!c->tls_open) { hc_buf_add(&c->rbuf, &c->rlen, &c->rcap, tmp, (size_t)n); return (int)n; }
+        HpCall hc; hua_hp_begin(&hc, "tls.feed");
+        int32_t rc = g_tls.feed(&hc, c->tls, (const uint8_t*)tmp, (int64_t)n);
+        HcTlsRes r; hc_tls_res(&hc, rc, &r);
+        if (rc != 0) { hc_tls_error(c, &r); return -3; }
+        size_t before = c->rlen;
+        for (;;) {
+            HpCall h2; hua_hp_begin(&h2, "tls.recv");
+            int32_t rc2 = g_tls.recv(&h2, c->tls, 16384);
+            size_t got = h2.data_n;
+            if (rc2 == 0 && got > 0) hc_buf_add(&c->rbuf, &c->rlen, &c->rcap, h2.data, got);
+            HcTlsRes r2; hc_tls_res(&h2, rc2, &r2);
+            if (rc2 != 0) { hc_tls_error(c, &r2); return -3; }
+            if (got == 0) break;
+        }
+        {   /* alerts and key updates the engine queued; and a close_notify from the peer */
+            HpCall h3; hua_hp_begin(&h3, "tls.state"); int64_t stt = 0;
+            int32_t rc3 = g_tls.state(&h3, c->tls, &stt);
+            HcTlsRes r3; hc_tls_res(&h3, rc3, &r3);
+            if (rc3 == 0 && stt == 2) { c->eof = 1; c->eof_clean = 1; }
+            if (hc_tls_take(c) != 0) return -3;
+        }
+        if (c->rlen > before) return (int)(c->rlen - before);
+        if (c->eof) return -2;
+        /* only handshake-level records: read again until the socket would block */
     }
 }
 
-static HuaVal http_curl_request(const char* mstr, HuaVal url, const char* body, size_t blen, HuaVal headers) {
-    const char* ustr = url.as.t;
-    if (!http_curl_available()) return HTTP_FAILED(url, HTTP_NO_CURL);
-    char tmpl[512];
-    char* bodyfile = NULL;
-    if (blen > 0) {   /* the body goes in a private temporary file: it may hold any byte */
-        const char* td = getenv("TMPDIR");
-        if (!td || !td[0] || strlen(td) > 400) td = "/tmp";
-        snprintf(tmpl, sizeof(tmpl), "%s/hua_http_XXXXXX", td);
-        int bfd = mkstemp(tmpl);
-        if (bfd < 0) return HTTP_FAILED(url, "cannot make a temporary file for the request body");
-        size_t off = 0;
-        while (off < blen) {
-            ssize_t w = write(bfd, body + off, blen - off);
-            if (w < 0 && errno == EINTR) continue;
-            if (w <= 0) break;
-            off += (size_t)w;
-        }
-        close(bfd);
-        if (off < blen) { unlink(tmpl); return HTTP_FAILED(url, "cannot write the request body to a temporary file"); }
-        bodyfile = tmpl;
+/* the handshake reads raw bytes and hands them to the engine (nothing is decrypted yet) */
+static int hc_read_more_hs(HttpC* c) {
+    char tmp[16384];
+    for (;;) {
+        ssize_t n = recv(c->fd, tmp, sizeof tmp, 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return 0;
+        if (n < 0) { if (errno == ECONNRESET || errno == EPIPE) return -2; hc_fail(c, HCE_FAILED, "receive failed: %s", strerror(errno)); return -3; }
+        if (n == 0) return -2;
+        c->idle_deadline = rt_mono_ms() + HC_IDLE_MS;
+        HpCall hc; hua_hp_begin(&hc, "tls.feed");
+        int32_t rc = g_tls.feed(&hc, c->tls, (const uint8_t*)tmp, (int64_t)n);
+        HcTlsRes r; hc_tls_res(&hc, rc, &r);
+        if (rc != 0) { hc_tls_error(c, &r); return -3; }
+        return (int)n;
     }
-    /* argv */
-    int cap_n = 24 + (headers.tag == HUA_MAP && headers.as.m ? (int)headers.as.m->len * 2 : 0);
-    char** av = (char**)xmalloc(sizeof(char*) * (size_t)cap_n);
-    char** own = (char**)xmalloc(sizeof(char*) * (size_t)cap_n);
-    int ac = 0, no = 0;
-    av[ac++] = (char*)"curl";
-    av[ac++] = (char*)"-sS";
-    av[ac++] = (char*)"--proto"; av[ac++] = (char*)"=http,https";
-    av[ac++] = (char*)"--connect-timeout"; av[ac++] = (char*)"10";
-    av[ac++] = (char*)"--speed-time"; av[ac++] = (char*)"30";
-    av[ac++] = (char*)"--speed-limit"; av[ac++] = (char*)"1";
-    av[ac++] = (char*)"-X"; av[ac++] = (char*)mstr;
-    if (headers.tag == HUA_MAP && headers.as.m) {
-        for (int64_t i = 0; i < headers.as.m->len; i++) {
-            HuaVal hk = hua_to_text(headers.as.m->entries[i].key);
-            HuaVal hv = hua_to_text(headers.as.m->entries[i].val);
-            if (hk.tag == HUA_TEXT && hk.as.t && hv.tag == HUA_TEXT && hv.as.t) {
-                SB hl = {0};
-                sb_str(&hl, hk.as.t); sb_str(&hl, ": "); sb_str(&hl, hv.as.t);
-                av[ac++] = (char*)"-H";
-                own[no] = xstrdup(hl.buf ? hl.buf : "");
-                av[ac++] = own[no++];
-                xfree(hl.buf);
+}
+
+/* ---- the request text */
+static void hc_build_request(HttpC* c, SB* out) {
+    char auth[300];
+    hc_authority(&c->t, auth, sizeof auth);
+    const char* m = c->method;
+    sb_str(out, m); sb_str(out, " ");
+    if (c->via_proxy && !c->tunnel) {
+        sb_str(out, "http://"); sb_str(out, auth);
+    }
+    sb_str(out, c->t.path);
+    sb_str(out, " HTTP/1.1\r\n");
+    if (!hc_has_header(c->hdrs, "Host")) { sb_str(out, "Host: "); sb_str(out, auth); sb_str(out, "\r\n"); }
+    if (!hc_has_header(c->hdrs, "User-Agent")) sb_str(out, "User-Agent: hooah-http/1\r\n");
+    if (!hc_has_header(c->hdrs, "Accept")) sb_str(out, "Accept: */*\r\n");
+    c->ask_gz = 0;
+    if (!c->stream && !hc_has_header(c->hdrs, "Accept-Encoding")) { sb_str(out, "Accept-Encoding: gzip\r\n"); c->ask_gz = 1; }
+    sb_str(out, "Connection: close\r\n");
+    if (c->t.userinfo && !hc_has_header(c->hdrs, "Authorization")) {
+        char* b = hc_b64(c->t.userinfo);
+        sb_str(out, "Authorization: Basic "); sb_str(out, b); sb_str(out, "\r\n");
+        xfree(b);
+    }
+    if (c->via_proxy && !c->tunnel && c->pauth && !hc_has_header(c->hdrs, "Proxy-Authorization")) {
+        sb_str(out, "Proxy-Authorization: "); sb_str(out, c->pauth); sb_str(out, "\r\n");
+    }
+    int has_body_m = c->blen > 0 || strcmp(m, "POST") == 0 || strcmp(m, "PUT") == 0 || strcmp(m, "PATCH") == 0;
+    if (c->blen > 0 && !hc_has_header(c->hdrs, "Content-Type")) sb_str(out, "Content-Type: application/x-www-form-urlencoded\r\n");
+    if (has_body_m) { char cl[64]; snprintf(cl, sizeof cl, "Content-Length: %zu\r\n", c->blen); sb_str(out, cl); }
+    char* uh = hc_drop_headers(c->hdrs, "content-length,connection,transfer-encoding,proxy-connection");
+    sb_str(out, uh);
+    xfree(uh);
+    sb_str(out, "\r\n");
+}
+
+/* ---- the answer */
+static char* hc_find(const char* b, size_t n, const char* pat) {
+    size_t pl = strlen(pat);
+    if (pl == 0 || n < pl) return NULL;
+    for (size_t i = 0; i + pl <= n; i++) if (b[i] == pat[0] && memcmp(b + i, pat, pl) == 0) return (char*)b + i;
+    return NULL;
+}
+
+static void hc_set_loc(HttpC* c, const char* v, size_t n) { xfree(c->loc); c->loc = (char*)xmalloc(n + 1); memcpy(c->loc, v, n); c->loc[n] = 0; }
+
+/* parse the response head at rbuf+rpos .. end (hl bytes incl. the blank line); 0 ok */
+static int hc_parse_head(HttpC* c, const char* h, size_t hl) {
+    const char* e = hc_find(h, hl, "\r\n");
+    if (!e || hl < 12 || strncmp(h, "HTTP/1.", 7) != 0 || h[8] != ' ') { hc_fail(c, HCE_FAILED, "the reply is not HTTP"); return -1; }
+    int st = 0;
+    for (int i = 9; i < 12; i++) { if (h[i] < '0' || h[i] > '9') { hc_fail(c, HCE_FAILED, "the reply has a bad status line"); return -1; } st = st * 10 + (h[i] - '0'); }
+    c->status = st; c->clen = -1; c->chunked = 0; c->gz = 0;
+    xfree(c->loc); c->loc = NULL;
+    const char* p = e + 2;
+    const char* end = h + hl;
+    while (p < end) {
+        const char* le = hc_find(p, (size_t)(end - p), "\r\n");
+        if (!le) le = end;
+        size_t ln = (size_t)(le - p);
+        const char* colon = (const char*)memchr(p, ':', ln);
+        if (colon && ln > 0) {
+            size_t nl = (size_t)(colon - p);
+            const char* v = colon + 1; size_t vl = ln - nl - 1;
+            while (vl > 0 && (*v == ' ' || *v == '\t')) { v++; vl--; }
+            while (vl > 0 && (v[vl - 1] == ' ' || v[vl - 1] == '\t')) vl--;
+            if (nl == 14 && hc_ieq_n(p, "content-length", 14)) {
+                int64_t cl = 0; int ok = vl > 0;
+                for (size_t i = 0; i < vl; i++) { if (v[i] < '0' || v[i] > '9' || cl > (int64_t)1 << 50) { ok = 0; break; } cl = cl * 10 + (v[i] - '0'); }
+                if (ok) c->clen = cl;
+            } else if (nl == 17 && hc_ieq_n(p, "transfer-encoding", 17)) {
+                if (vl >= 7 && hc_find(v, vl, "chunked")) c->chunked = 1;
+                else if (vl >= 7) { char* low = (char*)xmalloc(vl + 1); for (size_t i = 0; i < vl; i++) low[i] = (char)tolower((unsigned char)v[i]); low[vl] = 0; if (strstr(low, "chunked")) c->chunked = 1; xfree(low); }
+            } else if (nl == 16 && hc_ieq_n(p, "content-encoding", 16)) {
+                if ((vl == 4 && hc_ieq_n(v, "gzip", 4)) || (vl == 6 && hc_ieq_n(v, "x-gzip", 6))) c->gz = 1;
+            } else if (nl == 8 && hc_ieq_n(p, "location", 8)) {
+                hc_set_loc(c, v, vl > 8192 ? 8192 : vl);
             }
         }
+        p = le + 2;
     }
-    char dataarg[560];
-    if (bodyfile) {
-        snprintf(dataarg, sizeof(dataarg), "@%s", bodyfile);
-        av[ac++] = (char*)"--data-binary"; av[ac++] = dataarg;
+    return 0;
+}
+
+static void hc_set_state_done(HttpC* c) {
+    if (c->st != HCS_DONE) c->st = HCS_DONE;
+}
+
+/* a body byte run goes to its sink */
+static int hc_sink(HttpC* c, const char* d, size_t n) {
+    if (n == 0) return 0;
+    c->got += n;
+    if (c->got > HTTP_OUT_CAP) { hc_fail(c, HCE_FAILED, "the response is larger than 512 MB"); return -1; }
+    if (c->stream) { c->sink_put(c->sink, d, n); return 0; }
+    sb_append(&c->body_out, d, n);
+    return 0;
+}
+
+/* take body bytes out of rbuf; returns 1 when the body is complete, 0 when it needs more, -1 failed */
+static int hc_body_feed(HttpC* c) {
+    for (;;) {
+        size_t avail = c->rlen - c->rpos;
+        const char* b = c->rbuf + c->rpos;
+        if (c->nobody) return 1;
+        if (c->chunked) {
+            if (c->cst == 0) {   /* size line */
+                const char* le = hc_find(b, avail, "\r\n");
+                if (!le) { if (avail > 4096) { hc_fail(c, HCE_FAILED, "bad chunk size line"); return -1; } return 0; }
+                uint64_t sz = 0; int digits = 0;
+                for (const char* q = b; q < le && *q != ';' && *q != ' '; q++) {
+                    int hv = hc_hexv(*q);
+                    if (hv < 0 || sz > ((uint64_t)1 << 56)) { hc_fail(c, HCE_FAILED, "bad chunk size"); return -1; }
+                    sz = sz * 16 + (uint64_t)hv; digits++;
+                }
+                if (!digits) { hc_fail(c, HCE_FAILED, "bad chunk size"); return -1; }
+                c->rpos += (size_t)(le - b) + 2;
+                if (sz == 0) { c->cst = 3; } else { c->cleft = sz; c->cst = 1; }
+                continue;
+            }
+            if (c->cst == 1) {
+                if (avail == 0) return 0;
+                size_t take = avail < c->cleft ? avail : (size_t)c->cleft;
+                if (hc_sink(c, b, take) != 0) return -1;
+                c->rpos += take; c->cleft -= take;
+                if (c->cleft == 0) c->cst = 2;
+                continue;
+            }
+            if (c->cst == 2) {   /* the CRLF after the data */
+                if (avail < 2) return 0;
+                if (b[0] != '\r' || b[1] != '\n') { hc_fail(c, HCE_FAILED, "bad chunk end"); return -1; }
+                c->rpos += 2; c->cst = 0;
+                continue;
+            }
+            /* trailers: lines until an empty one */
+            const char* le = hc_find(b, avail, "\r\n");
+            if (!le) { if (avail > HC_HEAD_MAX) { hc_fail(c, HCE_FAILED, "trailers too large"); return -1; } return 0; }
+            size_t ln = (size_t)(le - b);
+            c->rpos += ln + 2;
+            if (ln == 0) return 1;
+            continue;
+        }
+        if (c->clen >= 0) {
+            uint64_t want = (uint64_t)c->clen - c->got;
+            if (want == 0) return 1;
+            if (avail == 0) return 0;
+            size_t take = avail < want ? avail : (size_t)want;
+            if (hc_sink(c, b, take) != 0) return -1;
+            c->rpos += take;
+            if ((uint64_t)c->clen == c->got) return 1;
+            continue;
+        }
+        /* until the peer closes */
+        if (avail == 0) return 0;
+        if (hc_sink(c, b, avail) != 0) return -1;
+        c->rpos += avail;
     }
-    av[ac++] = (char*)"-w"; av[ac++] = (char*)"\n%{http_code}";
-    av[ac++] = (char*)"--";
-    av[ac++] = (char*)ustr;
-    av[ac] = NULL;
-    int op[2], ep[2], xp[2];
+}
+
+/* ---- redirects */
+static char* hc_join_location(HttpC* c, const char* loc) {
+    char auth[300]; hc_authority(&c->t, auth, sizeof auth);
+    SB o = {0};
+    if (strncmp(loc, "http://", 7) == 0 || strncmp(loc, "https://", 8) == 0) { sb_str(&o, loc); return o.buf; }
+    sb_str(&o, c->t.scheme_https ? "https:" : "http:");
+    if (loc[0] == '/' && loc[1] == '/') { sb_str(&o, loc); return o.buf; }
+    sb_str(&o, "//"); sb_str(&o, auth);
+    if (loc[0] == '/') { sb_str(&o, loc); return o.buf; }
+    /* relative to the current path's folder */
+    const char* path = c->t.path;
+    const char* cut = path + strlen(path);
+    for (const char* q = path; *q; q++) if (*q == '?') { cut = q; break; }
+    const char* sl = cut;
+    while (sl > path && sl[-1] != '/') sl--;
+    sb_append(&o, path, (size_t)(sl - path));
+    sb_str(&o, loc);
+    return o.buf;
+}
+
+static int hc_start_hop(HttpC* c);
+
+/* the status is 301/302/303/307/308 with a Location: go there; 1 = went, 0 = not a redirect to follow, -1 = failed */
+static int hc_redirect(HttpC* c) {
+    int s = c->status;
+    if (!(s == 301 || s == 302 || s == 303 || s == 307 || s == 308) || !c->loc || !c->loc[0]) return 0;
+    if (c->nred >= HC_MAX_REDIRECTS) { hc_fail(c, HCE_FAILED, "too many redirects (more than %d)", HC_MAX_REDIRECTS); return -1; }
+    char* full = hc_join_location(c, c->loc);
+    HcTarget nt;
+    if (hc_parse_url(full, &nt) != 0) { hc_fail(c, HCE_FAILED, "the redirect goes to an address that is not http or https"); xfree(full); return -1; }
+    xfree(full);
+    int same = nt.scheme_https == c->t.scheme_https && nt.port == c->t.port && hc_ieq_n(nt.host, c->t.host, strlen(c->t.host) + 1);
+    if (!same) {
+        char* nh = hc_drop_headers(c->hdrs, "authorization,cookie,proxy-authorization");
+        xfree(c->hdrs); c->hdrs = nh;
+    }
+    if (s == 303 || ((s == 301 || s == 302) && strcmp(c->method, "POST") == 0)) {
+        if (strcmp(c->method, "HEAD") != 0) { xfree(c->method); c->method = xstrdup("GET"); }
+        xfree(c->body); c->body = NULL; c->blen = 0;
+        char* nh = hc_drop_headers(c->hdrs, "content-type,content-length");
+        xfree(c->hdrs); c->hdrs = nh;
+    }
+    hc_target_free(&c->t);
+    c->t = nt;
+    c->nred++;
+    hc_reset_conn(c);
+    c->got = 0; c->body_out.len = 0; if (c->body_out.buf) c->body_out.buf[0] = 0;
+    if (c->stream) c->sink_reset(c->sink);
+    return hc_start_hop(c) == 0 ? 1 : -1;
+}
+
+static int hc_start_hop(HttpC* c) {
+    hc_pick_proxy(c);
+    c->st = HCS_RESOLVE;
+    c->conn_deadline = rt_mono_ms() + HC_CONNECT_MS;
+    c->idle_deadline = c->conn_deadline;
+    c->cst = 0; c->cleft = 0; c->status = 0; c->nobody = 0;
+    return 0;
+}
+
+static HttpC* hc_new(const char* method, const char* url, const char* body, size_t blen, const char* hdrs, int stream, void* sink, void (*sink_put)(void*, const char*, size_t), void (*sink_reset)(void*)) {
+    HttpC* c = (HttpC*)xmalloc(sizeof *c);
+    memset(c, 0, sizeof *c);
+    c->fd = -1;
+    c->method = xstrdup(method);
+    c->url0 = xstrdup(url);
+    c->hdrs = xstrdup(hdrs ? hdrs : "");
+    if (blen) { c->body = (char*)xmalloc(blen + 1); memcpy(c->body, body, blen); c->body[blen] = 0; c->blen = blen; }
+    c->stream = stream; c->sink = sink; c->sink_put = sink_put; c->sink_reset = sink_reset;
+    if (hc_parse_url(url, &c->t) != 0) { hc_free(c); return NULL; }
+    hc_start_hop(c);
+    return c;
+}
+
+/* the wait the caller should do: ms until the next deadline (at least 0) */
+static int hc_wait_ms(HttpC* c) {
+    int64_t now = rt_mono_ms();
+    int64_t dl = (c->st == HCS_RESOLVE || c->st == HCS_TRY || c->st == HCS_CONNECTING) ? c->conn_deadline : c->idle_deadline;
+    int64_t left = dl - now;
+    if (left < 0) left = 0;
+    if (left > 1000) left = 1000;
+    return (int)left;
+}
+
+static int hc_deadline_hit(HttpC* c) {
+    int64_t now = rt_mono_ms();
+    if (c->st == HCS_RESOLVE || c->st == HCS_TRY || c->st == HCS_CONNECTING) return now >= c->conn_deadline;
+    if (c->st == HCS_DONE) return 0;
+    return now >= c->idle_deadline;
+}
+
+static void hc_note_connect_err(HttpC* c, int e) {
+    const char* host = c->via_proxy ? c->phost : c->t.host;
+    int port = c->via_proxy ? c->pport : c->t.port;
+    snprintf(c->lasterr, sizeof c->lasterr, "Failed to connect to %s port %d: %s", host, port, e == ECONNREFUSED ? "Connection refused" : strerror(e));
+}
+
+/* Do all the work that needs no waiting. Returns HCW_IN / HCW_OUT when it needs the socket, or -1 when the request is over
+   (c->failed says whether it worked). */
+static int hc_pump(HttpC* c) {
+    for (;;) {
+        if (c->failed) return -1;
+        if (hc_deadline_hit(c)) {
+            if (c->st == HCS_TRY || c->st == HCS_CONNECTING || c->st == HCS_RESOLVE) hc_fail(c, HCE_TIMEOUT, "connect timed out");
+            else hc_fail(c, HCE_TIMEOUT, "no data for 30 seconds");
+            return -1;
+        }
+        switch (c->st) {
+        case HCS_RESOLVE: {
+            const char* host = c->via_proxy ? c->phost : c->t.host;
+            int port = c->via_proxy ? c->pport : c->t.port;
+            char why[160];
+            if (ns_resolve(host, port, SOCK_STREAM, false, &c->ai0, why, sizeof why) != 0) {
+                hc_fail(c, HCE_UNREACH, "Could not resolve host: %s", host);
+                return -1;
+            }
+            c->ai = c->ai0;
+            c->st = HCS_TRY;
+            break;
+        }
+        case HCS_TRY: {
+            if (!c->ai) { hc_fail(c, HCE_UNREACH, "%s", c->lasterr[0] ? c->lasterr : "Failed to connect"); return -1; }
+            struct addrinfo* ai = c->ai;
+            c->ai = ai->ai_next;
+            int fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+            if (fd < 0) { hc_note_connect_err(c, errno); break; }
+            ns_tune(fd);
+#ifdef TCP_NODELAY
+            { int one = 1; setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (const char*)&one, sizeof one); }
+#endif
+            int r = connect(fd, ai->ai_addr, ai->ai_addrlen);
+            if (r == 0) { c->fd = fd; c->st = HCS_CONNECTED; break; }
+            if (errno == EINPROGRESS || errno == EINTR) { c->fd = fd; c->st = HCS_CONNECTING; break; }
+            hc_note_connect_err(c, errno);
+            close(fd);
+            break;
+        }
+        case HCS_CONNECTING: {
+            struct pollfd pf; pf.fd = c->fd; pf.events = POLLOUT; pf.revents = 0;
+            int pr = poll(&pf, 1, 0);
+            if (pr == 0) return HCW_OUT;
+            if (pr < 0) { if (errno == EINTR) break; hc_fail(c, HCE_FAILED, "poll failed: %s", strerror(errno)); return -1; }
+            int soerr = 0; socklen_t sl = sizeof soerr;
+            getsockopt(c->fd, SOL_SOCKET, SO_ERROR, &soerr, &sl);
+            if (soerr == 0) { c->st = HCS_CONNECTED; break; }
+            hc_note_connect_err(c, soerr);
+            hc_close_sock(c);
+            c->st = HCS_TRY;
+            break;
+        }
+        case HCS_CONNECTED: {
+            if (c->ai0) { freeaddrinfo(c->ai0); c->ai0 = NULL; c->ai = NULL; }
+            c->idle_deadline = rt_mono_ms() + HC_IDLE_MS;
+            if (c->tunnel) {
+                char auth[300]; snprintf(auth, sizeof auth, "%s%s%s:%d", hc_is_ip6(c->t.host) ? "[" : "", c->t.host, hc_is_ip6(c->t.host) ? "]" : "", c->t.port);
+                SB q = {0};
+                sb_str(&q, "CONNECT "); sb_str(&q, auth); sb_str(&q, " HTTP/1.1\r\nHost: "); sb_str(&q, auth); sb_str(&q, "\r\n");
+                if (c->pauth) { sb_str(&q, "Proxy-Authorization: "); sb_str(&q, c->pauth); sb_str(&q, "\r\n"); }
+                sb_str(&q, "\r\n");
+                hc_buf_add(&c->wbuf, &c->wlen, &c->wcap, q.buf, q.len);
+                xfree(q.buf);
+                c->st = HCS_PROXY;
+            } else if (c->t.scheme_https) c->st = HCS_TLS_INIT;
+            else c->st = HCS_SEND;
+            break;
+        }
+        case HCS_PROXY: {
+            int f = hc_flush(c);
+            if (f == HCW_OUT) return HCW_OUT;
+            if (f < 0) { hc_fail(c, HCE_FAILED, "cannot talk to the proxy"); return -1; }
+            const char* b = c->rbuf + c->rpos; size_t av = c->rlen - c->rpos;
+            const char* he = hc_find(b, av, "\r\n\r\n");
+            if (!he) {
+                if (av > HC_HEAD_MAX) { hc_fail(c, HCE_FAILED, "the proxy's answer is too large"); return -1; }
+                int rr = hc_read_more(c);
+                if (rr == 0) return HCW_IN;
+                if (rr == -2) { hc_fail(c, HCE_FAILED, "the proxy closed the connection"); return -1; }
+                if (rr < 0) return -1;
+                break;
+            }
+            int code = (av >= 12 && strncmp(b, "HTTP/1.", 7) == 0) ? atoi(b + 9) : 0;
+            if (code < 200 || code > 299) { hc_fail(c, HCE_FAILED, "the proxy refused the connection (CONNECT answered %d)", code); return -1; }
+            c->rpos += (size_t)(he - b) + 4;
+            c->rlen = c->rpos = 0;
+            c->st = HCS_TLS_INIT;
+            break;
+        }
+        case HCS_TLS_INIT: {
+            if (!g_tls_on || !g_tls_roots || g_tls_roots->tag != HUA_BYTES || !g_tls_roots->as.y) { hc_fail(c, HCE_FAILED, HC_NO_TLS); return -1; }
+            /* trusted roots: the bundled set, plus the PEM file named by SSL_CERT_FILE when that is set (the usual way to add a private CA) */
+            const uint8_t* roots = g_tls_roots->as.y->data; size_t rootn = (size_t)g_tls_roots->as.y->len;
+            char* extra = NULL;
+            const char* cf = getenv("SSL_CERT_FILE");
+            if (cf && cf[0]) {
+                FILE* cfh = fopen(cf, "rb");
+                if (!cfh) { hc_fail(c, HCE_FAILED, "SSL_CERT_FILE names a file that cannot be read"); return -1; }
+                SB eb = {0};
+                char tmpb[8192]; size_t got;
+                while ((got = fread(tmpb, 1, sizeof tmpb, cfh)) > 0 && eb.len < 4u * 1024 * 1024) sb_append(&eb, tmpb, got);
+                fclose(cfh);
+                sb_append(&eb, "\n", 1);
+                sb_append(&eb, (const char*)roots, rootn);
+                extra = eb.buf; roots = (const uint8_t*)eb.buf; rootn = eb.len;
+            }
+            HpCall hc; hua_hp_begin(&hc, "tls.new_client");
+            void* sess = NULL;
+            int32_t rc = g_tls.new_client(&hc, c->t.host, (int64_t)strlen(c->t.host), roots, (int64_t)rootn, 0, &sess);
+            xfree(extra);
+            HcTlsRes r; hc_tls_res(&hc, rc, &r);
+            if (rc != 0) { hc_fail(c, HCE_FAILED, "TLS: %s", r.msg[0] ? r.msg : "cannot start"); return -1; }
+            c->tls = sess;
+            c->st = HCS_TLS_HS;
+            break;
+        }
+        case HCS_TLS_HS: {
+            HpCall hc; hua_hp_begin(&hc, "tls.step");
+            int64_t need = 0;
+            int32_t rc = g_tls.step(&hc, c->tls, &need);
+            HcTlsRes r; hc_tls_res(&hc, rc, &r);
+            if (hc_tls_take(c) != 0) { /* flush what we can, then report */ }
+            if (rc != 0) { (void)hc_flush(c); hc_tls_error(c, &r); return -1; }
+            int f = hc_flush(c);
+            if (f < 0) { hc_fail(c, HCE_FAILED, "the connection closed during the TLS handshake"); return -1; }
+            if (need == 0) { c->tls_open = 1; if (f == HCW_OUT) return HCW_OUT; c->st = HCS_SEND; break; }
+            if (f == HCW_OUT) return HCW_OUT;
+            int rr = hc_read_more_hs(c);
+            if (rr == 0) return HCW_IN;
+            if (rr == -2) { hc_fail(c, HCE_FAILED, "the server closed the connection during the TLS handshake"); return -1; }
+            if (rr < 0) return -1;
+            break;
+        }
+        case HCS_SEND: {
+            if (!c->req_queued) {
+                SB q = {0};
+                hc_build_request(c, &q);
+                int ok = hc_queue(c, q.buf, q.len);
+                xfree(q.buf);
+                if (ok != 0) return -1;
+                if (c->blen && hc_queue(c, c->body, c->blen) != 0) return -1;
+                c->req_queued = 1;
+            }
+            int f = hc_flush(c);
+            if (f == HCW_OUT) return HCW_OUT;
+            c->st = HCS_HEAD;
+            break;
+        }
+        case HCS_HEAD: {
+            const char* b = c->rbuf + c->rpos; size_t av = c->rlen - c->rpos;
+            const char* he = hc_find(b, av, "\r\n\r\n");
+            if (!he) {
+                if (av > HC_HEAD_MAX) { hc_fail(c, HCE_FAILED, "the reply head is too large"); return -1; }
+                int rr = hc_read_more(c);
+                if (rr == 0) return HCW_IN;
+                if (rr == -2) { hc_fail(c, HCE_FAILED, c->wfail ? "the server closed the connection while the request was being sent" : "the server closed the connection without an answer"); return -1; }
+                if (rr < 0) return -1;
+                break;
+            }
+            size_t hl = (size_t)(he - b) + 4;
+            if (hc_parse_head(c, b, hl) != 0) return -1;
+            c->rpos += hl;
+            if (c->status >= 100 && c->status < 200 && c->status != 101) break;   /* interim answer: read the next head */
+            int red = hc_redirect(c);
+            if (red < 0) return -1;
+            if (red > 0) break;
+            c->nobody = strcmp(c->method, "HEAD") == 0 || c->status == 204 || c->status == 304 || c->status == 101;
+            c->until_close = !c->chunked && c->clen < 0;
+            c->got = 0;
+            c->st = HCS_BODY;
+            break;
+        }
+        case HCS_BODY: {
+            int d = hc_body_feed(c);
+            if (d < 0) return -1;
+            if (d > 0) { c->st = HCS_DONE; break; }
+            if (c->rpos == c->rlen) { c->rpos = c->rlen = 0; }
+            int rr = hc_read_more(c);
+            if (rr > 0) break;
+            if (rr == 0) return HCW_IN;
+            if (rr == -2) {
+                if (c->until_close && !c->chunked) {
+                    if (c->tls_open && !c->eof_clean) { hc_fail(c, HCE_FAILED, "the connection ended without a TLS close_notify (the body may be cut off)"); return -1; }
+                    (void)hc_body_feed(c);
+                    c->st = HCS_DONE; break;
+                }
+                if (c->chunked) hc_fail(c, HCE_FAILED, "transfer closed before the last chunk");
+                else hc_fail(c, HCE_FAILED, "transfer closed with %llu bytes remaining to read", (unsigned long long)((uint64_t)c->clen - c->got));
+                return -1;
+            }
+            return -1;
+        }
+        case HCS_DONE:
+        default:
+            return -1;
+        }
+    }
+}
+
+/* the answer is complete: say goodbye to the peer, release the connection */
+static void hc_finish_conn(HttpC* c) {
+    if (c->tls && c->tls_open) {
+        HpCall hc; hua_hp_begin(&hc, "tls.shutdown");
+        int32_t rc = g_tls.shutdown(&hc, c->tls);
+        HcTlsRes r; hc_tls_res(&hc, rc, &r);
+        (void)hc_tls_take(c);
+        if (c->fd >= 0) (void)hc_flush(c);
+    }
+    hc_reset_conn(c);
+}
+
+/* the request headers as "Name: value\r\n" lines; -1 when a name or value could add a header line of its own */
+static int hc_headers_text(HuaVal headers, SB* out) {
+    if (headers.tag != HUA_MAP || !headers.as.m) return 0;
+    for (int64_t i = 0; i < headers.as.m->len; i++) {
+        HuaVal hk = hua_to_text(headers.as.m->entries[i].key);
+        HuaVal hv = hua_to_text(headers.as.m->entries[i].val);
+        if (hk.tag == HUA_TEXT && hk.as.t && hv.tag == HUA_TEXT && hv.as.t) {
+            if (!hk.as.t[0] || strpbrk(hk.as.t, "\r\n:") || strpbrk(hv.as.t, "\r\n")) return -1;
+            sb_str(out, hk.as.t); sb_str(out, ": "); sb_str(out, hv.as.t); sb_str(out, "\r\n");
+        }
+    }
+    return 0;
+}
+
+static HuaVal hc_error_val(HttpC* c, HuaVal url) {
+    switch (c->ekind) {
+        case HCE_BADURL: return HTTP_BAD_URL(url);
+        case HCE_UNREACH: return HTTP_UNREACHABLE(url, c->ewhy);
+        case HCE_TIMEOUT: return HTTP_TIMED_OUT(url);
+        case HCE_TLS: return HTTP_TLS(url, c->ewhy);
+        default: return HTTP_FAILED(url, c->ewhy);
+    }
+}
+
+static HuaVal http_native_request(const char* mstr, HuaVal url, const char* body, size_t blen, HuaVal headers) {
+    SB hb = {0};
+    if (hc_headers_text(headers, &hb) != 0) { xfree(hb.buf); return HTTP_FAILED(url, "a header name or value holds a line break or a colon"); }
+    for (const char* q = mstr; *q; q++) if (!(isalnum((unsigned char)*q) || *q == '-' || *q == '_')) { xfree(hb.buf); return HTTP_FAILED(url, "the method is not a valid HTTP method"); }
+    HttpC* c = hc_new(mstr, url.as.t, body, blen, hb.buf, 0, NULL, NULL, NULL);
+    xfree(hb.buf);
+    if (!c) return HTTP_BAD_URL(url);
+    for (;;) {
+        int w = hc_pump(c);
+        if (w < 0) break;
+        struct pollfd pf; pf.fd = c->fd; pf.events = (w == HCW_OUT) ? POLLOUT : POLLIN; pf.revents = 0;
+        if (c->tls_open && w == HCW_OUT) pf.events = POLLOUT;
+        int pr = poll(&pf, 1, hc_wait_ms(c));
+        (void)pr;
+    }
     HuaVal result;
-    bool started = false;
-    int status_code = 0;
-    SB out = {0}, errb = {0};
-    if (pipe(op) != 0) { result = HTTP_FAILED(url, "cannot start curl (no pipe)"); goto done; }
-    if (pipe(ep) != 0) { close(op[0]); close(op[1]); result = HTTP_FAILED(url, "cannot start curl (no pipe)"); goto done; }
-    if (pipe(xp) != 0) { close(op[0]); close(op[1]); close(ep[0]); close(ep[1]); result = HTTP_FAILED(url, "cannot start curl (no pipe)"); goto done; }
-    fcntl(xp[1], F_SETFD, FD_CLOEXEC);
-    pid_t pid = fork();
-    if (pid < 0) {
-        close(op[0]); close(op[1]); close(ep[0]); close(ep[1]); close(xp[0]); close(xp[1]);
-        result = HTTP_FAILED(url, "cannot start curl"); goto done;
-    }
-    if (pid == 0) {
-        int dn = open("/dev/null", O_RDONLY);
-        if (dn >= 0) { dup2(dn, 0); if (dn > 2) close(dn); }
-        dup2(op[1], 1); dup2(ep[1], 2);
-        close(op[0]); close(op[1]); close(ep[0]); close(ep[1]); close(xp[0]);
-        execvp("curl", av);
-        { char c = 1; if (write(xp[1], &c, 1) < 0) {} }
-        _exit(127);
-    }
-    started = true;
-    close(op[1]); close(ep[1]); close(xp[1]);
-    {
-        char c;
-        ssize_t er;
-        do { er = read(xp[0], &c, 1); } while (er < 0 && errno == EINTR);
-        close(xp[0]);
-        if (er > 0) {   /* curl could not be run after all */
-            int st0; while (waitpid(pid, &st0, 0) < 0 && errno == EINTR) {}
-            close(op[0]); close(ep[0]);
-            result = HTTP_FAILED(url, HTTP_NO_CURL); goto done;
-        }
-    }
-    {
-        bool oo = true, eo = true, too_big = false;
-        while ((oo || eo) && !too_big) {
-            struct pollfd pf[2];
-            int np = 0, io = -1, ie = -1;
-            if (oo) { pf[np].fd = op[0]; pf[np].events = POLLIN; pf[np].revents = 0; io = np++; }
-            if (eo) { pf[np].fd = ep[0]; pf[np].events = POLLIN; pf[np].revents = 0; ie = np++; }
-            int pr = poll(pf, (nfds_t)np, -1);
-            if (pr < 0) { if (errno == EINTR) continue; break; }
-            char buf[16384];
-            if (io >= 0 && (pf[io].revents & (POLLIN | POLLHUP | POLLERR))) {
-                ssize_t got = read(op[0], buf, sizeof(buf));
-                if (got > 0) { if (out.len + (size_t)got > HTTP_OUT_CAP) too_big = true; else sb_append(&out, buf, (size_t)got); }
-                else if (got == 0 || (errno != EINTR && errno != EAGAIN)) oo = false;
-            }
-            if (ie >= 0 && (pf[ie].revents & (POLLIN | POLLHUP | POLLERR))) {
-                ssize_t got = read(ep[0], buf, sizeof(buf));
-                if (got > 0) { if (errb.len < 8192) sb_append(&errb, buf, (size_t)got); }
-                else if (got == 0 || (errno != EINTR && errno != EAGAIN)) eo = false;
-            }
-        }
-        close(op[0]); close(ep[0]);
-        if (too_big) kill(pid, SIGKILL);
-        int st = 0;
-        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
-        if (too_big) { result = HTTP_FAILED(url, "the response is larger than 512 MB"); goto done; }
-        int rc = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
-        if (rc != 0) { result = http_curl_error(url, rc, errb.buf); goto done; }
-    }
-    {   /* the body, then "\n" and the status code */
-        size_t nl = out.len;
-        while (nl > 0 && out.buf[nl - 1] != '\n') nl--;
-        if (nl == 0) { result = HTTP_FAILED(url, "curl gave no status code"); goto done; }
-        status_code = (int)strtol(out.buf + nl, NULL, 10);
-        result = hua_pass(make_http_response(status_code, out.buf, nl - 1));
-    }
-done:
-    (void)started;
-    if (bodyfile) unlink(bodyfile);
-    for (int i = 0; i < no; i++) xfree(own[i]);
-    xfree(own); xfree(av);
-    xfree(out.buf); xfree(errb.buf);
+    if (c->failed) { result = hc_error_val(c, url); hc_free(c); return result; }
+    hc_finish_conn(c);
+    const char* bp = c->body_out.buf ? c->body_out.buf : "";
+    size_t bl = c->body_out.len;
+    if (c->gz && c->ask_gz && bl > 0) {
+        HuaVal un = hua_gzip_unpack(hua_bytes_n(bp, bl), hua_int((int64_t)HTTP_OUT_CAP));
+        if (un.tag == HUA_RES && un.as.res.ok) {
+            HuaVal ub = *un.as.res.val;
+            result = hua_pass(make_http_response(c->status, (const char*)ub.as.y->data, (size_t)ub.as.y->len));
+        } else result = HTTP_FAILED(url, "the gzip-compressed reply could not be unpacked");
+    } else result = hua_pass(make_http_response(c->status, bp, bl));
+    hc_free(c);
     return result;
 }
+#endif
+
+#ifdef _WIN32
+/* Windows uses WinHTTP and its own certificate store: the TLS engine is not used for http. */
+void hua_http_tls_install(const HuaTlsFns* f, const HuaVal* roots) { (void)f; (void)roots; }
 #endif
 
 HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVal headers) {
@@ -12346,7 +13105,7 @@ HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaV
     xfree(resp.buf);
     return res;
 #else
-    return http_curl_request(mstr, url, bptr, blen, headers);
+    return http_native_request(mstr, url, bptr, blen, headers);
 #endif
 }
 
@@ -12385,8 +13144,7 @@ typedef struct {
 #ifdef _WIN32
     HANDLE th;
 #else
-    FILE* fp;
-    int fd;
+    void* hc;                  /* the HttpC client of this stream (see the http client above) */
 #endif
 } RtStream;
 
@@ -12422,6 +13180,9 @@ static void rt_stream_put(RtStream* s, const char* d, size_t n) {
 }
 
 static void rt_stream_free(RtStream* s) {
+#ifndef _WIN32
+    if (s->hc) { hc_free((HttpC*)s->hc); s->hc = NULL; }
+#endif
     free(s->buf); free(s->method); free(s->url); free(s->body); free(s->hdrs);
     s->buf = NULL; s->method = s->url = s->body = s->hdrs = NULL;
     s->len = s->cap = 0;
@@ -12537,29 +13298,19 @@ static DWORD WINAPI rt_stream_worker(LPVOID arg) {
     return 0;
 }
 #else
-/* Elsewhere a non-blocking curl pipe is read a little each time the loop asks. The status line
-   comes last ("\n<code>"), so the last few bytes are held back until the pipe ends. */
+/* Elsewhere the client of http_native_request is pumped a little each time the loop asks: it never waits (the sockets are
+   non-blocking), so the program's own loop keeps running. */
+static void hc_sink_put(void* sp, const char* d, size_t n) { rt_stream_put((RtStream*)sp, d, n); }
+static void hc_sink_reset(void* sp) { RtStream* r = (RtStream*)sp; r->len = 0; if (r->buf) r->buf[0] = '\0'; }
+
 static void rt_stream_pump(RtStream* s) {
-    if (s->state != 0 || !s->fp) return;
-    char tmp[4096];
-    for (;;) {
-        ssize_t n = read(s->fd, tmp, sizeof(tmp));
-        if (n > 0) { rt_stream_put(s, tmp, (size_t)n); continue; }
-        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
-        if (n < 0 && errno == EINTR) continue;
-        break;
-    }
-    int st = pclose(s->fp);
-    s->fp = NULL;
-    if (s->len > 0) {
-        while (s->len > 0 && (s->buf[s->len - 1] == '\n' || s->buf[s->len - 1] == '\r')) s->len--;
-        s->buf[s->len] = '\0';
-        char* nl = strrchr(s->buf, '\n');
-        if (nl) { s->status = strtol(nl + 1, NULL, 10); s->len = (size_t)(nl - s->buf); s->buf[s->len] = '\0'; }
-        else { s->status = strtol(s->buf, NULL, 10); s->len = 0; s->buf[0] = '\0'; }
-    }
-    if (WIFEXITED(st) && WEXITSTATUS(st) != 0) { strcpy(s->err, "request failed"); s->state = 2; }
-    else s->state = 1;
+    if (s->state != 0 || !s->hc) return;
+    HttpC* c = (HttpC*)s->hc;
+    if (hc_pump(c) >= 0) return;
+    if (c->failed) { snprintf(s->err, sizeof(s->err), "%s", c->ewhy); s->state = 2; }
+    else { hc_finish_conn(c); s->status = c->status; s->state = 1; }
+    hc_free(c);
+    s->hc = NULL;
 }
 #endif
 
@@ -12608,36 +13359,18 @@ HuaVal hua_http_stream(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVa
     CloseHandle(s->th);
     s->th = NULL;
 #else
-    if (!http_curl_available()) {   /* the stream fails at once: state() says why */
-        snprintf(s->err, sizeof(s->err), "curl is needed for http and was not found; install curl");
-        s->used = 1; s->state = 2;
-        return hua_int(slot + 1);
-    }
-    SB cmd = {0};
-    sb_str(&cmd, "curl -sS -N -w '\\n%{http_code}' -X ");
-    sb_sh_quote(&cmd, mstr);
-    if (s->hdrs[0]) {
-        const char* p = s->hdrs;
-        while (*p) {
-            const char* e = strstr(p, "\r\n");
-            size_t n = e ? (size_t)(e - p) : strlen(p);
-            char* line = (char*)malloc(n + 1);
-            memcpy(line, p, n); line[n] = '\0';
-            sb_str(&cmd, " -H ");
-            sb_sh_quote(&cmd, line);
-            free(line);
-            p += n + (e ? 2 : 0);
+    {
+        SB hb2 = {0};
+        HttpC* c = NULL;
+        s->used = 1;
+        if (hc_headers_text(headers, &hb2) != 0) { snprintf(s->err, sizeof(s->err), "a header name or value holds a line break or a colon"); s->state = 2; }
+        else {
+            c = hc_new(mstr, ustr, bstr, strlen(bstr), hb2.buf, 1, s, hc_sink_put, hc_sink_reset);
+            if (!c) { snprintf(s->err, sizeof(s->err), "the url is not valid"); s->state = 2; }
+            else s->hc = c;
         }
+        xfree(hb2.buf);
     }
-    if (bstr[0]) { sb_str(&cmd, " --data-raw "); sb_sh_quote(&cmd, bstr); }
-    sb_str(&cmd, " --proto =http,https -- ");
-    sb_sh_quote(&cmd, ustr);
-    s->fp = popen(cmd.buf, "r");
-    xfree(cmd.buf);
-    if (!s->fp) { rt_stream_free(s); return hua_int(0); }
-    s->fd = fileno(s->fp);
-    fcntl(s->fd, F_SETFL, fcntl(s->fd, F_GETFL, 0) | O_NONBLOCK);
-    s->used = 1;
 #endif
     return hua_int(slot + 1);
 }
@@ -12661,7 +13394,7 @@ HuaVal hua_http_read(HuaVal cap, HuaVal id) {
     return out;
 #else
     rt_stream_pump(s);
-    size_t hold = (s->state == 0) ? 5 : 0;
+    size_t hold = 0;
     size_t give = s->len > hold ? s->len - hold : 0;
     char* tmp = (char*)malloc(give + 1);
     memcpy(tmp, s->buf ? s->buf : "", give);
@@ -12697,7 +13430,6 @@ HuaVal hua_http_close(HuaVal cap, HuaVal id) {
     else { s->cancel = 1; s->orphan = 1; }
     LeaveCriticalSection(RT_CS(s));
 #else
-    if (s->fp) { pclose(s->fp); s->fp = NULL; }
     rt_stream_free(s);
 #endif
     return hua_nothing();

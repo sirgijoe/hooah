@@ -49,13 +49,21 @@
       "version": "0.1.0",
       "manifest": "sha256:0de4c3a9afc04abf0f19aebe07636866fe79d2e45678c017b93398c0eb326b82"
     },
+    "postgres": {
+      "version": "0.1.0",
+      "manifest": "sha256:a5615ab18a78ace280daf7c4dddbce59f58a5fbb115536c2461cd0078a459224"
+    },
+    "smtp": {
+      "version": "0.1.0",
+      "manifest": "sha256:f65bf6e3d66e780bee2fe3b2b05ffb22315262bfda9b7e5e190d95c967433a9c"
+    },
     "sqlite": {
       "version": "0.1.0",
       "manifest": "sha256:7b27f1eeabed98ccab1ee5dd595ec803fd52109c610fa506b400f95dca4a1614"
     },
     "tls": {
       "version": "0.1.0",
-      "manifest": "sha256:cd07d39930e821d29459c9986f9f08537f3635cf49288b57df2bf11c6831cd8e"
+      "manifest": "sha256:67eaf470a9c7f7a900d2fdb6ac30350ec85a48f1a4e31905ec0476813368f25e"
     },
     "toml": {
       "version": "0.1.0",
@@ -72,6 +80,10 @@
     "uuid": {
       "version": "0.1.0",
       "manifest": "sha256:106619e658f5490821f2c1d8de7eb9357ee88baa6e4e1b18f4f7fc28eedfc6b2"
+    },
+    "websocket": {
+      "version": "0.1.0",
+      "manifest": "sha256:5f65ea7dc57ad727d1680b0627ddb5f1f13904568efc3443129accb44f8b9891"
     },
     "xml": {
       "version": "0.1.0",

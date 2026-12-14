@@ -226,6 +226,26 @@ rule start_client(n net.Net, host Text, port Int, o Options) Conn fails Error
     end
 end
 
+// Start a TLS client session on a TCP connection that is already open (`id`, for STARTTLS-style protocols) for the server named `host`.
+// Nothing is sent yet: run `advance` until it says true (or `finish_client`). On a failure the socket is left to you.
+rule wrap_client(n net.Net, id Int, host Text, o Options) Conn fails Error
+    if host == ""
+        return Fail(Resolve("the host name is empty"))
+    end
+    when tls_raw.new_client(host, o.roots, o.insecure)
+        Fail(e) => Fail(_err(e))
+        Pass(s) => Pass(Conn(id, s, host, false))
+    end
+end
+
+// Start a TLS server session on an accepted TCP connection (`id`) with this certificate chain and private key (PEM). Run `advance` next.
+rule wrap_server(n net.Net, id Int, cert Bytes, key Bytes) Conn fails Error
+    when tls_raw.new_server(cert, key)
+        Fail(e) => Fail(_err(e))
+        Pass(s) => Pass(Conn(id, s, "", false))
+    end
+end
+
 // Do as much of the handshake as the bytes on hand allow. True when it is finished. With `ms` above 0 or below 0 it waits for the peer
 // (`Timeout` if nothing came); with 0 it never waits and gives false when it needs the peer.
 rule advance(n net.Net, c Conn, ms Int) Bool fails Error

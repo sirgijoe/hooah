@@ -1026,6 +1026,33 @@ rule _write_native(files fs.Files, bundle ast.ModuleBundle, st LoadState, out_pa
     Pass("")
 end
 
+// Load the program, with the shipped `tls` plugin first when `with_tls` (the entry module stays last).
+rule _load_program(base fs.Read, shipped fs.Read, root Text, base_dir Text, entry_name Text, in_path Text, with_tls Bool) LoadState
+    st = LoadState(ast.ModuleBundle([ast.LoadedModule](), [Text]()), [Text](), [Text](), [Manifest](), [Text](), [Text](), root, base_dir, [NativePlugin](), {Text: [Bytes]}())
+    if with_tls
+        st = _load_plugin(base, shipped, "tls", true, st)
+    end
+    st = _load_module(base, shipped, "entry", entry_name, "", st)
+    st.bundle.modules = _strip_plugin_tests(st.bundle.modules, in_path)
+    st
+end
+
+// Should the program be loaded again with the `tls` plugin? Not on Windows (WinHTTP does https), not when the program already has a `tls`
+// of its own or the plugin, not when the shipped plugin is not there, and only when the checked program may call https through `sys.http`.
+rule _tls_wanted(is_windows Bool, base fs.Read, shipped fs.Read, st LoadState, bundle ast.ModuleBundle) Bool
+    if is_windows
+        return false
+    end
+    when _manifest_of(st, "tls")
+        Hold(_) => return false
+        Absent => _ = 0
+    end
+    if base.exists("tls.hua") or base.exists("plugins/tls/plugin.json") or not shipped.exists("tls/plugin.json")
+        return false
+    end
+    codegen.http_tls_needed(bundle)
+end
+
 rule _version(out io.Out) fails Text
     out.print(f"hua {HUA_VERSION}")
 end
@@ -1062,28 +1089,45 @@ rule main(sys) fails Text
     end
     entry_name = path.name(in_path)
     root = plugin_root(sys.env("HUA_PLUGIN_ROOT"), sys.app_dir())
-    st = LoadState(ast.ModuleBundle([ast.LoadedModule](), [Text]()), [Text](), [Text](), [Manifest](), [Text](), [Text](), root, base_dir, [NativePlugin](), {Text: [Bytes]}())
-    st = _load_module(sys.files.read_only(base_dir), sys.files.read_only(root), "entry", entry_name, "", st)
-    st.bundle.modules = _strip_plugin_tests(st.bundle.modules, in_path)
-    each pe from _plugin_errors(st.bundle.modules, st.manifests)
-        st.bundle.errors.add(pe)
-    end
-    each wn from st.warnings
-        sys.warn(wn)
-    end
-    if st.bundle.errors.len > 0
-        each err from st.bundle.errors
-            sys.warn(err)
+    is_windows = sys.env("OS").or("") == "Windows_NT"
+    base_files = sys.files.read_only(base_dir)
+    root_files = sys.files.read_only(root)
+    // Finish-plan G1: a program that may open an https:// address through `sys.http` on Linux or macOS is loaded a second time with the shipped
+    // `tls` plugin in front (the core http client takes its TLS engine from it); a program with only plain http:// urls is not.
+    with_tls = false
+    shown = 0
+    st = _load_program(base_files, root_files, root, base_dir, entry_name, in_path, with_tls)
+    bundle = ast.ModuleBundle([ast.LoadedModule](), [Text]())
+    pass_no = 0
+    while pass_no < 2
+        pass_no += 1
+        if pass_no > 1
+            st = _load_program(base_files, root_files, root, base_dir, entry_name, in_path, with_tls)
         end
-        return Fail(f"{st.bundle.errors.len} error(s)")
-    end
-
-    bundle = checker.check_bundle_mode(st.bundle, mode)
-    if bundle.errors.len > 0
-        each err from bundle.errors
-            sys.warn(err)
+        each pe from _plugin_errors(st.bundle.modules, st.manifests)
+            st.bundle.errors.add(pe)
         end
-        return Fail(f"{bundle.errors.len} error(s)")
+        each wi from shown..st.warnings.len
+            sys.warn(st.warnings[wi])
+        end
+        shown = st.warnings.len
+        if st.bundle.errors.len > 0
+            each err from st.bundle.errors
+                sys.warn(err)
+            end
+            return Fail(f"{st.bundle.errors.len} error(s)")
+        end
+        bundle = checker.check_bundle_mode(st.bundle, mode)
+        if bundle.errors.len > 0
+            each err from bundle.errors
+                sys.warn(err)
+            end
+            return Fail(f"{bundle.errors.len} error(s)")
+        end
+        if with_tls or not _tls_wanted(is_windows, base_files, root_files, st, bundle)
+            break
+        end
+        with_tls = true
     end
 
     c_src = codegen.emit_bundle_c(bundle, mode)

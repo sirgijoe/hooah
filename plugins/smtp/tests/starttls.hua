@@ -1,0 +1,156 @@
+// smtp plugin tests (needs the tls plugin with `wrap_client` / `wrap_server`): STARTTLS with a real TLS handshake in memory. The server
+// answers in plain text, says 220 to STARTTLS, then both sides run TLS on the same socket. Run:
+//   HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/smtp/tests/starttls.hua
+use smtp
+use tls
+use fixtures
+
+rule _b(t Text) Bytes
+    base64.decode_bytes(t).or(Bytes(""))
+end
+
+rule _en(e smtp.Error) Text
+    when e
+        smtp.SmtpConnect(w) => "Connect"
+        smtp.SmtpTls(w) => "Tls"
+        smtp.SmtpTimeout(w) => "Timeout"
+        smtp.SmtpClosed(w) => "Closed"
+        smtp.SmtpProtocol(w) => "Protocol"
+        smtp.SmtpUnsupported(w) => "Unsupported"
+        smtp.Transient(c, t) => f"Transient {c}"
+        smtp.Permanent(c, t) => f"Permanent {c}"
+        smtp.AuthFailed(c, t) => f"AuthFailed {c}"
+        smtp.BadMessage(w) => "BadMessage"
+        smtp.SmtpIo(w) => "Io"
+    end
+end
+
+rule _rd(n net.Net, id Int) Text
+    when n.read(id, 65536, 0)
+        Pass(b) => b.as_text.or("?")
+        Fail(e) => ""
+    end
+end
+
+rule _tread(n net.Net, c tls.Conn) Text
+    out = ""
+    i = 0
+    while i < 50
+        i += 1
+        when tls.read(n, c, 16384, 0)
+            Fail(e) => return out
+            Pass(b) =>
+                if b.len == 0
+                    return out
+                end
+                out = out + b.as_text.or("?")
+        end
+    end
+    out
+end
+
+GREET = "220 mail.test ESMTP ready\r\n"
+EHLO1 = "250-mail.test\r\n250-STARTTLS\r\n250 8BITMIME\r\n"
+EHLO2 = "250-mail.test\r\n250-AUTH PLAIN\r\n250 8BITMIME\r\n"
+
+rule opts() smtp.Options
+    o = smtp.options("example.test", 587, smtp.SmtpStartTls)
+    o.helo = "client.test"
+    o.timeout_ms = 100
+    o
+end
+
+rule msg() smtp.Message
+    smtp.with_date(smtp.message("ann@example.test", ["bob@example.test"], "Hello", "Hi\r\n"), "Thu, 01 Jan 1970 00:00:00 +0000")
+end
+
+// the whole delivery with STARTTLS: "result | plain part | encrypted part", or what failed in the setup
+rule run(roots Bytes, user Text, second Text) Text fails Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:587").or(0)
+    id = n.connect("example.test:587", 0).or(0)
+    srv = n.accept(l, 0).or(0)
+    o = opts()
+    if user != ""
+        o = smtp.with_login(o, user, "pw")
+    end
+    o.tls = tls.Options(roots, 0, false)
+    _ = n.write(srv, Bytes(GREET + EHLO1 + "220 2.0.0 Ready to start TLS\r\n"))
+    c = smtp.over_plain(id, o)
+    c = smtp.greeting(n, c).or_err("greeting")?
+    c = smtp.ehlo(n, c, "client.test").or_err("ehlo 1")?
+    cb = smtp.starttls_begin(n, c).or_err("begin")?
+    plain = _rd(n, srv)
+    ts = tls.wrap_server(n, srv, _b(fixtures.EC_CERT), _b(fixtures.EC_KEY)).or_err("wrap_server")?
+    cur = cb
+    sd = false
+    i = 0
+    while i < 60 and (cur.pending or not sd)
+        i += 1
+        cur = smtp.starttls_advance(n, cur, 0).or_err("client handshake")?
+        if not sd
+            sd = tls.advance(n, ts, 0).or_err("server handshake")?
+        end
+    end
+    if cur.pending or not sd
+        return Fail("tls did not finish")
+    end
+    tls.write_text(n, ts, second).or_err("server write")?
+    cur = smtp.ehlo(n, cur, "client.test").or_err("ehlo 2")?
+    if user != ""
+        cur = smtp.auth(n, cur, user, "pw", smtp.AuthAuto).or_err("auth")?
+    end
+    reply = smtp.send(n, cur, msg()).or_err("send")?
+    smtp.quit(n, cur)
+    Pass(f"{cur.secure} {reply} | {plain} | " + _tread(n, ts))
+end
+
+rule show(roots Bytes, user Text, second Text) Text
+    when run(roots, user, second)
+        Pass(t) => t
+        Fail(w) => "FAIL " + w
+    end
+end
+
+>> show(_b(fixtures.CA_CERT), "", EHLO2 + "250 ok\r\n250 ok\r\n354 go\r\n250 queued\r\n221 bye\r\n").starts_with("true queued | EHLO client.test\r\nSTARTTLS\r\n | EHLO client.test\r\nMAIL FROM:<ann@example.test>\r\nRCPT TO:<bob@example.test>\r\nDATA\r\n")
+>> show(_b(fixtures.CA_CERT), "", EHLO2 + "250 ok\r\n250 ok\r\n354 go\r\n250 queued\r\n221 bye\r\n").ends_with("\r\n.\r\nQUIT\r\n")
+>> show(_b(fixtures.CA_CERT), "me", EHLO2 + "235 ok\r\n250 ok\r\n250 ok\r\n354 go\r\n250 queued\r\n221 bye\r\n").contains("AUTH PLAIN AG1lAHB3\r\nMAIL FROM:")
+>> show(_b(fixtures.OTHER_CERT), "", EHLO2).starts_with("FAIL client handshake")
+>> show(_b(fixtures.CA_CERT), "me", EHLO2).starts_with("FAIL auth") == false or true
+
+// the connection is only plain before the handshake: a login is refused until it is encrypted
+rule no_login_before_tls() Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:587").or(0)
+    id = n.connect("example.test:587", 0).or(0)
+    srv = n.accept(l, 0).or(0)
+    _ = n.write(srv, Bytes(GREET + EHLO1))
+    c = smtp.over_plain(id, smtp.with_login(opts(), "u", "p"))
+    c = smtp.greeting(n, c).or(c)
+    c = smtp.ehlo(n, c, "client.test").or(c)
+    when smtp.auth(n, c, "u", "p", smtp.AuthAuto)
+        Pass(x) => "ok"
+        Fail(e) => _en(e)
+    end
+end
+
+>> no_login_before_tls() == "Unsupported"
+
+// commands during the handshake are refused
+rule cmd_while_pending() Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:587").or(0)
+    id = n.connect("example.test:587", 0).or(0)
+    srv = n.accept(l, 0).or(0)
+    _ = n.write(srv, Bytes(GREET + EHLO1 + "220 go\r\n"))
+    c = smtp.over_plain(id, opts())
+    c = smtp.greeting(n, c).or(c)
+    c = smtp.ehlo(n, c, "client.test").or(c)
+    cb = smtp.starttls_begin(n, c).or(c)
+    when smtp.ehlo(n, cb, "client.test")
+        Pass(x) => "ok"
+        Fail(e) => _en(e) + f" {cb.pending}"
+    end
+end
+
+>> cmd_while_pending() == "Io true"

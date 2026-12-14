@@ -8,7 +8,8 @@ step "bootstrap + fixpoint"    sh bootstrap.sh
 step "seed is current"         sh -c 'cmp -s build/bootstrap/gen2.c compiler/bootstrap/hua.c'
 step "run_manifest"            sh tools/run_manifest.sh -j "$J"
 step "runtime fault probes"    sh compiler/tests/rv_faults/run.sh
-step "http (curl, local server)" sh compiler/tests/http_real/run.sh
+step "http (local server, no curl)" sh compiler/tests/http_real/run.sh
+step "https, no curl (throwaway CA, strace)" sh compiler/tests/http_tls/run.sh
 step "sockets, files, signals, pipes" sh compiler/tests/net_real/run.sh
 step "hua pin"                 sh compiler/tests/pin_empty_files/run.sh
 step "fmt, outline, fm, fm_audit, ship_plugins" sh compiler/tests/dev_tools/run.sh
@@ -18,6 +19,7 @@ step "sqlite plugin"             sh compiler/tests/sqlite_plugin/run.sh
 step "image plugin"              sh compiler/tests/image_plugin/run.sh
 step "audio plugin"              sh compiler/tests/audio_plugin/run.sh
 step "tls plugin"                sh compiler/tests/tls_plugin/run.sh
+step "postgres plugin"            sh compiler/tests/postgres_plugin/run.sh
 step "ui real window (Xvfb)"     sh compiler/tests/ui_real/run.sh
 if [ -f compiler/pending/PENDING.txt ]; then
   r=$(sh tools/run_manifest.sh -j "$J" compiler/pending/PENDING.txt 2>&1 | tail -n 1); echo "$r" >>"$LOG"

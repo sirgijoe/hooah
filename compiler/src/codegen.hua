@@ -3444,6 +3444,63 @@ rule _emit_native_glue(mods {Text: ast.ProgramAst}, origins {Text: Text}, m ast.
     out
 end
 
+// Is this url expression visibly an `http://` address (a literal, or an f-string or `+` chain that starts with one)?
+rule _plain_http_url(prog ast.ProgramAst, id Int) Bool
+    when prog.exprs[id].kind
+        ast.EStr(s) => s.starts_with("http://")
+        ast.EFStr(lits, _) => lits.len > 0 and lits[0].starts_with("http://")
+        ast.EBinary(op, lhs, _) => op == "+" and _plain_http_url(prog, lhs)
+        _ => false
+    end
+end
+
+// The index of the url among the arguments of an http.Client call (`get(url)`, `post(url, ..)`, `request(method, url, ..)`, `stream(method, url, ..)`), or -1.
+rule _http_url_arg(name Text, nargs Int) Int
+    if (name == "get" and nargs == 1) or (name == "post" and nargs == 3)
+        return 0
+    end
+    if (name == "request" or name == "stream") and nargs == 4
+        return 1
+    end
+    -1
+end
+
+// Finish-plan G1: does a program that uses the real `sys.http` (not only `http.fake`) need the TLS engine? Yes when some http.Client call has a url
+// that is not visibly an `http://` address (it may be https at run time). A program whose urls are all plain `http://` never links Mbed TLS.
+rule http_tls_needed(bundle ast.ModuleBundle) Bool
+    real = false
+    risky = false
+    each m from bundle.modules
+        each e from m.prog.exprs
+            when e.kind
+                ast.EField(base, fname) =>
+                    if fname == "http"
+                        when m.prog.exprs[base].kind
+                            ast.EIdent(bn) =>
+                                if bn == "sys"
+                                    real = true
+                                end
+                            _ => _ = 0
+                        end
+                    end
+                ast.ECall(callee, args, _) =>
+                    when m.prog.exprs[callee].kind
+                        ast.EField(cb, cname) =>
+                            ix = _http_url_arg(cname, args.len)
+                            if ix >= 0 and m.prog.exprs[cb].ty == "http.Client"
+                                if not _plain_http_url(m.prog, args[ix])
+                                    risky = true
+                                end
+                            end
+                        _ => _ = 0
+                    end
+                _ => _ = 0
+            end
+        end
+    end
+    real and risky
+end
+
 >> emit_bundle_c(ast.ModuleBundle([ast.LoadedModule("main", ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text]()), "")], [Text]()), "build").contains("hua_rt.h")
 rule emit_bundle_c(bundle ast.ModuleBundle, mode Text) Text
     out = "#include \"hua_rt.h\"\n#include <stdio.h>\n#include <string.h>\n\n"
@@ -3568,6 +3625,22 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text) Text
             out += f"        {_cm(m.name)}_g_{k.name} = hua_immortal({_emit_expr(ctx, k.expr_id)});\n"
             out += "        hua_temp_sweep(_tm_k);\n    }\n"
         end
+    end
+
+    has_tls_raw = false
+    has_tls_data = false
+    each m from bundle.modules
+        if m.origin == "tls" and m.name == "tls_raw"
+            has_tls_raw = true
+        end
+        if m.origin == "tls" and m.name == "tls_data"
+            has_tls_data = true
+        end
+    end
+    if has_tls_raw and has_tls_data
+        // the runtime's http client reaches the TLS engine of the `tls` plugin through this table (see hua_http_tls_install in hua_rt.c)
+        out += "    {\n        static const HuaTlsFns _tlsf = { hp_tls_new_client, hp_tls_feed, hp_tls_take, hp_tls_step, hp_tls_send, hp_tls_recv, hp_tls_state, hp_tls_shutdown, hp_tls_Session_close };\n"
+        out += "        hua_http_tls_install(&_tlsf, &" + _cm("tls_data") + "_g_CACERT_PEM);\n    }\n"
     end
 
     if mode == "test"

@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "name": "smtp",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [
+    "net"
+  ],
+  "requires": [
+    "tls 0.1.0"
+  ],
+  "modules": [
+    "smtp"
+  ],
+  "fm": "FM-smtp.md",
+  "fake": "",
+  "files": {
+    "smtp.hua": "sha256:0eacaa00452129d97e25b239f46b6dc72ed9debe79674630d2b36290c167999e",
+    "FM-smtp.md": "sha256:85630579c4f675d0a72b42b00a93aa2766cf251157a1e474ebe8a5c3110ae20f"
+  }
+}

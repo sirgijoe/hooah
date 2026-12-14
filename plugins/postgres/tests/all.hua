@@ -1,0 +1,660 @@
+// The postgres plugin replayed against REAL recorded conversations. Every `fixtures.*_C` / `_S` pair is what a real PostgreSQL 16 server and
+// this client said to each other (compiler/tests/postgres_plugin/record_fixtures.sh); a scripted server end on net.fake() answers with the
+// recorded server bytes and the test checks that the client wrote exactly the recorded client bytes.
+// Run: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/postgres/tests/all.hua
+use postgres
+use fixtures
+
+// ---- the scripted server --------------------------------------------------------------------------------------
+
+// One connected pair on a private fake network: `cli` is the end the plugin uses, `srv` the end the test plays the server on.
+data Link
+    n net.Net
+    srv Int
+    cli Int
+end
+
+rule link() Link
+    n = net.fake()
+    l = n.listen("pg:5432").or(0)
+    c = n.connect("pg:5432", 0).or(0)
+    s = n.accept(l, 0).or(0)
+    Link(n, s, c)
+end
+
+// the server says these bytes (lower case hex)
+rule feed(k Link, hx Text)
+    b = postgres.from_hex(hx).or(Bytes(""))
+    _ = k.n.write(k.srv, b)
+end
+
+// everything the client wrote since the last call, as hex
+rule sent(k Link) Text
+    parts = [Text]()
+    steps = 0
+    while steps < 1000
+        steps += 1
+        r = k.n.read(k.srv, 65536, 0)
+        if r.is_fail
+            break
+        end
+        b = r.or(Bytes(""))
+        if b.len == 0
+            break
+        end
+        parts.add(postgres.to_hex(b))
+    end
+    parts.join("")
+end
+
+// did the client write exactly these bytes?
+rule same(k Link, hx Text) Bool
+    sent(k) == hx
+end
+
+rule yes(b Bool) Text
+    if b
+        return "yes"
+    end
+    "no"
+end
+
+rule opts(user Text, pw Text, database Text) postgres.Options
+    postgres.with_tls(postgres.with_password(postgres.options(user, database), pw), postgres.TlsOff)
+end
+
+rule dummy() postgres.Db
+    postgres.new_db(0, "", opts("x", "", "x"))
+end
+
+rule login(k Link, user Text, pw Text, database Text) postgres.Db
+    postgres.attach(k.n, rand.fake(7), k.cli, "pg", opts(user, pw, database)).or(dummy())
+end
+
+// the SQLSTATE of the error of a query, or "ok"
+rule code_of(k Link, db postgres.Db, sql Text) Text
+    when postgres.query(k.n, db, sql, [])
+        Pass(rows) => "ok"
+        Fail(e) =>
+            c = postgres.sqlstate(e)
+            if c == ""
+                return postgres.error_text(e)
+            end
+            c
+    end
+end
+
+rule cell(rows [postgres.Row], i Int, name Text) Text
+    if i >= rows.len
+        return "<no row>"
+    end
+    when postgres.value(rows[i], name)
+        Hold(v) =>
+            when v
+                postgres.PgNull => "NULL"
+                postgres.PgInt(n) => f"int {n}"
+                postgres.PgFloat(x) => f"float {x}"
+                postgres.PgBool(b) => f"bool {b}"
+                postgres.PgText(s) => f"text {s}"
+                postgres.PgBytes(b) => f"bytes {postgres.to_hex(b)}"
+            end
+        Absent => "<no column>"
+    end
+end
+
+// ---- logins ----------------------------------------------------------------------------------------------------
+
+rule sc_login(s0 Text, c0 Text, s1 Text, c1 Text, c2 Text, user Text, pw Text) {Text: Text}
+    k = link()
+    m = {Text: Text}()
+    feed(k, s0)
+    db = login(k, user, pw, "postgres")
+    m["login_sent"] = yes(same(k, c0))
+    m["sock"] = yes(db.sock == k.cli)
+    m["pid_set"] = yes(db.pid > 0)
+    m["version"] = postgres.parameter(db, "server_version").or("<none>").words[0]
+    m["encoding"] = postgres.parameter(db, "server_encoding").or("<none>")
+    m["client_encoding"] = postgres.parameter(db, "client_encoding").or("<none>")
+    feed(k, s1)
+    rows = postgres.query(k.n, db, "SELECT 1 AS one, current_user AS who", []).or([])
+    m["query_sent"] = yes(same(k, c1))
+    m["one"] = cell(rows, 0, "one")
+    m["who"] = cell(rows, 0, "who")
+    postgres.close(k.n, db)
+    m["bye_sent"] = yes(same(k, c2))
+    m["closed"] = yes(k.n.write(k.cli, Bytes("x")).is_fail)
+    m
+end
+
+>> sc_login(fixtures.LOGIN_TRUST_0_S, fixtures.LOGIN_TRUST_0_C, fixtures.LOGIN_TRUST_1_S, fixtures.LOGIN_TRUST_1_C, fixtures.LOGIN_TRUST_2_C, "u_trust", "")["login_sent"] == "yes"
+>> sc_login(fixtures.LOGIN_TRUST_0_S, fixtures.LOGIN_TRUST_0_C, fixtures.LOGIN_TRUST_1_S, fixtures.LOGIN_TRUST_1_C, fixtures.LOGIN_TRUST_2_C, "u_trust", "")["sock"] == "yes"
+>> sc_login(fixtures.LOGIN_TRUST_0_S, fixtures.LOGIN_TRUST_0_C, fixtures.LOGIN_TRUST_1_S, fixtures.LOGIN_TRUST_1_C, fixtures.LOGIN_TRUST_2_C, "u_trust", "")["pid_set"] == "yes"
+>> sc_login(fixtures.LOGIN_TRUST_0_S, fixtures.LOGIN_TRUST_0_C, fixtures.LOGIN_TRUST_1_S, fixtures.LOGIN_TRUST_1_C, fixtures.LOGIN_TRUST_2_C, "u_trust", "")["version"] == "16.15"
+>> sc_login(fixtures.LOGIN_TRUST_0_S, fixtures.LOGIN_TRUST_0_C, fixtures.LOGIN_TRUST_1_S, fixtures.LOGIN_TRUST_1_C, fixtures.LOGIN_TRUST_2_C, "u_trust", "")["encoding"] == "UTF8"
+>> sc_login(fixtures.LOGIN_TRUST_0_S, fixtures.LOGIN_TRUST_0_C, fixtures.LOGIN_TRUST_1_S, fixtures.LOGIN_TRUST_1_C, fixtures.LOGIN_TRUST_2_C, "u_trust", "")["client_encoding"] == "UTF8"
+>> sc_login(fixtures.LOGIN_TRUST_0_S, fixtures.LOGIN_TRUST_0_C, fixtures.LOGIN_TRUST_1_S, fixtures.LOGIN_TRUST_1_C, fixtures.LOGIN_TRUST_2_C, "u_trust", "")["query_sent"] == "yes"
+>> sc_login(fixtures.LOGIN_TRUST_0_S, fixtures.LOGIN_TRUST_0_C, fixtures.LOGIN_TRUST_1_S, fixtures.LOGIN_TRUST_1_C, fixtures.LOGIN_TRUST_2_C, "u_trust", "")["one"] == "int 1"
+>> sc_login(fixtures.LOGIN_TRUST_0_S, fixtures.LOGIN_TRUST_0_C, fixtures.LOGIN_TRUST_1_S, fixtures.LOGIN_TRUST_1_C, fixtures.LOGIN_TRUST_2_C, "u_trust", "")["who"] == "text u_trust"
+>> sc_login(fixtures.LOGIN_TRUST_0_S, fixtures.LOGIN_TRUST_0_C, fixtures.LOGIN_TRUST_1_S, fixtures.LOGIN_TRUST_1_C, fixtures.LOGIN_TRUST_2_C, "u_trust", "")["bye_sent"] == "yes"
+>> sc_login(fixtures.LOGIN_TRUST_0_S, fixtures.LOGIN_TRUST_0_C, fixtures.LOGIN_TRUST_1_S, fixtures.LOGIN_TRUST_1_C, fixtures.LOGIN_TRUST_2_C, "u_trust", "")["closed"] == "yes"
+>> sc_login(fixtures.LOGIN_MD5_0_S, fixtures.LOGIN_MD5_0_C, fixtures.LOGIN_MD5_1_S, fixtures.LOGIN_MD5_1_C, fixtures.LOGIN_MD5_2_C, "u_md5", "md5pw")["login_sent"] == "yes"
+>> sc_login(fixtures.LOGIN_MD5_0_S, fixtures.LOGIN_MD5_0_C, fixtures.LOGIN_MD5_1_S, fixtures.LOGIN_MD5_1_C, fixtures.LOGIN_MD5_2_C, "u_md5", "md5pw")["who"] == "text u_md5"
+>> sc_login(fixtures.LOGIN_MD5_0_S, fixtures.LOGIN_MD5_0_C, fixtures.LOGIN_MD5_1_S, fixtures.LOGIN_MD5_1_C, fixtures.LOGIN_MD5_2_C, "u_md5", "md5pw")["query_sent"] == "yes"
+>> sc_login(fixtures.LOGIN_MD5_0_S, fixtures.LOGIN_MD5_0_C, fixtures.LOGIN_MD5_1_S, fixtures.LOGIN_MD5_1_C, fixtures.LOGIN_MD5_2_C, "u_md5", "wrong")["login_sent"] == "no"
+>> sc_login(fixtures.LOGIN_SCRAM_0_S, fixtures.LOGIN_SCRAM_0_C, fixtures.LOGIN_SCRAM_1_S, fixtures.LOGIN_SCRAM_1_C, fixtures.LOGIN_SCRAM_2_C, "u_scram", "scrampw")["login_sent"] == "yes"
+>> sc_login(fixtures.LOGIN_SCRAM_0_S, fixtures.LOGIN_SCRAM_0_C, fixtures.LOGIN_SCRAM_1_S, fixtures.LOGIN_SCRAM_1_C, fixtures.LOGIN_SCRAM_2_C, "u_scram", "scrampw")["pid_set"] == "yes"
+>> sc_login(fixtures.LOGIN_SCRAM_0_S, fixtures.LOGIN_SCRAM_0_C, fixtures.LOGIN_SCRAM_1_S, fixtures.LOGIN_SCRAM_1_C, fixtures.LOGIN_SCRAM_2_C, "u_scram", "scrampw")["who"] == "text u_scram"
+>> sc_login(fixtures.LOGIN_SCRAM_0_S, fixtures.LOGIN_SCRAM_0_C, fixtures.LOGIN_SCRAM_1_S, fixtures.LOGIN_SCRAM_1_C, fixtures.LOGIN_SCRAM_2_C, "u_scram", "scrampw")["bye_sent"] == "yes"
+>> sc_login(fixtures.LOGIN_SCRAM_0_S, fixtures.LOGIN_SCRAM_0_C, fixtures.LOGIN_SCRAM_1_S, fixtures.LOGIN_SCRAM_1_C, fixtures.LOGIN_SCRAM_2_C, "u_scram", "scrampwx")["pid_set"] == "no"
+>> sc_login(fixtures.LOGIN_CLEAR_0_S, fixtures.LOGIN_CLEAR_0_C, fixtures.LOGIN_CLEAR_1_S, fixtures.LOGIN_CLEAR_1_C, fixtures.LOGIN_CLEAR_2_C, "u_clear", "clearpw")["login_sent"] == "yes"
+>> sc_login(fixtures.LOGIN_CLEAR_0_S, fixtures.LOGIN_CLEAR_0_C, fixtures.LOGIN_CLEAR_1_S, fixtures.LOGIN_CLEAR_1_C, fixtures.LOGIN_CLEAR_2_C, "u_clear", "clearpw")["who"] == "text u_clear"
+>> sc_login(fixtures.LOGIN_CLEAR_0_S, fixtures.LOGIN_CLEAR_0_C, fixtures.LOGIN_CLEAR_1_S, fixtures.LOGIN_CLEAR_1_C, fixtures.LOGIN_CLEAR_2_C, "u_clear", "clearpw")["bye_sent"] == "yes"
+>> sc_login(fixtures.LOGIN_CLEAR_0_S, fixtures.LOGIN_CLEAR_0_C, fixtures.LOGIN_CLEAR_1_S, fixtures.LOGIN_CLEAR_1_C, fixtures.LOGIN_CLEAR_2_C, "u_clear", "")["pid_set"] == "no"
+
+// ---- a login that fails ---------------------------------------------------------------------------------------
+
+rule sc_refused(s0 Text, c0 Text, user Text, pw Text, database Text) {Text: Text}
+    k = link()
+    m = {Text: Text}()
+    feed(k, s0)
+    when postgres.attach(k.n, rand.fake(7), k.cli, "pg", opts(user, pw, database))
+        Pass(db) => m["result"] = "logged in"
+        Fail(e) =>
+            m["result"] = "refused"
+            m["code"] = postgres.sqlstate(e)
+            m["text"] = postgres.error_text(e)
+            m["refused"] = yes(postgres.is_login_refused(e))
+    end
+    m["sent"] = yes(same(k, c0))
+    m["socket_closed"] = yes(k.n.write(k.cli, Bytes("x")).is_fail)
+    m
+end
+
+>> sc_refused(fixtures.FAIL_MD5_0_S, fixtures.FAIL_MD5_0_C, "u_md5", "wrong", "postgres")["result"] == "refused"
+>> sc_refused(fixtures.FAIL_MD5_0_S, fixtures.FAIL_MD5_0_C, "u_md5", "wrong", "postgres")["code"] == "28P01"
+>> sc_refused(fixtures.FAIL_MD5_0_S, fixtures.FAIL_MD5_0_C, "u_md5", "wrong", "postgres")["text"] == "FATAL 28P01: password authentication failed for user \"u_md5\""
+>> sc_refused(fixtures.FAIL_MD5_0_S, fixtures.FAIL_MD5_0_C, "u_md5", "wrong", "postgres")["refused"] == "yes"
+>> sc_refused(fixtures.FAIL_MD5_0_S, fixtures.FAIL_MD5_0_C, "u_md5", "wrong", "postgres")["sent"] == "yes"
+>> sc_refused(fixtures.FAIL_MD5_0_S, fixtures.FAIL_MD5_0_C, "u_md5", "wrong", "postgres")["socket_closed"] == "yes"
+>> sc_refused(fixtures.FAIL_SCRAM_0_S, fixtures.FAIL_SCRAM_0_C, "u_scram", "wrong", "postgres")["code"] == "28P01"
+>> sc_refused(fixtures.FAIL_SCRAM_0_S, fixtures.FAIL_SCRAM_0_C, "u_scram", "wrong", "postgres")["sent"] == "yes"
+>> sc_refused(fixtures.FAIL_SCRAM_0_S, fixtures.FAIL_SCRAM_0_C, "u_scram", "wrong", "postgres")["refused"] == "yes"
+>> sc_refused(fixtures.FAIL_CLEAR_0_S, fixtures.FAIL_CLEAR_0_C, "u_clear", "wrong", "postgres")["code"] == "28P01"
+>> sc_refused(fixtures.FAIL_CLEAR_0_S, fixtures.FAIL_CLEAR_0_C, "u_clear", "wrong", "postgres")["sent"] == "yes"
+>> sc_refused(fixtures.FAIL_NOUSER_0_S, fixtures.FAIL_NOUSER_0_C, "nobody", "x", "postgres")["code"] == "28000"
+>> sc_refused(fixtures.FAIL_NOUSER_0_S, fixtures.FAIL_NOUSER_0_C, "nobody", "x", "postgres")["refused"] == "yes"
+>> sc_refused(fixtures.FAIL_NOUSER_0_S, fixtures.FAIL_NOUSER_0_C, "nobody", "x", "postgres")["text"] == "FATAL 28000: no pg_hba.conf entry for host \"127.0.0.1\", user \"nobody\", database \"postgres\", no encryption"
+>> sc_refused(fixtures.FAIL_NODB_0_S, fixtures.FAIL_NODB_0_C, "u_trust", "x", "nodb")["code"] == "3D000"
+>> sc_refused(fixtures.FAIL_NODB_0_S, fixtures.FAIL_NODB_0_C, "u_trust", "x", "nodb")["refused"] == "no"
+>> sc_refused(fixtures.FAIL_NODB_0_S, fixtures.FAIL_NODB_0_C, "u_trust", "x", "nodb")["sent"] == "yes"
+// the server wants a password and none was given: nothing is guessed, the client says so itself
+>> sc_refused(fixtures.FAIL_MD5_0_S, fixtures.FAIL_MD5_0_C, "u_md5", "", "postgres")["result"] == "refused"
+>> sc_refused(fixtures.FAIL_MD5_0_S, fixtures.FAIL_MD5_0_C, "u_md5", "", "postgres")["code"] == ""
+>> sc_refused(fixtures.FAIL_MD5_0_S, fixtures.FAIL_MD5_0_C, "u_md5", "", "postgres")["text"] == "login failed: the server asks for a password and none was given"
+>> sc_refused(fixtures.FAIL_SCRAM_0_S, fixtures.FAIL_SCRAM_0_C, "u_scram", "", "postgres")["text"] == "login failed: the server asks for a password and none was given"
+>> sc_refused(fixtures.FAIL_CLEAR_0_S, fixtures.FAIL_CLEAR_0_C, "u_clear", "", "postgres")["text"] == "login failed: the server asks for a password and none was given"
+
+// ---- TLS preferred, server says no ----------------------------------------------------------------------------
+
+rule sc_prefer_n(mode postgres.TlsMode) {Text: Text}
+    k = link()
+    m = {Text: Text}()
+    feed(k, fixtures.PREFER_N_0_S)
+    feed(k, fixtures.PREFER_N_1_S)
+    o = postgres.with_tls(opts("u_trust", "x", "postgres"), mode)
+    when postgres.attach(k.n, rand.fake(7), k.cli, "pg", o)
+        Fail(e) => m["result"] = postgres.error_text(e)
+        Pass(db) =>
+            m["result"] = "logged in"
+            m["plain"] = yes(db.conn.is_absent)
+    end
+    m["sent"] = sent(k)
+    m
+end
+
+>> sc_prefer_n(postgres.TlsPrefer)["result"] == "logged in"
+>> sc_prefer_n(postgres.TlsPrefer)["plain"] == "yes"
+>> sc_prefer_n(postgres.TlsPrefer)["sent"] == fixtures.PREFER_N_0_C + fixtures.PREFER_N_1_C
+>> sc_prefer_n(postgres.TlsRequire)["result"] == "TLS: the server does not support TLS, and TLS is required"
+>> sc_prefer_n(postgres.TlsRequire)["sent"] == fixtures.PREFER_N_0_C
+>> sc_prefer_n(postgres.TlsOff)["sent"] == fixtures.PREFER_N_1_C
+
+// ---- many column types in one result ---------------------------------------------------------------------------
+
+TYPES_SQL = "SELECT 1::int2 AS i2, 2::int4 AS i4, 3::int8 AS i8, -9223372036854775807::int8 AS imin, 1.5::float4 AS f4, 2.25::float8 AS f8, 0.00001::float8 AS fs, 1e20::float8 AS fbig, true AS bt, false AS bf, 'héllo wörld ✓'::text AS t, 'vc'::varchar(5) AS vc, 12.50::numeric(10,2) AS num, '\\xdeadbeef'::bytea AS by, ''::bytea AS by0, DATE '2024-02-29' AS d, TIMESTAMP '2024-02-29 13:14:15.5' AS ts, '123e4567-e89b-12d3-a456-426614174000'::uuid AS u, '{\"a\": 1}'::jsonb AS j, ARRAY[1,2,3] AS arr, NULL::text AS nul, ''::text AS empty, 42::oid AS o"
+
+rule sc_types() {Text: Text}
+    k = link()
+    m = {Text: Text}()
+    feed(k, fixtures.TYPES_0_S)
+    db = login(k, "u_trust", "x", "postgres")
+    _ = sent(k)
+    feed(k, fixtures.TYPES_1_S)
+    r = postgres.run(k.n, db, TYPES_SQL, []).or(postgres.Reply("", [], [], [], 0, []))
+    m["sent"] = yes(same(k, fixtures.TYPES_1_C))
+    m["tag"] = r.tag
+    m["columns"] = Text(r.columns.len)
+    m["types"] = Text(r.types)
+    m["affected"] = Text(r.affected)
+    each name from r.columns
+        m[name] = cell(r.rows, 0, name)
+    end
+    m
+end
+
+>> sc_types()["sent"] == "yes"
+>> sc_types()["tag"] == "SELECT 1"
+>> sc_types()["columns"] == "23"
+>> sc_types()["affected"] == "1"
+>> sc_types()["i2"] == "int 1"
+>> sc_types()["i4"] == "int 2"
+>> sc_types()["i8"] == "int 3"
+>> sc_types()["imin"] == "int -9223372036854775807"
+>> sc_types()["f4"] == "float 1.5"
+>> sc_types()["f8"] == "float 2.25"
+>> sc_types()["fs"] == "float 1e-05"
+>> sc_types()["fbig"] == "float 1e+20"
+>> sc_types()["bt"] == "bool true"
+>> sc_types()["bf"] == "bool false"
+>> sc_types()["t"] == "text héllo wörld ✓"
+>> sc_types()["vc"] == "text vc"
+>> sc_types()["num"] == "text 12.50"
+>> sc_types()["by"] == "bytes deadbeef"
+>> sc_types()["by0"] == "bytes "
+>> sc_types()["d"] == "text 2024-02-29"
+>> sc_types()["ts"] == "text 2024-02-29 13:14:15.5"
+>> sc_types()["u"] == "text 123e4567-e89b-12d3-a456-426614174000"
+>> sc_types()["j"] == "text {\"a\": 1}"
+>> sc_types()["arr"] == "text {1,2,3}"
+>> sc_types()["nul"] == "NULL"
+>> sc_types()["empty"] == "text "
+>> sc_types()["o"] == "int 42"
+>> sc_types()["types"] == "[21, 23, 20, 20, 700, 701, 701, 701, 16, 16, 25, 1043, 1700, 17, 17, 1082, 1114, 2950, 3802, 1007, 25, 25, 26]"
+
+// ---- parameters -------------------------------------------------------------------------------------------------
+
+rule sc_params() {Text: Text}
+    k = link()
+    m = {Text: Text}()
+    ok = true
+    feed(k, fixtures.PARAMS_0_S)
+    db = login(k, "u_trust", "x", "postgres")
+    ok = ok and same(k, fixtures.PARAMS_0_C)
+    feed(k, fixtures.PARAMS_1_S)
+    c = postgres.exec(k.n, db, "CREATE TEMP TABLE t(id int primary key, name text, score float8, ok bool, data bytea, note text)", []).or(-1)
+    ok = ok and same(k, fixtures.PARAMS_1_C)
+    m["create"] = Text(c)
+    blob = Bytes([0, 1, 2, 254, 255]).or(Bytes(""))
+    feed(k, fixtures.PARAMS_2_S)
+    ins = postgres.exec(k.n, db, "INSERT INTO t VALUES ($1, $2, $3, $4, $5, $6)", [postgres.PgInt(1), postgres.PgText("O'Brien; DROP TABLE t; --"), postgres.PgFloat(2.5), postgres.PgBool(true), postgres.PgBytes(blob), postgres.PgNull]).or(-1)
+    ok = ok and same(k, fixtures.PARAMS_2_C)
+    m["insert"] = Text(ins)
+    feed(k, fixtures.PARAMS_3_S)
+    row = postgres.query_one(k.n, db, "SELECT * FROM t WHERE id = $1", [postgres.PgInt(1)]).or(Absent).or(postgres.Row([], []))
+    ok = ok and same(k, fixtures.PARAMS_3_C)
+    rs = [row]
+    m["id"] = cell(rs, 0, "id")
+    m["name"] = cell(rs, 0, "name")
+    m["score"] = cell(rs, 0, "score")
+    m["ok"] = cell(rs, 0, "ok")
+    m["data"] = cell(rs, 0, "data")
+    m["note"] = cell(rs, 0, "note")
+    feed(k, fixtures.PARAMS_4_S)
+    u1 = postgres.exec(k.n, db, "UPDATE t SET score = $1 WHERE id = $2", [postgres.PgFloat(0.1), postgres.PgInt(1)]).or(-1)
+    ok = ok and same(k, fixtures.PARAMS_4_C)
+    m["update"] = Text(u1)
+    feed(k, fixtures.PARAMS_5_S)
+    u0 = postgres.exec(k.n, db, "UPDATE t SET score = $1 WHERE id = $2", [postgres.PgFloat(0.1), postgres.PgInt(99)]).or(-1)
+    ok = ok and same(k, fixtures.PARAMS_5_C)
+    m["update_none"] = Text(u0)
+    feed(k, fixtures.PARAMS_6_S)
+    sum = postgres.query(k.n, db, "SELECT $1::int + $2::int AS s, $3::text AS t", [postgres.PgInt(40), postgres.PgInt(2), postgres.PgText("unicode ✓ ünï")]).or([])
+    ok = ok and same(k, fixtures.PARAMS_6_C)
+    m["sum"] = cell(sum, 0, "s")
+    m["unicode"] = cell(sum, 0, "t")
+    feed(k, fixtures.PARAMS_7_S)
+    nul = postgres.query(k.n, db, "SELECT $1::text AS a, $2::text IS NULL AS b", [postgres.PgNull, postgres.PgNull]).or([])
+    ok = ok and same(k, fixtures.PARAMS_7_C)
+    m["null_a"] = cell(nul, 0, "a")
+    m["null_b"] = cell(nul, 0, "b")
+    feed(k, fixtures.PARAMS_8_S)
+    none = postgres.query_one(k.n, db, "SELECT * FROM t WHERE id = $1", [postgres.PgInt(7)]).or(Hold(postgres.Row([], [])))
+    ok = ok and same(k, fixtures.PARAMS_8_C)
+    m["none"] = yes(none.is_absent)
+    postgres.close(k.n, db)
+    ok = ok and same(k, fixtures.PARAMS_9_C)
+    m["sent"] = yes(ok)
+    m
+end
+
+>> sc_params()["sent"] == "yes"
+>> sc_params()["create"] == "0"
+>> sc_params()["insert"] == "1"
+>> sc_params()["id"] == "int 1"
+>> sc_params()["name"] == "text O'Brien; DROP TABLE t; --"
+>> sc_params()["score"] == "float 2.5"
+>> sc_params()["ok"] == "bool true"
+>> sc_params()["data"] == "bytes 000102feff"
+>> sc_params()["note"] == "NULL"
+>> sc_params()["update"] == "1"
+>> sc_params()["update_none"] == "0"
+>> sc_params()["sum"] == "int 42"
+>> sc_params()["unicode"] == "text unicode ✓ ünï"
+>> sc_params()["null_a"] == "NULL"
+>> sc_params()["null_b"] == "bool true"
+>> sc_params()["none"] == "yes"
+
+// ---- server errors on a connection that goes on ---------------------------------------------------------------
+
+rule sc_errors() {Text: Text}
+    k = link()
+    m = {Text: Text}()
+    ok = true
+    feed(k, fixtures.ERRORS_0_S)
+    db = login(k, "u_trust", "x", "postgres")
+    ok = ok and same(k, fixtures.ERRORS_0_C)
+    feed(k, fixtures.ERRORS_1_S)
+    _ = postgres.exec(k.n, db, "CREATE TEMP TABLE u(id int PRIMARY KEY, v text NOT NULL)", [])
+    ok = ok and same(k, fixtures.ERRORS_1_C)
+    feed(k, fixtures.ERRORS_2_S)
+    _ = postgres.exec(k.n, db, "INSERT INTO u VALUES (1, 'a')", [])
+    ok = ok and same(k, fixtures.ERRORS_2_C)
+    feed(k, fixtures.ERRORS_3_S)
+    m["syntax"] = code_of(k, db, "SELEC 1")
+    ok = ok and same(k, fixtures.ERRORS_3_C)
+    feed(k, fixtures.ERRORS_4_S)
+    m["no_table"] = code_of(k, db, "SELECT * FROM nope")
+    ok = ok and same(k, fixtures.ERRORS_4_C)
+    feed(k, fixtures.ERRORS_5_S)
+    m["div0"] = code_of(k, db, "SELECT 1/0")
+    ok = ok and same(k, fixtures.ERRORS_5_C)
+    feed(k, fixtures.ERRORS_6_S)
+    m["unique"] = code_of(k, db, "INSERT INTO u VALUES (1, 'b')")
+    ok = ok and same(k, fixtures.ERRORS_6_C)
+    feed(k, fixtures.ERRORS_7_S)
+    m["not_null"] = code_of(k, db, "INSERT INTO u VALUES (2, NULL)")
+    ok = ok and same(k, fixtures.ERRORS_7_C)
+    feed(k, fixtures.ERRORS_8_S)
+    m["two_statements"] = code_of(k, db, "SELECT 1; SELECT 2")
+    ok = ok and same(k, fixtures.ERRORS_8_C)
+    feed(k, fixtures.ERRORS_9_S)
+    two = postgres.query(k.n, db, "SELECT 2 AS two", []).or([])
+    ok = ok and same(k, fixtures.ERRORS_9_C)
+    m["after"] = cell(two, 0, "two")
+    feed(k, fixtures.ERRORS_10_S)
+    when postgres.query(k.n, db, "INSERT INTO u VALUES (1, 'c')", [])
+        Pass(r) => m["dup"] = "no error"
+        Fail(e) =>
+            m["dup"] = postgres.error_text(e)
+            m["constraint_violation"] = yes(postgres.is_constraint_violation(e))
+            when e
+                postgres.PgServer(f) =>
+                    m["severity"] = f.severity
+                    m["constraint"] = f.constraint_name
+                    m["table"] = f.table_name
+                    m["detail"] = f.detail
+                    m["position"] = Text(f.position)
+                    m["schema_set"] = yes(f.schema_name.starts_with("pg_temp"))
+                _ => m["dup"] = "not a server error"
+            end
+    end
+    ok = ok and same(k, fixtures.ERRORS_10_C)
+    postgres.close(k.n, db)
+    ok = ok and same(k, fixtures.ERRORS_11_C)
+    m["sent"] = yes(ok)
+    m
+end
+
+>> sc_errors()["sent"] == "yes"
+>> sc_errors()["syntax"] == "42601"
+>> sc_errors()["no_table"] == "42P01"
+>> sc_errors()["div0"] == "22012"
+>> sc_errors()["unique"] == "23505"
+>> sc_errors()["not_null"] == "23502"
+>> sc_errors()["two_statements"] == "42601"
+>> sc_errors()["after"] == "int 2"
+>> sc_errors()["dup"] == "ERROR 23505: duplicate key value violates unique constraint \"u_pkey\""
+>> sc_errors()["constraint_violation"] == "yes"
+>> sc_errors()["severity"] == "ERROR"
+>> sc_errors()["constraint"] == "u_pkey"
+>> sc_errors()["table"] == "u"
+>> sc_errors()["detail"] == "Key (id)=(1) already exists."
+>> sc_errors()["schema_set"] == "yes"
+
+// ---- transactions ------------------------------------------------------------------------------------------------
+
+rule state_text(k Link, db postgres.Db) Text
+    when postgres.state(k.n, db)
+        Fail(e) => postgres.error_text(e)
+        Pass(s) =>
+            when s
+                postgres.TxIdle => "idle"
+                postgres.TxOpen => "open"
+                postgres.TxFailed => "failed"
+            end
+    end
+end
+
+rule sc_tx() {Text: Text}
+    k = link()
+    m = {Text: Text}()
+    ok = true
+    feed(k, fixtures.TX_0_S)
+    db = login(k, "u_trust", "x", "postgres")
+    ok = ok and same(k, fixtures.TX_0_C)
+    feed(k, fixtures.TX_1_S)
+    m["s0"] = state_text(k, db)
+    ok = ok and same(k, fixtures.TX_1_C)
+    feed(k, fixtures.TX_2_S)
+    _ = postgres.exec(k.n, db, "CREATE TEMP TABLE x(a int)", [])
+    ok = ok and same(k, fixtures.TX_2_C)
+    feed(k, fixtures.TX_3_S)
+    m["begin"] = yes(postgres.begin(k.n, db).is_pass)
+    ok = ok and same(k, fixtures.TX_3_C)
+    feed(k, fixtures.TX_4_S)
+    m["s1"] = state_text(k, db)
+    ok = ok and same(k, fixtures.TX_4_C)
+    feed(k, fixtures.TX_5_S)
+    _ = postgres.exec(k.n, db, "INSERT INTO x VALUES (1)", [])
+    ok = ok and same(k, fixtures.TX_5_C)
+    feed(k, fixtures.TX_6_S)
+    m["div0"] = code_of(k, db, "SELECT 1/0")
+    ok = ok and same(k, fixtures.TX_6_C)
+    feed(k, fixtures.TX_7_S)
+    m["s2"] = state_text(k, db)
+    ok = ok and same(k, fixtures.TX_7_C)
+    feed(k, fixtures.TX_8_S)
+    m["aborted"] = code_of(k, db, "SELECT 1")
+    ok = ok and same(k, fixtures.TX_8_C)
+    feed(k, fixtures.TX_9_S)
+    m["rollback"] = yes(postgres.rollback(k.n, db).is_pass)
+    ok = ok and same(k, fixtures.TX_9_C)
+    feed(k, fixtures.TX_10_S)
+    m["s3"] = state_text(k, db)
+    ok = ok and same(k, fixtures.TX_10_C)
+    feed(k, fixtures.TX_11_S)
+    c0 = postgres.query(k.n, db, "SELECT count(*) AS c FROM x", []).or([])
+    ok = ok and same(k, fixtures.TX_11_C)
+    m["count0"] = cell(c0, 0, "c")
+    feed(k, fixtures.TX_12_S)
+    _ = postgres.begin(k.n, db)
+    ok = ok and same(k, fixtures.TX_12_C)
+    feed(k, fixtures.TX_13_S)
+    _ = postgres.exec(k.n, db, "INSERT INTO x VALUES (5)", [])
+    ok = ok and same(k, fixtures.TX_13_C)
+    feed(k, fixtures.TX_14_S)
+    m["commit"] = yes(postgres.commit(k.n, db).is_pass)
+    ok = ok and same(k, fixtures.TX_14_C)
+    feed(k, fixtures.TX_15_S)
+    c1 = postgres.query(k.n, db, "SELECT count(*) AS c FROM x", []).or([])
+    ok = ok and same(k, fixtures.TX_15_C)
+    m["count1"] = cell(c1, 0, "c")
+    postgres.close(k.n, db)
+    ok = ok and same(k, fixtures.TX_16_C)
+    m["sent"] = yes(ok)
+    m
+end
+
+>> sc_tx()["sent"] == "yes"
+>> sc_tx()["s0"] == "idle"
+>> sc_tx()["begin"] == "yes"
+>> sc_tx()["s1"] == "open"
+>> sc_tx()["div0"] == "22012"
+>> sc_tx()["s2"] == "failed"
+>> sc_tx()["aborted"] == "25P02"
+>> sc_tx()["rollback"] == "yes"
+>> sc_tx()["s3"] == "idle"
+>> sc_tx()["count0"] == "int 0"
+>> sc_tx()["commit"] == "yes"
+>> sc_tx()["count1"] == "int 1"
+
+// ---- scripts with many statements and notices ---------------------------------------------------------------------
+
+rule sc_script() {Text: Text}
+    k = link()
+    m = {Text: Text}()
+    ok = true
+    feed(k, fixtures.SCRIPT_0_S)
+    db = login(k, "u_trust", "x", "postgres")
+    ok = ok and same(k, fixtures.SCRIPT_0_C)
+    feed(k, fixtures.SCRIPT_1_S)
+    rs = postgres.script(k.n, db, "CREATE TEMP TABLE s(a int); INSERT INTO s VALUES (1),(2),(3); SELECT a FROM s ORDER BY a; DO $$ BEGIN RAISE NOTICE 'hello %', 42; END $$; SELECT 'x' AS y, NULL AS z").or([])
+    ok = ok and same(k, fixtures.SCRIPT_1_C)
+    m["count"] = Text(rs.len)
+    if rs.len == 5
+        m["tag0"] = rs[0].tag
+        m["tag1"] = rs[1].tag
+        m["affected1"] = Text(rs[1].affected)
+        m["tag2"] = rs[2].tag
+        m["rows2"] = Text(rs[2].rows.len)
+        m["cols2"] = Text(rs[2].columns)
+        m["row2_last"] = cell(rs[2].rows, 2, "a")
+        m["tag3"] = rs[3].tag
+        m["notices3"] = Text(rs[3].notices.len)
+        m["notice_msg"] = rs[3].notices[0].message
+        m["notice_sev"] = rs[3].notices[0].severity
+        m["notice_code"] = rs[3].notices[0].code
+        m["notices0"] = Text(rs[0].notices.len)
+        m["y"] = cell(rs[4].rows, 0, "y")
+        m["z"] = cell(rs[4].rows, 0, "z")
+        m["types4"] = Text(rs[4].types)
+    end
+    feed(k, fixtures.SCRIPT_2_S)
+    m["failing"] = ""
+    when postgres.script(k.n, db, "SELECT 1; SELECT 1/0; SELECT 3")
+        Pass(r) => m["failing"] = "no error"
+        Fail(e) => m["failing"] = postgres.sqlstate(e)
+    end
+    ok = ok and same(k, fixtures.SCRIPT_2_C)
+    feed(k, fixtures.SCRIPT_3_S)
+    again = postgres.script(k.n, db, "SELECT 7 AS seven").or([])
+    ok = ok and same(k, fixtures.SCRIPT_3_C)
+    if again.len == 1
+        m["again"] = cell(again[0].rows, 0, "seven")
+    end
+    postgres.close(k.n, db)
+    ok = ok and same(k, fixtures.SCRIPT_4_C)
+    m["sent"] = yes(ok)
+    m
+end
+
+>> sc_script()["sent"] == "yes"
+>> sc_script()["count"] == "5"
+>> sc_script()["tag0"] == "CREATE TABLE"
+>> sc_script()["tag1"] == "INSERT 0 3"
+>> sc_script()["affected1"] == "3"
+>> sc_script()["tag2"] == "SELECT 3"
+>> sc_script()["rows2"] == "3"
+>> sc_script()["cols2"] == "[\"a\"]"
+>> sc_script()["row2_last"] == "int 3"
+>> sc_script()["tag3"] == "DO"
+>> sc_script()["notices3"] == "1"
+>> sc_script()["notice_msg"] == "hello 42"
+>> sc_script()["notice_sev"] == "NOTICE"
+>> sc_script()["notice_code"] == "00000"
+>> sc_script()["notices0"] == "0"
+>> sc_script()["y"] == "text x"
+>> sc_script()["z"] == "NULL"
+>> sc_script()["types4"] == "[25, 25]"
+>> sc_script()["failing"] == "22012"
+>> sc_script()["again"] == "int 7"
+
+// ---- row counts, tables, an empty query and COPY -------------------------------------------------------------------
+
+rule sc_misc() {Text: Text}
+    k = link()
+    m = {Text: Text}()
+    ok = true
+    feed(k, fixtures.MISC_0_S)
+    db = login(k, "u_trust", "x", "postgres")
+    ok = ok and same(k, fixtures.MISC_0_C)
+    feed(k, fixtures.MISC_1_S)
+    e0 = postgres.script(k.n, db, "").or([])
+    ok = ok and same(k, fixtures.MISC_1_C)
+    m["empty_count"] = Text(e0.len)
+    if e0.len == 1
+        m["empty_tag"] = "[" + e0[0].tag + "]"
+    end
+    feed(k, fixtures.MISC_2_S)
+    _ = postgres.exec(k.n, db, "CREATE TEMP TABLE m(a int)", [])
+    ok = ok and same(k, fixtures.MISC_2_C)
+    feed(k, fixtures.MISC_3_S)
+    m["insert"] = Text(postgres.exec(k.n, db, "INSERT INTO m SELECT generate_series(1, 5)", []).or(-1))
+    ok = ok and same(k, fixtures.MISC_3_C)
+    feed(k, fixtures.MISC_4_S)
+    m["update"] = Text(postgres.exec(k.n, db, "UPDATE m SET a = a + 1 WHERE a > 3", []).or(-1))
+    ok = ok and same(k, fixtures.MISC_4_C)
+    feed(k, fixtures.MISC_5_S)
+    m["delete"] = Text(postgres.exec(k.n, db, "DELETE FROM m WHERE a > 4", []).or(-1))
+    ok = ok and same(k, fixtures.MISC_5_C)
+    feed(k, fixtures.MISC_6_S)
+    t = postgres.query_table(k.n, db, "SELECT a, a * 2 AS twice FROM m ORDER BY a", []).or(postgres.Table([], []))
+    ok = ok and same(k, fixtures.MISC_6_C)
+    m["columns"] = Text(t.columns)
+    m["table_rows"] = Text(t.rows.len)
+    if t.rows.len == 3
+        m["last_twice"] = Text(postgres.as_int(t.rows[2][1]).or(-1))
+        m["first_a"] = Text(postgres.as_int(t.rows[0][0]).or(-1))
+    end
+    feed(k, fixtures.MISC_7_S)
+    none = postgres.query_one(k.n, db, "SELECT a FROM m WHERE a > 100", []).or(Hold(postgres.Row([], [])))
+    ok = ok and same(k, fixtures.MISC_7_C)
+    m["none"] = yes(none.is_absent)
+    feed(k, fixtures.MISC_8_S)
+    m["copy_in"] = ""
+    when postgres.exec(k.n, db, "COPY m FROM STDIN", [])
+        Pass(c) => m["copy_in"] = "accepted"
+        Fail(e) => m["copy_in"] = postgres.error_text(e)
+    end
+    ok = ok and same(k, fixtures.MISC_8_C)
+    feed(k, fixtures.MISC_9_S)
+    m["copy_out"] = ""
+    when postgres.exec(k.n, db, "COPY m TO STDOUT", [])
+        Pass(c) => m["copy_out"] = "accepted"
+        Fail(e) => m["copy_out"] = postgres.sqlstate(e)
+    end
+    ok = ok and same(k, fixtures.MISC_9_C)
+    feed(k, fixtures.MISC_10_S)
+    last = postgres.query(k.n, db, "SELECT count(*) AS c FROM m", []).or([])
+    ok = ok and same(k, fixtures.MISC_10_C)
+    m["after_copy"] = cell(last, 0, "c")
+    postgres.close(k.n, db)
+    ok = ok and same(k, fixtures.MISC_11_C)
+    m["sent"] = yes(ok)
+    m
+end
+
+>> sc_misc()["sent"] == "yes"
+>> sc_misc()["empty_count"] == "1"
+>> sc_misc()["empty_tag"] == "[]"
+>> sc_misc()["insert"] == "5"
+>> sc_misc()["update"] == "2"
+>> sc_misc()["delete"] == "2"
+>> sc_misc()["columns"] == "[\"a\", \"twice\"]"
+>> sc_misc()["table_rows"] == "3"
+>> sc_misc()["first_a"] == "1"
+>> sc_misc()["last_twice"] == "6"
+>> sc_misc()["none"] == "yes"
+>> sc_misc()["copy_in"] == "ERROR 0A000: COPY is not supported by this client"
+>> sc_misc()["copy_out"] == "0A000"
+>> sc_misc()["after_copy"] == "int 3"

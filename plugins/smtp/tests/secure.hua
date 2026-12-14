@@ -1,0 +1,176 @@
+// smtp plugin tests, part 3: the dialogue over real TLS 1.3 (Mbed TLS) in memory: client and server handshake over net.fake(), the server
+// side plays the scripted SMTP server through the TLS session. Run:
+//   HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/smtp/tests/secure.hua
+use smtp
+use tls
+use fixtures
+
+rule _en(e smtp.Error) Text
+    when e
+        smtp.SmtpConnect(w) => "Connect"
+        smtp.SmtpTls(w) => "Tls"
+        smtp.SmtpTimeout(w) => "Timeout"
+        smtp.SmtpClosed(w) => "Closed"
+        smtp.SmtpProtocol(w) => "Protocol"
+        smtp.SmtpUnsupported(w) => "Unsupported"
+        smtp.Transient(c, t) => f"Transient {c}"
+        smtp.Permanent(c, t) => f"Permanent {c}"
+        smtp.AuthFailed(c, t) => f"AuthFailed {c}"
+        smtp.BadMessage(w) => "BadMessage"
+        smtp.SmtpIo(w) => "Io"
+    end
+end
+
+rule _b(t Text) Bytes
+    base64.decode_bytes(t).or(Bytes(""))
+end
+
+GREET = "220 mail.test ESMTP ready\r\n"
+EHLO_OK = "250-mail.test greets you\r\n250-AUTH PLAIN LOGIN\r\n250 8BITMIME\r\n"
+OK = "250 2.1.0 Ok\r\n"
+DATA_GO = "354 go\r\n"
+QUEUED = "250 2.0.0 Ok: queued as TLS1\r\n"
+BYE = "221 2.0.0 Bye\r\n"
+
+data Sec
+    n net.Net
+    c smtp.Conn
+    srv tls.Conn
+end
+
+// client and server TLS sessions on one fake network, handshake finished; the server has queued `script`
+rule secure(script Text, o smtp.Options, roots Bytes) Sec fails Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:465").or(0)
+    to = tls.Options(roots, 0, false)
+    tc = tls.start_client(n, "example.test", 465, to).or_err("tls client")?
+    ts = tls.start_server(n, l, _b(fixtures.EC_CERT), _b(fixtures.EC_KEY), 0).or_err("tls server")?
+    cd = false
+    sd = false
+    i = 0
+    while i < 60 and not (cd and sd)
+        i += 1
+        if not cd
+            cd = tls.advance(n, tc, 0).or_err("client handshake")?
+        end
+        if not sd
+            sd = tls.advance(n, ts, 0).or_err("server handshake")?
+        end
+    end
+    if not (cd and sd)
+        return Fail("tls did not finish")
+    end
+    tls.write_text(n, ts, script).or_err("server write")?
+    Pass(Sec(n, smtp.over_tls(tc, o), ts))
+end
+
+// what the client wrote, decrypted by the server side
+rule wire(s Sec) Text
+    out = ""
+    i = 0
+    while i < 50
+        i += 1
+        when tls.read(s.n, s.srv, 16384, 0)
+            Fail(e) => return out
+            Pass(b) =>
+                if b.len == 0
+                    return out
+                end
+                out = out + b.as_text.or("?")
+        end
+    end
+    out
+end
+
+rule topts() smtp.Options
+    o = smtp.options("example.test", 465, smtp.SmtpImplicitTls)
+    o.helo = "client.test"
+    o.timeout_ms = 100
+    o
+end
+
+rule msg() smtp.Message
+    smtp.with_date(smtp.message("Ann <ann@example.test>", ["bob@example.test"], "Hello", "Hi Bob\r\n"), "Thu, 01 Jan 1970 00:00:00 +0000")
+end
+
+rule _flow(n net.Net, c smtp.Conn, o smtp.Options) Text fails smtp.Error
+    cur = smtp.greeting(n, c)?
+    cur = smtp.ehlo(n, cur, o.helo)?
+    if o.username != ""
+        cur = smtp.auth(n, cur, o.username, o.password, o.auth)?
+    end
+    reply = smtp.send(n, cur, msg())?
+    smtp.quit(n, cur)
+    Pass("ok " + reply)
+end
+
+// "result | wire", or why the setup failed
+rule run(script Text, o smtp.Options) Text
+    when secure(script, o, _b(fixtures.CA_CERT))
+        Fail(w) => "setup: " + w
+        Pass(s) =>
+            r = "?"
+            when _flow(s.n, s.c, o)
+                Pass(t) => r = t
+                Fail(e) => r = _en(e)
+            end
+            r + " | " + wire(s)
+    end
+end
+
+HAPPY = GREET + EHLO_OK + OK + OK + DATA_GO + QUEUED + BYE
+
+>> run(HAPPY, topts()).starts_with("ok 2.0.0 Ok: queued as TLS1 | EHLO client.test\r\nMAIL FROM:<ann@example.test>\r\nRCPT TO:<bob@example.test>\r\nDATA\r\nDate: Thu, 01 Jan 1970 00:00:00 +0000\r\n")
+>> run(HAPPY, topts()).ends_with("\r\n.\r\nQUIT\r\n")
+
+// the login goes through without allow_plain_auth because the connection is encrypted
+>> run(GREET + EHLO_OK + "235 ok\r\n" + OK + OK + DATA_GO + QUEUED + BYE, smtp.with_login(topts(), "user", "pass")).starts_with("ok 2.0.0 Ok: queued as TLS1 | EHLO client.test\r\nAUTH PLAIN AHVzZXIAcGFzcw==\r\nMAIL FROM:")
+>> run(GREET + EHLO_OK + "535 no\r\n", smtp.with_login(topts(), "user", "pass")).starts_with("AuthFailed 535 | EHLO client.test\r\nAUTH PLAIN ")
+>> run(GREET + EHLO_OK + "334 VXNlcm5hbWU6\r\n334 UGFzc3dvcmQ6\r\n235 ok\r\n" + OK + OK + DATA_GO + QUEUED + BYE, smtp.with_auth(smtp.with_login(topts(), "u", "p"), smtp.AuthLogin)).starts_with("ok 2.0.0 Ok: queued as TLS1 | EHLO client.test\r\nAUTH LOGIN\r\ndQ==\r\ncA==\r\n")
+>> run(GREET + EHLO_OK + "550 no such user\r\n", topts()).starts_with("Permanent 550")
+>> run("554 go away\r\n", topts()).starts_with("Permanent 554")
+>> run("", topts()).starts_with("Timeout")
+>> run(GREET, topts()).starts_with("Timeout")
+
+// the connection says it is encrypted
+rule flags() Text
+    when secure(GREET, topts(), _b(fixtures.CA_CERT))
+        Fail(w) => w
+        Pass(s) => f"{s.c.secure} {s.c.greeted}"
+    end
+end
+
+>> flags() == "true false"
+
+// STARTTLS on a connection that is already encrypted is a misuse
+rule st_on_tls() Text
+    when secure(GREET + EHLO_OK, topts(), _b(fixtures.CA_CERT))
+        Fail(w) => w
+        Pass(s) =>
+            c = smtp.greeting(s.n, s.c).or(s.c)
+            c2 = smtp.ehlo(s.n, c, "client.test").or(c)
+            when smtp.starttls(s.n, c2)
+                Pass(x) => "ok"
+                Fail(e) => _en(e)
+            end
+    end
+end
+
+>> st_on_tls() == "Io"
+
+// a certificate the client does not trust: the handshake fails before any SMTP
+>> secure(GREET, topts(), _b(fixtures.OTHER_CERT)).is_fail
+
+// connect() with a TLS handshake that the server never answers
+rule tls_silent() Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:465").or(0)
+    o = topts()
+    o.tls = tls.with_timeout(tls.default_options(), 20)
+    when smtp.connect(n, o)
+        Pass(c) => "ok"
+        Fail(e) => _en(e)
+    end
+end
+
+>> tls_silent() == "Timeout"

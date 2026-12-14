@@ -1,0 +1,426 @@
+// websocket plugin tests, part 2: the opening handshake over net.fake(), both ends (the plugin's client against a scripted raw server,
+// the plugin's server against raw request text), URL forms, refusals and hostile peers. Run:
+//   HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/websocket/tests/handshake.hua
+use websocket
+
+rule _en(e websocket.Error) Text
+    when e
+        websocket.WsHandshake(w) => "Handshake"
+        websocket.WsProtocol(w) => "Protocol"
+        websocket.WsTooBig(w) => "TooBig"
+        websocket.WsBadUtf8(w) => "BadUtf8"
+        websocket.WsClosed(w) => "Closed"
+        websocket.WsTimeout(w) => "Timeout"
+        websocket.WsConnect(w) => "Connect"
+        websocket.WsTls(w) => "Tls"
+        websocket.WsIo(w) => "Io"
+    end
+end
+
+KEY = "dGhlIHNhbXBsZSBub25jZQ=="
+OKREQ = "GET /chat HTTP/1.1\r\nHost: example.test\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+
+// a fake network with a listener on any host, port 80
+rule _net() net.Net
+    n = net.fake()
+    _ = n.listen("0.0.0.0:80")
+    n
+end
+
+// reads what is queued for an id as text ("" when nothing)
+rule _rd(n net.Net, id Int) Text
+    when n.read(id, 65536, 0)
+        Pass(b) => b.as_text.or("")
+        Fail(e) => ""
+    end
+end
+
+// ---- the client against a scripted server
+
+data Raw
+    n net.Net
+    id Int
+    c websocket.Conn
+end
+
+// start a client with `cfg` on a new fake net; the raw server side is `id`; the request text it received is in `req`
+data Started
+    raw Raw
+    req Text
+end
+
+rule _start(url Text, cfg websocket.Config) Started fails Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:80").or(0)
+    l2 = n.listen("0.0.0.0:8080").or(0)
+    c = websocket.start_client(n, rand.fake(3), url, cfg).or_err("start_client")?
+    id = n.accept(l, 0).or(0)
+    if id == 0
+        id = n.accept(l2, 0).or(0)
+    end
+    if id == 0
+        return Fail("nobody accepted")
+    end
+    req = _rd(n, id)
+    Pass(Started(Raw(n, id, c), req))
+end
+
+// the key the client sent, found in its request
+rule _key_of(req Text) Text
+    each line from req.split("\r\n")
+        if line.starts_with("Sec-WebSocket-Key: ")
+            return line.after("Sec-WebSocket-Key: ")
+        end
+    end
+    ""
+end
+
+// the client's request goes to a scripted server whose answer is `answer` with {ACCEPT} replaced by the right accept value
+rule answer(extra Text, cfg websocket.Config) Text
+    when _start("ws://example.test/chat", cfg)
+        Fail(w) => "start failed: " + w
+        Pass(s) =>
+            acc = websocket.accept_key(_key_of(s.req))
+            text = extra.replace("{ACCEPT}", acc)
+            _ = s.raw.n.write(s.raw.id, Bytes(text))
+            when websocket.advance(s.raw.n, s.raw.c, 0)
+                Fail(e) => _en(e)
+                Pass(c) => f"state {c.state} proto {c.protocol}"
+            end
+    end
+end
+
+HEAD101 = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {ACCEPT}\r\n"
+
+>> answer(HEAD101 + "\r\n", websocket.default_config()) == "state 1 proto "
+>> answer("HTTP/1.1 101 Switching Protocols\r\nupgrade: WebSocket\r\nconnection: keep-alive, Upgrade\r\nsec-websocket-accept: {ACCEPT}\r\n\r\n", websocket.default_config()) == "state 1 proto "
+>> answer(HEAD101 + "X-Extra: 1\r\n\r\n", websocket.default_config()) == "state 1 proto "
+>> answer("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n", websocket.default_config()) == "Handshake"
+>> answer("HTTP/1.1 404 Not Found\r\n\r\n", websocket.default_config()) == "Handshake"
+>> answer("HTTP/1.1 301 Moved\r\nLocation: /x\r\n\r\n", websocket.default_config()) == "Handshake"
+>> answer("SSH-2.0-OpenSSH\r\n\r\n", websocket.default_config()) == "Handshake"
+>> answer("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {ACCEPT}\r\n\r\n", websocket.default_config()) == "Handshake"
+>> answer("HTTP/1.1 101 Switching Protocols\r\nUpgrade: h2c\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {ACCEPT}\r\n\r\n", websocket.default_config()) == "Handshake"
+>> answer("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {ACCEPT}\r\n\r\n", websocket.default_config()) == "Handshake"
+>> answer("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n", websocket.default_config()) == "Handshake"
+>> answer("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: AAAAAAAAAAAAAAAAAAAAAAAAAAA=\r\n\r\n", websocket.default_config()) == "Handshake"
+>> answer(HEAD101 + "Sec-WebSocket-Accept: {ACCEPT}\r\n\r\n", websocket.default_config()) == "Handshake"
+>> answer(HEAD101 + "Sec-WebSocket-Extensions: permessage-deflate\r\n\r\n", websocket.default_config()) == "Handshake"
+>> answer(HEAD101 + "Sec-WebSocket-Protocol: chat\r\n\r\n", websocket.default_config()) == "Handshake"
+>> answer(HEAD101 + "Sec-WebSocket-Protocol: chat\r\n\r\n", websocket.with_protocols(websocket.default_config(), ["chat", "super"])) == "state 1 proto chat"
+>> answer(HEAD101 + "Sec-WebSocket-Protocol: other\r\n\r\n", websocket.with_protocols(websocket.default_config(), ["chat", "super"])) == "Handshake"
+>> answer(HEAD101 + "\r\n", websocket.with_protocols(websocket.default_config(), ["chat"])) == "state 1 proto "
+>> answer(HEAD101 + "Bad Header: x\r\n\r\n", websocket.default_config()) == "Handshake"
+>> answer(HEAD101 + "no colon here\r\n\r\n", websocket.default_config()) == "Handshake"
+>> answer(HEAD101 + ": empty name\r\n\r\n", websocket.default_config()) == "Handshake"
+
+// the answer arrives in pieces, with ms 0 the connection stays at state 0 until the head is complete
+rule pieces() Text
+    when _start("ws://example.test/chat", websocket.default_config())
+        Fail(w) => "start failed: " + w
+        Pass(s) =>
+            full = HEAD101.replace("{ACCEPT}", websocket.accept_key(_key_of(s.req))) + "\r\n"
+            _ = s.raw.n.write(s.raw.id, Bytes(full[0..20]))
+            c1 = websocket.advance(s.raw.n, s.raw.c, 0).or(s.raw.c)
+            _ = s.raw.n.write(s.raw.id, Bytes(full[20..full.len - 3]))
+            c2 = websocket.advance(s.raw.n, c1, 0).or(c1)
+            _ = s.raw.n.write(s.raw.id, Bytes(full[full.len - 3..full.len]))
+            c3 = websocket.advance(s.raw.n, c2, 0).or(c2)
+            f"{c1.state}{c2.state}{c3.state}{websocket.is_open(c3)}"
+    end
+end
+
+>> pieces() == "001true"
+
+// nothing from the server: ms 0 keeps waiting (state 0), any other wait is a Timeout
+rule silent(ms Int) Text
+    when _start("ws://example.test/chat", websocket.default_config())
+        Fail(w) => "start failed: " + w
+        Pass(s) =>
+            when websocket.advance(s.raw.n, s.raw.c, ms)
+                Fail(e) => _en(e)
+                Pass(c) => f"state {c.state}"
+            end
+    end
+end
+
+>> silent(0) == "state 0"
+>> silent(50) == "Timeout"
+>> silent(-1) == "Timeout"
+
+// the server hangs up during the handshake, or sends too much head
+rule hangup(text Text, close Bool) Text
+    when _start("ws://example.test/chat", websocket.default_config())
+        Fail(w) => "start failed: " + w
+        Pass(s) =>
+            _ = s.raw.n.write(s.raw.id, Bytes(text))
+            if close
+                s.raw.n.close(s.raw.id)
+            end
+            when websocket.advance(s.raw.n, s.raw.c, 0)
+                Fail(e) => _en(e)
+                Pass(c) => f"state {c.state}"
+            end
+    end
+end
+
+>> hangup("", true) == "Closed"
+>> hangup("HTTP/1.1 101 Swi", true) == "Closed"
+>> hangup(HEAD101, true) == "Closed"
+>> hangup("x".pad_start(20000, "x"), false) == "Handshake"
+
+// the request the client wrote
+rule request(url Text, cfg websocket.Config) Text
+    when _start(url, cfg)
+        Fail(w) => "start failed: " + w
+        Pass(s) => s.req
+    end
+end
+
+>> request("ws://example.test/chat", websocket.default_config()).starts_with("GET /chat HTTP/1.1\r\nHost: example.test\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ")
+>> request("ws://example.test/chat", websocket.default_config()).ends_with("Sec-WebSocket-Version: 13\r\n\r\n")
+>> request("ws://example.test", websocket.default_config()).starts_with("GET / HTTP/1.1\r\n")
+>> request("ws://example.test?a=b", websocket.default_config()).starts_with("GET /?a=b HTTP/1.1\r\n")
+>> request("ws://example.test/a/b?x=1&y=2", websocket.default_config()).starts_with("GET /a/b?x=1&y=2 HTTP/1.1\r\n")
+>> request("ws://example.test:8080/x", websocket.default_config()).contains("Host: example.test:8080\r\n")
+>> request("ws://example.test:80/x", websocket.default_config()).contains("Host: example.test\r\n")
+>> request("ws://example.test/x", websocket.with_protocols(websocket.default_config(), ["a", "b"])).contains("Sec-WebSocket-Protocol: a, b\r\n")
+>> request("ws://example.test/x", websocket.with_headers(websocket.default_config(), [websocket.Header("Origin", "https://o.test"), websocket.Header("Authorization", "Bearer t")])).contains("Origin: https://o.test\r\nAuthorization: Bearer t\r\n")
+>> _key_of(request("ws://example.test/x", websocket.default_config())).len == 24
+>> base64.decode_bytes(_key_of(request("ws://example.test/x", websocket.default_config()))).or(Bytes("")).len == 16
+
+// URLs the client refuses (nothing is connected) and the connect failures
+rule start_err(url Text) Text
+    n = _net()
+    when websocket.start_client(n, rand.fake(1), url, websocket.default_config())
+        Fail(e) => _en(e)
+        Pass(c) => "ok"
+    end
+end
+
+>> start_err("http://example.test/") == "Io"
+>> start_err("example.test") == "Io"
+>> start_err("ws:/example.test") == "Io"
+>> start_err("ws://") == "Io"
+>> start_err("ws:///x") == "Io"
+>> start_err("ws://example.test:/x") == "Io"
+>> start_err("ws://example.test:0/x") == "Io"
+>> start_err("ws://example.test:99999/x") == "Io"
+>> start_err("ws://example.test:abc/x") == "Io"
+>> start_err("ws://example.test:1:2/x") == "Io"
+>> start_err("ws://user@example.test/x") == "Io"
+>> start_err("ws://example.test/x#frag") == "Io"
+>> start_err("ws://[::1/x") == "Io"
+>> start_err("ws://[]/x") == "Io"
+>> start_err("ws://[::1]x/x") == "Io"
+>> start_err("ws://example.test/a b") == "Io"
+>> start_err("ws://example.test/x") == "ok"
+>> start_err("ws://EXAMPLE.test/x") == "ok"
+>> start_err("ws://[::1]:80/x") == "ok"
+
+rule refused() Text
+    n = net.fake()
+    when websocket.start_client(n, rand.fake(1), "ws://nobody.test:9/", websocket.default_config())
+        Fail(e) => _en(e)
+        Pass(c) => "ok"
+    end
+end
+
+>> refused() == "Connect"
+
+// the IPv6 literal is sent in the Host header with its brackets and port
+rule v6() Text
+    n = net.fake()
+    l = n.listen("[::1]:9000").or(0)
+    when websocket.start_client(n, rand.fake(1), "ws://[::1]:9000/x", websocket.default_config())
+        Fail(e) => _en(e)
+        Pass(c) =>
+            id = n.accept(l, 0).or(0)
+            _rd(n, id)
+    end
+end
+
+>> v6().contains("Host: [::1]:9000\r\n")
+
+// ---- the server against raw request text
+
+data Srv
+    n net.Net
+    cl Int
+    s websocket.Conn
+end
+
+// a raw client connection writes `req`; the plugin's server accepts it and works on the handshake
+rule serve(req Text, cfg websocket.Config) Srv fails Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:80").or(0)
+    cl = n.connect("example.test:80", 0).or(0)
+    _ = n.write(cl, Bytes(req))
+    s = websocket.start_server(n, l, cfg, 0).or_err("accept")?
+    Pass(Srv(n, cl, s))
+end
+
+// "state/protocol/path" after the handshake, or the error name followed by the first line the client was answered with
+rule shake(req Text, cfg websocket.Config) Text
+    when serve(req, cfg)
+        Fail(w) => "serve failed: " + w
+        Pass(v) =>
+            when websocket.advance(v.n, v.s, 0)
+                Pass(c) => f"{c.state}/{c.protocol}/{c.path}"
+                Fail(e) =>
+                    answer_line = _rd(v.n, v.cl).split("\r\n")[0]
+                    _en(e) + " " + answer_line
+            end
+    end
+end
+
+rule rep(req Text, find Text, put Text) Text
+    req.replace(find, put)
+end
+
+>> shake(OKREQ, websocket.default_config()) == "1///chat"
+>> shake(OKREQ, websocket.with_paths(websocket.default_config(), ["/chat", "/other"])) == "1///chat"
+>> shake(rep(OKREQ, "/chat", "/chat?room=7"), websocket.with_paths(websocket.default_config(), ["/chat"])) == "1///chat?room=7"
+>> shake(OKREQ, websocket.with_paths(websocket.default_config(), ["/other"])) == "Handshake HTTP/1.1 404 Not Found"
+>> shake(rep(OKREQ, "\r\n\r\n", "\r\nOrigin: https://ok.test\r\n\r\n"), websocket.with_origins(websocket.default_config(), ["https://ok.test"])) == "1///chat"
+>> shake(rep(OKREQ, "\r\n\r\n", "\r\nOrigin: https://evil.test\r\n\r\n"), websocket.with_origins(websocket.default_config(), ["https://ok.test"])) == "Handshake HTTP/1.1 403 Forbidden"
+>> shake(OKREQ, websocket.with_origins(websocket.default_config(), ["https://ok.test"])) == "Handshake HTTP/1.1 403 Forbidden"
+>> shake(rep(OKREQ, "\r\n\r\n", "\r\nOrigin: https://evil.test\r\n\r\n"), websocket.default_config()) == "1///chat"
+>> shake(rep(OKREQ, "Upgrade: websocket", "upgrade: WebSocket"), websocket.default_config()) == "1///chat"
+>> shake(rep(OKREQ, "Connection: Upgrade", "connection: keep-alive, upgrade"), websocket.default_config()) == "1///chat"
+>> shake(rep(OKREQ, "\r\n\r\n", "\r\nSec-WebSocket-Protocol: x, chat\r\n\r\n"), websocket.with_protocols(websocket.default_config(), ["chat"])) == "1/chat//chat"
+>> shake(rep(OKREQ, "\r\n\r\n", "\r\nSec-WebSocket-Protocol: x, y\r\n\r\n"), websocket.with_protocols(websocket.default_config(), ["chat"])) == "1///chat"
+>> shake(rep(OKREQ, "\r\n\r\n", "\r\nSec-WebSocket-Protocol: chat\r\n\r\n"), websocket.default_config()) == "1///chat"
+>> shake(rep(OKREQ, "\r\n\r\n", "\r\nSec-WebSocket-Protocol: b\r\nSec-WebSocket-Protocol: a\r\n\r\n"), websocket.with_protocols(websocket.default_config(), ["a", "b"])) == "1/b//chat"
+>> shake(rep(OKREQ, "GET", "POST"), websocket.default_config()) == "Handshake HTTP/1.1 400 Bad Request"
+>> shake(rep(OKREQ, "HTTP/1.1\r\n", "HTTP/1.0\r\n"), websocket.default_config()) == "Handshake HTTP/1.1 400 Bad Request"
+>> shake(rep(OKREQ, "GET /chat HTTP/1.1", "GET HTTP/1.1"), websocket.default_config()) == "Handshake HTTP/1.1 400 Bad Request"
+>> shake(rep(OKREQ, "/chat", "chat"), websocket.default_config()) == "Handshake HTTP/1.1 400 Bad Request"
+>> shake(rep(OKREQ, "Host: example.test\r\n", ""), websocket.default_config()) == "Handshake HTTP/1.1 400 Bad Request"
+>> shake(rep(OKREQ, "Host: example.test\r\n", "Host: a\r\nHost: b\r\n"), websocket.default_config()) == "Handshake HTTP/1.1 400 Bad Request"
+>> shake(rep(OKREQ, "Upgrade: websocket\r\n", ""), websocket.default_config()) == "Handshake HTTP/1.1 400 Bad Request"
+>> shake(rep(OKREQ, "Upgrade: websocket", "Upgrade: h2c"), websocket.default_config()) == "Handshake HTTP/1.1 400 Bad Request"
+>> shake(rep(OKREQ, "Connection: Upgrade\r\n", ""), websocket.default_config()) == "Handshake HTTP/1.1 400 Bad Request"
+>> shake(rep(OKREQ, "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n", ""), websocket.default_config()) == "Handshake HTTP/1.1 400 Bad Request"
+>> shake(rep(OKREQ, "dGhlIHNhbXBsZSBub25jZQ==", "dGhlIHNhbXBsZQ=="), websocket.default_config()) == "Handshake HTTP/1.1 400 Bad Request"
+>> shake(rep(OKREQ, "dGhlIHNhbXBsZSBub25jZQ==", "not base64 !!"), websocket.default_config()) == "Handshake HTTP/1.1 400 Bad Request"
+>> shake(rep(OKREQ, "Sec-WebSocket-Version: 13", "Sec-WebSocket-Version: 8"), websocket.default_config()) == "Handshake HTTP/1.1 426 Upgrade Required"
+>> shake(rep(OKREQ, "Sec-WebSocket-Version: 13\r\n", ""), websocket.default_config()) == "Handshake HTTP/1.1 426 Upgrade Required"
+>> shake(rep(OKREQ, "Bad", "Bad"), websocket.default_config()) == "1///chat"
+>> shake(rep(OKREQ, "\r\n\r\n", "\r\nBad Name: x\r\n\r\n"), websocket.default_config()) == "Handshake "
+
+// the server's 101 answer, read from the raw client
+rule answer_text(req Text, cfg websocket.Config) Text
+    when serve(req, cfg)
+        Fail(w) => "serve failed: " + w
+        Pass(v) =>
+            _ = websocket.advance(v.n, v.s, 0)
+            _rd(v.n, v.cl)
+    end
+end
+
+>> answer_text(OKREQ, websocket.default_config()) == "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"
+>> answer_text(rep(OKREQ, "\r\n\r\n", "\r\nSec-WebSocket-Protocol: chat\r\n\r\n"), websocket.with_protocols(websocket.default_config(), ["chat"])).contains("Sec-WebSocket-Protocol: chat\r\n")
+>> answer_text(rep(OKREQ, "Version: 13", "Version: 9"), websocket.default_config()).contains("Sec-WebSocket-Version: 13\r\n")
+
+// the server waits for a slow client: ms 0 keeps state 0, a request in two pieces works, a silent client times out
+rule slow_client() Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:80").or(0)
+    cl = n.connect("example.test:80", 0).or(0)
+    s = websocket.start_server(n, l, websocket.default_config(), 0).or(websocket.server_over(websocket.plain_link(0), websocket.default_config()))
+    s0 = websocket.advance(n, s, 0).or(s)
+    _ = n.write(cl, Bytes(OKREQ[0..30]))
+    s1 = websocket.advance(n, s0, 0).or(s)
+    _ = n.write(cl, Bytes(OKREQ[30..OKREQ.len]))
+    s2 = websocket.advance(n, s1, 0).or(s)
+    f"{s0.state}{s1.state}{s2.state}"
+end
+
+>> slow_client() == "001"
+
+rule silent_client(ms Int) Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:80").or(0)
+    cl = n.connect("example.test:80", 0).or(0)
+    s = websocket.start_server(n, l, websocket.default_config(), 0).or(websocket.server_over(websocket.plain_link(0), websocket.default_config()))
+    when websocket.advance(n, s, ms)
+        Fail(e) => _en(e)
+        Pass(c) => f"state {c.state}"
+    end
+end
+
+>> silent_client(0) == "state 0"
+>> silent_client(20) == "Timeout"
+
+rule client_hangs_up() Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:80").or(0)
+    cl = n.connect("example.test:80", 0).or(0)
+    _ = n.write(cl, Bytes("GET /chat HTT"))
+    n.close(cl)
+    s = websocket.start_server(n, l, websocket.default_config(), 0).or(websocket.server_over(websocket.plain_link(0), websocket.default_config()))
+    when websocket.advance(n, s, 0)
+        Fail(e) => _en(e)
+        Pass(c) => f"state {c.state}"
+    end
+end
+
+>> client_hangs_up() == "Closed"
+
+rule big_head() Text
+    when serve("GET /chat HTTP/1.1\r\nX-Pad: " + "x".pad_start(20000, "x"), websocket.default_config())
+        Fail(w) => w
+        Pass(v) =>
+            when websocket.advance(v.n, v.s, 0)
+                Fail(e) => _en(e)
+                Pass(c) => f"state {c.state}"
+            end
+    end
+end
+
+>> big_head() == "Handshake"
+
+rule no_listener_client() Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:80").or(0)
+    when websocket.start_server(n, l, websocket.default_config(), 0)
+        Fail(e) => _en(e)
+        Pass(c) => "ok"
+    end
+end
+
+>> no_listener_client() == "Timeout"
+
+// a frame that follows the 101 in the same write is not lost
+rule early_frame() Text
+    when _start("ws://example.test/chat", websocket.default_config())
+        Fail(w) => "start failed: " + w
+        Pass(s) =>
+            head = HEAD101.replace("{ACCEPT}", websocket.accept_key(_key_of(s.req))) + "\r\n"
+            _ = s.raw.n.write(s.raw.id, Bytes(head).concat(Bytes([129, 2, 104, 105]).or(Bytes(""))))
+            c = websocket.advance(s.raw.n, s.raw.c, 0).or(s.raw.c)
+            when websocket.recv(s.raw.n, c, 0)
+                Fail(e) => _en(e)
+                Pass(r) =>
+                    when r.event
+                        websocket.TextMessage(t) => t
+                        _ => "other"
+                    end
+            end
+    end
+end
+
+>> early_frame() == "hi"
+
+// two clients drawing from one random source send different keys
+rule two_keys() Bool
+    n = net.fake()
+    l = n.listen("0.0.0.0:80").or(0)
+    r = rand.fake(5)
+    a = websocket.start_client(n, r, "ws://example.test/", websocket.default_config()).or(websocket.server_over(websocket.plain_link(0), websocket.default_config()))
+    b = websocket.start_client(n, r, "ws://example.test/", websocket.default_config()).or(websocket.server_over(websocket.plain_link(0), websocket.default_config()))
+    a.key != b.key and a.key != ""
+end
+
+>> two_keys()

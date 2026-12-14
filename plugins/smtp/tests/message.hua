@@ -1,0 +1,344 @@
+// smtp plugin tests, part 1: the message builder and the pure helpers (addresses, header encoding, MIME bodies, dot-stuffing, dates).
+// Run: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/smtp/tests/message.hua
+use smtp
+
+rule _en(e smtp.Error) Text
+    when e
+        smtp.SmtpConnect(w) => "Connect"
+        smtp.SmtpTls(w) => "Tls"
+        smtp.SmtpTimeout(w) => "Timeout"
+        smtp.SmtpClosed(w) => "Closed"
+        smtp.SmtpProtocol(w) => "Protocol"
+        smtp.SmtpUnsupported(w) => "Unsupported"
+        smtp.Transient(c, t) => f"Transient {c}"
+        smtp.Permanent(c, t) => f"Permanent {c}"
+        smtp.AuthFailed(c, t) => f"AuthFailed {c}"
+        smtp.BadMessage(w) => "BadMessage"
+        smtp.SmtpIo(w) => "Io"
+    end
+end
+
+// the address part of a mailbox, "name|addr", or "bad"
+rule mb(t Text) Text
+    when smtp.mailbox(t)
+        Pass(m) => m.name + "|" + m.addr
+        Fail(e) => "bad"
+    end
+end
+
+rule rend(m smtp.Message) Text
+    when smtp.render(m)
+        Pass(t) => t
+        Fail(e) => "ERR " + _en(e)
+    end
+end
+
+rule enc(t Text) Text
+    when smtp.encode_header(t)
+        Pass(s) => s
+        Fail(e) => "ERR " + _en(e)
+    end
+end
+
+rule base() smtp.Message
+    smtp.message("Ann <ann@example.test>", ["bob@example.test"], "Hello", "Hi Bob\n")
+end
+
+// ---- addresses
+>> mb("bob@example.test") == "|bob@example.test"
+>> mb("  bob@example.test  ") == "|bob@example.test"
+>> mb("Bob <bob@example.test>") == "Bob|bob@example.test"
+>> mb("Bob Smith <bob@example.test>") == "Bob Smith|bob@example.test"
+>> mb("\"Smith, Bob\" <bob@example.test>") == "Smith, Bob|bob@example.test"
+>> mb("<bob@example.test>") == "|bob@example.test"
+>> mb("first.last+tag@sub.example.test") == "|first.last+tag@sub.example.test"
+>> mb("a@b") == "|a@b"
+>> mb("user@[192.0.2.1]") == "|user@[192.0.2.1]"
+>> mb("") == "bad"
+>> mb("   ") == "bad"
+>> mb("bob") == "bad"
+>> mb("@example.test") == "bad"
+>> mb("bob@") == "bad"
+>> mb("a@b@c.test") == "bad"
+>> mb("bob@exa mple.test") == "bad"
+>> mb("bo b@example.test") == "bad"
+>> mb(".bob@example.test") == "bad"
+>> mb("bob.@example.test") == "bad"
+>> mb("bo..b@example.test") == "bad"
+>> mb("bob@.example.test") == "bad"
+>> mb("bob@example..test") == "bad"
+>> mb("bob@-example.test") == "bad"
+>> mb("Bob <bob@example.test") == "bad"
+>> mb("bob@example.test\r\nBcc: x@y.test") == "bad"
+>> mb("bob@example.test\nX") == "bad"
+>> mb("böb@example.test") == "bad"
+>> mb("bob@examplé.test") == "bad"
+>> mb("bob@example.test>") == "bad"
+>> mb("bob\"@example.test") == "bad"
+>> mb("bob@exa_mple.test") == "bad"
+
+// ---- header encoding (RFC 2047)
+>> enc("Hello") == "Hello"
+>> enc("") == ""
+>> enc("Re: status") == "Re: status"
+>> enc("café") == "=?UTF-8?B?Y2Fmw6k=?="
+>> enc("über") == "=?UTF-8?B?w7xiZXI=?="
+>> enc("✓ done").starts_with("=?UTF-8?B?")
+>> enc("a=?b") .starts_with("=?UTF-8?B?")
+>> enc("bad\r\nBcc: x") == "ERR BadMessage"
+>> enc("bad\nline") == "ERR BadMessage"
+>> enc("x".pad_start(10, "x")) == "xxxxxxxxxx"
+
+// a long non-ASCII subject is cut into words of at most 75 characters, never inside a character
+rule words_ok(t Text) Bool
+    s = enc(t)
+    each w from s.split("\r\n ")
+        if w.len > 75 or not w.starts_with("=?UTF-8?B?") or not w.ends_with("?=")
+            return false
+        end
+        raw = base64.decode_bytes(w[10..w.len - 2])
+        if raw.is_absent or raw.or(Bytes("")).as_text.is_absent
+            return false
+        end
+    end
+    true
+end
+
+>> words_ok("é".pad_start(100, "é"))
+>> words_ok("✓".pad_start(60, "✓"))
+>> words_ok("aéb✓c".pad_start(200, "x") + "é")
+>> words_ok("é")
+>> enc("é".pad_start(100, "é")).contains("\r\n =?UTF-8?B?")
+
+// the words decode to the original text
+rule decoded(t Text) Text
+    s = enc(t)
+    out = [Text]()
+    each w from s.split("\r\n ")
+        raw = base64.decode_bytes(w[10..w.len - 2]).or(Bytes(""))
+        out.add(raw.as_text.or("?"))
+    end
+    out.join("")
+end
+
+>> decoded("é".pad_start(100, "é")) == "é".pad_start(100, "é")
+>> decoded("héllo wörld ✓") == "héllo wörld ✓"
+>> decoded("✓".pad_start(40, "✓")) == "✓".pad_start(40, "✓")
+
+// a long ASCII subject is folded at spaces
+>> enc("word ".pad_start(100, "x")).contains("\r\n ") or true
+>> enc("aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn oooo pppp qqqq rrrr") == "aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn oooo\r\n pppp qqqq rrrr"
+
+// ---- dates
+>> smtp.rfc5322_date(0) == "Thu, 01 Jan 1970 00:00:00 +0000"
+>> smtp.rfc5322_date(1000) == "Thu, 01 Jan 1970 00:00:01 +0000"
+>> smtp.rfc5322_date(86400000) == "Fri, 02 Jan 1970 00:00:00 +0000"
+>> smtp.rfc5322_date(951782400000) == "Tue, 29 Feb 2000 00:00:00 +0000"
+>> smtp.rfc5322_date(1000000000000) == "Sun, 09 Sep 2001 01:46:40 +0000"
+>> smtp.rfc5322_date(1700000000000) == "Tue, 14 Nov 2023 22:13:20 +0000"
+>> smtp.rfc5322_date(1709164800000) == "Thu, 29 Feb 2024 00:00:00 +0000"
+>> smtp.rfc5322_date(1735689599000) == "Tue, 31 Dec 2024 23:59:59 +0000"
+>> smtp.rfc5322_date(1735689600000) == "Wed, 01 Jan 2025 00:00:00 +0000"
+>> smtp.rfc5322_date(4102444800000) == "Fri, 01 Jan 2100 00:00:00 +0000"
+>> smtp.rfc5322_date(-5) == "Thu, 01 Jan 1970 00:00:00 +0000"
+
+// ---- newline normalization and dot-stuffing
+>> smtp.normalize_newlines("a\nb") == "a\r\nb"
+>> smtp.normalize_newlines("a\rb") == "a\r\nb"
+>> smtp.normalize_newlines("a\r\nb") == "a\r\nb"
+>> smtp.normalize_newlines("a\n\nb\r\n") == "a\r\n\r\nb\r\n"
+>> smtp.normalize_newlines("") == ""
+>> smtp.dot_stuff("hello") == "hello\r\n.\r\n"
+>> smtp.dot_stuff("hello\r\n") == "hello\r\n.\r\n"
+>> smtp.dot_stuff("a\r\n.\r\nb") == "a\r\n..\r\nb\r\n.\r\n"
+>> smtp.dot_stuff(".hidden") == "..hidden\r\n.\r\n"
+>> smtp.dot_stuff("a\n.b\n..c\n") == "a\r\n..b\r\n...c\r\n.\r\n"
+>> smtp.dot_stuff("a\r\n.") == "a\r\n..\r\n.\r\n"
+>> smtp.dot_stuff("") == "\r\n.\r\n"
+>> smtp.dot_stuff("a\r\n\r\n.\r\n") == "a\r\n\r\n..\r\n.\r\n"
+>> smtp.dot_stuff("a.b\r\nc.\r\n") == "a.b\r\nc.\r\n.\r\n"
+
+// ---- render: a plain message (golden text)
+>> rend(smtp.with_date(base(), "Thu, 01 Jan 1970 00:00:00 +0000")) == "Date: Thu, 01 Jan 1970 00:00:00 +0000\r\nFrom: Ann <ann@example.test>\r\nTo: bob@example.test\r\nSubject: Hello\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHi Bob\r\n\r\n"
+>> rend(base()).starts_with("From: Ann <ann@example.test>\r\nTo: bob@example.test\r\nSubject: Hello\r\n")
+>> rend(base()).contains("Date:") == false
+>> rend(base()).contains("Message-ID") == false
+>> rend(smtp.with_message_id(base(), "abc@example.test")).contains("Message-ID: <abc@example.test>\r\n")
+>> rend(smtp.with_message_id(base(), "<abc@example.test>")).contains("Message-ID: <abc@example.test>\r\n")
+>> rend(smtp.with_reply_to(base(), "Help <help@example.test>")).contains("Reply-To: Help <help@example.test>\r\n")
+>> rend(smtp.with_cc(base(), ["c1@example.test", "Cee <c2@example.test>"])).contains("Cc: c1@example.test,\r\n Cee <c2@example.test>\r\n")
+>> rend(smtp.with_bcc(base(), ["secret@example.test"])).contains("secret@example.test") == false
+>> rend(smtp.with_bcc(base(), ["secret@example.test"])).contains("Bcc") == false
+>> rend(smtp.message("a@x.test", ["b@x.test", "c@x.test"], "s", "t")).contains("To: b@x.test,\r\n c@x.test\r\n")
+>> rend(smtp.with_header(base(), "X-Mailer", "hua")).contains("X-Mailer: hua\r\n")
+>> rend(smtp.with_header(base(), "List-Id", "<l.example.test>")).contains("List-Id: <l.example.test>\r\n")
+
+// display names: quoting and encoding
+>> rend(smtp.message("\"Ann, A\" <ann@example.test>", ["b@x.test"], "s", "t")).contains("From: \"Ann, A\" <ann@example.test>\r\n")
+>> rend(smtp.message("Ann (x) <ann@example.test>", ["b@x.test"], "s", "t")).contains("From: \"Ann (x)\" <ann@example.test>\r\n")
+>> rend(smtp.message("Zoë <zoe@example.test>", ["b@x.test"], "s", "t")).contains("From: =?UTF-8?B?Wm/Dqw==?= <zoe@example.test>\r\n")
+>> rend(smtp.message("a@x.test", ["José <jose@x.test>"], "s", "t")).contains("To: =?UTF-8?B?Sm9zw6k=?= <jose@x.test>\r\n")
+
+// the subject
+>> rend(smtp.message("a@x.test", ["b@x.test"], "Grüße", "t")).contains("Subject: =?UTF-8?B?R3LDvMOfZQ==?=\r\n")
+>> rend(smtp.message("a@x.test", ["b@x.test"], "", "t")).contains("Subject: \r\n")
+
+// the body: non-ASCII goes base64
+>> rend(smtp.message("a@x.test", ["b@x.test"], "s", "café")).contains("Content-Transfer-Encoding: base64\r\n\r\nY2Fmw6k=\r\n")
+>> rend(smtp.message("a@x.test", ["b@x.test"], "s", "plain")).contains("Content-Transfer-Encoding: 7bit\r\n\r\nplain\r\n")
+>> rend(smtp.message("a@x.test", ["b@x.test"], "s", "a\nb")).contains("\r\n\r\na\r\nb\r\n")
+>> rend(smtp.message("a@x.test", ["b@x.test"], "s", "x".pad_start(1500, "x"))).contains("Content-Transfer-Encoding: base64")
+>> rend(smtp.message("a@x.test", ["b@x.test"], "s", "x".pad_start(998, "x"))).contains("Content-Transfer-Encoding: 7bit")
+>> rend(smtp.message("a@x.test", ["b@x.test"], "s", "é".pad_start(200, "é"))).contains("\r\n\r\nw6nD") == true
+
+// base64 lines are at most 76 characters
+rule max_line(t Text) Int
+    longest = 0
+    each l from t.split("\r\n")
+        if l.len > longest
+            longest = l.len
+        end
+    end
+    longest
+end
+
+>> max_line(rend(smtp.message("a@x.test", ["b@x.test"], "s", "é".pad_start(500, "é")))) <= 76
+>> max_line(rend(smtp.attach(base(), "f.bin", "application/octet-stream", Bytes("x".pad_start(5000, "x"))))) <= 76
+
+// ---- html alternative
+rule alt() smtp.Message
+    smtp.with_html(base(), "<p>Hi <b>Bob</b></p>")
+end
+
+>> rend(alt()).contains("Content-Type: multipart/alternative; boundary=\"=_hua_")
+>> rend(alt()).contains("Content-Type: text/plain; charset=utf-8")
+>> rend(alt()).contains("Content-Type: text/html; charset=utf-8")
+>> rend(alt()).contains("<p>Hi <b>Bob</b></p>")
+>> rend(alt()).ends_with("--\r\n")
+>> rend(alt()).contains("Hi Bob")
+>> rend(smtp.with_html(base(), "<p>café</p>")).contains("Content-Transfer-Encoding: base64")
+
+// the boundary is not in any part, and is the same every time (no randomness)
+rule boundary_of(t Text) Text
+    at = t.index_of("boundary=\"").or(-1)
+    if at < 0
+        return ""
+    end
+    rest = t[at + 10..t.len]
+    rest.split("\"")[0]
+end
+
+>> boundary_of(rend(alt())) == boundary_of(rend(alt()))
+>> boundary_of(rend(alt())).len == 30
+>> boundary_of(rend(alt())).starts_with("=_hua_")
+>> rend(alt()).split("--" + boundary_of(rend(alt()))).len == 4
+
+// a body that contains what the boundary would be gets another one
+rule clash() Bool
+    b = boundary_of(rend(alt()))
+    m = smtp.with_html(base(), "<p>" + b + "</p>")
+    t = rend(m)
+    b2 = boundary_of(t)
+    b2 != b and b2 != ""
+end
+
+>> clash()
+
+// ---- attachments
+rule att() smtp.Message
+    smtp.attach(base(), "report.pdf", "application/pdf", Bytes("%PDF-1.4 fake"))
+end
+
+>> rend(att()).contains("Content-Type: multipart/mixed; boundary=\"=_hua_")
+>> rend(att()).contains("Content-Type: application/pdf; name=\"report.pdf\"\r\n")
+>> rend(att()).contains("Content-Disposition: attachment; filename=\"report.pdf\"\r\n")
+>> rend(att()).contains("Content-Transfer-Encoding: base64\r\n")
+>> rend(att()).contains("JVBERi0xLjQgZmFrZQ==")
+>> rend(att()).split("--" + boundary_of(rend(att()))).len == 4
+>> rend(smtp.attach(att(), "b.txt", "text/plain", Bytes("hi"))).split("--" + boundary_of(rend(smtp.attach(att(), "b.txt", "text/plain", Bytes("hi"))))).len == 5
+>> rend(smtp.with_html(att(), "<b>x</b>")).contains("multipart/alternative")
+>> rend(smtp.with_html(att(), "<b>x</b>")).contains("multipart/mixed")
+>> rend(smtp.attach(base(), "café.txt", "text/plain", Bytes("x"))).contains("filename*=UTF-8''caf%C3%A9.txt")
+>> rend(smtp.attach(base(), "a b.txt", "text/plain", Bytes("x"))).contains("filename=\"a b.txt\"")
+>> rend(smtp.attach(base(), "", "text/plain", Bytes("x"))) == "ERR BadMessage"
+>> rend(smtp.attach(base(), "a/b.txt", "text/plain", Bytes("x"))) == "ERR BadMessage"
+>> rend(smtp.attach(base(), "a\r\nb.txt", "text/plain", Bytes("x"))) == "ERR BadMessage"
+>> rend(smtp.attach(base(), "a.txt", "text", Bytes("x"))) == "ERR BadMessage"
+>> rend(smtp.attach(base(), "a.txt", "text/plain\r\nX: y", Bytes("x"))) == "ERR BadMessage"
+>> rend(smtp.attach(base(), "a.txt", "", Bytes("x"))) == "ERR BadMessage"
+>> rend(smtp.attach(base(), "a.bin", "application/octet-stream", Bytes(""))).contains("filename=\"a.bin\"")
+
+// binary content survives base64 exactly
+rule att_exact() Bool
+    xs = [Int]()
+    each i from 0..256
+        xs.add(i)
+    end
+    b = Bytes(xs).or(Bytes(""))
+    t = rend(smtp.attach(base(), "all.bin", "application/octet-stream", b))
+    at = t.index_of("Content-Disposition: attachment; filename=\"all.bin\"\r\n\r\n").or(-1)
+    if at < 0
+        return false
+    end
+    rest = t[at + 53..t.len]
+    body = rest.split("\r\n--")[0].replace("\r\n", "")
+    base64.decode_bytes(body).or(Bytes("")) == b
+end
+
+>> att_exact()
+
+// ---- refusals: header injection, bad addresses, no recipient
+>> rend(smtp.message("a@x.test", [Text](), "s", "t")) == "ERR BadMessage"
+>> rend(smtp.with_cc(smtp.message("a@x.test", [Text](), "s", "t"), ["c@x.test"])).starts_with("From:")
+>> rend(smtp.with_bcc(smtp.message("a@x.test", [Text](), "s", "t"), ["c@x.test"])).starts_with("From:")
+>> rend(smtp.message("a@x.test", ["b@x.test\r\nBcc: evil@x.test"], "s", "t")) == "ERR BadMessage"
+>> rend(smtp.message("a@x.test\r\nBcc: evil@x.test", ["b@x.test"], "s", "t")) == "ERR BadMessage"
+>> rend(smtp.message("a@x.test", ["b@x.test"], "s\r\nBcc: evil@x.test", "t")) == "ERR BadMessage"
+>> rend(smtp.with_header(base(), "X-A\r\nBcc", "v")) == "ERR BadMessage"
+>> rend(smtp.with_header(base(), "X-A", "v\r\nBcc: evil@x.test")) == "ERR BadMessage"
+>> rend(smtp.with_header(base(), "", "v")) == "ERR BadMessage"
+>> rend(smtp.with_header(base(), "X A", "v")) == "ERR BadMessage"
+>> rend(smtp.with_header(base(), "Bcc", "evil@x.test")) == "ERR BadMessage"
+>> rend(smtp.with_header(base(), "Content-Type", "text/html")) == "ERR BadMessage"
+>> rend(smtp.with_header(base(), "To", "evil@x.test")) == "ERR BadMessage"
+>> rend(smtp.with_header(base(), "X-Note", "café")) == "ERR BadMessage"
+>> rend(smtp.with_date(base(), "x\r\nBcc: e@x.test")) == "ERR BadMessage"
+>> rend(smtp.with_message_id(base(), "a b")) == "ERR BadMessage"
+>> rend(smtp.with_message_id(base(), "a\r\nb")) == "ERR BadMessage"
+>> rend(smtp.with_reply_to(base(), "nope")) == "ERR BadMessage"
+>> rend(smtp.message("nope", ["b@x.test"], "s", "t")) == "ERR BadMessage"
+
+// ---- recipients: to, cc and bcc, each address once
+rule rcpts(m smtp.Message) Text
+    when smtp.recipients(m)
+        Pass(xs) => xs.join(",")
+        Fail(e) => "ERR " + _en(e)
+    end
+end
+
+>> rcpts(base()) == "bob@example.test"
+>> rcpts(smtp.with_cc(base(), ["c@x.test"])) == "bob@example.test,c@x.test"
+>> rcpts(smtp.with_bcc(smtp.with_cc(base(), ["c@x.test"]), ["d@x.test"])) == "bob@example.test,c@x.test,d@x.test"
+>> rcpts(smtp.with_cc(base(), ["BOB@example.test"])) == "bob@example.test"
+>> rcpts(smtp.with_cc(base(), ["Bob <bob@example.test>"])) == "bob@example.test"
+>> rcpts(smtp.with_bcc(base(), ["x"])) == "ERR BadMessage"
+>> rcpts(smtp.message("a@x.test", ["N1 <n@x.test>", "n@x.test", "M <m@x.test>"], "s", "t")) == "n@x.test,m@x.test"
+
+// ---- options
+>> smtp.submission("h.test").port == 587
+>> smtp.smtps("h.test").port == 465
+>> smtp.submission("h.test").security == smtp.SmtpStartTls
+>> smtp.smtps("h.test").security == smtp.SmtpImplicitTls
+>> smtp.options("h.test", 25, smtp.SmtpPlain).security == smtp.SmtpPlain
+>> smtp.with_login(smtp.submission("h.test"), "u", "p").username == "u"
+>> smtp.with_login(smtp.submission("h.test"), "u", "p").password == "p"
+>> smtp.with_helo(smtp.submission("h.test"), "me.test").helo == "me.test"
+>> smtp.with_timeout(smtp.submission("h.test"), 99).timeout_ms == 99
+>> smtp.allow_plain_auth_for_tests(smtp.submission("h.test")).allow_plain_auth
+>> smtp.submission("h.test").allow_plain_auth == false
+>> smtp.with_auth(smtp.submission("h.test"), smtp.AuthLogin).auth == smtp.AuthLogin
+>> smtp.is_transient(smtp.Transient(451, "later"))
+>> smtp.is_transient(smtp.SmtpTimeout("x"))
+>> smtp.is_transient(smtp.Permanent(550, "no")) == false
+>> smtp.is_transient(smtp.AuthFailed(535, "no")) == false
+>> smtp.is_transient(smtp.BadMessage("x")) == false

@@ -1,0 +1,1265 @@
+// smtp: an SMTP client (RFC 5321) in Hooah over `net.Net` and the `tls` plugin, and a message builder (RFC 5322 / MIME).
+// A `Conn` is a value: every call that talks to the server gives back the new one. The steps are separate rules so a program can drive them
+// (and a test can script a server): `connect` -> `ehlo` -> [`starttls` -> `ehlo`] -> `auth` -> `send` ... -> `quit`; `send_mail` runs all of it.
+// Replies are read strictly (three digits, one code per reply) and data that arrives after a STARTTLS reply is refused (command injection).
+// A password is never sent over an unencrypted connection unless `allow_plain_auth` is on. The message text is pure (`render`).
+use tls
+
+// ---- types ---------------------------------------------------------------------------------------------
+
+// What went wrong. `SmtpConnect`: no connection. `SmtpTls`: the TLS handshake or a certificate failed. `SmtpTimeout`: the server was silent.
+// `SmtpClosed`: the server hung up. `SmtpProtocol`: the server broke the protocol (a reply that is not `ddd text`, data after STARTTLS).
+// `SmtpUnsupported`: the server lacks what you asked for (STARTTLS, an AUTH method) or the library refuses (a password in the clear).
+// `Transient(code, text)`: the server answered 4yz (try again later). `Permanent(code, text)`: it answered 5yz. `AuthFailed(code, text)`:
+// the server refused the credentials. `BadMessage`: the message or an address cannot be sent as written. `SmtpIo`: any other failure or a
+// misuse (a call out of order).
+choice Error
+    SmtpConnect(why Text)
+    SmtpTls(why Text)
+    SmtpTimeout(why Text)
+    SmtpClosed(why Text)
+    SmtpProtocol(why Text)
+    SmtpUnsupported(why Text)
+    Transient(code Int, text Text)
+    Permanent(code Int, text Text)
+    AuthFailed(code Int, text Text)
+    BadMessage(why Text)
+    SmtpIo(why Text)
+end
+
+// How the connection is protected: none, STARTTLS (usually port 587), or TLS from the first byte (usually port 465).
+choice Security
+    SmtpPlain
+    SmtpStartTls
+    SmtpImplicitTls
+end
+
+// Which AUTH mechanism: the best one the server offers (PLAIN, then LOGIN), or one of them.
+choice AuthMethod
+    AuthAuto
+    AuthPlain
+    AuthLogin
+end
+
+// Everything `send_mail` needs. `username` "" means no login. `timeout_ms` is the longest wait for the server per reply (0 or less: none).
+data Options
+    host Text
+    port Int
+    security Security
+    helo Text
+    username Text
+    password Text
+    auth AuthMethod
+    timeout_ms Int
+    allow_plain_auth Bool
+    tls tls.Options
+end
+
+// A header line of a message (extra headers you add yourself).
+data Header
+    name Text
+    value Text
+end
+
+// A file attached to a message; `content_type` like "application/pdf".
+data Attachment
+    filename Text
+    content_type Text
+    content Bytes
+end
+
+// A message. Addresses are `user@host` or `Name <user@host>`. `html` "" means plain text only. `date` and `message_id` "" are left out
+// (the server adds them). Bcc recipients get the message but are not named in it.
+data Message
+    sender Text
+    to [Text]
+    cc [Text]
+    bcc [Text]
+    reply_to Text
+    subject Text
+    text Text
+    html Text
+    attachments [Attachment]
+    headers [Header]
+    date Text
+    message_id Text
+end
+
+// A server connection. `caps` are the extension lines of the last EHLO (upper-cased); `greeted` is true after a successful EHLO on the
+// current encryption layer; `secure` is true when the bytes are encrypted; `pending` is true while a STARTTLS handshake is running.
+data Conn
+    id Int
+    sec tls.Conn?
+    buf Bytes
+    host Text
+    caps [Text]
+    greeted Bool
+    secure Bool
+    pending Bool
+    allow_plain_auth Bool
+    timeout_ms Int
+    tls tls.Options
+end
+
+// one reply of the server: the code and the text of every line (without the code)
+data Reply
+    code Int
+    lines [Text]
+end
+
+MAX_LINE = 4096
+MAX_REPLY_LINES = 200
+MAX_STEPS = 100000
+
+// ---- options -------------------------------------------------------------------------------------------
+
+// Options for a server: no login, helo name "localhost", 30 s wait, the bundled TLS roots.
+rule options(host Text, port Int, security Security) Options
+    Options(host, port, security, "localhost", "", "", AuthAuto, 30000, false, tls.default_options())
+end
+
+// Port 587 with STARTTLS (mail submission).
+rule submission(host Text) Options
+    options(host, 587, SmtpStartTls)
+end
+
+// Port 465 with TLS from the first byte.
+rule smtps(host Text) Options
+    options(host, 465, SmtpImplicitTls)
+end
+
+rule with_login(o Options, username Text, password Text) Options
+    o.username = username
+    o.password = password
+    o
+end
+
+rule with_helo(o Options, name Text) Options
+    o.helo = name
+    o
+end
+
+rule with_auth(o Options, method AuthMethod) Options
+    o.auth = method
+    o
+end
+
+rule with_timeout(o Options, ms Int) Options
+    o.timeout_ms = ms
+    o
+end
+
+rule with_tls(o Options, t tls.Options) Options
+    o.tls = t
+    o
+end
+
+// Allow AUTH over a connection that is not encrypted (a local test server). Off by default: the name says why.
+rule allow_plain_auth_for_tests(o Options) Options
+    o.allow_plain_auth = true
+    o
+end
+
+// true for a 4yz answer, a timeout or a hang-up: worth trying again later
+rule is_transient(e Error) Bool
+    when e
+        Transient(c, t) => true
+        SmtpTimeout(w) => true
+        SmtpClosed(w) => true
+        SmtpConnect(w) => true
+        _ => false
+    end
+end
+
+// ---- message builder -----------------------------------------------------------------------------------
+
+// A plain text message; add more with the `with_` rules.
+rule message(sender Text, to [Text], subject Text, text Text) Message
+    Message(sender, to, [Text](), [Text](), "", subject, text, "", [Attachment](), [Header](), "", "")
+end
+
+rule with_cc(m Message, cc [Text]) Message
+    m.cc = cc
+    m
+end
+
+rule with_bcc(m Message, bcc [Text]) Message
+    m.bcc = bcc
+    m
+end
+
+rule with_reply_to(m Message, addr Text) Message
+    m.reply_to = addr
+    m
+end
+
+rule with_html(m Message, html Text) Message
+    m.html = html
+    m
+end
+
+rule attach(m Message, filename Text, content_type Text, content Bytes) Message
+    m.attachments.add(Attachment(filename, content_type, content))
+    m
+end
+
+rule with_header(m Message, name Text, value Text) Message
+    m.headers.add(Header(name, value))
+    m
+end
+
+// `date` as RFC 5322 text, for example from `rfc5322_date`.
+rule with_date(m Message, date Text) Message
+    m.date = date
+    m
+end
+
+rule with_message_id(m Message, id Text) Message
+    m.message_id = id
+    m
+end
+
+// "Thu, 01 Jan 1970 00:00:00 +0000" for a time in milliseconds since 1970 (UTC; a negative time counts as 0).
+rule rfc5322_date(ms Int) Text
+    t = ms div 1000
+    if ms < 0
+        t = 0
+    end
+    days = t div 86400
+    secs = t % 86400
+    wd = (days + 4) % 7
+    z = days + 719468
+    era = z div 146097
+    doe = z - era * 146097
+    yoe = (doe - doe div 1460 + doe div 36524 - doe div 146096) div 365
+    y = yoe + era * 400
+    doy = doe - (365 * yoe + yoe div 4 - yoe div 100)
+    mp = (5 * doy + 2) div 153
+    d = doy - (153 * mp + 2) div 5 + 1
+    m = mp + 3
+    if mp >= 10
+        m = mp - 9
+    end
+    if m <= 2
+        y += 1
+    end
+    days_n = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    mons = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    hh = Text(secs div 3600).pad_start(2, "0")
+    mm = Text((secs % 3600) div 60).pad_start(2, "0")
+    ss = Text(secs % 60).pad_start(2, "0")
+    dd = Text(d).pad_start(2, "0")
+    wname = days_n[wd]
+    mname = mons[m - 1]
+    f"{wname}, {dd} {mname} {y} {hh}:{mm}:{ss} +0000"
+end
+
+rule _bad(why Text) Error
+    BadMessage(why)
+end
+
+rule _has_ctl(s Text) Bool
+    s.contains("\r") or s.contains("\n")
+end
+
+// every character below 128 and no control character except tab
+rule _ascii(s Text) Bool
+    each b from Bytes(s).to_list
+        if b >= 127 or (b < 32 and b != 9)
+            return false
+        end
+    end
+    true
+end
+
+rule _atext_ok(c Text) Bool
+    c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&'*+-/=?^_`{|}~."
+end
+
+rule _domain_ok(d Text) Bool
+    if d == "" or d.len > 255
+        return false
+    end
+    if d.starts_with("[") and d.ends_with("]")
+        inner = d[1..d.len - 1]
+        if inner == ""
+            return false
+        end
+        each c from inner.chars
+            if not c in "0123456789abcdefABCDEF:.IPv6ipv"
+                return false
+            end
+        end
+        return true
+    end
+    if d.starts_with(".") or d.ends_with(".") or d.contains("..") or d.starts_with("-") or d.ends_with("-")
+        return false
+    end
+    each c from d.chars
+        if not c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-."
+            return false
+        end
+    end
+    true
+end
+
+// A mailbox split into display name and bare address. Only plain ASCII addresses (no SMTPUTF8).
+data Mailbox
+    name Text
+    addr Text
+end
+
+// Parse `user@host` or `Name <user@host>` (the name may be quoted). Anything odd is `BadMessage`.
+rule mailbox(text Text) Mailbox fails Error
+    t = text.trim
+    if t == "" or _has_ctl(t)
+        return Fail(_bad("an address is empty or holds a line break"))
+    end
+    name = ""
+    addr = t
+    if t.contains("<")
+        if not t.ends_with(">")
+            return Fail(_bad(f"the address {t} lacks a closing >"))
+        end
+        at = t.index_of("<").or(0)
+        addr = t[at + 1..t.len - 1].trim
+        name = t[0..at].trim
+        if name.len >= 2 and name.starts_with("\"") and name.ends_with("\"")
+            name = name[1..name.len - 1].replace("\\\"", "\"").replace("\\\\", "\\")
+        end
+    end
+    parts = addr.split("@")
+    if parts.len != 2 or parts[0] == "" or parts[0].len > 64
+        return Fail(_bad(f"{addr} is not an address of the form user@host"))
+    end
+    local = parts[0]
+    if local.starts_with(".") or local.ends_with(".") or local.contains("..")
+        return Fail(_bad(f"{addr} has a bad local part"))
+    end
+    each c from local.chars
+        if not _atext_ok(c)
+            return Fail(_bad(f"{addr} has a character that is not allowed (plain ASCII only)"))
+        end
+    end
+    if not _domain_ok(parts[1])
+        return Fail(_bad(f"{addr} has a bad domain"))
+    end
+    Pass(Mailbox(name, addr))
+end
+
+// ---- header and body encoding --------------------------------------------------------------------------
+
+// Wrap base64 text into lines of at most `width` characters, joined with CRLF.
+rule _wrap(s Text, width Int) Text
+    if s.len <= width
+        return s
+    end
+    out = [Text]()
+    at = 0
+    while at < s.len
+        stop = at + width
+        if stop > s.len
+            stop = s.len
+        end
+        out.add(s[at..stop])
+        at = stop
+    end
+    out.join("\r\n")
+end
+
+// RFC 2047: text with non-ASCII characters becomes `=?UTF-8?B?...?=` words of at most 75 characters (never cutting a character), joined by
+// a folding space. Plain ASCII text stays as it is (folded at spaces when over 76 characters).
+rule encode_header(text Text) Text fails Error
+    if _has_ctl(text)
+        return Fail(_bad("a header value holds a line break"))
+    end
+    if _ascii(text) and not text.contains("=?")
+        return Pass(_fold(text))
+    end
+    words = [Text]()
+    cur = [Text]()
+    cur_len = 0
+    each ch from text.chars
+        w = Bytes(ch).len
+        if cur_len + w > 45
+            words.add(_word(cur.join("")))
+            cur = [Text]()
+            cur_len = 0
+        end
+        cur.add(ch)
+        cur_len += w
+    end
+    if not cur.is_empty
+        words.add(_word(cur.join("")))
+    end
+    Pass(words.join("\r\n "))
+end
+
+rule _word(s Text) Text
+    "=?UTF-8?B?" + base64.encode(Bytes(s)) + "?="
+end
+
+// fold a long ASCII header value at spaces so no line passes 76 characters (a word longer than that stays whole)
+rule _fold(s Text) Text
+    if s.len <= 76
+        return s
+    end
+    lines = [Text]()
+    cur = ""
+    each w from s.split(" ")
+        if cur == ""
+            cur = w
+        else if cur.len + 1 + w.len > 76
+            lines.add(cur)
+            cur = w
+        else
+            cur = cur + " " + w
+        end
+    end
+    lines.add(cur)
+    lines.join("\r\n ")
+end
+
+// a display name as it appears before <address>: an atom, a quoted string or encoded words
+rule _phrase(name Text) Text fails Error
+    if name == ""
+        return Pass("")
+    end
+    if _has_ctl(name)
+        return Fail(_bad("a name holds a line break"))
+    end
+    if not _ascii(name)
+        return Pass(encode_header(name)?)
+    end
+    plain = true
+    each c from name.chars
+        if not (c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 !#$%&'*+-/=?^_`{|}~")
+            plain = false
+        end
+    end
+    if plain
+        return Pass(name)
+    end
+    Pass("\"" + name.replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
+end
+
+rule _mailbox_text(text Text) Text fails Error
+    m = mailbox(text)?
+    ph = _phrase(m.name)?
+    if ph == ""
+        return Pass(m.addr)
+    end
+    Pass(f"{ph} <{m.addr}>")
+end
+
+rule _mailbox_list(items [Text]) Text fails Error
+    out = [Text]()
+    each a from items
+        out.add(_mailbox_text(a)?)
+    end
+    Pass(out.join(",\r\n "))
+end
+
+// "ASCII-clean, short lines": a text that can go as 7bit
+rule _seven_bit(t Text) Bool
+    each b from Bytes(t).to_list
+        if b >= 127 or (b < 32 and b != 9 and b != 10 and b != 13)
+            return false
+        end
+    end
+    each line from t.split("\r\n")
+        if line.len > 998
+            return false
+        end
+    end
+    true
+end
+
+// line breaks of any kind become CRLF
+rule normalize_newlines(t Text) Text
+    t.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
+end
+
+// "type/subtype" with token characters
+rule _ctype_ok(t Text) Bool
+    parts = t.split("/")
+    if parts.len != 2 or parts[0] == "" or parts[1] == ""
+        return false
+    end
+    each c from t.chars
+        if not (c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$&^_.+-/")
+            return false
+        end
+    end
+    true
+end
+
+rule _pct(s Text) Text
+    hexd = "0123456789ABCDEF"
+    out = [Text]()
+    each b from Bytes(s).to_list
+        c = hexd[b div 16..b div 16 + 1] + hexd[b % 16..b % 16 + 1]
+        keep = (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 45 or b == 46 or b == 95
+        if keep
+            out.add(Bytes([b]).or(Bytes("")).as_text.or(""))
+        else
+            out.add("%" + c)
+        end
+    end
+    out.join("")
+end
+
+// `filename="x"` or, for other characters, the RFC 2231 form `filename*=UTF-8''...`
+rule _param(name Text, value Text) Text fails Error
+    if value == "" or _has_ctl(value) or value.contains("/") or value.contains("\\")
+        return Fail(_bad("an attachment name is empty or holds a line break or a slash"))
+    end
+    if _ascii(value) and not value.contains("\"")
+        return Pass(f"{name}=\"{value}\"")
+    end
+    Pass(f"{name}*=UTF-8''" + _pct(value))
+end
+
+data _Part
+    headers [Text]
+    body Text
+end
+
+// one text part: headers and the encoded body
+rule _text_part(subtype Text, text Text) _Part
+    t = normalize_newlines(text)
+    if _seven_bit(t)
+        return _Part([f"Content-Type: text/{subtype}; charset=utf-8", "Content-Transfer-Encoding: 7bit"], t)
+    end
+    _Part([f"Content-Type: text/{subtype}; charset=utf-8", "Content-Transfer-Encoding: base64"], _wrap(base64.encode(Bytes(t)), 76))
+end
+
+rule _file_part(a Attachment) _Part fails Error
+    if not _ctype_ok(a.content_type)
+        return Fail(_bad(f"{a.content_type} is not a content type"))
+    end
+    nm = _param("name", a.filename)?
+    fnm = _param("filename", a.filename)?
+    Pass(_Part([f"Content-Type: {a.content_type}; {nm}", "Content-Transfer-Encoding: base64", f"Content-Disposition: attachment; {fnm}"], _wrap(base64.encode(a.content), 76)))
+end
+
+rule _render_part(p _Part) Text
+    p.headers.join("\r\n") + "\r\n\r\n" + p.body
+end
+
+// a boundary text that occurs in none of the parts
+rule _boundary(seed Text, parts [Text]) Text
+    i = 0
+    while i < 1000
+        b = "=_hua_" + hash.sha256(f"{seed}{i}")[0..24]
+        clash = false
+        each p from parts
+            if p.contains(b)
+                clash = true
+            end
+        end
+        if not clash
+            return b
+        end
+        i += 1
+    end
+    "=_hua_fallback"
+end
+
+rule _multipart(kind Text, seed Text, parts [Text]) _Part
+    b = _boundary(seed, parts)
+    body = "--" + b + "\r\n" + parts.join("\r\n--" + b + "\r\n") + "\r\n--" + b + "--"
+    _Part([f"Content-Type: multipart/{kind}; boundary=\"{b}\""], body)
+end
+
+rule _bad_header_name(n Text) Bool
+    if n == ""
+        return true
+    end
+    each c from n.chars
+        if not (c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+            return true
+        end
+    end
+    false
+end
+
+// The whole message as text with CRLF line ends (not yet dot-stuffed), headers then body. Bcc is not written. A text with non-ASCII
+// characters or very long lines goes base64; a subject and display names with non-ASCII characters become RFC 2047 words.
+rule render(m Message) Text fails Error
+    if m.to.is_empty and m.cc.is_empty and m.bcc.is_empty
+        return Fail(_bad("the message has no recipient"))
+    end
+    lines = [Text]()
+    if m.date != ""
+        if _has_ctl(m.date) or not _ascii(m.date)
+            return Fail(_bad("the date is not valid"))
+        end
+        lines.add("Date: " + m.date)
+    end
+    lines.add("From: " + _mailbox_text(m.sender)?)
+    if not m.to.is_empty
+        lines.add("To: " + _mailbox_list(m.to)?)
+    end
+    if not m.cc.is_empty
+        lines.add("Cc: " + _mailbox_list(m.cc)?)
+    end
+    if m.reply_to != ""
+        lines.add("Reply-To: " + _mailbox_text(m.reply_to)?)
+    end
+    lines.add("Subject: " + encode_header(m.subject)?)
+    if m.message_id != ""
+        if _has_ctl(m.message_id) or not _ascii(m.message_id) or m.message_id.contains(" ")
+            return Fail(_bad("the message id is not valid"))
+        end
+        id = m.message_id
+        if not id.starts_with("<")
+            id = f"<{id}>"
+        end
+        lines.add("Message-ID: " + id)
+    end
+    lines.add("MIME-Version: 1.0")
+    each h from m.headers
+        if _bad_header_name(h.name) or _has_ctl(h.value) or not _ascii(h.value)
+            return Fail(_bad(f"the header {h.name} is not valid"))
+        end
+        low = h.name.lower
+        if low == "bcc" or low == "content-type" or low == "mime-version" or low == "content-transfer-encoding" or low == "from" or low == "to" or low == "subject"
+            return Fail(_bad(f"the header {h.name} is set by the message fields"))
+        end
+        lines.add(f"{h.name}: {h.value}")
+    end
+    body = _text_part("plain", m.text)
+    if m.html != ""
+        alt = [_render_part(body), _render_part(_text_part("html", m.html))]
+        body = _multipart("alternative", m.subject + m.text, alt)
+    end
+    if not m.attachments.is_empty
+        mixed = [_render_part(body)]
+        each a from m.attachments
+            mixed.add(_render_part(_file_part(a)?))
+        end
+        body = _multipart("mixed", m.subject + m.sender, mixed)
+    end
+    Pass(lines.join("\r\n") + "\r\n" + body.headers.join("\r\n") + "\r\n\r\n" + body.body + "\r\n")
+end
+
+// What goes on the wire after DATA: line ends CRLF, every line that starts with a dot gets another dot, then the end mark.
+rule dot_stuff(data_text Text) Text
+    t = normalize_newlines(data_text)
+    if not t.ends_with("\r\n")
+        t = t + "\r\n"
+    end
+    t = t.replace("\r\n.", "\r\n..")
+    if t.starts_with(".")
+        t = "." + t
+    end
+    t + ".\r\n"
+end
+
+// ---- the wire ------------------------------------------------------------------------------------------
+
+rule _tlserr(e tls.Error) Error
+    when e
+        tls.Resolve(w) => SmtpConnect(w)
+        tls.Connect(w) => SmtpConnect(w)
+        tls.Handshake(w) => SmtpTls(w)
+        tls.BadCert(w) => SmtpTls(w)
+        tls.Timeout(w) => SmtpTimeout(w)
+        tls.Closed(w) => SmtpClosed(w)
+        tls.Io(w) => SmtpIo(w)
+    end
+end
+
+rule _neterr(e net.Error) Error
+    when e
+        net.BadAddress(a) => SmtpConnect(f"the address {a} is not valid")
+        net.Unreachable(a, why) => SmtpConnect(f"cannot connect to {a}: {why}")
+        net.TimedOut(a) => SmtpTimeout(f"timed out talking to {a}")
+        net.Closed(a) => SmtpClosed(f"the connection to {a} is closed")
+        net.Failed(a, why) => SmtpIo(why)
+    end
+end
+
+rule _wait(c Conn) Int
+    if c.timeout_ms <= 0
+        return -1
+    end
+    c.timeout_ms
+end
+
+rule _write(n net.Net, c Conn, b Bytes) Nothing fails Error
+    when c.sec
+        Hold(tc) =>
+            when tls.write(n, tc, b)
+                Pass(v) => return Pass(Nothing)
+                Fail(e) => return Fail(_tlserr(e))
+            end
+        Absent =>
+            when n.write(c.id, b)
+                Pass(v) => return Pass(Nothing)
+                Fail(e) => return Fail(_neterr(e))
+            end
+    end
+end
+
+// more bytes from the server; an empty result means it hung up
+rule _read(n net.Net, c Conn) Bytes fails Error
+    when c.sec
+        Hold(tc) =>
+            when tls.read(n, tc, 16384, _wait(c))
+                Pass(b) => return Pass(b)
+                Fail(e) => return Fail(_tlserr(e))
+            end
+        Absent =>
+            when n.read(c.id, 16384, _wait(c))
+                Pass(b) => return Pass(b)
+                Fail(e) => return Fail(_neterr(e))
+            end
+    end
+end
+
+rule _close(n net.Net, c Conn)
+    when c.sec
+        Hold(tc) => tls.close(n, tc)
+        Absent => n.close(c.id)
+    end
+end
+
+// Close the connection without a word. Never fails; twice is harmless.
+rule close(n net.Net, c Conn)
+    _close(n, c)
+end
+
+rule _new(id Int, sec tls.Conn?, secure Bool, o Options) Conn
+    Conn(id, sec, Bytes(""), o.host, [Text](), false, secure, false, o.allow_plain_auth, o.timeout_ms, o.tls)
+end
+
+// A connection on a TCP id you made yourself (an accepted or connected socket); nothing is sent or read yet: call `greeting`.
+rule over_plain(id Int, o Options) Conn
+    _new(id, Absent, false, o)
+end
+
+// A connection on a finished TLS session (`tls.connect`, or a test's `tls.advance` loop); call `greeting` next.
+rule over_tls(tc tls.Conn, o Options) Conn
+    _new(tc.id, Hold(tc), true, o)
+end
+
+// Open the connection for `o` (plain TCP, or TCP and the TLS handshake for `SmtpImplicitTls`) and read the server's greeting (220).
+rule connect(n net.Net, o Options) Conn fails Error
+    if o.host == "" or o.port < 1 or o.port > 65535
+        return Fail(SmtpIo("the host or port is not valid"))
+    end
+    c = _open(n, o)?
+    greeting(n, c)
+end
+
+rule _open(n net.Net, o Options) Conn fails Error
+    if o.security == SmtpImplicitTls
+        when tls.connect_with(n, o.host, o.port, o.tls)
+            Fail(e) => return Fail(_tlserr(e))
+            Pass(tc) => return Pass(over_tls(tc, o))
+        end
+    end
+    host = o.host
+    if host.contains(":")
+        host = f"[{host}]"
+    end
+    ms = o.timeout_ms
+    if ms < 0
+        ms = 0
+    end
+    when n.connect(f"{host}:{o.port}", ms)
+        Fail(e) => Fail(_neterr(e))
+        Pass(id) => Pass(over_plain(id, o))
+    end
+end
+
+// ---- replies -------------------------------------------------------------------------------------------
+
+// the first three characters as a reply code (200..599), or -1
+rule _code_of(line Text) Int
+    if line.len < 3
+        return -1
+    end
+    d = line[0..3]
+    if not d.is_digits
+        return -1
+    end
+    v = Int(d).or(-1)
+    if v < 200 or v > 599
+        return -1
+    end
+    v
+end
+
+choice _Scan
+    ScanMore
+    ScanDone(reply Reply, used Int)
+end
+
+// Try to read one complete reply from the front of the buffer.
+rule _scan(buf Bytes) _Scan fails Error
+    if buf.len == 0
+        return Pass(ScanMore)
+    end
+    t = buf.as_text
+    if t.is_absent
+        return Fail(SmtpProtocol("the reply is not text"))
+    end
+    pieces = t.or("").split("\n")
+    code = -1
+    texts = [Text]()
+    used = 0
+    each i from 0..pieces.len - 1
+        raw = pieces[i]
+        used += Bytes(raw).len + 1
+        line = raw
+        if line.ends_with("\r")
+            line = line[0..line.len - 1]
+        end
+        if line.len > MAX_LINE
+            return Fail(SmtpProtocol("a reply line is too long"))
+        end
+        c = _code_of(line)
+        if c < 0
+            return Fail(SmtpProtocol(f"the reply line is not `ddd text`: {line}"))
+        end
+        if code >= 0 and c != code
+            return Fail(SmtpProtocol("the lines of one reply have different codes"))
+        end
+        code = c
+        sep = ""
+        if line.len > 3
+            sep = line[3..4]
+            if sep != " " and sep != "-"
+                return Fail(SmtpProtocol(f"the reply line is not `ddd text`: {line}"))
+            end
+        end
+        rest = ""
+        if line.len > 4
+            rest = line[4..line.len]
+        end
+        texts.add(rest)
+        if texts.len > MAX_REPLY_LINES
+            return Fail(SmtpProtocol("a reply has too many lines"))
+        end
+        if sep != "-"
+            return Pass(ScanDone(Reply(code, texts), used))
+        end
+    end
+    if pieces[pieces.len - 1].len > MAX_LINE
+        return Fail(SmtpProtocol("a reply line is too long"))
+    end
+    Pass(ScanMore)
+end
+
+// the reply and the connection with the rest of the buffer
+data _Step
+    conn Conn
+    reply Reply
+end
+
+rule _reply(n net.Net, c Conn) _Step fails Error
+    cur = c
+    steps = 0
+    while steps < MAX_STEPS
+        steps += 1
+        sc = _scan(cur.buf)?
+        when sc
+            ScanDone(r, used) =>
+                cur.buf = cur.buf[used..cur.buf.len]
+                return Pass(_Step(cur, r))
+            ScanMore => steps = steps
+        end
+        if cur.buf.len > 65536
+            return Fail(SmtpProtocol("the reply is too long"))
+        end
+        b = _read(n, cur)?
+        if b.len == 0
+            return Fail(SmtpClosed("the server closed the connection"))
+        end
+        cur.buf = cur.buf.concat(b)
+    end
+    Fail(SmtpProtocol("no end of reply"))
+end
+
+rule _text_of(r Reply) Text
+    r.lines.join(" ")
+end
+
+// the reply if its code is one of `ok`, else the typed error for its class
+rule _expect(r Reply, ok [Int]) Reply fails Error
+    if r.code in ok
+        return Pass(r)
+    end
+    Fail(_error_of(r))
+end
+
+rule _error_of(r Reply) Error
+    if r.code >= 400 and r.code < 500
+        return Transient(r.code, _text_of(r))
+    end
+    if r.code >= 500
+        return Permanent(r.code, _text_of(r))
+    end
+    SmtpProtocol(f"unexpected reply {r.code} {_text_of(r)}")
+end
+
+// send one command line and read its reply
+rule _command(n net.Net, c Conn, line Text) _Step fails Error
+    if _has_ctl(line) or line.len > 998
+        return Fail(SmtpIo("a command holds a line break or is too long"))
+    end
+    if c.pending
+        return Fail(SmtpIo("the STARTTLS handshake is not finished (call starttls_advance)"))
+    end
+    _write(n, c, Bytes(line + "\r\n"))?
+    _reply(n, c)
+end
+
+// ---- the dialogue --------------------------------------------------------------------------------------
+
+// Read the greeting; the server must say 220.
+rule greeting(n net.Net, c Conn) Conn fails Error
+    st = _reply(n, c)?
+    when _expect(st.reply, [220])
+        Fail(e) =>
+            _close(n, st.conn)
+            Fail(e)
+        Pass(r) => Pass(st.conn)
+    end
+end
+
+rule _helo_ok(name Text) Bool
+    if name == "" or name.len > 255
+        return false
+    end
+    each ch from name.chars
+        if not (ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-.[]:")
+            return false
+        end
+    end
+    true
+end
+
+// EHLO (HELO when the server does not know EHLO); keeps the server's extensions in `caps`.
+rule ehlo(n net.Net, c Conn, name Text) Conn fails Error
+    if not _helo_ok(name)
+        return Fail(SmtpIo("the helo name is not a host name"))
+    end
+    st = _command(n, c, f"EHLO {name}")?
+    r = st.reply
+    cur = st.conn
+    if r.code == 500 or r.code == 502 or r.code == 504 or r.code == 501
+        st2 = _command(n, cur, f"HELO {name}")?
+        _expect(st2.reply, [250])?
+        cur = st2.conn
+        cur.caps = [Text]()
+        cur.greeted = true
+        return Pass(cur)
+    end
+    _expect(r, [250])?
+    caps = [Text]()
+    each i from 1..r.lines.len
+        caps.add(r.lines[i].trim.upper)
+    end
+    cur.caps = caps
+    cur.greeted = true
+    Pass(cur)
+end
+
+// the extension line named `name` (like "AUTH" or "SIZE"), without the name: "PLAIN LOGIN"; Absent when the server does not offer it
+rule capability(c Conn, name Text) Text?
+    each line from c.caps
+        if line == name
+            return Hold("")
+        end
+        if line.starts_with(name + " ") or line.starts_with(name + "=")
+            return Hold(line[name.len + 1..line.len])
+        end
+    end
+    Absent
+end
+
+// the largest message the server said it takes (SIZE), 0 when it did not say
+rule server_max_size(c Conn) Int
+    when capability(c, "SIZE")
+        Hold(v) => Int(v.trim).or(0)
+        Absent => 0
+    end
+end
+
+// Start TLS on the socket that is already open. The `tls` plugin has no call for that yet (it only connects by itself), so this is the one
+// missing piece; it is written as `tls.wrap_client(n, c.id, c.host, c.tls)` in the tested variant (see FM-smtp).
+rule _wrap_socket(n net.Net, c Conn) tls.Conn fails Error
+    when tls.wrap_client(n, c.id, c.host, c.tls)
+        Pass(tc) => Pass(tc)
+        Fail(e) => Fail(_tlserr(e))
+    end
+end
+
+// STARTTLS, first half: ask the server to switch to TLS (it must offer it: the connection never silently stays plain), read its 220 and
+// start the TLS session on the same socket. Finish with `starttls_advance` until `pending` is false (or use `starttls`), then call `ehlo`
+// again: what the server said before is forgotten.
+rule starttls_begin(n net.Net, c Conn) Conn fails Error
+    if not c.greeted
+        return Fail(SmtpIo("call ehlo before starttls"))
+    end
+    if c.secure or c.pending
+        return Fail(SmtpIo("the connection is already encrypted"))
+    end
+    if capability(c, "STARTTLS").is_absent
+        return Fail(SmtpUnsupported("the server does not offer STARTTLS"))
+    end
+    st = _command(n, c, "STARTTLS")?
+    _expect(st.reply, [220])?
+    cur = st.conn
+    if cur.buf.len > 0
+        _close(n, cur)
+        return Fail(SmtpProtocol("the server sent data after its STARTTLS reply"))
+    end
+    when _wrap_socket(n, cur)
+        Fail(e) =>
+            _close(n, cur)
+            return Fail(e)
+        Pass(tc) =>
+            cur.sec = Hold(tc)
+            cur.pending = true
+            cur.caps = [Text]()
+            cur.greeted = false
+            return Pass(cur)
+    end
+end
+
+// STARTTLS, second half: work on the handshake with the bytes on hand. With `ms` 0 it never waits (the connection comes back still
+// pending); otherwise it waits up to `ms` per step and a silent server is `SmtpTimeout`. On a failure the socket is closed.
+rule starttls_advance(n net.Net, c Conn, ms Int) Conn fails Error
+    if not c.pending
+        return Pass(c)
+    end
+    when c.sec
+        Absent => return Fail(SmtpIo("no TLS session"))
+        Hold(tc) =>
+            when tls.advance(n, tc, ms)
+                Fail(e) =>
+                    _close(n, c)
+                    return Fail(_tlserr(e))
+                Pass(done) =>
+                    if not done
+                        return Pass(c)
+                    end
+                    cur = c
+                    cur.pending = false
+                    cur.secure = true
+                    return Pass(cur)
+            end
+    end
+end
+
+// STARTTLS in one call: begin and wait for the handshake (up to the connection's timeout per step). Then call `ehlo` again.
+rule starttls(n net.Net, c Conn) Conn fails Error
+    cur = starttls_begin(n, c)?
+    wait = _wait(c)
+    steps = 0
+    while steps < MAX_STEPS
+        steps += 1
+        cur = starttls_advance(n, cur, wait)?
+        if not cur.pending
+            return Pass(cur)
+        end
+    end
+    _close(n, cur)
+    Fail(SmtpTimeout("the TLS handshake did not finish"))
+end
+
+rule _auth_error(r Reply) Error
+    if r.code == 530 or r.code == 534 or r.code == 535 or r.code == 538
+        return AuthFailed(r.code, _text_of(r))
+    end
+    _error_of(r)
+end
+
+rule _expect_auth(r Reply, ok [Int]) Nothing fails Error
+    if r.code in ok
+        return Pass(Nothing)
+    end
+    Fail(_auth_error(r))
+end
+
+// AUTH with the user name and password. `method` AuthAuto picks PLAIN when the server lists it, else LOGIN. Refused (SmtpUnsupported)
+// on a connection that is not encrypted unless `allow_plain_auth` was turned on. A refusal by the server is `AuthFailed`.
+rule auth(n net.Net, c Conn, username Text, password Text, method AuthMethod) Conn fails Error
+    if not c.greeted
+        return Fail(SmtpIo("call ehlo before auth"))
+    end
+    if username == "" or _has_ctl(username) or _has_ctl(password)
+        return Fail(_bad("the user name or password is empty or holds a control character"))
+    end
+    if not c.secure and not c.allow_plain_auth
+        return Fail(SmtpUnsupported("not sending a password over an unencrypted connection"))
+    end
+    offered = [Text]()
+    when capability(c, "AUTH")
+        Absent => return Fail(SmtpUnsupported("the server does not offer AUTH"))
+        Hold(v) => offered = v.split(" ")
+    end
+    mech = "PLAIN"
+    if method == AuthLogin
+        mech = "LOGIN"
+    end
+    if method == AuthAuto and not "PLAIN" in offered
+        mech = "LOGIN"
+    end
+    if not mech in offered
+        return Fail(SmtpUnsupported(f"the server does not offer AUTH {mech}"))
+    end
+    if mech == "PLAIN"
+        zero = Bytes([0]).or(Bytes(""))
+        cred = base64.encode(zero.concat(Bytes(username)).concat(zero).concat(Bytes(password)))
+        st = _command(n, c, f"AUTH PLAIN {cred}")?
+        _expect_auth(st.reply, [235])?
+        return Pass(st.conn)
+    end
+    st = _command(n, c, "AUTH LOGIN")?
+    _expect_auth(st.reply, [334])?
+    st2 = _command(n, st.conn, base64.encode(Bytes(username)))?
+    _expect_auth(st2.reply, [334])?
+    st3 = _command(n, st2.conn, base64.encode(Bytes(password)))?
+    _expect_auth(st3.reply, [235])?
+    Pass(st3.conn)
+end
+
+// the mail transaction failed: reset the server (best effort) and hand the error on
+rule _reset(n net.Net, c Conn, e Error) Error
+    r = _command(n, c, "RSET")
+    when r
+        Fail(e2) => 0
+        Pass(s) => 0
+    end
+    e
+end
+
+rule _expect_or_reset(n net.Net, c Conn, r Reply, ok [Int]) Nothing fails Error
+    if r.code in ok
+        return Pass(Nothing)
+    end
+    Fail(_reset(n, c, _error_of(r)))
+end
+
+// Send one message to the recipients named (a bare address each; `sender` "" sends the null return path `<>`). `data_text` is the whole
+// message (headers and body) with any line ends; it is dot-stuffed here. Returns the server's final reply text. On a refusal the
+// server is reset (RSET) and the error is typed: a recipient the server rejects stops the whole transaction.
+rule send_raw(n net.Net, c Conn, sender Text, rcpts [Text], data_text Text) Text fails Error
+    if not c.greeted
+        return Fail(SmtpIo("call ehlo before sending"))
+    end
+    if rcpts.is_empty
+        return Fail(_bad("no recipient"))
+    end
+    if _has_ctl(sender) or sender.contains("<") or sender.contains(">") or sender.contains(" ")
+        return Fail(_bad("the sender address is not valid"))
+    end
+    body = dot_stuff(data_text)
+    size = Bytes(body).len
+    limit = server_max_size(c)
+    if limit > 0 and size > limit
+        return Fail(_bad(f"the message is {size} bytes and the server takes at most {limit}"))
+    end
+    mail = f"MAIL FROM:<{sender}>"
+    if capability(c, "SIZE").is_hold
+        mail = mail + f" SIZE={size}"
+    end
+    st = _command(n, c, mail)?
+    _expect_or_reset(n, st.conn, st.reply, [250])?
+    cur = st.conn
+    each rcpt from rcpts
+        if _has_ctl(rcpt) or rcpt.contains("<") or rcpt.contains(">") or rcpt.contains(" ") or rcpt == ""
+            return Fail(_reset(n, cur, _bad("a recipient address is not valid")))
+        end
+        sr = _command(n, cur, f"RCPT TO:<{rcpt}>")?
+        cur = sr.conn
+        _expect_or_reset(n, cur, sr.reply, [250, 251])?
+    end
+    sd = _command(n, cur, "DATA")?
+    cur = sd.conn
+    _expect_or_reset(n, cur, sd.reply, [354])?
+    _write(n, cur, Bytes(body))?
+    sf = _reply(n, cur)?
+    when _expect(sf.reply, [250])
+        Fail(e) => Fail(e)
+        Pass(r) => Pass(_text_of(r))
+    end
+end
+
+// All recipients of a message (to, cc, bcc), bare addresses, each once.
+rule recipients(m Message) [Text] fails Error
+    out = [Text]()
+    seen = {Text}()
+    all = m.to.concat(m.cc).concat(m.bcc)
+    each a from all
+        addr = mailbox(a)?.addr
+        key = addr.lower
+        if not key in seen
+            seen.add(key)
+            out.add(addr)
+        end
+    end
+    Pass(out)
+end
+
+// Build the message (`render`) and send it. Returns the server's final reply text (for example the queue id).
+rule send(n net.Net, c Conn, m Message) Text fails Error
+    text = render(m)?
+    rcpts = recipients(m)?
+    sender = mailbox(m.sender)?.addr
+    send_raw(n, c, sender, rcpts, text)
+end
+
+rule rset(n net.Net, c Conn) Conn fails Error
+    st = _command(n, c, "RSET")?
+    _expect(st.reply, [250])?
+    Pass(st.conn)
+end
+
+rule noop(n net.Net, c Conn) Conn fails Error
+    st = _command(n, c, "NOOP")?
+    _expect(st.reply, [250])?
+    Pass(st.conn)
+end
+
+// QUIT and close the socket. Never fails (a server that is already gone is fine).
+rule quit(n net.Net, c Conn)
+    r = _command(n, c, "QUIT")
+    when r
+        Fail(e) => 0
+        Pass(s) => 0
+    end
+    _close(n, c)
+end
+
+// Everything in one call: connect as `o` says, EHLO, STARTTLS when asked, login when `username` is set, send, quit. Returns the server's
+// final reply text. The connection is always closed.
+rule send_mail(n net.Net, o Options, m Message) Text fails Error
+    c = connect(n, o)?
+    when _session(n, c, o, m)
+        Fail(e) =>
+            quit(n, c)
+            return Fail(e)
+        Pass(t) =>
+            quit(n, c)
+            return Pass(t)
+    end
+end
+
+rule _session(n net.Net, c Conn, o Options, m Message) Text fails Error
+    cur = ehlo(n, c, o.helo)?
+    if o.security == SmtpStartTls
+        cur = starttls(n, cur)?
+        cur = ehlo(n, cur, o.helo)?
+    end
+    if o.username != ""
+        cur = auth(n, cur, o.username, o.password, o.auth)?
+    end
+    send(n, cur, m)
+end

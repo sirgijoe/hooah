@@ -619,6 +619,21 @@ void* hua_hp_handle_arg(HuaVal v, const char* type_name);
 int hua_hp_path_arg(HuaVal cap, HuaVal rel, int fails, const char** path, int32_t* writable, HuaVal* fail_out);
 HuaVal hua_hp_finish(HpCall* c, int32_t rc, int fails, int rkind, int opt, HuaVal scalar, const char* type_name, void (*close_fn)(void*), void* hptr);
 
+/* HTTPS from the core runtime (finish plan G1): the generated main() of a program that holds the `tls` plugin hands over the plugin's own
+   sans-I/O engine functions and the bundled trusted roots (a Bytes constant). The runtime never links the TLS library itself. */
+typedef struct {
+    int32_t (*new_client)(HpCall*, const char*, int64_t, const uint8_t*, int64_t, int32_t, void**);
+    int32_t (*feed)(HpCall*, void*, const uint8_t*, int64_t);
+    int32_t (*take)(HpCall*, void*);
+    int32_t (*step)(HpCall*, void*, int64_t*);
+    int32_t (*send)(HpCall*, void*, const uint8_t*, int64_t, int64_t*);
+    int32_t (*recv)(HpCall*, void*, int64_t);
+    int32_t (*state)(HpCall*, void*, int64_t*);
+    int32_t (*shutdown)(HpCall*, void*);
+    void (*close)(void*);
+} HuaTlsFns;
+void hua_http_tls_install(const HuaTlsFns* f, const HuaVal* roots);
+
 /* Test harness */
 void hua_test_assert(bool ok, const char* label);
 void hua_test_assert_eq(HuaVal got, HuaVal want, const char* label);

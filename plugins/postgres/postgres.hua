@@ -1,0 +1,1384 @@
+// postgres: a PostgreSQL client in Hooah. It speaks the frontend/backend protocol version 3.0 itself over `net.Net` (and the `tls`
+// plugin for encryption); there is no client library. Login: trust, cleartext password, md5 and SCRAM-SHA-256 (without channel binding).
+// Queries: the extended protocol (Parse, Bind, Describe, Execute, Sync) with parameters, and the simple protocol for scripts with many
+// statements. Every value is read in text format and turned into a typed `Value` by the column's type number; NULL is `PgNull`.
+//
+// One connection is a `Db`. A `Db` is a plain value: it holds the socket and the settings, never buffered bytes, so every call reads the
+// server's whole answer up to ReadyForQuery before it returns. After any error that is not a `PgServer` the connection is closed for you
+// and the `Db` must not be used again (a `PgServer` error leaves it usable; inside a transaction run `rollback`).
+//
+// Not here: COPY (the call fails with SQLSTATE 0A000 and the connection stays usable), LISTEN/NOTIFY messages (dropped), binary format,
+// prepared statements that live between calls, Kerberos / GSS / SSPI login, SCRAM channel binding, unix sockets, cancel requests.
+use tls
+use postgres_auth
+
+// ---- types ---------------------------------------------------------------------------------------------------
+
+// Whether to encrypt. `TlsRequire` (the default) encrypts and verifies the server's certificate, and fails when the server has no TLS.
+// `TlsPrefer` encrypts when the server offers it and verifies then, but continues in plain text when the server answers "no" (a middle
+// man can cause that answer). `TlsOff` never asks.
+choice TlsMode
+    TlsOff
+    TlsPrefer
+    TlsRequire
+end
+
+// Settings of a connection. Build one with `options(user, database)` and the `with_*` rules.
+data Options
+    user Text
+    database Text
+    password Text
+    application Text
+    tls_mode TlsMode
+    roots Bytes
+    insecure Bool
+    timeout_ms Int
+    max_message Int
+    max_rows Int
+end
+
+// The fields of an ErrorResponse or NoticeResponse. `code` is the SQLSTATE ("23505"); `severity` is ERROR, FATAL, WARNING, NOTICE and so
+// on (the server's non-localized name when it sends one). Fields the server did not send are "" (`position` is 0).
+data Fault
+    severity Text
+    code Text
+    message Text
+    detail Text
+    hint Text
+    position Int
+    context Text
+    schema_name Text
+    table_name Text
+    column_name Text
+    datatype_name Text
+    constraint_name Text
+end
+
+// What went wrong. `PgServer`: the server answered with an error (see `Fault.code`). `PgAuth`: the login failed on our side (no password
+// given, a method we do not speak, the server's SCRAM proof did not verify). `PgTls`: TLS was refused, failed or could not be verified.
+// `PgNet`: no connection (bad address, refused, no route). `PgTimeout`: the server did not answer in `timeout_ms`. `PgClosed`: the
+// connection ended. `PgProtocol`: the server sent something that is not the protocol. `PgBadValue`: a value cannot be represented
+// (NaN, Infinity, a number out of range, text that is not UTF-8). `PgTooBig`: a message or a result over a limit. `PgMisuse`: the call
+// was wrong (nothing was sent).
+choice Error
+    PgServer(fault Fault)
+    PgAuth(why Text)
+    PgTls(why Text)
+    PgNet(why Text)
+    PgTimeout(why Text)
+    PgClosed(why Text)
+    PgProtocol(why Text)
+    PgBadValue(why Text)
+    PgTooBig(why Text)
+    PgMisuse(why Text)
+end
+
+// One cell or parameter. int2, int4, int8, oid -> `PgInt`; float4, float8 -> `PgFloat`; bool -> `PgBool`; bytea -> `PgBytes`; every other
+// type (text, varchar, numeric, date, timestamp, uuid, json, arrays, ...) -> `PgText` with the server's text form. NULL is `PgNull`.
+choice Value
+    PgNull
+    PgInt(n Int)
+    PgFloat(x Float)
+    PgBool(b Bool)
+    PgText(s Text)
+    PgBytes(b Bytes)
+end
+
+// One result row: `columns` are the names, `values` the cells in the same order.
+data Row
+    columns [Text]
+    values [Value]
+end
+
+// The answer to one statement. `tag` is the command tag ("SELECT 3", "INSERT 0 1", "CREATE TABLE"), `affected` its row count (0 when the
+// tag has none), `types` the type number of each column, `notices` the notices the server sent for it.
+data Reply
+    tag Text
+    columns [Text]
+    types [Int]
+    rows [Row]
+    affected Int
+    notices [Fault]
+end
+
+// A result as a table: the column names and the cells.
+data Table
+    columns [Text]
+    rows [[Value]]
+end
+
+// The transaction state the server reports after a call.
+choice TxState
+    TxIdle
+    TxOpen
+    TxFailed
+end
+
+// A connection. `conn` is set when the connection is encrypted. `params` are the server's ParameterStatus values from the login
+// ("server_version", "server_encoding", ...), `pid` and `secret` its BackendKeyData.
+data Db
+    sock Int
+    conn tls.Conn?
+    host Text
+    user Text
+    database Text
+    timeout_ms Int
+    max_message Int
+    max_rows Int
+    pid Int
+    secret Int
+    params {Text: Text}
+end
+
+READ_MAX = 262144
+PROTOCOL_3_0 = 196608
+SSL_REQUEST = 80877103
+
+// ---- options -------------------------------------------------------------------------------------------------
+
+// The default settings for a user and a database ("" = the user's name): TLS required with the bundled Mozilla roots, a 30 second wait for
+// the server, messages up to 64 MB, results up to 5,000,000 rows, no password.
+>> options("app", "shop").user == "app"
+>> options("app", "shop").database == "shop"
+>> options("app", "shop").timeout_ms == 30000
+>> options("app", "shop").password == ""
+>> options("app", "shop").tls_mode == TlsRequire
+rule options(user Text, database Text) Options
+    Options(user, database, "", "", TlsRequire, tls.default_options().roots, false, 30000, 67108864, 5000000)
+end
+
+>> with_password(options("a", "b"), "pw").password == "pw"
+rule with_password(o Options, password Text) Options
+    Options(o.user, o.database, password, o.application, o.tls_mode, o.roots, o.insecure, o.timeout_ms, o.max_message, o.max_rows)
+end
+
+// `application_name` the server shows in its activity view.
+>> with_application(options("a", "b"), "shop").application == "shop"
+rule with_application(o Options, name Text) Options
+    Options(o.user, o.database, o.password, name, o.tls_mode, o.roots, o.insecure, o.timeout_ms, o.max_message, o.max_rows)
+end
+
+>> with_tls(options("a", "b"), TlsOff).tls_mode == TlsOff
+rule with_tls(o Options, mode TlsMode) Options
+    Options(o.user, o.database, o.password, o.application, mode, o.roots, o.insecure, o.timeout_ms, o.max_message, o.max_rows)
+end
+
+// Trust these certificates (PEM text) instead of the bundled roots, for example a private CA or the server's own certificate.
+>> with_roots(options("a", "b"), Bytes("pem")).roots == Bytes("pem")
+rule with_roots(o Options, pem Bytes) Options
+    Options(o.user, o.database, o.password, o.application, o.tls_mode, pem, o.insecure, o.timeout_ms, o.max_message, o.max_rows)
+end
+
+// Turn the certificate and host name checks OFF (TLS still encrypts). Only for a throwaway test server.
+>> insecure_for_tests(options("a", "b")).insecure
+rule insecure_for_tests(o Options) Options
+    Options(o.user, o.database, o.password, o.application, o.tls_mode, o.roots, true, o.timeout_ms, o.max_message, o.max_rows)
+end
+
+// How long one wait for the server may take, in ms (not a limit on a whole call); 0 or less = no limit.
+>> with_timeout(options("a", "b"), 500).timeout_ms == 500
+>> with_timeout(options("a", "b"), 0).timeout_ms == -1
+rule with_timeout(o Options, ms Int) Options
+    wait = ms
+    if wait <= 0
+        wait = -1
+    end
+    Options(o.user, o.database, o.password, o.application, o.tls_mode, o.roots, o.insecure, wait, o.max_message, o.max_rows)
+end
+
+// Limits: the longest message the server may send (bytes) and the most rows one result may hold.
+>> with_limits(options("a", "b"), 1000, 5).max_rows == 5
+>> with_limits(options("a", "b"), 1000, 5).max_message == 1000
+rule with_limits(o Options, max_message Int, max_rows Int) Options
+    Options(o.user, o.database, o.password, o.application, o.tls_mode, o.roots, o.insecure, o.timeout_ms, max_message, max_rows)
+end
+
+// ---- bytes ---------------------------------------------------------------------------------------------------
+
+>> postgres_auth.hex(_be32(1)) == "00000001"
+>> postgres_auth.hex(_be32(-1)) == "ffffffff"
+>> postgres_auth.hex(_be32(196608)) == "00030000"
+>> postgres_auth.hex(_be32(80877103)) == "04d2162f"
+rule _be32(n Int) Bytes
+    v = ((n % 4294967296) + 4294967296) % 4294967296
+    Bytes([v div 16777216, (v div 65536) % 256, (v div 256) % 256, v % 256]).or(Bytes(""))
+end
+
+>> postgres_auth.hex(_be16(0)) == "0000"
+>> postgres_auth.hex(_be16(258)) == "0102"
+rule _be16(n Int) Bytes
+    Bytes([(n div 256) % 256, n % 256]).or(Bytes(""))
+end
+
+rule _b1(n Int) Bytes
+    Bytes([n]).or(Bytes(""))
+end
+
+// A text with its ending zero byte.
+>> postgres_auth.hex(_cstr("ab")) == "616200"
+>> postgres_auth.hex(_cstr("")) == "00"
+rule _cstr(t Text) Bytes
+    Bytes(t).concat(_b1(0))
+end
+
+// A message: one type byte, the length (counting itself) and the body.
+>> postgres_auth.hex(_frame(81, Bytes("x"))) == "510000000578"
+>> postgres_auth.hex(_frame(83, Bytes(""))) == "5300000004"
+rule _frame(kind Int, body Bytes) Bytes
+    _b1(kind).concat(_be32(body.len + 4)).concat(body)
+end
+
+// Join many Bytes without copying the growing front again and again.
+>> postgres_auth.hex(_join([Bytes("a"), Bytes("b"), Bytes("c")])) == "616263"
+>> _join([Bytes("a")]) == Bytes("a")
+>> _join([Bytes]()) == Bytes("")
+rule _join(parts [Bytes]) Bytes
+    xs = parts
+    if xs.len == 0
+        return Bytes("")
+    end
+    while xs.len > 1
+        merged = [Bytes]()
+        i = 0
+        while i < xs.len
+            if i + 1 < xs.len
+                merged.add(xs[i].concat(xs[i + 1]))
+            else
+                merged.add(xs[i])
+            end
+            i += 2
+        end
+        xs = merged
+    end
+    xs[0]
+end
+
+// A signed 32-bit number at a place in some bytes (the caller checked that 4 bytes are there).
+>> _rd32(Bytes([0, 0, 1, 0]).or(Bytes("")), 0) == 256
+>> _rd32(Bytes([255, 255, 255, 255]).or(Bytes("")), 0) == -1
+>> _rd32(Bytes([127, 255, 255, 255]).or(Bytes("")), 0) == 2147483647
+>> _rd32(Bytes([128, 0, 0, 0]).or(Bytes("")), 0) == -2147483648
+>> _rd32(Bytes([9, 0, 0, 0, 5]).or(Bytes("")), 1) == 5
+rule _rd32(b Bytes, i Int) Int
+    v = b[i] * 16777216 + b[i + 1] * 65536 + b[i + 2] * 256 + b[i + 3]
+    if v >= 2147483648
+        return v - 4294967296
+    end
+    v
+end
+
+// A text that ends with a zero byte, read from a place in some bytes: the text and the place after the zero.
+data Cut
+    text Text
+    next Int
+end
+
+>> _cstring(Bytes("ab"), 0).is_fail
+>> _cstring(Bytes([97, 98, 0, 99]).or(Bytes("")), 0).or(Cut("", 0)) == Cut("ab", 3)
+>> _cstring(Bytes([0]).or(Bytes("")), 0).or(Cut("x", 0)) == Cut("", 1)
+>> _cstring(Bytes([255, 0]).or(Bytes("")), 0).is_fail
+rule _cstring(b Bytes, i Int) Cut fails Error
+    j = i
+    while j < b.len
+        if b[j] == 0
+            break
+        end
+        j += 1
+    end
+    if j >= b.len
+        return Fail(PgProtocol("a text in a server message has no end"))
+    end
+    t = b[i..j].as_text.ok_or(PgProtocol("a text in a server message is not valid UTF-8"))?
+    Pass(Cut(t, j + 1))
+end
+
+// ---- network -------------------------------------------------------------------------------------------------
+
+rule _neterr(e net.Error) Error
+    when e
+        net.BadAddress(a) => PgNet(f"bad address {a}")
+        net.Unreachable(a, why) => PgNet(f"cannot reach {a}: {why}")
+        net.TimedOut(a) => PgTimeout(f"no answer from {a} in time")
+        net.Closed(a) => PgClosed(f"the connection to {a} is closed")
+        net.Failed(a, why) => PgNet(f"{a}: {why}")
+    end
+end
+
+rule _tlserr(e tls.Error) Error
+    when e
+        tls.Resolve(w) => PgNet(w)
+        tls.Connect(w) => PgNet(w)
+        tls.Handshake(w) => PgTls(f"TLS handshake failed: {w}")
+        tls.BadCert(w) => PgTls(f"the server's certificate was not accepted: {w}")
+        tls.Timeout(w) => PgTimeout(w)
+        tls.Closed(w) => PgClosed(w)
+        tls.Io(w) => PgTls(w)
+    end
+end
+
+// Send all of some bytes (encrypted when the connection is).
+rule _send(n net.Net, db Db, b Bytes) Nothing fails Error
+    when db.conn
+        Hold(c) =>
+            when tls.write(n, c, b)
+                Fail(e) => return Fail(_tlserr(e))
+                Pass(sent) => return Pass(Nothing)
+            end
+        Absent =>
+            when n.write(db.sock, b)
+                Fail(e) => return Fail(_neterr(e))
+                Pass(sent) => return Pass(Nothing)
+            end
+    end
+end
+
+// 1 to `max` bytes from the server; the peer closing the connection is `PgClosed`.
+rule _recv(n net.Net, db Db, max Int) Bytes fails Error
+    when db.conn
+        Hold(c) =>
+            when tls.read(n, c, max, db.timeout_ms)
+                Fail(e) => return Fail(_tlserr(e))
+                Pass(b) =>
+                    if b.len == 0
+                        return Fail(PgClosed("the server closed the connection"))
+                    end
+                    return Pass(b)
+            end
+        Absent =>
+            when n.read(db.sock, max, db.timeout_ms)
+                Fail(e) => return Fail(_neterr(e))
+                Pass(b) =>
+                    if b.len == 0
+                        return Fail(PgClosed("the server closed the connection"))
+                    end
+                    return Pass(b)
+            end
+    end
+end
+
+// Close the socket (and the TLS state) without a word to the server.
+rule _abort(n net.Net, db Db)
+    when db.conn
+        Hold(c) => tls.close(n, c)
+        Absent => n.close(db.sock)
+    end
+end
+
+// ---- reading messages ----------------------------------------------------------------------------------------
+
+// The bytes read from the server and not yet used: `buf` from `pos` on.
+data Inbox
+    buf Bytes
+    pos Int
+end
+
+// One message: its type byte, its body, and what is left to read after it.
+data Frame
+    kind Int
+    body Bytes
+    inbox Inbox
+end
+
+// The unused bytes of `buf` from `pos`, read on until at least `need` of them are there. The caller then continues at position 0.
+rule _fill(n net.Net, db Db, buf Bytes, pos Int, need Int) Bytes fails Error
+    parts = [buf[pos..buf.len]]
+    have = buf.len - pos
+    while have < need
+        chunk = _recv(n, db, READ_MAX)?
+        parts.add(chunk)
+        have += chunk.len
+    end
+    Pass(_join(parts))
+end
+
+// The next message. Its length must be 4 or more and at most `max_message`.
+rule _next(n net.Net, db Db, ib Inbox) Frame fails Error
+    buf = ib.buf
+    pos = ib.pos
+    if buf.len - pos < 5
+        buf = _fill(n, db, buf, pos, 5)?
+        pos = 0
+    end
+    kind = buf[pos]
+    size = _rd32(buf, pos + 1)
+    if size < 4
+        return Fail(PgProtocol(f"a message has the length {size}, which is less than 4"))
+    end
+    if size > db.max_message
+        return Fail(PgTooBig(f"a message of {size} bytes is over the limit of {db.max_message}"))
+    end
+    total = size + 1
+    if buf.len - pos < total
+        buf = _fill(n, db, buf, pos, total)?
+        pos = 0
+    end
+    Pass(Frame(kind, buf[pos + 5..pos + total], Inbox(buf, pos + total)))
+end
+
+// After ReadyForQuery nothing more should come, except asynchronous messages (notices, parameter changes, notifications) that
+// share the packet. Read and drop them so the next call starts at a message boundary.
+rule _settle(n net.Net, db Db, ib Inbox) Nothing fails Error
+    cur = ib
+    steps = 0
+    while cur.pos < cur.buf.len
+        steps += 1
+        if steps > 100000
+            return Fail(PgProtocol("the server keeps sending messages after ReadyForQuery"))
+        end
+        fr = _next(n, db, cur)?
+        cur = fr.inbox
+    end
+    Pass(Nothing)
+end
+
+// ---- faults and values ---------------------------------------------------------------------------------------
+
+rule _blank_fault() Fault
+    Fault("", "", "", "", "", 0, "", "", "", "", "", "")
+end
+
+// Read the fields of an ErrorResponse / NoticeResponse body: repeated (one letter, a text), ended by a zero byte.
+rule _fault(body Bytes) Fault fails Error
+    sev = ""
+    vsev = ""
+    code = ""
+    msg = ""
+    detail = ""
+    hint = ""
+    pos = 0
+    ctx = ""
+    sch = ""
+    tab = ""
+    col = ""
+    dty = ""
+    con = ""
+    i = 0
+    while i < body.len
+        k = body[i]
+        if k == 0
+            break
+        end
+        cut = _cstring(body, i + 1)?
+        i = cut.next
+        t = cut.text
+        if k == 83
+            sev = t
+        else if k == 86
+            vsev = t
+        else if k == 67
+            code = t
+        else if k == 77
+            msg = t
+        else if k == 68
+            detail = t
+        else if k == 72
+            hint = t
+        else if k == 80
+            pos = Int(t).or(0)
+        else if k == 87
+            ctx = t
+        else if k == 115
+            sch = t
+        else if k == 116
+            tab = t
+        else if k == 99
+            col = t
+        else if k == 100
+            dty = t
+        else if k == 110
+            con = t
+        end
+    end
+    if vsev != ""
+        sev = vsev
+    end
+    Pass(Fault(sev, code, msg, detail, hint, pos, ctx, sch, tab, col, dty, con))
+end
+
+// Turn the text form of a cell into a `Value` by the column's type number.
+rule _decode(oid Int, raw Bytes) Value fails Error
+    t = raw.as_text.ok_or(PgBadValue("a value is not valid UTF-8 text"))?
+    if oid == 16
+        if t == "t"
+            return Pass(PgBool(true))
+        end
+        if t == "f"
+            return Pass(PgBool(false))
+        end
+        return Fail(PgBadValue(f"a bool value is `{t}`, not t or f"))
+    end
+    if oid == 20 or oid == 21 or oid == 23 or oid == 26
+        v = Int(t).ok_or(PgBadValue(f"an integer value `{t}` does not fit in an Int"))?
+        return Pass(PgInt(v))
+    end
+    if oid == 700 or oid == 701
+        x = Float(t).ok_or(PgBadValue(f"the float value `{t}` (NaN, Infinity or not a number) cannot be a Float"))?
+        return Pass(PgFloat(x))
+    end
+    if oid == 17
+        if not t.starts_with("\\x")
+            return Fail(PgBadValue("a bytea value is not in hex form (set bytea_output to hex)"))
+        end
+        b = postgres_auth.unhex(t[2..t.len]).ok_or(PgBadValue("a bytea value is not valid hex"))?
+        return Pass(PgBytes(b))
+    end
+    Pass(PgText(t))
+end
+
+// The cells of a DataRow: a count, then for each value a length (-1 = NULL) and its bytes.
+rule _data_row(body Bytes, cols [Text], types [Int]) Row fails Error
+    if body.len < 2
+        return Fail(PgProtocol("a DataRow is shorter than 2 bytes"))
+    end
+    count = body[0] * 256 + body[1]
+    if count != cols.len
+        return Fail(PgProtocol(f"a DataRow has {count} values but the row has {cols.len} columns"))
+    end
+    vals = [Value]()
+    i = 2
+    each c from 0..count
+        if i + 4 > body.len
+            return Fail(PgProtocol("a DataRow ends inside a value length"))
+        end
+        size = _rd32(body, i)
+        i += 4
+        if size == -1
+            vals.add(PgNull)
+        else
+            if size < 0
+                return Fail(PgProtocol(f"a DataRow value has the length {size}"))
+            end
+            if i + size > body.len
+                return Fail(PgProtocol("a DataRow value runs past the end of the message"))
+            end
+            v = _decode(types[c], body[i..i + size])?
+            vals.add(v)
+            i += size
+        end
+    end
+    if i != body.len
+        return Fail(PgProtocol("a DataRow has bytes after its last value"))
+    end
+    Pass(Row(cols, vals))
+end
+
+// A RowDescription: the column names and their type numbers. Every column must be in text format.
+data Shape
+    names [Text]
+    types [Int]
+end
+
+rule _row_description(body Bytes) Shape fails Error
+    if body.len < 2
+        return Fail(PgProtocol("a RowDescription is shorter than 2 bytes"))
+    end
+    count = body[0] * 256 + body[1]
+    names = [Text]()
+    types = [Int]()
+    i = 2
+    each _c from 0..count
+        cut = _cstring(body, i)?
+        i = cut.next
+        if i + 18 > body.len
+            return Fail(PgProtocol("a RowDescription ends inside a column"))
+        end
+        oid = _rd32(body, i + 6)
+        fmt = body[i + 16] * 256 + body[i + 17]
+        if fmt != 0
+            return Fail(PgProtocol("the server sent a column in binary format although text was asked for"))
+        end
+        names.add(cut.text)
+        types.add(oid)
+        i += 18
+    end
+    if i != body.len
+        return Fail(PgProtocol("a RowDescription has bytes after its last column"))
+    end
+    Pass(Shape(names, types))
+end
+
+// The row count at the end of a command tag ("INSERT 0 5" -> 5, "CREATE TABLE" -> 0).
+>> _affected("INSERT 0 5") == 5
+>> _affected("SELECT 100000") == 100000
+>> _affected("UPDATE 0") == 0
+>> _affected("CREATE TABLE") == 0
+>> _affected("") == 0
+>> _affected("BEGIN") == 0
+rule _affected(tag Text) Int
+    w = tag.words
+    if w.len < 2
+        return 0
+    end
+    Int(w.last.or("")).or(0)
+end
+
+// ---- running a request ---------------------------------------------------------------------------------------
+
+// What the server answered to one request: a reply per statement, the first error if there was one, and the transaction byte of the
+// ReadyForQuery (73 idle, 84 in a transaction, 69 failed transaction).
+data Outcome
+    results [Reply]
+    failed Bool
+    fault Fault
+    status Int
+end
+
+// Read the answer of a request up to ReadyForQuery. Any failure here leaves the stream in an unknown place; the caller closes.
+rule _collect(n net.Net, db Db, extended Bool) Outcome fails Error
+    ib = Inbox(Bytes(""), 0)
+    results = [Reply]()
+    cols = [Text]()
+    types = [Int]()
+    rows = [Row]()
+    notices = [Fault]()
+    failed = false
+    fault = _blank_fault()
+    total = 0
+    skipped = 0
+    while true
+        fr = _next(n, db, ib)?
+        ib = fr.inbox
+        k = fr.kind
+        body = fr.body
+        if k == 68
+            total += 1
+            if total > db.max_rows
+                return Fail(PgTooBig(f"the result has more than {db.max_rows} rows"))
+            end
+            row = _data_row(body, cols, types)?
+            rows.add(row)
+        else if k == 84
+            shape = _row_description(body)?
+            cols = shape.names
+            types = shape.types
+            rows = [Row]()
+        else if k == 67
+            cut = _cstring(body, 0)?
+            results.add(Reply(cut.text, cols, types, rows, _affected(cut.text), notices))
+            cols = [Text]()
+            types = [Int]()
+            rows = [Row]()
+            notices = [Fault]()
+            total = 0
+        else if k == 73
+            results.add(Reply("", [Text](), [Int](), [Row](), 0, notices))
+            notices = [Fault]()
+        else if k == 110
+            cols = [Text]()
+            types = [Int]()
+        else if k == 69
+            f = _fault(body)?
+            if f.severity == "FATAL" or f.severity == "PANIC"
+                return Fail(PgServer(f))
+            end
+            if not failed
+                failed = true
+                fault = f
+            end
+            cols = [Text]()
+            types = [Int]()
+            rows = [Row]()
+        else if k == 78
+            f = _fault(body)?
+            notices.add(f)
+        else if k == 90
+            if body.len != 1
+                return Fail(PgProtocol("a ReadyForQuery message is not 1 byte long"))
+            end
+            _settle(n, db, ib)?
+            return Pass(Outcome(results, failed, fault, body[0]))
+        else if k == 71
+            // CopyInResponse: the server waits for data; refuse, which makes it end the statement with an error
+            // (a request of the extended protocol also needs its Sync again: the server ignored the first one while it waited for data)
+            refusal = _frame(102, _cstr("COPY is not supported by this client"))
+            if extended
+                refusal = refusal.concat(_frame(83, Bytes("")))
+            end
+            _send(n, db, refusal)?
+            if not failed
+                failed = true
+                fault = Fault("ERROR", "0A000", "COPY is not supported by this client", "", "", 0, "", "", "", "", "", "")
+            end
+        else if k == 72
+            if not failed
+                failed = true
+                fault = Fault("ERROR", "0A000", "COPY is not supported by this client", "", "", 0, "", "", "", "", "", "")
+            end
+        else if k == 100 or k == 99
+            // CopyData / CopyDone of a COPY TO STDOUT: dropped
+            skipped += 1
+        else if k == 49 or k == 50 or k == 51 or k == 116 or k == 115 or k == 83 or k == 65
+            // ParseComplete, BindComplete, CloseComplete, ParameterDescription, PortalSuspended, ParameterStatus, NotificationResponse
+            skipped += 1
+        else
+            return Fail(PgProtocol(f"the server sent an unknown message type {k}"))
+        end
+    end
+    Fail(PgProtocol("the answer did not end"))
+end
+
+// Read the answer; any failure closes the connection.
+rule _collect_or_abort(n net.Net, db Db, extended Bool) Outcome fails Error
+    when _collect(n, db, extended)
+        Fail(e) =>
+            _abort(n, db)
+            return Fail(e)
+        Pass(o) => return Pass(o)
+    end
+end
+
+// Send a request and read the answer. Any failure other than a server error closes the connection first.
+rule _exchange(n net.Net, db Db, request Bytes, extended Bool) Outcome fails Error
+    when _send(n, db, request)
+        Fail(e) =>
+            _abort(n, db)
+            return Fail(e)
+        Pass(sent) => return _collect_or_abort(n, db, extended)
+    end
+end
+
+// ---- requests ------------------------------------------------------------------------------------------------
+
+// The type number a parameter is declared with (0: let the server decide) and its text form (Absent: NULL).
+>> _param_oid(PgInt(1)) == 20
+>> _param_oid(PgNull) == 0
+>> _param_oid(PgText("a")) == 0
+>> _param_oid(PgFloat(1.5)) == 701
+>> _param_oid(PgBool(true)) == 16
+>> _param_oid(PgBytes(Bytes("a"))) == 17
+rule _param_oid(v Value) Int
+    when v
+        PgNull => 0
+        PgInt(k) => 20
+        PgFloat(x) => 701
+        PgBool(b) => 16
+        PgText(s) => 0
+        PgBytes(b) => 17
+    end
+end
+
+>> _param_text(PgInt(-5)) == Hold("-5")
+>> _param_text(PgFloat(0.5)) == Hold("0.5")
+>> _param_text(PgBool(true)) == Hold("t")
+>> _param_text(PgBool(false)) == Hold("f")
+>> _param_text(PgText("it's")) == Hold("it's")
+>> _param_text(PgBytes(Bytes("hi"))) == Hold("\\x6869")
+>> _param_text(PgBytes(Bytes(""))) == Hold("\\x")
+>> _param_text(PgNull) == Absent
+rule _param_text(v Value) Text?
+    when v
+        PgNull => Absent
+        PgInt(k) => Hold(Text(k))
+        PgFloat(x) => Hold(Text(x))
+        PgBool(b) => Hold(_bool_text(b))
+        PgText(s) => Hold(s)
+        PgBytes(b) => Hold("\\x" + postgres_auth.hex(b))
+    end
+end
+
+rule _bool_text(b Bool) Text
+    if b
+        return "t"
+    end
+    "f"
+end
+
+// Parse + Bind + Describe + Execute + Sync with the unnamed statement and portal; parameters in text format, results in text format.
+rule _extended(sql Text, params [Value]) Bytes fails Error
+    if params.len > 65535
+        return Fail(PgMisuse("a statement takes at most 65535 parameters"))
+    end
+    oids = [Bytes]()
+    binds = [Bytes]()
+    each p from params
+        oids.add(_be32(_param_oid(p)))
+        when _param_text(p)
+            Absent => binds.add(_be32(-1))
+            Hold(t) =>
+                tb = Bytes(t)
+                binds.add(_be32(tb.len))
+                binds.add(tb)
+        end
+    end
+    parse_body = _join([_cstr(""), _cstr(sql), _be16(params.len), _join(oids)])
+    bind_body = _join([_cstr(""), _cstr(""), _be16(0), _be16(params.len), _join(binds), _be16(0)])
+    describe_body = _b1(80).concat(_cstr(""))
+    execute_body = _cstr("").concat(_be32(0))
+    Pass(_join([_frame(80, parse_body), _frame(66, bind_body), _frame(68, describe_body), _frame(69, execute_body), _frame(83, Bytes(""))]))
+end
+
+// ---- connecting ----------------------------------------------------------------------------------------------
+
+// "host:port" for the net capability ("[::1]:5432" for an IPv6 address).
+>> _addr("db.example.org", 5432) == "db.example.org:5432"
+>> _addr("::1", 5432) == "[::1]:5432"
+rule _addr(host Text, port Int) Text
+    if host.contains(":")
+        return f"[{host}]:{port}"
+    end
+    f"{host}:{port}"
+end
+
+// A fresh random text for SCRAM (18 random bytes in base64: 24 characters, no comma).
+>> _nonce(rand.fake(1)).len == 24
+>> _nonce(rand.fake(1)) == _nonce(rand.fake(1))
+>> _nonce(rand.fake(1)) != _nonce(rand.fake(2))
+rule _nonce(rng rand.Source) Text
+    xs = [Int]()
+    each _i from 0..18
+        xs.add(rng.int(0, 255))
+    end
+    base64.encode(Bytes(xs).or(Bytes("")))
+end
+
+// The startup message: protocol 3.0 and the settings the server needs. UTF8 is asked for, so that every text is UTF-8.
+rule _startup_message(o Options) Bytes
+    parts = [_be32(PROTOCOL_3_0), _cstr("user"), _cstr(o.user)]
+    if o.database != ""
+        parts.add(_cstr("database"))
+        parts.add(_cstr(o.database))
+    end
+    parts.add(_cstr("client_encoding"))
+    parts.add(_cstr("UTF8"))
+    if o.application != ""
+        parts.add(_cstr("application_name"))
+        parts.add(_cstr(o.application))
+    end
+    parts.add(_b1(0))
+    body = _join(parts)
+    _be32(body.len + 4).concat(body)
+end
+
+// A `Db` for a socket that is already connected to the server. Nothing has been said to the server yet.
+rule new_db(sock Int, host Text, o Options) Db
+    Db(sock, Absent, host, o.user, o.database, o.timeout_ms, o.max_message, o.max_rows, 0, 0, {Text: Text}())
+end
+
+// Ask for TLS on a connected socket: send the SSLRequest and read the one-byte answer. On "S" the TLS session is made (the handshake is
+// not run yet: `finish_tls` does that); on "N" the same `Db` comes back when TLS is only preferred. Does nothing when TLS is off.
+rule negotiate_tls(n net.Net, db Db, o Options) Db fails Error
+    if o.tls_mode == TlsOff
+        return Pass(db)
+    end
+    _send(n, db, _be32(8).concat(_be32(SSL_REQUEST)))?
+    answer = _recv(n, db, 1)?
+    if answer[0] == 78
+        if o.tls_mode == TlsRequire
+            return Fail(PgTls("the server does not support TLS, and TLS is required"))
+        end
+        return Pass(db)
+    end
+    if answer[0] != 83
+        return Fail(PgProtocol("the server answered the TLS request with something other than S or N"))
+    end
+    // The tls plugin starts its own connection; take its client session from a private in-memory network and put it on our socket.
+    fk = net.fake()
+    listener = fk.listen(_addr(db.host, 1)).or(0)
+    topts = tls.with_roots(tls.default_options(), o.roots)
+    if o.insecure
+        topts = tls.insecure_for_tests(topts)
+    end
+    tmp = tls.start_client(fk, db.host, 1, topts)
+    fk.close(listener)
+    when tmp
+        Fail(e) => return Fail(_tlserr(e))
+        Pass(c) =>
+            fk.close(c.id)
+            conn = tls.Conn(db.sock, c.sess, db.host, false)
+            return Pass(Db(db.sock, Hold(conn), db.host, db.user, db.database, db.timeout_ms, db.max_message, db.max_rows, db.pid, db.secret, db.params))
+    end
+end
+
+// One step of the TLS handshake started by `negotiate_tls`: do what the bytes on hand allow, waiting up to `ms` for the server (0 = do
+// not wait). True when the handshake is finished (also for a plain connection). `finish_tls` calls it until it is true.
+rule tls_step(n net.Net, db Db, ms Int) Bool fails Error
+    when db.conn
+        Absent => return Pass(true)
+        Hold(c) =>
+            when tls.advance(n, c, ms)
+                Fail(e) => return Fail(_tlserr(e))
+                Pass(done) => return Pass(done)
+            end
+    end
+end
+
+// Run the TLS handshake started by `negotiate_tls` (nothing to do for a plain connection).
+rule finish_tls(n net.Net, db Db) Db fails Error
+    steps = 0
+    while steps < 100000
+        steps += 1
+        done = tls_step(n, db, db.timeout_ms)?
+        if done
+            return Pass(db)
+        end
+    end
+    Fail(PgTls("the TLS handshake did not finish"))
+end
+
+// parse the server's first SCRAM message, turning its text error into a PgAuth
+rule _first(text Text, nonce Text) postgres_auth.ServerFirst fails Error
+    when postgres_auth.parse_server_first(text, nonce)
+        Fail(why) => Fail(PgAuth(why))
+        Pass(sf) => Pass(sf)
+    end
+end
+
+// Send the startup message and answer the login (trust, cleartext, md5, SCRAM-SHA-256) up to ReadyForQuery.
+rule login(n net.Net, rng rand.Source, db Db, o Options) Db fails Error
+    _send(n, db, _startup_message(o))?
+    ib = Inbox(Bytes(""), 0)
+    params = {Text: Text}()
+    pid = 0
+    secret = 0
+    authed = false
+    stage = 0
+    nonce = ""
+    first_bare = ""
+    expected = Bytes("")
+    skipped = 0
+    pw = Bytes(o.password)
+    while true
+        fr = _next(n, db, ib)?
+        ib = fr.inbox
+        k = fr.kind
+        body = fr.body
+        if k == 82
+            if body.len < 4
+                return Fail(PgProtocol("an authentication message is shorter than 4 bytes"))
+            end
+            code = _rd32(body, 0)
+            if code == 0
+                if stage == 1 or stage == 2
+                    return Fail(PgAuth("the server accepted the login before the SCRAM exchange was finished"))
+                end
+                authed = true
+            else if code == 3
+                if o.password == ""
+                    return Fail(PgAuth("the server asks for a password and none was given"))
+                end
+                _send(n, db, _frame(112, pw.concat(_b1(0))))?
+            else if code == 5
+                if body.len != 8
+                    return Fail(PgProtocol("an md5 authentication message does not hold a 4 byte salt"))
+                end
+                if o.password == ""
+                    return Fail(PgAuth("the server asks for a password and none was given"))
+                end
+                answer = postgres_auth.md5_password(o.user, o.password, body[4..8])
+                _send(n, db, _frame(112, _cstr(answer)))?
+            else if code == 10
+                if o.password == ""
+                    return Fail(PgAuth("the server asks for a password and none was given"))
+                end
+                found = false
+                i = 4
+                while i < body.len
+                    cut = _cstring(body, i)?
+                    i = cut.next
+                    if cut.text == ""
+                        break
+                    end
+                    if cut.text == "SCRAM-SHA-256"
+                        found = true
+                    end
+                end
+                if not found
+                    return Fail(PgAuth("the server offers no SASL method this client speaks (only SCRAM-SHA-256 without channel binding)"))
+                end
+                nonce = _nonce(rng)
+                first = postgres_auth.scram_client_first(nonce)
+                first_bare = first[3..first.len]
+                fb = Bytes(first)
+                _send(n, db, _frame(112, _join([_cstr("SCRAM-SHA-256"), _be32(fb.len), fb])))?
+                stage = 1
+            else if code == 11
+                if stage != 1
+                    return Fail(PgProtocol("an unexpected SASLContinue message"))
+                end
+                server_first = body[4..body.len].as_text.ok_or(PgProtocol("the SCRAM message is not text"))?
+                sf = _first(server_first, nonce)?
+                fin = postgres_auth.scram_client_final(pw, first_bare, server_first, sf)
+                expected = fin.expected
+                _send(n, db, _frame(112, Bytes(fin.message)))?
+                stage = 2
+            else if code == 12
+                if stage != 2
+                    return Fail(PgProtocol("an unexpected SASLFinal message"))
+                end
+                final_text = body[4..body.len].as_text.ok_or(PgProtocol("the SCRAM message is not text"))?
+                when postgres_auth.check_server_final(final_text, expected)
+                    Fail(why) => return Fail(PgAuth(why))
+                    Pass(ok) => stage = 3
+                end
+            else
+                return Fail(PgAuth(f"the server wants login method {code}, which this client does not speak (it speaks trust, password, md5 and SCRAM-SHA-256)"))
+            end
+        else if k == 69
+            f = _fault(body)?
+            return Fail(PgServer(f))
+        else if k == 83
+            c1 = _cstring(body, 0)?
+            c2 = _cstring(body, c1.next)?
+            params[c1.text] = c2.text
+        else if k == 75
+            if body.len != 8
+                return Fail(PgProtocol("a BackendKeyData message is not 8 bytes long"))
+            end
+            pid = _rd32(body, 0)
+            secret = _rd32(body, 4)
+        else if k == 78 or k == 118
+            // NoticeResponse, NegotiateProtocolVersion: nothing to do
+            skipped += 1
+        else if k == 90
+            if not authed
+                return Fail(PgProtocol("the server said ReadyForQuery before it accepted the login"))
+            end
+            _settle(n, db, ib)?
+            return Pass(Db(db.sock, db.conn, db.host, db.user, db.database, db.timeout_ms, db.max_message, db.max_rows, pid, secret, params))
+        else
+            return Fail(PgProtocol(f"the server sent message type {k} during the login"))
+        end
+    end
+    Fail(PgProtocol("the login did not end"))
+end
+
+// Say hello on a socket that is already connected: TLS if asked for, then the login. The socket is closed when this fails.
+rule attach(n net.Net, rng rand.Source, sock Int, host Text, o Options) Db fails Error
+    if o.user == ""
+        n.close(sock)
+        return Fail(PgMisuse("the user name is empty"))
+    end
+    db0 = new_db(sock, host, o)
+    when negotiate_tls(n, db0, o)
+        Fail(e) =>
+            n.close(sock)
+            return Fail(e)
+        Pass(d1) =>
+            when finish_tls(n, d1)
+                Fail(e) =>
+                    _abort(n, d1)
+                    return Fail(e)
+                Pass(d2) =>
+                    when login(n, rng, d2, o)
+                        Fail(e) =>
+                            _abort(n, d2)
+                            return Fail(e)
+                        Pass(d3) => return Pass(d3)
+                    end
+            end
+    end
+end
+
+// Connect to host:port and log in. `n` is `sys.net`, `rng` is `sys.random` (for the SCRAM nonce). Run in a rule that `fails postgres.Error`.
+rule connect(n net.Net, rng rand.Source, host Text, port Int, o Options) Db fails Error
+    if host == ""
+        return Fail(PgMisuse("the host name is empty"))
+    end
+    ms = o.timeout_ms
+    if ms < 0
+        ms = 0
+    end
+    when n.connect(_addr(host, port), ms)
+        Fail(e) => Fail(_neterr(e))
+        Pass(sock) => attach(n, rng, sock, host, o)
+    end
+end
+
+// Say goodbye (Terminate) and close the connection. Never fails; do not call it twice for one connection.
+rule close(n net.Net, db Db)
+    _ = _send(n, db, _frame(88, Bytes("")))
+    _abort(n, db)
+end
+
+// ---- statements ----------------------------------------------------------------------------------------------
+
+// One statement with parameters ($1, $2, ... in the SQL) through the extended protocol; the whole reply. A server error is
+// `PgServer`. The SQL must hold exactly one statement (the server refuses a second one); use `script` for several.
+rule run(n net.Net, db Db, sql Text, params [Value]) Reply fails Error
+    request = _extended(sql, params)?
+    o = _exchange(n, db, request, true)?
+    if o.failed
+        return Fail(PgServer(o.fault))
+    end
+    if o.results.len == 0
+        return Pass(Reply("", [Text](), [Int](), [Row](), 0, [Fault]()))
+    end
+    Pass(o.results[0])
+end
+
+// The number of rows a statement changed (0 for CREATE and the like).
+rule exec(n net.Net, db Db, sql Text, params [Value]) Int fails Error
+    r = run(n, db, sql, params)?
+    Pass(r.affected)
+end
+
+// The rows a statement returned.
+rule query(n net.Net, db Db, sql Text, params [Value]) [Row] fails Error
+    r = run(n, db, sql, params)?
+    Pass(r.rows)
+end
+
+// The first row, or Absent when there is none.
+rule query_one(n net.Net, db Db, sql Text, params [Value]) Row? fails Error
+    r = run(n, db, sql, params)?
+    Pass(r.rows.first)
+end
+
+// The rows with the column names kept once.
+rule query_table(n net.Net, db Db, sql Text, params [Value]) Table fails Error
+    r = run(n, db, sql, params)?
+    cells = [[Value]]()
+    each row from r.rows
+        cells.add(row.values)
+    end
+    Pass(Table(r.columns, cells))
+end
+
+// Many statements in one text through the simple protocol, with no parameters: one `Reply` per statement, in order. The server runs
+// them as one implicit transaction: when one fails, none of the earlier ones is kept, and the error is returned.
+rule script(n net.Net, db Db, sql Text) [Reply] fails Error
+    request = _frame(81, _cstr(sql))
+    o = _exchange(n, db, request, false)?
+    if o.failed
+        return Fail(PgServer(o.fault))
+    end
+    Pass(o.results)
+end
+
+// ---- transactions --------------------------------------------------------------------------------------------
+
+rule begin(n net.Net, db Db) Nothing fails Error
+    _ = script(n, db, "BEGIN")?
+    Pass(Nothing)
+end
+
+rule commit(n net.Net, db Db) Nothing fails Error
+    _ = script(n, db, "COMMIT")?
+    Pass(Nothing)
+end
+
+rule rollback(n net.Net, db Db) Nothing fails Error
+    _ = script(n, db, "ROLLBACK")?
+    Pass(Nothing)
+end
+
+// Ask the server where the connection stands: idle, in a transaction, or in a failed transaction (an empty query costs one round trip).
+rule state(n net.Net, db Db) TxState fails Error
+    o = _exchange(n, db, _frame(81, _cstr("")), false)?
+    if o.status == 84
+        return Pass(TxOpen)
+    end
+    if o.status == 69
+        return Pass(TxFailed)
+    end
+    Pass(TxIdle)
+end
+
+// ---- values and rows -----------------------------------------------------------------------------------------
+
+>> as_int(PgInt(3)) == Hold(3)
+>> as_int(PgText("3")).is_absent
+>> as_int(PgNull).is_absent
+rule as_int(v Value) Int?
+    when v
+        PgInt(k) => Hold(k)
+        _ => Absent
+    end
+end
+
+>> as_float(PgFloat(1.5)) == Hold(1.5)
+>> as_float(PgInt(2)) == Hold(2.0)
+>> as_float(PgText("2")).is_absent
+rule as_float(v Value) Float?
+    when v
+        PgFloat(x) => Hold(x)
+        PgInt(k) => Hold(Float(k))
+        _ => Absent
+    end
+end
+
+>> as_bool(PgBool(true)) == Hold(true)
+>> as_bool(PgInt(1)).is_absent
+rule as_bool(v Value) Bool?
+    when v
+        PgBool(b) => Hold(b)
+        _ => Absent
+    end
+end
+
+>> as_text(PgText("a")) == Hold("a")
+>> as_text(PgInt(1)).is_absent
+rule as_text(v Value) Text?
+    when v
+        PgText(s) => Hold(s)
+        _ => Absent
+    end
+end
+
+>> as_bytes(PgBytes(Bytes("a"))) == Hold(Bytes("a"))
+>> as_bytes(PgText("a")).is_absent
+rule as_bytes(v Value) Bytes?
+    when v
+        PgBytes(b) => Hold(b)
+        _ => Absent
+    end
+end
+
+>> is_null(PgNull)
+>> not is_null(PgInt(0))
+rule is_null(v Value) Bool
+    when v
+        PgNull => true
+        _ => false
+    end
+end
+
+>> value(Row(["a", "b"], [PgInt(1), PgNull]), "a") == Hold(PgInt(1))
+>> value(Row(["a", "b"], [PgInt(1), PgNull]), "b") == Hold(PgNull)
+>> value(Row(["a", "b"], [PgInt(1), PgNull]), "c").is_absent
+>> value(Row(["a", "a"], [PgInt(1), PgInt(2)]), "a") == Hold(PgInt(1))
+rule value(row Row, name Text) Value?
+    i = row.columns.index_of(name)?
+    row.values.get(i)
+end
+
+// The cell by position, Absent when there is no such column.
+>> at(Row(["a"], [PgInt(1)]), 0) == Hold(PgInt(1))
+>> at(Row(["a"], [PgInt(1)]), 1).is_absent
+>> at(Row(["a"], [PgInt(1)]), -1).is_absent
+rule at(row Row, i Int) Value?
+    row.values.get(i)
+end
+
+// A cell as the wanted type: Absent for NULL, for a missing column and for a cell of another type.
+>> get_int(Row(["a"], [PgInt(7)]), "a") == Hold(7)
+>> get_int(Row(["a"], [PgNull]), "a").is_absent
+>> get_int(Row(["a"], [PgInt(7)]), "b").is_absent
+rule get_int(row Row, name Text) Int?
+    v = value(row, name)?
+    as_int(v)
+end
+
+>> get_float(Row(["a"], [PgFloat(0.5)]), "a") == Hold(0.5)
+>> get_float(Row(["a"], [PgNull]), "a").is_absent
+rule get_float(row Row, name Text) Float?
+    v = value(row, name)?
+    as_float(v)
+end
+
+>> get_bool(Row(["a"], [PgBool(false)]), "a") == Hold(false)
+>> get_bool(Row(["a"], [PgNull]), "a").is_absent
+rule get_bool(row Row, name Text) Bool?
+    v = value(row, name)?
+    as_bool(v)
+end
+
+>> get_text(Row(["a"], [PgText("x")]), "a") == Hold("x")
+>> get_text(Row(["a"], [PgNull]), "a").is_absent
+rule get_text(row Row, name Text) Text?
+    v = value(row, name)?
+    as_text(v)
+end
+
+>> get_bytes(Row(["a"], [PgBytes(Bytes("x"))]), "a") == Hold(Bytes("x"))
+>> get_bytes(Row(["a"], [PgNull]), "a").is_absent
+rule get_bytes(row Row, name Text) Bytes?
+    v = value(row, name)?
+    as_bytes(v)
+end
+
+// True when the column exists and holds NULL.
+>> cell_is_null(Row(["a"], [PgNull]), "a")
+>> not cell_is_null(Row(["a"], [PgInt(1)]), "a")
+>> not cell_is_null(Row(["a"], [PgNull]), "zz")
+rule cell_is_null(row Row, name Text) Bool
+    when value(row, name)
+        Hold(v) => is_null(v)
+        Absent => false
+    end
+end
+
+// ---- errors --------------------------------------------------------------------------------------------------
+
+// The SQLSTATE of a server error, "" for every other kind of error.
+>> sqlstate(PgServer(Fault("ERROR", "23505", "dup", "", "", 0, "", "", "", "", "", ""))) == "23505"
+>> sqlstate(PgClosed("x")) == ""
+rule sqlstate(e Error) Text
+    when e
+        PgServer(f) => f.code
+        _ => ""
+    end
+end
+
+// A one-line text of any error.
+>> error_text(PgServer(Fault("ERROR", "42P01", "no table", "", "", 0, "", "", "", "", "", ""))) == "ERROR 42P01: no table"
+>> error_text(PgClosed("gone")) == "connection closed: gone"
+>> error_text(PgAuth("no password")) == "login failed: no password"
+>> error_text(PgTls("bad")) == "TLS: bad"
+>> error_text(PgNet("refused")) == "network: refused"
+>> error_text(PgTimeout("slow")) == "timeout: slow"
+>> error_text(PgProtocol("odd")) == "protocol: odd"
+>> error_text(PgBadValue("nan")) == "bad value: nan"
+>> error_text(PgTooBig("big")) == "too big: big"
+>> error_text(PgMisuse("oops")) == "misuse: oops"
+rule error_text(e Error) Text
+    when e
+        PgServer(f) => f"{f.severity} {f.code}: {f.message}"
+        PgAuth(w) => f"login failed: {w}"
+        PgTls(w) => f"TLS: {w}"
+        PgNet(w) => f"network: {w}"
+        PgTimeout(w) => f"timeout: {w}"
+        PgClosed(w) => f"connection closed: {w}"
+        PgProtocol(w) => f"protocol: {w}"
+        PgBadValue(w) => f"bad value: {w}"
+        PgTooBig(w) => f"too big: {w}"
+        PgMisuse(w) => f"misuse: {w}"
+    end
+end
+
+// True for a unique violation (23505), a foreign key violation (23503), a not-null violation (23502) or a check violation (23514).
+>> is_constraint_violation(PgServer(Fault("ERROR", "23505", "", "", "", 0, "", "", "", "", "", "")))
+>> is_constraint_violation(PgServer(Fault("ERROR", "23503", "", "", "", 0, "", "", "", "", "", "")))
+>> is_constraint_violation(PgServer(Fault("ERROR", "23502", "", "", "", 0, "", "", "", "", "", "")))
+>> is_constraint_violation(PgServer(Fault("ERROR", "23514", "", "", "", 0, "", "", "", "", "", "")))
+>> not is_constraint_violation(PgServer(Fault("ERROR", "42601", "", "", "", 0, "", "", "", "", "", "")))
+>> not is_constraint_violation(PgClosed("x"))
+rule is_constraint_violation(e Error) Bool
+    c = sqlstate(e)
+    c == "23505" or c == "23503" or c == "23502" or c == "23514"
+end
+
+// True when the server refused the login: wrong name or password (28P01, 28000).
+>> is_login_refused(PgServer(Fault("FATAL", "28P01", "", "", "", 0, "", "", "", "", "", "")))
+>> is_login_refused(PgServer(Fault("FATAL", "28000", "", "", "", 0, "", "", "", "", "", "")))
+>> not is_login_refused(PgServer(Fault("ERROR", "42601", "", "", "", 0, "", "", "", "", "", "")))
+>> not is_login_refused(PgAuth("none"))
+rule is_login_refused(e Error) Bool
+    c = sqlstate(e)
+    c == "28P01" or c == "28000"
+end
+
+// Lowercase hex of some bytes, and the bytes of a hex text (Absent when it is not whole hex pairs): the form of a bytea in SQL text (`'\\x' + hex`).
+>> to_hex(Bytes("hi")) == "6869"
+>> from_hex("6869") == Hold(Bytes("hi"))
+>> from_hex("68 69").is_absent
+>> from_hex("686").is_absent
+rule to_hex(b Bytes) Text
+    postgres_auth.hex(b)
+end
+
+rule from_hex(t Text) Bytes?
+    postgres_auth.unhex(t)
+end
+
+// The text the server expects for the old "md5" password method: "md5" + md5(md5(password + user) + salt), in hex.
+>> md5_login_text("u", "p", Bytes("abcd")) == postgres_auth.md5_password("u", "p", Bytes("abcd"))
+>> md5_login_text("postgres", "secret", Bytes("salt")).starts_with("md5")
+rule md5_login_text(user Text, password Text, salt Bytes) Text
+    postgres_auth.md5_password(user, password, salt)
+end
+
+// A server setting reported at login ("server_version", "server_encoding", "TimeZone", ...).
+rule parameter(db Db, name Text) Text?
+    db.params.get(name)
+end

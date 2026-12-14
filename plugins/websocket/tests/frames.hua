@@ -1,0 +1,235 @@
+// websocket plugin tests, part 1: the pure pieces (accept key, masking, frame encoding and parsing, handshake text) with the examples of
+// RFC 6455 and hostile frames. Run: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/websocket/tests/frames.hua
+use websocket
+
+rule _hx(c Text) Int
+    "0123456789abcdef".index_of(c.lower).or(0)
+end
+
+rule hex(t Text) Bytes
+    cs = t.replace(" ", "").chars
+    xs = [Int]()
+    i = 0
+    while i + 1 < cs.len
+        xs.add(_hx(cs[i]) * 16 + _hx(cs[i + 1]))
+        i += 2
+    end
+    Bytes(xs).or(Bytes(""))
+end
+
+rule _fill(n Int, v Int) Bytes
+    xs = [Int]()
+    each i from 0..n
+        xs.add(v)
+    end
+    Bytes(xs).or(Bytes(""))
+end
+
+rule _en(e websocket.Error) Text
+    when e
+        websocket.WsHandshake(w) => "Handshake"
+        websocket.WsProtocol(w) => "Protocol"
+        websocket.WsTooBig(w) => "TooBig"
+        websocket.WsBadUtf8(w) => "BadUtf8"
+        websocket.WsClosed(w) => "Closed"
+        websocket.WsTimeout(w) => "Timeout"
+        websocket.WsConnect(w) => "Connect"
+        websocket.WsTls(w) => "Tls"
+        websocket.WsIo(w) => "Io"
+    end
+end
+
+rule _show(f websocket.Frame, used Int) Text
+    t = f.payload.as_text.or("?")
+    f"{f.fin}/{f.opcode}/{t}/{used}"
+end
+
+// "fin/opcode/payload/used", "more", or the error name
+rule pf(h Text, server Bool, max Int) Text
+    r = websocket.parse_frame(hex(h), server, max)
+    when r
+        Fail(e) => _en(e)
+        Pass(p) =>
+            when p
+                websocket.FrameMore => "more"
+                websocket.FrameGot(f, used) => _show(f, used)
+            end
+    end
+end
+
+rule enc(op Int, fin Bool, payload Bytes, key Text) Bytes
+    when websocket.encode_frame(op, fin, payload, hex(key))
+        Pass(b) => b
+        Fail(e) => Bytes("")
+    end
+end
+
+rule enc_err(op Int, fin Bool, payload Bytes, key Text) Text
+    when websocket.encode_frame(op, fin, payload, hex(key))
+        Pass(b) => "ok"
+        Fail(e) => _en(e)
+    end
+end
+
+rule mk(h Text, key Text) Bytes
+    when websocket.apply_mask(hex(h), hex(key))
+        Pass(b) => b
+        Fail(e) => Bytes("")
+    end
+end
+
+// ---- Sec-WebSocket-Accept (RFC 6455 section 1.3 and a second known pair)
+>> websocket.accept_key("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+>> websocket.accept_key("x3JJHMbDL1EzLkh9GBhXDw==") == "HSmrc0sMlYUkAGmm5OPpG2HaGWk="
+>> websocket.accept_key("") != websocket.accept_key("a")
+>> websocket.accept_key("dGhlIHNhbXBsZSBub25jZQ==").len == 28
+
+// ---- masking (section 5.3, section 5.7 example)
+>> mk("48656c6c6f", "37fa213d") == hex("7f9f4d5158")
+>> mk("7f9f4d5158", "37fa213d") == hex("48656c6c6f")
+>> mk("", "37fa213d") == Bytes("")
+>> mk("00000000", "01020304") == hex("01020304")
+>> mk("ffffffff", "ffffffff") == hex("00000000")
+>> mk("0102030405", "00000000") == hex("0102030405")
+>> mk("aa", "55000000") == hex("ff")
+>> websocket.apply_mask(hex("0102"), hex("010203")).is_fail
+>> websocket.apply_mask(hex("0102"), Bytes("")).is_fail
+>> websocket.apply_mask(hex("0102"), hex("0102030405")).is_fail
+
+// ---- parsing: the RFC 6455 section 5.7 examples
+>> pf("81 05 48 65 6c 6c 6f", false, 100) == "true/1/Hello/7"
+>> pf("81 85 37 fa 21 3d 7f 9f 4d 51 58", true, 100) == "true/1/Hello/11"
+>> pf("8a 85 37 fa 21 3d 7f 9f 4d 51 58", true, 100) == "true/10/Hello/11"
+>> pf("89 05 48 65 6c 6c 6f", false, 100) == "true/9/Hello/7"
+>> pf("01 03 48 65 6c", false, 100) == "false/1/Hel/5"
+>> pf("80 02 6c 6f", false, 100) == "true/0/lo/4"
+>> pf("81 00", false, 100) == "true/1//2"
+>> pf("88 00", false, 100) == "true/8//2"
+>> pf("82 80 aa bb cc dd", true, 100) == "true/2//6"
+>> pf("81 05 48 65 6c 6c 6f 81 00", false, 100) == "true/1/Hello/7"
+>> pf("81 05 48 65 6c 6c 6f 81 00", false, 5) == "true/1/Hello/7"
+
+// 256 bytes: 82 7E 0100 ...; 65536 bytes: 82 7F 0000000000010000 ...
+>> websocket.parse_frame(hex("82 7e 01 00").concat(_fill(256, 7)), false, 1000).is_pass
+>> pf("82 7e 01 00", false, 1000) == "more"
+>> websocket.parse_frame(hex("82 7e 01 00").concat(_fill(255, 7)), false, 1000) == websocket.parse_frame(hex("82 7e 01 00"), false, 1000)
+>> pf("81 7e 00 7e", false, 1000) == "more"
+>> websocket.parse_frame(hex("82 7f 00 00 00 00 00 01 00 00").concat(_fill(65536, 1)), false, 70000).is_pass
+>> pf("82 7f 00 00 00 00 00 01 00 00", false, 70000) == "more"
+>> pf("82 7f 00 00 00 00 00 01 00 00", false, 65535) == "TooBig"
+
+// ---- incomplete input is "more", never an error
+>> pf("", false, 100) == "more"
+>> pf("81", false, 100) == "more"
+>> pf("81 05", false, 100) == "more"
+>> pf("81 05 48 65", false, 100) == "more"
+>> pf("81 85 37 fa", true, 100) == "more"
+>> pf("81 85 37 fa 21 3d 7f", true, 100) == "more"
+>> pf("81 7e 00", false, 100) == "more"
+>> pf("81 7f 00 00 00 00", false, 100) == "more"
+
+// ---- hostile frames
+>> pf("c1 00", false, 100) == "Protocol"
+>> pf("a1 00", false, 100) == "Protocol"
+>> pf("91 00", false, 100) == "Protocol"
+>> pf("83 00", false, 100) == "Protocol"
+>> pf("87 00", false, 100) == "Protocol"
+>> pf("8b 00", false, 100) == "Protocol"
+>> pf("8f 00", false, 100) == "Protocol"
+>> pf("09 00", false, 100) == "Protocol"
+>> pf("08 00", false, 100) == "Protocol"
+>> pf("0a 00", false, 100) == "Protocol"
+>> pf("89 7e 00 7e", false, 1000) == "Protocol"
+>> pf("89 7e 00 7e", false, 50) == "Protocol"
+>> pf("81 7e 00 05 48 65 6c 6c 6f", false, 100) == "Protocol"
+>> pf("81 7f 00 00 00 00 00 00 00 10", false, 100) == "Protocol"
+>> pf("81 7f 00 00 00 00 00 00 ff ff", false, 100000) == "Protocol"
+>> pf("81 7f 80 00 00 00 00 00 00 00", false, 100) == "Protocol"
+>> pf("81 7f ff ff ff ff ff ff ff ff", false, 100) == "Protocol"
+>> pf("81 85 37 fa 21 3d 7f 9f 4d 51 58", false, 100) == "Protocol"
+>> pf("81 05 48 65 6c 6c 6f", true, 100) == "Protocol"
+>> pf("82 7e ff ff", false, 1000) == "TooBig"
+>> pf("81 7f 7f ff ff ff ff ff ff ff", false, 100) == "TooBig"
+>> pf("81 7f 00 00 00 01 00 00 00 00", false, 100) == "TooBig"
+>> pf("81 7e 04 00", false, 1023) == "TooBig"
+>> pf("81 7e 04 00", false, 1024) == "more"
+>> pf("81 06 48 65 6c 6c 6f", false, 5) == "TooBig"
+
+// ---- encoding
+>> enc(1, true, Bytes("Hello"), "") == hex("81 05 48 65 6c 6c 6f")
+>> enc(1, true, Bytes("Hello"), "37fa213d") == hex("81 85 37 fa 21 3d 7f 9f 4d 51 58")
+>> enc(10, true, Bytes("Hello"), "37fa213d") == hex("8a 85 37 fa 21 3d 7f 9f 4d 51 58")
+>> enc(9, true, Bytes("Hello"), "") == hex("89 05 48 65 6c 6c 6f")
+>> enc(1, false, Bytes("Hel"), "") == hex("01 03 48 65 6c")
+>> enc(0, true, Bytes("lo"), "") == hex("80 02 6c 6f")
+>> enc(8, true, Bytes(""), "") == hex("88 00")
+>> enc(2, true, _fill(125, 1), "").len == 127
+>> enc(2, true, _fill(126, 1), "")[0..4] == hex("82 7e 00 7e")
+>> enc(2, true, _fill(256, 1), "")[0..4] == hex("82 7e 01 00")
+>> enc(2, true, _fill(65535, 1), "")[0..4] == hex("82 7e ff ff")
+>> enc(2, true, _fill(65536, 1), "")[0..10] == hex("82 7f 00 00 00 00 00 01 00 00")
+>> enc(2, true, _fill(65536, 1), "").len == 65546
+>> enc(2, true, _fill(300, 1), "01020304").len == 300 + 4 + 4
+>> enc(2, true, _fill(300, 1), "01020304")[0..8] == hex("82 fe 01 2c 01 02 03 04")
+>> enc_err(16, true, Bytes(""), "") == "Io"
+>> enc_err(-1, true, Bytes(""), "") == "Io"
+>> enc_err(1, true, Bytes("x"), "0102") == "Io"
+>> enc_err(1, true, Bytes("x"), "0102030405") == "Io"
+>> enc_err(1, true, Bytes("x"), "") == "ok"
+
+// round trip: what encode writes, parse reads back (server side wants masked, client side unmasked)
+>> pf("81 85 37 fa 21 3d 7f 9f 4d 51 58", true, 100) == "true/1/" + Bytes("Hello").as_text.or("") + "/11"
+>> websocket.parse_frame(enc(2, true, _fill(70000, 9), "a1b2c3d4"), true, 100000).is_pass
+>> websocket.parse_frame(enc(2, true, _fill(70000, 9), ""), false, 100000).is_pass
+>> websocket.parse_frame(enc(2, true, _fill(70000, 9), ""), false, 1000).is_fail
+>> websocket.parse_frame(enc(2, true, _fill(70000, 9), ""), true, 100000).is_fail
+
+// ---- handshake text
+>> websocket.client_request("server.example.com", "/chat", "dGhlIHNhbXBsZSBub25jZQ==", [Text](), [websocket.Header]()).or("") == "GET /chat HTTP/1.1\r\nHost: server.example.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+>> websocket.client_request("h", "/a?b=1", "k", ["chat", "superchat"], [websocket.Header("Origin", "http://example.com")]).or("").contains("Sec-WebSocket-Protocol: chat, superchat\r\n")
+>> websocket.client_request("h", "/a?b=1", "k", ["chat"], [websocket.Header("Origin", "http://example.com")]).or("").contains("Origin: http://example.com\r\n")
+>> websocket.client_request("h", "/a?b=1", "k", ["chat"], [websocket.Header("Origin", "http://example.com")]).or("").ends_with("\r\n\r\n")
+>> websocket.client_request("", "/", "k", [Text](), [websocket.Header]()).is_fail
+>> websocket.client_request("h\r\nX: y", "/", "k", [Text](), [websocket.Header]()).is_fail
+>> websocket.client_request("h", "chat", "k", [Text](), [websocket.Header]()).is_fail
+>> websocket.client_request("h", "/a b", "k", [Text](), [websocket.Header]()).is_fail
+>> websocket.client_request("h", "/a\r\nX: y", "k", [Text](), [websocket.Header]()).is_fail
+>> websocket.client_request("h", "/", "k", ["a b"], [websocket.Header]()).is_fail
+>> websocket.client_request("h", "/", "k", ["a\r\nX: y"], [websocket.Header]()).is_fail
+>> websocket.client_request("h", "/", "k", [Text](), [websocket.Header("X-A", "b\r\nEvil: 1")]).is_fail
+>> websocket.client_request("h", "/", "k", [Text](), [websocket.Header("Bad Name", "b")]).is_fail
+>> websocket.client_request("h", "/", "k", [Text](), [websocket.Header("Upgrade", "h2c")]).is_fail
+>> websocket.client_request("h", "/", "k", [Text](), [websocket.Header("sec-websocket-extensions", "x")]).is_fail
+>> websocket.server_response("dGhlIHNhbXBsZSBub25jZQ==", "") == "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"
+>> websocket.server_response("dGhlIHNhbXBsZSBub25jZQ==", "chat").contains("Sec-WebSocket-Protocol: chat\r\n")
+>> websocket.server_refusal(426).contains("Sec-WebSocket-Version: 13")
+>> websocket.server_refusal(400).starts_with("HTTP/1.1 400 Bad Request\r\n")
+>> websocket.server_refusal(403).starts_with("HTTP/1.1 403 Forbidden\r\n")
+>> websocket.server_refusal(404).starts_with("HTTP/1.1 404 Not Found\r\n")
+>> websocket.server_refusal(400).contains("Sec-WebSocket-Version") == false
+>> websocket.header([websocket.Header("Origin", "x")], "origin").or("") == "x"
+>> websocket.header([websocket.Header("Origin", "x")], "host").is_absent
+
+// ---- close codes
+>> websocket.valid_close_code(1000)
+>> websocket.valid_close_code(1001)
+>> websocket.valid_close_code(1003)
+>> websocket.valid_close_code(1007)
+>> websocket.valid_close_code(1011)
+>> websocket.valid_close_code(3000)
+>> websocket.valid_close_code(4999)
+>> websocket.valid_close_code(999) == false
+>> websocket.valid_close_code(1004) == false
+>> websocket.valid_close_code(1005) == false
+>> websocket.valid_close_code(1006) == false
+>> websocket.valid_close_code(1015) == false
+>> websocket.valid_close_code(2999) == false
+>> websocket.valid_close_code(5000) == false
+
+// ---- settings
+>> websocket.default_config().max_message == 1048576
+>> websocket.with_limits(websocket.default_config(), 10, 20).max_frame == 20
+>> websocket.with_frame_size(websocket.default_config(), 7).frame_size == 7
+>> websocket.with_protocols(websocket.default_config(), ["a"]).protocols == ["a"]
+>> websocket.with_auto_pong(websocket.default_config(), false).auto_pong == false
+>> websocket.with_timeout(websocket.default_config(), 5).timeout_ms == 5

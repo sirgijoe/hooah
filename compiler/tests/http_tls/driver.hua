@@ -1,0 +1,60 @@
+// driver.hua: one real http call, driven by compiler/tests/http_tls/run.sh.
+//   driver get <url>                 prints  status=<n> ok=<bool> len=<bytes> sha256=<hex> body=<Text body cut at 60 chars>
+//   driver req <method> <url> <text> sends the text as the body, prints the same
+//   driver stream <url>              starts client.stream, polls it to the end, prints  <all text>|<final state>
+//   on a failure it prints  error <Case> <url> <reason>
+use http
+use hash
+use time
+
+rule _why(e http.Error) Text
+    when e
+        http.BadUrl(u) => f"error BadUrl {u}"
+        http.Unreachable(u, why) => f"error Unreachable {u} {why}"
+        http.TimedOut(u) => f"error TimedOut {u}"
+        http.Tls(u, why) => f"error Tls {u} {why}"
+        http.Failed(u, why) => f"error Failed {u} {why}"
+    end
+end
+
+rule _show(r http.Response) Text
+    h = hash.sha256(r.bytes)
+    b = r.body
+    if b.len > 60
+        b = b[0..60]
+    end
+    f"status={r.status} ok={r.ok} len={r.bytes.len} sha256={h} body={b}"
+end
+
+rule main(sys)
+    args = sys.args
+    mode = args.get(0).or("get")
+    c = sys.http
+    if mode == "get"
+        when c.get(args.get(1).or(""))
+            Pass(r) => sys.print(_show(r))
+            Fail(e) => sys.print(_why(e))
+        end
+    else if mode == "req"
+        url = args.get(2).or("")
+        when c.request(args.get(1).or("GET"), url, args.get(3).or(""), {"X-Test": "1"})
+            Pass(r) => sys.print(_show(r))
+            Fail(e) => sys.print(_why(e))
+        end
+    else if mode == "stream"
+        id = c.stream("GET", args.get(1).or(""), "", {})
+        clock = sys.clock
+        got = ""
+        n = 0
+        st = c.state(id)
+        while st == "running" and n < 200
+            got = got + c.read(id)
+            clock.sleep(50)
+            n += 1
+            st = c.state(id)
+        end
+        got = got + c.read(id)
+        c.close(id)
+        sys.print(f"{got}|{st}")
+    end
+end

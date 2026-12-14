@@ -1,0 +1,112 @@
+// An ordinary program using the postgres plugin: a tiny notes tool. Run it against a real server:
+//   HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh run plugins/postgres/tests/use_postgres.hua -- 127.0.0.1 5432 app secret appdb
+// (the connection is plain text here, `postgres.with_tls(o, postgres.TlsOff)`: drop that line for a server with TLS). The examples below run the
+// same rules against a recorded conversation on net.fake() instead (HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/postgres/tests/use_postgres.hua).
+use postgres
+use fixtures
+
+data Note
+    id Int
+    body Text
+    done Bool
+end
+
+// A row of `SELECT id, body, done FROM notes`: a NULL body or a NULL id makes no note; a NULL done flag means not done.
+>> note_of(postgres.Row(["id", "body", "done"], [postgres.PgInt(1), postgres.PgText("buy clay"), postgres.PgBool(true)])) == Hold(Note(1, "buy clay", true))
+>> note_of(postgres.Row(["id", "body", "done"], [postgres.PgInt(2), postgres.PgText("glaze"), postgres.PgNull])) == Hold(Note(2, "glaze", false))
+>> note_of(postgres.Row(["id", "body", "done"], [postgres.PgInt(3), postgres.PgNull, postgres.PgBool(false)])).is_absent
+>> note_of(postgres.Row(["id", "body", "done"], [postgres.PgNull, postgres.PgText("x"), postgres.PgBool(false)])).is_absent
+>> note_of(postgres.Row(["id"], [postgres.PgInt(1)])).is_absent
+rule note_of(row postgres.Row) Note?
+    id = postgres.get_int(row, "id")?
+    body = postgres.get_text(row, "body")?
+    Hold(Note(id, body, postgres.get_bool(row, "done").or(false)))
+end
+
+// The user name the server thinks we are (the call the recorded login replays).
+rule whoami(n net.Net, db postgres.Db) Text fails postgres.Error
+    rows = postgres.query(n, db, "SELECT 1 AS one, current_user AS who", [])?
+    if rows.len == 0
+        return Pass("nobody")
+    end
+    Pass(postgres.get_text(rows[0], "who").or("nobody"))
+end
+
+rule add_note(n net.Net, db postgres.Db, body Text) Int fails postgres.Error
+    postgres.exec(n, db, "INSERT INTO notes(body) VALUES ($1)", [postgres.PgText(body)])
+end
+
+rule show(e postgres.Error) Text
+    postgres.error_text(e)
+end
+
+// The replay: a scripted server end on a fake network answers with what a real server said.
+data Link
+    n net.Net
+    srv Int
+    cli Int
+end
+
+rule link() Link
+    n = net.fake()
+    l = n.listen("pg:5432").or(0)
+    c = n.connect("pg:5432", 0).or(0)
+    s = n.accept(l, 0).or(0)
+    Link(n, s, c)
+end
+
+rule said(k Link, hx Text)
+    _ = k.n.write(k.srv, postgres.from_hex(hx).or(Bytes("")))
+end
+
+rule session(user Text) Text
+    k = link()
+    said(k, fixtures.LOGIN_TRUST_0_S)
+    o = postgres.with_tls(postgres.options(user, "postgres"), postgres.TlsOff)
+    when postgres.attach(k.n, rand.fake(7), k.cli, "pg", o)
+        Fail(e) => return show(e)
+        Pass(db) =>
+            said(k, fixtures.LOGIN_TRUST_1_S)
+            when whoami(k.n, db)
+                Fail(e) => return show(e)
+                Pass(who) =>
+                    postgres.close(k.n, db)
+                    return f"connected as {who}"
+            end
+    end
+end
+
+>> session("u_trust") == "connected as u_trust"
+>> session("") == "misuse: the user name is empty"
+
+// With a server that is not there the answer is a typed error.
+rule nobody_home() Text
+    n = net.fake()
+    o = postgres.with_tls(postgres.options("u", "d"), postgres.TlsOff)
+    when postgres.connect(n, rand.fake(1), "db.example", 5432, o)
+        Fail(e) => return show(e)
+        Pass(db) => return "connected"
+    end
+end
+
+>> nobody_home().starts_with("network: cannot reach db.example:5432")
+
+rule main(sys) fails Text
+    a = sys.args
+    if a.len < 5
+        return Fail("usage: use_postgres <host> <port> <user> <password> <database>")
+    end
+    o = postgres.with_password(postgres.options(a[2], a[4]), a[3])
+    o = postgres.with_tls(o, postgres.TlsOff)
+    port = Int(a[1]).or(5432)
+    when postgres.connect(sys.net, sys.random, a[0], port, o)
+        Fail(e) => return Fail(show(e))
+        Pass(db) =>
+            who = whoami(sys.net, db)
+            when who
+                Fail(e) => return Fail(show(e))
+                Pass(name) => sys.print(f"connected as {name}")
+            end
+            postgres.close(sys.net, db)
+    end
+end

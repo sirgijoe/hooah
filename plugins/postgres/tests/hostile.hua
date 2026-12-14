@@ -1,0 +1,384 @@
+// Hostile and odd servers: the bytes are built here by hand (the protocol is in the PostgreSQL manual, "Message Formats"), not recorded.
+// Every answer must be a typed postgres.Error (or a clean result), never a fault and never a wait without end: on net.fake() a read with
+// nothing queued is a timeout at once. Run: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/postgres/tests/hostile.hua
+use postgres
+use fixtures
+
+// ---- building server messages (lists of byte values) ------------------------------------------------------------
+
+rule be32(n Int) [Int]
+    v = ((n % 4294967296) + 4294967296) % 4294967296
+    [v div 16777216, (v div 65536) % 256, (v div 256) % 256, v % 256]
+end
+
+rule be16(n Int) [Int]
+    [(n div 256) % 256, n % 256]
+end
+
+rule cs(t Text) [Int]
+    Bytes(t).to_list.concat([0])
+end
+
+// type byte, length, body
+rule msg(kind Int, body [Int]) [Int]
+    [kind].concat(be32(body.len + 4)).concat(body)
+end
+
+rule raw(xs [Int]) Bytes
+    Bytes(xs).or(Bytes(""))
+end
+
+// a RowDescription with text columns of the given type numbers
+rule rowdesc(names [Text], oids [Int]) [Int]
+    body = be16(names.len)
+    each i from 0..names.len
+        body = body.concat(cs(names[i])).concat(be32(0)).concat(be16(0)).concat(be32(oids[i])).concat(be16(4)).concat(be32(-1)).concat(be16(0))
+    end
+    msg(84, body)
+end
+
+// a DataRow; the cell "~" is NULL
+rule datarow(cells [Text]) [Int]
+    body = be16(cells.len)
+    each cell from cells
+        if cell == "~"
+            body = body.concat(be32(-1))
+        else
+            b = Bytes(cell).to_list
+            body = body.concat(be32(b.len)).concat(b)
+        end
+    end
+    msg(68, body)
+end
+
+rule complete(tag Text) [Int]
+    msg(67, cs(tag))
+end
+
+rule ready(status Int) [Int]
+    msg(90, [status])
+end
+
+rule errmsg(sev Text, code Text, text Text) [Int]
+    msg(69, [83].concat(cs(sev)).concat([86]).concat(cs(sev)).concat([67]).concat(cs(code)).concat([77]).concat(cs(text)).concat([0]))
+end
+
+rule auth(code Int, extra [Int]) [Int]
+    msg(82, be32(code).concat(extra))
+end
+
+// ParseComplete and BindComplete, which open every extended answer
+rule opening() [Int]
+    msg(49, []).concat(msg(50, []))
+end
+
+// a good one-row answer for `SELECT 1`: columns a (int4), b (text)
+rule good() [Int]
+    opening().concat(rowdesc(["a", "b"], [23, 25])).concat(datarow(["1", "x"])).concat(complete("SELECT 1")).concat(ready(73))
+end
+
+// ---- the scripted server ----------------------------------------------------------------------------------------
+
+data Link
+    n net.Net
+    srv Int
+    cli Int
+end
+
+rule link() Link
+    n = net.fake()
+    l = n.listen("pg:5432").or(0)
+    c = n.connect("pg:5432", 0).or(0)
+    s = n.accept(l, 0).or(0)
+    Link(n, s, c)
+end
+
+rule feed(k Link, b Bytes)
+    _ = k.n.write(k.srv, b)
+end
+
+rule opts(max_message Int, max_rows Int) postgres.Options
+    o = postgres.with_tls(postgres.with_password(postgres.options("u", "d"), "pw"), postgres.TlsOff)
+    postgres.with_limits(o, max_message, max_rows)
+end
+
+// a connection that is already logged in, as far as the client knows
+rule db_on(k Link, o postgres.Options) postgres.Db
+    postgres.new_db(k.cli, "pg", o)
+end
+
+// run `SELECT 1` against a server that says these bytes, then say what the client concluded
+rule probe_with(pre [Int], o postgres.Options) Text
+    k = link()
+    feed(k, raw(pre))
+    db = db_on(k, o)
+    when postgres.run(k.n, db, "SELECT 1", [])
+        Pass(r) => return f"ok {r.rows.len} rows {r.tag}"
+        Fail(e) => return postgres.error_text(e)
+    end
+end
+
+rule probe(pre [Int]) Text
+    probe_with(pre, opts(67108864, 1000))
+end
+
+// ---- the good answer and the bad ones ----------------------------------------------------------------------------
+
+>> probe(good()) == "ok 1 rows SELECT 1"
+>> probe(opening().concat(complete("SELECT 0")).concat(ready(73))) == "ok 0 rows SELECT 0"
+>> probe(opening().concat(msg(110, [])).concat(complete("DO")).concat(ready(73))) == "ok 0 rows DO"
+>> probe([]) == "timeout: no answer from pg:5432 in time"
+>> probe(opening()) == "timeout: no answer from pg:5432 in time"
+>> probe([90]) == "timeout: no answer from pg:5432 in time"
+>> probe([90, 0, 0, 0, 5]) == "timeout: no answer from pg:5432 in time"
+>> probe([90, 0, 0, 0, 3, 73]) == "protocol: a message has the length 3, which is less than 4"
+>> probe([90, 0, 0, 0, 0]) == "protocol: a message has the length 0, which is less than 4"
+>> probe([90, 255, 255, 255, 255]) == "protocol: a message has the length -1, which is less than 4"
+>> probe([68, 127, 255, 255, 255]) == "too big: a message of 2147483647 bytes is over the limit of 67108864"
+>> probe([113, 0, 0, 0, 4]) == "protocol: the server sent an unknown message type 113"
+>> probe([0, 0, 0, 0, 4]) == "protocol: the server sent an unknown message type 0"
+>> probe([255, 0, 0, 0, 4]) == "protocol: the server sent an unknown message type 255"
+>> probe(opening().concat(ready(0))) == "ok 0 rows "
+>> probe(opening().concat(msg(90, [73, 73]))) == "protocol: a ReadyForQuery message is not 1 byte long"
+>> probe(opening().concat(msg(90, []))) == "protocol: a ReadyForQuery message is not 1 byte long"
+
+// ---- rows that do not fit their description ----------------------------------------------------------------------
+
+>> probe(opening().concat(datarow(["1"])).concat(complete("SELECT 1")).concat(ready(73))) == "protocol: a DataRow has 1 values but the row has 0 columns"
+>> probe(opening().concat(rowdesc(["a"], [23])).concat(datarow(["1", "2"])).concat(ready(73))) == "protocol: a DataRow has 2 values but the row has 1 columns"
+>> probe(opening().concat(rowdesc(["a"], [23])).concat(msg(68, [0])).concat(ready(73))) == "protocol: a DataRow is shorter than 2 bytes"
+>> probe(opening().concat(rowdesc(["a"], [23])).concat(msg(68, [0, 1, 0, 0])).concat(ready(73))) == "protocol: a DataRow ends inside a value length"
+>> probe(opening().concat(rowdesc(["a"], [23])).concat(msg(68, [0, 1, 0, 0, 0, 9, 49])).concat(ready(73))) == "protocol: a DataRow value runs past the end of the message"
+>> probe(opening().concat(rowdesc(["a"], [23])).concat(msg(68, be16(1).concat(be32(-2)))).concat(ready(73))) == "protocol: a DataRow value has the length -2"
+>> probe(opening().concat(rowdesc(["a"], [23])).concat(msg(68, be16(1).concat(be32(1)).concat([49, 7]))).concat(ready(73))) == "protocol: a DataRow has bytes after its last value"
+>> probe(opening().concat(msg(84, [0]))) == "protocol: a RowDescription is shorter than 2 bytes"
+>> probe(opening().concat(msg(84, be16(1).concat(cs("a"))))) == "protocol: a RowDescription ends inside a column"
+>> probe(opening().concat(msg(84, be16(1).concat([97, 98])))) == "protocol: a text in a server message has no end"
+>> probe(opening().concat(msg(84, be16(0).concat([1])))) == "protocol: a RowDescription has bytes after its last column"
+>> probe(opening().concat(msg(84, be16(1).concat(cs("a")).concat(be32(0)).concat(be16(0)).concat(be32(23)).concat(be16(4)).concat(be32(-1)).concat(be16(1))))) == "protocol: the server sent a column in binary format although text was asked for"
+>> probe(opening().concat(msg(84, be16(1).concat([255, 0])))) == "protocol: a text in a server message is not valid UTF-8"
+
+// ---- values that cannot be what the type says ---------------------------------------------------------------------
+
+rule value_probe(oid Int, cell Text) Text
+    probe(opening().concat(rowdesc(["a"], [oid])).concat(datarow([cell])).concat(complete("SELECT 1")).concat(ready(73)))
+end
+
+>> value_probe(16, "x") == "bad value: a bool value is `x`, not t or f"
+>> value_probe(16, "") == "bad value: a bool value is ``, not t or f"
+>> value_probe(16, "t") == "ok 1 rows SELECT 1"
+>> value_probe(23, "abc") == "bad value: an integer value `abc` does not fit in an Int"
+>> value_probe(20, "99999999999999999999") == "bad value: an integer value `99999999999999999999` does not fit in an Int"
+>> value_probe(20, "-9223372036854775808") == "ok 1 rows SELECT 1"
+>> value_probe(21, "") == "bad value: an integer value `` does not fit in an Int"
+>> value_probe(701, "NaN") == "bad value: the float value `NaN` (NaN, Infinity or not a number) cannot be a Float"
+>> value_probe(701, "Infinity") == "bad value: the float value `Infinity` (NaN, Infinity or not a number) cannot be a Float"
+>> value_probe(700, "-Infinity") == "bad value: the float value `-Infinity` (NaN, Infinity or not a number) cannot be a Float"
+>> value_probe(701, "1e-05") == "ok 1 rows SELECT 1"
+>> value_probe(17, "abc") == "bad value: a bytea value is not in hex form (set bytea_output to hex)"
+>> value_probe(17, "\\xzz") == "bad value: a bytea value is not valid hex"
+>> value_probe(17, "\\x123") == "bad value: a bytea value is not valid hex"
+>> value_probe(17, "\\x") == "ok 1 rows SELECT 1"
+>> value_probe(25, "anything at all") == "ok 1 rows SELECT 1"
+>> value_probe(999999, "unknown type numbers are text") == "ok 1 rows SELECT 1"
+>> probe(opening().concat(rowdesc(["a"], [25])).concat(msg(68, be16(1).concat(be32(2)).concat([255, 254]))).concat(complete("SELECT 1")).concat(ready(73))) == "bad value: a value is not valid UTF-8 text"
+
+// ---- errors, notices and messages that arrive at odd times -----------------------------------------------------------
+
+>> probe(opening().concat(errmsg("ERROR", "42P01", "no such table")).concat(ready(73))) == "ERROR 42P01: no such table"
+>> probe(errmsg("ERROR", "42601", "syntax").concat(ready(73))) == "ERROR 42601: syntax"
+>> probe(opening().concat(errmsg("ERROR", "22012", "first")).concat(errmsg("ERROR", "22012", "second")).concat(ready(73))) == "ERROR 22012: first"
+>> probe(opening().concat(errmsg("FATAL", "57P01", "terminating connection")).concat(ready(73))) == "FATAL 57P01: terminating connection"
+>> probe(errmsg("PANIC", "XX000", "crash")) == "PANIC XX000: crash"
+>> probe(msg(69, [83].concat(cs("ERROR")).concat([67]).concat(cs("42000")))) == "timeout: no answer from pg:5432 in time"
+>> probe(msg(69, [0]).concat(ready(73))) == " : "
+>> probe(msg(69, [83, 97, 98])) == "protocol: a text in a server message has no end"
+>> probe(msg(69, [67].concat([255, 0])).concat(ready(73))) == "protocol: a text in a server message is not valid UTF-8"
+>> probe(opening().concat(msg(78, [83].concat(cs("NOTICE")).concat([77]).concat(cs("hi")).concat([0]))).concat(good())) == "ok 1 rows SELECT 1"
+>> probe(opening().concat(msg(83, cs("TimeZone").concat(cs("UTC")))).concat(good())) == "ok 1 rows SELECT 1"
+>> probe(opening().concat(msg(65, be32(1).concat(cs("chan")).concat(cs("payload")))).concat(good())) == "ok 1 rows SELECT 1"
+>> probe(good().concat(msg(78, [0])).concat(msg(83, cs("a").concat(cs("b"))))) == "ok 1 rows SELECT 1"
+>> probe(good().concat([83, 0, 0])) == "timeout: no answer from pg:5432 in time"
+>> probe(opening().concat(complete("INSERT 0 5")).concat(ready(84))) == "ok 0 rows INSERT 0 5"
+>> probe(msg(67, [83, 69])) == "protocol: a text in a server message has no end"
+>> probe(opening().concat(msg(100, [1, 2])).concat(msg(99, [])).concat(complete("COPY 2")).concat(ready(73))) == "ok 0 rows COPY 2"
+
+// ---- limits -------------------------------------------------------------------------------------------------------
+
+rule many_rows(count Int) [Int]
+    xs = opening().concat(rowdesc(["a"], [23]))
+    each i from 0..count
+        xs = xs.concat(datarow([Text(i)]))
+    end
+    xs.concat(complete(f"SELECT {count}")).concat(ready(73))
+end
+
+>> probe_with(many_rows(5), opts(67108864, 5)) == "ok 5 rows SELECT 5"
+>> probe_with(many_rows(6), opts(67108864, 5)) == "too big: the result has more than 5 rows"
+>> probe_with(many_rows(0), opts(67108864, 0)) == "ok 0 rows SELECT 0"
+>> probe_with(many_rows(1), opts(67108864, 0)) == "too big: the result has more than 0 rows"
+>> probe_with(good(), opts(37, 10)) == "too big: a message of 46 bytes is over the limit of 37"
+>> probe_with(opening().concat(complete("SELECT 0")).concat(ready(73)), opts(15, 10)) == "ok 0 rows SELECT 0"
+
+// a message larger than one read (262144 bytes) arrives in several pieces
+rule big_cell(size Int) Text
+    parts = [Text]()
+    each i from 0..size div 10
+        parts.add("0123456789")
+    end
+    parts.join("")
+end
+
+>> probe(opening().concat(rowdesc(["a"], [25])).concat(datarow([big_cell(300000)])).concat(complete("SELECT 1")).concat(ready(73))) == "ok 1 rows SELECT 1"
+>> probe(opening().concat(rowdesc(["a"], [25])).concat(datarow([big_cell(1000000)])).concat(complete("SELECT 1")).concat(ready(73))) == "ok 1 rows SELECT 1"
+>> probe_with(opening().concat(rowdesc(["a"], [25])).concat(datarow([big_cell(1000000)])).concat(complete("SELECT 1")).concat(ready(73)), opts(500000, 10)) == "too big: a message of 1000010 bytes is over the limit of 500000"
+
+// ---- parameters ------------------------------------------------------------------------------------------------------
+
+rule many_params(count Int) [postgres.Value]
+    xs = [postgres.PgNull]
+    each i from 0..count
+        xs.add(postgres.PgInt(i))
+    end
+    xs
+end
+
+rule param_probe(params [postgres.Value]) Text
+    k = link()
+    feed(k, raw(good()))
+    db = db_on(k, opts(67108864, 10))
+    when postgres.run(k.n, db, "SELECT 1", params)
+        Pass(r) => return "ok"
+        Fail(e) => return postgres.error_text(e)
+    end
+end
+
+>> param_probe([]) == "ok"
+>> param_probe(many_params(10)) == "ok"
+>> param_probe(many_params(65534)) == "ok"
+>> param_probe(many_params(65535)) == "misuse: a statement takes at most 65535 parameters"
+
+// ---- the connection after a failure -------------------------------------------------------------------------------------
+
+rule second_call(pre [Int]) Text
+    k = link()
+    feed(k, raw(pre))
+    db = db_on(k, opts(67108864, 10))
+    _ = postgres.run(k.n, db, "SELECT 1", [])
+    feed(k, raw(good()))
+    when postgres.run(k.n, db, "SELECT 1", [])
+        Pass(r) => return f"ok {r.rows.len}"
+        Fail(e) => return postgres.error_text(e)
+    end
+end
+
+// a server error leaves the connection usable; every other error closes it
+>> second_call(errmsg("ERROR", "42601", "x").concat(ready(73))) == "ok 1"
+>> second_call(good()) == "ok 1"
+>> second_call(msg(113, [])) == "connection closed: the connection to no such connection is closed"
+>> second_call([90, 0, 0, 0, 3]) == "connection closed: the connection to no such connection is closed"
+>> second_call(errmsg("FATAL", "57P01", "gone")) == "connection closed: the connection to no such connection is closed"
+
+// the peer closes the socket before the answer
+rule closed_before() Text
+    k = link()
+    k.n.close(k.srv)
+    db = db_on(k, opts(67108864, 10))
+    when postgres.run(k.n, db, "SELECT 1", [])
+        Pass(r) => return "ok"
+        Fail(e) => return postgres.error_text(e)
+    end
+end
+
+>> closed_before() == "connection closed: the connection to pg:5432 is closed"
+
+// ---- hostile logins ---------------------------------------------------------------------------------------------------
+
+rule login_with(pre Bytes, pw Text) Text
+    k = link()
+    feed(k, pre)
+    o = postgres.with_tls(postgres.with_password(postgres.options("u", "d"), pw), postgres.TlsOff)
+    when postgres.attach(k.n, rand.fake(7), k.cli, "pg", o)
+        Pass(db) => return f"ok pid {db.pid} secret {db.secret} params {db.params.len}"
+        Fail(e) => return postgres.error_text(e)
+    end
+end
+
+rule login_probe(pre [Int]) Text
+    login_with(raw(pre), "pw")
+end
+
+rule param_status(name Text, value Text) [Int]
+    msg(83, cs(name).concat(cs(value)))
+end
+
+rule key_data(pid Int, secret Int) [Int]
+    msg(75, be32(pid).concat(be32(secret)))
+end
+
+// the plain happy login: AuthOk, parameters, key data, ReadyForQuery
+rule happy() [Int]
+    auth(0, []).concat(param_status("server_version", "16.0")).concat(param_status("client_encoding", "UTF8")).concat(key_data(4242, 99)).concat(ready(73))
+end
+
+>> login_probe(happy()) == "ok pid 4242 secret 99 params 2"
+>> login_probe(auth(0, []).concat(ready(73))) == "ok pid 0 secret 0 params 0"
+>> login_probe(auth(0, []).concat(msg(78, [0])).concat(msg(118, be32(196609).concat(be32(0)))).concat(ready(73))) == "ok pid 0 secret 0 params 0"
+>> login_probe(ready(73)) == "protocol: the server said ReadyForQuery before it accepted the login"
+>> login_probe(param_status("a", "b").concat(ready(73))) == "protocol: the server said ReadyForQuery before it accepted the login"
+>> login_probe([]) == "timeout: no answer from pg:5432 in time"
+>> login_probe(auth(0, [])) == "timeout: no answer from pg:5432 in time"
+>> login_probe(errmsg("FATAL", "28P01", "bad password")) == "FATAL 28P01: bad password"
+>> login_probe(errmsg("FATAL", "28000", "no entry")) == "FATAL 28000: no entry"
+>> login_probe(msg(82, [0, 0])) == "protocol: an authentication message is shorter than 4 bytes"
+>> login_probe(auth(7, [])) == "login failed: the server wants login method 7, which this client does not speak (it speaks trust, password, md5 and SCRAM-SHA-256)"
+>> login_probe(auth(2, [])) == "login failed: the server wants login method 2, which this client does not speak (it speaks trust, password, md5 and SCRAM-SHA-256)"
+>> login_probe(auth(9, [])) == "login failed: the server wants login method 9, which this client does not speak (it speaks trust, password, md5 and SCRAM-SHA-256)"
+>> login_probe(auth(99, [])) == "login failed: the server wants login method 99, which this client does not speak (it speaks trust, password, md5 and SCRAM-SHA-256)"
+>> login_probe(auth(-1, [])) == "login failed: the server wants login method -1, which this client does not speak (it speaks trust, password, md5 and SCRAM-SHA-256)"
+>> login_probe(msg(113, [])) == "protocol: the server sent message type 113 during the login"
+>> login_probe(msg(68, [0, 0])) == "protocol: the server sent message type 68 during the login"
+>> login_probe(auth(0, []).concat(msg(75, [1, 2, 3]))) == "protocol: a BackendKeyData message is not 8 bytes long"
+>> login_probe(auth(0, []).concat(msg(83, [97]))) == "protocol: a text in a server message has no end"
+>> login_probe(auth(0, []).concat(msg(83, cs("a")))) == "protocol: a text in a server message has no end"
+>> login_probe(auth(5, [1, 2, 3])) == "protocol: an md5 authentication message does not hold a 4 byte salt"
+>> login_probe(auth(5, [1, 2, 3, 4, 5])) == "protocol: an md5 authentication message does not hold a 4 byte salt"
+>> login_probe(auth(5, [1, 2, 3, 4]).concat(happy())) == "ok pid 4242 secret 99 params 2"
+>> login_probe(auth(3, []).concat(happy())) == "ok pid 4242 secret 99 params 2"
+>> login_with(raw(auth(3, [])), "") == "login failed: the server asks for a password and none was given"
+>> login_with(raw(auth(5, [1, 2, 3, 4])), "") == "login failed: the server asks for a password and none was given"
+>> login_with(raw(auth(10, cs("SCRAM-SHA-256").concat([0]))), "") == "login failed: the server asks for a password and none was given"
+>> login_probe(auth(10, cs("SCRAM-SHA-256-PLUS").concat([0]))) == "login failed: the server offers no SASL method this client speaks (only SCRAM-SHA-256 without channel binding)"
+>> login_probe(auth(10, [0])) == "login failed: the server offers no SASL method this client speaks (only SCRAM-SHA-256 without channel binding)"
+>> login_probe(auth(10, cs("SCRAM-SHA-256"))) == "timeout: no answer from pg:5432 in time"
+>> login_probe(auth(10, cs("SCRAM-SHA-256").concat([0]))) == "timeout: no answer from pg:5432 in time"
+>> login_probe(auth(11, [97])) == "protocol: an unexpected SASLContinue message"
+>> login_probe(auth(12, [97])) == "protocol: an unexpected SASLFinal message"
+>> login_probe(auth(10, cs("SCRAM-SHA-256").concat([0])).concat(auth(12, Bytes("v=AAAA").to_list))) == "protocol: an unexpected SASLFinal message"
+>> login_probe(auth(10, cs("SCRAM-SHA-256").concat([0])).concat(auth(0, []))) == "login failed: the server accepted the login before the SCRAM exchange was finished"
+>> login_probe(auth(10, cs("SCRAM-SHA-256").concat([0])).concat(auth(11, Bytes("r=nope,s=c2FsdA==,i=4096").to_list))) == "login failed: the server's SCRAM nonce does not extend ours"
+>> login_probe(auth(10, cs("SCRAM-SHA-256").concat([0])).concat(auth(11, Bytes("garbage").to_list))) == "login failed: the server's first SCRAM message is malformed"
+>> login_probe(auth(10, cs("SCRAM-SHA-256").concat([0])).concat(auth(11, [255, 254]))) == "protocol: the SCRAM message is not text"
+
+// the real SCRAM conversation, then tampered with
+rule flip(hx Text, marker Text, back Int) Text
+    i = hx.index_of(marker).or(-1)
+    if i < 0
+        return hx
+    end
+    at = i + marker.len
+    c = hx[at..at + 2]
+    repl = "41"
+    if c == "41"
+        repl = "42"
+    end
+    hx[0..at] + repl + hx[at + 2..hx.len]
+end
+
+SCRAM_OK = fixtures.LOGIN_SCRAM_0_S
+
+>> login_with(postgres.from_hex(SCRAM_OK).or(Bytes("")), "scrampw") == "ok pid 23139 secret 2072824884 params 14"
+>> login_with(postgres.from_hex(SCRAM_OK).or(Bytes("")), "scrampw-wrong") == "login failed: the server's SCRAM signature does not match: it does not know the password"
+>> login_with(postgres.from_hex(SCRAM_OK).or(Bytes("")), "") == "login failed: the server asks for a password and none was given"
+>> login_with(postgres.from_hex(flip(SCRAM_OK, "0000000c763d", 0)).or(Bytes("")), "scrampw") == "login failed: the server's SCRAM signature does not match: it does not know the password"
+>> login_with(postgres.from_hex(flip(SCRAM_OK, "0000000b723d", 0)).or(Bytes("")), "scrampw") == "login failed: the server's SCRAM nonce does not extend ours"

@@ -1,0 +1,1324 @@
+// websocket: WebSocket (RFC 6455) client and server in Hooah over `net.Net` and the `tls` plugin.
+// The framing (parse_frame, encode_frame, apply_mask, accept_key) is pure and tested without a network. A `Conn` is a value: every call
+// that changes it gives back the new one (`recv` gives a `Recv` holding the new `Conn` and the event). Hooah has no threads, so the
+// handshake is a state machine (`start_client` / `start_server`, then `advance`), with `connect` / `accept` as the blocking short cuts.
+// Masking uses a 64 KB table of byte xors (data/xor.bin) because Hooah has no bit operators; SHA-1 for the handshake is `hash.sha1_raw`.
+use tls
+use websocket_data
+
+// ---- types ---------------------------------------------------------------------------------------------
+
+// A header of the opening handshake (request names are kept as written, lookups ignore case).
+data Header
+    name Text
+    value Text
+end
+
+// What went wrong. `WsHandshake`: the opening handshake was refused or malformed. `WsProtocol`: a frame broke the rules of RFC 6455.
+// `WsTooBig`: a frame or a message is over the limit. `WsBadUtf8`: a text message or close reason is not valid text (a NUL byte also
+// counts: Hooah Text cannot hold one). `WsClosed`: the connection is closed (also: the peer vanished without a close frame, or you sent
+// after closing). `WsTimeout`: a wait ran out. `WsConnect`: no connection (bad address, refused). `WsTls`: the TLS handshake or a
+// certificate failed. `WsIo`: any other failure or a bad argument.
+choice Error
+    WsHandshake(why Text)
+    WsProtocol(why Text)
+    WsTooBig(why Text)
+    WsBadUtf8(why Text)
+    WsClosed(why Text)
+    WsTimeout(why Text)
+    WsConnect(why Text)
+    WsTls(why Text)
+    WsIo(why Text)
+end
+
+// Settings. `max_message` / `max_frame`: the largest message and the largest single incoming frame payload (bytes); `frame_size`: outgoing
+// messages longer than this are sent as several frames; `timeout_ms`: the wait of `connect` / `accept` per step (0 or less: no limit);
+// `protocols`: sub-protocols offered (client) or supported (server); `headers`: extra request headers of a client (for example Origin);
+// `origins` / `paths`: what a server accepts (empty: anything); `tls`: options of a `wss://` client; `auto_pong`: answer pings by itself.
+data Config
+    max_message Int
+    max_frame Int
+    frame_size Int
+    timeout_ms Int
+    protocols [Text]
+    headers [Header]
+    origins [Text]
+    paths [Text]
+    tls tls.Options
+    auto_pong Bool
+end
+
+// The wire under a connection: a TCP connection id, plus the TLS session when it is a `wss` one.
+data Link
+    id Int
+    sec tls.Conn?
+end
+
+// An endpoint. `state`: 0 handshake not finished, 1 open, 2 we sent a close frame, 3 closed (a close frame was exchanged). After the
+// handshake `path`, `protocol` (the chosen sub-protocol, "" none) and `request_headers` (a server: what the client sent) are set.
+data Conn
+    link Link
+    server Bool
+    rng rand.Source?
+    cfg Config
+    state Int
+    buf Bytes
+    frag_op Int
+    frag Bytes
+    path Text
+    host Text
+    protocol Text
+    key Text
+    request_headers [Header]
+end
+
+// One frame as it came off the wire (payload already unmasked).
+data Frame
+    fin Bool
+    opcode Int
+    payload Bytes
+end
+
+// `parse_frame`: not enough bytes yet, or one frame and how many bytes it used.
+choice Parsed
+    FrameMore
+    FrameGot(frame Frame, used Int)
+end
+
+// What `recv` found: a whole text or binary message (fragments joined), a ping or pong with its data, the peer's close (code 1005 =
+// none given), or nothing within the wait.
+choice Event
+    TextMessage(text Text)
+    BinaryMessage(body Bytes)
+    PingFrame(body Bytes)
+    PongFrame(body Bytes)
+    CloseFrame(code Int, reason Text)
+    NoMessage
+end
+
+// The result of `recv`: the new connection value and what happened.
+data Recv
+    conn Conn
+    event Event
+end
+
+GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+OP_CONT = 0
+OP_TEXT = 1
+OP_BINARY = 2
+OP_CLOSE = 8
+OP_PING = 9
+OP_PONG = 10
+MAX_HEAD = 16384
+MAX_STEPS = 100000
+READ_SIZE = 65536
+
+// ---- settings ------------------------------------------------------------------------------------------
+
+// 1 MiB messages, 16 KiB outgoing frames, 15 s handshake wait, no sub-protocols, the bundled TLS roots, pings answered.
+rule default_config() Config
+    Config(1048576, 1048576, 16384, 15000, [Text](), [Header](), [Text](), [Text](), tls.default_options(), true)
+end
+
+rule with_limits(c Config, max_message Int, max_frame Int) Config
+    c.max_message = max_message
+    c.max_frame = max_frame
+    c
+end
+
+rule with_frame_size(c Config, size Int) Config
+    c.frame_size = size
+    c
+end
+
+rule with_timeout(c Config, ms Int) Config
+    c.timeout_ms = ms
+    c
+end
+
+rule with_protocols(c Config, protocols [Text]) Config
+    c.protocols = protocols
+    c
+end
+
+rule with_headers(c Config, headers [Header]) Config
+    c.headers = headers
+    c
+end
+
+rule with_origins(c Config, origins [Text]) Config
+    c.origins = origins
+    c
+end
+
+rule with_paths(c Config, paths [Text]) Config
+    c.paths = paths
+    c
+end
+
+rule with_tls(c Config, o tls.Options) Config
+    c.tls = o
+    c
+end
+
+rule with_auto_pong(c Config, on Bool) Config
+    c.auto_pong = on
+    c
+end
+
+// ---- pure pieces: masking, the accept key, frames ------------------------------------------------------
+
+// The Sec-WebSocket-Accept value for a Sec-WebSocket-Key (RFC 6455 section 4.2.2).
+rule accept_key(key Text) Text
+    base64.encode(hash.sha1_raw(key + GUID))
+end
+
+// XOR every byte of `payload` with the 4-byte key (section 5.3). Masking twice gives the payload back.
+rule apply_mask(payload Bytes, key Bytes) Bytes fails Error
+    if key.len != 4
+        return Fail(WsIo("a mask key is exactly 4 bytes"))
+    end
+    k0 = key[0]
+    k1 = key[1]
+    k2 = key[2]
+    k3 = key[3]
+    ks = [k0 * 256, k1 * 256, k2 * 256, k3 * 256]
+    xs = [Int]()
+    i = 0
+    n = payload.len
+    while i < n
+        xs.add(websocket_data.XOR_BIN[payload[i] + ks[i % 4]])
+        i += 1
+    end
+    Pass(Bytes(xs).or(Bytes("")))
+end
+
+// A frame ready to send. `key` is the 4-byte mask key of a client frame, or empty Bytes for an unmasked (server) frame.
+rule encode_frame(opcode Int, fin Bool, payload Bytes, key Bytes) Bytes fails Error
+    if opcode < 0 or opcode > 15
+        return Fail(WsIo("an opcode is 0..15"))
+    end
+    if key.len != 0 and key.len != 4
+        return Fail(WsIo("a mask key is empty or 4 bytes"))
+    end
+    n = payload.len
+    head = [Int]()
+    b0 = opcode
+    if fin
+        b0 += 128
+    end
+    head.add(b0)
+    mbit = 0
+    if key.len == 4
+        mbit = 128
+    end
+    if n < 126
+        head.add(mbit + n)
+    else if n < 65536
+        head.add(mbit + 126)
+        head.add(n div 256)
+        head.add(n % 256)
+    else
+        head.add(mbit + 127)
+        shift = 56
+        rest = n
+        digits = [Int]()
+        each j from 0..8
+            digits.add(rest % 256)
+            rest = rest div 256
+        end
+        each j from 0..8
+            head.add(digits[7 - j])
+        end
+    end
+    body = payload
+    if key.len == 4
+        each j from 0..4
+            head.add(key[j])
+        end
+        body = apply_mask(payload, key)?
+    end
+    Pass(Bytes(head).or(Bytes("")).concat(body))
+end
+
+rule _proto(why Text) Error
+    WsProtocol(why)
+end
+
+// Read one frame from the front of `b`. `server` is true when the bytes come from a client (they must be masked); a client reading from
+// a server needs them unmasked. A frame whose length is over `max_payload` is refused as soon as its header is complete.
+// Checks: reserved bits, opcode, control frames (not fragmented, at most 125 bytes), the shortest length form, the mask rule.
+rule parse_frame(b Bytes, server Bool, max_payload Int) Parsed fails Error
+    if b.len < 2
+        return Pass(FrameMore)
+    end
+    b0 = b[0]
+    b1 = b[1]
+    fin = b0 >= 128
+    rsv = (b0 div 16) % 8
+    op = b0 % 16
+    masked = b1 >= 128
+    len7 = b1 % 128
+    if rsv != 0
+        return Fail(_proto("reserved bits are set but no extension was negotiated"))
+    end
+    if (op > 2 and op < 8) or op > 10
+        return Fail(_proto(f"unknown opcode {op}"))
+    end
+    control = op >= 8
+    if control and not fin
+        return Fail(_proto("a control frame must not be fragmented"))
+    end
+    if masked != server
+        if server
+            return Fail(_proto("a client frame must be masked"))
+        end
+        return Fail(_proto("a server frame must not be masked"))
+    end
+    at = 2
+    plen = len7
+    if len7 == 126
+        if b.len < 4
+            return Pass(FrameMore)
+        end
+        plen = b[2] * 256 + b[3]
+        at = 4
+        if plen < 126
+            return Fail(_proto("a length is not in its shortest form"))
+        end
+    else if len7 == 127
+        if b.len < 10
+            return Pass(FrameMore)
+        end
+        if b[2] >= 128
+            return Fail(_proto("the top bit of a 64-bit length must be 0"))
+        end
+        plen = 0
+        each j from 2..10
+            plen = plen * 256 + b[j]
+        end
+        at = 10
+        if plen < 65536
+            return Fail(_proto("a length is not in its shortest form"))
+        end
+    end
+    if control and plen > 125
+        return Fail(_proto("a control frame carries at most 125 bytes"))
+    end
+    if plen > max_payload
+        return Fail(WsTooBig(f"a frame of {plen} bytes is over the limit of {max_payload}"))
+    end
+    key = Bytes("")
+    if masked
+        if b.len < at + 4
+            return Pass(FrameMore)
+        end
+        key = b[at..at + 4]
+        at += 4
+    end
+    if b.len < at + plen
+        return Pass(FrameMore)
+    end
+    payload = b[at..at + plen]
+    if masked
+        payload = apply_mask(payload, key)?
+    end
+    Pass(FrameGot(Frame(fin, op, payload), at + plen))
+end
+
+// ---- handshake text ------------------------------------------------------------------------------------
+
+rule _has_ctl(s Text) Bool
+    s.contains("\r") or s.contains("\n")
+end
+
+rule _token_ok(s Text) Bool
+    if s == ""
+        return false
+    end
+    each ch from s.chars
+        if not ch in "!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+            return false
+        end
+    end
+    true
+end
+
+// the comma separated tokens of a header value, lower-cased
+rule _tokens(v Text) [Text]
+    out = [Text]()
+    each part from v.split(",")
+        t = part.trim.lower
+        if t != ""
+            out.add(t)
+        end
+    end
+    out
+end
+
+rule _values(hs [Header], name Text) [Text]
+    out = [Text]()
+    each h from hs
+        if h.name.lower == name
+            out.add(h.value)
+        end
+    end
+    out
+end
+
+// First value of a handshake header (name in any case): what the peer sent.
+rule header(hs [Header], name Text) Text?
+    vs = _values(hs, name.lower)
+    vs.first
+end
+
+rule _find_head_end(b Bytes) Int
+    i = 0
+    n = b.len - 3
+    while i < n
+        if b[i] == 13 and b[i + 1] == 10 and b[i + 2] == 13 and b[i + 3] == 10
+            return i
+        end
+        i += 1
+    end
+    -1
+end
+
+data _Head
+    first Text
+    headers [Header]
+end
+
+rule _hs(why Text) Error
+    WsHandshake(why)
+end
+
+rule _parse_head(b Bytes, e Int) _Head fails Error
+    text = b[0..e].as_text
+    if text.is_absent
+        return Fail(_hs("the handshake is not valid text"))
+    end
+    lines = text.or("").split("\r\n")
+    if lines.len < 1 or lines.len > 101
+        return Fail(_hs("too many header lines"))
+    end
+    hs = [Header]()
+    each i from 1..lines.len
+        line = lines[i]
+        at = line.index_of(":").or(-1)
+        if at < 1
+            return Fail(_hs("a header line has no name or no colon"))
+        end
+        name = line[0..at]
+        if not _token_ok(name)
+            return Fail(_hs("a header name is not valid"))
+        end
+        hs.add(Header(name, line[at + 1..line.len].trim))
+    end
+    Pass(_Head(lines[0], hs))
+end
+
+rule _single(hs [Header], name Text) Text fails Error
+    vs = _values(hs, name)
+    if vs.len != 1
+        return Fail(_hs(f"the handshake needs exactly one {name} header"))
+    end
+    Pass(vs[0])
+end
+
+rule _random_key(rng rand.Source) Text
+    xs = [Int]()
+    each i from 0..16
+        xs.add(rng.int(0, 255))
+    end
+    base64.encode(Bytes(xs).or(Bytes("")))
+end
+
+rule _valid_path(p Text) Bool
+    if not p.starts_with("/") or p.contains(" ") or p.contains("#")
+        return false
+    end
+    not _has_ctl(p)
+end
+
+// The opening request of a client (section 4.1). `host` is written as the Host header (with the port when it is not the default).
+rule client_request(host Text, path Text, key Text, protocols [Text], headers [Header]) Text fails Error
+    if host == "" or _has_ctl(host) or host.contains(" ") or host.contains("/")
+        return Fail(WsIo("the host is not valid"))
+    end
+    if not _valid_path(path)
+        return Fail(WsIo("the path must start with / and hold no space, # or control character"))
+    end
+    lines = [f"GET {path} HTTP/1.1", f"Host: {host}", "Upgrade: websocket", "Connection: Upgrade", f"Sec-WebSocket-Key: {key}", "Sec-WebSocket-Version: 13"]
+    if not protocols.is_empty
+        each p from protocols
+            if not _token_ok(p)
+                return Fail(WsIo("a sub-protocol must be a token"))
+            end
+        end
+        lines.add("Sec-WebSocket-Protocol: " + protocols.join(", "))
+    end
+    each h from headers
+        if not _token_ok(h.name) or _has_ctl(h.value)
+            return Fail(WsIo("an extra header is not valid"))
+        end
+        low = h.name.lower
+        if low == "host" or low == "upgrade" or low == "connection" or low.starts_with("sec-websocket-")
+            return Fail(WsIo(f"the header {h.name} is set by the library"))
+        end
+        lines.add(f"{h.name}: {h.value}")
+    end
+    Pass(lines.join("\r\n") + "\r\n\r\n")
+end
+
+// The server's 101 answer for a key; `protocol` "" for none.
+rule server_response(key Text, protocol Text) Text
+    lines = ["HTTP/1.1 101 Switching Protocols", "Upgrade: websocket", "Connection: Upgrade", "Sec-WebSocket-Accept: " + accept_key(key)]
+    if protocol != ""
+        lines.add("Sec-WebSocket-Protocol: " + protocol)
+    end
+    lines.join("\r\n") + "\r\n\r\n"
+end
+
+rule _status_text(code Int) Text
+    when code
+        400 => "Bad Request"
+        403 => "Forbidden"
+        404 => "Not Found"
+        426 => "Upgrade Required"
+        _ => "Error"
+    end
+end
+
+// an HTTP refusal a server sends instead of 101
+rule server_refusal(code Int) Text
+    lines = [f"HTTP/1.1 {code} " + _status_text(code), "Content-Length: 0", "Connection: close"]
+    if code == 426
+        lines.add("Sec-WebSocket-Version: 13")
+    end
+    lines.join("\r\n") + "\r\n\r\n"
+end
+
+// ---- the wire ------------------------------------------------------------------------------------------
+
+rule plain_link(id Int) Link
+    Link(id, Absent)
+end
+
+rule tls_link(c tls.Conn) Link
+    Link(c.id, Hold(c))
+end
+
+rule _tlserr(e tls.Error) Error
+    when e
+        tls.Resolve(w) => WsConnect(w)
+        tls.Connect(w) => WsConnect(w)
+        tls.Handshake(w) => WsTls(w)
+        tls.BadCert(w) => WsTls(w)
+        tls.Timeout(w) => WsTimeout(w)
+        tls.Closed(w) => WsClosed(w)
+        tls.Io(w) => WsIo(w)
+    end
+end
+
+rule _neterr(e net.Error) Error
+    when e
+        net.BadAddress(a) => WsConnect(f"the address {a} is not valid")
+        net.Unreachable(a, why) => WsConnect(f"cannot connect to {a}: {why}")
+        net.TimedOut(a) => WsTimeout(f"timed out talking to {a}")
+        net.Closed(a) => WsClosed(f"the connection to {a} is closed")
+        net.Failed(a, why) => WsIo(why)
+    end
+end
+
+data _Read
+    bytes Bytes
+    timed_out Bool
+end
+
+// bytes from the link; timed_out true when nothing came within `ms`; empty Bytes: the peer closed
+rule _lread(n net.Net, l Link, max Int, ms Int) _Read fails Error
+    when l.sec
+        Hold(tc) =>
+            when tls.read(n, tc, max, ms)
+                Pass(b) => return Pass(_Read(b, false))
+                Fail(e) =>
+                    if _tls_timeout(e)
+                        return Pass(_Read(Bytes(""), true))
+                    end
+                    return Fail(_tlserr(e))
+            end
+        Absent =>
+            when n.read(l.id, max, ms)
+                Pass(b) => return Pass(_Read(b, false))
+                Fail(e) =>
+                    if _net_timeout(e)
+                        return Pass(_Read(Bytes(""), true))
+                    end
+                    return Fail(_neterr(e))
+            end
+    end
+end
+
+rule _lwrite(n net.Net, l Link, b Bytes) Nothing fails Error
+    when l.sec
+        Hold(tc) =>
+            when tls.write(n, tc, b)
+                Pass(v) => return Pass(Nothing)
+                Fail(e) => return Fail(_tlserr(e))
+            end
+        Absent =>
+            when n.write(l.id, b)
+                Pass(v) => return Pass(Nothing)
+                Fail(e) => return Fail(_neterr(e))
+            end
+    end
+end
+
+rule _lclose(n net.Net, l Link)
+    when l.sec
+        Hold(tc) => tls.close(n, tc)
+        Absent => n.close(l.id)
+    end
+end
+
+// Close the connection's socket (and TLS session) without any frame. Never fails; twice is harmless.
+rule shutdown(n net.Net, c Conn)
+    _lclose(n, c.link)
+end
+
+// true while messages can still be sent (the handshake is done and no close frame went out)
+rule is_open(c Conn) Bool
+    c.state == 1
+end
+
+// ---- handshake: client ---------------------------------------------------------------------------------
+
+data _Target
+    secure Bool
+    host Text
+    port Int
+    path Text
+end
+
+// ws://host[:port][/path][?query] and wss://...; [::1] for IPv6
+rule _split_url(url Text) _Target fails Error
+    secure = false
+    rest = ""
+    if url.starts_with("ws://")
+        rest = url[5..url.len]
+    else if url.starts_with("wss://")
+        secure = true
+        rest = url[6..url.len]
+    else
+        return Fail(WsIo("the URL must start with ws:// or wss://"))
+    end
+    if rest.contains("#")
+        return Fail(WsIo("a WebSocket URL has no #fragment"))
+    end
+    cut = rest.len
+    each i from 0..rest.len
+        ch = rest[i..i + 1]
+        if (ch == "/" or ch == "?") and cut == rest.len
+            cut = i
+        end
+    end
+    auth = rest[0..cut]
+    path = rest[cut..rest.len]
+    if path == ""
+        path = "/"
+    else if path.starts_with("?")
+        path = "/" + path
+    end
+    if auth.contains("@")
+        return Fail(WsIo("a WebSocket URL has no user name"))
+    end
+    host = auth
+    port = 80
+    if secure
+        port = 443
+    end
+    if auth.starts_with("[")
+        close_at = auth.index_of("]").or(-1)
+        if close_at < 2
+            return Fail(WsIo("the IPv6 address is not closed by ]"))
+        end
+        host = auth[0..close_at + 1]
+        tail = auth[close_at + 1..auth.len]
+        if tail != ""
+            if not tail.starts_with(":")
+                return Fail(WsIo("text after the IPv6 address"))
+            end
+            p = Int(tail[1..tail.len]).or(-1)
+            if p < 1 or p > 65535
+                return Fail(WsIo("the port is not valid"))
+            end
+            port = p
+        end
+    else if auth.contains(":")
+        parts = auth.split(":")
+        if parts.len != 2
+            return Fail(WsIo("the host or port is not valid"))
+        end
+        host = parts[0]
+        p = Int(parts[1]).or(-1)
+        if not parts[1].is_digits or p < 1 or p > 65535
+            return Fail(WsIo("the port is not valid"))
+        end
+        port = p
+    end
+    if host == "" or host == "[]"
+        return Fail(WsIo("the host is empty"))
+    end
+    Pass(_Target(secure, host, port, path))
+end
+
+rule _hostport(t _Target) Text
+    if t.secure and t.port == 443
+        return t.host
+    end
+    if not t.secure and t.port == 80
+        return t.host
+    end
+    f"{t.host}:{t.port}"
+end
+
+rule _new_conn(link Link, server Bool, rng rand.Source?, cfg Config) Conn
+    Conn(link, server, rng, cfg, 0, Bytes(""), 0, Bytes(""), "/", "", "", "", [Header]())
+end
+
+// Start a client on a link you made yourself (a TCP id from `plain_link`, or a finished `tls.Conn` from `tls_link`): sends the opening
+// request for `host` (as in the Host header) and `path`. Finish with `advance`. If the write fails the socket is closed.
+rule client_over(n net.Net, rng rand.Source, link Link, host Text, path Text, cfg Config) Conn fails Error
+    key = _random_key(rng)
+    req = client_request(host, path, key, cfg.protocols, cfg.headers)?
+    when _lwrite(n, link, Bytes(req))
+        Fail(e) =>
+            _lclose(n, link)
+            return Fail(e)
+        Pass(v) =>
+            c = _new_conn(link, false, Hold(rng), cfg)
+            c.key = key
+            c.host = host
+            c.path = path
+            return Pass(c)
+    end
+end
+
+// Connect to a ws:// or wss:// URL and send the opening request; call `advance` until the connection is open (or use `connect`).
+rule start_client(n net.Net, rng rand.Source, url Text, cfg Config) Conn fails Error
+    t = _split_url(url)?
+    link = plain_link(0)
+    if t.secure
+        when tls.connect_with(n, t.host, t.port, cfg.tls)
+            Fail(e) => return Fail(_tlserr(e))
+            Pass(tc) => link = tls_link(tc)
+        end
+    else
+        addr = f"{t.host}:{t.port}"
+        ms = cfg.timeout_ms
+        if ms < 0
+            ms = 0
+        end
+        when n.connect(addr, ms)
+            Fail(e) => return Fail(_neterr(e))
+            Pass(id) => link = plain_link(id)
+        end
+    end
+    client_over(n, rng, link, _hostport(t), t.path, cfg)
+end
+
+// Connect and finish the handshake (waits up to `cfg.timeout_ms` per step). On any failure the socket is closed.
+rule connect(n net.Net, rng rand.Source, url Text, cfg Config) Conn fails Error
+    c = start_client(n, rng, url, cfg)?
+    _finish(n, c)
+end
+
+rule _finish(n net.Net, c Conn) Conn fails Error
+    wait = c.cfg.timeout_ms
+    if wait <= 0
+        wait = -1
+    end
+    cur = c
+    steps = 0
+    while steps < MAX_STEPS
+        steps += 1
+        cur = advance(n, cur, wait)?
+        if cur.state != 0
+            return Pass(cur)
+        end
+    end
+    _lclose(n, cur.link)
+    Fail(WsTimeout("the handshake did not finish"))
+end
+
+rule _client_check(c Conn, h _Head) Conn fails Error
+    parts = h.first.split(" ")
+    if parts.len < 2 or not parts[0].starts_with("HTTP/1.")
+        return Fail(_hs("the answer is not an HTTP response"))
+    end
+    if parts[1] != "101"
+        return Fail(_hs(f"the server answered {h.first} instead of 101"))
+    end
+    up = _single(h.headers, "upgrade")?
+    if up.trim.lower != "websocket"
+        return Fail(_hs("the Upgrade header is not websocket"))
+    end
+    cn = _values(h.headers, "connection")
+    ok = false
+    each v from cn
+        if "upgrade" in _tokens(v)
+            ok = true
+        end
+    end
+    if not ok
+        return Fail(_hs("the Connection header lacks the upgrade token"))
+    end
+    acc = _single(h.headers, "sec-websocket-accept")?
+    if acc.trim != accept_key(c.key)
+        return Fail(_hs("Sec-WebSocket-Accept does not match the key"))
+    end
+    if not _values(h.headers, "sec-websocket-extensions").is_empty
+        return Fail(_hs("the server chose an extension that was not offered"))
+    end
+    protos = _values(h.headers, "sec-websocket-protocol")
+    c.protocol = ""
+    if protos.len > 1
+        return Fail(_hs("more than one Sec-WebSocket-Protocol header"))
+    end
+    if protos.len == 1
+        p = protos[0].trim
+        if not p in c.cfg.protocols
+            return Fail(_hs("the server chose a sub-protocol that was not offered"))
+        end
+        c.protocol = p
+    end
+    c.request_headers = h.headers
+    c.state = 1
+    Pass(c)
+end
+
+// ---- handshake: server ---------------------------------------------------------------------------------
+
+// A server on a link you made yourself (an accepted TCP id from `plain_link`, or `tls.accept(..)` through `tls_link`). Finish with `advance`.
+rule server_over(link Link, cfg Config) Conn
+    _new_conn(link, true, Absent, cfg)
+end
+
+// Accept one TCP connection on a listener (`n.listen(..)`) and wait up to `ms` for it; finish with `advance`.
+rule start_server(n net.Net, listener Int, cfg Config, ms Int) Conn fails Error
+    when n.accept(listener, ms)
+        Fail(e) => Fail(_neterr(e))
+        Pass(id) => Pass(server_over(plain_link(id), cfg))
+    end
+end
+
+// Accept a connection and finish the handshake (waits up to `cfg.timeout_ms` per step).
+rule accept(n net.Net, listener Int, cfg Config, ms Int) Conn fails Error
+    c = start_server(n, listener, cfg, ms)?
+    _finish(n, c)
+end
+
+rule _refuse(n net.Net, c Conn, code Int, why Text) Conn fails Error
+    _ = _lwrite(n, c.link, Bytes(server_refusal(code)))
+    _lclose(n, c.link)
+    Fail(_hs(why))
+end
+
+rule _server_check(n net.Net, c Conn, h _Head) Conn fails Error
+    parts = h.first.split(" ")
+    if parts.len != 3 or parts[0] != "GET" or not parts[2].starts_with("HTTP/1.")
+        return _refuse(n, c, 400, "the request line is not GET <path> HTTP/1.1")
+    end
+    if parts[2] == "HTTP/1.0"
+        return _refuse(n, c, 400, "WebSocket needs HTTP/1.1")
+    end
+    path = parts[1]
+    if not _valid_path(path)
+        return _refuse(n, c, 400, "the request path is not valid")
+    end
+    if _values(h.headers, "host").len != 1
+        return _refuse(n, c, 400, "the request needs exactly one Host header")
+    end
+    ok = false
+    each v from _values(h.headers, "upgrade")
+        if "websocket" in _tokens(v)
+            ok = true
+        end
+    end
+    if not ok
+        return _refuse(n, c, 400, "the Upgrade header lacks websocket")
+    end
+    ok = false
+    each v from _values(h.headers, "connection")
+        if "upgrade" in _tokens(v)
+            ok = true
+        end
+    end
+    if not ok
+        return _refuse(n, c, 400, "the Connection header lacks the upgrade token")
+    end
+    vers = _values(h.headers, "sec-websocket-version")
+    if vers.len != 1 or vers[0].trim != "13"
+        return _refuse(n, c, 426, "only WebSocket version 13 is supported")
+    end
+    keys = _values(h.headers, "sec-websocket-key")
+    if keys.len != 1
+        return _refuse(n, c, 400, "the request needs exactly one Sec-WebSocket-Key")
+    end
+    key = keys[0].trim
+    raw = base64.decode_bytes(key)
+    if raw.is_absent or raw.or(Bytes("")).len != 16
+        return _refuse(n, c, 400, "Sec-WebSocket-Key is not 16 bytes in base64")
+    end
+    bare = path
+    qi = path.index_of("?").or(-1)
+    if qi >= 0
+        bare = path[0..qi]
+    end
+    if not c.cfg.paths.is_empty and not bare in c.cfg.paths
+        return _refuse(n, c, 404, f"the path {bare} is not served")
+    end
+    if not c.cfg.origins.is_empty
+        os = _values(h.headers, "origin")
+        if os.len != 1 or not os[0].trim in c.cfg.origins
+            return _refuse(n, c, 403, "the Origin is not allowed")
+        end
+    end
+    chosen = ""
+    offered = [Text]()
+    each v from _values(h.headers, "sec-websocket-protocol")
+        offered = offered.concat(_tokens(v))
+    end
+    each p from offered
+        if chosen == "" and p in c.cfg.protocols
+            chosen = p
+        end
+    end
+    when _lwrite(n, c.link, Bytes(server_response(key, chosen)))
+        Fail(e) =>
+            _lclose(n, c.link)
+            return Fail(e)
+        Pass(v) => v = v
+    end
+    c.path = path
+    c.protocol = chosen
+    c.key = key
+    c.request_headers = h.headers
+    c.state = 1
+    Pass(c)
+end
+
+// ---- the handshake step --------------------------------------------------------------------------------
+
+// Work on the opening handshake with the bytes on hand. With `ms` 0 it never waits and gives the connection back unchanged (state 0) when
+// the peer has not finished; with any other `ms` it waits up to that long for each read and a silent peer is `WsTimeout`. A finished
+// connection has state 1 (`is_open`); a connection already past the handshake is returned as it is. On any failure the socket is closed
+// (a server first sends the HTTP refusal).
+rule advance(n net.Net, c Conn, ms Int) Conn fails Error
+    if c.state != 0
+        return Pass(c)
+    end
+    cur = c
+    steps = 0
+    while steps < MAX_STEPS
+        steps += 1
+        e = _find_head_end(cur.buf)
+        if e >= 0
+            head = Header("", "")
+            h = _parse_head(cur.buf, e)
+            when h
+                Fail(err) =>
+                    _lclose(n, cur.link)
+                    return Fail(err)
+                Pass(parsed) =>
+                    cur.buf = cur.buf[e + 4..cur.buf.len]
+                    if cur.server
+                        return _server_check(n, cur, parsed)
+                    end
+                    r = _client_check(cur, parsed)
+                    when r
+                        Fail(err) =>
+                            _lclose(n, cur.link)
+                            return Fail(err)
+                        Pass(done) => return Pass(done)
+                    end
+            end
+        end
+        if cur.buf.len > MAX_HEAD
+            _lclose(n, cur.link)
+            return Fail(_hs("the handshake head is over 16 KiB"))
+        end
+        rd = _lread(n, cur.link, 4096, ms)
+        when rd
+            Fail(err) =>
+                _lclose(n, cur.link)
+                return Fail(err)
+            Pass(got) =>
+                if got.timed_out
+                    if ms == 0
+                        return Pass(cur)
+                    end
+                    _lclose(n, cur.link)
+                    return Fail(WsTimeout("the peer did not finish the handshake in time"))
+                end
+                if got.bytes.len == 0
+                    _lclose(n, cur.link)
+                    return Fail(WsClosed("the peer closed the connection during the handshake"))
+                end
+                cur.buf = cur.buf.concat(got.bytes)
+        end
+    end
+    _lclose(n, cur.link)
+    Fail(WsTimeout("the handshake did not finish"))
+end
+
+// ---- sending -------------------------------------------------------------------------------------------
+
+rule _mask_key(c Conn) Bytes
+    if c.server
+        return Bytes("")
+    end
+    when c.rng
+        Absent => Bytes("")
+        Hold(r) =>
+            xs = [Int]()
+            each i from 0..4
+                xs.add(r.int(0, 255))
+            end
+            Bytes(xs).or(Bytes(""))
+    end
+end
+
+rule _send_frame(n net.Net, c Conn, op Int, fin Bool, payload Bytes) Nothing fails Error
+    f = encode_frame(op, fin, payload, _mask_key(c))?
+    _lwrite(n, c.link, f)
+end
+
+rule _need_open(c Conn) Nothing fails Error
+    if c.state == 0
+        return Fail(WsIo("the handshake is not finished"))
+    end
+    if c.state != 1
+        return Fail(WsClosed("a close frame was already sent or received"))
+    end
+    Pass(Nothing)
+end
+
+// one message as one or more frames of at most cfg.frame_size bytes
+rule _send_message(n net.Net, c Conn, op Int, payload Bytes) Nothing fails Error
+    _need_open(c)?
+    size = c.cfg.frame_size
+    if size < 1
+        size = 1
+    end
+    if payload.len <= size
+        return _send_frame(n, c, op, true, payload)
+    end
+    at = 0
+    first = true
+    while at < payload.len
+        stop = at + size
+        if stop > payload.len
+            stop = payload.len
+        end
+        o = OP_CONT
+        if first
+            o = op
+        end
+        _send_frame(n, c, o, stop == payload.len, payload[at..stop])?
+        first = false
+        at = stop
+    end
+    Pass(Nothing)
+end
+
+rule send_text(n net.Net, c Conn, text Text) Nothing fails Error
+    _send_message(n, c, OP_TEXT, Bytes(text))
+end
+
+rule send_binary(n net.Net, c Conn, body Bytes) Nothing fails Error
+    _send_message(n, c, OP_BINARY, body)
+end
+
+// A text message sent as exactly these fragments (the first is a text frame, the rest continuation frames; the last has FIN).
+rule send_text_parts(n net.Net, c Conn, parts [Text]) Nothing fails Error
+    bs = [Bytes]()
+    each p from parts
+        bs.add(Bytes(p))
+    end
+    _send_parts(n, c, OP_TEXT, bs)
+end
+
+rule send_binary_parts(n net.Net, c Conn, parts [Bytes]) Nothing fails Error
+    _send_parts(n, c, OP_BINARY, parts)
+end
+
+rule _send_parts(n net.Net, c Conn, op Int, parts [Bytes]) Nothing fails Error
+    _need_open(c)?
+    if parts.is_empty
+        return Fail(WsIo("a message needs at least one part"))
+    end
+    each i from 0..parts.len
+        o = OP_CONT
+        if i == 0
+            o = op
+        end
+        _send_frame(n, c, o, i == parts.len - 1, parts[i])?
+    end
+    Pass(Nothing)
+end
+
+rule ping(n net.Net, c Conn, body Bytes) Nothing fails Error
+    _need_open(c)?
+    if body.len > 125
+        return Fail(WsIo("a ping carries at most 125 bytes"))
+    end
+    _send_frame(n, c, OP_PING, true, body)
+end
+
+rule pong(n net.Net, c Conn, body Bytes) Nothing fails Error
+    _need_open(c)?
+    if body.len > 125
+        return Fail(WsIo("a pong carries at most 125 bytes"))
+    end
+    _send_frame(n, c, OP_PONG, true, body)
+end
+
+// can this status code appear in a close frame (section 7.4)?
+rule valid_close_code(code Int) Bool
+    if code >= 3000 and code <= 4999
+        return true
+    end
+    if code >= 1000 and code <= 1003
+        return true
+    end
+    code >= 1007 and code <= 1014
+end
+
+rule _close_payload(code Int, reason Text) Bytes fails Error
+    if code == 1005
+        if reason != ""
+            return Fail(WsIo("a close without a code has no reason"))
+        end
+        return Pass(Bytes(""))
+    end
+    if not valid_close_code(code)
+        return Fail(WsIo(f"{code} is not a status code that may be sent"))
+    end
+    rb = Bytes(reason)
+    if rb.len > 123
+        return Fail(WsIo("a close reason is at most 123 bytes"))
+    end
+    Pass(Bytes([code div 256, code % 256]).or(Bytes("")).concat(rb))
+end
+
+// Send a close frame (`code` 1005 sends none) and move to state 2; keep calling `recv` until the peer's `CloseFrame` comes, then
+// `shutdown`. Closing twice is harmless.
+rule close(n net.Net, c Conn, code Int, reason Text) Conn fails Error
+    if c.state >= 2
+        return Pass(c)
+    end
+    if c.state == 0
+        return Fail(WsIo("the handshake is not finished"))
+    end
+    p = _close_payload(code, reason)?
+    _send_frame(n, c, OP_CLOSE, true, p)?
+    c.state = 2
+    Pass(c)
+end
+
+// ---- receiving -----------------------------------------------------------------------------------------
+
+// the close code a failure is answered with
+rule _code_for(e Error) Int
+    when e
+        WsTooBig(w) => 1009
+        WsBadUtf8(w) => 1007
+        WsProtocol(w) => 1002
+        _ => 1011
+    end
+end
+
+// a failed read: tell the peer why (best effort), close the socket, hand the error on
+rule _abort(n net.Net, c Conn, e Error) Error
+    if c.state == 1
+        p = _close_payload(_code_for(e), "").or(Bytes(""))
+        _ = _send_frame(n, c, OP_CLOSE, true, p)
+    end
+    _lclose(n, c.link)
+    e
+end
+
+// text of a payload: valid UTF-8 without a NUL (Hooah Text cannot hold one)
+rule _text_of(b Bytes) Text fails Error
+    t = b.as_text
+    if t.is_absent
+        if 0 in b.to_list
+            return Fail(WsBadUtf8("the text holds a NUL byte, which Hooah Text cannot hold; send it as binary"))
+        end
+        return Fail(WsBadUtf8("the text is not valid UTF-8"))
+    end
+    Pass(t.or(""))
+end
+
+data _Close
+    code Int
+    reason Text
+end
+
+rule _parse_close(p Bytes) _Close fails Error
+    if p.len == 0
+        return Pass(_Close(1005, ""))
+    end
+    if p.len == 1
+        return Fail(_proto("a close frame body of one byte"))
+    end
+    code = p[0] * 256 + p[1]
+    if not valid_close_code(code)
+        return Fail(_proto(f"the close code {code} is not allowed on the wire"))
+    end
+    reason = _text_of(p[2..p.len])
+    when reason
+        Fail(e) => Fail(WsBadUtf8("the close reason is not valid text"))
+        Pass(t) => Pass(_Close(code, t))
+    end
+end
+
+rule _deliver(c Conn, op Int, payload Bytes) Recv fails Error
+    c.frag_op = 0
+    c.frag = Bytes("")
+    if op == OP_TEXT
+        return Pass(Recv(c, TextMessage(_text_of(payload)?)))
+    end
+    Pass(Recv(c, BinaryMessage(payload)))
+end
+
+// Handle one frame; `Absent` event means the frame was part of a message that is not finished.
+data _Step
+    conn Conn
+    event Event?
+end
+
+rule _on_frame(n net.Net, c Conn, f Frame) _Step fails Error
+    op = f.opcode
+    if op == OP_PING
+        if c.cfg.auto_pong and c.state == 1
+            _send_frame(n, c, OP_PONG, true, f.payload)?
+        end
+        return Pass(_Step(c, Hold(PingFrame(f.payload))))
+    end
+    if op == OP_PONG
+        return Pass(_Step(c, Hold(PongFrame(f.payload))))
+    end
+    if op == OP_CLOSE
+        cl = _parse_close(f.payload)?
+        if c.state == 1
+            echo = Bytes("")
+            if cl.code != 1005
+                echo = Bytes([cl.code div 256, cl.code % 256]).or(Bytes(""))
+            end
+            _ = _send_frame(n, c, OP_CLOSE, true, echo)
+        end
+        c.state = 3
+        c.buf = Bytes("")
+        return Pass(_Step(c, Hold(CloseFrame(cl.code, cl.reason))))
+    end
+    // data frames
+    if op == OP_CONT
+        if c.frag_op == 0
+            return Fail(_proto("a continuation frame without a message to continue"))
+        end
+        if c.frag.len + f.payload.len > c.cfg.max_message
+            return Fail(WsTooBig(f"the message is over the limit of {c.cfg.max_message} bytes"))
+        end
+        c.frag = c.frag.concat(f.payload)
+        if f.fin
+            r = _deliver(c, c.frag_op, c.frag)?
+            return Pass(_Step(r.conn, Hold(r.event)))
+        end
+        return Pass(_Step(c, Absent))
+    end
+    if c.frag_op != 0
+        return Fail(_proto("a new message started before the last one ended"))
+    end
+    if f.payload.len > c.cfg.max_message
+        return Fail(WsTooBig(f"the message is over the limit of {c.cfg.max_message} bytes"))
+    end
+    if f.fin
+        r = _deliver(c, op, f.payload)?
+        return Pass(_Step(r.conn, Hold(r.event)))
+    end
+    c.frag_op = op
+    c.frag = f.payload
+    Pass(_Step(c, Absent))
+end
+
+// Wait up to `ms` (0 = do not wait, -1 = no limit; per read) for the next message or control frame. Text and binary messages arrive whole
+// (fragments joined, limit `max_message`); a ping is answered with a pong (unless `auto_pong` is off) and still reported; the peer's close
+// frame is echoed and reported as `CloseFrame`, after which the state is 3 (call `shutdown`). `NoMessage` when nothing finished in time.
+// A broken stream (bad frame, too big, bad text) sends a close frame with the matching code, closes the socket and is a typed failure; so
+// is a peer that vanishes without a close frame (`WsClosed`).
+rule recv(n net.Net, c Conn, ms Int) Recv fails Error
+    if c.state == 0
+        return Fail(WsIo("the handshake is not finished"))
+    end
+    if c.state == 3
+        return Fail(WsClosed("the close handshake is finished"))
+    end
+    cur = c
+    steps = 0
+    while steps < MAX_STEPS
+        steps += 1
+        pr = parse_frame(cur.buf, cur.server, cur.cfg.max_frame)
+        when pr
+            Fail(e) => return Fail(_abort(n, cur, e))
+            Pass(p) =>
+                when p
+                    FrameGot(f, used) =>
+                        cur.buf = cur.buf[used..cur.buf.len]
+                        st = _on_frame(n, cur, f)
+                        when st
+                            Fail(e) => return Fail(_abort(n, cur, e))
+                            Pass(s) =>
+                                cur = s.conn
+                                when s.event
+                                    Hold(ev) => return Pass(Recv(cur, ev))
+                                    Absent => steps = steps
+                                end
+                        end
+                    FrameMore =>
+                        rd = _lread(n, cur.link, READ_SIZE, ms)
+                        when rd
+                            Fail(e) =>
+                                _lclose(n, cur.link)
+                                return Fail(e)
+                            Pass(got) =>
+                                if got.timed_out
+                                    return Pass(Recv(cur, NoMessage))
+                                end
+                                if got.bytes.len == 0
+                                    _lclose(n, cur.link)
+                                    return Fail(WsClosed("the peer closed the connection without a close frame"))
+                                end
+                                cur.buf = cur.buf.concat(got.bytes)
+                        end
+                end
+        end
+    end
+    Pass(Recv(cur, NoMessage))
+end
+
+rule _tls_timeout(e tls.Error) Bool
+    when e
+        tls.Timeout(w) => true
+        _ => false
+    end
+end
+
+rule _net_timeout(e net.Error) Bool
+    when e
+        net.TimedOut(a) => true
+        _ => false
+    end
+end

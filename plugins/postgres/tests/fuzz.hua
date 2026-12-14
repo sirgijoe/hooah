@@ -1,0 +1,256 @@
+// Fuzzing the message parser: real recorded server answers are mutated (flipped, cut, inserted, deleted bytes, bad lengths) and pure
+// random streams are fed to the client. Every outcome must be a result or a typed postgres.Error: no fault, no wait without end
+// (on net.fake() a read with nothing queued is a timeout at once). The generator is a small deterministic LCG, so a failing seed can be
+// replayed. Run: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/postgres/tests/fuzz.hua
+use postgres
+use fixtures
+
+// ---- deterministic randomness (31 bit LCG, no overflow) --------------------------------------------------------
+
+rule step(x Int) Int
+    (x * 1103515245 + 12345) % 2147483648
+end
+
+>> step(1) == 1103527590
+>> step(step(1)) == 377401575
+>> step(0) == 12345
+
+// ---- mutation ---------------------------------------------------------------------------------------------------
+
+SPECIAL_LENGTHS = [0, 3, 4, 5, 100, 4294967295, 2147483647, 65536, 1048576]
+
+// One mutation of a list of byte values, chosen by the seed. Returns the mutated list.
+rule mutate_once(bs [Int], seed Int) [Int]
+    if bs.len == 0
+        return [seed % 256]
+    end
+    a = step(seed)
+    b = step(a)
+    c = step(b)
+    pos = a % bs.len
+    kind = (b div 16) % 7
+    byte = (c div 16) % 256
+    if kind == 0
+        out = bs
+        out[pos] = byte
+        return out
+    end
+    if kind == 1
+        return bs[0..pos]
+    end
+    if kind == 2
+        return bs[0..pos].concat([byte]).concat(bs[pos..bs.len])
+    end
+    if kind == 3
+        return bs[0..pos].concat(bs[pos + 1..bs.len])
+    end
+    if kind == 4
+        v = SPECIAL_LENGTHS[c % SPECIAL_LENGTHS.len]
+        quad = [(v div 16777216) % 256, (v div 65536) % 256, (v div 256) % 256, v % 256]
+        end_at = pos + 4
+        if end_at > bs.len
+            end_at = bs.len
+        end
+        return bs[0..pos].concat(quad).concat(bs[end_at..bs.len])
+    end
+    if kind == 5
+        len = (c div 256) % 40
+        stop = pos + len
+        if stop > bs.len
+            stop = bs.len
+        end
+        return bs[0..stop].concat(bs[pos..bs.len])
+    end
+    bs[0..pos].concat(bs[pos..bs.len]).concat(bs[0..pos])
+end
+
+// 1 to 3 mutations
+rule mutate(bs [Int], seed Int) [Int]
+    out = bs
+    x = seed
+    count = 1 + seed % 3
+    each _i from 0..count
+        x = step(x)
+        out = mutate_once(out, x)
+    end
+    out
+end
+
+>> mutate([1, 2, 3, 4], 5) != [1, 2, 3, 4]
+>> mutate([], 5).len == 1
+>> mutate([7], 9).len <= 4
+>> mutate_once([1, 2, 3], 1).len >= 0
+
+// ---- the client against mutated and random servers ------------------------------------------------------------------
+
+data Link
+    n net.Net
+    srv Int
+    cli Int
+end
+
+rule link() Link
+    n = net.fake()
+    l = n.listen("pg:5432").or(0)
+    c = n.connect("pg:5432", 0).or(0)
+    s = n.accept(l, 0).or(0)
+    Link(n, s, c)
+end
+
+rule opts(pw Text) postgres.Options
+    postgres.with_limits(postgres.with_tls(postgres.with_password(postgres.options("u", "d"), pw), postgres.TlsOff), 5000000, 2000)
+end
+
+// what the client concluded, reduced to a category
+rule category(e postgres.Error) Text
+    when e
+        postgres.PgServer(f) => "server"
+        postgres.PgAuth(w) => "auth"
+        postgres.PgTls(w) => "tls"
+        postgres.PgNet(w) => "net"
+        postgres.PgTimeout(w) => "timeout"
+        postgres.PgClosed(w) => "closed"
+        postgres.PgProtocol(w) => "protocol"
+        postgres.PgBadValue(w) => "badvalue"
+        postgres.PgTooBig(w) => "toobig"
+        postgres.PgMisuse(w) => "misuse"
+    end
+end
+
+// one mutated answer to `run` (how = 0) or `script` (how = 1) or a login (how = 2, with the password)
+rule outcome(bs [Int], how Int, pw Text) Text
+    k = link()
+    _ = k.n.write(k.srv, Bytes(bs).or(Bytes("")))
+    if how == 2
+        when postgres.attach(k.n, rand.fake(7), k.cli, "pg", opts(pw))
+            Pass(db) => return "ok"
+            Fail(e) => return category(e)
+        end
+    end
+    db = postgres.new_db(k.cli, "pg", opts(pw))
+    if how == 1
+        when postgres.script(k.n, db, "SELECT 1; SELECT 2")
+            Pass(rs) => return "ok"
+            Fail(e) => return category(e)
+        end
+    end
+    when postgres.run(k.n, db, "SELECT 1", [])
+        Pass(r) => return "ok"
+        Fail(e) => return category(e)
+    end
+end
+
+// run `count` mutations of a recorded answer; the number of outcomes seen per category as one text, "total" first
+rule fuzz(base Text, how Int, pw Text, first_seed Int, count Int) Text
+    bs = postgres.from_hex(base).or(Bytes("")).to_list
+    seen = {Text: Int}()
+    total = 0
+    each i from 0..count
+        r = outcome(mutate(bs, first_seed + i * 7919), how, pw)
+        seen[r] += 1
+        total += 1
+    end
+    parts = [f"total {total}"]
+    each key from seen.keys.sorted
+        parts.add(f"{key} {seen[key]}")
+    end
+    parts.join(", ")
+end
+
+rule total_of(report Text) Int
+    Int(report.split(",")[0].words[1]).or(-1)
+end
+
+rule has(report Text, category Text) Bool
+    report.contains(category + " ")
+end
+
+// ---- queries: mutated answers of a real server ---------------------------------------------------------------------------
+
+>> total_of(fuzz(fixtures.TYPES_1_S, 0, "", 1, 200)) == 200
+>> has(fuzz(fixtures.TYPES_1_S, 0, "", 1, 200), "protocol")
+>> total_of(fuzz(fixtures.TYPES_1_S, 0, "", 90001, 200)) == 200
+>> total_of(fuzz(fixtures.PARAMS_3_S, 0, "", 2, 200)) == 200
+>> has(fuzz(fixtures.PARAMS_3_S, 0, "", 2, 200), "timeout")
+>> total_of(fuzz(fixtures.ERRORS_6_S, 0, "", 3, 200)) == 200
+>> has(fuzz(fixtures.ERRORS_6_S, 0, "", 3, 200), "server")
+>> total_of(fuzz(fixtures.ERRORS_9_S, 0, "", 4, 150)) == 150
+>> total_of(fuzz(fixtures.TX_8_S, 0, "", 5, 150)) == 150
+>> total_of(fuzz(fixtures.MISC_8_S, 0, "", 6, 150)) == 150
+>> total_of(fuzz(fixtures.MISC_9_S, 0, "", 7, 150)) == 150
+>> total_of(fuzz(fixtures.SCRIPT_1_S, 1, "", 8, 200)) == 200
+>> has(fuzz(fixtures.SCRIPT_1_S, 1, "", 8, 200), "protocol")
+>> total_of(fuzz(fixtures.SCRIPT_2_S, 1, "", 9, 150)) == 150
+>> total_of(fuzz(fixtures.MISC_6_S, 0, "", 10, 150)) == 150
+
+// ---- logins: mutated answers of a real server -------------------------------------------------------------------------------
+
+>> total_of(fuzz(fixtures.LOGIN_TRUST_0_S, 2, "", 11, 200)) == 200
+>> has(fuzz(fixtures.LOGIN_TRUST_0_S, 2, "", 11, 200), "protocol")
+>> total_of(fuzz(fixtures.LOGIN_MD5_0_S, 2, "md5pw", 12, 150)) == 150
+>> total_of(fuzz(fixtures.LOGIN_CLEAR_0_S, 2, "clearpw", 13, 150)) == 150
+>> total_of(fuzz(fixtures.LOGIN_SCRAM_0_S, 2, "scrampw", 14, 40)) == 40
+>> has(fuzz(fixtures.LOGIN_SCRAM_0_S, 2, "scrampw", 14, 40), "auth")
+>> total_of(fuzz(fixtures.FAIL_MD5_0_S, 2, "x", 15, 150)) == 150
+>> total_of(fuzz(fixtures.FAIL_NODB_0_S, 2, "x", 16, 150)) == 150
+>> has(fuzz(fixtures.FAIL_NODB_0_S, 2, "x", 16, 150), "server")
+
+// ---- pure random streams ----------------------------------------------------------------------------------------------------
+
+// n random bytes
+rule random_bytes(seed Int, n Int) [Int]
+    out = [Int]()
+    x = seed
+    each _i from 0..n
+        x = step(x)
+        out.add((x div 64) % 256)
+    end
+    out
+end
+
+LEGAL_KINDS = [49, 50, 51, 67, 68, 69, 73, 75, 78, 82, 83, 84, 90, 110, 115, 116, 118, 71, 72, 99, 100]
+
+// a stream of message-shaped chunks with a legal type byte, a random (small) length and random bytes
+rule random_messages(seed Int, count Int) [Int]
+    out = [Int]()
+    x = seed
+    each _i from 0..count
+        x = step(x)
+        kind = LEGAL_KINDS[(x div 16) % LEGAL_KINDS.len]
+        x = step(x)
+        len = (x div 16) % 30
+        body = random_bytes(x, len)
+        x = step(x)
+        out = out.concat([kind, 0, 0, 0, len + 4]).concat(body)
+    end
+    out
+end
+
+rule random_fuzz(how Int, structured Bool, first_seed Int, count Int) Text
+    seen = {Text: Int}()
+    total = 0
+    each i from 0..count
+        seed = first_seed + i * 104729
+        stream = random_bytes(seed, 5 + seed % 80)
+        if structured
+            stream = random_messages(seed, 1 + seed % 8)
+        end
+        r = outcome(stream, how, "pw")
+        seen[r] += 1
+        total += 1
+    end
+    parts = [f"total {total}"]
+    each key from seen.keys.sorted
+        parts.add(f"{key} {seen[key]}")
+    end
+    parts.join(", ")
+end
+
+>> total_of(random_fuzz(0, false, 21, 300)) == 300
+>> total_of(random_fuzz(0, true, 22, 300)) == 300
+>> has(random_fuzz(0, true, 22, 300), "protocol")
+>> total_of(random_fuzz(1, true, 23, 300)) == 300
+>> total_of(random_fuzz(2, true, 24, 300)) == 300
+>> total_of(random_fuzz(2, false, 25, 300)) == 300
+>> has(random_fuzz(2, false, 25, 300), "toobig")
+>> total_of(random_fuzz(0, false, 26, 300)) == 300

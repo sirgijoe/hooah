@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "name": "websocket",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [
+    "net",
+    "rand"
+  ],
+  "requires": [
+    "tls 0.1.0"
+  ],
+  "modules": [
+    "websocket"
+  ],
+  "fm": "FM-websocket.md",
+  "fake": "",
+  "data": ["data/xor.bin"],
+  "files": {
+    "websocket.hua": "sha256:b566356dab48f22c6b5e1ec0bf98c19b813048d3210414d48dec7a12755635e0",
+    "FM-websocket.md": "sha256:1a825b4dfe65d034e99a3ded5ccf9f1a806ee69883f56f768bbf61aa850a0f17",
+    "data/xor.bin": "sha256:f0a3a4299328c597af0b56eaec469cd984b24aea6b5af3cfaa321e63e76d7033"
+  }
+}

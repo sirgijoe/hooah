@@ -7,6 +7,18 @@ Set-Location -LiteralPath $root
 if (Test-Path -LiteralPath "$root\drop.zip") { Expand-Archive -Force -LiteralPath "$root\drop.zip" -DestinationPath $root; Remove-Item -LiteralPath "$root\drop.zip"; Get-ChildItem -LiteralPath "$root\compiler\pending" -Directory -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force }
 New-Item -ItemType Directory -Force -Path build | Out-Null
 $log = Join-Path $root "build\winverify.log"
+# WSL mode: if build\winverify.wsl exists, its first line is a shell command to run inside Ubuntu (WSL) on a fresh copy of this repo
+# (copied to ~/hooah-wsl inside WSL, build\ and bin\ left out); the result goes to build\winverify.log. Nothing is rebuilt on Windows.
+$wslf = Join-Path $root "build\winverify.wsl"
+if (Test-Path -LiteralPath $wslf) {
+    $cmd = (Get-Content -LiteralPath $wslf -TotalCount 1); Remove-Item -LiteralPath $wslf
+    $src = "/mnt/" + $root.Substring(0,1).ToLower() + ($root.Substring(2) -replace "\\", "/")
+    $script = "set -e; mkdir -p ~/hooah-wsl; cd ~/hooah-wsl; tar -C '$src' --exclude=./build --exclude=./bin --exclude=./.git -cf - . | tar -xf -; $cmd"
+    wsl -d Ubuntu -- bash -lc $script *> $log
+    $c = $LASTEXITCODE
+    $lastw = (Get-Content -LiteralPath $log | Select-Object -Last 1)
+    Write-Output "WINVERIFY: WSL exit $c ($lastw)"; exit $c
+}
 # Quick mode: if build\winverify.only lists repo paths (one per line), run just those with hua.cmd test and stop (no rebuild).
 $only = Join-Path $root "build\winverify.only"
 if (Test-Path -LiteralPath $only) {

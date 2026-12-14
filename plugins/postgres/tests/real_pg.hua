@@ -1,0 +1,496 @@
+// The postgres plugin against a REAL PostgreSQL server (compiler/tests/postgres_plugin/run.sh starts one and runs this program):
+//   real_pg <scenario> <host> <port> <user> <password> <tls: off|prefer|require> <roots pem file or -> <database>
+// Each scenario prints `PASS <name>` or fails with the reason. The `rec_*` scenarios do the same calls in the same order as the
+// recorded conversations in tests/fixtures.hua (they were recorded by running these through a logging proxy), with a fixed SCRAM
+// nonce so a recording can be replayed. Run on its own: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh run plugins/postgres/tests/real_pg.hua -- ...
+use postgres
+
+data Env
+    host Text
+    port Int
+    user Text
+    password Text
+    tls Text
+    roots Text
+    pem Bytes
+    database Text
+    extra Text
+end
+
+rule want(cond Bool, what Text) Nothing fails postgres.Error
+    if cond
+        return Pass(Nothing)
+    end
+    Fail(bad(what))
+end
+
+// turn a postgres error into text for a scenario failure
+rule txt(e postgres.Error) Text
+    postgres.error_text(e)
+end
+
+rule bad(msg Text) postgres.Error
+    postgres.PgMisuse(msg)
+end
+
+rule open(n net.Net, rng rand.Source, a Env) postgres.Db fails postgres.Error
+    port = a.port
+    o = postgres.options(a.user, a.database)
+    o = postgres.with_password(o, a.password)
+    o = postgres.with_timeout(o, 20000)
+    mode = a.tls
+    if mode == "off"
+        o = postgres.with_tls(o, postgres.TlsOff)
+    else if mode == "prefer"
+        o = postgres.with_tls(o, postgres.TlsPrefer)
+    else
+        o = postgres.with_tls(o, postgres.TlsRequire)
+    end
+    if a.roots == "insecure"
+        o = postgres.insecure_for_tests(o)
+    else if a.roots != "-"
+        o = postgres.with_roots(o, a.pem)
+    end
+    when postgres.connect(n, rng, a.host, port, o)
+        Fail(e) => return Fail(e)
+        Pass(db) => return Pass(db)
+    end
+end
+
+// ---- scenarios that are also recorded -----------------------------------------------------------------------
+
+rule rec_login(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
+    db = open(n, rng, a)?
+    rows = postgres.query(n, db, "SELECT 1 AS one, current_user AS who", [])?
+    want(rows.len == 1, "one row")?
+    want(postgres.get_int(rows[0], "one") == Hold(1), "one is 1")?
+    want(postgres.get_text(rows[0], "who") == Hold(a.user), "current_user")?
+    want(postgres.parameter(db, "server_encoding") == Hold("UTF8"), "server_encoding")?
+    want(postgres.parameter(db, "client_encoding") == Hold("UTF8"), "client_encoding")?
+    want(db.pid > 0, "backend pid")?
+    postgres.close(n, db)
+    Pass("login ok")
+end
+
+rule rec_login_fail(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
+    when postgres.connect(n, rng, a.host, a.port, postgres.with_tls(postgres.with_password(postgres.options(a.user, a.database), a.password), postgres.TlsOff))
+        Pass(db) => return Fail(bad("the login should have been refused"))
+        Fail(e) =>
+            want(postgres.sqlstate(e) == a.extra, f"wanted SQLSTATE {a.extra}, got {txt(e)}")?
+            return Pass(f"refused with {a.extra}: {txt(e)}")
+    end
+end
+
+rule rec_types(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
+    db = open(n, rng, a)?
+    sql = "SELECT 1::int2 AS i2, 2::int4 AS i4, 3::int8 AS i8, -9223372036854775807::int8 AS imin, 1.5::float4 AS f4, 2.25::float8 AS f8, 0.00001::float8 AS fs, 1e20::float8 AS fbig, true AS bt, false AS bf, 'héllo wörld ✓'::text AS t, 'vc'::varchar(5) AS vc, 12.50::numeric(10,2) AS num, '\\xdeadbeef'::bytea AS by, ''::bytea AS by0, DATE '2024-02-29' AS d, TIMESTAMP '2024-02-29 13:14:15.5' AS ts, '123e4567-e89b-12d3-a456-426614174000'::uuid AS u, '{\"a\": 1}'::jsonb AS j, ARRAY[1,2,3] AS arr, NULL::text AS nul, ''::text AS empty, 42::oid AS o"
+    rows = postgres.query(n, db, sql, [])?
+    r = rows[0]
+    want(postgres.get_int(r, "i2") == Hold(1), "i2")?
+    want(postgres.get_int(r, "i4") == Hold(2), "i4")?
+    want(postgres.get_int(r, "i8") == Hold(3), "i8")?
+    want(postgres.get_int(r, "imin") == Hold(-9223372036854775807), "imin")?
+    want(postgres.get_float(r, "f4") == Hold(1.5), "f4")?
+    want(postgres.get_float(r, "f8") == Hold(2.25), "f8")?
+    want(postgres.get_float(r, "fs") == Hold(0.00001), "fs")?
+    want(postgres.get_float(r, "fbig") == Hold(100000000000000000000.0), "fbig")?
+    want(postgres.get_bool(r, "bt") == Hold(true), "bt")?
+    want(postgres.get_bool(r, "bf") == Hold(false), "bf")?
+    want(postgres.get_text(r, "t") == Hold("héllo wörld ✓"), "t")?
+    want(postgres.get_text(r, "vc") == Hold("vc"), "vc")?
+    want(postgres.get_text(r, "num") == Hold("12.50"), "num")?
+    want(postgres.get_bytes(r, "by") == Hold(Bytes([222, 173, 190, 239]).or(Bytes(""))), "by")?
+    want(postgres.get_bytes(r, "by0") == Hold(Bytes("")), "by0")?
+    want(postgres.get_text(r, "d") == Hold("2024-02-29"), "d")?
+    want(postgres.get_text(r, "ts") == Hold("2024-02-29 13:14:15.5"), "ts")?
+    want(postgres.get_text(r, "u") == Hold("123e4567-e89b-12d3-a456-426614174000"), "u")?
+    want(postgres.get_text(r, "j") == Hold("{\"a\": 1}"), "j")?
+    want(postgres.get_text(r, "arr") == Hold("{1,2,3}"), "arr")?
+    want(postgres.cell_is_null(r, "nul"), "nul is NULL")?
+    want(postgres.get_text(r, "nul").is_absent, "nul is Absent")?
+    want(postgres.get_text(r, "empty") == Hold(""), "empty text")?
+    want(postgres.get_int(r, "o") == Hold(42), "oid")?
+    postgres.close(n, db)
+    Pass("types ok")
+end
+
+rule rec_params(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
+    db = open(n, rng, a)?
+    _ = postgres.exec(n, db, "CREATE TEMP TABLE t(id int primary key, name text, score float8, ok bool, data bytea, note text)", [])?
+    blob = Bytes([0, 1, 2, 254, 255]).or(Bytes(""))
+    ins = "INSERT INTO t VALUES ($1, $2, $3, $4, $5, $6)"
+    k = postgres.exec(n, db, ins, [postgres.PgInt(1), postgres.PgText("O'Brien; DROP TABLE t; --"), postgres.PgFloat(2.5), postgres.PgBool(true), postgres.PgBytes(blob), postgres.PgNull])?
+    want(k == 1, "insert affects 1")?
+    r = postgres.query_one(n, db, "SELECT * FROM t WHERE id = $1", [postgres.PgInt(1)])?.or(postgres.Row([], []))
+    want(postgres.get_int(r, "id") == Hold(1), "id")?
+    want(postgres.get_text(r, "name") == Hold("O'Brien; DROP TABLE t; --"), "name")?
+    want(postgres.get_float(r, "score") == Hold(2.5), "score")?
+    want(postgres.get_bool(r, "ok") == Hold(true), "ok")?
+    want(postgres.get_bytes(r, "data") == Hold(blob), "data")?
+    want(postgres.cell_is_null(r, "note"), "note is NULL")?
+    k = postgres.exec(n, db, "UPDATE t SET score = $1 WHERE id = $2", [postgres.PgFloat(0.1), postgres.PgInt(1)])?
+    want(k == 1, "update affects 1")?
+    k = postgres.exec(n, db, "UPDATE t SET score = $1 WHERE id = $2", [postgres.PgFloat(0.1), postgres.PgInt(99)])?
+    want(k == 0, "update affects 0")?
+    sum = postgres.query(n, db, "SELECT $1::int + $2::int AS s, $3::text AS t", [postgres.PgInt(40), postgres.PgInt(2), postgres.PgText("unicode ✓ ünï")])?
+    want(postgres.get_int(sum[0], "s") == Hold(42), "sum")?
+    want(postgres.get_text(sum[0], "t") == Hold("unicode ✓ ünï"), "unicode param")?
+    nul = postgres.query(n, db, "SELECT $1::text AS a, $2::text IS NULL AS b", [postgres.PgNull, postgres.PgNull])?
+    want(postgres.cell_is_null(nul[0], "a"), "null param")?
+    want(postgres.get_bool(nul[0], "b") == Hold(true), "null param is null")?
+    none = postgres.query_one(n, db, "SELECT * FROM t WHERE id = $1", [postgres.PgInt(7)])?
+    want(none.is_absent, "no row is Absent")?
+    postgres.close(n, db)
+    Pass("params ok")
+end
+
+rule rec_errors(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
+    db = open(n, rng, a)?
+    _ = postgres.exec(n, db, "CREATE TEMP TABLE u(id int PRIMARY KEY, v text NOT NULL)", [])?
+    _ = postgres.exec(n, db, "INSERT INTO u VALUES (1, 'a')", [])?
+    codes = [Text]()
+    bad = ["SELEC 1", "SELECT * FROM nope", "SELECT 1/0", "INSERT INTO u VALUES (1, 'b')", "INSERT INTO u VALUES (2, NULL)", "SELECT 1; SELECT 2"]
+    each sql from bad
+        when postgres.query(n, db, sql, [])
+            Pass(rows) => return Fail(bad(f"`{sql}` should have failed"))
+            Fail(e) => codes.add(postgres.sqlstate(e))
+        end
+    end
+    want(codes == ["42601", "42P01", "22012", "23505", "23502", "42601"], f"SQLSTATEs were {codes}")?
+    // a server error leaves the connection usable
+    ok = postgres.query(n, db, "SELECT 2 AS two", [])?
+    want(postgres.get_int(ok[0], "two") == Hold(2), "usable after errors")?
+    when postgres.query(n, db, "INSERT INTO u VALUES (1, 'c')", [])
+        Pass(rows) => return Fail(bad("duplicate key should fail"))
+        Fail(e) =>
+            when e
+                postgres.PgServer(f) =>
+                    want(f.constraint_name == "u_pkey", f"constraint {f.constraint_name}")?
+                    want(f.table_name == "u", "table name")?
+                    want(f.severity == "ERROR", "severity")?
+                    want(f.message.contains("duplicate key"), "message")?
+                    want(postgres.is_constraint_violation(e), "is_constraint_violation")?
+                _ => return Fail(bad("not a server error"))
+            end
+    end
+    postgres.close(n, db)
+    Pass("errors ok")
+end
+
+rule rec_tx(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
+    db = open(n, rng, a)?
+    want(postgres.state(n, db) == Pass(postgres.TxIdle), "starts idle")?
+    _ = postgres.exec(n, db, "CREATE TEMP TABLE x(a int)", [])?
+    postgres.begin(n, db)?
+    want(postgres.state(n, db) == Pass(postgres.TxOpen), "open after begin")?
+    _ = postgres.exec(n, db, "INSERT INTO x VALUES (1)", [])?
+    when postgres.query(n, db, "SELECT 1/0", [])
+        Pass(r) => return Fail(bad("1/0 should fail"))
+        Fail(e) => want(postgres.sqlstate(e) == "22012", "22012")?
+    end
+    want(postgres.state(n, db) == Pass(postgres.TxFailed), "failed after error")?
+    when postgres.query(n, db, "SELECT 1", [])
+        Pass(r) => return Fail(bad("a failed transaction should refuse"))
+        Fail(e) => want(postgres.sqlstate(e) == "25P02", "25P02")?
+    end
+    postgres.rollback(n, db)?
+    want(postgres.state(n, db) == Pass(postgres.TxIdle), "idle after rollback")?
+    c0 = postgres.query(n, db, "SELECT count(*) AS c FROM x", [])?
+    want(postgres.get_int(c0[0], "c") == Hold(0), "rolled back")?
+    postgres.begin(n, db)?
+    _ = postgres.exec(n, db, "INSERT INTO x VALUES (5)", [])?
+    postgres.commit(n, db)?
+    c1 = postgres.query(n, db, "SELECT count(*) AS c FROM x", [])?
+    want(postgres.get_int(c1[0], "c") == Hold(1), "committed")?
+    postgres.close(n, db)
+    Pass("transactions ok")
+end
+
+rule rec_script(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
+    db = open(n, rng, a)?
+    rs = postgres.script(n, db, "CREATE TEMP TABLE s(a int); INSERT INTO s VALUES (1),(2),(3); SELECT a FROM s ORDER BY a; DO $$ BEGIN RAISE NOTICE 'hello %', 42; END $$; SELECT 'x' AS y, NULL AS z")?
+    want(rs.len == 5, f"{rs.len} replies")?
+    want(rs[0].tag == "CREATE TABLE", "tag 0")?
+    want(rs[1].tag == "INSERT 0 3" and rs[1].affected == 3, "tag 1")?
+    want(rs[2].rows.len == 3 and rs[2].tag == "SELECT 3", "rows 2")?
+    want(postgres.get_int(rs[2].rows[2], "a") == Hold(3), "row 2")?
+    want(rs[3].notices.len == 1 and rs[3].notices[0].message == "hello 42", "notice")?
+    want(rs[3].notices[0].severity == "NOTICE", "notice severity")?
+    want(postgres.cell_is_null(rs[4].rows[0], "z"), "z")?
+    when postgres.script(n, db, "SELECT 1; SELECT 1/0; SELECT 3")
+        Pass(r) => return Fail(bad("the script should fail"))
+        Fail(e) => want(postgres.sqlstate(e) == "22012", "script error 22012")?
+    end
+    again = postgres.script(n, db, "SELECT 7 AS seven")?
+    want(postgres.get_int(again[0].rows[0], "seven") == Hold(7), "usable")?
+    postgres.close(n, db)
+    Pass("script ok")
+end
+
+rule rec_misc(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
+    db = open(n, rng, a)?
+    e0 = postgres.script(n, db, "")?
+    want(e0.len == 1 and e0[0].tag == "", "empty query")?
+    _ = postgres.exec(n, db, "CREATE TEMP TABLE m(a int)", [])?
+    k = postgres.exec(n, db, "INSERT INTO m SELECT generate_series(1, 5)", [])?
+    want(k == 5, "insert 5")?
+    k = postgres.exec(n, db, "UPDATE m SET a = a + 1 WHERE a > 3", [])?
+    want(k == 2, "update 2")?
+    k = postgres.exec(n, db, "DELETE FROM m WHERE a > 4", [])?
+    want(k == 2, "delete 2")?
+    t = postgres.query_table(n, db, "SELECT a, a * 2 AS twice FROM m ORDER BY a", [])?
+    want(t.columns == ["a", "twice"], "table columns")?
+    want(t.rows.len == 3, "table rows")?
+    want(postgres.as_int(t.rows[2][1]) == Hold(6), "table cell")?
+    none = postgres.query_one(n, db, "SELECT a FROM m WHERE a > 100", [])?
+    want(none.is_absent, "no first row")?
+    when postgres.exec(n, db, "COPY m FROM STDIN", [])
+        Pass(c) => return Fail(bad("COPY IN must be refused"))
+        Fail(e) => want(postgres.sqlstate(e) == "0A000", f"COPY IN gives 0A000, got {txt(e)}")?
+    end
+    when postgres.exec(n, db, "COPY m TO STDOUT", [])
+        Pass(c) => return Fail(bad("COPY OUT must be refused"))
+        Fail(e) => want(postgres.sqlstate(e) == "0A000", "COPY OUT gives 0A000")?
+    end
+    last = postgres.query(n, db, "SELECT count(*) AS c FROM m", [])?
+    want(postgres.get_int(last[0], "c") == Hold(3), "usable after COPY")?
+    postgres.close(n, db)
+    Pass("misc ok")
+end
+
+// ---- scenarios that need a real server only -----------------------------------------------------------------
+
+// 100000 rows of several types in one result
+rule big_rows(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
+    db = open(n, rng, a)?
+    rows = postgres.query(n, db, "SELECT g AS id, 'row ' || g AS label, g * 0.5 AS half, g % 2 = 0 AS even, CASE WHEN g % 10 = 0 THEN NULL ELSE g END AS maybe FROM generate_series(1, 100000) g", [])?
+    want(rows.len == 100000, f"{rows.len} rows")?
+    want(postgres.get_int(rows[99999], "id") == Hold(100000), "last id")?
+    want(postgres.get_text(rows[41], "label") == Hold("row 42"), "label")?
+    want(postgres.get_text(rows[41], "half") == Hold("21.0"), "half")?
+    want(postgres.get_bool(rows[1], "even") == Hold(true), "even")?
+    want(postgres.cell_is_null(rows[9], "maybe"), "maybe NULL at 10")?
+    sum = 0
+    each r from rows
+        sum += postgres.get_int(r, "id").or(0)
+    end
+    want(sum == 5000050000, f"sum {sum}")?
+    postgres.close(n, db)
+    Pass("100000 rows ok")
+end
+
+// a 1 MB bytea out and in, a 1 MB text parameter, a text with every kind of character
+rule big_values(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
+    db = open(n, rng, a)?
+    xs = [Int]()
+    each i from 0..1048576
+        xs.add(i % 256)
+    end
+    blob = Bytes(xs).or(Bytes(""))
+    back = postgres.query(n, db, "SELECT $1::bytea AS b, length($1::bytea) AS len", [postgres.PgBytes(blob)])?
+    want(postgres.get_bytes(back[0], "b") == Hold(blob), "1 MB bytea round trip")?
+    want(postgres.get_int(back[0], "len") == Hold(1048576), "bytea length")?
+    parts = [Text]()
+    each j from 0..100000
+        parts.add("ünï✓x")
+    end
+    long = parts.join("")
+    tb = postgres.query(n, db, "SELECT $1::text AS t, length($1::text) AS len", [postgres.PgText(long)])?
+    want(postgres.get_text(tb[0], "t") == Hold(long), "long text round trip")?
+    want(postgres.get_int(tb[0], "len") == Hold(500000), "text length in characters")?
+    postgres.close(n, db)
+    Pass("big values ok")
+end
+
+// the SQLSTATE of many kinds of failure
+rule sqlstates(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
+    db = open(n, rng, a)?
+    cases = ["SELECT 1 +", "SELECT nope FROM pg_class", "SELECT 'a'::int", "SELECT 1/0", "SELECT * FROM missing_table", "SELECT 1 FROM pg_class LIMIT -1", "SELECT pg_sleep(-1) FROM nonexistent", "SET nonexistent_setting = 1", "SELECT 2147483648::int", "SELECT $1", "DROP TABLE IF EXISTS a.b.c.d"]
+    wanted = ["42601", "42703", "22P02", "22012", "42P01", "2201W", "42P01", "42704", "22003", "08P01", "42601"]
+    each i from 0..cases.len
+        when postgres.query(n, db, cases[i], [])
+            Pass(r) => return Fail(bad(f"`{cases[i]}` should fail"))
+            Fail(e) => want(postgres.sqlstate(e) == wanted[i], f"`{cases[i]}`: wanted {wanted[i]}, got {txt(e)}")?
+        end
+    end
+    postgres.close(n, db)
+    Pass("sqlstates ok")
+end
+
+// a slow statement and a short wait: a timeout, then the connection is dead and says so
+rule timeout(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
+    port = a.port
+    o = postgres.with_tls(postgres.with_password(postgres.options(a.user, a.database), a.password), postgres.TlsOff)
+    db = postgres.connect(n, rng, a.host, port, postgres.with_timeout(o, 300))?
+    when postgres.query(n, db, "SELECT pg_sleep(3)", [])
+        Pass(r) => return Fail(bad("pg_sleep(3) should time out in 300 ms"))
+        Fail(e) =>
+            when e
+                postgres.PgTimeout(w) => want(true, "")?
+                _ => return Fail(bad(f"wanted a timeout, got {txt(e)}"))
+            end
+    end
+    when postgres.query(n, db, "SELECT 1", [])
+        Pass(r) => return Fail(bad("a timed out connection must not be used again"))
+        Fail(e) => return Pass(f"timeout ok, then {txt(e)}")
+    end
+end
+
+// limits: a result over max_rows and a message over max_message are typed errors and close the connection
+rule limits(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
+    port = a.port
+    o = postgres.with_tls(postgres.with_password(postgres.options(a.user, a.database), a.password), postgres.TlsOff)
+    db = postgres.connect(n, rng, a.host, port, postgres.with_limits(o, 67108864, 10))?
+    when postgres.query(n, db, "SELECT g FROM generate_series(1, 11) g", [])
+        Pass(r) => return Fail(bad("11 rows over a limit of 10"))
+        Fail(e) =>
+            when e
+                postgres.PgTooBig(w) => want(true, "")?
+                _ => return Fail(bad(f"wanted PgTooBig, got {txt(e)}"))
+            end
+    end
+    db2 = postgres.connect(n, rng, a.host, port, postgres.with_limits(o, 1000, 100))?
+    when postgres.query(n, db2, "SELECT repeat('x', 5000) AS big", [])
+        Pass(r) => return Fail(bad("a 5000 byte value over a limit of 1000"))
+        Fail(e) =>
+            when e
+                postgres.PgTooBig(w) => want(true, "")?
+                _ => return Fail(bad(f"wanted PgTooBig, got {txt(e)}"))
+            end
+    end
+    Pass("limits ok")
+end
+
+// the server ends the session from outside: the next call reports the closed connection
+rule killed(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
+    db = open(n, rng, a)?
+    port = a.port
+    admin = postgres.connect(n, rng, a.host, port, postgres.with_tls(postgres.options("postgres", "postgres"), postgres.TlsOff))?
+    _ = postgres.query(n, admin, "SELECT pg_terminate_backend($1::int)", [postgres.PgInt(db.pid)])?
+    when postgres.query(n, db, "SELECT 1", [])
+        Pass(r) => return Fail(bad("the backend was terminated"))
+        Fail(e) =>
+            when e
+                postgres.PgServer(f) => want(f.code == "57P01", f"wanted 57P01, got {f.code}")?
+                postgres.PgClosed(w) => want(true, "")?
+                _ => return Fail(bad(f"wanted a closed connection, got {txt(e)}"))
+            end
+    end
+    postgres.close(n, admin)
+    Pass("killed ok")
+end
+
+// the connection facts and several round trips in a row
+rule many_calls(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
+    db = open(n, rng, a)?
+    total = 0
+    each i from 0..500
+        r = postgres.query_one(n, db, "SELECT $1::int8 + 1 AS v", [postgres.PgInt(i)])?.or(postgres.Row([], []))
+        total += postgres.get_int(r, "v").or(0)
+    end
+    want(total == 125250, f"total {total}")?
+    ver = postgres.parameter(db, "server_version").or("")
+    want(ver != "", "server_version")?
+    postgres.close(n, db)
+    Pass(f"500 round trips ok on PostgreSQL {ver}")
+end
+
+// the first message of a TLS-required connect to a server without TLS: PgTls
+rule tls_refused(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
+    when postgres.connect(n, rng, a.host, a.port, postgres.with_password(postgres.options(a.user, a.database), a.password))
+        Pass(db) => return Fail(bad("TlsRequire against a server without TLS must fail"))
+        Fail(e) =>
+            when e
+                postgres.PgTls(w) => return Pass(f"refused: {w}")
+                _ => return Fail(bad(f"wanted PgTls, got {txt(e)}"))
+            end
+    end
+end
+
+// TLS: the connection must come up (a[6] says how the certificate is checked) or fail with PgTls
+rule tls_up(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
+    db = open(n, rng, a)?
+    r = postgres.query_one(n, db, "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()", [])?.or(postgres.Row([], []))
+    want(postgres.get_bool(r, "ssl") == Hold(true), "the session is encrypted")?
+    big = postgres.query(n, db, "SELECT g, repeat('y', 100) AS pad FROM generate_series(1, 20000) g", [])?
+    want(big.len == 20000, "20000 rows over TLS")?
+    postgres.close(n, db)
+    Pass("tls ok")
+end
+
+rule tls_bad(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
+    when open(n, rng, a)
+        Pass(db) => return Fail(bad("the certificate must be refused"))
+        Fail(e) =>
+            when e
+                postgres.PgTls(w) => return Pass(f"refused: {w}")
+                _ => return Fail(bad(f"wanted PgTls, got {txt(e)}"))
+            end
+    end
+end
+
+rule dispatch(n net.Net, name Text, rng rand.Source, a Env) Text fails postgres.Error
+    if name == "login" or name == "login_real"
+        return rec_login(n, rng, a)
+    else if name == "login_fail"
+        return rec_login_fail(n, rng, a)
+    else if name == "types"
+        return rec_types(n, rng, a)
+    else if name == "params"
+        return rec_params(n, rng, a)
+    else if name == "errors"
+        return rec_errors(n, rng, a)
+    else if name == "tx"
+        return rec_tx(n, rng, a)
+    else if name == "script"
+        return rec_script(n, rng, a)
+    else if name == "misc"
+        return rec_misc(n, rng, a)
+    else if name == "big_rows"
+        return big_rows(n, rng, a)
+    else if name == "big_values"
+        return big_values(n, rng, a)
+    else if name == "sqlstates"
+        return sqlstates(n, rng, a)
+    else if name == "timeout"
+        return timeout(n, rng, a)
+    else if name == "limits"
+        return limits(n, rng, a)
+    else if name == "killed"
+        return killed(n, rng, a)
+    else if name == "many_calls"
+        return many_calls(n, rng, a)
+    else if name == "tls_refused"
+        return tls_refused(n, rng, a)
+    else if name == "tls_up"
+        return tls_up(n, rng, a)
+    else if name == "tls_bad"
+        return tls_bad(n, rng, a)
+    end
+    Fail(bad(f"unknown scenario {name}"))
+end
+
+rule main(sys) fails Text
+    a = sys.args
+    if a.len < 8
+        return Fail("usage: real_pg <scenario> <host> <port> <user> <password> <tls: off|prefer|require> <roots pem file | - | insecure> <database> [sqlstate]")
+    end
+    name = a[0]
+    pem = Bytes("")
+    if a[6] != "-" and a[6] != "insecure"
+        pem = sys.files.read_bytes(a[6]).or(Bytes(""))
+    end
+    extra = ""
+    if a.len > 8
+        extra = a[8]
+    end
+    env = Env(a[1], Int(a[2]).or(0), a[3], a[4], a[5], a[6], pem, a[7], extra)
+    rng = rand.fake(7)
+    if name.ends_with("_real")
+        rng = sys.random
+    end
+    when dispatch(sys.net, name, rng, env)
+        Fail(e) => return Fail(f"FAIL {name}: {postgres.error_text(e)}")
+        Pass(out) => sys.print(f"PASS {name}: {out}")
+    end
+end

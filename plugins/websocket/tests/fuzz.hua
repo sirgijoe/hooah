@@ -1,0 +1,323 @@
+// websocket plugin tests, part 4: fuzzing. Random and mutated frames go through parse_frame, and random bytes go through a whole server
+// connection; every input must end in a frame, "need more", a typed error or a message, never a hang or a crash, and what is accepted must
+// respect the limits. A valid message written by encode_frame must read back unchanged. Run:
+//   HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/websocket/tests/fuzz.hua
+use websocket
+
+rule _bytes(r rand.Source, n Int, hi Int) Bytes
+    xs = [Int]()
+    each i from 0..n
+        xs.add(r.int(0, hi))
+    end
+    Bytes(xs).or(Bytes(""))
+end
+
+// the bytes of a frame header that looks plausible: fin/rsv/opcode, mask bit and a length of every form
+rule _plausible(r rand.Source) Bytes
+    first = [129, 130, 129, 136, 137, 138, 1, 0, 2, 130, 192, 131, 143, 8, 9, 10][r.int(0, 15)]
+    ln = [0, 1, 5, 124, 125, 126, 127, 128, 255][r.int(0, 8)]
+    xs = [first, ln]
+    each i from 0..r.int(0, 12)
+        xs.add(r.int(0, 255))
+    end
+    Bytes(xs).or(Bytes(""))
+end
+
+// feed `buf` to the parser until it stops; "ok n" (n frames) or a description of what broke
+rule consume(buf Bytes, server Bool, max Int) Text
+    b = buf
+    frames = 0
+    steps = 0
+    while steps < 5000
+        steps += 1
+        when websocket.parse_frame(b, server, max)
+            Fail(e) => return f"ok {frames} err"
+            Pass(p) =>
+                when p
+                    websocket.FrameMore => return f"ok {frames} more"
+                    websocket.FrameGot(f, used) =>
+                        if used < 2 or used > b.len
+                            return "bad used"
+                        end
+                        if f.payload.len > max
+                            return "payload over the limit"
+                        end
+                        if f.opcode >= 8 and (f.payload.len > 125 or not f.fin)
+                            return "bad control frame"
+                        end
+                        frames += 1
+                        b = b[used..b.len]
+                end
+        end
+    end
+    "no end"
+end
+
+rule _ok(t Text) Bool
+    t.starts_with("ok ")
+end
+
+rule random_run(seed Int, rounds Int, server Bool) Bool
+    r = rand.fake(seed)
+    each i from 0..rounds
+        n = r.int(0, 40)
+        b = _bytes(r, n, 255)
+        if not _ok(consume(b, server, 20))
+            return false
+        end
+        h2 = _plausible(r)
+        n2 = r.int(0, 140)
+        b2 = h2.concat(_bytes(r, n2, 255))
+        if not _ok(consume(b2, server, 100))
+            return false
+        end
+        h3 = _plausible(r)
+        n3 = r.int(0, 30)
+        m3 = _bytes(r, n3, 255)
+        t3 = _plausible(r)
+        b3 = h3.concat(m3).concat(t3)
+        if not _ok(consume(b3, server, 1000))
+            return false
+        end
+    end
+    true
+end
+
+>> random_run(1, 400, true)
+>> random_run(2, 400, false)
+>> random_run(3, 400, true)
+>> random_run(4, 400, false)
+>> random_run(99, 800, true)
+>> random_run(1234, 800, false)
+
+// valid frames, then damaged: a flipped byte, a cut, junk appended, a doubled frame
+rule mutate(r rand.Source, f Bytes) Bytes
+    kind = r.int(0, 4)
+    if f.len == 0
+        return f
+    end
+    if kind == 0
+        at = r.int(0, f.len - 1)
+        xs = f.to_list
+        xs[at] = r.int(0, 255)
+        return Bytes(xs).or(f)
+    end
+    if kind == 1
+        return f[0..r.int(0, f.len - 1)]
+    end
+    if kind == 2
+        n = r.int(1, 20)
+        return f.concat(_bytes(r, n, 255))
+    end
+    if kind == 3
+        return f.concat(f)
+    end
+    at = r.int(0, f.len - 1)
+    xs = f.to_list
+    xs[at] = (xs[at] + 128) % 256
+    Bytes(xs).or(f)
+end
+
+rule mutated_run(seed Int, rounds Int, server Bool) Bool
+    r = rand.fake(seed)
+    each i from 0..rounds
+        ops = [1, 2, 8, 9, 10, 0]
+        op = ops[r.int(0, 5)]
+        len = [0, 1, 7, 125, 126, 300, 2000][r.int(0, 6)]
+        if op >= 8 and len > 125
+            len = 125
+        end
+        key = Bytes("")
+        if server
+            key = _bytes(r, 4, 255)
+        end
+        f = websocket.encode_frame(op, r.int(0, 1) == 1, _bytes(r, len, 255), key).or(Bytes(""))
+        m = mutate(r, f)
+        if not _ok(consume(m, server, 1000))
+            return false
+        end
+        m1 = mutate(r, f)
+        m2 = mutate(r, m1)
+        if not _ok(consume(m2, server, 100))
+            return false
+        end
+    end
+    true
+end
+
+>> mutated_run(1, 300, true)
+>> mutated_run(2, 300, false)
+>> mutated_run(3, 600, true)
+>> mutated_run(4, 600, false)
+
+// round trip: random payloads, opcodes and masks come back identical
+rule roundtrip(seed Int, rounds Int) Bool
+    r = rand.fake(seed)
+    each i from 0..rounds
+        len = [0, 1, 2, 124, 125, 126, 127, 255, 256, 1000, 65535, 65536][r.int(0, 11)]
+        op = [0, 1, 2][r.int(0, 2)]
+        payload = _bytes(r, len, 255)
+        fin = r.int(0, 1) == 1
+        masked = r.int(0, 1) == 1
+        key = Bytes("")
+        if masked
+            key = _bytes(r, 4, 255)
+        end
+        f = websocket.encode_frame(op, fin, payload, key).or(Bytes(""))
+        when websocket.parse_frame(f.concat(Bytes("tail")), masked, 100000)
+            Fail(e) => return false
+            Pass(p) =>
+                when p
+                    websocket.FrameMore => return false
+                    websocket.FrameGot(g, used) =>
+                        if g.payload != payload or g.opcode != op or g.fin != fin or used != f.len
+                            return false
+                        end
+                end
+        end
+    end
+    true
+end
+
+>> roundtrip(1, 60)
+>> roundtrip(2, 60)
+>> roundtrip(3, 60)
+
+// masking twice is the identity, for random keys and lengths
+rule mask_twice(seed Int, rounds Int) Bool
+    r = rand.fake(seed)
+    each i from 0..rounds
+        pn = r.int(0, 300)
+        p = _bytes(r, pn, 255)
+        k = _bytes(r, 4, 255)
+        once = websocket.apply_mask(p, k).or(Bytes(""))
+        twice = websocket.apply_mask(once, k).or(Bytes("x"))
+        if twice != p or once.len != p.len
+            return false
+        end
+    end
+    true
+end
+
+>> mask_twice(1, 200)
+>> mask_twice(2, 200)
+
+// ---- whole connections: random bytes from a peer into recv; each ends in an event, an error or NoMessage
+data Pair
+    n net.Net
+    c websocket.Conn
+    s websocket.Conn
+end
+
+rule _spare() websocket.Conn
+    websocket.server_over(websocket.plain_link(0), websocket.default_config())
+end
+
+rule pair(cfg websocket.Config) Pair
+    n = net.fake()
+    l = n.listen("0.0.0.0:80").or(0)
+    c = websocket.start_client(n, rand.fake(7), "ws://example.test/chat", cfg).or(_spare())
+    s = websocket.start_server(n, l, cfg, 0).or(_spare())
+    s = websocket.advance(n, s, 0).or(s)
+    c = websocket.advance(n, c, 0).or(c)
+    Pair(n, c, s)
+end
+
+// 0 = ended in a message or NoMessage, 1 = typed error; the loop reads until the connection is done, a failure or nothing more
+rule drain(n net.Net, s websocket.Conn) Int
+    cur = s
+    steps = 0
+    while steps < 200
+        steps += 1
+        when websocket.recv(n, cur, 0)
+            Fail(e) => return 1
+            Pass(r) =>
+                when r.event
+                    websocket.NoMessage => return 0
+                    websocket.CloseFrame(code, why) => return 0
+                    _ => cur = r.conn
+                end
+        end
+    end
+    2
+end
+
+rule conn_fuzz(seed Int, rounds Int, as_server Bool) Bool
+    r = rand.fake(seed)
+    cfg = websocket.with_limits(websocket.default_config(), 400, 300)
+    each i from 0..rounds
+        p = pair(cfg)
+        h = _plausible(r)
+        bn = r.int(0, 200)
+        b = h.concat(_bytes(r, bn, 255))
+        if r.int(0, 3) == 0
+            bn2 = r.int(0, 300)
+            b = _bytes(r, bn2, 255)
+        end
+        target = p.s
+        writer = p.c.link.id
+        if not as_server
+            target = p.c
+            writer = p.s.link.id
+        end
+        _ = p.n.write(writer, b)
+        if drain(p.n, target) == 2
+            return false
+        end
+    end
+    true
+end
+
+>> conn_fuzz(1, 120, true)
+>> conn_fuzz(2, 120, false)
+>> conn_fuzz(3, 120, true)
+>> conn_fuzz(77, 200, true)
+
+// a peer that sends valid but hostile sequences of messages: every one resolves
+rule seq_fuzz(seed Int, rounds Int) Bool
+    r = rand.fake(seed)
+    cfg = websocket.with_limits(websocket.default_config(), 500, 500)
+    each i from 0..rounds
+        p = pair(cfg)
+        each j from 0..r.int(1, 6)
+            op = [0, 1, 2, 8, 9, 10, 3][r.int(0, 6)]
+            len = r.int(0, 130)
+            f = websocket.encode_frame(op, r.int(0, 1) == 1, _bytes(r, len, 255), _bytes(r, 4, 255)).or(Bytes(""))
+            _ = p.n.write(p.c.link.id, f)
+        end
+        if drain(p.n, p.s) == 2
+            return false
+        end
+    end
+    true
+end
+
+>> seq_fuzz(1, 150)
+>> seq_fuzz(2, 150)
+>> seq_fuzz(3, 300)
+
+// the handshake parser on random request and response text
+rule hs_fuzz(seed Int, rounds Int) Bool
+    r = rand.fake(seed)
+    pieces = ["GET / HTTP/1.1", "Host: x", "Upgrade: websocket", "Connection: Upgrade", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version: 13", "HTTP/1.1 101 Switching Protocols", "Sec-WebSocket-Accept: abc", "", ":", "a:b", "X: é", "Origin: o"]
+    each i from 0..rounds
+        n = net.fake()
+        l = n.listen("0.0.0.0:80").or(0)
+        cl = n.connect("h:80", 0).or(0)
+        lines = [Text]()
+        each j from 0..r.int(0, 8)
+            lines.add(pieces[r.int(0, 12)])
+        end
+        text = lines.join("\r\n") + "\r\n\r\n"
+        _ = n.write(cl, Bytes(text))
+        s = websocket.start_server(n, l, websocket.default_config(), 0).or(_spare())
+        when websocket.advance(n, s, 0)
+            Fail(e) => cl = cl
+            Pass(c) => cl = cl
+        end
+    end
+    true
+end
+
+>> hs_fuzz(1, 200)
+>> hs_fuzz(2, 200)

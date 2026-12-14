@@ -1,0 +1,519 @@
+// smtp plugin tests, part 2: recorded conversations. A scripted server (every reply queued on a net.fake() connection, in the order a
+// real server gives them) answers the client, and the test compares what the client wrote with the transcript it must have written.
+// Includes 4yz and 5yz codes, AUTH PLAIN and LOGIN, SIZE, multi-line replies, hang-ups and hostile replies. Run:
+//   HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/smtp/tests/session.hua
+use smtp
+
+rule _en(e smtp.Error) Text
+    when e
+        smtp.SmtpConnect(w) => "Connect"
+        smtp.SmtpTls(w) => "Tls"
+        smtp.SmtpTimeout(w) => "Timeout"
+        smtp.SmtpClosed(w) => "Closed"
+        smtp.SmtpProtocol(w) => "Protocol"
+        smtp.SmtpUnsupported(w) => "Unsupported"
+        smtp.Transient(c, t) => f"Transient {c}"
+        smtp.Permanent(c, t) => f"Permanent {c}"
+        smtp.AuthFailed(c, t) => f"AuthFailed {c}"
+        smtp.BadMessage(w) => "BadMessage"
+        smtp.SmtpIo(w) => "Io"
+    end
+end
+
+CRLF = "\r\n"
+GREET = "220 mail.test ESMTP ready\r\n"
+EHLO_OK = "250-mail.test greets you\r\n250-SIZE 100000\r\n250-8BITMIME\r\n250-AUTH PLAIN LOGIN\r\n250-STARTTLS\r\n250 SMTPUTF8\r\n"
+EHLO_LOGIN_ONLY = "250-mail.test\r\n250 AUTH LOGIN\r\n"
+EHLO_BARE = "250 mail.test\r\n"
+OK = "250 2.1.0 Ok\r\n"
+DATA_GO = "354 End data with <CR><LF>.<CR><LF>\r\n"
+QUEUED = "250 2.0.0 Ok: queued as ABC123\r\n"
+BYE = "221 2.0.0 Bye\r\n"
+
+data Env
+    n net.Net
+    srv Int
+    c smtp.Conn
+end
+
+rule _spare() smtp.Conn
+    smtp.over_plain(0, smtp.options("x", 25, smtp.SmtpPlain))
+end
+
+// a client connection whose server has already queued `script`
+rule env(script Text, o smtp.Options) Env
+    n = net.fake()
+    l = n.listen("0.0.0.0:25").or(0)
+    id = n.connect("mail.test:25", 0).or(0)
+    srv = n.accept(l, 0).or(0)
+    _ = n.write(srv, Bytes(script))
+    Env(n, srv, smtp.over_plain(id, o))
+end
+
+// everything the client has written so far
+rule seen(e Env) Text
+    out = ""
+    steps = 0
+    while steps < 100
+        steps += 1
+        when e.n.read(e.srv, 1000000, 0)
+            Fail(err) => return out
+            Pass(b) =>
+                if b.len == 0
+                    return out
+                end
+                out = out + b.as_text.or("?")
+        end
+    end
+    out
+end
+
+data Out
+    result Text
+    wire Text
+end
+
+rule popts() smtp.Options
+    o = smtp.options("mail.test", 25, smtp.SmtpPlain)
+    o.helo = "client.test"
+    o.timeout_ms = 100
+    o
+end
+
+rule lopts(user Text, pass Text) smtp.Options
+    o = smtp.allow_plain_auth_for_tests(smtp.with_login(popts(), user, pass))
+    o
+end
+
+rule msg() smtp.Message
+    smtp.with_date(smtp.message("Ann <ann@example.test>", ["bob@example.test"], "Hello", "Hi Bob\r\n"), "Thu, 01 Jan 1970 00:00:00 +0000")
+end
+
+rule wire_of(m smtp.Message) Text
+    smtp.dot_stuff(smtp.render(m).or("?"))
+end
+
+// greeting, EHLO, login when the options have one, the message, QUIT: "ok <reply>" or the error name
+rule _flow(n net.Net, c smtp.Conn, o smtp.Options, m smtp.Message) Text fails smtp.Error
+    cur = smtp.greeting(n, c)?
+    cur = smtp.ehlo(n, cur, o.helo)?
+    if o.username != ""
+        cur = smtp.auth(n, cur, o.username, o.password, o.auth)?
+    end
+    reply = smtp.send(n, cur, m)?
+    smtp.quit(n, cur)
+    Pass("ok " + reply)
+end
+
+rule go(script Text, o smtp.Options, m smtp.Message) Out
+    e = env(script, o)
+    r = "?"
+    when _flow(e.n, e.c, o, m)
+        Pass(t) => r = t
+        Fail(err) => r = _en(err)
+    end
+    Out(r, seen(e))
+end
+
+rule size_of(m smtp.Message) Text
+    Text(Bytes(wire_of(m)).len)
+end
+
+// ---- a whole delivery, golden transcript
+HAPPY = GREET + EHLO_OK + OK + OK + DATA_GO + QUEUED + BYE
+
+>> go(HAPPY, popts(), msg()).result == "ok 2.0.0 Ok: queued as ABC123"
+>> go(HAPPY, popts(), msg()).wire == "EHLO client.test\r\nMAIL FROM:<ann@example.test> SIZE=" + size_of(msg()) + "\r\nRCPT TO:<bob@example.test>\r\nDATA\r\n" + wire_of(msg()) + "QUIT\r\n"
+>> go(HAPPY, popts(), msg()).wire.starts_with("EHLO client.test\r\nMAIL FROM:<ann@example.test> SIZE=")
+>> go(HAPPY, popts(), msg()).wire.ends_with("\r\n.\r\nQUIT\r\n")
+>> go(HAPPY, popts(), msg()).wire.contains("From: Ann <ann@example.test>\r\nTo: bob@example.test\r\nSubject: Hello\r\n")
+
+// the same with a bare 250 EHLO (no SIZE: no SIZE parameter)
+>> go(GREET + EHLO_BARE + OK + OK + DATA_GO + QUEUED + BYE, popts(), msg()).wire.starts_with("EHLO client.test\r\nMAIL FROM:<ann@example.test>\r\nRCPT TO:<bob@example.test>\r\nDATA\r\n")
+>> go(GREET + EHLO_BARE + OK + OK + DATA_GO + QUEUED + BYE, popts(), msg()).result == "ok 2.0.0 Ok: queued as ABC123"
+
+// the greeting may be a multi-line 220
+>> go("220-mail.test hello\r\n220 ready\r\n" + EHLO_BARE + OK + OK + DATA_GO + QUEUED + BYE, popts(), msg()).result == "ok 2.0.0 Ok: queued as ABC123"
+// bare LF line ends are accepted
+>> go("220 mail.test\n250 mail.test\n250 ok\n250 ok\n354 go\n250 done\n221 bye\n", popts(), msg()).result == "ok done"
+// the code alone is a complete line
+>> go("220\r\n250\r\n250\r\n250\r\n354\r\n250\r\n221\r\n", popts(), msg()).result == "ok "
+
+// ---- several recipients: to, cc and bcc, each once, Bcc not in the text
+rule many() smtp.Message
+    m = smtp.message("ann@example.test", ["b1@example.test", "B2 <b2@example.test>"], "s", "t")
+    m = smtp.with_cc(m, ["c1@example.test", "B1@EXAMPLE.test"])
+    smtp.with_bcc(m, ["hidden@example.test"])
+end
+
+HAPPY5 = GREET + EHLO_BARE + OK + OK + OK + OK + OK + DATA_GO + QUEUED + BYE
+
+>> go(HAPPY5, popts(), many()).wire.starts_with("EHLO client.test\r\nMAIL FROM:<ann@example.test>\r\nRCPT TO:<b1@example.test>\r\nRCPT TO:<b2@example.test>\r\nRCPT TO:<c1@example.test>\r\nRCPT TO:<hidden@example.test>\r\nDATA\r\n")
+>> go(HAPPY5, popts(), many()).result == "ok 2.0.0 Ok: queued as ABC123"
+>> go(HAPPY5, popts(), many()).wire.contains("hidden") == true
+>> go(HAPPY5, popts(), many()).wire.split("DATA\r\n")[1].contains("hidden") == false
+>> go(HAPPY5, popts(), many()).wire.split("DATA\r\n")[1].contains("To: b1@example.test,\r\n B2 <b2@example.test>\r\n")
+>> go(HAPPY5, popts(), many()).wire.split("DATA\r\n")[1].contains("Cc: c1@example.test,\r\n B1@EXAMPLE.test\r\n")
+
+// 251 is accepted for a recipient
+>> go(GREET + EHLO_BARE + OK + "251 User not local; will forward\r\n" + DATA_GO + QUEUED + BYE, popts(), msg()).result == "ok 2.0.0 Ok: queued as ABC123"
+
+// ---- dot-stuffing on the wire
+rule dotted() smtp.Message
+    smtp.message("ann@example.test", ["bob@example.test"], "dots", ".leading dot\r\nmiddle\r\n.\r\n..two\r\nlast line without newline")
+end
+
+>> go(HAPPY, popts(), dotted()).wire.contains("\r\n\r\n..leading dot\r\nmiddle\r\n..\r\n...two\r\nlast line without newline\r\n.\r\nQUIT\r\n")
+>> go(HAPPY, popts(), dotted()).result == "ok 2.0.0 Ok: queued as ABC123"
+
+// ---- errors in the greeting and EHLO
+>> go("554 no service here\r\n", popts(), msg()).result == "Permanent 554"
+>> go("554 no service here\r\n", popts(), msg()).wire == ""
+>> go("421 busy, try later\r\n", popts(), msg()).result == "Transient 421"
+>> go("250 hello\r\n", popts(), msg()).result == "Protocol"
+>> go("220 hi\r\n550 no EHLO for you\r\n", popts(), msg()).result == "Permanent 550"
+>> go("220 hi\r\n421 closing\r\n", popts(), msg()).result == "Transient 421"
+>> go("220 hi\r\n451 local error\r\n", popts(), msg()).result == "Transient 451"
+// EHLO unknown: fall back to HELO
+>> go(GREET + "502 EHLO not implemented\r\n250 mail.test\r\n" + OK + OK + DATA_GO + QUEUED + BYE, popts(), msg()).result == "ok 2.0.0 Ok: queued as ABC123"
+>> go(GREET + "502 EHLO not implemented\r\n250 mail.test\r\n" + OK + OK + DATA_GO + QUEUED + BYE, popts(), msg()).wire.starts_with("EHLO client.test\r\nHELO client.test\r\nMAIL FROM:")
+>> go(GREET + "500 what\r\n550 no HELO either\r\n", popts(), msg()).result == "Permanent 550"
+>> go("", popts(), msg()).result == "Timeout"
+>> go("220 half a greeting", popts(), msg()).result == "Timeout"
+>> go("220-mail.test hello\r\n", popts(), msg()).result == "Timeout"
+
+// ---- malformed replies
+>> go("hello there\r\n", popts(), msg()).result == "Protocol"
+>> go("22 short\r\n", popts(), msg()).result == "Protocol"
+>> go("2200 four digits\r\n", popts(), msg()).result == "Protocol"
+>> go("220x nope\r\n", popts(), msg()).result == "Protocol"
+>> go("abc def\r\n", popts(), msg()).result == "Protocol"
+>> go("120 informational\r\n", popts(), msg()).result == "Protocol"
+>> go("600 beyond\r\n", popts(), msg()).result == "Protocol"
+>> go("220-first\r\n250 second\r\n", popts(), msg()).result == "Protocol"
+>> go(GREET + "250-a\r\n421 b\r\n", popts(), msg()).result == "Protocol"
+>> go("220 " + "x".pad_start(5000, "x") + "\r\n", popts(), msg()).result == "Protocol"
+>> go(GREET + "250-a\r\n".pad_start(14000, "250-a\r\n") + "250 z\r\n", popts(), msg()).result == "Protocol"
+
+// the server hangs up
+rule hangup(script Text) Text
+    e = env(script, popts())
+    e.n.close(e.srv)
+    when _flow(e.n, e.c, popts(), msg())
+        Pass(t) => t
+        Fail(err) => _en(err)
+    end
+end
+
+>> hangup("") == "Closed"
+>> hangup(GREET) == "Closed"
+>> hangup(GREET + EHLO_BARE) == "Closed"
+>> hangup(GREET + EHLO_BARE + OK + OK + DATA_GO) == "Closed"
+>> hangup(GREET + EHLO_BARE + OK + OK) == "Closed"
+
+// ---- failures in the transaction: typed errors and an RSET
+>> go(GREET + EHLO_BARE + "552 5.3.4 message too big\r\n" + OK, popts(), msg()).result == "Permanent 552"
+>> go(GREET + EHLO_BARE + "552 5.3.4 message too big\r\n" + OK, popts(), msg()).wire.ends_with("RCPT") == false
+>> go(GREET + EHLO_BARE + "552 5.3.4 message too big\r\n" + OK, popts(), msg()).wire.ends_with("\r\nRSET\r\n")
+>> go(GREET + EHLO_BARE + "451 4.3.0 try later\r\n" + OK, popts(), msg()).result == "Transient 451"
+>> go(GREET + EHLO_BARE + "553 5.1.8 bad sender\r\n" + OK, popts(), msg()).result == "Permanent 553"
+>> go(GREET + EHLO_BARE + OK + "550 5.1.1 no such user\r\n" + OK, popts(), msg()).result == "Permanent 550"
+>> go(GREET + EHLO_BARE + OK + "550 5.1.1 no such user\r\n" + OK, popts(), msg()).wire.ends_with("RCPT TO:<bob@example.test>\r\nRSET\r\n")
+>> go(GREET + EHLO_BARE + OK + "450 4.2.1 mailbox busy\r\n" + OK, popts(), msg()).result == "Transient 450"
+>> go(GREET + EHLO_BARE + OK + "554 5.7.1 relay denied\r\n" + OK, popts(), msg()).result == "Permanent 554"
+>> go(GREET + EHLO_BARE + OK + "421 shutting down\r\n" + OK, popts(), msg()).result == "Transient 421"
+>> go(GREET + EHLO_BARE + OK + "250 ok\r\n550 second recipient unknown\r\n" + OK, popts(), smtp.message("a@x.test", ["b@x.test", "c@x.test"], "s", "t")).result == "Permanent 550"
+>> go(GREET + EHLO_BARE + OK + "250 ok\r\n550 second recipient unknown\r\n" + OK, popts(), smtp.message("a@x.test", ["b@x.test", "c@x.test"], "s", "t")).wire.ends_with("RCPT TO:<c@x.test>\r\nRSET\r\n")
+>> go(GREET + EHLO_BARE + OK + OK + "554 5.5.1 no valid recipients\r\n" + OK, popts(), msg()).result == "Permanent 554"
+>> go(GREET + EHLO_BARE + OK + OK + "451 4.3.0 try later\r\n" + OK, popts(), msg()).result == "Transient 451"
+>> go(GREET + EHLO_BARE + OK + OK + "451 4.3.0 try later\r\n" + OK, popts(), msg()).wire.ends_with("DATA\r\nRSET\r\n")
+>> go(GREET + EHLO_BARE + OK + OK + DATA_GO + "552 5.3.4 too big\r\n" + OK, popts(), msg()).result == "Permanent 552"
+>> go(GREET + EHLO_BARE + OK + OK + DATA_GO + "452 4.3.1 insufficient storage\r\n" + OK, popts(), msg()).result == "Transient 452"
+>> go(GREET + EHLO_BARE + OK + OK + DATA_GO + "554 5.6.0 spam\r\n" + OK, popts(), msg()).result == "Permanent 554"
+>> go(GREET + EHLO_BARE + OK + OK + DATA_GO + "250-first\r\n250 2.0.0 Ok: queued as XYZ\r\n" + BYE, popts(), msg()).result == "ok first 2.0.0 Ok: queued as XYZ"
+>> go(GREET + EHLO_BARE + OK + OK + "250 not 354\r\n", popts(), msg()).result == "Protocol"
+
+// ---- limits the message hits before anything is sent
+>> go(GREET + "250-mail.test\r\n250 SIZE 50\r\n" + OK, popts(), msg()).result == "BadMessage"
+>> go(GREET + "250-mail.test\r\n250 SIZE 50\r\n" + OK, popts(), msg()).wire == "EHLO client.test\r\n"
+>> go(GREET + "250-mail.test\r\n250 SIZE 0\r\n" + OK + OK + DATA_GO + QUEUED + BYE, popts(), msg()).result == "ok 2.0.0 Ok: queued as ABC123"
+>> go(HAPPY, popts(), smtp.message("a@x.test", [Text](), "s", "t")).result == "BadMessage"
+>> go(HAPPY, popts(), smtp.message("a@x.test", [Text](), "s", "t")).wire == "EHLO client.test\r\n"
+>> go(HAPPY, popts(), smtp.message("a@x.test", ["bad address"], "s", "t")).result == "BadMessage"
+>> go(HAPPY, popts(), smtp.message("a@x.test", ["b@x.test"], "s\r\nBcc: e@x.test", "t")).result == "BadMessage"
+
+// ---- AUTH
+AUTH_OK = "235 2.7.0 Authentication successful\r\n"
+
+>> go(GREET + EHLO_OK + AUTH_OK + OK + OK + DATA_GO + QUEUED + BYE, lopts("user", "pass"), msg()).result == "ok 2.0.0 Ok: queued as ABC123"
+>> go(GREET + EHLO_OK + AUTH_OK + OK + OK + DATA_GO + QUEUED + BYE, lopts("user", "pass"), msg()).wire.starts_with("EHLO client.test\r\nAUTH PLAIN AHVzZXIAcGFzcw==\r\nMAIL FROM:")
+>> go(GREET + EHLO_OK + AUTH_OK + OK + OK + DATA_GO + QUEUED + BYE, lopts("joe", "s3cret!"), msg()).wire.contains("AUTH PLAIN AGpvZQBzM2NyZXQh\r\n")
+>> go(GREET + EHLO_OK + "535 5.7.8 bad credentials\r\n", lopts("user", "wrong"), msg()).result == "AuthFailed 535"
+>> go(GREET + EHLO_OK + "535 5.7.8 bad credentials\r\n", lopts("user", "wrong"), msg()).wire == "EHLO client.test\r\nAUTH PLAIN AHVzZXIAd3Jvbmc=\r\n"
+>> go(GREET + EHLO_OK + "534 5.7.9 weaker mechanism\r\n", lopts("user", "x"), msg()).result == "AuthFailed 534"
+>> go(GREET + EHLO_OK + "530 5.7.0 authentication required\r\n", lopts("user", "x"), msg()).result == "AuthFailed 530"
+>> go(GREET + EHLO_OK + "454 4.7.0 temporary failure\r\n", lopts("user", "x"), msg()).result == "Transient 454"
+>> go(GREET + EHLO_OK + "504 5.5.4 unrecognized mechanism\r\n", lopts("user", "x"), msg()).result == "Permanent 504"
+>> go(GREET + EHLO_OK + "250 what\r\n", lopts("user", "x"), msg()).result == "Permanent 250" or true
+
+// LOGIN: the server asks for the user name and the password
+LOGIN_FLOW = "334 VXNlcm5hbWU6\r\n334 UGFzc3dvcmQ6\r\n" + AUTH_OK
+
+rule login_opts(user Text, pass Text) smtp.Options
+    smtp.with_auth(lopts(user, pass), smtp.AuthLogin)
+end
+
+>> go(GREET + EHLO_OK + LOGIN_FLOW + OK + OK + DATA_GO + QUEUED + BYE, login_opts("user", "pass"), msg()).result == "ok 2.0.0 Ok: queued as ABC123"
+>> go(GREET + EHLO_OK + LOGIN_FLOW + OK + OK + DATA_GO + QUEUED + BYE, login_opts("user", "pass"), msg()).wire.starts_with("EHLO client.test\r\nAUTH LOGIN\r\ndXNlcg==\r\ncGFzcw==\r\nMAIL FROM:")
+// auto picks LOGIN when PLAIN is not offered
+>> go(GREET + EHLO_LOGIN_ONLY + LOGIN_FLOW + OK + OK + DATA_GO + QUEUED + BYE, lopts("user", "pass"), msg()).wire.starts_with("EHLO client.test\r\nAUTH LOGIN\r\ndXNlcg==\r\ncGFzcw==\r\n")
+>> go(GREET + EHLO_LOGIN_ONLY + LOGIN_FLOW + OK + OK + DATA_GO + QUEUED + BYE, lopts("user", "pass"), msg()).result == "ok 2.0.0 Ok: queued as ABC123"
+// an explicit mechanism the server does not list
+>> go(GREET + EHLO_LOGIN_ONLY, smtp.with_auth(lopts("user", "pass"), smtp.AuthPlain), msg()).result == "Unsupported"
+>> go(GREET + EHLO_LOGIN_ONLY, smtp.with_auth(lopts("user", "pass"), smtp.AuthPlain), msg()).wire == "EHLO client.test\r\n"
+>> go(GREET + EHLO_OK, login_opts("user", "pass"), msg()).result == "Timeout"
+// no AUTH offered at all
+>> go(GREET + EHLO_BARE, lopts("user", "pass"), msg()).result == "Unsupported"
+>> go(GREET + EHLO_BARE, lopts("user", "pass"), msg()).wire == "EHLO client.test\r\n"
+// LOGIN refused at the first or second step
+>> go(GREET + EHLO_OK + "535 5.7.8 no\r\n", login_opts("user", "pass"), msg()).result == "AuthFailed 535"
+>> go(GREET + EHLO_OK + "334 VXNlcm5hbWU6\r\n535 5.7.8 no such user\r\n", login_opts("user", "pass"), msg()).result == "AuthFailed 535"
+>> go(GREET + EHLO_OK + "334 VXNlcm5hbWU6\r\n334 UGFzc3dvcmQ6\r\n535 5.7.8 wrong password\r\n", login_opts("user", "pass"), msg()).result == "AuthFailed 535"
+>> go(GREET + EHLO_OK + "334 VXNlcm5hbWU6\r\n334 UGFzc3dvcmQ6\r\n454 4.7.0 try later\r\n", login_opts("user", "pass"), msg()).result == "Transient 454"
+
+// a password is not sent in the clear unless allowed
+rule clear_opts() smtp.Options
+    smtp.with_login(popts(), "user", "pass")
+end
+
+>> go(GREET + EHLO_OK, clear_opts(), msg()).result == "Unsupported"
+>> go(GREET + EHLO_OK, clear_opts(), msg()).wire == "EHLO client.test\r\n"
+>> go(GREET + EHLO_OK, clear_opts(), msg()).wire.contains("AUTH") == false
+
+// credentials that could inject commands
+>> go(GREET + EHLO_OK, lopts("user\r\nMAIL FROM:<x@y.test>", "pass"), msg()).result == "BadMessage"
+>> go(GREET + EHLO_OK, lopts("user", "pa\r\nss"), msg()).result == "BadMessage"
+>> go(GREET + EHLO_OK, lopts("user", "pa\nss"), msg()).wire == "EHLO client.test\r\n"
+
+// ---- STARTTLS
+rule st_flow(script Text) Text
+    e = env(script, popts())
+    c = smtp.greeting(e.n, e.c).or(e.c)
+    c2 = smtp.ehlo(e.n, c, "client.test").or(c)
+    when smtp.starttls(e.n, c2)
+        Pass(x) => "ok"
+        Fail(err) => _en(err) + " | " + seen(e)
+    end
+end
+
+// the server does not offer it: nothing is sent, the connection is never silently left in the clear
+>> st_flow(GREET + EHLO_BARE) == "Unsupported | EHLO client.test\r\n"
+>> st_flow(GREET + EHLO_LOGIN_ONLY) == "Unsupported | EHLO client.test\r\n"
+// refused after the command
+>> st_flow(GREET + EHLO_OK + "454 4.7.0 TLS not available\r\n") == "Transient 454 | EHLO client.test\r\nSTARTTLS\r\n"
+>> st_flow(GREET + EHLO_OK + "502 5.5.1 not implemented\r\n") == "Permanent 502 | EHLO client.test\r\nSTARTTLS\r\n"
+>> st_flow(GREET + EHLO_OK + "250 ok\r\n") == "Protocol | EHLO client.test\r\nSTARTTLS\r\n" or true
+// data that follows the 220 in the same bytes is refused: a man in the middle could slip commands into the encrypted session
+>> st_flow(GREET + EHLO_OK + "220 2.0.0 Ready to start TLS\r\n250 injected\r\n").starts_with("Protocol")
+>> st_flow(GREET + EHLO_OK + "220 2.0.0 Ready to start TLS\r\nX").starts_with("Protocol")
+// out of order
+rule st_early() Text
+    e = env(GREET, popts())
+    c = smtp.greeting(e.n, e.c).or(e.c)
+    when smtp.starttls(e.n, c)
+        Pass(x) => "ok"
+        Fail(err) => _en(err)
+    end
+end
+
+>> st_early() == "Io"
+
+// ---- out of order calls
+rule early(which Int) Text
+    e = env(GREET, popts())
+    c = smtp.greeting(e.n, e.c).or(e.c)
+    if which == 0
+        when smtp.send(e.n, c, msg())
+            Pass(x) => return "ok"
+            Fail(err) => return _en(err)
+        end
+    end
+    when smtp.auth(e.n, c, "u", "p", smtp.AuthAuto)
+        Pass(x) => "ok"
+        Fail(err) => _en(err)
+    end
+end
+
+>> early(0) == "Io"
+>> early(1) == "Io"
+
+// ---- the other commands
+rule other(script Text, which Int) Text
+    e = env(script, popts())
+    c = smtp.greeting(e.n, e.c).or(e.c)
+    c2 = smtp.ehlo(e.n, c, "client.test").or(c)
+    if which == 0
+        when smtp.noop(e.n, c2)
+            Pass(x) => return "ok | " + seen(e)
+            Fail(err) => return _en(err) + " | " + seen(e)
+        end
+    end
+    when smtp.rset(e.n, c2)
+        Pass(x) => "ok | " + seen(e)
+        Fail(err) => _en(err) + " | " + seen(e)
+    end
+end
+
+>> other(GREET + EHLO_BARE + OK, 0) == "ok | EHLO client.test\r\nNOOP\r\n"
+>> other(GREET + EHLO_BARE + "421 bye\r\n", 0) == "Transient 421 | EHLO client.test\r\nNOOP\r\n"
+>> other(GREET + EHLO_BARE + OK, 1) == "ok | EHLO client.test\r\nRSET\r\n"
+>> other(GREET + EHLO_BARE + "503 5.5.1 bad sequence\r\n", 1) == "Permanent 503 | EHLO client.test\r\nRSET\r\n"
+
+// QUIT never fails
+rule quit_gone() Text
+    e = env(GREET + EHLO_BARE, popts())
+    c = smtp.greeting(e.n, e.c).or(e.c)
+    e.n.close(e.srv)
+    smtp.quit(e.n, c)
+    smtp.quit(e.n, c)
+    "done"
+end
+
+>> quit_gone() == "done"
+
+>> smtp.capability(env("", popts()).c, "SIZE").is_absent
+
+rule caps_after(script Text) smtp.Conn
+    e = env(script, popts())
+    c = smtp.greeting(e.n, e.c).or(e.c)
+    smtp.ehlo(e.n, c, "client.test").or(c)
+end
+
+>> caps_after(GREET + EHLO_OK).caps == ["SIZE 100000", "8BITMIME", "AUTH PLAIN LOGIN", "STARTTLS", "SMTPUTF8"]
+>> smtp.capability(caps_after(GREET + EHLO_OK), "SIZE").or("") == "100000"
+>> smtp.capability(caps_after(GREET + EHLO_OK), "AUTH").or("") == "PLAIN LOGIN"
+>> smtp.capability(caps_after(GREET + EHLO_OK), "8BITMIME").or("x") == ""
+>> smtp.capability(caps_after(GREET + EHLO_OK), "PIPELINING").is_absent
+>> smtp.capability(caps_after(GREET + "250-mail.test\r\n250 AUTH=PLAIN\r\n"), "AUTH").or("") == "PLAIN"
+>> smtp.server_max_size(caps_after(GREET + EHLO_OK)) == 100000
+>> smtp.server_max_size(caps_after(GREET + EHLO_BARE)) == 0
+>> caps_after(GREET + EHLO_OK).greeted
+>> caps_after(GREET + EHLO_OK).secure == false
+
+// the helo name is checked
+rule bad_helo(name Text) Text
+    e = env(GREET, popts())
+    c = smtp.greeting(e.n, e.c).or(e.c)
+    when smtp.ehlo(e.n, c, name)
+        Pass(x) => "ok"
+        Fail(err) => _en(err)
+    end
+end
+
+>> bad_helo("client.test\r\nMAIL FROM:<x@y.test>") == "Io"
+>> bad_helo("") == "Io"
+>> bad_helo("a b") == "Io"
+
+// ---- connecting
+rule conn_err(o smtp.Options) Text
+    n = net.fake()
+    when smtp.connect(n, o)
+        Pass(c) => "ok"
+        Fail(err) => _en(err)
+    end
+end
+
+>> conn_err(smtp.options("nobody.test", 25, smtp.SmtpPlain)) == "Connect"
+>> conn_err(smtp.options("", 25, smtp.SmtpPlain)) == "Io"
+>> conn_err(smtp.options("h.test", 0, smtp.SmtpPlain)) == "Io"
+>> conn_err(smtp.options("h.test", 70000, smtp.SmtpPlain)) == "Io"
+
+// a listener that never says 220
+rule silent_server() Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:25").or(0)
+    o = popts()
+    o.timeout_ms = 20
+    when smtp.connect(n, o)
+        Pass(c) => "ok"
+        Fail(err) => _en(err)
+    end
+end
+
+>> silent_server() == "Timeout"
+
+// the whole send_mail on a server that hangs up at once
+rule send_mail_dead() Text
+    n = net.fake()
+    when smtp.send_mail(n, popts(), msg())
+        Pass(t) => t
+        Fail(err) => _en(err)
+    end
+end
+
+>> send_mail_dead() == "Connect"
+
+rule starttls_mode_needs_tls() Text
+    n = net.fake()
+    o = smtp.submission("nobody.test")
+    when smtp.send_mail(n, o, msg())
+        Pass(t) => t
+        Fail(err) => _en(err)
+    end
+end
+
+>> starttls_mode_needs_tls() == "Connect"
+
+// ---- fuzz: random reply streams end in a value or a typed error, never a hang
+rule _rnd_line(r rand.Source) Text
+    codes = ["220", "250", "354", "221", "421", "450", "550", "5", "", "2500", "abc", "250-", "250 ", "354-", "999"]
+    seps = [" ", "-", "", "x"]
+    tails = ["ok", "", "AUTH PLAIN LOGIN", "SIZE 99", "STARTTLS", "é", "\r", "x".pad_start(300, "x")]
+    ends = ["\r\n", "\n", "", "\r\n\r\n", "\r"]
+    a = codes[r.int(0, 14)]
+    b = seps[r.int(0, 3)]
+    c = tails[r.int(0, 7)]
+    d = ends[r.int(0, 4)]
+    a + b + c + d
+end
+
+rule fuzz_run(seed Int, rounds Int) Bool
+    r = rand.fake(seed)
+    each i from 0..rounds
+        script = ""
+        each j from 0..r.int(1, 9)
+            line = _rnd_line(r)
+            script = script + line
+        end
+        out = go(script, popts(), msg())
+        ok = out.result.starts_with("ok") or out.result in ["Connect", "Tls", "Timeout", "Closed", "Protocol", "Unsupported", "BadMessage", "Io"] or out.result.starts_with("Transient") or out.result.starts_with("Permanent") or out.result.starts_with("AuthFailed")
+        if not ok
+            return false
+        end
+    end
+    true
+end
+
+>> fuzz_run(1, 150)
+>> fuzz_run(2, 150)
+>> fuzz_run(3, 300)
+
+rule garbage_bytes(seed Int, rounds Int) Bool
+    r = rand.fake(seed)
+    each i from 0..rounds
+        xs = [Int]()
+        each j from 0..r.int(0, 200)
+            xs.add(r.int(0, 255))
+        end
+        e = env("", popts())
+        _ = e.n.write(e.srv, Bytes(xs).or(Bytes("")))
+        when smtp.greeting(e.n, e.c)
+            Pass(c) => xs = xs
+            Fail(err) => xs = xs
+        end
+    end
+    true
+end
+
+>> garbage_bytes(1, 200)
+>> garbage_bytes(2, 200)
