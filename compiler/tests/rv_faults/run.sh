@@ -38,6 +38,12 @@ chk deep_recursion "fault[R815]: recursion too deep"
 chk deep_recursion "in entry.down (line 3)"
 HUA_PLUGIN_ROOT="$ROOT/plugins" chk native_unfailable "fault[R821]: native rule"
 chk deep_data_eq "fault[R815]: recursion too deep"
+# operand order: the leftmost fault wins. These fail with gcc (it runs call arguments right to left) unless the generator orders the operands, so they run with `cc` when there is one.
+chk_cc() {
+    if command -v cc >/dev/null 2>&1; then HUA_CC=cc chk "$@"; else chk "$@"; fi
+}
+chk_cc order_call_then_div "fault[R801]: integer overflow"
+chk_cc order_div_then_mul "fault[R802]: division by zero"
 # a program that must run to the end and print this text (exit 0)
 chk_ok() {
     out=$("$ROOT/hua.sh" run "$D/$1.hua" 2>&1); rc=$?

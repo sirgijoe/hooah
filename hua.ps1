@@ -80,7 +80,7 @@ try {
     }
 
     # keyed runtime object: one compile per (runtime sources + flags)
-    $Flags = if ($CcKind -eq "gnu") { "-std=gnu11 -O2 -w $CcId" } else { "/nologo /W3 /O2 /std:c11" }
+    $Flags = if ($CcKind -eq "gnu") { "-std=gnu11 -O2 -ffp-contract=off -w $CcId" } else { "/nologo /W3 /O2 /std:c11" }
     $sb = New-Object System.Text.StringBuilder
     foreach ($n in "hua_rt.c", "hua_rt.h", "hua_plugin.h", "hua_font_data.h", "stb_truetype.h") {
         [void]$sb.Append([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes((Join-Path $RtDir $n)))).Replace("-", ""))
@@ -121,7 +121,7 @@ try {
     $PlanTmp = Join-Path $Work "plug"
 
     if ($CcKind -eq "gnu") {
-        $GnuFlags = @("-std=gnu11", "-O2", "-w", "-I", $RtDir)
+        $GnuFlags = @("-std=gnu11", "-O2", "-ffp-contract=off", "-w", "-I", $RtDir)
         $GnuLibs = @("-lshell32", "-luser32", "-lgdi32", "-lwinhttp", "-lws2_32", "-ladvapi32", "-lcomdlg32", "-lole32", "-Wl,--stack,268435456")
         if ($IsGuiBuild) { $GnuLibs += "-mwindows" }
         if ($NeedRt) {

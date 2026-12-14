@@ -1,0 +1,26 @@
+// `.or(1)` on a `Float fails E` keeps an Int default as Float: the value is 1.0, not an Int in a Float place.
+rule half(ok Bool) Float fails Text
+    if ok
+        return Pass(0.5)
+    end
+    Fail("no")
+end
+
+rule shown(ok Bool) Text
+    q = half(ok).or(1)
+    Text(q)
+end
+
+rule shown_nested(ok Bool) Text
+    f"{half(ok).or(2)}"
+end
+
+rule shown_opt(ok Bool) Text
+    q = half(ok).or(3)
+    f"{q}"
+end
+
+>> shown(false) == "1.0"
+>> shown(true) == "0.5"
+>> shown_nested(false) == "2.0"
+>> shown_opt(false) == "3.0"

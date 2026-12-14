@@ -38,7 +38,7 @@ MODE=build; { [ "$CMD" = "test" ] || [ "$CMD" = "check" ]; } && MODE=test
 EXTRA=""; [ "$(uname)" = "Darwin" ] && EXTRA="-Wl,-stack_size,0x10000000"
 # The runtime object is compiled once per key (hash of the runtime sources + compiler + flags) and shared;
 # it is built in this run's work directory and moved into place, so concurrent runs never write the same file.
-CFLAGS="-std=gnu11 -O2 -w"
+CFLAGS="-std=gnu11 -O2 -ffp-contract=off -w"
 KEY=$(cat "$RT/hua_rt.c" "$RT/hua_rt.h" "$RT/hua_plugin.h" "$RT/hua_font_data.h" "$RT/stb_truetype.h" 2>/dev/null | cksum | tr ' ' '_')
 KEY="$KEY-$(printf '%s %s' "$HUA_CC_ID" "$CFLAGS" | cksum | tr ' ' '_')"
 RTO="$ROOT/build/rt/$KEY/hua_rt.o"

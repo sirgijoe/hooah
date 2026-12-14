@@ -1,0 +1,6 @@
+// Two operands that fault with different messages: the left one (`5 div n`, R802) must win over the right one (`m * m`, R801).
+rule main(sys)
+    n = 0
+    m = 4611686018427387904
+    sys.out.print(f"{(5 div n) + (m * m)}")
+end

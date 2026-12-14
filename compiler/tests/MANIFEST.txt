@@ -1245,3 +1245,7 @@ probe	compiler/tests/perf/loops.hua
 probe	compiler/tests/perf/flt.hua
 probe	compiler/tests/perf/fails.hua
 probe	compiler/tests/perf/lists.hua
+# H3 step S2: `.or(1)` on a `Float fails E` gives 1.0; operands that fault with different messages run left to right (the probes run in compiler/tests/rv_faults/run.sh)
+pass	compiler/tests/or_float_result_default.hua
+probe	compiler/tests/rv_faults/order_call_then_div.hua
+probe	compiler/tests/rv_faults/order_div_then_mul.hua

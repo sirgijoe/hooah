@@ -4,6 +4,15 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <math.h>
+
+/* H3: generated code must not fuse a*b+c (FP contraction would change the last bit). The flag -ffp-contract=off does the same
+   for gcc and clang; MSVC needs /fp:precise (its default). The pragma is here, not in the generated C, so that C stays unchanged. */
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#elif !defined(__GNUC__)
+#pragma STDC FP_CONTRACT OFF
+#endif
 
 typedef struct HuaVal HuaVal;
 typedef struct HuaList HuaList;
@@ -150,9 +159,7 @@ struct HuaMap {
 
 /* Constructors & value helpers */
 HuaVal hua_nothing(void);
-HuaVal hua_int(int64_t v);
-HuaVal hua_float(double v);
-HuaVal hua_bool(bool v);
+/* hua_int, hua_float, hua_bool: static inline, defined below after hua_fcheck */
 HuaVal hua_text(const char* s);
 HuaVal hua_text_lit(const char* s);
 HuaVal hua_text_n(const char* s, size_t n);
@@ -220,7 +227,77 @@ static inline void hua_depth_enter(const char* name) {
     hua_rule_stack[hua_depth++] = name;
 }
 static inline void hua_depth_leave(void) { hua_depth--; }
+/* faults exactly when hua_depth_enter would, pushes nothing (the wrapper of a typed entry) */
+static inline void hua_depth_probe(void) {
+    char sp;
+    if (hua_depth >= HUA_MAX_DEPTH || (hua_stack_floor && &sp < hua_stack_floor)) hua_depth_fault();
+}
 void hua_tag_fault(const char* want, HuaVal got);
+
+/* Inline constructors and the huaT_* helpers for typed code generation (H3, section 2 and 3 of H3-DESIGN.md).
+   Every Int and Float operator the generator emits goes through one of these, so a fault has the same code and text in both modes. */
+static inline double hua_fcheck(double v) {
+    if (!isfinite(v)) hua_fault("R806", "result is not a finite number");
+    return v == 0.0 ? 0.0 : v;
+}
+static inline HuaVal hua_int(int64_t i) { HuaVal v = {0}; v.tag = HUA_INT; v.as.i = i; return v; }
+static inline HuaVal hua_float(double f) { HuaVal v = {0}; v.tag = HUA_FLOAT; v.as.f = hua_fcheck(f); return v; }
+static inline HuaVal hua_bool(bool b) { HuaVal v = {0}; v.tag = HUA_BOOL; v.as.b = b; return v; }
+
+/* raw -> boxed (the same bits as hua_int, hua_float, hua_bool) */
+static inline HuaVal huaT_int(int64_t i) { HuaVal v = {0}; v.tag = HUA_INT; v.as.i = i; return v; }
+static inline HuaVal huaT_float(double f) { HuaVal v = {0}; v.tag = HUA_FLOAT; v.as.f = f; return v; }   /* no second finiteness check */
+static inline HuaVal huaT_bool(bool b) { HuaVal v = {0}; v.tag = HUA_BOOL; v.as.b = b; return v; }
+/* boxed -> raw: a wrong tag is the same R813 as the boxed code gives */
+static inline int64_t huaT_i(HuaVal v) { if (v.tag != HUA_INT) hua_tag_fault("Int", v); return v.as.i; }
+static inline bool huaT_b(HuaVal v) { if (v.tag != HUA_BOOL) hua_tag_fault("Bool", v); return v.as.b; }
+static inline double huaT_f(HuaVal v) {
+    if (v.tag == HUA_FLOAT) return v.as.f;
+#ifdef HUA_H3_STRICT
+    hua_tag_fault("Float", v);   /* strict audit: an Int tag in a Float slot is a boxed-code site to fix */
+#endif
+    return hua_as_float(v);   /* accepts an Int tag, else the R813 text of today */
+}
+/* checked Int arithmetic: signed overflow is never executed */
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(HUA_NO_BUILTIN_OVF)
+static inline int64_t huaT_iadd(int64_t a, int64_t b) { int64_t r; if (__builtin_add_overflow(a, b, &r)) hua_fault("R801", "integer overflow"); return r; }
+static inline int64_t huaT_isub(int64_t a, int64_t b) { int64_t r; if (__builtin_sub_overflow(a, b, &r)) hua_fault("R801", "integer overflow"); return r; }
+static inline int64_t huaT_imul(int64_t a, int64_t b) { int64_t r; if (__builtin_mul_overflow(a, b, &r)) hua_fault("R801", "integer overflow"); return r; }
+#else
+static inline int64_t huaT_iadd(int64_t a, int64_t b) {
+    if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b)) hua_fault("R801", "integer overflow");
+    return a + b;
+}
+static inline int64_t huaT_isub(int64_t a, int64_t b) {
+    if ((b < 0 && a > INT64_MAX + b) || (b > 0 && a < INT64_MIN + b)) hua_fault("R801", "integer overflow");
+    return a - b;
+}
+static inline int64_t huaT_imul(int64_t a, int64_t b) {
+    if (a > 0) {
+        if (b > 0 && a > INT64_MAX / b) hua_fault("R801", "integer overflow");
+        if (b < 0 && b < INT64_MIN / a) hua_fault("R801", "integer overflow");
+    } else if (a < 0) {
+        if (b > 0 && a < INT64_MIN / b) hua_fault("R801", "integer overflow");
+        if (b < 0 && a != 0 && b < INT64_MAX / a) hua_fault("R801", "integer overflow");
+    }
+    return a * b;
+}
+#endif
+static inline int64_t huaT_idiv(int64_t a, int64_t b) {
+    if (b == 0) hua_fault("R802", "division by zero");
+    if (a == INT64_MIN && b == -1) hua_fault("R801", "integer overflow");
+    return a / b;
+}
+static inline int64_t huaT_irem(int64_t a, int64_t b) {
+    if (b == 0) hua_fault("R802", "remainder of division by zero");
+    if (a == INT64_MIN && b == -1) hua_fault("R801", "integer overflow");
+    return a % b;
+}
+static inline int64_t huaT_ineg(int64_t a) { if (a == INT64_MIN) hua_fault("R801", "integer overflow"); return -a; }
+static inline double huaT_fcheck(double v) { return hua_fcheck(v); }
+static inline double huaT_fdiv(double a, double b) { if (b == 0.0) hua_fault("R802", "division by zero"); return hua_fcheck(a / b); }
+/* Float order, the cmp_hua_val formula: -1, 0 or 1 (a NaN cannot occur: every Float is checked finite) */
+static inline int huaT_fcmp(double a, double b) { return (a < b) ? -1 : (a > b ? 1 : 0); }
 HuaVal hua_want_int(HuaVal v);
 HuaVal hua_want_float(HuaVal v);
 HuaVal hua_want_text(HuaVal v);
@@ -249,7 +326,6 @@ int64_t hua_idiv(int64_t a, int64_t b);
 int64_t hua_irem(int64_t a, int64_t b);
 int64_t hua_ineg(int64_t a);
 double hua_fdiv(double a, double b);
-double hua_fcheck(double v);
 double hua_round_digits(double val, int64_t digits);
 HuaVal hua_fixed(double val, int64_t digits);
 int64_t hua_floor_i(double val);

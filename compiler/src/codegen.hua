@@ -16,11 +16,24 @@ data EmitCtx
     cont {Text}
     st_out {Text}
     mpre Text
+    typed Bool
+    raw {Text: Text}
+    hraw {Int: Text}
 end
 
 data HoistRes
     pre Text
     ctx EmitCtx
+end
+
+// `.or(d)` whose result is a Float but whose default is an Int (`res().or(1)` on a `Float fails E`): the default is converted, as the
+// checker already does for a `Float?`, so the value is `1.0` and not an Int in a Float place.
+rule _or_default(ctx EmitCtx, id Int, arg Int) Text
+    e = _emit_expr(ctx, arg)
+    if ctx.prog.exprs[id].ty == "Float" and ctx.prog.exprs[arg].ty == "Int"
+        return f"hua_to_float_val({e})"
+    end
+    e
 end
 
 // Names a rule body assigns a Float (or `/=`) and also assigns an Int or a Float literal with `=` (or takes as an Int
@@ -734,7 +747,7 @@ end
 rule _order_last(prog ast.ProgramAst, okids [Int]) Int
     last = 0
     each i from 0..okids.len
-        if _has_call(prog, okids[i])
+        if _has_call(prog, okids[i]) or _fault_classes(prog, okids[i]).len > 0
             last = i
         end
     end
@@ -750,16 +763,82 @@ rule _needs_order(prog ast.ProgramAst, id Int) Bool
         return false
     end
     n = 0
+    nf = 0
+    kinds = [Text]()
     oks = _order_kids(prog, id)
     each k from oks
         if _has_call(prog, k)
             n += 1
+        else
+            fcs = _fault_classes(prog, k)
+            if fcs.len > 0
+                nf += 1
+                each fc from fcs
+                    if not (fc in kinds)
+                        kinds.add(fc)
+                    end
+                end
+            end
         end
     end
     if n >= 2
         return true
     end
+    // a call beside an operand that can fault, or two operands that can fault with different messages: the fault that wins must be the leftmost
+    if (n >= 1 and nf >= 1) or (nf >= 2 and kinds.len >= 2)
+        return true
+    end
     _order_conflict(prog, oks)
+end
+
+// True when every direct operand is a literal (a constant Int expression that overflows is already an error when checking).
+rule _all_literal_kids(prog ast.ProgramAst, id Int) Bool
+    each k from _all_kids(prog, id)
+        if not _is_literal(prog, k)
+            return false
+        end
+    end
+    true
+end
+
+// The faults an expression can raise by itself (not through a call): an operator or an index, as one label per distinct message.
+rule _fault_classes(prog ast.ProgramAst, id Int) [Text]
+    out = [Text]()
+    if id < 0 or id >= prog.exprs.len
+        return out
+    end
+    ty = prog.exprs[id].ty
+    when prog.exprs[id].kind
+        ast.EBinary(op, _, _) =>
+            if op == "div"
+                out.add("R802 div")
+            else if op == "%"
+                out.add("R802 rem")
+            else if op == "/"
+                out.add("R802 fdiv")
+            else if op in ["+", "-", "*"] and ty == "Int" and not _all_literal_kids(prog, id)
+                out.add("R801")
+            else if op in ["+", "-", "*"] and ty == "Float" and not _all_literal_kids(prog, id)
+                out.add("R806")
+            end
+        ast.EUnary(op, _) =>
+            if op == "-" and ty == "Int" and not _all_literal_kids(prog, id)
+                out.add("R801")
+            else if op == "-" and ty == "Float" and not _all_literal_kids(prog, id)
+                out.add("R806")
+            end
+        ast.EIndex(_, _) => out.add("R803 index")
+        ast.ESlice(_, _, _) => out.add("R803 slice")
+        _ => _ = 0
+    end
+    each k from _all_kids(prog, id)
+        each x from _fault_classes(prog, k)
+            if not (x in out)
+                out.add(x)
+            end
+        end
+    end
+    out
 end
 
 rule _order_conflict(prog ast.ProgramAst, okids [Int]) Bool
@@ -1180,7 +1259,7 @@ rule _hoist_expr_stmts(ctx EmitCtx, id Int, indent Text, allow_return Bool) Hois
                 subd = _hoist_expr_stmts(ctx, args[0], indent + "    ", allow_return)
                 ctx = subd.ctx
                 pre += subd.pre
-                pre += f"{indent}    _orr_{id} = hua_clone({_emit_expr(ctx, args[0])});\n"
+                pre += f"{indent}    _orr_{id} = hua_clone({_or_default(ctx, id, args[0])});\n"
                 pre += f"{indent}}}\n"
                 ctx.hoisted[id] = f"_orr_{id}"
                 return HoistRes(pre, ctx)
@@ -2211,9 +2290,9 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     end
                     if mname == "or" and args.len == 1
                         if _lazy_or_base(ctx.prog, id) >= 0
-                            return f"(hua_or_test({be}) ? hua_or_val() : {_emit_expr(ctx, args[0])})"
+                            return f"(hua_or_test({be}) ? hua_or_val() : {_or_default(ctx, id, args[0])})"
                         end
-                        return f"hua_any_or({be}, {_emit_expr(ctx, args[0])})"
+                        return f"hua_any_or({be}, {_or_default(ctx, id, args[0])})"
                     end
                     if mname == "or_err" and args.len == 1
                         return f"hua_or_err({be}, {_emit_expr(ctx, args[0])})"
@@ -3513,8 +3592,8 @@ rule http_tls_needed(bundle ast.ModuleBundle) Bool
     real and risky
 end
 
->> emit_bundle_c(ast.ModuleBundle([ast.LoadedModule("main", ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text]()), "")], [Text]()), "build").contains("hua_rt.h")
-rule emit_bundle_c(bundle ast.ModuleBundle, mode Text) Text
+>> emit_bundle_c(ast.ModuleBundle([ast.LoadedModule("main", ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text]()), "")], [Text]()), "build", false).contains("hua_rt.h")
+rule emit_bundle_c(bundle ast.ModuleBundle, mode Text, typed Bool) Text
     out = "#include \"hua_rt.h\"\n#include <stdio.h>\n#include <string.h>\n\n"
     mods = {Text: ast.ProgramAst}()
     origins = {Text: Text}()
@@ -3608,7 +3687,7 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text) Text
                 out += f"    hua_adopt(&v_{ln});\n"
             end
             tail = r.ret_ty != "Nothing" or r.err_ty != ""
-            ctx = EmitCtx(m.name, m.prog, mods, locals, r.err_ty != "", r.ret_ty, {Int: Text}(), [pscope], [Int](), _wide_names(m.prog, r.body, _int_params(r)), {Text}(), {Text}(), {Text}(), {Text}(), "")
+            ctx = EmitCtx(m.name, m.prog, mods, locals, r.err_ty != "", r.ret_ty, {Int: Text}(), [pscope], [Int](), _wide_names(m.prog, r.body, _int_params(r)), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}())
             blk = _emit_block(ctx, r.body, "    ", tail)
             out += blk.code
             if not _block_ends_with_jump(m.prog, r.body, tail)
@@ -3628,7 +3707,7 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text) Text
     out += "int main(int argc, char** argv) {\n"
     out += "    hua_sys_init(argc, argv);\n"
     each m from bundle.modules
-        ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "")
+        ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}())
         each k from m.prog.consts
             out += "    {\n        size_t _tm_k = hua_temp_mark();\n"
             hrk = _hoist_expr_stmts(ctx, k.expr_id, "        ", false)
@@ -3657,7 +3736,7 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text) Text
 
     if mode == "test"
         each m from bundle.modules
-            ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "")
+            ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}())
             each t from m.prog.tests
                 out += "    {\n        size_t _tm_t = hua_temp_mark();\n"
                 when m.prog.exprs[t.expr_id].kind
@@ -3717,5 +3796,5 @@ end
 
 >> emit_c(ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text]()), "build").contains("#include \"hua_rt.h\"")
 rule emit_c(prog ast.ProgramAst, mode Text) Text
-    emit_bundle_c(ast.ModuleBundle([ast.LoadedModule("main", prog, "")], [Text]()), mode)
+    emit_bundle_c(ast.ModuleBundle([ast.LoadedModule("main", prog, "")], [Text]()), mode, false)
 end

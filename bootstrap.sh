@@ -12,7 +12,7 @@ mkdir -p "$OUT" "$ROOT/bin"
 EXTRA=""
 [ "$(uname)" = "Darwin" ] && EXTRA="-Wl,-stack_size,0x10000000"
 
-build() { hua_cc -std=gnu11 -O2 -w -I"$RT" "$1" "$RT/hua_rt.c" -lm $EXTRA -o "$2"; }
+build() { hua_cc -std=gnu11 -O2 -ffp-contract=off -w -I"$RT" "$1" "$RT/hua_rt.c" -lm $EXTRA -o "$2"; }
 
 echo "Building compiler from the C seed..."
 build "$SEED_C" "$OUT/hua_seed"

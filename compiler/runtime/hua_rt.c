@@ -361,27 +361,6 @@ HuaVal hua_nothing(void) {
     return v;
 }
 
-HuaVal hua_int(int64_t i) {
-    HuaVal v = {0};
-    v.tag = HUA_INT;
-    v.as.i = i;
-    return v;
-}
-
-HuaVal hua_float(double f) {
-    HuaVal v = {0};
-    v.tag = HUA_FLOAT;
-    v.as.f = hua_fcheck(f);
-    return v;
-}
-
-HuaVal hua_bool(bool b) {
-    HuaVal v = {0};
-    v.tag = HUA_BOOL;
-    v.as.b = b;
-    return v;
-}
-
 HuaVal hua_text(const char* s) {
     if (!s) s = "";
     return hua_text_n(s, strlen(s));
@@ -1499,11 +1478,6 @@ int64_t hua_irem(int64_t a, int64_t b) {
 int64_t hua_ineg(int64_t a) {
     if (a == INT64_MIN) hua_fault("R801", "integer overflow");
     return -a;
-}
-
-double hua_fcheck(double v) {
-    if (!isfinite(v)) hua_fault("R806", "result is not a finite number");
-    return v == 0.0 ? 0.0 : v;
 }
 
 double hua_fdiv(double a, double b) {

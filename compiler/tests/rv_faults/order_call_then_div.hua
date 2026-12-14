@@ -1,0 +1,10 @@
+// Operands run left to right, so the call (which overflows) must fault before `5 div n` divides by zero.
+// With the call and the faulting operand unordered, C may run the division first and the fault changes to R802.
+rule boom(k Int) Int
+    k * 4611686018427387904
+end
+
+rule main(sys)
+    n = 0
+    sys.out.print(f"{boom(3) + (5 div n)}")
+end

@@ -1148,7 +1148,8 @@ rule main(sys) fails Text
         with_tls = true
     end
 
-    c_src = codegen.emit_bundle_c(bundle, mode)
+    typed = sys.env("HUA_TYPED").or("") == "1"   // H3: typed code generation, off unless HUA_TYPED=1
+    c_src = codegen.emit_bundle_c(bundle, mode, typed)
     sys.write(out_path, c_src).or_err(f"cannot write {out_path}")?
     _write_native(sys.files, bundle, st, out_path)?
     sys.print(f"compiled {in_path} ({bundle.modules.len} module(s)) -> {out_path}")
