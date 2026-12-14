@@ -1,0 +1,18 @@
+# Symbols Mbed TLS needs although plugin.json needs is only net. Format: <symbol><TAB><why>.
+# The plugin has no rule that reads the clock, a file or the system for the program: these are inside the crypto library itself.
+syscall	platform_util.c: the operating system's random number call (getrandom) that seeds the crypto random generator; nothing is read from the program's files
+fopen	platform_util.c: fallback that reads /dev/urandom when getrandom is missing (entropy only, never a path the program names)
+fread	the same /dev/urandom fallback
+fclose	the same /dev/urandom fallback
+setbuf	the same fallback: turns off buffering on /dev/urandom so no random bytes stay in a buffer
+getpid	psa_crypto_random.c: a fork check, so a child process does not reuse the parent's random generator state
+explicit_bzero	wiping secrets from memory (platform_util.c)
+__explicit_bzero_chk	the same, with the compiler's fortify check
+time	the current time for certificate validity (notBefore / notAfter) checks
+clock_gettime	the same: the monotonic and wall clock of the TLS library
+gmtime_r	converts the time to a calendar date for the certificate date check
+__udivti3	128-bit division helper from the compiler runtime (big number code)
+GLOBAL_OFFSET_TABLE_	position independent code marker, not a call
+GetSystemTimeAsFileTime	the clock, on Windows
+GetTickCount64	the clock, on Windows
+BCryptGenRandom	the operating system's random number call, on Windows (bcrypt)

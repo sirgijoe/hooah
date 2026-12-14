@@ -1197,3 +1197,6 @@ probe	plugins/image/tests/real_disk.hua
 # audio plugin (G4): decode WAV, MP3, FLAC and Ogg Vorbis, write WAV; the real-disk, cache, sanitizer, fuzz and cross-compile checks are compiler/tests/audio_plugin/run.sh
 pass	plugins/audio/tests/all.hua	466 examples: 466 passed
 probe	plugins/audio/tests/real_disk.hua
+# tls plugin (G1): TLS 1.2 / 1.3 client and server over sys.net on vendored Mbed TLS 4.2.0; the real-socket (openssl s_server), fuzz, sanitizer, cache and cross-compile checks are compiler/tests/tls_plugin/run.sh
+pass	plugins/tls/tests/all.hua	119 examples: 119 passed
+probe	plugins/tls/tests/real_net.hua

@@ -1,0 +1,44 @@
+Mbed TLS 4.2.0 (with TF-PSA-Crypto), vendored, trimmed and configured. A build never downloads anything.
+
+version      Mbed TLS 4.2.0 (MBEDTLS_VERSION_STRING "4.2.0"), TF-PSA-Crypto 1.x as bundled with it
+license      Apache-2.0 OR GPL-2.0-or-later (the user picks); this plugin uses it under Apache-2.0. The licence texts are
+             vendor/mbedtls/LICENSE and vendor/mbedtls/tf-psa-crypto/LICENSE. Free open source use is allowed.
+obtained     github.com is blocked in the build sandbox, so the sources came from the PyPI source distribution
+             mbedtls 0.3.0 (mbedtls-0.3.0.tar.gz, sdist sha256 921b1d87c34ea370ad19e171b4bea17b70331b12ba9f1c951e5362bf46c4cc6a),
+             folder src/third_party/mbedtls (a git submodule checkout of Mbed TLS 4.2.0). It could not be compared with the
+             github.com/Mbed-TLS/mbedtls tag mbedtls-4.2.0 (blocked): compare the hand-copied (not generated) files with it when you can.
+changes      1. Trimmed: tests, programs, docs, scripts, framework, 3rdparty, the p256-m / everest / pqcp driver sources, CMake and Make
+                files, and every .c file that compiles to nothing under the configuration below were left out. plugin.json lists what is built.
+             2. GENERATED files. The sdist ships none; Mbed TLS makes them with its own scripts, which were run once (python3, jinja2 and
+                jsonschema installed) in a scratch copy of the sdist: `python3 framework/scripts/make_generated_files.py` in tf-psa-crypto/
+                and `python3 scripts/make_generated_files.py` in the mbedtls folder (Joseph approved running exactly these two). They
+                wrote 11 files, copied here unchanged:
+                  library/error.c, library/version_features.c, library/ssl_debug_helpers_generated.c,
+                  library/mbedtls_config_check_before.h, _user.h, _final.h,
+                  tf-psa-crypto/core/psa_crypto_driver_wrappers.h, psa_crypto_driver_wrappers_no_static.c,
+                  tf-psa-crypto/core/tf_psa_crypto_config_check_before.h, _user.h, _final.h
+                (ssl_debug_helpers_generated.c compiles to nothing here, DEBUG_C is off, so it is not built.) Regenerate them the same way
+                when the version changes (tools/refresh, finish plan R13).
+             3. CONFIGURATION. Mbed TLS is configured by editing its two config headers, its documented route. vendor/apply_config.sh
+                comments out (`//#define`) every option it lists in include/mbedtls/mbedtls_config.h and
+                tf-psa-crypto/include/psa/crypto_config.h; the committed headers are already the result. No .c file was edited.
+                In short: TLS 1.2 and 1.3 with ECDHE and AEAD (AES-GCM, ChaCha20-Poly1305) only; RSA, ECDSA, P-256/384/521, X25519;
+                SHA-256/384/512; X.509 parsing and verification; no DTLS, PSK, tickets, renegotiation, session cache, X.509 writing, CRL,
+                CSR, PKCS7, CBC, CCM, 3DES, MD5, SHA-1, SHA-3, DH, Brainpool, file I/O, sockets (net_sockets.c), threading, self test, debug.
+             4. The included headers' files and the generated ones above are pinned by plugin.json "files" (SHA-256 per file).
+plus         data/cacert.pem: the Mozilla root certificates from the PyPI package certifi 2026.11.20 (certifi-2026.11.20.tar.gz, sdist
+             sha256 af1cb240a8133f105aa52684a3a3258339d7f2fd0bd4e2812698ff5cf5588c4e, file certifi/cacert.pem, unmodified, 113
+             certificates, 223646 bytes, sha256 bb92c6ac31c92f4f553bffd6bf093db02c858c23e111b0b4df9bafa3fdbe00d1). Licence: MPL-2.0
+             (the data is Mozilla's CA list). The plugin compiles it in as `tls_data.CACERT_PEM`.
+sha256 of the 11 generated files (also pinned in plugin.json "files"): see the "files" block; the list as made:
+  b2db1d4631b8cdafef387c5d7abf7f68816f0be930e3229d5fe9ca44097fd321  library/mbedtls_config_check_user.h
+  0e93918964c61c1a6ae241bdaf61acc3c102f5ebeab8917a2464cc6e700bd1d6  library/error.c
+  7aeaf9fc8d9537a007380bef169b06cef42bf44a60b624f6e796939117466dd1  library/version_features.c
+  865f9a832a42ab549e5b78eb7fd61159cc0562883f0f9033ec89b6cee6cd33ab  library/mbedtls_config_check_final.h
+  ff6f9712f06d920c450f2e6d27676e77488ddc56f3a4a9adf6ec5f5244f55664  library/ssl_debug_helpers_generated.c
+  c18eabbd03332b93755203b31590ea6259bccf705f467f4154d18eed628356de  library/mbedtls_config_check_before.h
+  b270dc954a270a37c842de1be7d1c2f49b0f1a1061ef6e9ae8f079dbbfe0c01f  tf-psa-crypto/core/tf_psa_crypto_config_check_final.h
+  dbab90223d99c55497fc63d02f260c68314014a0c3a0567ef062f0dd50206234  tf-psa-crypto/core/tf_psa_crypto_config_check_before.h
+  92635e2b630af093975baf392c390e9b36b10f100df521de9619bd441007376c  tf-psa-crypto/core/psa_crypto_driver_wrappers.h
+  5df3788bac5e533e544ede07fc74ecb07941025e8095dc9821da0fe132a91c7e  tf-psa-crypto/core/psa_crypto_driver_wrappers_no_static.c
+  5a8a00652c1dd63936c5cd1bd633276c16f499e128b6a8cc2f6ddb151e7a757a  tf-psa-crypto/core/tf_psa_crypto_config_check_user.h

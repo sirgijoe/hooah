@@ -53,6 +53,10 @@
       "version": "0.1.0",
       "manifest": "sha256:7b27f1eeabed98ccab1ee5dd595ec803fd52109c610fa506b400f95dca4a1614"
     },
+    "tls": {
+      "version": "0.1.0",
+      "manifest": "sha256:cd07d39930e821d29459c9986f9f08537f3635cf49288b57df2bf11c6831cd8e"
+    },
     "toml": {
       "version": "0.1.0",
       "manifest": "sha256:e1df5abc8c4d47bef50a40d8d89227ae25fb033d3a3da5080ea4b93a65a3fe74"

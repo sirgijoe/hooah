@@ -1,0 +1,27 @@
+// The native half of tls: signatures only. The C side is native/shim.c (hp_tls_<name>); the generated header (tls.gen.h) holds the exact
+// prototypes. Use the `tls` module, not this one. A Session is a sans-I/O TLS engine: it never touches a socket, the Hooah code in
+// tls.hua moves bytes between the socket and `feed` / `take`.
+native handle Session
+
+// a client session that checks the server's certificate chain against `roots` (PEM text) and the name against `host`; insecure = no checks
+native rule new_client(host Text, roots Bytes, insecure Bool) Session fails NativeError
+// a server session with a certificate chain and a private key (both PEM)
+native rule new_server(cert Bytes, key Bytes) Session fails NativeError
+// hand the engine bytes that came from the peer
+native rule feed(s Session, buf Bytes) Nothing fails NativeError
+// the bytes the engine wants sent to the peer (and forget them)
+native rule take(s Session) Bytes fails NativeError
+native rule pending(s Session) Int
+// run the handshake as far as it can go: 0 finished, 1 needs more bytes from the peer
+native rule step(s Session) Int fails NativeError
+// encrypt up to 16384 bytes of `data`; the number accepted
+native rule send(s Session, buf Bytes) Int fails NativeError
+// up to `max` bytes of plaintext; empty when none is ready (then `state` says whether the peer closed)
+native rule recv(s Session, max Int) Bytes fails NativeError
+// queue one empty application-data record (tests of readers)
+native rule send_empty(s Session) Nothing fails NativeError
+// queue close_notify and mark the session shut
+native rule shutdown(s Session) Nothing fails NativeError
+// 0 handshaking, 1 open, 2 the peer sent close_notify, 3 failed, 4 shut
+native rule state(s Session) Int
+native rule version() Text

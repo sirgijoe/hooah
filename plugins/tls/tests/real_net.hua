@@ -1,0 +1,65 @@
+// The client half of compiler/tests/tls_plugin/run.sh: a real TLS connection over the real `sys.net` to a server the script started.
+// usage: real_net <scenario> <host> <port> <roots.pem> [path]    scenarios: get (GET path, print what came), hello (write, read back, close), bad (just connect)
+use tls
+
+rule _name(e tls.Error) Text
+    when e
+        tls.Resolve(w) => f"Resolve {w}"
+        tls.Connect(w) => f"Connect {w}"
+        tls.Handshake(w) => f"Handshake {w}"
+        tls.BadCert(w) => f"BadCert {w}"
+        tls.Timeout(w) => f"Timeout {w}"
+        tls.Closed(w) => f"Closed {w}"
+        tls.Io(w) => f"Io {w}"
+    end
+end
+
+rule _get(n net.Net, c tls.Conn, path Text, out io.Out) Nothing fails tls.Error
+    tls.write_text(n, c, f"GET {path} HTTP/1.0\r\n\r\n")?
+    got = Bytes("")
+    ended = "clean"
+    done = false
+    while not done
+        when tls.read(n, c, 16384, 10000)
+            Pass(b) =>
+                if b.len == 0
+                    done = true
+                else
+                    got = got.concat(b)
+                end
+            Fail(e) =>
+                ended = "closed without close_notify"
+                done = true
+        end
+    end
+    out.print(f"read {got.len} bytes, end {ended}")
+    out.print(f"sha256 {hash.sha256(got)}")
+    Pass(Nothing)
+end
+
+rule main(sys) fails Text
+    a = sys.args
+    if a.len < 4
+        return Fail("usage: real_net <scenario> <host> <port> <roots.pem> [path]")
+    end
+    port = Int(a[2]).or(0)
+    roots = sys.files.read_bytes(a[3]).or_err("cannot read the roots file")?
+    o = tls.with_timeout(tls.with_roots(tls.default_options(), roots), 3000)
+    path = "/"
+    if a.len > 4
+        path = a[4]
+    end
+    when tls.connect_with(sys.net, a[1], port, o)
+        Fail(e) => sys.out.print(f"connect failed: {_name(e)}")
+        Pass(c) =>
+            if a[0] == "get"
+                when _get(sys.net, c, path, sys.out)
+                    Pass(v) => sys.out.print("get ok")
+                    Fail(e) => sys.out.print(f"get failed: {_name(e)}")
+                end
+            else
+                sys.out.print("connected")
+            end
+            tls.close(sys.net, c)
+    end
+end

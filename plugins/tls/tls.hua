@@ -1,0 +1,405 @@
+// tls: a TLS 1.2 / 1.3 client and server over Hooah's own sockets (`net.Net`), so HTTPS and other TLS protocols no longer need curl.
+// The engine is Mbed TLS 4.2.0 (vendored, built into the program by one `hua build`). It is "sans I/O": the C code never touches a socket,
+// this file moves the bytes between your `net.Net` connection and the engine, so the plugin needs the `net` capability and nothing else.
+//
+// Trust: a connection is verified against `Options.roots` (PEM text) and the host name is checked against the certificate; the default roots
+// are the Mozilla set from the certifi package (`tls_data.CACERT_PEM`, the same on every system). The operating system's own store is
+// not read: pass your own PEM as `Options.roots` if you need it. There is no switch to turn the checks off except `insecure_for_tests`.
+use tls_raw
+use tls_data
+
+// What went wrong. `Resolve`: the name could not be looked up (or the address is not valid). `Connect`: nobody answered (refused, no route).
+// `Handshake`: the peer did not speak TLS 1.2 / 1.3 correctly or no common settings. `BadCert`: the certificate did not verify (untrusted,
+// expired, wrong host name, ...; the text says why). `Timeout`: a wait ran out. `Closed`: the connection ended (also a close without TLS's
+// close_notify, which could be a cut-off message). `Io`: any other network or usage failure.
+choice Error
+    Resolve(why Text)
+    Connect(why Text)
+    Handshake(why Text)
+    BadCert(why Text)
+    Timeout(why Text)
+    Closed(why Text)
+    Io(why Text)
+end
+
+// Settings of a client connection. `roots` is PEM text of the trusted certificates, `timeout_ms` the longest wait for the network in one
+// step (connect and each read of the handshake; 0 or less: no limit), `insecure` turns every certificate check off (see `insecure_for_tests`).
+data Options
+    roots Bytes
+    timeout_ms Int
+    insecure Bool
+end
+
+// A TLS connection. Copies of it are the same connection. `plain` is true for a connection made by `fake_connect` (no encryption).
+data Conn
+    id Int
+    sess tls_raw.Session
+    host Text
+    plain Bool
+end
+
+// The fake: an in-memory network (net.fake()) on which `fake_connect` gives a connection that carries the bytes as they are, no
+// encryption, so a test can play the server by reading and writing the other end of `fake.net`.
+data Fake
+    net net.Net
+end
+
+READ_CHUNK = 16384
+MAX_STEPS = 100000
+
+rule _err(e NativeError) Error
+    code = e.code
+    if code == 100
+        return BadCert(e.msg)
+    end
+    if code == 101
+        return Handshake(e.msg)
+    end
+    if code == 102
+        return Closed(e.msg)
+    end
+    Io(e.msg)
+end
+
+rule _neterr(e net.Error) Error
+    when e
+        net.BadAddress(a) => Resolve(f"the address {a} is not valid")
+        net.Unreachable(a, why) => _unreach(a, why)
+        net.TimedOut(a) => Timeout(f"timed out talking to {a}")
+        net.Closed(a) => Closed(f"the connection to {a} is closed")
+        net.Failed(a, why) => Io(why)
+    end
+end
+
+rule _unreach(a Text, why Text) Error
+    low = why.lower
+    if low.contains("refused") or low.contains("unreachable") or low.contains("route") or low.contains("reset") or low.contains("timed")
+        return Connect(f"cannot connect to {a}: {why}")
+    end
+    Resolve(f"cannot resolve {a}: {why}")
+end
+
+rule _take(s tls_raw.Session) Bytes fails Error
+    when tls_raw.take(s)
+        Pass(b) => Pass(b)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+rule _step(s tls_raw.Session) Int fails Error
+    when tls_raw.step(s)
+        Pass(v) => Pass(v)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+rule _feed(s tls_raw.Session, b Bytes) Nothing fails Error
+    when tls_raw.feed(s, b)
+        Pass(v) => Pass(Nothing)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+rule _send(s tls_raw.Session, b Bytes) Int fails Error
+    when tls_raw.send(s, b)
+        Pass(v) => Pass(v)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+rule _recv(s tls_raw.Session, max Int) Bytes fails Error
+    when tls_raw.recv(s, max)
+        Pass(b) => Pass(b)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+rule _net_write(n net.Net, id Int, b Bytes) Nothing fails Error
+    when n.write(id, b)
+        Pass(v) => Pass(Nothing)
+        Fail(e) => Fail(_neterr(e))
+    end
+end
+
+rule _net_read(n net.Net, id Int, max Int, ms Int) Bytes fails Error
+    when n.read(id, max, ms)
+        Pass(b) => Pass(b)
+        Fail(e) => Fail(_neterr(e))
+    end
+end
+
+// send to the peer whatever the engine has queued
+rule _flush(n net.Net, c Conn) Nothing fails Error
+    b = _take(c.sess)?
+    if b.len > 0
+        _net_write(n, c.id, b)?
+    end
+    Pass(Nothing)
+end
+
+rule _addr(host Text, port Int) Text
+    if host.contains(":")
+        return f"[{host}]:{port}"
+    end
+    f"{host}:{port}"
+end
+
+// ---- options
+
+// The default settings: the bundled Mozilla roots, a 15 second wait, every check on.
+rule default_options() Options
+    Options(tls_data.CACERT_PEM, 15000, false)
+end
+
+// The same settings with other trusted roots (PEM text, one or more certificates).
+rule with_roots(o Options, pem Bytes) Options
+    Options(pem, o.timeout_ms, o.insecure)
+end
+
+rule with_timeout(o Options, ms Int) Options
+    Options(o.roots, ms, o.insecure)
+end
+
+// Turns certificate and host name checks OFF. Only for tests against a throwaway server; its name says so on purpose.
+rule insecure_for_tests(o Options) Options
+    Options(o.roots, o.timeout_ms, true)
+end
+
+// ---- client
+
+// Connect to host:port and finish the TLS handshake. `n` is `sys.net` (or a fake). A rule `fails tls.Error` can use `?`.
+rule connect(n net.Net, host Text, port Int) Conn fails Error
+    connect_with(n, host, port, default_options())
+end
+
+rule connect_with(n net.Net, host Text, port Int, o Options) Conn fails Error
+    c = start_client(n, host, port, o)?
+    wait = o.timeout_ms
+    if wait <= 0
+        wait = -1
+    end
+    _finish(n, c, wait)
+end
+
+// run the handshake to its end; on ANY failure the socket is closed before the error is returned
+rule _finish(n net.Net, c Conn, ms Int) Conn fails Error
+    steps = 0
+    while steps < MAX_STEPS
+        steps += 1
+        when advance(n, c, ms)
+            Pass(done) =>
+                if done
+                    return Pass(c)
+                end
+                if ms == 0
+                    n.close(c.id)
+                    return Fail(Timeout("nothing came from the peer and the wait was 0"))
+                end
+            Fail(e) =>
+                n.close(c.id)
+                return Fail(e)
+        end
+    end
+    n.close(c.id)
+    Fail(Handshake("the handshake did not finish"))
+end
+
+// The first half of `connect_with`: open the TCP connection and make the session, but do not run the handshake (call `advance` until it
+// says true). A test with a fake network uses this to interleave a client and a server.
+rule start_client(n net.Net, host Text, port Int, o Options) Conn fails Error
+    if host == ""
+        return Fail(Resolve("the host name is empty"))
+    end
+    ms = o.timeout_ms
+    if ms < 0
+        ms = 0
+    end
+    when n.connect(_addr(host, port), ms)
+        Fail(e) => Fail(_neterr(e))
+        Pass(id) =>
+            when tls_raw.new_client(host, o.roots, o.insecure)
+                Fail(e) =>
+                    n.close(id)
+                    Fail(_err(e))
+                Pass(s) => Pass(Conn(id, s, host, false))
+            end
+    end
+end
+
+// Do as much of the handshake as the bytes on hand allow. True when it is finished. With `ms` above 0 or below 0 it waits for the peer
+// (`Timeout` if nothing came); with 0 it never waits and gives false when it needs the peer.
+rule advance(n net.Net, c Conn, ms Int) Bool fails Error
+    if c.plain
+        return Pass(true)
+    end
+    steps = 0
+    while steps < MAX_STEPS
+        steps += 1
+        st = 0
+        when tls_raw.step(c.sess)
+            Pass(v) =>
+                st = v
+            Fail(e) =>
+                _ = _flush(n, c)
+                return Fail(_err(e))
+        end
+        _flush(n, c)?
+        if st == 0
+            return Pass(true)
+        end
+        r = n.read(c.id, READ_CHUNK, ms)
+        when r
+            Fail(e) =>
+                when e
+                    net.TimedOut(a) =>
+                        if ms == 0
+                            return Pass(false)
+                        end
+                        return Fail(Timeout(f"timed out in the handshake with {a}"))
+                    _ =>
+                        return Fail(_neterr(e))
+                end
+            Pass(b) =>
+                if b.len == 0
+                    return Fail(Closed("the peer closed the connection during the handshake"))
+                end
+                _feed(c.sess, b)?
+        end
+    end
+    Fail(Handshake("the handshake did not finish"))
+end
+
+// ---- server
+
+// Accept one connection on a listener (`n.listen(..)`) and finish the handshake as a TLS server with this certificate chain and private
+// key (PEM). The server never asks the client for a certificate.
+rule accept(n net.Net, listener Int, cert Bytes, key Bytes, ms Int) Conn fails Error
+    c = start_server(n, listener, cert, key, ms)?
+    _finish(n, c, ms)
+end
+
+rule start_server(n net.Net, listener Int, cert Bytes, key Bytes, ms Int) Conn fails Error
+    when n.accept(listener, ms)
+        Fail(e) => Fail(_neterr(e))
+        Pass(id) =>
+            when tls_raw.new_server(cert, key)
+                Fail(e) =>
+                    n.close(id)
+                    Fail(_err(e))
+                Pass(s) => Pass(Conn(id, s, "", false))
+            end
+    end
+end
+
+// ---- using a connection
+
+// Up to `max` bytes (at most 16384 per call) of what the peer sent, waiting up to `ms` (0 = do not wait, -1 = no limit). Empty Bytes
+// means the peer closed cleanly (TLS close_notify). A connection that ends without close_notify is `Closed`.
+rule read(n net.Net, c Conn, max Int, ms Int) Bytes fails Error
+    if max < 1
+        return Fail(Io("max must be at least 1"))
+    end
+    if c.plain
+        return _net_read(n, c.id, max, ms)
+    end
+    steps = 0
+    while steps < MAX_STEPS
+        steps += 1
+        b = _recv(c.sess, max)?
+        if b.len > 0
+            _flush(n, c)?
+            return Pass(b)
+        end
+        st = tls_raw.state(c.sess)
+        if st == 2
+            return Pass(b)
+        end
+        if st != 1
+            return Fail(Closed("the TLS session is not open"))
+        end
+        _flush(n, c)?
+        buf = _net_read(n, c.id, READ_CHUNK, ms)?
+        if buf.len == 0
+            return Fail(Closed("the connection ended without a TLS close_notify (the data may have been cut off)"))
+        end
+        _feed(c.sess, buf)?
+    end
+    Fail(Io("too many records without data"))
+end
+
+// Send all of `data`.
+rule write(n net.Net, c Conn, buf Bytes) Nothing fails Error
+    if c.plain
+        return _net_write(n, c.id, buf)
+    end
+    off = 0
+    while off < buf.len
+        stop = off + READ_CHUNK
+        if stop > buf.len
+            stop = buf.len
+        end
+        k = _send(c.sess, buf[off..stop])?
+        _flush(n, c)?
+        if k == 0
+            // the engine wants something from the peer first (it never does after the handshake, but do not spin)
+            return Fail(Io("the TLS session cannot send right now"))
+        end
+        off += k
+    end
+    Pass(Nothing)
+end
+
+rule write_text(n net.Net, c Conn, text Text) Nothing fails Error
+    write(n, c, Bytes(text))
+end
+
+// One empty record (legal TLS; for testing that a reader copes with it).
+rule write_empty_record(n net.Net, c Conn) Nothing fails Error
+    if c.plain
+        return Pass(Nothing)
+    end
+    when tls_raw.send_empty(c.sess)
+        Pass(v) => _flush(n, c)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// Say goodbye (close_notify) and close the socket. Never fails; closing twice is harmless.
+rule close(n net.Net, c Conn)
+    if not c.plain
+        _ = tls_raw.shutdown(c.sess)
+        _ = _flush(n, c)
+    end
+    n.close(c.id)
+end
+
+// True while the connection can still carry data (handshaking or open).
+rule is_open(c Conn) Bool
+    if c.plain
+        return true
+    end
+    st = tls_raw.state(c.sess)
+    st == 0 or st == 1
+end
+
+rule engine() Text
+    tls_raw.version()
+end
+
+// ---- the fake
+
+rule fake() Fake
+    Fake(net.fake())
+end
+
+// Connect on the fake network (the name must have been `listen`ed on `f.net`, as with net.fake()); the bytes are not encrypted.
+rule fake_connect(f Fake, host Text, port Int) Conn fails Error
+    when f.net.connect(_addr(host, port), 0)
+        Fail(e) => Fail(_neterr(e))
+        Pass(id) =>
+            when tls_raw.new_client("", Bytes(""), true)
+                Fail(e) => Fail(_err(e))
+                Pass(s) => Pass(Conn(id, s, host, true))
+            end
+    end
+end

@@ -17,6 +17,7 @@ step "native plugin route"       sh compiler/tests/native_plugin/run.sh
 step "sqlite plugin"             sh compiler/tests/sqlite_plugin/run.sh
 step "image plugin"              sh compiler/tests/image_plugin/run.sh
 step "audio plugin"              sh compiler/tests/audio_plugin/run.sh
+step "tls plugin"                sh compiler/tests/tls_plugin/run.sh
 step "ui real window (Xvfb)"     sh compiler/tests/ui_real/run.sh
 if [ -f compiler/pending/PENDING.txt ]; then
   r=$(sh tools/run_manifest.sh -j "$J" compiler/pending/PENDING.txt 2>&1 | tail -n 1); echo "$r" >>"$LOG"

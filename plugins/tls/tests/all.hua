@@ -1,0 +1,518 @@
+// tls plugin tests. Real TLS 1.2 / 1.3 (Mbed TLS) runs in memory here: a client and a server session talk over `net.fake()`, one `advance` at a
+// time, so every handshake, certificate check and data transfer below is the real engine with no operating system socket. The throwaway
+// certificates are in fixtures.hua (made by compiler/tests/tls_plugin/gen_fixtures.sh). The real-socket checks against `openssl s_server`, the
+// garbage fuzz, the sanitizer and cross-compile checks are compiler/tests/tls_plugin/run.sh. Run: hua test plugins/tls/tests/all.hua
+use tls
+use fixtures
+
+rule _b(t Text) Bytes
+    base64.decode_bytes(t).or(Bytes(""))
+end
+
+rule _pem(name Text) Bytes
+    when name
+        "ca" => _b(fixtures.CA_CERT)
+        "other" => _b(fixtures.OTHER_CERT)
+        "ec" => _b(fixtures.EC_CERT)
+        "rsa" => _b(fixtures.RSA_CERT)
+        "expired" => _b(fixtures.EXPIRED_CERT)
+        "rogue" => _b(fixtures.ROGUE_CERT)
+        "wild" => _b(fixtures.WILD_CERT)
+        "wild.key" => _b(fixtures.WILD_KEY)
+        "ec.key" => _b(fixtures.EC_KEY)
+        "rsa.key" => _b(fixtures.RSA_KEY)
+        "expired.key" => _b(fixtures.EXPIRED_KEY)
+        "rogue.key" => _b(fixtures.ROGUE_KEY)
+        "default" => tls.default_options().roots
+        "garbage" => Bytes("this is not a certificate")
+        _ => Bytes("")
+    end
+end
+
+rule _name(e tls.Error) Text
+    when e
+        tls.Resolve(w) => "Resolve"
+        tls.Connect(w) => "Connect"
+        tls.Handshake(w) => "Handshake"
+        tls.BadCert(w) => "BadCert"
+        tls.Timeout(w) => "Timeout"
+        tls.Closed(w) => "Closed"
+        tls.Io(w) => "Io"
+    end
+end
+
+// a connected pair over one fake network
+data Pair
+    n net.Net
+    c tls.Conn
+    s tls.Conn
+end
+
+// handshake of a client for `host` trusting `roots` against a server with certificate `cert` (and its key): a Pair, or the name of the error
+rule _pair(host Text, cert Text, roots Text, insecure Bool) Pair fails Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:443").or(0)
+    o = tls.Options(_pem(roots), 0, insecure)
+    c = tls.start_client(n, host, 443, o).or_err("client start")?
+    s = tls.start_server(n, l, _pem(cert), _pem(f"{cert}.key"), 0).or_err("server start")?
+    i = 0
+    cd = false
+    sd = false
+    while i < 60
+        i += 1
+        if not cd
+            when tls.advance(n, c, 0)
+                Pass(v) =>
+                    cd = v
+                Fail(e) => return Fail(_name(e))
+            end
+        end
+        if not sd
+            when tls.advance(n, s, 0)
+                Pass(v) =>
+                    sd = v
+                Fail(e) => return Fail("server " + _name(e))
+            end
+        end
+        if cd and sd
+            return Pass(Pair(n, c, s))
+        end
+    end
+    Fail("no end")
+end
+
+rule hs(host Text, cert Text, roots Text, insecure Bool) Text
+    when _pair(host, cert, roots, insecure)
+        Pass(p) => "ok"
+        Fail(why) => why
+    end
+end
+
+// ---- the handshake and the certificate checks
+>> hs("example.test", "ec", "ca", false) == "ok"
+>> hs("example.test", "rsa", "ca", false) == "ok"
+>> hs("localhost", "ec", "ca", false) == "ok"
+>> hs("localhost", "rsa", "ca", false) == "ok"
+>> hs("127.0.0.1", "ec", "ca", false) == "ok"
+>> hs("other.test", "ec", "ca", false) == "BadCert"
+>> hs("other.test", "rsa", "ca", false) == "BadCert"
+>> hs("example.com", "ec", "ca", false) == "BadCert"
+>> hs("example.test", "expired", "ca", false) == "BadCert"
+>> hs("example.test", "rogue", "ca", false) == "BadCert"
+>> hs("example.test", "ec", "other", false) == "BadCert"
+>> hs("example.test", "rsa", "other", false) == "BadCert"
+>> hs("example.test", "ec", "ec", false) == "BadCert"
+>> hs("example.test", "ec", "garbage", false) == "client start"
+>> hs("example.test", "ec", "none", false) == "client start"
+>> hs("example.test", "garbage", "ca", false) == "server start"
+>> hs("example.test", "ec", "ca", true) == "ok"
+>> hs("other.test", "ec", "ca", true) == "ok"
+>> hs("example.test", "expired", "ca", true) == "ok"
+>> hs("example.test", "rogue", "ca", true) == "ok"
+>> hs("example.test", "rogue", "none", true) == "ok"
+>> hs("", "ec", "ca", false) == "client start"
+>> hs("example.test", "ec", "default", false) == "BadCert"
+>> hs("example.test", "rsa", "default", false) == "BadCert"
+>> hs("example.test", "expired", "default", false) == "BadCert"
+>> hs("example.test", "ec", "default", true) == "ok"
+
+// ---- moving data
+rule _blob(n Int) Bytes
+    b = Bytes("0123456789abcdef")
+    while b.len < n
+        b = b.concat(b)
+    end
+    b[0..n]
+end
+
+// everything `from` writes arrives at `to`, same bytes, in order; the result is "ok" or what went wrong
+rule _send_all(p Pair, to_server Bool, size Int) Text
+    src = _blob(size)
+    w = p.c
+    r = p.s
+    if not to_server
+        w = p.s
+        r = p.c
+    end
+    when tls.write(p.n, w, src)
+        Fail(e) => return "write " + _name(e)
+        Pass(v) => v
+    end
+    got = Bytes("")
+    guard = 0
+    while got.len < size and guard < 1000
+        guard += 1
+        when tls.read(p.n, r, 16384, 0)
+            Fail(e) => return "read " + _name(e)
+            Pass(b) =>
+                if b.len == 0
+                    return "ended early"
+                end
+                got = got.concat(b)
+        end
+    end
+    if got == src
+        return "ok"
+    end
+    f"differs {got.len} {size}"
+end
+
+rule xfer(cert Text, to_server Bool, size Int) Text
+    when _pair("example.test", cert, "ca", false)
+        Pass(p) => _send_all(p, to_server, size)
+        Fail(why) => why
+    end
+end
+
+>> xfer("ec", true, 1) == "ok"
+>> xfer("ec", false, 1) == "ok"
+>> xfer("ec", true, 2) == "ok"
+>> xfer("ec", true, 100) == "ok"
+>> xfer("ec", false, 100) == "ok"
+>> xfer("ec", true, 1000) == "ok"
+>> xfer("ec", true, 16383) == "ok"
+>> xfer("ec", true, 16384) == "ok"
+>> xfer("ec", true, 16385) == "ok"
+>> xfer("ec", false, 16385) == "ok"
+>> xfer("ec", true, 40000) == "ok"
+>> xfer("ec", false, 40000) == "ok"
+>> xfer("ec", true, 300000) == "ok"
+>> xfer("ec", false, 300000) == "ok"
+>> xfer("ec", true, 1048576) == "ok"
+>> xfer("ec", false, 1048576) == "ok"
+>> xfer("rsa", true, 1) == "ok"
+>> xfer("rsa", false, 1) == "ok"
+>> xfer("rsa", true, 5000) == "ok"
+>> xfer("rsa", false, 5000) == "ok"
+>> xfer("rsa", true, 70000) == "ok"
+>> xfer("rsa", false, 70000) == "ok"
+>> xfer("rsa", true, 1048576) == "ok"
+>> xfer("rsa", false, 1048576) == "ok"
+
+// ---- reads, closes, cut-off connections
+rule after(cert Text, what Text) Text
+    when _after0(cert, what)
+        Pass(t) => t
+        Fail(w) => w
+    end
+end
+
+rule fk(what Text) Text
+    when _fake0(what)
+        Pass(t) => t
+        Fail(w) => w
+    end
+end
+
+rule _after0(cert Text, what Text) Text fails Text
+    p = _pair("example.test", cert, "ca", false).or_err("pair")?
+    when what
+        "read nothing" =>
+            when tls.read(p.n, p.c, 10, 0)
+                Pass(b) => return Pass(f"got {b.len}")
+                Fail(e) => return Pass(_name(e))
+            end
+        "close then read" =>
+            tls.close(p.n, p.c)
+            when tls.read(p.n, p.s, 10, 0)
+                Pass(b) => return Pass(f"got {b.len}")
+                Fail(e) => return Pass(_name(e))
+            end
+        "close then read twice" =>
+            tls.close(p.n, p.c)
+            _ = tls.read(p.n, p.s, 10, 0)
+            when tls.read(p.n, p.s, 10, 0)
+                Pass(b) => return Pass(f"got {b.len}")
+                Fail(e) => return Pass(_name(e))
+            end
+        "data then close" =>
+            _ = tls.write_text(p.n, p.c, "bye")
+            tls.close(p.n, p.c)
+            first = tls.read(p.n, p.s, 10, 0).or(Bytes(""))
+            second = tls.read(p.n, p.s, 10, 0).or(Bytes("x"))
+            return Pass(f"{first.len} {second.len}")
+        "cut off" =>
+            _ = tls.write_text(p.n, p.c, "bye")
+            p.n.close(p.c.id)
+            first = tls.read(p.n, p.s, 10, 0).or(Bytes(""))
+            when tls.read(p.n, p.s, 10, 0)
+                Pass(b) => return Pass(f"got {b.len}")
+                Fail(e) => return Pass(_name(e))
+            end
+        "write after close" =>
+            tls.close(p.n, p.c)
+            when tls.write_text(p.n, p.c, "x")
+                Pass(v) => return Pass("wrote")
+                Fail(e) => return Pass(_name(e))
+            end
+        "is open" =>
+            if tls.is_open(p.c)
+                return Pass("open")
+            end
+            return Pass("shut")
+        "is open after close" =>
+            tls.close(p.n, p.c)
+            if tls.is_open(p.c)
+                return Pass("open")
+            end
+            return Pass("shut")
+        "zero max" =>
+            when tls.read(p.n, p.c, 0, 0)
+                Pass(b) => return Pass("read")
+                Fail(e) => return Pass(_name(e))
+            end
+        "empty write" =>
+            when tls.write(p.n, p.c, Bytes(""))
+                Pass(v) => return Pass("ok")
+                Fail(e) => return Pass(_name(e))
+            end
+        "close twice" =>
+            tls.close(p.n, p.c)
+            tls.close(p.n, p.c)
+            return Pass("ok")
+        "server closes" =>
+            tls.close(p.n, p.s)
+            when tls.read(p.n, p.c, 10, 0)
+                Pass(b) => return Pass(f"got {b.len}")
+                Fail(e) => return Pass(_name(e))
+            end
+        _ => return Pass("?")
+    end
+end
+
+>> after("ec", "read nothing") == "Timeout"
+>> after("rsa", "read nothing") == "Timeout"
+>> after("ec", "close then read") == "got 0"
+>> after("rsa", "close then read") == "got 0"
+>> after("ec", "close then read twice") == "got 0"
+>> after("ec", "data then close") == "3 0"
+>> after("rsa", "data then close") == "3 0"
+>> after("ec", "cut off") == "Closed"
+>> after("rsa", "cut off") == "Closed"
+>> after("ec", "write after close") == "Closed"
+>> after("ec", "is open") == "open"
+>> after("ec", "is open after close") == "shut"
+>> after("ec", "zero max") == "Io"
+>> after("ec", "empty write") == "ok"
+>> after("ec", "close twice") == "ok"
+>> after("ec", "server closes") == "got 0"
+
+// ---- options, the engine, the bundled roots
+>> tls.default_options().timeout_ms == 15000
+>> tls.default_options().insecure == false
+>> tls.default_options().roots.len > 100000
+>> tls.default_options().roots.len < 2097152
+>> tls.insecure_for_tests(tls.default_options()).insecure == true
+>> tls.insecure_for_tests(tls.default_options()).timeout_ms == 15000
+>> tls.with_timeout(tls.default_options(), 5).timeout_ms == 5
+>> tls.with_timeout(tls.default_options(), 5).insecure == false
+>> tls.with_roots(tls.default_options(), Bytes("x")).roots == Bytes("x")
+>> tls.with_roots(tls.default_options(), Bytes("x")).timeout_ms == 15000
+>> tls.engine().starts_with("Mbed TLS 4.")
+
+// ---- the fake network (no encryption)
+rule _fake0(what Text) Text fails Text
+    f = tls.fake()
+    l = f.net.listen("example.org:443").or(0)
+    when what
+        "connect" =>
+            when tls.fake_connect(f, "example.org", 443)
+                Pass(c) => return Pass("ok")
+                Fail(e) => return Pass(_name(e))
+            end
+        "refused" =>
+            when tls.fake_connect(f, "example.org", 444)
+                Pass(c) => return Pass("ok")
+                Fail(e) => return Pass(_name(e))
+            end
+        "echo" =>
+            c = tls.fake_connect(f, "example.org", 443).or_err("connect")?
+            srv = f.net.accept(l, 0).or(0)
+            _ = tls.write_text(f.net, c, "hello")
+            got = f.net.read(srv, 100, 0).or(Bytes(""))
+            _ = f.net.write(srv, "world!")
+            back = tls.read(f.net, c, 100, 0).or(Bytes(""))
+            return Pass(f"{got.len} {back.len}")
+        "read nothing" =>
+            c = tls.fake_connect(f, "example.org", 443).or_err("connect")?
+            when tls.read(f.net, c, 10, 0)
+                Pass(b) => return Pass("read")
+                Fail(e) => return Pass(_name(e))
+            end
+        "peer closes" =>
+            c = tls.fake_connect(f, "example.org", 443).or_err("connect")?
+            srv = f.net.accept(l, 0).or(0)
+            f.net.close(srv)
+            when tls.read(f.net, c, 10, 0)
+                Pass(b) => return Pass(f"got {b.len}")
+                Fail(e) => return Pass(_name(e))
+            end
+        "is open" =>
+            c = tls.fake_connect(f, "example.org", 443).or_err("connect")?
+            if tls.is_open(c)
+                return Pass("open")
+            end
+            return Pass("shut")
+        "two fakes" =>
+            g = tls.fake()
+            when tls.fake_connect(g, "example.org", 443)
+                Pass(c) => return Pass("ok")
+                Fail(e) => return Pass(_name(e))
+            end
+        _ => return Pass("?")
+    end
+end
+
+>> fk("connect") == "ok"
+>> fk("refused") == "Connect"
+>> fk("echo") == "5 6"
+>> fk("read nothing") == "Timeout"
+>> fk("peer closes") == "got 0"
+>> fk("is open") == "open"
+>> fk("two fakes") == "Connect"
+
+// ---- errors of the connection itself
+rule _conn(host Text, port Int) Text
+    n = net.fake()
+    when tls.connect(n, host, port)
+        Pass(c) => "ok"
+        Fail(e) => _name(e)
+    end
+end
+
+>> _conn("example.test", 443) == "Connect"
+>> _conn("", 443) == "Resolve"
+>> _conn("::1", 443) == "Connect"
+>> _conn("example.test", 0) == "Resolve" or _conn("example.test", 0) == "Connect"
+
+// ---- a peer that does not speak TLS (the client must fail cleanly, never crash or hang)
+rule _junk0(payload Bytes, then_close Bool) Text fails Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:443").or(0)
+    o = tls.Options(_pem("ca"), 0, false)
+    c = tls.start_client(n, "example.test", 443, o).or_err("start")?
+    peer = n.accept(l, 0).or(0)
+    _ = tls.advance(n, c, 0)
+    _ = n.write(peer, payload)
+    if then_close
+        n.close(peer)
+    end
+    i = 0
+    while i < 5
+        i += 1
+        when tls.advance(n, c, 0)
+            Pass(v) =>
+                if v
+                    return Pass("done")
+                end
+            Fail(e) => return Pass(_name(e))
+        end
+    end
+    Pass("waiting")
+end
+
+rule junk(payload Bytes, then_close Bool) Text
+    when _junk0(payload, then_close)
+        Pass(t) => t
+        Fail(w) => w
+    end
+end
+
+>> junk(Bytes("HTTP/1.1 400 Bad Request\r\n\r\n"), false) == "Handshake"
+>> junk(Bytes("HTTP/1.1 400 Bad Request\r\n\r\n"), true) == "Handshake"
+>> junk(Bytes(""), true) == "Closed"
+>> junk(Bytes(""), false) == "waiting"
+>> junk(Bytes([22, 3, 3, 255, 255, 1, 2, 3]).or(Bytes("")), false) == "Handshake"
+>> junk(Bytes([21, 3, 3, 0, 2, 2, 40]).or(Bytes("")), false) == "Handshake"
+>> junk(Bytes([22, 3, 3, 0, 4]).or(Bytes("")), false) == "waiting"
+>> junk(Bytes([22, 3, 3, 0, 4]).or(Bytes("")), true) == "Closed"
+>> junk(Bytes([0, 0, 0, 0, 0, 0, 0, 0, 0]).or(Bytes("")), false) == "Handshake"
+>> junk(Bytes([255, 255, 255, 255, 255, 255]).or(Bytes("")), false) == "Handshake"
+
+// ---- host names are matched without regard to case and never by suffix
+>> hs("EXAMPLE.TEST", "ec", "ca", false) == "ok"
+>> hs("Example.Test", "rsa", "ca", false) == "ok"
+>> hs("test", "ec", "ca", false) == "BadCert"
+>> hs("sub.example.test", "ec", "ca", false) == "BadCert"
+>> hs("xexample.test", "ec", "ca", false) == "BadCert"
+>> hs("127.0.0.2", "ec", "ca", false) == "BadCert"
+
+// ---- a wildcard certificate (*.example.test) covers exactly one label
+>> hs("a.example.test", "wild", "ca", false) == "ok"
+>> hs("www.example.test", "wild", "ca", false) == "ok"
+>> hs("A.EXAMPLE.TEST", "wild", "ca", false) == "ok"
+>> hs("example.test", "wild", "ca", false) == "BadCert"
+>> hs("a.b.example.test", "wild", "ca", false) == "BadCert"
+>> hs("a.example.com", "wild", "ca", false) == "BadCert"
+>> hs("aexample.test", "wild", "ca", false) == "BadCert"
+
+// ---- an empty application-data record is not the end of the stream
+rule _empties(count Int, then Text) Text fails Text
+    p = _pair("example.test", "ec", "ca", false).or_err("pair")?
+    i = 0
+    while i < count
+        i += 1
+        _ = tls.write_empty_record(p.n, p.c)
+    end
+    if then == "data"
+        _ = tls.write_text(p.n, p.c, "hi")
+    end
+    when tls.read(p.n, p.s, 10, 0)
+        Pass(b) =>
+            if tls.is_open(p.s)
+                return Pass(f"got {b.len} open")
+            end
+            return Pass(f"got {b.len} shut")
+        Fail(e) => return Pass(_name(e))
+    end
+end
+
+rule empties(count Int, then Text) Text
+    when _empties(count, then)
+        Pass(t) => t
+        Fail(w) => w
+    end
+end
+
+>> empties(1, "data") == "got 2 open"
+>> empties(2, "data") == "got 2 open"
+>> empties(3, "data") == "got 2 open"
+>> empties(5, "data") == "Handshake"
+>> empties(2, "nothing") == "Timeout"
+>> empties(1, "nothing") == "Timeout"
+
+// ---- a failed handshake leaves no open socket behind: the other end sees the close
+rule _leak(what Text) Text fails Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:443").or(0)
+    when what
+        "client" =>
+            when tls.connect(n, "example.test", 443)
+                Pass(c) => return Pass("connected")
+                Fail(e) =>
+                    peer = n.accept(l, 0).or(0)
+                    _ = n.read(peer, 4096, 0).or(Bytes("x"))
+                    b = n.read(peer, 10, 0).or(Bytes("x"))
+                    return Pass(f"{_name(e)} peer sees {b.len}")
+            end
+        "server" =>
+            raw = n.connect("example.test:443", 0).or(0)
+            when tls.accept(n, l, _pem("ec"), _pem("ec.key"), 0)
+                Pass(c) => return Pass("accepted")
+                Fail(e) =>
+                    b = n.read(raw, 10, 0).or(Bytes("x"))
+                    return Pass(f"{_name(e)} peer sees {b.len}")
+            end
+        _ => return Pass("?")
+    end
+end
+
+rule leak(what Text) Text
+    when _leak(what)
+        Pass(t) => t
+        Fail(w) => w
+    end
+end
+
+>> leak("client") == "Timeout peer sees 0"
+>> leak("server") == "Timeout peer sees 0"

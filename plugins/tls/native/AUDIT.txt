@@ -1,0 +1,56 @@
+tls symbol audit: written by tools/plugin_audit.sh, do not edit by hand.
+needs: net 
+sources: native/shim.c vendor/mbedtls/library/error.c vendor/mbedtls/library/mps_reader.c vendor/mbedtls/library/ssl_ciphersuites.c vendor/mbedtls/library/ssl_client.c vendor/mbedtls/library/ssl_msg.c vendor/mbedtls/library/ssl_tls.c vendor/mbedtls/library/ssl_tls12_client.c vendor/mbedtls/library/ssl_tls12_server.c vendor/mbedtls/library/ssl_tls13_client.c vendor/mbedtls/library/ssl_tls13_generic.c vendor/mbedtls/library/ssl_tls13_keys.c vendor/mbedtls/library/ssl_tls13_server.c vendor/mbedtls/library/version.c vendor/mbedtls/library/version_features.c vendor/mbedtls/library/x509.c vendor/mbedtls/library/x509_crt.c vendor/mbedtls/library/x509_oid.c vendor/mbedtls/tf-psa-crypto/core/psa_crypto.c vendor/mbedtls/tf-psa-crypto/core/psa_crypto_client.c vendor/mbedtls/tf-psa-crypto/core/psa_crypto_driver_wrappers_no_static.c vendor/mbedtls/tf-psa-crypto/core/psa_crypto_random.c vendor/mbedtls/tf-psa-crypto/core/psa_crypto_slot_management.c vendor/mbedtls/tf-psa-crypto/core/psa_util.c vendor/mbedtls/tf-psa-crypto/core/tf_psa_crypto_version.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/aes.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/aesce.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/aesni.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/bignum.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/bignum_core.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/chacha20.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/chacha20_neon.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/chachapoly.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/cipher.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/cipher_wrap.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/ctr_drbg.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/ecdsa.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/ecp.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/ecp_curves.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/entropy.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/entropy_poll.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/gcm.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/hmac_drbg.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/poly1305.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/psa_crypto_aead.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/psa_crypto_cipher.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/psa_crypto_ecp.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/psa_crypto_hash.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/psa_crypto_mac.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/psa_crypto_rsa.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/psa_util_internal.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/rsa.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/rsa_alt_helpers.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/sha256.c vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/sha512.c vendor/mbedtls/tf-psa-crypto/extras/md.c vendor/mbedtls/tf-psa-crypto/extras/pk.c vendor/mbedtls/tf-psa-crypto/extras/pk_ecc.c vendor/mbedtls/tf-psa-crypto/extras/pk_rsa.c vendor/mbedtls/tf-psa-crypto/extras/pk_wrap.c vendor/mbedtls/tf-psa-crypto/extras/pkparse.c vendor/mbedtls/tf-psa-crypto/platform/platform.c vendor/mbedtls/tf-psa-crypto/platform/platform_util.c vendor/mbedtls/tf-psa-crypto/utilities/asn1parse.c vendor/mbedtls/tf-psa-crypto/utilities/asn1write.c vendor/mbedtls/tf-psa-crypto/utilities/base64.c vendor/mbedtls/tf-psa-crypto/utilities/constant_time.c vendor/mbedtls/tf-psa-crypto/utilities/oid.c vendor/mbedtls/tf-psa-crypto/utilities/pem.c
+allowed beyond needs (native/AUDIT-EXTRA.txt):
+  syscall: platform_util.c: the operating system's random number call (getrandom) that seeds the crypto random generator; nothing is read from the program's files
+  fopen: platform_util.c: fallback that reads /dev/urandom when getrandom is missing (entropy only, never a path the program names)
+  fread: the same /dev/urandom fallback
+  fclose: the same /dev/urandom fallback
+  setbuf: the same fallback: turns off buffering on /dev/urandom so no random bytes stay in a buffer
+  getpid: psa_crypto_random.c: a fork check, so a child process does not reuse the parent's random generator state
+  explicit_bzero: wiping secrets from memory (platform_util.c)
+  __explicit_bzero_chk: the same, with the compiler's fortify check
+  time: the current time for certificate validity (notBefore / notAfter) checks
+  clock_gettime: the same: the monotonic and wall clock of the TLS library
+  gmtime_r: converts the time to a calendar date for the certificate date check
+  __udivti3: 128-bit division helper from the compiler runtime (big number code)
+  GLOBAL_OFFSET_TABLE_: position independent code marker, not a call
+  GetSystemTimeAsFileTime: the clock, on Windows
+  GetTickCount64: the clock, on Windows
+  BCryptGenRandom: the operating system's random number call, on Windows (bcrypt)
+undefined symbols, one per line:
+GLOBAL_OFFSET_TABLE_
+__errno_location
+__explicit_bzero_chk
+__memcpy_chk
+__memset_chk
+__snprintf_chk
+__stack_chk_fail
+__udivti3
+calloc
+clock_gettime
+fclose
+fopen
+fread
+free
+getpid
+gmtime_r
+hp_bytes
+hp_fail
+hp_text
+inet_pton
+malloc
+memcmp
+memcpy
+memmove
+memset
+realloc
+setbuf
+snprintf
+strchr
+strcmp
+strlen
+strncmp
+strstr
+syscall
+time

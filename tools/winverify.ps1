@@ -7,10 +7,20 @@ Set-Location -LiteralPath $root
 if (Test-Path -LiteralPath "$root\drop.zip") { Expand-Archive -Force -LiteralPath "$root\drop.zip" -DestinationPath $root; Remove-Item -LiteralPath "$root\drop.zip"; Get-ChildItem -LiteralPath "$root\compiler\pending" -Directory -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force }
 New-Item -ItemType Directory -Force -Path build | Out-Null
 $log = Join-Path $root "build\winverify.log"
+# Quick mode: if build\winverify.only lists repo paths (one per line), run just those with hua.cmd test and stop (no rebuild).
+$only = Join-Path $root "build\winverify.only"
+if (Test-Path -LiteralPath $only) {
+    "" | Set-Content -LiteralPath $log
+    foreach ($p in (Get-Content -LiteralPath $only | Where-Object { $_.Trim() })) { "=== $p" *>> $log; & "$root\hua.cmd" test $p *>> $log; "exit $LASTEXITCODE" *>> $log }
+    Remove-Item -LiteralPath $only
+    Write-Output "WINVERIFY: ONLY done (see build\winverify.log)"; exit 0
+}
 & "$root\compiler\rebuild.cmd" -Install *> $log
 $rebuildOk = ($LASTEXITCODE -eq 0) -and (Select-String -Path $log -Pattern "self-hosting verified" -Quiet)
 if (-not $rebuildOk) { Write-Output "WINVERIFY: FAIL (rebuild or fixpoint; see build\winverify.log)"; exit 1 }
 & "$root\tools\run_manifest.ps1" *>> $log
 $last = (Get-Content -LiteralPath $log | Select-Object -Last 1)
 if ($last -match "^run_manifest: \d+ fixtures, 0 failed") { Write-Output "WINVERIFY: PASS ($last)"; exit 0 }
+# On failure, also append the output of each failed `pass` fixture so the cause is in the log.
+foreach ($l in (Get-Content -LiteralPath $log | Where-Object { $_ -match "^FAIL pass (\S+)" })) { if ($l -match "^FAIL pass (\S+)") { "=== RERUN $($Matches[1])" *>> $log; & "$root\hua.cmd" test $Matches[1] *>> $log } }
 Write-Output "WINVERIFY: FAIL ($last; see build\winverify.log)"; exit 1

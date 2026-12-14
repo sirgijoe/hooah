@@ -171,8 +171,15 @@ try {
         }
         $PlanObjArgs = ""; foreach ($o in $PlanObjs) { $PlanObjArgs += " `"$o`"" }
         foreach ($l in $PlanLibs) { $PlanObjArgs += " $l.lib" }
-        $Cmd += "cl $Flags /I `"$RtDir`" `"$GenC`" `"$ObjForLink`"$PlanObjArgs /Fe:`"$Built`" /Fo:`"$Work\\`" /link /STACK:268435456 $LinkExtra"
-        cmd /c $Cmd
+        # a native plugin can have a hundred objects: keep every cmd line short (limit 8191 characters) by writing a batch file, and give the objects to the linking cl in a response file
+        New-Item -ItemType Directory -Force -Path $PlanTmp | Out-Null
+        $Rsp = Join-Path $PlanTmp "link.rsp"
+        [System.IO.File]::WriteAllText($Rsp, "`"$GenC`" `"$ObjForLink`"$PlanObjArgs`r`n", (New-Object System.Text.UTF8Encoding($false)))
+        $Cmd += "cl $Flags /I `"$RtDir`" @`"$Rsp`" /Fe:`"$Built`" /Fo:`"$Work\\`" /link /STACK:268435456 $LinkExtra"
+        $Bat = Join-Path $PlanTmp "build.cmd"
+        $BatLines = @("@echo off") + ($Cmd -split " && " | Where-Object { $_.Trim() } | ForEach-Object { $_; "if errorlevel 1 exit /b 1" })
+        [System.IO.File]::WriteAllLines($Bat, $BatLines, (New-Object System.Text.UTF8Encoding($false)))
+        cmd /c "`"$Bat`""
         if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
     }
     if ($NeedRt) {
