@@ -1,0 +1,15 @@
+// H3 perf baseline: 20M calls of mix plus a 50M-pass each loop with * + %.
+rule mix(acc Int, i Int) Int
+    (acc * 3 + i) % 1000003
+end
+
+rule main(sys)
+    acc = 0
+    each i from 0..20000000
+        acc = mix(acc, i)
+    end
+    each i from 0..50000000
+        acc = (acc * 7 + i) % 998244353
+    end
+    sys.print(f"{acc}")
+end

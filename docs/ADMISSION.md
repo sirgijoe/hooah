@@ -32,11 +32,11 @@ A feature goes in only if all of these hold:
 
 Out by design: classes and inheritance, closures, generators, `eval`, shared-memory threads, raw pointers.
 
-## Audit: what exists (found in `docs/FM.md` and the checker)
+## Audit: what exists (updated 2026-12-14)
 
-Data formats: json (typed `parse<T>`, `emit`, `emit_pretty`) and csv are in. HTML, XML, YAML, TOML, INI and Markdown are not: none is in the docs, the checker or the runtime.
+Core: json (typed `parse<T>`, `json.Value`, `emit`, `emit_pretty`), csv, regex, `Bytes`, sets, `map/keep/any`, io, fs (real, fake, scoped), path, time, rand, http client (typed errors, HTTPS without curl on Linux and macOS), net (TCP, UDP), signals, proc (streaming, two-way pipes), ai, jobs, ui, hash (sha, hmac), base64, zip, gzip, text functions, args, env.
 
-Also in: io, fs (real and fake, scoped read-only), path, time (`now_ms`, `from_ms`, `iso` only), rand, json (typed `parse<T>`), csv, regex, http client, proc, ai, jobs, ui, hash.sha, base64, zip, text functions, `sys.args`, `sys.env`.
+Plugins (24): audio, bignum, dates, flags, html, httpd, image, ini, log, markdown, nativedemo, pdf, postgres, smtp, sqlite, tls, toml, unicode, url, uuid, websocket, xml, yaml, zones.
 
 ## Audit: gaps, in the order I would build them
 
@@ -69,16 +69,18 @@ A program counts as covered only when every capability it needs exists. The numb
 
 | # | Program | Needs | Missing today | Covered |
 |---|---|---|---|---|
-| 1 | Command-line file tool | files, path, args, regex | file size and modified time, recursive walk, copy | no |
-| 2 | Web scraper and report builder | http, HTML parse, CSV/JSON out | HTML, typed http errors | no |
-| 3 | Small web app with a database | http server, sqlite, HTML, JSON | server, sqlite, HTML | no |
-| 4 | Local desktop app | ui, files, JSON settings | none known (ui unverified on macOS) | yes |
-| 5 | Background service or bot | http, schedule, logging, JSON, dates | logging, dates | no |
-| 6 | Data cleaning and reports | CSV, dates, math, grouping, sets | dates, math, sets, `map/keep/any` | no |
-| 7 | AI agent (like Joe) | http, JSON, files, proc, ai | `json.Value`, streaming process output | no |
-| 8 | Static site generator | Markdown, HTML, files, templates | Markdown, HTML | no |
-| 9 | Game or simulation | ui, rand, timing, math | math | no |
-| 10 | System glue | proc, env, archives, hashing | gzip, streaming process output | no |
-| 11 | Interactive web page | browser target (compile to JS or WebAssembly) | the whole target | no, and outside scope until built |
+| 1 | Command-line file tool | files, path, args, regex | none | yes (examples\reference\01-filetool) |
+| 2 | Web scraper and report builder | http, HTML parse, CSV/JSON out | none | yes (02-scraper) |
+| 3 | Small web app with a database | http server, sqlite, HTML, JSON | none | yes (03-webapp) |
+| 4 | Local desktop app | ui, files, JSON settings | macOS windows unverified | yes (04-taskboard) |
+| 5 | Background service or bot | http, schedule, logging, JSON, dates | none | yes (05-watchbot) |
+| 6 | Data cleaning and reports | CSV, dates, math, grouping, sets | none | yes (06-data-report) |
+| 7 | AI agent (like Joe) | http, JSON, files, proc, ai | none | yes (07-ai-agent) |
+| 8 | Static site generator | Markdown, HTML, files, templates | none | yes (08-site-generator) |
+| 9 | Game or simulation | ui, rand, timing, math, images, sound | macOS unverified | yes (09-game) |
+| 10 | System glue | proc, env, archives, hashing | none | yes (10-system-glue) |
+| 11 | Interactive web page | browser target (compile to JS or WebAssembly) | the whole target (phase 10) | no, and outside scope until built |
 
-Build order: plugins first (design), then the gaps that unblock the most programs. Today that is: `map/keep/any`, HTML, math, dates, sets, `json.Value`, file info and walking, sqlite, an HTTP server, Markdown, logging, streaming process output, gzip. Program 11 needs its own design; it is the one place a Hooah backend plus a JavaScript front end would force mixing two languages.
+Status 2026-12-14: 10 of 11 build end to end on Windows and Linux; macOS not yet run.
+
+Remaining: program 11 needs the browser target (its own design); everything else on the list above is built. Items still open: HTTPS in `httpd`, MySQL and other databases, a system trust store for TLS.

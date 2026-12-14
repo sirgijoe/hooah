@@ -1,0 +1,11 @@
+// H3 perf baseline: naive recursive fib(35), about 30M recursive calls.
+rule fib(n Int) Int
+    if n < 2
+        return n
+    end
+    fib(n - 1) + fib(n - 2)
+end
+
+rule main(sys)
+    sys.print(f"{fib(35)}")
+end

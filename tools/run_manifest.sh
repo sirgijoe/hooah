@@ -31,7 +31,7 @@ EOF_ONE
         if [ -n "$want" ] && ! grep -Fq -- "$want" "$tmp"; then printf 'FAIL pass   %s (output lacks: %s)\n' "$f" "$want"; exit 1; fi
         echo "ok   pass   $f"; exit 0
       fi
-      printf 'FAIL pass   %s (hua test failed)\n' "$f"; exit 1 ;;
+      printf 'FAIL pass   %s (hua test failed)\n' "$f"; head -n 8 "$tmp" | sed 's/^/        | /'; exit 1 ;;
     reject)
       "$HUASH" check "$f" >"$tmp" 2>"$tmp.err"; rc=$?
       if [ $rc -eq 0 ]; then printf 'FAIL reject %s (was accepted)\n' "$f"; exit 1; fi
@@ -49,7 +49,7 @@ EOF_ONE
     support) echo "ok   support $f"; exit 0 ;;
     probe)
       if "$HUASH" check "$f" >"$tmp" 2>&1; then echo "ok   probe  $f"; exit 0; fi
-      printf 'FAIL probe  %s (check failed)\n' "$f"; exit 1 ;;
+      printf 'FAIL probe  %s (check failed)\n' "$f"; head -n 8 "$tmp" | sed 's/^/        | /'; exit 1 ;;
     *) printf 'FAIL %s %s (unknown class)\n' "$cls" "$f"; exit 1 ;;
   esac
 fi
@@ -75,7 +75,7 @@ uniq -d "$T/listed" | sed 's/^/FAIL listed twice: /' >>"$T/problems"
 if [ -s "$T/problems" ]; then cat "$T/problems"; bad=1; fi
 [ $bad -eq 0 ] || { echo "run_manifest: the manifest is inconsistent"; exit 1; }
 
-tr '\n' '\0' <"$T/list" | xargs -0 -n 1 -P "$JOBS" "$SELF" --one >"$T/out"
+tr '\n' '\0' <"$T/list" | xargs -0 -n 1 -P "$JOBS" sh "$SELF" --one >"$T/out"
 sort -k3 "$T/out"
 fails=$(grep -c '^FAIL' "$T/out"); total=$(wc -l <"$T/list" | tr -d ' ')
 got=$(grep -c '^\(ok\|FAIL\)' "$T/out")

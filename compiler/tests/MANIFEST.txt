@@ -1239,3 +1239,9 @@ reject	compiler/tests/module_type_names/mt_list.hua	found [mt_mod.Item] and Int
 reject	compiler/tests/module_type_names/mt_opt.hua	found mt_mod.Item?
 reject	plugins/nativedemo/nativedemo.hua	is a source file of a plugin
 reject	plugins/zones/zones.hua	is a source file of a plugin
+probe	compiler/tests/perf/calls.hua
+probe	compiler/tests/perf/fib.hua
+probe	compiler/tests/perf/loops.hua
+probe	compiler/tests/perf/flt.hua
+probe	compiler/tests/perf/fails.hua
+probe	compiler/tests/perf/lists.hua

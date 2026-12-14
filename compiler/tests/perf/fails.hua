@@ -1,0 +1,20 @@
+// H3 perf baseline: 25M calls of an Int fails Text rule, read with ? and .or.
+rule pick(n Int) Int fails Text
+    if n % 7 == 0
+        return Fail("multiple of seven")
+    end
+    Pass(n * 2)
+end
+
+rule twice(n Int) Int fails Text
+    v = pick(n)?
+    Pass(v + 1)
+end
+
+rule main(sys)
+    total = 0
+    each i from 0..25000000
+        total = total + twice(i).or(0)
+    end
+    sys.print(f"{total}")
+end

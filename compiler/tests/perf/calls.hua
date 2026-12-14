@@ -1,0 +1,12 @@
+// H3 perf baseline: 20M calls of add3 with Int parameters and an Int result (the X16 case).
+rule add3(a Int, b Int, c Int) Int
+    a + b + c
+end
+
+rule main(sys)
+    total = 0
+    each i from 0..20000000
+        total = total + add3(i, 1, 2)
+    end
+    sys.print(f"{total}")
+end

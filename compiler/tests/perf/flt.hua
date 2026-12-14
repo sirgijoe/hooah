@@ -1,0 +1,20 @@
+// H3 perf baseline: 20M Float step calls and a Bool rule per step.
+rule step(x Float, d Float) Float
+    x * 0.5 + d
+end
+
+rule fits(x Float) Bool
+    x < 100.0
+end
+
+rule main(sys)
+    x = 1.0
+    hits = 0
+    each i from 0..20000000
+        x = step(x, 1 / (i + 1))
+        if fits(x)
+            hits += 1
+        end
+    end
+    sys.print(f"{x} {hits}")
+end

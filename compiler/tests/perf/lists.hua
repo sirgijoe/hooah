@@ -1,0 +1,16 @@
+// H3 perf baseline: 20M xs[i] reads inside a rule over a 1000-item list.
+rule sum_reads(xs [Int], n Int) Int
+    total = 0
+    each i from 0..n
+        total += xs[i % 1000]
+    end
+    total
+end
+
+rule main(sys)
+    xs = [Int]()
+    each i from 0..1000
+        xs.add(i * 3 % 17)
+    end
+    sys.print(f"{sum_reads(xs, 20000000)}")
+end
