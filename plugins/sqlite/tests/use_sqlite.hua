@@ -1,0 +1,66 @@
+// An ordinary program using the sqlite plugin: a small task store whose tests run on `sqlite.memory()` (the same engine as the file).
+// Run: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/sqlite/tests/use_sqlite.hua
+use sqlite
+
+data Task
+    id Int
+    title Text
+    done Bool
+end
+
+rule _schema(db sqlite.Db) Nothing fails sqlite.Error
+    sqlite.script(db, "CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, title TEXT NOT NULL UNIQUE, done INTEGER NOT NULL DEFAULT 0)")?
+end
+
+// The id of the new task; a title that is already there is `Constraint`.
+rule add(db sqlite.Db, title Text) Int fails sqlite.Error
+    _ = sqlite.exec(db, "INSERT INTO tasks(title) VALUES (?)", [sqlite.Str(title)])?
+    id = sqlite.last_insert_id(db)?
+    Pass(id)
+end
+
+// true when a task changed
+rule finish(db sqlite.Db, id Int) Bool fails sqlite.Error
+    n = sqlite.exec(db, "UPDATE tasks SET done = 1 WHERE id = ? AND done = 0", [sqlite.Integer(id)])?
+    Pass(n == 1)
+end
+
+rule _task_of(row {Text: sqlite.Value}) Task
+    Task(sqlite.as_int(row["id"]).or(0), sqlite.as_text(row["title"]).or(""), sqlite.as_int(row["done"]).or(0) == 1)
+end
+
+rule all_tasks(db sqlite.Db) [Task] fails sqlite.Error
+    rows = sqlite.query(db, "SELECT id, title, done FROM tasks ORDER BY id", [sqlite.Value]())?
+    Pass(rows.map(_task_of))
+end
+
+rule _duplicate(e sqlite.Error) Text
+    when e
+        sqlite.Constraint(code, why) => f"duplicate {code}"
+        _ => "other failure"
+    end
+end
+
+// add three tasks (one twice) and finish one
+rule _session() [Text] fails sqlite.Error
+    db = sqlite.memory()?
+    _schema(db)?
+    a = add(db, "buy clay")?
+    b = add(db, "fire kiln")?
+    again = add(db, "buy clay")
+    done1 = finish(db, a)?
+    done2 = finish(db, a)?
+    tasks = all_tasks(db)?
+    lines = [f"{a} {b}"]
+    when again
+        Fail(e) => lines.add(_duplicate(e))
+        Pass(_) => lines.add("added twice")
+    end
+    lines.add(f"{done1} {done2}")
+    each t from tasks
+        lines.add(f"{t.id} {t.title} {t.done}")
+    end
+    Pass(lines)
+end
+
+>> _session() == Pass(["1 2", "duplicate 2067", "true false", "1 buy clay true", "2 fire kiln false"])

@@ -74,7 +74,8 @@ typedef enum {
     CAP_DIALOGS,
     CAP_NET,
     CAP_SIGNAL,
-    CAP_UI
+    CAP_UI,
+    CAP_PLUGIN   /* a native plugin's handle: ptr, closed by close_fn when the last reference goes */
 } HuaCapKind;
 
 #define HUA_IMMORTAL 1
@@ -116,6 +117,9 @@ struct HuaCap {
     int64_t world;     /* a fake network's private id */
     int sig_which;     /* a fake signal watcher's pending stop (0 none) */
     int64_t fake_seq;  /* a fake network's counter for the ports it hands out */
+    void* ptr;                 /* CAP_PLUGIN: the plugin's own pointer */
+    void (*close_fn)(void*);   /* CAP_PLUGIN: hp_<plugin>_<Handle>_close */
+    const char* type_name;     /* CAP_PLUGIN: "<plugin>.<Handle>" (a string literal of the generated code) */
 };
 
 struct HuaList {
@@ -411,7 +415,7 @@ HuaVal hua_ai_fake(HuaVal replies);
 HuaVal hua_ai_ask(HuaVal cap, HuaVal prompt, const char* expect_kind, int64_t nvariants, ...);
 HuaVal hua_num_sqrt(HuaVal v);
 
-/* Native Win32 UI canvas */
+/* Native UI canvas (GDI on Windows, a software surface shown through X11 or Cocoa elsewhere) */
 HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h);
 HuaVal hua_ui_step(int64_t timeout_ms);
 void hua_ui_clear(int64_t hex);
@@ -430,6 +434,7 @@ HuaVal hua_ui_text_width(HuaVal txt, int64_t px, bool bold);
 HuaVal hua_ui_font_metrics(int64_t px, bool bold);
 HuaVal hua_ui_text_fit(HuaVal txt, int64_t px, bool bold, int64_t max_w);
 void hua_ui_draw_text(int64_t x, int64_t y, int64_t px, int64_t fg, int64_t bg, bool bold, HuaVal txt);
+void hua_ui_draw_image(int64_t x, int64_t y, int64_t w, int64_t h, HuaVal pixels);
 HuaVal hua_ui_fake_pixel(int64_t x, int64_t y);
 HuaVal hua_ui_geometry(void);
 HuaVal hua_ui_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized);
@@ -591,6 +596,28 @@ HuaVal hua_bytes_get(HuaVal b, int64_t i);
 HuaVal hua_bytes_slice(HuaVal b, int64_t a, int64_t end);
 HuaVal hua_want_bytes(HuaVal v);
 HuaVal hua_regex_split(HuaVal pat, HuaVal txt);
+
+
+/* Native plugin glue (finish plan D1): the generated wrapper of each `native rule` calls these. See hua_plugin.h. */
+#include "hua_plugin.h"
+struct HpList { HuaVal v; };
+struct HpCall {
+    const char* where;          /* "plugin.rule", for messages */
+    int failed; int64_t code; char* msg;
+    int absent, has_text, has_bytes, bad_text;
+    char* data; size_t data_n;  /* the Text or Bytes result, copied */
+    HuaVal list;                /* a list result being built (tag HUA_LIST once started) */
+};
+enum { HP_R_NOTHING = 0, HP_R_INT, HP_R_FLOAT, HP_R_BOOL, HP_R_TEXT, HP_R_BYTES, HP_R_LIST_INT, HP_R_LIST_FLOAT, HP_R_LIST_TEXT, HP_R_HANDLE };
+void hua_hp_begin(HpCall* c, const char* where);
+int64_t hua_hp_int_arg(HuaVal v);
+double hua_hp_float_arg(HuaVal v);
+int32_t hua_hp_bool_arg(HuaVal v);
+const char* hua_hp_text_arg(HuaVal v, int64_t* n);
+const uint8_t* hua_hp_bytes_arg(HuaVal v, int64_t* n);
+void* hua_hp_handle_arg(HuaVal v, const char* type_name);
+int hua_hp_path_arg(HuaVal cap, HuaVal rel, int fails, const char** path, int32_t* writable, HuaVal* fail_out);
+HuaVal hua_hp_finish(HpCall* c, int32_t rc, int fails, int rkind, int opt, HuaVal scalar, const char* type_name, void (*close_fn)(void*), void* hptr);
 
 /* Test harness */
 void hua_test_assert(bool ok, const char* label);

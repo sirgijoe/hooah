@@ -1,0 +1,27 @@
+stb_image.h and stb_image_write.h, vendored unmodified. A build never downloads anything.
+
+versions     stb_image.h        v2.29  (the header says "2.29 (2023-05-xx) optimizations")
+             stb_image_write.h  v1.16  (2021-07-11)
+license      public domain (the end of each header offers two choices: ALTERNATIVE A, the MIT license, and ALTERNATIVE B, the unlicense
+             public domain dedication); no attribution is required. Sean Barrett and contributors, https://github.com/nothings/stb
+obtained     github.com is blocked in the build sandbox, so both headers came from the PyPI source distribution imgui_bundle 1.93.101
+             (imgui_bundle-1.93.101.tar.gz, sdist sha256 3d2605ab2777839dfca2cec4f8c9de69eb6f5be6a59289e77b822570bc50a417), folder
+             external/hello_imgui/hello_imgui/external/stb_hello_imgui/ . The same two files, byte for byte, are also in that sdist under
+             external/immvision/.../internal/stb/ (both) and external/imgui_rich_md/.../third_party/stb_image.h and external/glfw/glfw/deps/
+             stb_image_write.h, so four independent vendorings inside it agree. (The older stb_image copies in the same sdist, v2.10 and v2.22,
+             were not used.)
+change       none: both files are byte for byte as shipped there. The result could not be compared with the nothings/stb repository (blocked):
+             check it against https://raw.githubusercontent.com/nothings/stb/ at the commit of stb_image v2.29 / stb_image_write v1.16 when you
+             can (a later stb_image, v2.30 of 2024, exists; this plugin pins 2.29).
+how it is built  native/shim.c includes both headers once, with STB_IMAGE_STATIC and STB_IMAGE_WRITE_STATIC (no stb symbol is exported),
+             only PNG, JPEG, BMP and GIF (STBI_ONLY_*), no file access (STBI_NO_STDIO, STBI_WRITE_NO_STDIO), no SIMD (STBI_NO_SIMD: a decode
+             gives the same pixels on every CPU), no thread locals, no assert (STBI_ASSERT and STBIW_ASSERT are empty: a broken invariant must
+             not abort the program), no HDR and no float conversion (so the plugin needs no math library).
+known upstream issues, seen by the fuzz tests under UBSan, both harmless wraps with every compiler this project builds with, so the vendored files
+             stay unmodified: stb_image.h line 2501 (the JPEG IDCT multiplies already scaled values from a hostile file, signed int overflow) and
+             stb_image_write.h line 1263 (the JPEG bit buffer shifts a positive int into the sign bit). compiler/tests/image_plugin/run.sh leaves
+             those two checks off for these two files only (clang ignore list) or for the build (gcc), and checks everything else.
+
+sha256 of the files in this folder (also pinned by plugin.json "files"):
+  c54b15a689e6a1f32c75e2ec23afa442e3e0e37e894b73c1974d08679b20dd5c  stb_image.h
+  cbd5f0ad7a9cf4468affb36354a1d2338034f2c12473cf1a8e32053cb6914a05  stb_image_write.h

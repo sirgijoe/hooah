@@ -1,0 +1,52 @@
+// An ordinary program using the unicode plugin. Run: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/unicode/tests/use_unicode.hua
+use unicode
+
+// A file-name or user-name key: compatibility-normalised, case-folded, so look-alike spellings collide.
+rule key(name Text) Text
+    unicode.casefold(unicode.nfkc(name))
+end
+
+// Names that are the same once folded; first spelling of each is kept, in order.
+rule dedupe(names [Text]) [Text]
+    seen = {Text}()
+    out = [Text]()
+    each n from names
+        k = key(n)
+        if k not in seen
+            seen.add(k)
+            out.add(n)
+        end
+    end
+    out
+end
+
+>> dedupe(["Straße", "STRASSE", "Ｓtrasse", "strasse ", "Ångström", "Å", "ångström"]) == ["Straße", "strasse ", "Ångström", "Å"]
+>> dedupe(["e", "E"]) == ["e"]
+>> dedupe([]) == []
+
+// Text length in user-visible code points after composing (not in bytes).
+rule visible(t Text) Int
+    unicode.code_points(unicode.nfc(t)).len
+end
+
+>> visible("héllo") == 5
+>> visible(unicode.nfd("héllo")) == 5
+>> unicode.code_points(unicode.nfd("héllo")).len == 6
+>> visible("") == 0
+
+// Search that ignores accents and case: strip combining marks (the ones in 0300 to 036F) after NFD.
+rule strip_accents(t Text) Text fails Text
+    kept = [Int]()
+    each c from unicode.code_points(unicode.nfd(t))
+        if c < 768 or c > 879
+            kept.add(c)
+        end
+    end
+    unicode.from_code_points(kept)
+end
+
+>> strip_accents("Crème Brûlée") == Pass("Creme Brulee")
+>> strip_accents("naïve café") == Pass("naive cafe")
+>> strip_accents("") == Pass("")
+>> unicode.eq_folded("Crème", "CRÈME") == true
+>> unicode.eq_folded("Crème", "Creme") == false

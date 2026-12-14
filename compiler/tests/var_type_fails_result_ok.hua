@@ -1,0 +1,21 @@
+// The accepted forms: take the value out of the result first.
+rule f() Text fails Text
+    Pass("x")
+end
+
+rule g() Text fails Text
+    got = "start"
+    got = f()?
+    Pass(got)
+end
+
+>> g().or("bad") == "x"
+
+rule main(sys)
+    got = "start"
+    got = f().or("none")
+    r = f()
+    r = Pass("again")
+    sys.print(got)
+    sys.print(Text(r))
+end

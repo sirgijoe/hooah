@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "name": "unicode",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "unicode"
+  ],
+  "fm": "FM-unicode.md",
+  "fake": "",
+  "data": ["data/unidata.bin"],
+  "files": {
+    "unicode.hua": "sha256:aa44edd82dba28744a4a9f78eb5a65c5a18cabffcd12113098ed0a2a3e50f935",
+    "FM-unicode.md": "sha256:7fa538b9a99d579c5471f644977244396cb9e7a7acd064be408adcd97fbe3949",
+    "data/unidata.bin": "sha256:35b15117641c8fa408cfd9f517f4524d422a4d01f2b891bda714818c389e4863"
+  }
+}

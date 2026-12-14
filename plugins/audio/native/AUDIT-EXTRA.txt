@@ -1,0 +1,2 @@
+ldexp	stb_vorbis scales floats by powers of two (float32_unpack): pure math
+sincos	the compiler fuses stb_vorbis sin() and cos() of one angle into sincos (glibc): pure math

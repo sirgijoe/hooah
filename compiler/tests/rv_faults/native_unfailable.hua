@@ -1,0 +1,5 @@
+// D1: a native rule declared without `fails` that fails in C is fault R821 (the plugin's bug, not a value the program can handle)
+use nativedemo
+rule main(sys)
+    sys.out.print(Text(nativedemo.must_not_fail(-1)))
+end

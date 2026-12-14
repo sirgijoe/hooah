@@ -1,0 +1,187 @@
+// nativedemo: the smallest native plugin, used to prove the native route (hua_plugin.h, the glue, the fences). Not for real use.
+use nativedemo_raw
+
+// What a native rule's failure becomes: the C code's own number and message.
+choice Error
+    Code(code Int, why Text)
+end
+
+// A counter that lives in C memory; the plugin's C code frees it when the last reference to this value goes.
+data Counter
+    h nativedemo_raw.Counter
+end
+
+rule _err(e NativeError) Error
+    Code(e.code, e.msg)
+end
+
+// the sum of two Ints; a result that does not fit in 64 bits is `Code(1, "overflow")`
+>> add(2, 3).or(-1) == 5
+>> add(9223372036854775807, 1).is_fail
+rule add(a Int, b Int) Int fails Error
+    when nativedemo_raw.add(a, b)
+        Pass(v) => Pass(v)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+>> scale(1.5, 2.0) == 3.0
+rule scale(x Float, k Float) Float
+    nativedemo_raw.scale(x, k)
+end
+
+>> is_even(4)
+>> not is_even(7)
+rule is_even(n Int) Bool
+    nativedemo_raw.is_even(n)
+end
+
+// ASCII upper case, made in C
+>> upper("hello, wörld").or("?") == "HELLO, WöRLD"
+rule upper(s Text) Text fails Error
+    when nativedemo_raw.upper(s)
+        Pass(v) => Pass(v)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// the first space-separated word, or Absent for an empty text
+>> first_word("ab cd") == Hold("ab")
+>> first_word("").is_absent
+rule first_word(s Text) Text?
+    nativedemo_raw.first_word(s)
+end
+
+// the sum of all bytes, read in C from a Bytes lent for the call
+>> sum_bytes(Bytes([1, 2, 255, 0]).or(Bytes(""))) == 258
+>> sum_bytes(Bytes("")) == 0
+rule sum_bytes(b Bytes) Int
+    nativedemo_raw.sum_bytes(b)
+end
+
+// n bytes 0, 1, 2, ... (so it holds NUL), copied out of C memory
+>> make_bytes(4).or(Bytes("")).to_list == [0, 1, 2, 3]
+>> make_bytes(-1).is_fail
+rule make_bytes(n Int) Bytes fails Error
+    when nativedemo_raw.make_bytes(n)
+        Pass(v) => Pass(v)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+>> sum_list([1, 2, 3]) == 6
+rule sum_list(xs [Int]) Int
+    nativedemo_raw.sum_list(xs)
+end
+
+>> mean([1.0, 2.0, 6.0]) == Pass(3.0)
+>> mean([Float]()).is_fail
+rule mean(xs [Float]) Float fails Error
+    when nativedemo_raw.mean(xs)
+        Pass(v) => Pass(v)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+>> shout_all(["a", "bc"]) == ["A!", "BC!"]
+rule shout_all(xs [Text]) [Text]
+    nativedemo_raw.shout_all(xs)
+end
+
+>> range_list(3) == [0, 1, 2]
+rule range_list(n Int) [Int]
+    nativedemo_raw.range_list(n)
+end
+
+// the fences: what C must not hand back as Text is a failure, never a bad value
+>> probe_bad_text() == Fail(Code(-2, "text result is not valid text"))
+rule probe_bad_text() Text fails Error
+    when nativedemo_raw.bad_text()
+        Pass(v) => Pass(v)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+>> probe_nul_text() == Fail(Code(-2, "text result is not valid text"))
+rule probe_nul_text() Text fails Error
+    when nativedemo_raw.nul_text()
+        Pass(v) => Pass(v)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+>> probe_bad_list() == Fail(Code(-2, "text result is not valid text"))
+rule probe_bad_list() [Text] fails Error
+    when nativedemo_raw.bad_list()
+        Pass(v) => Pass(v)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// failures: with a message, without one, and with a message that is not valid text
+>> probe_fail(7, "seven") == Fail(Code(7, "seven"))
+rule probe_fail(code Int, why Text) Nothing fails Error
+    when nativedemo_raw.fail_with(code, why)
+        Pass(v) => Pass(v)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+>> probe_silent() == Fail(Code(-1, "plugin failed without a message"))
+rule probe_silent() Nothing fails Error
+    when nativedemo_raw.fail_silent()
+        Pass(v) => Pass(v)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+>> probe_bad_message() == Fail(Code(9, "plugin error message is not valid text"))
+rule probe_bad_message() Nothing fails Error
+    when nativedemo_raw.bad_message()
+        Pass(v) => Pass(v)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// a handle: made in C, used by every call that takes it, freed in C once when the last Hooah reference is gone
+rule new_counter(start Int) Counter fails Error
+    when nativedemo_raw.counter_new(start)
+        Pass(h) => Pass(Counter(h))
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+rule bump(c Counter, n Int) Int
+    nativedemo_raw.counter_add(c.h, n)
+end
+
+// how many counters are alive in C right now
+rule live() Int
+    nativedemo_raw.counter_live()
+end
+
+// how many calls reached C since the program started (a call the runtime stopped does not count)
+rule calls() Int
+    nativedemo_raw.calls()
+end
+
+// the size of a file, found in C from the one checked path the runtime hands over
+rule file_size(rd fs.Read, name Text) Int fails Error
+    when nativedemo_raw.file_size(rd, name)
+        Pass(v) => Pass(v)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// whether C is told it may write (true for a full fs.Files, false for a read_only folder)
+rule can_write(files fs.Read, name Text) Bool fails Error
+    when nativedemo_raw.can_write(files, name)
+        Pass(v) => Pass(v)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// a native rule that is not `fails NativeError` and fails is fault R821
+rule must_not_fail(n Int) Int
+    nativedemo_raw.must_not_fail(n)
+end

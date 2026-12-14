@@ -1,0 +1,33 @@
+// The native half of sqlite: signatures only. The C side is native/shim.c (hp_sqlite_<name>); the generated header (sqlite.gen.h)
+// holds the exact prototypes. Use the `sqlite` module, not this one.
+native handle Db
+native handle Stmt
+
+native rule open(where fs.Read, name Text) Db fails NativeError
+native rule open_memory() Db fails NativeError
+native rule close(db Db) Nothing fails NativeError
+native rule is_open(db Db) Bool
+native rule version() Text
+native rule set_timeout(db Db, ms Int) Nothing fails NativeError
+native rule last_insert_id(db Db) Int fails NativeError
+native rule in_transaction(db Db) Bool fails NativeError
+native rule script(db Db, sql Text) Nothing fails NativeError
+
+native rule prepare(db Db, sql Text) Stmt fails NativeError
+native rule expect_params(s Stmt, n Int) Nothing fails NativeError
+native rule bind_null(s Stmt, i Int) Nothing fails NativeError
+native rule bind_int(s Stmt, i Int, v Int) Nothing fails NativeError
+native rule bind_float(s Stmt, i Int, v Float) Nothing fails NativeError
+native rule bind_text(s Stmt, i Int, v Text) Nothing fails NativeError
+native rule bind_blob(s Stmt, i Int, v Bytes) Nothing fails NativeError
+native rule step(s Stmt) Int fails NativeError
+native rule reset(s Stmt) Nothing fails NativeError
+native rule stmt_changes(s Stmt) Int fails NativeError
+native rule finalize(s Stmt) Nothing fails NativeError
+native rule col_count(s Stmt) Int fails NativeError
+native rule col_name(s Stmt, i Int) Text fails NativeError
+native rule col_type(s Stmt, i Int) Int fails NativeError
+native rule col_int(s Stmt, i Int) Int fails NativeError
+native rule col_float(s Stmt, i Int) Float fails NativeError
+native rule col_text(s Stmt, i Int) Text fails NativeError
+native rule col_blob(s Stmt, i Int) Bytes fails NativeError

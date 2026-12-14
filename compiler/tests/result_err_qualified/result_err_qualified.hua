@@ -1,0 +1,20 @@
+// A rule that hands on another module's `T fails Error` result as its own `T fails errs_mod.Error` (the error type is written
+// without the prefix inside its module and with it outside): the same type, so it type checks. It used to say
+// "returns Int!Error, expected Int!errs_mod.Error".
+use errs_mod
+
+rule _pass_on() Int fails errs_mod.Error
+    errs_mod.pass_it()
+end
+
+rule _fail_on() Int fails errs_mod.Error
+    errs_mod.fail_it()
+end
+
+rule _thing_on() errs_mod.Thing fails errs_mod.Error
+    errs_mod.make()
+end
+
+>> _pass_on() == Pass(7)
+>> _fail_on() == Fail(errs_mod.Bad("nope"))
+>> _thing_on() == Pass(errs_mod.Thing(3))

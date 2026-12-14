@@ -1,0 +1,14 @@
+// The native half of image: signatures only. The C side is native/shim.c (hp_image_<name>); the generated header (image.gen.h)
+// holds the exact prototypes. Use the `image` module, not this one. Pixels are RGBA8 (see image.hua), all rules are pure.
+
+// [width, height, format] of the data (format 1 PNG, 2 JPEG, 3 BMP, 4 GIF), read from the header only
+native rule info(src Bytes) [Int] fails NativeError
+// the RGBA8 pixels of the (first frame of the) image, after the limits are checked against the header
+native rule decode(src Bytes, max_width Int, max_height Int, max_pixels Int) Bytes fails NativeError
+native rule encode_png(width Int, height Int, pixels Bytes) Bytes fails NativeError
+native rule encode_jpeg(width Int, height Int, pixels Bytes, quality Int) Bytes fails NativeError
+native rule fill(width Int, height Int, r Int, g Int, b Int, a Int) Bytes fails NativeError
+native rule crop(pixels Bytes, width Int, height Int, x Int, y Int, new_width Int, new_height Int) Bytes fails NativeError
+native rule flip(pixels Bytes, width Int, height Int, vertical Int) Bytes fails NativeError
+native rule gray(pixels Bytes, width Int, height Int) Bytes fails NativeError
+native rule resize(pixels Bytes, width Int, height Int, new_width Int, new_height Int, mode Int) Bytes fails NativeError

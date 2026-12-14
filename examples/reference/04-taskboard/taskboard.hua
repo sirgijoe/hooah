@@ -2,7 +2,7 @@
 // with typed input, mouse clicks, the clipboard and a JSON settings file that remembers the tasks, the theme and the
 // window position (put back on a screen that is still there). Every rule below the loop is pure or takes `ui.Ui`,
 // so the tests drive the whole app with ui.fake and fake events.
-// GAP: `ui` opens a real window on Windows only; on Linux and macOS u.open answers false (the tests use the fake window).
+// `ui` opens a real window on Windows, Linux (X11 or XWayland) and macOS; when no window system is there u.open answers false (the tests use the fake window).
 use ui
 
 data Task
@@ -256,6 +256,6 @@ end
 rule main(sys) fails Text
     settings = path.join(sys.app_dir(), "taskboard.json")
     if not run(sys.ui, sys.files, settings, "Task board", 100000000)
-        return Fail("could not open a window (the self-drawn window is available on Windows today)")
+        return Fail("could not open a window (needs Windows, macOS, or Linux with an X11 or XWayland desktop; the reason is on stderr)")
     end
 end

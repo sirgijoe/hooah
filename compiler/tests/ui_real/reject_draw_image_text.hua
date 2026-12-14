@@ -1,0 +1,5 @@
+// the pixels of ui.draw_image are Bytes
+use ui
+rule f(u ui.Ui) Nothing
+    u.draw_image(0, 0, 1, 1, "red")
+end

@@ -1,0 +1,78 @@
+// nativedemo's own tests: the native route end to end (C functions, Bytes, lists, handles, fences). Run: hua test plugins/nativedemo/tests/all.hua
+use nativedemo
+
+rule _counter_life() [Int] fails nativedemo.Error
+    before = nativedemo.live()
+    c = nativedemo.new_counter(5)?
+    d = c
+    inside = nativedemo.live()
+    first = nativedemo.bump(c, 2)
+    second = nativedemo.bump(d, 3)
+    Pass([before, inside, first, second])
+end
+
+// one counter lives while either name for it does; the second bump sees the first
+>> _counter_life().or([-1]) == [0, 1, 7, 10]
+
+rule _after_drop() Int
+    before = nativedemo.live()
+    _ = _counter_life()
+    nativedemo.live() - before
+end
+
+// the C memory is freed (and its close function ran once) when the last reference is gone
+>> _after_drop() == 0
+
+rule _many_counters() Int
+    before = nativedemo.live()
+    total = 0
+    each i from 0..500
+        r = nativedemo.new_counter(i)
+        when r
+            Pass(c) => total += nativedemo.bump(c, 1)
+            Fail(_) => total += 0
+        end
+    end
+    total + nativedemo.live() - before
+end
+
+// 500 handles made and dropped: each one is closed, none stays alive
+>> _many_counters() == 125250
+
+rule _why(e nativedemo.Error) Text
+    when e
+        nativedemo.Code(code, why) => f"{code}: {why}"
+    end
+end
+
+rule _fake_files_fail() Text
+    when nativedemo.file_size(fs.fake({"a.txt": "hello"}), "a.txt")
+        Pass(_) => "passed"
+        Fail(e) => _why(e)
+    end
+end
+
+// a fake file system has no real path: the call fails and C never runs
+>> _fake_files_fail() == "-3: this plugin needs real files; use its fake"
+
+rule _calls_unchanged() Bool
+    before = nativedemo.calls()
+    _ = nativedemo.file_size(fs.fake({"a.txt": "hello"}), "a.txt")
+    after = nativedemo.calls()
+    before == after
+end
+
+>> _calls_unchanged()
+
+rule _write_flag(files fs.Files) Bool
+    nativedemo.can_write(files, "x").or(false)
+end
+
+// a fake has no real path; the writable flag is checked with real folders in compiler/tests/native_plugin/run.sh
+>> not _write_flag(fs.fake({}))
+
+>> nativedemo.upper("") == Pass("")
+>> nativedemo.sum_list([Int]()) == 0
+>> nativedemo.shout_all([Text]()) == [Text]()
+>> nativedemo.range_list(0) == [Int]()
+>> nativedemo.make_bytes(0).or(Bytes("x")) == Bytes("")

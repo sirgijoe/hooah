@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "plugins": {
+    "cdemo": {
+      "version": "1.0.0",
+      "manifest": "sha256:69fcad1eca4ec00a5fe6bf53b828d7d95275bd4139927e3c880053b5af7bec74"
+    }
+  }
+}

@@ -1,0 +1,47 @@
+# usage: powershell -File <repo>\tools\plugin_audit.ps1 <plugin folder> [-Check]
+# Windows twin of tools/plugin_audit.sh (same allow-lists in tools\plugin_audit.lists). UNTESTED-WIN: written on Linux, never run on Windows.
+# Compiles each native source with the Visual Studio compiler (run it in a developer prompt) and lists the symbols the object needs
+# with dumpbin /symbols (the UNDEF external rows). The audit file it writes is the one the .sh writes, so a plugin audited on Linux
+# and on Windows must agree; symbols that only one platform has (__imp_ names, _ prefix) are stripped before they are written.
+param([Parameter(Mandatory = $true)][string]$Plugin, [switch]$Check)
+$ErrorActionPreference = "Stop"
+$Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+$P = (Resolve-Path -LiteralPath $Plugin).Path
+$j = Get-Content -Raw -LiteralPath (Join-Path $P "plugin.json") | ConvertFrom-Json
+$needs = @($j.needs); $srcs = @($j.native.sources); $inc = @($j.native.include); $defs = @($j.native.defines)
+$allow = @{}
+foreach ($line in Get-Content -LiteralPath (Join-Path $Root "tools\plugin_audit.lists")) {
+    if ($line.StartsWith("#")) { continue }
+    $f = $line.Split("`t"); if ($f.Count -lt 2) { continue }
+    if ($f[0] -eq "base" -or $needs -contains $f[0]) { foreach ($s in $f[1].Split(" ")) { if ($s) { $allow[$s] = 1 } } }
+}
+# native\AUDIT-EXTRA.txt (optional): <symbol><TAB><why>; symbols the plugin's library needs although its `needs` do not cover them (see plugin_audit.sh)
+$extraFile = Join-Path $P "native\AUDIT-EXTRA.txt"
+if (Test-Path -LiteralPath $extraFile) { foreach ($line in Get-Content -LiteralPath $extraFile) { if ($line.StartsWith("#")) { continue }; $f = $line.Split("`t"); if ($f.Count -ge 2 -and $f[0]) { $allow[$f[0]] = 1 } } }
+$T = Join-Path ([System.IO.Path]::GetTempPath()) ("hua.audit." + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Force -Path $T | Out-Null
+try {
+    $syms = @{}; $defd = @{}; $i = 0
+    foreach ($s in $srcs) {
+        $i++; $obj = Join-Path $T "o$i.obj"
+        $args2 = @("/nologo", "/c", "/I", (Join-Path $Root "compiler\runtime"), "/FI", (Join-Path $Root "compiler\runtime\hua_plugin.h"))
+        foreach ($d in $inc) { $args2 += @("/I", (Join-Path $P $d)) }
+        foreach ($d in $defs) { $args2 += @("/D", $d) }
+        & cl.exe @args2 (Join-Path $P $s) "/Fo:$obj" | Out-Null
+        if ($LASTEXITCODE -ne 0) { Write-Error "plugin_audit: $s does not compile"; exit 1 }
+        foreach ($l in (& dumpbin.exe /nologo /symbols $obj)) {
+            if ($l -match "\bUNDEF\b.*\bExternal\b\s+\|\s+(\S+)") {
+                $n = $Matches[1] -replace "^__imp_", "" -replace "^_(?!_)", ""
+                $syms[$n] = 1
+            } elseif ($l -match "\bSECT\d+\b.*\bExternal\b\s+\|\s+(\S+)") {
+                $defd[($Matches[1] -replace "^__imp_", "" -replace "^_(?!_)", "")] = 1   # defined by this source: another source of the plugin may call it
+            }
+        }
+    }
+    foreach ($k in @($defd.Keys)) { $syms.Remove($k) }
+    $bad = @($syms.Keys | Where-Object { -not $_.StartsWith("hp_") -and -not $allow.ContainsKey($_) -and -not $_.StartsWith("__security") -and $_ -ne "__GSHandlerCheck" } | Sort-Object)
+    if ($bad.Count -gt 0) { [Console]::Error.WriteLine("plugin_audit: $(Split-Path -Leaf $P) needs [$($needs -join ' ')] but its C code calls: $($bad -join ' ')"); exit 1 }
+    Write-Host "plugin_audit: ok ($($syms.Count) symbols; compare with native\AUDIT.txt written on Linux, which lists the platform-independent ones)"
+    exit 0
+}
+finally { Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue }

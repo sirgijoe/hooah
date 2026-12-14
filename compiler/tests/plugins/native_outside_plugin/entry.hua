@@ -1,0 +1,5 @@
+native rule nope(a Int) Int
+
+rule main(sys)
+    sys.print("x")
+end

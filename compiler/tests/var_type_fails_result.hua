@@ -1,0 +1,10 @@
+// A variable keeps one type: a Text variable cannot be given a `Text fails Text` result.
+rule f() Text fails Text
+    Pass("x")
+end
+
+rule main(sys)
+    got = "start"
+    got = f()
+    sys.print(Text(got))
+end

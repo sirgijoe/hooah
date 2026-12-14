@@ -1,0 +1,9 @@
+// The widening goes one way only: an `fs.Read` cannot be passed where `fs.Files` (which can write) is expected.
+rule save(files fs.Files, p Text) Nothing fails fs.Error
+    files.write(p, "x")?
+end
+
+rule main(sys) fails Text
+    rd = sys.files.read_only("/tmp")
+    save(rd, "a.txt").or_err("failed")?
+end

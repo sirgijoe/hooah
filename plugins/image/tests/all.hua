@@ -1,0 +1,905 @@
+// image plugin tests (finish plan G3). Known vectors: the test files in imgdata.hua were written by compiler/tests/image_plugin/gen_fixtures.py
+// (PNG, BMP and the GIF palettes by hand or Pillow from the same arrays the expected pixels come from; JPEG from Pillow, compared with Pillow's own
+// decode); the expected results of crop, flip, grey and resize were computed in Python with exact fractions, not with this plugin's integer code.
+// The real-disk, fuzz-at-scale, sanitizer, cache and cross-compile checks are compiler/tests/image_plugin/run.sh. Run: hua test plugins/image/tests/all.hua
+use image
+use imgdata
+
+rule _b(t Text) Bytes
+    base64.decode_bytes(t).or(Bytes(""))
+end
+
+rule _ints(xs [Int]) Bytes
+    Bytes(xs).or(Bytes(""))
+end
+
+rule _name(e image.Error) Text
+    when e
+        image.BadData(why) => "BadData"
+        image.TooBig(why) => "TooBig"
+        image.Unsupported(why) => "Unsupported"
+        image.Invalid(why) => "Invalid"
+    end
+end
+
+rule _img(w Int, h Int, f Text) image.Image
+    image.Image(w, h, _b(f))
+end
+
+rule _base() image.Image
+    _img(4, 3, imgdata.EXP_RGBA8_PNG)
+end
+
+rule _t(i image.Image) Text
+    f"{i.width}x{i.height} {Text(i.pixels)}"
+end
+
+rule _same(img image.Image, want Bytes) Text
+    if img.pixels == want
+        return f"ok {img.width}x{img.height}"
+    end
+    f"differs {img.width}x{img.height}"
+end
+
+// decode a file given as base64 and compare with the expected pixels (base64): "ok WxH", "differs WxH" or the name of the error
+rule _dec(f Text, want Text) Text
+    when image.decode(_b(f))
+        Fail(e) => _name(e)
+        Pass(img) => _same(img, _b(want))
+    end
+end
+
+// the outcome of a decode alone: "ok WxH" or the name of the error
+rule _res(b Bytes) Text
+    when image.decode(b)
+        Fail(e) => _name(e)
+        Pass(img) => f"ok {img.width}x{img.height}"
+    end
+end
+
+rule _resf(f Text) Text
+    _res(_b(f))
+end
+
+rule _lim(f Text, side Int, pixels Int) Text
+    when image.decode_limited(_b(f), side, pixels)
+        Fail(e) => _name(e)
+        Pass(img) => f"ok {img.width}x{img.height}"
+    end
+end
+
+rule _info(f Text) Text
+    when image.info(_b(f))
+        Fail(e) => _name(e)
+        Pass(i) => f"{Text(i.format)} {i.width}x{i.height}"
+    end
+end
+
+// the largest difference of one byte between two pixel buffers (1000 when the lengths differ)
+rule _maxdiff(a Bytes, b Bytes) Int
+    if a.len != b.len
+        return 1000
+    end
+    m = 0
+    each i from 0..a.len
+        d = a[i] - b[i]
+        if d < 0
+            d = 0 - d
+        end
+        if d > m
+            m = d
+        end
+    end
+    m
+end
+
+// a JPEG file against Pillow's own decode of it: "ok WxH" when no byte differs by more than 3
+rule _jpg(f Text, ref Text) Text
+    when image.decode(_b(f))
+        Fail(e) => _name(e)
+        Pass(img) => _jpg_cmp(img, _b(ref))
+    end
+end
+
+rule _jpg_cmp(img image.Image, ref Bytes) Text
+    d = _maxdiff(img.pixels, ref)
+    if d <= 3
+        return f"ok {img.width}x{img.height}"
+    end
+    f"differs by {d}"
+end
+
+rule _px(img image.Image, x Int, y Int) Text
+    when image.get_pixel(img, x, y)
+        Fail(e) => _name(e)
+        Pass(c) => f"{c.r},{c.g},{c.b},{c.a}"
+    end
+end
+
+// the pixel of the decoded file is within `tol` of the colour
+rule _near(f Text, x Int, y Int, r Int, g Int, b Int, tol Int) Bool
+    when image.decode(_b(f))
+        Fail(e) => false
+        Pass(img) => _close(img, x, y, _ints([r, g, b]), tol)
+    end
+end
+
+rule _close(img image.Image, x Int, y Int, want Bytes, tol Int) Bool
+    when image.get_pixel(img, x, y)
+        Fail(e) => false
+        Pass(c) => _maxdiff(_ints([c.r, c.g, c.b]), want) <= tol
+    end
+end
+
+rule _set(img image.Image, x Int, y Int, r Int, g Int, b Int, a Int) Text
+    when image.set_pixel(img, x, y, image.Color(r, g, b, a))
+        Fail(e) => _name(e)
+        Pass(i) => _t(i)
+    end
+end
+
+rule _crop(img image.Image, x Int, y Int, w Int, h Int) Text
+    when image.crop(img, x, y, w, h)
+        Fail(e) => _name(e)
+        Pass(i) => _t(i)
+    end
+end
+
+rule _fh(img image.Image) Text
+    when image.flip_horizontal(img)
+        Fail(e) => _name(e)
+        Pass(i) => _t(i)
+    end
+end
+
+rule _fv(img image.Image) Text
+    when image.flip_vertical(img)
+        Fail(e) => _name(e)
+        Pass(i) => _t(i)
+    end
+end
+
+rule _gray(img image.Image) Text
+    when image.to_gray(img)
+        Fail(e) => _name(e)
+        Pass(i) => _t(i)
+    end
+end
+
+rule _rb(img image.Image, w Int, h Int) Text
+    when image.resize(img, w, h, image.Box)
+        Fail(e) => _name(e)
+        Pass(i) => _t(i)
+    end
+end
+
+rule _rl(img image.Image, w Int, h Int) Text
+    when image.resize(img, w, h, image.Bilinear)
+        Fail(e) => _name(e)
+        Pass(i) => _t(i)
+    end
+end
+
+rule _zeros(n Int) Bytes
+    xs = [Int]()
+    each i from 0..n
+        xs.add(0)
+    end
+    _ints(xs)
+end
+
+// make an image of w x h from n zero bytes: "ok" or the name of the error
+rule _make(w Int, h Int, n Int) Text
+    when image.make(w, h, _zeros(n))
+        Fail(e) => _name(e)
+        Pass(i) => "ok"
+    end
+end
+
+rule _enc_png(w Int, h Int, n Int) Text
+    when image.encode_png(image.Image(w, h, _zeros(n)))
+        Fail(e) => _name(e)
+        Pass(b) => "ok"
+    end
+end
+
+rule _enc_jpg(w Int, h Int, n Int) Text
+    when image.encode_jpeg(image.Image(w, h, _zeros(n)), 80)
+        Fail(e) => _name(e)
+        Pass(b) => "ok"
+    end
+end
+
+// encode as PNG, decode again: "same" when nothing changed
+rule _png_rt(img image.Image) Text
+    when image.encode_png(img)
+        Fail(e) => _name(e)
+        Pass(b) => _again(b, img)
+    end
+end
+
+rule _again(b Bytes, img image.Image) Text
+    when image.decode(b)
+        Fail(e) => _name(e)
+        Pass(back) => _eq(back, img)
+    end
+end
+
+rule _eq(a image.Image, b image.Image) Text
+    if a.width == b.width and a.height == b.height and a.pixels == b.pixels
+        return "same"
+    end
+    "different"
+end
+
+// encode as JPEG, decode again: "ok" when no byte is more than `tol` from the picture blended over white, else the difference or the name of the error
+rule _jpg_rt(img image.Image, q Int, tol Int) Text
+    when image.encode_jpeg(img, q)
+        Fail(e) => _name(e)
+        Pass(b) => _jpg_back(b, img, tol)
+    end
+end
+
+rule _jpg_back(b Bytes, img image.Image, tol Int) Text
+    when image.decode(b)
+        Fail(e) => _name(e)
+        Pass(back) => _jpg_size(back, img, tol)
+    end
+end
+
+rule _jpg_size(back image.Image, img image.Image, tol Int) Text
+    if back.width != img.width or back.height != img.height
+        return f"size {back.width}x{back.height}"
+    end
+    d = _maxdiff(back.pixels, _opaque(img))
+    if d <= tol
+        return "ok"
+    end
+    f"diff {d}"
+end
+
+// the image as it looks after a JPEG: blended over white, alpha 255
+rule _opaque(img image.Image) Bytes
+    xs = [Int]()
+    n = img.width * img.height
+    each i from 0..n
+        a = img.pixels[i * 4 + 3]
+        each k from 0..3
+            v = img.pixels[i * 4 + k]
+            xs.add((v * a + 255 * (255 - a) + 127) div 255)
+        end
+        xs.add(255)
+    end
+    _ints(xs)
+end
+
+rule _size_png(img image.Image) Int
+    when image.encode_png(img)
+        Fail(e) => -1
+        Pass(b) => b.len
+    end
+end
+
+rule _size_jpg(img image.Image, q Int) Int
+    when image.encode_jpeg(img, q)
+        Fail(e) => -1
+        Pass(b) => b.len
+    end
+end
+
+// the same JPEG bytes for two qualities
+rule _jpg_same(img image.Image, q1 Int, q2 Int) Bool
+    when image.encode_jpeg(img, q1)
+        Fail(e) => false
+        Pass(a) => _jpg_eq(a, img, q2)
+    end
+end
+
+rule _jpg_eq(a Bytes, img image.Image, q2 Int) Bool
+    when image.encode_jpeg(img, q2)
+        Fail(e) => false
+        Pass(b) => a == b
+    end
+end
+
+// the SHA-256 of the PNG or JPEG bytes: a pin that the output is the same on every system
+rule _sha_png(img image.Image) Text
+    when image.encode_png(img)
+        Fail(e) => _name(e)
+        Pass(b) => hash.sha256(b)
+    end
+end
+
+// the first n bytes of an encoded file, as a list
+rule _head_png(img image.Image, n Int) Text
+    when image.encode_png(img)
+        Fail(e) => _name(e)
+        Pass(b) => Text(b[0..n].to_list)
+    end
+end
+
+rule _head_jpg(img image.Image, n Int) Text
+    when image.encode_jpeg(img, 80)
+        Fail(e) => _name(e)
+        Pass(b) => Text(b[0..n].to_list)
+    end
+end
+
+// ---- fuzz: no input may crash or give an unexpected kind of error; a success must be a consistent Image
+
+// "bad" (a typed failure of the data), "ok" or "wrong" for one input
+rule _verdict(b Bytes) Text
+    when image.decode(b)
+        Fail(e) => _fail_verdict(e)
+        Pass(img) => _ok_verdict(img)
+    end
+end
+
+rule _fail_verdict(e image.Error) Text
+    when e
+        image.Invalid(why) => "wrong"
+        _ => "bad"
+    end
+end
+
+rule _ok_verdict(img image.Image) Text
+    if img.width >= 1 and img.height >= 1 and img.width <= 16384 and img.height <= 16384 and img.pixels.len == img.width * img.height * 4
+        return "ok"
+    end
+    "wrong"
+end
+
+// every prefix of the file (the file itself left out) must decode or fail with a typed error; some prefix must fail
+rule _fuzz_prefix(f Text) Text
+    b = _b(f)
+    bad = 0
+    wrong = 0
+    each n from 0..b.len
+        v = _verdict(b[0..n])
+        if v == "bad"
+            bad += 1
+        end
+        if v == "wrong"
+            wrong += 1
+        end
+    end
+    if wrong > 0
+        return f"wrong {wrong}"
+    end
+    if bad == 0
+        return "nothing failed"
+    end
+    "clean"
+end
+
+// n files with one byte replaced (positions and values from a fixed pseudo-random sequence, the first `span` bytes only when span > 0)
+rule _fuzz_flip(f Text, n Int, span Int, seed Int) Text
+    b = _b(f)
+    s = seed
+    wrong = 0
+    each k from 0..n
+        s = (s * 1103515245 + 12345) % 2147483648
+        limit = b.len
+        if span > 0 and span < limit
+            limit = span
+        end
+        pos = (s div 256) % limit
+        s = (s * 1103515245 + 12345) % 2147483648
+        v = (s div 256) % 256
+        mutated = b[0..pos].concat(_ints([v])).concat(b[pos + 1..b.len])
+        if _verdict(mutated) == "wrong"
+            wrong += 1
+        end
+    end
+    if wrong > 0
+        return f"wrong {wrong}"
+    end
+    "clean"
+end
+
+// n files with four bytes in a row replaced
+rule _fuzz_run(f Text, n Int, seed Int) Text
+    b = _b(f)
+    s = seed
+    wrong = 0
+    each k from 0..n
+        s = (s * 1103515245 + 12345) % 2147483648
+        pos = (s div 256) % (b.len - 4)
+        s = (s * 1103515245 + 12345) % 2147483648
+        v = (s div 256) % 256
+        mutated = b[0..pos].concat(_ints([v, 255 - v, v, 0])).concat(b[pos + 4..b.len])
+        if _verdict(mutated) == "wrong"
+            wrong += 1
+        end
+    end
+    if wrong > 0
+        return f"wrong {wrong}"
+    end
+    "clean"
+end
+
+// ---- decode: known vectors, every file type the plugin reads (lossless files must give the exact pixels)
+>> _dec(imgdata.F_ANIM_GIF, imgdata.EXP_ANIM_GIF) == "ok 4x3"
+>> _dec(imgdata.F_BGRA32_BMP, imgdata.EXP_BGRA32_BMP) == "ok 4x3"
+>> _dec(imgdata.F_BGRA32_NOALPHA_BMP, imgdata.EXP_BGRA32_NOALPHA_BMP) == "ok 4x3"
+>> _dec(imgdata.F_GRAY16_PNG, imgdata.EXP_GRAY16_PNG) == "ok 4x3"
+>> _dec(imgdata.F_GRAY8_ADAM7_PNG, imgdata.EXP_GRAY8_ADAM7_PNG) == "ok 11x9"
+>> _dec(imgdata.F_GRAY8_KEY_PNG, imgdata.EXP_GRAY8_KEY_PNG) == "ok 4x3"
+>> _dec(imgdata.F_GRAY8_PNG, imgdata.EXP_GRAY8_PNG) == "ok 4x3"
+>> _dec(imgdata.F_GRAYA8_PNG, imgdata.EXP_GRAYA8_PNG) == "ok 4x3"
+>> _dec(imgdata.F_LARGE_PNG, imgdata.EXP_LARGE_PNG) == "ok 64x48"
+>> _dec(imgdata.F_ONE_PNG, imgdata.EXP_ONE_PNG) == "ok 1x1"
+>> _dec(imgdata.F_PAL1_BMP, imgdata.EXP_PAL1_BMP) == "ok 4x3"
+>> _dec(imgdata.F_PAL1_PNG, imgdata.EXP_PAL1_PNG) == "ok 4x3"
+>> _dec(imgdata.F_PAL2_PNG, imgdata.EXP_PAL2_PNG) == "ok 4x3"
+>> _dec(imgdata.F_PAL4_ADAM7_PNG, imgdata.EXP_PAL4_ADAM7_PNG) == "ok 11x9"
+>> _dec(imgdata.F_PAL4_BMP, imgdata.EXP_PAL4_BMP) == "ok 4x3"
+>> _dec(imgdata.F_PAL4_PNG, imgdata.EXP_PAL4_PNG) == "ok 4x3"
+>> _dec(imgdata.F_PAL8_BMP, imgdata.EXP_PAL8_BMP) == "ok 4x3"
+>> _dec(imgdata.F_PAL8_PNG, imgdata.EXP_PAL8_PNG) == "ok 4x3"
+>> _dec(imgdata.F_PAL8_TRNS_PNG, imgdata.EXP_PAL8_TRNS_PNG) == "ok 4x3"
+>> _dec(imgdata.F_PAL_GIF, imgdata.EXP_PAL_GIF) == "ok 4x3"
+>> _dec(imgdata.F_PAL_INTERLACED_GIF, imgdata.EXP_PAL_INTERLACED_GIF) == "ok 11x9"
+>> _dec(imgdata.F_PAL_TRANSPARENT_GIF, imgdata.EXP_PAL_TRANSPARENT_GIF) == "ok 4x3"
+>> _dec(imgdata.F_RGB24_BMP, imgdata.EXP_RGB24_BMP) == "ok 4x3"
+>> _dec(imgdata.F_RGB24_TOPDOWN_BMP, imgdata.EXP_RGB24_TOPDOWN_BMP) == "ok 4x3"
+>> _dec(imgdata.F_RGB24_V5_BMP, imgdata.EXP_RGB24_V5_BMP) == "ok 4x3"
+>> _dec(imgdata.F_RGB24_W3_BMP, imgdata.EXP_RGB24_W3_BMP) == "ok 3x3"
+>> _dec(imgdata.F_RGB555_BMP, imgdata.EXP_RGB555_BMP) == "ok 4x3"
+>> _dec(imgdata.F_RGB8_ADAM7_PNG, imgdata.EXP_RGB8_ADAM7_PNG) == "ok 11x9"
+>> _dec(imgdata.F_RGB8_KEY_PNG, imgdata.EXP_RGB8_KEY_PNG) == "ok 4x3"
+>> _dec(imgdata.F_RGB8_PNG, imgdata.EXP_RGB8_PNG) == "ok 4x3"
+>> _dec(imgdata.F_RGBA16_ADAM7_PNG, imgdata.EXP_RGBA16_ADAM7_PNG) == "ok 11x9"
+>> _dec(imgdata.F_RGBA16_PNG, imgdata.EXP_RGBA16_PNG) == "ok 4x3"
+>> _dec(imgdata.F_RGBA8_ADAM7_PNG, imgdata.EXP_RGBA8_ADAM7_PNG) == "ok 11x9"
+>> _dec(imgdata.F_RGBA8_PNG, imgdata.EXP_RGBA8_PNG) == "ok 4x3"
+>> _dec(imgdata.F_WIDE_PNG, imgdata.EXP_WIDE_PNG) == "ok 70x1"
+// a wrong checksum is not checked (the pixel data decides): this file is rgba8.png with one IHDR byte changed in its CRC
+>> _dec(imgdata.F_BAD_CRC_PNG, imgdata.EXP_RGBA8_PNG) == "ok 4x3"
+// the layout: red, green, blue, alpha in that order, top row first
+>> _px(_base(), 0, 0) == "255,0,0,255"
+>> _px(_base(), 1, 0) == "0,255,0,255"
+>> _px(_base(), 2, 0) == "0,0,255,255"
+>> _px(_base(), 2, 1) == "10,200,30,128"
+>> _px(_base(), 3, 2) == "1,2,3,4"
+
+// ---- decode: things that are not an image, cut short, corrupt, not supported, too big (a typed error, never a crash)
+>> _resf(imgdata.F_TEXT_TXT) == "Unsupported"
+>> _resf(imgdata.F_ZERO_BIN) == "Unsupported"
+>> _resf(imgdata.F_WEBP_LIKE_BIN) == "Unsupported"
+>> _resf(imgdata.F_TGA_LIKE_TGA) == "Unsupported"
+>> _resf(imgdata.F_ZIP_LIKE_BIN) == "Unsupported"
+>> _resf(imgdata.F_RLE8_BMP) == "Unsupported"
+>> _resf(imgdata.F_BAD_DEPTH_PNG) == "BadData"
+>> _resf(imgdata.F_BAD_HEADER_BMP) == "BadData"
+>> _resf(imgdata.F_BAD_HEADER_GIF) == "BadData"
+>> _resf(imgdata.F_BAD_ZLIB_PNG) == "BadData"
+>> _resf(imgdata.F_NO_IDAT_PNG) == "BadData"
+>> _resf(imgdata.F_BMP_BAD_OFFSET_BMP) == "BadData"
+>> _resf(imgdata.F_ZERO_WIDTH_PNG) == "BadData"
+>> _resf(imgdata.F_HUGE_HEADER_PNG) == "TooBig"
+>> _resf(imgdata.F_GIANT_HEADER_PNG) == "TooBig"
+>> _resf(imgdata.F_HUGE_BMP) == "TooBig"
+>> _resf(imgdata.F_HUGE_GIF) == "TooBig"
+>> _resf(imgdata.F_HUGE_JPG) == "TooBig"
+>> _resf(imgdata.F_PX_LIMIT_PNG) == "TooBig"
+>> _resf(imgdata.F_WIDE_16385_PNG) == "TooBig"
+>> _res(Bytes("")) == "BadData"
+>> _res(_ints([137])) == "BadData"
+>> _res(_ints([137, 80, 78, 71])) == "BadData"
+>> _res(_ints([137, 80, 78, 71, 13, 10, 26, 10])) == "BadData"
+>> _res(_ints([255])) == "BadData"
+>> _res(_ints([255, 216])) == "BadData"
+>> _res(_ints([66])) == "BadData"
+>> _res(_ints([66, 77])) == "BadData"
+>> _res(_ints([71, 73, 70, 56])) == "BadData"
+>> _res(_ints([71, 73, 70, 56, 57, 97])) == "BadData"
+>> _res(_ints([0])) == "Unsupported"
+>> _res(_ints([137, 81])) == "Unsupported"
+>> _res(Bytes("not an image at all")) == "Unsupported"
+>> _res(Bytes("<svg></svg>")) == "Unsupported"
+
+// ---- decode: JPEG (baseline, progressive, grey, odd sizes, all within 3 of Pillow's own decode of the same file)
+>> _jpg(imgdata.F_QUAD_444_JPG, imgdata.REF_QUAD_444_JPG) == "ok 32x32"
+>> _jpg(imgdata.F_QUAD_420_JPG, imgdata.REF_QUAD_420_JPG) == "ok 32x32"
+>> _jpg(imgdata.F_QUAD_422_JPG, imgdata.REF_QUAD_422_JPG) == "ok 32x32"
+>> _jpg(imgdata.F_QUAD_PROGRESSIVE_JPG, imgdata.REF_QUAD_PROGRESSIVE_JPG) == "ok 32x32"
+>> _jpg(imgdata.F_QUAD_PROGRESSIVE_420_JPG, imgdata.REF_QUAD_PROGRESSIVE_420_JPG) == "ok 32x32"
+>> _jpg(imgdata.F_GRAD_JPG, imgdata.REF_GRAD_JPG) == "ok 40x24"
+>> _jpg(imgdata.F_GRAD_GRAY_JPG, imgdata.REF_GRAD_GRAY_JPG) == "ok 40x24"
+>> _jpg(imgdata.F_GRAD_Q10_JPG, imgdata.REF_GRAD_Q10_JPG) == "ok 40x24"
+>> _jpg(imgdata.F_GRAD_ODD_JPG, imgdata.REF_GRAD_ODD_JPG) == "ok 37x21"
+// the four colour quadrants of the picture (16 x 16 pixels each): red, green / blue, yellow, near the middle of each
+>> _near(imgdata.F_QUAD_444_JPG, 8, 8, 255, 0, 0, 6) == true
+>> _near(imgdata.F_QUAD_444_JPG, 24, 8, 0, 255, 0, 6) == true
+>> _near(imgdata.F_QUAD_444_JPG, 8, 24, 0, 0, 255, 6) == true
+>> _near(imgdata.F_QUAD_444_JPG, 24, 24, 240, 240, 20, 6) == true
+>> _near(imgdata.F_QUAD_420_JPG, 8, 8, 255, 0, 0, 6) == true
+>> _near(imgdata.F_QUAD_420_JPG, 24, 8, 0, 255, 0, 6) == true
+>> _near(imgdata.F_QUAD_420_JPG, 8, 24, 0, 0, 255, 6) == true
+>> _near(imgdata.F_QUAD_420_JPG, 24, 24, 240, 240, 20, 6) == true
+>> _near(imgdata.F_QUAD_PROGRESSIVE_JPG, 8, 8, 255, 0, 0, 6) == true
+>> _near(imgdata.F_QUAD_PROGRESSIVE_JPG, 24, 8, 0, 255, 0, 6) == true
+>> _near(imgdata.F_QUAD_PROGRESSIVE_JPG, 8, 24, 0, 0, 255, 6) == true
+>> _near(imgdata.F_QUAD_PROGRESSIVE_JPG, 24, 24, 240, 240, 20, 6) == true
+>> _near(imgdata.F_QUAD_444_JPG, 8, 8, 0, 255, 0, 6) == false
+
+// ---- info: format and size from the header, with no pixels made
+>> _info(imgdata.F_RGBA8_PNG) == "Png 4x3"
+>> _info(imgdata.F_RGBA16_ADAM7_PNG) == "Png 11x9"
+>> _info(imgdata.F_PAL1_PNG) == "Png 4x3"
+>> _info(imgdata.F_QUAD_444_JPG) == "Jpeg 32x32"
+>> _info(imgdata.F_QUAD_PROGRESSIVE_420_JPG) == "Jpeg 32x32"
+>> _info(imgdata.F_GRAD_ODD_JPG) == "Jpeg 37x21"
+>> _info(imgdata.F_RGB24_BMP) == "Bmp 4x3"
+>> _info(imgdata.F_RGB24_TOPDOWN_BMP) == "Bmp 4x3"
+>> _info(imgdata.F_PAL4_BMP) == "Bmp 4x3"
+>> _info(imgdata.F_PAL_GIF) == "Gif 4x3"
+>> _info(imgdata.F_ANIM_GIF) == "Gif 4x3"
+>> _info(imgdata.F_WIDE_16384_PNG) == "Png 16384x1"
+>> _info(imgdata.F_WIDE_16385_PNG) == "Png 16385x1"
+>> _info(imgdata.F_PX_LIMIT_PNG) == "Png 16384x2049"
+>> _info(imgdata.F_HUGE_JPG) == "Jpeg 65535x65535"
+>> _info(imgdata.F_TEXT_TXT) == "Unsupported"
+>> _info(imgdata.F_NO_IDAT_PNG) == "Png 4x3"
+>> _info(imgdata.F_HUGE_HEADER_PNG) == "TooBig"
+>> _info(imgdata.F_RLE8_BMP) == "Unsupported"
+>> _info(imgdata.F_BAD_HEADER_GIF) == "BadData"
+
+// ---- limits: 16384 on a side and 33554432 pixels by default; decode_limited takes smaller ones; nothing passes 65535 or 67108864
+>> image.MAX_SIDE == 16384
+>> image.MAX_PIXELS == 33554432
+>> _lim(imgdata.F_LARGE_PNG, 64, 3072) == "ok 64x48"
+>> _lim(imgdata.F_LARGE_PNG, 63, 3072) == "TooBig"
+>> _lim(imgdata.F_LARGE_PNG, 64, 3071) == "TooBig"
+>> _lim(imgdata.F_LARGE_PNG, 47, 100000) == "TooBig"
+>> _lim(imgdata.F_LARGE_PNG, 100000, 100000) == "ok 64x48"
+>> _lim(imgdata.F_LARGE_PNG, 0, 3072) == "Invalid"
+>> _lim(imgdata.F_LARGE_PNG, 64, 0) == "Invalid"
+>> _lim(imgdata.F_LARGE_PNG, -1, 3072) == "Invalid"
+>> _resf(imgdata.F_WIDE_16384_PNG) == "ok 16384x1"
+>> _lim(imgdata.F_WIDE_16385_PNG, 20000, 100000) == "ok 16385x1"
+>> _lim(imgdata.F_WIDE_16384_PNG, 16383, 100000) == "TooBig"
+>> _lim(imgdata.F_WIDE_16384_PNG, 16384, 16383) == "TooBig"
+>> _lim(imgdata.F_PX_LIMIT_PNG, 20000, 100000000) == "BadData"
+>> _lim(imgdata.F_HUGE_BMP, 1000000, 1000000000000) == "TooBig"
+>> _lim(imgdata.F_HUGE_JPG, 1000000, 1000000000000) == "TooBig"
+>> _lim(imgdata.F_HUGE_GIF, 1000000, 1000000000000) == "TooBig"
+>> _lim(imgdata.F_HUGE_HEADER_PNG, 1000000, 1000000000000) == "TooBig"
+>> _lim(imgdata.F_TEXT_TXT, 1000000, 1000000000000) == "Unsupported"
+>> _lim(imgdata.F_RGBA8_PNG, 4, 12) == "ok 4x3"
+>> _lim(imgdata.F_RGBA8_PNG, 4, 11) == "TooBig"
+
+// ---- make, solid, get_pixel, set_pixel
+>> _make(2, 2, 16) == "ok"
+>> _make(2, 2, 15) == "Invalid"
+>> _make(2, 2, 17) == "Invalid"
+>> _make(0, 2, 0) == "Invalid"
+>> _make(2, 0, 0) == "Invalid"
+>> _make(-1, 2, 8) == "Invalid"
+>> _make(65536, 1, 4) == "TooBig"
+>> _make(1, 65536, 4) == "TooBig"
+>> _make(1, 1, 4) == "ok"
+>> _make(3, 1, 12) == "ok"
+>> _t(image.solid(2, 1, image.Color(1, 2, 3, 4)).or(_base())) == "2x1 Bytes(0102030401020304)"
+>> _t(image.solid(1, 2, image.Color(255, 255, 255, 255)).or(_base())) == "1x2 Bytes(ffffffffffffffff)"
+>> _t(image.solid(3, 1, image.Color(0, 0, 0, 0)).or(_base())) == "3x1 Bytes(000000000000000000000000)"
+>> true == (_t(image.solid(2, 1, image.Color(256, 0, 0, 0)).or(_base())) == _t(_base()))
+>> image.solid(2, 1, image.Color(256, 0, 0, 0)).is_fail == true
+>> image.solid(2, 1, image.Color(0, -1, 0, 0)).is_fail == true
+>> image.solid(0, 1, image.Color(0, 0, 0, 0)).is_fail == true
+>> image.solid(65536, 1, image.Color(0, 0, 0, 0)).is_fail == true
+>> image.solid(8192, 8193, image.Color(0, 0, 0, 0)).is_fail == true
+>> image.solid(1, 1, image.Color(0, 0, 0, 0)).is_pass == true
+>> _px(_base(), 0, 0) == "255,0,0,255"
+>> _px(_base(), 3, 0) == "255,255,255,255"
+>> _px(_base(), 0, 2) == "255,255,0,255"
+>> _px(_base(), 3, 2) == "1,2,3,4"
+>> _px(_base(), 1, 1) == "128,64,32,255"
+>> _px(_base(), 2, 1) == "10,200,30,128"
+>> _px(_base(), 3, 1) == "0,0,0,0"
+>> _px(_base(), -1, 0) == "Invalid"
+>> _px(_base(), 0, -1) == "Invalid"
+>> _px(_base(), 4, 0) == "Invalid"
+>> _px(_base(), 0, 3) == "Invalid"
+>> _px(_base(), 4, 3) == "Invalid"
+>> _px(_base(), 100, 100) == "Invalid"
+>> _px(image.Image(2, 2, Bytes("abc")), 0, 0) == "Invalid"
+>> _px(image.Image(0, 2, Bytes("")), 0, 0) == "Invalid"
+>> _set(_base(), 0, 0, 9, 8, 7, 6) == "4x3 Bytes(0908070600ff00ff0000ffffffffffff000000ff804020ff0ac81e8000000000ffff00ff00ffffffff00ffff01020304)"
+>> _set(_base(), 3, 2, 0, 0, 0, 0) == "4x3 Bytes(ff0000ff00ff00ff0000ffffffffffff000000ff804020ff0ac81e8000000000ffff00ff00ffffffff00ffff00000000)"
+>> _set(_base(), 1, 1, 255, 255, 255, 255) == "4x3 Bytes(ff0000ff00ff00ff0000ffffffffffff000000ffffffffff0ac81e8000000000ffff00ff00ffffffff00ffff01020304)"
+>> _set(_base(), 2, 0, 1, 1, 1, 1) == "4x3 Bytes(ff0000ff00ff00ff01010101ffffffff000000ff804020ff0ac81e8000000000ffff00ff00ffffffff00ffff01020304)"
+>> _set(_base(), 4, 0, 1, 2, 3, 4) == "Invalid"
+>> _set(_base(), 0, -1, 1, 2, 3, 4) == "Invalid"
+>> _set(_base(), 0, 0, 256, 2, 3, 4) == "Invalid"
+>> _set(_base(), 0, 0, 1, 2, 3, -1) == "Invalid"
+>> _set(image.Image(1, 1, Bytes("ab")), 0, 0, 1, 2, 3, 4) == "Invalid"
+>> _px(image.set_pixel(_base(), 1, 2, image.Color(7, 7, 7, 7)).or(_base()), 1, 2) == "7,7,7,7"
+>> _px(image.set_pixel(_base(), 1, 2, image.Color(7, 7, 7, 7)).or(_base()), 0, 2) == "255,255,0,255"
+>> _px(_base(), 1, 2) == "0,255,255,255"
+
+// ---- crop, flip, gray (expected values computed in Python)
+>> _crop(_base(), 0, 0, 4, 3) == "4x3 Bytes(ff0000ff00ff00ff0000ffffffffffff000000ff804020ff0ac81e8000000000ffff00ff00ffffffff00ffff01020304)"
+>> _crop(_base(), 1, 1, 2, 2) == "2x2 Bytes(804020ff0ac81e8000ffffffff00ffff)"
+>> _crop(_base(), 0, 0, 1, 1) == "1x1 Bytes(ff0000ff)"
+>> _crop(_base(), 3, 2, 1, 1) == "1x1 Bytes(01020304)"
+>> _crop(_base(), 2, 0, 2, 3) == "2x3 Bytes(0000ffffffffffff0ac81e8000000000ff00ffff01020304)"
+>> _crop(_base(), 0, 2, 4, 1) == "4x1 Bytes(ffff00ff00ffffffff00ffff01020304)"
+>> _crop(_base(), 1, 0, 3, 2) == "3x2 Bytes(00ff00ff0000ffffffffffff804020ff0ac81e8000000000)"
+>> _crop(_base(), 0, 0, 5, 3) == "Invalid"
+>> _crop(_base(), 0, 0, 4, 4) == "Invalid"
+>> _crop(_base(), -1, 0, 2, 2) == "Invalid"
+>> _crop(_base(), 0, -1, 2, 2) == "Invalid"
+>> _crop(_base(), 4, 0, 1, 1) == "Invalid"
+>> _crop(_base(), 0, 3, 1, 1) == "Invalid"
+>> _crop(_base(), 2, 2, 3, 1) == "Invalid"
+>> _crop(_base(), 0, 0, 0, 1) == "Invalid"
+>> _crop(_base(), 0, 0, 1, 0) == "Invalid"
+>> _crop(_base(), 1, 1, -2, 2) == "Invalid"
+>> _crop(image.Image(2, 2, Bytes("x")), 0, 0, 1, 1) == "Invalid"
+>> _fh(_base()) == "4x3 Bytes(ffffffff0000ffff00ff00ffff0000ff000000000ac81e80804020ff000000ff01020304ff00ffff00ffffffffff00ff)"
+>> _fv(_base()) == "4x3 Bytes(ffff00ff00ffffffff00ffff01020304000000ff804020ff0ac81e8000000000ff0000ff00ff00ff0000ffffffffffff)"
+>> _gray(_base()) == "4x3 Bytes(4c4c4cff969696ff1d1d1dffffffffff000000ff4f4f4fff7c7c7c8000000000e2e2e2ffb3b3b3ff696969ff02020204)"
+>> _fh(image.flip_horizontal(_base()).or(_base())) == "4x3 Bytes(ff0000ff00ff00ff0000ffffffffffff000000ff804020ff0ac81e8000000000ffff00ff00ffffffff00ffff01020304)"
+>> _fv(image.flip_vertical(_base()).or(_base())) == "4x3 Bytes(ff0000ff00ff00ff0000ffffffffffff000000ff804020ff0ac81e8000000000ffff00ff00ffffffff00ffff01020304)"
+>> true == (_gray(image.to_gray(_base()).or(_base())) == _gray(_base()))
+>> _fh(_img(1, 1, "CQgHBg==")) == "1x1 Bytes(09080706)"
+>> _fv(_img(1, 1, "CQgHBg==")) == "1x1 Bytes(09080706)"
+>> _fh(image.Image(1, 1, Bytes("ab"))) == "Invalid"
+>> _fv(image.Image(0, 1, Bytes(""))) == "Invalid"
+>> _gray(image.Image(1, 1, Bytes("abc"))) == "Invalid"
+>> true == (_t(image.flip_horizontal(_dec_img(imgdata.F_WIDE_PNG)).or(_base())) == _t(_wide_flipped()))
+>> _fh(_img(1, 6, "tZLwyD0KsIA6GQQAa7MSyCJDBQCuOXUA")) == "1x6 Bytes(b592f0c83d0ab0803a1904006bb312c822430500ae397500)"
+>> _fv(_img(1, 6, "tZLwyD0KsIA6GQQAa7MSyCJDBQCuOXUA")) == "1x6 Bytes(ae397500224305006bb312c83a1904003d0ab080b592f0c8)"
+>> _gray(_img(1, 6, "tZLwyD0KsIA6GQQAa7MSyCJDBQCuOXUA")) == "1x6 Bytes(a7a7a7c82c2c2c80202020008b8b8bc83232320063636300)"
+>> _crop(_img(1, 6, "tZLwyD0KsIA6GQQAa7MSyCJDBQCuOXUA"), 0, 3, 1, 3) == "1x3 Bytes(6bb312c822430500ae397500)"
+>> _fh(_img(3, 2, "CR/IgIRQAgD9IaIBKdlkyN4WgAF60sXI")) == "3x2 Bytes(fd21a20184500200091fc8807ad2c5c8de16800129d964c8)"
+>> _fv(_img(3, 2, "CR/IgIRQAgD9IaIBKdlkyN4WgAF60sXI")) == "3x2 Bytes(29d964c8de1680017ad2c5c8091fc88084500200fd21a201)"
+>> _gray(_img(3, 2, "CR/IgIRQAgD9IaIBKdlkyN4WgAF60sXI")) == "3x2 Bytes(2c2c2c805757570071717101979797c85e5e5e01b6b6b6c8)"
+>> _crop(_img(3, 2, "CR/IgIRQAgD9IaIBKdlkyN4WgAF60sXI"), 1, 1, 2, 1) == "2x1 Bytes(de1680017ad2c5c8)"
+>> _fh(_img(1, 6, "Ji02/+x2L4AoSl+AMyQ1AS4BwMjWeCxb")) == "1x6 Bytes(262d36ffec762f80284a5f80332435012e01c0c8d6782c5b)"
+>> _fv(_img(1, 6, "Ji02/+x2L4AoSl+AMyQ1AS4BwMjWeCxb")) == "1x6 Bytes(d6782c5b2e01c0c833243501284a5f80ec762f80262d36ff)"
+>> _gray(_img(1, 6, "Ji02/+x2L4AoSl+AMyQ1AS4BwMjWeCxb")) == "1x6 Bytes(2c2c2cff91919180424242802a2a2a01242424c88b8b8b5b)"
+>> _crop(_img(1, 6, "Ji02/+x2L4AoSl+AMyQ1AS4BwMjWeCxb"), 0, 1, 1, 5) == "1x5 Bytes(ec762f80284a5f80332435012e01c0c8d6782c5b)"
+>> _gray_all() == "ok"
+
+// ---- resize: Box (area average) and Bilinear, checked against exact fractions in Python
+>> _rb(_base(), 2, 1) == "2x1 Bytes(6a8a30ff9265de96)"
+>> _rl(_base(), 2, 1) == "2x1 Bytes(402010ff0ac81e40)"
+>> _rb(_base(), 8, 6) == "8x6 Bytes(ff0000ffff0000ff00ff00ff00ff00ff0000ffff0000ffffffffffffffffffffff0000ffff0000ff00ff00ff00ff00ff0000ffff0000ffffffffffffffffffff000000ff000000ff804020ff804020ff0ac81e800ac81e800000000000000000000000ff000000ff804020ff804020ff0ac81e800ac81e800000000000000000ffff00ffffff00ff00ffffff00ffffffff00ffffff00ffff0102030401020304ffff00ffffff00ff00ffffff00ffffffff00ffffff00ffff0102030401020304)"
+>> _rl(_base(), 8, 6) == "8x6 Bytes(ff0000ffbf4000ff40bf00ff00bf40ff0040bfff4040ffffbfbfffffffffffffbf0000ff973402ff489b06ff19a739f70a4ea4e73a4fe6d7b8c0f6c7ffffffbf400000ff481c06ff585412ff507129e7257557b8238888888ec2c158ffffff40404000ff484c16ff586442ff62715de768756db86c7878786a76762901020301bfbf00ff97c332ff48cb95ff4aa7cdf7a84ed8e7db1ddea8d31cd63a01020303ffff00ffbfff40ff40ffbfff40bfffffbf40fffffe00fec0f400f44301020304)"
+>> _rb(_base(), 3, 2) == "3x2 Bytes(8a3003ff187b65eab5c0f2b58aaf2dff757bc2eac627ca37)"
+>> _rl(_base(), 3, 2) == "3x2 Bytes(a52301ff127c6cefcfd4f9c5a5c221ff787cd2efce1bd128)"
+>> _rb(_base(), 1, 1) == "1x1 Bytes(797c70ca)"
+>> _rl(_base(), 1, 1) == "1x1 Bytes(596d1fc0)"
+>> _rb(_base(), 4, 3) == "4x3 Bytes(ff0000ff00ff00ff0000ffffffffffff000000ff804020ff0ac81e8000000000ffff00ff00ffffffff00ffff01020304)"
+>> _rl(_base(), 4, 3) == "4x3 Bytes(ff0000ff00ff00ff0000ffffffffffff000000ff804020ff0ac81e8000000000ffff00ff00ffffffff00ffff01020304)"
+>> _rb(_img(1, 1, "3+UEAQ=="), 5, 4) == "5x4 Bytes(dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401)"
+>> _rl(_img(1, 1, "3+UEAQ=="), 5, 4) == "5x4 Bytes(dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401dfe50401)"
+>> _rb(_img(5, 4, "P9Ywut54Pa4IHKr/lP64ABag3YBnjrvIZyslyMQ+OICGqkAApt4wUQXwYQEujND/9RYCAX3KBACykFr/RJMmAEA1gAEUvAQAcZpMyP4i0YA="), 2, 2) == "2x2 Bytes(6e6f5ebe4a738f502e8ccf34ac7b6f75)"
+>> _rl(_img(5, 4, "P9Ywut54Pa4IHKr/lP64ABag3YBnjrvIZyslyMQ+OICGqkAApt4wUQXwYQEujND/9RYCAX3KBACykFr/RJMmAEA1gAEUvAQAcZpMyP4i0YA="), 2, 2) == "2x2 Bytes(8b6843bd4eb89a1a2e8cd0609488617b)"
+>> _rb(_img(5, 4, "SCxNyPck3gB+L8MBRacUVwNYnwEYkjr/lVbByNz5FoAzN4UBX8I4AI0yhgGf7MMAwHFzALFnwP/eUiTI/mtB/7HsYgEIDk3/PWO2AWfljgE="), 7, 5) == "7x5 Bytes(482c4dc8482c4d507e2fc3007e2fc30145a7154644a6153503589f01227d3ef1596a7dbb9f6ca98bdcf8166093cf172544a3190e03589f0018923a805c71836f9f6ca95ddcf91640b577ad73c0608a75de522464fd6a4241fc6b421a0b114d0d080e4d40a460b7a6c0608aafde522496fe6b41fffe6c41670b114d34080e4dff090f4f344e97a60167e58e01)"
+>> _rl(_img(5, 4, "SCxNyPck3gB+L8MBRacUVwNYnwEYkjr/lVbByNz5FoAzN4UBX8I4AI0yhgGf7MMAwHFzALFnwP/eUiTI/mtB/7HsYgEIDk3/PWO2AWfljgE="), 7, 5) == "7x5 Bytes(482c4dc8482c4d567e2fc3007e2fc30145a6153e44a6153203589f0124783fef566978b6a3779e7edcf8175a9bd4172d44a3180f03589f0018923a8058737f70a3779e5adcf91640b87fa36ec15f8674de522464fd6a424dfd6b42210a104d16080e4d4d985aaf96c15f86a2de52248cfe6b41fffe6c416e0a104d4a080e4dff090f4e4a4f9ba50167e58e01)"
+>> _rb(_img(5, 4, "zttWAWt0HwDlYSOA0WXIAQrB5P+PZ80BxWnFCwfpYv8mHReAn7F7ATzv+P/9NYmENKLeAA4auoAXi1uAHSO+gL+jJAHIgY/IvJeP/8okkYA="), 3, 7) == "3x7 Bytes(cedb5601e561234d0bc1e499c387a802868f3b670db0cf80bf69c6050ecb59b5271f18346fbddb6929a66974194c635a6ebfdcce8728a134135e8180436dcb6dbf7f918da0648da61e24bd4dc4888fabc26690b3)"
+>> _rl(_img(5, 4, "zttWAWt0HwDlYSOA0WXIAQrB5P+PZ80BxWnFCwfpYv8mHReAn7F7ATzv+P/9NYmENKLeAA4auoAXi1uAHSO+gL+jJAHIgY/IvJeP/8okkYA="), 3, 7) == "3x7 Bytes(cedb5601e56123800ac1e4aac081ae0270a844ad0eadcb7dbd6ac5040fe460f62145483465c7e16d07e962801954625662c4e0cdc8818f0e24657d834684d284c8818f818f608a9b1e23bd56c8818fc8c35d90aa)"
+>> _rb(_img(6, 6, "k5EOyLewp4s4mIgT7BPwyMhlPwDkFYkBB/44yPacJoDmtRj/dfnI/5PudsjO7gbr5qR8gJKMuciW1DOAusKT4ubXlcirQYPIeWm1/5V9QYCAakQBQuA36DcgKwD2ZCEAiCohASINTP/vRXkA648HAEla/oB/32QAMw05yIDDUwHpXHY2xM8T/xFSdoB+EoAB"), 3, 3) == "3x3 Bytes(84ba3fa7bca094b6b3ee3a6d998197b283d25a93c98c8c642a0d4472cabb244d2d56ba40)"
+>> _rl(_img(6, 6, "k5EOyLewp4s4mIgT7BPwyMhlPwDkFYkBB/44yPacJoDmtRj/dfnI/5PudsjO7gbr5qR8gJKMuciW1DOAusKT4ubXlcirQYPIeWm1/5V9QYCAakQBQuA36DcgKwD2ZCEAiCohASINTP/vRXkA648HAEla/oB/32QAMw05yIDDUwHpXHY2xM8T/xFSdoB+EoAB"), 3, 3) == "3x3 Bytes(84ba3fa7bca094b6b3ee3a6d998197b283d25a93c98c8c642a0d4472cabb244d2d56ba40)"
+>> _rb(_img(2, 2, "ApF5AdJK+/9NBS4Bg63Z/w=="), 1, 1) == "1x1 Bytes(aa7be980)"
+>> _rl(_img(2, 2, "ApF5AdJK+/9NBS4Bg63Z/w=="), 1, 1) == "1x1 Bytes(aa7be980)"
+>> _rb(_img(3, 1, "QSfayNvCSIDZ0mX/"), 9, 1) == "9x1 Bytes(4127dac84127dac84127dac8dbc24880dbc24880dbc24880d9d265ffd9d265ffd9d265ff)"
+>> _rl(_img(3, 1, "QSfayNvCSIDZ0mX/"), 9, 1) == "9x1 Bytes(4127dac84127dac8664db7b0977e8898dbc24880daca56aad9cf5fd5d9d265ffd9d265ff)"
+>> _rb(_img(1, 3, "6gPwxjtrvwFZT16s"), 1, 9) == "1x9 Bytes(ea03f0c6ea03f0c6ea03f0c63b6bbf013b6bbf013b6bbf01594f5eac594f5eac594f5eac)"
+>> _rl(_img(1, 3, "6gPwxjtrvwFZT16s"), 1, 9) == "1x9 Bytes(ea03f0c6ea03f0c6ea03f084e804f0433b6bbf01594f5f3a594f5e73594f5eac594f5eac)"
+>> _rb(_img(7, 5, "YC6a/2EVAYBJhZUBJvM8AZebyEfzdpH/n/Q4AbIEd/8PQ/rThfdO/x7L3v/cyhcbk45nyI5Hrf/lGR3Gpq0byCPVFgHzO4MBMy5//48Jlv/WnksACAs5gJ1LwYBu1PbIggeWgI45kYBXnCQBOdkjyIrfisjMGHQBYganlr4A73DZO24BdlEo4RLPpoA="), 5, 7) == "5x7 Bytes(602a80db611603378fa0be0bda80a096f277904a7a1c8fe9599d7da435d1c38abc8c7d79a05d9aad961c83ea5eb286ce32ccc0b984686d848f529cced3441cc7a5ad1b56372f7f255a1e89ff8f0996495f284d8e82a8ce997b37a676762d8d6e43c1308158707286767fd5888e26bb7c834460533abf44948adf8a8f6306a756ab01e066775128613b9b729c)"
+>> _rl(_img(7, 5, "YC6a/2EVAYBJhZUBJvM8AZebyEfzdpH/n/Q4AbIEd/8PQ/rThfdO/x7L3v/cyhcbk45nyI5Hrf/lGR3Gpq0byCPVFgHzO4MBMy5//48Jlv/WnksACAs5gJ1LwYBu1PbIggeWgI45kYBXnCQBOdkjyIrfisjMGHQBYganlr4A73DZO24BdlEo4RLPpoA="), 5, 7) == "5x7 Bytes(602b89e66116033426f33c01d881a191f2789034801a8cef5ca0789e1ecbde92bd8c80759c589fa2a61972e964b67ec11ecbdeb67b5a728e8f4da1bdd8371dc6a5ad1b51f33b8301581f88ff8f0996336a243f9483abc6918207965c6f2b8c8043c1308156786e8e757cd4899a04b9798344605336c5499b8adf8aa06206a75abe00ef707751285b31a98093)"
+>> _rb(_img(9, 2, "v4+r2qQ0AcjWSQQAgYa4AKleWADDWKOALinK/8yIAQHs7gsAXa7nYnRaGQG85X7I5DD64zDZkwAPOtn/xMYWABE9nyJ5+Wf/"), 4, 2) == "4x2 Bytes(b2635aba000000006a3cba8e302ac71d7dc0c242d478c9a80f3ad9716de36e80)"
+>> _rl(_img(9, 2, "v4+r2qQ0AcjWSQQAgYa4AKleWADDWKOALinK/8yIAQHs7gsAXa7nYnRaGQG85X7I5DD64zDZkwAPOtn/xMYWABE9nyJ5+Wf/"), 4, 2) == "4x2 Bytes(af5844cf00000000a24eac90cc8801015dade425e044ece00f3ad9df66d77175)"
+>> _rb(_img(10, 10, "qulmyE0WvwAEwOYi5TSyrzGzuG16C1nI9D1mATC3McjKeE7ILvZ8/7JS/v8FplYBcRrxyG9+x4CtCtiAuC/MyNRXbQFPsO6A7NxSADFOwQGiwcPI4D/HyGC/PMRX9oCAM3d/yAKamP+DNh3/a/UNyH+nf3ZZJTEBss5j0Ob+7wDcaxH/fZhYyCRCAMhcHFhPz6vfATfHOAGV7+ALX+HsAJTrMP++QZElmPpOYGiYo/8IV/sBnHSdyB61rYBCLGsATnscAKeelABLRhwABe1mADK18wBvuHEB+1CnyEedCYCwyt6AHNiX/5jPpshYMYv/EtDd/4O9DAF9fwD/Glm3yMWV5wGY6vmAhwQZgF3q7siGILFpySMB/9j16MjC58gBHSv8AAzUYQDPi+KAFJvJ/8ku5VRNr6oBjSLQgNs4eneYdGMALZZWgOlncYAm/LsBbT3wAZ2AMgGKME0Aae2fAW6jogEd0rcAqkibAMXejAF+1QzPWuSIvV2U64DiZlD/WBrkgEbfu/8ryAn/8298/w=="), 3, 3) == "3x3 Bytes(9e85a691685b899865b95b6b85b1576d7b7b827c6c8a8e6c86ba73537c82ae6888847e74)"
+>> _rl(_img(10, 10, "qulmyE0WvwAEwOYi5TSyrzGzuG16C1nI9D1mATC3McjKeE7ILvZ8/7JS/v8FplYBcRrxyG9+x4CtCtiAuC/MyNRXbQFPsO6A7NxSADFOwQGiwcPI4D/HyGC/PMRX9oCAM3d/yAKamP+DNh3/a/UNyH+nf3ZZJTEBss5j0Ob+7wDcaxH/fZhYyCRCAMhcHFhPz6vfATfHOAGV7+ALX+HsAJTrMP++QZElmPpOYGiYo/8IV/sBnHSdyB61rYBCLGsATnscAKeelABLRhwABe1mADK18wBvuHEB+1CnyEedCYCwyt6AHNiX/5jPpshYMYv/EtDd/4O9DAF9fwD/Glm3yMWV5wGY6vmAhwQZgF3q7siGILFpySMB/9j16MjC58gBHSv8AAzUYQDPi+KAFJvJ/8ku5VRNr6oBjSLQgNs4eneYdGMALZZWgOlncYAm/LsBbT3wAZ2AMgGKME0Aae2fAW6jogEd0rcAqkibAMXejAF+1QzPWuSIvV2U64DiZlD/WBrkgEbfu/8ryAn/8298/w=="), 3, 3) == "3x3 Bytes(a03bcc3e9238c2af67b6a128b1807a17ab707d847fd1a3694c8e5b6b5494d0218b29ce13)"
+>> _rl(_img(2, 1, "AAAA//////8="), 4, 1) == "4x1 Bytes(000000ff404040ffbfbfbfffffffffff)"
+>> _rb(_img(2, 1, "AAAA//////8="), 1, 1) == "1x1 Bytes(808080ff)"
+>> _rb(_img(3, 2, "ChQe/woUHv8KFB7/ChQe/woUHv8KFB7/"), 5, 4) == "5x4 Bytes(0a141eff0a141eff0a141eff0a141eff0a141eff0a141eff0a141eff0a141eff0a141eff0a141eff0a141eff0a141eff0a141eff0a141eff0a141eff0a141eff0a141eff0a141eff0a141eff0a141eff)"
+>> _rl(_img(3, 2, "ChQe/woUHv8KFB7/ChQe/woUHv8KFB7/"), 2, 1) == "2x1 Bytes(0a141eff0a141eff)"
+>> _rb(_img(2, 2, "yGQyAMhkMgDIZDIAyGQyAA=="), 1, 1) == "1x1 Bytes(00000000)"
+>> _rb(_img(2, 2, "/wAA/wAA/wAA/wAAAAAAAA=="), 1, 1) == "1x1 Bytes(ff000040)"
+>> _rb(_base(), 0, 1) == "Invalid"
+>> _rb(_base(), 1, 0) == "Invalid"
+>> _rb(_base(), -3, 1) == "Invalid"
+>> _rl(_base(), 65536, 1) == "TooBig"
+>> _rb(_base(), 1, 65536) == "TooBig"
+>> _rb(_base(), 8192, 8193) == "TooBig"
+>> _rb(image.Image(2, 2, Bytes("ab")), 1, 1) == "Invalid"
+>> true == (_t(image.resize(_dec_img(imgdata.F_LARGE_PNG), 16, 12, image.Box).or(_base())) == _t(_big_box()))
+>> _resize_dims(image.Box) == "10x7 280"
+>> _resize_dims(image.Bilinear) == "10x7 280"
+
+// ---- encode: PNG is lossless and the same bytes everywhere; JPEG is lossy and has no alpha
+>> _png_rt(_base()) == "same"
+>> _png_rt(_dec_img(imgdata.F_LARGE_PNG)) == "same"
+>> _png_rt(_dec_img(imgdata.F_WIDE_PNG)) == "same"
+>> _png_rt(_dec_img(imgdata.F_ONE_PNG)) == "same"
+>> _png_rt(_dec_img(imgdata.F_RGBA16_ADAM7_PNG)) == "same"
+>> _png_rt(_dec_img(imgdata.F_PAL8_TRNS_PNG)) == "same"
+>> _png_rt(_dec_img(imgdata.F_PAL_TRANSPARENT_GIF)) == "same"
+>> _png_rt(image.solid(5, 7, image.Color(1, 2, 3, 4)).or(_base())) == "same"
+>> _png_rt(image.solid(1, 1, image.Color(0, 0, 0, 0)).or(_base())) == "same"
+>> _png_rt(image.solid(300, 2, image.Color(255, 255, 255, 255)).or(_base())) == "same"
+>> _head_png(_base(), 8) == "[137, 80, 78, 71, 13, 10, 26, 10]"
+>> _head_jpg(_base(), 3) == "[255, 216, 255]"
+>> _enc_png(2, 2, 16) == "ok"
+>> _enc_png(2, 2, 15) == "Invalid"
+>> _enc_png(0, 2, 0) == "Invalid"
+>> _enc_png(70000, 1, 4) == "TooBig"
+>> _enc_jpg(2, 2, 16) == "ok"
+>> _enc_jpg(2, 2, 12) == "Invalid"
+>> _enc_jpg(0, 0, 0) == "Invalid"
+>> _enc_jpg(1, 70000, 4) == "TooBig"
+>> true == (_size_png(_base()) > 0)
+>> true == (_size_png(image.solid(64, 64, image.Color(5, 5, 5, 255)).or(_base())) < 1000)
+>> true == (_sha_png(_base()) == _sha_png(_base()))
+>> true == (_sha_png(_base()) != _sha_png(image.set_pixel(_base(), 0, 0, image.Color(0, 0, 0, 0)).or(_base())))
+>> _sha_png(_base()) == "f30340957957859f2bcb26afee02320bc0f5555eb647e62a245694f895c57e80"
+>> _sha_png(image.solid(3, 2, image.Color(10, 20, 30, 255)).or(_base())) == "aaf9a9e3417547c9f13eb279fadba7c70c865676b033986223998ba2813145b6"
+>> _sha_png(_dec_img(imgdata.F_LARGE_PNG)) == "9dc5a3056cdb39679a7c54548aec3ad7536ca87e73fe65056b9f4c57c071c444"
+>> _jpg_rt(image.solid(16, 16, image.Color(255, 0, 0, 255)).or(_base()), 90, 2) == "ok"
+>> _jpg_rt(image.solid(16, 16, image.Color(0, 255, 0, 255)).or(_base()), 90, 2) == "ok"
+>> _jpg_rt(image.solid(16, 16, image.Color(0, 0, 255, 255)).or(_base()), 90, 2) == "ok"
+>> _jpg_rt(image.solid(16, 16, image.Color(255, 255, 255, 255)).or(_base()), 90, 2) == "ok"
+>> _jpg_rt(image.solid(16, 16, image.Color(0, 0, 0, 255)).or(_base()), 90, 2) == "ok"
+>> _jpg_rt(image.solid(16, 16, image.Color(128, 128, 128, 255)).or(_base()), 50, 2) == "ok"
+>> _jpg_rt(image.solid(16, 16, image.Color(12, 200, 99, 255)).or(_base()), 100, 2) == "ok"
+>> _jpg_rt(image.solid(1, 1, image.Color(90, 90, 90, 255)).or(_base()), 90, 2) == "ok"
+>> _jpg_rt(image.solid(3, 5, image.Color(90, 90, 90, 255)).or(_base()), 90, 2) == "ok"
+>> _jpg_rt(image.solid(17, 9, image.Color(90, 90, 90, 255)).or(_base()), 90, 2) == "ok"
+>> _jpg_rt(image.solid(8, 8, image.Color(0, 0, 0, 0)).or(_base()), 90, 2) == "ok"
+>> _jpg_rt(image.solid(8, 8, image.Color(0, 0, 0, 128)).or(_base()), 90, 2) == "ok"
+>> _px(_dec_img(_jpg_of(image.solid(8, 8, image.Color(0, 0, 0, 0)).or(_base()), 90)), 3, 3) == "255,255,255,255"
+>> _jpg_rt(_dec_img(imgdata.F_LARGE_PNG), 100, 4) == "ok"
+>> _jpg_rt(_dec_img(imgdata.F_LARGE_PNG), 75, 14) == "ok"
+>> true == (_size_jpg(_dec_img(imgdata.F_LARGE_PNG), 10) < _size_jpg(_dec_img(imgdata.F_LARGE_PNG), 50))
+>> true == (_size_jpg(_dec_img(imgdata.F_LARGE_PNG), 50) < _size_jpg(_dec_img(imgdata.F_LARGE_PNG), 95))
+>> _jpg_same(_base(), 0, 1) == true
+>> _jpg_same(_base(), -50, 1) == true
+>> _jpg_same(_base(), 100, 101) == true
+>> _jpg_same(_base(), 100, 100000) == true
+>> _jpg_same(_base(), 80, 20) == false
+
+// ---- fuzz: every prefix and many byte changes of real files: a typed error or a consistent image, never a crash
+>> _fuzz_prefix(imgdata.F_RGBA8_PNG) == "clean"
+>> _fuzz_prefix(imgdata.F_RGB8_ADAM7_PNG) == "clean"
+>> _fuzz_prefix(imgdata.F_PAL4_PNG) == "clean"
+>> _fuzz_prefix(imgdata.F_PAL8_TRNS_PNG) == "clean"
+>> _fuzz_prefix(imgdata.F_GRAY16_PNG) == "clean"
+>> _fuzz_prefix(imgdata.F_RGB24_BMP) == "clean"
+>> _fuzz_prefix(imgdata.F_BGRA32_BMP) == "clean"
+>> _fuzz_prefix(imgdata.F_PAL8_BMP) == "clean"
+>> _fuzz_prefix(imgdata.F_PAL4_BMP) == "clean"
+>> _fuzz_prefix(imgdata.F_PAL_GIF) == "clean"
+>> _fuzz_prefix(imgdata.F_PAL_INTERLACED_GIF) == "clean"
+>> _fuzz_prefix(imgdata.F_PAL_TRANSPARENT_GIF) == "clean"
+>> _fuzz_prefix(imgdata.F_ANIM_GIF) == "clean"
+>> _fuzz_prefix(imgdata.F_QUAD_444_JPG) == "clean"
+>> _fuzz_prefix(imgdata.F_QUAD_420_JPG) == "clean"
+>> _fuzz_prefix(imgdata.F_QUAD_PROGRESSIVE_JPG) == "clean"
+>> _fuzz_prefix(imgdata.F_GRAD_GRAY_JPG) == "clean"
+>> _fuzz_prefix(imgdata.F_GRAD_ODD_JPG) == "clean"
+>> _fuzz_flip(imgdata.F_RGBA8_PNG, 150, 0, 1000) == "clean"
+>> _fuzz_flip(imgdata.F_RGB8_ADAM7_PNG, 150, 0, 1001) == "clean"
+>> _fuzz_flip(imgdata.F_PAL4_PNG, 150, 0, 1002) == "clean"
+>> _fuzz_flip(imgdata.F_PAL8_TRNS_PNG, 150, 0, 1003) == "clean"
+>> _fuzz_flip(imgdata.F_GRAY16_PNG, 150, 0, 1004) == "clean"
+>> _fuzz_flip(imgdata.F_RGB24_BMP, 150, 0, 1005) == "clean"
+>> _fuzz_flip(imgdata.F_BGRA32_BMP, 150, 0, 1006) == "clean"
+>> _fuzz_flip(imgdata.F_PAL8_BMP, 150, 0, 1007) == "clean"
+>> _fuzz_flip(imgdata.F_PAL4_BMP, 150, 0, 1008) == "clean"
+>> _fuzz_flip(imgdata.F_PAL_GIF, 150, 0, 1009) == "clean"
+>> _fuzz_flip(imgdata.F_PAL_INTERLACED_GIF, 150, 0, 1010) == "clean"
+>> _fuzz_flip(imgdata.F_PAL_TRANSPARENT_GIF, 150, 0, 1011) == "clean"
+>> _fuzz_flip(imgdata.F_ANIM_GIF, 150, 0, 1012) == "clean"
+>> _fuzz_flip(imgdata.F_QUAD_444_JPG, 150, 0, 1013) == "clean"
+>> _fuzz_flip(imgdata.F_QUAD_420_JPG, 150, 0, 1014) == "clean"
+>> _fuzz_flip(imgdata.F_QUAD_PROGRESSIVE_JPG, 150, 0, 1015) == "clean"
+>> _fuzz_flip(imgdata.F_GRAD_GRAY_JPG, 150, 0, 1016) == "clean"
+>> _fuzz_flip(imgdata.F_GRAD_ODD_JPG, 150, 0, 1017) == "clean"
+>> _fuzz_flip(imgdata.F_RGBA8_PNG, 120, 48, 5000) == "clean"
+>> _fuzz_flip(imgdata.F_RGB8_ADAM7_PNG, 120, 48, 5001) == "clean"
+>> _fuzz_flip(imgdata.F_PAL4_PNG, 120, 48, 5002) == "clean"
+>> _fuzz_flip(imgdata.F_PAL8_TRNS_PNG, 120, 48, 5003) == "clean"
+>> _fuzz_flip(imgdata.F_GRAY16_PNG, 120, 48, 5004) == "clean"
+>> _fuzz_flip(imgdata.F_RGB24_BMP, 120, 48, 5005) == "clean"
+>> _fuzz_flip(imgdata.F_BGRA32_BMP, 120, 48, 5006) == "clean"
+>> _fuzz_flip(imgdata.F_PAL8_BMP, 120, 48, 5007) == "clean"
+>> _fuzz_flip(imgdata.F_PAL4_BMP, 120, 48, 5008) == "clean"
+>> _fuzz_flip(imgdata.F_PAL_GIF, 120, 48, 5009) == "clean"
+>> _fuzz_flip(imgdata.F_PAL_INTERLACED_GIF, 120, 48, 5010) == "clean"
+>> _fuzz_flip(imgdata.F_PAL_TRANSPARENT_GIF, 120, 48, 5011) == "clean"
+>> _fuzz_flip(imgdata.F_ANIM_GIF, 120, 48, 5012) == "clean"
+>> _fuzz_flip(imgdata.F_QUAD_444_JPG, 120, 48, 5013) == "clean"
+>> _fuzz_flip(imgdata.F_QUAD_420_JPG, 120, 48, 5014) == "clean"
+>> _fuzz_flip(imgdata.F_QUAD_PROGRESSIVE_JPG, 120, 48, 5015) == "clean"
+>> _fuzz_flip(imgdata.F_GRAD_GRAY_JPG, 120, 48, 5016) == "clean"
+>> _fuzz_flip(imgdata.F_GRAD_ODD_JPG, 120, 48, 5017) == "clean"
+>> _fuzz_run(imgdata.F_RGBA8_PNG, 120, 9000) == "clean"
+>> _fuzz_run(imgdata.F_RGB24_BMP, 120, 9001) == "clean"
+>> _fuzz_run(imgdata.F_PAL_GIF, 120, 9002) == "clean"
+>> _fuzz_run(imgdata.F_QUAD_420_JPG, 120, 9003) == "clean"
+>> _fuzz_run(imgdata.F_QUAD_PROGRESSIVE_JPG, 120, 9004) == "clean"
+>> _fuzz_run(imgdata.F_LARGE_PNG, 120, 9005) == "clean"
+
+rule _dec_img(f Text) image.Image
+    when image.decode(_b(f))
+        Fail(e) => _base()
+        Pass(img) => img
+    end
+end
+
+// a JPEG, as an image (the decoded form of what encode_jpeg gave)
+rule _jpg_of(img image.Image, q Int) Text
+    when image.encode_jpeg(img, q)
+        Fail(e) => ""
+        Pass(b) => base64.encode(b)
+    end
+end
+
+rule _wide_flipped() image.Image
+    img = _dec_img(imgdata.F_WIDE_PNG)
+    xs = [Int]()
+    each i from 0..70
+        j = 69 - i
+        each k from 0..4
+            xs.add(img.pixels[j * 4 + k])
+        end
+    end
+    image.Image(70, 1, _ints(xs))
+end
+
+// the 64 x 48 test picture averaged down to 16 x 12 (each new pixel is the plain mean of a 4 x 4 block, rounded half up)
+rule _big_box() image.Image
+    img = _dec_img(imgdata.F_LARGE_PNG)
+    xs = [Int]()
+    each oy from 0..12
+        each ox from 0..16
+            each k from 0..4
+                sum = 0
+                each dy from 0..4
+                    each dx from 0..4
+                        sum += img.pixels[((oy * 4 + dy) * 64 + ox * 4 + dx) * 4 + k]
+                    end
+                end
+                xs.add((sum + 8) div 16)
+            end
+        end
+    end
+    image.Image(16, 12, _ints(xs))
+end
+
+rule _resize_dims(f image.Filter) Text
+    when image.resize(_base(), 10, 7, f)
+        Fail(e) => _name(e)
+        Pass(i) => f"{i.width}x{i.height} {i.pixels.len}"
+    end
+end
+
+// every grey value stays the same grey (and its alpha) through to_gray
+rule _gray_all() Text
+    xs = [Int]()
+    each v from 0..256
+        xs.add(v)
+        xs.add(v)
+        xs.add(v)
+        xs.add(255 - v)
+    end
+    img = image.Image(256, 1, _ints(xs))
+    when image.to_gray(img)
+        Fail(e) => _name(e)
+        Pass(g) => _gray_check(g, img)
+    end
+end
+
+rule _gray_check(g image.Image, img image.Image) Text
+    if g.pixels == img.pixels
+        return "ok"
+    end
+    "changed"
+end

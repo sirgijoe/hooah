@@ -629,7 +629,7 @@ reject	compiler/tests/plugins/unknown_field/entry.hua	plugin.json has an unknown
 reject	compiler/tests/plugins/name_mismatch/entry.hua	name `other` must equal its folder name `demo`
 reject	compiler/tests/plugins/source_escapes/entry.hua	files entry `../outside.hua` must be a relative path
 reject	compiler/tests/plugins/format_two/entry.hua	plugin.json is format 2; this compiler reads format 1
-reject	compiler/tests/plugins/native_kind/entry.hua	kind `native` is not supported by this compiler yet
+reject	compiler/tests/plugins/native_kind/entry.hua	kind `native` needs a `native` block
 reject	compiler/tests/plugins/plugin_bad_use/entry.hua	`use helpers` is not one of its modules
 # plugin hashes and the shipped set (M2a): shipped/ beside an entry is that fixture's Hooah plugins folder
 pass	compiler/tests/plugins/shipped_ok/entry.hua	2 examples: 2 passed
@@ -1083,3 +1083,117 @@ pass	plugins/httpd/tests/all.hua	222 examples: 222 passed
 pass	plugins/httpd/tests/server.hua	69 examples: 69 passed
 pass	plugins/httpd/tests/hostile.hua	38 examples: 38 passed
 pass	plugins/httpd/tests/use_httpd.hua	17 examples: 17 passed
+# phase 5a small fixes: a variable keeps one type across `fails` results; fake sockets freed with the fake; fs.Files where fs.Read is wanted
+reject	compiler/tests/var_type_fails_result.hua	a variable keeps one type
+pass	compiler/tests/var_type_fails_result_ok.hua
+pass	compiler/tests/net_fake_many.hua	2 examples: 2 passed
+pass	compiler/tests/fs_files_as_read.hua	3 examples: 3 passed
+reject	compiler/tests/fs_read_not_files.hua	expects fs.Files, found fs.Read
+# F3 plugin data files (plugin.json `data`): compiled in as Bytes constants, pinned by raw hash
+pass	compiler/tests/plugins/data_files/entry.hua	2 examples: 2 passed
+pass	compiler/tests/plugins/data_shipped_ok/entry.hua	2 examples: 2 passed
+reject	compiler/tests/plugins/data_shipped_tampered/entry.hua	data/table.bin does not match its recorded hash
+pass	compiler/tests/plugins/data_local_tampered/entry.hua	warning: plugin `demo`: data/table.bin does not match its recorded hash
+reject	compiler/tests/plugins/data_too_big/entry.hua	the limit is 2097152 bytes for one file
+reject	compiler/tests/plugins/data_unlisted/entry.hua	must be listed in files with its hash
+reject	compiler/tests/plugins/data_bad_name/entry.hua	its name must start with a letter
+reject	compiler/tests/plugins/data_internal_part/entry.hua	`demo_data` is an internal part of plugin `demo`
+reject	compiler/tests/plugins/data_escapes/entry.hua	data entry `../outside.bin` must be a relative path
+# native route (D1, D2, G0): native rule / native handle, hua_plugin.h, the plan, trust, the fences
+pass	plugins/nativedemo/tests/all.hua	34 examples: 34 passed
+# sqlite plugin (D3 / M6): sqlite.memory() is the fake; the real-disk, cache, sanitizer and cross checks are compiler/tests/sqlite_plugin/run.sh
+pass	plugins/sqlite/tests/all.hua	257 examples: 257 passed
+pass	plugins/sqlite/tests/use_sqlite.hua	13 examples: 13 passed
+pass	compiler/tests/plugins/native_local_ok/entry.hua	3 examples: 3 passed
+pass	compiler/tests/plugins/native_shipped_ok/entry.hua	3 examples: 3 passed
+reject	compiler/tests/plugins/native_untrusted/entry.hua	run `hua trust plugins/cdemo`
+reject	compiler/tests/plugins/native_trust_stale/entry.hua	changed since `hua trust` allowed it
+rejectbuild	compiler/tests/plugins/native_proto_mismatch/entry.hua
+reject	compiler/tests/plugins/native_outside_plugin/entry.hua	`native` is only allowed inside a native plugin
+reject	compiler/tests/plugins/native_in_hooah_plugin/entry.hua	only allowed in a plugin of kind `native`
+reject	compiler/tests/plugins/native_bad_kind_map/entry.hua	cannot cross to C
+reject	compiler/tests/plugins/native_bad_fs_pair/entry.hua	must be followed by the Text path it opens
+reject	compiler/tests/plugins/native_bad_result_record/entry.hua	result `NativeError` cannot cross to C
+reject	compiler/tests/plugins/native_construct_handle/entry.hua	is a native handle; only its plugin
+reject	compiler/tests/plugins/native_bad_define/entry.hua	native define `bad-define`
+reject	compiler/tests/plugins/native_bad_lib/entry.hua	system library `foo` is not on Hooah's list for linux
+reject	compiler/tests/plugins/native_source_escapes/entry.hua	native source `../cdemo.c` must be a relative path
+reject	compiler/tests/plugins/native_unknown_field/entry.hua	native block has an unknown field `flags`
+reject	compiler/tests/plugins/native_bad_abi/entry.hua	native.abi is 2
+reject	compiler/tests/plugins/native_no_block/entry.hua	needs a `native` block
+pass	compiler/tests/plugins/native_unpinned_header/entry.hua	native/extra.h is in a native include folder but not listed in files
+reject	compiler/tests/plugins/native_shipped_tampered/entry.hua	native/cdemo.c does not match its recorded hash
+reject	compiler/tests/plugins/native_shipped_unpinned_header/entry.hua	but not listed in files
+support	compiler/tests/plugins/data_files/plugins/demo/demo.hua
+support	compiler/tests/plugins/data_shipped_ok/shipped/demo/demo.hua
+support	compiler/tests/plugins/data_shipped_tampered/shipped/demo/demo.hua
+support	compiler/tests/plugins/data_local_tampered/plugins/demo/demo.hua
+support	compiler/tests/plugins/data_too_big/plugins/demo/demo.hua
+support	compiler/tests/plugins/data_unlisted/plugins/demo/demo.hua
+support	compiler/tests/plugins/data_bad_name/plugins/demo/demo.hua
+support	compiler/tests/plugins/data_internal_part/plugins/demo/demo.hua
+support	compiler/tests/plugins/data_escapes/plugins/demo/demo.hua
+support	compiler/tests/plugins/native_local_ok/plugins/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_local_ok/plugins/cdemo/cdemo_raw.hua
+support	compiler/tests/plugins/native_shipped_ok/shipped/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_shipped_ok/shipped/cdemo/cdemo_raw.hua
+support	compiler/tests/plugins/native_untrusted/plugins/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_untrusted/plugins/cdemo/cdemo_raw.hua
+support	compiler/tests/plugins/native_trust_stale/plugins/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_trust_stale/plugins/cdemo/cdemo_raw.hua
+support	compiler/tests/plugins/native_proto_mismatch/plugins/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_proto_mismatch/plugins/cdemo/cdemo_raw.hua
+support	compiler/tests/plugins/native_in_hooah_plugin/plugins/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_in_hooah_plugin/plugins/cdemo/cdemo_raw.hua
+support	compiler/tests/plugins/native_bad_kind_map/plugins/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_bad_kind_map/plugins/cdemo/cdemo_raw.hua
+support	compiler/tests/plugins/native_bad_fs_pair/plugins/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_bad_fs_pair/plugins/cdemo/cdemo_raw.hua
+support	compiler/tests/plugins/native_bad_result_record/plugins/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_bad_result_record/plugins/cdemo/cdemo_raw.hua
+support	compiler/tests/plugins/native_construct_handle/plugins/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_construct_handle/plugins/cdemo/cdemo_raw.hua
+support	compiler/tests/plugins/native_bad_define/plugins/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_bad_define/plugins/cdemo/cdemo_raw.hua
+support	compiler/tests/plugins/native_bad_lib/plugins/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_bad_lib/plugins/cdemo/cdemo_raw.hua
+support	compiler/tests/plugins/native_source_escapes/plugins/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_source_escapes/plugins/cdemo/cdemo_raw.hua
+support	compiler/tests/plugins/native_unknown_field/plugins/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_unknown_field/plugins/cdemo/cdemo_raw.hua
+support	compiler/tests/plugins/native_bad_abi/plugins/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_bad_abi/plugins/cdemo/cdemo_raw.hua
+support	compiler/tests/plugins/native_no_block/plugins/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_no_block/plugins/cdemo/cdemo_raw.hua
+support	compiler/tests/plugins/native_unpinned_header/plugins/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_unpinned_header/plugins/cdemo/cdemo_raw.hua
+support	compiler/tests/plugins/native_shipped_tampered/shipped/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_shipped_tampered/shipped/cdemo/cdemo_raw.hua
+support	compiler/tests/plugins/native_shipped_unpinned_header/shipped/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_shipped_unpinned_header/shipped/cdemo/cdemo_raw.hua
+probe	compiler/tests/rv_faults/native_unfailable.hua
+probe	compiler/tests/native_plugin/real_files.hua
+# library plugin unicode (F6): normalisation and case folding (their own tests run against the real plugins/ folder)
+pass	plugins/unicode/tests/all.hua	574 examples: 574 passed
+pass	plugins/unicode/tests/use_unicode.hua	33 examples: 33 passed
+pass	plugins/unicode/tests/conformance.hua	24 examples: 24 passed
+# the zones plugin (F4): IANA zone data from a pinned tzdata file; compare.hua is generated from Python's zoneinfo
+pass	plugins/zones/tests/all.hua	234 examples: 234 passed
+pass	plugins/zones/tests/compare.hua	120 examples: 120 passed
+probe	compiler/tests/sqlite_plugin/real_disk.hua
+probe	compiler/tests/sqlite_plugin/fake_only.hua
+# a module's `T fails Error` handed on as the caller's `T fails mod.Error` (checker: the two spellings are one type)
+pass	compiler/tests/result_err_qualified/result_err_qualified.hua	3 examples: 3 passed
+probe	compiler/tests/result_err_qualified/errs_mod.hua
+# finish plan 7c: real ui windows on Linux (X11 through dlopen) and macOS (Cocoa), and ui.draw_image; the real-window run is compiler/tests/ui_real/run.sh
+pass	compiler/tests/ui_real/app.hua	3 examples: 3 passed
+pass	compiler/tests/ui_real/draw_image_api.hua	3 examples: 3 passed
+reject	compiler/tests/ui_real/reject_draw_image_text.hua	must be Bytes, found Text
+reject	compiler/tests/ui_real/reject_draw_image_count.hua	takes 5 argument(s)
+reject	compiler/tests/ui_real/reject_draw_image_module.hua	is not a module function
+# image plugin (G3): decode PNG, JPEG, BMP and GIF and encode PNG and JPEG over vendored stb; the real-disk, Pillow cross-check, fuzz at scale, cache, sanitizer and cross-compile checks are compiler/tests/image_plugin/run.sh
+pass	plugins/image/tests/all.hua	386 examples: 386 passed
+probe	plugins/image/tests/real_disk.hua
+# audio plugin (G4): decode WAV, MP3, FLAC and Ogg Vorbis, write WAV; the real-disk, cache, sanitizer, fuzz and cross-compile checks are compiler/tests/audio_plugin/run.sh
+pass	plugins/audio/tests/all.hua	466 examples: 466 passed
+probe	plugins/audio/tests/real_disk.hua

@@ -195,7 +195,7 @@ end
 rule main(sys)
     u = sys.ui
     if not u.open("Catch", WIDTH, HEIGHT)
-        sys.print("no window on this system yet (ui is Windows-only); run the tests with: hua test catch.hua")
+        sys.print("no window could be opened here (see the reason above); run the tests with: hua test catch.hua")
         return
     end
     w = play(u, sys.random, 1000000000)

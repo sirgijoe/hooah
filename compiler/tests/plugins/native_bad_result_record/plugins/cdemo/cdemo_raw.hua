@@ -1,0 +1,9 @@
+// the native half of cdemo
+native handle Acc
+
+native rule add(a Int, b Int) Int fails NativeError
+native rule shout(s Text) Text fails NativeError
+native rule total(b Bytes) Int
+native rule scaled(n Int) NativeError
+native rule acc_new(start Int) Acc fails NativeError
+native rule acc_add(a Acc, n Int) Int

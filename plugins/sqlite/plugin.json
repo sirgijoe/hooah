@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "name": "sqlite",
+  "version": "0.1.0",
+  "kind": "native",
+  "hua": "3.0",
+  "needs": [
+    "fs"
+  ],
+  "requires": [],
+  "modules": [
+    "sqlite",
+    "sqlite_raw"
+  ],
+  "fm": "FM-sqlite.md",
+  "fake": "sqlite.memory",
+  "native": {"abi":1,"sources":["native/shim.c","vendor/sqlite3.c"],"include":["vendor"],"defines":["SQLITE_THREADSAFE=0","SQLITE_OMIT_LOAD_EXTENSION=1","SQLITE_TEMP_STORE=3","SQLITE_USE_URI=0","SQLITE_DQS=0","SQLITE_DEFAULT_FOREIGN_KEYS=1","SQLITE_DEFAULT_MEMSTATUS=0","SQLITE_OMIT_DEPRECATED=1","SQLITE_OMIT_SHARED_CACHE=1","SQLITE_OMIT_TCL_VARIABLE=1","SQLITE_OMIT_PROGRESS_CALLBACK=1","SQLITE_ENABLE_MATH_FUNCTIONS=1","SQLITE_MAX_MMAP_SIZE=0","HAVE_MREMAP=0"],"system_libs":{},"upstream":{"name":"sqlite","version":"3.55.0","source":"PyPI sdist sqlean.py 3.55.0, folder sqlite/, last 4 lines (sqlean init) cut; see vendor/SOURCE.txt","sha256":"f674153c2319eade8b3df7de0382661b5c05c3cc701bfb12153cd148a07a7f33"},"audit":"native/AUDIT.txt"},
+  "files": {
+    "native/AUDIT-EXTRA.txt": "sha256:e1b4f98055b2f0344e59ce7a9057c7f6ce81ad4d35b2dabec53cadf9c4ddad15",
+    "sqlite.hua": "sha256:494842b33bc31d02dff1bed79fe56add7d2c7fd3e596704a69e4415e02c2f6f1",
+    "sqlite_raw.hua": "sha256:bf7fb7d307fecf99baf43af7e2264daf434efdcb0b11463883f21a7daaa29f0a",
+    "FM-sqlite.md": "sha256:d9abeacfbc45fb08dc1a2f12d2e3f7774d394294dd677616c0ddd094dc337bd5",
+    "native/shim.c": "sha256:25b6dec39b8b7dffe616c24f5b958e50fa049fec35463ba35f1a7b374ca06906",
+    "vendor/sqlite3.c": "sha256:d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+    "native/AUDIT.txt": "sha256:e45568f10cf7ee9415e255676e76c119db894778e749800292d080136dc0d821",
+    "vendor/SOURCE.txt": "sha256:f9f2f2c36f40a6eeffcdacbdab9c03518c5a89bebf91c67628d83962cf15d99b",
+    "vendor/sqlite3.h": "sha256:40f64c4288bb9ec835d5f8926bfcbb610e715af625d4041a4d82beaaa3945ed6"
+  }
+}

@@ -1,0 +1,5 @@
+use demo_data
+
+rule main(sys)
+    sys.print(Text(demo_data.TABLE_BIN.len))
+end

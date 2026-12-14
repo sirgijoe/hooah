@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "name": "zones",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [
+    "dates 0.1.0"
+  ],
+  "modules": [
+    "zones"
+  ],
+  "fm": "FM-zones.md",
+  "fake": "",
+  "data": ["data/zones.bin"],
+  "files": {
+    "zones.hua": "sha256:02dd44f049b5f6ca8ac5fe21ea8d9191bef02d6ccb92ea5be94fccd0edec0104",
+    "FM-zones.md": "sha256:63769f3535acbedebdc3bf7959759bc9914140edbf70f9d7ff48601162a99087",
+    "data/zones.bin": "sha256:df4652a4b7a624399cf1eae2faaa87d9cb4307cdaa3dd21d17ad69f3e95d330f"
+  }
+}

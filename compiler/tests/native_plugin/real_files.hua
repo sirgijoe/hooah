@@ -1,0 +1,30 @@
+// real_files.hua: the native route on a real disk (run by compiler/tests/native_plugin/run.sh, which builds it and compares the output).
+// A native rule that takes a file capability gets one path the runtime has checked; outside the folder C never runs.
+use nativedemo
+
+rule _why(e nativedemo.Error) Text
+    when e
+        nativedemo.Code(code, why) => f"fail {code}: {why}"
+    end
+end
+
+rule _size(rd fs.Read, name Text) Text
+    when nativedemo.file_size(rd, name)
+        Pass(n) => f"ok {n}"
+        Fail(e) => _why(e)
+    end
+end
+
+rule main(sys)
+    rd = sys.files.read_only("compiler/tests/native_plugin/data")
+    sys.print(_size(rd, "a.txt"))
+    before = nativedemo.calls()
+    sys.print(_size(rd, "../real_files.hua"))
+    sys.print(_size(rd, "/etc/passwd"))
+    sys.print(f"C calls made for the two refused paths: {nativedemo.calls() - before}")
+    sys.print(_size(rd, "missing.txt"))
+    sys.print(f"read_only writable: {nativedemo.can_write(rd, "a.txt").or(true)}")
+    sys.print(f"full capability writable: {nativedemo.can_write(sys.files, "a.txt").or(false)}")
+    sys.print(_size(sys.files, "compiler/tests/native_plugin/data/a.txt"))
+    sys.print("done")
+end

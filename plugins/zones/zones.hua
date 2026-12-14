@@ -1,0 +1,310 @@
+// zones: IANA time zones from a pinned tzdata table (data/zones.bin), for the `dates` plugin's calendar.
+// Pure: no capability. Instants are UTC milliseconds since 1970-01-01T00:00:00Z, as in dates.to_ms / dates.from_ms.
+// The table keeps every offset change from 1970 on, plus each zone's POSIX TZ footer rule for the years after
+// its last stored change (rule evaluated here); instants before 1970 use the zone as it was on 1970-01-01.
+use dates
+use zones_data
+
+data Zone
+    name Text
+    rec Int
+end
+
+data LocalTime
+    year Int
+    month Int
+    day Int
+    hour Int
+    minute Int
+    second Int
+    offset_sec Int
+    abbr Text
+    is_dst Bool
+end
+
+choice Error
+    UnknownZone(name Text)
+    BadLocalTime(what Text)
+end
+
+// What a local wall-clock time means as an instant: one instant, two (clocks went back), or none (clocks jumped).
+choice Resolved
+    Unique(ms Int)
+    Ambiguous(first_ms Int, second_ms Int)
+    Gap(transition_ms Int, offset_before Int, offset_after Int)
+end
+
+// ---- reading the table ---------------------------------------------------------------------------------
+
+rule _u8(p Int) Int
+    zones_data.ZONES_BIN[p]
+end
+
+rule _u16(p Int) Int
+    _u8(p) * 256 + _u8(p + 1)
+end
+
+rule _u32(p Int) Int
+    _u16(p) * 65536 + _u16(p + 2)
+end
+
+rule _i32(p Int) Int
+    v = _u32(p)
+    if v >= 2147483648
+        return v - 4294967296
+    end
+    v
+end
+
+rule _emod(a Int, b Int) Int
+    ((a % b) + b) % b
+end
+
+rule _fdiv(a Int, b Int) Int
+    (a - _emod(a, b)) div b
+end
+
+// Layout of one record (see FM-zones.md): 0 type count, 1 type at 1970, 2..3 change count, 4 has-rule flag,
+// then (if the flag is 1) 16 bytes of footer rule, then 11-byte types, then 5-byte changes.
+rule _types_at(rec Int) Int
+    rec + 5 + 16 * _u8(rec + 4)
+end
+
+rule _changes_at(rec Int) Int
+    _types_at(rec) + 11 * _u8(rec)
+end
+
+rule _type_offset(rec Int, i Int) Int
+    _i32(_types_at(rec) + 11 * i)
+end
+
+rule _rule_secs(y Int, month Int, week Int, wday Int, tm Int, off Int) Int
+    d0 = dates.to_days(dates.Date(y, month, 1))
+    dow1 = _emod(d0 + 4, 7)
+    day = d0 + _emod(wday - dow1, 7) + (week - 1) * 7
+    last = d0 + dates.days_in_month(y, month)
+    while day >= last
+        day = day - 7
+    end
+    day * 86400 + tm - off
+end
+
+// Type index from the footer rule at instant t (seconds); the record must have a rule.
+rule _footer_type(rec Int, t Int) Int
+    std = _u8(rec + 5)
+    dst = _u8(rec + 6)
+    so = _type_offset(rec, std)
+    do_ = _type_offset(rec, dst)
+    y = dates.from_days(_fdiv(t + so, 86400)).year
+    s = _rule_secs(y, _u8(rec + 7), _u8(rec + 8), _u8(rec + 9), _i32(rec + 10), so)
+    e = _rule_secs(y, _u8(rec + 14), _u8(rec + 15), _u8(rec + 16), _i32(rec + 17), do_)
+    in_dst = false
+    if s < e
+        in_dst = t >= s and t < e
+    else
+        in_dst = t >= s or t < e
+    end
+    if in_dst
+        return dst
+    end
+    std
+end
+
+// Type index in effect at instant t (seconds).
+rule _type_index(rec Int, t Int) Int
+    n = _u16(rec + 2)
+    rule_flag = _u8(rec + 4)
+    if n == 0
+        if rule_flag == 1
+            return _footer_type(rec, t)
+        end
+        return _u8(rec + 1)
+    end
+    base = _changes_at(rec)
+    if t < _u32(base)
+        return _u8(rec + 1)
+    end
+    lo = 0
+    hi = n - 1
+    while lo < hi
+        mid = (lo + hi + 1) div 2
+        if _u32(base + 5 * mid) <= t
+            lo = mid
+        else
+            hi = mid - 1
+        end
+    end
+    if lo == n - 1 and rule_flag == 1
+        return _footer_type(rec, t)
+    end
+    _u8(base + 5 * lo + 4)
+end
+
+rule _offset_secs(rec Int, t Int) Int
+    _type_offset(rec, _type_index(rec, t))
+end
+
+// ---- names ---------------------------------------------------------------------------------------------
+
+rule _name_at(i Int) Text
+    p = _u32(16 + 1 + _u8(16) + 6 * i)
+    zones_data.ZONES_BIN[p + 1..p + 1 + _u8(p)].as_text.or("")
+end
+
+rule _name_count() Int
+    _u16(4)
+end
+
+rule _names_index(i Int) Int
+    17 + _u8(16) + 6 * i
+end
+
+>> version() == "2026.6/2026f"
+rule version() Text
+    zones_data.ZONES_BIN[17..17 + _u8(16)].as_text.or("")
+end
+
+// Every zone name the table knows (links such as "US/Eastern" included), sorted.
+>> names().len == 598
+>> names()[0] == "Africa/Abidjan"
+>> "Europe/Paris" in names()
+rule names() [Text]
+    out = [Text]()
+    each i from 0.._name_count()
+        out.add(_name_at(i))
+    end
+    out
+end
+
+// The zone called `name` (exact IANA spelling, case matters).
+>> zone("UTC").is_pass
+>> zone("America/New_York").is_pass
+>> zone("America/Nowhere").is_fail
+>> zone("america/new_york").is_fail
+>> zone("").is_fail
+rule zone(name Text) Zone fails Error
+    lo = 0
+    hi = _name_count() - 1
+    while lo <= hi
+        mid = (lo + hi) div 2
+        entry = _names_index(mid)
+        n = _name_at(mid)
+        if n == name
+            ri = _u16(entry + 4)
+            return Pass(Zone(name, _u32(_u32(12) + 4 * ri)))
+        end
+        if n < name
+            lo = mid + 1
+        else
+            hi = mid - 1
+        end
+    end
+    Fail(UnknownZone(name))
+end
+
+// ---- instant -> local time -----------------------------------------------------------------------------
+
+// Seconds east of UTC at the instant.
+>> offset_at(zone("America/New_York").or(Zone("", 0)), 1797145509000) == -18000
+>> offset_at(zone("Asia/Kathmandu").or(Zone("", 0)), 0) == 19800
+>> offset_at(zone("UTC").or(Zone("", 0)), -5000) == 0
+rule offset_at(z Zone, ms Int) Int
+    _offset_secs(z.rec, _fdiv(ms, 1000))
+end
+
+// Local civil time of an instant in a zone.
+>> at(zone("UTC").or(Zone("", 0)), 0) == LocalTime(1970, 1, 1, 0, 0, 0, 0, "UTC", false)
+>> at(zone("Asia/Kolkata").or(Zone("", 0)), 1797145509000) == LocalTime(2026, 12, 13, 12, 35, 9, 19800, "IST", false)
+>> at(zone("America/New_York").or(Zone("", 0)), 1783000000000) == LocalTime(2026, 7, 2, 9, 46, 40, -14400, "EDT", true)
+>> at(zone("Europe/London").or(Zone("", 0)), 1783000000000) == LocalTime(2026, 7, 2, 14, 46, 40, 3600, "BST", true)
+>> at(zone("Australia/Lord_Howe").or(Zone("", 0)), 1797145509000) == LocalTime(2026, 12, 13, 18, 5, 9, 39600, "+11", true)
+>> at(zone("America/New_York").or(Zone("", 0)), -1) == LocalTime(1969, 12, 31, 18, 59, 59, -18000, "EST", false)
+rule at(z Zone, ms Int) LocalTime
+    t = _fdiv(ms, 1000)
+    ti = _type_index(z.rec, t)
+    tp = _types_at(z.rec) + 11 * ti
+    off = _i32(tp)
+    flags = _u8(tp + 4)
+    abbr = zones_data.ZONES_BIN[tp + 5..tp + 5 + (flags % 128)].as_text.or("")
+    local = t + off
+    days = _fdiv(local, 86400)
+    rem = local - days * 86400
+    d = dates.from_days(days)
+    LocalTime(d.year, d.month, d.day, rem div 3600, (rem % 3600) div 60, rem % 60, off, abbr, flags >= 128)
+end
+
+// The same moment as a `dates.DateTime` (offset in whole minutes, rounded down: a few historic offsets have seconds).
+rule to_datetime(lt LocalTime) dates.DateTime
+    dates.DateTime(dates.Date(lt.year, lt.month, lt.day), lt.hour, lt.minute, lt.second, _fdiv(lt.offset_sec, 60))
+end
+
+// ---- local time -> instants ----------------------------------------------------------------------------
+
+rule _check_local(mo Int, d Int, h Int, mi Int, s Int, y Int) Text
+    if mo < 1 or mo > 12
+        return "month"
+    end
+    if d < 1 or d > dates.days_in_month(y, mo)
+        return "day"
+    end
+    if h < 0 or h > 23
+        return "hour"
+    end
+    if mi < 0 or mi > 59
+        return "minute"
+    end
+    if s < 0 or s > 59
+        return "second"
+    end
+    ""
+end
+
+// What a wall-clock reading means in the zone.
+>> resolve(zone("America/New_York").or(Zone("", 0)), 2026, 7, 4, 12, 0, 0) == Pass(Unique(1783180800000))
+>> resolve(zone("America/New_York").or(Zone("", 0)), 2026, 11, 1, 1, 30, 0) == Pass(Ambiguous(1793511000000, 1793514600000))
+>> resolve(zone("America/New_York").or(Zone("", 0)), 2026, 3, 8, 2, 30, 0) == Pass(Gap(1772953200000, -18000, -14400))
+>> resolve(zone("UTC").or(Zone("", 0)), 2026, 2, 30, 0, 0, 0) == Fail(BadLocalTime("day"))
+// Looks at the offsets one day before and after the reading, so two
+// changes within 48 hours of each other are not told apart.
+rule resolve(z Zone, year Int, month Int, day Int, hour Int, minute Int, second Int) Resolved fails Error
+    bad = _check_local(month, day, hour, minute, second, year)
+    if bad != ""
+        return Fail(BadLocalTime(bad))
+    end
+    rec = z.rec
+    l = dates.to_days(dates.Date(year, month, day)) * 86400 + hour * 3600 + minute * 60 + second
+    o1 = _offset_secs(rec, l - 86400)
+    o2 = _offset_secs(rec, l + 86400)
+    t1 = l - o1
+    t2 = l - o2
+    ok1 = _offset_secs(rec, t1) == o1
+    ok2 = o1 != o2 and _offset_secs(rec, t2) == o2
+    if ok1 and ok2
+        if t1 < t2
+            return Pass(Ambiguous(t1 * 1000, t2 * 1000))
+        end
+        return Pass(Ambiguous(t2 * 1000, t1 * 1000))
+    end
+    if ok1
+        return Pass(Unique(t1 * 1000))
+    end
+    if ok2
+        return Pass(Unique(t2 * 1000))
+    end
+    // a gap: find the first second at which the offset is no longer o1
+    lo = l - o2
+    hi = l - o1
+    if o2 <= o1
+        lo = l - o1 - 86400
+        hi = l - o1 + 86400
+    end
+    while hi - lo > 1
+        mid = lo + (hi - lo) div 2
+        if _offset_secs(rec, mid) == o1
+            lo = mid
+        else
+            hi = mid
+        end
+    end
+    Pass(Gap(hi * 1000, o1, _offset_secs(rec, hi)))
+end

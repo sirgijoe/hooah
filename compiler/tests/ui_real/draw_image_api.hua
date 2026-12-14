@@ -1,0 +1,39 @@
+// ui.draw_image(x, y, w, h, pixels): draws w * h pixels of 4 bytes (red, green, blue, alpha), rows from the top, alpha 0 = clear,
+// independent of any image plugin (a plugin's decoded pixels are passed as Bytes). Checked on the fake window, any OS:
+// ui.fake_pixel(x, y) answers the colour number of a drawn pixel, -1 where nothing was drawn. A buffer shorter than
+// w * h * 4 draws nothing; a pixel that is not opaque is mixed with what the fake shows under it (as-is when nothing is).
+use ui
+
+rule _rgba(list [Int]) Bytes
+    Bytes(list).or(Bytes("?"))
+end
+
+rule _opaque() Text
+    u = ui.fake([])
+    u.draw_image(10, 20, 2, 2, _rgba([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 1, 2, 3, 255]))
+    f"{u.fake_pixel(10, 20)} {u.fake_pixel(11, 20)} {u.fake_pixel(10, 21)} {u.fake_pixel(11, 21)} {u.fake_pixel(12, 20)} {u.fake_pixel(9, 20)}"
+end
+
+>> _opaque() == "16711680 65280 255 66051 -1 -1"
+
+// alpha 0 leaves the pixel alone; a half-clear pixel mixes with the text-drawn colour under it
+rule _alpha() Text
+    u = ui.fake([])
+    u.draw_text(0, 0, 16, 0, 0, false, "MMMM")
+    under = u.fake_pixel(2, 2)
+    u.draw_image(2, 2, 2, 1, _rgba([200, 100, 50, 0, 255, 255, 255, 128]))
+    f"{u.fake_pixel(2, 2) == under} {u.fake_pixel(3, 2) >= 0}"
+end
+
+>> _alpha() == "true true"
+
+rule _short() Text
+    u = ui.fake([])
+    u.draw_image(0, 0, 2, 2, _rgba([255, 0, 0, 255]))
+    u.draw_image(0, 0, 0, 5, _rgba([255, 0, 0, 255]))
+    u.draw_image(-1, -1, 2, 2, _rgba([9, 9, 9, 255, 9, 9, 9, 255, 9, 9, 9, 255, 7, 8, 9, 255]))
+    f"{u.fake_pixel(0, 0)} {u.fake_pixel(1, 0)} {u.fake_pixel(-1, -1)}"
+end
+
+// a short buffer and an empty size draw nothing; the clipped copy keeps only the pixel inside (the last one, at 0,0)
+>> _short() == "460809 -1 -1"

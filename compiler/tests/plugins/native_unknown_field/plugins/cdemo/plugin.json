@@ -1,0 +1,45 @@
+{
+  "format": 1,
+  "name": "cdemo",
+  "version": "1.0.0",
+  "kind": "native",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "cdemo",
+    "cdemo_raw"
+  ],
+  "fm": "FM-cdemo.md",
+  "fake": "",
+  "native": {
+    "abi": 1,
+    "sources": [
+      "native/cdemo.c"
+    ],
+    "include": [
+      "native"
+    ],
+    "defines": [
+      "CDEMO_FACTOR=3"
+    ],
+    "system_libs": {
+      "linux": [
+        "m"
+      ]
+    },
+    "upstream": {},
+    "audit": "native/AUDIT.txt",
+    "flags": [
+      "-O3"
+    ]
+  },
+  "files": {
+    "cdemo.hua": "sha256:3d639e7b728c5490cb84054bef56e923575dd44f05b6487f845c5f4f873fc9fd",
+    "cdemo_raw.hua": "sha256:56083607eedb7b91e7966da66309a2698ec80ef83444bd59777af85f9258d7dc",
+    "FM-cdemo.md": "sha256:4426c023c1915c0584b1079d37ebfbb799b45c82ecc6bc371f48aeb9f47aa659",
+    "native/cdemo.c": "sha256:36f09900ba5ff26d8eb4be082315909a1e12fd221a5a89914f82b3c5bc9c9f9a",
+    "native/AUDIT.txt": "sha256:0ee5775fb21e0b81d498ff5e465a56bc748e40ff0d23833a0aac507018369703",
+    "native/factor.h": "sha256:59674b57cf427265a233794eaed84c01c4f63aad61da7ba15f25d4b08e117f5d"
+  }
+}

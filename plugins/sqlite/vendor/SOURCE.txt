@@ -1,0 +1,17 @@
+SQLite amalgamation, vendored. A build never downloads anything.
+
+version      3.55.0   (SQLITE_SOURCE_ID 2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985)
+license      public domain (SQLite's own blessing text sits at the top of sqlite3.c and sqlite3.h); no attribution is required
+obtained     sqlite.org and github.com are blocked in the build sandbox, so the amalgamation came from the PyPI source
+             distribution sqlean.py 3.55.0 (sqlean_py-3.55.0.tar.gz, sdist sha256
+             f674153c2319eade8b3df7de0382661b5c05c3cc701bfb12153cd148a07a7f33), folder sqlite/.
+change       sqlean.py appends 4 lines after the amalgamation's last line ("End of sqlite3.c"): an include of its own
+             init.h and a core_init() that registers its extensions. Those 4 lines were cut off (the file ends at that
+             marker, 276609 lines). Nothing else was edited. sqlite3.h is byte for byte as shipped there.
+             The result could not be compared with the sqlite.org download (blocked): check it against
+             https://sqlite.org/2026/sqlite-amalgamation-3550000.zip (its sqlite3.c should be byte-identical) when you can.
+
+sha256 of the files in this folder (also pinned by plugin.json "files"):
+  d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a  sqlite3.c
+  40f64c4288bb9ec835d5f8926bfcbb610e715af625d4041a4d82beaaa3945ed6  sqlite3.h
+sha256 of the sdist as downloaded (before the cut): sqlite3.c 6cc60cfcdf1a82af86532ffe372585ff907aece198f6e71fdb3686349628a4ea, sqlite3.h as above.

@@ -1319,7 +1319,7 @@ rule _parse_choice(p Parser) Parser
     p
 end
 
-rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int]) Parser
+rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int], is_native Bool) Parser
     t = _tok(p)
     p = _bump(p)
     nt = _tok(p)
@@ -1382,6 +1382,16 @@ rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int]) Parser
         else
             p = _err(p, t.line, "expected error type after `fails`")
         end
+    end
+    if is_native
+        // `native rule name(params) Result fails NativeError`: a signature alone, no body and no `end`
+        if _tok(p).kind != "NL" and _tok(p).kind != "EOF"
+            p = _err(p, t.line, f"`native rule {name}` is a signature only: nothing may follow it on the line")
+            p = _skip_line(p)
+        end
+        p.prog.rules.add(ast.RuleDecl(name, params, ret_ty, err_ty, [Int](), t.line))
+        p.prog.natives.add(f"rule {name}")
+        return p
     end
     // Attach short tests >> (args) == val to this rule
     each ti from 0..pending_tests.len
@@ -1486,6 +1496,7 @@ rule parse(src Text) ast.ProgramAst
         [ast.ExprNode](),
         [ast.StmtNode](),
         lr.errors,
+        [Text](),
     )
     deep = _nesting_overflow(lr.tokens)
     if deep > 0
@@ -1601,9 +1612,23 @@ rule parse(src Text) ast.ProgramAst
             p = _parse_choice(p)
             continue
         end
+        // `native` is contextual: only at the start of a line and only before `rule` or `handle`, so it stays a usable name elsewhere
+        if t.kind == "IDENT" and t.val == "native" and _tok_at(p, 1).kind == "KW" and _tok_at(p, 1).val == "rule"
+            seen_item = true
+            p = _parse_rule(_bump(p), [Int](), [Int](), true)
+            continue
+        end
+        if t.kind == "IDENT" and t.val == "native" and _tok_at(p, 1).kind == "IDENT" and _tok_at(p, 1).val == "handle" and _tok_at(p, 2).kind == "IDENT"
+            seen_item = true
+            hn = _tok_at(p, 2)
+            p.prog.datas.add(ast.DataDecl(hn.val, [ast.FieldDecl](), hn.line))
+            p.prog.natives.add(f"handle {hn.val}")
+            p = _skip_line(_bump(_bump(_bump(p))))
+            continue
+        end
         if t.kind == "KW" and t.val == "rule"
             seen_item = true
-            p = _parse_rule(p, pending_tests, pending_lines)
+            p = _parse_rule(p, pending_tests, pending_lines, false)
             pending_tests = [Int]()
             pending_lines = [Int]()
             continue

@@ -1,0 +1,8 @@
+use demo
+
+>> demo.size() == 304
+>> demo.tail() == [13, 10, 0, 255]
+
+rule main(sys)
+    sys.print(Text(demo.size()))
+end

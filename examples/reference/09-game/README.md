@@ -8,8 +8,7 @@ Proves these capabilities work together:
 - game rules as plain rules on plain data (`advance`, `press`), so they are tested without any window
 - an event loop driven by `tick` events at a fixed step (no catch-up, no clock reads in the loop)
 
-Run: `./hua.sh run examples/reference/09-game/catch.hua` (Windows opens a window; elsewhere it prints that no window exists)
+Run: `./hua.sh run examples/reference/09-game/catch.hua` (opens a window on Windows, Linux with X11 or XWayland, and macOS; elsewhere it prints that no window could be opened)
 Test: `./hua.sh test examples/reference/09-game/catch.hua`
 
-Gaps: `ui` is Windows-only today, so the real window, key names (`key:LEFT` is a guess from `key:ENTER`) and the tick rate were not checked
-by eye here. The fake does not record rectangles (only `draw_text` pixels), so drawing of balls and basket is untested. No sound.
+Gaps: the real window, key names and the tick rate were not checked by eye here (the Linux window layer is tested on a virtual X server, macOS and Windows are UNTESTED). The fake does not record rectangles (only `draw_text` pixels), so drawing of balls and basket is untested. No sound.

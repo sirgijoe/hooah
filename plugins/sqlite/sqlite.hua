@@ -1,0 +1,354 @@
+// sqlite: the SQLite database engine (version in `version()`), vendored and built into the program by one `hua build`.
+// Every value goes into a statement as a bound parameter; there is no way to build SQL from values. `sqlite.memory()` is the fake:
+// a real SQLite database that lives only in memory, so a test sees exactly what the file database would do.
+use sqlite_raw
+
+// One cell of a row, or one parameter. `Integer` is a 64-bit Int, `Real` a finite Float, `Str` valid text, `Blob` any bytes.
+choice Value
+    Null
+    Integer(n Int)
+    Real(x Float)
+    Str(s Text)
+    Blob(b Bytes)
+end
+
+// What went wrong. `Constraint.code` is SQLite's extended code (UNIQUE 2067, PRIMARY KEY 1555, NOT NULL 1299, FOREIGN KEY 787, CHECK 275).
+choice Error
+    Sql(why Text)
+    Constraint(code Int, why Text)
+    Busy(why Text)
+    ReadOnly(why Text)
+    Corrupt(why Text)
+    Full(why Text)
+    Io(why Text)
+    Closed
+    Misuse(why Text)
+    BadValue(why Text)
+    BadText(why Text)
+    Denied(why Text)
+    NoFiles(why Text)
+    Other(code Int, why Text)
+end
+
+// An open database (a file, or memory). Copies of it are the same database; it closes when the last copy is gone, or at `close`.
+data Db
+    h sqlite_raw.Db
+end
+
+// A whole result: the column names in order and every row in the same order.
+data Table
+    columns [Text]
+    rows [[Value]]
+end
+
+rule _err(e NativeError) Error
+    code = e.code
+    if code == -100
+        return Closed
+    end
+    if code == -101
+        return Misuse(e.msg)
+    end
+    if code == -102
+        return BadValue(e.msg)
+    end
+    if code == -2
+        return BadText(e.msg)
+    end
+    if code == -3
+        return NoFiles(e.msg)
+    end
+    if code == -4
+        return Denied(e.msg)
+    end
+    if code <= 0
+        return Other(code, e.msg)
+    end
+    primary = code % 256
+    if primary == 1
+        return Sql(e.msg)
+    end
+    if primary == 19
+        return Constraint(code, e.msg)
+    end
+    if primary == 5 or primary == 6
+        return Busy(e.msg)
+    end
+    if primary == 8
+        return ReadOnly(e.msg)
+    end
+    if primary == 11 or primary == 26
+        return Corrupt(e.msg)
+    end
+    if primary == 13 or primary == 7 or primary == 18
+        return Full(e.msg)
+    end
+    if primary == 10 or primary == 14
+        return Io(e.msg)
+    end
+    if primary == 21 or primary == 25
+        return Misuse(e.msg)
+    end
+    if primary == 23
+        return Denied(e.msg)
+    end
+    Other(code, e.msg)
+end
+
+// the Hooah value of the cell the statement is on
+rule _cell(st sqlite_raw.Stmt, i Int) Value fails NativeError
+    t = sqlite_raw.col_type(st, i)?
+    if t == 1
+        n = sqlite_raw.col_int(st, i)?
+        return Pass(Integer(n))
+    end
+    if t == 2
+        x = sqlite_raw.col_float(st, i)?
+        return Pass(Real(x))
+    end
+    if t == 3
+        s = sqlite_raw.col_text(st, i)?
+        return Pass(Str(s))
+    end
+    if t == 4
+        b = sqlite_raw.col_blob(st, i)?
+        return Pass(Blob(b))
+    end
+    Pass(Null)
+end
+
+rule _bind_one(st sqlite_raw.Stmt, i Int, v Value) Nothing fails NativeError
+    when v
+        Null => sqlite_raw.bind_null(st, i)
+        Integer(n) => sqlite_raw.bind_int(st, i, n)
+        Real(x) => sqlite_raw.bind_float(st, i, x)
+        Str(s) => sqlite_raw.bind_text(st, i, s)
+        Blob(b) => sqlite_raw.bind_blob(st, i, b)
+    end
+end
+
+// every value is bound to its `?` by position; a different number of values than parameters is an error, never a guess
+rule _bind_all(st sqlite_raw.Stmt, params [Value]) Nothing fails NativeError
+    sqlite_raw.expect_params(st, params.len)?
+    each i from 0..params.len
+        _bind_one(st, i, params[i])?
+    end
+    Pass(Nothing)
+end
+
+rule _read_all(st sqlite_raw.Stmt) Table fails NativeError
+    n = sqlite_raw.col_count(st)?
+    names = [Text]()
+    each i from 0..n
+        names.add(sqlite_raw.col_name(st, i)?)
+    end
+    rows = [[Value]]()
+    while true
+        more = sqlite_raw.step(st)?
+        if more == 0
+            break
+        end
+        row = [Value]()
+        each i from 0..n
+            row.add(_cell(st, i)?)
+        end
+        rows.add(row)
+    end
+    Pass(Table(names, rows))
+end
+
+rule _table_of(st sqlite_raw.Stmt, params [Value]) Table fails NativeError
+    _bind_all(st, params)?
+    _read_all(st)
+end
+
+rule _table(db Db, sql Text, params [Value]) Table fails NativeError
+    st = sqlite_raw.prepare(db.h, sql)?
+    r = _table_of(st, params)
+    _ = sqlite_raw.finalize(st)
+    r
+end
+
+rule _run_of(st sqlite_raw.Stmt, params [Value]) Int fails NativeError
+    _bind_all(st, params)?
+    _ = _read_all(st)?
+    sqlite_raw.stmt_changes(st)
+end
+
+rule _run(db Db, sql Text, params [Value]) Int fails NativeError
+    st = sqlite_raw.prepare(db.h, sql)?
+    r = _run_of(st, params)
+    _ = sqlite_raw.finalize(st)
+    r
+end
+
+// Open the database file `path` inside the folder of `files`. A `fs.Files` can create and change it; a `files.read_only(dir)` opens it
+// read only (every write is `ReadOnly`). A path outside the folder is `Denied`; a fake file system is `NoFiles` (use `memory()`).
+rule open(files fs.Read, path Text) Db fails Error
+    when sqlite_raw.open(files, path)
+        Pass(h) => Pass(Db(h))
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// The fake: a real SQLite database in memory only. Every call returns a new, empty, private database.
+rule memory() Db fails Error
+    when sqlite_raw.open_memory()
+        Pass(h) => Pass(Db(h))
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// Close the database now (its statements end too). Closing twice is fine; any other use afterwards is `Closed`.
+rule close(db Db) Nothing fails Error
+    when sqlite_raw.close(db.h)
+        Pass(_) => Pass(Nothing)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+rule is_open(db Db) Bool
+    sqlite_raw.is_open(db.h)
+end
+
+// the version of the SQLite library inside, such as "3.55.0"
+rule version() Text
+    sqlite_raw.version()
+end
+
+// How long to wait for another program's lock, in milliseconds (0 to 3600000; the default is 0: `Busy` at once).
+rule timeout(db Db, ms Int) Nothing fails Error
+    when sqlite_raw.set_timeout(db.h, ms)
+        Pass(_) => Pass(Nothing)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// Run one statement that changes things; the result is the number of rows it changed. `params` fill the `?` marks in order.
+// Exactly one statement: text with a second statement is `Misuse`. A statement that returns rows (SELECT) runs and drops them.
+rule exec(db Db, sql Text, params [Value]) Int fails Error
+    when _run(db, sql, params)
+        Pass(n) => Pass(n)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// Run several statements with no parameters (a schema, a migration); the first error stops it.
+rule script(db Db, sql Text) Nothing fails Error
+    when sqlite_raw.script(db.h, sql)
+        Pass(_) => Pass(Nothing)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// Run one SELECT: every row as a map from column name to value (when two columns have the same name the later one wins; use `query_table`).
+rule query(db Db, sql Text, params [Value]) [{Text: Value}] fails Error
+    t = query_table(db, sql, params)?
+    out = [{Text: Value}]()
+    each r from t.rows
+        m = {Text: Value}()
+        each i from 0..t.columns.len
+            m[t.columns[i]] = r[i]
+        end
+        out.add(m)
+    end
+    Pass(out)
+end
+
+// The first row of a SELECT, or Absent when there is none.
+rule query_one(db Db, sql Text, params [Value]) {Text: Value}? fails Error
+    rows = query(db, sql, params)?
+    if rows.is_empty
+        return Pass(Absent)
+    end
+    Pass(Hold(rows[0]))
+end
+
+// Run one SELECT: the column names and the rows as lists of values, in order.
+rule query_table(db Db, sql Text, params [Value]) Table fails Error
+    when _table(db, sql, params)
+        Pass(t) => Pass(t)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// The rowid of the last INSERT on this database.
+rule last_insert_id(db Db) Int fails Error
+    when sqlite_raw.last_insert_id(db.h)
+        Pass(n) => Pass(n)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// True between `begin` and `commit` / `rollback`.
+rule in_transaction(db Db) Bool fails Error
+    when sqlite_raw.in_transaction(db.h)
+        Pass(b) => Pass(b)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// Start a transaction (it takes the write lock at once). A second `begin` before `commit` or `rollback` is `Sql`.
+rule begin(db Db) Nothing fails Error
+    _ = exec(db, "BEGIN IMMEDIATE", [Value]())?
+end
+
+rule commit(db Db) Nothing fails Error
+    _ = exec(db, "COMMIT", [Value]())?
+end
+
+rule rollback(db Db) Nothing fails Error
+    _ = exec(db, "ROLLBACK", [Value]())?
+end
+
+// The Int of an Integer cell, else Absent.
+>> as_int(Integer(5)) == Hold(5)
+>> as_int(Real(5.0)).is_absent
+>> as_int(Null).is_absent
+rule as_int(v Value) Int?
+    when v
+        Integer(n) => Hold(n)
+        _ => Absent
+    end
+end
+
+// The Float of a Real cell (an Integer cell too), else Absent.
+>> as_float(Real(2.5)) == Hold(2.5)
+>> as_float(Integer(2)) == Hold(2.0)
+>> as_float(Str("2")).is_absent
+rule as_float(v Value) Float?
+    when v
+        Real(x) => Hold(x)
+        Integer(n) => Hold(Float(n))
+        _ => Absent
+    end
+end
+
+// The Text of a Str cell, else Absent.
+>> as_text(Str("a")) == Hold("a")
+>> as_text(Blob(Bytes("a"))).is_absent
+rule as_text(v Value) Text?
+    when v
+        Str(s) => Hold(s)
+        _ => Absent
+    end
+end
+
+// The Bytes of a Blob cell, else Absent.
+>> as_bytes(Blob(Bytes("ab"))) == Hold(Bytes("ab"))
+>> as_bytes(Str("ab")).is_absent
+rule as_bytes(v Value) Bytes?
+    when v
+        Blob(b) => Hold(b)
+        _ => Absent
+    end
+end
+
+>> is_null(Null)
+>> not is_null(Integer(0))
+rule is_null(v Value) Bool
+    when v
+        Null => true
+        _ => false
+    end
+end

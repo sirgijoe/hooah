@@ -1,0 +1,21 @@
+nativedemo symbol audit: written by tools/plugin_audit.sh, do not edit by hand.
+needs: fs 
+sources: native/shim.c
+undefined symbols, one per line:
+__stack_chk_fail
+fclose
+fopen
+free
+fseek
+ftell
+hp_absent
+hp_bytes
+hp_fail
+hp_list_float
+hp_list_int
+hp_list_len
+hp_list_text
+hp_push_int
+hp_push_text
+hp_text
+malloc

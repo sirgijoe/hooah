@@ -76,6 +76,7 @@ choice ExprKind
     EChain(ops [Text], exprs [Int])
     ERange(lo Int, hi Int)
     ESet(items [Int])
+    EBytesData(blob Bytes)
 end
 
 data ExprNode
@@ -111,6 +112,7 @@ data ProgramAst
     exprs [ExprNode]
     stmts [StmtNode]
     errors [Text]
+    natives [Text]
 end
 
 data LoadedModule

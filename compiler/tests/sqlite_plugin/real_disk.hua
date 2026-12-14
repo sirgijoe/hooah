@@ -1,0 +1,106 @@
+// real_disk.hua: the sqlite plugin on a real disk (run by compiler/tests/sqlite_plugin/run.sh, which builds it, gives it a new empty folder
+// as the one argument and compares the output). Files are created through a full fs.Files and opened again through a read_only folder.
+use sqlite
+
+rule _none() [sqlite.Value]
+    [sqlite.Value]()
+end
+
+rule _kind(e sqlite.Error) Text
+    when e
+        sqlite.Sql(why) => "Sql"
+        sqlite.Constraint(code, why) => f"Constraint {code}"
+        sqlite.Busy(why) => "Busy"
+        sqlite.ReadOnly(why) => "ReadOnly"
+        sqlite.Corrupt(why) => "Corrupt"
+        sqlite.Full(why) => "Full"
+        sqlite.Io(why) => "Io"
+        sqlite.Closed => "Closed"
+        sqlite.Misuse(why) => "Misuse"
+        sqlite.BadValue(why) => "BadValue"
+        sqlite.BadText(why) => "BadText"
+        sqlite.Denied(why) => "Denied"
+        sqlite.NoFiles(why) => "NoFiles"
+        sqlite.Other(code, why) => f"Other {code}"
+    end
+end
+
+rule _open_kind(files fs.Read, name Text) Text
+    when sqlite.open(files, name)
+        Pass(db) => "opened"
+        Fail(e) => _kind(e)
+    end
+end
+
+rule _count(db sqlite.Db) Text
+    when sqlite.query_table(db, "SELECT count(*) FROM t", _none())
+        Fail(e) => _kind(e)
+        Pass(t) => Text(sqlite.as_int(t.rows[0][0]).or(-1))
+    end
+end
+
+rule _exec_kind(db sqlite.Db, sql Text) Text
+    when sqlite.exec(db, sql, _none())
+        Fail(e) => _kind(e)
+        Pass(n) => f"ok {n}"
+    end
+end
+
+// create, fill, close; open again and read it back
+rule _persist(sys_files fs.Files, dir Text) Text fails sqlite.Error
+    db = sqlite.open(sys_files, path.join(dir, "app.db"))?
+    sqlite.script(db, "CREATE TABLE t(a INTEGER PRIMARY KEY, name TEXT, blob BLOB)")?
+    sqlite.begin(db)?
+    each i from 0..2000
+        _ = sqlite.exec(db, "INSERT INTO t(name, blob) VALUES (?, ?)", [sqlite.Str(f"name {i} ünï"), sqlite.Blob(Bytes(f"blob {i}"))])?
+    end
+    sqlite.commit(db)?
+    sqlite.close(db)?
+    again = sqlite.open(sys_files, path.join(dir, "app.db"))?
+    rows = sqlite.query(again, "SELECT a, name, blob FROM t WHERE a IN (1, 2000) ORDER BY a", _none())?
+    Pass(f"{_count(again)} {Text(rows[1]["name"])} {Text(rows[0]["blob"])}")
+end
+
+rule main(sys) fails Text
+    dir = sys.args[0]
+    files = sys.files
+    when _persist(files, dir)
+        Pass(line) => sys.print(f"persisted: {line}")
+        Fail(e) => sys.print(f"persist failed: {_kind(e)}")
+    end
+    rd = files.read_only(dir)
+    listed = files.list(dir).or_err("list")?
+    sys.print(f"files after commit and close: {listed.sorted.join(",")}")
+
+    // read only: every read works, every write is ReadOnly, and nothing is created next to the file
+    ro = sqlite.open(rd, "app.db").or_err("open ro")?
+    sys.print(f"read only reads: {_count(ro)}")
+    sys.print(f"read only insert: {_exec_kind(ro, "INSERT INTO t(name) VALUES ('x')")}")
+    sys.print(f"read only create: {_exec_kind(ro, "CREATE TABLE u(a)")}")
+    sys.print(f"read only open of a missing file: {_open_kind(rd, "missing.db")}")
+    sys.print(f"files after read only use: {files.list(dir).or([Text]()).sorted.join(",")}")
+
+    // the path fence: the folder of the capability is the whole world
+    sys.print(f"outside, up: {_open_kind(rd, "../app.db")}")
+    sys.print(f"outside, absolute: {_open_kind(rd, "/etc/passwd")}")
+    sys.print(f"outside, deep: {_open_kind(rd, "sub/../../app.db")}")
+
+    // a file that is not a database
+    files.write(path.join(dir, "text.db"), "this is a text file, not a database, and long enough to be read as a header").or_err("write")?
+    bad = sqlite.open(files, path.join(dir, "text.db")).or_err("open text.db")?
+    sys.print(f"not a database: {_count(bad)}")
+
+    // a folder that does not exist
+    sys.print(f"missing folder: {_open_kind(files, path.join(dir, "nosuch/app.db"))}")
+
+    // two connections: the second sees committed data, and a held write lock is Busy
+    one = sqlite.open(files, path.join(dir, "app.db")).or_err("open one")?
+    two = sqlite.open(files, path.join(dir, "app.db")).or_err("open two")?
+    sqlite.begin(one).or_err("begin")?
+    _ = sqlite.exec(one, "INSERT INTO t(name) VALUES ('pending')", _none()).or_err("insert")?
+    sys.print(f"second connection while the first writes: {_exec_kind(two, "INSERT INTO t(name) VALUES ('blocked')")}")
+    sys.print(f"second connection reads while the first writes: {_count(two)}")
+    sqlite.commit(one).or_err("commit")?
+    sys.print(f"after commit the second sees: {_count(two)}")
+    sys.print("done")
+end

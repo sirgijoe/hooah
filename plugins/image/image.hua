@@ -1,0 +1,252 @@
+// image: decode PNG, JPEG, BMP and GIF, encode PNG and JPEG, and a few pixel operations, as plain values (stb_image 2.29 and
+// stb_image_write 1.16, public domain, built into the program by one `hua build`). Every rule is pure: bytes go in, a new value comes
+// out, nothing is kept and no file or network is used (read and write the files with `files.read_bytes` / `files.write_bytes`).
+//
+// The pixel layout of an `Image` is RGBA8: `pixels` holds width * height * 4 bytes, four per pixel in the order red, green, blue,
+// alpha (0 to 255, straight alpha: 255 is opaque), rows from the top to the bottom, each row from left to right, no padding. The
+// pixel at column x, row y starts at byte (y * width + x) * 4. Every image is RGBA whatever the file was (grey, palette, 16 bit,
+// no alpha: alpha is 255), so one layout feeds `ui`, games and PDFs.
+use image_raw
+
+// What went wrong. `BadData`: the bytes are not a valid image of a known format (empty, cut short, corrupt). `TooBig`: the image is
+// larger than the limits (or the memory ran out). `Unsupported`: a format or feature this plugin does not read (any format but
+// PNG, JPEG, BMP and GIF; arithmetic or 12-bit JPEG; RLE or 1-bit BMP; a PNG with another bit depth). `Invalid`: a wrong argument
+// (a crop outside the image, a colour part outside 0 to 255, pixels that are not width * height * 4 bytes).
+choice Error
+    BadData(why Text)
+    TooBig(why Text)
+    Unsupported(why Text)
+    Invalid(why Text)
+end
+
+// The format of a file, from its first bytes.
+choice Format
+    Png
+    Jpeg
+    Bmp
+    Gif
+end
+
+// How `resize` mixes pixels: `Box` is the exact average of the source pixels each new pixel covers (the right choice for making an
+// image smaller, and fine for larger: it repeats pixels); `Bilinear` blends the four nearest source pixels (smooth when making an
+// image larger, aliases when it shrinks by more than half).
+choice Filter
+    Box
+    Bilinear
+end
+
+// What the header of a file says, without decoding any pixel.
+data Info
+    format Format
+    width Int
+    height Int
+end
+
+// A picture: `pixels` is RGBA8 (see the top of this file) and must hold exactly width * height * 4 bytes; build one with `make`,
+// `solid` or `decode` (a record made by hand is checked by every rule that takes it).
+data Image
+    width Int
+    height Int
+    pixels Bytes
+end
+
+// One pixel, each part 0 to 255.
+data Color
+    r Int
+    g Int
+    b Int
+    a Int
+end
+
+// The default limits of `decode`: 16384 pixels on a side and 33554432 pixels in all (8K video is 33177600; 128 MB as RGBA). A larger
+// image is `TooBig` before any pixel is made, so a small file cannot ask for gigabytes. `decode_limited` takes other limits; none of
+// them can pass 65535 on a side or 67108864 pixels (256 MB), which every rule enforces.
+MAX_SIDE = 16384
+MAX_PIXELS = 33554432
+
+rule _err(e NativeError) Error
+    code = e.code
+    if code == 1
+        return BadData(e.msg)
+    end
+    if code == 2
+        return TooBig(e.msg)
+    end
+    if code == 3
+        return Unsupported(e.msg)
+    end
+    if code == -2
+        return BadData("the message of the decoder was not text")
+    end
+    Invalid(e.msg)
+end
+
+rule _format(k Int) Format
+    if k == 1
+        return Png
+    end
+    if k == 2
+        return Jpeg
+    end
+    if k == 3
+        return Bmp
+    end
+    Gif
+end
+
+// the image is a proper RGBA8 value: a size in range and exactly width * height * 4 bytes
+rule _sized(img Image) Nothing fails Error
+    if img.width < 1 or img.height < 1
+        return Fail(Invalid("the width and the height must be at least 1"))
+    end
+    if img.width > 65535 or img.height > 65535
+        return Fail(TooBig("the image is larger than 65535 on a side"))
+    end
+    if img.width * img.height > 67108864
+        return Fail(TooBig("the image has more than 67108864 pixels"))
+    end
+    if img.width * img.height * 4 != img.pixels.len
+        return Fail(Invalid("the pixel bytes are not width * height * 4 long"))
+    end
+    Pass(Nothing)
+end
+
+rule _inside(img Image, x Int, y Int) Nothing fails Error
+    if x < 0 or y < 0 or x >= img.width or y >= img.height
+        return Fail(Invalid(f"the pixel ({x}, {y}) is outside the image"))
+    end
+    Pass(Nothing)
+end
+
+rule _color_ok(c Color) Nothing fails Error
+    if c.r < 0 or c.r > 255 or c.g < 0 or c.g > 255 or c.b < 0 or c.b > 255 or c.a < 0 or c.a > 255
+        return Fail(Invalid("a colour part must be 0 to 255"))
+    end
+    Pass(Nothing)
+end
+
+// What the header of `src` says (format and size) without decoding the pixels; the same failures as `decode`.
+rule info(src Bytes) Info fails Error
+    when image_raw.info(src)
+        Pass(v) => Pass(Info(_format(v[2]), v[0], v[1]))
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// Decode a PNG, JPEG, BMP or GIF (an animated GIF gives its first frame) to RGBA8, within the default limits (MAX_SIDE, MAX_PIXELS).
+// Never crashes on bad input: any bytes give an `Image` or a typed `Error`.
+rule decode(src Bytes) Image fails Error
+    decode_limited(src, MAX_SIDE, MAX_PIXELS)
+end
+
+// `decode` with limits of your own: `max_side` for the width and the height, `max_pixels` for width * height (both at least 1, and
+// never above the fixed ceiling of 65535 and 67108864). The header is read first: a larger image is `TooBig` and nothing is allocated.
+rule decode_limited(src Bytes, max_side Int, max_pixels Int) Image fails Error
+    head = info(src)?
+    when image_raw.decode(src, max_side, max_side, max_pixels)
+        Pass(px) => Pass(Image(head.width, head.height, px))
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// A checked image: `pixels` must be exactly width * height * 4 bytes (see the top of this file).
+rule make(width Int, height Int, pixels Bytes) Image fails Error
+    img = Image(width, height, pixels)
+    _sized(img)?
+    Pass(img)
+end
+
+// An image of one colour.
+rule solid(width Int, height Int, color Color) Image fails Error
+    _color_ok(color)?
+    when image_raw.fill(width, height, color.r, color.g, color.b, color.a)
+        Pass(px) => Pass(Image(width, height, px))
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// The PNG file of an image (8 bit RGBA, lossless: `decode` gives the same pixels back). The same bytes for the same image everywhere.
+rule encode_png(img Image) Bytes fails Error
+    when image_raw.encode_png(img.width, img.height, img.pixels)
+        Pass(b) => Pass(b)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// The JPEG file of an image at a quality from 1 (smallest) to 100 (best); a value outside that is moved to the nearest end. JPEG has
+// no alpha: each pixel is blended over white first. JPEG is lossy: `decode` gives pixels close to, not equal to, the originals.
+rule encode_jpeg(img Image, quality Int) Bytes fails Error
+    when image_raw.encode_jpeg(img.width, img.height, img.pixels, quality)
+        Pass(b) => Pass(b)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// The pixel at column x, row y (0 is the left column and the top row).
+rule get_pixel(img Image, x Int, y Int) Color fails Error
+    _sized(img)?
+    _inside(img, x, y)?
+    i = (y * img.width + x) * 4
+    px = img.pixels
+    Pass(Color(px[i], px[i + 1], px[i + 2], px[i + 3]))
+end
+
+// A copy of the image with one pixel changed. (It copies every byte: build a picture with `solid`, `crop` and the other whole-image
+// rules, or in one list and `make`, not by calling this once per pixel.)
+rule set_pixel(img Image, x Int, y Int, color Color) Image fails Error
+    _sized(img)?
+    _inside(img, x, y)?
+    _color_ok(color)?
+    i = (y * img.width + x) * 4
+    j = i + 4
+    px = img.pixels
+    n = px.len
+    part = Bytes([color.r, color.g, color.b, color.a]).or(Bytes(""))
+    Pass(Image(img.width, img.height, px[0..i].concat(part).concat(px[j..n])))
+end
+
+// The part of the image that starts at column x, row y and is `width` wide and `height` high; it must lie inside the image.
+rule crop(img Image, x Int, y Int, width Int, height Int) Image fails Error
+    when image_raw.crop(img.pixels, img.width, img.height, x, y, width, height)
+        Pass(px) => Pass(Image(width, height, px))
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// The mirror image, left to right.
+rule flip_horizontal(img Image) Image fails Error
+    when image_raw.flip(img.pixels, img.width, img.height, 0)
+        Pass(px) => Pass(Image(img.width, img.height, px))
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// The image upside down (top row last).
+rule flip_vertical(img Image) Image fails Error
+    when image_raw.flip(img.pixels, img.width, img.height, 1)
+        Pass(px) => Pass(Image(img.width, img.height, px))
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// The image in greys, still RGBA8: red = green = blue = (299 red + 587 green + 114 blue) / 1000 rounded; alpha is kept.
+rule to_gray(img Image) Image fails Error
+    when image_raw.gray(img.pixels, img.width, img.height)
+        Pass(px) => Pass(Image(img.width, img.height, px))
+        Fail(e) => Fail(_err(e))
+    end
+end
+
+// The image scaled to a new size (at least 1, at most 65535 on a side and 67108864 pixels). Colours are mixed weighted by alpha and
+// rounded to the nearest whole value; a solid colour stays exactly that colour; all in whole numbers, so the same everywhere.
+rule resize(img Image, width Int, height Int, filter Filter) Image fails Error
+    mode = 0
+    when filter
+        Box => mode = 0
+        Bilinear => mode = 1
+    end
+    when image_raw.resize(img.pixels, img.width, img.height, width, height, mode)
+        Pass(px) => Pass(Image(width, height, px))
+        Fail(e) => Fail(_err(e))
+    end
+end

@@ -1,0 +1,41 @@
+Audio decoders, vendored. A build never downloads anything.
+
+decoders     dr_wav    0.14.6   (WAV)       public domain (Unlicense) or MIT-0, David Reid
+             dr_flac   0.13.4   (FLAC)      public domain (Unlicense) or MIT-0, David Reid
+             dr_mp3    0.7.4    (MP3)       public domain (Unlicense) or MIT-0, David Reid; contains minimp3 (CC0, lieff)
+             stb_vorbis 1.22    (Ogg Vorbis) public domain or MIT, Sean Barrett
+             (the dr_ libraries are the dr_libs project; their license text is the end of miniaudio.h, copied below in spirit:
+              "ALTERNATIVE 1 - Public Domain (www.unlicense.org)" and "ALTERNATIVE 2 - MIT No Attribution". stb_vorbis.c ends with its own
+              "ALTERNATIVE A - MIT License" / "ALTERNATIVE B - Public Domain (www.unlicense.org)". No attribution is required by any of them.)
+obtained     github.com is blocked in the build sandbox and PyPI carries no sdist with the standalone dr_wav.h, dr_flac.h, dr_mp3.h
+             (looked at: miniaudio, pydub, soundfile, audioread, PyOgg, PySoundFile, sounddevice, pymp3, whispercpp). All four came from the
+             PyPI source distribution  miniaudio 1.73  (miniaudio-1.73.tar.gz, sdist sha256
+             6652da7e60fabde24d4f3b56c062d4be5f3bfb626818c5a2877f2c782d6e2c4f), which holds miniaudio 0.11.26 (2026-10-31) in
+             miniaudio/miniaudio.h and stb_vorbis 1.22 in miniaudio/stb_vorbis.c.
+change       miniaudio.h is one file with the three dr_ libraries inside it, renamed with an ma_ prefix (ma_dr_wav_*, MA_DR_WAV_*) and using
+             miniaudio's own typedefs (ma_uint32, MA_API, ...). They were cut out by line range, byte for byte, nothing edited:
+               ma_dr_wav.h   miniaudio.h lines 62136-62566 (the "dr_wav_h" part) then 80184-85190 (the "dr_wav_c" part)
+               ma_dr_flac.h  miniaudio.h lines 62572-62867 then 85196-93716
+               ma_dr_mp3.h   miniaudio.h lines 62879-63046 then 93722-96887
+             hp_ma_compat.h is NEW, written for this plugin: the typedefs, error codes and MA_API / MA_PRIVATE / MA_INLINE macros those parts need
+             (MA_API is `static`, so no decoder function is exported from the program). stb_vorbis.c is the sdist's file plus the two guards under `patches`.
+             The result could not be compared with the upstream dr_libs repository (github.com is blocked): the standalone dr_wav.h 0.14.6 /
+             dr_flac.h 0.13.4 / dr_mp3.h 0.7.4 should differ from these only by the ma_ prefix and miniaudio glue.
+patches      stb_vorbis.c is the one file that is NOT byte for byte: stb_vorbis 1.22 trusts lengths in the Ogg comment header, so a damaged file
+             could make it loop for billions of reads, ask malloc for a negative size, or free uninitialized pointers (found by the fuzz run,
+             compiler/tests/audio_plugin/fuzz.c). Two small guards were added (marked "hp-audio patch" in the file); vendor/stb_vorbis.patch is the
+             diff against the file as shipped in the sdist (sha256 4c7cb2ff...5636). shim.c also routes stb_vorbis's malloc/realloc/free through a
+             tracker that caps its memory (64 MB) and frees what a failed open leaves behind (stb_vorbis leaks on some error paths).
+             The dr_ libraries are not patched.
+known        sanitizer runs switch off UBSan's signed-integer-overflow and shift-base checks: dr_flac's predictors and stb_vorbis wrap 32-bit
+             arithmetic on corrupt streams (garbage samples, no memory effect). Everything else (ASan, LSan, the rest of UBSan) is clean.
+build        the plugin's defines (plugin.json) switch off stdio, SIMD (so every machine gives the same samples), Ogg-in-FLAC and the push
+             API, and set NDEBUG (an assert inside a decoder must never abort the program). shim.c includes all four decoders into one object.
+
+sha256 of the files in this folder (also pinned by plugin.json "files"):
+  5f34f1e535f361e31fb3fe29f7df9427805118a5254749368069fbd0233953f5  ma_dr_flac.h
+  46c549b7c4faa0f72cf56b14f662029bf25a774102e767ff84214a72b9230ec3  ma_dr_mp3.h
+  6f2f714d45bc901b9f8ddd6d60b5ae0d81883dd76dcee8e47ccd563fad0ba826  ma_dr_wav.h
+  8666dedfb8fa87008bb534654231e69953e4e3e00abd82b2dddfc7583c8349bb  stb_vorbis.c   (patched; the sdist's is 4c7cb2ff1f7011e9d67950446b7eb9ca044f2e464d76bfbb0b84dd2e23e65636)
+  64eadb5668fe763b02c1883589f527b19d38cb0adef0296fcc9bea443cbf83bf  hp_ma_compat.h
+sha256 of the source files in the sdist: miniaudio.h 6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e, stb_vorbis.c as above.

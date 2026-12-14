@@ -11,6 +11,6 @@ Files: `taskboard.hua` (state in `App`, pure `update`, `draw`, `loop`, `session`
 clipboard, drawn pixels, settings round trip, restoring an off-screen window, all on `ui.fake` and `fs.fake`).
 Test: `./hua.sh test examples/reference/04-taskboard/tests.hua`   Build: `./hua.sh build examples/reference/04-taskboard/taskboard.hua`
 
-GAPS: a real window opens on Windows only; on Linux and macOS `u.open` answers false, so `main` fails with a clear
-message and the window itself was NOT seen by anyone here (Joseph's check on Windows: run it, add, tick, delete, resize, close, reopen).
+GAPS: the real window opens on Windows, Linux (X11 or XWayland) and macOS; with no window system `u.open` answers false, so `main` fails with a clear
+message. The window itself was NOT seen by anyone here (the Linux window layer is tested on a virtual X server only; macOS and Windows are UNTESTED) (Joseph's check on Windows: run it, add, tick, delete, resize, close, reopen).
 `ui.fake_pixel` records only text pixels, so rectangles cannot be checked in tests. The fake has no `open`, hence the `run` / `session` split.

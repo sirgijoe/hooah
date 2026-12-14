@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "name": "image",
+  "version": "0.1.0",
+  "kind": "native",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "image",
+    "image_raw"
+  ],
+  "fm": "FM-image.md",
+  "fake": "",
+  "native": {"abi":1,"sources":["native/shim.c"],"include":["vendor"],"defines":[],"system_libs":{},"upstream":{"name":"stb_image + stb_image_write","version":"2.29 + 1.16","source":"PyPI sdist imgui_bundle 1.93.101, external/hello_imgui/hello_imgui/external/stb_hello_imgui/, unmodified; see vendor/SOURCE.txt","sha256":"3d2605ab2777839dfca2cec4f8c9de69eb6f5be6a59289e77b822570bc50a417"},"audit":"native/AUDIT.txt"},
+  "files": {
+    "image.hua": "sha256:02983083ff6fc681439d48d4a1166d24f4331699f29d0137f993bc3f6ae37027",
+    "image_raw.hua": "sha256:973769cb37a437b24011e3ccc8b43e9c81ada563007a89f1af967682ecc9e25f",
+    "FM-image.md": "sha256:e0e236036739ab1fb630a2d751b70b48418d10814a00fa06050cf5934e6ff155",
+    "native/shim.c": "sha256:e6fb75a1ebadc318aced5e1d7d525bb0ab90b0266b1d862d86403b5c276c5e10",
+    "native/AUDIT.txt": "sha256:f173119f6e16beae540ed655657a5f632a77d104a7d4708d4f1772b8ecacf856",
+    "vendor/stb_image.h": "sha256:c54b15a689e6a1f32c75e2ec23afa442e3e0e37e894b73c1974d08679b20dd5c",
+    "vendor/stb_image_write.h": "sha256:cbd5f0ad7a9cf4468affb36354a1d2338034f2c12473cf1a8e32053cb6914a05",
+    "vendor/SOURCE.txt": "sha256:f08f029c324ea9acda33a6f0a076971392ab88a1cd46a2bba0c5b8d7df8adba5"
+  }
+}

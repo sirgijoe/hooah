@@ -1,0 +1,283 @@
+/* xinject.c: plays the keyboard and mouse for compiler/tests/ui_real/app.hua on a real X server, and reads the window's
+   pixels back (XGetImage) to compare them with what the program drew.  Built and run by run.sh (needs the X11 headers
+   and libX11; run.sh skips the whole test when they are not there).   usage: xinject <expected-pixels-file>
+   Prints "ok <what>" or "FAIL <what>" per check; exit status 1 when anything failed. */
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <X11/Xatom.h>
+#include <X11/keysym.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <poll.h>
+#include <time.h>
+#include <unistd.h>
+
+static Display* d;
+static Window root, cw;
+static int fails = 0;
+static char* offer = NULL;                 /* the clipboard text this program offers */
+static Atom A_CLIP, A_UTF8, A_TARGETS, A_PROT, A_DEL, A_INJ;
+
+#define CHECK(cond, ...) do { if (cond) { printf("ok   "); printf(__VA_ARGS__); printf("\n"); } else { printf("FAIL "); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
+
+static long now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000L + t.tv_nsec / 1000000L; }
+
+static void answer_request(XSelectionRequestEvent* r) {
+    XSelectionEvent a;
+    memset(&a, 0, sizeof(a));
+    a.type = SelectionNotify; a.requestor = r->requestor; a.selection = r->selection; a.target = r->target; a.time = r->time; a.property = None;
+    if (offer && r->selection == A_CLIP) {
+        if (r->target == A_TARGETS) { Atom l[2] = { A_TARGETS, A_UTF8 }; XChangeProperty(d, r->requestor, r->property, XA_ATOM, 32, PropModeReplace, (unsigned char*)l, 2); a.property = r->property; }
+        else if (r->target == A_UTF8) { XChangeProperty(d, r->requestor, r->property, A_UTF8, 8, PropModeReplace, (unsigned char*)offer, (int)strlen(offer)); a.property = r->property; }
+    }
+    XSendEvent(d, r->requestor, False, 0, (XEvent*)&a);
+    XFlush(d);
+}
+
+static int got_notify = 0;
+static void pump(int ms) {
+    long end = now_ms() + ms;
+    for (;;) {
+        while (XPending(d)) {
+            XEvent e;
+            XNextEvent(d, &e);
+            if (e.type == SelectionRequest) answer_request(&e.xselectionrequest);
+            else if (e.type == SelectionNotify) got_notify = e.xselection.property != None ? 1 : 2;
+        }
+        long left = end - now_ms();
+        if (left <= 0) break;
+        struct pollfd p = { ConnectionNumber(d), POLLIN, 0 };
+        poll(&p, 1, (int)(left > 20 ? 20 : left));
+    }
+}
+
+static Window find_window(const char* name, int ms) {
+    long end = now_ms() + ms;
+    do {
+        Window r, p, *kids = NULL;
+        unsigned n = 0;
+        if (XQueryTree(d, root, &r, &p, &kids, &n)) {
+            for (unsigned i = 0; i < n; i++) {
+                char* nm = NULL;
+                if (XFetchName(d, kids[i], &nm) && nm) {
+                    int same = strcmp(nm, name) == 0;
+                    XFree(nm);
+                    if (same) { Window w = kids[i]; XFree(kids); return w; }
+                }
+            }
+            if (kids) XFree(kids);
+        }
+        pump(30);
+    } while (now_ms() < end);
+    return 0;
+}
+
+static unsigned long pixel(Window w, int x, int y) {
+    XImage* im = XGetImage(d, w, x, y, 1, 1, AllPlanes, ZPixmap);
+    if (!im) return 0xFFFFFFFFUL;
+    unsigned long v = XGetPixel(im, 0, 0);
+    XDestroyImage(im);
+    return v & 0xFFFFFF;
+}
+
+static void send_key(Window w, KeySym ks, unsigned state) {
+    XKeyEvent e;
+    memset(&e, 0, sizeof(e));
+    e.type = KeyPress; e.display = d; e.window = w; e.root = root; e.time = CurrentTime; e.x = 5; e.y = 5; e.state = state;
+    e.keycode = XKeysymToKeycode(d, ks); e.same_screen = True;
+    XSendEvent(d, w, False, 0, (XEvent*)&e);
+    XFlush(d);
+    pump(110);
+}
+
+static void send_button(Window w, int type, unsigned button, int x, int y, unsigned state) {
+    XButtonEvent e;
+    memset(&e, 0, sizeof(e));
+    e.type = type; e.display = d; e.window = w; e.root = root; e.time = CurrentTime; e.x = x; e.y = y; e.state = state; e.button = button; e.same_screen = True;
+    XSendEvent(d, w, False, 0, (XEvent*)&e);
+    XFlush(d);
+    pump(60);
+}
+
+static void send_motion(Window w, int x, int y, unsigned state) {
+    XMotionEvent e;
+    memset(&e, 0, sizeof(e));
+    e.type = MotionNotify; e.display = d; e.window = w; e.root = root; e.time = CurrentTime; e.x = x; e.y = y; e.state = state; e.same_screen = True;
+    XSendEvent(d, w, False, 0, (XEvent*)&e);
+    XFlush(d);
+    pump(60);
+}
+
+static void send_leave(Window w) {
+    XCrossingEvent e;
+    memset(&e, 0, sizeof(e));
+    e.type = LeaveNotify; e.display = d; e.window = w; e.root = root; e.time = CurrentTime; e.mode = NotifyNormal; e.detail = NotifyAncestor; e.same_screen = True;
+    XSendEvent(d, w, False, 0, (XEvent*)&e);
+    XFlush(d);
+    pump(60);
+}
+
+static void send_close(Window w) {
+    XClientMessageEvent e;
+    memset(&e, 0, sizeof(e));
+    e.type = ClientMessage; e.display = d; e.window = w; e.message_type = A_PROT; e.format = 32; e.data.l[0] = (long)A_DEL; e.data.l[1] = CurrentTime;
+    XSendEvent(d, w, False, 0, (XEvent*)&e);
+    XFlush(d);
+    pump(200);
+}
+
+/* the clipboard text as the program offers it, "" when nobody does */
+static char* read_clipboard(void) {
+    for (int tries = 0; tries < 20; tries++) {
+        if (XGetSelectionOwner(d, A_CLIP) == None) { pump(100); continue; }
+        got_notify = 0;
+        XConvertSelection(d, A_CLIP, A_UTF8, A_INJ, cw, CurrentTime);
+        XFlush(d);
+        for (int i = 0; i < 40 && !got_notify; i++) pump(25);
+        if (got_notify == 1) {
+            Atom type; int fmt; unsigned long n, after; unsigned char* data = NULL;
+            if (XGetWindowProperty(d, cw, A_INJ, 0, 1 << 16, True, AnyPropertyType, &type, &fmt, &n, &after, &data) == Success && data) {
+                char* r = (char*)malloc(n + 1);
+                memcpy(r, data, n); r[n] = 0;
+                XFree(data);
+                return r;
+            }
+        }
+        pump(100);
+    }
+    return strdup("");
+}
+
+static unsigned want(unsigned char r, unsigned char g, unsigned char b) { return ((unsigned)r << 16) | ((unsigned)g << 8) | b; }
+
+static void check_pixels(Window w, const char* path) {
+    FILE* f = fopen(path, "r");
+    if (!f) { CHECK(0, "open the expected pixels %s", path); return; }
+    XWindowAttributes at;
+    XGetWindowAttributes(d, w, &at);
+    XImage* im = XGetImage(d, w, 0, 0, at.width, at.height, AllPlanes, ZPixmap);
+    int x, y, bad = 0, n = 0;
+    unsigned v;
+    while (fscanf(f, "%d %d %x", &x, &y, &v) == 3) {
+        n++;
+        if (!im || x >= at.width || y >= at.height || (XGetPixel(im, x, y) & 0xFFFFFF) != v) { if (bad < 5) printf("     pixel %d,%d is %06lx, expected %06x\n", x, y, im ? XGetPixel(im, x, y) & 0xFFFFFF : 0UL, v); bad++; }
+    }
+    fclose(f);
+    CHECK(n > 4000 && bad == 0, "text and image pixels equal the fake window's (%d compared, %d differ)", n, bad);
+    /* ui.text: transparent background, cyan on the dark blue: some pixels are clearly cyan, none outside the box */
+    int cyan = 0, outside = 0;
+    for (y = 140; y < 175; y++) for (x = 20; x < 200; x++) {
+        unsigned long p = im ? XGetPixel(im, x, y) & 0xFFFFFF : 0;
+        if ((p >> 8 & 255) > 0x80 && (p & 255) > 0x80) cyan++;
+    }
+    for (x = 0; x < 320; x++) { unsigned long p = im ? XGetPixel(im, x, 135) & 0xFFFFFF : 0; if (p != 0x102030) outside++; }
+    CHECK(cyan > 40 && outside == 0, "ui.text drew semibold text (%d cyan pixels, %d stray above it)", cyan, outside);
+    if (im) XDestroyImage(im);
+}
+
+int main(int argc, char** argv) {
+    if (argc < 2) return 2;
+    d = XOpenDisplay(NULL);
+    if (!d) { printf("FAIL xinject cannot open the display\n"); return 2; }
+    root = DefaultRootWindow(d);
+    cw = XCreateSimpleWindow(d, root, -10, -10, 1, 1, 0, 0, 0);
+    A_CLIP = XInternAtom(d, "CLIPBOARD", False); A_UTF8 = XInternAtom(d, "UTF8_STRING", False); A_TARGETS = XInternAtom(d, "TARGETS", False);
+    A_PROT = XInternAtom(d, "WM_PROTOCOLS", False); A_DEL = XInternAtom(d, "WM_DELETE_WINDOW", False); A_INJ = XInternAtom(d, "INJ_CLIP", False);
+    Window w = find_window("hua ui test", 15000);
+    CHECK(w != 0, "the program's window appeared");
+    if (!w) return 1;
+    for (int i = 0; i < 100 && pixel(w, 5, 5) != 0x102030; i++) pump(50);
+    CHECK(pixel(w, 5, 5) == 0x102030, "ui.clear colour shows");
+    CHECK(pixel(w, 20, 20) == 0xff0000 && pixel(w, 69, 49) == 0xff0000, "ui.rect fills its corners");
+    CHECK(pixel(w, 70, 20) == 0x102030 && pixel(w, 19, 20) == 0x102030 && pixel(w, 20, 50) == 0x102030, "ui.rect stops at its edge");
+    CHECK(pixel(w, 130, 40) == 0x00ff00 && pixel(w, 130, 20) == 0x00ff00 && pixel(w, 100, 20) == 0x102030 && pixel(w, 159, 59) == 0x102030, "ui.box is rounded");
+    CHECK(pixel(w, 300, 20) == 0xffffff && pixel(w, 315, 20) == 0xffffff && pixel(w, 302, 24) == 0x102030 && pixel(w, 300, 48) == 0xffffff && pixel(w, 300, 52) == 0x102030, "ui.glyph draws its bitmap");
+    {
+        unsigned a = 128, r = (255 * a + 0x10 * (255 - a) + 127) / 255, g = (255 * a + 0x20 * (255 - a) + 127) / 255, b = (255 * a + 0x30 * (255 - a) + 127) / 255;
+        CHECK(pixel(w, 200, 100) == 0xff0000 && pixel(w, 201, 100) == 0x0000ff && pixel(w, 200, 101) == 0x00ff00 && pixel(w, 201, 101) == want((unsigned char)r, (unsigned char)g, (unsigned char)b), "ui.draw_image shows opaque and half-clear pixels");
+    }
+    CHECK(pixel(w, 315, 195) == 0x0000ff, "a rectangle at the window's far corner");
+    check_pixels(w, argv[1]);
+
+    /* keys */
+    send_key(w, XK_a, 0);
+    send_key(w, XK_a, ShiftMask);
+    send_key(w, XK_Tab, 0);
+    send_key(w, XK_Tab, ShiftMask);
+    send_key(w, XK_Return, 0);
+    send_key(w, XK_Return, ControlMask);
+    send_key(w, XK_Return, ShiftMask);
+    send_key(w, XK_Escape, 0);
+    send_key(w, XK_Left, 0);
+    send_key(w, XK_BackSpace, 0);
+    send_key(w, XK_Delete, 0);
+    send_key(w, XK_Up, 0);
+    send_key(w, XK_Down, 0);
+    send_key(w, XK_Home, 0);
+    send_key(w, XK_End, 0);
+    send_key(w, XK_Prior, 0);
+    send_key(w, XK_Next, 0);
+    send_key(w, XK_space, 0);
+    send_key(w, XK_c, ControlMask);
+    send_key(w, XK_b, ControlMask);
+    send_key(w, XK_z, ControlMask | ShiftMask);
+    send_key(w, XK_q, Mod1Mask);
+    send_key(w, XK_5, 0);
+    /* mouse */
+    send_motion(w, 30, 40, 0);
+    send_button(w, ButtonPress, 1, 30, 40, 0);
+    send_motion(w, 35, 45, Button1Mask);
+    send_button(w, ButtonRelease, 1, 35, 45, Button1Mask);
+    send_button(w, ButtonPress, 3, 10, 10, 0);
+    send_button(w, ButtonRelease, 3, 10, 10, Button3Mask);
+    send_button(w, ButtonPress, 4, 10, 10, 0);
+    send_button(w, ButtonPress, 5, 10, 10, 0);
+    send_leave(w);
+    send_button(w, ButtonPress, 1, 50, 50, 0);
+    send_button(w, ButtonRelease, 1, 50, 50, Button1Mask);
+    send_button(w, ButtonPress, 1, 50, 50, 0);
+    send_button(w, ButtonRelease, 1, 50, 50, Button1Mask);
+    /* clipboard: the program offers it, then asks for ours */
+    send_key(w, XK_c, 0);
+    { char* t = read_clipboard(); CHECK(strcmp(t, "h\xc3\xa9llo w\xc3\xb6rld") == 0, "the clipboard the program set can be read by another client (got \"%s\")", t); free(t); }
+    send_key(w, XK_v, ControlMask);
+    offer = strdup("from outside \xc3\xbcn\xc3\xaf");
+    XSetSelectionOwner(d, A_CLIP, cw, CurrentTime);
+    XFlush(d);
+    pump(100);
+    send_key(w, XK_x, 0);
+    pump(300);
+    send_key(w, XK_v, ControlMask);
+    pump(300);
+    send_key(w, XK_w, 0);
+    /* resize, geometry, place */
+    XResizeWindow(d, w, 400, 300);
+    XFlush(d);
+    pump(400);
+    CHECK(pixel(w, 395, 295) == 0x0000ff && pixel(w, 25, 25) == 0xff0000 && pixel(w, 5, 5) == 0x102030, "after a resize the program's redraw fills the new size");
+    send_key(w, XK_g, 0);
+    send_key(w, XK_p, 0);
+    pump(300);
+    { XWindowAttributes at; XGetWindowAttributes(d, w, &at); CHECK(at.width == 500 && at.height == 400, "ui.place resized the window (%dx%d)", at.width, at.height); }
+    CHECK(pixel(w, 495, 395) == 0x0000ff, "the redraw after ui.place fills the window");
+    /* a second window */
+    send_key(w, XK_2, 0);
+    Window w2 = find_window("second", 5000);
+    CHECK(w2 != 0, "the second window appeared");
+    if (w2) {
+        for (int i = 0; i < 60 && pixel(w2, 5, 5) != 0x0000ff; i++) pump(50);
+        CHECK(pixel(w2, 5, 5) == 0x0000ff && pixel(w2, 199, 119) == 0x0000ff, "the second window shows what was drawn on it");
+        send_button(w2, ButtonPress, 1, 5, 5, 0);
+        send_button(w2, ButtonRelease, 1, 5, 5, Button1Mask);
+        send_key(w2, XK_z, 0);
+        send_close(w2);
+    }
+    /* ticks, then close */
+    send_key(w, XK_t, 0);
+    pump(400);
+    send_close(w);
+    pump(300);
+    printf(fails ? "xinject: FAILED\n" : "xinject: all checks passed\n");
+    return fails ? 1 : 0;
+}

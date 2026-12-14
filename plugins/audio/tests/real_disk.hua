@@ -1,0 +1,58 @@
+// The audio plugin against a real disk (run by compiler/tests/audio_plugin/run.sh): files written by run.sh (the test fixtures as real .wav/.flac/.ogg/.mp3 files) are read with
+// files.read_bytes, decoded, mixed down, resampled, written as WAV and read back. Run: real_disk <folder holding the files>
+use audio
+
+rule _show(out io.Out, label Text, files fs.Files, p Text)
+    when files.read_bytes(p)
+        Fail(e) => out.print(f"{label}: cannot read")
+        Pass(b) =>
+            fmt = audio.format_of(b)
+            when audio.decode(b)
+                Pass(a) => out.print(f"{label}: {a.channels} {a.rate} {a.frames} {fmt}")
+                Fail(e) => out.print(f"{label}: {audio.kind(e)} {fmt}")
+            end
+    end
+end
+
+rule _read(files fs.Files, p Text) audio.Audio fails Text
+    b = files.read_bytes(p).or_err("cannot read")?
+    a = audio.decode(b).or_err("cannot decode")?
+    Pass(a)
+end
+
+rule main(sys) fails Text
+    out = sys.out
+    files = sys.files
+    dir = sys.args[0]
+    _show(out, "stereo wav", files, path.join(dir, "stereo.wav"))
+    _show(out, "stereo flac", files, path.join(dir, "stereo.flac"))
+    _show(out, "stereo ogg", files, path.join(dir, "stereo.ogg"))
+    _show(out, "stereo mp3", files, path.join(dir, "stereo.mp3"))
+    _show(out, "mono mp3 with ID3", files, path.join(dir, "id3.mp3"))
+    _show(out, "not audio", files, path.join(dir, "notes.txt"))
+    _show(out, "empty file", files, path.join(dir, "empty.bin"))
+    _show(out, "missing file", files, path.join(dir, "nothing-here.wav"))
+    _show(out, "a folder", files, dir)
+    _show(out, "opus in ogg", files, path.join(dir, "opus.ogg"))
+    _show(out, "wav cut short", files, path.join(dir, "cut.wav"))
+
+    a = _read(files, path.join(dir, "stereo.wav"))?
+    mono = audio.to_mono(a).or_err("to_mono")?
+    small = audio.resample(mono, 16000).or_err("resample")?
+    wav = audio.encode_wav(small).or_err("encode")?
+    files.write_bytes(path.join(dir, "out.wav"), wav).or_err("cannot write out.wav")?
+    back = _read(files, path.join(dir, "out.wav"))?
+    out.print(f"wrote out.wav: {wav.len} bytes, read back {back.channels} {back.rate} {back.frames}, same samples: {back == small}")
+    d = audio.duration(back).round(4)
+    out.print(f"duration {d}")
+
+    f = _read(files, path.join(dir, "stereo.flac"))?
+    again = audio.decode(audio.encode_wav(f).or(Bytes(""))).or(f)
+    out.print(f"flac to wav and back identical: {again == f}")
+    ogg_bytes = files.read_bytes(path.join(dir, "stereo.ogg")).or(Bytes(""))
+    when audio.decode_limit(ogg_bytes, 799)
+        Pass(x) => out.print("limit: decoded")
+        Fail(e) => out.print(f"limit 799 frames: {audio.kind(e)}")
+    end
+    out.print("done")
+end

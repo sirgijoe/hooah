@@ -1,0 +1,68 @@
+anim.gif: 4x3 png round trip same
+bad_crc.png: 4x3 png round trip same
+bad_depth.png: BadData
+bad_header.bmp: BadData
+bad_header.gif: BadData
+bad_zlib.png: BadData
+bgra32.bmp: 4x3 png round trip same
+bgra32_noalpha.bmp: 4x3 png round trip same
+bmp_bad_offset.bmp: BadData
+giant_header.png: TooBig
+grad.jpg: 40x24 png round trip same
+grad_gray.jpg: 40x24 png round trip same
+grad_odd.jpg: 37x21 png round trip same
+grad_q10.jpg: 40x24 png round trip same
+gray16.png: 4x3 png round trip same
+gray8.png: 4x3 png round trip same
+gray8_adam7.png: 11x9 png round trip same
+gray8_key.png: 4x3 png round trip same
+graya8.png: 4x3 png round trip same
+huge.bmp: TooBig
+huge.gif: TooBig
+huge.jpg: TooBig
+huge_header.png: TooBig
+large.png: 64x48 png round trip same
+no_idat.png: BadData
+one.png: 1x1 png round trip same
+pal.gif: 4x3 png round trip same
+pal1.bmp: 4x3 png round trip same
+pal1.png: 4x3 png round trip same
+pal2.png: 4x3 png round trip same
+pal4.bmp: 4x3 png round trip same
+pal4.png: 4x3 png round trip same
+pal4_adam7.png: 11x9 png round trip same
+pal8.bmp: 4x3 png round trip same
+pal8.png: 4x3 png round trip same
+pal8_trns.png: 4x3 png round trip same
+pal_interlaced.gif: 11x9 png round trip same
+pal_transparent.gif: 4x3 png round trip same
+px_limit.png: TooBig
+quad_420.jpg: 32x32 png round trip same
+quad_422.jpg: 32x32 png round trip same
+quad_444.jpg: 32x32 png round trip same
+quad_progressive.jpg: 32x32 png round trip same
+quad_progressive_420.jpg: 32x32 png round trip same
+rgb24.bmp: 4x3 png round trip same
+rgb24_topdown.bmp: 4x3 png round trip same
+rgb24_v5.bmp: 4x3 png round trip same
+rgb24_w3.bmp: 3x3 png round trip same
+rgb555.bmp: 4x3 png round trip same
+rgb8.png: 4x3 png round trip same
+rgb8_adam7.png: 11x9 png round trip same
+rgb8_key.png: 4x3 png round trip same
+rgba16.png: 4x3 png round trip same
+rgba16_adam7.png: 11x9 png round trip same
+rgba8.png: 4x3 png round trip same
+rgba8_adam7.png: 11x9 png round trip same
+rle8.bmp: Unsupported
+text.txt: Unsupported
+tga_like.tga: Unsupported
+webp_like.bin: Unsupported
+wide.png: 70x1 png round trip same
+wide_16384.png: 16384x1 png round trip same
+wide_16385.png: TooBig
+zero.bin: Unsupported
+zero_width.png: BadData
+zip_like.bin: Unsupported
+fuzz: 119776 inputs, 0 wrong
+done

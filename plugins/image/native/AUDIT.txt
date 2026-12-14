@@ -1,0 +1,19 @@
+image symbol audit: written by tools/plugin_audit.sh, do not edit by hand.
+needs: requires 
+sources: native/shim.c
+undefined symbols, one per line:
+__memcpy_chk
+__memmove_chk
+__memset_chk
+__stack_chk_fail
+free
+hp_bytes
+hp_fail
+hp_push_int
+malloc
+memcmp
+memcpy
+memmove
+memset
+realloc
+strstr

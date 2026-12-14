@@ -36,6 +36,7 @@ chk math_clamp_f_bad "fault[R814]: math domain error"
 chk math_clamp_i_bad "fault[R814]: math domain error"
 chk deep_recursion "fault[R815]: recursion too deep"
 chk deep_recursion "in entry.down (line 3)"
+HUA_PLUGIN_ROOT="$ROOT/plugins" chk native_unfailable "fault[R821]: native rule"
 chk deep_data_eq "fault[R815]: recursion too deep"
 # a program that must run to the end and print this text (exit 0)
 chk_ok() {

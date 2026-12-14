@@ -19,7 +19,30 @@ data Manifest
     modules [Text]
     fm Text
     fake Text
+    data [Text]?
+    native NativeBlock?
     files {Text: Text}
+end
+
+// The `native` block of a native plugin (kind "native"): the C files and how they are built. Every field is required.
+data NativeBlock
+    abi Int
+    sources [Text]
+    include [Text]
+    defines [Text]
+    system_libs {Text: [Text]}
+    upstream {Text: Text}
+    audit Text
+end
+
+// Limits on plugin data files (F3): they are compiled into the program as C arrays.
+DATA_FILE_MAX = 2097152
+DATA_TOTAL_MAX = 4194304
+
+// A native plugin found while loading: its name and the folder its C files are in (as written for the C compiler).
+data NativePlugin
+    name Text
+    folder Text
 end
 
 data LoadState
@@ -29,6 +52,10 @@ data LoadState
     manifests [Manifest]
     shipped [Text]
     warnings [Text]
+    shipped_dir Text
+    base_dir Text
+    natives [NativePlugin]
+    blobs {Text: [Bytes]}
 end
 
 
@@ -93,10 +120,122 @@ rule _matches(pat Text, txt Text) Bool
     regex.matches(pat, txt).or(false)
 end
 
+// The Hooah name of a data file as a constant: `zones.bin` -> `ZONES_BIN`, `data/tz-2026a.bin` -> `TZ_2026A_BIN`; "" when the file name cannot make one.
+rule _data_const(file Text) Text
+    base = path.name(file)
+    out = ""
+    each c from base.chars
+        if c.is_letters or c.is_digits
+            out += c.upper
+        else if c == "." or c == "-" or c == "_"
+            out += "_"
+        else
+            return ""
+        end
+    end
+    if out.len < 2 or not out[0..1].is_letters or out.starts_with("_")
+        return ""
+    end
+    out
+end
+
+// Everything wrong with the `data` list of plugin.json (F3).
+rule _data_errors(m Manifest, errs [Text]) [Text]
+    names = [Text]()
+    each df from m.data.or([Text]())
+        if _bad_manifest_path(df)
+            errs.add(f"data entry `{df}` must be a relative path inside the plugin folder (no `..`, `:` or leading `/`)")
+            continue
+        end
+        if not (df in m.files)
+            errs.add(f"data file `{df}` must be listed in files with its hash (run `hua pin {m.name}`)")
+        end
+        if df.ends_with(".hua") or df == m.fm
+            errs.add(f"data entry `{df}` is a module or the fm file; data files are binary or text content, not code")
+        end
+        cn = _data_const(df)
+        if cn == ""
+            errs.add(f"data file `{df}`: its name must start with a letter and hold only letters, digits, `.`, `-` and `_`, to make a constant name")
+        else if cn in names
+            errs.add(f"data files give the constant `{cn}` twice; rename one of them")
+        end
+        names.add(cn)
+    end
+    errs
+end
+
+rule _native_allowed_lib(os Text, lib Text) Bool
+    when os
+        "linux" => return lib in ["m", "dl", "pthread"]
+        "windows" => return lib in ["ws2_32", "bcrypt", "advapi32", "user32"]
+        "macos" => return lib in ["m", "pthread", "CoreFoundation", "Security"]
+        _ => return false
+    end
+end
+
+// Everything wrong with kind/native of plugin.json (F: the native route).
+rule _native_errors(m Manifest, nkeys [Text], errs [Text]) [Text]
+    when m.native
+        Absent =>
+            if m.kind == "native"
+                errs.add("kind `native` needs a `native` block in plugin.json (abi, sources, include, defines, system_libs, upstream, audit)")
+            end
+        Hold(nb) =>
+            if m.kind != "native"
+                errs.add("a `native` block is only for a plugin of kind `native`")
+                return errs
+            end
+            nknown = ["abi", "sources", "include", "defines", "system_libs", "upstream", "audit"]
+            each nk from nkeys
+                if not (nk in nknown)
+                    errs.add(f"plugin.json native block has an unknown field `{nk}`; the fields are {nknown.join(", ")}")
+                end
+            end
+            if nb.abi != 1
+                errs.add(f"native.abi is {nb.abi}; this compiler's C interface (hua_plugin.h) is ABI 1")
+            end
+            if nb.sources.len == 0
+                errs.add("native.sources is empty; list the C files (C only, no C++)")
+            end
+            each src from nb.sources
+                if _bad_manifest_path(src) or not src.ends_with(".c")
+                    errs.add(f"native source `{src}` must be a relative path of a .c file inside the plugin folder (no `..`, `:` or leading `/`)")
+                else if not (src in m.files)
+                    errs.add(f"native source `{src}` must be listed in files (run `hua pin {m.name}`)")
+                end
+            end
+            each inc from nb.include
+                if _bad_manifest_path(inc)
+                    errs.add(f"native include folder `{inc}` must be a relative path inside the plugin folder")
+                end
+            end
+            each df from nb.defines
+                if not _matches("^[A-Z_][A-Z0-9_]*(=[A-Za-z0-9_.]+)?$", df)
+                    errs.add(f"native define `{df}` must look like NAME or NAME=value (capital letters, digits, `_`; a value of letters, digits, `_` and `.`)")
+                end
+            end
+            each os from nb.system_libs.keys
+                if not (os in ["linux", "windows", "macos"])
+                    errs.add(f"native.system_libs: `{os}` is not an operating system; use linux, windows or macos")
+                else
+                    each lb from nb.system_libs[os]
+                        if not _native_allowed_lib(os, lb)
+                            errs.add(f"system library `{lb}` is not on Hooah's list for {os}")
+                        end
+                    end
+                end
+            end
+            if nb.audit == "" or _bad_manifest_path(nb.audit) or not (nb.audit in m.files)
+                errs.add("native.audit must name the audit file (written by tools/plugin_audit.sh) and list it in files")
+            end
+    end
+    errs
+end
+
 // Everything wrong with a parsed plugin.json, one message each (empty when it is fine).
-rule _manifest_errors(m Manifest, keys [Text], folder Text) [Text]
+rule _manifest_errors(m Manifest, keys [Text], nkeys [Text], folder Text) [Text]
     errs = [Text]()
-    known = ["format", "name", "version", "kind", "hua", "needs", "requires", "modules", "fm", "fake", "files", "native"]
+    known = ["format", "name", "version", "kind", "hua", "needs", "requires", "modules", "fm", "fake", "data", "native", "files"]
     each k from keys
         if not (k in known)
             errs.add(f"plugin.json has an unknown field `{k}`; the fields are {known.join(", ")}")
@@ -121,11 +260,11 @@ rule _manifest_errors(m Manifest, keys [Text], folder Text) [Text]
     if not _matches("^[0-9]+[.][0-9]+[.][0-9]+$", m.version)
         errs.add(f"version `{m.version}` must be MAJOR.MINOR.PATCH, for example 1.0.0")
     end
-    if m.kind == "native"
-        errs.add("kind `native` is not supported by this compiler yet")
-    else if m.kind != "hooah"
+    if m.kind != "hooah" and m.kind != "native"
         errs.add(f"kind `{m.kind}` must be `hooah` or `native`")
     end
+    errs = _native_errors(m, nkeys, errs)
+    errs = _data_errors(m, errs)
     each need from m.needs
         if not (need in ["fs", "clock", "rand", "http", "proc", "model", "jobs", "net", "signal"])
             errs.add(f"needs lists `{need}`; allowed: fs, clock, rand, http, proc, model, jobs, net, signal")
@@ -245,7 +384,11 @@ end
 // Files named in `files` against their recorded hashes: one message per file that differs or cannot be read.
 rule _hash_problems(cap fs.Read, prefix Text, m Manifest) [Text]
     bad = [Text]()
+    datas = m.data.or([Text]())
     each fk from m.files.keys
+        if fk in datas
+            continue
+        end
         res = cap.read(f"{prefix}{fk}")
         when res
             Fail(e) => bad.add(f"{fk} cannot be read: {_read_reason(e)}")
@@ -256,6 +399,117 @@ rule _hash_problems(cap fs.Read, prefix Text, m Manifest) [Text]
         end
     end
     bad
+end
+
+// The plugin's data files (F3): read as bytes, hashed as they are (no line-end changes). Returns the problems that only warn
+// for a project-local plugin (a changed hash) and the ones that always stop the build (too big, missing), then the contents.
+data DataRead
+    changed [Text]
+    fatal [Text]
+    blobs [Bytes]
+end
+
+rule _read_data(cap fs.Read, prefix Text, m Manifest) DataRead
+    dr = DataRead([Text](), [Text](), [Bytes]())
+    total = 0
+    each df from m.data.or([Text]())
+        res = cap.read_bytes(f"{prefix}{df}")
+        when res
+            Fail(e) =>
+                dr.fatal.add(f"data file {df} cannot be read: {_read_reason(e)}")
+                dr.blobs.add(Bytes(""))
+            Pass(b) =>
+                total += b.len
+                if b.len > DATA_FILE_MAX
+                    dr.fatal.add(f"data file {df} is {b.len} bytes; the limit is {DATA_FILE_MAX} bytes for one file (it is compiled into the program)")
+                else if total > DATA_TOTAL_MAX
+                    dr.fatal.add(f"the data files of this plugin hold more than {DATA_TOTAL_MAX} bytes together; the limit protects build time and program size")
+                end
+                if df in m.files and "sha256:" + hash.sha256(b) != m.files[df]
+                    dr.changed.add(f"{df} does not match its recorded hash; the plugin was changed after it was pinned (run `hua pin {m.name}` to record the change)")
+                end
+                dr.blobs.add(b)
+        end
+    end
+    dr
+end
+
+// A native plugin's include folders: every file in them must be listed in `files`, or C could read an unhashed header.
+rule _unlisted_native_files(cap fs.Read, prefix Text, m Manifest) [Text]
+    bad = [Text]()
+    when m.native
+        Absent => _ = 0
+        Hold(nb) =>
+            each inc from nb.include
+                listed = cap.list(f"{prefix}{inc}")
+                when listed
+                    Fail(_) => bad.add(f"native include folder `{inc}` cannot be read")
+                    Pass(names) =>
+                        each nm from names
+                            rel = f"{inc}/{nm}"
+                            if inc == "."
+                                rel = nm
+                            end
+                            if not (rel in m.files) and not cap.read(f"{prefix}{rel}").is_fail and nm.contains(".")
+                                bad.add(f"{rel} is in a native include folder but not listed in files (run `hua pin {m.name}`); C code must not read unpinned files")
+                            end
+                        end
+                end
+            end
+    end
+    bad
+end
+
+// The folder of a plugin as the C compiler will be told (the shipped root or this project's plugins folder).
+rule _plugin_dir(st LoadState, name Text, is_shipped Bool) Text
+    if is_shipped
+        return path.join(st.shipped_dir, name)
+    end
+    path.join(st.base_dir, f"plugins/{name}")
+end
+
+// plugins/TRUSTED.json of a project: the user-added native plugins this project allows to run C code, written by `hua trust`.
+data TrustedEntry
+    version Text
+    manifest Text
+end
+
+data TrustedList
+    format Int
+    plugins {Text: TrustedEntry}
+end
+
+rule _trust_problem(files fs.Read, name Text, m Manifest, manifest_txt Text) Text
+    fix = f"plugin `{name}` contains C code outside Hooah's checked set; run `hua trust plugins/{name}` to allow it in this project"
+    res = files.read("plugins/TRUSTED.json")
+    when res
+        Fail(_) => return fix
+        Pass(ttxt) =>
+            when json.parse<TrustedList>(ttxt)
+                Fail(je) => return f"plugins/TRUSTED.json: {je}"
+                Pass(tl) =>
+                    when tl.plugins.get(name)
+                        Absent => return fix
+                        Hold(ent) =>
+                            if ent.version != m.version or ent.manifest != _sha(manifest_txt)
+                                return f"plugin `{name}` changed since `hua trust` allowed it (its version or plugin.json differs); run `hua trust plugins/{name}` again after checking it"
+                            end
+                    end
+            end
+    end
+    ""
+end
+
+// The synthetic module `<plugin>_data`: one `Bytes` constant per data file, named after the file (`zones.bin` -> `ZONES_BIN`).
+rule _data_module(m Manifest, blobs [Bytes]) ast.LoadedModule
+    consts = [ast.ConstDecl]()
+    exprs = [ast.ExprNode]()
+    each i from 0..blobs.len
+        exprs.add(ast.ExprNode(ast.EBytesData(blobs[i]), 1, ""))
+        consts.add(ast.ConstDecl(_data_const(m.data.or([Text]())[i]), i, 1))
+    end
+    prog = ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), consts, [ast.RuleDecl](), [ast.TestCase](), exprs, [ast.StmtNode](), [Text](), [Text]())
+    ast.LoadedModule(f"{m.name}_data", prog, m.name)
 end
 
 rule _load_plugin(files fs.Read, shipped fs.Read, name Text, is_shipped Bool, st LoadState) LoadState
@@ -282,8 +536,17 @@ rule _load_plugin(files fs.Read, shipped fs.Read, name Text, is_shipped Bool, st
                     st.bundle.errors.add(f"plugin `{name}`: plugin.json: {je}")
                     return st
                 Pass(m) =>
-                    raw = json.parse<{Text: json.Value}>(txt).or({})
-                    errs = _manifest_errors(m, raw.keys, name)
+                    raw = json.parse<{Text: json.Value}>(txt).or({Text: json.Value}())
+                    nkeys = [Text]()
+                    when raw.get("native")
+                        Hold(nv) =>
+                            when nv.as_map
+                                Hold(nmap) => nkeys = nmap.keys
+                                Absent => _ = 0
+                            end
+                        Absent => _ = 0
+                    end
+                    errs = _manifest_errors(m, raw.keys, nkeys, name)
                     each er from errs
                         st.bundle.errors.add(f"plugin `{name}`: {er}")
                     end
@@ -297,6 +560,22 @@ rule _load_plugin(files fs.Read, shipped fs.Read, name Text, is_shipped Bool, st
                         end
                     end
                     problems = _hash_problems(cap, f"{folder}/", m)
+                    dr = _read_data(cap, f"{folder}/", m)
+                    each fe from dr.fatal
+                        st.bundle.errors.add(f"plugin `{name}`: {fe}")
+                    end
+                    if dr.fatal.len > 0
+                        return st
+                    end
+                    problems = problems.concat(dr.changed)
+                    problems = problems.concat(_unlisted_native_files(cap, f"{folder}/", m))
+                    if m.kind == "native" and not is_shipped
+                        why_trust = _trust_problem(files, name, m, txt)
+                        if why_trust != ""
+                            st.bundle.errors.add(f"plugin `{name}`: {why_trust}")
+                            return st
+                        end
+                    end
                     if is_shipped
                         why = _check_shipped(shipped, name, m, txt)
                         if why != ""
@@ -316,6 +595,10 @@ rule _load_plugin(files fs.Read, shipped fs.Read, name Text, is_shipped Bool, st
                         end
                     end
                     st.manifests.add(m)
+                    st.blobs[name] = dr.blobs
+                    if m.kind == "native"
+                        st.natives.add(NativePlugin(name, _plugin_dir(st, name, is_shipped)))
+                    end
                     return _load_module(files, shipped, name, f"{folder}/{name}.hua", name, st)
             end
     end
@@ -329,6 +612,13 @@ rule _resolve_dep(files fs.Read, shipped fs.Read, origin Text, dep Text, st Load
             Hold(m) =>
                 if dep in m.modules
                     return _load_module(files, shipped, dep, f"{_prefix_for(st, origin)}{dep}.hua", origin, st)
+                end
+                if dep == f"{origin}_data" and m.data.or([Text]()).len > 0
+                    if not (dep in st.visited)
+                        st.visited.add(dep)
+                        st.bundle.modules.add(_data_module(m, st.blobs.get(origin).or([Bytes]())))
+                    end
+                    return st
                 end
                 want = _required_version(m, dep)
                 if want == ""
@@ -437,11 +727,19 @@ end
 // and every `needs` entry used by some rule of the plugin.
 rule _plugin_errors(mods [ast.LoadedModule], ms [Manifest]) [Text]
     bad = [Text]()
+    each lm0 from mods
+        if lm0.prog.natives.len > 0 and lm0.origin == ""
+            bad.add(f"{lm0.name}: `native` is only allowed inside a native plugin; write a normal `rule`")
+        end
+    end
     each m from ms
         used = [Text]()
         each lm from mods
             if lm.origin != m.name
                 continue
+            end
+            if lm.prog.natives.len > 0 and m.kind != "native"
+                bad.add(f"plugin `{m.name}`: module `{lm.name}` uses `native`, which is only allowed in a plugin of kind `native`; write a normal `rule`")
             end
             each u from lm.prog.uses
                 if u in ["ui", "dialogs"]
@@ -496,12 +794,13 @@ rule _strip_plugin_tests(mods [ast.LoadedModule], entry_path Text) [ast.LoadedMo
     kept
 end
 
-// `hua pin <plugin folder>`: record the current hash of every file listed in plugin.json.
+// `hua pin <plugin folder>`: record the current hash of every file plugin.json lists.
 rule _pin(folder Text, files fs.Files, out io.Out) fails Text
     rd = files.read_only(folder)
     txt = rd.read("plugin.json").or_err(f"cannot read plugin.json in {folder}")?
     m = json.parse<Manifest>(txt).or_err("plugin.json: cannot read it as a plugin manifest")?
-    // Pin every file the manifest names, not only the ones already in `files`: each module and the fm file.
+    // Pin every file the manifest names, not only the ones already in `files`: each module, the fm file, data files,
+    // the native sources, the audit file and every file in a native include folder.
     names = m.files.keys
     each md from m.modules
         if not (f"{md}.hua" in names)
@@ -511,17 +810,78 @@ rule _pin(folder Text, files fs.Files, out io.Out) fails Text
     if m.fm != "" and not (m.fm in names)
         names.add(m.fm)
     end
+    datas = m.data.or([Text]())
+    each dn from datas
+        if not (dn in names)
+            names.add(dn)
+        end
+    end
+    when m.native
+        Absent => _ = 0
+        Hold(nb) =>
+            each sn from nb.sources
+                if not (sn in names)
+                    names.add(sn)
+                end
+            end
+            if nb.audit != "" and not (nb.audit in names)
+                names.add(nb.audit)
+            end
+            each inc from nb.include
+                if _bad_manifest_path(inc)
+                    return Fail(f"plugin.json names the include folder `{inc}`, which is not a relative path inside the plugin folder")
+                end
+                listed = rd.list(inc).or([Text]())
+                each ln from listed
+                    rel = f"{inc}/{ln}"
+                    if inc == "."
+                        rel = ln
+                    end
+                    if rd.exists(rel) and not (rel in names)
+                        names.add(rel)
+                    end
+                end
+            end
+    end
     fresh = {Text: Text}()
     each fk from names
         if _bad_manifest_path(fk)
             return Fail(f"plugin.json names `{fk}`, which is not a relative path inside the plugin folder")
         end
-        body = rd.read(fk).or_err(f"cannot read {fk} (named in plugin.json)")?
-        fresh[fk] = _sha(body)
+        if fk in datas
+            raw = rd.read_bytes(fk).or_err(f"cannot read {fk} (named in plugin.json)")?
+            fresh[fk] = "sha256:" + hash.sha256(raw)
+        else
+            body = rd.read(fk).or_err(f"cannot read {fk} (named in plugin.json)")?
+            fresh[fk] = _sha(body)
+        end
     end
-    pinned = Manifest(m.format, m.name, m.version, m.kind, m.hua, m.needs, m.requires, m.modules, m.fm, m.fake, fresh)
-    files.write(path.join(folder, "plugin.json"), json.emit_pretty(pinned) + "\n").or_err("cannot write plugin.json")?
+    pinned = Manifest(m.format, m.name, m.version, m.kind, m.hua, m.needs, m.requires, m.modules, m.fm, m.fake, m.data, m.native, fresh)
+    body_out = json.emit_pretty(pinned) + "\n"
+    // an absent `data` or `native` is not written at all
+    body_out = body_out.replace("  \"data\": null,\n", "").replace("  \"native\": null,\n", "")
+    files.write(path.join(folder, "plugin.json"), body_out).or_err("cannot write plugin.json")?
     out.print(f"pinned {m.name} {m.version}: {fresh.len} file(s)")
+end
+
+// `hua trust <plugin folder>`: allow a user-added native plugin (it runs C code) in this project; recorded in <project>/plugins/TRUSTED.json.
+rule _trust(folder Text, files fs.Files, out io.Out) fails Text
+    rd = files.read_only(folder)
+    txt = rd.read("plugin.json").or_err(f"cannot read plugin.json in {folder}")?
+    m = json.parse<Manifest>(txt).or_err("plugin.json: cannot read it as a plugin manifest")?
+    if m.kind != "native"
+        return Fail(f"plugin `{m.name}` is not a native plugin (it has no C code), so it needs no trust")
+    end
+    tpath = path.join(path.parent(folder), "TRUSTED.json")
+    plugins = {Text: TrustedEntry}()
+    if files.exists(tpath)
+        old = files.read(tpath).or_err(f"cannot read {tpath}")?
+        tl = json.parse<TrustedList>(old).or_err(f"{tpath}: cannot read it")?
+        plugins = tl.plugins
+    end
+    plugins[m.name] = TrustedEntry(m.version, _sha(txt))
+    files.write(tpath, json.emit_pretty(TrustedList(1, plugins)) + "\n").or_err(f"cannot write {tpath}")?
+    out.print(f"trusted {m.name} {m.version} in {tpath}")
 end
 
 // `hua fmt <file> [--check|--stdout]`: rewrite the whitespace of a source file (see devtools.hua); --check only reports, --stdout prints.
@@ -605,6 +965,67 @@ rule _fm(file Text, files fs.Files, app_dir Text, env_root Text?, out io.Out) fa
     end
 end
 
+// For native plugins: <out>.<plugin>.gen.h (the prototypes the shim must match) and <out>.plan (what the driver compiles and links).
+// Plan lines are tab-separated: `abi 1`, `cc <key> <source> <gen.h> <include dirs ;-joined> <defines ;-joined>`, `lib <os> <name>`.
+// The key names the compiled object: it covers the source and header hashes, the defines, the ABI and the gen.h text; the driver adds the C compiler and flags.
+// A plan field is never empty (the driver reads it with whitespace splitting): `-` stands for none.
+rule _or_dash(t Text) Text
+    if t == ""
+        return "-"
+    end
+    t
+end
+
+rule _write_native(files fs.Files, bundle ast.ModuleBundle, st LoadState, out_path Text) fails Text
+    plan_path = out_path + ".plan"
+    if st.natives.len == 0
+        _ = files.remove(plan_path)
+        return Pass("")
+    end
+    lines = ["abi\t1"]
+    each np from st.natives
+        when _manifest_of(st, np.name)
+            Absent => continue
+            Hold(m) =>
+                when m.native
+                    Absent => continue
+                    Hold(nb) =>
+                        header = codegen.native_header(bundle, np.name)
+                        hpath = f"{out_path}.{np.name}.gen.h"
+                        files.write(hpath, header).or_err(f"cannot write {hpath}")?
+                        incs = [Text]()
+                        each inc from nb.include
+                            incs.add(path.join(np.folder, inc))
+                        end
+                        deps = [Text]()
+                        each fk from m.files.keys.sorted
+                            under = false
+                            each inc2 from nb.include
+                                if inc2 == "." or fk.starts_with(inc2 + "/")
+                                    under = true
+                                end
+                            end
+                            if under or fk in nb.sources
+                                deps.add(f"{fk}={m.files[fk]}")
+                            end
+                        end
+                        common = f"{m.name} {m.version} abi{nb.abi}\n{nb.defines.join(";")}\n{header}{deps.join("\n")}\n"
+                        each src from nb.sources
+                            key = hash.sha256(f"{common}{src}")
+                            lines.add(f"cc\t{key}\t{path.join(np.folder, src)}\t{hpath}\t{_or_dash(incs.join(";"))}\t{_or_dash(nb.defines.join(";"))}")
+                        end
+                        each os from nb.system_libs.keys.sorted
+                            each lb from nb.system_libs[os]
+                                lines.add(f"lib\t{os}\t{lb}")
+                            end
+                        end
+                end
+        end
+    end
+    files.write(plan_path, lines.join("\n") + "\n").or_err(f"cannot write {plan_path}")?
+    Pass("")
+end
+
 rule _version(out io.Out) fails Text
     out.print(f"hua {HUA_VERSION}")
 end
@@ -615,6 +1036,9 @@ rule main(sys) fails Text
     end
     if sys.args.len == 2 and sys.args[0] == "pin"
         return _pin(sys.args[1], sys.files, sys.out)
+    end
+    if sys.args.len == 2 and sys.args[0] == "trust"
+        return _trust(sys.args[1], sys.files, sys.out)
     end
     if sys.args.len >= 2 and sys.args[0] == "fmt"
         return _fmt(sys.args, sys.files, sys.out)
@@ -637,8 +1061,8 @@ rule main(sys) fails Text
         base_dir = "."
     end
     entry_name = path.name(in_path)
-    st = LoadState(ast.ModuleBundle([ast.LoadedModule](), [Text]()), [Text](), [Text](), [Manifest](), [Text](), [Text]())
     root = plugin_root(sys.env("HUA_PLUGIN_ROOT"), sys.app_dir())
+    st = LoadState(ast.ModuleBundle([ast.LoadedModule](), [Text]()), [Text](), [Text](), [Manifest](), [Text](), [Text](), root, base_dir, [NativePlugin](), {Text: [Bytes]}())
     st = _load_module(sys.files.read_only(base_dir), sys.files.read_only(root), "entry", entry_name, "", st)
     st.bundle.modules = _strip_plugin_tests(st.bundle.modules, in_path)
     each pe from _plugin_errors(st.bundle.modules, st.manifests)
@@ -664,5 +1088,6 @@ rule main(sys) fails Text
 
     c_src = codegen.emit_bundle_c(bundle, mode)
     sys.write(out_path, c_src).or_err(f"cannot write {out_path}")?
+    _write_native(sys.files, bundle, st, out_path)?
     sys.print(f"compiled {in_path} ({bundle.modules.len} module(s)) -> {out_path}")
 end

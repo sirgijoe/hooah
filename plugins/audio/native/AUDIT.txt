@@ -1,0 +1,30 @@
+audio symbol audit: written by tools/plugin_audit.sh, do not edit by hand.
+needs: requires 
+sources: native/shim.c
+defines: NDEBUG=1 MA_DR_WAV_NO_STDIO=1 MA_DR_FLAC_NO_STDIO=1 MA_DR_FLAC_NO_OGG=1 MA_DR_FLAC_NO_SIMD=1 MA_DR_MP3_NO_STDIO=1 MA_DR_MP3_NO_SIMD=1 STB_VORBIS_NO_STDIO=1 STB_VORBIS_NO_PUSHDATA_API=1 STB_VORBIS_MAX_CHANNELS=8
+allowed beyond needs (native/AUDIT-EXTRA.txt):
+  ldexp: stb_vorbis scales floats by powers of two (float32_unpack): pure math
+  sincos: the compiler fuses stb_vorbis sin() and cos() of one angle into sincos (glibc): pure math
+undefined symbols, one per line:
+__memcpy_chk
+__memset_chk
+__stack_chk_fail
+calloc
+exp
+floor
+free
+hp_bytes
+hp_fail
+ldexp
+log
+malloc
+memcmp
+memcpy
+memmove
+memset
+pow
+qsort
+realloc
+sin
+sincos
+trunc

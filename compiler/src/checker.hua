@@ -220,9 +220,20 @@ rule _type_compat(got Text, want Text) Bool
     if got == "?" or want == "?" or want == "" or got == want
         return true
     end
+    // an `fs.Files` may be passed where `fs.Read` is wanted (the callee can only read)
+    if got == "fs.Files" and want == "fs.Read"
+        return true
+    end
     // json.Value is its own type: only a json.Value fits it, and it fits nothing else (not even a user type named `Value`)
     if got == "json.Value" or want == "json.Value"
         return false
+    end
+    // Two Results fit when their value types fit and their error types fit: a module writes its own error type bare (`Int!Error`),
+    // the caller writes it with the module's name (`Int!m.Error`).
+    gbang = _top_bang(got)
+    wbang = _top_bang(want)
+    if gbang >= 0 and wbang >= 0
+        return _type_compat(got[0..gbang], want[0..wbang]) and _type_compat(got[gbang + 1..got.len], want[wbang + 1..want.len])
     end
     // A Result value (`T!E` outside any brackets) is never a plain `T`: `Pass(regex.find_all(..))` or a list-typed slot given
     // `files.list(d)` must be unwrapped first. (Only the bracketed kinds are decided here; the rest fall through as before.)
@@ -1538,6 +1549,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "ui.font_metrics" => return "I,B"
         "ui.text_fit" => return "T,I,B,I"
         "ui.draw_text" => return "I,I,I,I,I,B,T"
+        "ui.draw_image" => return "I,I,I,I,Y"
         "ui.fake_pixel" => return "I,I"
         "ui.geometry" => return "-"
         "ui.screens" => return "-"
@@ -2079,7 +2091,7 @@ rule _nominal_kind(env Env, t Text) Text
     if _capability_ty(t)
         return "capability"
     end
-    if t in ["http.Response", "proc.Result", "time.DateTime", "fs.Info", "net.Datagram"] or _lookup_data_in_mods(env, t).is_hold
+    if t in ["http.Response", "proc.Result", "time.DateTime", "fs.Info", "net.Datagram", "NativeError"] or _lookup_data_in_mods(env, t).is_hold
         return "record"
     end
     if _choice_variants(env, t).len > 0 or _stdlib_variants(t).len > 0
@@ -2642,6 +2654,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             end
             ty = "Text"
         ast.ENothing => ty = "Nothing"
+        ast.EBytesData(_) => ty = "Bytes"
         ast.ETodo =>
             if want != ""
                 ty = want
@@ -3135,6 +3148,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             if k.name == fname
                                 ty = "?"
                                 found = true
+                                if k.expr_id >= 0 and k.expr_id < mp.exprs.len
+                                    when mp.exprs[k.expr_id].kind
+                                        ast.EBytesData(_) => ty = "Bytes"
+                                        _ => _ = 0
+                                    end
+                                end
                             end
                         end
                         each c from mp.choices
@@ -3238,6 +3257,14 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Bytes"
                     else
                         prog.errors.add(f"line {ln}: `net.Datagram` has no field `.{fname}`; it has `.from` and `.data`")
+                    end
+                else if bt == "NativeError"
+                    if fname == "code"
+                        ty = "Int"
+                    else if fname == "msg"
+                        ty = "Text"
+                    else
+                        prog.errors.add(f"line {ln}: `NativeError` has no field `.{fname}`; it has `.code` and `.msg`")
                     end
                 else if bt == "fs.Info"
                     if fname in ["size", "modified"]
@@ -3528,6 +3555,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         end
                     else if env.datas.contains(cname)
                         dd = env.datas[cname]
+                        if f"handle {cname}" in prog.natives
+                            prog.errors.add(f"line {ln}: `{cname}` is a native handle; only its plugin's C code can make one, so call the `native rule` that returns it")
+                        end
                         if args.len > 0 and args.len != dd.fields.len
                             prog.errors.add(f"line {ln}: data `{cname}` has {dd.fields.len} fields, found {args.len}")
                         end
@@ -3706,6 +3736,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             end
                             each md from mp.datas
                                 if md.name == mname
+                                    if f"handle {mname}" in mp.natives
+                                        prog.errors.add(f"line {ln}: `{mname_mod}.{mname}` is a native handle; only its plugin's C code can make one, so call the `native rule` that returns it")
+                                    end
                                     if args.len > 0 and args.len != md.fields.len
                                         prog.errors.add(f"line {ln}: data `{mname_mod}.{mname}` has {md.fields.len} fields, found {args.len}")
                                     end
@@ -3854,7 +3887,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Int"
                     else if bt == "StdMod:math"
                         prog.errors.add(f"line {ln}: `math` has no function `{mname}`; see FM.md for the list")
-                    else if bt == "StdMod:ui" and mname in ["open", "copy", "clip_set", "place", "target", "clip_get", "text_width", "text_fit", "fake_pixel", "mods", "win_open", "geometry", "screens", "fit", "font_metrics", "step", "clear", "rect", "box", "text", "glyph", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "win_close"]
+                    else if bt == "StdMod:ui" and mname in ["open", "copy", "clip_set", "place", "target", "clip_get", "text_width", "text_fit", "fake_pixel", "mods", "win_open", "geometry", "screens", "fit", "font_metrics", "step", "clear", "rect", "box", "text", "glyph", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "draw_image", "win_close"]
                         prog.errors.add(f"line {ln}: `ui.{mname}` is not a module function; windows and drawing need the capability: call it on `sys.ui` in `main`, or on a `ui.Ui` parameter (`u.{mname}(...)`)")
                         ty = "?"
                     else if bt.starts_with("StdMod:") and _std_mod_fns(bt.after("StdMod:")).len > 0 and not (mname in _std_mod_fns(bt.after("StdMod:")))
@@ -3978,7 +4011,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Int"
                     else if bt == "ui.Ui" and mname in ["geometry", "screens", "fit", "font_metrics"]
                         ty = "[Int]"
-                    else if bt == "ui.Ui" and mname in ["clear", "rect", "box", "text", "glyph", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "win_close"]
+                    else if bt == "ui.Ui" and mname in ["clear", "rect", "box", "text", "glyph", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "draw_image", "win_close"]
                         ty = "Nothing"
                     else if _is_set(bt) and bt.ends_with("}") and _known_ty(bt)
                         prog = _check_set_method(prog, ln, bt, mname, args, base_id)
@@ -4951,6 +4984,8 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type")
                             else if op == "=" and c_old != "" and c_new != "" and c_old != c_new
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type")
+                            else if op == "=" and _known_ty(env.names[nm]) and _known_ty(vty) and (_top_bang(env.names[nm]) >= 0) != (_top_bang(vty) >= 0)
+                                prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type (take the value out of a `fails` result first: `{nm} = call()?` or `.or(default)`)")
                             else if op == "=" and _known_ty(env.names[nm]) and _known_ty(vty) and (env.names[nm].starts_with("[") or _is_map(env.names[nm]) or _is_set(env.names[nm])) and not _type_compat(vty, env.names[nm])
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type")
                             else if op != "=" and c_old != "" and c_new != "" and c_old != c_new and not (c_old == "list" and op == "+=")
@@ -5271,7 +5306,7 @@ end
 // The first name in the type text `t` that is not a type (a built-in, a data or choice of this file or of a used file, or a std type); "" when all are known.
 rule _unknown_type_name(env Env, t Text) Text
     each w from t.words("[]{}:?!, ")
-        if w in ["Int", "Float", "Bool", "Text", "Nothing", "Bytes", "System", "fails", "?", "Method"]
+        if w in ["Int", "Float", "Bool", "Text", "Nothing", "Bytes", "System", "fails", "?", "Method", "NativeError"]
             continue
         end
         dot = w.index_of(".")
@@ -5345,6 +5380,68 @@ rule _unknown_type_msg(env Env, w Text, where Text) Text
         hint = f"; did you mean `{best}`?"
     end
     f"unknown type `{w}` {where}{hint}"
+end
+
+// Is `ty` a `native handle` of this module (`Conn`) or of a used module (`demo_raw.Conn`)?
+rule _is_native_handle(prog ast.ProgramAst, env Env, ty Text) Bool
+    dot = ty.index_of(".")
+    when dot
+        Hold(di) =>
+            mname = ty[0..di]
+            if env.mods.contains(mname)
+                return f"handle {ty[di + 1..ty.len]}" in env.mods[mname].natives
+            end
+            return false
+        Absent => return f"handle {ty}" in prog.natives
+    end
+    false
+end
+
+// Kinds that cross to C as a plain value or a list; `opt` accepts `T?` too (results only).
+rule _native_value_kind(prog ast.ProgramAst, env Env, ty Text, as_result Bool) Bool
+    base = ty
+    if as_result and ty.ends_with("?") and not ty.ends_with("??")
+        base = ty[0..ty.len - 1]
+        if _is_native_handle(prog, env, base)
+            return false
+        end
+    end
+    if base in ["Int", "Float", "Bool", "Text", "Bytes", "[Int]", "[Float]", "[Text]"]
+        return true
+    end
+    _is_native_handle(prog, env, base)
+end
+
+// A `native rule` is a signature only. Its parameters and result must be kinds that cross to C (hua_plugin.h).
+rule _check_native_rule(prog ast.ProgramAst, env Env, r ast.RuleDecl) ast.ProgramAst
+    allowed = "Int, Float, Bool, Text, Bytes, [Int], [Float], [Text], a native handle, and (before a Text path) fs.Files or fs.Read; results also `T?`, and `fails NativeError`"
+    if r.err_ty != "" and r.err_ty != "NativeError"
+        prog.errors.add(f"line {r.line}: native rule `{r.name}`: `fails {r.err_ty}` is not allowed; write `fails NativeError` or nothing")
+    end
+    if r.ret_ty != "" and r.ret_ty != "Nothing" and not _native_value_kind(prog, env, r.ret_ty, true)
+        prog.errors.add(f"line {r.line}: native rule `{r.name}`: result `{r.ret_ty}` cannot cross to C; allowed: {allowed}")
+    end
+    seen = [Text]()
+    pi = 0
+    while pi < r.params.len
+        pm = r.params[pi]
+        if pm.name in seen and pm.name != "_"
+            prog.errors.add(f"line {r.line}: native rule `{r.name}` has two parameters named `{pm.name}`")
+        end
+        seen.add(pm.name)
+        if pm.ty in ["fs.Files", "fs.Read"]
+            if pi + 1 >= r.params.len or r.params[pi + 1].ty != "Text"
+                prog.errors.add(f"line {r.line}: native rule `{r.name}`: `{pm.name} {pm.ty}` must be followed by the Text path it opens; C is handed that one checked path, never the capability")
+            else
+                seen.add(r.params[pi + 1].name)
+                pi += 1
+            end
+        else if not _native_value_kind(prog, env, pm.ty, false)
+            prog.errors.add(f"line {r.line}: native rule `{r.name}`: parameter `{pm.name} {pm.ty}` cannot cross to C; allowed: {allowed}")
+        end
+        pi += 1
+    end
+    prog
 end
 
 rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAst}) ast.ProgramAst
@@ -5513,6 +5610,10 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
     end
 
     each r from prog.rules
+        if f"rule {r.name}" in prog.natives
+            prog = _check_native_rule(prog, env, r)
+            continue
+        end
         renv = env
         renv.cur_rule = r.name
         renv.cur_ret = r.ret_ty
@@ -5685,7 +5786,7 @@ rule check_bundle(bundle ast.ModuleBundle) ast.ModuleBundle
     bundle
 end
 
->> check(ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text]())).errors.len == 0
+>> check(ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text]())).errors.len == 0
 rule check(prog ast.ProgramAst) ast.ProgramAst
     _check_module("main", prog, {Text: ast.ProgramAst}())
 end

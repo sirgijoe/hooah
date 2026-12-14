@@ -1,0 +1,74 @@
+// Conformance against Python's unicodedata (Unicode 15.1) as the oracle: tests/corpus_data.hua, made by tools/gen_corpus.py.
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/unicode/tests/conformance.hua
+use unicode
+use corpus_data
+
+rule _cps(field Text, same [Int]) [Int]
+    if field == "="
+        return same
+    end
+    out = [Int]()
+    each w from field.split(" ")
+        out.add(Int(w).or(0))
+    end
+    out
+end
+
+// The first line (number and which form) whose result differs from the oracle, or "".
+rule first_failure() Text
+    n = 0
+    each line from corpus_data.CORPUS.split("\n")
+        n += 1
+        f = line.split("|")
+        inp = _cps(f[0], [Int]())
+        t = unicode.from_code_points(inp).or("")
+        if unicode.code_points(unicode.nfc(t)) != _cps(f[1], inp)
+            return "nfc, case " + Text(n) + ": " + line
+        end
+        if unicode.code_points(unicode.nfd(t)) != _cps(f[2], inp)
+            return "nfd, case " + Text(n) + ": " + line
+        end
+        if unicode.code_points(unicode.nfkc(t)) != _cps(f[3], inp)
+            return "nfkc, case " + Text(n) + ": " + line
+        end
+        if unicode.code_points(unicode.nfkd(t)) != _cps(f[4], inp)
+            return "nfkd, case " + Text(n) + ": " + line
+        end
+        if unicode.code_points(unicode.casefold(t)) != _cps(f[5], inp)
+            return "casefold, case " + Text(n) + ": " + line
+        end
+    end
+    ""
+end
+
+>> first_failure() == ""
+>> cases() >= 20000
+rule cases() Int
+    corpus_data.CORPUS.split("\n").len
+end
+
+// Every case also in the other direction: the forms are idempotent and the is_normalized tests agree.
+>> idempotent_failure() == ""
+rule idempotent_failure() Text
+    n = 0
+    each line from corpus_data.CORPUS.split("\n")
+        n += 1
+        f = line.split("|")
+        inp = _cps(f[0], [Int]())
+        t = unicode.from_code_points(inp).or("")
+        c = unicode.nfc(t)
+        d = unicode.nfd(t)
+        k = unicode.nfkc(t)
+        m = unicode.nfkd(t)
+        if unicode.nfc(c) != c or unicode.nfc(d) != c or unicode.nfd(c) != d or unicode.nfd(d) != d
+            return "canonical forms, case " + Text(n) + ": " + line
+        end
+        if unicode.nfkc(k) != k or unicode.nfkc(m) != k or unicode.nfkd(k) != m or unicode.nfkd(m) != m
+            return "compat forms, case " + Text(n) + ": " + line
+        end
+        if not (unicode.is_normalized_nfc(c) and unicode.is_normalized_nfd(d) and unicode.is_normalized_nfkc(k) and unicode.is_normalized_nfkd(m))
+            return "is_normalized, case " + Text(n) + ": " + line
+        end
+    end
+    ""
+end

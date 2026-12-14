@@ -1,0 +1,15 @@
+// The native half of audio: signatures only. The C side is native/shim.c (hp_audio_<name>); the generated header (audio.gen.h)
+// holds the exact prototypes. Use the `audio` module, not this one.
+native handle Pcm
+
+native rule sniff(file Bytes) Int
+native rule decode(file Bytes, max_frames Int) Pcm fails NativeError
+native rule pcm_channels(p Pcm) Int
+native rule pcm_rate(p Pcm) Int
+native rule pcm_frames(p Pcm) Int
+native rule pcm_samples(p Pcm) Bytes
+native rule encode_wav(channels Int, rate Int, samples Bytes) Bytes fails NativeError
+native rule to_mono(channels Int, samples Bytes) Bytes fails NativeError
+native rule gain(samples Bytes, factor Float) Bytes fails NativeError
+native rule resample(channels Int, rate_in Int, rate_out Int, samples Bytes) Bytes fails NativeError
+native rule zeros(n Int) Bytes fails NativeError

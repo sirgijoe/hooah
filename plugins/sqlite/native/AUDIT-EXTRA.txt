@@ -1,0 +1,13 @@
+# Symbols sqlite's C library needs although plugin.json `needs` is only fs. Format: <symbol><TAB><why>.
+# (The Windows names are for tools/plugin_audit.ps1, UNTESTED-WIN; the Linux audit ignores the ones the object does not need.)
+# The plugin has no rule that reads the clock or the environment for the program: these are inside SQLite itself.
+getenv	SQLite looks up SQLITE_TMPDIR and TMPDIR for a temp file folder; temp files are never made on disk here (SQLITE_TEMP_STORE=3)
+time	the unix VFS's current time: date functions (datetime('now')) and the journal's timestamps
+gettimeofday	the same, with sub-second precision
+localtime	the date function 'localtime' modifier (the time zone of the machine)
+nanosleep	the busy-wait sleep when another program holds a lock (off unless sqlite.timeout is set)
+GetSystemTimeAsFileTime	the same, on Windows
+GetTickCount64	the same, on Windows
+QueryPerformanceCounter	the same, on Windows
+Sleep	the busy-wait sleep, on Windows
+localtime64	the 'localtime' date modifier, on Windows (the C library's _localtime64)

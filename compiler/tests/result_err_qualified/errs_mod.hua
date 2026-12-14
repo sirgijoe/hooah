@@ -1,0 +1,20 @@
+// The helper module of result_err_qualified: an error choice named like the one the caller writes with a prefix.
+choice Error
+    Bad(why Text)
+end
+
+data Thing
+    n Int
+end
+
+rule fail_it() Int fails Error
+    Fail(Bad("nope"))
+end
+
+rule pass_it() Int fails Error
+    Pass(7)
+end
+
+rule make() Thing fails Error
+    Pass(Thing(3))
+end

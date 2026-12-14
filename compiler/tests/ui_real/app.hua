@@ -1,0 +1,134 @@
+// ui_real/app.hua: the program run and driven by compiler/tests/ui_real/run.sh against a real X server (Linux). It opens a
+// window, draws, and prints one line per event; xinject.c plays the keyboard and mouse, reads the window's pixels back
+// and checks them. With the argument `dump` it draws on the fake window and prints the text and image pixels
+// (x y rrggbb) that the real window must show too (the half-clear image pixel is left out: the fake has nothing under it to mix with). The examples below run on any system (fake window only).
+use ui
+
+BG = 1056816
+
+rule _hex(v Int) Text
+    digits = "0123456789abcdef".chars
+    out = ""
+    n = v
+    each i from 0..6
+        d = n % 16
+        out = digits[d] + out
+        n = n div 16
+    end
+    out
+end
+
+>> _hex(1056816) == "102030"
+>> _hex(16711680) == "ff0000"
+
+rule _image() Bytes
+    // 2 x 2 pixels, rgba: opaque red, opaque blue, opaque green, white at half alpha
+    px = [255, 0, 0, 255, 0, 0, 255, 255, 0, 255, 0, 255, 255, 255, 255, 128]
+    Bytes(px).or(Bytes("x"))
+end
+
+rule _render(u ui.Ui, w Int, h Int)
+    u.clear(BG)
+    u.rect(20, 20, 50, 30, 16711680)
+    u.box(100, 20, 60, 40, 16, 65280)
+    u.draw_text(20, 80, 20, 16777215, BG, false, "Hello Hooah")
+    u.draw_text(20, 110, 16, 16776960, BG, true, "Bold line é")
+    u.text(20, 140, 0, 18, 65535, "semibold text")
+    u.glyph(300, 20, 2, 16777215, "FF818181818181FF000000000000FF00")
+    u.draw_image(200, 100, 2, 2, _image())
+    u.rect(w - 10, h - 10, 10, 10, 255)
+    u.present()
+end
+
+rule _dump(out io.Out)
+    u = ui.fake([0, 0, 1024, 768])
+    _render(u, 320, 200)
+    each y from 80..140
+        each x from 20..200
+            v = u.fake_pixel(x, y)
+            if v >= 0
+                out.print(f"{x} {y} {_hex(v)}")
+            end
+        end
+    end
+    each y from 100..102
+        each x from 200..202
+            v = u.fake_pixel(x, y)
+            if not (x == 201 and y == 101)
+                out.print(f"{x} {y} {_hex(v)}")
+            end
+        end
+    end
+end
+
+>> ui.fake([]).fake_pixel(0, 0) == -1
+
+rule _geo(u ui.Ui) Text
+    u.geometry().join(",")
+end
+
+// one reaction to an event the program is driven with
+rule _react(out io.Out, u ui.Ui, ev Text)
+    if ev == "key:c"
+        ok = u.clip_set("héllo wörld")
+        out.print(f"copied {ok}")
+    else if ev == "key:x"
+        got = u.clip_get()
+        out.print(f"clip:{got}")
+    else if ev == "key:g"
+        out.print(f"geo:{_geo(u)}")
+    else if ev == "key:p"
+        ok = u.place(50, 60, 500, 400, false)
+        out.print(f"placed {ok} geo:{_geo(u)}")
+    else if ev == "key:w"
+        out.print(f"screens:{u.screens().join(",")}")
+    else if ev == "key:t"
+        u.tick(50)
+    else if ev == "key:2"
+        id = u.win_open("second", 200, 120)
+        ok = u.target(id)
+        u.clear(255)
+        u.present()
+        ok = u.target(0)
+        out.print(f"win {id}")
+    else if ev.starts_with("resize:")
+        size = ev.after("resize:").split(",")
+        w = Int(size[0]).or(0)
+        h = Int(size[1]).or(0)
+        _render(u, w, h)
+    end
+end
+
+rule _real(u ui.Ui, out io.Out)
+    u.resizable()
+    if not u.open("hua ui test", 320, 200)
+        out.print("open false")
+        return
+    end
+    _render(u, 320, 200)
+    out.print("open true")
+    running = true
+    while running
+        ev = u.step(40)
+        if ev == "tick"
+            out.print("tick")
+            u.tick(0)
+        else if ev == "quit"
+            out.print("quit")
+            running = false
+        else if ev != ""
+            out.print(ev)
+            _react(out, u, ev)
+        end
+    end
+    out.print(f"bye {_geo(u)}")
+end
+
+rule main(sys)
+    args = sys.args
+    if args.len > 0 and args[0] == "dump"
+        _dump(sys.out)
+    else
+        _real(sys.ui, sys.out)
+    end
+end

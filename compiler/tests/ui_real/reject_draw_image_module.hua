@@ -1,0 +1,5 @@
+// ui.draw_image is a call on the ui capability, not a module function
+use ui
+rule f() Nothing
+    ui.draw_image(0, 0, 1, 1, Bytes("abcd"))
+end

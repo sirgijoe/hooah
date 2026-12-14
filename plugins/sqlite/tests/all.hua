@@ -1,0 +1,866 @@
+// sqlite's own tests, all on `sqlite.memory()` (a real SQLite database in memory: the same engine and the same rules as a file).
+// The real-disk, fence and cache checks are compiler/tests/sqlite_plugin/run.sh. Run: hua test plugins/sqlite/tests/all.hua
+use sqlite
+
+rule _none() [sqlite.Value]
+    [sqlite.Value]()
+end
+
+rule _i(n Int) sqlite.Value
+    sqlite.Integer(n)
+end
+
+rule _s(t Text) sqlite.Value
+    sqlite.Str(t)
+end
+
+// the name of an error (with the code for a constraint), so a test says what kind of failure it expects and not SQLite's wording
+rule _kind(e sqlite.Error) Text
+    when e
+        sqlite.Sql(why) => "Sql"
+        sqlite.Constraint(code, why) => f"Constraint {code}"
+        sqlite.Busy(why) => "Busy"
+        sqlite.ReadOnly(why) => "ReadOnly"
+        sqlite.Corrupt(why) => "Corrupt"
+        sqlite.Full(why) => "Full"
+        sqlite.Io(why) => "Io"
+        sqlite.Closed => "Closed"
+        sqlite.Misuse(why) => "Misuse"
+        sqlite.BadValue(why) => "BadValue"
+        sqlite.BadText(why) => "BadText"
+        sqlite.Denied(why) => "Denied"
+        sqlite.NoFiles(why) => "NoFiles"
+        sqlite.Other(code, why) => f"Other {code}"
+    end
+end
+
+// run `setup` (a script), then one statement with parameters: "ok <rows changed>" or the kind of the error
+rule _try_in(db sqlite.Db, setup Text, sql Text, params [sqlite.Value]) Text
+    when sqlite.script(db, setup)
+        Fail(e) => return f"setup failed: {_kind(e)}"
+        Pass(_) => _ = 0
+    end
+    when sqlite.exec(db, sql, params)
+        Pass(n) => f"ok {n}"
+        Fail(e) => _kind(e)
+    end
+end
+
+rule _try(setup Text, sql Text, params [sqlite.Value]) Text
+    when sqlite.memory()
+        Fail(e) => "open failed"
+        Pass(db) => _try_in(db, setup, sql, params)
+    end
+end
+
+// the first cell of the first row of a SELECT with no parameters
+rule _scalar(sql Text) sqlite.Value fails sqlite.Error
+    db = sqlite.memory()?
+    t = sqlite.query_table(db, sql, _none())?
+    if t.rows.is_empty or t.columns.is_empty
+        return Fail(sqlite.Misuse("no row"))
+    end
+    Pass(t.rows[0][0])
+end
+
+// one value stored in an untyped column and read back
+rule _roundtrip(v sqlite.Value) sqlite.Value fails sqlite.Error
+    db = sqlite.memory()?
+    sqlite.script(db, "CREATE TABLE t(v)")?
+    _ = sqlite.exec(db, "INSERT INTO t(v) VALUES (?)", [v])?
+    t = sqlite.query_table(db, "SELECT v FROM t", _none())?
+    Pass(t.rows[0][0])
+end
+
+// SQLite's own name for the storage class of a bound value
+rule _typeof(v sqlite.Value) Text fails sqlite.Error
+    db = sqlite.memory()?
+    r = sqlite.query_one(db, "SELECT typeof(?) AS t", [v])?
+    when r
+        Absent => Pass("none")
+        Hold(m) => Pass(sqlite.as_text(m["t"]).or("?"))
+    end
+end
+
+// a value stored in a column with this declaration, read back, and its storage class
+rule _affinity(decl Text, v sqlite.Value) Text fails sqlite.Error
+    db = sqlite.memory()?
+    sqlite.script(db, f"CREATE TABLE t(c {decl})")?
+    _ = sqlite.exec(db, "INSERT INTO t(c) VALUES (?)", [v])?
+    r = sqlite.query_table(db, "SELECT typeof(c), c FROM t", _none())?
+    kind = sqlite.as_text(r.rows[0][0]).or("?")
+    Pass(f"{kind} {Text(r.rows[0][1])}")
+end
+
+// ---- storage classes and what a round trip keeps
+
+>> _roundtrip(sqlite.Null) == Pass(sqlite.Null)
+>> _roundtrip(_i(0)) == Pass(_i(0))
+>> _roundtrip(_i(-1)) == Pass(_i(-1))
+>> _roundtrip(_i(9223372036854775807)) == Pass(_i(9223372036854775807))
+>> _roundtrip(_i(-9223372036854775807 - 1)) == Pass(_i(-9223372036854775807 - 1))
+>> _roundtrip(sqlite.Real(0.0)) == Pass(sqlite.Real(0.0))
+>> _roundtrip(sqlite.Real(-2.5)) == Pass(sqlite.Real(-2.5))
+>> _roundtrip(sqlite.Real(0.1 + 0.2)) == Pass(sqlite.Real(0.30000000000000004))
+>> _roundtrip(_s("")) == Pass(_s(""))
+>> _roundtrip(_s("hello")) == Pass(_s("hello"))
+>> _roundtrip(_s("  padded  ")) == Pass(_s("  padded  "))
+>> _roundtrip(_s("line1\nline2\ttab\r\n")) == Pass(_s("line1\nline2\ttab\r\n"))
+>> _roundtrip(_s("quote ' and \" and \\ done")) == Pass(_s("quote ' and \" and \\ done"))
+>> _roundtrip(_s("héllo wörld")) == Pass(_s("héllo wörld"))
+>> _roundtrip(_s("日本語のテキスト")) == Pass(_s("日本語のテキスト"))
+>> _roundtrip(_s("emoji 😀 and ✓ and 𝄞")) == Pass(_s("emoji 😀 and ✓ and 𝄞"))
+>> _roundtrip(_s("Ünïcödé Ελληνικά Кириллица")) == Pass(_s("Ünïcödé Ελληνικά Кириллица"))
+>> _roundtrip(sqlite.Blob(Bytes(""))) == Pass(sqlite.Blob(Bytes("")))
+>> _roundtrip(sqlite.Blob(Bytes("abc"))) == Pass(sqlite.Blob(Bytes("abc")))
+>> _roundtrip(sqlite.Blob(Bytes([0, 1, 2, 255, 254, 0]).or(Bytes(""))))== Pass(sqlite.Blob(Bytes([0, 1, 2, 255, 254, 0]).or(Bytes(""))))
+>> _roundtrip(sqlite.Blob(Bytes([0]).or(Bytes("")))) == Pass(sqlite.Blob(Bytes([0]).or(Bytes(""))))
+>> _roundtrip(sqlite.Blob(Bytes([255, 255, 255]).or(Bytes("")))) == Pass(sqlite.Blob(Bytes([255, 255, 255]).or(Bytes(""))))
+
+// an empty blob is not NULL, and an empty text is not NULL
+>> _typeof(sqlite.Blob(Bytes(""))) == Pass("blob")
+>> _typeof(_s("")) == Pass("text")
+>> _typeof(sqlite.Null) == Pass("null")
+>> _typeof(_i(7)) == Pass("integer")
+>> _typeof(sqlite.Real(7.0)) == Pass("real")
+>> _typeof(sqlite.Blob(Bytes([0]).or(Bytes("")))) == Pass("blob")
+
+// column affinity decides what is kept (SQLite's rules, not Hooah's)
+>> _affinity("INTEGER", _s("42")) == Pass("integer Integer(42)")
+>> _affinity("INTEGER", sqlite.Real(3.0)) == Pass("integer Integer(3)")
+>> _affinity("INTEGER", _s("abc")) == Pass("text Str(\"abc\")")
+>> _affinity("TEXT", _i(5)) == Pass("text Str(\"5\")")
+>> _affinity("REAL", _i(5)) == Pass("real Real(5.0)")
+>> _affinity("NUMERIC", _s("12.50")) == Pass("real Real(12.5)")
+>> _affinity("BLOB", _s("x")) == Pass("text Str(\"x\")")
+>> _affinity("INTEGER", sqlite.Null) == Pass("null Null")
+
+// STRICT tables refuse the wrong type (SQLITE_CONSTRAINT_DATATYPE is 3091)
+>> _try("CREATE TABLE s(a INTEGER) STRICT", "INSERT INTO s VALUES (?)", [_s("abc")]) == "Constraint 3091"
+>> _try("CREATE TABLE s(a INTEGER) STRICT", "INSERT INTO s VALUES (?)", [_i(1)]) == "ok 1"
+
+
+// ---- what SQLite computes (its rules: integer overflow turns to REAL, / of Integers is whole, NULL spreads)
+
+>> _scalar("SELECT 1 + 1") == Pass(_i(2))
+>> _scalar("SELECT 7 / 2") == Pass(_i(3))
+>> _scalar("SELECT 7 / 2.0") == Pass(sqlite.Real(3.5))
+>> _scalar("SELECT 7 % 3") == Pass(_i(1))
+>> _scalar("SELECT -7 % 3") == Pass(_i(-1))
+>> _scalar("SELECT 1 / 0") == Pass(sqlite.Null)
+>> _scalar("SELECT 9223372036854775807 + 1") == Pass(sqlite.Real(9223372036854775808.0))
+>> _scalar("SELECT 0.1 + 0.2") == Pass(sqlite.Real(0.30000000000000004))
+>> _scalar("SELECT NULL + 1") == Pass(sqlite.Null)
+>> _scalar("SELECT NULL = NULL") == Pass(sqlite.Null)
+>> _scalar("SELECT NULL IS NULL") == Pass(_i(1))
+>> _scalar("SELECT coalesce(NULL, NULL, 5)") == Pass(_i(5))
+>> _scalar("SELECT ifnull(NULL, 'x')") == Pass(_s("x"))
+>> _scalar("SELECT 1 < 2") == Pass(_i(1))
+>> _scalar("SELECT 'a' < 'b'") == Pass(_i(1))
+>> _scalar("SELECT typeof(1)") == Pass(_s("integer"))
+>> _scalar("SELECT typeof(1.5)") == Pass(_s("real"))
+>> _scalar("SELECT typeof('x')") == Pass(_s("text"))
+>> _scalar("SELECT typeof(x'00')") == Pass(_s("blob"))
+>> _scalar("SELECT typeof(NULL)") == Pass(_s("null"))
+>> _scalar("SELECT abs(-5)") == Pass(_i(5))
+>> _scalar("SELECT abs(-9223372036854775808)").is_fail
+>> _scalar("SELECT round(2.5)") == Pass(sqlite.Real(3.0))
+>> _scalar("SELECT round(3.14159, 2)") == Pass(sqlite.Real(3.14))
+>> _scalar("SELECT sqrt(16)") == Pass(sqlite.Real(4.0))
+>> _scalar("SELECT pow(2, 10)") == Pass(sqlite.Real(1024.0))
+>> _scalar("SELECT max(3, 9, 4)") == Pass(_i(9))
+>> _scalar("SELECT min('b', 'a')") == Pass(_s("a"))
+>> _scalar("SELECT length('héllo')") == Pass(_i(5))
+>> _scalar("SELECT length(CAST('héllo' AS BLOB))") == Pass(_i(6))
+>> _scalar("SELECT upper('abc') || lower('DEF')") == Pass(_s("ABCdef"))
+>> _scalar("SELECT substr('abcdef', 2, 3)") == Pass(_s("bcd"))
+>> _scalar("SELECT replace('a-b-c', '-', '+')") == Pass(_s("a+b+c"))
+>> _scalar("SELECT hex(x'00ff10')") == Pass(_s("00FF10"))
+>> _scalar("SELECT x'00ff10'") == Pass(sqlite.Blob(Bytes([0, 255, 16]).or(Bytes(""))))
+>> _scalar("SELECT zeroblob(3)") == Pass(sqlite.Blob(Bytes([0, 0, 0]).or(Bytes(""))))
+>> _scalar("SELECT 'it''s'") == Pass(_s("it's"))
+>> _scalar("SELECT date('2024-02-29', '+1 year')") == Pass(_s("2025-03-01"))
+>> _scalar("SELECT strftime('%Y-%m-%d %H:%M:%S', 0, 'unixepoch')") == Pass(_s("1970-01-01 00:00:00"))
+>> _scalar("SELECT unixepoch('2000-01-01 00:00:00')") == Pass(_i(946684800))
+>> _scalar("SELECT json_extract('{\"a\":[1,2,3]}', '$.a[1]')") == Pass(_i(2))
+>> _scalar("SELECT json_valid('{')") == Pass(_i(0))
+>> _scalar("SELECT 'abc' LIKE 'A%'") == Pass(_i(1))
+>> _scalar("SELECT 'abc' GLOB 'A*'") == Pass(_i(0))
+>> _scalar("SELECT instr('hello', 'll')") == Pass(_i(3))
+>> _scalar("SELECT printf('%05d|%.2f|%s', 42, 3.14159, 'x')") == Pass(_s("00042|3.14|x"))
+>> _scalar("SELECT 1 WHERE 0") == Fail(sqlite.Misuse("no row"))
+>> sqlite.version().starts_with("3.")
+>> sqlite.version().len > 4
+
+// ---- errors are typed: bad SQL, constraints, wrong parameter counts, what the fences refuse
+
+>> _try("", "CREATE TABLE t(a)", _none()) == "ok 0"
+>> _try("", "SELEC 1", _none()) == "Sql"
+>> _try("", "SELECT * FROM nosuch", _none()) == "Sql"
+>> _try("", "INSERT INTO nosuch VALUES (1)", _none()) == "Sql"
+>> _try("CREATE TABLE t(a)", "SELECT nosuch FROM t", _none()) == "Sql"
+>> _try("", "SELECT 'unterminated", _none()) == "Sql"
+>> _try("", "SELECT \"double quoted is a name, not a string\"", _none()) == "Sql"
+>> _try("", "CREATE TABLE t(a", _none()) == "Sql"
+>> _try("CREATE TABLE t(a)", "CREATE TABLE t(a)", _none()) == "Sql"
+>> _try("", "", _none()) == "Misuse"
+>> _try("", "   ", _none()) == "Misuse"
+>> _try("", "-- only a comment", _none()) == "Misuse"
+>> _try("", ";", _none()) == "Misuse"
+>> _try("", "SELECT 1; SELECT 2", _none()) == "Misuse"
+>> _try("CREATE TABLE t(a)", "INSERT INTO t VALUES (1); DROP TABLE t", _none()) == "Misuse"
+>> _try("", "SELECT 1;", _none()) == "ok 0"
+>> _try("", "SELECT 1; -- done", _none()) == "ok 0"
+>> _try("", "SELECT ?", _none()) == "Misuse"
+>> _try("", "SELECT ?", [_i(1), _i(2)]) == "Misuse"
+>> _try("", "SELECT 1", [_i(1)]) == "Misuse"
+>> _try("", "SELECT ?, ?, ?", [_i(1), _i(2), _i(3)]) == "ok 0"
+>> _try("", "SELECT :a, :b", [_i(1), _i(2)]) == "ok 0"
+>> _try("", "SELECT ?1, ?1, ?2", [_i(1), _i(2)]) == "ok 0"
+>> _try("CREATE TABLE t(a INTEGER PRIMARY KEY)", "INSERT INTO t VALUES (?)", [_i(1)]) == "ok 1"
+>> _try("CREATE TABLE t(a INTEGER PRIMARY KEY); INSERT INTO t VALUES (1)", "INSERT INTO t VALUES (?)", [_i(1)]) == "Constraint 1555"
+>> _try("CREATE TABLE t(a UNIQUE); INSERT INTO t VALUES (1)", "INSERT INTO t VALUES (?)", [_i(1)]) == "Constraint 2067"
+>> _try("CREATE TABLE t(a UNIQUE); INSERT INTO t VALUES (1)", "INSERT OR IGNORE INTO t VALUES (?)", [_i(1)]) == "ok 0"
+>> _try("CREATE TABLE t(a UNIQUE); INSERT INTO t VALUES (1)", "INSERT OR REPLACE INTO t VALUES (?)", [_i(1)]) == "ok 1"
+>> _try("CREATE TABLE t(a NOT NULL)", "INSERT INTO t VALUES (?)", [sqlite.Null]) == "Constraint 1299"
+>> _try("CREATE TABLE t(a CHECK (a > 0))", "INSERT INTO t VALUES (?)", [_i(-1)]) == "Constraint 275"
+>> _try("CREATE TABLE t(a CHECK (a > 0))", "INSERT INTO t VALUES (?)", [_i(1)]) == "ok 1"
+>> _try("CREATE TABLE p(id INTEGER PRIMARY KEY); CREATE TABLE c(pid REFERENCES p(id))", "INSERT INTO c VALUES (?)", [_i(9)]) == "Constraint 787"
+>> _try("CREATE TABLE p(id INTEGER PRIMARY KEY); INSERT INTO p VALUES (9); CREATE TABLE c(pid REFERENCES p(id))", "INSERT INTO c VALUES (?)", [_i(9)]) == "ok 1"
+>> _try("CREATE TABLE t(a)", "UPDATE t SET a = 1", _none()) == "ok 0"
+>> _try("CREATE TABLE t(a); INSERT INTO t VALUES (1), (2), (3)", "UPDATE t SET a = a + 10 WHERE a > ?", [_i(1)]) == "ok 2"
+>> _try("CREATE TABLE t(a); INSERT INTO t VALUES (1), (2), (3)", "DELETE FROM t", _none()) == "ok 3"
+>> _try("CREATE TABLE t(a); INSERT INTO t VALUES (1), (2), (3)", "DELETE FROM t WHERE a = ?", [_i(99)]) == "ok 0"
+>> _try("CREATE TABLE t(a)", "INSERT INTO t VALUES (1), (2), (3), (4)", _none()) == "ok 4"
+>> _try("CREATE TABLE t(a); INSERT INTO t VALUES (1), (2)", "INSERT INTO t SELECT a + 10 FROM t", _none()) == "ok 2"
+>> _try("CREATE TABLE t(a)", "INSERT INTO t VALUES (1) RETURNING a", _none()) == "ok 1"
+>> _try("CREATE TABLE t(a); CREATE TABLE u(a)", "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 50) INSERT INTO u SELECT x FROM n", _none()) == "ok 50"
+
+// the fences: SQL cannot reach a file the path check never saw, or load code
+>> _try("", "ATTACH DATABASE '/tmp/hua-sqlite-test.db' AS other", _none()) == "Denied"
+>> _try("", "ATTACH DATABASE 'relative.db' AS other", _none()) == "Denied"
+>> _try("", "ATTACH DATABASE ':memory:' AS other", _none()) == "Denied"
+>> _try("CREATE TABLE t(a)", "VACUUM INTO '/tmp/hua-sqlite-test-copy.db'", _none()) == "Denied"
+>> _try("CREATE TABLE t(a); INSERT INTO t VALUES (1)", "VACUUM", _none()) == "ok 0"
+>> _try("", "SELECT load_extension('/lib/x.so')", _none()) == "Sql"
+>> _try("", "SELECT readfile('/etc/passwd')", _none()) == "Sql"
+>> _try("", "PRAGMA writable_schema = 1", _none()) == "ok 0"
+>> _try("CREATE TABLE t(a)", "UPDATE sqlite_master SET sql = 'x'", _none()) == "Sql"
+>> _try("", "PRAGMA foreign_keys", _none()) == "ok 0"
+
+// a REAL that is not a finite number, and a text that is not text, are typed failures, not bad values
+>> _scalar("SELECT 1e999") == Fail(sqlite.BadValue("the REAL value is not a finite number"))
+>> _scalar("SELECT -1e999") == Fail(sqlite.BadValue("the REAL value is not a finite number"))
+>> _scalar("SELECT CAST(x'ff' AS TEXT)") == Fail(sqlite.BadText("text result is not valid text"))
+>> _scalar("SELECT CAST(x'41004200' AS TEXT)") == Fail(sqlite.BadText("text result is not valid text"))
+>> _scalar("SELECT hex(CAST(x'ff' AS TEXT))") == Pass(_s("FF"))
+>> _scalar("SELECT CAST(x'ff' AS BLOB)") == Pass(sqlite.Blob(Bytes([255]).or(Bytes(""))))
+
+// ---- injection: a value is data, whatever it holds
+
+rule _hostile(evil Text) [Text] fails sqlite.Error
+    db = sqlite.memory()?
+    sqlite.script(db, "CREATE TABLE users(name TEXT, admin INTEGER); INSERT INTO users VALUES ('alice', 0), ('bob', 0)")?
+    _ = sqlite.exec(db, "INSERT INTO users(name, admin) VALUES (?, 0)", [_s(evil)])?
+    found = sqlite.query(db, "SELECT name FROM users WHERE name = ?", [_s(evil)])?
+    all = sqlite.query_table(db, "SELECT count(*), sum(admin) FROM users", _none())?
+    Pass([f"found {found.len}", Text(all.rows[0][0]), Text(all.rows[0][1])])
+end
+
+>> _hostile("x'); DROP TABLE users; --") == Pass(["found 1", "Integer(3)", "Integer(0)"])
+>> _hostile("' OR '1'='1") == Pass(["found 1", "Integer(3)", "Integer(0)"])
+>> _hostile("bob' --") == Pass(["found 1", "Integer(3)", "Integer(0)"])
+>> _hostile("'; UPDATE users SET admin = 1; --") == Pass(["found 1", "Integer(3)", "Integer(0)"])
+>> _hostile("\"; DROP TABLE users; \"") == Pass(["found 1", "Integer(3)", "Integer(0)"])
+>> _hostile("%") == Pass(["found 1", "Integer(3)", "Integer(0)"])
+>> _hostile("ünï'; SELECT 1; --✓") == Pass(["found 1", "Integer(3)", "Integer(0)"])
+>> _hostile("\\'; DROP TABLE users; --") == Pass(["found 1", "Integer(3)", "Integer(0)"])
+
+// a hostile name that matches nothing finds nothing (the LIKE and OR tricks stay text)
+rule _lookup(name Text) Int fails sqlite.Error
+    db = sqlite.memory()?
+    sqlite.script(db, "CREATE TABLE users(name TEXT); INSERT INTO users VALUES ('alice'), ('bob')")?
+    rows = sqlite.query(db, "SELECT name FROM users WHERE name = ?", [_s(name)])?
+    Pass(rows.len)
+end
+
+>> _lookup("alice") == Pass(1)
+>> _lookup("alice' OR '1'='1") == Pass(0)
+>> _lookup("' OR 1=1 --") == Pass(0)
+>> _lookup("alice'--") == Pass(0)
+>> _lookup("%") == Pass(0)
+
+// a statement string with a second statement in it is refused whole: the table is still there afterwards
+rule _smuggle() [Text] fails sqlite.Error
+    db = sqlite.memory()?
+    sqlite.script(db, "CREATE TABLE keep(a); INSERT INTO keep VALUES (1)")?
+    first = _try_in(db, "", "INSERT INTO keep VALUES (2); DROP TABLE keep", _none())
+    second = _try_in(db, "", "SELECT 1; DROP TABLE keep", _none())
+    third = _try_in(db, "", "/* x */ DROP TABLE keep; DROP TABLE keep", _none())
+    left = sqlite.query_table(db, "SELECT count(*) FROM keep", _none())?
+    Pass([first, second, third, Text(left.rows[0][0])])
+end
+
+>> _smuggle() == Pass(["Misuse", "Misuse", "Misuse", "Integer(1)"])
+
+// ---- transactions
+
+rule _count(db sqlite.Db) Int
+    when sqlite.query_table(db, "SELECT count(*) FROM t", _none())
+        Fail(e) => -1
+        Pass(t) => sqlite.as_int(t.rows[0][0]).or(-2)
+    end
+end
+
+rule _tdb() sqlite.Db fails sqlite.Error
+    db = sqlite.memory()?
+    sqlite.script(db, "CREATE TABLE t(a INTEGER PRIMARY KEY, b TEXT)")?
+    Pass(db)
+end
+
+rule _rolled_back() [Int] fails sqlite.Error
+    db = _tdb()?
+    _ = sqlite.exec(db, "INSERT INTO t(b) VALUES ('kept')", _none())?
+    sqlite.begin(db)?
+    _ = sqlite.exec(db, "INSERT INTO t(b) VALUES ('lost')", _none())?
+    _ = sqlite.exec(db, "INSERT INTO t(b) VALUES ('lost too')", _none())?
+    inside = _count(db)
+    sqlite.rollback(db)?
+    Pass([inside, _count(db)])
+end
+
+rule _committed() [Int] fails sqlite.Error
+    db = _tdb()?
+    sqlite.begin(db)?
+    _ = sqlite.exec(db, "INSERT INTO t(b) VALUES ('a')", _none())?
+    _ = sqlite.exec(db, "INSERT INTO t(b) VALUES ('b')", _none())?
+    sqlite.commit(db)?
+    Pass([_count(db)])
+end
+
+// a failure in the middle leaves the choice to the program: roll back and nothing of the batch is kept
+rule _batch(bad Bool) [Int] fails sqlite.Error
+    db = _tdb()?
+    sqlite.begin(db)?
+    _ = sqlite.exec(db, "INSERT INTO t(a, b) VALUES (1, 'a')", _none())?
+    second = 2
+    if bad
+        second = 1
+    end
+    r = sqlite.exec(db, "INSERT INTO t(a, b) VALUES (?, 'b')", [_i(second)])
+    if r.is_fail
+        sqlite.rollback(db)?
+    else
+        sqlite.commit(db)?
+    end
+    Pass([_count(db)])
+end
+
+rule _flags() [Bool] fails sqlite.Error
+    db = _tdb()?
+    before = sqlite.in_transaction(db)?
+    sqlite.begin(db)?
+    during = sqlite.in_transaction(db)?
+    sqlite.commit(db)?
+    after = sqlite.in_transaction(db)?
+    Pass([before, during, after])
+end
+
+rule _begin_twice() Text fails sqlite.Error
+    db = _tdb()?
+    sqlite.begin(db)?
+    when sqlite.begin(db)
+        Pass(_) => Pass("began twice")
+        Fail(e) => Pass(_kind(e))
+    end
+end
+
+rule _commit_alone() Text fails sqlite.Error
+    db = _tdb()?
+    when sqlite.commit(db)
+        Pass(_) => Pass("committed nothing")
+        Fail(e) => Pass(_kind(e))
+    end
+end
+
+rule _rollback_alone() Text fails sqlite.Error
+    db = _tdb()?
+    when sqlite.rollback(db)
+        Pass(_) => Pass("rolled back nothing")
+        Fail(e) => Pass(_kind(e))
+    end
+end
+
+// a constraint failure inside a transaction does not end it: the earlier rows can still be committed or rolled back
+rule _after_constraint() [Int] fails sqlite.Error
+    db = _tdb()?
+    sqlite.begin(db)?
+    _ = sqlite.exec(db, "INSERT INTO t(a, b) VALUES (1, 'a')", _none())?
+    _ = sqlite.exec(db, "INSERT INTO t(a, b) VALUES (1, 'dup')", _none())
+    still = 0
+    if sqlite.in_transaction(db)?
+        still = 1
+    end
+    sqlite.commit(db)?
+    Pass([still, _count(db)])
+end
+
+rule _savepoints() [Int] fails sqlite.Error
+    db = _tdb()?
+    sqlite.begin(db)?
+    _ = sqlite.exec(db, "INSERT INTO t(b) VALUES ('outer')", _none())?
+    _ = sqlite.exec(db, "SAVEPOINT inner_sp", _none())?
+    _ = sqlite.exec(db, "INSERT INTO t(b) VALUES ('inner')", _none())?
+    _ = sqlite.exec(db, "ROLLBACK TO inner_sp", _none())?
+    sqlite.commit(db)?
+    Pass([_count(db)])
+end
+
+>> _rolled_back() == Pass([3, 1])
+>> _committed() == Pass([2])
+>> _batch(false) == Pass([2])
+>> _batch(true) == Pass([0])
+>> _flags() == Pass([false, true, false])
+>> _begin_twice() == Pass("Sql")
+>> _commit_alone() == Pass("Sql")
+>> _rollback_alone() == Pass("Sql")
+>> _after_constraint() == Pass([1, 1])
+>> _savepoints() == Pass([1])
+
+// ---- last_insert_id, rows changed
+
+rule _ids() [Int] fails sqlite.Error
+    db = _tdb()?
+    first = sqlite.exec(db, "INSERT INTO t(b) VALUES ('a')", _none())?
+    id1 = sqlite.last_insert_id(db)?
+    _ = sqlite.exec(db, "INSERT INTO t(b) VALUES ('b')", _none())?
+    id2 = sqlite.last_insert_id(db)?
+    _ = sqlite.exec(db, "INSERT INTO t(a, b) VALUES (100, 'c')", _none())?
+    id3 = sqlite.last_insert_id(db)?
+    _ = sqlite.exec(db, "INSERT INTO t(b) VALUES ('d')", _none())?
+    id4 = sqlite.last_insert_id(db)?
+    Pass([first, id1, id2, id3, id4])
+end
+
+>> _ids() == Pass([1, 1, 2, 100, 101])
+
+rule _fresh_id() Int fails sqlite.Error
+    db = _tdb()?
+    id = sqlite.last_insert_id(db)?
+    Pass(id)
+end
+
+>> _fresh_id() == Pass(0)
+
+// a failed insert does not move the id; a DDL statement reports 0 changed even after an insert changed rows
+rule _ids_after_failure() [Int] fails sqlite.Error
+    db = _tdb()?
+    _ = sqlite.exec(db, "INSERT INTO t(a, b) VALUES (5, 'a')", _none())?
+    _ = sqlite.exec(db, "INSERT INTO t(a, b) VALUES (5, 'dup')", _none())
+    id = sqlite.last_insert_id(db)?
+    ddl = sqlite.exec(db, "CREATE TABLE other(x)", _none())?
+    sel = sqlite.exec(db, "SELECT * FROM t", _none())?
+    Pass([id, ddl, sel])
+end
+
+>> _ids_after_failure() == Pass([5, 0, 0])
+
+// ---- a closed database and a closed statement are `Closed`, never a crash
+
+rule _after_close() [Text] fails sqlite.Error
+    db = _tdb()?
+    sqlite.close(db)?
+    a = _try_in(db, "", "SELECT 1", _none())
+    b = "ok"
+    when sqlite.query(db, "SELECT 1", _none())
+        Pass(_) => b = "ok"
+        Fail(e) => b = _kind(e)
+    end
+    c = "ok"
+    when sqlite.last_insert_id(db)
+        Pass(_) => c = "ok"
+        Fail(e) => c = _kind(e)
+    end
+    d = "ok"
+    when sqlite.begin(db)
+        Pass(_) => d = "ok"
+        Fail(e) => d = _kind(e)
+    end
+    e1 = "ok"
+    when sqlite.in_transaction(db)
+        Pass(_) => e1 = "ok"
+        Fail(e) => e1 = _kind(e)
+    end
+    f = "ok"
+    when sqlite.script(db, "SELECT 1")
+        Pass(_) => f = "ok"
+        Fail(e) => f = _kind(e)
+    end
+    g = "ok"
+    when sqlite.timeout(db, 10)
+        Pass(_) => g = "ok"
+        Fail(e) => g = _kind(e)
+    end
+    Pass([a, b, c, d, e1, f, g])
+end
+
+>> _after_close() == Pass(["setup failed: Closed", "Closed", "Closed", "Closed", "Closed", "Closed", "Closed"])
+
+rule _close_twice() [Bool] fails sqlite.Error
+    db = _tdb()?
+    open1 = sqlite.is_open(db)
+    sqlite.close(db)?
+    sqlite.close(db)?
+    Pass([open1, sqlite.is_open(db)])
+end
+
+>> _close_twice() == Pass([true, false])
+
+// a copy of the handle is the same database: closing one closes both
+rule _shared() [Int] fails sqlite.Error
+    db = _tdb()?
+    other = db
+    _ = sqlite.exec(other, "INSERT INTO t(b) VALUES ('via other')", _none())?
+    here = _count(db)
+    sqlite.close(other)?
+    Pass([here, _count(db)])
+end
+
+>> _shared() == Pass([1, -1])
+
+// two memory databases do not see each other
+rule _private() [Int] fails sqlite.Error
+    a = _tdb()?
+    b = _tdb()?
+    _ = sqlite.exec(a, "INSERT INTO t(b) VALUES ('only in a')", _none())?
+    Pass([_count(a), _count(b)])
+end
+
+>> _private() == Pass([1, 0])
+
+// a transaction left open when the handle goes away is rolled back with it
+rule _dropped_in_transaction() Int fails sqlite.Error
+    db = _tdb()?
+    sqlite.begin(db)?
+    _ = sqlite.exec(db, "INSERT INTO t(b) VALUES ('x')", _none())?
+    sqlite.close(db)?
+    Pass(0)
+end
+
+>> _dropped_in_transaction() == Pass(0)
+
+// open on a fake file system: there are no files to open (sqlite.memory() is the fake)
+>> sqlite.open(fs.fake({}), "a.db").is_fail
+rule _open_fake_kind() Text
+    when sqlite.open(fs.fake({"x.txt": "x"}), "a.db")
+        Pass(_) => "opened"
+        Fail(e) => _kind(e)
+    end
+end
+
+>> _open_fake_kind() == "NoFiles"
+
+// ---- the shapes of a result
+
+rule _people() sqlite.Db fails sqlite.Error
+    db = sqlite.memory()?
+    sqlite.script(db, "CREATE TABLE p(id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INTEGER, score REAL, photo BLOB); INSERT INTO p VALUES (1, 'Ann', 31, 4.5, x'0102'), (2, 'Bob', NULL, NULL, NULL), (3, 'Éva', 28, 3.25, x'')")?
+    Pass(db)
+end
+
+rule _q(sql Text, params [sqlite.Value]) [{Text: sqlite.Value}] fails sqlite.Error
+    db = _people()?
+    sqlite.query(db, sql, params)
+end
+
+>> _q("SELECT id, name FROM p WHERE id = 1", _none()) == Pass([{"id": _i(1), "name": _s("Ann")}])
+>> _q("SELECT id FROM p WHERE id > ? ORDER BY id", [_i(1)]) == Pass([{"id": _i(2)}, {"id": _i(3)}])
+>> _q("SELECT id FROM p WHERE id > ? ORDER BY id DESC", [_i(0)]) == Pass([{"id": _i(3)}, {"id": _i(2)}, {"id": _i(1)}])
+>> _q("SELECT id FROM p WHERE 0", _none()) == Pass([])
+>> _q("SELECT age FROM p WHERE id = 2", _none()) == Pass([{"age": sqlite.Null}])
+>> _q("SELECT age, score, photo FROM p WHERE id = 2", _none()) == Pass([{"age": sqlite.Null, "score": sqlite.Null, "photo": sqlite.Null}])
+>> _q("SELECT score FROM p WHERE id = 1", _none()) == Pass([{"score": sqlite.Real(4.5)}])
+>> _q("SELECT photo FROM p WHERE id = 1", _none()) == Pass([{"photo": sqlite.Blob(Bytes([1, 2]).or(Bytes("")))}])
+>> _q("SELECT photo FROM p WHERE id = 3", _none()) == Pass([{"photo": sqlite.Blob(Bytes(""))}])
+>> _q("SELECT name FROM p WHERE id = 3", _none()) == Pass([{"name": _s("Éva")}])
+>> _q("SELECT name FROM p WHERE name = ?", [_s("Éva")]) == Pass([{"name": _s("Éva")}])
+>> _q("SELECT name FROM p WHERE name LIKE ?", [_s("a%")]) == Pass([{"name": _s("Ann")}])
+>> _q("SELECT name FROM p WHERE age IS NULL", _none()) == Pass([{"name": _s("Bob")}])
+>> _q("SELECT name FROM p WHERE age = ?", [sqlite.Null]) == Pass([])
+>> _q("SELECT count(*) AS n, max(age) AS oldest, avg(score) AS mean FROM p", _none()) == Pass([{"n": _i(3), "oldest": _i(31), "mean": sqlite.Real(3.875)}])
+>> _q("SELECT name AS who FROM p WHERE id = 1", _none()) == Pass([{"who": _s("Ann")}])
+>> _q("SELECT 1 AS a, 2 AS a", _none()) == Pass([{"a": _i(2)}])
+>> _q("SELECT name, length(name) AS n FROM p ORDER BY name", _none()) == Pass([{"name": _s("Ann"), "n": _i(3)}, {"name": _s("Bob"), "n": _i(3)}, {"name": _s("Éva"), "n": _i(3)}])
+>> _q("SELECT upper(name) AS u FROM p WHERE id = 3", _none()) == Pass([{"u": _s("ÉVA")}])
+>> _q("SELECT 'x' AS t, 1 AS i, 1.5 AS r, NULL AS n, x'ff' AS b", _none()) == Pass([{"t": _s("x"), "i": _i(1), "r": sqlite.Real(1.5), "n": sqlite.Null, "b": sqlite.Blob(Bytes([255]).or(Bytes("")))}])
+
+rule _one(sql Text, params [sqlite.Value]) Text fails sqlite.Error
+    db = _people()?
+    r = sqlite.query_one(db, sql, params)?
+    when r
+        Absent => Pass("none")
+        Hold(m) => Pass(Text(m["name"]))
+    end
+end
+
+>> _one("SELECT name FROM p WHERE id = ?", [_i(2)]) == Pass("Str(\"Bob\")")
+>> _one("SELECT name FROM p WHERE id = ?", [_i(99)]) == Pass("none")
+>> _one("SELECT name FROM p ORDER BY id DESC", _none()) == Pass("Str(\"Éva\")")
+
+rule _table_of(sql Text) Text fails sqlite.Error
+    db = _people()?
+    t = sqlite.query_table(db, sql, _none())?
+    Pass(f"{t.columns.join(",")} / {t.rows.len}")
+end
+
+>> _table_of("SELECT id, name, age FROM p") == Pass("id,name,age / 3")
+>> _table_of("SELECT a.id, b.id FROM p a JOIN p b ON a.id = b.id") == Pass("id,id / 3")
+>> _table_of("SELECT * FROM p WHERE 0") == Pass("id,name,age,score,photo / 0")
+>> _table_of("SELECT 1, 'two', 3.0") == Pass("1,'two',3.0 / 1")
+>> _table_of("PRAGMA user_version") == Pass("user_version / 1")
+>> _table_of("CREATE TABLE z(a)") == Pass(" / 0")
+
+// a statement that returns rows can be run with exec (the rows are dropped); RETURNING comes back through query
+rule _returning() [sqlite.Value] fails sqlite.Error
+    db = _tdb()?
+    rows = sqlite.query(db, "INSERT INTO t(b) VALUES (?), (?) RETURNING a", [_s("x"), _s("y")])?
+    Pass([rows[0]["a"], rows[1]["a"]])
+end
+
+>> _returning() == Pass([_i(1), _i(2)])
+
+// ---- script, timeout, hostile handles
+
+rule _script(sql Text) Text
+    when sqlite.memory()
+        Fail(e) => "open failed"
+        Pass(db) =>
+            when sqlite.script(db, sql)
+                Pass(_) => return "ok"
+                Fail(e) => return _kind(e)
+            end
+    end
+end
+
+>> _script("CREATE TABLE a(x); CREATE TABLE b(y); INSERT INTO a VALUES (1);") == "ok"
+>> _script("") == "ok"
+>> _script("   ") == "ok"
+>> _script("-- nothing\n") == "ok"
+>> _script(";;;") == "ok"
+>> _script("CREATE TABLE a(x); SELEC 1; CREATE TABLE b(y)") == "Sql"
+>> _script("CREATE TABLE a(x); INSERT INTO a VALUES (?)") == "Misuse"
+>> _script("CREATE TABLE a(x UNIQUE); INSERT INTO a VALUES (1); INSERT INTO a VALUES (1)") == "Constraint 2067"
+>> _script("ATTACH 'x.db' AS y") == "Denied"
+
+// a script stops at the first error, and what ran before it stays
+rule _script_partial() Int fails sqlite.Error
+    db = sqlite.memory()?
+    _ = sqlite.script(db, "CREATE TABLE a(x); INSERT INTO a VALUES (1); BOGUS; INSERT INTO a VALUES (2)")
+    t = sqlite.query_table(db, "SELECT count(*) FROM a", _none())?
+    Pass(sqlite.as_int(t.rows[0][0]).or(-1))
+end
+
+>> _script_partial() == Pass(1)
+
+rule _timeout(ms Int) Text
+    when sqlite.memory()
+        Fail(e) => "open failed"
+        Pass(db) =>
+            when sqlite.timeout(db, ms)
+                Pass(_) => return "ok"
+                Fail(e) => return _kind(e)
+            end
+    end
+end
+
+>> _timeout(0) == "ok"
+>> _timeout(250) == "ok"
+>> _timeout(3600000) == "ok"
+>> _timeout(-1) == "Misuse"
+>> _timeout(3600001) == "Misuse"
+
+// ---- many rows, many calls, huge values
+
+rule _many(n Int) [Int] fails sqlite.Error
+    db = _tdb()?
+    sqlite.begin(db)?
+    each i from 0..n
+        _ = sqlite.exec(db, "INSERT INTO t(a, b) VALUES (?, ?)", [_i(i), _s(f"row {i}")])?
+    end
+    sqlite.commit(db)?
+    rows = sqlite.query(db, "SELECT a, b FROM t ORDER BY a", _none())?
+    last = rows[rows.len - 1]
+    Pass([rows.len, sqlite.as_int(rows[0]["a"]).or(-1), sqlite.as_int(last["a"]).or(-1), sqlite.as_text(last["b"]).or("?").len])
+end
+
+>> _many(1) == Pass([1, 0, 0, 5])
+>> _many(1000) == Pass([1000, 0, 999, 7])
+>> _many(5000) == Pass([5000, 0, 4999, 8])
+
+// one statement makes 100000 rows and sums them; the result crosses the boundary as one Int
+rule _big_sum() Int fails sqlite.Error
+    db = sqlite.memory()?
+    t = sqlite.query_table(db, "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 100000) SELECT sum(x) FROM n", _none())?
+    Pass(sqlite.as_int(t.rows[0][0]).or(-1))
+end
+
+>> _big_sum() == Pass(5000050000)
+
+// 20000 rows come back in order from one query
+rule _wide() [Int] fails sqlite.Error
+    db = sqlite.memory()?
+    rows = sqlite.query(db, "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 20000) SELECT x, x * 2 AS y FROM n", _none())?
+    Pass([rows.len, sqlite.as_int(rows[0]["y"]).or(-1), sqlite.as_int(rows[19999]["y"]).or(-1)])
+end
+
+>> _wide() == Pass([20000, 2, 40000])
+
+// statements are finished with the call: 3000 queries on one database leave nothing open
+rule _repeat() Int fails sqlite.Error
+    db = _tdb()?
+    total = 0
+    each i from 0..3000
+        r = sqlite.query_one(db, "SELECT ? + 1 AS v", [_i(i)])?
+        when r
+            Hold(m) => total += sqlite.as_int(m["v"]).or(0)
+            Absent => total += 0
+        end
+    end
+    sqlite.close(db)?
+    Pass(total)
+end
+
+>> _repeat() == Pass(4501500)
+
+// a failing statement does not leak: 500 failures, then the database still works
+rule _repeat_failures() Int fails sqlite.Error
+    db = _tdb()?
+    each i from 0..500
+        _ = sqlite.exec(db, "INSERT INTO nosuch VALUES (?)", [_i(i)])
+        _ = sqlite.exec(db, "INSERT INTO t(a, b) VALUES (1, 'x')", _none())
+    end
+    Pass(_count(db))
+end
+
+>> _repeat_failures() == Pass(1)
+
+// 4 MB of text and of bytes go in and come back unchanged
+rule _huge_text() [Int] fails sqlite.Error
+    db = sqlite.memory()?
+    r = sqlite.query_one(db, "SELECT replace(hex(zeroblob(2000000)), '00', 'ab') AS s", _none())?
+    s = ""
+    when r
+        Hold(m) => s = sqlite.as_text(m["s"]).or("")
+        Absent => s = ""
+    end
+    sqlite.script(db, "CREATE TABLE h(v TEXT)")?
+    _ = sqlite.exec(db, "INSERT INTO h VALUES (?)", [_s(s)])?
+    back = sqlite.query_one(db, "SELECT v, length(v) AS n FROM h", _none())?
+    same = 0
+    n = 0
+    when back
+        Hold(m) =>
+            if sqlite.as_text(m["v"]).or("") == s
+                same = 1
+            end
+            n = sqlite.as_int(m["n"]).or(-1)
+        Absent => same = -1
+    end
+    Pass([s.len, same, n])
+end
+
+>> _huge_text() == Pass([4000000, 1, 4000000])
+
+rule _huge_blob() [Int] fails sqlite.Error
+    db = sqlite.memory()?
+    r = sqlite.query_one(db, "SELECT zeroblob(4000000) AS b", _none())?
+    b = Bytes("")
+    when r
+        Hold(m) => b = sqlite.as_bytes(m["b"]).or(Bytes(""))
+        Absent => b = Bytes("")
+    end
+    sqlite.script(db, "CREATE TABLE h(v BLOB)")?
+    _ = sqlite.exec(db, "INSERT INTO h VALUES (?)", [sqlite.Blob(b)])?
+    back = sqlite.query_one(db, "SELECT v, length(v) AS n FROM h", _none())?
+    same = 0
+    n = 0
+    when back
+        Hold(m) =>
+            if sqlite.as_bytes(m["v"]).or(Bytes("x")) == b
+                same = 1
+            end
+            n = sqlite.as_int(m["n"]).or(-1)
+        Absent => same = -1
+    end
+    Pass([b.len, same, n])
+end
+
+>> _huge_blob() == Pass([4000000, 1, 4000000])
+
+// 100000 times two three-byte letters: length counts characters (200000), the cast to a blob counts bytes (600000), and Text.len counts characters (200000)
+rule _unicode_lengths() [Int] fails sqlite.Error
+    db = sqlite.memory()?
+    r = sqlite.query_one(db, "SELECT replace(hex(zeroblob(100000)), '00', char(26085, 26412)) AS s", _none())?
+    s = ""
+    when r
+        Hold(m) => s = sqlite.as_text(m["s"]).or("")
+        Absent => s = ""
+    end
+    t = sqlite.query_table(db, "SELECT length(?), length(CAST(? AS BLOB))", [_s(s), _s(s)])?
+    Pass([sqlite.as_int(t.rows[0][0]).or(-1), sqlite.as_int(t.rows[0][1]).or(-1), s.len])
+end
+
+>> _unicode_lengths() == Pass([200000, 600000, 200000])
+
+// a very long statement and a very long parameter list
+rule _many_params(n Int) Int fails sqlite.Error
+    db = sqlite.memory()?
+    marks = [Text]()
+    vals = [sqlite.Value]()
+    each i from 0..n
+        marks.add("(?)")
+        vals.add(_i(i))
+    end
+    sql = "SELECT count(*) FROM (VALUES " + marks.join(", ") + ")"
+    t = sqlite.query_table(db, sql, vals)?
+    Pass(sqlite.as_int(t.rows[0][0]).or(-1))
+end
+
+>> _many_params(100) == Pass(100)
+>> _many_params(999) == Pass(999)
+>> _many_params(32766) == Pass(32766)
+>> _many_params(33000).is_fail
+
+// ---- text order and unicode
+
+rule _sorted(words [Text]) [Text] fails sqlite.Error
+    db = sqlite.memory()?
+    sqlite.script(db, "CREATE TABLE w(x TEXT)")?
+    each w from words
+        _ = sqlite.exec(db, "INSERT INTO w VALUES (?)", [_s(w)])?
+    end
+    rows = sqlite.query(db, "SELECT x FROM w ORDER BY x", _none())?
+    out = [Text]()
+    each r from rows
+        out.add(sqlite.as_text(r["x"]).or("?"))
+    end
+    Pass(out)
+end
+
+// SQLite's default order is by bytes, so a capital before a small letter and an accent after z
+>> _sorted(["b", "a", "B", "A"]) == Pass(["A", "B", "a", "b"])
+>> _sorted(["z", "é", "e", "f"]) == Pass(["e", "f", "z", "é"])
+>> _sorted(["日", "a", "😀", "é"]) == Pass(["a", "é", "日", "😀"])
+>> _sorted(["10", "9", "100"]) == Pass(["10", "100", "9"])
+
+rule _like(pat Text, text Text) Int fails sqlite.Error
+    db = sqlite.memory()?
+    t = sqlite.query_table(db, "SELECT ? LIKE ?", [_s(text), _s(pat)])?
+    Pass(sqlite.as_int(t.rows[0][0]).or(-1))
+end
+
+// LIKE ignores the case of ASCII letters only
+>> _like("h%", "Hello") == Pass(1)
+>> _like("é%", "École") == Pass(0)
+>> _like("%日%", "今日は") == Pass(1)
+>> _like("_", "😀") == Pass(1)

@@ -978,6 +978,7 @@ static int g_drop_depth = 0;
 static HuaVal* g_drop_q = NULL;
 static size_t g_drop_q_len = 0, g_drop_q_cap = 0;
 
+static void ns_release_world(int64_t world);   /* defined with the net code below */
 void hua_drop(HuaVal v) {
     if (v.flags & HUA_IMMORTAL) return;
     switch (v.tag) { case HUA_NOTHING: case HUA_INT: case HUA_FLOAT: case HUA_BOOL: return; default: break; }
@@ -1072,6 +1073,8 @@ static void drop_one(HuaVal v) {
         case HUA_CAP: {
             HuaCap* c = v.as.cap;
             if (c && c->rc > 0 && --c->rc == 0) {
+                if (c->kind == CAP_NET && c->is_fake) ns_release_world(c->world);   /* a fake network's sockets go with it */
+                if (c->kind == CAP_PLUGIN && c->close_fn && c->ptr) c->close_fn(c->ptr);   /* a native handle: its plugin frees it, once */
                 xfree(c->root_dir);
                 drop_cap_box(c->fake_files);
                 drop_cap_box(c->fake_printed);
@@ -6135,9 +6138,9 @@ static uint32_t* g_px_fbs[PX_MAXWIN + 1];   /* fake pixel buffers parked while t
 #endif
 #ifdef _WIN32
 static void px_real_select(int from, int to);
+#endif
 static bool px_real_win_open(int slot, int id, HuaVal title, int64_t w, int64_t h);
 static void px_real_win_close(int slot);
-#endif
 
 static int px_wslot(int id) {
     if (id <= 0) return -1;
@@ -6178,12 +6181,8 @@ HuaVal hua_ui_win_open(HuaVal title, int64_t w, int64_t h) {
         g_px_wslot[slot] = g_px_wid_next++;
         return hua_int(g_px_wslot[slot]);
     }
-#ifdef _WIN32
     int id = g_px_wid_next;
     if (px_real_win_open(slot, id, title, w, h)) { g_px_wid_next++; g_px_wslot[slot] = id; return hua_int(id); }
-#else
-    (void)title;
-#endif
     return hua_int(0);
 }
 
@@ -6191,9 +6190,7 @@ void hua_ui_win_close(int64_t id64) {
     int id = (int)id64, slot = px_wslot(id);
     if (slot < 0) return;
     if (g_px_tgt == id) px_target_select(0);
-#ifdef _WIN32
     if (!g_px_fake) px_real_win_close(slot);
-#endif
 #ifndef HUA_NO_FONT
     free(g_px_fbs[slot + 1]);
     g_px_fbs[slot + 1] = NULL;
@@ -7158,47 +7155,1565 @@ HuaVal hua_ui_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized) 
     if (maximized) g_px_max = true;
     return hua_bool(true);
 }
+
+/* ui.draw_image(x, y, w, h, pixels): w * h pixels of 4 bytes (red, green, blue, alpha), rows from the top, alpha 0 = clear.
+   A buffer shorter than w * h * 4 draws nothing. On the fake window the picture lands in the buffer ui.fake_pixel reads.
+   UNTESTED-WIN: a pixel that is not opaque is mixed with what the window shows there (read back with GetPixel). */
+void hua_ui_draw_image(int64_t x, int64_t y, int64_t w, int64_t h, HuaVal pixels) {
+    if (pixels.tag != HUA_BYTES || w <= 0 || h <= 0 || w > 16384 || h > 16384) return;
+    if ((int64_t)w * h * 4 > pixels.as.y->len) return;
+    const unsigned char* d = pixels.as.y->data;
+    if (g_px_fake) {
+#ifndef HUA_NO_FONT
+        if (!g_px_fb) g_px_fb = (uint32_t*)calloc((size_t)PX_FAKE_W * PX_FAKE_H, sizeof(uint32_t));
+        if (!g_px_fb) return;
+        for (int64_t row = 0; row < h; row++) {
+            int64_t yy = y + row;
+            if (yy < 0 || yy >= PX_FAKE_H) continue;
+            for (int64_t col = 0; col < w; col++) {
+                int64_t xx = x + col;
+                if (xx < 0 || xx >= PX_FAKE_W) continue;
+                const unsigned char* q = d + ((size_t)row * (size_t)w + (size_t)col) * 4;
+                if (q[3] == 0) continue;
+                uint32_t cur = g_px_fb[yy * PX_FAKE_W + xx];
+                uint32_t v = ((uint32_t)q[0] << 16) | ((uint32_t)q[1] << 8) | q[2];
+                if (q[3] < 255 && (cur & 0x1000000u)) {
+                    int dr = (cur >> 16) & 255, dg = (cur >> 8) & 255, db = cur & 255, a = q[3];
+                    v = ((uint32_t)((q[0] * a + dr * (255 - a) + 127) / 255) << 16) | ((uint32_t)((q[1] * a + dg * (255 - a) + 127) / 255) << 8) | (uint32_t)((q[2] * a + db * (255 - a) + 127) / 255);
+                }
+                g_px_fb[yy * PX_FAKE_W + xx] = v | 0x1000000u;
+            }
+        }
+#endif
+        return;
+    }
+    if (!g_ui_memdc) return;
+    uint32_t* buf = (uint32_t*)xmalloc((size_t)w * (size_t)h * sizeof(uint32_t));
+    for (int64_t row = 0; row < h; row++) {
+        for (int64_t col = 0; col < w; col++) {
+            const unsigned char* q = d + ((size_t)row * (size_t)w + (size_t)col) * 4;
+            uint32_t v = ((uint32_t)q[0] << 16) | ((uint32_t)q[1] << 8) | q[2];
+            if (q[3] < 255) {
+                COLORREF cur = GetPixel(g_ui_memdc, (int)(x + col), (int)(y + row));
+                if (cur == CLR_INVALID) cur = 0;
+                int dr = GetRValue(cur), dg = GetGValue(cur), db = GetBValue(cur), a = q[3];
+                v = ((uint32_t)((q[0] * a + dr * (255 - a) + 127) / 255) << 16) | ((uint32_t)((q[1] * a + dg * (255 - a) + 127) / 255) << 8) | (uint32_t)((q[2] * a + db * (255 - a) + 127) / 255);
+            }
+            buf[(size_t)row * (size_t)w + (size_t)col] = v;
+        }
+    }
+    BITMAPINFO bi;
+    memset(&bi, 0, sizeof(bi));
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = (LONG)w;
+    bi.bmiHeader.biHeight = -(LONG)h;           /* top-down */
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    SetDIBitsToDevice(g_ui_memdc, (int)x, (int)y, (DWORD)w, (DWORD)h, 0, 0, 0, (UINT)h, buf, &bi, DIB_RGB_COLORS);
+    xfree(buf);
+}
 #else
-HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) { (void)title; (void)w; (void)h; return hua_bool(false); }
+/* ---------------------------------------------------------------- real windows on Linux (X11) and macOS (Cocoa)
+   Windows draws with GDI; here every window has a software surface (0x00RRGGBB, one uint32 per pixel) that the paint
+   calls draw into and ui.present pushes to the window, so the picture is the same on every system. The events, the
+   throttled pointer moves, double-clicks, the paste chunks and the key names are shared with Windows (the same
+   hua_px_* helpers); only the backend differs: X11 through libX11 loaded with dlopen at run time (a machine without it
+   gets ui.open == false and a reason on stderr, never a link failure; Wayland desktops work through XWayland), Cocoa
+   through the Objective-C runtime, AppKit and CoreGraphics, also loaded at run time (no -framework flags). */
+typedef struct {
+    bool open;
+    uint32_t* px;                 /* cw * ch pixels, the window uses the top-left w * h */
+    int w, h, cw, ch;
+    uint32_t bg;                  /* the last ui.clear colour: fills what a resize exposes */
+    PxMove mv;
+    PxClick dc;
+    unsigned long xwin;           /* X11: the window */
+    void* xgc;                    /* X11: its graphics context */
+    void* nat;                    /* Cocoa: the NSWindow */
+} SwWin;
+static SwWin g_sw[PX_MAXWIN + 1];     /* 0 = the main window, slot + 1 = a second window */
+static int g_sw_resizable = 0;
+static int g_sw_mods = 0;             /* modifier keys of the native event handled last */
+static char g_sw_err[300];
+static int64_t g_sw_norm[4];
+static bool g_sw_have = false, g_sw_max = false;
+
+static int64_t sw_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000 + 1;
+}
+
+/* the backend (X11 or Cocoa), below */
+static bool be_start(void);
+static bool be_create(int idx, const char* title, int w, int h);
+static void be_destroy(int idx);
+static void be_present(int idx);
+static void be_pump(int wait_ms);
+static bool be_clip_set(const char* utf8);
+static char* be_clip_get(void);
+static int64_t be_screens(int64_t* out, int64_t cap);
+static bool be_geometry(int64_t out[5]);      /* the outer rectangle in screen pixels and maximized (0 or 1) of the main window */
+static bool be_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized);
+static int be_scale(void);                    /* percent: 100 = 96 dpi */
+
+static void sw_fill(SwWin* s, int x0, int y0, int x1, int y1, uint32_t c) {
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > s->w) x1 = s->w;
+    if (y1 > s->h) y1 = s->h;
+    for (int y = y0; y < y1; y++) {
+        uint32_t* row = s->px + (size_t)y * s->cw;
+        for (int x = x0; x < x1; x++) row[x] = c;
+    }
+}
+
+static bool sw_surface(SwWin* s, int w, int h) {
+    s->px = (uint32_t*)calloc((size_t)w * (size_t)h, sizeof(uint32_t));
+    if (!s->px) return false;
+    s->w = s->cw = w; s->h = s->ch = h;
+    sw_fill(s, 0, 0, w, h, s->bg);
+    return true;
+}
+
+/* the surface follows the window size like on Windows: the picture is kept, the buffer only grows (with slack), and
+   what a resize exposes is painted in the last clear colour */
+static void sw_set_size(SwWin* s, int nw, int nh) {
+    int ow = s->w, oh = s->h;
+    if (nw > s->cw || nh > s->ch) {
+        int cw = nw > s->cw ? nw + 128 : s->cw, ch = nh > s->ch ? nh + 128 : s->ch;
+        uint32_t* np = (uint32_t*)malloc((size_t)cw * (size_t)ch * sizeof(uint32_t));
+        if (!np) return;
+        for (size_t i = 0; i < (size_t)cw * (size_t)ch; i++) np[i] = s->bg;
+        int cwid = ow < cw ? ow : cw, chgt = oh < ch ? oh : ch;
+        for (int y = 0; y < chgt; y++) memcpy(np + (size_t)y * cw, s->px + (size_t)y * s->cw, (size_t)cwid * sizeof(uint32_t));
+        free(s->px);
+        s->px = np; s->cw = cw; s->ch = ch;
+        s->w = nw; s->h = nh;
+        return;
+    }
+    s->w = nw; s->h = nh;
+    if (nw > ow) sw_fill(s, ow, 0, nw, nh, s->bg);
+    if (nh > oh) sw_fill(s, 0, oh, nw, nh, s->bg);
+}
+
+/* the window the paint calls draw into, NULL when it is gone */
+static SwWin* sw_cur(void) {
+    int idx = 0;
+    if (g_px_tgt) { idx = px_wslot(g_px_tgt) + 1; if (idx <= 0) return NULL; }
+    return g_sw[idx].open ? &g_sw[idx] : NULL;
+}
+
+/* ---- events from the backends (the same texts as the Windows window procedures send) */
+static void sw_push(int idx, const char* ev, int mods) {
+    if (idx <= 0) { hua_px_event_push_m(ev, mods); return; }
+    char b[PX_EV_LEN];
+    snprintf(b, sizeof(b), "w%d:%.900s", g_px_wslot[idx - 1], ev);
+    hua_px_event_push_m(b, mods);
+}
+
+static void sw_flush_move(int idx, int mods) {
+    char b[64];
+    if (hua_px_move_flush(&g_sw[idx].mv, 0, 1, b, sizeof(b))) sw_push(idx, b, mods);
+}
+
+static void sw_ev_move(int idx, int x, int y, bool down, int mods) {
+    char b[64];
+    if (hua_px_move_note(&g_sw[idx].mv, x, y, down, sw_now_ms(), b, sizeof(b))) sw_push(idx, b, mods);
+}
+
+static void sw_ev_leave(int idx, int mods) {
+    sw_flush_move(idx, mods);
+    hua_px_move_reset(&g_sw[idx].mv);
+    sw_push(idx, "leave", mods);
+}
+
+/* btn 1 = left, 3 = right */
+static void sw_ev_press(int idx, int btn, int x, int y, int mods) {
+    char b[64];
+    sw_flush_move(idx, mods);
+    if (btn == 3) {
+        snprintf(b, sizeof(b), "rclick:%d,%d", x, y);
+        sw_push(idx, b, mods);
+        return;
+    }
+    snprintf(b, sizeof(b), "click:%d,%d", x, y);
+    sw_push(idx, b, mods);
+    if (hua_px_dclick_note(&g_sw[idx].dc, x, y, sw_now_ms(), 500, 2, 2)) {
+        snprintf(b, sizeof(b), "dclick:%d,%d", x, y);
+        sw_push(idx, b, mods);
+    }
+}
+
+static void sw_ev_release(int idx, int x, int y, int mods) {
+    char b[64];
+    sw_flush_move(idx, mods);
+    snprintf(b, sizeof(b), "up:%d,%d", x, y);
+    sw_push(idx, b, mods);
+}
+
+/* dir > 0 = the wheel turned up (scroll:-1 like Windows), dir < 0 = down */
+static void sw_ev_wheel(int idx, int dir, int mods) {
+    char b[32];
+    snprintf(b, sizeof(b), "scroll:%d", -dir);
+    sw_push(idx, b, mods);
+}
+
+/* Clipboard text goes out as one or more "paste:<utf8>" events of at most 200 bytes each, cut at character boundaries */
+static void sw_push_paste(int idx, const char* u, int mods) {
+    size_t len = strlen(u), pos = 0;
+    while (pos < len) {
+        size_t take = (len - pos > 200) ? 200 : (len - pos);
+        while (take > 0 && pos + take < len && (((unsigned char)u[pos + take]) & 0xC0) == 0x80) take--;
+        if (take == 0) break;
+        char ev[256];
+        memcpy(ev, "paste:", 6);
+        memcpy(ev + 6, u + pos, take);
+        ev[6 + take] = 0;
+        sw_push(idx, ev, mods);
+        pos += take;
+    }
+}
+
+/* name: TAB BACKSPACE DELETE UP DOWN HOME END PGUP PGDN SPACE ENTER RIGHT LEFT ESC, or one lower-case letter or digit */
+static void sw_ev_key(int idx, const char* name, int mods) {
+    char b[64];
+    bool ctrl = (mods & 2) != 0, shift = (mods & 1) != 0;
+    bool one = name[0] && !name[1];
+    if (idx == 0 && ctrl && one && name[0] == 'v') {
+        char* t = be_clip_get();
+        if (t) { sw_push_paste(idx, t, mods); free(t); }
+        return;
+    }
+    if (ctrl && one && strchr("acxzy", name[0])) snprintf(b, sizeof(b), "key:CTRL_%c", name[0] - 32);
+    else if (!strcmp(name, "TAB")) snprintf(b, sizeof(b), shift ? "key:SHIFT_TAB" : "key:TAB");
+    else if (!strcmp(name, "ENTER")) hua_px_enter_event(shift, ctrl, b, sizeof(b));
+    else snprintf(b, sizeof(b), "key:%s", name);
+    sw_push(idx, b, mods);
+}
+
+static void sw_ev_text(int idx, const char* u8, int mods) {
+    char b[48];
+    if (idx != 0) return;           /* like Windows, only the main window takes typed text */
+    snprintf(b, sizeof(b), "text:%s", u8);
+    sw_push(idx, b, mods);
+}
+
+static void sw_blit_window(int idx) { if (g_sw[idx].open) be_present(idx); }
+
+static void sw_ev_resized(int idx, int nw, int nh, int mods) {
+    SwWin* s = &g_sw[idx];
+    char pre[24], ev[64];
+    if (!s->open || nw <= 0 || nh <= 0 || (nw == s->w && nh == s->h)) return;
+    sw_set_size(s, nw, nh);
+    sw_blit_window(idx);
+    if (idx == 0) { snprintf(pre, sizeof(pre), "resize:"); snprintf(ev, sizeof(ev), "resize:%d,%d", nw, nh); }
+    else { snprintf(pre, sizeof(pre), "w%d:resize:", g_px_wslot[idx - 1]); snprintf(ev, sizeof(ev), "w%d:resize:%d,%d", g_px_wslot[idx - 1], nw, nh); }
+    hua_px_event_put_latest(pre, ev, mods);   /* only the newest size is worth a redraw */
+}
+
+static void sw_note_geometry(const int64_t g[5]) {
+    if (g[4]) { g_sw_max = true; return; }
+    for (int i = 0; i < 4; i++) g_sw_norm[i] = g[i];
+    g_sw_have = true;
+    g_sw_max = false;
+}
+
+static void sw_free_win(int idx) {
+    SwWin* s = &g_sw[idx];
+    free(s->px);
+    memset(s, 0, sizeof(*s));
+}
+
+/* closing the main window closes every second window with it; the geometry stays known */
+static void sw_close_main(bool push_quit) {
+    int64_t g[5];
+    if (!g_sw[0].open) return;
+    if (be_geometry(g)) sw_note_geometry(g);
+    px_target_select(0);
+    for (int i = 1; i <= PX_MAXWIN; i++) {
+        if (g_sw[i].open) { be_destroy(i); sw_free_win(i); }
+        g_px_wslot[i - 1] = 0;
+    }
+    be_destroy(0);
+    sw_free_win(0);
+    if (push_quit) hua_px_event_push_m("quit", g_sw_mods);
+}
+
+/* the user closed a second window: "w<id>:close", then its id is gone */
+static void sw_close_second(int idx) {
+    sw_push(idx, "close", g_sw_mods);
+    if (g_px_tgt == g_px_wslot[idx - 1]) px_target_select(0);
+    g_px_wslot[idx - 1] = 0;
+    be_destroy(idx);
+    sw_free_win(idx);
+}
+
+static bool px_real_win_open(int slot, int id, HuaVal title, int64_t w, int64_t h) {
+    (void)id;
+    SwWin* s = &g_sw[slot + 1];
+    if (!g_sw[0].open || s->open) return false;   /* a second window needs the main one */
+    memset(s, 0, sizeof(*s));
+    s->bg = 0x202020;
+    if (!sw_surface(s, (int)w, (int)h)) return false;
+    if (!be_create(slot + 1, title.tag == HUA_TEXT && title.as.t ? title.as.t : "Hooah", (int)w, (int)h)) { free(s->px); memset(s, 0, sizeof(*s)); return false; }
+    s->open = true;
+    return true;
+}
+
+static void px_real_win_close(int slot) {
+    if (!g_sw[slot + 1].open) return;
+    be_destroy(slot + 1);
+    sw_free_win(slot + 1);
+}
+
+/* ---- the window calls */
+void hua_ui_resizable(void) { g_sw_resizable = 1; }
+
+HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
+    if (g_px_fake) return hua_bool(false);          /* the fake window never opens a real one */
+    if (w < 1 || h < 1 || w > 16384 || h > 16384) return hua_bool(false);
+    if (g_sw[0].open) return hua_bool(false);
+    if (!be_start()) {
+        fprintf(stderr, "hua: ui window not opened: %s\n", g_sw_err[0] ? g_sw_err : "no window system is available");
+        return hua_bool(false);
+    }
+    g_px_head = g_px_tail = 0;
+    g_px_cur_mods = 0;
+    g_sw_mods = 0;
+    g_sw_have = false;
+    g_sw_max = false;
+    SwWin* s = &g_sw[0];
+    memset(s, 0, sizeof(*s));
+    s->bg = 0x202020;
+    if (!sw_surface(s, (int)w, (int)h)) return hua_bool(false);
+    if (!be_create(0, title.tag == HUA_TEXT && title.as.t ? title.as.t : "Hooah", (int)w, (int)h)) {
+        free(s->px);
+        memset(s, 0, sizeof(*s));
+        fprintf(stderr, "hua: ui window not opened: %s\n", g_sw_err[0] ? g_sw_err : "the window system refused the window");
+        return hua_bool(false);
+    }
+    s->open = true;
+    if (g_sw_resizable) {
+        char buf[32];
+        snprintf(buf, sizeof(buf), "scale:%d", be_scale());
+        hua_px_event_push_m(buf, 0);
+    }
+    return hua_bool(true);
+}
+
 static HuaVal px_fake_step(void) {
     char ev[PX_EV_LEN];
     if (hua_px_event_pop(ev, sizeof(ev))) return hua_text(ev);
     return hua_text("");
 }
-HuaVal hua_ui_step(int64_t timeout_ms) { (void)timeout_ms; if (g_px_fake) return px_fake_step(); return hua_text("quit"); }
-void hua_ui_clear(int64_t hex) { (void)hex; }
-void hua_ui_rect(int64_t x, int64_t y, int64_t w, int64_t h, int64_t hex) { (void)x;(void)y;(void)w;(void)h;(void)hex; }
-void hua_ui_box(int64_t x, int64_t y, int64_t w, int64_t h, int64_t r, int64_t hex) { (void)x;(void)y;(void)w;(void)h;(void)r;(void)hex; }
-void hua_ui_text(int64_t x, int64_t y, int64_t w, int64_t size, int64_t hex, HuaVal txt) { (void)x;(void)y;(void)w;(void)size;(void)hex;(void)txt; }
-void hua_ui_glyph(int64_t x, int64_t y, int64_t scale, int64_t hex, HuaVal rows) { (void)x;(void)y;(void)scale;(void)hex;(void)rows; }
-void hua_ui_resizable(void) {}
-void hua_ui_present(void) {}
+
+HuaVal hua_ui_step(int64_t timeout_ms) {
+    if (g_px_fake) return px_fake_step();
+    if (g_sw[0].open) be_pump(0);
+    if (hua_px_event_count() == 0 && timeout_ms > 0 && g_sw[0].open) be_pump(timeout_ms > 50 ? 50 : (int)timeout_ms);
+    if (!g_sw[0].open && hua_px_event_count() == 0) return hua_text("quit");
+    char ev[PX_EV_LEN];
+    int64_t now = sw_now_ms();
+    for (int i = 0; i <= PX_MAXWIN; i++) {
+        if (g_sw[i].open && hua_px_event_count() == 0 && hua_px_move_flush(&g_sw[i].mv, now, 0, ev, sizeof(ev))) sw_push(i, ev, g_sw_mods);
+    }
+    if (hua_px_event_pop(ev, sizeof(ev))) return hua_text(ev);
+    if (hua_ui_tick_poll(hua_clock_now_ms(hua_nothing()), 1)) return hua_text("tick");
+    return hua_text("");
+}
+
+void hua_ui_clear(int64_t hex) {
+    SwWin* s = sw_cur();
+    if (!s) return;
+    s->bg = (uint32_t)(hex & 0xFFFFFF);
+    sw_fill(s, 0, 0, s->w, s->h, s->bg);
+}
+
+void hua_ui_rect(int64_t x, int64_t y, int64_t w, int64_t h, int64_t hex) {
+    SwWin* s = sw_cur();
+    if (!s || w <= 0 || h <= 0) return;
+    int64_t x1 = x + w, y1 = y + h;
+    if (x < -1000000) x = -1000000;
+    if (y < -1000000) y = -1000000;
+    if (x1 > 1000000) x1 = 1000000;
+    if (y1 > 1000000) y1 = 1000000;
+    sw_fill(s, (int)x, (int)y, (int)x1, (int)y1, (uint32_t)(hex & 0xFFFFFF));
+}
+
+/* a filled rounded rectangle; r is the corner ellipse's width and height (as Windows RoundRect takes it), so the radius is r / 2 */
+void hua_ui_box(int64_t x, int64_t y, int64_t w, int64_t h, int64_t r, int64_t hex) {
+    SwWin* s = sw_cur();
+    if (!s || w <= 0 || h <= 0 || w > 100000 || h > 100000 || x < -100000 || y < -100000 || x > 100000 || y > 100000) return;
+    double rad = (double)r / 2.0;
+    if (rad > (double)w / 2.0) rad = (double)w / 2.0;
+    if (rad > (double)h / 2.0) rad = (double)h / 2.0;
+    if (rad < 0) rad = 0;
+    uint32_t c = (uint32_t)(hex & 0xFFFFFF);
+    for (int64_t row = 0; row < h; row++) {
+        double dy = 0;
+        if ((double)row + 0.5 < rad) dy = rad - ((double)row + 0.5);
+        else if ((double)(h - row) - 0.5 < rad) dy = rad - ((double)(h - row) - 0.5);
+        int64_t inset = 0;
+        if (dy > 0) inset = (int64_t)floor(rad - sqrt(rad * rad - dy * dy) + 0.5);
+        sw_fill(s, (int)(x + inset), (int)(y + row), (int)(x + w - inset), (int)(y + row + 1), c);
+    }
+}
+
+#ifndef HUA_NO_FONT
+/* glyph coverage c (0..255) of colour (fr, fg, fb) over the pixel: the same rounding as ui.draw_text */
+static uint32_t sw_mix(uint32_t cur, int fr, int fg, int fb, int c) {
+    int cr = (cur >> 16) & 255, cg = (cur >> 8) & 255, cb = cur & 255;
+    cr += ((fr - cr) * c + (fr >= cr ? 127 : -127)) / 255;
+    cg += ((fg - cg) * c + (fg >= cg ? 127 : -127)) / 255;
+    cb += ((fb - cb) * c + (fb >= cb ? 127 : -127)) / 255;
+    return ((uint32_t)cr << 16) | ((uint32_t)cg << 8) | (uint32_t)cb;
+}
+
+/* ascent and line height in pixels, as ui.font_metrics gives them, without building a list */
+static void sw_metrics(int px, bool bold, int* asc, int* lh) {
+    stbtt_fontinfo* f = ft_get(bold);
+    *asc = 0; *lh = 0;
+    if (!f) return;
+    float scale = stbtt_ScaleForMappingEmToPixels(f, (float)px);
+    int a = 0, d = 0, g = 0;
+    stbtt_GetFontVMetrics(f, &a, &d, &g);
+    int as = (int)ceilf(scale * (float)a), de = (int)ceilf(scale * (float)(-d)), gap = (int)floorf(scale * (float)g + 0.5f);
+    *asc = as;
+    *lh = as + de + gap;
+}
+
+/* one line of text with a transparent background; (x, y) is its top-left */
+static void sw_text_line(SwWin* s, int64_t x, int64_t y, int px, bool bold, uint32_t fg, const char* str) {
+    stbtt_fontinfo* f = ft_get(bold);
+    if (!f || !*str) return;
+    int* gid = (int*)xmalloc(sizeof(int) * FT_MAXG);
+    int* gx = (int*)xmalloc(sizeof(int) * FT_MAXG);
+    int w = 0;
+    int n = ft_layout(str, bold, px, gid, gx, &w);
+    int asc = 0, lhx = 0;
+    sw_metrics(px, bold, &asc, &lhx);
+    float scale = stbtt_ScaleForMappingEmToPixels(f, (float)px);
+    int fr = (fg >> 16) & 255, fgg = (fg >> 8) & 255, fb = fg & 255;
+    for (int i = 0; i < n; i++) {
+        FtGlyph* g = ft_glyph(bold, px, gid[i], scale);
+        if (!g || !g->bmp) continue;
+        for (int row = 0; row < g->h; row++) {
+            int64_t yy = y + asc + g->yoff + row;
+            if (yy < 0 || yy >= s->h) continue;
+            for (int col = 0; col < g->w; col++) {
+                int64_t xx = x + gx[i] + g->xoff + col;
+                if (xx < 0 || xx >= s->w) continue;
+                int c = g->bmp[row * g->w + col];
+                if (!c) continue;
+                uint32_t* p = &s->px[(size_t)yy * s->cw + (size_t)xx];
+                *p = sw_mix(*p, fr, fgg, fb, c);
+            }
+        }
+    }
+    xfree(gid); xfree(gx);
+}
+
+/* how many bytes of str fit in maxw pixels (at least one character, never more than the line) */
+static size_t sw_fit_bytes(const char* str, int px, bool bold, int maxw) {
+    int gid[FT_MAXG], gx[FT_MAXG], w;
+    int n = ft_layout(str, bold, px, gid, gx, &w);
+    int fit = 0;
+    for (int i = 0; i < n; i++) { if (g_ft_end[i] > maxw) break; fit = i + 1; }
+    if (fit == 0 && n > 0) fit = 1;
+    const char* p = str;
+    for (int i = 0; i < fit; i++) ft_next(&p);
+    return (size_t)(p - str);
+}
+
+static int sw_text_w(const char* str, int px, bool bold) {
+    int gid[FT_MAXG], gx[FT_MAXG], w;
+    ft_layout(str, bold, px, gid, gx, &w);
+    return w;
+}
+#endif
+
+/* the system-font text of Windows (Segoe UI semibold) is the embedded Inter SemiBold here; w > 0 wraps at words inside w pixels */
+void hua_ui_text(int64_t x, int64_t y, int64_t w, int64_t size, int64_t hex, HuaVal txt) {
+#ifndef HUA_NO_FONT
+    SwWin* s = sw_cur();
+    const char* src = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
+    if (!s || !*src) return;
+    int px = ft_clamp_px(size);
+    uint32_t fg = (uint32_t)(hex & 0xFFFFFF);
+    int asc0 = 0, lh = 0;
+    sw_metrics(px, true, &asc0, &lh);
+    if (lh <= 0) return;
+    size_t cap = strlen(src) + 1;
+    char* buf = (char*)xmalloc(cap);
+    if (w <= 0) {
+        size_t k = 0;
+        for (const char* p = src; *p && k < 8000; p++) buf[k++] = (*p == '\n' || *p == '\r' || *p == '\t') ? ' ' : *p;
+        buf[k] = 0;
+        sw_text_line(s, x, y, px, true, fg, buf);
+        xfree(buf);
+        return;
+    }
+    int maxw = w > 100000 ? 100000 : (int)w;
+    int64_t ly = y;
+    const char* p = src;
+    while (*p && ly < s->h) {
+        const char* e = strchr(p, '\n');
+        size_t plen = e ? (size_t)(e - p) : strlen(p);
+        if (plen && p[plen - 1] == '\r') plen--;
+        const char* q = p;
+        const char* pend = p + plen;
+        if (plen == 0) ly += lh;
+        while (q < pend && ly < s->h) {
+            size_t rem = (size_t)(pend - q);
+            if (rem > 4000) rem = 4000;
+            memcpy(buf, q, rem);
+            buf[rem] = 0;
+            size_t take = rem;
+            if (sw_text_w(buf, px, true) > maxw) {
+                size_t fit = sw_fit_bytes(buf, px, true, maxw);
+                size_t brk = fit;
+                if (buf[fit] != ' ') { while (brk > 0 && buf[brk - 1] != ' ') brk--; }   /* back to the last space that fits */
+                take = brk > 0 ? brk : fit;
+            }
+            char sv = buf[take];
+            buf[take] = 0;
+            size_t shown = take;
+            while (shown > 0 && buf[shown - 1] == ' ') shown--;
+            buf[shown] = 0;
+            sw_text_line(s, x, ly, px, true, fg, buf);
+            buf[take] = sv;
+            q += take;
+            while (q < pend && *q == ' ' && take < rem) q++;
+            ly += lh;
+        }
+        if (!e) break;
+        p = e + 1;
+    }
+    xfree(buf);
+#else
+    (void)x; (void)y; (void)w; (void)size; (void)hex; (void)txt;
+#endif
+}
+
+/* One 8x16 bitmap glyph: rows is 32 hex digits (16 rows, leftmost pixel = high bit), scaled by a whole number */
+void hua_ui_glyph(int64_t x, int64_t y, int64_t scale, int64_t hex, HuaVal rows) {
+    SwWin* s = sw_cur();
+    if (!s || scale < 1 || scale > 16) return;
+    const char* t = (rows.tag == HUA_TEXT && rows.as.t) ? rows.as.t : "";
+    if (strlen(t) < 32) return;
+    for (int row = 0; row < 16; row++) {
+        int hi = -1, lo = -1;
+        char a = t[row * 2], b = t[row * 2 + 1];
+        hi = a >= '0' && a <= '9' ? a - '0' : (a >= 'a' && a <= 'f' ? a - 'a' + 10 : (a >= 'A' && a <= 'F' ? a - 'A' + 10 : -1));
+        lo = b >= '0' && b <= '9' ? b - '0' : (b >= 'a' && b <= 'f' ? b - 'a' + 10 : (b >= 'A' && b <= 'F' ? b - 'A' + 10 : -1));
+        if (hi < 0 || lo < 0) continue;
+        int bits = hi * 16 + lo, col = 0;
+        while (col < 8) {
+            if (!(bits & (0x80 >> col))) { col++; continue; }
+            int start = col;
+            while (col < 8 && (bits & (0x80 >> col))) col++;
+            if (x > -1000000 && x < 1000000 && y > -1000000 && y < 1000000)
+                sw_fill(s, (int)(x + start * scale), (int)(y + row * scale), (int)(x + col * scale), (int)(y + (row + 1) * scale), (uint32_t)(hex & 0xFFFFFF));
+        }
+    }
+}
+
+/* straight-alpha RGBA over a pixel */
+static uint32_t sw_over(uint32_t dst, int r, int g, int b, int a) {
+    if (a >= 255) return ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+    int dr = (dst >> 16) & 255, dg = (dst >> 8) & 255, db = dst & 255;
+    dr = (r * a + dr * (255 - a) + 127) / 255;
+    dg = (g * a + dg * (255 - a) + 127) / 255;
+    db = (b * a + db * (255 - a) + 127) / 255;
+    return ((uint32_t)dr << 16) | ((uint32_t)dg << 8) | (uint32_t)db;
+}
+
+/* ui.draw_image(x, y, w, h, pixels): w * h pixels of 4 bytes (red, green, blue, alpha), rows from the top, alpha 0 = clear.
+   A buffer shorter than w * h * 4 draws nothing. On the fake window the picture lands in the buffer ui.fake_pixel reads. */
+void hua_ui_draw_image(int64_t x, int64_t y, int64_t w, int64_t h, HuaVal pixels) {
+    if (pixels.tag != HUA_BYTES || w <= 0 || h <= 0 || w > 16384 || h > 16384) return;
+    if ((int64_t)w * h * 4 > pixels.as.y->len) return;
+    const unsigned char* d = pixels.as.y->data;
+    if (g_px_fake) {
+#ifndef HUA_NO_FONT
+        if (!g_px_fb) g_px_fb = (uint32_t*)calloc((size_t)PX_FAKE_W * PX_FAKE_H, sizeof(uint32_t));
+        if (!g_px_fb) return;
+        for (int64_t row = 0; row < h; row++) {
+            int64_t yy = y + row;
+            if (yy < 0 || yy >= PX_FAKE_H) continue;
+            for (int64_t col = 0; col < w; col++) {
+                int64_t xx = x + col;
+                if (xx < 0 || xx >= PX_FAKE_W) continue;
+                const unsigned char* q = d + ((size_t)row * (size_t)w + (size_t)col) * 4;
+                if (q[3] == 0) continue;
+                uint32_t cur = g_px_fb[yy * PX_FAKE_W + xx];
+                uint32_t v = (cur & 0x1000000u) ? sw_over(cur & 0xFFFFFF, q[0], q[1], q[2], q[3]) : (((uint32_t)q[0] << 16) | ((uint32_t)q[1] << 8) | q[2]);
+                g_px_fb[yy * PX_FAKE_W + xx] = v | 0x1000000u;
+            }
+        }
+#endif
+        return;
+    }
+    SwWin* s = sw_cur();
+    if (!s) return;
+    for (int64_t row = 0; row < h; row++) {
+        int64_t yy = y + row;
+        if (yy < 0 || yy >= s->h) continue;
+        for (int64_t col = 0; col < w; col++) {
+            int64_t xx = x + col;
+            if (xx < 0 || xx >= s->w) continue;
+            const unsigned char* q = d + ((size_t)row * (size_t)w + (size_t)col) * 4;
+            if (q[3] == 0) continue;
+            uint32_t* p = &s->px[(size_t)yy * s->cw + (size_t)xx];
+            *p = sw_over(*p, q[0], q[1], q[2], q[3]);
+        }
+    }
+}
+
+void hua_ui_present(void) {
+    SwWin* s = sw_cur();
+    if (!s) return;
+    int idx = g_px_tgt ? px_wslot(g_px_tgt) + 1 : 0;
+    be_present(idx);
+}
+
+#ifndef HUA_NO_FONT
+static void px_blit(int64_t x, int64_t y, int w, int h, const uint32_t* rgb) {
+    SwWin* s = sw_cur();
+    if (!s) return;
+    for (int row = 0; row < h; row++) {
+        int64_t yy = y + row;
+        if (yy < 0 || yy >= s->h) continue;
+        for (int col = 0; col < w; col++) {
+            int64_t xx = x + col;
+            if (xx < 0 || xx >= s->w) continue;
+            s->px[(size_t)yy * s->cw + (size_t)xx] = rgb[(size_t)row * w + col] & 0xFFFFFF;
+        }
+    }
+}
+#endif
+
 HuaVal hua_ui_copy(HuaVal txt) {
+    const char* t = txt.tag == HUA_TEXT && txt.as.t ? txt.as.t : "";
     if (g_px_fake) {
         free(g_px_fclip);
-        g_px_fclip = strdup(txt.tag == HUA_TEXT && txt.as.t ? txt.as.t : "");
+        g_px_fclip = strdup(t);
         return hua_bool(true);
     }
-    return hua_bool(false);
+    if (!be_start()) return hua_bool(false);
+    return hua_bool(be_clip_set(t));
 }
-#ifndef HUA_NO_FONT
-static void px_blit(int64_t x, int64_t y, int w, int h, const uint32_t* rgb) { (void)x; (void)y; (void)w; (void)h; (void)rgb; }
-#endif
-HuaVal hua_ui_clip_get(void) { return hua_text(g_px_fake && g_px_fclip ? g_px_fclip : ""); }
-static int64_t px_real_screens(int64_t* out, int64_t cap) { (void)out; (void)cap; return 0; }
+
+HuaVal hua_ui_clip_get(void) {
+    if (g_px_fake) return hua_text(g_px_fclip ? g_px_fclip : "");
+    if (!be_start()) return hua_text("");
+    char* t = be_clip_get();
+    HuaVal out = hua_text(t ? t : "");
+    free(t);
+    return out;
+}
+
+static int64_t px_real_screens(int64_t* out, int64_t cap) {
+    if (!be_start()) return 0;
+    return be_screens(out, cap);
+}
+
 HuaVal hua_ui_geometry(void) {
     if (g_px_fake) { int64_t v[5]; for (int i = 0; i < 5; i++) v[i] = g_px_fgeo[i]; return px_int_list(v, 5); }
-    return hua_list_new();
+    if (g_sw[0].open) {
+        int64_t g[5];
+        if (be_geometry(g)) sw_note_geometry(g);
+    }
+    if (!g_sw_have) return hua_list_new();
+    int64_t v[5] = { g_sw_norm[0], g_sw_norm[1], g_sw_norm[2], g_sw_norm[3], g_sw_max ? 1 : 0 };
+    return px_int_list(v, 5);
 }
+
 HuaVal hua_ui_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized) {
-    if (!g_px_fake) return hua_bool(false);
     int64_t s[64], r[4] = { x, y, w, h };
     int64_t n = px_screens_now(s, 64);
     hua_px_fit_rect(r, s, n);
-    for (int i = 0; i < 4; i++) g_px_fgeo[i] = r[i];
-    g_px_fgeo[4] = maximized ? 1 : 0;
+    if (g_px_fake) {
+        for (int i = 0; i < 4; i++) g_px_fgeo[i] = r[i];
+        g_px_fgeo[4] = maximized ? 1 : 0;
+        return hua_bool(true);
+    }
+    if (!g_sw[0].open) return hua_bool(false);
+    if (!be_place(r[0], r[1], r[2], r[3], maximized)) return hua_bool(false);
+    int64_t g[5];
+    if (be_geometry(g)) sw_note_geometry(g);
+    if (maximized) g_sw_max = true;
     return hua_bool(true);
 }
+
+#include <limits.h>
+#if defined(__linux__) && ULONG_MAX > 0xffffffffUL && !defined(HUA_NO_X11)
+/* ---------------------------------------------------------------- X11 backend
+   libX11 is loaded with dlopen when a window, the clipboard or the screens are first asked for. The few Xlib types used
+   are declared here (their layouts are fixed by the X protocol on 64-bit systems), so building needs no X11 headers. */
+extern void* dlopen(const char* file, int mode) __attribute__((weak));
+extern void* dlsym(void* handle, const char* name) __attribute__((weak));
+
+typedef struct { int type; unsigned long serial; int send_event; void* display; unsigned long window; } XAnyE;
+typedef struct { int type; unsigned long serial; int send_event; void* display; unsigned long window, root, subwindow, time;
+                 int x, y, x_root, y_root; unsigned state, detail; int same_screen; } XPtrE;   /* key, button and motion events */
+typedef struct { int type; unsigned long serial; int send_event; void* display; unsigned long window, root, subwindow, time;
+                 int x, y, x_root, y_root; int mode, detail, same_screen, focus; unsigned state; } XCrossE;
+typedef struct { int type; unsigned long serial; int send_event; void* display; unsigned long window;
+                 int x, y, width, height, count; } XExposeE;
+typedef struct { int type; unsigned long serial; int send_event; void* display; unsigned long event, window;
+                 int x, y, width, height, border_width; unsigned long above; int override_redirect; } XConfigE;
+typedef struct { int type; unsigned long serial; int send_event; void* display; unsigned long window, message_type;
+                 int format; long l[5]; } XClientE;
+typedef struct { int type; unsigned long serial; int send_event; void* display; unsigned long owner, requestor, selection, target, property, time; } XSelReqE;
+typedef struct { int type; unsigned long serial; int send_event; void* display; unsigned long requestor, selection, target, property, time; } XSelE;
+typedef struct { int type; unsigned long serial; int send_event; void* display; unsigned long window, selection, time; } XSelClrE;
+typedef union { int type; XAnyE any; XPtrE ptr; XCrossE cross; XExposeE expose; XConfigE cfg; XClientE client; XSelReqE sreq; XSelE sel; XSelClrE sclr; long pad[24]; } XEv;
+typedef struct { int width, height, xoffset, format; char* data; int byte_order, bitmap_unit, bitmap_bit_order, bitmap_pad, depth,
+                 bytes_per_line, bits_per_pixel; unsigned long red_mask, green_mask, blue_mask; void* obdata; void* f[6]; } XImg;
+typedef struct { long flags; int x, y, width, height, min_width, min_height, max_width, max_height, width_inc, height_inc;
+                 int min_ax, min_ay, max_ax, max_ay, base_width, base_height, win_gravity; } XSizeH;
+typedef struct { void* ext_data; unsigned long visualid; int cls; unsigned long red_mask, green_mask, blue_mask; int bits_per_rgb, map_entries; } XVis;
+
+static struct {
+    void* (*OpenDisplay)(const char*);
+    int (*DefaultScreen)(void*);
+    unsigned long (*RootWindow)(void*, int);
+    int (*DisplayWidth)(void*, int);
+    int (*DisplayHeight)(void*, int);
+    XVis* (*DefaultVisual)(void*, int);
+    int (*DefaultDepth)(void*, int);
+    int (*ImageByteOrder)(void*);
+    unsigned long (*CreateSimpleWindow)(void*, unsigned long, int, int, unsigned, unsigned, unsigned, unsigned long, unsigned long);
+    int (*DestroyWindow)(void*, unsigned long);
+    int (*MapWindow)(void*, unsigned long);
+    int (*StoreName)(void*, unsigned long, const char*);
+    int (*SelectInput)(void*, unsigned long, long);
+    unsigned long (*InternAtom)(void*, const char*, int);
+    int (*SetWMProtocols)(void*, unsigned long, unsigned long*, int);
+    int (*Pending)(void*);
+    int (*NextEvent)(void*, XEv*);
+    int (*Flush)(void*);
+    int (*Sync)(void*, int);
+    int (*ConnectionNumber)(void*);
+    int (*PutImage)(void*, unsigned long, void*, XImg*, int, int, int, int, unsigned, unsigned);
+    void* (*CreateGC)(void*, unsigned long, unsigned long, void*);
+    int (*FreeGC)(void*, void*);
+    int (*InitImage)(XImg*);
+    unsigned long (*LookupKeysym)(XPtrE*, int);
+    int (*LookupString)(XPtrE*, char*, int, unsigned long*, void*);
+    int (*ChangeProperty)(void*, unsigned long, unsigned long, unsigned long, int, int, const unsigned char*, int);
+    int (*GetWindowProperty)(void*, unsigned long, unsigned long, long, long, int, unsigned long, unsigned long*, int*, unsigned long*, unsigned long*, unsigned char**);
+    int (*Free)(void*);
+    int (*MoveResizeWindow)(void*, unsigned long, int, int, unsigned, unsigned);
+    int (*SetSelectionOwner)(void*, unsigned long, unsigned long, unsigned long);
+    unsigned long (*GetSelectionOwner)(void*, unsigned long);
+    int (*ConvertSelection)(void*, unsigned long, unsigned long, unsigned long, unsigned long, unsigned long);
+    int (*SendEvent)(void*, unsigned long, int, long, XEv*);
+    int (*DeleteProperty)(void*, unsigned long, unsigned long);
+    int (*TranslateCoordinates)(void*, unsigned long, unsigned long, int, int, int*, int*, unsigned long*);
+    char* (*ResourceManagerString)(void*);
+    void (*SetWMNormalHints)(void*, unsigned long, XSizeH*);
+    long (*MaxRequestSize)(void*);
+    void* (*SetErrorHandler)(int (*)(void*, void*));
+    int (*SetDetectableAutoRepeat)(void*, int, int*);
+    int (*RefreshKeyboardMapping)(XEv*);
+} X;
+
+static void* g_xdpy = NULL;
+static bool g_x_failed = false;
+static int g_x_scr = 0, g_x_depth = 24;
+static unsigned long g_x_root = 0, g_x_clipwin = 0;
+static int g_x_rshift = 16, g_x_gshift = 8, g_x_bshift = 0, g_x_rbits = 8, g_x_gbits = 8, g_x_bbits = 8;
+static bool g_x_plain = true;                 /* the display's pixel layout is 0x00RRGGBB, so the surface is sent as it is */
+static unsigned long A_PROTOCOLS, A_DELETE, A_NETNAME, A_UTF8, A_EXTENTS, A_STATE, A_MAXV, A_MAXH, A_WORKAREA, A_CLIPBOARD, A_TARGETS, A_TEXT, A_HUACLIP, A_INCR;
+static char* g_x_clip = NULL;                 /* the text this program offers as the clipboard */
+static int g_x_sel = 0;                       /* 0 = waiting, 1 = the answer is in the property, 2 = refused */
+static bool g_x_geo_dirty = false;
+
+#define XA_ATOM_ 4UL
+#define XA_CARDINAL_ 6UL
+#define XA_STRING_ 31UL
+#define X_ANYPROP 0UL
+
+static int x_error_handler(void* d, void* e) { (void)d; (void)e; return 0; }   /* a BadWindow after a close must not end the program */
+
+#define XSYM(field, name) do { void* p_ = dlsym(h, name); if (!p_) { missing = name; goto fail_syms; } *(void**)(void*)&X.field = p_; } while (0)
+
+static bool be_start(void) {
+    if (g_xdpy) return true;
+    if (g_x_failed) return false;
+    const char* missing = NULL;
+    void* h = NULL;
+    g_x_failed = true;
+    if (!dlopen || !dlsym) { snprintf(g_sw_err, sizeof(g_sw_err), "ui needs the dynamic loader (dlopen) to reach X11, and this build has none"); return false; }
+    h = dlopen("libX11.so.6", 2);
+    if (!h) h = dlopen("libX11.so", 2);
+    if (!h) { snprintf(g_sw_err, sizeof(g_sw_err), "ui on Linux needs the X11 library (libX11.so.6) and it is not installed; install it (package libx11-6) and run on an X11 or XWayland desktop"); return false; }
+    XSYM(OpenDisplay, "XOpenDisplay"); XSYM(DefaultScreen, "XDefaultScreen"); XSYM(RootWindow, "XRootWindow");
+    XSYM(DisplayWidth, "XDisplayWidth"); XSYM(DisplayHeight, "XDisplayHeight"); XSYM(DefaultVisual, "XDefaultVisual");
+    XSYM(DefaultDepth, "XDefaultDepth"); XSYM(ImageByteOrder, "XImageByteOrder"); XSYM(CreateSimpleWindow, "XCreateSimpleWindow");
+    XSYM(DestroyWindow, "XDestroyWindow"); XSYM(MapWindow, "XMapWindow"); XSYM(StoreName, "XStoreName"); XSYM(SelectInput, "XSelectInput");
+    XSYM(InternAtom, "XInternAtom"); XSYM(SetWMProtocols, "XSetWMProtocols"); XSYM(Pending, "XPending"); XSYM(NextEvent, "XNextEvent");
+    XSYM(Flush, "XFlush"); XSYM(Sync, "XSync"); XSYM(ConnectionNumber, "XConnectionNumber"); XSYM(PutImage, "XPutImage");
+    XSYM(CreateGC, "XCreateGC"); XSYM(FreeGC, "XFreeGC"); XSYM(InitImage, "XInitImage"); XSYM(LookupKeysym, "XLookupKeysym");
+    XSYM(LookupString, "XLookupString"); XSYM(ChangeProperty, "XChangeProperty"); XSYM(GetWindowProperty, "XGetWindowProperty");
+    XSYM(Free, "XFree"); XSYM(MoveResizeWindow, "XMoveResizeWindow"); XSYM(SetSelectionOwner, "XSetSelectionOwner");
+    XSYM(GetSelectionOwner, "XGetSelectionOwner"); XSYM(ConvertSelection, "XConvertSelection"); XSYM(SendEvent, "XSendEvent");
+    XSYM(DeleteProperty, "XDeleteProperty"); XSYM(TranslateCoordinates, "XTranslateCoordinates"); XSYM(ResourceManagerString, "XResourceManagerString");
+    XSYM(SetWMNormalHints, "XSetWMNormalHints"); XSYM(MaxRequestSize, "XMaxRequestSize"); XSYM(SetErrorHandler, "XSetErrorHandler");
+    XSYM(RefreshKeyboardMapping, "XRefreshKeyboardMapping");
+    X.SetDetectableAutoRepeat = (int (*)(void*, int, int*))dlsym(h, "XkbSetDetectableAutoRepeat");   /* optional */
+    goto syms_ok;
+fail_syms:
+    snprintf(g_sw_err, sizeof(g_sw_err), "ui on Linux found libX11 but it lacks %s", missing);
+    return false;
+syms_ok:
+    g_xdpy = X.OpenDisplay(NULL);
+    if (!g_xdpy) {
+        const char* d = getenv("DISPLAY");
+        snprintf(g_sw_err, sizeof(g_sw_err), d && *d ? "cannot open the X display \"%s\" (is the X server or XWayland running?)" : "no display: DISPLAY is not set (ui on Linux needs an X11 or XWayland desktop)", d ? d : "");
+        return false;
+    }
+    X.SetErrorHandler(x_error_handler);
+    g_x_scr = X.DefaultScreen(g_xdpy);
+    g_x_root = X.RootWindow(g_xdpy, g_x_scr);
+    g_x_depth = X.DefaultDepth(g_xdpy, g_x_scr);
+    XVis* v = X.DefaultVisual(g_xdpy, g_x_scr);
+    if ((g_x_depth != 24 && g_x_depth != 32) || !v || X.ImageByteOrder(g_xdpy) != 0) {
+        snprintf(g_sw_err, sizeof(g_sw_err), "this X display has a %d-bit colour layout; ui needs a 24 or 32 bit little-endian one", g_x_depth);
+        g_xdpy = NULL;
+        return false;
+    }
+    /* where the colour bits sit: usually 0xff0000 / 0xff00 / 0xff, the layout of the surface, which then goes out untouched */
+    unsigned long rm = v->red_mask, gm = v->green_mask, bm = v->blue_mask;
+    g_x_plain = rm == 0xff0000UL && gm == 0xff00UL && bm == 0xffUL;
+    if (rm && gm && bm) {
+        g_x_rshift = 0; while (!((rm >> g_x_rshift) & 1)) g_x_rshift++;
+        g_x_gshift = 0; while (!((gm >> g_x_gshift) & 1)) g_x_gshift++;
+        g_x_bshift = 0; while (!((bm >> g_x_bshift) & 1)) g_x_bshift++;
+        g_x_rbits = 0; while ((rm >> (g_x_rshift + g_x_rbits)) & 1) g_x_rbits++;
+        g_x_gbits = 0; while ((gm >> (g_x_gshift + g_x_gbits)) & 1) g_x_gbits++;
+        g_x_bbits = 0; while ((bm >> (g_x_bshift + g_x_bbits)) & 1) g_x_bbits++;
+    }
+    A_PROTOCOLS = X.InternAtom(g_xdpy, "WM_PROTOCOLS", 0); A_DELETE = X.InternAtom(g_xdpy, "WM_DELETE_WINDOW", 0);
+    A_NETNAME = X.InternAtom(g_xdpy, "_NET_WM_NAME", 0); A_UTF8 = X.InternAtom(g_xdpy, "UTF8_STRING", 0);
+    A_EXTENTS = X.InternAtom(g_xdpy, "_NET_FRAME_EXTENTS", 0); A_STATE = X.InternAtom(g_xdpy, "_NET_WM_STATE", 0);
+    A_MAXV = X.InternAtom(g_xdpy, "_NET_WM_STATE_MAXIMIZED_VERT", 0); A_MAXH = X.InternAtom(g_xdpy, "_NET_WM_STATE_MAXIMIZED_HORZ", 0);
+    A_WORKAREA = X.InternAtom(g_xdpy, "_NET_WORKAREA", 0); A_CLIPBOARD = X.InternAtom(g_xdpy, "CLIPBOARD", 0);
+    A_TARGETS = X.InternAtom(g_xdpy, "TARGETS", 0); A_TEXT = X.InternAtom(g_xdpy, "TEXT", 0);
+    A_HUACLIP = X.InternAtom(g_xdpy, "HUA_CLIPBOARD", 0); A_INCR = X.InternAtom(g_xdpy, "INCR", 0);
+    g_x_clipwin = X.CreateSimpleWindow(g_xdpy, g_x_root, -10, -10, 1, 1, 0, 0, 0);   /* never mapped: owns the clipboard and receives its answers */
+    if (X.SetDetectableAutoRepeat) X.SetDetectableAutoRepeat(g_xdpy, 1, NULL);
+    g_x_failed = false;
+    return true;
+}
+
+static int x_win_idx(unsigned long w) {
+    for (int i = 0; i <= PX_MAXWIN; i++) if (g_sw[i].open && g_sw[i].xwin == w) return i;
+    return -1;
+}
+
+static bool be_create(int idx, const char* title, int w, int h) {
+    SwWin* s = &g_sw[idx];
+    unsigned long win = X.CreateSimpleWindow(g_xdpy, g_x_root, 0, 0, (unsigned)w, (unsigned)h, 0, 0, 0);
+    if (!win) { snprintf(g_sw_err, sizeof(g_sw_err), "the X server did not create a window"); return false; }
+    /* KeyPress, ButtonPress, ButtonRelease, EnterWindow, LeaveWindow, PointerMotion, Exposure, StructureNotify, PropertyChange */
+    X.SelectInput(g_xdpy, win, 0x1L | 0x4L | 0x8L | 0x10L | 0x20L | 0x40L | 0x8000L | 0x20000L | 0x400000L);
+    X.StoreName(g_xdpy, win, title);
+    X.ChangeProperty(g_xdpy, win, A_NETNAME, A_UTF8, 8, 0, (const unsigned char*)title, (int)strlen(title));
+    unsigned long prot = A_DELETE;
+    X.SetWMProtocols(g_xdpy, win, &prot, 1);
+    XSizeH hints;
+    memset(&hints, 0, sizeof(hints));
+    if (!g_sw_resizable) { hints.flags = 16 | 32; hints.min_width = hints.max_width = w; hints.min_height = hints.max_height = h; }   /* PMinSize | PMaxSize */
+    else { hints.flags = 16; hints.min_width = 160; hints.min_height = 100; }
+    X.SetWMNormalHints(g_xdpy, win, &hints);
+    s->xwin = win;
+    s->xgc = X.CreateGC(g_xdpy, win, 0, NULL);
+    X.MapWindow(g_xdpy, win);
+    X.Flush(g_xdpy);
+    return true;
+}
+
+static void be_destroy(int idx) {
+    SwWin* s = &g_sw[idx];
+    if (s->xgc) X.FreeGC(g_xdpy, s->xgc);
+    if (s->xwin) X.DestroyWindow(g_xdpy, s->xwin);
+    s->xgc = NULL;
+    s->xwin = 0;
+    X.Flush(g_xdpy);
+}
+
+static void be_present(int idx) {
+    SwWin* s = &g_sw[idx];
+    if (!g_xdpy || !s->open || !s->xwin) return;
+    XImg img;
+    memset(&img, 0, sizeof(img));
+    uint32_t* conv = NULL;
+    img.xoffset = 0; img.format = 2 /* ZPixmap */; img.byte_order = 0; img.bitmap_unit = 32; img.bitmap_bit_order = 0; img.bitmap_pad = 32;
+    img.depth = g_x_depth; img.bits_per_pixel = 32;
+    img.red_mask = 0xff0000UL; img.green_mask = 0xff00UL; img.blue_mask = 0xffUL;
+    if (g_x_plain) {
+        img.width = s->cw; img.height = s->ch; img.data = (char*)s->px; img.bytes_per_line = s->cw * 4;
+    } else {
+        conv = (uint32_t*)xmalloc((size_t)s->w * (size_t)s->h * 4);
+        for (int y = 0; y < s->h; y++)
+            for (int x = 0; x < s->w; x++) {
+                uint32_t c = s->px[(size_t)y * s->cw + x];
+                uint32_t r = ((c >> 16) & 255) >> (8 - g_x_rbits), g = ((c >> 8) & 255) >> (8 - g_x_gbits), b = (c & 255) >> (8 - g_x_bbits);
+                conv[(size_t)y * s->w + x] = (r << g_x_rshift) | (g << g_x_gshift) | (b << g_x_bshift);
+            }
+        img.width = s->w; img.height = s->h; img.data = (char*)conv; img.bytes_per_line = s->w * 4;
+    }
+    if (X.InitImage(&img)) X.PutImage(g_xdpy, s->xwin, s->xgc, &img, 0, 0, 0, 0, (unsigned)s->w, (unsigned)s->h);
+    X.Flush(g_xdpy);
+    if (conv) xfree(conv);
+}
+
+static int x_mods(unsigned st) { return ((st & 1u) ? 1 : 0) | ((st & 4u) ? 2 : 0) | ((st & 8u) ? 4 : 0); }
+
+/* the text a key types, as UTF-8; 0 when it types nothing */
+static int x_key_text(unsigned long ks, char* out) {
+    unsigned long cp = 0;
+    if (ks >= 0x20 && ks <= 0x7e) cp = ks;
+    else if (ks >= 0xa0 && ks <= 0xff) cp = ks;
+    else if (ks >= 0x1000100UL && ks <= 0x110ffffUL) cp = ks - 0x1000000UL;
+    else if (ks >= 0xffb0 && ks <= 0xffb9) cp = '0' + (ks - 0xffb0);
+    else if (ks == 0xffaa) cp = '*'; else if (ks == 0xffab) cp = '+'; else if (ks == 0xffad) cp = '-';
+    else if (ks == 0xffae) cp = '.'; else if (ks == 0xffaf) cp = '/'; else if (ks == 0xffbd) cp = '=';
+    if (!cp || (cp >= 0xD800 && cp <= 0xDFFF)) return 0;
+    if (cp < 0x80) { out[0] = (char)cp; return 1; }
+    if (cp < 0x800) { out[0] = (char)(0xC0 | (cp >> 6)); out[1] = (char)(0x80 | (cp & 0x3F)); return 2; }
+    if (cp < 0x10000) { out[0] = (char)(0xE0 | (cp >> 12)); out[1] = (char)(0x80 | ((cp >> 6) & 0x3F)); out[2] = (char)(0x80 | (cp & 0x3F)); return 3; }
+    out[0] = (char)(0xF0 | (cp >> 18)); out[1] = (char)(0x80 | ((cp >> 12) & 0x3F)); out[2] = (char)(0x80 | ((cp >> 6) & 0x3F)); out[3] = (char)(0x80 | (cp & 0x3F));
+    return 4;
+}
+
+static const char* x_key_name(unsigned long ks, char* one) {
+    switch (ks) {
+        case 0xff09: case 0xfe20: return "TAB";
+        case 0xff08: return "BACKSPACE";
+        case 0xffff: return "DELETE";
+        case 0xff52: return "UP";
+        case 0xff54: return "DOWN";
+        case 0xff51: return "LEFT";
+        case 0xff53: return "RIGHT";
+        case 0xff50: return "HOME";
+        case 0xff57: return "END";
+        case 0xff55: return "PGUP";
+        case 0xff56: return "PGDN";
+        case 0x20: return "SPACE";
+        case 0xff0d: case 0xff8d: return "ENTER";
+        case 0xff1b: return "ESC";
+        default: break;
+    }
+    if (ks >= 'a' && ks <= 'z') { one[0] = (char)ks; one[1] = 0; return one; }
+    if (ks >= 'A' && ks <= 'Z') { one[0] = (char)(ks + 32); one[1] = 0; return one; }
+    if (ks >= '0' && ks <= '9') { one[0] = (char)ks; one[1] = 0; return one; }
+    return NULL;
+}
+
+static void x_selection_request(XSelReqE* rq) {
+    XEv ans;
+    memset(&ans, 0, sizeof(ans));
+    ans.sel.type = 31;                                  /* SelectionNotify */
+    ans.sel.requestor = rq->requestor; ans.sel.selection = rq->selection; ans.sel.target = rq->target; ans.sel.time = rq->time;
+    unsigned long prop = rq->property ? rq->property : rq->target;
+    ans.sel.property = 0;                               /* None = refused */
+    if (rq->selection == A_CLIPBOARD && g_x_clip) {
+        if (rq->target == A_TARGETS) {
+            unsigned long list[4] = { A_TARGETS, A_UTF8, XA_STRING_, A_TEXT };
+            X.ChangeProperty(g_xdpy, rq->requestor, prop, XA_ATOM_, 32, 0, (const unsigned char*)list, 4);
+            ans.sel.property = prop;
+        } else if (rq->target == A_UTF8 || rq->target == A_TEXT || rq->target == XA_STRING_) {
+            X.ChangeProperty(g_xdpy, rq->requestor, prop, rq->target == XA_STRING_ ? XA_STRING_ : A_UTF8, 8, 0, (const unsigned char*)g_x_clip, (int)strlen(g_x_clip));
+            ans.sel.property = prop;
+        }
+    }
+    X.SendEvent(g_xdpy, rq->requestor, 0, 0, &ans);
+    X.Flush(g_xdpy);
+}
+
+static void x_note_geo_dirty(void) { g_x_geo_dirty = true; }
+
+static void x_handle(XEv* ev) {
+    int idx;
+    switch (ev->type) {
+        case 2: {   /* KeyPress */
+            idx = x_win_idx(ev->ptr.window);
+            if (idx < 0) return;
+            int mods = x_mods(ev->ptr.state);
+            g_sw_mods = mods;
+            unsigned long ks0 = X.LookupKeysym(&ev->ptr, 0), ks = 0;
+            char tmp[16];
+            X.LookupString(&ev->ptr, tmp, (int)sizeof(tmp), &ks, NULL);
+            char one[2];
+            const char* name = x_key_name(ks0, one);
+            if (!name) name = x_key_name(ks, one);
+            if (name) sw_ev_key(idx, name, mods);
+            if (!(mods & 6)) {
+                char u8[8];
+                int n = x_key_text(ks, u8);
+                if (n) { u8[n] = 0; sw_ev_text(idx, u8, mods); }
+            }
+            return;
+        }
+        case 4: {   /* ButtonPress */
+            idx = x_win_idx(ev->ptr.window);
+            if (idx < 0) return;
+            int mods = x_mods(ev->ptr.state);
+            g_sw_mods = mods;
+            unsigned b = ev->ptr.detail;
+            if (b == 1 || b == 3) sw_ev_press(idx, (int)b, ev->ptr.x, ev->ptr.y, mods);
+            else if (b == 4) sw_ev_wheel(idx, 1, mods);
+            else if (b == 5) sw_ev_wheel(idx, -1, mods);
+            return;
+        }
+        case 5:     /* ButtonRelease */
+            idx = x_win_idx(ev->ptr.window);
+            if (idx >= 0 && ev->ptr.detail == 1) { g_sw_mods = x_mods(ev->ptr.state); sw_ev_release(idx, ev->ptr.x, ev->ptr.y, g_sw_mods); }
+            return;
+        case 6:     /* MotionNotify */
+            idx = x_win_idx(ev->ptr.window);
+            if (idx >= 0) { g_sw_mods = x_mods(ev->ptr.state); sw_ev_move(idx, ev->ptr.x, ev->ptr.y, (ev->ptr.state & 0x100u) != 0, g_sw_mods); }
+            return;
+        case 8:     /* LeaveNotify (not the ones a grab makes) */
+            idx = x_win_idx(ev->cross.window);
+            if (idx >= 0 && ev->cross.mode == 0) { g_sw_mods = x_mods(ev->cross.state); sw_ev_leave(idx, g_sw_mods); }
+            return;
+        case 12:    /* Expose: paint the surface again */
+            idx = x_win_idx(ev->expose.window);
+            if (idx >= 0 && ev->expose.count == 0) be_present(idx);
+            return;
+        case 22:    /* ConfigureNotify */
+            idx = x_win_idx(ev->cfg.window);
+            if (idx >= 0) { sw_ev_resized(idx, ev->cfg.width, ev->cfg.height, g_sw_mods); if (idx == 0) x_note_geo_dirty(); }
+            return;
+        case 33:    /* ClientMessage: the window manager asks the window to close */
+            idx = x_win_idx(ev->client.window);
+            if (idx >= 0 && ev->client.message_type == A_PROTOCOLS && (unsigned long)ev->client.l[0] == A_DELETE) {
+                if (idx == 0) sw_close_main(true);
+                else sw_close_second(idx);
+            }
+            return;
+        case 30: x_selection_request(&ev->sreq); return;
+        case 29: if (ev->sclr.selection == A_CLIPBOARD) { free(g_x_clip); g_x_clip = NULL; } return;
+        case 31: g_x_sel = ev->sel.property ? 1 : 2; return;
+        case 34: X.RefreshKeyboardMapping(ev); return;
+        default: return;
+    }
+}
+
+static bool x_outer_rect(int64_t out[5]);
+static void be_pump(int wait_ms) {
+    if (!g_xdpy) return;
+    if (wait_ms > 0 && !X.Pending(g_xdpy)) {
+        struct pollfd p;
+        p.fd = X.ConnectionNumber(g_xdpy); p.events = POLLIN; p.revents = 0;
+        poll(&p, 1, wait_ms);
+    }
+    while (X.Pending(g_xdpy)) {
+        XEv ev;
+        X.NextEvent(g_xdpy, &ev);
+        x_handle(&ev);
+    }
+    if (g_x_geo_dirty && g_sw[0].open) {
+        int64_t g[5];
+        g_x_geo_dirty = false;
+        if (x_outer_rect(g)) sw_note_geometry(g);
+    }
+}
+
+static bool be_clip_set(const char* t) {
+    if (!g_x_clipwin) return false;
+    if ((long)strlen(t) > X.MaxRequestSize(g_xdpy) * 4 - 1024) return false;      /* the INCR transfer of huge text is not supported */
+    free(g_x_clip);
+    g_x_clip = strdup(t);
+    X.SetSelectionOwner(g_xdpy, A_CLIPBOARD, g_x_clipwin, 0);
+    X.Flush(g_xdpy);
+    bool ok = X.GetSelectionOwner(g_xdpy, A_CLIPBOARD) == g_x_clipwin;
+    if (!ok) { free(g_x_clip); g_x_clip = NULL; }
+    return ok;
+}
+
+static char* x_clip_ask(unsigned long target) {
+    X.DeleteProperty(g_xdpy, g_x_clipwin, A_HUACLIP);
+    g_x_sel = 0;
+    X.ConvertSelection(g_xdpy, A_CLIPBOARD, target, A_HUACLIP, g_x_clipwin, 0);
+    X.Flush(g_xdpy);
+    int64_t until = sw_now_ms() + 500;
+    while (g_x_sel == 0 && sw_now_ms() < until) be_pump(10);
+    if (g_x_sel != 1) return NULL;
+    unsigned long type = 0, n = 0, after = 0;
+    int fmt = 0;
+    unsigned char* data = NULL;
+    char* res = NULL;
+    if (X.GetWindowProperty(g_xdpy, g_x_clipwin, A_HUACLIP, 0, 1L << 20, 1, X_ANYPROP, &type, &fmt, &n, &after, &data) == 0 && data) {
+        if (type != A_INCR && fmt == 8) {
+            if (type == XA_STRING_) {          /* Latin-1 to UTF-8 */
+                res = (char*)xmalloc(n * 2 + 1);
+                size_t k = 0;
+                for (unsigned long i = 0; i < n; i++) {
+                    unsigned char c = data[i];
+                    if (c < 0x80) res[k++] = (char)c; else { res[k++] = (char)(0xC0 | (c >> 6)); res[k++] = (char)(0x80 | (c & 0x3F)); }
+                }
+                res[k] = 0;
+            } else { res = (char*)xmalloc(n + 1); memcpy(res, data, n); res[n] = 0; }
+        }
+        X.Free(data);
+    }
+    return res;
+}
+
+static char* be_clip_get(void) {
+    if (!g_x_clipwin) return NULL;
+    if (g_x_clip && X.GetSelectionOwner(g_xdpy, A_CLIPBOARD) == g_x_clipwin) { char* c = (char*)xmalloc(strlen(g_x_clip) + 1); strcpy(c, g_x_clip); return c; }
+    if (X.GetSelectionOwner(g_xdpy, A_CLIPBOARD) == 0) return NULL;
+    char* r = x_clip_ask(A_UTF8);
+    if (!r) r = x_clip_ask(XA_STRING_);
+    return r;
+}
+
+/* the work area: _NET_WORKAREA when the desktop says it, else the whole screen */
+static int64_t be_screens(int64_t* out, int64_t cap) {
+    if (cap < 4) return 0;
+    unsigned long type = 0, n = 0, after = 0;
+    int fmt = 0;
+    unsigned char* data = NULL;
+    out[0] = 0; out[1] = 0; out[2] = X.DisplayWidth(g_xdpy, g_x_scr); out[3] = X.DisplayHeight(g_xdpy, g_x_scr);
+    if (X.GetWindowProperty(g_xdpy, g_x_root, A_WORKAREA, 0, 4, 0, X_ANYPROP, &type, &fmt, &n, &after, &data) == 0 && data) {
+        if (fmt == 32 && n >= 4) {
+            long* a = (long*)data;
+            if (a[2] > 0 && a[3] > 0) { out[0] = a[0]; out[1] = a[1]; out[2] = a[2]; out[3] = a[3]; }
+        }
+        X.Free(data);
+    }
+    return 4;
+}
+
+static bool x_is_max(unsigned long win) {
+    unsigned long type = 0, n = 0, after = 0;
+    int fmt = 0;
+    unsigned char* data = NULL;
+    bool v = false, hz = false;
+    if (X.GetWindowProperty(g_xdpy, win, A_STATE, 0, 32, 0, X_ANYPROP, &type, &fmt, &n, &after, &data) == 0 && data) {
+        if (fmt == 32) for (unsigned long i = 0; i < n; i++) { unsigned long a = (unsigned long)((long*)data)[i]; if (a == A_MAXV) v = true; if (a == A_MAXH) hz = true; }
+        X.Free(data);
+    }
+    return v && hz;
+}
+
+static void x_extents(unsigned long win, long e[4]) {
+    unsigned long type = 0, n = 0, after = 0;
+    int fmt = 0;
+    unsigned char* data = NULL;
+    e[0] = e[1] = e[2] = e[3] = 0;
+    if (X.GetWindowProperty(g_xdpy, win, A_EXTENTS, 0, 4, 0, X_ANYPROP, &type, &fmt, &n, &after, &data) == 0 && data) {
+        if (fmt == 32 && n >= 4) for (int i = 0; i < 4; i++) e[i] = ((long*)data)[i];   /* left, right, top, bottom */
+        X.Free(data);
+    }
+}
+
+/* the outer rectangle (with the window manager's frame) in screen pixels and whether the window is maximized */
+static bool x_outer_rect(int64_t out[5]) {
+    SwWin* s = &g_sw[0];
+    if (!s->open) return false;
+    int rx = 0, ry = 0;
+    unsigned long child = 0;
+    X.TranslateCoordinates(g_xdpy, s->xwin, g_x_root, 0, 0, &rx, &ry, &child);
+    long e[4];
+    x_extents(s->xwin, e);
+    out[0] = rx - e[0]; out[1] = ry - e[2]; out[2] = s->w + e[0] + e[1]; out[3] = s->h + e[2] + e[3];
+    out[4] = x_is_max(s->xwin) ? 1 : 0;
+    return true;
+}
+
+static bool be_geometry(int64_t out[5]) { return g_xdpy && x_outer_rect(out); }
+
+static void x_set_max(bool on) {
+    XEv m;
+    memset(&m, 0, sizeof(m));
+    m.client.type = 33; m.client.window = g_sw[0].xwin; m.client.message_type = A_STATE; m.client.format = 32;
+    m.client.l[0] = on ? 1 : 0; m.client.l[1] = (long)A_MAXV; m.client.l[2] = (long)A_MAXH; m.client.l[3] = 1;
+    X.SendEvent(g_xdpy, g_x_root, 0, 0x180000L, &m);     /* SubstructureNotify | SubstructureRedirect */
+    X.Flush(g_xdpy);
+}
+
+static bool be_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized) {
+    SwWin* s = &g_sw[0];
+    if (!s->open) return false;
+    if (x_is_max(s->xwin)) x_set_max(false);
+    long e[4];
+    x_extents(s->xwin, e);
+    int64_t cw = w - e[0] - e[1], ch = h - e[2] - e[3];
+    if (cw < 1) cw = 1;
+    if (ch < 1) ch = 1;
+    X.MoveResizeWindow(g_xdpy, s->xwin, (int)x, (int)y, (unsigned)cw, (unsigned)ch);
+    X.Sync(g_xdpy, 0);
+    int64_t until = sw_now_ms() + 150;
+    be_pump(0);
+    while ((s->w != cw || s->h != ch) && sw_now_ms() < until) be_pump(10);     /* a window manager answers a little later */
+    if (maximized) { x_set_max(true); X.Sync(g_xdpy, 0); be_pump(0); }
+    return true;
+}
+
+static int be_scale(void) {
+    const char* rm = X.ResourceManagerString(g_xdpy);
+    const char* p = rm ? strstr(rm, "Xft.dpi:") : NULL;
+    if (!p) return 100;
+    p += 8;
+    while (*p == ' ' || *p == '\t') p++;
+    int dpi = atoi(p);
+    if (dpi < 48) return 100;
+    int pc = (dpi * 100) / 96;
+    return pc > 400 ? 400 : pc;
+}
+
+#elif defined(__APPLE__)
+/* ---------------------------------------------------------------- Cocoa backend (UNTESTED-MAC)
+   AppKit is driven through the Objective-C runtime (objc_msgSend), found with dlopen/dlsym at run time: no frameworks
+   to link, no Objective-C compiler. The window shows the software surface as the contents of its content view's layer.
+   Events are taken from the application's queue and read straight from the NSEvent objects, so no class is subclassed. */
+#include <dlfcn.h>
+typedef void* id;
+typedef void* SEL;
+typedef struct { double x, y; } MPt;
+typedef struct { double w, h; } MSz;
+typedef struct { MPt o; MSz s; } MRect;
+
+static void* (*mc_getClass)(const char*);
+static SEL (*mc_sel)(const char*);
+static void* mc_msg;
+static void* mc_msg_stret;
+static id g_mapp = NULL;
+static id g_mpool = NULL;
+static void* (*cg_colorspace)(void);
+static void* (*cg_provider)(void*, const void*, size_t, void (*)(void*, const void*, size_t));
+static void* (*cg_image)(size_t, size_t, size_t, size_t, size_t, void*, uint32_t, void*, const double*, bool, int);
+static void (*cg_image_release)(void*);
+static void (*cg_provider_release)(void*);
+static void* g_mcs = NULL;
+static bool g_m_failed = false;
+static bool g_m_down[PX_MAXWIN + 1];      /* the left button went down inside this window: its drags and its release belong to the program */
+
+#define MS(s) mc_sel(s)
+static id mc_cls(const char* n) { return (id)mc_getClass(n); }
+static id mo0(id o, const char* s) { return ((id (*)(id, SEL))mc_msg)(o, MS(s)); }
+static id mo1(id o, const char* s, id a) { return ((id (*)(id, SEL, id))mc_msg)(o, MS(s), a); }
+static id mo_u(id o, const char* s, unsigned long a) { return ((id (*)(id, SEL, unsigned long))mc_msg)(o, MS(s), a); }
+static id mo_d(id o, const char* s, double a) { return ((id (*)(id, SEL, double))mc_msg)(o, MS(s), a); }
+static long ml0(id o, const char* s) { return ((long (*)(id, SEL))mc_msg)(o, MS(s)); }
+static long mus0(id o, const char* s) { return (long)((unsigned short (*)(id, SEL))mc_msg)(o, MS(s)); }   /* a 16-bit result (keyCode): only its low bits are defined */
+static int mb0(id o, const char* s) { return ((unsigned char (*)(id, SEL))mc_msg)(o, MS(s)) != 0; }
+static double md0(id o, const char* s) { return ((double (*)(id, SEL))mc_msg)(o, MS(s)); }
+static void mv0(id o, const char* s) { ((void (*)(id, SEL))mc_msg)(o, MS(s)); }
+static void mv1(id o, const char* s, id a) { ((void (*)(id, SEL, id))mc_msg)(o, MS(s), a); }
+static void mv_b(id o, const char* s, int a) { ((void (*)(id, SEL, signed char))mc_msg)(o, MS(s), (signed char)a); }
+static MPt mp0(id o, const char* s) { return ((MPt (*)(id, SEL))mc_msg)(o, MS(s)); }
+static MRect mr0(id o, const char* s) {
+#if defined(__x86_64__)
+    MRect r;
+    ((void (*)(MRect*, id, SEL))mc_msg_stret)(&r, o, MS(s));
+    return r;
+#else
+    return ((MRect (*)(id, SEL))mc_msg)(o, MS(s));
+#endif
+}
+static id m_str(const char* u) { return ((id (*)(id, SEL, const char*))mc_msg)(mc_cls("NSString"), MS("stringWithUTF8String:"), u); }
+static const char* m_utf8(id s) { return s ? ((const char* (*)(id, SEL))mc_msg)(s, MS("UTF8String")) : NULL; }
+
+static bool be_start(void) {
+    if (g_mapp) return true;
+    if (g_m_failed) return false;
+    g_m_failed = true;
+    void* objc = dlopen("/usr/lib/libobjc.A.dylib", 2);
+    void* appkit = dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", 2);
+    void* cg = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", 2);
+    dlopen("/System/Library/Frameworks/QuartzCore.framework/QuartzCore", 2);
+    if (!objc || !appkit || !cg) { snprintf(g_sw_err, sizeof(g_sw_err), "ui on macOS could not load AppKit and CoreGraphics"); return false; }
+    *(void**)(void*)&mc_getClass = dlsym(objc, "objc_getClass");
+    *(void**)(void*)&mc_sel = dlsym(objc, "sel_registerName");
+    mc_msg = dlsym(objc, "objc_msgSend");
+    mc_msg_stret = dlsym(objc, "objc_msgSend_stret");
+    *(void**)(void*)&cg_colorspace = dlsym(cg, "CGColorSpaceCreateDeviceRGB");
+    *(void**)(void*)&cg_provider = dlsym(cg, "CGDataProviderCreateWithData");
+    *(void**)(void*)&cg_image = dlsym(cg, "CGImageCreate");
+    *(void**)(void*)&cg_image_release = dlsym(cg, "CGImageRelease");
+    *(void**)(void*)&cg_provider_release = dlsym(cg, "CGDataProviderRelease");
+    bool stret_ok = true;
+#if defined(__x86_64__)
+    stret_ok = mc_msg_stret != NULL;
+#endif
+    if (!mc_getClass || !mc_sel || !mc_msg || !stret_ok || !cg_colorspace || !cg_provider || !cg_image || !cg_image_release || !cg_provider_release) {
+        snprintf(g_sw_err, sizeof(g_sw_err), "ui on macOS could not find the Objective-C runtime calls it needs");
+        return false;
+    }
+    g_mpool = mo0(mo0(mc_cls("NSAutoreleasePool"), "alloc"), "init");
+    id app = mo0(mc_cls("NSApplication"), "sharedApplication");
+    if (!app) { snprintf(g_sw_err, sizeof(g_sw_err), "ui on macOS could not start the application object"); return false; }
+    mo_u(app, "setActivationPolicy:", 0);              /* NSApplicationActivationPolicyRegular */
+    mv0(app, "finishLaunching");
+    mv_b(app, "activateIgnoringOtherApps:", 1);
+    g_mcs = cg_colorspace();
+    g_mapp = app;
+    g_m_failed = false;
+    return true;
+}
+
+static int m_win_idx(id w) {
+    for (int i = 0; i <= PX_MAXWIN; i++) if (g_sw[i].open && g_sw[i].nat == w) return i;
+    return -1;
+}
+
+static bool be_create(int idx, const char* title, int w, int h) {
+    SwWin* s = &g_sw[idx];
+    unsigned long style = 1 | 2 | 4 | (g_sw_resizable ? 8 : 0);     /* titled, closable, miniaturizable, resizable */
+    MRect r = { { 200, 200 }, { (double)w, (double)h } };
+    id win = mo0(mc_cls("NSWindow"), "alloc");
+    win = ((id (*)(id, SEL, MRect, unsigned long, unsigned long, signed char))mc_msg)(win, MS("initWithContentRect:styleMask:backing:defer:"), r, style, 2, 0);
+    if (!win) { snprintf(g_sw_err, sizeof(g_sw_err), "AppKit did not create a window"); return false; }
+    mv_b(win, "setReleasedWhenClosed:", 0);
+    mv1(win, "setTitle:", m_str(title));
+    mv_b(win, "setAcceptsMouseMovedEvents:", 1);
+    id view = mo0(win, "contentView");
+    mv_b(view, "setWantsLayer:", 1);
+    /* mouse entered / exited events for "leave": a tracking area over the whole content view */
+    MRect z = { { 0, 0 }, { (double)w, (double)h } };
+    id ta = mo0(mc_cls("NSTrackingArea"), "alloc");
+    ta = ((id (*)(id, SEL, MRect, unsigned long, id, id))mc_msg)(ta, MS("initWithRect:options:owner:userInfo:"), z, 0x1UL | 0x80UL | 0x200UL, view, NULL);
+    if (ta) mv1(view, "addTrackingArea:", ta);
+    mv0(win, "center");
+    s->nat = win;
+    g_m_down[idx] = false;
+    mv1(win, "makeKeyAndOrderFront:", NULL);
+    return true;
+}
+
+static void be_destroy(int idx) {
+    SwWin* s = &g_sw[idx];
+    if (!s->nat) return;
+    mv0((id)s->nat, "close");
+    mv0((id)s->nat, "release");
+    s->nat = NULL;
+}
+
+static void m_free_cb(void* info, const void* data, size_t size) { (void)info; (void)size; free((void*)data); }
+
+static void be_present(int idx) {
+    SwWin* s = &g_sw[idx];
+    if (!s->open || !s->nat || s->w < 1 || s->h < 1) return;
+    uint32_t* cp = (uint32_t*)malloc((size_t)s->w * (size_t)s->h * 4);
+    if (!cp) return;
+    for (int y = 0; y < s->h; y++) memcpy(cp + (size_t)y * s->w, s->px + (size_t)y * s->cw, (size_t)s->w * 4);
+    void* prov = cg_provider(NULL, cp, (size_t)s->w * (size_t)s->h * 4, m_free_cb);
+    /* little-endian 32 bit, the first byte (the top byte of our 0x00RRGGBB) skipped: kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst */
+    void* img = prov ? cg_image((size_t)s->w, (size_t)s->h, 8, 32, (size_t)s->w * 4, g_mcs, 8192u | 6u, prov, NULL, false, 0) : NULL;
+    if (img) {
+        id layer = mo0(mo0((id)s->nat, "contentView"), "layer");
+        if (layer) mv1(layer, "setContents:", (id)img);
+        cg_image_release(img);
+    } else free(cp);
+    if (prov) cg_provider_release(prov);
+}
+
+static int m_mods(unsigned long f) { return ((f & (1UL << 17)) ? 1 : 0) | ((f & ((1UL << 18) | (1UL << 20))) ? 2 : 0) | ((f & (1UL << 19)) ? 4 : 0); }
+
+static void m_key(int idx, id ev, int mods) {
+    long code = mus0(ev, "keyCode");
+    const char* name = NULL;
+    char one[2] = { 0, 0 };
+    switch (code) {
+        case 48: name = "TAB"; break;
+        case 51: name = "BACKSPACE"; break;
+        case 117: name = "DELETE"; break;
+        case 126: name = "UP"; break;
+        case 125: name = "DOWN"; break;
+        case 123: name = "LEFT"; break;
+        case 124: name = "RIGHT"; break;
+        case 115: name = "HOME"; break;
+        case 119: name = "END"; break;
+        case 116: name = "PGUP"; break;
+        case 121: name = "PGDN"; break;
+        case 49: name = "SPACE"; break;
+        case 36: case 76: name = "ENTER"; break;
+        case 53: name = "ESC"; break;
+        default: break;
+    }
+    if (!name) {
+        const char* c = m_utf8(mo0(ev, "charactersIgnoringModifiers"));
+        if (c && c[0] && !(c[0] & 0x80)) {
+            char ch = c[0];
+            if (ch >= 'A' && ch <= 'Z') ch = (char)(ch + 32);
+            if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) { one[0] = ch; name = one; }
+        }
+    }
+    if (name) sw_ev_key(idx, name, mods);
+    if (!(mods & 6)) {                                   /* typed text: no function-key private-use characters, no controls */
+        const char* t = m_utf8(mo0(ev, "characters"));
+        while (t && *t) {
+            const unsigned char* u = (const unsigned char*)t;
+            int n = u[0] < 0x80 ? 1 : (u[0] < 0xE0 ? 2 : (u[0] < 0xF0 ? 3 : 4));
+            unsigned long cp = n == 1 ? u[0] : (n == 2 ? (unsigned long)(u[0] & 0x1F) : (n == 3 ? (unsigned long)(u[0] & 0x0F) : (unsigned long)(u[0] & 0x07)));
+            for (int k = 1; k < n && u[k]; k++) cp = (cp << 6) | (u[k] & 0x3F);
+            if (cp >= 32 && cp != 127 && !(cp >= 0xF700 && cp <= 0xF8FF)) {
+                char b[8];
+                memcpy(b, t, (size_t)n);
+                b[n] = 0;
+                sw_ev_text(idx, b, mods);
+            }
+            for (int k = 0; k < n && *t; k++) t++;
+        }
+    }
+}
+
+static double g_m_scroll = 0;
+
+/* returns true when the event should still go to AppKit (window frame, title bar, buttons) */
+static bool m_handle(id ev) {
+    long type = ml0(ev, "type");
+    id win = mo0(ev, "window");
+    int idx = win ? m_win_idx(win) : -1;
+    if (idx < 0) return true;
+    SwWin* s = &g_sw[idx];
+    int mods = m_mods((unsigned long)ml0(ev, "modifierFlags"));
+    g_sw_mods = mods;
+    MPt p = mp0(ev, "locationInWindow");
+    int x = (int)floor(p.x), y = (int)floor((double)s->h - p.y);
+    bool inside = x >= 0 && y >= 0 && x < s->w && y < s->h;
+    switch (type) {
+        case 1: if (inside) { g_m_down[idx] = true; sw_ev_press(idx, 1, x, y, mods); } return true;   /* left mouse down */
+        case 3: if (inside) sw_ev_press(idx, 3, x, y, mods); return true;                        /* right mouse down */
+        case 2: if (g_m_down[idx]) { g_m_down[idx] = false; sw_ev_release(idx, x, y, mods); } return true;   /* left mouse up */
+        case 5: if (inside) sw_ev_move(idx, x, y, false, mods); return true;                     /* mouse moved */
+        case 6: if (g_m_down[idx]) sw_ev_move(idx, x, y, true, mods); return true;               /* left mouse dragged */
+        case 9: sw_ev_leave(idx, mods); return true;                                             /* mouse exited */
+        case 10: m_key(idx, ev, mods); return false;                                             /* key down: not passed on, so nothing beeps */
+        case 22: {                                                                               /* scroll wheel */
+            double dy = md0(ev, "scrollingDeltaY");
+            if (mb0(ev, "hasPreciseScrollingDeltas")) {
+                g_m_scroll += dy;
+                while (g_m_scroll >= 10) { sw_ev_wheel(idx, 1, mods); g_m_scroll -= 10; }
+                while (g_m_scroll <= -10) { sw_ev_wheel(idx, -1, mods); g_m_scroll += 10; }
+            } else if (dy > 0) sw_ev_wheel(idx, 1, mods);
+            else if (dy < 0) sw_ev_wheel(idx, -1, mods);
+            return false;
+        }
+        default: return true;
+    }
+}
+
+/* after an event: windows the user closed, and size changes */
+static void m_after(void) {
+    for (int i = PX_MAXWIN; i >= 0; i--) {
+        SwWin* s = &g_sw[i];
+        if (!s->open || !s->nat) continue;
+        id win = (id)s->nat;
+        if (!mb0(win, "isVisible") && !mb0(win, "isMiniaturized")) {
+            if (i == 0) { sw_close_main(true); return; }
+            sw_close_second(i);
+            continue;
+        }
+        MRect f = mr0(mo0(win, "contentView"), "frame");
+        sw_ev_resized(i, (int)f.s.w, (int)f.s.h, g_sw_mods);
+    }
+}
+
+static void be_pump(int wait_ms) {
+    if (!g_mapp) return;
+    id pool = mo0(mo0(mc_cls("NSAutoreleasePool"), "alloc"), "init");
+    id mode = m_str("kCFRunLoopDefaultMode");
+    bool first = true;
+    for (;;) {
+        id until = (first && wait_ms > 0) ? mo_d(mc_cls("NSDate"), "dateWithTimeIntervalSinceNow:", (double)wait_ms / 1000.0) : mo0(mc_cls("NSDate"), "distantPast");
+        id ev = ((id (*)(id, SEL, unsigned long, id, id, signed char))mc_msg)(g_mapp, MS("nextEventMatchingMask:untilDate:inMode:dequeue:"), ~0UL, until, mode, 1);
+        if (!ev) break;
+        first = false;
+        bool pass = m_handle(ev);
+        if (pass) mv1(g_mapp, "sendEvent:", ev);
+        m_after();
+        if (!g_sw[0].open) break;
+    }
+    m_after();
+    mv0(pool, "release");
+}
+
+static bool be_clip_set(const char* t) {
+    id pb = mo0(mc_cls("NSPasteboard"), "generalPasteboard");
+    if (!pb) return false;
+    mo0(pb, "clearContents");
+    return ((signed char (*)(id, SEL, id, id))mc_msg)(pb, MS("setString:forType:"), m_str(t), m_str("public.utf8-plain-text")) != 0;
+}
+
+static char* be_clip_get(void) {
+    id pb = mo0(mc_cls("NSPasteboard"), "generalPasteboard");
+    if (!pb) return NULL;
+    const char* u = m_utf8(mo1(pb, "stringForType:", m_str("public.utf8-plain-text")));
+    if (!u) return NULL;
+    char* c = (char*)xmalloc(strlen(u) + 1);
+    strcpy(c, u);
+    return c;
+}
+
+/* Cocoa's origin is the bottom-left of the main screen; ours is the top-left */
+static double m_main_h(void) {
+    id screens = mo0(mc_cls("NSScreen"), "screens");
+    if (!screens || ml0(screens, "count") < 1) return 0;
+    return mr0(mo_u(screens, "objectAtIndex:", 0), "frame").s.h;
+}
+
+static int64_t be_screens(int64_t* out, int64_t cap) {
+    id screens = mo0(mc_cls("NSScreen"), "screens");
+    if (!screens) return 0;
+    long n = ml0(screens, "count");
+    double mh = m_main_h();
+    int64_t k = 0;
+    for (long i = 0; i < n && k + 4 <= cap; i++) {
+        MRect r = mr0(mo_u(screens, "objectAtIndex:", (unsigned long)i), "visibleFrame");
+        out[k++] = (int64_t)r.o.x; out[k++] = (int64_t)(mh - (r.o.y + r.s.h)); out[k++] = (int64_t)r.s.w; out[k++] = (int64_t)r.s.h;
+    }
+    return k;
+}
+
+static bool be_geometry(int64_t out[5]) {
+    if (!g_sw[0].open || !g_sw[0].nat) return false;
+    MRect f = mr0((id)g_sw[0].nat, "frame");
+    double mh = m_main_h();
+    out[0] = (int64_t)f.o.x; out[1] = (int64_t)(mh - (f.o.y + f.s.h)); out[2] = (int64_t)f.s.w; out[3] = (int64_t)f.s.h;
+    out[4] = mb0((id)g_sw[0].nat, "isZoomed") ? 1 : 0;
+    return true;
+}
+
+static bool be_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized) {
+    if (!g_sw[0].open || !g_sw[0].nat) return false;
+    id win = (id)g_sw[0].nat;
+    if (mb0(win, "isZoomed")) mv1(win, "zoom:", NULL);
+    double mh = m_main_h();
+    MRect r = { { (double)x, mh - (double)(y + h) }, { (double)w, (double)h } };
+    ((void (*)(id, SEL, MRect, signed char))mc_msg)(win, MS("setFrame:display:"), r, 1);
+    if (maximized && !mb0(win, "isZoomed")) mv1(win, "zoom:", NULL);
+    be_pump(0);
+    return true;
+}
+
+static int be_scale(void) { return 100; }     /* the surface is in points; AppKit scales it on a Retina screen */
+
+#else
+/* no window system for this platform: ui.open answers false with a reason */
+static bool be_start(void) { snprintf(g_sw_err, sizeof(g_sw_err), "ui has no window system on this platform (Windows, Linux with X11 and macOS are supported)"); return false; }
+static bool be_create(int idx, const char* title, int w, int h) { (void)idx; (void)title; (void)w; (void)h; return false; }
+static void be_destroy(int idx) { (void)idx; }
+static void be_present(int idx) { (void)idx; }
+static void be_pump(int wait_ms) { (void)wait_ms; }
+static bool be_clip_set(const char* t) { (void)t; return false; }
+static char* be_clip_get(void) { return NULL; }
+static int64_t be_screens(int64_t* out, int64_t cap) { (void)out; (void)cap; return 0; }
+static bool be_geometry(int64_t out[5]) { (void)out; return false; }
+static bool be_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized) { (void)x; (void)y; (void)w; (void)h; (void)maximized; return false; }
+static int be_scale(void) { return 100; }
+#endif
 #endif
 
 /* ---------------------------------------------------------------- env & stdin */
@@ -8396,6 +9911,11 @@ static void ns_release(int slot) {
     free(s->in);
     ns_dq_clear(s);
     memset(s, 0, sizeof(*s));
+}
+
+/* free every socket slot that belongs to one fake network (its capability value is gone) */
+static void ns_release_world(int64_t world) {
+    for (int i = 0; i < NS_SLOTS; i++) if (g_ns[i].used && g_ns[i].fake && g_ns[i].world == world) ns_release(i);
 }
 
 static void ns_cleanup(void) { for (int i = 0; i < NS_SLOTS; i++) if (g_ns[i].used) ns_release(i); }
@@ -12405,4 +13925,225 @@ HuaVal hua_regex_split(HuaVal pat, HuaVal txt) {
     }
     hua_list_add(&out, hua_text(cur));
     return hua_pass(out);
+}
+
+/* ---- Native plugin glue (finish plan D1, D2, G0) -------------------------------------------------------------------------
+   The generated wrapper of every `native rule` builds an HpCall, lends the arguments to the plugin's C function and turns
+   what comes back into a Hooah value. Lend in, copy out: C never holds a Hooah value and Hooah never holds C memory except
+   through a handle (a CAP_PLUGIN capability whose close function runs once, when the last reference goes).
+   Fences: every Text result and error message is checked for UTF-8 and NUL; a handle of the wrong kind is fault R820;
+   a failure of a rule that is not `fails NativeError` is fault R821; a path goes through the same scope check as the
+   fs capability, and a fake file system never reaches C. NativeError codes the runtime itself makes:
+   -1 failed without a message, -2 text result is not valid text, -3 the plugin needs real files, -4 path outside scope. */
+static bool hp_text_ok(const char* p, size_t n) {
+    for (size_t i = 0; i < n; i++) if (p[i] == 0) return false;
+    char* tmp = (char*)xmalloc(n + 1);
+    memcpy(tmp, p, n);
+    tmp[n] = 0;
+    size_t bad = 0;
+    bool ok = utf8_valid_at(tmp, &bad);
+    xfree(tmp);
+    return ok;
+}
+
+void hua_hp_begin(HpCall* c, const char* where) {
+    memset(c, 0, sizeof *c);
+    c->where = where;
+}
+
+int64_t hua_hp_int_arg(HuaVal v) { HUA_WANT_INT(v); return v.as.i; }
+double hua_hp_float_arg(HuaVal v) { if (v.tag == HUA_INT) return (double)v.as.i; if (v.tag != HUA_FLOAT) hua_tag_fault("Float", v); return v.as.f; }
+int32_t hua_hp_bool_arg(HuaVal v) { HUA_WANT_BOOL(v); return v.as.b ? 1 : 0; }
+
+const char* hua_hp_text_arg(HuaVal v, int64_t* n) {
+    HUA_WANT_TEXT(v);
+    const char* s = v.as.t ? v.as.t : "";
+    *n = (int64_t)strlen(s);
+    return s;
+}
+
+const uint8_t* hua_hp_bytes_arg(HuaVal v, int64_t* n) {
+    static const uint8_t none[1] = { 0 };
+    HUA_WANT_BYTES(v);
+    *n = v.as.y ? v.as.y->len : 0;
+    return (v.as.y && v.as.y->len > 0) ? v.as.y->data : none;
+}
+
+void* hua_hp_handle_arg(HuaVal v, const char* type_name) {
+    if (v.tag != HUA_CAP || !v.as.cap || v.as.cap->kind != CAP_PLUGIN || !v.as.cap->type_name || strcmp(v.as.cap->type_name, type_name) != 0) {
+        char msg[200];
+        snprintf(msg, sizeof msg, "a native handle of kind %s was expected", type_name);
+        hua_fault("R820", msg);
+    }
+    return v.as.cap->ptr;
+}
+
+static HuaVal hp_native_error(int64_t code, const char* msg, size_t n) {
+    const char* fn[2] = { "code", "msg" };
+    HuaVal fv[2] = { hua_int(code), hua_text_n(msg, n) };
+    return hua_fail(hua_data("NativeError", 0, 2, fn, fv, NULL));
+}
+
+static HuaVal hp_native_error_c(int64_t code, const char* msg) { return hp_native_error(code, msg, strlen(msg)); }
+
+static void hp_unfailable(const char* where, const char* why) {
+    char msg[400];
+    snprintf(msg, sizeof msg, "native rule %s: %s", where ? where : "?", why);
+    hua_fault("R821", msg);
+}
+
+/* fs.Files / fs.Read plus the Text after it: one scope-checked path. Returns 1 with *path and *writable set; returns 0 with the
+   failure to hand back in *fail_out (a rule that is not `fails` faults instead). */
+int hua_hp_path_arg(HuaVal cap, HuaVal rel, int fails, const char** path, int32_t* writable, HuaVal* fail_out) {
+    HUA_WANT_TEXT(rel);
+    bool den = false;
+    if (cap.tag != HUA_CAP || !cap.as.cap) hua_tag_fault("a file capability", cap);
+    if (cap.as.cap->fake_files) {
+        if (!fails) hp_unfailable(NULL, "this plugin needs real files; use its fake");
+        *fail_out = hp_native_error_c(-3, "this plugin needs real files; use its fake");
+        return 0;
+    }
+    HuaVal full = cap_join(cap, rel.as.t ? rel.as.t : "", &den);
+    if (den) {
+        if (!fails) hp_unfailable(NULL, "the path is outside the folder this capability is limited to");
+        *fail_out = hp_native_error_c(-4, "access denied: the path is outside the folder this capability is limited to");
+        return 0;
+    }
+    *path = full.as.t;
+    *writable = cap.as.cap->read_only ? 0 : 1;
+    return 1;
+}
+
+/* ---- the host API the plugin sees ---- */
+void hp_fail(HpCall* c, int64_t code, const char* msg, int64_t n) {
+    if (!c) return;
+    c->failed = 1;
+    c->code = code;
+    free(c->msg);
+    c->msg = NULL;
+    if (!msg) msg = "";
+    size_t len = n < 0 ? strlen(msg) : (size_t)n;
+    if (len > 1048576) len = 1048576;
+    c->msg = (char*)malloc(len + 1);
+    if (!c->msg) return;
+    memcpy(c->msg, msg, len);
+    c->msg[len] = 0;
+}
+
+static void hp_set_data(HpCall* c, const void* p, int64_t n) {
+    free(c->data);
+    c->data = NULL;
+    c->data_n = 0;
+    if (n < 0) n = p ? (int64_t)strlen((const char*)p) : 0;
+    if (n > 0 && p) {
+        c->data = (char*)malloc((size_t)n);
+        if (!c->data) hua_fault("R809", "out of memory");
+        memcpy(c->data, p, (size_t)n);
+        c->data_n = (size_t)n;
+    }
+}
+
+void hp_text(HpCall* c, const char* p, int64_t n) { if (!c) return; hp_set_data(c, p, n); c->has_text = 1; }
+void hp_bytes(HpCall* c, const void* p, int64_t n) { if (!c) return; hp_set_data(c, p, n); c->has_bytes = 1; }
+void hp_absent(HpCall* c) { if (c) c->absent = 1; }
+
+static void hp_start_list(HpCall* c) { if (c->list.tag != HUA_LIST) c->list = hua_list_new(); }
+void hp_push_int(HpCall* c, int64_t v) { if (!c) return; hp_start_list(c); hua_list_add(&c->list, hua_int(v)); }
+void hp_push_float(HpCall* c, double v) { if (!c) return; hp_start_list(c); hua_list_add(&c->list, hua_float(v)); }
+void hp_push_text(HpCall* c, const char* p, int64_t n) {
+    if (!c) return;
+    if (!p) p = "";
+    size_t len = n < 0 ? strlen(p) : (size_t)n;
+    if (!hp_text_ok(p, len)) { c->bad_text = 1; return; }
+    hp_start_list(c);
+    hua_list_add(&c->list, hua_text_n(p, len));
+}
+
+int64_t hp_list_len(const HpList* l) { return (l && l->v.tag == HUA_LIST && l->v.as.l) ? l->v.as.l->len : 0; }
+int64_t hp_list_int(const HpList* l, int64_t i) {
+    if (!l || i < 0 || i >= hp_list_len(l)) return 0;
+    HuaVal it = l->v.as.l->items[i];
+    return it.tag == HUA_INT ? it.as.i : 0;
+}
+double hp_list_float(const HpList* l, int64_t i) {
+    if (!l || i < 0 || i >= hp_list_len(l)) return 0.0;
+    HuaVal it = l->v.as.l->items[i];
+    return it.tag == HUA_FLOAT ? it.as.f : (it.tag == HUA_INT ? (double)it.as.i : 0.0);
+}
+const char* hp_list_text(const HpList* l, int64_t i, int64_t* n) {
+    if (n) *n = 0;
+    if (!l || i < 0 || i >= hp_list_len(l)) return "";
+    HuaVal it = l->v.as.l->items[i];
+    if (it.tag != HUA_TEXT || !it.as.t) return "";
+    if (n) *n = (int64_t)strlen(it.as.t);
+    return it.as.t;
+}
+
+/* ---- the result ---- */
+static void hp_call_free(HpCall* c) { free(c->data); free(c->msg); c->data = NULL; c->msg = NULL; }
+
+HuaVal hua_hp_finish(HpCall* c, int32_t rc, int fails, int rkind, int opt, HuaVal scalar, const char* type_name, void (*close_fn)(void*), void* hptr) {
+    HuaVal out;
+    const char* why = NULL;
+    int64_t code = 0;
+    char* msg = NULL;
+    if (rc != 0 || c->failed) {
+        if (c->failed) {
+            code = c->code;
+            size_t n = c->msg ? strlen(c->msg) : 0;
+            if (c->msg && hp_text_ok(c->msg, n)) msg = c->msg; else why = "plugin error message is not valid text";
+        } else {
+            code = -1;
+            why = "plugin failed without a message";
+        }
+        if (!fails) {
+            char buf[600];
+            snprintf(buf, sizeof buf, "failed (code %lld): %s", (long long)code, msg ? msg : (why ? why : ""));
+            const char* wh = c->where;
+            hp_call_free(c);
+            hp_unfailable(wh, buf);
+        }
+        out = hp_native_error(code, msg ? msg : why, strlen(msg ? msg : why));
+        if (rkind == HP_R_HANDLE && hptr && close_fn) close_fn(hptr);   /* a handle made before the failure is not leaked */
+        hp_call_free(c);
+        return out;
+    }
+    HuaVal val = hua_nothing();
+    int is_absent = c->absent;
+    switch (rkind) {
+        case HP_R_NOTHING: break;
+        case HP_R_INT: case HP_R_FLOAT: case HP_R_BOOL: val = scalar; break;
+        case HP_R_TEXT:
+            if (!is_absent) {
+                if (c->data_n > 0 && !hp_text_ok(c->data, c->data_n)) { why = "text result is not valid text"; break; }
+                val = hua_text_n(c->data ? c->data : "", c->data_n);
+            }
+            break;
+        case HP_R_BYTES:
+            if (!is_absent) val = hua_bytes_n(c->data, c->data_n);
+            break;
+        case HP_R_LIST_INT: case HP_R_LIST_FLOAT: case HP_R_LIST_TEXT:
+            if (!is_absent) {
+                if (c->bad_text) { why = "text result is not valid text"; break; }
+                hp_start_list(c);
+                val = c->list;
+            }
+            break;
+        case HP_R_HANDLE:
+            if (!hptr) { why = "plugin returned no handle"; code = -1; break; }
+            val = make_cap(CAP_PLUGIN);
+            val.as.cap->ptr = hptr;
+            val.as.cap->close_fn = close_fn;
+            val.as.cap->type_name = type_name;
+            break;
+    }
+    if (why) {
+        const char* wh = c->where;
+        hp_call_free(c);
+        if (!fails) hp_unfailable(wh, why);
+        return hp_native_error(code ? code : -2, why, strlen(why));
+    }
+    hp_call_free(c);
+    if (opt) val = is_absent ? hua_absent() : hua_hold(val);
+    return fails ? hua_pass(val) : val;
 }

@@ -1,0 +1,29 @@
+use demo_data
+
+// how many bytes the plugin's data file holds
+>> size() == 304
+rule size() Int
+    demo_data.TABLE_BIN.len
+end
+
+>> at(0) == 3
+>> at(1) == 10
+>> at(300) == 13
+>> at(303) == 255
+rule at(i Int) Int
+    demo_data.TABLE_BIN[i]
+end
+
+// the file has CR LF and NUL bytes in it: it was embedded as it is, nothing changed line ends or stopped at a NUL
+>> tail() == [13, 10, 0, 255]
+rule tail() [Int]
+    demo_data.TABLE_BIN[300..304].to_list
+end
+
+rule sum() Int
+    total = 0
+    each i from 0..demo_data.TABLE_BIN.len
+        total += demo_data.TABLE_BIN[i]
+    end
+    total
+end

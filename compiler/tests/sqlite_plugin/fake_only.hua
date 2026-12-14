@@ -1,0 +1,16 @@
+// fake_only.hua: uses nothing but sqlite.memory() (run by compiler/tests/sqlite_plugin/run.sh under strace: it may touch no file and no network).
+use sqlite
+
+rule main(sys) fails Text
+    db = sqlite.memory().or_err("open")?
+    sqlite.script(db, "CREATE TABLE t(a, b); INSERT INTO t VALUES (1, 'x'), (2, 'y')").or_err("script")?
+    sqlite.begin(db).or_err("begin")?
+    _ = sqlite.exec(db, "INSERT INTO t VALUES (?, ?)", [sqlite.Integer(3), sqlite.Str("z")]).or_err("insert")?
+    sqlite.rollback(db).or_err("rollback")?
+    rows = sqlite.query(db, "SELECT a, b, date('now') > '2000-01-01' AS d FROM t ORDER BY a", [sqlite.Value]()).or_err("query")?
+    sys.print(f"fake rows: {rows.len}")
+    big = sqlite.query_table(db, "VACUUM", [sqlite.Value]()).or_err("vacuum")?
+    sys.print(f"vacuum rows: {big.rows.len}")
+    sqlite.close(db).or_err("close")?
+    sys.print("fake done")
+end

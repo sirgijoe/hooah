@@ -1,0 +1,125 @@
+// real_disk.hua: the image plugin on a real disk (run by compiler/tests/image_plugin/run.sh, which builds it, gives it the folder of test files and a new
+// empty folder, and compares the output). Reads every test file, decodes it, writes PNG and JPEG files with the encoders for another program (Pillow)
+// to read, reads the PNG back, and runs the fuzz at a larger scale than the unit tests: every prefix and many changed bytes of every file.
+use image
+
+rule _kind(e image.Error) Text
+    when e
+        image.BadData(why) => "BadData"
+        image.TooBig(why) => "TooBig"
+        image.Unsupported(why) => "Unsupported"
+        image.Invalid(why) => "Invalid"
+    end
+end
+
+// "ok", "bad" (a typed error of the data) or "wrong" (an Invalid error, or an image whose size and bytes do not agree)
+rule _verdict(b Bytes) Text
+    when image.decode(b)
+        Fail(e) => _fail_verdict(e)
+        Pass(img) => _ok_verdict(img)
+    end
+end
+
+rule _fail_verdict(e image.Error) Text
+    when e
+        image.Invalid(why) => "wrong"
+        _ => "bad"
+    end
+end
+
+rule _ok_verdict(img image.Image) Text
+    if img.width >= 1 and img.height >= 1 and img.width <= 16384 and img.height <= 16384 and img.pixels.len == img.width * img.height * 4
+        return "ok"
+    end
+    "wrong"
+end
+
+rule _ints(xs [Int]) Bytes
+    Bytes(xs).or(Bytes(""))
+end
+
+// every prefix, then `flips` files with one byte changed, then `runs` with four changed: how many inputs were tried and how many were wrong
+rule _fuzz(b Bytes, flips Int, runs Int, seed Int) [Int]
+    tried = 0
+    wrong = 0
+    each n from 0..b.len
+        tried += 1
+        if _verdict(b[0..n]) == "wrong"
+            wrong += 1
+        end
+    end
+    s = seed
+    each k from 0..flips
+        s = (s * 1103515245 + 12345) % 2147483648
+        pos = (s div 256) % b.len
+        s = (s * 1103515245 + 12345) % 2147483648
+        v = (s div 256) % 256
+        tried += 1
+        if _verdict(b[0..pos].concat(_ints([v])).concat(b[pos + 1..b.len])) == "wrong"
+            wrong += 1
+        end
+    end
+    if b.len > 8
+        each k from 0..runs
+            s = (s * 1103515245 + 12345) % 2147483648
+            pos = (s div 256) % (b.len - 4)
+            s = (s * 1103515245 + 12345) % 2147483648
+            v = (s div 256) % 256
+            tried += 1
+            if _verdict(b[0..pos].concat(_ints([v, 255 - v, v, 0])).concat(b[pos + 4..b.len])) == "wrong"
+                wrong += 1
+            end
+        end
+    end
+    [tried, wrong]
+end
+
+rule _one(files fs.Files, dir Text, out Text, name Text) Text fails Text
+    raw = files.read_bytes(path.join(dir, name)).or_err("cannot read the file")?
+    when image.decode(raw)
+        Fail(e) => Pass(f"{name}: {_kind(e)}")
+        Pass(img) => _write(files, out, name, img)
+    end
+end
+
+// write the image as PNG and JPEG, read the PNG back
+rule _write(files fs.Files, out Text, name Text, img image.Image) Text fails Text
+    png = image.encode_png(img).or_err("encode_png failed")?
+    files.write_bytes(path.join(out, f"{name}.png"), png).or_err("cannot write the PNG")?
+    jpg = image.encode_jpeg(img, 90).or_err("encode_jpeg failed")?
+    files.write_bytes(path.join(out, f"{name}.jpg"), jpg).or_err("cannot write the JPEG")?
+    jback = image.decode(jpg).or_err("cannot decode our own JPEG")?
+    files.write_bytes(path.join(out, f"{name}.jpg.rgba"), jback.pixels).or_err("cannot write the decoded JPEG")?
+    back = files.read_bytes(path.join(out, f"{name}.png")).or_err("cannot read the PNG back")?
+    when image.decode(back)
+        Fail(e) => Pass(f"{name}: written PNG does not decode: {_kind(e)}")
+        Pass(again) => Pass(_report(name, img, again))
+    end
+end
+
+rule _report(name Text, img image.Image, again image.Image) Text
+    same = "same"
+    if again.width != img.width or again.height != img.height or again.pixels != img.pixels
+        same = "DIFFERENT"
+    end
+    f"{name}: {img.width}x{img.height} png round trip {same}"
+end
+
+rule main(sys) fails Text
+    dir = sys.args[0]
+    out = sys.args[1]
+    files = sys.files
+    names = files.list(dir).or_err("cannot list the test folder")?.sorted
+    total = 0
+    wrong = 0
+    each name from names
+        line = _one(files, dir, out, name)?
+        sys.print(line)
+        raw = files.read_bytes(path.join(dir, name)).or_err("cannot read the file")?
+        r = _fuzz(raw, 1200, 400, 77 + total)
+        total += r[0]
+        wrong += r[1]
+    end
+    sys.print(f"fuzz: {total} inputs, {wrong} wrong")
+    sys.print("done")
+end

@@ -1,0 +1,665 @@
+// audio plugin tests: every format decoded from small generated files (tests/fixtures.hua), the errors, the limits, the helpers, and a sweep
+// that feeds every prefix and many byte flips of each file to the decoders (the run must finish: a crash would end it).
+// Expected samples come from other decoders (libsndfile for WAV and FLAC, ffmpeg for MP3 and Ogg Vorbis), see compiler/tests/audio_plugin/make_tests.py.
+// The real-disk, sanitizer and cross-target checks are compiler/tests/audio_plugin/run.sh.  Run: hua test plugins/audio/tests/all.hua
+use audio
+use fixtures
+
+// "channels rate frames" of a decoded file, or the name of the error
+rule _info(b Bytes) Text
+    when audio.decode(b)
+        Pass(a) => f"{a.channels} {a.rate} {a.frames}"
+        Fail(e) => audio.kind(e)
+    end
+end
+
+// the error name, or "ok"
+rule _kind(b Bytes) Text
+    when audio.decode(b)
+        Pass(a) => "ok"
+        Fail(e) => audio.kind(e)
+    end
+end
+
+rule _kind_limit(b Bytes, n Int) Text
+    when audio.decode_limit(b, n)
+        Pass(a) => "ok"
+        Fail(e) => audio.kind(e)
+    end
+end
+
+// the decoded Audio (an empty one when decoding fails, which the tests would show)
+rule _dec(b Bytes) audio.Audio
+    when audio.decode(b)
+        Pass(a) => a
+        Fail(e) => audio.Audio(0, 0, 0, Bytes(""))
+    end
+end
+
+// one sample, 99999 when absent
+rule _s(a audio.Audio, f Int, c Int) Int
+    audio.sample(a, f, c).or(99999)
+end
+
+// within `tol` of the expected sample
+rule _near(a audio.Audio, f Int, c Int, want Int, tol Int) Bool
+    (_s(a, f, c) - want).abs <= tol
+end
+
+// the same Audio but built from the Bytes of one file: decode(encode(decode(b))) agrees with decode(b)
+rule _roundtrip(b Bytes) Bool
+    a = _dec(b)
+    when audio.encode_wav(a)
+        Pass(w) => _dec(w) == a
+        Fail(e) => false
+    end
+end
+
+// the first n bytes of b
+rule _cut(b Bytes, n Int) Bytes
+    b[0..n]
+end
+
+// b with the byte at i replaced by v
+rule _with(b Bytes, i Int, v Int) Bytes
+    b[0..i].concat(Bytes([v]).or(Bytes(""))).concat(b[i + 1..b.len])
+end
+
+// how many of the prefixes of b (0 bytes up to all of it) decode, and how many of those give an Audio that is not valid()
+rule _prefix_passes(b Bytes) Int
+    n = 0
+    each k from 0..b.len + 1
+        when audio.decode_limit(_cut(b, k), 200000)
+            Pass(a) => n += 1
+            Fail(e) => _ = 0
+        end
+    end
+    n
+end
+
+rule _prefix_invalid(b Bytes) Int
+    n = 0
+    each k from 0..b.len + 1
+        when audio.decode_limit(_cut(b, k), 200000)
+            Pass(a) =>
+                if not audio.valid(a)
+                    n += 1
+                end
+            Fail(e) => _ = 0
+        end
+    end
+    n
+end
+
+// `count` pseudo-random single-byte changes (a fixed sequence): how many decode, how many decode to an invalid Audio, how many results in all
+rule _flip_run(b Bytes, count Int) [Int]
+    seed = 12345
+    passes = 0
+    invalid = 0
+    total = 0
+    each k from 0..count
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        i = (seed div 16) % b.len
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        v = (seed div 16) % 256
+        when audio.decode_limit(_with(b, i, v), 200000)
+            Pass(a) =>
+                passes += 1
+                if not audio.valid(a)
+                    invalid += 1
+                end
+            Fail(e) => _ = 0
+        end
+        total += 1
+    end
+    [passes, invalid, total]
+end
+
+// wav_mono16: 1 channel(s), 8000 Hz, 64 frames
+>> _info(fixtures.wav_mono16()) == "1 8000 64"
+>> _s(_dec(fixtures.wav_mono16()), 0, 0) == 0
+>> _s(_dec(fixtures.wav_mono16()), 1, 0) == 2710
+>> _s(_dec(fixtures.wav_mono16()), 2, 0) == 5099
+>> _s(_dec(fixtures.wav_mono16()), 32, 0) == -7984
+>> _s(_dec(fixtures.wav_mono16()), 63, 0) == 1745
+>> _s(_dec(fixtures.wav_mono16()), 64, 0) == 99999
+>> _roundtrip(fixtures.wav_mono16())
+>> audio.format_of(fixtures.wav_mono16()) == "wav"
+rule _wav_wav_mono16() Bool
+    true
+end
+
+// wav_stereo16: 2 channel(s), 22050 Hz, 64 frames
+>> _info(fixtures.wav_stereo16()) == "2 22050 64"
+>> _s(_dec(fixtures.wav_stereo16()), 0, 0) == 0
+>> _s(_dec(fixtures.wav_stereo16()), 0, 1) == 0
+>> _s(_dec(fixtures.wav_stereo16()), 1, 0) == 2710
+>> _s(_dec(fixtures.wav_stereo16()), 1, 1) == 1982
+>> _s(_dec(fixtures.wav_stereo16()), 2, 0) == 5099
+>> _s(_dec(fixtures.wav_stereo16()), 2, 1) == 3443
+>> _s(_dec(fixtures.wav_stereo16()), 32, 0) == -7984
+>> _s(_dec(fixtures.wav_stereo16()), 32, 1) == -3082
+>> _s(_dec(fixtures.wav_stereo16()), 63, 0) == 1745
+>> _s(_dec(fixtures.wav_stereo16()), 63, 1) == 3784
+>> _s(_dec(fixtures.wav_stereo16()), 64, 0) == 99999
+>> _roundtrip(fixtures.wav_stereo16())
+>> audio.format_of(fixtures.wav_stereo16()) == "wav"
+rule _wav_wav_stereo16() Bool
+    true
+end
+
+// wav_u8: 1 channel(s), 8000 Hz, 32 frames
+>> _info(fixtures.wav_u8()) == "1 8000 32"
+>> _s(_dec(fixtures.wav_u8()), 0, 0) == 0
+>> _s(_dec(fixtures.wav_u8()), 1, 0) == 2560
+>> _s(_dec(fixtures.wav_u8()), 2, 0) == 4864
+>> _s(_dec(fixtures.wav_u8()), 16, 0) == -5632
+>> _s(_dec(fixtures.wav_u8()), 31, 0) == -7936
+>> _s(_dec(fixtures.wav_u8()), 32, 0) == 99999
+>> _roundtrip(fixtures.wav_u8())
+>> audio.format_of(fixtures.wav_u8()) == "wav"
+rule _wav_wav_u8() Bool
+    true
+end
+
+// wav_s24: 1 channel(s), 8000 Hz, 32 frames
+>> _info(fixtures.wav_s24()) == "1 8000 32"
+>> _s(_dec(fixtures.wav_s24()), 0, 0) == 0
+>> _s(_dec(fixtures.wav_s24()), 1, 0) == 2710
+>> _s(_dec(fixtures.wav_s24()), 2, 0) == 5099
+>> _s(_dec(fixtures.wav_s24()), 16, 0) == -5476
+>> _s(_dec(fixtures.wav_s24()), 31, 0) == -7682
+>> _s(_dec(fixtures.wav_s24()), 32, 0) == 99999
+>> _roundtrip(fixtures.wav_s24())
+>> audio.format_of(fixtures.wav_s24()) == "wav"
+rule _wav_wav_s24() Bool
+    true
+end
+
+// wav_s32: 1 channel(s), 8000 Hz, 32 frames
+>> _info(fixtures.wav_s32()) == "1 8000 32"
+>> _s(_dec(fixtures.wav_s32()), 0, 0) == 0
+>> _s(_dec(fixtures.wav_s32()), 1, 0) == 2710
+>> _s(_dec(fixtures.wav_s32()), 2, 0) == 5099
+>> _s(_dec(fixtures.wav_s32()), 16, 0) == -5476
+>> _s(_dec(fixtures.wav_s32()), 31, 0) == -7682
+>> _s(_dec(fixtures.wav_s32()), 32, 0) == 99999
+>> _roundtrip(fixtures.wav_s32())
+>> audio.format_of(fixtures.wav_s32()) == "wav"
+rule _wav_wav_s32() Bool
+    true
+end
+
+// wav_f32: 1 channel(s), 8000 Hz, 32 frames
+>> _info(fixtures.wav_f32()) == "1 8000 32"
+>> _s(_dec(fixtures.wav_f32()), 0, 0) == 0
+>> _s(_dec(fixtures.wav_f32()), 1, 0) == 2710
+>> _s(_dec(fixtures.wav_f32()), 2, 0) == 5099
+>> _s(_dec(fixtures.wav_f32()), 16, 0) == -5476
+>> _s(_dec(fixtures.wav_f32()), 31, 0) == -7682
+>> _s(_dec(fixtures.wav_f32()), 32, 0) == 99999
+>> _roundtrip(fixtures.wav_f32())
+>> audio.format_of(fixtures.wav_f32()) == "wav"
+rule _wav_wav_f32() Bool
+    true
+end
+
+>> _info(fixtures.wav_empty()) == "1 8000 0"
+>> _dec(fixtures.wav_empty()).samples.len == 0
+>> _info(fixtures.wav_8ch()) == "8 8000 4"
+>> _info(fixtures.wav_9ch()) == "Unsupported"
+>> _info(fixtures.wav_rate_huge()) == "BadData"
+>> _info(fixtures.wav_lies_huge()) == "BadData"
+>> _info(fixtures.wav_lies_long()) == "BadData"
+rule _wav_misc() Bool
+    true
+end
+
+// flac_mono: 1 channel(s), 8000 Hz, 400 frames
+>> _info(fixtures.flac_mono()) == "1 8000 400"
+>> _s(_dec(fixtures.flac_mono()), 0, 0) == 0
+>> _s(_dec(fixtures.flac_mono()), 1, 0) == 2710
+>> _s(_dec(fixtures.flac_mono()), 2, 0) == 5099
+>> _s(_dec(fixtures.flac_mono()), 200, 0) == 0
+>> _s(_dec(fixtures.flac_mono()), 399, 0) == -2710
+>> _roundtrip(fixtures.flac_mono())
+>> audio.format_of(fixtures.flac_mono()) == "flac"
+rule _flac_mono_done() Bool
+    true
+end
+
+// flac_stereo: 2 channel(s), 44100 Hz, 400 frames
+>> _info(fixtures.flac_stereo()) == "2 44100 400"
+>> _s(_dec(fixtures.flac_stereo()), 0, 0) == 0
+>> _s(_dec(fixtures.flac_stereo()), 0, 1) == 0
+>> _s(_dec(fixtures.flac_stereo()), 1, 0) == 2710
+>> _s(_dec(fixtures.flac_stereo()), 1, 1) == 1982
+>> _s(_dec(fixtures.flac_stereo()), 2, 0) == 5099
+>> _s(_dec(fixtures.flac_stereo()), 2, 1) == 3443
+>> _s(_dec(fixtures.flac_stereo()), 200, 0) == 0
+>> _s(_dec(fixtures.flac_stereo()), 200, 1) == 0
+>> _s(_dec(fixtures.flac_stereo()), 399, 0) == -2710
+>> _s(_dec(fixtures.flac_stereo()), 399, 1) == -1982
+>> _roundtrip(fixtures.flac_stereo())
+>> audio.format_of(fixtures.flac_stereo()) == "flac"
+rule _flac_stereo_done() Bool
+    true
+end
+
+// flac_s24: 1 channel(s), 8000 Hz, 100 frames
+>> _info(fixtures.flac_s24()) == "1 8000 100"
+>> _s(_dec(fixtures.flac_s24()), 0, 0) == 0
+>> _s(_dec(fixtures.flac_s24()), 1, 0) == 2710
+>> _s(_dec(fixtures.flac_s24()), 2, 0) == 5099
+>> _s(_dec(fixtures.flac_s24()), 50, 0) == -8000
+>> _s(_dec(fixtures.flac_s24()), 99, 0) == 2710
+>> _roundtrip(fixtures.flac_s24())
+>> audio.format_of(fixtures.flac_s24()) == "flac"
+rule _flac_s24_done() Bool
+    true
+end
+
+// ogg_mono: 1 channel(s), 8000 Hz, 800 frames; samples within 1 of ffmpeg
+>> _info(fixtures.ogg_mono()) == "1 8000 800"
+>> _near(_dec(fixtures.ogg_mono()), 50, 0, -8042, 1)
+>> _near(_dec(fixtures.ogg_mono()), 100, 0, 43, 1)
+>> _near(_dec(fixtures.ogg_mono()), 200, 0, -62, 1)
+>> _near(_dec(fixtures.ogg_mono()), 300, 0, 60, 1)
+>> _near(_dec(fixtures.ogg_mono()), 500, 0, 8, 1)
+>> _roundtrip(fixtures.ogg_mono())
+>> audio.format_of(fixtures.ogg_mono()) == "ogg"
+rule _ogg_mono_done() Bool
+    true
+end
+
+// ogg_stereo: 2 channel(s), 44100 Hz, 800 frames; samples within 1 of ffmpeg
+>> _info(fixtures.ogg_stereo()) == "2 44100 800"
+>> _near(_dec(fixtures.ogg_stereo()), 50, 0, -7749, 1)
+>> _near(_dec(fixtures.ogg_stereo()), 50, 1, 2861, 1)
+>> _near(_dec(fixtures.ogg_stereo()), 100, 0, -38, 1)
+>> _near(_dec(fixtures.ogg_stereo()), 100, 1, 3802, 1)
+>> _near(_dec(fixtures.ogg_stereo()), 200, 0, -337, 1)
+>> _near(_dec(fixtures.ogg_stereo()), 200, 1, 184, 1)
+>> _near(_dec(fixtures.ogg_stereo()), 300, 0, 410, 1)
+>> _near(_dec(fixtures.ogg_stereo()), 300, 1, -4097, 1)
+>> _near(_dec(fixtures.ogg_stereo()), 500, 0, 149, 1)
+>> _near(_dec(fixtures.ogg_stereo()), 500, 1, 3963, 1)
+>> _roundtrip(fixtures.ogg_stereo())
+>> audio.format_of(fixtures.ogg_stereo()) == "ogg"
+rule _ogg_stereo_done() Bool
+    true
+end
+
+// mp3_mono: 1 channel(s), 22050 Hz, 5760 frames; samples within 1 of ffmpeg
+>> _info(fixtures.mp3_mono()) == "1 22050 5760"
+>> _near(_dec(fixtures.mp3_mono()), 700, 0, 36, 1)
+>> _near(_dec(fixtures.mp3_mono()), 1000, 0, -52, 1)
+>> _near(_dec(fixtures.mp3_mono()), 1500, 0, -7565, 1)
+>> _near(_dec(fixtures.mp3_mono()), 2000, 0, 7508, 1)
+>> _near(_dec(fixtures.mp3_mono()), 2500, 0, -7508, 1)
+>> _roundtrip(fixtures.mp3_mono())
+>> audio.format_of(fixtures.mp3_mono()) == "mp3"
+rule _mp3_mono_done() Bool
+    true
+end
+
+// mp3_stereo: 2 channel(s), 24000 Hz, 2880 frames; samples within 1 of ffmpeg
+>> _info(fixtures.mp3_stereo()) == "2 24000 2880"
+>> _near(_dec(fixtures.mp3_stereo()), 700, 0, -279, 1)
+>> _near(_dec(fixtures.mp3_stereo()), 700, 1, -225, 1)
+>> _near(_dec(fixtures.mp3_stereo()), 1000, 0, 1353, 1)
+>> _near(_dec(fixtures.mp3_stereo()), 1000, 1, 1119, 1)
+>> _near(_dec(fixtures.mp3_stereo()), 1500, 0, -3666, 1)
+>> _near(_dec(fixtures.mp3_stereo()), 1500, 1, -2582, 1)
+>> _near(_dec(fixtures.mp3_stereo()), 2000, 0, 2135, 1)
+>> _near(_dec(fixtures.mp3_stereo()), 2000, 1, -3404, 1)
+>> _near(_dec(fixtures.mp3_stereo()), 2500, 0, 111, 1)
+>> _near(_dec(fixtures.mp3_stereo()), 2500, 1, 122, 1)
+>> _roundtrip(fixtures.mp3_stereo())
+>> audio.format_of(fixtures.mp3_stereo()) == "mp3"
+rule _mp3_stereo_done() Bool
+    true
+end
+
+// mp3_id3: 1 channel(s), 22050 Hz, 5760 frames; samples within 1 of ffmpeg
+>> _info(fixtures.mp3_id3()) == "1 22050 5760"
+>> _near(_dec(fixtures.mp3_id3()), 700, 0, 36, 1)
+>> _near(_dec(fixtures.mp3_id3()), 1000, 0, -52, 1)
+>> _near(_dec(fixtures.mp3_id3()), 1500, 0, -7565, 1)
+>> _near(_dec(fixtures.mp3_id3()), 2000, 0, 7508, 1)
+>> _near(_dec(fixtures.mp3_id3()), 2500, 0, -7508, 1)
+>> _roundtrip(fixtures.mp3_id3())
+>> audio.format_of(fixtures.mp3_id3()) == "mp3"
+rule _mp3_id3_done() Bool
+    true
+end
+
+// bad input: a typed error, never a crash
+>> _kind(Bytes("")) != "ok"
+>> _kind(Bytes("a")) != "ok"
+>> _kind(Bytes("abc")) != "ok"
+>> _kind(Bytes("hello world, this is not audio")) != "ok"
+>> _kind(Bytes("RIFF")) != "ok"
+>> _kind(Bytes("RIFF....WAVE")) != "ok"
+>> _kind(Bytes("fLaC")) != "ok"
+>> _kind(Bytes("fLaC and then not much of a file")) != "ok"
+>> _kind(Bytes("OggS")) != "ok"
+>> _kind(Bytes("OggS and then not much of a file")) != "ok"
+>> _kind(Bytes("ID3")) != "ok"
+>> _kind(Bytes("ID3 and then nothing like a tag")) != "ok"
+>> _kind(Bytes([255, 251, 144, 0]).or(Bytes(""))) != "ok"
+>> _kind(Bytes([0, 0, 0, 0, 0, 0, 0, 0]).or(Bytes(""))) != "ok"
+>> _kind(Bytes("")) == "BadData"
+>> _kind(Bytes("abc")) == "BadData"
+>> _kind(Bytes("hello world, this is not audio")) == "Unsupported"
+>> _kind(Bytes("RIFF")) == "Unsupported"
+>> _kind(Bytes("fLaC")) == "BadData"
+>> _kind(Bytes("OggS and then not much of a file")) == "BadData"
+>> _kind(Bytes("ID3 and then nothing like a tag")) == "BadData"
+rule _errors_done() Bool
+    true
+end
+
+// Ogg that is not Vorbis is Unsupported, not BadData
+>> _kind(fixtures.ogg_opus()) == "Unsupported"
+>> _kind(fixtures.ogg_flac()) == "Unsupported"
+rule _ogg_other_done() Bool
+    true
+end
+
+// cut short: WAV and FLAC are errors (their header promises frames), MP3 returns the whole frames, Ogg what it could decode
+>> _kind(_cut(fixtures.wav_mono16(), 0)) != "ok"
+>> _kind(_cut(fixtures.wav_mono16(), 3)) != "ok"
+>> _kind(_cut(fixtures.wav_mono16(), 11)) != "ok"
+>> _kind(_cut(fixtures.wav_mono16(), 12)) != "ok"
+>> _kind(_cut(fixtures.wav_mono16(), 20)) != "ok"
+>> _kind(_cut(fixtures.wav_mono16(), 33)) != "ok"
+>> _kind(_cut(fixtures.wav_mono16(), 43)) != "ok"
+>> _kind(_cut(fixtures.wav_mono16(), 86)) != "ok"
+>> _kind(_cut(fixtures.wav_mono16(), 170)) != "ok"
+>> _kind(_cut(fixtures.wav_mono16(), 171)) != "ok"
+>> _kind(_cut(fixtures.wav_mono16(), 172)) == "ok"
+>> _kind(_cut(fixtures.wav_stereo16(), 0)) != "ok"
+>> _kind(_cut(fixtures.wav_stereo16(), 3)) != "ok"
+>> _kind(_cut(fixtures.wav_stereo16(), 11)) != "ok"
+>> _kind(_cut(fixtures.wav_stereo16(), 12)) != "ok"
+>> _kind(_cut(fixtures.wav_stereo16(), 20)) != "ok"
+>> _kind(_cut(fixtures.wav_stereo16(), 33)) != "ok"
+>> _kind(_cut(fixtures.wav_stereo16(), 43)) != "ok"
+>> _kind(_cut(fixtures.wav_stereo16(), 150)) != "ok"
+>> _kind(_cut(fixtures.wav_stereo16(), 298)) != "ok"
+>> _kind(_cut(fixtures.wav_stereo16(), 299)) != "ok"
+>> _kind(_cut(fixtures.wav_stereo16(), 300)) == "ok"
+>> _kind(_cut(fixtures.flac_mono(), 0)) != "ok"
+>> _kind(_cut(fixtures.flac_mono(), 3)) != "ok"
+>> _kind(_cut(fixtures.flac_mono(), 11)) != "ok"
+>> _kind(_cut(fixtures.flac_mono(), 12)) != "ok"
+>> _kind(_cut(fixtures.flac_mono(), 20)) != "ok"
+>> _kind(_cut(fixtures.flac_mono(), 33)) != "ok"
+>> _kind(_cut(fixtures.flac_mono(), 43)) != "ok"
+>> _kind(_cut(fixtures.flac_mono(), 170)) != "ok"
+>> _kind(_cut(fixtures.flac_mono(), 338)) != "ok"
+>> _kind(_cut(fixtures.flac_mono(), 339)) != "ok"
+>> _kind(_cut(fixtures.flac_mono(), 340)) == "ok"
+>> _kind(_cut(fixtures.flac_stereo(), 0)) != "ok"
+>> _kind(_cut(fixtures.flac_stereo(), 3)) != "ok"
+>> _kind(_cut(fixtures.flac_stereo(), 11)) != "ok"
+>> _kind(_cut(fixtures.flac_stereo(), 12)) != "ok"
+>> _kind(_cut(fixtures.flac_stereo(), 20)) != "ok"
+>> _kind(_cut(fixtures.flac_stereo(), 33)) != "ok"
+>> _kind(_cut(fixtures.flac_stereo(), 43)) != "ok"
+>> _kind(_cut(fixtures.flac_stereo(), 260)) != "ok"
+>> _kind(_cut(fixtures.flac_stereo(), 519)) != "ok"
+>> _kind(_cut(fixtures.flac_stereo(), 520)) != "ok"
+>> _kind(_cut(fixtures.flac_stereo(), 521)) == "ok"
+rule _truncated_done() Bool
+    true
+end
+
+// the frame limit: checked while decoding, so a tiny file cannot claim a huge result
+>> _kind_limit(fixtures.wav_mono16(), 64) == "ok"
+>> _kind_limit(fixtures.wav_mono16(), 63) == "TooBig"
+>> _kind_limit(fixtures.wav_mono16(), 1) == "TooBig"
+>> _kind_limit(fixtures.wav_mono16(), 0) == "TooBig"
+>> _kind_limit(fixtures.flac_mono(), 400) == "ok"
+>> _kind_limit(fixtures.flac_mono(), 399) == "TooBig"
+>> _kind_limit(fixtures.flac_mono(), 1) == "TooBig"
+>> _kind_limit(fixtures.flac_mono(), 0) == "TooBig"
+>> _kind_limit(fixtures.ogg_mono(), 800) == "ok"
+>> _kind_limit(fixtures.ogg_mono(), 799) == "TooBig"
+>> _kind_limit(fixtures.ogg_mono(), 1) == "TooBig"
+>> _kind_limit(fixtures.ogg_mono(), 0) == "TooBig"
+>> _kind_limit(fixtures.mp3_mono(), 5760) == "ok"
+>> _kind_limit(fixtures.mp3_mono(), 5759) == "TooBig"
+>> _kind_limit(fixtures.mp3_mono(), 1) == "TooBig"
+>> _kind_limit(fixtures.mp3_mono(), 0) == "TooBig"
+>> _kind_limit(fixtures.wav_stereo16(), 64) == "ok"
+>> _kind_limit(fixtures.wav_stereo16(), 63) == "TooBig"
+>> _kind_limit(fixtures.wav_stereo16(), 1) == "TooBig"
+>> _kind_limit(fixtures.wav_stereo16(), 0) == "TooBig"
+>> _kind_limit(fixtures.wav_mono16(), -7) == "TooBig"
+>> _kind_limit(fixtures.wav_empty(), 1) == "ok"
+rule _limits_done() Bool
+    true
+end
+
+// encode_wav: a 44 byte header, 16-bit PCM, little-endian
+>> audio.encode_wav(_dec(fixtures.wav_mono16())).or(Bytes("")).len == 172
+>> audio.encode_wav(_dec(fixtures.wav_stereo16())).or(Bytes("")).len == 300
+>> audio.encode_wav(_dec(fixtures.wav_mono16())).or(Bytes(""))[0..12].to_list == [82, 73, 70, 70, 164, 0, 0, 0, 87, 65, 86, 69]
+>> audio.encode_wav(_dec(fixtures.wav_stereo16())).or(Bytes(""))[20..36].to_list == [1, 0, 2, 0, 34, 86, 0, 0, 136, 88, 1, 0, 4, 0, 16, 0]
+>> audio.encode_wav(_dec(fixtures.wav_mono16())).or(Bytes(""))[36..44].to_list == [100, 97, 116, 97, 128, 0, 0, 0]
+>> audio.encode_wav(_dec(fixtures.wav_mono16())).or(Bytes("")) == fixtures.wav_mono16()
+>> audio.encode_wav(_dec(fixtures.wav_stereo16())).or(Bytes("")) == fixtures.wav_stereo16()
+>> audio.encode_wav(audio.Audio(1, 8000, 0, Bytes(""))).or(Bytes("")).len == 44
+>> _info(audio.encode_wav(audio.Audio(1, 8000, 0, Bytes(""))).or(Bytes(""))) == "1 8000 0"
+>> audio.encode_wav(audio.Audio(1, 8000, 3, Bytes(""))).is_fail
+>> audio.encode_wav(audio.Audio(0, 8000, 0, Bytes(""))).is_fail
+>> audio.encode_wav(audio.Audio(1, 0, 0, Bytes(""))).is_fail
+>> audio.encode_wav(audio.Audio(2, 8000, 1, Bytes([1, 2, 3]).or(Bytes("")))).is_fail
+rule _encode_done() Bool
+    true
+end
+
+// helpers, against a Python model of what each is documented to do
+>> _s(audio.to_mono(_dec(fixtures.wav_stereo16())).or(audio.Audio(0, 0, 0, Bytes(""))), 0, 0) == 0
+>> _s(audio.to_mono(_dec(fixtures.wav_stereo16())).or(audio.Audio(0, 0, 0, Bytes(""))), 1, 0) == 2346
+>> _s(audio.to_mono(_dec(fixtures.wav_stereo16())).or(audio.Audio(0, 0, 0, Bytes(""))), 2, 0) == 4271
+>> _s(audio.to_mono(_dec(fixtures.wav_stereo16())).or(audio.Audio(0, 0, 0, Bytes(""))), 31, 0) == -4548
+>> _s(audio.to_mono(_dec(fixtures.wav_stereo16())).or(audio.Audio(0, 0, 0, Bytes(""))), 63, 0) == 2765
+>> audio.to_mono(_dec(fixtures.wav_stereo16())).or(audio.Audio(0, 0, 0, Bytes(""))).channels == 1
+>> audio.to_mono(_dec(fixtures.wav_stereo16())).or(audio.Audio(0, 0, 0, Bytes(""))).rate == 22050
+>> audio.to_mono(_dec(fixtures.wav_stereo16())).or(audio.Audio(0, 0, 0, Bytes(""))).frames == 64
+>> audio.to_mono(_dec(fixtures.wav_mono16())) == Pass(_dec(fixtures.wav_mono16()))
+>> audio.to_mono(audio.Audio(2, 8000, 1, Bytes([255, 255, 0, 0]).or(Bytes("")))).or(audio.Audio(0, 0, 0, Bytes(""))).samples.to_list == [255, 255]
+>> audio.to_mono(audio.Audio(2, 8000, 1, Bytes([100, 0, 100, 0]).or(Bytes("")))).or(audio.Audio(0, 0, 0, Bytes(""))).samples.to_list == [100, 0]
+>> _s(audio.to_mono(audio.Audio(2, 8000, 1, Bytes([255, 255, 254, 255]).or(Bytes("")))).or(audio.Audio(0, 0, 0, Bytes(""))), 0, 0) == -2
+>> _s(audio.to_mono(audio.Audio(2, 8000, 1, Bytes([1, 0, 2, 0]).or(Bytes("")))).or(audio.Audio(0, 0, 0, Bytes(""))), 0, 0) == 2
+>> _s(audio.to_mono(audio.Audio(2, 8000, 1, Bytes([255, 127, 255, 127]).or(Bytes("")))).or(audio.Audio(0, 0, 0, Bytes(""))), 0, 0) == 32767
+>> audio.to_mono(audio.Audio(2, 8000, 3, Bytes(""))).is_fail
+>> audio.to_mono(_dec(fixtures.wav_8ch())).or(audio.Audio(0, 0, 0, Bytes(""))).frames == 4
+rule _mono_done() Bool
+    true
+end
+
+>> _s(audio.gain(_dec(fixtures.wav_mono16()), 0.5).or(audio.Audio(0, 0, 0, Bytes(""))), 1, 0) == 1355
+>> _s(audio.gain(_dec(fixtures.wav_mono16()), 2.0).or(audio.Audio(0, 0, 0, Bytes(""))), 1, 0) == 5420
+>> _s(audio.gain(_dec(fixtures.wav_mono16()), 3.0).or(audio.Audio(0, 0, 0, Bytes(""))), 2, 0) == 15297
+>> _s(audio.gain(_dec(fixtures.wav_mono16()), -1.0).or(audio.Audio(0, 0, 0, Bytes(""))), 3, 0) == -6886
+>> _s(audio.gain(_dec(fixtures.wav_mono16()), 0.0).or(audio.Audio(0, 0, 0, Bytes(""))), 4, 0) == 0
+>> _s(audio.gain(_dec(fixtures.wav_mono16()), 1.0).or(audio.Audio(0, 0, 0, Bytes(""))), 5, 0) == 7902
+>> _s(audio.gain(_dec(fixtures.wav_mono16()), 0.25).or(audio.Audio(0, 0, 0, Bytes(""))), 2, 0) == 1275
+>> _s(audio.gain(_dec(fixtures.wav_mono16()), 10.0).or(audio.Audio(0, 0, 0, Bytes(""))), 6, 0) == 32767
+>> _s(audio.gain(_dec(fixtures.wav_mono16()), -10.0).or(audio.Audio(0, 0, 0, Bytes(""))), 7, 0) == -32768
+>> audio.gain(_dec(fixtures.wav_mono16()), 1.0) == Pass(_dec(fixtures.wav_mono16()))
+>> audio.gain(_dec(fixtures.wav_mono16()), 0.5).or(audio.Audio(0, 0, 0, Bytes(""))).frames == 64
+>> audio.gain(_dec(fixtures.wav_mono16()), 0.5).or(audio.Audio(0, 0, 0, Bytes(""))).rate == 8000
+>> audio.gain(audio.Audio(1, 8000, 3, Bytes("")), 2.0).is_fail
+>> audio.gain(audio.Audio(1, 8000, 0, Bytes("")), 2.0).or(audio.Audio(0, 0, 9, Bytes(""))).frames == 0
+>> audio.gain(audio.Audio(1, 8000, 1, Bytes([1, 0]).or(Bytes(""))), 1000000000.0).is_fail
+>> _s(audio.gain(audio.Audio(1, 8000, 1, Bytes([3, 0]).or(Bytes(""))), 0.5).or(audio.Audio(0, 0, 0, Bytes(""))), 0, 0) == 2
+>> _s(audio.gain(audio.Audio(1, 8000, 1, Bytes([253, 255]).or(Bytes(""))), 0.5).or(audio.Audio(0, 0, 0, Bytes(""))), 0, 0) == -2
+rule _gain_done() Bool
+    true
+end
+
+>> audio.resample(_dec(fixtures.wav_mono16()), 4000).or(audio.Audio(0, 0, 0, Bytes(""))).frames == 32
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 4000).or(audio.Audio(0, 0, 0, Bytes(""))), 0, 0) == 0
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 4000).or(audio.Audio(0, 0, 0, Bytes(""))), 1, 0) == 5099
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 4000).or(audio.Audio(0, 0, 0, Bytes(""))), 10, 0) == 4702
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 4000).or(audio.Audio(0, 0, 0, Bytes(""))), 16, 0) == -7984
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 4000).or(audio.Audio(0, 0, 0, Bytes(""))), 31, 0) == 4287
+>> audio.resample(_dec(fixtures.wav_mono16()), 8000).or(audio.Audio(0, 0, 0, Bytes(""))).frames == 64
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 8000).or(audio.Audio(0, 0, 0, Bytes(""))), 0, 0) == 0
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 8000).or(audio.Audio(0, 0, 0, Bytes(""))), 1, 0) == 2710
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 8000).or(audio.Audio(0, 0, 0, Bytes(""))), 21, 0) == 6617
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 8000).or(audio.Audio(0, 0, 0, Bytes(""))), 32, 0) == -7984
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 8000).or(audio.Audio(0, 0, 0, Bytes(""))), 63, 0) == 1745
+>> audio.resample(_dec(fixtures.wav_mono16()), 11025).or(audio.Audio(0, 0, 0, Bytes(""))).frames == 88
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 11025).or(audio.Audio(0, 0, 0, Bytes(""))), 0, 0) == 0
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 11025).or(audio.Audio(0, 0, 0, Bytes(""))), 1, 0) == 1966
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 11025).or(audio.Audio(0, 0, 0, Bytes(""))), 29, 0) == 6666
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 11025).or(audio.Audio(0, 0, 0, Bytes(""))), 44, 0) == -7962
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 11025).or(audio.Audio(0, 0, 0, Bytes(""))), 87, 0) == 1745
+>> audio.resample(_dec(fixtures.wav_mono16()), 16000).or(audio.Audio(0, 0, 0, Bytes(""))).frames == 128
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 16000).or(audio.Audio(0, 0, 0, Bytes(""))), 0, 0) == 0
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 16000).or(audio.Audio(0, 0, 0, Bytes(""))), 1, 0) == 1355
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 16000).or(audio.Audio(0, 0, 0, Bytes(""))), 42, 0) == 6617
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 16000).or(audio.Audio(0, 0, 0, Bytes(""))), 64, 0) == -7984
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 16000).or(audio.Audio(0, 0, 0, Bytes(""))), 127, 0) == 1745
+>> audio.resample(_dec(fixtures.wav_mono16()), 44100).or(audio.Audio(0, 0, 0, Bytes(""))).frames == 353
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 44100).or(audio.Audio(0, 0, 0, Bytes(""))), 0, 0) == 0
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 44100).or(audio.Audio(0, 0, 0, Bytes(""))), 1, 0) == 492
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 44100).or(audio.Audio(0, 0, 0, Bytes(""))), 117, 0) == 6871
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 44100).or(audio.Audio(0, 0, 0, Bytes(""))), 176, 0) == -7962
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 44100).or(audio.Audio(0, 0, 0, Bytes(""))), 352, 0) == 1745
+>> audio.resample(_dec(fixtures.wav_mono16()), 7999).or(audio.Audio(0, 0, 0, Bytes(""))).frames == 64
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 7999).or(audio.Audio(0, 0, 0, Bytes(""))), 0, 0) == 0
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 7999).or(audio.Audio(0, 0, 0, Bytes(""))), 1, 0) == 2710
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 7999).or(audio.Audio(0, 0, 0, Bytes(""))), 21, 0) == 6620
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 7999).or(audio.Audio(0, 0, 0, Bytes(""))), 32, 0) == -7981
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 7999).or(audio.Audio(0, 0, 0, Bytes(""))), 63, 0) == 1745
+>> audio.resample(_dec(fixtures.wav_mono16()), 1).or(audio.Audio(0, 0, 0, Bytes(""))).frames == 1
+>> _s(audio.resample(_dec(fixtures.wav_mono16()), 1).or(audio.Audio(0, 0, 0, Bytes(""))), 0, 0) == 0
+>> audio.resample(_dec(fixtures.wav_stereo16()), 8000).or(audio.Audio(0, 0, 0, Bytes(""))).frames == 23
+>> _s(audio.resample(_dec(fixtures.wav_stereo16()), 8000).or(audio.Audio(0, 0, 0, Bytes(""))), 0, 0) == 0
+>> _s(audio.resample(_dec(fixtures.wav_stereo16()), 8000).or(audio.Audio(0, 0, 0, Bytes(""))), 0, 1) == 0
+>> _s(audio.resample(_dec(fixtures.wav_stereo16()), 8000).or(audio.Audio(0, 0, 0, Bytes(""))), 5, 0) == -7909
+>> _s(audio.resample(_dec(fixtures.wav_stereo16()), 8000).or(audio.Audio(0, 0, 0, Bytes(""))), 5, 1) == 2969
+>> _s(audio.resample(_dec(fixtures.wav_stereo16()), 8000).or(audio.Audio(0, 0, 0, Bytes(""))), 22, 0) == 6788
+>> _s(audio.resample(_dec(fixtures.wav_stereo16()), 8000).or(audio.Audio(0, 0, 0, Bytes(""))), 22, 1) == 69
+>> audio.resample(_dec(fixtures.wav_stereo16()), 8000).or(audio.Audio(0, 0, 0, Bytes(""))).rate == 8000
+>> audio.resample(_dec(fixtures.wav_stereo16()), 8000).or(audio.Audio(0, 0, 0, Bytes(""))).channels == 2
+>> audio.resample(_dec(fixtures.wav_mono16()), 8000) == Pass(_dec(fixtures.wav_mono16()))
+>> audio.resample(audio.Audio(1, 8000, 0, Bytes("")), 16000).or(audio.Audio(0, 0, 9, Bytes(""))).frames == 0
+>> audio.resample(audio.Audio(1, 8000, 0, Bytes("")), 16000).or(audio.Audio(0, 0, 9, Bytes(""))).rate == 16000
+>> audio.resample(_dec(fixtures.wav_mono16()), 768001).is_fail
+>> audio.resample(_dec(fixtures.wav_mono16()), -1).is_fail
+>> audio.resample(audio.Audio(1, 8000, 3, Bytes("")), 16000).is_fail
+>> audio.resample(audio.Audio(1, 8000, 1, Bytes([5, 0]).or(Bytes(""))), 48000).or(audio.Audio(0, 0, 0, Bytes(""))).frames == 6
+>> _s(audio.resample(audio.Audio(1, 8000, 1, Bytes([5, 0]).or(Bytes(""))), 48000).or(audio.Audio(0, 0, 0, Bytes(""))), 5, 0) == 5
+rule _resample_done() Bool
+    true
+end
+
+>> audio.slice(_dec(fixtures.wav_mono16()), 0, 64).or(audio.Audio(0, 0, 9, Bytes(""))).frames == 64
+>> _s(audio.slice(_dec(fixtures.wav_mono16()), 0, 64).or(audio.Audio(0, 0, 9, Bytes(""))), 0, 0) == 0
+>> _s(audio.slice(_dec(fixtures.wav_mono16()), 0, 64).or(audio.Audio(0, 0, 9, Bytes(""))), 63, 0) == 1745
+>> audio.slice(_dec(fixtures.wav_mono16()), 10, 20).or(audio.Audio(0, 0, 9, Bytes(""))).frames == 10
+>> _s(audio.slice(_dec(fixtures.wav_mono16()), 10, 20).or(audio.Audio(0, 0, 9, Bytes(""))), 0, 0) == -2472
+>> _s(audio.slice(_dec(fixtures.wav_mono16()), 10, 20).or(audio.Audio(0, 0, 9, Bytes(""))), 9, 0) == 2232
+>> audio.slice(_dec(fixtures.wav_mono16()), 63, 64).or(audio.Audio(0, 0, 9, Bytes(""))).frames == 1
+>> _s(audio.slice(_dec(fixtures.wav_mono16()), 63, 64).or(audio.Audio(0, 0, 9, Bytes(""))), 0, 0) == 1745
+>> _s(audio.slice(_dec(fixtures.wav_mono16()), 63, 64).or(audio.Audio(0, 0, 9, Bytes(""))), 0, 0) == 1745
+>> audio.slice(_dec(fixtures.wav_mono16()), 0, 0).or(audio.Audio(0, 0, 9, Bytes(""))).frames == 0
+>> audio.slice(_dec(fixtures.wav_mono16()), 5, 5).or(audio.Audio(0, 0, 9, Bytes(""))).frames == 0
+>> audio.slice(_dec(fixtures.wav_mono16()), -3, 4).or(audio.Audio(0, 0, 9, Bytes(""))).frames == 4
+>> _s(audio.slice(_dec(fixtures.wav_mono16()), -3, 4).or(audio.Audio(0, 0, 9, Bytes(""))), 0, 0) == 0
+>> _s(audio.slice(_dec(fixtures.wav_mono16()), -3, 4).or(audio.Audio(0, 0, 9, Bytes(""))), 3, 0) == 6886
+>> audio.slice(_dec(fixtures.wav_mono16()), 60, 99).or(audio.Audio(0, 0, 9, Bytes(""))).frames == 4
+>> _s(audio.slice(_dec(fixtures.wav_mono16()), 60, 99).or(audio.Audio(0, 0, 9, Bytes(""))), 0, 0) == 7608
+>> _s(audio.slice(_dec(fixtures.wav_mono16()), 60, 99).or(audio.Audio(0, 0, 9, Bytes(""))), 3, 0) == 1745
+>> audio.slice(_dec(fixtures.wav_mono16()), 30, 10).or(audio.Audio(0, 0, 9, Bytes(""))).frames == 0
+>> audio.slice(_dec(fixtures.wav_mono16()), 64, 70).or(audio.Audio(0, 0, 9, Bytes(""))).frames == 0
+>> audio.slice(_dec(fixtures.wav_mono16()), -9, -2).or(audio.Audio(0, 0, 9, Bytes(""))).frames == 0
+>> _s(audio.slice(_dec(fixtures.wav_stereo16()), 0, 2).or(audio.Audio(0, 0, 9, Bytes(""))), 0, 1) == 0
+>> _s(audio.slice(_dec(fixtures.wav_stereo16()), 10, 11).or(audio.Audio(0, 0, 9, Bytes(""))), 0, 1) == -3564
+>> _s(audio.slice(_dec(fixtures.wav_stereo16()), 62, 64).or(audio.Audio(0, 0, 9, Bytes(""))), 0, 1) == 2645
+>> audio.slice(_dec(fixtures.wav_stereo16()), 2, 6).or(audio.Audio(0, 0, 9, Bytes(""))).samples.len == 16
+>> audio.slice(_dec(fixtures.wav_stereo16()), 2, 6).or(audio.Audio(0, 0, 9, Bytes(""))).channels == 2
+>> audio.slice(_dec(fixtures.wav_stereo16()), 2, 6).or(audio.Audio(0, 0, 9, Bytes(""))).rate == 22050
+>> audio.slice(audio.Audio(1, 8000, 3, Bytes("")), 0, 1).is_fail
+>> audio.slice(_dec(fixtures.wav_mono16()), 0, 64) == Pass(_dec(fixtures.wav_mono16()))
+rule _slice_done() Bool
+    true
+end
+
+>> audio.silence(2, 8000, 100).or(audio.Audio(0, 0, 0, Bytes(""))).samples.len == 400
+>> audio.silence(2, 8000, 100).or(audio.Audio(0, 0, 0, Bytes(""))).frames == 100
+>> audio.silence(2, 8000, 100).or(audio.Audio(0, 0, 0, Bytes(""))).samples.to_list.sum == 0
+>> audio.silence(0, 8000, 100).is_fail
+>> audio.silence(9, 8000, 100).is_fail
+>> audio.silence(1, 0, 100).is_fail
+>> audio.silence(1, 8000, 536870913).is_fail
+>> audio.duration(audio.silence(1, 8000, 4000).or(audio.Audio(0, 0, 0, Bytes("")))) == 0.5
+>> audio.duration(_dec(fixtures.wav_stereo16())) == 64.0 / 22050.0
+>> audio.duration(_dec(fixtures.flac_stereo())) == 400.0 / 44100.0
+>> audio.make(2, 8000, fixtures.wav_mono16()[44..172]).or(audio.Audio(0, 0, 0, Bytes(""))).frames == 32
+>> audio.make(1, 8000, fixtures.wav_mono16()[44..172]) == Pass(audio.Audio(1, 8000, 64, fixtures.wav_mono16()[44..172]))
+>> audio.make(1, 8000, fixtures.wav_mono16()[44..171]).is_fail
+>> audio.make(3, 8000, fixtures.wav_mono16()[44..172]).is_fail
+>> audio.make(1, 800000, fixtures.wav_mono16()[44..172]).is_fail
+>> audio.valid(_dec(fixtures.wav_mono16()))
+>> audio.valid(_dec(fixtures.flac_stereo()))
+>> audio.valid(_dec(fixtures.ogg_stereo()))
+>> audio.valid(_dec(fixtures.mp3_stereo()))
+rule _make_done() Bool
+    true
+end
+
+// sweeps: every prefix, then 300 byte changes, of each format; a crash, hang or runaway allocation would end the run. Only the whole WAV or
+// FLAC decodes as a prefix; MP3 decodes from any whole frame on; nothing ever decodes to an Audio that is not valid().
+>> _prefix_invalid(fixtures.wav_mono16()) == 0
+>> _flip_run(fixtures.wav_mono16(), 300)[1] == 0
+>> _flip_run(fixtures.wav_mono16(), 300)[2] == 300
+>> _prefix_invalid(fixtures.wav_stereo16()) == 0
+>> _flip_run(fixtures.wav_stereo16(), 300)[1] == 0
+>> _flip_run(fixtures.wav_stereo16(), 300)[2] == 300
+>> _prefix_invalid(fixtures.wav_s24()) == 0
+>> _flip_run(fixtures.wav_s24(), 300)[1] == 0
+>> _flip_run(fixtures.wav_s24(), 300)[2] == 300
+>> _prefix_invalid(fixtures.flac_mono()) == 0
+>> _flip_run(fixtures.flac_mono(), 300)[1] == 0
+>> _flip_run(fixtures.flac_mono(), 300)[2] == 300
+>> _prefix_invalid(fixtures.flac_stereo()) == 0
+>> _flip_run(fixtures.flac_stereo(), 300)[1] == 0
+>> _flip_run(fixtures.flac_stereo(), 300)[2] == 300
+>> _prefix_invalid(fixtures.ogg_mono()) == 0
+>> _flip_run(fixtures.ogg_mono(), 300)[1] == 0
+>> _flip_run(fixtures.ogg_mono(), 300)[2] == 300
+>> _prefix_invalid(fixtures.mp3_mono()) == 0
+>> _flip_run(fixtures.mp3_mono(), 300)[1] == 0
+>> _flip_run(fixtures.mp3_mono(), 300)[2] == 300
+>> _prefix_invalid(fixtures.mp3_stereo()) == 0
+>> _flip_run(fixtures.mp3_stereo(), 300)[1] == 0
+>> _flip_run(fixtures.mp3_stereo(), 300)[2] == 300
+>> _prefix_passes(fixtures.wav_mono16()) == 1
+>> _prefix_passes(fixtures.wav_stereo16()) == 1
+>> _prefix_passes(fixtures.wav_s24()) == 1
+>> _prefix_passes(fixtures.flac_mono()) == 1
+>> _prefix_passes(fixtures.flac_stereo()) == 1
+// cut-off Ogg and MP3 decode once the headers are whole and give the frames before the cut (88 of the 2805 prefixes of ogg_mono, 939 of the 1046 of mp3_mono)
+>> _prefix_passes(fixtures.ogg_mono()) == 88
+>> _prefix_passes(fixtures.mp3_mono()) == 939
+>> _prefix_passes(fixtures.mp3_stereo()) == 766
+rule _fuzz_done() Bool
+    true
+end
+
+// the same sweep on the bigger Ogg (4807 bytes: every prefix)
+>> _prefix_invalid(fixtures.ogg_stereo()) == 0
+>> _flip_run(fixtures.ogg_stereo(), 300)[2] == 300
+rule _fuzz_ogg_done() Bool
+    true
+end
+

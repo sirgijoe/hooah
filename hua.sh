@@ -1,10 +1,10 @@
 #!/bin/sh
 # Linux/macOS launcher, same commands as hua.cmd:  ./hua.sh <check|build|test|run> file.hua [-o out] [-- args]
-# Run ./bootstrap.sh once first. Windows opens real ui windows; here ui.fake works and ui.open answers false.
+# Run ./bootstrap.sh once first. ui opens real windows on Windows, on Linux (X11 or XWayland, libX11 loaded at run time) and on macOS (Cocoa, loaded at run time); with no window system u.open answers false and says why on stderr.
 # Each invocation works in its own temporary directory (removed on exit), so concurrent runs never share files.
 ROOT=$(cd "$(dirname "$0")" && pwd)
 HUA="$ROOT/bin/hua"; RT="$ROOT/compiler/runtime"; HUA_TOOLS="$ROOT/tools"
-USAGE="usage: $0 <check|build|test|run> file.hua [-o out] [-- args]   or   $0 pin <plugin folder>   or   $0 toolchain [status|path]"
+USAGE="usage: $0 <check|build|test|run> file.hua [-o out] [-- args]   or   $0 pin|trust <plugin folder>   or   $0 toolchain [status|path]"
 [ $# -ge 1 ] || { echo "$USAGE" >&2; exit 2; }
 CMD=$1
 # C compiler: HUA_CC if set, else the bundled zig cc (fetched by `hua toolchain`), else an installed cc/gcc/clang. See tools/cc.sh.
@@ -12,12 +12,12 @@ if [ "$CMD" = "toolchain" ]; then shift; exec sh "$ROOT/tools/toolchain.sh" "$@"
 # source tools: hua fmt <file> [--check|--stdout], hua outline <file>, hua fm <file> (see docs/FM.md)
 case "$CMD" in fmt|outline|fm) [ -x "$HUA" ] || { echo "Missing bin/hua. Run ./bootstrap.sh first." >&2; exit 1; }; exec "$HUA" "$@" ;; esac
 case "$CMD" in
-  check|build|test|run|pin) ;;
+  check|build|test|run|pin|trust) ;;
   *) echo "hua.sh: unknown command '$CMD'" >&2; echo "$USAGE" >&2; exit 2 ;;
 esac
 [ $# -ge 2 ] || { echo "$USAGE" >&2; exit 2; }
 [ -x "$HUA" ] || { echo "Missing bin/hua. Run ./bootstrap.sh first." >&2; exit 1; }
-if [ "$CMD" = "pin" ]; then [ -d "$2" ] || { echo "hua.sh: no such plugin folder: $2" >&2; exit 1; }; exec "$HUA" pin "$2"; fi
+if [ "$CMD" = "pin" ] || [ "$CMD" = "trust" ]; then [ -d "$2" ] || { echo "hua.sh: no such plugin folder: $2" >&2; exit 1; }; exec "$HUA" "$CMD" "$2"; fi
 ENTRY=$2; shift 2
 OUT=""
 if [ "$1" = "-o" ]; then
@@ -39,14 +39,49 @@ EXTRA=""; [ "$(uname)" = "Darwin" ] && EXTRA="-Wl,-stack_size,0x10000000"
 # The runtime object is compiled once per key (hash of the runtime sources + compiler + flags) and shared;
 # it is built in this run's work directory and moved into place, so concurrent runs never write the same file.
 CFLAGS="-std=gnu11 -O2 -w"
-KEY=$(cat "$RT/hua_rt.c" "$RT/hua_rt.h" "$RT/hua_font_data.h" "$RT/stb_truetype.h" 2>/dev/null | cksum | tr ' ' '_')
+KEY=$(cat "$RT/hua_rt.c" "$RT/hua_rt.h" "$RT/hua_plugin.h" "$RT/hua_font_data.h" "$RT/stb_truetype.h" 2>/dev/null | cksum | tr ' ' '_')
 KEY="$KEY-$(printf '%s %s' "$HUA_CC_ID" "$CFLAGS" | cksum | tr ' ' '_')"
 RTO="$ROOT/build/rt/$KEY/hua_rt.o"
 if [ ! -f "$RTO" ]; then
   hua_cc $CFLAGS -I"$RT" -c "$RT/hua_rt.c" -o "$WORK/hua_rt.o" || exit $?
   mkdir -p "$ROOT/build/rt/$KEY" && mv -f "$WORK/hua_rt.o" "$RTO.$$" && mv -f "$RTO.$$" "$RTO" || exit 1
 fi
-hua_cc $CFLAGS -I"$RT" "$WORK/$STEM.gen.c" "$RTO" -lm $EXTRA -o "$WORK/$STEM.exe" || exit $?
+# Native plugins: the compiler wrote <gen.c>.plan (see main.hua, _write_native). Each `cc` line is compiled once into build/plug/<key>-<compiler and flags>/
+# (built in this run's work directory, then moved into place, like the runtime object); `lib` lines add system libraries. No plan: nothing changes.
+hua_plan() {   # a function, so its `set --` never touches the program's own arguments
+  P="$WORK/$STEM.gen.c.plan"; [ -f "$P" ] || return 0
+  TAB=$(printf '\t'); : > "$WORK/plan.objs"; : > "$WORK/plan.libs"
+  while IFS=$TAB read -r kind a b c d e; do
+    case "$kind" in
+      abi) [ "$a" = 1 ] || { echo "hua: this plugin plan is for C interface version $a; hua.sh reads version 1" >&2; return 1; } ;;
+      cc)
+        PK="$a-$(printf '%s %s' "$HUA_CC_ID" "$CFLAGS" | cksum | tr ' ' '_')"; OBJ="$ROOT/build/plug/$PK/$(basename "$b" .c).o"
+        if [ ! -f "$OBJ" ]; then
+          set -- $CFLAGS -I"$RT" -include "$c"
+          OLDIFS=$IFS; IFS=';'; for i in $d; do [ "$i" = "-" ] || set -- "$@" -I"$i"; done; for i in $e; do [ "$i" = "-" ] || set -- "$@" -D"$i"; done; IFS=$OLDIFS
+          hua_cc "$@" -c "$b" -o "$WORK/plug.o" || return 1
+          mkdir -p "$ROOT/build/plug/$PK" && mv -f "$WORK/plug.o" "$OBJ.$$" && mv -f "$OBJ.$$" "$OBJ" || return 1
+        fi
+        printf '%s\n' "$OBJ" >> "$WORK/plan.objs" ;;
+      lib)
+        case "$a:$(uname)" in
+          linux:Linux) printf '%s\n' "-l$b" >> "$WORK/plan.libs" ;;
+          macos:Darwin) case "$b" in [A-Z]*) printf '%s\n%s\n' "-framework" "$b" >> "$WORK/plan.libs" ;; *) printf '%s\n' "-l$b" >> "$WORK/plan.libs" ;; esac ;;
+        esac ;;
+    esac
+  done < "$P"
+}
+hua_link() {
+  set -- $CFLAGS -I"$RT" "$WORK/$STEM.gen.c" "$RTO"
+  while IFS= read -r o; do [ -n "$o" ] && set -- "$@" "$o"; done < "$WORK/plan.objs"
+  set -- "$@" -lm
+  [ "$(uname)" = "Linux" ] && set -- "$@" -ldl   # ui loads libX11 with dlopen at run time (in libc since glibc 2.34, in libdl before)
+  while IFS= read -r l; do [ -n "$l" ] && set -- "$@" "$l"; done < "$WORK/plan.libs"
+  hua_cc "$@" $EXTRA -o "$WORK/$STEM.exe"
+}
+: > "$WORK/plan.objs"; : > "$WORK/plan.libs"
+hua_plan || exit $?
+hua_link || exit $?
 if [ "$CMD" = "build" ]; then
   [ -n "$OUT" ] || { mkdir -p "$ROOT/build/cli"; OUT="$ROOT/build/cli/$STEM"; }
   cp "$WORK/$STEM.exe" "$OUT.tmp.$$" && mv -f "$OUT.tmp.$$" "$OUT" || { rm -f "$OUT.tmp.$$"; exit 1; }

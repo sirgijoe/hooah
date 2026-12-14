@@ -1,0 +1,31 @@
+--- a/stb_vorbis.c	2026-12-13 18:29:53.788926527 -0500
++++ b/stb_vorbis.c
+@@ -3650,6 +3650,8 @@
+    if (!vorbis_validate(header))                    return error(f, VORBIS_invalid_setup);
+    //file vendor
+    len = get32_packet(f);
++   /* hp-audio patch 1: a length read from the file must fit in the bytes that are left (it was unchecked: 4 billion reads, or a huge malloc) */
++   if (len < 0 || len > (int)(f->stream_end - f->stream)) return error(f, VORBIS_invalid_setup);
+    f->vendor = (char*)setup_malloc(f, sizeof(char) * (len+1));
+    if (f->vendor == NULL)                           return error(f, VORBIS_outofmem);
+    for(i=0; i < len; ++i) {
+@@ -3659,14 +3661,18 @@
+    //user comments
+    f->comment_list_length = get32_packet(f);
+    f->comment_list = NULL;
++   /* hp-audio patch 2: every comment takes at least its 4 length bytes; and the list starts zeroed, so vorbis_deinit never frees garbage when a later step fails */
++   if (f->comment_list_length < 0 || f->comment_list_length > (int)((f->stream_end - f->stream) / 4)) { f->comment_list_length = 0; return error(f, VORBIS_invalid_setup); }
+    if (f->comment_list_length > 0)
+    {
+       f->comment_list = (char**) setup_malloc(f, sizeof(char*) * (f->comment_list_length));
+-      if (f->comment_list == NULL)                  return error(f, VORBIS_outofmem);
++      if (f->comment_list == NULL) { f->comment_list_length = 0; return error(f, VORBIS_outofmem); }
++      memset(f->comment_list, 0, sizeof(char*) * (f->comment_list_length));
+    }
+ 
+    for(i=0; i < f->comment_list_length; ++i) {
+       len = get32_packet(f);
++      if (len < 0 || len > (int)(f->stream_end - f->stream)) return error(f, VORBIS_invalid_setup);
+       f->comment_list[i] = (char*)setup_malloc(f, sizeof(char) * (len+1));
+       if (f->comment_list[i] == NULL)               return error(f, VORBIS_outofmem);
+ 

@@ -1,0 +1,28 @@
+// The native half of nativedemo: signatures only. The C side is native/shim.c (hp_nativedemo_<name>); the generated
+// header (nativedemo.gen.h) holds the exact prototypes, so a shim that disagrees with these lines does not compile.
+native handle Counter
+
+native rule add(a Int, b Int) Int fails NativeError
+native rule scale(x Float, k Float) Float
+native rule is_even(n Int) Bool
+native rule upper(s Text) Text fails NativeError
+native rule first_word(s Text) Text?
+native rule sum_bytes(b Bytes) Int
+native rule make_bytes(n Int) Bytes fails NativeError
+native rule sum_list(xs [Int]) Int
+native rule mean(xs [Float]) Float fails NativeError
+native rule shout_all(xs [Text]) [Text]
+native rule range_list(n Int) [Int]
+native rule bad_text() Text fails NativeError
+native rule nul_text() Text fails NativeError
+native rule bad_list() [Text] fails NativeError
+native rule fail_with(code Int, why Text) Nothing fails NativeError
+native rule fail_silent() Nothing fails NativeError
+native rule bad_message() Nothing fails NativeError
+native rule counter_new(start Int) Counter fails NativeError
+native rule counter_add(c Counter, n Int) Int
+native rule counter_live() Int
+native rule calls() Int
+native rule file_size(where fs.Read, name Text) Int fails NativeError
+native rule can_write(where fs.Read, name Text) Bool fails NativeError
+native rule must_not_fail(n Int) Int

@@ -1,0 +1,16 @@
+// An `fs.Files` may be passed where an `fs.Read` is expected: the callee can only read.
+rule count(rd fs.Read, p Text) Int
+    rd.read(p).or("").len
+end
+
+rule has(rd fs.Read, p Text) Bool
+    rd.exists(p)
+end
+
+>> count(fs.fake({"a.txt": "hello"}), "a.txt") == 5
+>> has(fs.fake({"a.txt": "hello"}), "b.txt") == false
+>> count(fs.fake_read({"a.txt": "hi"}), "a.txt") == 2
+
+rule main(sys)
+    sys.print(Text(count(sys.files, "/nonexistent")))
+end

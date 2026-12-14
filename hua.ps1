@@ -4,7 +4,7 @@
 # Each run uses its own work directory (removed at the end) and the runtime object is compiled once per
 # key (hash of the runtime sources plus the compiler flags) in build\rt\<key>, so concurrent runs never share files.
 $ErrorActionPreference = "Stop"
-$usage = "usage: hua.cmd <check|build|test|run> file.hua [-OutExe out.exe] [-Gui] [-- args]   or   hua.cmd toolchain [status|path]"
+$usage = "usage: hua.cmd <check|build|test|run> file.hua [-OutExe out.exe] [-Gui] [-- args]   or   hua.cmd pin|trust <plugin folder>   or   hua.cmd toolchain [status|path]"
 $all = @($args)
 # hua.cmd toolchain: fetch the bundled C compiler (zig cc) once; see tools\toolchain.ps1. UNTESTED-WIN.
 if ($all.Count -ge 1 -and [string]$all[0] -eq "toolchain") {
@@ -21,14 +21,14 @@ if ($all.Count -ge 2 -and @("fmt", "outline", "fm") -contains [string]$all[0]) {
 }
 if ($all.Count -lt 2) { [Console]::Error.WriteLine($usage); exit 2 }
 $Command = $all[0]
-if (@("check", "build", "test", "run", "pin") -notcontains $Command) {
+if (@("check", "build", "test", "run", "pin", "trust") -notcontains $Command) {
     [Console]::Error.WriteLine("hua: unknown command '$Command'"); [Console]::Error.WriteLine($usage); exit 2
 }
-if ($Command -eq "pin") {   # hua pin <plugin folder>: record the current hash of each file plugin.json lists
+if ($Command -eq "pin" -or $Command -eq "trust") {   # hua pin <plugin folder>: record the current hash of each file plugin.json lists; hua trust <folder>: allow a native plugin you added (plugins\TRUSTED.json). UNTESTED-WIN
     $HuaPin = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "bin\hua.exe"
     if (-not (Test-Path -LiteralPath $HuaPin)) { [Console]::Error.WriteLine("Missing $HuaPin. Run .\bootstrap.cmd first."); exit 1 }
     if (-not (Test-Path -LiteralPath $all[1] -PathType Container)) { [Console]::Error.WriteLine("hua: no such plugin folder: $($all[1])"); exit 1 }
-    & $HuaPin pin (Resolve-Path -LiteralPath $all[1]).Path
+    & $HuaPin $Command (Resolve-Path -LiteralPath $all[1]).Path
     exit $LASTEXITCODE
 }
 $EntryHua = $all[1]
@@ -82,7 +82,7 @@ try {
     # keyed runtime object: one compile per (runtime sources + flags)
     $Flags = if ($CcKind -eq "gnu") { "-std=gnu11 -O2 -w $CcId" } else { "/nologo /W3 /O2 /std:c11" }
     $sb = New-Object System.Text.StringBuilder
-    foreach ($n in "hua_rt.c", "hua_rt.h", "hua_font_data.h", "stb_truetype.h") {
+    foreach ($n in "hua_rt.c", "hua_rt.h", "hua_plugin.h", "hua_font_data.h", "stb_truetype.h") {
         [void]$sb.Append((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $RtDir $n)).Hash)
     }
     [void]$sb.Append($Flags)
@@ -97,6 +97,29 @@ try {
     $OutAbs = $null
     $Built = Join-Path $Work "$Stem.exe"
 
+    # Native plugins (UNTESTED-WIN): the compiler wrote "$GenC.plan" (tab-separated: abi 1; cc <key> <src> <genh> <incs;-joined or -> <defs;-joined or ->; lib <os> <name>).
+    # Each cc line is compiled once into build\plug\<key>-<hash of compiler id and flags>\ and linked in; `lib windows` lines add system libraries.
+    $PlanObjs = @(); $PlanLibs = @(); $PlanCc = @(); $PlanFail = 0
+    $PlanFile = "$GenC.plan"
+    if (Test-Path -LiteralPath $PlanFile) {
+        $psha = [System.Security.Cryptography.SHA256]::Create()
+        $FlagHash = ([System.BitConverter]::ToString($psha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes("$CcId $Flags we-proto"))) -replace "-", "").Substring(0, 16)
+        foreach ($line in [System.IO.File]::ReadAllLines($PlanFile)) {
+            $f = $line.Split("`t")
+            if ($f[0] -eq "abi") { if ($f[1] -ne "1") { [Console]::Error.WriteLine("hua: this plugin plan is for C interface version $($f[1]); hua.ps1 reads version 1"); $PlanFail = 1 } }
+            elseif ($f[0] -eq "cc") {
+                $ext = if ($CcKind -eq "gnu") { ".o" } else { ".obj" }
+                $dir = Join-Path $RepoRoot ("build\plug\" + $f[1] + "-" + $FlagHash)
+                $obj = Join-Path $dir ([System.IO.Path]::GetFileNameWithoutExtension($f[2]) + $ext)
+                $PlanObjs += $obj
+                if (-not (Test-Path -LiteralPath $obj)) { $PlanCc += ,@($f[2], $f[3], $f[4], $f[5], $obj, $dir) }
+            }
+            elseif ($f[0] -eq "lib" -and $f[1] -eq "windows") { $PlanLibs += $f[2] }
+        }
+        if ($PlanFail) { $code = 1; break }
+    }
+    $PlanTmp = Join-Path $Work "plug"
+
     if ($CcKind -eq "gnu") {
         $GnuFlags = @("-std=gnu11", "-O2", "-w", "-I", $RtDir)
         $GnuLibs = @("-lshell32", "-luser32", "-lgdi32", "-lwinhttp", "-lws2_32", "-ladvapi32", "-lcomdlg32", "-lole32", "-Wl,--stack,268435456")
@@ -106,7 +129,19 @@ try {
             if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
         }
         $ObjForLink = if ($NeedRt) { Join-Path $RtTmp "hua_rt.o" } else { $RtObj }
-        & $CcPath @CcPre @GnuFlags $GenC $ObjForLink @GnuLibs -o $Built
+        foreach ($pc in $PlanCc) {
+            New-Item -ItemType Directory -Force -Path $PlanTmp, $pc[5] | Out-Null
+            $a = @($GnuFlags + @("-include", $pc[1]))
+            foreach ($d in $pc[2].Split(";")) { if ($d -and $d -ne "-") { $a += @("-I", $d) } }
+            foreach ($d in $pc[3].Split(";")) { if ($d -and $d -ne "-") { $a += "-D$d" } }
+            $tmpo = Join-Path $PlanTmp ([System.IO.Path]::GetFileName($pc[4]))
+            & $CcPath @CcPre @a -c $pc[0] -o $tmpo
+            if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; $PlanFail = 1; break }
+            try { Move-Item -LiteralPath $tmpo -Destination $pc[4] -Force -ErrorAction Stop } catch { }
+        }
+        if ($PlanFail) { break }
+        $PlanLibArgs = @($PlanLibs | ForEach-Object { "-l$_" })
+        & $CcPath @CcPre @GnuFlags $GenC $ObjForLink @PlanObjs @GnuLibs @PlanLibArgs -o $Built
         if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
     }
     else {
@@ -126,7 +161,17 @@ try {
         $Cmd = $EnvCmd
         if ($NeedRt) { $Cmd += "cl $Flags /c /I `"$RtDir`" `"$RtDir\hua_rt.c`" /Fo:`"$RtTmp\hua_rt.obj`" && " }
         $ObjForLink = if ($NeedRt) { "$RtTmp\hua_rt.obj" } else { $RtObj }
-        $Cmd += "cl $Flags /I `"$RtDir`" `"$GenC`" `"$ObjForLink`" /Fe:`"$Built`" /Fo:`"$Work\\`" /link /STACK:268435456 $LinkExtra"
+        # plugin C: one cl per object, then moved into the cache (the include of the generated header is /FI)
+        foreach ($pc in $PlanCc) {
+            New-Item -ItemType Directory -Force -Path $PlanTmp, $pc[5] | Out-Null
+            $incs = ""; foreach ($d in $pc[2].Split(";")) { if ($d -and $d -ne "-") { $incs += " /I `"$d`"" } }
+            $defs = ""; foreach ($d in $pc[3].Split(";")) { if ($d -and $d -ne "-") { $defs += " /D$d" } }
+            $tmpo = Join-Path $PlanTmp ([System.IO.Path]::GetFileName($pc[4]))
+            $Cmd += "cl $Flags /we4028 /we4113 /we4133 /we4047 /c /I `"$RtDir`" /FI `"$($pc[1])`"$incs$defs `"$($pc[0])`" /Fo:`"$tmpo`" && move /Y `"$tmpo`" `"$($pc[4])`" >nul && "
+        }
+        $PlanObjArgs = ""; foreach ($o in $PlanObjs) { $PlanObjArgs += " `"$o`"" }
+        foreach ($l in $PlanLibs) { $PlanObjArgs += " $l.lib" }
+        $Cmd += "cl $Flags /I `"$RtDir`" `"$GenC`" `"$ObjForLink`"$PlanObjArgs /Fe:`"$Built`" /Fo:`"$Work\\`" /link /STACK:268435456 $LinkExtra"
         cmd /c $Cmd
         if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
     }

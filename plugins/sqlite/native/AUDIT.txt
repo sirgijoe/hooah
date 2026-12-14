@@ -1,0 +1,93 @@
+sqlite symbol audit: written by tools/plugin_audit.sh, do not edit by hand.
+needs: fs 
+sources: native/shim.c vendor/sqlite3.c
+defines: SQLITE_THREADSAFE=0 SQLITE_OMIT_LOAD_EXTENSION=1 SQLITE_TEMP_STORE=3 SQLITE_USE_URI=0 SQLITE_DQS=0 SQLITE_DEFAULT_FOREIGN_KEYS=1 SQLITE_DEFAULT_MEMSTATUS=0 SQLITE_OMIT_DEPRECATED=1 SQLITE_OMIT_SHARED_CACHE=1 SQLITE_OMIT_TCL_VARIABLE=1 SQLITE_OMIT_PROGRESS_CALLBACK=1 SQLITE_ENABLE_MATH_FUNCTIONS=1 SQLITE_MAX_MMAP_SIZE=0 HAVE_MREMAP=0
+allowed beyond needs (native/AUDIT-EXTRA.txt):
+  getenv: SQLite looks up SQLITE_TMPDIR and TMPDIR for a temp file folder; temp files are never made on disk here (SQLITE_TEMP_STORE=3)
+  time: the unix VFS's current time: date functions (datetime('now')) and the journal's timestamps
+  gettimeofday: the same, with sub-second precision
+  localtime: the date function 'localtime' modifier (the time zone of the machine)
+  nanosleep: the busy-wait sleep when another program holds a lock (off unless sqlite.timeout is set)
+  GetSystemTimeAsFileTime: the same, on Windows
+  GetTickCount64: the same, on Windows
+  QueryPerformanceCounter: the same, on Windows
+  Sleep: the busy-wait sleep, on Windows
+  localtime64: the 'localtime' date modifier, on Windows (the C library's _localtime64)
+undefined symbols, one per line:
+__errno_location
+__memcpy_chk
+__memset_chk
+__snprintf_chk
+__stack_chk_fail
+access
+acos
+acosh
+asin
+asinh
+atan
+atan2
+atanh
+calloc
+close
+cos
+cosh
+exp
+fchmod
+fchown
+fcntl
+fmod
+free
+fstat
+fsync
+ftruncate
+getcwd
+getenv
+geteuid
+getpid
+gettimeofday
+hp_bytes
+hp_fail
+hp_text
+localtime
+log
+log10
+log2
+lstat
+malloc
+memchr
+memcmp
+memcpy
+memmove
+memset
+mkdir
+mmap
+munmap
+nanosleep
+open
+pow
+pread
+pwrite
+read
+readlink
+realloc
+rmdir
+sin
+sinh
+sqrt
+stat
+strchr
+strcmp
+strcspn
+strerror
+strlen
+strncmp
+strrchr
+strspn
+sysconf
+tan
+tanh
+time
+trunc
+unlink
+utimes
+write

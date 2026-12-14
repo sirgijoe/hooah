@@ -1,0 +1,43 @@
+// net_fake_many.hua: a fake network's sockets are freed with the fake, so a program may make hundreds of fakes without closing anything
+// (they used to count against the 128-socket limit for the whole process).
+use net
+
+rule _one(n net.Net) Int fails net.Error
+    ls = n.listen("127.0.0.1:9000")?
+    c = n.connect("127.0.0.1:9000", 0)?
+    s = n.accept(ls, 0)?
+    n.write(c, "x")?
+    got = n.read(s, 10, 0)?
+    Pass(got.len)
+end
+
+// 300 fakes, each with a listener and a connected pair that are never closed
+rule _many() Int fails net.Error
+    total = 0
+    each i from 0..300
+        n = net.fake()
+        total += _one(n)?
+    end
+    Pass(total)
+end
+
+>> _many().or(-1) == 300
+
+// one fake still stops at 128 sockets at once
+rule _one_net_full() Bool
+    n = net.fake()
+    count = 0
+    each i from 0..140
+        r = n.listen(f"127.0.0.1:{9100 + i}")
+        if r.is_pass
+            count += 1
+        end
+    end
+    count == 128
+end
+
+>> _one_net_full()
+
+rule main(sys)
+    sys.print("ok")
+end

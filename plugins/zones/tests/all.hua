@@ -1,0 +1,342 @@
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/zones/tests/all.hua  (also runs the examples inside zones.hua)
+// Expected values come from Python's zoneinfo with the same tzdata (see tools/gen_tests.py for the big tables).
+use zones
+use dates
+
+// "Y-M-D h:m:s ABBR offset is_dst" of an instant in a zone
+rule _show(name Text, ms Int) Text
+    z = zones.zone(name).or(zones.Zone("", 0))
+    lt = zones.at(z, ms)
+    f"{lt.year}-{lt.month}-{lt.day} {lt.hour}:{lt.minute}:{lt.second} {lt.abbr} {lt.offset_sec} {lt.is_dst}"
+end
+
+rule _res_text(r zones.Resolved) Text
+    when r
+        zones.Unique(ms) => return f"U:{ms}"
+        zones.Ambiguous(a, b) => return f"A:{a}:{b}"
+        zones.Gap(t, o1, o2) => return f"G:{t}:{o1}:{o2}"
+    end
+end
+
+rule _res(name Text, y Int, mo Int, d Int, h Int, mi Int, s Int) Text
+    z = zones.zone(name).or(zones.Zone("", 0))
+    r = zones.resolve(z, y, mo, d, h, mi, s)
+    when r
+        Pass(v) => return _res_text(v)
+        Fail(e) => return "error"
+    end
+end
+
+// ---- instant -> local time ----
+>> _show("UTC", 1797145509000) == "2026-12-13 7:5:9 UTC 0 false"
+>> _show("UTC", 0) == "1970-1-1 0:0:0 UTC 0 false"
+>> _show("UTC", -1) == "1969-12-31 23:59:59 UTC 0 false"
+>> _show("UTC", -86400000) == "1969-12-31 0:0:0 UTC 0 false"
+>> _show("UTC", 4115491200000) == "2100-6-1 0:0:0 UTC 0 false"
+>> _show("America/New_York", 1797145509000) == "2026-12-13 2:5:9 EST -18000 false"
+>> _show("America/New_York", 1783180800000) == "2026-7-4 12:0:0 EDT -14400 true"
+>> _show("America/New_York", 1772953199000) == "2026-3-8 1:59:59 EST -18000 false"
+>> _show("America/New_York", 1772953200000) == "2026-3-8 3:0:0 EDT -14400 true"
+>> _show("America/New_York", 1793512799000) == "2026-11-1 1:59:59 EDT -14400 true"
+>> _show("America/New_York", 1793512800000) == "2026-11-1 1:0:0 EST -18000 false"
+>> _show("America/New_York", 0) == "1969-12-31 19:0:0 EST -18000 false"
+>> _show("America/New_York", 126687599000) == "1974-1-6 1:59:59 EST -18000 false"
+>> _show("America/New_York", 126687600000) == "1974-1-6 3:0:0 EDT -14400 true"
+>> _show("America/New_York", 2152162799000) == "2038-3-14 1:59:59 EST -18000 false"
+>> _show("America/New_York", 2152162800000) == "2038-3-14 3:0:0 EDT -14400 true"
+>> _show("America/New_York", 4118083200000) == "2100-6-30 20:0:0 EDT -14400 true"
+>> _show("America/New_York", 7258118400000) == "2199-12-31 19:0:0 EST -18000 false"
+>> _show("America/New_York", 16740864000000) == "2500-6-30 20:0:0 EDT -14400 true"
+>> _show("Asia/Kolkata", 1797145509000) == "2026-12-13 12:35:9 IST 19800 false"
+>> _show("Asia/Kolkata", 0) == "1970-1-1 5:30:0 IST 19800 false"
+>> _show("Asia/Kathmandu", 1797145509000) == "2026-12-13 12:50:9 +0545 20700 false"
+>> _show("Asia/Kathmandu", 504901799000) == "1985-12-31 23:59:59 +0530 19800 false"
+>> _show("Asia/Kathmandu", 504901800000) == "1986-1-1 0:15:0 +0545 20700 false"
+>> _show("Australia/Sydney", 1797145509000) == "2026-12-13 18:5:9 AEDT 39600 true"
+>> _show("Australia/Sydney", 1782864000000) == "2026-7-1 10:0:0 AEST 36000 false"
+>> _show("Australia/Sydney", 1791043199000) == "2026-10-4 1:59:59 AEST 36000 false"
+>> _show("Australia/Sydney", 1791043200000) == "2026-10-4 3:0:0 AEDT 39600 true"
+>> _show("Australia/Sydney", 1806767999000) == "2027-4-4 2:59:59 AEDT 39600 true"
+>> _show("Australia/Sydney", 1806768000000) == "2027-4-4 2:0:0 AEST 36000 false"
+>> _show("Australia/Lord_Howe", 1797145509000) == "2026-12-13 18:5:9 +11 39600 true"
+>> _show("Australia/Lord_Howe", 1782864000000) == "2026-7-1 10:30:0 +1030 37800 false"
+>> _show("Australia/Lord_Howe", 1791041399000) == "2026-10-4 1:59:59 +1030 37800 false"
+>> _show("Australia/Lord_Howe", 1791041400000) == "2026-10-4 2:30:0 +11 39600 true"
+>> _show("Australia/Adelaide", 1797145509000) == "2026-12-13 17:35:9 ACDT 37800 true"
+>> _show("Australia/Adelaide", 1782864000000) == "2026-7-1 9:30:0 ACST 34200 false"
+>> _show("Pacific/Chatham", 1797145509000) == "2026-12-13 20:50:9 +1345 49500 true"
+>> _show("Pacific/Chatham", 1782864000000) == "2026-7-1 12:45:0 +1245 45900 false"
+>> _show("America/St_Johns", 1797145509000) == "2026-12-13 3:35:9 NST -12600 false"
+>> _show("America/St_Johns", 1782864000000) == "2026-6-30 21:30:0 NDT -9000 true"
+>> _show("America/Sao_Paulo", 1797145509000) == "2026-12-13 4:5:9 -03 -10800 false"
+>> _show("America/Sao_Paulo", 1449990309000) == "2015-12-13 5:5:9 -02 -7200 true"
+>> _show("America/Santiago", 1797145509000) == "2026-12-13 4:5:9 -03 -10800 true"
+>> _show("America/Santiago", 1782864000000) == "2026-6-30 20:0:0 -04 -14400 false"
+>> _show("Europe/London", 1797145509000) == "2026-12-13 7:5:9 GMT 0 false"
+>> _show("Europe/London", 1782907200000) == "2026-7-1 13:0:0 BST 3600 true"
+>> _show("Europe/London", 1774745999000) == "2026-3-29 0:59:59 GMT 0 false"
+>> _show("Europe/London", 1774746000000) == "2026-3-29 2:0:0 BST 3600 true"
+>> _show("Europe/London", 1792889999000) == "2026-10-25 1:59:59 BST 3600 true"
+>> _show("Europe/London", 1792890000000) == "2026-10-25 1:0:0 GMT 0 false"
+>> _show("Europe/London", 57718800000) == "1971-10-31 2:0:0 BST 3600 false"
+>> _show("Europe/Dublin", 1797145509000) == "2026-12-13 7:5:9 GMT 0 true"
+>> _show("Europe/Dublin", 1782907200000) == "2026-7-1 13:0:0 IST 3600 false"
+>> _show("Europe/Paris", 1782907200000) == "2026-7-1 14:0:0 CEST 7200 true"
+>> _show("Europe/Moscow", 1782907200000) == "2026-7-1 15:0:0 MSK 10800 false"
+>> _show("Europe/Moscow", 1341144000000) == "2012-7-1 16:0:0 MSK 14400 false"
+>> _show("Europe/Moscow", 1354363200000) == "2012-12-1 16:0:0 MSK 14400 false"
+>> _show("Europe/Moscow", 1322740800000) == "2011-12-1 16:0:0 MSK 14400 false"
+>> _show("Asia/Tokyo", 1797145509000) == "2026-12-13 16:5:9 JST 32400 false"
+>> _show("Asia/Shanghai", 583718400000) == "1988-7-1 9:0:0 CDT 32400 true"
+>> _show("Asia/Tehran", 1625097600000) == "2021-7-1 4:30:0 +0430 16200 true"
+>> _show("Asia/Tehran", 1688169600000) == "2023-7-1 3:30:0 +0330 12600 false"
+>> _show("America/Phoenix", 1782864000000) == "2026-6-30 17:0:0 MST -25200 false"
+>> _show("America/Phoenix", 1767225600000) == "2025-12-31 17:0:0 MST -25200 false"
+>> _show("Pacific/Apia", 1325239199000) == "2011-12-29 23:59:59 -10 -36000 true"
+>> _show("Pacific/Apia", 1325239200000) == "2011-12-31 0:0:0 +14 50400 true"
+>> _show("Pacific/Kiritimati", 788867999000) == "1994-12-30 23:59:59 -10 -36000 false"
+>> _show("Pacific/Kiritimati", 788868000000) == "1995-1-1 0:0:0 +14 50400 false"
+>> _show("Antarctica/Troll", 1797145509000) == "2026-12-13 7:5:9 +00 0 false"
+>> _show("Antarctica/Troll", 1782864000000) == "2026-7-1 2:0:0 +02 7200 true"
+>> _show("Antarctica/McMurdo", 1797145509000) == "2026-12-13 20:5:9 NZDT 46800 true"
+>> _show("Africa/Monrovia", 0) == "1969-12-31 23:15:30 MMT -2670 false"
+>> _show("Africa/Monrovia", 63593069000) == "1972-1-6 23:59:59 MMT -2670 false"
+>> _show("Africa/Monrovia", 63593070000) == "1972-1-7 0:44:30 GMT 0 false"
+>> _show("Africa/Casablanca", 1797145509000) == "2026-12-13 7:5:9 +00 0 false"
+>> _show("Africa/Casablanca", 1772366400000) == "2026-3-1 12:0:0 +00 0 true"
+>> _show("Africa/Cairo", 1782864000000) == "2026-7-1 3:0:0 EEST 10800 true"
+>> _show("Africa/Cairo", 1341100800000) == "2012-7-1 2:0:0 EET 7200 false"
+>> _show("America/Mexico_City", 1782864000000) == "2026-6-30 18:0:0 CST -21600 false"
+>> _show("America/Mexico_City", 1593561600000) == "2020-6-30 19:0:0 CDT -18000 true"
+>> _show("Pacific/Honolulu", 1782864000000) == "2026-6-30 14:0:0 HST -36000 false"
+>> _show("America/Anchorage", 1782864000000) == "2026-6-30 16:0:0 AKDT -28800 true"
+>> _show("America/Nuuk", 1797120000000) == "2026-12-12 22:0:0 -02 -7200 false"
+>> _show("America/Nuuk", 1782864000000) == "2026-6-30 23:0:0 -01 -3600 true"
+>> _show("America/Caracas", 1782864000000) == "2026-6-30 20:0:0 -04 -14400 false"
+>> _show("America/Caracas", 1277942400000) == "2010-6-30 19:30:0 -0430 -16200 false"
+>> _show("America/New_York", 1) == "1969-12-31 19:0:0 EST -18000 false"
+>> _show("America/New_York", 999) == "1969-12-31 19:0:0 EST -18000 false"
+>> _show("America/New_York", -1) == "1969-12-31 18:59:59 EST -18000 false"
+>> _show("America/New_York", -999) == "1969-12-31 18:59:59 EST -18000 false"
+>> _show("America/New_York", -1000) == "1969-12-31 18:59:59 EST -18000 false"
+>> _show("America/New_York", 1797145509999) == "2026-12-13 2:5:9 EST -18000 false"
+>> _show("America/New_York", -86400001) == "1969-12-30 18:59:59 EST -18000 false"
+
+// ---- local time -> instants ----
+>> _res("America/New_York", 2026, 3, 8, 1, 59, 59) == "U:1772953199000"
+>> _res("America/New_York", 2026, 3, 8, 2, 0, 0) == "G:1772953200000:-18000:-14400"
+>> _res("America/New_York", 2026, 3, 8, 2, 30, 0) == "G:1772953200000:-18000:-14400"
+>> _res("America/New_York", 2026, 3, 8, 2, 59, 59) == "G:1772953200000:-18000:-14400"
+>> _res("America/New_York", 2026, 3, 8, 3, 0, 0) == "U:1772953200000"
+>> _res("America/New_York", 2026, 11, 1, 0, 59, 59) == "U:1793509199000"
+>> _res("America/New_York", 2026, 11, 1, 1, 0, 0) == "A:1793509200000:1793512800000"
+>> _res("America/New_York", 2026, 11, 1, 1, 30, 0) == "A:1793511000000:1793514600000"
+>> _res("America/New_York", 2026, 11, 1, 1, 59, 59) == "A:1793512799000:1793516399000"
+>> _res("America/New_York", 2026, 11, 1, 2, 0, 0) == "U:1793516400000"
+>> _res("America/New_York", 2026, 7, 4, 12, 0, 0) == "U:1783180800000"
+>> _res("America/New_York", 2026, 1, 15, 0, 0, 0) == "U:1768453200000"
+>> _res("America/New_York", 2100, 3, 14, 2, 30, 0) == "G:4108690800000:-18000:-14400"
+>> _res("America/New_York", 2100, 11, 7, 1, 30, 0) == "A:4129248600000:4129252200000"
+>> _res("America/New_York", 2040, 3, 11, 2, 30, 0) == "G:2215062000000:-18000:-14400"
+>> _res("Europe/London", 2026, 3, 29, 1, 30, 0) == "G:1774746000000:0:3600"
+>> _res("Europe/London", 2026, 10, 25, 1, 30, 0) == "A:1792888200000:1792891800000"
+>> _res("Europe/London", 2026, 6, 1, 12, 0, 0) == "U:1780311600000"
+>> _res("Europe/Dublin", 2026, 10, 25, 1, 30, 0) == "A:1792888200000:1792891800000"
+>> _res("Europe/Dublin", 2026, 3, 29, 1, 30, 0) == "G:1774746000000:0:3600"
+>> _res("Australia/Lord_Howe", 2026, 10, 4, 2, 15, 0) == "G:1791041400000:37800:39600"
+>> _res("Australia/Lord_Howe", 2026, 10, 4, 2, 30, 0) == "U:1791041400000"
+>> _res("Australia/Lord_Howe", 2027, 4, 4, 1, 45, 0) == "A:1806763500000:1806765300000"
+>> _res("Australia/Lord_Howe", 2027, 4, 4, 1, 15, 0) == "U:1806761700000"
+>> _res("Australia/Sydney", 2026, 10, 4, 2, 30, 0) == "G:1791043200000:36000:39600"
+>> _res("Australia/Sydney", 2027, 4, 4, 2, 30, 0) == "A:1806766200000:1806769800000"
+>> _res("Pacific/Chatham", 2026, 9, 27, 2, 50, 0) == "G:1790431200000:45900:49500"
+>> _res("Pacific/Chatham", 2027, 4, 4, 3, 50, 0) == "U:1806764700000"
+>> _res("Asia/Kolkata", 2026, 12, 13, 12, 35, 9) == "U:1797145509000"
+>> _res("Asia/Kathmandu", 2026, 12, 13, 12, 50, 9) == "U:1797145509000"
+>> _res("Asia/Kathmandu", 1986, 1, 1, 0, 15, 0) == "U:504901800000"
+>> _res("Asia/Kathmandu", 1986, 1, 1, 0, 30, 0) == "U:504902700000"
+>> _res("Pacific/Apia", 2011, 12, 30, 12, 0, 0) == "G:1325239200000:-36000:50400"
+>> _res("Pacific/Apia", 2011, 12, 29, 23, 59, 59) == "U:1325239199000"
+>> _res("Pacific/Apia", 2011, 12, 31, 0, 0, 0) == "U:1325239200000"
+>> _res("Pacific/Kiritimati", 1994, 12, 31, 12, 0, 0) == "G:788868000000:-36000:50400"
+>> _res("America/Sao_Paulo", 2018, 2, 17, 23, 30, 0) == "A:1518917400000:1518921000000"
+>> _res("America/Sao_Paulo", 2018, 11, 4, 0, 30, 0) == "G:1541300400000:-10800:-7200"
+>> _res("America/Sao_Paulo", 2026, 11, 4, 0, 30, 0) == "U:1793763000000"
+>> _res("UTC", 2026, 12, 13, 7, 5, 9) == "U:1797145509000"
+>> _res("America/Phoenix", 2026, 3, 8, 2, 30, 0) == "U:1772962200000"
+>> _res("Antarctica/Troll", 2026, 3, 29, 1, 30, 0) == "G:1774746000000:0:7200"
+>> _res("Antarctica/Troll", 2026, 10, 25, 2, 30, 0) == "A:1792888200000:1792895400000"
+>> _res("America/Santiago", 2026, 9, 6, 0, 30, 0) == "G:1788667200000:-14400:-10800"
+>> _res("America/Santiago", 2026, 4, 4, 23, 30, 0) == "A:1775356200000:1775359800000"
+>> _res("America/St_Johns", 2026, 3, 8, 2, 30, 0) == "G:1772947800000:-12600:-9000"
+>> _res("America/St_Johns", 2026, 11, 1, 0, 45, 0) == "U:1793502900000"
+>> _res("Africa/Cairo", 2024, 4, 26, 0, 30, 0) == "G:1714082400000:7200:10800"
+>> _res("Africa/Cairo", 2024, 10, 31, 23, 30, 0) == "A:1730406600000:1730410200000"
+
+// ---- typed errors ----
+rule _err_name(name Text) Text
+    r = zones.zone(name)
+    when r
+        Pass(z) => return "ok " + z.name
+        Fail(e) => when e
+            zones.UnknownZone(n) => return "unknown " + n
+            zones.BadLocalTime(w) => return "bad " + w
+        end
+    end
+end
+
+>> _err_name("Europe/Paris") == "ok Europe/Paris"
+>> _err_name("Europe/Parris") == "unknown Europe/Parris"
+>> _err_name("EUROPE/PARIS") == "unknown EUROPE/PARIS"
+>> _err_name(" UTC") == "unknown  UTC"
+>> _err_name("UTC ") == "unknown UTC "
+>> _err_name("Asia/Kathmandu") == "ok Asia/Kathmandu"
+>> _err_name("Asia/Katmandu") == "ok Asia/Katmandu"
+>> _err_name("US/Eastern") == "ok US/Eastern"
+>> _err_name("Etc/GMT-14") == "ok Etc/GMT-14"
+>> _err_name("../etc/passwd") == "unknown ../etc/passwd"
+>> _err_name("Zulu") == "ok Zulu"
+>> _err_name("zulu") == "unknown zulu"
+
+rule _bad_local(y Int, mo Int, d Int, h Int, mi Int, s Int) Text
+    z = zones.zone("UTC").or(zones.Zone("", 0))
+    r = zones.resolve(z, y, mo, d, h, mi, s)
+    when r
+        Pass(v) => return "ok"
+        Fail(e) => when e
+            zones.UnknownZone(n) => return "unknown"
+            zones.BadLocalTime(w) => return w
+        end
+    end
+end
+
+>> _bad_local(2026, 13, 1, 0, 0, 0) == "month"
+>> _bad_local(2026, 0, 1, 0, 0, 0) == "month"
+>> _bad_local(2026, 2, 29, 0, 0, 0) == "day"
+>> _bad_local(2024, 2, 29, 0, 0, 0) == "ok"
+>> _bad_local(2026, 4, 31, 0, 0, 0) == "day"
+>> _bad_local(2026, 4, 0, 0, 0, 0) == "day"
+>> _bad_local(2026, 4, 30, 24, 0, 0) == "hour"
+>> _bad_local(2026, 4, 30, -1, 0, 0) == "hour"
+>> _bad_local(2026, 4, 30, 23, 60, 0) == "minute"
+>> _bad_local(2026, 4, 30, 23, 59, 60) == "second"
+>> _bad_local(2026, 4, 30, 23, 59, 59) == "ok"
+>> _bad_local(1900, 2, 29, 0, 0, 0) == "day"
+>> _bad_local(2000, 2, 29, 0, 0, 0) == "ok"
+
+// ---- names, version, handle ----
+>> zones.version() == "2026.6/2026f"
+>> zones.names().len == 598
+>> zones.names()[0] == "Africa/Abidjan"
+>> zones.names().last == Hold("Zulu")
+>> "Europe/London" in zones.names()
+>> "Asia/Kolkata" in zones.names()
+>> "America/Nowhere" not in zones.names()
+>> zones.names().sorted == zones.names()
+>> zones.names().unique.len == zones.names().len
+
+// every name in the list opens, and gives back its own name
+rule _all_open() Int
+    bad = 0
+    each n from zones.names()
+        r = zones.zone(n)
+        when r
+            Pass(z) => if z.name != n
+                bad += 1
+            end
+            Fail(e) => bad += 1
+        end
+    end
+    bad
+end
+
+>> _all_open() == 0
+
+// links share their data: same answers as the target zone
+rule _same(a Text, b Text) Int
+    za = zones.zone(a).or(zones.Zone("", 0))
+    zb = zones.zone(b).or(zones.Zone("", 0))
+    bad = 0
+    t = 0
+    while t < 2400000000000
+        if zones.at(za, t) != zones.at(zb, t)
+            bad += 1
+        end
+        t += 86400000 * 9 + 3333
+    end
+    bad
+end
+
+>> _same("US/Eastern", "America/New_York") == 0
+>> _same("Asia/Calcutta", "Asia/Kolkata") == 0
+>> _same("Asia/Katmandu", "Asia/Kathmandu") == 0
+>> _same("Europe/Belfast", "Europe/London") == 0
+>> _same("UTC", "Etc/UTC") == 0
+>> _same("Australia/ACT", "Australia/Sydney") == 0
+
+// ---- offset_at and the dates plugin ----
+rule _off(name Text, ms Int) Int
+    zones.offset_at(zones.zone(name).or(zones.Zone("", 0)), ms)
+end
+
+>> _off("America/New_York", 1797145509000) == -18000
+>> _off("America/New_York", 1783000000000) == -14400
+>> _off("Asia/Kolkata", 0) == 19800
+>> _off("Asia/Kathmandu", 1797145509000) == 20700
+>> _off("Australia/Lord_Howe", 1797145509000) == 39600
+>> _off("Australia/Lord_Howe", 1783000000000) == 37800
+>> _off("UTC", 1797145509000) == 0
+>> _off("Africa/Monrovia", 0) == -2670
+>> _off("Pacific/Kiritimati", 1797145509000) == 50400
+
+// the zone's wall clock as a dates.DateTime; to_ms undoes it
+rule _dt(name Text, ms Int) dates.DateTime
+    z = zones.zone(name).or(zones.Zone("", 0))
+    zones.to_datetime(zones.at(z, ms))
+end
+
+>> _dt("America/New_York", 1797145509000) == dates.DateTime(dates.Date(2026, 12, 13), 2, 5, 9, -300)
+>> _dt("Asia/Kathmandu", 1797145509000) == dates.DateTime(dates.Date(2026, 12, 13), 12, 50, 9, 345)
+>> _dt("Asia/Kolkata", 0) == dates.DateTime(dates.Date(1970, 1, 1), 5, 30, 0, 330)
+>> dates.to_ms(_dt("Australia/Sydney", 1797145509000)) == 1797145509000
+>> dates.to_ms(_dt("Pacific/Chatham", 1783000000000)) == 1783000000000
+>> dates.to_ms(_dt("Europe/London", 1797145509000)) == 1797145509000
+>> dates.format_datetime(_dt("Asia/Kolkata", 1797145509000)) == "2026-12-13T12:35:09+05:30"
+>> dates.format_datetime(_dt("America/Los_Angeles", 1797145509000)) == "2026-12-12T23:05:09-08:00"
+>> dates.format_datetime(_dt("UTC", 1797145509000)) == "2026-12-13T07:05:09Z"
+>> _dt("Africa/Monrovia", 0) == dates.DateTime(dates.Date(1969, 12, 31), 23, 15, 30, -45)
+
+// a whole day of seconds round-trips through resolve for a zone with a 30-minute change
+rule _roundtrip(name Text, start_ms Int, count Int, step_ms Int) Int
+    z = zones.zone(name).or(zones.Zone("", 0))
+    bad = 0
+    each i from 0..count
+        ms = start_ms + i * step_ms
+        lt = zones.at(z, ms)
+        r = zones.resolve(z, lt.year, lt.month, lt.day, lt.hour, lt.minute, lt.second)
+        when r
+            Pass(v) => when v
+                zones.Unique(u) => if u != ms
+                    bad += 1
+                end
+                zones.Ambiguous(a, b) => if a != ms and b != ms
+                    bad += 1
+                end
+                zones.Gap(t, o1, o2) => bad += 1
+            end
+            Fail(e) => bad += 1
+        end
+    end
+    bad
+end
+
+>> _roundtrip("America/New_York", 1772900000000, 400, 1800000) == 0
+>> _roundtrip("America/New_York", 1793000000000, 400, 1800000) == 0
+>> _roundtrip("Australia/Lord_Howe", 1791000000000, 400, 900000) == 0
+>> _roundtrip("Australia/Lord_Howe", 1806700000000, 400, 900000) == 0
+>> _roundtrip("Europe/London", 1774700000000, 300, 1800000) == 0
+>> _roundtrip("Europe/Dublin", 1792000000000, 300, 1800000) == 0
+>> _roundtrip("Asia/Kolkata", 1700000000000, 200, 86400000) == 0
+>> _roundtrip("UTC", 0, 200, 86400000 * 37) == 0
+>> _roundtrip("America/Sao_Paulo", 1500000000000, 500, 86400000 * 5) == 0
+>> _roundtrip("Pacific/Auckland", 4100000000000, 300, 86400000) == 0

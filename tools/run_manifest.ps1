@@ -43,7 +43,7 @@ foreach ($e in $entries) {
     $cut = $fdir.IndexOf("/shipped/")
     if ($cut -ge 0) { $fdir = $fdir.Substring(0, $cut) }
     $env:HUA_PLUGIN_ROOT = Join-Path (Join-Path (Get-Location).Path $fdir) "shipped"
-    if ($fdir -like "plugins/*" -or $fdir -like "examples/*") { $env:HUA_PLUGIN_ROOT = Join-Path (Get-Location).Path "plugins" }   # Hooah's own plugins are tested against the real shipped set
+    if (($f -replace "\\", "/") -like "compiler/tests/native_plugin/*.hua" -or ($f -replace "\\", "/") -like "compiler/tests/sqlite_plugin/*.hua" -or ($f -replace "\\", "/") -like "compiler/tests/rv_faults/native_*.hua" -or $fdir -like "plugins/*" -or $fdir -like "examples/*") { $env:HUA_PLUGIN_ROOT = Join-Path (Get-Location).Path "plugins" }   # Hooah's own plugins are tested against the real shipped set
     $errFile = Join-Path $env:TEMP "manifest_err.txt"
     $out = & cmd /c "`"$Hua`" $verb `"$f`"$extra 2>&1"
     $rc = $LASTEXITCODE
