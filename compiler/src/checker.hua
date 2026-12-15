@@ -486,7 +486,7 @@ rule _opt_inner(t Text) Text
 end
 
 rule is_std_mod(name Text) Bool
-    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "gzip", "jobs", "dialogs", "math", "net", "signal", "env"]
+    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "gzip", "jobs", "dialogs", "math", "bits", "net", "signal", "env"]
 end
 
 // The functions each std module offers (from the checker's and codegen's call tables); empty for a module not listed.
@@ -520,6 +520,8 @@ rule _std_mod_fns(m Text) [Text]
         fns = ["encode", "decode", "decode_bytes"]
     else if m == "gzip"
         fns = ["pack", "unpack", "BadData", "TooBig"]
+    else if m == "bits"
+        fns = ["and", "or", "xor", "not", "shl", "shr"]
     else if m == "jobs"
         fns = ["fake"]
     else if m == "net"
@@ -1706,6 +1708,12 @@ rule _builtin_sig(kind Text, name Text) Text
         "mod:math.clamp_i" => return "I,I,I"
         "mod:math.pi" => return "-"
         "mod:math.e" => return "-"
+        "mod:bits.and" => return "I,I"
+        "mod:bits.or" => return "I,I"
+        "mod:bits.xor" => return "I,I"
+        "mod:bits.not" => return "I"
+        "mod:bits.shl" => return "I,I"
+        "mod:bits.shr" => return "I,I"
         _ => _ = 0
     end
     ""
@@ -3941,6 +3949,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Int"
                     else if bt == "StdMod:math"
                         prog.errors.add(f"line {ln}: `math` has no function `{mname}`; see FM.md for the list")
+                    else if bt == "StdMod:bits" and mname in ["and", "or", "xor", "not", "shl", "shr"]
+                        ty = "Int"
                     else if bt == "StdMod:ui" and mname in ["open", "copy", "clip_set", "place", "target", "clip_get", "text_width", "text_fit", "fake_pixel", "mods", "win_open", "geometry", "screens", "fit", "font_metrics", "step", "clear", "rect", "box", "text", "glyph", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "draw_image", "win_close"]
                         prog.errors.add(f"line {ln}: `ui.{mname}` is not a module function; windows and drawing need the capability: call it on `sys.ui` in `main`, or on a `ui.Ui` parameter (`u.{mname}(...)`)")
                         ty = "?"

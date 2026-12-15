@@ -1,0 +1,7 @@
+use bits
+rule need_text(s Text) Text
+    s
+end
+rule main(sys)
+    sys.print(need_text(bits.xor(1, 2)))
+end

@@ -1,0 +1,24 @@
+// bits_local_name.hua: a local or parameter named `bits` is still a plain variable; its methods (.or, .len, .get) are not bits functions.
+use bits
+
+rule first_or(bits [Int]) Int
+    bits.get(0).or(7)
+end
+
+>> first_or([]) == 7
+>> first_or([3, 4]) == 3
+>> bits_len([1, 2, 3]) == 3
+rule bits_len(xs [Int]) Int
+    bits = xs
+    bits.len
+end
+
+>> via_option(Absent) == 9
+rule via_option(o Int?) Int
+    bits = o
+    bits.or(9)
+end
+
+rule main(sys)
+    sys.print("bits local ok")
+end

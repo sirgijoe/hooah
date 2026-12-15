@@ -34,6 +34,10 @@ chk math_round_big "fault[R801]: integer overflow"
 chk math_abs_int_min "fault[R801]: integer overflow"
 chk math_clamp_f_bad "fault[R814]: math domain error"
 chk math_clamp_i_bad "fault[R814]: math domain error"
+# bits module: a shift count outside 0..63 faults R814, flag off and HUA_TYPED=1
+for tmode in 0 1; do
+    for b in shl_neg shl_64 shl_min shr_neg shr_64; do HUA_TYPED=$tmode chk bits_$b "fault[R814]: bits shift count outside 0..63"; done
+done
 chk deep_recursion "fault[R815]: recursion too deep"
 chk deep_recursion "in entry.down (line 3)"
 # S10 F6: the temporaries of a range bound with `.or` are swept each pass, so the program fits in a small address space (flag off and HUA_TYPED=1).

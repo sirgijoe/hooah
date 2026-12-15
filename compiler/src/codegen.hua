@@ -2330,6 +2330,50 @@ rule _len_base_ok(bt Text) Bool
     (bt.starts_with("[") and bt.ends_with("]")) or (bt.starts_with("{") and bt.ends_with("}"))
 end
 
+// H3: the function name when expression `id` is a call of the `bits` module with Int arguments (typed code then calls the raw `huaT_bits_*` helper), else "".
+rule _bits_call(ctx EmitCtx, id Int) Text
+    if id < 0 or id >= ctx.prog.exprs.len
+        return ""
+    end
+    when ctx.prog.exprs[id].kind
+        ast.ECall(callee, args, _) =>
+            if callee < 0 or callee >= ctx.prog.exprs.len
+                return ""
+            end
+            when ctx.prog.exprs[callee].kind
+                ast.EField(base_id, mname) =>
+                    if base_id < 0 or base_id >= ctx.prog.exprs.len or ctx.prog.exprs[base_id].ty != "StdMod:bits"
+                        return ""
+                    end
+                    when ctx.prog.exprs[base_id].kind
+                        ast.EIdent(bname) =>
+                            if bname in ctx.locals
+                                return ""
+                            end
+                        _ => return ""
+                    end
+                    want = 2
+                    if mname == "not"
+                        want = 1
+                    else if not (mname in ["and", "or", "xor", "shl", "shr"])
+                        return ""
+                    end
+                    if args.len != want
+                        return ""
+                    end
+                    each a from args
+                        if a < 0 or a >= ctx.prog.exprs.len or ctx.prog.exprs[a].ty != "Int"
+                            return ""
+                        end
+                    end
+                    return mname
+                _ => return ""
+            end
+        _ => return ""
+    end
+    ""
+end
+
 // Does expression `id` have an unboxed form? Every case checks the exact scalar types of the node and of its operands.
 rule _raw_kind(ctx EmitCtx, id Int) Bool
     if id < 0 or id >= ctx.prog.exprs.len
@@ -2403,6 +2447,9 @@ rule _raw_kind(ctx EmitCtx, id Int) Bool
             bt = ctx.prog.exprs[base].ty
             _len_base_ok(bt) and not _has_data_field(ctx, bt, fname)
         ast.ECall(_, _, _) =>
+            if _bits_call(ctx, id) != ""
+                return nt == "Int"
+            end
             tg = _call_target(ctx, id)
             when tg
                 Hold(t) => return _raw_ret_rule(t.rd) and t.rd.ret_ty == nt
@@ -2532,6 +2579,15 @@ rule _emit_raw(ctx EmitCtx, id Int) Text
             end
             f"hua_any_empty({be})"
         ast.ECall(_, oargs, _) =>
+            bfn = _bits_call(ctx, id)
+            if bfn != ""
+                braws = [Text]()
+                each ba from oargs
+                    braws.add(_emit_raw(ctx, ba))
+                end
+                braws_txt = braws.join(", ")
+                return f"huaT_bits_{bfn}({braws_txt})"
+            end
             tg = _call_target(ctx, id)
             when tg
                 Hold(t) => return _emit_direct(ctx, id, t)
@@ -3191,6 +3247,14 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                                 end
                                 margs_txt = margs.join(", ")
                                 return f"hua_math_{mname}({margs_txt})"
+                            end
+                            if bname == "bits" and ctx.prog.exprs[base_id].ty == "StdMod:bits" and mname in ["and", "or", "xor", "not", "shl", "shr"]
+                                bargs = [Text]()
+                                each ba from args
+                                    bargs.add(_emit_expr(ctx, ba))
+                                end
+                                bargs_txt = bargs.join(", ")
+                                return f"hua_bits_{mname}({bargs_txt})"
                             end
                             if bname == "hash" and mname in ["sha1", "sha256", "sha512", "sha1_raw", "sha256_raw", "sha512_raw"] and args.len == 1
                                 return f"hua_hash_{mname}({_emit_expr(ctx, args[0])})"

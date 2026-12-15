@@ -11008,6 +11008,14 @@ HuaVal hua_math_clamp_i(HuaVal x, HuaVal lo, HuaVal hi) {
     return hua_int(a < l ? l : (a > h ? h : a));
 }
 
+/* bits module: the same helpers typed code calls (huaT_bits_* in hua_rt.h), on the Int payloads */
+HuaVal hua_bits_and(HuaVal a, HuaVal b) { return hua_int(huaT_bits_and(a.as.i, b.as.i)); }
+HuaVal hua_bits_or(HuaVal a, HuaVal b) { return hua_int(huaT_bits_or(a.as.i, b.as.i)); }
+HuaVal hua_bits_xor(HuaVal a, HuaVal b) { return hua_int(huaT_bits_xor(a.as.i, b.as.i)); }
+HuaVal hua_bits_not(HuaVal a) { return hua_int(huaT_bits_not(a.as.i)); }
+HuaVal hua_bits_shl(HuaVal a, HuaVal n) { return hua_int(huaT_bits_shl(a.as.i, n.as.i)); }
+HuaVal hua_bits_shr(HuaVal a, HuaVal n) { return hua_int(huaT_bits_shr(a.as.i, n.as.i)); }
+
 /* ---------------------------------------------------------------- Bytes
    An immutable run of bytes (HuaBytes: rc, len, data). Never changed in place; every operation makes a new value. */
 HuaVal hua_bytes_n(const void* p, size_t n) {

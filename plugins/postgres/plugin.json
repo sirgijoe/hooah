@@ -19,7 +19,7 @@
   "fake": "",
   "files": {
     "postgres.hua": "sha256:c0473eedc81e756577451399bbaf86da68a2944ede16c9e2a3441bcda408eae4",
-    "postgres_auth.hua": "sha256:7c541b90ee7c07b3e948689d3b2b136767e2119dce46a5762217fdafcc2284bb",
+    "postgres_auth.hua": "sha256:17aa29466bf1068fad4b41ac56f2efd7563872b0111455d82046ce8e695457e2",
     "FM-postgres.md": "sha256:7378f219ab2a1f275a5b8a3bbb94d29c8baa44f3b1c7afa5fa85094cb3ee9af8"
   }
 }

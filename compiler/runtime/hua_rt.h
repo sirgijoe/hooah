@@ -293,6 +293,20 @@ static inline int64_t huaT_irem(int64_t a, int64_t b) {
     if (a == INT64_MIN && b == -1) hua_fault("R801", "integer overflow");
     return a % b;
 }
+/* the `bits` module on Int: two's complement and/or/xor/not, shl wraps (done on uint64_t, never an overflow), shr is logical (zero fill);
+   a shift count outside 0..63 faults R814. The boxed hua_bits_* in hua_rt.c call these, so boxed and typed code cannot differ. */
+static inline int64_t huaT_bits_and(int64_t a, int64_t b) { return (int64_t)((uint64_t)a & (uint64_t)b); }
+static inline int64_t huaT_bits_or(int64_t a, int64_t b) { return (int64_t)((uint64_t)a | (uint64_t)b); }
+static inline int64_t huaT_bits_xor(int64_t a, int64_t b) { return (int64_t)((uint64_t)a ^ (uint64_t)b); }
+static inline int64_t huaT_bits_not(int64_t a) { return (int64_t)(~(uint64_t)a); }
+static inline int64_t huaT_bits_shl(int64_t a, int64_t n) {
+    if (n < 0 || n > 63) hua_fault("R814", "bits shift count outside 0..63");
+    return (int64_t)((uint64_t)a << n);
+}
+static inline int64_t huaT_bits_shr(int64_t a, int64_t n) {
+    if (n < 0 || n > 63) hua_fault("R814", "bits shift count outside 0..63");
+    return (int64_t)((uint64_t)a >> n);
+}
 static inline int64_t huaT_ineg(int64_t a) { if (a == INT64_MIN) hua_fault("R801", "integer overflow"); return -a; }
 static inline double huaT_fcheck(double v) { return hua_fcheck(v); }
 static inline double huaT_fdiv(double a, double b) { if (b == 0.0) hua_fault("R802", "division by zero"); return hua_fcheck(a / b); }
@@ -665,6 +679,12 @@ HuaVal hua_math_min_i(HuaVal x, HuaVal y);
 HuaVal hua_math_max_i(HuaVal x, HuaVal y);
 HuaVal hua_math_clamp_f(HuaVal x, HuaVal lo, HuaVal hi);
 HuaVal hua_math_clamp_i(HuaVal x, HuaVal lo, HuaVal hi);
+HuaVal hua_bits_and(HuaVal a, HuaVal b);
+HuaVal hua_bits_or(HuaVal a, HuaVal b);
+HuaVal hua_bits_xor(HuaVal a, HuaVal b);
+HuaVal hua_bits_not(HuaVal a);
+HuaVal hua_bits_shl(HuaVal a, HuaVal n);
+HuaVal hua_bits_shr(HuaVal a, HuaVal n);
 
 /* Bytes */
 HuaVal hua_bytes_n(const void* p, size_t n);

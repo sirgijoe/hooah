@@ -43,7 +43,7 @@
     },
     "jwt": {
       "version": "0.1.0",
-      "manifest": "sha256:ad72a8071c8196b388cdf7a69cb8aa40e7e2ac15c6ae7f5ce08020dd7da83039"
+      "manifest": "sha256:e042028d51402d19c015d9d062de99eb4e562f2690c0f9270790025706c1c1f2"
     },
     "log": {
       "version": "0.1.0",
@@ -63,7 +63,7 @@
     },
     "mysql": {
       "version": "0.1.0",
-      "manifest": "sha256:dd541d93939d9aae33cc84d4e1426ea44b56250175f69bd221a91691001b699b"
+      "manifest": "sha256:992735d03b886636c0b19bed412f28a47280da08f21d29787f98a9a9c9e0bf2b"
     },
     "nativedemo": {
       "version": "0.1.0",
@@ -75,7 +75,7 @@
     },
     "postgres": {
       "version": "0.1.0",
-      "manifest": "sha256:a5615ab18a78ace280daf7c4dddbce59f58a5fbb115536c2461cd0078a459224"
+      "manifest": "sha256:005f1c56fd9d4e1db074eb30907022d8561c53dc5df8da4bf8e09d7044de2f26"
     },
     "redis": {
       "version": "0.1.0",
@@ -111,7 +111,7 @@
     },
     "totp": {
       "version": "0.1.0",
-      "manifest": "sha256:de824dc3f365e91d8af96178159598819e50ee4cf0e617e4bdda5feee8c22968"
+      "manifest": "sha256:cb21597038cfc23370cca775510a4ec7493c77eb56a8131ca887cb23a2d162f0"
     },
     "unicode": {
       "version": "0.1.0",

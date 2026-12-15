@@ -860,6 +860,20 @@ probe	compiler/tests/rv_faults/math_round_big.hua
 probe	compiler/tests/rv_faults/math_abs_int_min.hua
 probe	compiler/tests/rv_faults/math_clamp_f_bad.hua
 probe	compiler/tests/rv_faults/math_clamp_i_bad.hua
+pass	compiler/tests/bits/bits_int.hua
+pass	compiler/tests/bits/bits_local_name.hua
+pass	compiler/tests/bits/bits_typed_boxed.hua
+reject	compiler/tests/miscompile-tests/bits/text_arg.hua	argument 1 of `bits.not` must be Int, found Text
+reject	compiler/tests/miscompile-tests/bits/float_arg.hua	argument 2 of `bits.and` must be Int, found Float
+reject	compiler/tests/miscompile-tests/bits/too_few_args.hua	`bits.shl` takes
+reject	compiler/tests/miscompile-tests/bits/too_many_args.hua	`bits.not` takes
+reject	compiler/tests/miscompile-tests/bits/no_such_fn.hua	`bits` has no function `rotl`
+reject	compiler/tests/miscompile-tests/bits/result_int.hua	expects Text, found Int
+probe	compiler/tests/rv_faults/bits_shl_neg.hua
+probe	compiler/tests/rv_faults/bits_shl_64.hua
+probe	compiler/tests/rv_faults/bits_shl_min.hua
+probe	compiler/tests/rv_faults/bits_shr_neg.hua
+probe	compiler/tests/rv_faults/bits_shr_64.hua
 reject	compiler/tests/miscompile-tests/or_err_option/or_err_on_option.hua	.or_err(..)` is for a Result
 reject	compiler/tests/miscompile-tests/or_err_option/or_err_on_get.hua	.ok_or(e)?
 pass	compiler/tests/miscompile-tests/or_err_option/ok_or_on_option_pass.hua

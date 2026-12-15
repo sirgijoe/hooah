@@ -1,6 +1,7 @@
 // totp: pure-Hooah HOTP (RFC 4226), TOTP (RFC 6238), Base32 (RFC 4648), and otpauth:// URIs.
 // Supports SHA1, SHA256, and SHA512, 6..8 digits, configurable period and verification window,
 // constant-time code comparison, and caller-supplied Unix timestamps (never reads the system clock).
+use bits
 
 choice Alg
     OtpSha1
@@ -32,7 +33,6 @@ data UriInfo
     counter Int
 end
 
-NIB_AND = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 2, 2, 0, 0, 2, 2, 0, 0, 2, 2, 0, 0, 2, 2, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 0, 0, 0, 4, 4, 4, 4, 0, 0, 0, 0, 4, 4, 4, 4, 0, 1, 0, 1, 4, 5, 4, 5, 0, 1, 0, 1, 4, 5, 4, 5, 0, 0, 2, 2, 4, 4, 6, 6, 0, 0, 2, 2, 4, 4, 6, 6, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 8, 8, 8, 8, 8, 0, 1, 0, 1, 0, 1, 0, 1, 8, 9, 8, 9, 8, 9, 8, 9, 0, 0, 2, 2, 0, 0, 2, 2, 8, 8, 10, 10, 8, 8, 10, 10, 0, 1, 2, 3, 0, 1, 2, 3, 8, 9, 10, 11, 8, 9, 10, 11, 0, 0, 0, 0, 4, 4, 4, 4, 8, 8, 8, 8, 12, 12, 12, 12, 0, 1, 0, 1, 4, 5, 4, 5, 8, 9, 8, 9, 12, 13, 12, 13, 0, 0, 2, 2, 4, 4, 6, 6, 8, 8, 10, 10, 12, 12, 14, 14, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
 B32_ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 HEX = "0123456789ABCDEF"
 
@@ -64,14 +64,6 @@ end
 
 // ---- bit helpers, HMAC & constant-time compare ---------------------------------------------------------------
 
-rule _and8(a Int, b Int) Int
-    NIB_AND[(a div 16) * 16 + b div 16] * 16 + NIB_AND[(a % 16) * 16 + b % 16]
-end
-
-rule _xor8(a Int, b Int) Int
-    a + b - 2 * _and8(a, b)
-end
-
 rule _const_eq(a Text, b Text) Bool
     ba = Bytes(a)
     bb = Bytes(b)
@@ -84,7 +76,7 @@ rule _const_eq(a Text, b Text) Bool
         n = bb.len
     end
     each i from 0..n
-        diff += _xor8(ba[i], bb[i])
+        diff += bits.xor(ba[i], bb[i])
     end
     diff == 0
 end
@@ -101,8 +93,8 @@ rule _hmac_1(key Bytes, msg Bytes) Bytes
     ipad = [Int]()
     opad = [Int]()
     each b from kl
-        ipad.add(_xor8(b, 54))
-        opad.add(_xor8(b, 92))
+        ipad.add(bits.xor(b, 54))
+        opad.add(bits.xor(b, 92))
     end
     inner = hash.sha1_raw(Bytes(ipad).or(Bytes("")).concat(msg))
     hash.sha1_raw(Bytes(opad).or(Bytes("")).concat(inner))
@@ -120,8 +112,8 @@ rule _hmac_512(key Bytes, msg Bytes) Bytes
     ipad = [Int]()
     opad = [Int]()
     each b from kl
-        ipad.add(_xor8(b, 54))
-        opad.add(_xor8(b, 92))
+        ipad.add(bits.xor(b, 54))
+        opad.add(bits.xor(b, 92))
     end
     inner = hash.sha512_raw(Bytes(ipad).or(Bytes("")).concat(msg))
     hash.sha512_raw(Bytes(opad).or(Bytes("")).concat(inner))

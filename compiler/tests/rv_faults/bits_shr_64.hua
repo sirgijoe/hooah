@@ -1,0 +1,4 @@
+use bits
+rule main(sys)
+    sys.print(Text(bits.shr(1, 64)))
+end

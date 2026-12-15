@@ -1,0 +1,69 @@
+// bits_typed_boxed.hua: bits calls in typed entries (raw Int arguments and locals) and in boxed code (list items, record fields)
+// give the same values, also at INT64_MIN, INT64_MAX, -1 and 0. Run with and without HUA_TYPED=1 (typed_run_diff compares the output).
+use bits
+
+data Pair
+    a Int
+    b Int
+end
+
+>> mix(-9223372036854775807 - 1, -1) == 0
+>> mix(9223372036854775807, 0) == -2305843009213693840
+>> mix(5, 3) == -2305843009213693504
+>> mix(5, 3) == mix_boxed(Pair(5, 3))
+>> mix(-9223372036854775807 - 1, 9223372036854775807) == mix_boxed(Pair(-9223372036854775807 - 1, 9223372036854775807))
+rule mix(a Int, b Int) Int
+    x = bits.xor(bits.and(a, b), bits.or(a, bits.not(b)))
+    y = bits.shl(x, 7)
+    z = bits.shr(y, 3)
+    bits.xor(y, z)
+end
+
+rule mix_boxed(p Pair) Int
+    x = bits.xor(bits.and(p.a, p.b), bits.or(p.a, bits.not(p.b)))
+    y = bits.shl(x, 7)
+    z = bits.shr(y, 3)
+    bits.xor(y, z)
+end
+
+>> shifts(-9223372036854775807 - 1, 63) == 0
+>> shifts(-1, 63) == -9223372036854775807 - 1
+rule shifts(a Int, n Int) Int
+    bits.shl(a, n) + 0 * bits.shr(a, n)
+end
+
+>> digest([-9223372036854775807 - 1, 9223372036854775807, -1, 0, 1, 2, 255, 4294967296, -9223372036854775807, 9223372036854775806]) == 9223349496826593230
+>> digest([]) == 0
+rule digest(xs [Int]) Int
+    h = 0
+    each v from xs
+        h = bits.xor(bits.shl(h, 5), bits.shr(h, 59))
+        h = bits.xor(h, v)
+    end
+    h
+end
+
+rule main(sys)
+    mn = -9223372036854775807 - 1
+    mx = 9223372036854775807
+    vals = [mn, mx, -1, 0, 1, 2, 255, 4294967296, mn + 1, mx - 1]
+    each a from vals
+        each b from vals
+            r1 = mix(a, b)
+            r2 = mix_boxed(Pair(a, b))
+            r3 = mix(vals[0] * 0 + a, vals[0] * 0 + b)
+            if r1 != r2 or r1 != r3
+                sys.print("DISAGREE")
+            end
+            sys.print(f"{a} {b} {r1}")
+        end
+    end
+    each a from vals
+        each n from [0, 1, 31, 32, 62, 63]
+            sys.print(f"shl {a} {n} {bits.shl(a, n)} shr {bits.shr(a, n)}")
+        end
+    end
+    sys.print(Text(digest(vals)))
+    sys.print(Text(shifts(mn, 63)))
+    sys.print(Text(bits.shr(-1, 63)))
+end
