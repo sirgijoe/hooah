@@ -29,6 +29,10 @@ lacks sys_files_only '- `http`:'
 lacks sys_files_only '- `proc`:'
 lacks sys_files_only '`ui.Ui` methods'
 lacks sys_files_only '- `regex`:'
+has sys_files_only 'never replaces'
+# the gotchas that cost real time stay in the chunk that a program using them loads
+has proc_only 'run_args(program, [args], timeout_ms)'
+lacks proc_only '- `http`:'
 # Core: small, and carries the rules that are risky to omit
 under core_only 7168
 lacks core_only '## FM Data & Choice'

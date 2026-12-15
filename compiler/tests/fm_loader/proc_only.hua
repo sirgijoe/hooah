@@ -1,0 +1,9 @@
+// fm loader: sys.proc loads the proc chunk, which states that run_args takes three arguments
+rule main(sys)
+    r = sys.proc
+    res = r.run_args("echo", ["hi"], 0)
+    when res
+        Pass(x) => sys.print(x.stdout.trim)
+        Fail(e) => sys.exit(2)
+    end
+end
