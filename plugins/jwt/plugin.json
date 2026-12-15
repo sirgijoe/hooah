@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "name": "jwt",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "jwt",
+    "jwt_hmac"
+  ],
+  "fm": "FM-jwt.md",
+  "fake": "",
+  "files": {
+    "jwt.hua": "sha256:71810c7f6dd68b37f6335e41067a8478a9fd9de2b92bdb390e3d1e4c7cb408b1",
+    "jwt_hmac.hua": "sha256:9044fc9b7476266f6cbf684884fc014e12fa6d3b2e1b3aea0682e243b34599d0",
+    "FM-jwt.md": "sha256:00706c3127ea315451e72f885de8d1c40a904494fd702065fae87217eb883f2d"
+  }
+}

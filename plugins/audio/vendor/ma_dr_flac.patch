@@ -1,0 +1,88 @@
+--- a/ma_dr_flac.h
++++ b/ma_dr_flac.h
+@@ -1600,49 +1600,51 @@
+ {
+     return bitsPerSample + precision + ma_dr_flac__ilog2_u32(order) > 32;
+ }
++/* hp-audio patch 3: the 32-bit predictor sums wrap in 32 bits, as they always did (valid files never reach 2^31; corrupt ones did, and
++   UBSan stopped on the signed overflow). Unsigned sums give the same bits without the undefined overflow (see vendor/SOURCE.txt). */
+ #if defined(__clang__)
+ __attribute__((no_sanitize("signed-integer-overflow")))
+ #endif
+ static MA_INLINE ma_int32 ma_dr_flac__calculate_prediction_32_s32(ma_uint32 order, ma_int32 shift, const ma_int32* coefficients, ma_int32* pDecodedSamples)
+ {
+-    ma_int32 prediction = 0;
++    ma_uint32 prediction = 0;
+     MA_DR_FLAC_ASSERT(order <= 32);
+     switch (order)
+     {
+-    case 32: prediction += coefficients[31] * pDecodedSamples[-32];
+-    case 31: prediction += coefficients[30] * pDecodedSamples[-31];
+-    case 30: prediction += coefficients[29] * pDecodedSamples[-30];
+-    case 29: prediction += coefficients[28] * pDecodedSamples[-29];
+-    case 28: prediction += coefficients[27] * pDecodedSamples[-28];
+-    case 27: prediction += coefficients[26] * pDecodedSamples[-27];
+-    case 26: prediction += coefficients[25] * pDecodedSamples[-26];
+-    case 25: prediction += coefficients[24] * pDecodedSamples[-25];
+-    case 24: prediction += coefficients[23] * pDecodedSamples[-24];
+-    case 23: prediction += coefficients[22] * pDecodedSamples[-23];
+-    case 22: prediction += coefficients[21] * pDecodedSamples[-22];
+-    case 21: prediction += coefficients[20] * pDecodedSamples[-21];
+-    case 20: prediction += coefficients[19] * pDecodedSamples[-20];
+-    case 19: prediction += coefficients[18] * pDecodedSamples[-19];
+-    case 18: prediction += coefficients[17] * pDecodedSamples[-18];
+-    case 17: prediction += coefficients[16] * pDecodedSamples[-17];
+-    case 16: prediction += coefficients[15] * pDecodedSamples[-16];
+-    case 15: prediction += coefficients[14] * pDecodedSamples[-15];
+-    case 14: prediction += coefficients[13] * pDecodedSamples[-14];
+-    case 13: prediction += coefficients[12] * pDecodedSamples[-13];
+-    case 12: prediction += coefficients[11] * pDecodedSamples[-12];
+-    case 11: prediction += coefficients[10] * pDecodedSamples[-11];
+-    case 10: prediction += coefficients[ 9] * pDecodedSamples[-10];
+-    case  9: prediction += coefficients[ 8] * pDecodedSamples[- 9];
+-    case  8: prediction += coefficients[ 7] * pDecodedSamples[- 8];
+-    case  7: prediction += coefficients[ 6] * pDecodedSamples[- 7];
+-    case  6: prediction += coefficients[ 5] * pDecodedSamples[- 6];
+-    case  5: prediction += coefficients[ 4] * pDecodedSamples[- 5];
+-    case  4: prediction += coefficients[ 3] * pDecodedSamples[- 4];
+-    case  3: prediction += coefficients[ 2] * pDecodedSamples[- 3];
+-    case  2: prediction += coefficients[ 1] * pDecodedSamples[- 2];
+-    case  1: prediction += coefficients[ 0] * pDecodedSamples[- 1];
++    case 32: prediction += (ma_uint32)coefficients[31] * pDecodedSamples[-32];
++    case 31: prediction += (ma_uint32)coefficients[30] * pDecodedSamples[-31];
++    case 30: prediction += (ma_uint32)coefficients[29] * pDecodedSamples[-30];
++    case 29: prediction += (ma_uint32)coefficients[28] * pDecodedSamples[-29];
++    case 28: prediction += (ma_uint32)coefficients[27] * pDecodedSamples[-28];
++    case 27: prediction += (ma_uint32)coefficients[26] * pDecodedSamples[-27];
++    case 26: prediction += (ma_uint32)coefficients[25] * pDecodedSamples[-26];
++    case 25: prediction += (ma_uint32)coefficients[24] * pDecodedSamples[-25];
++    case 24: prediction += (ma_uint32)coefficients[23] * pDecodedSamples[-24];
++    case 23: prediction += (ma_uint32)coefficients[22] * pDecodedSamples[-23];
++    case 22: prediction += (ma_uint32)coefficients[21] * pDecodedSamples[-22];
++    case 21: prediction += (ma_uint32)coefficients[20] * pDecodedSamples[-21];
++    case 20: prediction += (ma_uint32)coefficients[19] * pDecodedSamples[-20];
++    case 19: prediction += (ma_uint32)coefficients[18] * pDecodedSamples[-19];
++    case 18: prediction += (ma_uint32)coefficients[17] * pDecodedSamples[-18];
++    case 17: prediction += (ma_uint32)coefficients[16] * pDecodedSamples[-17];
++    case 16: prediction += (ma_uint32)coefficients[15] * pDecodedSamples[-16];
++    case 15: prediction += (ma_uint32)coefficients[14] * pDecodedSamples[-15];
++    case 14: prediction += (ma_uint32)coefficients[13] * pDecodedSamples[-14];
++    case 13: prediction += (ma_uint32)coefficients[12] * pDecodedSamples[-13];
++    case 12: prediction += (ma_uint32)coefficients[11] * pDecodedSamples[-12];
++    case 11: prediction += (ma_uint32)coefficients[10] * pDecodedSamples[-11];
++    case 10: prediction += (ma_uint32)coefficients[ 9] * pDecodedSamples[-10];
++    case  9: prediction += (ma_uint32)coefficients[ 8] * pDecodedSamples[- 9];
++    case  8: prediction += (ma_uint32)coefficients[ 7] * pDecodedSamples[- 8];
++    case  7: prediction += (ma_uint32)coefficients[ 6] * pDecodedSamples[- 7];
++    case  6: prediction += (ma_uint32)coefficients[ 5] * pDecodedSamples[- 6];
++    case  5: prediction += (ma_uint32)coefficients[ 4] * pDecodedSamples[- 5];
++    case  4: prediction += (ma_uint32)coefficients[ 3] * pDecodedSamples[- 4];
++    case  3: prediction += (ma_uint32)coefficients[ 2] * pDecodedSamples[- 3];
++    case  2: prediction += (ma_uint32)coefficients[ 1] * pDecodedSamples[- 2];
++    case  1: prediction += (ma_uint32)coefficients[ 0] * pDecodedSamples[- 1];
+     }
+-    return (ma_int32)(prediction >> shift);
++    return (ma_int32)prediction >> shift;
+ }
+ static MA_INLINE ma_int32 ma_dr_flac__calculate_prediction_64_s32(ma_uint32 order, ma_int32 shift, const ma_int32* coefficients, ma_int32* pDecodedSamples)
+ {

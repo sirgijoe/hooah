@@ -1,0 +1,177 @@
+// Hand-built MySQL / MariaDB wire protocol fixtures for offline tests (net.fake()).
+// Every packet is framed with 3-byte little-endian length + 1-byte sequence id.
+use mysql
+
+rule u16le(n Int) [Int]
+    v = ((n % 65536) + 65536) % 65536
+    [v % 256, v div 256]
+end
+
+rule u24le(n Int) [Int]
+    v = ((n % 16777216) + 16777216) % 16777216
+    [v % 256, (v div 256) % 256, v div 65536]
+end
+
+rule u32le(n Int) [Int]
+    v = ((n % 4294967296) + 4294967296) % 4294967296
+    [v % 256, (v div 256) % 256, (v div 65536) % 256, v div 16777216]
+end
+
+rule cs(t Text) [Int]
+    Bytes(t).to_list.concat([0])
+end
+
+rule lenenc_int(n Int) [Int]
+    if n < 251
+        return [n]
+    end
+    if n < 65536
+        return [252].concat(u16le(n))
+    end
+    [253].concat(u24le(n))
+end
+
+rule lenenc_str(t Text) [Int]
+    bs = Bytes(t).to_list
+    lenenc_int(bs.len).concat(bs)
+end
+
+rule lenenc_bytes(bs [Int]) [Int]
+    lenenc_int(bs.len).concat(bs)
+end
+
+rule pkt(seq Int, payload [Int]) [Int]
+    u24le(payload.len).concat([seq % 256]).concat(payload)
+end
+
+rule raw(xs [Int]) Bytes
+    Bytes(xs).or(Bytes(""))
+end
+
+// 20-byte deterministic scramble: 8 bytes "12345678" + 12 bytes "abcdefghijkl"
+SCRAMBLE_1 = [49, 50, 51, 52, 53, 54, 55, 56]
+SCRAMBLE_2 = [97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108]
+SCRAMBLE_20 = [49, 50, 51, 52, 53, 54, 55, 56, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108]
+
+// Initial Handshake v10 packet (seq 0)
+rule handshake_v10(plugin Text, with_ssl Bool) [Int]
+    cap_lo = 1 + 4 + 512 + 8192 + 32768
+    if with_ssl
+        cap_lo += 2048
+    end
+    cap_hi = 8 // CLIENT_PLUGIN_AUTH (0x00080000 >> 16 = 8)
+    body = ([10]
+        .concat(cs("8.0.36"))
+        .concat(u32le(42))
+        .concat(SCRAMBLE_1)
+        .concat([0])
+        .concat(u16le(cap_lo))
+        .concat([45])
+        .concat(u16le(2))
+        .concat(u16le(cap_hi))
+        .concat([21])
+        .concat([0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        .concat(SCRAMBLE_2)
+        .concat([0])
+        .concat(cs(plugin)))
+    pkt(0, body)
+end
+
+// OK packet
+rule ok_pkt(seq Int, affected Int, last_id Int, status Int, warnings Int) [Int]
+    body = [0].concat(lenenc_int(affected)).concat(lenenc_int(last_id)).concat(u16le(status)).concat(u16le(warnings))
+    pkt(seq, body)
+end
+
+// EOF packet
+rule eof_pkt(seq Int, warnings Int, status Int) [Int]
+    pkt(seq, [254].concat(u16le(warnings)).concat(u16le(status)))
+end
+
+// ERR packet
+rule err_pkt(seq Int, code Int, sqlstate Text, msg Text) [Int]
+    body = [255].concat(u16le(code)).concat([35]).concat(Bytes(sqlstate).to_list).concat(Bytes(msg).to_list)
+    pkt(seq, body)
+end
+
+// AuthSwitchRequest packet
+rule auth_switch_pkt(seq Int, plugin Text, scramble [Int]) [Int]
+    pkt(seq, [254].concat(cs(plugin)).concat(scramble).concat([0]))
+end
+
+// AuthMoreData packet (caching_sha2_password: 3 = fast auth ok, 4 = full auth required)
+rule auth_more_pkt(seq Int, code Int) [Int]
+    pkt(seq, [1, code])
+end
+
+// ColumnDefinition41 packet
+rule coldef_pkt(seq Int, name Text, col_type Int, charset Int, flags Int) [Int]
+    body = (lenenc_str("def")
+        .concat(lenenc_str("test"))
+        .concat(lenenc_str("t"))
+        .concat(lenenc_str("t"))
+        .concat(lenenc_str(name))
+        .concat(lenenc_str(name))
+        .concat([12])
+        .concat(u16le(charset))
+        .concat(u32le(255))
+        .concat([col_type])
+        .concat(u16le(flags))
+        .concat([0, 0, 0]))
+    pkt(seq, body)
+end
+
+// Text protocol row: ["~"] means NULL (0xFB)
+rule text_row_pkt(seq Int, cells [Text]) [Int]
+    body = [Int]()
+    each c from cells
+        if c == "~"
+            body.add(251)
+        else
+            body = body.concat(lenenc_str(c))
+        end
+    end
+    pkt(seq, body)
+end
+
+// Full text resultset: 2 columns ("id" LONG=3, "name" VAR_STRING=253) + 2 rows + EOF
+rule text_resultset() [Int]
+    p1 = pkt(1, lenenc_int(2))
+    p2 = coldef_pkt(2, "id", 3, 45, 0)
+    p3 = coldef_pkt(3, "name", 253, 45, 0)
+    p4 = eof_pkt(4, 0, 2)
+    p5 = text_row_pkt(5, ["1", "alice"])
+    p6 = text_row_pkt(6, ["2", "~"])
+    p7 = eof_pkt(7, 0, 2)
+    p1.concat(p2).concat(p3).concat(p4).concat(p5).concat(p6).concat(p7)
+end
+
+// COM_STMT_PREPARE_OK response: stmt_id=7, 2 cols, 1 param
+rule prepare_ok_response() [Int]
+    hdr = pkt(1, [0].concat(u32le(7)).concat(u16le(2)).concat(u16le(1)).concat([0]).concat(u16le(0)))
+    param0 = coldef_pkt(2, "?", 253, 63, 0)
+    eof1 = eof_pkt(3, 0, 2)
+    col0 = coldef_pkt(4, "id", 8, 63, 0)
+    col1 = coldef_pkt(5, "score", 5, 63, 0)
+    eof2 = eof_pkt(6, 0, 2)
+    hdr.concat(param0).concat(eof1).concat(col0).concat(col1).concat(eof2)
+end
+
+// Binary resultset for 2 columns ("id" LONGLONG=8, "score" DOUBLE=5):
+// Row 1: id=42 (8-byte LE), score=1.5 (8-byte IEEE 754: 0x3FF8000000000000)
+// Row 2: id=99, score=NULL (null_bitmap bit 3 = 1 << (1 + 2) = 8)
+rule binary_resultset() [Int]
+    p1 = pkt(1, lenenc_int(2))
+    p2 = coldef_pkt(2, "id", 8, 63, 0)
+    p3 = coldef_pkt(3, "score", 5, 63, 0)
+    p4 = eof_pkt(4, 0, 2)
+    row1_body = ([0, 0]
+        .concat(u32le(42)).concat(u32le(0))
+        .concat([0, 0, 0, 0, 0, 0, 248, 63]))
+    p5 = pkt(5, row1_body)
+    row2_body = ([0, 8]
+        .concat(u32le(99)).concat(u32le(0)))
+    p6 = pkt(6, row2_body)
+    p7 = eof_pkt(7, 0, 2)
+    p1.concat(p2).concat(p3).concat(p4).concat(p5).concat(p6).concat(p7)
+end

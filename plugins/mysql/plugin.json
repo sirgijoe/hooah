@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "name": "mysql",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [
+    "net",
+    "rand"
+  ],
+  "requires": [
+    "tls 0.1.0"
+  ],
+  "modules": [
+    "mysql",
+    "mysql_auth"
+  ],
+  "fm": "FM-mysql.md",
+  "fake": "",
+  "files": {
+    "mysql.hua": "sha256:d528be3e29d7325fbbbd00b7281abf8428f666307b14ab282435796178d823c6",
+    "mysql_auth.hua": "sha256:e96a1d390b46373fc50b94cf2058a7926459c05b5f81c14b5c67b16a3c913f18",
+    "FM-mysql.md": "sha256:117bc964b9dd0ba6cfedfd55daee4e2d3a6b11f4b1cb8e45982c90dde15df79a"
+  }
+}

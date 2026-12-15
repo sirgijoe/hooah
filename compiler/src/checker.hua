@@ -2321,6 +2321,10 @@ rule _result_binder_ty(prog ast.ProgramAst, env Env, head Int, pat Text) Text
         if pat == "Pass"
             return ht[0..tb]
         end
+        // the failure of `json.parse<T>` / `csv.recs<T>` / `.ask<T>` stays untyped (`e.message` reads it)
+        if ht[tb + 1..ht.len] in ["json.Error", "csv.Error", "ai.Error"]
+            return "?"
+        end
         return ht[tb + 1..ht.len]
     end
     payload = _yields_result(prog, head)
@@ -4026,7 +4030,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             prog.errors.add(f"line {ln}: `json.parse` cannot read Bytes; read the field as Text and decode it with `base64.decode_bytes(t)`")
                         end
                         if arg_names.len > args.len
-                            ty = _canon_ty(arg_names[args.len])
+                            ty = f"{_canon_ty(arg_names[args.len])}!json.Error"
                         else
                             ty = "json.Value"
                         end
@@ -4041,7 +4045,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "[[Text]]"
                     else if bt == "StdMod:csv" and mname == "recs"
                         if arg_names.len > args.len
-                            ty = f"[{_canon_ty(arg_names[args.len])}]"
+                            ty = f"[{_canon_ty(arg_names[args.len])}]!csv.Error"
                         else
                             ty = "[?]"
                         end
@@ -4076,7 +4080,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "fs.Error"
                     else if mname == "ask"
                         if arg_names.len > args.len
-                            ty = _canon_ty(arg_names[args.len])
+                            ty = f"{_canon_ty(arg_names[args.len])}!ai.Error"
                         else
                             ty = "?"
                         end
@@ -4189,6 +4193,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         end
                     else if mname == "ok_or" or mname == "or_err"
                         ty = _opt_inner(bt)
+                        if _is_opt(bt) and _known_ty(bt) and not bt.contains("!") and args.len == 1 and _known_ty(prog.exprs[args[0]].ty) and _known_ty(ty)
+                            ty = f"{ty}!{prog.exprs[args[0]].ty}"
+                        end
                         if not _is_opt(bt) and bt.contains("!")
                             bang_oe = bt.index_of("!")
                             when bang_oe

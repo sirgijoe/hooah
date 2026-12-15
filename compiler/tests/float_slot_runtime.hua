@@ -1,0 +1,51 @@
+// S10 F1: an empty `[Float]` sum and `m[k] += n` on a missing key of a `{K: Float}` must hold a Float, not an Int-tagged value.
+// Before the fix the boxed runtime kept the Int tag, so Text(...) showed `0` and `-m[k]` read garbage; typed code (HUA_TYPED=1) unboxes to Float and disagreed.
+
+rule _empty_sum() Text
+    xs = [Float]()
+    d = xs.sum
+    Text(d)
+end
+
+>> _empty_sum() == "0.0"
+
+rule _empty_sum_neg() Text
+    xs = [Float]()
+    Text(-xs.sum)
+end
+
+>> _empty_sum_neg() == "0.0"
+
+rule _map_add() Text
+    m = {Text: Float}()
+    m["z"] += 2
+    Text(-m["z"])
+end
+
+>> _map_add() == "-2.0"
+
+rule _map_mul() Text
+    m = {Text: Float}()
+    m["z"] *= 3
+    Text(m["z"])
+end
+
+>> _map_mul() == "0.0"
+
+rule _map_sub() Text
+    m = {Int: Float}()
+    m[1] -= 4
+    Text(m[1])
+end
+
+>> _map_sub() == "-4.0"
+
+rule _map_big() Float
+    m = {Text: Float}()
+    m["z"] += 9223372036854775807
+    x = m["z"]
+    x += m["z"]
+    x
+end
+
+>> _map_big() == 18446744073709551616.0

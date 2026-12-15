@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "textdiff",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "textdiff"
+  ],
+  "fm": "FM-textdiff.md",
+  "fake": "",
+  "files": {
+    "textdiff.hua": "sha256:9d7b5426d85d26b346a0cd7b41d33d5c7e20d26fe2d18f76800eff2636061df9",
+    "FM-textdiff.md": "sha256:e349356e92f3e1a94e427292c8a98268415f1027bfd729373cf9ad3117134971"
+  }
+}

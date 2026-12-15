@@ -1,0 +1,11 @@
+// S10 F2: a map index that misses (R804, key is not in the map) is not the same fault as a list index out of range (R803).
+// The left operand `m[k]` faults first, so the answer is R804; two operands with different messages must be ordered.
+rule g(xs [Int], m {Text: Int}, i Int, k Text) Int
+    return m[k] - xs[i]
+end
+
+rule main(sys)
+    xs = [1, 2, 3]
+    m = {"a": 1}
+    sys.out.print(g(xs, m, 9, "zz"))
+end

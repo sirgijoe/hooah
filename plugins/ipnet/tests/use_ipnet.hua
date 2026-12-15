@@ -1,0 +1,16 @@
+use ipnet
+
+rule subnet_check() Text fails ipnet.Error
+    net = ipnet.parse_cidr("10.20.0.0/16")?
+    ip = ipnet.parse_addr("10.20.5.9")?
+    has = ipnet.contains(net, ip)?
+    Pass(f"{ipnet.format_cidr(net)}:{has}")
+end
+
+>> subnet_check() == Pass("10.20.0.0/16:true")
+
+rule main(sys) fails Text
+    s = subnet_check().or_err("ipnet failed")?
+    sys.print(s)
+    Pass(Nothing)
+end

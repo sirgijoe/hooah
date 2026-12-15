@@ -1,0 +1,95 @@
+// Comprehensive offline tests for `memcached` over `net.fake()`.
+use memcached
+use fixtures
+
+data Link
+    n net.Net
+    srv Int
+    cli Int
+end
+
+rule link() Link
+    n = net.fake()
+    l = n.listen("mc:11211").or(0)
+    c = n.connect("mc:11211", 0).or(0)
+    s = n.accept(l, 0).or(0)
+    Link(n, s, c)
+end
+
+rule feed(k Link, s Text)
+    _ = k.n.write(k.srv, Bytes(s))
+end
+
+rule sent(k Link) Text
+    k.n.read(k.srv, 65536, 0).or(Bytes("")).as_text.or("")
+end
+
+rule opts() memcached.Options
+    memcached.with_tls(memcached.options(), memcached.McTlsOff)
+end
+
+rule test_storage_and_get() Text
+    k = link()
+    mc = memcached.new_client(k.cli, "mc", opts())
+    feed(k, fixtures.STORED)
+    s_ok = memcached.set(k.n, mc, "foo", Bytes("hello"), 1, 60).or(false)
+    w_set = sent(k)
+    feed(k, fixtures.NOT_STORED)
+    a_ok = memcached.add(k.n, mc, "foo", Bytes("x"), 0, 0).or(true)
+    _ = sent(k)
+    feed(k, fixtures.STORED)
+    r_ok = memcached.replace(k.n, mc, "foo", Bytes("y"), 0, 0).or(false)
+    _ = sent(k)
+    feed(k, fixtures.STORED)
+    ap_ok = memcached.append(k.n, mc, "foo", Bytes("!")).or(false)
+    _ = sent(k)
+    feed(k, fixtures.STORED)
+    pr_ok = memcached.prepend(k.n, mc, "foo", Bytes("?")).or(false)
+    _ = sent(k)
+    feed(k, fixtures.EXISTS)
+    cas_ok = memcached.cas(k.n, mc, "foo", Bytes("z"), 0, 0, 99).or(true)
+    _ = sent(k)
+    feed(k, fixtures.GET_FOO)
+    it = memcached.get(k.n, mc, "foo").or(Absent)
+    got = ""
+    when it
+        Hold(x) => got = x.value.as_text.or("")
+        Absent => got = "miss"
+    end
+    f"s={s_ok} a={a_ok} r={r_ok} ap={ap_ok} pr={pr_ok} cas={cas_ok} got={got} wire={w_set.starts_with("set foo 1 60 5")}"
+end
+
+>> test_storage_and_get() == "s=true a=false r=true ap=true pr=true cas=false got=hello wire=true"
+
+rule test_multi_gets_and_admin() Text
+    k = link()
+    mc = memcached.new_client(k.cli, "mc", opts())
+    feed(k, fixtures.GETS_MULTI)
+    m = memcached.multi_gets(k.n, mc, ["a", "b"]).or({Text: memcached.Item}())
+    _ = sent(k)
+    feed(k, "42\r\n")
+    inc = memcached.incr(k.n, mc, "cnt", 2).or(Absent).or(-1)
+    _ = sent(k)
+    feed(k, fixtures.NOT_FOUND)
+    dec_miss = memcached.decr(k.n, mc, "cnt", 1).or(Hold(1)).is_absent
+    _ = sent(k)
+    feed(k, fixtures.TOUCHED)
+    tch = memcached.touch(k.n, mc, "a", 120).or(false)
+    _ = sent(k)
+    feed(k, fixtures.DELETED)
+    del = memcached.delete(k.n, mc, "a").or(false)
+    _ = sent(k)
+    feed(k, fixtures.VERSION_16)
+    ver = memcached.version(k.n, mc).or("")
+    _ = sent(k)
+    feed(k, fixtures.STATS_REP)
+    st = memcached.stats(k.n, mc, "").or({Text: Text}())
+    _ = sent(k)
+    feed(k, fixtures.OK)
+    fl = memcached.flush_all(k.n, mc, 0).is_pass
+    memcached.close(k.n, mc)
+    cas_a = m["a"].cas
+    f"len={m.len} cas={cas_a} inc={inc} dec={dec_miss} tch={tch} del={del} ver={ver} pid={st["pid"]} fl={fl}"
+end
+
+>> test_multi_gets_and_admin() == "len=2 cas=99 inc=42 dec=true tch=true del=true ver=1.6.22 pid=1234 fl=true"

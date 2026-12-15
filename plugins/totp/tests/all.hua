@@ -1,0 +1,56 @@
+// Tests for `totp`: RFC 4226 Appendix D (HOTP), RFC 6238 Appendix B (TOTP SHA1/SHA256/SHA512),
+// RFC 4648 Base32, window verification, and otpauth:// URI build/parse roundtrips.
+use totp
+
+// RFC 4226 Appendix D: secret = "12345678901234567890" (20 bytes)
+RFC4226_SEC = "12345678901234567890"
+>> totp.hotp(Bytes(RFC4226_SEC), 0, 6, totp.OtpSha1) == Pass("755224")
+>> totp.hotp(Bytes(RFC4226_SEC), 1, 6, totp.OtpSha1) == Pass("287082")
+>> totp.hotp(Bytes(RFC4226_SEC), 2, 6, totp.OtpSha1) == Pass("359152")
+>> totp.hotp(Bytes(RFC4226_SEC), 3, 6, totp.OtpSha1) == Pass("969429")
+>> totp.hotp(Bytes(RFC4226_SEC), 4, 6, totp.OtpSha1) == Pass("338314")
+>> totp.hotp(Bytes(RFC4226_SEC), 5, 6, totp.OtpSha1) == Pass("254676")
+>> totp.hotp(Bytes(RFC4226_SEC), 6, 6, totp.OtpSha1) == Pass("287922")
+>> totp.hotp(Bytes(RFC4226_SEC), 7, 6, totp.OtpSha1) == Pass("162583")
+>> totp.hotp(Bytes(RFC4226_SEC), 8, 6, totp.OtpSha1) == Pass("399871")
+>> totp.hotp(Bytes(RFC4226_SEC), 9, 6, totp.OtpSha1) == Pass("520489")
+
+// RFC 6238 Appendix B: 8-digit TOTP, period 30s
+// SHA1: 20-byte secret; SHA256: 32-byte secret; SHA512: 64-byte secret
+SEC_20 = "12345678901234567890"
+SEC_32 = "12345678901234567890123456789012"
+SEC_64 = "1234567890123456789012345678901234567890123456789012345678901234"
+
+rule rfc_totp(sec Text, ts Int, alg totp.Alg) Text
+    o = totp.with_digits(totp.with_alg(totp.options(), alg), 8)
+    totp.totp(Bytes(sec), ts, o).or("")
+end
+
+>> rfc_totp(SEC_20, 59, totp.OtpSha1) == "94287082"
+>> rfc_totp(SEC_32, 59, totp.OtpSha256) == "46119246"
+>> rfc_totp(SEC_64, 59, totp.OtpSha512) == "90693936"
+>> rfc_totp(SEC_20, 1111111109, totp.OtpSha1) == "07081804"
+>> rfc_totp(SEC_32, 1111111109, totp.OtpSha256) == "68084774"
+>> rfc_totp(SEC_64, 1111111109, totp.OtpSha512) == "25091201"
+>> rfc_totp(SEC_20, 1234567890, totp.OtpSha1) == "89005924"
+>> rfc_totp(SEC_32, 1234567890, totp.OtpSha256) == "91819424"
+>> rfc_totp(SEC_64, 1234567890, totp.OtpSha512) == "93441116"
+>> rfc_totp(SEC_20, 2000000000, totp.OtpSha1) == "69279037"
+>> rfc_totp(SEC_32, 2000000000, totp.OtpSha256) == "90698825"
+>> rfc_totp(SEC_64, 2000000000, totp.OtpSha512) == "38618901"
+
+// Window verification (TOTP and HOTP)
+>> totp.verify_totp(Bytes(SEC_20), "94287082", 60, totp.with_digits(totp.options(), 8)) == Pass(true)
+>> totp.verify_totp(Bytes(SEC_20), "94287082", 120, totp.with_digits(totp.options(), 8)) == Pass(false)
+>> totp.verify_hotp(Bytes(RFC4226_SEC), "359152", 0, 3, 6, totp.OtpSha1) == Pass(Hold(2))
+>> totp.verify_hotp(Bytes(RFC4226_SEC), "000000", 0, 3, 6, totp.OtpSha1) == Pass(Absent)
+
+// otpauth:// URI roundtrip
+rule test_uri_roundtrip() Text
+    info = totp.UriInfo("totp", "alice@example.com", "Hooah Corp", Bytes(SEC_20), totp.OtpSha256, 8, 60, 0)
+    uri = totp.build_uri(info).or("")
+    parsed = totp.parse_uri(uri).or(info)
+    f"{parsed.kind}:{parsed.label}:{parsed.issuer}:{parsed.digits}:{parsed.period}:{parsed.secret == Bytes(SEC_20)}"
+end
+
+>> test_uri_roundtrip() == "totp:alice@example.com:Hooah Corp:8:60:true"

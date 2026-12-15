@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "name": "memcached",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [
+    "net"
+  ],
+  "requires": [
+    "tls 0.1.0"
+  ],
+  "modules": [
+    "memcached"
+  ],
+  "fm": "FM-memcached.md",
+  "fake": "",
+  "files": {
+    "memcached.hua": "sha256:f662e031cfa6b3b58dc36ee91facc48cfa54c2edbaef35faa3ddfdfdf8eae808",
+    "FM-memcached.md": "sha256:0ad8d01a854c22a5a84f4d8acf4f569d2555c48d9034b7c8ea3826bb364f5d85"
+  }
+}

@@ -1,0 +1,9 @@
+// S10 F2: `.abs` of the smallest Int faults R801; it is leftmost, so it wins over the division by zero in the right operand.
+rule g(a Int, n Int, z Int) Int
+    return a.abs + (n div z)
+end
+
+rule main(sys)
+    sys.out.print(g(5, 1, 1))
+    sys.out.print(g(-9223372036854775807 - 1, 1, 0))
+end

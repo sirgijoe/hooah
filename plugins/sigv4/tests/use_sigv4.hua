@@ -1,0 +1,16 @@
+use sigv4
+
+rule sign_s3_get() Text fails sigv4.Error
+    creds = sigv4.Credentials("AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", "")
+    req = sigv4.Request("GET", "/hello.txt", {Text: Text}(), {"Host": "my-bucket.s3.us-east-1.amazonaws.com"}, Bytes(""))
+    signed = sigv4.sign(creds, "us-east-1", "s3", "20261214T120000Z", req)?
+    Pass(signed.authorization)
+end
+
+>> sign_s3_get().or("").starts_with("AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261214/us-east-1/s3/aws4_request,")
+
+rule main(sys) fails Text
+    auth = sign_s3_get().or_err("sign failed")?
+    sys.print(auth)
+    Pass(Nothing)
+end

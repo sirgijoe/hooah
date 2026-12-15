@@ -1,0 +1,97 @@
+// Hostile and malformed server packets for `mysql`: every case must return a typed `mysql.Error`,
+// never fault or loop forever.
+use mysql
+use fixtures
+
+data Link
+    n net.Net
+    srv Int
+    cli Int
+end
+
+rule link() Link
+    n = net.fake()
+    l = n.listen("my:3306").or(0)
+    c = n.connect("my:3306", 0).or(0)
+    s = n.accept(l, 0).or(0)
+    Link(n, s, c)
+end
+
+rule feed(k Link, xs [Int])
+    _ = k.n.write(k.srv, fixtures.raw(xs))
+end
+
+rule opts(max_msg Int, max_rows Int) mysql.Options
+    o = mysql.with_tls(mysql.with_password(mysql.options("u", "d"), "pw"), mysql.MyTlsOff)
+    mysql.with_limits(o, max_msg, max_rows)
+end
+
+rule probe_login(xs [Int]) Text
+    k = link()
+    feed(k, xs)
+    when mysql.attach(k.n, rand.fake(1), k.cli, "my", opts(67108864, 1000))
+        Pass(db) => "ok"
+        Fail(e) => mysql.error_text(e)
+    end
+end
+
+rule probe_script(xs [Int], max_msg Int, max_rows Int) Text
+    k = link()
+    feed(k, xs)
+    db = mysql.new_db(k.cli, "my", opts(max_msg, max_rows))
+    when mysql.script(k.n, db, "SELECT 1")
+        Pass(r) => f"ok rows={r.rows.len}"
+        Fail(e) => mysql.error_text(e)
+    end
+end
+
+rule probe_bin(xs [Int]) Text
+    k = link()
+    feed(k, xs)
+    db = mysql.new_db(k.cli, "my", opts(67108864, 1000))
+    st = mysql.Stmt(1, 0, 1)
+    when mysql.execute(k.n, db, st, [])
+        Pass(r) => "ok"
+        Fail(e) => mysql.error_text(e)
+    end
+end
+
+// Timeout on silent server
+>> probe_login([]) == "timeout: no answer from my:3306 in time"
+>> probe_script([], 67108864, 1000) == "timeout: no answer from my:3306 in time"
+
+// Truncated packet headers and payloads
+>> probe_script([1, 0, 0], 67108864, 1000) == "timeout: no answer from my:3306 in time"
+>> probe_script([5, 0, 0, 1, 0], 67108864, 1000) == "timeout: no answer from my:3306 in time"
+
+// Wrong sequence id
+>> probe_script([1, 0, 0, 2, 0], 67108864, 1000) == "protocol: expected packet sequence 1, got 2"
+>> probe_login([1, 0, 0, 1, 10]) == "protocol: expected packet sequence 0, got 1"
+
+// Oversized packet length (> max_message)
+>> probe_script([255, 255, 255, 1, 0], 1000, 1000) == "too big: a packet payload of 16777215 bytes exceeds limit 1000"
+
+// Unsupported protocol version in handshake
+>> probe_login(fixtures.pkt(0, [9, 65, 0])) == "protocol: unsupported MySQL protocol version 9"
+
+// Empty handshake / truncated handshake
+>> probe_login(fixtures.pkt(0, [])) == "protocol: empty handshake packet"
+>> probe_login(fixtures.pkt(0, [10, 56, 0, 1, 2])) == "protocol: handshake v10 packet truncated"
+
+// LOCAL INFILE request (0xFB) must be refused
+>> probe_script(fixtures.pkt(1, [251, 47, 101, 116, 99, 47, 112, 97, 115, 115, 119, 100]), 67108864, 1000) == "protocol: LOCAL INFILE is not supported by this client"
+
+// mysql_clear_password over plain text must be refused
+>> probe_login(fixtures.handshake_v10("mysql_native_password", false).concat(fixtures.auth_switch_pkt(2, "mysql_clear_password", fixtures.SCRAMBLE_20))) == "login failed: refusing to send cleartext password over an unencrypted connection"
+
+// Unsupported auth plugin in AuthSwitchRequest
+>> probe_login(fixtures.handshake_v10("mysql_native_password", false).concat(fixtures.auth_switch_pkt(2, "sha256_password", fixtures.SCRAMBLE_20))) == "login failed: unsupported auth plugin: sha256_password"
+
+// Invalid UTF-8 in text row
+>> probe_script(fixtures.pkt(1, [1]).concat(fixtures.coldef_pkt(2, "s", 253, 45, 0)).concat(fixtures.eof_pkt(3, 0, 2)).concat(fixtures.pkt(4, [2, 255, 254])).concat(fixtures.eof_pkt(5, 0, 2)), 67108864, 1000) == "bad value: text value is not valid UTF-8"
+
+// NaN / Infinity in binary DOUBLE column (0x7FF8000000000000 LE)
+>> probe_bin(fixtures.pkt(1, [1]).concat(fixtures.coldef_pkt(2, "x", 5, 63, 0)).concat(fixtures.eof_pkt(3, 0, 2)).concat(fixtures.pkt(4, [0, 0, 0, 0, 0, 0, 0, 0, 248, 127])).concat(fixtures.eof_pkt(5, 0, 2))) == "bad value: NaN or Infinity float cannot be represented"
+
+// max_rows limit exceeded
+>> probe_script(fixtures.text_resultset(), 67108864, 1) == "too big: result exceeded max_rows limit of 1"

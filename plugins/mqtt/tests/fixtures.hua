@@ -1,0 +1,49 @@
+// Hand-built MQTT 3.1.1 wire fixtures for offline tests.
+
+rule raw(xs [Int]) Bytes
+    Bytes(xs).or(Bytes(""))
+end
+
+rule be16(n Int) [Int]
+    [n div 256, n % 256]
+end
+
+rule str(t Text) [Int]
+    bs = Bytes(t).to_list
+    be16(bs.len).concat(bs)
+end
+
+CONNACK_OK = [32, 2, 0, 0]
+CONNACK_SP = [32, 2, 1, 0]
+CONNACK_BAD_AUTH = [32, 2, 0, 4]
+PINGRESP = [208, 0]
+
+rule puback(pid Int) [Int]
+    [64, 2].concat(be16(pid))
+end
+
+rule suback(pid Int, codes [Int]) [Int]
+    [144, 2 + codes.len].concat(be16(pid)).concat(codes)
+end
+
+rule unsuback(pid Int) [Int]
+    [176, 2].concat(be16(pid))
+end
+
+rule publish_qos0(topic Text, payload Text, retain Bool) [Int]
+    flags = 0
+    if retain
+        flags = 1
+    end
+    body = str(topic).concat(Bytes(payload).to_list)
+    [48 + flags, body.len].concat(body)
+end
+
+rule publish_qos1(topic Text, pid Int, payload Text, retain Bool) [Int]
+    flags = 2
+    if retain
+        flags = 3
+    end
+    body = str(topic).concat(be16(pid)).concat(Bytes(payload).to_list)
+    [48 + flags, body.len].concat(body)
+end

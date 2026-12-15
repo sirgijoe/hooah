@@ -1,0 +1,107 @@
+// mysql_auth: authentication helpers for the MySQL / MariaDB client plugin.
+// Implements hex/unhex, byte XOR, `mysql_native_password` (SHA1), and `caching_sha2_password` (SHA256).
+// These rules are public so that `mysql` and its tests can call them; a program should use `mysql`.
+
+NIB_AND = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 2, 2, 0, 0, 2, 2, 0, 0, 2, 2, 0, 0, 2, 2, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 0, 0, 0, 4, 4, 4, 4, 0, 0, 0, 0, 4, 4, 4, 4, 0, 1, 0, 1, 4, 5, 4, 5, 0, 1, 0, 1, 4, 5, 4, 5, 0, 0, 2, 2, 4, 4, 6, 6, 0, 0, 2, 2, 4, 4, 6, 6, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 8, 8, 8, 8, 8, 0, 1, 0, 1, 0, 1, 0, 1, 8, 9, 8, 9, 8, 9, 8, 9, 0, 0, 2, 2, 0, 0, 2, 2, 8, 8, 10, 10, 8, 8, 10, 10, 0, 1, 2, 3, 0, 1, 2, 3, 8, 9, 10, 11, 8, 9, 10, 11, 0, 0, 0, 0, 4, 4, 4, 4, 8, 8, 8, 8, 12, 12, 12, 12, 0, 1, 0, 1, 4, 5, 4, 5, 8, 9, 8, 9, 12, 13, 12, 13, 0, 0, 2, 2, 4, 4, 6, 6, 8, 8, 10, 10, 12, 12, 14, 14, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+HEXDIGITS = "0123456789abcdef"
+
+// AND of two bytes (0..255).
+>> and8(240, 60) == 48
+>> and8(255, 255) == 255
+>> and8(0, 255) == 0
+>> and8(170, 85) == 0
+rule and8(a Int, b Int) Int
+    NIB_AND[(a div 16) * 16 + b div 16] * 16 + NIB_AND[(a % 16) * 16 + b % 16]
+end
+
+// XOR of two bytes (0..255).
+>> xor8(240, 60) == 204
+>> xor8(7, 7) == 0
+>> xor8(0, 255) == 255
+>> xor8(170, 85) == 255
+rule xor8(a Int, b Int) Int
+    a + b - 2 * and8(a, b)
+end
+
+// XOR of two equal-length Bytes (if lengths differ, stops at the shorter length).
+>> xor_bytes(Bytes("ab"), Bytes("aa")) == Bytes([0, 3]).or(Bytes(""))
+>> xor_bytes(Bytes(""), Bytes("a")) == Bytes("")
+rule xor_bytes(a Bytes, b Bytes) Bytes
+    n = a.len
+    if b.len < n
+        n = b.len
+    end
+    out = [Int]()
+    each i from 0..n
+        out.add(xor8(a[i], b[i]))
+    end
+    Bytes(out).or(Bytes(""))
+end
+
+// Lowercase hex of some bytes.
+>> hex(Bytes("abc")) == "616263"
+>> hex(Bytes("")) == ""
+>> hex(Bytes([0, 255, 16]).or(Bytes(""))) == "00ff10"
+rule hex(b Bytes) Text
+    out = [Text]()
+    each x from b.to_list
+        out.add(HEXDIGITS[x div 16..x div 16 + 1] + HEXDIGITS[x % 16..x % 16 + 1])
+    end
+    out.join("")
+end
+
+// The bytes of a hex text (upper or lower case); Absent when the text is not whole hex pairs.
+>> unhex("616263") == Hold(Bytes("abc"))
+>> unhex("00FF10") == Hold(Bytes([0, 255, 16]).or(Bytes("")))
+>> unhex("") == Hold(Bytes(""))
+>> unhex("6").is_absent
+>> unhex("zz").is_absent
+>> unhex("6g").is_absent
+rule unhex(t Text) Bytes?
+    if t.len % 2 != 0
+        return Absent
+    end
+    xs = [Int]()
+    low = t.lower
+    i = 0
+    while i < low.len
+        hi = HEXDIGITS.index_of(low[i..i + 1]).or(-1)
+        lo = HEXDIGITS.index_of(low[i + 1..i + 2]).or(-1)
+        if hi < 0 or lo < 0
+            return Absent
+        end
+        xs.add(hi * 16 + lo)
+        i += 2
+    end
+    Bytes(xs)
+end
+
+// mysql_native_password: SHA1(password) XOR SHA1(scramble + SHA1(SHA1(password))).
+// Empty password produces empty Bytes.
+>> mysql_native_password("", Bytes("12345678901234567890")) == Bytes("")
+>> mysql_native_password("secret", Bytes("12345678901234567890")).len == 20
+>> hex(mysql_native_password("secret", Bytes("12345678901234567890"))) == hex(xor_bytes(hash.sha1_raw(Bytes("secret")), hash.sha1_raw(Bytes("12345678901234567890").concat(hash.sha1_raw(hash.sha1_raw(Bytes("secret")))))))
+rule mysql_native_password(password Text, scramble Bytes) Bytes
+    if password == ""
+        return Bytes("")
+    end
+    stage1 = hash.sha1_raw(Bytes(password))
+    stage2 = hash.sha1_raw(stage1)
+    inner = hash.sha1_raw(scramble.concat(stage2))
+    xor_bytes(stage1, inner)
+end
+
+// caching_sha2_password: SHA256(password) XOR SHA256(SHA256(SHA256(password)) + scramble).
+// Empty password produces empty Bytes.
+>> caching_sha2_password("", Bytes("12345678901234567890")) == Bytes("")
+>> caching_sha2_password("secret", Bytes("12345678901234567890")).len == 32
+>> hex(caching_sha2_password("secret", Bytes("12345678901234567890"))) == hex(xor_bytes(hash.sha256_raw(Bytes("secret")), hash.sha256_raw(hash.sha256_raw(hash.sha256_raw(Bytes("secret"))).concat(Bytes("12345678901234567890")))))
+rule caching_sha2_password(password Text, scramble Bytes) Bytes
+    if password == ""
+        return Bytes("")
+    end
+    stage1 = hash.sha256_raw(Bytes(password))
+    stage2 = hash.sha256_raw(stage1)
+    inner = hash.sha256_raw(stage2.concat(scramble))
+    xor_bytes(stage1, inner)
+end

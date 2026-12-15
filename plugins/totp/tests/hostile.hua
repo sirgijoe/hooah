@@ -1,0 +1,38 @@
+// Hostile inputs for `totp`: bad Base32, bad otpauth:// URIs, absurd digits/periods/windows.
+use totp
+
+rule bad_b32(s Text) Text
+    when totp.base32_decode(s)
+        Pass(_) => "ok"
+        Fail(e) => totp.error_text(e)
+    end
+end
+
+rule bad_uri(u Text) Text
+    when totp.parse_uri(u)
+        Pass(_) => "ok"
+        Fail(e) => totp.error_text(e)
+    end
+end
+
+>> bad_b32("1") == "bad base32: invalid Base32 character `1`"
+>> bad_b32("AA=A====") == "bad base32: non-padding character after `=`"
+>> bad_b32("AA==") == "bad base32: padded Base32 length must be a multiple of 8"
+>> bad_b32("A") == "bad base32: invalid Base32 quantum length"
+
+>> bad_uri("https://example.com") == "bad uri: URI must start with `otpauth://`"
+>> bad_uri("otpauth://totp/alice") == "bad uri: URI missing `?` query string"
+>> bad_uri("otpauth://totp?secret=GEZDGNBV") == "bad uri: URI missing `/` after type"
+>> bad_uri("otpauth://bad/alice?secret=GEZDGNBV") == "bad uri: unsupported otpauth type `bad`"
+>> bad_uri("otpauth://totp/alice?digits=6") == "bad uri: URI missing `secret` parameter"
+>> bad_uri("otpauth://hotp/alice?secret=GEZDGNBV") == "bad uri: HOTP URI missing `counter` parameter"
+>> bad_uri("otpauth://totp/alice?secret=GEZDGNBV&algorithm=MD5") == "bad uri: unsupported algorithm `MD5`"
+>> bad_uri("otpauth://totp/alice?secret=GEZDGNBV&digits=99") == "misuse: digits must be 6..8, got 99"
+>> bad_uri("otpauth://totp/alice?secret=GEZDGNBV&period=0") == "misuse: period must be 1..86400 seconds, got 0"
+
+// Absurd digits, period, window, empty secret
+>> totp.hotp(Bytes(""), 0, 6, totp.OtpSha1).is_fail
+>> totp.hotp(Bytes("secret"), -1, 6, totp.OtpSha1).is_fail
+>> totp.totp(Bytes("secret"), 100, totp.with_digits(totp.options(), 4)).is_fail
+>> totp.totp(Bytes("secret"), 100, totp.with_period(totp.options(), 999999)).is_fail
+>> totp.verify_totp(Bytes("secret"), "123456", 100, totp.with_window(totp.options(), 500)).is_fail

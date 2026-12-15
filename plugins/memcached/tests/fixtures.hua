@@ -1,0 +1,13 @@
+// Hand-built Memcached text-protocol wire fixtures.
+STORED = "STORED\r\n"
+NOT_STORED = "NOT_STORED\r\n"
+EXISTS = "EXISTS\r\n"
+NOT_FOUND = "NOT_FOUND\r\n"
+DELETED = "DELETED\r\n"
+TOUCHED = "TOUCHED\r\n"
+OK = "OK\r\n"
+END_ONLY = "END\r\n"
+VERSION_16 = "VERSION 1.6.22\r\n"
+GET_FOO = "VALUE foo 1 5\r\nhello\r\nEND\r\n"
+GETS_MULTI = "VALUE a 0 3 99\r\none\r\nVALUE b 2 3 100\r\ntwo\r\nEND\r\n"
+STATS_REP = "STAT pid 1234\r\nSTAT curr_items 7\r\nEND\r\n"

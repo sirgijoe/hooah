@@ -1,0 +1,1863 @@
+// mysql: a pure-Hooah MySQL / MariaDB client over `net.Net` and the `tls` plugin.
+// Speaks the MySQL client/server protocol (Handshake v10, HandshakeResponse41, SSLRequest + TLS upgrade,
+// mysql_native_password, caching_sha2_password with fast-auth and TLS-only full auth, AuthSwitchRequest,
+// COM_QUERY text protocol, COM_STMT_PREPARE / COM_STMT_EXECUTE / COM_STMT_CLOSE binary protocol, COM_PING,
+// COM_INIT_DB, COM_QUIT). No native code.
+//
+// One connection is a `Db`: it holds the socket (and optional `tls.Conn`) and settings, with no buffered bytes
+// left between calls. Every command starts with packet sequence id 0. After any error other than `MyServer`,
+// the connection is aborted and must not be used again.
+use tls
+use mysql_auth
+
+// ---- types ---------------------------------------------------------------------------------------------------
+
+// Whether to encrypt. `MyTlsRequire` (the default) encrypts and verifies the server's certificate, and fails when
+// the server does not offer TLS. `MyTlsPrefer` encrypts when offered and continues in plain text otherwise.
+// `MyTlsOff` never asks for TLS.
+choice TlsMode
+    MyTlsOff
+    MyTlsPrefer
+    MyTlsRequire
+end
+
+// Settings of a connection. Build one with `options(user, database)` and the `with_*` rules.
+data Options
+    user Text
+    database Text
+    password Text
+    tls_mode TlsMode
+    roots Bytes
+    insecure Bool
+    timeout_ms Int
+    max_message Int
+    max_rows Int
+end
+
+// The fields of a MySQL ERR_Packet: numeric error code, 5-character SQLSTATE ("" if absent), and message.
+data Fault
+    code Int
+    sqlstate Text
+    message Text
+end
+
+// What went wrong. `MyServer`: the server answered with an ERR packet. `MyAuth`: login failed on our side
+// (unsupported auth plugin, or full authentication refused on a plain connection). `MyTls`: TLS was refused,
+// handshake failed, or certificate was not accepted. `MyNet`: network error. `MyTimeout`: timed out.
+// `MyClosed`: connection closed. `MyProtocol`: malformed or unexpected packet. `MyBadValue`: unrepresentable
+// value (e.g. NaN/Infinity float, invalid UTF-8, unsigned 64-bit overflow). `MyTooBig`: packet or result
+// exceeded limits. `MyMisuse`: invalid call (e.g. empty host or user).
+choice Error
+    MyServer(fault Fault)
+    MyAuth(why Text)
+    MyTls(why Text)
+    MyNet(why Text)
+    MyTimeout(why Text)
+    MyClosed(why Text)
+    MyProtocol(why Text)
+    MyBadValue(why Text)
+    MyTooBig(why Text)
+    MyMisuse(why Text)
+end
+
+// One cell or parameter. NULL is `MyNull`.
+choice Value
+    MyNull
+    MyInt(n Int)
+    MyFloat(x Float)
+    MyBool(b Bool)
+    MyText(s Text)
+    MyBytes(b Bytes)
+end
+
+// One result row: `columns` are the names, `values` the cells in the same order.
+data Row
+    columns [Text]
+    values [Value]
+end
+
+// The answer to one statement.
+data Reply
+    affected Int
+    last_insert_id Int
+    warnings Int
+    columns [Text]
+    types [Int]
+    rows [Row]
+end
+
+// A result as a table: the column names and the cells.
+data Table
+    columns [Text]
+    rows [[Value]]
+end
+
+// The transaction state the server reports.
+choice TxState
+    MyTxIdle
+    MyTxOpen
+end
+
+// A prepared statement handle. Close with `close_stmt` when done.
+data Stmt
+    id Int
+    num_params Int
+    num_columns Int
+end
+
+// A connection. `conn` is set when encrypted.
+data Db
+    sock Int
+    conn tls.Conn?
+    host Text
+    user Text
+    database Text
+    timeout_ms Int
+    max_message Int
+    max_rows Int
+    server_version Text
+    connection_id Int
+    server_caps Int
+end
+
+READ_MAX = 262144
+MAX_PACKET_PAYLOAD = 16777215
+UTF8MB4_GENERAL_CI = 45
+
+// Capability flags
+CAP_LONG_PASSWORD = 1
+CAP_LONG_FLAG = 4
+CAP_CONNECT_WITH_DB = 8
+CAP_PROTOCOL_41 = 512
+CAP_SSL = 2048
+CAP_TRANSACTIONS = 8192
+CAP_SECURE_CONNECTION = 32768
+CAP_PLUGIN_AUTH = 524288
+
+// ---- options -------------------------------------------------------------------------------------------------
+
+// Default settings for a user and database ("" = no default schema): TLS required with bundled Mozilla roots,
+// 30s timeout per network wait, messages up to 64 MB, results up to 5,000,000 rows, no password.
+>> options("app", "shop").user == "app"
+>> options("app", "shop").database == "shop"
+>> options("app", "shop").timeout_ms == 30000
+>> options("app", "shop").password == ""
+>> options("app", "shop").tls_mode == MyTlsRequire
+rule options(user Text, database Text) Options
+    Options(user, database, "", MyTlsRequire, tls.default_options().roots, false, 30000, 67108864, 5000000)
+end
+
+>> with_password(options("a", "b"), "pw").password == "pw"
+rule with_password(o Options, password Text) Options
+    Options(o.user, o.database, password, o.tls_mode, o.roots, o.insecure, o.timeout_ms, o.max_message, o.max_rows)
+end
+
+>> with_tls(options("a", "b"), MyTlsOff).tls_mode == MyTlsOff
+rule with_tls(o Options, mode TlsMode) Options
+    Options(o.user, o.database, o.password, mode, o.roots, o.insecure, o.timeout_ms, o.max_message, o.max_rows)
+end
+
+// Trust these certificates (PEM text) instead of the bundled roots.
+>> with_roots(options("a", "b"), Bytes("pem")).roots == Bytes("pem")
+rule with_roots(o Options, pem Bytes) Options
+    Options(o.user, o.database, o.password, o.tls_mode, pem, o.insecure, o.timeout_ms, o.max_message, o.max_rows)
+end
+
+// Turn certificate and host name checks OFF (TLS still encrypts). Only for a throwaway test server.
+>> insecure_for_tests(options("a", "b")).insecure
+rule insecure_for_tests(o Options) Options
+    Options(o.user, o.database, o.password, o.tls_mode, o.roots, true, o.timeout_ms, o.max_message, o.max_rows)
+end
+
+// How long one wait for the server may take, in ms; 0 or less = no limit.
+>> with_timeout(options("a", "b"), 500).timeout_ms == 500
+>> with_timeout(options("a", "b"), 0).timeout_ms == -1
+rule with_timeout(o Options, ms Int) Options
+    wait = ms
+    if wait <= 0
+        wait = -1
+    end
+    Options(o.user, o.database, o.password, o.tls_mode, o.roots, o.insecure, wait, o.max_message, o.max_rows)
+end
+
+// Limits: the longest reassembled payload the server may send (bytes) and the most rows one result may hold.
+>> with_limits(options("a", "b"), 1000, 5).max_rows == 5
+>> with_limits(options("a", "b"), 1000, 5).max_message == 1000
+rule with_limits(o Options, max_message Int, max_rows Int) Options
+    Options(o.user, o.database, o.password, o.tls_mode, o.roots, o.insecure, o.timeout_ms, max_message, max_rows)
+end
+
+// ---- bytes & encoding ----------------------------------------------------------------------------------------
+
+rule _b1(n Int) Bytes
+    Bytes([((n % 256) + 256) % 256]).or(Bytes(""))
+end
+
+>> mysql_auth.hex(_le16(258)) == "0201"
+rule _le16(n Int) Bytes
+    v = ((n % 65536) + 65536) % 65536
+    Bytes([v % 256, v div 256]).or(Bytes(""))
+end
+
+>> mysql_auth.hex(_le24(65538)) == "020001"
+rule _le24(n Int) Bytes
+    v = ((n % 16777216) + 16777216) % 16777216
+    Bytes([v % 256, (v div 256) % 256, v div 65536]).or(Bytes(""))
+end
+
+>> mysql_auth.hex(_le32(16909060)) == "04030201"
+>> mysql_auth.hex(_le32(-1)) == "ffffffff"
+rule _le32(n Int) Bytes
+    v = ((n % 4294967296) + 4294967296) % 4294967296
+    Bytes([v % 256, (v div 256) % 256, (v div 65536) % 256, v div 16777216]).or(Bytes(""))
+end
+
+>> mysql_auth.hex(_le64(1)) == "0100000000000000"
+>> mysql_auth.hex(_le64(-1)) == "ffffffffffffffff"
+rule _le64(n Int) Bytes
+    out = [Int]()
+    v = n
+    if v < 0
+        // two's complement via unsigned 32-bit halves
+        lo = ((v % 4294967296) + 4294967296) % 4294967296
+        hi_s = (v - lo) div 4294967296
+        hi = ((hi_s % 4294967296) + 4294967296) % 4294967296
+        return _le32(lo).concat(_le32(hi))
+    end
+    each _i from 0..8
+        out.add(v % 256)
+        v = v div 256
+    end
+    Bytes(out).or(Bytes(""))
+end
+
+rule _zeros(count Int) Bytes
+    out = [Int]()
+    each _i from 0..count
+        out.add(0)
+    end
+    Bytes(out).or(Bytes(""))
+end
+
+rule _cstr(t Text) Bytes
+    Bytes(t).concat(_b1(0))
+end
+
+>> mysql_auth.hex(_lenenc_int(10)) == "0a"
+>> mysql_auth.hex(_lenenc_int(250)) == "fa"
+>> mysql_auth.hex(_lenenc_int(251)) == "fcfb00"
+>> mysql_auth.hex(_lenenc_int(65536)) == "fd000001"
+rule _lenenc_int(n Int) Bytes
+    if n < 251
+        return _b1(n)
+    end
+    if n < 65536
+        return _b1(252).concat(_le16(n))
+    end
+    if n < 16777216
+        return _b1(253).concat(_le24(n))
+    end
+    _b1(254).concat(_le64(n))
+end
+
+rule _lenenc_bytes(b Bytes) Bytes
+    _lenenc_int(b.len).concat(b)
+end
+
+rule _join(parts [Bytes]) Bytes
+    xs = parts
+    if xs.len == 0
+        return Bytes("")
+    end
+    while xs.len > 1
+        merged = [Bytes]()
+        i = 0
+        while i < xs.len
+            if i + 1 < xs.len
+                merged.add(xs[i].concat(xs[i + 1]))
+            else
+                merged.add(xs[i])
+            end
+            i += 2
+        end
+        xs = merged
+    end
+    xs[0]
+end
+
+rule _rd_u16(b Bytes, i Int) Int
+    b[i] + b[i + 1] * 256
+end
+
+rule _rd_i16(b Bytes, i Int) Int
+    v = _rd_u16(b, i)
+    if v >= 32768
+        return v - 65536
+    end
+    v
+end
+
+rule _rd_u24(b Bytes, i Int) Int
+    b[i] + b[i + 1] * 256 + b[i + 2] * 65536
+end
+
+rule _rd_u32(b Bytes, i Int) Int
+    b[i] + b[i + 1] * 256 + b[i + 2] * 65536 + b[i + 3] * 16777216
+end
+
+rule _rd_i32(b Bytes, i Int) Int
+    v = _rd_u32(b, i)
+    if v >= 2147483648
+        return v - 4294967296
+    end
+    v
+end
+
+rule _rd_i64(b Bytes, i Int) Int
+    lo = _rd_u32(b, i)
+    hi = _rd_i32(b, i + 4)
+    hi * 4294967296 + lo
+end
+
+rule _rd_u64(b Bytes, i Int) Int fails Error
+    if b[i + 7] >= 128
+        return Fail(MyBadValue("unsigned 64-bit integer exceeds signed Int range"))
+    end
+    Pass(_rd_i64(b, i))
+end
+
+// IEEE 754 binary64 encoding and decoding.
+>> _bytes_to_f64(_f64_to_bytes(0.0), 0) == Pass(0.0)
+>> _bytes_to_f64(_f64_to_bytes(1.5), 0) == Pass(1.5)
+>> _bytes_to_f64(_f64_to_bytes(-42.25), 0) == Pass(-42.25)
+>> _bytes_to_f64(_f64_to_bytes(0.125), 0) == Pass(0.125)
+rule _f64_to_bytes(x Float) Bytes
+    if x == 0.0
+        return Bytes([0, 0, 0, 0, 0, 0, 0, 0]).or(Bytes(""))
+    end
+    sign = 0
+    v = x
+    if v < 0.0
+        sign = 128
+        v = -v
+    end
+    exp = 1023
+    while v >= 2.0 and exp < 2047
+        v = v / 2.0
+        exp += 1
+    end
+    while v < 1.0 and exp > 0
+        v = v * 2.0
+        exp -= 1
+    end
+    mant = 0
+    if exp == 0
+        mant = (v * 2251799813685248.0).round(0).floor
+    else
+        mant = ((v - 1.0) * 4503599627370496.0).round(0).floor
+        if mant >= 4503599627370496
+            mant = 0
+            exp += 1
+        end
+    end
+    lo32 = mant % 4294967296
+    mant_hi = mant div 4294967296
+    hi32 = sign * 16777216 + exp * 1048576 + mant_hi
+    _le32(lo32).concat(_le32(hi32))
+end
+
+rule _bytes_to_f64(b Bytes, pos Int) Float fails Error
+    lo32 = _rd_u32(b, pos)
+    hi32 = _rd_u32(b, pos + 4)
+    sign_bit = hi32 div 2147483648
+    exp = (hi32 div 1048576) % 2048
+    mant_hi = hi32 % 1048576
+    mant = mant_hi * 4294967296 + lo32
+    if exp == 2047
+        return Fail(MyBadValue("NaN or Infinity float cannot be represented"))
+    end
+    if exp == 0 and mant == 0
+        return Pass(0.0)
+    end
+    val = 0.0
+    e = 0
+    if exp == 0
+        val = Float(mant) / 4503599627370496.0
+        e = -1022
+    else
+        val = 1.0 + Float(mant) / 4503599627370496.0
+        e = exp - 1023
+    end
+    while e > 0
+        val = val * 2.0
+        e -= 1
+    end
+    while e < 0
+        val = val / 2.0
+        e += 1
+    end
+    if sign_bit == 1
+        val = -val
+    end
+    Pass(val)
+end
+
+rule _bytes_to_f32(b Bytes, pos Int) Float fails Error
+    u32 = _rd_u32(b, pos)
+    sign_bit = u32 div 2147483648
+    exp = (u32 div 8388608) % 256
+    mant = u32 % 8388608
+    if exp == 255
+        return Fail(MyBadValue("NaN or Infinity float cannot be represented"))
+    end
+    if exp == 0 and mant == 0
+        return Pass(0.0)
+    end
+    val = 0.0
+    e = 0
+    if exp == 0
+        val = Float(mant) / 8388608.0
+        e = -126
+    else
+        val = 1.0 + Float(mant) / 8388608.0
+        e = exp - 127
+    end
+    while e > 0
+        val = val * 2.0
+        e -= 1
+    end
+    while e < 0
+        val = val / 2.0
+        e += 1
+    end
+    if sign_bit == 1
+        val = -val
+    end
+    Pass(val)
+end
+
+data Cut
+    text Text
+    next Int
+end
+
+rule _cstring(b Bytes, i Int) Cut fails Error
+    j = i
+    while j < b.len
+        if b[j] == 0
+            break
+        end
+        j += 1
+    end
+    if j >= b.len
+        return Fail(MyProtocol("a NUL-terminated string in a server packet has no terminator"))
+    end
+    t = b[i..j].as_text.ok_or(MyBadValue("a string in a server packet is not valid UTF-8"))?
+    Pass(Cut(t, j + 1))
+end
+
+data LenEnc
+    val Int
+    next Int
+end
+
+rule _rd_lenenc(b Bytes, pos Int) LenEnc fails Error
+    if pos >= b.len
+        return Fail(MyProtocol("unexpected end of packet while reading length-encoded integer"))
+    end
+    b0 = b[pos]
+    if b0 < 251
+        return Pass(LenEnc(b0, pos + 1))
+    end
+    if b0 == 251
+        return Fail(MyProtocol("unexpected NULL marker (0xFB) where integer was expected"))
+    end
+    if b0 == 252
+        if pos + 3 > b.len
+            return Fail(MyProtocol("truncated 2-byte length-encoded integer"))
+        end
+        return Pass(LenEnc(_rd_u16(b, pos + 1), pos + 3))
+    end
+    if b0 == 253
+        if pos + 4 > b.len
+            return Fail(MyProtocol("truncated 3-byte length-encoded integer"))
+        end
+        return Pass(LenEnc(_rd_u24(b, pos + 1), pos + 4))
+    end
+    if b0 == 254
+        if pos + 9 > b.len
+            return Fail(MyProtocol("truncated 8-byte length-encoded integer"))
+        end
+        v = _rd_u64(b, pos + 1)?
+        return Pass(LenEnc(v, pos + 9))
+    end
+    Fail(MyProtocol("invalid length-encoded integer prefix 0xFF"))
+end
+
+data LenStr
+    data Bytes
+    next Int
+end
+
+rule _rd_lenenc_bytes(b Bytes, pos Int) LenStr fails Error
+    le = _rd_lenenc(b, pos)?
+    if le.val < 0 or le.next + le.val > b.len
+        return Fail(MyProtocol("length-encoded string extends past end of packet"))
+    end
+    Pass(LenStr(b[le.next..le.next + le.val], le.next + le.val))
+end
+
+rule _rd_lenenc_text(b Bytes, pos Int) Cut fails Error
+    ls = _rd_lenenc_bytes(b, pos)?
+    t = ls.data.as_text.ok_or(MyBadValue("length-encoded string is not valid UTF-8"))?
+    Pass(Cut(t, ls.next))
+end
+
+// ---- network & TLS -------------------------------------------------------------------------------------------
+
+rule _neterr(e net.Error) Error
+    when e
+        net.BadAddress(a) => MyNet(f"bad address {a}")
+        net.Unreachable(a, why) => MyNet(f"cannot reach {a}: {why}")
+        net.TimedOut(a) => MyTimeout(f"no answer from {a} in time")
+        net.Closed(a) => MyClosed(f"the connection to {a} is closed")
+        net.Failed(a, why) => MyNet(f"{a}: {why}")
+    end
+end
+
+rule _tlserr(e tls.Error) Error
+    when e
+        tls.Resolve(w) => MyNet(w)
+        tls.Connect(w) => MyNet(w)
+        tls.Handshake(w) => MyTls(f"TLS handshake failed: {w}")
+        tls.BadCert(w) => MyTls(f"the server's certificate was not accepted: {w}")
+        tls.Timeout(w) => MyTimeout(w)
+        tls.Closed(w) => MyClosed(w)
+        tls.Io(w) => MyTls(w)
+    end
+end
+
+rule _send(n net.Net, db Db, b Bytes) Nothing fails Error
+    when db.conn
+        Hold(c) =>
+            when tls.write(n, c, b)
+                Fail(e) => return Fail(_tlserr(e))
+                Pass(sent) => return Pass(Nothing)
+            end
+        Absent =>
+            when n.write(db.sock, b)
+                Fail(e) => return Fail(_neterr(e))
+                Pass(sent) => return Pass(Nothing)
+            end
+    end
+end
+
+rule _recv(n net.Net, db Db, max Int) Bytes fails Error
+    when db.conn
+        Hold(c) =>
+            when tls.read(n, c, max, db.timeout_ms)
+                Fail(e) => return Fail(_tlserr(e))
+                Pass(b) =>
+                    if b.len == 0
+                        return Fail(MyClosed("the server closed the connection"))
+                    end
+                    return Pass(b)
+            end
+        Absent =>
+            when n.read(db.sock, max, db.timeout_ms)
+                Fail(e) => return Fail(_neterr(e))
+                Pass(b) =>
+                    if b.len == 0
+                        return Fail(MyClosed("the server closed the connection"))
+                    end
+                    return Pass(b)
+            end
+    end
+end
+
+rule _abort(n net.Net, db Db)
+    when db.conn
+        Hold(c) => tls.close(n, c)
+        Absent => n.close(db.sock)
+    end
+end
+
+// ---- packet framing (3-byte LE length + 1-byte seq, >= 0xFFFFFF reassembly) ---------------------------------
+
+data Inbox
+    buf Bytes
+    pos Int
+end
+
+data Packet
+    payload Bytes
+    seq Int
+    inbox Inbox
+end
+
+rule _fill(n net.Net, db Db, buf Bytes, pos Int, need Int) Bytes fails Error
+    parts = [buf[pos..buf.len]]
+    have = buf.len - pos
+    while have < need
+        chunk = _recv(n, db, READ_MAX)?
+        parts.add(chunk)
+        have += chunk.len
+    end
+    Pass(_join(parts))
+end
+
+// Read one complete MySQL packet, reassembling multi-packet payloads of 0xFFFFFF bytes or more.
+// Verifies sequence_id and enforces `db.max_message`.
+rule _read_packet(n net.Net, db Db, ib Inbox, expected_seq Int) Packet fails Error
+    parts = [Bytes]()
+    total = 0
+    seq = expected_seq
+    cur = ib
+    while true
+        buf = cur.buf
+        pos = cur.pos
+        if buf.len - pos < 4
+            buf = _fill(n, db, buf, pos, 4)?
+            pos = 0
+        end
+        plen = _rd_u24(buf, pos)
+        got_seq = buf[pos + 3]
+        if got_seq != seq
+            return Fail(MyProtocol(f"expected packet sequence {seq}, got {got_seq}"))
+        end
+        if total + plen > db.max_message
+            return Fail(MyTooBig(f"a packet payload of {total + plen} bytes exceeds limit {db.max_message}"))
+        end
+        if buf.len - pos < 4 + plen
+            buf = _fill(n, db, buf, pos, 4 + plen)?
+            pos = 0
+        end
+        parts.add(buf[pos + 4..pos + 4 + plen])
+        total += plen
+        seq = (seq + 1) % 256
+        cur = Inbox(buf, pos + 4 + plen)
+        if plen < MAX_PACKET_PAYLOAD
+            break
+        end
+    end
+    Pass(Packet(_join(parts), seq, cur))
+end
+
+// Send a payload as one or more MySQL packets (splitting at 0xFFFFFF). Returns next sequence id.
+rule _send_packet(n net.Net, db Db, payload Bytes, start_seq Int) Int fails Error
+    seq = start_seq
+    off = 0
+    while true
+        rem = payload.len - off
+        chunk_len = rem
+        if chunk_len > MAX_PACKET_PAYLOAD
+            chunk_len = MAX_PACKET_PAYLOAD
+        end
+        hdr = _le24(chunk_len).concat(_b1(seq))
+        _send(n, db, hdr.concat(payload[off..off + chunk_len]))?
+        seq = (seq + 1) % 256
+        off += chunk_len
+        if chunk_len < MAX_PACKET_PAYLOAD
+            break
+        end
+    end
+    Pass(seq)
+end
+
+// ---- OK / ERR / EOF packets ----------------------------------------------------------------------------------
+
+data OkInfo
+    affected Int
+    last_insert_id Int
+    status Int
+    warnings Int
+end
+
+rule _parse_err(payload Bytes) Fault fails Error
+    if payload.len < 3
+        return Fail(MyProtocol("ERR packet shorter than 3 bytes"))
+    end
+    code = _rd_u16(payload, 1)
+    pos = 3
+    sqlstate = ""
+    if pos < payload.len and payload[pos] == 35
+        if pos + 6 > payload.len
+            return Fail(MyProtocol("ERR packet truncated inside SQLSTATE"))
+        end
+        sqlstate = payload[pos + 1..pos + 6].as_text.or("")
+        pos += 6
+    end
+    msg = payload[pos..payload.len].as_text.ok_or(MyBadValue("ERR packet message is not valid UTF-8"))?
+    Pass(Fault(code, sqlstate, msg))
+end
+
+rule _parse_ok(payload Bytes) OkInfo fails Error
+    if payload.len < 5
+        return Fail(MyProtocol("OK packet shorter than 5 bytes"))
+    end
+    c1 = _rd_lenenc(payload, 1)?
+    c2 = _rd_lenenc(payload, c1.next)?
+    if c2.next + 4 > payload.len
+        return Fail(MyProtocol("OK packet truncated before status_flags and warnings"))
+    end
+    status = _rd_u16(payload, c2.next)
+    warnings = _rd_u16(payload, c2.next + 2)
+    Pass(OkInfo(c1.val, c2.val, status, warnings))
+end
+
+rule _is_eof(payload Bytes) Bool
+    payload.len >= 1 and payload[0] == 254 and payload.len < 9
+end
+
+// ---- Handshake v10, TLS upgrade, and Login -------------------------------------------------------------------
+
+data Handshake
+    server_version Text
+    connection_id Int
+    scramble Bytes
+    caps Int
+    plugin Text
+end
+
+rule _parse_handshake(payload Bytes) Handshake fails Error
+    if payload.len < 1
+        return Fail(MyProtocol("empty handshake packet"))
+    end
+    if payload[0] == 255
+        f = _parse_err(payload)?
+        return Fail(MyServer(f))
+    end
+    if payload[0] != 10
+        return Fail(MyProtocol(f"unsupported MySQL protocol version {payload[0]}"))
+    end
+    ver_cut = _cstring(payload, 1)?
+    pos = ver_cut.next
+    if pos + 15 > payload.len
+        return Fail(MyProtocol("handshake v10 packet truncated"))
+    end
+    conn_id = _rd_u32(payload, pos)
+    part1 = payload[pos + 4..pos + 12]
+    // pos + 12 is filler 0x00
+    cap1 = _rd_u16(payload, pos + 13)
+    pos += 15
+    caps = cap1
+    auth_len = 0
+    if pos + 16 <= payload.len
+        // charset (1), status_flags (2), cap2 (2), auth_plugin_data_len (1), reserved (10)
+        cap2 = _rd_u16(payload, pos + 3)
+        caps = cap1 + cap2 * 65536
+        auth_len = payload[pos + 5]
+        pos += 16
+    end
+    scramble = part1
+    if (caps div CAP_SECURE_CONNECTION) % 2 == 1
+        len2 = auth_len - 8
+        if len2 < 13
+            len2 = 13
+        end
+        if pos + len2 > payload.len
+            return Fail(MyProtocol("handshake v10 truncated inside auth_plugin_data_part_2"))
+        end
+        part2 = payload[pos..pos + len2]
+        // Strip trailing NUL byte if present
+        if part2.len > 0 and part2[part2.len - 1] == 0
+            part2 = part2[0..part2.len - 1]
+        end
+        scramble = part1.concat(part2)
+        pos += len2
+    end
+    plugin = "mysql_native_password"
+    if (caps div CAP_PLUGIN_AUTH) % 2 == 1 and pos < payload.len
+        // Some servers terminate with NUL, some do not
+        has_nul = false
+        j = pos
+        while j < payload.len
+            if payload[j] == 0
+                has_nul = true
+                break
+            end
+            j += 1
+        end
+        if has_nul
+            plugin = payload[pos..j].as_text.ok_or(MyBadValue("auth plugin name is not valid UTF-8"))?
+        else
+            plugin = payload[pos..payload.len].as_text.ok_or(MyBadValue("auth plugin name is not valid UTF-8"))?
+        end
+    end
+    Pass(Handshake(ver_cut.text, conn_id, scramble, caps, plugin))
+end
+
+rule _client_flags(o Options, ssl Bool) Int
+    flags = CAP_LONG_PASSWORD + CAP_LONG_FLAG + CAP_PROTOCOL_41 + CAP_TRANSACTIONS + CAP_SECURE_CONNECTION + CAP_PLUGIN_AUTH
+    if o.database != ""
+        flags += CAP_CONNECT_WITH_DB
+    end
+    if ssl
+        flags += CAP_SSL
+    end
+    flags
+end
+
+rule _auth_response(plugin Text, password Text, scramble Bytes) Bytes?
+    if plugin == "mysql_native_password" or plugin == ""
+        return Hold(mysql_auth.mysql_native_password(password, scramble))
+    end
+    if plugin == "caching_sha2_password"
+        return Hold(mysql_auth.caching_sha2_password(password, scramble))
+    end
+    Absent
+end
+
+rule _handshake_response_41(o Options, hs Handshake, ssl Bool) Bytes
+    flags = _client_flags(o, ssl)
+    plugin = hs.plugin
+    if plugin == ""
+        plugin = "mysql_native_password"
+    end
+    auth_data = _auth_response(plugin, o.password, hs.scramble).or(Bytes(""))
+    if auth_data.len > 250
+        auth_data = auth_data[0..250]
+    end
+    parts = [
+        _le32(flags),
+        _le32(MAX_PACKET_PAYLOAD),
+        _b1(UTF8MB4_GENERAL_CI),
+        _zeros(23),
+        _cstr(o.user),
+        _b1(auth_data.len),
+        auth_data
+    ]
+    if o.database != ""
+        parts.add(_cstr(o.database))
+    end
+    parts.add(_cstr(plugin))
+    _join(parts)
+end
+
+rule _ssl_request(o Options) Bytes
+    flags = _client_flags(o, true)
+    _join([_le32(flags), _le32(MAX_PACKET_PAYLOAD), _b1(UTF8MB4_GENERAL_CI), _zeros(23)])
+end
+
+rule _addr(host Text, port Int) Text
+    if host.contains(":")
+        return f"[{host}]:{port}"
+    end
+    f"{host}:{port}"
+end
+
+// Make a `Db` on an already-connected socket before handshake.
+rule new_db(sock Int, host Text, o Options) Db
+    Db(sock, Absent, host, o.user, o.database, o.timeout_ms, o.max_message, o.max_rows, "", 0, 0)
+end
+
+// Start TLS on `db` without running the handshake yet (`tls_step` / `finish_tls` advance it).
+rule start_tls(db Db, o Options) Db fails Error
+    fk = net.fake()
+    listener = fk.listen(_addr(db.host, 1)).or(0)
+    topts = tls.with_roots(tls.default_options(), o.roots)
+    if o.insecure
+        topts = tls.insecure_for_tests(topts)
+    end
+    tmp = tls.start_client(fk, db.host, 1, topts)
+    fk.close(listener)
+    when tmp
+        Fail(e) => return Fail(_tlserr(e))
+        Pass(c) =>
+            fk.close(c.id)
+            conn = tls.Conn(db.sock, c.sess, db.host, false)
+            return Pass(Db(db.sock, Hold(conn), db.host, db.user, db.database, db.timeout_ms, db.max_message, db.max_rows, db.server_version, db.connection_id, db.server_caps))
+    end
+end
+
+// One step of the TLS handshake (`ms` 0 = do not wait). True when finished.
+rule tls_step(n net.Net, db Db, ms Int) Bool fails Error
+    when db.conn
+        Absent => return Pass(true)
+        Hold(c) =>
+            when tls.advance(n, c, ms)
+                Fail(e) => return Fail(_tlserr(e))
+                Pass(done) => return Pass(done)
+            end
+    end
+end
+
+// Run the TLS handshake started by `start_tls`.
+rule finish_tls(n net.Net, db Db) Db fails Error
+    steps = 0
+    while steps < 100000
+        steps += 1
+        done = tls_step(n, db, db.timeout_ms)?
+        if done
+            return Pass(db)
+        end
+    end
+    Fail(MyTls("the TLS handshake did not finish"))
+end
+
+// Read Handshake v10, optionally upgrade to TLS (sending SSLRequest), and complete login.
+rule attach(n net.Net, rng rand.Source, sock Int, host Text, o Options) Db fails Error
+    if o.user == ""
+        n.close(sock)
+        return Fail(MyMisuse("the user name is empty"))
+    end
+    db0 = new_db(sock, host, o)
+    res = _attach_inner(n, db0, o)
+    when res
+        Fail(e) =>
+            _abort(n, db0)
+            return Fail(e)
+        Pass(db) => return Pass(db)
+    end
+end
+
+rule _attach_inner(n net.Net, db0 Db, o Options) Db fails Error
+    ib = Inbox(Bytes(""), 0)
+    pkt0 = _read_packet(n, db0, ib, 0)?
+    hs = _parse_handshake(pkt0.payload)?
+    seq = pkt0.seq
+    ib = pkt0.inbox
+
+    db = Db(db0.sock, db0.conn, db0.host, db0.user, db0.database, db0.timeout_ms, db0.max_message, db0.max_rows, hs.server_version, hs.connection_id, hs.caps)
+
+    use_ssl = false
+    if o.tls_mode != MyTlsOff
+        has_ssl = (hs.caps div CAP_SSL) % 2 == 1
+        if not has_ssl
+            if o.tls_mode == MyTlsRequire
+                return Fail(MyTls("the server does not support TLS, and TLS is required"))
+            end
+        else
+            if ib.pos < ib.buf.len
+                return Fail(MyProtocol("unexpected extra bytes before TLS upgrade"))
+            end
+            seq = _send_packet(n, db, _ssl_request(o), seq)?
+            db = start_tls(db, o)?
+            db = finish_tls(n, db)?
+            use_ssl = true
+        end
+    end
+
+    when _login_after_tls(n, db, o, hs, use_ssl, seq, ib)
+        Fail(e) =>
+            _abort(n, db)
+            return Fail(e)
+        Pass(authed_db) => return Pass(authed_db)
+    end
+end
+
+rule _login_after_tls(n net.Net, db Db, o Options, hs Handshake, use_ssl Bool, start_seq Int, start_ib Inbox) Db fails Error
+    resp = _handshake_response_41(o, hs, use_ssl)
+    seq = _send_packet(n, db, resp, start_seq)?
+    ib = start_ib
+    rounds = 0
+    cur_plugin = hs.plugin
+    if cur_plugin == ""
+        cur_plugin = "mysql_native_password"
+    end
+    while rounds < 16
+        rounds += 1
+        pkt = _read_packet(n, db, ib, seq)?
+        seq = pkt.seq
+        ib = pkt.inbox
+        pl = pkt.payload
+        if pl.len == 0
+            return Fail(MyProtocol("empty packet during authentication"))
+        end
+        tag = pl[0]
+        if tag == 0
+            _ = _parse_ok(pl)?
+            return Pass(db)
+        else if tag == 255
+            f = _parse_err(pl)?
+            return Fail(MyServer(f))
+        else if tag == 254
+            // AuthSwitchRequest: 0xFE + plugin_name\0 + auth_plugin_data
+            cut = _cstring(pl, 1)?
+            cur_plugin = cut.text
+            scramble = pl[cut.next..pl.len]
+            if scramble.len > 0 and scramble[scramble.len - 1] == 0
+                scramble = scramble[0..scramble.len - 1]
+            end
+            if cur_plugin == "mysql_clear_password"
+                if db.conn.is_absent
+                    return Fail(MyAuth("refusing to send cleartext password over an unencrypted connection"))
+                end
+                seq = _send_packet(n, db, _cstr(o.password), seq)?
+            else
+                when _auth_response(cur_plugin, o.password, scramble)
+                    Hold(ans) => seq = _send_packet(n, db, ans, seq)?
+                    Absent => return Fail(MyAuth(f"unsupported auth plugin: {cur_plugin}"))
+                end
+            end
+        else if tag == 1
+            // AuthMoreData (caching_sha2_password)
+            if pl.len < 2
+                return Fail(MyProtocol("truncated AuthMoreData packet"))
+            end
+            code = pl[1]
+            if code == 3
+                // fast auth succeeded; server will send OK packet next
+                rounds += 0
+            else if code == 4
+                // full authentication requested
+                if db.conn.is_absent
+                    return Fail(MyAuth("caching_sha2_password full authentication requires TLS"))
+                end
+                seq = _send_packet(n, db, _cstr(o.password), seq)?
+            else
+                return Fail(MyProtocol(f"unexpected AuthMoreData code {code}"))
+            end
+        else
+            return Fail(MyProtocol(f"unexpected packet header {tag} during login"))
+        end
+    end
+    Fail(MyProtocol("too many authentication round trips"))
+end
+
+// Connect to host:port and log in.
+rule connect(n net.Net, rng rand.Source, host Text, port Int, o Options) Db fails Error
+    if host == ""
+        return Fail(MyMisuse("the host name is empty"))
+    end
+    ms = o.timeout_ms
+    if ms < 0
+        ms = 0
+    end
+    when n.connect(_addr(host, port), ms)
+        Fail(e) => Fail(_neterr(e))
+        Pass(sock) => attach(n, rng, sock, host, o)
+    end
+end
+
+// Send COM_QUIT and close the connection. Never fails; do not call twice for one connection.
+rule close(n net.Net, db Db)
+    _ = _send_packet(n, db, _b1(1), 0)
+    _abort(n, db)
+end
+
+// ---- column definitions & result decoding --------------------------------------------------------------------
+
+data ColDef
+    name Text
+    col_type Int
+    charset Int
+    flags Int
+end
+
+data ColRead
+    cols [ColDef]
+    seq Int
+    inbox Inbox
+end
+
+// Parse a Protocol::ColumnDefinition41 packet.
+rule _parse_coldef(pl Bytes) ColDef fails Error
+    c_cat = _rd_lenenc_bytes(pl, 0)?
+    c_sch = _rd_lenenc_bytes(pl, c_cat.next)?
+    c_tab = _rd_lenenc_bytes(pl, c_sch.next)?
+    c_otab = _rd_lenenc_bytes(pl, c_tab.next)?
+    c_name = _rd_lenenc_text(pl, c_otab.next)?
+    c_oname = _rd_lenenc_bytes(pl, c_name.next)?
+    fix = _rd_lenenc(pl, c_oname.next)?
+    pos = fix.next
+    if pos + 10 > pl.len
+        return Fail(MyProtocol("ColumnDefinition41 truncated inside fixed fields"))
+    end
+    charset = _rd_u16(pl, pos)
+    // col_len at pos+2..pos+6
+    col_type = pl[pos + 6]
+    flags = _rd_u16(pl, pos + 7)
+    Pass(ColDef(c_name.text, col_type, charset, flags))
+end
+
+rule _read_coldefs(n net.Net, db Db, ib Inbox, start_seq Int, count Int) ColRead fails Error
+    cols = [ColDef]()
+    seq = start_seq
+    cur = ib
+    each _i from 0..count
+        pkt = _read_packet(n, db, cur, seq)?
+        seq = pkt.seq
+        cur = pkt.inbox
+        if pkt.payload.len >= 1 and pkt.payload[0] == 255
+            f = _parse_err(pkt.payload)?
+            return Fail(MyServer(f))
+        end
+        cd = _parse_coldef(pkt.payload)?
+        cols.add(cd)
+    end
+    // Expect EOF packet after column definitions
+    eof = _read_packet(n, db, cur, seq)?
+    seq = eof.seq
+    cur = eof.inbox
+    if eof.payload.len >= 1 and eof.payload[0] == 255
+        f = _parse_err(eof.payload)?
+        return Fail(MyServer(f))
+    end
+    if not _is_eof(eof.payload)
+        return Fail(MyProtocol("expected EOF packet after column definitions"))
+    end
+    Pass(ColRead(cols, seq, cur))
+end
+
+rule _is_int_type(t Int) Bool
+    t == 1 or t == 2 or t == 3 or t == 8 or t == 9 or t == 13
+end
+
+rule _is_float_type(t Int) Bool
+    t == 4 or t == 5
+end
+
+rule _is_blob_or_str(t Int) Bool
+    t == 15 or t == 16 or (t >= 249 and t <= 255)
+end
+
+// Decode a cell in the text protocol.
+rule _decode_text_cell(cd ColDef, raw Bytes) Value fails Error
+    t = cd.col_type
+    if _is_int_type(t)
+        txt = raw.as_text.ok_or(MyBadValue("integer text value is not UTF-8"))?
+        v = Int(txt).ok_or(MyBadValue(f"integer `{txt}` does not fit in Int"))?
+        return Pass(MyInt(v))
+    end
+    if _is_float_type(t)
+        txt = raw.as_text.ok_or(MyBadValue("float text value is not UTF-8"))?
+        x = Float(txt).ok_or(MyBadValue(f"float `{txt}` cannot be represented"))?
+        return Pass(MyFloat(x))
+    end
+    if _is_blob_or_str(t) and cd.charset == 63
+        return Pass(MyBytes(raw))
+    end
+    txt = raw.as_text.ok_or(MyBadValue("text value is not valid UTF-8"))?
+    Pass(MyText(txt))
+end
+
+rule _pad2(n Int) Text
+    if n < 10
+        return f"0{n}"
+    end
+    f"{n}"
+end
+
+rule _pad4(n Int) Text
+    s = Text(n)
+    while s.len < 4
+        s = "0" + s
+    end
+    s
+end
+
+rule _pad6(n Int) Text
+    s = Text(n)
+    while s.len < 6
+        s = "0" + s
+    end
+    s
+end
+
+// Decode a cell in the binary protocol (returns Value and next offset in `pl`).
+data BinCell
+    val Value
+    next Int
+end
+
+rule _decode_binary_cell(cd ColDef, pl Bytes, pos Int) BinCell fails Error
+    t = cd.col_type
+    unsigned = (cd.flags div 32) % 2 == 1
+    if t == 1
+        if pos + 1 > pl.len
+            return Fail(MyProtocol("truncated TINY in binary row"))
+        end
+        v = pl[pos]
+        if not unsigned and v >= 128
+            v -= 256
+        end
+        return Pass(BinCell(MyInt(v), pos + 1))
+    end
+    if t == 2 or t == 13
+        if pos + 2 > pl.len
+            return Fail(MyProtocol("truncated SHORT/YEAR in binary row"))
+        end
+        v = _rd_u16(pl, pos)
+        if t == 2 and not unsigned and v >= 32768
+            v -= 65536
+        end
+        return Pass(BinCell(MyInt(v), pos + 2))
+    end
+    if t == 3 or t == 9
+        if pos + 4 > pl.len
+            return Fail(MyProtocol("truncated LONG/INT24 in binary row"))
+        end
+        v = _rd_u32(pl, pos)
+        if not unsigned and v >= 2147483648
+            v -= 4294967296
+        end
+        return Pass(BinCell(MyInt(v), pos + 4))
+    end
+    if t == 8
+        if pos + 8 > pl.len
+            return Fail(MyProtocol("truncated LONGLONG in binary row"))
+        end
+        if unsigned
+            v = _rd_u64(pl, pos)?
+            return Pass(BinCell(MyInt(v), pos + 8))
+        end
+        return Pass(BinCell(MyInt(_rd_i64(pl, pos)), pos + 8))
+    end
+    if t == 4
+        if pos + 4 > pl.len
+            return Fail(MyProtocol("truncated FLOAT in binary row"))
+        end
+        x = _bytes_to_f32(pl, pos)?
+        return Pass(BinCell(MyFloat(x), pos + 4))
+    end
+    if t == 5
+        if pos + 8 > pl.len
+            return Fail(MyProtocol("truncated DOUBLE in binary row"))
+        end
+        x = _bytes_to_f64(pl, pos)?
+        return Pass(BinCell(MyFloat(x), pos + 8))
+    end
+    if t == 10 or t == 12 or t == 7
+        // DATE, DATETIME, TIMESTAMP: 1-byte length (0, 4, 7, 11)
+        if pos + 1 > pl.len
+            return Fail(MyProtocol("truncated DATE/DATETIME length in binary row"))
+        end
+        dlen = pl[pos]
+        p = pos + 1
+        if p + dlen > pl.len
+            return Fail(MyProtocol("truncated DATE/DATETIME payload in binary row"))
+        end
+        if dlen == 0
+            if t == 10
+                return Pass(BinCell(MyText("0000-00-00"), p))
+            end
+            return Pass(BinCell(MyText("0000-00-00 00:00:00"), p))
+        end
+        if dlen < 4
+            return Fail(MyProtocol(f"invalid DATE/DATETIME length {dlen}"))
+        end
+        yr = _rd_u16(pl, p)
+        mo = pl[p + 2]
+        dy = pl[p + 3]
+        out = f"{_pad4(yr)}-{_pad2(mo)}-{_pad2(dy)}"
+        if dlen >= 7
+            hr = pl[p + 4]
+            mi = pl[p + 5]
+            sc = pl[p + 6]
+            out = f"{out} {_pad2(hr)}:{_pad2(mi)}:{_pad2(sc)}"
+        end
+        if dlen >= 11
+            us = _rd_u32(pl, p + 7)
+            out = f"{out}.{_pad6(us)}"
+        end
+        return Pass(BinCell(MyText(out), p + dlen))
+    end
+    if t == 11
+        // TIME: 1-byte length (0, 8, 12)
+        if pos + 1 > pl.len
+            return Fail(MyProtocol("truncated TIME length in binary row"))
+        end
+        tlen = pl[pos]
+        p = pos + 1
+        if p + tlen > pl.len
+            return Fail(MyProtocol("truncated TIME payload in binary row"))
+        end
+        if tlen == 0
+            return Pass(BinCell(MyText("00:00:00"), p))
+        end
+        if tlen < 8
+            return Fail(MyProtocol(f"invalid TIME length {tlen}"))
+        end
+        neg = pl[p] != 0
+        days = _rd_u32(pl, p + 1)
+        hr = pl[p + 5] + days * 24
+        mi = pl[p + 6]
+        sc = pl[p + 7]
+        sign = ""
+        if neg
+            sign = "-"
+        end
+        out = f"{sign}{_pad2(hr)}:{_pad2(mi)}:{_pad2(sc)}"
+        if tlen >= 12
+            us = _rd_u32(pl, p + 8)
+            out = f"{out}.{_pad6(us)}"
+        end
+        return Pass(BinCell(MyText(out), p + tlen))
+    end
+    // String / Blob / Decimal / Json / Enum / Set
+    ls = _rd_lenenc_bytes(pl, pos)?
+    if _is_blob_or_str(t) and cd.charset == 63
+        return Pass(BinCell(MyBytes(ls.data), ls.next))
+    end
+    txt = ls.data.as_text.ok_or(MyBadValue("binary row string is not valid UTF-8"))?
+    Pass(BinCell(MyText(txt), ls.next))
+end
+
+rule _read_resultset(n net.Net, db Db, first_pkt Packet, binary Bool) Reply fails Error
+    pl0 = first_pkt.payload
+    seq = first_pkt.seq
+    ib = first_pkt.inbox
+    if pl0.len == 0
+        return Fail(MyProtocol("empty response packet"))
+    end
+    tag = pl0[0]
+    if tag == 0
+        ok = _parse_ok(pl0)?
+        return Pass(Reply(ok.affected, ok.last_insert_id, ok.warnings, [Text](), [Int](), [Row]()))
+    end
+    if tag == 255
+        f = _parse_err(pl0)?
+        return Fail(MyServer(f))
+    end
+    if tag == 251
+        return Fail(MyProtocol("LOCAL INFILE is not supported by this client"))
+    end
+
+    col_le = _rd_lenenc(pl0, 0)?
+    col_count = col_le.val
+    if col_count <= 0
+        return Fail(MyProtocol(f"invalid column count {col_count}"))
+    end
+    if col_count > 10000
+        return Fail(MyTooBig(f"column count {col_count} exceeds 10000"))
+    end
+    cr = _read_coldefs(n, db, ib, seq, col_count)?
+    seq = cr.seq
+    ib = cr.inbox
+    col_names = [Text]()
+    col_types = [Int]()
+    each cd from cr.cols
+        col_names.add(cd.name)
+        col_types.add(cd.col_type)
+    end
+
+    rows = [Row]()
+    while true
+        rpkt = _read_packet(n, db, ib, seq)?
+        seq = rpkt.seq
+        ib = rpkt.inbox
+        rpl = rpkt.payload
+        if rpl.len == 0
+            return Fail(MyProtocol("empty row packet"))
+        end
+        if rpl[0] == 255
+            f = _parse_err(rpl)?
+            return Fail(MyServer(f))
+        end
+        if _is_eof(rpl)
+            break
+        end
+        if rows.len >= db.max_rows
+            return Fail(MyTooBig(f"result exceeded max_rows limit of {db.max_rows}"))
+        end
+        vals = [Value]()
+        if not binary
+            pos = 0
+            each cd from cr.cols
+                if pos >= rpl.len
+                    return Fail(MyProtocol("truncated text row"))
+                end
+                if rpl[pos] == 251
+                    vals.add(MyNull)
+                    pos += 1
+                else
+                    ls = _rd_lenenc_bytes(rpl, pos)?
+                    pos = ls.next
+                    v = _decode_text_cell(cd, ls.data)?
+                    vals.add(v)
+                end
+            end
+        else
+            if rpl[0] != 0
+                return Fail(MyProtocol(f"expected 0x00 header in binary row, got {rpl[0]}"))
+            end
+            null_bytes = (col_count + 9) div 8
+            if 1 + null_bytes > rpl.len
+                return Fail(MyProtocol("binary row truncated inside NULL bitmap"))
+            end
+            pos = 1 + null_bytes
+            each ci from 0..col_count
+                bit_pos = ci + 2
+                byte_idx = 1 + (bit_pos div 8)
+                bit_idx = bit_pos % 8
+                mask = 1
+                each _k from 0..bit_idx
+                    mask = mask * 2
+                end
+                is_n = (rpl[byte_idx] div mask) % 2 == 1
+                if is_n
+                    vals.add(MyNull)
+                else
+                    bc = _decode_binary_cell(cr.cols[ci], rpl, pos)?
+                    vals.add(bc.val)
+                    pos = bc.next
+                end
+            end
+        end
+        rows.add(Row(col_names, vals))
+    end
+    Pass(Reply(0, 0, 0, col_names, col_types, rows))
+end
+
+// ---- commands & prepared statements --------------------------------------------------------------------------
+
+rule _cmd_exchange(n net.Net, db Db, payload Bytes, binary Bool) Reply fails Error
+    when _send_packet(n, db, payload, 0)
+        Fail(e) =>
+            _abort(n, db)
+            return Fail(e)
+        Pass(seq) =>
+            when _read_packet(n, db, Inbox(Bytes(""), 0), seq)
+                Fail(e) =>
+                    _abort(n, db)
+                    return Fail(e)
+                Pass(pkt) =>
+                    when _read_resultset(n, db, pkt, binary)
+                        Fail(e) =>
+                            when e
+                                MyServer(f) => return Fail(MyServer(f))
+                                _ =>
+                                    _abort(n, db)
+                                    return Fail(e)
+                            end
+                        Pass(rep) => return Pass(rep)
+                    end
+            end
+    end
+end
+
+// Execute a single SQL statement in the text protocol (no parameters; use `run`/`query`/`exec` for parameters).
+rule script(n net.Net, db Db, sql Text) Reply fails Error
+    _cmd_exchange(n, db, _b1(3).concat(Bytes(sql)), false)
+end
+
+// Ping the server (COM_PING).
+rule ping(n net.Net, db Db) Nothing fails Error
+    _ = _cmd_exchange(n, db, _b1(14), false)?
+    Pass(Nothing)
+end
+
+// Change the default database/schema (COM_INIT_DB).
+rule use_db(n net.Net, db Db, database Text) Nothing fails Error
+    _ = _cmd_exchange(n, db, _b1(2).concat(Bytes(database)), false)?
+    Pass(Nothing)
+end
+
+// Ask the server whether the connection is inside a transaction (via COM_PING status_flags).
+rule state(n net.Net, db Db) TxState fails Error
+    when _send_packet(n, db, _b1(14), 0)
+        Fail(e) =>
+            _abort(n, db)
+            return Fail(e)
+        Pass(seq) =>
+            when _read_packet(n, db, Inbox(Bytes(""), 0), seq)
+                Fail(e) =>
+                    _abort(n, db)
+                    return Fail(e)
+                Pass(pkt) =>
+                    if pkt.payload.len >= 1 and pkt.payload[0] == 255
+                        f = _parse_err(pkt.payload)?
+                        return Fail(MyServer(f))
+                    end
+                    when _parse_ok(pkt.payload)
+                        Fail(e) =>
+                            _abort(n, db)
+                            return Fail(e)
+                        Pass(ok) =>
+                            if ok.status % 2 == 1
+                                return Pass(MyTxOpen)
+                            end
+                            return Pass(MyTxIdle)
+                    end
+            end
+    end
+end
+
+// Prepare a statement (COM_STMT_PREPARE). Close it with `close_stmt` when done.
+rule prepare(n net.Net, db Db, sql Text) Stmt fails Error
+    when _prepare_inner(n, db, sql)
+        Fail(e) =>
+            when e
+                MyServer(f) => return Fail(MyServer(f))
+                _ =>
+                    _abort(n, db)
+                    return Fail(e)
+            end
+        Pass(st) => return Pass(st)
+    end
+end
+
+rule _prepare_inner(n net.Net, db Db, sql Text) Stmt fails Error
+    seq = _send_packet(n, db, _b1(22).concat(Bytes(sql)), 0)?
+    pkt = _read_packet(n, db, Inbox(Bytes(""), 0), seq)?
+    seq = pkt.seq
+    ib = pkt.inbox
+    pl = pkt.payload
+    if pl.len < 1
+        return Fail(MyProtocol("empty COM_STMT_PREPARE response"))
+    end
+    if pl[0] == 255
+        f = _parse_err(pl)?
+        return Fail(MyServer(f))
+    end
+    if pl[0] != 0 or pl.len < 12
+        return Fail(MyProtocol("malformed COM_STMT_PREPARE_OK packet"))
+    end
+    stmt_id = _rd_u32(pl, 1)
+    num_cols = _rd_u16(pl, 5)
+    num_params = _rd_u16(pl, 7)
+    if num_params > 0
+        pr = _read_coldefs(n, db, ib, seq, num_params)?
+        seq = pr.seq
+        ib = pr.inbox
+    end
+    if num_cols > 0
+        cr = _read_coldefs(n, db, ib, seq, num_cols)?
+        seq = cr.seq
+        ib = cr.inbox
+    end
+    Pass(Stmt(stmt_id, num_params, num_cols))
+end
+
+rule _encode_stmt_execute(stmt Stmt, params [Value]) Bytes fails Error
+    if params.len != stmt.num_params
+        return Fail(MyMisuse(f"statement expects {stmt.num_params} parameters, got {params.len}"))
+    end
+    parts = [_b1(23), _le32(stmt.id), _b1(0), _le32(1)]
+    if params.len > 0
+        null_bytes = (params.len + 7) div 8
+        bitmap = [Int]()
+        each _i from 0..null_bytes
+            bitmap.add(0)
+        end
+        types_parts = [Bytes]()
+        vals_parts = [Bytes]()
+        each i from 0..params.len
+            p = params[i]
+            when p
+                MyNull =>
+                    bidx = i div 8
+                    bpos = i % 8
+                    mask = 1
+                    each _k from 0..bpos
+                        mask = mask * 2
+                    end
+                    bitmap[bidx] += mask
+                    types_parts.add(_b1(6).concat(_b1(0)))
+                MyInt(k) =>
+                    types_parts.add(_b1(8).concat(_b1(0)))
+                    vals_parts.add(_le64(k))
+                MyFloat(x) =>
+                    types_parts.add(_b1(5).concat(_b1(0)))
+                    vals_parts.add(_f64_to_bytes(x))
+                MyBool(b) =>
+                    types_parts.add(_b1(1).concat(_b1(0)))
+                    if b
+                        vals_parts.add(_b1(1))
+                    else
+                        vals_parts.add(_b1(0))
+                    end
+                MyText(s) =>
+                    types_parts.add(_b1(253).concat(_b1(0)))
+                    vals_parts.add(_lenenc_bytes(Bytes(s)))
+                MyBytes(b) =>
+                    types_parts.add(_b1(252).concat(_b1(0)))
+                    vals_parts.add(_lenenc_bytes(b))
+            end
+        end
+        parts.add(Bytes(bitmap).or(Bytes("")))
+        parts.add(_b1(1))
+        parts.add(_join(types_parts))
+        parts.add(_join(vals_parts))
+    end
+    Pass(_join(parts))
+end
+
+// Execute a prepared statement with parameters (COM_STMT_EXECUTE, binary protocol).
+rule execute(n net.Net, db Db, stmt Stmt, params [Value]) Reply fails Error
+    payload = _encode_stmt_execute(stmt, params)?
+    _cmd_exchange(n, db, payload, true)
+end
+
+// Close a prepared statement (COM_STMT_CLOSE). Never fails; server sends no response.
+rule close_stmt(n net.Net, db Db, stmt Stmt)
+    _ = _send_packet(n, db, _b1(25).concat(_le32(stmt.id)), 0)
+end
+
+// Prepare, execute with parameters, and close a statement in one call.
+rule run(n net.Net, db Db, sql Text, params [Value]) Reply fails Error
+    stmt = prepare(n, db, sql)?
+    res = execute(n, db, stmt, params)
+    when res
+        Fail(e) =>
+            when e
+                MyServer(f) => close_stmt(n, db, stmt)
+                _ => return Fail(e)
+            end
+            return Fail(e)
+        Pass(rep) =>
+            close_stmt(n, db, stmt)
+            return Pass(rep)
+    end
+end
+
+// The number of rows a statement changed.
+rule exec(n net.Net, db Db, sql Text, params [Value]) Int fails Error
+    r = run(n, db, sql, params)?
+    Pass(r.affected)
+end
+
+// The rows a statement returned.
+rule query(n net.Net, db Db, sql Text, params [Value]) [Row] fails Error
+    r = run(n, db, sql, params)?
+    Pass(r.rows)
+end
+
+// The first row, or Absent when there is none.
+rule query_one(n net.Net, db Db, sql Text, params [Value]) Row? fails Error
+    r = run(n, db, sql, params)?
+    Pass(r.rows.first)
+end
+
+// The rows with the column names kept once.
+rule query_table(n net.Net, db Db, sql Text, params [Value]) Table fails Error
+    r = run(n, db, sql, params)?
+    cells = [[Value]]()
+    each row from r.rows
+        cells.add(row.values)
+    end
+    Pass(Table(r.columns, cells))
+end
+
+// ---- transactions --------------------------------------------------------------------------------------------
+
+rule begin(n net.Net, db Db) Nothing fails Error
+    _ = script(n, db, "START TRANSACTION")?
+    Pass(Nothing)
+end
+
+rule commit(n net.Net, db Db) Nothing fails Error
+    _ = script(n, db, "COMMIT")?
+    Pass(Nothing)
+end
+
+rule rollback(n net.Net, db Db) Nothing fails Error
+    _ = script(n, db, "ROLLBACK")?
+    Pass(Nothing)
+end
+
+// ---- values and rows -----------------------------------------------------------------------------------------
+
+>> as_int(MyInt(3)) == Hold(3)
+>> as_int(MyText("3")).is_absent
+>> as_int(MyNull).is_absent
+rule as_int(v Value) Int?
+    when v
+        MyInt(k) => Hold(k)
+        _ => Absent
+    end
+end
+
+>> as_float(MyFloat(1.5)) == Hold(1.5)
+>> as_float(MyInt(2)) == Hold(2.0)
+>> as_float(MyText("2")).is_absent
+rule as_float(v Value) Float?
+    when v
+        MyFloat(x) => Hold(x)
+        MyInt(k) => Hold(Float(k))
+        _ => Absent
+    end
+end
+
+>> as_bool(MyBool(true)) == Hold(true)
+>> as_bool(MyInt(1)) == Hold(true)
+>> as_bool(MyInt(0)) == Hold(false)
+>> as_bool(MyInt(2)).is_absent
+rule as_bool(v Value) Bool?
+    when v
+        MyBool(b) => Hold(b)
+        MyInt(k) =>
+            if k == 0
+                return Hold(false)
+            end
+            if k == 1
+                return Hold(true)
+            end
+            Absent
+        _ => Absent
+    end
+end
+
+>> as_text(MyText("a")) == Hold("a")
+>> as_text(MyInt(1)).is_absent
+rule as_text(v Value) Text?
+    when v
+        MyText(s) => Hold(s)
+        _ => Absent
+    end
+end
+
+>> as_bytes(MyBytes(Bytes("a"))) == Hold(Bytes("a"))
+>> as_bytes(MyText("a")).is_absent
+rule as_bytes(v Value) Bytes?
+    when v
+        MyBytes(b) => Hold(b)
+        _ => Absent
+    end
+end
+
+>> is_null(MyNull)
+>> not is_null(MyInt(0))
+rule is_null(v Value) Bool
+    when v
+        MyNull => true
+        _ => false
+    end
+end
+
+>> value(Row(["a", "b"], [MyInt(1), MyNull]), "a") == Hold(MyInt(1))
+>> value(Row(["a", "b"], [MyInt(1), MyNull]), "b") == Hold(MyNull)
+>> value(Row(["a", "b"], [MyInt(1), MyNull]), "c").is_absent
+>> value(Row(["a", "a"], [MyInt(1), MyInt(2)]), "a") == Hold(MyInt(1))
+rule value(row Row, name Text) Value?
+    i = row.columns.index_of(name)?
+    row.values.get(i)
+end
+
+>> at(Row(["a"], [MyInt(1)]), 0) == Hold(MyInt(1))
+>> at(Row(["a"], [MyInt(1)]), 1).is_absent
+>> at(Row(["a"], [MyInt(1)]), -1).is_absent
+rule at(row Row, i Int) Value?
+    row.values.get(i)
+end
+
+>> get_int(Row(["a"], [MyInt(7)]), "a") == Hold(7)
+>> get_int(Row(["a"], [MyNull]), "a").is_absent
+>> get_int(Row(["a"], [MyInt(7)]), "b").is_absent
+rule get_int(row Row, name Text) Int?
+    v = value(row, name)?
+    as_int(v)
+end
+
+>> get_float(Row(["a"], [MyFloat(0.5)]), "a") == Hold(0.5)
+>> get_float(Row(["a"], [MyNull]), "a").is_absent
+rule get_float(row Row, name Text) Float?
+    v = value(row, name)?
+    as_float(v)
+end
+
+>> get_bool(Row(["a"], [MyBool(false)]), "a") == Hold(false)
+>> get_bool(Row(["a"], [MyInt(1)]), "a") == Hold(true)
+>> get_bool(Row(["a"], [MyNull]), "a").is_absent
+rule get_bool(row Row, name Text) Bool?
+    v = value(row, name)?
+    as_bool(v)
+end
+
+>> get_text(Row(["a"], [MyText("x")]), "a") == Hold("x")
+>> get_text(Row(["a"], [MyNull]), "a").is_absent
+rule get_text(row Row, name Text) Text?
+    v = value(row, name)?
+    as_text(v)
+end
+
+>> get_bytes(Row(["a"], [MyBytes(Bytes("x"))]), "a") == Hold(Bytes("x"))
+>> get_bytes(Row(["a"], [MyNull]), "a").is_absent
+rule get_bytes(row Row, name Text) Bytes?
+    v = value(row, name)?
+    as_bytes(v)
+end
+
+>> cell_is_null(Row(["a"], [MyNull]), "a")
+>> not cell_is_null(Row(["a"], [MyInt(1)]), "a")
+>> not cell_is_null(Row(["a"], [MyNull]), "zz")
+rule cell_is_null(row Row, name Text) Bool
+    when value(row, name)
+        Hold(v) => is_null(v)
+        Absent => false
+    end
+end
+
+// ---- errors & hex --------------------------------------------------------------------------------------------
+
+// The SQLSTATE of a server error, "" for every other kind of error.
+>> sqlstate(MyServer(Fault(1062, "23000", "dup"))) == "23000"
+>> sqlstate(MyClosed("x")) == ""
+rule sqlstate(e Error) Text
+    when e
+        MyServer(f) => f.sqlstate
+        _ => ""
+    end
+end
+
+// The numeric MySQL error code of a server error, 0 for every other kind of error.
+>> error_code(MyServer(Fault(1062, "23000", "dup"))) == 1062
+>> error_code(MyClosed("x")) == 0
+rule error_code(e Error) Int
+    when e
+        MyServer(f) => f.code
+        _ => 0
+    end
+end
+
+// A one-line text of any error.
+>> error_text(MyServer(Fault(1146, "42S02", "no table"))) == "ERROR 1146 (42S02): no table"
+>> error_text(MyServer(Fault(1045, "", "denied"))) == "ERROR 1045: denied"
+>> error_text(MyClosed("gone")) == "connection closed: gone"
+>> error_text(MyAuth("no password")) == "login failed: no password"
+>> error_text(MyTls("bad")) == "TLS: bad"
+>> error_text(MyNet("refused")) == "network: refused"
+>> error_text(MyTimeout("slow")) == "timeout: slow"
+>> error_text(MyProtocol("odd")) == "protocol: odd"
+>> error_text(MyBadValue("nan")) == "bad value: nan"
+>> error_text(MyTooBig("big")) == "too big: big"
+>> error_text(MyMisuse("oops")) == "misuse: oops"
+rule error_text(e Error) Text
+    when e
+        MyServer(f) =>
+            if f.sqlstate != ""
+                return f"ERROR {f.code} ({f.sqlstate}): {f.message}"
+            end
+            f"ERROR {f.code}: {f.message}"
+        MyAuth(w) => f"login failed: {w}"
+        MyTls(w) => f"TLS: {w}"
+        MyNet(w) => f"network: {w}"
+        MyTimeout(w) => f"timeout: {w}"
+        MyClosed(w) => f"connection closed: {w}"
+        MyProtocol(w) => f"protocol: {w}"
+        MyBadValue(w) => f"bad value: {w}"
+        MyTooBig(w) => f"too big: {w}"
+        MyMisuse(w) => f"misuse: {w}"
+    end
+end
+
+>> to_hex(Bytes("hi")) == "6869"
+>> from_hex("6869") == Hold(Bytes("hi"))
+>> from_hex("68 69").is_absent
+rule to_hex(b Bytes) Text
+    mysql_auth.hex(b)
+end
+
+rule from_hex(t Text) Bytes?
+    mysql_auth.unhex(t)
+end
+
+// True for a constraint violation (SQLSTATE 23000 or codes 1062, 1048, 1451, 1452, 3819, 4025).
+>> is_constraint_violation(MyServer(Fault(1062, "23000", "dup")))
+>> is_constraint_violation(MyServer(Fault(1452, "23000", "fk")))
+>> not is_constraint_violation(MyServer(Fault(1146, "42S02", "no table")))
+>> not is_constraint_violation(MyClosed("x"))
+rule is_constraint_violation(e Error) Bool
+    s = sqlstate(e)
+    c = error_code(e)
+    s == "23000" or c == 1062 or c == 1048 or c == 1451 or c == 1452 or c == 3819 or c == 4025
+end
+
+// True when the server refused the login (SQLSTATE 28000 or code 1045).
+>> is_login_refused(MyServer(Fault(1045, "28000", "Access denied")))
+>> not is_login_refused(MyServer(Fault(1146, "42S02", "no table")))
+>> not is_login_refused(MyAuth("none"))
+rule is_login_refused(e Error) Bool
+    sqlstate(e) == "28000" or error_code(e) == 1045
+end

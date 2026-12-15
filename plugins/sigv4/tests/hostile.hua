@@ -1,0 +1,35 @@
+// Invalid inputs for `sigv4`: empty keys, bad dates, missing host, bad presign expiry.
+use sigv4
+
+rule bad_sign(ak Text, sk Text, reg Text, svc Text, dt Text, meth Text, host_val Text) Text
+    creds = sigv4.Credentials(ak, sk, "")
+    hdrs = {Text: Text}()
+    if host_val != ""
+        hdrs["Host"] = host_val
+    end
+    req = sigv4.Request(meth, "/", {Text: Text}(), hdrs, Bytes(""))
+    when sigv4.sign(creds, reg, svc, dt, req)
+        Pass(_) => "ok"
+        Fail(e) => sigv4.error_text(e)
+    end
+end
+
+>> bad_sign("", "sk", "us-east-1", "s3", "20150830T123600Z", "GET", "h") == "misuse: access_key and secret_key cannot be empty"
+>> bad_sign("ak", "sk", "", "s3", "20150830T123600Z", "GET", "h") == "misuse: region and service cannot be empty"
+>> bad_sign("ak", "sk", "us-east-1", "s3", "20150830", "GET", "h") == "misuse: amz_date must be 16 chars `YYYYMMDDTHHMMSSZ`"
+>> bad_sign("ak", "sk", "us-east-1", "s3", "20150830X123600Z", "GET", "h") == "misuse: amz_date must match `YYYYMMDDTHHMMSSZ`"
+>> bad_sign("ak", "sk", "us-east-1", "s3", "20150830T123600Z", "", "h") == "misuse: HTTP method cannot be empty"
+>> bad_sign("ak", "sk", "us-east-1", "s3", "20150830T123600Z", "GET", "") == "misuse: headers must include `host`"
+
+// Presign expiry bounds
+rule bad_presign(exp Int) Text
+    creds = sigv4.Credentials("ak", "sk", "")
+    req = sigv4.Request("GET", "/", {Text: Text}(), {"Host": "s3.amazonaws.com"}, Bytes(""))
+    when sigv4.presign(creds, "us-east-1", "s3", "20150830T123600Z", exp, req)
+        Pass(_) => "ok"
+        Fail(e) => sigv4.error_text(e)
+    end
+end
+
+>> bad_presign(0) == "misuse: presign expires_sec must be 1..604800"
+>> bad_presign(604801) == "misuse: presign expires_sec must be 1..604800"

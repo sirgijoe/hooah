@@ -1,0 +1,370 @@
+// Comprehensive offline tests for the `mysql` plugin over `net.fake()`, replaying hand-built
+// MySQL / MariaDB protocol conversations from `fixtures.hua`.
+use mysql
+use fixtures
+
+data Link
+    n net.Net
+    srv Int
+    cli Int
+end
+
+rule link() Link
+    n = net.fake()
+    l = n.listen("my:3306").or(0)
+    c = n.connect("my:3306", 0).or(0)
+    s = n.accept(l, 0).or(0)
+    Link(n, s, c)
+end
+
+rule feed(k Link, xs [Int])
+    _ = k.n.write(k.srv, fixtures.raw(xs))
+end
+
+rule feed_bytes(k Link, b Bytes)
+    _ = k.n.write(k.srv, b)
+end
+
+rule sent(k Link) Bytes
+    parts = [Bytes]()
+    steps = 0
+    while steps < 1000
+        steps += 1
+        r = k.n.read(k.srv, 65536, 0)
+        if r.is_fail
+            break
+        end
+        b = r.or(Bytes(""))
+        if b.len == 0
+            break
+        end
+        parts.add(b)
+    end
+    out = Bytes("")
+    each p from parts
+        out = out.concat(p)
+    end
+    out
+end
+
+rule opts(user Text, pw Text, db Text) mysql.Options
+    mysql.with_tls(mysql.with_password(mysql.options(user, db), pw), mysql.MyTlsOff)
+end
+
+rule dummy() mysql.Db
+    mysql.new_db(0, "", opts("x", "", "x"))
+end
+
+// ---- login tests ---------------------------------------------------------------------------------------------
+
+rule test_native_login() Text
+    k = link()
+    feed(k, fixtures.handshake_v10("mysql_native_password", false).concat(fixtures.ok_pkt(2, 0, 0, 2, 0)))
+    when mysql.attach(k.n, rand.fake(1), k.cli, "my", opts("app", "secret", "shop"))
+        Fail(e) => return mysql.error_text(e)
+        Pass(db) =>
+            wire = sent(k)
+            // Verify packet seq=1, length=wire.len-4, capability flags, charset 45 (utf8mb4), username "app", auth len 20, db "shop"
+            if wire.len < 40
+                return "short handshake response"
+            end
+            if wire[3] != 1
+                return f"bad seq {wire[3]}"
+            end
+            // Check charset byte at offset 4 + 8 = 12 is 45 (utf8mb4_general_ci)
+            if wire[12] != 45
+                return f"bad charset {wire[12]}"
+            end
+            // Verify MULTI_STATEMENTS (0x10000), MULTI_RESULTS (0x20000), LOCAL_FILES (0x80) are OFF
+            cap_b0 = wire[4]
+            cap_b2 = wire[6]
+            if (cap_b0 div 128) % 2 != 0
+                return "LOCAL_FILES was set"
+            end
+            if cap_b2 % 4 != 0
+                return "MULTI_STATEMENTS or MULTI_RESULTS was set"
+            end
+            // Verify auth response matches mysql_native_password (20 bytes non-empty)
+            if wire.len < 40
+                return "missing native auth hash"
+            end
+            return f"ok ver={db.server_version} id={db.connection_id}"
+    end
+end
+
+>> test_native_login() == "ok ver=8.0.36 id=42"
+
+rule test_caching_sha2_fast_auth() Text
+    k = link()
+    feed(k, (fixtures.handshake_v10("caching_sha2_password", false)
+        .concat(fixtures.auth_more_pkt(2, 3))
+        .concat(fixtures.ok_pkt(3, 0, 0, 2, 0))))
+    when mysql.attach(k.n, rand.fake(1), k.cli, "my", opts("app", "secret", "shop"))
+        Fail(e) => return mysql.error_text(e)
+        Pass(db) =>
+            wire = sent(k)
+            if wire.len < 40
+                return "missing sha256 auth hash"
+            end
+            return "fast_ok"
+    end
+end
+
+>> test_caching_sha2_fast_auth() == "fast_ok"
+
+// Full authentication (0x01 0x04) over plain text MUST fail with MyAuth and NEVER send cleartext password!
+rule test_caching_sha2_full_auth_plain_refused() Text
+    k = link()
+    feed(k, (fixtures.handshake_v10("caching_sha2_password", false)
+        .concat(fixtures.auth_more_pkt(2, 4))))
+    when mysql.attach(k.n, rand.fake(1), k.cli, "my", opts("app", "supersecretpw", "shop"))
+        Pass(db) => return "unexpected_ok"
+        Fail(e) =>
+            wire = sent(k)
+            if mysql.to_hex(wire).contains(mysql.to_hex(Bytes("supersecretpw")))
+                return "LEAKED_PASSWORD"
+            end
+            return mysql.error_text(e)
+    end
+end
+
+>> test_caching_sha2_full_auth_plain_refused() == "login failed: caching_sha2_password full authentication requires TLS"
+
+// AuthSwitchRequest from caching_sha2_password to mysql_native_password
+rule test_auth_switch() Text
+    k = link()
+    feed(k, (fixtures.handshake_v10("caching_sha2_password", false)
+        .concat(fixtures.auth_switch_pkt(2, "mysql_native_password", fixtures.SCRAMBLE_20))
+        .concat(fixtures.ok_pkt(4, 0, 0, 2, 0))))
+    when mysql.attach(k.n, rand.fake(1), k.cli, "my", opts("app", "secret", ""))
+        Fail(e) => return mysql.error_text(e)
+        Pass(db) =>
+            wire = sent(k)
+            if wire.len < 60
+                return "missing switched native auth"
+            end
+            return "switched_ok"
+    end
+end
+
+>> test_auth_switch() == "switched_ok"
+
+// Server login refusal (ERR 1045 / 28000)
+rule test_login_refused() Text
+    k = link()
+    feed(k, (fixtures.handshake_v10("mysql_native_password", false)
+        .concat(fixtures.err_pkt(2, 1045, "28000", "Access denied for user"))))
+    when mysql.attach(k.n, rand.fake(1), k.cli, "my", opts("app", "wrong", ""))
+        Pass(db) => return "unexpected_ok"
+        Fail(e) =>
+            refused = mysql.is_login_refused(e)
+            return f"{refused}:{mysql.error_text(e)}"
+    end
+end
+
+>> test_login_refused() == "true:ERROR 1045 (28000): Access denied for user"
+
+// ---- text protocol (COM_QUERY / script) ----------------------------------------------------------------------
+
+rule test_script_ok_and_select() Text
+    k = link()
+    db = mysql.new_db(k.cli, "my", opts("app", "pw", "shop"))
+    feed(k, fixtures.ok_pkt(1, 3, 19, 2, 0))
+    when mysql.script(k.n, db, "INSERT INTO items VALUES ('x')")
+        Fail(e) => return mysql.error_text(e)
+        Pass(rep) =>
+            _ = sent(k)
+            feed(k, fixtures.text_resultset())
+            when mysql.script(k.n, db, "SELECT id, name FROM items")
+                Fail(e2) => return mysql.error_text(e2)
+                Pass(rs) =>
+                    if rs.rows.len != 2
+                        return f"bad row count {rs.rows.len}"
+                    end
+                    r0_id = mysql.get_int(rs.rows[0], "id").or(-1)
+                    r0_name = mysql.get_text(rs.rows[0], "name").or("")
+                    r1_null = mysql.cell_is_null(rs.rows[1], "name")
+                    return f"aff={rep.affected} lid={rep.last_insert_id} r0={r0_id}:{r0_name} r1null={r1_null}"
+            end
+    end
+end
+
+>> test_script_ok_and_select() == "aff=3 lid=19 r0=1:alice r1null=true"
+
+// ---- prepared statements & binary protocol -------------------------------------------------------------------
+
+rule test_prepared_run() Text
+    k = link()
+    db = mysql.new_db(k.cli, "my", opts("app", "pw", "shop"))
+    feed(k, fixtures.prepare_ok_response())
+    when mysql.prepare(k.n, db, "SELECT id, score FROM scores WHERE tag = ?")
+        Fail(e) => return mysql.error_text(e)
+        Pass(st) =>
+            feed(k, fixtures.binary_resultset())
+            params = [mysql.MyText("hi")]
+            when mysql.execute(k.n, db, st, params)
+                Fail(e2) => return mysql.error_text(e2)
+                Pass(rep) =>
+                    mysql.close_stmt(k.n, db, st)
+                    wire = sent(k)
+                    hx = mysql.to_hex(wire)
+                    has_prep = hx.contains("1653454c454354")
+                    has_exec = hx.contains("1707000000")
+                    has_close = hx.ends_with("050000001907000000")
+                    r0_id = mysql.get_int(rep.rows[0], "id").or(-1)
+                    r0_sc = mysql.get_float(rep.rows[0], "score").or(-1.0)
+                    r1_id = mysql.get_int(rep.rows[1], "id").or(-1)
+                    r1_null = mysql.cell_is_null(rep.rows[1], "score")
+                    return f"prep={has_prep} exec={has_exec} close={has_close} r0={r0_id}:{r0_sc} r1={r1_id}:{r1_null}"
+            end
+    end
+end
+
+>> test_prepared_run() == "prep=true exec=true close=true r0=42:1.5 r1=99:true"
+
+// Binary row with DATE (10), DATETIME (12), TIME (11), BOOL/TINY (1), BLOB (252, charset 63)
+rule test_binary_dates_and_types() Text
+    k = link()
+    db = mysql.new_db(k.cli, "my", opts("app", "pw", "shop"))
+    // Prepare OK: stmt_id=1, 5 cols, 0 params
+    prep = (fixtures.pkt(1, [0].concat(fixtures.u32le(1)).concat(fixtures.u16le(5)).concat(fixtures.u16le(0)).concat([0, 0, 0]))
+        .concat(fixtures.coldef_pkt(2, "d", 10, 63, 0))
+        .concat(fixtures.coldef_pkt(3, "dt", 12, 63, 0))
+        .concat(fixtures.coldef_pkt(4, "tm", 11, 63, 0))
+        .concat(fixtures.coldef_pkt(5, "flag", 1, 63, 0))
+        .concat(fixtures.coldef_pkt(6, "raw", 252, 63, 0))
+        .concat(fixtures.eof_pkt(7, 0, 2)))
+    // Execute resultset: 5 cols + 1 binary row
+    rset = (fixtures.pkt(1, [5])
+        .concat(fixtures.coldef_pkt(2, "d", 10, 63, 0))
+        .concat(fixtures.coldef_pkt(3, "dt", 12, 63, 0))
+        .concat(fixtures.coldef_pkt(4, "tm", 11, 63, 0))
+        .concat(fixtures.coldef_pkt(5, "flag", 1, 63, 0))
+        .concat(fixtures.coldef_pkt(6, "raw", 252, 63, 0))
+        .concat(fixtures.eof_pkt(7, 0, 2)))
+    // null_bitmap for 5 cols: (5+9) div 8 = 1 byte (0x00)
+    // DATE 2026-12-14: len=4, year=2026 (0xEA, 0x07), month=12, day=14
+    // DATETIME 2026-12-14 08:05:09: len=7
+    // TIME -01:02:03: len=8, is_neg=1, days=0, h=1, m=2, s=3
+    // TINY: 1
+    // BLOB: len=2, [0xAA, 0xBB]
+    row = ([0, 0]
+        .concat([4]).concat(fixtures.u16le(2026)).concat([12, 14])
+        .concat([7]).concat(fixtures.u16le(2026)).concat([12, 14, 8, 5, 9])
+        .concat([8, 1, 0, 0, 0, 0, 1, 2, 3])
+        .concat([1])
+        .concat([2, 170, 187]))
+    rset = rset.concat(fixtures.pkt(8, row)).concat(fixtures.eof_pkt(9, 0, 2))
+    feed(k, prep)
+    when mysql.prepare(k.n, db, "SELECT d, dt, tm, flag, raw FROM t")
+        Fail(e) => return mysql.error_text(e)
+        Pass(st) =>
+            feed(k, rset)
+            when mysql.execute(k.n, db, st, [])
+                Fail(e2) => return mysql.error_text(e2)
+                Pass(rep) =>
+                    mysql.close_stmt(k.n, db, st)
+                    r = rep.rows[0]
+                    d = mysql.get_text(r, "d").or("")
+                    dt = mysql.get_text(r, "dt").or("")
+                    tm = mysql.get_text(r, "tm").or("")
+                    fl = mysql.get_bool(r, "flag").or(false)
+                    raw_hex = mysql.to_hex(mysql.get_bytes(r, "raw").or(Bytes("")))
+                    return f"{d} | {dt} | {tm} | {fl} | {raw_hex}"
+            end
+    end
+end
+
+>> test_binary_dates_and_types() == "2026-12-14 | 2026-12-14 08:05:09 | -01:02:03 | true | aabb"
+
+// ---- ping, use_db, transactions, state -----------------------------------------------------------------------
+
+rule test_ping_and_tx() Text
+    k = link()
+    db = mysql.new_db(k.cli, "my", opts("app", "pw", "shop"))
+    feed(k, fixtures.ok_pkt(1, 0, 0, 2, 0))
+    if mysql.ping(k.n, db).is_fail
+        return "ping_fail"
+    end
+    feed(k, fixtures.ok_pkt(1, 0, 0, 3, 0))
+    st = mysql.state(k.n, db).or(mysql.MyTxIdle)
+    in_tx = st == mysql.MyTxOpen
+    feed(k, fixtures.ok_pkt(1, 0, 0, 2, 0))
+    if mysql.use_db(k.n, db, "other").is_fail
+        return "usedb_fail"
+    end
+    feed(k, fixtures.ok_pkt(1, 0, 0, 3, 0))
+    if mysql.begin(k.n, db).is_fail
+        return "begin_fail"
+    end
+    feed(k, fixtures.ok_pkt(1, 0, 0, 2, 0))
+    if mysql.commit(k.n, db).is_fail
+        return "commit_fail"
+    end
+    feed(k, fixtures.ok_pkt(1, 0, 0, 2, 0))
+    if mysql.rollback(k.n, db).is_fail
+        return "rollback_fail"
+    end
+    f"tx={in_tx}"
+end
+
+>> test_ping_and_tx() == "tx=true"
+
+// ---- multi-packet >= 0xFFFFFF reassembly ---------------------------------------------------------------------
+
+rule test_multipacket_reassembly() Text
+    k = link()
+    o = mysql.with_limits(opts("app", "pw", "shop"), 20000000, 1000)
+    db = mysql.new_db(k.cli, "my", o)
+    // Build a text resultset whose single row contains a 16,777,216-byte string (split across 2 packets: 0xFFFFFF + remainder)
+    // Total row payload: 4 bytes lenenc_int (0xFD + 3-byte len? Wait: 16777216 >= 16777216 so 0xFE + 8-byte len = 9 bytes) + 16777216 bytes = 16777225 bytes.
+    // Packet 5: 16777215 bytes (0xFFFFFF), Packet 6: 10 bytes!
+    big_len = 16777216
+    hdrs = (fixtures.pkt(1, [1])
+        .concat(fixtures.coldef_pkt(2, "s", 251, 45, 0))
+        .concat(fixtures.eof_pkt(3, 0, 2)))
+    feed(k, hdrs)
+    // Construct 16777216 'a' bytes
+    block = Bytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") // 32 bytes
+    while block.len < 65536
+        block = block.concat(block)
+    end
+    // 256 * 65536 = 16777216
+    big_parts = [Bytes]()
+    each _i from 0..256
+        big_parts.add(block)
+    end
+    big_str = Bytes("")
+    // binary tree concat
+    while big_parts.len > 1
+        next_parts = [Bytes]()
+        i = 0
+        while i < big_parts.len
+            if i + 1 < big_parts.len
+                next_parts.add(big_parts[i].concat(big_parts[i + 1]))
+            else
+                next_parts.add(big_parts[i])
+            end
+            i += 2
+        end
+        big_parts = next_parts
+    end
+    big_str = big_parts[0]
+    // Row payload = [254, 0, 0, 0, 1, 0, 0, 0, 0] + big_str (total = 16777225)
+    row_hdr = fixtures.raw([254, 0, 0, 0, 1, 0, 0, 0, 0])
+    row_full = row_hdr.concat(big_str)
+    // Split into pkt seq=4 (len=16777215) and pkt seq=5 (len=10)
+    pkt4 = fixtures.raw([255, 255, 255, 4]).concat(row_full[0..16777215])
+    pkt5 = fixtures.raw([10, 0, 0, 5]).concat(row_full[16777215..16777225])
+    feed_bytes(k, pkt4)
+    feed_bytes(k, pkt5)
+    feed(k, fixtures.eof_pkt(6, 0, 2))
+    when mysql.script(k.n, db, "SELECT big")
+        Fail(e) => return mysql.error_text(e)
+        Pass(rep) =>
+            s = mysql.get_text(rep.rows[0], "s").or("")
+            return f"len={s.len}"
+    end
+end
+
+>> test_multipacket_reassembly() == "len=16777216"

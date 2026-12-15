@@ -1,0 +1,347 @@
+// typed_scalar_flow.hua (H3 step S7): the value out of `?` and `.or`, `each` over scalar lists, `when` binders.
+// Every answer is the same with the flag off and with HUA_TYPED=1.
+choice Shape
+    Dot(n Int)
+    Disc(r Float, solid Bool)
+    Pair(a Int, b Int)
+    Named(label Text, size Int)
+end
+
+rule half(n Int) Int fails Text
+    if n % 2 != 0
+        return Fail(f"odd {n}")
+    end
+    Pass(n div 2)
+end
+
+rule ratio(a Int, b Int) Float fails Text
+    if b == 0
+        return Fail("zero")
+    end
+    Pass(a / b)
+end
+
+rule positive(n Int) Bool fails Int
+    if n < 0
+        return Fail(n)
+    end
+    Pass(n > 10)
+end
+
+rule find(xs [Int], want Int) Int?
+    each i from 0..xs.len
+        if xs[i] == want
+            return Hold(i)
+        end
+    end
+    Absent
+end
+
+// `?` of an Int, a Float and a Bool result, raw in the arithmetic around it
+rule quarter(n Int) Int fails Text
+    a = half(n)?
+    b = half(a)?
+    Pass(a + b * 2)
+end
+
+>> quarter(8) == Pass(8)
+>> quarter(6).is_fail
+>> quarter(7).is_fail
+
+rule scaled(a Int, b Int) Float fails Text
+    r = ratio(a, b)?
+    Pass(r * 2.0 + 0.5)
+end
+
+>> scaled(3, 2) == Pass(3.5)
+>> scaled(3, 0).is_fail
+
+rule flag(n Int) Bool fails Int
+    p = positive(n)?
+    Pass(not p)
+end
+
+>> flag(20) == Pass(false)
+>> flag(3) == Pass(true)
+>> flag(-4) == Fail(-4)
+
+// `?` of an Option in a rule that returns an Option
+rule next_index(xs [Int], want Int) Int?
+    i = find(xs, want)?
+    Hold(i + 1)
+end
+
+>> next_index([5, 6, 7], 6) == Hold(2)
+>> next_index([5, 6, 7], 9) == Absent
+
+// `.ok_or(e)?`: the checker types the call as the payload
+rule need(xs [Int], want Int) Int fails Text
+    i = find(xs, want).ok_or("missing")?
+    Pass(i * 10)
+end
+
+>> need([5, 6, 7], 7) == Pass(20)
+>> need([5, 6, 7], 8) == Fail("missing")
+
+// `?` inside an operand beside other arithmetic
+rule mixed(n Int) Int fails Text
+    Pass(half(n)? + half(n + 2)? * 3)
+end
+
+>> mixed(4) == Pass(11)
+>> mixed(3).is_fail
+
+// `.or` with a literal, a name, an expression and a call as the default
+rule orlit(n Int) Int
+    half(n).or(0) + 1
+end
+
+rule orname(n Int, d Int) Int
+    half(n).or(d) * 2
+end
+
+rule orexpr(n Int, d Int) Int
+    half(n).or(d * 3 + 1)
+end
+
+rule orcall(n Int) Int
+    half(n).or(orlit(n + 1))
+end
+
+rule orfloat(a Int, b Int) Float
+    ratio(a, b).or(1)
+end
+
+rule orbool(n Int) Bool
+    positive(n).or(true)
+end
+
+rule oropt(xs [Int], want Int) Int
+    find(xs, want).or(-1) + 100
+end
+
+>> orlit(8) == 5
+>> orlit(7) == 1
+>> orname(8, 1) == 8
+>> orname(7, 9) == 18
+>> orexpr(7, 2) == 7
+>> orcall(7) == 5
+>> orfloat(1, 0) == 1.0
+>> orfloat(1, 4) == 0.25
+>> orbool(5) == false
+>> orbool(-5) == true
+>> oropt([1, 2], 2) == 101
+>> oropt([1, 2], 5) == 99
+
+// a raw local out of `.or`, used in a loop
+rule total(n Int) Int
+    t = 0
+    each i from 0..n
+        t += half(i).or(i * 10)
+    end
+    t
+end
+
+>> total(6) == 93
+
+// `each` over scalar lists
+rule sum_list(xs [Int]) Int
+    t = 0
+    each x from xs
+        t += x * x
+    end
+    t
+end
+
+rule mean_list(xs [Float]) Float
+    t = 0.0
+    each x from xs
+        t += x
+    end
+    t / xs.len
+end
+
+rule count_true(xs [Bool]) Int
+    n = 0
+    each b from xs
+        if b
+            n += 1
+        end
+    end
+    n
+end
+
+rule first_big(xs [Int], limit Int) Int
+    each x from xs
+        if x > limit
+            return x
+        end
+    end
+    -1
+end
+
+rule write_back(xs [Int]) [Int]
+    out = [Int]()
+    each x from xs
+        y = x + 1
+        out.add(y * 2)
+    end
+    out
+end
+
+rule nested(xs [Int], ys [Float]) Float
+    t = 0.0
+    each a from xs
+        each b from ys
+            t += b * a
+        end
+    end
+    t
+end
+
+>> sum_list([1, 2, 3]) == 14
+>> sum_list([Int]()) == 0
+>> mean_list([1.0, 2.0, 4.5]) == 2.5
+>> count_true([true, false, true]) == 2
+>> first_big([1, 5, 9], 4) == 5
+>> first_big([1, 2], 4) == -1
+>> write_back([1, 2]) == [4, 6]
+>> nested([1, 2], [0.5, 1.5]) == 6.0
+
+// the same name over lists of different types stays boxed
+rule split_names(xs [Int], ts [Text]) Text
+    t = 0
+    each x from xs
+        t += x
+    end
+    s = ""
+    each x from ts
+        s = s + x
+    end
+    f"{t}{s}"
+end
+
+>> split_names([1, 2], ["a", "b"]) == "3ab"
+
+// an item assigned inside the loop
+rule bump(xs [Int]) Int
+    t = 0
+    each x from xs
+        x = x + 100
+        t += x
+    end
+    t
+end
+
+>> bump([1, 2]) == 203
+
+// `when` binders: Pass, Fail, Hold, choice payloads
+rule show_half(n Int) Int
+    when half(n)
+        Pass(v) => v + 1
+        Fail(_) => -1
+    end
+end
+
+rule show_pos(n Int) Int
+    when positive(n)
+        Pass(big) =>
+            if big
+                return 1
+            end
+            0
+        Fail(code) => code * 2
+    end
+end
+
+rule show_found(xs [Int], want Int) Int
+    when find(xs, want)
+        Hold(i) => i * 100
+        Absent => -1
+    end
+end
+
+rule area(s Shape) Float
+    when s
+        Dot(n) => n * 1.0
+        Disc(r, solid) =>
+            if solid
+                return r * r * 3.0
+            end
+            r * 2.0
+        Pair(a, b) => a * b * 1.0
+        Named(_, size) => size * 0.5
+    end
+end
+
+rule weight(s Shape) Int
+    when s
+        Dot(n) => n
+        Disc(_, solid) =>
+            if solid
+                return 10
+            end
+            1
+        Pair(a, b) => a + b
+        Named(label, size) => label.len + size
+    end
+end
+
+>> show_half(8) == 5
+>> show_half(7) == -1
+>> show_pos(20) == 1
+>> show_pos(3) == 0
+>> show_pos(-6) == -12
+>> show_found([4, 5], 5) == 100
+>> show_found([4, 5], 9) == -1
+>> area(Dot(3)) == 3.0
+>> area(Disc(2.0, true)) == 12.0
+>> area(Disc(2.0, false)) == 4.0
+>> area(Pair(2, 5)) == 10.0
+>> area(Named("x", 5)) == 2.5
+>> weight(Dot(3)) == 3
+>> weight(Disc(1.0, true)) == 10
+>> weight(Disc(1.0, false)) == 1
+>> weight(Pair(2, 5)) == 7
+>> weight(Named("abc", 5)) == 8
+
+// a binder name reused with the same type in two arms and a binder assigned in its arm
+rule twice_bound(s Shape) Int
+    when s
+        Dot(n) => n + 1
+        Pair(n, _) =>
+            n = n * 2
+            n
+        _ => 0
+    end
+end
+
+>> twice_bound(Dot(4)) == 5
+>> twice_bound(Pair(4, 1)) == 8
+>> twice_bound(Named("a", 1)) == 0
+
+// json cases bind the value itself
+rule jnum(v json.Value) Float
+    when v
+        json.Int(n) => n * 1.0
+        json.Float(x) => x
+        json.Bool(b) =>
+            if b
+                return 1.0
+            end
+            0.0
+        _ => -1.0
+    end
+end
+
+rule main(sys)
+    out = sys.out
+    out.print(quarter(8))
+    out.print(scaled(3, 2))
+    out.print(total(6))
+    out.print(area(Disc(1.5, true)))
+    out.print(jnum(json.Int(3)))
+    out.print(jnum(json.Float(2.5)))
+    out.print(jnum(json.Bool(true)))
+    out.print(jnum(json.Null))
+end

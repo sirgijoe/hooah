@@ -1,0 +1,16 @@
+use textdiff
+
+rule patch_demo() Text fails textdiff.Error
+    a = "alpha\nbeta\ngamma\n"
+    b = "alpha\nBETA\ngamma\ndelta\n"
+    p = textdiff.unified("old.txt", "new.txt", a, b, 1)?
+    textdiff.apply(a, p)
+end
+
+>> patch_demo() == Pass("alpha\nBETA\ngamma\ndelta\n")
+
+rule main(sys) fails Text
+    res = patch_demo().or_err("diff failed")?
+    sys.print(res)
+    Pass(Nothing)
+end

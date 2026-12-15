@@ -1,0 +1,513 @@
+// totp: pure-Hooah HOTP (RFC 4226), TOTP (RFC 6238), Base32 (RFC 4648), and otpauth:// URIs.
+// Supports SHA1, SHA256, and SHA512, 6..8 digits, configurable period and verification window,
+// constant-time code comparison, and caller-supplied Unix timestamps (never reads the system clock).
+
+choice Alg
+    OtpSha1
+    OtpSha256
+    OtpSha512
+end
+
+choice Error
+    OtpBadBase32(why Text)
+    OtpBadUri(why Text)
+    OtpMisuse(why Text)
+end
+
+data Options
+    alg Alg
+    digits Int
+    period Int
+    window Int
+end
+
+data UriInfo
+    kind Text
+    label Text
+    issuer Text
+    secret Bytes
+    alg Alg
+    digits Int
+    period Int
+    counter Int
+end
+
+NIB_AND = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 2, 2, 0, 0, 2, 2, 0, 0, 2, 2, 0, 0, 2, 2, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 0, 0, 0, 4, 4, 4, 4, 0, 0, 0, 0, 4, 4, 4, 4, 0, 1, 0, 1, 4, 5, 4, 5, 0, 1, 0, 1, 4, 5, 4, 5, 0, 0, 2, 2, 4, 4, 6, 6, 0, 0, 2, 2, 4, 4, 6, 6, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 8, 8, 8, 8, 8, 0, 1, 0, 1, 0, 1, 0, 1, 8, 9, 8, 9, 8, 9, 8, 9, 0, 0, 2, 2, 0, 0, 2, 2, 8, 8, 10, 10, 8, 8, 10, 10, 0, 1, 2, 3, 0, 1, 2, 3, 8, 9, 10, 11, 8, 9, 10, 11, 0, 0, 0, 0, 4, 4, 4, 4, 8, 8, 8, 8, 12, 12, 12, 12, 0, 1, 0, 1, 4, 5, 4, 5, 8, 9, 8, 9, 12, 13, 12, 13, 0, 0, 2, 2, 4, 4, 6, 6, 8, 8, 10, 10, 12, 12, 14, 14, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+B32_ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+HEX = "0123456789ABCDEF"
+
+// ---- options -------------------------------------------------------------------------------------------------
+
+>> options().alg == OtpSha1
+>> options().digits == 6
+>> options().period == 30
+>> options().window == 1
+rule options() Options
+    Options(OtpSha1, 6, 30, 1)
+end
+
+rule with_alg(o Options, alg Alg) Options
+    Options(alg, o.digits, o.period, o.window)
+end
+
+rule with_digits(o Options, digits Int) Options
+    Options(o.alg, digits, o.period, o.window)
+end
+
+rule with_period(o Options, period Int) Options
+    Options(o.alg, o.digits, period, o.window)
+end
+
+rule with_window(o Options, window Int) Options
+    Options(o.alg, o.digits, o.period, window)
+end
+
+// ---- bit helpers, HMAC & constant-time compare ---------------------------------------------------------------
+
+rule _and8(a Int, b Int) Int
+    NIB_AND[(a div 16) * 16 + b div 16] * 16 + NIB_AND[(a % 16) * 16 + b % 16]
+end
+
+rule _xor8(a Int, b Int) Int
+    a + b - 2 * _and8(a, b)
+end
+
+rule _const_eq(a Text, b Text) Bool
+    ba = Bytes(a)
+    bb = Bytes(b)
+    diff = 0
+    if ba.len != bb.len
+        diff = 1
+    end
+    n = ba.len
+    if bb.len < n
+        n = bb.len
+    end
+    each i from 0..n
+        diff += _xor8(ba[i], bb[i])
+    end
+    diff == 0
+end
+
+rule _hmac_1(key Bytes, msg Bytes) Bytes
+    k = key
+    if k.len > 64
+        k = hash.sha1_raw(k)
+    end
+    kl = k.to_list
+    while kl.len < 64
+        kl.add(0)
+    end
+    ipad = [Int]()
+    opad = [Int]()
+    each b from kl
+        ipad.add(_xor8(b, 54))
+        opad.add(_xor8(b, 92))
+    end
+    inner = hash.sha1_raw(Bytes(ipad).or(Bytes("")).concat(msg))
+    hash.sha1_raw(Bytes(opad).or(Bytes("")).concat(inner))
+end
+
+rule _hmac_512(key Bytes, msg Bytes) Bytes
+    k = key
+    if k.len > 128
+        k = hash.sha512_raw(k)
+    end
+    kl = k.to_list
+    while kl.len < 128
+        kl.add(0)
+    end
+    ipad = [Int]()
+    opad = [Int]()
+    each b from kl
+        ipad.add(_xor8(b, 54))
+        opad.add(_xor8(b, 92))
+    end
+    inner = hash.sha512_raw(Bytes(ipad).or(Bytes("")).concat(msg))
+    hash.sha512_raw(Bytes(opad).or(Bytes("")).concat(inner))
+end
+
+rule _hmac(alg Alg, key Bytes, msg Bytes) Bytes
+    when alg
+        OtpSha1 => _hmac_1(key, msg)
+        OtpSha256 => hash.hmac_sha256_raw(key, msg)
+        OtpSha512 => _hmac_512(key, msg)
+    end
+end
+
+// ---- Base32 (RFC 4648) ---------------------------------------------------------------------------------------
+
+// Encode bytes as Base32 (RFC 4648), optionally padded with '='.
+>> base32_encode(Bytes("foobar"), true) == "MZXW6YTBOI======"
+>> base32_encode(Bytes("foobar"), false) == "MZXW6YTBOI"
+>> base32_encode(Bytes(""), true) == ""
+rule base32_encode(b Bytes, pad Bool) Text
+    if b.len == 0
+        return ""
+    end
+    out = [Text]()
+    buf = 0
+    bits = 0
+    each i from 0..b.len
+        buf = buf * 256 + b[i]
+        bits += 8
+        while bits >= 5
+            bits -= 5
+            sh = 1
+            each _k from 0..bits
+                sh = sh * 2
+            end
+            idx = (buf div sh) % 32
+            buf = buf % sh
+            out.add(B32_ALPHA[idx..idx + 1])
+        end
+    end
+    if bits > 0
+        sh = 1
+        each _k from 0..(5 - bits)
+            sh = sh * 2
+        end
+        idx = (buf * sh) % 32
+        out.add(B32_ALPHA[idx..idx + 1])
+    end
+    if pad
+        while out.len % 8 != 0
+            out.add("=")
+        end
+    end
+    out.join("")
+end
+
+// Decode Base32 (RFC 4648): case-insensitive, ignores spaces, supports padded and unpadded input.
+>> base32_decode("MZXW6YTBOI======") == Pass(Bytes("foobar"))
+>> base32_decode("mzxw 6ytb oi") == Pass(Bytes("foobar"))
+>> base32_decode("").is_pass
+>> base32_decode("1").is_fail
+rule base32_decode(s Text) Bytes fails Error
+    clean = s.replace(" ", "").upper
+    if clean == ""
+        return Pass(Bytes(""))
+    end
+    saw_pad = false
+    pad_cnt = 0
+    vals = [Int]()
+    each i from 0..clean.len
+        ch = clean[i..i + 1]
+        if ch == "="
+            saw_pad = true
+            pad_cnt += 1
+        else
+            if saw_pad
+                return Fail(OtpBadBase32("non-padding character after `=`"))
+            end
+            idx = B32_ALPHA.index_of(ch).ok_or(OtpBadBase32(f"invalid Base32 character `{ch}`"))?
+            vals.add(idx)
+        end
+    end
+    if saw_pad and clean.len % 8 != 0
+        return Fail(OtpBadBase32("padded Base32 length must be a multiple of 8"))
+    end
+    if pad_cnt > 6
+        return Fail(OtpBadBase32("too many `=` padding characters"))
+    end
+    rem = vals.len % 8
+    if rem == 1 or rem == 3 or rem == 6
+        return Fail(OtpBadBase32("invalid Base32 quantum length"))
+    end
+    out = [Int]()
+    buf = 0
+    bits = 0
+    each v from vals
+        buf = buf * 32 + v
+        bits += 5
+        if bits >= 8
+            bits -= 8
+            sh = 1
+            each _k from 0..bits
+                sh = sh * 2
+            end
+            out.add((buf div sh) % 256)
+            buf = buf % sh
+        end
+    end
+    Pass(Bytes(out).or(Bytes("")))
+end
+
+// ---- HOTP & TOTP ---------------------------------------------------------------------------------------------
+
+rule _be64(n Int) Bytes
+    xs = [Int]()
+    v = n
+    each _i from 0..8
+        xs.add(v % 256)
+        v = v div 256
+    end
+    rev = [Int]()
+    each i from 0..8
+        rev.add(xs[7 - i])
+    end
+    Bytes(rev).or(Bytes(""))
+end
+
+rule _validate_params(secret Bytes, digits Int, period Int, window Int) Nothing fails Error
+    if secret.len == 0
+        return Fail(OtpMisuse("secret cannot be empty"))
+    end
+    if digits < 6 or digits > 8
+        return Fail(OtpMisuse(f"digits must be 6..8, got {digits}"))
+    end
+    if period <= 0 or period > 86400
+        return Fail(OtpMisuse(f"period must be 1..86400 seconds, got {period}"))
+    end
+    if window < 0 or window > 100
+        return Fail(OtpMisuse(f"window must be 0..100, got {window}"))
+    end
+    Pass(Nothing)
+end
+
+// Compute HOTP (RFC 4226) code for `counter >= 0`, `digits` in 6..8.
+rule hotp(secret Bytes, counter Int, digits Int, alg Alg) Text fails Error
+    _validate_params(secret, digits, 30, 0)?
+    if counter < 0
+        return Fail(OtpMisuse("counter cannot be negative"))
+    end
+    mac = _hmac(alg, secret, _be64(counter))
+    off = mac[mac.len - 1] % 16
+    b0 = mac[off] % 128
+    b1 = mac[off + 1]
+    b2 = mac[off + 2]
+    b3 = mac[off + 3]
+    code_num = b0 * 16777216 + b1 * 65536 + b2 * 256 + b3
+    mod = 1
+    each _i from 0..digits
+        mod = mod * 10
+    end
+    val = code_num % mod
+    s = Text(val)
+    while s.len < digits
+        s = "0" + s
+    end
+    Pass(s)
+end
+
+// Compute TOTP (RFC 6238) code for caller-supplied Unix timestamp `now_sec`.
+rule totp(secret Bytes, now_sec Int, o Options) Text fails Error
+    _validate_params(secret, o.digits, o.period, o.window)?
+    if now_sec < 0
+        return Fail(OtpMisuse("now_sec cannot be negative"))
+    end
+    step = now_sec div o.period
+    hotp(secret, step, o.digits, o.alg)
+end
+
+// Verify an HOTP code across `counter..counter+window` in constant time. Returns matched counter or Absent.
+rule verify_hotp(secret Bytes, code Text, counter Int, window Int, digits Int, alg Alg) Int? fails Error
+    _validate_params(secret, digits, 30, window)?
+    if counter < 0
+        return Fail(OtpMisuse("counter cannot be negative"))
+    end
+    matched = -1
+    each delta from 0..window + 1
+        cand = hotp(secret, counter + delta, digits, alg)?
+        if _const_eq(cand, code) and matched < 0
+            matched = counter + delta
+        end
+    end
+    if matched >= 0
+        return Pass(Hold(matched))
+    end
+    Pass(Absent)
+end
+
+// Verify a TOTP code across `step - window .. step + window` in constant time.
+rule verify_totp(secret Bytes, code Text, now_sec Int, o Options) Bool fails Error
+    _validate_params(secret, o.digits, o.period, o.window)?
+    if now_sec < 0
+        return Fail(OtpMisuse("now_sec cannot be negative"))
+    end
+    step = now_sec div o.period
+    ok = false
+    delta = -o.window
+    while delta <= o.window
+        c = step + delta
+        if c >= 0
+            cand = hotp(secret, c, o.digits, o.alg)?
+            if _const_eq(cand, code)
+                ok = true
+            end
+        end
+        delta += 1
+    end
+    Pass(ok)
+end
+
+// ---- otpauth:// URI build & parse ----------------------------------------------------------------------------
+
+rule _alg_str(a Alg) Text
+    when a
+        OtpSha1 => "SHA1"
+        OtpSha256 => "SHA256"
+        OtpSha512 => "SHA512"
+    end
+end
+
+rule _parse_alg(s Text) Alg fails Error
+    u = s.upper
+    if u == "SHA1"
+        return Pass(OtpSha1)
+    end
+    if u == "SHA256"
+        return Pass(OtpSha256)
+    end
+    if u == "SHA512"
+        return Pass(OtpSha512)
+    end
+    Fail(OtpBadUri(f"unsupported algorithm `{s}`"))
+end
+
+rule _pct_encode(s Text) Text
+    bs = Bytes(s)
+    out = [Text]()
+    each i from 0..bs.len
+        c = bs[i]
+        is_unres = (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 45 or c == 95 or c == 46 or c == 126
+        if is_unres
+            out.add(Bytes([c]).or(Bytes("")).as_text.or(""))
+        else
+            hi = HEX[c div 16..c div 16 + 1]
+            lo = HEX[c % 16..c % 16 + 1]
+            out.add("%" + hi + lo)
+        end
+    end
+    out.join("")
+end
+
+rule _pct_decode(s Text) Text fails Error
+    out = [Int]()
+    i = 0
+    while i < s.len
+        ch = s[i..i + 1]
+        if ch == "%"
+            if i + 3 > s.len
+                return Fail(OtpBadUri("truncated percent-escape in URI"))
+            end
+            hi = HEX.index_of(s[i + 1..i + 2].upper).ok_or(OtpBadUri("invalid hex in percent-escape"))?
+            lo = HEX.index_of(s[i + 2..i + 3].upper).ok_or(OtpBadUri("invalid hex in percent-escape"))?
+            out.add(hi * 16 + lo)
+            i += 3
+        else
+            b = Bytes(ch)
+            each j from 0..b.len
+                out.add(b[j])
+            end
+            i += 1
+        end
+    end
+    Bytes(out).or(Bytes("")).as_text.ok_or(OtpBadUri("decoded URI component is not valid UTF-8"))
+end
+
+rule build_uri(info UriInfo) Text fails Error
+    if info.kind != "totp" and info.kind != "hotp"
+        return Fail(OtpBadUri(f"URI kind must be `totp` or `hotp`, got `{info.kind}`"))
+    end
+    _validate_params(info.secret, info.digits, info.period, 0)?
+    if info.kind == "hotp" and info.counter < 0
+        return Fail(OtpMisuse("counter cannot be negative"))
+    end
+    lbl = _pct_encode(info.label)
+    if info.issuer != ""
+        lbl = f"{_pct_encode(info.issuer)}:{lbl}"
+    end
+    params = [
+        f"secret={base32_encode(info.secret, false)}",
+        f"algorithm={_alg_str(info.alg)}",
+        f"digits={info.digits}"
+    ]
+    if info.issuer != ""
+        params.add(f"issuer={_pct_encode(info.issuer)}")
+    end
+    if info.kind == "totp"
+        params.add(f"period={info.period}")
+    else
+        params.add(f"counter={info.counter}")
+    end
+    Pass(f"otpauth://{info.kind}/{lbl}?{params.join("&")}")
+end
+
+rule parse_uri(uri Text) UriInfo fails Error
+    if not uri.starts_with("otpauth://")
+        return Fail(OtpBadUri("URI must start with `otpauth://`"))
+    end
+    rest = uri[10..uri.len]
+    q_idx = rest.index_of("?").ok_or(OtpBadUri("URI missing `?` query string"))?
+    head = rest[0..q_idx]
+    query = rest[q_idx + 1..rest.len]
+    sl_idx = head.index_of("/").ok_or(OtpBadUri("URI missing `/` after type"))?
+    kind = head[0..sl_idx]
+    if kind != "totp" and kind != "hotp"
+        return Fail(OtpBadUri(f"unsupported otpauth type `{kind}`"))
+    end
+    raw_label = _pct_decode(head[sl_idx + 1..head.len])?
+    label = raw_label
+    issuer = ""
+    c_idx = raw_label.index_of(":")
+    when c_idx
+        Hold(ci) =>
+            issuer = raw_label[0..ci]
+            label = raw_label[ci + 1..raw_label.len]
+        Absent => _ = 0
+    end
+
+    secret_b32 = ""
+    alg = OtpSha1
+    digits = 6
+    period = 30
+    counter = 0
+    saw_counter = false
+
+    each pair from query.split("&")
+        if pair == ""
+            continue
+        end
+        eq = pair.index_of("=").ok_or(OtpBadUri(f"malformed query parameter `{pair}`"))?
+        k = pair[0..eq].lower
+        v = _pct_decode(pair[eq + 1..pair.len])?
+        if k == "secret"
+            secret_b32 = v
+        else if k == "issuer"
+            issuer = v
+        else if k == "algorithm"
+            alg = _parse_alg(v)?
+        else if k == "digits"
+            digits = Int(v).ok_or(OtpBadUri(f"invalid digits `{v}`"))?
+        else if k == "period"
+            period = Int(v).ok_or(OtpBadUri(f"invalid period `{v}`"))?
+        else if k == "counter"
+            counter = Int(v).ok_or(OtpBadUri(f"invalid counter `{v}`"))?
+            saw_counter = true
+        end
+    end
+    if secret_b32 == ""
+        return Fail(OtpBadUri("URI missing `secret` parameter"))
+    end
+    if kind == "hotp" and not saw_counter
+        return Fail(OtpBadUri("HOTP URI missing `counter` parameter"))
+    end
+    secret = base32_decode(secret_b32)?
+    _validate_params(secret, digits, period, 0)?
+    if counter < 0
+        return Fail(OtpBadUri("counter cannot be negative"))
+    end
+    Pass(UriInfo(kind, label, issuer, secret, alg, digits, period, counter))
+end
+
+>> error_text(OtpBadBase32("x")) == "bad base32: x"
+>> error_text(OtpBadUri("x")) == "bad uri: x"
+>> error_text(OtpMisuse("x")) == "misuse: x"
+rule error_text(e Error) Text
+    when e
+        OtpBadBase32(w) => f"bad base32: {w}"
+        OtpBadUri(w) => f"bad uri: {w}"
+        OtpMisuse(w) => f"misuse: {w}"
+    end
+end

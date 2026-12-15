@@ -1,0 +1,45 @@
+// Malformed, out-of-range, and impossible cron expressions.
+use cron
+
+rule probe_parse(expr Text) Text
+    when cron.parse(expr)
+        Pass(s) => "ok"
+        Fail(e) => cron.error_text(e)
+    end
+end
+
+>> probe_parse("") == "syntax: expected 5 cron fields, got 0"
+>> probe_parse("* * *") == "syntax: expected 5 cron fields, got 3"
+>> probe_parse("* * * * * *") == "syntax: expected 5 cron fields, got 6"
+>> probe_parse("@bogus") == "syntax: unknown cron alias `@bogus`"
+>> probe_parse("60 * * * *") == "out of range: value 60 outside 0..59"
+>> probe_parse("* 24 * * *") == "out of range: value 24 outside 0..23"
+>> probe_parse("* * 0 * *") == "out of range: value 0 outside 1..31"
+>> probe_parse("* * * 13 *") == "out of range: value 13 outside 1..12"
+>> probe_parse("* * * * 8") == "out of range: value 8 outside 0..7"
+>> probe_parse("*/0 * * * *") == "out of range: step must be positive, got 0"
+>> probe_parse("10-5 * * * *") == "out of range: range start 10 exceeds end 5"
+>> probe_parse("abc * * * *") == "syntax: invalid token `abc` in cron field"
+>> probe_parse("1,,2 * * * *") == "syntax: empty list item in `1,,2`"
+
+// Impossible date: Feb 31
+rule probe_impossible() Text
+    s = cron.parse("0 0 31 2 *").or(cron.Schedule("", [], [], [], [], [], true, true))
+    when cron.next(s, 1700000000)
+        Pass(_) => "ok"
+        Fail(e) => cron.error_text(e)
+    end
+end
+
+>> probe_impossible() == "no match: no matching date found within 10 years for `0 0 31 2 *`"
+
+// Invalid next_n count
+rule probe_bad_n() Text
+    s = cron.parse("@daily").or(cron.Schedule("", [], [], [], [], [], true, true))
+    when cron.next_n(s, 0, 0)
+        Pass(_) => "ok"
+        Fail(e) => cron.error_text(e)
+    end
+end
+
+>> probe_bad_n() == "misuse: next_n count must be 1..10000"

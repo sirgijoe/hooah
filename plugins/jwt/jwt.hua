@@ -1,0 +1,321 @@
+// jwt: pure-Hooah JSON Web Token (RFC 7515 / RFC 7519) signing and verification.
+// Supports HS256, HS384, and HS512, constant-time signature verification, strict `alg: none` rejection,
+// and `exp`, `nbf`, `iat`, `iss`, `aud` validation against a caller-supplied timestamp (never reads system clock).
+use jwt_hmac
+
+// ---- types ---------------------------------------------------------------------------------------------------
+
+choice Alg
+    JwtHS256
+    JwtHS384
+    JwtHS512
+end
+
+choice Error
+    JwtMalformed(why Text)
+    JwtBadHeader(why Text)
+    JwtBadSig(why Text)
+    JwtExpired(why Text)
+    JwtNotYet(why Text)
+    JwtBadClaim(why Text)
+    JwtMisuse(why Text)
+end
+
+data Options
+    allowed [Alg]
+    issuer Text?
+    audience Text?
+    leeway_sec Int
+    require_exp Bool
+end
+
+data Token
+    header json.Value
+    claims json.Value
+    alg Alg
+end
+
+// ---- options -------------------------------------------------------------------------------------------------
+
+>> options().allowed == [JwtHS256]
+>> options().leeway_sec == 0
+>> not options().require_exp
+rule options() Options
+    Options([JwtHS256], Absent, Absent, 0, false)
+end
+
+>> with_algs(options(), [JwtHS256, JwtHS512]).allowed.len == 2
+rule with_algs(o Options, allowed [Alg]) Options
+    Options(allowed, o.issuer, o.audience, o.leeway_sec, o.require_exp)
+end
+
+>> with_issuer(options(), "https://auth.example").issuer == Hold("https://auth.example")
+rule with_issuer(o Options, iss Text) Options
+    Options(o.allowed, Hold(iss), o.audience, o.leeway_sec, o.require_exp)
+end
+
+>> with_audience(options(), "api").audience == Hold("api")
+rule with_audience(o Options, aud Text) Options
+    Options(o.allowed, o.issuer, Hold(aud), o.leeway_sec, o.require_exp)
+end
+
+>> with_leeway(options(), 30).leeway_sec == 30
+rule with_leeway(o Options, seconds Int) Options
+    Options(o.allowed, o.issuer, o.audience, seconds, o.require_exp)
+end
+
+>> require_exp(options()).require_exp
+rule require_exp(o Options) Options
+    Options(o.allowed, o.issuer, o.audience, o.leeway_sec, true)
+end
+
+// ---- algorithms & signing ------------------------------------------------------------------------------------
+
+>> alg_name(JwtHS256) == "HS256"
+>> alg_name(JwtHS384) == "HS384"
+>> alg_name(JwtHS512) == "HS512"
+rule alg_name(a Alg) Text
+    when a
+        JwtHS256 => "HS256"
+        JwtHS384 => "HS384"
+        JwtHS512 => "HS512"
+    end
+end
+
+rule _parse_alg(name Text) Alg fails Error
+    if name == "none" or name == "NONE" or name == "None"
+        return Fail(JwtBadHeader("alg `none` is rejected"))
+    end
+    if name == "HS256"
+        return Pass(JwtHS256)
+    end
+    if name == "HS384"
+        return Pass(JwtHS384)
+    end
+    if name == "HS512"
+        return Pass(JwtHS512)
+    end
+    Fail(JwtBadHeader(f"unsupported JWT algorithm `{name}`"))
+end
+
+rule _sign(a Alg, secret Bytes, signing_input Bytes) Bytes
+    when a
+        JwtHS256 => hash.hmac_sha256_raw(secret, signing_input)
+        JwtHS384 => jwt_hmac.hmac_sha384_raw(secret, signing_input)
+        JwtHS512 => jwt_hmac.hmac_sha512_raw(secret, signing_input)
+    end
+end
+
+// Encode a JWT with standard header `{"alg": ..., "typ": "JWT"}`.
+rule encode(alg Alg, claims json.Value, secret Bytes) Text fails Error
+    hdr = json.Map({"alg": json.Text(alg_name(alg)), "typ": json.Text("JWT")})
+    _encode_json(alg, hdr, claims, secret)
+end
+
+// Encode a JWT with custom header fields (overrides `alg` with `alg_name(alg)`).
+rule encode_with_header(alg Alg, header {Text: json.Value}, claims json.Value, secret Bytes) Text fails Error
+    m = header
+    m["alg"] = json.Text(alg_name(alg))
+    if not ("typ" in m)
+        m["typ"] = json.Text("JWT")
+    end
+    _encode_json(alg, json.Map(m), claims, secret)
+end
+
+rule _encode_json(alg Alg, hdr json.Value, claims json.Value, secret Bytes) Text fails Error
+    when claims
+        json.Map(_) => _ = 0
+        _ => return Fail(JwtMisuse("JWT claims must be a JSON object"))
+    end
+    h_b64 = jwt_hmac.base64url_encode(Bytes(json.emit(hdr)))
+    c_b64 = jwt_hmac.base64url_encode(Bytes(json.emit(claims)))
+    signing_input = f"{h_b64}.{c_b64}"
+    sig = _sign(alg, secret, Bytes(signing_input))
+    s_b64 = jwt_hmac.base64url_encode(sig)
+    Pass(f"{signing_input}.{s_b64}")
+end
+
+// ---- decoding & verification ---------------------------------------------------------------------------------
+
+data Parts
+    header json.Value
+    claims json.Value
+    alg Alg
+    signing_input Text
+    sig Bytes
+end
+
+rule _parse_parts(token Text) Parts fails Error
+    segs = token.split(".")
+    if segs.len != 3
+        return Fail(JwtMalformed("JWT must have 3 dot-separated segments"))
+    end
+    h_raw = jwt_hmac.base64url_decode(segs[0]).ok_or(JwtMalformed("invalid base64url in JWT header"))?
+    c_raw = jwt_hmac.base64url_decode(segs[1]).ok_or(JwtMalformed("invalid base64url in JWT claims"))?
+    s_raw = jwt_hmac.base64url_decode(segs[2]).ok_or(JwtMalformed("invalid base64url in JWT signature"))?
+    h_txt = h_raw.as_text.ok_or(JwtMalformed("JWT header is not valid UTF-8"))?
+    c_txt = c_raw.as_text.ok_or(JwtMalformed("JWT claims are not valid UTF-8"))?
+    hdr = json.parse(h_txt).or_err("invalid JSON in JWT header")
+    h_val = json.Null
+    when hdr
+        Fail(msg) => return Fail(JwtMalformed(msg))
+        Pass(v) => h_val = v
+    end
+    clm = json.parse(c_txt).or_err("invalid JSON in JWT claims")
+    c_val = json.Null
+    when clm
+        Fail(msg) => return Fail(JwtMalformed(msg))
+        Pass(v) => c_val = v
+    end
+    when h_val
+        json.Map(_) => _ = 0
+        _ => return Fail(JwtBadHeader("JWT header must be a JSON object"))
+    end
+    when c_val
+        json.Map(_) => _ = 0
+        _ => return Fail(JwtMalformed("JWT claims must be a JSON object"))
+    end
+    alg_v = h_val.get("alg").ok_or(JwtBadHeader("JWT header missing `alg`"))?
+    alg_str = alg_v.as_text.ok_or(JwtBadHeader("JWT header `alg` must be a string"))?
+    alg = _parse_alg(alg_str)?
+    Pass(Parts(h_val, c_val, alg, f"{segs[0]}.{segs[1]}", s_raw))
+end
+
+// Parse header and claims without verifying the signature (still rejects `alg: none` and unknown `alg`).
+rule decode_unverified(token Text) Token fails Error
+    p = _parse_parts(token)?
+    Pass(Token(p.header, p.claims, p.alg))
+end
+
+rule _num_claim(claims json.Value, key Text) Int? fails Error
+    when claims.get(key)
+        Absent => Pass(Absent)
+        Hold(v) =>
+            when v
+                json.Int(n) => Pass(Hold(n))
+                json.Float(x) => Pass(Hold(x.floor))
+                _ => Fail(JwtBadClaim(f"claim `{key}` must be a number"))
+            end
+    end
+end
+
+rule _check_aud(claims json.Value, expected Text) Nothing fails Error
+    when claims.get("aud")
+        Absent => Fail(JwtBadClaim("missing `aud` claim"))
+        Hold(v) =>
+            when v
+                json.Text(s) =>
+                    if s == expected
+                        return Pass(Nothing)
+                    end
+                    return Fail(JwtBadClaim("`aud` claim does not match"))
+                json.List(xs) =>
+                    each item from xs
+                        when item
+                            json.Text(s) =>
+                                if s == expected
+                                    return Pass(Nothing)
+                                end
+                            _ => _ = 0
+                        end
+                    end
+                    return Fail(JwtBadClaim("`aud` claim does not match"))
+                _ => Fail(JwtBadClaim("`aud` claim must be a string or array of strings"))
+            end
+    end
+end
+
+// Verify signature (constant-time), allowed algorithm, and registered claims against `now_sec`.
+rule verify(token Text, secret Bytes, now_sec Int, o Options) Token fails Error
+    if o.allowed.len == 0
+        return Fail(JwtMisuse("Options.allowed must contain at least one algorithm"))
+    end
+    if o.leeway_sec < 0
+        return Fail(JwtMisuse("Options.leeway_sec cannot be negative"))
+    end
+    p = _parse_parts(token)?
+    if not (p.alg in o.allowed)
+        return Fail(JwtBadHeader(f"algorithm `{alg_name(p.alg)}` is not in allowed list"))
+    end
+    expected_sig = _sign(p.alg, secret, Bytes(p.signing_input))
+    if not jwt_hmac.const_eq(expected_sig, p.sig)
+        return Fail(JwtBadSig("JWT signature verification failed"))
+    end
+    exp_opt = _num_claim(p.claims, "exp")?
+    when exp_opt
+        Absent =>
+            if o.require_exp
+                return Fail(JwtBadClaim("missing required `exp` claim"))
+            end
+        Hold(exp) =>
+            if exp <= now_sec - o.leeway_sec
+                return Fail(JwtExpired("JWT has expired"))
+            end
+    end
+    nbf_opt = _num_claim(p.claims, "nbf")?
+    when nbf_opt
+        Absent => _ = 0
+        Hold(nbf) =>
+            if nbf > now_sec + o.leeway_sec
+                return Fail(JwtNotYet("JWT is not valid yet (`nbf`)"))
+            end
+    end
+    iat_opt = _num_claim(p.claims, "iat")?
+    when iat_opt
+        Absent => _ = 0
+        Hold(iat) =>
+            if iat > now_sec + o.leeway_sec
+                return Fail(JwtNotYet("JWT `iat` is in the future"))
+            end
+    end
+    when o.issuer
+        Absent => _ = 0
+        Hold(want_iss) =>
+            iss_v = p.claims.get("iss").ok_or(JwtBadClaim("missing `iss` claim"))?
+            got_iss = iss_v.as_text.ok_or(JwtBadClaim("`iss` claim must be a string"))?
+            if got_iss != want_iss
+                return Fail(JwtBadClaim("`iss` claim does not match"))
+            end
+    end
+    when o.audience
+        Absent => _ = 0
+        Hold(want_aud) => _check_aud(p.claims, want_aud)?
+    end
+    Pass(Token(p.header, p.claims, p.alg))
+end
+
+// ---- claim helpers & errors ----------------------------------------------------------------------------------
+
+rule claim_text(t Token, key Text) Text?
+    v = t.claims.get(key)?
+    v.as_text
+end
+
+rule claim_int(t Token, key Text) Int?
+    v = t.claims.get(key)?
+    v.as_int
+end
+
+rule claim_bool(t Token, key Text) Bool?
+    v = t.claims.get(key)?
+    v.as_bool
+end
+
+>> error_text(JwtMalformed("bad")) == "malformed: bad"
+>> error_text(JwtBadHeader("none")) == "bad header: none"
+>> error_text(JwtBadSig("sig")) == "bad signature: sig"
+>> error_text(JwtExpired("old")) == "expired: old"
+>> error_text(JwtNotYet("early")) == "not yet valid: early"
+>> error_text(JwtBadClaim("iss")) == "bad claim: iss"
+>> error_text(JwtMisuse("empty")) == "misuse: empty"
+rule error_text(e Error) Text
+    when e
+        JwtMalformed(w) => f"malformed: {w}"
+        JwtBadHeader(w) => f"bad header: {w}"
+        JwtBadSig(w) => f"bad signature: {w}"
+        JwtExpired(w) => f"expired: {w}"
+        JwtNotYet(w) => f"not yet valid: {w}"
+        JwtBadClaim(w) => f"bad claim: {w}"
+        JwtMisuse(w) => f"misuse: {w}"
+    end
+end

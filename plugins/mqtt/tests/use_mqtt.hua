@@ -1,0 +1,42 @@
+// Example program using `mqtt` over `net.fake()`.
+use mqtt
+use fixtures
+
+rule session() Text
+    n = net.fake()
+    l = n.listen("mq:1883").or(0)
+    c = n.connect("mq:1883", 0).or(0)
+    s = n.accept(l, 0).or(0)
+    _ = n.write(s, fixtures.raw(fixtures.CONNACK_OK))
+    o = mqtt.with_tls(mqtt.options("demo"), mqtt.MqTlsOff)
+    when mqtt.attach(n, rand.fake(1), c, "mq", o)
+        Fail(e) => return mqtt.error_text(e)
+        Pass(cl) =>
+            _ = mqtt.publish(n, cl, "demo/hi", Bytes("world"), 0, false)
+            _ = n.write(s, fixtures.raw(fixtures.publish_qos0("demo/hi", "world", false)))
+            when mqtt.recv(n, cl)
+                Fail(e2) => return mqtt.error_text(e2)
+                Pass(msg) =>
+                    mqtt.disconnect(n, cl)
+                    return f"{msg.topic}={msg.payload.as_text.or("")}"
+            end
+    end
+end
+
+>> session() == "demo/hi=world"
+
+rule main(sys) fails Text
+    if sys.args.len < 2
+        return Fail("usage: use_mqtt <host> <port>")
+    end
+    o = mqtt.with_tls(mqtt.options("hua-cli"), mqtt.MqTlsOff)
+    port = Int(sys.args[1]).or(1883)
+    when mqtt.connect(sys.net, sys.random, sys.args[0], port, o)
+        Fail(e) => return Fail(mqtt.error_text(e))
+        Pass(cl) =>
+            _ = mqtt.ping(sys.net, cl)
+            sys.print("pong")
+            mqtt.disconnect(sys.net, cl)
+            return Pass(Nothing)
+    end
+end

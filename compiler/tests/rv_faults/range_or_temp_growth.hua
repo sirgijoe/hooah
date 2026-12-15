@@ -1,0 +1,25 @@
+// S10 F6: each loop pass builds a range bound with `.or` on a failing call (a fresh error Text every pass). The temporaries of that bound
+// must be swept after the bound is read, not kept until the rule returns: 2,000,000 passes must run in a small, fixed amount of memory.
+// compiler/tests/rv_faults/run.sh runs the built program under a 60 MB address-space limit (typed code kept about 240 MB before the fix).
+rule f(n Int) Int fails Text
+    if n > 0
+        return Fail(f"failure number {n} with a long enough message to allocate")
+    end
+    return Pass(1)
+end
+
+rule run(k Int) Int
+    acc = 0
+    j = 0
+    while j < k
+        each i from 0..f(j + 1).or(1)
+            acc += i + 1
+        end
+        j += 1
+    end
+    return acc
+end
+
+rule main(sys)
+    sys.out.print(run(2000000))
+end

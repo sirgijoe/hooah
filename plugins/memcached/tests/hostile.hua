@@ -1,0 +1,37 @@
+// Hostile Memcached server replies and invalid inputs.
+use memcached
+
+rule probe_get(raw Text, max_val Int, max_items Int) Text
+    n = net.fake()
+    l = n.listen("mc:11211").or(0)
+    c = n.connect("mc:11211", 0).or(0)
+    s = n.accept(l, 0).or(0)
+    _ = n.write(s, Bytes(raw))
+    o = memcached.with_limits(memcached.with_tls(memcached.options(), memcached.McTlsOff), max_val, max_items)
+    mc = memcached.new_client(c, "mc", o)
+    when memcached.get(n, mc, "k")
+        Pass(_) => "ok"
+        Fail(e) => memcached.error_text(e)
+    end
+end
+
+>> probe_get("", 1024, 10) == "timeout: no answer from mc:11211 in time"
+>> probe_get("BOGUS\r\n", 1024, 10) == "protocol: expected VALUE or END, got `BOGUS`"
+>> probe_get("CLIENT_ERROR bad command line format\r\n", 1024, 10) == "server: CLIENT_ERROR bad command line format"
+>> probe_get("VALUE k 0 5\r\nhelloXXEND\r\n", 1024, 10) == "protocol: VALUE payload missing CRLF terminator"
+>> probe_get("VALUE k 0 5000\r\n", 1024, 10) == "too big: value size 5000 is outside 0..1024"
+>> probe_get("VALUE k 0 1\r\na\r\nVALUE k2 0 1\r\nb\r\nEND\r\n", 1024, 1) == "too big: multi_get exceeded max_items limit of 1"
+
+// Invalid keys rejected with McMisuse
+rule bad_key(k Text) Text
+    n = net.fake()
+    o = memcached.with_tls(memcached.options(), memcached.McTlsOff)
+    mc = memcached.new_client(0, "mc", o)
+    when memcached.get(n, mc, k)
+        Pass(_) => "ok"
+        Fail(e) => memcached.error_text(e)
+    end
+end
+
+>> bad_key("") == "misuse: memcached key must be 1..250 bytes"
+>> bad_key("has space") == "misuse: memcached key cannot contain spaces or control characters"

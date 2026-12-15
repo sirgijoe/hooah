@@ -1,0 +1,18 @@
+// S10 F2: operands run left to right, so `x.floor` (R801, the value is too big for an Int) must fault before the `.or(0)` call runs `10 div 0` (R802).
+// `.floor` is a fault by itself; before the fix the generator did not count it, so a call beside it was not ordered and C could run the call first.
+rule f(n Int) Int fails Text
+    if n < 0
+        return Fail("neg")
+    end
+    return Pass(10 div n)
+end
+
+rule g(x Float, z Int) Int
+    return x.floor + f(z).or(0)
+end
+
+rule main(sys)
+    big = 1000000000000.0 * 1000000000000.0
+    sys.out.print(g(1.5, 5))
+    sys.out.print(g(big, 0))
+end

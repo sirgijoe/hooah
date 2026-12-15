@@ -1,0 +1,56 @@
+// Example program using the `mysql` plugin: a tiny notes helper tested against `fixtures.hua`.
+use mysql
+use fixtures
+
+data Note
+    id Int
+    body Text
+end
+
+>> note_of(mysql.Row(["id", "body"], [mysql.MyInt(1), mysql.MyText("buy milk")])) == Hold(Note(1, "buy milk"))
+>> note_of(mysql.Row(["id", "body"], [mysql.MyInt(2), mysql.MyNull])).is_absent
+rule note_of(row mysql.Row) Note?
+    id = mysql.get_int(row, "id")?
+    body = mysql.get_text(row, "body")?
+    Hold(Note(id, body))
+end
+
+rule session(user Text) Text
+    n = net.fake()
+    l = n.listen("my:3306").or(0)
+    c = n.connect("my:3306", 0).or(0)
+    s = n.accept(l, 0).or(0)
+    _ = n.write(s, fixtures.raw(fixtures.handshake_v10("mysql_native_password", false).concat(fixtures.ok_pkt(2, 0, 0, 2, 0))))
+    o = mysql.with_tls(mysql.with_password(mysql.options(user, "shop"), "pw"), mysql.MyTlsOff)
+    when mysql.attach(n, rand.fake(1), c, "my", o)
+        Fail(e) => return mysql.error_text(e)
+        Pass(db) =>
+            _ = n.write(s, fixtures.raw(fixtures.text_resultset()))
+            when mysql.script(n, db, "SELECT id, name FROM items")
+                Fail(e2) => return mysql.error_text(e2)
+                Pass(rep) =>
+                    mysql.close(n, db)
+                    return f"rows={rep.rows.len} first={mysql.get_text(rep.rows[0], mysql.get_text(rep.rows[0], rep.columns[1]).or(rep.columns[1])).or(mysql.get_text(rep.rows[0], rep.columns[1]).or(""))}"
+            end
+    end
+end
+
+>> session("app") == "rows=2 first=alice"
+>> session("") == "misuse: the user name is empty"
+
+rule main(sys) fails Text
+    a = sys.args
+    if a.len < 5
+        return Fail("usage: use_mysql <host> <port> <user> <password> <database>")
+    end
+    o = mysql.with_tls(mysql.with_password(mysql.options(a[2], a[4]), a[3]), mysql.MyTlsOff)
+    port = Int(a[1]).or(3306)
+    when mysql.connect(sys.net, sys.random, a[0], port, o)
+        Fail(e) => return Fail(mysql.error_text(e))
+        Pass(db) =>
+            rows = mysql.query(sys.net, db, "SELECT 1 AS one", []).or([])
+            sys.print(f"connected, rows={rows.len}")
+            mysql.close(sys.net, db)
+            return Pass(Nothing)
+    end
+end

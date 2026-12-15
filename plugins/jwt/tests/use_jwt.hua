@@ -1,0 +1,17 @@
+use jwt
+
+rule roundtrip_demo() Text
+    claims = json.Map({"sub": json.Text("user-42"), "exp": json.Int(2000)})
+    sec = Bytes("demo-secret")
+    tok = jwt.encode(jwt.JwtHS256, claims, sec).or("")
+    when jwt.verify(tok, sec, 1500, jwt.require_exp(jwt.options()))
+        Fail(e) => jwt.error_text(e)
+        Pass(t) => jwt.claim_text(t, "sub").or("")
+    end
+end
+
+>> roundtrip_demo() == "user-42"
+
+rule main(sys)
+    sys.print(roundtrip_demo())
+end

@@ -1,0 +1,30 @@
+// Malformed SemVer versions and ranges.
+use semver
+
+rule bad_ver(s Text) Text
+    when semver.parse(s)
+        Pass(_) => "ok"
+        Fail(e) => semver.error_text(e)
+    end
+end
+
+rule bad_rng(s Text) Text
+    when semver.parse_range(s)
+        Pass(_) => "ok"
+        Fail(e) => semver.error_text(e)
+    end
+end
+
+>> bad_ver("") == "bad version: empty or oversized SemVer string"
+>> bad_ver("1.2") == "bad version: expected major.minor.patch, got `1.2`"
+>> bad_ver("v1.2.3") == "bad version: invalid major `v1`"
+>> bad_ver("01.2.3") == "bad version: invalid major `01`"
+>> bad_ver("1.2.3-") == "bad version: empty pre-release after `-`"
+>> bad_ver("1.2.3+") == "bad version: empty build metadata after `+`"
+>> bad_ver("1.2.3-01") == "bad version: invalid pre-release identifier `01`"
+>> bad_ver("1.2.3-a..b") == "bad version: invalid pre-release identifier ``"
+
+>> bad_rng("1.2.3.4") == "bad range: too many version parts in `1.2.3.4`"
+>> bad_rng("1.0.0 - 2.0.0 - 3.0.0") == "bad range: malformed hyphen range `1.0.0 - 2.0.0 - 3.0.0`"
+>> bad_rng("^abc") == "bad range: invalid major `abc` in `abc`"
+>> semver.bump_prerelease(semver.Version(1, 0, 0, [], []), "bad!").is_fail

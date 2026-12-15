@@ -1,0 +1,334 @@
+// jwt_hmac: base64url, constant-time compare, SHA-384, HMAC-SHA-384, and HMAC-SHA-512 in pure Hooah.
+// Internal to the `jwt` plugin; callers should `use jwt`.
+
+NIB_AND = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 2, 2, 0, 0, 2, 2, 0, 0, 2, 2, 0, 0, 2, 2, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 0, 0, 0, 4, 4, 4, 4, 0, 0, 0, 0, 4, 4, 4, 4, 0, 1, 0, 1, 4, 5, 4, 5, 0, 1, 0, 1, 4, 5, 4, 5, 0, 0, 2, 2, 4, 4, 6, 6, 0, 0, 2, 2, 4, 4, 6, 6, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 8, 8, 8, 8, 8, 0, 1, 0, 1, 0, 1, 0, 1, 8, 9, 8, 9, 8, 9, 8, 9, 0, 0, 2, 2, 0, 0, 2, 2, 8, 8, 10, 10, 8, 8, 10, 10, 0, 1, 2, 3, 0, 1, 2, 3, 8, 9, 10, 11, 8, 9, 10, 11, 0, 0, 0, 0, 4, 4, 4, 4, 8, 8, 8, 8, 12, 12, 12, 12, 0, 1, 0, 1, 4, 5, 4, 5, 8, 9, 8, 9, 12, 13, 12, 13, 0, 0, 2, 2, 4, 4, 6, 6, 8, 8, 10, 10, 12, 12, 14, 14, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+POW2 = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864, 134217728, 268435456, 536870912, 1073741824, 2147483648, 4294967296]
+HEXDIGITS = "0123456789abcdef"
+
+// SHA-512/SHA-384 80 round constants as [hi32, lo32] pairs.
+K512_HI = [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986, 2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037, 2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298, 3391569614, 3515267271, 3940187606, 4118630271, 116418474, 174292421, 289380356, 460393269, 685471733, 852142971, 1017036298, 1126000580, 1288033470, 1501505948, 1607167915, 1816402316]
+K512_LO = [3609767458, 602891725, 3964484399, 2173295548, 4081628472, 3053834265, 2937671579, 3664609560, 2734883394, 1164996542, 1323610764, 3590304994, 4068182383, 991336113, 633803317, 3479774868, 2666613458, 944711139, 2341262773, 2007800933, 1495990901, 1856431235, 3175218132, 2198950837, 3999719339, 766784016, 2566594879, 3203337956, 1034457026, 2466948901, 3758326383, 168717936, 1188179964, 1546045734, 1522805485, 2643833823, 2343527390, 1014477480, 1206759142, 344077627, 1290863460, 3158454273, 3505952657, 106217008, 3606008344, 1432725776, 1467031594, 851169720, 3100823752, 1363258195, 3750685593, 3785050280, 3318307427, 3812723403, 2003034995, 3602036899, 1575990012, 1125592928, 2716904306, 442776044, 593698344, 3733110249, 2999351573, 3815920427, 3928383900, 566280711, 3454069534, 4000239992, 1914138554, 2731055270, 3203993006, 320620315, 587496836, 1086792851, 365543100, 2618297676, 3409855158, 4234509866, 987167468, 1246189591]
+
+rule _k_hi(i Int) Int
+    K512_HI[i]
+end
+
+rule _k_lo(i Int) Int
+    K512_LO[i]
+end
+
+// ---- base64url & constant-time compare -----------------------------------------------------------------------
+
+>> base64url_encode(Bytes("{\"alg\":\"HS256\"}")) == "eyJhbGciOiJIUzI1NiJ9"
+>> base64url_decode("eyJhbGciOiJIUzI1NiJ9") == Hold(Bytes("{\"alg\":\"HS256\"}"))
+>> base64url_decode("ab+c").is_absent
+>> base64url_decode("ab=c").is_absent
+rule base64url_encode(b Bytes) Text
+    s = base64.encode(b)
+    s = s.replace("+", "-").replace("/", "_")
+    while s.ends_with("=")
+        s = s[0..s.len - 1]
+    end
+    s
+end
+
+rule base64url_decode(t Text) Bytes?
+    if t.contains("+") or t.contains("/") or t.contains("=")
+        return Absent
+    end
+    rem = t.len % 4
+    if rem == 1
+        return Absent
+    end
+    pad = ""
+    if rem == 2
+        pad = "=="
+    else if rem == 3
+        pad = "="
+    end
+    base64.decode_bytes(t.replace("-", "+").replace("_", "/") + pad)
+end
+
+>> and8(240, 60) == 48
+rule and8(a Int, b Int) Int
+    NIB_AND[(a div 16) * 16 + b div 16] * 16 + NIB_AND[(a % 16) * 16 + b % 16]
+end
+
+>> xor8(240, 60) == 204
+rule xor8(a Int, b Int) Int
+    a + b - 2 * and8(a, b)
+end
+
+// Constant-time byte-slice equality.
+>> const_eq(Bytes("abc"), Bytes("abc"))
+>> not const_eq(Bytes("abc"), Bytes("abd"))
+>> not const_eq(Bytes("abc"), Bytes("ab"))
+rule const_eq(a Bytes, b Bytes) Bool
+    diff = 0
+    if a.len != b.len
+        diff = 1
+    end
+    n = a.len
+    if b.len < n
+        n = b.len
+    end
+    each i from 0..n
+        diff += xor8(a[i], b[i])
+    end
+    diff == 0
+end
+
+// ---- 32-bit & 64-bit ops for SHA-384 -------------------------------------------------------------------------
+
+rule _and32(a Int, b Int) Int
+    x = a
+    y = b
+    total = 0
+    scale = 1
+    each _i from 0..8
+        total += NIB_AND[(x % 16) * 16 + y % 16] * scale
+        x = x div 16
+        y = y div 16
+        scale = scale * 16
+    end
+    total
+end
+
+rule _xor32(a Int, b Int) Int
+    a + b - 2 * _and32(a, b)
+end
+
+rule _not32(a Int) Int
+    4294967295 - a
+end
+
+data W64
+    hi Int
+    lo Int
+end
+
+rule _add64(a W64, b W64) W64
+    lo_sum = a.lo + b.lo
+    carry = lo_sum div 4294967296
+    lo = lo_sum % 4294967296
+    hi = (a.hi + b.hi + carry) % 4294967296
+    W64(hi, lo)
+end
+
+rule _xor64(a W64, b W64) W64
+    W64(_xor32(a.hi, b.hi), _xor32(a.lo, b.lo))
+end
+
+rule _and64(a W64, b W64) W64
+    W64(_and32(a.hi, b.hi), _and32(a.lo, b.lo))
+end
+
+rule _not64(a W64) W64
+    W64(_not32(a.hi), _not32(a.lo))
+end
+
+rule _rotr64(w W64, s Int) W64
+    if s == 0
+        return w
+    end
+    if s < 32
+        keep = POW2[s]
+        shi = POW2[32 - s]
+        lo = (w.lo div keep) + (w.hi % keep) * shi
+        hi = (w.hi div keep) + (w.lo % keep) * shi
+        return W64(hi, lo)
+    end
+    s2 = s - 32
+    if s2 == 0
+        return W64(w.lo, w.hi)
+    end
+    keep = POW2[s2]
+    shi = POW2[32 - s2]
+    lo = (w.hi div keep) + (w.lo % keep) * shi
+    hi = (w.lo div keep) + (w.hi % keep) * shi
+    W64(hi, lo)
+end
+
+rule _shr64(w W64, s Int) W64
+    keep = POW2[s]
+    shi = POW2[32 - s]
+    lo = (w.lo div keep) + (w.hi % keep) * shi
+    hi = w.hi div keep
+    W64(hi, lo)
+end
+
+rule _ch64(x W64, y W64, z W64) W64
+    _xor64(_and64(x, y), _and64(_not64(x), z))
+end
+
+rule _maj64(x W64, y W64, z W64) W64
+    _xor64(_xor64(_and64(x, y), _and64(x, z)), _and64(y, z))
+end
+
+rule _bsig0(x W64) W64
+    _xor64(_xor64(_rotr64(x, 28), _rotr64(x, 34)), _rotr64(x, 39))
+end
+
+rule _bsig1(x W64) W64
+    _xor64(_xor64(_rotr64(x, 14), _rotr64(x, 18)), _rotr64(x, 41))
+end
+
+rule _ssig0(x W64) W64
+    _xor64(_xor64(_rotr64(x, 1), _rotr64(x, 8)), _shr64(x, 7))
+end
+
+rule _ssig1(x W64) W64
+    _xor64(_xor64(_rotr64(x, 19), _rotr64(x, 61)), _shr64(x, 6))
+end
+
+rule _hex(b Bytes) Text
+    out = [Text]()
+    each x from b.to_list
+        out.add(HEXDIGITS[x div 16..x div 16 + 1] + HEXDIGITS[x % 16..x % 16 + 1])
+    end
+    out.join("")
+end
+
+// SHA-384 raw 48-byte digest (FIPS 180-4).
+>> _hex(sha384_raw(Bytes(""))) == "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b"
+>> _hex(sha384_raw(Bytes("abc"))) == "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
+rule sha384_raw(input Bytes) Bytes
+    xs = input.to_list
+    bit_len = xs.len * 8
+    xs.add(128)
+    while xs.len % 128 != 112
+        xs.add(0)
+    end
+    // 128-bit big-endian length (upper 64 bits 0, lower 64 bits bit_len)
+    each _i from 0..8
+        xs.add(0)
+    end
+    len_bytes = [Int]()
+    bl = bit_len
+    each _i from 0..8
+        len_bytes.add(bl % 256)
+        bl = bl div 256
+    end
+    each i from 0..8
+        xs.add(len_bytes[7 - i])
+    end
+
+    // SHA-384 initial hash values H0..H7
+    h = [
+        W64(3418070365, 3238371032),
+        W64(1654270250, 914150663),
+        W64(2438529370, 812702999),
+        W64(355462360, 4144912697),
+        W64(1731405415, 4290775857),
+        W64(2394180231, 1750603025),
+        W64(3675008525, 1694076839),
+        W64(1203062813, 3204075428)
+    ]
+
+    off = 0
+    while off < xs.len
+        w = [W64]()
+        each j from 0..16
+            p = off + j * 8
+            hi = xs[p] * 16777216 + xs[p + 1] * 65536 + xs[p + 2] * 256 + xs[p + 3]
+            lo = xs[p + 4] * 16777216 + xs[p + 5] * 65536 + xs[p + 6] * 256 + xs[p + 7]
+            w.add(W64(hi, lo))
+        end
+        each j from 16..80
+            s1 = _ssig1(w[j - 2])
+            s0 = _ssig0(w[j - 15])
+            val = _add64(_add64(s1, w[j - 7]), _add64(s0, w[j - 16]))
+            w.add(val)
+        end
+        a = h[0]
+        b = h[1]
+        c = h[2]
+        d = h[3]
+        e = h[4]
+        f = h[5]
+        g = h[6]
+        hh = h[7]
+        each j from 0..80
+            t1 = _add64(_add64(hh, _bsig1(e)), _add64(_ch64(e, f, g), _add64(W64(_k_hi(j), _k_lo(j)), w[j])))
+            t2 = _add64(_bsig0(a), _maj64(a, b, c))
+            hh = g
+            g = f
+            f = e
+            e = _add64(d, t1)
+            d = c
+            c = b
+            b = a
+            a = _add64(t1, t2)
+        end
+        h[0] = _add64(h[0], a)
+        h[1] = _add64(h[1], b)
+        h[2] = _add64(h[2], c)
+        h[3] = _add64(h[3], d)
+        h[4] = _add64(h[4], e)
+        h[5] = _add64(h[5], f)
+        h[6] = _add64(h[6], g)
+        h[7] = _add64(h[7], hh)
+        off += 128
+    end
+
+    // First 6 words (48 bytes) big-endian
+    out = [Int]()
+    each i from 0..6
+        hi = h[i].hi
+        lo = h[i].lo
+        out.add((hi div 16777216) % 256)
+        out.add((hi div 65536) % 256)
+        out.add((hi div 256) % 256)
+        out.add(hi % 256)
+        out.add((lo div 16777216) % 256)
+        out.add((lo div 65536) % 256)
+        out.add((lo div 256) % 256)
+        out.add(lo % 256)
+    end
+    Bytes(out).or(Bytes(""))
+end
+
+// RFC 2104 HMAC with 128-byte block size for SHA-384 and SHA-512.
+rule _hmac_sha2_128(key Bytes, msg Bytes, use_384 Bool) Bytes
+    k = key
+    if k.len > 128
+        if use_384
+            k = sha384_raw(k)
+        else
+            k = hash.sha512_raw(k)
+        end
+    end
+    k_list = k.to_list
+    while k_list.len < 128
+        k_list.add(0)
+    end
+    ipad = [Int]()
+    opad = [Int]()
+    each b from k_list
+        ipad.add(xor8(b, 54))
+        opad.add(xor8(b, 92))
+    end
+    inner_in = Bytes(ipad).or(Bytes("")).concat(msg)
+    inner = Bytes("")
+    if use_384
+        inner = sha384_raw(inner_in)
+    else
+        inner = hash.sha512_raw(inner_in)
+    end
+    outer_in = Bytes(opad).or(Bytes("")).concat(inner)
+    if use_384
+        return sha384_raw(outer_in)
+    end
+    hash.sha512_raw(outer_in)
+end
+
+// RFC 4231 Test Case 2 ("Jefe", "what do ya want for nothing?")
+>> _hex(hmac_sha384_raw(Bytes("Jefe"), Bytes("what do ya want for nothing?"))) == "af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649"
+>> _hex(hmac_sha512_raw(Bytes("Jefe"), Bytes("what do ya want for nothing?"))) == "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737"
+rule hmac_sha384_raw(key Bytes, msg Bytes) Bytes
+    _hmac_sha2_128(key, msg, true)
+end
+
+rule hmac_sha512_raw(key Bytes, msg Bytes) Bytes
+    _hmac_sha2_128(key, msg, false)
+end

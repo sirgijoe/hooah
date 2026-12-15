@@ -1,0 +1,87 @@
+// Deterministic fuzzing of the RESP2 parser: mutates fixtures and feeds random byte streams.
+use redis
+use fixtures
+
+rule step(x Int) Int
+    (x * 1103515245 + 12345) % 2147483648
+end
+
+rule mutate_once(bs [Int], seed Int) [Int]
+    if bs.len == 0
+        return [seed % 256]
+    end
+    a = step(seed)
+    b = step(a)
+    c = step(b)
+    pos = a % bs.len
+    kind = (b div 16) % 4
+    byte = (c div 16) % 256
+    if kind == 0
+        out = bs
+        out[pos] = byte
+        return out
+    end
+    if kind == 1
+        return bs[0..pos]
+    end
+    if kind == 2
+        return bs[0..pos].concat([byte]).concat(bs[pos..bs.len])
+    end
+    bs[0..pos].concat(bs[pos + 1..bs.len])
+end
+
+rule mutate(bs [Int], seed Int) [Int]
+    out = bs
+    x = seed
+    count = 1 + seed % 3
+    each _i from 0..count
+        x = step(x)
+        out = mutate_once(out, x)
+    end
+    out
+end
+
+rule outcome(bs [Int]) Text
+    n = net.fake()
+    l = n.listen("rd:6379").or(0)
+    c = n.connect("rd:6379", 0).or(0)
+    s = n.accept(l, 0).or(0)
+    _ = n.write(s, Bytes(bs).or(Bytes("")))
+    o = redis.with_limits(redis.with_tls(redis.options(), redis.RdTlsOff), 100000, 1000, 16)
+    db = redis.new_db(c, "rd", o)
+    when redis.cmd(n, db, ["PING"])
+        Pass(v) => "ok"
+        Fail(e) => "err"
+    end
+end
+
+rule fuzz_text(base Text, seed Int, count Int) Int
+    bs = Bytes(base).to_list
+    done = 0
+    each i from 0..count
+        _ = outcome(mutate(bs, seed + i * 7919))
+        done += 1
+    end
+    done
+end
+
+rule fuzz_random(seed Int, count Int) Int
+    x = seed
+    done = 0
+    each _i from 0..count
+        x = step(x)
+        len = x % 64
+        bs = [Int]()
+        each _j from 0..len
+            x = step(x)
+            bs.add((x div 16) % 256)
+        end
+        _ = outcome(bs)
+        done += 1
+    end
+    done
+end
+
+>> fuzz_text(fixtures.ARRAY_TWO, 101, 50) == 50
+>> fuzz_text(fixtures.ARRAY_HGETALL, 202, 50) == 50
+>> fuzz_random(303, 60) == 60

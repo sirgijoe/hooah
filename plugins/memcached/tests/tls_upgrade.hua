@@ -1,0 +1,69 @@
+// Real TLS tests for `memcached` over `net.fake()`.
+use memcached
+use tls
+use tls_certs
+
+rule server_conn(sock Int) tls.Conn fails tls.Error
+    pn = net.fake()
+    l = pn.listen("srv:1").or(0)
+    _ = pn.connect("srv:1", 0)
+    t = tls.start_server(pn, l, Bytes(tls_certs.CERT_PEM), Bytes(tls_certs.KEY_PEM), 0)?
+    Pass(tls.Conn(sock, t.sess, "", false))
+end
+
+rule run_tls(host Text, roots Bytes, insecure Bool, deep Bool) Text
+    f = net.fake()
+    l = f.listen("mc:11211").or(0)
+    c = f.connect("mc:11211", 0).or(0)
+    s = f.accept(l, 0).or(0)
+    o = memcached.with_roots(memcached.options(), roots)
+    if insecure
+        o = memcached.insecure_for_tests(o)
+    end
+    mc0 = memcached.new_client(c, host, o)
+    when memcached.start_tls(mc0, o)
+        Fail(e) => return memcached.error_text(e)
+        Pass(mc1) =>
+            when server_conn(s)
+                Fail(e) => return "server failed"
+                Pass(sconn) =>
+                    steps = 0
+                    cdone = false
+                    sdone = false
+                    while steps < 60 and not (cdone and sdone)
+                        steps += 1
+                        if not cdone
+                            when memcached.tls_step(f, mc1, 0)
+                                Fail(e) => return memcached.error_text(e)
+                                Pass(d) => cdone = d
+                            end
+                        end
+                        if not sdone
+                            when tls.advance(f, sconn, 0)
+                                Fail(e) => return "server: handshake failed"
+                                Pass(d) => sdone = d
+                            end
+                        end
+                    end
+                    if not (cdone and sdone)
+                        return "handshake did not finish"
+                    end
+                    if not deep
+                        return "handshake done"
+                    end
+                    _ = tls.write(f, sconn, Bytes("VERSION 1.6.22\r\n"))
+                    when memcached.version(f, mc1)
+                        Fail(e) => return memcached.error_text(e)
+                        Pass(v) =>
+                            seen = tls.read(f, sconn, 65536, 0).or(Bytes("")).as_text.or("")
+                            memcached.close(f, mc1)
+                            return f"ver={v} saw={seen == "version\r\n"}"
+                    end
+            end
+    end
+end
+
+>> run_tls("localhost", Bytes(tls_certs.CERT_PEM), false, false) == "handshake done"
+>> run_tls("localhost", Bytes(tls_certs.CERT_PEM), false, true) == "ver=1.6.22 saw=true"
+>> run_tls("wrong.example", Bytes(tls_certs.CERT_PEM), false, false).starts_with("TLS: the server's certificate was not accepted:")
+>> run_tls("wrong.example", Bytes(tls_certs.CERT_PEM), true, false) == "handshake done"

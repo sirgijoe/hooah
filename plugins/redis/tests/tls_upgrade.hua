@@ -1,0 +1,70 @@
+// Real TLS tests for `redis` over `net.fake()` using the `tls` plugin's server.
+use redis
+use tls
+use tls_certs
+
+rule server_conn(sock Int) tls.Conn fails tls.Error
+    pn = net.fake()
+    l = pn.listen("srv:1").or(0)
+    _ = pn.connect("srv:1", 0)
+    t = tls.start_server(pn, l, Bytes(tls_certs.CERT_PEM), Bytes(tls_certs.KEY_PEM), 0)?
+    Pass(tls.Conn(sock, t.sess, "", false))
+end
+
+rule run_tls(host Text, roots Bytes, insecure Bool, deep Bool) Text
+    f = net.fake()
+    l = f.listen("rd:6379").or(0)
+    c = f.connect("rd:6379", 0).or(0)
+    s = f.accept(l, 0).or(0)
+    o = redis.with_roots(redis.options(), roots)
+    if insecure
+        o = redis.insecure_for_tests(o)
+    end
+    db0 = redis.new_db(c, host, o)
+    when redis.start_tls(db0, o)
+        Fail(e) => return redis.error_text(e)
+        Pass(db1) =>
+            when server_conn(s)
+                Fail(e) => return "server failed"
+                Pass(sconn) =>
+                    steps = 0
+                    cdone = false
+                    sdone = false
+                    while steps < 60 and not (cdone and sdone)
+                        steps += 1
+                        if not cdone
+                            when redis.tls_step(f, db1, 0)
+                                Fail(e) => return redis.error_text(e)
+                                Pass(d) => cdone = d
+                            end
+                        end
+                        if not sdone
+                            when tls.advance(f, sconn, 0)
+                                Fail(e) => return "server: handshake failed"
+                                Pass(d) => sdone = d
+                            end
+                        end
+                    end
+                    if not (cdone and sdone)
+                        return "handshake did not finish"
+                    end
+                    if not deep
+                        return "handshake done"
+                    end
+                    _ = tls.write(f, sconn, Bytes("+PONG\r\n"))
+                    when redis.ping(f, db1)
+                        Fail(e) => return redis.error_text(e)
+                        Pass(ans) =>
+                            seen = tls.read(f, sconn, 65536, 0).or(Bytes("")).as_text.or("")
+                            redis.close(f, db1)
+                            return f"ans={ans} saw_ping={seen.contains("PING")}"
+                    end
+            end
+    end
+end
+
+>> run_tls("localhost", Bytes(tls_certs.CERT_PEM), false, false) == "handshake done"
+>> run_tls("127.0.0.1", Bytes(tls_certs.CERT_PEM), false, false) == "handshake done"
+>> run_tls("localhost", Bytes(tls_certs.CERT_PEM), false, true) == "ans=PONG saw_ping=true"
+>> run_tls("wrong.example", Bytes(tls_certs.CERT_PEM), false, false).starts_with("TLS: the server's certificate was not accepted:")
+>> run_tls("wrong.example", Bytes(tls_certs.CERT_PEM), true, false) == "handshake done"

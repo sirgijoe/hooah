@@ -1,0 +1,40 @@
+// Deterministic fuzzing of `textdiff.diff`, `unified`, and `apply`.
+use textdiff
+
+rule step(x Int) Int
+    (x * 1103515245 + 12345) % 2147483648
+end
+
+rule gen_text(seed Int) Text
+    x = seed
+    n = x % 12
+    lines = [Text]()
+    each _i from 0..n
+        x = step(x)
+        lines.add(f"L{x % 6}")
+    end
+    out = lines.join("\n")
+    if (x div 16) % 2 == 0 and n > 0
+        out = out + "\n"
+    end
+    out
+end
+
+rule fuzz_roundtrips(count Int) Int
+    x = 123
+    ok = 0
+    each _i from 0..count
+        x = step(x)
+        a = gen_text(x)
+        x = step(x)
+        b = gen_text(x)
+        p = textdiff.unified("a", "b", a, b, 2).or("")
+        res = textdiff.apply(a, p).or("<FAIL>")
+        if res == b
+            ok += 1
+        end
+    end
+    ok
+end
+
+>> fuzz_roundtrips(80) == 80

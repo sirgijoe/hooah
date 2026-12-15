@@ -1,0 +1,71 @@
+// Real TLS tests for `mqtt` over `net.fake()` using the `tls` plugin's server.
+use mqtt
+use tls
+use tls_certs
+use fixtures
+
+rule server_conn(sock Int) tls.Conn fails tls.Error
+    pn = net.fake()
+    l = pn.listen("srv:1").or(0)
+    _ = pn.connect("srv:1", 0)
+    t = tls.start_server(pn, l, Bytes(tls_certs.CERT_PEM), Bytes(tls_certs.KEY_PEM), 0)?
+    Pass(tls.Conn(sock, t.sess, "", false))
+end
+
+rule run_tls(host Text, roots Bytes, insecure Bool, deep Bool) Text
+    f = net.fake()
+    l = f.listen("mq:8883").or(0)
+    c = f.connect("mq:8883", 0).or(0)
+    s = f.accept(l, 0).or(0)
+    o = mqtt.with_roots(mqtt.options("dev-1"), roots)
+    if insecure
+        o = mqtt.insecure_for_tests(o)
+    end
+    cl0 = mqtt.new_client(c, rand.fake(1), host, o)
+    when mqtt.start_tls(cl0, o)
+        Fail(e) => return mqtt.error_text(e)
+        Pass(cl1) =>
+            when server_conn(s)
+                Fail(e) => return "server failed"
+                Pass(sconn) =>
+                    steps = 0
+                    cdone = false
+                    sdone = false
+                    while steps < 60 and not (cdone and sdone)
+                        steps += 1
+                        if not cdone
+                            when mqtt.tls_step(f, cl1, 0)
+                                Fail(e) => return mqtt.error_text(e)
+                                Pass(d) => cdone = d
+                            end
+                        end
+                        if not sdone
+                            when tls.advance(f, sconn, 0)
+                                Fail(e) => return "server: handshake failed"
+                                Pass(d) => sdone = d
+                            end
+                        end
+                    end
+                    if not (cdone and sdone)
+                        return "handshake did not finish"
+                    end
+                    if not deep
+                        return "handshake done"
+                    end
+                    _ = tls.write(f, sconn, fixtures.raw(fixtures.PINGRESP))
+                    when mqtt.ping(f, cl1)
+                        Fail(e) => return mqtt.error_text(e)
+                        Pass(_) =>
+                            seen = tls.read(f, sconn, 65536, 0).or(Bytes(""))
+                            mqtt.disconnect(f, cl1)
+                            return f"ping_ok saw_pingreq={seen == fixtures.raw([192, 0])}"
+                    end
+            end
+    end
+end
+
+>> run_tls("localhost", Bytes(tls_certs.CERT_PEM), false, false) == "handshake done"
+>> run_tls("127.0.0.1", Bytes(tls_certs.CERT_PEM), false, false) == "handshake done"
+>> run_tls("localhost", Bytes(tls_certs.CERT_PEM), false, true) == "ping_ok saw_pingreq=true"
+>> run_tls("wrong.example", Bytes(tls_certs.CERT_PEM), false, false).starts_with("TLS: the server's certificate was not accepted:")
+>> run_tls("wrong.example", Bytes(tls_certs.CERT_PEM), true, false) == "handshake done"

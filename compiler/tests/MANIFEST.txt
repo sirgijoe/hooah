@@ -1196,6 +1196,7 @@ pass	plugins/image/tests/all.hua	386 examples: 386 passed
 probe	plugins/image/tests/real_disk.hua
 # audio plugin (G4): decode WAV, MP3, FLAC and Ogg Vorbis, write WAV; the real-disk, cache, sanitizer, fuzz and cross-compile checks are compiler/tests/audio_plugin/run.sh
 pass	plugins/audio/tests/all.hua	466 examples: 466 passed
+pass	plugins/audio/tests/flac_overflow.hua	53 examples: 53 passed
 probe	plugins/audio/tests/real_disk.hua
 # tls plugin (G1): TLS 1.2 / 1.3 client and server over sys.net on vendored Mbed TLS 4.2.0; the real-socket (openssl s_server), fuzz, sanitizer, cache and cross-compile checks are compiler/tests/tls_plugin/run.sh
 pass	plugins/tls/tests/all.hua	119 examples: 119 passed
@@ -1266,3 +1267,77 @@ pass	compiler/tests/typed_lib.hua
 probe	compiler/tests/rv_faults/typed_call_ovf.hua
 probe	compiler/tests/rv_faults/typed_arg_ovf.hua
 probe	compiler/tests/rv_faults/typed_float_ret_inf.hua
+# H3 step S7: raw values out of ? and .or, each over scalar lists, when binders (run flag off and with HUA_TYPED=1).
+pass	compiler/tests/typed_scalar_flow.hua
+# H3 step S8: `fails` rules with Int, Float, Bool or Nothing results take out-parameters in typed code; `?` and `.or` call them directly (run flag off and with HUA_TYPED=1); typed_fails_lib.hua is the module typed_fails_entries.hua uses.
+pass	compiler/tests/typed_fails_entries.hua
+pass	compiler/tests/typed_fails_lib.hua
+pass	plugins/mysql/tests/all.hua	125 examples: 125 passed
+support	plugins/mysql/tests/fixtures.hua
+pass	plugins/mysql/tests/fuzz.hua	120 examples: 120 passed
+pass	plugins/mysql/tests/hostile.hua	131 examples: 131 passed
+support	plugins/mysql/tests/tls_certs.hua
+pass	plugins/mysql/tests/tls_upgrade.hua	125 examples: 125 passed
+pass	plugins/mysql/tests/use_mysql.hua	119 examples: 119 passed
+pass	plugins/redis/tests/all.hua	29 examples: 29 passed
+support	plugins/redis/tests/fixtures.hua
+pass	plugins/redis/tests/fuzz.hua	26 examples: 26 passed
+pass	plugins/redis/tests/hostile.hua	35 examples: 35 passed
+support	plugins/redis/tests/tls_certs.hua
+pass	plugins/redis/tests/tls_upgrade.hua	28 examples: 28 passed
+pass	plugins/redis/tests/use_redis.hua	24 examples: 24 passed
+pass	plugins/mqtt/tests/all.hua	34 examples: 34 passed
+support	plugins/mqtt/tests/fixtures.hua
+pass	plugins/mqtt/tests/fuzz.hua	31 examples: 31 passed
+pass	plugins/mqtt/tests/hostile.hua	38 examples: 38 passed
+support	plugins/mqtt/tests/tls_certs.hua
+pass	plugins/mqtt/tests/tls_upgrade.hua	33 examples: 33 passed
+pass	plugins/mqtt/tests/use_mqtt.hua	29 examples: 29 passed
+pass	plugins/memcached/tests/all.hua	20 examples: 20 passed
+support	plugins/memcached/tests/fixtures.hua
+pass	plugins/memcached/tests/fuzz.hua	20 examples: 20 passed
+pass	plugins/memcached/tests/hostile.hua	26 examples: 26 passed
+support	plugins/memcached/tests/tls_certs.hua
+pass	plugins/memcached/tests/tls_upgrade.hua	22 examples: 22 passed
+pass	plugins/memcached/tests/use_memcached.hua	19 examples: 19 passed
+pass	plugins/jwt/tests/all.hua	40 examples: 40 passed
+pass	plugins/jwt/tests/fuzz.hua	32 examples: 32 passed
+pass	plugins/jwt/tests/hostile.hua	42 examples: 42 passed
+pass	plugins/jwt/tests/use_jwt.hua	32 examples: 32 passed
+pass	plugins/cron/tests/all.hua	20 examples: 20 passed
+pass	plugins/cron/tests/fuzz.hua	9 examples: 9 passed
+pass	plugins/cron/tests/hostile.hua	23 examples: 23 passed
+pass	plugins/cron/tests/use_cron.hua	9 examples: 9 passed
+pass	plugins/ipnet/tests/all.hua	13 examples: 13 passed
+pass	plugins/ipnet/tests/fuzz.hua	5 examples: 5 passed
+pass	plugins/ipnet/tests/hostile.hua	18 examples: 18 passed
+pass	plugins/ipnet/tests/use_ipnet.hua	5 examples: 5 passed
+pass	plugins/textdiff/tests/all.hua	15 examples: 15 passed
+pass	plugins/textdiff/tests/fuzz.hua	5 examples: 5 passed
+pass	plugins/textdiff/tests/hostile.hua	12 examples: 12 passed
+pass	plugins/textdiff/tests/use_textdiff.hua	5 examples: 5 passed
+pass	plugins/totp/tests/all.hua	41 examples: 41 passed
+pass	plugins/totp/tests/fuzz.hua	15 examples: 15 passed
+pass	plugins/totp/tests/hostile.hua	32 examples: 32 passed
+pass	plugins/totp/tests/use_totp.hua	15 examples: 15 passed
+pass	plugins/semver/tests/all.hua	35 examples: 35 passed
+pass	plugins/semver/tests/fuzz.hua	4 examples: 4 passed
+pass	plugins/semver/tests/hostile.hua	15 examples: 15 passed
+pass	plugins/semver/tests/use_semver.hua	4 examples: 4 passed
+pass	plugins/sigv4/tests/all.hua	6 examples: 6 passed
+pass	plugins/sigv4/tests/fuzz.hua	4 examples: 4 passed
+pass	plugins/sigv4/tests/hostile.hua	11 examples: 11 passed
+pass	plugins/sigv4/tests/use_sigv4.hua	4 examples: 4 passed
+probe	compiler/tests/unused_global_list.hua
+# S10 review fixes (F1 Float slots from the runtime, F2 fault classes, F3 payload Results, F5 Nothing return, F6 range hoist temp mark)
+pass	compiler/tests/float_slot_runtime.hua	6 examples: 6 passed
+probe	compiler/tests/rv_faults/order_floor_then_call.hua
+probe	compiler/tests/rv_faults/order_map_then_list_index.hua
+probe	compiler/tests/rv_faults/order_abs_then_call.hua
+probe	compiler/tests/rv_faults/order_intconv_sum.hua
+probe	compiler/tests/rv_faults/range_or_temp_growth.hua
+pass	compiler/tests/nothing_return_fails.hua	5 examples: 5 passed
+reject	compiler/tests/result_payload/json_parse_float_arg.hua	expects Float, found Float!json.Error
+reject	compiler/tests/result_payload/ok_or_float_arg.hua	expects Float, found Float!Text
+reject	compiler/tests/result_payload/ok_or_float_return.hua	return type expects Float, found Float!Text
+reject	compiler/tests/result_payload/ok_or_negate.hua	unary `-` needs Int or Float, found Int!Text

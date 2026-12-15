@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "name": "mqtt",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [
+    "net",
+    "rand"
+  ],
+  "requires": [
+    "tls 0.1.0"
+  ],
+  "modules": [
+    "mqtt"
+  ],
+  "fm": "FM-mqtt.md",
+  "fake": "",
+  "files": {
+    "mqtt.hua": "sha256:9c2f2a7b6ed29d6c63ae4d43a416f06abfe9d3e48a377a4ddd1acf93346da79d",
+    "FM-mqtt.md": "sha256:513ec881fc49e0a668fa62ca15e89f2e645e8b857ca345b1f6728f2c983f9570"
+  }
+}

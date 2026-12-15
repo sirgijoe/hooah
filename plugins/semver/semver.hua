@@ -1,0 +1,510 @@
+// semver: pure-Hooah SemVer 2.0.0 parser, formatter, comparator, bumper, and range matcher.
+// Supports ^, ~, >, >=, <, <=, =, x-ranges (1.2.x, 1.2.*), hyphen ranges (a - b), space-separated AND, and || OR.
+
+choice Error
+    SvBadVersion(why Text)
+    SvBadRange(why Text)
+    SvMisuse(why Text)
+end
+
+data Version
+    major Int
+    minor Int
+    patch Int
+    pre [Text]
+    build [Text]
+end
+
+data Comparator
+    op Text
+    ver Version
+end
+
+data Range
+    clauses [[Comparator]]
+end
+
+MAX_INPUT = 4096
+
+// ---- parsing & formatting ------------------------------------------------------------------------------------
+
+rule _is_ident_char(c Int) Bool
+    (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 45
+end
+
+rule _check_ident(tok Text, allow_leading_zero Bool) Bool
+    if tok == ""
+        return false
+    end
+    bs = Bytes(tok)
+    each i from 0..bs.len
+        if not _is_ident_char(bs[i])
+            return false
+        end
+    end
+    if not allow_leading_zero and tok.is_digits and tok.len > 1 and tok.starts_with("0")
+        return false
+    end
+    true
+end
+
+rule _parse_uint(tok Text) Int?
+    if tok == "" or not tok.is_digits
+        return Absent
+    end
+    if tok.len > 1 and tok.starts_with("0")
+        return Absent
+    end
+    Int(tok)
+end
+
+// Parse a strict SemVer 2.0.0 version string.
+rule parse(s Text) Version fails Error
+    if s == "" or s.len > MAX_INPUT
+        return Fail(SvBadVersion("empty or oversized SemVer string"))
+    end
+    core_and_pre = s
+    build = [Text]()
+    plus = s.index_of("+")
+    when plus
+        Hold(pi) =>
+            core_and_pre = s[0..pi]
+            b_str = s[pi + 1..s.len]
+            if b_str == ""
+                return Fail(SvBadVersion("empty build metadata after `+`"))
+            end
+            each btok from b_str.split(".")
+                if not _check_ident(btok, true)
+                    return Fail(SvBadVersion(f"invalid build identifier `{btok}`"))
+                end
+                build.add(btok)
+            end
+        Absent => _ = 0
+    end
+
+    core_str = core_and_pre
+    pre = [Text]()
+    dash = core_and_pre.index_of("-")
+    when dash
+        Hold(di) =>
+            core_str = core_and_pre[0..di]
+            p_str = core_and_pre[di + 1..core_and_pre.len]
+            if p_str == ""
+                return Fail(SvBadVersion("empty pre-release after `-`"))
+            end
+            each ptok from p_str.split(".")
+                if not _check_ident(ptok, false)
+                    return Fail(SvBadVersion(f"invalid pre-release identifier `{ptok}`"))
+                end
+                pre.add(ptok)
+            end
+        Absent => _ = 0
+    end
+
+    parts = core_str.split(".")
+    if parts.len != 3
+        return Fail(SvBadVersion(f"expected major.minor.patch, got `{core_str}`"))
+    end
+    maj = _parse_uint(parts[0]).ok_or(SvBadVersion(f"invalid major `{parts[0]}`"))?
+    min = _parse_uint(parts[1]).ok_or(SvBadVersion(f"invalid minor `{parts[1]}`"))?
+    pat = _parse_uint(parts[2]).ok_or(SvBadVersion(f"invalid patch `{parts[2]}`"))?
+    Pass(Version(maj, min, pat, pre, build))
+end
+
+rule format(v Version) Text
+    out = f"{v.major}.{v.minor}.{v.patch}"
+    if v.pre.len > 0
+        out = f"{out}-{v.pre.join(".")}"
+    end
+    if v.build.len > 0
+        out = f"{out}+{v.build.join(".")}"
+    end
+    out
+end
+
+// ---- ordering & bumping --------------------------------------------------------------------------------------
+
+rule _cmp_ident(a Text, b Text) Int
+    a_num = a.is_digits
+    b_num = b.is_digits
+    if a_num and b_num
+        ia = Int(a).or(0)
+        ib = Int(b).or(0)
+        if ia < ib
+            return -1
+        end
+        if ia > ib
+            return 1
+        end
+        return 0
+    end
+    if a_num
+        return -1
+    end
+    if b_num
+        return 1
+    end
+    if a < b
+        return -1
+    end
+    if a > b
+        return 1
+    end
+    0
+end
+
+// Compare two versions per SemVer 2.0.0 section 11 (ignores build metadata). Returns -1, 0, or 1.
+rule compare(a Version, b Version) Int
+    if a.major != b.major
+        if a.major < b.major
+            return -1
+        end
+        return 1
+    end
+    if a.minor != b.minor
+        if a.minor < b.minor
+            return -1
+        end
+        return 1
+    end
+    if a.patch != b.patch
+        if a.patch < b.patch
+            return -1
+        end
+        return 1
+    end
+    if a.pre.len == 0 and b.pre.len == 0
+        return 0
+    end
+    if a.pre.len == 0
+        return 1
+    end
+    if b.pre.len == 0
+        return -1
+    end
+    n = a.pre.len
+    if b.pre.len < n
+        n = b.pre.len
+    end
+    each i from 0..n
+        c = _cmp_ident(a.pre[i], b.pre[i])
+        if c != 0
+            return c
+        end
+    end
+    if a.pre.len < b.pre.len
+        return -1
+    end
+    if a.pre.len > b.pre.len
+        return 1
+    end
+    0
+end
+
+rule bump_major(v Version) Version
+    if v.minor == 0 and v.patch == 0 and v.pre.len > 0
+        return Version(v.major, 0, 0, [Text](), [Text]())
+    end
+    Version(v.major + 1, 0, 0, [Text](), [Text]())
+end
+
+rule bump_minor(v Version) Version
+    if v.patch == 0 and v.pre.len > 0
+        return Version(v.major, v.minor, 0, [Text](), [Text]())
+    end
+    Version(v.major, v.minor + 1, 0, [Text](), [Text]())
+end
+
+rule bump_patch(v Version) Version
+    if v.pre.len > 0
+        return Version(v.major, v.minor, v.patch, [Text](), [Text]())
+    end
+    Version(v.major, v.minor, v.patch + 1, [Text](), [Text]())
+end
+
+rule bump_prerelease(v Version, tag Text) Version fails Error
+    if tag != "" and not _check_ident(tag, false)
+        return Fail(SvMisuse(f"invalid prerelease tag `{tag}`"))
+    end
+    if v.pre.len == 0
+        pre = ["0"]
+        if tag != ""
+            pre = [tag, "0"]
+        end
+        return Pass(Version(v.major, v.minor, v.patch + 1, pre, [Text]()))
+    end
+    out_pre = v.pre
+    last_i = out_pre.len - 1
+    if out_pre[last_i].is_digits
+        n = Int(out_pre[last_i]).or(0) + 1
+        out_pre[last_i] = Text(n)
+    else
+        out_pre.add("0")
+    end
+    Pass(Version(v.major, v.minor, v.patch, out_pre, [Text]()))
+end
+
+// ---- range parsing & matching --------------------------------------------------------------------------------
+
+data PartialVer
+    major Int
+    minor Int
+    patch Int
+    has_maj Bool
+    has_min Bool
+    has_pat Bool
+    pre [Text]
+end
+
+rule _is_x(tok Text) Bool
+    low = tok.lower
+    low == "x" or low == "*" or low == ""
+end
+
+rule _parse_partial(raw Text) PartialVer fails Error
+    s = raw.trim
+    if s == "" or s == "*" or s.lower == "x"
+        return Pass(PartialVer(0, 0, 0, false, false, false, [Text]()))
+    end
+    // Strip build metadata if present
+    core_and_pre = s
+    plus = s.index_of("+")
+    when plus
+        Hold(pi) => core_and_pre = s[0..pi]
+        Absent => _ = 0
+    end
+    core_str = core_and_pre
+    pre = [Text]()
+    dash = core_and_pre.index_of("-")
+    when dash
+        Hold(di) =>
+            core_str = core_and_pre[0..di]
+            p_str = core_and_pre[di + 1..core_and_pre.len]
+            if p_str == ""
+                return Fail(SvBadRange(f"empty pre-release in `{raw}`"))
+            end
+            each ptok from p_str.split(".")
+                if not _check_ident(ptok, false)
+                    return Fail(SvBadRange(f"invalid pre-release `{ptok}` in `{raw}`"))
+                end
+                pre.add(ptok)
+            end
+        Absent => _ = 0
+    end
+    parts = core_str.split(".")
+    if parts.len > 3
+        return Fail(SvBadRange(f"too many version parts in `{raw}`"))
+    end
+    if _is_x(parts[0])
+        return Pass(PartialVer(0, 0, 0, false, false, false, pre))
+    end
+    maj = _parse_uint(parts[0]).ok_or(SvBadRange(f"invalid major `{parts[0]}` in `{raw}`"))?
+    if parts.len == 1 or _is_x(parts[1])
+        return Pass(PartialVer(maj, 0, 0, true, false, false, pre))
+    end
+    min = _parse_uint(parts[1]).ok_or(SvBadRange(f"invalid minor `{parts[1]}` in `{raw}`"))?
+    if parts.len == 2 or _is_x(parts[2])
+        return Pass(PartialVer(maj, min, 0, true, true, false, pre))
+    end
+    pat = _parse_uint(parts[2]).ok_or(SvBadRange(f"invalid patch `{parts[2]}` in `{raw}`"))?
+    Pass(PartialVer(maj, min, pat, true, true, true, pre))
+end
+
+rule _expand_caret(pv PartialVer) [Comparator]
+    if not pv.has_maj
+        return [Comparator(">=", Version(0, 0, 0, [Text](), [Text]()))]
+    end
+    lo = Version(pv.major, pv.minor, pv.patch, pv.pre, [Text]())
+    hi = Version(0, 0, 0, ["0"], [Text]())
+    if pv.major > 0
+        hi = Version(pv.major + 1, 0, 0, ["0"], [Text]())
+    else if not pv.has_min
+        hi = Version(1, 0, 0, ["0"], [Text]())
+    else if pv.minor > 0
+        hi = Version(0, pv.minor + 1, 0, ["0"], [Text]())
+    else if not pv.has_pat
+        hi = Version(0, 1, 0, ["0"], [Text]())
+    else
+        hi = Version(0, 0, pv.patch + 1, ["0"], [Text]())
+    end
+    [Comparator(">=", lo), Comparator("<", hi)]
+end
+
+rule _expand_tilde(pv PartialVer) [Comparator]
+    if not pv.has_maj
+        return [Comparator(">=", Version(0, 0, 0, [Text](), [Text]()))]
+    end
+    lo = Version(pv.major, pv.minor, pv.patch, pv.pre, [Text]())
+    hi = Version(pv.major + 1, 0, 0, ["0"], [Text]())
+    if pv.has_min
+        hi = Version(pv.major, pv.minor + 1, 0, ["0"], [Text]())
+    end
+    [Comparator(">=", lo), Comparator("<", hi)]
+end
+
+rule _expand_cmp(op Text, pv PartialVer) [Comparator]
+    if not pv.has_maj
+        if op == "<"
+            return [Comparator("<", Version(0, 0, 0, ["0"], [Text]()))]
+        end
+        return [Comparator(">=", Version(0, 0, 0, [Text](), [Text]()))]
+    end
+    if pv.has_pat
+        return [Comparator(op, Version(pv.major, pv.minor, pv.patch, pv.pre, [Text]()))]
+    end
+    // Partial version with comparator
+    if op == "="
+        return _expand_tilde(pv)
+    end
+    if op == ">="
+        return [Comparator(">=", Version(pv.major, pv.minor, pv.patch, [Text](), [Text]()))]
+    end
+    if op == "<"
+        return [Comparator("<", Version(pv.major, pv.minor, pv.patch, ["0"], [Text]()))]
+    end
+    if op == ">"
+        if pv.has_min
+            return [Comparator(">=", Version(pv.major, pv.minor + 1, 0, [Text](), [Text]()))]
+        end
+        return [Comparator(">=", Version(pv.major + 1, 0, 0, [Text](), [Text]()))]
+    end
+    // op == "<="
+    if pv.has_min
+        return [Comparator("<", Version(pv.major, pv.minor + 1, 0, ["0"], [Text]()))]
+    end
+    [Comparator("<", Version(pv.major + 1, 0, 0, ["0"], [Text]()))]
+end
+
+rule _expand_token(tok Text) [Comparator] fails Error
+    if tok.starts_with("^")
+        pv = _parse_partial(tok[1..tok.len])?
+        return Pass(_expand_caret(pv))
+    end
+    if tok.starts_with("~")
+        pv = _parse_partial(tok[1..tok.len])?
+        return Pass(_expand_tilde(pv))
+    end
+    if tok.starts_with(">=") or tok.starts_with("<=")
+        op = tok[0..2]
+        pv = _parse_partial(tok[2..tok.len])?
+        return Pass(_expand_cmp(op, pv))
+    end
+    if tok.starts_with(">") or tok.starts_with("<") or tok.starts_with("=")
+        op = tok[0..1]
+        pv = _parse_partial(tok[1..tok.len])?
+        return Pass(_expand_cmp(op, pv))
+    end
+    pv = _parse_partial(tok)?
+    Pass(_expand_cmp("=", pv))
+end
+
+rule _parse_clause(raw Text) [Comparator] fails Error
+    s = raw.trim
+    if s == ""
+        return Pass([Comparator(">=", Version(0, 0, 0, [Text](), [Text]()))])
+    end
+    if s.contains(" - ")
+        parts = s.split(" - ")
+        if parts.len != 2
+            return Fail(SvBadRange(f"malformed hyphen range `{s}`"))
+        end
+        lo = _parse_partial(parts[0])?
+        hi = _parse_partial(parts[1])?
+        c_lo = _expand_cmp(">=", lo)
+        c_hi = _expand_cmp("<=", hi)
+        return Pass(c_lo.concat(c_hi))
+    end
+    toks = s.words
+    if toks.len > 64
+        return Fail(SvBadRange("too many comparators in range clause"))
+    end
+    out = [Comparator]()
+    each tok from toks
+        cs = _expand_token(tok)?
+        each c from cs
+            out.add(c)
+        end
+    end
+    Pass(out)
+end
+
+// Parse a SemVer range expression (^, ~, >, >=, <, <=, =, x-ranges, hyphen ranges, AND, || OR).
+rule parse_range(s Text) Range fails Error
+    if s.len > MAX_INPUT
+        return Fail(SvBadRange("range expression exceeds 4096 bytes"))
+    end
+    raw_clauses = s.split("||")
+    if raw_clauses.len > 64
+        return Fail(SvBadRange("too many || clauses in range"))
+    end
+    clauses = [[Comparator]]()
+    each rc from raw_clauses
+        cl = _parse_clause(rc)?
+        clauses.add(cl)
+    end
+    Pass(Range(clauses))
+end
+
+rule _cmp_matches(v Version, c Comparator) Bool
+    cmp = compare(v, c.ver)
+    if c.op == "="
+        return cmp == 0
+    end
+    if c.op == ">"
+        return cmp > 0
+    end
+    if c.op == ">="
+        return cmp >= 0
+    end
+    if c.op == "<"
+        return cmp < 0
+    end
+    cmp <= 0
+end
+
+rule _clause_matches(v Version, cs [Comparator]) Bool
+    each c from cs
+        if not _cmp_matches(v, c)
+            return false
+        end
+    end
+    if v.pre.len > 0
+        allowed = false
+        each c from cs
+            if c.ver.pre.len > 0 and c.ver.major == v.major and c.ver.minor == v.minor and c.ver.patch == v.patch
+                allowed = true
+                break
+            end
+        end
+        if not allowed
+            return false
+        end
+    end
+    true
+end
+
+rule satisfies(v Version, r Range) Bool
+    each cs from r.clauses
+        if _clause_matches(v, cs)
+            return true
+        end
+    end
+    false
+end
+
+rule matches(version_str Text, range_str Text) Bool fails Error
+    v = parse(version_str)?
+    r = parse_range(range_str)?
+    Pass(satisfies(v, r))
+end
+
+>> error_text(SvBadVersion("x")) == "bad version: x"
+>> error_text(SvBadRange("x")) == "bad range: x"
+>> error_text(SvMisuse("x")) == "misuse: x"
+rule error_text(e Error) Text
+    when e
+        SvBadVersion(w) => f"bad version: {w}"
+        SvBadRange(w) => f"bad range: {w}"
+        SvMisuse(w) => f"misuse: {w}"
+    end
+end

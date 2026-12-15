@@ -1,0 +1,9 @@
+// S10 F3: `json.parse<Float>(..)` is a Result (`Float!json.Error`); using it as a Float is rejected when checking.
+rule half(x Float) Float
+    return x / 2.0
+end
+
+rule main(sys)
+    y = json.parse<Float>("3.0")
+    sys.out.print(half(y))
+end

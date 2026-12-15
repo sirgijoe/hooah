@@ -1,0 +1,770 @@
+// mqtt: a pure-Hooah MQTT 3.1.1 client over `net.Net` and the `tls` plugin.
+// Supports CONNECT/CONNACK (client id, clean session, keepalive, username/password, last will),
+// PUBLISH (QoS 0 and QoS 1 with PUBACK, retain), SUBSCRIBE/SUBACK, UNSUBSCRIBE/UNSUBACK,
+// receive loop (`recv`), PINGREQ/PINGRESP, DISCONNECT, and TLS (cert & host verification by default).
+use tls
+
+// ---- types ---------------------------------------------------------------------------------------------------
+
+choice TlsMode
+    MqTlsOff
+    MqTlsRequire
+end
+
+data Will
+    topic Text
+    payload Bytes
+    qos Int
+    retain Bool
+end
+
+data Options
+    client_id Text
+    clean_session Bool
+    keepalive Int
+    username Text
+    password Text
+    will Will?
+    tls_mode TlsMode
+    roots Bytes
+    insecure Bool
+    timeout_ms Int
+    max_packet Int
+end
+
+choice Error
+    MqConnack(code Int, why Text)
+    MqSubFailed(why Text)
+    MqTls(why Text)
+    MqNet(why Text)
+    MqTimeout(why Text)
+    MqClosed(why Text)
+    MqProtocol(why Text)
+    MqBadValue(why Text)
+    MqTooBig(why Text)
+    MqMisuse(why Text)
+end
+
+data Message
+    topic Text
+    payload Bytes
+    qos Int
+    retain Bool
+    dup Bool
+end
+
+data Client
+    sock Int
+    conn tls.Conn?
+    rng rand.Source
+    host Text
+    timeout_ms Int
+    max_packet Int
+    session_present Bool
+end
+
+READ_MAX = 262144
+MAX_REMAINING = 268435455
+
+// ---- options -------------------------------------------------------------------------------------------------
+
+>> options("sensor-1").client_id == "sensor-1"
+>> options("sensor-1").clean_session
+>> options("sensor-1").keepalive == 60
+>> options("sensor-1").tls_mode == MqTlsRequire
+rule options(client_id Text) Options
+    Options(client_id, true, 60, "", "", Absent, MqTlsRequire, tls.default_options().roots, false, 30000, 16777216)
+end
+
+>> with_clean_session(options("c"), false).clean_session == false
+rule with_clean_session(o Options, clean Bool) Options
+    Options(o.client_id, clean, o.keepalive, o.username, o.password, o.will, o.tls_mode, o.roots, o.insecure, o.timeout_ms, o.max_packet)
+end
+
+>> with_keepalive(options("c"), 30).keepalive == 30
+rule with_keepalive(o Options, seconds Int) Options
+    Options(o.client_id, o.clean_session, seconds, o.username, o.password, o.will, o.tls_mode, o.roots, o.insecure, o.timeout_ms, o.max_packet)
+end
+
+>> with_auth(options("c"), "u", "p").username == "u"
+rule with_auth(o Options, username Text, password Text) Options
+    Options(o.client_id, o.clean_session, o.keepalive, username, password, o.will, o.tls_mode, o.roots, o.insecure, o.timeout_ms, o.max_packet)
+end
+
+>> with_will(options("c"), "status", Bytes("offline"), 1, true).will.is_hold
+rule with_will(o Options, topic Text, payload Bytes, qos Int, retain Bool) Options
+    Options(o.client_id, o.clean_session, o.keepalive, o.username, o.password, Hold(Will(topic, payload, qos, retain)), o.tls_mode, o.roots, o.insecure, o.timeout_ms, o.max_packet)
+end
+
+>> with_tls(options("c"), MqTlsOff).tls_mode == MqTlsOff
+rule with_tls(o Options, mode TlsMode) Options
+    Options(o.client_id, o.clean_session, o.keepalive, o.username, o.password, o.will, mode, o.roots, o.insecure, o.timeout_ms, o.max_packet)
+end
+
+>> with_roots(options("c"), Bytes("pem")).roots == Bytes("pem")
+rule with_roots(o Options, pem Bytes) Options
+    Options(o.client_id, o.clean_session, o.keepalive, o.username, o.password, o.will, o.tls_mode, pem, o.insecure, o.timeout_ms, o.max_packet)
+end
+
+>> insecure_for_tests(options("c")).insecure
+rule insecure_for_tests(o Options) Options
+    Options(o.client_id, o.clean_session, o.keepalive, o.username, o.password, o.will, o.tls_mode, o.roots, true, o.timeout_ms, o.max_packet)
+end
+
+>> with_timeout(options("c"), 500).timeout_ms == 500
+>> with_timeout(options("c"), 0).timeout_ms == -1
+rule with_timeout(o Options, ms Int) Options
+    wait = ms
+    if wait <= 0
+        wait = -1
+    end
+    Options(o.client_id, o.clean_session, o.keepalive, o.username, o.password, o.will, o.tls_mode, o.roots, o.insecure, wait, o.max_packet)
+end
+
+>> with_max_packet(options("c"), 4096).max_packet == 4096
+rule with_max_packet(o Options, max_packet Int) Options
+    Options(o.client_id, o.clean_session, o.keepalive, o.username, o.password, o.will, o.tls_mode, o.roots, o.insecure, o.timeout_ms, max_packet)
+end
+
+// ---- bytes & MQTT encoding -----------------------------------------------------------------------------------
+
+rule _b1(n Int) Bytes
+    Bytes([((n % 256) + 256) % 256]).or(Bytes(""))
+end
+
+rule _be16(n Int) Bytes
+    v = ((n % 65536) + 65536) % 65536
+    Bytes([v div 256, v % 256]).or(Bytes(""))
+end
+
+rule _rd_u16(b Bytes, i Int) Int
+    b[i] * 256 + b[i + 1]
+end
+
+rule _str(t Text) Bytes
+    bs = Bytes(t)
+    _be16(bs.len).concat(bs)
+end
+
+rule _bytes_lp(b Bytes) Bytes
+    _be16(b.len).concat(b)
+end
+
+rule _join(parts [Bytes]) Bytes
+    xs = parts
+    if xs.len == 0
+        return Bytes("")
+    end
+    while xs.len > 1
+        merged = [Bytes]()
+        i = 0
+        while i < xs.len
+            if i + 1 < xs.len
+                merged.add(xs[i].concat(xs[i + 1]))
+            else
+                merged.add(xs[i])
+            end
+            i += 2
+        end
+        xs = merged
+    end
+    xs[0]
+end
+
+>> _encode_rem_len(0) == Bytes([0]).or(Bytes(""))
+>> _encode_rem_len(127) == Bytes([127]).or(Bytes(""))
+>> _encode_rem_len(128) == Bytes([128, 1]).or(Bytes(""))
+>> _encode_rem_len(16384) == Bytes([128, 128, 1]).or(Bytes(""))
+rule _encode_rem_len(len Int) Bytes
+    out = [Int]()
+    x = len
+    while true
+        enc = x % 128
+        x = x div 128
+        if x > 0
+            enc += 128
+        end
+        out.add(enc)
+        if x <= 0
+            break
+        end
+    end
+    Bytes(out).or(Bytes(""))
+end
+
+rule _frame(pkt_type Int, flags Int, body Bytes) Bytes
+    hdr = _b1(pkt_type * 16 + flags)
+    hdr.concat(_encode_rem_len(body.len)).concat(body)
+end
+
+// ---- network & TLS -------------------------------------------------------------------------------------------
+
+rule _addr(host Text, port Int) Text
+    if host.contains(":")
+        return f"[{host}]:{port}"
+    end
+    f"{host}:{port}"
+end
+
+rule _neterr(e net.Error) Error
+    when e
+        net.BadAddress(a) => MqNet(f"bad address {a}")
+        net.Unreachable(a, why) => MqNet(f"cannot reach {a}: {why}")
+        net.TimedOut(a) => MqTimeout(f"no answer from {a} in time")
+        net.Closed(a) => MqClosed(f"the connection to {a} is closed")
+        net.Failed(a, why) => MqNet(f"{a}: {why}")
+    end
+end
+
+rule _tlserr(e tls.Error) Error
+    when e
+        tls.Resolve(w) => MqNet(w)
+        tls.Connect(w) => MqNet(w)
+        tls.Handshake(w) => MqTls(f"TLS handshake failed: {w}")
+        tls.BadCert(w) => MqTls(f"the server's certificate was not accepted: {w}")
+        tls.Timeout(w) => MqTimeout(w)
+        tls.Closed(w) => MqClosed(w)
+        tls.Io(w) => MqTls(w)
+    end
+end
+
+rule _send(n net.Net, cl Client, b Bytes) Nothing fails Error
+    when cl.conn
+        Hold(c) =>
+            when tls.write(n, c, b)
+                Fail(e) => return Fail(_tlserr(e))
+                Pass(sent) => return Pass(Nothing)
+            end
+        Absent =>
+            when n.write(cl.sock, b)
+                Fail(e) => return Fail(_neterr(e))
+                Pass(sent) => return Pass(Nothing)
+            end
+    end
+end
+
+rule _recv(n net.Net, cl Client, max Int) Bytes fails Error
+    when cl.conn
+        Hold(c) =>
+            when tls.read(n, c, max, cl.timeout_ms)
+                Fail(e) => return Fail(_tlserr(e))
+                Pass(b) =>
+                    if b.len == 0
+                        return Fail(MqClosed("the server closed the connection"))
+                    end
+                    return Pass(b)
+            end
+        Absent =>
+            when n.read(cl.sock, max, cl.timeout_ms)
+                Fail(e) => return Fail(_neterr(e))
+                Pass(b) =>
+                    if b.len == 0
+                        return Fail(MqClosed("the server closed the connection"))
+                    end
+                    return Pass(b)
+            end
+    end
+end
+
+rule _abort(n net.Net, cl Client)
+    when cl.conn
+        Hold(c) => tls.close(n, c)
+        Absent => n.close(cl.sock)
+    end
+end
+
+// ---- packet reading ------------------------------------------------------------------------------------------
+
+data Inbox
+    buf Bytes
+    pos Int
+end
+
+data Packet
+    pkt_type Int
+    flags Int
+    body Bytes
+    inbox Inbox
+end
+
+rule _fill_more(n net.Net, cl Client, ib Inbox) Inbox fails Error
+    chunk = _recv(n, cl, READ_MAX)?
+    Pass(Inbox(ib.buf[ib.pos..ib.buf.len].concat(chunk), 0))
+end
+
+rule _read_exact(n net.Net, cl Client, ib Inbox, need Int) Inbox fails Error
+    cur = ib
+    while cur.buf.len - cur.pos < need
+        cur = _fill_more(n, cl, cur)?
+    end
+    Pass(cur)
+end
+
+rule _read_packet(n net.Net, cl Client, ib Inbox) Packet fails Error
+    cur = _read_exact(n, cl, ib, 2)?
+    hdr_b = cur.buf[cur.pos]
+    pkt_type = hdr_b div 16
+    flags = hdr_b % 16
+    if pkt_type < 1 or pkt_type > 14
+        return Fail(MqProtocol(f"unknown MQTT packet type {pkt_type}"))
+    end
+    pos = cur.pos + 1
+    mult = 1
+    rem_len = 0
+    bytes_used = 0
+    while true
+        if pos >= cur.buf.len
+            cur = _fill_more(n, cl, Inbox(cur.buf, pos))?
+            pos = cur.pos
+        end
+        enc = cur.buf[pos]
+        pos += 1
+        bytes_used += 1
+        rem_len += (enc % 128) * mult
+        if rem_len > cl.max_packet
+            return Fail(MqTooBig(f"MQTT packet of {rem_len} bytes exceeds limit {cl.max_packet}"))
+        end
+        if enc < 128
+            break
+        end
+        if bytes_used >= 4
+            return Fail(MqProtocol("malformed MQTT remaining length (more than 4 bytes)"))
+        end
+        mult = mult * 128
+    end
+    cur = _read_exact(n, cl, Inbox(cur.buf, pos), rem_len)?
+    p = cur.pos
+    body = cur.buf[p..p + rem_len]
+    Pass(Packet(pkt_type, flags, body, Inbox(cur.buf, p + rem_len)))
+end
+
+// ---- connect & TLS -------------------------------------------------------------------------------------------
+
+rule new_client(sock Int, rng rand.Source, host Text, o Options) Client
+    Client(sock, Absent, rng, host, o.timeout_ms, o.max_packet, false)
+end
+
+rule start_tls(cl Client, o Options) Client fails Error
+    fk = net.fake()
+    listener = fk.listen(_addr(cl.host, 1)).or(0)
+    topts = tls.with_roots(tls.default_options(), o.roots)
+    if o.insecure
+        topts = tls.insecure_for_tests(topts)
+    end
+    tmp = tls.start_client(fk, cl.host, 1, topts)
+    fk.close(listener)
+    when tmp
+        Fail(e) => return Fail(_tlserr(e))
+        Pass(c) =>
+            fk.close(c.id)
+            conn = tls.Conn(cl.sock, c.sess, cl.host, false)
+            return Pass(Client(cl.sock, Hold(conn), cl.rng, cl.host, cl.timeout_ms, cl.max_packet, cl.session_present))
+    end
+end
+
+rule tls_step(n net.Net, cl Client, ms Int) Bool fails Error
+    when cl.conn
+        Absent => return Pass(true)
+        Hold(c) =>
+            when tls.advance(n, c, ms)
+                Fail(e) => return Fail(_tlserr(e))
+                Pass(done) => return Pass(done)
+            end
+    end
+end
+
+rule finish_tls(n net.Net, cl Client) Client fails Error
+    steps = 0
+    while steps < 100000
+        steps += 1
+        done = tls_step(n, cl, cl.timeout_ms)?
+        if done
+            return Pass(cl)
+        end
+    end
+    Fail(MqTls("the TLS handshake did not finish"))
+end
+
+rule _connack_reason(code Int) Text
+    if code == 1
+        return "unacceptable protocol version"
+    end
+    if code == 2
+        return "identifier rejected"
+    end
+    if code == 3
+        return "server unavailable"
+    end
+    if code == 4
+        return "bad user name or password"
+    end
+    if code == 5
+        return "not authorized"
+    end
+    f"unknown return code {code}"
+end
+
+rule _encode_connect(o Options) Bytes fails Error
+    if o.keepalive < 0 or o.keepalive > 65535
+        return Fail(MqMisuse("keepalive must be 0..65535"))
+    end
+    cflags = 0
+    if o.clean_session
+        cflags += 2
+    end
+    when o.will
+        Absent => _ = 0
+        Hold(w) =>
+            if w.qos != 0 and w.qos != 1
+                return Fail(MqMisuse("only will QoS 0 and 1 are supported"))
+            end
+            cflags += 4 + w.qos * 8
+            if w.retain
+                cflags += 32
+            end
+    end
+    if o.password != ""
+        if o.username == ""
+            return Fail(MqMisuse("MQTT 3.1.1 requires username when password is set"))
+        end
+        cflags += 64
+    end
+    if o.username != ""
+        cflags += 128
+    end
+    parts = [
+        _str("MQTT"),
+        _b1(4),
+        _b1(cflags),
+        _be16(o.keepalive),
+        _str(o.client_id)
+    ]
+    when o.will
+        Absent => _ = 0
+        Hold(w) =>
+            parts.add(_str(w.topic))
+            parts.add(_bytes_lp(w.payload))
+    end
+    if o.username != ""
+        parts.add(_str(o.username))
+    end
+    if o.password != ""
+        parts.add(_str(o.password))
+    end
+    Pass(_frame(1, 0, _join(parts)))
+end
+
+rule attach(n net.Net, rng rand.Source, sock Int, host Text, o Options) Client fails Error
+    cl = new_client(sock, rng, host, o)
+    pkt = _encode_connect(o)?
+    if o.tls_mode == MqTlsRequire
+        when start_tls(cl, o)
+            Fail(e) =>
+                _abort(n, cl)
+                return Fail(e)
+            Pass(c1) =>
+                when finish_tls(n, c1)
+                    Fail(e2) =>
+                        _abort(n, c1)
+                        return Fail(e2)
+                    Pass(c2) => cl = c2
+                end
+        end
+    end
+    when _send(n, cl, pkt)
+        Fail(e) =>
+            _abort(n, cl)
+            return Fail(e)
+        Pass(_) =>
+            when _read_packet(n, cl, Inbox(Bytes(""), 0))
+                Fail(e) =>
+                    _abort(n, cl)
+                    return Fail(e)
+                Pass(ack) =>
+                    if ack.pkt_type != 2 or ack.body.len != 2
+                        _abort(n, cl)
+                        return Fail(MqProtocol("expected 2-byte CONNACK packet"))
+                    end
+                    sp = ack.body[0]
+                    if sp > 1
+                        _abort(n, cl)
+                        return Fail(MqProtocol("invalid CONNACK acknowledge flags"))
+                    end
+                    rc = ack.body[1]
+                    if rc != 0
+                        _abort(n, cl)
+                        if rc >= 1 and rc <= 5
+                            return Fail(MqConnack(rc, _connack_reason(rc)))
+                        end
+                        return Fail(MqProtocol(f"invalid CONNACK return code {rc}"))
+                    end
+                    return Pass(Client(cl.sock, cl.conn, cl.rng, cl.host, cl.timeout_ms, cl.max_packet, sp == 1))
+            end
+    end
+end
+
+rule connect(n net.Net, rng rand.Source, host Text, port Int, o Options) Client fails Error
+    if host == ""
+        return Fail(MqMisuse("the host name is empty"))
+    end
+    ms = o.timeout_ms
+    if ms < 0
+        ms = 0
+    end
+    when n.connect(_addr(host, port), ms)
+        Fail(e) => Fail(_neterr(e))
+        Pass(sock) => attach(n, rng, sock, host, o)
+    end
+end
+
+rule disconnect(n net.Net, cl Client)
+    _ = _send(n, cl, _frame(14, 0, Bytes("")))
+    _abort(n, cl)
+end
+
+// ---- publish, subscribe, unsubscribe, ping, recv -------------------------------------------------------------
+
+rule _next_id(cl Client) Int
+    cl.rng.int(1, 65535)
+end
+
+// Publish a message (QoS 0 or QoS 1). For QoS 1, waits for PUBACK with matching packet id.
+rule publish(n net.Net, cl Client, topic Text, payload Bytes, qos Int, retain Bool) Nothing fails Error
+    if topic == ""
+        return Fail(MqMisuse("PUBLISH topic cannot be empty"))
+    end
+    if qos != 0 and qos != 1
+        return Fail(MqMisuse("only QoS 0 and QoS 1 are supported"))
+    end
+    flags = qos * 2
+    if retain
+        flags += 1
+    end
+    pid = 0
+    parts = [_str(topic)]
+    if qos == 1
+        pid = _next_id(cl)
+        parts.add(_be16(pid))
+    end
+    parts.add(payload)
+    wire = _frame(3, flags, _join(parts))
+    when _send(n, cl, wire)
+        Fail(e) =>
+            _abort(n, cl)
+            return Fail(e)
+        Pass(_) =>
+            if qos == 0
+                return Pass(Nothing)
+            end
+            when _read_packet(n, cl, Inbox(Bytes(""), 0))
+                Fail(e) =>
+                    _abort(n, cl)
+                    return Fail(e)
+                Pass(ack) =>
+                    if ack.pkt_type != 4 or ack.body.len != 2
+                        _abort(n, cl)
+                        return Fail(MqProtocol("expected 2-byte PUBACK packet"))
+                    end
+                    got_id = _rd_u16(ack.body, 0)
+                    if got_id != pid
+                        _abort(n, cl)
+                        return Fail(MqProtocol(f"PUBACK packet id mismatch: expected {pid}, got {got_id}"))
+                    end
+                    return Pass(Nothing)
+            end
+    end
+end
+
+// Subscribe to topic filters with QoS 0 or 1. Returns granted QoS codes; fails with MqSubFailed on 0x80.
+rule subscribe(n net.Net, cl Client, filters [Text], qos Int) [Int] fails Error
+    if filters.len == 0
+        return Fail(MqMisuse("SUBSCRIBE requires at least one topic filter"))
+    end
+    if qos != 0 and qos != 1
+        return Fail(MqMisuse("only QoS 0 and QoS 1 are supported"))
+    end
+    pid = _next_id(cl)
+    parts = [_be16(pid)]
+    each f from filters
+        parts.add(_str(f))
+        parts.add(_b1(qos))
+    end
+    wire = _frame(8, 2, _join(parts))
+    when _send(n, cl, wire)
+        Fail(e) =>
+            _abort(n, cl)
+            return Fail(e)
+        Pass(_) =>
+            when _read_packet(n, cl, Inbox(Bytes(""), 0))
+                Fail(e) =>
+                    _abort(n, cl)
+                    return Fail(e)
+                Pass(ack) =>
+                    if ack.pkt_type != 9 or ack.body.len < 2 + filters.len
+                        _abort(n, cl)
+                        return Fail(MqProtocol("malformed SUBACK packet"))
+                    end
+                    got_id = _rd_u16(ack.body, 0)
+                    if got_id != pid
+                        _abort(n, cl)
+                        return Fail(MqProtocol(f"SUBACK packet id mismatch: expected {pid}, got {got_id}"))
+                    end
+                    granted = [Int]()
+                    each i from 0..filters.len
+                        rc = ack.body[2 + i]
+                        if rc == 128
+                            return Fail(MqSubFailed(f"subscription rejected for filter `{filters[i]}`"))
+                        end
+                        if rc > 2
+                            _abort(n, cl)
+                            return Fail(MqProtocol(f"invalid SUBACK return code {rc}"))
+                        end
+                        granted.add(rc)
+                    end
+                    return Pass(granted)
+            end
+    end
+end
+
+rule unsubscribe(n net.Net, cl Client, filters [Text]) Nothing fails Error
+    if filters.len == 0
+        return Fail(MqMisuse("UNSUBSCRIBE requires at least one topic filter"))
+    end
+    pid = _next_id(cl)
+    parts = [_be16(pid)]
+    each f from filters
+        parts.add(_str(f))
+    end
+    wire = _frame(10, 2, _join(parts))
+    when _send(n, cl, wire)
+        Fail(e) =>
+            _abort(n, cl)
+            return Fail(e)
+        Pass(_) =>
+            when _read_packet(n, cl, Inbox(Bytes(""), 0))
+                Fail(e) =>
+                    _abort(n, cl)
+                    return Fail(e)
+                Pass(ack) =>
+                    if ack.pkt_type != 11 or ack.body.len != 2
+                        _abort(n, cl)
+                        return Fail(MqProtocol("expected 2-byte UNSUBACK packet"))
+                    end
+                    got_id = _rd_u16(ack.body, 0)
+                    if got_id != pid
+                        _abort(n, cl)
+                        return Fail(MqProtocol(f"UNSUBACK packet id mismatch: expected {pid}, got {got_id}"))
+                    end
+                    return Pass(Nothing)
+            end
+    end
+end
+
+rule ping(n net.Net, cl Client) Nothing fails Error
+    when _send(n, cl, _frame(12, 0, Bytes("")))
+        Fail(e) =>
+            _abort(n, cl)
+            return Fail(e)
+        Pass(_) =>
+            when _read_packet(n, cl, Inbox(Bytes(""), 0))
+                Fail(e) =>
+                    _abort(n, cl)
+                    return Fail(e)
+                Pass(resp) =>
+                    if resp.pkt_type != 13 or resp.body.len != 0
+                        _abort(n, cl)
+                        return Fail(MqProtocol("expected empty PINGRESP packet"))
+                    end
+                    return Pass(Nothing)
+            end
+    end
+end
+
+// Receive the next incoming PUBLISH message. Automatically sends PUBACK for QoS 1.
+// Skips PINGRESP packets if encountered.
+rule recv(n net.Net, cl Client) Message fails Error
+    ib = Inbox(Bytes(""), 0)
+    steps = 0
+    while steps < 1000
+        steps += 1
+        when _read_packet(n, cl, ib)
+            Fail(e) =>
+                _abort(n, cl)
+                return Fail(e)
+            Pass(pkt) =>
+                ib = pkt.inbox
+                if pkt.pkt_type == 13
+                    // PINGRESP: keep waiting for PUBLISH
+                    steps += 0
+                else if pkt.pkt_type == 3
+                    qos = (pkt.flags div 2) % 4
+                    if qos > 1
+                        _abort(n, cl)
+                        return Fail(MqProtocol(f"unsupported incoming PUBLISH QoS {qos}"))
+                    end
+                    dup = (pkt.flags div 8) % 2 == 1
+                    ret = pkt.flags % 2 == 1
+                    b = pkt.body
+                    if b.len < 2
+                        _abort(n, cl)
+                        return Fail(MqProtocol("PUBLISH packet truncated before topic length"))
+                    end
+                    tlen = _rd_u16(b, 0)
+                    pos = 2
+                    if pos + tlen > b.len
+                        _abort(n, cl)
+                        return Fail(MqProtocol("PUBLISH topic extends past end of packet"))
+                    end
+                    topic = b[pos..pos + tlen].as_text.ok_or(MqBadValue("PUBLISH topic is not valid UTF-8"))?
+                    pos += tlen
+                    if qos == 1
+                        if pos + 2 > b.len
+                            _abort(n, cl)
+                            return Fail(MqProtocol("QoS 1 PUBLISH missing packet id"))
+                        end
+                        pid = _rd_u16(b, pos)
+                        pos += 2
+                        when _send(n, cl, _frame(4, 0, _be16(pid)))
+                            Fail(e) =>
+                                _abort(n, cl)
+                                return Fail(e)
+                            Pass(_) => _ = 0
+                        end
+                    end
+                    payload = b[pos..b.len]
+                    return Pass(Message(topic, payload, qos, ret, dup))
+                else
+                    _abort(n, cl)
+                    return Fail(MqProtocol(f"unexpected MQTT packet type {pkt.pkt_type} in recv"))
+                end
+        end
+    end
+    Fail(MqProtocol("too many non-PUBLISH packets in recv"))
+end
+
+// ---- errors --------------------------------------------------------------------------------------------------
+
+>> error_text(MqConnack(4, "bad user name or password")) == "connack 4: bad user name or password"
+>> error_text(MqSubFailed("rejected")) == "subscribe failed: rejected"
+>> error_text(MqTls("bad")) == "TLS: bad"
+>> error_text(MqNet("refused")) == "network: refused"
+>> error_text(MqTimeout("slow")) == "timeout: slow"
+>> error_text(MqClosed("gone")) == "connection closed: gone"
+>> error_text(MqProtocol("odd")) == "protocol: odd"
+>> error_text(MqBadValue("utf8")) == "bad value: utf8"
+>> error_text(MqTooBig("big")) == "too big: big"
+>> error_text(MqMisuse("oops")) == "misuse: oops"
+rule error_text(e Error) Text
+    when e
+        MqConnack(c, w) => f"connack {c}: {w}"
+        MqSubFailed(w) => f"subscribe failed: {w}"
+        MqTls(w) => f"TLS: {w}"
+        MqNet(w) => f"network: {w}"
+        MqTimeout(w) => f"timeout: {w}"
+        MqClosed(w) => f"connection closed: {w}"
+        MqProtocol(w) => f"protocol: {w}"
+        MqBadValue(w) => f"bad value: {w}"
+        MqTooBig(w) => f"too big: {w}"
+        MqMisuse(w) => f"misuse: {w}"
+    end
+end

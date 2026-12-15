@@ -1,0 +1,373 @@
+// cron: pure-Hooah 5-field cron expression parser and UTC schedule calculator.
+// Supports lists, ranges, steps, named months (JAN..DEC) and weekdays (SUN..SAT, 0 and 7 = Sunday),
+// @yearly/@annually/@monthly/@weekly/@daily/@midnight/@hourly aliases, and Vixie dom-OR-dow semantics.
+
+choice Error
+    CrSyntax(why Text)
+    CrOutOfRange(why Text)
+    CrNoMatch(why Text)
+    CrMisuse(why Text)
+end
+
+data Schedule
+    source Text
+    minutes [Bool]
+    hours [Bool]
+    doms [Bool]
+    months [Bool]
+    dows [Bool]
+    dom_wild Bool
+    dow_wild Bool
+end
+
+MONTH_NAMES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+DOW_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+
+// ---- field parsing -------------------------------------------------------------------------------------------
+
+rule _make_bools(n Int) [Bool]
+    xs = [Bool]()
+    each _i from 0..n
+        xs.add(false)
+    end
+    xs
+end
+
+rule _parse_atom(tok Text, lo Int, hi Int, kind Int) Int fails Error
+    low = tok.lower
+    if kind == 1
+        idx = MONTH_NAMES.index_of(low)
+        when idx
+            Hold(m) => return Pass(m + 1)
+            Absent => _ = 0
+        end
+    else if kind == 2
+        idx = DOW_NAMES.index_of(low)
+        when idx
+            Hold(d) => return Pass(d)
+            Absent => _ = 0
+        end
+    end
+    v = Int(tok).ok_or(CrSyntax(f"invalid token `{tok}` in cron field"))?
+    if v < lo or v > hi
+        return Fail(CrOutOfRange(f"value {v} outside {lo}..{hi}"))
+    end
+    Pass(v)
+end
+
+rule _parse_field(field Text, lo Int, hi Int, kind Int) [Bool] fails Error
+    if field == ""
+        return Fail(CrSyntax("empty cron field"))
+    end
+    bits = _make_bools(hi + 1)
+    items = field.split(",")
+    each item from items
+        if item == ""
+            return Fail(CrSyntax(f"empty list item in `{field}`"))
+        end
+        step = 1
+        base = item
+        if item.contains("/")
+            sp = item.split("/")
+            if sp.len != 2 or sp[0] == "" or sp[1] == ""
+                return Fail(CrSyntax(f"malformed step `{item}`"))
+            end
+            base = sp[0]
+            step = Int(sp[1]).ok_or(CrSyntax(f"invalid step `{sp[1]}`"))?
+            if step <= 0
+                return Fail(CrOutOfRange(f"step must be positive, got {step}"))
+            end
+        end
+        r_lo = lo
+        r_hi = hi
+        if base == "*"
+            r_lo = lo
+            r_hi = hi
+        else if base.contains("-")
+            rp = base.split("-")
+            if rp.len != 2 or rp[0] == "" or rp[1] == ""
+                return Fail(CrSyntax(f"malformed range `{base}`"))
+            end
+            r_lo = _parse_atom(rp[0], lo, hi, kind)?
+            r_hi = _parse_atom(rp[1], lo, hi, kind)?
+            if r_lo > r_hi
+                return Fail(CrOutOfRange(f"range start {r_lo} exceeds end {r_hi}"))
+            end
+        else
+            v = _parse_atom(base, lo, hi, kind)?
+            r_lo = v
+            if item.contains("/")
+                r_hi = hi
+            else
+                r_hi = v
+            end
+        end
+        cur = r_lo
+        while cur <= r_hi
+            bits[cur] = true
+            cur += step
+        end
+    end
+    Pass(bits)
+end
+
+rule _expand_alias(expr Text) Text
+    t = expr.trim
+    if t == "@yearly" or t == "@annually"
+        return "0 0 1 1 *"
+    end
+    if t == "@monthly"
+        return "0 0 1 * *"
+    end
+    if t == "@weekly"
+        return "0 0 * * 0"
+    end
+    if t == "@daily" or t == "@midnight"
+        return "0 0 * * *"
+    end
+    if t == "@hourly"
+        return "0 * * * *"
+    end
+    t
+end
+
+// Parse a 5-field cron expression (or @yearly/@annually/@monthly/@weekly/@daily/@midnight/@hourly).
+>> parse("@daily").is_pass
+>> parse("*/15 9-17 * JAN-FRI 1-5").is_fail
+>> parse("*/15 9-17 * JAN-DEC MON-FRI").is_pass
+>> parse("60 * * * *").is_fail
+rule parse(expr Text) Schedule fails Error
+    expanded = _expand_alias(expr)
+    if expanded.starts_with("@")
+        return Fail(CrSyntax(f"unknown cron alias `{expr.trim}`"))
+    end
+    parts = expanded.words
+    if parts.len != 5
+        return Fail(CrSyntax(f"expected 5 cron fields, got {parts.len}"))
+    end
+    mins = _parse_field(parts[0], 0, 59, 0)?
+    hrs = _parse_field(parts[1], 0, 23, 0)?
+    doms = _parse_field(parts[2], 1, 31, 0)?
+    months = _parse_field(parts[3], 1, 12, 1)?
+    dows_raw = _parse_field(parts[4], 0, 7, 2)?
+    dows = _make_bools(7)
+    each i from 0..7
+        dows[i] = dows_raw[i]
+    end
+    if dows_raw[7]
+        dows[0] = true
+    end
+    dom_wild = parts[2] == "*"
+    dow_wild = parts[4] == "*"
+    Pass(Schedule(expanded, mins, hrs, doms, months, dows, dom_wild, dow_wild))
+end
+
+// ---- UTC calendar math ---------------------------------------------------------------------------------------
+
+data DateUtc
+    year Int
+    month Int
+    day Int
+    dow Int
+end
+
+// Civil date and day-of-week (0=Sun..6=Sat) from days since 1970-01-01 (Thu=4).
+rule _date_from_days(days_since_epoch Int) DateUtc
+    z = days_since_epoch + 719468
+    era = z div 146097
+    if z < 0 and z % 146097 != 0
+        era -= 1
+    end
+    doe = z - era * 146097
+    yoe = (doe - doe div 1460 + doe div 36524 - doe div 146096) div 365
+    y = yoe + era * 400
+    doy = doe - (365 * yoe + yoe div 4 - yoe div 100)
+    mp = (5 * doy + 2) div 153
+    d = doy - (153 * mp + 2) div 5 + 1
+    m = mp + 3
+    if mp >= 10
+        m = mp - 9
+    end
+    if m <= 2
+        y += 1
+    end
+    dow = (((days_since_epoch + 4) % 7) + 7) % 7
+    DateUtc(y, m, d, dow)
+end
+
+rule _day_matches(s Schedule, dt DateUtc) Bool
+    if not s.months[dt.month]
+        return false
+    end
+    if s.dom_wild and s.dow_wild
+        return true
+    end
+    if s.dom_wild
+        return s.dows[dt.dow]
+    end
+    if s.dow_wild
+        return s.doms[dt.day]
+    end
+    s.doms[dt.day] or s.dows[dt.dow]
+end
+
+rule _floor_div(a Int, b Int) Int
+    q = a div b
+    if a < 0 and a % b != 0
+        q -= 1
+    end
+    q
+end
+
+// True if `ts` (Unix seconds, UTC) falls on a matching minute (at second 0).
+rule matches(s Schedule, ts Int) Bool
+    if ((ts % 60) + 60) % 60 != 0
+        return false
+    end
+    total_mins = _floor_div(ts, 60)
+    min = ((total_mins % 60) + 60) % 60
+    total_hrs = _floor_div(total_mins, 60)
+    hr = ((total_hrs % 24) + 24) % 24
+    days = _floor_div(total_hrs, 24)
+    if not s.minutes[min] or not s.hours[hr]
+        return false
+    end
+    _day_matches(s, _date_from_days(days))
+end
+
+rule _first_true(bits [Bool], start Int) Int?
+    each i from start..bits.len
+        if bits[i]
+            return Hold(i)
+        end
+    end
+    Absent
+end
+
+rule _last_true(bits [Bool], start Int) Int?
+    i = start
+    while i >= 0
+        if bits[i]
+            return Hold(i)
+        end
+        i -= 1
+    end
+    Absent
+end
+
+// Compute the next fire timestamp (Unix seconds UTC) strictly after `after_ts`.
+rule next(s Schedule, after_ts Int) Int fails Error
+    t_min = _floor_div(after_ts, 60) + 1
+    min = ((t_min % 60) + 60) % 60
+    t_hr = _floor_div(t_min, 60)
+    hr = ((t_hr % 24) + 24) % 24
+    day = _floor_div(t_hr, 24)
+
+    first_hr = _first_true(s.hours, 0).ok_or(CrNoMatch("no hour matches"))?
+    first_min = _first_true(s.minutes, 0).ok_or(CrNoMatch("no minute matches"))?
+
+    days_checked = 0
+    while days_checked < 3660
+        dt = _date_from_days(day)
+        if _day_matches(s, dt)
+            h_cur = hr
+            m_cur = min
+            if days_checked > 0
+                h_cur = first_hr
+                m_cur = first_min
+            end
+            while h_cur < 24
+                if s.hours[h_cur]
+                    m_start = m_cur
+                    if h_cur > hr or days_checked > 0
+                        m_start = first_min
+                    end
+                    m_opt = _first_true(s.minutes, m_start)
+                    when m_opt
+                        Hold(m_found) => return Pass(((day * 24 + h_cur) * 60 + m_found) * 60)
+                        Absent => _ = 0
+                    end
+                end
+                h_cur += 1
+            end
+        end
+        day += 1
+        days_checked += 1
+    end
+    Fail(CrNoMatch(f"no matching date found within 10 years for `{s.source}`"))
+end
+
+// Compute the previous fire timestamp (Unix seconds UTC) strictly before `before_ts`.
+rule prev(s Schedule, before_ts Int) Int fails Error
+    t_min = _floor_div(before_ts - 1, 60)
+    min = ((t_min % 60) + 60) % 60
+    t_hr = _floor_div(t_min, 60)
+    hr = ((t_hr % 24) + 24) % 24
+    day = _floor_div(t_hr, 24)
+
+    last_hr = _last_true(s.hours, 23).ok_or(CrNoMatch("no hour matches"))?
+    last_min = _last_true(s.minutes, 59).ok_or(CrNoMatch("no minute matches"))?
+
+    days_checked = 0
+    while days_checked < 3660
+        dt = _date_from_days(day)
+        if _day_matches(s, dt)
+            h_cur = hr
+            m_cur = min
+            if days_checked > 0
+                h_cur = last_hr
+                m_cur = last_min
+            end
+            while h_cur >= 0
+                if s.hours[h_cur]
+                    m_start = m_cur
+                    if h_cur < hr or days_checked > 0
+                        m_start = last_min
+                    end
+                    m_opt = _last_true(s.minutes, m_start)
+                    when m_opt
+                        Hold(m_found) => return Pass(((day * 24 + h_cur) * 60 + m_found) * 60)
+                        Absent => _ = 0
+                    end
+                end
+                h_cur -= 1
+            end
+        end
+        day -= 1
+        days_checked += 1
+    end
+    Fail(CrNoMatch(f"no matching date found within 10 years for `{s.source}`"))
+end
+
+// Compute the next `n` fire timestamps (1..10000) strictly after `after_ts`.
+rule next_n(s Schedule, after_ts Int, n Int) [Int] fails Error
+    if n < 1 or n > 10000
+        return Fail(CrMisuse("next_n count must be 1..10000"))
+    end
+    out = [Int]()
+    cur = after_ts
+    each _i from 0..n
+        nxt = next(s, cur)?
+        out.add(nxt)
+        cur = nxt
+    end
+    Pass(out)
+end
+
+// Normalized 5-field cron expression string.
+rule describe(s Schedule) Text
+    s.source
+end
+
+>> error_text(CrSyntax("bad")) == "syntax: bad"
+>> error_text(CrOutOfRange("60")) == "out of range: 60"
+>> error_text(CrNoMatch("feb 31")) == "no match: feb 31"
+>> error_text(CrMisuse("0")) == "misuse: 0"
+rule error_text(e Error) Text
+    when e
+        CrSyntax(w) => f"syntax: {w}"
+        CrOutOfRange(w) => f"out of range: {w}"
+        CrNoMatch(w) => f"no match: {w}"
+        CrMisuse(w) => f"misuse: {w}"
+    end
+end

@@ -1,0 +1,30 @@
+use semver
+
+rule pick_latest(candidates [Text], req Text) Text? fails semver.Error
+    r = semver.parse_range(req)?
+    best = Absent
+    each c from candidates
+        v = semver.parse(c)?
+        if semver.satisfies(v, r)
+            when best
+                Absent => best = Hold(v)
+                Hold(b) =>
+                    if semver.compare(v, b) > 0
+                        best = Hold(v)
+                    end
+            end
+        end
+    end
+    when best
+        Absent => Pass(Absent)
+        Hold(b) => Pass(Hold(semver.format(b)))
+    end
+end
+
+>> pick_latest(["1.0.0", "1.4.2", "2.0.0"], "^1.2.0") == Pass(Hold("1.4.2"))
+
+rule main(sys) fails Text
+    got = pick_latest(["1.0.0", "1.4.2", "2.0.0"], "^1.2.0").or_err("semver failed")?
+    sys.print(got.or("none"))
+    Pass(Nothing)
+end

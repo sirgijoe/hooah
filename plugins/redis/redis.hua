@@ -1,0 +1,825 @@
+// redis: a pure-Hooah Redis RESP2 client over `net.Net` and the `tls` plugin.
+// Supports RESP2 encoding/decoding, generic commands, pipelining, AUTH (password and ACL user+password),
+// SELECT, PING, TLS (certificate and hostname verification by default), and typed helpers.
+use tls
+
+// ---- types ---------------------------------------------------------------------------------------------------
+
+choice TlsMode
+    RdTlsOff
+    RdTlsRequire
+end
+
+data Options
+    user Text
+    password Text
+    db Int
+    tls_mode TlsMode
+    roots Bytes
+    insecure Bool
+    timeout_ms Int
+    max_bulk Int
+    max_array Int
+    max_depth Int
+end
+
+choice Error
+    RdServer(why Text)
+    RdAuth(why Text)
+    RdTls(why Text)
+    RdNet(why Text)
+    RdTimeout(why Text)
+    RdClosed(why Text)
+    RdProtocol(why Text)
+    RdBadValue(why Text)
+    RdTooBig(why Text)
+    RdMisuse(why Text)
+end
+
+choice Value
+    RdSimple(s Text)
+    RdErr(msg Text)
+    RdInt(n Int)
+    RdBulk(b Bytes)
+    RdNil
+    RdArray(items [Value])
+end
+
+data Db
+    sock Int
+    conn tls.Conn?
+    host Text
+    timeout_ms Int
+    max_bulk Int
+    max_array Int
+    max_depth Int
+end
+
+READ_MAX = 262144
+
+// ---- options -------------------------------------------------------------------------------------------------
+
+>> options().timeout_ms == 30000
+>> options().tls_mode == RdTlsRequire
+>> options().max_depth == 64
+rule options() Options
+    Options("", "", 0, RdTlsRequire, tls.default_options().roots, false, 30000, 67108864, 1000000, 64)
+end
+
+>> with_password(options(), "pw").password == "pw"
+rule with_password(o Options, password Text) Options
+    Options(o.user, password, o.db, o.tls_mode, o.roots, o.insecure, o.timeout_ms, o.max_bulk, o.max_array, o.max_depth)
+end
+
+>> with_auth(options(), "alice", "pw").user == "alice"
+rule with_auth(o Options, user Text, password Text) Options
+    Options(user, password, o.db, o.tls_mode, o.roots, o.insecure, o.timeout_ms, o.max_bulk, o.max_array, o.max_depth)
+end
+
+>> with_db(options(), 3).db == 3
+rule with_db(o Options, db Int) Options
+    Options(o.user, o.password, db, o.tls_mode, o.roots, o.insecure, o.timeout_ms, o.max_bulk, o.max_array, o.max_depth)
+end
+
+>> with_tls(options(), RdTlsOff).tls_mode == RdTlsOff
+rule with_tls(o Options, mode TlsMode) Options
+    Options(o.user, o.password, o.db, mode, o.roots, o.insecure, o.timeout_ms, o.max_bulk, o.max_array, o.max_depth)
+end
+
+>> with_roots(options(), Bytes("pem")).roots == Bytes("pem")
+rule with_roots(o Options, pem Bytes) Options
+    Options(o.user, o.password, o.db, o.tls_mode, pem, o.insecure, o.timeout_ms, o.max_bulk, o.max_array, o.max_depth)
+end
+
+>> insecure_for_tests(options()).insecure
+rule insecure_for_tests(o Options) Options
+    Options(o.user, o.password, o.db, o.tls_mode, o.roots, true, o.timeout_ms, o.max_bulk, o.max_array, o.max_depth)
+end
+
+>> with_timeout(options(), 500).timeout_ms == 500
+>> with_timeout(options(), 0).timeout_ms == -1
+rule with_timeout(o Options, ms Int) Options
+    wait = ms
+    if wait <= 0
+        wait = -1
+    end
+    Options(o.user, o.password, o.db, o.tls_mode, o.roots, o.insecure, wait, o.max_bulk, o.max_array, o.max_depth)
+end
+
+>> with_limits(options(), 100, 20, 8).max_depth == 8
+rule with_limits(o Options, max_bulk Int, max_array Int, max_depth Int) Options
+    Options(o.user, o.password, o.db, o.tls_mode, o.roots, o.insecure, o.timeout_ms, max_bulk, max_array, max_depth)
+end
+
+// ---- network & TLS -------------------------------------------------------------------------------------------
+
+rule _addr(host Text, port Int) Text
+    if host.contains(":")
+        return f"[{host}]:{port}"
+    end
+    f"{host}:{port}"
+end
+
+rule _neterr(e net.Error) Error
+    when e
+        net.BadAddress(a) => RdNet(f"bad address {a}")
+        net.Unreachable(a, why) => RdNet(f"cannot reach {a}: {why}")
+        net.TimedOut(a) => RdTimeout(f"no answer from {a} in time")
+        net.Closed(a) => RdClosed(f"the connection to {a} is closed")
+        net.Failed(a, why) => RdNet(f"{a}: {why}")
+    end
+end
+
+rule _tlserr(e tls.Error) Error
+    when e
+        tls.Resolve(w) => RdNet(w)
+        tls.Connect(w) => RdNet(w)
+        tls.Handshake(w) => RdTls(f"TLS handshake failed: {w}")
+        tls.BadCert(w) => RdTls(f"the server's certificate was not accepted: {w}")
+        tls.Timeout(w) => RdTimeout(w)
+        tls.Closed(w) => RdClosed(w)
+        tls.Io(w) => RdTls(w)
+    end
+end
+
+rule _send(n net.Net, db Db, b Bytes) Nothing fails Error
+    when db.conn
+        Hold(c) =>
+            when tls.write(n, c, b)
+                Fail(e) => return Fail(_tlserr(e))
+                Pass(sent) => return Pass(Nothing)
+            end
+        Absent =>
+            when n.write(db.sock, b)
+                Fail(e) => return Fail(_neterr(e))
+                Pass(sent) => return Pass(Nothing)
+            end
+    end
+end
+
+rule _recv(n net.Net, db Db, max Int) Bytes fails Error
+    when db.conn
+        Hold(c) =>
+            when tls.read(n, c, max, db.timeout_ms)
+                Fail(e) => return Fail(_tlserr(e))
+                Pass(b) =>
+                    if b.len == 0
+                        return Fail(RdClosed("the server closed the connection"))
+                    end
+                    return Pass(b)
+            end
+        Absent =>
+            when n.read(db.sock, max, db.timeout_ms)
+                Fail(e) => return Fail(_neterr(e))
+                Pass(b) =>
+                    if b.len == 0
+                        return Fail(RdClosed("the server closed the connection"))
+                    end
+                    return Pass(b)
+            end
+    end
+end
+
+rule _abort(n net.Net, db Db)
+    when db.conn
+        Hold(c) => tls.close(n, c)
+        Absent => n.close(db.sock)
+    end
+end
+
+// ---- RESP2 encoding & decoding -------------------------------------------------------------------------------
+
+rule _join(parts [Bytes]) Bytes
+    xs = parts
+    if xs.len == 0
+        return Bytes("")
+    end
+    while xs.len > 1
+        merged = [Bytes]()
+        i = 0
+        while i < xs.len
+            if i + 1 < xs.len
+                merged.add(xs[i].concat(xs[i + 1]))
+            else
+                merged.add(xs[i])
+            end
+            i += 2
+        end
+        xs = merged
+    end
+    xs[0]
+end
+
+// Encode one command as a RESP2 array of bulk strings.
+>> encode_command([Bytes("PING")]) == Bytes("*1\r\n$4\r\nPING\r\n")
+rule encode_command(args [Bytes]) Bytes
+    parts = [Bytes(f"*{args.len}\r\n")]
+    each a from args
+        parts.add(Bytes(f"${a.len}\r\n"))
+        parts.add(a)
+        parts.add(Bytes("\r\n"))
+    end
+    _join(parts)
+end
+
+data Inbox
+    buf Bytes
+    pos Int
+end
+
+data LineRead
+    line Text
+    inbox Inbox
+end
+
+data ReplyRead
+    val Value
+    inbox Inbox
+end
+
+rule _fill_more(n net.Net, db Db, ib Inbox) Inbox fails Error
+    chunk = _recv(n, db, READ_MAX)?
+    Inbox_out = ib.buf[ib.pos..ib.buf.len].concat(chunk)
+    Pass(Inbox(Inbox_out, 0))
+end
+
+rule _read_line(n net.Net, db Db, ib Inbox) LineRead fails Error
+    cur = ib
+    while true
+        buf = cur.buf
+        pos = cur.pos
+        j = pos
+        found = false
+        while j + 1 < buf.len
+            if buf[j] == 13 and buf[j + 1] == 10
+                found = true
+                break
+            end
+            j += 1
+        end
+        if found
+            txt = buf[pos..j].as_text.ok_or(RdBadValue("RESP2 line is not valid UTF-8"))?
+            return Pass(LineRead(txt, Inbox(buf, j + 2)))
+        end
+        if buf.len - pos > db.max_bulk
+            return Fail(RdTooBig(f"RESP2 line exceeds limit of {db.max_bulk} bytes"))
+        end
+        cur = _fill_more(n, db, cur)?
+    end
+    Fail(RdProtocol("unreachable"))
+end
+
+rule _read_exact(n net.Net, db Db, ib Inbox, need Int) Inbox fails Error
+    cur = ib
+    while cur.buf.len - cur.pos < need
+        cur = _fill_more(n, db, cur)?
+    end
+    Pass(cur)
+end
+
+rule _read_reply(n net.Net, db Db, ib Inbox, depth Int) ReplyRead fails Error
+    if depth > db.max_depth
+        return Fail(RdTooBig(f"RESP2 array nesting exceeds limit of {db.max_depth}"))
+    end
+    lr = _read_line(n, db, ib)?
+    line = lr.line
+    cur = lr.inbox
+    if line.len < 1
+        return Fail(RdProtocol("empty RESP2 line"))
+    end
+    prefix = line[0..1]
+    rest = line[1..line.len]
+    if prefix == "+"
+        return Pass(ReplyRead(RdSimple(rest), cur))
+    end
+    if prefix == "-"
+        return Pass(ReplyRead(RdErr(rest), cur))
+    end
+    if prefix == ":"
+        v = Int(rest).ok_or(RdProtocol(f"invalid RESP2 integer `{rest}`"))?
+        return Pass(ReplyRead(RdInt(v), cur))
+    end
+    if prefix == "$"
+        sz = Int(rest).ok_or(RdProtocol(f"invalid RESP2 bulk length `{rest}`"))?
+        if sz == -1
+            return Pass(ReplyRead(RdNil, cur))
+        end
+        if sz < -1
+            return Fail(RdProtocol(f"negative RESP2 bulk length {sz}"))
+        end
+        if sz > db.max_bulk
+            return Fail(RdTooBig(f"RESP2 bulk string of {sz} bytes exceeds limit {db.max_bulk}"))
+        end
+        cur = _read_exact(n, db, cur, sz + 2)?
+        p = cur.pos
+        if cur.buf[p + sz] != 13 or cur.buf[p + sz + 1] != 10
+            return Fail(RdProtocol("RESP2 bulk string missing CRLF terminator"))
+        end
+        data_b = cur.buf[p..p + sz]
+        return Pass(ReplyRead(RdBulk(data_b), Inbox(cur.buf, p + sz + 2)))
+    end
+    if prefix == "*"
+        cnt = Int(rest).ok_or(RdProtocol(f"invalid RESP2 array length `{rest}`"))?
+        if cnt == -1
+            return Pass(ReplyRead(RdNil, cur))
+        end
+        if cnt < -1
+            return Fail(RdProtocol(f"negative RESP2 array length {cnt}"))
+        end
+        if cnt > db.max_array
+            return Fail(RdTooBig(f"RESP2 array of {cnt} items exceeds limit {db.max_array}"))
+        end
+        items = [Value]()
+        each _i from 0..cnt
+            rr = _read_reply(n, db, cur, depth + 1)?
+            items.add(rr.val)
+            cur = rr.inbox
+        end
+        return Pass(ReplyRead(RdArray(items), cur))
+    end
+    Fail(RdProtocol(f"unknown RESP2 type prefix `{prefix}`"))
+end
+
+// ---- connect & TLS -------------------------------------------------------------------------------------------
+
+rule new_db(sock Int, host Text, o Options) Db
+    Db(sock, Absent, host, o.timeout_ms, o.max_bulk, o.max_array, o.max_depth)
+end
+
+rule start_tls(db Db, o Options) Db fails Error
+    fk = net.fake()
+    listener = fk.listen(_addr(db.host, 1)).or(0)
+    topts = tls.with_roots(tls.default_options(), o.roots)
+    if o.insecure
+        topts = tls.insecure_for_tests(topts)
+    end
+    tmp = tls.start_client(fk, db.host, 1, topts)
+    fk.close(listener)
+    when tmp
+        Fail(e) => return Fail(_tlserr(e))
+        Pass(c) =>
+            fk.close(c.id)
+            conn = tls.Conn(db.sock, c.sess, db.host, false)
+            return Pass(Db(db.sock, Hold(conn), db.host, db.timeout_ms, db.max_bulk, db.max_array, db.max_depth))
+    end
+end
+
+rule tls_step(n net.Net, db Db, ms Int) Bool fails Error
+    when db.conn
+        Absent => return Pass(true)
+        Hold(c) =>
+            when tls.advance(n, c, ms)
+                Fail(e) => return Fail(_tlserr(e))
+                Pass(done) => return Pass(done)
+            end
+    end
+end
+
+rule finish_tls(n net.Net, db Db) Db fails Error
+    steps = 0
+    while steps < 100000
+        steps += 1
+        done = tls_step(n, db, db.timeout_ms)?
+        if done
+            return Pass(db)
+        end
+    end
+    Fail(RdTls("the TLS handshake did not finish"))
+end
+
+rule attach(n net.Net, sock Int, host Text, o Options) Db fails Error
+    db = new_db(sock, host, o)
+    if o.tls_mode == RdTlsRequire
+        when start_tls(db, o)
+            Fail(e) =>
+                _abort(n, db)
+                return Fail(e)
+            Pass(d1) =>
+                when finish_tls(n, d1)
+                    Fail(e2) =>
+                        _abort(n, d1)
+                        return Fail(e2)
+                    Pass(d2) => db = d2
+                end
+        end
+    end
+    ib = Inbox(Bytes(""), 0)
+    if o.password != ""
+        args = [Bytes("AUTH")]
+        if o.user != ""
+            args.add(Bytes(o.user))
+        end
+        args.add(Bytes(o.password))
+        when _send(n, db, encode_command(args))
+            Fail(e) =>
+                _abort(n, db)
+                return Fail(e)
+            Pass(_) => _ = 0
+        end
+        when _read_reply(n, db, ib, 0)
+            Fail(e) =>
+                _abort(n, db)
+                return Fail(e)
+            Pass(rr) =>
+                ib = rr.inbox
+                when rr.val
+                    RdErr(msg) =>
+                        _abort(n, db)
+                        return Fail(RdAuth(msg))
+                    RdSimple(_) => _ = 0
+                    _ =>
+                        _abort(n, db)
+                        return Fail(RdProtocol("expected simple string reply from AUTH"))
+                end
+        end
+    end
+    if o.db > 0
+        when _send(n, db, encode_command([Bytes("SELECT"), Bytes(Text(o.db))]))
+            Fail(e) =>
+                _abort(n, db)
+                return Fail(e)
+            Pass(_) => _ = 0
+        end
+        when _read_reply(n, db, ib, 0)
+            Fail(e) =>
+                _abort(n, db)
+                return Fail(e)
+            Pass(rr) =>
+                when rr.val
+                    RdErr(msg) =>
+                        _abort(n, db)
+                        return Fail(RdServer(msg))
+                    RdSimple(_) => _ = 0
+                    _ =>
+                        _abort(n, db)
+                        return Fail(RdProtocol("expected simple string reply from SELECT"))
+                end
+        end
+    end
+    Pass(db)
+end
+
+rule connect(n net.Net, host Text, port Int, o Options) Db fails Error
+    if host == ""
+        return Fail(RdMisuse("the host name is empty"))
+    end
+    ms = o.timeout_ms
+    if ms < 0
+        ms = 0
+    end
+    when n.connect(_addr(host, port), ms)
+        Fail(e) => Fail(_neterr(e))
+        Pass(sock) => attach(n, sock, host, o)
+    end
+end
+
+rule close(n net.Net, db Db)
+    _ = _send(n, db, encode_command([Bytes("QUIT")]))
+    _abort(n, db)
+end
+
+// ---- commands & pipelining -----------------------------------------------------------------------------------
+
+rule _exchange_one(n net.Net, db Db, wire Bytes) Value fails Error
+    when _send(n, db, wire)
+        Fail(e) =>
+            _abort(n, db)
+            return Fail(e)
+        Pass(_) =>
+            when _read_reply(n, db, Inbox(Bytes(""), 0), 0)
+                Fail(e) =>
+                    _abort(n, db)
+                    return Fail(e)
+                Pass(rr) =>
+                    when rr.val
+                        RdErr(msg) => return Fail(RdServer(msg))
+                        _ => return Pass(rr.val)
+                    end
+            end
+    end
+end
+
+// Send one command with Bytes arguments. Server `-ERR` replies become `Fail(RdServer(msg))`.
+rule command(n net.Net, db Db, args [Bytes]) Value fails Error
+    if args.len == 0
+        return Fail(RdMisuse("command arguments cannot be empty"))
+    end
+    _exchange_one(n, db, encode_command(args))
+end
+
+// Convenience wrapper taking Text arguments.
+rule cmd(n net.Net, db Db, args [Text]) Value fails Error
+    bs = [Bytes]()
+    each a from args
+        bs.add(Bytes(a))
+    end
+    command(n, db, bs)
+end
+
+// Send multiple commands in one batch and read their replies in order.
+// Server `-ERR` replies are returned as `RdErr(msg)` items in the result list.
+rule pipeline(n net.Net, db Db, cmds [[Bytes]]) [Value] fails Error
+    if cmds.len == 0
+        return Pass([Value]())
+    end
+    parts = [Bytes]()
+    each in_list from cmds
+        if in_list.len == 0
+            return Fail(RdMisuse("pipelined command arguments cannot be empty"))
+        end
+        parts.add(encode_command(in_list))
+    end
+    wire = _join(parts)
+    when _send(n, db, wire)
+        Fail(e) =>
+            _abort(n, db)
+            return Fail(e)
+        Pass(_) =>
+            out = [Value]()
+            ib = Inbox(Bytes(""), 0)
+            each _i from 0..cmds.len
+                when _read_reply(n, db, ib, 0)
+                    Fail(e) =>
+                        _abort(n, db)
+                        return Fail(e)
+                    Pass(rr) =>
+                        out.add(rr.val)
+                        ib = rr.inbox
+                end
+            end
+            return Pass(out)
+    end
+end
+
+rule pipeline_text(n net.Net, db Db, cmds [[Text]]) [Value] fails Error
+    bs = [[Bytes]]()
+    each c from cmds
+        row = [Bytes]()
+        each a from c
+            row.add(Bytes(a))
+        end
+        bs.add(row)
+    end
+    pipeline(n, db, bs)
+end
+
+// ---- typed helpers -------------------------------------------------------------------------------------------
+
+rule _expect_int(v Value) Int fails Error
+    when v
+        RdInt(k) => Pass(k)
+        _ => Fail(RdProtocol("expected integer reply from Redis"))
+    end
+end
+
+rule _expect_ok(v Value) Nothing fails Error
+    when v
+        RdSimple(s) => Pass(Nothing)
+        _ => Fail(RdProtocol("expected simple string reply from Redis"))
+    end
+end
+
+rule _as_opt_bytes(v Value) Bytes? fails Error
+    when v
+        RdNil => Pass(Absent)
+        RdBulk(b) => Pass(Hold(b))
+        RdSimple(s) => Pass(Hold(Bytes(s)))
+        _ => Fail(RdProtocol("expected bulk string or nil reply from Redis"))
+    end
+end
+
+rule _as_bytes_list(v Value) [Bytes] fails Error
+    when v
+        RdNil => Pass([Bytes]())
+        RdArray(items) =>
+            out = [Bytes]()
+            each it from items
+                when it
+                    RdBulk(b) => out.add(b)
+                    RdSimple(s) => out.add(Bytes(s))
+                    _ => return Fail(RdProtocol("expected bulk string in array reply"))
+                end
+            end
+            return Pass(out)
+        _ => Fail(RdProtocol("expected array reply from Redis"))
+    end
+end
+
+rule ping(n net.Net, db Db) Text fails Error
+    v = cmd(n, db, ["PING"])?
+    when v
+        RdSimple(s) => Pass(s)
+        RdBulk(b) => Pass(b.as_text.or(""))
+        _ => Fail(RdProtocol("unexpected PING reply"))
+    end
+end
+
+rule auth(n net.Net, db Db, user Text, password Text) Nothing fails Error
+    args = [Bytes("AUTH")]
+    if user != ""
+        args.add(Bytes(user))
+    end
+    args.add(Bytes(password))
+    res = _exchange_one(n, db, encode_command(args))
+    when res
+        Fail(e) =>
+            when e
+                RdServer(msg) => return Fail(RdAuth(msg))
+                _ => return Fail(e)
+            end
+        Pass(v) => return _expect_ok(v)
+    end
+end
+
+rule select(n net.Net, db Db, index Int) Nothing fails Error
+    v = cmd(n, db, ["SELECT", Text(index)])?
+    _expect_ok(v)
+end
+
+rule get(n net.Net, db Db, key Text) Bytes? fails Error
+    v = cmd(n, db, ["GET", key])?
+    _as_opt_bytes(v)
+end
+
+rule get_text(n net.Net, db Db, key Text) Text? fails Error
+    opt = get(n, db, key)?
+    when opt
+        Absent => Pass(Absent)
+        Hold(b) =>
+            t = b.as_text.ok_or(RdBadValue("GET value is not valid UTF-8"))?
+            Pass(Hold(t))
+    end
+end
+
+rule set(n net.Net, db Db, key Text, val Bytes, ttl_ms Int) Nothing fails Error
+    args = [Bytes("SET"), Bytes(key), val]
+    if ttl_ms > 0
+        args.add(Bytes("PX"))
+        args.add(Bytes(Text(ttl_ms)))
+    end
+    v = command(n, db, args)?
+    _expect_ok(v)
+end
+
+rule set_text(n net.Net, db Db, key Text, val Text, ttl_ms Int) Nothing fails Error
+    set(n, db, key, Bytes(val), ttl_ms)
+end
+
+rule del(n net.Net, db Db, keys [Text]) Int fails Error
+    if keys.len == 0
+        return Pass(0)
+    end
+    args = [Bytes("DEL")]
+    each k from keys
+        args.add(Bytes(k))
+    end
+    v = command(n, db, args)?
+    _expect_int(v)
+end
+
+rule exists(n net.Net, db Db, keys [Text]) Int fails Error
+    if keys.len == 0
+        return Pass(0)
+    end
+    args = [Bytes("EXISTS")]
+    each k from keys
+        args.add(Bytes(k))
+    end
+    v = command(n, db, args)?
+    _expect_int(v)
+end
+
+rule incr(n net.Net, db Db, key Text) Int fails Error
+    v = cmd(n, db, ["INCR", key])?
+    _expect_int(v)
+end
+
+rule decr(n net.Net, db Db, key Text) Int fails Error
+    v = cmd(n, db, ["DECR", key])?
+    _expect_int(v)
+end
+
+rule expire(n net.Net, db Db, key Text, seconds Int) Bool fails Error
+    v = cmd(n, db, ["EXPIRE", key, Text(seconds)])?
+    n_res = _expect_int(v)?
+    Pass(n_res != 0)
+end
+
+rule ttl(n net.Net, db Db, key Text) Int fails Error
+    v = cmd(n, db, ["TTL", key])?
+    _expect_int(v)
+end
+
+rule lpush(n net.Net, db Db, key Text, vals [Bytes]) Int fails Error
+    if vals.len == 0
+        return Fail(RdMisuse("lpush requires at least one value"))
+    end
+    args = [Bytes("LPUSH"), Bytes(key)]
+    each x from vals
+        args.add(x)
+    end
+    v = command(n, db, args)?
+    _expect_int(v)
+end
+
+rule rpush(n net.Net, db Db, key Text, vals [Bytes]) Int fails Error
+    if vals.len == 0
+        return Fail(RdMisuse("rpush requires at least one value"))
+    end
+    args = [Bytes("RPUSH"), Bytes(key)]
+    each x from vals
+        args.add(x)
+    end
+    v = command(n, db, args)?
+    _expect_int(v)
+end
+
+rule lpop(n net.Net, db Db, key Text) Bytes? fails Error
+    v = cmd(n, db, ["LPOP", key])?
+    _as_opt_bytes(v)
+end
+
+rule rpop(n net.Net, db Db, key Text) Bytes? fails Error
+    v = cmd(n, db, ["RPOP", key])?
+    _as_opt_bytes(v)
+end
+
+rule lrange(n net.Net, db Db, key Text, start Int, stop Int) [Bytes] fails Error
+    v = cmd(n, db, ["LRANGE", key, Text(start), Text(stop)])?
+    _as_bytes_list(v)
+end
+
+rule hset(n net.Net, db Db, key Text, field Text, val Bytes) Int fails Error
+    v = command(n, db, [Bytes("HSET"), Bytes(key), Bytes(field), val])?
+    _expect_int(v)
+end
+
+rule hget(n net.Net, db Db, key Text, field Text) Bytes? fails Error
+    v = cmd(n, db, ["HGET", key, field])?
+    _as_opt_bytes(v)
+end
+
+rule hgetall(n net.Net, db Db, key Text) {Text: Bytes} fails Error
+    v = cmd(n, db, ["HGETALL", key])?
+    items = _as_bytes_list(v)?
+    if items.len % 2 != 0
+        return Fail(RdProtocol("HGETALL returned an odd number of elements"))
+    end
+    out = {Text: Bytes}()
+    i = 0
+    while i < items.len
+        f = items[i].as_text.ok_or(RdBadValue("HGETALL field name is not valid UTF-8"))?
+        out[f] = items[i + 1]
+        i += 2
+    end
+    Pass(out)
+end
+
+rule sadd(n net.Net, db Db, key Text, members [Bytes]) Int fails Error
+    if members.len == 0
+        return Fail(RdMisuse("sadd requires at least one member"))
+    end
+    args = [Bytes("SADD"), Bytes(key)]
+    each m from members
+        args.add(m)
+    end
+    v = command(n, db, args)?
+    _expect_int(v)
+end
+
+rule smembers(n net.Net, db Db, key Text) [Bytes] fails Error
+    v = cmd(n, db, ["SMEMBERS", key])?
+    _as_bytes_list(v)
+end
+
+rule publish(n net.Net, db Db, channel Text, message Bytes) Int fails Error
+    v = command(n, db, [Bytes("PUBLISH"), Bytes(channel), message])?
+    _expect_int(v)
+end
+
+// ---- errors --------------------------------------------------------------------------------------------------
+
+>> error_text(RdServer("ERR unknown")) == "server: ERR unknown"
+>> error_text(RdAuth("wrong")) == "auth: wrong"
+>> error_text(RdTls("bad")) == "TLS: bad"
+>> error_text(RdNet("refused")) == "network: refused"
+>> error_text(RdTimeout("slow")) == "timeout: slow"
+>> error_text(RdClosed("gone")) == "connection closed: gone"
+>> error_text(RdProtocol("odd")) == "protocol: odd"
+>> error_text(RdBadValue("utf8")) == "bad value: utf8"
+>> error_text(RdTooBig("big")) == "too big: big"
+>> error_text(RdMisuse("oops")) == "misuse: oops"
+rule error_text(e Error) Text
+    when e
+        RdServer(w) => f"server: {w}"
+        RdAuth(w) => f"auth: {w}"
+        RdTls(w) => f"TLS: {w}"
+        RdNet(w) => f"network: {w}"
+        RdTimeout(w) => f"timeout: {w}"
+        RdClosed(w) => f"connection closed: {w}"
+        RdProtocol(w) => f"protocol: {w}"
+        RdBadValue(w) => f"bad value: {w}"
+        RdTooBig(w) => f"too big: {w}"
+        RdMisuse(w) => f"misuse: {w}"
+    end
+end

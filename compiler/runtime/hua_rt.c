@@ -1179,9 +1179,19 @@ static void mark_immortal_inner(HuaVal* v) {
     }
 }
 
+/* Every immortal value is also kept in this table, so a global constant that no rule reads (and that the C compiler therefore drops)
+   is still reachable at exit and a leak checker does not report it. */
+static HuaVal* g_immortal_roots = NULL;
+static size_t g_immortal_n = 0, g_immortal_cap = 0;
+
 HuaVal hua_immortal(HuaVal v) {
     HuaVal out = hua_own(v);
     mark_immortal_inner(&out);
+    if (g_immortal_n == g_immortal_cap) {
+        g_immortal_cap = g_immortal_cap ? g_immortal_cap * 2 : 64;
+        g_immortal_roots = (HuaVal*)xrealloc(g_immortal_roots, g_immortal_cap * sizeof(HuaVal));
+    }
+    g_immortal_roots[g_immortal_n++] = out;
     return out;
 }
 

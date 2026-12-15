@@ -1,0 +1,40 @@
+// Example program using `redis` over `net.fake()`.
+use redis
+use fixtures
+
+rule session() Text
+    n = net.fake()
+    l = n.listen("rd:6379").or(0)
+    c = n.connect("rd:6379", 0).or(0)
+    s = n.accept(l, 0).or(0)
+    _ = n.write(s, Bytes(fixtures.SIMPLE_OK))
+    o = redis.with_tls(redis.with_password(redis.options(), "pw"), redis.RdTlsOff)
+    when redis.attach(n, c, "rd", o)
+        Fail(e) => return redis.error_text(e)
+        Pass(db) =>
+            _ = n.write(s, Bytes(fixtures.SIMPLE_OK))
+            _ = redis.set_text(n, db, "k", "hello", 0)
+            _ = n.write(s, Bytes(fixtures.BULK_HELLO))
+            v = redis.get_text(n, db, "k").or(Absent).or("")
+            redis.close(n, db)
+            return f"val={v}"
+    end
+end
+
+>> session() == "val=hello"
+
+rule main(sys) fails Text
+    if sys.args.len < 2
+        return Fail("usage: use_redis <host> <port>")
+    end
+    o = redis.with_tls(redis.options(), redis.RdTlsOff)
+    port = Int(sys.args[1]).or(6379)
+    when redis.connect(sys.net, sys.args[0], port, o)
+        Fail(e) => return Fail(redis.error_text(e))
+        Pass(db) =>
+            p = redis.ping(sys.net, db).or("")
+            sys.print(p)
+            redis.close(sys.net, db)
+            return Pass(Nothing)
+    end
+end

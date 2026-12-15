@@ -1,0 +1,29 @@
+// Hostile RESP2 server responses: every case must return a typed `redis.Error`, never fault.
+use redis
+
+rule probe(raw Text, max_bulk Int, max_array Int, max_depth Int) Text
+    n = net.fake()
+    l = n.listen("rd:6379").or(0)
+    c = n.connect("rd:6379", 0).or(0)
+    s = n.accept(l, 0).or(0)
+    _ = n.write(s, Bytes(raw))
+    o = redis.with_limits(redis.with_tls(redis.options(), redis.RdTlsOff), max_bulk, max_array, max_depth)
+    db = redis.new_db(c, "rd", o)
+    when redis.cmd(n, db, ["PING"])
+        Pass(v) => "ok"
+        Fail(e) => redis.error_text(e)
+    end
+end
+
+>> probe("", 1024, 100, 10) == "timeout: no answer from rd:6379 in time"
+>> probe("\r\n", 1024, 100, 10) == "protocol: empty RESP2 line"
+>> probe("?bad\r\n", 1024, 100, 10) == "protocol: unknown RESP2 type prefix `?`"
+>> probe(":notint\r\n", 1024, 100, 10) == "protocol: invalid RESP2 integer `notint`"
+>> probe("$-2\r\n", 1024, 100, 10) == "protocol: negative RESP2 bulk length -2"
+>> probe("*-2\r\n", 1024, 100, 10) == "protocol: negative RESP2 array length -2"
+>> probe("$5\r\nhi", 1024, 100, 10) == "timeout: no answer from rd:6379 in time"
+>> probe("$3\r\nabcXX", 1024, 100, 10) == "protocol: RESP2 bulk string missing CRLF terminator"
+>> probe("$2000\r\n", 1024, 100, 10) == "too big: RESP2 bulk string of 2000 bytes exceeds limit 1024"
+>> probe("*200\r\n", 1024, 100, 10) == "too big: RESP2 array of 200 items exceeds limit 100"
+>> probe("*1\r\n*1\r\n*1\r\n+OK\r\n", 1024, 100, 2) == "too big: RESP2 array nesting exceeds limit of 2"
+>> probe("-ERR boom\r\n", 1024, 100, 10) == "server: ERR boom"

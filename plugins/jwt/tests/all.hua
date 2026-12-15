@@ -1,0 +1,103 @@
+// Tests for `jwt` including RFC 7515 / RFC 7519 test vectors, HS256/HS384/HS512,
+// exp/nbf/iat/iss/aud validation, leeway, alg: none rejection, and algorithm allowlists.
+use jwt
+
+// RFC 7519 Section 3.1 / RFC 7515 Appendix A.1 example HS256 JWT:
+// Header: {"typ":"JWT","alg":"HS256"}
+// Payload: {"iss":"joe","exp":1300819380,"http://example.com/is_root":true}
+// Key (base64url): AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow
+RFC7515_KEY_B64 = "AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow=="
+RFC7515_TOKEN = "eyJ0eXAiOiJKV1QiLA0KICJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+
+rule rfc_key() Bytes
+    s = RFC7515_KEY_B64.replace("-", "+").replace("_", "/")
+    base64.decode_bytes(s).or(Bytes(""))
+end
+
+// Verify RFC 7515 / 7519 A.1 vector at now = 1300819370 (< exp 1300819380)
+rule test_rfc7515_verify() Text
+    o = jwt.with_issuer(jwt.require_exp(jwt.options()), "joe")
+    when jwt.verify(RFC7515_TOKEN, rfc_key(), 1300819370, o)
+        Fail(e) => jwt.error_text(e)
+        Pass(t) =>
+            iss = jwt.claim_text(t, "iss").or("")
+            root = jwt.claim_bool(t, "http://example.com/is_root").or(false)
+            exp = jwt.claim_int(t, "exp").or(0)
+            f"iss={iss} root={root} exp={exp}"
+    end
+end
+
+>> test_rfc7515_verify() == "iss=joe root=true exp=1300819380"
+
+// Verify RFC 7515 vector expires at exp == now (1300819380)
+rule test_rfc7515_expired() Text
+    when jwt.verify(RFC7515_TOKEN, rfc_key(), 1300819380, jwt.options())
+        Pass(_) => "ok"
+        Fail(e) => jwt.error_text(e)
+    end
+end
+
+>> test_rfc7515_expired() == "expired: JWT has expired"
+
+// Leeway allows expired token within window
+rule test_leeway() Text
+    o = jwt.with_leeway(jwt.options(), 15)
+    when jwt.verify(RFC7515_TOKEN, rfc_key(), 1300819390, o)
+        Pass(t) => "ok"
+        Fail(e) => jwt.error_text(e)
+    end
+end
+
+>> test_leeway() == "ok"
+
+// Roundtrip HS256, HS384, HS512
+rule roundtrip(alg jwt.Alg) Text
+    claims = json.Map({"sub": json.Text("u1"), "iss": json.Text("auth"), "aud": json.List([json.Text("web"), json.Text("api")]), "exp": json.Int(2000), "nbf": json.Int(1000), "iat": json.Int(1000)})
+    sec = Bytes("super-secret-key-for-hmac-signing-tests")
+    tok = jwt.encode(alg, claims, sec).or("")
+    o = jwt.with_audience(jwt.with_issuer(jwt.with_algs(jwt.options(), [alg]), "auth"), "api")
+    when jwt.verify(tok, sec, 1500, o)
+        Fail(e) => jwt.error_text(e)
+        Pass(t) => f"{jwt.alg_name(t.alg)}:{jwt.claim_text(t, "sub").or("")}"
+    end
+end
+
+>> roundtrip(jwt.JwtHS256) == "HS256:u1"
+>> roundtrip(jwt.JwtHS384) == "HS384:u1"
+>> roundtrip(jwt.JwtHS512) == "HS512:u1"
+
+// Reject alg not in allowed list
+rule test_disallowed_alg() Text
+    claims = json.Map({"sub": json.Text("u1")})
+    sec = Bytes("secret")
+    tok = jwt.encode(jwt.JwtHS512, claims, sec).or("")
+    when jwt.verify(tok, sec, 1000, jwt.options())
+        Pass(_) => "ok"
+        Fail(e) => jwt.error_text(e)
+    end
+end
+
+>> test_disallowed_alg() == "bad header: algorithm `HS512` is not in allowed list"
+
+// nbf & iat checks
+rule test_nbf_iat() Text
+    claims = json.Map({"nbf": json.Int(2000), "iat": json.Int(1500)})
+    sec = Bytes("secret")
+    tok = jwt.encode(jwt.JwtHS256, claims, sec).or("")
+    when jwt.verify(tok, sec, 1000, jwt.options())
+        Pass(_) => "ok"
+        Fail(e) => jwt.error_text(e)
+    end
+end
+
+>> test_nbf_iat() == "not yet valid: JWT is not valid yet (`nbf`)"
+
+// Wrong signature rejected
+rule test_bad_sig() Text
+    when jwt.verify(RFC7515_TOKEN, Bytes("wrong-key"), 1300819370, jwt.options())
+        Pass(_) => "ok"
+        Fail(e) => jwt.error_text(e)
+    end
+end
+
+>> test_bad_sig() == "bad signature: JWT signature verification failed"

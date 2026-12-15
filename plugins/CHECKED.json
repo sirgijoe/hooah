@@ -3,11 +3,15 @@
   "plugins": {
     "audio": {
       "version": "0.1.0",
-      "manifest": "sha256:128b02bc852bd8a2ee5edeb1a92a60f08d31c4f46495125b6001a688d78eee91"
+      "manifest": "sha256:38ebcdb40d7db9298159aef4f2f1d14b92e45bb5fe54efea2eb8c6ee4cfe5a78"
     },
     "bignum": {
       "version": "0.1.0",
       "manifest": "sha256:4cda1300f6403ce14a3201e501ea75d6679e68a987cfdfe84383ba06591cdb30"
+    },
+    "cron": {
+      "version": "0.1.0",
+      "manifest": "sha256:eb73df78f9ddc403e6aeea737b794d89eec9a89b28f99b16b96f6fd1e91e1ece"
     },
     "dates": {
       "version": "0.1.0",
@@ -23,7 +27,7 @@
     },
     "httpd": {
       "version": "0.1.0",
-      "manifest": "sha256:fd430562c9a252a44fdcdbea823fde2277166847dc6cd8206caf8b8b4c314f86"
+      "manifest": "sha256:44be200290fa2ebcaaae17af33b97590b9603b86e576bf70d2e919d29e5996db"
     },
     "image": {
       "version": "0.1.0",
@@ -33,6 +37,14 @@
       "version": "0.1.0",
       "manifest": "sha256:e2f1103f479c80ce806d6b06d8f74a237f4949210476efe9a29c348517e36fb8"
     },
+    "ipnet": {
+      "version": "0.1.0",
+      "manifest": "sha256:e143bd8030283fde45edd0a13842f812faf2ed62c8656f628c5376ffa2e9b476"
+    },
+    "jwt": {
+      "version": "0.1.0",
+      "manifest": "sha256:ad72a8071c8196b388cdf7a69cb8aa40e7e2ac15c6ae7f5ce08020dd7da83039"
+    },
     "log": {
       "version": "0.1.0",
       "manifest": "sha256:fcca7da548fa697c5d5068acf7bbb83b5d13a8a7a46cd1c17cf570d0bc1b5249"
@@ -40,6 +52,18 @@
     "markdown": {
       "version": "0.1.0",
       "manifest": "sha256:f92e03efb1c1bf8707eb21775204f64ef9a90b1e43b0864136723e66857f47b6"
+    },
+    "memcached": {
+      "version": "0.1.0",
+      "manifest": "sha256:98f2988b12a70dfffbc54ebb40f77bcb37b84d76772506eb0303a1849583983c"
+    },
+    "mqtt": {
+      "version": "0.1.0",
+      "manifest": "sha256:2770d3e84e84ce9953f65050c731ae03e9993d351d69dfc04af277dbf1a2e18e"
+    },
+    "mysql": {
+      "version": "0.1.0",
+      "manifest": "sha256:dd541d93939d9aae33cc84d4e1426ea44b56250175f69bd221a91691001b699b"
     },
     "nativedemo": {
       "version": "0.1.0",
@@ -53,6 +77,18 @@
       "version": "0.1.0",
       "manifest": "sha256:a5615ab18a78ace280daf7c4dddbce59f58a5fbb115536c2461cd0078a459224"
     },
+    "redis": {
+      "version": "0.1.0",
+      "manifest": "sha256:25251556f96904fc68964f5b7a92794517c0c29f1fcf4f865a3f15a8ae2f392c"
+    },
+    "semver": {
+      "version": "0.1.0",
+      "manifest": "sha256:4bbe1229890229c16c199ec063ba2bea8d2d1f030fdeb8c8975b19c0b2b77515"
+    },
+    "sigv4": {
+      "version": "0.1.0",
+      "manifest": "sha256:7a2138f22a4be2f73233a05c98672b0614913371900d855b34dc41ae373f7e8b"
+    },
     "smtp": {
       "version": "0.1.0",
       "manifest": "sha256:f65bf6e3d66e780bee2fe3b2b05ffb22315262bfda9b7e5e190d95c967433a9c"
@@ -61,6 +97,10 @@
       "version": "0.1.0",
       "manifest": "sha256:7b27f1eeabed98ccab1ee5dd595ec803fd52109c610fa506b400f95dca4a1614"
     },
+    "textdiff": {
+      "version": "0.1.0",
+      "manifest": "sha256:1da55e07bc7fb3057bb9a7f4875fe8f4f0f93083ab10aa9bd8949ce5c1b03922"
+    },
     "tls": {
       "version": "0.1.0",
       "manifest": "sha256:67eaf470a9c7f7a900d2fdb6ac30350ec85a48f1a4e31905ec0476813368f25e"
@@ -68,6 +108,10 @@
     "toml": {
       "version": "0.1.0",
       "manifest": "sha256:e1df5abc8c4d47bef50a40d8d89227ae25fb033d3a3da5080ea4b93a65a3fe74"
+    },
+    "totp": {
+      "version": "0.1.0",
+      "manifest": "sha256:de824dc3f365e91d8af96178159598819e50ee4cf0e617e4bdda5feee8c22968"
     },
     "unicode": {
       "version": "0.1.0",

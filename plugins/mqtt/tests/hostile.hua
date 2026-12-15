@@ -1,0 +1,42 @@
+// Hostile MQTT 3.1.1 packets: every case must return a typed `mqtt.Error`, never fault.
+use mqtt
+
+rule probe_recv(xs [Int], max_pkt Int) Text
+    n = net.fake()
+    l = n.listen("mq:1883").or(0)
+    c = n.connect("mq:1883", 0).or(0)
+    s = n.accept(l, 0).or(0)
+    _ = n.write(s, Bytes(xs).or(Bytes("")))
+    o = mqtt.with_max_packet(mqtt.with_tls(mqtt.options("c"), mqtt.MqTlsOff), max_pkt)
+    cl = mqtt.new_client(c, rand.fake(1), "mq", o)
+    when mqtt.recv(n, cl)
+        Pass(m) => "ok"
+        Fail(e) => mqtt.error_text(e)
+    end
+end
+
+// Silent server
+>> probe_recv([], 4096) == "timeout: no answer from mq:1883 in time"
+
+// Unknown packet types 0 and 15
+>> probe_recv([0, 0], 4096) == "protocol: unknown MQTT packet type 0"
+>> probe_recv([240, 0], 4096) == "protocol: unknown MQTT packet type 15"
+
+// Malformed remaining length (> 4 continuation bytes)
+>> probe_recv([48, 128, 128, 128, 128, 1], 300000000) == "protocol: malformed MQTT remaining length (more than 4 bytes)"
+
+// Oversized packet (> max_packet)
+>> probe_recv([48, 200, 1], 100) == "too big: MQTT packet of 200 bytes exceeds limit 100"
+
+// Truncated PUBLISH packet and topic extending past end of packet
+>> probe_recv([48, 5, 0, 10, 97], 4096) == "timeout: no answer from mq:1883 in time"
+>> probe_recv([48, 3, 0, 10, 97], 4096) == "protocol: PUBLISH topic extends past end of packet"
+
+// QoS 3 in incoming PUBLISH
+>> probe_recv([54, 4, 0, 1, 97, 0], 4096) == "protocol: unsupported incoming PUBLISH QoS 3"
+
+// Invalid UTF-8 in PUBLISH topic
+>> probe_recv([48, 4, 0, 2, 255, 254], 4096) == "bad value: PUBLISH topic is not valid UTF-8"
+
+// Unexpected packet type (CONNACK) in recv
+>> probe_recv([32, 2, 0, 0], 4096) == "protocol: unexpected MQTT packet type 2 in recv"

@@ -1,0 +1,11 @@
+// S10 F3: `o.ok_or("e")` is a Result (`Float!Text`), not a bare Float: passing it where a Float is expected is rejected when checking
+// (it used to type as Float and fault R813 at run time, with different text in flag-off and typed code).
+rule half(x Float) Float
+    return x / 2.0
+end
+
+rule main(sys)
+    o = Hold(3.0)
+    y = o.ok_or("e")
+    sys.out.print(half(y))
+end

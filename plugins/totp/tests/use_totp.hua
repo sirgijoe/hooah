@@ -1,0 +1,16 @@
+use totp
+
+rule demo_totp() Text fails totp.Error
+    sec = totp.base32_decode("JBSWY3DPEHPK3PXP")?
+    code = totp.totp(sec, 1700000000, totp.options())?
+    ok = totp.verify_totp(sec, code, 1700000010, totp.options())?
+    Pass(f"{code}:{ok}")
+end
+
+>> demo_totp() == Pass("324550:true")
+
+rule main(sys) fails Text
+    res = demo_totp().or_err("totp failed")?
+    sys.print(res)
+    Pass(Nothing)
+end

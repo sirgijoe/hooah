@@ -1,0 +1,175 @@
+// Comprehensive offline tests for `redis` over `net.fake()`.
+use redis
+use fixtures
+
+data Link
+    n net.Net
+    srv Int
+    cli Int
+end
+
+rule link() Link
+    n = net.fake()
+    l = n.listen("rd:6379").or(0)
+    c = n.connect("rd:6379", 0).or(0)
+    s = n.accept(l, 0).or(0)
+    Link(n, s, c)
+end
+
+rule feed(k Link, s Text)
+    _ = k.n.write(k.srv, Bytes(s))
+end
+
+rule sent(k Link) Text
+    r = k.n.read(k.srv, 65536, 0).or(Bytes(""))
+    r.as_text.or("")
+end
+
+rule opts() redis.Options
+    redis.with_tls(redis.options(), redis.RdTlsOff)
+end
+
+// AUTH (password and ACL user+password) + SELECT on attach
+rule test_attach_auth_select() Text
+    k = link()
+    feed(k, fixtures.SIMPLE_OK + fixtures.SIMPLE_OK)
+    o = redis.with_db(redis.with_auth(opts(), "alice", "secret"), 2)
+    when redis.attach(k.n, k.cli, "rd", o)
+        Fail(e) => return redis.error_text(e)
+        Pass(db) =>
+            w = sent(k)
+            expected = "*3\r\n$4\r\nAUTH\r\n$5\r\nalice\r\n$6\r\nsecret\r\n*2\r\n$6\r\nSELECT\r\n$1\r\n2\r\n"
+            return f"eq={w == expected}"
+    end
+end
+
+>> test_attach_auth_select() == "eq=true"
+
+// AUTH failure returns RdAuth
+rule test_auth_fail() Text
+    k = link()
+    feed(k, fixtures.ERR_WRONGPASS)
+    o = redis.with_password(opts(), "bad")
+    when redis.attach(k.n, k.cli, "rd", o)
+        Pass(db) => "ok"
+        Fail(e) => redis.error_text(e)
+    end
+end
+
+>> test_auth_fail() == "auth: WRONGPASS invalid username-password pair"
+
+// Generic command + server error
+rule test_command() Text
+    k = link()
+    db = redis.new_db(k.cli, "rd", opts())
+    feed(k, fixtures.ARRAY_TWO)
+    when redis.cmd(k.n, db, ["MGET", "k1", "k2"])
+        Fail(e) => return redis.error_text(e)
+        Pass(v) =>
+            when v
+                redis.RdArray(xs) => return f"len={xs.len}"
+                _ => return "other"
+            end
+    end
+end
+
+>> test_command() == "len=2"
+
+// Pipelining: 3 commands sent together, 3 replies read in order (including RdErr)
+rule test_pipeline() Text
+    k = link()
+    db = redis.new_db(k.cli, "rd", opts())
+    feed(k, fixtures.PIPELINE_3)
+    cmds = [["SET", "a", "1"], ["INCR", "a"], ["BAD"]]
+    when redis.pipeline_text(k.n, db, cmds)
+        Fail(e) => return redis.error_text(e)
+        Pass(vs) =>
+            w = sent(k)
+            has_all = w.contains("SET") and w.contains("INCR") and w.contains("BAD")
+            ok0 = vs[0] == redis.RdSimple("OK")
+            i1 = vs[1] == redis.RdInt(42)
+            e2 = vs[2] == redis.RdErr("ERR bad")
+            return f"all={has_all} ok={ok0} int={i1} err={e2}"
+    end
+end
+
+>> test_pipeline() == "all=true ok=true int=true err=true"
+
+// Typed helpers: ping, get, set, del, exists, incr, decr, expire, ttl
+rule test_kv_helpers() Text
+    k = link()
+    db = redis.new_db(k.cli, "rd", opts())
+    feed(k, fixtures.SIMPLE_PONG)
+    p = redis.ping(k.n, db).or("")
+    _ = sent(k)
+    feed(k, fixtures.SIMPLE_OK)
+    _ = redis.set_text(k.n, db, "k", "hello", 500)
+    w_set = sent(k)
+    feed(k, fixtures.BULK_HELLO)
+    g = redis.get_text(k.n, db, "k").or(Absent).or("")
+    _ = sent(k)
+    feed(k, fixtures.NIL_BULK)
+    g2 = redis.get(k.n, db, "missing").or(Hold(Bytes("x"))).is_absent
+    _ = sent(k)
+    feed(k, fixtures.INT_42)
+    inc = redis.incr(k.n, db, "c").or(0)
+    _ = sent(k)
+    feed(k, fixtures.INT_ONE)
+    dec = redis.decr(k.n, db, "c").or(0)
+    _ = sent(k)
+    feed(k, fixtures.INT_ONE)
+    ex = redis.exists(k.n, db, ["k"]).or(0)
+    _ = sent(k)
+    feed(k, fixtures.INT_ONE)
+    exp = redis.expire(k.n, db, "k", 10).or(false)
+    _ = sent(k)
+    feed(k, fixtures.INT_NEG2)
+    t = redis.ttl(k.n, db, "k").or(0)
+    _ = sent(k)
+    feed(k, fixtures.INT_ONE)
+    dl = redis.del(k.n, db, ["k"]).or(0)
+    f"p={p} px={w_set.contains("PX")} g={g} nil={g2} inc={inc} dec={dec} ex={ex} exp={exp} ttl={t} del={dl}"
+end
+
+>> test_kv_helpers() == "p=PONG px=true g=hello nil=true inc=42 dec=1 ex=1 exp=true ttl=-2 del=1"
+
+// List, Hash, Set, Publish helpers
+rule test_collections_and_publish() Text
+    k = link()
+    db = redis.new_db(k.cli, "rd", opts())
+    feed(k, fixtures.INT_ONE)
+    lp = redis.lpush(k.n, db, "l", [Bytes("a")]).or(0)
+    _ = sent(k)
+    feed(k, fixtures.INT_ONE)
+    rp = redis.rpush(k.n, db, "l", [Bytes("b")]).or(0)
+    _ = sent(k)
+    feed(k, fixtures.BULK_HELLO)
+    lpo = redis.lpop(k.n, db, "l").or(Absent).or(Bytes("")).as_text.or("")
+    _ = sent(k)
+    feed(k, fixtures.NIL_BULK)
+    rpo = redis.rpop(k.n, db, "l").or(Hold(Bytes("x"))).is_absent
+    _ = sent(k)
+    feed(k, fixtures.ARRAY_TWO)
+    lr = redis.lrange(k.n, db, "l", 0, -1).or([])
+    _ = sent(k)
+    feed(k, fixtures.INT_ONE)
+    hs = redis.hset(k.n, db, "h", "f", Bytes("v")).or(0)
+    _ = sent(k)
+    feed(k, fixtures.BULK_HELLO)
+    hg = redis.hget(k.n, db, "h", "f").or(Absent).or(Bytes("")).as_text.or("")
+    _ = sent(k)
+    feed(k, fixtures.ARRAY_HGETALL)
+    hga = redis.hgetall(k.n, db, "h").or({Text: Bytes}())
+    _ = sent(k)
+    feed(k, fixtures.INT_ONE)
+    sa = redis.sadd(k.n, db, "s", [Bytes("m")]).or(0)
+    _ = sent(k)
+    feed(k, fixtures.ARRAY_TWO)
+    sm = redis.smembers(k.n, db, "s").or([])
+    _ = sent(k)
+    feed(k, fixtures.INT_ONE)
+    pub = redis.publish(k.n, db, "ch", Bytes("msg")).or(0)
+    f"lp={lp} rp={rp} lpo={lpo} rpo={rpo} lr={lr.len} hs={hs} hg={hg} hga={hga.len} sa={sa} sm={sm.len} pub={pub}"
+end
+
+>> test_collections_and_publish() == "lp=1 rp=1 lpo=hello rpo=true lr=2 hs=1 hg=hello hga=2 sa=1 sm=2 pub=1"

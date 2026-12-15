@@ -26,14 +26,17 @@ patches      stb_vorbis.c is the one file that is NOT byte for byte: stb_vorbis 
              compiler/tests/audio_plugin/fuzz.c). Two small guards were added (marked "hp-audio patch" in the file); vendor/stb_vorbis.patch is the
              diff against the file as shipped in the sdist (sha256 4c7cb2ff...5636). shim.c also routes stb_vorbis's malloc/realloc/free through a
              tracker that caps its memory (64 MB) and frees what a failed open leaves behind (stb_vorbis leaks on some error paths).
-             The dr_ libraries are not patched.
-known        sanitizer runs switch off UBSan's signed-integer-overflow and shift-base checks: dr_flac's predictors and stb_vorbis wrap 32-bit
-             arithmetic on corrupt streams (garbage samples, no memory effect). Everything else (ASan, LSan, the rest of UBSan) is clean.
+             ma_dr_flac.h has one change (marked "hp-audio patch 3"): the sums in the 32-bit LPC predictor are unsigned, so they wrap by
+             definition instead of overflowing (the same bits; a valid file never overflows there). vendor/ma_dr_flac.patch is its diff against
+             the cut above. The other dr_ libraries are not patched.
+known        sanitizer runs switch off UBSan's signed-integer-overflow and shift-base checks: stb_vorbis wraps 32-bit arithmetic and shifts
+             negative values on corrupt streams (garbage samples, no memory effect). dr_flac's 32-bit predictor no longer wraps (patch 3; the
+             new test plugins/audio/tests/flac_overflow.hua keeps it so). Everything else (ASan, LSan, the rest of UBSan) is clean.
 build        the plugin's defines (plugin.json) switch off stdio, SIMD (so every machine gives the same samples), Ogg-in-FLAC and the push
              API, and set NDEBUG (an assert inside a decoder must never abort the program). shim.c includes all four decoders into one object.
 
 sha256 of the files in this folder (also pinned by plugin.json "files"):
-  5f34f1e535f361e31fb3fe29f7df9427805118a5254749368069fbd0233953f5  ma_dr_flac.h
+  8b69f88513e5b51f6e0e63c23991d3dcbf14d890b093c3ef3a1f3e4627d10a40  ma_dr_flac.h   (patched, hp-audio patch 3)
   46c549b7c4faa0f72cf56b14f662029bf25a774102e767ff84214a72b9230ec3  ma_dr_mp3.h
   6f2f714d45bc901b9f8ddd6d60b5ae0d81883dd76dcee8e47ccd563fad0ba826  ma_dr_wav.h
   8666dedfb8fa87008bb534654231e69953e4e3e00abd82b2dddfc7583c8349bb  stb_vorbis.c   (patched; the sdist's is 4c7cb2ff1f7011e9d67950446b7eb9ca044f2e464d76bfbb0b84dd2e23e65636)

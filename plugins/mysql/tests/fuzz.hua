@@ -1,0 +1,120 @@
+// Deterministic fuzzing of the MySQL wire parser: mutates hand-built protocol fixtures and feeds
+// pure random streams. Every outcome must be a result or a typed `mysql.Error`, never a fault.
+use mysql
+use fixtures
+
+rule step(x Int) Int
+    (x * 1103515245 + 12345) % 2147483648
+end
+
+>> step(1) == 1103527590
+
+rule mutate_once(bs [Int], seed Int) [Int]
+    if bs.len == 0
+        return [seed % 256]
+    end
+    a = step(seed)
+    b = step(a)
+    c = step(b)
+    pos = a % bs.len
+    kind = (b div 16) % 5
+    byte = (c div 16) % 256
+    if kind == 0
+        out = bs
+        out[pos] = byte
+        return out
+    end
+    if kind == 1
+        return bs[0..pos]
+    end
+    if kind == 2
+        return bs[0..pos].concat([byte]).concat(bs[pos..bs.len])
+    end
+    if kind == 3
+        return bs[0..pos].concat(bs[pos + 1..bs.len])
+    end
+    bs[0..pos].concat(bs[pos..bs.len]).concat(bs[0..pos])
+end
+
+rule mutate(bs [Int], seed Int) [Int]
+    out = bs
+    x = seed
+    count = 1 + seed % 3
+    each _i from 0..count
+        x = step(x)
+        out = mutate_once(out, x)
+    end
+    out
+end
+
+data Link
+    n net.Net
+    srv Int
+    cli Int
+end
+
+rule link() Link
+    n = net.fake()
+    l = n.listen("my:3306").or(0)
+    c = n.connect("my:3306", 0).or(0)
+    s = n.accept(l, 0).or(0)
+    Link(n, s, c)
+end
+
+rule opts() mysql.Options
+    mysql.with_limits(mysql.with_tls(mysql.with_password(mysql.options("u", "d"), "pw"), mysql.MyTlsOff), 5000000, 2000)
+end
+
+rule outcome(bs [Int], how Int) Text
+    k = link()
+    _ = k.n.write(k.srv, fixtures.raw(bs))
+    if how == 0
+        when mysql.attach(k.n, rand.fake(1), k.cli, "my", opts())
+            Pass(db) => return "ok"
+            Fail(e) => return "err"
+        end
+    end
+    db = mysql.new_db(k.cli, "my", opts())
+    if how == 1
+        when mysql.script(k.n, db, "SELECT 1")
+            Pass(r) => return "ok"
+            Fail(e) => return "err"
+        end
+    end
+    st = mysql.Stmt(1, 0, 2)
+    when mysql.execute(k.n, db, st, [])
+        Pass(r) => return "ok"
+        Fail(e) => return "err"
+    end
+end
+
+rule fuzz_fixture(base [Int], how Int, seed Int, count Int) Int
+    done = 0
+    each i from 0..count
+        _ = outcome(mutate(base, seed + i * 7919), how)
+        done += 1
+    end
+    done
+end
+
+rule fuzz_random(seed Int, count Int) Int
+    x = seed
+    done = 0
+    each i from 0..count
+        x = step(x)
+        len = x % 64
+        bs = [Int]()
+        each _j from 0..len
+            x = step(x)
+            bs.add((x div 16) % 256)
+        end
+        _ = outcome(bs, i % 3)
+        done += 1
+    end
+    done
+end
+
+>> fuzz_fixture(fixtures.handshake_v10("mysql_native_password", false).concat(fixtures.ok_pkt(2, 0, 0, 2, 0)), 0, 101, 40) == 40
+>> fuzz_fixture(fixtures.text_resultset(), 1, 202, 40) == 40
+>> fuzz_fixture(fixtures.binary_resultset(), 2, 303, 40) == 40
+>> fuzz_random(404, 50) == 50

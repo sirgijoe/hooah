@@ -1,0 +1,23 @@
+// S10 F2: `Int(f)` of a Float outside the Int range faults R801 and `.sum` of Ints can overflow (R801); each is leftmost beside a call that faults R802.
+rule f(n Int) Int fails Text
+    if n < 0
+        return Fail("neg")
+    end
+    return Pass(10 div n)
+end
+
+rule g(x Float, z Int) Int
+    return Int(x) + f(z).or(0)
+end
+
+rule h(xs [Int], z Int) Int
+    return xs.sum + f(z).or(0)
+end
+
+rule main(sys)
+    big = 1000000000000.0 * 1000000000000.0
+    sys.out.print(g(2.5, 5))
+    xs = [9223372036854775807, 1]
+    sys.out.print(h([1, 2], 5))
+    sys.out.print(h(xs, 0))
+end

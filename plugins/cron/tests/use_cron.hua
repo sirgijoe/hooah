@@ -1,0 +1,16 @@
+use cron
+
+rule next_three() [Int] fails cron.Error
+    s = cron.parse("0 9 * * MON-FRI")?
+    cron.next_n(s, 1797206400, 3)
+end
+
+>> next_three().or([]) == [1797238800, 1797325200, 1797411600]
+
+rule main(sys) fails Text
+    xs = next_three().or_err("cron failed")?
+    each ts from xs
+        sys.print(Text(ts))
+    end
+    Pass(Nothing)
+end

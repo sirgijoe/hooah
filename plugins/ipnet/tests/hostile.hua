@@ -1,0 +1,42 @@
+// Hostile and malformed IP / CIDR inputs.
+use ipnet
+
+rule bad_addr(s Text) Text
+    when ipnet.parse_addr(s)
+        Pass(_) => "ok"
+        Fail(e) => ipnet.error_text(e)
+    end
+end
+
+rule bad_cidr(s Text) Text
+    when ipnet.parse_cidr(s)
+        Pass(_) => "ok"
+        Fail(e) => ipnet.error_text(e)
+    end
+end
+
+>> bad_addr("") == "bad address: empty IP address"
+>> bad_addr("1.2.3") == "bad address: IPv4 address `1.2.3` must have 4 octets"
+>> bad_addr("1.2.3.4.5") == "bad address: IPv4 address `1.2.3.4.5` must have 4 octets"
+>> bad_addr("256.0.0.1") == "bad address: IPv4 octet 256 out of range 0..255"
+>> bad_addr("01.2.3.4") == "bad address: leading zero in IPv4 octet `01`"
+>> bad_addr("1:2::3::4") == "bad address: multiple `::` in IPv6 address `1:2::3::4`"
+>> bad_addr("fe80::1%eth0") == "bad address: IPv6 zone IDs are not supported"
+>> bad_addr("1:2:3:4:5:6:7:8:9") == "bad address: IPv6 address `1:2:3:4:5:6:7:8:9` must have 8 groups"
+>> bad_addr("gggg::1") == "bad address: non-hex character in IPv6 group `gggg`"
+>> bad_cidr("10.0.0.1") == "bad cidr: CIDR `10.0.0.1` must contain exactly one `/`"
+>> bad_cidr("10.0.0.1/33") == "bad cidr: CIDR prefix 33 outside 0..32"
+>> bad_cidr("::1/129") == "bad cidr: CIDR prefix 129 outside 0..128"
+>> ipnet.parse_cidr_strict("10.0.0.1/8").is_fail
+
+// Family mismatch and IPv6 broadcast errors
+rule test_mismatch() Text
+    v4 = ipnet.parse_cidr("10.0.0.0/8").or(ipnet.Net(ipnet.Addr(false, [0, 0, 0, 0]), 0))
+    v6 = ipnet.parse_addr("::1").or(ipnet.Addr(true, []))
+    when ipnet.contains(v4, v6)
+        Pass(_) => "ok"
+        Fail(e) => ipnet.error_text(e)
+    end
+end
+
+>> test_mismatch() == "mismatch: cannot check IPv4/IPv6 containment across address families"

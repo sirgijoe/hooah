@@ -75,8 +75,12 @@ uniq -d "$T/listed" | sed 's/^/FAIL listed twice: /' >>"$T/problems"
 if [ -s "$T/problems" ]; then cat "$T/problems"; bad=1; fi
 [ $bad -eq 0 ] || { echo "run_manifest: the manifest is inconsistent"; exit 1; }
 
-tr '\n' '\0' <"$T/list" | xargs -0 -n 1 -P "$JOBS" sh "$SELF" --one >"$T/out"
-sort -k3 "$T/out"
+if [ -n "$CI" ]; then   # on a CI runner: stream each result as it finishes, so a cancelled or hung job still shows how far it got
+  tr '\n' '\0' <"$T/list" | xargs -0 -n 1 -P "$JOBS" sh "$SELF" --one | tee "$T/out"
+else
+  tr '\n' '\0' <"$T/list" | xargs -0 -n 1 -P "$JOBS" sh "$SELF" --one >"$T/out"
+  sort -k3 "$T/out"
+fi
 fails=$(grep -c '^FAIL' "$T/out"); total=$(wc -l <"$T/list" | tr -d ' ')
 got=$(grep -c '^\(ok\|FAIL\)' "$T/out")
 if [ "$got" -ne "$total" ]; then echo "FAIL $((total - got)) fixture(s) produced no result (a worker died)"; fails=$((fails + total - got)); fi

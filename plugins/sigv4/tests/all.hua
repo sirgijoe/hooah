@@ -1,0 +1,35 @@
+// Official AWS Signature Version 4 test-suite vectors and presign tests.
+use sigv4
+
+// Official AWS SigV4 test vector: get-vanilla
+rule test_get_vanilla() Text fails sigv4.Error
+    creds = sigv4.Credentials("AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", "")
+    req = sigv4.Request("GET", "/", {Text: Text}(), {"Host": "example.amazonaws.com"}, Bytes(""))
+    signed = sigv4.sign(creds, "us-east-1", "service", "20150830T123600Z", req)?
+    Pass(signed.signature)
+end
+
+>> test_get_vanilla() == Pass("5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31")
+
+// Official AWS SigV4 test vector: get-vanilla-query-order-key-case
+rule test_get_vanilla_query() Text fails sigv4.Error
+    creds = sigv4.Credentials("AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", "")
+    req = sigv4.Request("GET", "/", {"Param2": "value2", "Param1": "value1"}, {"Host": "example.amazonaws.com"}, Bytes(""))
+    signed = sigv4.sign(creds, "us-east-1", "service", "20150830T123600Z", req)?
+    Pass(signed.signature)
+end
+
+>> test_get_vanilla_query() == Pass("b97d918cfa904a5beff61c982a1b6f458b799221646efd99d3219ec94cdf2500")
+
+// Presigned URL + session token
+rule test_presign_and_token() Text fails sigv4.Error
+    creds = sigv4.Credentials("AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", "tok123")
+    req = sigv4.Request("GET", "/bucket/my file.txt", {Text: Text}(), {"Host": "s3.us-east-1.amazonaws.com"}, Bytes(""))
+    p = sigv4.presign(creds, "us-east-1", "s3", "20150830T123600Z", 3600, req)?
+    has_alg = p.url_query.contains("X-Amz-Algorithm=AWS4-HMAC-SHA256")
+    has_tok = p.url_query.contains("X-Amz-Security-Token=tok123")
+    has_sig = p.url_query.contains("&X-Amz-Signature=")
+    Pass(f"{has_alg}:{has_tok}:{has_sig}:{p.signature.len}")
+end
+
+>> test_presign_and_token() == Pass("true:true:true:64")

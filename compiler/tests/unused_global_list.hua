@@ -1,0 +1,8 @@
+// A global list constant that no rule reads must not be reported as a leak by LeakSanitizer (the compiler keeps it for the whole run on purpose).
+// The sanitizer part of this check is in compiler/tests/rv_faults/run.sh (unused_global_list).
+UNUSED_TABLE = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100]
+UNUSED_NAMES = ["a", "b", "c"]
+
+rule main(sys)
+    sys.print("ok")
+end

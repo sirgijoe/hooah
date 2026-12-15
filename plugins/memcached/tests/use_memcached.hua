@@ -1,0 +1,36 @@
+use memcached
+use fixtures
+
+rule session() Text
+    n = net.fake()
+    l = n.listen("mc:11211").or(0)
+    c = n.connect("mc:11211", 0).or(0)
+    s = n.accept(l, 0).or(0)
+    mc = memcached.new_client(c, "mc", memcached.with_tls(memcached.options(), memcached.McTlsOff))
+    _ = n.write(s, Bytes(fixtures.STORED))
+    _ = memcached.set(n, mc, "k", Bytes("v"), 0, 0)
+    _ = n.write(s, Bytes("VALUE k 0 1\r\nv\r\nEND\r\n"))
+    it = memcached.get(n, mc, "k").or(Absent)
+    memcached.close(n, mc)
+    when it
+        Hold(x) => x.value.as_text.or("")
+        Absent => "miss"
+    end
+end
+
+>> session() == "v"
+
+rule main(sys) fails Text
+    if sys.args.len < 2
+        return Fail("usage: use_memcached <host> <port>")
+    end
+    o = memcached.with_tls(memcached.options(), memcached.McTlsOff)
+    port = Int(sys.args[1]).or(11211)
+    when memcached.connect(sys.net, sys.args[0], port, o)
+        Fail(e) => return Fail(memcached.error_text(e))
+        Pass(mc) =>
+            sys.print(memcached.version(sys.net, mc).or(""))
+            memcached.close(sys.net, mc)
+            return Pass(Nothing)
+    end
+end

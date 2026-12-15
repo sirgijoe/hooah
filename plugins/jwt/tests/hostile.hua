@@ -1,0 +1,38 @@
+// Hostile JWT inputs: alg=none, malformed base64url, non-JSON, wrong types, missing exp.
+use jwt
+
+rule probe(tok Text) Text
+    when jwt.verify(tok, Bytes("secret"), 1000, jwt.options())
+        Pass(_) => "ok"
+        Fail(e) => jwt.error_text(e)
+    end
+end
+
+// alg: none (eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiIxIn0.)
+>> probe("eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiIxIn0.") == "bad header: alg `none` is rejected"
+>> probe("eyJhbGciOiJOT05FIn0.e30.") == "bad header: alg `none` is rejected"
+
+// Unsupported alg RS256 (eyJhbGciOiJSUzI1NiJ9.e30.abc)
+>> probe("eyJhbGciOiJSUzI1NiJ9.e30.abc") == "bad header: unsupported JWT algorithm `RS256`"
+
+// Malformed segment counts and base64url
+>> probe("") == "malformed: JWT must have 3 dot-separated segments"
+>> probe("a.b") == "malformed: JWT must have 3 dot-separated segments"
+>> probe("a.b.c.d") == "malformed: JWT must have 3 dot-separated segments"
+>> probe("a+b.e30.abc") == "malformed: invalid base64url in JWT header"
+>> probe("e30.a=b.abc") == "malformed: invalid base64url in JWT claims"
+
+// Non-object header / claims (W10= is "[]")
+>> probe("W10.e30.abc") == "bad header: JWT header must be a JSON object"
+>> probe("eyJhbGciOiJIUzI1NiJ9.W10.abc") == "malformed: JWT claims must be a JSON object"
+
+// Misuse: empty allowed list
+rule empty_allowed() Text
+    o = jwt.with_algs(jwt.options(), [])
+    when jwt.verify("a.b.c", Bytes("s"), 0, o)
+        Pass(_) => "ok"
+        Fail(e) => jwt.error_text(e)
+    end
+end
+
+>> empty_allowed() == "misuse: Options.allowed must contain at least one algorithm"

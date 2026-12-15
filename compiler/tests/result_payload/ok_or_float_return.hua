@@ -1,0 +1,8 @@
+// S10 F3: returning `o.ok_or("e")` from a rule that returns a plain Float is rejected when checking.
+rule get(o Float?) Float
+    return o.ok_or("e")
+end
+
+rule main(sys)
+    sys.out.print(get(Hold(2.5)))
+end

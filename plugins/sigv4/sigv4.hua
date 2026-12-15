@@ -1,0 +1,260 @@
+// sigv4: pure-Hooah AWS Signature Version 4 signer using core `hash` (sha256, hmac_sha256, hmac_sha256_raw).
+// Builds canonical requests, strings-to-sign, signing keys, Authorization headers, and presigned URL queries.
+// Does not send HTTP requests or read the system clock; callers pass `amz_date` ("YYYYMMDDTHHMMSSZ").
+
+choice Error
+    AwsMisuse(why Text)
+end
+
+data Credentials
+    access_key Text
+    secret_key Text
+    session_token Text
+end
+
+data Request
+    method Text
+    path Text
+    query {Text: Text}
+    headers {Text: Text}
+    body Bytes
+end
+
+data Signed
+    authorization Text
+    headers {Text: Text}
+    canonical_request Text
+    string_to_sign Text
+    signature Text
+end
+
+data Presigned
+    url_query Text
+    canonical_request Text
+    string_to_sign Text
+    signature Text
+end
+
+HEX_UP = "0123456789ABCDEF"
+
+// ---- encoding & validation -----------------------------------------------------------------------------------
+
+// RFC 3986 percent-encoding. When `encode_slash` is false, `/` is kept unencoded (for URI paths).
+>> uri_encode("/a b/c~1", false) == "/a%20b/c~1"
+>> uri_encode("a/b", true) == "a%2Fb"
+rule uri_encode(s Text, encode_slash Bool) Text
+    bs = Bytes(s)
+    out = [Text]()
+    each i from 0..bs.len
+        c = bs[i]
+        unres = (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 45 or c == 95 or c == 46 or c == 126
+        if unres or (not encode_slash and c == 47)
+            out.add(Bytes([c]).or(Bytes("")).as_text.or(""))
+        else
+            hi = HEX_UP[c div 16..c div 16 + 1]
+            lo = HEX_UP[c % 16..c % 16 + 1]
+            out.add("%" + hi + lo)
+        end
+    end
+    out.join("")
+end
+
+rule _validate_date(amz_date Text) Text fails Error
+    if amz_date.len != 16
+        return Fail(AwsMisuse("amz_date must be 16 chars `YYYYMMDDTHHMMSSZ`"))
+    end
+    d = amz_date[0..8]
+    t = amz_date[8..9]
+    hms = amz_date[9..15]
+    z = amz_date[15..16]
+    if not d.is_digits or t != "T" or not hms.is_digits or z != "Z"
+        return Fail(AwsMisuse("amz_date must match `YYYYMMDDTHHMMSSZ`"))
+    end
+    Pass(d)
+end
+
+rule _validate_base(creds Credentials, region Text, service Text, req Request) Nothing fails Error
+    if creds.access_key == "" or creds.secret_key == ""
+        return Fail(AwsMisuse("access_key and secret_key cannot be empty"))
+    end
+    if region == "" or service == ""
+        return Fail(AwsMisuse("region and service cannot be empty"))
+    end
+    if req.method == ""
+        return Fail(AwsMisuse("HTTP method cannot be empty"))
+    end
+    Pass(Nothing)
+end
+
+rule _canonical_uri(path Text) Text
+    if path == ""
+        return "/"
+    end
+    p = path
+    if not p.starts_with("/")
+        p = "/" + p
+    end
+    uri_encode(p, false)
+end
+
+data QPair
+    k Text
+    v Text
+    line Text
+end
+
+rule _qpair_key(p QPair) Text
+    p.k + "=" + p.v
+end
+
+rule _canonical_query(q {Text: Text}) Text
+    if q.len == 0
+        return ""
+    end
+    pairs = [QPair]()
+    each k from q.keys
+        ek = uri_encode(k, true)
+        ev = uri_encode(q[k], true)
+        pairs.add(QPair(ek, ev, f"{ek}={ev}"))
+    end
+    sorted_p = pairs.sorted(_qpair_key)
+    out = [Text]()
+    each p from sorted_p
+        out.add(p.line)
+    end
+    out.join("&")
+end
+
+rule _collapse_ws(s Text) Text
+    s.trim.words.join(" ")
+end
+
+data HPair
+    name Text
+    val Text
+end
+
+rule _hpair_name(h HPair) Text
+    h.name
+end
+
+data CanonHeaders
+    block Text
+    signed_names Text
+    merged {Text: Text}
+end
+
+rule _canonical_headers(hdrs {Text: Text}, amz_date Text, session_token Text) CanonHeaders fails Error
+    lower_map = {Text: Text}()
+    each k from hdrs.keys
+        lk = k.lower.trim
+        if lk == ""
+            return Fail(AwsMisuse("header name cannot be empty"))
+        end
+        lower_map[lk] = _collapse_ws(hdrs[k])
+    end
+    if not ("host" in lower_map)
+        return Fail(AwsMisuse("headers must include `host`"))
+    end
+    lower_map["x-amz-date"] = amz_date
+    if session_token != ""
+        lower_map["x-amz-security-token"] = session_token
+    end
+    list = [HPair]()
+    each k from lower_map.keys
+        list.add(HPair(k, lower_map[k]))
+    end
+    sorted_h = list.sorted(_hpair_name)
+    lines = [Text]()
+    names = [Text]()
+    each h from sorted_h
+        lines.add(f"{h.name}:{h.val}\n")
+        names.add(h.name)
+    end
+    Pass(CanonHeaders(lines.join(""), names.join(";"), lower_map))
+end
+
+// Derive the 32-byte AWS4 signing key.
+rule signing_key(secret_key Text, date_stamp Text, region Text, service Text) Bytes
+    k_date = hash.hmac_sha256_raw(Bytes("AWS4" + secret_key), date_stamp)
+    k_region = hash.hmac_sha256_raw(k_date, region)
+    k_service = hash.hmac_sha256_raw(k_region, service)
+    hash.hmac_sha256_raw(k_service, "aws4_request")
+end
+
+// Sign a request with AWS Signature Version 4 (Authorization header).
+rule sign(creds Credentials, region Text, service Text, amz_date Text, req Request) Signed fails Error
+    _validate_base(creds, region, service, req)?
+    ds = _validate_date(amz_date)?
+    ch = _canonical_headers(req.headers, amz_date, creds.session_token)?
+    curi = _canonical_uri(req.path)
+    cq = _canonical_query(req.query)
+    payload_hash = hash.sha256(req.body)
+    creq = f"{req.method.upper}\n{curi}\n{cq}\n{ch.block}\n{ch.signed_names}\n{payload_hash}"
+    scope = f"{ds}/{region}/{service}/aws4_request"
+    sts = f"AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{hash.sha256(creq)}"
+    k = signing_key(creds.secret_key, ds, region, service)
+    sig = hash.hmac_sha256(k, sts)
+    auth = f"AWS4-HMAC-SHA256 Credential={creds.access_key}/{scope}, SignedHeaders={ch.signed_names}, Signature={sig}"
+    out_hdrs = ch.merged
+    out_hdrs["authorization"] = auth
+    Pass(Signed(auth, out_hdrs, creq, sts, sig))
+end
+
+// Create a presigned URL query string with AWS Signature Version 4 (UNSIGNED-PAYLOAD).
+rule presign(creds Credentials, region Text, service Text, amz_date Text, expires_sec Int, req Request) Presigned fails Error
+    _validate_base(creds, region, service, req)?
+    ds = _validate_date(amz_date)?
+    if expires_sec < 1 or expires_sec > 604800
+        return Fail(AwsMisuse("presign expires_sec must be 1..604800"))
+    end
+    // Canonicalize headers (host only if no other headers provided)
+    lower_map = {Text: Text}()
+    each k from req.headers.keys
+        lk = k.lower.trim
+        if lk == ""
+            return Fail(AwsMisuse("header name cannot be empty"))
+        end
+        lower_map[lk] = _collapse_ws(req.headers[k])
+    end
+    if not ("host" in lower_map)
+        return Fail(AwsMisuse("headers must include `host`"))
+    end
+    hlist = [HPair]()
+    each k from lower_map.keys
+        hlist.add(HPair(k, lower_map[k]))
+    end
+    sorted_h = hlist.sorted(_hpair_name)
+    hlines = [Text]()
+    hnames = [Text]()
+    each h from sorted_h
+        hlines.add(f"{h.name}:{h.val}\n")
+        hnames.add(h.name)
+    end
+    sh = hnames.join(";")
+    scope = f"{ds}/{region}/{service}/aws4_request"
+
+    q = req.query
+    q["X-Amz-Algorithm"] = "AWS4-HMAC-SHA256"
+    q["X-Amz-Credential"] = f"{creds.access_key}/{scope}"
+    q["X-Amz-Date"] = amz_date
+    q["X-Amz-Expires"] = Text(expires_sec)
+    q["X-Amz-SignedHeaders"] = sh
+    if creds.session_token != ""
+        q["X-Amz-Security-Token"] = creds.session_token
+    end
+    cq = _canonical_query(q)
+    curi = _canonical_uri(req.path)
+    creq = f"{req.method.upper}\n{curi}\n{cq}\n{hlines.join("")}\n{sh}\nUNSIGNED-PAYLOAD"
+    sts = f"AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{hash.sha256(creq)}"
+    k = signing_key(creds.secret_key, ds, region, service)
+    sig = hash.hmac_sha256(k, sts)
+    Pass(Presigned(f"{cq}&X-Amz-Signature={sig}", creq, sts, sig))
+end
+
+>> error_text(AwsMisuse("x")) == "misuse: x"
+rule error_text(e Error) Text
+    when e
+        AwsMisuse(w) => f"misuse: {w}"
+    end
+end

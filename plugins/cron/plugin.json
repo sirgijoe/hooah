@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "cron",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "cron"
+  ],
+  "fm": "FM-cron.md",
+  "fake": "",
+  "files": {
+    "cron.hua": "sha256:dd94c3c7cf901361758ea50a48b04eccc0be1955ebce6133d1e8c3be6a4e9372",
+    "FM-cron.md": "sha256:acbc498bfaad90d4d53ffd3e7b5872177506e902581cf960a3ea63b73f0efdad"
+  }
+}

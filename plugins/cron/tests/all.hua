@@ -1,0 +1,49 @@
+// Tests for `cron`: aliases, lists, ranges, steps, named months/weekdays,
+// leap years, month ends, dom-OR-dow rule, next, prev, next_n, and matches.
+use cron
+
+rule next_of(expr Text, ts Int) Int
+    s = cron.parse(expr).or(cron.parse("* * * * *").or(cron.Schedule("", [], [], [], [], [], true, true)))
+    cron.next(s, ts).or(-1)
+end
+
+rule prev_of(expr Text, ts Int) Int
+    s = cron.parse(expr).or(cron.parse("* * * * *").or(cron.Schedule("", [], [], [], [], [], true, true)))
+    cron.prev(s, ts).or(-1)
+end
+
+// @daily at 2024-02-28 23:59:00 -> 2024-02-29 00:00:00 (leap year)
+>> next_of("@daily", 1709164740) == 1709164800
+// @daily at 2024-02-29 00:00:00 -> 2024-03-01 00:00:00
+>> next_of("@daily", 1709164800) == 1709251200
+// @daily at 2025-02-28 23:59:00 -> 2025-03-01 00:00:00 (non-leap year)
+>> next_of("@daily", 1740787140) == 1740787200
+
+// Leap day only: 2024-02-29 00:00:00 -> 2028-02-29 00:00:00
+>> next_of("0 0 29 2 *", 1709164800) == 1835395200
+>> prev_of("0 0 29 2 *", 1835395200) == 1709164800
+
+// Month ends: 31st skips Feb -> 2024-01-31 -> 2024-03-31
+>> next_of("0 0 31 * *", 1706659200) == 1711843200
+>> prev_of("0 0 31 * *", 1711843200) == 1706659200
+
+// Day-of-month OR day-of-week rule: "0 0 15 * FRI"
+// After 2026-12-14 00:00 (Mon) -> 2026-12-15 00:00 (15th, Tue)
+>> next_of("0 0 15 * FRI", 1797206400) == 1797292800
+// After 2026-12-15 00:00 (15th) -> 2026-12-18 00:00 (Fri)
+>> next_of("0 0 15 * FRI", 1797292800) == 1797552000
+
+// Named months, steps, lists, and Sunday as 0 or 7
+>> next_of("0,30 0 1 JAN,FEB 0", 1706659200) > 1706659200
+>> cron.parse("0 12 * DEC 7").is_pass
+
+// next_n and matches
+rule test_next_n() Text
+    s = cron.parse("@hourly").or(cron.Schedule("", [], [], [], [], [], true, true))
+    xs = cron.next_n(s, 0, 3).or([])
+    m = cron.matches(s, 3600)
+    m_bad = cron.matches(s, 3605)
+    f"{xs.len}:{xs[0]}:{xs[1]}:{xs[2]}:{m}:{m_bad}"
+end
+
+>> test_next_n() == "3:3600:7200:10800:true:false"

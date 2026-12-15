@@ -1,0 +1,32 @@
+// audio plugin: a 24-bit FLAC (flac_s24 from fixtures.hua) with one byte changed, byte 93 (0x47 -> 0x4b), inside an LPC subframe.
+// Its predictor sums overflow 32 bits: before the fix, UBSan (signed-integer-overflow) stopped the run at vendor/ma_dr_flac.h:1643
+// (calculate_prediction_32_s32). The file must decode or fail with the normal error, and never trip the sanitizer. The result (BadData, the
+// plugin's normal error for a damaged file) was taken from the build before the fix; the fix keeps the same wrapped sums.
+// Run: hua test plugins/audio/tests/flac_overflow.hua
+use audio
+
+FLAC_WRAP = "ZkxhQwAAACIQABAAAABMAABMAfQBcAAAAGShC2dYPDUMDYVN/XJva58OhAAAKCAAAAByZWZlcmVuY2UgbGliRkxBQyAxLjQuMyAyMDIzMDYyMwAAAAD/+GQMAGNmSwEAAAqWE+sa5tUdb1UxzJ4WAEXCoXpUNRkYk0ewXVSRiEYmafK9e7oyEZkTLK9VUuIhGIyVn+FkXJiMg1JvlKgqAKX0"
+
+rule flac_wrap() Bytes
+    base64.decode_bytes(FLAC_WRAP).or(Bytes(""))
+end
+
+// the name of the outcome: "ok" when it decodes, else the error kind
+rule _kind(b Bytes) Text
+    when audio.decode(b)
+        Pass(a) => "ok"
+        Fail(e) => audio.kind(e)
+    end
+end
+
+// "channels rate frames" of the decoded file, or the error kind
+rule _info(b Bytes) Text
+    when audio.decode(b)
+        Pass(a) => f"{a.channels} {a.rate} {a.frames}"
+        Fail(e) => audio.kind(e)
+    end
+end
+
+>> _kind(flac_wrap()) == "BadData"
+>> _info(flac_wrap()) == "BadData"
+>> audio.format_of(flac_wrap()) == "flac"

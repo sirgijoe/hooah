@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "semver",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "semver"
+  ],
+  "fm": "FM-semver.md",
+  "fake": "",
+  "files": {
+    "semver.hua": "sha256:9482acd72173d43c814aa71f54899d6f7d0f8b4d0c8dcd92a2f9763a78ee7a72",
+    "FM-semver.md": "sha256:86447746c47207f0f719e751173780e37e598590bc9931c2495e7fd14027639e"
+  }
+}

@@ -1,0 +1,27 @@
+// Hostile/malformed patches, conflicts, and size-cap errors for `textdiff`.
+use textdiff
+
+rule bad_apply(target Text, patch Text) Text
+    when textdiff.apply(target, patch)
+        Pass(_) => "ok"
+        Fail(e) => textdiff.error_text(e)
+    end
+end
+
+>> bad_apply("a\nb\n", "not a patch\n") == "bad patch: unexpected line before hunk: `not a patch`"
+>> bad_apply("a\nb\n", "--- a\n+++ b\n") == "bad patch: patch contains no `@@` hunks"
+>> bad_apply("a\nb\n", "@@ bad @@\n") == "bad patch: malformed hunk header `@@ bad @@`"
+>> bad_apply("a\nb\n", "@@ -1,2 +1,2 @@\n x\n+y\n") == "conflict: context mismatch at line 1"
+>> bad_apply("a\nb\n", "@@ -1,2 +1,1 @@\n-z\n b\n") == "conflict: delete mismatch at line 1"
+>> bad_apply("a\nb\n", "@@ -10,1 +10,1 @@\n-a\n+b\n") == "conflict: hunk position 10 out of range (at 0, len 2)"
+>> bad_apply("a\nb\n", "@@ -1,5 +1,1 @@\n a\n") == "bad patch: hunk line count mismatch: expected -5,+1, got -1,+1"
+
+// Exceeding max_lines cap returns TdTooBig
+rule test_too_big() Text
+    when textdiff.diff_with_limits("1\n2\n3\n4\n", "a\nb\nc\nd\n", 4, 100)
+        Pass(_) => "ok"
+        Fail(e) => textdiff.error_text(e)
+    end
+end
+
+>> test_too_big() == "too big: changed region of 8 lines exceeds max_lines 4"

@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "sigv4",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "sigv4"
+  ],
+  "fm": "FM-sigv4.md",
+  "fake": "",
+  "files": {
+    "sigv4.hua": "sha256:09d27dc6393abb5acab0de128a48f0207cd2b568929dc462b1dbea2affe411c7",
+    "FM-sigv4.md": "sha256:787a0aec19a7d2a17221bb9cf2ae55cf3b83fac1bd454c2e3d64d1cb468cdf9b"
+  }
+}

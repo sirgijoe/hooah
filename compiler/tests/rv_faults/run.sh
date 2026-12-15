@@ -36,6 +36,17 @@ chk math_clamp_f_bad "fault[R814]: math domain error"
 chk math_clamp_i_bad "fault[R814]: math domain error"
 chk deep_recursion "fault[R815]: recursion too deep"
 chk deep_recursion "in entry.down (line 3)"
+# S10 F6: the temporaries of a range bound with `.or` are swept each pass, so the program fits in a small address space (flag off and HUA_TYPED=1).
+chk_mem() {  # file, address-space limit in KB, expected output
+    for tmode in 0 1; do
+        exe=$(mktemp "${TMPDIR:-/tmp}/rvmem.XXXXXX")
+        if ! HUA_TYPED=$tmode "$ROOT/hua.sh" build "$D/$1.hua" -o "$exe" >/dev/null 2>&1; then echo "FAIL $1 (build, HUA_TYPED=$tmode)"; bad=1; rm -f "$exe"; continue; fi
+        out=$( (ulimit -v "$2"; "$exe") 2>&1 ); rc=$?
+        rm -f "$exe"
+        if [ "$out" = "$3" ] && [ $rc -eq 0 ]; then echo "ok   $1 (HUA_TYPED=$tmode)"; else echo "FAIL $1 (HUA_TYPED=$tmode, rc=$rc): $out"; bad=1; fi
+    done
+}
+chk_mem range_or_temp_growth 60000 2000000
 HUA_PLUGIN_ROOT="$ROOT/plugins" chk native_unfailable "fault[R821]: native rule"
 chk deep_data_eq "fault[R815]: recursion too deep"
 # operand order: the leftmost fault wins. These fail with gcc (it runs call arguments right to left) unless the generator orders the operands, so they run with `cc` when there is one.
@@ -44,6 +55,13 @@ chk_cc() {
 }
 chk_cc order_call_then_div "fault[R801]: integer overflow"
 chk_cc order_div_then_mul "fault[R802]: division by zero"
+# S10 F2: properties and conversions that fault by themselves are ordered too (floor, abs, Int(f), sum), and a map miss (R804) differs from a list index (R803); flag off and HUA_TYPED=1
+for tmode in 0 1; do
+    HUA_TYPED=$tmode chk_cc order_floor_then_call "fault[R801]: integer overflow"
+    HUA_TYPED=$tmode chk_cc order_abs_then_call "fault[R801]: integer overflow"
+    HUA_TYPED=$tmode chk_cc order_intconv_sum "fault[R801]: integer overflow"
+    HUA_TYPED=$tmode chk_cc order_map_then_list_index "fault[R804]: key is not in the map"
+done
 # H3 S3: raw operators and conditions fault exactly like boxed code, with and without HUA_TYPED=1
 for tmode in 0 1; do
     HUA_TYPED=$tmode chk typed_cond_ovf "fault[R801]: integer overflow"
@@ -82,4 +100,10 @@ chk_ok proc_lines_real "proc_lines_real ok"
 chk_ok proc_bytes_real "proc_bytes_real ok"
 out=$("$ROOT/hua.sh" run "$ROOT/compiler/tests/fs_info_copy.hua" 2>&1); rc=$?
 case "$out" in *"fs_info_copy ok"*) [ $rc -eq 0 ] && echo "ok   fs_info_copy" || { echo "FAIL fs_info_copy (rc=$rc): $out"; bad=1; } ;; *) echo "FAIL fs_info_copy (rc=$rc): $out"; bad=1 ;; esac
+# a global constant that no rule reads is not a leak for LeakSanitizer (needs cc with AddressSanitizer; skipped without it)
+if command -v cc >/dev/null 2>&1; then
+    W=$(mktemp); printf '#!/bin/sh\nexec cc -fsanitize=address -fno-omit-frame-pointer -g "$@"\n' >"$W"; chmod +x "$W"
+    out=$(HUA_CC="$W" ASAN_OPTIONS=detect_leaks=1 "$ROOT/hua.sh" run "$ROOT/compiler/tests/unused_global_list.hua" 2>&1); rc=$?; rm -f "$W"
+    case "$out" in *LeakSanitizer*) echo "FAIL unused_global_list (rc=$rc): $out"; bad=1 ;; *"ok"*) [ $rc -eq 0 ] && echo "ok   unused_global_list" || { echo "FAIL unused_global_list (rc=$rc): $out"; bad=1; } ;; *) echo "SKIP unused_global_list (no AddressSanitizer here): $out" | head -3 ;; esac
+fi
 exit $bad

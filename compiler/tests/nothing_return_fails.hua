@@ -1,0 +1,53 @@
+// S10 F5: `return g(n)` where `g` returns Nothing, inside a rule that is `Nothing fails E`, is a Pass(Nothing) (as a last statement already was).
+// Before the fix the flag-off code returned a bare Nothing, so `when` took the `_` arm and `?` / Text(...) crashed or read garbage.
+
+rule g(n Int)
+    x = n
+end
+
+rule h(n Int) Nothing fails Text
+    if n > 1
+        return g(n)
+    end
+    return Pass(Nothing)
+end
+
+rule k(n Int) Nothing fails Text
+    h(n)?
+    return Fail("after")
+end
+
+rule _arm(n Int) Text
+    when h(n)
+        Pass(_) => return "pass"
+        Fail(e) => return e
+        _ => return "other"
+    end
+    "unreachable"
+end
+
+>> _arm(5) == "pass"
+>> _arm(1) == "pass"
+
+rule _shown(n Int) Text
+    Text(h(n))
+end
+
+>> _shown(5) == "Pass(Nothing)"
+
+rule _chained(n Int) Text
+    when k(n)
+        Pass(_) => return "pass"
+        Fail(e) => return e
+        _ => return "other"
+    end
+    "unreachable"
+end
+
+>> _chained(5) == "after"
+
+rule _fresh(n Int) Bool
+    h(n).is_fail
+end
+
+>> _fresh(5) == false

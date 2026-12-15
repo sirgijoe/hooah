@@ -1,0 +1,6 @@
+// S10 F3: a Result from `.ok_or(..)` has no sign to flip: `-y` is rejected when checking (flag-off code read garbage, typed code faulted R813).
+rule main(sys)
+    o = Hold(3)
+    y = o.ok_or("e")
+    sys.out.print(-y)
+end

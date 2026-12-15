@@ -1,0 +1,47 @@
+// Comprehensive tests for `ipnet`.
+use ipnet
+
+rule fmt(s Text) Text
+    a = ipnet.parse_addr(s).or(ipnet.Addr(false, [0, 0, 0, 0]))
+    ipnet.format_addr(a)
+end
+
+// IPv4 and IPv6 parsing + RFC 5952 formatting
+>> fmt("192.168.1.5") == "192.168.1.5"
+>> fmt("2001:0db8:0000:0000:0000:ff00:0042:8329") == "2001:db8::ff00:42:8329"
+>> fmt("2001:db8:0:0:1:0:0:1") == "2001:db8::1:0:0:1"
+>> fmt("0:0:0:0:0:0:0:1") == "::1"
+>> fmt("0:0:0:0:0:0:0:0") == "::"
+>> fmt("::ffff:192.0.2.128") == "::ffff:192.0.2.128"
+>> fmt("0:0:0:0:0:ffff:c000:0280") == "::ffff:192.0.2.128"
+
+// CIDR parsing, broadcast, host_count, contains, overlaps, split
+rule test_cidr() Text
+    n = ipnet.parse_cidr("192.168.1.42/24").or(ipnet.Net(ipnet.Addr(false, [0, 0, 0, 0]), 0))
+    net_s = ipnet.format_cidr(n)
+    bcast = ipnet.format_addr(ipnet.broadcast_addr(n).or(ipnet.Addr(false, [0, 0, 0, 0])))
+    cnt = ipnet.host_count(n).or(0)
+    has_ip = ipnet.contains(n, ipnet.parse_addr("192.168.1.200").or(ipnet.Addr(false, [0, 0, 0, 0]))).or(false)
+    sub = ipnet.parse_cidr("192.168.1.128/25").or(n)
+    ov = ipnet.overlaps(n, sub).or(false)
+    cn = ipnet.contains_net(n, sub).or(false)
+    subs = ipnet.split(n, 26).or([])
+    f"{net_s} bcast={bcast} cnt={cnt} has={has_ip} ov={ov} cn={cn} subs={subs.len}:{ipnet.format_cidr(subs[2])}"
+end
+
+>> test_cidr() == "192.168.1.0/24 bcast=192.168.1.255 cnt=256 has=true ov=true cn=true subs=4:192.168.1.128/26"
+
+// Ordering & classification
+rule test_flags() Text
+    a1 = ipnet.parse_addr("10.0.0.1").or(ipnet.Addr(false, [0, 0, 0, 0]))
+    a2 = ipnet.parse_addr("10.0.0.2").or(ipnet.Addr(false, [0, 0, 0, 0]))
+    cmp = ipnet.compare_addr(a1, a2).or(0)
+    priv = ipnet.is_private(a1)
+    lo = ipnet.is_loopback(ipnet.parse_addr("127.0.0.1").or(a1))
+    lo6 = ipnet.is_loopback(ipnet.parse_addr("::1").or(a1))
+    ll6 = ipnet.is_link_local(ipnet.parse_addr("fe80::1").or(a1))
+    mc = ipnet.is_multicast(ipnet.parse_addr("224.0.0.1").or(a1))
+    f"cmp={cmp} priv={priv} lo={lo} lo6={lo6} ll6={ll6} mc={mc}"
+end
+
+>> test_flags() == "cmp=-1 priv=true lo=true lo6=true ll6=true mc=true"

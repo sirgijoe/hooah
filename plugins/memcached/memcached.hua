@@ -1,0 +1,630 @@
+// memcached: a pure-Hooah Memcached text-protocol client over `net.Net` and `tls`.
+// Supports get, gets, multi_get, multi_gets, set, add, replace, append, prepend, cas, delete,
+// incr, decr, touch, flush_all, version, stats, and TLS (cert & hostname verification by default).
+use tls
+
+// ---- types ---------------------------------------------------------------------------------------------------
+
+choice TlsMode
+    McTlsOff
+    McTlsRequire
+end
+
+data Options
+    tls_mode TlsMode
+    roots Bytes
+    insecure Bool
+    timeout_ms Int
+    max_value Int
+    max_items Int
+end
+
+choice Error
+    McServer(why Text)
+    McTls(why Text)
+    McNet(why Text)
+    McTimeout(why Text)
+    McClosed(why Text)
+    McProtocol(why Text)
+    McBadValue(why Text)
+    McTooBig(why Text)
+    McMisuse(why Text)
+end
+
+data Item
+    key Text
+    value Bytes
+    flags Int
+    cas Int
+end
+
+data Client
+    sock Int
+    conn tls.Conn?
+    host Text
+    timeout_ms Int
+    max_value Int
+    max_items Int
+end
+
+READ_MAX = 262144
+MAX_LINE = 65536
+
+// ---- options -------------------------------------------------------------------------------------------------
+
+>> options().tls_mode == McTlsRequire
+>> options().timeout_ms == 30000
+>> options().max_value == 16777216
+rule options() Options
+    Options(McTlsRequire, tls.default_options().roots, false, 30000, 16777216, 100000)
+end
+
+>> with_tls(options(), McTlsOff).tls_mode == McTlsOff
+rule with_tls(o Options, mode TlsMode) Options
+    Options(mode, o.roots, o.insecure, o.timeout_ms, o.max_value, o.max_items)
+end
+
+>> with_roots(options(), Bytes("pem")).roots == Bytes("pem")
+rule with_roots(o Options, pem Bytes) Options
+    Options(o.tls_mode, pem, o.insecure, o.timeout_ms, o.max_value, o.max_items)
+end
+
+>> insecure_for_tests(options()).insecure
+rule insecure_for_tests(o Options) Options
+    Options(o.tls_mode, o.roots, true, o.timeout_ms, o.max_value, o.max_items)
+end
+
+>> with_timeout(options(), 500).timeout_ms == 500
+>> with_timeout(options(), 0).timeout_ms == -1
+rule with_timeout(o Options, ms Int) Options
+    wait = ms
+    if wait <= 0
+        wait = -1
+    end
+    Options(o.tls_mode, o.roots, o.insecure, wait, o.max_value, o.max_items)
+end
+
+>> with_limits(options(), 1024, 50).max_value == 1024
+rule with_limits(o Options, max_value Int, max_items Int) Options
+    Options(o.tls_mode, o.roots, o.insecure, o.timeout_ms, max_value, max_items)
+end
+
+// ---- network & TLS -------------------------------------------------------------------------------------------
+
+rule _addr(host Text, port Int) Text
+    if host.contains(":")
+        return f"[{host}]:{port}"
+    end
+    f"{host}:{port}"
+end
+
+rule _neterr(e net.Error) Error
+    when e
+        net.BadAddress(a) => McNet(f"bad address {a}")
+        net.Unreachable(a, why) => McNet(f"cannot reach {a}: {why}")
+        net.TimedOut(a) => McTimeout(f"no answer from {a} in time")
+        net.Closed(a) => McClosed(f"the connection to {a} is closed")
+        net.Failed(a, why) => McNet(f"{a}: {why}")
+    end
+end
+
+rule _tlserr(e tls.Error) Error
+    when e
+        tls.Resolve(w) => McNet(w)
+        tls.Connect(w) => McNet(w)
+        tls.Handshake(w) => McTls(f"TLS handshake failed: {w}")
+        tls.BadCert(w) => McTls(f"the server's certificate was not accepted: {w}")
+        tls.Timeout(w) => McTimeout(w)
+        tls.Closed(w) => McClosed(w)
+        tls.Io(w) => McTls(w)
+    end
+end
+
+rule _send(n net.Net, mc Client, b Bytes) Nothing fails Error
+    when mc.conn
+        Hold(c) =>
+            when tls.write(n, c, b)
+                Fail(e) => return Fail(_tlserr(e))
+                Pass(sent) => return Pass(Nothing)
+            end
+        Absent =>
+            when n.write(mc.sock, b)
+                Fail(e) => return Fail(_neterr(e))
+                Pass(sent) => return Pass(Nothing)
+            end
+    end
+end
+
+rule _recv(n net.Net, mc Client, max Int) Bytes fails Error
+    when mc.conn
+        Hold(c) =>
+            when tls.read(n, c, max, mc.timeout_ms)
+                Fail(e) => return Fail(_tlserr(e))
+                Pass(b) =>
+                    if b.len == 0
+                        return Fail(McClosed("the server closed the connection"))
+                    end
+                    return Pass(b)
+            end
+        Absent =>
+            when n.read(mc.sock, max, mc.timeout_ms)
+                Fail(e) => return Fail(_neterr(e))
+                Pass(b) =>
+                    if b.len == 0
+                        return Fail(McClosed("the server closed the connection"))
+                    end
+                    return Pass(b)
+            end
+    end
+end
+
+rule _abort(n net.Net, mc Client)
+    when mc.conn
+        Hold(c) => tls.close(n, c)
+        Absent => n.close(mc.sock)
+    end
+end
+
+// ---- connect & TLS -------------------------------------------------------------------------------------------
+
+rule new_client(sock Int, host Text, o Options) Client
+    Client(sock, Absent, host, o.timeout_ms, o.max_value, o.max_items)
+end
+
+rule start_tls(mc Client, o Options) Client fails Error
+    fk = net.fake()
+    listener = fk.listen(_addr(mc.host, 1)).or(0)
+    topts = tls.with_roots(tls.default_options(), o.roots)
+    if o.insecure
+        topts = tls.insecure_for_tests(topts)
+    end
+    tmp = tls.start_client(fk, mc.host, 1, topts)
+    fk.close(listener)
+    when tmp
+        Fail(e) => return Fail(_tlserr(e))
+        Pass(c) =>
+            fk.close(c.id)
+            conn = tls.Conn(mc.sock, c.sess, mc.host, false)
+            return Pass(Client(mc.sock, Hold(conn), mc.host, mc.timeout_ms, mc.max_value, mc.max_items))
+    end
+end
+
+rule tls_step(n net.Net, mc Client, ms Int) Bool fails Error
+    when mc.conn
+        Absent => return Pass(true)
+        Hold(c) =>
+            when tls.advance(n, c, ms)
+                Fail(e) => return Fail(_tlserr(e))
+                Pass(done) => return Pass(done)
+            end
+    end
+end
+
+rule finish_tls(n net.Net, mc Client) Client fails Error
+    steps = 0
+    while steps < 100000
+        steps += 1
+        done = tls_step(n, mc, mc.timeout_ms)?
+        if done
+            return Pass(mc)
+        end
+    end
+    Fail(McTls("the TLS handshake did not finish"))
+end
+
+rule attach(n net.Net, sock Int, host Text, o Options) Client fails Error
+    mc = new_client(sock, host, o)
+    if o.tls_mode == McTlsRequire
+        when start_tls(mc, o)
+            Fail(e) =>
+                _abort(n, mc)
+                return Fail(e)
+            Pass(c1) =>
+                when finish_tls(n, c1)
+                    Fail(e2) =>
+                        _abort(n, c1)
+                        return Fail(e2)
+                    Pass(c2) => mc = c2
+                end
+        end
+    end
+    Pass(mc)
+end
+
+rule connect(n net.Net, host Text, port Int, o Options) Client fails Error
+    if host == ""
+        return Fail(McMisuse("the host name is empty"))
+    end
+    ms = o.timeout_ms
+    if ms < 0
+        ms = 0
+    end
+    when n.connect(_addr(host, port), ms)
+        Fail(e) => Fail(_neterr(e))
+        Pass(sock) => attach(n, sock, host, o)
+    end
+end
+
+rule close(n net.Net, mc Client)
+    _ = _send(n, mc, Bytes("quit\r\n"))
+    _abort(n, mc)
+end
+
+// ---- wire parsing --------------------------------------------------------------------------------------------
+
+data Inbox
+    buf Bytes
+    pos Int
+end
+
+data LineRead
+    line Text
+    inbox Inbox
+end
+
+rule _fill_more(n net.Net, mc Client, ib Inbox) Inbox fails Error
+    chunk = _recv(n, mc, READ_MAX)?
+    Pass(Inbox(ib.buf[ib.pos..ib.buf.len].concat(chunk), 0))
+end
+
+rule _read_line(n net.Net, mc Client, ib Inbox) LineRead fails Error
+    cur = ib
+    while true
+        buf = cur.buf
+        pos = cur.pos
+        j = pos
+        found = false
+        while j + 1 < buf.len
+            if buf[j] == 13 and buf[j + 1] == 10
+                found = true
+                break
+            end
+            j += 1
+        end
+        if found
+            txt = buf[pos..j].as_text.ok_or(McBadValue("response line is not valid UTF-8"))?
+            return Pass(LineRead(txt, Inbox(buf, j + 2)))
+        end
+        if buf.len - pos > MAX_LINE
+            return Fail(McTooBig(f"response line exceeds {MAX_LINE} bytes"))
+        end
+        cur = _fill_more(n, mc, cur)?
+    end
+    Fail(McProtocol("unreachable"))
+end
+
+rule _read_exact(n net.Net, mc Client, ib Inbox, need Int) Inbox fails Error
+    cur = ib
+    while cur.buf.len - cur.pos < need
+        cur = _fill_more(n, mc, cur)?
+    end
+    Pass(cur)
+end
+
+rule _check_key(key Text) Nothing fails Error
+    b = Bytes(key)
+    if b.len == 0 or b.len > 250
+        return Fail(McMisuse("memcached key must be 1..250 bytes"))
+    end
+    each i from 0..b.len
+        c = b[i]
+        if c <= 32 or c == 127
+            return Fail(McMisuse("memcached key cannot contain spaces or control characters"))
+        end
+    end
+    Pass(Nothing)
+end
+
+rule _check_server_err(line Text) Nothing fails Error
+    if line == "ERROR" or line.starts_with("CLIENT_ERROR ") or line.starts_with("SERVER_ERROR ")
+        return Fail(McServer(line))
+    end
+    Pass(Nothing)
+end
+
+rule _send_and_line(n net.Net, mc Client, wire Bytes) Text fails Error
+    when _send(n, mc, wire)
+        Fail(e) =>
+            _abort(n, mc)
+            return Fail(e)
+        Pass(_) =>
+            when _read_line(n, mc, Inbox(Bytes(""), 0))
+                Fail(e) =>
+                    _abort(n, mc)
+                    return Fail(e)
+                Pass(lr) =>
+                    _check_server_err(lr.line)?
+                    return Pass(lr.line)
+            end
+    end
+end
+
+// ---- retrieval -----------------------------------------------------------------------------------------------
+
+rule _multi_get_inner(n net.Net, mc Client, cmd Text, keys [Text]) {Text: Item} fails Error
+    out = {Text: Item}()
+    if keys.len == 0
+        return Pass(out)
+    end
+    each k from keys
+        _check_key(k)?
+    end
+    wire = Bytes(f"{cmd} {keys.join(" ")}\r\n")
+    when _send(n, mc, wire)
+        Fail(e) =>
+            _abort(n, mc)
+            return Fail(e)
+        Pass(_) =>
+            ib = Inbox(Bytes(""), 0)
+            while true
+                lr = _read_line(n, mc, ib)?
+                ib = lr.inbox
+                line = lr.line
+                _check_server_err(line)?
+                if line == "END"
+                    return Pass(out)
+                end
+                if not line.starts_with("VALUE ")
+                    return Fail(McProtocol(f"expected VALUE or END, got `{line}`"))
+                end
+                if out.len >= mc.max_items
+                    return Fail(McTooBig(f"multi_get exceeded max_items limit of {mc.max_items}"))
+                end
+                parts = line.words
+                if parts.len < 4 or parts.len > 5
+                    return Fail(McProtocol(f"malformed VALUE line: `{line}`"))
+                end
+                k = parts[1]
+                flags = Int(parts[2]).ok_or(McProtocol("invalid flags in VALUE line"))?
+                nbytes = Int(parts[3]).ok_or(McProtocol("invalid byte count in VALUE line"))?
+                if nbytes < 0 or nbytes > mc.max_value
+                    return Fail(McTooBig(f"value size {nbytes} is outside 0..{mc.max_value}"))
+                end
+                cas_tok = 0
+                if parts.len == 5
+                    cas_tok = Int(parts[4]).ok_or(McProtocol("invalid CAS token in VALUE line"))?
+                end
+                ib = _read_exact(n, mc, ib, nbytes + 2)?
+                p = ib.pos
+                if ib.buf[p + nbytes] != 13 or ib.buf[p + nbytes + 1] != 10
+                    return Fail(McProtocol("VALUE payload missing CRLF terminator"))
+                end
+                val_b = ib.buf[p..p + nbytes]
+                ib = Inbox(ib.buf, p + nbytes + 2)
+                out[k] = Item(k, val_b, flags, cas_tok)
+            end
+            Fail(McProtocol("unreachable"))
+    end
+end
+
+rule multi_get(n net.Net, mc Client, keys [Text]) {Text: Item} fails Error
+    when _multi_get_inner(n, mc, "get", keys)
+        Fail(e) =>
+            when e
+                McServer(_) => return Fail(e)
+                McMisuse(_) => return Fail(e)
+                _ =>
+                    _abort(n, mc)
+                    return Fail(e)
+            end
+        Pass(m) => Pass(m)
+    end
+end
+
+rule multi_gets(n net.Net, mc Client, keys [Text]) {Text: Item} fails Error
+    when _multi_get_inner(n, mc, "gets", keys)
+        Fail(e) =>
+            when e
+                McServer(_) => return Fail(e)
+                McMisuse(_) => return Fail(e)
+                _ =>
+                    _abort(n, mc)
+                    return Fail(e)
+            end
+        Pass(m) => Pass(m)
+    end
+end
+
+rule get(n net.Net, mc Client, key Text) Item? fails Error
+    m = multi_get(n, mc, [key])?
+    Pass(m.get(key))
+end
+
+rule gets(n net.Net, mc Client, key Text) Item? fails Error
+    m = multi_gets(n, mc, [key])?
+    Pass(m.get(key))
+end
+
+// ---- storage & mutation --------------------------------------------------------------------------------------
+
+rule _store(n net.Net, mc Client, cmd Text, key Text, value Bytes, flags Int, exptime Int, has_cas Bool, cas_tok Int) Bool fails Error
+    _check_key(key)?
+    if value.len > mc.max_value
+        return Fail(McTooBig(f"value of {value.len} bytes exceeds max_value {mc.max_value}"))
+    end
+    hdr = f"{cmd} {key} {flags} {exptime} {value.len}\r\n"
+    if has_cas
+        hdr = f"{cmd} {key} {flags} {exptime} {value.len} {cas_tok}\r\n"
+    end
+    wire = Bytes(hdr).concat(value).concat(Bytes("\r\n"))
+    line = _send_and_line(n, mc, wire)?
+    if line == "STORED"
+        return Pass(true)
+    end
+    if line == "NOT_STORED" or line == "EXISTS" or line == "NOT_FOUND"
+        return Pass(false)
+    end
+    _abort(n, mc)
+    Fail(McProtocol(f"unexpected storage reply `{line}`"))
+end
+
+rule set(n net.Net, mc Client, key Text, value Bytes, flags Int, exptime Int) Bool fails Error
+    _store(n, mc, "set", key, value, flags, exptime, false, 0)
+end
+
+rule add(n net.Net, mc Client, key Text, value Bytes, flags Int, exptime Int) Bool fails Error
+    _store(n, mc, "add", key, value, flags, exptime, false, 0)
+end
+
+rule replace(n net.Net, mc Client, key Text, value Bytes, flags Int, exptime Int) Bool fails Error
+    _store(n, mc, "replace", key, value, flags, exptime, false, 0)
+end
+
+rule append(n net.Net, mc Client, key Text, value Bytes) Bool fails Error
+    _store(n, mc, "append", key, value, 0, 0, false, 0)
+end
+
+rule prepend(n net.Net, mc Client, key Text, value Bytes) Bool fails Error
+    _store(n, mc, "prepend", key, value, 0, 0, false, 0)
+end
+
+rule cas(n net.Net, mc Client, key Text, value Bytes, flags Int, exptime Int, cas_token Int) Bool fails Error
+    _store(n, mc, "cas", key, value, flags, exptime, true, cas_token)
+end
+
+rule delete(n net.Net, mc Client, key Text) Bool fails Error
+    _check_key(key)?
+    line = _send_and_line(n, mc, Bytes(f"delete {key}\r\n"))?
+    if line == "DELETED"
+        return Pass(true)
+    end
+    if line == "NOT_FOUND"
+        return Pass(false)
+    end
+    _abort(n, mc)
+    Fail(McProtocol(f"unexpected delete reply `{line}`"))
+end
+
+rule _incr_decr(n net.Net, mc Client, cmd Text, key Text, delta Int) Int? fails Error
+    _check_key(key)?
+    if delta < 0
+        return Fail(McMisuse("incr/decr delta must be non-negative"))
+    end
+    line = _send_and_line(n, mc, Bytes(f"{cmd} {key} {delta}\r\n"))?
+    if line == "NOT_FOUND"
+        return Pass(Absent)
+    end
+    v = Int(line).ok_or(McProtocol(f"expected integer or NOT_FOUND, got `{line}`"))?
+    Pass(Hold(v))
+end
+
+rule incr(n net.Net, mc Client, key Text, delta Int) Int? fails Error
+    _incr_decr(n, mc, "incr", key, delta)
+end
+
+rule decr(n net.Net, mc Client, key Text, delta Int) Int? fails Error
+    _incr_decr(n, mc, "decr", key, delta)
+end
+
+rule touch(n net.Net, mc Client, key Text, exptime Int) Bool fails Error
+    _check_key(key)?
+    line = _send_and_line(n, mc, Bytes(f"touch {key} {exptime}\r\n"))?
+    if line == "TOUCHED"
+        return Pass(true)
+    end
+    if line == "NOT_FOUND"
+        return Pass(false)
+    end
+    _abort(n, mc)
+    Fail(McProtocol(f"unexpected touch reply `{line}`"))
+end
+
+// ---- server admin --------------------------------------------------------------------------------------------
+
+rule flush_all(n net.Net, mc Client, delay Int) Nothing fails Error
+    cmd = "flush_all\r\n"
+    if delay > 0
+        cmd = f"flush_all {delay}\r\n"
+    end
+    line = _send_and_line(n, mc, Bytes(cmd))?
+    if line == "OK"
+        return Pass(Nothing)
+    end
+    _abort(n, mc)
+    Fail(McProtocol(f"unexpected flush_all reply `{line}`"))
+end
+
+rule version(n net.Net, mc Client) Text fails Error
+    line = _send_and_line(n, mc, Bytes("version\r\n"))?
+    if not line.starts_with("VERSION ")
+        _abort(n, mc)
+        return Fail(McProtocol(f"unexpected version reply `{line}`"))
+    end
+    Pass(line[8..line.len])
+end
+
+rule stats(n net.Net, mc Client, arg Text) {Text: Text} fails Error
+    cmd = "stats\r\n"
+    if arg != ""
+        _check_key(arg)?
+        cmd = f"stats {arg}\r\n"
+    end
+    when _send(n, mc, Bytes(cmd))
+        Fail(e) =>
+            _abort(n, mc)
+            return Fail(e)
+        Pass(_) =>
+            out = {Text: Text}()
+            ib = Inbox(Bytes(""), 0)
+            while true
+                when _read_line(n, mc, ib)
+                    Fail(e) =>
+                        _abort(n, mc)
+                        return Fail(e)
+                    Pass(lr) =>
+                        ib = lr.inbox
+                        line = lr.line
+                        when _check_server_err(line)
+                            Fail(e) => return Fail(e)
+                            Pass(_) => _ = 0
+                        end
+                        if line == "END"
+                            return Pass(out)
+                        end
+                        if not line.starts_with("STAT ")
+                            _abort(n, mc)
+                            return Fail(McProtocol(f"expected STAT or END, got `{line}`"))
+                        end
+                        if out.len >= mc.max_items
+                            _abort(n, mc)
+                            return Fail(McTooBig(f"stats exceeded max_items limit of {mc.max_items}"))
+                        end
+                        rest = line[5..line.len]
+                        sp = rest.index_of(" ")
+                        when sp
+                            Absent =>
+                                _abort(n, mc)
+                                return Fail(McProtocol(f"malformed STAT line `{line}`"))
+                            Hold(idx) =>
+                                out[rest[0..idx]] = rest[idx + 1..rest.len]
+                        end
+                end
+            end
+            Fail(McProtocol("unreachable"))
+    end
+end
+
+// ---- errors --------------------------------------------------------------------------------------------------
+
+>> error_text(McServer("CLIENT_ERROR bad")) == "server: CLIENT_ERROR bad"
+>> error_text(McTls("bad")) == "TLS: bad"
+>> error_text(McNet("refused")) == "network: refused"
+>> error_text(McTimeout("slow")) == "timeout: slow"
+>> error_text(McClosed("gone")) == "connection closed: gone"
+>> error_text(McProtocol("odd")) == "protocol: odd"
+>> error_text(McBadValue("utf8")) == "bad value: utf8"
+>> error_text(McTooBig("big")) == "too big: big"
+>> error_text(McMisuse("oops")) == "misuse: oops"
+rule error_text(e Error) Text
+    when e
+        McServer(w) => f"server: {w}"
+        McTls(w) => f"TLS: {w}"
+        McNet(w) => f"network: {w}"
+        McTimeout(w) => f"timeout: {w}"
+        McClosed(w) => f"connection closed: {w}"
+        McProtocol(w) => f"protocol: {w}"
+        McBadValue(w) => f"bad value: {w}"
+        McTooBig(w) => f"too big: {w}"
+        McMisuse(w) => f"misuse: {w}"
+    end
+end

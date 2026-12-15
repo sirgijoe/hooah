@@ -1,0 +1,54 @@
+// Comprehensive tests for `textdiff`: Myers diff, unified diff, patch apply,
+// empty inputs, missing trailing newlines, multi-hunk patches, and large inputs.
+use textdiff
+
+rule roundtrip(a Text, b Text, ctx Int) Bool
+    p = textdiff.unified("a", "b", a, b, ctx).or("")
+    applied = textdiff.apply(a, p).or("<ERR>")
+    applied == b
+end
+
+// Identical, empty-to-nonempty, nonempty-to-empty, both empty
+>> roundtrip("", "", 3)
+>> roundtrip("", "hello\n", 3)
+>> roundtrip("hello\n", "", 3)
+>> roundtrip("a\nb\nc\n", "a\nb\nc\n", 3)
+
+// Missing trailing newline combinations
+>> roundtrip("a\nb", "a\nb\n", 3)
+>> roundtrip("a\nb\n", "a\nb", 3)
+>> roundtrip("a\nb", "a\nc", 3)
+>> roundtrip("x", "y\nz", 1)
+
+// Multi-hunk with context=1
+>> roundtrip("1\n2\n3\n4\n5\n6\n7\n8\n9\n", "1\nTWO\n3\n4\n5\n6\n7\nEIGHT\n9\n", 1)
+
+// Check exact diff ops
+rule test_ops() Text
+    ops = textdiff.diff("a\nb\nc\n", "a\nx\nc\nd\n").or([])
+    out = [Text]()
+    each op from ops
+        when op
+            textdiff.TdEqual(t) => out.add("=" + t)
+            textdiff.TdDelete(t) => out.add("-" + t)
+            textdiff.TdInsert(t) => out.add("+" + t)
+        end
+    end
+    out.join(",")
+end
+
+>> test_ops() == "=a,-b,+x,=c,+d"
+
+// Large input (5000 lines with small edit) runs cleanly without quadratic blowup
+rule test_large() Bool
+    xs = [Text]()
+    each i from 0..5000
+        xs.add(f"line-{i}")
+    end
+    a = xs.join("\n") + "\n"
+    xs[2500] = "CHANGED"
+    b = xs.join("\n") + "\n"
+    roundtrip(a, b, 2)
+end
+
+>> test_large()

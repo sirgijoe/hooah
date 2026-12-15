@@ -1,0 +1,494 @@
+// ipnet: pure-Hooah IPv4 and IPv6 address and CIDR network library.
+// Supports strict IPv4/IPv6 parsing, RFC 5952 formatting (:: compression and ::ffff:a.b.c.d),
+// CIDR parsing/masking, containment, overlap, network/broadcast, host_count, subnet splitting,
+// ordering, and private/loopback/link-local/multicast/unspecified checks.
+
+choice Error
+    IpBadAddr(why Text)
+    IpBadCidr(why Text)
+    IpMismatch(why Text)
+    IpMisuse(why Text)
+end
+
+data Addr
+    is_v6 Bool
+    bytes [Int]
+end
+
+data Net
+    addr Addr
+    prefix Int
+end
+
+HEX = "0123456789abcdef"
+
+// ---- parsing -------------------------------------------------------------------------------------------------
+
+rule _parse_octet(s Text) Int fails Error
+    if s.len == 0 or s.len > 3 or not s.is_digits
+        return Fail(IpBadAddr(f"invalid IPv4 octet `{s}`"))
+    end
+    if s.len > 1 and s.starts_with("0")
+        return Fail(IpBadAddr(f"leading zero in IPv4 octet `{s}`"))
+    end
+    v = Int(s).ok_or(IpBadAddr(f"invalid IPv4 octet `{s}`"))?
+    if v < 0 or v > 255
+        return Fail(IpBadAddr(f"IPv4 octet {v} out of range 0..255"))
+    end
+    Pass(v)
+end
+
+rule _parse_v4(s Text) Addr fails Error
+    parts = s.split(".")
+    if parts.len != 4
+        return Fail(IpBadAddr(f"IPv4 address `{s}` must have 4 octets"))
+    end
+    bs = [Int]()
+    each p from parts
+        o = _parse_octet(p)?
+        bs.add(o)
+    end
+    Pass(Addr(false, bs))
+end
+
+rule _parse_hextet(s Text) Int fails Error
+    if s.len == 0 or s.len > 4
+        return Fail(IpBadAddr(f"invalid IPv6 group `{s}`"))
+    end
+    low = s.lower
+    val = 0
+    each i from 0..low.len
+        idx = HEX.index_of(low[i..i + 1]).ok_or(IpBadAddr(f"non-hex character in IPv6 group `{s}`"))?
+        val = val * 16 + idx
+    end
+    Pass(val)
+end
+
+rule _parse_v6_side(side Text) [Int] fails Error
+    if side == ""
+        return Pass([Int]())
+    end
+    parts = side.split(":")
+    out = [Int]()
+    each i from 0..parts.len
+        p = parts[i]
+        if p.contains(".")
+            if i != parts.len - 1
+                return Fail(IpBadAddr("embedded IPv4 must be the last segment of IPv6"))
+            end
+            v4 = _parse_v4(p)?
+            out.add(v4.bytes[0] * 256 + v4.bytes[1])
+            out.add(v4.bytes[2] * 256 + v4.bytes[3])
+        else
+            h = _parse_hextet(p)?
+            out.add(h)
+        end
+    end
+    Pass(out)
+end
+
+rule _parse_v6(s Text) Addr fails Error
+    if s.contains("%")
+        return Fail(IpBadAddr("IPv6 zone IDs are not supported"))
+    end
+    hextets = [Int]()
+    if s.contains("::")
+        halves = s.split("::")
+        if halves.len != 2
+            return Fail(IpBadAddr(f"multiple `::` in IPv6 address `{s}`"))
+        end
+        left = _parse_v6_side(halves[0])?
+        right = _parse_v6_side(halves[1])?
+        if left.len + right.len > 7
+            return Fail(IpBadAddr(f"too many groups with `::` in `{s}`"))
+        end
+        zeros = 8 - (left.len + right.len)
+        each h from left
+            hextets.add(h)
+        end
+        each _i from 0..zeros
+            hextets.add(0)
+        end
+        each h from right
+            hextets.add(h)
+        end
+    else
+        hextets = _parse_v6_side(s)?
+        if hextets.len != 8
+            return Fail(IpBadAddr(f"IPv6 address `{s}` must have 8 groups"))
+        end
+    end
+    bs = [Int]()
+    each h from hextets
+        bs.add(h div 256)
+        bs.add(h % 256)
+    end
+    Pass(Addr(true, bs))
+end
+
+// Parse an IPv4 or IPv6 address.
+rule parse_addr(s Text) Addr fails Error
+    if s == ""
+        return Fail(IpBadAddr("empty IP address"))
+    end
+    if s.contains(":")
+        return _parse_v6(s)
+    end
+    _parse_v4(s)
+end
+
+// ---- formatting ----------------------------------------------------------------------------------------------
+
+rule _hex_trim(n Int) Text
+    if n == 0
+        return "0"
+    end
+    v = n
+    out = ""
+    while v > 0
+        d = v % 16
+        out = HEX[d..d + 1] + out
+        v = v div 16
+    end
+    out
+end
+
+// True if `a` is an IPv4-mapped IPv6 address (::ffff:a.b.c.d).
+rule is_v4_mapped(a Addr) Bool
+    if not a.is_v6
+        return false
+    end
+    each i from 0..10
+        if a.bytes[i] != 0
+            return false
+        end
+    end
+    a.bytes[10] == 255 and a.bytes[11] == 255
+end
+
+// Format an IPv4 or IPv6 address canonically (RFC 5952 compression for IPv6).
+rule format_addr(a Addr) Text
+    if not a.is_v6
+        return f"{a.bytes[0]}.{a.bytes[1]}.{a.bytes[2]}.{a.bytes[3]}"
+    end
+    if is_v4_mapped(a)
+        return f"::ffff:{a.bytes[12]}.{a.bytes[13]}.{a.bytes[14]}.{a.bytes[15]}"
+    end
+    hs = [Int]()
+    each i from 0..8
+        hs.add(a.bytes[i * 2] * 256 + a.bytes[i * 2 + 1])
+    end
+    best_start = -1
+    best_len = 0
+    cur_start = -1
+    cur_len = 0
+    each i from 0..8
+        if hs[i] == 0
+            if cur_start < 0
+                cur_start = i
+                cur_len = 1
+            else
+                cur_len += 1
+            end
+            if cur_len >= 2 and cur_len > best_len
+                best_start = cur_start
+                best_len = cur_len
+            end
+        else
+            cur_start = -1
+            cur_len = 0
+        end
+    end
+    if best_start < 0
+        parts = [Text]()
+        each h from hs
+            parts.add(_hex_trim(h))
+        end
+        return parts.join(":")
+    end
+    left = [Text]()
+    each i from 0..best_start
+        left.add(_hex_trim(hs[i]))
+    end
+    right = [Text]()
+    each i from best_start + best_len..8
+        right.add(_hex_trim(hs[i]))
+    end
+    f"{left.join(":")}::{right.join(":")}"
+end
+
+// ---- CIDR & operations ---------------------------------------------------------------------------------------
+
+rule _mask_bytes(bs [Int], prefix Int) [Int]
+    out = [Int]()
+    rem = prefix
+    each b from bs
+        if rem >= 8
+            out.add(b)
+            rem -= 8
+        else if rem <= 0
+            out.add(0)
+        else
+            shift = 8 - rem
+            pow = 1
+            each _k from 0..shift
+                pow = pow * 2
+            end
+            out.add((b div pow) * pow)
+            rem = 0
+        end
+    end
+    out
+end
+
+// Parse CIDR notation ("10.0.0.5/8" -> "10.0.0.0/8"), masking host bits.
+rule parse_cidr(s Text) Net fails Error
+    parts = s.split("/")
+    if parts.len != 2
+        return Fail(IpBadCidr(f"CIDR `{s}` must contain exactly one `/`"))
+    end
+    a_res = parse_addr(parts[0])
+    a = Addr(false, [0, 0, 0, 0])
+    when a_res
+        Fail(e) => return Fail(IpBadCidr(error_text(e)))
+        Pass(v) => a = v
+    end
+    if not parts[1].is_digits or parts[1] == ""
+        return Fail(IpBadCidr(f"invalid CIDR prefix `{parts[1]}`"))
+    end
+    pfx = Int(parts[1]).ok_or(IpBadCidr(f"invalid CIDR prefix `{parts[1]}`"))?
+    max_pfx = 32
+    if a.is_v6
+        max_pfx = 128
+    end
+    if pfx < 0 or pfx > max_pfx
+        return Fail(IpBadCidr(f"CIDR prefix {pfx} outside 0..{max_pfx}"))
+    end
+    masked = Addr(a.is_v6, _mask_bytes(a.bytes, pfx))
+    Pass(Net(masked, pfx))
+end
+
+// Parse CIDR notation, rejecting non-zero host bits.
+rule parse_cidr_strict(s Text) Net fails Error
+    parts = s.split("/")
+    if parts.len != 2
+        return Fail(IpBadCidr(f"CIDR `{s}` must contain exactly one `/`"))
+    end
+    raw = parse_addr(parts[0])?
+    net = parse_cidr(s)?
+    if raw != net.addr
+        return Fail(IpBadCidr(f"CIDR `{s}` has non-zero host bits"))
+    end
+    Pass(net)
+end
+
+rule format_cidr(n Net) Text
+    f"{format_addr(n.addr)}/{n.prefix}"
+end
+
+rule contains(n Net, a Addr) Bool fails Error
+    if n.addr.is_v6 != a.is_v6
+        return Fail(IpMismatch("cannot check IPv4/IPv6 containment across address families"))
+    end
+    Pass(_mask_bytes(a.bytes, n.prefix) == n.addr.bytes)
+end
+
+rule contains_net(outer Net, inner Net) Bool fails Error
+    if outer.addr.is_v6 != inner.addr.is_v6
+        return Fail(IpMismatch("cannot compare IPv4 and IPv6 networks"))
+    end
+    if outer.prefix > inner.prefix
+        return Pass(false)
+    end
+    contains(outer, inner.addr)
+end
+
+rule overlaps(a Net, b Net) Bool fails Error
+    if a.addr.is_v6 != b.addr.is_v6
+        return Fail(IpMismatch("cannot check overlap across IPv4 and IPv6 networks"))
+    end
+    c1 = contains(a, b.addr)?
+    if c1
+        return Pass(true)
+    end
+    contains(b, a.addr)
+end
+
+rule network_addr(n Net) Addr
+    n.addr
+end
+
+rule broadcast_addr(n Net) Addr fails Error
+    if n.addr.is_v6
+        return Fail(IpMisuse("IPv6 networks do not have a broadcast address"))
+    end
+    out = [Int]()
+    rem = n.prefix
+    each b from n.addr.bytes
+        if rem >= 8
+            out.add(b)
+            rem -= 8
+        else if rem <= 0
+            out.add(255)
+        else
+            shift = 8 - rem
+            pow = 1
+            each _k from 0..shift
+                pow = pow * 2
+            end
+            out.add((b div pow) * pow + (pow - 1))
+            rem = 0
+        end
+    end
+    Pass(Addr(false, out))
+end
+
+rule host_count(n Net) Int fails Error
+    max_pfx = 32
+    if n.addr.is_v6
+        max_pfx = 128
+    end
+    bits = max_pfx - n.prefix
+    if bits > 62
+        return Fail(IpMisuse(f"host count 2^{bits} exceeds 62-bit Int"))
+    end
+    cnt = 1
+    each _i from 0..bits
+        cnt = cnt * 2
+    end
+    Pass(cnt)
+end
+
+rule _add_at_bit(bs [Int], bit_idx Int, val Int) [Int]
+    out = bs
+    byte_i = bit_idx div 8
+    bit_in_byte = 7 - (bit_idx % 8)
+    pow = 1
+    each _k from 0..bit_in_byte
+        pow = pow * 2
+    end
+    // val is integer to add at this bit position (propagates carry leftward)
+    carry = val * pow
+    i = byte_i
+    while i >= 0 and carry > 0
+        s = out[i] + carry
+        out[i] = s % 256
+        carry = s div 256
+        i -= 1
+    end
+    out
+end
+
+rule split(n Net, new_prefix Int) [Net] fails Error
+    max_pfx = 32
+    if n.addr.is_v6
+        max_pfx = 128
+    end
+    if new_prefix < n.prefix or new_prefix > max_pfx
+        return Fail(IpMisuse(f"new_prefix {new_prefix} must be in {n.prefix}..{max_pfx}"))
+    end
+    diff = new_prefix - n.prefix
+    if diff > 12
+        return Fail(IpMisuse(f"splitting by {diff} bits (> 4096 subnets) is capped"))
+    end
+    count = 1
+    each _i from 0..diff
+        count = count * 2
+    end
+    out = [Net]()
+    each idx from 0..count
+        bs = _add_at_bit(n.addr.bytes, new_prefix - 1, idx)
+        out.add(Net(Addr(n.addr.is_v6, bs), new_prefix))
+    end
+    Pass(out)
+end
+
+rule compare_addr(a Addr, b Addr) Int fails Error
+    if a.is_v6 != b.is_v6
+        return Fail(IpMismatch("cannot order IPv4 against IPv6"))
+    end
+    each i from 0..a.bytes.len
+        if a.bytes[i] < b.bytes[i]
+            return Pass(-1)
+        end
+        if a.bytes[i] > b.bytes[i]
+            return Pass(1)
+        end
+    end
+    Pass(0)
+end
+
+// ---- classification ------------------------------------------------------------------------------------------
+
+rule is_v4(a Addr) Bool
+    not a.is_v6
+end
+
+rule is_v6(a Addr) Bool
+    a.is_v6
+end
+
+rule is_unspecified(a Addr) Bool
+    each b from a.bytes
+        if b != 0
+            return false
+        end
+    end
+    true
+end
+
+rule is_loopback(a Addr) Bool
+    if not a.is_v6
+        return a.bytes[0] == 127
+    end
+    each i from 0..15
+        if a.bytes[i] != 0
+            return false
+        end
+    end
+    a.bytes[15] == 1
+end
+
+rule is_private(a Addr) Bool
+    if not a.is_v6
+        b0 = a.bytes[0]
+        b1 = a.bytes[1]
+        if b0 == 10
+            return true
+        end
+        if b0 == 172 and b1 >= 16 and b1 <= 31
+            return true
+        end
+        return b0 == 192 and b1 == 168
+    end
+    // RFC 4193 ULA fc00::/7
+    a.bytes[0] == 252 or a.bytes[0] == 253
+end
+
+rule is_link_local(a Addr) Bool
+    if not a.is_v6
+        return a.bytes[0] == 169 and a.bytes[1] == 254
+    end
+    // fe80::/10 -> byte0 == 0xfe (254), top 2 bits of byte1 == 10 (128..191)
+    a.bytes[0] == 254 and a.bytes[1] >= 128 and a.bytes[1] <= 191
+end
+
+rule is_multicast(a Addr) Bool
+    if not a.is_v6
+        return a.bytes[0] >= 224 and a.bytes[0] <= 239
+    end
+    a.bytes[0] == 255
+end
+
+>> error_text(IpBadAddr("x")) == "bad address: x"
+>> error_text(IpBadCidr("x")) == "bad cidr: x"
+>> error_text(IpMismatch("x")) == "mismatch: x"
+>> error_text(IpMisuse("x")) == "misuse: x"
+rule error_text(e Error) Text
+    when e
+        IpBadAddr(w) => f"bad address: {w}"
+        IpBadCidr(w) => f"bad cidr: {w}"
+        IpMismatch(w) => f"mismatch: {w}"
+        IpMisuse(w) => f"misuse: {w}"
+    end
+end

@@ -1,0 +1,29 @@
+// Deterministic fuzzing of `ipnet.parse_addr` and `ipnet.parse_cidr`.
+use ipnet
+
+rule step(x Int) Int
+    (x * 1103515245 + 12345) % 2147483648
+end
+
+CHARS = "0123456789abcdef.:/% xyz"
+
+rule fuzz_ip(count Int) Int
+    x = 91
+    done = 0
+    each _i from 0..count
+        x = step(x)
+        len = x % 30
+        s = ""
+        each _j from 0..len
+            x = step(x)
+            idx = (x div 16) % CHARS.len
+            s = s + CHARS[idx..idx + 1]
+        end
+        _ = ipnet.parse_addr(s)
+        _ = ipnet.parse_cidr(s)
+        done += 1
+    end
+    done
+end
+
+>> fuzz_ip(120) == 120

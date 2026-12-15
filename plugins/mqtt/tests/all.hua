@@ -1,0 +1,139 @@
+// Comprehensive offline tests for `mqtt` over `net.fake()`.
+use mqtt
+use fixtures
+
+data Link
+    n net.Net
+    srv Int
+    cli Int
+end
+
+rule link() Link
+    n = net.fake()
+    l = n.listen("mq:1883").or(0)
+    c = n.connect("mq:1883", 0).or(0)
+    s = n.accept(l, 0).or(0)
+    Link(n, s, c)
+end
+
+rule feed(k Link, xs [Int])
+    _ = k.n.write(k.srv, fixtures.raw(xs))
+end
+
+rule sent(k Link) Bytes
+    k.n.read(k.srv, 65536, 0).or(Bytes(""))
+end
+
+rule opts() mqtt.Options
+    o = mqtt.with_tls(mqtt.options("dev-1"), mqtt.MqTlsOff)
+    o = mqtt.with_auth(o, "user1", "pass1")
+    mqtt.with_will(o, "status/dev-1", Bytes("offline"), 1, true)
+end
+
+// CONNECT with username, password, will, keepalive -> CONNACK
+rule test_connect_and_connack() Text
+    k = link()
+    feed(k, fixtures.CONNACK_SP)
+    when mqtt.attach(k.n, rand.fake(7), k.cli, "mq", opts())
+        Fail(e) => return mqtt.error_text(e)
+        Pass(cl) =>
+            w = sent(k)
+            // Byte 0 is 0x10 (CONNECT), protocol name MQTT at bytes 4..8
+            is_conn = w[0] == 16 and w[4] == 77 and w[5] == 81 and w[6] == 84 and w[7] == 84 and w[8] == 4
+            return f"conn={is_conn} sp={cl.session_present}"
+    end
+end
+
+>> test_connect_and_connack() == "conn=true sp=true"
+
+// CONNACK return code 4 (bad username/password)
+rule test_connack_rejected() Text
+    k = link()
+    feed(k, fixtures.CONNACK_BAD_AUTH)
+    when mqtt.attach(k.n, rand.fake(7), k.cli, "mq", opts())
+        Pass(cl) => "ok"
+        Fail(e) => mqtt.error_text(e)
+    end
+end
+
+>> test_connack_rejected() == "connack 4: bad user name or password"
+
+// PUBLISH QoS 0 and QoS 1 (verifies PUBACK packet id matches)
+rule test_publish_qos0_and_qos1() Text
+    k = link()
+    cl = mqtt.new_client(k.cli, rand.fake(7), "mq", opts())
+    if mqtt.publish(k.n, cl, "t/a", Bytes("v0"), 0, true).is_fail
+        return "qos0_fail"
+    end
+    w0 = sent(k)
+    // Now predict next pid from rand.fake(7)
+    r_ref = rand.fake(7)
+    expected_pid = r_ref.int(1, 65535)
+    feed(k, fixtures.puback(expected_pid))
+    when mqtt.publish(k.n, cl, "t/b", Bytes("v1"), 1, false)
+        Fail(e) => return mqtt.error_text(e)
+        Pass(_) =>
+            w1 = sent(k)
+            return f"qos0_ret={w0[0] == 49} qos1_hdr={w1[0] == 50}"
+    end
+end
+
+>> test_publish_qos0_and_qos1() == "qos0_ret=true qos1_hdr=true"
+
+// SUBSCRIBE / UNSUBSCRIBE / PING / DISCONNECT
+rule test_sub_unsub_ping() Text
+    k = link()
+    cl = mqtt.new_client(k.cli, rand.fake(9), "mq", opts())
+    r_ref = rand.fake(9)
+    pid1 = r_ref.int(1, 65535)
+    feed(k, fixtures.suback(pid1, [1, 0]))
+    granted = mqtt.subscribe(k.n, cl, ["a/+", "b/#"], 1).or([])
+    _ = sent(k)
+    pid2 = r_ref.int(1, 65535)
+    feed(k, fixtures.unsuback(pid2))
+    if mqtt.unsubscribe(k.n, cl, ["a/+"]).is_fail
+        return "unsub_fail"
+    end
+    _ = sent(k)
+    feed(k, fixtures.PINGRESP)
+    if mqtt.ping(k.n, cl).is_fail
+        return "ping_fail"
+    end
+    _ = sent(k)
+    mqtt.disconnect(k.n, cl)
+    f"granted={granted.len}:{granted[0]}:{granted[1]}"
+end
+
+>> test_sub_unsub_ping() == "granted=2:1:0"
+
+// SUBACK 0x80 failure
+rule test_sub_rejected() Text
+    k = link()
+    cl = mqtt.new_client(k.cli, rand.fake(9), "mq", opts())
+    pid1 = rand.fake(9).int(1, 65535)
+    feed(k, fixtures.suback(pid1, [128]))
+    when mqtt.subscribe(k.n, cl, ["forbidden/#"], 1)
+        Pass(_) => "ok"
+        Fail(e) => mqtt.error_text(e)
+    end
+end
+
+>> test_sub_rejected() == "subscribe failed: subscription rejected for filter `forbidden/#`"
+
+// Receive QoS 1 PUBLISH -> automatically sends PUBACK back
+rule test_recv_qos1() Text
+    k = link()
+    cl = mqtt.new_client(k.cli, rand.fake(1), "mq", opts())
+    feed(k, fixtures.publish_qos1("sensors/1", 321, "42.0", true))
+    when mqtt.recv(k.n, cl)
+        Fail(e) => return mqtt.error_text(e)
+        Pass(msg) =>
+            w = sent(k)
+            // PUBACK for 321 (0x0141) -> [64, 2, 1, 65]
+            ack_ok = w == fixtures.raw([64, 2, 1, 65])
+            body = msg.payload.as_text.or("")
+            return f"topic={msg.topic} body={body} qos={msg.qos} ret={msg.retain} ack={ack_ok}"
+    end
+end
+
+>> test_recv_qos1() == "topic=sensors/1 body=42.0 qos=1 ret=true ack=true"

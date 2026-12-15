@@ -1,0 +1,136 @@
+// Real TLS upgrade tests for `mysql` over `net.fake()` using the `tls` plugin's server.
+// Covers: MyTlsRequire, MyTlsPrefer, MyTlsOff, certificate/host verification, caching_sha2_password
+// full authentication (0x01 0x04) over TLS, and encrypted queries.
+use mysql
+use tls
+use tls_certs
+use fixtures
+
+rule server_conn(sock Int) tls.Conn fails tls.Error
+    pn = net.fake()
+    l = pn.listen("srv:1").or(0)
+    _ = pn.connect("srv:1", 0)
+    t = tls.start_server(pn, l, Bytes(tls_certs.CERT_PEM), Bytes(tls_certs.KEY_PEM), 0)?
+    Pass(tls.Conn(sock, t.sess, "", false))
+end
+
+data Setup
+    f net.Net
+    srv Int
+    cli Int
+end
+
+rule setup() Setup
+    f = net.fake()
+    l = f.listen("my:3306").or(0)
+    c = f.connect("my:3306", 0).or(0)
+    s = f.accept(l, 0).or(0)
+    Setup(f, s, c)
+end
+
+rule opts(roots Bytes, insecure Bool, mode mysql.TlsMode) mysql.Options
+    o = mysql.with_tls(mysql.with_password(mysql.options("u", "pw"), "secret"), mode)
+    o = mysql.with_roots(o, roots)
+    if insecure
+        o = mysql.insecure_for_tests(o)
+    end
+    o
+end
+
+// Test handshake + TLS upgrade + caching_sha2_password full auth (0x01 0x04) + encrypted query.
+rule run_tls_full(host Text, roots Bytes, insecure Bool, deep Bool) Text
+    st = setup()
+    o = opts(roots, insecure, mysql.MyTlsRequire)
+    db0 = mysql.new_db(st.cli, host, o)
+    when mysql.start_tls(db0, o)
+        Fail(e) => return mysql.error_text(e)
+        Pass(db1) =>
+            when server_conn(st.srv)
+                Fail(e) => return "server session failed"
+                Pass(sconn) =>
+                    steps = 0
+                    cdone = false
+                    sdone = false
+                    while steps < 60 and not (cdone and sdone)
+                        steps += 1
+                        if not cdone
+                            when mysql.tls_step(st.f, db1, 0)
+                                Fail(e) => return mysql.error_text(e)
+                                Pass(d) => cdone = d
+                            end
+                        end
+                        if not sdone
+                            when tls.advance(st.f, sconn, 0)
+                                Fail(e) => return "server: handshake failed"
+                                Pass(d) => sdone = d
+                            end
+                        end
+                    end
+                    if not (cdone and sdone)
+                        return "handshake did not finish"
+                    end
+                    if not deep
+                        return "handshake done"
+                    end
+                    // Feed encrypted text resultset over TLS
+                    _ = tls.write(st.f, sconn, fixtures.raw(fixtures.text_resultset()))
+                    when mysql.script(st.f, db1, "SELECT id, name FROM items")
+                        Fail(e) => return mysql.error_text(e)
+                        Pass(rep) =>
+                            seen = tls.read(st.f, sconn, 65536, 0).or(Bytes(""))
+                            has_q = mysql.to_hex(seen).contains(mysql.to_hex(Bytes("SELECT id, name FROM items")))
+                            id0 = mysql.get_int(rep.rows[0], "id").or(-1)
+                            mysql.close(st.f, db1)
+                            return f"rows={rep.rows.len} id0={id0} saw_query={has_q}"
+                    end
+            end
+    end
+end
+
+>> run_tls_full("localhost", Bytes(tls_certs.CERT_PEM), false, false) == "handshake done"
+>> run_tls_full("127.0.0.1", Bytes(tls_certs.CERT_PEM), false, false) == "handshake done"
+>> run_tls_full("localhost", Bytes(tls_certs.CERT_PEM), false, true) == "rows=2 id0=1 saw_query=true"
+>> run_tls_full("wrong.example", Bytes(tls_certs.CERT_PEM), false, false).starts_with("TLS: the server's certificate was not accepted:")
+>> run_tls_full("wrong.example", Bytes(tls_certs.CERT_PEM), true, false) == "handshake done"
+>> run_tls_full("localhost", Bytes("not a cert"), false, false).starts_with("TLS:")
+
+// Server without CLIENT_SSL: MyTlsRequire fails, MyTlsPrefer continues in plain text.
+rule no_ssl_probe(mode mysql.TlsMode) Text
+    st = setup()
+    _ = st.f.write(st.srv, fixtures.raw(fixtures.handshake_v10("mysql_native_password", false).concat(fixtures.ok_pkt(2, 0, 0, 2, 0))))
+    o = opts(Bytes(tls_certs.CERT_PEM), false, mode)
+    when mysql.attach(st.f, rand.fake(1), st.cli, "localhost", o)
+        Fail(e) => return mysql.error_text(e)
+        Pass(db) => return f"ok encrypted={db.conn.is_hold}"
+    end
+end
+
+>> no_ssl_probe(mysql.MyTlsRequire) == "TLS: the server does not support TLS, and TLS is required"
+>> no_ssl_probe(mysql.MyTlsPrefer) == "ok encrypted=false"
+>> no_ssl_probe(mysql.MyTlsOff) == "ok encrypted=false"
+
+// Garbage after SSLRequest
+rule garbage_tls() Text
+    st = setup()
+    o = opts(Bytes(tls_certs.CERT_PEM), false, mysql.MyTlsRequire)
+    db0 = mysql.new_db(st.cli, "localhost", o)
+    when mysql.start_tls(db0, o)
+        Fail(e) => return mysql.error_text(e)
+        Pass(db1) =>
+            _ = st.f.write(st.srv, Bytes("HTTP/1.1 400 Bad Request\r\n\r\n"))
+            steps = 0
+            while steps < 20
+                steps += 1
+                when mysql.tls_step(st.f, db1, 0)
+                    Fail(e) => return mysql.error_text(e)
+                    Pass(d) =>
+                        if d
+                            return "done"
+                        end
+                end
+            end
+            return "waiting"
+    end
+end
+
+>> garbage_tls().starts_with("TLS: TLS handshake failed:")

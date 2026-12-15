@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "ipnet",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "ipnet"
+  ],
+  "fm": "FM-ipnet.md",
+  "fake": "",
+  "files": {
+    "ipnet.hua": "sha256:98351a7c7566e0ffe6888b540f9a96c772adee044618d2fda983fe51b4bf24a1",
+    "FM-ipnet.md": "sha256:196780f05b669fbbd7c2f5195fdaf9a58c6a261ea8db191e492b0fe70b83bc14"
+  }
+}
