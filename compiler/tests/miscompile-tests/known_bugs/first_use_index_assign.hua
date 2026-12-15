@@ -1,0 +1,7 @@
+// S13: `xs[i] = v` is a first use: it fixes the item type of `xs = []`.
+rule main(sys)
+    xs = []
+    xs[0] = 1
+    xs.add("a")
+    sys.print(f"{xs}")
+end

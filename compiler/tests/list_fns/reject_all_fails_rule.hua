@@ -1,0 +1,11 @@
+rule positive(n Int) Bool fails Text
+    if n < 0
+        return Fail("negative")
+    end
+    Pass(n > 0)
+end
+
+rule main(sys)
+    xs = [1, 2]
+    sys.print(xs.all(positive))
+end

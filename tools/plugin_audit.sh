@@ -11,7 +11,8 @@ NAME=$(basename "$P")
 CC=${HUA_CC:-cc}; command -v "$CC" >/dev/null 2>&1 || CC=$(command -v cc || command -v gcc || command -v clang) || { echo "plugin_audit: no C compiler"; exit 2; }
 command -v nm >/dev/null 2>&1 || { echo "plugin_audit: nm not found"; exit 2; }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-needs=$(sed -n '/"needs"/,/\]/p' "$P/plugin.json" | grep -o '"[a-z_]*"' | grep -v '^"needs"$' | tr -d '"' | tr '\n' ' ')
+# the words inside the `needs` array, which may be `[]` or `["fs"]` on one line or spread over lines (it ends at the first line holding a `]`, the needs line itself included)
+needs=$(awk '/"needs"/ {f=1} f {print} f && /\]/ {exit}' "$P/plugin.json" | sed 's/^.*"needs"//' | grep -o '"[a-z_]*"' | tr -d '"' | tr '\n' ' ')
 srcs=$(sed -n 's/.*"sources":\[\([^]]*\)\].*/\1/p' "$P/plugin.json" | tr -d '"' | tr ',' ' ')
 inc=$(sed -n 's/.*"include":\[\([^]]*\)\].*/\1/p' "$P/plugin.json" | tr -d '"' | tr ',' ' ')
 defs=$(sed -n 's/.*"defines":\[\([^]]*\)\].*/\1/p' "$P/plugin.json" | tr -d '"' | tr ',' ' ')

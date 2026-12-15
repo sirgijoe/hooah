@@ -1,5 +1,5 @@
 image symbol audit: written by tools/plugin_audit.sh, do not edit by hand.
-needs: requires 
+needs: 
 sources: native/shim.c
 undefined symbols, one per line:
 __memcpy_chk

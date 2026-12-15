@@ -1,0 +1,33 @@
+// `Fail(e) => when e` opens a second `when` on the arm's own line: the formatter must keep it one level deeper.
+choice Err
+    Gone(path Text)
+    Bad(path Text, why Text)
+end
+
+rule load(n Int) Text fails Err
+    if n == 0
+        return Fail(Gone("a"))
+    end
+    if n < 0
+        return Fail(Bad("b", "negative"))
+    end
+    Pass("ok")
+end
+
+rule load_inline(n Int) Text
+    when load(n)
+        Pass(t) => t
+        Fail(e) => when e
+            Gone(path) => "missing " + path
+            Bad(path, why) => "bad " + path + ": " + why
+        end
+    end
+end
+
+>> load_inline(1) == "ok"
+>> load_inline(0) == "missing a"
+>> load_inline(-1) == "bad b: negative"
+
+rule main(sys)
+    sys.print(load_inline(1))
+end

@@ -1,6 +1,6 @@
 #!/bin/sh
 # H3 runtime differential (H3-DESIGN.md G2): every pass fixture under `hua.sh test`, every probe fixture that has a `rule main(` under `hua.sh run`,
-# built boxed (HUA_TYPED unset) and typed (HUA_TYPED=1); stdout, stderr and exit code must be equal.
+# built boxed (HUA_TYPED=0) and typed (the default, HUA_TYPED unset); stdout, stderr and exit code must be equal.
 # Usage: sh tools/proof/typed_run_diff.sh [-j N] [-s SKIPFILE]     default -j 2; the skip list defaults to tools/proof/typed_run_skip.txt
 # (one path per line, # comments: fixtures that touch clocks, the real network, windows or real random). Details of each difference: build/typed_run/<key>.{boxed,typed}.{out,err,rc}
 # HUA_CC (default `cc`) picks the C compiler. Exit 0 when nothing differs.
@@ -12,8 +12,8 @@ if [ "$1" = "--one" ]; then   # worker: --one <class> <path>
   case "$f" in compiler/tests/native_plugin/*.hua|compiler/tests/sqlite_plugin/*.hua|compiler/tests/rv_faults/native_*.hua) PR="$ROOT/plugins" ;; esac
   sub=test; [ "$cls" = probe ] && sub=run
   for m in boxed typed; do
-    if [ $m = typed ]; then T=1; else T=0; fi
-    HUA_TYPED=$T HUA_PLUGIN_ROOT="$PR" timeout 300 ./hua.sh $sub "$f" >"$W/$k.$m.out" 2>"$W/$k.$m.err" </dev/null; echo $? >"$W/$k.$m.rc"
+    if [ $m = typed ]; then TE="env -u HUA_TYPED"; else TE="env HUA_TYPED=0"; fi
+    $TE HUA_PLUGIN_ROOT="$PR" timeout 300 ./hua.sh $sub "$f" >"$W/$k.$m.out" 2>"$W/$k.$m.err" </dev/null; echo $? >"$W/$k.$m.rc"
   done
   for m in boxed typed; do grep -v '^compiled ' "$W/$k.$m.out" >"$W/$k.$m.o2"; done   # that line names a work directory
   if cmp -s "$W/$k.boxed.o2" "$W/$k.typed.o2" && cmp -s "$W/$k.boxed.err" "$W/$k.typed.err" && cmp -s "$W/$k.boxed.rc" "$W/$k.typed.rc"; then

@@ -1,0 +1,8 @@
+// S13: `m[k] = v` / `m[k] += d` fix the value type of `m = {}`.
+rule main(sys)
+    m = {}
+    m["a"] = 1
+    m["b"] += 2
+    m["c"] = "t"
+    sys.print(f"{m}")
+end

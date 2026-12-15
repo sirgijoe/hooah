@@ -5,3 +5,5 @@ fs	fopen fclose fread fwrite fseek ftell fflush fgets fputs fputc fgetc fprintf 
 net	socket connect bind listen accept send recv sendto recvfrom close read write select poll setsockopt getsockopt getaddrinfo freeaddrinfo gethostbyname htons htonl ntohs ntohl inet_pton inet_ntop shutdown getsockname fcntl
 proc	system popen pclose fork execv execve execvp execl waitpid getenv kill pipe dup2 posix_spawn
 clock	time clock gettimeofday clock_gettime nanosleep usleep sleep localtime gmtime strftime mktime localtime_r gmtime_r GetSystemTimeAsFileTime GetTickCount64 QueryPerformanceCounter Sleep
+# ui: a native plugin that needs `ui` gets its window through the host API (hp_*, always allowed), so it is allowed no C symbol beyond `base`; the row says so on purpose.
+ui	

@@ -1,4 +1,4 @@
-stb_image.h and stb_image_write.h, vendored unmodified. A build never downloads anything.
+stb_image.h and stb_image_write.h, vendored with two small patches (see `patches`). A build never downloads anything.
 
 versions     stb_image.h        v2.29  (the header says "2.29 (2023-05-xx) optimizations")
              stb_image_write.h  v1.16  (2021-07-11)
@@ -10,18 +10,22 @@ obtained     github.com is blocked in the build sandbox, so both headers came fr
              external/immvision/.../internal/stb/ (both) and external/imgui_rich_md/.../third_party/stb_image.h and external/glfw/glfw/deps/
              stb_image_write.h, so four independent vendorings inside it agree. (The older stb_image copies in the same sdist, v2.10 and v2.22,
              were not used.)
-change       none: both files are byte for byte as shipped there. The result could not be compared with the nothings/stb repository (blocked):
-             check it against https://raw.githubusercontent.com/nothings/stb/ at the commit of stb_image v2.29 / stb_image_write v1.16 when you
-             can (a later stb_image, v2.30 of 2024, exists; this plugin pins 2.29).
+change       both files are as shipped there except for the two marked lines under `patches`. The result could not be compared with the
+             nothings/stb repository (blocked): check it against https://raw.githubusercontent.com/nothings/stb/ at the commit of stb_image
+             v2.29 / stb_image_write v1.16 when you can (a later stb_image, v2.30 of 2024, exists; this plugin pins 2.29).
+patches      two changes, each marked "hp-image patch" in the file; vendor/stb_image.patch and vendor/stb_image_write.patch are the diffs
+             against the files as shipped in the sdist (sha256 of the unpatched files: stb_image.h c54b15a6...20dd5c, stb_image_write.h
+             cbd5f0ad...914a05). Both were undefined behaviour that UBSan found on a damaged file, and neither changes the pixels of a
+             valid file:
+             1. stb_image.h, STBI__IDCT_1D: the JPEG IDCT worked in int and a hostile file made the products overflow; the variables are
+                `long long` now (a result that fits in an int is the same).
+             2. stb_image_write.h, stbiw__jpg_writeBits: `bitBuf <<= 8` shifted a positive int into the sign bit; it shifts the same bits as unsigned.
 how it is built  native/shim.c includes both headers once, with STB_IMAGE_STATIC and STB_IMAGE_WRITE_STATIC (no stb symbol is exported),
              only PNG, JPEG, BMP and GIF (STBI_ONLY_*), no file access (STBI_NO_STDIO, STBI_WRITE_NO_STDIO), no SIMD (STBI_NO_SIMD: a decode
              gives the same pixels on every CPU), no thread locals, no assert (STBI_ASSERT and STBIW_ASSERT are empty: a broken invariant must
              not abort the program), no HDR and no float conversion (so the plugin needs no math library).
-known upstream issues, seen by the fuzz tests under UBSan, both harmless wraps with every compiler this project builds with, so the vendored files
-             stay unmodified: stb_image.h line 2501 (the JPEG IDCT multiplies already scaled values from a hostile file, signed int overflow) and
-             stb_image_write.h line 1263 (the JPEG bit buffer shifts a positive int into the sign bit). compiler/tests/image_plugin/run.sh leaves
-             those two checks off for these two files only (clang ignore list) or for the build (gcc), and checks everything else.
+sanitizers   none are switched off for these files any more: compiler/tests/image_plugin/run.sh runs the full ASan/UBSan set.
 
 sha256 of the files in this folder (also pinned by plugin.json "files"):
-  c54b15a689e6a1f32c75e2ec23afa442e3e0e37e894b73c1974d08679b20dd5c  stb_image.h
-  cbd5f0ad7a9cf4468affb36354a1d2338034f2c12473cf1a8e32053cb6914a05  stb_image_write.h
+  e255148a5e233403fc30a9c097559f4f5a8419146c63ac14d0ab692f572340ec  stb_image.h   (patched, hp-image patch 1)
+  29a909e0613de5fc214532b4c2d026c3e14fe11f10e8f5f4ba2275c22956b842  stb_image_write.h   (patched, hp-image patch 2)

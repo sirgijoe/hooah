@@ -1189,7 +1189,10 @@ HuaVal hua_immortal(HuaVal v) {
     mark_immortal_inner(&out);
     if (g_immortal_n == g_immortal_cap) {
         g_immortal_cap = g_immortal_cap ? g_immortal_cap * 2 : 64;
-        g_immortal_roots = (HuaVal*)xrealloc(g_immortal_roots, g_immortal_cap * sizeof(HuaVal));
+        /* plain realloc, not xrealloc: this table is bookkeeping, not a program value, so it must not count in g_live_allocs */
+        HuaVal* nr = (HuaVal*)realloc(g_immortal_roots, g_immortal_cap * sizeof(HuaVal));
+        if (!nr) { fprintf(stderr, "fault[R809]: out of memory\n"); exit(1); }
+        g_immortal_roots = nr;
     }
     g_immortal_roots[g_immortal_n++] = out;
     return out;
@@ -1498,8 +1501,8 @@ double hua_fdiv(double a, double b) {
 /* Decimal tie-away-from-zero rounding on shortest decimal representation */
 static void format_decimal_rounded(double val, int64_t digits, char* out, size_t out_sz) {
     hua_fcheck(val);
-    if (digits < 0) digits = 0;
-    if (digits > 15) digits = 15;
+    /* a literal count outside 0..15 is a compile error; a count computed at run time is a domain error, never silently clamped */
+    if (digits < 0 || digits > 15) hua_fault("R814", "digit count outside 0..15");
     char raw[64];
     /* shortest decimal that round-trips to the same double (15, 16, then 17 significant digits) */
     for (int prec = 15; prec <= 17; prec++) {
@@ -4350,7 +4353,7 @@ HuaVal hua_list_sorted_by_fn(HuaVal l, HuaVal (*key_fn)(HuaVal), bool desc) {
     return out;
 }
 
-/* xs.map(rule), xs.keep(rule), xs.any(rule): the rule takes the item (it adopts its own reference, like any rule call)
+/* xs.map(rule), xs.keep(rule), xs.any(rule), xs.all(rule): the rule takes the item (it adopts its own reference, like any rule call)
    and returns a tracked value; the result list owns what it keeps, the temp sweep drops the rule's result. */
 HuaVal hua_list_map_fn(HuaVal l, HuaVal (*fn)(HuaVal)) {
     HuaVal out = hua_list_new();
@@ -4385,6 +4388,17 @@ HuaVal hua_list_any_fn(HuaVal l, HuaVal (*fn)(HuaVal)) {
         if (r.as.b) return hua_bool(true);
     }
     return hua_bool(false);
+}
+
+HuaVal hua_list_all_fn(HuaVal l, HuaVal (*fn)(HuaVal)) {
+    if (l.tag != HUA_LIST || !l.as.l) return hua_bool(true);
+    int64_t n = l.as.l->len;
+    for (int64_t i = 0; i < n && i < l.as.l->len; i++) {
+        HuaVal r = fn(l.as.l->items[i]);
+        if (r.tag != HUA_BOOL) hua_tag_fault("Bool", r);
+        if (!r.as.b) return hua_bool(false);
+    }
+    return hua_bool(true);
 }
 
 HuaVal hua_list_reversed(HuaVal l) {

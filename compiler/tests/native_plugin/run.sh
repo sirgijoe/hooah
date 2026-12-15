@@ -57,6 +57,20 @@ sh tools/plugin_audit.sh plugins/nativedemo --check >"$T/aud" 2>&1 || bad "nativ
 cp -r plugins/nativedemo "$T/pa"; sed '/"fs"/d' "$T/pa/plugin.json" > "$T/pa/p.json"; mv "$T/pa/p.json" "$T/pa/plugin.json"
 sh tools/plugin_audit.sh "$T/pa" --check >"$T/aud" 2>&1 && bad "the symbol audit accepted fopen in a plugin without needs fs"
 grep -q 'fopen' "$T/aud" || bad "the audit refusal does not name the symbol: $(cat "$T/aud")"
+# 4c `"needs": []` on one line must read as empty: the old parse ran on to the next `]` and took the words of the following array as needs
+cp -r plugins/nativedemo "$T/pb"; python3 - "$T/pb/plugin.json" <<'PYEOF' 2>/dev/null
+import re, sys
+s = open(sys.argv[1]).read()
+s = re.sub(r'"needs": \[[^\]]*\]', '"needs": []', s)
+s = s.replace('"requires": []', '"requires": ["fs"]')
+open(sys.argv[1], "w").write(s)
+PYEOF
+if command -v python3 >/dev/null 2>&1; then
+  sh tools/plugin_audit.sh "$T/pb" --check >"$T/aud" 2>&1 && bad "the symbol audit took the words of \"requires\" as needs (a one-line \"needs\": [] ran on to the next array)"
+  grep -q 'needs \[\]' "$T/aud" || bad "the audit of a plugin with empty needs does not say needs []: $(cat "$T/aud")"
+fi
+# 4d every capability a plugin can list in `needs` has a row in the symbol lists (`ui` had none)
+for cap in fs net proc clock ui; do grep -q "^$cap	" tools/plugin_audit.lists || bad "tools/plugin_audit.lists has no row for the capability $cap"; done
 # 5 the plugin and the generated glue compile for the Windows and macOS targets (compile only: nothing is run)
 HUA_TOOLS="$ROOT/tools"; . "$HUA_TOOLS/toolchain.lib.sh"
 if RZ=$(hua_tc_zig 2>/dev/null); then

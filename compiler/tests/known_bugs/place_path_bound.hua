@@ -1,0 +1,20 @@
+// S13: the correct form of `ys[i].add(x)` with a call: bind the call first. A plain index and argument still work.
+rule bump(ys [[Int]], xs [Int]) Text
+    v = xs.pop().or(0)
+    ys[xs.len].add(v)
+    f"{ys}"
+end
+
+>> bump([[1], [2], [3]], [0, 1, 2]) == "[[1], [2], [3, 2]]"
+
+rule grow(ys [[Int]], i Int, n Int) Text
+    ys[i].add(n)
+    ys[i].add(ys[i].len)
+    f"{ys}"
+end
+
+>> grow([[1], [2]], 1, 9) == "[[1], [2, 9, 2]]"
+
+rule main(sys)
+    sys.print(bump([[1], [2], [3]], [0, 1, 2]))
+end

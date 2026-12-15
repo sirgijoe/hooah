@@ -1,0 +1,8 @@
+rule label(n Int) Text
+    f"n{n}"
+end
+
+rule main(sys)
+    xs = [1, 2]
+    sys.print(xs.all(label))
+end

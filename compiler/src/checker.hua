@@ -1100,6 +1100,8 @@ rule _check_fn_arg(prog ast.ProgramAst, env Env, ln Int, args [Int], list_ty Tex
             shown = _fn_arg_name(prog, aid)
             if rd.params.len != 1
                 prog.errors.add(f"line {ln}: `.{mname}({shown})` needs a rule that takes exactly 1 parameter (the item), but `{shown}` takes {rd.params.len}")
+            else if _capability_ty(rd.params[0].ty)
+                prog.errors.add(f"line {ln}: `.{mname}({shown})` needs a rule that takes the item, but `{shown}` takes a capability (`{rd.params[0].ty}`); a list rule has no authority: do the work in `main` with a loop, passing the capability yourself")
             else if list_ty.starts_with("[") and _known_ty(list_ty) and not _value_fits(_elem_type(list_ty), rd.params[0].ty)
                 prog.errors.add(f"line {ln}: `.{mname}({shown})` passes each {_elem_type(list_ty)} to `{shown}`, which expects {rd.params[0].ty}")
             end
@@ -1125,7 +1127,7 @@ end
 
 // The type of `xs.map(rule)` (a list of the rule's results), `xs.keep(rule)` (the same list type) and `xs.any(rule)` (Bool).
 rule _fn_call_type(prog ast.ProgramAst, env Env, args [Int], list_ty Text, mname Text) Text
-    if mname == "any"
+    if mname == "any" or mname == "all"
         return "Bool"
     end
     if mname == "keep"
@@ -2649,7 +2651,21 @@ rule _check_order(prog ast.ProgramAst, id Int) ast.ProgramAst
             if op not in ["and", "or"]
                 kids = [l, r]
             end
-        ast.ECall(_, args, _) => kids = args
+        ast.ECall(callee, args, _) =>
+            kids = args
+            // `ys[i].add(x)`: the argument is evaluated before the place `ys[i]` is taken, so an index that reads or changes a name
+            // the argument changes (or the reverse) has no defined order
+            when prog.exprs[callee].kind
+                ast.EField(cb, cm) =>
+                    if cb >= 0 and cm in ["add", "remove_at", "remove"]
+                        pk = _target_idx_kids(prog, cb)
+                        if pk.len > 0
+                            kids = pk.concat(args)
+                            unordered = true
+                        end
+                    end
+                _ => _ = 0
+            end
         _ => _ = 0
     end
     if kids.len < 2
@@ -3502,8 +3518,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             is_fn_call = false
             when prog.exprs[callee].kind
                 ast.EField(_, sm) =>
-                    is_sorted_call = sm in ["sorted", "map", "keep", "any"]
-                    is_fn_call = sm in ["map", "keep", "any"]
+                    is_sorted_call = sm in ["sorted", "map", "keep", "any", "all"]
+                    is_fn_call = sm in ["map", "keep", "any", "all"]
                 _ => _ = 0
             end
             each a from args
@@ -3674,7 +3690,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     if mname == "sorted" and args.len >= 1 and (bt.starts_with("[") or bt == "?")
                         prog = _check_sort_key(prog, env, ln, args[0], bt)
                     end
-                    if mname in ["map", "keep", "any"] and bt.starts_with("[")
+                    if mname in ["map", "keep", "any", "all"] and bt.starts_with("[")
                         prog = _check_fn_arg(prog, env, ln, args, bt, mname)
                     end
                     if mname == "or_err" and bt.len > 1 and _is_opt(bt) and not (_top_bang(bt) > 0) and not bt.starts_with("StdMod:") and not bt.starts_with("UserMod:")
@@ -4221,7 +4237,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         else if not _is_opt(bt) and bt != "?" and bt != ""
                             ty = bt
                         end
-                    else if mname in ["map", "keep", "any"] and bt.starts_with("[")
+                    else if mname in ["map", "keep", "any", "all"] and bt.starts_with("[")
                         ty = _fn_call_type(prog, env, args, bt, mname)
                     else if mname in ["sorted", "reversed", "reverse", "unique", "concat"] and (bt.starts_with("[") or bt == "Text" or bt == "?")
                         if mname == "sorted" and args.len == 0 and bt.starts_with("[") and not _orderable_elem(_elem_type(bt))
@@ -5908,7 +5924,7 @@ rule _check_set_method(prog ast.ProgramAst, ln Int, bt Text, mname Text, args [I
         prog.errors.add(f"line {ln}: `{bt}` has no method `.contains(..)`; write `x in s`")
         return prog
     end
-    if mname in ["map", "keep", "any"]
+    if mname in ["map", "keep", "any", "all"]
         if mname == "keep"
             prog.errors.add(f"line {ln}: a set has no `.keep(..)`; write `s.to_list.keep(rule).to_set`")
         else

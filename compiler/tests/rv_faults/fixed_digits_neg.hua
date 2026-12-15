@@ -1,0 +1,10 @@
+// S13: a digit count computed at run time outside 0..15 faults R814 (a literal one is a compile error); it used to be clamped silently.
+rule digits() Int
+    0 - 3
+end
+
+rule main(sys)
+    x = 1.25
+    n = digits()
+    sys.out.print(x.fixed(n))
+end

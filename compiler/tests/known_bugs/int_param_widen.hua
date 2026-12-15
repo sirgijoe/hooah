@@ -1,0 +1,18 @@
+// S13: an Int parameter that is widened to Float later in the rule is read as a Float everywhere.
+rule scale(n Int) Float
+    n += 0.5
+    n * 2.0
+end
+
+rule early(n Int) Float
+    old = n + 1
+    n += 0.25
+    n + old
+end
+
+>> scale(3) == 7.0
+>> early(2) == 5.25
+
+rule main(sys)
+    sys.print(f"{scale(3)} {early(2)}")
+end

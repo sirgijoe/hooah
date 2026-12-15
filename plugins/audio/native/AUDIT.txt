@@ -1,5 +1,5 @@
 audio symbol audit: written by tools/plugin_audit.sh, do not edit by hand.
-needs: requires 
+needs: 
 sources: native/shim.c
 defines: NDEBUG=1 MA_DR_WAV_NO_STDIO=1 MA_DR_FLAC_NO_STDIO=1 MA_DR_FLAC_NO_OGG=1 MA_DR_FLAC_NO_SIMD=1 MA_DR_MP3_NO_STDIO=1 MA_DR_MP3_NO_SIMD=1 STB_VORBIS_NO_STDIO=1 STB_VORBIS_NO_PUSHDATA_API=1 STB_VORBIS_MAX_CHANNELS=8
 allowed beyond needs (native/AUDIT-EXTRA.txt):

@@ -1,0 +1,7 @@
+// S13: the same for `remove_at`.
+rule main(sys)
+    xs = [0, 1, 2]
+    ys = [[1, 2], [2], [3]]
+    ys[xs.len - 1].remove_at(xs.pop().or(0))
+    sys.print(f"{ys}")
+end

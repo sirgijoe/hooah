@@ -1,0 +1,11 @@
+// S13: `Int + Bool` is accepted on purpose (a training program uses it; true counts as 1). This pins the behaviour so a change is noticed.
+rule bump(n Int, flag Bool) Int
+    n + flag
+end
+
+>> bump(3, true) == 4
+>> bump(3, false) == 3
+
+rule main(sys)
+    sys.print(f"{bump(3, true)}")
+end

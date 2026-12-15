@@ -2224,7 +2224,7 @@ rule _block_pure(ctx EmitCtx, body [Int], is_tail Bool) Bool
     true
 end
 
-// ---- H3 S3: raw (unboxed) expressions, only with HUA_TYPED=1 ----
+// ---- H3 S3: raw (unboxed) expressions, the default; HUA_TYPED=0 turns them off ----
 // A raw expression is a C `int64_t`, `double` or `bool`. Every Int and Float operator still goes through a `huaT_*` helper, so a
 // fault has the same code and text as in boxed code. Locals, calls and everything else stay boxed (S4 and S5 change that).
 rule _scalar_ty(t Text) Text
@@ -3636,7 +3636,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             return f"(hua_pend_push({_emit_expr(ctx, args[0])}), hua_list_remove_at_pend({bp}))"
                         end
                     end
-                    if mname in ["map", "keep", "any"] and args.len == 1
+                    if mname in ["map", "keep", "any", "all"] and args.len == 1
                         fn_c = ""
                         when ctx.prog.exprs[args[0]].kind
                             ast.EIdent(fnm) => fn_c = f"{_cm(ctx.mod_name)}_rule_{fnm}"

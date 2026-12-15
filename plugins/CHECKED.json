@@ -3,7 +3,7 @@
   "plugins": {
     "audio": {
       "version": "0.1.0",
-      "manifest": "sha256:38ebcdb40d7db9298159aef4f2f1d14b92e45bb5fe54efea2eb8c6ee4cfe5a78"
+      "manifest": "sha256:ac226a09afa4f79cb037e2d1b0e518386163dd255d09b6c8f27e370156969268"
     },
     "bignum": {
       "version": "0.1.0",
@@ -31,7 +31,7 @@
     },
     "image": {
       "version": "0.1.0",
-      "manifest": "sha256:c3814afaa65e8582743856b3b58e6be766d4a9ba1026c3dbdd1c71968b9f3f61"
+      "manifest": "sha256:e7ece0995472958938f7ffe35e2099583dbe9eaa3d2cebbdfe808041b26689e2"
     },
     "ini": {
       "version": "0.1.0",

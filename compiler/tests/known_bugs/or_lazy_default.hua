@@ -1,0 +1,29 @@
+// S13: `.or(default)` evaluates the default only when the value is absent or failed (docs/FM.md "Finish-plan B changes").
+// If the default ran eagerly, `boom()` would fault with a division by zero.
+rule boom(n Int) Int
+    1 div n
+end
+
+rule find(xs [Int], i Int) Int?
+    if i < xs.len
+        return Hold(xs[i])
+    end
+    Absent
+end
+
+rule count_ok(s Text) Int fails Text
+    if s == ""
+        return Fail("empty")
+    end
+    Pass(s.len)
+end
+
+>> find([5, 6], 1).or(boom(0)) == 6
+>> Hold(3).or(boom(0)) == 3
+>> find([5], 4).or(boom(1)) == 1
+>> count_ok("abc").or(boom(0)) == 3
+>> count_ok("").or(boom(2)) == 0
+
+rule main(sys)
+    sys.print(f"{Hold(3).or(boom(0))}")
+end

@@ -16,6 +16,7 @@ data LogicalLine
     first_val Text
     arrow_last Bool
     has_arrow Bool
+    arrow_when Bool
 end
 
 // Width of the leading whitespace of a line (a tab counts 4).
@@ -55,12 +56,17 @@ rule _logical_lines(toks [lexer.Token]) [LogicalLine]
                 f = cur[0]
                 l = cur[cur.len - 1]
                 has_arrow = false
-                each t2 from cur
-                    if t2.kind == "ARROW"
+                arrow_when = false
+                each ti from 0..cur.len
+                    if cur[ti].kind == "ARROW"
                         has_arrow = true
+                        // `Fail(e) => when e`: the arm body is a `when` that opens on the same line
+                        if ti + 1 < cur.len and cur[ti + 1].kind == "KW" and cur[ti + 1].val == "when"
+                            arrow_when = true
+                        end
                     end
                 end
-                res.add(LogicalLine(f.line, l.line, f.kind, f.val, l.kind == "ARROW", has_arrow))
+                res.add(LogicalLine(f.line, l.line, f.kind, f.val, l.kind == "ARROW", has_arrow, arrow_when))
                 cur = [lexer.Token]()
             end
         else
@@ -101,6 +107,8 @@ rule _plan(ll [LogicalLine], count Int) Plan
             else
                 if l.arrow_last
                     stack.add("a")
+                else if l.arrow_when
+                    stack.add("w")
                 end
             end
         else if top == "a" and is_kw and l.first_val == "end"
@@ -114,6 +122,8 @@ rule _plan(ll [LogicalLine], count Int) Plan
             pre = ind
             if l.arrow_last
                 stack.add("a")
+            else if l.arrow_when
+                stack.add("w")
             end
         else if is_kw and l.first_val == "end"
             pre = stack.len
@@ -377,7 +387,7 @@ rule _fm_modules() [Text]
 end
 
 rule _fm_methods() [Text]
-    ["add", "pop", "remove_at", "get", "first", "last", "min", "max", "sum", "unique", "reversed", "concat", "count", "index_of", "map", "keep", "any", "sorted", "keys", "values", "remove", "union", "intersect", "minus", "to_list", "to_set", "join", "len", "is_empty", "split", "trim", "lower", "upper", "words", "lines", "chars", "replace", "after", "starts_with", "ends_with", "contains", "pad_start", "is_digits", "is_letters", "as_text", "read_bytes", "write_bytes"]
+    ["add", "pop", "remove_at", "get", "first", "last", "min", "max", "sum", "unique", "reversed", "concat", "count", "index_of", "map", "keep", "any", "all", "sorted", "keys", "values", "remove", "union", "intersect", "minus", "to_list", "to_set", "join", "len", "is_empty", "split", "trim", "lower", "upper", "words", "lines", "chars", "replace", "after", "starts_with", "ends_with", "contains", "pad_start", "is_digits", "is_letters", "as_text", "read_bytes", "write_bytes"]
 end
 
 rule fm_needs(src Text) FmNeeds

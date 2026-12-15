@@ -1,0 +1,8 @@
+rule show(f fs.Files) Text
+    "x"
+end
+
+rule main(sys)
+    xs = [1, 2]
+    sys.print(xs.map(show).len)
+end

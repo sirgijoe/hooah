@@ -14,6 +14,8 @@ cmp -s "$T/m.hua" "$T/m.out" 2>/dev/null; [ "$(cat "$T/m.hua")" = "$(cat $D/mess
 "$H" fmt $D/messy.hua --check >/dev/null 2>&1 && bad "--check passes on an unformatted file"
 "$ROOT/hua.sh" run $D/messy.hua 2>&1 | grep -v '^compiled' >"$T/a.txt"; "$ROOT/hua.sh" run "$T/m.hua" 2>&1 | grep -v '^compiled' >"$T/b.txt"
 cmp -s "$T/a.txt" "$T/b.txt" && grep -q 'info' "$T/a.txt" || bad "formatted messy.hua runs differently"
+# 1b an arm whose body is a `when` that opens on the arm's own line keeps its arms one level deeper (the formatter used to dedent them and add a stray `end`)
+"$H" fmt $D/nested_when.hua --check >/dev/null 2>&1 || bad "fmt moves the arms of a nested `when` on an arm line"
 # 2 CRLF files stay CRLF; a file that does not lex is refused and left alone
 printf 'rule main(sys)\r\n  sys.print("x")  \r\n\r\n\r\n\r\nend\r\n' >"$T/c.hua"; "$H" fmt "$T/c.hua" >/dev/null 2>&1
 [ "$(od -c "$T/c.hua" | grep -c '\\r')" -ge 1 ] && [ "$(wc -l <"$T/c.hua")" -eq 4 ] || bad "CRLF file not kept as CRLF"
@@ -35,7 +37,9 @@ for f in $(find compiler/src plugins tools compiler/tests -name '*.hua' | sort);
   HUA_PLUGIN_ROOT="$d/shipped" "$H" build "$d/.fmt_probe_$$.hua" "$T/c2.c" >/dev/null 2>&1; r2=$?
   rm -f "$d/.fmt_probe_$$.hua"
   [ $r1 -eq $r2 ] || bad "formatting changed whether $f builds"
-  [ $r1 -ne 0 ] || cmp -s "$T/c1.c" "$T/c2.c" || bad "formatting changed the C code of $f"
+  # formatting may collapse a run of blank lines, which moves the rule line numbers named in the C (`entry.main (line 40)`): compare without them
+  sed 's/(line [0-9][0-9]*)/(line N)/g' "$T/c1.c" >"$T/c1n.c" 2>/dev/null; sed 's/(line [0-9][0-9]*)/(line N)/g' "$T/c2.c" >"$T/c2n.c" 2>/dev/null
+  [ $r1 -ne 0 ] || cmp -s "$T/c1n.c" "$T/c2n.c" || bad "formatting changed the C code of $f"
 done
 [ $n -gt 500 ] || bad "found only $n files to format"
 # 4 outline and fm

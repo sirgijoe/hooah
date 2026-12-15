@@ -1,0 +1,8 @@
+rule reachable(n net.Net) Bool
+    true
+end
+
+rule main(sys)
+    xs = [1, 2]
+    sys.print(xs.all(reachable))
+end

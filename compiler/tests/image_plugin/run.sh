@@ -46,10 +46,8 @@ if [ -n "$CCB" ]; then
   HUA_CC="$CCB" ./hua.sh build "$T/plain.hua" -o "$T/plain" >/dev/null 2>&1 && echo "note image_plugin: a program with no plugin, same compiler, is $(wc -c < "$T/plain" | tr -d ' ') bytes"
   HUA_CC="$CCB" ./hua.sh build "$SRC" -o "$T/withimg" >/dev/null 2>&1 && echo "note image_plugin: the real_disk program, same compiler, is $(wc -c < "$T/withimg" | tr -d ' ') bytes"
 fi
-# 4 sanitizers: the unit tests and the real-disk program (Linux, needs an installed cc with the sanitizers). stb itself has two known harmless signed
-# overflows on corrupt input (the JPEG IDCT multiplies up values from a hostile file, stb_image.h line 2501; the JPEG writer shifts a positive int into
-# the sign bit, stb_image_write.h line 1263): clang is used when it is installed with an ignore list that lets exactly those two checks skip the
-# vendored headers, so the shim's own arithmetic stays checked; with gcc (no ignore lists) those two checks are off for the whole file.
+# 4 sanitizers: the unit tests and the real-disk program (Linux, needs an installed cc with the sanitizers). The full ASan/UBSan set is on, signed overflow
+# and shift-base included: the two stb lines UBSan used to flag are patched (vendor/stb_image.patch, vendor/stb_image_write.patch, see vendor/SOURCE.txt).
 SANCC=""; printf 'int main(void){return 0;}' > "$T/s.c"
 for cand in "$(command -v clang)" "$CCB"; do
   [ -n "$cand" ] && "$cand" -fsanitize=address,undefined "$T/s.c" -o "$T/s.out" 2>/dev/null && { SANCC=$cand; break; }
@@ -57,9 +55,6 @@ done
 if [ -n "$SANCC" ]; then
   RT="$ROOT/compiler/runtime"; PL="$ROOT/plugins/image"
   SANFLAGS="-fsanitize=address,undefined -fno-sanitize-recover=undefined"
-  printf '[signed-integer-overflow]\nsrc:*/plugins/image/vendor/stb_image.h\nsrc:*/plugins/image/vendor/stb_image_write.h\n[shift-base]\nsrc:*/plugins/image/vendor/stb_image.h\nsrc:*/plugins/image/vendor/stb_image_write.h\n' > "$T/ignore.txt"
-  if "$SANCC" $SANFLAGS -fsanitize-ignorelist="$T/ignore.txt" "$T/s.c" -o "$T/s.out" 2>/dev/null; then SANFLAGS="$SANFLAGS -fsanitize-ignorelist=$T/ignore.txt"
-  else SANFLAGS="$SANFLAGS -fno-sanitize=signed-integer-overflow,shift-base"; echo "note image_plugin: $SANCC has no sanitizer ignore lists: signed overflow and shift-base are not checked in the sanitizer run"; fi
   san() {   # san <mode: build|test> <hua file> <name> <args...>
     mode=$1; file=$2; name=$3; shift 3
     "$ROOT/bin/hua" "$mode" "$file" "$T/$name.c" >/dev/null 2>&1 || { bad "the compiler rejected $file"; return; }

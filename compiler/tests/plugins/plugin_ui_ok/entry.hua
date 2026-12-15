@@ -1,0 +1,9 @@
+use demo
+use ui
+
+>> demo.paint(ui.fake([0, 0, 800, 600]), 255) == 255
+
+rule main(sys)
+    u = sys.ui
+    sys.print(Text(demo.paint(u, 255)))
+end

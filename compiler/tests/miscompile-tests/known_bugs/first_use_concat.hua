@@ -1,0 +1,7 @@
+// S13: `xs = ["a"].concat(xs)` fixes the item type of `xs = []`.
+rule main(sys)
+    xs = []
+    xs = ["a"].concat(xs)
+    xs.add(5)
+    sys.print(f"{xs}")
+end

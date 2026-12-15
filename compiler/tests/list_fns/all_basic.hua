@@ -1,0 +1,64 @@
+// xs.all(rule): true when the rule gives true for every item (true for an empty list); it stops at the first false.
+// `any` stops at the first true. The stop is visible here because a later item would fault (10 div 0).
+use list_fns_helper
+
+data Item
+    name Text
+    qty Int
+end
+
+rule is_even(n Int) Bool
+    n % 2 == 0
+end
+
+rule small_quotient(n Int) Bool
+    10 div n < 5
+end
+
+rule in_stock(it Item) Bool
+    it.qty > 0
+end
+
+rule _all_stocked(xs [Item]) Bool
+    xs.all(in_stock)
+end
+
+rule _count_even_lists(xss [[Int]]) Int
+    c = 0
+    each xs from xss
+        if xs.all(is_even)
+            c += 1
+        end
+    end
+    c
+end
+
+rule _loop(n Int) Int
+    c = 0
+    each i from 0..n
+        ys = [i, i + 2, i + 4]
+        if ys.all(is_even)
+            c += 1
+        end
+        if ys.any(is_even)
+            c += 10
+        end
+    end
+    c
+end
+
+>> [2, 4, 6].all(is_even)
+>> [2, 3, 6].all(is_even) == false
+>> [Int]().all(is_even)
+>> [Int]().any(is_even) == false
+>> [1, 0].all(small_quotient) == false
+>> [5, 0].any(small_quotient)
+>> [5, 4, 3].all(small_quotient)
+>> [1, 5, 0].any(small_quotient)
+>> _all_stocked([Item("a", 1), Item("b", 2)])
+>> _all_stocked([Item("a", 1), Item("b", 0)]) == false
+>> [Item("a", 1), Item("b", 3)].keep(in_stock).all(in_stock)
+>> [4, 8].all(list_fns_helper.is_big) == false
+>> [5, 9].all(list_fns_helper.is_big)
+>> _count_even_lists([[2, 4], [1, 2], [], [6]]) == 3
+>> _loop(4) == 22

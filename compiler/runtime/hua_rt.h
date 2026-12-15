@@ -475,6 +475,7 @@ HuaVal hua_list_sorted_by_fn(HuaVal l, HuaVal (*key_fn)(HuaVal), bool desc);
 HuaVal hua_list_map_fn(HuaVal l, HuaVal (*fn)(HuaVal));
 HuaVal hua_list_keep_fn(HuaVal l, HuaVal (*fn)(HuaVal));
 HuaVal hua_list_any_fn(HuaVal l, HuaVal (*fn)(HuaVal));
+HuaVal hua_list_all_fn(HuaVal l, HuaVal (*fn)(HuaVal));
 HuaVal hua_list_reversed(HuaVal l);
 HuaVal hua_list_first(HuaVal l);
 HuaVal hua_list_last(HuaVal l);

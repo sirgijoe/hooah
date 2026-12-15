@@ -1,0 +1,7 @@
+// S13: `ys[i].add(x)` takes the argument before the place, so an index that reads a name the argument changes has no defined order.
+rule main(sys)
+    xs = [0, 1, 2]
+    ys = [[1], [2], [3]]
+    ys[xs.len - 1].add(xs.pop().or(0))
+    sys.print(f"{ys}")
+end

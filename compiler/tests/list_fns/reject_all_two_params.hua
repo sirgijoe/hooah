@@ -1,0 +1,8 @@
+rule both(a Int, b Int) Bool
+    a == b
+end
+
+rule main(sys)
+    xs = [1, 2]
+    sys.print(xs.all(both))
+end

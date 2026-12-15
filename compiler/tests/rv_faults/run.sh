@@ -1,5 +1,6 @@
 #!/bin/sh
 # Fault regression checks: each program must stop with the named fault (exit code non-zero, message on stderr).
+# Since S11 typed code generation is the default: plain chk calls run typed, the loops below run HUA_TYPED=0 (boxed) and HUA_TYPED=1 (typed, same as unset).
 # Run from the repo root after ./bootstrap.sh:  sh compiler/tests/rv_faults/run.sh
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 D="$ROOT/compiler/tests/rv_faults"
@@ -34,13 +35,17 @@ chk math_round_big "fault[R801]: integer overflow"
 chk math_abs_int_min "fault[R801]: integer overflow"
 chk math_clamp_f_bad "fault[R814]: math domain error"
 chk math_clamp_i_bad "fault[R814]: math domain error"
-# bits module: a shift count outside 0..63 faults R814, flag off and HUA_TYPED=1
+# bits module: a shift count outside 0..63 faults R814, HUA_TYPED=0 (boxed) and HUA_TYPED=1 (typed, the default)
 for tmode in 0 1; do
     for b in shl_neg shl_64 shl_min shr_neg shr_64; do HUA_TYPED=$tmode chk bits_$b "fault[R814]: bits shift count outside 0..63"; done
 done
+# S13: a Float digit count computed at run time must be 0..15
+chk fixed_digits_big "fault[R814]: digit count outside 0..15"
+chk fixed_digits_neg "fault[R814]: digit count outside 0..15"
+chk round_digits_big "fault[R814]: digit count outside 0..15"
 chk deep_recursion "fault[R815]: recursion too deep"
 chk deep_recursion "in entry.down (line 3)"
-# S10 F6: the temporaries of a range bound with `.or` are swept each pass, so the program fits in a small address space (flag off and HUA_TYPED=1).
+# S10 F6: the temporaries of a range bound with `.or` are swept each pass, so the program fits in a small address space (HUA_TYPED=0 and 1).
 chk_mem() {  # file, address-space limit in KB, expected output
     for tmode in 0 1; do
         exe=$(mktemp "${TMPDIR:-/tmp}/rvmem.XXXXXX")
@@ -59,14 +64,14 @@ chk_cc() {
 }
 chk_cc order_call_then_div "fault[R801]: integer overflow"
 chk_cc order_div_then_mul "fault[R802]: division by zero"
-# S10 F2: properties and conversions that fault by themselves are ordered too (floor, abs, Int(f), sum), and a map miss (R804) differs from a list index (R803); flag off and HUA_TYPED=1
+# S10 F2: properties and conversions that fault by themselves are ordered too (floor, abs, Int(f), sum), and a map miss (R804) differs from a list index (R803); HUA_TYPED=0 (boxed) and HUA_TYPED=1 (typed, the default)
 for tmode in 0 1; do
     HUA_TYPED=$tmode chk_cc order_floor_then_call "fault[R801]: integer overflow"
     HUA_TYPED=$tmode chk_cc order_abs_then_call "fault[R801]: integer overflow"
     HUA_TYPED=$tmode chk_cc order_intconv_sum "fault[R801]: integer overflow"
     HUA_TYPED=$tmode chk_cc order_map_then_list_index "fault[R804]: key is not in the map"
 done
-# H3 S3: raw operators and conditions fault exactly like boxed code, with and without HUA_TYPED=1
+# H3 S3: raw operators and conditions fault exactly like boxed code, HUA_TYPED=0 (boxed) and HUA_TYPED=1 (typed, the default)
 for tmode in 0 1; do
     HUA_TYPED=$tmode chk typed_cond_ovf "fault[R801]: integer overflow"
     HUA_TYPED=$tmode chk typed_while_ovf "fault[R801]: integer overflow"
@@ -109,5 +114,11 @@ if command -v cc >/dev/null 2>&1; then
     W=$(mktemp); printf '#!/bin/sh\nexec cc -fsanitize=address -fno-omit-frame-pointer -g "$@"\n' >"$W"; chmod +x "$W"
     out=$(HUA_CC="$W" ASAN_OPTIONS=detect_leaks=1 "$ROOT/hua.sh" run "$ROOT/compiler/tests/unused_global_list.hua" 2>&1); rc=$?; rm -f "$W"
     case "$out" in *LeakSanitizer*) echo "FAIL unused_global_list (rc=$rc): $out"; bad=1 ;; *"ok"*) [ $rc -eq 0 ] && echo "ok   unused_global_list" || { echo "FAIL unused_global_list (rc=$rc): $out"; bad=1; } ;; *) echo "SKIP unused_global_list (no AddressSanitizer here): $out" | head -3 ;; esac
+fi
+# the runtime leak counter must stay at zero for a program with a global constant (the immortal table is bookkeeping, not a leak)
+if command -v cc >/dev/null 2>&1; then
+    W=$(mktemp); printf '#!/bin/sh\nexec cc -DHUA_LEAK_CHECK "$@"\n' >"$W"; chmod +x "$W"
+    out=$(HUA_CC="$W" "$ROOT/hua.sh" run "$ROOT/compiler/tests/unused_global_list.hua" 2>&1); rc=$?; rm -f "$W"
+    case "$out" in *"LEAK CHECK FAILED"*) echo "FAIL leak_counter_globals (rc=$rc): $out"; bad=1 ;; *) [ $rc -eq 0 ] && echo "ok   leak_counter_globals" || { echo "FAIL leak_counter_globals (rc=$rc): $out"; bad=1; } ;; esac
 fi
 exit $bad

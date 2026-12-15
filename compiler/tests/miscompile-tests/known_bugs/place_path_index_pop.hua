@@ -1,0 +1,7 @@
+// S13: the index changes `xs` and the argument reads it.
+rule main(sys)
+    xs = [0, 0, 1]
+    ys = [[1], [2], [3]]
+    ys[xs.pop().or(0)].add(xs.len)
+    sys.print(f"{ys}")
+end

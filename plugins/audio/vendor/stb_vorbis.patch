@@ -1,6 +1,18 @@
---- a/stb_vorbis.c	2026-12-13 18:29:53.788926527 -0500
+--- a/stb_vorbis.c
 +++ b/stb_vorbis.c
-@@ -3650,6 +3650,8 @@
+@@ -1583,8 +1583,9 @@
+ {
+    uint32 x;
+    x = get8_packet(f);
+-   x += get8_packet(f) << 8;
+-   x += get8_packet(f) << 16;
++   /* hp-audio patch 4: get8_packet is -1 at the end of a packet, and shifting a negative int is undefined; shift the same bits as unsigned */
++   x += (uint32) get8_packet(f) << 8;
++   x += (uint32) get8_packet(f) << 16;
+    x += (uint32) get8_packet(f) << 24;
+    return x;
+ }
+@@ -3650,6 +3651,8 @@
     if (!vorbis_validate(header))                    return error(f, VORBIS_invalid_setup);
     //file vendor
     len = get32_packet(f);
@@ -9,7 +21,7 @@
     f->vendor = (char*)setup_malloc(f, sizeof(char) * (len+1));
     if (f->vendor == NULL)                           return error(f, VORBIS_outofmem);
     for(i=0; i < len; ++i) {
-@@ -3659,14 +3661,18 @@
+@@ -3659,14 +3662,18 @@
     //user comments
     f->comment_list_length = get32_packet(f);
     f->comment_list = NULL;
@@ -29,3 +41,49 @@
        f->comment_list[i] = (char*)setup_malloc(f, sizeof(char) * (len+1));
        if (f->comment_list[i] == NULL)               return error(f, VORBIS_outofmem);
  
+@@ -5154,7 +5161,8 @@
+    // add (1<<23) to convert to int, then divide by 2^SHIFT, then add 0.5/2^SHIFT to round
+    #define MAGIC(SHIFT) (1.5f * (1 << (23-SHIFT)) + 0.5f/(1 << SHIFT))
+    #define ADDEND(SHIFT) (((150-SHIFT) << 23) + (1 << 22))
+-   #define FAST_SCALED_FLOAT_TO_INT(temp,x,s) (temp.f = (x) + MAGIC(s), temp.i - ADDEND(s))
++   /* hp-audio patch 5: the subtraction wraps (a NaN or a huge sample from a damaged file gives any bits); do it on unsigned, the same bits */
++   #define FAST_SCALED_FLOAT_TO_INT(temp,x,s) (temp.f = (x) + MAGIC(s), (int) ((unsigned int) temp.i - (unsigned int) ADDEND(s)))
+    #define check_endianness()
+ #else
+    #define FAST_SCALED_FLOAT_TO_INT(temp,x,s) ((int) ((x) * (1 << (s))))
+@@ -5169,7 +5177,7 @@
+    for (i=0; i < len; ++i) {
+       FASTDEF(temp);
+       int v = FAST_SCALED_FLOAT_TO_INT(temp, src[i],15);
+-      if ((unsigned int) (v + 32768) > 65535)
++      if (((unsigned int) v + 32768u) > 65535u) /* hp-audio patch 5 */
+          v = v < 0 ? -32768 : 32767;
+       dest[i] = v;
+    }
+@@ -5193,7 +5201,7 @@
+       for (i=0; i < n; ++i) {
+          FASTDEF(temp);
+          int v = FAST_SCALED_FLOAT_TO_INT(temp,buffer[i],15);
+-         if ((unsigned int) (v + 32768) > 65535)
++         if (((unsigned int) v + 32768u) > 65535u) /* hp-audio patch 5 */
+             v = v < 0 ? -32768 : 32767;
+          output[o+i] = v;
+       }
+@@ -5233,7 +5241,7 @@
+       for (i=0; i < (n<<1); ++i) {
+          FASTDEF(temp);
+          int v = FAST_SCALED_FLOAT_TO_INT(temp,buffer[i],15);
+-         if ((unsigned int) (v + 32768) > 65535)
++         if (((unsigned int) v + 32768u) > 65535u) /* hp-audio patch 5 */
+             v = v < 0 ? -32768 : 32767;
+          output[o2+i] = v;
+       }
+@@ -5283,7 +5291,7 @@
+             FASTDEF(temp);
+             float f = data[i][d_offset+j];
+             int v = FAST_SCALED_FLOAT_TO_INT(temp, f,15);//data[i][d_offset+j],15);
+-            if ((unsigned int) (v + 32768) > 65535)
++            if (((unsigned int) v + 32768u) > 65535u) /* hp-audio patch 5 */
+                v = v < 0 ? -32768 : 32767;
+             *buffer++ = v;
+          }

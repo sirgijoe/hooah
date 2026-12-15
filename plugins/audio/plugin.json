@@ -19,14 +19,14 @@
     "audio_raw.hua": "sha256:f87532c6bcdf3c90661e3eee592f4970401ac4bd08df5eae91c4e1f3bfca5dc0",
     "FM-audio.md": "sha256:466f944a888d89c973fa33bdb7b846d10d1099b6cea5988139853cb934b7acd1",
     "native/shim.c": "sha256:4fb81a58fb92ddab70148b09d0a271139182ee1e640fa3ee8e8f7b9235b0badd",
-    "native/AUDIT.txt": "sha256:7378beaa99cad11c38394be3d4a4f4b5eb8591716aa3d2adb44385f4bf716281",
-    "vendor/SOURCE.txt": "sha256:311d681f3edf761b9e9df40a27bf628ec12083031899eb491e81feb329eab513",
+    "native/AUDIT.txt": "sha256:c5c7305d3b92de33531b14c90535c52ec6418078009848d6ca0aec3216634493",
+    "vendor/SOURCE.txt": "sha256:db363939bcbf9c206ea893421610bf49cbaeb26e46b296b36676c93ddfbf2931",
     "vendor/hp_ma_compat.h": "sha256:64eadb5668fe763b02c1883589f527b19d38cb0adef0296fcc9bea443cbf83bf",
     "vendor/ma_dr_flac.h": "sha256:8b69f88513e5b51f6e0e63c23991d3dcbf14d890b093c3ef3a1f3e4627d10a40",
     "vendor/ma_dr_flac.patch": "sha256:56ad300ce1318b36455154ae9ed7b4f99d16ddd45efcacad412f6b7a7b953b59",
     "vendor/ma_dr_mp3.h": "sha256:46c549b7c4faa0f72cf56b14f662029bf25a774102e767ff84214a72b9230ec3",
     "vendor/ma_dr_wav.h": "sha256:6f2f714d45bc901b9f8ddd6d60b5ae0d81883dd76dcee8e47ccd563fad0ba826",
-    "vendor/stb_vorbis.c": "sha256:8666dedfb8fa87008bb534654231e69953e4e3e00abd82b2dddfc7583c8349bb",
-    "vendor/stb_vorbis.patch": "sha256:6f36caa2eaa2deabb3864ed8001f4a71c864420ac36aa59d73c7a8e96f397e8d"
+    "vendor/stb_vorbis.c": "sha256:6e96e372f7cc886e62c1894e8704a72a819c9e4d9c229014cb35109ba60be49c",
+    "vendor/stb_vorbis.patch": "sha256:d50e1e3f3f12b71245519ee52af6a1e89c4d09a3cee4c77f5933beda6c7b3d20"
   }
 }

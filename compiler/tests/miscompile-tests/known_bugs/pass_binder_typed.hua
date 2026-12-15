@@ -1,0 +1,14 @@
+// S13: a `Pass(n)` binder has the declared ok type, a `Fail(e)` binder the error type.
+rule f(s Text) Int fails Text
+    if s == ""
+        return Fail("empty")
+    end
+    Pass(s.len)
+end
+
+rule main(sys)
+    when f("abc")
+        Pass(n) => sys.print(n.upper)
+        Fail(e) => sys.print(e + 1)
+    end
+end

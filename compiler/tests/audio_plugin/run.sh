@@ -71,12 +71,12 @@ if [ -n "$CCB" ]; then
   echo "note audio_plugin: the program built with the four decoders is $(wc -c < "$T/b2" | tr -d ' ') bytes"
 fi
 # 4 sanitizers: the unit tests, the real-disk program, and a direct fuzz of the C (Linux, needs an installed cc with the sanitizers).
-# UBSan's signed-integer-overflow and shift-base checks are off: dr_flac's predictors and stb_vorbis wrap 32-bit arithmetic on corrupt streams (see vendor/SOURCE.txt).
+# Every UBSan check is on, signed overflow and shift-base included: dr_flac's 32-bit predictor (patch 3) and stb_vorbis (patches 4 and 5) were patched so a corrupt stream no longer overflows (see vendor/SOURCE.txt).
 if [ -n "$CCB" ] && printf 'int main(void){return 0;}' > "$T/s.c" && "$CCB" -fsanitize=address,undefined "$T/s.c" -o "$T/s.out" 2>/dev/null; then
   RT="$ROOT/compiler/runtime"; PL="$ROOT/plugins/audio"
   DEFS=$(sed -n 's/.*"defines":\[\([^]]*\)\].*/\1/p' "$PL/plugin.json" | tr -d '"' | tr ',' ' ')
   dargs=""; for d in $DEFS; do dargs="$dargs -D$d"; done
-  SAN="-fsanitize=address,undefined -fno-sanitize=signed-integer-overflow,shift-base -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+  SAN="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
   san() {   # san <mode: build|test> <hua file> <name> <args...>
     mode=$1; file=$2; name=$3; shift 3
     "$ROOT/bin/hua" "$mode" "$file" "$T/$name.c" >/dev/null 2>&1 || { bad "the compiler rejected $file"; return; }

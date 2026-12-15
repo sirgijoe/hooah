@@ -2,7 +2,7 @@
 # H3 nine-build runner (H3-DESIGN.md section 5, S6). One program is built and run in every build below; stdout, stderr and exit code
 # must be equal in all of them (the first build, boxed gcc -O0, is the reference):
 #   boxed (HUA_TYPED=0): gcc -O0, gcc -O2, clang -O2, bundled zig cc -O2
-#   typed (HUA_TYPED=1): gcc -O0, gcc -O2, clang -O2, bundled zig cc -O2, gcc -O2 -DHUA_NO_BUILTIN_OVF, gcc -O2 UBSan (no recover)
+#   typed (default, HUA_TYPED unset): gcc -O0, gcc -O2, clang -O2, bundled zig cc -O2, gcc -O2 -DHUA_NO_BUILTIN_OVF, gcc -O2 UBSan (no recover)
 # A compiler that is not installed is skipped and named on stderr (the bundled zig: `sh tools/toolchain.sh path`).
 # Usage: sh tools/proof/nine_build.sh [COUNT] [SEED0] [-j N]     defaults 2000, 1, -j 2
 #        sh tools/proof/nine_build.sh --one FILE.hua            build and run one program (worker; prints one result line)
@@ -16,7 +16,7 @@ UBSAN="-fsanitize=undefined,float-cast-overflow,float-divide-by-zero -fno-saniti
 ZIG=$(sh "$ROOT/tools/toolchain.sh" path 2>/dev/null) || ZIG=""
 export ZIG_GLOBAL_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/hua/toolchain/zig-cache"
 
-# variant table: name, HUA_TYPED, compiler, optimisation and extra flags
+# variant table: name, mode (0 = boxed, HUA_TYPED=0; 1 = typed, the default), compiler, optimisation and extra flags
 variants() {
   printf '%s\n' "boxed-gcc-O0 0 gcc -O0" "boxed-gcc-O2 0 gcc -O2" "boxed-clang-O2 0 clang -O2"
   printf '%s\n' "typed-gcc-O0 1 gcc -O0" "typed-gcc-O2 1 gcc -O2" "typed-clang-O2 1 clang -O2"
@@ -50,7 +50,8 @@ if [ "$1" = "--one" ]; then   # worker: --one <program>
   f=$2; s=$(basename "$f" .hua); s=${s#p}
   W=$(mktemp -d "${TMPDIR:-/tmp}/nb.XXXXXX") || { echo "DIFF $s no-work-dir"; exit 0; }
   for m in 0 1; do
-    HUA_TYPED=$m ./bin/hua build "$f" "$W/gen$m.c" >"$W/gen$m.log" 2>&1; echo $? >"$W/gen$m.rc"
+    if [ "$m" = 0 ]; then HUA_TYPED=0 ./bin/hua build "$f" "$W/gen$m.c" >"$W/gen$m.log" 2>&1; echo $? >"$W/gen$m.rc"
+    else env -u HUA_TYPED ./bin/hua build "$f" "$W/gen$m.c" >"$W/gen$m.log" 2>&1; echo $? >"$W/gen$m.rc"; fi
     grep -v '^compiled ' "$W/gen$m.log" >"$W/gen$m.log2"
   done
   if [ "$(cat "$W/gen0.rc")" != 0 ] || [ "$(cat "$W/gen1.rc")" != 0 ]; then

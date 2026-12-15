@@ -1,0 +1,12 @@
+// S13: `xs = []` takes its item type from the first use; `xs = fill(xs)` must not hide it.
+rule fill(xs [Text]) [Text]
+    xs.add("z")
+    xs
+end
+
+rule main(sys)
+    xs = []
+    xs = fill(xs)
+    xs.add(5)
+    sys.print(f"{xs}")
+end

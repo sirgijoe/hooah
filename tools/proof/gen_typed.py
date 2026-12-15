@@ -576,6 +576,9 @@ def gen_list(g, idx, calls):
              f"    if zs.any({helpers['c'][0]})",
              "        t += 1",
              "    end",
+             f"    if zs.all({helpers['c'][0]})",
+             "        t += 2",
+             "    end",
              "    t + xs.len"]
     text = f"rule {name}(xs [Int]) Int\n" + "\n".join(lines) + "\nend\n"
     sigs = [(hn, [("p", "Int")], ret) for hn, ret in helpers.values()]

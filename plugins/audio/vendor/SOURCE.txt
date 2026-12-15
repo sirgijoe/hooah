@@ -18,7 +18,7 @@ change       miniaudio.h is one file with the three dr_ libraries inside it, ren
                ma_dr_flac.h  miniaudio.h lines 62572-62867 then 85196-93716
                ma_dr_mp3.h   miniaudio.h lines 62879-63046 then 93722-96887
              hp_ma_compat.h is NEW, written for this plugin: the typedefs, error codes and MA_API / MA_PRIVATE / MA_INLINE macros those parts need
-             (MA_API is `static`, so no decoder function is exported from the program). stb_vorbis.c is the sdist's file plus the two guards under `patches`.
+             (MA_API is `static`, so no decoder function is exported from the program). stb_vorbis.c is the sdist's file plus the guards and the one shift fix under `patches`.
              The result could not be compared with the upstream dr_libs repository (github.com is blocked): the standalone dr_wav.h 0.14.6 /
              dr_flac.h 0.13.4 / dr_mp3.h 0.7.4 should differ from these only by the ma_ prefix and miniaudio glue.
 patches      stb_vorbis.c is the one file that is NOT byte for byte: stb_vorbis 1.22 trusts lengths in the Ogg comment header, so a damaged file
@@ -29,9 +29,14 @@ patches      stb_vorbis.c is the one file that is NOT byte for byte: stb_vorbis 
              ma_dr_flac.h has one change (marked "hp-audio patch 3"): the sums in the 32-bit LPC predictor are unsigned, so they wrap by
              definition instead of overflowing (the same bits; a valid file never overflows there). vendor/ma_dr_flac.patch is its diff against
              the cut above. The other dr_ libraries are not patched.
-known        sanitizer runs switch off UBSan's signed-integer-overflow and shift-base checks: stb_vorbis wraps 32-bit arithmetic and shifts
-             negative values on corrupt streams (garbage samples, no memory effect). dr_flac's 32-bit predictor no longer wraps (patch 3; the
-             new test plugins/audio/tests/flac_overflow.hua keeps it so). Everything else (ASan, LSan, the rest of UBSan) is clean.
+             stb_vorbis.c has one more change (marked "hp-audio patch 4", get32_packet): get8_packet returns -1 at the end of a packet and
+             `-1 << 8` is undefined, so the three shifts are done on the value cast to uint32 (the same bits; UBSan flagged it on a damaged file).
+             "hp-audio patch 5" (FAST_SCALED_FLOAT_TO_INT and the four `v + 32768` clip tests): the float-to-int trick subtracts a bit pattern and
+             a huge sample from a damaged file made `v + 32768` overflow; both are done on unsigned (the same bits, no signed overflow).
+known        none: the sanitizer runs keep every UBSan check on (signed overflow and shift-base included), and ASan, LSan and UBSan are clean.
+             dr_flac's 32-bit predictor no longer wraps (patch 3; the new test plugins/audio/tests/flac_overflow.hua keeps it so), and
+             stb_vorbis no longer shifts a negative value or overflows a sample (patches 4 and 5); the direct fuzz
+             (compiler/tests/audio_plugin/fuzz.c, 60000 damaged copies of each of 16 fixtures) is clean with every UBSan check on.
 build        the plugin's defines (plugin.json) switch off stdio, SIMD (so every machine gives the same samples), Ogg-in-FLAC and the push
              API, and set NDEBUG (an assert inside a decoder must never abort the program). shim.c includes all four decoders into one object.
 
@@ -39,6 +44,6 @@ sha256 of the files in this folder (also pinned by plugin.json "files"):
   8b69f88513e5b51f6e0e63c23991d3dcbf14d890b093c3ef3a1f3e4627d10a40  ma_dr_flac.h   (patched, hp-audio patch 3)
   46c549b7c4faa0f72cf56b14f662029bf25a774102e767ff84214a72b9230ec3  ma_dr_mp3.h
   6f2f714d45bc901b9f8ddd6d60b5ae0d81883dd76dcee8e47ccd563fad0ba826  ma_dr_wav.h
-  8666dedfb8fa87008bb534654231e69953e4e3e00abd82b2dddfc7583c8349bb  stb_vorbis.c   (patched; the sdist's is 4c7cb2ff1f7011e9d67950446b7eb9ca044f2e464d76bfbb0b84dd2e23e65636)
+  6e96e372f7cc886e62c1894e8704a72a819c9e4d9c229014cb35109ba60be49c  stb_vorbis.c   (patched; the sdist's is 4c7cb2ff1f7011e9d67950446b7eb9ca044f2e464d76bfbb0b84dd2e23e65636)
   64eadb5668fe763b02c1883589f527b19d38cb0adef0296fcc9bea443cbf83bf  hp_ma_compat.h
 sha256 of the source files in the sdist: miniaudio.h 6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e, stb_vorbis.c as above.

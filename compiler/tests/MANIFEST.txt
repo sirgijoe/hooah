@@ -620,6 +620,15 @@ reject	compiler/tests/list_fns/reject_unknown_rule.hua	unknown name `nope`
 reject	compiler/tests/list_fns/reject_variable.hua	`.map(f)` needs a rule name, but `f` is a variable
 reject	compiler/tests/list_fns/reject_no_arg.hua	`.keep(..)` takes one rule name, found 0 arguments
 reject	compiler/tests/list_fns/reject_result_type.hua	cannot join Int and Text
+# xs.all(rule) (S12): pass fixture (empty list, short-circuit by a later fault, module rule, records) and rejects; a rule that takes a capability is a clear error for map and all
+pass	compiler/tests/list_fns/all_basic.hua	15 examples: 15 passed
+reject	compiler/tests/list_fns/reject_all_not_bool.hua	`.all(label)` needs a rule that returns Bool
+reject	compiler/tests/list_fns/reject_all_fails_rule.hua	`.all(positive)` needs a rule that cannot fail
+reject	compiler/tests/list_fns/reject_all_two_params.hua	`.all(both)` needs a rule that takes exactly 1 parameter
+reject	compiler/tests/list_fns/reject_all_item_type.hua	`.all(shouts)` passes each Int to `shouts`, which expects Text
+reject	compiler/tests/list_fns/reject_all_no_arg.hua	`.all(..)` takes one rule name, found 0 arguments
+reject	compiler/tests/list_fns/reject_all_capability.hua	takes a capability (`net.Net`)
+reject	compiler/tests/list_fns/reject_map_capability.hua	takes a capability (`fs.Files`)
 # plugin loader (M1): fixtures under plugins/<case>/, plugin files are `support`
 pass	compiler/tests/plugins/local_use/entry.hua	is outside Hooah's checked set
 reject	compiler/tests/plugins/both_file_and_plugin/entry.hua	`demo` is both a file (demo.hua) and a plugin (plugins/demo)
@@ -651,7 +660,7 @@ pass	plugins/markdown/tests/use_markdown.hua	71 examples: 71 passed
 reject	compiler/tests/plugins/plugin_has_main/entry.hua	has a rule named `main`
 reject	compiler/tests/plugins/plugin_needs_missing/entry.hua	needs only []; add "fs" to needs
 reject	compiler/tests/plugins/plugin_needs_unused/entry.hua	lists "fs" in needs but no rule takes it
-reject	compiler/tests/plugins/plugin_uses_ui/entry.hua	a plugin cannot open windows or dialogs
+reject	compiler/tests/plugins/plugin_uses_ui/entry.hua	uses `ui` but plugin.json needs only []; add "ui" to needs
 reject	compiler/tests/plugins/plugin_takes_sys/entry.hua	a plugin gets authority only through the capabilities in `needs`
 support	compiler/tests/plugins/bad_manifest/plugins/demo/demo.hua
 support	compiler/tests/plugins/bad_manifest/plugins/demo/demo_part.hua
@@ -1057,6 +1066,17 @@ support	compiler/tests/plugins/plugin_net_ok/plugins/demo/FM-demo.md
 support	compiler/tests/plugins/plugin_net_ok/plugins/demo/demo.hua
 support	compiler/tests/plugins/plugin_net_ok/plugins/demo/demo_part.hua
 support	compiler/tests/plugins/plugin_net_ok/plugins/demo/plugin.json
+# plugin `ui` capability (S12): a plugin gets ui.Ui only as a parameter and lists `ui` in needs; dialogs stay refused
+pass	compiler/tests/plugins/plugin_ui_ok/entry.hua	1 examples: 1 passed
+support	compiler/tests/plugins/plugin_ui_ok/plugins/demo/FM-demo.md
+support	compiler/tests/plugins/plugin_ui_ok/plugins/demo/demo.hua
+support	compiler/tests/plugins/plugin_ui_ok/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/plugin_ui_ok/plugins/demo/plugin.json
+reject	compiler/tests/plugins/plugin_dialogs_param/entry.hua	a plugin cannot open dialogs
+support	compiler/tests/plugins/plugin_dialogs_param/plugins/demo/FM-demo.md
+support	compiler/tests/plugins/plugin_dialogs_param/plugins/demo/demo.hua
+support	compiler/tests/plugins/plugin_dialogs_param/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/plugin_dialogs_param/plugins/demo/plugin.json
 # finish plan 4c: gzip on Bytes
 pass	compiler/tests/gzip/gzip_roundtrip.hua	12 examples: 12 passed
 pass	compiler/tests/gzip/gzip_vectors.hua	5 examples: 5 passed
@@ -1073,7 +1093,7 @@ reject	compiler/tests/ui_cap/reject_helper_sys_ui.hua	only `main` receives `sys`
 reject	compiler/tests/ui_cap/reject_bad_arg.hua	must be Int, found Text
 reject	compiler/tests/ui_cap/reject_arg_count.hua	takes 5 argument(s)
 reject	compiler/tests/ui_cap/reject_unknown_call.hua	has no method
-reject	compiler/tests/plugins/plugin_ui_param/entry.hua	a plugin cannot open windows or dialogs
+reject	compiler/tests/plugins/plugin_ui_param/entry.hua	takes `ui.Ui` in rule `draw_it` but plugin.json needs only []; add "ui" to needs
 support	compiler/tests/plugins/plugin_ui_param/plugins/demo/FM-demo.md
 support	compiler/tests/plugins/plugin_ui_param/plugins/demo/demo.hua
 support	compiler/tests/plugins/plugin_ui_param/plugins/demo/demo_part.hua
@@ -1355,3 +1375,20 @@ reject	compiler/tests/result_payload/json_parse_float_arg.hua	expects Float, fou
 reject	compiler/tests/result_payload/ok_or_float_arg.hua	expects Float, found Float!Text
 reject	compiler/tests/result_payload/ok_or_float_return.hua	return type expects Float, found Float!Text
 reject	compiler/tests/result_payload/ok_or_negate.hua	unary `-` needs Int or Float, found Int!Text
+# S13 known bugs (docs/KNOWN-BUGS.md sweep)
+pass	compiler/tests/fmt/nested_when.hua	3 examples: 3 passed
+reject	compiler/tests/miscompile-tests/known_bugs/first_use_call.hua	must be an item of the list
+reject	compiler/tests/miscompile-tests/known_bugs/first_use_index_assign.hua	must be an item of the list
+reject	compiler/tests/miscompile-tests/known_bugs/first_use_map_op_assign.hua	this map holds Int values
+reject	compiler/tests/miscompile-tests/known_bugs/first_use_concat.hua	must be an item of the list
+reject	compiler/tests/miscompile-tests/known_bugs/pass_binder_typed.hua	has no field or property
+reject	compiler/tests/miscompile-tests/known_bugs/place_path_index_arg.hua	bind the call to a variable first
+reject	compiler/tests/miscompile-tests/known_bugs/place_path_index_pop.hua	bind the call to a variable first
+reject	compiler/tests/miscompile-tests/known_bugs/place_path_remove_at.hua	bind the call to a variable first
+pass	compiler/tests/known_bugs/place_path_bound.hua	2 examples: 2 passed
+pass	compiler/tests/known_bugs/or_lazy_default.hua	5 examples: 5 passed
+pass	compiler/tests/known_bugs/int_param_widen.hua	2 examples: 2 passed
+pass	compiler/tests/known_bugs/int_plus_bool_pinned.hua	2 examples: 2 passed
+probe	compiler/tests/rv_faults/fixed_digits_big.hua
+probe	compiler/tests/rv_faults/fixed_digits_neg.hua
+probe	compiler/tests/rv_faults/round_digits_big.hua

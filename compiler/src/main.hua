@@ -266,8 +266,8 @@ rule _manifest_errors(m Manifest, keys [Text], nkeys [Text], folder Text) [Text]
     errs = _native_errors(m, nkeys, errs)
     errs = _data_errors(m, errs)
     each need from m.needs
-        if not (need in ["fs", "clock", "rand", "http", "proc", "model", "jobs", "net", "signal", "env"])
-            errs.add(f"needs lists `{need}`; allowed: fs, clock, rand, http, proc, model, jobs, net, signal, env")
+        if not (need in ["fs", "clock", "rand", "http", "proc", "model", "jobs", "net", "signal", "env", "ui"])
+            errs.add(f"needs lists `{need}`; allowed: fs, clock, rand, http, proc, model, jobs, net, signal, env, ui")
         end
     end
     each rq from m.requires
@@ -719,12 +719,13 @@ rule _cap_word(ty Text) Text
         "net.Net" => return "net"
         "signal.Watch" => return "signal"
         "env.Env" => return "env"
+        "ui.Ui" => return "ui"
         "ai.Model" => return "model"
         _ => return ""
     end
 end
 
-// Plugin rules: no `main`, no `sys`, no `ui` or `dialogs`, capability parameters only for what `needs` lists,
+// Plugin rules: no `main`, no `sys`, no `dialogs`, `ui` only when `needs` lists it, capability parameters only for what `needs` lists,
 // and every `needs` entry used by some rule of the plugin.
 rule _plugin_errors(mods [ast.LoadedModule], ms [Manifest]) [Text]
     bad = [Text]()
@@ -743,8 +744,11 @@ rule _plugin_errors(mods [ast.LoadedModule], ms [Manifest]) [Text]
                 bad.add(f"plugin `{m.name}`: module `{lm.name}` uses `native`, which is only allowed in a plugin of kind `native`; write a normal `rule`")
             end
             each u from lm.prog.uses
-                if u in ["ui", "dialogs"]
-                    bad.add(f"plugin `{m.name}`: module `{lm.name}` uses `{u}`; a plugin cannot open windows or dialogs")
+                if u == "dialogs"
+                    bad.add(f"plugin `{m.name}`: module `{lm.name}` uses `{u}`; a plugin cannot open dialogs")
+                end
+                if u == "ui" and not ("ui" in m.needs)
+                    bad.add(f"plugin `{m.name}`: module `{lm.name}` uses `ui` but plugin.json needs only {m.needs}; add \"ui\" to needs (a plugin gets a window only as a `ui.Ui` parameter)")
                 end
             end
             each r from lm.prog.rules
@@ -755,8 +759,8 @@ rule _plugin_errors(mods [ast.LoadedModule], ms [Manifest]) [Text]
                     if pa.ty == "System" or pa.ty == "io.Out"
                         bad.add(f"plugin `{m.name}`: rule `{r.name}` takes `{pa.ty}`; a plugin gets authority only through the capabilities in `needs`")
                     end
-                    if pa.ty == "ui.Ui" or pa.ty == "dialogs.Picker"
-                        bad.add(f"plugin `{m.name}`: rule `{r.name}` takes `{pa.ty}`; a plugin cannot open windows or dialogs")
+                    if pa.ty == "dialogs.Picker"
+                        bad.add(f"plugin `{m.name}`: rule `{r.name}` takes `{pa.ty}`; a plugin cannot open dialogs")
                     end
                     cw = _cap_word(pa.ty)
                     if cw != ""
@@ -1148,7 +1152,7 @@ rule main(sys) fails Text
         with_tls = true
     end
 
-    typed = sys.env("HUA_TYPED").or("") == "1"   // H3: typed code generation, off unless HUA_TYPED=1
+    typed = sys.env("HUA_TYPED").or("") != "0"   // H3: typed code generation is the default; HUA_TYPED=0 turns it off (boxed code)
     c_src = codegen.emit_bundle_c(bundle, mode, typed)
     if typed and sys.env("HUA_TYPED_STATS").or("") == "1"
         sys.warn(_typed_stats(c_src))

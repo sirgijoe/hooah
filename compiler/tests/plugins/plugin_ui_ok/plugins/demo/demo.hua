@@ -1,0 +1,13 @@
+// demo: a test plugin that takes the ui capability as a parameter (needs: ui). It cannot create one: only main has `sys`.
+use demo_part
+
+rule shout(w Text) Text
+    demo_part.bang(w.upper)
+end
+
+// paint a square and give back the colour at its middle
+rule paint(u ui.Ui, color Int) Int
+    u.clear(0)
+    u.rect(0, 0, 10, 10, color)
+    u.fake_pixel(5, 5)
+end
