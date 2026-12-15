@@ -83,7 +83,7 @@ rule alg_name(a Alg) Text
 end
 
 rule _parse_alg(name Text) Alg fails Error
-    if name == "none" or name == "NONE" or name == "None"
+    if name.lower == "none"
         return Fail(JwtBadHeader("alg `none` is rejected"))
     end
     if name == "HS256"
@@ -101,8 +101,8 @@ end
 rule _sign(a Alg, secret Bytes, signing_input Bytes) Bytes
     when a
         JwtHS256 => hash.hmac_sha256_raw(secret, signing_input)
-        JwtHS384 => jwt_hmac.hmac_sha384_raw(secret, signing_input)
-        JwtHS512 => jwt_hmac.hmac_sha512_raw(secret, signing_input)
+        JwtHS384 => hash.hmac_sha384_raw(secret, signing_input)
+        JwtHS512 => hash.hmac_sha512_raw(secret, signing_input)
     end
 end
 

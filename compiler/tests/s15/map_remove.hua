@@ -1,0 +1,234 @@
+// map_remove.hua: `m.remove(k)` and `s.remove(x)` cost O(1) on average (a removed entry leaves a hole that is squeezed out
+// later), not a pass over the whole map. Order never changes: a map or set keeps the order in which its keys were FIRST added
+// (insertion order); removing a key leaves the others where they were; a key added again after a remove goes to the END;
+// writing an existing key keeps its place. `each`, `.keys`, `.values`, `.to_list`, `Text(m)` and `json.emit` all follow it.
+rule _fill(n Int) {Int: Int}
+    m = {Int: Int}()
+    each i from 0..n
+        m[i] = i * 10
+    end
+    m
+end
+
+rule _drop_evens(m {Int: Int}, n Int) {Int: Int}
+    each i from 0..n
+        if i % 2 == 0
+            m.remove(i)
+        end
+    end
+    m
+end
+
+>> _drop_evens(_fill(10), 10).keys == [1, 3, 5, 7, 9]
+>> _drop_evens(_fill(10), 10).values == [10, 30, 50, 70, 90]
+>> _drop_evens(_fill(10), 10).len == 5
+>> 4 not in _drop_evens(_fill(10), 10)
+>> 5 in _drop_evens(_fill(10), 10)
+>> _drop_evens(_fill(10), 10).get(4).is_absent
+>> _drop_evens(_fill(10), 10).get(5) == Hold(50)
+
+rule _after_remove_add() [Int]
+    m = _fill(6)
+    m.remove(2)
+    m[2] = 99
+    m[0] = 7
+    m.keys
+end
+
+>> _after_remove_add() == [0, 1, 3, 4, 5, 2]
+
+rule _values_after() [Int]
+    m = _fill(6)
+    m.remove(2)
+    m[2] = 99
+    m[0] = 7
+    m.values
+end
+
+>> _values_after() == [7, 10, 30, 40, 50, 99]
+
+rule _remove_result() Int
+    m = _fill(100)
+    a = m.remove(50).or(-1)
+    b = m.remove(50).or(-1)
+    c = m.remove(1000).or(-1)
+    a * 10000 + b * 100 + c
+end
+
+>> _remove_result() == 5000000 - 100 - 1
+
+rule _text_and_json() Text
+    m = {Text: Int}()
+    m["a"] = 1
+    m["b"] = 2
+    m["c"] = 3
+    m["d"] = 4
+    m["e"] = 5
+    m["f"] = 6
+    m.remove("b")
+    m.remove("e")
+    f"{Text(m)} {json.emit(m)}"
+end
+
+>> _text_and_json() == "{\"a\": 1, \"c\": 3, \"d\": 4, \"f\": 6} {\"a\":1,\"c\":3,\"d\":4,\"f\":6}"
+
+rule _each_order() Text
+    m = _fill(40)
+    each i from 0..40
+        if i % 3 != 0
+            m.remove(i)
+        end
+    end
+    out = [Text]()
+    each k from m.keys
+        out.add(Text(k))
+    end
+    out.join(",")
+end
+
+>> _each_order() == "0,3,6,9,12,15,18,21,24,27,30,33,36,39"
+
+rule _copy_isolated() Text
+    a = _fill(30)
+    b = a
+    each i from 0..30
+        if i % 2 == 1
+            b.remove(i)
+        end
+    end
+    f"{a.len} {b.len} {a.keys[1]} {b.keys[1]}"
+end
+
+>> _copy_isolated() == "30 15 1 2"
+
+rule _equal_after_remove() Bool
+    a = _fill(40)
+    b = _fill(40)
+    a.remove(7)
+    a.remove(8)
+    b.remove(8)
+    b.remove(7)
+    a[7] = 70
+    a[8] = 80
+    b[8] = 80
+    b[7] = 70
+    a == b
+end
+
+>> _equal_after_remove()
+
+rule _set_order() [Int]
+    s = {Int}()
+    each i from 0..50
+        s.add(i)
+    end
+    each i from 0..50
+        if i % 5 != 0
+            s.remove(i)
+        end
+    end
+    s.add(3)
+    s.add(10)
+    s.to_list
+end
+
+>> _set_order() == [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 3]
+
+rule _set_union_len() Int
+    s = {Int}()
+    each i from 0..60
+        s.add(i)
+    end
+    each i from 0..60
+        if i % 2 == 0
+            s.remove(i)
+        end
+    end
+    u = s.union({100, 1, 101})
+    u.len
+end
+
+>> _set_union_len() == 32
+
+rule _set_json() Text
+    s = {Text}()
+    s.add("x")
+    s.add("y")
+    s.add("z")
+    s.remove("y")
+    json.emit(s)
+end
+
+>> _set_json() == "[\"x\",\"z\"]"
+
+// removing everything, then using the map again
+rule _empty_then_reuse() Text
+    m = _fill(50)
+    each i from 0..50
+        m.remove(i)
+    end
+    first = m.len
+    m[7] = 1
+    m[3] = 2
+    f"{first} {m.keys} {m.len}"
+end
+
+>> _empty_then_reuse() == "0 [7, 3] 2"
+
+// remove from the front, as a queue does: after the removals only the tail is left, in order
+rule _queue(n Int, keep Int) Int
+    m = {Int: Int}()
+    each i from 0..n
+        m[i] = i
+    end
+    each i from 0..n - keep
+        m.remove(i)
+    end
+    total = 0
+    each v from m.values
+        total += v
+    end
+    total + m.len * 1000000000
+end
+
+>> _queue(10, 3) == 7 + 8 + 9 + 3000000000
+
+// 200,000 entries removed from the front one at a time, and 100,000 Text keys removed from a set: the whole file runs in well under a second
+rule _big_queue() Int
+    _queue(200000, 5)
+end
+
+>> _big_queue() == 199995 + 199996 + 199997 + 199998 + 199999 + 5000000000
+
+rule _big_set() Int
+    s = {Text}()
+    each i from 0..100000
+        s.add(f"k{i}")
+    end
+    each i from 0..100000
+        if i % 10 != 0
+            s.remove(f"k{i}")
+        end
+    end
+    s.len
+end
+
+>> _big_set() == 10000
+
+// sliding window: add one, remove the oldest, many times; the map stays small and the holes never pile up
+rule _window(n Int) Int
+    m = {Int: Int}()
+    each i from 0..n
+        m[i] = i
+        if i >= 8
+            m.remove(i - 8)
+        end
+    end
+    m.len * 1000 + m.keys[0]
+end
+
+>> _window(300000) == 8000 + 299992
+
+rule main(sys)
+    sys.print(_big_queue())
+end

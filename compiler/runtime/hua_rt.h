@@ -111,6 +111,7 @@ struct HuaCap {
     char* root_dir;
     HuaVal* fake_files;
     HuaVal* fake_printed;
+    HuaVal* fake_written; /* io.fake_out(): every byte given to write_bytes, as one Bytes */
     int64_t fake_ms;
     bool has_fake_ms;
     uint64_t rng_state;
@@ -120,6 +121,7 @@ struct HuaCap {
     int64_t reply_idx;
     HuaVal* fake_http;
     HuaVal* fake_procs;
+    HuaVal* proc_env;     /* proc.Runner.with_env(map): the names -> values added to the child environment */
     HuaVal* fake_env;     /* env.fake(map): the read-only names -> values */
     HuaVal* fake_codes;   /* proc.fake(routes, codes): exit code per command key (default 0) */
     HuaVal* fake_jobs;
@@ -148,7 +150,8 @@ typedef struct {
 
 struct HuaMap {
     int64_t rc;
-    int64_t len;
+    int64_t len;   /* live entries */
+    int64_t top;   /* slots used in entries[]: len + removed ones (a removed slot is a tombstone until the next compaction) */
     int64_t cap;
     HuaMapEntry* entries;
     int64_t* buckets;
@@ -439,6 +442,7 @@ HuaVal hua_path_ext(HuaVal p);
 HuaVal hua_path_parent(HuaVal p);
 HuaVal hua_time_fake_clock(int64_t ms);
 int64_t hua_clock_now_ms(HuaVal cap);
+int64_t hua_clock_mono_ms(HuaVal cap);
 int64_t hua_clock_offset_min(HuaVal cap, int64_t ms);
 HuaVal hua_time_from_ms(int64_t ms);
 HuaVal hua_time_iso(HuaVal dt);
@@ -568,8 +572,12 @@ HuaVal hua_sys_vars(void);
 HuaVal hua_env_fake(HuaVal vars);
 HuaVal hua_env_get(HuaVal cap, HuaVal name);
 HuaVal hua_sys_app_dir(void);
+void hua_sys_exit(HuaVal code);
 void hua_px_dirname(const char* path, char* out, size_t cap);
 HuaVal hua_sys_read_line(void);
+HuaVal hua_sys_stdin_bytes(void);
+void hua_cap_out_write_bytes(HuaVal cap, HuaVal b);
+HuaVal hua_cap_written(HuaVal cap);
 HuaVal hua_sys_http(void);
 HuaVal hua_http_fake(HuaVal routes);
 HuaVal hua_http_get(HuaVal cap, HuaVal url);
@@ -581,6 +589,8 @@ HuaVal hua_http_state(HuaVal cap, HuaVal id);
 HuaVal hua_http_close(HuaVal cap, HuaVal id);
 HuaVal hua_sys_proc(void);
 HuaVal hua_proc_fake(HuaVal cmds);
+HuaVal hua_proc_with_env(HuaVal cap, HuaVal over);
+HuaVal hua_proc_env(HuaVal cap);
 HuaVal hua_proc_fake_codes(HuaVal cmds, HuaVal codes);
 HuaVal hua_sys_dialogs(void);
 HuaVal hua_dialogs_fake(HuaVal routes);
@@ -643,10 +653,18 @@ HuaVal hua_regex_find_all(HuaVal pat, HuaVal txt);
 HuaVal hua_regex_replace(HuaVal pat, HuaVal txt, HuaVal repl);
 HuaVal hua_hash_sha1(HuaVal txt);
 HuaVal hua_hash_sha256(HuaVal txt);
+HuaVal hua_hash_sha384(HuaVal txt);
 HuaVal hua_hash_sha512(HuaVal txt);
 HuaVal hua_hash_sha1_raw(HuaVal txt);
 HuaVal hua_hash_sha256_raw(HuaVal txt);
+HuaVal hua_hash_sha384_raw(HuaVal txt);
 HuaVal hua_hash_sha512_raw(HuaVal txt);
+HuaVal hua_hash_hmac_sha1(HuaVal key, HuaVal msg);
+HuaVal hua_hash_hmac_sha384(HuaVal key, HuaVal msg);
+HuaVal hua_hash_hmac_sha512(HuaVal key, HuaVal msg);
+HuaVal hua_hash_hmac_sha1_raw(HuaVal key, HuaVal msg);
+HuaVal hua_hash_hmac_sha384_raw(HuaVal key, HuaVal msg);
+HuaVal hua_hash_hmac_sha512_raw(HuaVal key, HuaVal msg);
 HuaVal hua_hash_hmac_sha256(HuaVal key, HuaVal msg);
 HuaVal hua_hash_hmac_sha256_raw(HuaVal key, HuaVal msg);
 HuaVal hua_base64_encode(HuaVal txt);
@@ -695,6 +713,7 @@ HuaVal hua_bytes_make(HuaVal v);
 HuaVal hua_bytes_as_text(HuaVal b);
 HuaVal hua_bytes_to_list(HuaVal b);
 HuaVal hua_bytes_concat(HuaVal a, HuaVal b);
+HuaVal hua_bytes_join(HuaVal l, HuaVal sep);
 HuaVal hua_bytes_at(HuaVal b, int64_t i);
 HuaVal hua_bytes_get(HuaVal b, int64_t i);
 HuaVal hua_bytes_slice(HuaVal b, int64_t a, int64_t end);

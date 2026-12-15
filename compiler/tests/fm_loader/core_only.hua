@@ -1,0 +1,4 @@
+// fm loader: a program with no data, fails or capability gets Core only, and Core carries the rules that are risky to omit
+rule main(sys)
+    sys.print("hello")
+end

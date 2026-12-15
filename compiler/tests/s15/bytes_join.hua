@@ -1,0 +1,51 @@
+// bytes_join.hua: `xs.join(sep)` on a list of Bytes gives Bytes (one pass, cost grows with the total size).
+// Build a big Bytes from many pieces by adding them to a list and joining once; `.concat` copies both sides each time,
+// so a loop of `b = b.concat(piece)` costs more and more as `b` grows.
+rule _pieces(n Int, text Text) [Bytes]
+    xs = [Bytes]()
+    each i from 0..n
+        xs.add(Bytes(text))
+    end
+    xs
+end
+
+>> [Bytes]().join(Bytes("-")) == Bytes("")
+>> [Bytes("a")].join(Bytes("-")) == Bytes("a")
+>> [Bytes("a"), Bytes("b"), Bytes("c")].join(Bytes("-")) == Bytes("a-b-c")
+>> [Bytes("a"), Bytes("b")].join(Bytes("")) == Bytes("ab")
+>> [Bytes(""), Bytes(""), Bytes("")].join(Bytes(",")).len == 2
+>> [Bytes("a")].join(Bytes("--")).len == 1
+>> [Bytes("a"), Bytes("b")].join(Bytes("--")).to_list == [97, 45, 45, 98]
+
+rule _with_nul() Bytes
+    zero = Bytes([0, 1]).or(Bytes(""))
+    [zero, zero, Bytes("x")].join(Bytes([0]).or(Bytes("")))
+end
+
+>> _with_nul().to_list == [0, 1, 0, 0, 1, 0, 120]
+
+// 100,000 pieces of 2 bytes with a 1 byte separator: 100000 * 2 + 99999 bytes
+rule _big() Bytes
+    _pieces(100000, "ab").join(Bytes(","))
+end
+
+>> _big().len == 299999
+>> _big()[0] == 97
+>> _big()[2] == 44
+>> _big()[299998] == 98
+>> _big()[3..7] == Bytes("ab,a")
+
+rule _from_text_list(parts [Text]) Bytes
+    xs = [Bytes]()
+    each p from parts
+        xs.add(Bytes(p))
+    end
+    xs.join(Bytes("\r\n"))
+end
+
+>> _from_text_list(["GET /", "Host: x", ""]) == Bytes("GET /\r\nHost: x\r\n")
+>> _from_text_list(["GET /", "Host: x", ""]).as_text == Hold("GET /\r\nHost: x\r\n")
+
+rule main(sys)
+    sys.print(_big().len)
+end

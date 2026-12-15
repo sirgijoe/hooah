@@ -1,0 +1,43 @@
+// clock_mono.hua: clock.mono_ms() is milliseconds on a clock that only moves forward (a clock change never sets it back).
+// Its zero point is unspecified: use only differences. Time an action with mono_ms, not with now_ms.
+// A fake clock (time.fake_clock(ms)) answers its own time and moves with clock.sleep, so tests never wait.
+use time
+
+rule _elapsed(ms Int) Int
+    clock = time.fake_clock(500)
+    t0 = clock.mono_ms()
+    clock.sleep(ms)
+    clock.mono_ms() - t0
+end
+
+>> _elapsed(250) == 250
+>> _elapsed(0) == 0
+>> _elapsed(-9) == 0
+
+rule _start() Int
+    time.fake_clock(1000).mono_ms()
+end
+
+>> _start() == 1000
+
+rule _two() Int
+    clock = time.fake_clock(0)
+    clock.sleep(40)
+    first = clock.mono_ms()
+    clock.sleep(60)
+    clock.mono_ms() + first
+end
+
+>> _two() == 140
+
+rule main(sys)
+    clock = sys.clock
+    t0 = clock.mono_ms()
+    clock.sleep(120)
+    waited = clock.mono_ms() - t0
+    if waited >= 100 and waited < 2000
+        sys.print("clock_mono ok")
+    else
+        sys.print(f"WRONG slept 120 ms, measured {waited}")
+    end
+end

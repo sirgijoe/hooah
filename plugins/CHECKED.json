@@ -11,7 +11,7 @@
     },
     "cron": {
       "version": "0.1.0",
-      "manifest": "sha256:eb73df78f9ddc403e6aeea737b794d89eec9a89b28f99b16b96f6fd1e91e1ece"
+      "manifest": "sha256:91d99ac83e44f2294bd2b2211f3dbe4f0bc18ff6be0c3170deb8c01555ec1e0d"
     },
     "dates": {
       "version": "0.1.0",
@@ -43,7 +43,7 @@
     },
     "jwt": {
       "version": "0.1.0",
-      "manifest": "sha256:e042028d51402d19c015d9d062de99eb4e562f2690c0f9270790025706c1c1f2"
+      "manifest": "sha256:206859934770d31c4bd358897507f8b6343873e3c2df3ad82c16c73c1ad8e683"
     },
     "log": {
       "version": "0.1.0",
@@ -111,7 +111,7 @@
     },
     "totp": {
       "version": "0.1.0",
-      "manifest": "sha256:cb21597038cfc23370cca775510a4ec7493c77eb56a8131ca887cb23a2d162f0"
+      "manifest": "sha256:9f87cf0e5e7e71860191d4aea753075d4cb13e0f8190caae904aa1861fb504c1"
     },
     "unicode": {
       "version": "0.1.0",

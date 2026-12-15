@@ -1,0 +1,5 @@
+// exit code 256 is outside 0..255: fault R814 (checked by rv_faults/run.sh)
+rule main(sys)
+    n = 255 + sys.args.len + 1
+    sys.exit(n)
+end

@@ -43,6 +43,45 @@ done
 chk fixed_digits_big "fault[R814]: digit count outside 0..15"
 chk fixed_digits_neg "fault[R814]: digit count outside 0..15"
 chk round_digits_big "fault[R814]: digit count outside 0..15"
+# S15 item 1: sys.exit(n) ends the program with exit code n (0..255); 256 is fault R814; output printed before it is kept (HUA_TYPED=0 and 1)
+chk_exit() {  # file, env code, expected exit code, expected output text
+    for tmode in 0 1; do
+        exe=$(mktemp "${TMPDIR:-/tmp}/rvexit.XXXXXX")
+        if ! HUA_TYPED=$tmode "$ROOT/hua.sh" build "$D/../s15/$1.hua" -o "$exe" >/dev/null 2>&1; then echo "FAIL $1 (build, HUA_TYPED=$tmode)"; bad=1; rm -f "$exe"; continue; fi
+        out=$(HUA_EXIT_CODE="$2" "$exe" 2>&1); rc=$?
+        rm -f "$exe"
+        case "$out" in *"$4"*) [ $rc -eq "$3" ] && { echo "ok   $1 code=$2 (HUA_TYPED=$tmode)"; continue; } ;; esac
+        echo "FAIL $1 code=$2 (HUA_TYPED=$tmode, rc=$rc): $out"; bad=1
+    done
+}
+chk_exit exit_probe 0 0 "after"
+chk_exit exit_probe 7 7 "before"
+chk_exit exit_probe 255 255 "before"
+chk_exit exit_range 0 1 "fault[R814]: exit code outside 0..255"
+# S15 item 4: binary stdin and stdout (every byte value, CR, LF, NUL, Ctrl-Z, no newline change), HUA_TYPED=0 and 1
+for tmode in 0 1; do
+    exe=$(mktemp "${TMPDIR:-/tmp}/rvio.XXXXXX"); inp=$(mktemp "${TMPDIR:-/tmp}/rvio.XXXXXX"); got=$(mktemp "${TMPDIR:-/tmp}/rvio.XXXXXX"); want=$(mktemp "${TMPDIR:-/tmp}/rvio.XXXXXX")
+    if ! HUA_TYPED=$tmode "$ROOT/hua.sh" build "$D/../s15/stdio_bytes.hua" -o "$exe" >/dev/null 2>&1; then echo "FAIL stdio_bytes (build, HUA_TYPED=$tmode)"; bad=1; rm -f "$exe" "$inp" "$got" "$want"; continue; fi
+    { printf 'hd\r\n'; i=0; while [ $i -lt 256 ]; do printf "\\$(printf %03o $i)"; i=$((i+1)); done; printf '\r\n\032\000end'; } > "$inp"
+    "$exe" < "$inp" > "$got" 2>/dev/null; rc=$?
+    n=$(( $(wc -c < "$inp") - 4 ))
+    { printf 'head=hd rest=%s\n' "$n"; tail -c +5 "$inp"; printf '\000\n'; } > "$want"
+    if [ $rc -eq 0 ] && cmp -s "$got" "$want"; then echo "ok   stdio_bytes (HUA_TYPED=$tmode, $n bytes)"; else echo "FAIL stdio_bytes (HUA_TYPED=$tmode, rc=$rc)"; bad=1; fi
+    "$exe" < /dev/null > "$got" 2>/dev/null; rc=$?
+    { printf 'head= rest=0\n\000\n'; } > "$want"
+    if [ $rc -eq 0 ] && cmp -s "$got" "$want"; then echo "ok   stdio_bytes empty stdin (HUA_TYPED=$tmode)"; else echo "FAIL stdio_bytes empty stdin (HUA_TYPED=$tmode, rc=$rc)"; bad=1; fi
+    rm -f "$exe" "$inp" "$got" "$want"
+done
+# S15 item 5: proc.with_env adds names to the child environment (run, run_args, start), keeps the parent's, chains; a bad name fails the call (HUA_TYPED=0 and 1)
+for tmode in 0 1; do
+    got=$(HUA_TYPED=$tmode HUA_S15_PARENT=parent HUA_S15_OVER=parentover "$ROOT/hua.sh" run "$D/../s15/proc_with_env.hua" 2>&1 | grep -v '^compiled ')
+    want='parent/over/new/
+parent/chained/new/later
+parent/parentover/
+new
+failed: proc: bad environment name'
+    if [ "$got" = "$want" ]; then echo "ok   proc_with_env (HUA_TYPED=$tmode)"; else echo "FAIL proc_with_env (HUA_TYPED=$tmode): $got"; bad=1; fi
+done
 chk deep_recursion "fault[R815]: recursion too deep"
 chk deep_recursion "in entry.down (line 3)"
 # S10 F6: the temporaries of a range bound with `.or` are swept each pass, so the program fits in a small address space (HUA_TYPED=0 and 1).

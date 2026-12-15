@@ -62,7 +62,7 @@ rule with_window(o Options, window Int) Options
     Options(o.alg, o.digits, o.period, window)
 end
 
-// ---- bit helpers, HMAC & constant-time compare ---------------------------------------------------------------
+// ---- constant-time compare & HMAC (core `hash`) ---------------------------------------------------------------
 
 rule _const_eq(a Text, b Text) Bool
     ba = Bytes(a)
@@ -81,49 +81,11 @@ rule _const_eq(a Text, b Text) Bool
     diff == 0
 end
 
-rule _hmac_1(key Bytes, msg Bytes) Bytes
-    k = key
-    if k.len > 64
-        k = hash.sha1_raw(k)
-    end
-    kl = k.to_list
-    while kl.len < 64
-        kl.add(0)
-    end
-    ipad = [Int]()
-    opad = [Int]()
-    each b from kl
-        ipad.add(bits.xor(b, 54))
-        opad.add(bits.xor(b, 92))
-    end
-    inner = hash.sha1_raw(Bytes(ipad).or(Bytes("")).concat(msg))
-    hash.sha1_raw(Bytes(opad).or(Bytes("")).concat(inner))
-end
-
-rule _hmac_512(key Bytes, msg Bytes) Bytes
-    k = key
-    if k.len > 128
-        k = hash.sha512_raw(k)
-    end
-    kl = k.to_list
-    while kl.len < 128
-        kl.add(0)
-    end
-    ipad = [Int]()
-    opad = [Int]()
-    each b from kl
-        ipad.add(bits.xor(b, 54))
-        opad.add(bits.xor(b, 92))
-    end
-    inner = hash.sha512_raw(Bytes(ipad).or(Bytes("")).concat(msg))
-    hash.sha512_raw(Bytes(opad).or(Bytes("")).concat(inner))
-end
-
 rule _hmac(alg Alg, key Bytes, msg Bytes) Bytes
     when alg
-        OtpSha1 => _hmac_1(key, msg)
+        OtpSha1 => hash.hmac_sha1_raw(key, msg)
         OtpSha256 => hash.hmac_sha256_raw(key, msg)
-        OtpSha512 => _hmac_512(key, msg)
+        OtpSha512 => hash.hmac_sha512_raw(key, msg)
     end
 end
 

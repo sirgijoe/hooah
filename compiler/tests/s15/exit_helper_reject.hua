@@ -1,0 +1,8 @@
+// A helper holds no sys, so it cannot end the program: `sys.exit` is only for main (same rule as sys.print).
+rule stop(n Int)
+    sys.exit(n)
+end
+
+rule main(sys)
+    stop(3)
+end

@@ -1,0 +1,40 @@
+// jwt: a header with `alg` "none" in ANY letter case is refused as `alg none` (JwtBadHeader), not as an unknown algorithm.
+// Before S15 only none, None and NONE were caught by name; nOnE was still refused, but as "unsupported JWT algorithm".
+use jwt
+
+rule _bad_header(e jwt.Error) Text
+    when e
+        jwt.JwtBadHeader(w) => w
+        _ => f"other: {jwt.error_text(e)}"
+    end
+end
+
+rule _why(token Text) Text
+    r = jwt.decode_unverified(token)
+    when r
+        Pass(_) => "accepted"
+        Fail(e) => _bad_header(e)
+    end
+end
+
+>> _why("eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ4In0.") == "alg `none` is rejected"
+>> _why("eyJhbGciOiJOb25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ4In0.") == "alg `none` is rejected"
+>> _why("eyJhbGciOiJOT05FIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ4In0.") == "alg `none` is rejected"
+>> _why("eyJhbGciOiJuT25FIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ4In0.") == "alg `none` is rejected"
+>> _why("eyJhbGciOiJub05FIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ4In0.") == "alg `none` is rejected"
+>> _why("eyJhbGciOiJIUzI1NngiLCJ0eXAiOiJKV1QifQ.eyJzdWIiOiJ4In0.") == "unsupported JWT algorithm `HS256x`"
+
+rule _verify_why(token Text) Text
+    o = jwt.Options([jwt.JwtHS256], Absent, Absent, 0, false)
+    r = jwt.verify(token, Bytes("secret"), 1000, o)
+    when r
+        Pass(_) => "accepted"
+        Fail(e) => _bad_header(e)
+    end
+end
+
+>> _verify_why("eyJhbGciOiJuT25FIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ4In0.") == "alg `none` is rejected"
+
+rule main(sys)
+    sys.print("jwt_alg_none_case: run hua test")
+end

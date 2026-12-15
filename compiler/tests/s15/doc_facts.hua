@@ -1,0 +1,87 @@
+// doc_facts.hua: behaviour that existed but FM.md did not say, pinned by examples so FM and the compiler cannot drift apart (S15 item 7).
+// Stable sort, round ties, Text length in characters, clock offsets, sleep on a fake clock, zip on a fake disk, dialogs fakes.
+use time
+use dialogs
+
+data Pick
+    name Text
+    rank Int
+end
+
+rule _order(xs [Pick]) Text
+    out = [Text]()
+    each p from xs
+        out.add(p.name)
+    end
+    out.join("")
+end
+
+rule _picks() [Pick]
+    [Pick("b", 1), Pick("a", 1), Pick("d", 0), Pick("c", 1), Pick("e", 0), Pick("f", 1)]
+end
+
+// sorting is stable: items with an equal key keep the order they had (also with desc)
+>> _order(_picks().sorted(.rank)) == "debacf"
+>> _order(_picks().sorted(.rank, desc)) == "bacfde"
+>> ["b", "a", "B", "A"].sorted == ["A", "B", "a", "b"]
+
+// round and fixed: the tie goes away from zero, judged on the decimal text of the number (1.005 is a tie, not 1.00499...)
+>> 2.5.round(0) == 3.0
+>> (-2.5).round(0) == -3.0
+>> 0.5.round(0) == 1.0
+>> (-0.5).round(0) == -1.0
+>> 1.005.round(2) == 1.01
+>> 2.675.round(2) == 2.68
+>> 1.005.fixed(2) == "1.01"
+>> (-2.5).fixed(0) == "-3"
+
+// Text .len counts characters (Unicode code points), not bytes; Bytes(s).len counts bytes
+>> "hello".len == 5
+>> "héllo".len == 5
+>> Bytes("héllo").len == 6
+>> "日本語".len == 3
+>> Bytes("日本語").len == 9
+>> "".len == 0
+// a letter with a separate combining mark counts as 2 (code points, not what a reader sees as one letter)
+>> "é".len == 2
+>> Bytes("é").len == 3
+
+// clock.sleep(ms) on a fake clock moves it forward at once; offset_min(ms) is minutes EAST of UTC (local = UTC + offset), 0 on a fake
+rule _clock() [Int]
+    c = time.fake_clock(1000)
+    c.sleep(250)
+    c.sleep(-9)
+    [c.now_ms, c.offset_min(0), c.offset_min(1782000000000)]
+end
+
+>> _clock() == [1250, 0, 0]
+
+// zip, zip_list and unzip on a fake disk: zip_list gives "size name" per entry, nothing is replaced
+rule _zip(f fs.Files) [Text] fails fs.Error
+    f.zip("z/a.zip", ["w/a.txt", "w/b.txt"])?
+    names = f.zip_list("z/a.zip")?
+    f.unzip("z/a.zip", "out")?
+    names.add(f.read("out/w/b.txt")?)
+    names.add(Text(f.zip("z/a.zip", ["w/a.txt"]).is_fail))
+    names.add(Text(f.unzip("z/a.zip", "out").is_fail))
+    Pass(names)
+end
+
+>> _zip(fs.fake({"w/a.txt": "hello", "w/b.txt": "world!", "z/": ""})).or([]) == ["5 w/a.txt", "6 w/b.txt", "world!", "true", "true"]
+
+// dialogs: Text? for one pick (Absent = cancelled), [Text] for many, available() says whether any dialog exists
+rule _dialogs() Text
+    d = dialogs.fake({"open": ["a.txt"], "files": ["x", "y"], "save": ["s.txt"], "folder": ["/w"]})
+    one = d.open_file("t", ["txt"]).or("<cancel>")
+    two = d.open_file("t", []).or("<cancel>")
+    many = d.open_files("t", []).join(",")
+    s = d.save_file("t", "n.txt", []).or("<cancel>")
+    fo = d.pick_folder("t").or("<cancel>")
+    f"{one} {two} {many} {s} {fo} {d.available()}"
+end
+
+>> _dialogs() == "a.txt <cancel> x,y s.txt /w true"
+
+rule main(sys)
+    sys.print("doc_facts: run hua test")
+end

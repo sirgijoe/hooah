@@ -1,0 +1,23 @@
+// fm loader: a parameter `path`, a loop variable `hash` and a pattern binder `json` are locals, not the modules of those names
+rule path_len(path Text) Int
+    path.len
+end
+
+rule total(xs [Text]) Int
+    n = 0
+    each hash from xs
+        n += hash.len
+    end
+    n
+end
+
+rule bump(o Int?) Int
+    when o
+        Hold(json) => json + 1
+        Absent => 0
+    end
+end
+
+rule main(sys)
+    sys.print(path_len("a") + total(["b"]) + bump(Hold(1)))
+end

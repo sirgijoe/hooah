@@ -1,0 +1,169 @@
+// hash_sha384_hmac.hua: S14 hash module. hash.sha384, hash.hmac_sha1 / hmac_sha384 / hmac_sha512 (hex Text) and their _raw forms (Bytes).
+// Known answers: NIST FIPS 180-4 for SHA-384, RFC 4231 for HMAC-SHA384 / HMAC-SHA512, RFC 2202 for HMAC-SHA1. Text and Bytes arguments,
+// keys longer than the block, empty key and message. Expected values were produced with an independent implementation (Python hashlib / hmac).
+use hash
+
+rule _repeat(n Int, v Int) Bytes
+    xs = [Int]()
+    each i from 0..n
+        xs.add(v)
+    end
+    Bytes(xs).or(Bytes(""))
+end
+
+rule _range(a Int, b Int) Bytes
+    xs = [Int]()
+    each i from a..b
+        xs.add(i)
+    end
+    Bytes(xs).or(Bytes(""))
+end
+
+rule _hex(b Bytes) Text
+    digits = "0123456789abcdef"
+    out = ""
+    each v from b.to_list
+        out = out + digits[v div 16..v div 16 + 1] + digits[v % 16..v % 16 + 1]
+    end
+    out
+end
+
+// SHA-384, NIST FIPS 180-4 examples
+// abc
+>> hash.sha384("abc") == "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
+>> _hex(hash.sha384_raw("abc")) == "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
+>> hash.sha384(Bytes("abc")) == "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
+// empty
+>> hash.sha384("") == "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b"
+>> _hex(hash.sha384_raw("")) == "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b"
+>> hash.sha384(Bytes("")) == "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b"
+// two-block 448 bit
+>> hash.sha384("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") == "3391fdddfc8dc7393707a65b1b4709397cf8b1d162af05abfe8f450de5f36bc6b0455a8520bc4e6f5fe95b1fe3c8452b"
+>> _hex(hash.sha384_raw("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")) == "3391fdddfc8dc7393707a65b1b4709397cf8b1d162af05abfe8f450de5f36bc6b0455a8520bc4e6f5fe95b1fe3c8452b"
+>> hash.sha384(Bytes("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")) == "3391fdddfc8dc7393707a65b1b4709397cf8b1d162af05abfe8f450de5f36bc6b0455a8520bc4e6f5fe95b1fe3c8452b"
+// 896 bit
+>> hash.sha384("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu") == "09330c33f71147e83d192fc782cd1b4753111b173b3b05d22fa08086e3b0f712fcc7c71a557e2db966c3e9fa91746039"
+>> _hex(hash.sha384_raw("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu")) == "09330c33f71147e83d192fc782cd1b4753111b173b3b05d22fa08086e3b0f712fcc7c71a557e2db966c3e9fa91746039"
+>> hash.sha384(Bytes("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu")) == "09330c33f71147e83d192fc782cd1b4753111b173b3b05d22fa08086e3b0f712fcc7c71a557e2db966c3e9fa91746039"
+// padding boundaries of the 128-byte block (111, 112, 127, 128, 129 bytes of 'a')
+>> hash.sha384(_repeat(111, 97)) == "3c37955051cb5c3026f94d551d5b5e2ac38d572ae4e07172085fed81f8466b8f90dc23a8ffcdea0b8d8e58e8fdacc80a"
+>> _hex(hash.sha384_raw(_repeat(111, 97))) == "3c37955051cb5c3026f94d551d5b5e2ac38d572ae4e07172085fed81f8466b8f90dc23a8ffcdea0b8d8e58e8fdacc80a"
+>> hash.sha384(_repeat(112, 97)) == "187d4e07cb306103c69967bf544d0dfbe9042577599c73c330abc0cb64c61236d5ed565ee19119d8c31779a38f791fcd"
+>> _hex(hash.sha384_raw(_repeat(112, 97))) == "187d4e07cb306103c69967bf544d0dfbe9042577599c73c330abc0cb64c61236d5ed565ee19119d8c31779a38f791fcd"
+>> hash.sha384(_repeat(127, 97)) == "9bd06b1763c2cf7aef40e795dc65bc96d59c41b537f3ad72ebdefd485476b5717c1aeb37c327fe9c1831b12b9efd08ae"
+>> _hex(hash.sha384_raw(_repeat(127, 97))) == "9bd06b1763c2cf7aef40e795dc65bc96d59c41b537f3ad72ebdefd485476b5717c1aeb37c327fe9c1831b12b9efd08ae"
+>> hash.sha384(_repeat(128, 97)) == "edb12730a366098b3b2beac75a3bef1b0969b15c48e2163c23d96994f8d1bef760c7e27f3c464d3829f56c0d53808b0b"
+>> _hex(hash.sha384_raw(_repeat(128, 97))) == "edb12730a366098b3b2beac75a3bef1b0969b15c48e2163c23d96994f8d1bef760c7e27f3c464d3829f56c0d53808b0b"
+>> hash.sha384(_repeat(129, 97)) == "39b6f5a7b0e781dbc419f72e49b30eaac10f2c98c4403bc610da31067fd1b48f324138c8615d2b496d08d73d5e865326"
+>> _hex(hash.sha384_raw(_repeat(129, 97))) == "39b6f5a7b0e781dbc419f72e49b30eaac10f2c98c4403bc610da31067fd1b48f324138c8615d2b496d08d73d5e865326"
+>> hash.sha384(_repeat(300, 97)) == "0541e349b6d06749a852ae0a68db73f98620879de6b5b3743d7fca7dda0f81d83b0ca596f710542ed343f1b4214d508c"
+>> _hex(hash.sha384_raw(_repeat(300, 97))) == "0541e349b6d06749a852ae0a68db73f98620879de6b5b3743d7fca7dda0f81d83b0ca596f710542ed343f1b4214d508c"
+// sha384 is 48 bytes; Text and Bytes give the same digest; sha384 differs from the sha512 prefix
+>> hash.sha384_raw("abc").len == 48
+>> hash.sha384_raw("abc") == hash.sha384_raw(Bytes("abc"))
+>> hash.sha384("abc") != hash.sha512("abc")[0..96]
+// RFC 4231 case 1: key 20 x 0x0b, 'Hi There'
+>> hash.hmac_sha384(_repeat(20, 11), "Hi There") == "afd03944d84895626b0825f4ab46907f15f9dadbe4101ec682aa034c7cebc59cfaea9ea9076ede7f4af152e8b2fa9cb6"
+>> _hex(hash.hmac_sha384_raw(_repeat(20, 11), "Hi There")) == "afd03944d84895626b0825f4ab46907f15f9dadbe4101ec682aa034c7cebc59cfaea9ea9076ede7f4af152e8b2fa9cb6"
+>> hash.hmac_sha384_raw(_repeat(20, 11), "Hi There").len == 48
+>> hash.hmac_sha512(_repeat(20, 11), "Hi There") == "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854"
+>> _hex(hash.hmac_sha512_raw(_repeat(20, 11), "Hi There")) == "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854"
+>> hash.hmac_sha512_raw(_repeat(20, 11), "Hi There").len == 64
+// RFC 4231 case 2: 'Jefe'
+>> hash.hmac_sha384("Jefe", "what do ya want for nothing?") == "af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649"
+>> _hex(hash.hmac_sha384_raw("Jefe", "what do ya want for nothing?")) == "af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649"
+>> hash.hmac_sha384("Jefe", "what do ya want for nothing?") == hash.hmac_sha384(Bytes("Jefe"), Bytes("what do ya want for nothing?"))
+>> hash.hmac_sha512("Jefe", "what do ya want for nothing?") == "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737"
+>> _hex(hash.hmac_sha512_raw("Jefe", "what do ya want for nothing?")) == "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737"
+>> hash.hmac_sha512("Jefe", "what do ya want for nothing?") == hash.hmac_sha512(Bytes("Jefe"), Bytes("what do ya want for nothing?"))
+// RFC 4231 case 3: key 20 x 0xaa, data 50 x 0xdd
+>> hash.hmac_sha384(_repeat(20, 170), _repeat(50, 221)) == "88062608d3e6ad8a0aa2ace014c8a86f0aa635d947ac9febe83ef4e55966144b2a5ab39dc13814b94e3ab6e101a34f27"
+>> _hex(hash.hmac_sha384_raw(_repeat(20, 170), _repeat(50, 221))) == "88062608d3e6ad8a0aa2ace014c8a86f0aa635d947ac9febe83ef4e55966144b2a5ab39dc13814b94e3ab6e101a34f27"
+>> hash.hmac_sha384_raw(_repeat(20, 170), _repeat(50, 221)).len == 48
+>> hash.hmac_sha512(_repeat(20, 170), _repeat(50, 221)) == "fa73b0089d56a284efb0f0756c890be9b1b5dbdd8ee81a3655f83e33b2279d39bf3e848279a722c806b485a47e67c807b946a337bee8942674278859e13292fb"
+>> _hex(hash.hmac_sha512_raw(_repeat(20, 170), _repeat(50, 221))) == "fa73b0089d56a284efb0f0756c890be9b1b5dbdd8ee81a3655f83e33b2279d39bf3e848279a722c806b485a47e67c807b946a337bee8942674278859e13292fb"
+>> hash.hmac_sha512_raw(_repeat(20, 170), _repeat(50, 221)).len == 64
+// RFC 4231 case 4: key 0x01..0x19, data 50 x 0xcd
+>> hash.hmac_sha384(_range(1, 26), _repeat(50, 205)) == "3e8a69b7783c25851933ab6290af6ca77a9981480850009cc5577c6e1f573b4e6801dd23c4a7d679ccf8a386c674cffb"
+>> _hex(hash.hmac_sha384_raw(_range(1, 26), _repeat(50, 205))) == "3e8a69b7783c25851933ab6290af6ca77a9981480850009cc5577c6e1f573b4e6801dd23c4a7d679ccf8a386c674cffb"
+>> hash.hmac_sha384_raw(_range(1, 26), _repeat(50, 205)).len == 48
+>> hash.hmac_sha512(_range(1, 26), _repeat(50, 205)) == "b0ba465637458c6990e5a8c5f61d4af7e576d97ff94b872de76f8050361ee3dba91ca5c11aa25eb4d679275cc5788063a5f19741120c4f2de2adebeb10a298dd"
+>> _hex(hash.hmac_sha512_raw(_range(1, 26), _repeat(50, 205))) == "b0ba465637458c6990e5a8c5f61d4af7e576d97ff94b872de76f8050361ee3dba91ca5c11aa25eb4d679275cc5788063a5f19741120c4f2de2adebeb10a298dd"
+>> hash.hmac_sha512_raw(_range(1, 26), _repeat(50, 205)).len == 64
+// RFC 4231 case 6: key 131 x 0xaa (longer than the block) hashed first
+>> hash.hmac_sha384(_repeat(131, 170), "Test Using Larger Than Block-Size Key - Hash Key First") == "4ece084485813e9088d2c63a041bc5b44f9ef1012a2b588f3cd11f05033ac4c60c2ef6ab4030fe8296248df163f44952"
+>> _hex(hash.hmac_sha384_raw(_repeat(131, 170), "Test Using Larger Than Block-Size Key - Hash Key First")) == "4ece084485813e9088d2c63a041bc5b44f9ef1012a2b588f3cd11f05033ac4c60c2ef6ab4030fe8296248df163f44952"
+>> hash.hmac_sha384_raw(_repeat(131, 170), "Test Using Larger Than Block-Size Key - Hash Key First").len == 48
+>> hash.hmac_sha512(_repeat(131, 170), "Test Using Larger Than Block-Size Key - Hash Key First") == "80b24263c7c1a3ebb71493c1dd7be8b49b46d1f41b4aeec1121b013783f8f3526b56d037e05f2598bd0fd2215d6a1e5295e64f73f63f0aec8b915a985d786598"
+>> _hex(hash.hmac_sha512_raw(_repeat(131, 170), "Test Using Larger Than Block-Size Key - Hash Key First")) == "80b24263c7c1a3ebb71493c1dd7be8b49b46d1f41b4aeec1121b013783f8f3526b56d037e05f2598bd0fd2215d6a1e5295e64f73f63f0aec8b915a985d786598"
+>> hash.hmac_sha512_raw(_repeat(131, 170), "Test Using Larger Than Block-Size Key - Hash Key First").len == 64
+// RFC 4231 case 7: key 131 x 0xaa, long data
+>> hash.hmac_sha384(_repeat(131, 170), "This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.") == "6617178e941f020d351e2f254e8fd32c602420feb0b8fb9adccebb82461e99c5a678cc31e799176d3860e6110c46523e"
+>> _hex(hash.hmac_sha384_raw(_repeat(131, 170), "This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.")) == "6617178e941f020d351e2f254e8fd32c602420feb0b8fb9adccebb82461e99c5a678cc31e799176d3860e6110c46523e"
+>> hash.hmac_sha384_raw(_repeat(131, 170), "This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.").len == 48
+>> hash.hmac_sha512(_repeat(131, 170), "This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.") == "e37b6a775dc87dbaa4dfa9f96e5e3ffddebd71f8867289865df5a32d20cdc944b6022cac3c4982b10d5eeb55c3e4de15134676fb6de0446065c97440fa8c6a58"
+>> _hex(hash.hmac_sha512_raw(_repeat(131, 170), "This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.")) == "e37b6a775dc87dbaa4dfa9f96e5e3ffddebd71f8867289865df5a32d20cdc944b6022cac3c4982b10d5eeb55c3e4de15134676fb6de0446065c97440fa8c6a58"
+>> hash.hmac_sha512_raw(_repeat(131, 170), "This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.").len == 64
+// a key of exactly the block size (128) and one over (129), SHA-384 / SHA-512; 64 and 65 for SHA-1
+>> hash.hmac_sha384(_repeat(128, 170), "msg") == "97666772097583fd750500a68212cc8c2953cb8dd6a516018ff8e1a503e3ce77b0924aa796b5adb6e6b26cf44d039bb5"
+>> hash.hmac_sha512(_repeat(128, 170), "msg") == "6fd9bbde0ab07a5afc63fc967dca1f6fcc53ecd133e812a129f0614a13e0fba40a73c2b176a0be325b3889018bf242b051b569b41571061fa47c7bc0c8802dac"
+>> hash.hmac_sha384(_repeat(129, 170), "msg") == "f74b65d2d02b0c47501d661f19e15c94113c859e09ad7df4365c218241a15afc569b574c4bd59c81a747c60cc6f7f3e1"
+>> hash.hmac_sha512(_repeat(129, 170), "msg") == "629f58fc70ca7170c13de4ef8572a1b82389b27e9ce1c68ebf6bdca93e52d32d91a988d5f154b1b711a6b07897c19a64c4975808e59376dc30d09f0993405410"
+>> hash.hmac_sha1(_repeat(64, 170), "msg") == "41a1b1fb572f5603f059d688da4f3b1d7dd74603"
+>> hash.hmac_sha1(_repeat(65, 170), "msg") == "f71d3ddb7ecfd0233869f2063220d9fc78714230"
+// empty key and message
+>> hash.hmac_sha1("", "") == "fbdb1d1b18aa6c08324b7d64b71fb76370690e1d"
+>> _hex(hash.hmac_sha1_raw("", "")) == "fbdb1d1b18aa6c08324b7d64b71fb76370690e1d"
+>> hash.hmac_sha1("", "abc") == "9b4a918f398d74d3e367970aba3cbe54e4d2b5d9"
+>> hash.hmac_sha1("key", "") == "f42bb0eeb018ebbd4597ae7213711ec60760843f"
+>> hash.hmac_sha1(Bytes(""), Bytes("")) == "fbdb1d1b18aa6c08324b7d64b71fb76370690e1d"
+>> hash.hmac_sha384("", "") == "6c1f2ee938fad2e24bd91298474382ca218c75db3d83e114b3d4367776d14d3551289e75e8209cd4b792302840234adc"
+>> _hex(hash.hmac_sha384_raw("", "")) == "6c1f2ee938fad2e24bd91298474382ca218c75db3d83e114b3d4367776d14d3551289e75e8209cd4b792302840234adc"
+>> hash.hmac_sha384("", "abc") == "948f7c5caa500c31d7d4a0f52f3e3da7e33c8a9fe6ef528b8a9ac3e4adc4e24d908e6f40b737510e82354759dc5e9f06"
+>> hash.hmac_sha384("key", "") == "99f44bb4e73c9d0ef26533596c8d8a32a5f8c10a9b997d30d89a7e35ba1ccf200b985f72431202b891fe350da410e43f"
+>> hash.hmac_sha384(Bytes(""), Bytes("")) == "6c1f2ee938fad2e24bd91298474382ca218c75db3d83e114b3d4367776d14d3551289e75e8209cd4b792302840234adc"
+>> hash.hmac_sha512("", "") == "b936cee86c9f87aa5d3c6f2e84cb5a4239a5fe50480a6ec66b70ab5b1f4ac6730c6c515421b327ec1d69402e53dfb49ad7381eb067b338fd7b0cb22247225d47"
+>> _hex(hash.hmac_sha512_raw("", "")) == "b936cee86c9f87aa5d3c6f2e84cb5a4239a5fe50480a6ec66b70ab5b1f4ac6730c6c515421b327ec1d69402e53dfb49ad7381eb067b338fd7b0cb22247225d47"
+>> hash.hmac_sha512("", "abc") == "29689f6b79a8dd686068c2eeae97fd8769ad3ba65cb5381f838358a8045a358ee3ba1739c689c7805e31734fb6072f87261d1256995370d55725cba00d10bdd0"
+>> hash.hmac_sha512("key", "") == "84fa5aa0279bbc473267d05a53ea03310a987cecc4c1535ff29b6d76b8f1444a728df3aadb89d4a9a6709e1998f373566e8f824a8ca93b1821f0b69bc2a2f65e"
+>> hash.hmac_sha512(Bytes(""), Bytes("")) == "b936cee86c9f87aa5d3c6f2e84cb5a4239a5fe50480a6ec66b70ab5b1f4ac6730c6c515421b327ec1d69402e53dfb49ad7381eb067b338fd7b0cb22247225d47"
+// HMAC-SHA1, RFC 2202 test cases 1..7
+// case 1: key 20 x 0x0b, 'Hi There'
+>> hash.hmac_sha1(_repeat(20, 11), "Hi There") == "b617318655057264e28bc0b6fb378c8ef146be00"
+>> _hex(hash.hmac_sha1_raw(_repeat(20, 11), "Hi There")) == "b617318655057264e28bc0b6fb378c8ef146be00"
+>> hash.hmac_sha1_raw(_repeat(20, 11), "Hi There").len == 20
+// case 2: 'Jefe'
+>> hash.hmac_sha1("Jefe", "what do ya want for nothing?") == "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79"
+>> _hex(hash.hmac_sha1_raw("Jefe", "what do ya want for nothing?")) == "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79"
+>> hash.hmac_sha1("Jefe", "what do ya want for nothing?") == hash.hmac_sha1(Bytes("Jefe"), Bytes("what do ya want for nothing?"))
+// case 3: key 20 x 0xaa, data 50 x 0xdd
+>> hash.hmac_sha1(_repeat(20, 170), _repeat(50, 221)) == "125d7342b9ac11cd91a39af48aa17b4f63f175d3"
+>> _hex(hash.hmac_sha1_raw(_repeat(20, 170), _repeat(50, 221))) == "125d7342b9ac11cd91a39af48aa17b4f63f175d3"
+>> hash.hmac_sha1_raw(_repeat(20, 170), _repeat(50, 221)).len == 20
+// case 4: key 0x01..0x19, data 50 x 0xcd
+>> hash.hmac_sha1(_range(1, 26), _repeat(50, 205)) == "4c9007f4026250c6bc8414f9bf50c86c2d7235da"
+>> _hex(hash.hmac_sha1_raw(_range(1, 26), _repeat(50, 205))) == "4c9007f4026250c6bc8414f9bf50c86c2d7235da"
+>> hash.hmac_sha1_raw(_range(1, 26), _repeat(50, 205)).len == 20
+// case 5: key 20 x 0x0c, 'Test With Truncation'
+>> hash.hmac_sha1(_repeat(20, 12), "Test With Truncation") == "4c1a03424b55e07fe7f27be1d58bb9324a9a5a04"
+>> _hex(hash.hmac_sha1_raw(_repeat(20, 12), "Test With Truncation")) == "4c1a03424b55e07fe7f27be1d58bb9324a9a5a04"
+>> hash.hmac_sha1_raw(_repeat(20, 12), "Test With Truncation").len == 20
+// case 6: key 80 x 0xaa (longer than the block)
+>> hash.hmac_sha1(_repeat(80, 170), "Test Using Larger Than Block-Size Key - Hash Key First") == "aa4ae5e15272d00e95705637ce8a3b55ed402112"
+>> _hex(hash.hmac_sha1_raw(_repeat(80, 170), "Test Using Larger Than Block-Size Key - Hash Key First")) == "aa4ae5e15272d00e95705637ce8a3b55ed402112"
+>> hash.hmac_sha1_raw(_repeat(80, 170), "Test Using Larger Than Block-Size Key - Hash Key First").len == 20
+// case 7: key 80 x 0xaa, long data
+>> hash.hmac_sha1(_repeat(80, 170), "Test Using Larger Than Block-Size Key and Larger Than One Block-Size Data") == "e8e99d0f45237d786d6bbaa7965c7808bbff1a91"
+>> _hex(hash.hmac_sha1_raw(_repeat(80, 170), "Test Using Larger Than Block-Size Key and Larger Than One Block-Size Data")) == "e8e99d0f45237d786d6bbaa7965c7808bbff1a91"
+>> hash.hmac_sha1_raw(_repeat(80, 170), "Test Using Larger Than Block-Size Key and Larger Than One Block-Size Data").len == 20
+// lengths and mixed Text / Bytes arguments
+>> hash.hmac_sha1_raw("k", "m").len == 20
+>> hash.hmac_sha384_raw("k", "m").len == 48
+>> hash.hmac_sha512_raw("k", "m").len == 64
+>> hash.hmac_sha384("k", Bytes("m")) == hash.hmac_sha384(Bytes("k"), "m")
+>> hash.hmac_sha512_raw("k", Bytes("m")) == hash.hmac_sha512_raw(Bytes("k"), "m")
+>> hash.hmac_sha1_raw(Bytes("k"), Bytes("m")) == hash.hmac_sha1_raw("k", "m")
+
+rule main(sys)
+    sys.print("hash sha384 / hmac ok")
+end

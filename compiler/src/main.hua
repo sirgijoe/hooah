@@ -943,25 +943,40 @@ rule _plugin_fm(files fs.Files, local_dir Text, root Text, name Text) Text
     ""
 end
 
-// `hua fm <file>`: FM Core, then the FM volumes the file uses, then the FM files of the plugins it uses.
-rule _fm(file Text, files fs.Files, app_dir Text, env_root Text?, out io.Out) fails Text
+// `hua fm <file>`: FM Core plus only the manual chunks the file needs (see docs/FM.md, `<!-- chunk: name -->`), then the FM files of the plugins it uses.
+// HUA_FM_FULL=1 loads the old way (whole volumes chosen by the old detector); HUA_FM_FULL=all prints the whole manual.
+rule _fm(file Text, files fs.Files, app_dir Text, env_root Text?, full Text?, out io.Out) fails Text
     src = files.read(file).or_err(f"cannot read {file}")?
     docs = path.join(path.parent(app_dir), "docs/FM.md")
     fm = files.read(docs).or_err(f"cannot read {docs}")?
-    needs = devtools.fm_needs(src)
-    out.print(devtools.fm_section(fm, "FM Core"))
-    each v from ["FM Data & Choice", "FM Errors & Options", "FM Containers & Sorting", "FM Capabilities & Stdlib"]
-        if v in needs.volumes
-            out.print("")
-            out.print(devtools.fm_section(fm, v))
+    mode = full.or("")
+    plugin_names = [Text]()
+    if mode == "all"
+        out.print(devtools.fm_all(fm))
+        plugin_names = devtools.fm_pick(src).plugins
+    else if mode != "" and mode != "0"
+        needs = devtools.fm_needs(src)
+        out.print(devtools.fm_section(fm, "FM Core"))
+        each v from ["FM Data & Choice", "FM Errors & Options", "FM Containers & Sorting", "FM Capabilities & Stdlib"]
+            if v in needs.volumes
+                out.print("")
+                out.print(devtools.fm_section(fm, v))
+            end
         end
+        plugin_names = needs.plugins
+    else
+        pick = devtools.fm_pick(src)
+        out.print(devtools.fm_slim(fm, pick.chunks))
+        out.print("")
+        out.print("(Rest of the manual: `HUA_FM_FULL=all hua fm FILE`.)")
+        plugin_names = pick.plugins
     end
     local_dir = path.parent(file)
     if local_dir == ""
         local_dir = "."
     end
     root = plugin_root(env_root, app_dir)
-    each pn from needs.plugins
+    each pn from plugin_names
         body = _plugin_fm(files, local_dir, root, pn)
         if body != ""
             out.print("")
@@ -1088,7 +1103,7 @@ rule main(sys) fails Text
         return _outline(sys.args[1], sys.files, sys.out)
     end
     if sys.args.len == 2 and sys.args[0] == "fm"
-        return _fm(sys.args[1], sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.out)
+        return _fm(sys.args[1], sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.env("HUA_FM_FULL"), sys.out)
     end
     if sys.args.len < 3
         return Fail("usage: main.hua <build|test> <in.hua> <out.c>")

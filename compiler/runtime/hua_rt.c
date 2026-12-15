@@ -258,6 +258,12 @@ HuaVal hua_iter_list(HuaVal v) {
 }
 #define NEED_TEXT(v) do { if ((v).tag != HUA_TEXT || !(v).as.t) hua_tag_fault("Text", (v)); } while (0)
 #define NEED_LIST(v) do { if ((v).tag != HUA_LIST || !(v).as.l) hua_tag_fault("a list", (v)); } while (0)
+/* A map keeps its entries in insertion order in entries[0..top). remove() leaves a tombstone (key flag HUA_TOMB, tag Nothing)
+   and clears the hash slot, so it is O(1); anything that walks entries by position calls MAP_FLAT first, which squeezes the
+   tombstones out (order kept, O(top), once per batch of removals). Lookups, set and remove never need it. */
+#define HUA_TOMB 0x40
+static void map_compact(HuaMap* mp);
+#define MAP_FLAT(mp) do { HuaMap* _mf = (mp); if (_mf && _mf->top != _mf->len) map_compact(_mf); } while (0)
 #define NEED_MAP(v) do { if ((v).tag != HUA_MAP || !(v).as.m) hua_tag_fault("a map", (v)); } while (0)
 #define NEED_BYTES(v) do { if ((v).tag != HUA_BYTES || !(v).as.y) hua_tag_fault("Bytes", (v)); } while (0)
 #define NEED_INT(v) do { if ((v).tag != HUA_INT) hua_tag_fault("Int", (v)); } while (0)
@@ -310,6 +316,7 @@ static HuaVal sh_conv(HuaVal v, const char* t, const char* te) {
         const char* ee = te - 1;
         HuaVal out = hua_set_new();
         if (v.tag == HUA_MAP && v.as.m) {
+            MAP_FLAT(v.as.m);
             for (int64_t i = 0; i < v.as.m->len; i++) set_put(&out, sh_conv(v.as.m->entries[i].key, et, ee));
         } else {
             if (v.tag != HUA_LIST || !v.as.l) hua_tag_fault("a set", v);
@@ -325,6 +332,7 @@ static HuaVal sh_conv(HuaVal v, const char* t, const char* te) {
         while (*vt == ':' || *vt == ' ') vt++;
         const char* ve = te - 1;
         HuaVal out = hua_map_new();
+        MAP_FLAT(v.as.m);
         for (int64_t i = 0; i < v.as.m->len; i++) {
             HuaVal k = sh_conv(v.as.m->entries[i].key, kt, ke);
             hua_map_set(&out, k, sh_conv(v.as.m->entries[i].val, vt, ve));
@@ -429,6 +437,7 @@ HuaVal hua_map_new(void) {
     v.as.m = (HuaMap*)xmalloc(sizeof(HuaMap));
     v.as.m->rc = 1;
     v.as.m->len = 0;
+    v.as.m->top = 0;
     v.as.m->cap = 0;
     v.as.m->entries = NULL;
     v.as.m->buckets = NULL;
@@ -514,7 +523,8 @@ static void map_rehash(HuaMap* mp, int64_t new_bcap) {
     int64_t* nb = (int64_t*)xmalloc((size_t)new_bcap * sizeof(int64_t));
     for (int64_t s = 0; s < new_bcap; s++) nb[s] = -1;
     uint64_t mask = (uint64_t)(new_bcap - 1);
-    for (int64_t i = 0; i < mp->len; i++) {
+    for (int64_t i = 0; i < mp->top; i++) {
+        if (mp->entries[i].key.flags & HUA_TOMB) continue;
         uint64_t slot = hua_val_hash(mp->entries[i].key) & mask;
         while (nb[slot] != -1) slot = (slot + 1) & mask;
         nb[slot] = i;
@@ -523,6 +533,18 @@ static void map_rehash(HuaMap* mp, int64_t new_bcap) {
     mp->buckets = nb;
     mp->bucket_cap = new_bcap;
     mp->used_slots = mp->len;
+}
+
+/* Squeeze the tombstones out of entries[] (insertion order kept) and rebuild the hash slots. O(top). */
+static void map_compact(HuaMap* mp) {
+    int64_t w = 0;
+    for (int64_t r = 0; r < mp->top; r++) {
+        if (mp->entries[r].key.flags & HUA_TOMB) continue;
+        if (w != r) mp->entries[w] = mp->entries[r];
+        w++;
+    }
+    mp->top = w;
+    if (mp->buckets && mp->bucket_cap > 0) map_rehash(mp, mp->bucket_cap);
 }
 
 static int64_t map_find_idx(const HuaMap* mp, HuaVal k) {
@@ -588,6 +610,8 @@ HuaVal hua_list_to_set(HuaVal l) {
 HuaVal hua_set_union(HuaVal a, HuaVal b) {
     NEED_MAP(a); NEED_MAP(b);
     HuaVal out = hua_set_new();
+    MAP_FLAT(a.as.m);
+    MAP_FLAT(b.as.m);
     for (int64_t i = 0; i < a.as.m->len; i++) set_put(&out, a.as.m->entries[i].key);
     for (int64_t i = 0; i < b.as.m->len; i++) set_put(&out, b.as.m->entries[i].key);
     return out;
@@ -596,6 +620,7 @@ HuaVal hua_set_union(HuaVal a, HuaVal b) {
 HuaVal hua_set_intersect(HuaVal a, HuaVal b) {
     NEED_MAP(a); NEED_MAP(b);
     HuaVal out = hua_set_new();
+    MAP_FLAT(a.as.m);
     for (int64_t i = 0; i < a.as.m->len; i++)
         if (map_find_idx(b.as.m, a.as.m->entries[i].key) >= 0) set_put(&out, a.as.m->entries[i].key);
     return out;
@@ -604,6 +629,7 @@ HuaVal hua_set_intersect(HuaVal a, HuaVal b) {
 HuaVal hua_set_minus(HuaVal a, HuaVal b) {
     NEED_MAP(a); NEED_MAP(b);
     HuaVal out = hua_set_new();
+    MAP_FLAT(a.as.m);
     for (int64_t i = 0; i < a.as.m->len; i++)
         if (map_find_idx(b.as.m, a.as.m->entries[i].key) < 0) set_put(&out, a.as.m->entries[i].key);
     return out;
@@ -1006,7 +1032,7 @@ static void drop_one(HuaVal v) {
         case HUA_MAP: {
             HuaMap* m = v.as.m;
             if (m && m->rc > 0 && --m->rc == 0) {
-                for (int64_t i = 0; i < m->len; i++) {
+                for (int64_t i = 0; i < m->top; i++) {   /* a tombstone holds Nothing: dropping it does nothing */
                     hua_drop(m->entries[i].key);
                     hua_drop(m->entries[i].val);
                 }
@@ -1057,9 +1083,11 @@ static void drop_one(HuaVal v) {
                 xfree(c->root_dir);
                 drop_cap_box(c->fake_files);
                 drop_cap_box(c->fake_printed);
+                drop_cap_box(c->fake_written);
                 drop_cap_box(c->fake_replies);
                 drop_cap_box(c->fake_http);
                 drop_cap_box(c->fake_procs);
+                drop_cap_box(c->proc_env);
                 drop_cap_box(c->fake_codes);
                 drop_cap_box(c->fake_env);
                 drop_cap_box(c->fake_jobs);
@@ -1120,6 +1148,7 @@ static void mark_immortal_inner(HuaVal* v) {
             return;
         case HUA_MAP:
             if (v->as.m && v->as.m->rc > 0) {
+                MAP_FLAT(v->as.m);
                 v->as.m->rc = -1;
                 g_immortal_allocs += 1 + (v->as.m->entries ? 1 : 0) + (v->as.m->buckets ? 1 : 0);
                 for (int64_t i = 0; i < v->as.m->len; i++) {
@@ -1162,9 +1191,11 @@ static void mark_immortal_inner(HuaVal* v) {
                 g_immortal_allocs += 1 + (c->root_dir ? 1 : 0);
                 mark_cap_box(c->fake_files);
                 mark_cap_box(c->fake_printed);
+                mark_cap_box(c->fake_written);
                 mark_cap_box(c->fake_replies);
                 mark_cap_box(c->fake_http);
                 mark_cap_box(c->fake_procs);
+                mark_cap_box(c->proc_env);
                 mark_cap_box(c->fake_codes);
                 mark_cap_box(c->fake_env);
                 mark_cap_box(c->fake_jobs);
@@ -1221,9 +1252,11 @@ static void cow_list(HuaVal* l) {
 static void cow_map(HuaVal* m) {
     if (!m || m->tag != HUA_MAP || !m->as.m || m->as.m->rc == 1) return;
     HuaMap* old = m->as.m;
+    MAP_FLAT(old);
     HuaMap* nm = (HuaMap*)xmalloc(sizeof(HuaMap));
     nm->rc = 1;
     nm->len = old->len;
+    nm->top = old->len;
     nm->cap = old->len > 0 ? old->len : 8;
     nm->is_set = old->is_set;
     nm->entries = (HuaMapEntry*)xmalloc((size_t)nm->cap * sizeof(HuaMapEntry));
@@ -1308,6 +1341,7 @@ bool hua_eq(HuaVal a, HuaVal b) {
             return true;
         case HUA_MAP:
             if (a.as.m->len != b.as.m->len) return false;
+            MAP_FLAT(a.as.m);
             for (int64_t i = 0; i < a.as.m->len; i++) {
                 HuaVal key = a.as.m->entries[i].key;
                 HuaVal opt = hua_map_get(b, key);
@@ -1394,6 +1428,7 @@ static void show_val(SB* sb, HuaVal v, bool top_level) {
             break;
         case HUA_MAP:
             sb_str(sb, "{");
+            MAP_FLAT(v.as.m);
             for (int64_t i = 0; i < v.as.m->len; i++) {
                 if (i > 0) sb_str(sb, ", ");
                 show_val(sb, v.as.m->entries[i].key, false);
@@ -2419,15 +2454,16 @@ void hua_map_set(HuaVal* m, HuaVal k, HuaVal v) {
         hua_drop(old);
         return;
     }
-    if (mp->len >= mp->cap) {
+    if (mp->top >= mp->cap) {
         int64_t nc = mp->cap ? mp->cap * 2 : 8;
         mp->entries = (HuaMapEntry*)xrealloc(mp->entries, (size_t)nc * sizeof(HuaMapEntry));
         mp->cap = nc;
     }
-    int64_t new_idx = mp->len;
+    int64_t new_idx = mp->top;
     mp->entries[new_idx].key = hua_own(k);
     mp->entries[new_idx].val = nv;
     mp->len++;
+    mp->top++;
     if (!mp->buckets && mp->len > 4) {
         map_rehash(mp, 16);
     } else if (mp->buckets) {
@@ -2452,6 +2488,7 @@ bool hua_map_contains(HuaVal m, HuaVal k) {
 HuaVal hua_map_keys(HuaVal m) {
     NEED_MAP(m);
     HuaVal list = hua_list_new();
+    MAP_FLAT(m.as.m);
     for (int64_t i = 0; i < m.as.m->len; i++) hua_list_add(&list, m.as.m->entries[i].key);
     return list;
 }
@@ -2459,6 +2496,7 @@ HuaVal hua_map_keys(HuaVal m) {
 HuaVal hua_map_values(HuaVal m) {
     NEED_MAP(m);
     HuaVal list = hua_list_new();
+    MAP_FLAT(m.as.m);
     for (int64_t i = 0; i < m.as.m->len; i++) hua_list_add(&list, m.as.m->entries[i].val);
     return list;
 }
@@ -2569,6 +2607,15 @@ void hua_sys_print(HuaVal v) {
     }
     HuaVal s = hua_to_text(v);
     printf("%s\n", s.as.t);
+}
+
+/* sys.exit(n): the program ends at once with exit code n (0..255, else fault R814). Output already printed is flushed by exit(). */
+void hua_sys_exit(HuaVal code) {
+    int64_t n = code.as.i;
+    if (n < 0 || n > 255) hua_fault("R814", "exit code outside 0..255");
+    fflush(stdout);
+    fflush(stderr);
+    exit((int)n);
 }
 
 void hua_sys_warn(HuaVal v) {
@@ -2780,7 +2827,27 @@ HuaVal hua_sys_random(void) {
 HuaVal hua_io_fake_out(void) {
     HuaVal v = make_cap(CAP_OUT);
     v.as.cap->fake_printed = make_cap_box(hua_list_new());
+    v.as.cap->fake_written = make_cap_box(hua_bytes_n("", 0));
     return v;
+}
+
+/* out.write_bytes(b): the bytes go to standard output exactly as they are (no newline added, no text conversion; Windows
+   standard output is already in binary mode, see hua_sys_init). On a fake, they are kept for out.written. */
+void hua_cap_out_write_bytes(HuaVal cap, HuaVal b) {
+    NEED_BYTES(b);
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_written) {
+        HuaVal joined = hua_bytes_concat(*cap.as.cap->fake_written, b);
+        HuaVal old = *cap.as.cap->fake_written;
+        *cap.as.cap->fake_written = hua_own(joined);
+        hua_drop(old);
+        return;
+    }
+    if (b.as.y->len > 0) fwrite(b.as.y->data, 1, (size_t)b.as.y->len, stdout);
+}
+
+HuaVal hua_cap_written(HuaVal cap) {
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_written) return *cap.as.cap->fake_written;
+    return hua_bytes_n("", 0);
 }
 
 void hua_cap_print(HuaVal cap, HuaVal v) {
@@ -2937,6 +3004,7 @@ static bool ffs_has_children(HuaVal mp, const char* c) {
     if (c[0] == '/' && c[1] == '\0') pre[1] = '\0';
     size_t pl = strlen(pre);
     bool found = false;
+    MAP_FLAT(mp.as.m);
     for (int64_t i = 0; i < mp.as.m->len && !found; i++) {
         const char* k = mp.as.m->entries[i].key.as.t;
         if (k && strncmp(k, pre, pl) == 0 && k[pl] != '\0') found = true;
@@ -2986,6 +3054,7 @@ HuaVal hua_fs_fake(HuaVal files) {
     HuaVal v = make_cap(CAP_FILES);
     HuaVal mp = hua_map_new();
     if (files.tag == HUA_MAP && files.as.m) {
+        MAP_FLAT(files.as.m);
         for (int64_t i = 0; i < files.as.m->len; i++) {
             const char* k = files.as.m->entries[i].key.as.t;
             if (!k) continue;
@@ -3072,6 +3141,7 @@ static HuaVal ffs_list(HuaVal* mpp, const char* full, HuaVal orig) {
     if (c.bad || !ffs_dir(*mpp, c.p)) { xfree(c.p); return ffs_fail_path("fs.NotFound", orig); }
     HuaVal names = hua_list_new();
     HuaVal mp = *mpp;
+    MAP_FLAT(mp.as.m);
     for (int64_t i = 0; i < mp.as.m->len; i++) {
         const char* k = mp.as.m->entries[i].key.as.t;
         if (!k || !k[0]) continue;
@@ -3145,6 +3215,7 @@ static void ffs_rename(HuaVal* mpp, const char* s, const char* d, bool is_dir) {
     char* spre = ffs_marker(s);
     size_t sl = strlen(spre);
     HuaVal keys = hua_list_new();
+    MAP_FLAT((*mpp).as.m);
     for (int64_t i = 0; i < (*mpp).as.m->len; i++) {
         const char* k = (*mpp).as.m->entries[i].key.as.t;
         if (k && strncmp(k, spre, sl) == 0) hua_list_add(&keys, hua_text(k));
@@ -3877,6 +3948,25 @@ int64_t hua_clock_now_ms(HuaVal cap) {
     return (int64_t)time(NULL) * 1000LL;
 }
 
+/* clock.mono_ms(): milliseconds on a clock that only moves forward (never set back by a clock change); the zero point is
+   unspecified, so only differences mean something. A fake clock answers its own time (it moves with clock.sleep). */
+int64_t hua_clock_mono_ms(HuaVal cap) {
+    if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) return cap.as.cap->fake_ms;
+#ifdef _WIN32
+    LARGE_INTEGER freq, cnt;
+    if (QueryPerformanceFrequency(&freq) && freq.QuadPart > 0 && QueryPerformanceCounter(&cnt)) {
+        int64_t whole = (int64_t)(cnt.QuadPart / freq.QuadPart);
+        int64_t rest = (int64_t)(cnt.QuadPart % freq.QuadPart);
+        return whole * 1000LL + (rest * 1000LL) / (int64_t)freq.QuadPart;
+    }
+    return (int64_t)GetTickCount64();
+#else
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000L);
+    return hua_clock_now_ms(hua_nothing());
+#endif
+}
+
 /* clock.sleep(ms): a real clock waits (console and Joe programs only, never inside a window loop); a fake clock
    moves its time forward and returns at once. Negative values count as 0. */
 void hua_clock_sleep(HuaVal cap, int64_t ms) {
@@ -4073,6 +4163,7 @@ static void emit_json_val(SB* sb, HuaVal v) {
             sb_str(sb, "]");
             break;
         case HUA_MAP:
+            if (v.as.m) MAP_FLAT(v.as.m);
             if (v.as.m && v.as.m->is_set) {   /* a set is a JSON array of its items */
                 sb_str(sb, "[");
                 for (int64_t i = 0; i < v.as.m->len; i++) {
@@ -4138,6 +4229,7 @@ static void emit_json_pretty_val(SB* sb, HuaVal v, int depth) {
             sb_str(sb, "]");
             break;
         case HUA_MAP:
+            if (v.as.m) MAP_FLAT(v.as.m);
             if (v.as.m && v.as.m->is_set) {
                 if (v.as.m->len == 0) { sb_str(sb, "[]"); break; }
                 sb_str(sb, "[\n");
@@ -4609,28 +4701,49 @@ HuaVal hua_text_pad_start(HuaVal t, int64_t width, HuaVal fill) {
     return out;
 }
 
+/* remove: O(1). The entry becomes a tombstone (the slot of the hash table is cleared, order of the others is untouched);
+   the tombstones are squeezed out when something walks the entries (MAP_FLAT) or when they outnumber the live ones. A map
+   still small enough to have no hash table shifts its few entries down instead. */
 HuaVal hua_map_remove(HuaVal* m, HuaVal k) {
     if (!m || m->tag != HUA_MAP || !m->as.m) return hua_absent();
     cow_map(m);
     HuaMap* mp = m->as.m;
-    int64_t i = map_find_idx(mp, k);
-    if (i >= 0) {
+    if (!mp->buckets || mp->bucket_cap <= 0) {
+        int64_t i = map_find_idx(mp, k);
+        if (i < 0) return hua_absent();
         HuaVal oldk = mp->entries[i].key;
         HuaVal oldv = mp->entries[i].val;
-        for (int64_t j = i; j + 1 < mp->len; j++) mp->entries[j] = mp->entries[j + 1];
+        for (int64_t j = i; j + 1 < mp->top; j++) mp->entries[j] = mp->entries[j + 1];
         mp->len--;
-        if (mp->buckets) {
-            for (int64_t s = 0; s < mp->bucket_cap; s++) {
-                if (mp->buckets[s] == i) mp->buckets[s] = -2;
-                else if (mp->buckets[s] > i) mp->buckets[s]--;
-            }
-        }
+        mp->top--;
         HuaVal res = hua_hold(oldv);
         hua_drop(oldk);
         hua_drop(oldv);
         return res;
     }
-    return hua_absent();
+    uint64_t mask = (uint64_t)(mp->bucket_cap - 1);
+    uint64_t slot = hua_val_hash(k) & mask;
+    int64_t i = -1;
+    for (;;) {
+        int64_t idx = mp->buckets[slot];
+        if (idx == -1) return hua_absent();
+        if (idx >= 0 && hua_eq(mp->entries[idx].key, k)) { i = idx; break; }
+        slot = (slot + 1) & mask;
+    }
+    HuaVal oldk = mp->entries[i].key;
+    HuaVal oldv = mp->entries[i].val;
+    mp->buckets[slot] = -2;
+    HuaVal tomb = {0};
+    tomb.tag = HUA_NOTHING;
+    tomb.flags = HUA_TOMB;
+    mp->entries[i].key = tomb;
+    mp->entries[i].val = hua_nothing();
+    mp->len--;
+    HuaVal res = hua_hold(oldv);
+    hua_drop(oldk);
+    hua_drop(oldv);
+    if (mp->top - mp->len > 16 && mp->top - mp->len > mp->len) map_compact(mp);
+    return res;
 }
 
 HuaVal hua_rand_shuffled(HuaVal cap, HuaVal list) {
@@ -5213,6 +5326,7 @@ static HuaVal shape_choice(Shape* sh, HuaVal v, Tk ty, const char* key, const ch
     bool has_body = false;
     if (v.tag == HUA_TEXT && v.as.t) want = v.as.t;
     else if (v.tag == HUA_MAP && v.as.m && v.as.m->len == 1) {
+        MAP_FLAT(v.as.m);
         HuaVal k = v.as.m->entries[0].key;
         want = k.tag == HUA_TEXT ? k.as.t : NULL;
         body = v.as.m->entries[0].val; has_body = true;
@@ -5333,6 +5447,7 @@ static HuaVal shape_val(Shape* sh, HuaVal v, Tk ty, const char* scope) {
         bool int_keys = tk_is(kt, "Int");
         if (!int_keys && !tk_is(kt, "Text")) { tn = shape_dup_n(ty.p, ty.n); shape_fail(sh, "unsupported map key type in %s (use Text or Int)", tn); xfree(tn); return hua_nothing(); }
         HuaVal out = hua_map_new();
+        MAP_FLAT(v.as.m);
         for (int64_t i = 0; i < v.as.m->len; i++) {
             HuaVal k = v.as.m->entries[i].key;
             const char* ks = k.tag == HUA_TEXT && k.as.t ? k.as.t : "";
@@ -8848,6 +8963,27 @@ HuaVal hua_sys_read_line(void) {
     return hua_hold(out);
 }
 
+/* sys.stdin_bytes(): everything left on standard input up to the end, as Bytes (empty Bytes when nothing is left). It reads
+   through the same stdin stream as sys.read_line, so the two can be mixed (read_line first, then the rest as bytes).
+   Windows stdin is already in binary mode (hua_sys_init): no newline change, Ctrl-Z is not the end. */
+HuaVal hua_sys_stdin_bytes(void) {
+    size_t cap = 65536, len = 0;
+    unsigned char* buf = (unsigned char*)xmalloc(cap);
+    for (;;) {
+        if (len == cap) {
+            if (cap > (size_t)INT64_MAX / 4) { xfree(buf); hua_fault("R809", "input too long"); }
+            cap *= 2;
+            buf = (unsigned char*)xrealloc(buf, cap);
+        }
+        size_t got = fread(buf + len, 1, cap - len, stdin);
+        if (got == 0) break;
+        len += got;
+    }
+    HuaVal r = hua_bytes_n(buf, len);
+    xfree(buf);
+    return r;
+}
+
 /* ---------------------------------------------------------------- proc */
 
 /* proc.Result(code, stdout, ok, stdout_bytes): `stdout` is the output as Text up to its first NUL byte, `stdout_bytes` is every byte */
@@ -8890,6 +9026,145 @@ static int64_t proc_fake_code(HuaVal cap, HuaVal key) {
     return (o.as.opt.has && o.as.opt.inner->tag == HUA_INT) ? o.as.opt.inner->as.i : 0;
 }
 
+/* ---- proc.Runner.with_env({name: value}): a narrowed runner whose children get the parent's environment plus these names.
+   Overrides pile up (r.with_env(a).with_env(b) has both, the later one wins). A fake runner keeps its routes and records the
+   names (runner.env), nothing is launched. A name that is empty or holds "=" makes every call on that runner fail
+   (run / run_args: Fail("proc: bad environment name"), start / start_rw: id 0). */
+HuaVal hua_proc_with_env(HuaVal cap, HuaVal over) {
+    HuaVal v = make_cap(CAP_PROC);
+    if (cap.tag == HUA_CAP) {
+        HuaCap* c = cap.as.cap;
+        if (c->fake_procs) { HuaBox* bx = (HuaBox*)c->fake_procs; if (bx->rc > 0) bx->rc++; v.as.cap->fake_procs = c->fake_procs; }
+        if (c->fake_codes) { HuaBox* bx = (HuaBox*)c->fake_codes; if (bx->rc > 0) bx->rc++; v.as.cap->fake_codes = c->fake_codes; }
+    }
+    HuaVal merged = hua_map_new();
+    if (cap.tag == HUA_CAP && cap.as.cap->proc_env) {
+        HuaVal ks = hua_map_keys(*cap.as.cap->proc_env);
+        for (int64_t i = 0; i < ks.as.l->len; i++) {
+            HuaVal o = hua_map_get(*cap.as.cap->proc_env, ks.as.l->items[i]);
+            hua_map_set(&merged, ks.as.l->items[i], *o.as.opt.inner);
+        }
+    }
+    if (over.tag == HUA_MAP) {
+        HuaVal ks = hua_map_keys(over);
+        for (int64_t i = 0; i < ks.as.l->len; i++) {
+            HuaVal o = hua_map_get(over, ks.as.l->items[i]);
+            hua_map_set(&merged, ks.as.l->items[i], *o.as.opt.inner);
+        }
+    }
+    v.as.cap->proc_env = make_cap_box(merged);
+    return v;
+}
+
+/* runner.env -> {Text: Text}: the names this runner adds to its children's environment (empty for a plain runner) */
+HuaVal hua_proc_env(HuaVal cap) {
+    if (cap.tag == HUA_CAP && cap.as.cap->proc_env) return hua_clone(*cap.as.cap->proc_env);
+    return hua_map_new();
+}
+
+static bool proc_has_env(HuaVal cap) {
+    return cap.tag == HUA_CAP && cap.as.cap->proc_env && cap.as.cap->proc_env->as.m->len > 0;
+}
+
+static bool proc_env_bad(HuaVal cap) {
+    if (!proc_has_env(cap)) return false;
+    HuaVal ks = hua_map_keys(*cap.as.cap->proc_env);
+    for (int64_t i = 0; i < ks.as.l->len; i++) {
+        HuaVal k = ks.as.l->items[i];
+        if (k.tag != HUA_TEXT || !k.as.t[0] || strchr(k.as.t, '=')) return true;
+        HuaVal o = hua_map_get(*cap.as.cap->proc_env, k);
+        if (o.as.opt.inner->tag != HUA_TEXT) return true;
+    }
+    return false;
+}
+
+#ifdef _WIN32
+static wchar_t* proc_wide(const char* s);
+/* the environment block for CreateProcessW (UTF-16, sorted by name, double NUL); NULL when the runner adds nothing */
+static int proc_env_cmp(const void* a, const void* b) { return _wcsicmp(*(wchar_t* const*)a, *(wchar_t* const*)b); }
+static wchar_t* proc_env_block(HuaVal cap) {
+    if (!proc_has_env(cap)) return NULL;
+    HuaVal ks = hua_map_keys(*cap.as.cap->proc_env);
+    size_t cnt = 0, capn = 64;
+    wchar_t** ent = (wchar_t**)xmalloc(capn * sizeof(wchar_t*));
+    LPWCH env = GetEnvironmentStringsW();
+    for (LPWCH p = env; p && *p; p += wcslen(p) + 1) {
+        const wchar_t* eq = wcschr(p[0] == L'=' ? p + 1 : p, L'=');
+        size_t nl = eq ? (size_t)(eq - p) : wcslen(p);
+        bool replaced = false;
+        for (int64_t i = 0; i < ks.as.l->len && !replaced; i++) {
+            wchar_t* wk = proc_wide(ks.as.l->items[i].as.t);
+            if (wcslen(wk) == nl && _wcsnicmp(wk, p, nl) == 0) replaced = true;
+            xfree(wk);
+        }
+        if (replaced) continue;
+        if (cnt == capn) { capn *= 2; ent = (wchar_t**)xrealloc(ent, capn * sizeof(wchar_t*)); }
+        size_t l = wcslen(p) + 1;
+        ent[cnt] = (wchar_t*)xmalloc(l * sizeof(wchar_t));
+        memcpy(ent[cnt], p, l * sizeof(wchar_t));
+        cnt++;
+    }
+    if (env) FreeEnvironmentStringsW(env);
+    for (int64_t i = 0; i < ks.as.l->len; i++) {
+        HuaVal o = hua_map_get(*cap.as.cap->proc_env, ks.as.l->items[i]);
+        SB kv = {0};
+        sb_str(&kv, ks.as.l->items[i].as.t);
+        sb_append(&kv, "=", 1);
+        sb_str(&kv, o.as.opt.inner->as.t);
+        if (cnt == capn) { capn *= 2; ent = (wchar_t**)xrealloc(ent, capn * sizeof(wchar_t*)); }
+        ent[cnt++] = proc_wide(kv.buf ? kv.buf : "");
+        xfree(kv.buf);
+    }
+    qsort(ent, cnt, sizeof(wchar_t*), proc_env_cmp);
+    size_t total = 1;
+    for (size_t i = 0; i < cnt; i++) total += wcslen(ent[i]) + 1;
+    wchar_t* blk = (wchar_t*)xmalloc(total * sizeof(wchar_t));
+    size_t at = 0;
+    for (size_t i = 0; i < cnt; i++) { size_t l = wcslen(ent[i]) + 1; memcpy(blk + at, ent[i], l * sizeof(wchar_t)); at += l; xfree(ent[i]); }
+    blk[at] = 0;
+    xfree(ent);
+    return blk;
+}
+#else
+extern char** environ;
+/* a new environment array for the child (the parent's entries minus the overridden names, plus NAME=value); NULL when the runner
+   adds nothing. Free with proc_envp_free in the parent; the child sets `environ` to it just before exec (no setenv after fork). */
+static char** proc_envp(HuaVal cap) {
+    if (!proc_has_env(cap)) return NULL;
+    HuaVal ks = hua_map_keys(*cap.as.cap->proc_env);
+    size_t n = 0;
+    for (char** e = environ; e && *e; e++) n++;
+    char** out = (char**)xmalloc((n + (size_t)ks.as.l->len + 1) * sizeof(char*));
+    size_t k = 0;
+    for (char** e = environ; e && *e; e++) {
+        const char* eq = strchr(*e, '=');
+        size_t nl = eq ? (size_t)(eq - *e) : strlen(*e);
+        bool replaced = false;
+        for (int64_t i = 0; i < ks.as.l->len && !replaced; i++) {
+            const char* kn = ks.as.l->items[i].as.t;
+            if (strlen(kn) == nl && strncmp(kn, *e, nl) == 0) replaced = true;
+        }
+        if (!replaced) out[k++] = xstrdup(*e);
+    }
+    for (int64_t i = 0; i < ks.as.l->len; i++) {
+        HuaVal o = hua_map_get(*cap.as.cap->proc_env, ks.as.l->items[i]);
+        SB kv = {0};
+        sb_str(&kv, ks.as.l->items[i].as.t);
+        sb_append(&kv, "=", 1);
+        sb_str(&kv, o.as.opt.inner->as.t);
+        out[k++] = xstrdup(kv.buf ? kv.buf : "");
+        xfree(kv.buf);
+    }
+    out[k] = NULL;
+    return out;
+}
+static void proc_envp_free(char** envp) {
+    if (!envp) return;
+    for (char** e = envp; *e; e++) xfree(*e);
+    xfree(envp);
+}
+#endif
+
 HuaVal hua_proc_run(HuaVal cap, HuaVal cmd) {
     const char* cstr = (cmd.tag == HUA_TEXT && cmd.as.t) ? cmd.as.t : "";
     if (cap.tag == HUA_CAP && cap.as.cap->fake_procs) {
@@ -8900,13 +9175,56 @@ HuaVal hua_proc_run(HuaVal cap, HuaVal cmd) {
         return hua_fail(hua_text("proc: no fake command matched"));
     }
     if (!cstr[0]) return hua_fail(hua_text("proc: empty command"));
+    if (proc_env_bad(cap)) return hua_fail(hua_text("proc: bad environment name"));
 #ifdef _WIN32
     /* the command is UTF-8 in Hooah: hand it to the shell wide, or a non-ASCII path in it would be read in the ANSI code page */
     wchar_t* wcmd = fs_wide(cstr);
+    /* with_env: _wpopen cannot take an environment, so the names are set in this process around the call and put back (UNTESTED-WIN) */
+    int64_t nov = 0;
+    wchar_t** ovn = NULL; wchar_t** ovold = NULL;
+    if (proc_has_env(cap)) {
+        HuaVal ks = hua_map_keys(*cap.as.cap->proc_env);
+        nov = ks.as.l->len;
+        ovn = (wchar_t**)xmalloc((size_t)nov * sizeof(wchar_t*));
+        ovold = (wchar_t**)xmalloc((size_t)nov * sizeof(wchar_t*));
+        for (int64_t i = 0; i < nov; i++) {
+            HuaVal o = hua_map_get(*cap.as.cap->proc_env, ks.as.l->items[i]);
+            ovn[i] = proc_wide(ks.as.l->items[i].as.t);
+            DWORD need = GetEnvironmentVariableW(ovn[i], NULL, 0);
+            ovold[i] = NULL;
+            if (need > 0) { ovold[i] = (wchar_t*)xmalloc((size_t)need * sizeof(wchar_t)); GetEnvironmentVariableW(ovn[i], ovold[i], need); }
+            wchar_t* wv = proc_wide(o.as.opt.inner->as.t);
+            SetEnvironmentVariableW(ovn[i], wv);
+            xfree(wv);
+        }
+    }
     FILE* fp = _wpopen(wcmd, L"rb");
+    for (int64_t i = 0; i < nov; i++) { SetEnvironmentVariableW(ovn[i], ovold[i]); xfree(ovn[i]); xfree(ovold[i]); }
+    xfree(ovn); xfree(ovold);
     xfree(wcmd);
 #else
-    FILE* fp = popen(cstr, "r");
+    FILE* fp = NULL;
+    int shell_pid = -1;
+    char** shenv = proc_envp(cap);
+    if (shenv) {   /* with_env: run the shell ourselves so the child gets the new environment (popen would pass ours) */
+        int spf[2];
+        if (pipe(spf) == 0) {
+            pid_t sp = fork();
+            if (sp == 0) {
+                dup2(spf[1], 1);
+                close(spf[0]); close(spf[1]);
+                environ = shenv;
+                execl("/bin/sh", "sh", "-c", cstr, (char*)NULL);
+                _exit(127);
+            }
+            close(spf[1]);
+            if (sp < 0) close(spf[0]);
+            else { fp = fdopen(spf[0], "r"); shell_pid = (int)sp; }
+        }
+        proc_envp_free(shenv);
+    } else {
+        fp = popen(cstr, "r");
+    }
 #endif
     if (!fp) return hua_fail(hua_text("proc: failed to start command"));
     SB sb = {0};
@@ -8918,7 +9236,9 @@ HuaVal hua_proc_run(HuaVal cap, HuaVal cmd) {
 #ifdef _WIN32
     int rc = _pclose(fp);
 #else
-    int st = pclose(fp);
+    int st = 0;
+    if (shell_pid >= 0) { fclose(fp); while (waitpid((pid_t)shell_pid, &st, 0) < 0 && errno == EINTR) {} }
+    else st = pclose(fp);
     int rc = WIFEXITED(st) ? WEXITSTATUS(st) : st;
 #endif
     HuaVal out = hua_pass(make_proc_result_n((int64_t)rc, sb.buf ? sb.buf : "", sb.len));
@@ -8994,6 +9314,7 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
         HuaVal a = args.as.l->items[i];
         if (a.tag != HUA_TEXT) return hua_fail(hua_text("proc: every argument must be Text"));
     }
+    if (proc_env_bad(cap)) return hua_fail(hua_text("proc: bad environment name"));
     SB sb = {0};
     bool timed_out = false, capped = false;
     int64_t rc = 0;
@@ -9021,8 +9342,10 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
     si.hStdError = wr;
     PROCESS_INFORMATION pi;
     memset(&pi, 0, sizeof(pi));
-    BOOL ok = CreateProcessW(NULL, wcl, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, NULL, NULL, &si, &pi);
+    wchar_t* wenv = proc_env_block(cap);
+    BOOL ok = CreateProcessW(NULL, wcl, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | (wenv ? CREATE_UNICODE_ENVIRONMENT : 0), wenv, NULL, &si, &pi);
     xfree(wcl);
+    xfree(wenv);
     CloseHandle(wr);
     if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
     if (!ok) { CloseHandle(rd); return hua_fail(hua_text("proc: failed to start program")); }
@@ -9074,8 +9397,9 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
     argv[0] = (char*)ex;
     for (int64_t i = 0; i < n; i++) argv[i + 1] = (char*)args.as.l->items[i].as.t;
     argv[n + 1] = NULL;
+    char** envp = proc_envp(cap);
     pid_t pid = fork();
-    if (pid < 0) { close(pfd[0]); close(pfd[1]); xfree(argv); return hua_fail(hua_text("proc: failed to start program")); }
+    if (pid < 0) { close(pfd[0]); close(pfd[1]); xfree(argv); proc_envp_free(envp); return hua_fail(hua_text("proc: failed to start program")); }
     if (pid == 0) {
         setpgid(0, 0);
         int dn = open("/dev/null", O_RDONLY);
@@ -9083,12 +9407,14 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
         dup2(pfd[1], 1);
         dup2(pfd[1], 2);
         close(pfd[0]); close(pfd[1]);
+        if (envp) environ = envp;
         execvp(ex, argv);
         _exit(127);
     }
     setpgid(pid, pid);
     close(pfd[1]);
     xfree(argv);
+    proc_envp_free(envp);
     struct timespec ts0;
     clock_gettime(CLOCK_MONOTONIC, &ts0);
     for (;;) {
@@ -9283,6 +9609,7 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
     int64_t n = (args.tag == HUA_LIST && args.as.l) ? args.as.l->len : 0;
     if (!ex[0]) return hua_int(0);
     for (int64_t i = 0; i < n; i++) if (args.as.l->items[i].tag != HUA_TEXT) return hua_int(0);
+    if (proc_env_bad(cap)) return hua_int(0);
     int slot = -1;
     for (int i = 0; i < PS_SLOTS; i++) if (!g_ps[i].used) { slot = i; break; }
     if (slot < 0) return hua_int(0);
@@ -9339,8 +9666,9 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
     si.hStdOutput = wr; si.hStdError = wr;
     PROCESS_INFORMATION pi;
     memset(&pi, 0, sizeof(pi));
-    BOOL ok = CreateProcessW(NULL, wcl, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, NULL, wcwd, &si, &pi);
-    xfree(wcl); xfree(wcwd);
+    wchar_t* wenv = proc_env_block(cap);
+    BOOL ok = CreateProcessW(NULL, wcl, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | (wenv ? CREATE_UNICODE_ENVIRONMENT : 0), wenv, wcwd, &si, &pi);
+    xfree(wcl); xfree(wcwd); xfree(wenv);
     CloseHandle(wr);
     if (rw) CloseHandle(in_rd);
     if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
@@ -9368,8 +9696,9 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
     if (rw && pipe(ifd) != 0) { close(pfd[0]); close(pfd[1]); close(efd[0]); close(efd[1]); xfree(av); return hua_int(0); }
     fcntl(efd[1], F_SETFD, FD_CLOEXEC);
     if (rw) { signal(SIGPIPE, SIG_IGN); fcntl(ifd[1], F_SETFD, FD_CLOEXEC); }
+    char** envp = proc_envp(cap);
     pid_t pid = fork();
-    if (pid < 0) { close(pfd[0]); close(pfd[1]); close(efd[0]); close(efd[1]); if (rw) { close(ifd[0]); close(ifd[1]); } xfree(av); return hua_int(0); }
+    if (pid < 0) { close(pfd[0]); close(pfd[1]); close(efd[0]); close(efd[1]); if (rw) { close(ifd[0]); close(ifd[1]); } xfree(av); proc_envp_free(envp); return hua_int(0); }
     if (pid == 0) {
         setpgid(0, 0);
         if (rw) { dup2(ifd[0], 0); close(ifd[0]); close(ifd[1]); }
@@ -9380,11 +9709,13 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
         dup2(pfd[1], 1); dup2(pfd[1], 2);
         close(pfd[0]); close(pfd[1]); close(efd[0]);
         if (wd[0] && chdir(wd) != 0) { char c = 1; if (write(efd[1], &c, 1) < 0) {} _exit(127); }
+        if (envp) environ = envp;
         execvp(ex, av);
         { char c = 1; if (write(efd[1], &c, 1) < 0) {} }
         _exit(127);
     }
     xfree(av);
+    proc_envp_free(envp);
     close(pfd[1]); close(efd[1]);
     if (rw) close(ifd[0]);
     char c;
@@ -10749,9 +11080,15 @@ static const uint64_t H512K[80] = {
 0xca273eceea26619cULL,0xd186b8c721c0c207ULL,0xeada7dd6cde0eb1eULL,0xf57d4f7fee6ed178ULL,0x06f067aa72176fbaULL,0x0a637dc5a2c898a6ULL,0x113f9804bef90daeULL,0x1b710b35131c471bULL,
 0x28db77f523047d84ULL,0x32caab7b40c72493ULL,0x3c9ebe0a15c9bebcULL,0x431d67c49c100d4cULL,0x4cc5d4becb3e42b6ULL,0x597f299cfc657e2aULL,0x5fcb6fab3ad6faecULL,0x6c44198c4a475817ULL };
 
-static void h_sha512(const uint8_t* m, size_t n, uint8_t out[64]) {
-    uint64_t h[8] = { 0x6a09e667f3bcc908ULL,0xbb67ae8584caa73bULL,0x3c6ef372fe94f82bULL,0xa54ff53a5f1d36f1ULL,
-                      0x510e527fade682d1ULL,0x9b05688c2b3e6c1fULL,0x1f83d9abfb41bd6bULL,0x5be0cd19137e2179ULL };
+static const uint64_t H512IV[8] = { 0x6a09e667f3bcc908ULL,0xbb67ae8584caa73bULL,0x3c6ef372fe94f82bULL,0xa54ff53a5f1d36f1ULL,
+                                    0x510e527fade682d1ULL,0x9b05688c2b3e6c1fULL,0x1f83d9abfb41bd6bULL,0x5be0cd19137e2179ULL };
+static const uint64_t H384IV[8] = { 0xcbbb9d5dc1059ed8ULL,0x629a292a367cd507ULL,0x9159015a3070dd17ULL,0x152fecd8f70e5939ULL,
+                                    0x67332667ffc00b31ULL,0x8eb44a8768581511ULL,0xdb0c2e0d64f98fa7ULL,0x47b5481dbefa4fa4ULL };
+
+/* SHA-512 compression with the given initial value; writes the full 64 bytes (SHA-384 keeps the first 48). */
+static void h_sha512_iv(const uint64_t* iv, const uint8_t* m, size_t n, uint8_t out[64]) {
+    uint64_t h[8];
+    memcpy(h, iv, sizeof(h));
     size_t tn; uint8_t* p = h_pad(m, n, 128, 16, &tn);
     for (size_t off = 0; off < tn; off += 128) {
         uint64_t w[80];
@@ -10780,6 +11117,8 @@ static void h_sha512(const uint8_t* m, size_t n, uint8_t out[64]) {
     xfree(p);
     for (int i = 0; i < 8; i++) for (int j = 0; j < 8; j++) out[8*i + j] = (uint8_t)(h[i] >> (56 - 8*j));
 }
+static void h_sha512(const uint8_t* m, size_t n, uint8_t out[64]) { h_sha512_iv(H512IV, m, n, out); }
+static void h_sha384(const uint8_t* m, size_t n, uint8_t out[48]) { uint8_t d[64]; h_sha512_iv(H384IV, m, n, d); memcpy(out, d, 48); }
 
 static HuaVal h_digest(HuaVal txt, int which) {
     const char* s = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
@@ -10787,6 +11126,7 @@ static HuaVal h_digest(HuaVal txt, int which) {
     if (txt.tag == HUA_BYTES && txt.as.y) { s = (const char*)txt.as.y->data; n = (size_t)txt.as.y->len; }
     uint8_t d[64]; size_t dn;
     if (which == 1) { h_sha1((const uint8_t*)s, n, d); dn = 20; }
+    else if (which == 384) { h_sha384((const uint8_t*)s, n, d); dn = 48; }
     else if (which == 256) { h_sha256((const uint8_t*)s, n, d); dn = 32; }
     else { h_sha512((const uint8_t*)s, n, d); dn = 64; }
     SB sb = {0};
@@ -10797,6 +11137,7 @@ static HuaVal h_digest(HuaVal txt, int which) {
 }
 HuaVal hua_hash_sha1(HuaVal txt) { return h_digest(txt, 1); }
 HuaVal hua_hash_sha256(HuaVal txt) { return h_digest(txt, 256); }
+HuaVal hua_hash_sha384(HuaVal txt) { return h_digest(txt, 384); }
 HuaVal hua_hash_sha512(HuaVal txt) { return h_digest(txt, 512); }
 
 /* The raw digest (Bytes) and HMAC-SHA256 (RFC 2104). Text and Bytes arguments are read as their bytes. */
@@ -10816,28 +11157,66 @@ HuaVal hua_hash_sha256_raw(HuaVal txt) {
     h_arg(txt, &p, &n); h_sha256(p, n, d);
     return hua_bytes_n(d, 32);
 }
+HuaVal hua_hash_sha384_raw(HuaVal txt) {
+    const uint8_t* p; size_t n; uint8_t d[48];
+    h_arg(txt, &p, &n); h_sha384(p, n, d);
+    return hua_bytes_n(d, 48);
+}
 HuaVal hua_hash_sha512_raw(HuaVal txt) {
     const uint8_t* p; size_t n; uint8_t d[64];
     h_arg(txt, &p, &n); h_sha512(p, n, d);
     return hua_bytes_n(d, 64);
 }
 
-static void h_hmac_sha256(const uint8_t* key, size_t kn, const uint8_t* msg, size_t mn, uint8_t out[32]) {
-    uint8_t k[64];
-    memset(k, 0, sizeof(k));
-    if (kn > 64) h_sha256(key, kn, k);
-    else if (kn) memcpy(k, key, kn);
-    uint8_t* buf = (uint8_t*)xmalloc(64 + mn + 1);
-    for (int i = 0; i < 64; i++) buf[i] = k[i] ^ 0x36;
-    if (mn) memcpy(buf + 64, msg, mn);
-    uint8_t inner[32];
-    h_sha256(buf, 64 + mn, inner);
-    xfree(buf);
-    uint8_t ob[96];
-    for (int i = 0; i < 64; i++) ob[i] = k[i] ^ 0x5c;
-    memcpy(ob + 64, inner, 32);
-    h_sha256(ob, 96, out);
+/* HMAC (RFC 2104) over SHA-1 (which 1, 64-byte block), SHA-256 (256, 64) or SHA-384 / SHA-512 (384 / 512, 128-byte block). */
+static size_t h_dlen(int which) { return which == 1 ? 20 : which == 256 ? 32 : which == 384 ? 48 : 64; }
+static void h_dig(int which, const uint8_t* m, size_t n, uint8_t* out) {
+    if (which == 1) h_sha1(m, n, out);
+    else if (which == 256) h_sha256(m, n, out);
+    else if (which == 384) h_sha384(m, n, out);
+    else h_sha512(m, n, out);
 }
+static void h_hmac(int which, const uint8_t* key, size_t kn, const uint8_t* msg, size_t mn, uint8_t* out) {
+    size_t bs = (which == 384 || which == 512) ? 128 : 64, dl = h_dlen(which);
+    uint8_t k[128];
+    memset(k, 0, sizeof(k));
+    if (kn > bs) h_dig(which, key, kn, k);
+    else if (kn) memcpy(k, key, kn);
+    uint8_t* buf = (uint8_t*)xmalloc(bs + mn + 1);
+    for (size_t i = 0; i < bs; i++) buf[i] = k[i] ^ 0x36;
+    if (mn) memcpy(buf + bs, msg, mn);
+    uint8_t inner[64];
+    h_dig(which, buf, bs + mn, inner);
+    xfree(buf);
+    uint8_t ob[128 + 64];
+    for (size_t i = 0; i < bs; i++) ob[i] = k[i] ^ 0x5c;
+    memcpy(ob + bs, inner, dl);
+    h_dig(which, ob, bs + dl, out);
+}
+static void h_hmac_sha256(const uint8_t* key, size_t kn, const uint8_t* msg, size_t mn, uint8_t out[32]) { h_hmac(256, key, kn, msg, mn, out); }
+
+static HuaVal h_hmac_hex(int which, HuaVal key, HuaVal msg) {
+    const uint8_t *kp, *mp; size_t kn, mn; uint8_t d[64];
+    h_arg(key, &kp, &kn); h_arg(msg, &mp, &mn);
+    h_hmac(which, kp, kn, mp, mn, d);
+    SB sb = {0};
+    h_hex(&sb, d, h_dlen(which));
+    HuaVal out = hua_text(sb.buf ? sb.buf : "");
+    xfree(sb.buf);
+    return out;
+}
+static HuaVal h_hmac_raw(int which, HuaVal key, HuaVal msg) {
+    const uint8_t *kp, *mp; size_t kn, mn; uint8_t d[64];
+    h_arg(key, &kp, &kn); h_arg(msg, &mp, &mn);
+    h_hmac(which, kp, kn, mp, mn, d);
+    return hua_bytes_n(d, h_dlen(which));
+}
+HuaVal hua_hash_hmac_sha1(HuaVal key, HuaVal msg) { return h_hmac_hex(1, key, msg); }
+HuaVal hua_hash_hmac_sha384(HuaVal key, HuaVal msg) { return h_hmac_hex(384, key, msg); }
+HuaVal hua_hash_hmac_sha512(HuaVal key, HuaVal msg) { return h_hmac_hex(512, key, msg); }
+HuaVal hua_hash_hmac_sha1_raw(HuaVal key, HuaVal msg) { return h_hmac_raw(1, key, msg); }
+HuaVal hua_hash_hmac_sha384_raw(HuaVal key, HuaVal msg) { return h_hmac_raw(384, key, msg); }
+HuaVal hua_hash_hmac_sha512_raw(HuaVal key, HuaVal msg) { return h_hmac_raw(512, key, msg); }
 
 HuaVal hua_hash_hmac_sha256_raw(HuaVal key, HuaVal msg) {
     const uint8_t *kp, *mp; size_t kn, mn; uint8_t d[32];
@@ -11095,6 +11474,36 @@ HuaVal hua_bytes_concat(HuaVal a, HuaVal b) {
     memcpy(y->data, a.as.y->data, na);
     memcpy(y->data + na, b.as.y->data, nb);
     y->data[na + nb] = 0;
+    HuaVal v = {0};
+    v.tag = HUA_BYTES;
+    v.as.y = y;
+    return hua_track(v);
+}
+
+/* [Bytes].join(sep): one pass to size the result, one to copy, so n pieces cost O(total bytes), never O(n * total). */
+HuaVal hua_bytes_join(HuaVal l, HuaVal sep) {
+    NEED_LIST(l);
+    NEED_BYTES(sep);
+    int64_t n = l.as.l->len;
+    size_t total = 0, ns = (size_t)sep.as.y->len;
+    for (int64_t i = 0; i < n; i++) {
+        HuaVal it = l.as.l->items[i];
+        NEED_BYTES(it);
+        total += (size_t)it.as.y->len;
+        if (i > 0) total += ns;
+        if (total > (size_t)INT64_MAX / 2) hua_fault("R809", "bytes too long");
+    }
+    HuaBytes* y = (HuaBytes*)xmalloc(sizeof(HuaBytes) + total + 1);
+    y->rc = 1;
+    y->len = (int64_t)total;
+    size_t at = 0;
+    for (int64_t i = 0; i < n; i++) {
+        if (i > 0 && ns > 0) { memcpy(y->data + at, sep.as.y->data, ns); at += ns; }
+        size_t k = (size_t)l.as.l->items[i].as.y->len;
+        if (k > 0) memcpy(y->data + at, l.as.l->items[i].as.y->data, k);
+        at += k;
+    }
+    y->data[total] = 0;
     HuaVal v = {0};
     v.tag = HUA_BYTES;
     v.as.y = y;
@@ -13236,6 +13645,7 @@ static void hc_finish_conn(HttpC* c) {
 /* the request headers as "Name: value\r\n" lines; -1 when a name or value could add a header line of its own */
 static int hc_headers_text(HuaVal headers, SB* out) {
     if (headers.tag != HUA_MAP || !headers.as.m) return 0;
+    MAP_FLAT(headers.as.m);
     for (int64_t i = 0; i < headers.as.m->len; i++) {
         HuaVal hk = hua_to_text(headers.as.m->entries[i].key);
         HuaVal hv = hua_to_text(headers.as.m->entries[i].val);
@@ -13379,6 +13789,7 @@ HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaV
     WinHttpSetTimeouts(hReq, 10000, 10000, 15000, 30000);
     if (headers.tag == HUA_MAP && headers.as.m) {
         SB hb = {0};
+        MAP_FLAT(headers.as.m);
         for (int64_t i = 0; i < headers.as.m->len; i++) {
             HuaVal hk = hua_to_text(headers.as.m->entries[i].key);
             HuaVal hv = hua_to_text(headers.as.m->entries[i].val);
@@ -13520,6 +13931,7 @@ static void rt_stream_free(RtStream* s) {
 
 static void rt_stream_headers_text(HuaVal headers, SB* out) {
     if (headers.tag != HUA_MAP || !headers.as.m) return;
+    MAP_FLAT(headers.as.m);
     for (int64_t i = 0; i < headers.as.m->len; i++) {
         HuaVal hk = hua_to_text(headers.as.m->entries[i].key);
         HuaVal hv = hua_to_text(headers.as.m->entries[i].val);

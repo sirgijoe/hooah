@@ -377,6 +377,7 @@ end
 // ---- hua fm --------------------------------------------------------------------------------------------------------
 
 // The FM sections a file needs besides Core, as the words after "## " in FM.md, and the plugins it uses.
+// What the old (whole-section) loader needs: kept for HUA_FM_FULL=1, the slim-vs-full comparison.
 data FmNeeds
     volumes [Text]
     plugins [Text]
@@ -429,7 +430,7 @@ rule fm_needs(src Text) FmNeeds
     FmNeeds(vols.unique, plugins.unique)
 end
 
-// The text of the section that starts with "## <name>" (up to the next "## " line), "" when there is none.
+// The text of the section that starts with "## <name>" (up to the next "## " line), "" when there is none. The `<!-- chunk: x -->` marker lines are not part of the text.
 rule fm_section(fm Text, name Text) Text
     res = [Text]()
     on = false
@@ -437,9 +438,291 @@ rule fm_section(fm Text, name Text) Text
         if line.starts_with("## ")
             on = line.starts_with(f"## {name}")
         end
-        if on
+        if on and not line.starts_with("<!-- chunk: ")
             res.add(line)
         end
     end
+    res.join("\n").trim
+end
+
+// ---- hua fm, slim loader --------------------------------------------------------------------------------------------
+// docs/FM.md is cut into chunks: a line `<!-- chunk: name -->` starts a chunk, which runs to the next marker or the next `## ` line.
+// `fm_pick` reads the program's tokens (also those inside f-string `{...}`) and names the chunks it needs; `fm_slim` prints Core plus those.
+
+data FmChunk
+    section Text
+    name Text
+    text Text
+end
+
+data FmPick
+    chunks [Text]
+    plugins [Text]
+end
+
+// The chunks of the manual in document order; `section` is the `## ` line the chunk sits under.
+rule fm_chunks(fm Text) [FmChunk]
+    res = [FmChunk]()
+    sec = ""
+    name = ""
+    buf = [Text]()
+    each line from fm.lines
+        if line.starts_with("## ") or line.starts_with("<!-- chunk: ")
+            if name != ""
+                res.add(FmChunk(sec, name, buf.join("\n").trim))
+            end
+            buf = [Text]()
+            name = ""
+            if line.starts_with("## ")
+                sec = line
+            else
+                name = line.replace("<!-- chunk: ", "").replace("-->", "").trim
+            end
+        else if name != ""
+            buf.add(line)
+        end
+    end
+    if name != ""
+        res.add(FmChunk(sec, name, buf.join("\n").trim))
+    end
+    res
+end
+
+// Core, then (in document order) every chunk named in `need`; a `## ` header is printed before the first chunk of its section.
+rule fm_slim(fm Text, need [Text]) Text
+    res = [Text]()
+    last_sec = ""
+    each c from fm_chunks(fm)
+        if c.name == "core" or c.name in need
+            if c.section != last_sec
+                if res.len > 0
+                    res.add("")
+                end
+                res.add(c.section)
+                last_sec = c.section
+            end
+            res.add(c.text)
+        end
+    end
     res.join("\n")
+end
+
+// The whole manual, marker and comment lines removed.
+rule fm_all(fm Text) Text
+    res = [Text]()
+    each line from fm.lines
+        if not line.starts_with("<!-- ")
+            res.add(line)
+        end
+    end
+    res.join("\n").trim
+end
+
+// Method name -> the chunk that explains it.
+rule _fm_method_chunks() {Text: Text}
+    {
+        "map": "peritem", "keep": "peritem", "any": "peritem", "all": "peritem",
+        "sorted": "sorting",
+        "keys": "maps", "values": "maps", "remove": "maps",
+        "union": "sets", "intersect": "sets", "minus": "sets", "to_list": "sets", "to_set": "sets",
+        "read_bytes": "bytes", "write_bytes": "bytes", "stdin_bytes": "bytes", "decode_bytes": "bytes", "stdout_bytes": "bytes", "bytes": "bytes",
+        "trim": "text", "lower": "text", "upper": "text", "words": "text", "lines": "text", "chars": "text", "split": "text", "replace": "text",
+        "after": "text", "starts_with": "text", "ends_with": "text", "contains": "text", "pad_start": "text", "is_digits": "text",
+        "is_letters": "text", "join": "text", "index_of": "text",
+        "round": "round", "fixed": "round", "floor": "round", "ceil": "round", "abs": "round", "sqrt": "round",
+        "or": "result", "ok_or": "result", "or_err": "result", "is_pass": "result", "is_fail": "result", "is_hold": "result", "is_absent": "result",
+        "open": "fsstream", "read_chunk": "fsstream", "app_dir": "appdir",
+    }
+end
+
+// Module name -> chunk (`jobs` has no text in the manual).
+rule _fm_module_chunks() {Text: Text}
+    {
+        "io": "io", "fs": "fs", "path": "path", "time": "time", "rand": "rand", "json": "json", "csv": "csv", "regex": "regex",
+        "http": "http", "proc": "proc", "net": "net", "signal": "signal", "env": "env", "hash": "hash", "base64": "bytes", "gzip": "gzip",
+        "math": "math", "bits": "bits", "ai": "ai", "ui": "ui", "dialogs": "dialogs", "jobs": "",
+    }
+end
+
+// `sys.<member>` -> chunk (print, warn, args and exit are Core).
+rule _fm_sys_chunks() {Text: Text}
+    {
+        "files": "fs", "out": "io", "read_line": "io", "stdin_bytes": "io", "env": "io", "clock": "time", "random": "rand", "http": "http",
+        "proc": "proc", "net": "net", "signals": "signal", "dialogs": "dialogs", "ui": "ui", "model": "ai", "vars": "env", "app_dir": "appdir",
+    }
+end
+
+// The texts of the `{...}` parts of an f-string body (`{{` is a literal brace).
+rule _fstr_parts(body Text) [Text]
+    parts = [Text]()
+    chars = body.chars
+    n = chars.len
+    i = 0
+    depth = 0
+    buf = ""
+    while i < n
+        c = chars[i]
+        if depth == 0
+            if c == "{" and i + 1 < n and chars[i + 1] == "{"
+                i += 2
+                continue
+            end
+            if c == "{"
+                depth = 1
+                buf = ""
+            end
+        else if c == "{"
+            depth += 1
+            buf += c
+        else if c == "}"
+            depth -= 1
+            if depth == 0
+                parts.add(buf)
+            else
+                buf += c
+            end
+        else
+            buf += c
+        end
+        i += 1
+    end
+    parts
+end
+
+// Does the `{` at toks[i] open a map (empty, or a top-level `:`) or a set?
+rule _fm_brace_is_map(toks [lexer.Token], i Int) Bool
+    depth = 0
+    j = i
+    seen = false
+    while j < toks.len
+        k = toks[j].kind
+        if k in ["(", "[", "{"]
+            depth += 1
+        else if k in [")", "]", "}"]
+            depth -= 1
+            if depth == 0
+                break
+            end
+        else if k == ":" and depth == 1
+            return true
+        else if depth == 1
+            seen = true
+        end
+        j += 1
+    end
+    not seen
+end
+
+// Names bound as locals in the file: `name = ...` at the start of a statement, `each name from`, a parameter `name Type`, a pattern binder `Pass(name)`.
+// A bound name that matches a module name is a variable, not the module (cron.hua has a local `bits`).
+rule _fm_bound(toks [lexer.Token]) {Text}
+    bound = {Text}()
+    each i from 0..toks.len
+        t = toks[i]
+        if t.kind != "IDENT"
+            continue
+        end
+        prev = lexer.Token("NL", "", 0, 0)
+        if i > 0
+            prev = toks[i - 1]
+        end
+        nxt = lexer.Token("EOF", "", 0, 0)
+        if i + 1 < toks.len
+            nxt = toks[i + 1]
+        end
+        if prev.kind == "NL" and nxt.kind == "OP" and nxt.val == "="
+            bound.add(t.val)
+        else if prev.kind == "KW" and prev.val == "each" and nxt.kind == "KW" and nxt.val == "from"
+            bound.add(t.val)
+        else if prev.kind in ["(", ","] and nxt.kind in ["IDENT", "[", "{", ")", ","]
+            bound.add(t.val)
+        end
+    end
+    bound
+end
+
+// The chunks a program needs, and the plugins it `use`s. `main_toks` are the file's tokens, `all` also holds the tokens inside f-strings.
+rule fm_pick(src Text) FmPick
+    main_toks = lexer.lex(src).tokens
+    all = main_toks
+    each t from main_toks
+        if t.kind == "FSTR"
+            each part from _fstr_parts(t.val)
+                all.add(lexer.Token("NL", "", t.line, 0))
+                each pt from lexer.lex(part).tokens
+                    all.add(pt)
+                end
+            end
+        end
+    end
+    bound = _fm_bound(main_toks)
+    meths = _fm_method_chunks()
+    mods = _fm_module_chunks()
+    syss = _fm_sys_chunks()
+    need = [Text]()
+    plugins = [Text]()
+    each i from 0..all.len
+        t = all[i]
+        prev = lexer.Token("NL", "", 0, 0)
+        if i > 0
+            prev = all[i - 1]
+        end
+        nxt = lexer.Token("EOF", "", 0, 0)
+        if i + 1 < all.len
+            nxt = all[i + 1]
+        end
+        if t.kind == "KW"
+            if t.val in ["data", "choice"]
+                need.add("data")
+            else if t.val == "when"
+                need.add("when")
+                need.add("data")
+            else if t.val == "fails"
+                need.add("result")
+            else if t.val == "use"
+                need.add("use")
+                if nxt.kind == "IDENT"
+                    if nxt.val in mods
+                        need.add(mods.get(nxt.val).or(""))
+                    else
+                        plugins.add(nxt.val)
+                    end
+                end
+            end
+        else if t.kind == "?"
+            need.add("result")
+        else if t.kind == "FLOAT"
+            need.add("round")
+        else if t.kind == "{"
+            if _fm_brace_is_map(all, i)
+                need.add("maps")
+            else
+                need.add("sets")
+            end
+        else if t.kind == "IDENT"
+            if t.val in ["Pass", "Fail"]
+                need.add("result")
+            else if t.val == "Float"
+                need.add("round")
+            else if t.val == "Bytes"
+                need.add("bytes")
+            else if t.val == "native"
+                need.add("native")
+            end
+            if prev.kind == "."
+                need.add(meths.get(t.val).or(""))
+                if t.val.ends_with("_raw")
+                    need.add("bytes")
+                end
+            else if nxt.kind == "." and t.val in mods and not (t.val in bound)
+                need.add(mods.get(t.val).or(""))
+            else if t.val == "sys" and nxt.kind == "." and i + 2 < all.len
+                need.add(syss.get(all[i + 2].val).or(""))
+            end
+        end
+    end
+    if "gzip" in need
+        need.add("bytes")
+    end
+    FmPick(need.unique, plugins.unique)
 end

@@ -1,0 +1,8 @@
+// fm loader: a method used only inside an f-string `{...}` still loads the text helpers
+rule shout(s Text) Text
+    f"{s.trim} {s.upper}"
+end
+
+rule main(sys)
+    sys.print(shout(" a "))
+end

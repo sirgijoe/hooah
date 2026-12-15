@@ -16,7 +16,7 @@
   - `prev(s Schedule, before_ts Int) Int fails Error` — returns the previous matching UTC timestamp strictly before `before_ts`.
   - `next_n(s Schedule, after_ts Int, n Int) [Int] fails Error` — returns the next `n` (`1..10000`) matching UTC timestamps after `after_ts`.
   - `matches(s Schedule, ts Int) Bool` — `true` if `ts` is on second `0` of a matching UTC minute.
-  - `describe(s Schedule) Text` — returns the normalized 5-field expression string.
+  - `describe(s Schedule) Text` — the 5 fields as written (names, leading zeros, steps kept) joined by single spaces; an `@` alias is expanded (`"@daily"` gives `0 0 * * *`, `"  0   0 * *  SUN "` gives `0 0 * * SUN`).
   - `error_text(e Error) Text` — formats any `cron.Error` as a one-line string.
 
 - **Not supported:** 6-field seconds cron, `L`/`W`/`#` modifiers, IANA timezones (UTC only), running background jobs.

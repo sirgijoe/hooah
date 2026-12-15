@@ -1,0 +1,52 @@
+// stdio_bytes.hua: binary standard input and output.
+//   sys.stdin_bytes()   -> Bytes   everything left on stdin up to the end (empty Bytes when nothing is left); main only
+//   out.write_bytes(b)             writes the bytes to stdout exactly, no newline added, no text conversion (Windows stdout is binary)
+//   fake_out().written  -> Bytes   what a fake out was given with write_bytes (print and write_bytes do not mix in one list)
+// stdin_bytes shares the stream of sys.read_line, so a program may read a header line first and the rest as bytes.
+// The real stdin and stdout are checked by compiler/tests/rv_faults/run.sh (stdio_* checks).
+rule _frame(out io.Out, body Bytes)
+    out.write_bytes(Bytes("LEN:"))
+    out.write_bytes(Bytes([body.len]).or(Bytes("")))
+    out.write_bytes(body)
+end
+
+rule _written() Bytes
+    out = io.fake_out()
+    _frame(out, Bytes("abc"))
+    out.written
+end
+
+>> _written().to_list == [76, 69, 78, 58, 3, 97, 98, 99]
+>> _written().len == 8
+
+rule _binary() [Int]
+    out = io.fake_out()
+    out.write_bytes(Bytes([0, 255, 13, 10, 26]).or(Bytes("")))
+    out.write_bytes(Bytes(""))
+    out.written.to_list
+end
+
+>> _binary() == [0, 255, 13, 10, 26]
+
+rule _mix() Text
+    out = io.fake_out()
+    out.print("line")
+    out.write_bytes(Bytes("raw"))
+    f"{out.printed.len} {out.written.len}"
+end
+
+>> _mix() == "1 3"
+
+rule _fresh() Int
+    io.fake_out().written.len
+end
+
+>> _fresh() == 0
+
+rule main(sys)
+    head = sys.read_line().or("")
+    rest = sys.stdin_bytes()
+    sys.out.print(f"head={head} rest={rest.len}")
+    sys.out.write_bytes(rest)
+    sys.out.write_bytes(Bytes([0, 10]).or(Bytes("")))
+end

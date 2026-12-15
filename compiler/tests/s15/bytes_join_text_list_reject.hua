@@ -1,0 +1,6 @@
+// A list of Text joins to Text; a Bytes separator does not fit it.
+rule main(sys)
+    xs = ["a", "b"]
+    t = xs.join(Bytes("-"))
+    sys.print(t)
+end

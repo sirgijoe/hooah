@@ -515,7 +515,7 @@ rule _std_mod_fns(m Text) [Text]
     else if m == "regex"
         fns = ["matches", "find", "find_all", "replace", "split", "BadPattern"]
     else if m == "hash"
-        fns = ["sha1", "sha256", "sha512", "sha1_raw", "sha256_raw", "sha512_raw", "hmac_sha256", "hmac_sha256_raw"]
+        fns = ["sha1", "sha256", "sha384", "sha512", "sha1_raw", "sha256_raw", "sha384_raw", "sha512_raw", "hmac_sha1", "hmac_sha256", "hmac_sha384", "hmac_sha512", "hmac_sha1_raw", "hmac_sha256_raw", "hmac_sha384_raw", "hmac_sha512_raw"]
     else if m == "base64"
         fns = ["encode", "decode", "decode_bytes"]
     else if m == "gzip"
@@ -1530,6 +1530,9 @@ rule _builtin_sig(kind Text, name Text) Text
         "opt.or_err" => return "ER"
         "sys.print" => return "A"
         "sys.warn" => return "A"
+        "sys.exit" => return "I"
+        "sys.stdin_bytes" => return "-"
+        "io.write_bytes" => return "Y"
         "sys.read_line" => return "-"
         "sys.env" => return "T"
         "sys.app_dir" => return "-"
@@ -1538,6 +1541,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "io.printed" => return "-"
         "clock.now_ms" => return "-"
         "clock.sleep" => return "I"
+        "clock.mono_ms" => return "-"
         "clock.offset_min" => return "I"
         "rand.int" => return "I,I"
         "rand.float" => return "-"
@@ -1551,6 +1555,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "http.state" => return "I"
         "http.close" => return "I"
         "proc.run" => return "T"
+        "proc.with_env" => return "TM"
         "proc.run_args" => return "T,TL,I"
         "proc.start" => return "T,TL,T"
         "proc.poll" => return "I"
@@ -1671,12 +1676,20 @@ rule _builtin_sig(kind Text, name Text) Text
         "mod:ai.BadReply" => return "T,T"
         "mod:hash.sha1" => return "TY"
         "mod:hash.sha256" => return "TY"
+        "mod:hash.sha384" => return "TY"
         "mod:hash.sha512" => return "TY"
         "mod:hash.sha1_raw" => return "TY"
         "mod:hash.sha256_raw" => return "TY"
+        "mod:hash.sha384_raw" => return "TY"
         "mod:hash.sha512_raw" => return "TY"
+        "mod:hash.hmac_sha1" => return "TY,TY"
         "mod:hash.hmac_sha256" => return "TY,TY"
+        "mod:hash.hmac_sha384" => return "TY,TY"
+        "mod:hash.hmac_sha512" => return "TY,TY"
+        "mod:hash.hmac_sha1_raw" => return "TY,TY"
         "mod:hash.hmac_sha256_raw" => return "TY,TY"
+        "mod:hash.hmac_sha384_raw" => return "TY,TY"
+        "mod:hash.hmac_sha512_raw" => return "TY,TY"
         "mod:base64.encode" => return "TY"
         "mod:base64.decode" => return "T"
         "mod:base64.decode_bytes" => return "T"
@@ -1848,6 +1861,9 @@ rule _check_builtin(prog ast.ProgramAst, ln Int, bt Text, mname Text, args [Int]
         return prog
     end
     sig = _builtin_sig(kind, mname)
+    if kind == "list" and mname == "join" and bt == "[Bytes]"
+        sig = "Y"
+    end
     if sig == "" and kind in ["sys", "fs"]
         sig = _fs_sig(mname)
     end
@@ -2511,7 +2527,7 @@ rule _cap_effect(cty Text, m Text) Bool
         return m == "sleep"
     end
     if cty == "System"
-        return m in ["read_line"]
+        return m in ["read_line", "exit", "stdin_bytes"]
     end
     true
 end
@@ -3390,6 +3406,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             ty = "Text"
                         else if fname in ["words", "lines", "chars", "printed", "asked"]
                             ty = "[Text]"
+                        else if fname == "written" and bt == "io.Out"
+                            ty = "Bytes"
+                        else if fname == "env" and bt == "proc.Runner"
+                            ty = "{Text: Text}"
                         else if fname == "codes" and (bt == "Text" or bt == "?")
                             ty = "[Int]"
                         else if fname == "char" and (bt == "Int" or bt == "?")
@@ -3885,7 +3905,11 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text?"
                     else if bt == "System" and mname == "app_dir" and args.len == 0
                         ty = "Text"
-                    else if bt == "System" and mname in ["print", "warn"]
+                    else if bt == "System" and mname == "stdin_bytes" and args.len == 0
+                        ty = "Bytes"
+                    else if bt == "io.Out" and mname == "write_bytes" and args.len == 1
+                        ty = "Nothing"
+                    else if bt == "System" and mname in ["print", "warn", "exit"]
                         ty = "Nothing"
                     else if bt == "StdMod:http" and mname == "fake"
                         ty = "http.Client"
@@ -3943,9 +3967,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "[Text]"
                     else if bt == "dialogs.Picker" and mname == "available" and args.len == 0
                         ty = "Bool"
-                    else if bt == "StdMod:hash" and mname in ["sha1", "sha256", "sha512", "hmac_sha256"]
+                    else if bt == "StdMod:hash" and mname in ["sha1", "sha256", "sha384", "sha512", "hmac_sha1", "hmac_sha256", "hmac_sha384", "hmac_sha512"]
                         ty = "Text"
-                    else if bt == "StdMod:hash" and mname in ["sha1_raw", "sha256_raw", "sha512_raw", "hmac_sha256_raw"]
+                    else if bt == "StdMod:hash" and mname in ["sha1_raw", "sha256_raw", "sha384_raw", "sha512_raw", "hmac_sha1_raw", "hmac_sha256_raw", "hmac_sha384_raw", "hmac_sha512_raw"]
                         ty = "Bytes"
                     else if bt == "StdMod:base64" and mname == "encode"
                         ty = "Text"
@@ -4003,6 +4027,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "proc.Result!Text"
                     else if bt == "proc.Runner" and mname in ["run", "run_args"]
                         ty = "proc.Result!Text"
+                    else if bt == "proc.Runner" and mname == "with_env" and args.len == 1
+                        ty = "proc.Runner"
                     else if bt == "proc.Runner" and mname == "start" and args.len == 3
                         ty = "Int"
                     else if bt == "proc.Runner" and mname == "start_rw"
@@ -4120,7 +4146,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "[Text]"
                     else if mname == "read_only" and (bt == "System" or bt == "fs.Files" or bt == "?")
                         ty = "fs.Read"
-                    else if mname == "now_ms" or mname == "int" or mname == "offset_min"
+                    else if mname == "now_ms" or mname == "int" or mname == "offset_min" or mname == "mono_ms"
                         ty = "Int"
                     else if mname == "float"
                         ty = "Float"
@@ -4171,6 +4197,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text"
                     else if mname in ["after", "replace", "pad_start", "trim"] and (bt == "Text" or bt == "?")
                         ty = "Text"
+                    else if mname == "join" and bt == "[Bytes]"
+                        ty = "Bytes"
                     else if mname == "join" and (bt.starts_with("[") or bt == "?")
                         ty = "Text"
                     else if mname in ["split", "words"] and (bt == "Text" or bt == "?")

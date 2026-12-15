@@ -1,0 +1,9 @@
+// fm loader: a local variable named like a module (cron.hua has `bits`) is not the module, so no Capabilities manual is loaded
+rule count_bits(n Int) Int
+    bits = [1, 2, 3]
+    bits.len + n
+end
+
+rule main(sys)
+    sys.print(count_bits(1))
+end

@@ -1392,3 +1392,35 @@ pass	compiler/tests/known_bugs/int_plus_bool_pinned.hua	2 examples: 2 passed
 probe	compiler/tests/rv_faults/fixed_digits_big.hua
 probe	compiler/tests/rv_faults/fixed_digits_neg.hua
 probe	compiler/tests/rv_faults/round_digits_big.hua
+
+# S14 hash module (hash.sha384, hmac_sha1 / hmac_sha384 / hmac_sha512 and the _raw forms)
+pass	compiler/tests/hash_sha384_hmac.hua	111 examples: 111 passed
+
+# S15 core primitives (sys.exit, Bytes join, clock.mono_ms, binary stdio, runner.with_env, O(1) map/set remove, FM facts, jwt alg none case, cron describe)
+pass	compiler/tests/s15/exit_probe.hua	1 examples: 1 passed
+probe	compiler/tests/s15/exit_range.hua
+reject	compiler/tests/s15/exit_bad_arg_reject.hua	argument 1 of `System.exit` must be Int
+reject	compiler/tests/s15/exit_helper_reject.hua	unknown name `sys`
+pass	compiler/tests/s15/bytes_join.hua	15 examples: 15 passed
+reject	compiler/tests/s15/bytes_join_text_sep_reject.hua	argument 1 of `[Bytes].join` must be Bytes
+reject	compiler/tests/s15/bytes_join_text_list_reject.hua	argument 1 of `[Text].join` must be Text
+pass	compiler/tests/s15/clock_mono.hua	5 examples: 5 passed
+reject	compiler/tests/s15/clock_mono_property_reject.hua	has no field or property `.mono_ms`
+pass	compiler/tests/s15/stdio_bytes.hua	5 examples: 5 passed
+reject	compiler/tests/s15/stdin_bytes_helper_reject.hua	unknown name `sys`
+reject	compiler/tests/s15/write_bytes_text_reject.hua	argument 1 of `io.Out.write_bytes` must be Bytes
+pass	compiler/tests/s15/proc_with_env.hua	10 examples: 10 passed
+reject	compiler/tests/s15/proc_with_env_reject.hua	argument 1 of `proc.Runner.with_env` must be {Text: Text}
+pass	compiler/tests/s15/map_remove.hua	22 examples: 22 passed
+pass	compiler/tests/s15/doc_facts.hua	22 examples: 22 passed
+pass	plugins/jwt/tests/alg_none_case.hua	38 examples: 38 passed
+pass	plugins/cron/tests/describe_normalized.hua	16 examples: 16 passed
+
+# S16a fm loader (`hua fm` loads Core plus only the chunks a program needs; the checks on the printed manual are compiler/tests/fm_loader/run.sh)
+probe	compiler/tests/fm_loader/core_only.hua
+probe	compiler/tests/fm_loader/fstring_method.hua
+probe	compiler/tests/fm_loader/fstring_module.hua
+probe	compiler/tests/fm_loader/local_bits.hua
+probe	compiler/tests/fm_loader/local_module_names.hua
+probe	compiler/tests/fm_loader/math_only.hua
+probe	compiler/tests/fm_loader/sys_files_only.hua

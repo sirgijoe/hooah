@@ -159,7 +159,7 @@ rule parse(expr Text) Schedule fails Error
     end
     dom_wild = parts[2] == "*"
     dow_wild = parts[4] == "*"
-    Pass(Schedule(expanded, mins, hrs, doms, months, dows, dom_wild, dow_wild))
+    Pass(Schedule(parts.join(" "), mins, hrs, doms, months, dows, dom_wild, dow_wild))
 end
 
 // ---- UTC calendar math ---------------------------------------------------------------------------------------
@@ -354,7 +354,7 @@ rule next_n(s Schedule, after_ts Int, n Int) [Int] fails Error
     Pass(out)
 end
 
-// Normalized 5-field cron expression string.
+// Normalized 5-field cron expression string: the five fields as written (names, zeros and steps kept), joined by single spaces; an `@` alias is expanded.
 rule describe(s Schedule) Text
     s.source
 end

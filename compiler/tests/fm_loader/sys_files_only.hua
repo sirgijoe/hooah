@@ -1,0 +1,4 @@
+// fm loader: sys.files loads the fs chunk and nothing else of Capabilities (no http, proc, ui)
+rule main(sys)
+    sys.print(sys.files.exists("a"))
+end

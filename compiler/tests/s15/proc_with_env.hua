@@ -1,0 +1,83 @@
+// proc_with_env.hua: `runner.with_env({name: value})` returns a narrowed Runner (like `files.read_only(dir)` narrows files).
+// Its children get the parent's environment plus these names (an override wins over the parent's value); the original
+// runner is unchanged. Calls chain: `r.with_env(a).with_env(b)` has both, the later one wins. `runner.env` -> {Text: Text}
+// shows the names a runner adds (empty for a plain runner). A fake keeps its routes and launches nothing.
+// A name that is empty or holds "=" makes the runner's calls fail (run: Fail("proc: bad environment name"), start: id 0).
+// Real children are checked by compiler/tests/rv_faults/run.sh (proc_with_env, Linux; Windows UNTESTED-WIN).
+rule _env_of(r proc.Runner) {Text: Text}
+    r.env
+end
+
+rule _run_text(r proc.Runner, cmd Text) Text
+    res = r.run(cmd)
+    when res
+        Pass(x) => x.stdout
+        Fail(e) => f"failed: {e}"
+    end
+end
+
+>> _env_of(proc.fake({"a": "1"})) == {}
+>> _env_of(proc.fake({"a": "1"}).with_env({"K": "v"})) == {"K": "v"}
+>> _env_of(proc.fake({"a": "1"}).with_env({"K": "v"}).with_env({"L": "w"})) == {"K": "v", "L": "w"}
+>> _env_of(proc.fake({"a": "1"}).with_env({"K": "v"}).with_env({"K": "z"})) == {"K": "z"}
+>> _env_of(proc.fake({}).with_env({})) == {}
+
+rule _narrowed() Bool
+    base = proc.fake({"a": "1"})
+    narrow = base.with_env({"K": "v"})
+    base.env.len == 0 and narrow.env.len == 1
+end
+
+>> _narrowed()
+
+>> _run_text(proc.fake({"echo hi": "hi\n"}).with_env({"K": "v"}), "echo hi") == "hi\n"
+>> _run_text(proc.fake({"echo hi": "hi\n"}).with_env({"K": "v"}), "other") == "failed: proc: no fake command matched"
+
+rule _args_code(r proc.Runner) Int
+    res = r.run_args("git", ["push"], 0)
+    when res
+        Pass(x) => x.code
+        Fail(_) => -1
+    end
+end
+
+>> _args_code(proc.fake({"git push": ""}, {"git push": 3}).with_env({"K": "v"})) == 3
+
+rule _start_wait(r proc.Runner) Int
+    id = r.start("git", ["push"], "")
+    code = r.wait(id).or(-1)
+    r.close(id)
+    code
+end
+
+>> _start_wait(proc.fake({"git push": ""}, {"git push": 4}).with_env({"K": "v"})) == 4
+
+rule main(sys)
+    r = sys.proc.with_env({"HUA_S15_OVER": "over", "HUA_S15_NEW": "new"})
+    shown = r.run_args("sh", ["-c", "echo $HUA_S15_PARENT/$HUA_S15_OVER/$HUA_S15_NEW/$HUA_S15_LATER"], 0)
+    when shown
+        Pass(x) => sys.print(x.stdout.trim)
+        Fail(e) => sys.print(f"failed: {e}")
+    end
+    chained = r.with_env({"HUA_S15_LATER": "later", "HUA_S15_OVER": "chained"})
+    c = chained.run("echo $HUA_S15_PARENT/$HUA_S15_OVER/$HUA_S15_NEW/$HUA_S15_LATER")
+    when c
+        Pass(x) => sys.print(x.stdout.trim)
+        Fail(e) => sys.print(f"failed: {e}")
+    end
+    plain = sys.proc.run_args("sh", ["-c", "echo $HUA_S15_PARENT/$HUA_S15_OVER/$HUA_S15_NEW"], 0)
+    when plain
+        Pass(x) => sys.print(x.stdout.trim)
+        Fail(e) => sys.print(f"failed: {e}")
+    end
+    id = r.start("sh", ["-c", "echo $HUA_S15_NEW"], "")
+    line = r.read_line(id).or("none")
+    _ = r.wait(id)
+    r.close(id)
+    sys.print(line)
+    bad = sys.proc.with_env({"A=B": "x"}).run_args("sh", ["-c", "echo no"], 0)
+    when bad
+        Pass(x) => sys.print(x.stdout.trim)
+        Fail(e) => sys.print(f"failed: {e}")
+    end
+end

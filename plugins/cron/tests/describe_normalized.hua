@@ -1,0 +1,24 @@
+// cron.describe returns the NORMALIZED expression: five fields joined by single spaces (before S15 it returned the text as typed,
+// with its extra spaces). An @ alias is expanded; names, zeros and steps are kept as written.
+use cron
+
+rule _d(expr Text) Text
+    r = cron.parse(expr)
+    when r
+        Pass(s) => cron.describe(s)
+        Fail(e) => f"fail: {cron.error_text(e)}"
+    end
+end
+
+>> _d("*/15 9-17 * * MON-FRI") == "*/15 9-17 * * MON-FRI"
+>> _d("  0   0  *  *  SUN ") == "0 0 * * SUN"
+>> _d("0\t0 *   * 7") == "0 0 * * 7"
+>> _d("@daily") == "0 0 * * *"
+>> _d("  @hourly ") == "0 * * * *"
+>> _d("00 08 * * 1-5") == "00 08 * * 1-5"
+>> _d("0 0 1 JAN,jul *") == "0 0 1 JAN,jul *"
+>> _d("1 2 3 4") == "fail: syntax: expected 5 cron fields, got 4"
+
+rule main(sys)
+    sys.print("cron_describe_normalized: run hua test")
+end

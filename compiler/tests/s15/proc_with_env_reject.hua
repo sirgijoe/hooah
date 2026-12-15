@@ -1,0 +1,5 @@
+// with_env takes {Text: Text}.
+rule main(sys)
+    r = sys.proc.with_env({"A": 1})
+    sys.print(r.env.len)
+end

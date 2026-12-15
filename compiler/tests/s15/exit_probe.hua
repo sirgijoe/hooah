@@ -1,0 +1,16 @@
+// exit_probe.hua: sys.exit(n) ends the program at once with exit code n (0..255), also from inside nested rules.
+// The exit code is checked by compiler/tests/rv_faults/run.sh (exit_* checks). Only main holds sys, so only main calls it.
+rule _check(n Int) Int
+    n + 1
+end
+
+>> _check(1) == 2
+
+rule main(sys)
+    code = Int(sys.env("HUA_EXIT_CODE").or("0")).or(0)
+    sys.print("before")
+    if code > 0
+        sys.exit(code)
+    end
+    sys.print("after")
+end

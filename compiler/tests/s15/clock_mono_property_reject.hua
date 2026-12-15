@@ -1,0 +1,6 @@
+// mono_ms is a call, written with parentheses.
+rule main(sys)
+    clock = sys.clock
+    t = clock.mono_ms
+    sys.print(t)
+end

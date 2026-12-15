@@ -1,0 +1,8 @@
+// fm loader: a module used only inside an f-string `{...}` still loads its manual (math, with no `use`)
+rule root(x Float) Text
+    f"{math.sqrt(x)}"
+end
+
+rule main(sys)
+    sys.print(root(4.0))
+end

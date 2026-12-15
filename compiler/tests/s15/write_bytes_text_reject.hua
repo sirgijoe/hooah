@@ -1,0 +1,4 @@
+// out.write_bytes takes Bytes; Text goes through out.print.
+rule main(sys)
+    sys.out.write_bytes("abc")
+end

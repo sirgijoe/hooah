@@ -1,0 +1,5 @@
+// fm loader: one module loads its own chunk only, not the whole Capabilities section
+rule main(sys)
+    x = math.sqrt(9.0)
+    sys.print(Text(x))
+end

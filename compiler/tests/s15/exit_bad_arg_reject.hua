@@ -1,0 +1,4 @@
+// sys.exit takes an Int.
+rule main(sys)
+    sys.exit("1")
+end

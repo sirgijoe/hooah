@@ -1,0 +1,8 @@
+// Only main holds sys, so only main can read standard input.
+rule slurp() Bytes
+    sys.stdin_bytes()
+end
+
+rule main(sys)
+    sys.print(slurp().len)
+end
