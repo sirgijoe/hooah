@@ -1,0 +1,22 @@
+// Measuring text needs no window and no capability: ui.text_width, ui.text_fit and ui.font_metrics are pure module functions.
+// Drawing, windows and the clipboard still need the ui.Ui capability (see reject_module_call.hua).
+use ui
+
+rule _w(txt Text) Int
+    return ui.text_width(txt, 14, false)
+end
+
+rule _fit(txt Text, max_w Int) Int
+    return ui.text_fit(txt, 14, false, max_w)
+end
+
+rule _lh() Int
+    m = ui.font_metrics(14, false)
+    return m[2]
+end
+
+>> _w("") == 0
+>> _w("iiiiiiiiii") < _w("mmmmmmmmmm")
+>> _fit("Hello world", 0) == 0
+>> _fit("Hello world", 10000) == 11
+>> _lh() > 14

@@ -3991,7 +3991,11 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         prog.errors.add(f"line {ln}: `math` has no function `{mname}`; see FM.md for the list")
                     else if bt == "StdMod:bits" and mname in ["and", "or", "xor", "not", "shl", "shr"]
                         ty = "Int"
-                    else if bt == "StdMod:ui" and mname in ["open", "copy", "clip_set", "place", "target", "clip_get", "text_width", "text_fit", "fake_pixel", "mods", "win_open", "geometry", "screens", "fit", "font_metrics", "step", "clear", "rect", "box", "text", "glyph", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "draw_image", "win_close"]
+                    else if bt == "StdMod:ui" and mname in ["text_width", "text_fit"]
+                        ty = "Int"
+                    else if bt == "StdMod:ui" and mname == "font_metrics"
+                        ty = "[Int]"
+                    else if bt == "StdMod:ui" and mname in ["open", "copy", "clip_set", "place", "target", "clip_get", "fake_pixel", "mods", "win_open", "geometry", "screens", "fit", "step", "clear", "rect", "box", "text", "glyph", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "draw_image", "win_close"]
                         prog.errors.add(f"line {ln}: `ui.{mname}` is not a module function; windows and drawing need the capability: call it on `sys.ui` in `main`, or on a `ui.Ui` parameter (`u.{mname}(...)`)")
                         ty = "?"
                     else if bt.starts_with("StdMod:") and _std_mod_fns(bt.after("StdMod:")).len > 0 and not (mname in _std_mod_fns(bt.after("StdMod:")))

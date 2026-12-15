@@ -1,0 +1,5 @@
+// only the pure measuring functions are module functions; drawing through the module is still an error
+use ui
+rule main(sys)
+    ui.clear(0)
+end

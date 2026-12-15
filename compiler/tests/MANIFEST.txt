@@ -1087,7 +1087,9 @@ reject	compiler/tests/gzip/reject_fails_text.hua	can fail with gzip.Error
 reject	compiler/tests/gzip/reject_pack_text.hua	argument 1 of `gzip.pack` must be Bytes
 # finish plan 4c: ui as a capability (sys.ui, type ui.Ui)
 pass	compiler/tests/ui_cap/ui_cap_fake.hua	5 examples: 5 passed
+pass	compiler/tests/ui_cap/pure_measure.hua	5 examples: 5 passed
 reject	compiler/tests/ui_cap/reject_module_call.hua	is not a module function
+reject	compiler/tests/ui_cap/reject_module_draw.hua	is not a module function
 reject	compiler/tests/ui_cap/reject_old_fake_statement.hua	is not a module function
 reject	compiler/tests/ui_cap/reject_helper_sys_ui.hua	only `main` receives `sys`
 reject	compiler/tests/ui_cap/reject_bad_arg.hua	must be Int, found Text

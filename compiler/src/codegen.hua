@@ -3268,6 +3268,15 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                                 bargs_txt = bargs.join(", ")
                                 return f"hua_bits_{mname}({bargs_txt})"
                             end
+                            if bname == "ui" and ctx.prog.exprs[base_id].ty == "StdMod:ui" and mname == "text_width" and args.len == 3
+                                return f"hua_ui_text_width({_emit_expr(ctx, args[0])}, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.b)"
+                            end
+                            if bname == "ui" and ctx.prog.exprs[base_id].ty == "StdMod:ui" and mname == "font_metrics" and args.len == 2
+                                return f"hua_ui_font_metrics(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.b)"
+                            end
+                            if bname == "ui" and ctx.prog.exprs[base_id].ty == "StdMod:ui" and mname == "text_fit" and args.len == 4
+                                return f"hua_ui_text_fit({_emit_expr(ctx, args[0])}, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.b, ({_emit_expr(ctx, args[3])}).as.i)"
+                            end
                             if bname == "hash" and mname in ["sha1", "sha256", "sha384", "sha512", "sha1_raw", "sha256_raw", "sha384_raw", "sha512_raw"] and args.len == 1
                                 return f"hua_hash_{mname}({_emit_expr(ctx, args[0])})"
                             end
