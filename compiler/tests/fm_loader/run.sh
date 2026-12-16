@@ -39,7 +39,7 @@ lacks core_only '## FM Data & Choice'
 lacks core_only '## FM Capabilities'
 has core_only 'Rounding ties go away from zero'
 has core_only 'the end is excluded'
-has core_only 'must end in `Pass(value)` or `Fail(e)`'
+has core_only 'Pass(value)'
 has core_only 'the NAME of a one-parameter rule'
 has core_only 'run left to right'
 # the old way and the whole manual stay reachable

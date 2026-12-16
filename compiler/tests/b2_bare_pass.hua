@@ -1,0 +1,27 @@
+// B2: bare happy-path returns in `fails E` (final expr, early `return`, forwarding `T fails E`, and explicit `Pass`/`Fail`).
+
+>> bare_tail(5) == Pass(10)
+rule bare_tail(x Int) Int fails Text
+    if x < 0
+        return Fail("neg")
+    end
+    x * 2
+end
+
+>> bare_early(-1) == Pass(0)
+>> bare_early(4) == Pass(4)
+rule bare_early(x Int) Int fails Text
+    if x < 0
+        return 0
+    end
+    if x > 100
+        return Fail("big")
+    end
+    Pass(x)
+end
+
+>> forward_res(5) == Pass(10)
+>> forward_res(-2) == Fail("neg")
+rule forward_res(x Int) Int fails Text
+    bare_tail(x)
+end

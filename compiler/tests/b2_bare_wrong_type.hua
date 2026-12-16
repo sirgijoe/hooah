@@ -1,0 +1,4 @@
+// B2 negative: bare return of wrong type in `fails E` is still rejected.
+rule bad_bare(x Int) Int fails Text
+    "not an int"
+end

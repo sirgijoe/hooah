@@ -361,12 +361,7 @@ rule _check_tail_block(prog ast.ProgramAst, body [Int], rname Text, eff_ret Text
     lst = prog.stmts[last_sid]
     when lst.kind
         ast.SExpr(lex) =>
-            if lex >= 0 and lex < prog.exprs.len
-                lty = prog.exprs[lex].ty
-                if _bare_ok(lty, eff_ret) and not _yields_result(prog, lex)
-                    prog.errors.add(f"line {lst.line}: rule `{rname}` can fail, so its last value must be `Pass(...)` or `Fail(...)`, not a bare {lty}; write `Pass(value)`")
-                end
-            end
+            _ = lex
         ast.SIf(conds, branches, else_body) =>
             each i from 0..conds.len
                 prog = _check_tail_block(prog, branches[i], rname, eff_ret)
@@ -5187,8 +5182,6 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                         gty = prog.exprs[ex].ty
                         if not _type_compat(gty, ret_ty)
                             prog.errors.add(f"line {st.line}: return type expects {ret_ty}, found {gty}")
-                        else if _bare_ok(gty, ret_ty) and not _yields_result(prog, ex)
-                            prog.errors.add(f"line {st.line}: this rule can fail, so `return` needs `Pass(...)` or `Fail(...)`, not a bare {gty}; write `return Pass(value)`")
                         end
                         prog = _check_ret_value(prog, ex, ret_ty, st.line)
                     end

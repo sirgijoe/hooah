@@ -1172,10 +1172,12 @@ rule _emit_ret_split(ctx EmitCtx, expr_c Text, indent Text) Text
     out += _oent_leave(ctx, indent + "    ")
     if rt != ""
         okx = _unbox_raw(rt, "*_rv.as.res.val")
+        okb = _unbox_raw(rt, "_rv")
         out += f"{indent}    if (_rv.tag == HUA_RES && _rv.as.res.ok) {{ *_okv = {okx}; hua_drop(_rv); return true; }}\n"
         out += f"{indent}    if (_rv.tag == HUA_RES) {{ *_errv = hua_track(hua_own(*_rv.as.res.val)); hua_drop(_rv); return false; }}\n"
-        out += f"{indent}    *_errv = hua_track(_rv);\n"
-        out += f"{indent}    return false;\n"
+        out += f"{indent}    *_okv = {okb};\n"
+        out += f"{indent}    hua_drop(_rv);\n"
+        out += f"{indent}    return true;\n"
     else
         out += f"{indent}    if (_rv.tag != HUA_RES || _rv.as.res.ok) {{ hua_drop(_rv); return true; }}\n"
         out += f"{indent}    *_errv = hua_track(hua_own(*_rv.as.res.val));\n"

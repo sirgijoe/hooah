@@ -50,8 +50,8 @@ pass compiler/tests/miscompile-tests/e_namedswap.hua
 pass compiler/tests/miscompile-tests/e_nothing1.hua
 pass compiler/tests/miscompile-tests/e_nothing2.hua
 reject compiler/tests/miscompile-tests/example_not_bool.hua
-reject compiler/tests/miscompile-tests/fails_bare_return.hua
-reject compiler/tests/miscompile-tests/fails_bare_value.hua
+pass compiler/tests/miscompile-tests/fails_bare_return.hua
+pass compiler/tests/miscompile-tests/fails_bare_value.hua
 pass compiler/tests/miscompile-tests/fails_pass_value.hua
 reject compiler/tests/miscompile-tests/float_index.hua
 reject compiler/tests/miscompile-tests/float_range.hua
@@ -1430,3 +1430,5 @@ probe	compiler/tests/fm_loader/sys_files_only.hua
 
 # Frontier efficiency Stages 1-3: boundary fuzzing & data/choice synthesis
 pass	compiler/tests/stage3_fuzz_pass.hua	2 examples: 2 passed
+pass	compiler/tests/b2_bare_pass.hua	5 examples: 5 passed
+reject	compiler/tests/b2_bare_wrong_type.hua	rule `bad_bare` returns Text, expected Int!Text
