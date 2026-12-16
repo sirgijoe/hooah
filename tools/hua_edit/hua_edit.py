@@ -77,14 +77,17 @@ def call_llm(system_prompt, user_prompt, model=None):
 
     if os.environ.get("GEMINI_API_KEY"):
         m = model or "gemini-2.5-flash"
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={os.environ['GEMINI_API_KEY']}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent"
         req = urllib.request.Request(
             url,
             data=json.dumps({
                 "systemInstruction": {"parts": [{"text": system_prompt}]},
                 "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
             }).encode("utf-8"),
-            headers={"content-type": "application/json"},
+            headers={
+                "content-type": "application/json",
+                "x-goog-api-key": os.environ["GEMINI_API_KEY"],
+            },
         )
         with urllib.request.urlopen(req, timeout=60) as resp:
             data = json.loads(resp.read().decode("utf-8"))
@@ -222,6 +225,9 @@ def _find_todo_rules(src):
 
 def cmd_greenfield(args):
     """Outline-first greenfield mode: generate & check types + rule stubs (todo) first, then patch each rule."""
+    if os.path.exists(args.file) and not args.force and not args.dry_run:
+        print(f"Refusing to overwrite existing file `{args.file}` (pass --force to overwrite)", file=sys.stderr)
+        return 1
     topics = ["--topic", args.topics] if args.topics else ["--brief"]
     _, fm = run_hua(["fm"] + topics)
     sys_prompt = f"Output ONLY valid Hooah code (no markdown fences). Define data/choice/const and rule stubs using `todo` for bodies, plus `>>` tests.\n\n{fm}"
@@ -294,6 +300,7 @@ def main():
     pg.add_argument("--model", default=None)
     pg.add_argument("--max-repairs", type=int, default=2)
     pg.add_argument("--log", default=None, help="Append JSONL trajectory record to path")
+    pg.add_argument("--force", action="store_true", help="Allow overwriting an existing file")
     pg.add_argument("--dry-run", action="store_true")
     args = p.parse_args()
     if args.cmd == "edit":

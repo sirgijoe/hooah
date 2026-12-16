@@ -1,0 +1,7 @@
+// Regression (Opus audit #1): bare return in `Text fails Text` must be rejected at compile time.
+rule h(x Int) Text fails Text
+    if x == 0
+        return "zero"
+    end
+    return Pass("ok")
+end

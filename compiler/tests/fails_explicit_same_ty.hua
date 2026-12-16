@@ -1,0 +1,25 @@
+// Regression (Opus audit #1): explicit Pass/Fail when ok type == error type (Text fails Text), verified in HUA_TYPED=1 and HUA_TYPED=0.
+
+>> h(0).or("x") == "zero"
+>> h(0).is_pass == true
+>> h(1).or("x") == "ok"
+>> h(-1).or("x") == "x"
+>> h(-1).is_fail == true
+>> match_h(0) == "ok:zero"
+>> match_h(-1) == "err:neg"
+rule h(x Int) Text fails Text
+    if x < 0
+        return Fail("neg")
+    end
+    if x == 0
+        return Pass("zero")
+    end
+    Pass("ok")
+end
+
+rule match_h(x Int) Text
+    when h(x)
+        Pass(v) => f"ok:{v}"
+        Fail(e) => f"err:{e}"
+    end
+end

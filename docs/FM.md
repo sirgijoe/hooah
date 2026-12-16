@@ -16,7 +16,7 @@
   - Text: `+` or `f"...{expr}..."` (no quotes/`\"` inside `{...}`). Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
-  - `fails E` rules allow bare `T` (implicit `Pass(v)`) or `Pass(v)`, and explicit `Fail(e)`; propagate with `?`.
+  - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
   - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. In-place `.add`/`.pop`/`.remove_at` only on variables.
   - Bind side-effect calls (`v = xs.pop()`) to a variable before reuse in the same expression.
@@ -27,7 +27,7 @@
   - `main` returns `Nothing`, so it ends with code 0, or code 1 when a `fails` main returns `Fail` (the error goes to stderr) or a fault stops it. `sys.exit(n)` ends the program at once with code `n` (`Int` 0..255, else fault R814); only `main` has `sys`, so only `main` calls it (a helper hands its result up to `main`).
   - A call with a side effect (`.pop()`, `.add(..)`, `.remove_at(..)`, `.remove(..)`, a call that uses `sys.out`, `rng` or another capability) next to another part of the same expression that uses what it changes, or that has a side effect of its own in a map literal, range, slice, index or assignment target, is an error: "bind the call to a variable first" (`v = xs.pop()` on its own line, then use `v`). `f"{xs.pop()}{xs.pop()}"` and `a() + b()` run left to right.
   - A rule that returns a value must end in a value on every path: an `if` without `else`, a loop, or a literal `when` with no `_` arm as the last statement is an error. When the last statement is a `when`, it must cover every variant (or `Hold` and `Absent`, `Pass` and `Fail`, `true` and `false`) or end in `_`.
-  - A rule with `fails E` accepts a bare `T` (implicit `Pass(value)`) or `Pass(value)` on happy paths, and `Fail(e)` for errors; `Pass`/`Fail` in a rule without `fails` is an error.
+  - A rule with `fails E` must return `Pass(value)` or `Fail(e)` (never bare `T`); `Pass`/`Fail` in a rule without `fails` is an error.
   - Names are ASCII only; in strings the only escapes are `\n \r \t \$ \" \\` (`\$` is a literal `$`), any other `\x` is an error. An `Int` literal beside Floats must be exact as a Float (above 9007199254740992 it is an error). A constant `Int` expression that does not fit in 64 bits (`4000000000 * 4000000000`) is an error when checking. A list or map literal holds one type (`[1, "a"]` is an error; use a `data` record), except a literal passed directly to `json.emit`.
   - `Int(s)` / `Float(s)` are strict: leading spaces, hex, `inf` and `nan` give `Absent`. Float division by zero is a fault (R802). An empty `[]`, `{}` or `Absent` takes its type from the first thing stored in it (`xs.add(e)`, `xs[i] = e`, `m[k] += d`, `xs.concat(list)`, `xs = call()`, `b = Hold(e)`); a name still open at the end of its block is an error ("cannot tell what `xs` holds": write `xs = [Int]()`), so R813 can only come from untyped JSON. An `Int` and a `Float` are equal only when they are exactly the same number.
   - Built-in methods are checked for argument count and types (`"abc".trim(1, 2)` is an error). A mixed Int and Float list or map literal is one `Float` collection (`[1, 2.5]` is `[1.0, 2.5]`).

@@ -133,14 +133,41 @@ if [ "$CMD" = "build" ]; then
   echo "Built: $OUT"; exit 0
 fi
 # No ulimit here: the runtime raises its own stack soft limit to 256 MiB, which a lowered hard limit would block.
-"$WORK/$STEM.exe" "$@"
-RC=$?
+if { [ "$CMD" = "patch" ] || [ "${MODE:-}" = "fuzz" ]; } && command -v timeout >/dev/null 2>&1; then
+  timeout "${HUA_FUZZ_TIMEOUT:-30}" "$WORK/$STEM.exe" "$@"
+  RC=$?
+else
+  "$WORK/$STEM.exe" "$@"
+  RC=$?
+fi
 if [ "$CMD" = "patch" ] && [ "$RC" -eq 0 ] && [ -f "$STAGE_MANIFEST" ]; then
   TAB=$(printf '\t')
+  BAK_DIR="$WORK/backup"; mkdir -p "$BAK_DIR"; BAK_LOG="$WORK/backup.log"; : > "$BAK_LOG"; bi=0
   while IFS=$TAB read -r sp dp; do
     [ -n "$sp" ] && [ -n "$dp" ] || continue
-    cp "$sp" "$dp.tmp.$$" && mv -f "$dp.tmp.$$" "$dp" || { rm -f "$dp.tmp.$$"; exit 1; }
+    bi=$((bi + 1))
+    cp "$dp" "$BAK_DIR/f_$bi.bak" || { echo "patch batch backup failed for $dp; no files changed" >&2; exit 1; }
   done < "$STAGE_MANIFEST"
+  bi=0; commit_err=0
+  while IFS=$TAB read -r sp dp; do
+    [ -n "$sp" ] && [ -n "$dp" ] || continue
+    bi=$((bi + 1))
+    if cp "$sp" "$dp.tmp.$$" && mv -f "$dp.tmp.$$" "$dp"; then
+      printf '%s\t%s\n' "$BAK_DIR/f_$bi.bak" "$dp" >> "$BAK_LOG"
+    else
+      rm -f "$dp.tmp.$$"
+      commit_err=1
+      break
+    fi
+  done < "$STAGE_MANIFEST"
+  if [ "$commit_err" -ne 0 ]; then
+    while IFS=$TAB read -r bp dp; do
+      [ -n "$bp" ] && [ -n "$dp" ] || continue
+      cp "$bp" "$dp" 2>/dev/null || true
+    done < "$BAK_LOG"
+    echo "patch batch commit failed; rolled back all files" >&2
+    exit 1
+  fi
   echo "$STAGE_OUT" | sed 's/^STAGED:/OK: patched/'
 elif [ "$CMD" = "patch" ] && [ "$RC" -eq 0 ] && [ -f "$STAGE_HUA" ]; then
   cp "$STAGE_HUA" "$ENTRY.tmp.$$" && mv -f "$ENTRY.tmp.$$" "$ENTRY" || { rm -f "$ENTRY.tmp.$$"; exit 1; }

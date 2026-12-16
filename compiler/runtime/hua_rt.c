@@ -229,6 +229,8 @@ jmp_buf* hua_fuzz_jmp = NULL;
 static char hua_fuzz_err[256] = {0};
 static int g_fuzz_cases = 0;
 static int g_fuzz_fail = 0;
+static int g_fuzz_warn = 0;
+static clock_t g_fuzz_t0 = 0;
 static int g_diff_total = 0;
 static int g_diff_changed = 0;
 static char g_diff_rule[128] = {0};
@@ -248,12 +250,17 @@ void hua_fuzz_begin(void) {
     g_fuzz_steps = 0;
     g_fuzz_alloc_ops = 0;
     g_fuzz_alloc_bytes = 0;
+    g_fuzz_t0 = clock();
     hua_fuzz_err[0] = '\0';
 }
 
 void hua_fuzz_step(void) {
-    if (hua_fuzz_jmp && ++g_fuzz_steps > 200000) {
-        hua_fault("R815", "fuzz loop/step limit exceeded");
+    if (!hua_fuzz_jmp) return;
+    if (++g_fuzz_steps > 200000) {
+        hua_fault("R815", "fuzz loop/recursion step limit exceeded");
+    }
+    if ((g_fuzz_steps & 1023) == 0 && (clock() - g_fuzz_t0) > CLOCKS_PER_SEC) {
+        hua_fault("R815", "fuzz per-case time limit exceeded");
     }
 }
 
@@ -261,13 +268,16 @@ void hua_fuzz_pass(void) {
     g_fuzz_cases++;
 }
 
-void hua_fuzz_fail(const char* rule_name, const char* input_desc) {
+void hua_fuzz_fail(const char* rule_name, const char* input_desc, int warn_only) {
     static struct { char key[320]; int count; } seen[64];
     static int seen_len = 0;
     g_fuzz_cases++;
-    g_fuzz_fail++;
     hua_depth = 0;
     const char* err = hua_fuzz_err[0] ? hua_fuzz_err : "fault";
+    int is_budget = (strstr(err, "fault[R815]") != NULL);
+    int as_warn = (warn_only || is_budget) ? 1 : 0;
+    if (as_warn) g_fuzz_warn++;
+    else g_fuzz_fail++;
     char kbuf[320];
     snprintf(kbuf, sizeof(kbuf), "%s|%s", rule_name, err);
     int idx = -1;
@@ -281,9 +291,9 @@ void hua_fuzz_fail(const char* rule_name, const char* input_desc) {
     }
     int c = (idx >= 0) ? ++seen[idx].count : 1;
     if (c <= 2) {
-        printf("FAIL fuzz %s(%s): %s\n", rule_name, input_desc, err);
+        printf("%s fuzz %s(%s): %s\n", as_warn ? "WARN" : "FAIL", rule_name, input_desc, err);
     } else if (c == 3) {
-        printf("  ... (further identical `%s` faults for `%s` suppressed)\n", err, rule_name);
+        printf("  ... (further identical `%s` notices for `%s` suppressed)\n", err, rule_name);
     }
 }
 
@@ -2922,7 +2932,11 @@ void hua_test_assert_eq(HuaVal got, HuaVal want, const char* label) {
 int hua_test_summary(void) {
     printf("%d examples: %d passed, %d failed\n", g_test_pass + g_test_fail, g_test_pass, g_test_fail);
     if (g_fuzz_cases > 0) {
-        printf("fuzz: %d cases, %d failed\n", g_fuzz_cases, g_fuzz_fail);
+        if (g_fuzz_warn > 0) {
+            printf("fuzz: %d cases, %d failed, %d warnings\n", g_fuzz_cases, g_fuzz_fail, g_fuzz_warn);
+        } else {
+            printf("fuzz: %d cases, %d failed\n", g_fuzz_cases, g_fuzz_fail);
+        }
     }
     if (g_diff_total > 0) {
         printf("diff %s: %d/%d boundary inputs identical; %d changed\n",

@@ -5,6 +5,7 @@
 # in a plugin that did not ask for `net`, system() in one without `proc`, ...) is an error. --write (default) records the symbols in the
 # plugin's audit file (native/AUDIT.txt); --check fails when that file is out of date. Windows twin: tools/plugin_audit.ps1 (UNTESTED-WIN).
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+ORIG_ARG1="$1"
 P=$(cd "$1" && pwd) || exit 2; MODE=${2:---write}
 [ -f "$P/plugin.json" ] || { echo "plugin_audit: no plugin.json in $P"; exit 2; }
 NAME=$(basename "$P")
@@ -29,7 +30,7 @@ allow="$allow $extra"
 : > "$T/syms"; : > "$T/defd"; i=0
 for s in $srcs; do
   i=$((i+1))
-  set -- -std=gnu11 -O1 -w -c -I"$ROOT/compiler/runtime" -include "$ROOT/compiler/runtime/hua_plugin.h"
+  set -- -std=gnu11 -O1 -fno-stack-protector -D_FORTIFY_SOURCE=0 -w -c -I"$ROOT/compiler/runtime" -include "$ROOT/compiler/runtime/hua_plugin.h"
   for d in $inc; do set -- "$@" "-I$P/$d"; done
   for d in $defs; do set -- "$@" "-D$d"; done
   "$CC" "$@" "$P/$s" -o "$T/o$i.o" 2>"$T/err" || { echo "plugin_audit: $s does not compile:"; head -5 "$T/err"; exit 1; }
@@ -56,6 +57,6 @@ fi
   echo "undefined symbols, one per line:"; cut -f1 "$T/rows"; } > "$T/audit"
 AUD=$(sed -n 's/.*"audit":"\([^"]*\)".*/\1/p' "$P/plugin.json"); [ -n "$AUD" ] || AUD=native/AUDIT.txt
 case $MODE in
-  --check) cmp -s "$T/audit" "$P/$AUD" && { echo "ok   plugin_audit $NAME"; exit 0; }; echo "plugin_audit: $P/$AUD is out of date (run: sh tools/plugin_audit.sh $1 --write, then tools/ship_plugins.sh)"; exit 1 ;;
+  --check) cmp -s "$T/audit" "$P/$AUD" && { echo "ok   plugin_audit $NAME"; exit 0; }; echo "plugin_audit: $P/$AUD is out of date (run: sh tools/plugin_audit.sh $ORIG_ARG1 --write, then tools/ship_plugins.sh)"; exit 1 ;;
   *) cp "$T/audit" "$P/$AUD"; echo "plugin_audit: $NAME ok, $(wc -l < "$T/uniq" | tr -d ' ') symbols recorded in $AUD" ;;
 esac

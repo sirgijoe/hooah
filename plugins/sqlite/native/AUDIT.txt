@@ -15,10 +15,6 @@ allowed beyond needs (native/AUDIT-EXTRA.txt):
   localtime64: the 'localtime' date modifier, on Windows (the C library's _localtime64)
 undefined symbols, one per line:
 __errno_location
-__memcpy_chk
-__memset_chk
-__snprintf_chk
-__stack_chk_fail
 access
 acos
 acosh
@@ -73,6 +69,7 @@ realloc
 rmdir
 sin
 sinh
+snprintf
 sqrt
 stat
 strchr

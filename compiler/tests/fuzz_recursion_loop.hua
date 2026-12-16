@@ -1,0 +1,23 @@
+// Regression (Opus audit #5 & #7): plain recursion `fib` terminates under fuzzing via hua_depth_enter step cap, and valid loop `sum_to` passes without false positive.
+
+>> fib(0) == 0
+>> fib(7) == 13
+rule fib(n Int) Int
+    if n <= 1
+        return n.max(0)
+    end
+    fib(n - 1) + fib(n - 2)
+end
+
+>> sum_to(0) == 0
+>> sum_to(10) == 55
+rule sum_to(n Int) Int
+    if n <= 0
+        return 0
+    end
+    acc = 0
+    each i from 1..(n + 1)
+        acc += i
+    end
+    acc
+end

@@ -6,9 +6,6 @@ allowed beyond needs (native/AUDIT-EXTRA.txt):
   ldexp: stb_vorbis scales floats by powers of two (float32_unpack): pure math
   sincos: the compiler fuses stb_vorbis sin() and cos() of one angle into sincos (glibc): pure math
 undefined symbols, one per line:
-__memcpy_chk
-__memset_chk
-__stack_chk_fail
 calloc
 exp
 floor

@@ -275,13 +275,36 @@ try {
     & $Built @PassArgs
     $code = $LASTEXITCODE
     if ($Command -eq "patch" -and $code -eq 0 -and (Test-Path -LiteralPath $StageManifest)) {
+        $bakDir = Join-Path $Work "backup"
+        New-Item -ItemType Directory -Force -Path $bakDir | Out-Null
+        $pairs = @()
+        $idx = 0
         foreach ($ml in Get-Content -LiteralPath $StageManifest -Encoding UTF8) {
             if (-not $ml.Trim()) { continue }
             $parts = $ml.Split("`t", 2)
-            $srcSt = $parts[0]; $dstSt = $parts[1]
-            $tmpDst = "$dstSt.tmp.$PID"
-            Copy-Item -LiteralPath $srcSt -Destination $tmpDst -Force
-            Move-Item -LiteralPath $tmpDst -Destination $dstSt -Force
+            $bak = Join-Path $bakDir ("f_$idx.bak")
+            Copy-Item -LiteralPath $parts[1] -Destination $bak -Force
+            $pairs += ,@($parts[0], $parts[1], $bak)
+            $idx++
+        }
+        $committed = @()
+        $commitErr = $null
+        try {
+            foreach ($p in $pairs) {
+                $tmpDst = "$($p[1]).tmp.$PID"
+                Copy-Item -LiteralPath $p[0] -Destination $tmpDst -Force
+                Move-Item -LiteralPath $tmpDst -Destination $p[1] -Force
+                $committed += ,$p
+            }
+        } catch {
+            $commitErr = $_.Exception.Message
+            foreach ($c in $committed) {
+                try { Copy-Item -LiteralPath $c[2] -Destination $c[1] -Force } catch { }
+            }
+        }
+        if ($commitErr) {
+            [Console]::Error.WriteLine("patch batch commit failed ($commitErr); rolled back all files")
+            $code = 1; break
         }
         Write-Host ($StageInfo -replace "^STAGED:", "OK: patched")
     } elseif ($Command -eq "patch" -and $code -eq 0 -and (Test-Path -LiteralPath $StageHua)) {

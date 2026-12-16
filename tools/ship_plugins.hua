@@ -35,9 +35,11 @@ rule _pin(runner proc.Runner, hua Text, folder Text) Text fails Text
     Pass("")
 end
 
-rule _run(files fs.Files, runner proc.Runner, root Text, out io.Out) fails Text
+rule _run(files fs.Files, runner proc.Runner, root Text, is_win Bool, out io.Out) fails Text
     hua = path.join(root, "bin/hua")
-    if files.exists(path.join(root, "bin/hua.exe"))
+    if is_win and files.exists(path.join(root, "bin/hua.exe"))
+        hua = path.join(root, "bin/hua.exe")
+    else if not files.exists(hua) and files.exists(path.join(root, "bin/hua.exe"))
         hua = path.join(root, "bin/hua.exe")
     end
     plugins = path.join(root, "plugins")
@@ -62,5 +64,6 @@ rule main(sys) fails Text
     if sys.args.len != 1
         return Fail("usage: ship_plugins <repo root>")
     end
-    _run(sys.files, sys.proc, sys.args[0], sys.out)?
+    is_win = sys.env("OS").or("").lower.contains("windows")
+    _run(sys.files, sys.proc, sys.args[0], is_win, sys.out)?
 end

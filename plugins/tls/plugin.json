@@ -90,7 +90,7 @@
     "vendor/mbedtls/tf-psa-crypto/utilities/constant_time.c": "sha256:e8ff5457ea27b409944dfcda77f44503d1ce9ad0498807429d40317498a93936",
     "vendor/mbedtls/tf-psa-crypto/utilities/oid.c": "sha256:97190a28b514306e8613b96494c4bea9959064c023739d68bb9aa753fff46d4e",
     "vendor/mbedtls/tf-psa-crypto/utilities/pem.c": "sha256:3090d640bb733a7bcb7206c5faa4cdaf3d112e602d7f5b71e702b89fe17e2b39",
-    "native/AUDIT.txt": "sha256:424ed767ca395b0a54798990cc6d3921148199774a77b10defc994adbe4afad3",
+    "native/AUDIT.txt": "sha256:f806942ead94d26cf0348c1ee7b8a26481770558c14be8d87522e446e42d15a1",
     "vendor/mbedtls/include/.gitignore": "sha256:82390596acbf44ec38d3991f99fd39de51a725f409b16cbc01512da2cb4003bf",
     "vendor/mbedtls/library/.gitignore": "sha256:000db6d7ccfc7faa7b89337b3c2bd59a66630bf8c66b391a282763b4337ac030",
     "vendor/mbedtls/library/debug_internal.h": "sha256:10c97cbda4ac76f0fd19dcea6ad07acc0d7d3295b2230f9c6411d595e854b99a",

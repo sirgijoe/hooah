@@ -832,7 +832,7 @@ end
 // Map common compiler/parser errors to a compact 1-2 line valid Hooah syntax hint.
 rule error_hint(err Text) Text
     if err.contains("Pass(") or err.contains("Fail(")
-        return "hint: in `fails E` rules, return a bare `T` (or `Pass(v)`) for success and `Fail(e)` for failure.\n  if bad / return Fail(\"msg\") / end\n  val"
+        return "hint: in `fails E` rules, wrap happy values in `Pass(v)` and errors in `Fail(e)`.\n  if bad / return Fail(\"msg\") / end\n  Pass(val)"
     end
     if err.contains("no `for`")
         return "hint: loops use `each x from xs ... end` or `each i from 0..n ... end` (end excluded)."
@@ -971,7 +971,77 @@ rule _patch_uses(clean_src Text, clean_new Text) PatchResult fails Text
     Pass(PatchResult(formatted, insert_at + 1, insert_at + to_add.len, "use"))
 end
 
+rule _has_test_lines(src Text) Bool
+    each ln from src.lines
+        if ln.trim.starts_with(">>")
+            return true
+        end
+    end
+    false
+end
+
+rule _test_line_for_rule(line Text, target_name Text) Bool
+    t = line.trim
+    if not t.starts_with(">>")
+        return false
+    end
+    body = t[2..].trim
+    if body.starts_with("(")
+        return true
+    end
+    _ty_mentions(body, target_name)
+end
+
+// Find the safe start line (1-based) to replace for `target_name` starting at `s_line`,
+// preserving attached `>>` tests unless `clean_new` brings its own tests, and never swallowing another rule's tests.
+rule _patch_start_line(lines [Text], s_line Int, target_name Text, kind Text, clean_new Text) Int
+    has_tests = _has_test_lines(clean_new)
+    first_ln = ""
+    each ln from clean_new.lines
+        if ln.trim != ""
+            first_ln = ln.trim
+            break
+        end
+    end
+    has_doc = first_ln.starts_with("//")
+    if not has_tests and not has_doc
+        return s_line
+    end
+    s = s_line
+    if has_tests
+        // Only consume contiguous `>>` tests belonging to `target_name` (plus optional `//` above them if `clean_new` starts with `//`).
+        while s > 1
+            prev = lines[s - 2].trim
+            if prev.starts_with(">>")
+                if kind == "rule" and not _test_line_for_rule(prev, target_name)
+                    break
+                end
+                s -= 1
+            else if prev.starts_with("//") and has_doc
+                s -= 1
+            else
+                break
+            end
+        end
+        return s
+    end
+    // `clean_new` starts with `//` doc comment but has NO `>>` tests: only consume `//` lines directly above `s_line` (never touch `>>` lines).
+    while s > 1
+        prev = lines[s - 2].trim
+        if prev.starts_with("//")
+            s -= 1
+        else
+            break
+        end
+    end
+    s
+end
+
 rule patch_source(file_src Text, target_name Text, new_src Text, is_add Bool) PatchResult fails Text
+    patch_source_opts(file_src, target_name, new_src, is_add, false)
+end
+
+rule patch_source_opts(file_src Text, target_name Text, new_src Text, is_add Bool, allow_fewer_tests Bool) PatchResult fails Text
     clean_src = file_src.replace("\r\n", "\n")
     clean_new = new_src.replace("\r\n", "\n").trim
     if target_name == "use" or (is_add and clean_new.starts_with("use "))
@@ -1049,20 +1119,28 @@ rule patch_source(file_src Text, target_name Text, new_src Text, is_add Bool) Pa
     if not _decl_matches_target(clean_new, target_name, kind)
         return Fail(f"replacement does not declare {kind} `{target_name}` (refusing to silently rename or delete it)")
     end
-    sp = item_span(clean_src, s_line, e_line)
     lines = clean_src.lines
+    rep_start = _patch_start_line(lines, s_line, target_name, kind, clean_new)
+    rep_end = e_line
+    if rep_end > lines.len
+        rep_end = lines.len
+    end
     buf = [Text]()
-    each i from 0..(sp.start_line - 1)
+    each i from 0..(rep_start - 1)
         buf.add(lines[i])
     end
     buf.add(clean_new)
-    each i from sp.end_line..lines.len
+    each i from rep_end..lines.len
         buf.add(lines[i])
     end
     joined = buf.join("\n") + "\n"
+    np = parser.parse(joined)
+    if np.errors.len == 0 and not allow_fewer_tests and np.tests.len < prog.tests.len
+        return Fail(f"patch would reduce test count from {prog.tests.len} to {np.tests.len} (keep existing >> tests, omit >> lines to preserve them, or pass --allow-fewer-tests)")
+    end
     formatted = format(joined).or(joined)
     n_lines = clean_new.lines.len
-    Pass(PatchResult(formatted, sp.start_line, sp.start_line + n_lines - 1, kind))
+    Pass(PatchResult(formatted, rep_start, rep_start + n_lines - 1, kind))
 end
 
 rule _ty_mentions(ty Text, name Text) Bool

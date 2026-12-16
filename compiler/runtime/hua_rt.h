@@ -222,7 +222,7 @@ extern jmp_buf* hua_fuzz_jmp;
 void hua_fuzz_begin(void);
 void hua_fuzz_step(void);
 void hua_fuzz_pass(void);
-void hua_fuzz_fail(const char* rule_name, const char* input_desc);
+void hua_fuzz_fail(const char* rule_name, const char* input_desc, int warn_only);
 void hua_fuzz_diff_val(const char* rule_name, const char* input_desc, HuaVal old_v, HuaVal new_v);
 void hua_fuzz_diff_old_fault(const char* rule_name, const char* input_desc, HuaVal new_v);
 
@@ -234,6 +234,7 @@ extern char* hua_stack_floor;
 void hua_depth_fault(void);
 static inline void hua_depth_enter(const char* name) {
     char sp;
+    if (hua_fuzz_jmp) hua_fuzz_step();
     if (hua_depth >= HUA_MAX_DEPTH || (hua_stack_floor && &sp < hua_stack_floor)) hua_depth_fault();
     hua_rule_stack[hua_depth++] = name;
 }
@@ -241,6 +242,7 @@ static inline void hua_depth_leave(void) { hua_depth--; }
 /* faults exactly when hua_depth_enter would, pushes nothing (the wrapper of a typed entry) */
 static inline void hua_depth_probe(void) {
     char sp;
+    if (hua_fuzz_jmp) hua_fuzz_step();
     if (hua_depth >= HUA_MAX_DEPTH || (hua_stack_floor && &sp < hua_stack_floor)) hua_depth_fault();
 }
 void hua_tag_fault(const char* want, HuaVal got);

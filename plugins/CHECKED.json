@@ -3,7 +3,7 @@
   "plugins": {
     "audio": {
       "version": "0.1.0",
-      "manifest": "sha256:ac226a09afa4f79cb037e2d1b0e518386163dd255d09b6c8f27e370156969268"
+      "manifest": "sha256:ac32b7218da446d572463afef86227f3097aedebc45cad7ccd1b8a0abb80a48c"
     },
     "bignum": {
       "version": "0.1.0",
@@ -31,7 +31,7 @@
     },
     "image": {
       "version": "0.1.0",
-      "manifest": "sha256:e7ece0995472958938f7ffe35e2099583dbe9eaa3d2cebbdfe808041b26689e2"
+      "manifest": "sha256:27a616ada918c1afd4b142298adddb02e20c73cb54bbbfa192389a921dc108b6"
     },
     "ini": {
       "version": "0.1.0",
@@ -95,7 +95,7 @@
     },
     "sqlite": {
       "version": "0.1.0",
-      "manifest": "sha256:7b27f1eeabed98ccab1ee5dd595ec803fd52109c610fa506b400f95dca4a1614"
+      "manifest": "sha256:7de228f928ad2951a6d8c767a4a5f10d7a342374d24b4d02f01bac500e0a0ec9"
     },
     "textdiff": {
       "version": "0.1.0",
@@ -103,7 +103,7 @@
     },
     "tls": {
       "version": "0.1.0",
-      "manifest": "sha256:67eaf470a9c7f7a900d2fdb6ac30350ec85a48f1a4e31905ec0476813368f25e"
+      "manifest": "sha256:bbc897b9c0e1596e665054472548dc9c43befaacb7107a6e4a9b6d7686d9b2b0"
     },
     "toml": {
       "version": "0.1.0",

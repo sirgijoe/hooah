@@ -21,14 +21,10 @@ allowed beyond needs (native/AUDIT-EXTRA.txt):
 undefined symbols, one per line:
 GLOBAL_OFFSET_TABLE_
 __errno_location
-__explicit_bzero_chk
-__memcpy_chk
-__memset_chk
-__snprintf_chk
-__stack_chk_fail
 __udivti3
 calloc
 clock_gettime
+explicit_bzero
 fclose
 fopen
 fread

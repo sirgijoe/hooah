@@ -19,7 +19,7 @@
     "audio_raw.hua": "sha256:f87532c6bcdf3c90661e3eee592f4970401ac4bd08df5eae91c4e1f3bfca5dc0",
     "FM-audio.md": "sha256:466f944a888d89c973fa33bdb7b846d10d1099b6cea5988139853cb934b7acd1",
     "native/shim.c": "sha256:4fb81a58fb92ddab70148b09d0a271139182ee1e640fa3ee8e8f7b9235b0badd",
-    "native/AUDIT.txt": "sha256:c5c7305d3b92de33531b14c90535c52ec6418078009848d6ca0aec3216634493",
+    "native/AUDIT.txt": "sha256:2bdb2f93254db5e5cf21f5cd8d1b0b14c1901188cbb8e97f1ae3d9da7969fbca",
     "vendor/SOURCE.txt": "sha256:db363939bcbf9c206ea893421610bf49cbaeb26e46b296b36676c93ddfbf2931",
     "vendor/hp_ma_compat.h": "sha256:64eadb5668fe763b02c1883589f527b19d38cb0adef0296fcc9bea443cbf83bf",
     "vendor/ma_dr_flac.h": "sha256:8b69f88513e5b51f6e0e63c23991d3dcbf14d890b093c3ef3a1f3e4627d10a40",

@@ -128,3 +128,8 @@ data ModuleBundle
     modules [LoadedModule]
     errors [Text]
 end
+
+// Single authoritative capability type check shared by checker and fuzzer.
+rule is_cap_ty(t Text) Bool
+    t in ["System", "fs.Files", "fs.Read", "io.Out", "time.Clock", "rand.Source", "http.Client", "proc.Runner", "jobs.Runner", "net.Net", "signal.Watch", "env.Env", "ai.Model", "dialogs.Picker", "ui.Ui"]
+end

@@ -22,7 +22,7 @@
     "FM-sqlite.md": "sha256:d9abeacfbc45fb08dc1a2f12d2e3f7774d394294dd677616c0ddd094dc337bd5",
     "native/shim.c": "sha256:25b6dec39b8b7dffe616c24f5b958e50fa049fec35463ba35f1a7b374ca06906",
     "vendor/sqlite3.c": "sha256:d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
-    "native/AUDIT.txt": "sha256:e45568f10cf7ee9415e255676e76c119db894778e749800292d080136dc0d821",
+    "native/AUDIT.txt": "sha256:8e801f46ed2daff2da3bb936e75d6e76ed98d3416bb9e3409096fd5c90db7fe3",
     "vendor/SOURCE.txt": "sha256:f9f2f2c36f40a6eeffcdacbdab9c03518c5a89bebf91c67628d83962cf15d99b",
     "vendor/sqlite3.h": "sha256:40f64c4288bb9ec835d5f8926bfcbb610e715af625d4041a4d82beaaa3945ed6"
   }

@@ -1091,7 +1091,83 @@ rule _build_prev_rule_src(old_src Text, old_prog ast.ProgramAst, new_prog ast.Pr
 end
 
 rule _norm_path(p Text) Text
-    p.replace("\\", "/")
+    raw = p.replace("\\", "/")
+    is_abs = raw.starts_with("/")
+    drive = ""
+    rest = raw
+    if raw.len >= 2 and raw[1..2] == ":"
+        drive = raw[0..2].lower
+        rest = raw[2..]
+        if rest.starts_with("/")
+            is_abs = true
+        end
+    end
+    segs = [Text]()
+    each part from rest.split("/")
+        if part == "" or part == "."
+            continue
+        end
+        if part == ".."
+            if segs.len > 0 and segs[segs.len - 1] != ".."
+                _ = segs.pop()
+            else if not is_abs
+                segs.add("..")
+            end
+        else
+            segs.add(part)
+        end
+    end
+    joined = segs.join("/")
+    if drive != ""
+        if is_abs
+            return f"{drive}/{joined}"
+        end
+        return f"{drive}{joined}"
+    end
+    if is_abs
+        return f"/{joined}"
+    end
+    if joined == ""
+        return "."
+    end
+    joined
+end
+
+rule _path_within_root(target Text, root_dir Text) Bool
+    if root_dir == ""
+        return true
+    end
+    nr = _norm_path(root_dir)
+    nt = _norm_path(target)
+    if nt == nr
+        return true
+    end
+    if nr == "/"
+        return nt.starts_with("/")
+    end
+    if nt.starts_with(f"{nr}/")
+        return true
+    end
+    // Relative target without `..` escape is inside root when root is relative or cwd.
+    not nt.starts_with("/") and not (nt.len >= 2 and nt[1..2] == ":") and nt != ".." and not nt.starts_with("../")
+end
+
+rule _resolve_target_mod(file Text, entry_file Text, base_dir Text, mods [ast.LoadedModule]) Text
+    nf = _norm_path(file)
+    ne = _norm_path(entry_file)
+    if nf == ne
+        return "entry"
+    end
+    each lm from mods
+        if lm.origin != "" or lm.name == "entry"
+            continue
+        end
+        mp = _norm_path(path.join(base_dir, f"{lm.name}.hua"))
+        if nf == mp
+            return lm.name
+        end
+    end
+    ""
 end
 
 rule _mod_name_for_file(file Text, entry_file Text) Text
@@ -1100,14 +1176,33 @@ rule _mod_name_for_file(file Text, entry_file Text) Text
     if nf == ne
         return "entry"
     end
-    if path.name(nf) == path.name(ne)
-        pf = path.parent(nf)
-        pe = path.parent(ne)
-        if pf == pe or pf == "" or pe == "" or pf == "." or pe == "."
-            return "entry"
+    path.stem(nf)
+end
+
+rule _write_files_atomic(files fs.Files, order [Text], new_srcs {Text: Text}, orig_srcs {Text: Text}) fails Text
+    written = [Text]()
+    each fp from order
+        tmp = f"{fp}.hua.tmp"
+        when files.write(tmp, new_srcs[fp])
+            Fail(e) =>
+                _ = files.remove(tmp)
+                each w from written
+                    _ = files.write(w, orig_srcs[w])
+                end
+                return Fail(f"cannot write {fp}: {e}; rolled back all files")
+            Pass(_) => _ = 0
+        end
+        when files.move(tmp, fp)
+            Fail(e) =>
+                _ = files.remove(tmp)
+                each w from written
+                    _ = files.write(w, orig_srcs[w])
+                end
+                return Fail(f"cannot replace {fp}: {e}; rolled back all files")
+            Pass(_) => written.add(fp)
         end
     end
-    path.stem(nf)
+    Pass(Nothing)
 end
 
 rule _err_mod_prefix(err Text) Text
@@ -1142,13 +1237,14 @@ rule _print_patch_errors_multi(errs [Text], src_by_mod {Text: Text}, fallback_sr
     end
 end
 
-rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, no_test Bool, stage_c Text, stage_manifest Text, files fs.Files, app_dir Text, env_root Text?, typed Bool, out io.Out) fails Text
+rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Text, allow_fewer Bool, no_test Bool, stage_c Text, stage_manifest Text, files fs.Files, app_dir Text, env_root Text?, typed Bool, out io.Out) fails Text
     raw = files.read(plan_path).or_err(f"cannot read batch plan {plan_path}")?
     plan = json.parse<BatchPlan>(raw).or_err(f"invalid batch plan JSON in {plan_path}")?
     if plan.edits.len == 0
         return Fail("batch plan has no edits")
     end
     file_order = [Text]()
+    orig_srcs = {Text: Text}()
     cur_srcs = {Text: Text}()
     fuzz_rules = [Text]()
     each ed from plan.edits
@@ -1156,12 +1252,16 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, no_test Boo
         if fpath == ""
             return Fail("batch edit missing `file` (and no default file given)")
         end
+        if root_opt != "" and not _path_within_root(fpath, root_opt)
+            return Fail(f"patch refused: `{fpath}` is outside allowed root `{root_opt}`")
+        end
         if not (fpath in cur_srcs)
             orig = files.read(fpath).or_err(f"cannot read {fpath}")?
+            orig_srcs[fpath] = orig
             cur_srcs[fpath] = orig
             file_order.add(fpath)
         end
-        pr = devtools.patch_source(cur_srcs[fpath], ed.target, ed.body, ed.add.or(false))?
+        pr = devtools.patch_source_opts(cur_srcs[fpath], ed.target, ed.body, ed.add.or(false), allow_fewer)?
         cur_srcs[fpath] = pr.src
         if pr.kind == "rule" and not (ed.target in fuzz_rules)
             fuzz_rules.add(ed.target)
@@ -1174,8 +1274,10 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, no_test Boo
     if entry_file == ""
         entry_file = file_order[0]
     end
-    parsed_by_mod = {Text: ast.ProgramAst}()
-    src_by_mod = {Text: Text}()
+    if root_opt != "" and not _path_within_root(entry_file, root_opt)
+        return Fail(f"patch refused: entry `{entry_file}` is outside allowed root `{root_opt}`")
+    end
+    parsed_by_file = {Text: ast.ProgramAst}()
     each fp from file_order
         psrc = cur_srcs[fp]
         pp = parser.parse(psrc)
@@ -1183,9 +1285,7 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, no_test Boo
             _print_patch_errors(pp.errors, psrc, out)
             return Fail(f"{pp.errors.len} parse error(s) in {fp}; no files changed")
         end
-        mn = _mod_name_for_file(fp, entry_file)
-        parsed_by_mod[mn] = pp
-        src_by_mod[mn] = psrc
+        parsed_by_file[fp] = pp
     end
     base_dir = path.parent(entry_file)
     if base_dir == ""
@@ -1196,8 +1296,8 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, no_test Boo
     base_files = files.read_only(base_dir)
     root_files = files.read_only(root)
     st = _load_program(base_files, root_files, root, base_dir, entry_name, entry_file, false)
-    each mn from parsed_by_mod.keys
-        pp = parsed_by_mod[mn]
+    each fp from file_order
+        pp = parsed_by_file[fp]
         each dep from pp.uses
             if dep != "entry" and not checker.is_std_mod(dep) and not (dep in st.visited)
                 st = _resolve_dep(base_files, root_files, "", dep, st)
@@ -1209,6 +1309,19 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, no_test Boo
             out.warn(le)
         end
         return Fail(f"{st.bundle.errors.len} load error(s); no files changed")
+    end
+    parsed_by_mod = {Text: ast.ProgramAst}()
+    src_by_mod = {Text: Text}()
+    each fp from file_order
+        mn = _resolve_target_mod(fp, entry_file, base_dir, st.bundle.modules)
+        if mn == ""
+            return Fail(f"patch refused: `{fp}` is not a loaded module of `{entry_file}`; no files changed")
+        end
+        if mn in parsed_by_mod
+            return Fail(f"patch refused: duplicate target module `{mn}` for `{fp}`; no files changed")
+        end
+        parsed_by_mod[mn] = parsed_by_file[fp]
+        src_by_mod[mn] = cur_srcs[fp]
     end
     patched_mods = [ast.LoadedModule]()
     each lm from st.bundle.modules
@@ -1244,22 +1357,22 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, no_test Boo
         out.print(f"STAGED: batch ({plan.edits.len} edit(s) across {file_order.len} file(s))")
         return Pass(Nothing)
     end
-    each fp from file_order
-        files.write(fp, cur_srcs[fp]).or_err(f"cannot write {fp}")?
-    end
+    _write_files_atomic(files, file_order, cur_srcs, orig_srcs)?
     out.print(f"OK: batch patched {plan.edits.len} edit(s) across {file_order.len} file(s)")
 end
 
-// `hua patch <file> <target_name> (--stdin | --body-file <path>) [--add] [--no-test] [--entry <app.hua>]`
-// or `hua patch [<file>] --batch <plan.json> [--no-test] [--entry <app.hua>]`
-rule _patch(args [Text], stdin_txt Text, files fs.Files, app_dir Text, env_root Text?, typed Bool, out io.Out) fails Text
+// `hua patch <file> <target_name> (--stdin | --body-file <path>) [--add] [--no-test] [--entry <app.hua>] [--root <dir>]`
+// or `hua patch [<file>] --batch <plan.json> [--no-test] [--entry <app.hua>] [--root <dir>]`
+rule _patch(args [Text], stdin_txt Text, files fs.Files, app_dir Text, env_root Text?, patch_root Text, typed Bool, out io.Out) fails Text
     file = ""
     rule_name = ""
     body_file = ""
     batch_file = ""
     entry_opt = ""
+    root_opt = patch_root
     use_stdin = false
     is_add = false
+    allow_fewer = false
     no_test = false
     stage_c = ""
     stage_hua = ""
@@ -1271,6 +1384,8 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, app_dir Text, env_root 
             use_stdin = true
         else if a == "--add"
             is_add = true
+        else if a == "--allow-fewer-tests"
+            allow_fewer = true
         else if a == "--no-test"
             no_test = true
         else if a == "--body-file"
@@ -1291,6 +1406,12 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, app_dir Text, env_root 
             end
             i += 1
             entry_opt = args[i]
+        else if a == "--root"
+            if i + 1 >= args.len
+                return Fail("usage: hua patch --root <dir>")
+            end
+            i += 1
+            root_opt = args[i]
         else if a == "--stage-c"
             if i + 1 >= args.len
                 return Fail("usage: hua patch --stage-c <path>")
@@ -1316,15 +1437,25 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, app_dir Text, env_root 
         else if rule_name == ""
             rule_name = a
         else
-            return Fail("usage: hua patch <file.hua> <target_name> (--stdin | --body-file <path>) [--add] [--no-test] [--entry <app.hua>]")
+            return Fail("usage: hua patch <file.hua> <target_name> (--stdin | --body-file <path>) [--add] [--no-test] [--entry <app.hua>] [--root <dir>]")
         end
         i += 1
     end
     if batch_file != ""
-        return _patch_batch(batch_file, file, entry_opt, no_test, stage_c, stage_manifest, files, app_dir, env_root, typed, out)
+        return _patch_batch(batch_file, file, entry_opt, root_opt, allow_fewer, no_test, stage_c, stage_manifest, files, app_dir, env_root, typed, out)
     end
     if file == "" or rule_name == "" or (not use_stdin and body_file == "")
-        return Fail("usage: hua patch <file.hua> <target_name> (--stdin | --body-file <path>) [--add] [--no-test] [--entry <app.hua>]")
+        return Fail("usage: hua patch <file.hua> <target_name> (--stdin | --body-file <path>) [--add] [--no-test] [--entry <app.hua>] [--root <dir>]")
+    end
+    if root_opt != "" and not _path_within_root(file, root_opt)
+        return Fail(f"patch refused: `{file}` is outside allowed root `{root_opt}`")
+    end
+    entry_file = entry_opt
+    if entry_file == ""
+        entry_file = file
+    end
+    if root_opt != "" and not _path_within_root(entry_file, root_opt)
+        return Fail(f"patch refused: entry `{entry_file}` is outside allowed root `{root_opt}`")
     end
     new_rule = stdin_txt
     if body_file != ""
@@ -1332,17 +1463,12 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, app_dir Text, env_root 
     end
     src = files.read(file).or_err(f"cannot read {file}")?
     old_prog = parser.parse(src.replace("\r\n", "\n"))
-    pr = devtools.patch_source(src, rule_name, new_rule, is_add)?
+    pr = devtools.patch_source_opts(src, rule_name, new_rule, is_add, allow_fewer)?
     new_prog = parser.parse(pr.src)
     if new_prog.errors.len > 0
         _print_patch_errors(new_prog.errors, pr.src, out)
         return Fail(f"{new_prog.errors.len} parse error(s); {file} untouched")
     end
-    entry_file = entry_opt
-    if entry_file == ""
-        entry_file = file
-    end
-    tmod = _mod_name_for_file(file, entry_file)
     base_dir = path.parent(entry_file)
     if base_dir == ""
         base_dir = "."
@@ -1361,18 +1487,36 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, app_dir Text, env_root 
         _print_patch_errors(st.bundle.errors, pr.src, out)
         return Fail(f"{st.bundle.errors.len} load error(s); {file} untouched")
     end
+    tmod = _resolve_target_mod(file, entry_file, base_dir, st.bundle.modules)
+    if tmod == ""
+        return Fail(f"patch refused: `{file}` is not a loaded module of `{entry_file}`; {file} untouched")
+    end
     patched_mods = [ast.LoadedModule]()
+    src_by_mod = {Text: Text}()
+    src_by_mod[tmod] = pr.src
     each lm from st.bundle.modules
         if lm.name == tmod
             patched_mods.add(ast.LoadedModule(tmod, new_prog, ""))
         else
             patched_mods.add(lm)
+            if lm.origin == "" and lm.name != "entry"
+                mp = path.join(base_dir, f"{lm.name}.hua")
+                when files.read(mp)
+                    Pass(ms) => src_by_mod[lm.name] = ms
+                    Fail(_) => _ = 0
+                end
+            else if lm.name == "entry" and tmod != "entry"
+                when files.read(entry_file)
+                    Pass(es) => src_by_mod["entry"] = es
+                    Fail(_) => _ = 0
+                end
+            end
         end
     end
     patched_bundle = ast.ModuleBundle(patched_mods, [Text]())
     checked = checker.check_bundle_mode(patched_bundle, "test")
     if checked.errors.len > 0
-        _print_patch_errors(checked.errors, pr.src, out)
+        _print_patch_errors_multi(checked.errors, src_by_mod, pr.src, out)
         return Fail(f"{checked.errors.len} check error(s); {file} untouched")
     end
     if stage_c != "" and stage_hua != "" and not no_test
@@ -1400,7 +1544,7 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, app_dir Text, env_root 
         end
         if c_src == ""
             fmode = "test"
-            if pr.kind == "rule" and tmod == "entry"
+            if pr.kind == "rule"
                 fmode = f"fuzz:{rule_name}"
             end
             c_src = codegen.emit_bundle_c(checked, fmode, typed)
@@ -1411,7 +1555,7 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, app_dir Text, env_root 
         out.print(f"STAGED: {rule_name} in {file} (lines {pr.start_line}..{pr.end_line})")
         return Pass(Nothing)
     end
-    files.write(file, pr.src).or_err(f"cannot write {file}")?
+    _write_files_atomic(files, [file], {file: pr.src}, {file: src})?
     out.print(f"OK: patched {rule_name} in {file} (lines {pr.start_line}..{pr.end_line})")
 end
 
@@ -1764,7 +1908,7 @@ rule main(sys) fails Text
                 end
             end
         end
-        return _patch(sys.args, stdin_lines.join("\n"), sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.env("HUA_TYPED").or("") != "0", sys.out)
+        return _patch(sys.args, stdin_lines.join("\n"), sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.env("HUA_PATCH_ROOT").or(""), sys.env("HUA_TYPED").or("") != "0", sys.out)
     end
     if sys.args.len >= 2 and sys.args[0] == "fm"
         return _fm(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.env("HUA_FM_FULL"), sys.out)

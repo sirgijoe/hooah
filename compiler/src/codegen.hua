@@ -1173,12 +1173,10 @@ rule _emit_ret_split(ctx EmitCtx, expr_c Text, indent Text) Text
     out += _oent_leave(ctx, indent + "    ")
     if rt != ""
         okx = _unbox_raw(rt, "*_rv.as.res.val")
-        okb = _unbox_raw(rt, "_rv")
         out += f"{indent}    if (_rv.tag == HUA_RES && _rv.as.res.ok) {{ *_okv = {okx}; hua_drop(_rv); return true; }}\n"
         out += f"{indent}    if (_rv.tag == HUA_RES) {{ *_errv = hua_track(hua_own(*_rv.as.res.val)); hua_drop(_rv); return false; }}\n"
-        out += f"{indent}    *_okv = {okb};\n"
-        out += f"{indent}    hua_drop(_rv);\n"
-        out += f"{indent}    return true;\n"
+        out += f"{indent}    *_errv = hua_track(_rv);\n"
+        out += f"{indent}    return false;\n"
     else
         out += f"{indent}    if (_rv.tag != HUA_RES || _rv.as.res.ok) {{ hua_drop(_rv); return true; }}\n"
         out += f"{indent}    *_errv = hua_track(hua_own(*_rv.as.res.val));\n"
@@ -5433,7 +5431,7 @@ data FuzzVal
 end
 
 rule _is_cap_ty(ty Text) Bool
-    ty in ["System", "fs.Files", "fs.Read", "io.Out", "time.Clock", "rand.Source", "http.Client", "proc.Runner", "net.Net", "signal.Signals", "dialogs.Dialogs", "ui.Ui", "ai.Model", "env.Vars"]
+    ast.is_cap_ty(ty)
 end
 
 rule _fuzz_vals(entry ast.LoadedModule, ty Text, depth Int, pfx Text) [FuzzVal]
@@ -5447,10 +5445,12 @@ rule _fuzz_vals(entry ast.LoadedModule, ty Text, depth Int, pfx Text) [FuzzVal]
         res.add(FuzzVal("-1", "", "hua_int(-1)"))
         res.add(FuzzVal("2", "", "hua_int(2)"))
         res.add(FuzzVal("-2", "", "hua_int(-2)"))
+        res.add(FuzzVal("10", "", "hua_int(10)"))
+        res.add(FuzzVal("-10", "", "hua_int(-10)"))
         res.add(FuzzVal("100", "", "hua_int(100)"))
         res.add(FuzzVal("-100", "", "hua_int(-100)"))
-        res.add(FuzzVal("1000000", "", "hua_int(1000000)"))
-        res.add(FuzzVal("-1000000", "", "hua_int(-1000000)"))
+        res.add(FuzzVal("10000000000", "", "hua_int(10000000000LL)"))
+        res.add(FuzzVal("-10000000000", "", "hua_int(-10000000000LL)"))
         return res
     end
     if ty == "Float"
@@ -5712,7 +5712,11 @@ rule _emit_fuzz_suite(entry ast.LoadedModule, target_rule Text, is_diff Bool) Fu
                 defs += "            (void)_fr;\n"
             end
             defs += "        } else {\n"
-            defs += f"            hua_fuzz_fail(\"{_esc_c(r.name)}\", \"{fdesc}\");\n"
+            warn_flag = 0
+            if is_diff or targets.len > 0
+                warn_flag = 1
+            end
+            defs += f"            hua_fuzz_fail(\"{_esc_c(r.name)}\", \"{fdesc}\", {warn_flag});\n"
             defs += "        }\n"
             defs += "        hua_fuzz_jmp = NULL;\n"
             defs += "        hua_temp_sweep(_tm_f);\n    }\n"
