@@ -5401,7 +5401,7 @@ rule _is_cap_ty(ty Text) Bool
     ty in ["System", "fs.Files", "fs.Read", "io.Out", "time.Clock", "rand.Source", "http.Client", "proc.Runner", "net.Net", "signal.Signals", "dialogs.Dialogs", "ui.Ui", "ai.Model", "env.Vars"]
 end
 
-rule _fuzz_vals(ty Text, depth Int, pfx Text) [FuzzVal]
+rule _fuzz_vals(entry ast.LoadedModule, ty Text, depth Int, pfx Text) [FuzzVal]
     res = [FuzzVal]()
     if _is_cap_ty(ty)
         return res
@@ -5451,7 +5451,7 @@ rule _fuzz_vals(ty Text, depth Int, pfx Text) [FuzzVal]
     end
     if ty.ends_with("?")
         inner = ty[0..(ty.len - 1)]
-        ivs = _fuzz_vals(inner, depth + 1, f"{pfx}_o")
+        ivs = _fuzz_vals(entry, inner, depth + 1, f"{pfx}_o")
         if ivs.len > 0
             res.add(FuzzVal("Absent", "", "hua_absent()"))
             res.add(FuzzVal(f"Hold({ivs[0].label})", ivs[0].c_init, f"hua_hold({ivs[0].c_expr})"))
@@ -5460,7 +5460,7 @@ rule _fuzz_vals(ty Text, depth Int, pfx Text) [FuzzVal]
     end
     if ty.starts_with("[") and ty.ends_with("]")
         inner = ty[1..(ty.len - 1)]
-        ivs = _fuzz_vals(inner, depth + 1, f"{pfx}_l")
+        ivs = _fuzz_vals(entry, inner, depth + 1, f"{pfx}_l")
         if ivs.len > 0
             res.add(FuzzVal("[]", "", "hua_list_new()"))
             v0 = ivs[0]
@@ -5473,6 +5473,88 @@ rule _fuzz_vals(ty Text, depth Int, pfx Text) [FuzzVal]
             end
         end
         return res
+    end
+    each dd from entry.prog.datas
+        if dd.name == ty
+            if dd.fields.len == 0
+                res.add(FuzzVal(f"{dd.name}()", "", f"hua_data_of(\"{dd.name}\", 0LL, 0LL)"))
+                return res
+            end
+            fvs0 = [FuzzVal]()
+            fvs1 = [FuzzVal]()
+            ok_d = true
+            each fi from 0..dd.fields.len
+                fld = dd.fields[fi]
+                vs = _fuzz_vals(entry, fld.ty, depth + 1, f"{pfx}_d{fi}")
+                if vs.len == 0
+                    ok_d = false
+                    break
+                end
+                fvs0.add(vs[0])
+                if vs.len > 1
+                    fvs1.add(vs[1])
+                else
+                    fvs1.add(vs[0])
+                end
+            end
+            if ok_d
+                inits0 = ""
+                dargs0 = [Text]()
+                lbls0 = [Text]()
+                each fi from 0..dd.fields.len
+                    fv = fvs0[fi]
+                    inits0 += fv.c_init
+                    dargs0.add(f"\"{dd.fields[fi].name}\"")
+                    dargs0.add(fv.c_expr)
+                    lbls0.add(fv.label)
+                end
+                res.add(FuzzVal(f"{dd.name}({lbls0.join(", ")})", inits0, f"hua_data_of(\"{dd.name}\", 0LL, {dd.fields.len}LL, {dargs0.join(", ")})"))
+                inits1 = ""
+                dargs1 = [Text]()
+                lbls1 = [Text]()
+                each fi from 0..dd.fields.len
+                    fv = fvs1[fi]
+                    inits1 += fv.c_init
+                    dargs1.add(f"\"{dd.fields[fi].name}\"")
+                    dargs1.add(fv.c_expr)
+                    lbls1.add(fv.label)
+                end
+                if lbls1.join(", ") != lbls0.join(", ")
+                    res.add(FuzzVal(f"{dd.name}({lbls1.join(", ")})", inits1, f"hua_data_of(\"{dd.name}\", 0LL, {dd.fields.len}LL, {dargs1.join(", ")})"))
+                end
+            end
+            return res
+        end
+    end
+    each ch from entry.prog.choices
+        if ch.name == ty
+            each v from ch.variants
+                tg = _variant_tag(entry.prog, v.name)
+                if v.fields.len == 0
+                    res.add(FuzzVal(v.name, "", f"hua_choice_of(\"{v.name}\", {tg}LL, 0LL)"))
+                else
+                    vinits = ""
+                    vexprs = [Text]()
+                    vlbls = [Text]()
+                    ok_v = true
+                    each fi from 0..v.fields.len
+                        vs = _fuzz_vals(entry, v.fields[fi].ty, depth + 1, f"{pfx}_v{tg}_{fi}")
+                        if vs.len == 0
+                            ok_v = false
+                            break
+                        end
+                        vinits += vs[0].c_init
+                        vexprs.add(vs[0].c_expr)
+                        vlbls.add(vs[0].label)
+                    end
+                    if ok_v
+                        cfn = _variant_field_names(entry.prog, v.name)
+                        res.add(FuzzVal(f"{v.name}({vlbls.join(", ")})", vinits, f"hua_choice_named(\"{v.name}\", {tg}LL, \"{cfn}\", {v.fields.len}LL, {vexprs.join(", ")})"))
+                    end
+                end
+            end
+            return res
+        end
     end
     res
 end
@@ -5492,7 +5574,7 @@ rule _emit_fuzz_suite(entry ast.LoadedModule, target_rule Text) Text
         ok = true
         each pi from 0..r.params.len
             p = r.params[pi]
-            vs = _fuzz_vals(p.ty, 0, f"r{r.line}_p{pi}")
+            vs = _fuzz_vals(entry, p.ty, 0, f"r{r.line}_p{pi}")
             if vs.len == 0
                 ok = false
                 break

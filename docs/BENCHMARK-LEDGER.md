@@ -120,3 +120,17 @@ Benchmarks compare plain **CPython 3.13.18** against compiled **Hooah** (`cl /no
 - Models (4B, 9B) were trained and scored on the old FM. Scores recorded under the old hash are not directly comparable with runs that use the new one; re-score on Val-104 with the new FM before comparing.
 - Compiler in this period: hints for the three syntax mistakes, `fails`-rule bare-value check, `when` binding types. None changed any of the 2,203 training/validation programs' build status; one generated-C difference (`sft_02089`, same result).
 
+
+## Frontier Efficiency Stages 1–3 (2026-12-16)
+
+- **Compiler generated-C SHA-256 (stage2 == stage3):** `D4F970DC1CE2514F1D9EAA1A493F83E391E1D9F02F020746635EAF6F4DBCE338`
+- **Manifest:** `1,385` fixtures, `0` failed (`stage3_fuzz_pass.hua` added).
+- **Measured CLI & Dev-Loop Metrics (Windows, MSVC):**
+  - `hua fm --brief`: **2,024 chars** (gate `<= 2,200`)
+  - `hua fm examples/reference/01-filetool/filetool.hua --brief`: **5,224 chars** (75.0% reduction from 20,909 chars; gate `<= 6,000`)
+  - `hua fm --topic fs,json`: **5,335 chars**
+  - `hua outline compiler/src/main.hua --project`: **32,445 chars** vs 651,034 raw chars (**20.07×** compression; gate `>= 5×`)
+  - `hua context examples/reference/01-filetool/filetool.hua walk --no-core`: **2,165 chars** (gate `<= 3,000`)
+  - `hua.cmd test examples/reference/01-filetool/filetool.hua` warm latency: **1,552 ms** (down from **2,337 ms** baseline via cached MSVC env + `/Od`)
+  - 12,000-statement `.hua` file: `hua.exe outline` **325.7 ms**, `hua.exe test` (parse+check+codegen) **668.6 ms** (`< 1.0s`)
+  - `hua test --fuzz` / `hua patch`: deterministic boundary fuzzing (`Int`, `Float`, `Text`, `Bool`, `Bytes`, `[T]`, `T?`, `data`, `choice`; capped at 64 cases/rule) catches seeded `R802` / `R803` faults at 0 LLM tokens.

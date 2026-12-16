@@ -1427,3 +1427,6 @@ probe	compiler/tests/fm_loader/local_module_names.hua
 probe	compiler/tests/fm_loader/math_only.hua
 probe	compiler/tests/fm_loader/proc_only.hua
 probe	compiler/tests/fm_loader/sys_files_only.hua
+
+# Frontier efficiency Stages 1-3: boundary fuzzing & data/choice synthesis
+pass	compiler/tests/stage3_fuzz_pass.hua	2 examples: 2 passed

@@ -1090,6 +1090,15 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, app_dir Text, env_root 
     base_files = files.read_only(base_dir)
     root_files = files.read_only(root)
     st = _load_program(base_files, root_files, root, base_dir, entry_name, file, false)
+    each dep from new_prog.uses
+        if dep != "entry" and not checker.is_std_mod(dep) and not (dep in st.visited)
+            st = _resolve_dep(base_files, root_files, "", dep, st)
+        end
+    end
+    if st.bundle.errors.len > 0
+        _print_patch_errors(st.bundle.errors, pr.src, out)
+        return Fail(f"{st.bundle.errors.len} load error(s); {file} untouched")
+    end
     patched_mods = [ast.LoadedModule]()
     each lm from st.bundle.modules
         if lm.name == "entry"

@@ -1,0 +1,22 @@
+data Pair
+    a Int
+    b Int
+end
+
+choice Op
+    Add(p Pair)
+    Zero
+end
+
+>> eval_op(Add(Pair(6, 3))) == Pass(9)
+>> eval_op(Zero) == Pass(0)
+rule eval_op(op Op) Int fails Text
+    when op
+        Zero => Pass(0)
+        Add(p) =>
+            if p.b == 0
+                return Fail("zero")
+            end
+            Pass(p.a + p.b)
+    end
+end
