@@ -9,16 +9,38 @@ USAGE="usage: $0 <check|build|test|run> file.hua [-o out] [-- args]   or   $0 pi
 CMD=$1
 # C compiler: HUA_CC if set, else the bundled zig cc (fetched by `hua toolchain`), else an installed cc/gcc/clang. See tools/cc.sh.
 if [ "$CMD" = "toolchain" ]; then shift; exec sh "$ROOT/tools/toolchain.sh" "$@"; fi
-# source tools: hua fmt <file> [--check|--stdout], hua outline <file> [--project], hua impact <entry> <sym>, hua fm <file|--brief|--topic> (see docs/FM.md)
-case "$CMD" in fmt|outline|impact|fm) [ -x "$HUA" ] || { echo "Missing bin/hua. Run ./bootstrap.sh first." >&2; exit 1; }; exec "$HUA" "$@" ;; esac
+# source tools: hua fmt, outline, impact, context, fm (see docs/FM.md)
+case "$CMD" in fmt|outline|impact|context|fm) [ -x "$HUA" ] || { echo "Missing bin/hua. Run ./bootstrap.sh first." >&2; exit 1; }; exec "$HUA" "$@" ;; esac
 case "$CMD" in
-  check|build|test|run|pin|trust) ;;
+  check|build|test|run|pin|trust|patch) ;;
   *) echo "hua.sh: unknown command '$CMD'" >&2; echo "$USAGE" >&2; exit 2 ;;
 esac
 [ $# -ge 2 ] || { echo "$USAGE" >&2; exit 2; }
 [ -x "$HUA" ] || { echo "Missing bin/hua. Run ./bootstrap.sh first." >&2; exit 1; }
+if [ "$CMD" = "patch" ]; then
+  for a in "$@"; do [ "$a" = "--no-test" ] && exec "$HUA" "$@"; done
+fi
 if [ "$CMD" = "pin" ] || [ "$CMD" = "trust" ]; then [ -d "$2" ] || { echo "hua.sh: no such plugin folder: $2" >&2; exit 1; }; exec "$HUA" "$CMD" "$2"; fi
 ENTRY=$2; shift 2
+if [ "$CMD" = "patch" ]; then
+  [ -f "$ENTRY" ] || { echo "hua.sh: no such file: $ENTRY" >&2; exit 1; }
+  WORK=$(mktemp -d "${TMPDIR:-/tmp}/hua.XXXXXX") || { echo "hua.sh: cannot create a work directory" >&2; exit 1; }
+  trap 'rm -rf "$WORK"' EXIT
+  trap 'exit 130' INT; trap 'exit 143' TERM
+  STEM=$(basename "$ENTRY" .hua)
+  STAGE_HUA="$WORK/$STEM.patched.hua"
+  BODY_HUA="$WORK/body.hua"
+  READ_STDIN=0
+  for a in "$@"; do [ "$a" = "--stdin" ] && READ_STDIN=1; done
+  if [ "$READ_STDIN" -eq 1 ]; then
+    cat > "$BODY_HUA"
+    RULE_NAME=$1; shift
+    STAGE_OUT=$("$HUA" patch "$ENTRY" "$RULE_NAME" --body-file "$BODY_HUA" "$@" --stage-c "$WORK/$STEM.gen.c" --stage-hua "$STAGE_HUA") || exit $?
+  else
+    STAGE_OUT=$("$HUA" patch "$ENTRY" "$@" --stage-c "$WORK/$STEM.gen.c" --stage-hua "$STAGE_HUA") || exit $?
+  fi
+  set --
+else
 OUT=""
 if [ "$1" = "-o" ]; then
   [ $# -ge 2 ] || { echo "hua.sh: -o needs a file name" >&2; exit 2; }
@@ -33,12 +55,13 @@ STEM=$(basename "$ENTRY" .hua)
 MODE=build; { [ "$CMD" = "test" ] || [ "$CMD" = "check" ]; } && MODE=test
 "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" || exit $?
 [ "$CMD" = "check" ] && { echo "OK: $ENTRY checked cleanly"; exit 0; }
+fi
 
 . "$HUA_TOOLS/cc.sh"; hua_cc_select || exit 1
 EXTRA=""; [ "$(uname)" = "Darwin" ] && EXTRA="-Wl,-stack_size,0x10000000"
 # The runtime object is compiled once per key (hash of the runtime sources + compiler + flags) and shared;
 # it is built in this run's work directory and moved into place, so concurrent runs never write the same file.
-OPT="-O2"; [ "$CMD" = "test" ] && OPT="-O0"
+OPT="-O2"; { [ "$CMD" = "test" ] || [ "$CMD" = "patch" ]; } && OPT="-O0"
 CFLAGS="-std=gnu11 $OPT -ffp-contract=off -w"
 KEY=$(cat "$RT/hua_rt.c" "$RT/hua_rt.h" "$RT/hua_plugin.h" "$RT/hua_font_data.h" "$RT/stb_truetype.h" 2>/dev/null | cksum | tr ' ' '_')
 KEY="$KEY-$(printf '%s %s' "$HUA_CC_ID" "$CFLAGS" | cksum | tr ' ' '_')"
@@ -90,4 +113,9 @@ if [ "$CMD" = "build" ]; then
 fi
 # No ulimit here: the runtime raises its own stack soft limit to 256 MiB, which a lowered hard limit would block.
 "$WORK/$STEM.exe" "$@"
-exit $?
+RC=$?
+if [ "$CMD" = "patch" ] && [ "$RC" -eq 0 ] && [ -f "$STAGE_HUA" ]; then
+  cp "$STAGE_HUA" "$ENTRY.tmp.$$" && mv -f "$ENTRY.tmp.$$" "$ENTRY" || { rm -f "$ENTRY.tmp.$$"; exit 1; }
+  echo "$STAGE_OUT" | sed 's/^STAGED:/OK: patched/'
+fi
+exit $RC

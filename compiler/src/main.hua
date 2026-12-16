@@ -986,7 +986,167 @@ rule _outline(args [Text], files fs.Files, app_dir Text, env_root Text?, out io.
     end
 end
 
-// `hua impact <entry.hua> <symbol>`: list every definition and cross-module reference site of a symbol.
+rule _err_line_no(err Text) Int
+    idx = err.index_of("line ")
+    when idx
+        Absent => return 0
+        Hold(pos) =>
+            rest = err[(pos + 5)..err.len]
+            num = ""
+            each ch from rest.chars
+                if ch >= "0" and ch <= "9"
+                    num += ch
+                else
+                    break
+                end
+            end
+            return Int(num).or(0)
+    end
+end
+
+rule _print_patch_errors(errs [Text], src Text, out io.Out)
+    lines = src.lines
+    each err from errs
+        out.warn(err)
+        ln = _err_line_no(err)
+        if ln >= 1 and ln <= lines.len
+            out.warn(f"  {ln} | {lines[ln - 1]}")
+        end
+        hint = devtools.error_hint(err)
+        if hint != ""
+            out.warn(hint)
+        end
+    end
+end
+
+// `hua patch <file> <rule_name> (--stdin | --body-file <path>) [--add] [--no-test] [--stage-c <c> --stage-hua <h>]`
+rule _patch(args [Text], stdin_txt Text, files fs.Files, app_dir Text, env_root Text?, typed Bool, out io.Out) fails Text
+    file = ""
+    rule_name = ""
+    body_file = ""
+    use_stdin = false
+    is_add = false
+    no_test = false
+    stage_c = ""
+    stage_hua = ""
+    i = 1
+    while i < args.len
+        a = args[i]
+        if a == "--stdin"
+            use_stdin = true
+        else if a == "--add"
+            is_add = true
+        else if a == "--no-test"
+            no_test = true
+        else if a == "--body-file"
+            if i + 1 >= args.len
+                return Fail("usage: hua patch --body-file <path>")
+            end
+            i += 1
+            body_file = args[i]
+        else if a == "--stage-c"
+            if i + 1 >= args.len
+                return Fail("usage: hua patch --stage-c <path>")
+            end
+            i += 1
+            stage_c = args[i]
+        else if a == "--stage-hua"
+            if i + 1 >= args.len
+                return Fail("usage: hua patch --stage-hua <path>")
+            end
+            i += 1
+            stage_hua = args[i]
+        else if a.starts_with("-")
+            return Fail(f"hua patch: unknown flag `{a}`")
+        else if file == ""
+            file = a
+        else if rule_name == ""
+            rule_name = a
+        else
+            return Fail("usage: hua patch <file.hua> <rule_name> (--stdin | --body-file <path>) [--add] [--no-test]")
+        end
+        i += 1
+    end
+    if file == "" or rule_name == "" or (not use_stdin and body_file == "")
+        return Fail("usage: hua patch <file.hua> <rule_name> (--stdin | --body-file <path>) [--add] [--no-test]")
+    end
+    new_rule = stdin_txt
+    if body_file != ""
+        new_rule = files.read(body_file).or_err(f"cannot read {body_file}")?
+    end
+    src = files.read(file).or_err(f"cannot read {file}")?
+    pr = devtools.patch_source(src, rule_name, new_rule, is_add)?
+    new_prog = parser.parse(pr.src)
+    if new_prog.errors.len > 0
+        _print_patch_errors(new_prog.errors, pr.src, out)
+        return Fail(f"{new_prog.errors.len} parse error(s); {file} untouched")
+    end
+    base_dir = path.parent(file)
+    if base_dir == ""
+        base_dir = "."
+    end
+    entry_name = path.name(file)
+    root = plugin_root(env_root, app_dir)
+    base_files = files.read_only(base_dir)
+    root_files = files.read_only(root)
+    st = _load_program(base_files, root_files, root, base_dir, entry_name, file, false)
+    patched_mods = [ast.LoadedModule]()
+    each lm from st.bundle.modules
+        if lm.name == "entry"
+            patched_mods.add(ast.LoadedModule("entry", new_prog, ""))
+        else
+            patched_mods.add(lm)
+        end
+    end
+    patched_bundle = ast.ModuleBundle(patched_mods, [Text]())
+    checked = checker.check_bundle_mode(patched_bundle, "test")
+    if checked.errors.len > 0
+        _print_patch_errors(checked.errors, pr.src, out)
+        return Fail(f"{checked.errors.len} check error(s); {file} untouched")
+    end
+    if stage_c != "" and stage_hua != "" and not no_test
+        c_src = codegen.emit_bundle_c(checked, "test", typed)
+        files.write(stage_c, c_src).or_err(f"cannot write {stage_c}")?
+        files.write(stage_hua, pr.src).or_err(f"cannot write {stage_hua}")?
+        out.print(f"STAGED: {rule_name} in {file} (lines {pr.start_line}..{pr.end_line})")
+        return Pass(Nothing)
+    end
+    files.write(file, pr.src).or_err(f"cannot write {file}")?
+    out.print(f"OK: patched {rule_name} in {file} (lines {pr.start_line}..{pr.end_line})")
+end
+
+// `hua context <file> <rule_name> [--type] [--no-core]`: one-shot rule/type slice with referenced types, callees, callers, and slim FM.
+rule _context(args [Text], files fs.Files, app_dir Text, env_root Text?, out io.Out) fails Text
+    file = ""
+    target = ""
+    is_type = false
+    no_core = false
+    each i from 1..args.len
+        a = args[i]
+        if a == "--type"
+            is_type = true
+        else if a == "--no-core"
+            no_core = true
+        else if a.starts_with("-")
+            return Fail(f"hua context: unknown flag `{a}`")
+        else if file == ""
+            file = a
+        else if target == ""
+            target = a
+        else
+            return Fail("usage: hua context <file.hua> <rule_name> [--type] [--no-core]")
+        end
+    end
+    if file == "" or target == ""
+        return Fail("usage: hua context <file.hua> <rule_name> [--type] [--no-core]")
+    end
+    src = files.read(file).or_err(f"cannot read {file}")?
+    docs = path.join(path.parent(app_dir), "docs/FM.md")
+    fm = files.read(docs).or_err(f"cannot read {docs}")?
+    bundle = _load_entry_bundle(files, app_dir, env_root, file, true)?
+    txt = devtools.rule_context(bundle, src, fm, target, is_type, no_core)?
+    out.print(txt)
+end
 rule _impact(args [Text], files fs.Files, app_dir Text, env_root Text?, out io.Out) fails Text
     if args.len != 3
         return Fail("usage: hua impact <entry.hua> <symbol>")
@@ -1248,6 +1408,21 @@ rule main(sys) fails Text
     end
     if sys.args.len >= 2 and sys.args[0] == "impact"
         return _impact(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.out)
+    end
+    if sys.args.len >= 2 and sys.args[0] == "context"
+        return _context(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.out)
+    end
+    if sys.args.len >= 3 and sys.args[0] == "patch"
+        stdin_lines = [Text]()
+        if "--stdin" in sys.args
+            while true
+                when sys.read_line()
+                    Hold(ln) => stdin_lines.add(ln)
+                    Absent => break
+                end
+            end
+        end
+        return _patch(sys.args, stdin_lines.join("\n"), sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.env("HUA_TYPED").or("") != "0", sys.out)
     end
     if sys.args.len >= 2 and sys.args[0] == "fm"
         return _fm(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.env("HUA_FM_FULL"), sys.out)

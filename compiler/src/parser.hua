@@ -1243,12 +1243,14 @@ rule _parse_data(p Parser) Parser
         end
         fields.add(ast.FieldDecl(ft.val, p.prog.exprs[tp.stmts[0]].ty))
     end
+    end_ln = t.line
     if _tok(p).kind == "KW" and _tok(p).val == "end"
+        end_ln = _tok(p).line
         p = _bump(p)
     else
         p = _err(p, t.line, f"expected `end` for `data {name}`")
     end
-    p.prog.datas.add(ast.DataDecl(name, fields, t.line))
+    p.prog.datas.add(ast.DataDecl(name, fields, t.line, end_ln))
     p
 end
 
@@ -1310,12 +1312,14 @@ rule _parse_choice(p Parser) Parser
         end
         vars.add(ast.VariantDecl(vname, fields, has_msg))
     end
+    end_ln = t.line
     if _tok(p).kind == "KW" and _tok(p).val == "end"
+        end_ln = _tok(p).line
         p = _bump(p)
     else
         p = _err(p, t.line, f"expected `end` for `choice {name}`")
     end
-    p.prog.choices.add(ast.ChoiceDecl(name, vars, t.line))
+    p.prog.choices.add(ast.ChoiceDecl(name, vars, t.line, end_ln))
     p
 end
 
@@ -1389,7 +1393,7 @@ rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int], is_native B
             p = _err(p, t.line, f"`native rule {name}` is a signature only: nothing may follow it on the line")
             p = _skip_line(p)
         end
-        p.prog.rules.add(ast.RuleDecl(name, params, ret_ty, err_ty, [Int](), t.line))
+        p.prog.rules.add(ast.RuleDecl(name, params, ret_ty, err_ty, [Int](), t.line, t.line))
         p.prog.natives.add(f"rule {name}")
         return p
     end
@@ -1452,12 +1456,14 @@ rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int], is_native B
     end
     blk = _parse_block(p, ["end"])
     p = blk.p
+    end_ln = t.line
     if _tok(p).kind == "KW" and _tok(p).val == "end"
+        end_ln = _tok(p).line
         p = _bump(p)
     else
         p = _err(p, t.line, f"expected `end` for `rule {name}`")
     end
-    p.prog.rules.add(ast.RuleDecl(name, params, ret_ty, err_ty, blk.stmts, t.line))
+    p.prog.rules.add(ast.RuleDecl(name, params, ret_ty, err_ty, blk.stmts, t.line, end_ln))
     p
 end
 
@@ -1621,7 +1627,7 @@ rule parse(src Text) ast.ProgramAst
         if t.kind == "IDENT" and t.val == "native" and _tok_at(p, 1).kind == "IDENT" and _tok_at(p, 1).val == "handle" and _tok_at(p, 2).kind == "IDENT"
             seen_item = true
             hn = _tok_at(p, 2)
-            p.prog.datas.add(ast.DataDecl(hn.val, [ast.FieldDecl](), hn.line))
+            p.prog.datas.add(ast.DataDecl(hn.val, [ast.FieldDecl](), hn.line, hn.line))
             p.prog.natives.add(f"handle {hn.val}")
             p = _skip_line(_bump(_bump(_bump(p))))
             continue

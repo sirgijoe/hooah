@@ -12,8 +12,14 @@ if ($all.Count -ge 1 -and [string]$all[0] -eq "toolchain") {
     & (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "tools\toolchain.ps1") @rest
     exit $LASTEXITCODE
 }
-# source tools: hua fmt <file> [--check|--stdout], hua outline <file> [--project], hua impact <entry> <sym>, hua fm <file|--brief|--topic>.
-if ($all.Count -ge 2 -and @("fmt", "outline", "impact", "fm") -contains [string]$all[0]) {
+# source tools: hua fmt, outline, impact, context, fm
+if ($all.Count -ge 2 -and @("fmt", "outline", "impact", "context", "fm") -contains [string]$all[0]) {
+    $HuaTool = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "bin\hua.exe"
+    if (-not (Test-Path -LiteralPath $HuaTool)) { [Console]::Error.WriteLine("Missing $HuaTool. Run .\bootstrap.cmd first."); exit 1 }
+    & $HuaTool @all
+    exit $LASTEXITCODE
+}
+if ($all.Count -ge 2 -and [string]$all[0] -eq "patch" -and ($all -contains "--no-test")) {
     $HuaTool = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "bin\hua.exe"
     if (-not (Test-Path -LiteralPath $HuaTool)) { [Console]::Error.WriteLine("Missing $HuaTool. Run .\bootstrap.cmd first."); exit 1 }
     & $HuaTool @all
@@ -21,7 +27,7 @@ if ($all.Count -ge 2 -and @("fmt", "outline", "impact", "fm") -contains [string]
 }
 if ($all.Count -lt 2) { [Console]::Error.WriteLine($usage); exit 2 }
 $Command = $all[0]
-if (@("check", "build", "test", "run", "pin", "trust") -notcontains $Command) {
+if (@("check", "build", "test", "run", "pin", "trust", "patch") -notcontains $Command) {
     [Console]::Error.WriteLine("hua: unknown command '$Command'"); [Console]::Error.WriteLine($usage); exit 2
 }
 if ($Command -eq "pin" -or $Command -eq "trust") {   # hua pin <plugin folder>: record the current hash of each file plugin.json lists; hua trust <folder>: allow a native plugin you added (plugins\TRUSTED.json). UNTESTED-WIN
@@ -54,11 +60,32 @@ $Mode = if ($Command -eq "test" -or $Command -eq "check") { "test" } else { "bui
 $Work = Join-Path ([System.IO.Path]::GetTempPath()) ("hua." + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
 $code = 1
+$StageHua = Join-Path $Work "$Stem.patched.hua"
+$StageInfo = ""
 try {
   do {
     $GenC = Join-Path $Work "$Stem.gen.c"
-    & $HuaExe $Mode $EntryAbs $GenC
-    if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
+    if ($Command -eq "patch") {
+        $pArgs = @("patch")
+        for ($pi = 1; $pi -lt $all.Count; $pi++) {
+            $pa = [string]$all[$pi]
+            if ($pa -eq "--stdin") {
+                $bodyPath = Join-Path $Work "body.hua"
+                [System.IO.File]::WriteAllText($bodyPath, [Console]::In.ReadToEnd(), (New-Object System.Text.UTF8Encoding($false)))
+                $pArgs += @("--body-file", $bodyPath)
+            } elseif ($pi -eq 1) {
+                $pArgs += $EntryAbs
+            } else {
+                $pArgs += $pa
+            }
+        }
+        $pArgs += @("--stage-c", $GenC, "--stage-hua", $StageHua)
+        $StageInfo = (& $HuaExe @pArgs | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0) { if ($StageInfo) { Write-Host $StageInfo }; $code = $LASTEXITCODE; break }
+    } else {
+        & $HuaExe $Mode $EntryAbs $GenC
+        if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
+    }
     if ($Command -eq "check") { Write-Host "OK: $EntryHua checked cleanly"; $code = 0; break }
 
     $EntryRaw = Get-Content -Raw -Encoding UTF8 -LiteralPath $EntryAbs
@@ -79,9 +106,9 @@ try {
         if ($zig) { $p = Get-HuaTcPin; $CcKind = "gnu"; $CcPath = $zig; $CcPre = @("cc"); $CcId = "zig-$($p.Version)-$($p.Sha)" }
     }
 
-    # keyed runtime object: one compile per (runtime sources + flags); dev (`test`) uses -O0 / /Od for fast turnaround
-    $OptGnu = if ($Command -eq "test") { "-O0" } else { "-O2" }
-    $OptMsvc = if ($Command -eq "test") { "/Od" } else { "/O2" }
+    # keyed runtime object: one compile per (runtime sources + flags); dev (`test` / `patch`) uses -O0 / /Od for fast turnaround
+    $OptGnu = if ($Command -eq "test" -or $Command -eq "patch") { "-O0" } else { "-O2" }
+    $OptMsvc = if ($Command -eq "test" -or $Command -eq "patch") { "/Od" } else { "/O2" }
     $Flags = if ($CcKind -eq "gnu") { "-std=gnu11 $OptGnu -ffp-contract=off -w $CcId" } else { "/nologo /W3 $OptMsvc /std:c11" }
     $sb = New-Object System.Text.StringBuilder
     foreach ($n in "hua_rt.c", "hua_rt.h", "hua_plugin.h", "hua_font_data.h", "stb_truetype.h") {
@@ -234,6 +261,12 @@ try {
     }
     & $Built @PassArgs
     $code = $LASTEXITCODE
+    if ($Command -eq "patch" -and $code -eq 0 -and (Test-Path -LiteralPath $StageHua)) {
+        $tmpDst = "$EntryAbs.tmp.$PID"
+        Copy-Item -LiteralPath $StageHua -Destination $tmpDst -Force
+        Move-Item -LiteralPath $tmpDst -Destination $EntryAbs -Force
+        Write-Host ($StageInfo -replace "^STAGED:", "OK: patched")
+    }
   } while ($false)
 }
 finally {

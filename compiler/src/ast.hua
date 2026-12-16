@@ -13,12 +13,14 @@ data DataDecl
     name Text
     fields [FieldDecl]
     line Int
+    end_line Int
 end
 
 data ChoiceDecl
     name Text
     variants [VariantDecl]
     line Int
+    end_line Int
 end
 
 data ConstDecl
@@ -39,6 +41,7 @@ data RuleDecl
     err_ty Text
     body [Int]
     line Int
+    end_line Int
 end
 
 data TestCase

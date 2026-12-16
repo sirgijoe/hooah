@@ -404,7 +404,478 @@ rule outline_project(bundle ast.ModuleBundle, with_tests Bool, include_plugins B
     res
 end
 
-// ---- hua impact ----------------------------------------------------------------------------------------------------
+// ---- hua context & span helpers ------------------------------------------------------------------------------------
+
+data ItemSpan
+    start_line Int
+    end_line Int
+    text Text
+end
+
+// Expand `start_line..end_line` (1-based inclusive) upwards to include attached `>>` tests and `//` purpose comments.
+rule item_span(src Text, start_line Int, end_line Int) ItemSpan
+    lines = src.lines
+    s = start_line
+    while s > 1
+        prev = lines[s - 2].trim
+        if prev.starts_with(">>") or prev.starts_with("//")
+            s -= 1
+        else
+            break
+        end
+    end
+    e = end_line
+    if e > lines.len
+        e = lines.len
+    end
+    if s < 1
+        s = 1
+    end
+    buf = [Text]()
+    each i from (s - 1)..e
+        buf.add(lines[i])
+    end
+    ItemSpan(s, e, buf.join("\n"))
+end
+
+rule _doc_comment(lines [Text], decl_line Int) Text
+    i = decl_line - 2
+    while i >= 0
+        t = lines[i].trim
+        if t.starts_with(">>")
+            i -= 1
+            continue
+        end
+        if t.starts_with("//")
+            return t
+        end
+        break
+    end
+    ""
+end
+
+rule _collect_idents(prog ast.ProgramAst, stmts [Int], out [Text]) [Text]
+    each sid from stmts
+        if sid < 0 or sid >= prog.stmts.len
+            continue
+        end
+        st = prog.stmts[sid]
+        when st.kind
+            ast.SAssign(tgt, _, val) =>
+                out = _collect_expr_idents(prog, tgt, out)
+                out = _collect_expr_idents(prog, val, out)
+            ast.SExpr(ex) =>
+                out = _collect_expr_idents(prog, ex, out)
+            ast.SReturn(ex) =>
+                out = _collect_expr_idents(prog, ex, out)
+            ast.SIf(conds, branches, else_body) =>
+                each c from conds
+                    out = _collect_expr_idents(prog, c, out)
+                end
+                each b from branches
+                    out = _collect_idents(prog, b, out)
+                end
+                out = _collect_idents(prog, else_body, out)
+            ast.SWhile(c, body) =>
+                out = _collect_expr_idents(prog, c, out)
+                out = _collect_idents(prog, body, out)
+            ast.SEach(_, it, body) =>
+                out = _collect_expr_idents(prog, it, out)
+                out = _collect_idents(prog, body, out)
+            ast.SWhen(head, arms) =>
+                out = _collect_expr_idents(prog, head, out)
+                each arm from arms
+                    if arm.pat_mod != ""
+                        out.add(f"{arm.pat_mod}.{arm.pat_name}")
+                    else
+                        out.add(arm.pat_name)
+                    end
+                    out = _collect_idents(prog, arm.body, out)
+                end
+            _ => _ = 0
+        end
+    end
+    out
+end
+
+rule _collect_expr_idents(prog ast.ProgramAst, id Int, out [Text]) [Text]
+    if id < 0 or id >= prog.exprs.len
+        return out
+    end
+    e = prog.exprs[id]
+    when e.kind
+        ast.EIdent(nm) => out.add(nm)
+        ast.EField(base, nm) =>
+            if base >= 0 and base < prog.exprs.len
+                when prog.exprs[base].kind
+                    ast.EIdent(bm) => out.add(f"{bm}.{nm}")
+                    _ => _ = 0
+                end
+            end
+            out = _collect_expr_idents(prog, base, out)
+        ast.EFStr(_, parts) =>
+            each p from parts
+                out = _collect_expr_idents(prog, p, out)
+            end
+        ast.EList(items) =>
+            each it from items
+                out = _collect_expr_idents(prog, it, out)
+            end
+        ast.ESet(items) =>
+            each it from items
+                out = _collect_expr_idents(prog, it, out)
+            end
+        ast.EMap(ks, vs) =>
+            each k from ks
+                out = _collect_expr_idents(prog, k, out)
+            end
+            each v from vs
+                out = _collect_expr_idents(prog, v, out)
+            end
+        ast.ECall(callee, args, _) =>
+            out = _collect_expr_idents(prog, callee, out)
+            each a from args
+                out = _collect_expr_idents(prog, a, out)
+            end
+        ast.EIndex(base, idx) =>
+            out = _collect_expr_idents(prog, base, out)
+            out = _collect_expr_idents(prog, idx, out)
+        ast.ESlice(base, s, en) =>
+            out = _collect_expr_idents(prog, base, out)
+            out = _collect_expr_idents(prog, s, out)
+            out = _collect_expr_idents(prog, en, out)
+        ast.EUnary(_, rhs) => out = _collect_expr_idents(prog, rhs, out)
+        ast.ETry(inner) => out = _collect_expr_idents(prog, inner, out)
+        ast.EBinary(_, lhs, rhs) =>
+            out = _collect_expr_idents(prog, lhs, out)
+            out = _collect_expr_idents(prog, rhs, out)
+        ast.EChain(_, exprs) =>
+            each ex from exprs
+                out = _collect_expr_idents(prog, ex, out)
+            end
+        ast.ERange(lo, hi) =>
+            out = _collect_expr_idents(prog, lo, out)
+            out = _collect_expr_idents(prog, hi, out)
+        _ => _ = 0
+    end
+    out
+end
+
+rule _fm_chunks_only(fm Text, need [Text]) Text
+    res = [Text]()
+    last_sec = ""
+    each c from fm_chunks(fm)
+        if c.name != "core_brief" and c.name != "core_notes" and c.name in need
+            if c.section != last_sec
+                if res.len > 0
+                    res.add("")
+                end
+                res.add(c.section)
+                last_sec = c.section
+            end
+            res.add(_brief_chunk(c.text))
+        end
+    end
+    res.join("\n")
+end
+
+rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, target Text, is_type Bool, no_core Bool) Text fails Text
+    entry = ast.LoadedModule("", parser.parse(""), "")
+    found_entry = false
+    each lm from bundle.modules
+        if lm.name == "entry"
+            entry = lm
+            found_entry = true
+            break
+        end
+    end
+    if not found_entry
+        return Fail("internal error: entry module not found")
+    end
+    out = [Text]()
+    if is_type
+        each d from entry.prog.datas
+            if d.name == target
+                sp = item_span(entry_src, d.line, d.end_line)
+                out.add(f"=== data {target} (lines {sp.start_line}..{sp.end_line}) ===")
+                out.add(sp.text)
+                imp = impact(bundle, target)
+                if imp.len > 0
+                    out.add("")
+                    out.add("=== references ===")
+                    each il from imp
+                        out.add(il)
+                    end
+                end
+                return Pass(out.join("\n"))
+            end
+        end
+        each c from entry.prog.choices
+            if c.name == target
+                sp = item_span(entry_src, c.line, c.end_line)
+                out.add(f"=== choice {target} (lines {sp.start_line}..{sp.end_line}) ===")
+                out.add(sp.text)
+                imp = impact(bundle, target)
+                if imp.len > 0
+                    out.add("")
+                    out.add("=== references ===")
+                    each il from imp
+                        out.add(il)
+                    end
+                end
+                return Pass(out.join("\n"))
+            end
+        end
+        return Fail(f"type `{target}` not found in entry file")
+    end
+
+    target_rule = ast.RuleDecl("", [ast.ParamDecl](), "", "", [Int](), 0, 0)
+    found_rule = false
+    each r from entry.prog.rules
+        if r.name == target
+            target_rule = r
+            found_rule = true
+            break
+        end
+    end
+    if not found_rule
+        return Fail(f"rule `{target}` not found")
+    end
+
+    sp = item_span(entry_src, target_rule.line, target_rule.end_line)
+    out.add(f"=== rule {target} (lines {sp.start_line}..{sp.end_line}) ===")
+    out.add(sp.text)
+
+    // Collect referenced identifiers & type names
+    idents = _collect_idents(entry.prog, target_rule.body, [Text]()).unique
+    ty_strs = [target_rule.ret_ty, target_rule.err_ty]
+    each p from target_rule.params
+        ty_strs.add(p.ty)
+    end
+    type_lines = [Text]()
+    callee_lines = [Text]()
+    entry_lines = entry_src.lines
+    mod_names = [Text]()
+    each lm from bundle.modules
+        mod_names.add(lm.name)
+    end
+
+    each lm from bundle.modules
+        if lm.origin != ""
+            continue
+        end
+        pfx = ""
+        if lm.name != "entry"
+            pfx = f"{lm.name}."
+        end
+        each d from lm.prog.datas
+            hit = d.name in idents or f"{pfx}{d.name}" in idents
+            if not hit
+                each ts from ty_strs
+                    if _ty_mentions(ts, d.name)
+                        hit = true
+                    end
+                end
+            end
+            if hit
+                dfields = [Text]()
+                each df from d.fields
+                    dfields.add(f"{df.name} {df.ty}")
+                end
+                type_lines.add(f"data {pfx}{d.name}({dfields.join(", ")})  // {lm.name}:{d.line}")
+            end
+        end
+        each c from lm.prog.choices
+            hit = c.name in idents or f"{pfx}{c.name}" in idents
+            if not hit
+                each ts from ty_strs
+                    if _ty_mentions(ts, c.name)
+                        hit = true
+                    end
+                end
+            end
+            if not hit
+                each v from c.variants
+                    if v.name in idents or f"{pfx}{v.name}" in idents
+                        hit = true
+                    end
+                end
+            end
+            if hit
+                vs = [Text]()
+                each v from c.variants
+                    if v.fields.len > 0
+                        vfs = [Text]()
+                        each vf from v.fields
+                            vfs.add(f"{vf.name} {vf.ty}")
+                        end
+                        vs.add(f"{v.name}({vfs.join(", ")})")
+                    else
+                        vs.add(v.name)
+                    end
+                end
+                type_lines.add(f"choice {pfx}{c.name}: {vs.join(" | ")}  // {lm.name}:{c.line}")
+            end
+        end
+        each k from lm.prog.consts
+            if k.name in idents or f"{pfx}{k.name}" in idents
+                type_lines.add(f"const {pfx}{k.name}  // {lm.name}:{k.line}")
+            end
+        end
+        each cr from lm.prog.rules
+            if lm.name == "entry" and cr.name == target
+                continue
+            end
+            if cr.name in idents or f"{pfx}{cr.name}" in idents
+                doc = ""
+                if lm.name == "entry"
+                    doc = _doc_comment(entry_lines, cr.line)
+                end
+                if doc != ""
+                    callee_lines.add(f"{_rule_sig(cr)}  // {lm.name}:{cr.line} {doc}")
+                else
+                    callee_lines.add(f"{_rule_sig(cr)}  // {lm.name}:{cr.line}")
+                end
+            end
+        end
+    end
+
+    caller_lines = [Text]()
+    each lm from bundle.modules
+        if lm.origin != ""
+            continue
+        end
+        each r from lm.prog.rules
+            if lm.name == "entry" and r.name == target
+                continue
+            end
+            hits = _stmts_mentions(lm.prog, r.body, "", target, mod_names, [Int]())
+            if hits.len > 0
+                caller_lines.add(f"{_rule_sig(r)}  // {lm.name}:{r.line}")
+            end
+        end
+    end
+
+    if type_lines.len > 0
+        out.add("")
+        out.add("=== types & consts ===")
+        each tl from type_lines.unique
+            out.add(tl)
+        end
+    end
+    if callee_lines.len > 0
+        out.add("")
+        out.add("=== callees ===")
+        each cl from callee_lines.unique
+            out.add(cl)
+        end
+    end
+    if caller_lines.len > 0
+        out.add("")
+        out.add("=== callers ===")
+        each cl from caller_lines.unique
+            out.add(cl)
+        end
+    end
+
+    pick = fm_pick(sp.text)
+    fm_txt = ""
+    if no_core
+        fm_txt = _fm_chunks_only(fm, pick.chunks)
+    else
+        fm_txt = fm_brief(fm, pick.chunks)
+    end
+    if fm_txt.trim != ""
+        out.add("")
+        out.add("=== fm ===")
+        out.add(fm_txt)
+    end
+    Pass(out.join("\n"))
+end
+
+// ---- hua patch & inline error hints --------------------------------------------------------------------------------
+
+// Map common compiler/parser errors to a compact 1-2 line valid Hooah syntax hint.
+rule error_hint(err Text) Text
+    if err.contains("Pass(") or err.contains("Fail(")
+        return "hint: `fails E` rules must end in `Pass(v)` or `Fail(e)` on every path.\n  if ok / return Pass(val) / else / return Fail(\"msg\") / end"
+    end
+    if err.contains("or_err") or err.contains("ok_or") or err.contains("`?`")
+        return "hint: use `.ok_or(\"msg\")?` on Option `T?`, `.or_err(\"msg\")?` on Result `T fails E`.\n  v = opt.ok_or(\"missing\")?"
+    end
+    if err.contains("bind the call to a variable first")
+        return "hint: bind mutating/capability calls to a variable before reusing them in an expression.\n  v = xs.pop()\n  use(v, xs)"
+    end
+    if err.contains("already in scope") or err.contains("shadows")
+        return "hint: `each` and `when` binders cannot reuse a name already in scope.\n  each item2 from xs ... end"
+    end
+    if err.contains("expected `end`")
+        return "hint: every `rule`, `data`, `choice`, `if`, `while`, `each`, `when` must close with `end`."
+    end
+    if err.contains("comments start with") or err.contains("`#`") or err.contains("`--`")
+        return "hint: comments use `//` only; integer division uses `div` (e.g. `n div 2`)."
+    end
+    if err.contains("has no method") or err.contains("has no field")
+        return "hint: properties take no `()` (`s.trim`, `xs.len`); maps use `.remove(k)`, lists use `.remove_at(i)`."
+    end
+    if err.contains("must return") or err.contains("end in a value")
+        return "hint: `if` is a statement; every branch of a value-returning rule must end in a value or `return`."
+    end
+    ""
+end
+
+data PatchResult
+    src Text
+    start_line Int
+    end_line Int
+end
+
+rule patch_source(file_src Text, rule_name Text, new_rule Text, is_add Bool) PatchResult fails Text
+    clean_src = file_src.replace("\r\n", "\n")
+    clean_new = new_rule.replace("\r\n", "\n").trim
+    prog = parser.parse(clean_src)
+    if prog.errors.len > 0
+        return Fail(f"cannot parse target file: {prog.errors[0]}")
+    end
+    found = false
+    r_line = 0
+    r_end = 0
+    each r from prog.rules
+        if r.name == rule_name
+            found = true
+            r_line = r.line
+            r_end = r.end_line
+            break
+        end
+    end
+    if is_add
+        if found
+            return Fail(f"rule `{rule_name}` already exists (omit `--add` to replace it)")
+        end
+        combined = f"{clean_src.trim}\n\n{clean_new}\n"
+        formatted = format(combined).or(combined)
+        n_lines = clean_new.lines.len
+        tot = formatted.lines.len
+        return Pass(PatchResult(formatted, tot - n_lines + 1, tot))
+    end
+    if not found
+        return Fail(f"rule `{rule_name}` not found (pass `--add` to append a new rule)")
+    end
+    sp = item_span(clean_src, r_line, r_end)
+    lines = clean_src.lines
+    buf = [Text]()
+    each i from 0..(sp.start_line - 1)
+        buf.add(lines[i])
+    end
+    buf.add(clean_new)
+    each i from sp.end_line..lines.len
+        buf.add(lines[i])
+    end
+    joined = buf.join("\n") + "\n"
+    formatted = format(joined).or(joined)
+    n_lines = clean_new.lines.len
+    Pass(PatchResult(formatted, sp.start_line, sp.start_line + n_lines - 1))
+end
 
 rule _ty_mentions(ty Text, name Text) Bool
     if ty == "" or name == ""

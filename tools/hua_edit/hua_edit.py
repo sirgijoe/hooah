@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Rule-scoped edit & outline-first greenfield runner for Hooah (A6)."""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import urllib.request
+
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+IS_WIN = os.name == "nt"
+HUA_CMD = os.path.join(REPO_ROOT, "hua.cmd" if IS_WIN else "hua.sh")
+
+
+def run_hua(args):
+    cmd = (["cmd", "/c", HUA_CMD] if IS_WIN else ["sh", HUA_CMD]) + args
+    proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return proc.returncode, ((proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")).strip()
+
+
+def call_llm(system_prompt, user_prompt, model=None):
+    """Call OpenAI/Anthropic/Gemini HTTP API using env key; raises RuntimeError if none set."""
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        req = urllib.request.Request(
+            "https://api.anthropic.com/v1/messages",
+            data=json.dumps({
+                "model": model or "claude-sonnet-4-20250514",
+                "max_tokens": 2048,
+                "system": system_prompt,
+                "messages": [{"role": "user", "content": user_prompt}],
+            }).encode("utf-8"),
+            headers={
+                "x-api-key": os.environ["ANTHROPIC_API_KEY"],
+                "anthropic-version": "2023-06-01",
+                "content-type": "application/json",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return data["content"][0]["text"]
+    if os.environ.get("OPENAI_API_KEY"):
+        req = urllib.request.Request(
+            "https://api.openai.com/v1/chat/completions",
+            data=json.dumps({
+                "model": model or "gpt-4.1",
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+            }).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}",
+                "content-type": "application/json",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return data["choices"][0]["message"]["content"]
+    raise RuntimeError("Set ANTHROPIC_API_KEY or OPENAI_API_KEY (or use --dry-run / --body-file)")
+
+
+def strip_fences(txt):
+    lines = txt.strip().splitlines()
+    if lines and lines[0].startswith("```"):
+        lines = lines[1:]
+    if lines and lines[-1].startswith("```"):
+        lines = lines[:-1]
+    return "\n".join(lines).strip()
+
+
+def cmd_edit(args):
+    _, core = run_hua(["fm", "--brief"])
+    rc, ctx = run_hua(["context", args.file, args.rule, "--no-core"])
+    if rc != 0:
+        print(ctx, file=sys.stderr)
+        return rc
+    sys_prompt = f"You are editing a single Hooah rule. Output ONLY the updated rule (with optional // comment and >> tests), no prose.\n\n{core}"
+    user_prompt = f"Task: {args.task}\n\nRule Context:\n{ctx}"
+    if args.dry_run:
+        print(json.dumps({"system_chars": len(sys_prompt), "user_chars": len(user_prompt), "context_preview": ctx[:400]}, indent=2))
+        return 0
+    for attempt in range(1, args.max_repairs + 2):
+        reply = strip_fences(call_llm(sys_prompt, user_prompt, args.model))
+        with tempfile.NamedTemporaryFile("w", suffix=".hua", delete=False, encoding="utf-8") as tf:
+            tf.write(reply)
+            tpath = tf.name
+        try:
+            prc, pout = run_hua(["patch", args.file, args.rule, "--body-file", tpath])
+        finally:
+            try:
+                os.unlink(tpath)
+            except OSError:
+                pass
+        if prc == 0:
+            print(f"Attempt {attempt}: {pout}")
+            return 0
+        print(f"Attempt {attempt} failed:\n{pout}", file=sys.stderr)
+        user_prompt = f"Previous patch failed:\n{pout}\n\nFix the rule and output ONLY the corrected rule.\n\nOriginal Context:\n{ctx}"
+    return 1
+
+
+def cmd_greenfield(args):
+    """Outline-first greenfield mode: generate & check types + rule stubs (todo) first, then patch each rule."""
+    topics = ["--topic", args.topics] if args.topics else ["--brief"]
+    _, fm = run_hua(["fm"] + topics)
+    sys_prompt = f"Output ONLY valid Hooah code (no markdown fences). Define data/choice/const and rule stubs using `todo` for bodies, plus `>>` tests.\n\n{fm}"
+    user_prompt = f"Create an outline with types, rule signatures, `>>` tests, and `todo` bodies for:\n{args.spec}"
+    if args.dry_run:
+        print(json.dumps({"system_chars": len(sys_prompt), "user_chars": len(user_prompt)}, indent=2))
+        return 0
+    outline_code = strip_fences(call_llm(sys_prompt, user_prompt, args.model))
+    with open(args.file, "w", encoding="utf-8") as f:
+        f.write(outline_code + "\n")
+    rc, chk = run_hua(["check", args.file])
+    if rc != 0:
+        print(f"Outline check failed:\n{chk}", file=sys.stderr)
+        return rc
+    _, out_lines = run_hua(["outline", args.file])
+    print(f"Outline checked cleanly:\n{out_lines}")
+    return 0
+
+
+def main():
+    p = argparse.ArgumentParser(description="Rule-scoped Hooah editor")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    pe = sub.add_parser("edit")
+    pe.add_argument("file")
+    pe.add_argument("rule")
+    pe.add_argument("--task", required=True)
+    pe.add_argument("--model", default=None)
+    pe.add_argument("--max-repairs", type=int, default=2)
+    pe.add_argument("--dry-run", action="store_true")
+    pg = sub.add_parser("greenfield")
+    pg.add_argument("file")
+    pg.add_argument("--spec", required=True)
+    pg.add_argument("--topics", default="")
+    pg.add_argument("--model", default=None)
+    pg.add_argument("--dry-run", action="store_true")
+    args = p.parse_args()
+    if args.cmd == "edit":
+        sys.exit(cmd_edit(args))
+    if args.cmd == "greenfield":
+        sys.exit(cmd_greenfield(args))
+
+
+if __name__ == "__main__":
+    main()
