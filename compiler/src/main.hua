@@ -1105,7 +1105,7 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, app_dir Text, env_root 
         return Fail(f"{checked.errors.len} check error(s); {file} untouched")
     end
     if stage_c != "" and stage_hua != "" and not no_test
-        c_src = codegen.emit_bundle_c(checked, "test", typed)
+        c_src = codegen.emit_bundle_c(checked, f"fuzz:{rule_name}", typed)
         files.write(stage_c, c_src).or_err(f"cannot write {stage_c}")?
         files.write(stage_hua, pr.src).or_err(f"cannot write {stage_hua}")?
         out.print(f"STAGED: {rule_name} in {file} (lines {pr.start_line}..{pr.end_line})")

@@ -53,6 +53,7 @@ trap 'rm -rf "$WORK"' EXIT
 trap 'exit 130' INT; trap 'exit 143' TERM
 STEM=$(basename "$ENTRY" .hua)
 MODE=build; { [ "$CMD" = "test" ] || [ "$CMD" = "check" ]; } && MODE=test
+if [ "$CMD" = "test" ] && [ "$1" = "--fuzz" ]; then MODE=fuzz; shift; fi
 "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" || exit $?
 [ "$CMD" = "check" ] && { echo "OK: $ENTRY checked cleanly"; exit 0; }
 fi

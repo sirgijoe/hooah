@@ -5323,7 +5323,7 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text, typed Bool) Text
         out += "        hua_http_tls_install(&_tlsf, &" + _cm("tls_data") + "_g_CACERT_PEM);\n    }\n"
     end
 
-    if mode == "test"
+    if mode == "test" or mode == "fuzz" or mode.starts_with("fuzz:")
         each m from bundle.modules
             ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false)
             each t from m.prog.tests
@@ -5356,6 +5356,14 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text, typed Bool) Text
                 out += "        hua_temp_sweep(_tm_t);\n    }\n"
             end
         end
+        if mode == "fuzz" or mode.starts_with("fuzz:")
+            target_fuzz = ""
+            if mode.starts_with("fuzz:")
+                target_fuzz = mode[5..mode.len]
+            end
+            entry_m = bundle.modules[bundle.modules.len - 1]
+            out += _emit_fuzz_suite(entry_m, target_fuzz)
+        end
         out += "    hua_rt_check_leaks();\n"
         out += "    return hua_test_summary();\n"
     else
@@ -5380,6 +5388,165 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text, typed Bool) Text
         end
     end
     out += "}\n"
+    out
+end
+
+data FuzzVal
+    label Text
+    c_init Text
+    c_expr Text
+end
+
+rule _is_cap_ty(ty Text) Bool
+    ty in ["System", "fs.Files", "fs.Read", "io.Out", "time.Clock", "rand.Source", "http.Client", "proc.Runner", "net.Net", "signal.Signals", "dialogs.Dialogs", "ui.Ui", "ai.Model", "env.Vars"]
+end
+
+rule _fuzz_vals(ty Text, depth Int, pfx Text) [FuzzVal]
+    res = [FuzzVal]()
+    if _is_cap_ty(ty)
+        return res
+    end
+    if ty == "Int"
+        res.add(FuzzVal("0", "", "hua_int(0)"))
+        res.add(FuzzVal("1", "", "hua_int(1)"))
+        res.add(FuzzVal("-1", "", "hua_int(-1)"))
+        res.add(FuzzVal("2", "", "hua_int(2)"))
+        res.add(FuzzVal("-2", "", "hua_int(-2)"))
+        res.add(FuzzVal("1000000", "", "hua_int(1000000)"))
+        res.add(FuzzVal("9223372036854775807", "", "hua_int(9223372036854775807LL)"))
+        res.add(FuzzVal("-9223372036854775807", "", "hua_int(-9223372036854775807LL)"))
+        return res
+    end
+    if ty == "Float"
+        res.add(FuzzVal("0.0", "", "hua_float(0.0)"))
+        res.add(FuzzVal("-0.0", "", "hua_float(-0.0)"))
+        res.add(FuzzVal("1.0", "", "hua_float(1.0)"))
+        res.add(FuzzVal("-1.0", "", "hua_float(-1.0)"))
+        res.add(FuzzVal("0.5", "", "hua_float(0.5)"))
+        res.add(FuzzVal("1000000000.0", "", "hua_float(1000000000.0)"))
+        return res
+    end
+    if ty == "Text"
+        res.add(FuzzVal("\"\"", "", "hua_text_lit(\"\")"))
+        res.add(FuzzVal("\" \"", "", "hua_text_lit(\" \")"))
+        res.add(FuzzVal("\"a\"", "", "hua_text_lit(\"a\")"))
+        res.add(FuzzVal("\"é\"", "", "hua_text_lit(\"\\xc3\\xa9\")"))
+        res.add(FuzzVal("\"a/b\"", "", "hua_text_lit(\"a/b\")"))
+        res.add(FuzzVal("\"0\"", "", "hua_text_lit(\"0\")"))
+        res.add(FuzzVal("\"-1\"", "", "hua_text_lit(\"-1\")"))
+        return res
+    end
+    if ty == "Bool"
+        res.add(FuzzVal("true", "", "hua_bool(true)"))
+        res.add(FuzzVal("false", "", "hua_bool(false)"))
+        return res
+    end
+    if ty == "Bytes"
+        res.add(FuzzVal("Bytes(\"\")", "", "hua_bytes_n((const unsigned char*)\"\", 0)"))
+        res.add(FuzzVal("Bytes([0, 255])", "", "hua_bytes_n((const unsigned char*)\"\\x00\\xff\", 2)"))
+        return res
+    end
+    if depth >= 2
+        return res
+    end
+    if ty.ends_with("?")
+        inner = ty[0..(ty.len - 1)]
+        ivs = _fuzz_vals(inner, depth + 1, f"{pfx}_o")
+        if ivs.len > 0
+            res.add(FuzzVal("Absent", "", "hua_absent()"))
+            res.add(FuzzVal(f"Hold({ivs[0].label})", ivs[0].c_init, f"hua_hold({ivs[0].c_expr})"))
+        end
+        return res
+    end
+    if ty.starts_with("[") and ty.ends_with("]")
+        inner = ty[1..(ty.len - 1)]
+        ivs = _fuzz_vals(inner, depth + 1, f"{pfx}_l")
+        if ivs.len > 0
+            res.add(FuzzVal("[]", "", "hua_list_new()"))
+            v0 = ivs[0]
+            vn1 = f"_fl_{pfx}_1"
+            res.add(FuzzVal(f"[{v0.label}]", f"        HuaVal {vn1} = hua_list_new();\n{v0.c_init}        hua_list_add(&{vn1}, {v0.c_expr});\n", vn1))
+            if ivs.len > 1
+                v1 = ivs[1]
+                vn2 = f"_fl_{pfx}_2"
+                res.add(FuzzVal(f"[{v0.label}, {v1.label}]", f"        HuaVal {vn2} = hua_list_new();\n{v0.c_init}{v1.c_init}        hua_list_add(&{vn2}, {v0.c_expr});\n        hua_list_add(&{vn2}, {v1.c_expr});\n", vn2))
+            end
+        end
+        return res
+    end
+    res
+end
+
+rule _emit_fuzz_suite(entry ast.LoadedModule, target_rule Text) Text
+    out = ""
+    mod_c = _cm(entry.name)
+    each r from entry.prog.rules
+        if r.name == "main" or r.params.len == 0
+            continue
+        end
+        if target_rule != "" and r.name != target_rule
+            continue
+        end
+        // Skip rules with any capability or unsupported param type
+        param_vals = [[FuzzVal]]()
+        ok = true
+        each pi from 0..r.params.len
+            p = r.params[pi]
+            vs = _fuzz_vals(p.ty, 0, f"r{r.line}_p{pi}")
+            if vs.len == 0
+                ok = false
+                break
+            end
+            param_vals.add(vs)
+        end
+        if not ok
+            continue
+        end
+        combos = [[FuzzVal]()]
+        each pvs from param_vals
+            next_combos = [[FuzzVal]]()
+            each cb from combos
+                each v from pvs
+                    if next_combos.len >= 64
+                        break
+                    end
+                    nc = [FuzzVal]()
+                    each item from cb
+                        nc.add(item)
+                    end
+                    nc.add(v)
+                    next_combos.add(nc)
+                end
+                if next_combos.len >= 64
+                    break
+                end
+            end
+            combos = next_combos
+        end
+        each cb from combos
+            inits = ""
+            args_c = [Text]()
+            labels = [Text]()
+            each fv from cb
+                inits += fv.c_init
+                args_c.add(fv.c_expr)
+                labels.add(fv.label)
+            end
+            fdesc = _esc_c(labels.join(", "))
+            out += "    {\n        size_t _tm_f = hua_temp_mark();\n        jmp_buf _jb;\n"
+            out += inits
+            out += "        hua_fuzz_jmp = &_jb;\n"
+            out += "        if (setjmp(_jb) == 0) {\n"
+            out += f"            HuaVal _fr = {mod_c}_rule_{r.name}({args_c.join(", ")});\n"
+            out += "            (void)_fr;\n"
+            out += "            hua_fuzz_pass();\n"
+            out += "        } else {\n"
+            out += f"            hua_fuzz_fail(\"{_esc_c(r.name)}\", \"{fdesc}\");\n"
+            out += "        }\n"
+            out += "        hua_fuzz_jmp = NULL;\n"
+            out += "        hua_temp_sweep(_tm_f);\n    }\n"
+        end
+    end
     out
 end
 

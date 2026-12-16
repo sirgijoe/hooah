@@ -208,9 +208,29 @@ static void hua_stack_init(void) {
     (void)here;
 }
 
+jmp_buf* hua_fuzz_jmp = NULL;
+static char hua_fuzz_err[256] = {0};
+static int g_fuzz_cases = 0;
+static int g_fuzz_fail = 0;
+
 void hua_fault(const char* code, const char* msg) {
+    if (hua_fuzz_jmp) {
+        snprintf(hua_fuzz_err, sizeof(hua_fuzz_err), "fault[%s]: %s", code, msg);
+        longjmp(*hua_fuzz_jmp, 1);
+    }
     fprintf(stderr, "fault[%s]: %s\n", code, msg);
     exit(1);
+}
+
+void hua_fuzz_pass(void) {
+    g_fuzz_cases++;
+}
+
+void hua_fuzz_fail(const char* rule_name, const char* input_desc) {
+    g_fuzz_cases++;
+    g_fuzz_fail++;
+    hua_depth = 0;
+    printf("FAIL fuzz %s(%s): %s\n", rule_name, input_desc, hua_fuzz_err[0] ? hua_fuzz_err : "fault");
 }
 
 /* Runtime tag checks: typed code trusts the kind of every value it holds, but a value that came from untyped JSON
@@ -2758,7 +2778,10 @@ void hua_test_assert_eq(HuaVal got, HuaVal want, const char* label) {
 
 int hua_test_summary(void) {
     printf("%d examples: %d passed, %d failed\n", g_test_pass + g_test_fail, g_test_pass, g_test_fail);
-    return g_test_fail == 0 ? 0 : 1;
+    if (g_fuzz_cases > 0) {
+        printf("fuzz: %d cases, %d failed\n", g_fuzz_cases, g_fuzz_fail);
+    }
+    return (g_test_fail == 0 && g_fuzz_fail == 0) ? 0 : 1;
 }
 
 /* Capabilities & Standard Library */

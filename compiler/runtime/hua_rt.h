@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <setjmp.h>
 #include <math.h>
 
 /* H3: generated code must not fuse a*b+c (FP contraction would change the last bit). The flag -ffp-contract=off does the same
@@ -217,6 +218,9 @@ void hua_rt_jobs_shutdown(void);
 bool hua_eq(HuaVal a, HuaVal b);
 HuaVal hua_to_text(HuaVal v);
 void hua_fault(const char* code, const char* msg);
+extern jmp_buf* hua_fuzz_jmp;
+void hua_fuzz_pass(void);
+void hua_fuzz_fail(const char* rule_name, const char* input_desc);
 
 /* Recursion limit (B2): every generated rule calls hua_depth_enter("name") first and hua_depth_leave() on each exit. */
 #define HUA_MAX_DEPTH 400000

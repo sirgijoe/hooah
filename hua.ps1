@@ -38,13 +38,14 @@ if ($Command -eq "pin" -or $Command -eq "trust") {   # hua pin <plugin folder>: 
     exit $LASTEXITCODE
 }
 $EntryHua = $all[1]
-$OutExe = ""; $Gui = $false; $PassArgs = @()
+$OutExe = ""; $Gui = $false; $Fuzz = $false; $PassArgs = @()
 $i = 2
 while ($i -lt $all.Count) {
     $a = [string]$all[$i]
     if ($a -eq "--") { if ($i + 1 -lt $all.Count) { $PassArgs = @($all[($i + 1)..($all.Count - 1)]) }; break }
     elseif ($a -ieq "-OutExe" -or $a -eq "-o") { if ($i + 1 -ge $all.Count) { [Console]::Error.WriteLine("hua: $a needs a file name"); exit 2 }; $OutExe = [string]$all[$i + 1]; $i += 2 }
     elseif ($a -ieq "-Gui") { $Gui = $true; $i++ }
+    elseif ($a -eq "--fuzz" -and $Command -eq "test") { $Fuzz = $true; $i++ }
     else { $PassArgs = @($all[$i..($all.Count - 1)]); break }   # no "--": everything left goes to the program
 }
 
@@ -56,7 +57,7 @@ if (-not (Test-Path -LiteralPath $EntryHua)) { [Console]::Error.WriteLine("hua: 
 
 $EntryAbs = (Resolve-Path -LiteralPath $EntryHua).Path
 $Stem = [System.IO.Path]::GetFileNameWithoutExtension($EntryAbs)
-$Mode = if ($Command -eq "test" -or $Command -eq "check") { "test" } else { "build" }
+$Mode = if ($Command -eq "test" -and $Fuzz) { "fuzz" } elseif ($Command -eq "test" -or $Command -eq "check") { "test" } else { "build" }
 $Work = Join-Path ([System.IO.Path]::GetTempPath()) ("hua." + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
 $code = 1
