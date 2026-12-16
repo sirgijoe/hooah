@@ -134,3 +134,9 @@ Benchmarks compare plain **CPython 3.13.18** against compiled **Hooah** (`cl /no
   - `hua.cmd test examples/reference/01-filetool/filetool.hua` warm latency: **1,552 ms** (down from **2,337 ms** baseline via cached MSVC env + `/Od`)
   - 12,000-statement `.hua` file: `hua.exe outline` **325.7 ms**, `hua.exe test` (parse+check+codegen) **668.6 ms** (`< 1.0s`)
   - `hua test --fuzz` / `hua patch`: deterministic boundary fuzzing (`Int`, `Float`, `Text`, `Bool`, `Bytes`, `[T]`, `T?`, `data`, `choice`; capped at 64 cases/rule) catches seeded `R802` / `R803` faults at 0 LLM tokens.
+
+## Section 5 — Text Fast Paths (`hua_rt.c`, 2026-12-16)
+
+- **Compiler generated-C SHA-256 (stage2 == stage3):** `E02B35E8BB096B1CD3E0B0748855C66CBFF2340414BFBBBBCB836DA4B696740B`
+- **Change:** Single-pass exact-size allocation in `hua_text_replace` and `hua_list_join` (when all items are `HUA_TEXT`), plus `strchr` single-byte separator fast path in `hua_text_split`.
+- **`w2_text.hua` (Windows MSVC `/O2`, best of 5 runs):** `80.8 ms` → **`42.1 ms`** (**1.92× faster**).

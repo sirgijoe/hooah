@@ -573,7 +573,7 @@ rule _fm_chunks_only(fm Text, need [Text]) Text
                 res.add(c.section)
                 last_sec = c.section
             end
-            res.add(_brief_chunk(c.text))
+            res.add(_first_bullet(c.text))
         end
     end
     res.join("\n")
@@ -1239,8 +1239,8 @@ rule fm_slim(fm Text, need [Text]) Text
     res.join("\n")
 end
 
-// Trim a non-core chunk to its first bullet (and cap at ~180 chars on a separator) for `hua fm --brief`.
-rule _brief_chunk(txt Text) Text
+// First bullet of a chunk, complete and untruncated.
+rule _first_bullet(txt Text) Text
     lines = txt.lines
     buf = [Text]()
     each i from 0..lines.len
@@ -1250,20 +1250,27 @@ rule _brief_chunk(txt Text) Text
         end
         buf.add(ln)
     end
-    out = buf.join("\n").trim
-    if out.len <= 180
-        return out
+    buf.join("\n").trim
+end
+
+// Complete, untruncated signature summary for `hua fm <file> --brief`.
+rule _brief_sigs(name Text, txt Text) Text
+    when name
+        "data" => return "- `data Name ... end`, `choice Name ... end`: construct positionally `Item(\"a\", 1)`. Copy-on-write values (reassign `xs = f(xs)`); capabilities mutate shared state."
+        "when" => return "- `when x ... end`: `Pat => expr` or indented block; `Info => ...`, `Blocked(why) => ...`, literals, `_ => ...` last."
+        "result" => return "- `T fails E`: `Pass(x)` / `Fail(e)` / `?` to propagate; `.or(default)`, `.ok_or(e)` (`T?` -> `T fails E`), `.or_err(msg)`, `.is_pass`/`.is_fail`/`.is_hold`/`.is_absent`."
+        "round" => return "- Float/Math: `x.round(d)` -> `Float`, `x.fixed(d)` -> `Text` (`d` 0..15), `x.floor` / `x.ceil` -> `Int`, `x.abs`, `x.sqrt`."
+        "peritem" => return "- Per-item: `xs.map(rule)`, `xs.keep(rule)`, `xs.any(rule)`, `xs.all(rule)` (1-arg pure non-fails rule name, or `mod.rule`)."
+        "sorting" => return "- Sorting: `xs.sorted`, `xs.sorted(desc)`, `xs.sorted(.field)`, `xs.sorted(.field, desc)`, `xs.sorted(key_rule)`, `xs.sorted(mod.key_rule)`."
+        "maps" => return "- Maps `{K: V}` (`Text`/`Int` keys): `{}`, `{K: V}()`, `m[k] = v`, `m.get(k)` -> `V?`, `k in m`, `m.remove(k)`, `m.keys`, `m.values`, `m.len`."
+        "bytes" => return "- `Bytes`: `Bytes(txt)`, `Bytes([ints])`, `b.len`, `b[i]` -> `Int`, `b[a..b]`, `b.decode` -> `Text?`, `base64.encode(b)`, `base64.decode(t)` -> `Text?`, `base64.decode_bytes(t)` -> `Bytes?`."
+        "text" => return "- Text: `.len`, `.trim`, `.trim(chars)`, `.lower`, `.upper`, `.words`, `.words(seps)`, `.lines`, `.chars`, `.split(sep)`, `.replace(a, b)`, `.after(p)`, `.starts_with(p)`, `.ends_with(p)`, `.contains(p)`, `.index_of(p)`, `.pad_start(w, fill)`, `.is_digits`, `.is_letters`, `xs.join(sep)`."
+        "io" => return "- `io`: `sys.out` (`.print(v)`, `.warn(v)`, `.write_bytes(b)`), `sys.read_line()` -> `Text?`, `sys.stdin_bytes()` -> `Bytes`, `sys.env(k)` -> `Text?`, `io.fake_out()`."
+        "fs" => return "- `fs`: `sys.files` (`fs.Files`/`fs.Read`): `.read(p)`, `.write(p, t)`, `.append(p, t)`, `.read_bytes(p)`, `.write_bytes(p, b)`, `.exists(p)`, `.list(d)`, `.make_dir(d)`, `.move(s, d)`, `.copy(s, d)`, `.remove(p)`, `.info(p)`, `.zip`/`.zip_list`/`.unzip`, `.read_only(d)`, `fs.fake({...})`."
+        "regex" => return "- `regex`: `.matches(pat, s)` -> `Bool fails regex.Error`, `.find(pat, s)` -> `Text?`, `.find_all(pat, s)` -> `[Text]`, `.replace(pat, s, r)`, `.split(pat, s)`."
+        "hash" => return "- `hash`: `sha1`/`sha256`/`sha384`/`sha512(x)` -> hex `Text`; `hmac_sha1`/`hmac_sha256`/`hmac_sha384`/`hmac_sha512(k, m)` -> hex `Text`; `*_raw(...)` -> `Bytes`."
+        _ => return _first_bullet(txt)
     end
-    cut = 180
-    each j from 0..180
-        idx = 179 - j
-        ch = out.chars[idx]
-        if ch == "," or ch == ";" or ch == "."
-            cut = idx + 1
-            break
-        end
-    end
-    f"{out[0..cut].trim} ..."
 end
 
 // Trim a plugin FM file to its leading summary / signatures (<= 600 chars) for `--brief`.
@@ -1300,7 +1307,7 @@ rule fm_brief(fm Text, need [Text]) Text
             if c.name == "core_brief"
                 res.add(c.text)
             else
-                res.add(_brief_chunk(c.text))
+                res.add(_brief_sigs(c.name, c.text))
             end
         end
     end

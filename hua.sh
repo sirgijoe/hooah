@@ -21,7 +21,13 @@ if [ "$CMD" = "patch" ]; then
   for a in "$@"; do [ "$a" = "--no-test" ] && exec "$HUA" "$@"; done
 fi
 if [ "$CMD" = "pin" ] || [ "$CMD" = "trust" ]; then [ -d "$2" ] || { echo "hua.sh: no such plugin folder: $2" >&2; exit 1; }; exec "$HUA" "$CMD" "$2"; fi
-ENTRY=$2; shift 2
+PRE_FUZZ=0
+if [ "$CMD" = "test" ] && [ "$2" = "--fuzz" ]; then
+  [ $# -ge 3 ] || { echo "$USAGE" >&2; exit 2; }
+  PRE_FUZZ=1; ENTRY=$3; shift 3
+else
+  ENTRY=$2; shift 2
+fi
 if [ "$CMD" = "patch" ]; then
   [ -f "$ENTRY" ] || { echo "hua.sh: no such file: $ENTRY" >&2; exit 1; }
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/hua.XXXXXX") || { echo "hua.sh: cannot create a work directory" >&2; exit 1; }
@@ -53,6 +59,7 @@ trap 'rm -rf "$WORK"' EXIT
 trap 'exit 130' INT; trap 'exit 143' TERM
 STEM=$(basename "$ENTRY" .hua)
 MODE=build; { [ "$CMD" = "test" ] || [ "$CMD" = "check" ]; } && MODE=test
+if [ "$CMD" = "test" ] && [ "$PRE_FUZZ" -eq 1 ]; then MODE=fuzz; fi
 if [ "$CMD" = "test" ] && [ "$1" = "--fuzz" ]; then MODE=fuzz; shift; fi
 "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" || exit $?
 [ "$CMD" = "check" ] && { echo "OK: $ENTRY checked cleanly"; exit 0; }
@@ -118,5 +125,7 @@ RC=$?
 if [ "$CMD" = "patch" ] && [ "$RC" -eq 0 ] && [ -f "$STAGE_HUA" ]; then
   cp "$STAGE_HUA" "$ENTRY.tmp.$$" && mv -f "$ENTRY.tmp.$$" "$ENTRY" || { rm -f "$ENTRY.tmp.$$"; exit 1; }
   echo "$STAGE_OUT" | sed 's/^STAGED:/OK: patched/'
+elif [ "$CMD" = "patch" ] && [ "$RC" -ne 0 ]; then
+  echo "patch tests/fuzz failed; $ENTRY untouched" >&2
 fi
 exit $RC

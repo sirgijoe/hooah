@@ -37,9 +37,13 @@ if ($Command -eq "pin" -or $Command -eq "trust") {   # hua pin <plugin folder>: 
     & $HuaPin $Command (Resolve-Path -LiteralPath $all[1]).Path
     exit $LASTEXITCODE
 }
-$EntryHua = $all[1]
 $OutExe = ""; $Gui = $false; $Fuzz = $false; $PassArgs = @()
-$i = 2
+if ($Command -eq "test" -and [string]$all[1] -eq "--fuzz") {
+    if ($all.Count -lt 3) { [Console]::Error.WriteLine($usage); exit 2 }
+    $Fuzz = $true; $EntryHua = $all[2]; $i = 3
+} else {
+    $EntryHua = $all[1]; $i = 2
+}
 while ($i -lt $all.Count) {
     $a = [string]$all[$i]
     if ($a -eq "--") { if ($i + 1 -lt $all.Count) { $PassArgs = @($all[($i + 1)..($all.Count - 1)]) }; break }
@@ -267,6 +271,8 @@ try {
         Copy-Item -LiteralPath $StageHua -Destination $tmpDst -Force
         Move-Item -LiteralPath $tmpDst -Destination $EntryAbs -Force
         Write-Host ($StageInfo -replace "^STAGED:", "OK: patched")
+    } elseif ($Command -eq "patch" -and $code -ne 0) {
+        [Console]::Error.WriteLine("patch tests/fuzz failed; $EntryHua untouched")
     }
   } while ($false)
 }

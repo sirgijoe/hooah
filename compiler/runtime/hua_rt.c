@@ -227,10 +227,29 @@ void hua_fuzz_pass(void) {
 }
 
 void hua_fuzz_fail(const char* rule_name, const char* input_desc) {
+    static struct { char key[320]; int count; } seen[64];
+    static int seen_len = 0;
     g_fuzz_cases++;
     g_fuzz_fail++;
     hua_depth = 0;
-    printf("FAIL fuzz %s(%s): %s\n", rule_name, input_desc, hua_fuzz_err[0] ? hua_fuzz_err : "fault");
+    const char* err = hua_fuzz_err[0] ? hua_fuzz_err : "fault";
+    char kbuf[320];
+    snprintf(kbuf, sizeof(kbuf), "%s|%s", rule_name, err);
+    int idx = -1;
+    for (int i = 0; i < seen_len; i++) {
+        if (strcmp(seen[i].key, kbuf) == 0) { idx = i; break; }
+    }
+    if (idx < 0 && seen_len < 64) {
+        idx = seen_len++;
+        snprintf(seen[idx].key, sizeof(seen[idx].key), "%s", kbuf);
+        seen[idx].count = 0;
+    }
+    int c = (idx >= 0) ? ++seen[idx].count : 1;
+    if (c <= 2) {
+        printf("FAIL fuzz %s(%s): %s\n", rule_name, input_desc, err);
+    } else if (c == 3) {
+        printf("  ... (further identical `%s` faults for `%s` suppressed)\n", err, rule_name);
+    }
 }
 
 /* Runtime tag checks: typed code trusts the kind of every value it holds, but a value that came from untyped JSON
@@ -2029,19 +2048,33 @@ HuaVal hua_text_replace(HuaVal t, HuaVal old_s, HuaVal new_s) {
     const char* nw = new_s.as.t;
     size_t lo = strlen(o);
     if (lo == 0) return hua_clone(t);
-    SB sb = {0};
-    sb_str(&sb, "");
+    const char* first = strstr(s, o);
+    if (!first) return hua_clone(t);
+    size_t ln = strlen(nw);
+    size_t ls = strlen(s);
+    size_t count = 1;
+    const char* p = first + lo;
+    while ((p = strstr(p, o)) != NULL) { count++; p += lo; }
+    size_t out_len = ls - count * lo + count * ln;
+    HuaStr* hs = (HuaStr*)xmalloc(sizeof(HuaStr) + out_len + 1);
+    hs->rc = 1;
+    char* dst = hs->data;
     const char* cur = s;
-    const char* hit;
-    while ((hit = strstr(cur, o)) != NULL) {
-        sb_append(&sb, cur, (size_t)(hit - cur));
-        sb_str(&sb, nw);
+    const char* hit = first;
+    while (hit) {
+        size_t chunk = (size_t)(hit - cur);
+        if (chunk) { memcpy(dst, cur, chunk); dst += chunk; }
+        if (ln) { memcpy(dst, nw, ln); dst += ln; }
         cur = hit + lo;
+        hit = strstr(cur, o);
     }
-    sb_str(&sb, cur);
-    HuaVal out = hua_text(sb.buf);
-    xfree(sb.buf);
-    return out;
+    size_t tail = ls - (size_t)(cur - s);
+    if (tail) { memcpy(dst, cur, tail); dst += tail; }
+    *dst = '\0';
+    HuaVal out = {0};
+    out.tag = HUA_TEXT;
+    out.as.t = hs->data;
+    return hua_track(out);
 }
 
 HuaVal hua_text_split(HuaVal t, HuaVal sep) {
@@ -2061,6 +2094,16 @@ HuaVal hua_text_split(HuaVal t, HuaVal sep) {
         return list;
     }
     const char* cur = s;
+    if (ls == 1) {
+        char ch = sp[0];
+        const char* hit;
+        while ((hit = strchr(cur, ch)) != NULL) {
+            hua_list_add(&list, hua_text_n(cur, (size_t)(hit - cur)));
+            cur = hit + 1;
+        }
+        hua_list_add(&list, hua_text(cur));
+        return list;
+    }
     const char* hit;
     while ((hit = strstr(cur, sp)) != NULL) {
         hua_list_add(&list, hua_text_n(cur, (size_t)(hit - cur)));
@@ -2424,9 +2467,39 @@ HuaVal hua_list_remove_at(HuaVal* l, int64_t idx) {
 HuaVal hua_list_join(HuaVal l, HuaVal sep) {
     NEED_LIST(l);
     NEED_TEXT(sep);
+    int64_t n = l.as.l->len;
+    if (n == 0) return hua_text_lit("");
+    size_t lsep = strlen(sep.as.t);
+    bool all_text = true;
+    size_t tot = (size_t)(n - 1) * lsep;
+    for (int64_t i = 0; i < n; i++) {
+        HuaVal it = l.as.l->items[i];
+        if (it.tag == HUA_TEXT && it.as.t) {
+            tot += strlen(it.as.t);
+        } else {
+            all_text = false;
+            break;
+        }
+    }
+    if (all_text) {
+        HuaStr* hs = (HuaStr*)xmalloc(sizeof(HuaStr) + tot + 1);
+        hs->rc = 1;
+        char* dst = hs->data;
+        for (int64_t i = 0; i < n; i++) {
+            if (i > 0 && lsep) { memcpy(dst, sep.as.t, lsep); dst += lsep; }
+            const char* p = l.as.l->items[i].as.t;
+            size_t lp = strlen(p);
+            if (lp) { memcpy(dst, p, lp); dst += lp; }
+        }
+        *dst = '\0';
+        HuaVal out = {0};
+        out.tag = HUA_TEXT;
+        out.as.t = hs->data;
+        return hua_track(out);
+    }
     SB sb = {0};
     sb_str(&sb, "");
-    for (int64_t i = 0; i < l.as.l->len; i++) {
+    for (int64_t i = 0; i < n; i++) {
         if (i > 0) sb_str(&sb, sep.as.t);
         HuaVal s = hua_to_text(l.as.l->items[i]);
         sb_str(&sb, s.as.t);
