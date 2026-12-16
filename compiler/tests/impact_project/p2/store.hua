@@ -1,0 +1,16 @@
+// Inventory records.
+TAX = 8
+
+data Item
+    name Text
+    cents Int
+end
+
+// price with tax
+rule with_tax(it Item) Int
+    it.cents + it.cents * TAX div 100
+end
+
+rule label(it Item) Text
+    f"{it.name}: {with_tax(it)}"
+end

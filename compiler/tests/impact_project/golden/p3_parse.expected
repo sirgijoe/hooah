@@ -1,0 +1,4 @@
+IMPACT parse: 3 sites, 3 files, 1 test rules
+DEF entry:10 rule parse(t Text, depth Int) Int fails Error
+REF main:5 call in rule run
+REF tests/hostile:4 test in rule deep_arrays

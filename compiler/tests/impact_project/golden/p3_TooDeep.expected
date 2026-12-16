@@ -1,0 +1,6 @@
+IMPACT Error.TooDeep: 5 sites, 2 files, 1 test rules
+DEF lib:4 variant Error.TooDeep
+REF lib:12 construct in rule parse
+REF lib:23 match in rule message
+REF tests/hostile:8 test in rule message_text
+REF tests/hostile:10 test in rule message_text

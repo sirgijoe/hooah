@@ -1,0 +1,12 @@
+use store
+use report
+
+rule main(sys)
+    items = [store.Item("mug", 1000), store.Item("bowl", 2500)]
+    each it from items
+        sys.print(report.line(it))
+    end
+    total = report.sum_all(items)
+    sys.print(f"{total}")
+    sys.print(report.tax_note())
+end

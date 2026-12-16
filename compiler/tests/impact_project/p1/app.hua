@@ -1,0 +1,36 @@
+use shapes
+
+data Scene
+    origin shapes.Point
+    items [shapes.Shape]
+end
+
+rule total(sc Scene) Int
+    acc = 0
+    each it from sc.items
+        acc = acc + shapes.area(it)
+    end
+    acc
+end
+
+rule make() Scene
+    items = [shapes.Shape]()
+    items.add(shapes.Circle(2))
+    items.add(shapes.Square(4))
+    items.add(shapes.Empty)
+    Scene(shapes.origin(), items)
+end
+
+rule describe(s shapes.Shape) Text
+    when s
+        shapes.Circle(r) => f"circle {r}"
+        shapes.Square(side) => f"square {side}"
+        shapes.Empty => "empty"
+    end
+end
+
+rule main(sys)
+    sc = make()
+    sys.print(f"{total(sc)} {shapes.clamp(500)}")
+    sys.print(describe(sc.items[0]))
+end

@@ -1435,3 +1435,20 @@ reject	compiler/tests/fails_bare_reject_same_ty.hua	write `return Pass(value)`
 reject	compiler/tests/b2_bare_wrong_type.hua	rule `bad_bare` returns Text, expected Int!Text
 pass	compiler/tests/text_replace_join_append.hua	2 examples: 2 passed
 pass	compiler/tests/fuzz_recursion_loop.hua	4 examples: 4 passed
+support	compiler/tests/impact_project/p1/app.hua
+support	compiler/tests/impact_project/p1/shape_tests.hua
+support	compiler/tests/impact_project/p1/shapes.hua
+support	compiler/tests/impact_project/p1/tests/deep.hua
+support	compiler/tests/impact_project/p2/main.hua
+support	compiler/tests/impact_project/p2/report.hua
+support	compiler/tests/impact_project/p2/store.hua
+support	compiler/tests/impact_project/p2/tests/store_checks.hua
+support	compiler/tests/impact_project/p3/lib.hua
+support	compiler/tests/impact_project/p3/main.hua
+support	compiler/tests/impact_project/p3/other.hua
+support	compiler/tests/impact_project/p3/tests/hostile.hua
+support	compiler/tests/impact_project/p4/calc.hua
+support	compiler/tests/impact_project/p4/main.hua
+support	compiler/tests/impact_project/p4/shapes.hua
+support	compiler/tests/impact_project/p4/sub/shapes.hua
+support	compiler/tests/impact_project/p4/sub/user.hua

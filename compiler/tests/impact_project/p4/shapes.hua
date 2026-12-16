@@ -1,0 +1,32 @@
+// Names that look like the rule `area` but are not uses of it.
+data Box
+    area Int
+    side Int
+end
+
+choice Kind
+    Round(area Int)
+    Flat
+end
+
+// the real rule
+rule area(b Box) Int
+    b.side * b.side
+end
+
+rule describe(area Int) Int
+    area + 1
+end
+
+rule local_name() Int
+    area = 5
+    area + 1
+end
+
+rule field_read(b Box) Int
+    b.area
+end
+
+rule real_use(b Box) Int
+    area(b) + 1
+end

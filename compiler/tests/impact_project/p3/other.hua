@@ -1,0 +1,4 @@
+// A different module with a rule that is also called parse.
+rule parse(t Text) Int
+    t.len
+end

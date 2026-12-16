@@ -4,8 +4,15 @@
 # Each invocation works in its own temporary directory (removed on exit), so concurrent runs never share files.
 ROOT=$(cd "$(dirname "$0")" && pwd)
 HUA="$ROOT/bin/hua"; RT="$ROOT/compiler/runtime"; HUA_TOOLS="$ROOT/tools"
-USAGE="usage: $0 <check|build|test|run> file.hua [-o out] [-- args]   or   $0 pin|trust <plugin folder>   or   $0 toolchain [status|path]"
+USAGE="usage: $0 <check|build|test|run> file.hua [-o out] [--allow-slow (test --fuzz, patch)] [-- args]   or   $0 pin|trust <plugin folder>   or   $0 toolchain [status|path]"
 [ $# -ge 1 ] || { echo "$USAGE" >&2; exit 2; }
+# --allow-slow (any position, before any `--`): fuzz step-limit hits from slow recursion (naive fib) become WARN, loops still FAIL (HUA_FUZZ_ALLOW_SLOW=1)
+_n=$#; _i=0; _dd=0
+while [ "$_i" -lt "$_n" ]; do
+  _a=$1; shift; _i=$((_i + 1))
+  if [ "$_dd" -eq 0 ] && [ "$_a" = "--allow-slow" ]; then HUA_FUZZ_ALLOW_SLOW=1; export HUA_FUZZ_ALLOW_SLOW
+  else { [ "$_a" = "--" ] && _dd=1; set -- "$@" "$_a"; }; fi
+done
 CMD=$1
 # C compiler: HUA_CC if set, else the bundled zig cc (fetched by `hua toolchain`), else an installed cc/gcc/clang. See tools/cc.sh.
 if [ "$CMD" = "toolchain" ]; then shift; exec sh "$ROOT/tools/toolchain.sh" "$@"; fi

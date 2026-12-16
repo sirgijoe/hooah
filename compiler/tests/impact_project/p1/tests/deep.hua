@@ -1,0 +1,9 @@
+use shapes
+
+rule deep_shapes() Text
+    s = shapes.Circle(1)
+    when s
+        shapes.Circle(r) => "c"
+        _ => "o"
+    end
+end

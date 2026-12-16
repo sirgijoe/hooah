@@ -1,0 +1,1118 @@
+// impact: the project-wide search behind `hua impact` and the callers and references of `hua context`. Pure text in, text out; main.hua passes the file system.
+// A project is every .hua file under the folder of the entry file. Sites are found in the tokens of each file (f-string holes included), so comments and
+// strings never count; a name that a field, parameter, binder or local declares in a rule is not a site inside that rule.
+use lexer
+use parser
+use ast
+
+MAX_FILES = 600
+MAX_FILE_BYTES = 262144
+MAX_BYTES = 8000000
+MAX_DEPTH = 5
+MAX_FOLDERS = 500
+MAX_EXPAND = 4
+
+// One file of the project. `rel` is its path under the project root (always with `/`), `name` the module name shown in the output: `entry` for the
+// entry file, else `rel` without `.hua`. `aliases` maps a name written after `use` in this file to the index of the project file it means.
+data PFile
+    rel Text
+    name Text
+    is_test Bool
+    prog ast.ProgramAst
+    toks [lexer.Token]
+    lines [Text]
+    aliases {Text: Int}
+end
+
+data Project
+    files [PFile]
+    notes [Text]
+    focus Int
+end
+
+// What a symbol names: the file that declares it and what it is (data, choice, variant, const or rule); `owner` is the choice of a variant.
+data Target
+    file Int
+    kind Text
+    name Text
+    owner Text
+end
+
+data Resolved
+    found Bool
+    ambiguous Text
+    target Target
+end
+
+// One place in the project: a declaration (`def`) or a use. `scope_rule` is the index of the rule it sits in (its attached `>>` lines included), else -1.
+data Site
+    file Int
+    line Int
+    kind Text
+    text Text
+    scope Text
+    scope_rule Int
+end
+
+// ---- finding the files -----------------------------------------------------------------------------------------------------------------
+
+rule _join(dir Text, nm Text) Text
+    if dir == ""
+        return nm
+    end
+    f"{dir}/{nm}"
+end
+
+// The folder part of a path under the root: "" for a file in the root itself.
+rule _dir_of(rel Text) Text
+    segs = rel.split("/")
+    if segs.len <= 1
+        return ""
+    end
+    stop = segs.len - 1
+    segs[0..stop].join("/")
+end
+
+>> _dir_of("a/b/c.hua") == "a/b"
+>> _dir_of("c.hua") == ""
+
+// A test file: in a folder called tests or test, or named tests, test, test_x, x_test or x_tests.
+rule _is_test_path(rel Text) Bool
+    segs = rel.split("/")
+    stop = segs.len - 1
+    each i from 0..stop
+        if segs[i] in ["tests", "test"]
+            return true
+        end
+    end
+    st = path.stem(rel)
+    st in ["tests", "test"] or st.starts_with("test_") or st.ends_with("_test") or st.ends_with("_tests")
+end
+
+>> _is_test_path("tests/a.hua")
+>> _is_test_path("x/shape_tests.hua")
+>> not _is_test_path("shapes.hua")
+
+// The name of a file without its `.hua`.
+rule _no_ext(rel Text) Text
+    stop = rel.len - 4
+    rel[0..stop]
+end
+
+>> _no_ext("sub/a.hua") == "sub/a"
+
+// Is this sub folder a link? From inside a real sub folder `..` leads back to the folder it was listed in, so its listing is the parent's. A link
+// to a folder elsewhere (a loop `loop -> .`, a link up or out of the tree) fails, because `..` then leads somewhere else, or out of the project, which
+// the read-only folder refuses. A link to another folder of the same parent cannot be told apart this way (these files cannot ask for a real path),
+// so such a copy is still followed.
+// `parent_sorted` is the sorted listing of the parent, sorted once per folder by the caller.
+rule _is_link(files fs.Read, full Text, parent_sorted [Text]) Bool
+    when files.list(f"{full}/..")
+        Fail(_) => return true
+        Pass(back) => return back.sorted != parent_sorted
+    end
+    false
+end
+
+// The first five names, then `+N more`.
+rule _few(names [Text]) Text
+    if names.len <= 5
+        return names.join(", ")
+    end
+    sep = ", "
+    shown = names[0..5]
+    f"{shown.join(sep)}, +{names.len - 5} more"
+end
+
+>> _few(["a", "b"]) == "a, b"
+>> _few(["a", "b", "c", "d", "e", "f", "g"]) == "a, b, c, d, e, +2 more"
+
+data Walk
+    paths [Text]
+    bytes Int
+    cut_files Bool
+    cut_bytes Bool
+    cut_folders Bool
+    too_big [Text]
+    unreadable [Text]
+    too_deep Int
+end
+
+// The .hua files under the root, folder level by folder level: the files of the root first, then those one folder down, and so on, each level in
+// name order, so a cut keeps the files nearest the entry. Dot folders, `build` and `node_modules` are skipped, links to folders are not followed.
+rule _walk(files fs.Read, entry_rel Text, entry_bytes Int) Walk
+    w = Walk([Text](), entry_bytes, false, false, false, [Text](), [Text](), 0)
+    count = 1
+    folders = 0
+    level = [""]
+    depth = 0
+    while level.len > 0 and depth <= MAX_DEPTH
+        next_level = [Text]()
+        each dir from level
+            ask = dir
+            if ask == ""
+                ask = "."
+            end
+            names = files.list(ask).or([Text]())
+            sorted_names = names.sorted
+            each nm from sorted_names
+                if nm.starts_with(".") or nm == "build" or nm == "node_modules"
+                    continue
+                end
+                full = _join(dir, nm)
+                when files.info(full)
+                    Fail(_) =>
+                        if nm.ends_with(".hua")
+                            w.unreadable = w.unreadable.concat([full])
+                        end
+                    Pass(inf) =>
+                        if inf.is_folder
+                            if depth >= MAX_DEPTH
+                                w.too_deep += 1
+                            else if folders >= MAX_FOLDERS
+                                w.cut_folders = true
+                            else if not _is_link(files, full, sorted_names)
+                                next_level.add(full)
+                                folders += 1
+                            end
+                        else if nm.ends_with(".hua") and inf.size > MAX_FILE_BYTES and full != entry_rel
+                            w.too_big = w.too_big.concat([full])
+                        else if nm.ends_with(".hua") and full != entry_rel
+                            if count >= MAX_FILES
+                                w.cut_files = true
+                            else if w.bytes + inf.size > MAX_BYTES
+                                w.cut_bytes = true
+                            else
+                                ps = w.paths
+                                ps.add(full)
+                                w.paths = ps
+                                w.bytes = w.bytes + inf.size
+                                count += 1
+                            end
+                        end
+                end
+            end
+        end
+        level = next_level
+        depth += 1
+    end
+    w
+end
+
+// ---- reading the files -----------------------------------------------------------------------------------------------------------------
+
+// The expressions inside the `{...}` holes of an f-string body (`{{` and `}}` are plain braces).
+rule _fstr_holes(body Text) [Text]
+    holes = [Text]()
+    chars = body.chars
+    n = chars.len
+    i = 0
+    while i < n
+        if chars[i] == "{" and i + 1 < n and chars[i + 1] == "{"
+            i += 2
+            continue
+        end
+        if chars[i] != "{"
+            i += 1
+            continue
+        end
+        depth = 1
+        cur = ""
+        in_q = false
+        i += 1
+        while i < n and depth > 0
+            c = chars[i]
+            if in_q
+                if c == "\\" and i + 1 < n
+                    cur += c + chars[i + 1]
+                    i += 2
+                    continue
+                end
+                if c == "\""
+                    in_q = false
+                end
+            else if c == "\""
+                in_q = true
+            else if c == "{"
+                depth += 1
+            else if c == "}"
+                depth -= 1
+            end
+            if depth > 0
+                cur += c
+            end
+            i += 1
+        end
+        holes.add(cur)
+    end
+    holes
+end
+
+>> _fstr_holes("a {x} b {f(1, 2)} {{c}}") == ["x", "f(1, 2)"]
+
+// The tokens of a file with every f-string replaced by the tokens of its holes (column 0 marks them: they never start a line), a Text token
+// between two holes.
+rule _expand(toks [lexer.Token]) [lexer.Token]
+    _expand_deep(toks, 0)
+end
+
+// An f-string inside a hole is expanded in turn, down to MAX_EXPAND levels (deeper ones stay one token).
+rule _expand_deep(toks [lexer.Token], level Int) [lexer.Token]
+    res = [lexer.Token]()
+    each t from toks
+        if t.kind == "FSTR" and level < MAX_EXPAND
+            res.add(lexer.Token("STR", "", t.line, 0))
+            each hole from _fstr_holes(t.val)
+                inner = [lexer.Token]()
+                each ht from lexer.lex(hole).tokens
+                    if ht.kind != "NL"
+                        inner.add(lexer.Token(ht.kind, ht.val, t.line, 0))
+                    end
+                end
+                res = res.concat(_expand_deep(inner, level + 1))
+                res.add(lexer.Token("STR", "", t.line, 0))
+            end
+        else
+            res.add(t)
+        end
+    end
+    res
+end
+
+rule _load(rel Text, shown Text, src Text) PFile?
+    prog = parser.parse(src)
+    if prog.errors.len > 0
+        return Absent
+    end
+    Hold(PFile(rel, shown, _is_test_path(rel), prog, _expand(lexer.lex(src).tokens), src.lines, {Text: Int}()))
+end
+
+// Where a `use` of `u` written in the file `from_rel` leads: the same folder first, then each folder above it up to the root.
+rule _resolve_use(byrel {Text: Int}, from_rel Text, u Text) Int
+    dir = _dir_of(from_rel)
+    while true
+        when byrel.get(_join(dir, f"{u}.hua"))
+            Hold(ix) => return ix
+            Absent => _ = 0
+        end
+        if dir == ""
+            break
+        end
+        dir = _dir_of(dir)
+    end
+    -1
+end
+
+// A path with its `.` and `//` removed and its `x/..` folded; a relative path keeps the `..` it cannot fold.
+rule _clean(p Text) Text
+    lead = ""
+    if p.starts_with("/")
+        lead = "/"
+    end
+    out = [Text]()
+    each seg from p.split("/")
+        if seg == "" or seg == "."
+            continue
+        end
+        if seg == ".." and out.len > 0 and out[out.len - 1] != ".."
+            _ = out.pop()
+        else if seg == ".." and lead == "/"
+            continue
+        else
+            out.add(seg)
+        end
+    end
+    f"{lead}{out.join("/")}"
+end
+
+// `p` as an absolute path when the working folder `cwd` is known ("" when it is not).
+rule _absolute(p Text, cwd Text) Text
+    if p.starts_with("/") or p.contains(":") or cwd == "" or not cwd.starts_with("/")
+        return _clean(p)
+    end
+    _clean(f"{cwd}/{p}")
+end
+
+// `file` as a path under `root`, or "" when it is not below it. Both are made absolute first (`cwd` is the working folder), so a mix of
+// absolute and relative paths, or of `./a` and `a`, gives the same answer.
+rule _rel_under(root Text, file Text, cwd Text) Text
+    f = _absolute(file, cwd)
+    r = _absolute(root, cwd)
+    if r == "." or r == ""
+        if f.starts_with("/") or f.starts_with("../") or f == ".." or f.contains(":")
+            return ""
+        end
+        return f
+    end
+    if r == "/"
+        if f.starts_with("/")
+            return f[1..f.len]
+        end
+        return ""
+    end
+    if f.starts_with(f"{r}/")
+        return f[(r.len + 1)..f.len]
+    end
+    ""
+end
+
+>> _rel_under(".", "a/b.hua", "") == "a/b.hua"
+>> _rel_under("x/y", "x/y/z/w.hua", "") == "z/w.hua"
+>> _rel_under("x/y", "x/q.hua", "") == ""
+>> _rel_under("./x/y", "x/./y/z.hua", "") == "z.hua"
+>> _rel_under("/w/x", "x/z.hua", "/w") == "z.hua"
+>> _rel_under("x", "/w/x/z.hua", "/w") == "z.hua"
+>> _rel_under(".", "/w/z.hua", "/w") == "z.hua"
+>> _rel_under(".", "../z.hua", "") == ""
+>> _clean("./a//b/../c.hua") == "a/c.hua"
+
+// Reads the project around `entry_path`. `focus_path` is the file `hua context` asks about ("" when none): it is part of the project even when it
+// lies outside the entry's folder.
+rule load_project(files fs.Files, entry_path Text, focus_path Text, cwd Text) Project fails Text
+    root = path.parent(entry_path)
+    if root == ""
+        root = "."
+    end
+    entry_rel = path.name(entry_path)
+    base = files.read_only(root)
+    entry_src = base.read(entry_rel).or_err(f"cannot read {entry_path}")?
+    entry_prog = parser.parse(entry_src)
+    if entry_prog.errors.len > 0
+        return Fail(entry_prog.errors[0])
+    end
+    w = _walk(base, entry_rel, entry_src.len)
+    pfs = [PFile]()
+    when _load(entry_rel, "entry", entry_src)
+        Hold(pf) => pfs.add(pf)
+        Absent => _ = 0
+    end
+    skipped = [Text]()
+    unreadable = w.unreadable
+    each rel from w.paths
+        when base.read(rel)
+            Fail(_) => unreadable.add(rel)
+            Pass(src) =>
+                when _load(rel, _no_ext(rel), src)
+                    Hold(pf2) => pfs.add(pf2)
+                    Absent => skipped.add(rel)
+                end
+        end
+    end
+    focus = 0
+    frel = _rel_under(root, focus_path, cwd)
+    if focus_path != "" and frel != entry_rel
+        found = -1
+        each i from 0..pfs.len
+            if pfs[i].rel == frel
+                found = i
+            end
+        end
+        if found < 0
+            fsrc = ""
+            fshown = path.stem(focus_path)
+            if frel != ""
+                fsrc = base.read(frel).or_err(f"cannot read {focus_path}")?
+                fshown = _no_ext(frel)
+            else
+                fsrc = files.read(focus_path).or_err(f"cannot read {focus_path}")?
+                frel = f"../{path.name(focus_path)}"
+            end
+            when _load(frel, fshown, fsrc)
+                Hold(pf3) =>
+                    pfs.add(pf3)
+                    found = pfs.len - 1
+                Absent => _ = 0
+            end
+        end
+        if found > 0
+            focus = found
+        end
+    end
+    byrel = {Text: Int}()
+    each i from 0..pfs.len
+        byrel[pfs[i].rel] = i
+    end
+    each i from 0..pfs.len
+        al = {Text: Int}()
+        each u from pfs[i].prog.uses
+            ix = _resolve_use(byrel, pfs[i].rel, u)
+            if ix >= 0 and ix != i
+                al[u] = ix
+            end
+        end
+        pfs[i].aliases = al
+    end
+    notes = [Text]()
+    if w.too_big.len > 0
+        notes.add(f"({w.too_big.len} files skipped: over {MAX_FILE_BYTES div 1024} KB: {_few(w.too_big)})")
+    end
+    if unreadable.len > 0
+        notes.add(f"({unreadable.len} files skipped: cannot be read inside the project folder, a link to a file outside it?: {_few(unreadable)})")
+    end
+    if w.too_deep > 0
+        notes.add(f"({w.too_deep} folders deeper than {MAX_DEPTH} not read)")
+    end
+    if skipped.len > 0
+        notes.add(f"({skipped.len} files skipped: they do not parse: {_few(skipped)})")
+    end
+    if w.cut_folders
+        notes.add(f"(project cut at {MAX_FOLDERS} folders)")
+    end
+    if w.cut_files
+        notes.add(f"(project cut at {MAX_FILES} files)")
+    end
+    if w.cut_bytes
+        notes.add("(project cut at 8 MB)")
+    end
+    Pass(Project(pfs, notes, focus))
+end
+
+// ---- naming a symbol -------------------------------------------------------------------------------------------------------------------
+
+rule _targets_named(pf PFile, fi Int, name Text) [Target]
+    res = [Target]()
+    each d from pf.prog.datas
+        if d.name == name
+            res.add(Target(fi, "data", name, ""))
+        end
+    end
+    each c from pf.prog.choices
+        if c.name == name
+            res.add(Target(fi, "choice", name, ""))
+        end
+    end
+    each k from pf.prog.consts
+        if k.name == name
+            res.add(Target(fi, "const", name, ""))
+        end
+    end
+    each r from pf.prog.rules
+        if r.name == name
+            res.add(Target(fi, "rule", name, ""))
+        end
+    end
+    each c2 from pf.prog.choices
+        each v from c2.variants
+            if v.name == name
+                res.add(Target(fi, "variant", name, c2.name))
+            end
+        end
+    end
+    res
+end
+
+// The modules a written module name can mean: the exact path (`sub/shapes`, or `entry`), else every file with that stem.
+rule _modules_named(pm Project, q Text) [Int]
+    exact = [Int]()
+    stems = [Int]()
+    each i from 0..pm.files.len
+        pf = pm.files[i]
+        if _no_ext(pf.rel) == q or pf.name == q
+            exact.add(i)
+        else if path.stem(pf.rel) == q
+            stems.add(i)
+        end
+    end
+    if exact.len > 0
+        return exact
+    end
+    stems
+end
+
+rule _ambiguous(pm Project, symbol Text, hits [Target], tail Text) Resolved
+    names = [Text]()
+    each h from hits
+        names.add(f"{_no_ext(pm.files[h.file].rel)}.{tail}")
+    end
+    none = Target(0, "", "", "")
+    Resolved(false, f"AMBIGUOUS {symbol}: {names.unique.sorted.join(", ")}", none)
+end
+
+// `name`, `mod.name`, `Type.Variant` or `mod.Type.Variant`. A bare name that several modules declare is AMBIGUOUS unless the entry file declares it.
+rule resolve(pm Project, symbol Text) Resolved
+    none = Target(0, "", "", "")
+    parts = symbol.split(".")
+    hits = [Target]()
+    tail = symbol
+    if parts.len == 1
+        each i from 0..pm.files.len
+            hits = hits.concat(_targets_named(pm.files[i], i, parts[0]))
+        end
+    else if parts.len == 2 or parts.len == 3
+        each mi from _modules_named(pm, parts[0])
+            each tg from _targets_named(pm.files[mi], mi, parts[parts.len - 1])
+                if parts.len == 2 or (tg.kind == "variant" and tg.owner == parts[1])
+                    hits.add(tg)
+                end
+            end
+        end
+        tail = parts[1]
+        if parts.len == 3
+            tail = f"{parts[1]}.{parts[2]}"
+        end
+        if hits.len == 0 and parts.len == 2
+            each i2 from 0..pm.files.len
+                each tg2 from _targets_named(pm.files[i2], i2, parts[1])
+                    if tg2.kind == "variant" and tg2.owner == parts[0]
+                        hits.add(tg2)
+                    end
+                end
+            end
+            tail = symbol
+        end
+    else
+        return Resolved(false, "", none)
+    end
+    if hits.len == 0
+        return Resolved(false, "", none)
+    end
+    mods = [Int]()
+    each h from hits
+        if not (h.file in mods)
+            mods.add(h.file)
+        end
+    end
+    if mods.len == 1 or (parts.len == 1 and 0 in mods)
+        chosen = mods[0]
+        if parts.len == 1 and 0 in mods
+            chosen = 0
+        end
+        pick = hits[0]
+        each h2 from hits
+            if h2.file == chosen
+                pick = h2
+                break
+            end
+        end
+        return Resolved(true, "", pick)
+    end
+    _ambiguous(pm, symbol, hits, tail)
+end
+
+// The symbol `name` as the focus file of a `hua context` call declares it (a type when `is_type`, else a rule).
+rule resolve_in_focus(pm Project, name Text, is_type Bool) Resolved
+    none = Target(0, "", "", "")
+    each tg from _targets_named(pm.files[pm.focus], pm.focus, name)
+        wanted = tg.kind == "rule"
+        if is_type
+            wanted = tg.kind in ["data", "choice"]
+        end
+        if wanted
+            return Resolved(true, "", tg)
+        end
+    end
+    Resolved(false, "", none)
+end
+
+// ---- finding the sites -----------------------------------------------------------------------------------------------------------------
+
+rule _sig(r ast.RuleDecl) Text
+    ps = [Text]()
+    each p from r.params
+        ps.add(f"{p.name} {p.ty}")
+    end
+    sig = f"rule {r.name}({ps.join(", ")})"
+    if r.ret_ty != ""
+        sig = f"{sig} {r.ret_ty}"
+    end
+    if r.err_ty != ""
+        sig = f"{sig} fails {r.err_ty}"
+    end
+    sig
+end
+
+// The variant names that build or match a value of the target: those of a choice, or the variant itself.
+rule _variants_of(pm Project, tg Target) [Text]
+    res = [Text]()
+    if tg.kind == "variant"
+        res.add(tg.name)
+    end
+    if tg.kind == "choice"
+        each c from pm.files[tg.file].prog.choices
+            if c.name == tg.name
+                each v from c.variants
+                    res.add(v.name)
+                end
+            end
+        end
+    end
+    res
+end
+
+rule _first(toks [lexer.Token], i Int) Bool
+    toks[i].col > 0 and (i == 0 or toks[i - 1].line != toks[i].line)
+end
+
+// A type written inside a rule body: `[Shape]()`, `{Text: Shape}()` or `parse<Shape>(x)`; `s` and `j` are the first and last token of the name.
+rule _body_type(toks [lexer.Token], s Int, j Int) Bool
+    if s == 0 or j + 2 >= toks.len
+        return false
+    end
+    pv = toks[s - 1]
+    nx = toks[j + 1]
+    after = toks[j + 2]
+    if (pv.kind == "[" or pv.kind == "{" or pv.kind == ":") and (nx.kind == "]" or nx.kind == "}") and after.kind == "("
+        return true
+    end
+    pv.kind == "OP" and pv.val == "<" and nx.kind == "OP" and nx.val == ">"
+end
+
+// The declarations of the target in its own file.
+rule _def_sites(pm Project, tg Target, variants [Text]) [Site]
+    pf = pm.files[tg.file]
+    out = [Site]()
+    if tg.kind == "data"
+        each d from pf.prog.datas
+            if d.name == tg.name
+                out.add(Site(tg.file, d.line, "def", f"data {d.name}", "", -1))
+            end
+        end
+    end
+    if tg.kind == "const"
+        each k from pf.prog.consts
+            if k.name == tg.name
+                out.add(Site(tg.file, k.line, "def", f"const {k.name}", "", -1))
+            end
+        end
+    end
+    if tg.kind == "rule"
+        each r from pf.prog.rules
+            if r.name == tg.name
+                out.add(Site(tg.file, r.line, "def", _sig(r), "", -1))
+            end
+        end
+    end
+    if tg.kind == "choice" or tg.kind == "variant"
+        owner = tg.name
+        if tg.kind == "variant"
+            owner = tg.owner
+        end
+        each c from pf.prog.choices
+            if c.name != owner
+                continue
+            end
+            if tg.kind == "choice"
+                out.add(Site(tg.file, c.line, "def", f"choice {c.name}", "", -1))
+            end
+            each i from 0..pf.toks.len
+                t = pf.toks[i]
+                if t.line > c.line and t.line < c.end_line and t.kind == "IDENT" and t.val in variants and _first(pf.toks, i)
+                    out.add(Site(tg.file, t.line, "def", f"variant {c.name}.{t.val}", "", -1))
+                end
+            end
+        end
+    end
+    out
+end
+
+// The last line of the block that starts on line `ln`: the lines after it that are indented deeper (blank and `//` lines do not end it).
+rule _block_end(lines [Text], ln Int, n Int) Int
+    base = _indent_of(lines[ln - 1])
+    j = ln + 1
+    last = ln
+    while j <= n
+        tl = lines[j - 1].trim
+        if tl != "" and not tl.starts_with("//")
+            if _indent_of(lines[j - 1]) <= base
+                break
+            end
+            last = j
+        end
+        j += 1
+    end
+    last
+end
+
+rule _indent_of(line Text) Int
+    k = 0
+    cs = line.chars
+    while k < cs.len and (cs[k] == " " or cs[k] == "\t")
+        k += 1
+    end
+    k
+end
+
+>> _indent_of("    a") == 4
+>> _block_end(["each x from y", "    z", "", "end", "w"], 1, 5) == 2
+
+// Is the name `k` (rule index and name) declared as a local of its rule at line `ln`?
+rule _hidden(locs {Text: [Int]}, k Text, ln Int) Bool
+    rs = locs.get(k).or([Int]())
+    i = 0
+    while i + 1 < rs.len
+        if ln >= rs[i] and ln <= rs[i + 1]
+            return true
+        end
+        i += 2
+    end
+    false
+end
+
+// The uses of the target in one file.
+rule _use_sites(pm Project, fi Int, tg Target, names [Text], variants [Text]) [Site]
+    pf = pm.files[fi]
+    prog = pf.prog
+    toks = pf.toks
+    n = pf.lines.len
+    out = [Site]()
+    // which declaration each line belongs to: a rule (its attached `>>` and `//` lines above it too), a data or a choice
+    kind_at = [Text]()
+    idx_at = [Int]()
+    is_t = [Bool]()
+    arrow = [Bool]()
+    each _ from 0..(n + 2)
+        kind_at.add("")
+        idx_at.add(-1)
+        is_t.add(false)
+        arrow.add(false)
+    end
+    each ri from 0..prog.rules.len
+        r = prog.rules[ri]
+        each ln from r.line..(r.end_line + 1)
+            if ln >= 1 and ln <= n
+                kind_at[ln] = "rule"
+                idx_at[ln] = ri
+            end
+        end
+    end
+    each di from 0..prog.datas.len
+        d = prog.datas[di]
+        each ln2 from d.line..(d.end_line + 1)
+            if ln2 >= 1 and ln2 <= n
+                kind_at[ln2] = "data"
+                idx_at[ln2] = di
+            end
+        end
+    end
+    each ci from 0..prog.choices.len
+        c = prog.choices[ci]
+        each ln3 from c.line..(c.end_line + 1)
+            if ln3 >= 1 and ln3 <= n
+                kind_at[ln3] = "choice"
+                idx_at[ln3] = ci
+            end
+        end
+    end
+    each ri2 from 0..prog.rules.len
+        up = prog.rules[ri2].line - 1
+        while up >= 1 and up <= n and kind_at[up] == ""
+            tl = pf.lines[up - 1].trim
+            if not (tl.starts_with(">>") or tl.starts_with("//"))
+                break
+            end
+            kind_at[up] = "rule"
+            idx_at[up] = ri2
+            up -= 1
+        end
+    end
+    each t0 from toks
+        if t0.col > 0 and t0.line >= 1 and t0.line <= n
+            if t0.kind == "TEST"
+                is_t[t0.line] = true
+            else if t0.kind == "ARROW"
+                arrow[t0.line] = true
+            end
+        end
+    end
+    // declaration positions (field, variant, parameter, rule, type and constant names: never uses) and type positions
+    decl = [Bool]()
+    typ = [Bool]()
+    each _ from 0..toks.len
+        decl.add(false)
+        typ.add(false)
+    end
+    in_sig = false
+    sig_name = false
+    depth = 0
+    at_name = false
+    each i from 0..toks.len
+        t = toks[i]
+        ln4 = t.line
+        if t.kind == "NL"
+            in_sig = false
+            continue
+        end
+        if ln4 < 1 or ln4 > n
+            continue
+        end
+        kd = kind_at[ln4]
+        x = idx_at[ln4]
+        if kd == "rule" and t.kind == "KW" and t.val == "rule" and prog.rules[x].line == ln4
+            in_sig = true
+            sig_name = true
+            depth = 0
+            at_name = false
+        else if in_sig
+            if sig_name and t.kind == "IDENT"
+                decl[i] = true
+                sig_name = false
+            else if t.kind == "("
+                depth += 1
+                at_name = depth == 1
+            else if t.kind == ")"
+                depth -= 1
+                at_name = false
+            else if t.kind == "," and depth == 1
+                at_name = true
+            else if t.kind == "IDENT"
+                if at_name and depth == 1
+                    decl[i] = true
+                    at_name = false
+                else
+                    typ[i] = true
+                end
+            end
+        else if kd == "data"
+            if ln4 == prog.datas[x].line
+                if t.kind == "IDENT"
+                    decl[i] = true
+                end
+            else if ln4 < prog.datas[x].end_line and t.kind == "IDENT"
+                if _first(toks, i)
+                    decl[i] = true
+                else
+                    typ[i] = true
+                end
+            end
+        else if kd == "choice"
+            if ln4 == prog.choices[x].line
+                if t.kind == "IDENT"
+                    decl[i] = true
+                end
+            else if ln4 < prog.choices[x].end_line
+                if _first(toks, i)
+                    depth = 0
+                    at_name = false
+                    if t.kind == "IDENT"
+                        decl[i] = true
+                    end
+                else if t.kind == "("
+                    depth += 1
+                    at_name = depth == 1
+                else if t.kind == ")"
+                    depth -= 1
+                    at_name = false
+                else if t.kind == "," and depth == 1
+                    at_name = true
+                else if t.kind == "IDENT"
+                    if at_name and depth == 1
+                        decl[i] = true
+                        at_name = false
+                    else
+                        typ[i] = true
+                    end
+                end
+            end
+        else if kd == "" and _first(toks, i) and t.kind == "IDENT" and i + 1 < toks.len and toks[i + 1].kind == "OP" and toks[i + 1].val == "="
+            decl[i] = true
+        end
+    end
+    // names a rule declares for itself: its parameters, `each` variables, `name =` locals and the binders of a `when` arm. Each hides the target
+    // only where the name is in scope: a parameter from the rule line on (never on the attached `>>` lines above it), a local after its first
+    // assignment, an `each` variable or `when` binder inside its own block. Key: "rule index:name", value: line ranges (from, to, from, to...).
+    locs = {Text: [Int]}()
+    each ri3 from 0..prog.rules.len
+        each p from prog.rules[ri3].params
+            k0 = f"{ri3}:{p.name}"
+            cur0 = locs.get(k0).or([Int]())
+            cur0.add(prog.rules[ri3].line)
+            cur0.add(prog.rules[ri3].end_line)
+            locs[k0] = cur0
+        end
+    end
+    each i from 0..toks.len
+        t = toks[i]
+        ln5 = t.line
+        if ln5 < 1 or ln5 > n or kind_at[ln5] != "rule"
+            continue
+        end
+        rr = prog.rules[idx_at[ln5]]
+        if ln5 < rr.line
+            continue
+        end
+        rkey = f"{idx_at[ln5]}:"
+        if t.kind == "KW" and t.val == "each" and i + 1 < toks.len and toks[i + 1].kind == "IDENT"
+            decl[i + 1] = true
+            k1 = f"{rkey}{toks[i + 1].val}"
+            cur1 = locs.get(k1).or([Int]())
+            cur1.add(ln5 + 1)
+            cur1.add(_block_end(pf.lines, ln5, n))
+            locs[k1] = cur1
+        end
+        if t.kind == "IDENT" and _first(toks, i) and i + 1 < toks.len and toks[i + 1].kind == "OP" and toks[i + 1].val == "="
+            decl[i] = true
+            k2 = f"{rkey}{t.val}"
+            cur2 = locs.get(k2).or([Int]())
+            cur2.add(ln5 + 1)
+            cur2.add(rr.end_line)
+            locs[k2] = cur2
+        end
+        if arrow[ln5] and _first(toks, i)
+            bend = _block_end(pf.lines, ln5, n)
+            j = i
+            pd = 0
+            while j < toks.len and toks[j].line == ln5 and toks[j].kind != "ARROW"
+                if toks[j].kind == "("
+                    pd += 1
+                else if toks[j].kind == ")"
+                    pd -= 1
+                else if toks[j].kind == "IDENT" and pd >= 1
+                    decl[j] = true
+                    k3 = f"{rkey}{toks[j].val}"
+                    cur3 = locs.get(k3).or([Int]())
+                    cur3.add(ln5)
+                    cur3.add(bend)
+                    locs[k3] = cur3
+                end
+                j += 1
+            end
+        end
+    end
+    // the sites
+    seen = {Int}()
+    each i from 0..toks.len
+        t = toks[i]
+        ln6 = t.line
+        if t.kind != "IDENT" or decl[i] or not (t.val in names) or ln6 < 1 or ln6 > n
+            continue
+        end
+        if ln6 in seen
+            continue
+        end
+        key = ""
+        if kind_at[ln6] == "rule"
+            key = f"{idx_at[ln6]}:"
+        end
+        s = i
+        if i >= 1 and toks[i - 1].kind == "."
+            qualified = false
+            if i >= 2 and toks[i - 2].kind == "IDENT" and (i < 3 or toks[i - 3].kind != ".") and not _hidden(locs, f"{key}{toks[i - 2].val}", ln6)
+                when pf.aliases.get(toks[i - 2].val)
+                    Hold(ix) => qualified = ix == tg.file
+                    Absent => _ = 0
+                end
+            end
+            if not qualified
+                continue
+            end
+            s = i - 2
+        else
+            if fi != tg.file or _hidden(locs, f"{key}{t.val}", ln6)
+                continue
+            end
+        end
+        if s >= 1 and (toks[s - 1].kind == "(" or toks[s - 1].kind == ",") and i + 1 < toks.len and toks[i + 1].kind == ":"
+            continue
+        end
+        nxt_paren = i + 1 < toks.len and toks[i + 1].kind == "("
+        kind = "call"
+        if pf.is_test or is_t[ln6]
+            kind = "test"
+        else if typ[i]
+            kind = "type"
+        else if _first(toks, s) and arrow[ln6]
+            kind = "match"
+        else if _body_type(toks, s, i)
+            kind = "type"
+        else if tg.kind == "data" or tg.kind == "choice" or tg.kind == "variant"
+            kind = "type"
+            if nxt_paren or t.val in variants
+                kind = "construct"
+            end
+        end
+        scope = ""
+        sr = -1
+        if kind_at[ln6] == "rule"
+            sr = idx_at[ln6]
+            scope = f"rule {prog.rules[sr].name}"
+        else if kind_at[ln6] == "data"
+            scope = f"data {prog.datas[idx_at[ln6]].name}"
+        else if kind_at[ln6] == "choice"
+            scope = f"choice {prog.choices[idx_at[ln6]].name}"
+        end
+        seen.add(ln6)
+        out.add(Site(fi, ln6, kind, "", scope, sr))
+    end
+    out
+end
+
+// Every declaration and use of the target: its own file first, then the entry file, then the others in project order; by line within a file.
+rule sites_of(pm Project, tg Target) [Site]
+    variants = _variants_of(pm, tg)
+    names = [tg.name].concat(variants).unique
+    order = [tg.file]
+    if tg.file != 0
+        order.add(0)
+    end
+    each i from 1..pm.files.len
+        if i != tg.file
+            order.add(i)
+        end
+    end
+    acc = [Site]()
+    each fi from order
+        part = _use_sites(pm, fi, tg, names, variants)
+        if fi == tg.file
+            part = part.concat(_def_sites(pm, tg, variants))
+        end
+        acc = acc.concat(part.sorted(.line))
+    end
+    acc
+end
+
+rule _site_text(pm Project, s Site) Text
+    spot = f"{pm.files[s.file].name}:{s.line}"
+    if s.kind == "def"
+        return f"DEF {spot} {s.text}"
+    end
+    if s.scope == ""
+        return f"REF {spot} {s.kind}"
+    end
+    f"REF {spot} {s.kind} in {s.scope}"
+end
+
+// The DEF and REF lines of the target.
+rule site_lines(pm Project, tg Target) [Text]
+    res = [Text]()
+    each s from sites_of(pm, tg)
+        res.add(_site_text(pm, s))
+    end
+    res
+end
+
+// The whole answer of `hua impact`: a summary line, then the DEF and REF lines.
+rule report(pm Project, tg Target, symbol Text) [Text]
+    sites = sites_of(pm, tg)
+    seen_files = {Int}()
+    test_rules = {Text}()
+    res = [Text]()
+    each s from sites
+        seen_files.add(s.file)
+        if s.kind == "test" and s.scope_rule >= 0
+            test_rules.add(f"{s.file}:{s.scope_rule}")
+        end
+        res.add(_site_text(pm, s))
+    end
+    head = f"IMPACT {symbol}: {sites.len} sites, {seen_files.len} files, {test_rules.len} test rules"
+    [head].concat(res)
+end
+
+// The rules that call or build the target, match on it or test it, as `hua context` lists them: the rule signature and where it is.
+rule caller_lines(pm Project, tg Target) [Text]
+    res = [Text]()
+    each s from sites_of(pm, tg)
+        if s.kind == "def" or s.kind == "type" or s.scope_rule < 0
+            continue
+        end
+        pf = pm.files[s.file]
+        r = pf.prog.rules[s.scope_rule]
+        if s.file == tg.file and tg.kind == "rule" and r.name == tg.name
+            continue
+        end
+        txt = f"{_sig(r)}  // {pf.name}:{r.line}"
+        if not (txt in res)
+            res.add(txt)
+        end
+    end
+    res
+end

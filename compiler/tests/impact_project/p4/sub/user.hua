@@ -1,0 +1,5 @@
+use shapes
+
+rule go() Int
+    shapes.area(3)
+end

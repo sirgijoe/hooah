@@ -1,0 +1,12 @@
+use lib
+
+rule deep_arrays() Bool
+    r = lib.parse("a", 99)
+    r.is_fail
+end
+
+>> lib.message(lib.TooDeep(2)) == "too deep 2"
+rule message_text() Text
+    e = lib.TooDeep(5)
+    lib.message(e)
+end

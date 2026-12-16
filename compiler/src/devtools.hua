@@ -579,7 +579,8 @@ rule _fm_chunks_only(fm Text, need [Text]) Text
     res.join("\n")
 end
 
-rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms Text, target_mod Text, target Text, is_type Bool, no_core Bool) Text fails Text
+// `callers` and `refs` come from the project-wide search of impact.hua: the lines of `=== callers ===` and, for a type, of `=== references ===`.
+rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms Text, target_mod Text, target Text, is_type Bool, no_core Bool, callers [Text], refs [Text]) Text fails Text
     tmod = target_mod
     if tmod == ""
         tmod = "entry"
@@ -612,11 +613,10 @@ rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms T
                 sp = item_span(entry_src, d.line, d.end_line)
                 out.add(f"=== data {target} (lines {sp.start_line}..{sp.end_line}) ===")
                 out.add(sp.text)
-                imp = impact(bundle, target)
-                if imp.len > 0
+                if refs.len > 0
                     out.add("")
                     out.add("=== references ===")
-                    each il from imp
+                    each il from refs
                         out.add(il)
                     end
                 end
@@ -628,11 +628,10 @@ rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms T
                 sp = item_span(entry_src, c.line, c.end_line)
                 out.add(f"=== choice {target} (lines {sp.start_line}..{sp.end_line}) ===")
                 out.add(sp.text)
-                imp = impact(bundle, target)
-                if imp.len > 0
+                if refs.len > 0
                     out.add("")
                     out.add("=== references ===")
-                    each il from imp
+                    each il from refs
                         out.add(il)
                     end
                 end
@@ -668,10 +667,6 @@ rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms T
     type_lines = [Text]()
     callee_lines = [Text]()
     entry_lines = entry_src.lines
-    mod_names = [Text]()
-    each lm from bundle.modules
-        mod_names.add(lm.name)
-    end
 
     each lm from bundle.modules
         if lm.origin != ""
@@ -759,29 +754,6 @@ rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms T
         end
     end
 
-    caller_mod = ""
-    if tmod != "entry"
-        caller_mod = tmod
-    end
-    caller_lines = [Text]()
-    each lm from bundle.modules
-        if lm.origin != ""
-            continue
-        end
-        each r from lm.prog.rules
-            if lm.name == tmod and r.name == target
-                continue
-            end
-            hits = _stmts_mentions(lm.prog, r.body, caller_mod, target, mod_names, [Int]())
-            if hits.len == 0 and caller_mod != "" and lm.name == tmod
-                hits = _stmts_mentions(lm.prog, r.body, "", target, mod_names, [Int]())
-            end
-            if hits.len > 0
-                caller_lines.add(f"{_rule_sig(r)}  // {lm.name}:{r.line}")
-            end
-        end
-    end
-
     if type_lines.len > 0
         out.add("")
         out.add("=== types & consts ===")
@@ -796,10 +768,10 @@ rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms T
             out.add(cl)
         end
     end
-    if caller_lines.len > 0
+    if callers.len > 0
         out.add("")
         out.add("=== callers ===")
-        each cl from caller_lines.unique
+        each cl from callers
             out.add(cl)
         end
     end
@@ -1214,216 +1186,6 @@ rule _ty_mentions(ty Text, name Text) Bool
         end
     end
     buf == name
-end
-
-rule _expr_mentions(prog ast.ProgramAst, id Int, target_mod Text, target_name Text, mod_names [Text], lines [Int]) [Int]
-    if id < 0 or id >= prog.exprs.len
-        return lines
-    end
-    e = prog.exprs[id]
-    when e.kind
-        ast.EIdent(nm) =>
-            if nm == target_name and target_mod == ""
-                lines.add(e.line)
-            end
-        ast.EField(base, nm) =>
-            hit = false
-            if nm == target_name and base >= 0 and base < prog.exprs.len
-                when prog.exprs[base].kind
-                    ast.EIdent(bm) =>
-                        if (target_mod != "" and bm == target_mod) or (target_mod == "" and bm in mod_names)
-                            hit = true
-                        end
-                    _ => _ = 0
-                end
-            end
-            if hit
-                lines.add(e.line)
-            else
-                lines = _expr_mentions(prog, base, target_mod, target_name, mod_names, lines)
-            end
-        ast.EFStr(_, parts) =>
-            each p from parts
-                lines = _expr_mentions(prog, p, target_mod, target_name, mod_names, lines)
-            end
-        ast.EList(items) =>
-            each it from items
-                lines = _expr_mentions(prog, it, target_mod, target_name, mod_names, lines)
-            end
-        ast.ESet(items) =>
-            each it from items
-                lines = _expr_mentions(prog, it, target_mod, target_name, mod_names, lines)
-            end
-        ast.EMap(ks, vs) =>
-            each k from ks
-                lines = _expr_mentions(prog, k, target_mod, target_name, mod_names, lines)
-            end
-            each v from vs
-                lines = _expr_mentions(prog, v, target_mod, target_name, mod_names, lines)
-            end
-        ast.ECall(callee, args, _) =>
-            lines = _expr_mentions(prog, callee, target_mod, target_name, mod_names, lines)
-            each a from args
-                lines = _expr_mentions(prog, a, target_mod, target_name, mod_names, lines)
-            end
-        ast.EIndex(base, idx) =>
-            lines = _expr_mentions(prog, base, target_mod, target_name, mod_names, lines)
-            lines = _expr_mentions(prog, idx, target_mod, target_name, mod_names, lines)
-        ast.ESlice(base, s, en) =>
-            lines = _expr_mentions(prog, base, target_mod, target_name, mod_names, lines)
-            lines = _expr_mentions(prog, s, target_mod, target_name, mod_names, lines)
-            lines = _expr_mentions(prog, en, target_mod, target_name, mod_names, lines)
-        ast.EUnary(_, rhs) =>
-            lines = _expr_mentions(prog, rhs, target_mod, target_name, mod_names, lines)
-        ast.ETry(inner) =>
-            lines = _expr_mentions(prog, inner, target_mod, target_name, mod_names, lines)
-        ast.EBinary(_, lhs, rhs) =>
-            lines = _expr_mentions(prog, lhs, target_mod, target_name, mod_names, lines)
-            lines = _expr_mentions(prog, rhs, target_mod, target_name, mod_names, lines)
-        ast.EChain(_, exprs) =>
-            each ex from exprs
-                lines = _expr_mentions(prog, ex, target_mod, target_name, mod_names, lines)
-            end
-        ast.ERange(lo, hi) =>
-            lines = _expr_mentions(prog, lo, target_mod, target_name, mod_names, lines)
-            lines = _expr_mentions(prog, hi, target_mod, target_name, mod_names, lines)
-        _ => _ = 0
-    end
-    lines
-end
-
-rule _stmts_mentions(prog ast.ProgramAst, stmts [Int], target_mod Text, target_name Text, mod_names [Text], lines [Int]) [Int]
-    each sid from stmts
-        if sid < 0 or sid >= prog.stmts.len
-            continue
-        end
-        st = prog.stmts[sid]
-        when st.kind
-            ast.SAssign(tgt, _, val) =>
-                lines = _expr_mentions(prog, tgt, target_mod, target_name, mod_names, lines)
-                lines = _expr_mentions(prog, val, target_mod, target_name, mod_names, lines)
-            ast.SExpr(ex) =>
-                lines = _expr_mentions(prog, ex, target_mod, target_name, mod_names, lines)
-            ast.SReturn(ex) =>
-                lines = _expr_mentions(prog, ex, target_mod, target_name, mod_names, lines)
-            ast.SIf(conds, branches, else_body) =>
-                each c from conds
-                    lines = _expr_mentions(prog, c, target_mod, target_name, mod_names, lines)
-                end
-                each b from branches
-                    lines = _stmts_mentions(prog, b, target_mod, target_name, mod_names, lines)
-                end
-                lines = _stmts_mentions(prog, else_body, target_mod, target_name, mod_names, lines)
-            ast.SWhile(c, body) =>
-                lines = _expr_mentions(prog, c, target_mod, target_name, mod_names, lines)
-                lines = _stmts_mentions(prog, body, target_mod, target_name, mod_names, lines)
-            ast.SEach(_, it, body) =>
-                lines = _expr_mentions(prog, it, target_mod, target_name, mod_names, lines)
-                lines = _stmts_mentions(prog, body, target_mod, target_name, mod_names, lines)
-            ast.SWhen(head, arms) =>
-                lines = _expr_mentions(prog, head, target_mod, target_name, mod_names, lines)
-                each arm from arms
-                    if arm.pat_name == target_name and (target_mod == "" or arm.pat_mod == target_mod)
-                        lines.add(arm.line)
-                    end
-                    lines = _stmts_mentions(prog, arm.body, target_mod, target_name, mod_names, lines)
-                end
-            _ => _ = 0
-        end
-    end
-    lines
-end
-
-rule impact(bundle ast.ModuleBundle, symbol Text) [Text]
-    target_mod = ""
-    target_name = symbol
-    if symbol.contains(".")
-        parts = symbol.split(".")
-        if parts.len == 2
-            target_mod = parts[0]
-            target_name = parts[1]
-        end
-    end
-    mod_names = [Text]()
-    each lm from bundle.modules
-        mod_names.add(lm.name)
-    end
-    out = [Text]()
-    each lm from bundle.modules
-        if lm.origin != "" and lm.name != target_mod
-            continue
-        end
-        mod_match = target_mod == "" or lm.name == target_mod
-        if mod_match
-            each d from lm.prog.datas
-                if d.name == target_name
-                    out.add(f"DEF {lm.name}:{d.line} data {d.name}")
-                end
-            end
-            each c from lm.prog.choices
-                if c.name == target_name
-                    out.add(f"DEF {lm.name}:{c.line} choice {c.name}")
-                else
-                    each v from c.variants
-                        if v.name == target_name
-                            out.add(f"DEF {lm.name}:{c.line} variant {c.name}.{v.name}")
-                        end
-                    end
-                end
-            end
-            each k from lm.prog.consts
-                if k.name == target_name
-                    out.add(f"DEF {lm.name}:{k.line} const {k.name}")
-                end
-            end
-            each r from lm.prog.rules
-                if r.name == target_name
-                    out.add(f"DEF {lm.name}:{r.line} {_rule_sig(r)}")
-                end
-            end
-        end
-        each d from lm.prog.datas
-            each df from d.fields
-                if _ty_mentions(df.ty, target_name)
-                    out.add(f"REF {lm.name}:{d.line} in data {d.name} ({df.name} {df.ty})")
-                end
-            end
-        end
-        each c from lm.prog.choices
-            each v from c.variants
-                each vf from v.fields
-                    if _ty_mentions(vf.ty, target_name)
-                        out.add(f"REF {lm.name}:{c.line} in choice {c.name}.{v.name} ({vf.name} {vf.ty})")
-                    end
-                end
-            end
-        end
-        each r from lm.prog.rules
-            sig_hit = false
-            each p from r.params
-                if _ty_mentions(p.ty, target_name)
-                    sig_hit = true
-                end
-            end
-            if _ty_mentions(r.ret_ty, target_name) or _ty_mentions(r.err_ty, target_name)
-                sig_hit = true
-            end
-            if sig_hit
-                out.add(f"REF {lm.name}:{r.line} in signature {_rule_sig(r)}")
-            end
-            lines = _stmts_mentions(lm.prog, r.body, target_mod, target_name, mod_names, [Int]())
-            each ln from lines.unique.sorted
-                out.add(f"REF {lm.name}:{ln} in {_rule_sig(r)}")
-            end
-        end
-        each tc from lm.prog.tests
-            tlines = _expr_mentions(lm.prog, tc.expr_id, target_mod, target_name, mod_names, [Int]())
-            if tlines.len > 0
-                out.add(f"REF {lm.name}:{tc.line} in test >> {tc.label}")
-            end
-        end
-    end
-    out
 end
 
 // ---- hua fm --------------------------------------------------------------------------------------------------------

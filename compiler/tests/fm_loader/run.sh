@@ -195,6 +195,33 @@ rule sq(x Int) Int
 end
 EOF
 n=$((n+1)); ! sh "$ROOT/hua.sh" test --fuzz "$T/ovf.hua" >"$T/ov" 2>&1 && grep -Fq 'FAIL fuzz sq(' "$T/ov" && grep -Fq 'R801' "$T/ov" || { echo "FAIL fuzzer overflow catch: $(cat "$T/ov")"; bad=1; }
+# 6b. --allow-slow: naive fib (slow recursion) is refused by patch without the flag and accepted with it; a real infinite loop still fails with it
+printf '>> inc(1) == 2\nrule inc(n Int) Int\n    n + 1\nend\n' > "$T/slow_base.hua"
+cat > "$T/fib_body.hua" <<'EOF'
+rule fib(n Int) Int
+    if n < 2
+        return n
+    end
+    fib(n - 1) + fib(n - 2)
+end
+EOF
+cp "$T/slow_base.hua" "$T/slow_a.hua"
+n=$((n+1)); ! sh "$ROOT/hua.sh" patch "$T/slow_a.hua" fib --add --body-file "$T/fib_body.hua" >"$T/sa" 2>&1 && grep -Fq 'R815' "$T/sa" && cmp -s "$T/slow_a.hua" "$T/slow_base.hua" || { echo "FAIL allow-slow: naive fib patch not refused without flag: $(cat "$T/sa")"; bad=1; }
+n=$((n+1)); sh "$ROOT/hua.sh" patch "$T/slow_a.hua" fib --add --body-file "$T/fib_body.hua" --allow-slow >"$T/sb" 2>&1 && grep -Fq 'OK: patched' "$T/sb" && grep -Fq 'WARN fuzz fib(' "$T/sb" && grep -Fq 'rule fib' "$T/slow_a.hua" || { echo "FAIL allow-slow: naive fib patch not accepted with flag: $(cat "$T/sb")"; bad=1; }
+n=$((n+1)); ! sh "$ROOT/hua.sh" test --fuzz "$T/infloop.hua" --allow-slow >"$T/sc" 2>&1 && grep -Fq 'FAIL fuzz evens(' "$T/sc" || { echo "FAIL allow-slow: infinite loop must still fail: $(cat "$T/sc")"; bad=1; }
+n=$((n+1)); HUA_FUZZ_ALLOW_SLOW=1 sh "$ROOT/hua.sh" test --fuzz "$T/infloop.hua" >"$T/sc2" 2>&1; [ $? -ne 0 ] && grep -Fq 'FAIL fuzz evens(' "$T/sc2" || { echo "FAIL allow-slow: infinite loop must still fail with env: $(cat "$T/sc2")"; bad=1; }
+# flag before and after the file name
+n=$((n+1)); sh "$ROOT/hua.sh" test --allow-slow --fuzz compiler/tests/fuzz_recursion_loop.hua >"$T/sd" 2>&1 && grep -Fq 'WARN fuzz fib(' "$T/sd" && ! grep -Fq 'FAIL' "$T/sd" || { echo "FAIL allow-slow before --fuzz: $(cat "$T/sd")"; bad=1; }
+n=$((n+1)); sh "$ROOT/hua.sh" test --fuzz compiler/tests/fuzz_recursion_loop.hua --allow-slow >"$T/se" 2>&1 && grep -Fq 'WARN fuzz fib(' "$T/se" || { echo "FAIL allow-slow after file name: $(cat "$T/se")"; bad=1; }
+n=$((n+1)); cp "$T/slow_base.hua" "$T/slow_f.hua"; sh "$ROOT/hua.sh" patch --allow-slow "$T/slow_f.hua" fib --add --body-file "$T/fib_body.hua" >"$T/sf" 2>&1 && grep -Fq 'rule fib' "$T/slow_f.hua" || { echo "FAIL allow-slow before patch file: $(cat "$T/sf")"; bad=1; }
+# MCP allow_slow:true
+if command -v python3 >/dev/null 2>&1; then
+  cp "$T/slow_base.hua" "$T/slow_m.hua"; cp "$T/slow_base.hua" "$T/slow_m2.hua"
+  BODY_JSON='rule fib(n Int) Int\n    if n < 2\n        return n\n    end\n    fib(n - 1) + fib(n - 2)\nend'
+  n=$((n+1)); printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_patch\",\"arguments\":{\"file\":\"$T/slow_m.hua\",\"target\":\"fib\",\"add\":true,\"body\":\"$BODY_JSON\"}}}" | python3 "$ROOT/tools/hua_mcp/server.py" --root "$T" >"$T/m1.out" 2>&1; ! grep -Fq 'rule fib' "$T/slow_m.hua" && grep -Fq '"isError": true' "$T/m1.out" || { echo "FAIL MCP patch without allow_slow must refuse: $(cat "$T/m1.out")"; bad=1; }
+  n=$((n+1)); printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_patch\",\"arguments\":{\"file\":\"$T/slow_m2.hua\",\"target\":\"fib\",\"add\":true,\"allow_slow\":true,\"body\":\"$BODY_JSON\"}}}" | python3 "$ROOT/tools/hua_mcp/server.py" --root "$T" >"$T/m2.out" 2>&1; grep -Fq 'rule fib' "$T/slow_m2.hua" && ! grep -Fq '"isError": true' "$T/m2.out" || { echo "FAIL MCP patch allow_slow:true: $(cat "$T/m2.out")"; bad=1; }
+  n=$((n+1)); printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_test\",\"arguments\":{\"file\":\"$ROOT/compiler/tests/fuzz_recursion_loop.hua\",\"fuzz\":true,\"allow_slow\":true}}}" | python3 "$ROOT/tools/hua_mcp/server.py" --root "$ROOT" >"$T/m3.out" 2>&1; grep -Fq 'WARN fuzz fib(' "$T/m3.out" && ! grep -Fq '"isError": true' "$T/m3.out" || { echo "FAIL MCP test allow_slow:true: $(cat "$T/m3.out")"; bad=1; }
+fi
 # 7. Round 2 audit regressions:
 # 7a. Positive hua patch --no-test on an existing file + symlink `<file>.hua.tmp` left untouched
 mkdir -p "$T/r2/in" "$T/r2/out"

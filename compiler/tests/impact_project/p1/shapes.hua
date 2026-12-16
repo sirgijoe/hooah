@@ -1,0 +1,36 @@
+// Shapes for the impact fixture.
+
+data Point
+    x Int
+    y Int
+end
+
+choice Shape
+    Circle(r Int)
+    Square(side Int)
+    Empty
+end
+
+LIMIT = 100
+
+// area of a shape
+>> area(Square(3)) == 9
+>> area(Empty) == 0
+rule area(s Shape) Int
+    when s
+        Circle(r) => r * r * 3
+        Square(side) => side * side
+        Empty => 0
+    end
+end
+
+rule origin() Point
+    Point(0, 0)
+end
+
+rule clamp(n Int) Int
+    if n > LIMIT
+        return LIMIT
+    end
+    n
+end

@@ -1,0 +1,3 @@
+IMPACT sub/shapes.area: 2 sites, 2 files, 0 test rules
+DEF sub/shapes:2 rule area(n Int) Int
+REF sub/user:4 call in rule go

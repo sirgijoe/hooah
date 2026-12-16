@@ -1,0 +1,10 @@
+use shapes
+
+>> check_area() == 4
+rule check_area() Int
+    shapes.area(shapes.Square(2))
+end
+
+rule check_clamp() Int
+    shapes.clamp(1000)
+end

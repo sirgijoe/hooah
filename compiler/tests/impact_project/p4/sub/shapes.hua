@@ -1,0 +1,4 @@
+// Same module name as ../shapes.hua, another file.
+rule area(n Int) Int
+    n * 3
+end

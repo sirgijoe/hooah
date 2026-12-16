@@ -1,0 +1,4 @@
+IMPACT area: 3 sites, 2 files, 0 test rules
+DEF entry:13 rule area(b Box) Int
+REF entry:31 call in rule real_use
+REF main:5 call in rule run

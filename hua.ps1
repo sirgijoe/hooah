@@ -4,8 +4,12 @@
 # Each run uses its own work directory (removed at the end) and the runtime object is compiled once per
 # key (hash of the runtime sources plus the compiler flags) in build\rt\<key>, so concurrent runs never share files.
 $ErrorActionPreference = "Stop"
-$usage = "usage: hua.cmd <check|build|test|run> file.hua [-OutExe out.exe] [-Gui] [-- args]   or   hua.cmd pin|trust <plugin folder>   or   hua.cmd toolchain [status|path]"
+$usage = "usage: hua.cmd <check|build|test|run> file.hua [-OutExe out.exe] [-Gui] [--allow-slow (test --fuzz, patch)] [-- args]   or   hua.cmd pin|trust <plugin folder>   or   hua.cmd toolchain [status|path]"
 $all = @($args)
+# --allow-slow (any position, before any `--`): fuzz step-limit hits from slow recursion become WARN (HUA_FUZZ_ALLOW_SLOW=1); loops still FAIL
+$dd = [array]::IndexOf($all, "--"); $kept = @()
+for ($k = 0; $k -lt $all.Count; $k++) { if ([string]$all[$k] -eq "--allow-slow" -and ($dd -lt 0 -or $k -lt $dd)) { $env:HUA_FUZZ_ALLOW_SLOW = "1" } else { $kept += $all[$k] } }
+$all = @($kept)
 # hua.cmd toolchain: fetch the bundled C compiler (zig cc) once; see tools\toolchain.ps1. UNTESTED-WIN.
 if ($all.Count -ge 1 -and [string]$all[0] -eq "toolchain") {
     $rest = if ($all.Count -gt 1) { @($all[1..($all.Count - 1)]) } else { @() }

@@ -1,0 +1,171 @@
+#!/bin/sh
+# `hua impact` and the callers/references of `hua context` look at the whole project (every .hua file under the entry file's folder), not only at the
+# files the entry `use`s. Fixtures p1..p4 each hold a hand-listed answer (golden/*.expected, in the DEF/REF format of `hua impact`); the site counts of
+# those lists are the ground truth. Run by tools/gate (and alone: sh compiler/tests/impact_project/run.sh). Prints FAIL lines and a summary.
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT" || exit 1
+H="$ROOT/bin/hua"; T=$(mktemp -d "${TMPDIR:-/tmp}/impact.XXXXXX"); trap 'rm -rf "$T"' EXIT; fail=0
+bad() { echo "FAIL impact_project: $1"; fail=1; }
+I=compiler/tests/impact_project; G=$I/golden
+rc_of() { "$@" >"$T/o.txt" 2>"$T/e.txt"; echo $?; }
+same() { cmp -s "$1" "$2" || bad "$3 differs: $(diff "$1" "$2" | head -n 6 | tr '\n' '|')"; }
+sites() { grep -c '^\(DEF\|REF\) ' "$1"; }
+
+# 1 hand-listed answers on four multi-file fixtures: callers in other files, tests in other files, Type.Variant, module.name, folder/module.name
+"$H" impact $I/p1/app.hua Shape >"$T/a.txt" 2>&1; same "$T/a.txt" "$G/p1_Shape.expected" "impact p1 Shape"
+[ "$(sites "$T/a.txt")" = 22 ] || bad "p1 Shape should have 22 sites, has $(sites "$T/a.txt")"
+"$H" impact $I/p2/main.hua with_tax >"$T/a.txt" 2>&1; same "$T/a.txt" "$G/p2_with_tax.expected" "impact p2 with_tax"
+[ "$(sites "$T/a.txt")" = 5 ] || bad "p2 with_tax should have 5 sites, has $(sites "$T/a.txt")"
+"$H" impact $I/p3/main.hua Error.TooDeep >"$T/a.txt" 2>&1; same "$T/a.txt" "$G/p3_TooDeep.expected" "impact p3 Error.TooDeep"
+[ "$(sites "$T/a.txt")" = 5 ] || bad "p3 Error.TooDeep should have 5 sites, has $(sites "$T/a.txt")"
+"$H" impact $I/p3/lib.hua parse >"$T/a.txt" 2>&1; same "$T/a.txt" "$G/p3_parse.expected" "impact p3 parse (other.parse is not a site)"
+[ "$(sites "$T/a.txt")" = 3 ] || bad "p3 parse should have 3 sites, has $(sites "$T/a.txt")"
+"$H" impact $I/p4/shapes.hua area >"$T/a.txt" 2>&1; same "$T/a.txt" "$G/p4_area.expected" "impact p4 area (field, parameter, local and variant field are not sites)"
+"$H" impact $I/p4/main.hua calc.area >"$T/a.txt" 2>&1; same "$T/a.txt" "$G/p4_calc_area.expected" "impact p4 calc.area"
+"$H" impact $I/p4/main.hua sub/shapes.area >"$T/a.txt" 2>&1; same "$T/a.txt" "$G/p4_sub_shapes_area.expected" "impact p4 sub/shapes.area (shapes.area of the other folder is not a site)"
+"$H" impact $I/p3/main.hua lib.parse >"$T/a.txt" 2>&1
+[ "$(sites "$T/a.txt")" = 3 ] || bad "impact p3 lib.parse should have 3 sites, has $(sites "$T/a.txt")"
+# the answer does not depend on the working folder
+"$H" impact $I/p1/app.hua Shape >"$T/a.txt" 2>&1; (cd $I/p1 && "$H" impact app.hua Shape >"$T/b.txt" 2>&1); same "$T/a.txt" "$T/b.txt" "impact from another working folder"
+
+# 2 a name two modules declare, and the entry file does not, is ambiguous (exit 2); the entry file's own declaration wins
+rc=$(rc_of "$H" impact $I/p4/main.hua area); [ "$rc" = 2 ] && [ "$(sed -n 1p "$T/o.txt")" = "AMBIGUOUS area: calc.area, shapes.area, sub/shapes.area" ] || bad "impact of an ambiguous name: rc $rc, $(sed -n 1p "$T/o.txt")"
+rc=$(rc_of "$H" impact $I/p4/shapes.hua area); [ "$rc" = 0 ] || bad "the entry file's own area should win, got exit $rc"
+rc=$(rc_of "$H" impact $I/p4/shapes.hua nothing_here); [ "$rc" = 0 ] && grep -q 'no definitions or references found' "$T/o.txt" || bad "an unknown name should say so and exit 0 (rc $rc)"
+
+# 3 a `>>` block belongs to the rule right below it (no blank line between); after a blank line it is top level
+printf 'rule f() Int\n    1\nend\n>> f() == 1\nrule g() Int\n    2\nend\n\n>> f() == 1\n\nrule h() Int\n    3\nend\n' >"$T/t.hua"
+"$H" impact "$T/t.hua" f >"$T/a.txt" 2>&1; printf 'IMPACT f: 3 sites, 1 files, 1 test rules\nDEF entry:1 rule f() Int\nREF entry:4 test in rule g\nREF entry:9 test\n' >"$T/b.txt"; same "$T/a.txt" "$T/b.txt" "impact f: a >> block counts for the rule below it"
+
+# 4 comments and strings are not sites; an f-string hole is; a local, a parameter, a field and a `when` binder hide the name inside their rule
+cat >"$T/s.hua" <<'EOT'
+data Box
+    area Int
+end
+
+rule area(n Int) Int
+    n
+end
+
+// area(1) in a comment
+rule shown() Text
+    x = "area(1)"
+    f"{area(2)} {x}"
+end
+
+rule param(area Int) Int
+    area + 1
+end
+
+rule local() Int
+    area = 3
+    area + 1
+end
+
+rule binder(b Box) Int
+    each area from [1, 2]
+        return area
+    end
+    b.area
+end
+
+rule real() Int
+    area(4)
+end
+EOT
+"$H" impact "$T/s.hua" area >"$T/a.txt" 2>&1; printf 'IMPACT area: 3 sites, 1 files, 0 test rules\nDEF entry:5 rule area(n Int) Int\nREF entry:12 call in rule shown\nREF entry:32 call in rule real\n' >"$T/b.txt"; same "$T/a.txt" "$T/b.txt" "comments, strings, shadowing"
+
+# 5 the folder tree is the project: dot folders and build are skipped; links to folders are not followed (no loop/loop/ paths, no repeated sites)
+mkdir "$T/tree"; cp -R $I/p1/. "$T/tree/"; mkdir "$T/tree/.hidden" "$T/tree/build"; cp $I/p1/tests/deep.hua "$T/tree/.hidden/h.hua"; cp $I/p1/tests/deep.hua "$T/tree/build/b.hua"
+(cd "$T/tree" && ln -s . loop && ln -s . tree && ln -s .. up)
+"$H" impact "$T/tree/app.hua" Shape >"$T/a.txt" 2>&1; same "$T/a.txt" "$G/p1_Shape.expected" "impact on a tree with dot folders, build and link loops"
+"$H" context "$T/tree/app.hua" total >"$T/a.txt" 2>&1; grep -Eq "(loop|tree|up)/" "$T/a.txt" && bad "context on a tree with link loops names a path through a link"
+mkdir -p "$T/deep/a/b/c/d/e/f"; printf 'rule first() Int\n    1\nend\n' >"$T/deep/m.hua"
+printf 'use m\n\nrule x() Int\n    m.first()\nend\n' >"$T/deep/a/b/c/d/e/ok.hua"; printf 'use m\n\nrule y() Int\n    m.first()\nend\n' >"$T/deep/a/b/c/d/e/f/toodeep.hua"
+"$H" impact "$T/deep/m.hua" first >"$T/a.txt" 2>&1; grep -q 'a/b/c/d/e/ok' "$T/a.txt" || bad "five folders down should be read"; grep -q 'toodeep' "$T/a.txt" && bad "six folders down should not be read"
+
+# 6 the project is cut at 600 files and at 8 MB, with a notice
+mkdir "$T/many"; printf 'rule first() Int\n    1\nend\n' >"$T/many/a.hua"; n=0
+while [ $n -lt 610 ]; do printf 'rule r%s() Int\n    1\nend\n' $n >"$T/many/f$n.hua"; n=$((n + 1)); done
+"$H" impact "$T/many/a.hua" first >"$T/a.txt" 2>&1; [ "$(tail -n 1 "$T/a.txt")" = "(project cut at 600 files)" ] || bad "impact on 611 files should end with the 600-file notice: $(tail -n 1 "$T/a.txt")"
+"$H" impact $I/p3/lib.hua parse 2>&1 | grep -q 'project cut' && bad "a small project must not print a cut notice"
+mkdir "$T/big"; printf 'rule first() Int\n    1\nend\n' >"$T/big/a.hua"; n=1
+while [ $n -le 40 ]; do yes '// padding padding padding padding padding padding padding' | head -c 250000 >"$T/big/b$n.hua"; n=$((n + 1)); done
+"$H" impact "$T/big/a.hua" first >"$T/a.txt" 2>&1; [ "$(tail -n 1 "$T/a.txt")" = "(project cut at 8 MB)" ] || bad "impact on 10 MB of files should end with the 8 MB notice: $(tail -n 1 "$T/a.txt")"
+
+# 7 context: callers come from the whole project, tests included; a type lists its references
+"$H" context $I/p3/lib.hua parse --no-core >"$T/a.txt" 2>&1; sed -n '/^=== callers ===$/,/^$/p' "$T/a.txt" >"$T/cb.txt"
+grep -q 'rule run(t Text, d Int) Text  // main:4' "$T/cb.txt" && grep -q 'rule deep_arrays() Bool  // tests/hostile:3' "$T/cb.txt" || bad "context callers of p3 parse: $(tr '\n' '|' <"$T/cb.txt")"
+grep -q 'other' "$T/cb.txt" && bad "context callers of p3 parse names the other module's parse"
+"$H" context $I/p4/shapes.hua area --no-core >"$T/a.txt" 2>&1; sed -n '/^=== callers ===$/,/^$/p' "$T/a.txt" | grep -c '  // ' | { read k; [ "$k" -eq 2 ] || bad "context callers of p4 area should be real_use and run, got $k"; }
+"$H" context $I/p1/shapes.hua Shape --type --no-core >"$T/a.txt" 2>&1; sed -n '/^=== references ===$/,$p' "$T/a.txt" | sed 1d | sed 's/^\(DEF\|REF\) entry:/\1 shapes:/' >"$T/refs.txt"
+[ "$(grep -c '^\(DEF\|REF\) ' "$T/refs.txt")" = 22 ] || bad "context --type Shape should list 22 references, lists $(grep -c '^\(DEF\|REF\) ' "$T/refs.txt")"
+
+
+# 8 a name is hidden only where it is in scope: a parameter, `each` variable, local or `when` binder does not hide real uses above its declaration, and the
+# `>>` lines attached above a rule are outside the rule's own names
+mkdir "$T/h"; cat >"$T/h/h1.hua" <<'EOT'
+rule area(n Int) Int
+    n
+end
+
+rule early() Int
+    x = area(1)
+    each area from [1, 2]
+        x += area
+    end
+    x
+end
+
+rule early_when(h Int?) Int
+    y = area(2)
+    when h
+        Hold(area) => return area + y
+        Absent => return y
+    end
+    0
+end
+
+>> g(area(2)) == 5
+rule g(area Int) Int
+    area + 3
+end
+EOT
+"$H" impact "$T/h/h1.hua" area >"$T/a.txt" 2>&1; printf 'IMPACT area: 4 sites, 1 files, 1 test rules\nDEF entry:1 rule area(n Int) Int\nREF entry:6 call in rule early\nREF entry:14 call in rule early_when\nREF entry:22 test in rule g\n' >"$T/b.txt"; same "$T/a.txt" "$T/b.txt" "scope: uses above a declaration are sites"
+
+# 9 `context` finds the callers in other files whatever mix of absolute, relative and ./ paths names the focus file and --entry
+mkdir -p "$T/m/a"; printf 'rule area(n Int) Int\n    n\nend\n' >"$T/m/a/shapes.hua"; printf 'use shapes\n\nrule main(sys)\n    sys.print(Text(shapes.area(1)))\nend\n' >"$T/m/a/app.hua"
+callers() { sed -n '/^=== callers ===$/,/^$/p'; }
+(cd "$T/m" && "$H" context a/shapes.hua area --no-core --entry a/app.hua 2>&1 | callers >"$T/c1.txt"
+ "$H" context "$T/m/a/shapes.hua" area --no-core --entry "$T/m/a/app.hua" 2>&1 | callers >"$T/c2.txt"
+ "$H" context a/shapes.hua area --no-core --entry "$T/m/a/app.hua" 2>&1 | callers >"$T/c3.txt"
+ "$H" context "$T/m/a/shapes.hua" area --no-core --entry a/app.hua 2>&1 | callers >"$T/c4.txt"
+ "$H" context ./a/shapes.hua area --no-core --entry ./a/app.hua 2>&1 | callers >"$T/c5.txt"
+ "$H" context ./a/shapes.hua area --no-core --entry "$T/m/./a/../a/app.hua" 2>&1 | callers >"$T/c6.txt")
+grep -q 'rule main' "$T/c1.txt" || bad "context with relative paths lost the caller: $(tr '\n' '|' <"$T/c1.txt")"
+for k in 2 3 4 5 6; do same "$T/c1.txt" "$T/c$k.txt" "context callers, path form $k"; done
+rc=$(rc_of "$H" impact "$T/m/a/shapes.txt" area); [ "$rc" = 1 ] || bad "a non-.hua entry should exit 1, got $rc"
+printf 'SECRET-CONTENT\n' >"$T/m/a/notes.txt"; "$H" impact "$T/m/a/notes.txt" area >"$T/a.txt" 2>&1; grep -q SECRET "$T/a.txt" && bad "a non-.hua entry must not echo its content"
+"$H" impact x.hua 2>&1 | grep -q "exit codes" || bad "the impact usage should state the exit codes"
+
+# 10 costs and silent cuts: one file over 256 KB, 500 folders, folders deeper than 5, a link to a file outside the project, files that do not parse
+mkdir -p "$T/c/proj"; printf 'rule first() Int\n    1\nend\n' >"$T/c/proj/a.hua"
+yes '// padding padding padding padding' | head -c 300000 >"$T/c/proj/huge.hua"
+printf 'rule broken(\n' >"$T/c/proj/broken.hua"; printf 'rule outside() Int\n    2\nend\n' >"$T/c/out.hua"; ln -s ../out.hua "$T/c/proj/link.hua"
+"$H" impact "$T/c/proj/a.hua" first >"$T/a.txt" 2>&1
+grep -q '^(1 files skipped: over 256 KB: huge.hua)$' "$T/a.txt" || bad "a 300 KB file should be skipped with a notice naming it: $(tail -n 4 "$T/a.txt" | tr '\n' '|')"
+grep -q 'broken.hua' "$T/a.txt" || bad "the notice for files that do not parse should name them"
+grep -q 'link.hua' "$T/a.txt" || bad "a link to a file outside the project should be named in a notice"
+"$H" impact "$T/deep/m.hua" first 2>&1 | grep -q '^(1 folders deeper than 5 not read)$' || bad "folders deeper than 5 should be counted in a notice"
+mkdir "$T/f"; printf 'rule first() Int\n    1\nend\n' >"$T/f/a.hua"; n=0; while [ $n -lt 1000 ]; do mkdir "$T/f/d$n"; n=$((n + 1)); done
+t0=$(date +%s); "$H" impact "$T/f/a.hua" first >"$T/a.txt" 2>&1; t1=$(date +%s)
+[ "$(tail -n 1 "$T/a.txt")" = "(project cut at 500 folders)" ] || bad "1000 folders should end with the 500-folder notice: $(tail -n 1 "$T/a.txt")"
+[ $((t1 - t0)) -le 1 ] || bad "1000 empty folders took $((t1 - t0)) s, should be under 2"
+n=0; while [ $n -lt 8 ]; do printf 'rule broken(\n' >"$T/c/proj/bad$n.hua"; n=$((n + 1)); done
+"$H" impact "$T/c/proj/a.hua" first 2>&1 | grep -q '+4 more' || bad "the list of files that do not parse should end with +N more"
+
+# 11 an f-string inside an f-string hole is read too
+mkdir "$T/nn"; printf 'rule area(n Int) Int\n    n\nend\n\nrule nest() Text\n    f"{f"{area(3)}"}"\nend\n' >"$T/nn/n.hua"
+"$H" impact "$T/nn/n.hua" area >"$T/a.txt" 2>&1; printf 'IMPACT area: 2 sites, 1 files, 0 test rules\nDEF entry:1 rule area(n Int) Int\nREF entry:6 call in rule nest\n' >"$T/b.txt"; same "$T/a.txt" "$T/b.txt" "nested f-string"
+
+[ $fail -eq 0 ] && echo "impact_project: ok"
+exit $fail

@@ -181,6 +181,7 @@ TOOLS = [
                 },
                 "add": {"type": "boolean", "default": False},
                 "allow_fewer_tests": {"type": "boolean", "default": False},
+                "allow_slow": {"type": "boolean", "default": False, "description": "Fuzz: a rule that only hits the step limit through slow recursion (naive fib) is a WARN, not a FAIL; real loops still fail"},
                 "no_test": {"type": "boolean", "default": False},
                 "entry": {"type": "string", "description": "Optional entry .hua file to check/test the whole bundle"},
             },
@@ -194,6 +195,7 @@ TOOLS = [
             "properties": {
                 "file": {"type": "string", "description": "Path to .hua file inside workspace root"},
                 "fuzz": {"type": "boolean", "default": False},
+                "allow_slow": {"type": "boolean", "default": False, "description": "With fuzz: slow recursion hitting the step limit is a WARN, not a FAIL; real loops still fail"},
             },
             "required": ["file"],
         },
@@ -245,6 +247,8 @@ def _call_tool(name, args):
             if args.get("fuzz"):
                 cli.append("--fuzz")
             cli.append(f)
+            if args.get("allow_slow"):
+                cli.append("--allow-slow")
             rc, txt = _run_driver(cli)
             return txt, rc != 0
         if name == "hua_patch":
@@ -282,6 +286,8 @@ def _call_tool(name, args):
                         cli.extend(["--entry", entry_confined])
                     if args.get("allow_fewer_tests"):
                         cli.append("--allow-fewer-tests")
+                    if args.get("allow_slow"):
+                        cli.append("--allow-slow")
                     if no_test:
                         cli.append("--no-test")
                     rc, txt = runner(cli)
@@ -306,6 +312,8 @@ def _call_tool(name, args):
                     cli.extend(["--entry", entry_confined])
                 if args.get("allow_fewer_tests"):
                     cli.append("--allow-fewer-tests")
+                if args.get("allow_slow"):
+                    cli.append("--allow-slow")
                 if no_test:
                     cli.append("--no-test")
                 rc, txt = runner(cli)

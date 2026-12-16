@@ -1,0 +1,6 @@
+use shapes
+use calc
+
+rule run(b shapes.Box) Int
+    shapes.area(b) + calc.area(2)
+end

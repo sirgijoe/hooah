@@ -1,0 +1,17 @@
+use store
+
+rule line(it store.Item) Text
+    store.label(it)
+end
+
+rule sum_all(items [store.Item]) Int
+    acc = 0
+    each it from items
+        acc = acc + store.with_tax(it)
+    end
+    acc
+end
+
+rule tax_note() Text
+    f"tax is {store.TAX} percent"
+end

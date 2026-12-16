@@ -1,0 +1,23 @@
+IMPACT Shape: 22 sites, 4 files, 3 test rules
+DEF shapes:8 choice Shape
+DEF shapes:9 variant Shape.Circle
+DEF shapes:10 variant Shape.Square
+DEF shapes:11 variant Shape.Empty
+REF shapes:17 test in rule area
+REF shapes:18 test in rule area
+REF shapes:19 type in rule area
+REF shapes:21 match in rule area
+REF shapes:22 match in rule area
+REF shapes:23 match in rule area
+REF entry:5 type in data Scene
+REF entry:17 type in rule make
+REF entry:18 construct in rule make
+REF entry:19 construct in rule make
+REF entry:20 construct in rule make
+REF entry:24 type in rule describe
+REF entry:26 match in rule describe
+REF entry:27 match in rule describe
+REF entry:28 match in rule describe
+REF shape_tests:5 test in rule check_area
+REF tests/deep:4 test in rule deep_shapes
+REF tests/deep:6 test in rule deep_shapes

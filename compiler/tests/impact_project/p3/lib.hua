@@ -1,0 +1,25 @@
+// Parser with typed errors.
+choice Error
+    Missing(key Text)
+    TooDeep(depth Int)
+end
+
+MAX_DEPTH = 3
+
+// parse a depth number
+rule parse(t Text, depth Int) Int fails Error
+    if depth > MAX_DEPTH
+        return Fail(TooDeep(depth))
+    end
+    if t == ""
+        return Fail(Missing("t"))
+    end
+    Pass(t.len)
+end
+
+rule message(e Error) Text
+    when e
+        Missing(k) => f"missing {k}"
+        TooDeep(d) => f"too deep {d}"
+    end
+end

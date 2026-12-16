@@ -68,6 +68,7 @@ static int hua_toupper_a(int c) { return (c >= 'a' && c <= 'z') ? c - 32 : c; }
 static int64_t g_live_allocs = 0;
 static int64_t g_immortal_allocs = 0;
 static int64_t g_fuzz_steps = 0;
+static int64_t g_fuzz_calls = 0;   /* rule-call steps among g_fuzz_steps (the rest are loop steps) */
 static int64_t g_fuzz_alloc_ops = 0;
 static size_t g_fuzz_alloc_bytes = 0;
 static HuaVal* g_temps = NULL;
@@ -248,6 +249,7 @@ void hua_fault(const char* code, const char* msg) {
 
 void hua_fuzz_begin(void) {
     g_fuzz_steps = 0;
+    g_fuzz_calls = 0;
     g_fuzz_alloc_ops = 0;
     g_fuzz_alloc_bytes = 0;
     g_fuzz_t0 = clock();
@@ -257,11 +259,21 @@ void hua_fuzz_begin(void) {
 void hua_fuzz_step(void) {
     if (!hua_fuzz_jmp) return;
     if (++g_fuzz_steps > 200000) {
+        /* --allow-slow / HUA_FUZZ_ALLOW_SLOW=1: a limit hit that is mostly rule calls (slow recursion such as naive fib) is only a WARN; a loop stays a FAIL */
+        const char* slow = getenv("HUA_FUZZ_ALLOW_SLOW");
+        if (slow && slow[0] == '1' && g_fuzz_calls * 2 > g_fuzz_steps)
+            hua_fault("R815", "fuzz loop/recursion step limit exceeded (slow recursion, allowed by --allow-slow)");
         hua_fault("R815", "fuzz loop/recursion step limit exceeded");
     }
     if ((g_fuzz_steps & 1023) == 0 && (clock() - g_fuzz_t0) > CLOCKS_PER_SEC) {
         hua_fault("R815", "fuzz per-case time limit exceeded");
     }
+}
+
+void hua_fuzz_call(void) {
+    if (!hua_fuzz_jmp) return;
+    g_fuzz_calls++;
+    hua_fuzz_step();
 }
 
 void hua_fuzz_pass(void) {
@@ -276,7 +288,8 @@ void hua_fuzz_fail(const char* rule_name, const char* input_desc, int is_big_pro
     const char* err = hua_fuzz_err[0] ? hua_fuzz_err : "fault";
     int is_mem_budget = (strstr(err, "fuzz memory limit exceeded") != NULL);
     int is_big_step = (is_big_probe && strstr(err, "fault[R815]") != NULL);
-    int as_warn = (is_mem_budget || is_big_step) ? 1 : 0;
+    int is_slow_ok = (strstr(err, "allowed by --allow-slow") != NULL);
+    int as_warn = (is_mem_budget || is_big_step || is_slow_ok) ? 1 : 0;
     if (as_warn) g_fuzz_warn++;
     else g_fuzz_fail++;
     char kbuf[320];

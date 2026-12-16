@@ -1,0 +1,6 @@
+use store
+
+>> store.with_tax(store.Item("a", 100)) == 108
+rule one_item() Int
+    store.with_tax(store.Item("b", 200))
+end

@@ -3,6 +3,7 @@ use parser
 use checker
 use codegen
 use devtools
+use impact
 
 // The language version this compiler implements (MAJOR.MINOR). A plugin.json `hua` field is the oldest compiler the plugin works with.
 HUA_VERSION = "3.0"
@@ -1418,8 +1419,8 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Te
     out.print(f"OK: batch patched {plan.edits.len} edit(s) across {file_order.len} file(s)")
 end
 
-// `hua patch <file> <target_name> (--stdin | --body-file <path>) [--add] [--no-test] [--entry <app.hua>] [--root <dir>]`
-// or `hua patch [<file>] --batch <plan.json> [--no-test] [--entry <app.hua>] [--root <dir>]`
+// `hua patch <file> <target_name> (--stdin | --body-file <path>) [--add] [--no-test] [--allow-slow] [--entry <app.hua>] [--root <dir>]`
+// or `hua patch [<file>] --batch <plan.json> [--no-test] [--allow-slow] [--entry <app.hua>] [--root <dir>]`
 rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd rand.Source, is_win Bool, app_dir Text, env_root Text?, patch_root Text, typed Bool, out io.Out) fails Text
     file = ""
     rule_name = ""
@@ -1445,6 +1446,9 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
             allow_fewer = true
         else if a == "--no-test"
             no_test = true
+        else if a == "--allow-slow"
+            // the launcher (hua.sh / hua.ps1) turns this into HUA_FUZZ_ALLOW_SLOW=1 for the test run; here it is only accepted
+            no_test = no_test
         else if a == "--body-file"
             if i + 1 >= args.len
                 return Fail("usage: hua patch --body-file <path>")
@@ -1494,7 +1498,7 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
         else if rule_name == ""
             rule_name = a
         else
-            return Fail("usage: hua patch <file.hua> <target_name> (--stdin | --body-file <path>) [--add] [--no-test] [--entry <app.hua>] [--root <dir>]")
+            return Fail("usage: hua patch <file.hua> <target_name> (--stdin | --body-file <path>) [--add] [--no-test] [--allow-slow] [--entry <app.hua>] [--root <dir>]")
         end
         i += 1
     end
@@ -1502,7 +1506,7 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
         return _patch_batch(batch_file, file, entry_opt, root_opt, allow_fewer, no_test, stage_c, stage_manifest, files, runner, rnd, is_win, app_dir, env_root, typed, out)
     end
     if file == "" or rule_name == "" or (not use_stdin and body_file == "")
-        return Fail("usage: hua patch <file.hua> <target_name> (--stdin | --body-file <path>) [--add] [--no-test] [--entry <app.hua>] [--root <dir>]")
+        return Fail("usage: hua patch <file.hua> <target_name> (--stdin | --body-file <path>) [--add] [--no-test] [--allow-slow] [--entry <app.hua>] [--root <dir>]")
     end
     root_canon = ""
     if root_opt != ""
@@ -1624,7 +1628,7 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
 end
 
 // `hua context <file> <rule_name> [--type] [--no-core] [--entry <app.hua>]`: one-shot rule/type slice with uses, referenced types, callees, callers, and slim FM + plugin docs.
-rule _context(args [Text], files fs.Files, app_dir Text, env_root Text?, out io.Out) fails Text
+rule _context(args [Text], files fs.Files, app_dir Text, env_root Text?, cwd Text, out io.Out) fails Text
     file = ""
     target = ""
     entry_opt = ""
@@ -1656,6 +1660,9 @@ rule _context(args [Text], files fs.Files, app_dir Text, env_root Text?, out io.
     end
     if file == "" or target == ""
         return Fail("usage: hua context <file.hua> <rule_name> [--type] [--no-core] [--entry <app.hua>]")
+    end
+    if entry_opt != "" and not entry_opt.ends_with(".hua")
+        return Fail("hua context: --entry must be a .hua file")
     end
     src = files.read(file).or_err(f"cannot read {file}")?
     docs = path.join(path.parent(app_dir), "docs/FM.md")
@@ -1694,21 +1701,50 @@ rule _context(args [Text], files fs.Files, app_dir Text, env_root Text?, out io.
             end
         end
     end
-    txt = devtools.rule_context(bundle, src, fm, plugin_chunks.join("\n\n"), tmod, target, is_type, no_core)?
+    pm = impact.load_project(files, entry_file, file, cwd)?
+    callers = [Text]()
+    refs = [Text]()
+    res = impact.resolve_in_focus(pm, target, is_type)
+    if res.found
+        callers = impact.caller_lines(pm, res.target)
+        if is_type
+            refs = impact.site_lines(pm, res.target)
+        end
+    end
+    txt = devtools.rule_context(bundle, src, fm, plugin_chunks.join("\n\n"), tmod, target, is_type, no_core, callers, refs)?
     out.print(txt)
+    each note from pm.notes
+        out.print(note)
+    end
 end
-rule _impact(args [Text], files fs.Files, app_dir Text, env_root Text?, out io.Out) fails Text
+
+// `hua impact <entry.hua> <symbol>`: every declaration and use of a symbol in the project (all .hua files under the entry's folder). Exit code 2 when the
+// name is declared by several modules and the entry file is not one of them.
+// Exit codes: 0 ok (also when the name is not found: it prints "no definitions or references found"), 1 usage error or refused input, 2 AMBIGUOUS.
+rule _impact(args [Text], files fs.Files, cwd Text, out io.Out) Int fails Text
     if args.len != 3
-        return Fail("usage: hua impact <entry.hua> <symbol>")
+        return Fail("usage: hua impact <entry.hua> <symbol>   (exit codes: 0 ok or name not found, 1 usage error or refused, 2 AMBIGUOUS name)")
     end
-    bundle = _load_entry_bundle(files, app_dir, env_root, args[1], true)?
-    lines = devtools.impact(bundle, args[2])
-    each line from lines
-        out.print(line)
+    if not args[1].ends_with(".hua")
+        return Fail("hua impact: the entry must be a .hua file")
     end
-    if lines.len == 0
+    pm = impact.load_project(files, args[1], "", cwd)?
+    res = impact.resolve(pm, args[2])
+    if res.ambiguous != ""
+        out.print(res.ambiguous)
+        return Pass(2)
+    end
+    if res.found
+        each line from impact.report(pm, res.target, args[2])
+            out.print(line)
+        end
+    else
         out.print(f"(no definitions or references found for `{args[2]}`)")
     end
+    each note from pm.notes
+        out.print(note)
+    end
+    Pass(0)
 end
 
 // The FM text of the plugin `name` (its fm file), looked up beside the file first, then in Hooah's plugins folder; "" when there is none.
@@ -1957,10 +1993,14 @@ rule main(sys) fails Text
         return _outline(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.out)
     end
     if sys.args.len >= 2 and sys.args[0] == "impact"
-        return _impact(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.out)
+        code = _impact(sys.args, sys.files, sys.env("PWD").or(""), sys.out)?
+        if code != 0
+            sys.exit(code)
+        end
+        return Pass(Nothing)
     end
     if sys.args.len >= 2 and sys.args[0] == "context"
-        return _context(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.out)
+        return _context(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.env("PWD").or(""), sys.out)
     end
     if sys.args.len >= 3 and sys.args[0] == "patch"
         stdin_lines = [Text]()

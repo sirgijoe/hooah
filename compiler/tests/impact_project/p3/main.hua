@@ -1,0 +1,16 @@
+use lib
+use other
+
+rule run(t Text, d Int) Text
+    when lib.parse(t, d)
+        Pass(n) => f"ok {n}"
+        Fail(e) => lib.message(e)
+    end
+end
+
+rule main(sys)
+    sys.print(run("abc", 1))
+    sys.print(run("abc", 9))
+    n = other.parse("x")
+    sys.print(f"{n}")
+end
