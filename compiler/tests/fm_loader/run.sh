@@ -51,5 +51,11 @@ for c in $(sed -n 's/^<!-- chunk: \(.*\) -->$/\1/p' docs/FM.md); do
   n=$((n+1)); case "$c" in tools|history|core) continue ;; esac
   grep -Fq "\"$c\"" compiler/src/devtools.hua || { echo "FAIL chunk '$c' of docs/FM.md is not named in compiler/src/devtools.hua"; bad=1; }
 done
+# Stage 1 (A1/A2): fm --brief, fm --topic, fm <file> --brief, outline --project, impact
+n=$((n+1)); sz_brief=$("$H" fm --brief 2>&1 | wc -c); [ "$sz_brief" -le 2200 ] || { echo "FAIL fm --brief is $sz_brief bytes, limit 2200"; bad=1; }
+n=$((n+1)); "$H" fm --topic fs,json >"$T/tp" 2>&1; grep -Fq -- '- `fs`:' "$T/tp" && grep -Fq -- '- `json`:' "$T/tp" && ! grep -Fq -- '- `http`:' "$T/tp" || { echo "FAIL fm --topic fs,json mismatch"; bad=1; }
+n=$((n+1)); sz_fb=$(HUA_PLUGIN_ROOT="$ROOT/plugins" "$H" fm examples/reference/01-filetool/filetool.hua --brief 2>&1 | wc -c); [ "$sz_fb" -le 6000 ] || { echo "FAIL fm filetool.hua --brief is $sz_fb bytes, limit 6000"; bad=1; }
+n=$((n+1)); "$H" outline compiler/tests/multi_app.hua --project >"$T/op" 2>&1; grep -Fq '=== multi_core ===' "$T/op" && grep -Fq 'rule score(t Task) Int' "$T/op" || { echo "FAIL outline --project"; bad=1; }
+n=$((n+1)); "$H" impact compiler/tests/multi_app.hua score >"$T/im" 2>&1; grep -Fq 'DEF multi_core:' "$T/im" && grep -Fq 'REF entry:' "$T/im" || { echo "FAIL impact score"; bad=1; }
 echo "fm_loader: $n checks, $([ $bad -eq 0 ] && echo 0 || echo some) failed"
 [ $bad -eq 0 ]

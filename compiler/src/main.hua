@@ -914,11 +914,90 @@ rule _fmt(args [Text], files fs.Files, out io.Out) fails Text
     end
 end
 
-// `hua outline <file>`: the uses, types, constants and rules of one file, with line numbers.
-rule _outline(file Text, files fs.Files, out io.Out) fails Text
-    src = files.read(file).or_err(f"cannot read {file}")?
-    each line from devtools.outline(src)?
+rule _load_entry_bundle(files fs.Files, app_dir Text, env_root Text?, in_path Text, check_it Bool) ast.ModuleBundle fails Text
+    base_dir = path.parent(in_path)
+    if base_dir == ""
+        base_dir = "."
+    end
+    entry_name = path.name(in_path)
+    root = plugin_root(env_root, app_dir)
+    base_files = files.read_only(base_dir)
+    root_files = files.read_only(root)
+    st = _load_program(base_files, root_files, root, base_dir, entry_name, in_path, false)
+    if st.bundle.errors.len > 0
+        return Fail(st.bundle.errors[0])
+    end
+    if check_it
+        checked = checker.check_bundle_mode(st.bundle, "test")
+        if checked.errors.len > 0
+            return Fail(checked.errors[0])
+        end
+        return Pass(checked)
+    end
+    Pass(st.bundle)
+end
+
+// `hua outline <file> [--project] [--with-tests] [--include-plugins]`: the uses, types, constants and rules of one file or project, with line numbers.
+rule _outline(args [Text], files fs.Files, app_dir Text, env_root Text?, out io.Out) fails Text
+    file = ""
+    project = false
+    with_tests = false
+    include_plugins = false
+    each i from 1..args.len
+        a = args[i]
+        if a == "--project"
+            project = true
+        else if a == "--with-tests"
+            with_tests = true
+        else if a == "--include-plugins"
+            include_plugins = true
+        else if a.starts_with("-")
+            return Fail(f"hua outline: unknown flag `{a}`")
+        else if file == ""
+            file = a
+        else
+            return Fail("usage: hua outline <file.hua> [--project] [--with-tests] [--include-plugins]")
+        end
+    end
+    if file == ""
+        return Fail("usage: hua outline <file.hua> [--project] [--with-tests] [--include-plugins]")
+    end
+    if not project and not with_tests
+        src = files.read(file).or_err(f"cannot read {file}")?
+        each line from devtools.outline(src)?
+            out.print(line)
+        end
+        return Pass(Nothing)
+    end
+    if not project
+        src = files.read(file).or_err(f"cannot read {file}")?
+        prog = parser.parse(src)
+        if prog.errors.len > 0
+            return Fail(prog.errors[0])
+        end
+        each line from devtools.outline_prog(prog, with_tests)
+            out.print(line)
+        end
+        return Pass(Nothing)
+    end
+    bundle = _load_entry_bundle(files, app_dir, env_root, file, false)?
+    each line from devtools.outline_project(bundle, with_tests, include_plugins)
         out.print(line)
+    end
+end
+
+// `hua impact <entry.hua> <symbol>`: list every definition and cross-module reference site of a symbol.
+rule _impact(args [Text], files fs.Files, app_dir Text, env_root Text?, out io.Out) fails Text
+    if args.len != 3
+        return Fail("usage: hua impact <entry.hua> <symbol>")
+    end
+    bundle = _load_entry_bundle(files, app_dir, env_root, args[1], true)?
+    lines = devtools.impact(bundle, args[2])
+    each line from lines
+        out.print(line)
+    end
+    if lines.len == 0
+        out.print(f"(no definitions or references found for `{args[2]}`)")
     end
 end
 
@@ -943,15 +1022,77 @@ rule _plugin_fm(files fs.Files, local_dir Text, root Text, name Text) Text
     ""
 end
 
-// `hua fm <file>`: FM Core plus only the manual chunks the file needs (see docs/FM.md, `<!-- chunk: name -->`), then the FM files of the plugins it uses.
-// HUA_FM_FULL=1 loads the old way (whole volumes chosen by the old detector); HUA_FM_FULL=all prints the whole manual.
-rule _fm(file Text, files fs.Files, app_dir Text, env_root Text?, full Text?, out io.Out) fails Text
-    src = files.read(file).or_err(f"cannot read {file}")?
+// `hua fm <file> [--brief]` | `hua fm --brief` | `hua fm --topic <t1,t2,...>`:
+// Prints FM Core plus only the manual chunks needed (see docs/FM.md, `<!-- chunk: name -->`), then plugin FM files.
+// HUA_FM_FULL=1 loads whole volumes; HUA_FM_FULL=all prints the whole manual.
+rule _fm(args [Text], files fs.Files, app_dir Text, env_root Text?, full Text?, out io.Out) fails Text
+    file = ""
+    brief = false
+    topics = [Text]()
+    i = 1
+    while i < args.len
+        a = args[i]
+        if a == "--brief"
+            brief = true
+        else if a == "--topic"
+            if i + 1 >= args.len
+                return Fail("usage: hua fm --topic <t1,t2,...>")
+            end
+            i += 1
+            each tp from args[i].split(",")
+                t = tp.trim
+                if t != ""
+                    topics.add(t)
+                end
+            end
+        else if a.starts_with("-")
+            return Fail(f"hua fm: unknown flag `{a}`")
+        else if file == ""
+            file = a
+        else
+            return Fail("usage: hua fm <file.hua> [--brief] | hua fm --brief | hua fm --topic <t1,t2,...>")
+        end
+        i += 1
+    end
+    if file == "" and not brief and topics.len == 0
+        return Fail("usage: hua fm <file.hua> [--brief] | hua fm --brief | hua fm --topic <t1,t2,...>")
+    end
     docs = path.join(path.parent(app_dir), "docs/FM.md")
     fm = files.read(docs).or_err(f"cannot read {docs}")?
+    root = plugin_root(env_root, app_dir)
+    if file == ""
+        if topics.len > 0
+            if brief
+                out.print(devtools.fm_brief(fm, topics))
+            else
+                out.print(devtools.fm_topics(fm, topics))
+            end
+            known = [Text]()
+            each ch from devtools.fm_chunks(fm)
+                known.add(ch.name)
+            end
+            each tp from topics
+                if not (tp in known)
+                    body = _plugin_fm(files, ".", root, tp)
+                    if body != ""
+                        out.print("")
+                        out.print(body)
+                    end
+                end
+            end
+        else
+            out.print(devtools.fm_brief(fm, [Text]()))
+        end
+        return Pass(Nothing)
+    end
+    src = files.read(file).or_err(f"cannot read {file}")?
     mode = full.or("")
     plugin_names = [Text]()
-    if mode == "all"
+    if brief
+        pick = devtools.fm_pick(src)
+        out.print(devtools.fm_brief(fm, pick.chunks))
+        plugin_names = pick.plugins
+    else if mode == "all"
         out.print(devtools.fm_all(fm))
         plugin_names = devtools.fm_pick(src).plugins
     else if mode != "" and mode != "0"
@@ -975,12 +1116,15 @@ rule _fm(file Text, files fs.Files, app_dir Text, env_root Text?, full Text?, ou
     if local_dir == ""
         local_dir = "."
     end
-    root = plugin_root(env_root, app_dir)
     each pn from plugin_names
         body = _plugin_fm(files, local_dir, root, pn)
         if body != ""
             out.print("")
-            out.print(body)
+            if brief
+                out.print(devtools.fm_brief_plugin(body))
+            else
+                out.print(body)
+            end
         end
     end
 end
@@ -1099,11 +1243,14 @@ rule main(sys) fails Text
     if sys.args.len >= 2 and sys.args[0] == "fmt"
         return _fmt(sys.args, sys.files, sys.out)
     end
-    if sys.args.len == 2 and sys.args[0] == "outline"
-        return _outline(sys.args[1], sys.files, sys.out)
+    if sys.args.len >= 2 and sys.args[0] == "outline"
+        return _outline(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.out)
     end
-    if sys.args.len == 2 and sys.args[0] == "fm"
-        return _fm(sys.args[1], sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.env("HUA_FM_FULL"), sys.out)
+    if sys.args.len >= 2 and sys.args[0] == "impact"
+        return _impact(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.out)
+    end
+    if sys.args.len >= 2 and sys.args[0] == "fm"
+        return _fm(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.env("HUA_FM_FULL"), sys.out)
     end
     if sys.args.len < 3
         return Fail("usage: main.hua <build|test> <in.hua> <out.c>")

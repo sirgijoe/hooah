@@ -3,37 +3,41 @@
 <!-- `hua fm FILE` prints Core plus only the chunks the file needs. A chunk runs from its `<!-- chunk: name -->` line to the next one; the marker lines are not printed. HUA_FM_FULL=1 loads whole sections. The names are read by compiler/src/devtools.hua; tools/fm_audit checks that they match. -->
 
 ## FM Core (Always Loaded)
-<!-- chunk: core -->
-- **Declarations & Explicit `end` Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; add `fails E` for fallible rules: `rule f(s Text) Int fails Text`).
-  - `rule main(sys)` or `rule main(sys) fails Text` is the entry point (`sys.args`, `sys.print`, `sys.warn`). Ending: `main` returns `Nothing`, so it ends with code 0, or code 1 when a `fails` main returns `Fail` (the error goes to stderr) or a fault stops it. `sys.exit(n)` ends the program at once with code `n` (`Int` 0..255, else fault R814); only `main` has `sys`, so only `main` calls it (a helper hands its result up to `main`).
-  - `data Item` ... `end` for product records; `choice Status` ... `end` for tagged enums; top-level `UPPER_CASE = literal` constants; leading `_` marks file-private items.
-  - Every `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, and `when` closes with explicit `end`. Statements end at newlines; lines continue inside `(...)`, `[...]`, `{...}`.
-- **Syntax Traps:**
-  - Comments start with `//` only; `#` and `--` are errors.
-  - `if` is a statement, never a value: assign inside each branch (`if c` / `y = 1` / `else` / `y = 2` / `end`).
-  - Inside `f"...{expr}..."` do not write quotes or `\"`; bind the value to a variable first, then interpolate it.
+<!-- chunk: core_brief -->
+- **Syntax & Blocks:**
+  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; add `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
+  - Explicit `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
+  - Comments: `//` only (`#` and `--` are errors; `n // 2` is a comment—use `n div 2`).
+- **Types & Values:**
+  - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
+  - Text: `+` or `f"...{expr}..."` (no quotes/`\"` inside `{...}`). Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
+- **Control Flow & Traps:**
+  - `if` is a statement, not a value. Value-returning rules must return on every path.
+  - `fails E` rules must end in `Pass(v)` or `Fail(e)` on every path; propagate with `?`.
+  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. In-place `.add`/`.pop`/`.remove_at` only on variables.
+  - Bind side-effect calls (`v = xs.pop()`) to a variable before reuse in the same expression.
+  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`.
+<!-- chunk: core_notes -->
+- **Core Details & Edge Rules:**
+  - `main` returns `Nothing`, so it ends with code 0, or code 1 when a `fails` main returns `Fail` (the error goes to stderr) or a fault stops it. `sys.exit(n)` ends the program at once with code `n` (`Int` 0..255, else fault R814); only `main` has `sys`, so only `main` calls it (a helper hands its result up to `main`).
   - A call with a side effect (`.pop()`, `.add(..)`, `.remove_at(..)`, `.remove(..)`, a call that uses `sys.out`, `rng` or another capability) next to another part of the same expression that uses what it changes, or that has a side effect of its own in a map literal, range, slice, index or assignment target, is an error: "bind the call to a variable first" (`v = xs.pop()` on its own line, then use `v`). `f"{xs.pop()}{xs.pop()}"` and `a() + b()` run left to right.
-  - `//` always starts a comment: `n // 2` is not integer division and silently becomes `n`; write `n div 2`.
-  - A variable keeps one type, also for lists, maps and sets (`xs = [1]` then `xs = ["a"]` is an error; an `Int` assigned to a `Float` variable or stored in a `Float` slot is converted to `Float`: `3` becomes `3.0`), and a loop variable or `when` name must not reuse a name already in scope (`each name from xs` when `name` exists is an error).
   - A rule that returns a value must end in a value on every path: an `if` without `else`, a loop, or a literal `when` with no `_` arm as the last statement is an error. When the last statement is a `when`, it must cover every variant (or `Hold` and `Absent`, `Pass` and `Fail`, `true` and `false`) or end in `_`.
-  - `.add`, `.pop` and `.remove_at` change a list in place, so call them on a variable (`xs.pop()`), not on a call result (`mk().pop()`).
   - A rule with `fails E` must end in `Pass(value)` or `Fail(e)` on every path; a bare value is an error ("must be `Pass(...)` or `Fail(...)`"), and so is `Pass`/`Fail` in a rule without `fails`.
-- **Types, Math & Text:**
-  - Core types: `Int` (64-bit), `Float` (IEEE 64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - Division: `/` ALWAYS returns `Float` (`7 / 2 == 3.5`); use `div` for integer division (`7 div 2 == 3`). `%` keeps dividend sign (`-7 % 2 == -1`); for non-negative Euclidean mod use `((n % b) + b) % b`.
-  - Literals: no exponent numbers (`1e3` is an error; write `1000.0`); names are ASCII only; in strings the only escapes are `\n \r \t \$ \" \\` (`\$` is a literal `$`), any other `\x` is an error. An `Int` literal beside Floats must be exact as a Float (above 9007199254740992 it is an error). A constant `Int` expression that does not fit in 64 bits (`4000000000 * 4000000000`) is an error when checking. A list or map literal holds one type (`[1, "a"]` is an error; use a `data` record), except a literal passed directly to `json.emit`.
-  - Text: `+` or `f"...{expr}..."`; conversions `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?` (strict: leading spaces, hex, `inf` and `nan` give `Absent`). Float division by zero is a fault (R802). An empty `[]`, `{}` or `Absent` takes its type from the first thing stored in it (`xs.add(e)`, `xs[i] = e`, `m[k] += d`, `xs.concat(list)`, `xs = call()`, `b = Hold(e)`); a name still open at the end of its block is an error ("cannot tell what `xs` holds": write `xs = [Int]()`), so R813 can only come from untyped JSON. An `Int` and a `Float` are equal only when they are exactly the same number.
-  - Built-in methods are checked for argument count and types (`"abc".trim(1, 2)` is an error). Properties take no parentheses (`s.trim`, `s.words`, not `s.trim()`), and `.remove(key)` is for maps (use `.remove_at(i)` on lists). A mixed Int and Float list or map literal is one `Float` collection (`[1, 2.5]` is `[1.0, 2.5]`).
-  - Loops & conditionals: `if ... else if ... else ... end`, `while cond ... end`, `each x from xs ... end`, `each i from 0..n ... end` (the end is excluded: `0..3` gives 0, 1, 2; `xs[a..b]` also stops before `b`).
-  - Control flow: `return x` leaves a rule early; `break` and `continue` work inside `while` and `each`; `not x` negates a Bool (also `and`, `or`).
-  - `hua check` and `hua build` type-check `>>` examples too (an error says "in a `>>` example"); only `hua test` runs them. Inline tests: `>> expr` or `>> (args) == expected` immediately above `rule` (only `== expected` is valid in short `>> (args)` form; to check `.is_fail` or fields, name the rule: `>> f(args).is_fail`). Running `hua test entry.hua` runs tests in the entry file and every `use`d module.
+  - Names are ASCII only; in strings the only escapes are `\n \r \t \$ \" \\` (`\$` is a literal `$`), any other `\x` is an error. An `Int` literal beside Floats must be exact as a Float (above 9007199254740992 it is an error). A constant `Int` expression that does not fit in 64 bits (`4000000000 * 4000000000`) is an error when checking. A list or map literal holds one type (`[1, "a"]` is an error; use a `data` record), except a literal passed directly to `json.emit`.
+  - `Int(s)` / `Float(s)` are strict: leading spaces, hex, `inf` and `nan` give `Absent`. Float division by zero is a fault (R802). An empty `[]`, `{}` or `Absent` takes its type from the first thing stored in it (`xs.add(e)`, `xs[i] = e`, `m[k] += d`, `xs.concat(list)`, `xs = call()`, `b = Hold(e)`); a name still open at the end of its block is an error ("cannot tell what `xs` holds": write `xs = [Int]()`), so R813 can only come from untyped JSON. An `Int` and a `Float` are equal only when they are exactly the same number.
+  - Built-in methods are checked for argument count and types (`"abc".trim(1, 2)` is an error). A mixed Int and Float list or map literal is one `Float` collection (`[1, 2.5]` is `[1.0, 2.5]`).
+  - `each i from 0..n` (the end is excluded: `0..3` gives 0, 1, 2; `xs[a..b]` also stops before `b`). `return x` leaves a rule early; `break` and `continue` work inside `while` and `each`; `not x` negates a Bool (also `and`, `or`).
+  - `hua check` and `hua build` type-check `>>` examples too (an error says "in a `>>` example"); only `hua test` runs them. Only `== expected` is valid in short `>> (args)` form; to check `.is_fail` or fields, name the rule: `>> f(args).is_fail`. Running `hua test entry.hua` runs tests in the entry file and every `use`d module.
   - Rounding ties go away from zero, not to even: `2.5.round(0)` is `3.0`, `(-2.5).round(0)` is `-3.0`.
   - `xs.map(rule)`, `.keep`, `.any` and `.all` take the NAME of a one-parameter rule (`xs.map(double)`), never an inline expression or lambda.
-- Lists and Options:
   - Lists `[T]`: `.len`, `.is_empty`, `.add(x)` (mutates in place), `.pop()`, `.remove_at(i)` -> `T`, `.get(i)` -> `T?`, `.first` / `.last` / `.min` / `.max` -> `T?`, `.sum`, `.unique`, `.reversed`, `.concat(other)`, `.count(x)`, `.index_of(x)` -> `Int?`, `xs[a..b]`, `x in xs`.
   - Option `T?`: wrap with `Hold(x)` or `Absent`. Unwrap with `.or(default)` or `.ok_or(err)` (turns `T?` into `T fails E`).
-- Misc rules: Comparison chains use only `<`/`<=` or only `>`/`>=`; `==`/`!=` between unrelated types is an error. Constants must be literals; `desc` is reserved; `main` is exactly `rule main(sys)`; `+=` does not work on lists/maps (use `.add` / `.concat`); helper rules take `sys.files` etc., never `sys` itself.
+  - Comparison chains use only `<`/`<=` or only `>`/`>=`; `==`/`!=` between unrelated types is an error. Constants must be literals; `desc` is reserved; `+=` does not work on lists/maps (use `.add` / `.concat`).
 
 ## FM Data & Choice
 <!-- chunk: data -->

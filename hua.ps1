@@ -12,8 +12,8 @@ if ($all.Count -ge 1 -and [string]$all[0] -eq "toolchain") {
     & (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "tools\toolchain.ps1") @rest
     exit $LASTEXITCODE
 }
-# source tools: hua fmt <file> [--check|--stdout], hua outline <file>, hua fm <file>. UNTESTED-WIN.
-if ($all.Count -ge 2 -and @("fmt", "outline", "fm") -contains [string]$all[0]) {
+# source tools: hua fmt <file> [--check|--stdout], hua outline <file> [--project], hua impact <entry> <sym>, hua fm <file|--brief|--topic>.
+if ($all.Count -ge 2 -and @("fmt", "outline", "impact", "fm") -contains [string]$all[0]) {
     $HuaTool = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "bin\hua.exe"
     if (-not (Test-Path -LiteralPath $HuaTool)) { [Console]::Error.WriteLine("Missing $HuaTool. Run .\bootstrap.cmd first."); exit 1 }
     & $HuaTool @all
@@ -79,8 +79,10 @@ try {
         if ($zig) { $p = Get-HuaTcPin; $CcKind = "gnu"; $CcPath = $zig; $CcPre = @("cc"); $CcId = "zig-$($p.Version)-$($p.Sha)" }
     }
 
-    # keyed runtime object: one compile per (runtime sources + flags)
-    $Flags = if ($CcKind -eq "gnu") { "-std=gnu11 -O2 -ffp-contract=off -w $CcId" } else { "/nologo /W3 /O2 /std:c11" }
+    # keyed runtime object: one compile per (runtime sources + flags); dev (`test`) uses -O0 / /Od for fast turnaround
+    $OptGnu = if ($Command -eq "test") { "-O0" } else { "-O2" }
+    $OptMsvc = if ($Command -eq "test") { "/Od" } else { "/O2" }
+    $Flags = if ($CcKind -eq "gnu") { "-std=gnu11 $OptGnu -ffp-contract=off -w $CcId" } else { "/nologo /W3 $OptMsvc /std:c11" }
     $sb = New-Object System.Text.StringBuilder
     foreach ($n in "hua_rt.c", "hua_rt.h", "hua_plugin.h", "hua_font_data.h", "stb_truetype.h") {
         [void]$sb.Append([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes((Join-Path $RtDir $n)))).Replace("-", ""))
@@ -121,7 +123,7 @@ try {
     $PlanTmp = Join-Path $Work "plug"
 
     if ($CcKind -eq "gnu") {
-        $GnuFlags = @("-std=gnu11", "-O2", "-ffp-contract=off", "-w", "-I", $RtDir)
+        $GnuFlags = @("-std=gnu11", $OptGnu, "-ffp-contract=off", "-w", "-I", $RtDir)
         $GnuLibs = @("-lshell32", "-luser32", "-lgdi32", "-lwinhttp", "-lws2_32", "-ladvapi32", "-lcomdlg32", "-lole32", "-Wl,--stack,268435456")
         if ($IsGuiBuild) { $GnuLibs += "-mwindows" }
         if ($NeedRt) {
@@ -145,41 +147,74 @@ try {
         if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
     }
     else {
-        # MSVC environment: an already-open developer shell, else vswhere, else the old fixed path
-        $EnvCmd = ""
-        if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
-            $vcvars = $null
-            $vw = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
-            if (Test-Path -LiteralPath $vw) {
-                $vs = & $vw -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
-                if ($vs) { $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat" }
+        # MSVC environment: an already-open developer shell, else cached vcvars64 env in build\msvc_env.txt, else vswhere/vcvars64.bat
+        $ClCmd = Get-Command cl.exe -ErrorAction SilentlyContinue
+        if (-not $ClCmd) {
+            $EnvCache = Join-Path $RepoRoot "build\msvc_env.txt"
+            $LoadedCache = $false
+            if (Test-Path -LiteralPath $EnvCache) {
+                $clines = [System.IO.File]::ReadAllLines($EnvCache)
+                if ($clines.Count -ge 2) {
+                    $hdr = $clines[0].Split("|")
+                    if ($hdr.Count -eq 2 -and (Test-Path -LiteralPath $hdr[0]) -and ([string]([System.IO.File]::GetLastWriteTimeUtc($hdr[0]).Ticks) -eq $hdr[1])) {
+                        for ($ei = 1; $ei -lt $clines.Count; $ei++) {
+                            $eq = $clines[$ei].IndexOf("=")
+                            if ($eq -gt 0) { [System.Environment]::SetEnvironmentVariable($clines[$ei].Substring(0, $eq), $clines[$ei].Substring($eq + 1), "Process") }
+                        }
+                        $LoadedCache = $true
+                    }
+                }
             }
-            if (-not $vcvars -or -not (Test-Path -LiteralPath $vcvars)) { $vcvars = "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" }
-            if (-not (Test-Path -LiteralPath $vcvars)) { [Console]::Error.WriteLine("hua: no C compiler found. Run 'hua.cmd toolchain' once to fetch the bundled one (about 100 MB, checked against a pinned SHA-256), or install Visual Studio Build Tools, or set HUA_CC."); $code = 1; break }
-            $EnvCmd = "call `"$vcvars`" >nul && "
+            if (-not $LoadedCache) {
+                $vcvars = $null
+                $vw = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+                if (Test-Path -LiteralPath $vw) {
+                    $vs = & $vw -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+                    if ($vs) { $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat" }
+                }
+                if (-not $vcvars -or -not (Test-Path -LiteralPath $vcvars)) { $vcvars = "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" }
+                if (-not (Test-Path -LiteralPath $vcvars)) { [Console]::Error.WriteLine("hua: no C compiler found. Run 'hua.cmd toolchain' once to fetch the bundled one (about 100 MB, checked against a pinned SHA-256), or install Visual Studio Build Tools, or set HUA_CC."); $code = 1; break }
+                $vcOut = cmd /c "`"$vcvars`" >nul && set PATH && set INCLUDE && set LIB && set LIBPATH"
+                if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
+                $saveLines = @("$vcvars|$([System.IO.File]::GetLastWriteTimeUtc($vcvars).Ticks)")
+                foreach ($vl in $vcOut) {
+                    if ($vl -match "^(PATH|INCLUDE|LIB|LIBPATH)=(.*)$") {
+                        [System.Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], "Process")
+                        $saveLines += "$($Matches[1])=$($Matches[2])"
+                    }
+                }
+                New-Item -ItemType Directory -Force -Path (Join-Path $RepoRoot "build") | Out-Null
+                [System.IO.File]::WriteAllLines($EnvCache, $saveLines, (New-Object System.Text.UTF8Encoding($false)))
+            }
+            $ClCmd = Get-Command cl.exe -ErrorAction SilentlyContinue
+            if (-not $ClCmd) { [Console]::Error.WriteLine("hua: cl.exe not found after vcvars64"); $code = 1; break }
         }
-        $Cmd = $EnvCmd
-        if ($NeedRt) { $Cmd += "cl $Flags /c /I `"$RtDir`" `"$RtDir\hua_rt.c`" /Fo:`"$RtTmp\hua_rt.obj`" && " }
+        $ClExe = $ClCmd.Source
+        $MsvcBase = @("/nologo", "/W3", $OptMsvc, "/std:c11")
+        if ($NeedRt) {
+            & $ClExe @MsvcBase /c "/I$RtDir" "$RtDir\hua_rt.c" "/Fo:$RtTmp\hua_rt.obj"
+            if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
+        }
         $ObjForLink = if ($NeedRt) { "$RtTmp\hua_rt.obj" } else { $RtObj }
-        # plugin C: one cl per object, then moved into the cache (the include of the generated header is /FI)
         foreach ($pc in $PlanCc) {
             New-Item -ItemType Directory -Force -Path $PlanTmp, $pc[5] | Out-Null
-            $incs = ""; foreach ($d in $pc[2].Split(";")) { if ($d -and $d -ne "-") { $incs += " /I `"$d`"" } }
-            $defs = ""; foreach ($d in $pc[3].Split(";")) { if ($d -and $d -ne "-") { $defs += " /D$d" } }
+            $ca = @($MsvcBase + @("/we4028", "/we4113", "/we4133", "/we4047", "/c", "/I$RtDir", "/FI$($pc[1])"))
+            foreach ($d in $pc[2].Split(";")) { if ($d -and $d -ne "-") { $ca += "/I$d" } }
+            foreach ($d in $pc[3].Split(";")) { if ($d -and $d -ne "-") { $ca += "/D$d" } }
             $tmpo = Join-Path $PlanTmp ([System.IO.Path]::GetFileName($pc[4]))
-            $Cmd += "cl $Flags /we4028 /we4113 /we4133 /we4047 /c /I `"$RtDir`" /FI `"$($pc[1])`"$incs$defs `"$($pc[0])`" /Fo:`"$tmpo`" && move /Y `"$tmpo`" `"$($pc[4])`" >nul && "
+            & $ClExe @ca $pc[0] "/Fo:$tmpo"
+            if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; $PlanFail = 1; break }
+            try { Move-Item -LiteralPath $tmpo -Destination $pc[4] -Force -ErrorAction Stop } catch { }
         }
+        if ($PlanFail) { break }
         $PlanObjArgs = ""; foreach ($o in $PlanObjs) { $PlanObjArgs += " `"$o`"" }
         foreach ($l in $PlanLibs) { $PlanObjArgs += " $l.lib" }
-        # a native plugin can have a hundred objects: keep every cmd line short (limit 8191 characters) by writing a batch file, and give the objects to the linking cl in a response file
         New-Item -ItemType Directory -Force -Path $PlanTmp | Out-Null
         $Rsp = Join-Path $PlanTmp "link.rsp"
         [System.IO.File]::WriteAllText($Rsp, "`"$GenC`" `"$ObjForLink`"$PlanObjArgs`r`n", (New-Object System.Text.UTF8Encoding($false)))
-        $Cmd += "cl $Flags /I `"$RtDir`" @`"$Rsp`" /Fe:`"$Built`" /Fo:`"$Work\\`" /link /STACK:268435456 $LinkExtra"
-        $Bat = Join-Path $PlanTmp "build.cmd"
-        $BatLines = @("@echo off") + ($Cmd -split " && " | Where-Object { $_.Trim() } | ForEach-Object { $_; "if errorlevel 1 exit /b 1" })
-        [System.IO.File]::WriteAllLines($Bat, $BatLines, (New-Object System.Text.UTF8Encoding($false)))
-        cmd /c "`"$Bat`""
+        $LinkArgs = @($MsvcBase + @("/I$RtDir", "@$Rsp", "/Fe:$Built", "/Fo:$Work\", "/link", "/STACK:268435456"))
+        if ($IsGuiBuild) { $LinkArgs += @("/SUBSYSTEM:WINDOWS", "/ENTRY:mainCRTStartup") }
+        & $ClExe @LinkArgs
         if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
     }
     if ($NeedRt) {

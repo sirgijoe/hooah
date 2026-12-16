@@ -9,8 +9,8 @@ USAGE="usage: $0 <check|build|test|run> file.hua [-o out] [-- args]   or   $0 pi
 CMD=$1
 # C compiler: HUA_CC if set, else the bundled zig cc (fetched by `hua toolchain`), else an installed cc/gcc/clang. See tools/cc.sh.
 if [ "$CMD" = "toolchain" ]; then shift; exec sh "$ROOT/tools/toolchain.sh" "$@"; fi
-# source tools: hua fmt <file> [--check|--stdout], hua outline <file>, hua fm <file> (see docs/FM.md)
-case "$CMD" in fmt|outline|fm) [ -x "$HUA" ] || { echo "Missing bin/hua. Run ./bootstrap.sh first." >&2; exit 1; }; exec "$HUA" "$@" ;; esac
+# source tools: hua fmt <file> [--check|--stdout], hua outline <file> [--project], hua impact <entry> <sym>, hua fm <file|--brief|--topic> (see docs/FM.md)
+case "$CMD" in fmt|outline|impact|fm) [ -x "$HUA" ] || { echo "Missing bin/hua. Run ./bootstrap.sh first." >&2; exit 1; }; exec "$HUA" "$@" ;; esac
 case "$CMD" in
   check|build|test|run|pin|trust) ;;
   *) echo "hua.sh: unknown command '$CMD'" >&2; echo "$USAGE" >&2; exit 2 ;;
@@ -38,7 +38,8 @@ MODE=build; { [ "$CMD" = "test" ] || [ "$CMD" = "check" ]; } && MODE=test
 EXTRA=""; [ "$(uname)" = "Darwin" ] && EXTRA="-Wl,-stack_size,0x10000000"
 # The runtime object is compiled once per key (hash of the runtime sources + compiler + flags) and shared;
 # it is built in this run's work directory and moved into place, so concurrent runs never write the same file.
-CFLAGS="-std=gnu11 -O2 -ffp-contract=off -w"
+OPT="-O2"; [ "$CMD" = "test" ] && OPT="-O0"
+CFLAGS="-std=gnu11 $OPT -ffp-contract=off -w"
 KEY=$(cat "$RT/hua_rt.c" "$RT/hua_rt.h" "$RT/hua_plugin.h" "$RT/hua_font_data.h" "$RT/stb_truetype.h" 2>/dev/null | cksum | tr ' ' '_')
 KEY="$KEY-$(printf '%s %s' "$HUA_CC_ID" "$CFLAGS" | cksum | tr ' ' '_')"
 RTO="$ROOT/build/rt/$KEY/hua_rt.o"
