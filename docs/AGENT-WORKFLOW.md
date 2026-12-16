@@ -15,3 +15,4 @@ Use the compiler-as-API tools instead of reading full `.hua` files or the full 4
 4. **MCP Server & Rule-Scoped Runner:**
    - Run `python3 tools/hua_mcp/server.py` (direct-binary 6-tool MCP server exposing `hua_outline`, `hua_context`, `hua_impact`, `hua_fm`, `hua_patch` [single & batch], and `hua_test`).
    - Standalone rule-scoped runner: `python3 tools/hua_edit/hua_edit.py edit <file.hua> <rule> --task "..."` (pass `--log <path.jsonl>` or `HUA_LOG_TRAJECTORIES=1` to record verified trajectories).
+   - **Root confinement:** `tools/hua_mcp/server.py` confines all reads and writes to `--root` / `HUA_MCP_ROOT` (defaulting to `cwd`) and refuses compiler/plugin self-patching. Standalone CLI `hua patch` keeps root confinement opt-in via `--root <dir>` or `HUA_PATCH_ROOT=<dir>` (using realpath resolution on both sides).

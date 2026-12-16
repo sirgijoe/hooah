@@ -5712,11 +5712,11 @@ rule _emit_fuzz_suite(entry ast.LoadedModule, target_rule Text, is_diff Bool) Fu
                 defs += "            (void)_fr;\n"
             end
             defs += "        } else {\n"
-            warn_flag = 0
-            if is_diff or targets.len > 0
-                warn_flag = 1
+            big_probe = 0
+            if fdesc.contains("10000000000")
+                big_probe = 1
             end
-            defs += f"            hua_fuzz_fail(\"{_esc_c(r.name)}\", \"{fdesc}\", {warn_flag});\n"
+            defs += f"            hua_fuzz_fail(\"{_esc_c(r.name)}\", \"{fdesc}\", {big_probe});\n"
             defs += "        }\n"
             defs += "        hua_fuzz_jmp = NULL;\n"
             defs += "        hua_temp_sweep(_tm_f);\n    }\n"

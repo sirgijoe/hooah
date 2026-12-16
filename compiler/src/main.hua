@@ -1133,37 +1133,75 @@ rule _norm_path(p Text) Text
     joined
 end
 
-rule _path_within_root(target Text, root_dir Text) Bool
-    if root_dir == ""
-        return true
+rule _same_path(a Text, b Text, is_win Bool) Bool
+    na = _norm_path(a)
+    nb = _norm_path(b)
+    if is_win
+        return na.lower == nb.lower
     end
-    nr = _norm_path(root_dir)
-    nt = _norm_path(target)
-    if nt == nr
-        return true
-    end
-    if nr == "/"
-        return nt.starts_with("/")
-    end
-    if nt.starts_with(f"{nr}/")
-        return true
-    end
-    // Relative target without `..` escape is inside root when root is relative or cwd.
-    not nt.starts_with("/") and not (nt.len >= 2 and nt[1..2] == ":") and nt != ".." and not nt.starts_with("../")
+    na == nb
 end
 
-rule _resolve_target_mod(file Text, entry_file Text, base_dir Text, mods [ast.LoadedModule]) Text
-    nf = _norm_path(file)
-    ne = _norm_path(entry_file)
-    if nf == ne
+rule _canon_path(p Text, runner proc.Runner, is_win Bool) Text
+    if p == ""
+        return ""
+    end
+    if is_win
+        safe = p.replace("'", "''")
+        ps = f"(Resolve-Path -LiteralPath '{safe}').Path"
+        when runner.run_args("powershell", ["-NoProfile", "-Command", ps], 5000)
+            Pass(r) =>
+                if r.ok and r.stdout.trim != ""
+                    return _norm_path(r.stdout.trim).lower
+                end
+            Fail(_) => _ = 0
+        end
+        return ""
+    end
+    when runner.run_args("realpath", ["--", p], 2000)
+        Pass(r) =>
+            if r.ok and r.stdout.trim != ""
+                return _norm_path(r.stdout.trim)
+            end
+        Fail(_) => _ = 0
+    end
+    when runner.run_args("python3", ["-c", "import os,sys; print(os.path.realpath(sys.argv[1]))", p], 2000)
+        Pass(r) =>
+            if r.ok and r.stdout.trim != ""
+                return _norm_path(r.stdout.trim)
+            end
+        Fail(_) => _ = 0
+    end
+    ""
+end
+
+rule _path_within_root(target Text, root_canon Text, runner proc.Runner, is_win Bool) Bool
+    if root_canon == ""
+        return true
+    end
+    rt = _canon_path(target, runner, is_win)
+    if rt == ""
+        return false
+    end
+    if rt == root_canon
+        return true
+    end
+    if root_canon == "/"
+        return rt.starts_with("/")
+    end
+    rt.starts_with(f"{root_canon}/")
+end
+
+rule _resolve_target_mod(file Text, entry_file Text, base_dir Text, mods [ast.LoadedModule], is_win Bool) Text
+    if _same_path(file, entry_file, is_win)
         return "entry"
     end
     each lm from mods
         if lm.origin != "" or lm.name == "entry"
             continue
         end
-        mp = _norm_path(path.join(base_dir, f"{lm.name}.hua"))
-        if nf == mp
+        mp = path.join(base_dir, f"{lm.name}.hua")
+        if _same_path(file, mp, is_win)
             return lm.name
         end
     end
@@ -1179,10 +1217,22 @@ rule _mod_name_for_file(file Text, entry_file Text) Text
     path.stem(nf)
 end
 
-rule _write_files_atomic(files fs.Files, order [Text], new_srcs {Text: Text}, orig_srcs {Text: Text}) fails Text
+rule _fresh_tmp_path(files fs.Files, rnd rand.Source, fp Text) Text fails Text
+    each _ from 0..16
+        a = rnd.int(100000, 999999)
+        b = rnd.int(100000, 999999)
+        cand = f"{fp}.hua_{a}_{b}.tmp"
+        if not files.exists(cand) and files.info(cand).is_fail
+            return Pass(cand)
+        end
+    end
+    Fail(f"cannot pick unique temp path beside {fp}")
+end
+
+rule _write_files_atomic(files fs.Files, rnd rand.Source, order [Text], new_srcs {Text: Text}, orig_srcs {Text: Text}) fails Text
     written = [Text]()
     each fp from order
-        tmp = f"{fp}.hua.tmp"
+        tmp = _fresh_tmp_path(files, rnd, fp)?
         when files.write(tmp, new_srcs[fp])
             Fail(e) =>
                 _ = files.remove(tmp)
@@ -1192,7 +1242,7 @@ rule _write_files_atomic(files fs.Files, order [Text], new_srcs {Text: Text}, or
                 return Fail(f"cannot write {fp}: {e}; rolled back all files")
             Pass(_) => _ = 0
         end
-        when files.move(tmp, fp)
+        when files.replace(tmp, fp)
             Fail(e) =>
                 _ = files.remove(tmp)
                 each w from written
@@ -1237,11 +1287,18 @@ rule _print_patch_errors_multi(errs [Text], src_by_mod {Text: Text}, fallback_sr
     end
 end
 
-rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Text, allow_fewer Bool, no_test Bool, stage_c Text, stage_manifest Text, files fs.Files, app_dir Text, env_root Text?, typed Bool, out io.Out) fails Text
+rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Text, allow_fewer Bool, no_test Bool, stage_c Text, stage_manifest Text, files fs.Files, runner proc.Runner, rnd rand.Source, is_win Bool, app_dir Text, env_root Text?, typed Bool, out io.Out) fails Text
     raw = files.read(plan_path).or_err(f"cannot read batch plan {plan_path}")?
     plan = json.parse<BatchPlan>(raw).or_err(f"invalid batch plan JSON in {plan_path}")?
     if plan.edits.len == 0
         return Fail("batch plan has no edits")
+    end
+    root_canon = ""
+    if root_opt != ""
+        root_canon = _canon_path(root_opt, runner, is_win)
+        if root_canon == ""
+            return Fail(f"patch refused: cannot resolve root `{root_opt}`")
+        end
     end
     file_order = [Text]()
     orig_srcs = {Text: Text}()
@@ -1252,7 +1309,7 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Te
         if fpath == ""
             return Fail("batch edit missing `file` (and no default file given)")
         end
-        if root_opt != "" and not _path_within_root(fpath, root_opt)
+        if root_canon != "" and not _path_within_root(fpath, root_canon, runner, is_win)
             return Fail(f"patch refused: `{fpath}` is outside allowed root `{root_opt}`")
         end
         if not (fpath in cur_srcs)
@@ -1274,7 +1331,7 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Te
     if entry_file == ""
         entry_file = file_order[0]
     end
-    if root_opt != "" and not _path_within_root(entry_file, root_opt)
+    if root_canon != "" and not _path_within_root(entry_file, root_canon, runner, is_win)
         return Fail(f"patch refused: entry `{entry_file}` is outside allowed root `{root_opt}`")
     end
     parsed_by_file = {Text: ast.ProgramAst}()
@@ -1313,7 +1370,7 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Te
     parsed_by_mod = {Text: ast.ProgramAst}()
     src_by_mod = {Text: Text}()
     each fp from file_order
-        mn = _resolve_target_mod(fp, entry_file, base_dir, st.bundle.modules)
+        mn = _resolve_target_mod(fp, entry_file, base_dir, st.bundle.modules, is_win)
         if mn == ""
             return Fail(f"patch refused: `{fp}` is not a loaded module of `{entry_file}`; no files changed")
         end
@@ -1357,13 +1414,13 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Te
         out.print(f"STAGED: batch ({plan.edits.len} edit(s) across {file_order.len} file(s))")
         return Pass(Nothing)
     end
-    _write_files_atomic(files, file_order, cur_srcs, orig_srcs)?
+    _write_files_atomic(files, rnd, file_order, cur_srcs, orig_srcs)?
     out.print(f"OK: batch patched {plan.edits.len} edit(s) across {file_order.len} file(s)")
 end
 
 // `hua patch <file> <target_name> (--stdin | --body-file <path>) [--add] [--no-test] [--entry <app.hua>] [--root <dir>]`
 // or `hua patch [<file>] --batch <plan.json> [--no-test] [--entry <app.hua>] [--root <dir>]`
-rule _patch(args [Text], stdin_txt Text, files fs.Files, app_dir Text, env_root Text?, patch_root Text, typed Bool, out io.Out) fails Text
+rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd rand.Source, is_win Bool, app_dir Text, env_root Text?, patch_root Text, typed Bool, out io.Out) fails Text
     file = ""
     rule_name = ""
     body_file = ""
@@ -1442,19 +1499,26 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, app_dir Text, env_root 
         i += 1
     end
     if batch_file != ""
-        return _patch_batch(batch_file, file, entry_opt, root_opt, allow_fewer, no_test, stage_c, stage_manifest, files, app_dir, env_root, typed, out)
+        return _patch_batch(batch_file, file, entry_opt, root_opt, allow_fewer, no_test, stage_c, stage_manifest, files, runner, rnd, is_win, app_dir, env_root, typed, out)
     end
     if file == "" or rule_name == "" or (not use_stdin and body_file == "")
         return Fail("usage: hua patch <file.hua> <target_name> (--stdin | --body-file <path>) [--add] [--no-test] [--entry <app.hua>] [--root <dir>]")
     end
-    if root_opt != "" and not _path_within_root(file, root_opt)
+    root_canon = ""
+    if root_opt != ""
+        root_canon = _canon_path(root_opt, runner, is_win)
+        if root_canon == ""
+            return Fail(f"patch refused: cannot resolve root `{root_opt}`")
+        end
+    end
+    if root_canon != "" and not _path_within_root(file, root_canon, runner, is_win)
         return Fail(f"patch refused: `{file}` is outside allowed root `{root_opt}`")
     end
     entry_file = entry_opt
     if entry_file == ""
         entry_file = file
     end
-    if root_opt != "" and not _path_within_root(entry_file, root_opt)
+    if root_canon != "" and not _path_within_root(entry_file, root_canon, runner, is_win)
         return Fail(f"patch refused: entry `{entry_file}` is outside allowed root `{root_opt}`")
     end
     new_rule = stdin_txt
@@ -1487,7 +1551,7 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, app_dir Text, env_root 
         _print_patch_errors(st.bundle.errors, pr.src, out)
         return Fail(f"{st.bundle.errors.len} load error(s); {file} untouched")
     end
-    tmod = _resolve_target_mod(file, entry_file, base_dir, st.bundle.modules)
+    tmod = _resolve_target_mod(file, entry_file, base_dir, st.bundle.modules, is_win)
     if tmod == ""
         return Fail(f"patch refused: `{file}` is not a loaded module of `{entry_file}`; {file} untouched")
     end
@@ -1555,7 +1619,7 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, app_dir Text, env_root 
         out.print(f"STAGED: {rule_name} in {file} (lines {pr.start_line}..{pr.end_line})")
         return Pass(Nothing)
     end
-    _write_files_atomic(files, [file], {file: pr.src}, {file: src})?
+    _write_files_atomic(files, rnd, [file], {file: pr.src}, {file: src})?
     out.print(f"OK: patched {rule_name} in {file} (lines {pr.start_line}..{pr.end_line})")
 end
 
@@ -1908,7 +1972,8 @@ rule main(sys) fails Text
                 end
             end
         end
-        return _patch(sys.args, stdin_lines.join("\n"), sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.env("HUA_PATCH_ROOT").or(""), sys.env("HUA_TYPED").or("") != "0", sys.out)
+        is_win_p = sys.env("OS").or("").lower.contains("windows")
+        return _patch(sys.args, stdin_lines.join("\n"), sys.files, sys.proc, sys.random, is_win_p, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.env("HUA_PATCH_ROOT").or(""), sys.env("HUA_TYPED").or("") != "0", sys.out)
     end
     if sys.args.len >= 2 and sys.args[0] == "fm"
         return _fm(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.env("HUA_FM_FULL"), sys.out)

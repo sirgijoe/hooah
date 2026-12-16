@@ -268,14 +268,15 @@ void hua_fuzz_pass(void) {
     g_fuzz_cases++;
 }
 
-void hua_fuzz_fail(const char* rule_name, const char* input_desc, int warn_only) {
+void hua_fuzz_fail(const char* rule_name, const char* input_desc, int is_big_probe) {
     static struct { char key[320]; int count; } seen[64];
     static int seen_len = 0;
     g_fuzz_cases++;
     hua_depth = 0;
     const char* err = hua_fuzz_err[0] ? hua_fuzz_err : "fault";
-    int is_budget = (strstr(err, "fault[R815]") != NULL);
-    int as_warn = (warn_only || is_budget) ? 1 : 0;
+    int is_mem_budget = (strstr(err, "fuzz memory limit exceeded") != NULL);
+    int is_big_step = (is_big_probe && strstr(err, "fault[R815]") != NULL);
+    int as_warn = (is_mem_budget || is_big_step) ? 1 : 0;
     if (as_warn) g_fuzz_warn++;
     else g_fuzz_fail++;
     char kbuf[320];

@@ -30,8 +30,26 @@ else
 fi
 if [ "$CMD" = "patch" ]; then
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/hua.XXXXXX") || { echo "hua.sh: cannot create a work directory" >&2; exit 1; }
-  trap 'rm -rf "$WORK"' EXIT
-  trap 'exit 130' INT; trap 'exit 143' TERM
+  COMMITTING=0; CUR_TMP=""; BAK_LOG=""
+  hua_rollback() {
+    [ -n "${CUR_TMP:-}" ] && rm -f "$CUR_TMP" 2>/dev/null || true
+    if [ -n "${BAK_LOG:-}" ] && [ -f "$BAK_LOG" ]; then
+      TAB_R=$(printf '\t')
+      while IFS=$TAB_R read -r bp dp; do
+        [ -n "$bp" ] && [ -n "$dp" ] || continue
+        cp "$bp" "$dp" 2>/dev/null || true
+      done < "$BAK_LOG"
+    fi
+  }
+  hua_cleanup() {
+    if [ "${COMMITTING:-0}" -eq 1 ]; then
+      hua_rollback
+    fi
+    rm -rf "$WORK"
+  }
+  trap 'hua_cleanup' EXIT
+  trap 'hua_cleanup; exit 130' INT
+  trap 'hua_cleanup; exit 143' TERM
   IS_BATCH=0
   if [ "$ENTRY" = "--batch" ]; then
     IS_BATCH=1; STEM="batch"
@@ -133,8 +151,8 @@ if [ "$CMD" = "build" ]; then
   echo "Built: $OUT"; exit 0
 fi
 # No ulimit here: the runtime raises its own stack soft limit to 256 MiB, which a lowered hard limit would block.
-if { [ "$CMD" = "patch" ] || [ "${MODE:-}" = "fuzz" ]; } && command -v timeout >/dev/null 2>&1; then
-  timeout "${HUA_FUZZ_TIMEOUT:-30}" "$WORK/$STEM.exe" "$@"
+if { [ "$CMD" = "patch" ] || [ "$CMD" = "test" ]; } && command -v timeout >/dev/null 2>&1; then
+  timeout "${HUA_TEST_TIMEOUT:-${HUA_FUZZ_TIMEOUT:-30}}" "$WORK/$STEM.exe" "$@"
   RC=$?
 else
   "$WORK/$STEM.exe" "$@"
@@ -148,29 +166,35 @@ if [ "$CMD" = "patch" ] && [ "$RC" -eq 0 ] && [ -f "$STAGE_MANIFEST" ]; then
     bi=$((bi + 1))
     cp "$dp" "$BAK_DIR/f_$bi.bak" || { echo "patch batch backup failed for $dp; no files changed" >&2; exit 1; }
   done < "$STAGE_MANIFEST"
-  bi=0; commit_err=0
+  bi=0; commit_err=0; COMMITTING=1
   while IFS=$TAB read -r sp dp; do
     [ -n "$sp" ] && [ -n "$dp" ] || continue
     bi=$((bi + 1))
-    if cp "$sp" "$dp.tmp.$$" && mv -f "$dp.tmp.$$" "$dp"; then
+    dpar=$(dirname "$dp")
+    CUR_TMP=$(mktemp "$dpar/.hua_tmp.XXXXXX") || { commit_err=1; break; }
+    if cp "$sp" "$CUR_TMP" && mv -f "$CUR_TMP" "$dp"; then
+      CUR_TMP=""
       printf '%s\t%s\n' "$BAK_DIR/f_$bi.bak" "$dp" >> "$BAK_LOG"
     else
-      rm -f "$dp.tmp.$$"
+      rm -f "$CUR_TMP" 2>/dev/null || true
+      CUR_TMP=""
       commit_err=1
       break
     fi
   done < "$STAGE_MANIFEST"
   if [ "$commit_err" -ne 0 ]; then
-    while IFS=$TAB read -r bp dp; do
-      [ -n "$bp" ] && [ -n "$dp" ] || continue
-      cp "$bp" "$dp" 2>/dev/null || true
-    done < "$BAK_LOG"
+    hua_rollback
+    COMMITTING=0
     echo "patch batch commit failed; rolled back all files" >&2
     exit 1
   fi
+  COMMITTING=0
   echo "$STAGE_OUT" | sed 's/^STAGED:/OK: patched/'
 elif [ "$CMD" = "patch" ] && [ "$RC" -eq 0 ] && [ -f "$STAGE_HUA" ]; then
-  cp "$STAGE_HUA" "$ENTRY.tmp.$$" && mv -f "$ENTRY.tmp.$$" "$ENTRY" || { rm -f "$ENTRY.tmp.$$"; exit 1; }
+  dpar=$(dirname "$ENTRY")
+  CUR_TMP=$(mktemp "$dpar/.hua_tmp.XXXXXX") || exit 1
+  cp "$STAGE_HUA" "$CUR_TMP" && mv -f "$CUR_TMP" "$ENTRY" || { rm -f "$CUR_TMP" 2>/dev/null || true; CUR_TMP=""; exit 1; }
+  CUR_TMP=""
   echo "$STAGE_OUT" | sed 's/^STAGED:/OK: patched/'
 elif [ "$CMD" = "patch" ] && [ "$RC" -ne 0 ]; then
   if [ "${IS_BATCH:-0}" -eq 1 ]; then

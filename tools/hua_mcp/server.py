@@ -251,10 +251,15 @@ def _call_tool(name, args):
             no_test = bool(args.get("no_test"))
             runner = _run_bin if no_test else _run_driver
             entry_confined = str(_confine_path(args["entry"])) if args.get("entry") else None
-            if args.get("edits"):
+            if "edits" in args and args["edits"] is not None:
+                edits_in = args["edits"]
+                if not isinstance(edits_in, list) or len(edits_in) == 0:
+                    return "`edits` must be a non-empty list of objects", True
                 default_f = str(_confine_path(args["file"], for_write=True)) if args.get("file") else None
                 clean_edits = []
-                for ed in args["edits"]:
+                for ed in edits_in:
+                    if not isinstance(ed, dict) or not isinstance(ed.get("target"), str) or not isinstance(ed.get("body"), str):
+                        return "each item in `edits` must be an object with string `target` and `body`", True
                     ef = ed.get("file")
                     if ef:
                         ef_res = str(_confine_path(ef, for_write=True))

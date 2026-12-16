@@ -149,8 +149,45 @@ if command -v python3 >/dev/null 2>&1; then
     '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hua_patch","arguments":{"file":"/tmp/outside.hua","target":"x","body":"rule x() Int\\n    1\\nend","no_test":true}}}' \
     | python3 "$ROOT/tools/hua_mcp/server.py" --root "$T/other" >"$T/mcp.out" 2>&1 && grep -Fq 'outside workspace root' "$T/mcp.out" && [ "$(grep -c '"isError": true' "$T/mcp.out")" -eq 2 ] || { echo "FAIL MCP --root confinement: $(cat "$T/mcp.out")"; bad=1; }
 fi
-# 6. Fuzzer terminates quickly on plain recursion (fib), accepts valid loop (sum_to), and still catches real multiplication overflow (R801)
-n=$((n+1)); sh "$ROOT/hua.sh" test --fuzz compiler/tests/fuzz_recursion_loop.hua >"$T/fr" 2>&1 && grep -Fq '4 examples: 4 passed' "$T/fr" && grep -Fq 'WARN fuzz fib(' "$T/fr" && grep -Fq '0 failed' "$T/fr" || { echo "FAIL fuzzer recursion/loop check: $(cat "$T/fr")"; bad=1; }
+# 6. Fuzzer: valid loop (sum_to) passes, recursion (fib) fails fast via R815, infinite loop fails fast via R815, real overflow (sq) fails via R801, plain test times out
+cat > "$T/sum_only.hua" <<'EOF'
+>> sum_to(0) == 0
+>> sum_to(10) == 55
+rule sum_to(n Int) Int
+    if n <= 0
+        return 0
+    end
+    acc = 0
+    each i from 1..(n + 1)
+        acc += i
+    end
+    acc
+end
+EOF
+n=$((n+1)); sh "$ROOT/hua.sh" test --fuzz "$T/sum_only.hua" >"$T/so" 2>&1 && grep -Fq '2 examples: 2 passed' "$T/so" && grep -Fq '0 failed' "$T/so" || { echo "FAIL fuzzer valid loop sum_to: $(cat "$T/so")"; bad=1; }
+n=$((n+1)); ! sh "$ROOT/hua.sh" test --fuzz compiler/tests/fuzz_recursion_loop.hua >"$T/fr" 2>&1 && grep -Fq 'FAIL fuzz fib(' "$T/fr" && grep -Fq 'R815' "$T/fr" || { echo "FAIL fuzzer recursion R815 fail: $(cat "$T/fr")"; bad=1; }
+cat > "$T/infloop.hua" <<'EOF'
+>> evens(4) == 0
+rule evens(n Int) Int
+    x = n
+    while x != 0
+        x -= 2
+    end
+    x
+end
+EOF
+n=$((n+1)); ! sh "$ROOT/hua.sh" test --fuzz "$T/infloop.hua" >"$T/il" 2>&1 && grep -Fq 'FAIL fuzz evens(' "$T/il" && grep -Fq 'R815' "$T/il" || { echo "FAIL fuzzer infinite loop R815 fail: $(cat "$T/il")"; bad=1; }
+cat > "$T/plain_hang.hua" <<'EOF'
+>> spin() == 0
+rule spin() Int
+    x = 1
+    while x > 0
+        x = 1
+    end
+    0
+end
+EOF
+n=$((n+1)); HUA_TEST_TIMEOUT=2 sh "$ROOT/hua.sh" test "$T/plain_hang.hua" >"$T/ph" 2>&1; ph_rc=$?; [ "$ph_rc" -eq 124 ] || { echo "FAIL plain hua test timeout (rc=$ph_rc)"; bad=1; }
 cat > "$T/ovf.hua" <<'EOF'
 >> sq(3) == 9
 rule sq(x Int) Int
@@ -158,6 +195,62 @@ rule sq(x Int) Int
 end
 EOF
 n=$((n+1)); ! sh "$ROOT/hua.sh" test --fuzz "$T/ovf.hua" >"$T/ov" 2>&1 && grep -Fq 'FAIL fuzz sq(' "$T/ov" && grep -Fq 'R801' "$T/ov" || { echo "FAIL fuzzer overflow catch: $(cat "$T/ov")"; bad=1; }
+# 7. Round 2 audit regressions:
+# 7a. Positive hua patch --no-test on an existing file + symlink `<file>.hua.tmp` left untouched
+mkdir -p "$T/r2/in" "$T/r2/out"
+cat > "$T/r2/in/ok.hua" <<'EOF'
+>> inc(1) == 2
+rule inc(x Int) Int
+    x + 1
+end
+EOF
+echo "VICTIM_ORIG" > "$T/r2/out/victim.txt"
+ln -s "$T/r2/out/victim.txt" "$T/r2/in/ok.hua.tmp"
+cat > "$T/r2/in/inc2.hua" <<'EOF'
+// Adds one safely.
+rule inc(x Int) Int
+    1 + x
+end
+EOF
+n=$((n+1)); "$H" patch "$T/r2/in/ok.hua" inc --body-file "$T/r2/in/inc2.hua" --root "$T/r2/in" --no-test >"$T/nt" 2>&1 && grep -Fq 'OK: patched inc' "$T/nt" && grep -Fq '1 + x' "$T/r2/in/ok.hua" && [ "$(cat "$T/r2/out/victim.txt")" = "VICTIM_ORIG" ] && [ -L "$T/r2/in/ok.hua.tmp" ] || { echo "FAIL positive --no-test / safe tmp: $(cat "$T/nt")"; bad=1; }
+# 7b. Doc comment replacement stays ABOVE preserved >> tests
+n=$((n+1)); awk '/^\/\/ Adds one/{d=NR} /^>> inc/{t=NR} END{exit !(d>0 && t>0 && d<t)}' "$T/r2/in/ok.hua" || { echo "FAIL doc comment above preserved >> tests: $(cat "$T/r2/in/ok.hua")"; bad=1; }
+# 7c. Symlink escape and relative path outside --root refused by CLI hua patch
+cat > "$T/r2/out/esc.hua" <<'EOF'
+rule f(x Int) Int
+    x
+end
+EOF
+ln -s "$T/r2/out" "$T/r2/in/link_out"
+n=$((n+1)); ! "$H" patch "$T/r2/in/link_out/esc.hua" f --body-file "$T/r2/in/inc2.hua" --root "$T/r2/in" --no-test >"$T/se" 2>&1 && grep -Fq 'outside allowed root' "$T/se" || { echo "FAIL symlink escape confinement: $(cat "$T/se")"; bad=1; }
+n=$((n+1)); (cd "$T/r2/out" && ! "$H" patch esc.hua f --body-file "$T/r2/in/inc2.hua" --root "$T/r2/in" --no-test) >"$T/re" 2>&1 && grep -Fq 'outside allowed root' "$T/re" || { echo "FAIL relative path outside root: $(cat "$T/re")"; bad=1; }
+# 7d. Patch introducing out-of-range indexing fault MUST FAIL (not downgrade to warning)
+cat > "$T/r2/in/idx.hua" <<'EOF'
+>> pick([10, 20], 0) == 10
+rule pick(xs [Int], i Int) Int
+    if i < 0 or i >= xs.len
+        return 0
+    end
+    xs[i]
+end
+EOF
+cat > "$T/r2/in/idx_bad.hua" <<'EOF'
+rule pick(xs [Int], i Int) Int
+    xs[i]
+end
+EOF
+n=$((n+1)); ! sh "$ROOT/hua.sh" patch "$T/r2/in/idx.hua" pick --body-file "$T/r2/in/idx_bad.hua" >"$T/ib" 2>&1 && grep -Fq 'FAIL fuzz pick(' "$T/ib" && grep -Fq 'if i < 0' "$T/r2/in/idx.hua" || { echo "FAIL patch must reject real fuzz fault: $(cat "$T/ib")"; bad=1; }
+# 7e. CRLF file keeps CRLF after hua patch
+printf '>> f(1) == 2\r\nrule f(x Int) Int\r\n    x + 1\r\nend\r\n' > "$T/r2/in/crlf.hua"
+printf 'rule f(x Int) Int\n    1 + x\nend\n' > "$T/r2/in/crlf_body.hua"
+n=$((n+1)); "$H" patch "$T/r2/in/crlf.hua" f --body-file "$T/r2/in/crlf_body.hua" --no-test >"$T/cr" 2>&1 && [ "$(tr -cd '\r' < "$T/r2/in/crlf.hua" | wc -c)" -ge 4 ] || { echo "FAIL patch preserve CRLF"; bad=1; }
+# 7f. MCP server: positive no_test:true + malformed edits=["x"] returns clean error without crashing
+if command -v python3 >/dev/null 2>&1; then
+  n=$((n+1)); printf '%s\n%s\n' \
+    '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hua_patch","arguments":{"file":"ok.hua","target":"inc","body":"rule inc(x Int) Int\n    x + 1\nend","no_test":true}}}' \
+    '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hua_patch","arguments":{"edits":["x"]}}}' \
+    | python3 "$ROOT/tools/hua_mcp/server.py" --root "$T/r2/in" >"$T/mcp2.out" 2>&1 && grep -Fq 'OK: patched inc' "$T/mcp2.out" && grep -Fq 'must be an object' "$T/mcp2.out" && [ "$(grep -c '"id": 2' "$T/mcp2.out")" -eq 1 ] || { echo "FAIL MCP no_test / malformed edits: $(cat "$T/mcp2.out")"; bad=1; }
+fi
 # 7. Batch patch rollback when second target directory is unwritable (skip under root user)
 if [ "$(id -u)" -ne 0 ]; then
   mkdir -p "$T/rb/ro"

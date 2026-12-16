@@ -1042,10 +1042,15 @@ rule patch_source(file_src Text, target_name Text, new_src Text, is_add Bool) Pa
 end
 
 rule patch_source_opts(file_src Text, target_name Text, new_src Text, is_add Bool, allow_fewer_tests Bool) PatchResult fails Text
+    has_crlf = file_src.contains("\r\n")
     clean_src = file_src.replace("\r\n", "\n")
     clean_new = new_src.replace("\r\n", "\n").trim
     if target_name == "use" or (is_add and clean_new.starts_with("use "))
-        return _patch_uses(clean_src, clean_new)
+        ur = _patch_uses(clean_src, clean_new)?
+        if has_crlf
+            return Pass(PatchResult(ur.src.replace("\n", "\r\n"), ur.start_line, ur.end_line, ur.kind))
+        end
+        return Pass(ur)
     end
     prog = parser.parse(clean_src)
     if prog.errors.len > 0
@@ -1111,7 +1116,11 @@ rule patch_source_opts(file_src Text, target_name Text, new_src Text, is_add Boo
         else if clean_new.contains("choice ")
             add_kind = "choice"
         end
-        return Pass(PatchResult(formatted, tot - n_lines + 1, tot, add_kind))
+        out_add = formatted
+        if has_crlf
+            out_add = formatted.replace("\n", "\r\n")
+        end
+        return Pass(PatchResult(out_add, tot - n_lines + 1, tot, add_kind))
     end
     if not found
         return Fail(f"`{target_name}` not found (pass `--add` to append a new rule/data/choice)")
@@ -1120,16 +1129,57 @@ rule patch_source_opts(file_src Text, target_name Text, new_src Text, is_add Boo
         return Fail(f"replacement does not declare {kind} `{target_name}` (refusing to silently rename or delete it)")
     end
     lines = clean_src.lines
+    has_new_tests = _has_test_lines(clean_new)
+    new_lines = clean_new.lines
+    doc_prefix = [Text]()
+    body_rest = [Text]()
+    in_doc = true
+    each nl from new_lines
+        if in_doc and nl.trim.starts_with("//")
+            doc_prefix.add(nl)
+        else
+            in_doc = false
+            body_rest.add(nl)
+        end
+    end
     rep_start = _patch_start_line(lines, s_line, target_name, kind, clean_new)
     rep_end = e_line
     if rep_end > lines.len
         rep_end = lines.len
     end
+    // If replacement starts with `//` doc comments but brings no `>>` tests, keep attached `>>` tests directly above `rule`, and replace old `//` above those tests!
+    preserved_tests = [Text]()
+    if not has_new_tests and doc_prefix.len > 0
+        ts = s_line
+        while ts > 1 and lines[ts - 2].trim.starts_with(">>")
+            ts -= 1
+        end
+        if ts < s_line
+            each ti from (ts - 1)..(s_line - 1)
+                preserved_tests.add(lines[ti])
+            end
+            ds = ts
+            while ds > 1 and lines[ds - 2].trim.starts_with("//")
+                ds -= 1
+            end
+            rep_start = ds
+        end
+    end
     buf = [Text]()
     each i from 0..(rep_start - 1)
         buf.add(lines[i])
     end
-    buf.add(clean_new)
+    if preserved_tests.len > 0
+        each dl from doc_prefix
+            buf.add(dl)
+        end
+        each tl from preserved_tests
+            buf.add(tl)
+        end
+        buf.add(body_rest.join("\n"))
+    else
+        buf.add(clean_new)
+    end
     each i from rep_end..lines.len
         buf.add(lines[i])
     end
@@ -1139,8 +1189,12 @@ rule patch_source_opts(file_src Text, target_name Text, new_src Text, is_add Boo
         return Fail(f"patch would reduce test count from {prog.tests.len} to {np.tests.len} (keep existing >> tests, omit >> lines to preserve them, or pass --allow-fewer-tests)")
     end
     formatted = format(joined).or(joined)
+    out_src = formatted
+    if has_crlf
+        out_src = formatted.replace("\n", "\r\n")
+    end
     n_lines = clean_new.lines.len
-    Pass(PatchResult(formatted, rep_start, rep_start + n_lines - 1, kind))
+    Pass(PatchResult(out_src, rep_start, rep_start + n_lines - 1, kind))
 end
 
 rule _ty_mentions(ty Text, name Text) Bool

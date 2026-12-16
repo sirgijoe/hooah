@@ -272,8 +272,32 @@ try {
         Write-Host "Built: $OutAbs"
         $code = 0; break
     }
-    & $Built @PassArgs
-    $code = $LASTEXITCODE
+    if ($Command -eq "test" -or $Command -eq "patch") {
+        $timeoutSec = if ($env:HUA_TEST_TIMEOUT) { [int]$env:HUA_TEST_TIMEOUT } else { 30 }
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $Built
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $outTask = $p.StandardOutput.ReadToEndAsync()
+        $errTask = $p.StandardError.ReadToEndAsync()
+        if (-not $p.WaitForExit($timeoutSec * 1000)) {
+            try { $p.Kill() } catch { }
+            [Console]::Error.WriteLine("hua: timed out after ${timeoutSec}s")
+            $code = 124
+        } else {
+            $p.WaitForExit()
+            $so = $outTask.GetAwaiter().GetResult()
+            $se = $errTask.GetAwaiter().GetResult()
+            if ($so) { [Console]::Out.Write($so) }
+            if ($se) { [Console]::Error.Write($se) }
+            $code = $p.ExitCode
+        }
+    } else {
+        & $Built @PassArgs
+        $code = $LASTEXITCODE
+    }
     if ($Command -eq "patch" -and $code -eq 0 -and (Test-Path -LiteralPath $StageManifest)) {
         $bakDir = Join-Path $Work "backup"
         New-Item -ItemType Directory -Force -Path $bakDir | Out-Null
@@ -289,15 +313,22 @@ try {
         }
         $committed = @()
         $commitErr = $null
+        $curTmp = $null
         try {
             foreach ($p in $pairs) {
-                $tmpDst = "$($p[1]).tmp.$PID"
-                Copy-Item -LiteralPath $p[0] -Destination $tmpDst -Force
-                Move-Item -LiteralPath $tmpDst -Destination $p[1] -Force
+                $curTmp = "$($p[1]).hua_$([guid]::NewGuid().ToString('N')).tmp"
+                $fs = [System.IO.File]::Open($curTmp, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write)
+                try {
+                    $bytes = [System.IO.File]::ReadAllBytes($p[0])
+                    $fs.Write($bytes, 0, $bytes.Length)
+                } finally { $fs.Dispose() }
+                Move-Item -LiteralPath $curTmp -Destination $p[1] -Force
+                $curTmp = $null
                 $committed += ,$p
             }
         } catch {
             $commitErr = $_.Exception.Message
+            if ($curTmp) { Remove-Item -LiteralPath $curTmp -Force -ErrorAction SilentlyContinue }
             foreach ($c in $committed) {
                 try { Copy-Item -LiteralPath $c[2] -Destination $c[1] -Force } catch { }
             }
@@ -308,9 +339,18 @@ try {
         }
         Write-Host ($StageInfo -replace "^STAGED:", "OK: patched")
     } elseif ($Command -eq "patch" -and $code -eq 0 -and (Test-Path -LiteralPath $StageHua)) {
-        $tmpDst = "$EntryAbs.tmp.$PID"
-        Copy-Item -LiteralPath $StageHua -Destination $tmpDst -Force
-        Move-Item -LiteralPath $tmpDst -Destination $EntryAbs -Force
+        $tmpDst = "$EntryAbs.hua_$([guid]::NewGuid().ToString('N')).tmp"
+        try {
+            $fs = [System.IO.File]::Open($tmpDst, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write)
+            try {
+                $bytes = [System.IO.File]::ReadAllBytes($StageHua)
+                $fs.Write($bytes, 0, $bytes.Length)
+            } finally { $fs.Dispose() }
+            Move-Item -LiteralPath $tmpDst -Destination $EntryAbs -Force
+            $tmpDst = $null
+        } finally {
+            if ($tmpDst) { Remove-Item -LiteralPath $tmpDst -Force -ErrorAction SilentlyContinue }
+        }
         Write-Host ($StageInfo -replace "^STAGED:", "OK: patched")
     } elseif ($Command -eq "patch" -and $code -ne 0) {
         if ($IsPatchBatch) {
