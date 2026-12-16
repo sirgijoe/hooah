@@ -61,10 +61,11 @@ n=$((n+1)); "$H" impact compiler/tests/multi_app.hua score >"$T/im" 2>&1; grep -
 n=$((n+1)); "$H" context examples/reference/01-filetool/filetool.hua walk --no-core >"$T/cx" 2>&1; grep -Fq '=== rule walk' "$T/cx" && [ "$(wc -c < "$T/cx")" -le 3000 ] || { echo "FAIL context walk"; bad=1; }
 cp compiler/tests/hello_basic.hua "$T/p.hua"
 cat > "$T/b_bad.hua" <<'EOF'
-rule greet(name Text) Text fails Text
-    "hi"
+rule greet(name Text) Text
+    if name == ""
+        "anon"
 end
 EOF
-n=$((n+1)); ! "$H" patch "$T/p.hua" greet --body-file "$T/b_bad.hua" --no-test >"$T/po" 2>&1 && cmp -s "$T/p.hua" compiler/tests/hello_basic.hua && grep -Fq 'hint:' "$T/po" || { echo "FAIL patch atomic reject"; bad=1; }
+n=$((n+1)); ! "$H" patch "$T/p.hua" greet --body-file "$T/b_bad.hua" --add --no-test >"$T/po" 2>&1 && cmp -s "$T/p.hua" compiler/tests/hello_basic.hua && grep -Fq 'hint:' "$T/po" || { echo "FAIL patch atomic reject"; bad=1; }
 echo "fm_loader: $n checks, $([ $bad -eq 0 ] && echo 0 || echo some) failed"
 [ $bad -eq 0 ]

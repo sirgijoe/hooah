@@ -573,7 +573,7 @@ rule _fm_chunks_only(fm Text, need [Text]) Text
                 res.add(c.section)
                 last_sec = c.section
             end
-            res.add(_first_bullet(c.text))
+            res.add(_brief_sigs(c.name, c.text))
         end
     end
     res.join("\n")
