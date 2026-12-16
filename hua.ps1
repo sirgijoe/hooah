@@ -38,9 +38,12 @@ if ($Command -eq "pin" -or $Command -eq "trust") {   # hua pin <plugin folder>: 
     exit $LASTEXITCODE
 }
 $OutExe = ""; $Gui = $false; $Fuzz = $false; $PassArgs = @()
+$IsPatchBatch = ($Command -eq "patch") -and ($all -contains "--batch")
 if ($Command -eq "test" -and [string]$all[1] -eq "--fuzz") {
     if ($all.Count -lt 3) { [Console]::Error.WriteLine($usage); exit 2 }
     $Fuzz = $true; $EntryHua = $all[2]; $i = 3
+} elseif ($IsPatchBatch -and [string]$all[1] -eq "--batch") {
+    $EntryHua = ""; $i = 1
 } else {
     $EntryHua = $all[1]; $i = 2
 }
@@ -57,15 +60,20 @@ $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $HuaExe = Join-Path $RepoRoot "bin\hua.exe"
 $RtDir = Join-Path $RepoRoot "compiler\runtime"
 if (-not (Test-Path -LiteralPath $HuaExe)) { [Console]::Error.WriteLine("Missing $HuaExe. Run .\bootstrap.cmd first."); exit 1 }
-if (-not (Test-Path -LiteralPath $EntryHua)) { [Console]::Error.WriteLine("hua: no such file: $EntryHua"); exit 1 }
-
-$EntryAbs = (Resolve-Path -LiteralPath $EntryHua).Path
-$Stem = [System.IO.Path]::GetFileNameWithoutExtension($EntryAbs)
+if ($EntryHua -ne "") {
+    if (-not (Test-Path -LiteralPath $EntryHua)) { [Console]::Error.WriteLine("hua: no such file: $EntryHua"); exit 1 }
+    $EntryAbs = (Resolve-Path -LiteralPath $EntryHua).Path
+    $Stem = [System.IO.Path]::GetFileNameWithoutExtension($EntryAbs)
+} else {
+    $EntryAbs = ""
+    $Stem = "batch"
+}
 $Mode = if ($Command -eq "test" -and $Fuzz) { "fuzz" } elseif ($Command -eq "test" -or $Command -eq "check") { "test" } else { "build" }
 $Work = Join-Path ([System.IO.Path]::GetTempPath()) ("hua." + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
 $code = 1
 $StageHua = Join-Path $Work "$Stem.patched.hua"
+$StageManifest = Join-Path $Work "batch.manifest"
 $StageInfo = ""
 try {
   do {
@@ -78,13 +86,13 @@ try {
                 $bodyPath = Join-Path $Work "body.hua"
                 [System.IO.File]::WriteAllText($bodyPath, [Console]::In.ReadToEnd(), (New-Object System.Text.UTF8Encoding($false)))
                 $pArgs += @("--body-file", $bodyPath)
-            } elseif ($pi -eq 1) {
+            } elseif ($pi -eq 1 -and $EntryAbs -ne "") {
                 $pArgs += $EntryAbs
             } else {
                 $pArgs += $pa
             }
         }
-        $pArgs += @("--stage-c", $GenC, "--stage-hua", $StageHua)
+        $pArgs += @("--stage-c", $GenC, "--stage-hua", $StageHua, "--stage-manifest", $StageManifest)
         $StageInfo = (& $HuaExe @pArgs | Out-String).Trim()
         if ($LASTEXITCODE -ne 0) { if ($StageInfo) { Write-Host $StageInfo }; $code = $LASTEXITCODE; break }
     } else {
@@ -93,7 +101,7 @@ try {
     }
     if ($Command -eq "check") { Write-Host "OK: $EntryHua checked cleanly"; $code = 0; break }
 
-    $EntryRaw = Get-Content -Raw -Encoding UTF8 -LiteralPath $EntryAbs
+    $EntryRaw = if ($EntryAbs -ne "") { Get-Content -Raw -Encoding UTF8 -LiteralPath $EntryAbs } else { "" }
     $IsGuiBuild = ($Command -eq "build") -and ($Gui -or ($EntryRaw -match "(?m)^\s*use\s+ui\b"))
     $LinkExtra = if ($IsGuiBuild) { "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup" } else { "" }
 
@@ -266,13 +274,27 @@ try {
     }
     & $Built @PassArgs
     $code = $LASTEXITCODE
-    if ($Command -eq "patch" -and $code -eq 0 -and (Test-Path -LiteralPath $StageHua)) {
+    if ($Command -eq "patch" -and $code -eq 0 -and (Test-Path -LiteralPath $StageManifest)) {
+        foreach ($ml in Get-Content -LiteralPath $StageManifest -Encoding UTF8) {
+            if (-not $ml.Trim()) { continue }
+            $parts = $ml.Split("`t", 2)
+            $srcSt = $parts[0]; $dstSt = $parts[1]
+            $tmpDst = "$dstSt.tmp.$PID"
+            Copy-Item -LiteralPath $srcSt -Destination $tmpDst -Force
+            Move-Item -LiteralPath $tmpDst -Destination $dstSt -Force
+        }
+        Write-Host ($StageInfo -replace "^STAGED:", "OK: patched")
+    } elseif ($Command -eq "patch" -and $code -eq 0 -and (Test-Path -LiteralPath $StageHua)) {
         $tmpDst = "$EntryAbs.tmp.$PID"
         Copy-Item -LiteralPath $StageHua -Destination $tmpDst -Force
         Move-Item -LiteralPath $tmpDst -Destination $EntryAbs -Force
         Write-Host ($StageInfo -replace "^STAGED:", "OK: patched")
     } elseif ($Command -eq "patch" -and $code -ne 0) {
-        [Console]::Error.WriteLine("patch tests/fuzz failed; $EntryHua untouched")
+        if ($IsPatchBatch) {
+            [Console]::Error.WriteLine("patch tests/fuzz failed; no files changed")
+        } else {
+            [Console]::Error.WriteLine("patch tests/fuzz failed; $EntryHua untouched")
+        }
     }
   } while ($false)
 }

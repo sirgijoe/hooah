@@ -1432,3 +1432,4 @@ probe	compiler/tests/fm_loader/sys_files_only.hua
 pass	compiler/tests/stage3_fuzz_pass.hua	2 examples: 2 passed
 pass	compiler/tests/b2_bare_pass.hua	5 examples: 5 passed
 reject	compiler/tests/b2_bare_wrong_type.hua	rule `bad_bare` returns Text, expected Int!Text
+pass	compiler/tests/text_replace_join_append.hua	2 examples: 2 passed

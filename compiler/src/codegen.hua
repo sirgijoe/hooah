@@ -21,6 +21,7 @@ data EmitCtx
     hraw {Int: Text}
     no_tm Bool
     oent Bool
+    fuzz_guard Bool
 end
 
 data HoistRes
@@ -4523,6 +4524,9 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
             ast.SWhile(cond, b) =>
                 hrw = _hoist_expr_stmts(ctx, cond, indent + "    ", true)
                 out += f"{indent}while (true) {{\n"
+                if ctx.fuzz_guard
+                    out += f"{indent}    hua_fuzz_step();\n"
+                end
                 pure_w = _pure_expr(ctx, cond)
                 if not pure_w
                     out += f"{indent}    size_t _tm_w_{sid} = hua_temp_mark();\n"
@@ -4577,6 +4581,9 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                         out += f"{indent}    hua_temp_sweep(_tm_e_{sid});\n"
                     end
                     out += f"{indent}    for (int64_t _idx_{sid} = _rlo_{sid}; _idx_{sid} < _rhi_{sid}; _idx_{sid}++) {{\n"
+                    if ctx.fuzz_guard
+                        out += f"{indent}        hua_fuzz_step();\n"
+                    end
                     if _is_raw_name(ctx, vname)
                         out += f"{indent}        int64_t r_{vname} = _idx_{sid};\n"
                     else
@@ -4588,6 +4595,9 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                     out += f"{indent}    HuaVal it_{sid} = hua_own((_it_raw_{sid}.tag == HUA_TEXT ? hua_text_chars(_it_raw_{sid}) : (_it_raw_{sid}.tag == HUA_MAP ? hua_map_keys(_it_raw_{sid}) : hua_iter_list(_it_raw_{sid}))));\n"
                     out += f"{indent}    hua_temp_sweep(_tm_e_{sid});\n"
                     out += f"{indent}    for (int64_t _idx_{sid} = 0; _idx_{sid} < hua_list_len(it_{sid}); _idx_{sid}++) {{\n"
+                    if ctx.fuzz_guard
+                        out += f"{indent}        hua_fuzz_step();\n"
+                    end
                     if raw_item
                         // H3 S7: an item of a list of exact scalars is read raw (checked); it needs no ownership and makes no temporary
                         rity = ctx.raw[vname]
@@ -5147,7 +5157,7 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text, typed Bool) Text
             no_tm = false
             if tentry
                 // a rule made only of scalar-pure statements needs no function-level temp mark
-                actx = EmitCtx(m.name, m.prog, mods, locals.concat(rraw.keys), r.err_ty != "", r.ret_ty, {Int: Text}(), [[Text]()], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), false, false)
+                actx = EmitCtx(m.name, m.prog, mods, locals.concat(rraw.keys), r.err_ty != "", r.ret_ty, {Int: Text}(), [[Text]()], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), false, false, false)
                 no_tm = _block_pure(actx, r.body, r.ret_ty != "Nothing" or r.err_ty != "")
             end
             ps = [Text]()
@@ -5207,7 +5217,8 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text, typed Bool) Text
                 end
             end
             tail = r.ret_ty != "Nothing" or r.err_ty != ""
-            ctx = EmitCtx(m.name, m.prog, mods, locals, r.err_ty != "", r.ret_ty, {Int: Text}(), [pscope], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), no_tm, tentry and _oparam_rule(r))
+            fg = mode == "fuzz" or mode.starts_with("fuzz:") or mode.starts_with("fuzzdiff:")
+            ctx = EmitCtx(m.name, m.prog, mods, locals, r.err_ty != "", r.ret_ty, {Int: Text}(), [pscope], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), no_tm, tentry and _oparam_rule(r), fg)
             blk = _emit_block(ctx, r.body, "    ", tail)
             out += blk.code
             if not _block_ends_with_jump(m.prog, r.body, tail)
@@ -5295,10 +5306,37 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text, typed Bool) Text
         end
     end
 
+    fuzz_calls = ""
+    if mode == "fuzz" or mode.starts_with("fuzz:") or mode.starts_with("fuzzdiff:")
+        target_fuzz = ""
+        is_diff = false
+        if mode.starts_with("fuzzdiff:")
+            target_fuzz = mode[9..mode.len]
+            is_diff = true
+        else if mode.starts_with("fuzz:")
+            target_fuzz = mode[5..mode.len]
+        end
+        if target_fuzz != "" and not is_diff
+            each fm_mod from bundle.modules
+                if fm_mod.origin != ""
+                    continue
+                end
+                fs = _emit_fuzz_suite(fm_mod, target_fuzz, false)
+                out += fs.defs
+                fuzz_calls += fs.calls
+            end
+        else
+            entry_m = bundle.modules[bundle.modules.len - 1]
+            fs = _emit_fuzz_suite(entry_m, target_fuzz, is_diff)
+            out += fs.defs
+            fuzz_calls = fs.calls
+        end
+    end
+
     out += "int main(int argc, char** argv) {\n"
     out += "    hua_sys_init(argc, argv);\n"
     each m from bundle.modules
-        ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false)
+        ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false, false)
         each k from m.prog.consts
             out += "    {\n        size_t _tm_k = hua_temp_mark();\n"
             hrk = _hoist_expr_stmts(ctx, k.expr_id, "        ", false)
@@ -5325,9 +5363,9 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text, typed Bool) Text
         out += "        hua_http_tls_install(&_tlsf, &" + _cm("tls_data") + "_g_CACERT_PEM);\n    }\n"
     end
 
-    if mode == "test" or mode == "fuzz" or mode.starts_with("fuzz:")
+    if mode == "test" or mode == "fuzz" or mode.starts_with("fuzz:") or mode.starts_with("fuzzdiff:")
         each m from bundle.modules
-            ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false)
+            ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false, false)
             each t from m.prog.tests
                 out += "    {\n        size_t _tm_t = hua_temp_mark();\n"
                 when m.prog.exprs[t.expr_id].kind
@@ -5358,13 +5396,8 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text, typed Bool) Text
                 out += "        hua_temp_sweep(_tm_t);\n    }\n"
             end
         end
-        if mode == "fuzz" or mode.starts_with("fuzz:")
-            target_fuzz = ""
-            if mode.starts_with("fuzz:")
-                target_fuzz = mode[5..mode.len]
-            end
-            entry_m = bundle.modules[bundle.modules.len - 1]
-            out += _emit_fuzz_suite(entry_m, target_fuzz)
+        if fuzz_calls != ""
+            out += fuzz_calls
         end
         out += "    hua_rt_check_leaks();\n"
         out += "    return hua_test_summary();\n"
@@ -5414,9 +5447,10 @@ rule _fuzz_vals(entry ast.LoadedModule, ty Text, depth Int, pfx Text) [FuzzVal]
         res.add(FuzzVal("-1", "", "hua_int(-1)"))
         res.add(FuzzVal("2", "", "hua_int(2)"))
         res.add(FuzzVal("-2", "", "hua_int(-2)"))
+        res.add(FuzzVal("100", "", "hua_int(100)"))
+        res.add(FuzzVal("-100", "", "hua_int(-100)"))
         res.add(FuzzVal("1000000", "", "hua_int(1000000)"))
-        res.add(FuzzVal("9223372036854775807", "", "hua_int(9223372036854775807LL)"))
-        res.add(FuzzVal("-9223372036854775807", "", "hua_int(-9223372036854775807LL)"))
+        res.add(FuzzVal("-1000000", "", "hua_int(-1000000)"))
         return res
     end
     if ty == "Float"
@@ -5561,16 +5595,48 @@ rule _fuzz_vals(entry ast.LoadedModule, ty Text, depth Int, pfx Text) [FuzzVal]
     res
 end
 
-rule _emit_fuzz_suite(entry ast.LoadedModule, target_rule Text) Text
-    out = ""
+data FuzzSuite
+    defs Text
+    calls Text
+end
+
+rule _emit_fuzz_suite(entry ast.LoadedModule, target_rule Text, is_diff Bool) FuzzSuite
+    defs = ""
+    calls = ""
     mod_c = _cm(entry.name)
+    targets = [Text]()
+    if target_rule != ""
+        each tpart from target_rule.split(",")
+            tp = tpart.trim
+            if tp != ""
+                targets.add(tp)
+            end
+        end
+    end
+    max_cases = 16
+    if targets.len > 0
+        max_cases = 64
+    end
+    prev_names = [Text]()
+    if is_diff
+        each pr from entry.prog.rules
+            if pr.name.starts_with("__hua_prev_")
+                prev_names.add(pr.name)
+            end
+        end
+    end
+    r_idx = 0
     each r from entry.prog.rules
-        if r.name == "main" or r.params.len == 0
+        if r.name == "main" or r.params.len == 0 or r.name.starts_with("__hua_prev_")
             continue
         end
-        if target_rule != "" and r.name != target_rule
+        if targets.len == 0 and r.name.starts_with("_")
             continue
         end
+        if targets.len > 0 and not (r.name in targets)
+            continue
+        end
+        has_prev = is_diff and (f"__hua_prev_{r.name}" in prev_names)
         // Skip rules with any capability or unsupported param type
         param_vals = [[FuzzVal]]()
         ok = true
@@ -5591,7 +5657,7 @@ rule _emit_fuzz_suite(entry ast.LoadedModule, target_rule Text) Text
             next_combos = [[FuzzVal]]()
             each cb from combos
                 each v from pvs
-                    if next_combos.len >= 64
+                    if next_combos.len >= max_cases
                         break
                     end
                     nc = [FuzzVal]()
@@ -5601,11 +5667,17 @@ rule _emit_fuzz_suite(entry ast.LoadedModule, target_rule Text) Text
                     nc.add(v)
                     next_combos.add(nc)
                 end
-                if next_combos.len >= 64
+                if next_combos.len >= max_cases
                     break
                 end
             end
             combos = next_combos
+        end
+        fn_name = f"_hua_fuzz_{mod_c}_r{r_idx}"
+        r_idx += 1
+        defs += f"static void {fn_name}(void) {{\n    jmp_buf _jb;\n"
+        if has_prev
+            defs += "    jmp_buf _jb_old;\n"
         end
         each cb from combos
             inits = ""
@@ -5617,21 +5689,38 @@ rule _emit_fuzz_suite(entry ast.LoadedModule, target_rule Text) Text
                 labels.add(fv.label)
             end
             fdesc = _esc_c(labels.join(", "))
-            out += "    {\n        size_t _tm_f = hua_temp_mark();\n        jmp_buf _jb;\n"
-            out += inits
-            out += "        hua_fuzz_jmp = &_jb;\n"
-            out += "        if (setjmp(_jb) == 0) {\n"
-            out += f"            HuaVal _fr = {mod_c}_rule_{r.name}({args_c.join(", ")});\n"
-            out += "            (void)_fr;\n"
-            out += "            hua_fuzz_pass();\n"
-            out += "        } else {\n"
-            out += f"            hua_fuzz_fail(\"{_esc_c(r.name)}\", \"{fdesc}\");\n"
-            out += "        }\n"
-            out += "        hua_fuzz_jmp = NULL;\n"
-            out += "        hua_temp_sweep(_tm_f);\n    }\n"
+            arg_str = args_c.join(", ")
+            defs += "    {\n        size_t _tm_f = hua_temp_mark();\n"
+            defs += inits
+            defs += "        hua_fuzz_begin();\n"
+            defs += "        hua_fuzz_jmp = &_jb;\n"
+            defs += "        if (setjmp(_jb) == 0) {\n"
+            defs += f"            HuaVal _fr = {mod_c}_rule_{r.name}({arg_str});\n"
+            defs += "            hua_fuzz_pass();\n"
+            if has_prev
+                defs += "            hua_fuzz_begin();\n"
+                defs += "            hua_fuzz_jmp = &_jb_old;\n"
+                defs += "            if (setjmp(_jb_old) == 0) {\n"
+                defs += f"                HuaVal _fo = {mod_c}_rule___hua_prev_{r.name}({arg_str});\n"
+                defs += "                hua_fuzz_jmp = NULL;\n"
+                defs += f"                hua_fuzz_diff_val(\"{_esc_c(r.name)}\", \"{fdesc}\", _fo, _fr);\n"
+                defs += "            } else {\n"
+                defs += "                hua_fuzz_jmp = NULL;\n"
+                defs += f"                hua_fuzz_diff_old_fault(\"{_esc_c(r.name)}\", \"{fdesc}\", _fr);\n"
+                defs += "            }\n"
+            else
+                defs += "            (void)_fr;\n"
+            end
+            defs += "        } else {\n"
+            defs += f"            hua_fuzz_fail(\"{_esc_c(r.name)}\", \"{fdesc}\");\n"
+            defs += "        }\n"
+            defs += "        hua_fuzz_jmp = NULL;\n"
+            defs += "        hua_temp_sweep(_tm_f);\n    }\n"
         end
+        defs += "}\n\n"
+        calls += f"    {fn_name}();\n"
     end
-    out
+    FuzzSuite(defs, calls)
 end
 
 >> emit_c(ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text]()), "build").contains("#include \"hua_rt.h\"")

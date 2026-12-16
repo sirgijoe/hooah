@@ -21,8 +21,6 @@ LISTS="$ROOT/tools/plugin_audit.lists"
 list_of() { awk -F'\t' -v n="$1" '$1==n {print $2}' "$LISTS"; }
 allow=$(list_of base)
 for n in $needs; do allow="$allow $(list_of "$n")"; done
-inc_args=""; for d in $inc; do inc_args="$inc_args -I$P/$d"; done
-for d in $defs; do inc_args="$inc_args -D$d"; done   # the plugin is audited as it is built: with its defines
 # native/AUDIT-EXTRA.txt (optional, pinned in files): <symbol><TAB><why>, one per line, for a symbol the plugin's needs do not cover but its library
 # needs anyway (sqlite's file system layer asks the time and the environment). Each one is written into the audit file, so a reviewer reads the reason.
 EXTRA="$P/native/AUDIT-EXTRA.txt"; extra=""
@@ -31,7 +29,10 @@ allow="$allow $extra"
 : > "$T/syms"; : > "$T/defd"; i=0
 for s in $srcs; do
   i=$((i+1))
-  "$CC" -std=gnu11 -O1 -w -c -I"$ROOT/compiler/runtime" -include "$ROOT/compiler/runtime/hua_plugin.h" $inc_args "$P/$s" -o "$T/o$i.o" 2>"$T/err" || { echo "plugin_audit: $s does not compile:"; head -5 "$T/err"; exit 1; }
+  set -- -std=gnu11 -O1 -w -c -I"$ROOT/compiler/runtime" -include "$ROOT/compiler/runtime/hua_plugin.h"
+  for d in $inc; do set -- "$@" "-I$P/$d"; done
+  for d in $defs; do set -- "$@" "-D$d"; done
+  "$CC" "$@" "$P/$s" -o "$T/o$i.o" 2>"$T/err" || { echo "plugin_audit: $s does not compile:"; head -5 "$T/err"; exit 1; }
   nm -u "$T/o$i.o" | awk '{print $NF}' | sed 's/@.*//; s/^_\([^_]\)/\1/' >> "$T/syms"
   nm --defined-only "$T/o$i.o" | awk 'NF>=3 {print $NF}' | sed 's/@.*//; s/^_\([^_]\)/\1/' >> "$T/defd"
 done

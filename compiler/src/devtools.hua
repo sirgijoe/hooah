@@ -579,20 +579,33 @@ rule _fm_chunks_only(fm Text, need [Text]) Text
     res.join("\n")
 end
 
-rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, target Text, is_type Bool, no_core Bool) Text fails Text
+rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms Text, target_mod Text, target Text, is_type Bool, no_core Bool) Text fails Text
+    tmod = target_mod
+    if tmod == ""
+        tmod = "entry"
+    end
     entry = ast.LoadedModule("", parser.parse(""), "")
     found_entry = false
     each lm from bundle.modules
-        if lm.name == "entry"
+        if lm.name == tmod
             entry = lm
             found_entry = true
             break
         end
     end
     if not found_entry
-        return Fail("internal error: entry module not found")
+        return Fail(f"module `{tmod}` not found in bundle")
     end
     out = [Text]()
+    if entry.prog.uses.len > 0
+        ulines = [Text]()
+        each u from entry.prog.uses
+            ulines.add(f"use {u}")
+        end
+        out.add("=== uses ===")
+        out.add(ulines.join("\n"))
+        out.add("")
+    end
     if is_type
         each d from entry.prog.datas
             if d.name == target
@@ -626,7 +639,7 @@ rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, target Text,
                 return Pass(out.join("\n"))
             end
         end
-        return Fail(f"type `{target}` not found in entry file")
+        return Fail(f"type `{target}` not found in {tmod}")
     end
 
     target_rule = ast.RuleDecl("", [ast.ParamDecl](), "", "", [Int](), 0, 0)
@@ -665,7 +678,7 @@ rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, target Text,
             continue
         end
         pfx = ""
-        if lm.name != "entry"
+        if lm.name != tmod
             pfx = f"{lm.name}."
         end
         each d from lm.prog.datas
@@ -678,11 +691,12 @@ rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, target Text,
                 end
             end
             if hit
-                dfields = [Text]()
+                dlines = [f"data {pfx}{d.name}  // {lm.name}:{d.line}"]
                 each df from d.fields
-                    dfields.add(f"{df.name} {df.ty}")
+                    dlines.add(f"    {df.name} {df.ty}")
                 end
-                type_lines.add(f"data {pfx}{d.name}({dfields.join(", ")})  // {lm.name}:{d.line}")
+                dlines.add("end")
+                type_lines.add(dlines.join("\n"))
             end
         end
         each c from lm.prog.choices
@@ -719,16 +733,21 @@ rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, target Text,
         end
         each k from lm.prog.consts
             if k.name in idents or f"{pfx}{k.name}" in idents
-                type_lines.add(f"const {pfx}{k.name}  // {lm.name}:{k.line}")
+                if lm.name == tmod and k.line >= 1 and k.line <= entry_lines.len
+                    kline = entry_lines[k.line - 1].trim
+                    type_lines.add(f"const {kline}  // {lm.name}:{k.line}")
+                else
+                    type_lines.add(f"const {pfx}{k.name}  // {lm.name}:{k.line}")
+                end
             end
         end
         each cr from lm.prog.rules
-            if lm.name == "entry" and cr.name == target
+            if lm.name == tmod and cr.name == target
                 continue
             end
             if cr.name in idents or f"{pfx}{cr.name}" in idents
                 doc = ""
-                if lm.name == "entry"
+                if lm.name == tmod
                     doc = _doc_comment(entry_lines, cr.line)
                 end
                 if doc != ""
@@ -740,16 +759,23 @@ rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, target Text,
         end
     end
 
+    caller_mod = ""
+    if tmod != "entry"
+        caller_mod = tmod
+    end
     caller_lines = [Text]()
     each lm from bundle.modules
         if lm.origin != ""
             continue
         end
         each r from lm.prog.rules
-            if lm.name == "entry" and r.name == target
+            if lm.name == tmod and r.name == target
                 continue
             end
-            hits = _stmts_mentions(lm.prog, r.body, "", target, mod_names, [Int]())
+            hits = _stmts_mentions(lm.prog, r.body, caller_mod, target, mod_names, [Int]())
+            if hits.len == 0 and caller_mod != "" and lm.name == tmod
+                hits = _stmts_mentions(lm.prog, r.body, "", target, mod_names, [Int]())
+            end
             if hits.len > 0
                 caller_lines.add(f"{_rule_sig(r)}  // {lm.name}:{r.line}")
             end
@@ -785,6 +811,14 @@ rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, target Text,
     else
         fm_txt = fm_brief(fm, pick.chunks)
     end
+    pf = plugin_fms.trim
+    if pf != ""
+        if fm_txt.trim != ""
+            fm_txt = f"{fm_txt}\n\n{pf}"
+        else
+            fm_txt = pf
+        end
+    end
     if fm_txt.trim != ""
         out.add("")
         out.add("=== fm ===")
@@ -798,7 +832,16 @@ end
 // Map common compiler/parser errors to a compact 1-2 line valid Hooah syntax hint.
 rule error_hint(err Text) Text
     if err.contains("Pass(") or err.contains("Fail(")
-        return "hint: `fails E` rules must end in `Pass(v)` or `Fail(e)` on every path.\n  if ok / return Pass(val) / else / return Fail(\"msg\") / end"
+        return "hint: in `fails E` rules, return a bare `T` (or `Pass(v)`) for success and `Fail(e)` for failure.\n  if bad / return Fail(\"msg\") / end\n  val"
+    end
+    if err.contains("no `for`")
+        return "hint: loops use `each x from xs ... end` or `each i from 0..n ... end` (end excluded)."
+    end
+    if err.contains("unknown name `then`")
+        return "hint: Hooah `if` has no `then`; put the body on the next line and close with `end`.\n  if cond\n      return val\n  end"
+    end
+    if err.contains("expected field name in")
+        return "hint: declare `data` records multi-line:\n  data Name\n      field Type\n  end"
     end
     if err.contains("or_err") or err.contains("ok_or") or err.contains("`?`")
         return "hint: use `.ok_or(\"msg\")?` on Option `T?`, `.or_err(\"msg\")?` on Result `T fails E`.\n  v = opt.ok_or(\"missing\")?"
@@ -821,6 +864,9 @@ rule error_hint(err Text) Text
     if err.contains("must return") or err.contains("end in a value")
         return "hint: `if` is a statement; every branch of a value-returning rule must end in a value or `return`."
     end
+    if err.contains("unknown name") or err.contains("unknown type")
+        return "hint: check `=== uses ===` and `=== types & consts ===` in `hua context`, or run `hua outline --project`."
+    end
     ""
 end
 
@@ -828,40 +874,182 @@ data PatchResult
     src Text
     start_line Int
     end_line Int
+    kind Text
 end
 
-rule patch_source(file_src Text, rule_name Text, new_rule Text, is_add Bool) PatchResult fails Text
+rule _decl_matches_target(new_src Text, target_name Text, kind Text) Bool
+    np = parser.parse(new_src)
+    if np.errors.len > 0
+        // Let the downstream parse-error printer report exact syntax errors with hints.
+        return true
+    end
+    if kind == "rule"
+        each r from np.rules
+            if r.name == target_name
+                return true
+            end
+        end
+        return false
+    end
+    if kind == "data"
+        each d from np.datas
+            if d.name == target_name
+                return true
+            end
+        end
+        return false
+    end
+    if kind == "choice"
+        each c from np.choices
+            if c.name == target_name
+                return true
+            end
+        end
+        return false
+    end
+    if kind == "const"
+        each k from np.consts
+            if k.name == target_name
+                return true
+            end
+        end
+        return false
+    end
+    true
+end
+
+rule _patch_uses(clean_src Text, clean_new Text) PatchResult fails Text
+    lines = clean_src.lines
+    want = [Text]()
+    each ln from clean_new.lines
+        t = ln.trim
+        if t.starts_with("use ")
+            want.add(t)
+        else if t != "" and not t.starts_with("//")
+            return Fail(f"use patch expects `use <module>` lines, found `{t}`")
+        end
+    end
+    if want.len == 0
+        return Fail("use patch requires at least one `use <module>` line")
+    end
+    existing = [Text]()
+    insert_at = 0
+    saw_use = false
+    each i from 0..lines.len
+        t = lines[i].trim
+        if t.starts_with("use ")
+            existing.add(t)
+            insert_at = i + 1
+            saw_use = true
+        else if not saw_use and (t == "" or t.starts_with("//"))
+            insert_at = i + 1
+        else
+            break
+        end
+    end
+    to_add = [Text]()
+    each w from want
+        if not (w in existing) and not (w in to_add)
+            to_add.add(w)
+        end
+    end
+    if to_add.len == 0
+        return Pass(PatchResult(clean_src, 1, insert_at, "use"))
+    end
+    buf = [Text]()
+    each i from 0..insert_at
+        buf.add(lines[i])
+    end
+    each a from to_add
+        buf.add(a)
+    end
+    each i from insert_at..lines.len
+        buf.add(lines[i])
+    end
+    joined = buf.join("\n") + "\n"
+    formatted = format(joined).or(joined)
+    Pass(PatchResult(formatted, insert_at + 1, insert_at + to_add.len, "use"))
+end
+
+rule patch_source(file_src Text, target_name Text, new_src Text, is_add Bool) PatchResult fails Text
     clean_src = file_src.replace("\r\n", "\n")
-    clean_new = new_rule.replace("\r\n", "\n").trim
+    clean_new = new_src.replace("\r\n", "\n").trim
+    if target_name == "use" or (is_add and clean_new.starts_with("use "))
+        return _patch_uses(clean_src, clean_new)
+    end
     prog = parser.parse(clean_src)
     if prog.errors.len > 0
         return Fail(f"cannot parse target file: {prog.errors[0]}")
     end
     found = false
-    r_line = 0
-    r_end = 0
+    kind = ""
+    s_line = 0
+    e_line = 0
     each r from prog.rules
-        if r.name == rule_name
+        if r.name == target_name
             found = true
-            r_line = r.line
-            r_end = r.end_line
+            kind = "rule"
+            s_line = r.line
+            e_line = r.end_line
             break
+        end
+    end
+    if not found
+        each d from prog.datas
+            if d.name == target_name
+                found = true
+                kind = "data"
+                s_line = d.line
+                e_line = d.end_line
+                break
+            end
+        end
+    end
+    if not found
+        each c from prog.choices
+            if c.name == target_name
+                found = true
+                kind = "choice"
+                s_line = c.line
+                e_line = c.end_line
+                break
+            end
+        end
+    end
+    if not found
+        each k from prog.consts
+            if k.name == target_name
+                found = true
+                kind = "const"
+                s_line = k.line
+                e_line = k.line
+                break
+            end
         end
     end
     if is_add
         if found
-            return Fail(f"rule `{rule_name}` already exists (omit `--add` to replace it)")
+            return Fail(f"{kind} `{target_name}` already exists (omit `--add` to replace it)")
         end
         combined = f"{clean_src.trim}\n\n{clean_new}\n"
         formatted = format(combined).or(combined)
         n_lines = clean_new.lines.len
         tot = formatted.lines.len
-        return Pass(PatchResult(formatted, tot - n_lines + 1, tot))
+        add_kind = "rule"
+        if clean_new.contains("data ")
+            add_kind = "data"
+        else if clean_new.contains("choice ")
+            add_kind = "choice"
+        end
+        return Pass(PatchResult(formatted, tot - n_lines + 1, tot, add_kind))
     end
     if not found
-        return Fail(f"rule `{rule_name}` not found (pass `--add` to append a new rule)")
+        return Fail(f"`{target_name}` not found (pass `--add` to append a new rule/data/choice)")
     end
-    sp = item_span(clean_src, r_line, r_end)
+    if not _decl_matches_target(clean_new, target_name, kind)
+        return Fail(f"replacement does not declare {kind} `{target_name}` (refusing to silently rename or delete it)")
+    end
+    sp = item_span(clean_src, s_line, e_line)
     lines = clean_src.lines
     buf = [Text]()
     each i from 0..(sp.start_line - 1)
@@ -874,7 +1062,7 @@ rule patch_source(file_src Text, rule_name Text, new_rule Text, is_add Bool) Pat
     joined = buf.join("\n") + "\n"
     formatted = format(joined).or(joined)
     n_lines = clean_new.lines.len
-    Pass(PatchResult(formatted, sp.start_line, sp.start_line + n_lines - 1))
+    Pass(PatchResult(formatted, sp.start_line, sp.start_line + n_lines - 1, kind))
 end
 
 rule _ty_mentions(ty Text, name Text) Bool

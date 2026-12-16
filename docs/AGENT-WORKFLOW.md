@@ -8,9 +8,10 @@ Use the compiler-as-API tools instead of reading full `.hua` files or the full 4
 2. **Navigate a project:**
    - `hua outline <entry.hua> --project` — compiler-verified signatures across all project modules (omits `>>` tests; ~20× smaller than raw source).
    - `hua impact <entry.hua> <symbol>` — every definition and cross-module reference site in one call.
-3. **Edit a rule in one shot:**
-   - `hua context <file.hua> <rule_name> --no-core` — target rule source, referenced types, callee/caller signatures, and slim FM for that slice.
-   - `hua patch <file.hua> <rule_name> (--stdin | --body-file <path>) [--add] [--no-test]` — formats, checks across the bundle, runs tests, and writes atomically only if green (leaves the file untouched on any error, with offending line + 2-line syntax hint).
-4. **MCP Server:**
-   - Run `python3 tools/hua_mcp/server.py` (exposes `hua_outline`, `hua_context`, `hua_impact`, `hua_patch`).
-   - Standalone rule-scoped runner: `python3 tools/hua_edit/hua_edit.py edit <file.hua> <rule> --task "..."`.
+3. **Edit a rule, type, or multi-file refactor in one shot:**
+   - `hua context <file.hua> <rule_name> --no-core [--entry <app.hua>]` — file `use` imports, target rule source, referenced types/consts (with values), callee/caller signatures (across modules when `--entry` is set), and slim FM + referenced plugin docs.
+   - `hua patch <file.hua> <target> (--stdin | --body-file <path>) [--add] [--no-test] [--entry <app.hua>]` — replaces/adds a `rule`, `data`, `choice`, `const`, or `use` import atomically. Formats, type-checks across the bundle, runs tests + signature boundary fuzzing + **differential boundary diff** (comparing old vs. new behavior on pure rules), and commits only if green (leaves the file untouched on any error, with offending line + inline syntax hint).
+   - `hua patch [<default.hua>] --batch <plan.json> [--entry <app.hua>] [--no-test]` — applies an atomic multi-item / multi-file batch (`{"edits":[{"file?":"...","target":"...","body":"...","add?":false}]}`) so signature and `data`/`choice` refactors check and commit together without deadlocking.
+4. **MCP Server & Rule-Scoped Runner:**
+   - Run `python3 tools/hua_mcp/server.py` (direct-binary 6-tool MCP server exposing `hua_outline`, `hua_context`, `hua_impact`, `hua_fm`, `hua_patch` [single & batch], and `hua_test`).
+   - Standalone rule-scoped runner: `python3 tools/hua_edit/hua_edit.py edit <file.hua> <rule> --task "..."` (pass `--log <path.jsonl>` or `HUA_LOG_TRAJECTORIES=1` to record verified trajectories).

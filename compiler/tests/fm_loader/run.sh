@@ -58,7 +58,8 @@ n=$((n+1)); sz_fb=$(HUA_PLUGIN_ROOT="$ROOT/plugins" "$H" fm examples/reference/0
 n=$((n+1)); "$H" outline compiler/tests/multi_app.hua --project >"$T/op" 2>&1; grep -Fq '=== multi_core ===' "$T/op" && grep -Fq 'rule score(t Task) Int' "$T/op" || { echo "FAIL outline --project"; bad=1; }
 n=$((n+1)); "$H" impact compiler/tests/multi_app.hua score >"$T/im" 2>&1; grep -Fq 'DEF multi_core:' "$T/im" && grep -Fq 'REF entry:' "$T/im" || { echo "FAIL impact score"; bad=1; }
 # Stage 2 (A3/A4): context and atomic patch
-n=$((n+1)); "$H" context examples/reference/01-filetool/filetool.hua walk --no-core >"$T/cx" 2>&1; grep -Fq '=== rule walk' "$T/cx" && [ "$(wc -c < "$T/cx")" -le 3000 ] || { echo "FAIL context walk"; bad=1; }
+n=$((n+1)); "$H" context examples/reference/01-filetool/filetool.hua walk --no-core >"$T/cx" 2>&1; grep -Fq '=== uses ===' "$T/cx" && grep -Fq 'use flags' "$T/cx" && grep -Fq '=== rule walk' "$T/cx" && [ "$(wc -c < "$T/cx")" -le 3000 ] || { echo "FAIL context walk"; bad=1; }
+n=$((n+1)); "$H" context compiler/tests/multi_core.hua score --entry compiler/tests/multi_app.hua --no-core >"$T/cxm" 2>&1; grep -Fq '=== callers ===' "$T/cxm" && grep -Fq '// entry:' "$T/cxm" || { echo "FAIL context --entry cross-module callers"; bad=1; }
 cp compiler/tests/hello_basic.hua "$T/p.hua"
 cat > "$T/b_bad.hua" <<'EOF'
 rule greet(name Text) Text
@@ -67,5 +68,39 @@ rule greet(name Text) Text
 end
 EOF
 n=$((n+1)); ! "$H" patch "$T/p.hua" greet --body-file "$T/b_bad.hua" --add --no-test >"$T/po" 2>&1 && cmp -s "$T/p.hua" compiler/tests/hello_basic.hua && grep -Fq 'hint:' "$T/po" || { echo "FAIL patch atomic reject"; bad=1; }
+# Patch data/choice + batch refactor (solves single-item refactor deadlock) + rename guard + differential boundary diff
+cat > "$T/ref.hua" <<'EOF'
+data Item
+    price Int
+end
+
+>> total(Item(10)) == 10
+rule total(it Item) Int
+    it.price
+end
+EOF
+cat > "$T/rename_bad.hua" <<'EOF'
+rule other_name(it Item) Int
+    it.price
+end
+EOF
+n=$((n+1)); ! "$H" patch "$T/ref.hua" total --body-file "$T/rename_bad.hua" --no-test >"$T/rn" 2>&1 && grep -Fq 'does not declare' "$T/rn" || { echo "FAIL patch rename guard"; bad=1; }
+cat > "$T/batch.json" <<EOF
+{"edits":[
+  {"target":"Item","body":"data Item\n    price Int\n    tax Int\nend"},
+  {"target":"total","body":">> total(Item(10, 2)) == 12\nrule total(it Item) Int\n    it.price + it.tax\nend"}
+]}
+EOF
+n=$((n+1)); sh "$ROOT/hua.sh" patch "$T/ref.hua" --batch "$T/batch.json" >"$T/bo" 2>&1 && grep -Fq 'OK: patched batch' "$T/bo" && grep -Fq 'tax Int' "$T/ref.hua" || { echo "FAIL patch --batch data+rule refactor"; bad=1; }
+cat > "$T/diff_new.hua" <<'EOF'
+>> total(Item(10, 2)) == 12
+rule total(it Item) Int
+    if it.price == 0
+        return 99
+    end
+    it.price + it.tax
+end
+EOF
+n=$((n+1)); sh "$ROOT/hua.sh" patch "$T/ref.hua" total --body-file "$T/diff_new.hua" >"$T/do" 2>&1 && grep -Fq 'diff total:' "$T/do" && grep -Fq 'changed total(' "$T/do" || { echo "FAIL patch differential boundary diff"; bad=1; }
 echo "fm_loader: $n checks, $([ $bad -eq 0 ] && echo 0 || echo some) failed"
 [ $bad -eq 0 ]

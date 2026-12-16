@@ -1,0 +1,21 @@
+// Regression: Text returned by .replace and .join must initialize HuaStr.len and HuaStr.cap
+// so subsequent in-place `+=` appends do not read uninitialized heap metadata or overflow.
+
+rule replace_then_append() Text
+    s = "alpha-beta-alpha".replace("alpha", "gamma")
+    s += "!"
+    s += "-tail"
+    s
+end
+
+>> replace_then_append() == "gamma-beta-gamma!-tail"
+
+rule join_then_append() Text
+    xs = ["one", "two", "three"]
+    s = xs.join(",")
+    s += ",four"
+    s += ",five"
+    s
+end
+
+>> join_then_append() == "one,two,three,four,five"

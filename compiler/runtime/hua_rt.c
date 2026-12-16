@@ -67,11 +67,21 @@ static int hua_toupper_a(int c) { return (c >= 'a' && c <= 'z') ? c - 32 : c; }
 
 static int64_t g_live_allocs = 0;
 static int64_t g_immortal_allocs = 0;
+static int64_t g_fuzz_steps = 0;
+static int64_t g_fuzz_alloc_ops = 0;
+static size_t g_fuzz_alloc_bytes = 0;
 static HuaVal* g_temps = NULL;
 static size_t g_temp_len = 0;
 static size_t g_temp_cap = 0;
 
 static void* xmalloc(size_t n) {
+    if (hua_fuzz_jmp) {
+        g_fuzz_alloc_ops++;
+        if (n > (16u * 1024u * 1024u) || g_fuzz_alloc_bytes + n > (16u * 1024u * 1024u) || g_fuzz_alloc_ops > 100000) {
+            hua_fault("R815", "fuzz memory limit exceeded");
+        }
+        g_fuzz_alloc_bytes += n;
+    }
     void* p = malloc(n ? n : 1);
     if (!p) {
         fprintf(stderr, "fault[R809]: out of memory\n");
@@ -82,6 +92,13 @@ static void* xmalloc(size_t n) {
 }
 
 static void* xrealloc(void* p, size_t n) {
+    if (hua_fuzz_jmp) {
+        g_fuzz_alloc_ops++;
+        if (n > (16u * 1024u * 1024u) || g_fuzz_alloc_bytes + n > (16u * 1024u * 1024u) || g_fuzz_alloc_ops > 100000) {
+            hua_fault("R815", "fuzz memory limit exceeded");
+        }
+        g_fuzz_alloc_bytes += n;
+    }
     void* np = realloc(p, n ? n : 1);
     if (!np) {
         fprintf(stderr, "fault[R809]: out of memory\n");
@@ -212,6 +229,11 @@ jmp_buf* hua_fuzz_jmp = NULL;
 static char hua_fuzz_err[256] = {0};
 static int g_fuzz_cases = 0;
 static int g_fuzz_fail = 0;
+static int g_diff_total = 0;
+static int g_diff_changed = 0;
+static char g_diff_rule[128] = {0};
+static char g_diff_samples[3][384];
+static int g_diff_sample_count = 0;
 
 void hua_fault(const char* code, const char* msg) {
     if (hua_fuzz_jmp) {
@@ -220,6 +242,19 @@ void hua_fault(const char* code, const char* msg) {
     }
     fprintf(stderr, "fault[%s]: %s\n", code, msg);
     exit(1);
+}
+
+void hua_fuzz_begin(void) {
+    g_fuzz_steps = 0;
+    g_fuzz_alloc_ops = 0;
+    g_fuzz_alloc_bytes = 0;
+    hua_fuzz_err[0] = '\0';
+}
+
+void hua_fuzz_step(void) {
+    if (hua_fuzz_jmp && ++g_fuzz_steps > 200000) {
+        hua_fault("R815", "fuzz loop/step limit exceeded");
+    }
 }
 
 void hua_fuzz_pass(void) {
@@ -249,6 +284,37 @@ void hua_fuzz_fail(const char* rule_name, const char* input_desc) {
         printf("FAIL fuzz %s(%s): %s\n", rule_name, input_desc, err);
     } else if (c == 3) {
         printf("  ... (further identical `%s` faults for `%s` suppressed)\n", err, rule_name);
+    }
+}
+
+void hua_fuzz_diff_val(const char* rule_name, const char* input_desc, HuaVal old_v, HuaVal new_v) {
+    g_diff_total++;
+    if (!g_diff_rule[0]) snprintf(g_diff_rule, sizeof(g_diff_rule), "%s", rule_name);
+    if (hua_eq(old_v, new_v)) return;
+    g_diff_changed++;
+    if (g_diff_sample_count < 3) {
+        HuaVal ot = hua_to_text(old_v);
+        HuaVal nt = hua_to_text(new_v);
+        snprintf(g_diff_samples[g_diff_sample_count++], 384,
+                 "  changed %s(%s): %.120s -> %.120s",
+                 rule_name, input_desc,
+                 (ot.tag == HUA_TEXT && ot.as.t) ? ot.as.t : "?",
+                 (nt.tag == HUA_TEXT && nt.as.t) ? nt.as.t : "?");
+    }
+}
+
+void hua_fuzz_diff_old_fault(const char* rule_name, const char* input_desc, HuaVal new_v) {
+    g_diff_total++;
+    g_diff_changed++;
+    hua_depth = 0;
+    if (!g_diff_rule[0]) snprintf(g_diff_rule, sizeof(g_diff_rule), "%s", rule_name);
+    if (g_diff_sample_count < 3) {
+        const char* err = hua_fuzz_err[0] ? hua_fuzz_err : "fault";
+        HuaVal nt = hua_to_text(new_v);
+        snprintf(g_diff_samples[g_diff_sample_count++], 384,
+                 "  changed %s(%s): %.120s -> %.120s",
+                 rule_name, input_desc, err,
+                 (nt.tag == HUA_TEXT && nt.as.t) ? nt.as.t : "?");
     }
 }
 
@@ -2058,6 +2124,8 @@ HuaVal hua_text_replace(HuaVal t, HuaVal old_s, HuaVal new_s) {
     size_t out_len = ls - count * lo + count * ln;
     HuaStr* hs = (HuaStr*)xmalloc(sizeof(HuaStr) + out_len + 1);
     hs->rc = 1;
+    hs->cap = (int64_t)out_len;
+    hs->len = (int64_t)out_len;
     char* dst = hs->data;
     const char* cur = s;
     const char* hit = first;
@@ -2484,6 +2552,8 @@ HuaVal hua_list_join(HuaVal l, HuaVal sep) {
     if (all_text) {
         HuaStr* hs = (HuaStr*)xmalloc(sizeof(HuaStr) + tot + 1);
         hs->rc = 1;
+        hs->cap = (int64_t)tot;
+        hs->len = (int64_t)tot;
         char* dst = hs->data;
         for (int64_t i = 0; i < n; i++) {
             if (i > 0 && lsep) { memcpy(dst, sep.as.t, lsep); dst += lsep; }
@@ -2853,6 +2923,13 @@ int hua_test_summary(void) {
     printf("%d examples: %d passed, %d failed\n", g_test_pass + g_test_fail, g_test_pass, g_test_fail);
     if (g_fuzz_cases > 0) {
         printf("fuzz: %d cases, %d failed\n", g_fuzz_cases, g_fuzz_fail);
+    }
+    if (g_diff_total > 0) {
+        printf("diff %s: %d/%d boundary inputs identical; %d changed\n",
+               g_diff_rule, g_diff_total - g_diff_changed, g_diff_total, g_diff_changed);
+        for (int i = 0; i < g_diff_sample_count; i++) {
+            printf("%s\n", g_diff_samples[i]);
+        }
     }
     return (g_test_fail == 0 && g_fuzz_fail == 0) ? 0 : 1;
 }

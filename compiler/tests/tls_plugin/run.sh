@@ -105,13 +105,17 @@ if [ -n "$SANCC" ]; then
   SANFLAGS="-fsanitize=address,undefined -fno-sanitize-recover=undefined"
   PSRCS=$(sed -n 's/.*"sources": *\[\([^]]*\)\].*/\1/p' "$PL/plugin.json" | tr -d '" ' | tr ',' ' ')
   [ -n "$PSRCS" ] || PSRCS=$(tr -d '\n ' < "$PL/plugin.json" | sed -n 's/.*"sources":\[\([^]]*\)\].*/\1/p' | tr -d '"' | tr ',' ' ')
-  PINC=$(tr -d '\n ' < "$PL/plugin.json" | sed -n 's/.*"include":\[\([^]]*\)\].*/\1/p' | tr -d '"' | tr ',' '\n' | sed "s|^|-I$PL/|" | tr '\n' ' ')
+  PINC_DIRS=$(tr -d '\n ' < "$PL/plugin.json" | sed -n 's/.*"include":\[\([^]]*\)\].*/\1/p' | tr -d '"' | tr ',' ' ')
   san() {   # san <mode: build|test> <hua file> <name>
     mode=$1; file=$2; name=$3
     "$ROOT/bin/hua" "$mode" "$file" "$T/$name.c" >/dev/null 2>&1 || { bad "the compiler rejected $file"; return 1; }
     objs=""; for s in $PSRCS; do
       o="$T/san.$(echo "$s" | tr '/' '_').o"
-      if [ ! -f "$o" ]; then "$SANCC" -std=gnu11 -O1 -g -w $SANFLAGS -I"$RT" $PINC -include "$T/$name.c.tls.gen.h" -c "$PL/$s" -o "$o" 2>"$T/san.err" || { bad "sanitizer build of $s failed: $(head -3 "$T/san.err")"; return 1; }; fi
+      if [ ! -f "$o" ]; then
+        set -- -std=gnu11 -O1 -g -w $SANFLAGS -I"$RT"
+        for d in $PINC_DIRS; do set -- "$@" "-I$PL/$d"; done
+        "$SANCC" "$@" -include "$T/$name.c.tls.gen.h" -c "$PL/$s" -o "$o" 2>"$T/san.err" || { bad "sanitizer build of $s failed: $(head -3 "$T/san.err")"; return 1; }
+      fi
       objs="$objs $o"; done
     "$SANCC" -std=gnu11 -O1 -g -w $SANFLAGS -DHUA_LEAK_CHECK -I"$RT" "$T/$name.c" "$RT/hua_rt.c" $objs -lm -ldl -o "$T/$name.bin" 2>"$T/$name.cc.err" || { bad "sanitizer link of $file failed: $(head -3 "$T/$name.cc.err")"; return 1; }
   }
@@ -152,16 +156,20 @@ if RZ=$(hua_tc_zig 2>/dev/null); then
   "$ROOT/bin/hua" build "$SRC" "$T/x.c" >/dev/null 2>&1 || bad "cannot generate C for the cross checks"
   PL="$ROOT/plugins/tls"
   PSRCS=$(tr -d '\n ' < "$PL/plugin.json" | sed -n 's/.*"sources":\[\([^]]*\)\].*/\1/p' | tr -d '"' | tr ',' ' ')
-  PINC=$(tr -d '\n ' < "$PL/plugin.json" | sed -n 's/.*"include":\[\([^]]*\)\].*/\1/p' | tr -d '"' | tr ',' '\n' | sed "s|^|-I$PL/|" | tr '\n' ' ')
+  PINC_DIRS=$(tr -d '\n ' < "$PL/plugin.json" | sed -n 's/.*"include":\[\([^]]*\)\].*/\1/p' | tr -d '"' | tr ',' ' ')
   for tg in x86_64-windows-gnu aarch64-windows-gnu x86_64-macos aarch64-macos x86_64-linux-musl aarch64-linux-musl; do
     for s in $PSRCS; do
-      "$RZ" cc -target $tg -std=gnu11 -O1 -w -c -I"$ROOT/compiler/runtime" $PINC -include "$T/x.c.tls.gen.h" "$PL/$s" -o "$T/x.o" >"$T/x.out" 2>&1 || { bad "$s does not compile for $tg: $(head -3 "$T/x.out")"; break; }
+      set -- cc -target $tg -std=gnu11 -O1 -w -c -I"$ROOT/compiler/runtime"
+      for d in $PINC_DIRS; do set -- "$@" "-I$PL/$d"; done
+      "$RZ" "$@" -include "$T/x.c.tls.gen.h" "$PL/$s" -o "$T/x.o" >"$T/x.out" 2>&1 || { bad "$s does not compile for $tg: $(head -3 "$T/x.out")"; break; }
     done
     "$RZ" cc -target $tg -std=gnu11 -O1 -w -c -I"$ROOT/compiler/runtime" "$T/x.c" -o "$T/x.o" >"$T/x.out" 2>&1 || bad "the generated C does not compile for $tg: $(head -3 "$T/x.out")"
   done
   # the shim has no warnings of its own (the vendored library is third party and quiet only under -w)
   if [ -n "$CCB" ]; then
-    "$CCB" -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -I"$ROOT/compiler/runtime" $PINC -include "$T/x.c.tls.gen.h" -fsyntax-only "$PL/native/shim.c" >"$T/w.out" 2>&1
+    set -- -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -I"$ROOT/compiler/runtime"
+    for d in $PINC_DIRS; do set -- "$@" "-I$PL/$d"; done
+    "$CCB" "$@" -include "$T/x.c.tls.gen.h" -fsyntax-only "$PL/native/shim.c" >"$T/w.out" 2>&1
     grep -E 'shim\.c:[0-9]+:[0-9]+: (warning|error)' "$T/w.out" > "$T/w.lines" && bad "the shim has warnings: $(head -3 "$T/w.lines")"
   fi
 else echo "note tls_plugin: the bundled compiler is not installed (hua toolchain); cross-target compile checks skipped"; fi

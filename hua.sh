@@ -29,21 +29,34 @@ else
   ENTRY=$2; shift 2
 fi
 if [ "$CMD" = "patch" ]; then
-  [ -f "$ENTRY" ] || { echo "hua.sh: no such file: $ENTRY" >&2; exit 1; }
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/hua.XXXXXX") || { echo "hua.sh: cannot create a work directory" >&2; exit 1; }
   trap 'rm -rf "$WORK"' EXIT
   trap 'exit 130' INT; trap 'exit 143' TERM
-  STEM=$(basename "$ENTRY" .hua)
+  IS_BATCH=0
+  if [ "$ENTRY" = "--batch" ]; then
+    IS_BATCH=1; STEM="batch"
+  else
+    [ -f "$ENTRY" ] || { echo "hua.sh: no such file: $ENTRY" >&2; exit 1; }
+    STEM=$(basename "$ENTRY" .hua)
+    for a in "$@"; do [ "$a" = "--batch" ] && IS_BATCH=1; done
+  fi
   STAGE_HUA="$WORK/$STEM.patched.hua"
+  STAGE_MANIFEST="$WORK/batch.manifest"
   BODY_HUA="$WORK/body.hua"
   READ_STDIN=0
   for a in "$@"; do [ "$a" = "--stdin" ] && READ_STDIN=1; done
   if [ "$READ_STDIN" -eq 1 ]; then
     cat > "$BODY_HUA"
-    RULE_NAME=$1; shift
-    STAGE_OUT=$("$HUA" patch "$ENTRY" "$RULE_NAME" --body-file "$BODY_HUA" "$@" --stage-c "$WORK/$STEM.gen.c" --stage-hua "$STAGE_HUA") || exit $?
+    set -- "$ENTRY" "$@"
+    # rebuild args replacing --stdin with --body-file "$BODY_HUA"
+    first=1
+    for a in "$@"; do
+      if [ "$first" -eq 1 ]; then set --; first=0; fi
+      if [ "$a" = "--stdin" ]; then set -- "$@" --body-file "$BODY_HUA"; else set -- "$@" "$a"; fi
+    done
+    STAGE_OUT=$("$HUA" patch "$@" --stage-c "$WORK/$STEM.gen.c" --stage-hua "$STAGE_HUA" --stage-manifest "$STAGE_MANIFEST") || exit $?
   else
-    STAGE_OUT=$("$HUA" patch "$ENTRY" "$@" --stage-c "$WORK/$STEM.gen.c" --stage-hua "$STAGE_HUA") || exit $?
+    STAGE_OUT=$("$HUA" patch "$ENTRY" "$@" --stage-c "$WORK/$STEM.gen.c" --stage-hua "$STAGE_HUA" --stage-manifest "$STAGE_MANIFEST") || exit $?
   fi
   set --
 else
@@ -122,10 +135,21 @@ fi
 # No ulimit here: the runtime raises its own stack soft limit to 256 MiB, which a lowered hard limit would block.
 "$WORK/$STEM.exe" "$@"
 RC=$?
-if [ "$CMD" = "patch" ] && [ "$RC" -eq 0 ] && [ -f "$STAGE_HUA" ]; then
+if [ "$CMD" = "patch" ] && [ "$RC" -eq 0 ] && [ -f "$STAGE_MANIFEST" ]; then
+  TAB=$(printf '\t')
+  while IFS=$TAB read -r sp dp; do
+    [ -n "$sp" ] && [ -n "$dp" ] || continue
+    cp "$sp" "$dp.tmp.$$" && mv -f "$dp.tmp.$$" "$dp" || { rm -f "$dp.tmp.$$"; exit 1; }
+  done < "$STAGE_MANIFEST"
+  echo "$STAGE_OUT" | sed 's/^STAGED:/OK: patched/'
+elif [ "$CMD" = "patch" ] && [ "$RC" -eq 0 ] && [ -f "$STAGE_HUA" ]; then
   cp "$STAGE_HUA" "$ENTRY.tmp.$$" && mv -f "$ENTRY.tmp.$$" "$ENTRY" || { rm -f "$ENTRY.tmp.$$"; exit 1; }
   echo "$STAGE_OUT" | sed 's/^STAGED:/OK: patched/'
 elif [ "$CMD" = "patch" ] && [ "$RC" -ne 0 ]; then
-  echo "patch tests/fuzz failed; $ENTRY untouched" >&2
+  if [ "${IS_BATCH:-0}" -eq 1 ]; then
+    echo "patch tests/fuzz failed; no files changed" >&2
+  else
+    echo "patch tests/fuzz failed; $ENTRY untouched" >&2
+  fi
 fi
 exit $RC

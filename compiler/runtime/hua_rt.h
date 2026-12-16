@@ -219,8 +219,12 @@ bool hua_eq(HuaVal a, HuaVal b);
 HuaVal hua_to_text(HuaVal v);
 void hua_fault(const char* code, const char* msg);
 extern jmp_buf* hua_fuzz_jmp;
+void hua_fuzz_begin(void);
+void hua_fuzz_step(void);
 void hua_fuzz_pass(void);
 void hua_fuzz_fail(const char* rule_name, const char* input_desc);
+void hua_fuzz_diff_val(const char* rule_name, const char* input_desc, HuaVal old_v, HuaVal new_v);
+void hua_fuzz_diff_old_fault(const char* rule_name, const char* input_desc, HuaVal new_v);
 
 /* Recursion limit (B2): every generated rule calls hua_depth_enter("name") first and hua_depth_leave() on each exit. */
 #define HUA_MAX_DEPTH 400000
