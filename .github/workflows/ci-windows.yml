@@ -38,4 +38,6 @@ jobs:
 
       - name: Run the compiler tests (fixtures and expected outcomes come from compiler/tests/MANIFEST.txt)
         shell: pwsh
+        env:
+          HUA_TEST_TIMEOUT: "120"   # the toml hostile-input test takes about 20 s on a desktop PC and over 30 s on the GitHub runner, so the 30 s default is too tight here
         run: ./tools/run_manifest.ps1
