@@ -42,16 +42,30 @@ The compiler compiles itself and reproduces its own output byte for byte. Result
 
 ## Speed
 
-Measured against CPython 3.13 with the generated C built at `/O2`:
+Generated C built with gcc `-O2` and typed code generation (the default), compared with CPython 3.14.4 on the same machine (x86_64 Linux under WSL; best of 3 for Hooah, best of 2 for Python; output checked byte for byte):
 
-| Workload | Time vs CPython | Peak memory vs CPython |
-|---|---|---|
-| Loops and math | 1.58x faster | 16.9 MiB vs 10.9 MiB |
-| Text processing | 0.69x (slower) | 4.8 MiB vs 10.9 MiB |
-| File reading (40k lines) | 1.25x faster | 8.4 MiB vs 14.7 MiB |
-| Maps and lists | 1.36x faster | 7.3 MiB vs 12.3 MiB |
+| Workload | CPython 3.14.4 | Hooah | Speedup |
+|---|---|---|---|
+| 20M `Int` rule calls | 1,078 ms | 21 ms | 50.9x |
+| 20M `Float` and `Bool` calls | 1,788 ms | 76 ms | 23.4x |
+| 70M loop iterations with integer math | 3,410 ms | 175 ms | 19.5x |
+| 25M fallible calls (`fails`, `?`, `.or`) | 2,844 ms | 199 ms | 14.3x |
+| `fib(35)`, naive recursion | 485 ms | 60 ms | 8.0x |
+| 20,000 text replace, split, join | 22 ms | 12 ms | 1.8x |
+| 20M list reads | 400 ms | 303 ms | 1.3x |
 
-Every run, with compiler hashes, is in [`docs/BENCHMARK-LEDGER.md`](./docs/BENCHMARK-LEDGER.md).
+These measure the speed of the native programs Hooah produces, not how cheap Hooah is for an AI to write. Token cost against Python is measured separately, and the three-way comparison (plain Python, Python with an equal slicing tool, Hooah) has not been published yet. Every run, with compiler hashes, is in [`docs/BENCHMARK-LEDGER.md`](./docs/BENCHMARK-LEDGER.md) and the method is in [`docs/BENCHMARK-PYTHON-VS-HOOAH-2026-12-16.md`](./docs/BENCHMARK-PYTHON-VS-HOOAH-2026-12-16.md).
+
+## For AI agents
+
+If a model or an agent is going to write Hooah from this repository, start here:
+
+1. Load the manual before writing any code: `hua fm --brief` prints the short core (about 2 KB), `hua fm --topic <name>` prints one chunk and `hua fm --list` lists them. The full text is [`docs/FM.md`](./docs/FM.md). Do not guess the syntax from another language.
+2. Read and change code in small pieces: `hua outline --project <entry.hua>` (signatures only), `hua context <file>` and `hua context --project <entry.hua>` (the code that matters), `hua impact <entry.hua> <name>` (every place a rule is used), and `hua patch <file> <rule>` (replace one rule atomically; it keeps the attached `>>` tests, runs them, and fuzzes the signature before it writes).
+3. `hua test <file>` prints one summary line when everything passes. Add `-v` for the full output.
+4. `tools/hua_mcp/server.py` exposes the same commands as an MCP server for agents that speak MCP.
+
+[`docs/AGENT-WORKFLOW.md`](./docs/AGENT-WORKFLOW.md) has the full workflow, and [`docs/KNOWN-BUGS.md`](./docs/KNOWN-BUGS.md) and [`docs/CANT-DO.md`](./docs/CANT-DO.md) say what to expect.
 
 ## Models
 
@@ -60,7 +74,7 @@ The compiler works on its own. The models are what let an AI write Hooah: small 
 - [Hooah-Qwen3.5-4B](https://huggingface.co/Sirgijoe/Hooah-Qwen3.5-4B)
 - [Hooah-Qwen3.5-9B](https://huggingface.co/Sirgijoe/Hooah-Qwen3.5-9B)
 
-> **Beta:** both models are still in training. On the 104-task Val-104 benchmark they pass about 40 (4B) and 44 (9B) of 100 tasks after one repair round, and results at this size are only accurate to about plus or minus 10 points. Details are in the [ledger](./docs/BENCHMARK-LEDGER.md).
+> **Beta, and older than the current compiler:** both models were trained on an earlier version of the language and its tools, and they are being retrained on the frozen language. On the 104-task Val-104 benchmark they passed about 40 (4B) and 44 (9B) of 100 tasks after one repair round, and results at this size are only accurate to about plus or minus 10 points. They do not know the newer commands (`context`, `impact`, `patch`, plain-text batch patches). Details are in the [ledger](./docs/BENCHMARK-LEDGER.md).
 
 **Why Qwen, and training your own:** Qwen3.5 is the base because it scored best of the bases tried so far; the ledger also lists a Gemma 4 12B run (39), and differences this small are within the noise noted above. Its content filters do not touch what Hooah needs. The training and scoring scripts are in [`training/`](./training), so you can train a model on any base you prefer. The training data itself (`training/data`) is gitignored and is not in the repository.
 
@@ -87,7 +101,7 @@ Check that the compiler still reproduces itself (runs `bootstrap.cmd` first if `
 .\compiler\rebuild.cmd
 ```
 
-> The Windows scripts (`bootstrap.cmd`, `compiler\rebuild.cmd`) were written on Linux and have not been run on Windows yet.
+> Windows (MSVC) is checked on a real Windows machine: the fixpoint, the fixture suite and the PowerShell wrapper were run there for the current compiler.
 
 ### Linux and macOS
 
@@ -111,10 +125,13 @@ The Windows-only `ui` module is not available there.
 | Folder | What it is |
 |---|---|
 | `compiler/` | The self-hosting compiler (`src/`), the C11 runtime (`runtime/`), the locked surface spec (`SPEC.md`) and its tests |
-| `examples/` | Only `examples/legacy/` for now: a note on old programs written in syntax the current compiler no longer accepts (the programs themselves are not included) |
-| `docs/` | Field manual, engineering notes, known bugs and the benchmark ledger |
-| `training/` | Fine-tuning, evaluation and cloud-GPU scripts used to train models to write Hooah |
 | `compiler/bootstrap/` | The compiler's own C output (`hua.c`), used to build it on Linux and macOS |
+| `examples/` | Example programs: `apps/`, `reference/`, `language_test/` and `benchmarks/` |
+| `plugins/` | Optional native plugins (sqlite, tls, image, audio, mysql, redis and more), each pinned by hash and checked for the system calls it may use |
+| `tools/` | Test and verification scripts, the MCP server (`hua_mcp/`) and the benchmark helpers |
+| `docs/` | Field manual, agent workflow, known bugs, limits and the benchmark ledger |
+| `editors/` | Syntax highlighting |
+| `training/` | Fine-tuning, evaluation and cloud-GPU scripts used to train models to write Hooah, with engineering notes |
 
 > **About the language box:** it is drawn by hand because GitHub does not recognize Hooah yet; its database only adds a language once the `.hua` extension is in wide public use. The numbers count the language, the compiler and the runtime (source bytes, leaving out the generated C seed). The training and benchmark scripts under `training/` are testing tools, not part of Hooah, so they are not counted.
 
@@ -129,4 +146,11 @@ The Windows-only `ui` module is not available there.
 </p>
 
 ## AI assistance
-This project was built with help from several AI tools: Claude (Anthropic), Codex (OpenAI), Gemini (Google), Grok (xAI), and Joe, a local model that drafts text. Joseph Learn directs the work, reviews every commit, and is the author of record.
+Hooah is built by Joseph Learn, who set the goal, directs the work, reviews every commit and is the author of record. AI tools did a large share of the writing, and this is what each did:
+
+- **Claude (Anthropic)** contributed to the compiler, the plugins and the tests, designed and audited the agent tools (`outline`, `context`, `impact`), and built the benchmark harness.
+- **Gemini (Google)**, working in Antigravity, built much of the agent tooling (`patch`, the boundary fuzzer, the MCP server, the short field manual), fixed the bugs the audits found, and ran the Windows and Linux verification.
+- **joe-ai**, a locally run model, drafts text.
+- **Codex (OpenAI)** and **Grok (xAI)** also helped earlier in the project.
+
+Joseph reviews every commit, and the test suite runs before each one.
