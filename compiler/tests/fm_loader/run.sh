@@ -203,7 +203,9 @@ rule spin() Int
     0
 end
 EOF
-n=$((n+1)); HUA_TEST_TIMEOUT=2 sh "$ROOT/hua.sh" test "$T/plain_hang.hua" >"$T/ph" 2>&1; ph_rc=$?; [ "$ph_rc" -eq 124 ] || { echo "FAIL plain hua test timeout (rc=$ph_rc)"; bad=1; }
+if command -v timeout >/dev/null 2>&1; then
+  n=$((n+1)); HUA_TEST_TIMEOUT=2 sh "$ROOT/hua.sh" test "$T/plain_hang.hua" >"$T/ph" 2>&1; ph_rc=$?; [ "$ph_rc" -eq 124 ] || { echo "FAIL plain hua test timeout (rc=$ph_rc)"; bad=1; }
+fi
 cat > "$T/ovf.hua" <<'EOF'
 >> sq(3) == 9
 rule sq(x Int) Int

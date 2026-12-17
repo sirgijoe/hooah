@@ -26,7 +26,7 @@ n=0; i=0
 for f in $(find compiler/src plugins tools compiler/tests -name '*.hua' | sort); do
   n=$((n + 1)); "$H" fmt "$f" --stdout >"$T/o1.txt" 2>"$T/e.txt"; rc=$?
   [ $rc -ge 126 ] && { bad "fmt crashed on $f"; continue; }
-  [ $rc -ne 0 ] && { grep -q 'cannot format\|cannot read' "$T/e.txt" || bad "fmt failed on $f without a message"; continue; }
+  [ $rc -ne 0 ] && { grep -Eq 'cannot format|cannot read' "$T/e.txt" || bad "fmt failed on $f without a message"; continue; }
   { cat "$T/o1.txt"; echo; } >"$T/o1.hua"; "$H" fmt "$T/o1.hua" --stdout >"$T/o2.txt" 2>&1
   cmp -s "$T/o1.txt" "$T/o2.txt" || bad "fmt is not idempotent on $f"
   i=$((i + 1))

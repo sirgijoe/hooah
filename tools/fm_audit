@@ -25,7 +25,7 @@ for md in ${FM_AUDIT_FILES:-docs/FM.md plugins/*/FM-*.md}; do
     grep -q '^[[:space:]]*rule ' "$b" || continue
     total=$((total + 1))
     if ! HUA_PLUGIN_ROOT="$ROOT/plugins" "$ROOT/hua.sh" check "$b" >"$T/out" 2>&1; then
-      bad=$((bad + 1)); echo "FAIL $md line $(cat "$b.line"): $(grep -v '^compiled\|^note:' "$T/out" | head -n 1)"
+      bad=$((bad + 1)); echo "FAIL $md line $(cat "$b.line"): $(grep -Ev '^compiled|^note:' "$T/out" | head -n 1)"
     fi
   done
 done

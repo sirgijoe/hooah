@@ -8,7 +8,7 @@ bad() { echo "FAIL impact_project: $1"; fail=1; }
 I=compiler/tests/impact_project; G=$I/golden
 rc_of() { "$@" >"$T/o.txt" 2>"$T/e.txt"; echo $?; }
 same() { cmp -s "$1" "$2" || bad "$3 differs: $(diff "$1" "$2" | head -n 6 | tr '\n' '|')"; }
-sites() { grep -c '^\(DEF\|REF\) ' "$1"; }
+sites() { grep -Ec '^(DEF|REF) ' "$1"; }
 
 # 1 hand-listed answers on four multi-file fixtures: callers in other files, tests in other files, Type.Variant, module.name, folder/module.name
 "$H" impact $I/p1/app.hua Shape >"$T/a.txt" 2>&1; same "$T/a.txt" "$G/p1_Shape.expected" "impact p1 Shape"
@@ -97,8 +97,8 @@ while [ $n -le 40 ]; do yes '// padding padding padding padding padding padding 
 grep -q 'rule run(t Text, d Int) Text  // main.hua:4' "$T/cb.txt" && grep -q 'rule deep_arrays() Bool  // tests/hostile.hua:3' "$T/cb.txt" || bad "context callers of p3 parse: $(tr '\n' '|' <"$T/cb.txt")"
 grep -q 'other' "$T/cb.txt" && bad "context callers of p3 parse names the other module's parse"
 "$H" context $I/p4/shapes.hua area --no-core >"$T/a.txt" 2>&1; sed -n '/^=== callers ===$/,/^$/p' "$T/a.txt" | grep -c '  // ' | { read k; [ "$k" -eq 2 ] || bad "context callers of p4 area should be real_use and run, got $k"; }
-"$H" context $I/p1/shapes.hua Shape --type --no-core >"$T/a.txt" 2>&1; sed -n '/^=== references ===$/,$p' "$T/a.txt" | sed 1d | sed 's/^\(DEF\|REF\) entry:/\1 shapes:/' >"$T/refs.txt"
-[ "$(grep -c '^\(DEF\|REF\) ' "$T/refs.txt")" = 22 ] || bad "context --type Shape should list 22 references, lists $(grep -c '^\(DEF\|REF\) ' "$T/refs.txt")"
+"$H" context $I/p1/shapes.hua Shape --type --no-core >"$T/a.txt" 2>&1; sed -n '/^=== references ===$/,$p' "$T/a.txt" | sed 1d | sed -E 's/^(DEF|REF) entry:/\1 shapes:/' >"$T/refs.txt"
+[ "$(grep -Ec '^(DEF|REF) ' "$T/refs.txt")" = 22 ] || bad "context --type Shape should list 22 references, lists $(grep -Ec '^(DEF|REF) ' "$T/refs.txt")"
 
 
 # 8 a name is hidden only where it is in scope: a parameter, `each` variable, local or `when` binder does not hide real uses above its declaration, and the

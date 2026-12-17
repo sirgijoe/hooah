@@ -10,7 +10,13 @@ W=build/bench; mkdir -p "$W" || exit 2
 export HUA_CC=${HUA_CC:-cc}
 TYPED_NOTE=""
 
-now_ms() { s=$(date +%s%N); echo $((s / 1000000)); }
+now_ms() {
+  s=$(date +%s%N 2>/dev/null)
+  case "$s" in
+    *[!0-9]*|"") python3 -c 'import time; print(int(time.time()*1000))' ;;
+    *) echo $((s / 1000000)) ;;
+  esac
+}
 
 # best_ms <exe> <runs>: prints the smallest wall time in ms; the output of the last run goes to $W/<name>.out
 best_ms() {

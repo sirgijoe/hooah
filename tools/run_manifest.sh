@@ -60,7 +60,7 @@ MANIFEST=${1:-$ROOT/compiler/tests/MANIFEST.txt}
 [ -f "$MANIFEST" ] || { echo "run_manifest: no manifest at $MANIFEST" >&2; exit 2; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/manifest.XXXXXX"); trap 'rm -rf "$T"' EXIT
 # Normalise to "<class><TAB><path>[<TAB><text>]": only the whitespace after the class becomes a tab.
-tr -d '\r' <"$MANIFEST" | grep -v '^[[:space:]]*\(#\|$\)' | sed 's/[[:space:]]*$//' | sed 's/^[[:space:]]*//' | sed "s/^\([a-z]*\)[[:space:]][[:space:]]*/\1$TAB/" >"$T/list"
+tr -d '\r' <"$MANIFEST" | grep -Ev '^[[:space:]]*(#|$)' | sed 's/[[:space:]]*$//' | sed 's/^[[:space:]]*//' | sed "s/^\([a-z]*\)[[:space:]][[:space:]]*/\1$TAB/" >"$T/list"
 
 bad=0
 while IFS=$TAB read -r cls f want; do
@@ -82,7 +82,7 @@ else
   sort -k3 "$T/out"
 fi
 fails=$(grep -c '^FAIL' "$T/out"); total=$(wc -l <"$T/list" | tr -d ' ')
-got=$(grep -c '^\(ok\|FAIL\)' "$T/out")
+got=$(grep -Ec '^(ok|FAIL)' "$T/out")
 if [ "$got" -ne "$total" ]; then echo "FAIL $((total - got)) fixture(s) produced no result (a worker died)"; fails=$((fails + total - got)); fi
 echo "run_manifest: $total fixtures, $fails failed"
 [ "$fails" -eq 0 ]
