@@ -12,8 +12,8 @@ MAX_DEPTH = 5
 MAX_FOLDERS = 500
 MAX_EXPAND = 4
 
-// One file of the project. `rel` is its path under the project root (always with `/`), `name` the module name shown in the output: `entry` for the
-// entry file, else `rel` without `.hua`. `aliases` maps a name written after `use` in this file to the index of the project file it means.
+// One file of the project. `rel` is its path under the project root (always with `/`) and is what the output shows (`models.hua:8`); `name` is the module
+// name `entry` for the entry file, else `rel` without `.hua`. `aliases` maps a name written after `use` in this file to the index of the project file it means.
 data PFile
     rel Text
     name Text
@@ -28,6 +28,7 @@ data Project
     files [PFile]
     notes [Text]
     focus Int
+    incomplete Text
 end
 
 // What a symbol names: the file that declares it and what it is (data, choice, variant, const or rule); `owner` is the choice of a variant.
@@ -133,6 +134,7 @@ data Walk
     cut_files Bool
     cut_bytes Bool
     cut_folders Bool
+    cut_n Int
     too_big [Text]
     unreadable [Text]
     too_deep Int
@@ -141,7 +143,7 @@ end
 // The .hua files under the root, folder level by folder level: the files of the root first, then those one folder down, and so on, each level in
 // name order, so a cut keeps the files nearest the entry. Dot folders, `build` and `node_modules` are skipped, links to folders are not followed.
 rule _walk(files fs.Read, entry_rel Text, entry_bytes Int) Walk
-    w = Walk([Text](), entry_bytes, false, false, false, [Text](), [Text](), 0)
+    w = Walk([Text](), entry_bytes, false, false, false, 0, [Text](), [Text](), 0)
     count = 1
     folders = 0
     level = [""]
@@ -180,8 +182,10 @@ rule _walk(files fs.Read, entry_rel Text, entry_bytes Int) Walk
                         else if nm.ends_with(".hua") and full != entry_rel
                             if count >= MAX_FILES
                                 w.cut_files = true
+                                w.cut_n += 1
                             else if w.bytes + inf.size > MAX_BYTES
                                 w.cut_bytes = true
+                                w.cut_n += 1
                             else
                                 ps = w.paths
                                 ps.add(full)
@@ -464,7 +468,49 @@ rule load_project(files fs.Files, entry_path Text, focus_path Text, cwd Text) Pr
     if w.cut_bytes
         notes.add("(project cut at 8 MB)")
     end
-    Pass(Project(pfs, notes, focus))
+    Pass(Project(pfs, notes, focus, _incomplete(w, unreadable, skipped)))
+end
+
+// The first line of every answer that was found without reading the whole project: how many files were skipped or cut (`INCOMPLETE: 2 file(s) skipped
+// (a.hua, b.hua)`), "" when everything was read. A folder that is too deep or cut away is named too, but its files are not counted.
+rule _incomplete(w Walk, unreadable [Text], unparsed [Text]) Text
+    names = w.too_big.concat(unreadable).concat(unparsed)
+    n = names.len + w.cut_n
+    why = [Text]()
+    if names.len > 0
+        why.add(_few(names))
+    end
+    if w.cut_files
+        why.add(f"project cut at {MAX_FILES} files")
+    end
+    if w.cut_bytes
+        why.add("project cut at 8 MB")
+    end
+    if w.cut_folders
+        why.add(f"project cut at {MAX_FOLDERS} folders")
+    end
+    if w.too_deep > 0
+        why.add(f"{w.too_deep} folders deeper than {MAX_DEPTH} not read")
+    end
+    if why.len == 0
+        return ""
+    end
+    f"INCOMPLETE: {n} file(s) skipped ({why.join("; ")})"
+end
+
+// The data type that declares a field called `name`, "" when no type does (several types: their names, joined). Field uses are not tracked.
+rule field_owner(pm Project, name Text) Text
+    owners = [Text]()
+    each pf from pm.files
+        each d from pf.prog.datas
+            each df from d.fields
+                if df.name == name and not (d.name in owners)
+                    owners.add(d.name)
+                end
+            end
+        end
+    end
+    owners.join(", ")
 end
 
 // ---- naming a symbol -------------------------------------------------------------------------------------------------------------------
@@ -1061,7 +1107,7 @@ rule sites_of(pm Project, tg Target) [Site]
 end
 
 rule _site_text(pm Project, s Site) Text
-    spot = f"{pm.files[s.file].name}:{s.line}"
+    spot = f"{pm.files[s.file].rel}:{s.line}"
     if s.kind == "def"
         return f"DEF {spot} {s.text}"
     end
@@ -1109,7 +1155,7 @@ rule caller_lines(pm Project, tg Target) [Text]
         if s.file == tg.file and tg.kind == "rule" and r.name == tg.name
             continue
         end
-        txt = f"{_sig(r)}  // {pf.name}:{r.line}"
+        txt = f"{_sig(r)}  // {pf.rel}:{r.line}"
         if not (txt in res)
             res.add(txt)
         end

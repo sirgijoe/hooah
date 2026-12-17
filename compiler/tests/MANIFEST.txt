@@ -650,7 +650,7 @@ pass	compiler/tests/plugins/local_tampered/entry.hua	warning: plugin `demo`: dem
 pass	compiler/tests/plugins/shipped_tests_inside/shipped/demo/tests/all.hua	3 examples: 3 passed
 # the html plugin (M3): its own tests run against the real plugins/ folder
 pass	plugins/html/tests/all.hua	27 examples: 27 passed
-pass	plugins/html/tests/links.hua	PASS entry: line 13
+pass	plugins/html/tests/links.hua	13 examples: 13 passed, 0 failed
 # library plugins: dates, markdown (their own tests run against the real plugins/ folder)
 pass	plugins/dates/tests/all.hua	161 examples: 161 passed
 pass	plugins/dates/tests/use_dates.hua	103 examples: 103 passed

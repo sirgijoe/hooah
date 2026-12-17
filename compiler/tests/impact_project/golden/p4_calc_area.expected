@@ -1,3 +1,3 @@
 IMPACT calc.area: 2 sites, 2 files, 0 test rules
-DEF calc:1 rule area(n Int) Int
-REF entry:5 call in rule run
+DEF calc.hua:1 rule area(n Int) Int
+REF main.hua:5 call in rule run

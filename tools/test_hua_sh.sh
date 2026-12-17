@@ -14,4 +14,48 @@ chk() { [ "$2" = "$3" ] || { echo "FAIL $1: got '$2' want '$3'"; fail=1; }; }
 [ ! -e "$T/none" ] || { echo "FAIL failed build published output"; fail=1; }
 left=$(ls "$T" | grep -v '^out.bin$'); [ -z "$left" ] || { echo "FAIL work dirs left: $left"; fail=1; }
 out=$("$H" run "$ROOT/compiler/tests/deep_recursion.hua" -- 50000 2>/dev/null | tail -n 1); chk "deep recursion through hua.sh run" "$out" 50000
+# (B7) hua test: failures and one summary line; -v adds a PASS line per example (the build line goes to stderr, only with -v)
+out=$("$H" test "$F" 2>&1); chk "quiet test: one line" "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" 1
+chk "quiet test: the summary" "$out" "9 examples: 9 passed, 0 failed"
+"$H" test "$F" -v >"$T/v.out" 2>"$T/v.err"; chk "test -v exit" $? 0
+chk "test -v: PASS lines" "$(grep -c '^PASS ' "$T/v.out")" 9
+chk "test -v: build line on stderr only" "$(grep -c '^compiled ' "$T/v.err")$(grep -c '^compiled ' "$T/v.out")" 10
+printf 'rule f() Int\n    1\nend\n\n>> f() == 1\n>> f() == 2\n' >"$T/bad.hua"
+"$H" test "$T/bad.hua" >"$T/b.out" 2>&1; chk "failing test exit" $? 1
+chk "failing test: FAIL line and summary only" "$(cat "$T/b.out" | wc -l | tr -d ' ')$(grep -c '^FAIL ' "$T/b.out")$(grep -c '^PASS ' "$T/b.out")" 210
+# (B4) hua run: stdout is the program's output only; the build line is on stderr and only with -v
+"$H" run "$F" >"$T/r.out" 2>"$T/r.err"; chk "run exit" $? 0
+chk "run stdout has no build line" "$(grep -c '^compiled ' "$T/r.out")" 0
+chk "run stderr is quiet" "$(wc -c <"$T/r.err" | tr -d ' ')" 0
+chk "run stdout first line" "$(sed -n 1p "$T/r.out")" "mug: 3.0"
+"$H" run "$F" -v >"$T/r.out" 2>"$T/r.err"; chk "run -v stdout has no build line" "$(grep -c '^compiled ' "$T/r.out")" 0
+chk "run -v: build line on stderr" "$(grep -c '^compiled ' "$T/r.err")" 1
+# (B3) exit codes: 0 ok, 1 failed or refused, 2 usage, 3 ambiguous / unknown symbol / incomplete; run passes the program's code
+printf 'rule main(sys)\n    sys.exit(7)\nend\n' >"$T/exit7.hua"; "$H" run "$T/exit7.hua" >/dev/null 2>&1; chk "run passes the program's exit code" $? 7
+"$H" run "$T/no_such.hua" >/dev/null 2>&1; chk "run of a missing file" $? 1
+"$H" check "$T/no_such.hua" >/dev/null 2>&1; chk "check of a missing file" $? 1
+"$H" build "$ROOT/compiler/tests/miscompile-tests/unknown_methods.hua" -o "$T/none" >/dev/null 2>&1; chk "build of a rejected file" $? 1
+"$H" test >/dev/null 2>&1; chk "test with no file (usage)" $? 2
+"$H" run >/dev/null 2>&1; chk "run with no file (usage)" $? 2
+"$H" impact >/dev/null 2>&1; chk "impact usage" $? 2
+"$H" fm --nope >/dev/null 2>&1; chk "fm unknown flag" $? 2
+"$H" fm --topic nosuch >/dev/null 2>&1; chk "fm unknown topic" $? 1
+"$H" impact "$F" no_such_name >/dev/null 2>&1; chk "impact unknown symbol" $? 3
+mkdir "$T/imp"; cp "$F" "$T/imp/hb.hua"; "$H" impact "$T/imp/hb.hua" line_total >/dev/null 2>&1; chk "impact known symbol" $? 0
+# -v / --verbose in any position (before or after the file name, before or after --fuzz); a flag in the wrong place was once rejected as a file name
+for pos in "-v $F" "--verbose $F" "$F --verbose"; do
+  "$H" test $pos >"$T/p.out" 2>"$T/p.err"; chk "test [$pos] exit" $? 0
+  chk "test [$pos]: PASS lines" "$(grep -c '^PASS ' "$T/p.out")" 9
+done
+"$H" test -v "$F" -o "$T/ignored" >/dev/null 2>&1; chk "test -v file -o x" $? 0
+"$H" test --fuzz "$F" >"$T/f0.out" 2>&1; chk "test --fuzz exit" $? 0
+for pos in "--fuzz $F -v" "--fuzz -v $F" "-v --fuzz $F" "$F --fuzz -v" "$F -v --fuzz" "-v $F --fuzz"; do
+  "$H" test $pos >"$T/f1.out" 2>&1; chk "test [$pos] exit" $? 0
+  grep -Eq 'FAIL|no such file|usage' "$T/f1.out" && { echo "FAIL test [$pos]: $(head -n 3 "$T/f1.out")"; fail=1; }
+done
+"$H" run -v "$F" >"$T/r.out" 2>"$T/r.err"; chk "run -v file exit" $? 0
+chk "run -v file: build line on stderr only" "$(grep -c '^compiled ' "$T/r.err")$(grep -c '^compiled ' "$T/r.out")" 10
+chk "run -v file: stdout first line" "$(sed -n 1p "$T/r.out")" "mug: 3.0"
+"$H" run "$F" -v -- 1 >"$T/r.out" 2>"$T/r.err"; chk "run file -v -- args exit" $? 0
+chk "run file -v -- args: build line on stderr" "$(grep -c '^compiled ' "$T/r.err")" 1
 rm -rf "$T"; [ $fail -eq 0 ] && echo "test_hua_sh: ok"; exit $fail

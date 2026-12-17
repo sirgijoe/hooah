@@ -1,17 +1,30 @@
 #!/bin/sh
-# Linux/macOS launcher, same commands as hua.cmd:  ./hua.sh <check|build|test|run> file.hua [-o out] [-- args]
+# Linux/macOS launcher, same commands as hua.cmd:  ./hua.sh <check|build|test|run> file.hua [-v] [-o out] [-- args]
+# Exit codes (all hua commands): 0 ok, 1 failed or refused, 2 usage error, 3 ambiguous / unknown symbol / incomplete result; `run` exits with the program's own code.
+# `test` prints failures and one summary line, `-v` (or HUA_VERBOSE=1) adds a PASS line per example; `run` prints only the program's output, `-v` shows the build line on stderr.
 # Run ./bootstrap.sh once first. ui opens real windows on Windows, on Linux (X11 or XWayland, libX11 loaded at run time) and on macOS (Cocoa, loaded at run time); with no window system u.open answers false and says why on stderr.
 # Each invocation works in its own temporary directory (removed on exit), so concurrent runs never share files.
 ROOT=$(cd "$(dirname "$0")" && pwd)
 HUA="$ROOT/bin/hua"; RT="$ROOT/compiler/runtime"; HUA_TOOLS="$ROOT/tools"
-USAGE="usage: $0 <check|build|test|run> file.hua [-o out] [--allow-slow (test --fuzz, patch)] [-- args]   or   $0 pin|trust <plugin folder>   or   $0 toolchain [status|path]"
+USAGE="usage: $0 <check|build|test|run> file.hua [-v] [-o out] [--allow-slow (test --fuzz, patch)] [patch: --strict --no-fuzz] [-- args]   or   $0 pin|trust <plugin folder>   or   $0 toolchain [status|path]"
 [ $# -ge 1 ] || { echo "$USAGE" >&2; exit 2; }
 # --allow-slow (any position, before any `--`): fuzz step-limit hits from slow recursion (naive fib) become WARN, loops still FAIL (HUA_FUZZ_ALLOW_SLOW=1)
-_n=$#; _i=0; _dd=0
+# -v / --verbose (every command but patch; any position before the program's own arguments and before any `--`, so before or after the file name, -o or --fuzz): same as HUA_VERBOSE=1
+_n=$#; _i=0; _dd=0; _c1=$1; _ent=0; _skip=0; _stop=0
 while [ "$_i" -lt "$_n" ]; do
   _a=$1; shift; _i=$((_i + 1))
   if [ "$_dd" -eq 0 ] && [ "$_a" = "--allow-slow" ]; then HUA_FUZZ_ALLOW_SLOW=1; export HUA_FUZZ_ALLOW_SLOW
-  else { [ "$_a" = "--" ] && _dd=1; set -- "$@" "$_a"; }; fi
+  elif [ "$_dd" -eq 0 ] && [ "$_i" -gt 1 ] && [ "$_stop" -eq 0 ] && [ "$_skip" -eq 0 ] && [ "$_c1" != "patch" ] && { [ "$_a" = "-v" ] || [ "$_a" = "--verbose" ]; }; then HUA_VERBOSE=1
+  else
+    if [ "$_dd" -eq 0 ] && [ "$_i" -gt 1 ]; then
+      if [ "$_skip" -eq 1 ]; then _skip=0
+      elif [ "$_a" = "-o" ]; then _skip=1
+      elif [ "$_a" = "--fuzz" ] || [ "${_a#-}" != "$_a" ]; then :
+      elif [ "$_ent" -eq 0 ]; then _ent=1
+      else _stop=1; fi
+    fi
+    { [ "$_a" = "--" ] && _dd=1; set -- "$@" "$_a"; }
+  fi
 done
 CMD=$1
 # C compiler: HUA_CC if set, else the bundled zig cc (fetched by `hua toolchain`), else an installed cc/gcc/clang. See tools/cc.sh.
@@ -22,9 +35,13 @@ case "$CMD" in
   check|build|test|run|pin|trust|patch) ;;
   *) echo "hua.sh: unknown command '$CMD'" >&2; echo "$USAGE" >&2; exit 2 ;;
 esac
+if [ "$CMD" = "patch" ]; then HUA_TEST_VERBOSE=1; export HUA_TEST_VERBOSE; fi   # patch output keeps its PASS lines
 [ $# -ge 2 ] || { echo "$USAGE" >&2; exit 2; }
 [ -x "$HUA" ] || { echo "Missing bin/hua. Run ./bootstrap.sh first." >&2; exit 1; }
 if [ "$CMD" = "patch" ]; then
+  # fuzz faults found while patching are WARN (the rule may leave an index or a division to its caller); --strict makes them FAIL, a loop that never ends always FAILs
+  HUA_FUZZ_SOFT=1; export HUA_FUZZ_SOFT
+  for a in "$@"; do [ "$a" = "--strict" ] && unset HUA_FUZZ_SOFT; done
   for a in "$@"; do [ "$a" = "--no-test" ] && exec "$HUA" "$@"; done
 fi
 if [ "$CMD" = "pin" ] || [ "$CMD" = "trust" ]; then [ -d "$2" ] || { echo "hua.sh: no such plugin folder: $2" >&2; exit 1; }; exec "$HUA" "$CMD" "$2"; fi
@@ -85,11 +102,14 @@ if [ "$CMD" = "patch" ]; then
   fi
   set --
 else
-OUT=""
+OUT=""; VERBOSE=${HUA_VERBOSE:-0}
+while [ "$1" = "-v" ] || [ "$1" = "--verbose" ]; do VERBOSE=1; shift; done
 if [ "$1" = "-o" ]; then
   [ $# -ge 2 ] || { echo "hua.sh: -o needs a file name" >&2; exit 2; }
   OUT=$2; shift 2
 fi
+while [ "$1" = "-v" ] || [ "$1" = "--verbose" ]; do VERBOSE=1; shift; done
+if [ "$CMD" = "test" ] && [ "$VERBOSE" != 0 ] && [ -n "$VERBOSE" ]; then HUA_TEST_VERBOSE=1; export HUA_TEST_VERBOSE; fi
 [ "$1" = "--" ] && shift
 [ -f "$ENTRY" ] || { echo "hua.sh: no such file: $ENTRY" >&2; exit 1; }
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/hua.XXXXXX") || { echo "hua.sh: cannot create a work directory" >&2; exit 1; }
@@ -99,7 +119,12 @@ STEM=$(basename "$ENTRY" .hua)
 MODE=build; { [ "$CMD" = "test" ] || [ "$CMD" = "check" ]; } && MODE=test
 if [ "$CMD" = "test" ] && [ "$PRE_FUZZ" -eq 1 ]; then MODE=fuzz; fi
 if [ "$CMD" = "test" ] && [ "$1" = "--fuzz" ]; then MODE=fuzz; shift; fi
-"$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" || exit $?
+if [ "$CMD" = "run" ] || [ "$CMD" = "test" ]; then   # the "compiled ..." line is build chatter: gone unless -v, then on stderr
+  if [ "$VERBOSE" != 0 ] && [ -n "$VERBOSE" ]; then "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" >&2 || exit $?
+  else "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" >/dev/null || exit $?; fi
+else
+  "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" || exit $?
+fi
 [ "$CMD" = "check" ] && { echo "OK: $ENTRY checked cleanly"; exit 0; }
 fi
 

@@ -1,6 +1,11 @@
 *.sh text eol=lf
 *.c text eol=lf
 *.h text eol=lf
+tools/fm_audit text eol=lf
+tools/gate text eol=lf
+*.golden text eol=lf
+*.expected text eol=lf
+docs/FM.md text eol=lf
 
 # GitHub language stats: Hooah (.hua) is not a recognized language yet, so keep the
 # C seed, the runtime and the helper scripts out of the bar instead of letting them

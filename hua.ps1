@@ -1,15 +1,19 @@
-# Windows launcher:  hua.cmd <check|build|test|run> file.hua [-OutExe out.exe] [-Gui] [-- args for the program]
+# Windows launcher:  hua.cmd <check|build|test|run> file.hua [-v] [-OutExe out.exe] [-Gui] [-- args for the program]
+# Exit codes (all hua commands): 0 ok, 1 failed or refused, 2 usage error, 3 ambiguous / unknown symbol / incomplete result; `run` exits with the program's own code.
+# `test` prints failures and one summary line, `-v` (or HUA_VERBOSE=1) adds a PASS line per example; `run` prints only the program's output, `-v` shows the build line on stderr. UNTESTED-WIN
 # Written on Linux, not run on Windows yet. Arguments are parsed by hand from $args (no param block), because the
 # PowerShell binder rejects a literal "--" as an ambiguous empty parameter.
 # Each run uses its own work directory (removed at the end) and the runtime object is compiled once per
 # key (hash of the runtime sources plus the compiler flags) in build\rt\<key>, so concurrent runs never share files.
 $ErrorActionPreference = "Stop"
-$usage = "usage: hua.cmd <check|build|test|run> file.hua [-OutExe out.exe] [-Gui] [--allow-slow (test --fuzz, patch)] [-- args]   or   hua.cmd pin|trust <plugin folder>   or   hua.cmd toolchain [status|path]"
+$usage = "usage: hua.cmd <check|build|test|run> file.hua [-v] [-OutExe out.exe] [-Gui] [--allow-slow (test --fuzz, patch)] [-- args]   or   hua.cmd pin|trust <plugin folder>   or   hua.cmd toolchain [status|path]"
 $all = @($args)
 # --allow-slow (any position, before any `--`): fuzz step-limit hits from slow recursion become WARN (HUA_FUZZ_ALLOW_SLOW=1); loops still FAIL
 $dd = [array]::IndexOf($all, "--"); $kept = @()
 for ($k = 0; $k -lt $all.Count; $k++) { if ([string]$all[$k] -eq "--allow-slow" -and ($dd -lt 0 -or $k -lt $dd)) { $env:HUA_FUZZ_ALLOW_SLOW = "1" } else { $kept += $all[$k] } }
 $all = @($kept)
+# patch: fuzz faults are WARN unless --strict (HUA_FUZZ_SOFT=1); a loop that never ends always FAILs
+if ($all.Count -ge 1 -and [string]$all[0] -eq "patch") { if ($all -contains "--strict") { Remove-Item Env:HUA_FUZZ_SOFT -ErrorAction SilentlyContinue } else { $env:HUA_FUZZ_SOFT = "1" } }
 # hua.cmd toolchain: fetch the bundled C compiler (zig cc) once; see tools\toolchain.ps1. UNTESTED-WIN.
 if ($all.Count -ge 1 -and [string]$all[0] -eq "toolchain") {
     $rest = if ($all.Count -gt 1) { @($all[1..($all.Count - 1)]) } else { @() }
@@ -17,7 +21,7 @@ if ($all.Count -ge 1 -and [string]$all[0] -eq "toolchain") {
     exit $LASTEXITCODE
 }
 # source tools: hua fmt, outline, impact, context, fm
-if ($all.Count -ge 2 -and @("fmt", "outline", "impact", "context", "fm") -contains [string]$all[0]) {
+if ($all.Count -ge 1 -and @("fmt", "outline", "impact", "context", "fm") -contains [string]$all[0]) {
     $HuaTool = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "bin\hua.exe"
     if (-not (Test-Path -LiteralPath $HuaTool)) { [Console]::Error.WriteLine("Missing $HuaTool. Run .\bootstrap.cmd first."); exit 1 }
     & $HuaTool @all
@@ -41,7 +45,14 @@ if ($Command -eq "pin" -or $Command -eq "trust") {   # hua pin <plugin folder>: 
     & $HuaPin $Command (Resolve-Path -LiteralPath $all[1]).Path
     exit $LASTEXITCODE
 }
-$OutExe = ""; $Gui = $false; $Fuzz = $false; $PassArgs = @()
+$OutExe = ""; $Gui = $false; $Fuzz = $false; $PassArgs = @(); $Verbose = [bool]($env:HUA_VERBOSE -and $env:HUA_VERBOSE -ne "0")
+if ($Command -ne "patch") {   # -v / --verbose before the file name (also between --fuzz and it): same as after it
+    $k = 1
+    while ($k -lt $all.Count -and ([string]$all[$k] -ceq "-v" -or [string]$all[$k] -eq "--verbose" -or ($Command -eq "test" -and [string]$all[$k] -eq "--fuzz"))) {
+        if ([string]$all[$k] -eq "--fuzz") { $k++ } else { $Verbose = $true; $all = @($all[0..($k - 1)] + $(if ($k + 1 -lt $all.Count) { $all[($k + 1)..($all.Count - 1)] } else { @() })) }
+    }
+    if ($all.Count -lt 2) { [Console]::Error.WriteLine($usage); exit 2 }
+}
 $IsPatchBatch = ($Command -eq "patch") -and ($all -contains "--batch")
 if ($Command -eq "test" -and [string]$all[1] -eq "--fuzz") {
     if ($all.Count -lt 3) { [Console]::Error.WriteLine($usage); exit 2 }
@@ -56,6 +67,7 @@ while ($i -lt $all.Count) {
     if ($a -eq "--") { if ($i + 1 -lt $all.Count) { $PassArgs = @($all[($i + 1)..($all.Count - 1)]) }; break }
     elseif ($a -ieq "-OutExe" -or $a -eq "-o") { if ($i + 1 -ge $all.Count) { [Console]::Error.WriteLine("hua: $a needs a file name"); exit 2 }; $OutExe = [string]$all[$i + 1]; $i += 2 }
     elseif ($a -ieq "-Gui") { $Gui = $true; $i++ }
+    elseif ($a -ceq "-v" -or $a -eq "--verbose") { $Verbose = $true; $i++ }
     elseif ($a -eq "--fuzz" -and $Command -eq "test") { $Fuzz = $true; $i++ }
     else { $PassArgs = @($all[$i..($all.Count - 1)]); break }   # no "--": everything left goes to the program
 }
@@ -72,6 +84,7 @@ if ($EntryHua -ne "") {
     $EntryAbs = ""
     $Stem = "batch"
 }
+if ($Command -eq "patch" -or ($Command -eq "test" -and $Verbose)) { $env:HUA_TEST_VERBOSE = "1" }   # patch output keeps its PASS lines
 $Mode = if ($Command -eq "test" -and $Fuzz) { "fuzz" } elseif ($Command -eq "test" -or $Command -eq "check") { "test" } else { "build" }
 $Work = Join-Path ([System.IO.Path]::GetTempPath()) ("hua." + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
@@ -100,7 +113,11 @@ try {
         $StageInfo = (& $HuaExe @pArgs | Out-String).Trim()
         if ($LASTEXITCODE -ne 0) { if ($StageInfo) { Write-Host $StageInfo }; $code = $LASTEXITCODE; break }
     } else {
-        & $HuaExe $Mode $EntryAbs $GenC
+        if ($Command -eq "run" -or $Command -eq "test") {   # the "compiled ..." line is build chatter: gone unless -v, then on stderr
+            if ($Verbose) { & $HuaExe $Mode $EntryAbs $GenC | ForEach-Object { [Console]::Error.WriteLine($_) } } else { & $HuaExe $Mode $EntryAbs $GenC | Out-Null }
+        } else {
+            & $HuaExe $Mode $EntryAbs $GenC
+        }
         if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
     }
     if ($Command -eq "check") { Write-Host "OK: $EntryHua checked cleanly"; $code = 0; break }
@@ -235,9 +252,16 @@ try {
         }
         $ClExe = $ClCmd.Source
         $MsvcBase = @("/nologo", "/W3", $OptMsvc, "/std:c11")
+        $QuietCl = ($Command -eq "run" -or $Command -eq "test" -or $Command -eq "patch")
         if ($NeedRt) {
-            & $ClExe @MsvcBase /c "/I$RtDir" "$RtDir\hua_rt.c" "/Fo:$RtTmp\hua_rt.obj"
-            if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
+            if ($QuietCl) {
+                $clOut = & $ClExe @MsvcBase /c "/I$RtDir" "$RtDir\hua_rt.c" "/Fo:$RtTmp\hua_rt.obj"
+                if ($LASTEXITCODE -ne 0) { $clOut | ForEach-Object { [Console]::Error.WriteLine($_) }; $code = $LASTEXITCODE; break }
+                if ($Verbose) { $clOut | ForEach-Object { [Console]::Error.WriteLine($_) } }
+            } else {
+                & $ClExe @MsvcBase /c "/I$RtDir" "$RtDir\hua_rt.c" "/Fo:$RtTmp\hua_rt.obj"
+                if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
+            }
         }
         $ObjForLink = if ($NeedRt) { "$RtTmp\hua_rt.obj" } else { $RtObj }
         foreach ($pc in $PlanCc) {
@@ -246,8 +270,14 @@ try {
             foreach ($d in $pc[2].Split(";")) { if ($d -and $d -ne "-") { $ca += "/I$d" } }
             foreach ($d in $pc[3].Split(";")) { if ($d -and $d -ne "-") { $ca += "/D$d" } }
             $tmpo = Join-Path $PlanTmp ([System.IO.Path]::GetFileName($pc[4]))
-            & $ClExe @ca $pc[0] "/Fo:$tmpo"
-            if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; $PlanFail = 1; break }
+            if ($QuietCl) {
+                $clOut = & $ClExe @ca $pc[0] "/Fo:$tmpo"
+                if ($LASTEXITCODE -ne 0) { $clOut | ForEach-Object { [Console]::Error.WriteLine($_) }; $code = $LASTEXITCODE; $PlanFail = 1; break }
+                if ($Verbose) { $clOut | ForEach-Object { [Console]::Error.WriteLine($_) } }
+            } else {
+                & $ClExe @ca $pc[0] "/Fo:$tmpo"
+                if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; $PlanFail = 1; break }
+            }
             try { Move-Item -LiteralPath $tmpo -Destination $pc[4] -Force -ErrorAction Stop } catch { }
         }
         if ($PlanFail) { break }
@@ -258,8 +288,14 @@ try {
         [System.IO.File]::WriteAllText($Rsp, "`"$GenC`" `"$ObjForLink`"$PlanObjArgs`r`n", (New-Object System.Text.UTF8Encoding($false)))
         $LinkArgs = @($MsvcBase + @("/I$RtDir", "@$Rsp", "/Fe:$Built", "/Fo:$Work\", "/link", "/STACK:268435456"))
         if ($IsGuiBuild) { $LinkArgs += @("/SUBSYSTEM:WINDOWS", "/ENTRY:mainCRTStartup") }
-        & $ClExe @LinkArgs
-        if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
+        if ($QuietCl) {
+            $clOut = & $ClExe @LinkArgs
+            if ($LASTEXITCODE -ne 0) { $clOut | ForEach-Object { [Console]::Error.WriteLine($_) }; $code = $LASTEXITCODE; break }
+            if ($Verbose) { $clOut | ForEach-Object { [Console]::Error.WriteLine($_) } }
+        } else {
+            & $ClExe @LinkArgs
+            if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
+        }
     }
     if ($NeedRt) {
         New-Item -ItemType Directory -Force -Path $RtCache | Out-Null

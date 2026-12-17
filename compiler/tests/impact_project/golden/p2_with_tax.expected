@@ -1,6 +1,6 @@
 IMPACT with_tax: 5 sites, 3 files, 1 test rules
-DEF store:10 rule with_tax(it Item) Int
-REF store:15 call in rule label
-REF report:10 call in rule sum_all
-REF tests/store_checks:3 test in rule one_item
-REF tests/store_checks:5 test in rule one_item
+DEF store.hua:10 rule with_tax(it Item) Int
+REF store.hua:15 call in rule label
+REF report.hua:10 call in rule sum_all
+REF tests/store_checks.hua:3 test in rule one_item
+REF tests/store_checks.hua:5 test in rule one_item

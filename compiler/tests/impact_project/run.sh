@@ -27,14 +27,14 @@ sites() { grep -c '^\(DEF\|REF\) ' "$1"; }
 # the answer does not depend on the working folder
 "$H" impact $I/p1/app.hua Shape >"$T/a.txt" 2>&1; (cd $I/p1 && "$H" impact app.hua Shape >"$T/b.txt" 2>&1); same "$T/a.txt" "$T/b.txt" "impact from another working folder"
 
-# 2 a name two modules declare, and the entry file does not, is ambiguous (exit 2); the entry file's own declaration wins
-rc=$(rc_of "$H" impact $I/p4/main.hua area); [ "$rc" = 2 ] && [ "$(sed -n 1p "$T/o.txt")" = "AMBIGUOUS area: calc.area, shapes.area, sub/shapes.area" ] || bad "impact of an ambiguous name: rc $rc, $(sed -n 1p "$T/o.txt")"
+# 2 a name two modules declare, and the entry file does not, is ambiguous (exit 3); the entry file's own declaration wins
+rc=$(rc_of "$H" impact $I/p4/main.hua area); [ "$rc" = 3 ] && [ "$(sed -n 1p "$T/o.txt")" = "AMBIGUOUS area: calc.area, shapes.area, sub/shapes.area" ] || bad "impact of an ambiguous name: rc $rc, $(sed -n 1p "$T/o.txt")"
 rc=$(rc_of "$H" impact $I/p4/shapes.hua area); [ "$rc" = 0 ] || bad "the entry file's own area should win, got exit $rc"
-rc=$(rc_of "$H" impact $I/p4/shapes.hua nothing_here); [ "$rc" = 0 ] && grep -q 'no definitions or references found' "$T/o.txt" || bad "an unknown name should say so and exit 0 (rc $rc)"
+rc=$(rc_of "$H" impact $I/p4/shapes.hua nothing_here); [ "$rc" = 3 ] && grep -q 'no definitions or references found' "$T/o.txt" || bad "an unknown name should say so and exit 3 (rc $rc)"
 
 # 3 a `>>` block belongs to the rule right below it (no blank line between); after a blank line it is top level
 printf 'rule f() Int\n    1\nend\n>> f() == 1\nrule g() Int\n    2\nend\n\n>> f() == 1\n\nrule h() Int\n    3\nend\n' >"$T/t.hua"
-"$H" impact "$T/t.hua" f >"$T/a.txt" 2>&1; printf 'IMPACT f: 3 sites, 1 files, 1 test rules\nDEF entry:1 rule f() Int\nREF entry:4 test in rule g\nREF entry:9 test\n' >"$T/b.txt"; same "$T/a.txt" "$T/b.txt" "impact f: a >> block counts for the rule below it"
+"$H" impact "$T/t.hua" f >"$T/a.txt" 2>&1; printf 'IMPACT f: 3 sites, 1 files, 1 test rules\nDEF t.hua:1 rule f() Int\nREF t.hua:4 test in rule g\nREF t.hua:9 test\n' >"$T/b.txt"; same "$T/a.txt" "$T/b.txt" "impact f: a >> block counts for the rule below it"
 
 # 4 comments and strings are not sites; an f-string hole is; a local, a parameter, a field and a `when` binder hide the name inside their rule
 cat >"$T/s.hua" <<'EOT'
@@ -72,7 +72,7 @@ rule real() Int
     area(4)
 end
 EOT
-"$H" impact "$T/s.hua" area >"$T/a.txt" 2>&1; printf 'IMPACT area: 3 sites, 1 files, 0 test rules\nDEF entry:5 rule area(n Int) Int\nREF entry:12 call in rule shown\nREF entry:32 call in rule real\n' >"$T/b.txt"; same "$T/a.txt" "$T/b.txt" "comments, strings, shadowing"
+"$H" impact "$T/s.hua" area >"$T/a.txt" 2>&1; printf 'IMPACT area: 3 sites, 1 files, 0 test rules\nDEF s.hua:5 rule area(n Int) Int\nREF s.hua:12 call in rule shown\nREF s.hua:32 call in rule real\n' >"$T/b.txt"; same "$T/a.txt" "$T/b.txt" "comments, strings, shadowing"
 
 # 5 the folder tree is the project: dot folders and build are skipped; links to folders are not followed (no loop/loop/ paths, no repeated sites)
 mkdir "$T/tree"; cp -R $I/p1/. "$T/tree/"; mkdir "$T/tree/.hidden" "$T/tree/build"; cp $I/p1/tests/deep.hua "$T/tree/.hidden/h.hua"; cp $I/p1/tests/deep.hua "$T/tree/build/b.hua"
@@ -94,7 +94,7 @@ while [ $n -le 40 ]; do yes '// padding padding padding padding padding padding 
 
 # 7 context: callers come from the whole project, tests included; a type lists its references
 "$H" context $I/p3/lib.hua parse --no-core >"$T/a.txt" 2>&1; sed -n '/^=== callers ===$/,/^$/p' "$T/a.txt" >"$T/cb.txt"
-grep -q 'rule run(t Text, d Int) Text  // main:4' "$T/cb.txt" && grep -q 'rule deep_arrays() Bool  // tests/hostile:3' "$T/cb.txt" || bad "context callers of p3 parse: $(tr '\n' '|' <"$T/cb.txt")"
+grep -q 'rule run(t Text, d Int) Text  // main.hua:4' "$T/cb.txt" && grep -q 'rule deep_arrays() Bool  // tests/hostile.hua:3' "$T/cb.txt" || bad "context callers of p3 parse: $(tr '\n' '|' <"$T/cb.txt")"
 grep -q 'other' "$T/cb.txt" && bad "context callers of p3 parse names the other module's parse"
 "$H" context $I/p4/shapes.hua area --no-core >"$T/a.txt" 2>&1; sed -n '/^=== callers ===$/,/^$/p' "$T/a.txt" | grep -c '  // ' | { read k; [ "$k" -eq 2 ] || bad "context callers of p4 area should be real_use and run, got $k"; }
 "$H" context $I/p1/shapes.hua Shape --type --no-core >"$T/a.txt" 2>&1; sed -n '/^=== references ===$/,$p' "$T/a.txt" | sed 1d | sed 's/^\(DEF\|REF\) entry:/\1 shapes:/' >"$T/refs.txt"
@@ -130,7 +130,7 @@ rule g(area Int) Int
     area + 3
 end
 EOT
-"$H" impact "$T/h/h1.hua" area >"$T/a.txt" 2>&1; printf 'IMPACT area: 4 sites, 1 files, 1 test rules\nDEF entry:1 rule area(n Int) Int\nREF entry:6 call in rule early\nREF entry:14 call in rule early_when\nREF entry:22 test in rule g\n' >"$T/b.txt"; same "$T/a.txt" "$T/b.txt" "scope: uses above a declaration are sites"
+"$H" impact "$T/h/h1.hua" area >"$T/a.txt" 2>&1; printf 'IMPACT area: 4 sites, 1 files, 1 test rules\nDEF h1.hua:1 rule area(n Int) Int\nREF h1.hua:6 call in rule early\nREF h1.hua:14 call in rule early_when\nREF h1.hua:22 test in rule g\n' >"$T/b.txt"; same "$T/a.txt" "$T/b.txt" "scope: uses above a declaration are sites"
 
 # 9 `context` finds the callers in other files whatever mix of absolute, relative and ./ paths names the focus file and --entry
 mkdir -p "$T/m/a"; printf 'rule area(n Int) Int\n    n\nend\n' >"$T/m/a/shapes.hua"; printf 'use shapes\n\nrule main(sys)\n    sys.print(Text(shapes.area(1)))\nend\n' >"$T/m/a/app.hua"
@@ -165,7 +165,81 @@ n=0; while [ $n -lt 8 ]; do printf 'rule broken(\n' >"$T/c/proj/bad$n.hua"; n=$(
 
 # 11 an f-string inside an f-string hole is read too
 mkdir "$T/nn"; printf 'rule area(n Int) Int\n    n\nend\n\nrule nest() Text\n    f"{f"{area(3)}"}"\nend\n' >"$T/nn/n.hua"
-"$H" impact "$T/nn/n.hua" area >"$T/a.txt" 2>&1; printf 'IMPACT area: 2 sites, 1 files, 0 test rules\nDEF entry:1 rule area(n Int) Int\nREF entry:6 call in rule nest\n' >"$T/b.txt"; same "$T/a.txt" "$T/b.txt" "nested f-string"
+"$H" impact "$T/nn/n.hua" area >"$T/a.txt" 2>&1; printf 'IMPACT area: 2 sites, 1 files, 0 test rules\nDEF n.hua:1 rule area(n Int) Int\nREF n.hua:6 call in rule nest\n' >"$T/b.txt"; same "$T/a.txt" "$T/b.txt" "nested f-string"
+
+# 12 (B1) a skipped or cut file makes the answer INCOMPLETE: first line, exit 3, also when the answer would be "not found" and for `context`
+mkdir "$T/inc"; printf 'rule first() Int\n    1\nend\n' >"$T/inc/app.hua"
+{ printf 'rule check_bundle() Int\n    2\nend\n'; yes '// padding padding padding padding' | head -c 300000; } >"$T/inc/checker.hua"
+rc=$(rc_of "$H" impact "$T/inc/app.hua" check_bundle)
+[ "$rc" = 3 ] && [ "$(sed -n 1p "$T/o.txt")" = "INCOMPLETE: 1 file(s) skipped (checker.hua)" ] || bad "impact of a name in a skipped file: rc $rc, first line: $(sed -n 1p "$T/o.txt")"
+rc=$(rc_of "$H" impact "$T/inc/app.hua" first)
+[ "$rc" = 3 ] && [ "$(sed -n 1p "$T/o.txt")" = "INCOMPLETE: 1 file(s) skipped (checker.hua)" ] && grep -q '^DEF app.hua:1 rule first' "$T/o.txt" || bad "impact with a found name and a skipped file: rc $rc, first line: $(sed -n 1p "$T/o.txt")"
+rc=$(rc_of "$H" context "$T/inc/app.hua" first --no-core)
+[ "$rc" = 3 ] && [ "$(sed -n 1p "$T/o.txt")" = "INCOMPLETE: 1 file(s) skipped (checker.hua)" ] && grep -q '^=== rule first' "$T/o.txt" || bad "context with a skipped file: rc $rc, first line: $(sed -n 1p "$T/o.txt")"
+printf 'rule broken(\n' >"$T/inc/b1.hua"; printf 'rule broken(\n' >"$T/inc/b2.hua"; rm "$T/inc/checker.hua"
+rc=$(rc_of "$H" impact "$T/inc/app.hua" first)
+[ "$rc" = 3 ] && [ "$(sed -n 1p "$T/o.txt")" = "INCOMPLETE: 2 file(s) skipped (b1.hua, b2.hua)" ] || bad "impact with two files that do not parse: rc $rc, first line: $(sed -n 1p "$T/o.txt")"
+rc=$(rc_of "$H" impact "$T/many/a.hua" first); [ "$rc" = 3 ] && [ "$(sed -n 1p "$T/o.txt" | cut -c1-12)" = "INCOMPLETE: " ] || bad "impact on a project cut at 600 files: rc $rc, first line: $(sed -n 1p "$T/o.txt")"
+rc=$(rc_of "$H" impact $I/p3/lib.hua parse); [ "$rc" = 0 ] && ! grep -q INCOMPLETE "$T/o.txt" || bad "a complete project must not say INCOMPLETE (rc $rc)"
+
+# 13 (B3) one exit code table: 0 ok, 1 failed or refused, 2 usage, 3 ambiguous, unknown symbol or incomplete
+rc=$(rc_of "$H" impact); [ "$rc" = 2 ] || bad "impact with no arguments should exit 2, got $rc"
+rc=$(rc_of "$H" impact x.hua); [ "$rc" = 2 ] || bad "impact with one argument should exit 2, got $rc"
+rc=$(rc_of "$H" impact "$T/no_such_file.hua" area); [ "$rc" = 1 ] || bad "impact on a file that is not there should exit 1, got $rc"
+rc=$(rc_of "$H" context); [ "$rc" = 2 ] || bad "context with no arguments should exit 2, got $rc"
+rc=$(rc_of "$H" context $I/p3/lib.hua); [ "$rc" = 2 ] || bad "context without a rule name should exit 2, got $rc"
+rc=$(rc_of "$H" context $I/p3/lib.hua parse --nope); [ "$rc" = 2 ] || bad "context with an unknown flag should exit 2, got $rc"
+rc=$(rc_of "$H" context "$T/no_such_file.hua" area); [ "$rc" = 1 ] || bad "context on a file that is not there should exit 1, got $rc"
+rc=$(rc_of "$H" context $I/p3/lib.hua no_such_rule --no-core); [ "$rc" = 1 ] || bad "context of a rule that is not there should exit 1, got $rc"
+rc=$(rc_of "$H" outline); [ "$rc" = 2 ] || bad "outline with no arguments should exit 2, got $rc"
+rc=$(rc_of "$H" outline --nope $I/p3/lib.hua); [ "$rc" = 2 ] || bad "outline with an unknown flag should exit 2, got $rc"
+rc=$(rc_of "$H" outline "$T/no_such_file.hua"); [ "$rc" = 1 ] || bad "outline of a file that is not there should exit 1, got $rc"
+rc=$(rc_of "$H" outline $I/p3/lib.hua); [ "$rc" = 0 ] || bad "outline should exit 0, got $rc"
+rc=$(rc_of "$H" fm); [ "$rc" = 2 ] || bad "fm with no arguments should exit 2, got $rc"
+rc=$(rc_of "$H" fm --nope); [ "$rc" = 2 ] || bad "fm with an unknown flag should exit 2, got $rc"
+rc=$(rc_of "$H" fm "$T/no_such_file.hua"); [ "$rc" = 1 ] || bad "fm of a file that is not there should exit 1, got $rc"
+
+# 14 (B9) context shows the tests written below the rule (and above), at most 12 lines
+cat >"$T/ct.hua" <<'EOT'
+>> area(0) == 0
+rule area(n Int) Int
+    n * 2
+end
+
+rule other() Int
+    area(1)
+end
+
+>> area(2) == 4
+>> other() == 2
+>> area(3) == 6
+EOT
+"$H" context "$T/ct.hua" area --no-core >"$T/a.txt" 2>&1
+sed -n '/^=== tests ===$/,/^$/p' "$T/a.txt" >"$T/tt.txt"
+grep -q '>> area(0) == 0' "$T/tt.txt" && grep -q '>> area(2) == 4  // line 10' "$T/tt.txt" && grep -q '>> area(3) == 6  // line 12' "$T/tt.txt" || bad "context tests section lacks a test of the rule: $(tr '\n' '|' <"$T/tt.txt")"
+grep -q 'other()' "$T/tt.txt" && bad "context tests section lists a test of another rule"
+{ printf 'rule area(n Int) Int\n    n\nend\n\n'; n=1; while [ $n -le 15 ]; do printf '>> area(%s) == %s\n' $n $n; n=$((n + 1)); done; } >"$T/ct2.hua"
+"$H" context "$T/ct2.hua" area --no-core >"$T/a.txt" 2>&1; sed -n '/^=== tests ===$/,/^$/p' "$T/a.txt" >"$T/tt.txt"
+[ "$(grep -c '^>> ' "$T/tt.txt")" = 12 ] && grep -q '^(+3 more)$' "$T/tt.txt" || bad "context tests section should hold 12 lines and (+3 more): $(tr '\n' '|' <"$T/tt.txt")"
+"$H" context $I/p3/lib.hua parse --no-core 2>&1 | grep -q '^=== tests ===$' && bad "a rule with no tests should print no tests section"
+
+# 15 (B10) context --project: the whole project in one answer; raw source when under 4 KB, else the outline
+mkdir "$T/sp"; printf 'use helper\n\n// MARKER-ENTRY\nrule main(sys)\n    sys.print(Text(helper.twice(2)))\nend\n' >"$T/sp/app.hua"
+printf '// MARKER-HELPER\nrule twice(n Int) Int\n    n * 2\nend\n' >"$T/sp/helper.hua"
+rc=$(rc_of "$H" context --project "$T/sp/app.hua")
+[ "$rc" = 0 ] && grep -q 'MARKER-ENTRY' "$T/o.txt" && grep -q 'MARKER-HELPER' "$T/o.txt" && grep -q '^=== helper.hua ===$' "$T/o.txt" && ! grep -q '// line ' "$T/o.txt" || bad "context --project on a small project should print the raw source: rc $rc, $(head -n 3 "$T/o.txt" | tr '\n' '|')"
+n=0; while [ $n -lt 120 ]; do printf '// MARKER-PAD padding padding padding padding\nrule pad%s() Int\n    %s\nend\n' $n $n; n=$((n + 1)); done >>"$T/sp/helper.hua"
+rc=$(rc_of "$H" context --project "$T/sp/app.hua")
+[ "$rc" = 0 ] && ! grep -q 'MARKER-' "$T/o.txt" && grep -q '^rule twice(n Int) Int  // line 2$' "$T/o.txt" && grep -q '^=== helper ===$' "$T/o.txt" || bad "context --project on a big project should print the outline: rc $rc, $(head -n 4 "$T/o.txt" | tr '\n' '|')"
+rc=$(rc_of "$H" context --project); [ "$rc" = 2 ] || bad "context --project without a file should exit 2, got $rc"
+
+# 16 (B11) a record field is not tracked: say so, exit 3
+rc=$(rc_of "$H" impact $I/p4/shapes.hua area)
+mkdir "$T/fld"; printf 'data Item\n    name Text\n    qty Int\nend\n\nrule total(it Item) Int\n    it.qty\nend\n' >"$T/fld/cli.hua"
+rc=$(rc_of "$H" impact "$T/fld/cli.hua" qty)
+[ "$rc" = 3 ] && [ "$(sed -n 1p "$T/o.txt")" = 'NOT TRACKED: qty is a field of Item; field uses are not tracked' ] || bad "impact of a record field: rc $rc, $(sed -n 1p "$T/o.txt")"
+rc=$(rc_of "$H" impact "$T/fld/cli.hua" Item); [ "$rc" = 0 ] || bad "impact of a type should still exit 0, got $rc"
+rc=$(rc_of "$H" impact "$T/fld/cli.hua" nothing_here); [ "$rc" = 3 ] && grep -q 'no definitions or references found' "$T/o.txt" && ! grep -q 'NOT TRACKED' "$T/o.txt" || bad "impact of an unknown name keeps its own message: rc $rc"
 
 [ $fail -eq 0 ] && echo "impact_project: ok"
 exit $fail

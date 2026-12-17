@@ -573,14 +573,47 @@ rule _fm_chunks_only(fm Text, need [Text]) Text
                 res.add(c.section)
                 last_sec = c.section
             end
-            res.add(_brief_sigs(c.name, c.text))
+            res.add(_chunk_brief(c))
         end
     end
     res.join("\n")
 end
 
+// The place a module is written on a `// where:line` note: the file path under the entry's folder (`entry` is the entry file itself).
+rule _where(mod_name Text, entry_label Text) Text
+    if mod_name == "entry"
+        return entry_label
+    end
+    f"{mod_name}.hua"
+end
+
+>> _where("entry", "app.hua") == "app.hua"
+>> _where("sub/x", "app.hua") == "sub/x.hua"
+
+// The `>>` lines of the module that name the rule, wherever they stand (the ones attached above it too), with their line numbers; at most 12 lines.
+rule _test_lines(src Text, rule_name Text, span_start Int, span_end Int) [Text]
+    res = [Text]()
+    lines = src.lines
+    each i from 0..lines.len
+        t = lines[i].trim
+        if not t.starts_with(">>")
+            continue
+        end
+        ln = i + 1
+        if (ln >= span_start and ln <= span_end) or _ty_mentions(t[2..].trim, rule_name)
+            res.add(f"{t}  // line {ln}")
+        end
+    end
+    if res.len > 12
+        more = res.len - 12
+        res = res[0..12]
+        res.add(f"(+{more} more)")
+    end
+    res
+end
+
 // `callers` and `refs` come from the project-wide search of impact.hua: the lines of `=== callers ===` and, for a type, of `=== references ===`.
-rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms Text, target_mod Text, target Text, is_type Bool, no_core Bool, callers [Text], refs [Text]) Text fails Text
+rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms Text, target_mod Text, target Text, is_type Bool, no_core Bool, callers [Text], refs [Text], entry_label Text) Text fails Text
     tmod = target_mod
     if tmod == ""
         tmod = "entry"
@@ -686,7 +719,7 @@ rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms T
                 end
             end
             if hit
-                dlines = [f"data {pfx}{d.name}  // {lm.name}:{d.line}"]
+                dlines = [f"data {pfx}{d.name}  // {_where(lm.name, entry_label)}:{d.line}"]
                 each df from d.fields
                     dlines.add(f"    {df.name} {df.ty}")
                 end
@@ -723,16 +756,16 @@ rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms T
                         vs.add(v.name)
                     end
                 end
-                type_lines.add(f"choice {pfx}{c.name}: {vs.join(" | ")}  // {lm.name}:{c.line}")
+                type_lines.add(f"choice {pfx}{c.name}: {vs.join(" | ")}  // {_where(lm.name, entry_label)}:{c.line}")
             end
         end
         each k from lm.prog.consts
             if k.name in idents or f"{pfx}{k.name}" in idents
                 if lm.name == tmod and k.line >= 1 and k.line <= entry_lines.len
                     kline = entry_lines[k.line - 1].trim
-                    type_lines.add(f"const {kline}  // {lm.name}:{k.line}")
+                    type_lines.add(f"const {kline}  // {_where(lm.name, entry_label)}:{k.line}")
                 else
-                    type_lines.add(f"const {pfx}{k.name}  // {lm.name}:{k.line}")
+                    type_lines.add(f"const {pfx}{k.name}  // {_where(lm.name, entry_label)}:{k.line}")
                 end
             end
         end
@@ -746,9 +779,9 @@ rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms T
                     doc = _doc_comment(entry_lines, cr.line)
                 end
                 if doc != ""
-                    callee_lines.add(f"{_rule_sig(cr)}  // {lm.name}:{cr.line} {doc}")
+                    callee_lines.add(f"{_rule_sig(cr)}  // {_where(lm.name, entry_label)}:{cr.line} {doc}")
                 else
-                    callee_lines.add(f"{_rule_sig(cr)}  // {lm.name}:{cr.line}")
+                    callee_lines.add(f"{_rule_sig(cr)}  // {_where(lm.name, entry_label)}:{cr.line}")
                 end
             end
         end
@@ -773,6 +806,15 @@ rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms T
         out.add("=== callers ===")
         each cl from callers
             out.add(cl)
+        end
+    end
+
+    tests = _test_lines(entry_src, target, sp.start_line, sp.end_line)
+    if tests.len > 0
+        out.add("")
+        out.add("=== tests ===")
+        each tl from tests
+            out.add(tl)
         end
     end
 
@@ -1014,9 +1056,153 @@ rule patch_source(file_src Text, target_name Text, new_src Text, is_add Bool) Pa
 end
 
 rule patch_source_opts(file_src Text, target_name Text, new_src Text, is_add Bool, allow_fewer_tests Bool) PatchResult fails Text
+    patch_source_ex(file_src, target_name, new_src, is_add, allow_fewer_tests, false)
+end
+
+// Does this `>>` line test `name`? A short `>> (args) == x` line has no name, so it only counts when it sits right above the rule (see _rule_tests).
+rule _names_rule_test(line Text, name Text) Bool
+    t = line.trim
+    if not t.starts_with(">>")
+        return false
+    end
+    body = t[2..].trim
+    if body.starts_with("(")
+        return false
+    end
+    _ty_mentions(body, name)
+end
+
+// The 0-based indexes of every `>>` line of the module that tests rule `name`: the lines that name it anywhere, plus the `>>` lines right above the rule.
+rule _rule_tests(lines [Text], rule_line Int, name Text) [Int]
+    res = [Int]()
+    each i from 0..lines.len
+        if _names_rule_test(lines[i], name)
+            res.add(i)
+        end
+    end
+    k = rule_line - 2
+    while k >= 0 and lines[k].trim.starts_with(">>")
+        if not (k in res)
+            res.add(k)
+        end
+        k -= 1
+    end
+    res.sorted
+end
+
+// `tests:<rule>`: replace every `>>` line that tests the rule (anywhere in the module) with the `>>` lines of `clean_new`, or with nothing for `--remove`.
+rule _patch_tests(clean_src Text, has_crlf Bool, name Text, clean_new Text, is_remove Bool, allow_fewer_tests Bool) PatchResult fails Text
+    prog = parser.parse(clean_src)
+    if prog.errors.len > 0
+        return Fail(f"cannot parse target file: {prog.errors[0]}")
+    end
+    rule_line = 0
+    each r from prog.rules
+        if r.name == name
+            rule_line = r.line
+            break
+        end
+    end
+    if rule_line == 0
+        return Fail(f"rule `{name}` not found (`tests:{name}` needs the rule to exist in this file)")
+    end
+    new_tests = [Text]()
+    if not is_remove
+        each nl from clean_new.lines
+            t = nl.trim
+            if t.starts_with(">>")
+                new_tests.add(t)
+            else if t != "" and not t.starts_with("//")
+                return Fail(f"`tests:{name}` takes only `>>` lines, found `{t}` (use the plain target `{name}` to change the rule itself)")
+            end
+        end
+        if new_tests.len == 0
+            return Fail(f"`tests:{name}` body has no `>>` lines (pass --remove to delete the tests of `{name}`)")
+        end
+    end
+    lines = clean_src.lines
+    old_idx = _rule_tests(lines, rule_line, name)
+    insert_at = rule_line - 1
+    if old_idx.len > 0
+        insert_at = old_idx[0]
+    else
+        while insert_at > 0 and lines[insert_at - 1].trim.starts_with("//")
+            insert_at -= 1
+        end
+    end
+    buf = [Text]()
+    placed = false
+    each i from 0..lines.len
+        if i == insert_at and not placed
+            each nt from new_tests
+                buf.add(nt)
+            end
+            placed = true
+        end
+        if not (i in old_idx)
+            buf.add(lines[i])
+        end
+    end
+    joined = buf.join("\n") + "\n"
+    np = parser.parse(joined)
+    if np.errors.len == 0 and not is_remove and not allow_fewer_tests and np.tests.len < prog.tests.len
+        return Fail(f"patch would reduce test count from {prog.tests.len} to {np.tests.len} (keep the existing `>>` lines in the body, or pass --allow-fewer-tests)")
+    end
+    formatted = format(joined).or(joined)
+    out_src = formatted
+    if has_crlf
+        out_src = formatted.replace("\n", "\r\n")
+    end
+    Pass(PatchResult(out_src, insert_at + 1, insert_at + new_tests.len, "tests"))
+end
+
+// `--remove`: delete the rule, data, choice or const with the `//` lines above it and the `>>` lines that test it right above it.
+rule _remove_item(clean_src Text, has_crlf Bool, name Text, s_line Int, e_line Int, kind Text) PatchResult fails Text
+    lines = clean_src.lines
+    start = s_line
+    if kind == "rule"
+        while start > 1 and lines[start - 2].trim.starts_with(">>") and _test_line_for_rule(lines[start - 2], name)
+            start -= 1
+        end
+    end
+    while start > 1 and lines[start - 2].trim.starts_with("//")
+        start -= 1
+    end
+    buf = [Text]()
+    each i from 0..lines.len
+        if i + 1 < start or i + 1 > e_line
+            buf.add(lines[i])
+        end
+    end
+    joined = buf.join("\n") + "\n"
+    np = parser.parse(joined)
+    if np.errors.len > 0
+        return Fail(f"removing `{name}` leaves the file unparsable: {np.errors[0]}")
+    end
+    formatted = format(joined).or(joined)
+    out_src = formatted
+    if has_crlf
+        out_src = formatted.replace("\n", "\r\n")
+    end
+    Pass(PatchResult(out_src, start, start, "removed"))
+end
+
+rule patch_source_ex(file_src Text, target_name Text, new_src Text, is_add Bool, allow_fewer_tests Bool, is_remove Bool) PatchResult fails Text
     has_crlf = file_src.contains("\r\n")
     clean_src = file_src.replace("\r\n", "\n")
     clean_new = new_src.replace("\r\n", "\n").trim
+    if target_name.starts_with("tests:")
+        if is_add
+            return Fail("`tests:<rule>` replaces tests and cannot be combined with --add")
+        end
+        return _patch_tests(clean_src, has_crlf, target_name[6..], clean_new, is_remove, allow_fewer_tests)
+    end
+    if is_remove and is_add
+        return Fail("--remove cannot be combined with --add")
+    end
+    if is_remove and target_name == "use"
+        return Fail("--remove does not apply to `use` lines")
+    end
     if target_name == "use" or (is_add and clean_new.starts_with("use "))
         ur = _patch_uses(clean_src, clean_new)?
         if has_crlf
@@ -1096,6 +1282,9 @@ rule patch_source_opts(file_src Text, target_name Text, new_src Text, is_add Boo
     end
     if not found
         return Fail(f"`{target_name}` not found (pass `--add` to append a new rule/data/choice)")
+    end
+    if is_remove
+        return _remove_item(clean_src, has_crlf, target_name, s_line, e_line, kind)
     end
     if not _decl_matches_target(clean_new, target_name, kind)
         return Fail(f"replacement does not declare {kind} `{target_name}` (refusing to silently rename or delete it)")
@@ -1252,7 +1441,7 @@ rule fm_section(fm Text, name Text) Text
         if line.starts_with("## ")
             on = line.starts_with(f"## {name}")
         end
-        if on and not line.starts_with("<!-- chunk: ")
+        if on and not line.starts_with("<!-- chunk: ") and not line.starts_with("<!-- brief: ")
             res.add(line)
         end
     end
@@ -1263,10 +1452,12 @@ end
 // docs/FM.md is cut into chunks: a line `<!-- chunk: name -->` starts a chunk, which runs to the next marker or the next `## ` line.
 // `fm_pick` reads the program's tokens (also those inside f-string `{...}`) and names the chunks it needs; `fm_slim` prints Core plus those.
 
+// `brief` is the text of the chunk's `<!-- brief: ... -->` lines (several lines are joined with a newline): what `fm --brief` prints for the chunk.
 data FmChunk
     section Text
     name Text
     text Text
+    brief Text
 end
 
 data FmPick
@@ -1280,27 +1471,42 @@ rule fm_chunks(fm Text) [FmChunk]
     sec = ""
     name = ""
     buf = [Text]()
+    briefs = [Text]()
     each line from fm.lines
         if line.starts_with("## ") or line.starts_with("<!-- chunk: ")
             if name != ""
-                res.add(FmChunk(sec, name, buf.join("\n").trim))
+                res.add(FmChunk(sec, name, buf.join("\n").trim, briefs.join("\n")))
             end
             buf = [Text]()
+            briefs = [Text]()
             name = ""
             if line.starts_with("## ")
                 sec = line
             else
                 name = line.replace("<!-- chunk: ", "").replace("-->", "").trim
             end
+        else if name != "" and line.starts_with("<!-- brief: ")
+            briefs.add(_brief_text(line))
         else if name != ""
             buf.add(line)
         end
     end
     if name != ""
-        res.add(FmChunk(sec, name, buf.join("\n").trim))
+        res.add(FmChunk(sec, name, buf.join("\n").trim, briefs.join("\n")))
     end
     res
 end
+
+// The text of one `<!-- brief: text -->` line.
+rule _brief_text(line Text) Text
+    t = line[12..]
+    if t.ends_with(" -->")
+        return t[0..(t.len - 4)]
+    end
+    t
+end
+
+>> _brief_text("<!-- brief: - `a` b. -->") == "- `a` b."
 
 // Core, then (in document order) every chunk named in `need`; a `## ` header is printed before the first chunk of its section.
 rule fm_slim(fm Text, need [Text]) Text
@@ -1335,24 +1541,12 @@ rule _first_bullet(txt Text) Text
     buf.join("\n").trim
 end
 
-// Complete, untruncated signature summary for `hua fm <file> --brief`.
-rule _brief_sigs(name Text, txt Text) Text
-    when name
-        "data" => return "- `data Name ... end`, `choice Name ... end`: construct positionally `Item(\"a\", 1)`. Copy-on-write values (reassign `xs = f(xs)`); capabilities mutate shared state."
-        "when" => return "- `when x ... end`: `Pat => expr` or indented block; `Info => ...`, `Blocked(why) => ...`, literals, `_ => ...` last."
-        "result" => return "- `T fails E`: `Pass(x)` / `Fail(e)` / `?` to propagate; `.or(default)`, `.ok_or(e)` (`T?` -> `T fails E`), `.or_err(msg)`, `.is_pass`/`.is_fail`/`.is_hold`/`.is_absent`."
-        "round" => return "- Float/Math: `x.round(d)` -> `Float`, `x.fixed(d)` -> `Text` (`d` 0..15), `x.floor` / `x.ceil` -> `Int`, `x.abs`, `x.sqrt`."
-        "peritem" => return "- Per-item: `xs.map(rule)`, `xs.keep(rule)`, `xs.any(rule)`, `xs.all(rule)` (1-arg pure non-fails rule name, or `mod.rule`)."
-        "sorting" => return "- Sorting: `xs.sorted`, `xs.sorted(desc)`, `xs.sorted(.field)`, `xs.sorted(.field, desc)`, `xs.sorted(key_rule)`, `xs.sorted(mod.key_rule)`."
-        "maps" => return "- Maps `{K: V}` (`Text`/`Int` keys): `{}`, `{K: V}()`, `m[k] = v`, `m.get(k)` -> `V?`, `k in m`, `m.remove(k)`, `m.keys`, `m.values`, `m.len`."
-        "bytes" => return "- `Bytes`: `Bytes(txt)`, `Bytes([ints])`, `b.len`, `b[i]` -> `Int`, `b[a..b]`, `b.decode` -> `Text?`, `base64.encode(b)`, `base64.decode(t)` -> `Text?`, `base64.decode_bytes(t)` -> `Bytes?`."
-        "text" => return "- Text: `.len`, `.trim`, `.trim(chars)`, `.lower`, `.upper`, `.words`, `.words(seps)`, `.lines`, `.chars`, `.split(sep)`, `.replace(a, b)`, `.after(p)`, `.starts_with(p)`, `.ends_with(p)`, `.contains(p)`, `.index_of(p)`, `.pad_start(w, fill)`, `.is_digits`, `.is_letters`, `xs.join(sep)`."
-        "io" => return "- `io`: `sys.out` (`.print(v)`, `.warn(v)`, `.write_bytes(b)`), `sys.read_line()` -> `Text?`, `sys.stdin_bytes()` -> `Bytes`, `sys.env(k)` -> `Text?`, `io.fake_out()`."
-        "fs" => return "- `fs`: `sys.files` (`fs.Files`/`fs.Read`): `.read(p)`, `.write(p, t)`, `.append(p, t)`, `.read_bytes(p)`, `.write_bytes(p, b)`, `.exists(p)`, `.list(d)`, `.make_dir(d)`, `.move(s, d)`, `.copy(s, d)`, `.remove(p)`, `.info(p)`, `.zip`/`.zip_list`/`.unzip`, `.read_only(d)`, `fs.fake({...})`."
-        "regex" => return "- `regex`: `.matches(pat, s)` -> `Bool fails regex.Error`, `.find(pat, s)` -> `Text?`, `.find_all(pat, s)` -> `[Text]`, `.replace(pat, s, r)`, `.split(pat, s)`."
-        "hash" => return "- `hash`: `sha1`/`sha256`/`sha384`/`sha512(x)` -> hex `Text`; `hmac_sha1`/`hmac_sha256`/`hmac_sha384`/`hmac_sha512(k, m)` -> hex `Text`; `*_raw(...)` -> `Bytes`."
-        _ => return _first_bullet(txt)
+// What `hua fm --brief` prints for a chunk: the chunk's own `<!-- brief: ... -->` lines (tools/fm_audit fails a chunk that has none), else its first bullet.
+rule _chunk_brief(c FmChunk) Text
+    if c.brief != ""
+        return c.brief
     end
+    _first_bullet(c.text)
 end
 
 // Trim a plugin FM file to its leading summary / signatures (<= 600 chars) for `--brief`.
@@ -1389,7 +1583,7 @@ rule fm_brief(fm Text, need [Text]) Text
             if c.name == "core_brief"
                 res.add(c.text)
             else
-                res.add(_brief_sigs(c.name, c.text))
+                res.add(_chunk_brief(c))
             end
         end
     end

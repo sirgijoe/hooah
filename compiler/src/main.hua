@@ -1023,12 +1023,251 @@ end
 data BatchEdit
     file Text?
     target Text
-    body Text
+    body Text?
     add Bool?
+    remove Bool?
 end
 
 data BatchPlan
     edits [BatchEdit]
+end
+
+// ---- batch plan loading: JSON or the plain-text `=== <file> <target> [--add] [--remove]` format, with line and column for broken JSON ----------
+
+rule _jv_ws(cs [Text], i Int) Int
+    j = i
+    while j < cs.len and (cs[j] == " " or cs[j] == "\n" or cs[j] == "\t" or cs[j] == "\r")
+        j += 1
+    end
+    j
+end
+
+// The end of the JSON string that starts at `i` (a quote), or a negative number: -(position + 1) of the problem.
+rule _jv_str(cs [Text], i Int) Int
+    j = i + 1
+    while j < cs.len
+        c = cs[j]
+        if c == "\""
+            return j + 1
+        end
+        if c == "\n"
+            return 0 - (j + 1)
+        end
+        if c == "\\"
+            j += 2
+        else
+            j += 1
+        end
+    end
+    0 - (cs.len + 1)
+end
+
+rule _jv_lit(cs [Text], j Int, word Text) Int
+    if j + word.len <= cs.len and cs[j..(j + word.len)].join("") == word
+        return j + word.len
+    end
+    0 - (j + 1)
+end
+
+// The end of the JSON value that starts at or after `i`, or a negative number: -(position + 1) of the first problem.
+rule _jv_value(cs [Text], i Int, depth Int) Int
+    j = _jv_ws(cs, i)
+    if j >= cs.len or depth > 100
+        return 0 - (j + 1)
+    end
+    c = cs[j]
+    if c == "\""
+        return _jv_str(cs, j)
+    end
+    if c == "t"
+        return _jv_lit(cs, j, "true")
+    end
+    if c == "f"
+        return _jv_lit(cs, j, "false")
+    end
+    if c == "n"
+        return _jv_lit(cs, j, "null")
+    end
+    if c == "{"
+        k = _jv_ws(cs, j + 1)
+        if k < cs.len and cs[k] == "}"
+            return k + 1
+        end
+        while true
+            k = _jv_ws(cs, k)
+            if k >= cs.len or cs[k] != "\""
+                return 0 - (k + 1)
+            end
+            k = _jv_str(cs, k)
+            if k < 0
+                return k
+            end
+            k = _jv_ws(cs, k)
+            if k >= cs.len or cs[k] != ":"
+                return 0 - (k + 1)
+            end
+            k = _jv_value(cs, k + 1, depth + 1)
+            if k < 0
+                return k
+            end
+            k = _jv_ws(cs, k)
+            if k < cs.len and cs[k] == ","
+                k += 1
+            else if k < cs.len and cs[k] == "}"
+                return k + 1
+            else
+                return 0 - (k + 1)
+            end
+        end
+        return 0 - (k + 1)
+    end
+    if c == "["
+        k = _jv_ws(cs, j + 1)
+        if k < cs.len and cs[k] == "]"
+            return k + 1
+        end
+        while true
+            k = _jv_value(cs, k, depth + 1)
+            if k < 0
+                return k
+            end
+            k = _jv_ws(cs, k)
+            if k < cs.len and cs[k] == ","
+                k += 1
+            else if k < cs.len and cs[k] == "]"
+                return k + 1
+            else
+                return 0 - (k + 1)
+            end
+        end
+        return 0 - (k + 1)
+    end
+    k = j
+    digits = 0
+    while k < cs.len and cs[k] in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "-", "+", ".", "e", "E"]
+        if cs[k] in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+            digits += 1
+        end
+        k += 1
+    end
+    if digits == 0
+        return 0 - (j + 1)
+    end
+    k
+end
+
+// "line L, column C" of the first syntax error of a JSON text, "" when its syntax is fine.
+rule _json_err_where(raw Text) Text
+    cs = raw.chars
+    r = _jv_value(cs, 0, 0)
+    pos = -1
+    if r < 0
+        pos = 0 - r - 1
+    else
+        k = _jv_ws(cs, r)
+        if k < cs.len
+            pos = k
+        end
+    end
+    if pos < 0
+        return ""
+    end
+    if pos > cs.len
+        pos = cs.len
+    end
+    line = 1
+    col = 1
+    each i from 0..pos
+        if cs[i] == "\n"
+            line += 1
+            col = 1
+        else
+            col += 1
+        end
+    end
+    f"line {line}, column {col}"
+end
+
+rule _text_plan_edit(file Text, target Text, body_lines [Text], is_add Bool, is_remove Bool) BatchEdit
+    BatchEdit(Hold(file), target, Hold(body_lines.join("\n")), Hold(is_add), Hold(is_remove))
+end
+
+// The plain-text plan: `=== <file> <target> [--add] [--remove]`, then the body exactly as written up to the next `===` line or the end.
+rule _parse_text_plan(raw Text, plan_path Text) [BatchEdit] fails Text
+    edits = [BatchEdit]()
+    in_sec = false
+    h_file = ""
+    h_target = ""
+    h_add = false
+    h_remove = false
+    body = [Text]()
+    ln_no = 0
+    each ln from raw.replace("\r\n", "\n").lines
+        ln_no += 1
+        if ln.starts_with("===")
+            if in_sec
+                edits.add(_text_plan_edit(h_file, h_target, body, h_add, h_remove))
+            end
+            words = ln[3..].words
+            if words.len < 2
+                return Fail(f"{plan_path}: line {ln_no}: expected `=== <file> <target> [--add] [--remove]`")
+            end
+            h_file = words[0]
+            h_target = words[1]
+            h_add = false
+            h_remove = false
+            each fl from words[2..]
+                if fl == "--add"
+                    h_add = true
+                else if fl == "--remove"
+                    h_remove = true
+                else
+                    return Fail(f"{plan_path}: line {ln_no}: unknown flag `{fl}` (use --add or --remove)")
+                end
+            end
+            body = [Text]()
+            in_sec = true
+        else if in_sec
+            body.add(ln)
+        else if ln.trim != "" and not ln.trim.starts_with("//")
+            return Fail(f"{plan_path}: line {ln_no}: a batch plan is JSON (starts with a curly bracket) or sections that start with `=== <file> <target>`")
+        end
+    end
+    if in_sec
+        edits.add(_text_plan_edit(h_file, h_target, body, h_add, h_remove))
+    end
+    Pass(edits)
+end
+
+rule _load_plan(raw Text, plan_path Text) BatchPlan fails Text
+    if raw.trim.starts_with("{")
+        when json.parse<BatchPlan>(raw)
+            Pass(p) => return Pass(p)
+            Fail(e) =>
+                where = _json_err_where(raw)
+                if where != ""
+                    return Fail(f"invalid batch plan JSON in {plan_path} at {where}: {Text(e)}")
+                end
+                return Fail(f"invalid batch plan in {plan_path}: {Text(e)} (each edit needs `target`; `file`, `body`, `add`, `remove` are optional)")
+        end
+    end
+    Pass(BatchPlan(_parse_text_plan(raw, plan_path)?))
+end
+
+rule _is_abs_path(p Text) Bool
+    p.starts_with("/") or p.starts_with("\\") or (p.len >= 2 and p[1..2] == ":")
+end
+
+// A relative `file` of a batch plan means the entry's folder (or the plan's), not the folder the command runs in; a file that exists only relative to the cwd still works.
+rule _resolve_plan_file(files fs.Files, base Text, p Text) Text
+    if p == "" or _is_abs_path(p) or base == "" or base == "."
+        return p
+    end
+    cand = path.join(base, p)
+    if not files.exists(cand) and files.exists(p)
+        return p
+    end
+    cand
 end
 
 rule _same_sig(a ast.RuleDecl, b ast.RuleDecl) Bool
@@ -1288,9 +1527,15 @@ rule _print_patch_errors_multi(errs [Text], src_by_mod {Text: Text}, fallback_sr
     end
 end
 
-rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Text, allow_fewer Bool, no_test Bool, stage_c Text, stage_manifest Text, files fs.Files, runner proc.Runner, rnd rand.Source, is_win Bool, app_dir Text, env_root Text?, typed Bool, out io.Out) fails Text
+rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Text, allow_fewer Bool, no_test Bool, no_fuzz Bool, stage_c Text, stage_manifest Text, files fs.Files, runner proc.Runner, rnd rand.Source, is_win Bool, app_dir Text, env_root Text?, typed Bool, out io.Out) fails Text
     raw = files.read(plan_path).or_err(f"cannot read batch plan {plan_path}")?
-    plan = json.parse<BatchPlan>(raw).or_err(f"invalid batch plan JSON in {plan_path}")?
+    plan = _load_plan(raw, plan_path)?
+    plan_base = path.parent(plan_path)
+    if entry_opt != ""
+        plan_base = path.parent(entry_opt)
+    else if default_file != ""
+        plan_base = path.parent(default_file)
+    end
     if plan.edits.len == 0
         return Fail("batch plan has no edits")
     end
@@ -1306,7 +1551,10 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Te
     cur_srcs = {Text: Text}()
     fuzz_rules = [Text]()
     each ed from plan.edits
-        fpath = ed.file.or(default_file)
+        fpath = default_file
+        if ed.file.is_hold
+            fpath = _resolve_plan_file(files, plan_base, ed.file.or(""))
+        end
         if fpath == ""
             return Fail("batch edit missing `file` (and no default file given)")
         end
@@ -1319,7 +1567,7 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Te
             cur_srcs[fpath] = orig
             file_order.add(fpath)
         end
-        pr = devtools.patch_source_opts(cur_srcs[fpath], ed.target, ed.body, ed.add.or(false), allow_fewer)?
+        pr = devtools.patch_source_ex(cur_srcs[fpath], ed.target, ed.body.or(""), ed.add.or(false), allow_fewer, ed.remove.or(false))?
         cur_srcs[fpath] = pr.src
         if pr.kind == "rule" and not (ed.target in fuzz_rules)
             fuzz_rules.add(ed.target)
@@ -1397,7 +1645,7 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Te
     end
     if stage_c != "" and stage_manifest != "" and not no_test
         fmode = "test"
-        if fuzz_rules.len > 0
+        if fuzz_rules.len > 0 and not no_fuzz
             fmode = f"fuzz:{fuzz_rules.join(",")}"
         end
         c_src = codegen.emit_bundle_c(checked, fmode, typed)
@@ -1419,6 +1667,108 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Te
     out.print(f"OK: batch patched {plan.edits.len} edit(s) across {file_order.len} file(s)")
 end
 
+// What loading and checking one patched module inside the project of `entry_file` found.
+data PatchCheck
+    load_errors [Text]
+    errors [Text]
+    tmod Text
+    src_by_mod {Text: Text}
+    st LoadState
+    checked ast.ModuleBundle
+end
+
+// Load the project of `entry_file` with `file` replaced by `new_prog` (source `new_src`) and type-check the whole bundle. `tmod` is "" when `file` is not a module of that project.
+rule _patch_check(file Text, entry_file Text, new_prog ast.ProgramAst, new_src Text, files fs.Files, app_dir Text, env_root Text?, is_win Bool) PatchCheck
+    base_dir = path.parent(entry_file)
+    if base_dir == ""
+        base_dir = "."
+    end
+    entry_name = path.name(entry_file)
+    root = plugin_root(env_root, app_dir)
+    base_files = files.read_only(base_dir)
+    root_files = files.read_only(root)
+    st = _load_program(base_files, root_files, root, base_dir, entry_name, entry_file, false)
+    each dep from new_prog.uses
+        if dep != "entry" and not checker.is_std_mod(dep) and not (dep in st.visited)
+            st = _resolve_dep(base_files, root_files, "", dep, st)
+        end
+    end
+    src_by_mod = {Text: Text}()
+    none = ast.ModuleBundle([ast.LoadedModule](), [Text]())
+    if st.bundle.errors.len > 0
+        return PatchCheck(st.bundle.errors, [Text](), "", src_by_mod, st, none)
+    end
+    tmod = _resolve_target_mod(file, entry_file, base_dir, st.bundle.modules, is_win)
+    if tmod == ""
+        return PatchCheck([Text](), [Text](), "", src_by_mod, st, none)
+    end
+    patched_mods = [ast.LoadedModule]()
+    src_by_mod[tmod] = new_src
+    each lm from st.bundle.modules
+        if lm.name == tmod
+            patched_mods.add(ast.LoadedModule(tmod, new_prog, ""))
+        else
+            patched_mods.add(lm)
+            if lm.origin == "" and lm.name != "entry"
+                mp = path.join(base_dir, f"{lm.name}.hua")
+                when files.read(mp)
+                    Pass(ms) => src_by_mod[lm.name] = ms
+                    Fail(_) => _ = 0
+                end
+            else if lm.name == "entry" and tmod != "entry"
+                when files.read(entry_file)
+                    Pass(es) => src_by_mod["entry"] = es
+                    Fail(_) => _ = 0
+                end
+            end
+        end
+    end
+    checked = checker.check_bundle_mode(ast.ModuleBundle(patched_mods, [Text]()), "test")
+    PatchCheck([Text](), checked.errors, tmod, src_by_mod, st, checked)
+end
+
+// A patch without `--entry` checks only the file itself. Every other file of its folder that uses the patched name is checked as an entry too (with the
+// same project walk as `hua impact`); one that checked before the patch and would not after it refuses the patch.
+rule _check_importers(file Text, target Text, old_src Text, old_prog ast.ProgramAst, new_prog ast.ProgramAst, new_src Text, files fs.Files, app_dir Text, env_root Text?, is_win Bool, out io.Out) fails Text
+    pm_try = impact.load_project(files, file, "", "")
+    when pm_try
+        Fail(_) => return Pass(Nothing)
+        Pass(pm) =>
+            res = impact.resolve(pm, target)
+            if res.ambiguous != "" or not res.found
+                return Pass(Nothing)
+            end
+            importers = [Int]()
+            each site from impact.sites_of(pm, res.target)
+                if site.file != res.target.file and not (site.file in importers)
+                    importers.add(site.file)
+                end
+            end
+            root = path.parent(file)
+            each fi from importers
+                ip = pm.files[fi].rel
+                if root != ""
+                    ip = path.join(root, ip)
+                end
+                after = _patch_check(file, ip, new_prog, new_src, files, app_dir, env_root, is_win)
+                if after.tmod == "" or after.load_errors.len > 0 or after.errors.len == 0
+                    continue
+                end
+                before = _patch_check(file, ip, old_prog, old_src, files, app_dir, env_root, is_win)
+                if before.tmod == "" or before.load_errors.len > 0 or before.errors.len > 0
+                    continue
+                end
+                _print_patch_errors_multi(after.errors, after.src_by_mod, new_src, out)
+                first = after.errors[0]
+                if first.starts_with("entry: line ")
+                    first = ip + first[5..]
+                end
+                return Fail(f"patch refused: `{ip}` uses `{target}` and would no longer check ({first}); change both files together with `hua patch --batch` (or pass `--entry <app.hua>` to check against the whole program); {file} untouched")
+            end
+    end
+    Pass(Nothing)
+end
+
 // `hua patch <file> <target_name> (--stdin | --body-file <path>) [--add] [--no-test] [--allow-slow] [--entry <app.hua>] [--root <dir>]`
 // or `hua patch [<file>] --batch <plan.json> [--no-test] [--allow-slow] [--entry <app.hua>] [--root <dir>]`
 rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd rand.Source, is_win Bool, app_dir Text, env_root Text?, patch_root Text, typed Bool, out io.Out) fails Text
@@ -1430,8 +1780,10 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
     root_opt = patch_root
     use_stdin = false
     is_add = false
+    is_remove = false
     allow_fewer = false
     no_test = false
+    no_fuzz = false
     stage_c = ""
     stage_hua = ""
     stage_manifest = ""
@@ -1446,6 +1798,13 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
             allow_fewer = true
         else if a == "--no-test"
             no_test = true
+        else if a == "--no-fuzz"
+            no_fuzz = true
+        else if a == "--remove"
+            is_remove = true
+        else if a == "--strict"
+            // the launcher (hua.sh / hua.ps1) reads this one: without it fuzz faults are WARN, with it they FAIL; here it is only accepted
+            no_test = no_test
         else if a == "--allow-slow"
             // the launcher (hua.sh / hua.ps1) turns this into HUA_FUZZ_ALLOW_SLOW=1 for the test run; here it is only accepted
             no_test = no_test
@@ -1498,15 +1857,15 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
         else if rule_name == ""
             rule_name = a
         else
-            return Fail("usage: hua patch <file.hua> <target_name> (--stdin | --body-file <path>) [--add] [--no-test] [--allow-slow] [--entry <app.hua>] [--root <dir>]")
+            return Fail("usage: hua patch <file.hua> <target_name | tests:<rule>> (--stdin | --body-file <path> | --remove) [--add] [--no-test] [--no-fuzz] [--strict] [--allow-slow] [--entry <app.hua>] [--root <dir>]")
         end
         i += 1
     end
     if batch_file != ""
-        return _patch_batch(batch_file, file, entry_opt, root_opt, allow_fewer, no_test, stage_c, stage_manifest, files, runner, rnd, is_win, app_dir, env_root, typed, out)
+        return _patch_batch(batch_file, file, entry_opt, root_opt, allow_fewer, no_test, no_fuzz, stage_c, stage_manifest, files, runner, rnd, is_win, app_dir, env_root, typed, out)
     end
-    if file == "" or rule_name == "" or (not use_stdin and body_file == "")
-        return Fail("usage: hua patch <file.hua> <target_name> (--stdin | --body-file <path>) [--add] [--no-test] [--allow-slow] [--entry <app.hua>] [--root <dir>]")
+    if file == "" or rule_name == "" or (not use_stdin and body_file == "" and not is_remove)
+        return Fail("usage: hua patch <file.hua> <target_name | tests:<rule>> (--stdin | --body-file <path> | --remove) [--add] [--no-test] [--no-fuzz] [--strict] [--allow-slow] [--entry <app.hua>] [--root <dir>]")
     end
     root_canon = ""
     if root_opt != ""
@@ -1528,68 +1887,38 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
     new_rule = stdin_txt
     if body_file != ""
         new_rule = files.read(body_file).or_err(f"cannot read {body_file}")?
+    else if not use_stdin
+        new_rule = ""
     end
     src = files.read(file).or_err(f"cannot read {file}")?
     old_prog = parser.parse(src.replace("\r\n", "\n"))
-    pr = devtools.patch_source_opts(src, rule_name, new_rule, is_add, allow_fewer)?
+    pr = devtools.patch_source_ex(src, rule_name, new_rule, is_add, allow_fewer, is_remove)?
     new_prog = parser.parse(pr.src)
     if new_prog.errors.len > 0
         _print_patch_errors(new_prog.errors, pr.src, out)
         return Fail(f"{new_prog.errors.len} parse error(s); {file} untouched")
     end
-    base_dir = path.parent(entry_file)
-    if base_dir == ""
-        base_dir = "."
+    pc = _patch_check(file, entry_file, new_prog, pr.src, files, app_dir, env_root, is_win)
+    st = pc.st
+    if pc.load_errors.len > 0
+        _print_patch_errors(pc.load_errors, pr.src, out)
+        return Fail(f"{pc.load_errors.len} load error(s); {file} untouched")
     end
-    entry_name = path.name(entry_file)
-    root = plugin_root(env_root, app_dir)
-    base_files = files.read_only(base_dir)
-    root_files = files.read_only(root)
-    st = _load_program(base_files, root_files, root, base_dir, entry_name, entry_file, false)
-    each dep from new_prog.uses
-        if dep != "entry" and not checker.is_std_mod(dep) and not (dep in st.visited)
-            st = _resolve_dep(base_files, root_files, "", dep, st)
-        end
-    end
-    if st.bundle.errors.len > 0
-        _print_patch_errors(st.bundle.errors, pr.src, out)
-        return Fail(f"{st.bundle.errors.len} load error(s); {file} untouched")
-    end
-    tmod = _resolve_target_mod(file, entry_file, base_dir, st.bundle.modules, is_win)
+    tmod = pc.tmod
     if tmod == ""
         return Fail(f"patch refused: `{file}` is not a loaded module of `{entry_file}`; {file} untouched")
     end
-    patched_mods = [ast.LoadedModule]()
-    src_by_mod = {Text: Text}()
-    src_by_mod[tmod] = pr.src
-    each lm from st.bundle.modules
-        if lm.name == tmod
-            patched_mods.add(ast.LoadedModule(tmod, new_prog, ""))
-        else
-            patched_mods.add(lm)
-            if lm.origin == "" and lm.name != "entry"
-                mp = path.join(base_dir, f"{lm.name}.hua")
-                when files.read(mp)
-                    Pass(ms) => src_by_mod[lm.name] = ms
-                    Fail(_) => _ = 0
-                end
-            else if lm.name == "entry" and tmod != "entry"
-                when files.read(entry_file)
-                    Pass(es) => src_by_mod["entry"] = es
-                    Fail(_) => _ = 0
-                end
-            end
-        end
+    checked = pc.checked
+    if pc.errors.len > 0
+        _print_patch_errors_multi(pc.errors, pc.src_by_mod, pr.src, out)
+        return Fail(f"{pc.errors.len} check error(s); {file} untouched")
     end
-    patched_bundle = ast.ModuleBundle(patched_mods, [Text]())
-    checked = checker.check_bundle_mode(patched_bundle, "test")
-    if checked.errors.len > 0
-        _print_patch_errors_multi(checked.errors, src_by_mod, pr.src, out)
-        return Fail(f"{checked.errors.len} check error(s); {file} untouched")
+    if entry_opt == "" and not is_add and pr.kind in ["rule", "data", "choice", "const", "removed"]
+        _check_importers(file, rule_name, src, old_prog, new_prog, pr.src, files, app_dir, env_root, is_win, out)?
     end
     if stage_c != "" and stage_hua != "" and not no_test
         c_src = ""
-        if not is_add and pr.kind == "rule" and tmod == "entry"
+        if not is_add and not no_fuzz and pr.kind == "rule" and tmod == "entry"
             prev_src = _build_prev_rule_src(src, old_prog, new_prog, rule_name)
             if prev_src != ""
                 diff_src = f"{pr.src}\n\n{prev_src}\n"
@@ -1612,7 +1941,7 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
         end
         if c_src == ""
             fmode = "test"
-            if pr.kind == "rule"
+            if pr.kind == "rule" and not no_fuzz
                 fmode = f"fuzz:{rule_name}"
             end
             c_src = codegen.emit_bundle_c(checked, fmode, typed)
@@ -1628,22 +1957,27 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
 end
 
 // `hua context <file> <rule_name> [--type] [--no-core] [--entry <app.hua>]`: one-shot rule/type slice with uses, referenced types, callees, callers, and slim FM + plugin docs.
-rule _context(args [Text], files fs.Files, app_dir Text, env_root Text?, cwd Text, out io.Out) fails Text
+// `hua context <file> <rule> [--type] [--no-core] [--entry <app.hua>]` | `hua context --project <entry.hua>`.
+// Exit codes: 0 ok, 1 failed or refused, 2 usage, 3 the project search skipped files (the first line says INCOMPLETE).
+rule _context(args [Text], files fs.Files, app_dir Text, env_root Text?, cwd Text, out io.Out) Int fails Text
     file = ""
     target = ""
     entry_opt = ""
     is_type = false
     no_core = false
+    whole = false
     i = 1
     while i < args.len
         a = args[i]
-        if a == "--type"
+        if a == "--project"
+            whole = true
+        else if a == "--type"
             is_type = true
         else if a == "--no-core"
             no_core = true
         else if a == "--entry"
             if i + 1 >= args.len
-                return Fail("usage: hua context --entry <app.hua>")
+                return Fail("usage: hua context <file.hua> <rule_name> [--type] [--no-core] [--entry <app.hua>] | hua context --project <entry.hua>")
             end
             i += 1
             entry_opt = args[i]
@@ -1654,12 +1988,19 @@ rule _context(args [Text], files fs.Files, app_dir Text, env_root Text?, cwd Tex
         else if target == ""
             target = a
         else
-            return Fail("usage: hua context <file.hua> <rule_name> [--type] [--no-core] [--entry <app.hua>]")
+            return Fail("usage: hua context <file.hua> <rule_name> [--type] [--no-core] [--entry <app.hua>] | hua context --project <entry.hua>")
         end
         i += 1
     end
+    if whole
+        if file == "" or target != ""
+            return Fail("usage: hua context --project <entry.hua>")
+        end
+        _context_project(files, app_dir, env_root, file, out)?
+        return Pass(0)
+    end
     if file == "" or target == ""
-        return Fail("usage: hua context <file.hua> <rule_name> [--type] [--no-core] [--entry <app.hua>]")
+        return Fail("usage: hua context <file.hua> <rule_name> [--type] [--no-core] [--entry <app.hua>] | hua context --project <entry.hua>")
     end
     if entry_opt != "" and not entry_opt.ends_with(".hua")
         return Fail("hua context: --entry must be a .hua file")
@@ -1711,40 +2052,100 @@ rule _context(args [Text], files fs.Files, app_dir Text, env_root Text?, cwd Tex
             refs = impact.site_lines(pm, res.target)
         end
     end
-    txt = devtools.rule_context(bundle, src, fm, plugin_chunks.join("\n\n"), tmod, target, is_type, no_core, callers, refs)?
+    txt = devtools.rule_context(bundle, src, fm, plugin_chunks.join("\n\n"), tmod, target, is_type, no_core, callers, refs, path.name(entry_file))?
+    code = 0
+    if pm.incomplete != ""
+        out.print(pm.incomplete)
+        code = 3
+    end
     out.print(txt)
     each note from pm.notes
         out.print(note)
     end
+    Pass(code)
 end
 
-// `hua impact <entry.hua> <symbol>`: every declaration and use of a symbol in the project (all .hua files under the entry's folder). Exit code 2 when the
-// name is declared by several modules and the entry file is not one of them.
-// Exit codes: 0 ok (also when the name is not found: it prints "no definitions or references found"), 1 usage error or refused input, 2 AMBIGUOUS.
+// `hua context --project <entry.hua>`: a project of every module the entry reaches through `use` that is under 4 KB in all is printed as source,
+// anything bigger as its outline (what `hua outline --project` prints).
+rule _context_project(files fs.Files, app_dir Text, env_root Text?, file Text, out io.Out) fails Text
+    bundle = _load_entry_bundle(files, app_dir, env_root, file, false)?
+    base_dir = path.parent(file)
+    if base_dir == ""
+        base_dir = "."
+    end
+    labels = [Text]()
+    srcs = [Text]()
+    total = 0
+    each lm from bundle.modules
+        if lm.origin != ""
+            continue
+        end
+        fpath = file
+        label = path.name(file)
+        if lm.name != "entry"
+            label = f"{lm.name}.hua"
+            fpath = path.join(base_dir, label)
+        end
+        src = files.read(fpath).or_err(f"cannot read {fpath}")?
+        labels.add(label)
+        srcs.add(src)
+        total += src.len
+    end
+    if total < 4096
+        each k from 0..srcs.len
+            if k > 0
+                out.print("")
+            end
+            out.print(f"=== {labels[k]} ===")
+            out.print(srcs[k].trim)
+        end
+        return Pass(Nothing)
+    end
+    each line from devtools.outline_project(bundle, false, false)
+        out.print(line)
+    end
+end
+
+// `hua impact <entry.hua> <symbol>`: every declaration and use of a symbol in the project (all .hua files under the entry's folder).
+// Exit codes (the table of every hua command, docs/FM.md): 0 ok, 1 failed or refused input, 2 usage, 3 AMBIGUOUS name (several modules declare it and the
+// entry file is not one of them), name not found or a record field (not tracked), or an INCOMPLETE answer (the first line says which files were skipped).
 rule _impact(args [Text], files fs.Files, cwd Text, out io.Out) Int fails Text
     if args.len != 3
-        return Fail("usage: hua impact <entry.hua> <symbol>   (exit codes: 0 ok or name not found, 1 usage error or refused, 2 AMBIGUOUS name)")
+        return Fail("usage: hua impact <entry.hua> <symbol>   (exit codes: 0 ok, 1 failed or refused, 2 usage, 3 ambiguous, unknown or incomplete)")
     end
     if not args[1].ends_with(".hua")
         return Fail("hua impact: the entry must be a .hua file")
     end
     pm = impact.load_project(files, args[1], "", cwd)?
+    code = 0
+    if pm.incomplete != ""
+        out.print(pm.incomplete)
+        code = 3
+    end
     res = impact.resolve(pm, args[2])
     if res.ambiguous != ""
         out.print(res.ambiguous)
-        return Pass(2)
+        return Pass(3)
+    end
+    owner = ""
+    if not res.found
+        owner = impact.field_owner(pm, args[2])
     end
     if res.found
         each line from impact.report(pm, res.target, args[2])
             out.print(line)
         end
+    else if owner != ""
+        out.print(f"NOT TRACKED: {args[2]} is a field of {owner}; field uses are not tracked")
+        code = 3
     else
         out.print(f"(no definitions or references found for `{args[2]}`)")
+        code = 3
     end
     each note from pm.notes
         out.print(note)
     end
-    Pass(0)
+    Pass(code)
 end
 
 // The FM text of the plugin `name` (its fm file), looked up beside the file first, then in Hooah's plugins folder; "" when there is none.
@@ -1768,18 +2169,36 @@ rule _plugin_fm(files fs.Files, local_dir Text, root Text, name Text) Text
     ""
 end
 
-// `hua fm <file> [--brief]` | `hua fm --brief` | `hua fm --topic <t1,t2,...>`:
+// The topic names `hua fm --topic` accepts, with sizes: the chunks of docs/FM.md in document order, then the FM files of the plugins in `root`.
+rule _fm_topics(files fs.Files, fm Text, root Text) [Text]
+    res = [Text]()
+    each ch from devtools.fm_chunks(fm)
+        res.add(f"{ch.name} {ch.text.len}")
+    end
+    each pn from files.list(root).or([Text]()).concat(files.list("plugins").or([Text]())).unique.sorted
+        body = _plugin_fm(files, ".", root, pn)
+        if body != ""
+            res.add(f"{pn} {body.len}")
+        end
+    end
+    res
+end
+
+// `hua fm <file> [--brief]` | `hua fm --brief` | `hua fm --topic <t1,t2,...>` | `hua fm --list`:
 // Prints FM Core plus only the manual chunks needed (see docs/FM.md, `<!-- chunk: name -->`), then plugin FM files.
 // HUA_FM_FULL=1 loads whole volumes; HUA_FM_FULL=all prints the whole manual.
 rule _fm(args [Text], files fs.Files, app_dir Text, env_root Text?, full Text?, out io.Out) fails Text
     file = ""
     brief = false
+    list_all = false
     topics = [Text]()
     i = 1
     while i < args.len
         a = args[i]
         if a == "--brief"
             brief = true
+        else if a == "--list"
+            list_all = true
         else if a == "--topic"
             if i + 1 >= args.len
                 return Fail("usage: hua fm --topic <t1,t2,...>")
@@ -1796,18 +2215,33 @@ rule _fm(args [Text], files fs.Files, app_dir Text, env_root Text?, full Text?, 
         else if file == ""
             file = a
         else
-            return Fail("usage: hua fm <file.hua> [--brief] | hua fm --brief | hua fm --topic <t1,t2,...>")
+            return Fail("usage: hua fm <file.hua> [--brief] | hua fm --brief | hua fm --topic <t1,t2,...> | hua fm --list")
         end
         i += 1
     end
-    if file == "" and not brief and topics.len == 0
-        return Fail("usage: hua fm <file.hua> [--brief] | hua fm --brief | hua fm --topic <t1,t2,...>")
+    if file == "" and not brief and not list_all and topics.len == 0
+        return Fail("usage: hua fm <file.hua> [--brief] | hua fm --brief | hua fm --topic <t1,t2,...> | hua fm --list")
     end
     docs = path.join(path.parent(app_dir), "docs/FM.md")
     fm = files.read(docs).or_err(f"cannot read {docs}")?
     root = plugin_root(env_root, app_dir)
+    if list_all
+        each tl from _fm_topics(files, fm, root)
+            out.print(tl)
+        end
+        return Pass(Nothing)
+    end
     if file == ""
         if topics.len > 0
+            valid = [Text]()
+            each tl from _fm_topics(files, fm, root)
+                valid.add(tl.split(" ")[0])
+            end
+            each tp from topics
+                if not (tp in valid)
+                    return Fail(f"hua fm: unknown topic `{tp}`; valid topics: {valid.join(", ")} (`hua fm --list` shows sizes)")
+                end
+            end
             if brief
                 out.print(devtools.fm_brief(fm, topics))
             else
@@ -1976,6 +2410,18 @@ rule _plugin_entry_hint(base fs.Read, in_path Text) Text
     f"note: {in_path} is a source file of a plugin (plugin.json is in its folder). A plugin that is native or has data files cannot be the entry itself: test it through a file that writes `use <plugin>`, such as its tests/all.hua"
 end
 
+// The exit code of a failed hua command: 2 for a usage error (wrong arguments), else 1.
+rule _exit_code(msg Text) Int
+    if msg.starts_with("usage:") or msg.contains("unknown flag")
+        return 2
+    end
+    1
+end
+
+>> _exit_code("usage: hua fm") == 2
+>> _exit_code("hua outline: unknown flag `-x`") == 2
+>> _exit_code("cannot read a.hua") == 1
+
 rule main(sys) fails Text
     if sys.args.len == 1 and sys.args[0] == "version"
         return _version(sys.out)
@@ -1989,18 +2435,38 @@ rule main(sys) fails Text
     if sys.args.len >= 2 and sys.args[0] == "fmt"
         return _fmt(sys.args, sys.files, sys.out)
     end
-    if sys.args.len >= 2 and sys.args[0] == "outline"
-        return _outline(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.out)
-    end
-    if sys.args.len >= 2 and sys.args[0] == "impact"
-        code = _impact(sys.args, sys.files, sys.env("PWD").or(""), sys.out)?
-        if code != 0
-            sys.exit(code)
+    // Exit codes of every hua command: 0 ok, 1 failed or refused, 2 usage, 3 ambiguous / unknown symbol / incomplete result (docs/FM.md, `tools`).
+    if sys.args.len >= 1 and sys.args[0] == "outline"
+        when _outline(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.out)
+            Pass(_) => return Pass(Nothing)
+            Fail(e) =>
+                sys.warn(e)
+                sys.exit(_exit_code(e))
         end
-        return Pass(Nothing)
     end
-    if sys.args.len >= 2 and sys.args[0] == "context"
-        return _context(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.env("PWD").or(""), sys.out)
+    if sys.args.len >= 1 and sys.args[0] == "impact"
+        when _impact(sys.args, sys.files, sys.env("PWD").or(""), sys.out)
+            Pass(code) =>
+                if code != 0
+                    sys.exit(code)
+                end
+                return Pass(Nothing)
+            Fail(e) =>
+                sys.warn(e)
+                sys.exit(_exit_code(e))
+        end
+    end
+    if sys.args.len >= 1 and sys.args[0] == "context"
+        when _context(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.env("PWD").or(""), sys.out)
+            Pass(code) =>
+                if code != 0
+                    sys.exit(code)
+                end
+                return Pass(Nothing)
+            Fail(e) =>
+                sys.warn(e)
+                sys.exit(_exit_code(e))
+        end
     end
     if sys.args.len >= 3 and sys.args[0] == "patch"
         stdin_lines = [Text]()
@@ -2013,13 +2479,24 @@ rule main(sys) fails Text
             end
         end
         is_win_p = sys.env("OS").or("").lower.contains("windows")
-        return _patch(sys.args, stdin_lines.join("\n"), sys.files, sys.proc, sys.random, is_win_p, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.env("HUA_PATCH_ROOT").or(""), sys.env("HUA_TYPED").or("") != "0", sys.out)
+        when _patch(sys.args, stdin_lines.join("\n"), sys.files, sys.proc, sys.random, is_win_p, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.env("HUA_PATCH_ROOT").or(""), sys.env("HUA_TYPED").or("") != "0", sys.out)
+            Pass(_) => return Pass(Nothing)
+            Fail(e) =>
+                sys.warn(e)
+                sys.exit(_exit_code(e))
+        end
     end
-    if sys.args.len >= 2 and sys.args[0] == "fm"
-        return _fm(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.env("HUA_FM_FULL"), sys.out)
+    if sys.args.len >= 1 and sys.args[0] == "fm"
+        when _fm(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.env("HUA_FM_FULL"), sys.out)
+            Pass(_) => return Pass(Nothing)
+            Fail(e) =>
+                sys.warn(e)
+                sys.exit(_exit_code(e))
+        end
     end
     if sys.args.len < 3
-        return Fail("usage: main.hua <build|test> <in.hua> <out.c>")
+        sys.warn("usage: main.hua <build|test> <in.hua> <out.c>")
+        sys.exit(2)
     end
     mode = sys.args[0]
     in_path = sys.args[1]

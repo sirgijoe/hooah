@@ -289,7 +289,10 @@ void hua_fuzz_fail(const char* rule_name, const char* input_desc, int is_big_pro
     int is_mem_budget = (strstr(err, "fuzz memory limit exceeded") != NULL);
     int is_big_step = (is_big_probe && strstr(err, "fault[R815]") != NULL);
     int is_slow_ok = (strstr(err, "allowed by --allow-slow") != NULL);
-    int as_warn = (is_mem_budget || is_big_step || is_slow_ok) ? 1 : 0;
+    /* HUA_FUZZ_SOFT=1 (set by hua.sh / hua.ps1 for `patch` unless --strict): a fault the language allows (an index or a division the rule leaves to its caller) is a WARN; a step-limit or time-limit hit (R815, a loop that does not end) stays a FAIL */
+    const char* soft = getenv("HUA_FUZZ_SOFT");
+    int is_soft_ok = (soft && soft[0] == '1' && strstr(err, "R815") == NULL);
+    int as_warn = (is_mem_budget || is_big_step || is_slow_ok || is_soft_ok) ? 1 : 0;
     if (as_warn) g_fuzz_warn++;
     else g_fuzz_fail++;
     char kbuf[320];
@@ -2918,11 +2921,16 @@ HuaVal hua_fs_exists(HuaVal path) {
 
 static int g_test_pass = 0;
 static int g_test_fail = 0;
+/* `hua test` prints a failing example and the summary line; a PASS line per example only when HUA_TEST_VERBOSE is set (hua test -v, and hua patch). */
+static bool test_verbose(void) {
+    const char* v = getenv("HUA_TEST_VERBOSE");
+    return v != NULL && v[0] != '\0' && v[0] != '0';
+}
 
 void hua_test_assert(bool ok, const char* label) {
     if (ok) {
         g_test_pass++;
-        printf("PASS %s\n", label);
+        if (test_verbose()) printf("PASS %s\n", label);
     } else {
         g_test_fail++;
         printf("FAIL %s\n", label);
@@ -2933,7 +2941,7 @@ void hua_test_assert_eq(HuaVal got, HuaVal want, const char* label) {
     bool ok = hua_eq(got, want);
     if (ok) {
         g_test_pass++;
-        printf("PASS %s\n", label);
+        if (test_verbose()) printf("PASS %s\n", label);
         return;
     }
     g_test_fail++;
@@ -2953,8 +2961,10 @@ int hua_test_summary(void) {
         }
     }
     if (g_diff_total > 0) {
-        printf("diff %s: %d/%d boundary inputs identical; %d changed\n",
-               g_diff_rule, g_diff_total - g_diff_changed, g_diff_total, g_diff_changed);
+        if (g_diff_changed == 0)
+            printf("diff %s: no change on %d sampled boundary inputs (not a proof)\n", g_diff_rule, g_diff_total);
+        else
+            printf("diff %s: %d of %d sampled boundary inputs changed\n", g_diff_rule, g_diff_changed, g_diff_total);
         for (int i = 0; i < g_diff_sample_count; i++) {
             printf("%s\n", g_diff_samples[i]);
         }

@@ -58,5 +58,9 @@ cmp -s "$T/copy/plugins/CHECKED.json" plugins/CHECKED.json || bad "ship_plugins 
 cmp -s editors/hooah.tmLanguage.json editors/vscode-hooah/syntaxes/hooah.tmLanguage.json || bad "the two grammar copies differ"
 if command -v python3 >/dev/null 2>&1; then for j in editors/hooah.tmLanguage.json editors/vscode-hooah/package.json editors/vscode-hooah/language-configuration.json; do python3 -m json.tool "$j" >/dev/null 2>&1 || bad "$j is not valid JSON"; done; fi
 grep -q '"scopeName": "source.hooah"' editors/hooah.tmLanguage.json && grep -q './syntaxes/hooah.tmLanguage.json' editors/vscode-hooah/package.json || bad "editor files do not point at each other"
+# 8 (B12) outline lists signatures; it does not check the program, so nothing in its output or its descriptions calls it "compiler-verified"
+printf 'rule f(x Int) Int\n    x + "a"\nend\n' >"$T/broken.hua"; "$H" outline "$T/broken.hua" --project >"$T/ob.txt" 2>&1; rc=$?
+{ [ $rc -eq 0 ] && grep -q '^rule f(x Int) Int' "$T/ob.txt" && ! grep -qi 'verified' "$T/ob.txt"; } || bad "outline of a file that fails check: exit $rc, $(head -n 2 "$T/ob.txt" | tr '\n' '|')"
+grep -qi 'compiler-verified' docs/AGENT-WORKFLOW.md tools/hua_mcp/server.py && bad "docs/AGENT-WORKFLOW.md or tools/hua_mcp/server.py still calls outline compiler-verified"
 [ $fail -eq 0 ] && echo "dev_tools: ok ($n files formatted)"
 exit $fail

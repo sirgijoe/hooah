@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Confined, timeout-guarded 6-tool MCP stdio server for Hooah:
+"""Confined, timeout-guarded 6-tool MCP stdio server for Hooah (argument names: file, name, entry, body):
 hua_outline, hua_context, hua_impact, hua_fm, hua_patch, hua_test.
 
 Usage:
@@ -23,6 +23,7 @@ HUA_BIN = REPO_ROOT / "bin" / ("hua.exe" if IS_WIN else "hua")
 HUA_PS1 = REPO_ROOT / "hua.ps1"
 HUA_SH = REPO_ROOT / "hua.sh"
 
+SUPPORTED_PROTOCOLS = ["2024-11-05", "2025-03-26", "2025-06-18"]   # oldest to newest
 BIN_TIMEOUT_SEC = 20
 DRIVER_TIMEOUT_SEC = 60
 WORK_ROOT = Path.cwd().resolve()
@@ -105,7 +106,7 @@ def _run_driver(args, timeout=DRIVER_TIMEOUT_SEC):
 TOOLS = [
     {
         "name": "hua_outline",
-        "description": "Compact compiler-verified outline of a .hua file or whole project (--project), omitting >> tests by default.",
+        "description": "Compact outline (signatures and line numbers) of a .hua file or whole project (--project), omitting >> tests by default.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -138,9 +139,9 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "entry": {"type": "string", "description": "Entry .hua file inside workspace root"},
-                "symbol": {"type": "string", "description": "Symbol or mod.symbol"},
+                "name": {"type": "string", "description": "Symbol or mod.symbol (deprecated alias: symbol)"},
             },
-            "required": ["entry", "symbol"],
+            "required": ["entry", "name"],
         },
     },
     {
@@ -149,8 +150,8 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "brief": {"type": "boolean", "default": True},
-                "topics": {"type": "string", "description": "Comma-separated topic names (e.g. 'fs,json,flags')"},
+                "brief": {"type": "boolean", "default": True, "description": "Core brief. With `topics` the output always starts with the core brief, so `brief: false` together with `topics` is an error"},
+                "topics": {"type": "string", "description": "Comma-separated topic names (e.g. 'fs,json,flags'); not together with `file`"},
                 "file": {"type": "string", "description": "Optional .hua file inside workspace root to detect needed chunks from"},
             },
         },
@@ -162,28 +163,31 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "file": {"type": "string", "description": "Path to .hua file inside workspace root (optional when every item in `edits` specifies `file`)"},
-                "rule_name": {"type": "string", "description": "Target name (rule, data, choice, const, or 'use') for single edit"},
-                "target": {"type": "string", "description": "Alias for rule_name"},
-                "body": {"type": "string", "description": "Complete item text (with optional // comment and >> tests)"},
+                "name": {"type": "string", "description": "Target name for a single edit: a rule, data, choice, const, 'use', or `tests:<rule>` (replace every >> line of that rule, anywhere in the file). Deprecated aliases: rule_name, target"},
+                "body": {"type": "string", "description": "Complete item text (with optional // comment and >> tests); for `tests:<rule>` only the >> lines. Not needed with remove"},
+                "remove": {"type": "boolean", "default": False, "description": "Delete the rule/data/choice/const `name`; with `tests:<rule>` delete that rule's >> tests only"},
                 "edits": {
                     "type": "array",
-                    "description": "Atomic batch of edits: [{file?, target, body, add?}] applied & checked together",
+                    "description": "Atomic batch of edits: [{file?, name, body?, add?, remove?}] applied & checked together (relative `file` paths resolve against the entry's folder; `target` is a deprecated alias of `name`)",
                     "items": {
                         "type": "object",
                         "properties": {
                             "file": {"type": "string"},
-                            "target": {"type": "string"},
+                            "name": {"type": "string"},
                             "body": {"type": "string"},
                             "add": {"type": "boolean"},
+                            "remove": {"type": "boolean"},
                         },
-                        "required": ["target", "body"],
+                        "required": ["name"],
                     },
                 },
                 "add": {"type": "boolean", "default": False},
                 "allow_fewer_tests": {"type": "boolean", "default": False},
                 "allow_slow": {"type": "boolean", "default": False, "description": "Fuzz: a rule that only hits the step limit through slow recursion (naive fib) is a WARN, not a FAIL; real loops still fail"},
                 "no_test": {"type": "boolean", "default": False},
-                "entry": {"type": "string", "description": "Optional entry .hua file to check/test the whole bundle"},
+                "no_fuzz": {"type": "boolean", "default": False, "description": "Skip boundary fuzzing and the differential diff; >> tests still run"},
+                "strict": {"type": "boolean", "default": False, "description": "Boundary-fuzz faults FAIL the patch (default: they are WARN; a loop that never ends always fails)"},
+                "entry": {"type": "string", "description": "Optional entry .hua file to check/test the whole bundle (without it, files that use the patched name are checked too)"},
             },
         },
     },
@@ -203,7 +207,20 @@ TOOLS = [
 ]
 
 
-def _call_tool(name, args):
+def _alias(args, canonical, old_keys, notes):
+    """The value of `canonical`, or of a deprecated alias (with a note)."""
+    if args.get(canonical) not in (None, ""):
+        return args[canonical]
+    for k in old_keys:
+        if args.get(k) not in (None, ""):
+            notes.append(f"`{k}` is deprecated, use `{canonical}`")
+            return args[k]
+    return None
+
+
+def _call_tool(name, args, notes=None):
+    if notes is None:
+        notes = []
     try:
         if name == "hua_outline":
             f = str(_confine_path(args["file"]))
@@ -227,10 +244,17 @@ def _call_tool(name, args):
             return txt, rc != 0
         if name == "hua_impact":
             ent = str(_confine_path(args["entry"]))
-            rc, txt = _run_bin(["impact", ent, args["symbol"]])
+            sym = _alias(args, "name", ["symbol"], notes)
+            if not sym:
+                return "hua_impact requires `entry` and `name`", True
+            rc, txt = _run_bin(["impact", ent, sym])
             return txt, rc != 0
         if name == "hua_fm":
             cli = ["fm"]
+            if args.get("topics") and args.get("file"):
+                return "hua_fm: pass either `file` or `topics`, not both", True
+            if args.get("topics") and args.get("brief") is False:
+                return "hua_fm: `brief: false` conflicts with `topics` (topic output always starts with the core brief); drop one of them", True
             if args.get("file"):
                 cli.append(str(_confine_path(args["file"])))
                 if args.get("brief", True):
@@ -262,8 +286,18 @@ def _call_tool(name, args):
                 default_f = str(_confine_path(args["file"], for_write=True)) if args.get("file") else None
                 clean_edits = []
                 for ed in edits_in:
-                    if not isinstance(ed, dict) or not isinstance(ed.get("target"), str) or not isinstance(ed.get("body"), str):
-                        return "each item in `edits` must be an object with string `target` and `body`", True
+                    if not isinstance(ed, dict):
+                        return "each item in `edits` must be an object with string `name` and `body` (`body` is optional with `remove`)", True
+                    ed = dict(ed)
+                    en = _alias(ed, "name", ["target"], notes)
+                    ed.pop("name", None)
+                    if not isinstance(en, str) or not en:
+                        return "each item in `edits` must be an object with string `name` and `body` (`body` is optional with `remove`)", True
+                    ed["target"] = en
+                    if ed.get("remove"):
+                        ed.setdefault("body", "")
+                    if not isinstance(ed.get("body"), str):
+                        return "each item in `edits` must be an object with string `name` and `body` (`body` is optional with `remove`)", True
                     ef = ed.get("file")
                     if ef:
                         ef_res = str(_confine_path(ef, for_write=True))
@@ -288,6 +322,10 @@ def _call_tool(name, args):
                         cli.append("--allow-fewer-tests")
                     if args.get("allow_slow"):
                         cli.append("--allow-slow")
+                    if args.get("strict"):
+                        cli.append("--strict")
+                    if args.get("no_fuzz"):
+                        cli.append("--no-fuzz")
                     if no_test:
                         cli.append("--no-test")
                     rc, txt = runner(cli)
@@ -297,17 +335,23 @@ def _call_tool(name, args):
                         os.unlink(tpath)
                     except OSError:
                         pass
-            target = args.get("target") or args.get("rule_name")
-            if not args.get("file") or not target or "body" not in args:
-                return "hua_patch requires either `edits` or (`file`, `target`/`rule_name`, `body`)", True
+            target = _alias(args, "name", ["target", "rule_name"], notes)
+            if not args.get("file") or not target or ("body" not in args and not args.get("remove")):
+                return "hua_patch requires either `edits` or (`file`, `name`, `body`; `body` is optional with `remove`)", True
             f = str(_confine_path(args["file"], for_write=True))
             with tempfile.NamedTemporaryFile("w", suffix=".hua", delete=False, encoding="utf-8") as tf:
-                tf.write(args["body"])
+                tf.write(args.get("body") or "")
                 tpath = tf.name
             try:
                 cli = ["patch", f, target, "--body-file", tpath, "--root", str(WORK_ROOT)]
                 if args.get("add"):
                     cli.append("--add")
+                if args.get("remove"):
+                    cli.append("--remove")
+                if args.get("strict"):
+                    cli.append("--strict")
+                if args.get("no_fuzz"):
+                    cli.append("--no-fuzz")
                 if entry_confined:
                     cli.extend(["--entry", entry_confined])
                 if args.get("allow_fewer_tests"):
@@ -326,6 +370,13 @@ def _call_tool(name, args):
     except (ValueError, KeyError) as exc:
         return str(exc), True
     return f"Unknown tool: {name}", True
+
+
+def _negotiate(requested):
+    """Echo the client's protocol version when supported, else the newest supported one."""
+    if isinstance(requested, str) and requested in SUPPORTED_PROTOCOLS:
+        return requested
+    return SUPPORTED_PROTOCOLS[-1]
 
 
 def _reply(req_id, result=None, error=None):
@@ -362,7 +413,7 @@ def main():
         params = req.get("params") or {}
         if method == "initialize":
             _reply(req_id, {
-                "protocolVersion": "2024-11-05",
+                "protocolVersion": _negotiate(params.get("protocolVersion")),
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "hua-mcp", "version": "0.3.0"},
             })
@@ -371,8 +422,13 @@ def main():
         elif method == "tools/list":
             _reply(req_id, {"tools": TOOLS})
         elif method == "tools/call":
-            txt, is_err = _call_tool(params.get("name", ""), params.get("arguments") or {})
-            _reply(req_id, {"content": [{"type": "text", "text": txt}], "isError": is_err})
+            notes = []
+            txt, is_err = _call_tool(params.get("name", ""), params.get("arguments") or {}, notes)
+            res = {"content": [{"type": "text", "text": txt}], "isError": is_err}
+            if notes:
+                res["deprecated"] = notes
+                res["content"][0]["text"] = txt + "\n" + "\n".join(f"deprecated: {x}" for x in notes)
+            _reply(req_id, res)
         elif req_id is not None:
             _reply(req_id, error={"code": -32601, "message": f"Method not found: {method}"})
 

@@ -52,14 +52,30 @@ for c in $(sed -n 's/^<!-- chunk: \(.*\) -->$/\1/p' docs/FM.md); do
   grep -Fq "\"$c\"" compiler/src/devtools.hua || { echo "FAIL chunk '$c' of docs/FM.md is not named in compiler/src/devtools.hua"; bad=1; }
 done
 # Stage 1 (A1/A2): fm --brief, fm --topic, fm <file> --brief, outline --project, impact
-n=$((n+1)); sz_brief=$("$H" fm --brief 2>&1 | wc -c); [ "$sz_brief" -le 2200 ] || { echo "FAIL fm --brief is $sz_brief bytes, limit 2200"; bad=1; }
+n=$((n+1)); sz_brief=$("$H" fm --brief 2>&1 | wc -c); [ "$sz_brief" -le 2100 ] || { echo "FAIL fm --brief is $sz_brief bytes, limit 2100"; bad=1; }
 n=$((n+1)); "$H" fm --topic fs,json >"$T/tp" 2>&1; grep -Fq -- '- `fs`:' "$T/tp" && grep -Fq -- '- `json`:' "$T/tp" && ! grep -Fq -- '- `http`:' "$T/tp" || { echo "FAIL fm --topic fs,json mismatch"; bad=1; }
 n=$((n+1)); sz_fb=$(HUA_PLUGIN_ROOT="$ROOT/plugins" "$H" fm examples/reference/01-filetool/filetool.hua --brief 2>&1 | wc -c); [ "$sz_fb" -le 6000 ] || { echo "FAIL fm filetool.hua --brief is $sz_fb bytes, limit 6000"; bad=1; }
 n=$((n+1)); "$H" outline compiler/tests/multi_app.hua --project >"$T/op" 2>&1; grep -Fq '=== multi_core ===' "$T/op" && grep -Fq 'rule score(t Task) Int' "$T/op" || { echo "FAIL outline --project"; bad=1; }
-n=$((n+1)); "$H" impact compiler/tests/multi_app.hua score >"$T/im" 2>&1; grep -Fq 'DEF multi_core:' "$T/im" && grep -Fq 'REF entry:' "$T/im" || { echo "FAIL impact score"; bad=1; }
+n=$((n+1)); "$H" impact compiler/tests/multi_app.hua score >"$T/im" 2>&1; grep -Fq 'DEF multi_core.hua:' "$T/im" && grep -Fq 'REF multi_app.hua:' "$T/im" || { echo "FAIL impact score"; bad=1; }
+# (B2) an unknown topic is an error that names the valid ones; `fm --list` shows every topic with its size
+n=$((n+1)); "$H" fm --topic nosuch >"$T/o1" 2>"$T/e1"; rc=$?; [ $rc -eq 1 ] && [ ! -s "$T/o1" ] && grep -Fq 'nosuch' "$T/e1" && grep -Fq 'fs' "$T/e1" && grep -Fq 'json' "$T/e1" && [ "$(wc -l <"$T/e1")" -eq 1 ] || { echo "FAIL fm --topic nosuch: rc $rc, stdout $(wc -c <"$T/o1") bytes, stderr: $(cat "$T/e1")"; bad=1; }
+n=$((n+1)); "$H" fm --topic fs,nosuch >"$T/o1" 2>"$T/e1"; rc=$?; [ $rc -eq 1 ] && [ ! -s "$T/o1" ] || { echo "FAIL fm --topic fs,nosuch should print nothing and exit 1 (rc $rc)"; bad=1; }
+n=$((n+1)); HUA_PLUGIN_ROOT="$ROOT/plugins" "$H" fm --topic flags >"$T/o1" 2>&1; [ $? -eq 0 ] && grep -Fq 'flags' "$T/o1" || { echo "FAIL fm --topic of a plugin name should still work"; bad=1; }
+n=$((n+1)); HUA_PLUGIN_ROOT="$ROOT/plugins" "$H" fm --list >"$T/ls" 2>&1; rc=$?; nch=$(grep -c '^<!-- chunk: ' docs/FM.md); [ $rc -eq 0 ] && grep -Eq '^fs [0-9]+$' "$T/ls" && grep -Eq '^tools [0-9]+$' "$T/ls" && grep -Eq '^flags [0-9]+$' "$T/ls" && [ "$(grep -Ec '^[A-Za-z_0-9-]+ [0-9]+$' "$T/ls")" -ge "$nch" ] && ! grep -Eqv '^[A-Za-z_0-9-]+ [0-9]+$' "$T/ls" || { echo "FAIL fm --list: rc $rc, $(head -n 3 "$T/ls" | tr '\n' '|')"; bad=1; }
+# (B5) the tools chunk names the tools an agent needs; the brief stays small
+for w in 'hua outline' 'hua context' 'hua impact' 'hua patch' '--topic' 'fm --list' 'Exit codes'; do
+  n=$((n+1)); "$H" fm --topic tools 2>&1 | grep -Fq -- "$w" || { echo "FAIL the tools chunk lacks: $w"; bad=1; }
+done
+n=$((n+1)); [ "$(HUA_FM_FULL=all "$H" fm compiler/tests/fm_loader/core_only.hua | grep -c 'hua impact')" -ge 1 ] || { echo "FAIL the full manual never mentions hua impact"; bad=1; }
+n=$((n+1)); nl=$(awk '/^<!-- chunk: tools -->/{f=1;next} /^<!-- chunk: /{f=0} f&&/^- (Source tools|`hua impact|`hua patch|`hua fm --list|Exit codes)/{c++} END{print c+0}' docs/FM.md); [ "$nl" -ge 3 ] && [ "$nl" -le 6 ] || { echo "FAIL the tools chunk should add 3 to 6 tool lines, found $nl"; bad=1; }
+# (B6) the text of `fm --brief` is read from the `<!-- brief: -->` lines of docs/FM.md; brief.golden is what the compiler printed with the text in devtools.hua
+n=$((n+1)); sh "$D/brief_dump.sh" "$ROOT" >"$T/brief.now" 2>&1; cmp -s "$T/brief.now" "$D/brief.golden" || { echo "FAIL fm --brief text differs from brief.golden: $(diff "$T/brief.now" "$D/brief.golden" | head -n 4 | cut -c1-120 | tr '\n' '|')"; bad=1; }
+n=$((n+1)); sed '/^<!-- brief: .*`regex`/d' docs/FM.md >"$T/FM.nobrief"; FM_AUDIT_FM="$T/FM.nobrief" FM_AUDIT_FILES=none sh tools/fm_audit >"$T/fa" 2>&1; rc=$?; [ $rc -ne 0 ] && grep -Fq 'chunk regex has no brief line' "$T/fa" || { echo "FAIL fm_audit accepts a chunk without a brief line (rc $rc): $(tail -n 2 "$T/fa")"; bad=1; }
+n=$((n+1)); FM_AUDIT_FM=docs/FM.md FM_AUDIT_FILES=none sh tools/fm_audit >"$T/fa" 2>&1 || { echo "FAIL fm_audit rejects docs/FM.md: $(tail -n 2 "$T/fa")"; bad=1; }
+n=$((n+1)); sed 's|^<!-- brief: - `regex`:|<!-- brief: - EDITED `regex`:|' docs/FM.md >"$T/FM.edit"; mkdir -p "$T/ed/bin" "$T/ed/docs"; cp "$T/FM.edit" "$T/ed/docs/FM.md"; cp "$H" "$T/ed/bin/hua"; "$T/ed/bin/hua" fm --brief --topic regex 2>&1 | grep -Fq 'EDITED `regex`' || { echo "FAIL an edited brief line does not change fm --brief --topic"; bad=1; }
 # Stage 2 (A3/A4): context and atomic patch
 n=$((n+1)); "$H" context examples/reference/01-filetool/filetool.hua walk --no-core >"$T/cx" 2>&1; grep -Fq '=== uses ===' "$T/cx" && grep -Fq 'use flags' "$T/cx" && grep -Fq '=== rule walk' "$T/cx" && [ "$(wc -c < "$T/cx")" -le 3000 ] || { echo "FAIL context walk"; bad=1; }
-n=$((n+1)); "$H" context compiler/tests/multi_core.hua score --entry compiler/tests/multi_app.hua --no-core >"$T/cxm" 2>&1; grep -Fq '=== callers ===' "$T/cxm" && grep -Fq '// entry:' "$T/cxm" || { echo "FAIL context --entry cross-module callers"; bad=1; }
+n=$((n+1)); "$H" context compiler/tests/multi_core.hua score --entry compiler/tests/multi_app.hua --no-core >"$T/cxm" 2>&1; grep -Fq '=== callers ===' "$T/cxm" && grep -Fq '// multi_app.hua:' "$T/cxm" || { echo "FAIL context --entry cross-module callers"; bad=1; }
 cp compiler/tests/hello_basic.hua "$T/p.hua"
 cat > "$T/b_bad.hua" <<'EOF'
 rule greet(name Text) Text
@@ -266,7 +282,7 @@ rule pick(xs [Int], i Int) Int
     xs[i]
 end
 EOF
-n=$((n+1)); ! sh "$ROOT/hua.sh" patch "$T/r2/in/idx.hua" pick --body-file "$T/r2/in/idx_bad.hua" >"$T/ib" 2>&1 && grep -Fq 'FAIL fuzz pick(' "$T/ib" && grep -Fq 'if i < 0' "$T/r2/in/idx.hua" || { echo "FAIL patch must reject real fuzz fault: $(cat "$T/ib")"; bad=1; }
+n=$((n+1)); ! sh "$ROOT/hua.sh" patch "$T/r2/in/idx.hua" pick --strict --body-file "$T/r2/in/idx_bad.hua" >"$T/ib" 2>&1 && grep -Fq 'FAIL fuzz pick(' "$T/ib" && grep -Fq 'if i < 0' "$T/r2/in/idx.hua" || { echo "FAIL patch must reject real fuzz fault: $(cat "$T/ib")"; bad=1; }
 # 7e. CRLF file keeps CRLF after hua patch
 printf '>> f(1) == 2\r\nrule f(x Int) Int\r\n    x + 1\r\nend\r\n' > "$T/r2/in/crlf.hua"
 printf 'rule f(x Int) Int\n    1 + x\nend\n' > "$T/r2/in/crlf_body.hua"
@@ -305,5 +321,194 @@ EOF
   n=$((n+1)); ! sh "$ROOT/hua.sh" patch --batch "$T/rb/plan.json" --entry "$T/rb/a.hua" >"$T/rbo" 2>&1 && cmp -s "$T/rb/a.hua" "$T/rb/a.orig" || { echo "FAIL batch rollback"; bad=1; }
   chmod 755 "$T/rb"
 fi
+# ---- patch fixes A1-A7 (a failing-first test each) ----
+PF="$T/pf"; mkdir -p "$PF/a1" "$PF/a2" "$PF/a3" "$PF/a5" "$PF/a6"
+# A1: no --entry, an importer would break -> refused, naming the importer and pointing at --entry / batch
+cat > "$PF/a1/models.hua" <<'EOT'
+rule line_total(price Int, qty Int) Int
+    price * qty
+end
+EOT
+cat > "$PF/a1/cli.hua" <<'EOT'
+use models
+
+rule total(p Int) Int
+    models.line_total(p, 2)
+end
+EOT
+cat > "$PF/a1/lt_new.hua" <<'EOT'
+rule line_total(price Int, qty Int, tax Int) Int
+    price * qty + tax
+end
+EOT
+cat > "$PF/a1/lt_same.hua" <<'EOT'
+rule line_total(price Int, qty Int) Int
+    qty * price
+end
+EOT
+cp "$PF/a1/models.hua" "$PF/a1/models.orig"
+n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a1/models.hua" line_total --body-file "$PF/a1/lt_new.hua" >"$PF/a1/o1" 2>&1; rc=$?
+[ $rc -eq 1 ] && cmp -s "$PF/a1/models.hua" "$PF/a1/models.orig" && grep -Fq 'cli.hua' "$PF/a1/o1" && grep -Fq -- '--entry' "$PF/a1/o1" && ! grep -Fq 'OK: patched' "$PF/a1/o1" || { echo "FAIL A1 importer break not refused (rc=$rc): $(cat "$PF/a1/o1")"; bad=1; }
+n=$((n+1)); "$H" patch "$PF/a1/models.hua" line_total --body-file "$PF/a1/lt_new.hua" --no-test >"$PF/a1/o1b" 2>&1; rc=$?
+[ $rc -eq 1 ] && cmp -s "$PF/a1/models.hua" "$PF/a1/models.orig" && grep -Fq 'cli.hua' "$PF/a1/o1b" || { echo "FAIL A1 (--no-test) importer break not refused (rc=$rc): $(cat "$PF/a1/o1b")"; bad=1; }
+n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a1/models.hua" line_total --body-file "$PF/a1/lt_same.hua" >"$PF/a1/o2" 2>&1 && grep -Fq 'OK: patched' "$PF/a1/o2" && grep -Fq 'qty * price' "$PF/a1/models.hua" || { echo "FAIL A1 compatible patch must still pass: $(cat "$PF/a1/o2")"; bad=1; }
+# A2: legal partial rules are WARN by default, FAIL with --strict, --no-fuzz skips fuzz but keeps >> tests, real loops stay FAIL
+printf '>> id1(1) == 1\nrule id1(x Int) Int\n    x\nend\n' > "$PF/a2/base.hua"
+printf 'rule nth(xs [Int], i Int) Int\n    xs[i]\nend\n' > "$PF/a2/nth.hua"
+printf 'rule mean(xs [Int]) Int\n    xs.sum div xs.len\nend\n' > "$PF/a2/mean.hua"
+printf '>> nth([1, 2], 0) == 9\nrule nth(xs [Int], i Int) Int\n    xs[i]\nend\n' > "$PF/a2/nth_badtest.hua"
+printf 'rule spin(n Int) Int\n    k = n\n    while k >= 0\n        k += 1\n    end\n    k\nend\n' > "$PF/a2/spin.hua"
+cp "$PF/a2/base.hua" "$PF/a2/w1.hua"
+n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a2/w1.hua" nth --add --body-file "$PF/a2/nth.hua" >"$PF/a2/o1" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -Fq 'WARN fuzz nth(' "$PF/a2/o1" && grep -Fq 'OK: patched' "$PF/a2/o1" && grep -Fq 'rule nth' "$PF/a2/w1.hua" || { echo "FAIL A2 nth must WARN and commit (rc=$rc): $(cat "$PF/a2/o1")"; bad=1; }
+cp "$PF/a2/base.hua" "$PF/a2/w2.hua"
+n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a2/w2.hua" mean --add --body-file "$PF/a2/mean.hua" >"$PF/a2/o2" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -Fq 'WARN fuzz mean(' "$PF/a2/o2" && grep -Fq 'rule mean' "$PF/a2/w2.hua" || { echo "FAIL A2 mean must WARN and commit (rc=$rc): $(cat "$PF/a2/o2")"; bad=1; }
+cp "$PF/a2/base.hua" "$PF/a2/w3.hua"
+n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a2/w3.hua" nth --add --strict --body-file "$PF/a2/nth.hua" >"$PF/a2/o3" 2>&1; rc=$?
+[ $rc -eq 1 ] && grep -Fq 'FAIL fuzz nth(' "$PF/a2/o3" && cmp -s "$PF/a2/w3.hua" "$PF/a2/base.hua" || { echo "FAIL A2 --strict must FAIL (rc=$rc): $(cat "$PF/a2/o3")"; bad=1; }
+cp "$PF/a2/base.hua" "$PF/a2/w4.hua"
+n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a2/w4.hua" nth --add --no-fuzz --body-file "$PF/a2/nth.hua" >"$PF/a2/o4" 2>&1; rc=$?
+[ $rc -eq 0 ] && ! grep -Fq 'fuzz' "$PF/a2/o4" && grep -Fq 'examples:' "$PF/a2/o4" && grep -Fq 'rule nth' "$PF/a2/w4.hua" || { echo "FAIL A2 --no-fuzz must skip fuzz but run tests (rc=$rc): $(cat "$PF/a2/o4")"; bad=1; }
+cp "$PF/a2/base.hua" "$PF/a2/w5.hua"
+n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a2/w5.hua" nth --add --no-fuzz --body-file "$PF/a2/nth_badtest.hua" >"$PF/a2/o5" 2>&1; rc=$?
+[ $rc -eq 1 ] && grep -Fq 'FAIL' "$PF/a2/o5" && cmp -s "$PF/a2/w5.hua" "$PF/a2/base.hua" || { echo "FAIL A2 --no-fuzz must keep >> tests (rc=$rc): $(cat "$PF/a2/o5")"; bad=1; }
+cp "$PF/a2/base.hua" "$PF/a2/w6.hua"
+n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a2/w6.hua" spin --add --body-file "$PF/a2/spin.hua" >"$PF/a2/o6" 2>&1; rc=$?
+[ $rc -eq 1 ] && grep -Fq 'FAIL fuzz spin(' "$PF/a2/o6" && cmp -s "$PF/a2/w6.hua" "$PF/a2/base.hua" || { echo "FAIL A2 a real loop must stay FAIL (rc=$rc): $(cat "$PF/a2/o6")"; bad=1; }
+# A3: tests below the rule, `tests:<rule>` target and --remove, single and batch
+cat > "$PF/a3/template.hua" <<'EOT'
+rule render(name Text) Text
+    "hi " + name
+end
+
+>> render("a") == "hi a"
+>> render("b") == "hi b"
+
+rule other() Int
+    1
+end
+
+>> other() == 1
+EOT
+cat > "$PF/a3/render_new.hua" <<'EOT'
+rule render(name Text, n Int) Text
+    "hi " + name + Text(n)
+end
+EOT
+printf '>> render("a", 2) == "hi a2"\n' > "$PF/a3/tests_new.hua"
+cp "$PF/a3/template.hua" "$PF/a3/s.hua"
+n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a3/s.hua" "tests:render" --remove >"$PF/a3/o1" 2>&1; rc=$?
+[ $rc -eq 0 ] && ! grep -Fq 'render("a")' "$PF/a3/s.hua" && ! grep -Fq 'render("b")' "$PF/a3/s.hua" && grep -Fq '>> other() == 1' "$PF/a3/s.hua" && grep -Fq 'rule render' "$PF/a3/s.hua" || { echo "FAIL A3 tests:render --remove (rc=$rc): $(cat "$PF/a3/o1")"; bad=1; }
+n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a3/s.hua" render --body-file "$PF/a3/render_new.hua" >"$PF/a3/o2" 2>&1 && sh "$ROOT/hua.sh" patch "$PF/a3/s.hua" "tests:render" --body-file "$PF/a3/tests_new.hua" >"$PF/a3/o3" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -Fq 'render("a", 2)' "$PF/a3/s.hua" && grep -Fq 'name Text, n Int' "$PF/a3/s.hua" && grep -Fq '>> other() == 1' "$PF/a3/s.hua" || { echo "FAIL A3 single signature change in steps (rc=$rc): $(cat "$PF/a3/o2" "$PF/a3/o3" 2>&1)"; bad=1; }
+cp "$PF/a3/template.hua" "$PF/a3/s2.hua"
+n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a3/s2.hua" "tests:render" --body-file "$PF/a3/tests_new.hua" >"$PF/a3/o4" 2>&1; rc=$?
+[ $rc -eq 1 ] && cmp -s "$PF/a3/s2.hua" "$PF/a3/template.hua" || { echo "FAIL A3 tests: with a body that does not fit the rule must be refused (rc=$rc): $(cat "$PF/a3/o4")"; bad=1; }
+printf '// no tests in this body\n' > "$PF/a3/nobody.hua"
+printf 'rule render(name Text) Text\n    "yo " + name\nend\n' > "$PF/a3/rulebody.hua"
+n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a3/s2.hua" "tests:render" --body-file "$PF/a3/rulebody.hua" >"$PF/a3/o5b" 2>&1; rc=$?
+[ $rc -eq 1 ] && grep -Fq 'takes only' "$PF/a3/o5b" && cmp -s "$PF/a3/s2.hua" "$PF/a3/template.hua" || { echo "FAIL A3 tests: with a rule body must be refused (rc=$rc): $(cat "$PF/a3/o5b")"; bad=1; }
+n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a3/s2.hua" "tests:render" --body-file "$PF/a3/nobody.hua" >"$PF/a3/o5" 2>&1; rc=$?
+[ $rc -eq 1 ] && grep -Fq -- '--remove' "$PF/a3/o5" && cmp -s "$PF/a3/s2.hua" "$PF/a3/template.hua" || { echo "FAIL A3 tests: with no >> lines must error unless --remove (rc=$rc): $(cat "$PF/a3/o5")"; bad=1; }
+cp "$PF/a3/template.hua" "$PF/a3/b.hua"
+cat > "$PF/a3/plan.json" <<'EOT'
+{"edits":[
+  {"target":"render","body":"rule render(name Text, n Int) Text\n    \"hi \" + name + Text(n)\nend"},
+  {"target":"tests:render","body":">> render(\"a\", 2) == \"hi a2\"\n>> render(\"b\", 3) == \"hi b3\""}
+]}
+EOT
+n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a3/b.hua" --batch "$PF/a3/plan.json" >"$PF/a3/o6" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -Fq 'render("b", 3)' "$PF/a3/b.hua" && ! grep -Fq 'render("a") ==' "$PF/a3/b.hua" && grep -Fq '>> other() == 1' "$PF/a3/b.hua" || { echo "FAIL A3 batch signature change (rc=$rc): $(cat "$PF/a3/o6")"; bad=1; }
+cp "$PF/a3/template.hua" "$PF/a3/b2.hua"
+printf '{"edits":[{"target":"tests:render","remove":true},{"target":"render","remove":true}]}' > "$PF/a3/plan2.json"
+n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a3/b2.hua" --batch "$PF/a3/plan2.json" >"$PF/a3/o7" 2>&1; rc=$?
+[ $rc -eq 0 ] && ! grep -Fq 'render' "$PF/a3/b2.hua" && grep -Fq '>> other() == 1' "$PF/a3/b2.hua" || { echo "FAIL A3 batch remove (rc=$rc): $(cat "$PF/a3/o7")"; bad=1; }
+cp "$PF/a3/template.hua" "$PF/a3/s3.hua"
+n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a3/s3.hua" "tests:render" --remove >/dev/null 2>&1 && sh "$ROOT/hua.sh" patch "$PF/a3/s3.hua" render --remove >"$PF/a3/o8" 2>&1; rc=$?
+[ $rc -eq 0 ] && ! grep -Fq 'render' "$PF/a3/s3.hua" && grep -Fq 'rule other' "$PF/a3/s3.hua" || { echo "FAIL A3 single --remove of a rule (rc=$rc): $(cat "$PF/a3/o8")"; bad=1; }
+# A5: batch relative paths resolve against the entry folder, not the cwd
+printf 'use models\n\nrule total(p Int) Int\n    models.line_total(p, 2)\nend\n' > "$PF/a5/app.hua"
+printf 'rule line_total(price Int, qty Int) Int\n    price * qty\nend\n' > "$PF/a5/models.hua"
+cat > "$PF/a5/plan.json" <<'EOT'
+{"edits":[{"file":"models.hua","target":"line_total","body":"rule line_total(price Int, qty Int) Int\n    qty * price\nend"}]}
+EOT
+n=$((n+1)); (cd /tmp && sh "$ROOT/hua.sh" patch --batch "$PF/a5/plan.json" --entry "$PF/a5/app.hua") >"$PF/a5/o1" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -Fq 'qty * price' "$PF/a5/models.hua" || { echo "FAIL A5 batch relative path from another cwd (rc=$rc): $(cat "$PF/a5/o1")"; bad=1; }
+printf 'rule line_total(price Int, qty Int) Int\n    price * qty\nend\n' > "$PF/a5/models.hua"
+n=$((n+1)); (cd /tmp && sh "$ROOT/hua.sh" patch --batch "$PF/a5/plan.json") >"$PF/a5/o2" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -Fq 'qty * price' "$PF/a5/models.hua" || { echo "FAIL A5 batch relative path resolves against the plan folder (rc=$rc): $(cat "$PF/a5/o2")"; bad=1; }
+# A6: plain-text batch format (auto-detected), invalid JSON reports line and column
+cat > "$PF/a6/m.hua" <<'EOT'
+rule say() Text
+    "x"
+end
+
+rule keep() Int
+    1
+end
+EOT
+cat > "$PF/a6/plan.txt" <<'EOT'
+=== m.hua say
+rule say() Text
+    "say \"hi\" \\ done\n"
+end
+=== m.hua extra --add
+rule extra() Int
+    2
+end
+=== m.hua keep --remove
+EOT
+n=$((n+1)); (cd /tmp && sh "$ROOT/hua.sh" patch --batch "$PF/a6/plan.txt" --entry "$PF/a6/m.hua") >"$PF/a6/o1" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -Fq '"say \"hi\" \\ done\n"' "$PF/a6/m.hua" && grep -Fq 'rule extra' "$PF/a6/m.hua" && ! grep -Fq 'rule keep' "$PF/a6/m.hua" || { echo "FAIL A6 text batch (rc=$rc): $(cat "$PF/a6/o1")"; cat "$PF/a6/m.hua"; bad=1; }
+printf '{"edits":[\n  {"target":"say",\n   "body": oops}\n]}\n' > "$PF/a6/bad.json"
+n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a6/m.hua" --batch "$PF/a6/bad.json" >"$PF/a6/o2" 2>&1; rc=$?
+[ $rc -eq 1 ] && grep -Fq 'line 3, column 12' "$PF/a6/o2" || { echo "FAIL A6 invalid JSON must say line and column (rc=$rc): $(cat "$PF/a6/o2")"; bad=1; }
+# A7: the differential line must not read as proof
+printf '>> id1(1) == 1\nrule id1(x Int) Int\n    x\nend\n' > "$PF/a2/d.hua"
+printf 'rule id1(x Int) Int\n    x + 0\nend\n' > "$PF/a2/d_body.hua"
+n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a2/d.hua" id1 --body-file "$PF/a2/d_body.hua" >"$PF/a2/od" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -Fq 'diff id1: no change on' "$PF/a2/od" && grep -Fq 'sampled boundary inputs (not a proof)' "$PF/a2/od" && ! grep -Fq 'identical' "$PF/a2/od" || { echo "FAIL A7 diff wording (rc=$rc): $(cat "$PF/a2/od")"; bad=1; }
+# A4: MCP names (file, name, entry, body), deprecated aliases, hua_fm brief+topics, protocol negotiation
+if command -v python3 >/dev/null 2>&1; then
+  mcp() { printf '%s\n' "$1" | python3 "$ROOT/tools/hua_mcp/server.py" --root "$T" 2>&1; }
+  mcp_r() { printf '%s\n' "$1" | python3 "$ROOT/tools/hua_mcp/server.py" --root "$ROOT" 2>&1; }
+  printf '>> id1(1) == 1\nrule id1(x Int) Int\n    x\nend\n' > "$PF/a2/m1.hua"; cp "$PF/a2/m1.hua" "$PF/a2/m2.hua"; cp "$PF/a2/m1.hua" "$PF/a2/m3.hua"
+  n=$((n+1)); mcp "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_patch\",\"arguments\":{\"file\":\"$PF/a2/m1.hua\",\"name\":\"id1\",\"body\":\"rule id1(x Int) Int\\n    x + 1\\nend\",\"no_test\":true}}}" >"$PF/m1.out"
+  grep -Fq 'OK: patched id1' "$PF/m1.out" && ! grep -Fq 'deprecated' "$PF/m1.out" && grep -Fq 'x + 1' "$PF/a2/m1.hua" || { echo "FAIL A4 hua_patch name: $(cat "$PF/m1.out")"; bad=1; }
+  n=$((n+1)); mcp "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_patch\",\"arguments\":{\"file\":\"$PF/a2/m2.hua\",\"rule_name\":\"id1\",\"body\":\"rule id1(x Int) Int\\n    x + 2\\nend\",\"no_test\":true}}}" >"$PF/m2.out"
+  grep -Fq 'OK: patched id1' "$PF/m2.out" && grep -Fq 'deprecated' "$PF/m2.out" && grep -Fq 'x + 2' "$PF/a2/m2.hua" || { echo "FAIL A4 hua_patch rule_name alias: $(cat "$PF/m2.out")"; bad=1; }
+  n=$((n+1)); mcp "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_patch\",\"arguments\":{\"file\":\"$PF/a2/m3.hua\",\"target\":\"id1\",\"body\":\"rule id1(x Int) Int\\n    x + 3\\nend\",\"no_test\":true}}}" >"$PF/m3.out"
+  grep -Fq 'OK: patched id1' "$PF/m3.out" && grep -Fq 'deprecated' "$PF/m3.out" || { echo "FAIL A4 hua_patch target alias: $(cat "$PF/m3.out")"; bad=1; }
+  n=$((n+1)); mcp_r "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_impact\",\"arguments\":{\"entry\":\"$ROOT/compiler/tests/multi_app.hua\",\"name\":\"score\"}}}" >"$PF/m4.out"
+  grep -Fq 'IMPACT score' "$PF/m4.out" || { echo "FAIL A4 hua_impact name: $(cat "$PF/m4.out")"; bad=1; }
+  n=$((n+1)); mcp_r "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_impact\",\"arguments\":{\"entry\":\"$ROOT/compiler/tests/multi_app.hua\",\"symbol\":\"score\"}}}" >"$PF/m5.out"
+  grep -Fq 'IMPACT score' "$PF/m5.out" && grep -Fq 'deprecated' "$PF/m5.out" || { echo "FAIL A4 hua_impact symbol alias: $(cat "$PF/m5.out")"; bad=1; }
+  n=$((n+1)); mcp "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_fm\",\"arguments\":{\"brief\":false,\"topics\":\"fs\"}}}" >"$PF/m6.out"
+  grep -Fq '"isError": true' "$PF/m6.out" && grep -Fq 'brief' "$PF/m6.out" || { echo "FAIL A4 hua_fm brief:false + topics must error: $(cat "$PF/m6.out")"; bad=1; }
+  n=$((n+1)); mcp "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_fm\",\"arguments\":{\"brief\":true,\"topics\":\"fs\"}}}" >"$PF/m7.out"
+  grep -Fq 'Syntax & Blocks' "$PF/m7.out" && grep -Fq '`fs`:' "$PF/m7.out" && ! grep -Fq '"isError": true' "$PF/m7.out" || { echo "FAIL A4 hua_fm brief+topics must apply both: $(head -c 400 "$PF/m7.out")"; bad=1; }
+  n=$((n+1)); mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}' >"$PF/m8.out"
+  grep -Fq '"protocolVersion": "2025-03-26"' "$PF/m8.out" || { echo "FAIL A4 protocol echo: $(cat "$PF/m8.out")"; bad=1; }
+  n=$((n+1)); mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}' >"$PF/m9.out"
+  grep -Fq '"protocolVersion": "2025-06-18"' "$PF/m9.out" || { echo "FAIL A4 protocol newest: $(cat "$PF/m9.out")"; bad=1; }
+  n=$((n+1)); printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | python3 "$ROOT/tools/hua_mcp/server.py" --root "$T" >"$PF/m10.out" 2>&1
+  python3 -I - "$PF/m10.out" <<'EOT' || { echo "FAIL A4 tool schemas must use file/name/entry/body only"; bad=1; }
+import json, sys
+tools = json.loads(open(sys.argv[1]).read())["result"]["tools"]
+for t in tools:
+    props = t["inputSchema"].get("properties", {})
+    for old in ("rule_name", "symbol", "target"):
+        if old in props:
+            sys.exit(1)
+sys.exit(0)
+EOT
+fi
+# exit codes of patch (B's table): a usage error is 2, a refused or failed patch is 1
+n=$((n+1)); "$H" patch "$PF/a2/base.hua" id1 >"$T/u1" 2>&1; rc=$?; [ $rc -eq 2 ] && grep -Fq 'usage: hua patch' "$T/u1" || { echo "FAIL patch with no body must be a usage error, exit 2 (rc=$rc): $(cat "$T/u1")"; bad=1; }
+n=$((n+1)); "$H" patch "$PF/a2/base.hua" id1 --bogus >"$T/u2" 2>&1; rc=$?; [ $rc -eq 2 ] && grep -Fq 'unknown flag' "$T/u2" || { echo "FAIL patch with an unknown flag must exit 2 (rc=$rc): $(cat "$T/u2")"; bad=1; }
+n=$((n+1)); "$H" patch "$PF/a2/base.hua" id1 --batch >"$T/u3" 2>&1; rc=$?; [ $rc -eq 2 ] || { echo "FAIL patch --batch with no plan must exit 2 (rc=$rc): $(cat "$T/u3")"; bad=1; }
+n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a2/base.hua" id1 --bogus >"$T/u4" 2>&1; rc=$?; [ $rc -eq 2 ] || { echo "FAIL hua.sh patch with an unknown flag must exit 2 (rc=$rc): $(cat "$T/u4")"; bad=1; }
+n=$((n+1)); "$H" patch "$PF/a2/nosuch.hua" id1 --body-file "$PF/a2/base.hua" >"$T/u5" 2>&1; rc=$?; [ $rc -eq 1 ] || { echo "FAIL patch of a missing file must exit 1, not usage (rc=$rc)"; bad=1; }
 echo "fm_loader: $n checks, $([ $bad -eq 0 ] && echo 0 || echo some) failed"
 [ $bad -eq 0 ]

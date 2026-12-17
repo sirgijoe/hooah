@@ -5,6 +5,15 @@
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT" || exit 1
 T=$(mktemp -d "${TMPDIR:-/tmp}/fm_audit.XXXXXX"); trap 'rm -rf "$T"' EXIT
 total=0; bad=0
+# every chunk of the manual (but the two Core ones) has a `<!-- brief: ... -->` line: the text `hua fm --brief` prints for it (FM_AUDIT_FM=<file> audits another manual, for the tests)
+fmfile=${FM_AUDIT_FM:-docs/FM.md}
+if [ -f "$fmfile" ]; then
+  awk -v f="$fmfile" '
+    function flush() { if (name != "" && name != "core_brief" && name != "core_notes" && !has) { print "FAIL " f ": chunk " name " has no brief line"; miss++ } }
+    /^<!-- chunk: / { flush(); name = $3; has = 0; next }
+    /^<!-- brief: / { has = 1 }
+    END { flush(); exit miss > 0 }' "$fmfile" || bad=$((bad + 1))
+fi
 for md in ${FM_AUDIT_FILES:-docs/FM.md plugins/*/FM-*.md}; do
   [ -f "$md" ] || continue
   rm -f "$T"/b*.hua
