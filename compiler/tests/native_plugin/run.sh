@@ -39,13 +39,15 @@ if [ -n "$CCB" ]; then
   grep 'native/shim.c' "$T/cclog" | grep -q -- '-include' || bad "the shim was not compiled with the generated header forced in (-include)"
   "$T/b2" > "$T/out3" 2>/dev/null; same "$T/out3" "the cached build"
 fi
-# 4 sanitizers on the compiler's own test run and on the real-disk program (Linux, needs an installed cc with the sanitizers)
+# 4 sanitizers on the compiler's own test run and on the real-disk program (needs an installed cc with the sanitizers)
 if [ -n "$CCB" ] && printf 'int main(void){return 0;}' > "$T/s.c" && "$CCB" -fsanitize=address,undefined "$T/s.c" -o "$T/s.out" 2>/dev/null; then
+  sh "$ROOT/tools/san_opts.sh" --self-test "$CCB" >/dev/null 2>"$T/san_st.err" || bad "san_opts self-test failed: $(cat "$T/san_st.err")"
+  ASAN_OPTS=$(sh "$ROOT/tools/san_opts.sh" "$T/s.out")
   RT="$ROOT/compiler/runtime"; SH="$ROOT/plugins/nativedemo/native/shim.c"
   san() {   # san <mode: build|test> <hua file> <name>
     "$ROOT/bin/hua" "$1" "$2" "$T/$3.c" >/dev/null 2>&1 || { bad "the compiler rejected $2"; return; }
     "$CCB" -std=gnu11 -O1 -g -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -DHUA_LEAK_CHECK -I"$RT" -include "$T/$3.c.nativedemo.gen.h" "$T/$3.c" "$RT/hua_rt.c" "$SH" -lm -o "$T/$3.bin" 2>"$T/$3.cc.err" || { bad "sanitizer build of $2 failed: $(head -3 "$T/$3.cc.err")"; return; }
-    ASAN_OPTIONS=detect_leaks=1 "$T/$3.bin" > "$T/$3.out" 2> "$T/$3.err"; rc=$?
+    ASAN_OPTIONS="$ASAN_OPTS" "$T/$3.bin" > "$T/$3.out" 2> "$T/$3.err"; rc=$?
     [ $rc -eq 0 ] || bad "$2 under the sanitizers: exit $rc: $(head -5 "$T/$3.err")"
   }
   san build "$SRC" real; same "$T/real.out" "real_files under the sanitizers"

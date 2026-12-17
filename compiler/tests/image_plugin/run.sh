@@ -53,13 +53,14 @@ for cand in "$(command -v clang)" "$CCB"; do
   [ -n "$cand" ] && "$cand" -fsanitize=address,undefined "$T/s.c" -o "$T/s.out" 2>/dev/null && { SANCC=$cand; break; }
 done
 if [ -n "$SANCC" ]; then
+  ASAN_OPTS=$(sh "$ROOT/tools/san_opts.sh" "$T/s.out")
   RT="$ROOT/compiler/runtime"; PL="$ROOT/plugins/image"
   SANFLAGS="-fsanitize=address,undefined -fno-sanitize-recover=undefined"
   san() {   # san <mode: build|test> <hua file> <name> <args...>
     mode=$1; file=$2; name=$3; shift 3
     "$ROOT/bin/hua" "$mode" "$file" "$T/$name.c" >/dev/null 2>&1 || { bad "the compiler rejected $file"; return; }
     "$SANCC" -std=gnu11 -O1 -g -w $SANFLAGS -DHUA_LEAK_CHECK -I"$RT" -I"$PL/vendor" -include "$T/$name.c.image.gen.h" "$T/$name.c" "$RT/hua_rt.c" "$PL/native/shim.c" -lm -o "$T/$name.bin" 2>"$T/$name.cc.err" || { bad "sanitizer build of $file failed: $(head -3 "$T/$name.cc.err")"; return; }
-    ASAN_OPTIONS=detect_leaks=1 "$T/$name.bin" "$@" > "$T/$name.out" 2> "$T/$name.err"; rc=$?
+    ASAN_OPTIONS="$ASAN_OPTS" "$T/$name.bin" "$@" > "$T/$name.out" 2> "$T/$name.err"; rc=$?
     [ $rc -eq 0 ] || bad "$file under the sanitizers: exit $rc: $(head -8 "$T/$name.err")"
   }
   D=$(newdir 4); san build "$SRC" real "$DATA" "$D"; same "$T/real.out" "real_disk under the sanitizers"

@@ -73,6 +73,7 @@ fi
 # 4 sanitizers: the unit tests, the real-disk program, and a direct fuzz of the C (Linux, needs an installed cc with the sanitizers).
 # Every UBSan check is on, signed overflow and shift-base included: dr_flac's 32-bit predictor (patch 3) and stb_vorbis (patches 4 and 5) were patched so a corrupt stream no longer overflows (see vendor/SOURCE.txt).
 if [ -n "$CCB" ] && printf 'int main(void){return 0;}' > "$T/s.c" && "$CCB" -fsanitize=address,undefined "$T/s.c" -o "$T/s.out" 2>/dev/null; then
+  ASAN_OPTS=$(sh "$ROOT/tools/san_opts.sh" "$T/s.out" "allocator_may_return_null=1")
   RT="$ROOT/compiler/runtime"; PL="$ROOT/plugins/audio"
   DEFS=$(sed -n 's/.*"defines":\[\([^]]*\)\].*/\1/p' "$PL/plugin.json" | tr -d '"' | tr ',' ' ')
   dargs=""; for d in $DEFS; do dargs="$dargs -D$d"; done
@@ -81,7 +82,7 @@ if [ -n "$CCB" ] && printf 'int main(void){return 0;}' > "$T/s.c" && "$CCB" -fsa
     mode=$1; file=$2; name=$3; shift 3
     "$ROOT/bin/hua" "$mode" "$file" "$T/$name.c" >/dev/null 2>&1 || { bad "the compiler rejected $file"; return; }
     "$CCB" -std=gnu11 -O1 -g -w $SAN -DHUA_LEAK_CHECK $dargs -I"$RT" -I"$PL/vendor" -include "$T/$name.c.audio.gen.h" "$T/$name.c" "$RT/hua_rt.c" "$PL/native/shim.c" -lm -o "$T/$name.bin" 2>"$T/$name.cc.err" || { bad "sanitizer build of $file failed: $(head -3 "$T/$name.cc.err")"; return; }
-    ASAN_OPTIONS=detect_leaks=1:allocator_may_return_null=1 "$T/$name.bin" "$@" > "$T/$name.out" 2> "$T/$name.err"; rc=$?
+    ASAN_OPTIONS="$ASAN_OPTS" "$T/$name.bin" "$@" > "$T/$name.out" 2> "$T/$name.err"; rc=$?
     [ $rc -eq 0 ] || bad "$file under the sanitizers: exit $rc: $(head -8 "$T/$name.err")"
   }
   D=$(newdir 4); san build "$SRC" real "$D"; same "$T/real.out" "real_disk under the sanitizers"
@@ -91,7 +92,7 @@ if [ -n "$CCB" ] && printf 'int main(void){return 0;}' > "$T/s.c" && "$CCB" -fsa
   "$CCB" -std=gnu11 -O1 -g -w $SAN $dargs -I"$RT" -I"$PL/vendor" "$FUZZC" "$PL/native/shim.c" -lm -o "$T/fuzz" 2>"$T/fuzz.cc.err" || bad "the fuzz program does not build: $(head -3 "$T/fuzz.cc.err")"
   if [ -x "$T/fuzz" ]; then
     FILES=""; for n in wav_mono16 wav_stereo16 wav_u8 wav_s24 wav_f32 wav_8ch flac_mono flac_stereo flac_s24 ogg_mono ogg_stereo ogg_opus ogg_flac mp3_mono mp3_stereo mp3_id3; do FILES="$FILES $T/fx/$n.bin"; done
-    ASAN_OPTIONS=detect_leaks=1:allocator_may_return_null=1 "$T/fuzz" "${AUDIO_FUZZ:-4000}" 1 $FILES > "$T/fuzz.out" 2>&1 || bad "the fuzz run failed: $(tail -12 "$T/fuzz.out")"
+    ASAN_OPTIONS="$ASAN_OPTS" "$T/fuzz" "${AUDIO_FUZZ:-4000}" 1 $FILES > "$T/fuzz.out" 2>&1 || bad "the fuzz run failed: $(tail -12 "$T/fuzz.out")"
     grep -q '^fuzz done' "$T/fuzz.out" || bad "the fuzz run did not finish"
     echo "note audio_plugin: $(tail -1 "$T/fuzz.out")"
   fi

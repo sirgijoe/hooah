@@ -150,8 +150,9 @@ out=$("$ROOT/hua.sh" run "$ROOT/compiler/tests/fs_info_copy.hua" 2>&1); rc=$?
 case "$out" in *"fs_info_copy ok"*) [ $rc -eq 0 ] && echo "ok   fs_info_copy" || { echo "FAIL fs_info_copy (rc=$rc): $out"; bad=1; } ;; *) echo "FAIL fs_info_copy (rc=$rc): $out"; bad=1 ;; esac
 # a global constant that no rule reads is not a leak for LeakSanitizer (needs cc with AddressSanitizer; skipped without it)
 if command -v cc >/dev/null 2>&1; then
+    ASAN_OPTS=$(sh "$ROOT/tools/san_opts.sh" --cc cc)
     W=$(mktemp); printf '#!/bin/sh\nexec cc -fsanitize=address -fno-omit-frame-pointer -g "$@"\n' >"$W"; chmod +x "$W"
-    out=$(HUA_CC="$W" ASAN_OPTIONS=detect_leaks=1 "$ROOT/hua.sh" run "$ROOT/compiler/tests/unused_global_list.hua" 2>&1); rc=$?; rm -f "$W"
+    out=$(HUA_CC="$W" ASAN_OPTIONS="$ASAN_OPTS" "$ROOT/hua.sh" run "$ROOT/compiler/tests/unused_global_list.hua" 2>&1); rc=$?; rm -f "$W"
     case "$out" in *LeakSanitizer*) echo "FAIL unused_global_list (rc=$rc): $out"; bad=1 ;; *"ok"*) [ $rc -eq 0 ] && echo "ok   unused_global_list" || { echo "FAIL unused_global_list (rc=$rc): $out"; bad=1; } ;; *) echo "SKIP unused_global_list (no AddressSanitizer here): $out" | head -3 ;; esac
 fi
 # the runtime leak counter must stay at zero for a program with a global constant (the immortal table is bookkeeping, not a leak)

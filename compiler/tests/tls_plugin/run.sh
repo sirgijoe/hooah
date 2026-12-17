@@ -119,7 +119,8 @@ if [ -n "$SANCC" ]; then
       objs="$objs $o"; done
     "$SANCC" -std=gnu11 -O1 -g -w $SANFLAGS -DHUA_LEAK_CHECK -I"$RT" "$T/$name.c" "$RT/hua_rt.c" $objs -lm -ldl -o "$T/$name.bin" 2>"$T/$name.cc.err" || { bad "sanitizer link of $file failed: $(head -3 "$T/$name.cc.err")"; return 1; }
   }
-  export ASAN_OPTIONS=detect_leaks=1:exitcode=86 UBSAN_OPTIONS=halt_on_error=1:exitcode=87:print_stacktrace=1
+  ASAN_OPTIONS=$(sh "$ROOT/tools/san_opts.sh" "$T/s.out" "exitcode=86")
+  export ASAN_OPTIONS UBSAN_OPTIONS=halt_on_error=1:exitcode=87:print_stacktrace=1
   if san test plugins/tls/tests/all.hua unit; then
     "$T/unit.bin" > "$T/unit.out" 2> "$T/unit.err"; rc=$?
     [ $rc -eq 0 ] || bad "plugins/tls/tests/all.hua under the sanitizers: exit $rc: $(head -8 "$T/unit.err")"
