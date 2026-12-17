@@ -182,9 +182,53 @@ if [ "$CMD" = "build" ]; then
   cp "$WORK/$STEM.exe" "$OUT.tmp.$$" && mv -f "$OUT.tmp.$$" "$OUT" || { rm -f "$OUT.tmp.$$"; exit 1; }
   echo "Built: $OUT"; exit 0
 fi
+# Portable timeout runner (exit 124 on timeout; exact child exit code otherwise): GNU timeout -> Homebrew gtimeout -> pure POSIX watcher.
+hua_run_timeout() {
+  _t=$1; shift
+  if command -v timeout >/dev/null 2>&1; then
+    timeout "$_t" "$@"
+    return $?
+  fi
+  if command -v gtimeout >/dev/null 2>&1; then
+    gtimeout "$_t" "$@"
+    return $?
+  fi
+  rm -f "$WORK/timed_out" "$WORK/done"
+  "$@" &
+  _pid=$!
+  (
+    _rem=$_t
+    while [ "$_rem" -gt 0 ]; do
+      [ -f "$WORK/done" ] && exit 0
+      sleep 1 &
+      _sp=$!
+      trap 'kill "$_sp" 2>/dev/null || true; exit 0' TERM INT
+      wait "$_sp" 2>/dev/null || true
+      [ -f "$WORK/done" ] && exit 0
+      _rem=$((_rem - 1))
+    done
+    if [ ! -f "$WORK/done" ] && kill -0 "$_pid" 2>/dev/null; then
+      : > "$WORK/timed_out"
+      kill -TERM "$_pid" 2>/dev/null || true
+      sleep 1 &
+      _sp=$!
+      trap 'kill "$_sp" 2>/dev/null || true; exit 0' TERM INT
+      wait "$_sp" 2>/dev/null || true
+      [ ! -f "$WORK/done" ] && kill -KILL "$_pid" 2>/dev/null || true
+    fi
+  ) >/dev/null 2>&1 &
+  _wpid=$!
+  wait "$_pid" 2>/dev/null
+  _rc=$?
+  : > "$WORK/done"
+  kill "$_wpid" 2>/dev/null || true
+  wait "$_wpid" 2>/dev/null || true
+  [ -f "$WORK/timed_out" ] && return 124
+  return "$_rc"
+}
 # No ulimit here: the runtime raises its own stack soft limit to 256 MiB, which a lowered hard limit would block.
-if { [ "$CMD" = "patch" ] || [ "$CMD" = "test" ]; } && command -v timeout >/dev/null 2>&1; then
-  timeout "${HUA_TEST_TIMEOUT:-${HUA_FUZZ_TIMEOUT:-30}}" "$WORK/$STEM.exe" "$@"
+if [ "$CMD" = "patch" ] || [ "$CMD" = "test" ]; then
+  hua_run_timeout "${HUA_TEST_TIMEOUT:-${HUA_FUZZ_TIMEOUT:-30}}" "$WORK/$STEM.exe" "$@"
   RC=$?
 else
   "$WORK/$STEM.exe" "$@"

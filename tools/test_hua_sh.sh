@@ -58,4 +58,25 @@ chk "run -v file: build line on stderr only" "$(grep -c '^compiled ' "$T/r.err")
 chk "run -v file: stdout first line" "$(sed -n 1p "$T/r.out")" "mug: 3.0"
 "$H" run "$F" -v -- 1 >"$T/r.out" 2>"$T/r.err"; chk "run file -v -- args exit" $? 0
 chk "run file -v -- args: build line on stderr" "$(grep -c '^compiled ' "$T/r.err")" 1
+# portable timeout fallback (stock macOS has no GNU timeout): hide timeout/gtimeout from PATH to force the POSIX watcher tier
+printf 'rule spin() Int\n    x = 1\n    while x > 0\n        x = 1\n    end\n    0\nend\n>> spin() == 0\n' >"$T/hang.hua"
+mkdir -p "$T/notimeout"
+OLD_IFS=$IFS; IFS=:
+for d in $PATH; do
+  [ -d "$d" ] || continue
+  for b in "$d"/*; do
+    [ -x "$b" ] && [ ! -d "$b" ] || continue
+    bn=${b##*/}
+    case "$bn" in timeout|gtimeout) continue ;; esac
+    [ ! -e "$T/notimeout/$bn" ] && ln -s "$b" "$T/notimeout/$bn" 2>/dev/null || true
+  done
+done
+IFS=$OLD_IFS
+PATH="$T/notimeout" command -v timeout >/dev/null 2>&1 && { echo "FAIL test setup: timeout still on PATH"; fail=1; }
+PATH="$T/notimeout" HUA_TEST_TIMEOUT=2 "$H" test "$T/hang.hua" >/dev/null 2>&1; chk "POSIX watcher: hang exits 124" $? 124
+t0=$(date +%s)
+PATH="$T/notimeout" HUA_TEST_TIMEOUT=15 "$H" test "$F" >/dev/null 2>&1; chk "POSIX watcher: fast pass exits 0" $? 0
+t1=$(date +%s)
+[ $((t1 - t0)) -lt 10 ] || { echo "FAIL POSIX watcher did not clean up promptly on early exit ($((t1 - t0))s)"; fail=1; }
+PATH="$T/notimeout" HUA_TEST_TIMEOUT=15 "$H" test "$T/bad.hua" >/dev/null 2>&1; chk "POSIX watcher: failing test exits 1" $? 1
 rm -rf "$T"; [ $fail -eq 0 ] && echo "test_hua_sh: ok"; exit $fail
