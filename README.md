@@ -54,7 +54,7 @@ Generated C built with gcc `-O2` and typed code generation (the default), compar
 | 20,000 text replace, split, join | 22 ms | 12 ms | 1.8x |
 | 20M list reads | 400 ms | 303 ms | 1.3x |
 
-These measure the speed of the native programs Hooah produces, not how cheap Hooah is for an AI to write. Token cost against Python is measured separately, and the three-way comparison (plain Python, Python with an equal slicing tool, Hooah) has not been published yet. Every run, with compiler hashes, is in [`docs/BENCHMARK-LEDGER.md`](./docs/BENCHMARK-LEDGER.md) and the method is in [`docs/BENCHMARK-PYTHON-VS-HOOAH-2026-12-16.md`](./docs/BENCHMARK-PYTHON-VS-HOOAH-2026-12-16.md).
+These measure the speed of the native programs Hooah produces, not how cheap Hooah is for an AI to write. Token cost against Python is measured separately, and the three-way comparison (plain Python, Python with an equal slicing tool, Hooah) has not been published yet. Every run, with compiler hashes, is in [`docs/BENCHMARK-LEDGER.md`](./docs/BENCHMARK-LEDGER.md).
 
 ## What Hooah can't do, and why
 
