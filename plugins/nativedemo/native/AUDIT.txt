@@ -2,7 +2,6 @@ nativedemo symbol audit: written by tools/plugin_audit.sh, do not edit by hand.
 needs: fs 
 sources: native/shim.c
 undefined symbols, one per line:
-__stack_chk_fail
 fclose
 fopen
 free

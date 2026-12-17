@@ -20,6 +20,6 @@
     "nativedemo_raw.hua": "sha256:f2764fdd6ab4d281af2db8b621046281170d9ec2740c8ab3c976e91a8a16adad",
     "FM-nativedemo.md": "sha256:7f119c82506f6b762dd9817e42d96d07849d9e3f55a735bfb445e81560e520f4",
     "native/shim.c": "sha256:af1a8651aedccc06ed4105f2eab10bafc44ef37a6573d8699741c95e1ec06908",
-    "native/AUDIT.txt": "sha256:9a0cd8ed36f962091b6cf5fda5ecd09152fd028f956ed0578829147ce9c69b68"
+    "native/AUDIT.txt": "sha256:9bb75c6c4a03788e4753f6514bf9241f78c9003f8e960ea628f45aff76f121e9"
   }
 }
