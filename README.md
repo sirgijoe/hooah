@@ -56,6 +56,35 @@ Generated C built with gcc `-O2` and typed code generation (the default), compar
 
 These measure the speed of the native programs Hooah produces, not how cheap Hooah is for an AI to write. Token cost against Python is measured separately, and the three-way comparison (plain Python, Python with an equal slicing tool, Hooah) has not been published yet. Every run, with compiler hashes, is in [`docs/BENCHMARK-LEDGER.md`](./docs/BENCHMARK-LEDGER.md) and the method is in [`docs/BENCHMARK-PYTHON-VS-HOOAH-2026-12-16.md`](./docs/BENCHMARK-PYTHON-VS-HOOAH-2026-12-16.md).
 
+## What Hooah can't do, and why
+
+Every limit here is either a choice (it keeps programs easy to check and hard to get wrong) or work that has not been done yet. None stops you from building command-line tools, servers, scrapers, bots, data tools or desktop programs today.
+
+**Left out on purpose**
+
+- **No inline lambdas or closures.** `xs.map(rule_name)`, `.keep`, `.any` and `.all` take the name of a one-parameter rule and cannot capture a local variable; use `each` for that. There are no captured environments to get wrong, and one way to write each thing.
+- **No nested patterns, default parameters or variadic functions.** A pattern is a variant name plus names to bind, so `Pass(Happy)` needs a second `when`. The grammar stays small and every construct has one form.
+- **No shared mutable object graphs and no raw pointers.** Values copy on write, which keeps programs memory safe and lets the compiler check that a pure rule has no side effects. Model a graph with ids in lists or maps.
+- **No third-party package registry.** Plugins are pinned by hash and their native symbols are audited, so a plugin cannot quietly gain a network or process capability.
+- **One type per variable, and a name cannot be reused while it is in scope.** Reuse caused use-after-free in the generated C.
+- **A rule must end in a value on every path.** Falling off the end used to return garbage.
+- **`.add`, `.pop` and `.remove_at` work only on a variable, not on a call result.** On a call result the change would be silently lost.
+- **Out-of-range slices fault instead of clamping.** A wrong index should stop the program, not hide.
+- **No `&&`, `||`, `for x in` or exponent literals like `1e3`.** One way to write each thing, and the error message tells you which.
+- **A read-only handle (`fs.Read`) cannot be passed where `fs.Files` is expected.** A read-only handle must never gain write access.
+- **`f"{xs.first}"` prints `Hold(1)`, and `run(cmd)` uses a shell.** Options print as options; `run_args` avoids the shell.
+
+**Not built yet**
+
+- **No user-defined threads or async.** Races, locks and deadlocks are a common source of subtle bugs in AI-written code. Today you get `net.wait` multiplexing, streaming `proc` and `http`, and single-threaded UI loops.
+- **No user-defined generics or traits.** This keeps the type checker small and its errors short. Generics exist only on the built-in types (`[T]`, `{K: V}`, `{T}`, `T?`, `T fails E`, `json.parse<T>`, `csv.recs<T>`).
+- **No browser or WebAssembly target.** It needs a new code generator and runtime, not a change to the language.
+- **No debugger, profiler or language server.** They would be tools built on top of the compiler; editors have syntax highlighting, and agents use `outline`, `context`, `impact` and `patch`.
+- **Looping backwards over long text with invalid UTF-8 in it is slow.** Backward steps are exact only for valid text.
+- **Windows builds need a second bootstrap pass after a code generator change.**
+
+Known bugs are listed in [`docs/KNOWN-BUGS.md`](./docs/KNOWN-BUGS.md).
+
 ## For AI agents
 
 If a model or an agent is going to write Hooah from this repository, start here:
@@ -65,7 +94,7 @@ If a model or an agent is going to write Hooah from this repository, start here:
 3. `hua test <file>` prints one summary line when everything passes. Add `-v` for the full output.
 4. `tools/hua_mcp/server.py` exposes the same commands as an MCP server for agents that speak MCP.
 
-[`docs/AGENT-WORKFLOW.md`](./docs/AGENT-WORKFLOW.md) has the full workflow, and [`docs/KNOWN-BUGS.md`](./docs/KNOWN-BUGS.md) and [`docs/CANT-DO.md`](./docs/CANT-DO.md) say what to expect.
+[`docs/AGENT-WORKFLOW.md`](./docs/AGENT-WORKFLOW.md) has the full workflow, and the limits above and [`docs/KNOWN-BUGS.md`](./docs/KNOWN-BUGS.md) say what to expect.
 
 ## Models
 
@@ -129,7 +158,7 @@ The Windows-only `ui` module is not available there.
 | `examples/` | Example programs: `apps/`, `reference/`, `language_test/` and `benchmarks/` |
 | `plugins/` | Optional native plugins (sqlite, tls, image, audio, mysql, redis and more), each pinned by hash and checked for the system calls it may use |
 | `tools/` | Test and verification scripts, the MCP server (`hua_mcp/`) and the benchmark helpers |
-| `docs/` | Field manual, agent workflow, known bugs, limits and the benchmark ledger |
+| `docs/` | Field manual, agent workflow, known bugs and the benchmark ledger |
 | `editors/` | Syntax highlighting |
 | `training/` | Fine-tuning, evaluation and cloud-GPU scripts used to train models to write Hooah, with engineering notes |
 
