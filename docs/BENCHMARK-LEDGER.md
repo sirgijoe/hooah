@@ -140,3 +140,22 @@ Benchmarks compare plain **CPython 3.13.18** against compiled **Hooah** (`cl /no
 - **Compiler generated-C SHA-256 (stage2 == stage3):** `E02B35E8BB096B1CD3E0B0748855C66CBFF2340414BFBBBBCB836DA4B696740B`
 - **Change:** Single-pass exact-size allocation in `hua_text_replace` and `hua_list_join` (when all items are `HUA_TEXT`), plus `strchr` single-byte separator fast path in `hua_text_split`.
 - **`w2_text.hua` (Windows MSVC `/O2`, best of 5 runs):** `80.8 ms` → **`42.1 ms`** (**1.92× faster**).
+
+## Pre-Freeze Candidate & Local Token A/B (2026-12-16)
+
+- **Local Ollama Token A/B (`tools/bench_tokens/bench_ab.py --no-think`, recorded on commit `3ab4164`, seed SHA-256 `8237920BD4CB1FC79FEE84AAD7F7814551D3CE95592B24220FE622D40D5C8918`):**
+  - *Baseline note:* `large_file_edit` compares Hooah's rule-context slicer against a full-file-read Python baseline (not an equal-slicer `py_edit` arm); multi-arm `py` / `py_edit` / `hooah` head-to-head runs separately.
+  - **Run A (`qwen4:35b-a3b-q4_K_M`, untrained, Python vs Hooah):**
+    - `small_edit`: Python PASS (2 tries, `625` tok, `24.4s`) vs Hooah PASS (1 try, `1,045` tok, `5.4s`).
+    - `large_file_edit`: Python PASS (1 try, `11,193` tok, `13.6s`) vs Hooah PASS (1 try, `1,278` tok, `5.7s`).
+    - `refactor_batch`: Python PASS (1 try, `646` tok, `5.2s`) vs Hooah PASS (1 try, `1,457` tok, `7.2s`; down from 2 tries / `3,884` tok / `17.4s` before `context --project` + plain-text `===` batch).
+    - **3-task total:** Python 3/3 (4 tries, `12,464` tok, `43.2s`) vs Hooah **3/3 first-try (`3,780` tok, `18.3s`)**.
+  - **Run B (stock `qwen3.5:9b` Python vs `hooah-qwen3.5:9b-2` Hooah):**
+    - `small_edit`: Python PASS (2 tries, `598` tok, `9.1s`) vs Hooah PASS (1 try, `1,062` tok, `7.3s`).
+    - `large_file_edit`: Python FAIL (3 tries, `49,152` tok, `222.9s`) vs Hooah PASS (2 tries, `2,756` tok, `10.5s`).
+    - `refactor_batch`: Python PASS (1 try, `668` tok, `8.2s`) vs Hooah FAIL (3 tries, `5,094` tok, `25.0s` — exposed trailing `===` header bug fixed in `83664cd`).
+- **Pre-freeze cuts C2 & C3 (on top of `83664cd`, compiler unchanged):**
+  - **Compiler generated-C SHA-256 (`stage2 == stage3 == compiler/bootstrap/hua.c`):** `1B21D44F31BA13E036049443D7666935EB85182CBC158157EE668FF383D4273A`
+  - **C2:** Deleted untracked stale binaries `bin/hua.before-fix.exe`, `bin/hua.before-order.exe`, `bin/hua_audit.exe` after verifying zero git references.
+  - **C3:** Fixed variant clash in `examples/apps/workspace_audit/model.hua` (`Safe`/`Review`/`FixFirst` → `TagSafe`/`TagReview`/`TagFixFirst`, failing-first confirmed) and added `examples/apps/workspace_audit/app.hua` (`25 examples: 25 passed`) to `compiler/tests/MANIFEST.txt` (`1,409` fixtures, `0` failed).
+  - **Deferred (no action):** C1 (`tools/hua_edit/hua_edit.py`), C4 (`HUA_FM_FULL`).

@@ -7,9 +7,9 @@ choice Severity
 end
 
 choice TriageTag
-    Safe
-    Review
-    FixFirst
+    TagSafe
+    TagReview
+    TagFixFirst
 end
 
 choice AuditError
@@ -76,9 +76,9 @@ end
 
 rule triage_text(tag TriageTag) Text
     when tag
-        Safe => "SAFE"
-        Review => "REVIEW"
-        FixFirst => "FIX_FIRST"
+        TagSafe => "SAFE"
+        TagReview => "REVIEW"
+        TagFixFirst => "FIX_FIRST"
     end
 end
 
@@ -116,7 +116,7 @@ end
 >> severity_text(Clean) == "CLEAN"
 >> severity_text(Warning) == "WARN"
 >> severity_text(Blocker) == "BLOCKER"
->> triage_text(FixFirst) == "FIX_FIRST"
+>> triage_text(TagFixFirst) == "FIX_FIRST"
 >> classify_severity(0, 0, 0, 4) == Clean
 >> classify_severity(0, 0, 2, 4) == Warning
 >> classify_severity(1, 0, 0, 4) == Blocker

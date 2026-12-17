@@ -1453,3 +1453,4 @@ support	compiler/tests/impact_project/p4/main.hua
 support	compiler/tests/impact_project/p4/shapes.hua
 support	compiler/tests/impact_project/p4/sub/shapes.hua
 support	compiler/tests/impact_project/p4/sub/user.hua
+pass	examples/apps/workspace_audit/app.hua	25 examples: 25 passed
