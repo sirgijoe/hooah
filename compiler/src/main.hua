@@ -1382,44 +1382,27 @@ rule _same_path(a Text, b Text, is_win Bool) Bool
     na == nb
 end
 
-rule _canon_path(p Text, runner proc.Runner, is_win Bool) Text
+rule _canon_path(p Text, files fs.Files, is_win Bool) Text
     if p == ""
         return ""
     end
-    if is_win
-        safe = p.replace("'", "''")
-        ps = f"(Resolve-Path -LiteralPath '{safe}').Path"
-        when runner.run_args("powershell", ["-NoProfile", "-Command", ps], 5000)
-            Pass(r) =>
-                if r.ok and r.stdout.trim != ""
-                    return _norm_path(r.stdout.trim).lower
-                end
-            Fail(_) => _ = 0
-        end
-        return ""
-    end
-    when runner.run_args("realpath", ["--", p], 2000)
-        Pass(r) =>
-            if r.ok and r.stdout.trim != ""
-                return _norm_path(r.stdout.trim)
+    when files.realpath(p)
+        Pass(rp) =>
+            np = _norm_path(rp)
+            if is_win
+                return np.lower
             end
-        Fail(_) => _ = 0
-    end
-    when runner.run_args("python3", ["-c", "import os,sys; print(os.path.realpath(sys.argv[1]))", p], 2000)
-        Pass(r) =>
-            if r.ok and r.stdout.trim != ""
-                return _norm_path(r.stdout.trim)
-            end
-        Fail(_) => _ = 0
+            return np
+        Fail(_) => return ""
     end
     ""
 end
 
-rule _path_within_root(target Text, root_canon Text, runner proc.Runner, is_win Bool) Bool
+rule _path_within_root(target Text, root_canon Text, files fs.Files, is_win Bool) Bool
     if root_canon == ""
         return true
     end
-    rt = _canon_path(target, runner, is_win)
+    rt = _canon_path(target, files, is_win)
     if rt == ""
         return false
     end
@@ -1432,8 +1415,12 @@ rule _path_within_root(target Text, root_canon Text, runner proc.Runner, is_win 
     rt.starts_with(f"{root_canon}/")
 end
 
-rule _resolve_target_mod(file Text, entry_file Text, base_dir Text, mods [ast.LoadedModule], is_win Bool) Text
+rule _resolve_target_mod(file Text, entry_file Text, base_dir Text, mods [ast.LoadedModule], files fs.Files, is_win Bool) Text
     if _same_path(file, entry_file, is_win)
+        return "entry"
+    end
+    f_canon = _canon_path(file, files, is_win)
+    if f_canon != "" and f_canon == _canon_path(entry_file, files, is_win)
         return "entry"
     end
     each lm from mods
@@ -1442,6 +1429,9 @@ rule _resolve_target_mod(file Text, entry_file Text, base_dir Text, mods [ast.Lo
         end
         mp = path.join(base_dir, f"{lm.name}.hua")
         if _same_path(file, mp, is_win)
+            return lm.name
+        end
+        if f_canon != "" and f_canon == _canon_path(mp, files, is_win)
             return lm.name
         end
     end
@@ -1541,7 +1531,7 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Te
     end
     root_canon = ""
     if root_opt != ""
-        root_canon = _canon_path(root_opt, runner, is_win)
+        root_canon = _canon_path(root_opt, files, is_win)
         if root_canon == ""
             return Fail(f"patch refused: cannot resolve root `{root_opt}`")
         end
@@ -1558,7 +1548,7 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Te
         if fpath == ""
             return Fail("batch edit missing `file` (and no default file given)")
         end
-        if root_canon != "" and not _path_within_root(fpath, root_canon, runner, is_win)
+        if root_canon != "" and not _path_within_root(fpath, root_canon, files, is_win)
             return Fail(f"patch refused: `{fpath}` is outside allowed root `{root_opt}`")
         end
         if not (fpath in cur_srcs)
@@ -1580,7 +1570,7 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Te
     if entry_file == ""
         entry_file = file_order[0]
     end
-    if root_canon != "" and not _path_within_root(entry_file, root_canon, runner, is_win)
+    if root_canon != "" and not _path_within_root(entry_file, root_canon, files, is_win)
         return Fail(f"patch refused: entry `{entry_file}` is outside allowed root `{root_opt}`")
     end
     parsed_by_file = {Text: ast.ProgramAst}()
@@ -1619,7 +1609,7 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Te
     parsed_by_mod = {Text: ast.ProgramAst}()
     src_by_mod = {Text: Text}()
     each fp from file_order
-        mn = _resolve_target_mod(fp, entry_file, base_dir, st.bundle.modules, is_win)
+        mn = _resolve_target_mod(fp, entry_file, base_dir, st.bundle.modules, files, is_win)
         if mn == ""
             return Fail(f"patch refused: `{fp}` is not a loaded module of `{entry_file}`; no files changed")
         end
@@ -1698,7 +1688,7 @@ rule _patch_check(file Text, entry_file Text, new_prog ast.ProgramAst, new_src T
     if st.bundle.errors.len > 0
         return PatchCheck(st.bundle.errors, [Text](), "", src_by_mod, st, none)
     end
-    tmod = _resolve_target_mod(file, entry_file, base_dir, st.bundle.modules, is_win)
+    tmod = _resolve_target_mod(file, entry_file, base_dir, st.bundle.modules, files, is_win)
     if tmod == ""
         return PatchCheck([Text](), [Text](), "", src_by_mod, st, none)
     end
@@ -1869,19 +1859,19 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
     end
     root_canon = ""
     if root_opt != ""
-        root_canon = _canon_path(root_opt, runner, is_win)
+        root_canon = _canon_path(root_opt, files, is_win)
         if root_canon == ""
             return Fail(f"patch refused: cannot resolve root `{root_opt}`")
         end
     end
-    if root_canon != "" and not _path_within_root(file, root_canon, runner, is_win)
+    if root_canon != "" and not _path_within_root(file, root_canon, files, is_win)
         return Fail(f"patch refused: `{file}` is outside allowed root `{root_opt}`")
     end
     entry_file = entry_opt
     if entry_file == ""
         entry_file = file
     end
-    if root_canon != "" and not _path_within_root(entry_file, root_canon, runner, is_win)
+    if root_canon != "" and not _path_within_root(entry_file, root_canon, files, is_win)
         return Fail(f"patch refused: entry `{entry_file}` is outside allowed root `{root_opt}`")
     end
     new_rule = stdin_txt
@@ -2445,7 +2435,8 @@ rule main(sys) fails Text
         end
     end
     if sys.args.len >= 1 and sys.args[0] == "impact"
-        when _impact(sys.args, sys.files, sys.env("PWD").or(""), sys.out)
+        cwd_imp = sys.files.realpath(".").or(sys.env("PWD").or(""))
+        when _impact(sys.args, sys.files, cwd_imp, sys.out)
             Pass(code) =>
                 if code != 0
                     sys.exit(code)
@@ -2457,7 +2448,8 @@ rule main(sys) fails Text
         end
     end
     if sys.args.len >= 1 and sys.args[0] == "context"
-        when _context(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.env("PWD").or(""), sys.out)
+        cwd_ctx = sys.files.realpath(".").or(sys.env("PWD").or(""))
+        when _context(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), cwd_ctx, sys.out)
             Pass(code) =>
                 if code != 0
                     sys.exit(code)

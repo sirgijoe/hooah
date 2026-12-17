@@ -1749,6 +1749,7 @@ rule _fs_sig(name Text) Text
         "remove" => return "T"
         "read_only" => return "T"
         "info" => return "T"
+        "realpath" => return "T"
         "copy" => return "T,T"
         "replace" => return "T,T"
         "zip_list" => return "T"
@@ -3358,10 +3359,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 else if bt == "fs.Info"
                     if fname in ["size", "modified"]
                         ty = "Int"
-                    else if fname == "is_folder"
+                    else if fname == "is_folder" or fname == "is_link"
                         ty = "Bool"
                     else
-                        prog.errors.add(f"line {ln}: `fs.Info` has no field `.{fname}`; it has `.size`, `.modified` and `.is_folder`")
+                        prog.errors.add(f"line {ln}: `fs.Info` has no field `.{fname}`; it has `.size`, `.modified`, `.is_folder` and `.is_link`")
                     end
                 else if bt == "time.DateTime"
                     if fname in ["year", "month", "day", "hour", "minute", "second"]
@@ -4162,6 +4163,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Bytes!fs.Error"
                     else if mname == "info" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read")
                         ty = "fs.Info!fs.Error"
+                    else if mname == "realpath" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read")
+                        ty = "Text!fs.Error"
                     else if mname == "copy" and (bt == "System" or bt == "fs.Files")
                         ty = "Nothing!fs.Error"
                     else if mname == "write_bytes" and (bt == "System" or bt == "fs.Files" or bt == "?")

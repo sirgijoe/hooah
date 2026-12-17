@@ -464,16 +464,14 @@ def run_py_refactor(provider, model, paths, task, oracles, dry_run, max_repairs,
 def run_hua_refactor(provider, model, paths, task, oracles, dry_run, max_repairs, work_dir, no_think=False):
     hua_models, hua_cli = paths
     _, core = run_hua_bin(["fm", "--brief"])
-    _, outl = run_hua_bin(["outline", hua_cli, "--project"])
-    _, imp = run_hua_bin(["impact", hua_cli, "LineItem"])
-    _, c1 = run_hua_bin(["context", hua_models, "line_total", "--entry", hua_cli, "--no-core"])
-    _, c2 = run_hua_bin(["context", hua_cli, "run_line", "--no-core"])
-    _, c3 = run_hua_bin(["context", hua_cli, "main", "--no-core"])
+    _, proj = run_hua_bin(["context", "--project", hua_cli])
     sys_p = (
-        'Output ONLY valid JSON for `hua patch --batch`: {"edits":[{"file":"<path>","target":"<name>","body":"<full item>"}]}. '
-        f'Use exact paths `{hua_models}` and `{hua_cli}`.\n\n{core}'
+        'Output ONLY a plain-text batch plan for `hua patch --batch` using `=== <file> <target>` sections '
+        '(e.g. `=== models.hua LineItem`, `=== models.hua line_total`, `=== cli.hua run_line`, `=== cli.hua main`), '
+        'with the complete updated item body under each header (no markdown fences, no JSON escaping).\n\n'
+        f'{core}'
     )
-    base_u = f"Task: {task}\n\n=== outline ===\n{outl}\n\n=== impact LineItem ===\n{imp}\n\n{c1}\n\n{c2}\n\n{c3}"
+    base_u = f"Task: {task}\n\n{proj}"
     if dry_run:
         return {"lang": "hooah", "prompt_chars": len(sys_p) + len(base_u), "est_input_tokens": (len(sys_p) + len(base_u)) // 4}
     totals, t0, last_err = {}, time.perf_counter(), ""
@@ -481,25 +479,20 @@ def run_hua_refactor(provider, model, paths, task, oracles, dry_run, max_repairs
     for att in range(1, max_repairs + 2):
         raw, usage = call_llm(provider, model, sys_p, u_prompt, no_think=no_think)
         _add_usage(totals, usage)
-        plan_f = os.path.join(work_dir, f"batch_{att}.json")
-        try:
-            obj = json.loads(strip_fences(raw))
-            with open(plan_f, "w", encoding="utf-8") as f:
-                json.dump(obj, f)
-        except Exception as e:
-            last_err = f"Invalid JSON: {e}"
-            u_prompt = f"{base_u}\n\nInvalid JSON: {e}. Output ONLY valid batch JSON."
-            continue
+        plan_txt = strip_fences(raw)
+        plan_f = os.path.join(work_dir, f"batch_{att}.txt")
+        with open(plan_f, "w", encoding="utf-8") as f:
+            f.write(plan_txt + "\n")
         prc, pout = run_hua_driver(["patch", "--batch", plan_f, "--entry", hua_cli])
         if prc != 0:
             last_err = _err_summary(pout)
-            u_prompt = f"{base_u}\n\nBatch patch failed:\n{pout}\nOutput ONLY corrected batch JSON."
+            u_prompt = f"{base_u}\n\nBatch patch failed:\n{pout}\nOutput ONLY the corrected `=== <file> <target>` batch plan."
             continue
         ok, msg = check_hua_oracles(hua_cli, oracles, work_dir)
         if ok:
             return {"lang": "hooah", "ok": True, "attempts": att, "wall_s": round(time.perf_counter() - t0, 2), **totals}
         last_err = msg[:220]
-        u_prompt = f"{base_u}\n\nFailed oracle: {msg}\nOutput ONLY corrected batch JSON."
+        u_prompt = f"{base_u}\n\nFailed oracle: {msg}\nOutput ONLY the corrected `=== <file> <target>` batch plan."
     return {"lang": "hooah", "ok": False, "attempts": max_repairs + 1, "wall_s": round(time.perf_counter() - t0, 2), "last_error": last_err, **totals}
 
 

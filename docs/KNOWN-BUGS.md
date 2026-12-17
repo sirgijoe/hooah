@@ -220,3 +220,20 @@ Each item has a test in `compiler\tests` (pass fixtures) or `compiler\tests\misc
 - An Int beside a Float in one list literal is stored as a Float, so an integer above 2^53 loses precision silently.
 - `.or(default)` evaluates its default eagerly, even when the value is present.
 - The staged training files still have 22 old-style `regex.` uses (14 corpus rows the checker now rejects); rewrite or drop them before the next training run.
+
+## 16. Status on 2026-12-16 (Pre-Freeze Audit)
+
+All correctness bugs previously listed as open in sections 5, 12, and 15 have been verified **FIXED** against the compiler:
+- Constant 64-bit integer overflow (`BIG_A * BIG_B`), mixed `Int`/`Float` literals above 2^53, `.fixed(40)` out-of-range digit counts, `when` arm after `_`, cross-module variant clashes, ambient `ui.*` calls, `json.Value` untyped JSON safety, `Bytes`, `xs.map`/`keep`/`any`/`all`, deep-recursion stack safety (`R815`), open `[]`/`{}`/`Absent` refinement across `xs[i] = v` / `m[k] += d` / `.concat` / `xs = fill(xs)` / `Pass(v)`, `Int` param widening, and mutating index inside place paths (`xs[xs.pop().or(0)] = 99`).
+- Tooling & confinement fixes landed before freeze:
+  - Added native `files.realpath(p)` (`Text fails fs.Error`) and `fs.Info.is_link` (`Bool`) on `fs.Files` / `fs.Read` / `System`.
+  - Replaced subprocess `_canon_path` in `main.hua` with native `files.realpath` (resolves Windows junctions/symlinks as well as POSIX symlinks, zero subprocess overhead).
+  - Fixed Windows mixed relative/absolute path caller resolution in `impact.hua` (`_clean`/`_rel_under` normalize backslashes, drive letters, and case; falls back to `files.realpath(".")`).
+  - Raised `impact.hua` `MAX_FILE_BYTES` from 256 KB to 1 MB so `hua impact`/`context` searches Hooah's own `compiler/src/checker.hua` (264 KB) cleanly, and skipped sibling-folder symlinks via `Info.is_link`.
+  - Fixed `tools/hua_mcp/server.py` self-patch guard (now enforced even when rooted at the repo root unless `--allow-self-patch`), batch relative `edits[].file` resolution against `entry`'s folder, and exposed `hua_context(project=true)`, `hua_fm(list=true)`, and `hua_test(verbose=true)`.
+  - Fixed MSVC `cl.exe` stdout chatter in `hua.ps1` and macOS BSD `sed`/`grep` portability in `compiler/tests/fm_loader/run.sh` and `tools/test_hua_sh.sh`.
+
+Remaining intentional limits & unrun hardware (not correctness bugs):
+- Compile time on huge single files (>400 KB) grows roughly quadratically (~9 s); normal modules (<1,000 lines) compile well under 1 s.
+- `.or(default)` evaluates its default argument eagerly (by design; use `when` for lazy fallback).
+- Real macOS hardware has not yet run `sh bootstrap.sh; sh tools/gate -j 2`; Windows `hua.ps1` zig/WinHTTP/native-plugin paths and `u.draw_image` remain marked `UNTESTED-WIN`.

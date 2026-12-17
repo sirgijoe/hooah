@@ -12732,10 +12732,10 @@ static HuaVal zfake_zip(HuaVal cap, HuaVal dest, HuaVal paths) {
    seeded and never written, 0 for a folder): only the order of two values means something there.
    files.copy(src, dst) -> Nothing fails fs.Error: copies one file's bytes to a new name. Never replaces what is there (Failed
    "the destination already exists"), the folder of dst must exist, a folder as src is refused. UNTESTED-WIN, UNTESTED-MAC. */
-static HuaVal make_fs_info(int64_t size, int64_t modified, bool is_folder) {
-    const char* fn[3] = { "size", "modified", "is_folder" };
-    HuaVal fv[3] = { hua_int(size), hua_int(modified), hua_bool(is_folder) };
-    return hua_data("fs.Info", 0, 3, fn, fv, NULL);
+static HuaVal make_fs_info(int64_t size, int64_t modified, bool is_folder, bool is_link) {
+    const char* fn[4] = { "size", "modified", "is_folder", "is_link" };
+    HuaVal fv[4] = { hua_int(size), hua_int(modified), hua_bool(is_folder), hua_bool(is_link) };
+    return hua_data("fs.Info", 0, 4, fn, fv, NULL);
 }
 
 static HuaVal real_info(const char* p, HuaVal orig) {
@@ -12750,11 +12750,14 @@ static HuaVal real_info(const char* p, HuaVal orig) {
         return fs_failed(orig, "cannot read the file information");
     }
     bool dir = (fa.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    bool lnk = (fa.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
     uint64_t sz = ((uint64_t)fa.nFileSizeHigh << 32) | (uint64_t)fa.nFileSizeLow;
     uint64_t ft = ((uint64_t)fa.ftLastWriteTime.dwHighDateTime << 32) | (uint64_t)fa.ftLastWriteTime.dwLowDateTime;
     int64_t ms = ft >= 116444736000000000ULL ? (int64_t)((ft - 116444736000000000ULL) / 10000ULL) : 0;
-    return hua_pass(make_fs_info(dir ? 0 : (int64_t)sz, ms, dir));
+    return hua_pass(make_fs_info(dir ? 0 : (int64_t)sz, ms, dir, lnk));
 #else
+    struct stat lst;
+    bool lnk = (lstat(p, &lst) == 0 && S_ISLNK(lst.st_mode));
     struct stat st;
     if (stat(p, &st) != 0) {
         if (errno == ENOENT || errno == ENOTDIR || errno == ENAMETOOLONG) return fs_notfound(orig);
@@ -12766,7 +12769,7 @@ static HuaVal real_info(const char* p, HuaVal orig) {
 #else
     int64_t ms = (int64_t)st.st_mtim.tv_sec * 1000 + (int64_t)(st.st_mtim.tv_nsec / 1000000);
 #endif
-    return hua_pass(make_fs_info(dir ? 0 : (int64_t)st.st_size, ms, dir));
+    return hua_pass(make_fs_info(dir ? 0 : (int64_t)st.st_size, ms, dir, lnk));
 #endif
 }
 
@@ -12774,13 +12777,13 @@ static HuaVal ffs_info(HuaVal* mpp, const char* full, HuaVal orig) {
     FfsPath c = ffs_canon(*mpp, full, true);
     HuaVal r;
     if (c.bad) r = fs_notfound(orig);
-    else if (ffs_dir(*mpp, c.p)) r = hua_pass(make_fs_info(0, 0, true));
+    else if (ffs_dir(*mpp, c.p)) r = hua_pass(make_fs_info(0, 0, true, false));
     else if (!c.slash && ffs_file(*mpp, c.p)) {
         HuaVal stored = *hua_map_get(*mpp, hua_text(c.p)).as.opt.inner;
         int64_t n = 0;
         if (stored.tag == HUA_BYTES) n = stored.as.y ? stored.as.y->len : 0;
         else if (stored.tag == HUA_TEXT && stored.as.t) n = (int64_t)strlen(stored.as.t);
-        r = hua_pass(make_fs_info(n, ffs_mtime(*mpp, c.p), false));
+        r = hua_pass(make_fs_info(n, ffs_mtime(*mpp, c.p), false, false));
     } else r = fs_notfound(orig);
     xfree(c.p);
     return r;
@@ -12792,6 +12795,70 @@ HuaVal hua_cap_info(HuaVal cap, HuaVal path) {
     if (den) return fs_denied(path);
     if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return ffs_info(cap.as.cap->fake_files, full.as.t ? full.as.t : "", path);
     return real_info(full.as.t ? full.as.t : "", path);
+}
+
+static HuaVal real_realpath(const char* p, HuaVal orig) {
+#ifdef _WIN32
+    wchar_t* w = fs_wide(p);
+    wchar_t* fp = win_final_path(w);
+    if (!fp) {
+        DWORD a = GetFileAttributesW(w);
+        xfree(w);
+        if (a == INVALID_FILE_ATTRIBUTES) return fs_notfound(orig);
+        return fs_failed(orig, "cannot resolve the path");
+    }
+    xfree(w);
+    const wchar_t* s = fp;
+    char* u8 = NULL;
+    if (wcsncmp(s, L"\\\\?\\UNC\\", 8) == 0) {
+        size_t rest_len = wcslen(s + 8);
+        wchar_t* unc = (wchar_t*)malloc((rest_len + 3) * sizeof(wchar_t));
+        if (unc) {
+            unc[0] = L'\\'; unc[1] = L'\\';
+            memcpy(unc + 2, s + 8, (rest_len + 1) * sizeof(wchar_t));
+            u8 = rt_utf8_malloc(unc);
+            free(unc);
+        }
+    } else {
+        if (wcsncmp(s, L"\\\\?\\", 4) == 0) s += 4;
+        u8 = rt_utf8_malloc(s);
+    }
+    free(fp);
+    if (!u8) return fs_failed(orig, "cannot resolve the path");
+    HuaVal res = hua_pass(hua_text(u8));
+    free(u8);
+    return res;
+#else
+    char* rp = realpath(p, NULL);
+    if (!rp) {
+        if (errno == ENOENT || errno == ENOTDIR || errno == ENAMETOOLONG) return fs_notfound(orig);
+        if (errno == EACCES) return fs_denied(orig);
+        return fs_failed(orig, "cannot resolve the path");
+    }
+    HuaVal res = hua_pass(hua_text(rp));
+    free(rp);
+    return res;
+#endif
+}
+
+static HuaVal ffs_realpath(HuaVal* mpp, const char* full, HuaVal orig) {
+    FfsPath c = ffs_canon(*mpp, full, true);
+    HuaVal r;
+    if (!c.bad && (ffs_dir(*mpp, c.p) || (!c.slash && ffs_file(*mpp, c.p)))) {
+        r = hua_pass(hua_text(c.p));
+    } else {
+        r = fs_notfound(orig);
+    }
+    xfree(c.p);
+    return r;
+}
+
+HuaVal hua_cap_realpath(HuaVal cap, HuaVal path) {
+    bool den = false;
+    HuaVal full = (cap.tag == HUA_CAP) ? cap_join(cap, path.as.t, &den) : path;
+    if (den) return fs_denied(path);
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return ffs_realpath(cap.as.cap->fake_files, full.as.t ? full.as.t : "", path);
+    return real_realpath(full.as.t ? full.as.t : "", path);
 }
 
 static void fs_unlink_path(const char* p) {

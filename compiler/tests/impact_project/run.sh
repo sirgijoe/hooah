@@ -147,12 +147,12 @@ rc=$(rc_of "$H" impact "$T/m/a/shapes.txt" area); [ "$rc" = 1 ] || bad "a non-.h
 printf 'SECRET-CONTENT\n' >"$T/m/a/notes.txt"; "$H" impact "$T/m/a/notes.txt" area >"$T/a.txt" 2>&1; grep -q SECRET "$T/a.txt" && bad "a non-.hua entry must not echo its content"
 "$H" impact x.hua 2>&1 | grep -q "exit codes" || bad "the impact usage should state the exit codes"
 
-# 10 costs and silent cuts: one file over 256 KB, 500 folders, folders deeper than 5, a link to a file outside the project, files that do not parse
+# 10 costs and silent cuts: one file over 1 MB, 500 folders, folders deeper than 5, a link to a file outside the project, files that do not parse
 mkdir -p "$T/c/proj"; printf 'rule first() Int\n    1\nend\n' >"$T/c/proj/a.hua"
-yes '// padding padding padding padding' | head -c 300000 >"$T/c/proj/huge.hua"
+yes '// padding padding padding padding' | head -c 1100000 >"$T/c/proj/huge.hua"
 printf 'rule broken(\n' >"$T/c/proj/broken.hua"; printf 'rule outside() Int\n    2\nend\n' >"$T/c/out.hua"; ln -s ../out.hua "$T/c/proj/link.hua"
 "$H" impact "$T/c/proj/a.hua" first >"$T/a.txt" 2>&1
-grep -q '^(1 files skipped: over 256 KB: huge.hua)$' "$T/a.txt" || bad "a 300 KB file should be skipped with a notice naming it: $(tail -n 4 "$T/a.txt" | tr '\n' '|')"
+grep -q '^(1 files skipped: over 1024 KB: huge.hua)$' "$T/a.txt" || bad "a 1.1 MB file should be skipped with a notice naming it: $(tail -n 4 "$T/a.txt" | tr '\n' '|')"
 grep -q 'broken.hua' "$T/a.txt" || bad "the notice for files that do not parse should name them"
 grep -q 'link.hua' "$T/a.txt" || bad "a link to a file outside the project should be named in a notice"
 "$H" impact "$T/deep/m.hua" first 2>&1 | grep -q '^(1 folders deeper than 5 not read)$' || bad "folders deeper than 5 should be counted in a notice"
@@ -169,7 +169,7 @@ mkdir "$T/nn"; printf 'rule area(n Int) Int\n    n\nend\n\nrule nest() Text\n   
 
 # 12 (B1) a skipped or cut file makes the answer INCOMPLETE: first line, exit 3, also when the answer would be "not found" and for `context`
 mkdir "$T/inc"; printf 'rule first() Int\n    1\nend\n' >"$T/inc/app.hua"
-{ printf 'rule check_bundle() Int\n    2\nend\n'; yes '// padding padding padding padding' | head -c 300000; } >"$T/inc/checker.hua"
+{ printf 'rule check_bundle() Int\n    2\nend\n'; yes '// padding padding padding padding' | head -c 1100000; } >"$T/inc/checker.hua"
 rc=$(rc_of "$H" impact "$T/inc/app.hua" check_bundle)
 [ "$rc" = 3 ] && [ "$(sed -n 1p "$T/o.txt")" = "INCOMPLETE: 1 file(s) skipped (checker.hua)" ] || bad "impact of a name in a skipped file: rc $rc, first line: $(sed -n 1p "$T/o.txt")"
 rc=$(rc_of "$H" impact "$T/inc/app.hua" first)
@@ -240,6 +240,14 @@ rc=$(rc_of "$H" impact "$T/fld/cli.hua" qty)
 [ "$rc" = 3 ] && [ "$(sed -n 1p "$T/o.txt")" = 'NOT TRACKED: qty is a field of Item; field uses are not tracked' ] || bad "impact of a record field: rc $rc, $(sed -n 1p "$T/o.txt")"
 rc=$(rc_of "$H" impact "$T/fld/cli.hua" Item); [ "$rc" = 0 ] || bad "impact of a type should still exit 0, got $rc"
 rc=$(rc_of "$H" impact "$T/fld/cli.hua" nothing_here); [ "$rc" = 3 ] && grep -q 'no definitions or references found' "$T/o.txt" && ! grep -q 'NOT TRACKED' "$T/o.txt" || bad "impact of an unknown name keeps its own message: rc $rc"
+
+# 17 300 KB files are read (limit is 1 MB so compiler/src/checker.hua is searchable), and symlinks to sibling folders are skipped via Info.is_link
+mkdir -p "$T/sib/real_sub"
+printf 'use real_sub/lib\n\nrule main(sys)\n    sys.print(Text(lib.ping()))\nend\n' >"$T/sib/app.hua"
+{ printf 'rule ping() Int\n    42\nend\n'; yes '// padding padding padding padding' | head -c 300000; } >"$T/sib/real_sub/lib.hua"
+ln -s real_sub "$T/sib/link_sub"
+rc=$(rc_of "$H" impact "$T/sib/app.hua" ping)
+[ "$rc" = 0 ] && ! grep -q 'INCOMPLETE' "$T/o.txt" && grep -q 'DEF real_sub/lib.hua:1' "$T/o.txt" && ! grep -q 'link_sub' "$T/o.txt" || bad "300 KB file + sibling symlink skip: rc $rc, $(tr '\n' '|' <"$T/o.txt")"
 
 [ $fail -eq 0 ] && echo "impact_project: ok"
 exit $fail

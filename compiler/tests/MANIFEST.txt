@@ -1028,6 +1028,7 @@ reject	compiler/tests/http_error_wrong_arity.hua	`BadUrl` has 1 value(s), but th
 reject	compiler/tests/capabilities_c/reject_ro_copy.hua	`fs.Read` has no method `.copy(..)`
 reject	compiler/tests/capabilities_c/reject_info_arg.hua	argument 1 of `fs.Files.info` must be Text, found Int
 reject	compiler/tests/capabilities_c/reject_info_field.hua	`fs.Info` has no field `.length`
+pass	compiler/tests/capabilities_c/realpath_and_is_link.hua	1 examples: 1 passed
 reject	compiler/tests/capabilities_c/reject_copy_arg.hua	`fs.Files.copy` takes 2 argument(s)
 reject	compiler/tests/capabilities_c/reject_hmac_args.hua	`hash.hmac_sha256` takes 2 argument(s)
 reject	compiler/tests/capabilities_c/reject_hmac_type.hua	argument 1 of `hash.hmac_sha256` must be Text or Bytes, found Int

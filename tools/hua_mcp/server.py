@@ -27,6 +27,7 @@ SUPPORTED_PROTOCOLS = ["2024-11-05", "2025-03-26", "2025-06-18"]   # oldest to n
 BIN_TIMEOUT_SEC = 20
 DRIVER_TIMEOUT_SEC = 60
 WORK_ROOT = Path.cwd().resolve()
+ALLOW_SELF_PATCH = False
 
 
 def _is_within(child: Path, parent: Path) -> bool:
@@ -37,18 +38,25 @@ def _is_within(child: Path, parent: Path) -> bool:
         return False
 
 
-def _confine_path(raw_path: str, for_write: bool = False) -> Path:
+def _confine_path(raw_path: str, for_write: bool = False, base_dir: Path = None) -> Path:
     if not raw_path or not isinstance(raw_path, str):
         raise ValueError("path is required")
     p = Path(raw_path)
     if not p.is_absolute():
-        p = WORK_ROOT / p
+        if base_dir is not None:
+            cand = base_dir / p
+            if cand.exists() or not (WORK_ROOT / p).exists():
+                p = cand
+            else:
+                p = WORK_ROOT / p
+        else:
+            p = WORK_ROOT / p
     resolved = p.resolve()
     if not _is_within(resolved, WORK_ROOT):
         raise ValueError(f"path refused: `{raw_path}` resolves outside workspace root `{WORK_ROOT}`")
-    if for_write and WORK_ROOT != REPO_ROOT:
+    if for_write and not ALLOW_SELF_PATCH:
         if _is_within(resolved, COMPILER_SRC) or _is_within(resolved, PLUGINS_DIR):
-            raise ValueError(f"write refused: `{raw_path}` targets compiler/plugin sources outside workspace")
+            raise ValueError(f"write refused: `{raw_path}` targets compiler/plugin sources (pass --allow-self-patch to permit)")
     return resolved
 
 
@@ -119,17 +127,18 @@ TOOLS = [
     },
     {
         "name": "hua_context",
-        "description": "One-shot rule/type context: uses, exact source span, referenced types/consts, callee/caller signatures, and slim FM + plugin docs.",
+        "description": "One-shot rule/type context (uses, exact source span, referenced types/consts, callees/callers, === tests ===, slim FM + plugin docs) or whole small project (`project: true`, raw source under 4 KB else outline).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "file": {"type": "string", "description": "Path to .hua file inside workspace root"},
-                "name": {"type": "string", "description": "Rule name (or type name if is_type=true)"},
+                "file": {"type": "string", "description": "Path to .hua file inside workspace root (entry file when `project: true`)"},
+                "name": {"type": "string", "description": "Rule name (or type name if is_type=true); omit when `project: true`"},
+                "project": {"type": "boolean", "default": False, "description": "Whole project in one call: raw source under 4 KB, else outline"},
                 "is_type": {"type": "boolean", "default": False},
                 "no_core": {"type": "boolean", "default": True},
                 "entry": {"type": "string", "description": "Optional entry .hua file to resolve cross-module callers"},
             },
-            "required": ["file", "name"],
+            "required": ["file"],
         },
     },
     {
@@ -146,11 +155,12 @@ TOOLS = [
     },
     {
         "name": "hua_fm",
-        "description": "Fetch concise Hooah Field Manual: brief core (--brief), cold-start topics (e.g. 'fs,json,http'), or per-file brief chunks.",
+        "description": "Fetch concise Hooah Field Manual: brief core (--brief), topic list with sizes (`list: true`), cold-start topics (e.g. 'fs,json,http'), or per-file brief chunks.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "brief": {"type": "boolean", "default": True, "description": "Core brief. With `topics` the output always starts with the core brief, so `brief: false` together with `topics` is an error"},
+                "list": {"type": "boolean", "default": False, "description": "List every valid topic name with its byte size (`hua fm --list`)"},
                 "topics": {"type": "string", "description": "Comma-separated topic names (e.g. 'fs,json,flags'); not together with `file`"},
                 "file": {"type": "string", "description": "Optional .hua file inside workspace root to detect needed chunks from"},
             },
@@ -200,6 +210,7 @@ TOOLS = [
                 "file": {"type": "string", "description": "Path to .hua file inside workspace root"},
                 "fuzz": {"type": "boolean", "default": False},
                 "allow_slow": {"type": "boolean", "default": False, "description": "With fuzz: slow recursion hitting the step limit is a WARN, not a FAIL; real loops still fail"},
+                "verbose": {"type": "boolean", "default": False, "description": "Print a PASS line per example (-v)"},
             },
             "required": ["file"],
         },
@@ -233,6 +244,13 @@ def _call_tool(name, args, notes=None):
             return txt, rc != 0
         if name == "hua_context":
             f = str(_confine_path(args["file"]))
+            if args.get("project"):
+                if args.get("name"):
+                    return "hua_context: omit `name` when `project: true`", True
+                rc, txt = _run_bin(["context", "--project", f])
+                return txt, rc != 0
+            if not args.get("name"):
+                return "hua_context requires `file` and `name` (or `project: true`)", True
             cli = ["context", f, args["name"]]
             if args.get("is_type"):
                 cli.append("--type")
@@ -251,6 +269,11 @@ def _call_tool(name, args, notes=None):
             return txt, rc != 0
         if name == "hua_fm":
             cli = ["fm"]
+            if args.get("list"):
+                if args.get("file") or args.get("topics"):
+                    return "hua_fm: `list: true` cannot be combined with `file` or `topics`", True
+                rc, txt = _run_bin(["fm", "--list"])
+                return txt, rc != 0
             if args.get("topics") and args.get("file"):
                 return "hua_fm: pass either `file` or `topics`, not both", True
             if args.get("topics") and args.get("brief") is False:
@@ -271,6 +294,8 @@ def _call_tool(name, args, notes=None):
             if args.get("fuzz"):
                 cli.append("--fuzz")
             cli.append(f)
+            if args.get("verbose"):
+                cli.append("-v")
             if args.get("allow_slow"):
                 cli.append("--allow-slow")
             rc, txt = _run_driver(cli)
@@ -284,6 +309,7 @@ def _call_tool(name, args, notes=None):
                 if not isinstance(edits_in, list) or len(edits_in) == 0:
                     return "`edits` must be a non-empty list of objects", True
                 default_f = str(_confine_path(args["file"], for_write=True)) if args.get("file") else None
+                batch_base = Path(entry_confined).parent if entry_confined else (Path(default_f).parent if default_f else WORK_ROOT)
                 clean_edits = []
                 for ed in edits_in:
                     if not isinstance(ed, dict):
@@ -300,7 +326,7 @@ def _call_tool(name, args, notes=None):
                         return "each item in `edits` must be an object with string `name` and `body` (`body` is optional with `remove`)", True
                     ef = ed.get("file")
                     if ef:
-                        ef_res = str(_confine_path(ef, for_write=True))
+                        ef_res = str(_confine_path(ef, for_write=True, base_dir=batch_base))
                     elif default_f:
                         ef_res = default_f
                     else:
@@ -390,11 +416,13 @@ def _reply(req_id, result=None, error=None):
 
 
 def main():
-    global WORK_ROOT
+    global WORK_ROOT, ALLOW_SELF_PATCH
     ap = argparse.ArgumentParser(description="Hooah 6-tool MCP stdio server")
     ap.add_argument("--root", default=os.environ.get("HUA_MCP_ROOT", ""), help="Confined workspace root directory")
+    ap.add_argument("--allow-self-patch", action="store_true", help="Allow writes into compiler/src and plugins directories")
     ns, _ = ap.parse_known_args()
     WORK_ROOT = Path(ns.root).resolve() if ns.root else Path.cwd().resolve()
+    ALLOW_SELF_PATCH = bool(ns.allow_self_patch)
 
     for raw in sys.stdin:
         raw = raw.strip()

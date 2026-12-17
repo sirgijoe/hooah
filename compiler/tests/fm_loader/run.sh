@@ -503,6 +503,20 @@ for t in tools:
             sys.exit(1)
 sys.exit(0)
 EOT
+  # MCP pre-freeze fixes: self-patch guard even at repo root, batch relative edits[].file against entry folder, context project, fm list, test verbose
+  n=$((n+1)); mcp_r "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_patch\",\"arguments\":{\"file\":\"compiler/src/ast.hua\",\"name\":\"ProgramAst\",\"body\":\"data ProgramAst\\nend\",\"no_test\":true}}}" >"$PF/m11.out"
+  grep -Fq '"isError": true' "$PF/m11.out" && grep -Fq 'compiler/plugin sources' "$PF/m11.out" || { echo "FAIL MCP must refuse compiler/src self-patch even when --root is repo root: $(cat "$PF/m11.out")"; bad=1; }
+  mkdir -p "$PF/mb/sub"
+  printf 'use models\n\nrule main(sys)\n    sys.print(Text(models.twice(2)))\nend\n' >"$PF/mb/sub/app.hua"
+  printf 'rule twice(n Int) Int\n    n * 2\nend\n' >"$PF/mb/sub/models.hua"
+  n=$((n+1)); mcp "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_patch\",\"arguments\":{\"entry\":\"$PF/mb/sub/app.hua\",\"edits\":[{\"file\":\"models.hua\",\"name\":\"twice\",\"body\":\"rule twice(n Int) Int\\n    n + n\\nend\"}],\"no_test\":true}}}" >"$PF/m12.out"
+  grep -Fq 'OK: batch patched' "$PF/m12.out" && ! grep -Fq '"isError": true' "$PF/m12.out" && grep -Fq 'n + n' "$PF/mb/sub/models.hua" || { echo "FAIL MCP batch relative edits[].file must resolve against entry folder: $(cat "$PF/m12.out")"; bad=1; }
+  n=$((n+1)); mcp "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_context\",\"arguments\":{\"file\":\"$PF/mb/sub/app.hua\",\"project\":true}}}" >"$PF/m13.out"
+  grep -Fq '=== models.hua ===' "$PF/m13.out" && ! grep -Fq '"isError": true' "$PF/m13.out" || { echo "FAIL MCP hua_context project:true: $(cat "$PF/m13.out")"; bad=1; }
+  n=$((n+1)); mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hua_fm","arguments":{"list":true}}}' >"$PF/m14.out"
+  grep -Fq 'tools ' "$PF/m14.out" && grep -Fq 'fs ' "$PF/m14.out" && ! grep -Fq '"isError": true' "$PF/m14.out" || { echo "FAIL MCP hua_fm list:true: $(cat "$PF/m14.out")"; bad=1; }
+  n=$((n+1)); mcp_r "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_test\",\"arguments\":{\"file\":\"$ROOT/compiler/tests/hello_basic.hua\",\"verbose\":true}}}" >"$PF/m15.out"
+  grep -Fq 'PASS ' "$PF/m15.out" && ! grep -Fq '"isError": true' "$PF/m15.out" || { echo "FAIL MCP hua_test verbose:true: $(cat "$PF/m15.out")"; bad=1; }
 fi
 # exit codes of patch (B's table): a usage error is 2, a refused or failed patch is 1
 n=$((n+1)); "$H" patch "$PF/a2/base.hua" id1 >"$T/u1" 2>&1; rc=$?; [ $rc -eq 2 ] && grep -Fq 'usage: hua patch' "$T/u1" || { echo "FAIL patch with no body must be a usage error, exit 2 (rc=$rc): $(cat "$T/u1")"; bad=1; }

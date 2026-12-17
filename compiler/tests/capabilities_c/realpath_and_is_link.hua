@@ -1,0 +1,51 @@
+// Tests fs.Files.realpath, fs.Read.realpath, and fs.Info.is_link (on fake disk, including read_only confinement).
+
+rule _check_fake() Text
+    f = fs.fake({"sub/a.txt": "hi", "sub/dir/b.txt": "ok"})
+    when f.info("sub/a.txt")
+        Pass(inf) =>
+            if inf.is_folder or inf.is_link
+                return "bad_file_info"
+            end
+        Fail(_) => return "info_file_fail"
+    end
+    when f.info("sub/dir")
+        Pass(dinf) =>
+            if not dinf.is_folder or dinf.is_link
+                return "bad_dir_info"
+            end
+        Fail(_) => return "info_dir_fail"
+    end
+    rp = f.realpath("sub/dir/../a.txt").or("err")
+    if rp != "sub/a.txt"
+        return f"bad_rp:{rp}"
+    end
+    ro = f.read_only("sub")
+    rrp = ro.realpath("a.txt").or("err")
+    if rrp != "sub/a.txt"
+        return f"bad_ro_rp:{rrp}"
+    end
+    when ro.realpath("../sub/a.txt")
+        Pass(_) => return "escape_allowed"
+        Fail(e) =>
+            when e
+                fs.Denied(_) => _ = 0
+                _ => return "wrong_err"
+            end
+    end
+    when f.realpath("sub/no_such.txt")
+        Pass(_) => return "missing_passed"
+        Fail(e) =>
+            when e
+                fs.NotFound(_) => _ = 0
+                _ => return "wrong_nf"
+            end
+    end
+    "ok"
+end
+
+>> _check_fake() == "ok"
+
+rule main(sys)
+    sys.print(_check_fake())
+end

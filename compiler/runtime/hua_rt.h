@@ -445,6 +445,7 @@ HuaVal hua_cap_write_bytes(HuaVal cap, HuaVal path, HuaVal content);
 HuaVal hua_cap_exists(HuaVal cap, HuaVal path);
 HuaVal hua_cap_read_only(HuaVal cap, HuaVal dir);
 HuaVal hua_cap_info(HuaVal cap, HuaVal path);
+HuaVal hua_cap_realpath(HuaVal cap, HuaVal path);
 HuaVal hua_cap_copy(HuaVal cap, HuaVal src, HuaVal dst);
 HuaVal hua_path_join(HuaVal base, HuaVal part);
 HuaVal hua_path_name(HuaVal p);

@@ -881,6 +881,15 @@ rule error_hint(err Text) Text
     if err.contains("unknown name") or err.contains("unknown type")
         return "hint: check `=== uses ===` and `=== types & consts ===` in `hua context`, or run `hua outline --project`."
     end
+    if err.contains("json.Value")
+        return "hint: branch on `json.Value` with `when v` (`json.Text(s) =>`, `json.Int(n) =>`) or `.as_text`/`.as_int`/`.get(k)`. See `hua fm --topic json`."
+    end
+    if err.contains("regex.Error") or err.contains("BadPattern")
+        return "hint: `regex.*` rules return `T fails regex.Error`; propagate with `?` or use `.or(default)`. See `hua fm --topic regex`."
+    end
+    if err.contains("http.Error")
+        return "hint: `http.Client` calls return `http.Response fails http.Error`. See `hua fm --topic http`."
+    end
     ""
 end
 

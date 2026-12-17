@@ -6,7 +6,7 @@ use parser
 use ast
 
 MAX_FILES = 600
-MAX_FILE_BYTES = 262144
+MAX_FILE_BYTES = 1048576
 MAX_BYTES = 8000000
 MAX_DEPTH = 5
 MAX_FOLDERS = 500
@@ -169,7 +169,9 @@ rule _walk(files fs.Read, entry_rel Text, entry_bytes Int) Walk
                         end
                     Pass(inf) =>
                         if inf.is_folder
-                            if depth >= MAX_DEPTH
+                            if inf.is_link
+                                continue
+                            else if depth >= MAX_DEPTH
                                 w.too_deep += 1
                             else if folders >= MAX_FOLDERS
                                 w.cut_folders = true
@@ -307,20 +309,29 @@ rule _resolve_use(byrel {Text: Int}, from_rel Text, u Text) Int
     -1
 end
 
-// A path with its `.` and `//` removed and its `x/..` folded; a relative path keeps the `..` it cannot fold.
+rule _is_abs(p Text) Bool
+    q = p.replace("\\", "/")
+    q.starts_with("/") or (q.len >= 2 and q[1..2] == ":")
+end
+
+// A path with its `.` and `//` removed and its `x/..` folded; a relative path keeps the `..` it cannot fold. Handles POSIX `/` and Windows `C:\` paths.
 rule _clean(p Text) Text
+    q = p.replace("\\", "/")
     lead = ""
-    if p.starts_with("/")
+    if q.starts_with("/")
         lead = "/"
+    else if q.len >= 2 and q[1..2] == ":"
+        lead = f"{q[0..2]}/"
+        q = q[2..q.len]
     end
     out = [Text]()
-    each seg from p.split("/")
+    each seg from q.split("/")
         if seg == "" or seg == "."
             continue
         end
         if seg == ".." and out.len > 0 and out[out.len - 1] != ".."
             _ = out.pop()
-        else if seg == ".." and lead == "/"
+        else if seg == ".." and lead != ""
             continue
         else
             out.add(seg)
@@ -331,19 +342,19 @@ end
 
 // `p` as an absolute path when the working folder `cwd` is known ("" when it is not).
 rule _absolute(p Text, cwd Text) Text
-    if p.starts_with("/") or p.contains(":") or cwd == "" or not cwd.starts_with("/")
+    if _is_abs(p) or cwd == "" or not _is_abs(cwd)
         return _clean(p)
     end
     _clean(f"{cwd}/{p}")
 end
 
 // `file` as a path under `root`, or "" when it is not below it. Both are made absolute first (`cwd` is the working folder), so a mix of
-// absolute and relative paths, or of `./a` and `a`, gives the same answer.
+// absolute and relative paths, or of `./a` and `a`, gives the same answer on POSIX and Windows.
 rule _rel_under(root Text, file Text, cwd Text) Text
     f = _absolute(file, cwd)
     r = _absolute(root, cwd)
     if r == "." or r == ""
-        if f.starts_with("/") or f.starts_with("../") or f == ".." or f.contains(":")
+        if _is_abs(f) or f.starts_with("../") or f == ".."
             return ""
         end
         return f
@@ -351,6 +362,15 @@ rule _rel_under(root Text, file Text, cwd Text) Text
     if r == "/"
         if f.starts_with("/")
             return f[1..f.len]
+        end
+        return ""
+    end
+    if r.ends_with("/")
+        r = r[0..(r.len - 1)]
+    end
+    if f.contains(":") or r.contains(":")
+        if f.lower.starts_with(f"{r.lower}/")
+            return f[(r.len + 1)..f.len]
         end
         return ""
     end
@@ -369,6 +389,8 @@ end
 >> _rel_under(".", "/w/z.hua", "/w") == "z.hua"
 >> _rel_under(".", "../z.hua", "") == ""
 >> _clean("./a//b/../c.hua") == "a/c.hua"
+>> _rel_under("C:\\w\\x", "x\\z.hua", "C:\\w") == "z.hua"
+>> _rel_under("x", "c:\\w\\x\\z.hua", "C:\\w") == "z.hua"
 
 // Reads the project around `entry_path`. `focus_path` is the file `hua context` asks about ("" when none): it is part of the project even when it
 // lies outside the entry's folder.
@@ -403,7 +425,18 @@ rule load_project(files fs.Files, entry_path Text, focus_path Text, cwd Text) Pr
         end
     end
     focus = 0
-    frel = _rel_under(root, focus_path, cwd)
+    eff_cwd = cwd
+    if eff_cwd == ""
+        eff_cwd = files.realpath(".").or("")
+    end
+    frel = _rel_under(root, focus_path, eff_cwd)
+    if focus_path != "" and frel == ""
+        r_real = files.realpath(root).or("")
+        f_real = files.realpath(focus_path).or("")
+        if r_real != "" and f_real != ""
+            frel = _rel_under(r_real, f_real, "")
+        end
+    end
     if focus_path != "" and frel != entry_rel
         found = -1
         each i from 0..pfs.len
