@@ -464,6 +464,12 @@ n=$((n+1)); (cd /tmp && sh "$ROOT/hua.sh" patch --batch "$PF/a6/plan.txt" --entr
 printf '{"edits":[\n  {"target":"say",\n   "body": oops}\n]}\n' > "$PF/a6/bad.json"
 n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a6/m.hua" --batch "$PF/a6/bad.json" >"$PF/a6/o2" 2>&1; rc=$?
 [ $rc -eq 1 ] && grep -Fq 'line 3, column 12' "$PF/a6/o2" || { echo "FAIL A6 invalid JSON must say line and column (rc=$rc): $(cat "$PF/a6/o2")"; bad=1; }
+printf '=== m.hua say ===\nrule say() Text\n    "ok"\nend\n' > "$PF/a6/trail.txt"
+n=$((n+1)); sh "$ROOT/hua.sh" patch --batch "$PF/a6/trail.txt" --entry "$PF/a6/m.hua" >"$PF/a6/o3" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -Fq '"ok"' "$PF/a6/m.hua" || { echo "FAIL A6 text batch with trailing === must work (rc=$rc): $(cat "$PF/a6/o3")"; bad=1; }
+printf '=== m.hua ===\nrule say() Text\n    "no"\nend\n' > "$PF/a6/notarget.txt"
+n=$((n+1)); sh "$ROOT/hua.sh" patch --batch "$PF/a6/notarget.txt" --entry "$PF/a6/m.hua" >"$PF/a6/o4" 2>&1; rc=$?
+[ $rc -eq 1 ] && grep -Fq 'missing `<target>` name' "$PF/a6/o4" || { echo "FAIL A6 text batch missing target with trailing === must name missing target (rc=$rc): $(cat "$PF/a6/o4")"; bad=1; }
 # A7: the differential line must not read as proof
 printf '>> id1(1) == 1\nrule id1(x Int) Int\n    x\nend\n' > "$PF/a2/d.hua"
 printf 'rule id1(x Int) Int\n    x + 0\nend\n' > "$PF/a2/d_body.hua"

@@ -1209,7 +1209,13 @@ rule _parse_text_plan(raw Text, plan_path Text) [BatchEdit] fails Text
                 edits.add(_text_plan_edit(h_file, h_target, body, h_add, h_remove))
             end
             words = ln[3..].words
+            while words.len > 0 and words[words.len - 1] == "==="
+                _ = words.pop()
+            end
             if words.len < 2
+                if words.len == 1
+                    return Fail(f"{plan_path}: line {ln_no}: expected `=== <file> <target> [--add] [--remove]` (missing `<target>` name after `{words[0]}`)")
+                end
                 return Fail(f"{plan_path}: line {ln_no}: expected `=== <file> <target> [--add] [--remove]`")
             end
             h_file = words[0]

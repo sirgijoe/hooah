@@ -77470,19 +77470,19 @@ static HuaVal m5_entry_rule__parse_text_plan(HuaVal v_raw, HuaVal v_plan_path) {
     hua_temp_sweep(_tm_s_653);
     int64_t r_ln_no = 0LL;
     {
-        size_t _tm_e_675 = hua_temp_mark();
-        HuaVal _it_raw_675 = hua_text_lines(hua_text_replace(v_raw, hua_text_lit("\r\n"), hua_text_lit("\n")));
-        HuaVal it_675 = hua_own((_it_raw_675.tag == HUA_TEXT ? hua_text_chars(_it_raw_675) : (_it_raw_675.tag == HUA_MAP ? hua_map_keys(_it_raw_675) : hua_iter_list(_it_raw_675))));
-        hua_temp_sweep(_tm_e_675);
-        for (int64_t _idx_675 = 0; _idx_675 < hua_list_len(it_675); _idx_675++) {
-            size_t _tm_i_675 = hua_temp_mark();
-            HuaVal v_ln = hua_own(hua_list_at(it_675, _idx_675));
-            hua_temp_sweep(_tm_i_675);
+        size_t _tm_e_679 = hua_temp_mark();
+        HuaVal _it_raw_679 = hua_text_lines(hua_text_replace(v_raw, hua_text_lit("\r\n"), hua_text_lit("\n")));
+        HuaVal it_679 = hua_own((_it_raw_679.tag == HUA_TEXT ? hua_text_chars(_it_raw_679) : (_it_raw_679.tag == HUA_MAP ? hua_map_keys(_it_raw_679) : hua_iter_list(_it_raw_679))));
+        hua_temp_sweep(_tm_e_679);
+        for (int64_t _idx_679 = 0; _idx_679 < hua_list_len(it_679); _idx_679++) {
+            size_t _tm_i_679 = hua_temp_mark();
+            HuaVal v_ln = hua_own(hua_list_at(it_679, _idx_679));
+            hua_temp_sweep(_tm_i_679);
             r_ln_no = huaT_iadd(r_ln_no, 1LL);
-            size_t _tm_c_674_0 = hua_temp_mark();
-            bool _c_674_0 = (hua_bool(hua_text_starts_with(v_ln, hua_text_lit("===")))).as.b;
-            hua_temp_sweep(_tm_c_674_0);
-            if (_c_674_0) {
+            size_t _tm_c_678_0 = hua_temp_mark();
+            bool _c_678_0 = (hua_bool(hua_text_starts_with(v_ln, hua_text_lit("===")))).as.b;
+            hua_temp_sweep(_tm_c_678_0);
+            if (_c_678_0) {
                 bool _c_657_0 = r_in_sec;
                 if (_c_657_0) {
                     size_t _tm_s_656 = hua_temp_mark();
@@ -77492,13 +77492,40 @@ static HuaVal m5_entry_rule__parse_text_plan(HuaVal v_raw, HuaVal v_plan_path) {
                 size_t _tm_s_658 = hua_temp_mark();
                 HuaVal v_words = hua_own(hua_text_words(hua_slice_get(v_ln, (huaT_int(3LL)).as.i, 0LL, false)));
                 hua_temp_sweep(_tm_s_658);
-                bool _c_660_0 = (hua_any_len(v_words) < 2LL);
-                if (_c_660_0) {
+                while (true) {
+                    size_t _tm_w_660 = hua_temp_mark();
+                    bool _wc_660 = ((hua_any_len(v_words) > 0LL) && huaT_b(hua_bool(hua_eq(hua_index_get(v_words, huaT_int(huaT_isub(hua_any_len(v_words), 1LL))), hua_text_lit("===")))));
+                    hua_temp_sweep(_tm_w_660);
+                    if (!_wc_660) break;
+                    size_t _tm_s_659 = hua_temp_mark();
+                    (void)(hua_list_pop(&v_words));
+                    hua_temp_sweep(_tm_s_659);
+                }
+                bool _c_664_0 = (hua_any_len(v_words) < 2LL);
+                if (_c_664_0) {
+                    bool _c_662_0 = (hua_any_len(v_words) == 1LL);
+                    if (_c_662_0) {
+                        {
+                            HuaVal _ret = hua_own(hua_fail(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_to_text(v_plan_path), hua_text(": line ")), hua_to_text(huaT_int(r_ln_no))), hua_text(": expected `=== <file> <target> [--add] [--remove]` (missing `<target>` name after `")), hua_to_text(hua_index_get(v_words, huaT_int(0LL)))), hua_text("`)"))));
+                            hua_drop(v_words);
+                            hua_drop(v_ln);
+                            hua_drop(it_679);
+                            hua_drop(v_body);
+                            hua_drop(v_h_target);
+                            hua_drop(v_h_file);
+                            hua_drop(v_edits);
+                            hua_drop(v_plan_path);
+                            hua_drop(v_raw);
+                            hua_temp_sweep(_tm_fn);
+                            hua_depth_leave();
+                            return hua_track(_ret);
+                        }
+                    }
                     {
                         HuaVal _ret = hua_own(hua_fail(hua_text_cat(hua_text_cat(hua_text_cat(hua_to_text(v_plan_path), hua_text(": line ")), hua_to_text(huaT_int(r_ln_no))), hua_text(": expected `=== <file> <target> [--add] [--remove]`"))));
                         hua_drop(v_words);
                         hua_drop(v_ln);
-                        hua_drop(it_675);
+                        hua_drop(it_679);
                         hua_drop(v_body);
                         hua_drop(v_h_target);
                         hua_drop(v_h_file);
@@ -77510,44 +77537,44 @@ static HuaVal m5_entry_rule__parse_text_plan(HuaVal v_raw, HuaVal v_plan_path) {
                         return hua_track(_ret);
                     }
                 }
-                size_t _tm_s_661 = hua_temp_mark();
+                size_t _tm_s_665 = hua_temp_mark();
                 hua_set(&v_h_file, hua_index_get(v_words, huaT_int(0LL)));
-                hua_temp_sweep(_tm_s_661);
-                size_t _tm_s_662 = hua_temp_mark();
+                hua_temp_sweep(_tm_s_665);
+                size_t _tm_s_666 = hua_temp_mark();
                 hua_set(&v_h_target, hua_index_get(v_words, huaT_int(1LL)));
-                hua_temp_sweep(_tm_s_662);
+                hua_temp_sweep(_tm_s_666);
                 r_h_add = false;
                 r_h_remove = false;
                 {
-                    size_t _tm_e_669 = hua_temp_mark();
-                    HuaVal _it_raw_669 = hua_slice_get(v_words, (huaT_int(2LL)).as.i, 0LL, false);
-                    HuaVal it_669 = hua_own((_it_raw_669.tag == HUA_TEXT ? hua_text_chars(_it_raw_669) : (_it_raw_669.tag == HUA_MAP ? hua_map_keys(_it_raw_669) : hua_iter_list(_it_raw_669))));
-                    hua_temp_sweep(_tm_e_669);
-                    for (int64_t _idx_669 = 0; _idx_669 < hua_list_len(it_669); _idx_669++) {
-                        size_t _tm_i_669 = hua_temp_mark();
-                        HuaVal v_fl = hua_own(hua_list_at(it_669, _idx_669));
-                        hua_temp_sweep(_tm_i_669);
-                        size_t _tm_c_668_0 = hua_temp_mark();
-                        bool _c_668_0 = (hua_bool(hua_eq(v_fl, hua_text_lit("--add")))).as.b;
-                        hua_temp_sweep(_tm_c_668_0);
-                        if (_c_668_0) {
+                    size_t _tm_e_673 = hua_temp_mark();
+                    HuaVal _it_raw_673 = hua_slice_get(v_words, (huaT_int(2LL)).as.i, 0LL, false);
+                    HuaVal it_673 = hua_own((_it_raw_673.tag == HUA_TEXT ? hua_text_chars(_it_raw_673) : (_it_raw_673.tag == HUA_MAP ? hua_map_keys(_it_raw_673) : hua_iter_list(_it_raw_673))));
+                    hua_temp_sweep(_tm_e_673);
+                    for (int64_t _idx_673 = 0; _idx_673 < hua_list_len(it_673); _idx_673++) {
+                        size_t _tm_i_673 = hua_temp_mark();
+                        HuaVal v_fl = hua_own(hua_list_at(it_673, _idx_673));
+                        hua_temp_sweep(_tm_i_673);
+                        size_t _tm_c_672_0 = hua_temp_mark();
+                        bool _c_672_0 = (hua_bool(hua_eq(v_fl, hua_text_lit("--add")))).as.b;
+                        hua_temp_sweep(_tm_c_672_0);
+                        if (_c_672_0) {
                             r_h_add = true;
                         }
                         else {
-                            size_t _tm_c_668_1 = hua_temp_mark();
-                            bool _c_668_1 = (hua_bool(hua_eq(v_fl, hua_text_lit("--remove")))).as.b;
-                            hua_temp_sweep(_tm_c_668_1);
-                            if (_c_668_1) {
+                            size_t _tm_c_672_1 = hua_temp_mark();
+                            bool _c_672_1 = (hua_bool(hua_eq(v_fl, hua_text_lit("--remove")))).as.b;
+                            hua_temp_sweep(_tm_c_672_1);
+                            if (_c_672_1) {
                                 r_h_remove = true;
                             }
                             else {
                                 {
                                     HuaVal _ret = hua_own(hua_fail(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_to_text(v_plan_path), hua_text(": line ")), hua_to_text(huaT_int(r_ln_no))), hua_text(": unknown flag `")), hua_to_text(v_fl)), hua_text("` (use --add or --remove)"))));
                                     hua_drop(v_fl);
-                                    hua_drop(it_669);
+                                    hua_drop(it_673);
                                     hua_drop(v_words);
                                     hua_drop(v_ln);
-                                    hua_drop(it_675);
+                                    hua_drop(it_679);
                                     hua_drop(v_body);
                                     hua_drop(v_h_target);
                                     hua_drop(v_h_file);
@@ -77562,30 +77589,30 @@ static HuaVal m5_entry_rule__parse_text_plan(HuaVal v_raw, HuaVal v_plan_path) {
                         }
                         hua_drop(v_fl);
                     }
-                    hua_drop(it_669);
+                    hua_drop(it_673);
                 }
-                size_t _tm_s_670 = hua_temp_mark();
+                size_t _tm_s_674 = hua_temp_mark();
                 hua_set(&v_body, hua_list_new());
-                hua_temp_sweep(_tm_s_670);
+                hua_temp_sweep(_tm_s_674);
                 r_in_sec = true;
                 hua_drop(v_words);
             }
             else {
-                bool _c_674_1 = r_in_sec;
-                if (_c_674_1) {
-                    size_t _tm_s_672 = hua_temp_mark();
+                bool _c_678_1 = r_in_sec;
+                if (_c_678_1) {
+                    size_t _tm_s_676 = hua_temp_mark();
                     (void)((hua_pend_push(v_ln), hua_list_add_pend(&v_body)));
-                    hua_temp_sweep(_tm_s_672);
+                    hua_temp_sweep(_tm_s_676);
                 }
                 else {
-                    size_t _tm_c_674_2 = hua_temp_mark();
-                    bool _c_674_2 = (huaT_b(hua_bool(!hua_eq(hua_text_trim(v_ln), hua_text_lit("")))) && (!huaT_b(hua_bool(hua_text_starts_with(hua_text_trim(v_ln), hua_text_lit("//"))))));
-                    hua_temp_sweep(_tm_c_674_2);
-                    if (_c_674_2) {
+                    size_t _tm_c_678_2 = hua_temp_mark();
+                    bool _c_678_2 = (huaT_b(hua_bool(!hua_eq(hua_text_trim(v_ln), hua_text_lit("")))) && (!huaT_b(hua_bool(hua_text_starts_with(hua_text_trim(v_ln), hua_text_lit("//"))))));
+                    hua_temp_sweep(_tm_c_678_2);
+                    if (_c_678_2) {
                         {
                             HuaVal _ret = hua_own(hua_fail(hua_text_cat(hua_text_cat(hua_text_cat(hua_to_text(v_plan_path), hua_text(": line ")), hua_to_text(huaT_int(r_ln_no))), hua_text(": a batch plan is JSON (starts with a curly bracket) or sections that start with `=== <file> <target>`"))));
                             hua_drop(v_ln);
-                            hua_drop(it_675);
+                            hua_drop(it_679);
                             hua_drop(v_body);
                             hua_drop(v_h_target);
                             hua_drop(v_h_file);
@@ -77601,13 +77628,13 @@ static HuaVal m5_entry_rule__parse_text_plan(HuaVal v_raw, HuaVal v_plan_path) {
             }
             hua_drop(v_ln);
         }
-        hua_drop(it_675);
+        hua_drop(it_679);
     }
-    bool _c_677_0 = r_in_sec;
-    if (_c_677_0) {
-        size_t _tm_s_676 = hua_temp_mark();
+    bool _c_681_0 = r_in_sec;
+    if (_c_681_0) {
+        size_t _tm_s_680 = hua_temp_mark();
         (void)((hua_pend_push(m5_entry_ruleT__text_plan_edit(hua_move(&v_h_file), hua_move(&v_h_target), hua_move(&v_body), r_h_add, r_h_remove)), hua_list_add_pend(&v_edits)));
-        hua_temp_sweep(_tm_s_676);
+        hua_temp_sweep(_tm_s_680);
     }
     {
         HuaVal _ret = hua_own(hua_pass(v_edits));
@@ -77625,26 +77652,26 @@ static HuaVal m5_entry_rule__parse_text_plan(HuaVal v_raw, HuaVal v_plan_path) {
 }
 
 static HuaVal m5_entry_rule__load_plan(HuaVal v_raw, HuaVal v_plan_path) {
-    hua_depth_enter("entry._load_plan (line 1242)");
+    hua_depth_enter("entry._load_plan (line 1248)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_raw);
     HUA_WANT_TEXT(v_plan_path);
     hua_adopt(&v_raw);
     hua_adopt(&v_plan_path);
-    size_t _tm_c_685_0 = hua_temp_mark();
-    bool _c_685_0 = (hua_bool(hua_text_starts_with(hua_text_trim(v_raw), hua_text_lit("{")))).as.b;
-    hua_temp_sweep(_tm_c_685_0);
-    if (_c_685_0) {
+    size_t _tm_c_689_0 = hua_temp_mark();
+    bool _c_689_0 = (hua_bool(hua_text_starts_with(hua_text_trim(v_raw), hua_text_lit("{")))).as.b;
+    hua_temp_sweep(_tm_c_689_0);
+    if (_c_689_0) {
         {
-            size_t _tm_h_684 = hua_temp_mark();
-            HuaVal w_684 = hua_own(hua_json_parse_as(v_raw, "BatchPlan", "entry", "D|entry.BatchPlan|BatchPlan|edits|[BatchEdit];D|entry.BatchEdit|BatchEdit|file|Text\?|target|Text|body|Text\?|add|Bool\?|remove|Bool\?;"));
-            hua_temp_sweep(_tm_h_684);
-            if (w_684.tag == HUA_RES && w_684.as.res.ok) {
-                HuaVal v_p = hua_own(*w_684.as.res.val);
+            size_t _tm_h_688 = hua_temp_mark();
+            HuaVal w_688 = hua_own(hua_json_parse_as(v_raw, "BatchPlan", "entry", "D|entry.BatchPlan|BatchPlan|edits|[BatchEdit];D|entry.BatchEdit|BatchEdit|file|Text\?|target|Text|body|Text\?|add|Bool\?|remove|Bool\?;"));
+            hua_temp_sweep(_tm_h_688);
+            if (w_688.tag == HUA_RES && w_688.as.res.ok) {
+                HuaVal v_p = hua_own(*w_688.as.res.val);
                 {
                     HuaVal _ret = hua_own(hua_pass(v_p));
                     hua_drop(v_p);
-                    hua_drop(w_684);
+                    hua_drop(w_688);
                     hua_drop(v_plan_path);
                     hua_drop(v_raw);
                     hua_temp_sweep(_tm_fn);
@@ -77652,20 +77679,20 @@ static HuaVal m5_entry_rule__load_plan(HuaVal v_raw, HuaVal v_plan_path) {
                     return hua_track(_ret);
                 }
             }
-            else if (w_684.tag == HUA_RES && !w_684.as.res.ok) {
-                HuaVal v_e = hua_own(*w_684.as.res.val);
-                size_t _tm_s_680 = hua_temp_mark();
+            else if (w_688.tag == HUA_RES && !w_688.as.res.ok) {
+                HuaVal v_e = hua_own(*w_688.as.res.val);
+                size_t _tm_s_684 = hua_temp_mark();
                 HuaVal v_where = hua_own(m5_entry_rule__json_err_where(hua_move(&v_raw)));
-                hua_temp_sweep(_tm_s_680);
-                size_t _tm_c_682_0 = hua_temp_mark();
-                bool _c_682_0 = (hua_bool(!hua_eq(v_where, hua_text_lit("")))).as.b;
-                hua_temp_sweep(_tm_c_682_0);
-                if (_c_682_0) {
+                hua_temp_sweep(_tm_s_684);
+                size_t _tm_c_686_0 = hua_temp_mark();
+                bool _c_686_0 = (hua_bool(!hua_eq(v_where, hua_text_lit("")))).as.b;
+                hua_temp_sweep(_tm_c_686_0);
+                if (_c_686_0) {
                     {
                         HuaVal _ret = hua_own(hua_fail(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("invalid batch plan JSON in "), hua_to_text(v_plan_path)), hua_text(" at ")), hua_to_text(v_where)), hua_text(": ")), hua_to_text(hua_to_text(v_e)))));
                         hua_drop(v_where);
                         hua_drop(v_e);
-                        hua_drop(w_684);
+                        hua_drop(w_688);
                         hua_drop(v_plan_path);
                         hua_drop(v_raw);
                         hua_temp_sweep(_tm_fn);
@@ -77677,7 +77704,7 @@ static HuaVal m5_entry_rule__load_plan(HuaVal v_raw, HuaVal v_plan_path) {
                     HuaVal _ret = hua_own(hua_fail(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("invalid batch plan in "), hua_to_text(v_plan_path)), hua_text(": ")), hua_to_text(hua_to_text(v_e))), hua_text(" (each edit needs `target`; `file`, `body`, `add`, `remove` are optional)"))));
                     hua_drop(v_where);
                     hua_drop(v_e);
-                    hua_drop(w_684);
+                    hua_drop(w_688);
                     hua_drop(v_plan_path);
                     hua_drop(v_raw);
                     hua_temp_sweep(_tm_fn);
@@ -77685,13 +77712,13 @@ static HuaVal m5_entry_rule__load_plan(HuaVal v_raw, HuaVal v_plan_path) {
                     return hua_track(_ret);
                 }
             }
-            hua_drop(w_684);
+            hua_drop(w_688);
         }
     }
-    HuaVal _try_3706 = m5_entry_rule__parse_text_plan(hua_move(&v_raw), hua_move(&v_plan_path));
-    if (_try_3706.tag == HUA_RES && !_try_3706.as.res.ok) {
+    HuaVal _try_3735 = m5_entry_rule__parse_text_plan(hua_move(&v_raw), hua_move(&v_plan_path));
+    if (_try_3735.tag == HUA_RES && !_try_3735.as.res.ok) {
         {
-            HuaVal _ret = hua_own(_try_3706);
+            HuaVal _ret = hua_own(_try_3735);
             hua_drop(v_plan_path);
             hua_drop(v_raw);
             hua_temp_sweep(_tm_fn);
@@ -77699,7 +77726,7 @@ static HuaVal m5_entry_rule__load_plan(HuaVal v_raw, HuaVal v_plan_path) {
             return hua_track(_ret);
         }
     }
-    if (_try_3706.tag == HUA_OPT && !_try_3706.as.opt.has) {
+    if (_try_3735.tag == HUA_OPT && !_try_3735.as.opt.has) {
         {
             HuaVal _ret = hua_own(hua_absent());
             hua_drop(v_plan_path);
@@ -77709,9 +77736,9 @@ static HuaVal m5_entry_rule__load_plan(HuaVal v_raw, HuaVal v_plan_path) {
             return hua_track(_ret);
         }
     }
-    HuaVal _val_3706 = (_try_3706.tag == HUA_RES ? hua_clone(*_try_3706.as.res.val) : hua_clone(*_try_3706.as.opt.inner));
+    HuaVal _val_3735 = (_try_3735.tag == HUA_RES ? hua_clone(*_try_3735.as.res.val) : hua_clone(*_try_3735.as.opt.inner));
     {
-        HuaVal _ret = hua_own(hua_pass(hua_data_of("BatchPlan", 0LL, 1LL, "edits", _val_3706)));
+        HuaVal _ret = hua_own(hua_pass(hua_data_of("BatchPlan", 0LL, 1LL, "edits", _val_3735)));
         hua_drop(v_plan_path);
         hua_drop(v_raw);
         hua_temp_sweep(_tm_fn);
@@ -77722,7 +77749,7 @@ static HuaVal m5_entry_rule__load_plan(HuaVal v_raw, HuaVal v_plan_path) {
 }
 
 static bool m5_entry_ruleT__is_abs_path(HuaVal v_p) {
-    hua_depth_enter("entry._is_abs_path (line 1257)");
+    hua_depth_enter("entry._is_abs_path (line 1263)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_p);
     hua_adopt(&v_p);
@@ -77743,17 +77770,17 @@ static HuaVal m5_entry_rule__is_abs_path(HuaVal v_p) {
 }
 
 static HuaVal m5_entry_rule__resolve_plan_file(HuaVal v_files, HuaVal v_base, HuaVal v_p) {
-    hua_depth_enter("entry._resolve_plan_file (line 1262)");
+    hua_depth_enter("entry._resolve_plan_file (line 1268)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_base);
     HUA_WANT_TEXT(v_p);
     hua_adopt(&v_files);
     hua_adopt(&v_base);
     hua_adopt(&v_p);
-    size_t _tm_c_689_0 = hua_temp_mark();
-    bool _c_689_0 = (((huaT_b(hua_bool(hua_eq(v_p, hua_text_lit("")))) || m5_entry_ruleT__is_abs_path(v_p)) || huaT_b(hua_bool(hua_eq(v_base, hua_text_lit(""))))) || huaT_b(hua_bool(hua_eq(v_base, hua_text_lit(".")))));
-    hua_temp_sweep(_tm_c_689_0);
-    if (_c_689_0) {
+    size_t _tm_c_693_0 = hua_temp_mark();
+    bool _c_693_0 = (((huaT_b(hua_bool(hua_eq(v_p, hua_text_lit("")))) || m5_entry_ruleT__is_abs_path(v_p)) || huaT_b(hua_bool(hua_eq(v_base, hua_text_lit(""))))) || huaT_b(hua_bool(hua_eq(v_base, hua_text_lit(".")))));
+    hua_temp_sweep(_tm_c_693_0);
+    if (_c_693_0) {
         {
             HuaVal _ret = hua_own(v_p);
             HUA_WANT_TEXT(_ret);
@@ -77765,13 +77792,13 @@ static HuaVal m5_entry_rule__resolve_plan_file(HuaVal v_files, HuaVal v_base, Hu
             return hua_track(_ret);
         }
     }
-    size_t _tm_s_690 = hua_temp_mark();
+    size_t _tm_s_694 = hua_temp_mark();
     HuaVal v_cand = hua_own(hua_path_join(v_base, v_p));
-    hua_temp_sweep(_tm_s_690);
-    size_t _tm_c_692_0 = hua_temp_mark();
-    bool _c_692_0 = ((!huaT_b(hua_cap_exists(v_files, v_cand))) && huaT_b(hua_cap_exists(v_files, v_p)));
-    hua_temp_sweep(_tm_c_692_0);
-    if (_c_692_0) {
+    hua_temp_sweep(_tm_s_694);
+    size_t _tm_c_696_0 = hua_temp_mark();
+    bool _c_696_0 = ((!huaT_b(hua_cap_exists(v_files, v_cand))) && huaT_b(hua_cap_exists(v_files, v_p)));
+    hua_temp_sweep(_tm_c_696_0);
+    if (_c_696_0) {
         {
             HuaVal _ret = hua_own(v_p);
             HUA_WANT_TEXT(_ret);
@@ -77799,14 +77826,14 @@ static HuaVal m5_entry_rule__resolve_plan_file(HuaVal v_files, HuaVal v_base, Hu
 }
 
 static bool m5_entry_ruleT__same_sig(HuaVal v_a, HuaVal v_b) {
-    hua_depth_enter("entry._same_sig (line 1273)");
+    hua_depth_enter("entry._same_sig (line 1279)");
     size_t _tm_fn = hua_temp_mark();
     hua_adopt(&v_a);
     hua_adopt(&v_b);
-    size_t _tm_c_695_0 = hua_temp_mark();
-    bool _c_695_0 = ((hua_any_len(hua_field_get(v_a, "params")) == 0LL) || (hua_any_len(hua_field_get(v_a, "params")) != hua_any_len(hua_field_get(v_b, "params"))));
-    hua_temp_sweep(_tm_c_695_0);
-    if (_c_695_0) {
+    size_t _tm_c_699_0 = hua_temp_mark();
+    bool _c_699_0 = ((hua_any_len(hua_field_get(v_a, "params")) == 0LL) || (hua_any_len(hua_field_get(v_a, "params")) != hua_any_len(hua_field_get(v_b, "params"))));
+    hua_temp_sweep(_tm_c_699_0);
+    if (_c_699_0) {
         {
             bool _ret = false;
             hua_drop(v_b);
@@ -77817,20 +77844,20 @@ static bool m5_entry_ruleT__same_sig(HuaVal v_a, HuaVal v_b) {
         }
     }
     {
-        size_t _tm_e_698 = hua_temp_mark();
-        int64_t _rlo_698 = 0LL;
-        int64_t _rhi_698 = hua_any_len(hua_field_get(v_a, "params"));
-        HuaVal it_698 = hua_nothing();
-        hua_temp_sweep(_tm_e_698);
-        for (int64_t _idx_698 = _rlo_698; _idx_698 < _rhi_698; _idx_698++) {
-            int64_t r_pi = _idx_698;
-            size_t _tm_c_697_0 = hua_temp_mark();
-            bool _c_697_0 = (hua_bool(!hua_eq(hua_field_get(hua_index_get(hua_field_get(v_a, "params"), huaT_int(r_pi)), "ty"), hua_field_get(hua_index_get(hua_field_get(v_b, "params"), huaT_int(r_pi)), "ty")))).as.b;
-            hua_temp_sweep(_tm_c_697_0);
-            if (_c_697_0) {
+        size_t _tm_e_702 = hua_temp_mark();
+        int64_t _rlo_702 = 0LL;
+        int64_t _rhi_702 = hua_any_len(hua_field_get(v_a, "params"));
+        HuaVal it_702 = hua_nothing();
+        hua_temp_sweep(_tm_e_702);
+        for (int64_t _idx_702 = _rlo_702; _idx_702 < _rhi_702; _idx_702++) {
+            int64_t r_pi = _idx_702;
+            size_t _tm_c_701_0 = hua_temp_mark();
+            bool _c_701_0 = (hua_bool(!hua_eq(hua_field_get(hua_index_get(hua_field_get(v_a, "params"), huaT_int(r_pi)), "ty"), hua_field_get(hua_index_get(hua_field_get(v_b, "params"), huaT_int(r_pi)), "ty")))).as.b;
+            hua_temp_sweep(_tm_c_701_0);
+            if (_c_701_0) {
                 {
                     bool _ret = false;
-                    hua_drop(it_698);
+                    hua_drop(it_702);
                     hua_drop(v_b);
                     hua_drop(v_a);
                     hua_temp_sweep(_tm_fn);
@@ -77839,7 +77866,7 @@ static bool m5_entry_ruleT__same_sig(HuaVal v_a, HuaVal v_b) {
                 }
             }
         }
-        hua_drop(it_698);
+        hua_drop(it_702);
     }
     {
         bool _ret = true;
@@ -77858,7 +77885,7 @@ static HuaVal m5_entry_rule__same_sig(HuaVal v_a, HuaVal v_b) {
 }
 
 static HuaVal m5_entry_rule__build_prev_rule_src(HuaVal v_old_src, HuaVal v_old_prog, HuaVal v_new_prog, HuaVal v_rule_name) {
-    hua_depth_enter("entry._build_prev_rule_src (line 1287)");
+    hua_depth_enter("entry._build_prev_rule_src (line 1293)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_old_src);
     HUA_WANT_TEXT(v_rule_name);
@@ -77867,35 +77894,35 @@ static HuaVal m5_entry_rule__build_prev_rule_src(HuaVal v_old_src, HuaVal v_old_
     hua_adopt(&v_new_prog);
     hua_adopt(&v_rule_name);
     bool r_found_old = false;
-    size_t _tm_s_701 = hua_temp_mark();
+    size_t _tm_s_705 = hua_temp_mark();
     HuaVal v_old_r = hua_own(hua_data_of("RuleDecl", 0LL, 7LL, "name", hua_text_lit(""), "params", hua_list_new(), "ret_ty", hua_text_lit(""), "err_ty", hua_text_lit(""), "body", hua_list_new(), "line", huaT_int(0LL), "end_line", huaT_int(0LL)));
-    hua_temp_sweep(_tm_s_701);
+    hua_temp_sweep(_tm_s_705);
     {
-        size_t _tm_e_706 = hua_temp_mark();
-        HuaVal _it_raw_706 = hua_field_get(v_old_prog, "rules");
-        HuaVal it_706 = hua_own((_it_raw_706.tag == HUA_TEXT ? hua_text_chars(_it_raw_706) : (_it_raw_706.tag == HUA_MAP ? hua_map_keys(_it_raw_706) : hua_iter_list(_it_raw_706))));
-        hua_temp_sweep(_tm_e_706);
-        for (int64_t _idx_706 = 0; _idx_706 < hua_list_len(it_706); _idx_706++) {
-            size_t _tm_i_706 = hua_temp_mark();
-            HuaVal v_ro = hua_own(hua_list_at(it_706, _idx_706));
-            hua_temp_sweep(_tm_i_706);
-            size_t _tm_c_705_0 = hua_temp_mark();
-            bool _c_705_0 = (hua_bool(hua_eq(hua_field_get(v_ro, "name"), v_rule_name))).as.b;
-            hua_temp_sweep(_tm_c_705_0);
-            if (_c_705_0) {
-                size_t _tm_s_702 = hua_temp_mark();
+        size_t _tm_e_710 = hua_temp_mark();
+        HuaVal _it_raw_710 = hua_field_get(v_old_prog, "rules");
+        HuaVal it_710 = hua_own((_it_raw_710.tag == HUA_TEXT ? hua_text_chars(_it_raw_710) : (_it_raw_710.tag == HUA_MAP ? hua_map_keys(_it_raw_710) : hua_iter_list(_it_raw_710))));
+        hua_temp_sweep(_tm_e_710);
+        for (int64_t _idx_710 = 0; _idx_710 < hua_list_len(it_710); _idx_710++) {
+            size_t _tm_i_710 = hua_temp_mark();
+            HuaVal v_ro = hua_own(hua_list_at(it_710, _idx_710));
+            hua_temp_sweep(_tm_i_710);
+            size_t _tm_c_709_0 = hua_temp_mark();
+            bool _c_709_0 = (hua_bool(hua_eq(hua_field_get(v_ro, "name"), v_rule_name))).as.b;
+            hua_temp_sweep(_tm_c_709_0);
+            if (_c_709_0) {
+                size_t _tm_s_706 = hua_temp_mark();
                 hua_set(&v_old_r, v_ro);
-                hua_temp_sweep(_tm_s_702);
+                hua_temp_sweep(_tm_s_706);
                 r_found_old = true;
                 hua_drop(v_ro);
                 break;
             }
             hua_drop(v_ro);
         }
-        hua_drop(it_706);
+        hua_drop(it_710);
     }
-    bool _c_708_0 = (!r_found_old);
-    if (_c_708_0) {
+    bool _c_712_0 = (!r_found_old);
+    if (_c_712_0) {
         {
             HuaVal _ret = hua_own(hua_text_lit(""));
             HUA_WANT_TEXT(_ret);
@@ -77910,37 +77937,37 @@ static HuaVal m5_entry_rule__build_prev_rule_src(HuaVal v_old_src, HuaVal v_old_
         }
     }
     bool r_found_new = false;
-    size_t _tm_s_710 = hua_temp_mark();
+    size_t _tm_s_714 = hua_temp_mark();
     HuaVal v_new_r = hua_own(hua_data_of("RuleDecl", 0LL, 7LL, "name", hua_text_lit(""), "params", hua_list_new(), "ret_ty", hua_text_lit(""), "err_ty", hua_text_lit(""), "body", hua_list_new(), "line", huaT_int(0LL), "end_line", huaT_int(0LL)));
-    hua_temp_sweep(_tm_s_710);
+    hua_temp_sweep(_tm_s_714);
     {
-        size_t _tm_e_715 = hua_temp_mark();
-        HuaVal _it_raw_715 = hua_field_get(v_new_prog, "rules");
-        HuaVal it_715 = hua_own((_it_raw_715.tag == HUA_TEXT ? hua_text_chars(_it_raw_715) : (_it_raw_715.tag == HUA_MAP ? hua_map_keys(_it_raw_715) : hua_iter_list(_it_raw_715))));
-        hua_temp_sweep(_tm_e_715);
-        for (int64_t _idx_715 = 0; _idx_715 < hua_list_len(it_715); _idx_715++) {
-            size_t _tm_i_715 = hua_temp_mark();
-            HuaVal v_rn = hua_own(hua_list_at(it_715, _idx_715));
-            hua_temp_sweep(_tm_i_715);
-            size_t _tm_c_714_0 = hua_temp_mark();
-            bool _c_714_0 = (hua_bool(hua_eq(hua_field_get(v_rn, "name"), v_rule_name))).as.b;
-            hua_temp_sweep(_tm_c_714_0);
-            if (_c_714_0) {
-                size_t _tm_s_711 = hua_temp_mark();
+        size_t _tm_e_719 = hua_temp_mark();
+        HuaVal _it_raw_719 = hua_field_get(v_new_prog, "rules");
+        HuaVal it_719 = hua_own((_it_raw_719.tag == HUA_TEXT ? hua_text_chars(_it_raw_719) : (_it_raw_719.tag == HUA_MAP ? hua_map_keys(_it_raw_719) : hua_iter_list(_it_raw_719))));
+        hua_temp_sweep(_tm_e_719);
+        for (int64_t _idx_719 = 0; _idx_719 < hua_list_len(it_719); _idx_719++) {
+            size_t _tm_i_719 = hua_temp_mark();
+            HuaVal v_rn = hua_own(hua_list_at(it_719, _idx_719));
+            hua_temp_sweep(_tm_i_719);
+            size_t _tm_c_718_0 = hua_temp_mark();
+            bool _c_718_0 = (hua_bool(hua_eq(hua_field_get(v_rn, "name"), v_rule_name))).as.b;
+            hua_temp_sweep(_tm_c_718_0);
+            if (_c_718_0) {
+                size_t _tm_s_715 = hua_temp_mark();
                 hua_set(&v_new_r, v_rn);
-                hua_temp_sweep(_tm_s_711);
+                hua_temp_sweep(_tm_s_715);
                 r_found_new = true;
                 hua_drop(v_rn);
                 break;
             }
             hua_drop(v_rn);
         }
-        hua_drop(it_715);
+        hua_drop(it_719);
     }
-    size_t _tm_c_717_0 = hua_temp_mark();
-    bool _c_717_0 = ((!r_found_new) || (!m5_entry_ruleT__same_sig(v_old_r, v_new_r)));
-    hua_temp_sweep(_tm_c_717_0);
-    if (_c_717_0) {
+    size_t _tm_c_721_0 = hua_temp_mark();
+    bool _c_721_0 = ((!r_found_new) || (!m5_entry_ruleT__same_sig(v_old_r, v_new_r)));
+    hua_temp_sweep(_tm_c_721_0);
+    if (_c_721_0) {
         {
             HuaVal _ret = hua_own(hua_text_lit(""));
             HUA_WANT_TEXT(_ret);
@@ -77955,13 +77982,13 @@ static HuaVal m5_entry_rule__build_prev_rule_src(HuaVal v_old_src, HuaVal v_old_
             return hua_track(_ret);
         }
     }
-    size_t _tm_s_718 = hua_temp_mark();
+    size_t _tm_s_722 = hua_temp_mark();
     HuaVal v_lines = hua_own(hua_text_lines(hua_text_replace(v_old_src, hua_text_lit("\r\n"), hua_text_lit("\n"))));
-    hua_temp_sweep(_tm_s_718);
-    size_t _tm_c_720_0 = hua_temp_mark();
-    bool _c_720_0 = (((huaT_i(hua_field_get(v_old_r, "line")) < 1LL) || (huaT_i(hua_field_get(v_old_r, "end_line")) > hua_any_len(v_lines))) || (huaT_i(hua_field_get(v_old_r, "end_line")) < huaT_i(hua_field_get(v_old_r, "line"))));
-    hua_temp_sweep(_tm_c_720_0);
-    if (_c_720_0) {
+    hua_temp_sweep(_tm_s_722);
+    size_t _tm_c_724_0 = hua_temp_mark();
+    bool _c_724_0 = (((huaT_i(hua_field_get(v_old_r, "line")) < 1LL) || (huaT_i(hua_field_get(v_old_r, "end_line")) > hua_any_len(v_lines))) || (huaT_i(hua_field_get(v_old_r, "end_line")) < huaT_i(hua_field_get(v_old_r, "line"))));
+    hua_temp_sweep(_tm_c_724_0);
+    if (_c_724_0) {
         {
             HuaVal _ret = hua_own(hua_text_lit(""));
             HUA_WANT_TEXT(_ret);
@@ -77977,16 +78004,16 @@ static HuaVal m5_entry_rule__build_prev_rule_src(HuaVal v_old_src, HuaVal v_old_
             return hua_track(_ret);
         }
     }
-    size_t _tm_s_721 = hua_temp_mark();
+    size_t _tm_s_725 = hua_temp_mark();
     HuaVal v_hdr = hua_own(hua_index_get(v_lines, huaT_int(huaT_isub(huaT_i(hua_field_get(v_old_r, "line")), 1LL))));
-    hua_temp_sweep(_tm_s_721);
-    size_t _tm_s_722 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_725);
+    size_t _tm_s_726 = hua_temp_mark();
     HuaVal v_needle = hua_own(hua_text_cat(hua_text_cat(hua_text("rule "), hua_to_text(v_rule_name)), hua_text("(")));
-    hua_temp_sweep(_tm_s_722);
-    size_t _tm_c_724_0 = hua_temp_mark();
-    bool _c_724_0 = (!huaT_b(hua_bool(hua_any_contains(v_hdr, v_needle))));
-    hua_temp_sweep(_tm_c_724_0);
-    if (_c_724_0) {
+    hua_temp_sweep(_tm_s_726);
+    size_t _tm_c_728_0 = hua_temp_mark();
+    bool _c_728_0 = (!huaT_b(hua_bool(hua_any_contains(v_hdr, v_needle))));
+    hua_temp_sweep(_tm_c_728_0);
+    if (_c_728_0) {
         {
             HuaVal _ret = hua_own(hua_text_lit(""));
             HUA_WANT_TEXT(_ret);
@@ -78004,32 +78031,32 @@ static HuaVal m5_entry_rule__build_prev_rule_src(HuaVal v_old_src, HuaVal v_old_
             return hua_track(_ret);
         }
     }
-    size_t _tm_s_725 = hua_temp_mark();
+    size_t _tm_s_729 = hua_temp_mark();
     HuaVal v_call_pat = hua_own(hua_text_cat(hua_to_text(v_rule_name), hua_text("(")));
-    hua_temp_sweep(_tm_s_725);
-    size_t _tm_s_726 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_729);
+    size_t _tm_s_730 = hua_temp_mark();
     HuaVal v_buf = hua_own(hua_list_of(1LL, hua_text_replace(v_hdr, v_needle, hua_text_cat(hua_text_cat(hua_text("rule __hua_prev_"), hua_to_text(v_rule_name)), hua_text("(")))));
-    hua_temp_sweep(_tm_s_726);
+    hua_temp_sweep(_tm_s_730);
     {
-        size_t _tm_e_731 = hua_temp_mark();
-        int64_t _rlo_731 = huaT_i(hua_field_get(v_old_r, "line"));
-        int64_t _rhi_731 = huaT_i(hua_field_get(v_old_r, "end_line"));
-        HuaVal it_731 = hua_nothing();
-        hua_temp_sweep(_tm_e_731);
-        for (int64_t _idx_731 = _rlo_731; _idx_731 < _rhi_731; _idx_731++) {
-            int64_t r_li = _idx_731;
-            size_t _tm_s_727 = hua_temp_mark();
+        size_t _tm_e_735 = hua_temp_mark();
+        int64_t _rlo_735 = huaT_i(hua_field_get(v_old_r, "line"));
+        int64_t _rhi_735 = huaT_i(hua_field_get(v_old_r, "end_line"));
+        HuaVal it_735 = hua_nothing();
+        hua_temp_sweep(_tm_e_735);
+        for (int64_t _idx_735 = _rlo_735; _idx_735 < _rhi_735; _idx_735++) {
+            int64_t r_li = _idx_735;
+            size_t _tm_s_731 = hua_temp_mark();
             HuaVal v_ln = hua_own(hua_index_get(v_lines, huaT_int(r_li)));
-            hua_temp_sweep(_tm_s_727);
-            size_t _tm_c_729_0 = hua_temp_mark();
-            bool _c_729_0 = (hua_bool(hua_any_contains(v_ln, v_call_pat))).as.b;
-            hua_temp_sweep(_tm_c_729_0);
-            if (_c_729_0) {
+            hua_temp_sweep(_tm_s_731);
+            size_t _tm_c_733_0 = hua_temp_mark();
+            bool _c_733_0 = (hua_bool(hua_any_contains(v_ln, v_call_pat))).as.b;
+            hua_temp_sweep(_tm_c_733_0);
+            if (_c_733_0) {
                 {
                     HuaVal _ret = hua_own(hua_text_lit(""));
                     HUA_WANT_TEXT(_ret);
                     hua_drop(v_ln);
-                    hua_drop(it_731);
+                    hua_drop(it_735);
                     hua_drop(v_buf);
                     hua_drop(v_call_pat);
                     hua_drop(v_needle);
@@ -78046,12 +78073,12 @@ static HuaVal m5_entry_rule__build_prev_rule_src(HuaVal v_old_src, HuaVal v_old_
                     return hua_track(_ret);
                 }
             }
-            size_t _tm_s_730 = hua_temp_mark();
+            size_t _tm_s_734 = hua_temp_mark();
             (void)((hua_pend_push(v_ln), hua_list_add_pend(&v_buf)));
-            hua_temp_sweep(_tm_s_730);
+            hua_temp_sweep(_tm_s_734);
             hua_drop(v_ln);
         }
-        hua_drop(it_731);
+        hua_drop(it_735);
     }
     {
         HuaVal _ret = hua_own(hua_list_join(v_buf, hua_text_lit("\n")));
@@ -78075,97 +78102,97 @@ static HuaVal m5_entry_rule__build_prev_rule_src(HuaVal v_old_src, HuaVal v_old_
 }
 
 static HuaVal m5_entry_rule__norm_path(HuaVal v_p) {
-    hua_depth_enter("entry._norm_path (line 1333)");
+    hua_depth_enter("entry._norm_path (line 1339)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_p);
     hua_adopt(&v_p);
-    size_t _tm_s_733 = hua_temp_mark();
+    size_t _tm_s_737 = hua_temp_mark();
     HuaVal v_raw = hua_own(hua_text_replace(v_p, hua_text_lit("\\"), hua_text_lit("/")));
-    hua_temp_sweep(_tm_s_733);
-    size_t _tm_s_734 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_737);
+    size_t _tm_s_738 = hua_temp_mark();
     bool r_is_abs = huaT_b(hua_bool(hua_text_starts_with(v_raw, hua_text_lit("/"))));
-    hua_temp_sweep(_tm_s_734);
-    size_t _tm_s_735 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_738);
+    size_t _tm_s_739 = hua_temp_mark();
     HuaVal v_drive = hua_own(hua_text_lit(""));
-    hua_temp_sweep(_tm_s_735);
-    size_t _tm_s_736 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_739);
+    size_t _tm_s_740 = hua_temp_mark();
     HuaVal v_rest = hua_own(v_raw);
-    hua_temp_sweep(_tm_s_736);
-    size_t _tm_c_741_0 = hua_temp_mark();
-    bool _c_741_0 = ((hua_any_len(v_raw) >= 2LL) && huaT_b(hua_bool(hua_eq(hua_slice_get(v_raw, (huaT_int(1LL)).as.i, (huaT_int(2LL)).as.i, true), hua_text_lit(":")))));
-    hua_temp_sweep(_tm_c_741_0);
-    if (_c_741_0) {
-        size_t _tm_s_737 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_740);
+    size_t _tm_c_745_0 = hua_temp_mark();
+    bool _c_745_0 = ((hua_any_len(v_raw) >= 2LL) && huaT_b(hua_bool(hua_eq(hua_slice_get(v_raw, (huaT_int(1LL)).as.i, (huaT_int(2LL)).as.i, true), hua_text_lit(":")))));
+    hua_temp_sweep(_tm_c_745_0);
+    if (_c_745_0) {
+        size_t _tm_s_741 = hua_temp_mark();
         hua_set(&v_drive, hua_text_lower(hua_slice_get(v_raw, (huaT_int(0LL)).as.i, (huaT_int(2LL)).as.i, true)));
-        hua_temp_sweep(_tm_s_737);
-        size_t _tm_s_738 = hua_temp_mark();
+        hua_temp_sweep(_tm_s_741);
+        size_t _tm_s_742 = hua_temp_mark();
         hua_set(&v_rest, hua_slice_get(v_raw, (huaT_int(2LL)).as.i, 0LL, false));
-        hua_temp_sweep(_tm_s_738);
-        size_t _tm_c_740_0 = hua_temp_mark();
-        bool _c_740_0 = (hua_bool(hua_text_starts_with(v_rest, hua_text_lit("/")))).as.b;
-        hua_temp_sweep(_tm_c_740_0);
-        if (_c_740_0) {
+        hua_temp_sweep(_tm_s_742);
+        size_t _tm_c_744_0 = hua_temp_mark();
+        bool _c_744_0 = (hua_bool(hua_text_starts_with(v_rest, hua_text_lit("/")))).as.b;
+        hua_temp_sweep(_tm_c_744_0);
+        if (_c_744_0) {
             r_is_abs = true;
         }
     }
-    size_t _tm_s_742 = hua_temp_mark();
+    size_t _tm_s_746 = hua_temp_mark();
     HuaVal v_segs = hua_own(hua_list_new());
-    hua_temp_sweep(_tm_s_742);
+    hua_temp_sweep(_tm_s_746);
     {
-        size_t _tm_e_750 = hua_temp_mark();
-        HuaVal _it_raw_750 = hua_text_split(v_rest, hua_text_lit("/"));
-        HuaVal it_750 = hua_own((_it_raw_750.tag == HUA_TEXT ? hua_text_chars(_it_raw_750) : (_it_raw_750.tag == HUA_MAP ? hua_map_keys(_it_raw_750) : hua_iter_list(_it_raw_750))));
-        hua_temp_sweep(_tm_e_750);
-        for (int64_t _idx_750 = 0; _idx_750 < hua_list_len(it_750); _idx_750++) {
-            size_t _tm_i_750 = hua_temp_mark();
-            HuaVal v_part = hua_own(hua_list_at(it_750, _idx_750));
-            hua_temp_sweep(_tm_i_750);
-            size_t _tm_c_744_0 = hua_temp_mark();
-            bool _c_744_0 = (huaT_b(hua_bool(hua_eq(v_part, hua_text_lit("")))) || huaT_b(hua_bool(hua_eq(v_part, hua_text_lit(".")))));
-            hua_temp_sweep(_tm_c_744_0);
-            if (_c_744_0) {
+        size_t _tm_e_754 = hua_temp_mark();
+        HuaVal _it_raw_754 = hua_text_split(v_rest, hua_text_lit("/"));
+        HuaVal it_754 = hua_own((_it_raw_754.tag == HUA_TEXT ? hua_text_chars(_it_raw_754) : (_it_raw_754.tag == HUA_MAP ? hua_map_keys(_it_raw_754) : hua_iter_list(_it_raw_754))));
+        hua_temp_sweep(_tm_e_754);
+        for (int64_t _idx_754 = 0; _idx_754 < hua_list_len(it_754); _idx_754++) {
+            size_t _tm_i_754 = hua_temp_mark();
+            HuaVal v_part = hua_own(hua_list_at(it_754, _idx_754));
+            hua_temp_sweep(_tm_i_754);
+            size_t _tm_c_748_0 = hua_temp_mark();
+            bool _c_748_0 = (huaT_b(hua_bool(hua_eq(v_part, hua_text_lit("")))) || huaT_b(hua_bool(hua_eq(v_part, hua_text_lit(".")))));
+            hua_temp_sweep(_tm_c_748_0);
+            if (_c_748_0) {
                 hua_drop(v_part);
                 continue;
             }
-            size_t _tm_c_749_0 = hua_temp_mark();
-            bool _c_749_0 = (hua_bool(hua_eq(v_part, hua_text_lit("..")))).as.b;
-            hua_temp_sweep(_tm_c_749_0);
-            if (_c_749_0) {
-                size_t _tm_c_747_0 = hua_temp_mark();
-                bool _c_747_0 = ((hua_any_len(v_segs) > 0LL) && huaT_b(hua_bool(!hua_eq(hua_index_get(v_segs, huaT_int(huaT_isub(hua_any_len(v_segs), 1LL))), hua_text_lit("..")))));
-                hua_temp_sweep(_tm_c_747_0);
-                if (_c_747_0) {
-                    size_t _tm_s_745 = hua_temp_mark();
+            size_t _tm_c_753_0 = hua_temp_mark();
+            bool _c_753_0 = (hua_bool(hua_eq(v_part, hua_text_lit("..")))).as.b;
+            hua_temp_sweep(_tm_c_753_0);
+            if (_c_753_0) {
+                size_t _tm_c_751_0 = hua_temp_mark();
+                bool _c_751_0 = ((hua_any_len(v_segs) > 0LL) && huaT_b(hua_bool(!hua_eq(hua_index_get(v_segs, huaT_int(huaT_isub(hua_any_len(v_segs), 1LL))), hua_text_lit("..")))));
+                hua_temp_sweep(_tm_c_751_0);
+                if (_c_751_0) {
+                    size_t _tm_s_749 = hua_temp_mark();
                     (void)(hua_list_pop(&v_segs));
-                    hua_temp_sweep(_tm_s_745);
+                    hua_temp_sweep(_tm_s_749);
                 }
                 else {
-                    bool _c_747_1 = (!r_is_abs);
-                    if (_c_747_1) {
-                        size_t _tm_s_746 = hua_temp_mark();
+                    bool _c_751_1 = (!r_is_abs);
+                    if (_c_751_1) {
+                        size_t _tm_s_750 = hua_temp_mark();
                         (void)((hua_pend_push(hua_text_lit("..")), hua_list_add_pend(&v_segs)));
-                        hua_temp_sweep(_tm_s_746);
+                        hua_temp_sweep(_tm_s_750);
                     }
                 }
             }
             else {
-                size_t _tm_s_748 = hua_temp_mark();
+                size_t _tm_s_752 = hua_temp_mark();
                 (void)((hua_pend_push(v_part), hua_list_add_pend(&v_segs)));
-                hua_temp_sweep(_tm_s_748);
+                hua_temp_sweep(_tm_s_752);
             }
             hua_drop(v_part);
         }
-        hua_drop(it_750);
+        hua_drop(it_754);
     }
-    size_t _tm_s_751 = hua_temp_mark();
+    size_t _tm_s_755 = hua_temp_mark();
     HuaVal v_joined = hua_own(hua_list_join(v_segs, hua_text_lit("/")));
-    hua_temp_sweep(_tm_s_751);
-    size_t _tm_c_755_0 = hua_temp_mark();
-    bool _c_755_0 = (hua_bool(!hua_eq(v_drive, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_755_0);
-    if (_c_755_0) {
-        bool _c_753_0 = r_is_abs;
-        if (_c_753_0) {
+    hua_temp_sweep(_tm_s_755);
+    size_t _tm_c_759_0 = hua_temp_mark();
+    bool _c_759_0 = (hua_bool(!hua_eq(v_drive, hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_759_0);
+    if (_c_759_0) {
+        bool _c_757_0 = r_is_abs;
+        if (_c_757_0) {
             {
                 HuaVal _ret = hua_own(hua_text_cat(hua_text_cat(hua_to_text(v_drive), hua_text("/")), hua_to_text(v_joined)));
                 HUA_WANT_TEXT(_ret);
@@ -78194,8 +78221,8 @@ static HuaVal m5_entry_rule__norm_path(HuaVal v_p) {
             return hua_track(_ret);
         }
     }
-    bool _c_757_0 = r_is_abs;
-    if (_c_757_0) {
+    bool _c_761_0 = r_is_abs;
+    if (_c_761_0) {
         {
             HuaVal _ret = hua_own(hua_text_cat(hua_text("/"), hua_to_text(v_joined)));
             HUA_WANT_TEXT(_ret);
@@ -78210,10 +78237,10 @@ static HuaVal m5_entry_rule__norm_path(HuaVal v_p) {
             return hua_track(_ret);
         }
     }
-    size_t _tm_c_759_0 = hua_temp_mark();
-    bool _c_759_0 = (hua_bool(hua_eq(v_joined, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_759_0);
-    if (_c_759_0) {
+    size_t _tm_c_763_0 = hua_temp_mark();
+    bool _c_763_0 = (hua_bool(hua_eq(v_joined, hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_763_0);
+    if (_c_763_0) {
         {
             HuaVal _ret = hua_own(hua_text_lit("."));
             HUA_WANT_TEXT(_ret);
@@ -78245,20 +78272,20 @@ static HuaVal m5_entry_rule__norm_path(HuaVal v_p) {
 }
 
 static bool m5_entry_ruleT__same_path(HuaVal v_a, HuaVal v_b, bool r_is_win) {
-    hua_depth_enter("entry._same_path (line 1376)");
+    hua_depth_enter("entry._same_path (line 1382)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_a);
     HUA_WANT_TEXT(v_b);
     hua_adopt(&v_a);
     hua_adopt(&v_b);
-    size_t _tm_s_761 = hua_temp_mark();
+    size_t _tm_s_765 = hua_temp_mark();
     HuaVal v_na = hua_own(m5_entry_rule__norm_path(hua_move(&v_a)));
-    hua_temp_sweep(_tm_s_761);
-    size_t _tm_s_762 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_765);
+    size_t _tm_s_766 = hua_temp_mark();
     HuaVal v_nb = hua_own(m5_entry_rule__norm_path(hua_move(&v_b)));
-    hua_temp_sweep(_tm_s_762);
-    bool _c_764_0 = r_is_win;
-    if (_c_764_0) {
+    hua_temp_sweep(_tm_s_766);
+    bool _c_768_0 = r_is_win;
+    if (_c_768_0) {
         {
             bool _ret = huaT_b(hua_bool(hua_eq(hua_text_lower(v_na), hua_text_lower(v_nb))));
             hua_drop(v_nb);
@@ -78292,15 +78319,15 @@ static HuaVal m5_entry_rule__same_path(HuaVal v_a, HuaVal v_b, HuaVal v_is_win) 
 }
 
 static HuaVal m5_entry_ruleT__canon_path(HuaVal v_p, HuaVal v_files, bool r_is_win) {
-    hua_depth_enter("entry._canon_path (line 1385)");
+    hua_depth_enter("entry._canon_path (line 1391)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_p);
     hua_adopt(&v_p);
     hua_adopt(&v_files);
-    size_t _tm_c_767_0 = hua_temp_mark();
-    bool _c_767_0 = (hua_bool(hua_eq(v_p, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_767_0);
-    if (_c_767_0) {
+    size_t _tm_c_771_0 = hua_temp_mark();
+    bool _c_771_0 = (hua_bool(hua_eq(v_p, hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_771_0);
+    if (_c_771_0) {
         {
             HuaVal _ret = hua_own(hua_text_lit(""));
             HUA_WANT_TEXT(_ret);
@@ -78312,22 +78339,22 @@ static HuaVal m5_entry_ruleT__canon_path(HuaVal v_p, HuaVal v_files, bool r_is_w
         }
     }
     {
-        size_t _tm_h_773 = hua_temp_mark();
-        HuaVal w_773 = hua_own(hua_cap_realpath(v_files, v_p));
-        hua_temp_sweep(_tm_h_773);
-        if (w_773.tag == HUA_RES && w_773.as.res.ok) {
-            HuaVal v_rp = hua_own(*w_773.as.res.val);
-            size_t _tm_s_768 = hua_temp_mark();
+        size_t _tm_h_777 = hua_temp_mark();
+        HuaVal w_777 = hua_own(hua_cap_realpath(v_files, v_p));
+        hua_temp_sweep(_tm_h_777);
+        if (w_777.tag == HUA_RES && w_777.as.res.ok) {
+            HuaVal v_rp = hua_own(*w_777.as.res.val);
+            size_t _tm_s_772 = hua_temp_mark();
             HuaVal v_np = hua_own(m5_entry_rule__norm_path(hua_move(&v_rp)));
-            hua_temp_sweep(_tm_s_768);
-            bool _c_770_0 = r_is_win;
-            if (_c_770_0) {
+            hua_temp_sweep(_tm_s_772);
+            bool _c_774_0 = r_is_win;
+            if (_c_774_0) {
                 {
                     HuaVal _ret = hua_own(hua_text_lower(v_np));
                     HUA_WANT_TEXT(_ret);
                     hua_drop(v_np);
                     hua_drop(v_rp);
-                    hua_drop(w_773);
+                    hua_drop(w_777);
                     hua_drop(v_files);
                     hua_drop(v_p);
                     hua_temp_sweep(_tm_fn);
@@ -78340,7 +78367,7 @@ static HuaVal m5_entry_ruleT__canon_path(HuaVal v_p, HuaVal v_files, bool r_is_w
                 HUA_WANT_TEXT(_ret);
                 hua_drop(v_np);
                 hua_drop(v_rp);
-                hua_drop(w_773);
+                hua_drop(w_777);
                 hua_drop(v_files);
                 hua_drop(v_p);
                 hua_temp_sweep(_tm_fn);
@@ -78348,11 +78375,11 @@ static HuaVal m5_entry_ruleT__canon_path(HuaVal v_p, HuaVal v_files, bool r_is_w
                 return hua_track(_ret);
             }
         }
-        else if (w_773.tag == HUA_RES && !w_773.as.res.ok) {
+        else if (w_777.tag == HUA_RES && !w_777.as.res.ok) {
             {
                 HuaVal _ret = hua_own(hua_text_lit(""));
                 HUA_WANT_TEXT(_ret);
-                hua_drop(w_773);
+                hua_drop(w_777);
                 hua_drop(v_files);
                 hua_drop(v_p);
                 hua_temp_sweep(_tm_fn);
@@ -78360,7 +78387,7 @@ static HuaVal m5_entry_ruleT__canon_path(HuaVal v_p, HuaVal v_files, bool r_is_w
                 return hua_track(_ret);
             }
         }
-        hua_drop(w_773);
+        hua_drop(w_777);
     }
     {
         HuaVal _ret = hua_own(hua_text_lit(""));
@@ -78382,17 +78409,17 @@ static HuaVal m5_entry_rule__canon_path(HuaVal v_p, HuaVal v_files, HuaVal v_is_
 }
 
 static bool m5_entry_ruleT__path_within_root(HuaVal v_target, HuaVal v_root_canon, HuaVal v_files, bool r_is_win) {
-    hua_depth_enter("entry._path_within_root (line 1401)");
+    hua_depth_enter("entry._path_within_root (line 1407)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_target);
     HUA_WANT_TEXT(v_root_canon);
     hua_adopt(&v_target);
     hua_adopt(&v_root_canon);
     hua_adopt(&v_files);
-    size_t _tm_c_776_0 = hua_temp_mark();
-    bool _c_776_0 = (hua_bool(hua_eq(v_root_canon, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_776_0);
-    if (_c_776_0) {
+    size_t _tm_c_780_0 = hua_temp_mark();
+    bool _c_780_0 = (hua_bool(hua_eq(v_root_canon, hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_780_0);
+    if (_c_780_0) {
         {
             bool _ret = true;
             hua_drop(v_files);
@@ -78403,13 +78430,13 @@ static bool m5_entry_ruleT__path_within_root(HuaVal v_target, HuaVal v_root_cano
             return _ret;
         }
     }
-    size_t _tm_s_777 = hua_temp_mark();
+    size_t _tm_s_781 = hua_temp_mark();
     HuaVal v_rt = hua_own(m5_entry_ruleT__canon_path(hua_move(&v_target), hua_move(&v_files), r_is_win));
-    hua_temp_sweep(_tm_s_777);
-    size_t _tm_c_779_0 = hua_temp_mark();
-    bool _c_779_0 = (hua_bool(hua_eq(v_rt, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_779_0);
-    if (_c_779_0) {
+    hua_temp_sweep(_tm_s_781);
+    size_t _tm_c_783_0 = hua_temp_mark();
+    bool _c_783_0 = (hua_bool(hua_eq(v_rt, hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_783_0);
+    if (_c_783_0) {
         {
             bool _ret = false;
             hua_drop(v_rt);
@@ -78421,10 +78448,10 @@ static bool m5_entry_ruleT__path_within_root(HuaVal v_target, HuaVal v_root_cano
             return _ret;
         }
     }
-    size_t _tm_c_781_0 = hua_temp_mark();
-    bool _c_781_0 = (hua_bool(hua_eq(v_rt, v_root_canon))).as.b;
-    hua_temp_sweep(_tm_c_781_0);
-    if (_c_781_0) {
+    size_t _tm_c_785_0 = hua_temp_mark();
+    bool _c_785_0 = (hua_bool(hua_eq(v_rt, v_root_canon))).as.b;
+    hua_temp_sweep(_tm_c_785_0);
+    if (_c_785_0) {
         {
             bool _ret = true;
             hua_drop(v_rt);
@@ -78436,10 +78463,10 @@ static bool m5_entry_ruleT__path_within_root(HuaVal v_target, HuaVal v_root_cano
             return _ret;
         }
     }
-    size_t _tm_c_783_0 = hua_temp_mark();
-    bool _c_783_0 = (hua_bool(hua_eq(v_root_canon, hua_text_lit("/")))).as.b;
-    hua_temp_sweep(_tm_c_783_0);
-    if (_c_783_0) {
+    size_t _tm_c_787_0 = hua_temp_mark();
+    bool _c_787_0 = (hua_bool(hua_eq(v_root_canon, hua_text_lit("/")))).as.b;
+    hua_temp_sweep(_tm_c_787_0);
+    if (_c_787_0) {
         {
             bool _ret = huaT_b(hua_bool(hua_text_starts_with(v_rt, hua_text_lit("/"))));
             hua_drop(v_rt);
@@ -78473,7 +78500,7 @@ static HuaVal m5_entry_rule__path_within_root(HuaVal v_target, HuaVal v_root_can
 }
 
 static HuaVal m5_entry_ruleT__resolve_target_mod(HuaVal v_file, HuaVal v_entry_file, HuaVal v_base_dir, HuaVal v_mods, HuaVal v_files, bool r_is_win) {
-    hua_depth_enter("entry._resolve_target_mod (line 1418)");
+    hua_depth_enter("entry._resolve_target_mod (line 1424)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_file);
     HUA_WANT_TEXT(v_entry_file);
@@ -78484,10 +78511,10 @@ static HuaVal m5_entry_ruleT__resolve_target_mod(HuaVal v_file, HuaVal v_entry_f
     hua_adopt(&v_base_dir);
     hua_adopt(&v_mods);
     hua_adopt(&v_files);
-    size_t _tm_c_786_0 = hua_temp_mark();
-    bool _c_786_0 = m5_entry_ruleT__same_path(v_file, v_entry_file, r_is_win);
-    hua_temp_sweep(_tm_c_786_0);
-    if (_c_786_0) {
+    size_t _tm_c_790_0 = hua_temp_mark();
+    bool _c_790_0 = m5_entry_ruleT__same_path(v_file, v_entry_file, r_is_win);
+    hua_temp_sweep(_tm_c_790_0);
+    if (_c_790_0) {
         {
             HuaVal _ret = hua_own(hua_text_lit("entry"));
             HUA_WANT_TEXT(_ret);
@@ -78501,13 +78528,13 @@ static HuaVal m5_entry_ruleT__resolve_target_mod(HuaVal v_file, HuaVal v_entry_f
             return hua_track(_ret);
         }
     }
-    size_t _tm_s_787 = hua_temp_mark();
+    size_t _tm_s_791 = hua_temp_mark();
     HuaVal v_f_canon = hua_own(m5_entry_ruleT__canon_path(v_file, v_files, r_is_win));
-    hua_temp_sweep(_tm_s_787);
-    size_t _tm_c_789_0 = hua_temp_mark();
-    bool _c_789_0 = (huaT_b(hua_bool(!hua_eq(v_f_canon, hua_text_lit("")))) && huaT_b(hua_bool(hua_eq(v_f_canon, m5_entry_ruleT__canon_path(v_entry_file, v_files, r_is_win)))));
-    hua_temp_sweep(_tm_c_789_0);
-    if (_c_789_0) {
+    hua_temp_sweep(_tm_s_791);
+    size_t _tm_c_793_0 = hua_temp_mark();
+    bool _c_793_0 = (huaT_b(hua_bool(!hua_eq(v_f_canon, hua_text_lit("")))) && huaT_b(hua_bool(hua_eq(v_f_canon, m5_entry_ruleT__canon_path(v_entry_file, v_files, r_is_win)))));
+    hua_temp_sweep(_tm_c_793_0);
+    if (_c_793_0) {
         {
             HuaVal _ret = hua_own(hua_text_lit("entry"));
             HUA_WANT_TEXT(_ret);
@@ -78523,34 +78550,34 @@ static HuaVal m5_entry_ruleT__resolve_target_mod(HuaVal v_file, HuaVal v_entry_f
         }
     }
     {
-        size_t _tm_e_797 = hua_temp_mark();
-        HuaVal _it_raw_797 = v_mods;
-        HuaVal it_797 = hua_own((_it_raw_797.tag == HUA_TEXT ? hua_text_chars(_it_raw_797) : (_it_raw_797.tag == HUA_MAP ? hua_map_keys(_it_raw_797) : hua_iter_list(_it_raw_797))));
-        hua_temp_sweep(_tm_e_797);
-        for (int64_t _idx_797 = 0; _idx_797 < hua_list_len(it_797); _idx_797++) {
-            size_t _tm_i_797 = hua_temp_mark();
-            HuaVal v_lm = hua_own(hua_list_at(it_797, _idx_797));
-            hua_temp_sweep(_tm_i_797);
-            size_t _tm_c_791_0 = hua_temp_mark();
-            bool _c_791_0 = (huaT_b(hua_bool(!hua_eq(hua_field_get(v_lm, "origin"), hua_text_lit("")))) || huaT_b(hua_bool(hua_eq(hua_field_get(v_lm, "name"), hua_text_lit("entry")))));
-            hua_temp_sweep(_tm_c_791_0);
-            if (_c_791_0) {
+        size_t _tm_e_801 = hua_temp_mark();
+        HuaVal _it_raw_801 = v_mods;
+        HuaVal it_801 = hua_own((_it_raw_801.tag == HUA_TEXT ? hua_text_chars(_it_raw_801) : (_it_raw_801.tag == HUA_MAP ? hua_map_keys(_it_raw_801) : hua_iter_list(_it_raw_801))));
+        hua_temp_sweep(_tm_e_801);
+        for (int64_t _idx_801 = 0; _idx_801 < hua_list_len(it_801); _idx_801++) {
+            size_t _tm_i_801 = hua_temp_mark();
+            HuaVal v_lm = hua_own(hua_list_at(it_801, _idx_801));
+            hua_temp_sweep(_tm_i_801);
+            size_t _tm_c_795_0 = hua_temp_mark();
+            bool _c_795_0 = (huaT_b(hua_bool(!hua_eq(hua_field_get(v_lm, "origin"), hua_text_lit("")))) || huaT_b(hua_bool(hua_eq(hua_field_get(v_lm, "name"), hua_text_lit("entry")))));
+            hua_temp_sweep(_tm_c_795_0);
+            if (_c_795_0) {
                 hua_drop(v_lm);
                 continue;
             }
-            size_t _tm_s_792 = hua_temp_mark();
+            size_t _tm_s_796 = hua_temp_mark();
             HuaVal v_mp = hua_own(hua_path_join(v_base_dir, hua_text_cat(hua_to_text(hua_field_get(v_lm, "name")), hua_text(".hua"))));
-            hua_temp_sweep(_tm_s_792);
-            size_t _tm_c_794_0 = hua_temp_mark();
-            bool _c_794_0 = m5_entry_ruleT__same_path(v_file, v_mp, r_is_win);
-            hua_temp_sweep(_tm_c_794_0);
-            if (_c_794_0) {
+            hua_temp_sweep(_tm_s_796);
+            size_t _tm_c_798_0 = hua_temp_mark();
+            bool _c_798_0 = m5_entry_ruleT__same_path(v_file, v_mp, r_is_win);
+            hua_temp_sweep(_tm_c_798_0);
+            if (_c_798_0) {
                 {
                     HuaVal _ret = hua_own(hua_field_get(v_lm, "name"));
                     HUA_WANT_TEXT(_ret);
                     hua_drop(v_mp);
                     hua_drop(v_lm);
-                    hua_drop(it_797);
+                    hua_drop(it_801);
                     hua_drop(v_f_canon);
                     hua_drop(v_files);
                     hua_drop(v_mods);
@@ -78562,16 +78589,16 @@ static HuaVal m5_entry_ruleT__resolve_target_mod(HuaVal v_file, HuaVal v_entry_f
                     return hua_track(_ret);
                 }
             }
-            size_t _tm_c_796_0 = hua_temp_mark();
-            bool _c_796_0 = (huaT_b(hua_bool(!hua_eq(v_f_canon, hua_text_lit("")))) && huaT_b(hua_bool(hua_eq(v_f_canon, m5_entry_ruleT__canon_path(v_mp, v_files, r_is_win)))));
-            hua_temp_sweep(_tm_c_796_0);
-            if (_c_796_0) {
+            size_t _tm_c_800_0 = hua_temp_mark();
+            bool _c_800_0 = (huaT_b(hua_bool(!hua_eq(v_f_canon, hua_text_lit("")))) && huaT_b(hua_bool(hua_eq(v_f_canon, m5_entry_ruleT__canon_path(v_mp, v_files, r_is_win)))));
+            hua_temp_sweep(_tm_c_800_0);
+            if (_c_800_0) {
                 {
                     HuaVal _ret = hua_own(hua_field_get(v_lm, "name"));
                     HUA_WANT_TEXT(_ret);
                     hua_drop(v_mp);
                     hua_drop(v_lm);
-                    hua_drop(it_797);
+                    hua_drop(it_801);
                     hua_drop(v_f_canon);
                     hua_drop(v_files);
                     hua_drop(v_mods);
@@ -78586,7 +78613,7 @@ static HuaVal m5_entry_ruleT__resolve_target_mod(HuaVal v_file, HuaVal v_entry_f
             hua_drop(v_mp);
             hua_drop(v_lm);
         }
-        hua_drop(it_797);
+        hua_drop(it_801);
     }
     {
         HuaVal _ret = hua_own(hua_text_lit(""));
@@ -78615,22 +78642,22 @@ static HuaVal m5_entry_rule__resolve_target_mod(HuaVal v_file, HuaVal v_entry_fi
 }
 
 static HuaVal m5_entry_rule__mod_name_for_file(HuaVal v_file, HuaVal v_entry_file) {
-    hua_depth_enter("entry._mod_name_for_file (line 1441)");
+    hua_depth_enter("entry._mod_name_for_file (line 1447)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_file);
     HUA_WANT_TEXT(v_entry_file);
     hua_adopt(&v_file);
     hua_adopt(&v_entry_file);
-    size_t _tm_s_799 = hua_temp_mark();
+    size_t _tm_s_803 = hua_temp_mark();
     HuaVal v_nf = hua_own(m5_entry_rule__norm_path(hua_move(&v_file)));
-    hua_temp_sweep(_tm_s_799);
-    size_t _tm_s_800 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_803);
+    size_t _tm_s_804 = hua_temp_mark();
     HuaVal v_ne = hua_own(m5_entry_rule__norm_path(hua_move(&v_entry_file)));
-    hua_temp_sweep(_tm_s_800);
-    size_t _tm_c_802_0 = hua_temp_mark();
-    bool _c_802_0 = (hua_bool(hua_eq(v_nf, v_ne))).as.b;
-    hua_temp_sweep(_tm_c_802_0);
-    if (_c_802_0) {
+    hua_temp_sweep(_tm_s_804);
+    size_t _tm_c_806_0 = hua_temp_mark();
+    bool _c_806_0 = (hua_bool(hua_eq(v_nf, v_ne))).as.b;
+    hua_temp_sweep(_tm_c_806_0);
+    if (_c_806_0) {
         {
             HuaVal _ret = hua_own(hua_text_lit("entry"));
             HUA_WANT_TEXT(_ret);
@@ -78658,36 +78685,36 @@ static HuaVal m5_entry_rule__mod_name_for_file(HuaVal v_file, HuaVal v_entry_fil
 }
 
 static HuaVal m5_entry_rule__fresh_tmp_path(HuaVal v_files, HuaVal v_rnd, HuaVal v_fp) {
-    hua_depth_enter("entry._fresh_tmp_path (line 1450)");
+    hua_depth_enter("entry._fresh_tmp_path (line 1456)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_fp);
     hua_adopt(&v_files);
     hua_adopt(&v_rnd);
     hua_adopt(&v_fp);
     {
-        int64_t _rlo_809 = 0LL;
-        int64_t _rhi_809 = 16LL;
-        HuaVal it_809 = hua_nothing();
-        for (int64_t _idx_809 = _rlo_809; _idx_809 < _rhi_809; _idx_809++) {
-            HuaVal v__ = hua_int(_idx_809);
-            size_t _tm_s_804 = hua_temp_mark();
+        int64_t _rlo_813 = 0LL;
+        int64_t _rhi_813 = 16LL;
+        HuaVal it_813 = hua_nothing();
+        for (int64_t _idx_813 = _rlo_813; _idx_813 < _rhi_813; _idx_813++) {
+            HuaVal v__ = hua_int(_idx_813);
+            size_t _tm_s_808 = hua_temp_mark();
             int64_t r_a = huaT_i(hua_int(hua_rand_int(v_rnd, (huaT_int(100000LL)).as.i, (huaT_int(999999LL)).as.i)));
-            hua_temp_sweep(_tm_s_804);
-            size_t _tm_s_805 = hua_temp_mark();
+            hua_temp_sweep(_tm_s_808);
+            size_t _tm_s_809 = hua_temp_mark();
             int64_t r_b = huaT_i(hua_int(hua_rand_int(v_rnd, (huaT_int(100000LL)).as.i, (huaT_int(999999LL)).as.i)));
-            hua_temp_sweep(_tm_s_805);
-            size_t _tm_s_806 = hua_temp_mark();
+            hua_temp_sweep(_tm_s_809);
+            size_t _tm_s_810 = hua_temp_mark();
             HuaVal v_cand = hua_own(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_to_text(v_fp), hua_text(".hua_")), hua_to_text(huaT_int(r_a))), hua_text("_")), hua_to_text(huaT_int(r_b))), hua_text(".tmp")));
-            hua_temp_sweep(_tm_s_806);
-            size_t _tm_c_808_0 = hua_temp_mark();
-            bool _c_808_0 = ((!huaT_b(hua_cap_exists(v_files, v_cand))) && huaT_b(hua_is_fail(hua_cap_info(v_files, v_cand))));
-            hua_temp_sweep(_tm_c_808_0);
-            if (_c_808_0) {
+            hua_temp_sweep(_tm_s_810);
+            size_t _tm_c_812_0 = hua_temp_mark();
+            bool _c_812_0 = ((!huaT_b(hua_cap_exists(v_files, v_cand))) && huaT_b(hua_is_fail(hua_cap_info(v_files, v_cand))));
+            hua_temp_sweep(_tm_c_812_0);
+            if (_c_812_0) {
                 {
                     HuaVal _ret = hua_own(hua_pass(v_cand));
                     hua_drop(v_cand);
                     hua_drop(v__);
-                    hua_drop(it_809);
+                    hua_drop(it_813);
                     hua_drop(v_fp);
                     hua_drop(v_rnd);
                     hua_drop(v_files);
@@ -78699,7 +78726,7 @@ static HuaVal m5_entry_rule__fresh_tmp_path(HuaVal v_files, HuaVal v_rnd, HuaVal
             hua_drop(v_cand);
             hua_drop(v__);
         }
-        hua_drop(it_809);
+        hua_drop(it_813);
     }
     {
         HuaVal _ret = hua_own(hua_fail(hua_text_cat(hua_text("cannot pick unique temp path beside "), hua_to_text(v_fp))));
@@ -78714,7 +78741,7 @@ static HuaVal m5_entry_rule__fresh_tmp_path(HuaVal v_files, HuaVal v_rnd, HuaVal
 }
 
 static bool m5_entry_ruleT__write_files_atomic(HuaVal v_files, HuaVal v_rnd, HuaVal v_order, HuaVal v_new_srcs, HuaVal v_orig_srcs, HuaVal* _errv) {
-    hua_depth_enter("entry._write_files_atomic (line 1462)");
+    hua_depth_enter("entry._write_files_atomic (line 1468)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_LIST(v_order);
     HUA_WANT_MAP(v_new_srcs);
@@ -78724,25 +78751,25 @@ static bool m5_entry_ruleT__write_files_atomic(HuaVal v_files, HuaVal v_rnd, Hua
     hua_adopt(&v_order);
     hua_adopt(&v_new_srcs);
     hua_adopt(&v_orig_srcs);
-    size_t _tm_s_811 = hua_temp_mark();
+    size_t _tm_s_815 = hua_temp_mark();
     HuaVal v_written = hua_own(hua_list_new());
-    hua_temp_sweep(_tm_s_811);
+    hua_temp_sweep(_tm_s_815);
     {
-        size_t _tm_e_825 = hua_temp_mark();
-        HuaVal _it_raw_825 = v_order;
-        HuaVal it_825 = hua_own((_it_raw_825.tag == HUA_TEXT ? hua_text_chars(_it_raw_825) : (_it_raw_825.tag == HUA_MAP ? hua_map_keys(_it_raw_825) : hua_iter_list(_it_raw_825))));
-        hua_temp_sweep(_tm_e_825);
-        for (int64_t _idx_825 = 0; _idx_825 < hua_list_len(it_825); _idx_825++) {
-            size_t _tm_i_825 = hua_temp_mark();
-            HuaVal v_fp = hua_own(hua_list_at(it_825, _idx_825));
-            hua_temp_sweep(_tm_i_825);
-            size_t _tm_s_812 = hua_temp_mark();
-            HuaVal _try_4294 = m5_entry_rule__fresh_tmp_path(v_files, v_rnd, v_fp);
-            if (_try_4294.tag == HUA_RES && !_try_4294.as.res.ok) {
+        size_t _tm_e_829 = hua_temp_mark();
+        HuaVal _it_raw_829 = v_order;
+        HuaVal it_829 = hua_own((_it_raw_829.tag == HUA_TEXT ? hua_text_chars(_it_raw_829) : (_it_raw_829.tag == HUA_MAP ? hua_map_keys(_it_raw_829) : hua_iter_list(_it_raw_829))));
+        hua_temp_sweep(_tm_e_829);
+        for (int64_t _idx_829 = 0; _idx_829 < hua_list_len(it_829); _idx_829++) {
+            size_t _tm_i_829 = hua_temp_mark();
+            HuaVal v_fp = hua_own(hua_list_at(it_829, _idx_829));
+            hua_temp_sweep(_tm_i_829);
+            size_t _tm_s_816 = hua_temp_mark();
+            HuaVal _try_4323 = m5_entry_rule__fresh_tmp_path(v_files, v_rnd, v_fp);
+            if (_try_4323.tag == HUA_RES && !_try_4323.as.res.ok) {
                 {
-                    HuaVal _rv = hua_own(_try_4294);
+                    HuaVal _rv = hua_own(_try_4323);
                     hua_drop(v_fp);
-                    hua_drop(it_825);
+                    hua_drop(it_829);
                     hua_drop(v_written);
                     hua_drop(v_orig_srcs);
                     hua_drop(v_new_srcs);
@@ -78757,11 +78784,11 @@ static bool m5_entry_ruleT__write_files_atomic(HuaVal v_files, HuaVal v_rnd, Hua
                     return false;
                 }
             }
-            if (_try_4294.tag == HUA_OPT && !_try_4294.as.opt.has) {
+            if (_try_4323.tag == HUA_OPT && !_try_4323.as.opt.has) {
                 {
                     HuaVal _rv = hua_own(hua_absent());
                     hua_drop(v_fp);
-                    hua_drop(it_825);
+                    hua_drop(it_829);
                     hua_drop(v_written);
                     hua_drop(v_orig_srcs);
                     hua_drop(v_new_srcs);
@@ -78776,41 +78803,41 @@ static bool m5_entry_ruleT__write_files_atomic(HuaVal v_files, HuaVal v_rnd, Hua
                     return false;
                 }
             }
-            HuaVal _val_4294 = (_try_4294.tag == HUA_RES ? hua_clone(*_try_4294.as.res.val) : hua_clone(*_try_4294.as.opt.inner));
-            HuaVal v_tmp = hua_own(_val_4294);
-            hua_temp_sweep(_tm_s_812);
+            HuaVal _val_4323 = (_try_4323.tag == HUA_RES ? hua_clone(*_try_4323.as.res.val) : hua_clone(*_try_4323.as.opt.inner));
+            HuaVal v_tmp = hua_own(_val_4323);
+            hua_temp_sweep(_tm_s_816);
             {
-                size_t _tm_h_818 = hua_temp_mark();
-                HuaVal w_818 = hua_own(hua_cap_write(v_files, v_tmp, hua_index_get(v_new_srcs, v_fp)));
-                hua_temp_sweep(_tm_h_818);
-                if (w_818.tag == HUA_RES && !w_818.as.res.ok) {
-                    HuaVal v_e = hua_own(*w_818.as.res.val);
-                    size_t _tm_s_813 = hua_temp_mark();
+                size_t _tm_h_822 = hua_temp_mark();
+                HuaVal w_822 = hua_own(hua_cap_write(v_files, v_tmp, hua_index_get(v_new_srcs, v_fp)));
+                hua_temp_sweep(_tm_h_822);
+                if (w_822.tag == HUA_RES && !w_822.as.res.ok) {
+                    HuaVal v_e = hua_own(*w_822.as.res.val);
+                    size_t _tm_s_817 = hua_temp_mark();
                     (void)(hua_cap_remove(v_files, v_tmp));
-                    hua_temp_sweep(_tm_s_813);
+                    hua_temp_sweep(_tm_s_817);
                     {
-                        size_t _tm_e_815 = hua_temp_mark();
-                        HuaVal _it_raw_815 = v_written;
-                        HuaVal it_815 = hua_own((_it_raw_815.tag == HUA_TEXT ? hua_text_chars(_it_raw_815) : (_it_raw_815.tag == HUA_MAP ? hua_map_keys(_it_raw_815) : hua_iter_list(_it_raw_815))));
-                        hua_temp_sweep(_tm_e_815);
-                        for (int64_t _idx_815 = 0; _idx_815 < hua_list_len(it_815); _idx_815++) {
-                            size_t _tm_i_815 = hua_temp_mark();
-                            HuaVal v_w = hua_own(hua_list_at(it_815, _idx_815));
-                            hua_temp_sweep(_tm_i_815);
-                            size_t _tm_s_814 = hua_temp_mark();
+                        size_t _tm_e_819 = hua_temp_mark();
+                        HuaVal _it_raw_819 = v_written;
+                        HuaVal it_819 = hua_own((_it_raw_819.tag == HUA_TEXT ? hua_text_chars(_it_raw_819) : (_it_raw_819.tag == HUA_MAP ? hua_map_keys(_it_raw_819) : hua_iter_list(_it_raw_819))));
+                        hua_temp_sweep(_tm_e_819);
+                        for (int64_t _idx_819 = 0; _idx_819 < hua_list_len(it_819); _idx_819++) {
+                            size_t _tm_i_819 = hua_temp_mark();
+                            HuaVal v_w = hua_own(hua_list_at(it_819, _idx_819));
+                            hua_temp_sweep(_tm_i_819);
+                            size_t _tm_s_818 = hua_temp_mark();
                             (void)(hua_cap_write(v_files, v_w, hua_index_get(v_orig_srcs, v_w)));
-                            hua_temp_sweep(_tm_s_814);
+                            hua_temp_sweep(_tm_s_818);
                             hua_drop(v_w);
                         }
-                        hua_drop(it_815);
+                        hua_drop(it_819);
                     }
                     {
                         HuaVal _er = hua_own(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("cannot write "), hua_to_text(v_fp)), hua_text(": ")), hua_to_text(v_e)), hua_text("; rolled back all files")));
                         hua_drop(v_e);
-                        hua_drop(w_818);
+                        hua_drop(w_822);
                         hua_drop(v_tmp);
                         hua_drop(v_fp);
-                        hua_drop(it_825);
+                        hua_drop(it_829);
                         hua_drop(v_written);
                         hua_drop(v_orig_srcs);
                         hua_drop(v_new_srcs);
@@ -78823,45 +78850,45 @@ static bool m5_entry_ruleT__write_files_atomic(HuaVal v_files, HuaVal v_rnd, Hua
                         return false;
                     }
                 }
-                else if (w_818.tag == HUA_RES && w_818.as.res.ok) {
-                    size_t _tm_s_817 = hua_temp_mark();
+                else if (w_822.tag == HUA_RES && w_822.as.res.ok) {
+                    size_t _tm_s_821 = hua_temp_mark();
                     (void)(huaT_int(0LL));
-                    hua_temp_sweep(_tm_s_817);
+                    hua_temp_sweep(_tm_s_821);
                 }
-                hua_drop(w_818);
+                hua_drop(w_822);
             }
             {
-                size_t _tm_h_824 = hua_temp_mark();
-                HuaVal w_824 = hua_own(hua_cap_replace(v_files, v_tmp, v_fp));
-                hua_temp_sweep(_tm_h_824);
-                if (w_824.tag == HUA_RES && !w_824.as.res.ok) {
-                    HuaVal v_e = hua_own(*w_824.as.res.val);
-                    size_t _tm_s_819 = hua_temp_mark();
+                size_t _tm_h_828 = hua_temp_mark();
+                HuaVal w_828 = hua_own(hua_cap_replace(v_files, v_tmp, v_fp));
+                hua_temp_sweep(_tm_h_828);
+                if (w_828.tag == HUA_RES && !w_828.as.res.ok) {
+                    HuaVal v_e = hua_own(*w_828.as.res.val);
+                    size_t _tm_s_823 = hua_temp_mark();
                     (void)(hua_cap_remove(v_files, v_tmp));
-                    hua_temp_sweep(_tm_s_819);
+                    hua_temp_sweep(_tm_s_823);
                     {
-                        size_t _tm_e_821 = hua_temp_mark();
-                        HuaVal _it_raw_821 = v_written;
-                        HuaVal it_821 = hua_own((_it_raw_821.tag == HUA_TEXT ? hua_text_chars(_it_raw_821) : (_it_raw_821.tag == HUA_MAP ? hua_map_keys(_it_raw_821) : hua_iter_list(_it_raw_821))));
-                        hua_temp_sweep(_tm_e_821);
-                        for (int64_t _idx_821 = 0; _idx_821 < hua_list_len(it_821); _idx_821++) {
-                            size_t _tm_i_821 = hua_temp_mark();
-                            HuaVal v_w = hua_own(hua_list_at(it_821, _idx_821));
-                            hua_temp_sweep(_tm_i_821);
-                            size_t _tm_s_820 = hua_temp_mark();
+                        size_t _tm_e_825 = hua_temp_mark();
+                        HuaVal _it_raw_825 = v_written;
+                        HuaVal it_825 = hua_own((_it_raw_825.tag == HUA_TEXT ? hua_text_chars(_it_raw_825) : (_it_raw_825.tag == HUA_MAP ? hua_map_keys(_it_raw_825) : hua_iter_list(_it_raw_825))));
+                        hua_temp_sweep(_tm_e_825);
+                        for (int64_t _idx_825 = 0; _idx_825 < hua_list_len(it_825); _idx_825++) {
+                            size_t _tm_i_825 = hua_temp_mark();
+                            HuaVal v_w = hua_own(hua_list_at(it_825, _idx_825));
+                            hua_temp_sweep(_tm_i_825);
+                            size_t _tm_s_824 = hua_temp_mark();
                             (void)(hua_cap_write(v_files, v_w, hua_index_get(v_orig_srcs, v_w)));
-                            hua_temp_sweep(_tm_s_820);
+                            hua_temp_sweep(_tm_s_824);
                             hua_drop(v_w);
                         }
-                        hua_drop(it_821);
+                        hua_drop(it_825);
                     }
                     {
                         HuaVal _er = hua_own(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("cannot replace "), hua_to_text(v_fp)), hua_text(": ")), hua_to_text(v_e)), hua_text("; rolled back all files")));
                         hua_drop(v_e);
-                        hua_drop(w_824);
+                        hua_drop(w_828);
                         hua_drop(v_tmp);
                         hua_drop(v_fp);
-                        hua_drop(it_825);
+                        hua_drop(it_829);
                         hua_drop(v_written);
                         hua_drop(v_orig_srcs);
                         hua_drop(v_new_srcs);
@@ -78874,17 +78901,17 @@ static bool m5_entry_ruleT__write_files_atomic(HuaVal v_files, HuaVal v_rnd, Hua
                         return false;
                     }
                 }
-                else if (w_824.tag == HUA_RES && w_824.as.res.ok) {
-                    size_t _tm_s_823 = hua_temp_mark();
+                else if (w_828.tag == HUA_RES && w_828.as.res.ok) {
+                    size_t _tm_s_827 = hua_temp_mark();
                     (void)((hua_pend_push(v_fp), hua_list_add_pend(&v_written)));
-                    hua_temp_sweep(_tm_s_823);
+                    hua_temp_sweep(_tm_s_827);
                 }
-                hua_drop(w_824);
+                hua_drop(w_828);
             }
             hua_drop(v_tmp);
             hua_drop(v_fp);
         }
-        hua_drop(it_825);
+        hua_drop(it_829);
     }
     {
         HuaVal _rv = hua_own(hua_pass(hua_nothing()));
@@ -78915,25 +78942,25 @@ static HuaVal m5_entry_rule__write_files_atomic(HuaVal v_files, HuaVal v_rnd, Hu
 }
 
 static HuaVal m5_entry_rule__err_mod_prefix(HuaVal v_err) {
-    hua_depth_enter("entry._err_mod_prefix (line 1488)");
+    hua_depth_enter("entry._err_mod_prefix (line 1494)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_err);
     hua_adopt(&v_err);
-    size_t _tm_s_827 = hua_temp_mark();
+    size_t _tm_s_831 = hua_temp_mark();
     HuaVal v_ci = hua_own(hua_any_index_of(v_err, hua_text_lit(": line ")));
-    hua_temp_sweep(_tm_s_827);
+    hua_temp_sweep(_tm_s_831);
     {
-        size_t _tm_h_831 = hua_temp_mark();
-        HuaVal w_831 = hua_own(v_ci);
-        hua_temp_sweep(_tm_h_831);
-        if (w_831.tag == HUA_OPT && w_831.as.opt.has) {
-            int64_t r_pos = huaT_i(*w_831.as.opt.inner);
-            bool _c_829_0 = (r_pos > 0LL);
-            if (_c_829_0) {
+        size_t _tm_h_835 = hua_temp_mark();
+        HuaVal w_835 = hua_own(v_ci);
+        hua_temp_sweep(_tm_h_835);
+        if (w_835.tag == HUA_OPT && w_835.as.opt.has) {
+            int64_t r_pos = huaT_i(*w_835.as.opt.inner);
+            bool _c_833_0 = (r_pos > 0LL);
+            if (_c_833_0) {
                 {
                     HuaVal _ret = hua_own(hua_text_trim(hua_slice_get(v_err, (huaT_int(0LL)).as.i, (huaT_int(r_pos)).as.i, true)));
                     HUA_WANT_TEXT(_ret);
-                    hua_drop(w_831);
+                    hua_drop(w_835);
                     hua_drop(v_ci);
                     hua_drop(v_err);
                     hua_temp_sweep(_tm_fn);
@@ -78942,12 +78969,12 @@ static HuaVal m5_entry_rule__err_mod_prefix(HuaVal v_err) {
                 }
             }
         }
-        else if (w_831.tag == HUA_OPT && !w_831.as.opt.has) {
-            size_t _tm_s_830 = hua_temp_mark();
+        else if (w_835.tag == HUA_OPT && !w_835.as.opt.has) {
+            size_t _tm_s_834 = hua_temp_mark();
             (void)(huaT_int(0LL));
-            hua_temp_sweep(_tm_s_830);
+            hua_temp_sweep(_tm_s_834);
         }
-        hua_drop(w_831);
+        hua_drop(w_835);
     }
     {
         HuaVal _ret = hua_own(hua_text_lit(""));
@@ -78962,7 +78989,7 @@ static HuaVal m5_entry_rule__err_mod_prefix(HuaVal v_err) {
 }
 
 static HuaVal m5_entry_rule__print_patch_errors_multi(HuaVal v_errs, HuaVal v_src_by_mod, HuaVal v_fallback_src, HuaVal v_out) {
-    hua_depth_enter("entry._print_patch_errors_multi (line 1500)");
+    hua_depth_enter("entry._print_patch_errors_multi (line 1506)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_LIST(v_errs);
     HUA_WANT_MAP(v_src_by_mod);
@@ -78972,53 +78999,53 @@ static HuaVal m5_entry_rule__print_patch_errors_multi(HuaVal v_errs, HuaVal v_sr
     hua_adopt(&v_fallback_src);
     hua_adopt(&v_out);
     {
-        size_t _tm_e_845 = hua_temp_mark();
-        HuaVal _it_raw_845 = v_errs;
-        HuaVal it_845 = hua_own((_it_raw_845.tag == HUA_TEXT ? hua_text_chars(_it_raw_845) : (_it_raw_845.tag == HUA_MAP ? hua_map_keys(_it_raw_845) : hua_iter_list(_it_raw_845))));
-        hua_temp_sweep(_tm_e_845);
-        for (int64_t _idx_845 = 0; _idx_845 < hua_list_len(it_845); _idx_845++) {
-            size_t _tm_i_845 = hua_temp_mark();
-            HuaVal v_err = hua_own(hua_list_at(it_845, _idx_845));
-            hua_temp_sweep(_tm_i_845);
-            size_t _tm_s_833 = hua_temp_mark();
+        size_t _tm_e_849 = hua_temp_mark();
+        HuaVal _it_raw_849 = v_errs;
+        HuaVal it_849 = hua_own((_it_raw_849.tag == HUA_TEXT ? hua_text_chars(_it_raw_849) : (_it_raw_849.tag == HUA_MAP ? hua_map_keys(_it_raw_849) : hua_iter_list(_it_raw_849))));
+        hua_temp_sweep(_tm_e_849);
+        for (int64_t _idx_849 = 0; _idx_849 < hua_list_len(it_849); _idx_849++) {
+            size_t _tm_i_849 = hua_temp_mark();
+            HuaVal v_err = hua_own(hua_list_at(it_849, _idx_849));
+            hua_temp_sweep(_tm_i_849);
+            size_t _tm_s_837 = hua_temp_mark();
             (void)((hua_cap_warn(v_out, v_err), hua_nothing()));
-            hua_temp_sweep(_tm_s_833);
-            size_t _tm_s_834 = hua_temp_mark();
-            HuaVal v_mp = hua_own(m5_entry_rule__err_mod_prefix(v_err));
-            hua_temp_sweep(_tm_s_834);
-            size_t _tm_s_835 = hua_temp_mark();
-            HuaVal v_use_src = hua_own(v_fallback_src);
-            hua_temp_sweep(_tm_s_835);
-            size_t _tm_c_837_0 = hua_temp_mark();
-            bool _c_837_0 = (hua_bool(!hua_eq(v_mp, hua_text_lit("")))).as.b;
-            hua_temp_sweep(_tm_c_837_0);
-            if (_c_837_0) {
-                size_t _tm_s_836 = hua_temp_mark();
-                hua_set(&v_use_src, hua_any_or(hua_any_get(v_src_by_mod, v_mp), v_fallback_src));
-                hua_temp_sweep(_tm_s_836);
-            }
+            hua_temp_sweep(_tm_s_837);
             size_t _tm_s_838 = hua_temp_mark();
-            HuaVal v_lines = hua_own(hua_text_lines(v_use_src));
+            HuaVal v_mp = hua_own(m5_entry_rule__err_mod_prefix(v_err));
             hua_temp_sweep(_tm_s_838);
             size_t _tm_s_839 = hua_temp_mark();
-            int64_t r_ln = m5_entry_ruleT__err_line_no(v_err);
+            HuaVal v_use_src = hua_own(v_fallback_src);
             hua_temp_sweep(_tm_s_839);
-            bool _c_841_0 = ((r_ln >= 1LL) && (r_ln <= hua_any_len(v_lines)));
+            size_t _tm_c_841_0 = hua_temp_mark();
+            bool _c_841_0 = (hua_bool(!hua_eq(v_mp, hua_text_lit("")))).as.b;
+            hua_temp_sweep(_tm_c_841_0);
             if (_c_841_0) {
                 size_t _tm_s_840 = hua_temp_mark();
-                (void)((hua_cap_warn(v_out, hua_text_cat(hua_text_cat(hua_text_cat(hua_text("  "), hua_to_text(huaT_int(r_ln))), hua_text(" | ")), hua_to_text(hua_index_get(v_lines, huaT_int(huaT_isub(r_ln, 1LL)))))), hua_nothing()));
+                hua_set(&v_use_src, hua_any_or(hua_any_get(v_src_by_mod, v_mp), v_fallback_src));
                 hua_temp_sweep(_tm_s_840);
             }
             size_t _tm_s_842 = hua_temp_mark();
-            HuaVal v_hint = hua_own(m8_devtools_rule_error_hint(hua_move(&v_err)));
+            HuaVal v_lines = hua_own(hua_text_lines(v_use_src));
             hua_temp_sweep(_tm_s_842);
-            size_t _tm_c_844_0 = hua_temp_mark();
-            bool _c_844_0 = (hua_bool(!hua_eq(v_hint, hua_text_lit("")))).as.b;
-            hua_temp_sweep(_tm_c_844_0);
-            if (_c_844_0) {
-                size_t _tm_s_843 = hua_temp_mark();
+            size_t _tm_s_843 = hua_temp_mark();
+            int64_t r_ln = m5_entry_ruleT__err_line_no(v_err);
+            hua_temp_sweep(_tm_s_843);
+            bool _c_845_0 = ((r_ln >= 1LL) && (r_ln <= hua_any_len(v_lines)));
+            if (_c_845_0) {
+                size_t _tm_s_844 = hua_temp_mark();
+                (void)((hua_cap_warn(v_out, hua_text_cat(hua_text_cat(hua_text_cat(hua_text("  "), hua_to_text(huaT_int(r_ln))), hua_text(" | ")), hua_to_text(hua_index_get(v_lines, huaT_int(huaT_isub(r_ln, 1LL)))))), hua_nothing()));
+                hua_temp_sweep(_tm_s_844);
+            }
+            size_t _tm_s_846 = hua_temp_mark();
+            HuaVal v_hint = hua_own(m8_devtools_rule_error_hint(hua_move(&v_err)));
+            hua_temp_sweep(_tm_s_846);
+            size_t _tm_c_848_0 = hua_temp_mark();
+            bool _c_848_0 = (hua_bool(!hua_eq(v_hint, hua_text_lit("")))).as.b;
+            hua_temp_sweep(_tm_c_848_0);
+            if (_c_848_0) {
+                size_t _tm_s_847 = hua_temp_mark();
                 (void)((hua_cap_warn(v_out, v_hint), hua_nothing()));
-                hua_temp_sweep(_tm_s_843);
+                hua_temp_sweep(_tm_s_847);
             }
             hua_drop(v_hint);
             hua_drop(v_lines);
@@ -79026,7 +79053,7 @@ static HuaVal m5_entry_rule__print_patch_errors_multi(HuaVal v_errs, HuaVal v_sr
             hua_drop(v_mp);
             hua_drop(v_err);
         }
-        hua_drop(it_845);
+        hua_drop(it_849);
     }
     hua_drop(v_out);
     hua_drop(v_fallback_src);
@@ -79038,7 +79065,7 @@ static HuaVal m5_entry_rule__print_patch_errors_multi(HuaVal v_errs, HuaVal v_sr
 }
 
 static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_file, HuaVal v_entry_opt, HuaVal v_root_opt, bool r_allow_fewer, bool r_no_test, bool r_no_fuzz, HuaVal v_stage_c, HuaVal v_stage_manifest, HuaVal v_files, HuaVal v_runner, HuaVal v_rnd, bool r_is_win, HuaVal v_app_dir, HuaVal v_env_root, bool r_typed, HuaVal v_out, HuaVal* _errv) {
-    hua_depth_enter("entry._patch_batch (line 1520)");
+    hua_depth_enter("entry._patch_batch (line 1526)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_plan_path);
     HUA_WANT_TEXT(v_default_file);
@@ -79059,11 +79086,11 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
     hua_adopt(&v_app_dir);
     hua_adopt(&v_env_root);
     hua_adopt(&v_out);
-    size_t _tm_s_846 = hua_temp_mark();
-    HuaVal _try_4465 = hua_or_err(hua_cap_read(v_files, v_plan_path), hua_text_cat(hua_text("cannot read batch plan "), hua_to_text(v_plan_path)));
-    if (_try_4465.tag == HUA_RES && !_try_4465.as.res.ok) {
+    size_t _tm_s_850 = hua_temp_mark();
+    HuaVal _try_4494 = hua_or_err(hua_cap_read(v_files, v_plan_path), hua_text_cat(hua_text("cannot read batch plan "), hua_to_text(v_plan_path)));
+    if (_try_4494.tag == HUA_RES && !_try_4494.as.res.ok) {
         {
-            HuaVal _rv = hua_own(_try_4465);
+            HuaVal _rv = hua_own(_try_4494);
             hua_drop(v_out);
             hua_drop(v_env_root);
             hua_drop(v_app_dir);
@@ -79084,7 +79111,7 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
             return false;
         }
     }
-    if (_try_4465.tag == HUA_OPT && !_try_4465.as.opt.has) {
+    if (_try_4494.tag == HUA_OPT && !_try_4494.as.opt.has) {
         {
             HuaVal _rv = hua_own(hua_absent());
             hua_drop(v_out);
@@ -79107,14 +79134,14 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
             return false;
         }
     }
-    HuaVal _val_4465 = (_try_4465.tag == HUA_RES ? hua_clone(*_try_4465.as.res.val) : hua_clone(*_try_4465.as.opt.inner));
-    HuaVal v_raw = hua_own(_val_4465);
-    hua_temp_sweep(_tm_s_846);
-    size_t _tm_s_847 = hua_temp_mark();
-    HuaVal _try_4471 = m5_entry_rule__load_plan(hua_move(&v_raw), v_plan_path);
-    if (_try_4471.tag == HUA_RES && !_try_4471.as.res.ok) {
+    HuaVal _val_4494 = (_try_4494.tag == HUA_RES ? hua_clone(*_try_4494.as.res.val) : hua_clone(*_try_4494.as.opt.inner));
+    HuaVal v_raw = hua_own(_val_4494);
+    hua_temp_sweep(_tm_s_850);
+    size_t _tm_s_851 = hua_temp_mark();
+    HuaVal _try_4500 = m5_entry_rule__load_plan(hua_move(&v_raw), v_plan_path);
+    if (_try_4500.tag == HUA_RES && !_try_4500.as.res.ok) {
         {
-            HuaVal _rv = hua_own(_try_4471);
+            HuaVal _rv = hua_own(_try_4500);
             hua_drop(v_raw);
             hua_drop(v_out);
             hua_drop(v_env_root);
@@ -79136,7 +79163,7 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
             return false;
         }
     }
-    if (_try_4471.tag == HUA_OPT && !_try_4471.as.opt.has) {
+    if (_try_4500.tag == HUA_OPT && !_try_4500.as.opt.has) {
         {
             HuaVal _rv = hua_own(hua_absent());
             hua_drop(v_raw);
@@ -79160,34 +79187,34 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
             return false;
         }
     }
-    HuaVal _val_4471 = (_try_4471.tag == HUA_RES ? hua_clone(*_try_4471.as.res.val) : hua_clone(*_try_4471.as.opt.inner));
-    HuaVal v_plan = hua_own(_val_4471);
-    hua_temp_sweep(_tm_s_847);
-    size_t _tm_s_848 = hua_temp_mark();
+    HuaVal _val_4500 = (_try_4500.tag == HUA_RES ? hua_clone(*_try_4500.as.res.val) : hua_clone(*_try_4500.as.opt.inner));
+    HuaVal v_plan = hua_own(_val_4500);
+    hua_temp_sweep(_tm_s_851);
+    size_t _tm_s_852 = hua_temp_mark();
     HuaVal v_plan_base = hua_own(hua_path_parent(v_plan_path));
-    hua_temp_sweep(_tm_s_848);
-    size_t _tm_c_851_0 = hua_temp_mark();
-    bool _c_851_0 = (hua_bool(!hua_eq(v_entry_opt, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_851_0);
-    if (_c_851_0) {
-        size_t _tm_s_849 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_852);
+    size_t _tm_c_855_0 = hua_temp_mark();
+    bool _c_855_0 = (hua_bool(!hua_eq(v_entry_opt, hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_855_0);
+    if (_c_855_0) {
+        size_t _tm_s_853 = hua_temp_mark();
         hua_set(&v_plan_base, hua_path_parent(v_entry_opt));
-        hua_temp_sweep(_tm_s_849);
+        hua_temp_sweep(_tm_s_853);
     }
     else {
-        size_t _tm_c_851_1 = hua_temp_mark();
-        bool _c_851_1 = (hua_bool(!hua_eq(v_default_file, hua_text_lit("")))).as.b;
-        hua_temp_sweep(_tm_c_851_1);
-        if (_c_851_1) {
-            size_t _tm_s_850 = hua_temp_mark();
+        size_t _tm_c_855_1 = hua_temp_mark();
+        bool _c_855_1 = (hua_bool(!hua_eq(v_default_file, hua_text_lit("")))).as.b;
+        hua_temp_sweep(_tm_c_855_1);
+        if (_c_855_1) {
+            size_t _tm_s_854 = hua_temp_mark();
             hua_set(&v_plan_base, hua_path_parent(v_default_file));
-            hua_temp_sweep(_tm_s_850);
+            hua_temp_sweep(_tm_s_854);
         }
     }
-    size_t _tm_c_853_0 = hua_temp_mark();
-    bool _c_853_0 = (hua_any_len(hua_field_get(v_plan, "edits")) == 0LL);
-    hua_temp_sweep(_tm_c_853_0);
-    if (_c_853_0) {
+    size_t _tm_c_857_0 = hua_temp_mark();
+    bool _c_857_0 = (hua_any_len(hua_field_get(v_plan, "edits")) == 0LL);
+    hua_temp_sweep(_tm_c_857_0);
+    if (_c_857_0) {
         {
             HuaVal _er = hua_own(hua_text_lit("batch plan has no edits"));
             hua_drop(v_plan_base);
@@ -79211,20 +79238,20 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
             return false;
         }
     }
-    size_t _tm_s_854 = hua_temp_mark();
+    size_t _tm_s_858 = hua_temp_mark();
     HuaVal v_root_canon = hua_own(hua_text_lit(""));
-    hua_temp_sweep(_tm_s_854);
-    size_t _tm_c_858_0 = hua_temp_mark();
-    bool _c_858_0 = (hua_bool(!hua_eq(v_root_opt, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_858_0);
-    if (_c_858_0) {
-        size_t _tm_s_855 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_858);
+    size_t _tm_c_862_0 = hua_temp_mark();
+    bool _c_862_0 = (hua_bool(!hua_eq(v_root_opt, hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_862_0);
+    if (_c_862_0) {
+        size_t _tm_s_859 = hua_temp_mark();
         hua_set(&v_root_canon, m5_entry_ruleT__canon_path(v_root_opt, v_files, r_is_win));
-        hua_temp_sweep(_tm_s_855);
-        size_t _tm_c_857_0 = hua_temp_mark();
-        bool _c_857_0 = (hua_bool(hua_eq(v_root_canon, hua_text_lit("")))).as.b;
-        hua_temp_sweep(_tm_c_857_0);
-        if (_c_857_0) {
+        hua_temp_sweep(_tm_s_859);
+        size_t _tm_c_861_0 = hua_temp_mark();
+        bool _c_861_0 = (hua_bool(hua_eq(v_root_canon, hua_text_lit("")))).as.b;
+        hua_temp_sweep(_tm_c_861_0);
+        if (_c_861_0) {
             {
                 HuaVal _er = hua_own(hua_text_cat(hua_text_cat(hua_text("patch refused: cannot resolve root `"), hua_to_text(v_root_opt)), hua_text("`")));
                 hua_drop(v_root_canon);
@@ -79250,47 +79277,47 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
             }
         }
     }
-    size_t _tm_s_859 = hua_temp_mark();
+    size_t _tm_s_863 = hua_temp_mark();
     HuaVal v_file_order = hua_own(hua_list_new());
-    hua_temp_sweep(_tm_s_859);
-    size_t _tm_s_860 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_863);
+    size_t _tm_s_864 = hua_temp_mark();
     HuaVal v_orig_srcs = hua_own(hua_map_new());
-    hua_temp_sweep(_tm_s_860);
-    size_t _tm_s_861 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_864);
+    size_t _tm_s_865 = hua_temp_mark();
     HuaVal v_cur_srcs = hua_own(hua_map_new());
-    hua_temp_sweep(_tm_s_861);
-    size_t _tm_s_862 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_865);
+    size_t _tm_s_866 = hua_temp_mark();
     HuaVal v_fuzz_rules = hua_own(hua_list_new());
-    hua_temp_sweep(_tm_s_862);
+    hua_temp_sweep(_tm_s_866);
     {
-        size_t _tm_e_879 = hua_temp_mark();
-        HuaVal _it_raw_879 = hua_field_get(v_plan, "edits");
-        HuaVal it_879 = hua_own((_it_raw_879.tag == HUA_TEXT ? hua_text_chars(_it_raw_879) : (_it_raw_879.tag == HUA_MAP ? hua_map_keys(_it_raw_879) : hua_iter_list(_it_raw_879))));
-        hua_temp_sweep(_tm_e_879);
-        for (int64_t _idx_879 = 0; _idx_879 < hua_list_len(it_879); _idx_879++) {
-            size_t _tm_i_879 = hua_temp_mark();
-            HuaVal v_ed = hua_own(hua_list_at(it_879, _idx_879));
-            hua_temp_sweep(_tm_i_879);
-            size_t _tm_s_863 = hua_temp_mark();
+        size_t _tm_e_883 = hua_temp_mark();
+        HuaVal _it_raw_883 = hua_field_get(v_plan, "edits");
+        HuaVal it_883 = hua_own((_it_raw_883.tag == HUA_TEXT ? hua_text_chars(_it_raw_883) : (_it_raw_883.tag == HUA_MAP ? hua_map_keys(_it_raw_883) : hua_iter_list(_it_raw_883))));
+        hua_temp_sweep(_tm_e_883);
+        for (int64_t _idx_883 = 0; _idx_883 < hua_list_len(it_883); _idx_883++) {
+            size_t _tm_i_883 = hua_temp_mark();
+            HuaVal v_ed = hua_own(hua_list_at(it_883, _idx_883));
+            hua_temp_sweep(_tm_i_883);
+            size_t _tm_s_867 = hua_temp_mark();
             HuaVal v_fpath = hua_own(v_default_file);
-            hua_temp_sweep(_tm_s_863);
-            size_t _tm_c_865_0 = hua_temp_mark();
-            bool _c_865_0 = (hua_is_hold(hua_field_get(v_ed, "file"))).as.b;
-            hua_temp_sweep(_tm_c_865_0);
-            if (_c_865_0) {
-                size_t _tm_s_864 = hua_temp_mark();
+            hua_temp_sweep(_tm_s_867);
+            size_t _tm_c_869_0 = hua_temp_mark();
+            bool _c_869_0 = (hua_is_hold(hua_field_get(v_ed, "file"))).as.b;
+            hua_temp_sweep(_tm_c_869_0);
+            if (_c_869_0) {
+                size_t _tm_s_868 = hua_temp_mark();
                 hua_set(&v_fpath, m5_entry_rule__resolve_plan_file(v_files, v_plan_base, hua_any_or(hua_field_get(v_ed, "file"), hua_text_lit(""))));
-                hua_temp_sweep(_tm_s_864);
+                hua_temp_sweep(_tm_s_868);
             }
-            size_t _tm_c_867_0 = hua_temp_mark();
-            bool _c_867_0 = (hua_bool(hua_eq(v_fpath, hua_text_lit("")))).as.b;
-            hua_temp_sweep(_tm_c_867_0);
-            if (_c_867_0) {
+            size_t _tm_c_871_0 = hua_temp_mark();
+            bool _c_871_0 = (hua_bool(hua_eq(v_fpath, hua_text_lit("")))).as.b;
+            hua_temp_sweep(_tm_c_871_0);
+            if (_c_871_0) {
                 {
                     HuaVal _er = hua_own(hua_text_lit("batch edit missing `file` (and no default file given)"));
                     hua_drop(v_fpath);
                     hua_drop(v_ed);
-                    hua_drop(it_879);
+                    hua_drop(it_883);
                     hua_drop(v_fuzz_rules);
                     hua_drop(v_cur_srcs);
                     hua_drop(v_orig_srcs);
@@ -79317,15 +79344,15 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
                     return false;
                 }
             }
-            size_t _tm_c_869_0 = hua_temp_mark();
-            bool _c_869_0 = (huaT_b(hua_bool(!hua_eq(v_root_canon, hua_text_lit("")))) && (!m5_entry_ruleT__path_within_root(v_fpath, v_root_canon, v_files, r_is_win)));
-            hua_temp_sweep(_tm_c_869_0);
-            if (_c_869_0) {
+            size_t _tm_c_873_0 = hua_temp_mark();
+            bool _c_873_0 = (huaT_b(hua_bool(!hua_eq(v_root_canon, hua_text_lit("")))) && (!m5_entry_ruleT__path_within_root(v_fpath, v_root_canon, v_files, r_is_win)));
+            hua_temp_sweep(_tm_c_873_0);
+            if (_c_873_0) {
                 {
                     HuaVal _er = hua_own(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("patch refused: `"), hua_to_text(v_fpath)), hua_text("` is outside allowed root `")), hua_to_text(v_root_opt)), hua_text("`")));
                     hua_drop(v_fpath);
                     hua_drop(v_ed);
-                    hua_drop(it_879);
+                    hua_drop(it_883);
                     hua_drop(v_fuzz_rules);
                     hua_drop(v_cur_srcs);
                     hua_drop(v_orig_srcs);
@@ -79352,18 +79379,18 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
                     return false;
                 }
             }
-            size_t _tm_c_874_0 = hua_temp_mark();
-            bool _c_874_0 = (!huaT_b(hua_bool(hua_any_contains(v_cur_srcs, v_fpath))));
-            hua_temp_sweep(_tm_c_874_0);
-            if (_c_874_0) {
-                size_t _tm_s_870 = hua_temp_mark();
-                HuaVal _try_4589 = hua_or_err(hua_cap_read(v_files, v_fpath), hua_text_cat(hua_text("cannot read "), hua_to_text(v_fpath)));
-                if (_try_4589.tag == HUA_RES && !_try_4589.as.res.ok) {
+            size_t _tm_c_878_0 = hua_temp_mark();
+            bool _c_878_0 = (!huaT_b(hua_bool(hua_any_contains(v_cur_srcs, v_fpath))));
+            hua_temp_sweep(_tm_c_878_0);
+            if (_c_878_0) {
+                size_t _tm_s_874 = hua_temp_mark();
+                HuaVal _try_4618 = hua_or_err(hua_cap_read(v_files, v_fpath), hua_text_cat(hua_text("cannot read "), hua_to_text(v_fpath)));
+                if (_try_4618.tag == HUA_RES && !_try_4618.as.res.ok) {
                     {
-                        HuaVal _rv = hua_own(_try_4589);
+                        HuaVal _rv = hua_own(_try_4618);
                         hua_drop(v_fpath);
                         hua_drop(v_ed);
-                        hua_drop(it_879);
+                        hua_drop(it_883);
                         hua_drop(v_fuzz_rules);
                         hua_drop(v_cur_srcs);
                         hua_drop(v_orig_srcs);
@@ -79392,12 +79419,12 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
                         return false;
                     }
                 }
-                if (_try_4589.tag == HUA_OPT && !_try_4589.as.opt.has) {
+                if (_try_4618.tag == HUA_OPT && !_try_4618.as.opt.has) {
                     {
                         HuaVal _rv = hua_own(hua_absent());
                         hua_drop(v_fpath);
                         hua_drop(v_ed);
-                        hua_drop(it_879);
+                        hua_drop(it_883);
                         hua_drop(v_fuzz_rules);
                         hua_drop(v_cur_srcs);
                         hua_drop(v_orig_srcs);
@@ -79426,33 +79453,33 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
                         return false;
                     }
                 }
-                HuaVal _val_4589 = (_try_4589.tag == HUA_RES ? hua_clone(*_try_4589.as.res.val) : hua_clone(*_try_4589.as.opt.inner));
-                HuaVal v_orig = hua_own(_val_4589);
-                hua_temp_sweep(_tm_s_870);
-                size_t _tm_s_871 = hua_temp_mark();
+                HuaVal _val_4618 = (_try_4618.tag == HUA_RES ? hua_clone(*_try_4618.as.res.val) : hua_clone(*_try_4618.as.opt.inner));
+                HuaVal v_orig = hua_own(_val_4618);
+                hua_temp_sweep(_tm_s_874);
+                size_t _tm_s_875 = hua_temp_mark();
                 { HuaVal _rv = hua_clone(v_orig); hua_index_set_ptr(&v_orig_srcs, v_fpath, _rv); }
-                hua_temp_sweep(_tm_s_871);
-                size_t _tm_s_872 = hua_temp_mark();
+                hua_temp_sweep(_tm_s_875);
+                size_t _tm_s_876 = hua_temp_mark();
                 { HuaVal _rv = hua_clone(v_orig); hua_index_set_ptr(&v_cur_srcs, v_fpath, _rv); }
-                hua_temp_sweep(_tm_s_872);
-                size_t _tm_s_873 = hua_temp_mark();
+                hua_temp_sweep(_tm_s_876);
+                size_t _tm_s_877 = hua_temp_mark();
                 (void)((hua_pend_push(v_fpath), hua_list_add_pend(&v_file_order)));
-                hua_temp_sweep(_tm_s_873);
+                hua_temp_sweep(_tm_s_877);
                 hua_drop(v_orig);
             }
-            size_t _tm_s_875 = hua_temp_mark();
-            HuaVal _ord_4607 = hua_clone(hua_index_get(v_cur_srcs, v_fpath));
-            HuaVal _ord_4609 = hua_clone(hua_field_get(v_ed, "target"));
-            HuaVal _ord_4614 = hua_clone(hua_any_or(hua_field_get(v_ed, "body"), hua_text_lit("")));
-            bool _ordr_4619 = (hua_or_test(hua_field_get(v_ed, "add")) ? huaT_b(hua_or_val()) : false);
-            bool _ordr_4620 = r_allow_fewer;
-            HuaVal _try_4627 = m8_devtools_ruleT_patch_source_ex(_ord_4607, _ord_4609, _ord_4614, _ordr_4619, _ordr_4620, (hua_or_test(hua_field_get(v_ed, "remove")) ? huaT_b(hua_or_val()) : false));
-            if (_try_4627.tag == HUA_RES && !_try_4627.as.res.ok) {
+            size_t _tm_s_879 = hua_temp_mark();
+            HuaVal _ord_4636 = hua_clone(hua_index_get(v_cur_srcs, v_fpath));
+            HuaVal _ord_4638 = hua_clone(hua_field_get(v_ed, "target"));
+            HuaVal _ord_4643 = hua_clone(hua_any_or(hua_field_get(v_ed, "body"), hua_text_lit("")));
+            bool _ordr_4648 = (hua_or_test(hua_field_get(v_ed, "add")) ? huaT_b(hua_or_val()) : false);
+            bool _ordr_4649 = r_allow_fewer;
+            HuaVal _try_4656 = m8_devtools_ruleT_patch_source_ex(_ord_4636, _ord_4638, _ord_4643, _ordr_4648, _ordr_4649, (hua_or_test(hua_field_get(v_ed, "remove")) ? huaT_b(hua_or_val()) : false));
+            if (_try_4656.tag == HUA_RES && !_try_4656.as.res.ok) {
                 {
-                    HuaVal _rv = hua_own(_try_4627);
+                    HuaVal _rv = hua_own(_try_4656);
                     hua_drop(v_fpath);
                     hua_drop(v_ed);
-                    hua_drop(it_879);
+                    hua_drop(it_883);
                     hua_drop(v_fuzz_rules);
                     hua_drop(v_cur_srcs);
                     hua_drop(v_orig_srcs);
@@ -79481,12 +79508,12 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
                     return false;
                 }
             }
-            if (_try_4627.tag == HUA_OPT && !_try_4627.as.opt.has) {
+            if (_try_4656.tag == HUA_OPT && !_try_4656.as.opt.has) {
                 {
                     HuaVal _rv = hua_own(hua_absent());
                     hua_drop(v_fpath);
                     hua_drop(v_ed);
-                    hua_drop(it_879);
+                    hua_drop(it_883);
                     hua_drop(v_fuzz_rules);
                     hua_drop(v_cur_srcs);
                     hua_drop(v_orig_srcs);
@@ -79515,49 +79542,49 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
                     return false;
                 }
             }
-            HuaVal _val_4627 = (_try_4627.tag == HUA_RES ? hua_clone(*_try_4627.as.res.val) : hua_clone(*_try_4627.as.opt.inner));
-            HuaVal v_pr = hua_own(_val_4627);
-            hua_temp_sweep(_tm_s_875);
-            size_t _tm_s_876 = hua_temp_mark();
+            HuaVal _val_4656 = (_try_4656.tag == HUA_RES ? hua_clone(*_try_4656.as.res.val) : hua_clone(*_try_4656.as.opt.inner));
+            HuaVal v_pr = hua_own(_val_4656);
+            hua_temp_sweep(_tm_s_879);
+            size_t _tm_s_880 = hua_temp_mark();
             { HuaVal _rv = hua_clone(hua_field_get(v_pr, "src")); hua_index_set_ptr(&v_cur_srcs, v_fpath, _rv); }
-            hua_temp_sweep(_tm_s_876);
-            size_t _tm_c_878_0 = hua_temp_mark();
-            bool _c_878_0 = (huaT_b(hua_bool(hua_eq(hua_field_get(v_pr, "kind"), hua_text_lit("rule")))) && (!huaT_b(hua_bool(hua_any_contains(v_fuzz_rules, hua_field_get(v_ed, "target"))))));
-            hua_temp_sweep(_tm_c_878_0);
-            if (_c_878_0) {
-                size_t _tm_s_877 = hua_temp_mark();
+            hua_temp_sweep(_tm_s_880);
+            size_t _tm_c_882_0 = hua_temp_mark();
+            bool _c_882_0 = (huaT_b(hua_bool(hua_eq(hua_field_get(v_pr, "kind"), hua_text_lit("rule")))) && (!huaT_b(hua_bool(hua_any_contains(v_fuzz_rules, hua_field_get(v_ed, "target"))))));
+            hua_temp_sweep(_tm_c_882_0);
+            if (_c_882_0) {
+                size_t _tm_s_881 = hua_temp_mark();
                 (void)((hua_pend_push(hua_field_get(v_ed, "target")), hua_list_add_pend(&v_fuzz_rules)));
-                hua_temp_sweep(_tm_s_877);
+                hua_temp_sweep(_tm_s_881);
             }
             hua_drop(v_pr);
             hua_drop(v_fpath);
             hua_drop(v_ed);
         }
-        hua_drop(it_879);
+        hua_drop(it_883);
     }
-    size_t _tm_s_880 = hua_temp_mark();
+    size_t _tm_s_884 = hua_temp_mark();
     HuaVal v_entry_file = hua_own(v_entry_opt);
-    hua_temp_sweep(_tm_s_880);
-    size_t _tm_c_882_0 = hua_temp_mark();
-    bool _c_882_0 = (hua_bool(hua_eq(v_entry_file, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_882_0);
-    if (_c_882_0) {
-        size_t _tm_s_881 = hua_temp_mark();
-        hua_set(&v_entry_file, v_default_file);
-        hua_temp_sweep(_tm_s_881);
-    }
-    size_t _tm_c_884_0 = hua_temp_mark();
-    bool _c_884_0 = (hua_bool(hua_eq(v_entry_file, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_884_0);
-    if (_c_884_0) {
-        size_t _tm_s_883 = hua_temp_mark();
-        hua_set(&v_entry_file, hua_index_get(v_file_order, huaT_int(0LL)));
-        hua_temp_sweep(_tm_s_883);
-    }
+    hua_temp_sweep(_tm_s_884);
     size_t _tm_c_886_0 = hua_temp_mark();
-    bool _c_886_0 = (huaT_b(hua_bool(!hua_eq(v_root_canon, hua_text_lit("")))) && (!m5_entry_ruleT__path_within_root(v_entry_file, v_root_canon, v_files, r_is_win)));
+    bool _c_886_0 = (hua_bool(hua_eq(v_entry_file, hua_text_lit("")))).as.b;
     hua_temp_sweep(_tm_c_886_0);
     if (_c_886_0) {
+        size_t _tm_s_885 = hua_temp_mark();
+        hua_set(&v_entry_file, v_default_file);
+        hua_temp_sweep(_tm_s_885);
+    }
+    size_t _tm_c_888_0 = hua_temp_mark();
+    bool _c_888_0 = (hua_bool(hua_eq(v_entry_file, hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_888_0);
+    if (_c_888_0) {
+        size_t _tm_s_887 = hua_temp_mark();
+        hua_set(&v_entry_file, hua_index_get(v_file_order, huaT_int(0LL)));
+        hua_temp_sweep(_tm_s_887);
+    }
+    size_t _tm_c_890_0 = hua_temp_mark();
+    bool _c_890_0 = (huaT_b(hua_bool(!hua_eq(v_root_canon, hua_text_lit("")))) && (!m5_entry_ruleT__path_within_root(v_entry_file, v_root_canon, v_files, r_is_win)));
+    hua_temp_sweep(_tm_c_890_0);
+    if (_c_890_0) {
         {
             HuaVal _er = hua_own(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("patch refused: entry `"), hua_to_text(v_entry_file)), hua_text("` is outside allowed root `")), hua_to_text(v_root_opt)), hua_text("`")));
             hua_drop(v_entry_file);
@@ -79587,37 +79614,37 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
             return false;
         }
     }
-    size_t _tm_s_887 = hua_temp_mark();
+    size_t _tm_s_891 = hua_temp_mark();
     HuaVal v_parsed_by_file = hua_own(hua_map_new());
-    hua_temp_sweep(_tm_s_887);
+    hua_temp_sweep(_tm_s_891);
     {
-        size_t _tm_e_894 = hua_temp_mark();
-        HuaVal _it_raw_894 = v_file_order;
-        HuaVal it_894 = hua_own((_it_raw_894.tag == HUA_TEXT ? hua_text_chars(_it_raw_894) : (_it_raw_894.tag == HUA_MAP ? hua_map_keys(_it_raw_894) : hua_iter_list(_it_raw_894))));
-        hua_temp_sweep(_tm_e_894);
-        for (int64_t _idx_894 = 0; _idx_894 < hua_list_len(it_894); _idx_894++) {
-            size_t _tm_i_894 = hua_temp_mark();
-            HuaVal v_fp = hua_own(hua_list_at(it_894, _idx_894));
-            hua_temp_sweep(_tm_i_894);
-            size_t _tm_s_888 = hua_temp_mark();
+        size_t _tm_e_898 = hua_temp_mark();
+        HuaVal _it_raw_898 = v_file_order;
+        HuaVal it_898 = hua_own((_it_raw_898.tag == HUA_TEXT ? hua_text_chars(_it_raw_898) : (_it_raw_898.tag == HUA_MAP ? hua_map_keys(_it_raw_898) : hua_iter_list(_it_raw_898))));
+        hua_temp_sweep(_tm_e_898);
+        for (int64_t _idx_898 = 0; _idx_898 < hua_list_len(it_898); _idx_898++) {
+            size_t _tm_i_898 = hua_temp_mark();
+            HuaVal v_fp = hua_own(hua_list_at(it_898, _idx_898));
+            hua_temp_sweep(_tm_i_898);
+            size_t _tm_s_892 = hua_temp_mark();
             HuaVal v_psrc = hua_own(hua_index_get(v_cur_srcs, v_fp));
-            hua_temp_sweep(_tm_s_888);
-            size_t _tm_s_889 = hua_temp_mark();
+            hua_temp_sweep(_tm_s_892);
+            size_t _tm_s_893 = hua_temp_mark();
             HuaVal v_pp = hua_own(m6_parser_rule_parse(v_psrc));
-            hua_temp_sweep(_tm_s_889);
-            size_t _tm_c_892_0 = hua_temp_mark();
-            bool _c_892_0 = (hua_any_len(hua_field_get(v_pp, "errors")) > 0LL);
-            hua_temp_sweep(_tm_c_892_0);
-            if (_c_892_0) {
-                size_t _tm_s_890 = hua_temp_mark();
+            hua_temp_sweep(_tm_s_893);
+            size_t _tm_c_896_0 = hua_temp_mark();
+            bool _c_896_0 = (hua_any_len(hua_field_get(v_pp, "errors")) > 0LL);
+            hua_temp_sweep(_tm_c_896_0);
+            if (_c_896_0) {
+                size_t _tm_s_894 = hua_temp_mark();
                 (void)(m5_entry_rule__print_patch_errors(hua_field_get(v_pp, "errors"), hua_move(&v_psrc), hua_move(&v_out)));
-                hua_temp_sweep(_tm_s_890);
+                hua_temp_sweep(_tm_s_894);
                 {
                     HuaVal _er = hua_own(hua_text_cat(hua_text_cat(hua_text_cat(hua_to_text(huaT_int(hua_any_len(hua_field_get(v_pp, "errors")))), hua_text(" parse error(s) in ")), hua_to_text(v_fp)), hua_text("; no files changed")));
                     hua_drop(v_pp);
                     hua_drop(v_psrc);
                     hua_drop(v_fp);
-                    hua_drop(it_894);
+                    hua_drop(it_898);
                     hua_drop(v_parsed_by_file);
                     hua_drop(v_entry_file);
                     hua_drop(v_fuzz_rules);
@@ -79646,98 +79673,98 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
                     return false;
                 }
             }
-            size_t _tm_s_893 = hua_temp_mark();
+            size_t _tm_s_897 = hua_temp_mark();
             { HuaVal _rv = hua_clone(v_pp); hua_index_set_ptr(&v_parsed_by_file, v_fp, _rv); }
-            hua_temp_sweep(_tm_s_893);
+            hua_temp_sweep(_tm_s_897);
             hua_drop(v_pp);
             hua_drop(v_psrc);
             hua_drop(v_fp);
         }
-        hua_drop(it_894);
+        hua_drop(it_898);
     }
-    size_t _tm_s_895 = hua_temp_mark();
-    HuaVal v_base_dir = hua_own(hua_path_parent(v_entry_file));
-    hua_temp_sweep(_tm_s_895);
-    size_t _tm_c_897_0 = hua_temp_mark();
-    bool _c_897_0 = (hua_bool(hua_eq(v_base_dir, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_897_0);
-    if (_c_897_0) {
-        size_t _tm_s_896 = hua_temp_mark();
-        hua_set(&v_base_dir, hua_text_lit("."));
-        hua_temp_sweep(_tm_s_896);
-    }
-    size_t _tm_s_898 = hua_temp_mark();
-    HuaVal v_entry_name = hua_own(hua_path_name(v_entry_file));
-    hua_temp_sweep(_tm_s_898);
     size_t _tm_s_899 = hua_temp_mark();
-    HuaVal v_root = hua_own(m5_entry_rule_plugin_root(hua_move(&v_env_root), hua_move(&v_app_dir)));
+    HuaVal v_base_dir = hua_own(hua_path_parent(v_entry_file));
     hua_temp_sweep(_tm_s_899);
-    size_t _tm_s_900 = hua_temp_mark();
-    HuaVal v_base_files = hua_own(hua_cap_read_only(v_files, v_base_dir));
-    hua_temp_sweep(_tm_s_900);
-    size_t _tm_s_901 = hua_temp_mark();
-    HuaVal v_root_files = hua_own(hua_cap_read_only(v_files, v_root));
-    hua_temp_sweep(_tm_s_901);
+    size_t _tm_c_901_0 = hua_temp_mark();
+    bool _c_901_0 = (hua_bool(hua_eq(v_base_dir, hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_901_0);
+    if (_c_901_0) {
+        size_t _tm_s_900 = hua_temp_mark();
+        hua_set(&v_base_dir, hua_text_lit("."));
+        hua_temp_sweep(_tm_s_900);
+    }
     size_t _tm_s_902 = hua_temp_mark();
-    HuaVal v_st = hua_own(m5_entry_ruleT__load_program(v_base_files, v_root_files, hua_move(&v_root), v_base_dir, hua_move(&v_entry_name), v_entry_file, false));
+    HuaVal v_entry_name = hua_own(hua_path_name(v_entry_file));
     hua_temp_sweep(_tm_s_902);
+    size_t _tm_s_903 = hua_temp_mark();
+    HuaVal v_root = hua_own(m5_entry_rule_plugin_root(hua_move(&v_env_root), hua_move(&v_app_dir)));
+    hua_temp_sweep(_tm_s_903);
+    size_t _tm_s_904 = hua_temp_mark();
+    HuaVal v_base_files = hua_own(hua_cap_read_only(v_files, v_base_dir));
+    hua_temp_sweep(_tm_s_904);
+    size_t _tm_s_905 = hua_temp_mark();
+    HuaVal v_root_files = hua_own(hua_cap_read_only(v_files, v_root));
+    hua_temp_sweep(_tm_s_905);
+    size_t _tm_s_906 = hua_temp_mark();
+    HuaVal v_st = hua_own(m5_entry_ruleT__load_program(v_base_files, v_root_files, hua_move(&v_root), v_base_dir, hua_move(&v_entry_name), v_entry_file, false));
+    hua_temp_sweep(_tm_s_906);
     {
-        size_t _tm_e_907 = hua_temp_mark();
-        HuaVal _it_raw_907 = v_file_order;
-        HuaVal it_907 = hua_own((_it_raw_907.tag == HUA_TEXT ? hua_text_chars(_it_raw_907) : (_it_raw_907.tag == HUA_MAP ? hua_map_keys(_it_raw_907) : hua_iter_list(_it_raw_907))));
-        hua_temp_sweep(_tm_e_907);
-        for (int64_t _idx_907 = 0; _idx_907 < hua_list_len(it_907); _idx_907++) {
-            size_t _tm_i_907 = hua_temp_mark();
-            HuaVal v_fp = hua_own(hua_list_at(it_907, _idx_907));
-            hua_temp_sweep(_tm_i_907);
-            size_t _tm_s_903 = hua_temp_mark();
+        size_t _tm_e_911 = hua_temp_mark();
+        HuaVal _it_raw_911 = v_file_order;
+        HuaVal it_911 = hua_own((_it_raw_911.tag == HUA_TEXT ? hua_text_chars(_it_raw_911) : (_it_raw_911.tag == HUA_MAP ? hua_map_keys(_it_raw_911) : hua_iter_list(_it_raw_911))));
+        hua_temp_sweep(_tm_e_911);
+        for (int64_t _idx_911 = 0; _idx_911 < hua_list_len(it_911); _idx_911++) {
+            size_t _tm_i_911 = hua_temp_mark();
+            HuaVal v_fp = hua_own(hua_list_at(it_911, _idx_911));
+            hua_temp_sweep(_tm_i_911);
+            size_t _tm_s_907 = hua_temp_mark();
             HuaVal v_pp = hua_own(hua_index_get(v_parsed_by_file, v_fp));
-            hua_temp_sweep(_tm_s_903);
+            hua_temp_sweep(_tm_s_907);
             {
-                size_t _tm_e_906 = hua_temp_mark();
-                HuaVal _it_raw_906 = hua_field_get(v_pp, "uses");
-                HuaVal it_906 = hua_own((_it_raw_906.tag == HUA_TEXT ? hua_text_chars(_it_raw_906) : (_it_raw_906.tag == HUA_MAP ? hua_map_keys(_it_raw_906) : hua_iter_list(_it_raw_906))));
-                hua_temp_sweep(_tm_e_906);
-                for (int64_t _idx_906 = 0; _idx_906 < hua_list_len(it_906); _idx_906++) {
-                    size_t _tm_i_906 = hua_temp_mark();
-                    HuaVal v_dep = hua_own(hua_list_at(it_906, _idx_906));
-                    hua_temp_sweep(_tm_i_906);
-                    size_t _tm_c_905_0 = hua_temp_mark();
-                    bool _c_905_0 = ((huaT_b(hua_bool(!hua_eq(v_dep, hua_text_lit("entry")))) && (!m7_checker_ruleT_is_std_mod(v_dep))) && (!huaT_b(hua_bool(hua_any_contains(hua_field_get(v_st, "visited"), v_dep)))));
-                    hua_temp_sweep(_tm_c_905_0);
-                    if (_c_905_0) {
-                        size_t _tm_s_904 = hua_temp_mark();
+                size_t _tm_e_910 = hua_temp_mark();
+                HuaVal _it_raw_910 = hua_field_get(v_pp, "uses");
+                HuaVal it_910 = hua_own((_it_raw_910.tag == HUA_TEXT ? hua_text_chars(_it_raw_910) : (_it_raw_910.tag == HUA_MAP ? hua_map_keys(_it_raw_910) : hua_iter_list(_it_raw_910))));
+                hua_temp_sweep(_tm_e_910);
+                for (int64_t _idx_910 = 0; _idx_910 < hua_list_len(it_910); _idx_910++) {
+                    size_t _tm_i_910 = hua_temp_mark();
+                    HuaVal v_dep = hua_own(hua_list_at(it_910, _idx_910));
+                    hua_temp_sweep(_tm_i_910);
+                    size_t _tm_c_909_0 = hua_temp_mark();
+                    bool _c_909_0 = ((huaT_b(hua_bool(!hua_eq(v_dep, hua_text_lit("entry")))) && (!m7_checker_ruleT_is_std_mod(v_dep))) && (!huaT_b(hua_bool(hua_any_contains(hua_field_get(v_st, "visited"), v_dep)))));
+                    hua_temp_sweep(_tm_c_909_0);
+                    if (_c_909_0) {
+                        size_t _tm_s_908 = hua_temp_mark();
                         hua_set(&v_st, m5_entry_rule__resolve_dep(v_base_files, v_root_files, hua_text_lit(""), hua_move(&v_dep), hua_move(&v_st)));
-                        hua_temp_sweep(_tm_s_904);
+                        hua_temp_sweep(_tm_s_908);
                     }
                     hua_drop(v_dep);
                 }
-                hua_drop(it_906);
+                hua_drop(it_910);
             }
             hua_drop(v_pp);
             hua_drop(v_fp);
         }
-        hua_drop(it_907);
+        hua_drop(it_911);
     }
-    size_t _tm_c_911_0 = hua_temp_mark();
-    bool _c_911_0 = (hua_any_len(hua_field_get(hua_field_get(v_st, "bundle"), "errors")) > 0LL);
-    hua_temp_sweep(_tm_c_911_0);
-    if (_c_911_0) {
+    size_t _tm_c_915_0 = hua_temp_mark();
+    bool _c_915_0 = (hua_any_len(hua_field_get(hua_field_get(v_st, "bundle"), "errors")) > 0LL);
+    hua_temp_sweep(_tm_c_915_0);
+    if (_c_915_0) {
         {
-            size_t _tm_e_909 = hua_temp_mark();
-            HuaVal _it_raw_909 = hua_field_get(hua_field_get(v_st, "bundle"), "errors");
-            HuaVal it_909 = hua_own((_it_raw_909.tag == HUA_TEXT ? hua_text_chars(_it_raw_909) : (_it_raw_909.tag == HUA_MAP ? hua_map_keys(_it_raw_909) : hua_iter_list(_it_raw_909))));
-            hua_temp_sweep(_tm_e_909);
-            for (int64_t _idx_909 = 0; _idx_909 < hua_list_len(it_909); _idx_909++) {
-                size_t _tm_i_909 = hua_temp_mark();
-                HuaVal v_le = hua_own(hua_list_at(it_909, _idx_909));
-                hua_temp_sweep(_tm_i_909);
-                size_t _tm_s_908 = hua_temp_mark();
+            size_t _tm_e_913 = hua_temp_mark();
+            HuaVal _it_raw_913 = hua_field_get(hua_field_get(v_st, "bundle"), "errors");
+            HuaVal it_913 = hua_own((_it_raw_913.tag == HUA_TEXT ? hua_text_chars(_it_raw_913) : (_it_raw_913.tag == HUA_MAP ? hua_map_keys(_it_raw_913) : hua_iter_list(_it_raw_913))));
+            hua_temp_sweep(_tm_e_913);
+            for (int64_t _idx_913 = 0; _idx_913 < hua_list_len(it_913); _idx_913++) {
+                size_t _tm_i_913 = hua_temp_mark();
+                HuaVal v_le = hua_own(hua_list_at(it_913, _idx_913));
+                hua_temp_sweep(_tm_i_913);
+                size_t _tm_s_912 = hua_temp_mark();
                 (void)((hua_cap_warn(v_out, v_le), hua_nothing()));
-                hua_temp_sweep(_tm_s_908);
+                hua_temp_sweep(_tm_s_912);
                 hua_drop(v_le);
             }
-            hua_drop(it_909);
+            hua_drop(it_913);
         }
         {
             HuaVal _er = hua_own(hua_text_cat(hua_to_text(huaT_int(hua_any_len(hua_field_get(hua_field_get(v_st, "bundle"), "errors")))), hua_text(" load error(s); no files changed")));
@@ -79775,33 +79802,33 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
             return false;
         }
     }
-    size_t _tm_s_912 = hua_temp_mark();
+    size_t _tm_s_916 = hua_temp_mark();
     HuaVal v_parsed_by_mod = hua_own(hua_map_new());
-    hua_temp_sweep(_tm_s_912);
-    size_t _tm_s_913 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_916);
+    size_t _tm_s_917 = hua_temp_mark();
     HuaVal v_src_by_mod = hua_own(hua_map_new());
-    hua_temp_sweep(_tm_s_913);
+    hua_temp_sweep(_tm_s_917);
     {
-        size_t _tm_e_921 = hua_temp_mark();
-        HuaVal _it_raw_921 = v_file_order;
-        HuaVal it_921 = hua_own((_it_raw_921.tag == HUA_TEXT ? hua_text_chars(_it_raw_921) : (_it_raw_921.tag == HUA_MAP ? hua_map_keys(_it_raw_921) : hua_iter_list(_it_raw_921))));
-        hua_temp_sweep(_tm_e_921);
-        for (int64_t _idx_921 = 0; _idx_921 < hua_list_len(it_921); _idx_921++) {
-            size_t _tm_i_921 = hua_temp_mark();
-            HuaVal v_fp = hua_own(hua_list_at(it_921, _idx_921));
-            hua_temp_sweep(_tm_i_921);
-            size_t _tm_s_914 = hua_temp_mark();
+        size_t _tm_e_925 = hua_temp_mark();
+        HuaVal _it_raw_925 = v_file_order;
+        HuaVal it_925 = hua_own((_it_raw_925.tag == HUA_TEXT ? hua_text_chars(_it_raw_925) : (_it_raw_925.tag == HUA_MAP ? hua_map_keys(_it_raw_925) : hua_iter_list(_it_raw_925))));
+        hua_temp_sweep(_tm_e_925);
+        for (int64_t _idx_925 = 0; _idx_925 < hua_list_len(it_925); _idx_925++) {
+            size_t _tm_i_925 = hua_temp_mark();
+            HuaVal v_fp = hua_own(hua_list_at(it_925, _idx_925));
+            hua_temp_sweep(_tm_i_925);
+            size_t _tm_s_918 = hua_temp_mark();
             HuaVal v_mn = hua_own(m5_entry_ruleT__resolve_target_mod(v_fp, v_entry_file, v_base_dir, hua_field_get(hua_field_get(v_st, "bundle"), "modules"), v_files, r_is_win));
-            hua_temp_sweep(_tm_s_914);
-            size_t _tm_c_916_0 = hua_temp_mark();
-            bool _c_916_0 = (hua_bool(hua_eq(v_mn, hua_text_lit("")))).as.b;
-            hua_temp_sweep(_tm_c_916_0);
-            if (_c_916_0) {
+            hua_temp_sweep(_tm_s_918);
+            size_t _tm_c_920_0 = hua_temp_mark();
+            bool _c_920_0 = (hua_bool(hua_eq(v_mn, hua_text_lit("")))).as.b;
+            hua_temp_sweep(_tm_c_920_0);
+            if (_c_920_0) {
                 {
                     HuaVal _er = hua_own(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("patch refused: `"), hua_to_text(v_fp)), hua_text("` is not a loaded module of `")), hua_to_text(v_entry_file)), hua_text("`; no files changed")));
                     hua_drop(v_mn);
                     hua_drop(v_fp);
-                    hua_drop(it_921);
+                    hua_drop(it_925);
                     hua_drop(v_src_by_mod);
                     hua_drop(v_parsed_by_mod);
                     hua_drop(v_st);
@@ -79838,15 +79865,15 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
                     return false;
                 }
             }
-            size_t _tm_c_918_0 = hua_temp_mark();
-            bool _c_918_0 = (hua_bool(hua_any_contains(v_parsed_by_mod, v_mn))).as.b;
-            hua_temp_sweep(_tm_c_918_0);
-            if (_c_918_0) {
+            size_t _tm_c_922_0 = hua_temp_mark();
+            bool _c_922_0 = (hua_bool(hua_any_contains(v_parsed_by_mod, v_mn))).as.b;
+            hua_temp_sweep(_tm_c_922_0);
+            if (_c_922_0) {
                 {
                     HuaVal _er = hua_own(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("patch refused: duplicate target module `"), hua_to_text(v_mn)), hua_text("` for `")), hua_to_text(v_fp)), hua_text("`; no files changed")));
                     hua_drop(v_mn);
                     hua_drop(v_fp);
-                    hua_drop(it_921);
+                    hua_drop(it_925);
                     hua_drop(v_src_by_mod);
                     hua_drop(v_parsed_by_mod);
                     hua_drop(v_st);
@@ -79883,67 +79910,67 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
                     return false;
                 }
             }
-            size_t _tm_s_919 = hua_temp_mark();
+            size_t _tm_s_923 = hua_temp_mark();
             { HuaVal _rv = hua_clone(hua_index_get(v_parsed_by_file, v_fp)); hua_index_set_ptr(&v_parsed_by_mod, v_mn, _rv); }
-            hua_temp_sweep(_tm_s_919);
-            size_t _tm_s_920 = hua_temp_mark();
+            hua_temp_sweep(_tm_s_923);
+            size_t _tm_s_924 = hua_temp_mark();
             { HuaVal _rv = hua_clone(hua_index_get(v_cur_srcs, v_fp)); hua_index_set_ptr(&v_src_by_mod, v_mn, _rv); }
-            hua_temp_sweep(_tm_s_920);
+            hua_temp_sweep(_tm_s_924);
             hua_drop(v_mn);
             hua_drop(v_fp);
         }
-        hua_drop(it_921);
+        hua_drop(it_925);
     }
-    size_t _tm_s_922 = hua_temp_mark();
+    size_t _tm_s_926 = hua_temp_mark();
     HuaVal v_patched_mods = hua_own(hua_list_new());
-    hua_temp_sweep(_tm_s_922);
+    hua_temp_sweep(_tm_s_926);
     {
-        size_t _tm_e_926 = hua_temp_mark();
-        HuaVal _it_raw_926 = hua_field_get(hua_field_get(v_st, "bundle"), "modules");
-        HuaVal it_926 = hua_own((_it_raw_926.tag == HUA_TEXT ? hua_text_chars(_it_raw_926) : (_it_raw_926.tag == HUA_MAP ? hua_map_keys(_it_raw_926) : hua_iter_list(_it_raw_926))));
-        hua_temp_sweep(_tm_e_926);
-        for (int64_t _idx_926 = 0; _idx_926 < hua_list_len(it_926); _idx_926++) {
-            size_t _tm_i_926 = hua_temp_mark();
-            HuaVal v_lm = hua_own(hua_list_at(it_926, _idx_926));
-            hua_temp_sweep(_tm_i_926);
+        size_t _tm_e_930 = hua_temp_mark();
+        HuaVal _it_raw_930 = hua_field_get(hua_field_get(v_st, "bundle"), "modules");
+        HuaVal it_930 = hua_own((_it_raw_930.tag == HUA_TEXT ? hua_text_chars(_it_raw_930) : (_it_raw_930.tag == HUA_MAP ? hua_map_keys(_it_raw_930) : hua_iter_list(_it_raw_930))));
+        hua_temp_sweep(_tm_e_930);
+        for (int64_t _idx_930 = 0; _idx_930 < hua_list_len(it_930); _idx_930++) {
+            size_t _tm_i_930 = hua_temp_mark();
+            HuaVal v_lm = hua_own(hua_list_at(it_930, _idx_930));
+            hua_temp_sweep(_tm_i_930);
             {
-                size_t _tm_h_925 = hua_temp_mark();
-                HuaVal w_925 = hua_own(hua_any_get(v_parsed_by_mod, hua_field_get(v_lm, "name")));
-                hua_temp_sweep(_tm_h_925);
-                if (w_925.tag == HUA_OPT && w_925.as.opt.has) {
-                    HuaVal v_np = hua_own(*w_925.as.opt.inner);
-                    size_t _tm_s_923 = hua_temp_mark();
+                size_t _tm_h_929 = hua_temp_mark();
+                HuaVal w_929 = hua_own(hua_any_get(v_parsed_by_mod, hua_field_get(v_lm, "name")));
+                hua_temp_sweep(_tm_h_929);
+                if (w_929.tag == HUA_OPT && w_929.as.opt.has) {
+                    HuaVal v_np = hua_own(*w_929.as.opt.inner);
+                    size_t _tm_s_927 = hua_temp_mark();
                     (void)((hua_pend_push(hua_data_of("LoadedModule", 0LL, 3LL, "name", hua_field_get(v_lm, "name"), "prog", v_np, "origin", hua_field_get(v_lm, "origin"))), hua_list_add_pend(&v_patched_mods)));
-                    hua_temp_sweep(_tm_s_923);
+                    hua_temp_sweep(_tm_s_927);
                     hua_drop(v_np);
                 }
-                else if (w_925.tag == HUA_OPT && !w_925.as.opt.has) {
-                    size_t _tm_s_924 = hua_temp_mark();
+                else if (w_929.tag == HUA_OPT && !w_929.as.opt.has) {
+                    size_t _tm_s_928 = hua_temp_mark();
                     (void)((hua_pend_push(v_lm), hua_list_add_pend(&v_patched_mods)));
-                    hua_temp_sweep(_tm_s_924);
+                    hua_temp_sweep(_tm_s_928);
                 }
-                hua_drop(w_925);
+                hua_drop(w_929);
             }
             hua_drop(v_lm);
         }
-        hua_drop(it_926);
+        hua_drop(it_930);
     }
-    size_t _tm_s_927 = hua_temp_mark();
+    size_t _tm_s_931 = hua_temp_mark();
     HuaVal v_patched_bundle = hua_own(hua_data_of("ModuleBundle", 0LL, 2LL, "modules", v_patched_mods, "errors", hua_list_new()));
-    hua_temp_sweep(_tm_s_927);
-    size_t _tm_s_928 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_931);
+    size_t _tm_s_932 = hua_temp_mark();
     HuaVal v_checked = hua_own(m7_checker_rule_check_bundle_mode(hua_move(&v_patched_bundle), hua_text_lit("test")));
-    hua_temp_sweep(_tm_s_928);
-    size_t _tm_c_932_0 = hua_temp_mark();
-    bool _c_932_0 = (hua_any_len(hua_field_get(v_checked, "errors")) > 0LL);
-    hua_temp_sweep(_tm_c_932_0);
-    if (_c_932_0) {
-        size_t _tm_s_929 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_932);
+    size_t _tm_c_936_0 = hua_temp_mark();
+    bool _c_936_0 = (hua_any_len(hua_field_get(v_checked, "errors")) > 0LL);
+    hua_temp_sweep(_tm_c_936_0);
+    if (_c_936_0) {
+        size_t _tm_s_933 = hua_temp_mark();
         HuaVal v_err_src = hua_own((hua_or_test(hua_any_get(v_src_by_mod, hua_text_lit("entry"))) ? hua_or_val() : hua_any_or(hua_any_get(v_cur_srcs, v_entry_file), hua_text_lit(""))));
-        hua_temp_sweep(_tm_s_929);
-        size_t _tm_s_930 = hua_temp_mark();
+        hua_temp_sweep(_tm_s_933);
+        size_t _tm_s_934 = hua_temp_mark();
         (void)(m5_entry_rule__print_patch_errors_multi(hua_field_get(v_checked, "errors"), hua_move(&v_src_by_mod), hua_move(&v_err_src), hua_move(&v_out)));
-        hua_temp_sweep(_tm_s_930);
+        hua_temp_sweep(_tm_s_934);
         {
             HuaVal _er = hua_own(hua_text_cat(hua_to_text(huaT_int(hua_any_len(hua_field_get(v_checked, "errors")))), hua_text(" check error(s); no files changed")));
             hua_drop(v_err_src);
@@ -79986,27 +80013,27 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
             return false;
         }
     }
-    size_t _tm_c_949_0 = hua_temp_mark();
-    bool _c_949_0 = ((huaT_b(hua_bool(!hua_eq(v_stage_c, hua_text_lit("")))) && huaT_b(hua_bool(!hua_eq(v_stage_manifest, hua_text_lit(""))))) && (!r_no_test));
-    hua_temp_sweep(_tm_c_949_0);
-    if (_c_949_0) {
-        size_t _tm_s_933 = hua_temp_mark();
-        HuaVal v_fmode = hua_own(hua_text_lit("test"));
-        hua_temp_sweep(_tm_s_933);
-        bool _c_935_0 = ((hua_any_len(v_fuzz_rules) > 0LL) && (!r_no_fuzz));
-        if (_c_935_0) {
-            size_t _tm_s_934 = hua_temp_mark();
-            hua_set(&v_fmode, hua_text_cat(hua_text("fuzz:"), hua_to_text(hua_list_join(v_fuzz_rules, hua_text_lit(",")))));
-            hua_temp_sweep(_tm_s_934);
-        }
-        size_t _tm_s_936 = hua_temp_mark();
-        HuaVal v_c_src = hua_own(m7_codegen_ruleT_emit_bundle_c(v_checked, hua_move(&v_fmode), r_typed));
-        hua_temp_sweep(_tm_s_936);
+    size_t _tm_c_953_0 = hua_temp_mark();
+    bool _c_953_0 = ((huaT_b(hua_bool(!hua_eq(v_stage_c, hua_text_lit("")))) && huaT_b(hua_bool(!hua_eq(v_stage_manifest, hua_text_lit(""))))) && (!r_no_test));
+    hua_temp_sweep(_tm_c_953_0);
+    if (_c_953_0) {
         size_t _tm_s_937 = hua_temp_mark();
-        HuaVal _try_4972 = hua_or_err(hua_cap_write(v_files, v_stage_c, v_c_src), hua_text_cat(hua_text("cannot write "), hua_to_text(v_stage_c)));
-        if (_try_4972.tag == HUA_RES && !_try_4972.as.res.ok) {
+        HuaVal v_fmode = hua_own(hua_text_lit("test"));
+        hua_temp_sweep(_tm_s_937);
+        bool _c_939_0 = ((hua_any_len(v_fuzz_rules) > 0LL) && (!r_no_fuzz));
+        if (_c_939_0) {
+            size_t _tm_s_938 = hua_temp_mark();
+            hua_set(&v_fmode, hua_text_cat(hua_text("fuzz:"), hua_to_text(hua_list_join(v_fuzz_rules, hua_text_lit(",")))));
+            hua_temp_sweep(_tm_s_938);
+        }
+        size_t _tm_s_940 = hua_temp_mark();
+        HuaVal v_c_src = hua_own(m7_codegen_ruleT_emit_bundle_c(v_checked, hua_move(&v_fmode), r_typed));
+        hua_temp_sweep(_tm_s_940);
+        size_t _tm_s_941 = hua_temp_mark();
+        HuaVal _try_5001 = hua_or_err(hua_cap_write(v_files, v_stage_c, v_c_src), hua_text_cat(hua_text("cannot write "), hua_to_text(v_stage_c)));
+        if (_try_5001.tag == HUA_RES && !_try_5001.as.res.ok) {
             {
-                HuaVal _rv = hua_own(_try_4972);
+                HuaVal _rv = hua_own(_try_5001);
                 hua_drop(v_c_src);
                 hua_drop(v_fmode);
                 hua_drop(v_checked);
@@ -80050,7 +80077,7 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
                 return false;
             }
         }
-        if (_try_4972.tag == HUA_OPT && !_try_4972.as.opt.has) {
+        if (_try_5001.tag == HUA_OPT && !_try_5001.as.opt.has) {
             {
                 HuaVal _rv = hua_own(hua_absent());
                 hua_drop(v_c_src);
@@ -80096,14 +80123,14 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
                 return false;
             }
         }
-        HuaVal _val_4972 = (_try_4972.tag == HUA_RES ? hua_clone(*_try_4972.as.res.val) : hua_clone(*_try_4972.as.opt.inner));
-        (void)(_val_4972);
-        hua_temp_sweep(_tm_s_937);
-        size_t _tm_s_938 = hua_temp_mark();
-        HuaVal _te_4979;
-        if (!m5_entry_ruleT__write_native(v_files, hua_move(&v_checked), hua_move(&v_st), hua_move(&v_stage_c), &_te_4979)) {
+        HuaVal _val_5001 = (_try_5001.tag == HUA_RES ? hua_clone(*_try_5001.as.res.val) : hua_clone(*_try_5001.as.opt.inner));
+        (void)(_val_5001);
+        hua_temp_sweep(_tm_s_941);
+        size_t _tm_s_942 = hua_temp_mark();
+        HuaVal _te_5008;
+        if (!m5_entry_ruleT__write_native(v_files, hua_move(&v_checked), hua_move(&v_st), hua_move(&v_stage_c), &_te_5008)) {
             {
-                HuaVal _er = hua_own(_te_4979);
+                HuaVal _er = hua_own(_te_5008);
                 hua_drop(v_c_src);
                 hua_drop(v_fmode);
                 hua_drop(v_checked);
@@ -80146,33 +80173,33 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
             }
         }
         (void)(hua_nothing());
-        hua_temp_sweep(_tm_s_938);
-        size_t _tm_s_939 = hua_temp_mark();
+        hua_temp_sweep(_tm_s_942);
+        size_t _tm_s_943 = hua_temp_mark();
         HuaVal v_mlines = hua_own(hua_list_new());
-        hua_temp_sweep(_tm_s_939);
-        size_t _tm_s_940 = hua_temp_mark();
+        hua_temp_sweep(_tm_s_943);
+        size_t _tm_s_944 = hua_temp_mark();
         HuaVal v_sdir = hua_own(hua_path_parent(v_stage_manifest));
-        hua_temp_sweep(_tm_s_940);
+        hua_temp_sweep(_tm_s_944);
         {
-            int64_t _rlo_945 = 0LL;
-            int64_t _rhi_945 = hua_any_len(v_file_order);
-            HuaVal it_945 = hua_nothing();
-            for (int64_t _idx_945 = _rlo_945; _idx_945 < _rhi_945; _idx_945++) {
-                int64_t r_fi = _idx_945;
-                size_t _tm_s_941 = hua_temp_mark();
+            int64_t _rlo_949 = 0LL;
+            int64_t _rhi_949 = hua_any_len(v_file_order);
+            HuaVal it_949 = hua_nothing();
+            for (int64_t _idx_949 = _rlo_949; _idx_949 < _rhi_949; _idx_949++) {
+                int64_t r_fi = _idx_949;
+                size_t _tm_s_945 = hua_temp_mark();
                 HuaVal v_fp = hua_own(hua_index_get(v_file_order, huaT_int(r_fi)));
-                hua_temp_sweep(_tm_s_941);
-                size_t _tm_s_942 = hua_temp_mark();
+                hua_temp_sweep(_tm_s_945);
+                size_t _tm_s_946 = hua_temp_mark();
                 HuaVal v_sp = hua_own(hua_path_join(v_sdir, hua_text_cat(hua_text_cat(hua_text("batch_"), hua_to_text(huaT_int(r_fi))), hua_text(".patched.hua"))));
-                hua_temp_sweep(_tm_s_942);
-                size_t _tm_s_943 = hua_temp_mark();
-                HuaVal _try_5015 = hua_or_err(hua_cap_write(v_files, v_sp, hua_index_get(v_cur_srcs, v_fp)), hua_text_cat(hua_text("cannot write "), hua_to_text(v_sp)));
-                if (_try_5015.tag == HUA_RES && !_try_5015.as.res.ok) {
+                hua_temp_sweep(_tm_s_946);
+                size_t _tm_s_947 = hua_temp_mark();
+                HuaVal _try_5044 = hua_or_err(hua_cap_write(v_files, v_sp, hua_index_get(v_cur_srcs, v_fp)), hua_text_cat(hua_text("cannot write "), hua_to_text(v_sp)));
+                if (_try_5044.tag == HUA_RES && !_try_5044.as.res.ok) {
                     {
-                        HuaVal _rv = hua_own(_try_5015);
+                        HuaVal _rv = hua_own(_try_5044);
                         hua_drop(v_sp);
                         hua_drop(v_fp);
-                        hua_drop(it_945);
+                        hua_drop(it_949);
                         hua_drop(v_sdir);
                         hua_drop(v_mlines);
                         hua_drop(v_c_src);
@@ -80218,12 +80245,12 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
                         return false;
                     }
                 }
-                if (_try_5015.tag == HUA_OPT && !_try_5015.as.opt.has) {
+                if (_try_5044.tag == HUA_OPT && !_try_5044.as.opt.has) {
                     {
                         HuaVal _rv = hua_own(hua_absent());
                         hua_drop(v_sp);
                         hua_drop(v_fp);
-                        hua_drop(it_945);
+                        hua_drop(it_949);
                         hua_drop(v_sdir);
                         hua_drop(v_mlines);
                         hua_drop(v_c_src);
@@ -80269,22 +80296,22 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
                         return false;
                     }
                 }
-                HuaVal _val_5015 = (_try_5015.tag == HUA_RES ? hua_clone(*_try_5015.as.res.val) : hua_clone(*_try_5015.as.opt.inner));
-                (void)(_val_5015);
-                hua_temp_sweep(_tm_s_943);
-                size_t _tm_s_944 = hua_temp_mark();
+                HuaVal _val_5044 = (_try_5044.tag == HUA_RES ? hua_clone(*_try_5044.as.res.val) : hua_clone(*_try_5044.as.opt.inner));
+                (void)(_val_5044);
+                hua_temp_sweep(_tm_s_947);
+                size_t _tm_s_948 = hua_temp_mark();
                 (void)((hua_pend_push(hua_text_cat(hua_text_cat(hua_to_text(v_sp), hua_text("\t")), hua_to_text(v_fp))), hua_list_add_pend(&v_mlines)));
-                hua_temp_sweep(_tm_s_944);
+                hua_temp_sweep(_tm_s_948);
                 hua_drop(v_sp);
                 hua_drop(v_fp);
             }
-            hua_drop(it_945);
+            hua_drop(it_949);
         }
-        size_t _tm_s_946 = hua_temp_mark();
-        HuaVal _try_5036 = hua_or_err(hua_cap_write(v_files, v_stage_manifest, hua_text_cat(hua_list_join(v_mlines, hua_text_lit("\n")), hua_text_lit("\n"))), hua_text_cat(hua_text("cannot write "), hua_to_text(v_stage_manifest)));
-        if (_try_5036.tag == HUA_RES && !_try_5036.as.res.ok) {
+        size_t _tm_s_950 = hua_temp_mark();
+        HuaVal _try_5065 = hua_or_err(hua_cap_write(v_files, v_stage_manifest, hua_text_cat(hua_list_join(v_mlines, hua_text_lit("\n")), hua_text_lit("\n"))), hua_text_cat(hua_text("cannot write "), hua_to_text(v_stage_manifest)));
+        if (_try_5065.tag == HUA_RES && !_try_5065.as.res.ok) {
             {
-                HuaVal _rv = hua_own(_try_5036);
+                HuaVal _rv = hua_own(_try_5065);
                 hua_drop(v_sdir);
                 hua_drop(v_mlines);
                 hua_drop(v_c_src);
@@ -80330,7 +80357,7 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
                 return false;
             }
         }
-        if (_try_5036.tag == HUA_OPT && !_try_5036.as.opt.has) {
+        if (_try_5065.tag == HUA_OPT && !_try_5065.as.opt.has) {
             {
                 HuaVal _rv = hua_own(hua_absent());
                 hua_drop(v_sdir);
@@ -80378,12 +80405,12 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
                 return false;
             }
         }
-        HuaVal _val_5036 = (_try_5036.tag == HUA_RES ? hua_clone(*_try_5036.as.res.val) : hua_clone(*_try_5036.as.opt.inner));
-        (void)(_val_5036);
-        hua_temp_sweep(_tm_s_946);
-        size_t _tm_s_947 = hua_temp_mark();
+        HuaVal _val_5065 = (_try_5065.tag == HUA_RES ? hua_clone(*_try_5065.as.res.val) : hua_clone(*_try_5065.as.opt.inner));
+        (void)(_val_5065);
+        hua_temp_sweep(_tm_s_950);
+        size_t _tm_s_951 = hua_temp_mark();
         (void)((hua_cap_print(v_out, hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("STAGED: batch ("), hua_to_text(huaT_int(hua_any_len(hua_field_get(v_plan, "edits"))))), hua_text(" edit(s) across ")), hua_to_text(huaT_int(hua_any_len(v_file_order)))), hua_text(" file(s))"))), hua_nothing()));
-        hua_temp_sweep(_tm_s_947);
+        hua_temp_sweep(_tm_s_951);
         {
             HuaVal _rv = hua_own(hua_pass(hua_nothing()));
             hua_drop(v_sdir);
@@ -80431,11 +80458,11 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
             return false;
         }
     }
-    size_t _tm_s_950 = hua_temp_mark();
-    HuaVal _te_5056;
-    if (!m5_entry_ruleT__write_files_atomic(hua_move(&v_files), hua_move(&v_rnd), v_file_order, hua_move(&v_cur_srcs), hua_move(&v_orig_srcs), &_te_5056)) {
+    size_t _tm_s_954 = hua_temp_mark();
+    HuaVal _te_5085;
+    if (!m5_entry_ruleT__write_files_atomic(hua_move(&v_files), hua_move(&v_rnd), v_file_order, hua_move(&v_cur_srcs), hua_move(&v_orig_srcs), &_te_5085)) {
         {
-            HuaVal _er = hua_own(_te_5056);
+            HuaVal _er = hua_own(_te_5085);
             hua_drop(v_checked);
             hua_drop(v_patched_bundle);
             hua_drop(v_patched_mods);
@@ -80476,7 +80503,7 @@ static bool m5_entry_ruleT__patch_batch(HuaVal v_plan_path, HuaVal v_default_fil
         }
     }
     (void)(hua_nothing());
-    hua_temp_sweep(_tm_s_950);
+    hua_temp_sweep(_tm_s_954);
     {
         HuaVal _rv = hua_own((hua_cap_print(v_out, hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("OK: batch patched "), hua_to_text(huaT_int(hua_any_len(hua_field_get(v_plan, "edits"))))), hua_text(" edit(s) across ")), hua_to_text(huaT_int(hua_any_len(v_file_order)))), hua_text(" file(s)"))), hua_nothing()));
         hua_drop(v_checked);
@@ -80542,7 +80569,7 @@ static HuaVal m5_entry_rule__patch_batch(HuaVal v_plan_path, HuaVal v_default_fi
 }
 
 static HuaVal m5_entry_ruleT__patch_check(HuaVal v_file, HuaVal v_entry_file, HuaVal v_new_prog, HuaVal v_new_src, HuaVal v_files, HuaVal v_app_dir, HuaVal v_env_root, bool r_is_win) {
-    hua_depth_enter("entry._patch_check (line 1671)");
+    hua_depth_enter("entry._patch_check (line 1677)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_file);
     HUA_WANT_TEXT(v_entry_file);
@@ -80555,63 +80582,63 @@ static HuaVal m5_entry_ruleT__patch_check(HuaVal v_file, HuaVal v_entry_file, Hu
     hua_adopt(&v_files);
     hua_adopt(&v_app_dir);
     hua_adopt(&v_env_root);
-    size_t _tm_s_952 = hua_temp_mark();
-    HuaVal v_base_dir = hua_own(hua_path_parent(v_entry_file));
-    hua_temp_sweep(_tm_s_952);
-    size_t _tm_c_954_0 = hua_temp_mark();
-    bool _c_954_0 = (hua_bool(hua_eq(v_base_dir, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_954_0);
-    if (_c_954_0) {
-        size_t _tm_s_953 = hua_temp_mark();
-        hua_set(&v_base_dir, hua_text_lit("."));
-        hua_temp_sweep(_tm_s_953);
-    }
-    size_t _tm_s_955 = hua_temp_mark();
-    HuaVal v_entry_name = hua_own(hua_path_name(v_entry_file));
-    hua_temp_sweep(_tm_s_955);
     size_t _tm_s_956 = hua_temp_mark();
-    HuaVal v_root = hua_own(m5_entry_rule_plugin_root(hua_move(&v_env_root), hua_move(&v_app_dir)));
+    HuaVal v_base_dir = hua_own(hua_path_parent(v_entry_file));
     hua_temp_sweep(_tm_s_956);
-    size_t _tm_s_957 = hua_temp_mark();
-    HuaVal v_base_files = hua_own(hua_cap_read_only(v_files, v_base_dir));
-    hua_temp_sweep(_tm_s_957);
-    size_t _tm_s_958 = hua_temp_mark();
-    HuaVal v_root_files = hua_own(hua_cap_read_only(v_files, v_root));
-    hua_temp_sweep(_tm_s_958);
+    size_t _tm_c_958_0 = hua_temp_mark();
+    bool _c_958_0 = (hua_bool(hua_eq(v_base_dir, hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_958_0);
+    if (_c_958_0) {
+        size_t _tm_s_957 = hua_temp_mark();
+        hua_set(&v_base_dir, hua_text_lit("."));
+        hua_temp_sweep(_tm_s_957);
+    }
     size_t _tm_s_959 = hua_temp_mark();
-    HuaVal v_st = hua_own(m5_entry_ruleT__load_program(v_base_files, v_root_files, hua_move(&v_root), v_base_dir, hua_move(&v_entry_name), v_entry_file, false));
+    HuaVal v_entry_name = hua_own(hua_path_name(v_entry_file));
     hua_temp_sweep(_tm_s_959);
+    size_t _tm_s_960 = hua_temp_mark();
+    HuaVal v_root = hua_own(m5_entry_rule_plugin_root(hua_move(&v_env_root), hua_move(&v_app_dir)));
+    hua_temp_sweep(_tm_s_960);
+    size_t _tm_s_961 = hua_temp_mark();
+    HuaVal v_base_files = hua_own(hua_cap_read_only(v_files, v_base_dir));
+    hua_temp_sweep(_tm_s_961);
+    size_t _tm_s_962 = hua_temp_mark();
+    HuaVal v_root_files = hua_own(hua_cap_read_only(v_files, v_root));
+    hua_temp_sweep(_tm_s_962);
+    size_t _tm_s_963 = hua_temp_mark();
+    HuaVal v_st = hua_own(m5_entry_ruleT__load_program(v_base_files, v_root_files, hua_move(&v_root), v_base_dir, hua_move(&v_entry_name), v_entry_file, false));
+    hua_temp_sweep(_tm_s_963);
     {
-        size_t _tm_e_962 = hua_temp_mark();
-        HuaVal _it_raw_962 = hua_field_get(v_new_prog, "uses");
-        HuaVal it_962 = hua_own((_it_raw_962.tag == HUA_TEXT ? hua_text_chars(_it_raw_962) : (_it_raw_962.tag == HUA_MAP ? hua_map_keys(_it_raw_962) : hua_iter_list(_it_raw_962))));
-        hua_temp_sweep(_tm_e_962);
-        for (int64_t _idx_962 = 0; _idx_962 < hua_list_len(it_962); _idx_962++) {
-            size_t _tm_i_962 = hua_temp_mark();
-            HuaVal v_dep = hua_own(hua_list_at(it_962, _idx_962));
-            hua_temp_sweep(_tm_i_962);
-            size_t _tm_c_961_0 = hua_temp_mark();
-            bool _c_961_0 = ((huaT_b(hua_bool(!hua_eq(v_dep, hua_text_lit("entry")))) && (!m7_checker_ruleT_is_std_mod(v_dep))) && (!huaT_b(hua_bool(hua_any_contains(hua_field_get(v_st, "visited"), v_dep)))));
-            hua_temp_sweep(_tm_c_961_0);
-            if (_c_961_0) {
-                size_t _tm_s_960 = hua_temp_mark();
+        size_t _tm_e_966 = hua_temp_mark();
+        HuaVal _it_raw_966 = hua_field_get(v_new_prog, "uses");
+        HuaVal it_966 = hua_own((_it_raw_966.tag == HUA_TEXT ? hua_text_chars(_it_raw_966) : (_it_raw_966.tag == HUA_MAP ? hua_map_keys(_it_raw_966) : hua_iter_list(_it_raw_966))));
+        hua_temp_sweep(_tm_e_966);
+        for (int64_t _idx_966 = 0; _idx_966 < hua_list_len(it_966); _idx_966++) {
+            size_t _tm_i_966 = hua_temp_mark();
+            HuaVal v_dep = hua_own(hua_list_at(it_966, _idx_966));
+            hua_temp_sweep(_tm_i_966);
+            size_t _tm_c_965_0 = hua_temp_mark();
+            bool _c_965_0 = ((huaT_b(hua_bool(!hua_eq(v_dep, hua_text_lit("entry")))) && (!m7_checker_ruleT_is_std_mod(v_dep))) && (!huaT_b(hua_bool(hua_any_contains(hua_field_get(v_st, "visited"), v_dep)))));
+            hua_temp_sweep(_tm_c_965_0);
+            if (_c_965_0) {
+                size_t _tm_s_964 = hua_temp_mark();
                 hua_set(&v_st, m5_entry_rule__resolve_dep(v_base_files, v_root_files, hua_text_lit(""), hua_move(&v_dep), hua_move(&v_st)));
-                hua_temp_sweep(_tm_s_960);
+                hua_temp_sweep(_tm_s_964);
             }
             hua_drop(v_dep);
         }
-        hua_drop(it_962);
+        hua_drop(it_966);
     }
-    size_t _tm_s_963 = hua_temp_mark();
+    size_t _tm_s_967 = hua_temp_mark();
     HuaVal v_src_by_mod = hua_own(hua_map_new());
-    hua_temp_sweep(_tm_s_963);
-    size_t _tm_s_964 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_967);
+    size_t _tm_s_968 = hua_temp_mark();
     HuaVal v_none = hua_own(hua_data_of("ModuleBundle", 0LL, 2LL, "modules", hua_list_new(), "errors", hua_list_new()));
-    hua_temp_sweep(_tm_s_964);
-    size_t _tm_c_966_0 = hua_temp_mark();
-    bool _c_966_0 = (hua_any_len(hua_field_get(hua_field_get(v_st, "bundle"), "errors")) > 0LL);
-    hua_temp_sweep(_tm_c_966_0);
-    if (_c_966_0) {
+    hua_temp_sweep(_tm_s_968);
+    size_t _tm_c_970_0 = hua_temp_mark();
+    bool _c_970_0 = (hua_any_len(hua_field_get(hua_field_get(v_st, "bundle"), "errors")) > 0LL);
+    hua_temp_sweep(_tm_c_970_0);
+    if (_c_970_0) {
         {
             HuaVal _ret = hua_own(hua_data_of("PatchCheck", 0LL, 6LL, "load_errors", hua_field_get(hua_field_get(v_st, "bundle"), "errors"), "errors", hua_list_new(), "tmod", hua_text_lit(""), "src_by_mod", v_src_by_mod, "st", v_st, "checked", v_none));
             hua_drop(v_none);
@@ -80634,13 +80661,13 @@ static HuaVal m5_entry_ruleT__patch_check(HuaVal v_file, HuaVal v_entry_file, Hu
             return hua_track(_ret);
         }
     }
-    size_t _tm_s_967 = hua_temp_mark();
+    size_t _tm_s_971 = hua_temp_mark();
     HuaVal v_tmod = hua_own(m5_entry_ruleT__resolve_target_mod(hua_move(&v_file), v_entry_file, v_base_dir, hua_field_get(hua_field_get(v_st, "bundle"), "modules"), v_files, r_is_win));
-    hua_temp_sweep(_tm_s_967);
-    size_t _tm_c_969_0 = hua_temp_mark();
-    bool _c_969_0 = (hua_bool(hua_eq(v_tmod, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_969_0);
-    if (_c_969_0) {
+    hua_temp_sweep(_tm_s_971);
+    size_t _tm_c_973_0 = hua_temp_mark();
+    bool _c_973_0 = (hua_bool(hua_eq(v_tmod, hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_973_0);
+    if (_c_973_0) {
         {
             HuaVal _ret = hua_own(hua_data_of("PatchCheck", 0LL, 6LL, "load_errors", hua_list_new(), "errors", hua_list_new(), "tmod", hua_text_lit(""), "src_by_mod", v_src_by_mod, "st", v_st, "checked", v_none));
             hua_drop(v_tmod);
@@ -80664,93 +80691,93 @@ static HuaVal m5_entry_ruleT__patch_check(HuaVal v_file, HuaVal v_entry_file, Hu
             return hua_track(_ret);
         }
     }
-    size_t _tm_s_970 = hua_temp_mark();
+    size_t _tm_s_974 = hua_temp_mark();
     HuaVal v_patched_mods = hua_own(hua_list_new());
-    hua_temp_sweep(_tm_s_970);
-    size_t _tm_s_971 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_974);
+    size_t _tm_s_975 = hua_temp_mark();
     { HuaVal _rv = hua_clone(v_new_src); hua_index_set_ptr(&v_src_by_mod, v_tmod, _rv); }
-    hua_temp_sweep(_tm_s_971);
+    hua_temp_sweep(_tm_s_975);
     {
-        size_t _tm_e_983 = hua_temp_mark();
-        HuaVal _it_raw_983 = hua_field_get(hua_field_get(v_st, "bundle"), "modules");
-        HuaVal it_983 = hua_own((_it_raw_983.tag == HUA_TEXT ? hua_text_chars(_it_raw_983) : (_it_raw_983.tag == HUA_MAP ? hua_map_keys(_it_raw_983) : hua_iter_list(_it_raw_983))));
-        hua_temp_sweep(_tm_e_983);
-        for (int64_t _idx_983 = 0; _idx_983 < hua_list_len(it_983); _idx_983++) {
-            size_t _tm_i_983 = hua_temp_mark();
-            HuaVal v_lm = hua_own(hua_list_at(it_983, _idx_983));
-            hua_temp_sweep(_tm_i_983);
-            size_t _tm_c_982_0 = hua_temp_mark();
-            bool _c_982_0 = (hua_bool(hua_eq(hua_field_get(v_lm, "name"), v_tmod))).as.b;
-            hua_temp_sweep(_tm_c_982_0);
-            if (_c_982_0) {
-                size_t _tm_s_972 = hua_temp_mark();
+        size_t _tm_e_987 = hua_temp_mark();
+        HuaVal _it_raw_987 = hua_field_get(hua_field_get(v_st, "bundle"), "modules");
+        HuaVal it_987 = hua_own((_it_raw_987.tag == HUA_TEXT ? hua_text_chars(_it_raw_987) : (_it_raw_987.tag == HUA_MAP ? hua_map_keys(_it_raw_987) : hua_iter_list(_it_raw_987))));
+        hua_temp_sweep(_tm_e_987);
+        for (int64_t _idx_987 = 0; _idx_987 < hua_list_len(it_987); _idx_987++) {
+            size_t _tm_i_987 = hua_temp_mark();
+            HuaVal v_lm = hua_own(hua_list_at(it_987, _idx_987));
+            hua_temp_sweep(_tm_i_987);
+            size_t _tm_c_986_0 = hua_temp_mark();
+            bool _c_986_0 = (hua_bool(hua_eq(hua_field_get(v_lm, "name"), v_tmod))).as.b;
+            hua_temp_sweep(_tm_c_986_0);
+            if (_c_986_0) {
+                size_t _tm_s_976 = hua_temp_mark();
                 (void)((hua_pend_push(hua_data_of("LoadedModule", 0LL, 3LL, "name", v_tmod, "prog", v_new_prog, "origin", hua_text_lit(""))), hua_list_add_pend(&v_patched_mods)));
-                hua_temp_sweep(_tm_s_972);
+                hua_temp_sweep(_tm_s_976);
             }
             else {
-                size_t _tm_s_973 = hua_temp_mark();
+                size_t _tm_s_977 = hua_temp_mark();
                 (void)((hua_pend_push(v_lm), hua_list_add_pend(&v_patched_mods)));
-                hua_temp_sweep(_tm_s_973);
-                size_t _tm_c_981_0 = hua_temp_mark();
-                bool _c_981_0 = (huaT_b(hua_bool(hua_eq(hua_field_get(v_lm, "origin"), hua_text_lit("")))) && huaT_b(hua_bool(!hua_eq(hua_field_get(v_lm, "name"), hua_text_lit("entry")))));
-                hua_temp_sweep(_tm_c_981_0);
-                if (_c_981_0) {
-                    size_t _tm_s_974 = hua_temp_mark();
+                hua_temp_sweep(_tm_s_977);
+                size_t _tm_c_985_0 = hua_temp_mark();
+                bool _c_985_0 = (huaT_b(hua_bool(hua_eq(hua_field_get(v_lm, "origin"), hua_text_lit("")))) && huaT_b(hua_bool(!hua_eq(hua_field_get(v_lm, "name"), hua_text_lit("entry")))));
+                hua_temp_sweep(_tm_c_985_0);
+                if (_c_985_0) {
+                    size_t _tm_s_978 = hua_temp_mark();
                     HuaVal v_mp = hua_own(hua_path_join(v_base_dir, hua_text_cat(hua_to_text(hua_field_get(v_lm, "name")), hua_text(".hua"))));
-                    hua_temp_sweep(_tm_s_974);
+                    hua_temp_sweep(_tm_s_978);
                     {
-                        size_t _tm_h_977 = hua_temp_mark();
-                        HuaVal w_977 = hua_own(hua_cap_read(v_files, v_mp));
-                        hua_temp_sweep(_tm_h_977);
-                        if (w_977.tag == HUA_RES && w_977.as.res.ok) {
-                            HuaVal v_ms = hua_own(*w_977.as.res.val);
-                            size_t _tm_s_975 = hua_temp_mark();
+                        size_t _tm_h_981 = hua_temp_mark();
+                        HuaVal w_981 = hua_own(hua_cap_read(v_files, v_mp));
+                        hua_temp_sweep(_tm_h_981);
+                        if (w_981.tag == HUA_RES && w_981.as.res.ok) {
+                            HuaVal v_ms = hua_own(*w_981.as.res.val);
+                            size_t _tm_s_979 = hua_temp_mark();
                             { HuaVal _rv = hua_clone(v_ms); hua_index_set_ptr(&v_src_by_mod, hua_field_get(v_lm, "name"), _rv); }
-                            hua_temp_sweep(_tm_s_975);
+                            hua_temp_sweep(_tm_s_979);
                             hua_drop(v_ms);
                         }
-                        else if (w_977.tag == HUA_RES && !w_977.as.res.ok) {
-                            size_t _tm_s_976 = hua_temp_mark();
+                        else if (w_981.tag == HUA_RES && !w_981.as.res.ok) {
+                            size_t _tm_s_980 = hua_temp_mark();
                             (void)(huaT_int(0LL));
-                            hua_temp_sweep(_tm_s_976);
+                            hua_temp_sweep(_tm_s_980);
                         }
-                        hua_drop(w_977);
+                        hua_drop(w_981);
                     }
                     hua_drop(v_mp);
                 }
                 else {
-                    size_t _tm_c_981_1 = hua_temp_mark();
-                    bool _c_981_1 = (huaT_b(hua_bool(hua_eq(hua_field_get(v_lm, "name"), hua_text_lit("entry")))) && huaT_b(hua_bool(!hua_eq(v_tmod, hua_text_lit("entry")))));
-                    hua_temp_sweep(_tm_c_981_1);
-                    if (_c_981_1) {
+                    size_t _tm_c_985_1 = hua_temp_mark();
+                    bool _c_985_1 = (huaT_b(hua_bool(hua_eq(hua_field_get(v_lm, "name"), hua_text_lit("entry")))) && huaT_b(hua_bool(!hua_eq(v_tmod, hua_text_lit("entry")))));
+                    hua_temp_sweep(_tm_c_985_1);
+                    if (_c_985_1) {
                         {
-                            size_t _tm_h_980 = hua_temp_mark();
-                            HuaVal w_980 = hua_own(hua_cap_read(v_files, v_entry_file));
-                            hua_temp_sweep(_tm_h_980);
-                            if (w_980.tag == HUA_RES && w_980.as.res.ok) {
-                                HuaVal v_es = hua_own(*w_980.as.res.val);
-                                size_t _tm_s_978 = hua_temp_mark();
+                            size_t _tm_h_984 = hua_temp_mark();
+                            HuaVal w_984 = hua_own(hua_cap_read(v_files, v_entry_file));
+                            hua_temp_sweep(_tm_h_984);
+                            if (w_984.tag == HUA_RES && w_984.as.res.ok) {
+                                HuaVal v_es = hua_own(*w_984.as.res.val);
+                                size_t _tm_s_982 = hua_temp_mark();
                                 { HuaVal _rv = hua_clone(v_es); hua_index_set_ptr(&v_src_by_mod, hua_text_lit("entry"), _rv); }
-                                hua_temp_sweep(_tm_s_978);
+                                hua_temp_sweep(_tm_s_982);
                                 hua_drop(v_es);
                             }
-                            else if (w_980.tag == HUA_RES && !w_980.as.res.ok) {
-                                size_t _tm_s_979 = hua_temp_mark();
+                            else if (w_984.tag == HUA_RES && !w_984.as.res.ok) {
+                                size_t _tm_s_983 = hua_temp_mark();
                                 (void)(huaT_int(0LL));
-                                hua_temp_sweep(_tm_s_979);
+                                hua_temp_sweep(_tm_s_983);
                             }
-                            hua_drop(w_980);
+                            hua_drop(w_984);
                         }
                     }
                 }
             }
             hua_drop(v_lm);
         }
-        hua_drop(it_983);
+        hua_drop(it_987);
     }
-    size_t _tm_s_984 = hua_temp_mark();
+    size_t _tm_s_988 = hua_temp_mark();
     HuaVal v_checked = hua_own(m7_checker_rule_check_bundle_mode(hua_data_of("ModuleBundle", 0LL, 2LL, "modules", v_patched_mods, "errors", hua_list_new()), hua_text_lit("test")));
-    hua_temp_sweep(_tm_s_984);
+    hua_temp_sweep(_tm_s_988);
     {
         HuaVal _ret = hua_own(hua_data_of("PatchCheck", 0LL, 6LL, "load_errors", hua_list_new(), "errors", hua_field_get(v_checked, "errors"), "tmod", v_tmod, "src_by_mod", v_src_by_mod, "st", v_st, "checked", v_checked));
         hua_drop(v_checked);
@@ -80789,7 +80816,7 @@ static HuaVal m5_entry_rule__patch_check(HuaVal v_file, HuaVal v_entry_file, Hua
 }
 
 static bool m5_entry_ruleT__check_importers(HuaVal v_file, HuaVal v_target, HuaVal v_old_src, HuaVal v_old_prog, HuaVal v_new_prog, HuaVal v_new_src, HuaVal v_files, HuaVal v_app_dir, HuaVal v_env_root, bool r_is_win, HuaVal v_out, HuaVal* _errv) {
-    hua_depth_enter("entry._check_importers (line 1722)");
+    hua_depth_enter("entry._check_importers (line 1728)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_file);
     HUA_WANT_TEXT(v_target);
@@ -80806,17 +80833,17 @@ static bool m5_entry_ruleT__check_importers(HuaVal v_file, HuaVal v_target, HuaV
     hua_adopt(&v_app_dir);
     hua_adopt(&v_env_root);
     hua_adopt(&v_out);
-    size_t _tm_s_986 = hua_temp_mark();
+    size_t _tm_s_990 = hua_temp_mark();
     HuaVal v_pm_try = hua_own(m6_impact_rule_load_project(v_files, v_file, hua_text_lit(""), hua_text_lit("")));
-    hua_temp_sweep(_tm_s_986);
+    hua_temp_sweep(_tm_s_990);
     {
-        size_t _tm_h_1011 = hua_temp_mark();
-        HuaVal w_1011 = hua_own(v_pm_try);
-        hua_temp_sweep(_tm_h_1011);
-        if (w_1011.tag == HUA_RES && !w_1011.as.res.ok) {
+        size_t _tm_h_1015 = hua_temp_mark();
+        HuaVal w_1015 = hua_own(v_pm_try);
+        hua_temp_sweep(_tm_h_1015);
+        if (w_1015.tag == HUA_RES && !w_1015.as.res.ok) {
             {
                 HuaVal _rv = hua_own(hua_pass(hua_nothing()));
-                hua_drop(w_1011);
+                hua_drop(w_1015);
                 hua_drop(v_pm_try);
                 hua_drop(v_out);
                 hua_drop(v_env_root);
@@ -80836,20 +80863,20 @@ static bool m5_entry_ruleT__check_importers(HuaVal v_file, HuaVal v_target, HuaV
                 return false;
             }
         }
-        else if (w_1011.tag == HUA_RES && w_1011.as.res.ok) {
-            HuaVal v_pm = hua_own(*w_1011.as.res.val);
-            size_t _tm_s_988 = hua_temp_mark();
+        else if (w_1015.tag == HUA_RES && w_1015.as.res.ok) {
+            HuaVal v_pm = hua_own(*w_1015.as.res.val);
+            size_t _tm_s_992 = hua_temp_mark();
             HuaVal v_res = hua_own(m6_impact_rule_resolve(v_pm, v_target));
-            hua_temp_sweep(_tm_s_988);
-            size_t _tm_c_990_0 = hua_temp_mark();
-            bool _c_990_0 = (huaT_b(hua_bool(!hua_eq(hua_field_get(v_res, "ambiguous"), hua_text_lit("")))) || (!huaT_b(hua_field_get(v_res, "found"))));
-            hua_temp_sweep(_tm_c_990_0);
-            if (_c_990_0) {
+            hua_temp_sweep(_tm_s_992);
+            size_t _tm_c_994_0 = hua_temp_mark();
+            bool _c_994_0 = (huaT_b(hua_bool(!hua_eq(hua_field_get(v_res, "ambiguous"), hua_text_lit("")))) || (!huaT_b(hua_field_get(v_res, "found"))));
+            hua_temp_sweep(_tm_c_994_0);
+            if (_c_994_0) {
                 {
                     HuaVal _rv = hua_own(hua_pass(hua_nothing()));
                     hua_drop(v_res);
                     hua_drop(v_pm);
-                    hua_drop(w_1011);
+                    hua_drop(w_1015);
                     hua_drop(v_pm_try);
                     hua_drop(v_out);
                     hua_drop(v_env_root);
@@ -80869,87 +80896,87 @@ static bool m5_entry_ruleT__check_importers(HuaVal v_file, HuaVal v_target, HuaV
                     return false;
                 }
             }
-            size_t _tm_s_991 = hua_temp_mark();
+            size_t _tm_s_995 = hua_temp_mark();
             HuaVal v_importers = hua_own(hua_list_new());
-            hua_temp_sweep(_tm_s_991);
+            hua_temp_sweep(_tm_s_995);
             {
-                size_t _tm_e_994 = hua_temp_mark();
-                HuaVal _it_raw_994 = m6_impact_rule_sites_of(v_pm, hua_field_get(v_res, "target"));
-                HuaVal it_994 = hua_own((_it_raw_994.tag == HUA_TEXT ? hua_text_chars(_it_raw_994) : (_it_raw_994.tag == HUA_MAP ? hua_map_keys(_it_raw_994) : hua_iter_list(_it_raw_994))));
-                hua_temp_sweep(_tm_e_994);
-                for (int64_t _idx_994 = 0; _idx_994 < hua_list_len(it_994); _idx_994++) {
-                    size_t _tm_i_994 = hua_temp_mark();
-                    HuaVal v_site = hua_own(hua_list_at(it_994, _idx_994));
-                    hua_temp_sweep(_tm_i_994);
-                    size_t _tm_c_993_0 = hua_temp_mark();
-                    bool _c_993_0 = ((huaT_i(hua_field_get(v_site, "file")) != huaT_i(hua_field_get(hua_field_get(v_res, "target"), "file"))) && (!huaT_b(hua_bool(hua_any_contains(v_importers, hua_field_get(v_site, "file"))))));
-                    hua_temp_sweep(_tm_c_993_0);
-                    if (_c_993_0) {
-                        size_t _tm_s_992 = hua_temp_mark();
+                size_t _tm_e_998 = hua_temp_mark();
+                HuaVal _it_raw_998 = m6_impact_rule_sites_of(v_pm, hua_field_get(v_res, "target"));
+                HuaVal it_998 = hua_own((_it_raw_998.tag == HUA_TEXT ? hua_text_chars(_it_raw_998) : (_it_raw_998.tag == HUA_MAP ? hua_map_keys(_it_raw_998) : hua_iter_list(_it_raw_998))));
+                hua_temp_sweep(_tm_e_998);
+                for (int64_t _idx_998 = 0; _idx_998 < hua_list_len(it_998); _idx_998++) {
+                    size_t _tm_i_998 = hua_temp_mark();
+                    HuaVal v_site = hua_own(hua_list_at(it_998, _idx_998));
+                    hua_temp_sweep(_tm_i_998);
+                    size_t _tm_c_997_0 = hua_temp_mark();
+                    bool _c_997_0 = ((huaT_i(hua_field_get(v_site, "file")) != huaT_i(hua_field_get(hua_field_get(v_res, "target"), "file"))) && (!huaT_b(hua_bool(hua_any_contains(v_importers, hua_field_get(v_site, "file"))))));
+                    hua_temp_sweep(_tm_c_997_0);
+                    if (_c_997_0) {
+                        size_t _tm_s_996 = hua_temp_mark();
                         (void)((hua_pend_push(hua_field_get(v_site, "file")), hua_list_add_pend(&v_importers)));
-                        hua_temp_sweep(_tm_s_992);
+                        hua_temp_sweep(_tm_s_996);
                     }
                     hua_drop(v_site);
                 }
-                hua_drop(it_994);
+                hua_drop(it_998);
             }
-            size_t _tm_s_995 = hua_temp_mark();
+            size_t _tm_s_999 = hua_temp_mark();
             HuaVal v_root = hua_own(hua_path_parent(v_file));
-            hua_temp_sweep(_tm_s_995);
+            hua_temp_sweep(_tm_s_999);
             {
-                size_t _tm_e_1010 = hua_temp_mark();
-                HuaVal _it_raw_1010 = v_importers;
-                HuaVal it_1010 = hua_own((_it_raw_1010.tag == HUA_TEXT ? hua_text_chars(_it_raw_1010) : (_it_raw_1010.tag == HUA_MAP ? hua_map_keys(_it_raw_1010) : hua_iter_list(_it_raw_1010))));
-                hua_temp_sweep(_tm_e_1010);
-                for (int64_t _idx_1010 = 0; _idx_1010 < hua_list_len(it_1010); _idx_1010++) {
-                    int64_t r_fi = huaT_i(hua_list_at(it_1010, _idx_1010));
-                    size_t _tm_s_996 = hua_temp_mark();
+                size_t _tm_e_1014 = hua_temp_mark();
+                HuaVal _it_raw_1014 = v_importers;
+                HuaVal it_1014 = hua_own((_it_raw_1014.tag == HUA_TEXT ? hua_text_chars(_it_raw_1014) : (_it_raw_1014.tag == HUA_MAP ? hua_map_keys(_it_raw_1014) : hua_iter_list(_it_raw_1014))));
+                hua_temp_sweep(_tm_e_1014);
+                for (int64_t _idx_1014 = 0; _idx_1014 < hua_list_len(it_1014); _idx_1014++) {
+                    int64_t r_fi = huaT_i(hua_list_at(it_1014, _idx_1014));
+                    size_t _tm_s_1000 = hua_temp_mark();
                     HuaVal v_ip = hua_own(hua_field_get(hua_index_get(hua_field_get(v_pm, "files"), huaT_int(r_fi)), "rel"));
-                    hua_temp_sweep(_tm_s_996);
-                    size_t _tm_c_998_0 = hua_temp_mark();
-                    bool _c_998_0 = (hua_bool(!hua_eq(v_root, hua_text_lit("")))).as.b;
-                    hua_temp_sweep(_tm_c_998_0);
-                    if (_c_998_0) {
-                        size_t _tm_s_997 = hua_temp_mark();
+                    hua_temp_sweep(_tm_s_1000);
+                    size_t _tm_c_1002_0 = hua_temp_mark();
+                    bool _c_1002_0 = (hua_bool(!hua_eq(v_root, hua_text_lit("")))).as.b;
+                    hua_temp_sweep(_tm_c_1002_0);
+                    if (_c_1002_0) {
+                        size_t _tm_s_1001 = hua_temp_mark();
                         hua_set(&v_ip, hua_path_join(v_root, v_ip));
-                        hua_temp_sweep(_tm_s_997);
+                        hua_temp_sweep(_tm_s_1001);
                     }
-                    size_t _tm_s_999 = hua_temp_mark();
+                    size_t _tm_s_1003 = hua_temp_mark();
                     HuaVal v_after = hua_own(m5_entry_ruleT__patch_check(v_file, v_ip, v_new_prog, v_new_src, v_files, v_app_dir, v_env_root, r_is_win));
-                    hua_temp_sweep(_tm_s_999);
-                    size_t _tm_c_1001_0 = hua_temp_mark();
-                    bool _c_1001_0 = ((huaT_b(hua_bool(hua_eq(hua_field_get(v_after, "tmod"), hua_text_lit("")))) || (hua_any_len(hua_field_get(v_after, "load_errors")) > 0LL)) || (hua_any_len(hua_field_get(v_after, "errors")) == 0LL));
-                    hua_temp_sweep(_tm_c_1001_0);
-                    if (_c_1001_0) {
+                    hua_temp_sweep(_tm_s_1003);
+                    size_t _tm_c_1005_0 = hua_temp_mark();
+                    bool _c_1005_0 = ((huaT_b(hua_bool(hua_eq(hua_field_get(v_after, "tmod"), hua_text_lit("")))) || (hua_any_len(hua_field_get(v_after, "load_errors")) > 0LL)) || (hua_any_len(hua_field_get(v_after, "errors")) == 0LL));
+                    hua_temp_sweep(_tm_c_1005_0);
+                    if (_c_1005_0) {
                         hua_drop(v_after);
                         hua_drop(v_ip);
                         continue;
                     }
-                    size_t _tm_s_1002 = hua_temp_mark();
+                    size_t _tm_s_1006 = hua_temp_mark();
                     HuaVal v_before = hua_own(m5_entry_ruleT__patch_check(v_file, v_ip, v_old_prog, v_old_src, v_files, v_app_dir, v_env_root, r_is_win));
-                    hua_temp_sweep(_tm_s_1002);
-                    size_t _tm_c_1004_0 = hua_temp_mark();
-                    bool _c_1004_0 = ((huaT_b(hua_bool(hua_eq(hua_field_get(v_before, "tmod"), hua_text_lit("")))) || (hua_any_len(hua_field_get(v_before, "load_errors")) > 0LL)) || (hua_any_len(hua_field_get(v_before, "errors")) > 0LL));
-                    hua_temp_sweep(_tm_c_1004_0);
-                    if (_c_1004_0) {
+                    hua_temp_sweep(_tm_s_1006);
+                    size_t _tm_c_1008_0 = hua_temp_mark();
+                    bool _c_1008_0 = ((huaT_b(hua_bool(hua_eq(hua_field_get(v_before, "tmod"), hua_text_lit("")))) || (hua_any_len(hua_field_get(v_before, "load_errors")) > 0LL)) || (hua_any_len(hua_field_get(v_before, "errors")) > 0LL));
+                    hua_temp_sweep(_tm_c_1008_0);
+                    if (_c_1008_0) {
                         hua_drop(v_before);
                         hua_drop(v_after);
                         hua_drop(v_ip);
                         continue;
                     }
-                    size_t _tm_s_1005 = hua_temp_mark();
+                    size_t _tm_s_1009 = hua_temp_mark();
                     (void)(m5_entry_rule__print_patch_errors_multi(hua_field_get(v_after, "errors"), hua_take_field_arg(&v_after, "src_by_mod"), hua_move(&v_new_src), hua_move(&v_out)));
-                    hua_temp_sweep(_tm_s_1005);
-                    size_t _tm_s_1006 = hua_temp_mark();
+                    hua_temp_sweep(_tm_s_1009);
+                    size_t _tm_s_1010 = hua_temp_mark();
                     HuaVal v_first = hua_own(hua_index_get(hua_field_get(v_after, "errors"), huaT_int(0LL)));
-                    hua_temp_sweep(_tm_s_1006);
-                    size_t _tm_c_1008_0 = hua_temp_mark();
-                    bool _c_1008_0 = (hua_bool(hua_text_starts_with(v_first, hua_text_lit("entry: line ")))).as.b;
-                    hua_temp_sweep(_tm_c_1008_0);
-                    if (_c_1008_0) {
-                        size_t _tm_s_1007 = hua_temp_mark();
+                    hua_temp_sweep(_tm_s_1010);
+                    size_t _tm_c_1012_0 = hua_temp_mark();
+                    bool _c_1012_0 = (hua_bool(hua_text_starts_with(v_first, hua_text_lit("entry: line ")))).as.b;
+                    hua_temp_sweep(_tm_c_1012_0);
+                    if (_c_1012_0) {
+                        size_t _tm_s_1011 = hua_temp_mark();
                         hua_set(&v_first, hua_text_cat(v_ip, hua_slice_get(v_first, (huaT_int(5LL)).as.i, 0LL, false)));
-                        hua_temp_sweep(_tm_s_1007);
+                        hua_temp_sweep(_tm_s_1011);
                     }
                     {
                         HuaVal _er = hua_own(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("patch refused: `"), hua_to_text(v_ip)), hua_text("` uses `")), hua_to_text(v_target)), hua_text("` and would no longer check (")), hua_to_text(v_first)), hua_text("); change both files together with `hua patch --batch` (or pass `--entry <app.hua>` to check against the whole program); ")), hua_to_text(v_file)), hua_text(" untouched")));
@@ -80957,12 +80984,12 @@ static bool m5_entry_ruleT__check_importers(HuaVal v_file, HuaVal v_target, HuaV
                         hua_drop(v_before);
                         hua_drop(v_after);
                         hua_drop(v_ip);
-                        hua_drop(it_1010);
+                        hua_drop(it_1014);
                         hua_drop(v_root);
                         hua_drop(v_importers);
                         hua_drop(v_res);
                         hua_drop(v_pm);
-                        hua_drop(w_1011);
+                        hua_drop(w_1015);
                         hua_drop(v_pm_try);
                         hua_drop(v_out);
                         hua_drop(v_env_root);
@@ -80980,14 +81007,14 @@ static bool m5_entry_ruleT__check_importers(HuaVal v_file, HuaVal v_target, HuaV
                         return false;
                     }
                 }
-                hua_drop(it_1010);
+                hua_drop(it_1014);
             }
             hua_drop(v_root);
             hua_drop(v_importers);
             hua_drop(v_res);
             hua_drop(v_pm);
         }
-        hua_drop(w_1011);
+        hua_drop(w_1015);
     }
     {
         HuaVal _rv = hua_own(hua_pass(hua_nothing()));
@@ -81026,7 +81053,7 @@ static HuaVal m5_entry_rule__check_importers(HuaVal v_file, HuaVal v_target, Hua
 }
 
 static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_files, HuaVal v_runner, HuaVal v_rnd, bool r_is_win, HuaVal v_app_dir, HuaVal v_env_root, HuaVal v_patch_root, bool r_typed, HuaVal v_out, HuaVal* _errv) {
-    hua_depth_enter("entry._patch (line 1764)");
+    hua_depth_enter("entry._patch (line 1770)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_LIST(v_args);
     HUA_WANT_TEXT(v_stdin_txt);
@@ -81041,108 +81068,108 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
     hua_adopt(&v_env_root);
     hua_adopt(&v_patch_root);
     hua_adopt(&v_out);
-    size_t _tm_s_1013 = hua_temp_mark();
-    HuaVal v_file = hua_own(hua_text_lit(""));
-    hua_temp_sweep(_tm_s_1013);
-    size_t _tm_s_1014 = hua_temp_mark();
-    HuaVal v_rule_name = hua_own(hua_text_lit(""));
-    hua_temp_sweep(_tm_s_1014);
-    size_t _tm_s_1015 = hua_temp_mark();
-    HuaVal v_body_file = hua_own(hua_text_lit(""));
-    hua_temp_sweep(_tm_s_1015);
-    size_t _tm_s_1016 = hua_temp_mark();
-    HuaVal v_batch_file = hua_own(hua_text_lit(""));
-    hua_temp_sweep(_tm_s_1016);
     size_t _tm_s_1017 = hua_temp_mark();
-    HuaVal v_entry_opt = hua_own(hua_text_lit(""));
+    HuaVal v_file = hua_own(hua_text_lit(""));
     hua_temp_sweep(_tm_s_1017);
     size_t _tm_s_1018 = hua_temp_mark();
-    HuaVal v_root_opt = hua_own(v_patch_root);
+    HuaVal v_rule_name = hua_own(hua_text_lit(""));
     hua_temp_sweep(_tm_s_1018);
+    size_t _tm_s_1019 = hua_temp_mark();
+    HuaVal v_body_file = hua_own(hua_text_lit(""));
+    hua_temp_sweep(_tm_s_1019);
+    size_t _tm_s_1020 = hua_temp_mark();
+    HuaVal v_batch_file = hua_own(hua_text_lit(""));
+    hua_temp_sweep(_tm_s_1020);
+    size_t _tm_s_1021 = hua_temp_mark();
+    HuaVal v_entry_opt = hua_own(hua_text_lit(""));
+    hua_temp_sweep(_tm_s_1021);
+    size_t _tm_s_1022 = hua_temp_mark();
+    HuaVal v_root_opt = hua_own(v_patch_root);
+    hua_temp_sweep(_tm_s_1022);
     bool r_use_stdin = false;
     bool r_is_add = false;
     bool r_is_remove = false;
     bool r_allow_fewer = false;
     bool r_no_test = false;
     bool r_no_fuzz = false;
-    size_t _tm_s_1025 = hua_temp_mark();
+    size_t _tm_s_1029 = hua_temp_mark();
     HuaVal v_stage_c = hua_own(hua_text_lit(""));
-    hua_temp_sweep(_tm_s_1025);
-    size_t _tm_s_1026 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_1029);
+    size_t _tm_s_1030 = hua_temp_mark();
     HuaVal v_stage_hua = hua_own(hua_text_lit(""));
-    hua_temp_sweep(_tm_s_1026);
-    size_t _tm_s_1027 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_1030);
+    size_t _tm_s_1031 = hua_temp_mark();
     HuaVal v_stage_manifest = hua_own(hua_text_lit(""));
-    hua_temp_sweep(_tm_s_1027);
+    hua_temp_sweep(_tm_s_1031);
     int64_t r_i = 1LL;
     while (true) {
-        bool _wc_1072 = (r_i < hua_any_len(v_args));
-        if (!_wc_1072) break;
-        size_t _tm_s_1029 = hua_temp_mark();
+        bool _wc_1076 = (r_i < hua_any_len(v_args));
+        if (!_wc_1076) break;
+        size_t _tm_s_1033 = hua_temp_mark();
         HuaVal v_a = hua_own(hua_index_get(v_args, huaT_int(r_i)));
-        hua_temp_sweep(_tm_s_1029);
-        size_t _tm_c_1070_0 = hua_temp_mark();
-        bool _c_1070_0 = (hua_bool(hua_eq(v_a, hua_text_lit("--stdin")))).as.b;
-        hua_temp_sweep(_tm_c_1070_0);
-        if (_c_1070_0) {
+        hua_temp_sweep(_tm_s_1033);
+        size_t _tm_c_1074_0 = hua_temp_mark();
+        bool _c_1074_0 = (hua_bool(hua_eq(v_a, hua_text_lit("--stdin")))).as.b;
+        hua_temp_sweep(_tm_c_1074_0);
+        if (_c_1074_0) {
             r_use_stdin = true;
         }
         else {
-            size_t _tm_c_1070_1 = hua_temp_mark();
-            bool _c_1070_1 = (hua_bool(hua_eq(v_a, hua_text_lit("--add")))).as.b;
-            hua_temp_sweep(_tm_c_1070_1);
-            if (_c_1070_1) {
+            size_t _tm_c_1074_1 = hua_temp_mark();
+            bool _c_1074_1 = (hua_bool(hua_eq(v_a, hua_text_lit("--add")))).as.b;
+            hua_temp_sweep(_tm_c_1074_1);
+            if (_c_1074_1) {
                 r_is_add = true;
             }
             else {
-                size_t _tm_c_1070_2 = hua_temp_mark();
-                bool _c_1070_2 = (hua_bool(hua_eq(v_a, hua_text_lit("--allow-fewer-tests")))).as.b;
-                hua_temp_sweep(_tm_c_1070_2);
-                if (_c_1070_2) {
+                size_t _tm_c_1074_2 = hua_temp_mark();
+                bool _c_1074_2 = (hua_bool(hua_eq(v_a, hua_text_lit("--allow-fewer-tests")))).as.b;
+                hua_temp_sweep(_tm_c_1074_2);
+                if (_c_1074_2) {
                     r_allow_fewer = true;
                 }
                 else {
-                    size_t _tm_c_1070_3 = hua_temp_mark();
-                    bool _c_1070_3 = (hua_bool(hua_eq(v_a, hua_text_lit("--no-test")))).as.b;
-                    hua_temp_sweep(_tm_c_1070_3);
-                    if (_c_1070_3) {
+                    size_t _tm_c_1074_3 = hua_temp_mark();
+                    bool _c_1074_3 = (hua_bool(hua_eq(v_a, hua_text_lit("--no-test")))).as.b;
+                    hua_temp_sweep(_tm_c_1074_3);
+                    if (_c_1074_3) {
                         r_no_test = true;
                     }
                     else {
-                        size_t _tm_c_1070_4 = hua_temp_mark();
-                        bool _c_1070_4 = (hua_bool(hua_eq(v_a, hua_text_lit("--no-fuzz")))).as.b;
-                        hua_temp_sweep(_tm_c_1070_4);
-                        if (_c_1070_4) {
+                        size_t _tm_c_1074_4 = hua_temp_mark();
+                        bool _c_1074_4 = (hua_bool(hua_eq(v_a, hua_text_lit("--no-fuzz")))).as.b;
+                        hua_temp_sweep(_tm_c_1074_4);
+                        if (_c_1074_4) {
                             r_no_fuzz = true;
                         }
                         else {
-                            size_t _tm_c_1070_5 = hua_temp_mark();
-                            bool _c_1070_5 = (hua_bool(hua_eq(v_a, hua_text_lit("--remove")))).as.b;
-                            hua_temp_sweep(_tm_c_1070_5);
-                            if (_c_1070_5) {
+                            size_t _tm_c_1074_5 = hua_temp_mark();
+                            bool _c_1074_5 = (hua_bool(hua_eq(v_a, hua_text_lit("--remove")))).as.b;
+                            hua_temp_sweep(_tm_c_1074_5);
+                            if (_c_1074_5) {
                                 r_is_remove = true;
                             }
                             else {
-                                size_t _tm_c_1070_6 = hua_temp_mark();
-                                bool _c_1070_6 = (hua_bool(hua_eq(v_a, hua_text_lit("--strict")))).as.b;
-                                hua_temp_sweep(_tm_c_1070_6);
-                                if (_c_1070_6) {
+                                size_t _tm_c_1074_6 = hua_temp_mark();
+                                bool _c_1074_6 = (hua_bool(hua_eq(v_a, hua_text_lit("--strict")))).as.b;
+                                hua_temp_sweep(_tm_c_1074_6);
+                                if (_c_1074_6) {
                                     r_no_test = r_no_test;
                                 }
                                 else {
-                                    size_t _tm_c_1070_7 = hua_temp_mark();
-                                    bool _c_1070_7 = (hua_bool(hua_eq(v_a, hua_text_lit("--allow-slow")))).as.b;
-                                    hua_temp_sweep(_tm_c_1070_7);
-                                    if (_c_1070_7) {
+                                    size_t _tm_c_1074_7 = hua_temp_mark();
+                                    bool _c_1074_7 = (hua_bool(hua_eq(v_a, hua_text_lit("--allow-slow")))).as.b;
+                                    hua_temp_sweep(_tm_c_1074_7);
+                                    if (_c_1074_7) {
                                         r_no_test = r_no_test;
                                     }
                                     else {
-                                        size_t _tm_c_1070_8 = hua_temp_mark();
-                                        bool _c_1070_8 = (hua_bool(hua_eq(v_a, hua_text_lit("--body-file")))).as.b;
-                                        hua_temp_sweep(_tm_c_1070_8);
-                                        if (_c_1070_8) {
-                                            bool _c_1039_0 = (huaT_iadd(r_i, 1LL) >= hua_any_len(v_args));
-                                            if (_c_1039_0) {
+                                        size_t _tm_c_1074_8 = hua_temp_mark();
+                                        bool _c_1074_8 = (hua_bool(hua_eq(v_a, hua_text_lit("--body-file")))).as.b;
+                                        hua_temp_sweep(_tm_c_1074_8);
+                                        if (_c_1074_8) {
+                                            bool _c_1043_0 = (huaT_iadd(r_i, 1LL) >= hua_any_len(v_args));
+                                            if (_c_1043_0) {
                                                 {
                                                     HuaVal _er = hua_own(hua_text_lit("usage: hua patch --body-file <path>"));
                                                     hua_drop(v_a);
@@ -81171,17 +81198,17 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
                                                 }
                                             }
                                             r_i = huaT_iadd(r_i, 1LL);
-                                            size_t _tm_s_1041 = hua_temp_mark();
+                                            size_t _tm_s_1045 = hua_temp_mark();
                                             hua_set(&v_body_file, hua_index_get(v_args, huaT_int(r_i)));
-                                            hua_temp_sweep(_tm_s_1041);
+                                            hua_temp_sweep(_tm_s_1045);
                                         }
                                         else {
-                                            size_t _tm_c_1070_9 = hua_temp_mark();
-                                            bool _c_1070_9 = (hua_bool(hua_eq(v_a, hua_text_lit("--batch")))).as.b;
-                                            hua_temp_sweep(_tm_c_1070_9);
-                                            if (_c_1070_9) {
-                                                bool _c_1043_0 = (huaT_iadd(r_i, 1LL) >= hua_any_len(v_args));
-                                                if (_c_1043_0) {
+                                            size_t _tm_c_1074_9 = hua_temp_mark();
+                                            bool _c_1074_9 = (hua_bool(hua_eq(v_a, hua_text_lit("--batch")))).as.b;
+                                            hua_temp_sweep(_tm_c_1074_9);
+                                            if (_c_1074_9) {
+                                                bool _c_1047_0 = (huaT_iadd(r_i, 1LL) >= hua_any_len(v_args));
+                                                if (_c_1047_0) {
                                                     {
                                                         HuaVal _er = hua_own(hua_text_lit("usage: hua patch --batch <plan.json>"));
                                                         hua_drop(v_a);
@@ -81210,17 +81237,17 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
                                                     }
                                                 }
                                                 r_i = huaT_iadd(r_i, 1LL);
-                                                size_t _tm_s_1045 = hua_temp_mark();
+                                                size_t _tm_s_1049 = hua_temp_mark();
                                                 hua_set(&v_batch_file, hua_index_get(v_args, huaT_int(r_i)));
-                                                hua_temp_sweep(_tm_s_1045);
+                                                hua_temp_sweep(_tm_s_1049);
                                             }
                                             else {
-                                                size_t _tm_c_1070_10 = hua_temp_mark();
-                                                bool _c_1070_10 = (hua_bool(hua_eq(v_a, hua_text_lit("--entry")))).as.b;
-                                                hua_temp_sweep(_tm_c_1070_10);
-                                                if (_c_1070_10) {
-                                                    bool _c_1047_0 = (huaT_iadd(r_i, 1LL) >= hua_any_len(v_args));
-                                                    if (_c_1047_0) {
+                                                size_t _tm_c_1074_10 = hua_temp_mark();
+                                                bool _c_1074_10 = (hua_bool(hua_eq(v_a, hua_text_lit("--entry")))).as.b;
+                                                hua_temp_sweep(_tm_c_1074_10);
+                                                if (_c_1074_10) {
+                                                    bool _c_1051_0 = (huaT_iadd(r_i, 1LL) >= hua_any_len(v_args));
+                                                    if (_c_1051_0) {
                                                         {
                                                             HuaVal _er = hua_own(hua_text_lit("usage: hua patch --entry <entry.hua>"));
                                                             hua_drop(v_a);
@@ -81249,17 +81276,17 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
                                                         }
                                                     }
                                                     r_i = huaT_iadd(r_i, 1LL);
-                                                    size_t _tm_s_1049 = hua_temp_mark();
+                                                    size_t _tm_s_1053 = hua_temp_mark();
                                                     hua_set(&v_entry_opt, hua_index_get(v_args, huaT_int(r_i)));
-                                                    hua_temp_sweep(_tm_s_1049);
+                                                    hua_temp_sweep(_tm_s_1053);
                                                 }
                                                 else {
-                                                    size_t _tm_c_1070_11 = hua_temp_mark();
-                                                    bool _c_1070_11 = (hua_bool(hua_eq(v_a, hua_text_lit("--root")))).as.b;
-                                                    hua_temp_sweep(_tm_c_1070_11);
-                                                    if (_c_1070_11) {
-                                                        bool _c_1051_0 = (huaT_iadd(r_i, 1LL) >= hua_any_len(v_args));
-                                                        if (_c_1051_0) {
+                                                    size_t _tm_c_1074_11 = hua_temp_mark();
+                                                    bool _c_1074_11 = (hua_bool(hua_eq(v_a, hua_text_lit("--root")))).as.b;
+                                                    hua_temp_sweep(_tm_c_1074_11);
+                                                    if (_c_1074_11) {
+                                                        bool _c_1055_0 = (huaT_iadd(r_i, 1LL) >= hua_any_len(v_args));
+                                                        if (_c_1055_0) {
                                                             {
                                                                 HuaVal _er = hua_own(hua_text_lit("usage: hua patch --root <dir>"));
                                                                 hua_drop(v_a);
@@ -81288,17 +81315,17 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
                                                             }
                                                         }
                                                         r_i = huaT_iadd(r_i, 1LL);
-                                                        size_t _tm_s_1053 = hua_temp_mark();
+                                                        size_t _tm_s_1057 = hua_temp_mark();
                                                         hua_set(&v_root_opt, hua_index_get(v_args, huaT_int(r_i)));
-                                                        hua_temp_sweep(_tm_s_1053);
+                                                        hua_temp_sweep(_tm_s_1057);
                                                     }
                                                     else {
-                                                        size_t _tm_c_1070_12 = hua_temp_mark();
-                                                        bool _c_1070_12 = (hua_bool(hua_eq(v_a, hua_text_lit("--stage-c")))).as.b;
-                                                        hua_temp_sweep(_tm_c_1070_12);
-                                                        if (_c_1070_12) {
-                                                            bool _c_1055_0 = (huaT_iadd(r_i, 1LL) >= hua_any_len(v_args));
-                                                            if (_c_1055_0) {
+                                                        size_t _tm_c_1074_12 = hua_temp_mark();
+                                                        bool _c_1074_12 = (hua_bool(hua_eq(v_a, hua_text_lit("--stage-c")))).as.b;
+                                                        hua_temp_sweep(_tm_c_1074_12);
+                                                        if (_c_1074_12) {
+                                                            bool _c_1059_0 = (huaT_iadd(r_i, 1LL) >= hua_any_len(v_args));
+                                                            if (_c_1059_0) {
                                                                 {
                                                                     HuaVal _er = hua_own(hua_text_lit("usage: hua patch --stage-c <path>"));
                                                                     hua_drop(v_a);
@@ -81327,17 +81354,17 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
                                                                 }
                                                             }
                                                             r_i = huaT_iadd(r_i, 1LL);
-                                                            size_t _tm_s_1057 = hua_temp_mark();
+                                                            size_t _tm_s_1061 = hua_temp_mark();
                                                             hua_set(&v_stage_c, hua_index_get(v_args, huaT_int(r_i)));
-                                                            hua_temp_sweep(_tm_s_1057);
+                                                            hua_temp_sweep(_tm_s_1061);
                                                         }
                                                         else {
-                                                            size_t _tm_c_1070_13 = hua_temp_mark();
-                                                            bool _c_1070_13 = (hua_bool(hua_eq(v_a, hua_text_lit("--stage-hua")))).as.b;
-                                                            hua_temp_sweep(_tm_c_1070_13);
-                                                            if (_c_1070_13) {
-                                                                bool _c_1059_0 = (huaT_iadd(r_i, 1LL) >= hua_any_len(v_args));
-                                                                if (_c_1059_0) {
+                                                            size_t _tm_c_1074_13 = hua_temp_mark();
+                                                            bool _c_1074_13 = (hua_bool(hua_eq(v_a, hua_text_lit("--stage-hua")))).as.b;
+                                                            hua_temp_sweep(_tm_c_1074_13);
+                                                            if (_c_1074_13) {
+                                                                bool _c_1063_0 = (huaT_iadd(r_i, 1LL) >= hua_any_len(v_args));
+                                                                if (_c_1063_0) {
                                                                     {
                                                                         HuaVal _er = hua_own(hua_text_lit("usage: hua patch --stage-hua <path>"));
                                                                         hua_drop(v_a);
@@ -81366,17 +81393,17 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
                                                                     }
                                                                 }
                                                                 r_i = huaT_iadd(r_i, 1LL);
-                                                                size_t _tm_s_1061 = hua_temp_mark();
+                                                                size_t _tm_s_1065 = hua_temp_mark();
                                                                 hua_set(&v_stage_hua, hua_index_get(v_args, huaT_int(r_i)));
-                                                                hua_temp_sweep(_tm_s_1061);
+                                                                hua_temp_sweep(_tm_s_1065);
                                                             }
                                                             else {
-                                                                size_t _tm_c_1070_14 = hua_temp_mark();
-                                                                bool _c_1070_14 = (hua_bool(hua_eq(v_a, hua_text_lit("--stage-manifest")))).as.b;
-                                                                hua_temp_sweep(_tm_c_1070_14);
-                                                                if (_c_1070_14) {
-                                                                    bool _c_1063_0 = (huaT_iadd(r_i, 1LL) >= hua_any_len(v_args));
-                                                                    if (_c_1063_0) {
+                                                                size_t _tm_c_1074_14 = hua_temp_mark();
+                                                                bool _c_1074_14 = (hua_bool(hua_eq(v_a, hua_text_lit("--stage-manifest")))).as.b;
+                                                                hua_temp_sweep(_tm_c_1074_14);
+                                                                if (_c_1074_14) {
+                                                                    bool _c_1067_0 = (huaT_iadd(r_i, 1LL) >= hua_any_len(v_args));
+                                                                    if (_c_1067_0) {
                                                                         {
                                                                             HuaVal _er = hua_own(hua_text_lit("usage: hua patch --stage-manifest <path>"));
                                                                             hua_drop(v_a);
@@ -81405,15 +81432,15 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
                                                                         }
                                                                     }
                                                                     r_i = huaT_iadd(r_i, 1LL);
-                                                                    size_t _tm_s_1065 = hua_temp_mark();
+                                                                    size_t _tm_s_1069 = hua_temp_mark();
                                                                     hua_set(&v_stage_manifest, hua_index_get(v_args, huaT_int(r_i)));
-                                                                    hua_temp_sweep(_tm_s_1065);
+                                                                    hua_temp_sweep(_tm_s_1069);
                                                                 }
                                                                 else {
-                                                                    size_t _tm_c_1070_15 = hua_temp_mark();
-                                                                    bool _c_1070_15 = (hua_bool(hua_text_starts_with(v_a, hua_text_lit("-")))).as.b;
-                                                                    hua_temp_sweep(_tm_c_1070_15);
-                                                                    if (_c_1070_15) {
+                                                                    size_t _tm_c_1074_15 = hua_temp_mark();
+                                                                    bool _c_1074_15 = (hua_bool(hua_text_starts_with(v_a, hua_text_lit("-")))).as.b;
+                                                                    hua_temp_sweep(_tm_c_1074_15);
+                                                                    if (_c_1074_15) {
                                                                         {
                                                                             HuaVal _er = hua_own(hua_text_cat(hua_text_cat(hua_text("hua patch: unknown flag `"), hua_to_text(v_a)), hua_text("`")));
                                                                             hua_drop(v_a);
@@ -81442,22 +81469,22 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
                                                                         }
                                                                     }
                                                                     else {
-                                                                        size_t _tm_c_1070_16 = hua_temp_mark();
-                                                                        bool _c_1070_16 = (hua_bool(hua_eq(v_file, hua_text_lit("")))).as.b;
-                                                                        hua_temp_sweep(_tm_c_1070_16);
-                                                                        if (_c_1070_16) {
-                                                                            size_t _tm_s_1067 = hua_temp_mark();
+                                                                        size_t _tm_c_1074_16 = hua_temp_mark();
+                                                                        bool _c_1074_16 = (hua_bool(hua_eq(v_file, hua_text_lit("")))).as.b;
+                                                                        hua_temp_sweep(_tm_c_1074_16);
+                                                                        if (_c_1074_16) {
+                                                                            size_t _tm_s_1071 = hua_temp_mark();
                                                                             hua_set(&v_file, v_a);
-                                                                            hua_temp_sweep(_tm_s_1067);
+                                                                            hua_temp_sweep(_tm_s_1071);
                                                                         }
                                                                         else {
-                                                                            size_t _tm_c_1070_17 = hua_temp_mark();
-                                                                            bool _c_1070_17 = (hua_bool(hua_eq(v_rule_name, hua_text_lit("")))).as.b;
-                                                                            hua_temp_sweep(_tm_c_1070_17);
-                                                                            if (_c_1070_17) {
-                                                                                size_t _tm_s_1068 = hua_temp_mark();
+                                                                            size_t _tm_c_1074_17 = hua_temp_mark();
+                                                                            bool _c_1074_17 = (hua_bool(hua_eq(v_rule_name, hua_text_lit("")))).as.b;
+                                                                            hua_temp_sweep(_tm_c_1074_17);
+                                                                            if (_c_1074_17) {
+                                                                                size_t _tm_s_1072 = hua_temp_mark();
                                                                                 hua_set(&v_rule_name, v_a);
-                                                                                hua_temp_sweep(_tm_s_1068);
+                                                                                hua_temp_sweep(_tm_s_1072);
                                                                             }
                                                                             else {
                                                                                 {
@@ -81507,10 +81534,10 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
         r_i = huaT_iadd(r_i, 1LL);
         hua_drop(v_a);
     }
-    size_t _tm_c_1074_0 = hua_temp_mark();
-    bool _c_1074_0 = (hua_bool(!hua_eq(v_batch_file, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_1074_0);
-    if (_c_1074_0) {
+    size_t _tm_c_1078_0 = hua_temp_mark();
+    bool _c_1078_0 = (hua_bool(!hua_eq(v_batch_file, hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_1078_0);
+    if (_c_1078_0) {
         {
             HuaVal _rv = hua_own(m5_entry_rule__patch_batch(hua_move(&v_batch_file), hua_move(&v_file), hua_move(&v_entry_opt), hua_move(&v_root_opt), huaT_bool(r_allow_fewer), huaT_bool(r_no_test), huaT_bool(r_no_fuzz), hua_move(&v_stage_c), hua_move(&v_stage_manifest), hua_move(&v_files), hua_move(&v_runner), hua_move(&v_rnd), huaT_bool(r_is_win), hua_move(&v_app_dir), hua_move(&v_env_root), huaT_bool(r_typed), hua_move(&v_out)));
             hua_drop(v_stage_manifest);
@@ -81539,10 +81566,10 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
             return false;
         }
     }
-    size_t _tm_c_1076_0 = hua_temp_mark();
-    bool _c_1076_0 = ((huaT_b(hua_bool(hua_eq(v_file, hua_text_lit("")))) || huaT_b(hua_bool(hua_eq(v_rule_name, hua_text_lit(""))))) || (((!r_use_stdin) && huaT_b(hua_bool(hua_eq(v_body_file, hua_text_lit(""))))) && (!r_is_remove)));
-    hua_temp_sweep(_tm_c_1076_0);
-    if (_c_1076_0) {
+    size_t _tm_c_1080_0 = hua_temp_mark();
+    bool _c_1080_0 = ((huaT_b(hua_bool(hua_eq(v_file, hua_text_lit("")))) || huaT_b(hua_bool(hua_eq(v_rule_name, hua_text_lit(""))))) || (((!r_use_stdin) && huaT_b(hua_bool(hua_eq(v_body_file, hua_text_lit(""))))) && (!r_is_remove)));
+    hua_temp_sweep(_tm_c_1080_0);
+    if (_c_1080_0) {
         {
             HuaVal _er = hua_own(hua_text_lit("usage: hua patch <file.hua> <target_name | tests:<rule>> (--stdin | --body-file <path> | --remove) [--add] [--no-test] [--no-fuzz] [--strict] [--allow-slow] [--entry <app.hua>] [--root <dir>]"));
             hua_drop(v_stage_manifest);
@@ -81569,20 +81596,20 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
             return false;
         }
     }
-    size_t _tm_s_1077 = hua_temp_mark();
+    size_t _tm_s_1081 = hua_temp_mark();
     HuaVal v_root_canon = hua_own(hua_text_lit(""));
-    hua_temp_sweep(_tm_s_1077);
-    size_t _tm_c_1081_0 = hua_temp_mark();
-    bool _c_1081_0 = (hua_bool(!hua_eq(v_root_opt, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_1081_0);
-    if (_c_1081_0) {
-        size_t _tm_s_1078 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_1081);
+    size_t _tm_c_1085_0 = hua_temp_mark();
+    bool _c_1085_0 = (hua_bool(!hua_eq(v_root_opt, hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_1085_0);
+    if (_c_1085_0) {
+        size_t _tm_s_1082 = hua_temp_mark();
         hua_set(&v_root_canon, m5_entry_ruleT__canon_path(v_root_opt, v_files, r_is_win));
-        hua_temp_sweep(_tm_s_1078);
-        size_t _tm_c_1080_0 = hua_temp_mark();
-        bool _c_1080_0 = (hua_bool(hua_eq(v_root_canon, hua_text_lit("")))).as.b;
-        hua_temp_sweep(_tm_c_1080_0);
-        if (_c_1080_0) {
+        hua_temp_sweep(_tm_s_1082);
+        size_t _tm_c_1084_0 = hua_temp_mark();
+        bool _c_1084_0 = (hua_bool(hua_eq(v_root_canon, hua_text_lit("")))).as.b;
+        hua_temp_sweep(_tm_c_1084_0);
+        if (_c_1084_0) {
             {
                 HuaVal _er = hua_own(hua_text_cat(hua_text_cat(hua_text("patch refused: cannot resolve root `"), hua_to_text(v_root_opt)), hua_text("`")));
                 hua_drop(v_root_canon);
@@ -81611,10 +81638,10 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
             }
         }
     }
-    size_t _tm_c_1083_0 = hua_temp_mark();
-    bool _c_1083_0 = (huaT_b(hua_bool(!hua_eq(v_root_canon, hua_text_lit("")))) && (!m5_entry_ruleT__path_within_root(v_file, v_root_canon, v_files, r_is_win)));
-    hua_temp_sweep(_tm_c_1083_0);
-    if (_c_1083_0) {
+    size_t _tm_c_1087_0 = hua_temp_mark();
+    bool _c_1087_0 = (huaT_b(hua_bool(!hua_eq(v_root_canon, hua_text_lit("")))) && (!m5_entry_ruleT__path_within_root(v_file, v_root_canon, v_files, r_is_win)));
+    hua_temp_sweep(_tm_c_1087_0);
+    if (_c_1087_0) {
         {
             HuaVal _er = hua_own(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("patch refused: `"), hua_to_text(v_file)), hua_text("` is outside allowed root `")), hua_to_text(v_root_opt)), hua_text("`")));
             hua_drop(v_root_canon);
@@ -81642,21 +81669,21 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
             return false;
         }
     }
-    size_t _tm_s_1084 = hua_temp_mark();
+    size_t _tm_s_1088 = hua_temp_mark();
     HuaVal v_entry_file = hua_own(v_entry_opt);
-    hua_temp_sweep(_tm_s_1084);
-    size_t _tm_c_1086_0 = hua_temp_mark();
-    bool _c_1086_0 = (hua_bool(hua_eq(v_entry_file, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_1086_0);
-    if (_c_1086_0) {
-        size_t _tm_s_1085 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_1088);
+    size_t _tm_c_1090_0 = hua_temp_mark();
+    bool _c_1090_0 = (hua_bool(hua_eq(v_entry_file, hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_1090_0);
+    if (_c_1090_0) {
+        size_t _tm_s_1089 = hua_temp_mark();
         hua_set(&v_entry_file, v_file);
-        hua_temp_sweep(_tm_s_1085);
+        hua_temp_sweep(_tm_s_1089);
     }
-    size_t _tm_c_1088_0 = hua_temp_mark();
-    bool _c_1088_0 = (huaT_b(hua_bool(!hua_eq(v_root_canon, hua_text_lit("")))) && (!m5_entry_ruleT__path_within_root(v_entry_file, v_root_canon, v_files, r_is_win)));
-    hua_temp_sweep(_tm_c_1088_0);
-    if (_c_1088_0) {
+    size_t _tm_c_1092_0 = hua_temp_mark();
+    bool _c_1092_0 = (huaT_b(hua_bool(!hua_eq(v_root_canon, hua_text_lit("")))) && (!m5_entry_ruleT__path_within_root(v_entry_file, v_root_canon, v_files, r_is_win)));
+    hua_temp_sweep(_tm_c_1092_0);
+    if (_c_1092_0) {
         {
             HuaVal _er = hua_own(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("patch refused: entry `"), hua_to_text(v_entry_file)), hua_text("` is outside allowed root `")), hua_to_text(v_root_opt)), hua_text("`")));
             hua_drop(v_entry_file);
@@ -81685,18 +81712,18 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
             return false;
         }
     }
-    size_t _tm_s_1089 = hua_temp_mark();
+    size_t _tm_s_1093 = hua_temp_mark();
     HuaVal v_new_rule = hua_own(v_stdin_txt);
-    hua_temp_sweep(_tm_s_1089);
-    size_t _tm_c_1092_0 = hua_temp_mark();
-    bool _c_1092_0 = (hua_bool(!hua_eq(v_body_file, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_1092_0);
-    if (_c_1092_0) {
-        size_t _tm_s_1090 = hua_temp_mark();
-        HuaVal _try_5836 = hua_or_err(hua_cap_read(v_files, v_body_file), hua_text_cat(hua_text("cannot read "), hua_to_text(v_body_file)));
-        if (_try_5836.tag == HUA_RES && !_try_5836.as.res.ok) {
+    hua_temp_sweep(_tm_s_1093);
+    size_t _tm_c_1096_0 = hua_temp_mark();
+    bool _c_1096_0 = (hua_bool(!hua_eq(v_body_file, hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_1096_0);
+    if (_c_1096_0) {
+        size_t _tm_s_1094 = hua_temp_mark();
+        HuaVal _try_5865 = hua_or_err(hua_cap_read(v_files, v_body_file), hua_text_cat(hua_text("cannot read "), hua_to_text(v_body_file)));
+        if (_try_5865.tag == HUA_RES && !_try_5865.as.res.ok) {
             {
-                HuaVal _rv = hua_own(_try_5836);
+                HuaVal _rv = hua_own(_try_5865);
                 hua_drop(v_new_rule);
                 hua_drop(v_entry_file);
                 hua_drop(v_root_canon);
@@ -81726,7 +81753,7 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
                 return false;
             }
         }
-        if (_try_5836.tag == HUA_OPT && !_try_5836.as.opt.has) {
+        if (_try_5865.tag == HUA_OPT && !_try_5865.as.opt.has) {
             {
                 HuaVal _rv = hua_own(hua_absent());
                 hua_drop(v_new_rule);
@@ -81758,23 +81785,23 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
                 return false;
             }
         }
-        HuaVal _val_5836 = (_try_5836.tag == HUA_RES ? hua_clone(*_try_5836.as.res.val) : hua_clone(*_try_5836.as.opt.inner));
-        hua_set(&v_new_rule, _val_5836);
-        hua_temp_sweep(_tm_s_1090);
+        HuaVal _val_5865 = (_try_5865.tag == HUA_RES ? hua_clone(*_try_5865.as.res.val) : hua_clone(*_try_5865.as.opt.inner));
+        hua_set(&v_new_rule, _val_5865);
+        hua_temp_sweep(_tm_s_1094);
     }
     else {
-        bool _c_1092_1 = (!r_use_stdin);
-        if (_c_1092_1) {
-            size_t _tm_s_1091 = hua_temp_mark();
+        bool _c_1096_1 = (!r_use_stdin);
+        if (_c_1096_1) {
+            size_t _tm_s_1095 = hua_temp_mark();
             hua_set(&v_new_rule, hua_text_lit(""));
-            hua_temp_sweep(_tm_s_1091);
+            hua_temp_sweep(_tm_s_1095);
         }
     }
-    size_t _tm_s_1093 = hua_temp_mark();
-    HuaVal _try_5850 = hua_or_err(hua_cap_read(v_files, v_file), hua_text_cat(hua_text("cannot read "), hua_to_text(v_file)));
-    if (_try_5850.tag == HUA_RES && !_try_5850.as.res.ok) {
+    size_t _tm_s_1097 = hua_temp_mark();
+    HuaVal _try_5879 = hua_or_err(hua_cap_read(v_files, v_file), hua_text_cat(hua_text("cannot read "), hua_to_text(v_file)));
+    if (_try_5879.tag == HUA_RES && !_try_5879.as.res.ok) {
         {
-            HuaVal _rv = hua_own(_try_5850);
+            HuaVal _rv = hua_own(_try_5879);
             hua_drop(v_new_rule);
             hua_drop(v_entry_file);
             hua_drop(v_root_canon);
@@ -81804,7 +81831,7 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
             return false;
         }
     }
-    if (_try_5850.tag == HUA_OPT && !_try_5850.as.opt.has) {
+    if (_try_5879.tag == HUA_OPT && !_try_5879.as.opt.has) {
         {
             HuaVal _rv = hua_own(hua_absent());
             hua_drop(v_new_rule);
@@ -81836,17 +81863,17 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
             return false;
         }
     }
-    HuaVal _val_5850 = (_try_5850.tag == HUA_RES ? hua_clone(*_try_5850.as.res.val) : hua_clone(*_try_5850.as.opt.inner));
-    HuaVal v_src = hua_own(_val_5850);
-    hua_temp_sweep(_tm_s_1093);
-    size_t _tm_s_1094 = hua_temp_mark();
+    HuaVal _val_5879 = (_try_5879.tag == HUA_RES ? hua_clone(*_try_5879.as.res.val) : hua_clone(*_try_5879.as.opt.inner));
+    HuaVal v_src = hua_own(_val_5879);
+    hua_temp_sweep(_tm_s_1097);
+    size_t _tm_s_1098 = hua_temp_mark();
     HuaVal v_old_prog = hua_own(m6_parser_rule_parse(hua_text_replace(v_src, hua_text_lit("\r\n"), hua_text_lit("\n"))));
-    hua_temp_sweep(_tm_s_1094);
-    size_t _tm_s_1095 = hua_temp_mark();
-    HuaVal _try_5870 = m8_devtools_ruleT_patch_source_ex(v_src, v_rule_name, hua_move(&v_new_rule), r_is_add, r_allow_fewer, r_is_remove);
-    if (_try_5870.tag == HUA_RES && !_try_5870.as.res.ok) {
+    hua_temp_sweep(_tm_s_1098);
+    size_t _tm_s_1099 = hua_temp_mark();
+    HuaVal _try_5899 = m8_devtools_ruleT_patch_source_ex(v_src, v_rule_name, hua_move(&v_new_rule), r_is_add, r_allow_fewer, r_is_remove);
+    if (_try_5899.tag == HUA_RES && !_try_5899.as.res.ok) {
         {
-            HuaVal _rv = hua_own(_try_5870);
+            HuaVal _rv = hua_own(_try_5899);
             hua_drop(v_old_prog);
             hua_drop(v_src);
             hua_drop(v_new_rule);
@@ -81878,7 +81905,7 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
             return false;
         }
     }
-    if (_try_5870.tag == HUA_OPT && !_try_5870.as.opt.has) {
+    if (_try_5899.tag == HUA_OPT && !_try_5899.as.opt.has) {
         {
             HuaVal _rv = hua_own(hua_absent());
             hua_drop(v_old_prog);
@@ -81912,19 +81939,19 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
             return false;
         }
     }
-    HuaVal _val_5870 = (_try_5870.tag == HUA_RES ? hua_clone(*_try_5870.as.res.val) : hua_clone(*_try_5870.as.opt.inner));
-    HuaVal v_pr = hua_own(_val_5870);
-    hua_temp_sweep(_tm_s_1095);
-    size_t _tm_s_1096 = hua_temp_mark();
+    HuaVal _val_5899 = (_try_5899.tag == HUA_RES ? hua_clone(*_try_5899.as.res.val) : hua_clone(*_try_5899.as.opt.inner));
+    HuaVal v_pr = hua_own(_val_5899);
+    hua_temp_sweep(_tm_s_1099);
+    size_t _tm_s_1100 = hua_temp_mark();
     HuaVal v_new_prog = hua_own(m6_parser_rule_parse(hua_field_get(v_pr, "src")));
-    hua_temp_sweep(_tm_s_1096);
-    size_t _tm_c_1099_0 = hua_temp_mark();
-    bool _c_1099_0 = (hua_any_len(hua_field_get(v_new_prog, "errors")) > 0LL);
-    hua_temp_sweep(_tm_c_1099_0);
-    if (_c_1099_0) {
-        size_t _tm_s_1097 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_1100);
+    size_t _tm_c_1103_0 = hua_temp_mark();
+    bool _c_1103_0 = (hua_any_len(hua_field_get(v_new_prog, "errors")) > 0LL);
+    hua_temp_sweep(_tm_c_1103_0);
+    if (_c_1103_0) {
+        size_t _tm_s_1101 = hua_temp_mark();
         (void)(m5_entry_rule__print_patch_errors(hua_field_get(v_new_prog, "errors"), hua_take_field_arg(&v_pr, "src"), hua_move(&v_out)));
-        hua_temp_sweep(_tm_s_1097);
+        hua_temp_sweep(_tm_s_1101);
         {
             HuaVal _er = hua_own(hua_text_cat(hua_text_cat(hua_text_cat(hua_to_text(huaT_int(hua_any_len(hua_field_get(v_new_prog, "errors")))), hua_text(" parse error(s); ")), hua_to_text(v_file)), hua_text(" untouched")));
             hua_drop(v_new_prog);
@@ -81958,19 +81985,19 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
             return false;
         }
     }
-    size_t _tm_s_1100 = hua_temp_mark();
+    size_t _tm_s_1104 = hua_temp_mark();
     HuaVal v_pc = hua_own(m5_entry_ruleT__patch_check(v_file, v_entry_file, v_new_prog, hua_field_get(v_pr, "src"), v_files, v_app_dir, v_env_root, r_is_win));
-    hua_temp_sweep(_tm_s_1100);
-    size_t _tm_s_1101 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_1104);
+    size_t _tm_s_1105 = hua_temp_mark();
     HuaVal v_st = hua_own(hua_take_field(&v_pc, "st"));
-    hua_temp_sweep(_tm_s_1101);
-    size_t _tm_c_1104_0 = hua_temp_mark();
-    bool _c_1104_0 = (hua_any_len(hua_field_get(v_pc, "load_errors")) > 0LL);
-    hua_temp_sweep(_tm_c_1104_0);
-    if (_c_1104_0) {
-        size_t _tm_s_1102 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_1105);
+    size_t _tm_c_1108_0 = hua_temp_mark();
+    bool _c_1108_0 = (hua_any_len(hua_field_get(v_pc, "load_errors")) > 0LL);
+    hua_temp_sweep(_tm_c_1108_0);
+    if (_c_1108_0) {
+        size_t _tm_s_1106 = hua_temp_mark();
         (void)(m5_entry_rule__print_patch_errors(hua_field_get(v_pc, "load_errors"), hua_take_field_arg(&v_pr, "src"), hua_move(&v_out)));
-        hua_temp_sweep(_tm_s_1102);
+        hua_temp_sweep(_tm_s_1106);
         {
             HuaVal _er = hua_own(hua_text_cat(hua_text_cat(hua_text_cat(hua_to_text(huaT_int(hua_any_len(hua_field_get(v_pc, "load_errors")))), hua_text(" load error(s); ")), hua_to_text(v_file)), hua_text(" untouched")));
             hua_drop(v_st);
@@ -82006,13 +82033,13 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
             return false;
         }
     }
-    size_t _tm_s_1105 = hua_temp_mark();
+    size_t _tm_s_1109 = hua_temp_mark();
     HuaVal v_tmod = hua_own(hua_take_field(&v_pc, "tmod"));
-    hua_temp_sweep(_tm_s_1105);
-    size_t _tm_c_1107_0 = hua_temp_mark();
-    bool _c_1107_0 = (hua_bool(hua_eq(v_tmod, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_1107_0);
-    if (_c_1107_0) {
+    hua_temp_sweep(_tm_s_1109);
+    size_t _tm_c_1111_0 = hua_temp_mark();
+    bool _c_1111_0 = (hua_bool(hua_eq(v_tmod, hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_1111_0);
+    if (_c_1111_0) {
         {
             HuaVal _er = hua_own(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("patch refused: `"), hua_to_text(v_file)), hua_text("` is not a loaded module of `")), hua_to_text(v_entry_file)), hua_text("`; ")), hua_to_text(v_file)), hua_text(" untouched")));
             hua_drop(v_tmod);
@@ -82049,16 +82076,16 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
             return false;
         }
     }
-    size_t _tm_s_1108 = hua_temp_mark();
+    size_t _tm_s_1112 = hua_temp_mark();
     HuaVal v_checked = hua_own(hua_take_field(&v_pc, "checked"));
-    hua_temp_sweep(_tm_s_1108);
-    size_t _tm_c_1111_0 = hua_temp_mark();
-    bool _c_1111_0 = (hua_any_len(hua_field_get(v_pc, "errors")) > 0LL);
-    hua_temp_sweep(_tm_c_1111_0);
-    if (_c_1111_0) {
-        size_t _tm_s_1109 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_1112);
+    size_t _tm_c_1115_0 = hua_temp_mark();
+    bool _c_1115_0 = (hua_any_len(hua_field_get(v_pc, "errors")) > 0LL);
+    hua_temp_sweep(_tm_c_1115_0);
+    if (_c_1115_0) {
+        size_t _tm_s_1113 = hua_temp_mark();
         (void)(m5_entry_rule__print_patch_errors_multi(hua_field_get(v_pc, "errors"), hua_take_field_arg(&v_pc, "src_by_mod"), hua_take_field_arg(&v_pr, "src"), hua_move(&v_out)));
-        hua_temp_sweep(_tm_s_1109);
+        hua_temp_sweep(_tm_s_1113);
         {
             HuaVal _er = hua_own(hua_text_cat(hua_text_cat(hua_text_cat(hua_to_text(huaT_int(hua_any_len(hua_field_get(v_pc, "errors")))), hua_text(" check error(s); ")), hua_to_text(v_file)), hua_text(" untouched")));
             hua_drop(v_checked);
@@ -82096,15 +82123,15 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
             return false;
         }
     }
-    size_t _tm_c_1113_0 = hua_temp_mark();
-    bool _c_1113_0 = ((huaT_b(hua_bool(hua_eq(v_entry_opt, hua_text_lit("")))) && (!r_is_add)) && huaT_b(hua_bool(hua_any_contains(hua_list_of(5LL, hua_text_lit("rule"), hua_text_lit("data"), hua_text_lit("choice"), hua_text_lit("const"), hua_text_lit("removed")), hua_field_get(v_pr, "kind")))));
-    hua_temp_sweep(_tm_c_1113_0);
-    if (_c_1113_0) {
-        size_t _tm_s_1112 = hua_temp_mark();
-        HuaVal _te_5996;
-        if (!m5_entry_ruleT__check_importers(v_file, v_rule_name, v_src, v_old_prog, v_new_prog, hua_field_get(v_pr, "src"), v_files, hua_move(&v_app_dir), hua_move(&v_env_root), r_is_win, v_out, &_te_5996)) {
+    size_t _tm_c_1117_0 = hua_temp_mark();
+    bool _c_1117_0 = ((huaT_b(hua_bool(hua_eq(v_entry_opt, hua_text_lit("")))) && (!r_is_add)) && huaT_b(hua_bool(hua_any_contains(hua_list_of(5LL, hua_text_lit("rule"), hua_text_lit("data"), hua_text_lit("choice"), hua_text_lit("const"), hua_text_lit("removed")), hua_field_get(v_pr, "kind")))));
+    hua_temp_sweep(_tm_c_1117_0);
+    if (_c_1117_0) {
+        size_t _tm_s_1116 = hua_temp_mark();
+        HuaVal _te_6025;
+        if (!m5_entry_ruleT__check_importers(v_file, v_rule_name, v_src, v_old_prog, v_new_prog, hua_field_get(v_pr, "src"), v_files, hua_move(&v_app_dir), hua_move(&v_env_root), r_is_win, v_out, &_te_6025)) {
             {
-                HuaVal _er = hua_own(_te_5996);
+                HuaVal _er = hua_own(_te_6025);
                 hua_drop(v_checked);
                 hua_drop(v_tmod);
                 hua_drop(v_st);
@@ -82141,75 +82168,75 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
             }
         }
         (void)(hua_nothing());
-        hua_temp_sweep(_tm_s_1112);
+        hua_temp_sweep(_tm_s_1116);
     }
-    size_t _tm_c_1139_0 = hua_temp_mark();
-    bool _c_1139_0 = ((huaT_b(hua_bool(!hua_eq(v_stage_c, hua_text_lit("")))) && huaT_b(hua_bool(!hua_eq(v_stage_hua, hua_text_lit(""))))) && (!r_no_test));
-    hua_temp_sweep(_tm_c_1139_0);
-    if (_c_1139_0) {
-        size_t _tm_s_1114 = hua_temp_mark();
+    size_t _tm_c_1143_0 = hua_temp_mark();
+    bool _c_1143_0 = ((huaT_b(hua_bool(!hua_eq(v_stage_c, hua_text_lit("")))) && huaT_b(hua_bool(!hua_eq(v_stage_hua, hua_text_lit(""))))) && (!r_no_test));
+    hua_temp_sweep(_tm_c_1143_0);
+    if (_c_1143_0) {
+        size_t _tm_s_1118 = hua_temp_mark();
         HuaVal v_c_src = hua_own(hua_text_lit(""));
-        hua_temp_sweep(_tm_s_1114);
-        size_t _tm_c_1128_0 = hua_temp_mark();
-        bool _c_1128_0 = ((((!r_is_add) && (!r_no_fuzz)) && huaT_b(hua_bool(hua_eq(hua_field_get(v_pr, "kind"), hua_text_lit("rule"))))) && huaT_b(hua_bool(hua_eq(v_tmod, hua_text_lit("entry")))));
-        hua_temp_sweep(_tm_c_1128_0);
-        if (_c_1128_0) {
-            size_t _tm_s_1115 = hua_temp_mark();
+        hua_temp_sweep(_tm_s_1118);
+        size_t _tm_c_1132_0 = hua_temp_mark();
+        bool _c_1132_0 = ((((!r_is_add) && (!r_no_fuzz)) && huaT_b(hua_bool(hua_eq(hua_field_get(v_pr, "kind"), hua_text_lit("rule"))))) && huaT_b(hua_bool(hua_eq(v_tmod, hua_text_lit("entry")))));
+        hua_temp_sweep(_tm_c_1132_0);
+        if (_c_1132_0) {
+            size_t _tm_s_1119 = hua_temp_mark();
             HuaVal v_prev_src = hua_own(m5_entry_rule__build_prev_rule_src(hua_move(&v_src), hua_move(&v_old_prog), hua_move(&v_new_prog), v_rule_name));
-            hua_temp_sweep(_tm_s_1115);
-            size_t _tm_c_1127_0 = hua_temp_mark();
-            bool _c_1127_0 = (hua_bool(!hua_eq(v_prev_src, hua_text_lit("")))).as.b;
-            hua_temp_sweep(_tm_c_1127_0);
-            if (_c_1127_0) {
-                size_t _tm_s_1116 = hua_temp_mark();
+            hua_temp_sweep(_tm_s_1119);
+            size_t _tm_c_1131_0 = hua_temp_mark();
+            bool _c_1131_0 = (hua_bool(!hua_eq(v_prev_src, hua_text_lit("")))).as.b;
+            hua_temp_sweep(_tm_c_1131_0);
+            if (_c_1131_0) {
+                size_t _tm_s_1120 = hua_temp_mark();
                 HuaVal v_diff_src = hua_own(hua_text_cat(hua_text_cat(hua_text_cat(hua_to_text(hua_field_get(v_pr, "src")), hua_text("\n\n")), hua_to_text(v_prev_src)), hua_text("\n")));
-                hua_temp_sweep(_tm_s_1116);
-                size_t _tm_s_1117 = hua_temp_mark();
+                hua_temp_sweep(_tm_s_1120);
+                size_t _tm_s_1121 = hua_temp_mark();
                 HuaVal v_diff_prog = hua_own(m6_parser_rule_parse(hua_move(&v_diff_src)));
-                hua_temp_sweep(_tm_s_1117);
-                size_t _tm_c_1126_0 = hua_temp_mark();
-                bool _c_1126_0 = (hua_any_len(hua_field_get(v_diff_prog, "errors")) == 0LL);
-                hua_temp_sweep(_tm_c_1126_0);
-                if (_c_1126_0) {
-                    size_t _tm_s_1118 = hua_temp_mark();
+                hua_temp_sweep(_tm_s_1121);
+                size_t _tm_c_1130_0 = hua_temp_mark();
+                bool _c_1130_0 = (hua_any_len(hua_field_get(v_diff_prog, "errors")) == 0LL);
+                hua_temp_sweep(_tm_c_1130_0);
+                if (_c_1130_0) {
+                    size_t _tm_s_1122 = hua_temp_mark();
                     HuaVal v_diff_mods = hua_own(hua_list_new());
-                    hua_temp_sweep(_tm_s_1118);
+                    hua_temp_sweep(_tm_s_1122);
                     {
-                        size_t _tm_e_1122 = hua_temp_mark();
-                        HuaVal _it_raw_1122 = hua_field_get(hua_field_get(v_st, "bundle"), "modules");
-                        HuaVal it_1122 = hua_own((_it_raw_1122.tag == HUA_TEXT ? hua_text_chars(_it_raw_1122) : (_it_raw_1122.tag == HUA_MAP ? hua_map_keys(_it_raw_1122) : hua_iter_list(_it_raw_1122))));
-                        hua_temp_sweep(_tm_e_1122);
-                        for (int64_t _idx_1122 = 0; _idx_1122 < hua_list_len(it_1122); _idx_1122++) {
-                            size_t _tm_i_1122 = hua_temp_mark();
-                            HuaVal v_lm = hua_own(hua_list_at(it_1122, _idx_1122));
-                            hua_temp_sweep(_tm_i_1122);
-                            size_t _tm_c_1121_0 = hua_temp_mark();
-                            bool _c_1121_0 = (hua_bool(hua_eq(hua_field_get(v_lm, "name"), hua_text_lit("entry")))).as.b;
-                            hua_temp_sweep(_tm_c_1121_0);
-                            if (_c_1121_0) {
-                                size_t _tm_s_1119 = hua_temp_mark();
+                        size_t _tm_e_1126 = hua_temp_mark();
+                        HuaVal _it_raw_1126 = hua_field_get(hua_field_get(v_st, "bundle"), "modules");
+                        HuaVal it_1126 = hua_own((_it_raw_1126.tag == HUA_TEXT ? hua_text_chars(_it_raw_1126) : (_it_raw_1126.tag == HUA_MAP ? hua_map_keys(_it_raw_1126) : hua_iter_list(_it_raw_1126))));
+                        hua_temp_sweep(_tm_e_1126);
+                        for (int64_t _idx_1126 = 0; _idx_1126 < hua_list_len(it_1126); _idx_1126++) {
+                            size_t _tm_i_1126 = hua_temp_mark();
+                            HuaVal v_lm = hua_own(hua_list_at(it_1126, _idx_1126));
+                            hua_temp_sweep(_tm_i_1126);
+                            size_t _tm_c_1125_0 = hua_temp_mark();
+                            bool _c_1125_0 = (hua_bool(hua_eq(hua_field_get(v_lm, "name"), hua_text_lit("entry")))).as.b;
+                            hua_temp_sweep(_tm_c_1125_0);
+                            if (_c_1125_0) {
+                                size_t _tm_s_1123 = hua_temp_mark();
                                 (void)((hua_pend_push(hua_data_of("LoadedModule", 0LL, 3LL, "name", hua_text_lit("entry"), "prog", v_diff_prog, "origin", hua_text_lit(""))), hua_list_add_pend(&v_diff_mods)));
-                                hua_temp_sweep(_tm_s_1119);
+                                hua_temp_sweep(_tm_s_1123);
                             }
                             else {
-                                size_t _tm_s_1120 = hua_temp_mark();
+                                size_t _tm_s_1124 = hua_temp_mark();
                                 (void)((hua_pend_push(v_lm), hua_list_add_pend(&v_diff_mods)));
-                                hua_temp_sweep(_tm_s_1120);
+                                hua_temp_sweep(_tm_s_1124);
                             }
                             hua_drop(v_lm);
                         }
-                        hua_drop(it_1122);
+                        hua_drop(it_1126);
                     }
-                    size_t _tm_s_1123 = hua_temp_mark();
+                    size_t _tm_s_1127 = hua_temp_mark();
                     HuaVal v_diff_checked = hua_own(m7_checker_rule_check_bundle_mode(hua_data_of("ModuleBundle", 0LL, 2LL, "modules", v_diff_mods, "errors", hua_list_new()), hua_text_lit("test")));
-                    hua_temp_sweep(_tm_s_1123);
-                    size_t _tm_c_1125_0 = hua_temp_mark();
-                    bool _c_1125_0 = (hua_any_len(hua_field_get(v_diff_checked, "errors")) == 0LL);
-                    hua_temp_sweep(_tm_c_1125_0);
-                    if (_c_1125_0) {
-                        size_t _tm_s_1124 = hua_temp_mark();
+                    hua_temp_sweep(_tm_s_1127);
+                    size_t _tm_c_1129_0 = hua_temp_mark();
+                    bool _c_1129_0 = (hua_any_len(hua_field_get(v_diff_checked, "errors")) == 0LL);
+                    hua_temp_sweep(_tm_c_1129_0);
+                    if (_c_1129_0) {
+                        size_t _tm_s_1128 = hua_temp_mark();
                         hua_set(&v_c_src, m7_codegen_ruleT_emit_bundle_c(hua_move(&v_diff_checked), hua_text_cat(hua_text("fuzzdiff:"), hua_to_text(v_rule_name)), r_typed));
-                        hua_temp_sweep(_tm_s_1124);
+                        hua_temp_sweep(_tm_s_1128);
                     }
                     hua_drop(v_diff_checked);
                     hua_drop(v_diff_mods);
@@ -82219,31 +82246,31 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
             }
             hua_drop(v_prev_src);
         }
-        size_t _tm_c_1133_0 = hua_temp_mark();
-        bool _c_1133_0 = (hua_bool(hua_eq(v_c_src, hua_text_lit("")))).as.b;
-        hua_temp_sweep(_tm_c_1133_0);
-        if (_c_1133_0) {
-            size_t _tm_s_1129 = hua_temp_mark();
+        size_t _tm_c_1137_0 = hua_temp_mark();
+        bool _c_1137_0 = (hua_bool(hua_eq(v_c_src, hua_text_lit("")))).as.b;
+        hua_temp_sweep(_tm_c_1137_0);
+        if (_c_1137_0) {
+            size_t _tm_s_1133 = hua_temp_mark();
             HuaVal v_fmode = hua_own(hua_text_lit("test"));
-            hua_temp_sweep(_tm_s_1129);
-            size_t _tm_c_1131_0 = hua_temp_mark();
-            bool _c_1131_0 = (huaT_b(hua_bool(hua_eq(hua_field_get(v_pr, "kind"), hua_text_lit("rule")))) && (!r_no_fuzz));
-            hua_temp_sweep(_tm_c_1131_0);
-            if (_c_1131_0) {
-                size_t _tm_s_1130 = hua_temp_mark();
+            hua_temp_sweep(_tm_s_1133);
+            size_t _tm_c_1135_0 = hua_temp_mark();
+            bool _c_1135_0 = (huaT_b(hua_bool(hua_eq(hua_field_get(v_pr, "kind"), hua_text_lit("rule")))) && (!r_no_fuzz));
+            hua_temp_sweep(_tm_c_1135_0);
+            if (_c_1135_0) {
+                size_t _tm_s_1134 = hua_temp_mark();
                 hua_set(&v_fmode, hua_text_cat(hua_text("fuzz:"), hua_to_text(v_rule_name)));
-                hua_temp_sweep(_tm_s_1130);
+                hua_temp_sweep(_tm_s_1134);
             }
-            size_t _tm_s_1132 = hua_temp_mark();
+            size_t _tm_s_1136 = hua_temp_mark();
             hua_set(&v_c_src, m7_codegen_ruleT_emit_bundle_c(v_checked, hua_move(&v_fmode), r_typed));
-            hua_temp_sweep(_tm_s_1132);
+            hua_temp_sweep(_tm_s_1136);
             hua_drop(v_fmode);
         }
-        size_t _tm_s_1134 = hua_temp_mark();
-        HuaVal _try_6129 = hua_or_err(hua_cap_write(v_files, v_stage_c, v_c_src), hua_text_cat(hua_text("cannot write "), hua_to_text(v_stage_c)));
-        if (_try_6129.tag == HUA_RES && !_try_6129.as.res.ok) {
+        size_t _tm_s_1138 = hua_temp_mark();
+        HuaVal _try_6158 = hua_or_err(hua_cap_write(v_files, v_stage_c, v_c_src), hua_text_cat(hua_text("cannot write "), hua_to_text(v_stage_c)));
+        if (_try_6158.tag == HUA_RES && !_try_6158.as.res.ok) {
             {
-                HuaVal _rv = hua_own(_try_6129);
+                HuaVal _rv = hua_own(_try_6158);
                 hua_drop(v_c_src);
                 hua_drop(v_checked);
                 hua_drop(v_tmod);
@@ -82282,7 +82309,7 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
                 return false;
             }
         }
-        if (_try_6129.tag == HUA_OPT && !_try_6129.as.opt.has) {
+        if (_try_6158.tag == HUA_OPT && !_try_6158.as.opt.has) {
             {
                 HuaVal _rv = hua_own(hua_absent());
                 hua_drop(v_c_src);
@@ -82323,14 +82350,14 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
                 return false;
             }
         }
-        HuaVal _val_6129 = (_try_6129.tag == HUA_RES ? hua_clone(*_try_6129.as.res.val) : hua_clone(*_try_6129.as.opt.inner));
-        (void)(_val_6129);
-        hua_temp_sweep(_tm_s_1134);
-        size_t _tm_s_1135 = hua_temp_mark();
-        HuaVal _te_6136;
-        if (!m5_entry_ruleT__write_native(v_files, hua_move(&v_checked), hua_move(&v_st), hua_move(&v_stage_c), &_te_6136)) {
+        HuaVal _val_6158 = (_try_6158.tag == HUA_RES ? hua_clone(*_try_6158.as.res.val) : hua_clone(*_try_6158.as.opt.inner));
+        (void)(_val_6158);
+        hua_temp_sweep(_tm_s_1138);
+        size_t _tm_s_1139 = hua_temp_mark();
+        HuaVal _te_6165;
+        if (!m5_entry_ruleT__write_native(v_files, hua_move(&v_checked), hua_move(&v_st), hua_move(&v_stage_c), &_te_6165)) {
             {
-                HuaVal _er = hua_own(_te_6136);
+                HuaVal _er = hua_own(_te_6165);
                 hua_drop(v_c_src);
                 hua_drop(v_checked);
                 hua_drop(v_tmod);
@@ -82368,12 +82395,12 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
             }
         }
         (void)(hua_nothing());
-        hua_temp_sweep(_tm_s_1135);
-        size_t _tm_s_1136 = hua_temp_mark();
-        HuaVal _try_6147 = hua_or_err(hua_cap_write(v_files, v_stage_hua, hua_field_get(v_pr, "src")), hua_text_cat(hua_text("cannot write "), hua_to_text(v_stage_hua)));
-        if (_try_6147.tag == HUA_RES && !_try_6147.as.res.ok) {
+        hua_temp_sweep(_tm_s_1139);
+        size_t _tm_s_1140 = hua_temp_mark();
+        HuaVal _try_6176 = hua_or_err(hua_cap_write(v_files, v_stage_hua, hua_field_get(v_pr, "src")), hua_text_cat(hua_text("cannot write "), hua_to_text(v_stage_hua)));
+        if (_try_6176.tag == HUA_RES && !_try_6176.as.res.ok) {
             {
-                HuaVal _rv = hua_own(_try_6147);
+                HuaVal _rv = hua_own(_try_6176);
                 hua_drop(v_c_src);
                 hua_drop(v_checked);
                 hua_drop(v_tmod);
@@ -82412,7 +82439,7 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
                 return false;
             }
         }
-        if (_try_6147.tag == HUA_OPT && !_try_6147.as.opt.has) {
+        if (_try_6176.tag == HUA_OPT && !_try_6176.as.opt.has) {
             {
                 HuaVal _rv = hua_own(hua_absent());
                 hua_drop(v_c_src);
@@ -82453,12 +82480,12 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
                 return false;
             }
         }
-        HuaVal _val_6147 = (_try_6147.tag == HUA_RES ? hua_clone(*_try_6147.as.res.val) : hua_clone(*_try_6147.as.opt.inner));
-        (void)(_val_6147);
-        hua_temp_sweep(_tm_s_1136);
-        size_t _tm_s_1137 = hua_temp_mark();
+        HuaVal _val_6176 = (_try_6176.tag == HUA_RES ? hua_clone(*_try_6176.as.res.val) : hua_clone(*_try_6176.as.opt.inner));
+        (void)(_val_6176);
+        hua_temp_sweep(_tm_s_1140);
+        size_t _tm_s_1141 = hua_temp_mark();
         (void)((hua_cap_print(v_out, hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("STAGED: "), hua_to_text(v_rule_name)), hua_text(" in ")), hua_to_text(v_file)), hua_text(" (lines ")), hua_to_text(hua_field_get(v_pr, "start_line"))), hua_text("..")), hua_to_text(hua_field_get(v_pr, "end_line"))), hua_text(")"))), hua_nothing()));
-        hua_temp_sweep(_tm_s_1137);
+        hua_temp_sweep(_tm_s_1141);
         {
             HuaVal _rv = hua_own(hua_pass(hua_nothing()));
             hua_drop(v_c_src);
@@ -82499,11 +82526,11 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
             return false;
         }
     }
-    size_t _tm_s_1140 = hua_temp_mark();
-    HuaVal _te_6174;
-    if (!m5_entry_ruleT__write_files_atomic(hua_move(&v_files), hua_move(&v_rnd), hua_list_of(1LL, v_file), hua_map_of(1LL, v_file, hua_field_get(v_pr, "src")), hua_map_of(1LL, v_file, v_src), &_te_6174)) {
+    size_t _tm_s_1144 = hua_temp_mark();
+    HuaVal _te_6203;
+    if (!m5_entry_ruleT__write_files_atomic(hua_move(&v_files), hua_move(&v_rnd), hua_list_of(1LL, v_file), hua_map_of(1LL, v_file, hua_field_get(v_pr, "src")), hua_map_of(1LL, v_file, v_src), &_te_6203)) {
         {
-            HuaVal _er = hua_own(_te_6174);
+            HuaVal _er = hua_own(_te_6203);
             hua_drop(v_checked);
             hua_drop(v_tmod);
             hua_drop(v_st);
@@ -82540,7 +82567,7 @@ static bool m5_entry_ruleT__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_fi
         }
     }
     (void)(hua_nothing());
-    hua_temp_sweep(_tm_s_1140);
+    hua_temp_sweep(_tm_s_1144);
     {
         HuaVal _rv = hua_own((hua_cap_print(v_out, hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("OK: patched "), hua_to_text(v_rule_name)), hua_text(" in ")), hua_to_text(v_file)), hua_text(" (lines ")), hua_to_text(hua_field_get(v_pr, "start_line"))), hua_text("..")), hua_to_text(hua_field_get(v_pr, "end_line"))), hua_text(")"))), hua_nothing()));
         hua_drop(v_checked);
@@ -82596,7 +82623,7 @@ static HuaVal m5_entry_rule__patch(HuaVal v_args, HuaVal v_stdin_txt, HuaVal v_f
 }
 
 static bool m5_entry_ruleT__context(HuaVal v_args, HuaVal v_files, HuaVal v_app_dir, HuaVal v_env_root, HuaVal v_cwd, HuaVal v_out, int64_t* _okv, HuaVal* _errv) {
-    hua_depth_enter("entry._context (line 1952)");
+    hua_depth_enter("entry._context (line 1958)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_LIST(v_args);
     HUA_WANT_TEXT(v_app_dir);
@@ -82607,52 +82634,52 @@ static bool m5_entry_ruleT__context(HuaVal v_args, HuaVal v_files, HuaVal v_app_
     hua_adopt(&v_env_root);
     hua_adopt(&v_cwd);
     hua_adopt(&v_out);
-    size_t _tm_s_1142 = hua_temp_mark();
+    size_t _tm_s_1146 = hua_temp_mark();
     HuaVal v_file = hua_own(hua_text_lit(""));
-    hua_temp_sweep(_tm_s_1142);
-    size_t _tm_s_1143 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_1146);
+    size_t _tm_s_1147 = hua_temp_mark();
     HuaVal v_target = hua_own(hua_text_lit(""));
-    hua_temp_sweep(_tm_s_1143);
-    size_t _tm_s_1144 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_1147);
+    size_t _tm_s_1148 = hua_temp_mark();
     HuaVal v_entry_opt = hua_own(hua_text_lit(""));
-    hua_temp_sweep(_tm_s_1144);
+    hua_temp_sweep(_tm_s_1148);
     bool r_is_type = false;
     bool r_no_core = false;
     bool r_whole = false;
     int64_t r_i = 1LL;
     while (true) {
-        bool _wc_1163 = (r_i < hua_any_len(v_args));
-        if (!_wc_1163) break;
-        size_t _tm_s_1149 = hua_temp_mark();
+        bool _wc_1167 = (r_i < hua_any_len(v_args));
+        if (!_wc_1167) break;
+        size_t _tm_s_1153 = hua_temp_mark();
         HuaVal v_a = hua_own(hua_index_get(v_args, huaT_int(r_i)));
-        hua_temp_sweep(_tm_s_1149);
-        size_t _tm_c_1161_0 = hua_temp_mark();
-        bool _c_1161_0 = (hua_bool(hua_eq(v_a, hua_text_lit("--project")))).as.b;
-        hua_temp_sweep(_tm_c_1161_0);
-        if (_c_1161_0) {
+        hua_temp_sweep(_tm_s_1153);
+        size_t _tm_c_1165_0 = hua_temp_mark();
+        bool _c_1165_0 = (hua_bool(hua_eq(v_a, hua_text_lit("--project")))).as.b;
+        hua_temp_sweep(_tm_c_1165_0);
+        if (_c_1165_0) {
             r_whole = true;
         }
         else {
-            size_t _tm_c_1161_1 = hua_temp_mark();
-            bool _c_1161_1 = (hua_bool(hua_eq(v_a, hua_text_lit("--type")))).as.b;
-            hua_temp_sweep(_tm_c_1161_1);
-            if (_c_1161_1) {
+            size_t _tm_c_1165_1 = hua_temp_mark();
+            bool _c_1165_1 = (hua_bool(hua_eq(v_a, hua_text_lit("--type")))).as.b;
+            hua_temp_sweep(_tm_c_1165_1);
+            if (_c_1165_1) {
                 r_is_type = true;
             }
             else {
-                size_t _tm_c_1161_2 = hua_temp_mark();
-                bool _c_1161_2 = (hua_bool(hua_eq(v_a, hua_text_lit("--no-core")))).as.b;
-                hua_temp_sweep(_tm_c_1161_2);
-                if (_c_1161_2) {
+                size_t _tm_c_1165_2 = hua_temp_mark();
+                bool _c_1165_2 = (hua_bool(hua_eq(v_a, hua_text_lit("--no-core")))).as.b;
+                hua_temp_sweep(_tm_c_1165_2);
+                if (_c_1165_2) {
                     r_no_core = true;
                 }
                 else {
-                    size_t _tm_c_1161_3 = hua_temp_mark();
-                    bool _c_1161_3 = (hua_bool(hua_eq(v_a, hua_text_lit("--entry")))).as.b;
-                    hua_temp_sweep(_tm_c_1161_3);
-                    if (_c_1161_3) {
-                        bool _c_1154_0 = (huaT_iadd(r_i, 1LL) >= hua_any_len(v_args));
-                        if (_c_1154_0) {
+                    size_t _tm_c_1165_3 = hua_temp_mark();
+                    bool _c_1165_3 = (hua_bool(hua_eq(v_a, hua_text_lit("--entry")))).as.b;
+                    hua_temp_sweep(_tm_c_1165_3);
+                    if (_c_1165_3) {
+                        bool _c_1158_0 = (huaT_iadd(r_i, 1LL) >= hua_any_len(v_args));
+                        if (_c_1158_0) {
                             {
                                 HuaVal _er = hua_own(hua_text_lit("usage: hua context <file.hua> <rule_name> [--type] [--no-core] [--entry <app.hua>] | hua context --project <entry.hua>"));
                                 hua_drop(v_a);
@@ -82672,15 +82699,15 @@ static bool m5_entry_ruleT__context(HuaVal v_args, HuaVal v_files, HuaVal v_app_
                             }
                         }
                         r_i = huaT_iadd(r_i, 1LL);
-                        size_t _tm_s_1156 = hua_temp_mark();
+                        size_t _tm_s_1160 = hua_temp_mark();
                         hua_set(&v_entry_opt, hua_index_get(v_args, huaT_int(r_i)));
-                        hua_temp_sweep(_tm_s_1156);
+                        hua_temp_sweep(_tm_s_1160);
                     }
                     else {
-                        size_t _tm_c_1161_4 = hua_temp_mark();
-                        bool _c_1161_4 = (hua_bool(hua_text_starts_with(v_a, hua_text_lit("-")))).as.b;
-                        hua_temp_sweep(_tm_c_1161_4);
-                        if (_c_1161_4) {
+                        size_t _tm_c_1165_4 = hua_temp_mark();
+                        bool _c_1165_4 = (hua_bool(hua_text_starts_with(v_a, hua_text_lit("-")))).as.b;
+                        hua_temp_sweep(_tm_c_1165_4);
+                        if (_c_1165_4) {
                             {
                                 HuaVal _er = hua_own(hua_text_cat(hua_text_cat(hua_text("hua context: unknown flag `"), hua_to_text(v_a)), hua_text("`")));
                                 hua_drop(v_a);
@@ -82700,22 +82727,22 @@ static bool m5_entry_ruleT__context(HuaVal v_args, HuaVal v_files, HuaVal v_app_
                             }
                         }
                         else {
-                            size_t _tm_c_1161_5 = hua_temp_mark();
-                            bool _c_1161_5 = (hua_bool(hua_eq(v_file, hua_text_lit("")))).as.b;
-                            hua_temp_sweep(_tm_c_1161_5);
-                            if (_c_1161_5) {
-                                size_t _tm_s_1158 = hua_temp_mark();
+                            size_t _tm_c_1165_5 = hua_temp_mark();
+                            bool _c_1165_5 = (hua_bool(hua_eq(v_file, hua_text_lit("")))).as.b;
+                            hua_temp_sweep(_tm_c_1165_5);
+                            if (_c_1165_5) {
+                                size_t _tm_s_1162 = hua_temp_mark();
                                 hua_set(&v_file, v_a);
-                                hua_temp_sweep(_tm_s_1158);
+                                hua_temp_sweep(_tm_s_1162);
                             }
                             else {
-                                size_t _tm_c_1161_6 = hua_temp_mark();
-                                bool _c_1161_6 = (hua_bool(hua_eq(v_target, hua_text_lit("")))).as.b;
-                                hua_temp_sweep(_tm_c_1161_6);
-                                if (_c_1161_6) {
-                                    size_t _tm_s_1159 = hua_temp_mark();
+                                size_t _tm_c_1165_6 = hua_temp_mark();
+                                bool _c_1165_6 = (hua_bool(hua_eq(v_target, hua_text_lit("")))).as.b;
+                                hua_temp_sweep(_tm_c_1165_6);
+                                if (_c_1165_6) {
+                                    size_t _tm_s_1163 = hua_temp_mark();
                                     hua_set(&v_target, v_a);
-                                    hua_temp_sweep(_tm_s_1159);
+                                    hua_temp_sweep(_tm_s_1163);
                                 }
                                 else {
                                     {
@@ -82745,12 +82772,12 @@ static bool m5_entry_ruleT__context(HuaVal v_args, HuaVal v_files, HuaVal v_app_
         r_i = huaT_iadd(r_i, 1LL);
         hua_drop(v_a);
     }
-    bool _c_1168_0 = r_whole;
-    if (_c_1168_0) {
-        size_t _tm_c_1165_0 = hua_temp_mark();
-        bool _c_1165_0 = (huaT_b(hua_bool(hua_eq(v_file, hua_text_lit("")))) || huaT_b(hua_bool(!hua_eq(v_target, hua_text_lit("")))));
-        hua_temp_sweep(_tm_c_1165_0);
-        if (_c_1165_0) {
+    bool _c_1172_0 = r_whole;
+    if (_c_1172_0) {
+        size_t _tm_c_1169_0 = hua_temp_mark();
+        bool _c_1169_0 = (huaT_b(hua_bool(hua_eq(v_file, hua_text_lit("")))) || huaT_b(hua_bool(!hua_eq(v_target, hua_text_lit("")))));
+        hua_temp_sweep(_tm_c_1169_0);
+        if (_c_1169_0) {
             {
                 HuaVal _er = hua_own(hua_text_lit("usage: hua context --project <entry.hua>"));
                 hua_drop(v_entry_opt);
@@ -82768,11 +82795,11 @@ static bool m5_entry_ruleT__context(HuaVal v_args, HuaVal v_files, HuaVal v_app_
                 return false;
             }
         }
-        size_t _tm_s_1166 = hua_temp_mark();
-        HuaVal _te_6289;
-        if (!m5_entry_ruleT__context_project(hua_move(&v_files), hua_move(&v_app_dir), hua_move(&v_env_root), hua_move(&v_file), hua_move(&v_out), &_te_6289)) {
+        size_t _tm_s_1170 = hua_temp_mark();
+        HuaVal _te_6318;
+        if (!m5_entry_ruleT__context_project(hua_move(&v_files), hua_move(&v_app_dir), hua_move(&v_env_root), hua_move(&v_file), hua_move(&v_out), &_te_6318)) {
             {
-                HuaVal _er = hua_own(_te_6289);
+                HuaVal _er = hua_own(_te_6318);
                 hua_drop(v_entry_opt);
                 hua_drop(v_target);
                 hua_drop(v_file);
@@ -82789,7 +82816,7 @@ static bool m5_entry_ruleT__context(HuaVal v_args, HuaVal v_files, HuaVal v_app_
             }
         }
         (void)(hua_nothing());
-        hua_temp_sweep(_tm_s_1166);
+        hua_temp_sweep(_tm_s_1170);
         {
             int64_t _okr = 0LL;
             hua_drop(v_entry_opt);
@@ -82807,10 +82834,10 @@ static bool m5_entry_ruleT__context(HuaVal v_args, HuaVal v_files, HuaVal v_app_
             return true;
         }
     }
-    size_t _tm_c_1170_0 = hua_temp_mark();
-    bool _c_1170_0 = (huaT_b(hua_bool(hua_eq(v_file, hua_text_lit("")))) || huaT_b(hua_bool(hua_eq(v_target, hua_text_lit("")))));
-    hua_temp_sweep(_tm_c_1170_0);
-    if (_c_1170_0) {
+    size_t _tm_c_1174_0 = hua_temp_mark();
+    bool _c_1174_0 = (huaT_b(hua_bool(hua_eq(v_file, hua_text_lit("")))) || huaT_b(hua_bool(hua_eq(v_target, hua_text_lit("")))));
+    hua_temp_sweep(_tm_c_1174_0);
+    if (_c_1174_0) {
         {
             HuaVal _er = hua_own(hua_text_lit("usage: hua context <file.hua> <rule_name> [--type] [--no-core] [--entry <app.hua>] | hua context --project <entry.hua>"));
             hua_drop(v_entry_opt);
@@ -82828,10 +82855,10 @@ static bool m5_entry_ruleT__context(HuaVal v_args, HuaVal v_files, HuaVal v_app_
             return false;
         }
     }
-    size_t _tm_c_1172_0 = hua_temp_mark();
-    bool _c_1172_0 = (huaT_b(hua_bool(!hua_eq(v_entry_opt, hua_text_lit("")))) && (!huaT_b(hua_bool(hua_text_ends_with(v_entry_opt, hua_text_lit(".hua"))))));
-    hua_temp_sweep(_tm_c_1172_0);
-    if (_c_1172_0) {
+    size_t _tm_c_1176_0 = hua_temp_mark();
+    bool _c_1176_0 = (huaT_b(hua_bool(!hua_eq(v_entry_opt, hua_text_lit("")))) && (!huaT_b(hua_bool(hua_text_ends_with(v_entry_opt, hua_text_lit(".hua"))))));
+    hua_temp_sweep(_tm_c_1176_0);
+    if (_c_1176_0) {
         {
             HuaVal _er = hua_own(hua_text_lit("hua context: --entry must be a .hua file"));
             hua_drop(v_entry_opt);
@@ -82849,11 +82876,11 @@ static bool m5_entry_ruleT__context(HuaVal v_args, HuaVal v_files, HuaVal v_app_
             return false;
         }
     }
-    size_t _tm_s_1173 = hua_temp_mark();
-    HuaVal _try_6324 = hua_or_err(hua_cap_read(v_files, v_file), hua_text_cat(hua_text("cannot read "), hua_to_text(v_file)));
-    if (_try_6324.tag == HUA_RES && !_try_6324.as.res.ok) {
+    size_t _tm_s_1177 = hua_temp_mark();
+    HuaVal _try_6353 = hua_or_err(hua_cap_read(v_files, v_file), hua_text_cat(hua_text("cannot read "), hua_to_text(v_file)));
+    if (_try_6353.tag == HUA_RES && !_try_6353.as.res.ok) {
         {
-            HuaVal _rv = hua_own(_try_6324);
+            HuaVal _rv = hua_own(_try_6353);
             hua_drop(v_entry_opt);
             hua_drop(v_target);
             hua_drop(v_file);
@@ -82871,7 +82898,7 @@ static bool m5_entry_ruleT__context(HuaVal v_args, HuaVal v_files, HuaVal v_app_
             return false;
         }
     }
-    if (_try_6324.tag == HUA_OPT && !_try_6324.as.opt.has) {
+    if (_try_6353.tag == HUA_OPT && !_try_6353.as.opt.has) {
         {
             HuaVal _rv = hua_own(hua_absent());
             hua_drop(v_entry_opt);
@@ -82891,17 +82918,17 @@ static bool m5_entry_ruleT__context(HuaVal v_args, HuaVal v_files, HuaVal v_app_
             return false;
         }
     }
-    HuaVal _val_6324 = (_try_6324.tag == HUA_RES ? hua_clone(*_try_6324.as.res.val) : hua_clone(*_try_6324.as.opt.inner));
-    HuaVal v_src = hua_own(_val_6324);
-    hua_temp_sweep(_tm_s_1173);
-    size_t _tm_s_1174 = hua_temp_mark();
+    HuaVal _val_6353 = (_try_6353.tag == HUA_RES ? hua_clone(*_try_6353.as.res.val) : hua_clone(*_try_6353.as.opt.inner));
+    HuaVal v_src = hua_own(_val_6353);
+    hua_temp_sweep(_tm_s_1177);
+    size_t _tm_s_1178 = hua_temp_mark();
     HuaVal v_docs = hua_own(hua_path_join(hua_path_parent(v_app_dir), hua_text_lit("docs/FM.md")));
-    hua_temp_sweep(_tm_s_1174);
-    size_t _tm_s_1175 = hua_temp_mark();
-    HuaVal _try_6343 = hua_or_err(hua_cap_read(v_files, v_docs), hua_text_cat(hua_text("cannot read "), hua_to_text(v_docs)));
-    if (_try_6343.tag == HUA_RES && !_try_6343.as.res.ok) {
+    hua_temp_sweep(_tm_s_1178);
+    size_t _tm_s_1179 = hua_temp_mark();
+    HuaVal _try_6372 = hua_or_err(hua_cap_read(v_files, v_docs), hua_text_cat(hua_text("cannot read "), hua_to_text(v_docs)));
+    if (_try_6372.tag == HUA_RES && !_try_6372.as.res.ok) {
         {
-            HuaVal _rv = hua_own(_try_6343);
+            HuaVal _rv = hua_own(_try_6372);
             hua_drop(v_docs);
             hua_drop(v_src);
             hua_drop(v_entry_opt);
@@ -82921,7 +82948,7 @@ static bool m5_entry_ruleT__context(HuaVal v_args, HuaVal v_files, HuaVal v_app_
             return false;
         }
     }
-    if (_try_6343.tag == HUA_OPT && !_try_6343.as.opt.has) {
+    if (_try_6372.tag == HUA_OPT && !_try_6372.as.opt.has) {
         {
             HuaVal _rv = hua_own(hua_absent());
             hua_drop(v_docs);
@@ -82943,28 +82970,28 @@ static bool m5_entry_ruleT__context(HuaVal v_args, HuaVal v_files, HuaVal v_app_
             return false;
         }
     }
-    HuaVal _val_6343 = (_try_6343.tag == HUA_RES ? hua_clone(*_try_6343.as.res.val) : hua_clone(*_try_6343.as.opt.inner));
-    HuaVal v_fm = hua_own(_val_6343);
-    hua_temp_sweep(_tm_s_1175);
-    size_t _tm_s_1176 = hua_temp_mark();
-    HuaVal v_entry_file = hua_own(v_entry_opt);
-    hua_temp_sweep(_tm_s_1176);
-    size_t _tm_c_1178_0 = hua_temp_mark();
-    bool _c_1178_0 = (hua_bool(hua_eq(v_entry_file, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_1178_0);
-    if (_c_1178_0) {
-        size_t _tm_s_1177 = hua_temp_mark();
-        hua_set(&v_entry_file, v_file);
-        hua_temp_sweep(_tm_s_1177);
-    }
-    size_t _tm_s_1179 = hua_temp_mark();
-    HuaVal v_tmod = hua_own(m5_entry_rule__mod_name_for_file(v_file, v_entry_file));
+    HuaVal _val_6372 = (_try_6372.tag == HUA_RES ? hua_clone(*_try_6372.as.res.val) : hua_clone(*_try_6372.as.opt.inner));
+    HuaVal v_fm = hua_own(_val_6372);
     hua_temp_sweep(_tm_s_1179);
     size_t _tm_s_1180 = hua_temp_mark();
-    HuaVal _try_6364 = m5_entry_ruleT__load_entry_bundle(v_files, v_app_dir, v_env_root, v_entry_file, true);
-    if (_try_6364.tag == HUA_RES && !_try_6364.as.res.ok) {
+    HuaVal v_entry_file = hua_own(v_entry_opt);
+    hua_temp_sweep(_tm_s_1180);
+    size_t _tm_c_1182_0 = hua_temp_mark();
+    bool _c_1182_0 = (hua_bool(hua_eq(v_entry_file, hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_1182_0);
+    if (_c_1182_0) {
+        size_t _tm_s_1181 = hua_temp_mark();
+        hua_set(&v_entry_file, v_file);
+        hua_temp_sweep(_tm_s_1181);
+    }
+    size_t _tm_s_1183 = hua_temp_mark();
+    HuaVal v_tmod = hua_own(m5_entry_rule__mod_name_for_file(v_file, v_entry_file));
+    hua_temp_sweep(_tm_s_1183);
+    size_t _tm_s_1184 = hua_temp_mark();
+    HuaVal _try_6393 = m5_entry_ruleT__load_entry_bundle(v_files, v_app_dir, v_env_root, v_entry_file, true);
+    if (_try_6393.tag == HUA_RES && !_try_6393.as.res.ok) {
         {
-            HuaVal _rv = hua_own(_try_6364);
+            HuaVal _rv = hua_own(_try_6393);
             hua_drop(v_tmod);
             hua_drop(v_entry_file);
             hua_drop(v_fm);
@@ -82987,7 +83014,7 @@ static bool m5_entry_ruleT__context(HuaVal v_args, HuaVal v_files, HuaVal v_app_
             return false;
         }
     }
-    if (_try_6364.tag == HUA_OPT && !_try_6364.as.opt.has) {
+    if (_try_6393.tag == HUA_OPT && !_try_6393.as.opt.has) {
         {
             HuaVal _rv = hua_own(hua_absent());
             hua_drop(v_tmod);
@@ -83012,86 +83039,86 @@ static bool m5_entry_ruleT__context(HuaVal v_args, HuaVal v_files, HuaVal v_app_
             return false;
         }
     }
-    HuaVal _val_6364 = (_try_6364.tag == HUA_RES ? hua_clone(*_try_6364.as.res.val) : hua_clone(*_try_6364.as.opt.inner));
-    HuaVal v_bundle = hua_own(_val_6364);
-    hua_temp_sweep(_tm_s_1180);
-    size_t _tm_s_1181 = hua_temp_mark();
+    HuaVal _val_6393 = (_try_6393.tag == HUA_RES ? hua_clone(*_try_6393.as.res.val) : hua_clone(*_try_6393.as.opt.inner));
+    HuaVal v_bundle = hua_own(_val_6393);
+    hua_temp_sweep(_tm_s_1184);
+    size_t _tm_s_1185 = hua_temp_mark();
     HuaVal v_plugin_chunks = hua_own(hua_list_new());
-    hua_temp_sweep(_tm_s_1181);
-    bool _c_1198_0 = (!r_is_type);
-    if (_c_1198_0) {
-        size_t _tm_s_1182 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_1185);
+    bool _c_1202_0 = (!r_is_type);
+    if (_c_1202_0) {
+        size_t _tm_s_1186 = hua_temp_mark();
         HuaVal v_local_dir = hua_own(hua_path_parent(v_file));
-        hua_temp_sweep(_tm_s_1182);
-        size_t _tm_c_1184_0 = hua_temp_mark();
-        bool _c_1184_0 = (hua_bool(hua_eq(v_local_dir, hua_text_lit("")))).as.b;
-        hua_temp_sweep(_tm_c_1184_0);
-        if (_c_1184_0) {
-            size_t _tm_s_1183 = hua_temp_mark();
+        hua_temp_sweep(_tm_s_1186);
+        size_t _tm_c_1188_0 = hua_temp_mark();
+        bool _c_1188_0 = (hua_bool(hua_eq(v_local_dir, hua_text_lit("")))).as.b;
+        hua_temp_sweep(_tm_c_1188_0);
+        if (_c_1188_0) {
+            size_t _tm_s_1187 = hua_temp_mark();
             hua_set(&v_local_dir, hua_text_lit("."));
-            hua_temp_sweep(_tm_s_1183);
+            hua_temp_sweep(_tm_s_1187);
         }
-        size_t _tm_s_1185 = hua_temp_mark();
+        size_t _tm_s_1189 = hua_temp_mark();
         HuaVal v_root = hua_own(m5_entry_rule_plugin_root(hua_move(&v_env_root), hua_move(&v_app_dir)));
-        hua_temp_sweep(_tm_s_1185);
+        hua_temp_sweep(_tm_s_1189);
         {
-            size_t _tm_e_1197 = hua_temp_mark();
-            HuaVal _it_raw_1197 = hua_field_get(v_bundle, "modules");
-            HuaVal it_1197 = hua_own((_it_raw_1197.tag == HUA_TEXT ? hua_text_chars(_it_raw_1197) : (_it_raw_1197.tag == HUA_MAP ? hua_map_keys(_it_raw_1197) : hua_iter_list(_it_raw_1197))));
-            hua_temp_sweep(_tm_e_1197);
-            for (int64_t _idx_1197 = 0; _idx_1197 < hua_list_len(it_1197); _idx_1197++) {
-                size_t _tm_i_1197 = hua_temp_mark();
-                HuaVal v_lm = hua_own(hua_list_at(it_1197, _idx_1197));
-                hua_temp_sweep(_tm_i_1197);
-                size_t _tm_c_1196_0 = hua_temp_mark();
-                bool _c_1196_0 = (hua_bool(hua_eq(hua_field_get(v_lm, "name"), v_tmod))).as.b;
-                hua_temp_sweep(_tm_c_1196_0);
-                if (_c_1196_0) {
+            size_t _tm_e_1201 = hua_temp_mark();
+            HuaVal _it_raw_1201 = hua_field_get(v_bundle, "modules");
+            HuaVal it_1201 = hua_own((_it_raw_1201.tag == HUA_TEXT ? hua_text_chars(_it_raw_1201) : (_it_raw_1201.tag == HUA_MAP ? hua_map_keys(_it_raw_1201) : hua_iter_list(_it_raw_1201))));
+            hua_temp_sweep(_tm_e_1201);
+            for (int64_t _idx_1201 = 0; _idx_1201 < hua_list_len(it_1201); _idx_1201++) {
+                size_t _tm_i_1201 = hua_temp_mark();
+                HuaVal v_lm = hua_own(hua_list_at(it_1201, _idx_1201));
+                hua_temp_sweep(_tm_i_1201);
+                size_t _tm_c_1200_0 = hua_temp_mark();
+                bool _c_1200_0 = (hua_bool(hua_eq(hua_field_get(v_lm, "name"), v_tmod))).as.b;
+                hua_temp_sweep(_tm_c_1200_0);
+                if (_c_1200_0) {
                     {
-                        size_t _tm_e_1194 = hua_temp_mark();
-                        HuaVal _it_raw_1194 = hua_field_get(hua_field_get(v_lm, "prog"), "rules");
-                        HuaVal it_1194 = hua_own((_it_raw_1194.tag == HUA_TEXT ? hua_text_chars(_it_raw_1194) : (_it_raw_1194.tag == HUA_MAP ? hua_map_keys(_it_raw_1194) : hua_iter_list(_it_raw_1194))));
-                        hua_temp_sweep(_tm_e_1194);
-                        for (int64_t _idx_1194 = 0; _idx_1194 < hua_list_len(it_1194); _idx_1194++) {
-                            size_t _tm_i_1194 = hua_temp_mark();
-                            HuaVal v_rr = hua_own(hua_list_at(it_1194, _idx_1194));
-                            hua_temp_sweep(_tm_i_1194);
-                            size_t _tm_c_1193_0 = hua_temp_mark();
-                            bool _c_1193_0 = (hua_bool(hua_eq(hua_field_get(v_rr, "name"), v_target))).as.b;
-                            hua_temp_sweep(_tm_c_1193_0);
-                            if (_c_1193_0) {
-                                size_t _tm_s_1186 = hua_temp_mark();
+                        size_t _tm_e_1198 = hua_temp_mark();
+                        HuaVal _it_raw_1198 = hua_field_get(hua_field_get(v_lm, "prog"), "rules");
+                        HuaVal it_1198 = hua_own((_it_raw_1198.tag == HUA_TEXT ? hua_text_chars(_it_raw_1198) : (_it_raw_1198.tag == HUA_MAP ? hua_map_keys(_it_raw_1198) : hua_iter_list(_it_raw_1198))));
+                        hua_temp_sweep(_tm_e_1198);
+                        for (int64_t _idx_1198 = 0; _idx_1198 < hua_list_len(it_1198); _idx_1198++) {
+                            size_t _tm_i_1198 = hua_temp_mark();
+                            HuaVal v_rr = hua_own(hua_list_at(it_1198, _idx_1198));
+                            hua_temp_sweep(_tm_i_1198);
+                            size_t _tm_c_1197_0 = hua_temp_mark();
+                            bool _c_1197_0 = (hua_bool(hua_eq(hua_field_get(v_rr, "name"), v_target))).as.b;
+                            hua_temp_sweep(_tm_c_1197_0);
+                            if (_c_1197_0) {
+                                size_t _tm_s_1190 = hua_temp_mark();
                                 HuaVal v_rsp = hua_own(m8_devtools_ruleT_item_span(v_src, huaT_i(hua_take_field_arg(&v_rr, "line")), huaT_i(hua_take_field_arg(&v_rr, "end_line"))));
-                                hua_temp_sweep(_tm_s_1186);
+                                hua_temp_sweep(_tm_s_1190);
                                 {
-                                    size_t _tm_e_1191 = hua_temp_mark();
-                                    HuaVal _it_raw_1191 = hua_field_get(hua_field_get(v_lm, "prog"), "uses");
-                                    HuaVal it_1191 = hua_own((_it_raw_1191.tag == HUA_TEXT ? hua_text_chars(_it_raw_1191) : (_it_raw_1191.tag == HUA_MAP ? hua_map_keys(_it_raw_1191) : hua_iter_list(_it_raw_1191))));
-                                    hua_temp_sweep(_tm_e_1191);
-                                    for (int64_t _idx_1191 = 0; _idx_1191 < hua_list_len(it_1191); _idx_1191++) {
-                                        size_t _tm_i_1191 = hua_temp_mark();
-                                        HuaVal v_un = hua_own(hua_list_at(it_1191, _idx_1191));
-                                        hua_temp_sweep(_tm_i_1191);
-                                        size_t _tm_c_1190_0 = hua_temp_mark();
-                                        bool _c_1190_0 = ((!m7_checker_ruleT_is_std_mod(v_un)) && huaT_b(hua_bool(hua_any_contains(hua_field_get(v_rsp, "text"), hua_text_cat(hua_to_text(v_un), hua_text("."))))));
-                                        hua_temp_sweep(_tm_c_1190_0);
-                                        if (_c_1190_0) {
-                                            size_t _tm_s_1187 = hua_temp_mark();
+                                    size_t _tm_e_1195 = hua_temp_mark();
+                                    HuaVal _it_raw_1195 = hua_field_get(hua_field_get(v_lm, "prog"), "uses");
+                                    HuaVal it_1195 = hua_own((_it_raw_1195.tag == HUA_TEXT ? hua_text_chars(_it_raw_1195) : (_it_raw_1195.tag == HUA_MAP ? hua_map_keys(_it_raw_1195) : hua_iter_list(_it_raw_1195))));
+                                    hua_temp_sweep(_tm_e_1195);
+                                    for (int64_t _idx_1195 = 0; _idx_1195 < hua_list_len(it_1195); _idx_1195++) {
+                                        size_t _tm_i_1195 = hua_temp_mark();
+                                        HuaVal v_un = hua_own(hua_list_at(it_1195, _idx_1195));
+                                        hua_temp_sweep(_tm_i_1195);
+                                        size_t _tm_c_1194_0 = hua_temp_mark();
+                                        bool _c_1194_0 = ((!m7_checker_ruleT_is_std_mod(v_un)) && huaT_b(hua_bool(hua_any_contains(hua_field_get(v_rsp, "text"), hua_text_cat(hua_to_text(v_un), hua_text("."))))));
+                                        hua_temp_sweep(_tm_c_1194_0);
+                                        if (_c_1194_0) {
+                                            size_t _tm_s_1191 = hua_temp_mark();
                                             HuaVal v_pbody = hua_own(m5_entry_rule__plugin_fm(v_files, v_local_dir, v_root, hua_move(&v_un)));
-                                            hua_temp_sweep(_tm_s_1187);
-                                            size_t _tm_c_1189_0 = hua_temp_mark();
-                                            bool _c_1189_0 = (hua_bool(!hua_eq(v_pbody, hua_text_lit("")))).as.b;
-                                            hua_temp_sweep(_tm_c_1189_0);
-                                            if (_c_1189_0) {
-                                                size_t _tm_s_1188 = hua_temp_mark();
+                                            hua_temp_sweep(_tm_s_1191);
+                                            size_t _tm_c_1193_0 = hua_temp_mark();
+                                            bool _c_1193_0 = (hua_bool(!hua_eq(v_pbody, hua_text_lit("")))).as.b;
+                                            hua_temp_sweep(_tm_c_1193_0);
+                                            if (_c_1193_0) {
+                                                size_t _tm_s_1192 = hua_temp_mark();
                                                 (void)((hua_pend_push(m8_devtools_rule_fm_brief_plugin(hua_move(&v_pbody))), hua_list_add_pend(&v_plugin_chunks)));
-                                                hua_temp_sweep(_tm_s_1188);
+                                                hua_temp_sweep(_tm_s_1192);
                                             }
                                             hua_drop(v_pbody);
                                         }
                                         hua_drop(v_un);
                                     }
-                                    hua_drop(it_1191);
+                                    hua_drop(it_1195);
                                 }
                                 hua_drop(v_rsp);
                                 hua_drop(v_rr);
@@ -83099,23 +83126,23 @@ static bool m5_entry_ruleT__context(HuaVal v_args, HuaVal v_files, HuaVal v_app_
                             }
                             hua_drop(v_rr);
                         }
-                        hua_drop(it_1194);
+                        hua_drop(it_1198);
                     }
                     hua_drop(v_lm);
                     break;
                 }
                 hua_drop(v_lm);
             }
-            hua_drop(it_1197);
+            hua_drop(it_1201);
         }
         hua_drop(v_root);
         hua_drop(v_local_dir);
     }
-    size_t _tm_s_1199 = hua_temp_mark();
-    HuaVal _try_6448 = m6_impact_rule_load_project(hua_move(&v_files), v_entry_file, hua_move(&v_file), hua_move(&v_cwd));
-    if (_try_6448.tag == HUA_RES && !_try_6448.as.res.ok) {
+    size_t _tm_s_1203 = hua_temp_mark();
+    HuaVal _try_6477 = m6_impact_rule_load_project(hua_move(&v_files), v_entry_file, hua_move(&v_file), hua_move(&v_cwd));
+    if (_try_6477.tag == HUA_RES && !_try_6477.as.res.ok) {
         {
-            HuaVal _rv = hua_own(_try_6448);
+            HuaVal _rv = hua_own(_try_6477);
             hua_drop(v_plugin_chunks);
             hua_drop(v_bundle);
             hua_drop(v_tmod);
@@ -83140,7 +83167,7 @@ static bool m5_entry_ruleT__context(HuaVal v_args, HuaVal v_files, HuaVal v_app_
             return false;
         }
     }
-    if (_try_6448.tag == HUA_OPT && !_try_6448.as.opt.has) {
+    if (_try_6477.tag == HUA_OPT && !_try_6477.as.opt.has) {
         {
             HuaVal _rv = hua_own(hua_absent());
             hua_drop(v_plugin_chunks);
@@ -83167,40 +83194,40 @@ static bool m5_entry_ruleT__context(HuaVal v_args, HuaVal v_files, HuaVal v_app_
             return false;
         }
     }
-    HuaVal _val_6448 = (_try_6448.tag == HUA_RES ? hua_clone(*_try_6448.as.res.val) : hua_clone(*_try_6448.as.opt.inner));
-    HuaVal v_pm = hua_own(_val_6448);
-    hua_temp_sweep(_tm_s_1199);
-    size_t _tm_s_1200 = hua_temp_mark();
+    HuaVal _val_6477 = (_try_6477.tag == HUA_RES ? hua_clone(*_try_6477.as.res.val) : hua_clone(*_try_6477.as.opt.inner));
+    HuaVal v_pm = hua_own(_val_6477);
+    hua_temp_sweep(_tm_s_1203);
+    size_t _tm_s_1204 = hua_temp_mark();
     HuaVal v_callers = hua_own(hua_list_new());
-    hua_temp_sweep(_tm_s_1200);
-    size_t _tm_s_1201 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_1204);
+    size_t _tm_s_1205 = hua_temp_mark();
     HuaVal v_refs = hua_own(hua_list_new());
-    hua_temp_sweep(_tm_s_1201);
-    size_t _tm_s_1202 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_1205);
+    size_t _tm_s_1206 = hua_temp_mark();
     HuaVal v_res = hua_own(m6_impact_ruleT_resolve_in_focus(v_pm, v_target, r_is_type));
-    hua_temp_sweep(_tm_s_1202);
-    size_t _tm_c_1206_0 = hua_temp_mark();
-    bool _c_1206_0 = (hua_field_get(v_res, "found")).as.b;
-    hua_temp_sweep(_tm_c_1206_0);
-    if (_c_1206_0) {
-        size_t _tm_s_1203 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_1206);
+    size_t _tm_c_1210_0 = hua_temp_mark();
+    bool _c_1210_0 = (hua_field_get(v_res, "found")).as.b;
+    hua_temp_sweep(_tm_c_1210_0);
+    if (_c_1210_0) {
+        size_t _tm_s_1207 = hua_temp_mark();
         hua_set(&v_callers, m6_impact_rule_caller_lines(v_pm, hua_field_get(v_res, "target")));
-        hua_temp_sweep(_tm_s_1203);
-        bool _c_1205_0 = r_is_type;
-        if (_c_1205_0) {
-            size_t _tm_s_1204 = hua_temp_mark();
+        hua_temp_sweep(_tm_s_1207);
+        bool _c_1209_0 = r_is_type;
+        if (_c_1209_0) {
+            size_t _tm_s_1208 = hua_temp_mark();
             hua_set(&v_refs, m6_impact_rule_site_lines(v_pm, hua_take_field_arg(&v_res, "target")));
-            hua_temp_sweep(_tm_s_1204);
+            hua_temp_sweep(_tm_s_1208);
         }
     }
-    size_t _tm_s_1207 = hua_temp_mark();
-    HuaVal _ord_6490 = hua_clone(hua_list_join(v_plugin_chunks, hua_text_lit("\n\n")));
-    bool _ordr_6493 = r_is_type;
-    bool _ordr_6494 = r_no_core;
-    HuaVal _try_6502 = m8_devtools_ruleT_rule_context(hua_move(&v_bundle), hua_move(&v_src), hua_move(&v_fm), _ord_6490, hua_move(&v_tmod), hua_move(&v_target), _ordr_6493, _ordr_6494, hua_move(&v_callers), hua_move(&v_refs), hua_path_name(v_entry_file));
-    if (_try_6502.tag == HUA_RES && !_try_6502.as.res.ok) {
+    size_t _tm_s_1211 = hua_temp_mark();
+    HuaVal _ord_6519 = hua_clone(hua_list_join(v_plugin_chunks, hua_text_lit("\n\n")));
+    bool _ordr_6522 = r_is_type;
+    bool _ordr_6523 = r_no_core;
+    HuaVal _try_6531 = m8_devtools_ruleT_rule_context(hua_move(&v_bundle), hua_move(&v_src), hua_move(&v_fm), _ord_6519, hua_move(&v_tmod), hua_move(&v_target), _ordr_6522, _ordr_6523, hua_move(&v_callers), hua_move(&v_refs), hua_path_name(v_entry_file));
+    if (_try_6531.tag == HUA_RES && !_try_6531.as.res.ok) {
         {
-            HuaVal _rv = hua_own(_try_6502);
+            HuaVal _rv = hua_own(_try_6531);
             hua_drop(v_res);
             hua_drop(v_refs);
             hua_drop(v_callers);
@@ -83229,7 +83256,7 @@ static bool m5_entry_ruleT__context(HuaVal v_args, HuaVal v_files, HuaVal v_app_
             return false;
         }
     }
-    if (_try_6502.tag == HUA_OPT && !_try_6502.as.opt.has) {
+    if (_try_6531.tag == HUA_OPT && !_try_6531.as.opt.has) {
         {
             HuaVal _rv = hua_own(hua_absent());
             hua_drop(v_res);
@@ -83260,37 +83287,37 @@ static bool m5_entry_ruleT__context(HuaVal v_args, HuaVal v_files, HuaVal v_app_
             return false;
         }
     }
-    HuaVal _val_6502 = (_try_6502.tag == HUA_RES ? hua_clone(*_try_6502.as.res.val) : hua_clone(*_try_6502.as.opt.inner));
-    HuaVal v_txt = hua_own(_val_6502);
-    hua_temp_sweep(_tm_s_1207);
+    HuaVal _val_6531 = (_try_6531.tag == HUA_RES ? hua_clone(*_try_6531.as.res.val) : hua_clone(*_try_6531.as.opt.inner));
+    HuaVal v_txt = hua_own(_val_6531);
+    hua_temp_sweep(_tm_s_1211);
     int64_t r_code = 0LL;
-    size_t _tm_c_1211_0 = hua_temp_mark();
-    bool _c_1211_0 = (hua_bool(!hua_eq(hua_field_get(v_pm, "incomplete"), hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_1211_0);
-    if (_c_1211_0) {
-        size_t _tm_s_1209 = hua_temp_mark();
+    size_t _tm_c_1215_0 = hua_temp_mark();
+    bool _c_1215_0 = (hua_bool(!hua_eq(hua_field_get(v_pm, "incomplete"), hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_1215_0);
+    if (_c_1215_0) {
+        size_t _tm_s_1213 = hua_temp_mark();
         (void)((hua_cap_print(v_out, hua_field_get(v_pm, "incomplete")), hua_nothing()));
-        hua_temp_sweep(_tm_s_1209);
+        hua_temp_sweep(_tm_s_1213);
         r_code = 3LL;
     }
-    size_t _tm_s_1212 = hua_temp_mark();
+    size_t _tm_s_1216 = hua_temp_mark();
     (void)((hua_cap_print(v_out, v_txt), hua_nothing()));
-    hua_temp_sweep(_tm_s_1212);
+    hua_temp_sweep(_tm_s_1216);
     {
-        size_t _tm_e_1214 = hua_temp_mark();
-        HuaVal _it_raw_1214 = hua_field_get(v_pm, "notes");
-        HuaVal it_1214 = hua_own((_it_raw_1214.tag == HUA_TEXT ? hua_text_chars(_it_raw_1214) : (_it_raw_1214.tag == HUA_MAP ? hua_map_keys(_it_raw_1214) : hua_iter_list(_it_raw_1214))));
-        hua_temp_sweep(_tm_e_1214);
-        for (int64_t _idx_1214 = 0; _idx_1214 < hua_list_len(it_1214); _idx_1214++) {
-            size_t _tm_i_1214 = hua_temp_mark();
-            HuaVal v_note = hua_own(hua_list_at(it_1214, _idx_1214));
-            hua_temp_sweep(_tm_i_1214);
-            size_t _tm_s_1213 = hua_temp_mark();
+        size_t _tm_e_1218 = hua_temp_mark();
+        HuaVal _it_raw_1218 = hua_field_get(v_pm, "notes");
+        HuaVal it_1218 = hua_own((_it_raw_1218.tag == HUA_TEXT ? hua_text_chars(_it_raw_1218) : (_it_raw_1218.tag == HUA_MAP ? hua_map_keys(_it_raw_1218) : hua_iter_list(_it_raw_1218))));
+        hua_temp_sweep(_tm_e_1218);
+        for (int64_t _idx_1218 = 0; _idx_1218 < hua_list_len(it_1218); _idx_1218++) {
+            size_t _tm_i_1218 = hua_temp_mark();
+            HuaVal v_note = hua_own(hua_list_at(it_1218, _idx_1218));
+            hua_temp_sweep(_tm_i_1218);
+            size_t _tm_s_1217 = hua_temp_mark();
             (void)((hua_cap_print(v_out, v_note), hua_nothing()));
-            hua_temp_sweep(_tm_s_1213);
+            hua_temp_sweep(_tm_s_1217);
             hua_drop(v_note);
         }
-        hua_drop(it_1214);
+        hua_drop(it_1218);
     }
     {
         int64_t _okr = r_code;
@@ -83335,7 +83362,7 @@ static HuaVal m5_entry_rule__context(HuaVal v_args, HuaVal v_files, HuaVal v_app
 }
 
 static bool m5_entry_ruleT__context_project(HuaVal v_files, HuaVal v_app_dir, HuaVal v_env_root, HuaVal v_file, HuaVal v_out, HuaVal* _errv) {
-    hua_depth_enter("entry._context_project (line 2060)");
+    hua_depth_enter("entry._context_project (line 2066)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_app_dir);
     HUA_WANT_TEXT(v_file);
@@ -83344,11 +83371,11 @@ static bool m5_entry_ruleT__context_project(HuaVal v_files, HuaVal v_app_dir, Hu
     hua_adopt(&v_env_root);
     hua_adopt(&v_file);
     hua_adopt(&v_out);
-    size_t _tm_s_1216 = hua_temp_mark();
-    HuaVal _try_6543 = m5_entry_ruleT__load_entry_bundle(v_files, hua_move(&v_app_dir), hua_move(&v_env_root), v_file, false);
-    if (_try_6543.tag == HUA_RES && !_try_6543.as.res.ok) {
+    size_t _tm_s_1220 = hua_temp_mark();
+    HuaVal _try_6572 = m5_entry_ruleT__load_entry_bundle(v_files, hua_move(&v_app_dir), hua_move(&v_env_root), v_file, false);
+    if (_try_6572.tag == HUA_RES && !_try_6572.as.res.ok) {
         {
-            HuaVal _rv = hua_own(_try_6543);
+            HuaVal _rv = hua_own(_try_6572);
             hua_drop(v_out);
             hua_drop(v_file);
             hua_drop(v_env_root);
@@ -83362,7 +83389,7 @@ static bool m5_entry_ruleT__context_project(HuaVal v_files, HuaVal v_app_dir, Hu
             return false;
         }
     }
-    if (_try_6543.tag == HUA_OPT && !_try_6543.as.opt.has) {
+    if (_try_6572.tag == HUA_OPT && !_try_6572.as.opt.has) {
         {
             HuaVal _rv = hua_own(hua_absent());
             hua_drop(v_out);
@@ -83378,69 +83405,69 @@ static bool m5_entry_ruleT__context_project(HuaVal v_files, HuaVal v_app_dir, Hu
             return false;
         }
     }
-    HuaVal _val_6543 = (_try_6543.tag == HUA_RES ? hua_clone(*_try_6543.as.res.val) : hua_clone(*_try_6543.as.opt.inner));
-    HuaVal v_bundle = hua_own(_val_6543);
-    hua_temp_sweep(_tm_s_1216);
-    size_t _tm_s_1217 = hua_temp_mark();
-    HuaVal v_base_dir = hua_own(hua_path_parent(v_file));
-    hua_temp_sweep(_tm_s_1217);
-    size_t _tm_c_1219_0 = hua_temp_mark();
-    bool _c_1219_0 = (hua_bool(hua_eq(v_base_dir, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_1219_0);
-    if (_c_1219_0) {
-        size_t _tm_s_1218 = hua_temp_mark();
-        hua_set(&v_base_dir, hua_text_lit("."));
-        hua_temp_sweep(_tm_s_1218);
-    }
-    size_t _tm_s_1220 = hua_temp_mark();
-    HuaVal v_labels = hua_own(hua_list_new());
+    HuaVal _val_6572 = (_try_6572.tag == HUA_RES ? hua_clone(*_try_6572.as.res.val) : hua_clone(*_try_6572.as.opt.inner));
+    HuaVal v_bundle = hua_own(_val_6572);
     hua_temp_sweep(_tm_s_1220);
     size_t _tm_s_1221 = hua_temp_mark();
-    HuaVal v_srcs = hua_own(hua_list_new());
+    HuaVal v_base_dir = hua_own(hua_path_parent(v_file));
     hua_temp_sweep(_tm_s_1221);
+    size_t _tm_c_1223_0 = hua_temp_mark();
+    bool _c_1223_0 = (hua_bool(hua_eq(v_base_dir, hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_1223_0);
+    if (_c_1223_0) {
+        size_t _tm_s_1222 = hua_temp_mark();
+        hua_set(&v_base_dir, hua_text_lit("."));
+        hua_temp_sweep(_tm_s_1222);
+    }
+    size_t _tm_s_1224 = hua_temp_mark();
+    HuaVal v_labels = hua_own(hua_list_new());
+    hua_temp_sweep(_tm_s_1224);
+    size_t _tm_s_1225 = hua_temp_mark();
+    HuaVal v_srcs = hua_own(hua_list_new());
+    hua_temp_sweep(_tm_s_1225);
     int64_t r_total = 0LL;
     {
-        size_t _tm_e_1234 = hua_temp_mark();
-        HuaVal _it_raw_1234 = hua_field_get(v_bundle, "modules");
-        HuaVal it_1234 = hua_own((_it_raw_1234.tag == HUA_TEXT ? hua_text_chars(_it_raw_1234) : (_it_raw_1234.tag == HUA_MAP ? hua_map_keys(_it_raw_1234) : hua_iter_list(_it_raw_1234))));
-        hua_temp_sweep(_tm_e_1234);
-        for (int64_t _idx_1234 = 0; _idx_1234 < hua_list_len(it_1234); _idx_1234++) {
-            size_t _tm_i_1234 = hua_temp_mark();
-            HuaVal v_lm = hua_own(hua_list_at(it_1234, _idx_1234));
-            hua_temp_sweep(_tm_i_1234);
-            size_t _tm_c_1224_0 = hua_temp_mark();
-            bool _c_1224_0 = (hua_bool(!hua_eq(hua_field_get(v_lm, "origin"), hua_text_lit("")))).as.b;
-            hua_temp_sweep(_tm_c_1224_0);
-            if (_c_1224_0) {
+        size_t _tm_e_1238 = hua_temp_mark();
+        HuaVal _it_raw_1238 = hua_field_get(v_bundle, "modules");
+        HuaVal it_1238 = hua_own((_it_raw_1238.tag == HUA_TEXT ? hua_text_chars(_it_raw_1238) : (_it_raw_1238.tag == HUA_MAP ? hua_map_keys(_it_raw_1238) : hua_iter_list(_it_raw_1238))));
+        hua_temp_sweep(_tm_e_1238);
+        for (int64_t _idx_1238 = 0; _idx_1238 < hua_list_len(it_1238); _idx_1238++) {
+            size_t _tm_i_1238 = hua_temp_mark();
+            HuaVal v_lm = hua_own(hua_list_at(it_1238, _idx_1238));
+            hua_temp_sweep(_tm_i_1238);
+            size_t _tm_c_1228_0 = hua_temp_mark();
+            bool _c_1228_0 = (hua_bool(!hua_eq(hua_field_get(v_lm, "origin"), hua_text_lit("")))).as.b;
+            hua_temp_sweep(_tm_c_1228_0);
+            if (_c_1228_0) {
                 hua_drop(v_lm);
                 continue;
             }
-            size_t _tm_s_1225 = hua_temp_mark();
+            size_t _tm_s_1229 = hua_temp_mark();
             HuaVal v_fpath = hua_own(v_file);
-            hua_temp_sweep(_tm_s_1225);
-            size_t _tm_s_1226 = hua_temp_mark();
-            HuaVal v_label = hua_own(hua_path_name(v_file));
-            hua_temp_sweep(_tm_s_1226);
-            size_t _tm_c_1229_0 = hua_temp_mark();
-            bool _c_1229_0 = (hua_bool(!hua_eq(hua_field_get(v_lm, "name"), hua_text_lit("entry")))).as.b;
-            hua_temp_sweep(_tm_c_1229_0);
-            if (_c_1229_0) {
-                size_t _tm_s_1227 = hua_temp_mark();
-                hua_set(&v_label, hua_text_cat(hua_to_text(hua_field_get(v_lm, "name")), hua_text(".hua")));
-                hua_temp_sweep(_tm_s_1227);
-                size_t _tm_s_1228 = hua_temp_mark();
-                hua_set(&v_fpath, hua_path_join(v_base_dir, v_label));
-                hua_temp_sweep(_tm_s_1228);
-            }
+            hua_temp_sweep(_tm_s_1229);
             size_t _tm_s_1230 = hua_temp_mark();
-            HuaVal _try_6600 = hua_or_err(hua_cap_read(v_files, v_fpath), hua_text_cat(hua_text("cannot read "), hua_to_text(v_fpath)));
-            if (_try_6600.tag == HUA_RES && !_try_6600.as.res.ok) {
+            HuaVal v_label = hua_own(hua_path_name(v_file));
+            hua_temp_sweep(_tm_s_1230);
+            size_t _tm_c_1233_0 = hua_temp_mark();
+            bool _c_1233_0 = (hua_bool(!hua_eq(hua_field_get(v_lm, "name"), hua_text_lit("entry")))).as.b;
+            hua_temp_sweep(_tm_c_1233_0);
+            if (_c_1233_0) {
+                size_t _tm_s_1231 = hua_temp_mark();
+                hua_set(&v_label, hua_text_cat(hua_to_text(hua_field_get(v_lm, "name")), hua_text(".hua")));
+                hua_temp_sweep(_tm_s_1231);
+                size_t _tm_s_1232 = hua_temp_mark();
+                hua_set(&v_fpath, hua_path_join(v_base_dir, v_label));
+                hua_temp_sweep(_tm_s_1232);
+            }
+            size_t _tm_s_1234 = hua_temp_mark();
+            HuaVal _try_6629 = hua_or_err(hua_cap_read(v_files, v_fpath), hua_text_cat(hua_text("cannot read "), hua_to_text(v_fpath)));
+            if (_try_6629.tag == HUA_RES && !_try_6629.as.res.ok) {
                 {
-                    HuaVal _rv = hua_own(_try_6600);
+                    HuaVal _rv = hua_own(_try_6629);
                     hua_drop(v_label);
                     hua_drop(v_fpath);
                     hua_drop(v_lm);
-                    hua_drop(it_1234);
+                    hua_drop(it_1238);
                     hua_drop(v_srcs);
                     hua_drop(v_labels);
                     hua_drop(v_base_dir);
@@ -83458,13 +83485,13 @@ static bool m5_entry_ruleT__context_project(HuaVal v_files, HuaVal v_app_dir, Hu
                     return false;
                 }
             }
-            if (_try_6600.tag == HUA_OPT && !_try_6600.as.opt.has) {
+            if (_try_6629.tag == HUA_OPT && !_try_6629.as.opt.has) {
                 {
                     HuaVal _rv = hua_own(hua_absent());
                     hua_drop(v_label);
                     hua_drop(v_fpath);
                     hua_drop(v_lm);
-                    hua_drop(it_1234);
+                    hua_drop(it_1238);
                     hua_drop(v_srcs);
                     hua_drop(v_labels);
                     hua_drop(v_base_dir);
@@ -83482,45 +83509,45 @@ static bool m5_entry_ruleT__context_project(HuaVal v_files, HuaVal v_app_dir, Hu
                     return false;
                 }
             }
-            HuaVal _val_6600 = (_try_6600.tag == HUA_RES ? hua_clone(*_try_6600.as.res.val) : hua_clone(*_try_6600.as.opt.inner));
-            HuaVal v_src = hua_own(_val_6600);
-            hua_temp_sweep(_tm_s_1230);
-            size_t _tm_s_1231 = hua_temp_mark();
+            HuaVal _val_6629 = (_try_6629.tag == HUA_RES ? hua_clone(*_try_6629.as.res.val) : hua_clone(*_try_6629.as.opt.inner));
+            HuaVal v_src = hua_own(_val_6629);
+            hua_temp_sweep(_tm_s_1234);
+            size_t _tm_s_1235 = hua_temp_mark();
             (void)((hua_pend_push(v_label), hua_list_add_pend(&v_labels)));
-            hua_temp_sweep(_tm_s_1231);
-            size_t _tm_s_1232 = hua_temp_mark();
+            hua_temp_sweep(_tm_s_1235);
+            size_t _tm_s_1236 = hua_temp_mark();
             (void)((hua_pend_push(v_src), hua_list_add_pend(&v_srcs)));
-            hua_temp_sweep(_tm_s_1232);
+            hua_temp_sweep(_tm_s_1236);
             r_total = huaT_iadd(r_total, hua_any_len(v_src));
             hua_drop(v_src);
             hua_drop(v_label);
             hua_drop(v_fpath);
             hua_drop(v_lm);
         }
-        hua_drop(it_1234);
+        hua_drop(it_1238);
     }
-    bool _c_1241_0 = (r_total < 4096LL);
-    if (_c_1241_0) {
+    bool _c_1245_0 = (r_total < 4096LL);
+    if (_c_1245_0) {
         {
-            int64_t _rlo_1239 = 0LL;
-            int64_t _rhi_1239 = hua_any_len(v_srcs);
-            HuaVal it_1239 = hua_nothing();
-            for (int64_t _idx_1239 = _rlo_1239; _idx_1239 < _rhi_1239; _idx_1239++) {
-                int64_t r_k = _idx_1239;
-                bool _c_1236_0 = (r_k > 0LL);
-                if (_c_1236_0) {
-                    size_t _tm_s_1235 = hua_temp_mark();
+            int64_t _rlo_1243 = 0LL;
+            int64_t _rhi_1243 = hua_any_len(v_srcs);
+            HuaVal it_1243 = hua_nothing();
+            for (int64_t _idx_1243 = _rlo_1243; _idx_1243 < _rhi_1243; _idx_1243++) {
+                int64_t r_k = _idx_1243;
+                bool _c_1240_0 = (r_k > 0LL);
+                if (_c_1240_0) {
+                    size_t _tm_s_1239 = hua_temp_mark();
                     (void)((hua_cap_print(v_out, hua_text_lit("")), hua_nothing()));
-                    hua_temp_sweep(_tm_s_1235);
+                    hua_temp_sweep(_tm_s_1239);
                 }
-                size_t _tm_s_1237 = hua_temp_mark();
+                size_t _tm_s_1241 = hua_temp_mark();
                 (void)((hua_cap_print(v_out, hua_text_cat(hua_text_cat(hua_text("=== "), hua_to_text(hua_index_get(v_labels, huaT_int(r_k)))), hua_text(" ==="))), hua_nothing()));
-                hua_temp_sweep(_tm_s_1237);
-                size_t _tm_s_1238 = hua_temp_mark();
+                hua_temp_sweep(_tm_s_1241);
+                size_t _tm_s_1242 = hua_temp_mark();
                 (void)((hua_cap_print(v_out, hua_text_trim(hua_index_get(v_srcs, huaT_int(r_k)))), hua_nothing()));
-                hua_temp_sweep(_tm_s_1238);
+                hua_temp_sweep(_tm_s_1242);
             }
-            hua_drop(it_1239);
+            hua_drop(it_1243);
         }
         {
             HuaVal _rv = hua_own(hua_pass(hua_nothing()));
@@ -83542,20 +83569,20 @@ static bool m5_entry_ruleT__context_project(HuaVal v_files, HuaVal v_app_dir, Hu
         }
     }
     {
-        size_t _tm_e_1243 = hua_temp_mark();
-        HuaVal _it_raw_1243 = m8_devtools_ruleT_outline_project(v_bundle, false, false);
-        HuaVal it_1243 = hua_own((_it_raw_1243.tag == HUA_TEXT ? hua_text_chars(_it_raw_1243) : (_it_raw_1243.tag == HUA_MAP ? hua_map_keys(_it_raw_1243) : hua_iter_list(_it_raw_1243))));
-        hua_temp_sweep(_tm_e_1243);
-        for (int64_t _idx_1243 = 0; _idx_1243 < hua_list_len(it_1243); _idx_1243++) {
-            size_t _tm_i_1243 = hua_temp_mark();
-            HuaVal v_line = hua_own(hua_list_at(it_1243, _idx_1243));
-            hua_temp_sweep(_tm_i_1243);
-            size_t _tm_s_1242 = hua_temp_mark();
+        size_t _tm_e_1247 = hua_temp_mark();
+        HuaVal _it_raw_1247 = m8_devtools_ruleT_outline_project(v_bundle, false, false);
+        HuaVal it_1247 = hua_own((_it_raw_1247.tag == HUA_TEXT ? hua_text_chars(_it_raw_1247) : (_it_raw_1247.tag == HUA_MAP ? hua_map_keys(_it_raw_1247) : hua_iter_list(_it_raw_1247))));
+        hua_temp_sweep(_tm_e_1247);
+        for (int64_t _idx_1247 = 0; _idx_1247 < hua_list_len(it_1247); _idx_1247++) {
+            size_t _tm_i_1247 = hua_temp_mark();
+            HuaVal v_line = hua_own(hua_list_at(it_1247, _idx_1247));
+            hua_temp_sweep(_tm_i_1247);
+            size_t _tm_s_1246 = hua_temp_mark();
             (void)((hua_cap_print(v_out, v_line), hua_nothing()));
-            hua_temp_sweep(_tm_s_1242);
+            hua_temp_sweep(_tm_s_1246);
             hua_drop(v_line);
         }
-        hua_drop(it_1243);
+        hua_drop(it_1247);
     }
     hua_drop(v_srcs);
     hua_drop(v_labels);
@@ -83581,7 +83608,7 @@ static HuaVal m5_entry_rule__context_project(HuaVal v_files, HuaVal v_app_dir, H
 }
 
 static bool m5_entry_ruleT__impact(HuaVal v_args, HuaVal v_files, HuaVal v_cwd, HuaVal v_out, int64_t* _okv, HuaVal* _errv) {
-    hua_depth_enter("entry._impact (line 2102)");
+    hua_depth_enter("entry._impact (line 2108)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_LIST(v_args);
     HUA_WANT_TEXT(v_cwd);
@@ -83589,8 +83616,8 @@ static bool m5_entry_ruleT__impact(HuaVal v_args, HuaVal v_files, HuaVal v_cwd, 
     hua_adopt(&v_files);
     hua_adopt(&v_cwd);
     hua_adopt(&v_out);
-    bool _c_1245_0 = (hua_any_len(v_args) != 3LL);
-    if (_c_1245_0) {
+    bool _c_1249_0 = (hua_any_len(v_args) != 3LL);
+    if (_c_1249_0) {
         {
             HuaVal _er = hua_own(hua_text_lit("usage: hua impact <entry.hua> <symbol>   (exit codes: 0 ok, 1 failed or refused, 2 usage, 3 ambiguous, unknown or incomplete)"));
             hua_drop(v_out);
@@ -83603,10 +83630,10 @@ static bool m5_entry_ruleT__impact(HuaVal v_args, HuaVal v_files, HuaVal v_cwd, 
             return false;
         }
     }
-    size_t _tm_c_1247_0 = hua_temp_mark();
-    bool _c_1247_0 = (!huaT_b(hua_bool(hua_text_ends_with(hua_index_get(v_args, huaT_int(1LL)), hua_text_lit(".hua")))));
-    hua_temp_sweep(_tm_c_1247_0);
-    if (_c_1247_0) {
+    size_t _tm_c_1251_0 = hua_temp_mark();
+    bool _c_1251_0 = (!huaT_b(hua_bool(hua_text_ends_with(hua_index_get(v_args, huaT_int(1LL)), hua_text_lit(".hua")))));
+    hua_temp_sweep(_tm_c_1251_0);
+    if (_c_1251_0) {
         {
             HuaVal _er = hua_own(hua_text_lit("hua impact: the entry must be a .hua file"));
             hua_drop(v_out);
@@ -83619,11 +83646,11 @@ static bool m5_entry_ruleT__impact(HuaVal v_args, HuaVal v_files, HuaVal v_cwd, 
             return false;
         }
     }
-    size_t _tm_s_1248 = hua_temp_mark();
-    HuaVal _try_6686 = m6_impact_rule_load_project(hua_move(&v_files), hua_index_get(v_args, huaT_int(1LL)), hua_text_lit(""), hua_move(&v_cwd));
-    if (_try_6686.tag == HUA_RES && !_try_6686.as.res.ok) {
+    size_t _tm_s_1252 = hua_temp_mark();
+    HuaVal _try_6715 = m6_impact_rule_load_project(hua_move(&v_files), hua_index_get(v_args, huaT_int(1LL)), hua_text_lit(""), hua_move(&v_cwd));
+    if (_try_6715.tag == HUA_RES && !_try_6715.as.res.ok) {
         {
-            HuaVal _rv = hua_own(_try_6686);
+            HuaVal _rv = hua_own(_try_6715);
             hua_drop(v_out);
             hua_drop(v_cwd);
             hua_drop(v_files);
@@ -83636,7 +83663,7 @@ static bool m5_entry_ruleT__impact(HuaVal v_args, HuaVal v_files, HuaVal v_cwd, 
             return false;
         }
     }
-    if (_try_6686.tag == HUA_OPT && !_try_6686.as.opt.has) {
+    if (_try_6715.tag == HUA_OPT && !_try_6715.as.opt.has) {
         {
             HuaVal _rv = hua_own(hua_absent());
             hua_drop(v_out);
@@ -83651,29 +83678,29 @@ static bool m5_entry_ruleT__impact(HuaVal v_args, HuaVal v_files, HuaVal v_cwd, 
             return false;
         }
     }
-    HuaVal _val_6686 = (_try_6686.tag == HUA_RES ? hua_clone(*_try_6686.as.res.val) : hua_clone(*_try_6686.as.opt.inner));
-    HuaVal v_pm = hua_own(_val_6686);
-    hua_temp_sweep(_tm_s_1248);
+    HuaVal _val_6715 = (_try_6715.tag == HUA_RES ? hua_clone(*_try_6715.as.res.val) : hua_clone(*_try_6715.as.opt.inner));
+    HuaVal v_pm = hua_own(_val_6715);
+    hua_temp_sweep(_tm_s_1252);
     int64_t r_code = 0LL;
-    size_t _tm_c_1252_0 = hua_temp_mark();
-    bool _c_1252_0 = (hua_bool(!hua_eq(hua_field_get(v_pm, "incomplete"), hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_1252_0);
-    if (_c_1252_0) {
-        size_t _tm_s_1250 = hua_temp_mark();
-        (void)((hua_cap_print(v_out, hua_field_get(v_pm, "incomplete")), hua_nothing()));
-        hua_temp_sweep(_tm_s_1250);
-        r_code = 3LL;
-    }
-    size_t _tm_s_1253 = hua_temp_mark();
-    HuaVal v_res = hua_own(m6_impact_rule_resolve(v_pm, hua_index_get(v_args, huaT_int(2LL))));
-    hua_temp_sweep(_tm_s_1253);
     size_t _tm_c_1256_0 = hua_temp_mark();
-    bool _c_1256_0 = (hua_bool(!hua_eq(hua_field_get(v_res, "ambiguous"), hua_text_lit("")))).as.b;
+    bool _c_1256_0 = (hua_bool(!hua_eq(hua_field_get(v_pm, "incomplete"), hua_text_lit("")))).as.b;
     hua_temp_sweep(_tm_c_1256_0);
     if (_c_1256_0) {
         size_t _tm_s_1254 = hua_temp_mark();
-        (void)((hua_cap_print(v_out, hua_field_get(v_res, "ambiguous")), hua_nothing()));
+        (void)((hua_cap_print(v_out, hua_field_get(v_pm, "incomplete")), hua_nothing()));
         hua_temp_sweep(_tm_s_1254);
+        r_code = 3LL;
+    }
+    size_t _tm_s_1257 = hua_temp_mark();
+    HuaVal v_res = hua_own(m6_impact_rule_resolve(v_pm, hua_index_get(v_args, huaT_int(2LL))));
+    hua_temp_sweep(_tm_s_1257);
+    size_t _tm_c_1260_0 = hua_temp_mark();
+    bool _c_1260_0 = (hua_bool(!hua_eq(hua_field_get(v_res, "ambiguous"), hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_1260_0);
+    if (_c_1260_0) {
+        size_t _tm_s_1258 = hua_temp_mark();
+        (void)((hua_cap_print(v_out, hua_field_get(v_res, "ambiguous")), hua_nothing()));
+        hua_temp_sweep(_tm_s_1258);
         {
             int64_t _okr = 3LL;
             hua_drop(v_res);
@@ -83688,70 +83715,70 @@ static bool m5_entry_ruleT__impact(HuaVal v_args, HuaVal v_files, HuaVal v_cwd, 
             return true;
         }
     }
-    size_t _tm_s_1257 = hua_temp_mark();
+    size_t _tm_s_1261 = hua_temp_mark();
     HuaVal v_owner = hua_own(hua_text_lit(""));
-    hua_temp_sweep(_tm_s_1257);
-    size_t _tm_c_1259_0 = hua_temp_mark();
-    bool _c_1259_0 = (!huaT_b(hua_field_get(v_res, "found")));
-    hua_temp_sweep(_tm_c_1259_0);
-    if (_c_1259_0) {
-        size_t _tm_s_1258 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_1261);
+    size_t _tm_c_1263_0 = hua_temp_mark();
+    bool _c_1263_0 = (!huaT_b(hua_field_get(v_res, "found")));
+    hua_temp_sweep(_tm_c_1263_0);
+    if (_c_1263_0) {
+        size_t _tm_s_1262 = hua_temp_mark();
         hua_set(&v_owner, m6_impact_rule_field_owner(v_pm, hua_index_get(v_args, huaT_int(2LL))));
-        hua_temp_sweep(_tm_s_1258);
+        hua_temp_sweep(_tm_s_1262);
     }
-    size_t _tm_c_1266_0 = hua_temp_mark();
-    bool _c_1266_0 = (hua_field_get(v_res, "found")).as.b;
-    hua_temp_sweep(_tm_c_1266_0);
-    if (_c_1266_0) {
+    size_t _tm_c_1270_0 = hua_temp_mark();
+    bool _c_1270_0 = (hua_field_get(v_res, "found")).as.b;
+    hua_temp_sweep(_tm_c_1270_0);
+    if (_c_1270_0) {
         {
-            size_t _tm_e_1261 = hua_temp_mark();
-            HuaVal _it_raw_1261 = m6_impact_rule_report(v_pm, hua_field_get(v_res, "target"), hua_index_get(v_args, huaT_int(2LL)));
-            HuaVal it_1261 = hua_own((_it_raw_1261.tag == HUA_TEXT ? hua_text_chars(_it_raw_1261) : (_it_raw_1261.tag == HUA_MAP ? hua_map_keys(_it_raw_1261) : hua_iter_list(_it_raw_1261))));
-            hua_temp_sweep(_tm_e_1261);
-            for (int64_t _idx_1261 = 0; _idx_1261 < hua_list_len(it_1261); _idx_1261++) {
-                size_t _tm_i_1261 = hua_temp_mark();
-                HuaVal v_line = hua_own(hua_list_at(it_1261, _idx_1261));
-                hua_temp_sweep(_tm_i_1261);
-                size_t _tm_s_1260 = hua_temp_mark();
+            size_t _tm_e_1265 = hua_temp_mark();
+            HuaVal _it_raw_1265 = m6_impact_rule_report(v_pm, hua_field_get(v_res, "target"), hua_index_get(v_args, huaT_int(2LL)));
+            HuaVal it_1265 = hua_own((_it_raw_1265.tag == HUA_TEXT ? hua_text_chars(_it_raw_1265) : (_it_raw_1265.tag == HUA_MAP ? hua_map_keys(_it_raw_1265) : hua_iter_list(_it_raw_1265))));
+            hua_temp_sweep(_tm_e_1265);
+            for (int64_t _idx_1265 = 0; _idx_1265 < hua_list_len(it_1265); _idx_1265++) {
+                size_t _tm_i_1265 = hua_temp_mark();
+                HuaVal v_line = hua_own(hua_list_at(it_1265, _idx_1265));
+                hua_temp_sweep(_tm_i_1265);
+                size_t _tm_s_1264 = hua_temp_mark();
                 (void)((hua_cap_print(v_out, v_line), hua_nothing()));
-                hua_temp_sweep(_tm_s_1260);
+                hua_temp_sweep(_tm_s_1264);
                 hua_drop(v_line);
             }
-            hua_drop(it_1261);
+            hua_drop(it_1265);
         }
     }
     else {
-        size_t _tm_c_1266_1 = hua_temp_mark();
-        bool _c_1266_1 = (hua_bool(!hua_eq(v_owner, hua_text_lit("")))).as.b;
-        hua_temp_sweep(_tm_c_1266_1);
-        if (_c_1266_1) {
-            size_t _tm_s_1262 = hua_temp_mark();
+        size_t _tm_c_1270_1 = hua_temp_mark();
+        bool _c_1270_1 = (hua_bool(!hua_eq(v_owner, hua_text_lit("")))).as.b;
+        hua_temp_sweep(_tm_c_1270_1);
+        if (_c_1270_1) {
+            size_t _tm_s_1266 = hua_temp_mark();
             (void)((hua_cap_print(v_out, hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("NOT TRACKED: "), hua_to_text(hua_index_get(v_args, huaT_int(2LL)))), hua_text(" is a field of ")), hua_to_text(v_owner)), hua_text("; field uses are not tracked"))), hua_nothing()));
-            hua_temp_sweep(_tm_s_1262);
+            hua_temp_sweep(_tm_s_1266);
             r_code = 3LL;
         }
         else {
-            size_t _tm_s_1264 = hua_temp_mark();
+            size_t _tm_s_1268 = hua_temp_mark();
             (void)((hua_cap_print(v_out, hua_text_cat(hua_text_cat(hua_text("(no definitions or references found for `"), hua_to_text(hua_index_get(v_args, huaT_int(2LL)))), hua_text("`)"))), hua_nothing()));
-            hua_temp_sweep(_tm_s_1264);
+            hua_temp_sweep(_tm_s_1268);
             r_code = 3LL;
         }
     }
     {
-        size_t _tm_e_1268 = hua_temp_mark();
-        HuaVal _it_raw_1268 = hua_field_get(v_pm, "notes");
-        HuaVal it_1268 = hua_own((_it_raw_1268.tag == HUA_TEXT ? hua_text_chars(_it_raw_1268) : (_it_raw_1268.tag == HUA_MAP ? hua_map_keys(_it_raw_1268) : hua_iter_list(_it_raw_1268))));
-        hua_temp_sweep(_tm_e_1268);
-        for (int64_t _idx_1268 = 0; _idx_1268 < hua_list_len(it_1268); _idx_1268++) {
-            size_t _tm_i_1268 = hua_temp_mark();
-            HuaVal v_note = hua_own(hua_list_at(it_1268, _idx_1268));
-            hua_temp_sweep(_tm_i_1268);
-            size_t _tm_s_1267 = hua_temp_mark();
+        size_t _tm_e_1272 = hua_temp_mark();
+        HuaVal _it_raw_1272 = hua_field_get(v_pm, "notes");
+        HuaVal it_1272 = hua_own((_it_raw_1272.tag == HUA_TEXT ? hua_text_chars(_it_raw_1272) : (_it_raw_1272.tag == HUA_MAP ? hua_map_keys(_it_raw_1272) : hua_iter_list(_it_raw_1272))));
+        hua_temp_sweep(_tm_e_1272);
+        for (int64_t _idx_1272 = 0; _idx_1272 < hua_list_len(it_1272); _idx_1272++) {
+            size_t _tm_i_1272 = hua_temp_mark();
+            HuaVal v_note = hua_own(hua_list_at(it_1272, _idx_1272));
+            hua_temp_sweep(_tm_i_1272);
+            size_t _tm_s_1271 = hua_temp_mark();
             (void)((hua_cap_print(v_out, v_note), hua_nothing()));
-            hua_temp_sweep(_tm_s_1267);
+            hua_temp_sweep(_tm_s_1271);
             hua_drop(v_note);
         }
-        hua_drop(it_1268);
+        hua_drop(it_1272);
     }
     {
         int64_t _okr = r_code;
@@ -83781,7 +83808,7 @@ static HuaVal m5_entry_rule__impact(HuaVal v_args, HuaVal v_files, HuaVal v_cwd,
 }
 
 static HuaVal m5_entry_rule__plugin_fm(HuaVal v_files, HuaVal v_local_dir, HuaVal v_root, HuaVal v_name) {
-    hua_depth_enter("entry._plugin_fm (line 2142)");
+    hua_depth_enter("entry._plugin_fm (line 2148)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_local_dir);
     HUA_WANT_TEXT(v_root);
@@ -83790,67 +83817,67 @@ static HuaVal m5_entry_rule__plugin_fm(HuaVal v_files, HuaVal v_local_dir, HuaVa
     hua_adopt(&v_local_dir);
     hua_adopt(&v_root);
     hua_adopt(&v_name);
-    size_t _tm_s_1270 = hua_temp_mark();
-    HuaVal _ord_6790 = hua_clone(hua_path_join(v_local_dir, hua_text_cat(hua_text("plugins/"), hua_to_text(v_name))));
-    HuaVal v_dirs = hua_own(hua_list_of(2LL, _ord_6790, hua_path_join(v_root, v_name)));
-    hua_temp_sweep(_tm_s_1270);
+    size_t _tm_s_1274 = hua_temp_mark();
+    HuaVal _ord_6819 = hua_clone(hua_path_join(v_local_dir, hua_text_cat(hua_text("plugins/"), hua_to_text(v_name))));
+    HuaVal v_dirs = hua_own(hua_list_of(2LL, _ord_6819, hua_path_join(v_root, v_name)));
+    hua_temp_sweep(_tm_s_1274);
     {
-        size_t _tm_e_1279 = hua_temp_mark();
-        HuaVal _it_raw_1279 = v_dirs;
-        HuaVal it_1279 = hua_own((_it_raw_1279.tag == HUA_TEXT ? hua_text_chars(_it_raw_1279) : (_it_raw_1279.tag == HUA_MAP ? hua_map_keys(_it_raw_1279) : hua_iter_list(_it_raw_1279))));
-        hua_temp_sweep(_tm_e_1279);
-        for (int64_t _idx_1279 = 0; _idx_1279 < hua_list_len(it_1279); _idx_1279++) {
-            size_t _tm_i_1279 = hua_temp_mark();
-            HuaVal v_d = hua_own(hua_list_at(it_1279, _idx_1279));
-            hua_temp_sweep(_tm_i_1279);
-            size_t _tm_s_1271 = hua_temp_mark();
+        size_t _tm_e_1283 = hua_temp_mark();
+        HuaVal _it_raw_1283 = v_dirs;
+        HuaVal it_1283 = hua_own((_it_raw_1283.tag == HUA_TEXT ? hua_text_chars(_it_raw_1283) : (_it_raw_1283.tag == HUA_MAP ? hua_map_keys(_it_raw_1283) : hua_iter_list(_it_raw_1283))));
+        hua_temp_sweep(_tm_e_1283);
+        for (int64_t _idx_1283 = 0; _idx_1283 < hua_list_len(it_1283); _idx_1283++) {
+            size_t _tm_i_1283 = hua_temp_mark();
+            HuaVal v_d = hua_own(hua_list_at(it_1283, _idx_1283));
+            hua_temp_sweep(_tm_i_1283);
+            size_t _tm_s_1275 = hua_temp_mark();
             HuaVal v_mt = hua_own(hua_cap_read(v_files, hua_path_join(v_d, hua_text_lit("plugin.json"))));
-            hua_temp_sweep(_tm_s_1271);
+            hua_temp_sweep(_tm_s_1275);
             {
-                size_t _tm_h_1278 = hua_temp_mark();
-                HuaVal w_1278 = hua_own(v_mt);
-                hua_temp_sweep(_tm_h_1278);
-                if (w_1278.tag == HUA_RES && !w_1278.as.res.ok) {
-                    size_t _tm_s_1272 = hua_temp_mark();
+                size_t _tm_h_1282 = hua_temp_mark();
+                HuaVal w_1282 = hua_own(v_mt);
+                hua_temp_sweep(_tm_h_1282);
+                if (w_1282.tag == HUA_RES && !w_1282.as.res.ok) {
+                    size_t _tm_s_1276 = hua_temp_mark();
                     (void)(huaT_int(0LL));
-                    hua_temp_sweep(_tm_s_1272);
+                    hua_temp_sweep(_tm_s_1276);
                 }
-                else if (w_1278.tag == HUA_RES && w_1278.as.res.ok) {
-                    HuaVal v_txt = hua_own(*w_1278.as.res.val);
+                else if (w_1282.tag == HUA_RES && w_1282.as.res.ok) {
+                    HuaVal v_txt = hua_own(*w_1282.as.res.val);
                     {
-                        size_t _tm_h_1277 = hua_temp_mark();
-                        HuaVal w_1277 = hua_own(hua_json_parse_as(v_txt, "Manifest", "entry", "D|entry.Manifest|Manifest|format|Int|name|Text|version|Text|kind|Text|hua|Text|needs|[Text]|requires|[Text]|modules|[Text]|fm|Text|fake|Text|data|[Text]\?|native|NativeBlock\?|files|{Text: Text};D|entry.NativeBlock|NativeBlock|abi|Int|sources|[Text]|include|[Text]|defines|[Text]|system_libs|{Text: [Text]}|upstream|{Text: Text}|audit|Text;"));
-                        hua_temp_sweep(_tm_h_1277);
-                        if (w_1277.tag == HUA_RES && !w_1277.as.res.ok) {
-                            size_t _tm_s_1273 = hua_temp_mark();
+                        size_t _tm_h_1281 = hua_temp_mark();
+                        HuaVal w_1281 = hua_own(hua_json_parse_as(v_txt, "Manifest", "entry", "D|entry.Manifest|Manifest|format|Int|name|Text|version|Text|kind|Text|hua|Text|needs|[Text]|requires|[Text]|modules|[Text]|fm|Text|fake|Text|data|[Text]\?|native|NativeBlock\?|files|{Text: Text};D|entry.NativeBlock|NativeBlock|abi|Int|sources|[Text]|include|[Text]|defines|[Text]|system_libs|{Text: [Text]}|upstream|{Text: Text}|audit|Text;"));
+                        hua_temp_sweep(_tm_h_1281);
+                        if (w_1281.tag == HUA_RES && !w_1281.as.res.ok) {
+                            size_t _tm_s_1277 = hua_temp_mark();
                             (void)(huaT_int(0LL));
-                            hua_temp_sweep(_tm_s_1273);
+                            hua_temp_sweep(_tm_s_1277);
                         }
-                        else if (w_1277.tag == HUA_RES && w_1277.as.res.ok) {
-                            HuaVal v_m = hua_own(*w_1277.as.res.val);
+                        else if (w_1281.tag == HUA_RES && w_1281.as.res.ok) {
+                            HuaVal v_m = hua_own(*w_1281.as.res.val);
                             {
-                                size_t _tm_h_1276 = hua_temp_mark();
-                                HuaVal w_1276 = hua_own(hua_cap_read(v_files, hua_path_join(v_d, hua_field_get(v_m, "fm"))));
-                                hua_temp_sweep(_tm_h_1276);
-                                if (w_1276.tag == HUA_RES && !w_1276.as.res.ok) {
-                                    size_t _tm_s_1274 = hua_temp_mark();
+                                size_t _tm_h_1280 = hua_temp_mark();
+                                HuaVal w_1280 = hua_own(hua_cap_read(v_files, hua_path_join(v_d, hua_field_get(v_m, "fm"))));
+                                hua_temp_sweep(_tm_h_1280);
+                                if (w_1280.tag == HUA_RES && !w_1280.as.res.ok) {
+                                    size_t _tm_s_1278 = hua_temp_mark();
                                     (void)(huaT_int(0LL));
-                                    hua_temp_sweep(_tm_s_1274);
+                                    hua_temp_sweep(_tm_s_1278);
                                 }
-                                else if (w_1276.tag == HUA_RES && w_1276.as.res.ok) {
-                                    HuaVal v_body = hua_own(*w_1276.as.res.val);
+                                else if (w_1280.tag == HUA_RES && w_1280.as.res.ok) {
+                                    HuaVal v_body = hua_own(*w_1280.as.res.val);
                                     {
                                         HuaVal _ret = hua_own(v_body);
                                         HUA_WANT_TEXT(_ret);
                                         hua_drop(v_body);
-                                        hua_drop(w_1276);
+                                        hua_drop(w_1280);
                                         hua_drop(v_m);
-                                        hua_drop(w_1277);
+                                        hua_drop(w_1281);
                                         hua_drop(v_txt);
-                                        hua_drop(w_1278);
+                                        hua_drop(w_1282);
                                         hua_drop(v_mt);
                                         hua_drop(v_d);
-                                        hua_drop(it_1279);
+                                        hua_drop(it_1283);
                                         hua_drop(v_dirs);
                                         hua_drop(v_name);
                                         hua_drop(v_root);
@@ -83861,20 +83888,20 @@ static HuaVal m5_entry_rule__plugin_fm(HuaVal v_files, HuaVal v_local_dir, HuaVa
                                         return hua_track(_ret);
                                     }
                                 }
-                                hua_drop(w_1276);
+                                hua_drop(w_1280);
                             }
                             hua_drop(v_m);
                         }
-                        hua_drop(w_1277);
+                        hua_drop(w_1281);
                     }
                     hua_drop(v_txt);
                 }
-                hua_drop(w_1278);
+                hua_drop(w_1282);
             }
             hua_drop(v_mt);
             hua_drop(v_d);
         }
-        hua_drop(it_1279);
+        hua_drop(it_1283);
     }
     {
         HuaVal _ret = hua_own(hua_text_lit(""));
@@ -83892,57 +83919,57 @@ static HuaVal m5_entry_rule__plugin_fm(HuaVal v_files, HuaVal v_local_dir, HuaVa
 }
 
 static HuaVal m5_entry_rule__fm_topics(HuaVal v_files, HuaVal v_fm, HuaVal v_root) {
-    hua_depth_enter("entry._fm_topics (line 2163)");
+    hua_depth_enter("entry._fm_topics (line 2169)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_fm);
     HUA_WANT_TEXT(v_root);
     hua_adopt(&v_files);
     hua_adopt(&v_fm);
     hua_adopt(&v_root);
-    size_t _tm_s_1281 = hua_temp_mark();
+    size_t _tm_s_1285 = hua_temp_mark();
     HuaVal v_res = hua_own(hua_list_new());
-    hua_temp_sweep(_tm_s_1281);
-    {
-        size_t _tm_e_1283 = hua_temp_mark();
-        HuaVal _it_raw_1283 = m8_devtools_rule_fm_chunks(v_fm);
-        HuaVal it_1283 = hua_own((_it_raw_1283.tag == HUA_TEXT ? hua_text_chars(_it_raw_1283) : (_it_raw_1283.tag == HUA_MAP ? hua_map_keys(_it_raw_1283) : hua_iter_list(_it_raw_1283))));
-        hua_temp_sweep(_tm_e_1283);
-        for (int64_t _idx_1283 = 0; _idx_1283 < hua_list_len(it_1283); _idx_1283++) {
-            size_t _tm_i_1283 = hua_temp_mark();
-            HuaVal v_ch = hua_own(hua_list_at(it_1283, _idx_1283));
-            hua_temp_sweep(_tm_i_1283);
-            size_t _tm_s_1282 = hua_temp_mark();
-            (void)((hua_pend_push(hua_text_cat(hua_text_cat(hua_to_text(hua_field_get(v_ch, "name")), hua_text(" ")), hua_to_text(huaT_int(hua_any_len(hua_field_get(v_ch, "text")))))), hua_list_add_pend(&v_res)));
-            hua_temp_sweep(_tm_s_1282);
-            hua_drop(v_ch);
-        }
-        hua_drop(it_1283);
-    }
+    hua_temp_sweep(_tm_s_1285);
     {
         size_t _tm_e_1287 = hua_temp_mark();
-    HuaVal _ord_6858 = hua_clone((hua_or_test(hua_cap_list(v_files, v_root)) ? hua_or_val() : hua_list_new()));
-        HuaVal _it_raw_1287 = hua_list_sorted(hua_list_unique(hua_list_concat(_ord_6858, (hua_or_test(hua_cap_list(v_files, hua_text_lit("plugins"))) ? hua_or_val() : hua_list_new()))), false);
+        HuaVal _it_raw_1287 = m8_devtools_rule_fm_chunks(v_fm);
         HuaVal it_1287 = hua_own((_it_raw_1287.tag == HUA_TEXT ? hua_text_chars(_it_raw_1287) : (_it_raw_1287.tag == HUA_MAP ? hua_map_keys(_it_raw_1287) : hua_iter_list(_it_raw_1287))));
         hua_temp_sweep(_tm_e_1287);
         for (int64_t _idx_1287 = 0; _idx_1287 < hua_list_len(it_1287); _idx_1287++) {
             size_t _tm_i_1287 = hua_temp_mark();
-            HuaVal v_pn = hua_own(hua_list_at(it_1287, _idx_1287));
+            HuaVal v_ch = hua_own(hua_list_at(it_1287, _idx_1287));
             hua_temp_sweep(_tm_i_1287);
-            size_t _tm_s_1284 = hua_temp_mark();
+            size_t _tm_s_1286 = hua_temp_mark();
+            (void)((hua_pend_push(hua_text_cat(hua_text_cat(hua_to_text(hua_field_get(v_ch, "name")), hua_text(" ")), hua_to_text(huaT_int(hua_any_len(hua_field_get(v_ch, "text")))))), hua_list_add_pend(&v_res)));
+            hua_temp_sweep(_tm_s_1286);
+            hua_drop(v_ch);
+        }
+        hua_drop(it_1287);
+    }
+    {
+        size_t _tm_e_1291 = hua_temp_mark();
+    HuaVal _ord_6887 = hua_clone((hua_or_test(hua_cap_list(v_files, v_root)) ? hua_or_val() : hua_list_new()));
+        HuaVal _it_raw_1291 = hua_list_sorted(hua_list_unique(hua_list_concat(_ord_6887, (hua_or_test(hua_cap_list(v_files, hua_text_lit("plugins"))) ? hua_or_val() : hua_list_new()))), false);
+        HuaVal it_1291 = hua_own((_it_raw_1291.tag == HUA_TEXT ? hua_text_chars(_it_raw_1291) : (_it_raw_1291.tag == HUA_MAP ? hua_map_keys(_it_raw_1291) : hua_iter_list(_it_raw_1291))));
+        hua_temp_sweep(_tm_e_1291);
+        for (int64_t _idx_1291 = 0; _idx_1291 < hua_list_len(it_1291); _idx_1291++) {
+            size_t _tm_i_1291 = hua_temp_mark();
+            HuaVal v_pn = hua_own(hua_list_at(it_1291, _idx_1291));
+            hua_temp_sweep(_tm_i_1291);
+            size_t _tm_s_1288 = hua_temp_mark();
             HuaVal v_body = hua_own(m5_entry_rule__plugin_fm(v_files, hua_text_lit("."), v_root, v_pn));
-            hua_temp_sweep(_tm_s_1284);
-            size_t _tm_c_1286_0 = hua_temp_mark();
-            bool _c_1286_0 = (hua_bool(!hua_eq(v_body, hua_text_lit("")))).as.b;
-            hua_temp_sweep(_tm_c_1286_0);
-            if (_c_1286_0) {
-                size_t _tm_s_1285 = hua_temp_mark();
+            hua_temp_sweep(_tm_s_1288);
+            size_t _tm_c_1290_0 = hua_temp_mark();
+            bool _c_1290_0 = (hua_bool(!hua_eq(v_body, hua_text_lit("")))).as.b;
+            hua_temp_sweep(_tm_c_1290_0);
+            if (_c_1290_0) {
+                size_t _tm_s_1289 = hua_temp_mark();
                 (void)((hua_pend_push(hua_text_cat(hua_text_cat(hua_to_text(v_pn), hua_text(" ")), hua_to_text(huaT_int(hua_any_len(v_body))))), hua_list_add_pend(&v_res)));
-                hua_temp_sweep(_tm_s_1285);
+                hua_temp_sweep(_tm_s_1289);
             }
             hua_drop(v_body);
             hua_drop(v_pn);
         }
-        hua_drop(it_1287);
+        hua_drop(it_1291);
     }
     {
         HuaVal _ret = hua_own(v_res);
@@ -83959,7 +83986,7 @@ static HuaVal m5_entry_rule__fm_topics(HuaVal v_files, HuaVal v_fm, HuaVal v_roo
 }
 
 static bool m5_entry_ruleT__fm(HuaVal v_args, HuaVal v_files, HuaVal v_app_dir, HuaVal v_env_root, HuaVal v_full, HuaVal v_out, HuaVal* _errv) {
-    hua_depth_enter("entry._fm (line 2180)");
+    hua_depth_enter("entry._fm (line 2186)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_LIST(v_args);
     HUA_WANT_TEXT(v_app_dir);
@@ -83969,41 +83996,41 @@ static bool m5_entry_ruleT__fm(HuaVal v_args, HuaVal v_files, HuaVal v_app_dir, 
     hua_adopt(&v_env_root);
     hua_adopt(&v_full);
     hua_adopt(&v_out);
-    size_t _tm_s_1289 = hua_temp_mark();
+    size_t _tm_s_1293 = hua_temp_mark();
     HuaVal v_file = hua_own(hua_text_lit(""));
-    hua_temp_sweep(_tm_s_1289);
+    hua_temp_sweep(_tm_s_1293);
     bool r_brief = false;
     bool r_list_all = false;
-    size_t _tm_s_1292 = hua_temp_mark();
+    size_t _tm_s_1296 = hua_temp_mark();
     HuaVal v_topics = hua_own(hua_list_new());
-    hua_temp_sweep(_tm_s_1292);
+    hua_temp_sweep(_tm_s_1296);
     int64_t r_i = 1LL;
     while (true) {
-        bool _wc_1309 = (r_i < hua_any_len(v_args));
-        if (!_wc_1309) break;
-        size_t _tm_s_1294 = hua_temp_mark();
+        bool _wc_1313 = (r_i < hua_any_len(v_args));
+        if (!_wc_1313) break;
+        size_t _tm_s_1298 = hua_temp_mark();
         HuaVal v_a = hua_own(hua_index_get(v_args, huaT_int(r_i)));
-        hua_temp_sweep(_tm_s_1294);
-        size_t _tm_c_1307_0 = hua_temp_mark();
-        bool _c_1307_0 = (hua_bool(hua_eq(v_a, hua_text_lit("--brief")))).as.b;
-        hua_temp_sweep(_tm_c_1307_0);
-        if (_c_1307_0) {
+        hua_temp_sweep(_tm_s_1298);
+        size_t _tm_c_1311_0 = hua_temp_mark();
+        bool _c_1311_0 = (hua_bool(hua_eq(v_a, hua_text_lit("--brief")))).as.b;
+        hua_temp_sweep(_tm_c_1311_0);
+        if (_c_1311_0) {
             r_brief = true;
         }
         else {
-            size_t _tm_c_1307_1 = hua_temp_mark();
-            bool _c_1307_1 = (hua_bool(hua_eq(v_a, hua_text_lit("--list")))).as.b;
-            hua_temp_sweep(_tm_c_1307_1);
-            if (_c_1307_1) {
+            size_t _tm_c_1311_1 = hua_temp_mark();
+            bool _c_1311_1 = (hua_bool(hua_eq(v_a, hua_text_lit("--list")))).as.b;
+            hua_temp_sweep(_tm_c_1311_1);
+            if (_c_1311_1) {
                 r_list_all = true;
             }
             else {
-                size_t _tm_c_1307_2 = hua_temp_mark();
-                bool _c_1307_2 = (hua_bool(hua_eq(v_a, hua_text_lit("--topic")))).as.b;
-                hua_temp_sweep(_tm_c_1307_2);
-                if (_c_1307_2) {
-                    bool _c_1298_0 = (huaT_iadd(r_i, 1LL) >= hua_any_len(v_args));
-                    if (_c_1298_0) {
+                size_t _tm_c_1311_2 = hua_temp_mark();
+                bool _c_1311_2 = (hua_bool(hua_eq(v_a, hua_text_lit("--topic")))).as.b;
+                hua_temp_sweep(_tm_c_1311_2);
+                if (_c_1311_2) {
+                    bool _c_1302_0 = (huaT_iadd(r_i, 1LL) >= hua_any_len(v_args));
+                    if (_c_1302_0) {
                         {
                             HuaVal _er = hua_own(hua_text_lit("usage: hua fm --topic <t1,t2,...>"));
                             hua_drop(v_a);
@@ -84023,36 +84050,36 @@ static bool m5_entry_ruleT__fm(HuaVal v_args, HuaVal v_files, HuaVal v_app_dir, 
                     }
                     r_i = huaT_iadd(r_i, 1LL);
                     {
-                        size_t _tm_e_1303 = hua_temp_mark();
-                        HuaVal _it_raw_1303 = hua_text_split(hua_index_get(v_args, huaT_int(r_i)), hua_text_lit(","));
-                        HuaVal it_1303 = hua_own((_it_raw_1303.tag == HUA_TEXT ? hua_text_chars(_it_raw_1303) : (_it_raw_1303.tag == HUA_MAP ? hua_map_keys(_it_raw_1303) : hua_iter_list(_it_raw_1303))));
-                        hua_temp_sweep(_tm_e_1303);
-                        for (int64_t _idx_1303 = 0; _idx_1303 < hua_list_len(it_1303); _idx_1303++) {
-                            size_t _tm_i_1303 = hua_temp_mark();
-                            HuaVal v_tp = hua_own(hua_list_at(it_1303, _idx_1303));
-                            hua_temp_sweep(_tm_i_1303);
-                            size_t _tm_s_1300 = hua_temp_mark();
+                        size_t _tm_e_1307 = hua_temp_mark();
+                        HuaVal _it_raw_1307 = hua_text_split(hua_index_get(v_args, huaT_int(r_i)), hua_text_lit(","));
+                        HuaVal it_1307 = hua_own((_it_raw_1307.tag == HUA_TEXT ? hua_text_chars(_it_raw_1307) : (_it_raw_1307.tag == HUA_MAP ? hua_map_keys(_it_raw_1307) : hua_iter_list(_it_raw_1307))));
+                        hua_temp_sweep(_tm_e_1307);
+                        for (int64_t _idx_1307 = 0; _idx_1307 < hua_list_len(it_1307); _idx_1307++) {
+                            size_t _tm_i_1307 = hua_temp_mark();
+                            HuaVal v_tp = hua_own(hua_list_at(it_1307, _idx_1307));
+                            hua_temp_sweep(_tm_i_1307);
+                            size_t _tm_s_1304 = hua_temp_mark();
                             HuaVal v_t = hua_own(hua_text_trim(v_tp));
-                            hua_temp_sweep(_tm_s_1300);
-                            size_t _tm_c_1302_0 = hua_temp_mark();
-                            bool _c_1302_0 = (hua_bool(!hua_eq(v_t, hua_text_lit("")))).as.b;
-                            hua_temp_sweep(_tm_c_1302_0);
-                            if (_c_1302_0) {
-                                size_t _tm_s_1301 = hua_temp_mark();
+                            hua_temp_sweep(_tm_s_1304);
+                            size_t _tm_c_1306_0 = hua_temp_mark();
+                            bool _c_1306_0 = (hua_bool(!hua_eq(v_t, hua_text_lit("")))).as.b;
+                            hua_temp_sweep(_tm_c_1306_0);
+                            if (_c_1306_0) {
+                                size_t _tm_s_1305 = hua_temp_mark();
                                 (void)((hua_pend_push(v_t), hua_list_add_pend(&v_topics)));
-                                hua_temp_sweep(_tm_s_1301);
+                                hua_temp_sweep(_tm_s_1305);
                             }
                             hua_drop(v_t);
                             hua_drop(v_tp);
                         }
-                        hua_drop(it_1303);
+                        hua_drop(it_1307);
                     }
                 }
                 else {
-                    size_t _tm_c_1307_3 = hua_temp_mark();
-                    bool _c_1307_3 = (hua_bool(hua_text_starts_with(v_a, hua_text_lit("-")))).as.b;
-                    hua_temp_sweep(_tm_c_1307_3);
-                    if (_c_1307_3) {
+                    size_t _tm_c_1311_3 = hua_temp_mark();
+                    bool _c_1311_3 = (hua_bool(hua_text_starts_with(v_a, hua_text_lit("-")))).as.b;
+                    hua_temp_sweep(_tm_c_1311_3);
+                    if (_c_1311_3) {
                         {
                             HuaVal _er = hua_own(hua_text_cat(hua_text_cat(hua_text("hua fm: unknown flag `"), hua_to_text(v_a)), hua_text("`")));
                             hua_drop(v_a);
@@ -84071,13 +84098,13 @@ static bool m5_entry_ruleT__fm(HuaVal v_args, HuaVal v_files, HuaVal v_app_dir, 
                         }
                     }
                     else {
-                        size_t _tm_c_1307_4 = hua_temp_mark();
-                        bool _c_1307_4 = (hua_bool(hua_eq(v_file, hua_text_lit("")))).as.b;
-                        hua_temp_sweep(_tm_c_1307_4);
-                        if (_c_1307_4) {
-                            size_t _tm_s_1305 = hua_temp_mark();
+                        size_t _tm_c_1311_4 = hua_temp_mark();
+                        bool _c_1311_4 = (hua_bool(hua_eq(v_file, hua_text_lit("")))).as.b;
+                        hua_temp_sweep(_tm_c_1311_4);
+                        if (_c_1311_4) {
+                            size_t _tm_s_1309 = hua_temp_mark();
                             hua_set(&v_file, v_a);
-                            hua_temp_sweep(_tm_s_1305);
+                            hua_temp_sweep(_tm_s_1309);
                         }
                         else {
                             {
@@ -84104,10 +84131,10 @@ static bool m5_entry_ruleT__fm(HuaVal v_args, HuaVal v_files, HuaVal v_app_dir, 
         r_i = huaT_iadd(r_i, 1LL);
         hua_drop(v_a);
     }
-    size_t _tm_c_1311_0 = hua_temp_mark();
-    bool _c_1311_0 = (((huaT_b(hua_bool(hua_eq(v_file, hua_text_lit("")))) && (!r_brief)) && (!r_list_all)) && (hua_any_len(v_topics) == 0LL));
-    hua_temp_sweep(_tm_c_1311_0);
-    if (_c_1311_0) {
+    size_t _tm_c_1315_0 = hua_temp_mark();
+    bool _c_1315_0 = (((huaT_b(hua_bool(hua_eq(v_file, hua_text_lit("")))) && (!r_brief)) && (!r_list_all)) && (hua_any_len(v_topics) == 0LL));
+    hua_temp_sweep(_tm_c_1315_0);
+    if (_c_1315_0) {
         {
             HuaVal _er = hua_own(hua_text_lit("usage: hua fm <file.hua> [--brief] | hua fm --brief | hua fm --topic <t1,t2,...> | hua fm --list"));
             hua_drop(v_topics);
@@ -84124,14 +84151,14 @@ static bool m5_entry_ruleT__fm(HuaVal v_args, HuaVal v_files, HuaVal v_app_dir, 
             return false;
         }
     }
-    size_t _tm_s_1312 = hua_temp_mark();
+    size_t _tm_s_1316 = hua_temp_mark();
     HuaVal v_docs = hua_own(hua_path_join(hua_path_parent(v_app_dir), hua_text_lit("docs/FM.md")));
-    hua_temp_sweep(_tm_s_1312);
-    size_t _tm_s_1313 = hua_temp_mark();
-    HuaVal _try_7010 = hua_or_err(hua_cap_read(v_files, v_docs), hua_text_cat(hua_text("cannot read "), hua_to_text(v_docs)));
-    if (_try_7010.tag == HUA_RES && !_try_7010.as.res.ok) {
+    hua_temp_sweep(_tm_s_1316);
+    size_t _tm_s_1317 = hua_temp_mark();
+    HuaVal _try_7039 = hua_or_err(hua_cap_read(v_files, v_docs), hua_text_cat(hua_text("cannot read "), hua_to_text(v_docs)));
+    if (_try_7039.tag == HUA_RES && !_try_7039.as.res.ok) {
         {
-            HuaVal _rv = hua_own(_try_7010);
+            HuaVal _rv = hua_own(_try_7039);
             hua_drop(v_docs);
             hua_drop(v_topics);
             hua_drop(v_file);
@@ -84149,7 +84176,7 @@ static bool m5_entry_ruleT__fm(HuaVal v_args, HuaVal v_files, HuaVal v_app_dir, 
             return false;
         }
     }
-    if (_try_7010.tag == HUA_OPT && !_try_7010.as.opt.has) {
+    if (_try_7039.tag == HUA_OPT && !_try_7039.as.opt.has) {
         {
             HuaVal _rv = hua_own(hua_absent());
             hua_drop(v_docs);
@@ -84169,29 +84196,29 @@ static bool m5_entry_ruleT__fm(HuaVal v_args, HuaVal v_files, HuaVal v_app_dir, 
             return false;
         }
     }
-    HuaVal _val_7010 = (_try_7010.tag == HUA_RES ? hua_clone(*_try_7010.as.res.val) : hua_clone(*_try_7010.as.opt.inner));
-    HuaVal v_fm = hua_own(_val_7010);
-    hua_temp_sweep(_tm_s_1313);
-    size_t _tm_s_1314 = hua_temp_mark();
+    HuaVal _val_7039 = (_try_7039.tag == HUA_RES ? hua_clone(*_try_7039.as.res.val) : hua_clone(*_try_7039.as.opt.inner));
+    HuaVal v_fm = hua_own(_val_7039);
+    hua_temp_sweep(_tm_s_1317);
+    size_t _tm_s_1318 = hua_temp_mark();
     HuaVal v_root = hua_own(m5_entry_rule_plugin_root(hua_move(&v_env_root), hua_move(&v_app_dir)));
-    hua_temp_sweep(_tm_s_1314);
-    bool _c_1318_0 = r_list_all;
-    if (_c_1318_0) {
+    hua_temp_sweep(_tm_s_1318);
+    bool _c_1322_0 = r_list_all;
+    if (_c_1322_0) {
         {
-            size_t _tm_e_1316 = hua_temp_mark();
-            HuaVal _it_raw_1316 = m5_entry_rule__fm_topics(v_files, v_fm, v_root);
-            HuaVal it_1316 = hua_own((_it_raw_1316.tag == HUA_TEXT ? hua_text_chars(_it_raw_1316) : (_it_raw_1316.tag == HUA_MAP ? hua_map_keys(_it_raw_1316) : hua_iter_list(_it_raw_1316))));
-            hua_temp_sweep(_tm_e_1316);
-            for (int64_t _idx_1316 = 0; _idx_1316 < hua_list_len(it_1316); _idx_1316++) {
-                size_t _tm_i_1316 = hua_temp_mark();
-                HuaVal v_tl = hua_own(hua_list_at(it_1316, _idx_1316));
-                hua_temp_sweep(_tm_i_1316);
-                size_t _tm_s_1315 = hua_temp_mark();
+            size_t _tm_e_1320 = hua_temp_mark();
+            HuaVal _it_raw_1320 = m5_entry_rule__fm_topics(v_files, v_fm, v_root);
+            HuaVal it_1320 = hua_own((_it_raw_1320.tag == HUA_TEXT ? hua_text_chars(_it_raw_1320) : (_it_raw_1320.tag == HUA_MAP ? hua_map_keys(_it_raw_1320) : hua_iter_list(_it_raw_1320))));
+            hua_temp_sweep(_tm_e_1320);
+            for (int64_t _idx_1320 = 0; _idx_1320 < hua_list_len(it_1320); _idx_1320++) {
+                size_t _tm_i_1320 = hua_temp_mark();
+                HuaVal v_tl = hua_own(hua_list_at(it_1320, _idx_1320));
+                hua_temp_sweep(_tm_i_1320);
+                size_t _tm_s_1319 = hua_temp_mark();
                 (void)((hua_cap_print(v_out, v_tl), hua_nothing()));
-                hua_temp_sweep(_tm_s_1315);
+                hua_temp_sweep(_tm_s_1319);
                 hua_drop(v_tl);
             }
-            hua_drop(it_1316);
+            hua_drop(it_1320);
         }
         {
             HuaVal _rv = hua_own(hua_pass(hua_nothing()));
@@ -84214,48 +84241,48 @@ static bool m5_entry_ruleT__fm(HuaVal v_args, HuaVal v_files, HuaVal v_app_dir, 
             return false;
         }
     }
-    size_t _tm_c_1340_0 = hua_temp_mark();
-    bool _c_1340_0 = (hua_bool(hua_eq(v_file, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_1340_0);
-    if (_c_1340_0) {
-        bool _c_1338_0 = (hua_any_len(v_topics) > 0LL);
-        if (_c_1338_0) {
-            size_t _tm_s_1319 = hua_temp_mark();
+    size_t _tm_c_1344_0 = hua_temp_mark();
+    bool _c_1344_0 = (hua_bool(hua_eq(v_file, hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_1344_0);
+    if (_c_1344_0) {
+        bool _c_1342_0 = (hua_any_len(v_topics) > 0LL);
+        if (_c_1342_0) {
+            size_t _tm_s_1323 = hua_temp_mark();
             HuaVal v_valid = hua_own(hua_list_new());
-            hua_temp_sweep(_tm_s_1319);
+            hua_temp_sweep(_tm_s_1323);
             {
-                size_t _tm_e_1321 = hua_temp_mark();
-                HuaVal _it_raw_1321 = m5_entry_rule__fm_topics(v_files, v_fm, v_root);
-                HuaVal it_1321 = hua_own((_it_raw_1321.tag == HUA_TEXT ? hua_text_chars(_it_raw_1321) : (_it_raw_1321.tag == HUA_MAP ? hua_map_keys(_it_raw_1321) : hua_iter_list(_it_raw_1321))));
-                hua_temp_sweep(_tm_e_1321);
-                for (int64_t _idx_1321 = 0; _idx_1321 < hua_list_len(it_1321); _idx_1321++) {
-                    size_t _tm_i_1321 = hua_temp_mark();
-                    HuaVal v_tl = hua_own(hua_list_at(it_1321, _idx_1321));
-                    hua_temp_sweep(_tm_i_1321);
-                    size_t _tm_s_1320 = hua_temp_mark();
+                size_t _tm_e_1325 = hua_temp_mark();
+                HuaVal _it_raw_1325 = m5_entry_rule__fm_topics(v_files, v_fm, v_root);
+                HuaVal it_1325 = hua_own((_it_raw_1325.tag == HUA_TEXT ? hua_text_chars(_it_raw_1325) : (_it_raw_1325.tag == HUA_MAP ? hua_map_keys(_it_raw_1325) : hua_iter_list(_it_raw_1325))));
+                hua_temp_sweep(_tm_e_1325);
+                for (int64_t _idx_1325 = 0; _idx_1325 < hua_list_len(it_1325); _idx_1325++) {
+                    size_t _tm_i_1325 = hua_temp_mark();
+                    HuaVal v_tl = hua_own(hua_list_at(it_1325, _idx_1325));
+                    hua_temp_sweep(_tm_i_1325);
+                    size_t _tm_s_1324 = hua_temp_mark();
                     (void)((hua_pend_push(hua_index_get(hua_text_split(v_tl, hua_text_lit(" ")), huaT_int(0LL))), hua_list_add_pend(&v_valid)));
-                    hua_temp_sweep(_tm_s_1320);
+                    hua_temp_sweep(_tm_s_1324);
                     hua_drop(v_tl);
                 }
-                hua_drop(it_1321);
+                hua_drop(it_1325);
             }
             {
-                size_t _tm_e_1324 = hua_temp_mark();
-                HuaVal _it_raw_1324 = v_topics;
-                HuaVal it_1324 = hua_own((_it_raw_1324.tag == HUA_TEXT ? hua_text_chars(_it_raw_1324) : (_it_raw_1324.tag == HUA_MAP ? hua_map_keys(_it_raw_1324) : hua_iter_list(_it_raw_1324))));
-                hua_temp_sweep(_tm_e_1324);
-                for (int64_t _idx_1324 = 0; _idx_1324 < hua_list_len(it_1324); _idx_1324++) {
-                    size_t _tm_i_1324 = hua_temp_mark();
-                    HuaVal v_tp = hua_own(hua_list_at(it_1324, _idx_1324));
-                    hua_temp_sweep(_tm_i_1324);
-                    size_t _tm_c_1323_0 = hua_temp_mark();
-                    bool _c_1323_0 = (!huaT_b(hua_bool(hua_any_contains(v_valid, v_tp))));
-                    hua_temp_sweep(_tm_c_1323_0);
-                    if (_c_1323_0) {
+                size_t _tm_e_1328 = hua_temp_mark();
+                HuaVal _it_raw_1328 = v_topics;
+                HuaVal it_1328 = hua_own((_it_raw_1328.tag == HUA_TEXT ? hua_text_chars(_it_raw_1328) : (_it_raw_1328.tag == HUA_MAP ? hua_map_keys(_it_raw_1328) : hua_iter_list(_it_raw_1328))));
+                hua_temp_sweep(_tm_e_1328);
+                for (int64_t _idx_1328 = 0; _idx_1328 < hua_list_len(it_1328); _idx_1328++) {
+                    size_t _tm_i_1328 = hua_temp_mark();
+                    HuaVal v_tp = hua_own(hua_list_at(it_1328, _idx_1328));
+                    hua_temp_sweep(_tm_i_1328);
+                    size_t _tm_c_1327_0 = hua_temp_mark();
+                    bool _c_1327_0 = (!huaT_b(hua_bool(hua_any_contains(v_valid, v_tp))));
+                    hua_temp_sweep(_tm_c_1327_0);
+                    if (_c_1327_0) {
                         {
                             HuaVal _er = hua_own(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("hua fm: unknown topic `"), hua_to_text(v_tp)), hua_text("`; valid topics: ")), hua_to_text(hua_list_join(v_valid, hua_text_lit(", ")))), hua_text(" (`hua fm --list` shows sizes)")));
                             hua_drop(v_tp);
-                            hua_drop(it_1324);
+                            hua_drop(it_1328);
                             hua_drop(v_valid);
                             hua_drop(v_root);
                             hua_drop(v_fm);
@@ -84276,78 +84303,78 @@ static bool m5_entry_ruleT__fm(HuaVal v_args, HuaVal v_files, HuaVal v_app_dir, 
                     }
                     hua_drop(v_tp);
                 }
-                hua_drop(it_1324);
+                hua_drop(it_1328);
             }
-            bool _c_1327_0 = r_brief;
-            if (_c_1327_0) {
-                size_t _tm_s_1325 = hua_temp_mark();
+            bool _c_1331_0 = r_brief;
+            if (_c_1331_0) {
+                size_t _tm_s_1329 = hua_temp_mark();
                 (void)((hua_cap_print(v_out, m8_devtools_rule_fm_brief(v_fm, v_topics)), hua_nothing()));
-                hua_temp_sweep(_tm_s_1325);
+                hua_temp_sweep(_tm_s_1329);
             }
             else {
-                size_t _tm_s_1326 = hua_temp_mark();
+                size_t _tm_s_1330 = hua_temp_mark();
                 (void)((hua_cap_print(v_out, m8_devtools_rule_fm_topics(v_fm, v_topics)), hua_nothing()));
-                hua_temp_sweep(_tm_s_1326);
+                hua_temp_sweep(_tm_s_1330);
             }
-            size_t _tm_s_1328 = hua_temp_mark();
+            size_t _tm_s_1332 = hua_temp_mark();
             HuaVal v_known = hua_own(hua_list_new());
-            hua_temp_sweep(_tm_s_1328);
+            hua_temp_sweep(_tm_s_1332);
             {
-                size_t _tm_e_1330 = hua_temp_mark();
-                HuaVal _it_raw_1330 = m8_devtools_rule_fm_chunks(v_fm);
-                HuaVal it_1330 = hua_own((_it_raw_1330.tag == HUA_TEXT ? hua_text_chars(_it_raw_1330) : (_it_raw_1330.tag == HUA_MAP ? hua_map_keys(_it_raw_1330) : hua_iter_list(_it_raw_1330))));
-                hua_temp_sweep(_tm_e_1330);
-                for (int64_t _idx_1330 = 0; _idx_1330 < hua_list_len(it_1330); _idx_1330++) {
-                    size_t _tm_i_1330 = hua_temp_mark();
-                    HuaVal v_ch = hua_own(hua_list_at(it_1330, _idx_1330));
-                    hua_temp_sweep(_tm_i_1330);
-                    size_t _tm_s_1329 = hua_temp_mark();
+                size_t _tm_e_1334 = hua_temp_mark();
+                HuaVal _it_raw_1334 = m8_devtools_rule_fm_chunks(v_fm);
+                HuaVal it_1334 = hua_own((_it_raw_1334.tag == HUA_TEXT ? hua_text_chars(_it_raw_1334) : (_it_raw_1334.tag == HUA_MAP ? hua_map_keys(_it_raw_1334) : hua_iter_list(_it_raw_1334))));
+                hua_temp_sweep(_tm_e_1334);
+                for (int64_t _idx_1334 = 0; _idx_1334 < hua_list_len(it_1334); _idx_1334++) {
+                    size_t _tm_i_1334 = hua_temp_mark();
+                    HuaVal v_ch = hua_own(hua_list_at(it_1334, _idx_1334));
+                    hua_temp_sweep(_tm_i_1334);
+                    size_t _tm_s_1333 = hua_temp_mark();
                     (void)((hua_pend_push(hua_field_get(v_ch, "name")), hua_list_add_pend(&v_known)));
-                    hua_temp_sweep(_tm_s_1329);
+                    hua_temp_sweep(_tm_s_1333);
                     hua_drop(v_ch);
                 }
-                hua_drop(it_1330);
+                hua_drop(it_1334);
             }
             {
-                size_t _tm_e_1336 = hua_temp_mark();
-                HuaVal _it_raw_1336 = v_topics;
-                HuaVal it_1336 = hua_own((_it_raw_1336.tag == HUA_TEXT ? hua_text_chars(_it_raw_1336) : (_it_raw_1336.tag == HUA_MAP ? hua_map_keys(_it_raw_1336) : hua_iter_list(_it_raw_1336))));
-                hua_temp_sweep(_tm_e_1336);
-                for (int64_t _idx_1336 = 0; _idx_1336 < hua_list_len(it_1336); _idx_1336++) {
-                    size_t _tm_i_1336 = hua_temp_mark();
-                    HuaVal v_tp = hua_own(hua_list_at(it_1336, _idx_1336));
-                    hua_temp_sweep(_tm_i_1336);
-                    size_t _tm_c_1335_0 = hua_temp_mark();
-                    bool _c_1335_0 = (!huaT_b(hua_bool(hua_any_contains(v_known, v_tp))));
-                    hua_temp_sweep(_tm_c_1335_0);
-                    if (_c_1335_0) {
-                        size_t _tm_s_1331 = hua_temp_mark();
+                size_t _tm_e_1340 = hua_temp_mark();
+                HuaVal _it_raw_1340 = v_topics;
+                HuaVal it_1340 = hua_own((_it_raw_1340.tag == HUA_TEXT ? hua_text_chars(_it_raw_1340) : (_it_raw_1340.tag == HUA_MAP ? hua_map_keys(_it_raw_1340) : hua_iter_list(_it_raw_1340))));
+                hua_temp_sweep(_tm_e_1340);
+                for (int64_t _idx_1340 = 0; _idx_1340 < hua_list_len(it_1340); _idx_1340++) {
+                    size_t _tm_i_1340 = hua_temp_mark();
+                    HuaVal v_tp = hua_own(hua_list_at(it_1340, _idx_1340));
+                    hua_temp_sweep(_tm_i_1340);
+                    size_t _tm_c_1339_0 = hua_temp_mark();
+                    bool _c_1339_0 = (!huaT_b(hua_bool(hua_any_contains(v_known, v_tp))));
+                    hua_temp_sweep(_tm_c_1339_0);
+                    if (_c_1339_0) {
+                        size_t _tm_s_1335 = hua_temp_mark();
                         HuaVal v_body = hua_own(m5_entry_rule__plugin_fm(v_files, hua_text_lit("."), v_root, hua_move(&v_tp)));
-                        hua_temp_sweep(_tm_s_1331);
-                        size_t _tm_c_1334_0 = hua_temp_mark();
-                        bool _c_1334_0 = (hua_bool(!hua_eq(v_body, hua_text_lit("")))).as.b;
-                        hua_temp_sweep(_tm_c_1334_0);
-                        if (_c_1334_0) {
-                            size_t _tm_s_1332 = hua_temp_mark();
+                        hua_temp_sweep(_tm_s_1335);
+                        size_t _tm_c_1338_0 = hua_temp_mark();
+                        bool _c_1338_0 = (hua_bool(!hua_eq(v_body, hua_text_lit("")))).as.b;
+                        hua_temp_sweep(_tm_c_1338_0);
+                        if (_c_1338_0) {
+                            size_t _tm_s_1336 = hua_temp_mark();
                             (void)((hua_cap_print(v_out, hua_text_lit("")), hua_nothing()));
-                            hua_temp_sweep(_tm_s_1332);
-                            size_t _tm_s_1333 = hua_temp_mark();
+                            hua_temp_sweep(_tm_s_1336);
+                            size_t _tm_s_1337 = hua_temp_mark();
                             (void)((hua_cap_print(v_out, v_body), hua_nothing()));
-                            hua_temp_sweep(_tm_s_1333);
+                            hua_temp_sweep(_tm_s_1337);
                         }
                         hua_drop(v_body);
                     }
                     hua_drop(v_tp);
                 }
-                hua_drop(it_1336);
+                hua_drop(it_1340);
             }
             hua_drop(v_known);
             hua_drop(v_valid);
         }
         else {
-            size_t _tm_s_1337 = hua_temp_mark();
+            size_t _tm_s_1341 = hua_temp_mark();
             (void)((hua_cap_print(v_out, m8_devtools_rule_fm_brief(hua_move(&v_fm), hua_list_new())), hua_nothing()));
-            hua_temp_sweep(_tm_s_1337);
+            hua_temp_sweep(_tm_s_1341);
         }
         {
             HuaVal _rv = hua_own(hua_pass(hua_nothing()));
@@ -84370,11 +84397,11 @@ static bool m5_entry_ruleT__fm(HuaVal v_args, HuaVal v_files, HuaVal v_app_dir, 
             return false;
         }
     }
-    size_t _tm_s_1341 = hua_temp_mark();
-    HuaVal _try_7142 = hua_or_err(hua_cap_read(v_files, v_file), hua_text_cat(hua_text("cannot read "), hua_to_text(v_file)));
-    if (_try_7142.tag == HUA_RES && !_try_7142.as.res.ok) {
+    size_t _tm_s_1345 = hua_temp_mark();
+    HuaVal _try_7171 = hua_or_err(hua_cap_read(v_files, v_file), hua_text_cat(hua_text("cannot read "), hua_to_text(v_file)));
+    if (_try_7171.tag == HUA_RES && !_try_7171.as.res.ok) {
         {
-            HuaVal _rv = hua_own(_try_7142);
+            HuaVal _rv = hua_own(_try_7171);
             hua_drop(v_root);
             hua_drop(v_fm);
             hua_drop(v_docs);
@@ -84394,7 +84421,7 @@ static bool m5_entry_ruleT__fm(HuaVal v_args, HuaVal v_files, HuaVal v_app_dir, 
             return false;
         }
     }
-    if (_try_7142.tag == HUA_OPT && !_try_7142.as.opt.has) {
+    if (_try_7171.tag == HUA_OPT && !_try_7171.as.opt.has) {
         {
             HuaVal _rv = hua_own(hua_absent());
             hua_drop(v_root);
@@ -84416,146 +84443,146 @@ static bool m5_entry_ruleT__fm(HuaVal v_args, HuaVal v_files, HuaVal v_app_dir, 
             return false;
         }
     }
-    HuaVal _val_7142 = (_try_7142.tag == HUA_RES ? hua_clone(*_try_7142.as.res.val) : hua_clone(*_try_7142.as.opt.inner));
-    HuaVal v_src = hua_own(_val_7142);
-    hua_temp_sweep(_tm_s_1341);
-    size_t _tm_s_1342 = hua_temp_mark();
+    HuaVal _val_7171 = (_try_7171.tag == HUA_RES ? hua_clone(*_try_7171.as.res.val) : hua_clone(*_try_7171.as.opt.inner));
+    HuaVal v_src = hua_own(_val_7171);
+    hua_temp_sweep(_tm_s_1345);
+    size_t _tm_s_1346 = hua_temp_mark();
     HuaVal v_mode = hua_own(hua_any_or(v_full, hua_text_lit("")));
-    hua_temp_sweep(_tm_s_1342);
-    size_t _tm_s_1343 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_1346);
+    size_t _tm_s_1347 = hua_temp_mark();
     HuaVal v_plugin_names = hua_own(hua_list_new());
-    hua_temp_sweep(_tm_s_1343);
-    bool _c_1361_0 = r_brief;
-    if (_c_1361_0) {
-        size_t _tm_s_1344 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_1347);
+    bool _c_1365_0 = r_brief;
+    if (_c_1365_0) {
+        size_t _tm_s_1348 = hua_temp_mark();
         HuaVal v_pick = hua_own(m8_devtools_rule_fm_pick(hua_move(&v_src)));
-        hua_temp_sweep(_tm_s_1344);
-        size_t _tm_s_1345 = hua_temp_mark();
+        hua_temp_sweep(_tm_s_1348);
+        size_t _tm_s_1349 = hua_temp_mark();
         (void)((hua_cap_print(v_out, m8_devtools_rule_fm_brief(hua_move(&v_fm), hua_take_field_arg(&v_pick, "chunks"))), hua_nothing()));
-        hua_temp_sweep(_tm_s_1345);
-        size_t _tm_s_1346 = hua_temp_mark();
+        hua_temp_sweep(_tm_s_1349);
+        size_t _tm_s_1350 = hua_temp_mark();
         hua_set(&v_plugin_names, hua_take_field(&v_pick, "plugins"));
-        hua_temp_sweep(_tm_s_1346);
+        hua_temp_sweep(_tm_s_1350);
         hua_drop(v_pick);
     }
     else {
-        size_t _tm_c_1361_1 = hua_temp_mark();
-        bool _c_1361_1 = (hua_bool(hua_eq(v_mode, hua_text_lit("all")))).as.b;
-        hua_temp_sweep(_tm_c_1361_1);
-        if (_c_1361_1) {
-            size_t _tm_s_1347 = hua_temp_mark();
+        size_t _tm_c_1365_1 = hua_temp_mark();
+        bool _c_1365_1 = (hua_bool(hua_eq(v_mode, hua_text_lit("all")))).as.b;
+        hua_temp_sweep(_tm_c_1365_1);
+        if (_c_1365_1) {
+            size_t _tm_s_1351 = hua_temp_mark();
             (void)((hua_cap_print(v_out, m8_devtools_rule_fm_all(hua_move(&v_fm))), hua_nothing()));
-            hua_temp_sweep(_tm_s_1347);
-            size_t _tm_s_1348 = hua_temp_mark();
+            hua_temp_sweep(_tm_s_1351);
+            size_t _tm_s_1352 = hua_temp_mark();
             hua_set(&v_plugin_names, hua_field_get(m8_devtools_rule_fm_pick(hua_move(&v_src)), "plugins"));
-            hua_temp_sweep(_tm_s_1348);
+            hua_temp_sweep(_tm_s_1352);
         }
         else {
-            size_t _tm_c_1361_2 = hua_temp_mark();
-            bool _c_1361_2 = (huaT_b(hua_bool(!hua_eq(v_mode, hua_text_lit("")))) && huaT_b(hua_bool(!hua_eq(v_mode, hua_text_lit("0")))));
-            hua_temp_sweep(_tm_c_1361_2);
-            if (_c_1361_2) {
-                size_t _tm_s_1349 = hua_temp_mark();
+            size_t _tm_c_1365_2 = hua_temp_mark();
+            bool _c_1365_2 = (huaT_b(hua_bool(!hua_eq(v_mode, hua_text_lit("")))) && huaT_b(hua_bool(!hua_eq(v_mode, hua_text_lit("0")))));
+            hua_temp_sweep(_tm_c_1365_2);
+            if (_c_1365_2) {
+                size_t _tm_s_1353 = hua_temp_mark();
                 HuaVal v_needs = hua_own(m8_devtools_rule_fm_needs(hua_move(&v_src)));
-                hua_temp_sweep(_tm_s_1349);
-                size_t _tm_s_1350 = hua_temp_mark();
+                hua_temp_sweep(_tm_s_1353);
+                size_t _tm_s_1354 = hua_temp_mark();
                 (void)((hua_cap_print(v_out, m8_devtools_rule_fm_section(v_fm, hua_text_lit("FM Core"))), hua_nothing()));
-                hua_temp_sweep(_tm_s_1350);
+                hua_temp_sweep(_tm_s_1354);
                 {
-                    size_t _tm_e_1354 = hua_temp_mark();
-                    HuaVal _it_raw_1354 = hua_list_of(4LL, hua_text_lit("FM Data & Choice"), hua_text_lit("FM Errors & Options"), hua_text_lit("FM Containers & Sorting"), hua_text_lit("FM Capabilities & Stdlib"));
-                    HuaVal it_1354 = hua_own((_it_raw_1354.tag == HUA_TEXT ? hua_text_chars(_it_raw_1354) : (_it_raw_1354.tag == HUA_MAP ? hua_map_keys(_it_raw_1354) : hua_iter_list(_it_raw_1354))));
-                    hua_temp_sweep(_tm_e_1354);
-                    for (int64_t _idx_1354 = 0; _idx_1354 < hua_list_len(it_1354); _idx_1354++) {
-                        size_t _tm_i_1354 = hua_temp_mark();
-                        HuaVal v_v = hua_own(hua_list_at(it_1354, _idx_1354));
-                        hua_temp_sweep(_tm_i_1354);
-                        size_t _tm_c_1353_0 = hua_temp_mark();
-                        bool _c_1353_0 = (hua_bool(hua_any_contains(hua_field_get(v_needs, "volumes"), v_v))).as.b;
-                        hua_temp_sweep(_tm_c_1353_0);
-                        if (_c_1353_0) {
-                            size_t _tm_s_1351 = hua_temp_mark();
+                    size_t _tm_e_1358 = hua_temp_mark();
+                    HuaVal _it_raw_1358 = hua_list_of(4LL, hua_text_lit("FM Data & Choice"), hua_text_lit("FM Errors & Options"), hua_text_lit("FM Containers & Sorting"), hua_text_lit("FM Capabilities & Stdlib"));
+                    HuaVal it_1358 = hua_own((_it_raw_1358.tag == HUA_TEXT ? hua_text_chars(_it_raw_1358) : (_it_raw_1358.tag == HUA_MAP ? hua_map_keys(_it_raw_1358) : hua_iter_list(_it_raw_1358))));
+                    hua_temp_sweep(_tm_e_1358);
+                    for (int64_t _idx_1358 = 0; _idx_1358 < hua_list_len(it_1358); _idx_1358++) {
+                        size_t _tm_i_1358 = hua_temp_mark();
+                        HuaVal v_v = hua_own(hua_list_at(it_1358, _idx_1358));
+                        hua_temp_sweep(_tm_i_1358);
+                        size_t _tm_c_1357_0 = hua_temp_mark();
+                        bool _c_1357_0 = (hua_bool(hua_any_contains(hua_field_get(v_needs, "volumes"), v_v))).as.b;
+                        hua_temp_sweep(_tm_c_1357_0);
+                        if (_c_1357_0) {
+                            size_t _tm_s_1355 = hua_temp_mark();
                             (void)((hua_cap_print(v_out, hua_text_lit("")), hua_nothing()));
-                            hua_temp_sweep(_tm_s_1351);
-                            size_t _tm_s_1352 = hua_temp_mark();
+                            hua_temp_sweep(_tm_s_1355);
+                            size_t _tm_s_1356 = hua_temp_mark();
                             (void)((hua_cap_print(v_out, m8_devtools_rule_fm_section(v_fm, hua_move(&v_v))), hua_nothing()));
-                            hua_temp_sweep(_tm_s_1352);
+                            hua_temp_sweep(_tm_s_1356);
                         }
                         hua_drop(v_v);
                     }
-                    hua_drop(it_1354);
+                    hua_drop(it_1358);
                 }
-                size_t _tm_s_1355 = hua_temp_mark();
+                size_t _tm_s_1359 = hua_temp_mark();
                 hua_set(&v_plugin_names, hua_take_field(&v_needs, "plugins"));
-                hua_temp_sweep(_tm_s_1355);
+                hua_temp_sweep(_tm_s_1359);
                 hua_drop(v_needs);
             }
             else {
-                size_t _tm_s_1356 = hua_temp_mark();
-                HuaVal v_pick = hua_own(m8_devtools_rule_fm_pick(hua_move(&v_src)));
-                hua_temp_sweep(_tm_s_1356);
-                size_t _tm_s_1357 = hua_temp_mark();
-                (void)((hua_cap_print(v_out, m8_devtools_rule_fm_slim(hua_move(&v_fm), hua_take_field_arg(&v_pick, "chunks"))), hua_nothing()));
-                hua_temp_sweep(_tm_s_1357);
-                size_t _tm_s_1358 = hua_temp_mark();
-                (void)((hua_cap_print(v_out, hua_text_lit("")), hua_nothing()));
-                hua_temp_sweep(_tm_s_1358);
-                size_t _tm_s_1359 = hua_temp_mark();
-                (void)((hua_cap_print(v_out, hua_text_lit("(Rest of the manual: `HUA_FM_FULL=all hua fm FILE`.)")), hua_nothing()));
-                hua_temp_sweep(_tm_s_1359);
                 size_t _tm_s_1360 = hua_temp_mark();
-                hua_set(&v_plugin_names, hua_take_field(&v_pick, "plugins"));
+                HuaVal v_pick = hua_own(m8_devtools_rule_fm_pick(hua_move(&v_src)));
                 hua_temp_sweep(_tm_s_1360);
+                size_t _tm_s_1361 = hua_temp_mark();
+                (void)((hua_cap_print(v_out, m8_devtools_rule_fm_slim(hua_move(&v_fm), hua_take_field_arg(&v_pick, "chunks"))), hua_nothing()));
+                hua_temp_sweep(_tm_s_1361);
+                size_t _tm_s_1362 = hua_temp_mark();
+                (void)((hua_cap_print(v_out, hua_text_lit("")), hua_nothing()));
+                hua_temp_sweep(_tm_s_1362);
+                size_t _tm_s_1363 = hua_temp_mark();
+                (void)((hua_cap_print(v_out, hua_text_lit("(Rest of the manual: `HUA_FM_FULL=all hua fm FILE`.)")), hua_nothing()));
+                hua_temp_sweep(_tm_s_1363);
+                size_t _tm_s_1364 = hua_temp_mark();
+                hua_set(&v_plugin_names, hua_take_field(&v_pick, "plugins"));
+                hua_temp_sweep(_tm_s_1364);
                 hua_drop(v_pick);
             }
         }
     }
-    size_t _tm_s_1362 = hua_temp_mark();
+    size_t _tm_s_1366 = hua_temp_mark();
     HuaVal v_local_dir = hua_own(hua_path_parent(v_file));
-    hua_temp_sweep(_tm_s_1362);
-    size_t _tm_c_1364_0 = hua_temp_mark();
-    bool _c_1364_0 = (hua_bool(hua_eq(v_local_dir, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_1364_0);
-    if (_c_1364_0) {
-        size_t _tm_s_1363 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_1366);
+    size_t _tm_c_1368_0 = hua_temp_mark();
+    bool _c_1368_0 = (hua_bool(hua_eq(v_local_dir, hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_1368_0);
+    if (_c_1368_0) {
+        size_t _tm_s_1367 = hua_temp_mark();
         hua_set(&v_local_dir, hua_text_lit("."));
-        hua_temp_sweep(_tm_s_1363);
+        hua_temp_sweep(_tm_s_1367);
     }
     {
-        size_t _tm_e_1371 = hua_temp_mark();
-        HuaVal _it_raw_1371 = v_plugin_names;
-        HuaVal it_1371 = hua_own((_it_raw_1371.tag == HUA_TEXT ? hua_text_chars(_it_raw_1371) : (_it_raw_1371.tag == HUA_MAP ? hua_map_keys(_it_raw_1371) : hua_iter_list(_it_raw_1371))));
-        hua_temp_sweep(_tm_e_1371);
-        for (int64_t _idx_1371 = 0; _idx_1371 < hua_list_len(it_1371); _idx_1371++) {
-            size_t _tm_i_1371 = hua_temp_mark();
-            HuaVal v_pn = hua_own(hua_list_at(it_1371, _idx_1371));
-            hua_temp_sweep(_tm_i_1371);
-            size_t _tm_s_1365 = hua_temp_mark();
+        size_t _tm_e_1375 = hua_temp_mark();
+        HuaVal _it_raw_1375 = v_plugin_names;
+        HuaVal it_1375 = hua_own((_it_raw_1375.tag == HUA_TEXT ? hua_text_chars(_it_raw_1375) : (_it_raw_1375.tag == HUA_MAP ? hua_map_keys(_it_raw_1375) : hua_iter_list(_it_raw_1375))));
+        hua_temp_sweep(_tm_e_1375);
+        for (int64_t _idx_1375 = 0; _idx_1375 < hua_list_len(it_1375); _idx_1375++) {
+            size_t _tm_i_1375 = hua_temp_mark();
+            HuaVal v_pn = hua_own(hua_list_at(it_1375, _idx_1375));
+            hua_temp_sweep(_tm_i_1375);
+            size_t _tm_s_1369 = hua_temp_mark();
             HuaVal v_body = hua_own(m5_entry_rule__plugin_fm(v_files, v_local_dir, v_root, hua_move(&v_pn)));
-            hua_temp_sweep(_tm_s_1365);
-            size_t _tm_c_1370_0 = hua_temp_mark();
-            bool _c_1370_0 = (hua_bool(!hua_eq(v_body, hua_text_lit("")))).as.b;
-            hua_temp_sweep(_tm_c_1370_0);
-            if (_c_1370_0) {
-                size_t _tm_s_1366 = hua_temp_mark();
+            hua_temp_sweep(_tm_s_1369);
+            size_t _tm_c_1374_0 = hua_temp_mark();
+            bool _c_1374_0 = (hua_bool(!hua_eq(v_body, hua_text_lit("")))).as.b;
+            hua_temp_sweep(_tm_c_1374_0);
+            if (_c_1374_0) {
+                size_t _tm_s_1370 = hua_temp_mark();
                 (void)((hua_cap_print(v_out, hua_text_lit("")), hua_nothing()));
-                hua_temp_sweep(_tm_s_1366);
-                bool _c_1369_0 = r_brief;
-                if (_c_1369_0) {
-                    size_t _tm_s_1367 = hua_temp_mark();
+                hua_temp_sweep(_tm_s_1370);
+                bool _c_1373_0 = r_brief;
+                if (_c_1373_0) {
+                    size_t _tm_s_1371 = hua_temp_mark();
                     (void)((hua_cap_print(v_out, m8_devtools_rule_fm_brief_plugin(hua_move(&v_body))), hua_nothing()));
-                    hua_temp_sweep(_tm_s_1367);
+                    hua_temp_sweep(_tm_s_1371);
                 }
                 else {
-                    size_t _tm_s_1368 = hua_temp_mark();
+                    size_t _tm_s_1372 = hua_temp_mark();
                     (void)((hua_cap_print(v_out, v_body), hua_nothing()));
-                    hua_temp_sweep(_tm_s_1368);
+                    hua_temp_sweep(_tm_s_1372);
                 }
             }
             hua_drop(v_body);
             hua_drop(v_pn);
         }
-        hua_drop(it_1371);
+        hua_drop(it_1375);
     }
     hua_drop(v_local_dir);
     hua_drop(v_plugin_names);
@@ -84587,14 +84614,14 @@ static HuaVal m5_entry_rule__fm(HuaVal v_args, HuaVal v_files, HuaVal v_app_dir,
 }
 
 static HuaVal m5_entry_rule__or_dash(HuaVal v_t) {
-    hua_depth_enter("entry._or_dash (line 2306)");
+    hua_depth_enter("entry._or_dash (line 2312)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_t);
     hua_adopt(&v_t);
-    size_t _tm_c_1373_0 = hua_temp_mark();
-    bool _c_1373_0 = (hua_bool(hua_eq(v_t, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_1373_0);
-    if (_c_1373_0) {
+    size_t _tm_c_1377_0 = hua_temp_mark();
+    bool _c_1377_0 = (hua_bool(hua_eq(v_t, hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_1377_0);
+    if (_c_1377_0) {
         {
             HuaVal _ret = hua_own(hua_text_lit("-"));
             HUA_WANT_TEXT(_ret);
@@ -84616,23 +84643,23 @@ static HuaVal m5_entry_rule__or_dash(HuaVal v_t) {
 }
 
 static bool m5_entry_ruleT__write_native(HuaVal v_files, HuaVal v_bundle, HuaVal v_st, HuaVal v_out_path, HuaVal* _errv) {
-    hua_depth_enter("entry._write_native (line 2313)");
+    hua_depth_enter("entry._write_native (line 2319)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_out_path);
     hua_adopt(&v_files);
     hua_adopt(&v_bundle);
     hua_adopt(&v_st);
     hua_adopt(&v_out_path);
-    size_t _tm_s_1375 = hua_temp_mark();
+    size_t _tm_s_1379 = hua_temp_mark();
     HuaVal v_plan_path = hua_own(hua_text_cat(v_out_path, hua_text_lit(".plan")));
-    hua_temp_sweep(_tm_s_1375);
-    size_t _tm_c_1378_0 = hua_temp_mark();
-    bool _c_1378_0 = (hua_any_len(hua_field_get(v_st, "natives")) == 0LL);
-    hua_temp_sweep(_tm_c_1378_0);
-    if (_c_1378_0) {
-        size_t _tm_s_1376 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_1379);
+    size_t _tm_c_1382_0 = hua_temp_mark();
+    bool _c_1382_0 = (hua_any_len(hua_field_get(v_st, "natives")) == 0LL);
+    hua_temp_sweep(_tm_c_1382_0);
+    if (_c_1382_0) {
+        size_t _tm_s_1380 = hua_temp_mark();
         (void)(hua_cap_remove(v_files, v_plan_path));
-        hua_temp_sweep(_tm_s_1376);
+        hua_temp_sweep(_tm_s_1380);
         {
             HuaVal _rv = hua_own(hua_pass(hua_text_lit("")));
             hua_drop(v_plan_path);
@@ -84648,61 +84675,61 @@ static bool m5_entry_ruleT__write_native(HuaVal v_files, HuaVal v_bundle, HuaVal
             return false;
         }
     }
-    size_t _tm_s_1379 = hua_temp_mark();
+    size_t _tm_s_1383 = hua_temp_mark();
     HuaVal v_lines = hua_own(hua_list_of(1LL, hua_text_lit("abi\t1")));
-    hua_temp_sweep(_tm_s_1379);
+    hua_temp_sweep(_tm_s_1383);
     {
-        size_t _tm_e_1405 = hua_temp_mark();
-        HuaVal _it_raw_1405 = hua_field_get(v_st, "natives");
-        HuaVal it_1405 = hua_own((_it_raw_1405.tag == HUA_TEXT ? hua_text_chars(_it_raw_1405) : (_it_raw_1405.tag == HUA_MAP ? hua_map_keys(_it_raw_1405) : hua_iter_list(_it_raw_1405))));
-        hua_temp_sweep(_tm_e_1405);
-        for (int64_t _idx_1405 = 0; _idx_1405 < hua_list_len(it_1405); _idx_1405++) {
-            size_t _tm_i_1405 = hua_temp_mark();
-            HuaVal v_np = hua_own(hua_list_at(it_1405, _idx_1405));
-            hua_temp_sweep(_tm_i_1405);
+        size_t _tm_e_1409 = hua_temp_mark();
+        HuaVal _it_raw_1409 = hua_field_get(v_st, "natives");
+        HuaVal it_1409 = hua_own((_it_raw_1409.tag == HUA_TEXT ? hua_text_chars(_it_raw_1409) : (_it_raw_1409.tag == HUA_MAP ? hua_map_keys(_it_raw_1409) : hua_iter_list(_it_raw_1409))));
+        hua_temp_sweep(_tm_e_1409);
+        for (int64_t _idx_1409 = 0; _idx_1409 < hua_list_len(it_1409); _idx_1409++) {
+            size_t _tm_i_1409 = hua_temp_mark();
+            HuaVal v_np = hua_own(hua_list_at(it_1409, _idx_1409));
+            hua_temp_sweep(_tm_i_1409);
             {
-                size_t _tm_h_1404 = hua_temp_mark();
-                HuaVal w_1404 = hua_own(m5_entry_rule__manifest_of(v_st, hua_field_get(v_np, "name")));
-                hua_temp_sweep(_tm_h_1404);
-                if (w_1404.tag == HUA_OPT && !w_1404.as.opt.has) {
-                    hua_drop(w_1404);
+                size_t _tm_h_1408 = hua_temp_mark();
+                HuaVal w_1408 = hua_own(m5_entry_rule__manifest_of(v_st, hua_field_get(v_np, "name")));
+                hua_temp_sweep(_tm_h_1408);
+                if (w_1408.tag == HUA_OPT && !w_1408.as.opt.has) {
+                    hua_drop(w_1408);
                     hua_drop(v_np);
                     continue;
                 }
-                else if (w_1404.tag == HUA_OPT && w_1404.as.opt.has) {
-                    HuaVal v_m = hua_own(*w_1404.as.opt.inner);
+                else if (w_1408.tag == HUA_OPT && w_1408.as.opt.has) {
+                    HuaVal v_m = hua_own(*w_1408.as.opt.inner);
                     {
-                        size_t _tm_h_1403 = hua_temp_mark();
-                        HuaVal w_1403 = hua_own(hua_field_get(v_m, "native"));
-                        hua_temp_sweep(_tm_h_1403);
-                        if (w_1403.tag == HUA_OPT && !w_1403.as.opt.has) {
-                            hua_drop(w_1403);
+                        size_t _tm_h_1407 = hua_temp_mark();
+                        HuaVal w_1407 = hua_own(hua_field_get(v_m, "native"));
+                        hua_temp_sweep(_tm_h_1407);
+                        if (w_1407.tag == HUA_OPT && !w_1407.as.opt.has) {
+                            hua_drop(w_1407);
                             hua_drop(v_m);
-                            hua_drop(w_1404);
+                            hua_drop(w_1408);
                             hua_drop(v_np);
                             continue;
                         }
-                        else if (w_1403.tag == HUA_OPT && w_1403.as.opt.has) {
-                            HuaVal v_nb = hua_own(*w_1403.as.opt.inner);
-                            size_t _tm_s_1382 = hua_temp_mark();
+                        else if (w_1407.tag == HUA_OPT && w_1407.as.opt.has) {
+                            HuaVal v_nb = hua_own(*w_1407.as.opt.inner);
+                            size_t _tm_s_1386 = hua_temp_mark();
                             HuaVal v_header = hua_own(m7_codegen_rule_native_header(v_bundle, hua_field_get(v_np, "name")));
-                            hua_temp_sweep(_tm_s_1382);
-                            size_t _tm_s_1383 = hua_temp_mark();
+                            hua_temp_sweep(_tm_s_1386);
+                            size_t _tm_s_1387 = hua_temp_mark();
                             HuaVal v_hpath = hua_own(hua_text_cat(hua_text_cat(hua_text_cat(hua_to_text(v_out_path), hua_text(".")), hua_to_text(hua_field_get(v_np, "name"))), hua_text(".gen.h")));
-                            hua_temp_sweep(_tm_s_1383);
-                            size_t _tm_s_1384 = hua_temp_mark();
-                            HuaVal _try_7354 = hua_or_err(hua_cap_write(v_files, v_hpath, v_header), hua_text_cat(hua_text("cannot write "), hua_to_text(v_hpath)));
-                            if (_try_7354.tag == HUA_RES && !_try_7354.as.res.ok) {
+                            hua_temp_sweep(_tm_s_1387);
+                            size_t _tm_s_1388 = hua_temp_mark();
+                            HuaVal _try_7383 = hua_or_err(hua_cap_write(v_files, v_hpath, v_header), hua_text_cat(hua_text("cannot write "), hua_to_text(v_hpath)));
+                            if (_try_7383.tag == HUA_RES && !_try_7383.as.res.ok) {
                                 {
-                                    HuaVal _rv = hua_own(_try_7354);
+                                    HuaVal _rv = hua_own(_try_7383);
                                     hua_drop(v_hpath);
                                     hua_drop(v_header);
                                     hua_drop(v_nb);
-                                    hua_drop(w_1403);
+                                    hua_drop(w_1407);
                                     hua_drop(v_m);
-                                    hua_drop(w_1404);
+                                    hua_drop(w_1408);
                                     hua_drop(v_np);
-                                    hua_drop(it_1405);
+                                    hua_drop(it_1409);
                                     hua_drop(v_lines);
                                     hua_drop(v_plan_path);
                                     hua_drop(v_out_path);
@@ -84717,17 +84744,17 @@ static bool m5_entry_ruleT__write_native(HuaVal v_files, HuaVal v_bundle, HuaVal
                                     return false;
                                 }
                             }
-                            if (_try_7354.tag == HUA_OPT && !_try_7354.as.opt.has) {
+                            if (_try_7383.tag == HUA_OPT && !_try_7383.as.opt.has) {
                                 {
                                     HuaVal _rv = hua_own(hua_absent());
                                     hua_drop(v_hpath);
                                     hua_drop(v_header);
                                     hua_drop(v_nb);
-                                    hua_drop(w_1403);
+                                    hua_drop(w_1407);
                                     hua_drop(v_m);
-                                    hua_drop(w_1404);
+                                    hua_drop(w_1408);
                                     hua_drop(v_np);
-                                    hua_drop(it_1405);
+                                    hua_drop(it_1409);
                                     hua_drop(v_lines);
                                     hua_drop(v_plan_path);
                                     hua_drop(v_out_path);
@@ -84742,132 +84769,132 @@ static bool m5_entry_ruleT__write_native(HuaVal v_files, HuaVal v_bundle, HuaVal
                                     return false;
                                 }
                             }
-                            HuaVal _val_7354 = (_try_7354.tag == HUA_RES ? hua_clone(*_try_7354.as.res.val) : hua_clone(*_try_7354.as.opt.inner));
-                            (void)(_val_7354);
-                            hua_temp_sweep(_tm_s_1384);
-                            size_t _tm_s_1385 = hua_temp_mark();
+                            HuaVal _val_7383 = (_try_7383.tag == HUA_RES ? hua_clone(*_try_7383.as.res.val) : hua_clone(*_try_7383.as.opt.inner));
+                            (void)(_val_7383);
+                            hua_temp_sweep(_tm_s_1388);
+                            size_t _tm_s_1389 = hua_temp_mark();
                             HuaVal v_incs = hua_own(hua_list_new());
-                            hua_temp_sweep(_tm_s_1385);
+                            hua_temp_sweep(_tm_s_1389);
                             {
-                                size_t _tm_e_1387 = hua_temp_mark();
-                                HuaVal _it_raw_1387 = hua_field_get(v_nb, "include");
-                                HuaVal it_1387 = hua_own((_it_raw_1387.tag == HUA_TEXT ? hua_text_chars(_it_raw_1387) : (_it_raw_1387.tag == HUA_MAP ? hua_map_keys(_it_raw_1387) : hua_iter_list(_it_raw_1387))));
-                                hua_temp_sweep(_tm_e_1387);
-                                for (int64_t _idx_1387 = 0; _idx_1387 < hua_list_len(it_1387); _idx_1387++) {
-                                    size_t _tm_i_1387 = hua_temp_mark();
-                                    HuaVal v_inc = hua_own(hua_list_at(it_1387, _idx_1387));
-                                    hua_temp_sweep(_tm_i_1387);
-                                    size_t _tm_s_1386 = hua_temp_mark();
+                                size_t _tm_e_1391 = hua_temp_mark();
+                                HuaVal _it_raw_1391 = hua_field_get(v_nb, "include");
+                                HuaVal it_1391 = hua_own((_it_raw_1391.tag == HUA_TEXT ? hua_text_chars(_it_raw_1391) : (_it_raw_1391.tag == HUA_MAP ? hua_map_keys(_it_raw_1391) : hua_iter_list(_it_raw_1391))));
+                                hua_temp_sweep(_tm_e_1391);
+                                for (int64_t _idx_1391 = 0; _idx_1391 < hua_list_len(it_1391); _idx_1391++) {
+                                    size_t _tm_i_1391 = hua_temp_mark();
+                                    HuaVal v_inc = hua_own(hua_list_at(it_1391, _idx_1391));
+                                    hua_temp_sweep(_tm_i_1391);
+                                    size_t _tm_s_1390 = hua_temp_mark();
                                     (void)((hua_pend_push(hua_path_join(hua_field_get(v_np, "folder"), v_inc)), hua_list_add_pend(&v_incs)));
-                                    hua_temp_sweep(_tm_s_1386);
+                                    hua_temp_sweep(_tm_s_1390);
                                     hua_drop(v_inc);
                                 }
-                                hua_drop(it_1387);
+                                hua_drop(it_1391);
                             }
-                            size_t _tm_s_1388 = hua_temp_mark();
+                            size_t _tm_s_1392 = hua_temp_mark();
                             HuaVal v_deps = hua_own(hua_list_new());
-                            hua_temp_sweep(_tm_s_1388);
-                            {
-                                size_t _tm_e_1395 = hua_temp_mark();
-                                HuaVal _it_raw_1395 = hua_list_sorted(hua_map_keys(hua_field_get(v_m, "files")), false);
-                                HuaVal it_1395 = hua_own((_it_raw_1395.tag == HUA_TEXT ? hua_text_chars(_it_raw_1395) : (_it_raw_1395.tag == HUA_MAP ? hua_map_keys(_it_raw_1395) : hua_iter_list(_it_raw_1395))));
-                                hua_temp_sweep(_tm_e_1395);
-                                for (int64_t _idx_1395 = 0; _idx_1395 < hua_list_len(it_1395); _idx_1395++) {
-                                    size_t _tm_i_1395 = hua_temp_mark();
-                                    HuaVal v_fk = hua_own(hua_list_at(it_1395, _idx_1395));
-                                    hua_temp_sweep(_tm_i_1395);
-                                    bool r_under = false;
-                                    {
-                                        size_t _tm_e_1392 = hua_temp_mark();
-                                        HuaVal _it_raw_1392 = hua_field_get(v_nb, "include");
-                                        HuaVal it_1392 = hua_own((_it_raw_1392.tag == HUA_TEXT ? hua_text_chars(_it_raw_1392) : (_it_raw_1392.tag == HUA_MAP ? hua_map_keys(_it_raw_1392) : hua_iter_list(_it_raw_1392))));
-                                        hua_temp_sweep(_tm_e_1392);
-                                        for (int64_t _idx_1392 = 0; _idx_1392 < hua_list_len(it_1392); _idx_1392++) {
-                                            size_t _tm_i_1392 = hua_temp_mark();
-                                            HuaVal v_inc2 = hua_own(hua_list_at(it_1392, _idx_1392));
-                                            hua_temp_sweep(_tm_i_1392);
-                                            size_t _tm_c_1391_0 = hua_temp_mark();
-                                            bool _c_1391_0 = (huaT_b(hua_bool(hua_eq(v_inc2, hua_text_lit(".")))) || huaT_b(hua_bool(hua_text_starts_with(v_fk, hua_text_cat(v_inc2, hua_text_lit("/"))))));
-                                            hua_temp_sweep(_tm_c_1391_0);
-                                            if (_c_1391_0) {
-                                                r_under = true;
-                                            }
-                                            hua_drop(v_inc2);
-                                        }
-                                        hua_drop(it_1392);
-                                    }
-                                    size_t _tm_c_1394_0 = hua_temp_mark();
-                                    bool _c_1394_0 = (r_under || huaT_b(hua_bool(hua_any_contains(hua_field_get(v_nb, "sources"), v_fk))));
-                                    hua_temp_sweep(_tm_c_1394_0);
-                                    if (_c_1394_0) {
-                                        size_t _tm_s_1393 = hua_temp_mark();
-                                        (void)((hua_pend_push(hua_text_cat(hua_text_cat(hua_to_text(v_fk), hua_text("=")), hua_to_text(hua_index_get(hua_field_get(v_m, "files"), v_fk)))), hua_list_add_pend(&v_deps)));
-                                        hua_temp_sweep(_tm_s_1393);
-                                    }
-                                    hua_drop(v_fk);
-                                }
-                                hua_drop(it_1395);
-                            }
-                            size_t _tm_s_1396 = hua_temp_mark();
-                            HuaVal _ord_7411 = hua_clone(hua_field_get(v_m, "name"));
-                            HuaVal _ord_7413 = hua_clone(hua_field_get(v_m, "version"));
-                            HuaVal _ord_7415 = hua_clone(hua_field_get(v_nb, "abi"));
-                            HuaVal _ord_7420 = hua_clone(hua_list_join(hua_field_get(v_nb, "defines"), hua_text_lit(";")));
-                            HuaVal _ord_7421 = hua_clone(v_header);
-                            HuaVal v_common = hua_own(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_to_text(_ord_7411), hua_text(" ")), hua_to_text(_ord_7413)), hua_text(" abi")), hua_to_text(_ord_7415)), hua_text("\n")), hua_to_text(_ord_7420)), hua_text("\n")), hua_to_text(_ord_7421)), hua_to_text(hua_list_join(v_deps, hua_text_lit("\n")))), hua_text("\n")));
-                            hua_temp_sweep(_tm_s_1396);
+                            hua_temp_sweep(_tm_s_1392);
                             {
                                 size_t _tm_e_1399 = hua_temp_mark();
-                                HuaVal _it_raw_1399 = hua_field_get(v_nb, "sources");
+                                HuaVal _it_raw_1399 = hua_list_sorted(hua_map_keys(hua_field_get(v_m, "files")), false);
                                 HuaVal it_1399 = hua_own((_it_raw_1399.tag == HUA_TEXT ? hua_text_chars(_it_raw_1399) : (_it_raw_1399.tag == HUA_MAP ? hua_map_keys(_it_raw_1399) : hua_iter_list(_it_raw_1399))));
                                 hua_temp_sweep(_tm_e_1399);
                                 for (int64_t _idx_1399 = 0; _idx_1399 < hua_list_len(it_1399); _idx_1399++) {
                                     size_t _tm_i_1399 = hua_temp_mark();
-                                    HuaVal v_src = hua_own(hua_list_at(it_1399, _idx_1399));
+                                    HuaVal v_fk = hua_own(hua_list_at(it_1399, _idx_1399));
                                     hua_temp_sweep(_tm_i_1399);
-                                    size_t _tm_s_1397 = hua_temp_mark();
-                                    HuaVal v_key = hua_own(hua_hash_sha256(hua_text_cat(hua_to_text(v_common), hua_to_text(v_src))));
-                                    hua_temp_sweep(_tm_s_1397);
-                                    size_t _tm_s_1398 = hua_temp_mark();
-                                    HuaVal _ord_7438 = hua_clone(v_key);
-                                    HuaVal _ord_7444 = hua_clone(hua_path_join(hua_field_get(v_np, "folder"), v_src));
-                                    HuaVal _ord_7445 = hua_clone(v_hpath);
-                                    HuaVal _ord_7451 = hua_clone(m5_entry_rule__or_dash(hua_list_join(v_incs, hua_text_lit(";"))));
-                                    (void)((hua_pend_push(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("cc\t"), hua_to_text(_ord_7438)), hua_text("\t")), hua_to_text(_ord_7444)), hua_text("\t")), hua_to_text(_ord_7445)), hua_text("\t")), hua_to_text(_ord_7451)), hua_text("\t")), hua_to_text(m5_entry_rule__or_dash(hua_list_join(hua_field_get(v_nb, "defines"), hua_text_lit(";")))))), hua_list_add_pend(&v_lines)));
-                                    hua_temp_sweep(_tm_s_1398);
-                                    hua_drop(v_key);
-                                    hua_drop(v_src);
+                                    bool r_under = false;
+                                    {
+                                        size_t _tm_e_1396 = hua_temp_mark();
+                                        HuaVal _it_raw_1396 = hua_field_get(v_nb, "include");
+                                        HuaVal it_1396 = hua_own((_it_raw_1396.tag == HUA_TEXT ? hua_text_chars(_it_raw_1396) : (_it_raw_1396.tag == HUA_MAP ? hua_map_keys(_it_raw_1396) : hua_iter_list(_it_raw_1396))));
+                                        hua_temp_sweep(_tm_e_1396);
+                                        for (int64_t _idx_1396 = 0; _idx_1396 < hua_list_len(it_1396); _idx_1396++) {
+                                            size_t _tm_i_1396 = hua_temp_mark();
+                                            HuaVal v_inc2 = hua_own(hua_list_at(it_1396, _idx_1396));
+                                            hua_temp_sweep(_tm_i_1396);
+                                            size_t _tm_c_1395_0 = hua_temp_mark();
+                                            bool _c_1395_0 = (huaT_b(hua_bool(hua_eq(v_inc2, hua_text_lit(".")))) || huaT_b(hua_bool(hua_text_starts_with(v_fk, hua_text_cat(v_inc2, hua_text_lit("/"))))));
+                                            hua_temp_sweep(_tm_c_1395_0);
+                                            if (_c_1395_0) {
+                                                r_under = true;
+                                            }
+                                            hua_drop(v_inc2);
+                                        }
+                                        hua_drop(it_1396);
+                                    }
+                                    size_t _tm_c_1398_0 = hua_temp_mark();
+                                    bool _c_1398_0 = (r_under || huaT_b(hua_bool(hua_any_contains(hua_field_get(v_nb, "sources"), v_fk))));
+                                    hua_temp_sweep(_tm_c_1398_0);
+                                    if (_c_1398_0) {
+                                        size_t _tm_s_1397 = hua_temp_mark();
+                                        (void)((hua_pend_push(hua_text_cat(hua_text_cat(hua_to_text(v_fk), hua_text("=")), hua_to_text(hua_index_get(hua_field_get(v_m, "files"), v_fk)))), hua_list_add_pend(&v_deps)));
+                                        hua_temp_sweep(_tm_s_1397);
+                                    }
+                                    hua_drop(v_fk);
                                 }
                                 hua_drop(it_1399);
                             }
+                            size_t _tm_s_1400 = hua_temp_mark();
+                            HuaVal _ord_7440 = hua_clone(hua_field_get(v_m, "name"));
+                            HuaVal _ord_7442 = hua_clone(hua_field_get(v_m, "version"));
+                            HuaVal _ord_7444 = hua_clone(hua_field_get(v_nb, "abi"));
+                            HuaVal _ord_7449 = hua_clone(hua_list_join(hua_field_get(v_nb, "defines"), hua_text_lit(";")));
+                            HuaVal _ord_7450 = hua_clone(v_header);
+                            HuaVal v_common = hua_own(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_to_text(_ord_7440), hua_text(" ")), hua_to_text(_ord_7442)), hua_text(" abi")), hua_to_text(_ord_7444)), hua_text("\n")), hua_to_text(_ord_7449)), hua_text("\n")), hua_to_text(_ord_7450)), hua_to_text(hua_list_join(v_deps, hua_text_lit("\n")))), hua_text("\n")));
+                            hua_temp_sweep(_tm_s_1400);
                             {
-                                size_t _tm_e_1402 = hua_temp_mark();
-                                HuaVal _it_raw_1402 = hua_list_sorted(hua_map_keys(hua_field_get(v_nb, "system_libs")), false);
-                                HuaVal it_1402 = hua_own((_it_raw_1402.tag == HUA_TEXT ? hua_text_chars(_it_raw_1402) : (_it_raw_1402.tag == HUA_MAP ? hua_map_keys(_it_raw_1402) : hua_iter_list(_it_raw_1402))));
-                                hua_temp_sweep(_tm_e_1402);
-                                for (int64_t _idx_1402 = 0; _idx_1402 < hua_list_len(it_1402); _idx_1402++) {
-                                    size_t _tm_i_1402 = hua_temp_mark();
-                                    HuaVal v_os = hua_own(hua_list_at(it_1402, _idx_1402));
-                                    hua_temp_sweep(_tm_i_1402);
+                                size_t _tm_e_1403 = hua_temp_mark();
+                                HuaVal _it_raw_1403 = hua_field_get(v_nb, "sources");
+                                HuaVal it_1403 = hua_own((_it_raw_1403.tag == HUA_TEXT ? hua_text_chars(_it_raw_1403) : (_it_raw_1403.tag == HUA_MAP ? hua_map_keys(_it_raw_1403) : hua_iter_list(_it_raw_1403))));
+                                hua_temp_sweep(_tm_e_1403);
+                                for (int64_t _idx_1403 = 0; _idx_1403 < hua_list_len(it_1403); _idx_1403++) {
+                                    size_t _tm_i_1403 = hua_temp_mark();
+                                    HuaVal v_src = hua_own(hua_list_at(it_1403, _idx_1403));
+                                    hua_temp_sweep(_tm_i_1403);
+                                    size_t _tm_s_1401 = hua_temp_mark();
+                                    HuaVal v_key = hua_own(hua_hash_sha256(hua_text_cat(hua_to_text(v_common), hua_to_text(v_src))));
+                                    hua_temp_sweep(_tm_s_1401);
+                                    size_t _tm_s_1402 = hua_temp_mark();
+                                    HuaVal _ord_7467 = hua_clone(v_key);
+                                    HuaVal _ord_7473 = hua_clone(hua_path_join(hua_field_get(v_np, "folder"), v_src));
+                                    HuaVal _ord_7474 = hua_clone(v_hpath);
+                                    HuaVal _ord_7480 = hua_clone(m5_entry_rule__or_dash(hua_list_join(v_incs, hua_text_lit(";"))));
+                                    (void)((hua_pend_push(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("cc\t"), hua_to_text(_ord_7467)), hua_text("\t")), hua_to_text(_ord_7473)), hua_text("\t")), hua_to_text(_ord_7474)), hua_text("\t")), hua_to_text(_ord_7480)), hua_text("\t")), hua_to_text(m5_entry_rule__or_dash(hua_list_join(hua_field_get(v_nb, "defines"), hua_text_lit(";")))))), hua_list_add_pend(&v_lines)));
+                                    hua_temp_sweep(_tm_s_1402);
+                                    hua_drop(v_key);
+                                    hua_drop(v_src);
+                                }
+                                hua_drop(it_1403);
+                            }
+                            {
+                                size_t _tm_e_1406 = hua_temp_mark();
+                                HuaVal _it_raw_1406 = hua_list_sorted(hua_map_keys(hua_field_get(v_nb, "system_libs")), false);
+                                HuaVal it_1406 = hua_own((_it_raw_1406.tag == HUA_TEXT ? hua_text_chars(_it_raw_1406) : (_it_raw_1406.tag == HUA_MAP ? hua_map_keys(_it_raw_1406) : hua_iter_list(_it_raw_1406))));
+                                hua_temp_sweep(_tm_e_1406);
+                                for (int64_t _idx_1406 = 0; _idx_1406 < hua_list_len(it_1406); _idx_1406++) {
+                                    size_t _tm_i_1406 = hua_temp_mark();
+                                    HuaVal v_os = hua_own(hua_list_at(it_1406, _idx_1406));
+                                    hua_temp_sweep(_tm_i_1406);
                                     {
-                                        size_t _tm_e_1401 = hua_temp_mark();
-                                        HuaVal _it_raw_1401 = hua_index_get(hua_field_get(v_nb, "system_libs"), v_os);
-                                        HuaVal it_1401 = hua_own((_it_raw_1401.tag == HUA_TEXT ? hua_text_chars(_it_raw_1401) : (_it_raw_1401.tag == HUA_MAP ? hua_map_keys(_it_raw_1401) : hua_iter_list(_it_raw_1401))));
-                                        hua_temp_sweep(_tm_e_1401);
-                                        for (int64_t _idx_1401 = 0; _idx_1401 < hua_list_len(it_1401); _idx_1401++) {
-                                            size_t _tm_i_1401 = hua_temp_mark();
-                                            HuaVal v_lb = hua_own(hua_list_at(it_1401, _idx_1401));
-                                            hua_temp_sweep(_tm_i_1401);
-                                            size_t _tm_s_1400 = hua_temp_mark();
+                                        size_t _tm_e_1405 = hua_temp_mark();
+                                        HuaVal _it_raw_1405 = hua_index_get(hua_field_get(v_nb, "system_libs"), v_os);
+                                        HuaVal it_1405 = hua_own((_it_raw_1405.tag == HUA_TEXT ? hua_text_chars(_it_raw_1405) : (_it_raw_1405.tag == HUA_MAP ? hua_map_keys(_it_raw_1405) : hua_iter_list(_it_raw_1405))));
+                                        hua_temp_sweep(_tm_e_1405);
+                                        for (int64_t _idx_1405 = 0; _idx_1405 < hua_list_len(it_1405); _idx_1405++) {
+                                            size_t _tm_i_1405 = hua_temp_mark();
+                                            HuaVal v_lb = hua_own(hua_list_at(it_1405, _idx_1405));
+                                            hua_temp_sweep(_tm_i_1405);
+                                            size_t _tm_s_1404 = hua_temp_mark();
                                             (void)((hua_pend_push(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("lib\t"), hua_to_text(v_os)), hua_text("\t")), hua_to_text(v_lb))), hua_list_add_pend(&v_lines)));
-                                            hua_temp_sweep(_tm_s_1400);
+                                            hua_temp_sweep(_tm_s_1404);
                                             hua_drop(v_lb);
                                         }
-                                        hua_drop(it_1401);
+                                        hua_drop(it_1405);
                                     }
                                     hua_drop(v_os);
                                 }
-                                hua_drop(it_1402);
+                                hua_drop(it_1406);
                             }
                             hua_drop(v_common);
                             hua_drop(v_deps);
@@ -84876,21 +84903,21 @@ static bool m5_entry_ruleT__write_native(HuaVal v_files, HuaVal v_bundle, HuaVal
                             hua_drop(v_header);
                             hua_drop(v_nb);
                         }
-                        hua_drop(w_1403);
+                        hua_drop(w_1407);
                     }
                     hua_drop(v_m);
                 }
-                hua_drop(w_1404);
+                hua_drop(w_1408);
             }
             hua_drop(v_np);
         }
-        hua_drop(it_1405);
+        hua_drop(it_1409);
     }
-    size_t _tm_s_1406 = hua_temp_mark();
-    HuaVal _try_7489 = hua_or_err(hua_cap_write(v_files, v_plan_path, hua_text_cat(hua_list_join(v_lines, hua_text_lit("\n")), hua_text_lit("\n"))), hua_text_cat(hua_text("cannot write "), hua_to_text(v_plan_path)));
-    if (_try_7489.tag == HUA_RES && !_try_7489.as.res.ok) {
+    size_t _tm_s_1410 = hua_temp_mark();
+    HuaVal _try_7518 = hua_or_err(hua_cap_write(v_files, v_plan_path, hua_text_cat(hua_list_join(v_lines, hua_text_lit("\n")), hua_text_lit("\n"))), hua_text_cat(hua_text("cannot write "), hua_to_text(v_plan_path)));
+    if (_try_7518.tag == HUA_RES && !_try_7518.as.res.ok) {
         {
-            HuaVal _rv = hua_own(_try_7489);
+            HuaVal _rv = hua_own(_try_7518);
             hua_drop(v_lines);
             hua_drop(v_plan_path);
             hua_drop(v_out_path);
@@ -84905,7 +84932,7 @@ static bool m5_entry_ruleT__write_native(HuaVal v_files, HuaVal v_bundle, HuaVal
             return false;
         }
     }
-    if (_try_7489.tag == HUA_OPT && !_try_7489.as.opt.has) {
+    if (_try_7518.tag == HUA_OPT && !_try_7518.as.opt.has) {
         {
             HuaVal _rv = hua_own(hua_absent());
             hua_drop(v_lines);
@@ -84922,9 +84949,9 @@ static bool m5_entry_ruleT__write_native(HuaVal v_files, HuaVal v_bundle, HuaVal
             return false;
         }
     }
-    HuaVal _val_7489 = (_try_7489.tag == HUA_RES ? hua_clone(*_try_7489.as.res.val) : hua_clone(*_try_7489.as.opt.inner));
-    (void)(_val_7489);
-    hua_temp_sweep(_tm_s_1406);
+    HuaVal _val_7518 = (_try_7518.tag == HUA_RES ? hua_clone(*_try_7518.as.res.val) : hua_clone(*_try_7518.as.opt.inner));
+    (void)(_val_7518);
+    hua_temp_sweep(_tm_s_1410);
     {
         HuaVal _rv = hua_own(hua_pass(hua_text_lit("")));
         hua_drop(v_lines);
@@ -84952,7 +84979,7 @@ static HuaVal m5_entry_rule__write_native(HuaVal v_files, HuaVal v_bundle, HuaVa
 }
 
 static HuaVal m5_entry_ruleT__load_program(HuaVal v_base, HuaVal v_shipped, HuaVal v_root, HuaVal v_base_dir, HuaVal v_entry_name, HuaVal v_in_path, bool r_with_tls) {
-    hua_depth_enter("entry._load_program (line 2364)");
+    hua_depth_enter("entry._load_program (line 2370)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_root);
     HUA_WANT_TEXT(v_base_dir);
@@ -84964,21 +84991,21 @@ static HuaVal m5_entry_ruleT__load_program(HuaVal v_base, HuaVal v_shipped, HuaV
     hua_adopt(&v_base_dir);
     hua_adopt(&v_entry_name);
     hua_adopt(&v_in_path);
-    size_t _tm_s_1408 = hua_temp_mark();
-    HuaVal v_st = hua_own(hua_data_of("LoadState", 0LL, 10LL, "bundle", hua_data_of("ModuleBundle", 0LL, 2LL, "modules", hua_list_new(), "errors", hua_list_new()), "visited", hua_list_new(), "visiting", hua_list_new(), "manifests", hua_list_new(), "shipped", hua_list_new(), "warnings", hua_list_new(), "shipped_dir", v_root, "base_dir", v_base_dir, "natives", hua_list_new(), "blobs", hua_map_new()));
-    hua_temp_sweep(_tm_s_1408);
-    bool _c_1410_0 = r_with_tls;
-    if (_c_1410_0) {
-        size_t _tm_s_1409 = hua_temp_mark();
-        hua_set(&v_st, m5_entry_ruleT__load_plugin(v_base, v_shipped, hua_text_lit("tls"), true, hua_move(&v_st)));
-        hua_temp_sweep(_tm_s_1409);
-    }
-    size_t _tm_s_1411 = hua_temp_mark();
-    hua_set(&v_st, m5_entry_rule__load_module(hua_move(&v_base), hua_move(&v_shipped), hua_text_lit("entry"), hua_move(&v_entry_name), hua_text_lit(""), hua_move(&v_st)));
-    hua_temp_sweep(_tm_s_1411);
     size_t _tm_s_1412 = hua_temp_mark();
-    { HuaVal* _tp = hua_field_ptr(hua_field_ptr(&v_st, "bundle"), "modules"); HuaVal _nv = hua_clone(m5_entry_rule__strip_plugin_tests(hua_take_slot(_tp), hua_move(&v_in_path))); hua_set(_tp, _nv); }
+    HuaVal v_st = hua_own(hua_data_of("LoadState", 0LL, 10LL, "bundle", hua_data_of("ModuleBundle", 0LL, 2LL, "modules", hua_list_new(), "errors", hua_list_new()), "visited", hua_list_new(), "visiting", hua_list_new(), "manifests", hua_list_new(), "shipped", hua_list_new(), "warnings", hua_list_new(), "shipped_dir", v_root, "base_dir", v_base_dir, "natives", hua_list_new(), "blobs", hua_map_new()));
     hua_temp_sweep(_tm_s_1412);
+    bool _c_1414_0 = r_with_tls;
+    if (_c_1414_0) {
+        size_t _tm_s_1413 = hua_temp_mark();
+        hua_set(&v_st, m5_entry_ruleT__load_plugin(v_base, v_shipped, hua_text_lit("tls"), true, hua_move(&v_st)));
+        hua_temp_sweep(_tm_s_1413);
+    }
+    size_t _tm_s_1415 = hua_temp_mark();
+    hua_set(&v_st, m5_entry_rule__load_module(hua_move(&v_base), hua_move(&v_shipped), hua_text_lit("entry"), hua_move(&v_entry_name), hua_text_lit(""), hua_move(&v_st)));
+    hua_temp_sweep(_tm_s_1415);
+    size_t _tm_s_1416 = hua_temp_mark();
+    { HuaVal* _tp = hua_field_ptr(hua_field_ptr(&v_st, "bundle"), "modules"); HuaVal _nv = hua_clone(m5_entry_rule__strip_plugin_tests(hua_take_slot(_tp), hua_move(&v_in_path))); hua_set(_tp, _nv); }
+    hua_temp_sweep(_tm_s_1416);
     {
         HuaVal _ret = hua_own(v_st);
         hua_drop(v_st);
@@ -85006,14 +85033,14 @@ static HuaVal m5_entry_rule__load_program(HuaVal v_base, HuaVal v_shipped, HuaVa
 }
 
 static bool m5_entry_ruleT__tls_wanted(bool r_is_windows, HuaVal v_base, HuaVal v_shipped, HuaVal v_st, HuaVal v_bundle) {
-    hua_depth_enter("entry._tls_wanted (line 2376)");
+    hua_depth_enter("entry._tls_wanted (line 2382)");
     size_t _tm_fn = hua_temp_mark();
     hua_adopt(&v_base);
     hua_adopt(&v_shipped);
     hua_adopt(&v_st);
     hua_adopt(&v_bundle);
-    bool _c_1415_0 = r_is_windows;
-    if (_c_1415_0) {
+    bool _c_1419_0 = r_is_windows;
+    if (_c_1419_0) {
         {
             bool _ret = false;
             hua_drop(v_bundle);
@@ -85026,13 +85053,13 @@ static bool m5_entry_ruleT__tls_wanted(bool r_is_windows, HuaVal v_base, HuaVal 
         }
     }
     {
-        size_t _tm_h_1418 = hua_temp_mark();
-        HuaVal w_1418 = hua_own(m5_entry_rule__manifest_of(v_st, hua_text_lit("tls")));
-        hua_temp_sweep(_tm_h_1418);
-        if (w_1418.tag == HUA_OPT && w_1418.as.opt.has) {
+        size_t _tm_h_1422 = hua_temp_mark();
+        HuaVal w_1422 = hua_own(m5_entry_rule__manifest_of(v_st, hua_text_lit("tls")));
+        hua_temp_sweep(_tm_h_1422);
+        if (w_1422.tag == HUA_OPT && w_1422.as.opt.has) {
             {
                 bool _ret = false;
-                hua_drop(w_1418);
+                hua_drop(w_1422);
                 hua_drop(v_bundle);
                 hua_drop(v_st);
                 hua_drop(v_shipped);
@@ -85042,17 +85069,17 @@ static bool m5_entry_ruleT__tls_wanted(bool r_is_windows, HuaVal v_base, HuaVal 
                 return _ret;
             }
         }
-        else if (w_1418.tag == HUA_OPT && !w_1418.as.opt.has) {
-            size_t _tm_s_1417 = hua_temp_mark();
+        else if (w_1422.tag == HUA_OPT && !w_1422.as.opt.has) {
+            size_t _tm_s_1421 = hua_temp_mark();
             (void)(huaT_int(0LL));
-            hua_temp_sweep(_tm_s_1417);
+            hua_temp_sweep(_tm_s_1421);
         }
-        hua_drop(w_1418);
+        hua_drop(w_1422);
     }
-    size_t _tm_c_1420_0 = hua_temp_mark();
-    bool _c_1420_0 = ((huaT_b(hua_cap_exists(v_base, hua_text_lit("tls.hua"))) || huaT_b(hua_cap_exists(v_base, hua_text_lit("plugins/tls/plugin.json")))) || (!huaT_b(hua_cap_exists(v_shipped, hua_text_lit("tls/plugin.json")))));
-    hua_temp_sweep(_tm_c_1420_0);
-    if (_c_1420_0) {
+    size_t _tm_c_1424_0 = hua_temp_mark();
+    bool _c_1424_0 = ((huaT_b(hua_cap_exists(v_base, hua_text_lit("tls.hua"))) || huaT_b(hua_cap_exists(v_base, hua_text_lit("plugins/tls/plugin.json")))) || (!huaT_b(hua_cap_exists(v_shipped, hua_text_lit("tls/plugin.json")))));
+    hua_temp_sweep(_tm_c_1424_0);
+    if (_c_1424_0) {
         {
             bool _ret = false;
             hua_drop(v_bundle);
@@ -85084,7 +85111,7 @@ static HuaVal m5_entry_rule__tls_wanted(HuaVal v_is_windows, HuaVal v_base, HuaV
 }
 
 static bool m5_entry_ruleT__version(HuaVal v_out, HuaVal* _errv) {
-    hua_depth_enter("entry._version (line 2390)");
+    hua_depth_enter("entry._version (line 2396)");
     size_t _tm_fn = hua_temp_mark();
     hua_adopt(&v_out);
     {
@@ -85108,15 +85135,15 @@ static HuaVal m5_entry_rule__version(HuaVal v_out) {
 }
 
 static HuaVal m5_entry_rule__plugin_entry_hint(HuaVal v_base, HuaVal v_in_path) {
-    hua_depth_enter("entry._plugin_entry_hint (line 2396)");
+    hua_depth_enter("entry._plugin_entry_hint (line 2402)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_in_path);
     hua_adopt(&v_base);
     hua_adopt(&v_in_path);
-    size_t _tm_c_1424_0 = hua_temp_mark();
-    bool _c_1424_0 = (!huaT_b(hua_cap_exists(v_base, hua_text_lit("plugin.json"))));
-    hua_temp_sweep(_tm_c_1424_0);
-    if (_c_1424_0) {
+    size_t _tm_c_1428_0 = hua_temp_mark();
+    bool _c_1428_0 = (!huaT_b(hua_cap_exists(v_base, hua_text_lit("plugin.json"))));
+    hua_temp_sweep(_tm_c_1428_0);
+    if (_c_1428_0) {
         {
             HuaVal _ret = hua_own(hua_text_lit(""));
             HUA_WANT_TEXT(_ret);
@@ -85140,14 +85167,14 @@ static HuaVal m5_entry_rule__plugin_entry_hint(HuaVal v_base, HuaVal v_in_path) 
 }
 
 static int64_t m5_entry_ruleT__exit_code(HuaVal v_msg) {
-    hua_depth_enter("entry._exit_code (line 2404)");
+    hua_depth_enter("entry._exit_code (line 2410)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_msg);
     hua_adopt(&v_msg);
-    size_t _tm_c_1427_0 = hua_temp_mark();
-    bool _c_1427_0 = (huaT_b(hua_bool(hua_text_starts_with(v_msg, hua_text_lit("usage:")))) || huaT_b(hua_bool(hua_any_contains(v_msg, hua_text_lit("unknown flag")))));
-    hua_temp_sweep(_tm_c_1427_0);
-    if (_c_1427_0) {
+    size_t _tm_c_1431_0 = hua_temp_mark();
+    bool _c_1431_0 = (huaT_b(hua_bool(hua_text_starts_with(v_msg, hua_text_lit("usage:")))) || huaT_b(hua_bool(hua_any_contains(v_msg, hua_text_lit("unknown flag")))));
+    hua_temp_sweep(_tm_c_1431_0);
+    if (_c_1431_0) {
         {
             int64_t _ret = 2LL;
             hua_drop(v_msg);
@@ -85173,12 +85200,12 @@ static HuaVal m5_entry_rule__exit_code(HuaVal v_msg) {
 }
 
 static HuaVal m5_entry_rule_main(void) {
-    hua_depth_enter("entry.main (line 2415)");
+    hua_depth_enter("entry.main (line 2421)");
     size_t _tm_fn = hua_temp_mark();
-    size_t _tm_c_1430_0 = hua_temp_mark();
-    bool _c_1430_0 = ((hua_any_len(hua_sys_args()) == 1LL) && huaT_b(hua_bool(hua_eq(hua_index_get(hua_sys_args(), huaT_int(0LL)), hua_text_lit("version")))));
-    hua_temp_sweep(_tm_c_1430_0);
-    if (_c_1430_0) {
+    size_t _tm_c_1434_0 = hua_temp_mark();
+    bool _c_1434_0 = ((hua_any_len(hua_sys_args()) == 1LL) && huaT_b(hua_bool(hua_eq(hua_index_get(hua_sys_args(), huaT_int(0LL)), hua_text_lit("version")))));
+    hua_temp_sweep(_tm_c_1434_0);
+    if (_c_1434_0) {
         {
             HuaVal _rv = m5_entry_rule__version(hua_sys_out());
             HuaVal _ret = hua_own((_rv.tag == HUA_RES ? _rv : hua_pass(_rv)));
@@ -85187,10 +85214,10 @@ static HuaVal m5_entry_rule_main(void) {
             return hua_track(_ret);
         }
     }
-    size_t _tm_c_1432_0 = hua_temp_mark();
-    bool _c_1432_0 = ((hua_any_len(hua_sys_args()) == 2LL) && huaT_b(hua_bool(hua_eq(hua_index_get(hua_sys_args(), huaT_int(0LL)), hua_text_lit("pin")))));
-    hua_temp_sweep(_tm_c_1432_0);
-    if (_c_1432_0) {
+    size_t _tm_c_1436_0 = hua_temp_mark();
+    bool _c_1436_0 = ((hua_any_len(hua_sys_args()) == 2LL) && huaT_b(hua_bool(hua_eq(hua_index_get(hua_sys_args(), huaT_int(0LL)), hua_text_lit("pin")))));
+    hua_temp_sweep(_tm_c_1436_0);
+    if (_c_1436_0) {
         {
             HuaVal _rv = m5_entry_rule__pin(hua_index_get(hua_sys_args(), huaT_int(1LL)), hua_sys_files(), hua_sys_out());
             HuaVal _ret = hua_own((_rv.tag == HUA_RES ? _rv : hua_pass(_rv)));
@@ -85199,10 +85226,10 @@ static HuaVal m5_entry_rule_main(void) {
             return hua_track(_ret);
         }
     }
-    size_t _tm_c_1434_0 = hua_temp_mark();
-    bool _c_1434_0 = ((hua_any_len(hua_sys_args()) == 2LL) && huaT_b(hua_bool(hua_eq(hua_index_get(hua_sys_args(), huaT_int(0LL)), hua_text_lit("trust")))));
-    hua_temp_sweep(_tm_c_1434_0);
-    if (_c_1434_0) {
+    size_t _tm_c_1438_0 = hua_temp_mark();
+    bool _c_1438_0 = ((hua_any_len(hua_sys_args()) == 2LL) && huaT_b(hua_bool(hua_eq(hua_index_get(hua_sys_args(), huaT_int(0LL)), hua_text_lit("trust")))));
+    hua_temp_sweep(_tm_c_1438_0);
+    if (_c_1438_0) {
         {
             HuaVal _rv = m5_entry_rule__trust(hua_index_get(hua_sys_args(), huaT_int(1LL)), hua_sys_files(), hua_sys_out());
             HuaVal _ret = hua_own((_rv.tag == HUA_RES ? _rv : hua_pass(_rv)));
@@ -85211,10 +85238,10 @@ static HuaVal m5_entry_rule_main(void) {
             return hua_track(_ret);
         }
     }
-    size_t _tm_c_1436_0 = hua_temp_mark();
-    bool _c_1436_0 = ((hua_any_len(hua_sys_args()) >= 2LL) && huaT_b(hua_bool(hua_eq(hua_index_get(hua_sys_args(), huaT_int(0LL)), hua_text_lit("fmt")))));
-    hua_temp_sweep(_tm_c_1436_0);
-    if (_c_1436_0) {
+    size_t _tm_c_1440_0 = hua_temp_mark();
+    bool _c_1440_0 = ((hua_any_len(hua_sys_args()) >= 2LL) && huaT_b(hua_bool(hua_eq(hua_index_get(hua_sys_args(), huaT_int(0LL)), hua_text_lit("fmt")))));
+    hua_temp_sweep(_tm_c_1440_0);
+    if (_c_1440_0) {
         {
             HuaVal _rv = m5_entry_rule__fmt(hua_sys_args(), hua_sys_files(), hua_sys_out());
             HuaVal _ret = hua_own((_rv.tag == HUA_RES ? _rv : hua_pass(_rv)));
@@ -85223,367 +85250,367 @@ static HuaVal m5_entry_rule_main(void) {
             return hua_track(_ret);
         }
     }
-    size_t _tm_c_1441_0 = hua_temp_mark();
-    bool _c_1441_0 = ((hua_any_len(hua_sys_args()) >= 1LL) && huaT_b(hua_bool(hua_eq(hua_index_get(hua_sys_args(), huaT_int(0LL)), hua_text_lit("outline")))));
-    hua_temp_sweep(_tm_c_1441_0);
-    if (_c_1441_0) {
+    size_t _tm_c_1445_0 = hua_temp_mark();
+    bool _c_1445_0 = ((hua_any_len(hua_sys_args()) >= 1LL) && huaT_b(hua_bool(hua_eq(hua_index_get(hua_sys_args(), huaT_int(0LL)), hua_text_lit("outline")))));
+    hua_temp_sweep(_tm_c_1445_0);
+    if (_c_1445_0) {
         {
-            size_t _tm_h_1440 = hua_temp_mark();
-        HuaVal _ord_7743 = hua_clone(hua_sys_args());
-        HuaVal _ord_7745 = hua_clone(hua_sys_files());
-        HuaVal _ord_7748 = hua_clone(hua_sys_app_dir());
-            HuaVal w_1440 = hua_own(m5_entry_rule__outline(_ord_7743, _ord_7745, _ord_7748, hua_sys_env(hua_text_lit("HUA_PLUGIN_ROOT")), hua_sys_out()));
-            hua_temp_sweep(_tm_h_1440);
-            if (w_1440.tag == HUA_RES && w_1440.as.res.ok) {
+            size_t _tm_h_1444 = hua_temp_mark();
+        HuaVal _ord_7772 = hua_clone(hua_sys_args());
+        HuaVal _ord_7774 = hua_clone(hua_sys_files());
+        HuaVal _ord_7777 = hua_clone(hua_sys_app_dir());
+            HuaVal w_1444 = hua_own(m5_entry_rule__outline(_ord_7772, _ord_7774, _ord_7777, hua_sys_env(hua_text_lit("HUA_PLUGIN_ROOT")), hua_sys_out()));
+            hua_temp_sweep(_tm_h_1444);
+            if (w_1444.tag == HUA_RES && w_1444.as.res.ok) {
                 {
                     HuaVal _rv = hua_pass(hua_nothing());
                     HuaVal _ret = hua_own((_rv.tag == HUA_RES ? _rv : hua_pass(_rv)));
-                    hua_drop(w_1440);
+                    hua_drop(w_1444);
                     hua_temp_sweep(_tm_fn);
                     hua_depth_leave();
                     return hua_track(_ret);
                 }
             }
-            else if (w_1440.tag == HUA_RES && !w_1440.as.res.ok) {
-                HuaVal v_e = hua_own(*w_1440.as.res.val);
-                size_t _tm_s_1438 = hua_temp_mark();
+            else if (w_1444.tag == HUA_RES && !w_1444.as.res.ok) {
+                HuaVal v_e = hua_own(*w_1444.as.res.val);
+                size_t _tm_s_1442 = hua_temp_mark();
                 (void)((hua_sys_warn(v_e), hua_nothing()));
-                hua_temp_sweep(_tm_s_1438);
-                size_t _tm_s_1439 = hua_temp_mark();
+                hua_temp_sweep(_tm_s_1442);
+                size_t _tm_s_1443 = hua_temp_mark();
                 (void)((hua_sys_exit(huaT_int(m5_entry_ruleT__exit_code(hua_move(&v_e)))), hua_nothing()));
-                hua_temp_sweep(_tm_s_1439);
+                hua_temp_sweep(_tm_s_1443);
                 hua_drop(v_e);
             }
-            hua_drop(w_1440);
+            hua_drop(w_1444);
         }
     }
-    size_t _tm_c_1449_0 = hua_temp_mark();
-    bool _c_1449_0 = ((hua_any_len(hua_sys_args()) >= 1LL) && huaT_b(hua_bool(hua_eq(hua_index_get(hua_sys_args(), huaT_int(0LL)), hua_text_lit("impact")))));
-    hua_temp_sweep(_tm_c_1449_0);
-    if (_c_1449_0) {
-        size_t _tm_s_1442 = hua_temp_mark();
+    size_t _tm_c_1453_0 = hua_temp_mark();
+    bool _c_1453_0 = ((hua_any_len(hua_sys_args()) >= 1LL) && huaT_b(hua_bool(hua_eq(hua_index_get(hua_sys_args(), huaT_int(0LL)), hua_text_lit("impact")))));
+    hua_temp_sweep(_tm_c_1453_0);
+    if (_c_1453_0) {
+        size_t _tm_s_1446 = hua_temp_mark();
         HuaVal v_cwd_imp = hua_own((hua_or_test(hua_cap_realpath(hua_sys_files(), hua_text_lit("."))) ? hua_or_val() : hua_any_or(hua_sys_env(hua_text_lit("PWD")), hua_text_lit(""))));
-        hua_temp_sweep(_tm_s_1442);
+        hua_temp_sweep(_tm_s_1446);
         {
-            size_t _tm_h_1448 = hua_temp_mark();
-            HuaVal w_1448 = hua_own(m5_entry_rule__impact(hua_sys_args(), hua_sys_files(), v_cwd_imp, hua_sys_out()));
-            hua_temp_sweep(_tm_h_1448);
-            if (w_1448.tag == HUA_RES && w_1448.as.res.ok) {
-                int64_t r_code = huaT_i(*w_1448.as.res.val);
-                bool _c_1444_0 = (r_code != 0LL);
-                if (_c_1444_0) {
-                    size_t _tm_s_1443 = hua_temp_mark();
+            size_t _tm_h_1452 = hua_temp_mark();
+            HuaVal w_1452 = hua_own(m5_entry_rule__impact(hua_sys_args(), hua_sys_files(), v_cwd_imp, hua_sys_out()));
+            hua_temp_sweep(_tm_h_1452);
+            if (w_1452.tag == HUA_RES && w_1452.as.res.ok) {
+                int64_t r_code = huaT_i(*w_1452.as.res.val);
+                bool _c_1448_0 = (r_code != 0LL);
+                if (_c_1448_0) {
+                    size_t _tm_s_1447 = hua_temp_mark();
                     (void)((hua_sys_exit(huaT_int(r_code)), hua_nothing()));
-                    hua_temp_sweep(_tm_s_1443);
+                    hua_temp_sweep(_tm_s_1447);
                 }
                 {
                     HuaVal _rv = hua_pass(hua_nothing());
                     HuaVal _ret = hua_own((_rv.tag == HUA_RES ? _rv : hua_pass(_rv)));
-                    hua_drop(w_1448);
+                    hua_drop(w_1452);
                     hua_drop(v_cwd_imp);
                     hua_temp_sweep(_tm_fn);
                     hua_depth_leave();
                     return hua_track(_ret);
                 }
             }
-            else if (w_1448.tag == HUA_RES && !w_1448.as.res.ok) {
-                HuaVal v_e = hua_own(*w_1448.as.res.val);
-                size_t _tm_s_1446 = hua_temp_mark();
+            else if (w_1452.tag == HUA_RES && !w_1452.as.res.ok) {
+                HuaVal v_e = hua_own(*w_1452.as.res.val);
+                size_t _tm_s_1450 = hua_temp_mark();
                 (void)((hua_sys_warn(v_e), hua_nothing()));
-                hua_temp_sweep(_tm_s_1446);
-                size_t _tm_s_1447 = hua_temp_mark();
+                hua_temp_sweep(_tm_s_1450);
+                size_t _tm_s_1451 = hua_temp_mark();
                 (void)((hua_sys_exit(huaT_int(m5_entry_ruleT__exit_code(hua_move(&v_e)))), hua_nothing()));
-                hua_temp_sweep(_tm_s_1447);
+                hua_temp_sweep(_tm_s_1451);
                 hua_drop(v_e);
             }
-            hua_drop(w_1448);
+            hua_drop(w_1452);
         }
         hua_drop(v_cwd_imp);
     }
-    size_t _tm_c_1457_0 = hua_temp_mark();
-    bool _c_1457_0 = ((hua_any_len(hua_sys_args()) >= 1LL) && huaT_b(hua_bool(hua_eq(hua_index_get(hua_sys_args(), huaT_int(0LL)), hua_text_lit("context")))));
-    hua_temp_sweep(_tm_c_1457_0);
-    if (_c_1457_0) {
-        size_t _tm_s_1450 = hua_temp_mark();
+    size_t _tm_c_1461_0 = hua_temp_mark();
+    bool _c_1461_0 = ((hua_any_len(hua_sys_args()) >= 1LL) && huaT_b(hua_bool(hua_eq(hua_index_get(hua_sys_args(), huaT_int(0LL)), hua_text_lit("context")))));
+    hua_temp_sweep(_tm_c_1461_0);
+    if (_c_1461_0) {
+        size_t _tm_s_1454 = hua_temp_mark();
         HuaVal v_cwd_ctx = hua_own((hua_or_test(hua_cap_realpath(hua_sys_files(), hua_text_lit("."))) ? hua_or_val() : hua_any_or(hua_sys_env(hua_text_lit("PWD")), hua_text_lit(""))));
-        hua_temp_sweep(_tm_s_1450);
+        hua_temp_sweep(_tm_s_1454);
         {
-            size_t _tm_h_1456 = hua_temp_mark();
-        HuaVal _ord_7854 = hua_clone(hua_sys_args());
-        HuaVal _ord_7856 = hua_clone(hua_sys_files());
-        HuaVal _ord_7859 = hua_clone(hua_sys_app_dir());
-            HuaVal w_1456 = hua_own(m5_entry_rule__context(_ord_7854, _ord_7856, _ord_7859, hua_sys_env(hua_text_lit("HUA_PLUGIN_ROOT")), v_cwd_ctx, hua_sys_out()));
-            hua_temp_sweep(_tm_h_1456);
-            if (w_1456.tag == HUA_RES && w_1456.as.res.ok) {
-                int64_t r_code = huaT_i(*w_1456.as.res.val);
-                bool _c_1452_0 = (r_code != 0LL);
-                if (_c_1452_0) {
-                    size_t _tm_s_1451 = hua_temp_mark();
+            size_t _tm_h_1460 = hua_temp_mark();
+        HuaVal _ord_7883 = hua_clone(hua_sys_args());
+        HuaVal _ord_7885 = hua_clone(hua_sys_files());
+        HuaVal _ord_7888 = hua_clone(hua_sys_app_dir());
+            HuaVal w_1460 = hua_own(m5_entry_rule__context(_ord_7883, _ord_7885, _ord_7888, hua_sys_env(hua_text_lit("HUA_PLUGIN_ROOT")), v_cwd_ctx, hua_sys_out()));
+            hua_temp_sweep(_tm_h_1460);
+            if (w_1460.tag == HUA_RES && w_1460.as.res.ok) {
+                int64_t r_code = huaT_i(*w_1460.as.res.val);
+                bool _c_1456_0 = (r_code != 0LL);
+                if (_c_1456_0) {
+                    size_t _tm_s_1455 = hua_temp_mark();
                     (void)((hua_sys_exit(huaT_int(r_code)), hua_nothing()));
-                    hua_temp_sweep(_tm_s_1451);
+                    hua_temp_sweep(_tm_s_1455);
                 }
                 {
                     HuaVal _rv = hua_pass(hua_nothing());
                     HuaVal _ret = hua_own((_rv.tag == HUA_RES ? _rv : hua_pass(_rv)));
-                    hua_drop(w_1456);
+                    hua_drop(w_1460);
                     hua_drop(v_cwd_ctx);
                     hua_temp_sweep(_tm_fn);
                     hua_depth_leave();
                     return hua_track(_ret);
                 }
             }
-            else if (w_1456.tag == HUA_RES && !w_1456.as.res.ok) {
-                HuaVal v_e = hua_own(*w_1456.as.res.val);
-                size_t _tm_s_1454 = hua_temp_mark();
+            else if (w_1460.tag == HUA_RES && !w_1460.as.res.ok) {
+                HuaVal v_e = hua_own(*w_1460.as.res.val);
+                size_t _tm_s_1458 = hua_temp_mark();
                 (void)((hua_sys_warn(v_e), hua_nothing()));
-                hua_temp_sweep(_tm_s_1454);
-                size_t _tm_s_1455 = hua_temp_mark();
+                hua_temp_sweep(_tm_s_1458);
+                size_t _tm_s_1459 = hua_temp_mark();
                 (void)((hua_sys_exit(huaT_int(m5_entry_ruleT__exit_code(hua_move(&v_e)))), hua_nothing()));
-                hua_temp_sweep(_tm_s_1455);
+                hua_temp_sweep(_tm_s_1459);
                 hua_drop(v_e);
             }
-            hua_drop(w_1456);
+            hua_drop(w_1460);
         }
         hua_drop(v_cwd_ctx);
     }
-    size_t _tm_c_1469_0 = hua_temp_mark();
-    bool _c_1469_0 = ((hua_any_len(hua_sys_args()) >= 3LL) && huaT_b(hua_bool(hua_eq(hua_index_get(hua_sys_args(), huaT_int(0LL)), hua_text_lit("patch")))));
-    hua_temp_sweep(_tm_c_1469_0);
-    if (_c_1469_0) {
-        size_t _tm_s_1458 = hua_temp_mark();
+    size_t _tm_c_1473_0 = hua_temp_mark();
+    bool _c_1473_0 = ((hua_any_len(hua_sys_args()) >= 3LL) && huaT_b(hua_bool(hua_eq(hua_index_get(hua_sys_args(), huaT_int(0LL)), hua_text_lit("patch")))));
+    hua_temp_sweep(_tm_c_1473_0);
+    if (_c_1473_0) {
+        size_t _tm_s_1462 = hua_temp_mark();
         HuaVal v_stdin_lines = hua_own(hua_list_new());
-        hua_temp_sweep(_tm_s_1458);
-        size_t _tm_c_1463_0 = hua_temp_mark();
-        bool _c_1463_0 = (hua_bool(hua_any_contains(hua_sys_args(), hua_text_lit("--stdin")))).as.b;
-        hua_temp_sweep(_tm_c_1463_0);
-        if (_c_1463_0) {
+        hua_temp_sweep(_tm_s_1462);
+        size_t _tm_c_1467_0 = hua_temp_mark();
+        bool _c_1467_0 = (hua_bool(hua_any_contains(hua_sys_args(), hua_text_lit("--stdin")))).as.b;
+        hua_temp_sweep(_tm_c_1467_0);
+        if (_c_1467_0) {
             while (true) {
-                bool _wc_1462 = true;
-                if (!_wc_1462) break;
+                bool _wc_1466 = true;
+                if (!_wc_1466) break;
                 {
-                    size_t _tm_h_1461 = hua_temp_mark();
-                    HuaVal w_1461 = hua_own(hua_sys_read_line());
-                    hua_temp_sweep(_tm_h_1461);
-                    if (w_1461.tag == HUA_OPT && w_1461.as.opt.has) {
-                        HuaVal v_ln = hua_own(*w_1461.as.opt.inner);
-                        size_t _tm_s_1459 = hua_temp_mark();
+                    size_t _tm_h_1465 = hua_temp_mark();
+                    HuaVal w_1465 = hua_own(hua_sys_read_line());
+                    hua_temp_sweep(_tm_h_1465);
+                    if (w_1465.tag == HUA_OPT && w_1465.as.opt.has) {
+                        HuaVal v_ln = hua_own(*w_1465.as.opt.inner);
+                        size_t _tm_s_1463 = hua_temp_mark();
                         (void)((hua_pend_push(v_ln), hua_list_add_pend(&v_stdin_lines)));
-                        hua_temp_sweep(_tm_s_1459);
+                        hua_temp_sweep(_tm_s_1463);
                         hua_drop(v_ln);
                     }
-                    else if (w_1461.tag == HUA_OPT && !w_1461.as.opt.has) {
-                        hua_drop(w_1461);
+                    else if (w_1465.tag == HUA_OPT && !w_1465.as.opt.has) {
+                        hua_drop(w_1465);
                         break;
                     }
-                    hua_drop(w_1461);
+                    hua_drop(w_1465);
                 }
             }
         }
-        size_t _tm_s_1464 = hua_temp_mark();
+        size_t _tm_s_1468 = hua_temp_mark();
         bool r_is_win_p = huaT_b(hua_bool(hua_any_contains(hua_text_lower(hua_any_or(hua_sys_env(hua_text_lit("OS")), hua_text_lit(""))), hua_text_lit("windows"))));
-        hua_temp_sweep(_tm_s_1464);
+        hua_temp_sweep(_tm_s_1468);
         {
-            size_t _tm_h_1468 = hua_temp_mark();
-        HuaVal _ord_7930 = hua_clone(hua_sys_args());
-        HuaVal _ord_7934 = hua_clone(hua_list_join(v_stdin_lines, hua_text_lit("\n")));
-        HuaVal _ord_7936 = hua_clone(hua_sys_files());
-        HuaVal _ord_7938 = hua_clone(hua_sys_proc());
-        HuaVal _ord_7940 = hua_clone(hua_sys_random());
-        bool _ordr_7941 = r_is_win_p;
-        HuaVal _ord_7944 = hua_clone(hua_sys_app_dir());
-        HuaVal _ord_7948 = hua_clone(hua_sys_env(hua_text_lit("HUA_PLUGIN_ROOT")));
-        HuaVal _ord_7955 = hua_clone(hua_any_or(hua_sys_env(hua_text_lit("HUA_PATCH_ROOT")), hua_text_lit("")));
-            HuaVal w_1468 = hua_own(m5_entry_rule__patch(_ord_7930, _ord_7934, _ord_7936, _ord_7938, _ord_7940, huaT_bool(_ordr_7941), _ord_7944, _ord_7948, _ord_7955, hua_bool(!hua_eq(hua_any_or(hua_sys_env(hua_text_lit("HUA_TYPED")), hua_text_lit("")), hua_text_lit("0"))), hua_sys_out()));
-            hua_temp_sweep(_tm_h_1468);
-            if (w_1468.tag == HUA_RES && w_1468.as.res.ok) {
+            size_t _tm_h_1472 = hua_temp_mark();
+        HuaVal _ord_7959 = hua_clone(hua_sys_args());
+        HuaVal _ord_7963 = hua_clone(hua_list_join(v_stdin_lines, hua_text_lit("\n")));
+        HuaVal _ord_7965 = hua_clone(hua_sys_files());
+        HuaVal _ord_7967 = hua_clone(hua_sys_proc());
+        HuaVal _ord_7969 = hua_clone(hua_sys_random());
+        bool _ordr_7970 = r_is_win_p;
+        HuaVal _ord_7973 = hua_clone(hua_sys_app_dir());
+        HuaVal _ord_7977 = hua_clone(hua_sys_env(hua_text_lit("HUA_PLUGIN_ROOT")));
+        HuaVal _ord_7984 = hua_clone(hua_any_or(hua_sys_env(hua_text_lit("HUA_PATCH_ROOT")), hua_text_lit("")));
+            HuaVal w_1472 = hua_own(m5_entry_rule__patch(_ord_7959, _ord_7963, _ord_7965, _ord_7967, _ord_7969, huaT_bool(_ordr_7970), _ord_7973, _ord_7977, _ord_7984, hua_bool(!hua_eq(hua_any_or(hua_sys_env(hua_text_lit("HUA_TYPED")), hua_text_lit("")), hua_text_lit("0"))), hua_sys_out()));
+            hua_temp_sweep(_tm_h_1472);
+            if (w_1472.tag == HUA_RES && w_1472.as.res.ok) {
                 {
                     HuaVal _rv = hua_pass(hua_nothing());
                     HuaVal _ret = hua_own((_rv.tag == HUA_RES ? _rv : hua_pass(_rv)));
-                    hua_drop(w_1468);
+                    hua_drop(w_1472);
                     hua_drop(v_stdin_lines);
                     hua_temp_sweep(_tm_fn);
                     hua_depth_leave();
                     return hua_track(_ret);
                 }
             }
-            else if (w_1468.tag == HUA_RES && !w_1468.as.res.ok) {
-                HuaVal v_e = hua_own(*w_1468.as.res.val);
-                size_t _tm_s_1466 = hua_temp_mark();
+            else if (w_1472.tag == HUA_RES && !w_1472.as.res.ok) {
+                HuaVal v_e = hua_own(*w_1472.as.res.val);
+                size_t _tm_s_1470 = hua_temp_mark();
                 (void)((hua_sys_warn(v_e), hua_nothing()));
-                hua_temp_sweep(_tm_s_1466);
-                size_t _tm_s_1467 = hua_temp_mark();
+                hua_temp_sweep(_tm_s_1470);
+                size_t _tm_s_1471 = hua_temp_mark();
                 (void)((hua_sys_exit(huaT_int(m5_entry_ruleT__exit_code(hua_move(&v_e)))), hua_nothing()));
-                hua_temp_sweep(_tm_s_1467);
+                hua_temp_sweep(_tm_s_1471);
                 hua_drop(v_e);
             }
-            hua_drop(w_1468);
+            hua_drop(w_1472);
         }
         hua_drop(v_stdin_lines);
     }
-    size_t _tm_c_1474_0 = hua_temp_mark();
-    bool _c_1474_0 = ((hua_any_len(hua_sys_args()) >= 1LL) && huaT_b(hua_bool(hua_eq(hua_index_get(hua_sys_args(), huaT_int(0LL)), hua_text_lit("fm")))));
-    hua_temp_sweep(_tm_c_1474_0);
-    if (_c_1474_0) {
+    size_t _tm_c_1478_0 = hua_temp_mark();
+    bool _c_1478_0 = ((hua_any_len(hua_sys_args()) >= 1LL) && huaT_b(hua_bool(hua_eq(hua_index_get(hua_sys_args(), huaT_int(0LL)), hua_text_lit("fm")))));
+    hua_temp_sweep(_tm_c_1478_0);
+    if (_c_1478_0) {
         {
-            size_t _tm_h_1473 = hua_temp_mark();
-        HuaVal _ord_7995 = hua_clone(hua_sys_args());
-        HuaVal _ord_7997 = hua_clone(hua_sys_files());
-        HuaVal _ord_8000 = hua_clone(hua_sys_app_dir());
-        HuaVal _ord_8004 = hua_clone(hua_sys_env(hua_text_lit("HUA_PLUGIN_ROOT")));
-            HuaVal w_1473 = hua_own(m5_entry_rule__fm(_ord_7995, _ord_7997, _ord_8000, _ord_8004, hua_sys_env(hua_text_lit("HUA_FM_FULL")), hua_sys_out()));
-            hua_temp_sweep(_tm_h_1473);
-            if (w_1473.tag == HUA_RES && w_1473.as.res.ok) {
+            size_t _tm_h_1477 = hua_temp_mark();
+        HuaVal _ord_8024 = hua_clone(hua_sys_args());
+        HuaVal _ord_8026 = hua_clone(hua_sys_files());
+        HuaVal _ord_8029 = hua_clone(hua_sys_app_dir());
+        HuaVal _ord_8033 = hua_clone(hua_sys_env(hua_text_lit("HUA_PLUGIN_ROOT")));
+            HuaVal w_1477 = hua_own(m5_entry_rule__fm(_ord_8024, _ord_8026, _ord_8029, _ord_8033, hua_sys_env(hua_text_lit("HUA_FM_FULL")), hua_sys_out()));
+            hua_temp_sweep(_tm_h_1477);
+            if (w_1477.tag == HUA_RES && w_1477.as.res.ok) {
                 {
                     HuaVal _rv = hua_pass(hua_nothing());
                     HuaVal _ret = hua_own((_rv.tag == HUA_RES ? _rv : hua_pass(_rv)));
-                    hua_drop(w_1473);
+                    hua_drop(w_1477);
                     hua_temp_sweep(_tm_fn);
                     hua_depth_leave();
                     return hua_track(_ret);
                 }
             }
-            else if (w_1473.tag == HUA_RES && !w_1473.as.res.ok) {
-                HuaVal v_e = hua_own(*w_1473.as.res.val);
-                size_t _tm_s_1471 = hua_temp_mark();
+            else if (w_1477.tag == HUA_RES && !w_1477.as.res.ok) {
+                HuaVal v_e = hua_own(*w_1477.as.res.val);
+                size_t _tm_s_1475 = hua_temp_mark();
                 (void)((hua_sys_warn(v_e), hua_nothing()));
-                hua_temp_sweep(_tm_s_1471);
-                size_t _tm_s_1472 = hua_temp_mark();
+                hua_temp_sweep(_tm_s_1475);
+                size_t _tm_s_1476 = hua_temp_mark();
                 (void)((hua_sys_exit(huaT_int(m5_entry_ruleT__exit_code(hua_move(&v_e)))), hua_nothing()));
-                hua_temp_sweep(_tm_s_1472);
+                hua_temp_sweep(_tm_s_1476);
                 hua_drop(v_e);
             }
-            hua_drop(w_1473);
+            hua_drop(w_1477);
         }
     }
-    size_t _tm_c_1477_0 = hua_temp_mark();
-    bool _c_1477_0 = (hua_any_len(hua_sys_args()) < 3LL);
-    hua_temp_sweep(_tm_c_1477_0);
-    if (_c_1477_0) {
-        size_t _tm_s_1475 = hua_temp_mark();
+    size_t _tm_c_1481_0 = hua_temp_mark();
+    bool _c_1481_0 = (hua_any_len(hua_sys_args()) < 3LL);
+    hua_temp_sweep(_tm_c_1481_0);
+    if (_c_1481_0) {
+        size_t _tm_s_1479 = hua_temp_mark();
         (void)((hua_sys_warn(hua_text_lit("usage: main.hua <build|test> <in.hua> <out.c>")), hua_nothing()));
-        hua_temp_sweep(_tm_s_1475);
-        size_t _tm_s_1476 = hua_temp_mark();
+        hua_temp_sweep(_tm_s_1479);
+        size_t _tm_s_1480 = hua_temp_mark();
         (void)((hua_sys_exit(huaT_int(2LL)), hua_nothing()));
-        hua_temp_sweep(_tm_s_1476);
+        hua_temp_sweep(_tm_s_1480);
     }
-    size_t _tm_s_1478 = hua_temp_mark();
+    size_t _tm_s_1482 = hua_temp_mark();
     HuaVal v_mode = hua_own(hua_index_get(hua_sys_args(), huaT_int(0LL)));
-    hua_temp_sweep(_tm_s_1478);
-    size_t _tm_s_1479 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_1482);
+    size_t _tm_s_1483 = hua_temp_mark();
     HuaVal v_in_path = hua_own(hua_index_get(hua_sys_args(), huaT_int(1LL)));
-    hua_temp_sweep(_tm_s_1479);
-    size_t _tm_s_1480 = hua_temp_mark();
-    HuaVal v_out_path = hua_own(hua_index_get(hua_sys_args(), huaT_int(2LL)));
-    hua_temp_sweep(_tm_s_1480);
-    size_t _tm_s_1481 = hua_temp_mark();
-    HuaVal v_base_dir = hua_own(hua_path_parent(v_in_path));
-    hua_temp_sweep(_tm_s_1481);
-    size_t _tm_c_1483_0 = hua_temp_mark();
-    bool _c_1483_0 = (hua_bool(hua_eq(v_base_dir, hua_text_lit("")))).as.b;
-    hua_temp_sweep(_tm_c_1483_0);
-    if (_c_1483_0) {
-        size_t _tm_s_1482 = hua_temp_mark();
-        hua_set(&v_base_dir, hua_text_lit("."));
-        hua_temp_sweep(_tm_s_1482);
-    }
+    hua_temp_sweep(_tm_s_1483);
     size_t _tm_s_1484 = hua_temp_mark();
-    HuaVal v_entry_name = hua_own(hua_path_name(v_in_path));
+    HuaVal v_out_path = hua_own(hua_index_get(hua_sys_args(), huaT_int(2LL)));
     hua_temp_sweep(_tm_s_1484);
     size_t _tm_s_1485 = hua_temp_mark();
-    HuaVal _ord_8073 = hua_clone(hua_sys_env(hua_text_lit("HUA_PLUGIN_ROOT")));
-    HuaVal v_root = hua_own(m5_entry_rule_plugin_root(_ord_8073, hua_sys_app_dir()));
+    HuaVal v_base_dir = hua_own(hua_path_parent(v_in_path));
     hua_temp_sweep(_tm_s_1485);
-    size_t _tm_s_1486 = hua_temp_mark();
-    bool r_is_windows = huaT_b(hua_bool(hua_eq(hua_any_or(hua_sys_env(hua_text_lit("OS")), hua_text_lit("")), hua_text_lit("Windows_NT"))));
-    hua_temp_sweep(_tm_s_1486);
-    size_t _tm_s_1487 = hua_temp_mark();
-    HuaVal v_base_files = hua_own(hua_cap_read_only(hua_sys_files(), v_base_dir));
-    hua_temp_sweep(_tm_s_1487);
+    size_t _tm_c_1487_0 = hua_temp_mark();
+    bool _c_1487_0 = (hua_bool(hua_eq(v_base_dir, hua_text_lit("")))).as.b;
+    hua_temp_sweep(_tm_c_1487_0);
+    if (_c_1487_0) {
+        size_t _tm_s_1486 = hua_temp_mark();
+        hua_set(&v_base_dir, hua_text_lit("."));
+        hua_temp_sweep(_tm_s_1486);
+    }
     size_t _tm_s_1488 = hua_temp_mark();
-    HuaVal v_root_files = hua_own(hua_cap_read_only(hua_sys_files(), v_root));
+    HuaVal v_entry_name = hua_own(hua_path_name(v_in_path));
     hua_temp_sweep(_tm_s_1488);
-    bool r_with_tls = false;
-    int64_t r_shown = 0LL;
+    size_t _tm_s_1489 = hua_temp_mark();
+    HuaVal _ord_8102 = hua_clone(hua_sys_env(hua_text_lit("HUA_PLUGIN_ROOT")));
+    HuaVal v_root = hua_own(m5_entry_rule_plugin_root(_ord_8102, hua_sys_app_dir()));
+    hua_temp_sweep(_tm_s_1489);
+    size_t _tm_s_1490 = hua_temp_mark();
+    bool r_is_windows = huaT_b(hua_bool(hua_eq(hua_any_or(hua_sys_env(hua_text_lit("OS")), hua_text_lit("")), hua_text_lit("Windows_NT"))));
+    hua_temp_sweep(_tm_s_1490);
     size_t _tm_s_1491 = hua_temp_mark();
-    HuaVal v_st = hua_own(m5_entry_ruleT__load_program(v_base_files, v_root_files, v_root, v_base_dir, v_entry_name, v_in_path, r_with_tls));
+    HuaVal v_base_files = hua_own(hua_cap_read_only(hua_sys_files(), v_base_dir));
     hua_temp_sweep(_tm_s_1491);
     size_t _tm_s_1492 = hua_temp_mark();
-    HuaVal v_bundle = hua_own(hua_data_of("ModuleBundle", 0LL, 2LL, "modules", hua_list_new(), "errors", hua_list_new()));
+    HuaVal v_root_files = hua_own(hua_cap_read_only(hua_sys_files(), v_root));
     hua_temp_sweep(_tm_s_1492);
+    bool r_with_tls = false;
+    int64_t r_shown = 0LL;
+    size_t _tm_s_1495 = hua_temp_mark();
+    HuaVal v_st = hua_own(m5_entry_ruleT__load_program(v_base_files, v_root_files, v_root, v_base_dir, v_entry_name, v_in_path, r_with_tls));
+    hua_temp_sweep(_tm_s_1495);
+    size_t _tm_s_1496 = hua_temp_mark();
+    HuaVal v_bundle = hua_own(hua_data_of("ModuleBundle", 0LL, 2LL, "modules", hua_list_new(), "errors", hua_list_new()));
+    hua_temp_sweep(_tm_s_1496);
     int64_t r_pass_no = 0LL;
     while (true) {
-        bool _wc_1520 = (r_pass_no < 2LL);
-        if (!_wc_1520) break;
+        bool _wc_1524 = (r_pass_no < 2LL);
+        if (!_wc_1524) break;
         r_pass_no = huaT_iadd(r_pass_no, 1LL);
-        bool _c_1496_0 = (r_pass_no > 1LL);
-        if (_c_1496_0) {
-            size_t _tm_s_1495 = hua_temp_mark();
+        bool _c_1500_0 = (r_pass_no > 1LL);
+        if (_c_1500_0) {
+            size_t _tm_s_1499 = hua_temp_mark();
             hua_set(&v_st, m5_entry_ruleT__load_program(v_base_files, v_root_files, v_root, v_base_dir, v_entry_name, v_in_path, r_with_tls));
-            hua_temp_sweep(_tm_s_1495);
+            hua_temp_sweep(_tm_s_1499);
         }
         {
-            size_t _tm_e_1498 = hua_temp_mark();
-            HuaVal _it_raw_1498 = m5_entry_rule__plugin_errors(hua_field_get(hua_field_get(v_st, "bundle"), "modules"), hua_field_get(v_st, "manifests"));
-            HuaVal it_1498 = hua_own((_it_raw_1498.tag == HUA_TEXT ? hua_text_chars(_it_raw_1498) : (_it_raw_1498.tag == HUA_MAP ? hua_map_keys(_it_raw_1498) : hua_iter_list(_it_raw_1498))));
-            hua_temp_sweep(_tm_e_1498);
-            for (int64_t _idx_1498 = 0; _idx_1498 < hua_list_len(it_1498); _idx_1498++) {
-                size_t _tm_i_1498 = hua_temp_mark();
-                HuaVal v_pe = hua_own(hua_list_at(it_1498, _idx_1498));
-                hua_temp_sweep(_tm_i_1498);
-                size_t _tm_s_1497 = hua_temp_mark();
+            size_t _tm_e_1502 = hua_temp_mark();
+            HuaVal _it_raw_1502 = m5_entry_rule__plugin_errors(hua_field_get(hua_field_get(v_st, "bundle"), "modules"), hua_field_get(v_st, "manifests"));
+            HuaVal it_1502 = hua_own((_it_raw_1502.tag == HUA_TEXT ? hua_text_chars(_it_raw_1502) : (_it_raw_1502.tag == HUA_MAP ? hua_map_keys(_it_raw_1502) : hua_iter_list(_it_raw_1502))));
+            hua_temp_sweep(_tm_e_1502);
+            for (int64_t _idx_1502 = 0; _idx_1502 < hua_list_len(it_1502); _idx_1502++) {
+                size_t _tm_i_1502 = hua_temp_mark();
+                HuaVal v_pe = hua_own(hua_list_at(it_1502, _idx_1502));
+                hua_temp_sweep(_tm_i_1502);
+                size_t _tm_s_1501 = hua_temp_mark();
                 (void)((hua_pend_push(v_pe), hua_list_add_pend(hua_field_ptr(hua_field_ptr(&v_st, "bundle"), "errors"))));
-                hua_temp_sweep(_tm_s_1497);
+                hua_temp_sweep(_tm_s_1501);
                 hua_drop(v_pe);
             }
-            hua_drop(it_1498);
+            hua_drop(it_1502);
         }
         {
-            size_t _tm_e_1500 = hua_temp_mark();
-            int64_t _rlo_1500 = r_shown;
-            int64_t _rhi_1500 = hua_any_len(hua_field_get(v_st, "warnings"));
-            HuaVal it_1500 = hua_nothing();
-            hua_temp_sweep(_tm_e_1500);
-            for (int64_t _idx_1500 = _rlo_1500; _idx_1500 < _rhi_1500; _idx_1500++) {
-                int64_t r_wi = _idx_1500;
-                size_t _tm_s_1499 = hua_temp_mark();
+            size_t _tm_e_1504 = hua_temp_mark();
+            int64_t _rlo_1504 = r_shown;
+            int64_t _rhi_1504 = hua_any_len(hua_field_get(v_st, "warnings"));
+            HuaVal it_1504 = hua_nothing();
+            hua_temp_sweep(_tm_e_1504);
+            for (int64_t _idx_1504 = _rlo_1504; _idx_1504 < _rhi_1504; _idx_1504++) {
+                int64_t r_wi = _idx_1504;
+                size_t _tm_s_1503 = hua_temp_mark();
                 (void)((hua_sys_warn(hua_index_get(hua_field_get(v_st, "warnings"), huaT_int(r_wi))), hua_nothing()));
-                hua_temp_sweep(_tm_s_1499);
+                hua_temp_sweep(_tm_s_1503);
             }
-            hua_drop(it_1500);
+            hua_drop(it_1504);
         }
-        size_t _tm_s_1501 = hua_temp_mark();
+        size_t _tm_s_1505 = hua_temp_mark();
         r_shown = hua_any_len(hua_field_get(v_st, "warnings"));
-        hua_temp_sweep(_tm_s_1501);
-        size_t _tm_c_1508_0 = hua_temp_mark();
-        bool _c_1508_0 = (hua_any_len(hua_field_get(hua_field_get(v_st, "bundle"), "errors")) > 0LL);
-        hua_temp_sweep(_tm_c_1508_0);
-        if (_c_1508_0) {
+        hua_temp_sweep(_tm_s_1505);
+        size_t _tm_c_1512_0 = hua_temp_mark();
+        bool _c_1512_0 = (hua_any_len(hua_field_get(hua_field_get(v_st, "bundle"), "errors")) > 0LL);
+        hua_temp_sweep(_tm_c_1512_0);
+        if (_c_1512_0) {
             {
-                size_t _tm_e_1503 = hua_temp_mark();
-                HuaVal _it_raw_1503 = hua_field_get(hua_field_get(v_st, "bundle"), "errors");
-                HuaVal it_1503 = hua_own((_it_raw_1503.tag == HUA_TEXT ? hua_text_chars(_it_raw_1503) : (_it_raw_1503.tag == HUA_MAP ? hua_map_keys(_it_raw_1503) : hua_iter_list(_it_raw_1503))));
-                hua_temp_sweep(_tm_e_1503);
-                for (int64_t _idx_1503 = 0; _idx_1503 < hua_list_len(it_1503); _idx_1503++) {
-                    size_t _tm_i_1503 = hua_temp_mark();
-                    HuaVal v_err = hua_own(hua_list_at(it_1503, _idx_1503));
-                    hua_temp_sweep(_tm_i_1503);
-                    size_t _tm_s_1502 = hua_temp_mark();
+                size_t _tm_e_1507 = hua_temp_mark();
+                HuaVal _it_raw_1507 = hua_field_get(hua_field_get(v_st, "bundle"), "errors");
+                HuaVal it_1507 = hua_own((_it_raw_1507.tag == HUA_TEXT ? hua_text_chars(_it_raw_1507) : (_it_raw_1507.tag == HUA_MAP ? hua_map_keys(_it_raw_1507) : hua_iter_list(_it_raw_1507))));
+                hua_temp_sweep(_tm_e_1507);
+                for (int64_t _idx_1507 = 0; _idx_1507 < hua_list_len(it_1507); _idx_1507++) {
+                    size_t _tm_i_1507 = hua_temp_mark();
+                    HuaVal v_err = hua_own(hua_list_at(it_1507, _idx_1507));
+                    hua_temp_sweep(_tm_i_1507);
+                    size_t _tm_s_1506 = hua_temp_mark();
                     (void)((hua_sys_warn(v_err), hua_nothing()));
-                    hua_temp_sweep(_tm_s_1502);
+                    hua_temp_sweep(_tm_s_1506);
                     hua_drop(v_err);
                 }
-                hua_drop(it_1503);
+                hua_drop(it_1507);
             }
-            size_t _tm_s_1504 = hua_temp_mark();
+            size_t _tm_s_1508 = hua_temp_mark();
             HuaVal v_hint = hua_own(m5_entry_rule__plugin_entry_hint(hua_move(&v_base_files), hua_move(&v_in_path)));
-            hua_temp_sweep(_tm_s_1504);
-            size_t _tm_c_1506_0 = hua_temp_mark();
-            bool _c_1506_0 = (hua_bool(!hua_eq(v_hint, hua_text_lit("")))).as.b;
-            hua_temp_sweep(_tm_c_1506_0);
-            if (_c_1506_0) {
-                size_t _tm_s_1505 = hua_temp_mark();
+            hua_temp_sweep(_tm_s_1508);
+            size_t _tm_c_1510_0 = hua_temp_mark();
+            bool _c_1510_0 = (hua_bool(!hua_eq(v_hint, hua_text_lit("")))).as.b;
+            hua_temp_sweep(_tm_c_1510_0);
+            if (_c_1510_0) {
+                size_t _tm_s_1509 = hua_temp_mark();
                 (void)((hua_sys_warn(v_hint), hua_nothing()));
-                hua_temp_sweep(_tm_s_1505);
+                hua_temp_sweep(_tm_s_1509);
             }
             {
                 HuaVal _rv = hua_fail(hua_text_cat(hua_to_text(huaT_int(hua_any_len(hua_field_get(hua_field_get(v_st, "bundle"), "errors")))), hua_text(" error(s)")));
@@ -85604,39 +85631,39 @@ static HuaVal m5_entry_rule_main(void) {
                 return hua_track(_ret);
             }
         }
-        size_t _tm_s_1509 = hua_temp_mark();
+        size_t _tm_s_1513 = hua_temp_mark();
         hua_set(&v_bundle, m7_checker_rule_check_bundle_mode(hua_field_get(v_st, "bundle"), v_mode));
-        hua_temp_sweep(_tm_s_1509);
-        size_t _tm_c_1516_0 = hua_temp_mark();
-        bool _c_1516_0 = (hua_any_len(hua_field_get(v_bundle, "errors")) > 0LL);
-        hua_temp_sweep(_tm_c_1516_0);
-        if (_c_1516_0) {
+        hua_temp_sweep(_tm_s_1513);
+        size_t _tm_c_1520_0 = hua_temp_mark();
+        bool _c_1520_0 = (hua_any_len(hua_field_get(v_bundle, "errors")) > 0LL);
+        hua_temp_sweep(_tm_c_1520_0);
+        if (_c_1520_0) {
             {
-                size_t _tm_e_1511 = hua_temp_mark();
-                HuaVal _it_raw_1511 = hua_field_get(v_bundle, "errors");
-                HuaVal it_1511 = hua_own((_it_raw_1511.tag == HUA_TEXT ? hua_text_chars(_it_raw_1511) : (_it_raw_1511.tag == HUA_MAP ? hua_map_keys(_it_raw_1511) : hua_iter_list(_it_raw_1511))));
-                hua_temp_sweep(_tm_e_1511);
-                for (int64_t _idx_1511 = 0; _idx_1511 < hua_list_len(it_1511); _idx_1511++) {
-                    size_t _tm_i_1511 = hua_temp_mark();
-                    HuaVal v_err = hua_own(hua_list_at(it_1511, _idx_1511));
-                    hua_temp_sweep(_tm_i_1511);
-                    size_t _tm_s_1510 = hua_temp_mark();
+                size_t _tm_e_1515 = hua_temp_mark();
+                HuaVal _it_raw_1515 = hua_field_get(v_bundle, "errors");
+                HuaVal it_1515 = hua_own((_it_raw_1515.tag == HUA_TEXT ? hua_text_chars(_it_raw_1515) : (_it_raw_1515.tag == HUA_MAP ? hua_map_keys(_it_raw_1515) : hua_iter_list(_it_raw_1515))));
+                hua_temp_sweep(_tm_e_1515);
+                for (int64_t _idx_1515 = 0; _idx_1515 < hua_list_len(it_1515); _idx_1515++) {
+                    size_t _tm_i_1515 = hua_temp_mark();
+                    HuaVal v_err = hua_own(hua_list_at(it_1515, _idx_1515));
+                    hua_temp_sweep(_tm_i_1515);
+                    size_t _tm_s_1514 = hua_temp_mark();
                     (void)((hua_sys_warn(v_err), hua_nothing()));
-                    hua_temp_sweep(_tm_s_1510);
+                    hua_temp_sweep(_tm_s_1514);
                     hua_drop(v_err);
                 }
-                hua_drop(it_1511);
+                hua_drop(it_1515);
             }
-            size_t _tm_s_1512 = hua_temp_mark();
+            size_t _tm_s_1516 = hua_temp_mark();
             HuaVal v_hint = hua_own(m5_entry_rule__plugin_entry_hint(hua_move(&v_base_files), hua_move(&v_in_path)));
-            hua_temp_sweep(_tm_s_1512);
-            size_t _tm_c_1514_0 = hua_temp_mark();
-            bool _c_1514_0 = (hua_bool(!hua_eq(v_hint, hua_text_lit("")))).as.b;
-            hua_temp_sweep(_tm_c_1514_0);
-            if (_c_1514_0) {
-                size_t _tm_s_1513 = hua_temp_mark();
+            hua_temp_sweep(_tm_s_1516);
+            size_t _tm_c_1518_0 = hua_temp_mark();
+            bool _c_1518_0 = (hua_bool(!hua_eq(v_hint, hua_text_lit("")))).as.b;
+            hua_temp_sweep(_tm_c_1518_0);
+            if (_c_1518_0) {
+                size_t _tm_s_1517 = hua_temp_mark();
                 (void)((hua_sys_warn(v_hint), hua_nothing()));
-                hua_temp_sweep(_tm_s_1513);
+                hua_temp_sweep(_tm_s_1517);
             }
             {
                 HuaVal _rv = hua_fail(hua_text_cat(hua_to_text(huaT_int(hua_any_len(hua_field_get(v_bundle, "errors")))), hua_text(" error(s)")));
@@ -85657,33 +85684,33 @@ static HuaVal m5_entry_rule_main(void) {
                 return hua_track(_ret);
             }
         }
-        size_t _tm_c_1518_0 = hua_temp_mark();
-        bool _c_1518_0 = (r_with_tls || (!m5_entry_ruleT__tls_wanted(r_is_windows, v_base_files, v_root_files, v_st, v_bundle)));
-        hua_temp_sweep(_tm_c_1518_0);
-        if (_c_1518_0) {
+        size_t _tm_c_1522_0 = hua_temp_mark();
+        bool _c_1522_0 = (r_with_tls || (!m5_entry_ruleT__tls_wanted(r_is_windows, v_base_files, v_root_files, v_st, v_bundle)));
+        hua_temp_sweep(_tm_c_1522_0);
+        if (_c_1522_0) {
             break;
         }
         r_with_tls = true;
     }
-    size_t _tm_s_1521 = hua_temp_mark();
-    bool r_typed = huaT_b(hua_bool(!hua_eq(hua_any_or(hua_sys_env(hua_text_lit("HUA_TYPED")), hua_text_lit("")), hua_text_lit("0"))));
-    hua_temp_sweep(_tm_s_1521);
-    size_t _tm_s_1522 = hua_temp_mark();
-    HuaVal v_c_src = hua_own(m7_codegen_ruleT_emit_bundle_c(v_bundle, hua_move(&v_mode), r_typed));
-    hua_temp_sweep(_tm_s_1522);
-    size_t _tm_c_1524_0 = hua_temp_mark();
-    bool _c_1524_0 = (r_typed && huaT_b(hua_bool(hua_eq(hua_any_or(hua_sys_env(hua_text_lit("HUA_TYPED_STATS")), hua_text_lit("")), hua_text_lit("1")))));
-    hua_temp_sweep(_tm_c_1524_0);
-    if (_c_1524_0) {
-        size_t _tm_s_1523 = hua_temp_mark();
-        (void)((hua_sys_warn(m5_entry_rule__typed_stats(v_c_src)), hua_nothing()));
-        hua_temp_sweep(_tm_s_1523);
-    }
     size_t _tm_s_1525 = hua_temp_mark();
-    HuaVal _try_8297 = hua_or_err(hua_sys_write(v_out_path, v_c_src), hua_text_cat(hua_text("cannot write "), hua_to_text(v_out_path)));
-    if (_try_8297.tag == HUA_RES && !_try_8297.as.res.ok) {
+    bool r_typed = huaT_b(hua_bool(!hua_eq(hua_any_or(hua_sys_env(hua_text_lit("HUA_TYPED")), hua_text_lit("")), hua_text_lit("0"))));
+    hua_temp_sweep(_tm_s_1525);
+    size_t _tm_s_1526 = hua_temp_mark();
+    HuaVal v_c_src = hua_own(m7_codegen_ruleT_emit_bundle_c(v_bundle, hua_move(&v_mode), r_typed));
+    hua_temp_sweep(_tm_s_1526);
+    size_t _tm_c_1528_0 = hua_temp_mark();
+    bool _c_1528_0 = (r_typed && huaT_b(hua_bool(hua_eq(hua_any_or(hua_sys_env(hua_text_lit("HUA_TYPED_STATS")), hua_text_lit("")), hua_text_lit("1")))));
+    hua_temp_sweep(_tm_c_1528_0);
+    if (_c_1528_0) {
+        size_t _tm_s_1527 = hua_temp_mark();
+        (void)((hua_sys_warn(m5_entry_rule__typed_stats(v_c_src)), hua_nothing()));
+        hua_temp_sweep(_tm_s_1527);
+    }
+    size_t _tm_s_1529 = hua_temp_mark();
+    HuaVal _try_8326 = hua_or_err(hua_sys_write(v_out_path, v_c_src), hua_text_cat(hua_text("cannot write "), hua_to_text(v_out_path)));
+    if (_try_8326.tag == HUA_RES && !_try_8326.as.res.ok) {
         {
-            HuaVal _ret = hua_own(_try_8297);
+            HuaVal _ret = hua_own(_try_8326);
             hua_drop(v_c_src);
             hua_drop(v_bundle);
             hua_drop(v_st);
@@ -85700,7 +85727,7 @@ static HuaVal m5_entry_rule_main(void) {
             return hua_track(_ret);
         }
     }
-    if (_try_8297.tag == HUA_OPT && !_try_8297.as.opt.has) {
+    if (_try_8326.tag == HUA_OPT && !_try_8326.as.opt.has) {
         {
             HuaVal _ret = hua_own(hua_absent());
             hua_drop(v_c_src);
@@ -85719,14 +85746,14 @@ static HuaVal m5_entry_rule_main(void) {
             return hua_track(_ret);
         }
     }
-    HuaVal _val_8297 = (_try_8297.tag == HUA_RES ? hua_clone(*_try_8297.as.res.val) : hua_clone(*_try_8297.as.opt.inner));
-    (void)(_val_8297);
-    hua_temp_sweep(_tm_s_1525);
-    size_t _tm_s_1526 = hua_temp_mark();
-    HuaVal _te_8305;
-    if (!m5_entry_ruleT__write_native(hua_sys_files(), v_bundle, hua_move(&v_st), v_out_path, &_te_8305)) {
+    HuaVal _val_8326 = (_try_8326.tag == HUA_RES ? hua_clone(*_try_8326.as.res.val) : hua_clone(*_try_8326.as.opt.inner));
+    (void)(_val_8326);
+    hua_temp_sweep(_tm_s_1529);
+    size_t _tm_s_1530 = hua_temp_mark();
+    HuaVal _te_8334;
+    if (!m5_entry_ruleT__write_native(hua_sys_files(), v_bundle, hua_move(&v_st), v_out_path, &_te_8334)) {
         {
-            HuaVal _ret = hua_own(hua_fail(_te_8305));
+            HuaVal _ret = hua_own(hua_fail(_te_8334));
             hua_drop(v_c_src);
             hua_drop(v_bundle);
             hua_drop(v_st);
@@ -85744,7 +85771,7 @@ static HuaVal m5_entry_rule_main(void) {
         }
     }
     (void)(hua_nothing());
-    hua_temp_sweep(_tm_s_1526);
+    hua_temp_sweep(_tm_s_1530);
     {
         HuaVal _rv = (hua_sys_print(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("compiled "), hua_to_text(v_in_path)), hua_text(" (")), hua_to_text(huaT_int(hua_any_len(hua_field_get(v_bundle, "modules"))))), hua_text(" module(s)) -> ")), hua_to_text(v_out_path))), hua_nothing());
         HuaVal _ret = hua_own((_rv.tag == HUA_RES ? _rv : hua_pass(_rv)));
@@ -85767,44 +85794,44 @@ static HuaVal m5_entry_rule_main(void) {
 }
 
 static HuaVal m5_entry_rule__typed_stats(HuaVal v_c) {
-    hua_depth_enter("entry._typed_stats (line 2563)");
+    hua_depth_enter("entry._typed_stats (line 2569)");
     size_t _tm_fn = hua_temp_mark();
     HUA_WANT_TEXT(v_c);
     hua_adopt(&v_c);
-    size_t _tm_s_1528 = hua_temp_mark();
+    size_t _tm_s_1532 = hua_temp_mark();
     HuaVal v_names = hua_own(hua_list_of(12LL, hua_text_lit("huaT_iadd("), hua_text_lit("huaT_isub("), hua_text_lit("huaT_imul("), hua_text_lit("huaT_idiv("), hua_text_lit("huaT_irem("), hua_text_lit("huaT_ineg("), hua_text_lit("huaT_fcheck("), hua_text_lit("huaT_fdiv("), hua_text_lit("huaT_fcmp("), hua_text_lit("huaT_i("), hua_text_lit("huaT_f("), hua_text_lit("huaT_b(")));
-    hua_temp_sweep(_tm_s_1528);
-    size_t _tm_s_1529 = hua_temp_mark();
+    hua_temp_sweep(_tm_s_1532);
+    size_t _tm_s_1533 = hua_temp_mark();
     HuaVal v_parts = hua_own(hua_list_new());
-    hua_temp_sweep(_tm_s_1529);
+    hua_temp_sweep(_tm_s_1533);
     int64_t r_total = 0LL;
     {
-        size_t _tm_e_1534 = hua_temp_mark();
-        HuaVal _it_raw_1534 = v_names;
-        HuaVal it_1534 = hua_own((_it_raw_1534.tag == HUA_TEXT ? hua_text_chars(_it_raw_1534) : (_it_raw_1534.tag == HUA_MAP ? hua_map_keys(_it_raw_1534) : hua_iter_list(_it_raw_1534))));
-        hua_temp_sweep(_tm_e_1534);
-        for (int64_t _idx_1534 = 0; _idx_1534 < hua_list_len(it_1534); _idx_1534++) {
-            size_t _tm_i_1534 = hua_temp_mark();
-            HuaVal v_nm = hua_own(hua_list_at(it_1534, _idx_1534));
-            hua_temp_sweep(_tm_i_1534);
-            size_t _tm_s_1531 = hua_temp_mark();
+        size_t _tm_e_1538 = hua_temp_mark();
+        HuaVal _it_raw_1538 = v_names;
+        HuaVal it_1538 = hua_own((_it_raw_1538.tag == HUA_TEXT ? hua_text_chars(_it_raw_1538) : (_it_raw_1538.tag == HUA_MAP ? hua_map_keys(_it_raw_1538) : hua_iter_list(_it_raw_1538))));
+        hua_temp_sweep(_tm_e_1538);
+        for (int64_t _idx_1538 = 0; _idx_1538 < hua_list_len(it_1538); _idx_1538++) {
+            size_t _tm_i_1538 = hua_temp_mark();
+            HuaVal v_nm = hua_own(hua_list_at(it_1538, _idx_1538));
+            hua_temp_sweep(_tm_i_1538);
+            size_t _tm_s_1535 = hua_temp_mark();
             int64_t r_n = huaT_isub(hua_any_len(hua_text_split(v_c, v_nm)), 1LL);
-            hua_temp_sweep(_tm_s_1531);
+            hua_temp_sweep(_tm_s_1535);
             r_total = huaT_iadd(r_total, r_n);
-            size_t _tm_s_1533 = hua_temp_mark();
+            size_t _tm_s_1537 = hua_temp_mark();
             (void)((hua_pend_push(hua_text_cat(hua_text_cat(hua_to_text(v_nm), hua_text(")")), hua_to_text(huaT_int(r_n)))), hua_list_add_pend(&v_parts)));
-            hua_temp_sweep(_tm_s_1533);
+            hua_temp_sweep(_tm_s_1537);
             hua_drop(v_nm);
         }
-        hua_drop(it_1534);
+        hua_drop(it_1538);
     }
-    size_t _tm_s_1535 = hua_temp_mark();
+    size_t _tm_s_1539 = hua_temp_mark();
     int64_t r_entries = huaT_isub(hua_any_len(hua_text_split(v_c, hua_text_lit("    hua_depth_probe();\n"))), 1LL);
-    hua_temp_sweep(_tm_s_1535);
-    size_t _tm_s_1536 = hua_temp_mark();
-    int64_t _ordr_8369 = huaT_isub(hua_any_len(hua_text_split(v_c, hua_text_lit("_ruleT_"))), 1LL);
-    int64_t r_direct = huaT_isub(_ordr_8369, huaT_imul(3LL, r_entries));
-    hua_temp_sweep(_tm_s_1536);
+    hua_temp_sweep(_tm_s_1539);
+    size_t _tm_s_1540 = hua_temp_mark();
+    int64_t _ordr_8398 = huaT_isub(hua_any_len(hua_text_split(v_c, hua_text_lit("_ruleT_"))), 1LL);
+    int64_t r_direct = huaT_isub(_ordr_8398, huaT_imul(3LL, r_entries));
+    hua_temp_sweep(_tm_s_1540);
     {
         HuaVal _ret = hua_own(hua_text_cat(hua_text_cat(hua_text_cat(hua_text_cat(hua_text("typed stats: "), hua_to_text(huaT_int(r_total))), hua_text(" raw helper uses: ")), hua_list_join(v_parts, hua_text_lit(" "))), hua_text_cat(hua_text_cat(hua_text_cat(hua_text("; typed entries "), hua_to_text(huaT_int(r_entries))), hua_text(", direct typed calls ")), hua_to_text(huaT_int(r_direct)))));
         HUA_WANT_TEXT(_ret);
