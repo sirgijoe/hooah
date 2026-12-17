@@ -183,6 +183,7 @@ if [ "$CMD" = "build" ]; then
   echo "Built: $OUT"; exit 0
 fi
 # Portable timeout runner (exit 124 on timeout; exact child exit code otherwise): GNU timeout -> Homebrew gtimeout -> pure POSIX watcher.
+# 0 (or 0.0) means no limit; fractional values round up to whole seconds in the watcher tier; child stdin is </dev/null (tests do not read interactive input).
 hua_run_timeout() {
   _t=$1; shift
   if command -v timeout >/dev/null 2>&1; then
@@ -193,11 +194,22 @@ hua_run_timeout() {
     gtimeout "$_t" "$@"
     return $?
   fi
+  _whole=${_t%%.*}
+  _frac=""
+  case "$_t" in *.*) _frac=${_t#*.} ;; esac
+  [ -n "$_whole" ] || _whole=0
+  case "$_whole" in *[!0-9]*) _whole=30; _frac="" ;; esac
+  case "$_frac" in *[!0-9]*) _frac="" ;; esac
+  case "$_frac" in *[1-9]*) _whole=$((_whole + 1)) ;; esac
+  if [ "$_whole" -le 0 ]; then
+    "$@"
+    return $?
+  fi
   rm -f "$WORK/timed_out" "$WORK/done"
-  "$@" &
+  "$@" </dev/null &
   _pid=$!
   (
-    _rem=$_t
+    _rem=$_whole
     while [ "$_rem" -gt 0 ]; do
       [ -f "$WORK/done" ] && exit 0
       sleep 1 &

@@ -79,4 +79,7 @@ PATH="$T/notimeout" HUA_TEST_TIMEOUT=15 "$H" test "$F" >/dev/null 2>&1; chk "POS
 t1=$(date +%s)
 [ $((t1 - t0)) -lt 10 ] || { echo "FAIL POSIX watcher did not clean up promptly on early exit ($((t1 - t0))s)"; fail=1; }
 PATH="$T/notimeout" HUA_TEST_TIMEOUT=15 "$H" test "$T/bad.hua" >/dev/null 2>&1; chk "POSIX watcher: failing test exits 1" $? 1
+PATH="$T/notimeout" HUA_TEST_TIMEOUT=0 "$H" test "$F" >/dev/null 2>&1; chk "POSIX watcher: timeout=0 (no limit) passes" $? 0
+PATH="$T/notimeout" HUA_TEST_TIMEOUT=0.5 "$H" test "$F" >/dev/null 2>&1; chk "POSIX watcher: fractional timeout=0.5 fast pass" $? 0
+PATH="$T/notimeout" HUA_TEST_TIMEOUT=0.5 "$H" test "$T/hang.hua" >/dev/null 2>&1; chk "POSIX watcher: fractional timeout=0.5 hang exits 124" $? 124
 rm -rf "$T"; [ $fail -eq 0 ] && echo "test_hua_sh: ok"; exit $fail
