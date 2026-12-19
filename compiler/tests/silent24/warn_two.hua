@@ -1,0 +1,11 @@
+// Group 24 (D4): two warnings; plain `hua check` says "checked, with 2 warnings", `--strict` exits 1.
+use csv
+
+>> g24_grade(5) == 1
+rule g24_grade(n Int) Int
+    if n > 3
+        return 1
+        n = 0
+    end
+    0
+end

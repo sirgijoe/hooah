@@ -6,18 +6,19 @@
 # Each invocation works in its own temporary directory (removed on exit), so concurrent runs never share files.
 ROOT=$(cd "$(dirname "$0")" && pwd)
 HUA="$ROOT/bin/hua"; RT="$ROOT/compiler/runtime"; HUA_TOOLS="$ROOT/tools"
-USAGE="usage: $0 <check|build|test|run> file.hua [-v] [-o out] [--allow-slow (test --fuzz, patch)] [patch: --strict --no-fuzz --line old new] [-- args]   or   $0 test <folder> [--recursive]   or   $0 status <folder>   or   $0 new <name> [folder]   or   $0 patch file.hua --delete <rule>   or   $0 pin|trust <plugin folder>   or   $0 toolchain [status|path]   or   $0 outline|context|slice|impact|deps|search|rename|fm|fmt ...   or   $0 help (every command with its flags)"
+USAGE="usage: $0 <check|build|test|run> file.hua [-v] [-o out] [check: --strict] [--allow-slow (test --fuzz, patch)] [patch: --strict --no-fuzz --line old new] [-- args]   or   $0 test <folder> [--recursive]   or   $0 status <folder>   or   $0 new <name> [folder]   or   $0 patch file.hua --delete <rule>   or   $0 pin|trust <plugin folder>   or   $0 toolchain [status|path]   or   $0 outline|context|slice|impact|deps|search|rename|fm|fmt ...   or   $0 help (every command with its flags)"
 [ $# -ge 1 ] || { echo "$USAGE" >&2; exit 2; }
 # --timings (check and test, any position before any `--`): one last line `timings: parse N check N codegen N [cc N run N] ms` (F1)
 # --allow-slow (any position, before any `--`): fuzz step-limit hits from slow recursion (naive fib) become WARN, loops still FAIL (HUA_FUZZ_ALLOW_SLOW=1)
 # -v / --verbose (every command but patch; any position before the program's own arguments and before any `--`, so before or after the file name, -o or --fuzz): same as HUA_VERBOSE=1
 # -o / -OutExe (any letter case) take the next word as the output name; only `build` has them (group 20)
 hua_outflag() { case "$1" in -o|-O|-[Oo][Uu][Tt][Ee][Xx][Ee]) return 0 ;; esac; return 1; }
-_n=$#; _i=0; _dd=0; _c1=$1; _ent=0; _skip=0; _stop=0; _slow=0
+_n=$#; _i=0; _dd=0; _c1=$1; _ent=0; _skip=0; _stop=0; _slow=0; _strict=0
 while [ "$_i" -lt "$_n" ]; do
   _a=$1; shift; _i=$((_i + 1))
   if [ "$_dd" -eq 0 ] && [ "$_a" = "--allow-slow" ]; then HUA_FUZZ_ALLOW_SLOW=1; export HUA_FUZZ_ALLOW_SLOW; _slow=1
   elif [ "$_dd" -eq 0 ] && [ "$_a" = "--timings" ] && { [ "$_c1" = "check" ] || [ "$_c1" = "test" ]; }; then HUA_TIMINGS=1; export HUA_TIMINGS
+  elif [ "$_dd" -eq 0 ] && [ "$_a" = "--strict" ] && [ "$_c1" = "check" ]; then _strict=1   # group 24 (D4, check only, any position before any `--`): a warning makes check exit 1
   elif [ "$_dd" -eq 0 ] && [ "$_i" -gt 1 ] && [ "$_stop" -eq 0 ] && [ "$_skip" -eq 0 ] && [ "$_c1" != "patch" ] && { [ "$_a" = "-v" ] || [ "$_a" = "--verbose" ]; }; then HUA_VERBOSE=1
   else
     if [ "$_dd" -eq 0 ] && [ "$_i" -gt 1 ]; then
@@ -59,7 +60,7 @@ if [ "$CMD" = "patch" ]; then HUA_TEST_VERBOSE=1; export HUA_TEST_VERBOSE; fi   
 hua_strict() {
   _sc=$1; shift; _np=0; _p1=""; _sfz=0; _src=0; _sdd=0; _sw=file; { [ "$_sc" = pin ] || [ "$_sc" = trust ]; } && _sw=folder
   case "$_sc" in
-    check) _su="usage: hua check file.hua [-v] [--timings]" ;;
+    check) _su="usage: hua check file.hua [-v] [--timings] [--strict (warnings fail: exit 1)]" ;;
     build) _su="usage: hua build file.hua [-v] [-o out | -OutExe out] [-Gui]" ;;
     test) _su="usage: hua test file.hua [-v] [--timings] [--fuzz [--allow-slow]]   or   hua test <folder> [--recursive] [-v] [--timings]" ;;
     *) _su="usage: hua $_sc <plugin folder>" ;;
@@ -220,10 +221,17 @@ if [ "$CMD" = "run" ] || [ "$CMD" = "test" ]; then   # the "compiled ..." line i
   if [ "$VERBOSE" != 0 ] && [ -n "$VERBOSE" ]; then "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" $SPLIT >&2 || exit $?
   else "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" $SPLIT >/dev/null || exit $?; fi
 else
-  if [ "$CMD" = "check" ]; then "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" >/dev/null || exit $?   # check prints only its OK line
+  if [ "$CMD" = "check" ]; then HUA_WARN_COUNT=1 "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" >/dev/null || exit $?   # check prints only its OK line (the compiler writes the warning count to <gen.c>.warnings)
   else "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" || exit $?; fi
 fi
-[ "$CMD" = "check" ] && { echo "OK: $ENTRY checked cleanly"; hua_timings ""; exit 0; }
+if [ "$CMD" = "check" ]; then   # group 24 (D4): "cleanly" only when no warning was printed; --strict makes a warning exit 1
+  _nw=$(cat "$WORK/$STEM.gen.c.warnings" 2>/dev/null); case "$_nw" in ""|*[!0-9]*) _nw=0 ;; esac
+  _ws="warnings"; [ "$_nw" -eq 1 ] && _ws="warning"
+  if [ "$_nw" -eq 0 ]; then echo "OK: $ENTRY checked cleanly"
+  elif [ $_strict -eq 1 ]; then echo "FAIL: $ENTRY checked, with $_nw $_ws (--strict: warnings fail)"; hua_timings ""; exit 1
+  else echo "OK: $ENTRY checked, with $_nw $_ws"; fi
+  hua_timings ""; exit 0
+fi
 fi
 
 . "$HUA_TOOLS/cc.sh"; hua_cc_select || exit 1

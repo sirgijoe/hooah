@@ -26,7 +26,7 @@ try {
     Rej "hold_dropped.hua" 'line 6: `Hold(..)` alone on this line is dropped'
     Quiet "result_tail_ok.hua"
     Hua check (Join-Path $D "bare_values.hua")
-    $w = @($script:out | Where-Object { $_.Contains("warning") })
+    $w = @($script:out | Where-Object { $_.Contains(": warning: ") })
     if ($script:rc -ne 0 -or $w.Count -ne 5 -or -not ($script:out -join "`n").Contains('line 24: warning: the result of `total(..)` is discarded here')) { Bad "S3 bare_values (rc $($script:rc)): $($script:out -join ' | ')" }
     Quiet "bare_values_ok.hua"
     Rej "list_type_literal.hua" 'the brackets of `[T]()` / `{K: V}()` need a type, not a value'

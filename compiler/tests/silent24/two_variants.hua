@@ -1,0 +1,9 @@
+// Group 24 (D6, audit F13): two variants on one line.
+choice Light
+    Red Green
+end
+
+>> Text(Red) == "Red"
+rule main(sys)
+    sys.print(Text(Green))
+end

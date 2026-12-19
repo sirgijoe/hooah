@@ -1,0 +1,10 @@
+// Group 24 (D6, audit F12): two statements on the line of a one-line `when` arm.
+>> g24_pick1(1) == 6
+rule g24_pick1(n Int) Int
+    y = 0
+    when n
+        1 => y = 5 y = 6
+        _ => y = 0
+    end
+    y
+end

@@ -1,0 +1,8 @@
+// Group 24 (D6, audit F11): text after a `while` condition.
+>> g24_down(3) == 0
+rule g24_down(n Int) Int
+    x = n
+    while x > 0 x -= 1
+    end
+    x
+end

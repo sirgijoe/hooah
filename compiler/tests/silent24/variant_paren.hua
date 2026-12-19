@@ -1,0 +1,10 @@
+// Group 24 (D6, audit F13): a variant's fields with no closing `)`.
+choice Step
+    Ready
+    Blocked(why Text
+end
+
+>> Text(Ready) == "Ready"
+rule main(sys)
+    sys.print(Text(Ready))
+end

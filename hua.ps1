@@ -6,7 +6,7 @@
 # Each run uses its own work directory (removed at the end) and the runtime object is compiled once per
 # key (hash of the runtime sources plus the compiler flags) in build\rt\<key>, so concurrent runs never share files.
 $ErrorActionPreference = "Stop"
-$usage = "usage: hua.cmd <check|build|test|run> file.hua [-v] [-OutExe out.exe] [-Gui] [--allow-slow (test --fuzz, patch)] [-- args]   or   hua.cmd pin|trust <plugin folder>   or   hua.cmd toolchain [status|path]   or   hua.cmd outline|context|slice|impact|deps|search|rename|fm|fmt ...   or   hua.cmd help (every command with its flags)"
+$usage = "usage: hua.cmd <check|build|test|run> file.hua [-v] [-OutExe out.exe] [-Gui] [check: --strict] [--allow-slow (test --fuzz, patch)] [-- args]   or   hua.cmd pin|trust <plugin folder>   or   hua.cmd toolchain [status|path]   or   hua.cmd outline|context|slice|impact|deps|search|rename|fm|fmt ...   or   hua.cmd help (every command with its flags)"
 $all = @($args)
 # Astra commands use the isolated WSL build. Never interpret arguments after -- as tool flags.
 $astraCommands = @('fix','permissions','inspect','doc','lint','repair','profile','debug','identity','parity','applications','library','affected','compile','compare','property','bench','score','repro','lock','package','trial')
@@ -49,7 +49,9 @@ if ($all.Count -gt 0) {
 $dd = [array]::IndexOf($all, "--"); $kept = @(); $slowSeen = $false
 # --timings (check and test, before any `--`): one last line `timings: parse N check N codegen N [cc N run N] ms` (F1; UNTESTED-WIN)
 $timingCmd = ($all.Count -ge 1 -and @("check", "test") -contains [string]$all[0])
-for ($k = 0; $k -lt $all.Count; $k++) { if ([string]$all[$k] -eq "--allow-slow" -and ($dd -lt 0 -or $k -lt $dd)) { $env:HUA_FUZZ_ALLOW_SLOW = "1"; $slowSeen = $true } elseif ($timingCmd -and [string]$all[$k] -eq "--timings" -and ($dd -lt 0 -or $k -lt $dd)) { $env:HUA_TIMINGS = "1" } else { $kept += $all[$k] } }
+# --strict (check only, before any `--`; group 24, D4): a warning makes check exit 1 (UNTESTED-WIN)
+$checkCmd = ($all.Count -ge 1 -and [string]$all[0] -eq "check"); $CheckStrict = $false
+for ($k = 0; $k -lt $all.Count; $k++) { if ([string]$all[$k] -eq "--allow-slow" -and ($dd -lt 0 -or $k -lt $dd)) { $env:HUA_FUZZ_ALLOW_SLOW = "1"; $slowSeen = $true } elseif ($timingCmd -and [string]$all[$k] -eq "--timings" -and ($dd -lt 0 -or $k -lt $dd)) { $env:HUA_TIMINGS = "1" } elseif ($checkCmd -and [string]$all[$k] -ceq "--strict" -and ($dd -lt 0 -or $k -lt $dd)) { $CheckStrict = $true } else { $kept += $all[$k] } }
 function Write-HuaTimings([string]$GenCPath, [string]$Extra) {   # F1 (UNTESTED-WIN)
     if ($env:HUA_TIMINGS -ne "1") { return }
     $tl = "parse ? check ? codegen ?"
@@ -113,7 +115,7 @@ if (@("check", "build", "test", "run", "pin", "trust", "patch") -notcontains $Co
 # word is exit 2 with the command's usage line (it used to be ignored). `run`: the words after the file go to the program. Same table as hua.sh. UNTESTED-WIN
 $StrictVerbose = $false
 if (@("check", "build", "test", "pin", "trust") -contains $Command) {
-    $su = if ($Command -eq "check") { "usage: hua check file.hua [-v] [--timings]" } elseif ($Command -eq "build") { "usage: hua build file.hua [-v] [-o out | -OutExe out] [-Gui]" } elseif ($Command -eq "test") { "usage: hua test file.hua [-v] [--timings] [--fuzz [--allow-slow]]   or   hua test <folder> [--recursive] [-v] [--timings]" } else { "usage: hua $Command <plugin folder>" }
+    $su = if ($Command -eq "check") { "usage: hua check file.hua [-v] [--timings] [--strict (warnings fail: exit 1)]" } elseif ($Command -eq "build") { "usage: hua build file.hua [-v] [-o out | -OutExe out] [-Gui]" } elseif ($Command -eq "test") { "usage: hua test file.hua [-v] [--timings] [--fuzz [--allow-slow]]   or   hua test <folder> [--recursive] [-v] [--timings]" } else { "usage: hua $Command <plugin folder>" }
     $sw = if ($Command -eq "pin" -or $Command -eq "trust") { "folder" } else { "file" }
     $np = 0; $p1 = ""; $sfz = $false; $src = $false; $sdd = $false; $sKept = @($Command)
     for ($k = 1; $k -lt $all.Count; $k++) {
@@ -260,13 +262,20 @@ try {
         if ($LASTEXITCODE -ne 0) { if ($StageInfo) { Write-Host $StageInfo }; $code = $LASTEXITCODE; break }
     } else {
         if ($Command -eq "run" -or $Command -eq "test" -or $Command -eq "check") {   # the "compiled ..." line is build chatter: gone unless -v, then on stderr
-            if ($Verbose -and $Command -ne "check") { & $HuaExe $Mode $EntryAbs $GenC | ForEach-Object { [Console]::Error.WriteLine($_) } } else { & $HuaExe $Mode $EntryAbs $GenC | Out-Null }
+            if ($Verbose -and $Command -ne "check") { & $HuaExe $Mode $EntryAbs $GenC | ForEach-Object { [Console]::Error.WriteLine($_) } } else { if ($Command -eq "check") { $env:HUA_WARN_COUNT = "1" }; & $HuaExe $Mode $EntryAbs $GenC | Out-Null; Remove-Item Env:HUA_WARN_COUNT -ErrorAction SilentlyContinue }
         } else {
             & $HuaExe $Mode $EntryAbs $GenC
         }
         if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
     }
-    if ($Command -eq "check") { Write-Host "OK: $EntryHua checked cleanly"; Write-HuaTimings $GenC ""; $code = 0; break }
+    if ($Command -eq "check") {   # group 24 (D4): "cleanly" only when no warning was printed; --strict makes a warning exit 1 (UNTESTED-WIN)
+        $nw = 0; if (Test-Path -LiteralPath "$GenC.warnings") { [int]::TryParse((Get-Content -LiteralPath "$GenC.warnings" -Raw).Trim(), [ref]$nw) | Out-Null }
+        $ws = if ($nw -eq 1) { "warning" } else { "warnings" }
+        if ($nw -eq 0) { Write-Host "OK: $EntryHua checked cleanly"; $code = 0 }
+        elseif ($CheckStrict) { Write-Host "FAIL: $EntryHua checked, with $nw $ws (--strict: warnings fail)"; $code = 1 }
+        else { Write-Host "OK: $EntryHua checked, with $nw $ws"; $code = 0 }
+        Write-HuaTimings $GenC ""; break
+    }
     $SwCc = [System.Diagnostics.Stopwatch]::StartNew()
 
     $EntryRaw = if ($EntryAbs -ne "") { Get-Content -Raw -Encoding UTF8 -LiteralPath $EntryAbs } else { "" }

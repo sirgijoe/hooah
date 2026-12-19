@@ -1,0 +1,10 @@
+// Group 24 (D6, audit F11): text after `else`.
+>> g24_small(2) == "small"
+rule g24_small(n Int) Text
+    t = "big"
+    if n > 5
+        t = "big"
+    else t = "small"
+    end
+    t
+end

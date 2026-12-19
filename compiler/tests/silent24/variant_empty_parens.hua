@@ -1,0 +1,13 @@
+// Group 24 (audit F24): `Bad()` for a variant that holds a value matched it and named nothing.
+choice Check
+    Good
+    Bad(why Text)
+end
+
+>> g24_score(Bad("x")) == 2
+rule g24_score(c Check) Int
+    when c
+        Good => 1
+        Bad() => 2
+    end
+end

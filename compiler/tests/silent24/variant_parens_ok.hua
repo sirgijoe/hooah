@@ -1,0 +1,30 @@
+// Group 24 (audit F24): `Bad` (no parentheses), `Bad(_)` and `Bad(why)` still match a variant that holds a value.
+choice Check
+    Good
+    Bad(why Text)
+end
+
+>> g24_rank(Bad("x")) == 2
+>> g24_rank(Good) == 1
+>> g24_reason(Bad("late")) == "late"
+>> g24_under(Bad("x")) == 3
+rule g24_rank(c Check) Int
+    when c
+        Good => 1
+        Bad => 2
+    end
+end
+
+rule g24_reason(c Check) Text
+    when c
+        Bad(why) => why
+        _ => ""
+    end
+end
+
+rule g24_under(c Check) Int
+    when c
+        Bad(_) => 3
+        _ => 0
+    end
+end

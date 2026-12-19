@@ -1,0 +1,12 @@
+// Group 24 (D4): seven warnings; five are shown, then `(+2 more warnings)`, and the OK line counts all seven.
+>> g24_seven(1) == 1
+rule g24_seven(n Int) Int
+    a = 1
+    b = 2
+    c = 3
+    d = 4
+    e = 5
+    f = 6
+    g = 7
+    n
+end

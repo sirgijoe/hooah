@@ -20,7 +20,7 @@ function Quiet($f) {
 }
 function Warns($f, $n, [string[]]$texts) {
     Hua check (Join-Path $D $f)
-    $w = @($script:out | Where-Object { $_.Contains("warning") })
+    $w = @($script:out | Where-Object { $_.Contains(": warning: ") })
     if ($script:rc -ne 0 -or $w.Count -ne $n) { Bad "$f (rc $($script:rc), want $n warnings): $($script:out -join ' | ')"; return }
     foreach ($t in $texts) { if (-not ($script:out -join "`n").Contains($t)) { Bad "$f lacks: $t" } }
     Hua test (Join-Path $D $f)

@@ -273,3 +273,22 @@ HEAD, passes on group 23, RAN) and `run.ps1` (UNTESTED-WIN); 12 fixtures appende
 | Probe UNCERTAIN: result type deleted from a header, body ends in a longer value (`n > 0 and not m.get("dead").or(false)`) | FIXED: "rule `alive` returns Nothing (no result type in its header), so this last value is thrown away; if it is the result, write `rule alive(..) Bool`" | warning | 0 files. Only operator values (`and`, `==`, `not`, ...) that the older no-op warning missed |
 
 Not changed: FM.md and `hua fm --brief` (byte-identical). `ProgramAst` gained `use_lines` (the line of each `use`).
+
+## Group 24 (2026-12-19, built on HEAD 7087419)
+
+Corpus: every tracked `.hua` under compiler/src, compiler/tests (silent_probe_seeds included), examples, plugins and tools: 1,697 files (the
+1,685 of group 23 plus its 12 fixtures). Each item was counted by running `hua check` on all 1,697 files with the HEAD compiler and the group 24
+compiler and diffing exit code and output (RAN). Tests: `compiler/tests/silent24/run.sh` (fails on HEAD, passes on group 24, RAN) and `run.ps1`
+(UNTESTED-WIN); 19 fixtures appended to MANIFEST.txt.
+
+| item | result | kind | corpus |
+|---|---|---|---|
+| D4 `hua check --strict` | FIXED: hua.sh and hua.ps1 accept `--strict` for `check` (any position before `--`); a printed warning makes it `FAIL: f.hua checked, with N warnings (--strict: warnings fail)`, exit 1 (in both usage lines). Other commands still answer `unknown flag` (exit 2). The compiler counts every warning, also past the 5-line cap, and writes the count to `<out.c>.warnings` when `HUA_WARN_COUNT=1` (set by the launchers for `check` only) | launcher + main | exit code unchanged for all 1,697 files (no file runs with `--strict`) |
+| D4 wording | FIXED: plain `check` with warnings says `OK: f.hua checked, with N warnings` (`1 warning`), exit 0; "checked cleanly" only with none | launcher | 62 files change only that line (35 x 1 warning, 9 x 2, 6 x 3, 10 x 4, 2 x 5). Eight test scripts counted every line holding `warning`, so the new OK line broke them: `grep -c 'warning'` became `grep -c ': warning: '` in agent_cmds, hints11, lookup15, paramcopy15, silent14, silent22, silent23 (run.sh; silent22/23 run.ps1 too), and silent20 L2 now expects `--json` (not `--strict`) as the unknown flag |
+| F11 text after a block header (`if`, `else if`, `else`, `while`, `each`, `rule`) | FIXED: "the `if` line ends after its condition; put `x` and the rest of the body on the next line" (an `end` there keeps its group 22 message) | error (D6) | 0 files newly rejected. One reject fixture (`miscompile-tests/same_line_if_end.hua`) now gets this error before its old one |
+| F12 two statements on one line in a `when` arm (multi-line and one-line arms) | FIXED: "one statement per line; put `y` on a new line" (a one-line arm no longer adds "expected `=>`") | error (D6) | 0 files |
+| F13 several fields, variants or constants on one line; text after a `data`/`choice` name; a variant's fields with no `)` | FIXED: "one field per line in `data P`", "one variant per line in `choice C`", "one constant per line", "the `data P` line ends after the name", "expected `)` to close the fields of variant `B`" | error (D6) | 0 files |
+| F24 `V()` for a variant that holds values (`Bad() =>` for `Bad(why Text)`) | FIXED: "`Bad()` names none of the 1 value(s) of `Bad`; write `Bad` (no parentheses) to match it whatever it holds, or name its values: `Bad(_)`". `Bad =>`, `Bad(_)`, `Bad(why)` unchanged | error | 0 files |
+
+Not changed: `hua fm --brief` (byte-identical). FM.md: the `hua check` line of the `commands` chunk names `--strict` and the new wording
+(also shown by `hua help`). No item was skipped: every D6 count was 0, so all three are errors, not warnings.

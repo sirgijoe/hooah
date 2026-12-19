@@ -27,7 +27,7 @@ for f in loopassign whenassign; do
 done
 # H6 two range arms that leave one value unmatched (`0..9` then `10..19`) get a warning; check still passes; adjacent ranges and a lone range do not
 sh "$HS" check "$D/rangegap.hua" >"$T/o" 2>&1; rc=$?
-[ $rc -eq 0 ] && [ "$(grep -c 'warning' "$T/o")" = 1 ] && grep -Fq 'write `0..10`' "$T/o" || bad "H6 range gap (rc $rc): $(tr '\n' '|' <"$T/o" | head -c 300)"
+[ $rc -eq 0 ] && [ "$(grep -c ': warning: ' "$T/o")" = 1 ] && grep -Fq 'write `0..10`' "$T/o" || bad "H6 range gap (rc $rc): $(tr '\n' '|' <"$T/o" | head -c 300)"
 # H7 (group 13a, Dec 2026) `fm --for` resolves topic aliases like `--topic` (it printed nothing for `lists`), also mixed with other words and with a file
 for pair in lists:lists list:lists fails:result optional:result files:fs; do
   a=${pair%%:*}; t=${pair##*:}

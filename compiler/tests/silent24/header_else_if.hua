@@ -1,0 +1,9 @@
+// Group 24 (D6, audit F11): text after an `else if` condition.
+>> g24_sign(0 - 4) == -1
+rule g24_sign(n Int) Int
+    if n > 0
+        return 1
+    else if n < 0 return -1
+    end
+    0
+end

@@ -1733,3 +1733,22 @@ probe	compiler/tests/silent23/zero_examples.hua
 pass	compiler/tests/silent23/else_if_same.hua	warning: this `else if` repeats the condition on line 5
 pass	compiler/tests/silent23/else_if_ok.hua	2 examples: 2 passed, 0 failed
 pass	compiler/tests/silent23/lost_result_type.hua	warning: rule `alive` returns Nothing (no result type in its header)
+pass	compiler/tests/silent24/warn_two.hua	warning: `use csv` is not used
+pass	compiler/tests/silent24/warn_seven.hua	(+2 more warnings)
+pass	compiler/tests/silent24/strict_ok.hua	1 examples: 1 passed, 0 failed
+reject	compiler/tests/silent24/header_if.hua	the `if` line ends after its condition
+reject	compiler/tests/silent24/header_else_if.hua	the `else if` line ends after its condition
+reject	compiler/tests/silent24/header_else.hua	the `else` line ends after `else`
+reject	compiler/tests/silent24/header_while.hua	the `while` line ends after its condition
+reject	compiler/tests/silent24/header_each.hua	the `each` line ends after what it walks
+reject	compiler/tests/silent24/header_rule.hua	the `rule g24_ident` line ends after its header
+reject	compiler/tests/silent24/arm_two_stmts.hua	line 7: one statement per line; put `y` on a new line
+reject	compiler/tests/silent24/arm_one_line.hua	line 6: one statement per line; put `y` on a new line
+reject	compiler/tests/silent24/two_fields.hua	one field per line in `data Person`
+reject	compiler/tests/silent24/two_variants.hua	one variant per line in `choice Light`
+reject	compiler/tests/silent24/variant_paren.hua	expected `)` to close the fields of variant `Blocked`
+reject	compiler/tests/silent24/two_consts.hua	one constant per line
+reject	compiler/tests/silent24/data_header.hua	the `data Person` line ends after the name
+pass	compiler/tests/silent24/lines_ok.hua	4 examples: 4 passed, 0 failed
+reject	compiler/tests/silent24/variant_empty_parens.hua	`Bad()` names none of the 1 value(s) of `Bad`
+pass	compiler/tests/silent24/variant_parens_ok.hua	4 examples: 4 passed, 0 failed

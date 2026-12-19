@@ -82,7 +82,7 @@ awk 'BEGIN { printf ">> (1) == 3\nrule long(x Int) Int\n    x + 1 + 0 + 0 + 0 + 
 # G4.4 C10: a local assigned but never read gets one warning line; check still passes; `_`-names, read locals and params do not warn
 printf 'rule f(x Int) Int\n    totl = 5\n    totl = 6\n    _skip = 1\n    y = x + 1\n    x = 2\n    y\nend\n\nrule main(sys)\n    sys.print(Text(f(1)))\nend\n' >"$T/u.hua"
 "$HS" check "$T/u.hua" >"$T/u.txt" 2>&1; rc=$?
-[ $rc -eq 0 ] && [ "$(grep -c 'warning' "$T/u.txt")" = 1 ] && grep -qx 'u.hua: line 2: warning: `totl` is assigned but never read' "$T/u.txt" || bad "G4.4 unused local (rc $rc): $(tr '\n' '|' <"$T/u.txt")"
+[ $rc -eq 0 ] && [ "$(grep -c ': warning: ' "$T/u.txt")" = 1 ] && grep -qx 'u.hua: line 2: warning: `totl` is assigned but never read' "$T/u.txt" || bad "G4.4 unused local (rc $rc): $(tr '\n' '|' <"$T/u.txt")"
 "$HS" check "$T/p/app.hua" 2>&1 | grep -q warning && bad "G4.4 a clean file should not warn"
 # G4.5 1.3: hua search <word> [folder]: file:line rule per whole-word match, capped at 20, exit 1 when nothing matches
 mk

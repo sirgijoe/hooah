@@ -1,0 +1,4 @@
+// Group 24 (D6, audit F11): text after a rule header became the body.
+>> g24_ident(4) == 4
+rule g24_ident(x Int) Int x
+end

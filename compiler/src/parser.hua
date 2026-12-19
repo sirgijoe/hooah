@@ -1060,6 +1060,10 @@ rule _parse_pat(p Parser, line Int) PatParse
             return PatParse(p, pmod, pname, pbinds, phi, false)
         end
         p = _bump(p)
+        // group 24 (audit F24): `V()` with nothing inside is kept as `hi` "()", so the checker can refuse it for a variant that holds values
+        if pbinds.len == 0
+            phi = "()"
+        end
     end
     PatParse(p, pmod, pname, pbinds, phi, true)
 end
@@ -1191,6 +1195,35 @@ end
 >> parse("rule f(n Int) Int\n    if n > 1 end\n        return 1\n    else\n        return 2\n    end\nend\n").errors == ["line 4: `else` with no open `if`: the `end` on line 2 already closed the `if` from line 2; remove the extra `end`"]
 >> parse("rule f(n Int)\n    if n > 1\n        while n > 0\n            n -= 1\n    else\n        n = 2\n    end\nend\n").errors[0] == "line 5: `else` inside the `while` from line 3; that block needs its `end` before this line"
 >> parse("rule f(n Int) Int\n    if n > 1\n        return 1\n    else\n        return 2\n    ends\nend\n\n>> f(1) == 1\n").errors == ["line 1: expected `end` for `rule f` before line 9, where the next `>>` example starts; add `end` there"]
+// group 24 (D6, audit F11-F13): a block header, a field, a variant and a constant each end at their line; text after one on the same line is
+// an error (it used to become the first body statement, a second field or a second constant). `msg` gets the text found, in backticks.
+rule _line_end(p Parser, msg Text) Parser
+    t = _tok(p)
+    // an `end` on the header line has its own message (group 22: the `end` closed the block early)
+    if t.kind == "NL" or t.kind == "EOF" or (t.kind == "KW" and t.val == "end")
+        return p
+    end
+    tv = t.val
+    if tv == ""
+        tv = t.kind
+    end
+    _err(p, t.line, msg.replace("{found}", f"`{tv}`"))
+end
+
+// A statement in a `when` arm ends at its line, as in any block (audit F12). A statement that already ate its line break (`return` alone) is done.
+rule _arm_line_end(p Parser) Parser
+    if _tok_at(p, -1).kind == "NL"
+        return p
+    end
+    n0 = p.prog.errors.len
+    q = _line_end(p, "one statement per line; put {found} on a new line")
+    if q.prog.errors.len > n0
+        // the rest of the line is skipped: in a one-line arm it would otherwise be read as the next pattern
+        return _skip_line(q)
+    end
+    q
+end
+
 rule _parse_block(p Parser, stop_words [Text]) BlockParse
     stmts = [Int]()
     while true
@@ -1265,7 +1298,7 @@ rule _parse_stmt(p Parser) StmtParse
         if not c0.ok
             return StmtParse(c0.p, -1, false)
         end
-        p = c0.p
+        p = _line_end(c0.p, "the `if` line ends after its condition; put {found} and the rest of the body on the next line")
         conds = [c0.id]
         branches = [[Int]()]
         branches.pop()
@@ -1281,12 +1314,13 @@ rule _parse_stmt(p Parser) StmtParse
                 if not ci.ok
                     return StmtParse(ci.p, -1, false)
                 end
-                p = ci.p
+                p = _line_end(ci.p, "the `else if` line ends after its condition; put {found} and the rest of the body on the next line")
                 conds.add(ci.id)
                 bi = _parse_block(p, ["else", "end"])
                 p = bi.p
                 branches.add(bi.stmts)
             else
+                p = _line_end(p, "the `else` line ends after `else`; put {found} and the rest of the body on the next line")
                 eb = _parse_block(p, ["end"])
                 p = eb.p
                 else_body = eb.stmts
@@ -1306,7 +1340,7 @@ rule _parse_stmt(p Parser) StmtParse
         if not cond.ok
             return StmtParse(cond.p, -1, false)
         end
-        p = cond.p
+        p = _line_end(cond.p, "the `while` line ends after its condition; put {found} and the rest of the body on the next line")
         blk = _parse_block(p, ["end", "else"])
         p = blk.p
         if _tok(p).kind == "KW" and _tok(p).val == "else"
@@ -1342,7 +1376,7 @@ rule _parse_stmt(p Parser) StmtParse
         if not it.ok
             return StmtParse(it.p, -1, false)
         end
-        p = it.p
+        p = _line_end(it.p, "the `each` line ends after what it walks; put {found} and the rest of the body on the next line")
         blk = _parse_block(p, ["end", "else"])
         p = blk.p
         if _tok(p).kind == "KW" and _tok(p).val == "else"
@@ -1433,6 +1467,7 @@ rule _parse_stmt(p Parser) StmtParse
                         p = arm_st.p
                         if arm_st.ok
                             body.add(arm_st.id)
+                            p = _arm_line_end(p)
                         else
                             p = _skip_line(p)
                         end
@@ -1442,6 +1477,7 @@ rule _parse_stmt(p Parser) StmtParse
                     p = arm_st.p
                     if arm_st.ok
                         body.add(arm_st.id)
+                        p = _arm_line_end(p)
                     end
                 end
                 arms.add(ast.ArmNode(pat.mod, pat.name, pat.binds, body, at.line, pat.hi))
@@ -1486,7 +1522,7 @@ rule _parse_data(p Parser) Parser
         return _skip_line(p)
     end
     name = nt.val
-    p = _bump(p)
+    p = _line_end(_bump(p), "the `data " + name + "` line ends after the name; put {found} on the next line")
     fields = [ast.FieldDecl]()
     while true
         p = _skip_nl(p)
@@ -1508,6 +1544,7 @@ rule _parse_data(p Parser) Parser
             continue
         end
         fields.add(ast.FieldDecl(ft.val, p.prog.exprs[tp.stmts[0]].ty))
+        p = _line_end(p, "one field per line in `data " + name + "`; put {found} on the next line")
     end
     end_ln = t.line
     if _tok(p).kind == "KW" and _tok(p).val == "end"
@@ -1529,7 +1566,7 @@ rule _parse_choice(p Parser) Parser
         return _skip_line(p)
     end
     name = nt.val
-    p = _bump(p)
+    p = _line_end(_bump(p), "the `choice " + name + "` line ends after the name; put {found} on the next line")
     vars = [ast.VariantDecl]()
     while true
         p = _skip_nl(p)
@@ -1545,6 +1582,7 @@ rule _parse_choice(p Parser) Parser
         vname = vt.val
         p = _bump(p)
         fields = [ast.FieldDecl]()
+        ve0 = p.prog.errors.len
         if _tok(p).kind == "("
             p = _bump(p)
             while _tok(p).kind != ")" and _tok(p).kind != "EOF"
@@ -1569,6 +1607,8 @@ rule _parse_choice(p Parser) Parser
             end
             if _tok(p).kind == ")"
                 p = _bump(p)
+            else if p.prog.errors.len == ve0
+                p = _err(p, vt.line, f"expected `)` to close the fields of variant `{vname}`")
             end
         end
         has_msg = false
@@ -1579,6 +1619,7 @@ rule _parse_choice(p Parser) Parser
             p = _bump(p)
         end
         vars.add(ast.VariantDecl(vname, fields, has_msg, msg_line))
+        p = _line_end(p, "one variant per line in `choice " + name + "`; put {found} on the next line")
     end
     end_ln = t.line
     if _tok(p).kind == "KW" and _tok(p).val == "end"
@@ -1660,6 +1701,9 @@ rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int], is_native B
         else
             p = _err(p, t.line, "expected error type after `fails`")
         end
+    end
+    if not is_native
+        p = _line_end(p, "the `rule " + name + "` line ends after its header; put {found} and the rest of the body on the next line")
     end
     if is_native
         // `native rule name(params) Result fails NativeError`: a signature alone, no body and no `end`
@@ -2007,6 +2051,7 @@ rule parse(src Text) ast.ProgramAst
             p = ce.p
             if ce.ok
                 p.prog.consts.add(ast.ConstDecl(t.val, ce.id, t.line))
+                p = _line_end(p, "one constant per line; put {found} on the next line")
             else
                 p = _skip_line(p)
             end

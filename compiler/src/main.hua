@@ -3291,6 +3291,7 @@ rule main(sys) fails Text
     // `tls` plugin in front (the core http client takes its TLS engine from it); a program with only plain http:// urls is not.
     with_tls = false
     shown = 0
+    n_warn = 0   // group 24 (D4): warnings printed, counted in full past the 5-line cap; HUA_WARN_COUNT=1 writes it to <out.c>.warnings for `hua check`
     // F1 `--timings`: hua.sh sets HUA_TIMINGS=1 and reads `<out.c>.timings` (parse, check and codegen in ms)
     timing = sys.env("HUA_TIMINGS").or("") == "1"
     t_start = sys.clock.mono_ms()
@@ -3311,6 +3312,9 @@ rule main(sys) fails Text
         end
         each wi from shown..st.warnings.len
             sys.warn(st.warnings[wi])
+            if st.warnings[wi].starts_with("warning:")
+                n_warn += 1
+            end
         end
         shown = st.warnings.len
         if st.bundle.errors.len > 0
@@ -3330,7 +3334,9 @@ rule main(sys) fails Text
         bundle = checker.check_bundle_mode(st.bundle, mode)
         ms_check += sys.clock.mono_ms() - t_check
         if bundle.errors.len == 0 and pass_no == 1
-            each uw from _unused_warnings(bundle.modules, entry_name)
+            all_w = _all_warnings(bundle.modules, entry_name)
+            n_warn += all_w.len
+            each uw from _capped_warnings(all_w)
                 sys.warn(uw)
             end
         end
@@ -3348,6 +3354,9 @@ rule main(sys) fails Text
             break
         end
         with_tls = true
+    end
+    if sys.env("HUA_WARN_COUNT").or("") == "1"
+        sys.write(f"{out_path}.warnings", f"{n_warn}\n").or_err(f"cannot write {out_path}.warnings")?
     end
 
     t_gen = sys.clock.mono_ms()
@@ -3465,7 +3474,7 @@ end
 HUA_COMMANDS = ["help", "check", "build", "test", "run", "patch", "pin", "trust", "toolchain", "fmt", "outline", "impact", "context", "fm", "search", "deps", "slice", "rename", "status", "new", "diagnose", "version", "testlist"]
 
 // C10: one warning line per local that is assigned but never read (group 14: and per silent no-op, checker.silent_warnings), in the files of the program (not plugins), at most 5 then `(+N more warnings)`.
-rule _unused_warnings(mods [ast.LoadedModule], entry_name Text) [Text]
+rule _all_warnings(mods [ast.LoadedModule], entry_name Text) [Text]
     found = [Text]()
     each lm from mods
         if lm.origin == ""
@@ -3484,6 +3493,11 @@ rule _unused_warnings(mods [ast.LoadedModule], entry_name Text) [Text]
             end
         end
     end
+    found
+end
+
+// At most 5 warning lines, then `(+N more warnings)`.
+rule _capped_warnings(found [Text]) [Text]
     if found.len <= 5
         return found
     end

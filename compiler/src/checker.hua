@@ -5829,6 +5829,18 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                     if max_binds >= 0 and arm.pat_binds.len > max_binds
                         prog.errors.add(f"line {arm.line}: `{arm.pat_name}` has {max_binds} value(s), but the pattern names {arm.pat_binds.len}")
                     end
+                    if max_binds > 0 and arm.pat_hi == "()" and arm.pat_mod != "RANGE"
+                        pn = arm.pat_name
+                        if arm.pat_mod != ""
+                            pn = arm.pat_mod + "." + arm.pat_name
+                        end
+                        unders = [Text]()
+                        each _ from 0..max_binds
+                            unders.add("_")
+                        end
+                        und = unders.join(", ")
+                        prog.errors.add(f"line {arm.line}: `{pn}()` names none of the {max_binds} value(s) of `{pn}`; write `{pn}` (no parentheses) to match it whatever it holds, or name its values: `{pn}({und})`")
+                    end
                     each pbi from 0..arm.pat_binds.len
                         pb = arm.pat_binds[pbi]
                         if pb == "desc"

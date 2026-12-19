@@ -7,7 +7,7 @@ HS="$ROOT/hua.sh"; D=compiler/tests/silent14; T=$(mktemp -d "${TMPDIR:-/tmp}/sil
 bad() { echo "FAIL silent14: $1"; fail=1; }
 one() {  # one <file> <count> <text>: check exits 0 with exactly <count> warning lines, one of them holding <text>
   sh "$HS" check "$1" >"$T/o" 2>&1; rc=$?
-  [ $rc -eq 0 ] && [ "$(grep -c 'warning' "$T/o")" = "$2" ] && grep -Fq -- "$3" "$T/o" || bad "$1 (rc $rc, want $2 warning(s) with $3): $(tr '\n' '|' <"$T/o" | head -c 300)"
+  [ $rc -eq 0 ] && [ "$(grep -c ': warning: ' "$T/o")" = "$2" ] && grep -Fq -- "$3" "$T/o" || bad "$1 (rc $rc, want $2 warning(s) with $3): $(tr '\n' '|' <"$T/o" | head -c 300)"
 }
 one "$D/noop.hua" 1 '`xs.sorted` returns a new list and discards it here; write `xs = xs.sorted`'
 one "$D/noop_more.hua" 5 '`n + 1` is computed and discarded here'

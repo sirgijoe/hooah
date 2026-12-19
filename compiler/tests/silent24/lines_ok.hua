@@ -1,0 +1,45 @@
+// Group 24 (D6): the usual forms still check quietly: comments after headers, one-line arms, `return` alone in an arm, constants, fields, variants.
+LIMIT = 10   // a comment after a constant
+data Box   // a comment after a header
+    w Int   // a comment after a field
+    h Int
+end
+
+choice Shape
+    Dot   // a comment after a variant
+    Line(len Int)
+end
+
+>> g24_size(Line(4)) == 4
+>> g24_size(Dot) == 0
+>> g24_clip(50) == 10
+>> g24_walk([1, 2, 3]) == 6
+rule g24_size(s Shape) Int   // a comment after a rule header
+    when s
+        Dot => return 0
+        Line(n) =>
+            return n
+    end
+end
+
+rule g24_clip(n Int) Int
+    if n > LIMIT   // over the limit
+        return LIMIT
+    else if n < 0   // below zero
+        return 0
+    else   // the rest
+        return n
+    end
+end
+
+rule g24_walk(xs [Int]) Int
+    s = 0
+    i = 0
+    while i < 1   // just one time
+        i += 1
+    end
+    each x from xs   // all of them
+        s += x
+    end
+    s + Box(1, 2).w - 1
+end

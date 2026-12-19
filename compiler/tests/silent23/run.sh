@@ -17,7 +17,7 @@ quiet() {  # quiet <file>: check passes with no warning, and its examples pass
 warns() {  # warns <file> <count> <text>...: check exit 0 with exactly <count> warnings holding each <text>; the examples still pass
   f=$1; n=$2; shift 2
   sh "$HS" check "$D/$f" >"$T/o" 2>&1; rc=$?
-  [ $rc -eq 0 ] && [ "$(grep -c 'warning' "$T/o")" = "$n" ] || { bad "$f (rc $rc, want $n warnings): $(tr '\n' '|' <"$T/o" | head -c 500)"; return; }
+  [ $rc -eq 0 ] && [ "$(grep -c ': warning: ' "$T/o")" = "$n" ] || { bad "$f (rc $rc, want $n warnings): $(tr '\n' '|' <"$T/o" | head -c 500)"; return; }
   for w in "$@"; do grep -Fq -- "$w" "$T/o" || bad "$f lacks: $w"; done
   sh "$HS" test "$D/$f" >"$T/o" 2>&1 || bad "$f test: $(tr '\n' '|' <"$T/o" | head -c 300)"
 }

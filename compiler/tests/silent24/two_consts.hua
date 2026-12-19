@@ -1,0 +1,7 @@
+// Group 24 (D6, audit F13): two constants on one line.
+LIMIT = 1 MAX = 2
+
+>> LIMIT + MAX == 3
+rule main(sys)
+    sys.print(LIMIT)
+end

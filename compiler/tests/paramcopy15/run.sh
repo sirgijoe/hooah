@@ -8,7 +8,7 @@ HS="$ROOT/hua.sh"; D=compiler/tests/paramcopy15; T=$(mktemp -d "${TMPDIR:-/tmp}/
 bad() { echo "FAIL paramcopy15: $1"; fail=1; }
 one() {  # one <file> <count> <text>: check exits 0 with exactly <count> warning lines, one of them holding <text>
   sh "$HS" check "$1" >"$T/o" 2>&1; rc=$?
-  [ $rc -eq 0 ] && [ "$(grep -c 'warning' "$T/o")" = "$2" ] && grep -Fq -- "$3" "$T/o" || bad "$1 (rc $rc, want $2 warning(s) with $3): $(tr '\n' '|' <"$T/o" | head -c 400)"
+  [ $rc -eq 0 ] && [ "$(grep -c ': warning: ' "$T/o")" = "$2" ] && grep -Fq -- "$3" "$T/o" || bad "$1 (rc $rc, want $2 warning(s) with $3): $(tr '\n' '|' <"$T/o" | head -c 400)"
 }
 # P1
 one "$D/plan.hua" 1 'plan.hua: line 7: warning: `plan` is a copy here, the caller'"'"'s map is unchanged and `plan` is not read again; make the change on `updated`, the value this rule returns'

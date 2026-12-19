@@ -22,7 +22,7 @@ usage2 "L1 test a b" 'is an extra argument' test "$T/ok.hua" "$T/bad.hua"
 usage2 "L1 build a b" 'is an extra argument' build "$T/ok.hua" "$T/bad.hua"
 usage2 "L1 check a -- b" 'is an extra argument' check "$T/ok.hua" -- "$T/bad.hua"
 # L2 unknown flags (misspelt, another command's, Python front-end ones)
-usage2 "L2 check --strict" 'hua check: unknown flag `--strict`' check "$T/ok.hua" --strict --json
+usage2 "L2 check --strict --json" 'hua check: unknown flag `--json`' check "$T/ok.hua" --strict --json   # group 24: `--strict` is a check flag now (D4)
 usage2 "L2 test --fuz" 'hua test: unknown flag `--fuz`' test "$T/ok.hua" --fuz
 usage2 "L2 check -o" 'hua check: unknown flag `-o`' check "$T/ok.hua" -o "$T/zzz"
 usage2 "L2 build --o" 'hua build: unknown flag `--o`' build "$T/ok.hua" --o "$T/zzz"

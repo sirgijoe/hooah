@@ -1,0 +1,8 @@
+// Group 24 (D6, audit F11): text after what an `each` walks.
+>> g24_total([1, 2]) == 3
+rule g24_total(xs [Int]) Int
+    s = 0
+    each x from xs s += x
+    end
+    s
+end

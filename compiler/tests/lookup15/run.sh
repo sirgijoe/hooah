@@ -32,7 +32,7 @@ done
 [ $rc -eq 1 ] && grep -Fq 'unknown topic `nosuch`; valid topics: ' "$T/u" || bad "L3 nosuch (rc $rc): $(head -c 200 "$T/u")"
 # W1 a `when` with value arms inside an `if`, not the rule's result: one warning per `when`, check still exits 0, no per-arm noise
 sh "$HS" check "$D/whenif.hua" >"$T/o" 2>&1; rc=$?
-[ $rc -eq 0 ] && [ "$(grep -c 'warning' "$T/o")" = 2 ] && grep -Fq 'whenif.hua: line 5: warning: the `when` arms are values and are discarded here' "$T/o" && grep -Fq 'line 16: warning: the `when` arms are values' "$T/o" && grep -Fq 'add `return` to each arm, or make the `when` the last expression' "$T/o" || bad "W1 whenif.hua (rc $rc): $(tr '\n' '|' <"$T/o" | head -c 400)"
+[ $rc -eq 0 ] && [ "$(grep -c ': warning: ' "$T/o")" = 2 ] && grep -Fq 'whenif.hua: line 5: warning: the `when` arms are values and are discarded here' "$T/o" && grep -Fq 'line 16: warning: the `when` arms are values' "$T/o" && grep -Fq 'add `return` to each arm, or make the `when` the last expression' "$T/o" || bad "W1 whenif.hua (rc $rc): $(tr '\n' '|' <"$T/o" | head -c 400)"
 # W2 the right patterns stay silent: `when` as the result, arms that return, an `if`/`else` result, arms that change a local or print
 sh "$HS" check "$D/whenif_ok.hua" >"$T/o" 2>&1; rc=$?
 [ $rc -eq 0 ] && ! grep -q 'warning' "$T/o" || bad "W2 whenif_ok.hua warned (rc $rc): $(tr '\n' '|' <"$T/o" | head -c 300)"

@@ -1,0 +1,9 @@
+// Group 24 (D6, audit F13): two fields on one line.
+data Person
+    name Text age Int
+end
+
+>> Person("a", 3).age == 3
+rule main(sys)
+    sys.print(Person("a", 3).name)
+end

@@ -22,7 +22,7 @@ try {
     Hua test $ok $badf; Usage2 "L1 test a b" "is an extra argument"
     Hua build $ok $badf; Usage2 "L1 build a b" "is an extra argument"
     Hua check $ok "--" $badf; Usage2 "L1 check a -- b" "is an extra argument"
-    Hua check $ok --strict; Usage2 "L2 check --strict" 'hua check: unknown flag `--strict`'
+    Hua check $ok --strict --zzz; Usage2 "L2 check --strict --zzz" 'hua check: unknown flag `--zzz`'   # group 24: `--strict` is a check flag now (D4); `--json` would go to the Astra front end here
     Hua test $ok --fuz; Usage2 "L2 test --fuz" 'hua test: unknown flag `--fuz`'
     Hua check $ok -o (Join-Path $T "zzz"); Usage2 "L2 check -o" 'hua check: unknown flag `-o`'
     Hua build $ok --o (Join-Path $T "zzz"); Usage2 "L2 build --o" 'hua build: unknown flag `--o`'

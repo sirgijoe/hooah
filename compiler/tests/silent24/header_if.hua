@@ -1,0 +1,7 @@
+// Group 24 (D6, audit F11): text after an `if` condition became the first body statement.
+>> g24_cap(50) == 10
+rule g24_cap(n Int) Int
+    if n > 10 return 10
+    end
+    n
+end

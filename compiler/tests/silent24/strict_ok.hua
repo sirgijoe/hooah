@@ -1,0 +1,5 @@
+// Group 24 (D4): no warning, so `hua check --strict` passes and says "checked cleanly".
+>> g24_twice(4) == 8
+rule g24_twice(n Int) Int
+    n * 2
+end

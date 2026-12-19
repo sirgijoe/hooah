@@ -255,7 +255,7 @@ end
 <!-- chunk: commands -->
 <!-- brief: - `hua help` (also `hua --help`, `hua fm --tools`) lists every command with its flags, one line each. -->
 - `hua help` / `hua --help` / `hua fm --tools`: this list. Exit codes: 0 ok, 1 failed or refused, 2 usage, 3 ambiguous, unknown or incomplete.
-- `hua check <file> [--timings]`: type-check the program and its `>>` examples.
+- `hua check <file> [--timings] [--strict]`: type-check the program and its `>>` examples; with warnings it says `checked, with N warnings` (still exit 0), and `--strict` makes any warning exit 1.
 - `hua test <file|folder> [--recursive] [-v] [--timings] [--fuzz] [--allow-slow]`: run the `>>` examples (a folder: every .hua file in it; `--recursive` (`-r`) also its subfolders). `hua testlist <folder> [--recursive]`: the files `hua test <folder>` would run, one per line.
 - `hua run <file> [-v] [-- args]`: build and run (exits with the program's code). `hua build <file> [-o out]`: build a program.
 - `hua fm [file] [--brief] [--topic a,b] [--with-core] [--list] [--tools] [--for "words"]`: the manual; `--list` names the topics.

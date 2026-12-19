@@ -25,7 +25,7 @@ quiet result_tail_ok.hua
 sh "$HS" test "$D/result_tail_ok.hua" >"$T/o" 2>&1 || bad "S2 result_tail_ok test: $(tr '\n' '|' <"$T/o" | head -c 300)"
 # S3 bare values (NEW-2 warnings): exactly 5 warnings, check still exit 0; the arm placeholder, capability calls and results stay quiet
 sh "$HS" check "$D/bare_values.hua" >"$T/o" 2>&1; rc=$?
-[ $rc -eq 0 ] && [ "$(grep -c 'warning' "$T/o")" = 5 ] && grep -Fq 'line 19: warning: this value on its own line does nothing' "$T/o" \
+[ $rc -eq 0 ] && [ "$(grep -c ': warning: ' "$T/o")" = 5 ] && grep -Fq 'line 19: warning: this value on its own line does nothing' "$T/o" \
   && grep -Fq 'line 21: warning: `P(..)` builds a value and discards it here' "$T/o" && grep -Fq 'line 22: warning: `Box(..)` builds a value' "$T/o" \
   && grep -Fq 'line 23: warning: `n` alone on a line does nothing' "$T/o" && grep -Fq 'line 24: warning: the result of `total(..)` is discarded here' "$T/o" \
   || bad "S3 bare_values (rc $rc): $(tr '\n' '|' <"$T/o" | head -c 600)"
