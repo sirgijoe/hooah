@@ -44,7 +44,7 @@ rule main(sys)
     last = xs.pop()
     m = {"a": 1, "b": 2}
     m.remove("a")
-    dbl(2)
+    _ = dbl(2)
     note(sys.out, "hi")
     show(sys.out, xs)
     sys.print(f"{xs} {m.len} {last}")

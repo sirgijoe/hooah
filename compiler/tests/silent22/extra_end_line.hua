@@ -1,0 +1,10 @@
+// Group 22: an extra `end` on its own line inside an `if` branch.
+>> clamp(50) == 10
+rule clamp(n Int) Int
+    if n > 10
+        return 10
+    end
+    else
+        return n
+    end
+end

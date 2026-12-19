@@ -1,0 +1,5 @@
+// Group 22: `.warn(..)` / `.print(..)` on an Int is an error like any other unknown method (`true.exit(2)`).
+rule main(sys)
+    n = 5
+    n.warn("b")
+end

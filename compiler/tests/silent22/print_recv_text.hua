@@ -1,0 +1,4 @@
+// Group 22: `.print(..)` on a Text printed the argument and ignored the receiver (probe NEW-1).
+rule main(sys)
+    "".print("a")
+end

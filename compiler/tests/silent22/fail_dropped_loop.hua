@@ -1,0 +1,10 @@
+// Group 22: the same inside a loop: the `Pass(..)` is dropped, the loop goes on.
+>> first_big([1, 9]) == Pass(9)
+rule first_big(xs [Int]) Int fails Text
+    each x from xs
+        if x > 5
+            Pass(x)
+        end
+    end
+    Fail("none")
+end

@@ -51,6 +51,8 @@ rule _scan_escape(c Text) Text
 end
 
 >> lex("rule add(a Int) Int\n    a + 1\nend").errors.len == 0
+>> lex("rule f()\n    g(1,\nend\n").tokens.map(_tok_kind).count("NL") == 3
+>> lex("rule f()\n    g(1,\n      endX,\n      2)\nend\n").tokens.map(_tok_kind).count("NL") == 3
 rule lex(src Text) LexResult
     tokens = [Token]()
     errors = [Text]()
@@ -68,6 +70,22 @@ rule lex(src Text) LexResult
             continue
         end
         if c == "\n"
+            if depth > 0
+                // group 22: an open `(` `[` `{` never spans a line that starts with `end`, `else`, `rule`, `data` or `choice` (reserved words);
+                // close it here so one unclosed bracket gives one error, not a run of "one statement per line" to the end of the file
+                la_j = idx + 1
+                while la_j < n and (chars[la_j] == " " or chars[la_j] == "\t" or chars[la_j] == "\r")
+                    la_j += 1
+                end
+                la_w = ""
+                while la_j < n and la_w.len < 8 and "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789".contains(chars[la_j])
+                    la_w = la_w + chars[la_j]
+                    la_j += 1
+                end
+                if la_w in ["end", "else", "rule", "data", "choice"]
+                    depth = 0
+                end
+            end
             if depth == 0
                 tokens.add(Token("NL", "\n", line, col))
             end
@@ -403,4 +421,8 @@ rule lex(src Text) LexResult
         end
     end
     LexResult(tokens, errors)
+end
+
+rule _tok_kind(t Token) Text
+    t.kind
 end

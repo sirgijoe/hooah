@@ -1,0 +1,10 @@
+// Group 22: a `Hold(..)` alone on a line in a rule that returns `T?` is dropped the same way.
+>> find([3, 4], 4) == Hold(1)
+rule find(xs [Int], want Int) Int?
+    each i from 0..xs.len
+        if xs[i] == want
+            Hold(i)
+        end
+    end
+    Absent
+end

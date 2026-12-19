@@ -1,0 +1,11 @@
+// Group 22: a `while` inside an `if` lost its `end`, so the `else` landed inside the `while`.
+rule count(n Int) Int
+    k = 0
+    if n > 0
+        while k < n
+            k += 1
+    else
+        k = 0
+    end
+    k
+end

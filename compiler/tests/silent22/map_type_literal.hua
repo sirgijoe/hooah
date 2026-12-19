@@ -1,0 +1,5 @@
+// Group 22: the same for a map key.
+rule main(sys)
+    m = {"": Int}()
+    sys.print(m.len)
+end

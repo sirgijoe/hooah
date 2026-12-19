@@ -1,0 +1,8 @@
+// Group 22 (probe NEW-2): a `Fail(..)` alone on a line in a `fails` rule was dropped and the rule went on to `Pass(n)`.
+>> f(0 - 1) == Fail("negative")
+rule f(n Int) Int fails Text
+    if n < 0
+        Fail("negative")
+    end
+    Pass(n)
+end

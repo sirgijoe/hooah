@@ -3994,6 +3994,18 @@ rule _ren_field_plan(pm impact.Project, root Text, file Text, tyn Text, fld Text
     Pass(plan)
 end
 
+// Group 22: `hua rename` listed every changed file on one line (about 54 KB at 5,000 files); the first five, then `+N more`.
+>> _few_files(["a.hua", "b.hua"]) == "a.hua, b.hua"
+>> _few_files(["a", "b", "c", "d", "e", "f", "g"]) == "a, b, c, d, e, +2 more"
+rule _few_files(names [Text]) Text
+    if names.len <= 5
+        return names.join(", ")
+    end
+    sep = ", "
+    shown = names[0..5]
+    f"{shown.join(sep)}, +{names.len - 5} more"
+end
+
 rule _rename(args [Text], files fs.Files, rnd rand.Source, cwd Text, app_dir Text, env_root Text?, out io.Out) Int fails Text
     if args.len != 4 or not args[1].ends_with(".hua")
         return Fail("usage: hua rename <file.hua> <old> <new>  (old may be Type.field)")
@@ -4043,7 +4055,7 @@ rule _rename(args [Text], files fs.Files, rnd rand.Source, cwd Text, app_dir Tex
     if plan.changed.len == 1
         nf = "file"
     end
-    out.print(f"renamed {old} -> {new}: {plan.nsites} lines in {plan.changed.len} {nf} ({plan.changed.join(", ")})")
+    out.print(f"renamed {old} -> {new}: {plan.nsites} lines in {plan.changed.len} {nf} ({_few_files(plan.changed)})")
     each nt from plan.notes
         out.print(nt)
     end

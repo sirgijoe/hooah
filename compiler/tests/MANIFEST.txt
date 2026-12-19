@@ -1700,3 +1700,24 @@ pass	compiler/tests/silent_probe_seeds/s13_nested.hua	5 examples: 5 passed, 0 fa
 pass	compiler/tests/silent_probe_seeds/s14_json.hua	3 examples: 3 passed, 0 failed
 pass	compiler/tests/silent_probe_seeds/s15_caps.hua	2 examples: 2 passed, 0 failed
 pass	compiler/tests/silent_probe_seeds/s16_alias.hua	4 examples: 4 passed, 0 failed
+# Group 22 silent ignores (Dec 2026, docs/SILENT-PROBE-RESULTS.md NEW-1..3 and class D): `.print`/`.warn` on a value is an error; `Pass`/`Fail`/`Hold` alone on a line that is not the rule's result is an error naming `return`; a bare name, record/variant, pure rule result or a lone number in an `if` branch of a value rule warns; type brackets must hold a type; an extra or lost `end` is one error at the right line; `hua rename` caps its file list (compiler/tests/silent22/run.sh, run.ps1 UNTESTED-WIN)
+reject	compiler/tests/silent22/print_recv_text.hua	`Text` has no method `.print(..)`; write `sys.print(x)`
+reject	compiler/tests/silent22/print_recv_int.hua	`Int` has no method `.warn(..)`; write `sys.warn(x)`
+probe	compiler/tests/silent22/print_ok.hua	checked cleanly
+reject	compiler/tests/silent22/fail_dropped.hua	`Fail(..)` alone on this line is dropped and the rule goes on; write `return Fail(..)`
+reject	compiler/tests/silent22/fail_dropped_loop.hua	`Pass(..)` alone on this line is dropped
+reject	compiler/tests/silent22/hold_dropped.hua	`Hold(..)` alone on this line is dropped
+pass	compiler/tests/silent22/result_tail_ok.hua	6 examples: 6 passed, 0 failed
+pass	compiler/tests/silent22/bare_values.hua	warning: the result of `total(..)` is discarded here
+pass	compiler/tests/silent22/bare_values_ok.hua	1 examples: 1 passed, 0 failed
+reject	compiler/tests/silent22/list_type_literal.hua	need a type, not a value
+reject	compiler/tests/silent22/map_type_literal.hua	need a type, not a value
+reject	compiler/tests/silent22/list_type_module.hua	`zzz` in this type is not a module this file uses
+pass	compiler/tests/silent22/list_type_ok.hua	1 examples: 1 passed, 0 failed
+reject	compiler/tests/silent22/extra_end_header.hua	the `end` on line 4 already closed the `if` from line 4
+reject	compiler/tests/silent22/extra_end_line.hua	the `end` on line 6 already closed the `if` from line 4
+reject	compiler/tests/silent22/while_lost_end.hua	`else` inside the `while` from line 5
+reject	compiler/tests/silent22/lost_end_example.hua	where the next `>>` example starts
+reject	compiler/tests/silent22/extra_end_rule.hua	`rule clamp` (line 4) was closed by the `end` on line 8; an extra `end` between them closed it early
+reject	compiler/tests/silent22/unfinished_value.hua	line 5: the value on this line is not finished
+pass	compiler/tests/silent22/bracket_lines_ok.hua	1 examples: 1 passed, 0 failed

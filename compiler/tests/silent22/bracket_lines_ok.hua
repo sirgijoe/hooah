@@ -1,0 +1,20 @@
+// Group 22: the lexer closes an open bracket at a line that starts with `end`, `else`, `rule`, `data` or `choice`; a continued
+// line that starts with a longer name (`endPos`, `else_n`, `rules`, `data_x`, `choices`) stays inside the bracket.
+>> pick(1, 2, 3, 4, 5) == 15
+rule pick(endPos Int, else_n Int, rules Int, data_x Int, choices Int) Int
+    total = add5(
+        endPos,
+        else_n,
+        rules,
+        data_x,
+        choices)
+    xs = [
+        endPos,
+        rules
+    ]
+    total + xs.len - 2
+end
+
+rule add5(a Int, b Int, c Int, d Int, e Int) Int
+    a + b + c + d + e
+end

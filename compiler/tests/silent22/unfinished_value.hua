@@ -1,0 +1,10 @@
+// Group 22 (probe: 37 rows): a call left open ran into the `end` below and said "`end` is a reserved word, rename it" on the
+// `end` line, then "expected `end`" for the rule; now one error on the line of the unfinished value.
+>> twice(2) == 4
+rule twice(n Int) Int
+    add(n,
+end
+
+rule add(a Int, b Int) Int
+    a + b
+end

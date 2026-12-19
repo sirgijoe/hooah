@@ -1,0 +1,15 @@
+// Group 22: type brackets that stay accepted: std module types, nested lists and maps, options, local records.
+use json
+
+data Row
+    n Int
+end
+
+>> sizes() == 0
+rule sizes() Int
+    a = [json.Value]()
+    b = {Text: [Int?]}()
+    c = [[Row]]()
+    d = {Int: Row}()
+    a.len + b.len + c.len + d.len
+end

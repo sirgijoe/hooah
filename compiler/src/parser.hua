@@ -862,6 +862,20 @@ rule _parse_primary(p Parser) ExprParse
         p = _err(p, t.line, "`if` is a statement in Hooah, not a value; assign inside each branch instead (`if c` / `y = 1` / `else` / `y = 2` / `end`)")
     else if t.kind == "NL" and p.pos > 0 and (p.tokens[p.pos - 1].kind == "OP" or (p.tokens[p.pos - 1].kind == "KW" and p.tokens[p.pos - 1].val in ["and", "or", "div", "not", "in"]))
         p = _err(p, t.line, f"the line ends after `{p.tokens[p.pos - 1].val}`; the expression needs a right side")
+    else if t.kind == "NL" and p.pos > 0 and p.tokens[p.pos - 1].kind in [",", "(", "[", "{"]
+        // group 22: the lexer closes a bracket left open before a line that starts with `end`, `else` or a declaration
+        p = _err(p, t.line, "the value on this line is not finished; close its `(` or `[`, or write the value")
+    else if t.kind == "KW" and t.val in ["end", "else"]
+        // group 22: a value cut short (an open `(` or `[`, `=>` with no value) ran into the next block word; name the line it is on
+        k = p.pos - 1
+        while k > 0 and p.tokens[k].kind == "NL"
+            k -= 1
+        end
+        pl = t.line
+        if k >= 0 and k < p.tokens.len
+            pl = p.tokens[k].line
+        end
+        p = _err(p, pl, f"the value on this line is not finished before `{t.val}`; close its `(` or `[`, or write the value")
     else if t.kind == "KW"
         p = _err(p, t.line, f"unexpected `{t.val}`: `{t.val}` is a reserved word in Hooah; if it is meant as a variable name, rename it (for example `{t.val}_val`)")
     else
@@ -1076,9 +1090,107 @@ rule _missing_end_hint(p Parser) Text
     if _is_decl_start(nt)
         return f" before line {nt.line}, where the next `{nt.val}` starts; add `end` there"
     end
+    if nt.kind == "TEST"
+        return f" before line {nt.line}, where the next `>>` example starts; add `end` there"
+    end
     ""
 end
 
+// Group 22: a line at the top level after a rule, when the lines up to the next declaration hold one more `end` than they open:
+// an extra `end` inside the rule closed it early. Then `_skip_stray` skips those lines so the rest gives no error per line.
+rule _stray_stop(t lexer.Token) Bool
+    t.kind == "EOF" or t.kind == "TEST" or _is_decl_start(t) or (t.kind == "KW" and t.val == "use") or (t.kind == "IDENT" and t.val == "native")
+end
+
+rule _stray_extra_end(p Parser) Bool
+    depth = 0
+    k = p.pos
+    prev_else = false
+    line_start = true
+    while k < p.tokens.len
+        tk = p.tokens[k]
+        if line_start and k > p.pos and _stray_stop(tk)
+            break
+        end
+        if tk.kind == "KW" and tk.val in ["if", "while", "each", "when"] and not (tk.val == "if" and prev_else)
+            depth += 1
+        else if tk.kind == "KW" and tk.val == "end"
+            depth -= 1
+        end
+        prev_else = tk.kind == "KW" and tk.val == "else"
+        line_start = tk.kind == "NL"
+        k += 1
+    end
+    depth < 0
+end
+
+rule _skip_stray(p Parser) Parser
+    p = _skip_line(p)
+    while not _stray_stop(_tok(p))
+        p = _skip_line(p)
+    end
+    p
+end
+
+>> parse("rule f(n Int) Int\n    if n > 1\n        return 1\n    end\n    end\n    n\nend\n\nrule g() Int\n    2\nend\n").errors == ["line 6: unexpected `n` outside any rule: `rule f` (line 1) was closed by the `end` on line 5; an extra `end` between them closed it early"]
+>> parse("rule f() Int\n    1\nend\nsys.print(1)\n").errors == ["line 4: unexpected top-level `sys`"]
+>> parse("rule f() Int\n    g(1,\nend\n").errors == ["line 2: the value on this line is not finished; close its `(` or `[`, or write the value"]
+>> parse("rule main(sys)\n    each i in 0..2\n        sys.print(i)\n    end\nend\n").errors[1] == "line 5: unexpected top-level `end`"
+
+// Group 22: an `else` that no open `if` takes (an extra `end` above closed the `if`, or a `while`/`each`/`when` inside the `if` lost
+// its `end`). Scans the current declaration's block keywords to say which; was "unexpected `else`: reserved word, rename it".
+rule _stray_else_msg(p Parser) Text
+    start = p.pos - 1
+    while start > 0 and not (p.tokens[start].kind == "KW" and p.tokens[start].val in ["rule", "data", "choice"])
+        start -= 1
+    end
+    kinds = [Text]()
+    lines = [Int]()
+    closed_if = 0
+    closed_end = 0
+    prev_else = false
+    each k from start..p.pos
+        tk = p.tokens[k]
+        if tk.kind == "KW" and tk.val in ["rule", "if", "while", "each", "when"]
+            if not (tk.val == "if" and prev_else)
+                kinds.add(tk.val)
+                lines.add(tk.line)
+            end
+        else if tk.kind == "KW" and tk.val == "end" and kinds.len > 0
+            kk = kinds.pop().or("")
+            ll = lines.pop().or(0)
+            if kk == "if"
+                closed_if = ll
+                closed_end = tk.line
+            end
+        end
+        prev_else = tk.kind == "KW" and tk.val == "else"
+    end
+    if kinds.len > 0 and kinds[kinds.len - 1] in ["while", "each", "when"]
+        return f"`else` inside the `{kinds[kinds.len - 1]}` from line {lines[lines.len - 1]}; that block needs its `end` before this line"
+    end
+    if closed_end > 0
+        return f"`else` with no open `if`: the `end` on line {closed_end} already closed the `if` from line {closed_if}; remove the extra `end`"
+    end
+    "`else` with no open `if`; start the block with `if <condition>`"
+end
+
+// Skips a stray `else` / `else if` chain through its `end`, so one extra `end` gives one error, not one per `else`.
+rule _skip_orphan_else(p Parser) Parser
+    while _tok(p).kind == "KW" and _tok(p).val == "else"
+        p = _skip_line(p)
+        b = _parse_block(p, ["else", "end"])
+        p = b.p
+    end
+    if _tok(p).kind == "KW" and _tok(p).val == "end"
+        p = _bump(p)
+    end
+    p
+end
+
+>> parse("rule f(n Int) Int\n    if n > 1 end\n        return 1\n    else\n        return 2\n    end\nend\n").errors == ["line 4: `else` with no open `if`: the `end` on line 2 already closed the `if` from line 2; remove the extra `end`"]
+>> parse("rule f(n Int)\n    if n > 1\n        while n > 0\n            n -= 1\n    else\n        n = 2\n    end\nend\n").errors[0] == "line 5: `else` inside the `while` from line 3; that block needs its `end` before this line"
+>> parse("rule f(n Int) Int\n    if n > 1\n        return 1\n    else\n        return 2\n    ends\nend\n\n>> f(1) == 1\n").errors == ["line 1: expected `end` for `rule f` before line 9, where the next `>>` example starts; add `end` there"]
 rule _parse_block(p Parser, stop_words [Text]) BlockParse
     stmts = [Int]()
     while true
@@ -1091,6 +1203,10 @@ rule _parse_block(p Parser, stop_words [Text]) BlockParse
             break
         end
         if _is_decl_start(t)
+            break
+        end
+        // group 22: a `>>` example never starts a statement; a block that reaches one lost its `end`
+        if t.kind == "TEST"
             break
         end
         sp = _parse_stmt(p)
@@ -1108,7 +1224,10 @@ rule _parse_block(p Parser, stop_words [Text]) BlockParse
             end
         else
             // Non-cascading recovery: skip only the offending line
-            p = _skip_line(p)
+            // (not when the failed statement stopped at a `>>` example or the next declaration, or at an `end`/`else` of a later line: that line is not the offending one)
+            if not ((_tok(p).kind == "TEST" or _is_decl_start(_tok(p)) or (_tok(p).kind == "KW" and _tok(p).val in ["end", "else"])) and _tok(p).line != t.line)
+                p = _skip_line(p)
+            end
         end
     end
     BlockParse(p, stmts)
@@ -1116,6 +1235,11 @@ end
 
 rule _parse_stmt(p Parser) StmtParse
     t = _tok(p)
+    if t.kind == "KW" and t.val == "else"
+        p = _err(p, t.line, _stray_else_msg(p))
+        p = _skip_orphan_else(p)
+        return StmtParse(p, -1, false)
+    end
     if t.kind == "KW" and t.val == "return"
         p = _bump(p)
         if _tok(p).kind == "NL" or _tok(p).kind == "EOF"
@@ -1170,7 +1294,7 @@ rule _parse_stmt(p Parser) StmtParse
             end
         end
         if _tok(p).kind != "KW" or _tok(p).val != "end"
-            p = _err(p, t.line, "expected `end` to close `if`")
+            p = _err(p, t.line, f"expected `end` to close `if`{_missing_end_hint(p)}")
             return StmtParse(p, -1, false)
         end
         p = _bump(p)
@@ -1183,10 +1307,15 @@ rule _parse_stmt(p Parser) StmtParse
             return StmtParse(cond.p, -1, false)
         end
         p = cond.p
-        blk = _parse_block(p, ["end"])
+        blk = _parse_block(p, ["end", "else"])
         p = blk.p
+        if _tok(p).kind == "KW" and _tok(p).val == "else"
+            // group 22: the loop lost its `end` before the `else` of an enclosing `if`; close it here so the `if` goes on
+            p = _err(p, _tok(p).line, f"`else` inside the `while` from line {t.line}; that block needs its `end` before this line")
+            return _add_stmt(p, ast.SWhile(cond.id, blk.stmts), t.line)
+        end
         if _tok(p).kind != "KW" or _tok(p).val != "end"
-            p = _err(p, t.line, "expected `end` to close `while`")
+            p = _err(p, t.line, f"expected `end` to close `while`{_missing_end_hint(p)}")
             return StmtParse(p, -1, false)
         end
         p = _bump(p)
@@ -1214,10 +1343,14 @@ rule _parse_stmt(p Parser) StmtParse
             return StmtParse(it.p, -1, false)
         end
         p = it.p
-        blk = _parse_block(p, ["end"])
+        blk = _parse_block(p, ["end", "else"])
         p = blk.p
+        if _tok(p).kind == "KW" and _tok(p).val == "else"
+            p = _err(p, _tok(p).line, f"`else` inside the `each` from line {t.line}; that block needs its `end` before this line")
+            return _add_stmt(p, ast.SEach(vt.val, it.id, blk.stmts), t.line)
+        end
         if _tok(p).kind != "KW" or _tok(p).val != "end"
-            p = _err(p, t.line, "expected `end` to close `each`")
+            p = _err(p, t.line, f"expected `end` to close `each`{_missing_end_hint(p)}")
             return StmtParse(p, -1, false)
         end
         p = _bump(p)
@@ -1315,7 +1448,7 @@ rule _parse_stmt(p Parser) StmtParse
             end
         end
         if _tok(p).kind != "KW" or _tok(p).val != "end"
-            p = _err(p, t.line, "expected `end` to close `when`")
+            p = _err(p, t.line, f"expected `end` to close `when`{_missing_end_hint(p)}")
             return StmtParse(p, -1, false)
         end
         p = _bump(p)
@@ -1709,6 +1842,11 @@ rule parse(src Text) ast.ProgramAst
     pending_tests = [Int]()
     pending_lines = [Int]()
     seen_item = false
+    // group 22: the rule just parsed (name, first line, line of its `end`), for a stray line after an extra `end` closed it early (only a rule
+    // that parsed with no error: after an error inside it, a stray `end` is that error's echo, not an extra `end`)
+    last_rule = ""
+    last_rule_ln = 0
+    last_end_ln = 0
     while true
         p = _skip_nl(p)
         t = _tok(p)
@@ -1807,11 +1945,13 @@ rule parse(src Text) ast.ProgramAst
         end
         if t.kind == "KW" and t.val == "data"
             seen_item = true
+            last_rule = ""
             p = _parse_data(p)
             continue
         end
         if t.kind == "KW" and t.val == "choice"
             seen_item = true
+            last_rule = ""
             p = _parse_choice(p)
             continue
         end
@@ -1831,7 +1971,17 @@ rule parse(src Text) ast.ProgramAst
         end
         if t.kind == "KW" and t.val == "rule"
             seen_item = true
+            n_err_before = p.prog.errors.len
             p = _parse_rule(p, pending_tests, pending_lines, false)
+            if p.prog.rules.len > 0
+                last_decl = p.prog.rules[p.prog.rules.len - 1]
+                last_rule = last_decl.name
+                last_rule_ln = last_decl.line
+                last_end_ln = last_decl.end_line
+            end
+            if p.prog.errors.len > n_err_before
+                last_rule = ""
+            end
             pending_tests = [Int]()
             pending_lines = [Int]()
             continue
@@ -1854,6 +2004,10 @@ rule parse(src Text) ast.ProgramAst
         else if t.val in ["let", "var", "const"]
             p = _err(p, t.line, f"`{t.val}` is not Hooah; declare with `name = value`")
             p = _skip_line(p)
+        else if last_rule != "" and last_end_ln > last_rule_ln and _stray_extra_end(p)
+            p = _err(p, t.line, f"unexpected `{t.val}` outside any rule: `rule {last_rule}` (line {last_rule_ln}) was closed by the `end` on line {last_end_ln}; an extra `end` between them closed it early")
+            p = _skip_stray(p)
+            last_rule = ""
         else
             p = _err(p, t.line, f"unexpected top-level `{t.val}`")
             p = _skip_line(p)

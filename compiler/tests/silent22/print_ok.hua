@@ -1,0 +1,11 @@
+// Group 22: the receivers that print stay accepted: `sys`, `sys.out` and an `io.Out` parameter.
+rule note(out io.Out, msg Text)
+    out.print(msg)
+    out.warn(msg)
+end
+
+rule main(sys)
+    sys.print("a")
+    sys.out.print("c")
+    note(sys.out, "d")
+end

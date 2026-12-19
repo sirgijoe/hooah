@@ -1,0 +1,15 @@
+// Group 22 (probe: 475 rows "unexpected top-level `_`"): an extra `end` closed the rule early, and every line after it said
+// "unexpected top-level"; now one error names the rule and the `end` that closed it, and the next rule still parses.
+>> clamp(50) == 10
+rule clamp(n Int) Int
+    if n > 10
+        return 10
+        end
+    end
+    n
+end
+
+>> twice(2) == 4
+rule twice(n Int) Int
+    n * 2
+end

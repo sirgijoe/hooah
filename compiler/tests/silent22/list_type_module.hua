@@ -1,0 +1,5 @@
+// Group 22: `[zzz.Value]()` with no module `zzz` checked cleanly when the list was never added to.
+rule main(sys)
+    xs = [zzz.Value]()
+    sys.print(xs.len)
+end

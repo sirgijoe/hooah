@@ -1,0 +1,26 @@
+// Group 22: a name, a record or variant built, a value rule's result, or a lone number in an `if` branch of a value rule,
+// alone on a line that is not the result: nothing uses it, so `hua check` warns (5 warnings; the example shows the lost value).
+data P
+    x Int
+end
+
+choice C
+    Red
+    Box(n Int)
+end
+
+rule total(xs [Int]) Int
+    xs.sum
+end
+
+>> f(0 - 1) == 0 - 1
+rule f(n Int) Int
+    if n < 0
+        0
+    end
+    P(1)
+    Box(2)
+    n
+    total([1, 2])
+    n
+end

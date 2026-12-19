@@ -1,0 +1,7 @@
+// Group 22 (probe NEW-3): `["".Value]()` ran as a list of anything; the brackets must hold a type.
+use json
+rule main(sys)
+    xs = ["".Value]()
+    xs.add(json.Int(1))
+    sys.print(xs.len)
+end

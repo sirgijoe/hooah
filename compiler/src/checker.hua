@@ -4548,6 +4548,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         else
                             ty = "?"
                         end
+                    else if (mname == "print" or mname == "warn") and _print_recv_bad(bt)
+                        prog.errors.add(f"line {ln}: `{bt}` has no method `.{mname}(..)`; write `sys.{mname}(x)` inside `rule main(sys)`, or `out.{mname}(x)` with an `io.Out`")
                     else if mname == "print" or mname == "warn"
                         prog = _check_print_arg(prog, ln, mname, args)
                         ty = "Nothing"
@@ -4723,7 +4725,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 ast.EList(el_items) =>
                     if args.len == 0 and el_items.len == 1
                         ty = f"[{_expr_as_type_str(prog, el_items[0])}]"
-                        prog = _check_written_type(prog, env, ln, ty)
+                        tbad = _type_expr_bad(prog, env, callee)
+                        if tbad != ""
+                            prog.errors.add(f"line {ln}: {tbad}")
+                        else
+                            prog = _check_written_type(prog, env, ln, ty)
+                        end
                     else
                         prog = _check_expr(prog, env, callee, "")
                     end
@@ -4745,7 +4752,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         kt = _expr_as_type_str(prog, ks[0])
                         vt = _expr_as_type_str(prog, vs[0])
                         ty = "{" + kt + ": " + vt + "}"
-                        prog = _check_written_type(prog, env, ln, ty)
+                        tbad = _type_expr_bad(prog, env, callee)
+                        if tbad != ""
+                            prog.errors.add(f"line {ln}: {tbad}")
+                        else
+                            prog = _check_written_type(prog, env, ln, ty)
+                        end
                     else
                         prog = _check_expr(prog, env, callee, "")
                     end
@@ -5909,6 +5921,58 @@ rule _bad_key_in(t Text) Text
     ""
 end
 
+// Group 22: the brackets of `[T]()` / `{K: V}()` must hold type names. `["".Value]()` was taken as an unknown item type and
+// ran as a list of anything; `[zzz.Value]()` with no module `zzz` checked cleanly. "" when `eid` is a type, else the message.
+rule _type_expr_bad(prog ast.ProgramAst, env Env, eid Int) Text
+    if eid < 0 or eid >= prog.exprs.len
+        return ""
+    end
+    when prog.exprs[eid].kind
+        ast.EIdent(_) => return ""
+        ast.EField(b, _) =>
+            if b >= 0 and b < prog.exprs.len
+                when prog.exprs[b].kind
+                    ast.EIdent(m) =>
+                        if env.uses.contains(m) or env.mods.contains(m) or is_std_mod(m)
+                            return ""
+                        end
+                        return f"`{m}` in this type is not a module this file uses; add `use {m}` or fix the name"
+                    _ => _ = 0
+                end
+            end
+        ast.EList(items) =>
+            if items.len == 1
+                return _type_expr_bad(prog, env, items[0])
+            end
+        ast.ESet(items) =>
+            if items.len == 1
+                return _type_expr_bad(prog, env, items[0])
+            end
+        ast.EMap(ks, vs) =>
+            if ks.len == 1 and vs.len == 1
+                kb = _type_expr_bad(prog, env, ks[0])
+                if kb != ""
+                    return kb
+                end
+                return _type_expr_bad(prog, env, vs[0])
+            end
+        ast.ETry(inner) => return _type_expr_bad(prog, env, inner)
+        _ => _ = 0
+    end
+    "the brackets of `[T]()` / `{K: V}()` need a type, not a value; write it like `[Text]()` or `[json.Value]()`"
+end
+
+// Group 22: `.print(..)` / `.warn(..)` on a plain value (`"".print("a")`, `5.print("b")`) printed and ignored the receiver.
+// Only `sys`, an `io.Out` and module names print; a value, list, map, option or local record type is an error.
+>> _print_recv_bad("Text") and _print_recv_bad("Int") and _print_recv_bad("[Text]") and _print_recv_bad("json.Value")
+>> not _print_recv_bad("System") and not _print_recv_bad("io.Out") and not _print_recv_bad("?") and not _print_recv_bad("StdMod:io")
+rule _print_recv_bad(bt Text) Bool
+    if not _known_ty(bt) or bt == "System"
+        return false
+    end
+    bt == "json.Value" or bt.starts_with("[") or bt.starts_with("{") or bt.ends_with("?") or bt.contains("!") or not bt.contains(".")
+end
+
 // `print(x)` / `warn(x)` of a list, map or set whose item type nothing fixes (`[]`, `{}`): it has no text form to print.
 rule _check_print_arg(prog ast.ProgramAst, ln Int, mname Text, args [Int]) ast.ProgramAst
     if args.len != 1 or args[0] < 0 or args[0] >= prog.exprs.len
@@ -6414,6 +6478,7 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
             eff_ret = f"{r.ret_ty}!{r.err_ty}"
         end
         prog = _check_block(prog, renv, r.body, eff_ret)
+        prog = _dropped_results(prog, r.body, (r.ret_ty != "" and r.ret_ty != "Nothing") or r.err_ty != "")
         prog = _coerce_tail(prog, r.body, eff_ret)
         prog = _float_inits(prog, renv, r.body)
         value_rule = r.ret_ty != "Nothing" and r.ret_ty != ""
@@ -6625,7 +6690,7 @@ rule silent_warnings(prog ast.ProgramAst) [Text]
             continue
         end
         value_rule = (r.ret_ty != "" and r.ret_ty != "Nothing") or r.err_ty != ""
-        res = res.concat(_noop_stmts(prog, r.body, value_rule, value_rule, false))
+        res = res.concat(_noop_stmts(prog, r.body, value_rule, value_rule, false, false))
         sids = _rule_stmts(prog, r.body)
         res = res.concat(_param_copy(prog, r, sids, value_rule))
         res = res.concat(_plain_braces(prog, r, sids))
@@ -6800,8 +6865,108 @@ rule _noun_of(t Text) Text
     ""
 end
 
+// Group 22: `Fail(..)`, `Pass(..)` or `Hold(..)` alone on a line that is not the rule's result is dropped and the rule goes on
+// (`if n < 0` / `Fail("negative")` / `end` returned the later `Pass(n)`). An error that names the `return` form.
+rule _dropped_results(prog ast.ProgramAst, body [Int], tail_used Bool) ast.ProgramAst
+    each i from 0..body.len
+        sid = body[i]
+        if sid < 0 or sid >= prog.stmts.len
+            continue
+        end
+        st = prog.stmts[sid]
+        is_tail = tail_used and i == body.len - 1
+        when st.kind
+            ast.SExpr(ex) =>
+                if not is_tail and ex >= 0 and ex < prog.exprs.len
+                    when prog.exprs[ex].kind
+                        ast.ECall(callee, _, _) =>
+                            if callee >= 0 and callee < prog.exprs.len
+                                when prog.exprs[callee].kind
+                                    ast.EIdent(cn) =>
+                                        if cn in ["Pass", "Fail", "Hold"]
+                                            prog.errors.add(f"line {st.line}: `{cn}(..)` alone on this line is dropped and the rule goes on; write `return {cn}(..)`")
+                                        end
+                                    _ => _ = 0
+                                end
+                            end
+                        _ => _ = 0
+                    end
+                end
+            ast.SIf(_, branches, else_body) =>
+                each br from branches
+                    prog = _dropped_results(prog, br, is_tail)
+                end
+                prog = _dropped_results(prog, else_body, is_tail)
+            ast.SWhile(_, wb) => prog = _dropped_results(prog, wb, false)
+            ast.SEach(_, _, eb) => prog = _dropped_results(prog, eb, false)
+            ast.SWhen(_, arms) =>
+                each arm from arms
+                    prog = _dropped_results(prog, arm.body, is_tail)
+                end
+            _ => _ = 0
+        end
+    end
+    prog
+end
+
+// Group 22: a name, a record or variant built, or the result of a rule that takes no capability, alone on a line that is not
+// the rule's result (`n`, `P(1)`, `Box(2)`, `total(xs)`): nothing uses it. `Pass`/`Fail`/`Hold` there are errors (`_dropped_results`).
+rule _bare_msg(prog ast.ProgramAst, ex Int) Text
+    if ex < 0 or ex >= prog.exprs.len
+        return ""
+    end
+    when prog.exprs[ex].kind
+        ast.EIdent(nm) =>
+            if nm != "_"
+                return f"`{nm}` alone on a line does nothing; assign it (`x = {nm}`), return it, or remove the line"
+            end
+        ast.ECall(callee, cargs, _) =>
+            if callee >= 0 and callee < prog.exprs.len
+                when prog.exprs[callee].kind
+                    ast.EIdent(cn) =>
+                        built = f"`{cn}(..)` builds a value and discards it here; assign it (`x = ...`), return it, or remove the line"
+                        each d from prog.datas
+                            if d.name == cn
+                                return built
+                            end
+                        end
+                        each c from prog.choices
+                            each v from c.variants
+                                if v.name == cn
+                                    return built
+                                end
+                            end
+                        end
+                        each r from prog.rules
+                            if r.name == cn and r.ret_ty != "" and r.ret_ty != "Nothing" and r.err_ty == "" and not (f"rule {cn}" in prog.natives)
+                                each a from cargs
+                                    if a < 0 or a >= prog.exprs.len or _cap_like(prog.exprs[a].ty)
+                                        return ""
+                                    end
+                                end
+                                return f"the result of `{cn}(..)` is discarded here; assign it (`x = {cn}(..)`) or remove the line"
+                            end
+                        end
+                    _ => _ = 0
+                end
+            end
+        _ => _ = 0
+    end
+    ""
+end
+
+// A type that may carry an effect into a rule (`System`, `io.Out`, a plugin handle), or an unknown one.
+>> _cap_like("System") and _cap_like("io.Out") and _cap_like("?") and not _cap_like("Int") and not _cap_like("json.Value") and not _cap_like("fs.Error")
+rule _cap_like(t Text) Bool
+    t == "" or t == "?" or t == "System" or (t.contains(".") and t != "json.Value" and not t.ends_with(".Error"))
+end
+
 // The warning for a pure value on its own line, or "".
 rule _noop_msg(prog ast.ProgramAst, ex Int) Text
+    bw = _bare_msg(prog, ex)
+    if bw != ""
+        return bw
+    end
     if ex < 0 or ex >= prog.exprs.len or not _pure_expr(prog, ex, 0)
         return ""
     end
@@ -6889,7 +7054,7 @@ end
 // Pure values on their own line in `body`; the last statement of a value rule (also inside a closing `if`/`when`) is its result.
 // Group 15b: in a value rule, a `when` inside an `if` whose arms are all values and that is not the rule's result warns once (the
 // arm values are discarded and the code after the `if` runs), in place of one warning per arm.
-rule _noop_stmts(prog ast.ProgramAst, body [Int], tail_used Bool, value_rule Bool, in_if Bool) [Text]
+rule _noop_stmts(prog ast.ProgramAst, body [Int], tail_used Bool, value_rule Bool, in_if Bool, in_arm Bool) [Text]
     res = [Text]()
     each i from 0..body.len
         sid = body[i]
@@ -6901,12 +7066,14 @@ rule _noop_stmts(prog ast.ProgramAst, body [Int], tail_used Bool, value_rule Boo
         when st.kind
             ast.SExpr(ex) =>
                 // a lone number or Bool as the whole body of a block (`_ => 0`) is the usual "do nothing here" arm
+                // (group 22: not in an `if` branch of a value rule, where a lone `0` is a lost `return 0`)
                 placeholder = false
-                if body.len == 1
+                if body.len == 1 and (in_arm or not value_rule)
                     when prog.exprs[ex].kind
                         ast.EInt(_) => placeholder = true
                         ast.EFloat(_) => placeholder = true
                         ast.EBool(_) => placeholder = true
+                        ast.EIdent(_) => placeholder = in_arm
                         _ => _ = 0
                     end
                 end
@@ -6918,18 +7085,18 @@ rule _noop_stmts(prog ast.ProgramAst, body [Int], tail_used Bool, value_rule Boo
                 end
             ast.SIf(_, branches, else_body) =>
                 each br from branches
-                    res = res.concat(_noop_stmts(prog, br, is_tail, value_rule, true))
+                    res = res.concat(_noop_stmts(prog, br, is_tail, value_rule, true, false))
                 end
-                res = res.concat(_noop_stmts(prog, else_body, is_tail, value_rule, true))
-            ast.SWhile(_, wb) => res = res.concat(_noop_stmts(prog, wb, false, value_rule, in_if))
-            ast.SEach(_, _, eb) => res = res.concat(_noop_stmts(prog, eb, false, value_rule, in_if))
+                res = res.concat(_noop_stmts(prog, else_body, is_tail, value_rule, true, false))
+            ast.SWhile(_, wb) => res = res.concat(_noop_stmts(prog, wb, false, value_rule, in_if, false))
+            ast.SEach(_, _, eb) => res = res.concat(_noop_stmts(prog, eb, false, value_rule, in_if, false))
             ast.SWhen(_, arms) =>
                 if value_rule and in_if and not is_tail and _value_arms(prog, arms)
                     res.add(f"line {st.line}: warning: the `when` arms are values and are discarded here; add `return` to each arm, or make the `when` the last expression")
                     continue
                 end
                 each arm from arms
-                    res = res.concat(_noop_stmts(prog, arm.body, is_tail, value_rule, in_if))
+                    res = res.concat(_noop_stmts(prog, arm.body, is_tail, value_rule, in_if, true))
                 end
             _ => _ = 0
         end

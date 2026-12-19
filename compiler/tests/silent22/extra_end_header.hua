@@ -1,0 +1,11 @@
+// Group 22 (probe class D, 98 rows): an `end` on the `if` line closed the `if`; the next `else` said "reserved word, rename it".
+>> clamp(50) == 10
+rule clamp(n Int) Int
+    if n > 10 end
+        return 10
+    else if n < 0
+        return 0
+    else
+        return n
+    end
+end

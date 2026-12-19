@@ -1,0 +1,27 @@
+// Group 22: forms the bare-value warnings leave alone: a `when` arm that is only a name or a number (the "nothing here" arm),
+// a call of a rule that takes a capability, and a value rule's last expression.
+rule note(out io.Out, n Int) Int
+    out.print(Text(n))
+    n
+end
+
+>> unwrap(Int("4")) == 4
+rule unwrap(r Int?) Int
+    v2 = 0
+    when r
+        Hold(v) => v
+        Absent => 0
+    end
+    when r
+        Hold(v) => v2 = v
+        Absent => v2 = 0
+    end
+    v2
+end
+
+rule main(sys)
+    note(sys.out, 1)
+    if true
+        0
+    end
+end
