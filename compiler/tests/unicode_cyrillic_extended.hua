@@ -1,0 +1,10 @@
+// Ukrainian Ґ/ґ and the other extended Cyrillic pairs change case like the basic letters.
+>> "ґ".upper == "Ґ"
+>> "Ґ".lower == "ґ"
+>> "ѣ".upper == "Ѣ"
+>> "Ӑ".lower == "ӑ"
+>> "привіт".upper == "ПРИВІТ"
+
+rule main(sys)
+    sys.print("ґ".upper)
+end

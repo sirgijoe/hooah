@@ -1,0 +1,20 @@
+// Group 8 item 4.8: a rule whose last action is a call to itself runs as a loop, so 10,000,000 calls do not fault R815.
+>> (10, 0) == 55
+rule sum_to(n Int, acc Int) Int
+    if n == 0
+        return acc
+    end
+    sum_to(n - 1, acc + n)
+end
+
+>> (5, "") == "54321"
+rule count_down(n Int, acc Text) Text
+    if n == 0
+        return acc
+    end
+    count_down(n - 1, acc + Text(n))
+end
+
+rule main(sys)
+    sys.print(sum_to(10000000, 0))
+end

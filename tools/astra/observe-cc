@@ -1,0 +1,4 @@
+#!/bin/sh
+# Separate compiler cache key per flag set and compiler. Built by the opt-in frontend.
+set -eu
+exec "${ASTRA_CC:-cc}" -DHUA_OBSERVE "$@"

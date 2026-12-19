@@ -1,0 +1,13 @@
+// Group 14: a list index out of range inside `pick`, called from `middle`, called from `main`; the fault names the rules and lines.
+rule pick(xs [Int], i Int) Int
+    xs[i]
+end
+
+rule middle(xs [Int]) Int
+    pick(xs, 5) + 1
+end
+
+rule main(sys)
+    xs = [1, 2, 3]
+    sys.print(middle(xs))
+end

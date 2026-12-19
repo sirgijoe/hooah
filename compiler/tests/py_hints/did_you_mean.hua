@@ -1,0 +1,4 @@
+// group 2: unknown name close to a parameter
+rule f(total Int) Int
+    totl + 1
+end

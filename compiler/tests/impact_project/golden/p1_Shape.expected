@@ -21,3 +21,4 @@ REF app.hua:28 match in rule describe
 REF shape_tests.hua:5 test in rule check_area
 REF tests/deep.hua:4 test in rule deep_shapes
 REF tests/deep.hua:6 test in rule deep_shapes
+// used by 3 rules: area, app.make, app.describe

@@ -1,0 +1,10 @@
+// Group 14: `m` is a copy inside `fill`, which returns Nothing, so the caller's map never changes; `hua check` warns.
+rule fill(m {Text: Int})
+    m["a"] = 1
+end
+
+rule main(sys)
+    m = {Text: Int}()
+    fill(m)
+    sys.print(m.len)
+end

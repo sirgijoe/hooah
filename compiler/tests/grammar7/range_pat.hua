@@ -1,0 +1,30 @@
+// group 7 (D2): `a..b` in a `when` arm matches a <= n < b (the end is excluded, as in `each i from 0..n`)
+>> (0) == "low"
+>> (9) == "low"
+>> (10) == "mid"
+>> (99) == "mid"
+>> (100) == "top"
+>> (-1) == "neg"
+>> (-5) == "neg"
+>> (-6) == "other"
+>> (101) == "other"
+rule band(n Int) Text
+    when n
+        -5..0 => "neg"
+        0..10 => "low"
+        10..100 => "mid"
+        100 => "top"
+        _ => "other"
+    end
+end
+
+>> (1) == true
+>> (2) == true
+>> (3) == false
+>> (7) == true
+rule pick(n Int) Bool
+    when n
+        1..3, 7 => true
+        _ => false
+    end
+end

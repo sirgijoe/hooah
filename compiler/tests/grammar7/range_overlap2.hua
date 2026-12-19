@@ -1,0 +1,8 @@
+// group 7 (D2): ranges that overlap
+rule f(n Int) Int
+    when n
+        0..10 => 1
+        9..20 => 2
+        _ => 0
+    end
+end

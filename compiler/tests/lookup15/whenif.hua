@@ -1,0 +1,22 @@
+// Group 15b: a `when` whose arms are values, inside an `if` of a value rule and not its last statement: the arm values are
+// thrown away and the code after the `if` runs (`label(1, true)` gives "other", not "one"). `hua check` warns once per `when`.
+rule label(n Int, flag Bool) Text
+    if flag
+        when n
+            1 => "one"
+            2 => "two"
+            _ => "many"
+        end
+    end
+    "other"
+end
+
+rule points(n Int, big Bool) Int
+    if big
+        when n
+            1 => 10
+            _ => n * 2
+        end
+    end
+    0
+end

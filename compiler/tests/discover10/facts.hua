@@ -1,0 +1,90 @@
+// Group 10: every manual line added for agents is a fact this file checks (`hua test`).
+
+data Row
+    a Int
+    b Text
+end
+
+// `.pop()` gives `T?` (Absent on an empty list)
+>> (["a", "b", "c"]) == "c"
+>> ([Text]()) == "none"
+rule last_of(xs [Text]) Text
+    ys = xs
+    v = ys.pop()
+    v.or("none")
+end
+
+// `Int(s)` is Absent on overflow or bad text
+>> ("12") == 12
+>> ("99999999999999999999") == -1
+>> ("12x") == -1
+rule to_int(s Text) Int
+    Int(s).or(-1)
+end
+
+// escapes \t \n \r \" \\
+>> tab_len() == 8
+rule tab_len() Int
+    "a\tb\n\r\"\\x".len
+end
+
+// `.words(seps)`: any character of `seps` splits, empty pieces dropped
+>> ("a,,b;c") == ["a", "b", "c"]
+rule split_any(s Text) [Text]
+    s.words(",;")
+end
+
+// two keys: sort by the second key first (the sort is stable)
+>> two_keys() == "1b 1y 2a 2x"
+rule two_keys() Text
+    xs = [Row(2, "x"), Row(1, "y"), Row(2, "a"), Row(1, "b")]
+    ys = xs.sorted(.b).sorted(.a)
+    parts = [Text]()
+    each r from ys
+        parts.add(f"{r.a}{r.b}")
+    end
+    parts.join(" ")
+end
+
+// right-pad and repeat with `"".pad_start(n, fill)`
+>> ("ab", 5) == "ab   "
+>> ("abcdef", 3) == "abcdef"
+rule pad_end(s Text, w Int) Text
+    s + "".pad_start(w - s.len, " ")
+end
+
+>> "".pad_start(4, "-") == "----"
+rule dashes(n Int) Text
+    "".pad_start(n, "-")
+end
+
+// a `fails` rule in the short form: expected is `Pass(v)` / `Fail(e)`; `.is_pass` needs the rule name
+>> (4) == Pass(2)
+>> (3) == Fail("odd")
+>> half(4).is_pass
+rule half(x Int) Int fails Text
+    if x % 2 == 1
+        return Fail("odd")
+    end
+    Pass(x div 2)
+end
+
+// `return` inside a one-line `when` arm; a multi-line arm keeps `=>`
+>> (-3) == "neg"
+>> (2) == "two"
+>> (7) == "pos"
+rule sign(x Int) Text
+    when x
+        2 =>
+            t = "two"
+            return t
+        _ => return pick(x)
+    end
+end
+
+rule pick(x Int) Text
+    if x < 0
+        return "neg"
+    end
+    "pos"
+end

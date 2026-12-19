@@ -1,0 +1,11 @@
+// group 7 (D1): an arm with several patterns binds no names
+choice Shape
+    Dot
+    Box(w Int)
+end
+
+rule width(s Shape) Int
+    when s
+        Box(w), Dot => 0
+    end
+end

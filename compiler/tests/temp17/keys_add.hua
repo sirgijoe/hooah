@@ -1,0 +1,7 @@
+// Group 17: an in-place call on `m.keys` (a new list) is a check error
+rule main(sys)
+    xs = [3, 1, 2]
+    m = {"a": 1}
+    m.keys.add("b")
+    sys.print(Text(xs))
+end

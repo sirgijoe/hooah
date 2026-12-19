@@ -1391,7 +1391,7 @@ reject	compiler/tests/miscompile-tests/known_bugs/place_path_remove_at.hua	bind 
 pass	compiler/tests/known_bugs/place_path_bound.hua	2 examples: 2 passed
 pass	compiler/tests/known_bugs/or_lazy_default.hua	5 examples: 5 passed
 pass	compiler/tests/known_bugs/int_param_widen.hua	2 examples: 2 passed
-pass	compiler/tests/known_bugs/int_plus_bool_pinned.hua	2 examples: 2 passed
+reject	compiler/tests/known_bugs/int_plus_bool_pinned.hua	a Bool is not a number
 probe	compiler/tests/rv_faults/fixed_digits_big.hua
 probe	compiler/tests/rv_faults/fixed_digits_neg.hua
 probe	compiler/tests/rv_faults/round_digits_big.hua
@@ -1454,3 +1454,150 @@ support	compiler/tests/impact_project/p4/shapes.hua
 support	compiler/tests/impact_project/p4/sub/shapes.hua
 support	compiler/tests/impact_project/p4/sub/user.hua
 pass	examples/apps/workspace_audit/app.hua	25 examples: 25 passed
+reject	compiler/tests/miscompile-tests/arith_result.hua	found Int and Int!Text
+reject	compiler/tests/miscompile-tests/arith_option.hua	found Int and Int?
+reject	compiler/tests/miscompile-tests/arith_option_from_int.hua	found Int and Int?
+reject	compiler/tests/miscompile-tests/arith_option_compound.hua	needs a plain value, found Int?
+reject	compiler/tests/miscompile-tests/arith_bool.hua	a Bool is not a number
+reject	compiler/tests/miscompile-tests/arith_bool_int.hua	a Bool is not a number
+reject	compiler/tests/miscompile-tests/divassign_list_int.hua	this list holds Int, and `/=` would store a Float
+reject	compiler/tests/miscompile-tests/divassign_map_int.hua	this map holds Int, and `/=` would store a Float
+reject	compiler/tests/miscompile-tests/divassign_field_int.hua	field `n` is Int, and `/=` would store a Float
+reject	compiler/tests/miscompile-tests/same_line_statements.hua	one statement per line
+reject	compiler/tests/miscompile-tests/same_line_calls.hua	one statement per line
+reject	compiler/tests/miscompile-tests/float_literal_inexact.hua	cannot be held exactly by a Float
+reject	compiler/tests/miscompile-tests/const_div_overflow.hua	does not fit in a 64-bit Int
+reject	compiler/tests/miscompile-tests/const_min_div_neg1.hua	does not fit in a 64-bit Int
+reject	compiler/tests/miscompile-tests/when_stmt_missing_arm.hua	this `when` has no arm for `Blue`
+reject	compiler/tests/miscompile-tests/when_stmt_option_missing.hua	this `when` has no arm for `Absent`
+reject	compiler/tests/miscompile-tests/slash_slash_number.hua	starts a comment, so this drops the number
+pass	compiler/tests/comment_after_code_ok.hua	1 examples: 1 passed
+reject	compiler/tests/miscompile-tests/missing_end_before_rule.hua	expected `end` for `rule one` before line 3
+reject	compiler/tests/miscompile-tests/missing_end_before_rule_data.hua	expected `end` for `data Box` before line 3
+pass	compiler/tests/float_subnormal_text.hua	3 examples: 3 passed
+pass	compiler/tests/unicode_cyrillic_extended.hua	5 examples: 5 passed
+reject	compiler/tests/miscompile-tests/orphan_short_example.hua	needs a rule right after it
+reject	compiler/tests/miscompile-tests/slash_slash_name.hua	starts a comment, so this drops the number
+reject	compiler/tests/miscompile-tests/arith_absent.hua	needs Int or Float, found Int and Option?
+reject	compiler/tests/miscompile-tests/arith_pass_literal.hua	needs Int or Float
+reject	compiler/tests/miscompile-tests/arith_nothing.hua	needs Int or Float, found Int and Nothing
+reject	compiler/tests/miscompile-tests/arith_option_target.hua	but `opt` holds
+reject	compiler/tests/miscompile-tests/float_literal_negated.hua	cannot be held exactly by a Float
+reject	compiler/tests/miscompile-tests/bool_order.hua	a Bool has no order
+reject	compiler/tests/miscompile-tests/same_line_if_end.hua	one statement per line
+pass compiler/tests/split_units/su_entry.hua
+pass compiler/tests/split_units/su_util.hua
+pass compiler/tests/split_units/su_shapes.hua
+probe compiler/tests/split_units/su_run.hua
+
+# Astra opt-in CLI regression suite (Python stdlib, POSIX launcher)
+pass	compiler/tests/astra/program.hua
+reject	compiler/tests/astra/invalid.hua	expected `from`
+astra	compiler/tests/astra/agent.py
+astra	compiler/tests/astra/extra.py
+astra	compiler/tests/astra/runtime.py
+astra	compiler/tests/astra/grammar.py
+astra	compiler/tests/astra/output.py	compiler/tests/astra/windows.ps1
+reject	compiler/tests/py_hints/map_get_default.hua	`.get` takes one key and returns Int?; write `m.get(k).or(default)`
+reject	compiler/tests/py_hints/prop_call_len.hua	`.len` is a property, drop the `()` (`s.len`)
+reject	compiler/tests/py_hints/prop_call_is_empty.hua	`.is_empty` is a property, drop the `()` (`xs.is_empty`)
+reject	compiler/tests/py_hints/line_ends_op.hua	the line ends after `+`; the expression needs a right side
+reject	compiler/tests/py_hints/line_ends_and.hua	the line ends after `and`; the expression needs a right side
+reject	compiler/tests/py_hints/lambda_arg.hua	no inline lambdas: write a named rule and pass it, `xs.map(name)`
+reject	compiler/tests/py_hints/did_you_mean.hua	unknown name `totl`; did you mean `total`?
+support	compiler/tests/py_hints/pyh_config.hua
+reject	compiler/tests/py_hints/did_you_mean_mod.hua	unknown name `FEE_REGIONS`; did you mean `pyh_config.FEE_REGIONS`?
+reject	compiler/tests/py_hints/errors_capped.hua	(+2 more errors)
+reject	compiler/tests/py_hints/diag_file_name.hua	diag_file_name.hua: line 3:
+support	compiler/tests/py_hints/pyh_bad.hua
+reject	compiler/tests/py_hints/diag_module_name.hua	pyh_bad.hua: line 3:
+# Group 3 agent commands (Dec 2026): impact used-by line, patch --line, patch runs the test files that use the module, test <folder>; checks are compiler/tests/agent_cmds/run.sh
+# Group 4 agent commands (Dec 2026): fm --topic core_notes prints its text, did-you-mean on a mistyped command/flag/rule/topic (1.9), FAIL lines of `hua test` show the first body line of the rule (1.8), unused-local warning (C10), hua search (1.3); checks are compiler/tests/agent_cmds/run.sh
+# Group 5 agent commands (Dec 2026): hua deps (1.5), multi-rule hua slice (1.4), hua rename (1.6), check/test --timings (F1); checks are compiler/tests/agent_cmds/run.sh
+# Group 6 agent commands (Dec 2026): hua status (A10), hua new (E2), patch --delete (B5), fm --for (E1), [unused] private rules in outline (1.11); checks are compiler/tests/agent_cmds/run.sh
+# Group 7 grammar (Dec 2026): several patterns per `when` arm (D1), `a..b` range arms with the end excluded (D2), `_` digit separators (D5), line break and end of file named in words (C2); also checked by compiler/tests/grammar7/run.sh
+pass	compiler/tests/grammar7/multi_pat.hua
+pass	compiler/tests/grammar7/range_pat.hua
+pass	compiler/tests/grammar7/digit_sep.hua
+reject	compiler/tests/grammar7/multi_bind.hua	an arm with several patterns cannot bind names
+reject	compiler/tests/grammar7/multi_wild.hua	`_` must be an arm by itself
+reject	compiler/tests/grammar7/range_empty.hua	range arm `5..5` matches nothing
+reject	compiler/tests/grammar7/range_overlap.hua	overlaps an earlier arm
+reject	compiler/tests/grammar7/range_overlap2.hua	overlaps an earlier arm
+reject	compiler/tests/grammar7/range_text.hua	a range arm needs an Int value
+reject	compiler/tests/grammar7/range_float.hua	a range arm takes Int literals
+reject	compiler/tests/grammar7/sep_double.hua	digit separator `_`
+reject	compiler/tests/grammar7/sep_trailing.hua	digit separator `_`
+reject	compiler/tests/grammar7/c2_newline.hua	found the end of the line
+reject	compiler/tests/grammar7/c2_eof.hua	unexpected end of file
+# Group 8 runtime speed (Dec 2026): `s = s + piece` appends in place (4.3), Int/Float/Bool list items read in place, self tail calls run as a loop (4.8); the timing, codegen and fault checks are compiler/tests/runtime8/run.sh
+pass	compiler/tests/runtime8/concat.hua
+pass	compiler/tests/runtime8/list_read.hua
+pass	compiler/tests/runtime8/tail_deep.hua
+probe	compiler/tests/runtime8/big_concat.hua
+probe	compiler/tests/runtime8/list_oob.hua
+probe	compiler/tests/runtime8/tail_ovf.hua
+probe	compiler/tests/runtime8/tail_forever.hua
+# Group 9 rename (Dec 2026): `hua rename <file> Type.field new` (checker-typed, other records untouched), type and variant renames, compile check before writing (also rule renames); checks are compiler/tests/rename9/run.sh on a copy of proj/
+pass	compiler/tests/rename9/proj/app.hua
+support	compiler/tests/rename9/proj/models.hua
+support	compiler/tests/rename9/proj/pricing.hua
+support	compiler/tests/rename9/proj/report.hua
+# Group 10 discoverability (Dec 2026): `hua help` / `fm --tools` command list checked against the dispatcher, topic aliases, manual lines agents asked for (each fact runs in facts.hua), patch --delete --root; checks are compiler/tests/discover10/run.sh
+pass	compiler/tests/discover10/facts.hua
+reject	compiler/tests/discover10/arm_no_arrow.hua	expected `=>` after `when` pattern
+# Group 11 hints (Dec 2026): a name assigned only inside `if` branches gets "assign it before the block"; fm --brief carries the `.pop()` -> `T?` fact; checks are compiler/tests/hints11/run.sh
+reject	compiler/tests/hints11/ifassign.hua	assign it before the block
+pass	compiler/tests/hints11/facts.hua
+reject	compiler/tests/hints11/loopassign.hua	assign it before the block
+reject	compiler/tests/hints11/whenassign.hua	assign it before the block
+pass	compiler/tests/hints11/rangegap.hua
+# Group 13 exact receiver checks (Dec 2026): an Option or a Result takes only `.or`/`.ok_or`/`.or_err`/`.is_*`; `.sorted`/`.unique`/`.concat` are list-only; `.now_ms` only on a clock; also checked by compiler/tests/recv13/run.sh (41-case matrix, runtime guards)
+pass	compiler/tests/recv13/ok.hua
+reject	compiler/tests/recv13/opt_add.hua	`.add` needs a list, found `[Int]?`
+reject	compiler/tests/recv13/res_slice.hua	needs a list or Text, found `Text fails fs.Error`
+reject	compiler/tests/recv13/text_sorted.hua	`.sorted` is for lists, not Text
+reject	compiler/tests/recv13/now_ms_pure.hua	`.now_ms` reads a clock, found `Text`
+reject	compiler/tests/recv13/res_ok_or.hua	`.ok_or(e)` is for an Option (`T?`), not a Result
+# Group 14 silent no-ops and fault locations (Dec 2026): `hua check` warns on a pure value on its own line, a by-value parameter changed in a rule that returns Nothing, and `{name}` of a local in text without `f`; a fault names its rule and line; a faulting `>>` example is one FAIL; also checked by compiler/tests/silent14/run.sh
+pass	compiler/tests/silent14/noop.hua	write `xs = xs.sorted`
+pass	compiler/tests/silent14/noop_more.hua	`n + 1` is computed and discarded here
+pass	compiler/tests/silent14/param_copy.hua	`m` is a copy here
+pass	compiler/tests/silent14/fstr.hua	this is not an f-string
+pass	compiler/tests/silent14/quiet.hua
+support	compiler/tests/silent14/fault.hua
+support	compiler/tests/silent14/faulttest.hua
+# Group 15a `hua diagnose` (Dec 2026, prototype): the failures of `hua test` grouped by rule, likeliest culprit first; checked by compiler/tests/diagnose15/run.sh (the fixtures fail on purpose)
+pass	compiler/tests/diagnose15/ok.hua
+support	compiler/tests/diagnose15/shop/shop.hua
+support	compiler/tests/diagnose15/shop/pricing.hua
+support	compiler/tests/diagnose15/fault.hua
+support	compiler/tests/diagnose15/many/many.hua
+support	compiler/tests/diagnose15/bad.hua
+# Group 15b (Dec 2026): a `when` with value arms inside an `if` that is not the rule's result warns once; `fm --topic` aliases (capabilities, fail, collections) and close-name hints; every Text method of the `text` topic runs; checked by compiler/tests/lookup15/run.sh
+probe	compiler/tests/lookup15/whenif.hua
+pass	compiler/tests/lookup15/whenif_ok.hua
+pass	compiler/tests/lookup15/textmethods.hua
+# Group 15c (Dec 2026): diagnose lists a callee whose own examples pass as evidence, never "rule it out" (diagnose15/run.sh D7); the by-value parameter warning covers value rules (paramcopy15/run.sh); a failing `hua test` ends with one `hua diagnose` hint line (testhint15/run.sh)
+support	compiler/tests/diagnose15/hidden/order.hua
+support	compiler/tests/diagnose15/hidden/texts.hua
+pass	compiler/tests/paramcopy15/plan.hua	`plan` is a copy here, the caller's map is unchanged and `plan` is not read again
+pass	compiler/tests/paramcopy15/plan_more.hua	`xs` is a copy here
+pass	compiler/tests/paramcopy15/plan_ok.hua
+pass	compiler/tests/testhint15/pass.hua
+support	compiler/tests/testhint15/fail.hua
+support	compiler/tests/testhint15/dir/a.hua
+support	compiler/tests/testhint15/dir/b.hua
+pass	compiler/tests/testhint15/dir/c.hua
+# Group 16 (Dec 2026): a compact `lists` topic (alias `list`; was core_notes) whose every claim runs here; `fm --list` lines carry a short description; checked by compiler/tests/fm16/run.sh
+pass	compiler/tests/fm16/lists.hua
+# Group 17 (Dec 2026): an in-place call (`.add`/`.pop`/`.remove_at`, set `.add`/`.remove`, map `.remove`) on a new value (`xs.reversed`, `xs.sorted(.k)`, `m.keys`, an item of one) is a check error with the fix (was a run-time R809); `fm --topic collections` is lists, maps and sets; checked by compiler/tests/temp17/run.sh
+pass	compiler/tests/temp17/ok.hua
+reject	compiler/tests/temp17/rev_remove_at.hua	bind it first (`ys = xs.reversed`), then call `ys.remove_at(..)`
+reject	compiler/tests/temp17/rev_pop.hua	bind it first (`ys = xs.reversed`), then call `ys.pop(..)`
+reject	compiler/tests/temp17/rev_add.hua	bind it first (`ys = xs.reversed`), then call `ys.add(..)`
+reject	compiler/tests/temp17/sorted_add.hua	`xs.sorted` makes a new value
+reject	compiler/tests/temp17/keys_add.hua	`m.keys` makes a new value
+reject	compiler/tests/temp17/toset_add.hua	changes a set in place, but this is not a variable
+reject	compiler/tests/temp17/sortkey_add.hua	`ps.sorted(..)` makes a new value
+reject	compiler/tests/temp17/item_of_temp.hua	changes a list in place, but this is not a variable

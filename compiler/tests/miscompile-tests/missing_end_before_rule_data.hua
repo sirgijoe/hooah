@@ -1,0 +1,5 @@
+data Box
+    n Int
+rule read(b Box) Int
+    b.n
+end

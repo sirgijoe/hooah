@@ -1,0 +1,4 @@
+// support for diag_module_name.hua: has an error
+rule g() Int
+    "a"
+end

@@ -1,0 +1,12 @@
+// The smallest Float prints as its shortest round-trip text (5e-324), not as 15 digits of its exact value.
+rule _txt() Text
+    Text(Float("5e-324").or(0.0))
+end
+
+>> _txt() == "5e-324"
+>> Text(0.1 + 0.2) == "0.30000000000000004"
+>> Text(1.5) == "1.5"
+
+rule main(sys)
+    sys.print(_txt())
+end

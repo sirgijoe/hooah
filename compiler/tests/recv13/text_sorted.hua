@@ -1,0 +1,8 @@
+// Group 13: `.sorted` on Text gave an empty Text, so any two strings compared equal; now an error with the fix.
+rule same_letters(a Text, b Text) Bool
+    a.sorted == b.sorted
+end
+
+rule main(sys)
+    sys.print(same_letters("ab", "xy"))
+end

@@ -1,0 +1,12 @@
+rule last_big(xs [Int]) Int
+    each x from xs
+        if x > 3
+            found = x
+        end
+    end
+    found
+end
+
+rule main(sys)
+    sys.print(Text(last_big([1, 5])))
+end

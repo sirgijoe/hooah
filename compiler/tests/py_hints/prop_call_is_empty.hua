@@ -1,0 +1,4 @@
+// group 2: a property called like a method (list)
+rule none(xs [Int]) Bool
+    xs.is_empty()
+end

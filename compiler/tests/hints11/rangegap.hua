@@ -1,0 +1,15 @@
+rule grade(n Int) Text
+    when n
+        0..9 => "low"
+        10..20 => "mid"
+        20..30 => "adjacent"
+        30..40 => "ok"
+        _ => "high"
+    end
+end
+
+rule main(sys)
+    sys.print(grade(12))
+end
+
+>> grade(12) == "mid"

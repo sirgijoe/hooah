@@ -1,0 +1,3 @@
+rule main(sys)
+    sys.print(1) sys.print(2)
+end

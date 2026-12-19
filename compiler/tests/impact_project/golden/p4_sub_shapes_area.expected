@@ -1,3 +1,4 @@
 IMPACT sub/shapes.area: 2 sites, 2 files, 0 test rules
 DEF sub/shapes.hua:2 rule area(n Int) Int
 REF sub/user.hua:4 call in rule go
+// used by 1 rule: sub/user.go

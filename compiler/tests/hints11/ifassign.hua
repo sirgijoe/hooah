@@ -1,0 +1,12 @@
+rule pick(n Int) Text
+    if n > 0
+        label = "pos"
+    else
+        label = "neg"
+    end
+    label
+end
+
+rule main(sys)
+    sys.print(pick(1))
+end

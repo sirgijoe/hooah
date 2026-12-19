@@ -25,3 +25,6 @@ AGENTS.md
 CLAUDE.md
 STATE.md
 *sealed*
+
+# Local benchmark kit (planning docs, generated tasks, run folders)
+hooah bench/

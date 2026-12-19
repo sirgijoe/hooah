@@ -1,0 +1,6 @@
+// Group 17: an in-place call on `xs.to_set` (a new set) is a check error
+rule main(sys)
+    xs = [3, 1, 2]
+    xs.to_set.add(9)
+    sys.print(Text(xs))
+end

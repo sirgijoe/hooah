@@ -46,6 +46,9 @@ EOF_ONE
       if [ ! -s "$tmp.err" ]; then printf 'FAIL rejectbuild %s (rejected with no diagnostic)\n' "$f"; exit 1; fi
       if [ -n "$want" ] && ! grep -Fq -- "$want" "$tmp.err"; then printf 'FAIL rejectbuild %s (diagnostic lacks: %s)\n' "$f" "$want"; exit 1; fi
       echo "ok   rejectbuild $f"; exit 0 ;;
+    astra)
+      if python3 "$f" >"$tmp" 2>&1; then echo "ok   astra  $f"; exit 0; fi
+      echo "FAIL astra  $f"; tail -n 20 "$tmp" | sed 's/^/        | /'; exit 1 ;;
     support) echo "ok   support $f"; exit 0 ;;
     probe)
       if "$HUASH" check "$f" >"$tmp" 2>&1; then echo "ok   probe  $f"; exit 0; fi
@@ -64,7 +67,7 @@ tr -d '\r' <"$MANIFEST" | grep -Ev '^[[:space:]]*(#|$)' | sed 's/[[:space:]]*$//
 
 bad=0
 while IFS=$TAB read -r cls f want; do
-  case "$cls" in pass|reject|rejectbuild|probe|support) ;; *) echo "FAIL bad class '$cls' for $f"; bad=1 ;; esac
+  case "$cls" in pass|reject|rejectbuild|probe|support|astra) ;; *) echo "FAIL bad class '$cls' for $f"; bad=1 ;; esac
   [ -f "$f" ] || { echo "FAIL listed but missing: $f"; bad=1; }
 done <"$T/list"
 MDIR=$(dirname "$MANIFEST"); case "$MDIR" in "$ROOT"/*) MDIR=${MDIR#"$ROOT"/} ;; esac   # fixtures live beside their manifest

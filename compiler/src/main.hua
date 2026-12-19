@@ -39,6 +39,7 @@ end
 // Limits on plugin data files (F3): they are compiled into the program as C arrays.
 DATA_FILE_MAX = 2097152
 DATA_TOTAL_MAX = 4194304
+MAX_PATCH_USERS = 20
 
 // A native plugin found while loading: its name and the folder its C files are in (as written for the C compiler).
 data NativePlugin
@@ -939,6 +940,109 @@ rule _load_entry_bundle(files fs.Files, app_dir Text, env_root Text?, in_path Te
 end
 
 // `hua outline <file> [--project] [--with-tests] [--include-plugins]`: the uses, types, constants and rules of one file or project, with line numbers.
+// `hua outline --project <folder>`: a folder means its entry file: `main.hua`, the only `.hua` file, or the only file with `rule main(`.
+// A folder with none of these gives "" (the caller outlines every file).
+rule _project_entry(files fs.Files, path Text) Text fails Text
+    if path.ends_with(".hua")
+        return Pass(path)
+    end
+    when files.info(path)
+        Pass(inf) =>
+            if not inf.is_folder
+                return Pass(path)
+            end
+        Fail(_) => return Pass(path)
+    end
+    base = path
+    while base.len > 1 and (base.ends_with("/") or base.ends_with("\\"))
+        base = base[0..base.len - 1]
+    end
+    cand = f"{base}/main.hua"
+    if files.exists(cand)
+        return Pass(cand)
+    end
+    names = files.list(path).or_err(f"cannot list {path}")?
+    found = [Text]()
+    each nm from names
+        if nm.ends_with(".hua")
+            found.add(nm)
+        end
+    end
+    if found.len == 1
+        return Pass(f"{base}/{found[0]}")
+    end
+    mains = [Text]()
+    each nm from found
+        body = files.read(f"{base}/{nm}").or("")
+        if body.contains("\nrule main(") or body.starts_with("rule main(")
+            mains.add(nm)
+        end
+    end
+    if mains.len == 1
+        return Pass(f"{base}/{mains[0]}")
+    end
+    if found.len == 0
+        return Fail(f"hua outline --project: folder {path} has no .hua files")
+    end
+    if mains.len == 0
+        return Pass("")
+    end
+    cands = mains
+    what = "several entry files"
+    k = cands.len
+    more = ""
+    if k > 5
+        more = f", +{k - 5} more"
+        k = 5
+    end
+    listed = cands[0..k].join(", ")
+    Fail(f"hua outline --project: folder {path} has {what} ({listed}{more}); name one")
+end
+
+// A folder with no entry file: every .hua file by name, `=== name ===` before each, about 60,000 chars at most.
+rule _outline_folder(files fs.Files, path Text, with_tests Bool) [Text] fails Text
+    base = path
+    while base.len > 1 and (base.ends_with("/") or base.ends_with("\\"))
+        base = base[0..base.len - 1]
+    end
+    names = [Text]()
+    each nm from files.list(path).or_err(f"cannot list {path}")?
+        if nm.ends_with(".hua")
+            names.add(nm)
+        end
+    end
+    names = names.sorted
+    res = [Text]()
+    size = 0
+    shown = 0
+    each nm from names
+        part = [f"=== {nm} ==="]
+        prog = parser.parse(files.read(f"{base}/{nm}").or(""))
+        if prog.errors.len > 0
+            part.add(prog.errors[0])
+        else
+            part = part.concat(devtools.outline_prog(prog, with_tests))
+        end
+        cost = 0
+        each line from part
+            cost += line.len + 1
+        end
+        if shown > 0 and size + cost > 60000
+            break
+        end
+        if shown > 0
+            res.add("")
+        end
+        res = res.concat(part)
+        size += cost
+        shown += 1
+    end
+    if shown < names.len
+        res.add(f"(+{names.len - shown} files not shown)")
+    end
+    Pass(res)
+end
+
 rule _outline(args [Text], files fs.Files, app_dir Text, env_root Text?, out io.Out) fails Text
     file = ""
     project = false
@@ -953,7 +1057,7 @@ rule _outline(args [Text], files fs.Files, app_dir Text, env_root Text?, out io.
         else if a == "--include-plugins"
             include_plugins = true
         else if a.starts_with("-")
-            return Fail(f"hua outline: unknown flag `{a}`")
+            return Fail(devtools.with_hint(f"hua outline: unknown flag `{a}`", a, ["--project", "--with-tests", "--include-plugins"]))
         else if file == ""
             file = a
         else
@@ -976,12 +1080,19 @@ rule _outline(args [Text], files fs.Files, app_dir Text, env_root Text?, out io.
         if prog.errors.len > 0
             return Fail(prog.errors[0])
         end
-        each line from devtools.outline_prog(prog, with_tests)
+        each line from devtools.mark_unused(src, prog, devtools.outline_prog(prog, with_tests))
             out.print(line)
         end
         return Pass(Nothing)
     end
-    bundle = _load_entry_bundle(files, app_dir, env_root, file, false)?
+    entry = _project_entry(files, file)?
+    if entry == ""
+        each line from _outline_folder(files, file, with_tests)?
+            out.print(line)
+        end
+        return Pass(Nothing)
+    end
+    bundle = _load_entry_bundle(files, app_dir, env_root, entry, false)?
     each line from devtools.outline_project(bundle, with_tests, include_plugins)
         out.print(line)
     end
@@ -1765,6 +1876,32 @@ rule _check_importers(file Text, target Text, old_src Text, old_prog ast.Program
     Pass(Nothing)
 end
 
+// B2: the files of the project (the folder of `entry_file` and below, as `hua impact` reads it) that `use` the patched file and hold `>>` examples,
+// as paths the launcher can pass to `hua test`; at most MAX_PATCH_USERS. The launcher runs them after the patch is written and prints one `users:` line.
+rule _patch_users(files fs.Files, entry_file Text, file Text) [Text]
+    res = [Text]()
+    when impact.load_project(files, entry_file, file, "")
+        Fail(_) => return res
+        Pass(pm) =>
+            root = path.parent(entry_file)
+            each i from 0..pm.files.len
+                pf = pm.files[i]
+                if i == pm.focus or pf.prog.tests.len == 0 or not (pm.focus in pf.aliases.values)
+                    continue
+                end
+                if res.len == MAX_PATCH_USERS
+                    break
+                end
+                p = pf.rel
+                if root != ""
+                    p = path.join(root, pf.rel)
+                end
+                res.add(p)
+            end
+    end
+    res
+end
+
 // `hua patch <file> <target_name> (--stdin | --body-file <path>) [--add] [--no-test] [--allow-slow] [--entry <app.hua>] [--root <dir>]`
 // or `hua patch [<file>] --batch <plan.json> [--no-test] [--allow-slow] [--entry <app.hua>] [--root <dir>]`
 rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd rand.Source, is_win Bool, app_dir Text, env_root Text?, patch_root Text, typed Bool, out io.Out) fails Text
@@ -1783,6 +1920,9 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
     stage_c = ""
     stage_hua = ""
     stage_manifest = ""
+    line_mode = false
+    line_old = ""
+    line_new = ""
     i = 1
     while i < args.len
         a = args[i]
@@ -1798,6 +1938,14 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
             no_fuzz = true
         else if a == "--remove"
             is_remove = true
+        else if a == "--line"
+            if i + 2 >= args.len
+                return Fail("usage: hua patch <file.hua> <rule> --line <old text> <new text>")
+            end
+            line_mode = true
+            line_old = args[i + 1]
+            line_new = args[i + 2]
+            i += 2
         else if a == "--strict"
             // the launcher (hua.sh / hua.ps1) reads this one: without it fuzz faults are WARN, with it they FAIL; here it is only accepted
             no_test = no_test
@@ -1847,21 +1995,24 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
             i += 1
             stage_manifest = args[i]
         else if a.starts_with("-")
-            return Fail(f"hua patch: unknown flag `{a}`")
+            return Fail(devtools.with_hint(f"hua patch: unknown flag `{a}`", a, ["--stdin", "--add", "--allow-fewer-tests", "--no-test", "--no-fuzz", "--remove", "--line", "--strict", "--allow-slow", "--body-file", "--batch", "--entry", "--root"]))
         else if file == ""
             file = a
         else if rule_name == ""
             rule_name = a
         else
-            return Fail("usage: hua patch <file.hua> <target_name | tests:<rule>> (--stdin | --body-file <path> | --remove) [--add] [--no-test] [--no-fuzz] [--strict] [--allow-slow] [--entry <app.hua>] [--root <dir>]")
+            return Fail("usage: hua patch <file.hua> <target_name | tests:<rule>> (--stdin | --body-file <path> | --remove | --line <old> <new>) [--add] [--no-test] [--no-fuzz] [--strict] [--allow-slow] [--entry <app.hua>] [--root <dir>]")
         end
         i += 1
     end
     if batch_file != ""
         return _patch_batch(batch_file, file, entry_opt, root_opt, allow_fewer, no_test, no_fuzz, stage_c, stage_manifest, files, runner, rnd, is_win, app_dir, env_root, typed, out)
     end
-    if file == "" or rule_name == "" or (not use_stdin and body_file == "" and not is_remove)
-        return Fail("usage: hua patch <file.hua> <target_name | tests:<rule>> (--stdin | --body-file <path> | --remove) [--add] [--no-test] [--no-fuzz] [--strict] [--allow-slow] [--entry <app.hua>] [--root <dir>]")
+    if line_mode and (use_stdin or body_file != "" or is_remove or is_add or rule_name.starts_with("tests:"))
+        return Fail("usage: hua patch <file.hua> <rule> --line <old text> <new text> (not with --stdin, --body-file, --remove, --add or tests:)")
+    end
+    if file == "" or rule_name == "" or (not use_stdin and body_file == "" and not is_remove and not line_mode)
+        return Fail("usage: hua patch <file.hua> <target_name | tests:<rule>> (--stdin | --body-file <path> | --remove | --line <old> <new>) [--add] [--no-test] [--no-fuzz] [--strict] [--allow-slow] [--entry <app.hua>] [--root <dir>]")
     end
     root_canon = ""
     if root_opt != ""
@@ -1887,6 +2038,17 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
         new_rule = ""
     end
     src = files.read(file).or_err(f"cannot read {file}")?
+    if line_mode
+        when devtools.line_edit(src, rule_name, line_old, line_new)
+            Pass(t) => new_rule = t
+            Fail(e) =>
+                el = e.lines
+                if el.len > 1
+                    return Fail(f"patch refused: {el[0]}; {file} untouched\n" + el[1..el.len].join("\n"))
+                end
+                return Fail(f"patch refused: {e}; {file} untouched")
+        end
+    end
     old_prog = parser.parse(src.replace("\r\n", "\n"))
     pr = devtools.patch_source_ex(src, rule_name, new_rule, is_add, allow_fewer, is_remove)?
     new_prog = parser.parse(pr.src)
@@ -1945,6 +2107,10 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
         files.write(stage_c, c_src).or_err(f"cannot write {stage_c}")?
         _write_native(files, checked, st, stage_c)?
         files.write(stage_hua, pr.src).or_err(f"cannot write {stage_hua}")?
+        users = _patch_users(files, entry_file, file)
+        if users.len > 0
+            files.write(stage_hua + ".users", users.join("\n") + "\n").or_err(f"cannot write {stage_hua}.users")?
+        end
         out.print(f"STAGED: {rule_name} in {file} (lines {pr.start_line}..{pr.end_line})")
         return Pass(Nothing)
     end
@@ -1953,7 +2119,7 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
 end
 
 // `hua context <file> <rule_name> [--type] [--no-core] [--entry <app.hua>]`: one-shot rule/type slice with uses, referenced types, callees, callers, and slim FM + plugin docs.
-// `hua context <file> <rule> [--type] [--no-core] [--entry <app.hua>]` | `hua context --project <entry.hua>`.
+// `hua context <file> <rule> [--type] [--no-core] [--entry <app.hua>]` | `hua context <file> <CONST> [--key k]` | `hua context --project <entry.hua>`.
 // Exit codes: 0 ok, 1 failed or refused, 2 usage, 3 the project search skipped files (the first line says INCOMPLETE).
 rule _context(args [Text], files fs.Files, app_dir Text, env_root Text?, cwd Text, out io.Out) Int fails Text
     file = ""
@@ -1961,6 +2127,7 @@ rule _context(args [Text], files fs.Files, app_dir Text, env_root Text?, cwd Tex
     entry_opt = ""
     is_type = false
     no_core = false
+    key = ""
     whole = false
     i = 1
     while i < args.len
@@ -1969,6 +2136,12 @@ rule _context(args [Text], files fs.Files, app_dir Text, env_root Text?, cwd Tex
             whole = true
         else if a == "--type"
             is_type = true
+        else if a == "--key"
+            if i + 1 >= args.len
+                return Fail("usage: hua context <file.hua> <CONST> --key <k>")
+            end
+            i += 1
+            key = args[i]
         else if a == "--no-core"
             no_core = true
         else if a == "--entry"
@@ -1978,7 +2151,7 @@ rule _context(args [Text], files fs.Files, app_dir Text, env_root Text?, cwd Tex
             i += 1
             entry_opt = args[i]
         else if a.starts_with("-")
-            return Fail(f"hua context: unknown flag `{a}`")
+            return Fail(devtools.with_hint(f"hua context: unknown flag `{a}`", a, ["--project", "--type", "--key", "--no-core", "--entry"]))
         else if file == ""
             file = a
         else if target == ""
@@ -2010,6 +2183,29 @@ rule _context(args [Text], files fs.Files, app_dir Text, env_root Text?, cwd Tex
     end
     tmod = _mod_name_for_file(file, entry_file)
     bundle = _load_entry_bundle(files, app_dir, env_root, entry_file, true)?
+    kline_no = 0
+    has_rule = false
+    each lm from bundle.modules
+        if lm.name == tmod
+            each r from lm.prog.rules
+                if r.name == target
+                    has_rule = true
+                end
+            end
+            each k from lm.prog.consts
+                if k.name == target
+                    kline_no = k.line
+                end
+            end
+        end
+    end
+    if key != "" or (kline_no > 0 and not has_rule and not is_type)
+        if kline_no == 0
+            return Fail(f"hua context: no const `{target}` in {file}")
+        end
+        out.print(devtools.const_context(src, kline_no, target, key, path.name(file))?)
+        return Pass(0)
+    end
     // Load brief FM only for plugins actually referenced inside the target rule's text
     plugin_chunks = [Text]()
     if not is_type
@@ -2136,12 +2332,91 @@ rule _impact(args [Text], files fs.Files, cwd Text, out io.Out) Int fails Text
         code = 3
     else
         out.print(f"(no definitions or references found for `{args[2]}`)")
+        names = [Text]()
+        each pf from pm.files
+            names = names.concat(devtools.item_names(pf.prog))
+        end
+        dym = devtools.did_you_mean(args[2], names.unique)
+        if dym != ""
+            out.print(dym)
+        end
         code = 3
     end
     each note from pm.notes
         out.print(note)
     end
     Pass(code)
+end
+
+// Group 15a `hua diagnose <file.hua> [--rule <name>] [--all]`: runs `hua test -v` on the file (hua.sh; hua.ps1 on Windows, UNTESTED-WIN) and hands
+// its PASS/FAIL lines to devtools.diagnose. Read-only. A file that does not compile prints the errors as `check` does (stderr, exit 1).
+rule _diagnose(args [Text], files fs.Files, runner proc.Runner, app_dir Text, env_root Text?, cwd Text, is_win Bool, out io.Out) Int fails Text
+    usage = "usage: hua diagnose <file.hua> [--rule <name>] [--all]"
+    file = ""
+    only = ""
+    all = false
+    i = 1
+    while i < args.len
+        a = args[i]
+        if a == "--all"
+            all = true
+        else if a == "--rule"
+            if i + 1 >= args.len
+                return Fail(usage)
+            end
+            i += 1
+            only = args[i]
+        else if a.starts_with("-")
+            return Fail(devtools.with_hint(f"hua diagnose: unknown flag `{a}`", a, ["--rule", "--all"]))
+        else if file == ""
+            file = a
+        else
+            return Fail(usage)
+        end
+        i += 1
+    end
+    if file == "" or not file.ends_with(".hua")
+        return Fail(usage)
+    end
+    if not files.exists(file)
+        return Fail(f"hua diagnose: no such file: {file}")
+    end
+    root = path.parent(app_dir)
+    prog = "sh"
+    pargs = ["-c", "sh \"\$0\" test -v \"\$1\" 2>&1", path.join(root, "hua.sh"), file]
+    if is_win
+        prog = "powershell"
+        pargs = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(root, "hua.ps1"), "test", "-v", file]
+    end
+    res = runner.run_args(prog, pargs, 0).or_err("hua diagnose: cannot run hua test")?
+    txt = res.stdout
+    if devtools.diag_summary(txt) == ""
+        each ln from txt.lines
+            if not ln.starts_with("compiled ")
+                out.warn(ln)
+            end
+        end
+        return Pass(1)
+    end
+    bundle = _load_entry_bundle(files, app_dir, env_root, file, false)?
+    base_dir = path.parent(file)
+    if base_dir == ""
+        base_dir = "."
+    end
+    srcs = {Text: Text}()
+    each lm from bundle.modules
+        if lm.origin == ""
+            fp = file
+            if lm.name != "entry"
+                fp = path.join(base_dir, f"{lm.name}.hua")
+            end
+            srcs[lm.name] = files.read(fp).or_err(f"cannot read {fp}")?
+        end
+    end
+    pm = impact.load_project(files, file, "", cwd)?
+    d = devtools.diagnose(bundle, srcs, path.name(file), file, txt, pm, only, all)
+    out.print(d.text)
+    Pass(d.code)
 end
 
 // The FM text of the plugin `name` (its fm file), looked up beside the file first, then in Hooah's plugins folder; "" when there is none.
@@ -2165,16 +2440,25 @@ rule _plugin_fm(files fs.Files, local_dir Text, root Text, name Text) Text
     ""
 end
 
-// The topic names `hua fm --topic` accepts, with sizes: the chunks of docs/FM.md in document order, then the FM files of the plugins in `root`.
+// The topic names `hua fm --topic` accepts, with sizes and a short description (group 16): the chunks of docs/FM.md in document order (their
+// `<!-- desc: -->` line), the aliases (`= chunk`), then the FM files of the plugins in `root` (`plugin`). Callers read the name as the first word.
 rule _fm_topics(files fs.Files, fm Text, root Text) [Text]
     res = [Text]()
     each ch from devtools.fm_chunks(fm)
-        res.add(f"{ch.name} {ch.text.len}")
+        res.add(f"{ch.name} {ch.text.len} {devtools.fm_desc(fm, ch.name)}".trim)
+    end
+    // topic aliases (`fails` .. `option`) with the size of the chunk they print
+    each al from devtools.FM_TOPIC_ALIASES.keys
+        sz = 0
+        each cn from devtools.fm_topic_names(al)
+            sz += devtools.fm_chunk_text(fm, cn).len
+        end
+        res.add(f"{al} {sz} = {devtools.FM_TOPIC_ALIASES.get(al).or(al)}")
     end
     each pn from files.list(root).or([Text]()).concat(files.list("plugins").or([Text]())).unique.sorted
         body = _plugin_fm(files, ".", root, pn)
         if body != ""
-            res.add(f"{pn} {body.len}")
+            res.add(f"{pn} {body.len} plugin")
         end
     end
     res
@@ -2187,12 +2471,25 @@ rule _fm(args [Text], files fs.Files, app_dir Text, env_root Text?, full Text?, 
     file = ""
     brief = false
     list_all = false
+    with_core = false
     topics = [Text]()
+    for_words = ""
+    tools_only = false
     i = 1
     while i < args.len
         a = args[i]
         if a == "--brief"
             brief = true
+        else if a == "--tools"
+            tools_only = true
+        else if a == "--for"
+            if i + 1 >= args.len
+                return Fail("usage: hua fm [file.hua] --for \"<task words>\"")
+            end
+            i += 1
+            for_words = args[i]
+        else if a == "--with-core"
+            with_core = true
         else if a == "--list"
             list_all = true
         else if a == "--topic"
@@ -2203,29 +2500,83 @@ rule _fm(args [Text], files fs.Files, app_dir Text, env_root Text?, full Text?, 
             each tp from args[i].split(",")
                 t = tp.trim
                 if t != ""
-                    topics.add(t)
+                    each tn from devtools.fm_topic_names(t)
+                        if not (tn in topics)
+                            topics.add(tn)
+                        end
+                    end
                 end
             end
         else if a.starts_with("-")
-            return Fail(f"hua fm: unknown flag `{a}`")
+            return Fail(devtools.with_hint(f"hua fm: unknown flag `{a}`", a, ["--brief", "--with-core", "--list", "--topic", "--tools", "--for"]))
         else if file == ""
             file = a
         else
-            return Fail("usage: hua fm <file.hua> [--brief] | hua fm --brief | hua fm --topic <t1,t2,...> | hua fm --list")
+            return Fail("usage: hua fm <file.hua> [--brief] | hua fm --brief | hua fm --topic <t1,t2,...> | hua fm --list | hua fm --tools")
         end
         i += 1
     end
-    if file == "" and not brief and not list_all and topics.len == 0
-        return Fail("usage: hua fm <file.hua> [--brief] | hua fm --brief | hua fm --topic <t1,t2,...> | hua fm --list")
+    if file == "" and not brief and not list_all and topics.len == 0 and for_words == "" and not tools_only
+        return Fail("usage: hua fm <file.hua> [--brief] | hua fm --brief | hua fm --topic <t1,t2,...> | hua fm --list | hua fm --tools")
     end
     docs = path.join(path.parent(app_dir), "docs/FM.md")
     fm = files.read(docs).or_err(f"cannot read {docs}")?
+    root = plugin_root(env_root, app_dir)
+    if tools_only
+        out.print(devtools.fm_chunk_text(fm, "commands"))
+        return Pass(Nothing)
+    end
     root = plugin_root(env_root, app_dir)
     if list_all
         each tl from _fm_topics(files, fm, root)
             out.print(tl)
         end
         return Pass(Nothing)
+    end
+    // E1 `--for "<task words>"`: the topics the words name join the ones asked for (or picked from the file)
+    for_topics = [Text]()
+    if for_words != ""
+        valid_for = [Text]()
+        each tl from _fm_topics(files, fm, root)
+            valid_for.add(tl.split(" ")[0])
+        end
+        found_for = devtools.fm_for_topics(for_words, valid_for)
+        // an alias (`lists`, `fails`) stands for its chunk, the same as under `--topic`
+        for_topics = [Text]()
+        each ft from found_for
+            each tn from devtools.fm_topic_names(ft)
+                if not (tn in for_topics)
+                    for_topics.add(tn)
+                end
+            end
+        end
+        if file == ""
+            each ft from for_topics
+                if not (ft in topics)
+                    topics.add(ft)
+                end
+            end
+            if topics.len == 0
+                out.print(devtools.fm_brief(fm, [Text]()))
+                out.print(f"(no topic matched: {for_words})")
+                return Pass(Nothing)
+            end
+        end
+    end
+    for_chunks = [Text]()
+    for_plugins = [Text]()
+    if file != ""
+        known_for = [Text]()
+        each ch from devtools.fm_chunks(fm)
+            known_for.add(ch.name)
+        end
+        each ft from for_topics
+            if ft in known_for
+                for_chunks.add(ft)
+            else
+                for_plugins.add(ft)
+            end
+        end
     end
     if file == ""
         if topics.len > 0
@@ -2235,13 +2586,19 @@ rule _fm(args [Text], files fs.Files, app_dir Text, env_root Text?, full Text?, 
             end
             each tp from topics
                 if not (tp in valid)
-                    return Fail(f"hua fm: unknown topic `{tp}`; valid topics: {valid.join(", ")} (`hua fm --list` shows sizes)")
+                    dym = devtools.did_you_mean_all(tp, valid)
+                    if dym != ""
+                        dym = f" ({dym})"
+                    end
+                    return Fail(f"hua fm: unknown topic `{tp}`{dym}; valid topics: {valid.join(", ")} (`hua fm --list` shows sizes)")
                 end
             end
+            tt = devtools.fm_topics(fm, topics, with_core)
             if brief
-                out.print(devtools.fm_brief(fm, topics))
-            else
-                out.print(devtools.fm_topics(fm, topics))
+                tt = devtools.fm_brief(fm, topics)
+            end
+            if tt != ""
+                out.print(tt)
             end
             known = [Text]()
             each ch from devtools.fm_chunks(fm)
@@ -2251,8 +2608,11 @@ rule _fm(args [Text], files fs.Files, app_dir Text, env_root Text?, full Text?, 
                 if not (tp in known)
                     body = _plugin_fm(files, ".", root, tp)
                     if body != ""
-                        out.print("")
+                        if tt != ""
+                            out.print("")
+                        end
                         out.print(body)
+                        tt = body
                     end
                 end
             end
@@ -2266,8 +2626,8 @@ rule _fm(args [Text], files fs.Files, app_dir Text, env_root Text?, full Text?, 
     plugin_names = [Text]()
     if brief
         pick = devtools.fm_pick(src)
-        out.print(devtools.fm_brief(fm, pick.chunks))
-        plugin_names = pick.plugins
+        out.print(devtools.fm_brief(fm, pick.chunks.concat(for_chunks).unique))
+        plugin_names = pick.plugins.concat(for_plugins).unique
     else if mode == "all"
         out.print(devtools.fm_all(fm))
         plugin_names = devtools.fm_pick(src).plugins
@@ -2283,10 +2643,10 @@ rule _fm(args [Text], files fs.Files, app_dir Text, env_root Text?, full Text?, 
         plugin_names = needs.plugins
     else
         pick = devtools.fm_pick(src)
-        out.print(devtools.fm_slim(fm, pick.chunks))
+        out.print(devtools.fm_slim(fm, pick.chunks.concat(for_chunks).unique))
         out.print("")
         out.print("(Rest of the manual: `HUA_FM_FULL=all hua fm FILE`.)")
-        plugin_names = pick.plugins
+        plugin_names = pick.plugins.concat(for_plugins).unique
     end
     local_dir = path.parent(file)
     if local_dir == ""
@@ -2431,6 +2791,10 @@ rule main(sys) fails Text
     if sys.args.len >= 2 and sys.args[0] == "fmt"
         return _fmt(sys.args, sys.files, sys.out)
     end
+    // Group 10: `hua help`, `hua --help` and `hua -h` print the command list (the `commands` chunk of docs/FM.md, the same text as `hua fm --tools`)
+    if sys.args.len >= 1 and sys.args[0] in ["help", "--help", "-h"]
+        return _help(sys.files, sys.app_dir(), sys.out)
+    end
     // Exit codes of every hua command: 0 ok, 1 failed or refused, 2 usage, 3 ambiguous / unknown symbol / incomplete result (docs/FM.md, `tools`).
     if sys.args.len >= 1 and sys.args[0] == "outline"
         when _outline(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.out)
@@ -2453,9 +2817,52 @@ rule main(sys) fails Text
                 sys.exit(_exit_code(e))
         end
     end
+    // Group 15a: `hua diagnose <file> [--rule <name>] [--all]` runs the examples and prints the failures grouped by rule (devtools.diagnose)
+    if sys.args.len >= 1 and sys.args[0] == "diagnose"
+        cwd_dg = sys.files.realpath(".").or(sys.env("PWD").or(""))
+        when _diagnose(sys.args, sys.files, sys.proc, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), cwd_dg, sys.env("OS").or("") == "Windows_NT", sys.out)
+            Pass(code) =>
+                if code != 0
+                    sys.exit(code)
+                end
+                return Pass(Nothing)
+            Fail(e) =>
+                sys.warn(e)
+                sys.exit(_exit_code(e))
+        end
+    end
     if sys.args.len >= 1 and sys.args[0] == "context"
         cwd_ctx = sys.files.realpath(".").or(sys.env("PWD").or(""))
         when _context(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), cwd_ctx, sys.out)
+            Pass(code) =>
+                if code != 0
+                    sys.exit(code)
+                end
+                return Pass(Nothing)
+            Fail(e) =>
+                sys.warn(e)
+                sys.exit(_exit_code(e))
+        end
+    end
+    if sys.args.len >= 1 and sys.args[0] == "status"
+        when _status(sys.args, sys.files, sys.out)
+            Pass(_) => return Pass(Nothing)
+            Fail(e) =>
+                sys.warn(e)
+                sys.exit(_exit_code(e))
+        end
+    end
+    if sys.args.len >= 1 and sys.args[0] == "new"
+        when _new(sys.args, sys.files, sys.out)
+            Pass(_) => return Pass(Nothing)
+            Fail(e) =>
+                sys.warn(e)
+                sys.exit(_exit_code(e))
+        end
+    end
+    if sys.args.len >= 2 and sys.args[0] == "patch" and "--delete" in sys.args
+        cwd_del = sys.files.realpath(".").or(sys.env("PWD").or(""))
+        when _patch_delete(sys.args, sys.files, sys.random, cwd_del, sys.env("OS").or("").lower.contains("windows"), sys.env("HUA_PATCH_ROOT").or(""), sys.out)
             Pass(code) =>
                 if code != 0
                     sys.exit(code)
@@ -2492,6 +2899,47 @@ rule main(sys) fails Text
                 sys.exit(_exit_code(e))
         end
     end
+    if sys.args.len >= 1 and sys.args[0] == "search"
+        when _search(sys.args, sys.files, sys.out)
+            Pass(_) => return Pass(Nothing)
+            Fail(e) =>
+                sys.warn(e)
+                sys.exit(_exit_code(e))
+        end
+    end
+    if sys.args.len >= 1 and sys.args[0] == "deps"
+        when _deps(sys.args, sys.files, sys.out)
+            Pass(_) => return Pass(Nothing)
+            Fail(e) =>
+                sys.warn(e)
+                sys.exit(_exit_code(e))
+        end
+    end
+    if sys.args.len >= 1 and sys.args[0] == "slice"
+        when _slice(sys.args, sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.out)
+            Pass(_) => return Pass(Nothing)
+            Fail(e) =>
+                sys.warn(e)
+                sys.exit(_exit_code(e))
+        end
+    end
+    if sys.args.len >= 1 and sys.args[0] == "rename"
+        cwd_ren = sys.files.realpath(".").or(sys.env("PWD").or(""))
+        when _rename(sys.args, sys.files, sys.random, cwd_ren, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.out)
+            Pass(code) =>
+                if code != 0
+                    sys.exit(code)
+                end
+                return Pass(Nothing)
+            Fail(e) =>
+                sys.warn(e)
+                sys.exit(_exit_code(e))
+        end
+    end
+    if sys.args.len >= 1 and not (sys.args[0] in HUA_COMMANDS) and not _is_mode(sys.args[0])
+        sys.warn(devtools.with_hint(f"hua: unknown command `{sys.args[0]}`", sys.args[0], HUA_COMMANDS))
+        sys.exit(2)
+    end
     if sys.args.len < 3
         sys.warn("usage: main.hua <build|test> <in.hua> <out.c>")
         sys.exit(2)
@@ -2513,13 +2961,20 @@ rule main(sys) fails Text
     // `tls` plugin in front (the core http client takes its TLS engine from it); a program with only plain http:// urls is not.
     with_tls = false
     shown = 0
+    // F1 `--timings`: hua.sh sets HUA_TIMINGS=1 and reads `<out.c>.timings` (parse, check and codegen in ms)
+    timing = sys.env("HUA_TIMINGS").or("") == "1"
+    t_start = sys.clock.mono_ms()
     st = _load_program(base_files, root_files, root, base_dir, entry_name, in_path, with_tls)
+    ms_parse = sys.clock.mono_ms() - t_start
+    ms_check = 0
     bundle = ast.ModuleBundle([ast.LoadedModule](), [Text]())
     pass_no = 0
     while pass_no < 2
         pass_no += 1
         if pass_no > 1
+            t_reload = sys.clock.mono_ms()
             st = _load_program(base_files, root_files, root, base_dir, entry_name, in_path, with_tls)
+            ms_parse += sys.clock.mono_ms() - t_reload
         end
         each pe from _plugin_errors(st.bundle.modules, st.manifests)
             st.bundle.errors.add(pe)
@@ -2529,25 +2984,32 @@ rule main(sys) fails Text
         end
         shown = st.warnings.len
         if st.bundle.errors.len > 0
-            each err from st.bundle.errors
+            each err from _shown_errors(st.bundle.errors, st.bundle.modules, entry_name)
                 sys.warn(err)
             end
             hint = _plugin_entry_hint(base_files, in_path)
             if hint != ""
                 sys.warn(hint)
             end
-            return Fail(f"{st.bundle.errors.len} error(s)")
+            return Fail(_error_count(st.bundle.errors.unique.len))
         end
+        t_check = sys.clock.mono_ms()
         bundle = checker.check_bundle_mode(st.bundle, mode)
+        ms_check += sys.clock.mono_ms() - t_check
+        if bundle.errors.len == 0 and pass_no == 1
+            each uw from _unused_warnings(bundle.modules, entry_name)
+                sys.warn(uw)
+            end
+        end
         if bundle.errors.len > 0
-            each err from bundle.errors
+            each err from _shown_errors(bundle.errors, bundle.modules, entry_name)
                 sys.warn(err)
             end
             hint = _plugin_entry_hint(base_files, in_path)
             if hint != ""
                 sys.warn(hint)
             end
-            return Fail(f"{bundle.errors.len} error(s)")
+            return Fail(_error_count(bundle.errors.unique.len))
         end
         if with_tls or not _tls_wanted(is_windows, base_files, root_files, st, bundle)
             break
@@ -2555,14 +3017,86 @@ rule main(sys) fails Text
         with_tls = true
     end
 
+    t_gen = sys.clock.mono_ms()
+    if mode == "test"
+        bundle = _add_snippets(bundle, base_files, entry_name)
+    end
     typed = sys.env("HUA_TYPED").or("") != "0"   // H3: typed code generation is the default; HUA_TYPED=0 turns it off (boxed code)
-    c_src = codegen.emit_bundle_c(bundle, mode, typed)
+    if sys.args.len >= 4 and sys.args[3] == "--split" and (mode == "test" or mode == "build")
+        // split C (hua.sh test/run): <out.c> is the main unit, <out.c>.u<N>.c one unit per module, <out.c>.units lists them
+        units = codegen.emit_bundle_units(bundle, mode, typed)
+        unames = [Text]()
+        each ui from 1..units.len
+            up = f"{out_path}.u{ui}.c"
+            sys.write(up, _entry_define(mode, entry_name) + units[ui]).or_err(f"cannot write {up}")?
+            unames.add(up)
+        end
+        sys.write(out_path, _entry_define(mode, entry_name) + units[0]).or_err(f"cannot write {out_path}")?
+        sys.write(f"{out_path}.units", unames.join("\n") + "\n").or_err(f"cannot write {out_path}.units")?
+        _write_native(sys.files, bundle, st, out_path)?
+        if timing
+            sys.write(f"{out_path}.timings", f"parse {ms_parse} check {ms_check} codegen {sys.clock.mono_ms() - t_gen}\n").or_err(f"cannot write {out_path}.timings")?
+        end
+        sys.print(f"compiled {in_path} ({bundle.modules.len} module(s), {units.len} C units) -> {out_path}")
+        return Pass(Nothing)
+    end
+    c_src = _entry_define(mode, entry_name) + codegen.emit_bundle_c(bundle, mode, typed)
     if typed and sys.env("HUA_TYPED_STATS").or("") == "1"
         sys.warn(_typed_stats(c_src))
     end
     sys.write(out_path, c_src).or_err(f"cannot write {out_path}")?
     _write_native(sys.files, bundle, st, out_path)?
+    if timing
+        sys.write(f"{out_path}.timings", f"parse {ms_parse} check {ms_check} codegen {sys.clock.mono_ms() - t_gen}\n").or_err(f"cannot write {out_path}.timings")?
+    end
     sys.print(f"compiled {in_path} ({bundle.modules.len} module(s)) -> {out_path}")
+end
+
+// The errors as printed: `entry: line 3: ..` names the entry file (`b.hua: line 3: ..`) and a module's `util: ..` its file `util.hua: ..`;
+// at most 5, then `(+N more errors)`.
+rule _shown_errors(errs [Text], mods [ast.LoadedModule], entry_name Text) [Text]
+    res = [Text]()
+    // an arm with several patterns checks its body once per pattern, so the same error can come twice: show it once
+    errs_u = errs.unique
+    each err from errs_u
+        if res.len == 5
+            break
+        end
+        e = err
+        if e.starts_with("entry: ")
+            e = entry_name + e[5..e.len]
+        else
+            each lm from mods
+                if lm.origin == "" and lm.name != "entry" and e.starts_with(f"{lm.name}: ")
+                    e = f"{lm.name}.hua" + e[lm.name.len..e.len]
+                    break
+                end
+            end
+        end
+        res.add(e)
+    end
+    if errs_u.len > 5
+        res.add(f"(+{errs_u.len - 5} more errors)")
+    end
+    res
+end
+
+>> _shown_errors(["entry: line 3: x"], [ast.LoadedModule](), "b.hua") == ["b.hua: line 3: x"]
+
+rule _error_count(n Int) Text
+    if n > 5
+        return f"{n} error(s), 5 shown"
+    end
+    f"{n} error(s)"
+end
+
+// `hua test`: the FAIL lines of the entry's examples name the entry file (codegen writes `HUA_ENTRY_NAME ": label"`).
+rule _entry_define(mode Text, entry_name Text) Text
+    if mode != "test"
+        return ""
+    end
+    nm = entry_name.replace("\\", "\\\\").replace("\"", "\\\"")
+    f"#define HUA_ENTRY_NAME \"{nm}\"\n"
 end
 
 // H3: HUA_TYPED_STATS=1 prints how many raw operators (calls of the huaT_* helpers), typed entries and direct typed calls the typed C holds.
@@ -2579,4 +3113,854 @@ rule _typed_stats(c Text) Text
     entries = c.split("    hua_depth_probe();\n").len - 1
     direct = c.split("_ruleT_").len - 1 - 3 * entries
     f"typed stats: {total} raw helper uses: " + parts.join(" ") + f"; typed entries {entries}, direct typed calls {direct}"
+end
+
+// Every command name `hua` knows (for "did you mean" on a mistyped one).
+// `hua help`: the `commands` chunk of docs/FM.md (one line per command with its flags); without the manual, the command names.
+rule _help(files fs.Files, app_dir Text, out io.Out) fails Text
+    docs = path.join(path.parent(app_dir), "docs/FM.md")
+    t = devtools.fm_chunk_text(files.read(docs).or(""), "commands")
+    if t == ""
+        names = HUA_COMMANDS.join(", ")
+        out.print(f"usage: hua <command> ...; commands: {names} (no {docs} for the flags)")
+        return Pass(Nothing)
+    end
+    out.print(t)
+    Pass(Nothing)
+end
+
+HUA_COMMANDS = ["help", "check", "build", "test", "run", "patch", "pin", "trust", "toolchain", "fmt", "outline", "impact", "context", "fm", "search", "deps", "slice", "rename", "status", "new", "diagnose", "version"]
+
+// C10: one warning line per local that is assigned but never read (group 14: and per silent no-op, checker.silent_warnings), in the files of the program (not plugins), at most 5 then `(+N more warnings)`.
+rule _unused_warnings(mods [ast.LoadedModule], entry_name Text) [Text]
+    found = [Text]()
+    each lm from mods
+        if lm.origin == ""
+            fname = f"{lm.name}.hua"
+            if lm.name == "entry"
+                fname = entry_name
+            end
+            each sw from checker.silent_warnings(lm.prog)
+                found.add(f"{fname}: {sw}")
+            end
+            each w from devtools.unused_locals(lm.prog)
+                found.add(f"{fname}: {w}")
+            end
+        end
+    end
+    if found.len <= 5
+        return found
+    end
+    res = found[0..5]
+    res.add(f"(+{found.len - 5} more warnings)")
+    res
+end
+
+// 1.8: `hua test` FAIL lines get the first body line of the rule under the failing example (files of the program only).
+rule _add_snippets(bundle ast.ModuleBundle, base fs.Read, entry_name Text) ast.ModuleBundle
+    mods = [ast.LoadedModule]()
+    each lm from bundle.modules
+        m = lm
+        if lm.origin == "" and lm.prog.tests.len > 0
+            fname = f"{lm.name}.hua"
+            if lm.name == "entry"
+                fname = entry_name
+            end
+            when base.read(fname)
+                Pass(src) => m.prog = devtools.with_snippets(lm.prog, src)
+                Fail(_) => _ = 0
+            end
+        end
+        mods.add(m)
+    end
+    res = bundle
+    res.modules = mods
+    res
+end
+
+// 1.3 `hua search <word> [folder]`: one line per line of a .hua file under the folder (default `.`) that holds the word as a whole word,
+// `file:line rule`; at most 20, then `(+N more)`. Exit 1 when nothing matches.
+rule _search(args [Text], files fs.Files, out io.Out) fails Text
+    if args.len < 2 or args.len > 3 or args[1].starts_with("-")
+        return Fail("usage: hua search <word> [folder]")
+    end
+    word = args[1]
+    dir = "."
+    if args.len == 3
+        dir = args[2]
+    end
+    base = files.read_only(dir)
+    hits = [Text]()
+    each rel from impact.hua_paths(base)
+        when base.read(rel)
+            Pass(src) =>
+                shown = rel
+                if dir != "."
+                    shown = path.join(dir, rel)
+                end
+                hits = hits.concat(devtools.search_file(shown, src, word))
+            Fail(_) => _ = 0
+        end
+    end
+    if hits.len == 0
+        return Fail(f"no matches for `{word}` in {dir}")
+    end
+    each i from 0..hits.len
+        if i == 20
+            out.print(f"(+{hits.len - 20} more)")
+            break
+        end
+        out.print(hits[i])
+    end
+    Pass(Nothing)
+end
+
+// The compile modes hua.sh passes as the first argument (`build`, `test`, `fuzz`, `fuzz:<rule>`, `fuzzdiff:..`).
+rule _is_mode(a Text) Bool
+    a in ["build", "test", "fuzz"] or a.starts_with("fuzz:") or a.starts_with("fuzzdiff:")
+end
+
+>> _is_mode("fuzz:dbl") == true
+>> _is_mode("serch") == false
+
+// ---- Group 5 agent commands: hua deps (1.5), hua slice (1.4), hua rename (1.6) ------------------------------------------------------------
+
+// 1.5 `hua deps <file.hua>`: one line per module the file uses, `calc (8 lines): dbl, quad` with the names its rules use from it (sorted, at most 8,
+// then `(+N more)`; `-` for none). A standard module says `(std)`, a module that is no file beside it `(plugin)`.
+rule _deps(args [Text], files fs.Files, out io.Out) fails Text
+    if args.len != 2 or args[1].starts_with("-")
+        return Fail("usage: hua deps <file.hua>")
+    end
+    file = args[1]
+    src = files.read(file).or_err(f"cannot read {file}")?
+    prog = parser.parse(src)
+    if prog.errors.len > 0
+        return Fail(f"{path.name(file)}: {prog.errors[0]}")
+    end
+    if prog.uses.len == 0
+        out.print(f"{path.name(file)} uses no modules")
+        return Pass(Nothing)
+    end
+    dir = path.parent(file)
+    if dir == ""
+        dir = "."
+    end
+    each u from prog.uses
+        q = path.name(u)
+        what = "plugin"
+        if checker.is_std_mod(u)
+            what = "std"
+        else
+            when files.read(path.join(dir, u + ".hua"))
+                Pass(ms) => what = f"{ms.lines.len} lines"
+                Fail(_) => _ = 0
+            end
+        end
+        used = devtools.used_from(prog, q)
+        out.print(f"{q} ({what}): {used}")
+    end
+    Pass(Nothing)
+end
+
+// 1.4 `hua slice <file.hua> <rule> [rule ...]` (also `a,b`): the named rules with their `>>` lines, then the types, consts and callees they use, once.
+rule _slice(args [Text], files fs.Files, app_dir Text, env_root Text?, out io.Out) fails Text
+    usage = "usage: hua slice <file.hua> <rule> [rule ...]"
+    if args.len < 3 or args[1].starts_with("-")
+        return Fail(usage)
+    end
+    file = args[1]
+    targets = [Text]()
+    each a from args[2..args.len]
+        if a.starts_with("-")
+            return Fail(devtools.with_hint(f"hua slice: unknown flag `{a}`", a, [Text]()))
+        end
+        each nm from a.split(",")
+            t = nm.trim
+            if t != "" and not (t in targets)
+                targets.add(t)
+            end
+        end
+    end
+    if targets.len == 0
+        return Fail(usage)
+    end
+    src = files.read(file).or_err(f"cannot read {file}")?
+    bundle = _load_entry_bundle(files, app_dir, env_root, file, false)?
+    out.print(devtools.rule_slice(bundle, src, "entry", targets, path.name(file))?)
+    Pass(Nothing)
+end
+
+rule _is_name(s Text) Bool
+    if s == "" or s[0..1].is_digits
+        return false
+    end
+    each i from 0..s.len
+        c = s[i..i + 1]
+        if not (c == "_" or c.is_letters or c.is_digits) or Bytes(c).len != 1
+            return false
+        end
+    end
+    true
+end
+
+>> _is_name("twice_2") == true
+>> _is_name("2x") == false
+>> _is_name("a.b") == false
+
+// 1.6 `hua rename <file.hua> <old> <new>`: renames a rule, const, data, choice or variant that the file declares, at its definition and every use in the
+// project (the .hua files under the file's folder, `>>` lines included; comments and strings are left alone), then prints one line. Group 9:
+// `hua rename <file.hua> <Type>.<field> <new>` renames a field of a data type the file declares: its declaration, named arguments and `.field` reads
+// of values of that type only (the checker types each site; a site it cannot type refuses). A name the file or a user of it already has refuses;
+// every rename is compile-checked in memory first (each project file as an entry), and nothing is written on any failure. The same command with the
+// names swapped undoes it. Exit 3 when the file has no such name.
+data RenPlan
+    code Int
+    msg Text
+    paths [Text]
+    news {Text: Text}
+    origs {Text: Text}
+    changed [Text]
+    nsites Int
+    notes [Text]
+end
+
+rule _ren_none(code Int, msg Text) RenPlan
+    RenPlan(code, msg, [Text](), {Text: Text}(), {Text: Text}(), [Text](), 0, [Text]())
+end
+
+// The project files in rename order: the declaring file first, then the others in project order.
+rule _ren_order(pm impact.Project, first Int) [Int]
+    order = [first]
+    each i from 0..pm.files.len
+        if i != first
+            order.add(i)
+        end
+    end
+    order
+end
+
+// The errors of checking `fp` as an entry (test mode), with the project files named in `srcs` (normalised path -> text) read from `srcs`.
+rule _ren_check(files fs.Files, app_dir Text, env_root Text?, fp Text, srcs {Text: Text}) [Text]
+    base_dir = path.parent(fp)
+    if base_dir == ""
+        base_dir = "."
+    end
+    proot = plugin_root(env_root, app_dir)
+    st = _load_program(files.read_only(base_dir), files.read_only(proot), proot, base_dir, path.name(fp), fp, false)
+    if st.bundle.errors.len > 0
+        return st.bundle.errors
+    end
+    mods = [ast.LoadedModule]()
+    errs = [Text]()
+    each lm from st.bundle.modules
+        if lm.origin == ""
+            mp = fp
+            if lm.name != "entry"
+                mp = path.join(base_dir, f"{lm.name}.hua")
+            end
+            key = _norm_path(mp)
+            if key in srcs
+                pr = parser.parse(srcs[key])
+                each pe from pr.errors
+                    errs.add(f"{lm.name}: {pe}")
+                end
+                mods.add(ast.LoadedModule(lm.name, pr, lm.origin))
+                continue
+            end
+        end
+        mods.add(lm)
+    end
+    if errs.len > 0
+        return errs
+    end
+    checker.check_bundle_mode(ast.ModuleBundle(mods, [Text]()), "test").errors
+end
+
+// "rename compile-verify": every project file checked as an entry with the new texts must give no error it did not give before.
+rule _ren_verify(files fs.Files, app_dir Text, env_root Text?, pm impact.Project, root Text, news {Text: Text}) fails Text
+    srcs = {Text: Text}()
+    each fp0 from news.keys
+        srcs[_norm_path(fp0)] = news[fp0]
+    end
+    each pf from pm.files
+        fp = path.join(root, pf.rel)
+        cnt = {Text: Int}()
+        each e from _ren_check(files, app_dir, env_root, fp, {Text: Text}())
+            cnt[e] = cnt.get(e).or(0) + 1
+        end
+        each e2 from _ren_check(files, app_dir, env_root, fp, srcs)
+            c = cnt.get(e2).or(0)
+            if c > 0
+                cnt[e2] = c - 1
+            else
+                shown = e2
+                if shown.starts_with("entry: ")
+                    shown = shown[7..]
+                end
+                return Fail(f"hua rename: refused, the project would not compile after the rename (nothing was written): {pf.rel}: {shown}")
+            end
+        end
+    end
+    Pass(Nothing)
+end
+
+// Rule, const, data, choice and variant renames.
+rule _ren_name_plan(pm impact.Project, root Text, file Text, old Text, new Text, files fs.Files) RenPlan fails Text
+    res = impact.decl_any_in_focus(pm, old)
+    if not res.found
+        cands = devtools.item_names(pm.files[pm.focus].prog)
+        each c0 from pm.files[pm.focus].prog.choices
+            each v0 from c0.variants
+                cands.add(v0.name)
+            end
+        end
+        return Pass(_ren_none(3, devtools.with_hint(f"hua rename: no rule, const, type or variant `{old}` in {path.name(file)}", old, cands)))
+    end
+    tg = res.target
+    is_type = tg.kind == "data" or tg.kind == "choice" or tg.kind == "variant"
+    // a clash: `new` is any name of the declaring file, or `alias.new` in a file that uses it
+    dpf = pm.files[tg.file]
+    each tk from dpf.toks
+        if tk.val == new
+            return Fail(f"hua rename: refused, `{new}` is already used in {dpf.rel} line {tk.line}")
+        end
+    end
+    quals = {Int: [Text]}()
+    each fi from 0..pm.files.len
+        qs = [Text]()
+        each al from pm.files[fi].aliases.keys
+            if pm.files[fi].aliases[al] == tg.file
+                qs.add(al)
+            end
+        end
+        quals[fi] = qs
+        each q from qs
+            each li from 0..pm.files[fi].lines.len
+                if devtools.rename_in_line(pm.files[fi].lines[li], q, new, "_") != pm.files[fi].lines[li]
+                    return Fail(f"hua rename: refused, `{q}.{new}` is already used in {pm.files[fi].rel} line {li + 1}")
+                end
+            end
+        end
+    end
+    // the site lines of each file (`impact` keeps out names a rule declares for itself)
+    site_lines = {Int: [Int]}()
+    each s from impact.sites_of(pm, tg)
+        lns = site_lines.get(s.file).or([Int]())
+        if not (s.line in lns)
+            lns.add(s.line)
+        end
+        site_lines[s.file] = lns
+    end
+    plan = _ren_none(0, "")
+    each fi2 from _ren_order(pm, tg.file)
+        sl = site_lines.get(fi2).or([Int]())
+        if sl.len == 0 and not (is_type and quals[fi2].len > 0)
+            continue
+        end
+        fp = path.join(root, pm.files[fi2].rel)
+        orig = files.read(fp).or_err(f"cannot read {fp}")?
+        parts = orig.split("\n")
+        n_here = 0
+        each li2 from 0..parts.len
+            on_site = (li2 + 1) in sl
+            if not on_site and not is_type
+                continue
+            end
+            before = parts[li2]
+            after = before
+            if fi2 == tg.file
+                if on_site
+                    after = devtools.rename_in_line(after, "", old, new)
+                end
+                if tg.kind == "variant"
+                    after = devtools.rename_in_line(after, tg.owner, old, new)
+                end
+            else
+                each q2 from quals[fi2]
+                    if on_site or is_type
+                        after = devtools.rename_in_line(after, q2, old, new)
+                    end
+                    if tg.kind == "variant"
+                        after = devtools.rename_in_line(after, f"{q2}.{tg.owner}", old, new)
+                    end
+                end
+            end
+            if after != before
+                parts[li2] = after
+                n_here += 1
+            end
+        end
+        if n_here > 0
+            plan.nsites += n_here
+            plan.origs[fp] = orig
+            plan.news[fp] = parts.join("\n")
+            plan.paths.add(fp)
+            plan.changed.add(pm.files[fi2].rel)
+        end
+    end
+    Pass(plan)
+end
+
+// Group 9: the field `fld` of the data type `tyn` that the focus file declares.
+rule _ren_field_plan(pm impact.Project, root Text, file Text, tyn Text, fld Text, new Text, files fs.Files, app_dir Text, env_root Text?) RenPlan fails Text
+    dfi = pm.focus
+    dpf = pm.files[dfi]
+    dd = ast.DataDecl("", [ast.FieldDecl](), 0, 0)
+    found = false
+    dnames = [Text]()
+    each d from dpf.prog.datas
+        dnames.add(d.name)
+        if d.name == tyn
+            dd = d
+            found = true
+        end
+    end
+    if not found
+        return Pass(_ren_none(3, devtools.with_hint(f"hua rename: no data `{tyn}` in {path.name(file)}", tyn, dnames)))
+    end
+    fnames = [Text]()
+    each df from dd.fields
+        fnames.add(df.name)
+    end
+    if not (fld in fnames)
+        return Pass(_ren_none(3, devtools.with_hint(f"hua rename: `{tyn}` has no field `{fld}`", fld, fnames)))
+    end
+    if new in fnames
+        return Fail(f"hua rename: refused, `{tyn}` already has a field `{new}`")
+    end
+    // every place that may name the field, each replaced by its own probe name in memory
+    texts = {Int: [Text]}()
+    origs = {Int: Text}()
+    probe = {Text: Text}()
+    c_file = [Int]()
+    c_line = [Int]()
+    c_spot = [Int]()
+    decl_li = -1
+    decl_spot = -1
+    each fi from 0..pm.files.len
+        fp = path.join(root, pm.files[fi].rel)
+        orig = files.read(fp).or_err(f"cannot read {fp}")?
+        lines = orig.split("\n")
+        origs[fi] = orig
+        texts[fi] = lines
+        als = pm.files[fi].aliases.keys
+        plines = lines
+        any = false
+        each li from 0..lines.len
+            if fi == dfi and li + 1 > dd.line and li + 1 < dd.end_line
+                sp0 = devtools.word_spots(lines[li], fld)
+                if sp0.len > 0 and lines[li].trim.starts_with(fld + " ")
+                    decl_li = li
+                    decl_spot = sp0[0]
+                end
+                continue
+            end
+            sp = devtools.field_spots(lines[li], fld, als)
+            if sp.len > 0
+                labels = [Text]()
+                each p from sp
+                    labels.add(f"zzrn{c_file.len}q")
+                    c_file.add(fi)
+                    c_line.add(li)
+                    c_spot.add(p)
+                end
+                plines[li] = devtools.replace_spots_each(lines[li], sp, fld.chars.len, labels)
+                any = true
+            end
+        end
+        if any
+            probe[_norm_path(fp)] = plines.join("\n")
+        end
+    end
+    if decl_li < 0
+        return Fail(f"hua rename: cannot find the line that declares `{tyn}.{fld}`")
+    end
+    // the checker names the type at each place; only places of type `tyn` change, a place it cannot type refuses
+    hit = [Bool]()
+    each _ from 0..c_file.len
+        hit.add(false)
+    end
+    unclear = [Text]()
+    each fi3 from 0..pm.files.len
+        if not (fi3 in c_file)
+            continue
+        end
+        tnames = [tyn]
+        if fi3 != dfi
+            tnames = [Text]()
+            each al from pm.files[fi3].aliases.keys
+                if pm.files[fi3].aliases[al] == dfi
+                    tnames.add(f"{al}.{tyn}")
+                end
+            end
+        end
+        errs = _ren_check(files, app_dir, env_root, path.join(root, pm.files[fi3].rel), probe)
+        each k from 0..c_file.len
+            if c_file[k] != fi3
+                continue
+            end
+            key = f"zzrn{k}q"
+            bt = ""
+            each e from errs
+                if e.starts_with("entry: ") and e.contains(key)
+                    bt = devtools.missing_field_type(e)
+                    break
+                end
+            end
+            if bt == ""
+                unclear.add(f"{pm.files[fi3].rel}:{c_line[k] + 1}")
+            else if bt in tnames
+                hit[k] = true
+            end
+        end
+    end
+    if unclear.len > 0
+        return Fail(f"hua rename: refused, cannot tell the type of `.{fld}` at {unclear.unique.join(", ")} (the checker gives no type there: fix that code or rename those by hand); nothing was written")
+    end
+    plan = _ren_none(0, "")
+    each fi4 from _ren_order(pm, dfi)
+        lines4 = texts[fi4]
+        spots = {Int: [Int]}()
+        if fi4 == dfi
+            spots[decl_li] = [decl_spot]
+        end
+        each k2 from 0..c_file.len
+            if c_file[k2] == fi4 and hit[k2]
+                cur = spots.get(c_line[k2]).or([Int]())
+                cur.add(c_spot[k2])
+                spots[c_line[k2]] = cur
+            end
+        end
+        if spots.len == 0
+            continue
+        end
+        each li4 from spots.keys
+            lines4[li4] = devtools.replace_spots(lines4[li4], spots[li4], fld.chars.len, new)
+        end
+        fp4 = path.join(root, pm.files[fi4].rel)
+        plan.nsites += spots.len
+        plan.origs[fp4] = origs[fi4]
+        plan.news[fp4] = lines4.join("\n")
+        plan.paths.add(fp4)
+        plan.changed.add(pm.files[fi4].rel)
+    end
+    // a type read or written by its field names (json, csv) changes its data format too
+    each fi5 from 0..pm.files.len
+        each li5 from 0..texts[fi5].len
+            l5 = texts[fi5][li5]
+            if l5.contains(f"<{tyn}>") or l5.contains(f".{tyn}>")
+                plan.notes.add(f"note: {pm.files[fi5].rel} line {li5 + 1} reads or writes `{tyn}` by field name (json/csv); the key `{fld}` there becomes `{new}`")
+            end
+        end
+    end
+    Pass(plan)
+end
+
+rule _rename(args [Text], files fs.Files, rnd rand.Source, cwd Text, app_dir Text, env_root Text?, out io.Out) Int fails Text
+    if args.len != 4 or not args[1].ends_with(".hua")
+        return Fail("usage: hua rename <file.hua> <old> <new>  (old may be Type.field)")
+    end
+    file = args[1]
+    old = args[2]
+    new = args[3]
+    tyn = old
+    fld = ""
+    if old.contains(".")
+        ps = old.split(".")
+        if ps.len != 2 or not _is_name(ps[0]) or not _is_name(ps[1])
+            return Fail(f"hua rename: `{old}` is not a name or Type.field")
+        end
+        tyn = ps[0]
+        fld = ps[1]
+    end
+    each nm from [tyn, new]
+        if not _is_name(nm)
+            return Fail(f"hua rename: `{nm}` is not a name")
+        end
+    end
+    if old == new or fld == new
+        return Fail("hua rename: the old and new names are the same")
+    end
+    pm = impact.load_project(files, file, file, cwd)?
+    if pm.incomplete != ""
+        return Fail(f"hua rename: refused, the project is incomplete ({pm.incomplete})")
+    end
+    root = path.parent(file)
+    if root == ""
+        root = "."
+    end
+    plan = _ren_none(0, "")
+    if fld != ""
+        plan = _ren_field_plan(pm, root, file, tyn, fld, new, files, app_dir, env_root)?
+    else
+        plan = _ren_name_plan(pm, root, file, old, new, files)?
+    end
+    if plan.code != 0
+        out.print(plan.msg)
+        return Pass(plan.code)
+    end
+    if plan.nsites == 0
+        return Fail(f"hua rename: found no sites of `{old}` to change")
+    end
+    _ren_verify(files, app_dir, env_root, pm, root, plan.news)?
+    _write_files_atomic(files, rnd, plan.paths, plan.news, plan.origs)?
+    nf = "files"
+    if plan.changed.len == 1
+        nf = "file"
+    end
+    out.print(f"renamed {old} -> {new}: {plan.nsites} lines in {plan.changed.len} {nf} ({plan.changed.join(", ")})")
+    each nt from plan.notes
+        out.print(nt)
+    end
+    Pass(0)
+end
+
+// ---- Group 6 (Dec 2026): hua status (A10), hua new (E2), patch --delete (B5) ----
+
+rule _count_of(n Int, noun Text) Text
+    if n == 1
+        return f"1 {noun}"
+    end
+    f"{n} {noun}s"
+end
+
+>> _count_of(1, "file") == "1 file"
+>> _count_of(3, "rule") == "3 rules"
+
+// A10 `hua status [folder]`: one summary line (files, bytes, rules, `>>` examples, the file with `rule main`), the file names, and one line per
+// file that does not parse. Top-level .hua files only, like `hua test <folder>`; hua.sh and hua.cmd add the `tests:` line.
+rule _status(args [Text], files fs.Files, out io.Out) fails Text
+    if args.len > 2 or (args.len == 2 and args[1].starts_with("-"))
+        return Fail("usage: hua status [folder]")
+    end
+    dir = "."
+    if args.len == 2
+        dir = args[1]
+    end
+    base = dir
+    while base.len > 1 and (base.ends_with("/") or base.ends_with("\\"))
+        base = base[0..base.len - 1]
+    end
+    names = [Text]()
+    each nm from files.list(dir).or_err(f"hua status: cannot list {dir}")?
+        if nm.ends_with(".hua")
+            names.add(nm)
+        end
+    end
+    names = names.sorted
+    nbytes = 0
+    nrules = 0
+    nex = 0
+    mains = [Text]()
+    bad = [Text]()
+    each nm from names
+        src = files.read(f"{base}/{nm}").or("")
+        nbytes += Bytes(src).len
+        each ln from src.lines
+            if ln.trim.starts_with(">>")
+                nex += 1
+            end
+        end
+        prog = parser.parse(src)
+        if prog.errors.len > 0
+            bad.add(f"does not parse: {nm} ({prog.errors[0]})")
+        else
+            nrules += prog.rules.len
+            each r from prog.rules
+                if r.name == "main" and not (nm in mains)
+                    mains.add(nm)
+                end
+            end
+        end
+    end
+    ent = "entry: none"
+    if mains.len == 1
+        ent = f"entry: {mains[0]}"
+    else if mains.len > 1
+        ent = f"entries: {mains.join(", ")}"
+    end
+    out.print(f"status {dir}: {_count_of(names.len, "file")}, {nbytes} bytes, {_count_of(nrules, "rule")}, {_count_of(nex, "example")}, {ent}")
+    if names.len == 0
+        out.print("files: none")
+    else if names.len > 20
+        out.print(f"files: {names[0..20].join(", ")} (+{names.len - 20} more)")
+    else
+        out.print(f"files: {names.join(", ")}")
+    end
+    each b from bad
+        out.print(b)
+    end
+    Pass(Nothing)
+end
+
+// E2 `hua new <name> [folder]`: writes <name>.hua (a plain rule and a `fails` rule, each with `>>` examples) and <name>_test.hua (`use <name>`, one
+// rule that calls both), which compile and pass as written. The folder is made when missing; an existing file is never replaced.
+rule _new(args [Text], files fs.Files, out io.Out) fails Text
+    if args.len < 2 or args.len > 3 or args[1].starts_with("-") or (args.len == 3 and args[2].starts_with("-"))
+        return Fail("usage: hua new <name> [folder]")
+    end
+    name = args[1]
+    if not _is_name(name) or name.starts_with("_")
+        return Fail(f"hua new: `{name}` is not a module name (letters, digits and `_`, not first)")
+    end
+    std = ["io", "fs", "path", "time", "rand", "json", "csv", "regex", "http", "proc", "net", "signal", "env", "hash", "base64", "gzip", "math", "bits", "ai", "jobs", "ui", "dialogs", "sys", "data", "from", "devtools", "main"]
+    if name in std
+        return Fail(f"hua new: refused, `{name}` is a standard module or a reserved name")
+    end
+    dir = "."
+    if args.len == 3
+        dir = args[2]
+    end
+    p1 = path.join(dir, f"{name}.hua")
+    p2 = path.join(dir, f"{name}_test.hua")
+    if dir == "."
+        p1 = f"{name}.hua"
+        p2 = f"{name}_test.hua"
+    end
+    each p from [p1, p2]
+        if files.exists(p)
+            return Fail(f"hua new: refused, {p} already exists")
+        end
+    end
+    when files.info(dir)
+        Pass(_) => _ = 0
+        Fail(_) => files.make_dir(dir).or_err(f"hua new: cannot make the folder {dir}")?
+    end
+    m = [f"// {name}: say in one line what this module does", "", ">> double(2) == 4", "rule double(x Int) Int", "    x * 2", "end", "",
+        ">> parse_count(\"12\") == Pass(12)", ">> parse_count(\"x\") == Fail(\"not a count: x\")", "rule parse_count(s Text) Int fails Text",
+        "    when Int(s)", "        Hold(n) => return Pass(n)", "        Absent => return Fail(f\"not a count: {s}\")", "    end", "end", ""]
+    t = [f"use {name}", "", ">> check() == Pass(24)", "rule check() Int fails Text", f"    n = {name}.parse_count(\"12\")?",
+        f"    Pass({name}.double(n))", "end", ""]
+    files.write(p1, m.join("\n")).or_err(f"hua new: cannot write {p1}")?
+    files.write(p2, t.join("\n")).or_err(f"hua new: cannot write {p2}")?
+    out.print(f"created {p1}, {p2}; next: hua test {dir}")
+    Pass(Nothing)
+end
+
+// B5 `hua patch <file.hua> --delete <rule>`: removes the rule with its `//` comment and `>>` lines (one blank line kept between neighbours).
+// Refused, with nothing written, while a rule or a `>>` example of the project (the .hua files under the file's folder) still uses it.
+// Exit 3 when the file has no such rule.
+rule _patch_delete(args [Text], files fs.Files, rnd rand.Source, cwd Text, is_win Bool, patch_root Text, out io.Out) Int fails Text
+    usage = "usage: hua patch <file.hua> --delete <rule> [--root <dir>]"
+    file = ""
+    name = ""
+    root_opt = patch_root
+    i = 1
+    while i < args.len
+        a = args[i]
+        if a == "--delete"
+            if i + 1 >= args.len or name != ""
+                return Fail(usage)
+            end
+            i += 1
+            name = args[i]
+        else if a == "--root"
+            if i + 1 >= args.len
+                return Fail(usage)
+            end
+            i += 1
+            root_opt = args[i]
+        else if a.starts_with("-") or file != ""
+            return Fail(usage)
+        else
+            file = a
+        end
+        i += 1
+    end
+    if file == "" or name == "" or not file.ends_with(".hua")
+        return Fail(usage)
+    end
+    if root_opt != ""
+        root_canon = _canon_path(root_opt, files, is_win)
+        if root_canon == ""
+            return Fail(f"patch refused: cannot resolve root `{root_opt}`")
+        end
+        if not _path_within_root(file, root_canon, files, is_win)
+            return Fail(f"patch refused: `{file}` is outside allowed root `{root_opt}`")
+        end
+    end
+    pm = impact.load_project(files, file, file, cwd)?
+    if pm.incomplete != ""
+        return Fail(f"hua patch --delete: refused, the project is incomplete ({pm.incomplete})")
+    end
+    fprog = pm.files[pm.focus].prog
+    ri = -1
+    each k from 0..fprog.rules.len
+        if fprog.rules[k].name == name and ri < 0
+            ri = k
+        end
+    end
+    res = impact.decl_in_focus(pm, name)
+    if ri < 0 or not res.found or res.target.kind != "rule"
+        rnames = [Text]()
+        each r from fprog.rules
+            rnames.add(r.name)
+        end
+        out.print(devtools.with_hint(f"hua patch --delete: no rule `{name}` in {path.name(file)}", name, rnames))
+        return Pass(3)
+    end
+    tg = res.target
+    src = files.read(file).or_err(f"cannot read {file}")?
+    parts = src.split("\n")
+    rd = fprog.rules[ri]
+    sp = devtools.item_span(src, rd.line, rd.end_line)
+    gone = {Int}()
+    each ln from sp.start_line..(sp.end_line + 1)
+        gone.add(ln)
+    end
+    each li from 0..parts.len
+        if parts[li].trim.starts_with(f">> {name}(")
+            gone.add(li + 1)
+        end
+    end
+    users = [Text]()
+    each s from impact.sites_of(pm, tg)
+        if s.kind == "def" or (s.file == tg.file and s.line in gone)
+            continue
+        end
+        pf = pm.files[s.file]
+        u = f"{pf.rel} line {s.line}"
+        is_ex = s.line >= 1 and s.line <= pf.lines.len and pf.lines[s.line - 1].trim.starts_with(">>")
+        if s.scope_rule >= 0 and not is_ex
+            u = pf.prog.rules[s.scope_rule].name
+            if s.file != tg.file
+                stem = pf.rel
+                if stem.ends_with(".hua")
+                    stem = stem[0..(stem.len - 4)]
+                end
+                u = f"{stem}.{u}"
+            end
+        end
+        if not (u in users)
+            users.add(u)
+        end
+    end
+    if users.len > 0
+        more = ""
+        shown = users
+        if users.len > 8
+            shown = users[0..8]
+            more = f" (+{users.len - 8} more)"
+        end
+        return Fail(f"hua patch --delete: refused, `{name}` is still used by {shown.join(", ")}{more}")
+    end
+    kept = [Text]()
+    cut = false
+    each li from 0..parts.len
+        ln = parts[li]
+        if (li + 1) in gone
+            cut = true
+            continue
+        end
+        if ln.trim == "" and cut and (kept.len == 0 or kept[kept.len - 1].trim == "")
+            continue
+        end
+        if ln.trim != ""
+            cut = false
+        end
+        kept.add(ln)
+    end
+    _write_files_atomic(files, rnd, [file], {file: kept.join("\n")}, {file: src})?
+    out.print(f"OK: deleted {name} from {path.name(file)} ({_count_of(parts.len - kept.len, "line")})")
+    Pass(0)
 end

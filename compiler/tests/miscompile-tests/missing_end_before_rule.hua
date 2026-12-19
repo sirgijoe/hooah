@@ -1,0 +1,5 @@
+rule one() Int
+    1
+rule two(n Int) Int
+    n
+end

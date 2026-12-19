@@ -1,19 +1,21 @@
 #!/bin/sh
 # Linux/macOS launcher, same commands as hua.cmd:  ./hua.sh <check|build|test|run> file.hua [-v] [-o out] [-- args]
 # Exit codes (all hua commands): 0 ok, 1 failed or refused, 2 usage error, 3 ambiguous / unknown symbol / incomplete result; `run` exits with the program's own code.
-# `test` prints failures and one summary line, `-v` (or HUA_VERBOSE=1) adds a PASS line per example; `run` prints only the program's output, `-v` shows the build line on stderr.
+# `test` prints failures and one summary line (`test <folder>`: every .hua file in it with `>>` examples), `-v` (or HUA_VERBOSE=1) adds a PASS line per example; `run` prints only the program's output, `-v` shows the build line on stderr.
 # Run ./bootstrap.sh once first. ui opens real windows on Windows, on Linux (X11 or XWayland, libX11 loaded at run time) and on macOS (Cocoa, loaded at run time); with no window system u.open answers false and says why on stderr.
 # Each invocation works in its own temporary directory (removed on exit), so concurrent runs never share files.
 ROOT=$(cd "$(dirname "$0")" && pwd)
 HUA="$ROOT/bin/hua"; RT="$ROOT/compiler/runtime"; HUA_TOOLS="$ROOT/tools"
-USAGE="usage: $0 <check|build|test|run> file.hua [-v] [-o out] [--allow-slow (test --fuzz, patch)] [patch: --strict --no-fuzz] [-- args]   or   $0 pin|trust <plugin folder>   or   $0 toolchain [status|path]"
+USAGE="usage: $0 <check|build|test|run> file.hua [-v] [-o out] [--allow-slow (test --fuzz, patch)] [patch: --strict --no-fuzz --line old new] [-- args]   or   $0 test|status <folder>   or   $0 new <name> [folder]   or   $0 patch file.hua --delete <rule>   or   $0 pin|trust <plugin folder>   or   $0 toolchain [status|path]   or   $0 outline|context|slice|impact|deps|search|rename|fm|fmt ...   or   $0 help (every command with its flags)"
 [ $# -ge 1 ] || { echo "$USAGE" >&2; exit 2; }
+# --timings (check and test, any position before any `--`): one last line `timings: parse N check N codegen N [cc N run N] ms` (F1)
 # --allow-slow (any position, before any `--`): fuzz step-limit hits from slow recursion (naive fib) become WARN, loops still FAIL (HUA_FUZZ_ALLOW_SLOW=1)
 # -v / --verbose (every command but patch; any position before the program's own arguments and before any `--`, so before or after the file name, -o or --fuzz): same as HUA_VERBOSE=1
 _n=$#; _i=0; _dd=0; _c1=$1; _ent=0; _skip=0; _stop=0
 while [ "$_i" -lt "$_n" ]; do
   _a=$1; shift; _i=$((_i + 1))
   if [ "$_dd" -eq 0 ] && [ "$_a" = "--allow-slow" ]; then HUA_FUZZ_ALLOW_SLOW=1; export HUA_FUZZ_ALLOW_SLOW
+  elif [ "$_dd" -eq 0 ] && [ "$_a" = "--timings" ] && { [ "$_c1" = "check" ] || [ "$_c1" = "test" ]; }; then HUA_TIMINGS=1; export HUA_TIMINGS
   elif [ "$_dd" -eq 0 ] && [ "$_i" -gt 1 ] && [ "$_stop" -eq 0 ] && [ "$_skip" -eq 0 ] && [ "$_c1" != "patch" ] && { [ "$_a" = "-v" ] || [ "$_a" = "--verbose" ]; }; then HUA_VERBOSE=1
   else
     if [ "$_dd" -eq 0 ] && [ "$_i" -gt 1 ]; then
@@ -29,20 +31,51 @@ done
 CMD=$1
 # C compiler: HUA_CC if set, else the bundled zig cc (fetched by `hua toolchain`), else an installed cc/gcc/clang. See tools/cc.sh.
 if [ "$CMD" = "toolchain" ]; then shift; exec sh "$ROOT/tools/toolchain.sh" "$@"; fi
-# source tools: hua fmt, outline, impact, context, fm (see docs/FM.md)
-case "$CMD" in fmt|outline|impact|context|fm) [ -x "$HUA" ] || { echo "Missing bin/hua. Run ./bootstrap.sh first." >&2; exit 1; }; exec "$HUA" "$@" ;; esac
+# source tools: hua fmt, outline, impact, context, fm, search, deps, slice, rename, new, diagnose (runs `hua.sh test -v` itself); help, --help, -h print every command (see docs/FM.md)
+case "$CMD" in fmt|outline|impact|context|fm|search|deps|slice|rename|new|diagnose|help|--help|-h) [ -x "$HUA" ] || { echo "Missing bin/hua. Run ./bootstrap.sh first." >&2; exit 1; }; exec "$HUA" "$@" ;; esac
+# status [folder] (A10): bin/hua's summary lines, then `test <folder>` as `tests:` (its failure lines, at most 8); exit 1 only when a test fails
+if [ "$CMD" = "status" ]; then
+  [ -x "$HUA" ] || { echo "Missing bin/hua. Run ./bootstrap.sh first." >&2; exit 1; }
+  [ $# -le 2 ] || { echo "usage: $0 status [folder]" >&2; exit 2; }
+  _d=${2:-.}; "$HUA" status "$_d" || exit $?
+  _o=$(HUA_TEST_HINT=0 sh "$ROOT/hua.sh" test "$_d" </dev/null 2>&1); _rc=$?
+  printf '%s\n' "$_o" | sed '$d' | head -n 8
+  _l=$(printf '%s\n' "$_o" | tail -n 1); echo "tests: ${_l#*: }"
+  case "$_l" in *": no .hua files with examples"*) exit 0 ;; esac
+  exit $_rc
+fi
 case "$CMD" in
   check|build|test|run|pin|trust|patch) ;;
-  *) echo "hua.sh: unknown command '$CMD'" >&2; echo "$USAGE" >&2; exit 2 ;;
+  *) [ -x "$HUA" ] && exec "$HUA" "$@"; echo "hua.sh: unknown command '$CMD'" >&2; echo "$USAGE" >&2; exit 2 ;;   # bin/hua says `did you mean` (1.9)
 esac
 if [ "$CMD" = "patch" ]; then HUA_TEST_VERBOSE=1; export HUA_TEST_VERBOSE; fi   # patch output keeps its PASS lines
 [ $# -ge 2 ] || { echo "$USAGE" >&2; exit 2; }
 [ -x "$HUA" ] || { echo "Missing bin/hua. Run ./bootstrap.sh first." >&2; exit 1; }
+# test <folder>: `hua test` on every .hua file of the folder (not its subfolders) that has `>>` examples; the output of each failing file (at most 5
+# lines, without its own summary), then one summary line. Exit 1 when one fails or none has examples.
+if [ "$CMD" = "test" ] && [ $# -eq 2 ] && [ -d "$2" ]; then
+  D=${2%/}; [ -n "$D" ] || D=/; _n=0; _nf=0; _fail=""; _skip=0; _hf=""
+  for f in "$D"/*.hua; do
+    [ -f "$f" ] || continue
+    grep -q '^[[:space:]]*>>' "$f" || { _skip=$((_skip + 1)); continue; }
+    _n=$((_n + 1))
+    _o=$(HUA_TEST_HINT=0 sh "$ROOT/hua.sh" test "$f" </dev/null 2>&1) && continue
+    _nf=$((_nf + 1)); _fail="$_fail${_fail:+, }$(basename "$f")"
+    [ -z "$_hf" ] && printf '%s\n' "$_o" | grep -Eq '^[0-9]+ examples?: [0-9]+ passed, [1-9][0-9]* failed$' && _hf=$f
+    printf '%s\n' "$_o" | grep -Ev '^(PASS |[0-9]+ examples?: )' | head -n 5
+  done
+  _sk=""; [ $_skip -gt 0 ] && _sk=" ($_skip without examples)"
+  [ $_n -eq 0 ] && { echo "test $D: no .hua files with examples$_sk"; exit 1; }
+  [ $_nf -eq 0 ] && { echo "test $D: $_n files pass$_sk"; exit 0; }
+  echo "test $D: $_n files, $_nf FAIL ($_fail)$_sk"
+  [ -n "$_hf" ] && [ "${HUA_TEST_HINT:-1}" != 0 ] && echo "hint: run hua diagnose $_hf to group failures by rule"   # group 15c: once, the last line
+  exit 1
+fi
 if [ "$CMD" = "patch" ]; then
   # fuzz faults found while patching are WARN (the rule may leave an index or a division to its caller); --strict makes them FAIL, a loop that never ends always FAILs
   HUA_FUZZ_SOFT=1; export HUA_FUZZ_SOFT
   for a in "$@"; do [ "$a" = "--strict" ] && unset HUA_FUZZ_SOFT; done
-  for a in "$@"; do [ "$a" = "--no-test" ] && exec "$HUA" "$@"; done
+  for a in "$@"; do { [ "$a" = "--no-test" ] || [ "$a" = "--delete" ]; } && exec "$HUA" "$@"; done   # --delete (B5) runs no tests
 fi
 if [ "$CMD" = "pin" ] || [ "$CMD" = "trust" ]; then [ -d "$2" ] || { echo "hua.sh: no such plugin folder: $2" >&2; exit 1; }; exec "$HUA" "$CMD" "$2"; fi
 PRE_FUZZ=0
@@ -116,19 +149,29 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/hua.XXXXXX") || { echo "hua.sh: cannot create 
 trap 'rm -rf "$WORK"' EXIT
 trap 'exit 130' INT; trap 'exit 143' TERM
 STEM=$(basename "$ENTRY" .hua)
+hua_ms() { _t=$(date +%s%N 2>/dev/null); case "$_t" in *N|'') echo $(( $(date +%s) * 1000 )) ;; *) echo $(( _t / 1000000 )) ;; esac; }
+hua_timings() {   # F1: prints the phase line; $1 = extra phases (`cc N run N`) or empty
+  [ "${HUA_TIMINGS:-}" = 1 ] || return 0
+  _tl=$(cat "$WORK/$STEM.gen.c.timings" 2>/dev/null) || _tl="parse ? check ? codegen ?"
+  echo "timings: $_tl${1:+ $1} ms"
+}
 MODE=build; { [ "$CMD" = "test" ] || [ "$CMD" = "check" ]; } && MODE=test
 if [ "$CMD" = "test" ] && [ "$PRE_FUZZ" -eq 1 ]; then MODE=fuzz; fi
 if [ "$CMD" = "test" ] && [ "$1" = "--fuzz" ]; then MODE=fuzz; shift; fi
+# test and run write split C (one unit per module, compiled once per text and cached, see hua_units); HUA_SPLIT=0 writes one file
+SPLIT=""; { [ "$CMD" = "run" ] || [ "$CMD" = "test" ]; } && [ "$MODE" != fuzz ] && [ "${HUA_SPLIT:-1}" != 0 ] && SPLIT="--split"
 if [ "$CMD" = "run" ] || [ "$CMD" = "test" ]; then   # the "compiled ..." line is build chatter: gone unless -v, then on stderr
-  if [ "$VERBOSE" != 0 ] && [ -n "$VERBOSE" ]; then "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" >&2 || exit $?
-  else "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" >/dev/null || exit $?; fi
+  if [ "$VERBOSE" != 0 ] && [ -n "$VERBOSE" ]; then "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" $SPLIT >&2 || exit $?
+  else "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" $SPLIT >/dev/null || exit $?; fi
 else
-  "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" || exit $?
+  if [ "$CMD" = "check" ]; then "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" >/dev/null || exit $?   # check prints only its OK line
+  else "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" || exit $?; fi
 fi
-[ "$CMD" = "check" ] && { echo "OK: $ENTRY checked cleanly"; exit 0; }
+[ "$CMD" = "check" ] && { echo "OK: $ENTRY checked cleanly"; hua_timings ""; exit 0; }
 fi
 
 . "$HUA_TOOLS/cc.sh"; hua_cc_select || exit 1
+[ "${HUA_TIMINGS:-}" = 1 ] && T_CC0=$(hua_ms)
 EXTRA=""; [ "$(uname)" = "Darwin" ] && EXTRA="-Wl,-stack_size,0x10000000"
 # The runtime object is compiled once per key (hash of the runtime sources + compiler + flags) and shared;
 # it is built in this run's work directory and moved into place, so concurrent runs never write the same file.
@@ -166,8 +209,56 @@ hua_plan() {   # a function, so its `set --` never touches the program's own arg
     esac
   done < "$P"
 }
+# Split C: the compiler wrote <gen.c> (main) and the units listed in <gen.c>.units. Each unit is compiled once per text into
+# build/unit/<runtime key>/<sha256 of the unit>.o (HUA_UNIT_CACHE names another folder; built in this run's work directory, then moved into place), up to HUA_JOBS
+# at once (default: the number of processors, at most 2 when less than 2 GB of memory is free); only changed units compile.
+hua_hash() {   # prints the hash of file $1
+  if command -v sha256sum >/dev/null 2>&1; then _h=$(sha256sum < "$1") || return 1
+  elif command -v shasum >/dev/null 2>&1; then _h=$(shasum -a 256 < "$1") || return 1
+  else _h=$(cksum < "$1" | tr ' ' '_') || return 1; fi
+  printf '%s\n' "${_h%% *}"
+}
+hua_units() {
+  UDIR="${HUA_UNIT_CACHE:-$ROOT/build/unit}/$KEY"; mkdir -p "$UDIR" || return 1
+  : > "$WORK/units.objs"; : > "$WORK/units.todo"; _n=0
+  { printf '%s\n' "$WORK/$STEM.gen.c"; cat "$WORK/$STEM.gen.c.units"; } > "$WORK/units.all"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    h=$(hua_hash "$f") || return 1; o="$UDIR/$h.o"
+    printf '%s\n' "$o" >> "$WORK/units.objs"
+    if [ ! -f "$o" ]; then printf '%s\t%s\n' "$f" "$o" >> "$WORK/units.todo"; _n=$((_n + 1)); fi
+  done < "$WORK/units.all"
+  [ "$_n" -gt 0 ] || return 0
+  _j=${HUA_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)}
+  case "$_j" in ''|*[!0-9]*|0) _j=2 ;; esac
+  if [ -z "$HUA_JOBS" ] && [ -r /proc/meminfo ]; then
+    _ma=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)
+    [ -n "$_ma" ] && [ "$_ma" -lt 2048 ] && [ "$_j" -gt 2 ] && _j=2
+  fi
+  [ "$_j" -gt "$_n" ] && _j=$_n
+  awk -v j="$_j" -v d="$WORK" '{ print > (d "/units.todo." (NR % j)) }' "$WORK/units.todo"
+  rm -f "$WORK/units.failed"; _w=0
+  while [ "$_w" -lt "$_j" ]; do
+    (
+      TAB=$(printf '\t')
+      while IFS=$TAB read -r f o; do
+        hua_cc $CFLAGS -I"$RT" -c "$f" -o "$f.o" && mv -f "$f.o" "$o.$$.$_w" && mv -f "$o.$$.$_w" "$o" || { : > "$WORK/units.failed"; exit 1; }
+      done < "$WORK/units.todo.$_w"
+    ) &
+    _w=$((_w + 1))
+  done
+  wait
+  [ ! -f "$WORK/units.failed" ]
+}
 hua_link() {
-  set -- $CFLAGS -I"$RT" "$WORK/$STEM.gen.c" "$RTO"
+  if [ -f "$WORK/$STEM.gen.c.units" ]; then
+    hua_units || return 1
+    set -- $CFLAGS
+    while IFS= read -r o; do set -- "$@" "$o"; done < "$WORK/units.objs"
+    set -- "$@" "$RTO"
+  else
+    set -- $CFLAGS -I"$RT" "$WORK/$STEM.gen.c" "$RTO"
+  fi
   while IFS= read -r o; do [ -n "$o" ] && set -- "$@" "$o"; done < "$WORK/plan.objs"
   set -- "$@" -lm
   [ "$(uname)" = "Linux" ] && set -- "$@" -ldl   # ui loads libX11 with dlopen at run time (in libc since glibc 2.34, in libdl before)
@@ -177,6 +268,7 @@ hua_link() {
 : > "$WORK/plan.objs"; : > "$WORK/plan.libs"
 hua_plan || exit $?
 hua_link || exit $?
+[ "${HUA_TIMINGS:-}" = 1 ] && { T_CC=$(( $(hua_ms) - T_CC0 )); T_RUN0=$(hua_ms); }
 if [ "$CMD" = "build" ]; then
   [ -n "$OUT" ] || { mkdir -p "$ROOT/build/cli"; OUT="$ROOT/build/cli/$STEM"; }
   cp "$WORK/$STEM.exe" "$OUT.tmp.$$" && mv -f "$OUT.tmp.$$" "$OUT" || { rm -f "$OUT.tmp.$$"; exit 1; }
@@ -240,8 +332,13 @@ hua_run_timeout() {
 }
 # No ulimit here: the runtime raises its own stack soft limit to 256 MiB, which a lowered hard limit would block.
 if [ "$CMD" = "patch" ] || [ "$CMD" = "test" ]; then
+  # group 15c: the runtime writes the failed-example count here; a failing `test` then ends with one `hua diagnose` hint line (HUA_TEST_HINT=0: none)
+  [ "$CMD" = "test" ] && [ "$MODE" = test ] && [ "${HUA_TEST_HINT:-1}" != 0 ] && { HUA_TEST_FAILS_FILE="$WORK/test.fails"; export HUA_TEST_FAILS_FILE; }
   hua_run_timeout "${HUA_TEST_TIMEOUT:-${HUA_FUZZ_TIMEOUT:-30}}" "$WORK/$STEM.exe" "$@"
   RC=$?
+  [ "$CMD" = "test" ] && [ "${HUA_TIMINGS:-}" = 1 ] && hua_timings "cc $T_CC run $(( $(hua_ms) - T_RUN0 ))"
+  unset HUA_TEST_FAILS_FILE
+  [ "$CMD" = "test" ] && [ -s "$WORK/test.fails" ] && echo "hint: run hua diagnose $ENTRY to group failures by rule"
 else
   "$WORK/$STEM.exe" "$@"
   RC=$?
@@ -260,7 +357,7 @@ if [ "$CMD" = "patch" ] && [ "$RC" -eq 0 ] && [ -f "$STAGE_MANIFEST" ]; then
     bi=$((bi + 1))
     dpar=$(dirname "$dp")
     CUR_TMP=$(mktemp "$dpar/.hua_tmp.XXXXXX") || { commit_err=1; break; }
-    if cp "$sp" "$CUR_TMP" && mv -f "$CUR_TMP" "$dp"; then
+    if cp -p "$dp" "$CUR_TMP" && cat "$sp" > "$CUR_TMP" && mv -f "$CUR_TMP" "$dp"; then   # cp -p keeps the mode of the file being replaced
       CUR_TMP=""
       printf '%s\t%s\n' "$BAK_DIR/f_$bi.bak" "$dp" >> "$BAK_LOG"
     else
@@ -281,9 +378,22 @@ if [ "$CMD" = "patch" ] && [ "$RC" -eq 0 ] && [ -f "$STAGE_MANIFEST" ]; then
 elif [ "$CMD" = "patch" ] && [ "$RC" -eq 0 ] && [ -f "$STAGE_HUA" ]; then
   dpar=$(dirname "$ENTRY")
   CUR_TMP=$(mktemp "$dpar/.hua_tmp.XXXXXX") || exit 1
-  cp "$STAGE_HUA" "$CUR_TMP" && mv -f "$CUR_TMP" "$ENTRY" || { rm -f "$CUR_TMP" 2>/dev/null || true; CUR_TMP=""; exit 1; }
+  cp -p "$ENTRY" "$CUR_TMP" && cat "$STAGE_HUA" > "$CUR_TMP" && mv -f "$CUR_TMP" "$ENTRY" || { rm -f "$CUR_TMP" 2>/dev/null || true; CUR_TMP=""; exit 1; }
   CUR_TMP=""
   echo "$STAGE_OUT" | sed 's/^STAGED:/OK: patched/'
+  # B2: the test files that use the patched module (listed by bin/hua in <stage>.users) run against the patched file; one line says how they did
+  if [ -s "$STAGE_HUA.users" ]; then
+    _un=0; _uf=""; _nf=0; _ud=$(dirname "$ENTRY")
+    while IFS= read -r uf; do
+      [ -n "$uf" ] || continue
+      _un=$((_un + 1))
+      ( unset HUA_TEST_VERBOSE HUA_FUZZ_SOFT; sh "$ROOT/hua.sh" test "$uf" </dev/null >/dev/null 2>&1 ) && continue
+      _nf=$((_nf + 1)); _uf="$_uf${_uf:+, }${uf#"$_ud"/}"
+    done < "$STAGE_HUA.users"
+    if [ $_nf -gt 0 ]; then echo "users: $_nf of $_un test files FAIL ($_uf)"
+    elif [ $_un -eq 1 ]; then echo "users: 1 test file passes"
+    else echo "users: $_un test files pass"; fi
+  fi
 elif [ "$CMD" = "patch" ] && [ "$RC" -ne 0 ]; then
   if [ "${IS_BATCH:-0}" -eq 1 ]; then
     echo "patch tests/fuzz failed; no files changed" >&2

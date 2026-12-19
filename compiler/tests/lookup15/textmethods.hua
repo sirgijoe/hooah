@@ -1,0 +1,34 @@
+// Group 15b: every Text method `hua fm --topic text` names, run once (the topic must not name a method that does not exist).
+>> " a b ".trim == "a b"
+>> "xxaxx".trim("x") == "a"
+>> "Ab".lower == "ab"
+>> "Ab".upper == "AB"
+>> " a  b\tc ".words == ["a", "b", "c"]
+>> "a,,b;c".words(",;") == ["a", "b", "c"]
+>> "a\nb".lines == ["a", "b"]
+>> "ab".chars == ["a", "b"]
+>> "a,b".split(",") == ["a", "b"]
+>> "aa".replace("a", "b") == "bb"
+>> "k=v".after("=") == "v"
+>> "abc".starts_with("ab")
+>> "abc".ends_with("bc")
+>> "abc".contains("b")
+>> "abc".index_of("c") == Hold(2)
+>> "abc".index_of("z") == Absent
+>> "7".pad_start(3, "0") == "007"
+>> "123".is_digits
+>> "abc".is_letters
+>> ["a", "b"].join("-") == "a-b"
+>> "abc".len == 3
+>> "x" + "".pad_start(3 - 1, " ") == "x  "
+>> "".pad_start(3, "-") == "---"
+>> "abab".count("ab") == 2
+>> "cab".chars.sorted.join("") == "abc"
+>> "abc"[0] == "a"
+>> "abc"[1..3] == "bc"
+>> "".is_empty
+>> "abc".reversed == "cba"
+>> "ab".codes == [97, 98]
+rule t() Int
+    0
+end

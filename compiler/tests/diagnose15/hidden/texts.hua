@@ -1,0 +1,6 @@
+// group 15c fixture: `items` is wrong (it trims only the ends, so "tea, milk" keeps " milk"), but its own examples never put a space after a comma
+>> items("a,b") == ["a", "b"]
+>> items(" x ") == ["x"]
+rule items(s Text) [Text]
+    s.trim.split(",")
+end

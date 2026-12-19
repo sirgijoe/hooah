@@ -1,0 +1,4 @@
+// group 7 (C2): a line break is named in words
+rule f(x Int) Int
+    x.
+end

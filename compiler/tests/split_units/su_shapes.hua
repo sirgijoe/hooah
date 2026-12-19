@@ -1,0 +1,18 @@
+// split C units: a second helper that calls the first one and reads its constant
+use su_util
+
+data Box
+    w Int
+    h Int
+end
+
+>> area(Box(2, 3)) == 6
+rule area(b Box) Int
+    b.w * b.h
+end
+
+>> too_big(Box(30, 30)) == true
+>> too_big(Box(2, 2)) == false
+rule too_big(b Box) Bool
+    area(b) > su_util.LIMIT
+end

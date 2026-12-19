@@ -1,0 +1,93 @@
+// Group 8 item 4.3: `s = s + piece` on a Text local appends in place; results must equal plain concatenation.
+>> (3) == "ababab"
+rule build(n Int) Text
+    s = ""
+    each i from 0..n
+        s = s + "ab"
+    end
+    s
+end
+
+>> (3) == "0,a1,a2,a"
+rule chain(n Int) Text
+    s = ""
+    each i from 0..n
+        s = s + Text(i) + "," + "a"
+    end
+    s
+end
+
+// the piece reads the variable itself: must use the old value
+>> (3) == "xxxxxxxx"
+rule doubling(n Int) Text
+    s = "x"
+    each i from 0..n
+        s = s + s
+    end
+    s
+end
+
+>> (2) == "x-x--x-x--"
+rule self_in_chain(n Int) Text
+    s = "x"
+    each i from 0..n
+        s = s + "-" + s + "-"
+    end
+    s
+end
+
+// another name holds the old text: it must not change
+>> ("ab") == "ab|abc"
+rule shared(a Text) Text
+    s = a
+    t = s
+    s = s + "c"
+    t + "|" + s
+end
+
+// a parameter is appended to: the caller's text must not change
+rule _grow(p Text) Text
+    p = p + "!"
+    p
+end
+
+>> ("hi") == "hi hi!"
+rule caller(a Text) Text
+    b = _grow(a)
+    a + " " + b
+end
+
+// a list item keeps its own copy
+>> (2) == "a,ab,abb"
+rule in_list(n Int) Text
+    s = "a"
+    xs = [s]
+    each i from 0..n
+        s = s + "b"
+        xs.add(s)
+    end
+    xs.join(",")
+end
+
+// f-string and Unicode pieces
+>> (2) == "é0é1"
+rule uni(n Int) Text
+    s = ""
+    each i from 0..n
+        s = s + f"é{i}"
+    end
+    s
+end
+
+>> (3) == 3
+rule uni_len(n Int) Int
+    s = ""
+    each i from 0..n
+        s = s + "日"
+    end
+    s.len
+end
+
+rule main(sys)
+    sys.print(build(2))
+end

@@ -11,6 +11,7 @@ MAX_BYTES = 8000000
 MAX_DEPTH = 5
 MAX_FOLDERS = 500
 MAX_EXPAND = 4
+MAX_USER_NAMES = 8
 
 // One file of the project. `rel` is its path under the project root (always with `/`) and is what the output shows (`models.hua:8`); `name` is the module
 // name `entry` for the entry file, else `rel` without `.hua`. `aliases` maps a name written after `use` in this file to the index of the project file it means.
@@ -1173,7 +1174,50 @@ rule report(pm Project, tg Target, symbol Text) [Text]
         res.add(_site_text(pm, s))
     end
     head = f"IMPACT {symbol}: {sites.len} sites, {seen_files.len} files, {test_rules.len} test rules"
-    [head].concat(res)
+    ans = [head].concat(res)
+    users = user_rules(pm, tg, sites)
+    if users.len > 0
+        shown = users
+        more = ""
+        if users.len > MAX_USER_NAMES
+            shown = users[0..MAX_USER_NAMES]
+            more = f" (+{users.len - MAX_USER_NAMES} more)"
+        end
+        noun = "rules"
+        if users.len == 1
+            noun = "rule"
+        end
+        ans.add(f"// used by {users.len} {noun}: " + shown.join(", ") + more)
+    end
+    ans
+end
+
+// The rules whose bodies use the target (its `>>` tests and the target itself are not counted), in site order, once each: a rule of the target's
+// file by its name, one of another file as `<file without .hua>.<rule>` (`app.run`, `tests/checks.one`).
+rule user_rules(pm Project, tg Target, sites [Site]) [Text]
+    res = [Text]()
+    each s from sites
+        if s.kind == "def" or s.kind == "test" or s.scope_rule < 0
+            continue
+        end
+        pf = pm.files[s.file]
+        r = pf.prog.rules[s.scope_rule]
+        if s.file == tg.file and tg.kind == "rule" and r.name == tg.name
+            continue
+        end
+        nm = r.name
+        if s.file != tg.file
+            stem = pf.rel
+            if stem.ends_with(".hua")
+                stem = stem[0..(stem.len - 4)]
+            end
+            nm = f"{stem}.{r.name}"
+        end
+        if not (nm in res)
+            res.add(nm)
+        end
+    end
+    res
 end
 
 // The rules that call or build the target, match on it or test it, as `hua context` lists them: the rule signature and where it is.
@@ -1194,4 +1238,29 @@ rule caller_lines(pm Project, tg Target) [Text]
         end
     end
     res
+end
+
+// The .hua files under a folder (same walk and limits as `hua impact`), for `hua search`.
+rule hua_paths(files fs.Read) [Text]
+    _walk(files, "", 0).paths
+end
+
+// 1.6 `hua rename`: the rule or const that the focus file declares under `name`.
+rule decl_in_focus(pm Project, name Text) Resolved
+    none = Target(0, "", "", "")
+    each tg from _targets_named(pm.files[pm.focus], pm.focus, name)
+        if tg.kind == "rule" or tg.kind == "const"
+            return Resolved(true, "", tg)
+        end
+    end
+    Resolved(false, "", none)
+end
+
+// Group 9 `hua rename`: the first thing the focus file declares under `name` (data, choice, const, rule or variant).
+rule decl_any_in_focus(pm Project, name Text) Resolved
+    none = Target(0, "", "", "")
+    each tg from _targets_named(pm.files[pm.focus], pm.focus, name)
+        return Resolved(true, "", tg)
+    end
+    Resolved(false, "", none)
 end

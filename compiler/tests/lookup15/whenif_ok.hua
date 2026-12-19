@@ -1,0 +1,74 @@
+// Group 15b: the right ways to use a `when` with values, and `when` statements whose arms act; none of these may warn.
+>> label(2) == "two"
+rule label(n Int) Text
+    when n
+        1 => "one"
+        2 => "two"
+        _ => "many"
+    end
+end
+
+>> pick(1, true) == "one"
+>> pick(1, false) == "off"
+rule pick(n Int, flag Bool) Text
+    if flag
+        when n
+            1 => return "one"
+            _ => return "many"
+        end
+    end
+    "off"
+end
+
+>> tail(1, true) == 10
+>> tail(1, false) == 0
+rule tail(n Int, flag Bool) Int
+    if flag
+        when n
+            1 => 10
+            _ => 20
+        end
+    else
+        0
+    end
+end
+
+>> tally([1, 2, 2], true) == 5
+rule tally(xs [Int], on Bool) Int
+    total = 0
+    if on
+        each x from xs
+            when x
+                1 => total += 1
+                _ => total += 2
+            end
+        end
+    end
+    total
+end
+
+>> bump(3, true) == 4
+rule bump(n Int, on Bool) Int
+    k = n
+    if on
+        when n
+            3 => k += 1
+            _ => 0
+        end
+    end
+    k
+end
+
+rule show(out io.Out, n Int, on Bool) Int
+    if on
+        when n
+            1 => out.print("one")
+            _ => out.print("many")
+        end
+    end
+    n
+end
+
+rule main(sys)
+    sys.print(show(sys.out, 1, true))
+end

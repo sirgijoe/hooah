@@ -1,0 +1,5 @@
+// Group 8 item 4.8: `>>` examples run with a step budget, so a tail call that never ends must still stop (it used to fault R815).
+>> (1) == 1
+rule spin(n Int) Int
+    spin(n)
+end

@@ -1,0 +1,6 @@
+// Group 14: a bare `xs.sorted` (Python `xs.sort()` habit) makes a new list and drops it; `hua check` warns, check still passes.
+rule main(sys)
+    xs = [3, 1, 2]
+    xs.sorted
+    sys.print(xs)
+end

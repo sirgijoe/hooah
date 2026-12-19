@@ -1,0 +1,11 @@
+// group 15a: a file whose examples all pass; `hua diagnose` prints one line
+>> (2) == 4
+>> (0) == 0
+rule double(n Int) Int
+    n * 2
+end
+
+>> (3, 4) == 7
+rule add(a Int, b Int) Int
+    a + b
+end

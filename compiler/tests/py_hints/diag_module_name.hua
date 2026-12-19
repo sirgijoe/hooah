@@ -1,0 +1,6 @@
+// group 2: an error in a module names its file
+use pyh_bad
+
+rule main(sys)
+    sys.print(pyh_bad.g())
+end

@@ -1,13 +1,54 @@
 # Hooah Field Manual (Compiler-Verified)
 
-<!-- `hua fm FILE` prints Core plus only the chunks the file needs. A chunk runs from its `<!-- chunk: name -->` line to the next one; the marker lines are not printed. Every chunk but the two Core ones has `<!-- brief: text -->` lines (several lines are joined) that `hua fm --brief` prints for it; tools/fm_audit fails a chunk without one. HUA_FM_FULL=1 loads whole sections. The names are read by compiler/src/devtools.hua; tools/fm_audit checks that they match. -->
+<!-- `hua fm FILE` prints Core plus only the chunks the file needs. A chunk runs from its `<!-- chunk: name -->` line to the next one; the marker lines are not printed. Every chunk but the two Core ones has `<!-- brief: text -->` lines (several lines are joined) that `hua fm --brief` prints for it; tools/fm_audit fails a chunk without one. Each chunk has one `<!-- desc: name text -->` line below (at most 50 characters) that `hua fm --list` prints after its size. HUA_FM_FULL=1 loads whole sections. The names are read by compiler/src/devtools.hua; tools/fm_audit checks that they match. -->
+<!-- desc: core_brief core syntax, types, traps -->
+<!-- desc: core_notes edge rules: exits, side effects -->
+<!-- desc: data records and choices -->
+<!-- desc: when pattern matching -->
+<!-- desc: use multi-file modules -->
+<!-- desc: result fails, Pass/Fail, ?, T? -->
+<!-- desc: lists index, slice, add, pop, sort, copy -->
+<!-- desc: round Float rounding -->
+<!-- desc: peritem map, keep, any, all -->
+<!-- desc: sorting sort keys, desc, stable -->
+<!-- desc: maps maps {K: V}: get, remove, order -->
+<!-- desc: sets sets {T}: add, in, union, order -->
+<!-- desc: bytes Bytes, base64 -->
+<!-- desc: text Text methods, slices, split, join -->
+<!-- desc: io print, stdin, env -->
+<!-- desc: appdir program folder -->
+<!-- desc: fs read, write, list files -->
+<!-- desc: fsstream read large files -->
+<!-- desc: path join, name, stem, ext, parent -->
+<!-- desc: time clock, sleep, timestamps -->
+<!-- desc: rand random numbers -->
+<!-- desc: json JSON emit and parse -->
+<!-- desc: csv CSV parse, emit -->
+<!-- desc: regex regular expressions -->
+<!-- desc: http HTTP client, errors, streams -->
+<!-- desc: proc run programs, pipes -->
+<!-- desc: net TCP and UDP -->
+<!-- desc: signal Ctrl-C, SIGTERM -->
+<!-- desc: dialogs open, save and folder dialogs -->
+<!-- desc: hash SHA, HMAC -->
+<!-- desc: math math: pow, sqrt, trig, clamp -->
+<!-- desc: bits bitwise ops -->
+<!-- desc: ai typed model replies -->
+<!-- desc: gzip gzip pack, unpack -->
+<!-- desc: env environment variables -->
+<!-- desc: ui windows, drawing, events -->
+<!-- desc: commands hua commands, flags -->
+<!-- desc: tools outline, context, impact, patch -->
+<!-- desc: native native C plugins -->
+<!-- desc: history sqlite, older notes -->
 
 ## FM Core (Always Loaded)
 <!-- chunk: core_brief -->
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; add `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
-  - Explicit `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
+  - Multi-file: `use util` loads util.hua beside the entry; call `util.rule(...)`, `util.CONST`.
+  - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `n // 2` is a comment—use `n div 2`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
@@ -18,24 +59,26 @@
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
   - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
-  - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. In-place `.add`/`.pop`/`.remove_at` only on variables.
-  - Bind side-effect calls (`v = xs.pop()`) to a variable before reuse in the same expression.
+  - `return x` exits early; `break`/`continue` in loops; Bool: `and` `or` `not`.
+  - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on variables.
+  - Bind side-effect calls (`v = xs.pop()`) first.
   - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
-  - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`.
+  - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Commands: `hua help`.
 <!-- chunk: core_notes -->
 - **Core Details & Edge Rules:**
   - `main` returns `Nothing`, so it ends with code 0, or code 1 when a `fails` main returns `Fail` (the error goes to stderr) or a fault stops it. `sys.exit(n)` ends the program at once with code `n` (`Int` 0..255, else fault R814); only `main` has `sys`, so only `main` calls it (a helper hands its result up to `main`).
   - A call with a side effect (`.pop()`, `.add(..)`, `.remove_at(..)`, `.remove(..)`, a call that uses `sys.out`, `rng` or another capability) next to another part of the same expression that uses what it changes, or that has a side effect of its own in a map literal, range, slice, index or assignment target, is an error: "bind the call to a variable first" (`v = xs.pop()` on its own line, then use `v`). `f"{xs.pop()}{xs.pop()}"` and `a() + b()` run left to right.
   - A rule that returns a value must end in a value on every path: an `if` without `else`, a loop, or a literal `when` with no `_` arm as the last statement is an error. When the last statement is a `when`, it must cover every variant (or `Hold` and `Absent`, `Pass` and `Fail`, `true` and `false`) or end in `_`.
   - A rule with `fails E` must return `Pass(value)` or `Fail(e)` (never bare `T`); `Pass`/`Fail` in a rule without `fails` is an error.
-  - Names are ASCII only; in strings the only escapes are `\n \r \t \$ \" \\` (`\$` is a literal `$`), any other `\x` is an error. An `Int` literal beside Floats must be exact as a Float (above 9007199254740992 it is an error). A constant `Int` expression that does not fit in 64 bits (`4000000000 * 4000000000`) is an error when checking. A list or map literal holds one type (`[1, "a"]` is an error; use a `data` record), except a literal passed directly to `json.emit`.
-  - `Int(s)` / `Float(s)` are strict: leading spaces, hex, `inf` and `nan` give `Absent`. Float division by zero is a fault (R802). An empty `[]`, `{}` or `Absent` takes its type from the first thing stored in it (`xs.add(e)`, `xs[i] = e`, `m[k] += d`, `xs.concat(list)`, `xs = call()`, `b = Hold(e)`); a name still open at the end of its block is an error ("cannot tell what `xs` holds": write `xs = [Int]()`), so R813 can only come from untyped JSON. An `Int` and a `Float` are equal only when they are exactly the same number.
+  - Lists, maps and records copy on assignment: after `b = a` and `b.add(3)`, `a` is unchanged.
+  - Names are ASCII only; in strings the only escapes are `\n \r \t \$ \" \\` (`\$` is a literal `$`), any other `\x` is an error. `_` between digits is ignored (`1_000_000`). An `Int` literal beside Floats must be exact as a Float (above 9007199254740992 it is an error). A constant `Int` expression that does not fit in 64 bits (`4000000000 * 4000000000`) is an error when checking. A list or map literal holds one type (`[1, "a"]` is an error; use a `data` record), except a literal passed directly to `json.emit`.
+  - `Int(s)` / `Float(s)` are strict: leading spaces, hex, `inf` and `nan` give `Absent` (`Int(s)` also on overflow). Float division by zero is a fault (R802). An empty `[]`, `{}` or `Absent` takes its type from the first thing stored in it (`xs.add(e)`, `xs[i] = e`, `m[k] += d`, `xs.concat(list)`, `xs = call()`, `b = Hold(e)`); a name still open at the end of its block is an error ("cannot tell what `xs` holds": write `xs = [Int]()`), so R813 can only come from untyped JSON. An `Int` and a `Float` are equal only when they are exactly the same number.
   - Built-in methods are checked for argument count and types (`"abc".trim(1, 2)` is an error). A mixed Int and Float list or map literal is one `Float` collection (`[1, 2.5]` is `[1.0, 2.5]`).
   - `each i from 0..n` (the end is excluded: `0..3` gives 0, 1, 2; `xs[a..b]` also stops before `b`). `return x` leaves a rule early; `break` and `continue` work inside `while` and `each`; `not x` negates a Bool (also `and`, `or`).
-  - `hua check` and `hua build` type-check `>>` examples too (an error says "in a `>>` example"); only `hua test` runs them. Only `== expected` is valid in short `>> (args)` form; to check `.is_fail` or fields, name the rule: `>> f(args).is_fail`. Running `hua test entry.hua` runs tests in the entry file and every `use`d module.
+  - `hua check` and `hua build` type-check `>>` examples too (an error says "in a `>>` example"); only `hua test` runs them. Only `== expected` is valid in short `>> (args)` form (for a `fails` rule write `== Pass(v)` or `== Fail(e)`); to check `.is_fail` or fields, name the rule: `>> f(args).is_fail`. Running `hua test entry.hua` runs tests in the entry file and every `use`d module.
   - Rounding ties go away from zero, not to even: `2.5.round(0)` is `3.0`, `(-2.5).round(0)` is `-3.0`.
   - `xs.map(rule)`, `.keep`, `.any` and `.all` take the NAME of a one-parameter rule (`xs.map(double)`), never an inline expression or lambda.
-  - Lists `[T]`: `.len`, `.is_empty`, `.add(x)` (mutates in place), `.pop()`, `.remove_at(i)` -> `T`, `.get(i)` -> `T?`, `.first` / `.last` / `.min` / `.max` -> `T?`, `.sum`, `.unique`, `.reversed`, `.concat(other)`, `.count(x)`, `.index_of(x)` -> `Int?`, `xs[a..b]`, `x in xs`.
+  - Lists `[T]`: `.len`, `.is_empty`, `.add(x)` (mutates in place), `.remove_at(i)` -> `T`, `.pop()` -> `T?` (`Absent` when empty: `xs.pop().or(d)`), `.get(i)` -> `T?`, `.first` / `.last` / `.min` / `.max` -> `T?`, `.sum`, `.unique`, `.reversed`, `.concat(other)`, `.count(x)`, `.index_of(x)` -> `Int?`, `xs[a..b]`, `x in xs`.
   - Option `T?`: wrap with `Hold(x)` or `Absent`. Unwrap with `.or(default)` or `.ok_or(err)` (turns `T?` into `T fails E`).
   - Comparison chains use only `<`/`<=` or only `>`/`>=`; `==`/`!=` between unrelated types is an error. Constants must be literals; `desc` is reserved; `+=` does not work on lists/maps (use `.add` / `.concat`).
 
@@ -49,6 +92,8 @@
 <!-- brief: - `when x ... end`: `Pat => expr` or indented block; `Info => ...`, `Blocked(why) => ...`, literals, `_ => ...` last. -->
 - Pattern match with `when x ... end` (single-line `Pat => expr` or multi-line indented statements; zero ambiguity):
   - Variants: `Info => ...`, `Blocked(why) => ...`, `Fatal(c, d) => ...`, literals `"a" => ...`, `1 => ...`, catch-all `_ => ...`.
+  - `return x` works inside an arm (`_ => return pick(x)`); a multi-line arm still needs `=>` after its pattern.
+  - Several patterns share an arm: `1, 2 => ...`, `Dot, Line => ...` (no bound names, no `_`). An Int range `0..10 => ...` matches 0 to 9 (end excluded, as in `each`); an arm that overlaps an earlier range is an error.
 - A `when` arm after `_` is an error (`_` goes last); two used modules may not declare the same variant name. `when` arms must be real cases of the value (a variant, `Pass`/`Fail`/`Hold`/`Absent`, `true`/`false`, an Int/Text literal) or `_`; a misspelt arm, a duplicate arm, a Float arm or an empty `when` is an error.
 <!-- chunk: use -->
 <!-- brief: - Multi-file modules: place `use helper` at the top of the file; reference imported items as `helper.Item`, `helper.rule_name(...)`, `helper.CONST`. Leading `_` keeps items file-private. -->
@@ -60,12 +105,23 @@
 - Result `T fails E`: wrap with `Pass(x)` or `Fail(e)`. Propagate early with `?` (`v = fallible()?` or `fallible().or_err("msg")?`); `?` is only valid in a rule that `fails` or returns an Option, and `?` on an Option inside a `fails E` rule needs `.ok_or(e)?`. `.or_err(msg)` is for a Result only; on an Option it is an error (use `.ok_or(e)?`); an unknown function on a std module (`hash.nope(..)`) is an error.
 - `.or(default)` on a Result: the default must be a value of its `T` (`count(s).or("zero")` for `Int fails Text` is an error). `in` needs a list, map, set or Text on the right and an item of that type on the left (a `json.Value` never fits).
 - Predicates: `.is_pass`, `.is_fail`, `.is_hold`, `.is_absent`.
+- To read the error text of a failed call, use `when r` with `Pass(v) =>` and `Fail(e) =>` arms; there is no `.err` accessor.
+- An Option or a Result has only `.or(d)`, `.ok_or(e)` (Option only), `.or_err(e)` (Result only) and `.is_pass`/`.is_fail`/`.is_hold`/`.is_absent`; take the value out (`?`, `.or(d)`, `when`) before `.len`, `.add`, `each`, `[i]`, `[a..b]` or `in` (`m.get(k).len` is an error).
+- Option `T?`: `Hold(x)` or `Absent`; unwrap with `.or(d)`, `.ok_or(e)?` or `when v` with `Hold(x) =>` and `Absent =>` arms (aliases: `fm --topic fails`, `errors`, `optional`, `option`).
 - A call that can fail may not be dropped as a bare statement; use `v = call()?`, a `when`, or `_ = call()` to ignore it on purpose. `.ok_or(e)?` / `.or_err(e)?` need `e` to match the rule's `fails` type.
 - `a.or(d)` evaluates `d` only when `a` is Absent/failed (`d` may be `?`)
 - a variable that holds `T` cannot be assigned a `T fails E` result (take the value out first: `x = call()?` or `x = call().or(d)`)
 - A local `choice Error` and a module's `Error` are different types (a module's types read `mod.Type` in messages and in `?`, `==` and argument checks; breaking: code that leaned on the bare name matching now needs `.or_err(..)` or a `when`).
 
 ## FM Containers & Sorting
+<!-- chunk: lists -->
+<!-- brief: - Lists `[T]`: `xs[i]`, `xs[a..b]` (`b` excluded), `.len`, in place `.add(x)` / `.remove_at(i)` / `.pop()` -> `T?`, `.first` / `.last` -> `T?`, `.contains(x)`, `.index_of(x)` -> `Int?`, `.sorted(.k)` (the last sort is the primary key), `.reversed`; lists copy on assignment and parameters are copies. -->
+- Lists `[T]`: `[3, 1, 2]`, empty `[Int]()`; `xs[i]` counts from 0 (out of range or negative faults R803); `xs[a..b]` (`b` excluded), `xs[a..]`; `xs.len`, `xs.is_empty`.
+- In place, only on a named list (variable, field or item; `[1].add(2)` is an error): `xs.add(x)`, `xs.remove_at(i)` -> `T`, `v = xs.pop()` -> `T?` (`Absent` when empty: `xs.pop().or(d)`).
+- `xs.first` / `xs.last` -> `T?`; `x in xs` or `xs.contains(x)` -> `Bool`; `xs.index_of(x)` -> `Int?`.
+- New lists, `xs` unchanged: `xs.sorted`, `xs.sorted(desc)`, `xs.sorted(.field)`, `xs.reversed`. Two keys: the LAST sort is the primary key, `ps.sorted(.name).sorted(.age)` orders by age, then name.
+- Loops: `each x from xs ... end`, `each i from 0..xs.len ... end`.
+- Lists copy on assignment: after `b = a` and `b.add(3)`, `a` is unchanged. A parameter is a copy too: a rule that changes a list returns it (`xs = bump(xs)`).
 <!-- chunk: round -->
 <!-- brief: - Float/Math: `x.round(d)` -> `Float`, `x.fixed(d)` -> `Text` (`d` 0..15), `x.floor` / `x.ceil` -> `Int`, `x.abs`, `x.sqrt`. -->
   - Decimal tie-away-from-zero rounding: `x.round(digits)` -> `Float`, `x.fixed(digits)` -> `Text` (a literal `digits` must be 0 to 15); `x.floor` / `x.ceil` -> `Int`; `x.abs`, `x.sqrt`. The tie goes away from zero on the decimal text: `2.5.round(0)` is `3.0`, `(-2.5).round(0)` is `-3.0`, `1.005.round(2)` is `1.01`, `(-2.5).fixed(0)` is `"-3"`.
@@ -85,10 +141,10 @@ end
 ```
 <!-- chunk: sorting -->
 <!-- brief: - Sorting: `xs.sorted`, `xs.sorted(desc)`, `xs.sorted(.field)`, `xs.sorted(.field, desc)`, `xs.sorted(key_rule)`, `xs.sorted(mod.key_rule)`. -->
-- Sorting: `xs.sorted`, `xs.sorted(desc)`, `xs.sorted(.field)`, `xs.sorted(.field, desc)`, `xs.sorted(key_rule)`, `xs.sorted(module.key_rule)` (the rule takes one parameter of the item type). The sort is stable: items with an equal key keep their order, also with `desc`.
+- Sorting: `xs.sorted`, `xs.sorted(desc)`, `xs.sorted(.field)`, `xs.sorted(.field, desc)`, `xs.sorted(key_rule)`, `xs.sorted(module.key_rule)` (the rule takes one parameter of the item type). The sort is stable: items with an equal key keep their order, also with `desc`. One key per sort; for two keys sort by the second key first: `xs.sorted(.b).sorted(.a)`.
 <!-- chunk: maps -->
 <!-- brief: - Maps `{K: V}` (`Text`/`Int` keys): `{}`, `{K: V}()`, `m[k] = v`, `m.get(k)` -> `V?`, `k in m`, `m.remove(k)`, `m.keys`, `m.values`, `m.len`. -->
-- Maps `{K: V}` (`K` is `Text` or `Int`; a Float, Bool or list key, or a Float lookup in an `Int` map, is an error): `{}` or `{K: V}()`, `m[k] = v`, `m[k] += delta`, `m.get(k)` -> `V?`, `m.remove(k)` -> `V?`, `k in m`, `m.keys`, `m.values`. Order: a map keeps insertion order (the order keys were first added, stable): `each`, `m.keys`, `m.values`, `Text(m)` and `json.emit` all follow it; writing an existing key keeps its place, `m.remove(k)` leaves the others where they were, and a key added again after a remove goes to the end. `m.remove(k)` and `s.remove(x)` are O(1) on average (no pass over the map), `k in m` and `m[k]` too.
+- Maps `{K: V}` (`K` is `Text` or `Int`; a Float, Bool or list key, or a Float lookup in an `Int` map, is an error): `{}` or `{K: V}()`, `m[k] = v`, `m[k] += delta`, `m.get(k)` -> `V?`, `m.remove(k)` -> `V?`, `k in m`, `m.keys`, `m.values`, `m.len`. `m[k]` on a missing key faults R804 (use `m.get(k)`); `m[k] += delta` on a missing key starts from 0. Order: a map keeps insertion order (the order keys were first added, stable): `each`, `m.keys`, `m.values`, `Text(m)` and `json.emit` all follow it; writing an existing key keeps its place, `m.remove(k)` leaves the others where they were, and a key added again after a remove goes to the end. `m.remove(k)` and `s.remove(x)` are O(1) on average (no pass over the map), `k in m` and `m[k]` too.
 <!-- chunk: sets -->
 <!-- brief: - Sets `{T}` (`T` is `Text` or `Int`): `{a, b}`, empty `{Text}()` (`{}` is always an empty map), `s.add(x)` / `s.remove(x)` (in place, no result), `x in s`, `x not in s`, `.len`, `.is_empty`, `each x from s`, `.to_list`, `xs.to_set`, `.sorted` / `.sorted(desc)` -> `[T]`, `s.union(t)`, `s.intersect(t)`, `s.minus(t)` -> `{T}`. Items keep the order first added, also after a `remove` (a re-added item goes to the end; `each`, `to_list`, `Text(s)` show `{"a", "b"}`); `==` ignores order; no index, no `<`, no `.contains` (write `x in s`); `json.emit` writes an array and `json.parse<{T}>` reads one. -->
 - Sets `{T}` (`T` is `Text` or `Int`): `{a, b}`, empty `{Text}()` (`{}` is always an empty map), `s.add(x)` / `s.remove(x)` (in place, no result), `x in s`, `x not in s`, `.len`, `.is_empty`, `each x from s`, `.to_list`, `xs.to_set`, `.sorted` / `.sorted(desc)` -> `[T]`, `s.union(t)`, `s.intersect(t)`, `s.minus(t)` -> `{T}`. Items keep the order first added, also after a `remove` (a re-added item goes to the end; `each`, `to_list`, `Text(s)` show `{"a", "b"}`); `==` ignores order; no index, no `<`, no `.contains` (write `x in s`); `json.emit` writes an array and `json.parse<{T}>` reads one.
@@ -98,6 +154,10 @@ end
 <!-- chunk: text -->
 <!-- brief: - Text: `.len`, `.trim`, `.trim(chars)`, `.lower`, `.upper`, `.words`, `.words(seps)`, `.lines`, `.chars`, `.split(sep)`, `.replace(a, b)`, `.after(p)`, `.starts_with(p)`, `.ends_with(p)`, `.contains(p)`, `.index_of(p)`, `.pad_start(w, fill)`, `.is_digits`, `.is_letters`, `xs.join(sep)`. -->
 - Text helpers: `.len` counts characters (Unicode code points, not bytes: `"é".len` is 1, `"日本".len` is 2, `Bytes("日本").len` is 6; a letter plus a separate combining mark is 2), `.trim`, `.trim(chars)`, `.lower`, `.upper` (simple 1-to-1 locale-independent Unicode case mapping for Latin, Greek, and Cyrillic: e.g. `É` <-> `é`, while length-changing/locale-specific forms like `ß` stay `ß`), `.words`, `.words(seps)`, `.lines`, `.chars`, `.split(sep)`, `.replace(a, b)`, `.after(p)`, `.starts_with(p)`, `.ends_with(p)`, `.contains(p)`, `.index_of(p)`, `.pad_start(w, fill)`, `.is_digits`, `.is_letters`, `xs.join(sep)`.
+- String escapes `\t \n \r \" \\ \$`. `s.words(seps)` splits at any character of the Text `seps` and drops empty pieces (`"a,,b;c".words(",;")` is `["a", "b", "c"]`). There is no `pad_end` or repeat: `s + "".pad_start(w - s.len, " ")` pads right, `"".pad_start(n, "-")` repeats.
+- `.words` with no argument splits on any run of whitespace (spaces, tabs, newlines) and drops empty pieces.
+- Also on Text: `s[i]` (one character), `s[a..b]` (end excluded), `.index_of(p)` -> `Int?`, `.is_empty`, `.reversed`, `.codes` -> `[Int]` (code points).
+- `.sorted`, `.unique` and `.concat` are for lists, not Text (an error): a sorted string is `s.chars.sorted.join("")`; join Text with `+`. `.count(x)` and `.join(sep)` always need their argument.
 
 ## FM Capabilities & Stdlib
 <!-- chunk: io -->
@@ -192,14 +252,35 @@ end
 - `ui.Ui` methods (checked by the compiler; a colour is an Int `0xRRGGBB`, for example `16711680` is red): `u.open(title, w, h)` -> `Bool`; `u.step(ms)` -> `Text`, the next event (`""` when none arrived in `ms`; never `Absent`, so test `ev == ""`, not `.or`): `quit`, `key:<name>` (`key:ENTER`, `key:c`), `click:x,y`, `dclick:x,y`, `rclick:x,y`, `move:x,y`, `drag:x,y`, `up:x,y`, `leave`, `resize:w,h`, `drop:<path>`, `tick`; drawing (all `Nothing`): `u.clear(color)`, `u.rect(x, y, w, h, color)`, `u.box(x, y, w, h, radius, color)`, `u.text(x, y, w, size, color, txt)` (`w` 0 = one line), `u.glyph(x, y, scale, color, rows)`, `u.draw_text(x, y, px, fg, bg, bold, txt)`, `u.draw_image(x, y, w, h, pixels)`, `u.present()`, `u.resizable()`; clipboard: `u.copy(txt)` / `u.clip_set(txt)` -> `Bool`, `u.clip_get()` -> `Text`; measuring: `u.text_width(txt, px, bold)` -> `Int`, `u.text_fit(txt, px, bold, max_w)` -> `Int`, `u.font_metrics(px, bold)` -> `[Int]`; the same three are also pure module functions, `ui.text_width(...)`, `ui.text_fit(...)`, `ui.font_metrics(...)`, which need no window or `ui.Ui`; window: `u.geometry()`, `u.screens()`, `u.fit(x, y, w, h)` -> `[Int]`, `u.place(x, y, w, h, maximized)` -> `Bool`, `u.win_open(title, w, h)` -> `Int`, `u.win_close(id)`, `u.target(id)` -> `Bool`, `u.mods()` -> `Int` (1 shift, 2 ctrl, 4 alt), `u.tick(ms)`; tests: `u = ui.fake(screens)`, `u.fake_event(txt)` queues an event for `u.step`, `u.fake_mods(n)`, `u.fake_pixel(x, y)` -> `Int` (the colour drawn there). Example: `u = ui.fake([0, 0, 1920, 1040])`, `u.rect(0, 0, 10, 10, 16711680)`, `u.fake_pixel(2, 2)` is `16711680`, `u.fake_event("key:ENTER")` then `u.step(0)` is `"key:ENTER"` and the next `u.step(0)` is `""`.
 - Finish-plan 7c (`ui` on Linux and macOS): `sys.ui` opens real windows on Linux (X11, also under XWayland; Wayland-only desktops are not supported) and macOS (Cocoa) with the same calls, event texts and key names as Windows. Linux loads `libX11.so.6` with `dlopen` at run time (no X11 headers or libraries to build against; `hua.sh` links `-ldl`); with no libX11, no `DISPLAY` or an unreachable one `u.open` answers false and stderr gets one line `hua: ui window not opened: <reason>`. macOS reaches AppKit and CoreGraphics through the Objective-C runtime, also loaded at run time (no `-framework` flags). New call `u.draw_image(x, y, w, h, pixels Bytes)`: `w * h` pixels of 4 bytes (red, green, blue, alpha; rows from the top; alpha 0 = clear), no image plugin needed; a buffer shorter than `w * h * 4` draws nothing; on the fake it lands in what `u.fake_pixel` reads. Linux and macOS draw `clear`, `rect`, `box`, `text` (Inter SemiBold, not Segoe UI), `glyph`, `draw_text` and `draw_image` into one software surface, so the pixels are the same on both (Windows keeps GDI for `rect`, `box`, `text`, `glyph`). Differences from Windows: no `drop:` events yet; typed text covers Latin and Unicode keysyms (no input methods or dead keys on Linux); on macOS Command counts as Ctrl; X11 has one screen (`_NET_WORKAREA`), the clipboard lives only while the program runs and very large text is refused (no INCR); `scale:` comes from `Xft.dpi` (macOS always 100, AppKit scales the picture); dragging a window edge on macOS pauses the program until released. Tested: Linux under `Xvfb` (`compiler/tests/ui_real/run.sh`, SKIP when Xvfb or X11 headers are missing; keys, mouse, clipboard, resize, place, a second window, tick, close, pixels read back). UNTESTED-MAC: the whole Cocoa layer (it compiles for x86_64 and aarch64 macOS). UNTESTED-WIN: `u.draw_image`.
 - `u.fake_pixel` also reads what `u.rect`, `u.box`, `u.glyph` and `u.clear` drew.
+<!-- chunk: commands -->
+<!-- brief: - `hua help` (also `hua --help`, `hua fm --tools`) lists every command with its flags, one line each. -->
+- `hua help` / `hua --help` / `hua fm --tools`: this list. Exit codes: 0 ok, 1 failed or refused, 2 usage, 3 ambiguous, unknown or incomplete.
+- `hua check <file> [--timings]`: type-check the program and its `>>` examples.
+- `hua test <file|folder> [-v] [--timings] [--fuzz] [--allow-slow]`: run the `>>` examples (a folder: every .hua file in it).
+- `hua run <file> [-v] [-- args]`: build and run (exits with the program's code). `hua build <file> [-o out]`: build a program.
+- `hua fm [file] [--brief] [--topic a,b] [--with-core] [--list] [--tools] [--for "words"]`: the manual; `--list` names the topics.
+- `hua outline <file> [--project] [--with-tests] [--include-plugins]`: signatures with line numbers.
+- `hua context <file> <rule|CONST> [--type] [--no-core] [--entry app.hua] [--key k]` or `hua context --project <entry>`: a rule with its types, callees, callers, tests.
+- `hua slice <file> <rule>...`: only those rules with their `>>` lines. `hua impact <entry> <symbol>`: every definition and use as `file:line`.
+- `hua deps <file>`: the modules it uses and the names it takes from each. `hua search <word> [folder]`: whole-word matches, `file:line rule`.
+- `hua status [folder]`: files, rules, examples, the entry, the test result. `hua new <name> [folder]`: a module and a test file that pass.
+- `hua diagnose <file> [--rule <name>] [--all]`: runs the `>>` examples and groups the failures by rule, likeliest culprit first (call, expected, actual, source, callees whose examples pass, callers that also fail); about 3 KB, `--rule` one rule, `--all` no limit. Read-only; exit codes as `test`. A failing `hua test` ends with the line `hint: run hua diagnose <file> to group failures by rule`.
+- `hua patch <file> <rule> (--stdin|--body-file f|--remove|--line old new) [--add] [--no-test] [--no-fuzz] [--strict] [--allow-slow] [--allow-fewer-tests] [--entry app.hua] [--root dir]`: replace or add one item after check and tests.
+- `hua patch --batch plan.json [--root dir]`: several items at once. `hua patch <file> --delete <rule> [--root dir]`: remove an unused rule.
+- `hua rename <file> <old|Type.field> <new>`: project-wide, compile-checked. `hua fmt <file> [--check|--stdout]`: whitespace only.
+- `hua version`, `hua pin <plugin folder>`, `hua trust <plugin folder>`, `hua toolchain [status|path]`.
+- `./hua` (Python front end) also has: `lint`, `repair`, `inspect`, `permissions`, `doc`, `fix --stdout`, `trial`, `lsp`, `profile`, `debug`, `check --json`, `run --trace|--profile|--stack`, `test --coverage`.
 <!-- chunk: tools -->
 <!-- brief: - Tools: `outline [--project]`, `context`, `impact`, `patch`, `fm --list` / `--topic` / `--brief`, `fmt`; exit codes 0 ok, 1 failed or refused, 2 usage, 3 ambiguous, unknown or incomplete. -->
-- Source tools: `hua outline <file> [--project]` (signatures with line numbers; `--project` every module the entry uses); `hua context <file> <rule> [--type] [--no-core] [--entry app.hua]` (the rule, its types, callees, callers, `=== tests ===` and FM); `hua context --project <entry>` (raw source under 4 KB, else the outline).
-- `hua impact <entry.hua> <symbol>`: every definition and use in the project as `file.hua:line`; a record field answers `NOT TRACKED`; a skipped or cut file makes the first line `INCOMPLETE: n file(s) skipped (names)`.
-- `hua patch <file> <rule|Type|CONST> (--stdin | --body-file f) [--add] [--no-test] [--entry app.hua]` and `hua patch --batch plan.json`: replace or add one item (or several) after format, check, tests and fuzz; the file is untouched on any failure.
-- `hua fm --list` prints the topic names with sizes; `hua fm --topic fs,json` prints those chunks (an unknown name exits 1 and lists the valid ones). `hua test` prints failures and one summary line (`-v` adds a PASS line per example); `hua run` prints only the program's output (`-v` shows the build line on stderr).
+- Source tools: `hua outline <file> [--project]` (signatures with line numbers; `--project` every module the entry uses); `hua context <file> <rule> [--type] [--no-core] [--entry app.hua]` (the rule, its types, callees, callers, `=== tests ===` and FM); `hua context <file> <CONST> [--key k]` (a const, or one entry of its map); `hua context --project <entry>` (raw source under 4 KB, else the outline).
+- `hua impact <entry.hua> <symbol>`: every definition and use in the project as `file.hua:line`; a record field answers `NOT TRACKED`; a skipped or cut file makes the first line `INCOMPLETE: n file(s) skipped (names)`. A last line `// used by N rules: a, app.b (+M more)` names the rules whose bodies use it (at most 8).
+- `hua patch <file> <rule|Type|CONST> (--stdin | --body-file f) [--add] [--no-test] [--entry app.hua]` and `hua patch --batch plan.json`: replace or add one item (or several) after format, check, tests and fuzz; the file is untouched on any failure. `hua patch <file> <rule> --line "old" "new"` changes one line of the rule (a line whose trimmed text is `old`, else the one line holding `old`; 0 or 2+ matches refuse). After a patch is written, the project's test files that `use` the patched file run and one line reports them (`users: 2 test files pass` or `users: 1 of 2 test files FAIL (app.hua)`).
+- `hua fm --list` prints each topic name with its size and a short description; `hua fm --topic fs,json` prints only those chunks (`--with-core` adds FM Core first; an unknown name exits 1 and lists the valid ones). `hua test` prints failures and one summary line (`-v` adds a PASS line per example); `hua test <folder>` tests every .hua file with `>>` examples in it (not subfolders) and ends with one line (`test p: 3 files pass` or `test p: 4 files, 1 FAIL (inc.hua)`); `hua run` prints only the program's output (`-v` shows the build line on stderr).
 - Exit codes of every hua command (hua.sh and hua.ps1 too): 0 ok, 1 failed or refused (user code or file error), 2 usage error, 3 ambiguous name, unknown symbol or incomplete result. `hua run` exits with the program's own code.
 - a rule nest deeper than 400000 calls (or a full stack, also in `==`, `<`, `Text(v)`, `json.emit` on deep data) faults R815 with a rule trace
+- `hua search <word> [folder]` prints `file:line rule` for each whole-word match in the .hua files under the folder (default `.`), at most 20 then `(+N more)`; no match exits 1. `check`/`test` warn once per local assigned but never read (drop a result with `_ = f()`); a failing `>>` example shows the first body line of its rule under the FAIL line. They also warn on a pure value on its own line (`xs.sorted` alone: write `xs = xs.sorted`), a list, map, set or record parameter changed in a rule that returns Nothing (the caller keeps its copy: return it), and `{name}` of a local in text without the `f` prefix. A fault names its rule and line (`in pick (line 12) <- main (line 30)`); a faulting `>>` example is one FAIL and the other examples still run. A mistyped command, flag, rule or topic adds a `did you mean` line.
+- `hua deps <file>`: one line per used module, `calc (8 lines): dbl, quad` (names the file uses from it, at most 8). `hua slice <file> a b` (or `a,b`): several rules with their `>>` lines, then the types and callees they share, once. `hua rename <file> old new`: a rule, const, type or variant of that file at its definition, `>>` lines and every `mod.old` use in the folder's .hua files (comments and strings stay); `hua rename <file> Type.field new`: that field's declaration, named arguments and `.field` reads where the checker types the value as `Type` (another record's same-named field stays; a site it cannot type refuses). Every rename is compile-checked before writing; a clash refuses, the swapped command undoes it. `hua check|test --timings` adds `timings: parse N check N codegen N [cc N run N] ms`.
+- `hua status [folder]`: one line (files, bytes, rules, `>>` examples, the file with `rule main`), the file names, then the `hua test <folder>` result as `tests:` (exit 1 only when a test fails). `hua new <name> [folder]`: writes `<name>.hua` (a plain rule and a `fails` rule with `>>` examples) and `<name>_test.hua` that pass as written; never replaces a file. `hua patch <file> --delete <rule>`: removes the rule with its comment and `>>` lines, refused while anything in the folder still uses it. `hua fm [file] --for "<task words>"` adds the topics the words name (`sort`, `json`, `file`...). `outline <file>` marks a private rule nothing in its file uses `[unused]`.
 - `hua version` prints the compiler version (3.0) and a plugin `hua` field must be `N.N[.N]` and not newer than it
 - `hua pin` pins every module and the fm file named by a plugin, even with an empty `files`.
 - Bundled C compiler (finish plan H1): `hua toolchain` fetches `zig cc` (pinned by SHA-256 in `tools/toolchain.pin`, kept in `~/.cache/hua/toolchain` or `%LOCALAPPDATA%\hua\toolchain`, `hua toolchain status|path`); `hua` builds with it first, else an installed cc/gcc/clang (Windows: Visual Studio); `HUA_CC=<program>` overrides (`HUA_CC=msvc` forces Visual Studio on Windows). Windows and macOS paths are UNTESTED-WIN / UNTESTED-MAC.

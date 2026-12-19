@@ -1,0 +1,6 @@
+// Group 17: an in-place call on `xs.reversed` (a new list) changed nothing and faulted R809 at run time; now a check error
+rule main(sys)
+    xs = [3, 1, 2]
+    xs.reversed.pop()
+    sys.print(Text(xs))
+end

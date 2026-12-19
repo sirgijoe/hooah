@@ -1,0 +1,5 @@
+// group 2: a line that ends after `and`
+rule f(a Bool) Bool
+    b = a and
+    b
+end

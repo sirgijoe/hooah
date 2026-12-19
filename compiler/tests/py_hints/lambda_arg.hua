@@ -1,0 +1,4 @@
+// group 2: an inline lambda in a call
+rule f(xs [Int]) [Int]
+    xs.map(x => x + 1)
+end

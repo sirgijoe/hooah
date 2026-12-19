@@ -1,0 +1,6 @@
+rule main(sys)
+    v = Int("5")
+    when v
+        Hold(n) => sys.print(n)
+    end
+end

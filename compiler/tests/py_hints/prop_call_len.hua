@@ -1,0 +1,4 @@
+// group 2: a property called like a method
+rule size(s Text) Int
+    s.len()
+end

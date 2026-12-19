@@ -1,0 +1,10 @@
+// Group 17: an in-place call on `ps.sorted(.name)` (a call result) is a check error that says how to fix it
+data P
+    name Text
+end
+
+rule main(sys)
+    ps = [P(name: "b"), P(name: "a")]
+    ps.sorted(.name).add(P(name: "c"))
+    sys.print(Text(ps.len))
+end

@@ -20,7 +20,7 @@ foreach ($line in Get-Content -LiteralPath $Manifest) {
 }
 $bad = 0
 foreach ($e in $entries) {
-    if (@("pass", "reject", "rejectbuild", "probe", "support") -notcontains $e.Class) { Write-Host "FAIL bad class '$($e.Class)' for $($e.Path)"; $bad = 1 }
+    if (@("pass", "reject", "rejectbuild", "probe", "support", "astra") -notcontains $e.Class) { Write-Host "FAIL bad class '$($e.Class)' for $($e.Path)"; $bad = 1 }
     if (-not (Test-Path -LiteralPath $e.Path)) { Write-Host "FAIL listed but missing: $($e.Path)"; $bad = 1 }
 }
 $listed = $entries | ForEach-Object { ($_.Path -replace "\\", "/") }
@@ -35,6 +35,20 @@ if ($bad) { Write-Host "run_manifest: the manifest is inconsistent"; exit 1 }
 
 $fails = 0
 foreach ($e in $entries) {
+    if ($e.Class -eq "astra") {
+        if ($e.Want -eq "compiler/tests/astra/windows.ps1") {
+            $prevEap0 = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+            try { & (Join-Path $Root $e.Want) 2>&1 | ForEach-Object { Write-Host "$_" } } catch { Write-Host "FAIL astra windows routing: $_"; $fails++ }
+            $ErrorActionPreference = $prevEap0
+        }
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"   # python writes its progress to stderr; with "Stop" PowerShell turns that into a terminating error
+        & wsl.exe --exec python3 $e.Path 2>&1 | ForEach-Object { Write-Host "$_" }
+        $wslRc = $LASTEXITCODE
+        $ErrorActionPreference = $prevEap
+        if ($wslRc -ne 0) { Write-Host "FAIL astra $($e.Path)"; $fails++ }
+        else { Write-Host "ok   astra $($e.Path)" }
+        continue
+    }
     if ($e.Class -eq "support") { Write-Host "ok   support $($e.Path)"; continue }   # loaded by another fixture, not run by itself
     $f = $e.Path -replace "/", "\"
     $verb = if ($e.Class -eq "pass") { "test" } elseif ($e.Class -eq "rejectbuild") { "build" } else { "check" }

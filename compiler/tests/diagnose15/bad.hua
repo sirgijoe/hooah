@@ -1,0 +1,5 @@
+// group 15a fixture: a compile error; diagnose prints it as check does and exits 1
+>> (1) == 2
+rule one(n Int) Int
+    n + "x"
+end

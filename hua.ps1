@@ -6,11 +6,57 @@
 # Each run uses its own work directory (removed at the end) and the runtime object is compiled once per
 # key (hash of the runtime sources plus the compiler flags) in build\rt\<key>, so concurrent runs never share files.
 $ErrorActionPreference = "Stop"
-$usage = "usage: hua.cmd <check|build|test|run> file.hua [-v] [-OutExe out.exe] [-Gui] [--allow-slow (test --fuzz, patch)] [-- args]   or   hua.cmd pin|trust <plugin folder>   or   hua.cmd toolchain [status|path]"
+$usage = "usage: hua.cmd <check|build|test|run> file.hua [-v] [-OutExe out.exe] [-Gui] [--allow-slow (test --fuzz, patch)] [-- args]   or   hua.cmd pin|trust <plugin folder>   or   hua.cmd toolchain [status|path]   or   hua.cmd outline|context|slice|impact|deps|search|rename|fm|fmt ...   or   hua.cmd help (every command with its flags)"
 $all = @($args)
+# Astra commands use the isolated WSL build. Never interpret arguments after -- as tool flags.
+$astraCommands = @('fix','permissions','inspect','doc','lint','repair','profile','debug','identity','parity','applications','library','affected','compile','compare','property','bench','score','repro','lock','package','trial')
+$astraFlags = @{
+    check = @('--json','--strict-labels','--explain')
+    run = @('--trace','--profile','--stack','--policy')
+    test = @('--coverage','--json')
+    fm = @('--dependencies','--budget','--level','--traps','--stats')
+}
+if ($all.Count -gt 0) {
+    $astraCmd = [string]$all[0]
+    $astraUse = $astraCommands -ccontains $astraCmd
+    for ($index=1; $index -lt $all.Count -and $all[$index] -cne '--'; $index++) {
+        if ($astraFlags[$astraCmd] -ccontains $all[$index]) { $astraUse = $true }
+    }
+    if ($astraUse) {
+        function ConvertTo-AstraLinuxPath([string]$Path) {
+            if ($Path -match '^([a-zA-Z]):[\\/](.*)$') {
+                return '/mnt/' + $Matches[1].ToLowerInvariant() + '/' + $Matches[2].Replace('\','/')
+            }
+            return $Path.Replace('\','/')
+        }
+        $astraRoot = ConvertTo-AstraLinuxPath $PSScriptRoot
+        $astraArgs = @()
+        $passThrough = $false
+        foreach ($arg in $all) {
+            if ($arg -ceq '--') { $passThrough = $true }
+            if ($passThrough) { $astraArgs += $arg } else { $astraArgs += ConvertTo-AstraLinuxPath $arg }
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'bin\hua'))) {
+            [Console]::Error.WriteLine('Astra requires the WSL compiler. Run sh bootstrap.sh under WSL in the copy.')
+            exit 1
+        }
+        & wsl.exe --exec python3 "$astraRoot/hua" @astraArgs
+        exit $LASTEXITCODE
+    }
+}
+
 # --allow-slow (any position, before any `--`): fuzz step-limit hits from slow recursion become WARN (HUA_FUZZ_ALLOW_SLOW=1); loops still FAIL
 $dd = [array]::IndexOf($all, "--"); $kept = @()
-for ($k = 0; $k -lt $all.Count; $k++) { if ([string]$all[$k] -eq "--allow-slow" -and ($dd -lt 0 -or $k -lt $dd)) { $env:HUA_FUZZ_ALLOW_SLOW = "1" } else { $kept += $all[$k] } }
+# --timings (check and test, before any `--`): one last line `timings: parse N check N codegen N [cc N run N] ms` (F1; UNTESTED-WIN)
+$timingCmd = ($all.Count -ge 1 -and @("check", "test") -contains [string]$all[0])
+for ($k = 0; $k -lt $all.Count; $k++) { if ([string]$all[$k] -eq "--allow-slow" -and ($dd -lt 0 -or $k -lt $dd)) { $env:HUA_FUZZ_ALLOW_SLOW = "1" } elseif ($timingCmd -and [string]$all[$k] -eq "--timings" -and ($dd -lt 0 -or $k -lt $dd)) { $env:HUA_TIMINGS = "1" } else { $kept += $all[$k] } }
+function Write-HuaTimings([string]$GenCPath, [string]$Extra) {   # F1 (UNTESTED-WIN)
+    if ($env:HUA_TIMINGS -ne "1") { return }
+    $tl = "parse ? check ? codegen ?"
+    if (Test-Path -LiteralPath "$GenCPath.timings") { $tl = (Get-Content -LiteralPath "$GenCPath.timings" -Raw).Trim() }
+    if ($Extra) { $tl = "$tl $Extra" }
+    Write-Host "timings: $tl ms"
+}
 $all = @($kept)
 # patch: fuzz faults are WARN unless --strict (HUA_FUZZ_SOFT=1); a loop that never ends always FAILs
 if ($all.Count -ge 1 -and [string]$all[0] -eq "patch") { if ($all -contains "--strict") { Remove-Item Env:HUA_FUZZ_SOFT -ErrorAction SilentlyContinue } else { $env:HUA_FUZZ_SOFT = "1" } }
@@ -20,14 +66,34 @@ if ($all.Count -ge 1 -and [string]$all[0] -eq "toolchain") {
     & (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "tools\toolchain.ps1") @rest
     exit $LASTEXITCODE
 }
-# source tools: hua fmt, outline, impact, context, fm
-if ($all.Count -ge 1 -and @("fmt", "outline", "impact", "context", "fm") -contains [string]$all[0]) {
+# source tools: hua fmt, outline, impact, context, fm, search, deps, slice, rename, new, diagnose; help, --help, -h print every command (search, deps, slice, rename, new, diagnose, help: UNTESTED-WIN)
+if ($all.Count -ge 1 -and @("fmt", "outline", "impact", "context", "fm", "search", "deps", "slice", "rename", "new", "diagnose", "help", "--help", "-h") -contains [string]$all[0]) {
     $HuaTool = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "bin\hua.exe"
     if (-not (Test-Path -LiteralPath $HuaTool)) { [Console]::Error.WriteLine("Missing $HuaTool. Run .\bootstrap.cmd first."); exit 1 }
     & $HuaTool @all
     exit $LASTEXITCODE
 }
-if ($all.Count -ge 2 -and [string]$all[0] -eq "patch" -and ($all -contains "--no-test")) {
+# status [folder] (A10): bin\hua.exe's summary lines, then `test <folder>` as `tests:` (its failure lines, at most 8); exit 1 only when a test fails. Same as hua.sh. UNTESTED-WIN
+if ($all.Count -ge 1 -and [string]$all[0] -eq "status") {
+    $HuaTool = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "bin\hua.exe"
+    if (-not (Test-Path -LiteralPath $HuaTool)) { [Console]::Error.WriteLine("Missing $HuaTool. Run .\bootstrap.cmd first."); exit 1 }
+    if ($all.Count -gt 2) { [Console]::Error.WriteLine("usage: hua status [folder]"); exit 2 }
+    $sd = if ($all.Count -eq 2) { [string]$all[1] } else { "." }
+    & $HuaTool status $sd
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $env:HUA_TEST_HINT = "0"   # group 15c: no `hua diagnose` hint under status
+    $o = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $MyInvocation.MyCommand.Path test $sd 2>&1 | ForEach-Object { "$_" })
+    $src = $LASTEXITCODE
+    Remove-Item Env:HUA_TEST_HINT -ErrorAction SilentlyContinue
+    if ($o.Count -gt 1) { $o[0..($o.Count - 2)] | Select-Object -First 8 | ForEach-Object { Write-Host $_ } }
+    $last = if ($o.Count -ge 1) { [string]$o[$o.Count - 1] } else { "" }
+    $ix = $last.IndexOf(": "); if ($ix -ge 0) { $last = $last.Substring($ix + 2) }
+    Write-Host "tests: $last"
+    if ($last -like "no .hua files with examples*") { exit 0 }
+    exit $src
+}
+# patch --no-test, and patch --delete <rule> (B5, runs no tests; --delete UNTESTED-WIN): straight to bin\hua.exe
+if ($all.Count -ge 2 -and [string]$all[0] -eq "patch" -and (($all -contains "--no-test") -or ($all -contains "--delete"))) {
     $HuaTool = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "bin\hua.exe"
     if (-not (Test-Path -LiteralPath $HuaTool)) { [Console]::Error.WriteLine("Missing $HuaTool. Run .\bootstrap.cmd first."); exit 1 }
     & $HuaTool @all
@@ -36,6 +102,9 @@ if ($all.Count -ge 2 -and [string]$all[0] -eq "patch" -and ($all -contains "--no
 if ($all.Count -lt 2) { [Console]::Error.WriteLine($usage); exit 2 }
 $Command = $all[0]
 if (@("check", "build", "test", "run", "pin", "trust", "patch") -notcontains $Command) {
+    # bin\hua.exe prints the unknown command with a `did you mean` line (1.9). UNTESTED-WIN
+    $HuaTool = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "bin\hua.exe"
+    if (Test-Path -LiteralPath $HuaTool) { & $HuaTool @all; exit $LASTEXITCODE }
     [Console]::Error.WriteLine("hua: unknown command '$Command'"); [Console]::Error.WriteLine($usage); exit 2
 }
 if ($Command -eq "pin" -or $Command -eq "trust") {   # hua pin <plugin folder>: record the current hash of each file plugin.json lists; hua trust <folder>: allow a native plugin you added (plugins\TRUSTED.json). UNTESTED-WIN
@@ -44,6 +113,28 @@ if ($Command -eq "pin" -or $Command -eq "trust") {   # hua pin <plugin folder>: 
     if (-not (Test-Path -LiteralPath $all[1] -PathType Container)) { [Console]::Error.WriteLine("hua: no such plugin folder: $($all[1])"); exit 1 }
     & $HuaPin $Command (Resolve-Path -LiteralPath $all[1]).Path
     exit $LASTEXITCODE
+}
+# test <folder>: `hua test` on every .hua file of the folder (not its subfolders) that has `>>` examples; the output of each failing file (at most 5
+# lines, without its own summary), then one summary line. Exit 1 when one fails or none has examples. Same as hua.sh. UNTESTED-WIN
+if ($Command -eq "test" -and $all.Count -eq 2 -and (Test-Path -LiteralPath ([string]$all[1]) -PathType Container)) {
+    $D = ([string]$all[1]).TrimEnd('\', '/'); if (-not $D) { $D = [string]$all[1] }
+    $self = $MyInvocation.MyCommand.Path; $n = 0; $failed = @(); $skip = 0; $hf = ""; $hint0 = $env:HUA_TEST_HINT; $env:HUA_TEST_HINT = "0"
+    foreach ($f in (Get-ChildItem -LiteralPath ([string]$all[1]) -File | Where-Object { $_.Extension -eq ".hua" } | Sort-Object Name)) {
+        if (-not (Select-String -LiteralPath $f.FullName -Pattern '^\s*>>' -Quiet)) { $skip++; continue }
+        $n++
+        $o = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $self test $f.FullName 2>&1 | ForEach-Object { "$_" })
+        if ($LASTEXITCODE -eq 0) { continue }
+        $failed += $f.Name
+        if (-not $hf -and (($o -join "`n") -match '(?m)^\d+ examples?: \d+ passed, [1-9]\d* failed\r?$')) { $hf = Join-Path $D $f.Name }
+        $o | Where-Object { $_ -notmatch '^(PASS |\d+ examples?: )' } | Select-Object -First 5 | ForEach-Object { Write-Host $_ }
+    }
+    if ($hint0) { $env:HUA_TEST_HINT = $hint0 } else { Remove-Item Env:HUA_TEST_HINT -ErrorAction SilentlyContinue }
+    $sk = if ($skip -gt 0) { " ($skip without examples)" } else { "" }
+    if ($n -eq 0) { Write-Host "test ${D}: no .hua files with examples$sk"; exit 1 }
+    if ($failed.Count -eq 0) { Write-Host "test ${D}: $n files pass$sk"; exit 0 }
+    Write-Host "test ${D}: $n files, $($failed.Count) FAIL ($($failed -join ', '))$sk"
+    if ($hf -and $env:HUA_TEST_HINT -ne "0") { Write-Host "hint: run hua diagnose $hf to group failures by rule" }   # group 15c: once, the last line
+    exit 1
 }
 $OutExe = ""; $Gui = $false; $Fuzz = $false; $PassArgs = @(); $Verbose = [bool]($env:HUA_VERBOSE -and $env:HUA_VERBOSE -ne "0")
 if ($Command -ne "patch") {   # -v / --verbose before the file name (also between --fuzz and it): same as after it
@@ -113,14 +204,15 @@ try {
         $StageInfo = (& $HuaExe @pArgs | Out-String).Trim()
         if ($LASTEXITCODE -ne 0) { if ($StageInfo) { Write-Host $StageInfo }; $code = $LASTEXITCODE; break }
     } else {
-        if ($Command -eq "run" -or $Command -eq "test") {   # the "compiled ..." line is build chatter: gone unless -v, then on stderr
-            if ($Verbose) { & $HuaExe $Mode $EntryAbs $GenC | ForEach-Object { [Console]::Error.WriteLine($_) } } else { & $HuaExe $Mode $EntryAbs $GenC | Out-Null }
+        if ($Command -eq "run" -or $Command -eq "test" -or $Command -eq "check") {   # the "compiled ..." line is build chatter: gone unless -v, then on stderr
+            if ($Verbose -and $Command -ne "check") { & $HuaExe $Mode $EntryAbs $GenC | ForEach-Object { [Console]::Error.WriteLine($_) } } else { & $HuaExe $Mode $EntryAbs $GenC | Out-Null }
         } else {
             & $HuaExe $Mode $EntryAbs $GenC
         }
         if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
     }
-    if ($Command -eq "check") { Write-Host "OK: $EntryHua checked cleanly"; $code = 0; break }
+    if ($Command -eq "check") { Write-Host "OK: $EntryHua checked cleanly"; Write-HuaTimings $GenC ""; $code = 0; break }
+    $SwCc = [System.Diagnostics.Stopwatch]::StartNew()
 
     $EntryRaw = if ($EntryAbs -ne "") { Get-Content -Raw -Encoding UTF8 -LiteralPath $EntryAbs } else { "" }
     $IsGuiBuild = ($Command -eq "build") -and ($Gui -or ($EntryRaw -match "(?m)^\s*use\s+ui\b"))
@@ -312,6 +404,7 @@ try {
         Write-Host "Built: $OutAbs"
         $code = 0; break
     }
+    $MsCc = $SwCc.ElapsedMilliseconds; $SwRun = [System.Diagnostics.Stopwatch]::StartNew()
     if ($Command -eq "test" -or $Command -eq "patch") {
         $timeoutSec = if ($env:HUA_TEST_TIMEOUT) { [int]$env:HUA_TEST_TIMEOUT } else { 30 }
         $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -334,6 +427,9 @@ try {
             if ($se) { [Console]::Error.Write($se) }
             $code = $p.ExitCode
         }
+        if ($Command -eq "test") { Write-HuaTimings $GenC "cc $MsCc run $($SwRun.ElapsedMilliseconds)" }
+        # group 15c: a failing `test` ends with one `hua diagnose` hint line (HUA_TEST_HINT=0: none). UNTESTED-WIN
+        if ($Command -eq "test" -and -not $Fuzz -and $code -ne 124 -and $env:HUA_TEST_HINT -ne "0" -and $so -match '(?m)^\d+ examples?: \d+ passed, [1-9]\d* failed\r?$') { Write-Host "hint: run hua diagnose $EntryHua to group failures by rule" }
     } else {
         & $Built @PassArgs
         $code = $LASTEXITCODE
@@ -392,6 +488,25 @@ try {
             if ($tmpDst) { Remove-Item -LiteralPath $tmpDst -Force -ErrorAction SilentlyContinue }
         }
         Write-Host ($StageInfo -replace "^STAGED:", "OK: patched")
+        # B2: the test files that use the patched module (listed by bin\hua in <stage>.users) run against the patched file; one line says how they did. UNTESTED-WIN
+        $usersFile = "$StageHua.users"
+        if (Test-Path -LiteralPath $usersFile) {
+            Remove-Item Env:HUA_TEST_VERBOSE -ErrorAction SilentlyContinue; Remove-Item Env:HUA_FUZZ_SOFT -ErrorAction SilentlyContinue
+            $self = $MyInvocation.MyCommand.Path; $udir = Split-Path -Parent $EntryAbs; $un = 0; $ufail = @()
+            foreach ($uf in Get-Content -LiteralPath $usersFile -Encoding UTF8) {
+                if (-not $uf.Trim()) { continue }
+                $un++
+                & powershell -NoProfile -ExecutionPolicy Bypass -File $self test $uf *> $null
+                if ($LASTEXITCODE -ne 0) {
+                    $shown = $uf
+                    if ($shown.StartsWith($udir, [System.StringComparison]::OrdinalIgnoreCase)) { $shown = $shown.Substring($udir.Length).TrimStart('\', '/') }
+                    $ufail += $shown
+                }
+            }
+            if ($ufail.Count -gt 0) { Write-Host "users: $($ufail.Count) of $un test files FAIL ($($ufail -join ', '))" }
+            elseif ($un -eq 1) { Write-Host "users: 1 test file passes" }
+            else { Write-Host "users: $un test files pass" }
+        }
     } elseif ($Command -eq "patch" -and $code -ne 0) {
         if ($IsPatchBatch) {
             [Console]::Error.WriteLine("patch tests/fuzz failed; no files changed")

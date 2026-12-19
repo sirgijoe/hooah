@@ -1,0 +1,6 @@
+// group 2: a bare name that an imported module has
+use pyh_config
+
+rule f() Int
+    FEE_REGIONS
+end

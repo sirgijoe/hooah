@@ -1,0 +1,5 @@
+// group 2: a line that ends after a binary operator
+rule f(n Int) Int
+    x = n +
+    x
+end

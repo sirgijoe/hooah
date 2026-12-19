@@ -1,0 +1,28 @@
+use models
+use pricing
+
+choice Level
+    Low
+    High
+end
+
+rule level(it models.Item) Level
+    if it.cost > 3
+        return High
+    end
+    Low
+end
+
+rule total(xs [models.Item]) Int
+    t = 0
+    each x from xs
+        t += x.cost * x.qty
+    end
+    t
+end
+
+>> summary([pricing.make("pen")]) == "1 items, cost 4"
+rule summary(xs [models.Item]) Text
+    msg = "cost"
+    f"{xs.len} items, {msg} {total(xs)}"
+end

@@ -82,7 +82,9 @@ rule _skip_to_end(p Parser) Parser
 end
 
 rule _err(p Parser, line Int, msg Text) Parser
-    p.prog.errors.add(f"line {line}: {msg}")
+    // a line break or the end of the file is named in words, never printed raw inside backticks
+    m = msg.replace("unexpected `\n`", "unexpected end of line").replace("`\n`", "the end of the line").replace("unexpected ``", "unexpected end of file").replace("found ``", "found the end of the file")
+    p.prog.errors.add(f"line {line}: {m}")
     p
 end
 
@@ -646,6 +648,10 @@ rule _postfix_on(base ExprParse) ExprParse
                     break
                 end
             end
+            if _tok(p).kind == "ARROW"
+                p = _err(p, t.line, "no inline lambdas: write a named rule and pass it, `xs.map(name)` (rule name(x Int) Int)")
+                return ExprParse(p, -1, false)
+            end
             if _tok(p).kind != ")"
                 p = _err(p, t.line, "expected `)` in call")
                 return ExprParse(p, -1, false)
@@ -843,6 +849,8 @@ rule _parse_primary(p Parser) ExprParse
     end
     if t.kind == "KW" and t.val == "if"
         p = _err(p, t.line, "`if` is a statement in Hooah, not a value; assign inside each branch instead (`if c` / `y = 1` / `else` / `y = 2` / `end`)")
+    else if t.kind == "NL" and p.pos > 0 and (p.tokens[p.pos - 1].kind == "OP" or (p.tokens[p.pos - 1].kind == "KW" and p.tokens[p.pos - 1].val in ["and", "or", "div", "not", "in"]))
+        p = _err(p, t.line, f"the line ends after `{p.tokens[p.pos - 1].val}`; the expression needs a right side")
     else
         p = _err(p, t.line, f"unexpected `{t.val}`")
     end
@@ -941,6 +949,94 @@ rule _parse_fstr(p Parser, raw Text, ln Int) ExprParse
     _add_expr(p, ast.EFStr(lits, parts), ln)
 end
 
+data PatParse
+    p Parser
+    mod Text
+    name Text
+    binds [Text]
+    hi Text
+    ok Bool
+end
+
+// One `when` pattern: a variant (`Box(w)`, `fs.NotFound(p)`), a literal, `_`, or an Int range `a..b` (mod "RANGE", `hi` excluded).
+rule _parse_pat(p Parser, line Int) PatParse
+    at = _tok(p)
+    pmod = ""
+    pname = at.val
+    pbinds = [Text]()
+    phi = ""
+    p = _bump(p)
+    if at.kind == "STR"
+        pmod = "STR"
+    else if at.kind == "INT"
+        pmod = "INT"
+    else if at.kind == "OP" and at.val == "-" and _tok(p).kind == "INT"
+        pmod = "INT"
+        pname = "-" + _tok(p).val
+        p = _bump(p)
+    else if at.kind == "FLOAT"
+        pmod = "FLOAT"
+    else if at.kind == "OP" and at.val == "-" and _tok(p).kind == "FLOAT"
+        pmod = "FLOAT"
+        pname = "-" + _tok(p).val
+        p = _bump(p)
+    else if at.kind == "KW" and at.val in ["true", "false"]
+        pmod = "BOOL"
+    else if _tok(p).kind == "."
+        p = _bump(p)
+        vt = _tok(p)
+        if vt.kind == "IDENT"
+            pmod = pname
+            pname = vt.val
+            p = _bump(p)
+        end
+    end
+    if _tok(p).kind == "DOTDOT"
+        p = _bump(p)
+        ht = _tok(p)
+        hneg = ""
+        if ht.kind == "OP" and ht.val == "-"
+            p = _bump(p)
+            ht = _tok(p)
+            hneg = "-"
+        end
+        if pmod != "INT" or ht.kind != "INT"
+            p = _err(p, line, "a range arm takes Int literals: `1..5 =>` matches 1 to 4 (the end is excluded)")
+            return PatParse(p, "", "", pbinds, "", false)
+        end
+        p = _bump(p)
+        phi = hneg + ht.val
+        if Int(phi).or(0) <= Int(pname).or(0)
+            p = _err(p, line, f"range arm `{pname}..{phi}` matches nothing; the end is excluded, so it must be larger than the start")
+        end
+        pmod = "RANGE"
+    end
+    if _tok(p).kind == "(" and not (pmod in ["STR", "INT", "BOOL", "FLOAT", "RANGE"])
+        p = _bump(p)
+        while _tok(p).kind != ")" and _tok(p).kind != "EOF"
+            bt = _tok(p)
+            if bt.kind == "IDENT"
+                pbinds.add(bt.val)
+                p = _bump(p)
+            else
+                p = _err(p, line, "expected binding name in pattern")
+                break
+            end
+            if _tok(p).kind == ","
+                p = _bump(p)
+            else
+                break
+            end
+        end
+        if _tok(p).kind != ")"
+            p = _err(p, line, "expected `)` in pattern")
+            return PatParse(p, pmod, pname, pbinds, phi, false)
+        end
+        p = _bump(p)
+    end
+    PatParse(p, pmod, pname, pbinds, phi, true)
+end
+
 rule _line_has_arrow(p Parser) Bool
     i = p.pos
     while i < p.tokens.len
@@ -956,6 +1052,20 @@ rule _line_has_arrow(p Parser) Bool
     false
 end
 
+// The word that starts a top-level declaration. It never starts a statement, so a block that meets it has lost its `end`.
+rule _is_decl_start(tk lexer.Token) Bool
+    tk.kind == "KW" and tk.val in ["rule", "data", "choice"]
+end
+
+// Tail of a missing-`end` message: says where the next declaration starts so the repair is obvious.
+rule _missing_end_hint(p Parser) Text
+    nt = _tok(p)
+    if _is_decl_start(nt)
+        return f" before line {nt.line}, where the next `{nt.val}` starts; add `end` there"
+    end
+    ""
+end
+
 rule _parse_block(p Parser, stop_words [Text]) BlockParse
     stmts = [Int]()
     while true
@@ -967,10 +1077,22 @@ rule _parse_block(p Parser, stop_words [Text]) BlockParse
         if t.kind == "KW" and t.val in stop_words
             break
         end
+        if _is_decl_start(t)
+            break
+        end
         sp = _parse_stmt(p)
         p = sp.p
         if sp.ok
             stmts.add(sp.id)
+            // A statement ends at its line: another statement on the same line is an error
+            nt = _tok(p)
+            pt = _tok_at(p, -1)
+            if nt.kind != "NL" and nt.kind != "EOF" and pt.kind != "NL"
+                p = _err(p, nt.line, "one statement per line; put the next statement on a new line")
+                if not (nt.kind == "KW" and nt.val in stop_words)
+                    p = _skip_line(p)
+                end
+            end
         else
             // Non-cascading recovery: skip only the offending line
             p = _skip_line(p)
@@ -1098,58 +1220,37 @@ rule _parse_stmt(p Parser) StmtParse
             if at.kind == "EOF" or (at.kind == "KW" and at.val == "end")
                 break
             end
-            pmod = ""
-            pname = at.val
-            pbinds = [Text]()
-            p = _bump(p)
-            if at.kind == "STR"
-                pmod = "STR"
-            else if at.kind == "INT"
-                pmod = "INT"
-            else if at.kind == "OP" and at.val == "-" and _tok(p).kind == "INT"
-                pmod = "INT"
-                pname = "-" + _tok(p).val
-                p = _bump(p)
-            else if at.kind == "FLOAT"
-                pmod = "FLOAT"
-            else if at.kind == "OP" and at.val == "-" and _tok(p).kind == "FLOAT"
-                pmod = "FLOAT"
-                pname = "-" + _tok(p).val
-                p = _bump(p)
-            else if at.kind == "KW" and at.val in ["true", "false"]
-                pmod = "BOOL"
-            else if _tok(p).kind == "."
-                p = _bump(p)
-                vt = _tok(p)
-                if vt.kind == "IDENT"
-                    pmod = pname
-                    pname = vt.val
-                    p = _bump(p)
+            // one or more patterns separated by `,` (`1, 2 => ..`); each pattern becomes its own arm with its own parse of the body
+            pats = [PatParse]()
+            pat_ok = true
+            while true
+                pp = _parse_pat(p, at.line)
+                p = pp.p
+                if not pp.ok
+                    pat_ok = false
+                    break
                 end
+                pats.add(pp)
+                if _tok(p).kind != ","
+                    break
+                end
+                p = _bump(p)
             end
-            if _tok(p).kind == "(" and not (pmod in ["STR", "INT", "BOOL", "FLOAT"])
-                p = _bump(p)
-                while _tok(p).kind != ")" and _tok(p).kind != "EOF"
-                    bt = _tok(p)
-                    if bt.kind == "IDENT"
-                        pbinds.add(bt.val)
-                        p = _bump(p)
-                    else
-                        p = _err(p, at.line, "expected binding name in pattern")
+            if not pat_ok
+                p = _skip_line(p)
+                continue
+            end
+            if pats.len > 1
+                each pq from pats
+                    if pq.name == "_" and pq.mod == ""
+                        p = _err(p, at.line, "`_` must be an arm by itself, not one of several patterns")
                         break
                     end
-                    if _tok(p).kind == ","
-                        p = _bump(p)
-                    else
+                    if pq.binds.len > 0
+                        p = _err(p, at.line, "an arm with several patterns cannot bind names; give each pattern that binds its own arm")
                         break
                     end
                 end
-                if _tok(p).kind != ")"
-                    p = _err(p, at.line, "expected `)` in pattern")
-                    p = _skip_line(p)
-                    continue
-                end
-                p = _bump(p)
             end
             if _tok(p).kind != "ARROW"
                 p = _err(p, at.line, "expected `=>` after `when` pattern")
@@ -1157,33 +1258,44 @@ rule _parse_stmt(p Parser) StmtParse
                 continue
             end
             p = _bump(p)
-            body = [Int]()
-            if _tok(p).kind == "NL"
-                while true
-                    p = _skip_nl(p)
-                    nt = _tok(p)
-                    if nt.kind == "EOF" or (nt.kind == "KW" and nt.val == "end")
+            body_pos = p.pos
+            err0 = p.prog.errors.len
+            each pk from 0..pats.len
+                pat = pats[pk]
+                if pk > 0
+                    if p.prog.errors.len > err0
                         break
                     end
-                    if _line_has_arrow(p)
-                        break
+                    p.pos = body_pos
+                end
+                body = [Int]()
+                if _tok(p).kind == "NL"
+                    while true
+                        p = _skip_nl(p)
+                        nt = _tok(p)
+                        if nt.kind == "EOF" or (nt.kind == "KW" and nt.val == "end")
+                            break
+                        end
+                        if _line_has_arrow(p)
+                            break
+                        end
+                        arm_st = _parse_stmt(p)
+                        p = arm_st.p
+                        if arm_st.ok
+                            body.add(arm_st.id)
+                        else
+                            p = _skip_line(p)
+                        end
                     end
+                else
                     arm_st = _parse_stmt(p)
                     p = arm_st.p
                     if arm_st.ok
                         body.add(arm_st.id)
-                    else
-                        p = _skip_line(p)
                     end
                 end
-            else
-                arm_st = _parse_stmt(p)
-                p = arm_st.p
-                if arm_st.ok
-                    body.add(arm_st.id)
-                end
+                arms.add(ast.ArmNode(pat.mod, pat.name, pat.binds, body, at.line, pat.hi))
             end
-            arms.add(ast.ArmNode(pmod, pname, pbinds, body, at.line))
         end
         if _tok(p).kind != "KW" or _tok(p).val != "end"
             p = _err(p, t.line, "expected `end` to close `when`")
@@ -1225,7 +1337,7 @@ rule _parse_data(p Parser) Parser
     while true
         p = _skip_nl(p)
         ft = _tok(p)
-        if ft.kind == "EOF" or (ft.kind == "KW" and ft.val == "end" and _tok_at(p, 1).kind in ["NL", "EOF"])
+        if ft.kind == "EOF" or (ft.kind == "KW" and ft.val == "end" and _tok_at(p, 1).kind in ["NL", "EOF"]) or (ft.kind == "KW" and ft.val in ["rule", "choice"])
             break
         end
         if ft.kind != "IDENT" and ft.kind != "KW"
@@ -1248,7 +1360,7 @@ rule _parse_data(p Parser) Parser
         end_ln = _tok(p).line
         p = _bump(p)
     else
-        p = _err(p, t.line, f"expected `end` for `data {name}`")
+        p = _err(p, t.line, f"expected `end` for `data {name}`{_missing_end_hint(p)}")
     end
     p.prog.datas.add(ast.DataDecl(name, fields, t.line, end_ln))
     p
@@ -1317,7 +1429,7 @@ rule _parse_choice(p Parser) Parser
         end_ln = _tok(p).line
         p = _bump(p)
     else
-        p = _err(p, t.line, f"expected `end` for `choice {name}`")
+        p = _err(p, t.line, f"expected `end` for `choice {name}`{_missing_end_hint(p)}")
     end
     p.prog.choices.add(ast.ChoiceDecl(name, vars, t.line, end_ln))
     p
@@ -1461,7 +1573,7 @@ rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int], is_native B
         end_ln = _tok(p).line
         p = _bump(p)
     else
-        p = _err(p, t.line, f"expected `end` for `rule {name}`")
+        p = _err(p, t.line, f"expected `end` for `rule {name}`{_missing_end_hint(p)}")
     end
     p.prog.rules.add(ast.RuleDecl(name, params, ret_ty, err_ty, blk.stmts, t.line, end_ln))
     p
@@ -1663,7 +1775,28 @@ rule parse(src Text) ast.ProgramAst
         end
     end
     each ti from 0..pending_tests.len
-        p.prog.tests.add(ast.TestCase(pending_tests[ti], pending_lines[ti], f"line {pending_lines[ti]}"))
+        // `>> (2) == 4` is short for a call of the rule that follows it; with no rule after it the placeholder would leak into the diagnostics
+        orphan_short = false
+        when p.prog.exprs[pending_tests[ti]].kind
+            ast.EBinary(_, olhs, _) =>
+                when p.prog.exprs[olhs].kind
+                    ast.ECall(ocal, _, _) =>
+                        when p.prog.exprs[ocal].kind
+                            ast.EIdent(onm) =>
+                                if onm == "__SHORT__"
+                                    orphan_short = true
+                                end
+                            _ => _ = 0
+                        end
+                    _ => _ = 0
+                end
+            _ => _ = 0
+        end
+        if orphan_short
+            p = _err(p, pending_lines[ti], "this `>> (..) == value` example needs a rule right after it; it is short for a call of that rule")
+        else
+            p.prog.tests.add(ast.TestCase(pending_tests[ti], pending_lines[ti], f"line {pending_lines[ti]}"))
+        end
     end
     p.prog
 end

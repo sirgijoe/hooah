@@ -1,0 +1,6 @@
+// Group 14: "total: {n}" names the local `n` but has no `f` prefix, so it prints the braces; `hua check` warns.
+rule main(sys)
+    n = 3
+    sys.print(n)
+    sys.print("total: {n}")
+end

@@ -1,0 +1,16 @@
+// Group 15c: the pattern seen in agent runs. `set_servings` returns `updated`, a copy of `plan`, but removes from the parameter `plan`,
+// so the removal is lost (the caller's map and the returned copy both keep `name`); `hua check` warns at the `plan.remove` line.
+>> set_servings({"soup": 2}, "soup", 3) == {"soup": 3}
+rule set_servings(plan {Text: Int}, name Text, n Int) {Text: Int}
+    updated = plan
+    if n <= 0
+        plan.remove(name)
+    else
+        updated[name] = n
+    end
+    updated
+end
+
+rule main(sys)
+    sys.print(set_servings({"soup": 2}, "soup", 0).len)
+end

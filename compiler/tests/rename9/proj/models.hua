@@ -1,0 +1,32 @@
+// models: Item and Part both have a cost field; Item is the one renamed
+data Item
+    name Text
+    cost Int
+    qty Int
+end
+
+data Part
+    label Text
+    cost Int
+end
+
+choice Kind
+    Tool
+    Food
+end
+
+>> line_total(Item("mug", 3, 2)) == 6
+rule line_total(it Item) Int
+    it.cost * it.qty
+end
+
+rule kind_of(it Item) Kind
+    if it.cost > 10
+        return Tool
+    end
+    Food
+end
+
+rule cheaper(a Item, b Item) Bool
+    a.cost < b.cost
+end

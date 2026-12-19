@@ -1,0 +1,4 @@
+// group 7 (D5): two `_` in a row
+rule f() Int
+    1__000
+end

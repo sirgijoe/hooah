@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Confined, timeout-guarded 6-tool MCP stdio server for Hooah (argument names: file, name, entry, body):
-hua_outline, hua_context, hua_impact, hua_fm, hua_patch, hua_test.
+"""Confined, timeout-guarded 12-tool MCP stdio server for Hooah (argument names: file, name, entry, body):
+hua_outline, hua_context, hua_impact, hua_fm, hua_patch, hua_test,
+hua_rename, hua_search, hua_deps, hua_slice, hua_status, hua_new.
 
 Usage:
   python3 tools/hua_mcp/server.py [--root <workspace_dir>]
@@ -198,6 +199,13 @@ TOOLS = [
                 "no_fuzz": {"type": "boolean", "default": False, "description": "Skip boundary fuzzing and the differential diff; >> tests still run"},
                 "strict": {"type": "boolean", "default": False, "description": "Boundary-fuzz faults FAIL the patch (default: they are WARN; a loop that never ends always fails)"},
                 "entry": {"type": "string", "description": "Optional entry .hua file to check/test the whole bundle (without it, files that use the patched name are checked too)"},
+                "delete": {"type": "string", "description": "Delete the rule named here from `file` (`patch <file> --delete <rule>`); runs no tests; not with `name`, `body`, `edits`"},
+                "line": {
+                    "type": "object",
+                    "description": "Replace one line of rule `name` in `file` (`patch <file> <rule> --line old new`); not with `body`, `edits`, `remove`",
+                    "properties": {"old": {"type": "string"}, "new": {"type": "string"}},
+                    "required": ["old", "new"],
+                },
             },
         },
     },
@@ -211,8 +219,74 @@ TOOLS = [
                 "fuzz": {"type": "boolean", "default": False},
                 "allow_slow": {"type": "boolean", "default": False, "description": "With fuzz: slow recursion hitting the step limit is a WARN, not a FAIL; real loops still fail"},
                 "verbose": {"type": "boolean", "default": False, "description": "Print a PASS line per example (-v)"},
+                "folder": {"type": "string", "description": "Folder inside workspace root: run every .hua file's examples (`test <folder>`); instead of `file`"},
             },
+        },
+    },
+    {
+        "name": "hua_rename",
+        "description": "Rename a rule, data, choice, or const project-wide (`rename <file> <old> <new>`): the definition and every reference.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "file": {"type": "string", "description": "Path to .hua file inside workspace root that defines the symbol"},
+                "old": {"type": "string", "description": "Current name"},
+                "new": {"type": "string", "description": "New name"},
+            },
+            "required": ["file", "old", "new"],
+        },
+    },
+    {
+        "name": "hua_search",
+        "description": "Find a word across the .hua files of a folder (`search <word> [folder]`).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "word": {"type": "string", "description": "Word to find"},
+                "folder": {"type": "string", "description": "Folder inside workspace root (default: workspace root)"},
+            },
+            "required": ["word"],
+        },
+    },
+    {
+        "name": "hua_deps",
+        "description": "List the modules a .hua file uses and the modules that use it (`deps <file>`).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"file": {"type": "string", "description": "Path to .hua file inside workspace root"}},
             "required": ["file"],
+        },
+    },
+    {
+        "name": "hua_slice",
+        "description": "Print only the named rules (with their >> tests) of a .hua file (`slice <file> <rule>...`).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "file": {"type": "string", "description": "Path to .hua file inside workspace root"},
+                "rules": {"type": "array", "items": {"type": "string"}, "description": "Rule names to print (at least one)"},
+            },
+            "required": ["file", "rules"],
+        },
+    },
+    {
+        "name": "hua_status",
+        "description": "One-glance project summary: files, rules, examples, entry, and test result (`status [folder]`).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"folder": {"type": "string", "description": "Folder inside workspace root (default: workspace root)"}},
+        },
+    },
+    {
+        "name": "hua_new",
+        "description": "Scaffold a new project (`new <name> [folder]`): a starter .hua file that passes its own test.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Project name"},
+                "folder": {"type": "string", "description": "Folder inside workspace root to create it in (default: workspace root)"},
+            },
+            "required": ["name"],
         },
     },
 ]
@@ -283,12 +357,60 @@ def _call_tool(name, args, notes=None):
                 if args.get("brief", True):
                     cli.append("--brief")
             elif args.get("topics"):
-                cli.extend(["--topic", args["topics"]])
+                cli.extend(["--topic", args["topics"], "--with-core"])  # the tool keeps the core brief first
             else:
                 cli.append("--brief")
             rc, txt = _run_bin(cli)
             return txt, rc != 0
+        if name == "hua_rename":
+            f = str(_confine_path(args["file"], for_write=True))
+            if not args.get("old") or not args.get("new"):
+                return "hua_rename requires `file`, `old` and `new`", True
+            rc, txt = _run_bin(["rename", f, args["old"], args["new"]])
+            return txt, rc != 0
+        if name == "hua_search":
+            if not args.get("word"):
+                return "hua_search requires `word`", True
+            cli = ["search", args["word"]]
+            if args.get("folder"):
+                cli.append(str(_confine_path(args["folder"])))
+            rc, txt = _run_bin(cli)
+            return txt, rc != 0
+        if name == "hua_deps":
+            rc, txt = _run_bin(["deps", str(_confine_path(args["file"]))])
+            return txt, rc != 0
+        if name == "hua_slice":
+            f = str(_confine_path(args["file"]))
+            rules = args.get("rules")
+            if not isinstance(rules, list) or not rules or not all(isinstance(r, str) and r for r in rules):
+                return "hua_slice requires `file` and `rules` (a non-empty list of rule names)", True
+            rc, txt = _run_bin(["slice", f] + rules)
+            return txt, rc != 0
+        if name == "hua_status":
+            cli = ["status"]
+            if args.get("folder"):
+                cli.append(str(_confine_path(args["folder"])))
+            rc, txt = _run_driver(cli)
+            return txt, rc != 0
+        if name == "hua_new":
+            if not args.get("name"):
+                return "hua_new requires `name`", True
+            cli = ["new", args["name"]]
+            if args.get("folder"):
+                cli.append(str(_confine_path(args["folder"], for_write=True)))
+            rc, txt = _run_bin(cli)
+            return txt, rc != 0
         if name == "hua_test":
+            if args.get("folder"):
+                if args.get("file") or args.get("fuzz"):
+                    return "hua_test: `folder` cannot be combined with `file` or `fuzz`", True
+                cli = ["test", str(_confine_path(args["folder"]))]
+                if args.get("verbose"):
+                    cli.append("-v")
+                rc, txt = _run_driver(cli)
+                return txt, rc != 0
+            if not args.get("file"):
+                return "hua_test requires `file` (or `folder`)", True
             f = str(_confine_path(args["file"]))
             cli = ["test"]
             if args.get("fuzz"):
@@ -303,6 +425,35 @@ def _call_tool(name, args, notes=None):
         if name == "hua_patch":
             no_test = bool(args.get("no_test"))
             runner = _run_bin if no_test else _run_driver
+            if args.get("delete") not in (None, ""):
+                if args.get("edits") is not None or args.get("body") is not None or args.get("name") or args.get("line") or args.get("add") or args.get("remove"):
+                    return "hua_patch: `delete` cannot be combined with `name`, `body`, `edits`, `line`, `add` or `remove`", True
+                if not args.get("file"):
+                    return "hua_patch `delete` requires `file`", True
+                f = str(_confine_path(args["file"], for_write=True))
+                rc, txt = _run_driver(["patch", f, "--delete", str(args["delete"]), "--root", str(WORK_ROOT)])
+                return txt, rc != 0
+            line = args.get("line")
+            if line is not None:
+                if not isinstance(line, dict) or not isinstance(line.get("old"), str) or not isinstance(line.get("new"), str) or not line["old"]:
+                    return "hua_patch `line` must be an object with string `old` and `new`", True
+                lt = _alias(args, "name", ["target", "rule_name"], notes)
+                if not args.get("file") or not lt:
+                    return "hua_patch `line` requires `file` and `name`", True
+                if args.get("edits") is not None or args.get("body") is not None or args.get("remove") or args.get("add"):
+                    return "hua_patch: `line` cannot be combined with `body`, `edits`, `add` or `remove`", True
+                f = str(_confine_path(args["file"], for_write=True))
+                cli = ["patch", f, lt, "--line", line["old"], line["new"], "--root", str(WORK_ROOT)]
+                if args.get("strict"):
+                    cli.append("--strict")
+                if args.get("no_fuzz"):
+                    cli.append("--no-fuzz")
+                if args.get("allow_slow"):
+                    cli.append("--allow-slow")
+                if no_test:
+                    cli.append("--no-test")
+                rc, txt = runner(cli)
+                return txt, rc != 0
             entry_confined = str(_confine_path(args["entry"])) if args.get("entry") else None
             if "edits" in args and args["edits"] is not None:
                 edits_in = args["edits"]
@@ -417,7 +568,7 @@ def _reply(req_id, result=None, error=None):
 
 def main():
     global WORK_ROOT, ALLOW_SELF_PATCH
-    ap = argparse.ArgumentParser(description="Hooah 6-tool MCP stdio server")
+    ap = argparse.ArgumentParser(description="Hooah 12-tool MCP stdio server")
     ap.add_argument("--root", default=os.environ.get("HUA_MCP_ROOT", ""), help="Confined workspace root directory")
     ap.add_argument("--allow-self-patch", action="store_true", help="Allow writes into compiler/src and plugins directories")
     ns, _ = ap.parse_known_args()

@@ -1,0 +1,5 @@
+// Group 13: `.ok_or(e)` on a Result turned Pass into Fail; it is for an Option only.
+rule main(sys)
+    r = sys.files.read("notes.txt").ok_or("missing")
+    sys.print(r.is_pass)
+end

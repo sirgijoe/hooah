@@ -1,0 +1,7 @@
+// group 15a fixture: one example faults (index out of range), one passes
+>> pick([1, 2, 3], 1) == 2
+>> pick([1, 2, 3], 9) == 0
+rule pick(xs [Int], i Int) Int
+    first = xs[0]
+    xs[i] + first - first
+end

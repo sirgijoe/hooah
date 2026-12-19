@@ -52,16 +52,16 @@ for c in $(sed -n 's/^<!-- chunk: \(.*\) -->$/\1/p' docs/FM.md); do
   grep -Fq "\"$c\"" compiler/src/devtools.hua || { echo "FAIL chunk '$c' of docs/FM.md is not named in compiler/src/devtools.hua"; bad=1; }
 done
 # Stage 1 (A1/A2): fm --brief, fm --topic, fm <file> --brief, outline --project, impact
-n=$((n+1)); sz_brief=$("$H" fm --brief 2>&1 | wc -c); [ "$sz_brief" -le 2100 ] || { echo "FAIL fm --brief is $sz_brief bytes, limit 2100"; bad=1; }
+n=$((n+1)); sz_brief=$("$H" fm --brief 2>&1 | wc -c); [ "$sz_brief" -le 2200 ] || { echo "FAIL fm --brief is $sz_brief bytes, limit 2200"; bad=1; }
 n=$((n+1)); "$H" fm --topic fs,json >"$T/tp" 2>&1; grep -Fq -- '- `fs`:' "$T/tp" && grep -Fq -- '- `json`:' "$T/tp" && ! grep -Fq -- '- `http`:' "$T/tp" || { echo "FAIL fm --topic fs,json mismatch"; bad=1; }
 n=$((n+1)); sz_fb=$(HUA_PLUGIN_ROOT="$ROOT/plugins" "$H" fm examples/reference/01-filetool/filetool.hua --brief 2>&1 | wc -c); [ "$sz_fb" -le 6000 ] || { echo "FAIL fm filetool.hua --brief is $sz_fb bytes, limit 6000"; bad=1; }
 n=$((n+1)); "$H" outline compiler/tests/multi_app.hua --project >"$T/op" 2>&1; grep -Fq '=== multi_core ===' "$T/op" && grep -Fq 'rule score(t Task) Int' "$T/op" || { echo "FAIL outline --project"; bad=1; }
 n=$((n+1)); "$H" impact compiler/tests/multi_app.hua score >"$T/im" 2>&1; grep -Fq 'DEF multi_core.hua:' "$T/im" && grep -Fq 'REF multi_app.hua:' "$T/im" || { echo "FAIL impact score"; bad=1; }
-# (B2) an unknown topic is an error that names the valid ones; `fm --list` shows every topic with its size
+# (B2) an unknown topic is an error that names the valid ones; `fm --list` shows every topic with its size and a description (group 16)
 n=$((n+1)); "$H" fm --topic nosuch >"$T/o1" 2>"$T/e1"; rc=$?; [ $rc -eq 1 ] && [ ! -s "$T/o1" ] && grep -Fq 'nosuch' "$T/e1" && grep -Fq 'fs' "$T/e1" && grep -Fq 'json' "$T/e1" && [ "$(wc -l <"$T/e1")" -eq 1 ] || { echo "FAIL fm --topic nosuch: rc $rc, stdout $(wc -c <"$T/o1") bytes, stderr: $(cat "$T/e1")"; bad=1; }
 n=$((n+1)); "$H" fm --topic fs,nosuch >"$T/o1" 2>"$T/e1"; rc=$?; [ $rc -eq 1 ] && [ ! -s "$T/o1" ] || { echo "FAIL fm --topic fs,nosuch should print nothing and exit 1 (rc $rc)"; bad=1; }
 n=$((n+1)); HUA_PLUGIN_ROOT="$ROOT/plugins" "$H" fm --topic flags >"$T/o1" 2>&1; [ $? -eq 0 ] && grep -Fq 'flags' "$T/o1" || { echo "FAIL fm --topic of a plugin name should still work"; bad=1; }
-n=$((n+1)); HUA_PLUGIN_ROOT="$ROOT/plugins" "$H" fm --list >"$T/ls" 2>&1; rc=$?; nch=$(grep -c '^<!-- chunk: ' docs/FM.md); [ $rc -eq 0 ] && grep -Eq '^fs [0-9]+$' "$T/ls" && grep -Eq '^tools [0-9]+$' "$T/ls" && grep -Eq '^flags [0-9]+$' "$T/ls" && [ "$(grep -Ec '^[A-Za-z_0-9-]+ [0-9]+$' "$T/ls")" -ge "$nch" ] && ! grep -Eqv '^[A-Za-z_0-9-]+ [0-9]+$' "$T/ls" || { echo "FAIL fm --list: rc $rc, $(head -n 3 "$T/ls" | tr '\n' '|')"; bad=1; }
+n=$((n+1)); HUA_PLUGIN_ROOT="$ROOT/plugins" "$H" fm --list >"$T/ls" 2>&1; rc=$?; nch=$(grep -c '^<!-- chunk: ' docs/FM.md); [ $rc -eq 0 ] && grep -Eq '^fs [0-9]+ [^ ]' "$T/ls" && grep -Eq '^tools [0-9]+ [^ ]' "$T/ls" && grep -Eq '^flags [0-9]+ [^ ]' "$T/ls" && [ "$(grep -Ec '^[A-Za-z_0-9-]+ [0-9]+ [^ ]' "$T/ls")" -ge "$nch" ] && ! grep -Eqv '^[A-Za-z_0-9-]+ [0-9]+ [^ ]' "$T/ls" || { echo "FAIL fm --list: rc $rc, $(head -n 3 "$T/ls" | tr '\n' '|')"; bad=1; }
 # (B5) the tools chunk names the tools an agent needs; the brief stays small
 for w in 'hua outline' 'hua context' 'hua impact' 'hua patch' '--topic' 'fm --list' 'Exit codes'; do
   n=$((n+1)); "$H" fm --topic tools 2>&1 | grep -Fq -- "$w" || { echo "FAIL the tools chunk lacks: $w"; bad=1; }
@@ -71,6 +71,9 @@ n=$((n+1)); nl=$(awk '/^<!-- chunk: tools -->/{f=1;next} /^<!-- chunk: /{f=0} f&
 # (B6) the text of `fm --brief` is read from the `<!-- brief: -->` lines of docs/FM.md; brief.golden is what the compiler printed with the text in devtools.hua
 n=$((n+1)); sh "$D/brief_dump.sh" "$ROOT" >"$T/brief.now" 2>&1; cmp -s "$T/brief.now" "$D/brief.golden" || { echo "FAIL fm --brief text differs from brief.golden: $(diff "$T/brief.now" "$D/brief.golden" | head -n 4 | cut -c1-120 | tr '\n' '|')"; bad=1; }
 n=$((n+1)); sed '/^<!-- brief: .*`regex`/d' docs/FM.md >"$T/FM.nobrief"; FM_AUDIT_FM="$T/FM.nobrief" FM_AUDIT_FILES=none sh tools/fm_audit >"$T/fa" 2>&1; rc=$?; [ $rc -ne 0 ] && grep -Fq 'chunk regex has no brief line' "$T/fa" || { echo "FAIL fm_audit accepts a chunk without a brief line (rc $rc): $(tail -n 2 "$T/fa")"; bad=1; }
+# (group 16) fm_audit also fails a chunk without one `<!-- desc: -->` line (the `fm --list` description), and the lists chunk is its own topic
+n=$((n+1)); sed '/^<!-- desc: regex /d' docs/FM.md >"$T/FM.nodesc"; FM_AUDIT_FM="$T/FM.nodesc" FM_AUDIT_FILES=none sh tools/fm_audit >"$T/fa" 2>&1; rc=$?; [ $rc -ne 0 ] && grep -Fq 'chunk regex needs one desc line' "$T/fa" || { echo "FAIL fm_audit accepts a chunk without a desc line (rc $rc): $(tail -n 2 "$T/fa")"; bad=1; }
+n=$((n+1)); "$H" fm --topic lists >"$T/lt" 2>&1; grep -Fq '## FM Containers & Sorting' "$T/lt" && grep -Fq -- '- Lists `[T]`:' "$T/lt" && ! grep -Fq 'Core Details' "$T/lt" || { echo "FAIL fm --topic lists is not the lists chunk: $(head -c 120 "$T/lt")"; bad=1; }
 n=$((n+1)); FM_AUDIT_FM=docs/FM.md FM_AUDIT_FILES=none sh tools/fm_audit >"$T/fa" 2>&1 || { echo "FAIL fm_audit rejects docs/FM.md: $(tail -n 2 "$T/fa")"; bad=1; }
 n=$((n+1)); sed 's|^<!-- brief: - `regex`:|<!-- brief: - EDITED `regex`:|' docs/FM.md >"$T/FM.edit"; mkdir -p "$T/ed/bin" "$T/ed/docs"; cp "$T/FM.edit" "$T/ed/docs/FM.md"; cp "$H" "$T/ed/bin/hua"; "$T/ed/bin/hua" fm --brief --topic regex 2>&1 | grep -Fq 'EDITED `regex`' || { echo "FAIL an edited brief line does not change fm --brief --topic"; bad=1; }
 # Stage 2 (A3/A4): context and atomic patch
@@ -523,6 +526,38 @@ EOT
   grep -Fq 'tools ' "$PF/m14.out" && grep -Fq 'fs ' "$PF/m14.out" && ! grep -Fq '"isError": true' "$PF/m14.out" || { echo "FAIL MCP hua_fm list:true: $(cat "$PF/m14.out")"; bad=1; }
   n=$((n+1)); mcp_r "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_test\",\"arguments\":{\"file\":\"$ROOT/compiler/tests/hello_basic.hua\",\"verbose\":true}}}" >"$PF/m15.out"
   grep -Fq 'PASS ' "$PF/m15.out" && ! grep -Fq '"isError": true' "$PF/m15.out" || { echo "FAIL MCP hua_test verbose:true: $(cat "$PF/m15.out")"; bad=1; }
+  # MCP agent-command tools: rename, search, deps, slice, status, new, patch delete/line, test folder (HUA_MCP_SERVER overrides the server path)
+  MS="${HUA_MCP_SERVER:-$ROOT/tools/hua_mcp/server.py}"
+  mcpt() { printf '%s\n' "$2" | python3 "$MS" --root "$1" 2>&1; }
+  mcall() { printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"%s","arguments":%s}}' "$1" "$2"; }
+  MT="$PF/mt"; mkdir -p "$MT"
+  printf '>> inc(1) == 2\nrule inc(x Int) Int\n    x + 1\nend\n\n>> twice(2) == 4\nrule twice(x Int) Int\n    x * 2\nend\n\n>> unused(1) == 1\nrule unused(x Int) Int\n    x\nend\n' > "$MT/m.hua"
+  n=$((n+1)); mcpt "$MT" "$(mcall hua_rename "{\"file\":\"m.hua\",\"old\":\"inc\",\"new\":\"bump\"}")" >"$PF/n1.out"
+  grep -Fq 'rule bump' "$MT/m.hua" && ! grep -Fq 'Unknown tool' "$PF/n1.out" && ! grep -Fq '"isError": true' "$PF/n1.out" || { echo "FAIL MCP hua_rename: $(cat "$PF/n1.out")"; bad=1; }
+  n=$((n+1)); mcpt "$MT" "$(mcall hua_rename "{\"file\":\"../../etc/x.hua\",\"old\":\"a\",\"new\":\"b\"}")" >"$PF/n2.out"
+  grep -Fq 'outside workspace root' "$PF/n2.out" || { echo "FAIL MCP hua_rename must confine path: $(cat "$PF/n2.out")"; bad=1; }
+  n=$((n+1)); mcpt "$MT" "$(mcall hua_search "{\"word\":\"twice\",\"folder\":\".\"}")" >"$PF/n3.out"
+  grep -Fq 'm.hua:' "$PF/n3.out" && ! grep -Fq 'Unknown tool' "$PF/n3.out" && ! grep -Fq '"isError": true' "$PF/n3.out" || { echo "FAIL MCP hua_search: $(cat "$PF/n3.out")"; bad=1; }
+  n=$((n+1)); mcpt "$MT" "$(mcall hua_search "{\"word\":\"twice\",\"folder\":\"/\"}")" >"$PF/n3b.out"
+  grep -Fq 'outside workspace root' "$PF/n3b.out" || { echo "FAIL MCP hua_search must confine folder: $(cat "$PF/n3b.out")"; bad=1; }
+  n=$((n+1)); mcpt "$MT" "$(mcall hua_deps "{\"file\":\"m.hua\"}")" >"$PF/n4.out"
+  grep -Fq 'm.hua' "$PF/n4.out" && ! grep -Fq 'Unknown tool' "$PF/n4.out" && ! grep -Fq '"isError": true' "$PF/n4.out" || { echo "FAIL MCP hua_deps: $(cat "$PF/n4.out")"; bad=1; }
+  n=$((n+1)); mcpt "$MT" "$(mcall hua_slice "{\"file\":\"m.hua\",\"rules\":[\"twice\"]}")" >"$PF/n5.out"
+  grep -Fq 'rule twice' "$PF/n5.out" && ! grep -Fq 'rule unused' "$PF/n5.out" && ! grep -Fq '"isError": true' "$PF/n5.out" || { echo "FAIL MCP hua_slice: $(cat "$PF/n5.out")"; bad=1; }
+  n=$((n+1)); mcpt "$MT" "$(mcall hua_slice "{\"file\":\"m.hua\",\"rules\":[]}")" >"$PF/n5b.out"
+  grep -Fq '"isError": true' "$PF/n5b.out" && grep -Fq 'rules' "$PF/n5b.out" || { echo "FAIL MCP hua_slice empty rules must error: $(cat "$PF/n5b.out")"; bad=1; }
+  n=$((n+1)); mcpt "$MT" "$(mcall hua_status "{}")" >"$PF/n6.out"
+  grep -Fq 'status' "$PF/n6.out" && ! grep -Fq 'Unknown tool' "$PF/n6.out" && ! grep -Fq '"isError": true' "$PF/n6.out" || { echo "FAIL MCP hua_status: $(cat "$PF/n6.out")"; bad=1; }
+  n=$((n+1)); mcpt "$MT" "$(mcall hua_new "{\"name\":\"proj\",\"folder\":\"np\"}")" >"$PF/n7.out"
+  [ -f "$MT/np/proj.hua" ] && ! grep -Fq 'Unknown tool' "$PF/n7.out" && ! grep -Fq '"isError": true' "$PF/n7.out" || { echo "FAIL MCP hua_new: $(cat "$PF/n7.out")"; bad=1; }
+  n=$((n+1)); mcpt "$MT" "$(mcall hua_patch "{\"file\":\"m.hua\",\"name\":\"twice\",\"line\":{\"old\":\"x * 2\",\"new\":\"x + x\"}}")" >"$PF/n8.out"
+  grep -Fq 'x + x' "$MT/m.hua" && grep -Fq 'OK: patched twice' "$PF/n8.out" && ! grep -Fq '"isError": true' "$PF/n8.out" || { echo "FAIL MCP hua_patch line: $(cat "$PF/n8.out")"; bad=1; }
+  n=$((n+1)); mcpt "$MT" "$(mcall hua_test "{\"folder\":\".\"}")" >"$PF/n10.out"
+  grep -Fq 'FAIL' "$PF/n10.out" || { ! grep -Fq 'Unknown tool' "$PF/n10.out" && ! grep -Fq 'requires `file`' "$PF/n10.out" && ! grep -Fq '"isError": true' "$PF/n10.out"; } || { echo "FAIL MCP hua_test folder: $(cat "$PF/n10.out")"; bad=1; }
+  n=$((n+1)); mcpt "$MT" "$(mcall hua_patch "{\"file\":\"m.hua\",\"delete\":\"unused\"}")" >"$PF/n9.out"
+  ! grep -Fq 'rule unused' "$MT/m.hua" && grep -Fq 'rule bump' "$MT/m.hua" && ! grep -Fq '"isError": true' "$PF/n9.out" || { echo "FAIL MCP hua_patch delete: $(cat "$PF/n9.out")"; bad=1; }
+  n=$((n+1)); mcpt "$MT" "$(mcall hua_patch "{\"file\":\"m.hua\",\"delete\":\"bump\",\"body\":\"x\"}")" >"$PF/n11.out"
+  grep -Fq '"isError": true' "$PF/n11.out" && grep -Fq 'cannot be combined' "$PF/n11.out" || { echo "FAIL MCP hua_patch delete+body must error: $(cat "$PF/n11.out")"; bad=1; }
 fi
 # exit codes of patch (B's table): a usage error is 2, a refused or failed patch is 1
 n=$((n+1)); "$H" patch "$PF/a2/base.hua" id1 >"$T/u1" 2>&1; rc=$?; [ $rc -eq 2 ] && grep -Fq 'usage: hua patch' "$T/u1" || { echo "FAIL patch with no body must be a usage error, exit 2 (rc=$rc): $(cat "$T/u1")"; bad=1; }
@@ -530,5 +565,11 @@ n=$((n+1)); "$H" patch "$PF/a2/base.hua" id1 --bogus >"$T/u2" 2>&1; rc=$?; [ $rc
 n=$((n+1)); "$H" patch "$PF/a2/base.hua" id1 --batch >"$T/u3" 2>&1; rc=$?; [ $rc -eq 2 ] || { echo "FAIL patch --batch with no plan must exit 2 (rc=$rc): $(cat "$T/u3")"; bad=1; }
 n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a2/base.hua" id1 --bogus >"$T/u4" 2>&1; rc=$?; [ $rc -eq 2 ] || { echo "FAIL hua.sh patch with an unknown flag must exit 2 (rc=$rc): $(cat "$T/u4")"; bad=1; }
 n=$((n+1)); "$H" patch "$PF/a2/nosuch.hua" id1 --body-file "$PF/a2/base.hua" >"$T/u5" 2>&1; rc=$?; [ $rc -eq 1 ] || { echo "FAIL patch of a missing file must exit 1, not usage (rc=$rc)"; bad=1; }
+# fm --topic prints only the topics asked for; --with-core puts FM Core first (the old output)
+n=$((n+1)); "$H" fm --topic when >"$T/tw" 2>&1; ! grep -Fq 'FM Core' "$T/tw" && grep -Fq 'when x ... end' "$T/tw" && [ "$(wc -c <"$T/tw")" -lt 1200 ] || { echo "FAIL fm --topic when prints Core or too much ($(wc -c <"$T/tw") bytes)"; bad=1; }
+n=$((n+1)); "$H" fm --topic when --with-core >"$T/tw2" 2>&1; head -n 1 "$T/tw2" | grep -q '^## FM Core' && grep -Fq 'when x ... end' "$T/tw2" || { echo "FAIL fm --topic when --with-core lacks Core"; bad=1; }
+n=$((n+1)); HUA_PLUGIN_ROOT="$ROOT/plugins" "$H" fm --topic flags >"$T/tf" 2>&1; [ "$(head -c 1 "$T/tf")" != "" ] && [ -n "$(head -n 1 "$T/tf")" ] || { echo "FAIL fm --topic of a plugin starts with an empty line"; bad=1; }
+# fm --brief (Core) says how a sibling module is used
+n=$((n+1)); "$H" fm --brief | grep -Fq '`use util` loads util.hua' || { echo "FAIL fm --brief lacks the multi-file line"; bad=1; }
 echo "fm_loader: $n checks, $([ $bad -eq 0 ] && echo 0 || echo some) failed"
 [ $bad -eq 0 ]

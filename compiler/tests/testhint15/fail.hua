@@ -1,0 +1,10 @@
+// Group 15c: one example fails on purpose, so `hua test` ends with the one-line `hua diagnose` hint
+>> twice(2) == 4
+>> twice(3) == 7
+rule twice(n Int) Int
+    n * 2
+end
+
+rule main(sys)
+    sys.print(twice(3))
+end

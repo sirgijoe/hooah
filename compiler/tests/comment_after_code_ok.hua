@@ -1,0 +1,9 @@
+// A trailing comment after code stays a comment; only a bare number after an operand is an error.
+>> price(8) == 4
+rule price(n Int) Int
+    return n div 2 // halves the amount
+end
+
+rule main(sys)
+    sys.print(price(8))
+end

@@ -1,0 +1,7 @@
+// Group 14: the middle example faults (index 9 of a 3-item list); `hua test` counts it as a FAIL and still runs the last one.
+>> pick([1, 2, 3], 0) == 1
+>> pick([1, 2, 3], 9) == 0
+>> pick([1, 2, 3], 2) == 3
+rule pick(xs [Int], i Int) Int
+    xs[i]
+end

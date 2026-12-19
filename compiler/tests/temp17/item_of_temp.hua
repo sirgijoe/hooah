@@ -1,0 +1,10 @@
+// Group 17: an item of a new list is not a place either: `ps.reversed[0].tags.add(..)` would change a copy
+data P
+    tags [Text]
+end
+
+rule main(sys)
+    ps = [P(tags: ["a"])]
+    ps.reversed[0].tags.add("x")
+    sys.print(Text(ps[0].tags.len))
+end

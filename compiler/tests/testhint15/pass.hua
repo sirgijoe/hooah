@@ -1,0 +1,5 @@
+// Group 15c: every example passes, so `hua test` prints no hint
+>> twice(2) == 4
+rule twice(n Int) Int
+    n * 2
+end

@@ -77,8 +77,36 @@ rule lex(src Text) LexResult
             continue
         end
         if c == "/" and idx + 1 < n and chars[idx + 1] == "/"
+            c_start = idx + 2
             while idx < n and chars[idx] != "\n"
                 idx += 1
+            end
+            // `n // 2` is Python integer division, but here it is a comment that drops the `2`: a comment that is only a number after an operand is an error
+            if tokens.len > 0 and tokens[tokens.len - 1].line == line and tokens[tokens.len - 1].kind in ["INT", "FLOAT", "IDENT", ")", "]"]
+                only_num = false
+                each ci from c_start..idx
+                    cc = chars[ci]
+                    if cc in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+                        only_num = true
+                    else if cc not in [" ", ".", "+", "-", "*", "/", "(", ")", "_", "\r"]
+                        only_num = false
+                        break
+                    end
+                end
+                // `total // count`: one bare name after an operator reads as Python division too
+                if not only_num and tokens.len >= 2 and tokens[tokens.len - 2].line == line and (tokens[tokens.len - 2].kind == "OP" or (tokens[tokens.len - 2].kind == "KW" and tokens[tokens.len - 2].val == "return"))
+                    word = ""
+                    each wi from c_start..idx
+                        word += chars[wi]
+                    end
+                    word = word.trim
+                    if word.len > 0 and word[0..1] in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "_"] and not word.contains(" ") and not word.contains(".")
+                        only_num = true
+                    end
+                end
+                if only_num
+                    errors.add(f"line {line}: `//` starts a comment, so this drops the number after it; for integer division write `div` (`n div 2`)")
+                end
             end
             continue
         end
@@ -261,8 +289,12 @@ rule lex(src Text) LexResult
             scol = col
             buf = ""
             is_float = false
-            while idx < n and _is_digit(chars[idx])
-                buf += chars[idx]
+            while idx < n and (_is_digit(chars[idx]) or chars[idx] == "_")
+                if chars[idx] != "_"
+                    buf += chars[idx]
+                else if not (idx + 1 < n and _is_digit(chars[idx + 1]))
+                    errors.add(f"line {line}:{col}: a digit separator `_` must sit between two digits (`1_000`)")
+                end
                 idx += 1
                 col += 1
             end
@@ -271,8 +303,12 @@ rule lex(src Text) LexResult
                 buf += "."
                 idx += 1
                 col += 1
-                while idx < n and _is_digit(chars[idx])
-                    buf += chars[idx]
+                while idx < n and (_is_digit(chars[idx]) or chars[idx] == "_")
+                    if chars[idx] != "_"
+                        buf += chars[idx]
+                    else if not (idx + 1 < n and _is_digit(chars[idx + 1]))
+                        errors.add(f"line {line}:{col}: a digit separator `_` must sit between two digits (`1_000`)")
+                    end
                     idx += 1
                     col += 1
                 end

@@ -1,0 +1,7 @@
+rule n()
+    _ = 0
+end
+
+rule main(sys)
+    sys.print(1 + n())
+end

@@ -1,0 +1,4 @@
+// group 7 (D5): `_` at the end of a number
+rule f() Int
+    1000_
+end

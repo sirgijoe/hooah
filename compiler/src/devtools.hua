@@ -2,6 +2,7 @@
 use lexer
 use parser
 use ast
+use impact
 
 // ---- hua fmt -------------------------------------------------------------------------------------------------------
 // The formatter rewrites only whitespace: the indentation of each line (4 spaces per block level), trailing spaces, runs of blank
@@ -384,7 +385,7 @@ rule outline(src Text) [Text] fails Text
     if prog.errors.len > 0
         return Fail(prog.errors[0])
     end
-    Pass(outline_prog(prog, false))
+    Pass(mark_unused(src, prog, outline_prog(prog, false)))
 end
 
 rule outline_project(bundle ast.ModuleBundle, with_tests Bool, include_plugins Bool) [Text]
@@ -613,93 +614,158 @@ rule _test_lines(src Text, rule_name Text, span_start Int, span_end Int) [Text]
 end
 
 // `callers` and `refs` come from the project-wide search of impact.hua: the lines of `=== callers ===` and, for a type, of `=== references ===`.
-rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms Text, target_mod Text, target Text, is_type Bool, no_core Bool, callers [Text], refs [Text], entry_label Text) Text fails Text
-    tmod = target_mod
-    if tmod == ""
-        tmod = "entry"
+// Splits `s` at `sep` outside strings and brackets; `//` comments are dropped.
+rule _split_top(s Text, sep Text) [Text]
+    parts = [Text]()
+    cur = [Text]()
+    depth = 0
+    in_str = false
+    esc = false
+    cs = s.chars
+    i = 0
+    while i < cs.len
+        ch = cs[i]
+        if in_str
+            cur.add(ch)
+            if esc
+                esc = false
+            else if ch == "\\"
+                esc = true
+            else if ch == "\""
+                in_str = false
+            end
+        else if ch == "/" and i + 1 < cs.len and cs[i + 1] == "/"
+            while i + 1 < cs.len and cs[i + 1] != "\n"
+                i += 1
+            end
+        else if ch == "\""
+            in_str = true
+            cur.add(ch)
+        else if ch == "(" or ch == "[" or ch == "{"
+            depth += 1
+            cur.add(ch)
+        else if ch == ")" or ch == "]" or ch == "}"
+            depth -= 1
+            cur.add(ch)
+        else if ch == sep and depth == 0
+            parts.add(cur.join(""))
+            cur = [Text]()
+        else
+            cur.add(ch)
+        end
+        i += 1
     end
-    entry = ast.LoadedModule("", parser.parse(""), "")
-    found_entry = false
-    each lm from bundle.modules
-        if lm.name == tmod
-            entry = lm
-            found_entry = true
+    parts.add(cur.join(""))
+    parts
+end
+
+// How many brackets `ln` leaves open (strings and a `//` comment skipped).
+>> ("A = {1: [2,") == 2
+rule _line_depth(ln Text) Int
+    d = 0
+    in_str = false
+    esc = false
+    prev = ""
+    each ch from ln.chars
+        if in_str
+            if esc
+                esc = false
+            else if ch == "\\"
+                esc = true
+            else if ch == "\""
+                in_str = false
+            end
+        else if ch == "/" and prev == "/"
+            return d
+        else if ch == "\""
+            in_str = true
+        else if ch == "(" or ch == "[" or ch == "{"
+            d += 1
+        else if ch == ")" or ch == "]" or ch == "}"
+            d -= 1
+        end
+        prev = ch
+    end
+    d
+end
+
+// The source of the const declared on `line` (to the line where its brackets close), on one line, comments dropped.
+rule _const_src(src Text, line Int) Text
+    lines = src.lines
+    words = [Text]()
+    depth = 0
+    i = line - 1
+    while i < lines.len
+        t = _split_top(lines[i], "")[0].trim
+        if t != ""
+            words.add(t)
+        end
+        depth += _line_depth(lines[i])
+        i += 1
+        if depth <= 0
             break
         end
     end
-    if not found_entry
-        return Fail(f"module `{tmod}` not found in bundle")
+    words.join(" ")
+end
+
+// A const line longer than 300 characters is cut there.
+>> ("A = 1") == "A = 1"
+rule _cut_const(t Text) Text
+    if t.len <= 300
+        return t
     end
-    out = [Text]()
-    if entry.prog.uses.len > 0
-        ulines = [Text]()
-        each u from entry.prog.uses
-            ulines.add(f"use {u}")
-        end
-        out.add("=== uses ===")
-        out.add(ulines.join("\n"))
-        out.add("")
+    f"{t[0..300]}... (+{t.len - 300} chars; use --key <k> for one entry)"
+end
+
+// `hua context <file> <CONST> [--key k]`: the const (cut at 300 chars), or one entry of its map literal.
+rule const_context(src Text, line Int, name Text, key Text, label Text) Text fails Text
+    parts = _split_top(_const_src(src, line), "=")
+    val = parts[1..parts.len].join("=").trim
+    where = f"  // {label}:{line}"
+    if key == ""
+        return Pass(_cut_const(f"{name} = {val}") + where)
     end
-    if is_type
-        each d from entry.prog.datas
-            if d.name == target
-                sp = item_span(entry_src, d.line, d.end_line)
-                out.add(f"=== data {target} (lines {sp.start_line}..{sp.end_line}) ===")
-                out.add(sp.text)
-                if refs.len > 0
-                    out.add("")
-                    out.add("=== references ===")
-                    each il from refs
-                        out.add(il)
-                    end
-                end
-                return Pass(out.join("\n"))
+    if not (val.starts_with("{") and val.ends_with("}"))
+        return Fail(f"hua context: `{name}` is not a map literal")
+    end
+    q = "\""
+    keys = [Text]()
+    each ent from _split_top(val[1..val.len - 1], ",")
+        kv = _split_top(ent, ":")
+        if kv.len >= 2
+            kt = kv[0].trim
+            if kt == key or kt == q + key + q
+                v = kv[1..kv.len].join(":").trim
+                return Pass(f"{name}[{kt}] = {v}{where}")
             end
-        end
-        each c from entry.prog.choices
-            if c.name == target
-                sp = item_span(entry_src, c.line, c.end_line)
-                out.add(f"=== choice {target} (lines {sp.start_line}..{sp.end_line}) ===")
-                out.add(sp.text)
-                if refs.len > 0
-                    out.add("")
-                    out.add("=== references ===")
-                    each il from refs
-                        out.add(il)
-                    end
-                end
-                return Pass(out.join("\n"))
-            end
-        end
-        return Fail(f"type `{target}` not found in {tmod}")
-    end
-
-    target_rule = ast.RuleDecl("", [ast.ParamDecl](), "", "", [Int](), 0, 0)
-    found_rule = false
-    each r from entry.prog.rules
-        if r.name == target
-            target_rule = r
-            found_rule = true
-            break
+            keys.add(kt)
         end
     end
-    if not found_rule
-        return Fail(f"rule `{target}` not found")
+    if keys.len == 0
+        return Fail(f"hua context: `{name}` is not a map literal")
     end
-
-    sp = item_span(entry_src, target_rule.line, target_rule.end_line)
-    out.add(f"=== rule {target} (lines {sp.start_line}..{sp.end_line}) ===")
-    out.add(sp.text)
-
-    // Collect referenced identifiers & type names
-    idents = _collect_idents(entry.prog, target_rule.body, [Text]()).unique
-    ty_strs = [target_rule.ret_ty, target_rule.err_ty]
-    each p from target_rule.params
-        ty_strs.add(p.ty)
+    more = ""
+    if keys.len > 20
+        more = f", ... (+{keys.len - 20} more)"
     end
+    shown = keys[0..keys.len].join(", ")
+    if keys.len > 20
+        shown = keys[0..20].join(", ")
+    end
+    Fail(f"hua context: no key `{key}` in {name}; keys: {shown}{more}")
+end
+
+// The `=== types & consts ===` and `=== callees ===` lines of `hua context` and `hua slice`: what `idents` and the type texts `ty_strs` name in the
+// program's own modules; rules of module `tmod` named in `skip` are left out.
+data RefLines
+    types [Text]
+    callees [Text]
+end
+
+rule _ref_lines(bundle ast.ModuleBundle, tmod Text, idents [Text], ty_strs [Text], skip [Text], entry_lines [Text], entry_label Text) RefLines
     type_lines = [Text]()
     callee_lines = [Text]()
-    entry_lines = entry_src.lines
 
     each lm from bundle.modules
         if lm.origin != ""
@@ -762,7 +828,7 @@ rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms T
         each k from lm.prog.consts
             if k.name in idents or f"{pfx}{k.name}" in idents
                 if lm.name == tmod and k.line >= 1 and k.line <= entry_lines.len
-                    kline = entry_lines[k.line - 1].trim
+                    kline = _cut_const(entry_lines[k.line - 1].trim)
                     type_lines.add(f"const {kline}  // {_where(lm.name, entry_label)}:{k.line}")
                 else
                     type_lines.add(f"const {pfx}{k.name}  // {_where(lm.name, entry_label)}:{k.line}")
@@ -770,7 +836,7 @@ rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms T
             end
         end
         each cr from lm.prog.rules
-            if lm.name == tmod and cr.name == target
+            if lm.name == tmod and cr.name in skip
                 continue
             end
             if cr.name in idents or f"{pfx}{cr.name}" in idents
@@ -786,6 +852,96 @@ rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms T
             end
         end
     end
+    RefLines(type_lines, callee_lines)
+end
+
+rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms Text, target_mod Text, target Text, is_type Bool, no_core Bool, callers [Text], refs [Text], entry_label Text) Text fails Text
+    tmod = target_mod
+    if tmod == ""
+        tmod = "entry"
+    end
+    entry = ast.LoadedModule("", parser.parse(""), "")
+    found_entry = false
+    each lm from bundle.modules
+        if lm.name == tmod
+            entry = lm
+            found_entry = true
+            break
+        end
+    end
+    if not found_entry
+        return Fail(f"module `{tmod}` not found in bundle")
+    end
+    out = [Text]()
+    if entry.prog.uses.len > 0
+        ulines = [Text]()
+        each u from entry.prog.uses
+            ulines.add(f"use {u}")
+        end
+        out.add("=== uses ===")
+        out.add(ulines.join("\n"))
+        out.add("")
+    end
+    if is_type
+        each d from entry.prog.datas
+            if d.name == target
+                sp = item_span(entry_src, d.line, d.end_line)
+                out.add(f"=== data {target} (lines {sp.start_line}..{sp.end_line}) ===")
+                out.add(sp.text)
+                if refs.len > 0
+                    out.add("")
+                    out.add("=== references ===")
+                    each il from refs
+                        out.add(il)
+                    end
+                end
+                return Pass(out.join("\n"))
+            end
+        end
+        each c from entry.prog.choices
+            if c.name == target
+                sp = item_span(entry_src, c.line, c.end_line)
+                out.add(f"=== choice {target} (lines {sp.start_line}..{sp.end_line}) ===")
+                out.add(sp.text)
+                if refs.len > 0
+                    out.add("")
+                    out.add("=== references ===")
+                    each il from refs
+                        out.add(il)
+                    end
+                end
+                return Pass(out.join("\n"))
+            end
+        end
+        return Fail(with_hint(f"type `{target}` not found in {tmod}", target, item_names(entry.prog)))
+    end
+
+    target_rule = ast.RuleDecl("", [ast.ParamDecl](), "", "", [Int](), 0, 0)
+    found_rule = false
+    each r from entry.prog.rules
+        if r.name == target
+            target_rule = r
+            found_rule = true
+            break
+        end
+    end
+    if not found_rule
+        return Fail(with_hint(f"rule `{target}` not found", target, rule_names(entry.prog)))
+    end
+
+    sp = item_span(entry_src, target_rule.line, target_rule.end_line)
+    out.add(f"=== rule {target} (lines {sp.start_line}..{sp.end_line}) ===")
+    out.add(sp.text)
+
+    // Collect referenced identifiers & type names
+    idents = _collect_idents(entry.prog, target_rule.body, [Text]()).unique
+    ty_strs = [target_rule.ret_ty, target_rule.err_ty]
+    each p from target_rule.params
+        ty_strs.add(p.ty)
+    end
+    refl = _ref_lines(bundle, tmod, idents, ty_strs, [target], entry_src.lines, entry_label)
+    type_lines = refl.types
+    callee_lines = refl.callees
 
     if type_lines.len > 0
         out.add("")
@@ -1060,6 +1216,80 @@ rule _patch_start_line(lines [Text], s_line Int, target_name Text, kind Text, cl
     s
 end
 
+// `hua patch <file> <rule> --line "old" "new"`: the text of the rule (its `rule` line to its `end` line) with one line changed. A line whose trimmed text
+// is `old` becomes `new` with the old indent; else in the one line that holds `old`, each `old` becomes `new`. No match, or more than one, refuses.
+>> line_edit("rule f(x Int) Int\n    x * 2\nend\n", "f", "x * 2", "x + x").or("") == "rule f(x Int) Int\n    x + x\nend"
+>> line_edit("rule f(x Int) Int\n    g(x)\nend\n", "f", "g(x)", "g(x + 1)").or("") == "rule f(x Int) Int\n    g(x + 1)\nend"
+>> line_edit("rule f(x Int) Int\n    h(g(x))\nend\n", "f", "g(x)", "k(x)").or("") == "rule f(x Int) Int\n    h(k(x))\nend"
+>> line_edit("rule f(x Int) Int\n    x\nend\n", "f", "zz", "y").is_fail
+>> line_edit("rule f(x Int) Int\n    x\nend\n", "nope", "x", "y").is_fail
+rule line_edit(file_src Text, rule_name Text, old Text, new Text) Text fails Text
+    clean = file_src.replace("\r\n", "\n")
+    prog = parser.parse(clean)
+    if prog.errors.len > 0
+        return Fail(f"cannot parse target file: {prog.errors[0]}")
+    end
+    s_line = 0
+    e_line = 0
+    each r from prog.rules
+        if r.name == rule_name
+            s_line = r.line
+            e_line = r.end_line
+            break
+        end
+    end
+    if s_line == 0
+        return Fail(with_hint(f"rule `{rule_name}` not found (--line edits a rule)", rule_name, rule_names(prog)))
+    end
+    want = old.trim
+    if want == ""
+        return Fail("--line needs a non-empty old text")
+    end
+    lines = clean.lines
+    if e_line > lines.len
+        e_line = lines.len
+    end
+    whole = [Int]()
+    part = [Int]()
+    each i from (s_line - 1)..e_line
+        t = lines[i].trim
+        if t == want
+            whole.add(i)
+        else if lines[i].contains(old)
+            part.add(i)
+        end
+    end
+    hits = whole
+    if hits.len == 0
+        hits = part
+    end
+    if hits.len == 0
+        return Fail(f"`{old}` not found in rule `{rule_name}` (lines {s_line}..{e_line})")
+    end
+    if hits.len > 1
+        nums = [Text]()
+        each h from hits
+            nums.add(Text(h + 1))
+        end
+        where = nums.join(", ")
+        return Fail(f"`{old}` matches {hits.len} lines of rule `{rule_name}` (lines {where}); give more of the line")
+    end
+    at = hits[0]
+    if whole.len == 1
+        indent = ""
+        each ch from lines[at].chars
+            if ch != " " and ch != "\t"
+                break
+            end
+            indent += ch
+        end
+        lines[at] = indent + new.trim
+    else
+        lines[at] = lines[at].replace(old, new)
+    end
+    Pass(lines[(s_line - 1)..e_line].join("\n"))
+end
+
 rule patch_source(file_src Text, target_name Text, new_src Text, is_add Bool) PatchResult fails Text
     patch_source_opts(file_src, target_name, new_src, is_add, false)
 end
@@ -1113,7 +1343,7 @@ rule _patch_tests(clean_src Text, has_crlf Bool, name Text, clean_new Text, is_r
         end
     end
     if rule_line == 0
-        return Fail(f"rule `{name}` not found (`tests:{name}` needs the rule to exist in this file)")
+        return Fail(with_hint(f"rule `{name}` not found (`tests:{name}` needs the rule to exist in this file)", name, rule_names(prog)))
     end
     new_tests = [Text]()
     if not is_remove
@@ -1290,7 +1520,7 @@ rule patch_source_ex(file_src Text, target_name Text, new_src Text, is_add Bool,
         return Pass(PatchResult(out_add, tot - n_lines + 1, tot, add_kind))
     end
     if not found
-        return Fail(f"`{target_name}` not found (pass `--add` to append a new rule/data/choice)")
+        return Fail(with_hint(f"`{target_name}` not found (pass `--add` to append a new rule/data/choice)", target_name, item_names(prog)))
     end
     if is_remove
         return _remove_item(clean_src, has_crlf, target_name, s_line, e_line, kind)
@@ -1599,12 +1829,12 @@ rule fm_brief(fm Text, need [Text]) Text
     res.join("\n")
 end
 
-// `core_brief` plus the full requested topic chunks in document order.
-rule fm_topics(fm Text, topics [Text]) Text
+// The full requested topic chunks in document order; `with_core` puts `core_brief` first.
+rule fm_topics(fm Text, topics [Text], with_core Bool) Text
     res = [Text]()
     last_sec = ""
     each c from fm_chunks(fm)
-        if c.name == "core_brief" or (c.name != "core_notes" and c.name in topics)
+        if (with_core and c.name == "core_brief") or c.name in topics
             if c.section != last_sec
                 if res.len > 0
                     res.add("")
@@ -1836,4 +2066,1504 @@ rule fm_pick(src Text) FmPick
         need.add("bytes")
     end
     FmPick(need.unique, plugins.unique)
+end
+
+// ---- did you mean / hua search / unused locals / failing-example snippets (group 4, Dec 2026) -----------------------
+
+// Edit distance between two words.
+rule _dist(a Text, b Text) Int
+    ac = a.chars
+    bc = b.chars
+    prev = [Int]()
+    each j from 0..bc.len + 1
+        prev.add(j)
+    end
+    each i from 0..ac.len
+        cur = [i + 1]
+        each j from 0..bc.len
+            cost = 1
+            if ac[i] == bc[j]
+                cost = 0
+            end
+            best = prev[j] + cost
+            if prev[j + 1] + 1 < best
+                best = prev[j + 1] + 1
+            end
+            if cur[j] + 1 < best
+                best = cur[j] + 1
+            end
+            cur.add(best)
+        end
+        prev = cur
+    end
+    prev[bc.len]
+end
+
+// "did you mean `x`?" for the candidate closest to a mistyped command, flag, topic or rule name; "" when none is close (at most 2 edits, fewer than
+// a third of the word), or when the word is itself a candidate.
+rule did_you_mean(word Text, cands [Text]) Text
+    if word in cands or word == ""
+        return ""
+    end
+    best = ""
+    best_d = 3
+    limit = word.len div 3 + 1
+    each c from cands
+        d = _dist(word.lower, c.lower)
+        if d < best_d and d <= limit and d < c.len
+            best = c
+            best_d = d
+        end
+    end
+    if best == ""
+        each c2 from cands
+            if word.len >= 3 and c2.starts_with(word)
+                if best != ""
+                    return ""
+                end
+                best = c2
+            end
+        end
+    end
+    if best == ""
+        return ""
+    end
+    f"did you mean `{best}`?"
+end
+
+>> did_you_mean("serch", ["search", "check"]) == "did you mean `search`?"
+>> did_you_mean("--brif", ["--brief", "--topic"]) == "did you mean `--brief`?"
+>> did_you_mean("zzz", ["search", "check"]) == ""
+>> did_you_mean("check", ["search", "check"]) == ""
+
+// Group 15b: every candidate close to a mistyped topic (at most 2 edits and fewer than a third of the word, or starting with it when it has
+// 3 or more letters), closest first, at most 4: "did you mean `a`?", "did you mean `a` or `b`?", "did you mean `a`, `b` or `c`?"; "" when none.
+rule did_you_mean_all(word Text, cands [Text]) Text
+    if word in cands or word == ""
+        return ""
+    end
+    limit = word.len div 3 + 1
+    if limit > 2
+        limit = 2
+    end
+    found = [Text]()
+    hi = limit + 1
+    each d from 1..hi
+        each c from cands
+            if _dist(word.lower, c.lower) == d and d < c.len and not (c in found)
+                found.add(c)
+            end
+        end
+    end
+    if word.len >= 3
+        each c2 from cands
+            if c2.starts_with(word) and not (c2 in found)
+                found.add(c2)
+            end
+        end
+    end
+    if found.len == 0
+        return ""
+    end
+    shown = [Text]()
+    each nm from found
+        if shown.len < 4
+            shown.add(f"`{nm}`")
+        end
+    end
+    if shown.len == 1
+        return f"did you mean {shown[0]}?"
+    end
+    final = shown.pop().or("")
+    f"did you mean {shown.join(", ")} or {final}?"
+end
+
+>> did_you_mean_all("colection", ["collection", "collections", "text"]) == "did you mean `collection` or `collections`?"
+>> did_you_mean_all("core_note", ["core_brief", "core_notes"]) == "did you mean `core_notes`?"
+>> did_you_mean_all("nosuch", ["fs", "json"]) == ""
+>> did_you_mean_all("fs", ["fs", "json"]) == ""
+
+// `msg` plus a second line "did you mean `x`?" when a candidate is close.
+rule with_hint(msg Text, word Text, cands [Text]) Text
+    h = did_you_mean(word, cands)
+    if h == ""
+        return msg
+    end
+    msg + "\n" + h
+end
+
+rule _word_char(c Text) Bool
+    c == "_" or c.is_letters or c.is_digits
+end
+
+// Does `line` hold `word` as a whole word (not inside a longer name)?
+rule has_word(line Text, word Text) Bool
+    cs = line.chars
+    wc = word.chars
+    if wc.len == 0 or wc.len > cs.len
+        return false
+    end
+    each i from 0..cs.len - wc.len + 1
+        same = true
+        each j from 0..wc.len
+            if cs[i + j] != wc[j]
+                same = false
+                break
+            end
+        end
+        if same
+            before_ok = i == 0 or not _word_char(cs[i - 1])
+            k = i + wc.len
+            after_ok = k >= cs.len or not _word_char(cs[k])
+            if before_ok and after_ok
+                return true
+            end
+        end
+    end
+    false
+end
+
+>> has_word("    calc.dbl(x)", "dbl") == true
+>> has_word("    dbl2(x)", "dbl") == false
+>> has_word("dbl", "dbl") == true
+
+// The name of a top-level item from its first line (`rule name(..`, `native rule name(..`, `data Name`, `choice Name`).
+rule _item_name(ln Text) Text
+    rest = ln
+    each pre from ["native rule ", "rule ", "data ", "choice "]
+        if rest.starts_with(pre)
+            rest = rest[pre.len..rest.len]
+            break
+        end
+    end
+    nm = ""
+    each c from rest.chars
+        if not _word_char(c)
+            break
+        end
+        nm += c
+    end
+    nm
+end
+
+// `hua search`: "rel:line item" for every line of `src` holding `word` as a whole word; `item` is the rule, data or choice the line sits in
+// (a `>>` line belongs to the rule below it), empty outside one.
+rule search_file(rel Text, src Text, word Text) [Text]
+    lines = src.lines
+    names = [Text]()
+    cur = ""
+    each ln from lines
+        if cur == ""
+            if ln.starts_with("native rule ")
+                names.add(_item_name(ln))
+            else if ln.starts_with("rule ") or ln.starts_with("data ") or ln.starts_with("choice ")
+                cur = _item_name(ln)
+                names.add(cur)
+            else
+                names.add("")
+            end
+        else
+            names.add(cur)
+            if ln.trim == "end" and _lead(ln) == 0
+                cur = ""
+            end
+        end
+    end
+    // `>>` lines above a rule belong to it
+    nxt = ""
+    k = lines.len - 1
+    while k >= 0
+        if names[k] != ""
+            nxt = names[k]
+        else if lines[k].trim.starts_with(">>")
+            names[k] = nxt
+        end
+        k -= 1
+    end
+    res = [Text]()
+    each i from 0..lines.len
+        if has_word(lines[i], word)
+            if names[i] == ""
+                res.add(f"{rel}:{i + 1}")
+            else
+                res.add(f"{rel}:{i + 1} {names[i]}")
+            end
+        end
+    end
+    res
+end
+
+>> search_file("a.hua", ">> (1) == 2\nrule inc(x Int) Int\n    x + 1\nend\n// inc here\n", "inc") == ["a.hua:2 inc", "a.hua:5"]
+>> search_file("a.hua", ">> (1) == 2\nrule inc(x Int) Int\n    x + 1\nend\n", "x") == ["a.hua:2 inc", "a.hua:3 inc"]
+
+// The names an expression reads (every `EIdent` under it).
+rule _reads(prog ast.ProgramAst, root Int, acc {Text}) {Text}
+    seen = acc
+    stack = [root]
+    while stack.len > 0
+        id = stack.pop().or(-1)
+        if id < 0 or id >= prog.exprs.len
+            continue
+        end
+        when prog.exprs[id].kind
+            ast.EIdent(nm) => seen.add(nm)
+            ast.EFStr(_, parts) => stack = stack.concat(parts)
+            ast.EList(items) => stack = stack.concat(items)
+            ast.ESet(sitems) => stack = stack.concat(sitems)
+            ast.EMap(ks, vs) => stack = stack.concat(ks).concat(vs)
+            ast.ECall(callee, cargs, _) =>
+                stack.add(callee)
+                stack = stack.concat(cargs)
+            ast.EField(fbase, _) => stack.add(fbase)
+            ast.EIndex(ibase, idx) =>
+                stack.add(ibase)
+                stack.add(idx)
+            ast.ESlice(sbase, st, en) =>
+                stack.add(sbase)
+                stack.add(st)
+                stack.add(en)
+            ast.EUnary(_, rhs) => stack.add(rhs)
+            ast.ETry(inner) => stack.add(inner)
+            ast.EBinary(_, lhs, brhs) =>
+                stack.add(lhs)
+                stack.add(brhs)
+            ast.EChain(_, cexprs) => stack = stack.concat(cexprs)
+            ast.ERange(lo, hi) =>
+                stack.add(lo)
+                stack.add(hi)
+            _ => _ = 0
+        end
+    end
+    seen
+end
+
+// C10: "line N: warning: `x` is assigned but never read" for each local of `prog`'s rules that is only ever the target of `x = ..`
+// (names starting with `_` and parameters are skipped). The line is the first assignment.
+rule unused_locals(prog ast.ProgramAst) [Text]
+    res = [Text]()
+    each r from prog.rules
+        params = {Text}()
+        each pd from r.params
+            params.add(pd.name)
+        end
+        reads = {Text}()
+        order = [Text]()
+        first = {Text: Int}()
+        stack = r.body.reversed
+        while stack.len > 0
+            sid = stack.pop().or(-1)
+            if sid < 0 or sid >= prog.stmts.len
+                continue
+            end
+            st = prog.stmts[sid]
+            when st.kind
+                ast.SAssign(target, op, val) =>
+                    plain = false
+                    if op == "=" and target >= 0 and target < prog.exprs.len
+                        when prog.exprs[target].kind
+                            ast.EIdent(tn) =>
+                                plain = true
+                                if not first.contains(tn)
+                                    first[tn] = st.line
+                                    order.add(tn)
+                                else if st.line < first[tn]
+                                    first[tn] = st.line
+                                end
+                            _ => _ = 0
+                        end
+                    end
+                    if not plain
+                        reads = _reads(prog, target, reads)
+                    end
+                    reads = _reads(prog, val, reads)
+                ast.SExpr(e) => reads = _reads(prog, e, reads)
+                ast.SReturn(re) => reads = _reads(prog, re, reads)
+                ast.SIf(conds, branches, else_body) =>
+                    each c from conds
+                        reads = _reads(prog, c, reads)
+                    end
+                    each b from branches
+                        stack = stack.concat(b)
+                    end
+                    stack = stack.concat(else_body)
+                ast.SWhile(cond, wbody) =>
+                    reads = _reads(prog, cond, reads)
+                    stack = stack.concat(wbody)
+                ast.SEach(_, iter, ebody) =>
+                    reads = _reads(prog, iter, reads)
+                    stack = stack.concat(ebody)
+                ast.SWhen(head, arms) =>
+                    reads = _reads(prog, head, reads)
+                    prev_lo = ""
+                    prev_end = -1
+                    each a from arms
+                        stack = stack.concat(a.body)
+                        if a.pat_mod == "RANGE"
+                            lo_n = Int(a.pat_name).or(0)
+                            if prev_lo != "" and lo_n == prev_end + 1
+                                res.add(f"line {a.line}: warning: the range `{prev_lo}..{prev_end}` stops before {prev_end}, so {prev_end} matches none of these arms; a range excludes its end, write `{prev_lo}..{lo_n}`")
+                            end
+                            prev_lo = a.pat_name
+                            prev_end = Int(a.pat_hi).or(0)
+                        else
+                            prev_lo = ""
+                        end
+                    end
+                _ => _ = 0
+            end
+        end
+        bad = [Text]()
+        bad_lines = [Int]()
+        each nm from order
+            if not (nm in reads) and not (nm in params) and not nm.starts_with("_")
+                bad.add(nm)
+                bad_lines.add(first[nm])
+            end
+        end
+        each bl from bad_lines.unique.sorted
+            each bi from 0..bad.len
+                if bad_lines[bi] == bl
+                    res.add(f"line {bl}: warning: `{bad[bi]}` is assigned but never read")
+                end
+            end
+        end
+    end
+    res
+end
+
+// 1.8: the label of each `>>` example of `prog` gets a second line with the first body line of the rule below it (`rule inc: x + 1`, at most
+// 60 characters of code), which `hua test` prints under a FAIL line, and (group 14) a third line with the example itself (empty
+// second line when there is no rule below), printed when the example faults. `src` is the module's source.
+rule with_snippets(prog ast.ProgramAst, src Text) ast.ProgramAst
+    lines = src.lines
+    tests = [ast.TestCase]()
+    each t from prog.tests
+        nt = t
+        best = -1
+        each ri from 0..prog.rules.len
+            r = prog.rules[ri]
+            if r.line > t.line and r.end_line > r.line and (best < 0 or r.line < prog.rules[best].line)
+                best = ri
+            end
+        end
+        if best >= 0
+            rb = prog.rules[best]
+            code = ""
+            ln = rb.line
+            while ln < rb.end_line - 1 and ln < lines.len
+                s = lines[ln].trim
+                if s != "" and not s.starts_with("//")
+                    code = s
+                    break
+                end
+                ln += 1
+            end
+            if code.len > 60
+                code = code[0..57] + "..."
+            end
+            if code != ""
+                nt.label = f"{t.label}\nrule {rb.name}: {code}"
+            end
+        end
+        // group 14: a third line, the example as written, which `hua test` prints when the example faults
+        if t.line >= 1 and t.line <= lines.len
+            ex = lines[t.line - 1].trim
+            if ex.starts_with(">>")
+                ex = ex[2..ex.len].trim
+            end
+            if ex.len > 80
+                ex = ex[0..77] + "..."
+            end
+            if ex != ""
+                if not nt.label.contains("\n")
+                    nt.label = nt.label + "\n"
+                end
+                nt.label = f"{nt.label}\n{ex}"
+            end
+        end
+        tests.add(nt)
+    end
+    res = prog
+    res.tests = tests
+    res
+end
+
+// The rule names of a parsed file.
+rule rule_names(prog ast.ProgramAst) [Text]
+    res = [Text]()
+    each r from prog.rules
+        res.add(r.name)
+    end
+    res
+end
+
+// Every top-level name of a parsed file: rules, data, choices and constants.
+rule item_names(prog ast.ProgramAst) [Text]
+    res = rule_names(prog)
+    each d from prog.datas
+        res.add(d.name)
+    end
+    each c from prog.choices
+        res.add(c.name)
+    end
+    each k from prog.consts
+        res.add(k.name)
+    end
+    res
+end
+
+// ---- hua deps, hua slice, hua rename (Group 5) ------------------------------------------------------------------------
+
+// 1.5: the names a file's rules use from module `q` (`q.rule(..)`, `q.CONST`, `q.Type`), sorted, at most 8 then `(+N more)`; `-` when none.
+rule used_from(prog ast.ProgramAst, q Text) Text
+    idents = [Text]()
+    each r from prog.rules
+        idents = _collect_idents(prog, r.body, idents)
+    end
+    pre = q + "."
+    names = [Text]()
+    each id from idents
+        if id.starts_with(pre)
+            nm = id[pre.len..id.len]
+            if not (nm in names)
+                names.add(nm)
+            end
+        end
+    end
+    if names.len == 0
+        return "-"
+    end
+    names = names.sorted
+    if names.len <= 8
+        return names.join(", ")
+    end
+    f"{names[0..8].join(", ")} (+{names.len - 8} more)"
+end
+
+>> used_from(parser.parse("use m\nrule f() Int\n    m.b(m.a(1)) + m.K\nend\n"), "m") == "K, a, b"
+>> used_from(parser.parse("use m\nrule f() Int\n    1\nend\n"), "m") == "-"
+
+// 1.4 `hua slice`: the named rules of module `target_mod` (attached `>>` lines and comments included, then the other `>>` lines that name them),
+// followed once by the types, consts and callees they share (as in `hua context`, without callers or FM).
+rule rule_slice(bundle ast.ModuleBundle, entry_src Text, target_mod Text, targets [Text], entry_label Text) Text fails Text
+    tmod = target_mod
+    if tmod == ""
+        tmod = "entry"
+    end
+    entry = ast.LoadedModule("", parser.parse(""), "")
+    found_entry = false
+    each lm from bundle.modules
+        if lm.name == tmod
+            entry = lm
+            found_entry = true
+            break
+        end
+    end
+    if not found_entry
+        return Fail(f"module `{tmod}` not found in bundle")
+    end
+    out = [Text]()
+    idents = [Text]()
+    ty_strs = [Text]()
+    each t from targets
+        found = false
+        each r from entry.prog.rules
+            if r.name == t
+                found = true
+                sp = item_span(entry_src, r.line, r.end_line)
+                if out.len > 0
+                    out.add("")
+                end
+                out.add(f"=== rule {t} (lines {sp.start_line}..{sp.end_line}) ===")
+                out.add(sp.text)
+                each tl from _test_lines(entry_src, t, sp.start_line, sp.end_line)
+                    if not tl.contains("  // line ") or not sp.text.contains(tl.split("  // line ")[0])
+                        out.add(tl)
+                    end
+                end
+                idents = _collect_idents(entry.prog, r.body, idents)
+                ty_strs.add(r.ret_ty)
+                ty_strs.add(r.err_ty)
+                each p from r.params
+                    ty_strs.add(p.ty)
+                end
+                break
+            end
+        end
+        if not found
+            return Fail(with_hint(f"rule `{t}` not found", t, rule_names(entry.prog)))
+        end
+    end
+    refl = _ref_lines(bundle, tmod, idents.unique, ty_strs, targets, entry_src.lines, entry_label)
+    if refl.types.len > 0
+        out.add("")
+        out.add("=== types & consts ===")
+        each tl2 from refl.types.unique
+            out.add(tl2)
+        end
+    end
+    if refl.callees.len > 0
+        out.add("")
+        out.add("=== callees ===")
+        each cl from refl.callees.unique
+            out.add(cl)
+        end
+    end
+    Pass(out.join("\n"))
+end
+
+// 1.6 `hua rename`: `line` with every whole word `old` replaced by `new`; with `qual` set only `qual.old` (a use from another module) is replaced,
+// else only a bare `old` (not one after a `.`, which is a field or another module's name). Comments and string text are never changed (f-string holes are code).
+rule rename_in_line(line Text, qual Text, old Text, new Text) Text
+    cs = line.chars
+    keep = [Int]()
+    each p from word_spots(line, old)
+        ok = true
+        if qual == ""
+            ok = p == 0 or cs[p - 1] != "."
+        else
+            qc = (qual + ".").chars
+            ok = p >= qc.len and _chars_at(cs, p - qc.len, qc) and (p == qc.len or not _word_char(cs[p - qc.len - 1]))
+        end
+        if ok
+            keep.add(p)
+        end
+    end
+    replace_spots(line, keep, old.chars.len, new)
+end
+
+>> rename_in_line("    dbl(dbl(x)) + a.dbl", "", "dbl", "twice") == "    twice(twice(x)) + a.dbl"
+>> rename_in_line("    calc.dbl(3) + dbl + xcalc.dbl", "calc", "dbl", "twice") == "    calc.twice(3) + dbl + xcalc.dbl"
+>> rename_in_line("dbl2 + dbl", "", "dbl", "t") == "dbl2 + t"
+>> rename_in_line("dbl(\"dbl\") // dbl", "", "dbl", "t") == "t(\"dbl\") // dbl"
+
+// ---- Group 9 (Dec 2026): field and type renames ----
+
+rule _chars_at(cs [Text], i Int, ws [Text]) Bool
+    if i < 0 or i + ws.len > cs.len
+        return false
+    end
+    each j from 0..ws.len
+        if cs[i + j] != ws[j]
+            return false
+        end
+    end
+    true
+end
+
+// One flag per character of `line`: true where it is code, false inside a `//` comment or the text of a string (an f-string's `{...}` holes are code).
+rule code_mask(line Text) [Bool]
+    cs = line.chars
+    n = cs.len
+    m = [Bool]()
+    st = 0
+    depth = 0
+    i = 0
+    while i < n
+        c = cs[i]
+        nx = ""
+        if i + 1 < n
+            nx = cs[i + 1]
+        end
+        if st == 0
+            if c == "/" and nx == "/"
+                while i < n
+                    m.add(false)
+                    i += 1
+                end
+                break
+            end
+            if c == "f" and nx == "\"" and (i == 0 or not _word_char(cs[i - 1]))
+                m.add(false)
+                m.add(false)
+                st = 2
+                i += 2
+                continue
+            end
+            if c == "\""
+                st = 1
+                m.add(false)
+            else
+                m.add(true)
+            end
+        else if st == 1 or st == 4
+            m.add(false)
+            if c == "\\" and i + 1 < n
+                m.add(false)
+                i += 2
+                continue
+            end
+            if c == "\""
+                if st == 1
+                    st = 0
+                else
+                    st = 3
+                end
+            end
+        else if st == 2
+            m.add(false)
+            if c == "\\" and i + 1 < n
+                m.add(false)
+                i += 2
+                continue
+            end
+            if c == "{" and nx == "{"
+                m.add(false)
+                i += 2
+                continue
+            end
+            if c == "{"
+                st = 3
+                depth = 1
+            else if c == "\""
+                st = 0
+            end
+        else
+            if c == "\""
+                st = 4
+                m.add(false)
+            else if c == "{"
+                depth += 1
+                m.add(true)
+            else if c == "}"
+                depth -= 1
+                if depth == 0
+                    st = 2
+                    m.add(false)
+                else
+                    m.add(true)
+                end
+            else
+                m.add(true)
+            end
+        end
+        i += 1
+    end
+    m
+end
+
+>> code_mask("a\"b\"c//d") == [true, false, false, false, true, false, false, false]
+>> code_mask("f\"x{y}\"") == [false, false, false, false, true, false, false]
+
+// The character positions where `word` stands as a whole word in code (not in a comment or string text).
+rule word_spots(line Text, word Text) [Int]
+    cs = line.chars
+    ws = word.chars
+    res = [Int]()
+    if ws.len == 0 or ws.len > cs.len
+        return res
+    end
+    mask = code_mask(line)
+    each i from 0..cs.len - ws.len + 1
+        if mask[i] and _chars_at(cs, i, ws) and (i == 0 or not _word_char(cs[i - 1])) and (i + ws.len >= cs.len or not _word_char(cs[i + ws.len]))
+            res.add(i)
+        end
+    end
+    res
+end
+
+>> word_spots("cost + x.cost // cost", "cost") == [0, 9]
+>> word_spots("f\"{a.cost} cost\"", "cost") == [5]
+
+// `line` with the `width` characters at each position in `spots` replaced by `new`.
+rule replace_spots(line Text, spots [Int], width Int, new Text) Text
+    if spots.len == 0
+        return line
+    end
+    cs = line.chars
+    res = ""
+    i = 0
+    while i < cs.len
+        if i in spots
+            res = res + new
+            i += width
+            continue
+        end
+        res = res + cs[i]
+        i += 1
+    end
+    res
+end
+
+>> replace_spots("a.cost + b.cost", [2], 4, "price") == "a.price + b.cost"
+
+// The name written just before position `p` (the end of the name is `p`), "" when there is none.
+rule word_before(cs [Text], p Int) Text
+    s = p
+    while s > 0 and _word_char(cs[s - 1])
+        s -= 1
+    end
+    if s == p
+        return ""
+    end
+    cs[s..p].join("")
+end
+
+>> word_before("ab.cd".chars, 2) == "ab"
+
+// Group 9 field rename: the positions of `name` in `line` that may be a field of some record: `x.name` (not `alias.name` with `alias` a module
+// this file uses, not `..name`) and a named argument `name:` inside `( ... )`. The checker decides which of them are the renamed record's.
+rule field_spots(line Text, name Text, aliases [Text]) [Int]
+    cs = line.chars
+    mask = code_mask(line)
+    res = [Int]()
+    each p from word_spots(line, name)
+        if p >= 1 and cs[p - 1] == "."
+            if p >= 2 and cs[p - 2] == "."
+                continue
+            end
+            w = word_before(cs, p - 1)
+            if w != "" and w in aliases and (p - 1 - w.chars.len == 0 or cs[p - 2 - w.chars.len] != ".")
+                continue
+            end
+            res.add(p)
+            continue
+        end
+        j = p + name.chars.len
+        while j < cs.len and cs[j] == " "
+            j += 1
+        end
+        if j >= cs.len or cs[j] != ":"
+            continue
+        end
+        k = p - 1
+        while k >= 0 and cs[k] == " "
+            k -= 1
+        end
+        if k < 0 or not (cs[k] == "(" or cs[k] == ",")
+            continue
+        end
+        // the innermost bracket still open before the name must be `(` (a map literal `{a: 1, name: 2}` is not a field)
+        dep = 0
+        q = p - 1
+        opener = ""
+        while q >= 0
+            if mask[q]
+                ch = cs[q]
+                if ch == ")" or ch == "]" or ch == "}"
+                    dep += 1
+                else if ch == "(" or ch == "[" or ch == "{"
+                    if dep == 0
+                        opener = ch
+                        break
+                    end
+                    dep -= 1
+                end
+            end
+            q -= 1
+        end
+        if opener == "(" or (opener == "" and cs[k] == ",")
+            res.add(p)
+        end
+    end
+    res
+end
+
+>> field_spots("    a.cost + m.cost + Item(name: \"x\", cost: 2) + {k: 1, cost: 3}", "cost", ["m"]) == [6, 38]
+>> field_spots("    xs.sorted(.cost) // .cost", "cost", [Text]()) == [15]
+
+// ---- Group 6 (Dec 2026): fm --for (E1), [unused] in outline (1.11) ----
+
+// E1: the manual topics (of `valid`, the `hua fm --list` names) that the task words name: a topic name, its plural or `-ing` form, or a common
+// synonym; in word order, once each. Words that name nothing are skipped.
+rule fm_for_topics(words Text, valid [Text]) [Text]
+    syn = {"file": "fs", "files": "fs", "folder": "fs", "folders": "fs", "directory": "fs", "dict": "maps", "dictionary": "maps", "hashmap": "maps",
+        "error": "result", "errors": "result", "fail": "result", "fails": "result", "optional": "result", "option": "result", "help": "commands", "random": "rand", "regexp": "regex", "sorted": "sorting",
+        "string": "text", "strings": "text", "float": "round", "floats": "round", "decimal": "round", "record": "data", "records": "data",
+        "enum": "data", "match": "when", "command": "proc", "process": "proc", "subprocess": "proc", "stdin": "io", "input": "io", "clock": "time",
+        "struct": "data", "web": "http", "request": "http", "socket": "net", "tcp": "net", "byte": "bytes", "base64": "bytes"}
+    res = [Text]()
+    w = ""
+    each c from (words.lower + " ").chars
+        if c.is_letters or c.is_digits
+            w += c
+            continue
+        end
+        if w != ""
+            cand = syn.get(w).or(w)
+            each v from valid
+                if (v == cand or v == cand + "s" or v == cand + "ing" or cand == v + "s") and not (v in res) and not v.starts_with("core_")
+                    res.add(v)
+                    break
+                end
+            end
+        end
+        w = ""
+    end
+    res
+end
+
+>> fm_for_topics("Sort the rows, then parse JSON", ["sorting", "json", "use"]) == ["sorting", "json"]
+>> fm_for_topics("read a csv file; useful", ["fs", "csv", "use"]) == ["csv", "fs"]
+>> fm_for_topics("nothing", ["net"]) == [Text]()
+
+// 1.11: `outline` lines of private rules (`_name`) that nothing else in the file names (calls, rule values, f-string holes) end in ` [unused]`.
+rule mark_unused(src Text, prog ast.ProgramAst, lines [Text]) [Text]
+    priv = [Text]()
+    each r from prog.rules
+        if r.name.starts_with("_")
+            priv.add(r.name)
+        end
+    end
+    if priv.len == 0
+        return lines
+    end
+    seen = {Text: Int}()
+    toks = lexer.lex(src).tokens
+    each t from toks
+        if t.kind == "FSTR"
+            each part from _fstr_parts(t.val)
+                each pt from lexer.lex(part).tokens
+                    if pt.kind == "IDENT" and pt.val in priv
+                        seen[pt.val] = seen.get(pt.val).or(0) + 1
+                    end
+                end
+            end
+        else if t.kind == "IDENT" and t.val in priv
+            seen[t.val] = seen.get(t.val).or(0) + 1
+        end
+    end
+    res = [Text]()
+    each l from lines
+        out = l
+        each n from priv
+            if l.starts_with(f"rule {n}(") and seen.get(n).or(0) <= 1
+                out = l + " [unused]"
+            end
+        end
+        res.add(out)
+    end
+    res
+end
+
+// Group 9 `hua rename`: `line` with the `width` characters at `spots[k]` replaced by `news[k]` (spots in increasing order).
+rule replace_spots_each(line Text, spots [Int], width Int, news [Text]) Text
+    cs = line.chars
+    res = ""
+    i = 0
+    k = 0
+    while i < cs.len
+        if k < spots.len and i == spots[k]
+            res = res + news[k]
+            i += width
+            k += 1
+            continue
+        end
+        res = res + cs[i]
+        i += 1
+    end
+    res
+end
+
+>> replace_spots_each("a.cost + b.cost", [2, 11], 4, ["x1", "x2"]) == "a.x1 + b.x2"
+
+// The type named in a checker error about a missing field: "`T` has no field ..." gives `T`, "" when the error is not one.
+rule missing_field_type(err Text) Text
+    when err.index_of("` has no field")
+        Hold(p) =>
+            j = p - 1
+            while j >= 0
+                if err[j..j + 1] == "`"
+                    return err[j + 1..p]
+                end
+                j -= 1
+            end
+            return ""
+        Absent => return ""
+    end
+end
+
+>> missing_field_type("entry: line 4: `models.Item` has no field or property `.zz1q`; its fields are: a") == "models.Item"
+>> missing_field_type("entry: line 8: data `models.Item` has no field `zz2q`") == "models.Item"
+>> missing_field_type("entry: line 11: `.sorted(.zz3q)`: `Item` has no field `zz3q`") == "Item"
+>> missing_field_type("entry: line 2: unknown name `zz4q`") == ""
+
+// Group 11 added the names agents asked for in the trap runs (files, process, lists, strings, records, sort).
+// Group 10: other names `hua fm --topic` accepts for a chunk (listed by `hua fm --list` with the chunk's size). `tools` also brings `commands`.
+// Group 15b added `fail`, `capabilities` and `collections` (failed lookups in agent runs); an alias may name several chunks, comma-separated.
+// Group 16: `lists` is its own chunk now (was an alias of core_notes); `list` names it. `collections` named core_notes, maps and sets until group 17; now lists, maps and sets (about 2,100 B, not 5,400 B).
+FM_TOPIC_ALIASES = {"fails": "result", "fail": "result", "errors": "result", "optional": "result", "option": "result", "files": "fs", "file": "fs", "process": "proc", "list": "lists", "strings": "text", "records": "data", "sort": "sorting", "capabilities": "io,env", "capability": "io,env", "collections": "lists,maps,sets", "collection": "lists,maps,sets"}
+
+// The chunk names a requested topic stands for: an alias gives its chunk(s), `tools` gives `commands` and `tools`, any other name itself.
+rule fm_topic_names(t Text) [Text]
+    if t == "tools"
+        return ["commands", "tools"]
+    end
+    FM_TOPIC_ALIASES.get(t).or(t).split(",")
+end
+
+>> fm_topic_names("fails") == ["result"]
+>> fm_topic_names("collections") == ["lists", "maps", "sets"]
+>> fm_topic_names("tools") == ["commands", "tools"]
+>> fm_topic_names("json") == ["json"]
+>> fm_topic_names("list") == ["lists"]
+>> fm_topic_names("lists") == ["lists"]
+
+// Group 16: the short description `hua fm --list` prints after a chunk's size, from the `<!-- desc: name text -->` lines at the top of
+// docs/FM.md (tools/fm_audit fails a chunk without one); "" when the manual has none for that name.
+rule fm_desc(fm Text, name Text) Text
+    p = f"<!-- desc: {name} "
+    each line from fm.lines
+        if line.starts_with(p)
+            return line[p.len..].replace("-->", "").trim
+        end
+    end
+    ""
+end
+
+>> fm_desc("<!-- desc: lists index, slice -->\n<!-- desc: list x -->", "lists") == "index, slice"
+>> fm_desc("<!-- desc: lists index -->", "list") == ""
+
+// The text of one chunk (no section line), "" when the manual has no such chunk; `hua help` and `hua fm --tools` print the `commands` chunk.
+rule fm_chunk_text(fm Text, name Text) Text
+    each c from fm_chunks(fm)
+        if c.name == name
+            return c.text
+        end
+    end
+    ""
+end
+
+// ---- Group 15a: `hua diagnose` (prototype) ---------------------------------------------------------------------------------------------
+// The PASS/FAIL lines of `hua test -v <file>` grouped by rule: failing rules first (a failing rule that calls no other failing rule before
+// the rules that reach it), each with its failing examples (call, expected, actual), its source, the rules it calls (and whether their
+// examples pass) and its callers (from impact.hua). main.hua runs the test and reads the files; this part is pure.
+
+data DiagEx
+    key Text
+    mod Int
+    line Int
+    ok Bool
+    msg Text
+    loc Text
+end
+
+data DiagRule
+    key Text
+    file Text
+    mod Int
+    idx Int
+end
+
+data DiagPick
+    key Text
+    score Int
+    deps [Text]
+    fcallees [Text]
+end
+
+data DiagCtx
+    mods [ast.LoadedModule]
+    labels [Text]
+    src [[Text]]
+    rules [DiagRule]
+    rindex {Text: Int}
+    callees [[Text]]
+    nfail {Text: Int}
+    npass {Text: Int}
+    exs [DiagEx]
+end
+
+data DiagOut
+    text Text
+    code Int
+end
+
+DIAG_BOUND = 3000
+
+>> _diag_cut("abcdef", 5) == "ab..."
+>> _diag_cut("abc", 5) == "abc"
+rule _diag_cut(t Text, n Int) Text
+    if t.len > n
+        return t[0..(n - 3)] + "..."
+    end
+    t
+end
+
+>> _diag_names(["a", "b"]) == "a, b"
+>> _diag_names(["a", "b", "c", "d", "e", "f", "g"]) == "a, b, c, d, e, f (+1 more)"
+rule _diag_names(xs [Text]) Text
+    if xs.len > 6
+        return xs[0..6].join(", ") + f" (+{xs.len - 6} more)"
+    end
+    xs.join(", ")
+end
+
+// The summary line `N examples: P passed, F failed` of `hua test`, or "" when the run printed none (a compile error, a crash).
+>> diag_summary("x\n3 examples: 2 passed, 1 failed\n") == "3 examples: 2 passed, 1 failed"
+>> diag_summary("bad.hua: line 4: oops") == ""
+rule diag_summary(out Text) Text
+    each ln from out.lines
+        if ln.contains(" examples: ") and ln.contains(" passed, ") and ln.ends_with(" failed") and ln.split(" ")[0].is_digits
+            return ln
+        end
+    end
+    ""
+end
+
+// The name an example calls first: `f` in `>> f(1) == 2` and in the short form, `mod.f` in `>> mod.f(1).is_fail`; "" when it is no call.
+rule _diag_head(prog ast.ProgramAst, id Int) Text
+    res = ""
+    if id < 0 or id >= prog.exprs.len
+        return res
+    end
+    when prog.exprs[id].kind
+        ast.EBinary(op, lhs, _) =>
+            if op == "=="
+                res = _diag_head(prog, lhs)
+            end
+        ast.ECall(callee, _, _) =>
+            if callee >= 0 and callee < prog.exprs.len
+                when prog.exprs[callee].kind
+                    ast.EIdent(nm) => res = nm
+                    ast.EField(fbase, fnm) =>
+                        res = _diag_head(prog, fbase)
+                        if fbase >= 0 and fbase < prog.exprs.len
+                            when prog.exprs[fbase].kind
+                                ast.EIdent(bm) => res = f"{bm}.{fnm}"
+                                _ => _ = 0
+                            end
+                        end
+                    _ => _ = 0
+                end
+            end
+        ast.EField(base, _) => res = _diag_head(prog, base)
+        _ => _ = 0
+    end
+    res
+end
+
+// The rule an example tests (as `stem.rule`): the rule it calls first when that is a rule of the project, else the next rule below it.
+rule _diag_owner(prog ast.ProgramAst, stem Text, line Int, head Text, rindex {Text: Int}) Text
+    if head.contains(".") and head in rindex
+        return head
+    end
+    if head != "" and not head.contains(".") and f"{stem}.{head}" in rindex
+        return f"{stem}.{head}"
+    end
+    best = -1
+    each ri from 0..prog.rules.len
+        r = prog.rules[ri]
+        if r.line > line and (best < 0 or r.line < prog.rules[best].line)
+            best = ri
+        end
+    end
+    if best >= 0
+        return f"{stem}.{prog.rules[best].name}"
+    end
+    ""
+end
+
+// Every key reachable from rule `start` through calls (the rule itself only when it is recursive).
+rule _diag_reach(start Int, callees [[Text]], rindex {Text: Int}) {Text}
+    seen = {Text}()
+    stack = callees[start]
+    while stack.len > 0
+        k = stack.pop().or("")
+        if k == "" or k in seen
+            continue
+        end
+        seen.add(k)
+        stack = stack.concat(callees[rindex.get(k).or(start)])
+    end
+    seen
+end
+
+// The call, expected and actual lines of one failing example; `src_line` is its `>>` line as written, `rname` the rule a short form calls,
+// `where` the example's file when it is not the rule's (`app_test.hua `).
+rule _diag_ex_lines(src_line Text, rname Text, e DiagEx, where Text) [Text]
+    ex = src_line.trim
+    if ex.starts_with(">>")
+        ex = ex[2..ex.len].trim
+    end
+    lhs = ex
+    rhs = "true"
+    parts = _split_top(ex, "=")
+    if parts.len == 3 and parts[1] == ""
+        lhs = parts[0].trim
+        rhs = parts[2].trim
+    end
+    if lhs == ""
+        lhs = "()"
+    end
+    if lhs.starts_with("(")
+        lhs = rname + lhs
+    end
+    m = e.msg
+    expected = rhs
+    actual = m
+    sep = ", expected "
+    if m == ""
+        actual = "false"
+    else if m.starts_with("got ") and m.contains(sep)
+        k = m.index_of(sep).or(0)
+        actual = m[4..k]
+        expected = m[(k + sep.len)..m.len]
+    else if m.contains("fault[")
+        actual = m[m.index_of("fault[").or(0)..m.len]
+    end
+    res = [f"  {where}line {e.line}: {_diag_cut(lhs, 100)}", f"    expected: {_diag_cut(expected, 100)}", f"    actual:   {_diag_cut(actual, 100)}"]
+    if e.loc != ""
+        res.add(f"    where:    {e.loc}")
+    end
+    res
+end
+
+// The rules whose bodies call rule `name` of `file`, as `stem.rule` (impact.hua finds them across the project folder).
+rule _diag_callers(pm impact.Project, file Text, name Text) [Text]
+    res = [Text]()
+    each fi from 0..pm.files.len
+        if pm.files[fi].rel == file
+            p2 = pm
+            p2.focus = fi
+            rv = impact.resolve_in_focus(p2, name, false)
+            if rv.found
+                stem = file[0..(file.len - 4)]
+                each u from impact.user_rules(p2, rv.target, impact.sites_of(p2, rv.target))
+                    if u.contains(".")
+                        res.add(u)
+                    else
+                        res.add(f"{stem}.{u}")
+                    end
+                end
+            end
+            break
+        end
+    end
+    res
+end
+
+// One rule's block: about 30 lines at most (3 failing examples, `src_max` source lines, 5 callees).
+rule _diag_block(c DiagCtx, pm impact.Project, key Text, src_max Int) [Text]
+    di = c.rindex.get(key).or(0)
+    dr = c.rules[di]
+    lm = c.mods[dr.mod]
+    r = lm.prog.rules[dr.idx]
+    nf = c.nfail.get(key).or(0)
+    np = c.npass.get(key).or(0)
+    out = [f"== {dr.file}:{r.line} rule {key}: {nf} of {nf + np} examples fail"]
+    shown = 0
+    each e from c.exs
+        if e.key == key and not e.ok
+            if shown < 3
+                lines_e = c.src[e.mod]
+                sl = ""
+                if e.line >= 1 and e.line <= lines_e.len
+                    sl = lines_e[e.line - 1]
+                end
+                wh = ""
+                if e.mod != dr.mod
+                    wh = c.labels[e.mod] + " "
+                end
+                out = out.concat(_diag_ex_lines(sl, r.name, e, wh))
+            end
+            shown += 1
+        end
+    end
+    if shown > 3
+        out.add(f"  (+{shown - 3} more failing examples)")
+    end
+    lines = c.src[dr.mod]
+    first = r.line
+    last = r.end_line
+    if last > lines.len
+        last = lines.len
+    end
+    stop = last
+    if last - first + 1 > src_max
+        stop = first + src_max - 2
+    end
+    out.add(f"  source {dr.file}:{first}-{last}:")
+    each ln from first..(stop + 1)
+        out.add(f"    {ln}| {_diag_cut(lines[ln - 1], 110)}")
+    end
+    if stop < last
+        out.add(f"    ... ({last - stop} more lines: hua slice {dr.file} {r.name})")
+    end
+    cs = c.callees[di]
+    if cs.len == 0
+        out.add("  calls: no rules of this project")
+    else
+        out.add("  calls:")
+        each ci from 0..cs.len
+            if ci >= 5
+                out.add(f"    (+{cs.len - 5} more)")
+                break
+            end
+            ck = cs[ci]
+            cr = c.rules[c.rindex.get(ck).or(0)]
+            crd = c.mods[cr.mod].prog.rules[cr.idx]
+            sig = ck + _rule_sig(crd)[(5 + crd.name.len)..]
+            cf = c.nfail.get(ck).or(0)
+            cp = c.npass.get(ck).or(0)
+            note = "no examples"
+            if cf > 0
+                note = f"FAILING {cf} of {cf + cp}"
+            else if cp > 0
+                note = f"local examples: {cp}/{cp} pass (other inputs untested)"
+            end
+            out.add(f"    {_diag_cut(sig, 90)}  // {note}")
+        end
+    end
+    callers = _diag_callers(pm, dr.file, r.name)
+    if callers.len == 0
+        out.add("  callers: none")
+    else
+        also = [Text]()
+        each cl from callers
+            if c.nfail.get(cl).or(0) > 0
+                also.add(cl)
+            end
+        end
+        cline = "  callers: " + _diag_names(callers)
+        if also.len > 0
+            cline = cline + "; also failing: " + _diag_names(also)
+        end
+        out.add(cline)
+    end
+    out
+end
+
+// `hua diagnose`: `srcs` is the source of each module of the bundle by module name (`entry` for the file itself), `entry_label` the file
+// name, `shown_path` the path as typed, `test_out` what `hua test -v` printed. `only` is the rule of `--rule` ("" for all); `all` lifts the bound.
+// Exit code 0 when every example passes, 1 when one fails, 3 for an unknown `--rule`.
+rule diagnose(bundle ast.ModuleBundle, srcs {Text: Text}, entry_label Text, shown_path Text, test_out Text, pm impact.Project, only Text, all Bool) DiagOut
+    summary = diag_summary(test_out)
+    sumparts = summary.split(" ")
+    ntotal = Int(sumparts[0]).or(0)
+    nfailed = Int(sumparts[sumparts.len - 2]).or(0)
+    code = 0
+    if nfailed > 0
+        code = 1
+    end
+    if nfailed == 0 and only == ""
+        return DiagOut(f"diagnose: all {ntotal} examples pass", 0)
+    end
+    entry_stem = entry_label
+    if entry_stem.ends_with(".hua")
+        entry_stem = entry_stem[0..(entry_stem.len - 4)]
+    end
+    mods = [ast.LoadedModule]()
+    stems = [Text]()
+    labels = [Text]()
+    src = [[Text]]()
+    each lm from bundle.modules
+        if lm.origin == ""
+            mods.add(lm)
+            src.add(srcs.get(lm.name).or("").lines)
+            if lm.name == "entry"
+                stems.add(entry_stem)
+                labels.add(entry_label)
+            else
+                stems.add(lm.name)
+                labels.add(f"{lm.name}.hua")
+            end
+        end
+    end
+    rules = [DiagRule]()
+    rindex = {Text: Int}()
+    nfail = {Text: Int}()
+    npass = {Text: Int}()
+    each mi from 0..mods.len
+        each ri from 0..mods[mi].prog.rules.len
+            k = f"{stems[mi]}.{mods[mi].prog.rules[ri].name}"
+            rindex[k] = rules.len
+            rules.add(DiagRule(k, labels[mi], mi, ri))
+            nfail[k] = 0
+            npass[k] = 0
+        end
+    end
+    callees = [[Text]]()
+    each dr from rules
+        dprog = mods[dr.mod].prog
+        cs = [Text]()
+        each id from _collect_idents(dprog, dprog.rules[dr.idx].body, [Text]()).unique
+            k2 = f"{stems[dr.mod]}.{id}"
+            if id.contains(".") and id.split(".")[0] in dprog.uses
+                k2 = id
+            end
+            if k2 != dr.key and k2 in rindex and not (k2 in cs)
+                cs.add(k2)
+            end
+        end
+        callees.add(cs)
+    end
+    // the PASS and FAIL lines, matched to the examples by `file: label`
+    exs = [DiagEx]()
+    used = {Text}()
+    olines = test_out.lines
+    each li from 0..olines.len
+        ln = olines[li]
+        is_pass = ln.starts_with("PASS ")
+        if not is_pass and not ln.starts_with("FAIL ")
+            continue
+        end
+        head = ln[5..ln.len]
+        ci = head.index_of(": ").or(-1)
+        if ci < 0
+            continue
+        end
+        rest = head[(ci + 2)..head.len]
+        mi = labels.index_of(head[0..ci]).or(-1)
+        if mi < 0
+            continue
+        end
+        prog = mods[mi].prog
+        each ti from 0..prog.tests.len
+            t = prog.tests[ti]
+            tk = f"{mi}:{ti}"
+            if tk in used or not rest.starts_with(t.label)
+                continue
+            end
+            after = rest[t.label.len..rest.len]
+            if after != "" and not after.starts_with(": ")
+                continue
+            end
+            used.add(tk)
+            msg = ""
+            if after != ""
+                msg = after[2..after.len]
+            end
+            loc = ""
+            if not is_pass and li + 1 < olines.len and olines[li + 1].starts_with("  in ")
+                loc = olines[li + 1].trim
+            end
+            owner = _diag_owner(prog, stems[mi], t.line, _diag_head(prog, t.expr_id), rindex)
+            exs.add(DiagEx(owner, mi, t.line, is_pass, msg, loc))
+            if owner in rindex
+                if is_pass
+                    npass[owner] += 1
+                else
+                    nfail[owner] += 1
+                end
+            end
+            break
+        end
+    end
+    ctx = DiagCtx(mods, labels, src, rules, rindex, callees, nfail, npass, exs)
+    if only != ""
+        okey = ""
+        names = [Text]()
+        each dr from rules
+            names.add(dr.key)
+            if okey == "" and (dr.key == only or dr.key.ends_with("." + only))
+                okey = dr.key
+            end
+        end
+        if okey == ""
+            return DiagOut(with_hint(f"hua diagnose: no rule `{only}` in {entry_label} or the modules it uses", only, names), 3)
+        end
+        if nfail.get(okey).or(0) == 0
+            return DiagOut(f"diagnose: rule {okey}: all {npass.get(okey).or(0)} examples pass", code)
+        end
+        return DiagOut(_diag_block(ctx, pm, okey, 40).join("\n"), code)
+    end
+    failing = [Text]()
+    each dr from rules
+        if nfail.get(dr.key).or(0) > 0
+            failing.add(dr.key)
+        end
+    end
+    if failing.len == 0
+        // failures the PASS/FAIL lines did not match to a rule: show them as `hua test` printed them
+        raw = [f"diagnose {entry_label}: {nfailed} of {ntotal} examples fail"]
+        each ln2 from olines
+            if ln2.starts_with("FAIL ") or ln2.starts_with("  ")
+                raw.add(_diag_cut(ln2, 200))
+            end
+        end
+        if raw.len > 40
+            raw = raw[0..40]
+        end
+        return DiagOut(raw.join("\n"), code)
+    end
+    rs = [{Text}]()
+    each fk from failing
+        rs.add(_diag_reach(rindex.get(fk).or(0), callees, rindex))
+    end
+    picks = [DiagPick]()
+    each i from 0..failing.len
+        deps = [Text]()
+        fcs = [Text]()
+        each j from 0..failing.len
+            if j != i and failing[i] in rs[j]
+                deps.add(failing[j])
+            end
+            if j != i and failing[j] in rs[i]
+                fcs.add(failing[j])
+            end
+        end
+        sc = nfail.get(failing[i]).or(0)
+        if sc > 999
+            sc = 999
+        end
+        sc += deps.len * 1000
+        if fcs.len == 0
+            sc += 1_000_000
+        end
+        picks.add(DiagPick(failing[i], sc, deps, fcs))
+    end
+    picks = picks.sorted(.score, desc)
+    body = [f"diagnose {entry_label}: {nfailed} of {ntotal} examples fail, in {failing.len} rule(s)"]
+    nshared = 0
+    each p from picks
+        if p.fcallees.len == 0 and p.deps.len > 0 and nshared < 3
+            body.add(f"{p.deps.len + 1} failing rules share callee: {p.key} (callers also failing: {_diag_names(p.deps)}); start there")
+            nshared += 1
+        end
+    end
+    // group 15c: a rule that 2+ failing rules reach but whose own examples all pass is evidence, not proof (its examples may not cover the
+    // failing input): one `suspect:` line each, most failing callers first, at most 3
+    sus = [DiagPick]()
+    each si from 0..rules.len
+        k3 = rules[si].key
+        if nfail.get(k3).or(0) > 0 or npass.get(k3).or(0) == 0
+            continue
+        end
+        by = [Text]()
+        each p3 from picks
+            if k3 in rs[failing.index_of(p3.key).or(0)]
+                by.add(p3.key)
+            end
+        end
+        if by.len >= 2
+            sus.add(DiagPick(k3, by.len * 100_000 - si, by, [Text]()))
+        end
+    end
+    sus = sus.sorted(.score, desc)
+    each ps from sus
+        if ps.deps.len < 2 or body.len >= nshared + 4
+            break
+        end
+        dr3 = rules[rindex.get(ps.key).or(0)]
+        np3 = npass.get(ps.key).or(0)
+        body.add(f"suspect: {ps.key} ({dr3.file}:{mods[dr3.mod].prog.rules[dr3.idx].line}), called by {ps.deps.len} failing rules ({_diag_names(ps.deps)}); local examples: {np3}/{np3} pass (other inputs untested)")
+    end
+    src_max = 12
+    if all
+        src_max = 40
+    end
+    total = body.join("\n").len
+    nshown = 0
+    full = false
+    rest_keys = [Text]()
+    each p2 from picks
+        if not full and (all or nshown < 5)
+            blk = _diag_block(ctx, pm, p2.key, src_max)
+            sz = blk.join("\n").len + 1
+            if all or nshown == 0 or total + sz <= DIAG_BOUND - 200
+                body = body.concat(blk)
+                total += sz
+                nshown += 1
+                continue
+            end
+        end
+        full = true
+        rest_keys.add(p2.key)
+    end
+    if rest_keys.len > 0
+        body.add(f"({rest_keys.len} more failing rules; run hua diagnose {shown_path} --rule <name>)")
+        body.add("  more: " + _diag_names(rest_keys))
+    end
+    DiagOut(body.join("\n"), code)
 end

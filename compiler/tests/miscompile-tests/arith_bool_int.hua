@@ -1,0 +1,4 @@
+rule main(sys)
+    n = 3
+    sys.print(n + (n > 1))
+end

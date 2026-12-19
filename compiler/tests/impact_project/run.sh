@@ -72,7 +72,7 @@ rule real() Int
     area(4)
 end
 EOT
-"$H" impact "$T/s.hua" area >"$T/a.txt" 2>&1; printf 'IMPACT area: 3 sites, 1 files, 0 test rules\nDEF s.hua:5 rule area(n Int) Int\nREF s.hua:12 call in rule shown\nREF s.hua:32 call in rule real\n' >"$T/b.txt"; same "$T/a.txt" "$T/b.txt" "comments, strings, shadowing"
+"$H" impact "$T/s.hua" area >"$T/a.txt" 2>&1; printf 'IMPACT area: 3 sites, 1 files, 0 test rules\nDEF s.hua:5 rule area(n Int) Int\nREF s.hua:12 call in rule shown\nREF s.hua:32 call in rule real\n// used by 2 rules: shown, real\n' >"$T/b.txt"; same "$T/a.txt" "$T/b.txt" "comments, strings, shadowing"
 
 # 5 the folder tree is the project: dot folders and build are skipped; links to folders are not followed (no loop/loop/ paths, no repeated sites)
 mkdir "$T/tree"; cp -R $I/p1/. "$T/tree/"; mkdir "$T/tree/.hidden" "$T/tree/build"; cp $I/p1/tests/deep.hua "$T/tree/.hidden/h.hua"; cp $I/p1/tests/deep.hua "$T/tree/build/b.hua"
@@ -130,7 +130,7 @@ rule g(area Int) Int
     area + 3
 end
 EOT
-"$H" impact "$T/h/h1.hua" area >"$T/a.txt" 2>&1; printf 'IMPACT area: 4 sites, 1 files, 1 test rules\nDEF h1.hua:1 rule area(n Int) Int\nREF h1.hua:6 call in rule early\nREF h1.hua:14 call in rule early_when\nREF h1.hua:22 test in rule g\n' >"$T/b.txt"; same "$T/a.txt" "$T/b.txt" "scope: uses above a declaration are sites"
+"$H" impact "$T/h/h1.hua" area >"$T/a.txt" 2>&1; printf 'IMPACT area: 4 sites, 1 files, 1 test rules\nDEF h1.hua:1 rule area(n Int) Int\nREF h1.hua:6 call in rule early\nREF h1.hua:14 call in rule early_when\nREF h1.hua:22 test in rule g\n// used by 2 rules: early, early_when\n' >"$T/b.txt"; same "$T/a.txt" "$T/b.txt" "scope: uses above a declaration are sites"
 
 # 9 `context` finds the callers in other files whatever mix of absolute, relative and ./ paths names the focus file and --entry
 mkdir -p "$T/m/a"; printf 'rule area(n Int) Int\n    n\nend\n' >"$T/m/a/shapes.hua"; printf 'use shapes\n\nrule main(sys)\n    sys.print(Text(shapes.area(1)))\nend\n' >"$T/m/a/app.hua"
@@ -165,7 +165,7 @@ n=0; while [ $n -lt 8 ]; do printf 'rule broken(\n' >"$T/c/proj/bad$n.hua"; n=$(
 
 # 11 an f-string inside an f-string hole is read too
 mkdir "$T/nn"; printf 'rule area(n Int) Int\n    n\nend\n\nrule nest() Text\n    f"{f"{area(3)}"}"\nend\n' >"$T/nn/n.hua"
-"$H" impact "$T/nn/n.hua" area >"$T/a.txt" 2>&1; printf 'IMPACT area: 2 sites, 1 files, 0 test rules\nDEF n.hua:1 rule area(n Int) Int\nREF n.hua:6 call in rule nest\n' >"$T/b.txt"; same "$T/a.txt" "$T/b.txt" "nested f-string"
+"$H" impact "$T/nn/n.hua" area >"$T/a.txt" 2>&1; printf 'IMPACT area: 2 sites, 1 files, 0 test rules\nDEF n.hua:1 rule area(n Int) Int\nREF n.hua:6 call in rule nest\n// used by 1 rule: nest\n' >"$T/b.txt"; same "$T/a.txt" "$T/b.txt" "nested f-string"
 
 # 12 (B1) a skipped or cut file makes the answer INCOMPLETE: first line, exit 3, also when the answer would be "not found" and for `context`
 mkdir "$T/inc"; printf 'rule first() Int\n    1\nend\n' >"$T/inc/app.hua"

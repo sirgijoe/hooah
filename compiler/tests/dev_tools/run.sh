@@ -62,5 +62,48 @@ grep -q '"scopeName": "source.hooah"' editors/hooah.tmLanguage.json && grep -q '
 printf 'rule f(x Int) Int\n    x + "a"\nend\n' >"$T/broken.hua"; "$H" outline "$T/broken.hua" --project >"$T/ob.txt" 2>&1; rc=$?
 { [ $rc -eq 0 ] && grep -q '^rule f(x Int) Int' "$T/ob.txt" && ! grep -qi 'verified' "$T/ob.txt"; } || bad "outline of a file that fails check: exit $rc, $(head -n 2 "$T/ob.txt" | tr '\n' '|')"
 grep -qi 'compiler-verified' docs/AGENT-WORKFLOW.md tools/hua_mcp/server.py && bad "docs/AGENT-WORKFLOW.md or tools/hua_mcp/server.py still calls outline compiler-verified"
+# 9 (agent bake-off, Dec 2026) `outline --project` takes a folder (its main.hua, or its only .hua file); more than one .hua and no main.hua is a clear error
+mkdir -p "$T/proj1" "$T/proj2"; printf 'rule double(x Int) Int\n    x * 2\nend\n\nrule main(sys)\n    sys.print(double(2))\nend\n' >"$T/proj1/main.hua"
+cp "$T/proj1/main.hua" "$T/proj2/a.hua"; cp "$T/proj1/main.hua" "$T/proj2/b.hua"
+"$H" outline "$T/proj1" --project >"$T/of.txt" 2>&1 || bad "outline --project of a folder with main.hua failed: $(head -n 2 "$T/of.txt" | tr '\n' '|')"
+grep -q '^rule double(x Int) Int' "$T/of.txt" || bad "outline --project of a folder lacks the rule signature"
+"$H" outline "$T/proj2" --project >"$T/of2.txt" 2>&1 && bad "outline --project accepted a folder with two .hua files and no main.hua"
+grep -Fq 'several entry files (a.hua, b.hua); name one' "$T/of2.txt" || bad "outline --project folder error does not list the entry files: $(head -n 1 "$T/of2.txt")"
+mkdir -p "$T/proj3"; printf 'rule helper(x Int) Int\n    x + 1\nend\n' >"$T/proj3/util.hua"; cp "$T/proj1/main.hua" "$T/proj3/app.hua"
+"$H" outline "$T/proj3" --project >"$T/of3.txt" 2>&1 || bad "outline --project of a folder with one rule main( file and no main.hua failed: $(head -n 2 "$T/of3.txt" | tr '\n' '|')"
+grep -q '^rule double(x Int) Int' "$T/of3.txt" || bad "outline --project folder did not use the file with rule main("
+# 10 a program with no examples says so; a rule patched with no examples does not print a bare "0 examples" line
+printf 'rule double(x Int) Int\n    x * 2\nend\n\nrule main(sys)\n    sys.print(double(2))\nend\n' >"$T/noex.hua"
+"$ROOT/hua.sh" test "$T/noex.hua" >"$T/ne.txt" 2>&1; grep -q 'checked nothing here' "$T/ne.txt" || bad "hua test with no examples does not say nothing was checked"
+# 11 `check` prints only the OK line (no "compiled ..." chatter)
+printf 'rule main(sys)\n    sys.print("hi")\nend\n' >"$T/ck.hua"
+[ "$("$ROOT/hua.sh" check "$T/ck.hua" 2>&1)" = "OK: $T/ck.hua checked cleanly" ] || bad "check prints more than its OK line"
+# 12 a patch that changes behavior says so plainly (not "N of N ... changed", which read like a failure)
+printf '>> (1) == 2\nrule inc(x Int) Int\n    x + 1\nend\n' >"$T/inc.hua"
+printf 'rule inc(x Int) Int\n    x + 2\nend\n' | "$ROOT/hua.sh" patch "$T/inc.hua" inc --stdin --no-test >/dev/null 2>&1
+printf '>> (1) == 3\nrule inc(x Int) Int\n    x + 1\nend\n' | "$ROOT/hua.sh" patch "$T/inc.hua" inc --stdin >"$T/pd.txt" 2>&1
+grep -q '^diff inc: [0-9]* of [0-9]* sampled inputs now give a different result' "$T/pd.txt" || bad "patch diff line wording: $(grep '^diff' "$T/pd.txt")"
+# 13 context <file> <CONST> [--key k]: one map entry; unknown key lists keys; a long const line is cut at 300 chars
+printf 'FEES = {"north": [1, 2, 3], "south": [4, 5, 6]}\nBIG = {\n    "a:b": {"x": 2}, // c\n    "b": {"z": 1}\n}\n\nrule fee(k Text) Int\n    FEES.get(k).or([0])[0]\nend\n' >"$T/cf.hua"
+[ "$("$H" context "$T/cf.hua" FEES --key south 2>&1)" = 'FEES["south"] = [4, 5, 6]  // cf.hua:1' ] || bad "context --key south: $("$H" context "$T/cf.hua" FEES --key south 2>&1 | head -c 200)"
+[ "$("$H" context "$T/cf.hua" BIG --key b 2>&1)" = 'BIG["b"] = {"z": 1}  // cf.hua:2' ] || bad "context --key on a multi-line map: $("$H" context "$T/cf.hua" BIG --key b 2>&1 | head -c 200)"
+"$H" context "$T/cf.hua" FEES --key west >"$T/ck1" 2>&1; rc=$?; [ $rc -eq 1 ] && grep -Fq '"north", "south"' "$T/ck1" || bad "context unknown key (rc $rc): $(head -c 200 "$T/ck1")"
+"$H" context "$T/cf.hua" FEES >"$T/ck2" 2>&1 && grep -Fq 'FEES = {"north"' "$T/ck2" || bad "context of a const: $(head -c 200 "$T/ck2")"
+mkdir -p "$T/cl"; awk 'BEGIN { printf "LONG = {"; for (i = 0; i < 200; i++) printf "%s\"k%d\": %d", (i ? ", " : ""), i, i; print "}"; print ""; print "rule f() Int"; print "    LONG.get(\"k1\").or(0)"; print "end" }' >"$T/cl/cl.hua"
+"$H" context "$T/cl/cl.hua" f --no-core >"$T/ck3" 2>&1; grep -q '^const LONG = .*\.\.\. (+[0-9]* chars; use --key <k> for one entry)' "$T/ck3" && [ "$(wc -c <"$T/ck3")" -lt 700 ] || bad "context does not cut a long const line: $(wc -c <"$T/ck3") bytes"
+[ "$("$H" context "$T/cl/cl.hua" LONG --key k199 2>&1)" = 'LONG["k199"] = 199  // cl.hua:1' ] || bad "context --key k199"
+# 14 outline --project on a folder with no entry file lists the .hua files
+mkdir -p "$T/nomain"; printf 'rule one() Int\n    1\nend\n' >"$T/nomain/x.hua"; cp "$T/nomain/x.hua" "$T/nomain/y.hua"
+# 14 (group 2) outline --project on a folder with no entry file outlines every .hua file, `=== name ===` before each, sorted; capped near 60,000 chars
+"$H" outline "$T/nomain" --project >"$T/om" 2>&1 || bad "outline --project with no main failed: $(head -c 200 "$T/om")"
+[ "$(grep -c '^rule one() Int' "$T/om")" -eq 2 ] && [ "$(grep -n '^=== ' "$T/om" | tr '\n' '|')" = "1:=== x.hua ===|4:=== y.hua ===|" ] || bad "outline --project with no main: $(head -c 200 "$T/om" | tr '\n' '|')"
+mkdir -p "$T/big"; awk 'BEGIN { for (f = 10; f < 40; f++) { fn = sprintf("'"$T"'/big/rules_%d.hua", f); for (i = 0; i < 60; i++) printf "rule a_rule_with_a_rather_long_name_%d_%d(x Int) Int\n    x\nend\n\n", f, i > fn; close(fn) } }'
+"$H" outline "$T/big" --project >"$T/ob2" 2>&1 || bad "outline --project of a big folder failed"
+[ "$(wc -c <"$T/ob2")" -lt 62000 ] && grep -Eq '^\(\+[0-9]+ files not shown\)$' "$T/ob2" || bad "outline --project of a big folder is not capped: $(wc -c <"$T/ob2") bytes, $(tail -n 1 "$T/ob2")"
+# 15 (group 2) a failing example names its file; `m.get(k, 0)` is one error; past 5 errors the summary says how many were shown
+printf '>> (1) == 3\nrule inc(x Int) Int\n    x + 1\nend\n' >"$T/lab.hua"; "$ROOT/hua.sh" test "$T/lab.hua" >"$T/lab.txt" 2>&1
+grep -q '^FAIL lab.hua: ' "$T/lab.txt" || bad "a failing example does not name its file: $(grep FAIL "$T/lab.txt" | head -n 1)"
+"$ROOT/hua.sh" check compiler/tests/py_hints/map_get_default.hua >"$T/mg.txt" 2>&1; [ "$(tail -n 1 "$T/mg.txt")" = "1 error(s)" ] || bad "m.get(k, 0) is not one error: $(tr '\n' '|' <"$T/mg.txt" | head -c 300)"
+"$ROOT/hua.sh" check compiler/tests/py_hints/errors_capped.hua >"$T/ec.txt" 2>&1; [ "$(grep -c 'unknown name' "$T/ec.txt")" -eq 5 ] && grep -q '^7 error(s), 5 shown$' "$T/ec.txt" || bad "errors not capped at 5: $(tr '\n' '|' <"$T/ec.txt" | head -c 300)"
 [ $fail -eq 0 ] && echo "dev_tools: ok ($n files formatted)"
 exit $fail

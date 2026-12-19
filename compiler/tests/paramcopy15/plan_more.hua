@@ -1,0 +1,32 @@
+// Group 15c: a by-value parameter changed in place in a rule that returns a value, and never read after the change: each warns once.
+data Box
+    n Int
+end
+
+>> total([1, 2], 3) == 3
+rule total(xs [Int], x Int) Int
+    n = xs.len + 1
+    xs.add(x)
+    n
+end
+
+>> drop_last([1, 2]) == 2
+rule drop_last(xs [Int]) Int
+    k = xs.len
+    xs.pop()
+    k
+end
+
+>> forget({"a": 1}, "a") == true
+rule forget(seen {Text: Int}, k Text) Bool
+    had = k in seen
+    seen.remove(k)
+    had
+end
+
+>> bump(Box(1)) == 2
+rule bump(b Box) Int
+    v = b.n + 1
+    b.n = v
+    v
+end

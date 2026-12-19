@@ -1,0 +1,11 @@
+// Group 8 item 4.8: overflow inside a tail-call loop is still fault R801.
+rule grow(n Int, acc Int) Int
+    if n == 0
+        return acc
+    end
+    grow(n - 1, acc + 4611686018427387904)
+end
+
+rule main(sys)
+    sys.print(grow(5, 0))
+end

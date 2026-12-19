@@ -1,0 +1,6 @@
+// Group 17: an in-place call on `xs.sorted` (a new list) is a check error
+rule main(sys)
+    xs = [3, 1, 2]
+    xs.sorted.add(4)
+    sys.print(Text(xs))
+end

@@ -1,0 +1,11 @@
+rule read() Int fails Text
+    Fail("lost")
+end
+
+rule price() Int
+    1 + read()
+end
+
+rule main(sys)
+    sys.print(price())
+end

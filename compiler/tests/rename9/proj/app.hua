@@ -1,0 +1,12 @@
+use models
+use pricing
+use report
+
+>> run_total() == 11
+rule run_total() Int
+    report.total([models.Item("a", 3, 1), pricing.make("b")]) + pricing.part_cost(models.Part("p", 4))
+end
+
+rule main(sys)
+    sys.out.print(run_total())
+end

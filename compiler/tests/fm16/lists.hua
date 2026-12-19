@@ -1,0 +1,116 @@
+// Group 16 (Dec 2026): every claim of the `lists` topic of docs/FM.md, run (`hua test`; fm16/run.sh also runs main).
+data P
+    name Text
+    age Int
+end
+
+>> literal_index() == 3
+rule literal_index() Int
+    xs = [3, 1, 2]
+    xs[0]
+end
+
+>> slice_end_excluded() == [1, 2]
+rule slice_end_excluded() [Int]
+    xs = [3, 1, 2, 7]
+    xs[1..3]
+end
+
+>> slice_open() == [2, 7]
+rule slice_open() [Int]
+    xs = [3, 1, 2, 7]
+    xs[2..]
+end
+
+>> len_empty() == "0 true 2 false"
+rule len_empty() Text
+    e = [Int]()
+    xs = [4, 5]
+    f"{e.len} {e.is_empty} {xs.len} {xs.is_empty}"
+end
+
+>> in_place() == "[3, 1, 2, 5] 3 [1, 2, 5] 5 [1, 2] -1"
+rule in_place() Text
+    xs = [3, 1, 2]
+    xs.add(5)
+    a = Text(xs)
+    r = xs.remove_at(0)
+    b = Text(xs)
+    p = xs.pop().or(0)
+    e = [Int]()
+    q = e.pop().or(-1)
+    f"{a} {r} {b} {p} {xs} {q}"
+end
+
+>> field_item_in_place() == "[1, 2] [[1, 5], [2]]"
+rule field_item_in_place() Text
+    b = Box([1])
+    b.items.add(2)
+    ys = [[1], [2]]
+    ys[0].add(5)
+    f"{b.items} {ys}"
+end
+
+data Box
+    items [Int]
+end
+
+>> first_last() == "4 6 -1"
+rule first_last() Text
+    xs = [4, 5, 6]
+    e = [Int]()
+    f"{xs.first.or(0)} {xs.last.or(0)} {e.first.or(-1)}"
+end
+
+>> loops() == 21
+rule loops() Int
+    xs = [1, 2, 3]
+    t = 0
+    each x from xs
+        t += x
+    end
+    each i from 0..xs.len
+        t += xs[i] * 2
+    end
+    t + 3
+end
+
+>> chain_sort() == ["c", "a", "b"]
+rule chain_sort() [Text]
+    ps = [P("b", 2), P("a", 2), P("c", 1)]
+    ps.sorted(.name).sorted(.age).map(nm)
+end
+
+rule nm(p P) Text
+    p.name
+end
+
+>> new_lists() == "[3, 2, 1] [1, 2, 3] [3, 2, 1] [2, 3, 1]"
+rule new_lists() Text
+    xs = [2, 3, 1]
+    f"{xs.sorted.reversed} {xs.sorted} {xs.sorted(desc)} {xs}"
+end
+
+>> search() == "true true false 1 -1"
+rule search() Text
+    xs = [5, 6, 7]
+    f"{6 in xs} {xs.contains(7)} {xs.contains(9)} {xs.index_of(6).or(-1)} {xs.index_of(9).or(-1)}"
+end
+
+rule bump(xs [Int]) [Int]
+    xs.add(9)
+    xs
+end
+
+>> copies() == "[1, 2] [1, 2, 3] [1, 2] [1, 2, 9]"
+rule copies() Text
+    a = [1, 2]
+    b = a
+    b.add(3)
+    c = bump(a)
+    f"{a} {b} {a} {c}"
+end
+
+rule main(sys)
+    sys.print("ok")
+end

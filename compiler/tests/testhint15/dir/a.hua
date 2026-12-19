@@ -1,0 +1,5 @@
+// Group 15c: fails on purpose (folder test: the hint names the first failing file, once)
+>> inc(1) == 3
+rule inc(n Int) Int
+    n + 1
+end

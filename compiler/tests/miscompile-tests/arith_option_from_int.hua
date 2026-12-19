@@ -1,0 +1,4 @@
+rule main(sys)
+    v = Int("99")
+    sys.print(2 * v)
+end

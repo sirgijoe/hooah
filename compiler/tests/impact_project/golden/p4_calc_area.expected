@@ -1,3 +1,4 @@
 IMPACT calc.area: 2 sites, 2 files, 0 test rules
 DEF calc.hua:1 rule area(n Int) Int
 REF main.hua:5 call in rule run
+// used by 1 rule: main.run

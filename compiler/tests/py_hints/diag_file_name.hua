@@ -1,0 +1,4 @@
+// group 2: an error in the entry file names the file, not `entry`
+rule f() Int
+    "a"
+end

@@ -1,0 +1,58 @@
+// group 7 (D1): several patterns in one `when` arm, separated by commas
+choice Shape
+    Dot
+    Line
+    Box(w Int)
+end
+
+>> (1) == "small"
+>> (2) == "small"
+>> (4) == "mid"
+>> (9) == "big"
+rule size(n Int) Text
+    when n
+        1, 2 => "small"
+        3, 4, 5 => "mid"
+        _ => "big"
+    end
+end
+
+>> ("y") == true
+>> ("yes") == true
+>> ("no") == false
+rule yes(s Text) Bool
+    when s
+        "y", "yes" => true
+        _ => false
+    end
+end
+
+>> (Dot) == 0
+>> (Line) == 0
+>> (Box(3)) == 3
+rule width(s Shape) Int
+    when s
+        Dot, Line => 0
+        Box(w) => w
+    end
+end
+
+>> (true) == 1
+>> (false) == 1
+rule both(b Bool) Int
+    when b
+        true, false => 1
+    end
+end
+
+>> (2) == 20
+>> (7) == -1
+rule block(n Int) Int
+    r = 0
+    when n
+        1, 2 =>
+            r = n * 10
+        _ => r = -1
+    end
+    r
+end

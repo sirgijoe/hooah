@@ -1,0 +1,107 @@
+// Group 13 receiver matrix, positive half: the legitimate receiver/operation pairs still type-check and run.
+use time
+
+rule is_one(n Int) Bool
+    n == 1
+end
+
+rule dbl(n Int) Int
+    n * 2
+end
+
+>> () == 3
+rule pop_or() Int
+    xs = [1, 2, 3]
+    xs.pop().or(0)
+end
+
+>> () == 7
+rule map_get_or() Int
+    m = {"a": 7}
+    m.get("a").or(0) + m.get("b").or(0)
+end
+
+>> () == 4
+rule handled_then_add() Int
+    groups = {Text: [Int]}()
+    groups["a"] = [1]
+    g = groups.get("a").or([Int]())
+    g.add(3)
+    groups["a"] = g
+    total = 0
+    each x from groups["a"]
+        total += x
+    end
+    total
+end
+
+>> () == "4 a,b [\"a\", \"b\"]"
+rule text_ops() Text
+    s = " ab "
+    t = s.trim
+    f"{s.len} {t.chars.join(",")} {Text(t.chars)}"
+end
+
+>> () == "x, y|2|ab|ba|9"
+rule list_ops() Text
+    ts = ["x", "y"]
+    xs = [1, 1, 2, 4]
+    f"{ts.join(", ")}|{xs.count(1)}|{"ba".chars.sorted.join("")}|{"ab".reversed}|{xs.map(dbl).keep(is_one).len + xs.sum + xs.first.or(0)}"
+end
+
+>> () == 9
+rule clock_ok() Int
+    c = time.fake_clock(9)
+    c.now_ms
+end
+
+rule need(o Int?) Int fails Text
+    v = o.ok_or("none")?
+    Pass(v)
+end
+
+>> (Hold(2)) == Pass(2)
+>> (Absent) == Fail("none")
+rule opt_ok_or(o Int?) Int fails Text
+    need(o)
+end
+
+rule read_n(t Text) Int fails Text
+    n = Int(t).ok_or("bad")?
+    Pass(n)
+end
+
+>> ("5") == Pass(5)
+>> ("x") == Fail("wrapped")
+rule result_or_err(t Text) Int fails Text
+    v = read_n(t).or_err("wrapped")?
+    Pass(v)
+end
+
+>> () == "true false true 0"
+rule predicates() Text
+    o = [1].get(5)
+    r = read_n("4")
+    f"{o.is_absent} {o.is_hold} {r.is_pass} {read_n("q").or(0)}"
+end
+
+>> () == 2
+rule set_sorted() Int
+    s = {"b", "a"}
+    s.sorted.len
+end
+
+>> () == "h"
+rule when_opt() Text
+    o = ["h"].first
+    when o
+        Hold(v) => v
+        Absent => ""
+    end
+end
+
+rule main(sys)
+    sys.print(text_ops())
+    sys.print(sys.env("NO_SUCH_VAR_13").or("none").len)
+    sys.print(sys.clock.now_ms > 0)
+end

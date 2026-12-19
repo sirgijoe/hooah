@@ -1,0 +1,13 @@
+// group 15a fixture: `discount` is wrong (it takes pct tenths, not percent); `base` is right
+>> (100, 10) == 90
+>> (50, 0) == 50
+>> (80, 25) == 60
+rule discount(price Int, pct Int) Int
+    price - price * pct div 10
+end
+
+>> (100) == 100
+>> (7) == 7
+rule base(p Int) Int
+    p
+end

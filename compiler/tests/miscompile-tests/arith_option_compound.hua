@@ -1,0 +1,5 @@
+rule main(sys)
+    x = 1
+    x += Hold(2)
+    sys.print(x)
+end

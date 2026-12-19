@@ -1,0 +1,19 @@
+// group 15c fixture: `has` and `last` are right; they fail through `texts.items`, whose own examples all pass
+use texts
+
+>> has("tea, milk", "milk") == true
+>> has("tea,milk", "milk") == true
+rule has(s Text, want Text) Bool
+    want in texts.items(s)
+end
+
+>> last("tea, milk") == "milk"
+>> last("tea, jam, milk") == "milk"
+rule last(s Text) Text
+    xs = texts.items(s)
+    xs[xs.len - 1]
+end
+
+rule main(sys)
+    sys.print(last("a,b"))
+end

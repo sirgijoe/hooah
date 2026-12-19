@@ -1,0 +1,97 @@
+// group 15a fixture: eight independent rules, each with one failing example (output bound and --rule)
+>> (1) == 101
+>> (0) == 0
+rule step1(n Int) Int
+    // third comment line: the byte bound (about 3,000) is reached before the five-rule limit
+    // second comment line, also there only to make the source block of each rule longer than the others in this file
+    // a long comment line to make the source block bigger: the rule should add one hundred but adds 1 instead
+    if n == 0
+        return 0
+    end
+    n + 1
+end
+
+>> (2) == 102
+>> (0) == 0
+rule step2(n Int) Int
+    // third comment line: the byte bound (about 3,000) is reached before the five-rule limit
+    // second comment line, also there only to make the source block of each rule longer than the others in this file
+    // a long comment line to make the source block bigger: the rule should add one hundred but adds 2 instead
+    if n == 0
+        return 0
+    end
+    n + 2
+end
+
+>> (3) == 103
+>> (0) == 0
+rule step3(n Int) Int
+    // third comment line: the byte bound (about 3,000) is reached before the five-rule limit
+    // second comment line, also there only to make the source block of each rule longer than the others in this file
+    // a long comment line to make the source block bigger: the rule should add one hundred but adds 3 instead
+    if n == 0
+        return 0
+    end
+    n + 3
+end
+
+>> (4) == 104
+>> (0) == 0
+rule step4(n Int) Int
+    // third comment line: the byte bound (about 3,000) is reached before the five-rule limit
+    // second comment line, also there only to make the source block of each rule longer than the others in this file
+    // a long comment line to make the source block bigger: the rule should add one hundred but adds 4 instead
+    if n == 0
+        return 0
+    end
+    n + 4
+end
+
+>> (5) == 105
+>> (0) == 0
+rule step5(n Int) Int
+    // third comment line: the byte bound (about 3,000) is reached before the five-rule limit
+    // second comment line, also there only to make the source block of each rule longer than the others in this file
+    // a long comment line to make the source block bigger: the rule should add one hundred but adds 5 instead
+    if n == 0
+        return 0
+    end
+    n + 5
+end
+
+>> (6) == 106
+>> (0) == 0
+rule step6(n Int) Int
+    // third comment line: the byte bound (about 3,000) is reached before the five-rule limit
+    // second comment line, also there only to make the source block of each rule longer than the others in this file
+    // a long comment line to make the source block bigger: the rule should add one hundred but adds 6 instead
+    if n == 0
+        return 0
+    end
+    n + 6
+end
+
+>> (7) == 107
+>> (0) == 0
+rule step7(n Int) Int
+    // third comment line: the byte bound (about 3,000) is reached before the five-rule limit
+    // second comment line, also there only to make the source block of each rule longer than the others in this file
+    // a long comment line to make the source block bigger: the rule should add one hundred but adds 7 instead
+    if n == 0
+        return 0
+    end
+    n + 7
+end
+
+>> (8) == 108
+>> (0) == 0
+rule step8(n Int) Int
+    // third comment line: the byte bound (about 3,000) is reached before the five-rule limit
+    // second comment line, also there only to make the source block of each rule longer than the others in this file
+    // a long comment line to make the source block bigger: the rule should add one hundred but adds 8 instead
+    if n == 0
+        return 0
+    end
+    n + 8
+end
+

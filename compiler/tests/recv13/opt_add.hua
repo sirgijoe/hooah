@@ -1,0 +1,8 @@
+// Group 13: `.add` on a `[Int]?` (a map lookup) changed nothing; now an error naming the type and the fix.
+rule main(sys)
+    groups = {Text: [Int]}()
+    groups["a"] = [1]
+    g = groups.get("a")
+    g.add(3)
+    sys.print(groups)
+end

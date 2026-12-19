@@ -1,0 +1,4 @@
+// group 2: `m.get(k, 0)` gives one error that shows `.get(k).or(default)`
+rule fee(m {Text: Int}, k Text) Int
+    m.get(k, 0)
+end

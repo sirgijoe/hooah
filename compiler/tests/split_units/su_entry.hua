@@ -1,0 +1,16 @@
+// split C units: the entry calls rules of both helpers, passes one as a rule name, and reads a long constant of another module
+use su_util
+use su_shapes
+
+rule label(n Int) Text
+    f"{su_util.GREETING} {su_util.double(n)}"
+end
+
+rule doubled(xs [Int]) [Int]
+    xs.map(su_util.double)
+end
+
+>> label(4) == "hi 8"
+>> doubled([1, 2]) == [2, 4]
+>> su_util.BIG.len == 2100
+>> su_shapes.too_big(su_shapes.Box(7, 7)) == true

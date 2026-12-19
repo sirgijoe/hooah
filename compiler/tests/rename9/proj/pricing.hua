@@ -1,0 +1,30 @@
+use models
+
+// the cost of an Item plus the cost of a Part
+rule with_part(it models.Item, p models.Part) Int
+    it.cost + p.cost
+end
+
+rule part_cost(p models.Part) Int
+    p.cost
+end
+
+>> by_cost([models.Item("b", 5, 1), models.Item("a", 2, 1)])[0].name == "a"
+rule by_cost(xs [models.Item]) [models.Item]
+    xs.sorted(.cost)
+end
+
+rule make(n Text) models.Item
+    models.Item(name: n, cost: 4, qty: 1)
+end
+
+rule label(it models.Item) Text
+    f"{it.name} cost {it.cost}"
+end
+
+rule is_tool(it models.Item) Bool
+    when models.kind_of(it)
+        models.Tool => true
+        models.Food => false
+    end
+end

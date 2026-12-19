@@ -4,3 +4,4 @@ REF store.hua:15 call in rule label
 REF report.hua:10 call in rule sum_all
 REF tests/store_checks.hua:3 test in rule one_item
 REF tests/store_checks.hua:5 test in rule one_item
+// used by 2 rules: label, report.sum_all

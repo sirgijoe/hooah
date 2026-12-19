@@ -11,7 +11,7 @@
    for gcc and clang; MSVC needs /fp:precise (its default). The pragma is here, not in the generated C, so that C stays unchanged. */
 #if defined(__clang__)
 #pragma clang fp contract(off)
-#elif !defined(__GNUC__)
+#elif !defined(__GNUC__) && !defined(_MSC_VER)
 #pragma STDC FP_CONTRACT OFF
 #endif
 
@@ -219,6 +219,10 @@ bool hua_eq(HuaVal a, HuaVal b);
 HuaVal hua_to_text(HuaVal v);
 void hua_fault(const char* code, const char* msg);
 extern jmp_buf* hua_fuzz_jmp;
+extern jmp_buf* hua_test_jmp;
+void hua_test_begin(jmp_buf* jb);
+void hua_test_end(void);
+void hua_test_faulted(const char* label);
 void hua_fuzz_begin(void);
 void hua_fuzz_step(void);
 void hua_fuzz_call(void);
@@ -233,13 +237,27 @@ extern int64_t hua_depth;
 extern const char* hua_rule_stack[HUA_MAX_DEPTH];
 extern char* hua_stack_floor;
 void hua_depth_fault(void);
+#define HUA_MAX_TAIL 100000000
+void hua_tail_fault(void);
+#ifdef HUA_OBSERVE
+void hua_observe_enter(const char *name);
+void hua_observe_leave(void);
+#endif
 static inline void hua_depth_enter(const char* name) {
     char sp;
     if (hua_fuzz_jmp) hua_fuzz_call();
     if (hua_depth >= HUA_MAX_DEPTH || (hua_stack_floor && &sp < hua_stack_floor)) hua_depth_fault();
     hua_rule_stack[hua_depth++] = name;
+#ifdef HUA_OBSERVE
+    hua_observe_enter(name);
+#endif
 }
-static inline void hua_depth_leave(void) { hua_depth--; }
+static inline void hua_depth_leave(void) {
+#ifdef HUA_OBSERVE
+    hua_observe_leave();
+#endif
+    hua_depth--;
+}
 /* faults exactly when hua_depth_enter would, pushes nothing (the wrapper of a typed entry) */
 static inline void hua_depth_probe(void) {
     char sp;
@@ -271,6 +289,13 @@ static inline double huaT_f(HuaVal v) {
     hua_tag_fault("Float", v);   /* strict audit: an Int tag in a Float slot is a boxed-code site to fix */
 #endif
     return hua_as_float(v);   /* accepts an Int tag, else the R813 text of today */
+}
+/* Group 8: the item of a list of Int, Float or Bool read in place (no clone, no temporary). Anything unusual (not a list, index out
+   of range) takes the boxed path, so the fault code and text are the same as before (R803 / R813). */
+static inline HuaVal huaT_list_elem(HuaVal l, int64_t i) {
+    if (l.tag == HUA_LIST && l.as.l && i >= 0 && i < l.as.l->len) return l.as.l->items[i];
+    HuaVal ix = {0}; ix.tag = HUA_INT; ix.as.i = i;
+    return hua_index_get(l, ix);
 }
 /* checked Int arithmetic: signed overflow is never executed */
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(HUA_NO_BUILTIN_OVF)

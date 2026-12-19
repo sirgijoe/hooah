@@ -1,0 +1,8 @@
+// Group 13: `.now_ms` on any value read the real clock, also in a pure rule; now only a clock has it.
+rule stamp() Int
+    "".now_ms
+end
+
+rule main(sys)
+    sys.print(stamp())
+end

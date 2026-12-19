@@ -56,6 +56,7 @@ data ArmNode
     pat_binds [Text]
     body [Int]
     line Int
+    pat_hi Text
 end
 
 choice ExprKind

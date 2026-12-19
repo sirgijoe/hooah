@@ -1,0 +1,22 @@
+// group 15a fixture: `total` is right but fails through `pricing.discount`
+use pricing
+
+>> total([100, 50], 10) == 135
+>> total([], 10) == 0
+>> total([200], 50) == 100
+rule total(xs [Int], pct Int) Int
+    sum = 0
+    each x from xs
+        sum += pricing.discount(pricing.base(x), pct)
+    end
+    sum
+end
+
+>> label(3) == "3 items"
+rule label(n Int) Text
+    f"{n} items"
+end
+
+rule main(sys)
+    sys.print(total([100], 10))
+end

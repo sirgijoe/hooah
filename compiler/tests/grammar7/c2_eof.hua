@@ -1,0 +1,3 @@
+// group 7 (C2): the end of the file is named in words
+rule f(x Int) Int
+    y = 1 +

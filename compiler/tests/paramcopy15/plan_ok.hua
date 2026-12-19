@@ -1,0 +1,72 @@
+// Group 15c: value rules that change a by-value parameter and DO read it afterwards (returned, passed on, indexed, iterated,
+// read again in the same loop), change only a local, or use a capability parameter: `hua check` stays silent.
+>> grow([1]) == [1, 1]
+rule grow(xs [Int]) [Int]
+    xs.add(1)
+    xs
+end
+
+>> size({"a": 1}) == 1
+rule size(m {Text: Int}) Int
+    m.len
+end
+
+>> left({"a": 1, "b": 2}) == 1
+rule left(m {Text: Int}) Int
+    m.remove("a")
+    size(m)
+end
+
+>> head_after([5]) == 5
+rule head_after(xs [Int]) Int
+    xs.add(7)
+    xs[0]
+end
+
+>> sum_after([1, 2]) == 6
+rule sum_after(xs [Int]) Int
+    xs.add(3)
+    t = 0
+    each x from xs
+        t += x
+    end
+    t
+end
+
+>> new_count([1, 2, 1], {Int}()) == 2
+rule new_count(xs [Int], seen {Int}) Int
+    n = 0
+    each x from xs
+        if not (x in seen)
+            n += 1
+            seen.add(x)
+        end
+    end
+    n
+end
+
+>> drain([1, 2, 3]) == 3
+rule drain(xs [Int]) Int
+    n = 0
+    while xs.len > 0
+        xs.pop()
+        n += 1
+    end
+    n
+end
+
+>> local_only(2) == 3
+rule local_only(k Int) Int
+    ys = [1, k]
+    ys.add(0)
+    ys.len
+end
+
+rule log(out io.Out, xs [Int]) Int
+    out.print(f"{xs.len}")
+    xs.len
+end
+
+rule main(sys)
+    sys.print(log(sys.out, [1]))
+end

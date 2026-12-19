@@ -1,0 +1,8 @@
+// Group 8: an index past the end is still fault R803 on the direct read path.
+rule at(xs [Int], i Int) Int
+    xs[i] + 1
+end
+
+rule main(sys)
+    sys.print(at([1, 2], 2))
+end

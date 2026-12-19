@@ -1,0 +1,13 @@
+// Group 8 item 4.3: one million appends of "ab" must finish in linear time (was quadratic: about 35 s).
+rule build(n Int) Text
+    s = ""
+    each i from 0..n
+        s = s + "ab"
+    end
+    s
+end
+
+rule main(sys)
+    s = build(1000000)
+    sys.print(s.len)
+end

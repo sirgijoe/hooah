@@ -1,0 +1,5 @@
+// Group 15c: fails on purpose (folder test)
+>> dec(1) == 1
+rule dec(n Int) Int
+    n - 1
+end

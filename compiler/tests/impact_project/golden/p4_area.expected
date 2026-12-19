@@ -2,3 +2,4 @@ IMPACT area: 3 sites, 2 files, 0 test rules
 DEF shapes.hua:13 rule area(b Box) Int
 REF shapes.hua:31 call in rule real_use
 REF main.hua:5 call in rule run
+// used by 2 rules: real_use, main.run

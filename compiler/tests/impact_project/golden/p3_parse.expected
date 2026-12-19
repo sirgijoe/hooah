@@ -2,3 +2,4 @@ IMPACT parse: 3 sites, 3 files, 1 test rules
 DEF lib.hua:10 rule parse(t Text, depth Int) Int fails Error
 REF main.hua:5 call in rule run
 REF tests/hostile.hua:4 test in rule deep_arrays
+// used by 1 rule: main.run

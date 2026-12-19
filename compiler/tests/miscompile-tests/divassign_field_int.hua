@@ -1,0 +1,9 @@
+data Box
+    n Int
+end
+
+rule main(sys)
+    b = Box(3)
+    b.n /= 2
+    sys.print(b.n div 1)
+end

@@ -1,0 +1,12 @@
+// Group 14: more pure values on their own line, each dropped: a built-in method, two Text properties, an operator, a string literal.
+rule main(sys)
+    xs = [1, 2, 3]
+    s = " Hi "
+    n = 1
+    xs.concat([4])
+    s.trim
+    s.upper
+    n + 1
+    "a note on its own line"
+    sys.print(f"{xs} {s} {n}")
+end

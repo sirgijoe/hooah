@@ -1,0 +1,5 @@
+rule main(sys)
+    m = {"x": 3}
+    m["x"] /= 2
+    sys.print(m["x"] div 1)
+end

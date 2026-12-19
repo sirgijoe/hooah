@@ -1,0 +1,7 @@
+rule share(total Int, count Int) Int
+    return total // count
+end
+
+rule main(sys)
+    sys.print(share(8, 2))
+end

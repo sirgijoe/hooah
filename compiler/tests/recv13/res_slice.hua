@@ -1,0 +1,5 @@
+// Group 13: slicing a `Text fails fs.Error` read the Result as Text and crashed; now an error.
+rule main(sys)
+    t = sys.files.read("notes.txt")[0..5]
+    sys.print(t)
+end

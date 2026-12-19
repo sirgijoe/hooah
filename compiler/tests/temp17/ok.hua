@@ -1,0 +1,43 @@
+// Group 17: in-place calls on NAMED lists, maps and sets stay legal: a variable, a record field, an item, a map value,
+// and the popped value of a named list used as a value (`x = p.pop()`).
+data Bag
+    tags [Text]
+    seen {Text}
+    counts {Text: Int}
+end
+
+>> pop_last([1, 2, 3]) == 3
+rule pop_last(xs [Int]) Int
+    p = xs
+    x = p.pop().or(0)
+    x
+end
+
+>> fill() == "a,b|2|1|[[1, 9]]|{\"k\": [5]}"
+rule fill() Text
+    b = Bag(tags: ["a"], seen: {Text}(), counts: {"x": 1})
+    b.tags.add("b")
+    b.seen.add("s")
+    b.seen.add("t")
+    b.counts.remove("y")
+    bags = [b]
+    bags[0].tags.pop()
+    grid = [[1]]
+    grid[0].add(9)
+    m = {"k": [5, 6]}
+    m["k"].remove_at(1)
+    r = sorted_copy([3, 1])
+    r.add(0)
+    tj = b.tags.join(",")
+    f"{tj}|{b.seen.len}|{bags[0].tags.len}|{Text(grid)}|{Text(m)}"
+end
+
+rule sorted_copy(xs [Int]) [Int]
+    ys = xs.sorted
+    ys
+end
+
+rule main(sys)
+    sys.print(fill())
+    sys.print(Text(pop_last([4, 5])))
+end

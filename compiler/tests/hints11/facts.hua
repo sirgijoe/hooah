@@ -1,0 +1,40 @@
+rule risky(n Int) Int fails Text
+    if n < 0
+        return Fail("neg")
+    end
+    Pass(n)
+end
+
+rule msg(n Int) Text
+    r = risky(n)
+    when r
+        Pass(v) => return f"ok {v}"
+        Fail(e) => return f"bad {e}"
+    end
+end
+
+rule copy_check() Int
+    a = [1, 2]
+    b = a
+    b.add(3)
+    a.len
+end
+
+rule ws(s Text) Int
+    s.words.len
+end
+
+rule bar(n Int) Text
+    "".pad_start(n, "#")
+end
+
+rule main(sys)
+    sys.print(msg(-1))
+end
+
+>> msg(-1) == "bad neg"
+>> msg(2) == "ok 2"
+>> copy_check() == 2
+>> ws("a  b\tc") == 3
+>> bar(3) == "###"
+>> risky(-1).or_err("x").is_pass == false

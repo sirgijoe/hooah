@@ -1,0 +1,7 @@
+// split C units: `hua run` builds a program with a main from cached units
+use su_util
+use su_shapes
+
+rule main(sys)
+    sys.print(f"{su_util.GREETING} {su_util.twice(5)} {su_shapes.area(su_shapes.Box(3, 4))}")
+end

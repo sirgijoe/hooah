@@ -1,0 +1,54 @@
+// Group 14: legitimate code the silent-no-op warnings must leave alone: calls to user rules and capabilities, mutators,
+// a mutated parameter that is returned or read again, a value rule's last expression, and text braces that name no local.
+rule dbl(n Int) Int
+    n * 2
+end
+
+rule note(out io.Out, msg Text)
+    out.print(msg)
+end
+
+>> grow([1]) == [1, 1]
+rule grow(xs [Int]) [Int]
+    xs.add(1)
+    xs
+end
+
+rule show(out io.Out, xs [Int])
+    xs.add(0)
+    out.print(f"{xs}")
+end
+
+>> sorted_copy([2, 1]) == [1, 2]
+rule sorted_copy(xs [Int]) [Int]
+    xs.sorted
+end
+
+>> pick([4, 5], true) == 9
+rule pick(xs [Int], big Bool) Int
+    if big
+        xs[0] + xs[1]
+    else
+        xs[0]
+    end
+end
+
+>> fill_name("Ann") == "Hi Ann"
+rule fill_name(who Text) Text
+    "Hi {who}".replace("{who}", who)
+end
+
+rule main(sys)
+    xs = [3, 1]
+    xs.add(2)
+    last = xs.pop()
+    m = {"a": 1, "b": 2}
+    m.remove("a")
+    dbl(2)
+    note(sys.out, "hi")
+    show(sys.out, xs)
+    sys.print(f"{xs} {m.len} {last}")
+    sys.print("{}")
+    sys.print("{\"k\": 1}")
+    sys.print("{other} {n}")
+end

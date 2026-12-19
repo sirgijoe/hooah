@@ -1,0 +1,8 @@
+// a multi-line `when` arm needs `=>` after its pattern
+rule k(x Int) Text
+    when x
+        1
+            return "a"
+        _ => "b"
+    end
+end

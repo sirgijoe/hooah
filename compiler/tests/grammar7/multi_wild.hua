@@ -1,0 +1,6 @@
+// group 7 (D1): `_` stands alone
+rule f(n Int) Int
+    when n
+        1, _ => 0
+    end
+end

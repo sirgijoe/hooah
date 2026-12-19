@@ -1,0 +1,7 @@
+rule price(n Int) Int
+    return n // 2
+end
+
+rule main(sys)
+    sys.print(price(8))
+end

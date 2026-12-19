@@ -1,0 +1,3 @@
+rule main(sys)
+    if true sys.print(1) end
+end

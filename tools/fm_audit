@@ -13,6 +13,11 @@ if [ -f "$fmfile" ]; then
     /^<!-- chunk: / { flush(); name = $3; has = 0; next }
     /^<!-- brief: / { has = 1 }
     END { flush(); exit miss > 0 }' "$fmfile" || bad=$((bad + 1))
+  # group 16: every chunk has one `<!-- desc: name text -->` line, text 1..50 characters: what `hua fm --list` prints after its size
+  awk -v f="$fmfile" '
+    /^<!-- desc: / { d = $0; sub(/^<!-- desc: [^ ]+ ?/, "", d); sub(/ ?-->$/, "", d); nd[$3]++; ld[$3] = length(d); next }
+    /^<!-- chunk: / { ch[++n] = $3 }
+    END { for (i = 1; i <= n; i++) { c = ch[i]; if (nd[c] != 1 || ld[c] < 1 || ld[c] > 50) { print "FAIL " f ": chunk " c " needs one desc line of 1..50 characters"; miss++ } }; exit miss > 0 }' "$fmfile" || bad=$((bad + 1))
 fi
 for md in ${FM_AUDIT_FILES:-docs/FM.md plugins/*/FM-*.md}; do
   [ -f "$md" ] || continue

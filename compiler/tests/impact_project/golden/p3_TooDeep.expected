@@ -4,3 +4,4 @@ REF lib.hua:12 construct in rule parse
 REF lib.hua:23 match in rule message
 REF tests/hostile.hua:8 test in rule message_text
 REF tests/hostile.hua:10 test in rule message_text
+// used by 2 rules: parse, message

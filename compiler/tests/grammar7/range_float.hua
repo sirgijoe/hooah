@@ -1,0 +1,7 @@
+// group 7 (D2): a range arm takes Int literals
+rule f(x Float) Int
+    when x
+        1.0..2.0 => 1
+        _ => 0
+    end
+end

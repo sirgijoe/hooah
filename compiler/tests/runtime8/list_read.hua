@@ -1,0 +1,42 @@
+// Group 8: Int/Float/Bool list reads in typed rules read the item directly; results and faults are unchanged.
+>> ([1, 2, 3]) == 6
+rule idx_sum(xs [Int]) Int
+    s = 0
+    i = 0
+    while i < xs.len
+        s = s + xs[i]
+        i = i + 1
+    end
+    s
+end
+
+>> ([1.5, 2.5]) == 4.0
+rule fsum(xs [Float]) Float
+    s = 0.0
+    each x from xs
+        s = s + x
+    end
+    s
+end
+
+>> ([true, false, true]) == 2
+rule bcount(xs [Bool]) Int
+    n = 0
+    i = 0
+    while i < xs.len
+        if xs[i]
+            n = n + 1
+        end
+        i = i + 1
+    end
+    n
+end
+
+>> ([5, 6], 1) == 6
+rule at(xs [Int], i Int) Int
+    xs[i]
+end
+
+rule main(sys)
+    sys.print(idx_sum([1, 2, 3]))
+end

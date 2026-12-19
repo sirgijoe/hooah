@@ -1,0 +1,18 @@
+choice Color
+    Red
+    Green
+    Blue
+end
+
+rule label(c Color) Text
+    s = ""
+    when c
+        Red => s = "r"
+        Green => s = "g"
+    end
+    s
+end
+
+rule main(sys)
+    sys.print(label(Blue))
+end

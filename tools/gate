@@ -11,10 +11,13 @@ step "runtime fault probes"    sh compiler/tests/rv_faults/run.sh
 step "http (local server, no curl)" sh compiler/tests/http_real/run.sh
 step "https, no curl (throwaway CA, strace)" sh compiler/tests/http_tls/run.sh
 step "sockets, files, signals, pipes" sh compiler/tests/net_real/run.sh
+step "patch keeps file mode"  sh compiler/tests/patch_perms/run.sh
 step "hua pin"                 sh compiler/tests/pin_empty_files/run.sh
 step "fmt, outline, fm, fm_audit, ship_plugins" sh compiler/tests/dev_tools/run.sh
+step "split C units (test/run cache)" sh compiler/tests/split_units/run.sh
 step "fm loader (chunks)"       sh compiler/tests/fm_loader/run.sh
 step "impact and context over the project" sh compiler/tests/impact_project/run.sh
+step "impact used-by, patch --line and users, test <folder>" sh compiler/tests/agent_cmds/run.sh
 step "compiler selection"      sh compiler/tests/toolchain_select/run.sh
 step "native plugin route"       sh compiler/tests/native_plugin/run.sh
 step "sqlite plugin"             sh compiler/tests/sqlite_plugin/run.sh

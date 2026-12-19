@@ -1,0 +1,17 @@
+// group 7 (D5): `_` between digits in a number literal is ignored
+BIG = 1_000_000
+
+>> () == 1000000
+rule big() Int
+    BIG
+end
+
+>> () == 1234.5
+rule half() Float
+    1_234.5
+end
+
+>> (10_000) == 10001
+rule next(n Int) Int
+    n + 1
+end

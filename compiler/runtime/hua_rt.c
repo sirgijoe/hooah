@@ -65,6 +65,9 @@ static int hua_isxdigit_a(int c) { return hua_isdigit_a(c) || (c >= 'a' && c <= 
 static int hua_tolower_a(int c) { return (c >= 'A' && c <= 'Z') ? c + 32 : c; }
 static int hua_toupper_a(int c) { return (c >= 'a' && c <= 'z') ? c - 32 : c; }
 
+#ifdef HUA_OBSERVE
+#include "hua_observe.h"
+#endif
 static int64_t g_live_allocs = 0;
 static int64_t g_immortal_allocs = 0;
 static int64_t g_fuzz_steps = 0;
@@ -76,6 +79,9 @@ static size_t g_temp_len = 0;
 static size_t g_temp_cap = 0;
 
 static void* xmalloc(size_t n) {
+#ifdef HUA_OBSERVE
+    obs_allocations++;
+#endif
     if (hua_fuzz_jmp) {
         g_fuzz_alloc_ops++;
         if (n > (16u * 1024u * 1024u) || g_fuzz_alloc_bytes + n > (16u * 1024u * 1024u) || g_fuzz_alloc_ops > 100000) {
@@ -93,6 +99,9 @@ static void* xmalloc(size_t n) {
 }
 
 static void* xrealloc(void* p, size_t n) {
+#ifdef HUA_OBSERVE
+    obs_allocations++;
+#endif
     if (hua_fuzz_jmp) {
         g_fuzz_alloc_ops++;
         if (n > (16u * 1024u * 1024u) || g_fuzz_alloc_bytes + n > (16u * 1024u * 1024u) || g_fuzz_alloc_ops > 100000) {
@@ -180,11 +189,24 @@ int64_t hua_depth = 0;
 const char* hua_rule_stack[HUA_MAX_DEPTH];
 char* hua_stack_floor = NULL;
 
+static void depth_trace_exit(void);
 void hua_depth_fault(void) {
-    int64_t n = hua_depth;
-    if (n > HUA_MAX_DEPTH) n = HUA_MAX_DEPTH;
     hua_stack_floor = NULL;   /* the trace below needs a little stack */
     fprintf(stderr, "fault[R815]: recursion too deep (more than %d nested rule calls, or the stack is full)\n", HUA_MAX_DEPTH);
+    depth_trace_exit();
+}
+
+/* Group 8 (4.8): a rule that ends by calling itself runs as a loop; one that does so more than HUA_MAX_TAIL times in a row
+   (a missing or unreachable base case) stops with the same fault code and trace as deep nesting. */
+void hua_tail_fault(void) {
+    hua_stack_floor = NULL;
+    fprintf(stderr, "fault[R815]: recursion too deep (more than %d calls in a row of a rule that ends by calling itself)\n", HUA_MAX_TAIL);
+    depth_trace_exit();
+}
+
+static void depth_trace_exit(void) {
+    int64_t n = hua_depth;
+    if (n > HUA_MAX_DEPTH) n = HUA_MAX_DEPTH;
     int groups = 0;
     int64_t i = n - 1;
     while (i >= 0 && groups < 6) {
@@ -238,12 +260,75 @@ static char g_diff_rule[128] = {0};
 static char g_diff_samples[3][384];
 static int g_diff_sample_count = 0;
 
+/* Group 14: where a fault happened, read from the rule stack only at fault time (the hot path is unchanged). One frame is
+   "pick (line 12)" for a rule of the entry file (the stack holds "entry.pick (line 12)", the rule's own line) and
+   "pick (util.hua line 3)" for a rule of module util. At most 5 frames, innermost first, outermost last; a run of the same
+   rule (recursion) is one frame "pick (line 12) x40". Writes "in a <- b <- c" into buf, or "" when no rule is running. */
+static void fault_frame(char* out, size_t cap, const char* nm) {
+    const char* dot = strchr(nm, '.');
+    const char* sp = strstr(nm, " (line ");
+    if (!dot || !sp || dot > sp) { snprintf(out, cap, "%s", nm); return; }
+    if (strncmp(nm, "entry.", 6) == 0) { snprintf(out, cap, "%s", nm + 6); return; }
+    snprintf(out, cap, "%.*s (%.*s.hua line %s", (int)(sp - dot - 1), dot + 1, (int)(dot - nm), nm, sp + 7);
+}
+static void fault_where(char* buf, size_t cap) {
+    int64_t n = hua_depth;
+    if (n > HUA_MAX_DEPTH) n = HUA_MAX_DEPTH;
+    buf[0] = '\0';
+    if (n <= 0 || cap < 8) return;
+    /* the runs of the same rule, innermost first */
+    int64_t starts[6]; int64_t counts[6]; int runs = 0;
+    int64_t i = n - 1;
+    int64_t total_runs = 0;
+    while (i >= 0) {
+        int64_t j = i;
+        while (j > 0 && hua_rule_stack[j - 1] == hua_rule_stack[i]) j--;
+        if (runs < 5) { starts[runs] = i; counts[runs] = i - j + 1; runs++; }
+        total_runs++;
+        i = j - 1;
+    }
+    if (total_runs > 5) {   /* keep the 4 innermost and the outermost run */
+        int64_t k = 0;
+        while (k < n - 1 && hua_rule_stack[k + 1] == hua_rule_stack[0]) k++;
+        starts[4] = 0; counts[4] = k + 1;
+    }
+    size_t len = 0;
+    len += (size_t)snprintf(buf + len, cap - len, "in ");
+    for (int r = 0; r < runs && len < cap; r++) {
+        char fr[200];
+        fault_frame(fr, sizeof fr, hua_rule_stack[starts[r]]);
+        if (r > 0) len += (size_t)snprintf(buf + len, cap - len, "%s", (r == 4 && total_runs > 5) ? " <- ... <- " : " <- ");
+        if (len >= cap) break;
+        len += (size_t)snprintf(buf + len, cap - len, "%s", fr);
+        if (len >= cap) break;
+        if (counts[r] > 1) len += (size_t)snprintf(buf + len, cap - len, " x%lld", (long long)counts[r]);
+    }
+    if (len >= cap) buf[cap - 1] = '\0';
+}
+
+/* `hua test` (group 14): while an example runs, a fault ends only that example (a FAIL with the fault text and where it
+   happened); the others still run and the summary is printed. Set by hua_test_begin, cleared by hua_test_end. */
+jmp_buf* hua_test_jmp = NULL;
+static char hua_test_err[256] = {0};
+static char hua_test_loc[640] = {0};
+
 void hua_fault(const char* code, const char* msg) {
     if (hua_fuzz_jmp) {
         snprintf(hua_fuzz_err, sizeof(hua_fuzz_err), "fault[%s]: %s", code, msg);
         longjmp(*hua_fuzz_jmp, 1);
     }
+    if (hua_test_jmp) {
+        snprintf(hua_test_err, sizeof(hua_test_err), "fault[%s]: %s", code, msg);
+        fault_where(hua_test_loc, sizeof hua_test_loc);
+        longjmp(*hua_test_jmp, 1);
+    }
+#ifdef HUA_OBSERVE
+    obs_stack();
+#endif
     fprintf(stderr, "fault[%s]: %s\n", code, msg);
+    char where[640];
+    fault_where(where, sizeof where);
+    if (where[0]) fprintf(stderr, "  %s\n", where);
     exit(1);
 }
 
@@ -399,6 +484,9 @@ static void map_compact(HuaMap* mp);
 #define NEED_MAP(v) do { if ((v).tag != HUA_MAP || !(v).as.m) hua_tag_fault("a map", (v)); } while (0)
 #define NEED_BYTES(v) do { if ((v).tag != HUA_BYTES || !(v).as.y) hua_tag_fault("Bytes", (v)); } while (0)
 #define NEED_INT(v) do { if ((v).tag != HUA_INT) hua_tag_fault("Int", (v)); } while (0)
+/* An Option or a Result never stands where a list is read (the checker rejects it since group 13); if one gets there anyway,
+   stop with R813 instead of reading the wrapper as a list (a crash) or answering as if it were empty. */
+#define NOT_WRAPPED(v, want) do { if ((v).tag == HUA_OPT || (v).tag == HUA_RES) hua_tag_fault((want), (v)); } while (0)
 
 /* hua_check_shape(v, "[Int]"): the elements of an untyped list or map (json.parse without <T>) must have the kind the
    parameter's type names; an Int where a Float is wanted is converted. Names it does not know (records, choices,
@@ -903,6 +991,7 @@ HuaVal hua_slice_get(HuaVal base, int64_t a, int64_t b, bool has_b) {
         return hua_text_slice(base, a, end);
     }
     if (base.tag == HUA_BYTES) return hua_bytes_slice(base, a, has_b ? b : (base.as.y ? base.as.y->len : 0));
+    NEED_LIST(base);
     int64_t len = base.as.l->len;
     int64_t end = has_b ? b : len;
     if (a < 0 || end < a || end > len) hua_fault("R803", "list slice out of range");
@@ -912,6 +1001,7 @@ HuaVal hua_slice_get(HuaVal base, int64_t a, int64_t b, bool has_b) {
 }
 
 int64_t hua_any_len(HuaVal v) {
+    NOT_WRAPPED(v, "a list, map or Text");
     if (v.tag == HUA_TEXT) return hua_text_len(v);
     if (v.tag == HUA_MAP) return hua_map_len(v);
     if (v.tag == HUA_LIST && v.as.l) return hua_list_len(v);
@@ -923,12 +1013,14 @@ int64_t hua_any_len(HuaVal v) {
 bool hua_any_empty(HuaVal v) { return hua_any_len(v) == 0; }
 
 bool hua_any_contains(HuaVal c, HuaVal x) {
+    NOT_WRAPPED(c, "a list, map or Text");
     if (c.tag == HUA_TEXT) return hua_text_contains(c, x);
     if (c.tag == HUA_MAP) return hua_map_contains(c, x);
     return hua_list_contains(c, x);
 }
 
 HuaVal hua_any_get(HuaVal c, HuaVal k) {
+    NOT_WRAPPED(c, "a list or a map");
     if (c.tag == HUA_CAP && c.as.cap && c.as.cap->kind == CAP_HTTP) return hua_http_get(c, k);
     if (c.tag == HUA_MAP) return hua_map_get(c, k);
     if (c.tag == HUA_BYTES) { NEED_INT(k); return hua_bytes_get(c, k.as.i); }
@@ -1099,14 +1191,25 @@ static void drop_cap_box(HuaVal* p) {
     }
 }
 
-/* One-entry cache for the character count of the Text a loop is working on.
-   Cleared whenever that Text is freed, so a reused address can never match. */
-static const char* g_tc_ptr = NULL;
-static int64_t g_tc_chars = 0;
-static size_t g_tc_bytes = 0;
-static int64_t g_tc_cur_c = 0;   /* cursor: character index ... */
-static size_t g_tc_cur_b = 0;    /* ... and its byte offset */
-static bool g_tc_clean = false;  /* every character is exactly its lead byte's length, so we can step backward */
+/* Small cursor ring for interleaved Unicode scans. Borrowed keys are invalidated
+   on last drop and before append/reallocation. Only long strings occupy slots. */
+typedef struct {
+    const char *key;
+    int64_t chars, cur_c;
+    size_t bytes, cur_b;
+    bool clean;
+} TextCursor;
+static TextCursor text_cursors[4];
+static unsigned next_cursor;
+static TextCursor *text_cursor(const char *s) {
+    for (unsigned i=0; i<4; ++i)
+        if (text_cursors[i].key == s) return &text_cursors[i];
+    return NULL;
+}
+static void forget_text(const char *s) {
+    TextCursor *cursor=text_cursor(s);
+    if (cursor) cursor->key=NULL;
+}
 
 /* Dropping a very deep value (a long linked chain) must not recurse without end: past a small depth the values still to be
    dropped wait in a list that the outermost call empties, so the C stack stays flat. */
@@ -1149,7 +1252,7 @@ static void drop_one(HuaVal v) {
         case HUA_TEXT:
             if (v.as.t) {
                 HuaStr* hs = HUA_STR_HDR(v.as.t);
-                if (hs->rc > 0 && --hs->rc == 0) { if (g_tc_ptr == v.as.t) g_tc_ptr = NULL; xfree(hs); }
+                if (hs->rc > 0 && --hs->rc == 0) { forget_text(v.as.t); xfree(hs); }
             }
             return;
         case HUA_LIST: {
@@ -1529,7 +1632,7 @@ static void show_val(SB* sb, HuaVal v, bool top_level) {
         case HUA_INT: snprintf(tmp, sizeof(tmp), "%lld", (long long)v.as.i); sb_str(sb, tmp); break;
         case HUA_FLOAT: {
             /* B15: the shortest text that parses back to the same Float, the same text json.emit writes (0.1 + 0.2 shows 0.30000000000000004) */
-            for (int prec = 15; prec <= 17; prec++) {
+            for (int prec = (v.as.f != 0.0 && fabs(v.as.f) < 2.2250738585072014e-308) ? 1 : 15; prec <= 17; prec++) {   /* a subnormal has fewer significant digits, so 15 is not always the shortest */
                 snprintf(tmp, sizeof(tmp), "%.*g", prec, v.as.f);
                 if (strtod(tmp, NULL) == v.as.f) break;
             }
@@ -1865,7 +1968,7 @@ void hua_text_append(HuaVal* dst, HuaVal b) {
     size_t la = (size_t)hs->len, lb = strlen(b.as.t);
     if (lb == 0) return;
     size_t need = la + lb;
-    if (g_tc_ptr == dst->as.t) g_tc_ptr = NULL;
+    forget_text(dst->as.t);
     if ((size_t)hs->cap < need) {
         size_t nc = (size_t)hs->cap * 2;
         if (nc < need) nc = need;
@@ -1880,7 +1983,8 @@ void hua_text_append(HuaVal* dst, HuaVal b) {
 
 /* Fills the cache for t and returns the character count. */
 static int64_t text_info(const char* s, size_t* bytes) {
-    if (s == g_tc_ptr) { *bytes = g_tc_bytes; return g_tc_chars; }
+    TextCursor *cursor=text_cursor(s);
+    if (cursor) { *bytes=cursor->bytes; return cursor->chars; }
     size_t i = 0;
     int64_t count = 0;
     bool clean = true;
@@ -1891,7 +1995,7 @@ static int64_t text_info(const char* s, size_t* bytes) {
         i += k;
         count++;
     }
-    if (i >= 64) { g_tc_ptr = s; g_tc_chars = count; g_tc_bytes = i; g_tc_cur_c = 0; g_tc_cur_b = 0; g_tc_clean = clean; }
+    if (i >= 64) text_cursors[next_cursor++ % 4] = (TextCursor){s,count,0,i,0,clean};
     *bytes = i;
     return count;
 }
@@ -1901,11 +2005,11 @@ static int64_t text_info(const char* s, size_t* bytes) {
 static size_t text_offset(const char* s, int64_t idx) {
     int64_t c = 0;
     size_t b = 0;
-    bool cached = (s == g_tc_ptr);
+    TextCursor *cached = text_cursor(s);
     if (cached) {
-        if (idx >= g_tc_cur_c) { c = g_tc_cur_c; b = g_tc_cur_b; }
-        else if (g_tc_clean && g_tc_cur_c - idx < idx) {
-            c = g_tc_cur_c; b = g_tc_cur_b;
+        if (idx >= cached->cur_c) { c = cached->cur_c; b = cached->cur_b; }
+        else if (cached->clean && cached->cur_c - idx < idx) {
+            c = cached->cur_c; b = cached->cur_b;
             while (c > idx) {
                 b--;
                 while (b > 0 && (((unsigned char)s[b]) & 0xC0) == 0x80) b--;
@@ -1914,7 +2018,7 @@ static size_t text_offset(const char* s, int64_t idx) {
         }
     }
     while (c < idx && s[b]) { b += utf8_step(s, b); c++; }
-    if (cached) { g_tc_cur_c = c; g_tc_cur_b = b; }
+    if (cached) { cached->cur_c = c; cached->cur_b = b; }
     return b;
 }
 
@@ -2022,7 +2126,13 @@ static void utf8_sb_cp(SB* sb, uint32_t cp) {
     }
 }
 
+#ifdef HUA_CASE_TABLE
+#include "hua_case_table.h"
+#endif
 static uint32_t unicode_cp_lower(uint32_t cp) {
+#ifdef HUA_CASE_TABLE
+    return hua_case_lookup(cp, 0);
+#endif
     if (cp >= 'A' && cp <= 'Z') return cp + 32;
     if ((cp >= 0x00C0 && cp <= 0x00D6) || (cp >= 0x00D8 && cp <= 0x00DE)) return cp + 32;
     if (cp == 0x0178) return 0x00FF;
@@ -2039,10 +2149,15 @@ static uint32_t unicode_cp_lower(uint32_t cp) {
     if ((cp >= 0x0391 && cp <= 0x03A1) || (cp >= 0x03A3 && cp <= 0x03AB)) return cp + 0x20;
     if (cp >= 0x0400 && cp <= 0x040F) return cp + 0x50;
     if (cp >= 0x0410 && cp <= 0x042F) return cp + 0x20;
+    /* extended Cyrillic pairs (Ukrainian Ґ, Kazakh, Tatar and others): an even code point is the capital of the next one */
+    if ((cp >= 0x0460 && cp <= 0x0480) || (cp >= 0x048A && cp <= 0x04BE) || (cp >= 0x04D0 && cp <= 0x052E)) return (cp & 1) == 0 ? cp + 1 : cp;
     return cp;
 }
 
 static uint32_t unicode_cp_upper(uint32_t cp) {
+#ifdef HUA_CASE_TABLE
+    return hua_case_lookup(cp, 1);
+#endif
     if (cp >= 'a' && cp <= 'z') return cp - 32;
     if ((cp >= 0x00E0 && cp <= 0x00F6) || (cp >= 0x00F8 && cp <= 0x00FE)) return cp - 32;
     if (cp == 0x00B5) return 0x039C;
@@ -2062,6 +2177,7 @@ static uint32_t unicode_cp_upper(uint32_t cp) {
     if ((cp >= 0x03B1 && cp <= 0x03C1) || (cp >= 0x03C3 && cp <= 0x03CB)) return cp - 0x20;
     if (cp >= 0x0450 && cp <= 0x045F) return cp - 0x50;
     if (cp >= 0x0430 && cp <= 0x044F) return cp - 0x20;
+    if ((cp >= 0x0461 && cp <= 0x0481) || (cp >= 0x048B && cp <= 0x04BF) || (cp >= 0x04D1 && cp <= 0x052F)) return (cp & 1) == 1 ? cp - 1 : cp;
     return cp;
 }
 
@@ -2453,6 +2569,8 @@ HuaVal hua_list_add_val(HuaVal* l, HuaVal v) {
    Pushes and pops nest like a stack: an argument or an index that contains another in-place call finishes it first. */
 static HuaVal* g_pend = NULL;
 static size_t g_pend_len = 0;
+static size_t test_pend_len(void) { return g_pend_len; }
+static void test_pend_reset(size_t n) { if (n <= g_pend_len) g_pend_len = n; }
 static size_t g_pend_cap = 0;
 
 void hua_pend_push(HuaVal v) {
@@ -2500,10 +2618,10 @@ HuaVal hua_set_remove_pend(HuaVal* s) {
 }
 
 /* List ops */
-int64_t hua_list_len(HuaVal l) { return (l.tag == HUA_LIST && l.as.l) ? l.as.l->len : 0; }
+int64_t hua_list_len(HuaVal l) { NOT_WRAPPED(l, "a list"); return (l.tag == HUA_LIST && l.as.l) ? l.as.l->len : 0; }
 
 void hua_list_add(HuaVal* l, HuaVal v) {
-    if (l && (l->tag == HUA_INT || l->tag == HUA_FLOAT || l->tag == HUA_BOOL || l->tag == HUA_TEXT || l->tag == HUA_MAP || l->tag == HUA_DATA))
+    if (l && (l->tag == HUA_INT || l->tag == HUA_FLOAT || l->tag == HUA_BOOL || l->tag == HUA_TEXT || l->tag == HUA_MAP || l->tag == HUA_DATA || l->tag == HUA_OPT || l->tag == HUA_RES))
         hua_tag_fault("a list", *l);
     if (!l || l->tag != HUA_LIST || !l->as.l) return;
     HuaVal nv = hua_own(v);
@@ -2518,6 +2636,7 @@ void hua_list_add(HuaVal* l, HuaVal v) {
 }
 
 HuaVal hua_list_get(HuaVal l, int64_t idx) {
+    NOT_WRAPPED(l, "a list");
     if (l.tag != HUA_LIST || !l.as.l || idx < 0 || idx >= l.as.l->len) return hua_absent();
     return hua_hold(l.as.l->items[idx]);
 }
@@ -2528,6 +2647,7 @@ HuaVal hua_list_at(HuaVal l, int64_t idx) {
 }
 
 void hua_list_set(HuaVal* l, int64_t idx, HuaVal v) {
+    NEED_LIST(*l);
     if (idx < 0 || idx >= l->as.l->len) hua_fault("R803", "list index out of range");
     HuaVal nv = hua_own(v);
     cow_list(l);
@@ -2537,6 +2657,7 @@ void hua_list_set(HuaVal* l, int64_t idx, HuaVal v) {
 }
 
 HuaVal hua_list_pop(HuaVal* l) {
+    NEED_LIST(*l);
     if (l->as.l->len == 0) return hua_absent();
     cow_list(l);
     HuaVal item = l->as.l->items[--l->as.l->len];
@@ -2927,13 +3048,35 @@ static bool test_verbose(void) {
     return v != NULL && v[0] != '\0' && v[0] != '0';
 }
 
+/* A label may carry a second line after '\n' (the first body line of the rule under the example, 1.8): PASS lines show only the first,
+   a FAIL line is followed by the second, indented. */
+static int test_head_len(const char* label) {
+    const char* nl = strchr(label, '\n');
+    return nl ? (int)(nl - label) : (int)strlen(label);
+}
+static void test_snippet(const char* label) {
+    const char* nl = strchr(label, '\n');
+    if (nl && nl[1] && nl[1] != '\n') {
+        const char* nl2 = strchr(nl + 1, '\n');   /* a third line (the example, group 14) is printed only for a fault */
+        printf("  %.*s\n", nl2 ? (int)(nl2 - nl - 1) : (int)strlen(nl + 1), nl + 1);
+    }
+}
+/* the example as written (the label's third line), or NULL */
+static const char* test_example(const char* label) {
+    const char* nl = strchr(label, '\n');
+    if (!nl) return NULL;
+    const char* nl2 = strchr(nl + 1, '\n');
+    return (nl2 && nl2[1]) ? nl2 + 1 : NULL;
+}
+
 void hua_test_assert(bool ok, const char* label) {
     if (ok) {
         g_test_pass++;
-        if (test_verbose()) printf("PASS %s\n", label);
+        if (test_verbose()) printf("PASS %.*s\n", test_head_len(label), label);
     } else {
         g_test_fail++;
-        printf("FAIL %s\n", label);
+        printf("FAIL %.*s\n", test_head_len(label), label);
+        test_snippet(label);
     }
 }
 
@@ -2941,18 +3084,54 @@ void hua_test_assert_eq(HuaVal got, HuaVal want, const char* label) {
     bool ok = hua_eq(got, want);
     if (ok) {
         g_test_pass++;
-        if (test_verbose()) printf("PASS %s\n", label);
+        if (test_verbose()) printf("PASS %.*s\n", test_head_len(label), label);
         return;
     }
     g_test_fail++;
     HuaVal g = hua_to_text(got), w = hua_to_text(want);
-    printf("FAIL %s: got %s, expected %s\n", label,
+    printf("FAIL %.*s: got %s, expected %s\n", test_head_len(label), label,
            (g.tag == HUA_TEXT && g.as.t) ? g.as.t : "?",
            (w.tag == HUA_TEXT && w.as.t) ? w.as.t : "?");
+    test_snippet(label);
+}
+
+static int64_t g_test_depth0 = 0;
+static size_t g_test_pend0 = 0;
+static size_t test_pend_len(void);
+static void test_pend_reset(size_t n);
+void hua_test_begin(jmp_buf* jb) {
+    g_test_depth0 = hua_depth;
+    g_test_pend0 = test_pend_len();
+    hua_test_err[0] = '\0';
+    hua_test_loc[0] = '\0';
+    hua_test_jmp = jb;
+}
+void hua_test_end(void) {
+    hua_test_jmp = NULL;
+}
+/* the example `label` faulted: one FAIL line with the fault, then where it happened */
+void hua_test_faulted(const char* label) {
+    hua_test_jmp = NULL;
+    hua_depth = g_test_depth0;
+    test_pend_reset(g_test_pend0);
+    g_test_fail++;
+    const char* ex = test_example(label);
+    if (ex) printf("FAIL %.*s: %s: %s\n", test_head_len(label), label, ex, hua_test_err[0] ? hua_test_err : "fault");
+    else printf("FAIL %.*s: %s\n", test_head_len(label), label, hua_test_err[0] ? hua_test_err : "fault");
+    if (hua_test_loc[0]) printf("  %s\n", hua_test_loc);
+    test_snippet(label);
 }
 
 int hua_test_summary(void) {
-    printf("%d examples: %d passed, %d failed\n", g_test_pass + g_test_fail, g_test_pass, g_test_fail);
+    if (g_test_pass + g_test_fail > 0 || (g_fuzz_cases == 0 && g_diff_total == 0)) {
+        printf("%d examples: %d passed, %d failed\n", g_test_pass + g_test_fail, g_test_pass, g_test_fail);
+        if (g_test_pass + g_test_fail == 0)
+            printf("note: no `>>` examples ran, so `hua test` checked nothing here\n");
+    }
+    if (g_test_fail > 0) {   /* group 15c: tells hua.sh / hua.ps1 an example failed, so `hua test` can end with the `hua diagnose` hint */
+        const char* ff = getenv("HUA_TEST_FAILS_FILE");
+        if (ff && *ff) { FILE* fp = fopen(ff, "w"); if (fp) { fprintf(fp, "%d\n", g_test_fail); fclose(fp); } }
+    }
     if (g_fuzz_cases > 0) {
         if (g_fuzz_warn > 0) {
             printf("fuzz: %d cases, %d failed, %d warnings\n", g_fuzz_cases, g_fuzz_fail, g_fuzz_warn);
@@ -2964,7 +3143,7 @@ int hua_test_summary(void) {
         if (g_diff_changed == 0)
             printf("diff %s: no change on %d sampled boundary inputs (not a proof)\n", g_diff_rule, g_diff_total);
         else
-            printf("diff %s: %d of %d sampled boundary inputs changed\n", g_diff_rule, g_diff_changed, g_diff_total);
+            printf("diff %s: %d of %d sampled inputs now give a different result (expected when the rule's behavior changed)\n", g_diff_rule, g_diff_changed, g_diff_total);
         for (int i = 0; i < g_diff_sample_count; i++) {
             printf("%s\n", g_diff_samples[i]);
         }
@@ -4340,7 +4519,7 @@ static void emit_json_val(SB* sb, HuaVal v) {
         case HUA_NOTHING: sb_str(sb, "null"); break;
         case HUA_INT: snprintf(tmp, sizeof(tmp), "%lld", (long long)v.as.i); sb_str(sb, tmp); break;
         case HUA_FLOAT:
-            for (int prec = 15; prec <= 17; prec++) {   /* shortest text that parses back to the same double */
+            for (int prec = (v.as.f != 0.0 && fabs(v.as.f) < 2.2250738585072014e-308) ? 1 : 15; prec <= 17; prec++) {   /* shortest text that parses back to the same double (a subnormal can need fewer than 15 digits) */
                 snprintf(tmp, sizeof(tmp), "%.*g", prec, v.as.f);
                 if (strtod(tmp, NULL) == v.as.f) break;
             }
@@ -4619,6 +4798,7 @@ static int cmp_sort_desc(const void* pa, const void* pb) {
 }
 
 HuaVal hua_list_sorted_field(HuaVal l, const char* fname, bool desc) {
+    NOT_WRAPPED(l, "a list");
     if (l.tag != HUA_LIST || !l.as.l) return hua_list_new();
     int64_t n = l.as.l->len;
     HuaVal out = hua_list_new();
@@ -4640,6 +4820,7 @@ HuaVal hua_list_sorted(HuaVal l, bool desc) {
 }
 
 HuaVal hua_list_sorted_by_fn(HuaVal l, HuaVal (*key_fn)(HuaVal), bool desc) {
+    NOT_WRAPPED(l, "a list");
     if (l.tag != HUA_LIST || !l.as.l) return hua_list_new();
     int64_t n = l.as.l->len;
     HuaVal out = hua_list_new();
@@ -4659,6 +4840,7 @@ HuaVal hua_list_sorted_by_fn(HuaVal l, HuaVal (*key_fn)(HuaVal), bool desc) {
 /* xs.map(rule), xs.keep(rule), xs.any(rule), xs.all(rule): the rule takes the item (it adopts its own reference, like any rule call)
    and returns a tracked value; the result list owns what it keeps, the temp sweep drops the rule's result. */
 HuaVal hua_list_map_fn(HuaVal l, HuaVal (*fn)(HuaVal)) {
+    NOT_WRAPPED(l, "a list");
     HuaVal out = hua_list_new();
     if (l.tag != HUA_LIST || !l.as.l) return out;
     int64_t n = l.as.l->len;
@@ -4670,6 +4852,7 @@ HuaVal hua_list_map_fn(HuaVal l, HuaVal (*fn)(HuaVal)) {
 }
 
 HuaVal hua_list_keep_fn(HuaVal l, HuaVal (*fn)(HuaVal)) {
+    NOT_WRAPPED(l, "a list");
     HuaVal out = hua_list_new();
     if (l.tag != HUA_LIST || !l.as.l) return out;
     int64_t n = l.as.l->len;
@@ -4683,6 +4866,7 @@ HuaVal hua_list_keep_fn(HuaVal l, HuaVal (*fn)(HuaVal)) {
 }
 
 HuaVal hua_list_any_fn(HuaVal l, HuaVal (*fn)(HuaVal)) {
+    NOT_WRAPPED(l, "a list");
     if (l.tag != HUA_LIST || !l.as.l) return hua_bool(false);
     int64_t n = l.as.l->len;
     for (int64_t i = 0; i < n && i < l.as.l->len; i++) {
@@ -4694,6 +4878,7 @@ HuaVal hua_list_any_fn(HuaVal l, HuaVal (*fn)(HuaVal)) {
 }
 
 HuaVal hua_list_all_fn(HuaVal l, HuaVal (*fn)(HuaVal)) {
+    NOT_WRAPPED(l, "a list");
     if (l.tag != HUA_LIST || !l.as.l) return hua_bool(true);
     int64_t n = l.as.l->len;
     for (int64_t i = 0; i < n && i < l.as.l->len; i++) {
@@ -4705,6 +4890,7 @@ HuaVal hua_list_all_fn(HuaVal l, HuaVal (*fn)(HuaVal)) {
 }
 
 HuaVal hua_list_reversed(HuaVal l) {
+    NOT_WRAPPED(l, "a list");
     if (l.tag == HUA_TEXT) {
         HuaVal chs = hua_text_chars(l);
         SB sb = {0};
@@ -4721,16 +4907,19 @@ HuaVal hua_list_reversed(HuaVal l) {
 }
 
 HuaVal hua_list_first(HuaVal l) {
+    NOT_WRAPPED(l, "a list");
     if (l.tag != HUA_LIST || !l.as.l || l.as.l->len == 0) return hua_absent();
     return hua_hold(l.as.l->items[0]);
 }
 
 HuaVal hua_list_last(HuaVal l) {
+    NOT_WRAPPED(l, "a list");
     if (l.tag != HUA_LIST || !l.as.l || l.as.l->len == 0) return hua_absent();
     return hua_hold(l.as.l->items[l.as.l->len - 1]);
 }
 
 HuaVal hua_list_min(HuaVal l) {
+    NOT_WRAPPED(l, "a list");
     if (l.tag != HUA_LIST || !l.as.l || l.as.l->len == 0) return hua_absent();
     HuaVal best = l.as.l->items[0];
     for (int64_t i = 1; i < l.as.l->len; i++) {
@@ -4740,6 +4929,7 @@ HuaVal hua_list_min(HuaVal l) {
 }
 
 HuaVal hua_list_max(HuaVal l) {
+    NOT_WRAPPED(l, "a list");
     if (l.tag != HUA_LIST || !l.as.l || l.as.l->len == 0) return hua_absent();
     HuaVal best = l.as.l->items[0];
     for (int64_t i = 1; i < l.as.l->len; i++) {
@@ -4749,6 +4939,7 @@ HuaVal hua_list_max(HuaVal l) {
 }
 
 HuaVal hua_list_sum(HuaVal l) {
+    NOT_WRAPPED(l, "a list");
     if (l.tag == HUA_INT || l.tag == HUA_FLOAT || l.tag == HUA_BOOL || l.tag == HUA_TEXT || l.tag == HUA_MAP) hua_tag_fault("a list", l);
     if (l.tag != HUA_LIST || !l.as.l || l.as.l->len == 0) return hua_int(0);
     bool is_f = false;
@@ -4766,6 +4957,7 @@ HuaVal hua_list_sum(HuaVal l) {
 }
 
 HuaVal hua_list_unique(HuaVal l) {
+    NOT_WRAPPED(l, "a list");
     HuaVal out = hua_list_new();
     if (l.tag != HUA_LIST || !l.as.l) return out;
     int64_t n = l.as.l->len;
@@ -4793,6 +4985,7 @@ HuaVal hua_list_unique(HuaVal l) {
 }
 
 HuaVal hua_list_concat(HuaVal a, HuaVal b) {
+    NOT_WRAPPED(a, "a list"); NOT_WRAPPED(b, "a list");
     HuaVal out = hua_list_new();
     if (a.tag == HUA_LIST && a.as.l) {
         for (int64_t i = 0; i < a.as.l->len; i++) hua_list_add(&out, a.as.l->items[i]);
@@ -4804,6 +4997,7 @@ HuaVal hua_list_concat(HuaVal a, HuaVal b) {
 }
 
 HuaVal hua_any_index_of(HuaVal c, HuaVal x) {
+    NOT_WRAPPED(c, "a list");
     if (c.tag == HUA_TEXT) return hua_text_index_of(c, x);
     if (c.tag == HUA_LIST && c.as.l) {
         for (int64_t i = 0; i < c.as.l->len; i++) {
@@ -4814,6 +5008,7 @@ HuaVal hua_any_index_of(HuaVal c, HuaVal x) {
 }
 
 int64_t hua_list_count(HuaVal l, HuaVal item) {
+    NOT_WRAPPED(l, "a list");
     if (l.tag == HUA_TEXT && l.as.t) {
         if (item.tag != HUA_TEXT || !item.as.t || !item.as.t[0]) return 0;
         int64_t cnt = 0;

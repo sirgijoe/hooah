@@ -1,0 +1,11 @@
+rule kind(n Int) Text
+    when n
+        0 => label = "zero"
+        _ => label = "other"
+    end
+    label
+end
+
+rule main(sys)
+    sys.print(kind(1))
+end
