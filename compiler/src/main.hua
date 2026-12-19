@@ -517,7 +517,7 @@ rule _data_module(m Manifest, blobs [Bytes]) ast.LoadedModule
         exprs.add(ast.ExprNode(ast.EBytesData(blobs[i]), 1, ""))
         consts.add(ast.ConstDecl(_data_const(m.data.or([Text]())[i]), i, 1))
     end
-    prog = ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), consts, [ast.RuleDecl](), [ast.TestCase](), exprs, [ast.StmtNode](), [Text](), [Text](), [Text]())
+    prog = ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), consts, [ast.RuleDecl](), [ast.TestCase](), exprs, [ast.StmtNode](), [Text](), [Text](), [Text](), [Int]())
     ast.LoadedModule(f"{m.name}_data", prog, m.name, "")
 end
 
@@ -3472,6 +3472,9 @@ rule _unused_warnings(mods [ast.LoadedModule], entry_name Text) [Text]
             fname = _mod_file(lm)
             if lm.name == "entry"
                 fname = entry_name
+            end
+            each uu from checker.unused_uses(lm.prog, lm.name, mods)
+                found.add(f"{fname}: {uu}")
             end
             each sw from checker.silent_warnings(lm.prog)
                 found.add(f"{fname}: {sw}")

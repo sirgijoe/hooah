@@ -1800,7 +1800,18 @@ rule _parse_use(p Parser, line Int) Parser
         word = nt.val
         return _err(p, line, f"unexpected `{word}` after `use {full}`; write one module per line, optionally `as name`")
     end
+    // group 23: the same module twice was accepted and the second line did nothing (two modules under one name: the loader says so)
+    each ui from 0..p.prog.uses.len
+        ul = 0
+        if ui < p.prog.use_lines.len
+            ul = p.prog.use_lines[ui]
+        end
+        if ui < p.prog.use_paths.len and p.prog.use_paths[ui] == full
+            return _err(p, line, f"`use {full}` is already on line {ul}; remove this line")
+        end
+    end
     p.prog.uses.add(local)
+    p.prog.use_lines.add(line)
     p.prog.use_paths.add(full)
     p
 end
@@ -1810,6 +1821,9 @@ end
 >> parse("use a.b as c\nuse json\n").uses == ["c", "json"]
 >> parse("use a b\n").errors.len == 1
 >> parse("use ../x\n").errors.len == 1
+>> parse("use json\nuse json\n").errors == ["line 2: `use json` is already on line 1; remove this line"]
+>> parse("use a.b\nuse a.b as c\n").errors.len == 1
+>> parse("use a.b\nuse c.d\n").use_lines == [1, 2]
 
 rule parse(src Text) ast.ProgramAst
     lr = lexer.lex(src)
@@ -1825,6 +1839,7 @@ rule parse(src Text) ast.ProgramAst
         lr.errors,
         [Text](),
         [Text](),
+        [Int](),
     )
     deep = _nesting_overflow(lr.tokens)
     if deep > 0

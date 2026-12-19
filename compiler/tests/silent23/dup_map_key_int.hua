@@ -1,0 +1,5 @@
+// group 23 reject (audit F9): `1_0` and `10` are the same Int key
+rule main(sys)
+    names = {10: "ten", 2: "two", 1_0: "TEN"}
+    sys.print(names.len)
+end

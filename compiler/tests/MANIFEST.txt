@@ -1721,3 +1721,15 @@ reject	compiler/tests/silent22/lost_end_example.hua	where the next `>>` example 
 reject	compiler/tests/silent22/extra_end_rule.hua	`rule clamp` (line 4) was closed by the `end` on line 8; an extra `end` between them closed it early
 reject	compiler/tests/silent22/unfinished_value.hua	line 5: the value on this line is not finished
 pass	compiler/tests/silent22/bracket_lines_ok.hua	1 examples: 1 passed, 0 failed
+reject	compiler/tests/silent23/dup_use.hua	`use json` is already on line 2
+reject	compiler/tests/silent23/dup_map_key.hua	`"tea"` is in this map twice
+reject	compiler/tests/silent23/dup_map_key_int.hua	`10` is in this map twice
+pass	compiler/tests/silent23/map_keys_ok.hua	2 examples: 2 passed, 0 failed
+pass	compiler/tests/silent23/unreachable.hua	warning: this line never runs: the `continue` on line 22
+pass	compiler/tests/silent23/reachable_ok.hua	1 examples: 1 passed, 0 failed
+pass	compiler/tests/silent23/unused_use.hua	warning: `use csv` is not used
+pass	compiler/tests/silent23/used_use_ok.hua	1 examples: 1 passed, 0 failed
+probe	compiler/tests/silent23/zero_examples.hua
+pass	compiler/tests/silent23/else_if_same.hua	warning: this `else if` repeats the condition on line 5
+pass	compiler/tests/silent23/else_if_ok.hua	2 examples: 2 passed, 0 failed
+pass	compiler/tests/silent23/lost_result_type.hua	warning: rule `alive` returns Nothing (no result type in its header)

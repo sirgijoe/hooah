@@ -1,0 +1,32 @@
+// group 23 pass, no warning: different conditions, and a repeated rule call (it may give a new value each time) stay quiet
+>> grade(85) == "B"
+rule grade(n Int) Text
+    g = "F"
+    if n >= 90
+        g = "A"
+    else if n >= 80
+        g = "B"
+    else if n >= 70
+        g = "C"
+    end
+    g
+end
+
+rule roll(xs [Int]) Bool
+    xs.len > 2
+end
+
+>> pick([1, 2, 3]) == 1
+rule pick(xs [Int]) Int
+    r = 0
+    if roll(xs)
+        r = 1
+    else if roll(xs)
+        r = 2
+    end
+    r
+end
+
+rule main(sys)
+    sys.print(grade(75))
+end

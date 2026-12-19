@@ -1,0 +1,18 @@
+// group 23 pass, no warning: a module named only in a type (`fs.Files`, `[json.Value]()`) is used
+use fs
+use json
+
+rule has_notes(files fs.Files) Bool
+    files.exists("notes.txt")
+end
+
+>> count() == 0
+rule count() Int
+    xs = [json.Value]()
+    xs.len
+end
+
+rule main(sys)
+    sys.print(count())
+    sys.print(has_notes(sys.files))
+end

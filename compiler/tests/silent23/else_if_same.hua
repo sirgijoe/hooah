@@ -1,0 +1,17 @@
+// group 23 pass with 1 warning (probe UNCERTAIN item): the second `else if n > 10` repeats line 5, so its branch never ran
+>> size(20) == "big"
+rule size(n Int) Text
+    s = "small"
+    if n > 10
+        s = "big"
+    else if n > 5
+        s = "medium"
+    else if n > 10
+        s = "huge"
+    end
+    s
+end
+
+rule main(sys)
+    sys.print(size(3))
+end

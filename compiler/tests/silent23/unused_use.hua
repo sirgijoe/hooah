@@ -1,0 +1,12 @@
+// group 23 pass with 1 warning (audit F10): `use csv` is never named in the file
+use json
+use csv
+
+>> show([1, 2]) == "[1,2]"
+rule show(xs [Int]) Text
+    json.emit(xs)
+end
+
+rule main(sys)
+    sys.print(show([3]))
+end

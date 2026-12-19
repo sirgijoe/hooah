@@ -1,0 +1,32 @@
+// group 23 pass with 4 warnings (audit F8): a line after `return`, `break` or `continue` in the same block never runs
+>> first_neg([3, -1, -5]) == -1
+rule first_neg(xs [Int]) Int
+    each x from xs
+        if x < 0
+            return x
+            x = 0
+        end
+    end
+    0
+end
+
+>> count_to(5) == 3
+rule count_to(n Int) Int
+    i = 0
+    while i < n
+        i += 1
+        if i == 3
+            break
+            i = 99
+        end
+        continue
+        i = 50
+    end
+    i
+end
+
+rule main(sys)
+    sys.print(first_neg([1, -2]))
+    return
+    sys.print("never")
+end

@@ -1,0 +1,5 @@
+// group 23 reject (audit F9): a literal key written twice; the later value silently won
+rule main(sys)
+    prices = {"tea": 3, "milk": 2, "tea": 4}
+    sys.print(prices["tea"])
+end

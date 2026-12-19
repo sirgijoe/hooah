@@ -3254,6 +3254,22 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     vty = prog.exprs[vs[i]].ty
                 end
             end
+            // group 23 (F9): a literal key written twice; the last value won with no message
+            seen_keys = [Text]()
+            each i from 0..ks.len
+                kt = _lit_key(prog, ks[i])
+                if kt != ""
+                    if seen_keys.contains(kt)
+                        shown_k = "this key"
+                        if kt.len <= 40 and not kt.contains("\n")
+                            shown_k = "`" + kt + "`"
+                        end
+                        prog.errors.add(f"line {prog.exprs[ks[i]].line}: {shown_k} is in this map twice; the later value replaces the earlier one, so keep one")
+                    else
+                        seen_keys.add(kt)
+                    end
+                end
+            end
             first_key = ""
             first_val = ""
             want_key = ""
@@ -6604,7 +6620,7 @@ rule check_bundle(bundle ast.ModuleBundle) ast.ModuleBundle
     bundle
 end
 
->> check(ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text]())).errors.len == 0
+>> check(ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text](), [Int]())).errors.len == 0
 rule check(prog ast.ProgramAst) ast.ProgramAst
     _check_module("main", prog, {Text: ast.ProgramAst}())
 end
@@ -6694,6 +6710,8 @@ rule silent_warnings(prog ast.ProgramAst) [Text]
         sids = _rule_stmts(prog, r.body)
         res = res.concat(_param_copy(prog, r, sids, value_rule))
         res = res.concat(_plain_braces(prog, r, sids))
+        res = res.concat(_unreachable(prog, r.body))
+        res = res.concat(_lost_result_type(prog, r))
     end
     // group 20 (F3, decision D3): the text after a variant is kept by the parser and used nowhere yet; say so where it is written
     each c from prog.choices
@@ -7421,4 +7439,320 @@ rule _plain_braces(prog ast.ProgramAst, r ast.RuleDecl, sids [Int]) [Text]
         end
     end
     res
+end
+
+// Group 23: the source form of a literal map key (`"a"`, `1`), or "" for any other key.
+rule _lit_key(prog ast.ProgramAst, id Int) Text
+    if id < 0 or id >= prog.exprs.len
+        return ""
+    end
+    when prog.exprs[id].kind
+        ast.EStr(sv) => return "\"" + sv + "\""
+        ast.EInt(v) => return v.replace("_", "")
+        _ => return ""
+    end
+    ""
+end
+
+// Group 23 (F8): a statement after `return`, `break` or `continue` in the same block never runs; one warning per block.
+// Also (probe UNCERTAIN item): an `else if` whose condition repeats an earlier one of the same `if` never runs.
+rule _unreachable(prog ast.ProgramAst, body [Int]) [Text]
+    res = [Text]()
+    warned = false
+    each i from 0..body.len
+        sid = body[i]
+        if sid < 0 or sid >= prog.stmts.len
+            continue
+        end
+        st = prog.stmts[sid]
+        word = ""
+        when st.kind
+            ast.SReturn(_) => word = "return"
+            ast.SBreak => word = "break"
+            ast.SContinue => word = "continue"
+            ast.SIf(conds, branches, else_body) =>
+                res = res.concat(_same_conds(prog, conds))
+                each b from branches
+                    res = res.concat(_unreachable(prog, b))
+                end
+                res = res.concat(_unreachable(prog, else_body))
+            ast.SWhile(_, wb) => res = res.concat(_unreachable(prog, wb))
+            ast.SEach(_, _, eb) => res = res.concat(_unreachable(prog, eb))
+            ast.SWhen(_, arms) =>
+                each a from arms
+                    res = res.concat(_unreachable(prog, a.body))
+                end
+            _ => _ = 0
+        end
+        if word != "" and not warned and i + 1 < body.len
+            nx = body[i + 1]
+            if nx >= 0 and nx < prog.stmts.len
+                res.add(f"line {prog.stmts[nx].line}: warning: this line never runs: the `{word}` on line {st.line} leaves the block first; remove it or move it above")
+                warned = true
+            end
+        end
+    end
+    res
+end
+
+// The `else if` conditions of one `if` that repeat an earlier condition of the same `if` (pure conditions only).
+rule _same_conds(prog ast.ProgramAst, conds [Int]) [Text]
+    if conds.len < 2
+        return [Text]()
+    end
+    res = [Text]()
+    keys = [Text]()
+    each c from conds
+        keys.add(_cond_key(prog, c, 0))
+    end
+    each j from 1..conds.len
+        if keys[j] != ""
+            each i from 0..j
+                if keys[i] == keys[j]
+                    res.add(f"line {prog.exprs[conds[j]].line}: warning: this `else if` repeats the condition on line {prog.exprs[conds[i]].line}, so its branch never runs")
+                    break
+                end
+            end
+        end
+    end
+    res
+end
+
+// A text that is equal for two conditions written the same way, or "" when the condition is not a pure value (a rule call,
+// a capability, `?`): two calls of the same rule may give different results.
+rule _cond_key(prog ast.ProgramAst, id Int, depth Int) Text
+    if id < 0 or id >= prog.exprs.len or depth > 30
+        return ""
+    end
+    when prog.exprs[id].kind
+        ast.EInt(v) => return "i:" + v
+        ast.EFloat(v) => return "f:" + v
+        ast.EBool(bv) =>
+            if bv
+                return "true"
+            end
+            return "false"
+        ast.EStr(sv) => return f"s{sv.len}:" + sv
+        ast.ENothing => return "Nothing"
+        ast.EIdent(nm) => return "n:" + nm
+        ast.EField(b, nm) =>
+            if b < 0 or b >= prog.exprs.len or _cap_like(prog.exprs[b].ty)
+                return ""
+            end
+            bk = _cond_key(prog, b, depth + 1)
+            if bk == ""
+                return ""
+            end
+            return "(" + bk + ")." + nm
+        ast.ECall(callee, args, _) =>
+            if not _pure_expr(prog, id, 0)
+                return ""
+            end
+            parts = [_cond_key(prog, callee, depth + 1)]
+            each a from args
+                parts.add(_cond_key(prog, a, depth + 1))
+            end
+            if "" in parts
+                return ""
+            end
+            return "call(" + parts.join(", ") + ")"
+        ast.EIndex(b, ix) =>
+            bk = _cond_key(prog, b, depth + 1)
+            ik = _cond_key(prog, ix, depth + 1)
+            if bk == "" or ik == ""
+                return ""
+            end
+            return "(" + bk + ")[" + ik + "]"
+        ast.EUnary(op, r) =>
+            rk = _cond_key(prog, r, depth + 1)
+            if rk == ""
+                return ""
+            end
+            return op + "(" + rk + ")"
+        ast.EBinary(op, l, r) =>
+            lk = _cond_key(prog, l, depth + 1)
+            rk = _cond_key(prog, r, depth + 1)
+            if lk == "" or rk == ""
+                return ""
+            end
+            return "(" + lk + " " + op + " " + rk + ")"
+        ast.EChain(ops, es) =>
+            out = ""
+            each ei from 0..es.len
+                ek = _cond_key(prog, es[ei], depth + 1)
+                if ek == ""
+                    return ""
+                end
+                if ei > 0 and ei - 1 < ops.len
+                    out = out + " " + ops[ei - 1] + " "
+                end
+                out = out + ek
+            end
+            return "chain(" + out + ")"
+        _ => return ""
+    end
+    ""
+end
+
+// Probe UNCERTAIN item: a rule with no result type whose last line is an operator value (`a and not b.or(false)`) throws the
+// value away; the plain no-op warning misses it when the value has a call in it. Points at the header.
+rule _lost_result_type(prog ast.ProgramAst, r ast.RuleDecl) [Text]
+    res = [Text]()
+    if (r.ret_ty != "" and r.ret_ty != "Nothing") or r.err_ty != "" or r.name == "main" or r.body.len == 0
+        return res
+    end
+    sid = r.body[r.body.len - 1]
+    if sid < 0 or sid >= prog.stmts.len
+        return res
+    end
+    when prog.stmts[sid].kind
+        ast.SExpr(ex) =>
+            if ex < 0 or ex >= prog.exprs.len or _noop_msg(prog, ex) != ""
+                return res
+            end
+            ty = prog.exprs[ex].ty
+            if ty == "" or ty == "?" or ty == "Nothing"
+                return res
+            end
+            op_value = false
+            when prog.exprs[ex].kind
+                ast.EBinary(_, _, _) => op_value = true
+                ast.EChain(_, _) => op_value = true
+                ast.EUnary(_, _) => op_value = true
+                _ => _ = 0
+            end
+            if op_value
+                res.add(f"line {prog.stmts[sid].line}: warning: rule `{r.name}` returns Nothing (no result type in its header), so this last value is thrown away; if it is the result, write `rule {r.name}(..) {ty}`")
+            end
+        _ => _ = 0
+    end
+    res
+end
+
+// Group 23 (F10): a `use` that nothing in the file names. A standard module is used when its name appears (`json.parse`,
+// `fs.Files`); a user or plugin module also counts as used when the file names, bare, any type or variant another loaded module
+// declares (a bare `Item` or `Red` may come from it). Warnings only; `mods` are the modules of the program.
+rule unused_uses(prog ast.ProgramAst, self_name Text, mods [ast.LoadedModule]) [Text]
+    res = [Text]()
+    if prog.uses.len == 0
+        return res
+    end
+    words = [Text]()
+    named = [Text]()
+    each e from prog.exprs
+        when e.kind
+            ast.EIdent(nm) => named.add(nm)
+            ast.ECall(_, _, ans) =>
+                each an from ans
+                    words = words.concat(_type_words(an))
+                end
+            _ => _ = 0
+        end
+    end
+    each st from prog.stmts
+        when st.kind
+            ast.SWhen(_, arms) =>
+                each a from arms
+                    named.add(a.pat_mod)
+                    words.add(a.pat_name)
+                end
+            _ => _ = 0
+        end
+    end
+    each r from prog.rules
+        each pa from r.params
+            words = words.concat(_type_words(pa.ty))
+        end
+        words = words.concat(_type_words(r.ret_ty))
+        words = words.concat(_type_words(r.err_ty))
+    end
+    each d from prog.datas
+        each fd from d.fields
+            words = words.concat(_type_words(fd.ty))
+        end
+    end
+    each c from prog.choices
+        each v from c.variants
+            each fd from v.fields
+                words = words.concat(_type_words(fd.ty))
+            end
+        end
+    end
+    each nt from prog.natives
+        words = words.concat(_type_words(nt))
+    end
+    // bare names another module declares
+    foreign = false
+    each lm from mods
+        if lm.name != self_name and not foreign
+            decl = [Text]()
+            each d from lm.prog.datas
+                decl.add(d.name)
+            end
+            each c from lm.prog.choices
+                decl.add(c.name)
+                each v from c.variants
+                    decl.add(v.name)
+                end
+            end
+            each w from words.concat(named)
+                if w in decl
+                    foreign = true
+                end
+            end
+        end
+    end
+    each ui from 0..prog.uses.len
+        loc = prog.uses[ui]
+        path0 = loc
+        if ui < prog.use_paths.len
+            path0 = prog.use_paths[ui]
+        end
+        used = loc in named
+        if not used
+            each w from words
+                if w == loc or w.starts_with(loc + ".")
+                    used = true
+                end
+            end
+        end
+        // `hua test` on this file also runs the `>>` examples of every user module it uses, so such a `use` does something
+        if not used and not is_std_mod(loc)
+            each lm2 from mods
+                if (lm2.name == loc or lm2.name == path0) and lm2.prog.tests.len > 0
+                    used = true
+                end
+            end
+        end
+        if not used and not is_std_mod(loc) and foreign
+            used = true
+        end
+        if not used
+            path = loc
+            if ui < prog.use_paths.len
+                path = prog.use_paths[ui]
+            end
+            shown = f"use {path}"
+            if path != loc
+                shown = f"use {path} as {loc}"
+            end
+            ln = 0
+            if ui < prog.use_lines.len
+                ln = prog.use_lines[ui]
+            end
+            res.add(f"line {ln}: warning: `{shown}` is not used: nothing in this file names `{loc}`; remove the line")
+        end
+    end
+    res
+end
+
+// The names in a type text: `{Text: [json.Value]}` gives `Text`, `json.Value`.
+>> _type_words("{Text: [json.Value]}") == ["Text", "json.Value"]
+>> _type_words("").len == 0
+rule _type_words(t Text) [Text]
+    s = t
+    each ch from ["[", "]", "{", "}", ":", ",", "(", ")", "<", ">", "?"]
+        s = s.replace(ch, " ")
+    end
+    s.words
 end

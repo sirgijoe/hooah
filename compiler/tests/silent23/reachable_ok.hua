@@ -1,0 +1,19 @@
+// group 23 pass, no warning: `return` as the last line of a block, `break` in an `if` with code after the `if`
+>> find([4, 7, 9], 7) == 1
+rule find(xs [Int], v Int) Int
+    at = -1
+    each i from 0..xs.len
+        if xs[i] == v
+            at = i
+            break
+        end
+    end
+    if at < 0
+        return -1
+    end
+    at
+end
+
+rule main(sys)
+    sys.print(find([1, 2], 2))
+end

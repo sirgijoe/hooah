@@ -248,7 +248,28 @@ D4. Warnings and exit codes: should `hua check --strict` (warnings fail) exist, 
     default? Recommend: yes to both; plain `check` keeps exit 0 but stops saying "cleanly" when it warned.
 D5. `hua test file.hua` with no examples: exit 0 or 1? Recommend: exit 1, same as the folder form, since
     "checked nothing" is not a pass.
+    DECIDED Dec 19 (Joseph: "do what you recommend"): exit stays 0, the note goes to stderr. Reason: 7 existing example-free `pass`
+    fixtures (noop, typed_lib, ...) are valid library files, so exit 1 would call them failures. This replaces the exit-1 recommendation.
 D6. Header-line and one-item-per-line strictness (F11-F13): errors now, or warnings for one release?
     Recommend: errors, after the corpus count shows the hit rate; the training data should never teach the loose forms.
 D7. Who runs the probes: Opus through `hua check/run` on Linux, and Joe on the PC for the hua.ps1 half?
     Recommend: yes; build the generator as a .hua tool so Joe can rerun it after every compiler group.
+
+## Group 23 (2026-12-19, built on HEAD 70faa79 / code 0209de9)
+
+Corpus: every `.hua` under compiler/src, compiler/tests (silent_probe_seeds included), examples, plugins and tools: 1,685 files
+(the brief said about 3,800; that count is not reproduced here). Each item was counted by running `hua check` on all 1,685 files with
+the HEAD compiler and the group 23 compiler and diffing exit code and output (RAN). Tests: `compiler/tests/silent23/run.sh` (fails on
+HEAD, passes on group 23, RAN) and `run.ps1` (UNTESTED-WIN); 12 fixtures appended to MANIFEST.txt.
+
+| item | result | kind | corpus |
+|---|---|---|---|
+| Same module `use`d twice in one file (`use json` / `use json`, also `use a.b` / `use a.b as c`) | FIXED: "`use json` is already on line 2; remove this line" (parser) | error | 0 files. Two different modules under one name already had a loader error, which is kept |
+| F9 duplicate literal key in a map literal (`{"a": 1, "a": 2}`, `{10: .., 1_0: ..}`) | FIXED: "`"a"` is in this map twice; the later value replaces the earlier one, so keep one" | error | 0 files. Computed keys are not compared |
+| F8 a line after `return`, `break`, `continue` in the same block | FIXED: "this line never runs: the `return` on line N leaves the block first" (one per block) | warning | 0 files |
+| F10 unused `use` | FIXED: "`use csv` is not used: nothing in this file names `csv`; remove the line" | warning | 12 files warn (12 `use` lines: 6x `use proc`, 2x `use dialogs`, 2x `use ui`, `use time`, `use fs`). False positives 0: for 11 of them the C output is byte-identical with the line blanked; the 12th is `plugin_uses_ui/plugins/demo/demo.hua`, whose unused `use ui` only exists to trigger the plugin-needs error (it warns only when checked on its own, never as a plugin). Counted as used: the name anywhere in code or a type (`fs.Files`, `[json.Value]()`), a bare type or variant another loaded module declares, and a user module with `>>` examples (FM: `hua test` runs a used module's examples) |
+| F15 `hua test file.hua` with no examples | PARTLY: the note now goes to stderr. Exit code stays 0 | runtime | D5 (exit 1) is HELD: with exit 1, 7 existing manifest `pass` fixtures fail (jobs_copy_probe, miscompile-tests/todo_last_line, silent14/fstr, noop, noop_more, param_copy, typed_lib); they need reclassifying to `probe` (an edit of existing manifest lines) before exit 1 can ship |
+| Probe UNCERTAIN: `else if` repeating an earlier condition of the same `if` | FIXED: "this `else if` repeats the condition on line N, so its branch never runs" | warning | 0 files. Only pure conditions are compared (a repeated rule call may differ) |
+| Probe UNCERTAIN: result type deleted from a header, body ends in a longer value (`n > 0 and not m.get("dead").or(false)`) | FIXED: "rule `alive` returns Nothing (no result type in its header), so this last value is thrown away; if it is the result, write `rule alive(..) Bool`" | warning | 0 files. Only operator values (`and`, `==`, `not`, ...) that the older no-op warning missed |
+
+Not changed: FM.md and `hua fm --brief` (byte-identical). `ProgramAst` gained `use_lines` (the line of each `use`).

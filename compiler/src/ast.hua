@@ -120,6 +120,8 @@ data ProgramAst
     natives [Text]
     // the module path of each `use` line, as written (`fishing.plan`); `uses` holds the name it is called by (`plan`, or the name after `as`)
     use_paths [Text]
+    // group 23: the line of each `use` (parallel to `uses`), for the duplicate and unused `use` messages
+    use_lines [Int]
 end
 
 data LoadedModule

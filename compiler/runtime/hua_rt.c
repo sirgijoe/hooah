@@ -3135,8 +3135,11 @@ void hua_test_faulted(const char* label) {
 int hua_test_summary(void) {
     if (g_test_pass + g_test_fail > 0 || (g_fuzz_cases == 0 && g_diff_total == 0)) {
         printf("%d examples: %d passed, %d failed\n", g_test_pass + g_test_fail, g_test_pass, g_test_fail);
-        if (g_test_pass + g_test_fail == 0)
-            printf("note: no `>>` examples ran, so `hua test` checked nothing here\n");
+        if (g_test_pass + g_test_fail == 0) {
+            /* group 23 (audit F15): on stderr. Exit stays 0: decision D5 (exit 1) is held, 7 manifest `pass` fixtures have no examples (docs/AUDIT-silent-ignore.md, Group 23) */
+            fflush(stdout);
+            fprintf(stderr, "note: no `>>` examples ran, so `hua test` checked nothing here\n");
+        }
     }
     if (g_test_fail > 0) {   /* group 15c: tells hua.sh / hua.ps1 an example failed, so `hua test` can end with the `hua diagnose` hint */
         const char* ff = getenv("HUA_TEST_FAILS_FILE");

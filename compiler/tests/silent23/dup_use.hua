@@ -1,0 +1,7 @@
+// group 23 reject: the same module twice; the second `use` did nothing
+use json
+use json
+
+rule main(sys)
+    sys.print(json.emit([1, 2]))
+end

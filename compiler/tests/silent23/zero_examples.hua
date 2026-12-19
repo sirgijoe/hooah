@@ -1,0 +1,4 @@
+// group 23 probe (audit F15): no `>>` examples, so `hua test` checks nothing: the note goes to stderr (exit stays 0, decision D5 held)
+rule main(sys)
+    sys.print("nothing to test")
+end

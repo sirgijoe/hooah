@@ -1,0 +1,14 @@
+// group 23 pass with 1 warning (probe UNCERTAIN item): `Bool` was deleted from the header and the last value was thrown away
+rule alive(n Int, m {Text: Bool})
+    n > 0 and not m.get("dead").or(false)
+end
+
+>> ok(1) == 1
+rule ok(n Int) Int
+    alive(n, {"dead": false})
+    n
+end
+
+rule main(sys)
+    sys.print(ok(2))
+end

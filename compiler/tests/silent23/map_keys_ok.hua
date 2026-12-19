@@ -1,0 +1,16 @@
+// group 23 pass, no warning: distinct literal keys and computed keys (not compared) stay quiet
+>> label(1) == "one"
+rule label(n Int) Text
+    m = {1: "one", 2: "two", 3: "three"}
+    m.get(n).or("?")
+end
+
+>> twice("a") == 2
+rule twice(k Text) Int
+    m = {k: 1, k + "": 2}
+    m[k]
+end
+
+rule main(sys)
+    sys.print(label(2))
+end
