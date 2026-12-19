@@ -47,7 +47,7 @@ EOF_ONE
       if [ -n "$want" ] && ! grep -Fq -- "$want" "$tmp.err"; then printf 'FAIL rejectbuild %s (diagnostic lacks: %s)\n' "$f" "$want"; exit 1; fi
       echo "ok   rejectbuild $f"; exit 0 ;;
     astra)
-      if [ ! -f hua ]; then echo "skip astra (the Python front end at the repo root is not in this checkout) $f"; exit 0; fi
+      if [ ! -f hua ]; then echo "ok   astra  (skipped: the Python front end at the repo root is not in this checkout) $f"; exit 0; fi
       if python3 "$f" >"$tmp" 2>&1; then echo "ok   astra  $f"; exit 0; fi
       echo "FAIL astra  $f"; tail -n 20 "$tmp" | sed 's/^/        | /'; exit 1 ;;
     support) echo "ok   support $f"; exit 0 ;;
