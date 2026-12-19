@@ -1682,3 +1682,21 @@ reject	compiler/tests/silent20/variant_msg_arity.hua	variant `Ready` takes 0 val
 reject	compiler/tests/silent20/variant_msg_type.hua	field `path` of `ReadFailed` is Text, found Int
 pass	compiler/tests/silent20/variant_msg_ok.hua	warning: the message text after variant `Blocked` is not used yet
 # Group 21 project walk limits (Dec 2026): impact.MAX_FILES 5000 and MAX_BYTES 16 MB; `hua patch` without `--entry` refuses on a project walk cut at a cap (other skipped files get a note) and `hua diagnose` prints the INCOMPLETE line and exits 3; the generated-project checks are compiler/tests/limits21/run.sh (no fixture files)
+# silent-ignore probe seeds (tools/silent_probe.sh mutates these; each checks clean and passes its examples)
+pass	compiler/tests/silent_probe_seeds/s01_arith.hua	9 examples: 9 passed, 0 failed
+pass	compiler/tests/silent_probe_seeds/s02_loops.hua	6 examples: 6 passed, 0 failed
+pass	compiler/tests/silent_probe_seeds/s03_data.hua	3 examples: 3 passed, 0 failed
+pass	compiler/tests/silent_probe_seeds/s04_choice.hua	9 examples: 9 passed, 0 failed
+pass	compiler/tests/silent_probe_seeds/s05_fails.hua	6 examples: 6 passed, 0 failed
+pass	compiler/tests/silent_probe_seeds/s06_option.hua	8 examples: 8 passed, 0 failed
+pass	compiler/tests/silent_probe_seeds/s07_text.hua	7 examples: 7 passed, 0 failed
+pass	compiler/tests/silent_probe_seeds/s08_lists.hua	6 examples: 6 passed, 0 failed
+pass	compiler/tests/silent_probe_seeds/s09_maps.hua	6 examples: 6 passed, 0 failed
+pass	compiler/tests/silent_probe_seeds/s10_use.hua	5 examples: 5 passed, 0 failed
+pass	compiler/tests/silent_probe_seeds/s10_util.hua	2 examples: 2 passed, 0 failed
+pass	compiler/tests/silent_probe_seeds/s11_main.hua	3 examples: 3 passed, 0 failed
+pass	compiler/tests/silent_probe_seeds/s12_private.hua	5 examples: 5 passed, 0 failed
+pass	compiler/tests/silent_probe_seeds/s13_nested.hua	5 examples: 5 passed, 0 failed
+pass	compiler/tests/silent_probe_seeds/s14_json.hua	3 examples: 3 passed, 0 failed
+pass	compiler/tests/silent_probe_seeds/s15_caps.hua	2 examples: 2 passed, 0 failed
+pass	compiler/tests/silent_probe_seeds/s16_alias.hua	4 examples: 4 passed, 0 failed
