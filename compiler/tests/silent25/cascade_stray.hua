@@ -1,0 +1,7 @@
+// Group 25: a misspelt `rule` gives one error for the word, not one per body line.
+rules clamp(n Int) Int
+    if n > 10
+        return 10
+    end
+    n
+end

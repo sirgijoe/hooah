@@ -1140,6 +1140,8 @@ end
 >> parse("rule f() Int\n    1\nend\nsys.print(1)\n").errors == ["line 4: unexpected top-level `sys`"]
 >> parse("rule f() Int\n    g(1,\nend\n").errors == ["line 2: the value on this line is not finished; close its `(` or `[`, or write the value"]
 >> parse("rule main(sys)\n    each i in 0..2\n        sys.print(i)\n    end\nend\n").errors[1] == "line 5: unexpected top-level `end`"
+>> parse("rule Int) Int\n    x = 1\n    if x > 0\n        return 1\n    end\n    0\nend\n").errors == ["line 1: expected `(` after `rule Int` (skipped 5 lines of the body, up to the `end` on line 7)"]
+>> parse("rule f() Int\n    1\nend\nfoo bar\nbaz\n\nqux\n").errors == ["line 4: unexpected top-level `foo` (and the next 2 lines, to line 7)"]
 
 // Group 22: an `else` that no open `if` takes (an extra `end` above closed the `if`, or a `while`/`each`/`when` inside the `if` lost
 // its `end`). Scans the current declaration's block keywords to say which; was "unexpected `else`: reserved word, rename it".
@@ -1884,6 +1886,7 @@ rule parse(src Text) ast.ProgramAst
         [Text](),
         [Text](),
         [Int](),
+        lr.warnings,
     )
     deep = _nesting_overflow(lr.tokens)
     if deep > 0
@@ -1905,12 +1908,55 @@ rule parse(src Text) ast.ProgramAst
     // that parsed with no error: after an error inside it, a stray `end` is that error's echo, not an extra `end`)
     last_rule = ""
     last_rule_ln = 0
+    // group 25: errors.len after the last top-level step that added no error; an unexpected-top-level message being folded
+    err_seen = 0
+    prev_n = 0
+    utl_idx = -1
+    utl_end = 0
+    utl_next = -1
+    utl_n = 0
+    utl_msg = ""
     last_end_ln = 0
     while true
+        if p.prog.errors.len == prev_n
+            err_seen = prev_n
+        end
+        prev_n = p.prog.errors.len
         p = _skip_nl(p)
         t = _tok(p)
         if t.kind == "EOF"
             break
+        end
+        // group 25: an indented line at the top level right after an error is the body of a block whose header failed (or of a
+        // rule that closed early): skip it to the next line that starts in column 1, take a column-1 `end` with it, and say so once
+        // on the error before it, instead of one `unexpected top-level` per body line
+        if t.col > 1 and p.pos > 0 and p.tokens[p.pos - 1].kind == "NL" and last_rule == "" and p.prog.errors.len > err_seen
+            n_skip = 0
+            end_skip = 0
+            while true
+                n_skip += 1
+                p = _skip_nl(_skip_line(p))
+                nt = _tok(p)
+                if nt.kind == "EOF" or nt.col == 1
+                    if nt.kind == "KW" and nt.val == "end"
+                        end_skip = nt.line
+                        p = _skip_line(p)
+                    end
+                    break
+                end
+            end
+            last_e = p.prog.errors.pop().or("")
+            skipped = f"{n_skip} lines"
+            if n_skip == 1
+                skipped = "1 line"
+            end
+            if end_skip > 0
+                p.prog.errors.add(f"{last_e} (skipped {skipped} of the body, up to the `end` on line {end_skip})")
+            else
+                p.prog.errors.add(f"{last_e} (skipped {skipped} of the body)")
+            end
+            utl_idx = -1
+            continue
         end
         if t.kind == "KW" and t.val == "use"
             p = _bump(p)
@@ -2068,9 +2114,27 @@ rule parse(src Text) ast.ProgramAst
             p = _err(p, t.line, f"unexpected `{t.val}` outside any rule: `rule {last_rule}` (line {last_rule_ln}) was closed by the `end` on line {last_end_ln}; an extra `end` between them closed it early")
             p = _skip_stray(p)
             last_rule = ""
+        else if utl_idx >= 0 and utl_idx == p.prog.errors.len - 1 and p.pos == utl_next
+            // group 25: consecutive `unexpected top-level` lines fold into the first one
+            utl_n += 1
+            utl_end = t.line
+            _ = p.prog.errors.pop()
+            if utl_n == 1
+                p.prog.errors.add(f"{utl_msg} (and the next line, line {utl_end})")
+            else
+                p.prog.errors.add(f"{utl_msg} (and the next {utl_n} lines, to line {utl_end})")
+            end
+            prev_n = -1
+            p = _skip_line(p)
+            utl_next = _skip_nl(p).pos
         else
             p = _err(p, t.line, f"unexpected top-level `{t.val}`")
+            utl_idx = p.prog.errors.len - 1
+            utl_end = t.line
+            utl_n = 0
+            utl_msg = p.prog.errors[utl_idx]
             p = _skip_line(p)
+            utl_next = _skip_nl(p).pos
         end
     end
     each ti from 0..pending_tests.len

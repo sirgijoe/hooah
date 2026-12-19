@@ -1,0 +1,638 @@
+// silent_probe_fam2 (families F2 F3 F9 F10; derived from silent_probe.hua): mutate the lines FROM..TO of one .hua file, run `hua check` (and `hua test`) on every mutant and classify it.
+// usage: silent_probe_fam2 <hua-root> <dir> <file.hua> <from> <to> <out-file> [<second-hua-root>]
+// <dir> is a scratch copy: the file is rewritten for each mutant and restored at the end.
+// ERR = compile error, WARN = accepted but the diagnostics differ from the seed, CHANGED = same check output but `hua test` differs,
+// SILENT = accepted with the same check output and the same test outcome as the seed (the compiler ignored the change).
+// One row per mutant, tab separated:
+//   class family file line extra names tested alt repair first-diagnostic mutated-line
+// extra: ERR = number of error lines (more than 1 is a cascade), else new diagnostic lines; names: yes when a diagnostic says `line N:` of the
+// mutated line; tested: yes when `hua test` ran on it; alt: result of the optional second compiler on an accepted mutant (ok / REJ / -);
+// repair: for an ERR whose message says "did you mean `X`", the outcome of applying it (fixed_tests, fixed, not_fixed, none).
+use fs
+use proc
+
+data Run
+    rc Int
+    txt Text
+end
+
+data Mutant
+    family Text
+    text Text
+end
+
+data Ctx
+    line Text
+    ind Text
+    code Text
+    cmt Text
+    no Int
+end
+
+data Res
+    cls Text
+    extra Int
+    names Text
+    tested Text
+    alt Text
+    repair Text
+    diag Text
+end
+
+rule exec(runner proc.Runner, cmd Text) Run
+    r = runner.run_args("sh", ["-c", cmd], 90000)
+    when r
+        Pass(v) => Run(v.code, v.stdout)
+        Fail(e) => Run(255, "probe: " + e)
+    end
+end
+
+rule is_ident(c Text) Bool
+    c.is_letters or c.is_digits or c == "_"
+end
+
+// true for every character that is outside a string literal (the quote marks count as inside)
+rule outside(code Text) [Bool]
+    mask = [Bool]()
+    inq = false
+    esc = false
+    each c from code.chars
+        if inq
+            mask.add(false)
+            if esc
+                esc = false
+            else if c == "\\"
+                esc = true
+            else if c == "\""
+                inq = false
+            end
+        else if c == "\""
+            inq = true
+            mask.add(false)
+        else
+            mask.add(true)
+        end
+    end
+    mask
+end
+
+rule comment_at(body Text, mask [Bool]) Int
+    i = 0
+    while i + 1 < body.len
+        if mask[i] and body[i] == "/" and body[i + 1] == "/"
+            return i
+        end
+        i += 1
+    end
+    body.len
+end
+
+rule tokens(code Text, mask [Bool]) [Text]
+    res = [Text]()
+    cur = ""
+    each i from 0..code.len
+        if code[i] == " " and mask[i]
+            if cur != ""
+                res.add(cur)
+                cur = ""
+            end
+        else
+            cur = cur + code[i]
+        end
+    end
+    if cur != ""
+        res.add(cur)
+    end
+    res
+end
+
+rule keywords() [Text]
+    ["use", "rule", "data", "choice", "native", "handle", "end", "if", "else", "while", "each", "from", "when", "return", "break", "continue", "fails", "as", "and", "or", "not", "in", "true", "false", "Pass", "Fail", "Hold", "Absent", "Int", "Text", "Bool", "Float"]
+end
+
+rule header_words() [Text]
+    ["rule", "data", "choice", "native", "use"]
+end
+
+// index of the first `(` that follows an identifier character, outside strings; -1 when there is none
+rule call_open(code Text, mask [Bool]) Int
+    each i from 1..code.len
+        if mask[i] and code[i] == "(" and is_ident(code[i - 1])
+            return i
+        end
+    end
+    0 - 1
+end
+
+rule close_of(code Text, mask [Bool], op Int) Int
+    depth = 0
+    each i from op..code.len
+        if mask[i]
+            if code[i] == "(" or code[i] == "[" or code[i] == "{"
+                depth += 1
+            else if code[i] == ")" or code[i] == "]" or code[i] == "}"
+                depth -= 1
+                if depth == 0
+                    return i
+                end
+            end
+        end
+    end
+    0 - 1
+end
+
+rule split_args(code Text, mask [Bool], lo Int, hi Int) [Text]
+    res = [Text]()
+    depth = 0
+    cur = ""
+    each i from lo..hi
+        if mask[i]
+            if code[i] == "(" or code[i] == "[" or code[i] == "{"
+                depth += 1
+            else if code[i] == ")" or code[i] == "]" or code[i] == "}"
+                depth -= 1
+            end
+        end
+        if code[i] == "," and depth == 0 and mask[i]
+            res.add(cur.trim)
+            cur = ""
+        else
+            cur = cur + code[i]
+        end
+    end
+    if cur.trim != ""
+        res.add(cur.trim)
+    end
+    res
+end
+
+// position of the `:` of a named argument `name: value`, or -1
+rule named_at(a Text) Int
+    i = 0
+    while i < a.len and is_ident(a[i])
+        i += 1
+    end
+    if i > 0 and i + 1 < a.len and a[i] == ":" and a[i + 1] == " "
+        return i
+    end
+    0 - 1
+end
+
+// [start, end] of the first receiver `name` in `name.member`, or an empty list
+rule recv_span(code Text, mask [Bool]) [Int]
+    each i from 1..code.len - 1
+        if mask[i] and code[i] == "." and is_ident(code[i - 1]) and code[i + 1].is_letters
+            s = i - 1
+            while s > 0 and is_ident(code[s - 1])
+                s -= 1
+            end
+            if code[s].is_letters
+                return [s, i]
+            end
+        end
+    end
+    [Int]()
+end
+
+rule swap_type(w Text) Text
+    when w
+        "Int" => "Text"
+        "Text" => "Int"
+        "Bool" => "Int"
+        "Float" => "Text"
+        _ => ""
+    end
+end
+
+rule last_close(code Text, mask [Bool]) Int
+    last = 0 - 1
+    each i from 0..code.len
+        if mask[i] and code[i] == ")"
+            last = i
+        end
+    end
+    last
+end
+
+rule put(ms [Mutant], x Ctx, fam Text, new_code Text) [Mutant]
+    t = x.ind + new_code
+    if x.cmt != ""
+        t = t + " " + x.cmt
+    end
+    put_raw(ms, x, fam, t)
+end
+
+rule put_raw(ms [Mutant], x Ctx, fam Text, t Text) [Mutant]
+    if t == x.line
+        return ms
+    end
+    each m from ms
+        if m.text == t and m.family == fam
+            return ms
+        end
+    end
+    ms.add(Mutant(fam, t))
+    ms
+end
+
+rule fam_tokens(ms [Mutant], x Ctx, toks [Text]) [Mutant]
+    each j from ["zzz", ")", ",", "end"]
+        ms = put(ms, x, "junk", x.code + " " + j)
+    end
+    each i from 0..toks.len
+        w = toks[i].words("([{.,:?)").first.or("")
+        if w != "" and w in keywords() and toks[i].starts_with(w)
+            tail = toks[i][w.len..]
+            t1 = toks
+            t1[i] = w[0..w.len - 1] + tail
+            ms = put(ms, x, "nearmiss", t1.join(" "))
+            t2 = toks
+            t2[i] = w + "s" + tail
+            ms = put(ms, x, "nearmiss", t2.join(" "))
+            break
+        end
+    end
+    if toks.len >= 2
+        a = x.no % toks.len
+        b = (x.no * 7 + 3) % toks.len
+        each k from [a, b]
+            t3 = toks
+            t3.remove_at(k)
+            ms = put(ms, x, "delete", t3.join(" "))
+        end
+    end
+    ms
+end
+
+rule fam_call(ms [Mutant], x Ctx, toks [Text], mask [Bool]) [Mutant]
+    op = call_open(x.code, mask)
+    if op < 0 or toks[0] in header_words()
+        return ms
+    end
+    cl = close_of(x.code, mask, op)
+    if cl < op
+        return ms
+    end
+    args = split_args(x.code, mask, op + 1, cl)
+    pre = x.code[0..op + 1]
+    post = x.code[cl..]
+    if args.is_empty
+        return ms
+    end
+    n0 = named_at(args[0])
+    a1 = args
+    if n0 < 0
+        a1[0] = "zz: " + args[0]
+        ms = put(ms, x, "named_add", pre + a1.join(", ") + post)
+    else
+        a1[0] = args[0][0..n0] + "x" + args[0][n0..]
+        ms = put(ms, x, "named_misspell", pre + a1.join(", ") + post)
+    end
+    if args.len >= 2 and n0 >= 0 and named_at(args[1]) >= 0
+        n1 = named_at(args[1])
+        a2 = args
+        a2[0] = args[1][0..n1] + args[0][n0..]
+        a2[1] = args[0][0..n0] + args[1][n1..]
+        ms = put(ms, x, "named_swap", pre + a2.join(", ") + post)
+    end
+    a3 = args
+    a3.remove_at(args.len - 1)
+    ms = put(ms, x, "missing_arg", pre + a3.join(", ") + post)
+    ms
+end
+
+rule fam_semantic(ms [Mutant], x Ctx, toks [Text], mask [Bool]) [Mutant]
+    sp = recv_span(x.code, mask)
+    if not sp.is_empty
+        ms = put(ms, x, "receiver", x.code[0..sp[0]] + "\"\"" + x.code[sp[1]..])
+    end
+    if toks[0] == "rule" and x.code.contains(") ")
+        lc = last_close(x.code, mask)
+        tail = x.code[lc + 1..].trim
+        w = tail.words.first.or("")
+        if swap_type(w) != ""
+            ms = put(ms, x, "return_type", x.code[0..lc + 1] + " " + swap_type(w) + tail[w.len..])
+        end
+    else if toks[0] == "rule" and x.code.ends_with(")")
+        ms = put(ms, x, "return_type", x.code + " Int")
+    end
+    if toks[0] == "return" and toks.len >= 2
+        if x.code == "return \"\""
+            ms = put(ms, x, "return_type", "return 1")
+        else
+            ms = put(ms, x, "return_type", "return \"\"")
+        end
+    end
+    if toks.len >= 3 and toks[1] == "=" and x.code.contains("(")
+        ms = put(ms, x, "discard", toks[2..].join(" "))
+    end
+    if toks[0] == "return" and toks.len >= 2 and x.code.contains("(")
+        ms = put(ms, x, "discard", toks[1..].join(" "))
+    end
+    q = 0 - 1
+    each i from 1..x.code.len
+        if q < 0 and mask[i] and x.code[i] == "?"
+            q = i
+        end
+    end
+    if q > 0
+        ms = put(ms, x, "drop_question", x.code[0..q] + x.code[q + 1..])
+    end
+    ms
+end
+
+// ---- families added in fam2 (audit F2, F3, F9, F10) ----
+
+rule kinds_of(lines [Text]) [Text]
+    res = [Text]()
+    cur = ""
+    each l from lines
+        if l.starts_with("choice ")
+            cur = "choice"
+        else if l.starts_with("data ")
+            cur = "data"
+        else if l.starts_with("rule ") or l.starts_with("native ") or l.starts_with("handle ")
+            cur = "rule"
+        end
+        res.add(cur)
+        if l == "end"
+            cur = ""
+        end
+    end
+    res
+end
+
+// index of the first occurrence of `op` outside strings, or -1
+rule find_op(code Text, mask [Bool], op Text) Int
+    each i from 0..code.len - op.len + 1
+        if mask[i] and code[i..i + op.len] == op
+            return i
+        end
+    end
+    0 - 1
+end
+
+rule is_upper_start(w Text) Bool
+    w.len > 0 and w[0].is_letters and w[0].upper == w[0]
+end
+
+// F2: `//` after a value drops the rest of the line
+rule fam_f2(ms [Mutant], x Ctx, toks [Text], mask [Bool], kind Text) [Mutant]
+    if toks[0] in header_words() or toks[0] == "else" or toks[0] == "end"
+        return ms
+    end
+    each op from [" + ", " - ", " * ", " % ", " / ", " div "]
+        p = find_op(x.code, mask, op)
+        if p > 0
+            ms = put(ms, x, "f2_op", x.code[0..p] + " // " + x.code[p + op.len..])
+        end
+    end
+    if kind == "rule" and not x.code.starts_with(">>") and toks.len >= 2
+        each t from [" // k", " // xs.len", " // 2"]
+            ms = put(ms, x, "f2_tail", x.code + t)
+        end
+    end
+    ms
+end
+
+// F3: a variant message string, extra constructor arguments
+rule fam_f3(ms [Mutant], x Ctx, toks [Text], mask [Bool], kind Text) [Mutant]
+    if kind == "choice" and toks[0] != "choice" and toks[0] != "end"
+        ms = put(ms, x, "f3_msg", x.code + " \"zzmsg\"")
+        ms = put(ms, x, "f3_msg_name", x.code + " \"bad {nope}\"")
+    end
+    if toks.len == 3 and toks[1] == "=" and is_upper_start(toks[2]) and not toks[2].contains("(") and not toks[2].contains(".")
+        ms = put(ms, x, "f3_ctor_args", x.code + "(1, \"zz\")")
+    end
+    if toks.len == 2 and toks[0] == "return" and is_upper_start(toks[1]) and not toks[1].contains("(") and not toks[1].contains(".")
+        ms = put(ms, x, "f3_ctor_args", x.code + "(1, \"zz\")")
+    end
+    if kind != "choice" and toks[0] != "choice"
+        op = call_open(x.code, mask)
+        if op > 0
+            s = op
+            while s > 0 and is_ident(x.code[s - 1])
+                s -= 1
+            end
+            cl = close_of(x.code, mask, op)
+            if cl > op and is_upper_start(x.code[s..op]) and not (x.code[s..op] in keywords())
+                ms = put(ms, x, "f3_extra_arg", x.code[0..cl] + ", \"zz\"" + x.code[cl..])
+            end
+        end
+    end
+    ms
+end
+
+// F9: duplicate literal key in a map literal
+rule fam_f9(ms [Mutant], x Ctx, mask [Bool]) [Mutant]
+    op = find_op(x.code, mask, "{")
+    if op < 0
+        return ms
+    end
+    cl = close_of(x.code, mask, op)
+    if cl <= op or (cl + 1 < x.code.len and x.code[cl + 1] == "(")
+        return ms
+    end
+    args = split_args(x.code, mask, op + 1, cl)
+    if args.is_empty or not args[0].contains(": ")
+        return ms
+    end
+    pre = x.code[0..op + 1]
+    post = x.code[cl..]
+    ms = put(ms, x, "f9_dup_first", pre + args[0] + ", " + args.join(", ") + post)
+    ms = put(ms, x, "f9_dup_last", pre + args.join(", ") + ", " + args[args.len - 1] + post)
+    ms
+end
+
+// F10: a `use` that nothing names
+rule fam_f10(ms [Mutant], x Ctx, toks [Text]) [Mutant]
+    if toks[0] == "use" and toks.len >= 2
+        each m from ["csv", "time"]
+            if m != toks[1]
+                ms = put_raw(ms, x, "f10_extra_use", x.line + "\n" + x.ind + "use " + m)
+            end
+        end
+        if toks.len == 2
+            ms = put(ms, x, "f10_alias", x.code + " as zq")
+        end
+    end
+    if x.no == 1
+        ms = put_raw(ms, x, "f10_prepend", "use csv\n" + x.line)
+    end
+    ms
+end
+
+rule gen(line Text, no Int, kind Text) [Mutant]
+    ms = [Mutant]()
+    k = 0
+    while k < line.len and (line[k] == " " or line[k] == "\t")
+        k += 1
+    end
+    body = line[k..].trim
+    if body.is_empty or line.len > 240
+        return ms
+    end
+    cpos = comment_at(body, outside(body))
+    code = body[0..cpos].trim
+    if code.is_empty
+        if no == 1
+            x0 = Ctx(line, line[0..k], code, body[cpos..], no)
+            ms = put_raw(ms, x0, "f10_prepend", "use csv\n" + line)
+        end
+        return ms
+    end
+    x = Ctx(line, line[0..k], code, body[cpos..], no)
+    mask = outside(code)
+    toks = tokens(code, mask)
+    ms = fam_f2(ms, x, toks, mask, kind)
+    ms = fam_f3(ms, x, toks, mask, kind)
+    ms = fam_f9(ms, x, mask)
+    ms = fam_f10(ms, x, toks)
+    ms
+end
+
+rule count_diag(txt Text, errors_only Bool) Int
+    n = 0
+    each l from txt.lines
+        if l.contains(": line ") and not (errors_only and l.contains(": warning:"))
+            n += 1
+        end
+    end
+    n
+end
+
+rule first_error(txt Text) Text
+    each l from txt.lines
+        if l.contains(": line ") and not l.contains(": warning:")
+            return l
+        end
+    end
+    txt.lines.first.or("")
+end
+
+rule short(t Text, n Int) Text
+    s = t.trim.replace("\t", " ").replace("\n", " ~ ")
+    if s.len > n
+        return s[0..n]
+    end
+    s
+end
+
+// [wrong, right] from a message "... `wrong` ...; did you mean `right`?", or an empty list
+rule suggestion(msg Text) [Text]
+    i = msg.index_of("did you mean `").or(0 - 1)
+    a = msg.index_of("`").or(0 - 1)
+    if i < 0 or a < 0 or a >= i
+        return [Text]()
+    end
+    rest = msg[i + 14..]
+    j = rest.index_of("`").or(0 - 1)
+    rest2 = msg[a + 1..]
+    b = rest2.index_of("`").or(0 - 1)
+    if j <= 0 or b <= 0
+        return [Text]()
+    end
+    [rest2[0..b], rest[0..j]]
+end
+
+rule main(sys) fails Text
+    a = sys.args
+    if a.len < 6
+        sys.print("usage: silent_probe_fam2 <hua-root> <dir> <file.hua> <from> <to> <out-file> [<second-hua-root>]")
+        sys.exit(2)
+    end
+    root = a[0]
+    dir = a[1]
+    name = a[2]
+    lo = Int(a[3]).or(1)
+    hi = Int(a[4]).or(1)
+    outp = a[5]
+    root2 = ""
+    if a.len >= 7
+        root2 = a[6]
+    end
+    files = sys.files
+    runner = sys.proc
+    path = dir + "/" + name
+    orig = files.read(path).or_err("cannot read " + path)?.replace("\r", "")
+    files.write(path, orig).or_err("cannot write " + path)?
+    lines = orig.split("\n")
+    kinds = kinds_of(lines)
+    pre = "cd " + dir + " && "
+    chk_cmd = pre + "sh " + root + "/hua.sh check " + name + " 2>&1"
+    tst_cmd = pre + "timeout 40 sh " + root + "/hua.sh test " + name + " 2>&1"
+    alt_cmd = pre + "sh " + root2 + "/hua.sh check " + name + " 2>&1"
+    base = exec(runner, chk_cmd)
+    bt = exec(runner, tst_cmd)
+    can_test = base.rc == 0 and bt.rc == 0 and not bt.txt.starts_with("0 examples")
+    if lo == 1
+        alt0 = "-"
+        if root2 != ""
+            alt0 = "rc" + Text(exec(runner, alt_cmd).rc)
+        end
+        row = "BASE\tcheck_rc=" + Text(base.rc) + "\ttest_rc=" + Text(bt.rc) + "\t" + name + "\t" + short(bt.txt.lines.last.or(""), 80) + "\t" + Text(count_diag(base.txt, false)) + " warnings\t" + alt0 + "\n"
+        files.append(outp, row).or_err("cannot write " + outp)?
+    end
+    counts = {"ERR": 0, "WARN": 0, "CHANGED": 0, "SILENT": 0}
+    top = hi
+    if top > lines.len
+        top = lines.len
+    end
+    each no from lo..top + 1
+        each m from gen(lines[no - 1], no, kinds[no - 1])
+            ls = lines
+            ls[no - 1] = m.text
+            files.write(path, ls.join("\n")).or_err("cannot write " + path)?
+            chk = exec(runner, chk_cmd)
+            names = "no"
+            if chk.txt.contains("line " + Text(no) + ":") or chk.txt.contains("line " + Text(no + 1) + ":")
+                names = "yes"
+            end
+            r = Res("SILENT", 0, names, "no", "-", "-", short(first_error(chk.txt), 150))
+            if chk.rc != 0
+                r.cls = "ERR"
+                r.extra = count_diag(chk.txt, true)
+                sg = suggestion(first_error(chk.txt))
+                r.repair = "none"
+                if not sg.is_empty and m.text.contains(sg[0])
+                    ls[no - 1] = m.text.replace(sg[0], sg[1])
+                    files.write(path, ls.join("\n")).or_err("cannot write " + path)?
+                    fixed = exec(runner, chk_cmd)
+                    r.repair = "not_fixed"
+                    if fixed.rc == 0
+                        r.repair = "fixed"
+                        if can_test
+                            ft = exec(runner, tst_cmd)
+                            if ft.rc == bt.rc and ft.txt == bt.txt
+                                r.repair = "fixed_tests"
+                            end
+                        end
+                    end
+                end
+            else if chk.txt != base.txt
+                r.cls = "WARN"
+                r.extra = count_diag(chk.txt, false) - count_diag(base.txt, false)
+            else
+                if can_test
+                    t = exec(runner, tst_cmd)
+                    r.tested = "yes"
+                    if t.rc != bt.rc or t.txt != bt.txt
+                        r.cls = "CHANGED"
+                    end
+                end
+                if root2 != ""
+                    if exec(runner, alt_cmd).rc == 0
+                        r.alt = "ok"
+                    else
+                        r.alt = "REJ"
+                    end
+                end
+            end
+            counts[r.cls] += 1
+            row = r.cls + "\t" + m.family + "\t" + name + "\t" + Text(no) + "\t" + Text(r.extra) + "\t" + r.names + "\t" + r.tested + "\t" + r.alt + "\t" + r.repair + "\t" + r.diag + "\t" + short(m.text, 110) + "\n"
+            files.append(outp, row).or_err("cannot write " + outp)?
+        end
+    end
+    files.write(path, orig).or_err("cannot write " + path)?
+    sys.print(name + " " + Text(lo) + ".." + Text(top) + " ERR " + Text(counts["ERR"]) + " WARN " + Text(counts["WARN"]) + " CHANGED " + Text(counts["CHANGED"]) + " SILENT " + Text(counts["SILENT"]))
+end

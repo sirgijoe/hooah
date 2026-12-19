@@ -1,0 +1,5 @@
+// Group 25: a user module for alias_user.hua.
+>> twice(2) == 4
+rule twice(n Int) Int
+    n * 2
+end

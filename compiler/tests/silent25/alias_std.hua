@@ -1,0 +1,6 @@
+// Group 25 (probe f10_alias): a standard module under another name is an error at the `use` line.
+use json as zq
+
+rule main(sys System)
+    sys.print(json.emit(1))
+end

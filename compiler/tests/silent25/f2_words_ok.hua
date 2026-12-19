@@ -1,0 +1,11 @@
+// Group 25 (audit F2): plain comments after a value stay quiet: words, one word that is no name of the file, a number with a unit.
+>> show(3) == "3"
+rule show(n Int) Text
+    t = Text(n) // done
+    u = t.trim // the amount
+    v = u.trim // 32 bytes
+    w = v.trim // read/write
+    x = w.trim // (optional)
+    y = x.trim // why?
+    y.trim // TODO
+end

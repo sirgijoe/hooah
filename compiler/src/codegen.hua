@@ -5558,7 +5558,7 @@ rule _eb_main_tail(bundle ast.ModuleBundle) Text
     out
 end
 
->> emit_bundle_c(ast.ModuleBundle([ast.LoadedModule("main", ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text](), [Int]()), "", "")], [Text]()), "build", false).contains("hua_rt.h")
+>> emit_bundle_c(ast.ModuleBundle([ast.LoadedModule("main", ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text](), [Int](), [Text]()), "", "")], [Text]()), "build", false).contains("hua_rt.h")
 rule emit_bundle_c(bundle ast.ModuleBundle, mode Text, typed Bool) Text
     out = "#include \"hua_rt.h\"\n#include <stdio.h>\n#include <string.h>\n\n"
     mods = {Text: ast.ProgramAst}()
@@ -6046,7 +6046,7 @@ rule _emit_fuzz_suite(entry ast.LoadedModule, target_rule Text, is_diff Bool) Fu
     FuzzSuite(defs, calls)
 end
 
->> emit_c(ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text](), [Int]()), "build").contains("#include \"hua_rt.h\"")
+>> emit_c(ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text](), [Int](), [Text]()), "build").contains("#include \"hua_rt.h\"")
 rule emit_c(prog ast.ProgramAst, mode Text) Text
     emit_bundle_c(ast.ModuleBundle([ast.LoadedModule("main", prog, "", "")], [Text]()), mode, false)
 end

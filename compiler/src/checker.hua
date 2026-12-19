@@ -3124,6 +3124,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 end
             else if nm == "desc"
                 ty = "SortDesc"
+            else if _alias_use(prog, nm) >= 0
+                au = _alias_use(prog, nm)
+                prog.errors.add(f"line {prog.use_lines[au]}: `use {prog.use_paths[au]} as {prog.uses[au]}` names the module `{prog.uses[au]}`, so `{nm}` is unknown in this file; write `{prog.uses[au]}.` where the code says `{nm}.`, or remove ` as {prog.uses[au]}`")
             else if env.mods.contains(nm)
                 prog.errors.add(f"line {ln}: module `{nm}` is not imported; add `use {nm}` at the top")
             else
@@ -6061,6 +6064,20 @@ rule _prop_call_hint(prog ast.ProgramAst, base_id Int, mname Text, args [Int]) T
     "`." + mname + "` is a property, drop the `()` (`" + recv + "." + mname + "`)"
 end
 
+// group 25 (probe f10_alias): `use a.b as c` while the code still names `b`; the index of that `use`, or -1
+rule _alias_use(prog ast.ProgramAst, nm Text) Int
+    each ui from 0..prog.uses.len
+        if ui < prog.use_paths.len and ui < prog.use_lines.len
+            p = prog.use_paths[ui]
+            last = p.split(".").last.or(p)
+            if prog.uses[ui] != nm and (p == nm or last == nm)
+                return ui
+            end
+        end
+    end
+    -1
+end
+
 // "; did you mean `total`?" for an unknown name close to a name in scope, or `config.FEE` for a name another module has; "" when none is close.
 rule _name_hint(env Env, nm Text) Text
     each u from env.uses
@@ -6632,7 +6649,7 @@ rule check_bundle(bundle ast.ModuleBundle) ast.ModuleBundle
     bundle
 end
 
->> check(ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text](), [Int]())).errors.len == 0
+>> check(ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text](), [Int](), [Text]())).errors.len == 0
 rule check(prog ast.ProgramAst) ast.ProgramAst
     _check_module("main", prog, {Text: ast.ProgramAst}())
 end
@@ -6733,6 +6750,8 @@ rule silent_warnings(prog ast.ProgramAst) [Text]
             end
         end
     end
+    // group 25 (F2): a comment after a value that reads as code, found by the lexer
+    res = res.concat(prog.lex_warnings)
     res
 end
 

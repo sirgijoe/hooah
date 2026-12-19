@@ -1,0 +1,5 @@
+// Group 25 (audit F2): `(lo + hi) // n` keeps only `(lo + hi)`; integer division is `div`.
+>> middle(2, 10, 3) == 12
+rule middle(lo Int, hi Int, n Int) Int
+    (lo + hi) // n
+end

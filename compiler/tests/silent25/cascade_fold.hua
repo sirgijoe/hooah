@@ -1,0 +1,9 @@
+// Group 25: several stray top-level lines in a row are one error.
+>> one() == 1
+rule one() Int
+    1
+end
+print one
+print two
+
+print three

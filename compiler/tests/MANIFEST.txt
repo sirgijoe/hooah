@@ -1752,3 +1752,15 @@ reject	compiler/tests/silent24/data_header.hua	the `data Person` line ends after
 pass	compiler/tests/silent24/lines_ok.hua	4 examples: 4 passed, 0 failed
 reject	compiler/tests/silent24/variant_empty_parens.hua	`Bad()` names none of the 1 value(s) of `Bad`
 pass	compiler/tests/silent24/variant_parens_ok.hua	4 examples: 4 passed, 0 failed
+pass	compiler/tests/silent_probe_seeds/s18_msgvariant.hua	5 examples: 5 passed, 0 failed
+pass	compiler/tests/silent25/f2_member.hua	warning: `//` starts a comment here, so `k` is ignored
+pass	compiler/tests/silent25/f2_paren.hua	warning: `//` starts a comment here, so `n` is ignored
+pass	compiler/tests/silent25/f2_text.hua	warning: `//` starts a comment here, so `"/catalog.json"` is ignored
+pass	compiler/tests/silent25/f2_words_ok.hua	1 examples: 1 passed, 0 failed
+reject	compiler/tests/silent25/alias_std.hua	alias_std.hua: line 2: `use json as zq`: a standard module keeps its own name
+reject	compiler/tests/silent25/alias_user.hua	line 2: `use g25_helper as hp` names the module `hp`
+pass	compiler/tests/silent25/g25_helper.hua	1 examples: 1 passed, 0 failed
+reject	compiler/tests/silent25/cascade_header.hua	(skipped 5 lines of the body, up to the `end` on line 8)
+reject	compiler/tests/silent25/cascade_stray.hua	unexpected top-level `rules` (skipped 4 lines of the body, up to the `end` on line 7)
+reject	compiler/tests/silent25/cascade_fold.hua	unexpected top-level `print` (and the next 2 lines, to line 9)
+reject	compiler/tests/silent25/cascade_two_roots.hua	line 7: unexpected top-level `rules` (skipped 1 line of the body

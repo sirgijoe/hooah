@@ -1,0 +1,3 @@
+# family<TAB>awk regex on the mutated line<TAB>reason (judged valid, class C). CHANGED f2_op rows are NOT allowlisted: the compiler said nothing, only an example caught them.
+f2_tail	" // [^ ]+$	a string literal cannot be divided, so a trailing comment after it is a plausible plain comment
+f2_tail	(=>|=) // [^ ]+$	nothing precedes the comment on the line, so no value is cut off

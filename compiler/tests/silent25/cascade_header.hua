@@ -1,0 +1,13 @@
+// Group 25: a damaged rule header gives one error; the body up to its `end` is skipped, not reported line by line.
+rule Int) Int
+    x = 1
+    if x > 0
+        return 1
+    end
+    0
+end
+
+>> ok() == 2
+rule ok() Int
+    2
+end

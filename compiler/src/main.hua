@@ -517,7 +517,7 @@ rule _data_module(m Manifest, blobs [Bytes]) ast.LoadedModule
         exprs.add(ast.ExprNode(ast.EBytesData(blobs[i]), 1, ""))
         consts.add(ast.ConstDecl(_data_const(m.data.or([Text]())[i]), i, 1))
     end
-    prog = ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), consts, [ast.RuleDecl](), [ast.TestCase](), exprs, [ast.StmtNode](), [Text](), [Text](), [Text](), [Int]())
+    prog = ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), consts, [ast.RuleDecl](), [ast.TestCase](), exprs, [ast.StmtNode](), [Text](), [Text](), [Text](), [Int](), [Text]())
     ast.LoadedModule(f"{m.name}_data", prog, m.name, "")
 end
 
@@ -941,7 +941,12 @@ rule _resolve_uses(files fs.Read, shipped fs.Read, prog ast.ProgramAst, origin T
         else if dep == "entry"
             st.bundle.errors.add("module name `entry` is reserved (it is the name of the program's own file); rename entry.hua")
         else if upath != dep and checker.is_std_mod(upath)
-            st.bundle.errors.add(f"`use {upath} as {dep}`: a standard module keeps its own name; write `use {upath}`")
+            // group 25: the file and line of the `use` (a plugin file keeps the bare message)
+            at = ""
+            if origin == "" and di < prog.use_lines.len
+                at = f"{mod_name}: line {prog.use_lines[di]}: "
+            end
+            st.bundle.errors.add(f"{at}`use {upath} as {dep}`: a standard module keeps its own name; write `use {upath}`")
         else if upath == dep and checker.is_std_mod(dep)
             _ = 0
         else if origin != ""

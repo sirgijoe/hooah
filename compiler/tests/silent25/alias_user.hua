@@ -1,0 +1,12 @@
+// Group 25 (probe f10_alias): `use g25_helper as hp` while the code still says `g25_helper.`: one error at the `use` line.
+use g25_helper as hp
+
+>> four() == 4
+rule four() Int
+    g25_helper.twice(2)
+end
+
+>> eight() == 8
+rule eight() Int
+    g25_helper.twice(4)
+end

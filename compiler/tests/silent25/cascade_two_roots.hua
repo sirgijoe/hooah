@@ -1,0 +1,14 @@
+// Group 25: two damaged headers are two errors; skipping the first body must not hide the second.
+rule Int) Int
+    x = 1
+    x
+end
+
+rules g(n Int) Int
+    n
+end
+
+>> ok() == 2
+rule ok() Int
+    2
+end

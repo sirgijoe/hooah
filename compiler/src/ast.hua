@@ -122,6 +122,8 @@ data ProgramAst
     use_paths [Text]
     // group 23: the line of each `use` (parallel to `uses`), for the duplicate and unused `use` messages
     use_lines [Int]
+    // group 25 (F2): the lexer's warnings (a comment after a value that reads as code), shown with the checker's warnings
+    lex_warnings [Text]
 end
 
 data LoadedModule

@@ -1,0 +1,5 @@
+// Group 25 (audit F2): `//` after a value starts a comment, so `k` is dropped and this returns xs.len (Python integer division).
+>> per_group([1, 2, 3, 4], 2) == 4
+rule per_group(xs [Int], k Int) Int
+    xs.len // k
+end

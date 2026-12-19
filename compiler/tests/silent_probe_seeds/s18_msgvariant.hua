@@ -1,0 +1,26 @@
+// Variant with a message string, a map literal, a trailing-expression rule and a mid-point rule.
+choice State
+    Ready "all good"
+    Blocked(why Text)
+end
+
+>> label(Ready) == "ready"
+>> label(Blocked("x")) == "blocked: x"
+rule label(s State) Text
+    when s
+        Ready => "ready"
+        Blocked(w) => "blocked: " + w
+    end
+end
+
+>> code("a") == 1
+>> code("z") == 0
+rule code(k Text) Int
+    m = {"a": 1, "b": 2}
+    m.get(k).or(0)
+end
+
+>> mid(2, 10, 3) == 4
+rule mid(lo Int, hi Int, n Int) Int
+    (lo + hi) div n
+end

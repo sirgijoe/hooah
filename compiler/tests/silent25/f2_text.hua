@@ -1,0 +1,6 @@
+// Group 25 (audit F2): `//` typed instead of `+` between two texts drops the second one.
+>> catalog("dir") == "dir"
+rule catalog(dir Text) Text
+    p = dir + "" // "/catalog.json"
+    p
+end
