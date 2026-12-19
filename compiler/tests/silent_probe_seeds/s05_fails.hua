@@ -1,0 +1,32 @@
+// Fallible rules: fails, Pass, Fail, ? and when on a result.
+>> half(10) == Pass(5)
+>> half(7) == Fail("odd")
+rule half(n Int) Int fails Text
+    if n % 2 == 1
+        return Fail("odd")
+    end
+    Pass(n div 2)
+end
+
+>> quarter(8) == Pass(2)
+>> quarter(6) == Fail("odd")
+rule quarter(n Int) Int fails Text
+    h = half(n)?
+    h2 = half(h)?
+    Pass(h2)
+end
+
+>> describe(8) == "ok 2"
+>> describe(6) == "bad odd"
+rule describe(n Int) Text
+    r = quarter(n)
+    when r
+        Pass(v) => "ok " + Text(v)
+        Fail(e) => "bad " + e
+    end
+end
+
+rule main(sys) fails Text
+    v = quarter(12)?
+    sys.print(v)
+end

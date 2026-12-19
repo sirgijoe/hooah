@@ -1,0 +1,49 @@
+// Lists: add, pop, index, slices, sorted, map and keep with rule names, sum.
+>> squares([1, 2, 3]) == [1, 4, 9]
+rule squares(xs [Int]) [Int]
+    xs.map(sq)
+end
+
+rule sq(n Int) Int
+    n * n
+end
+
+>> big([1, 20, 3, 40]) == [20, 40]
+rule big(xs [Int]) [Int]
+    xs.keep(is_big)
+end
+
+rule is_big(n Int) Bool
+    n > 10
+end
+
+>> top2([5, 9, 1, 7]) == [9, 7]
+rule top2(xs [Int]) [Int]
+    xs.sorted(desc)[0..2]
+end
+
+>> drop_last([1, 2, 3]) == [1, 2]
+rule drop_last(xs [Int]) [Int]
+    ys = xs
+    _ = ys.pop()
+    ys
+end
+
+>> push_all([1], [2, 3]) == [1, 2, 3]
+rule push_all(xs [Int], more [Int]) [Int]
+    ys = xs
+    each m from more
+        ys.add(m)
+    end
+    ys
+end
+
+>> total([1, 2, 3, 4]) == 10
+rule total(xs [Int]) Int
+    xs.sum
+end
+
+rule main(sys)
+    sys.print(squares([1, 2, 3]))
+    sys.print(total(big([5, 50])))
+end

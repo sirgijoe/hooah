@@ -1,0 +1,6 @@
+# family<TAB>awk regex on the mutated line<TAB>reason (every entry is a judgement that the mutant is VALID Hooah, class C; keep this list short)
+duplicate	^[A-Za-z_.]+ (=|\+=|-=) 	assignment repeated: valid code (it runs twice); the example tests cannot tell, a defect only if the second run is wrong
+duplicate	^(sys|out|io)\.[a-z]+\(	a second print statement is valid code
+receiver	""\.(len|is_empty|starts_with|ends_with|contains|upper|lower|trim|words|lines|split)	the receiver became an empty Text, which has that member: valid
+delete	^>> 	an example's input was edited: valid, the example just checks different data
+return_type	^return (""|1)$	returning a literal of the rule's own type on an untested path: valid

@@ -868,7 +868,7 @@ rule _resolve_dep(files fs.Read, shipped fs.Read, origin Text, dep Text, st Load
 end
 
 // Group 19: where else under the module root a file named `fname` lives (2.6 #4): a bounded walk in name order, at most 3 hits; dot folders,
-// build, node_modules, plugins and links are skipped.
+// node_modules, plugins, links and `build` folders without .hua (impact.skip_folder) are skipped.
 rule _find_named(files fs.Read, fname Text) [Text]
     hits = [Text]()
     level = [""]
@@ -882,10 +882,10 @@ rule _find_named(files fs.Read, fname Text) [Text]
                 ask = "."
             end
             each nm from files.list(ask).or([Text]()).sorted
-                if nm.starts_with(".") or nm in ["build", "node_modules", "plugins"]
+                full = _join_dir(dir, nm)
+                if nm == "plugins" or impact.skip_folder(files, full, nm)
                     continue
                 end
-                full = _join_dir(dir, nm)
                 when files.info(full)
                     Fail(_) => _ = 0
                     Pass(inf) =>
@@ -2142,12 +2142,19 @@ rule _patch_check(file Text, entry_file Text, new_prog ast.ProgramAst, new_src T
 end
 
 // A patch without `--entry` checks only the file itself. Every other file of its folder that uses the patched name is checked as an entry too (with the
-// same project walk as `hua impact`); one that checked before the patch and would not after it refuses the patch.
+// same project walk as `hua impact`); one that checked before the patch and would not after it refuses the patch. A walk cut at a cap (files, bytes
+// or folders) refuses it too, since a file past the cut may use the name; other skipped files (INCOMPLETE) are named in a note.
 rule _check_importers(file Text, target Text, old_src Text, old_prog ast.ProgramAst, new_prog ast.ProgramAst, new_src Text, files fs.Files, app_dir Text, env_root Text?, is_win Bool, out io.Out) fails Text
     pm_try = impact.load_project(files, file, "", "")
     when pm_try
         Fail(_) => return Pass(Nothing)
         Pass(pm) =>
+            if impact.capped(pm)
+                return Fail(f"patch refused: the project is incomplete ({pm.incomplete}), so a file that uses `{target}` may not be checked; run it from a narrower folder or module root (a folder with a hua.toml), or pass `--entry <app.hua>` to check against one program; {file} untouched")
+            end
+            if pm.incomplete != ""
+                out.print(f"note: {pm.incomplete}; those files are not checked")
+            end
             res = impact.resolve(pm, target)
             if res.ambiguous != "" or not res.found
                 return Pass(Nothing)
@@ -2185,11 +2192,14 @@ end
 
 // B2: the files of the project (the folder of `entry_file` and below, as `hua impact` reads it) that `use` the patched file and hold `>>` examples,
 // as paths the launcher can pass to `hua test`; at most MAX_PATCH_USERS. The launcher runs them after the patch is written and prints one `users:` line.
-rule _patch_users(files fs.Files, entry_file Text, file Text) [Text]
+rule _patch_users(files fs.Files, entry_file Text, file Text, out io.Out) [Text]
     res = [Text]()
     when impact.load_project(files, entry_file, file, "")
         Fail(_) => return res
         Pass(pm) =>
+            if impact.capped(pm)
+                out.print(f"note: the users below are not all of them ({pm.incomplete})")
+            end
             root = _root_or_empty(files, entry_file)
             each i from 0..pm.files.len
                 pf = pm.files[i]
@@ -2416,7 +2426,7 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
         files.write(stage_c, c_src).or_err(f"cannot write {stage_c}")?
         _write_native(files, checked, st, stage_c)?
         files.write(stage_hua, pr.src).or_err(f"cannot write {stage_hua}")?
-        users = _patch_users(files, entry_file, file)
+        users = _patch_users(files, entry_file, file, out)
         if users.len > 0
             files.write(stage_hua + ".users", users.join("\n") + "\n").or_err(f"cannot write {stage_hua}.users")?
         end
@@ -2718,6 +2728,11 @@ rule _diagnose(args [Text], files fs.Files, runner proc.Runner, app_dir Text, en
     end
     pm = impact.load_project(files, file, "", cwd)?
     d = devtools.diagnose(bundle, srcs, path.name(file), file, txt, pm, only, all)
+    if pm.incomplete != ""
+        out.print(pm.incomplete)
+        out.print(d.text)
+        return Pass(3)
+    end
     out.print(d.text)
     Pass(d.code)
 end
@@ -4166,7 +4181,7 @@ rule _has_example(src Text) Bool
 end
 
 // Group 19 `hua testlist <folder> [--recursive|-r]`: the .hua files with a `>>` line that `hua test <folder>` runs, one path per line relative to the
-// folder (with `/`), level by level, each folder in name order. Dot folders, build, node_modules, plugins and links to folders are skipped. Without
+// folder (with `/`), level by level, each folder in name order. Dot folders, node_modules, plugins, links to folders and `build` folders without .hua (impact.skip_folder) are skipped. Without
 // --recursive only the folder itself, and a note on stderr counts the subfolders that hold examples. Nothing found: exit 1.
 rule _testlist(args [Text], files fs.Files, out io.Out) fails Text
     usage = "usage: hua testlist <folder> [--recursive]"
@@ -4199,12 +4214,12 @@ rule _testlist(args [Text], files fs.Files, out io.Out) fails Text
             end
             names = files.list(full).or([Text]())
             each nm from names.sorted
-                if nm.starts_with(".") or nm in ["build", "node_modules", "plugins"]
-                    continue
-                end
                 r2 = nm
                 if rel != ""
                     r2 = f"{rel}/{nm}"
+                end
+                if nm == "plugins" or impact.skip_folder(files, _join_dir(dir, r2), nm)
+                    continue
                 end
                 when files.info(_join_dir(dir, r2))
                     Fail(_) => _ = 0

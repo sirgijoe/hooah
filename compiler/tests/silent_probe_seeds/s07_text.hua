@@ -1,0 +1,41 @@
+// Text: f-strings, split, join, trim, replace, slices, comparison.
+>> initials("ada lovelace") == "AL"
+rule initials(name Text) Text
+    parts = name.words
+    res = ""
+    each p from parts
+        res = res + p[0..1].upper
+    end
+    res
+end
+
+>> slug(" Hello  World ") == "hello-world"
+rule slug(s Text) Text
+    s.trim.lower.words.join("-")
+end
+
+>> pad_num(7, 3) == "007"
+rule pad_num(n Int, width Int) Text
+    Text(n).pad_start(width, "0")
+end
+
+>> report("x", 3) == "x has 3 items"
+rule report(name Text, n Int) Text
+    f"{name} has {n} items"
+end
+
+>> csv_row("a,b,c") == "a|b|c"
+rule csv_row(s Text) Text
+    s.split(",").join("|")
+end
+
+>> is_hello("hello there") == true
+>> is_hello("bye") == false
+rule is_hello(s Text) Bool
+    s.starts_with("hello")
+end
+
+rule main(sys)
+    sys.print(initials("grace hopper"))
+    sys.print(report("box", 2))
+end

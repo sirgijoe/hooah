@@ -1,0 +1,10 @@
+// Group 20 (F3): a variant with a message text skipped every constructor check: `Ready(1, 2, "x")` compiled.
+choice S
+    Ready "all good"
+    Blocked(why Text)
+end
+
+rule main(sys)
+    a = Ready(1, 2, "x")
+    sys.print(Text(a))
+end

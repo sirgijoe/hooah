@@ -1,0 +1,51 @@
+// while, each over a list and a range, break, continue, +=.
+>> sum_to(4) == 10
+>> sum_to(0) == 0
+rule sum_to(n Int) Int
+    total = 0
+    each i from 0..n + 1
+        total += i
+    end
+    total
+end
+
+>> first_big([1, 5, 20, 30], 10) == 20
+>> first_big([1, 2], 10) == 0
+rule first_big(xs [Int], limit Int) Int
+    found = 0
+    each x from xs
+        if x > limit
+            found = x
+            break
+        end
+    end
+    found
+end
+
+>> evens([1, 2, 3, 4, 6]) == [2, 4, 6]
+rule evens(xs [Int]) [Int]
+    res = [Int]()
+    each x from xs
+        if x % 2 == 1
+            continue
+        end
+        res.add(x)
+    end
+    res
+end
+
+>> halvings(40) == 5
+rule halvings(n Int) Int
+    count = 0
+    cur = n
+    while cur > 1
+        cur = cur div 2
+        count += 1
+    end
+    count
+end
+
+rule main(sys)
+    sys.print(sum_to(10))
+    sys.print(halvings(1000))
+end

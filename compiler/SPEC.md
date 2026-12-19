@@ -20,6 +20,7 @@ Every rule below is designed to eliminate Python/Rust near-misses, prevent casca
       Blocked(why Text)
   end
   ```
+- **Named arguments** (`Item(qty: 2, name: "a")`) are only for `data` and variant constructors; `name:` in a rule or method call is an error (write the arguments in order).
 - **Constants:** `LIMIT = 10` (top-level UPPER_CASE, literals/constants only).
 - **Private items:** leading `_` (`rule _helper`, `data _Node`) stays file-private.
 
@@ -52,7 +53,7 @@ Blocks do **not** rely on indentation to close; every compound header closes wit
   end
   ```
 - **Inline examples (`>>`):** `>> expr` (boolean assertion, e.g. `>> add(2, 3) == 5` or `>> (2, 3) == 5` directly above `rule`).
-- **CLI:** `hua check <file>`, `hua test <file>`, `hua build <file> [-OutExe out.exe]`, `hua run <file>` (the launchers `hua.cmd`/`hua.ps1`; `hua.sh` on Linux and macOS takes `-o out` instead). The compiler binary itself is `hua <build|test> <in.hua> <out.c>`.
+- **CLI:** `hua check <file>`, `hua test <file>`, `hua build <file> [-OutExe out.exe]`, `hua run <file>` (`-o out` and `-OutExe out` are the same on every launcher; an unknown flag or a second file is a usage error, exit 2; `hua run <file> [-v]` gives every later word to the program). The compiler binary itself is `hua <build|test> <in.hua> <out.c>`.
 
 ## 6. Modules and folders
 - **`use` line:** `use name`, `use folder.name` or `use folder.name as local`, at the top of the file, one module per line. Parts are identifiers joined by dots; no file paths, quotes, `..` or extension. Anything else on the line is an error (it used to be dropped silently).

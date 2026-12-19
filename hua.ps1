@@ -46,10 +46,10 @@ if ($all.Count -gt 0) {
 }
 
 # --allow-slow (any position, before any `--`): fuzz step-limit hits from slow recursion become WARN (HUA_FUZZ_ALLOW_SLOW=1); loops still FAIL
-$dd = [array]::IndexOf($all, "--"); $kept = @()
+$dd = [array]::IndexOf($all, "--"); $kept = @(); $slowSeen = $false
 # --timings (check and test, before any `--`): one last line `timings: parse N check N codegen N [cc N run N] ms` (F1; UNTESTED-WIN)
 $timingCmd = ($all.Count -ge 1 -and @("check", "test") -contains [string]$all[0])
-for ($k = 0; $k -lt $all.Count; $k++) { if ([string]$all[$k] -eq "--allow-slow" -and ($dd -lt 0 -or $k -lt $dd)) { $env:HUA_FUZZ_ALLOW_SLOW = "1" } elseif ($timingCmd -and [string]$all[$k] -eq "--timings" -and ($dd -lt 0 -or $k -lt $dd)) { $env:HUA_TIMINGS = "1" } else { $kept += $all[$k] } }
+for ($k = 0; $k -lt $all.Count; $k++) { if ([string]$all[$k] -eq "--allow-slow" -and ($dd -lt 0 -or $k -lt $dd)) { $env:HUA_FUZZ_ALLOW_SLOW = "1"; $slowSeen = $true } elseif ($timingCmd -and [string]$all[$k] -eq "--timings" -and ($dd -lt 0 -or $k -lt $dd)) { $env:HUA_TIMINGS = "1" } else { $kept += $all[$k] } }
 function Write-HuaTimings([string]$GenCPath, [string]$Extra) {   # F1 (UNTESTED-WIN)
     if ($env:HUA_TIMINGS -ne "1") { return }
     $tl = "parse ? check ? codegen ?"
@@ -109,6 +109,38 @@ if (@("check", "build", "test", "run", "pin", "trust", "patch") -notcontains $Co
     if (Test-Path -LiteralPath $HuaTool) { & $HuaTool @all; exit $LASTEXITCODE }
     [Console]::Error.WriteLine("hua: unknown command '$Command'"); [Console]::Error.WriteLine($usage); exit 2
 }
+# group 20 (F4-F6): check, build, test, pin and trust take one file (test: or one folder) and only their own flags, in any order; any other
+# word is exit 2 with the command's usage line (it used to be ignored). `run`: the words after the file go to the program. Same table as hua.sh. UNTESTED-WIN
+$StrictVerbose = $false
+if (@("check", "build", "test", "pin", "trust") -contains $Command) {
+    $su = if ($Command -eq "check") { "usage: hua check file.hua [-v] [--timings]" } elseif ($Command -eq "build") { "usage: hua build file.hua [-v] [-o out | -OutExe out] [-Gui]" } elseif ($Command -eq "test") { "usage: hua test file.hua [-v] [--timings] [--fuzz [--allow-slow]]   or   hua test <folder> [--recursive] [-v] [--timings]" } else { "usage: hua $Command <plugin folder>" }
+    $sw = if ($Command -eq "pin" -or $Command -eq "trust") { "folder" } else { "file" }
+    $np = 0; $p1 = ""; $sfz = $false; $src = $false; $sdd = $false; $sKept = @($Command)
+    for ($k = 1; $k -lt $all.Count; $k++) {
+        $w = [string]$all[$k]
+        if (-not $sdd) {
+            if ($w -ceq "--") { $sdd = $true; $sKept += $w; continue }
+            if ($w -ceq "-v" -or $w -ceq "--verbose") { $StrictVerbose = $true; continue }   # taken out here, as hua.sh does, so `test <folder> -v` is the folder form
+            if ($Command -eq "test" -and $w -ceq "--fuzz") { $sfz = $true; $sKept += $w; continue }
+            if ($Command -eq "test" -and ($w -ceq "--recursive" -or $w -ceq "-r")) { $src = $true; $sKept += $w; continue }
+            if ($Command -eq "build" -and $w -ieq "-Gui") { $sKept += $w; continue }
+            if ($Command -eq "build" -and ($w -ieq "-OutExe" -or $w -ieq "-o")) {
+                if ($k + 1 -ge $all.Count) { [Console]::Error.WriteLine("hua build: $w needs a file name"); [Console]::Error.WriteLine($su); exit 2 }
+                $sKept += $w; $sKept += $all[$k + 1]; $k++; continue
+            }
+            if ($w.Length -gt 1 -and $w.StartsWith("-")) { [Console]::Error.WriteLine("hua ${Command}: unknown flag ``$w``"); [Console]::Error.WriteLine($su); exit 2 }
+        }
+        $np++; $sKept += $w
+        if ($np -eq 1) { $p1 = $w; continue }
+        [Console]::Error.WriteLine("hua ${Command}: one $sw at a time; ``$w`` is an extra argument (run hua $Command once for each $sw)"); [Console]::Error.WriteLine($su); exit 2
+    }
+    if ($np -lt 1) { [Console]::Error.WriteLine($su); exit 2 }
+    if ($slowSeen -and -not $sfz) { [Console]::Error.WriteLine("hua ${Command}: ``--allow-slow`` is only for ``test --fuzz`` and ``patch``"); [Console]::Error.WriteLine($su); exit 2 }
+    if ($Command -eq "test" -and (Test-Path -LiteralPath $p1 -PathType Container)) {
+        if ($sfz) { [Console]::Error.WriteLine("hua test: ``--fuzz`` takes a file, not a folder"); [Console]::Error.WriteLine($su); exit 2 }
+    } elseif ($src) { [Console]::Error.WriteLine("hua ${Command}: ``--recursive`` is for a folder"); [Console]::Error.WriteLine($su); exit 2 }
+    $all = @($sKept)
+}
 if ($Command -eq "pin" -or $Command -eq "trust") {   # hua pin <plugin folder>: record the current hash of each file plugin.json lists; hua trust <folder>: allow a native plugin you added (plugins\TRUSTED.json). UNTESTED-WIN
     $HuaPin = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "bin\hua.exe"
     if (-not (Test-Path -LiteralPath $HuaPin)) { [Console]::Error.WriteLine("Missing $HuaPin. Run .\bootstrap.cmd first."); exit 1 }
@@ -159,6 +191,7 @@ if ($Command -eq "test" -and $all.Count -eq 2 -and (Test-Path -LiteralPath ([str
     exit 1
 }
 $OutExe = ""; $Gui = $false; $Fuzz = $false; $PassArgs = @(); $Verbose = [bool]($env:HUA_VERBOSE -and $env:HUA_VERBOSE -ne "0")
+if ($StrictVerbose) { $Verbose = $true }
 if ($Command -ne "patch") {   # -v / --verbose before the file name (also between --fuzz and it): same as after it
     $k = 1
     while ($k -lt $all.Count -and ([string]$all[$k] -ceq "-v" -or [string]$all[$k] -eq "--verbose" -or ($Command -eq "test" -and [string]$all[$k] -eq "--fuzz"))) {
@@ -178,8 +211,8 @@ if ($Command -eq "test" -and [string]$all[1] -eq "--fuzz") {
 while ($i -lt $all.Count) {
     $a = [string]$all[$i]
     if ($a -eq "--") { if ($i + 1 -lt $all.Count) { $PassArgs = @($all[($i + 1)..($all.Count - 1)]) }; break }
-    elseif ($a -ieq "-OutExe" -or $a -eq "-o") { if ($i + 1 -ge $all.Count) { [Console]::Error.WriteLine("hua: $a needs a file name"); exit 2 }; $OutExe = [string]$all[$i + 1]; $i += 2 }
-    elseif ($a -ieq "-Gui") { $Gui = $true; $i++ }
+    elseif ($Command -eq "build" -and ($a -ieq "-OutExe" -or $a -eq "-o")) { if ($i + 1 -ge $all.Count) { [Console]::Error.WriteLine("hua: $a needs a file name"); exit 2 }; $OutExe = [string]$all[$i + 1]; $i += 2 }
+    elseif ($Command -eq "build" -and $a -ieq "-Gui") { $Gui = $true; $i++ }   # run: -o and -Gui belong to the program (group 20)
     elseif ($a -ceq "-v" -or $a -eq "--verbose") { $Verbose = $true; $i++ }
     elseif ($a -eq "--fuzz" -and $Command -eq "test") { $Fuzz = $true; $i++ }
     else { $PassArgs = @($all[$i..($all.Count - 1)]); break }   # no "--": everything left goes to the program

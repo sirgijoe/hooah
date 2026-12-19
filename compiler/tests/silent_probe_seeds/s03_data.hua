@@ -1,0 +1,34 @@
+// data records: header, fields, positional construction, field read and write.
+data Point
+    x Int
+    y Int
+end
+
+data Segment
+    name Text
+    from_pt Point
+    to_pt Point
+end
+
+>> manhattan(Point(1, 2), Point(4, 6)) == 7
+rule manhattan(a Point, b Point) Int
+    dx = b.x - a.x
+    dy = b.y - a.y
+    dx + dy
+end
+
+>> shift(Point(1, 2), 3).x == 4
+rule shift(p Point, by Int) Point
+    q = p
+    q.x = p.x + by
+    q
+end
+
+>> label(Segment("s", Point(0, 0), Point(3, 4))) == "s:7"
+rule label(s Segment) Text
+    f"{s.name}:{manhattan(s.from_pt, s.to_pt)}"
+end
+
+rule main(sys)
+    sys.print(label(Segment("main", Point(0, 0), Point(1, 1))))
+end

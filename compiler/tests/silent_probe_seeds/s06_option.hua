@@ -1,0 +1,38 @@
+// Options: Hold, Absent, .or, .ok_or, when on an option.
+>> find_first([3, 8, 12], 5) == Hold(8)
+>> find_first([1], 5) == Absent
+rule find_first(xs [Int], over Int) Int?
+    each x from xs
+        if x > over
+            return Hold(x)
+        end
+    end
+    Absent
+end
+
+>> first_or([3, 8], 5, 0) == 8
+>> first_or([1], 5, 0) == 0
+rule first_or(xs [Int], over Int, dflt Int) Int
+    find_first(xs, over).or(dflt)
+end
+
+>> show([9], 5) == "found 9"
+>> show([], 5) == "none"
+rule show(xs [Int], over Int) Text
+    r = find_first(xs, over)
+    when r
+        Hold(v) => "found " + Text(v)
+        Absent => "none"
+    end
+end
+
+>> need([9], 5) == Pass(9)
+>> need([1], 5) == Fail("missing")
+rule need(xs [Int], over Int) Int fails Text
+    v = find_first(xs, over).ok_or("missing")?
+    Pass(v)
+end
+
+rule main(sys)
+    sys.print(show([1, 7], 5))
+end

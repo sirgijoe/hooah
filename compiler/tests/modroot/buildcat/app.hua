@@ -1,0 +1,8 @@
+// Group 20: a source category folder named `build` (like src/build/ in a prompt library) is walked like any other folder.
+use build.tools
+
+rule probe() Text
+    tools.label()
+end
+
+>> probe() == "tools"

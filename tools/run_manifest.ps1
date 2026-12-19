@@ -34,8 +34,13 @@ foreach ($d in ($listed | Group-Object | Where-Object { $_.Count -gt 1 })) { Wri
 if ($bad) { Write-Host "run_manifest: the manifest is inconsistent"; exit 1 }
 
 $fails = 0
+# Astra tests run under WSL (Ubuntu + python3). Where no WSL distro answers (GitHub's Windows runner), they are skipped with a visible line; the Linux CI job runs them.
+$wslOk = $false
+try { & wsl.exe --exec true 2>$null | Out-Null; $wslOk = ($LASTEXITCODE -eq 0) } catch { $wslOk = $false }
+if ($wslOk -and -not (Test-Path -LiteralPath (Join-Path $Root "bin\hua"))) { $wslOk = $false }   # the Astra tests need the Linux compiler (bin/hua built under WSL in this folder, as hua.ps1 says)
 foreach ($e in $entries) {
     if ($e.Class -eq "astra") {
+        if (-not $wslOk) { Write-Host "skip astra (no WSL distro or no WSL-built bin/hua here; the Linux CI job runs it, and winverify.wsl runs it under WSL) $($e.Path)"; continue }
         if ($e.Want -eq "compiler/tests/astra/windows.ps1") {
             $prevEap0 = $ErrorActionPreference; $ErrorActionPreference = "Continue"
             try { & (Join-Path $Root $e.Want) 2>&1 | ForEach-Object { Write-Host "$_" } } catch { Write-Host "FAIL astra windows routing: $_"; $fails++ }

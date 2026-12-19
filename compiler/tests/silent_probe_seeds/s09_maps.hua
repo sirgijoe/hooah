@@ -1,0 +1,40 @@
+// Maps and sets.
+>> count_words(["a", "b", "a"]) == {"a": 2, "b": 1}
+rule count_words(ws [Text]) {Text: Int}
+    m = {Text: Int}()
+    each w from ws
+        m[w] += 1
+    end
+    m
+end
+
+>> lookup({"a": 1}, "a", 0) == 1
+>> lookup({"a": 1}, "z", 0) == 0
+rule lookup(m {Text: Int}, k Text, dflt Int) Int
+    m.get(k).or(dflt)
+end
+
+>> without({"a": 1, "b": 2}, "a") == {"b": 2}
+rule without(m {Text: Int}, k Text) {Text: Int}
+    n = m
+    _ = n.remove(k)
+    n
+end
+
+>> uniq_len([1, 2, 2, 3, 3, 3]) == 3
+rule uniq_len(xs [Int]) Int
+    seen = {Int}()
+    each x from xs
+        seen.add(x)
+    end
+    seen.len
+end
+
+>> has_key({"a": 1}, "a") == true
+rule has_key(m {Text: Int}, k Text) Bool
+    k in m
+end
+
+rule main(sys)
+    sys.print(count_words(["x", "y", "x"]))
+end

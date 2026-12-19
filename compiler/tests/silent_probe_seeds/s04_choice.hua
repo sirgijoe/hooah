@@ -1,0 +1,45 @@
+// choice with plain and payload variants; when with one-line arms, multi-line arms and a catch-all.
+choice Shape
+    Dot
+    Circle(radius Int)
+    Rect(w Int, h Int)
+end
+
+>> area(Dot) == 0
+>> area(Circle(2)) == 12
+>> area(Rect(3, 4)) == 12
+rule area(s Shape) Int
+    when s
+        Dot => 0
+        Circle(r) => 3 * r * r
+        Rect(w, h) => w * h
+    end
+end
+
+>> name(Dot) == "dot"
+>> name(Circle(1)) == "round"
+>> name(Rect(1, 1)) == "other"
+rule name(s Shape) Text
+    when s
+        Dot => "dot"
+        Circle(r) =>
+            label = "round"
+            return label
+        _ => "other"
+    end
+end
+
+>> bucket(5) == "small"
+>> bucket(50) == "big"
+>> bucket(7) == "small"
+rule bucket(n Int) Text
+    when n
+        0..10 => "small"
+        _ => "big"
+    end
+end
+
+rule main(sys)
+    sys.print(area(Rect(2, 5)))
+    sys.print(name(Dot))
+end

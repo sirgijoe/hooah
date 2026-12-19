@@ -1,0 +1,6 @@
+// Group 20: no .hua lies directly in build/, only here one folder down, and nothing uses this module; `hua test <folder> -r` must still run it.
+rule speed() Int
+    3
+end
+
+>> speed() == 3

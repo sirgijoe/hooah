@@ -1,0 +1,36 @@
+// Capabilities passed to helpers: fs.Files on a fake disk, io.Out on a fake printer.
+use fs
+use io
+
+>> save_and_load() == "hello"
+rule save_and_load() Text
+    files = fs.fake({})
+    store(files, "a.txt", "hello")
+    load(files, "a.txt")
+end
+
+rule store(files fs.Files, path Text, body Text)
+    _ = files.write(path, body)
+end
+
+rule load(files fs.Files, path Text) Text
+    files.read(path).or("")
+end
+
+>> greet_lines() == ["hi 1", "hi 2"]
+rule greet_lines() [Text]
+    out = io.fake_out()
+    greet(out, 2)
+    out.printed
+end
+
+rule greet(out io.Out, n Int)
+    each i from 1..n + 1
+        out.print(f"hi {i}")
+    end
+end
+
+rule main(sys)
+    greet(sys.out, 2)
+    store(sys.files, "/tmp/silent_probe_unused.txt", "x")
+end

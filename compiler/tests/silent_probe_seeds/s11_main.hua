@@ -1,0 +1,22 @@
+// main with sys: print, args, exit code, a fails main.
+>> parse_port("8080") == Pass(8080)
+>> parse_port("x") == Fail("bad port x")
+rule parse_port(s Text) Int fails Text
+    p = Int(s).ok_or("bad port " + s)?
+    Pass(p)
+end
+
+>> usage() == "usage: prog <port>"
+rule usage() Text
+    "usage: prog <port>"
+end
+
+rule main(sys) fails Text
+    args = sys.args
+    if args.is_empty
+        sys.print(usage())
+        sys.exit(0)
+    end
+    port = parse_port(args[0])?
+    sys.print(f"port {port}")
+end

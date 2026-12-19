@@ -1,0 +1,6 @@
+// Group 20: the did-you-mean search finds a module under build/.
+use perf.probe
+
+rule main(sys)
+    _ = probe.speed()
+end

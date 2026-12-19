@@ -1,0 +1,8 @@
+// Group 20 (F1): a name before an argument of a rule call was parsed and then ignored: `add(b: 1, a: 10)` ran as add(1, 10) = -9.
+rule add(a Int, b Int) Int
+    return a - b
+end
+
+rule main(sys)
+    sys.print(add(b: 1, a: 10))
+end

@@ -1,0 +1,4 @@
+// Group 20 (F1): a name before a method argument was parsed and then ignored.
+rule main(sys)
+    sys.print(["a", "b"].join(sep: ","))
+end

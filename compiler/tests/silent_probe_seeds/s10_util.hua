@@ -1,0 +1,16 @@
+// A small module used by s10_use.hua.
+BASE = 100
+
+>> bump(1) == 101
+rule bump(n Int) Int
+    n + BASE
+end
+
+>> twice(3) == 6
+rule twice(n Int) Int
+    n * 2
+end
+
+rule _hidden(n Int) Int
+    n - 1
+end

@@ -1,0 +1,17 @@
+// use of a module: qualified rules and constants.
+use s10_util
+
+>> total(1) == 202
+rule total(n Int) Int
+    s10_util.twice(s10_util.bump(n))
+end
+
+>> over_base(150) == true
+>> over_base(5) == false
+rule over_base(n Int) Bool
+    n > s10_util.BASE
+end
+
+rule main(sys)
+    sys.print(total(4))
+end

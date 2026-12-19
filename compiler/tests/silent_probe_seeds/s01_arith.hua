@@ -1,0 +1,50 @@
+// Constants, rules with results, if / else if / else, return.
+LIMIT = 10
+GREETING = "hi"
+RATE = 2.5
+
+>> clamp(5) == 5
+>> clamp(50) == 10
+>> clamp(0 - 3) == 0
+rule clamp(n Int) Int
+    if n > LIMIT
+        return LIMIT
+    else if n < 0
+        return 0
+    else
+        return n
+    end
+end
+
+>> grade(95) == "A"
+>> grade(75) == "C"
+>> grade(10) == "F"
+rule grade(score Int) Text
+    if score >= 90
+        return "A"
+    else if score >= 70
+        return "C"
+    end
+    "F"
+end
+
+>> double(4) == 8
+rule double(n Int) Int
+    n * 2
+end
+
+>> scale(2) == 5.0
+rule scale(n Int) Float
+    total = Float(n) * RATE
+    total
+end
+
+>> shout("a") == "hi a"
+rule shout(name Text) Text
+    GREETING + " " + name
+end
+
+rule main(sys)
+    sys.print(clamp(double(7)))
+    sys.print(grade(80))
+end

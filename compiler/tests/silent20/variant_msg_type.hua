@@ -1,0 +1,9 @@
+// Group 20 (F3): a variant with values and a message text checks its value types like any other.
+choice E
+    ReadFailed(path Text) f"cannot read {path}"
+end
+
+rule main(sys)
+    e = ReadFailed(42)
+    sys.print(Text(e))
+end

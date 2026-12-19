@@ -11,17 +11,19 @@ USAGE="usage: $0 <check|build|test|run> file.hua [-v] [-o out] [--allow-slow (te
 # --timings (check and test, any position before any `--`): one last line `timings: parse N check N codegen N [cc N run N] ms` (F1)
 # --allow-slow (any position, before any `--`): fuzz step-limit hits from slow recursion (naive fib) become WARN, loops still FAIL (HUA_FUZZ_ALLOW_SLOW=1)
 # -v / --verbose (every command but patch; any position before the program's own arguments and before any `--`, so before or after the file name, -o or --fuzz): same as HUA_VERBOSE=1
-_n=$#; _i=0; _dd=0; _c1=$1; _ent=0; _skip=0; _stop=0
+# -o / -OutExe (any letter case) take the next word as the output name; only `build` has them (group 20)
+hua_outflag() { case "$1" in -o|-O|-[Oo][Uu][Tt][Ee][Xx][Ee]) return 0 ;; esac; return 1; }
+_n=$#; _i=0; _dd=0; _c1=$1; _ent=0; _skip=0; _stop=0; _slow=0
 while [ "$_i" -lt "$_n" ]; do
   _a=$1; shift; _i=$((_i + 1))
-  if [ "$_dd" -eq 0 ] && [ "$_a" = "--allow-slow" ]; then HUA_FUZZ_ALLOW_SLOW=1; export HUA_FUZZ_ALLOW_SLOW
+  if [ "$_dd" -eq 0 ] && [ "$_a" = "--allow-slow" ]; then HUA_FUZZ_ALLOW_SLOW=1; export HUA_FUZZ_ALLOW_SLOW; _slow=1
   elif [ "$_dd" -eq 0 ] && [ "$_a" = "--timings" ] && { [ "$_c1" = "check" ] || [ "$_c1" = "test" ]; }; then HUA_TIMINGS=1; export HUA_TIMINGS
   elif [ "$_dd" -eq 0 ] && [ "$_i" -gt 1 ] && [ "$_stop" -eq 0 ] && [ "$_skip" -eq 0 ] && [ "$_c1" != "patch" ] && { [ "$_a" = "-v" ] || [ "$_a" = "--verbose" ]; }; then HUA_VERBOSE=1
   else
     if [ "$_dd" -eq 0 ] && [ "$_i" -gt 1 ]; then
       if [ "$_skip" -eq 1 ]; then _skip=0
-      elif [ "$_a" = "-o" ]; then _skip=1
-      elif [ "$_a" = "--fuzz" ] || [ "${_a#-}" != "$_a" ]; then :
+      elif [ "$_c1" = "build" ] && hua_outflag "$_a"; then _skip=1
+      elif [ "$_c1" != "run" ] && { [ "$_a" = "--fuzz" ] || [ "${_a#-}" != "$_a" ]; }; then :   # run: the first word after the file (flag or not) starts the program's arguments
       elif [ "$_ent" -eq 0 ]; then _ent=1
       else _stop=1; fi
     fi
@@ -52,6 +54,44 @@ esac
 if [ "$CMD" = "patch" ]; then HUA_TEST_VERBOSE=1; export HUA_TEST_VERBOSE; fi   # patch output keeps its PASS lines
 [ $# -ge 2 ] || { echo "$USAGE" >&2; exit 2; }
 [ -x "$HUA" ] || { echo "Missing bin/hua. Run ./bootstrap.sh first." >&2; exit 1; }
+# group 20 (F4-F6): check, build, test, pin and trust take one file (test: or one folder) and only their own flags, in any order; any other
+# word is exit 2 with the command's usage line (it used to be ignored). `run`: the words after the file go to the program. hua.ps1 has the same table.
+hua_strict() {
+  _sc=$1; shift; _np=0; _p1=""; _sfz=0; _src=0; _sdd=0; _sw=file; { [ "$_sc" = pin ] || [ "$_sc" = trust ]; } && _sw=folder
+  case "$_sc" in
+    check) _su="usage: hua check file.hua [-v] [--timings]" ;;
+    build) _su="usage: hua build file.hua [-v] [-o out | -OutExe out] [-Gui]" ;;
+    test) _su="usage: hua test file.hua [-v] [--timings] [--fuzz [--allow-slow]]   or   hua test <folder> [--recursive] [-v] [--timings]" ;;
+    *) _su="usage: hua $_sc <plugin folder>" ;;
+  esac
+  while [ $# -gt 0 ]; do
+    _w=$1; shift
+    if [ $_sdd -eq 0 ]; then
+      case "$_sc:$_w" in
+        *:--) _sdd=1; continue ;;
+        *:-v|*:--verbose) continue ;;
+        test:--fuzz) _sfz=1; continue ;;
+        test:--recursive|test:-r) _src=1; continue ;;
+        build:-[Gg][Uu][Ii]) continue ;;   # Windows: no console window; nothing to do on Linux and macOS
+      esac
+      if [ "$_sc" = build ] && hua_outflag "$_w"; then
+        [ $# -ge 1 ] || { echo "hua build: $_w needs a file name" >&2; echo "$_su" >&2; exit 2; }
+        shift; continue
+      fi
+      case "$_w" in -?*) echo "hua $_sc: unknown flag \`$_w\`" >&2; echo "$_su" >&2; exit 2 ;; esac
+    fi
+    _np=$((_np + 1)); [ $_np -eq 1 ] && { _p1=$_w; continue; }
+    echo "hua $_sc: one $_sw at a time; \`$_w\` is an extra argument (run hua $_sc once for each $_sw)" >&2; echo "$_su" >&2; exit 2
+  done
+  [ $_np -ge 1 ] || { echo "$_su" >&2; exit 2; }
+  [ $_slow -eq 1 ] && [ $_sfz -eq 0 ] && { echo "hua $_sc: \`--allow-slow\` is only for \`test --fuzz\` and \`patch\`" >&2; echo "$_su" >&2; exit 2; }
+  if [ "$_sc" = test ] && [ -d "$_p1" ]; then
+    [ $_sfz -eq 0 ] || { echo "hua test: \`--fuzz\` takes a file, not a folder" >&2; echo "$_su" >&2; exit 2; }
+  elif [ $_src -eq 1 ]; then echo "hua $_sc: \`--recursive\` is for a folder" >&2; echo "$_su" >&2; exit 2
+  fi
+  return 0
+}
+case "$CMD" in check|build|test|pin|trust) hua_strict "$@" ;; esac
 # test <folder> [--recursive|-r]: `hua test` on every .hua file with `>>` examples that `bin/hua testlist` lists (the folder itself; with --recursive its
 # subfolders too, see docs/DESIGN-module-roots.md 2.7); the output of each failing file (at most 5 lines, without its own summary), then one summary
 # line. Each file is its own entry; a used module that is itself in the list runs its examples only in its own run (HUA_TEST_LISTED), one that is not
@@ -148,13 +188,16 @@ if [ "$CMD" = "patch" ]; then
   fi
   set --
 else
-OUT=""; VERBOSE=${HUA_VERBOSE:-0}
-while [ "$1" = "-v" ] || [ "$1" = "--verbose" ]; do VERBOSE=1; shift; done
-if [ "$1" = "-o" ]; then
-  [ $# -ge 2 ] || { echo "hua.sh: -o needs a file name" >&2; exit 2; }
-  OUT=$2; shift 2
+OUT=""; VERBOSE=${HUA_VERBOSE:-0}; _fz=0
+if [ "$CMD" = "run" ]; then   # run: -v, then the program's own arguments (`--` optional); -o belongs to the program too
+  while [ "$1" = "-v" ] || [ "$1" = "--verbose" ]; do VERBOSE=1; shift; done
+else   # check, build, test: hua_strict let only their own flags through, in any order
+  while [ $# -gt 0 ]; do
+    if [ "$CMD" = "build" ] && hua_outflag "$1"; then OUT=$2; shift 2; continue; fi
+    case "$1" in -v|--verbose) VERBOSE=1 ;; --fuzz) _fz=1 ;; esac
+    shift
+  done
 fi
-while [ "$1" = "-v" ] || [ "$1" = "--verbose" ]; do VERBOSE=1; shift; done
 if [ "$CMD" = "test" ] && [ "$VERBOSE" != 0 ] && [ -n "$VERBOSE" ]; then HUA_TEST_VERBOSE=1; export HUA_TEST_VERBOSE; fi
 [ "$1" = "--" ] && shift
 [ -f "$ENTRY" ] || { echo "hua.sh: no such file: $ENTRY" >&2; exit 1; }
@@ -170,7 +213,7 @@ hua_timings() {   # F1: prints the phase line; $1 = extra phases (`cc N run N`) 
 }
 MODE=build; { [ "$CMD" = "test" ] || [ "$CMD" = "check" ]; } && MODE=test
 if [ "$CMD" = "test" ] && [ "$PRE_FUZZ" -eq 1 ]; then MODE=fuzz; fi
-if [ "$CMD" = "test" ] && [ "$1" = "--fuzz" ]; then MODE=fuzz; shift; fi
+if [ "$CMD" = "test" ] && [ "$_fz" -eq 1 ]; then MODE=fuzz; fi
 # test and run write split C (one unit per module, compiled once per text and cached, see hua_units); HUA_SPLIT=0 writes one file
 SPLIT=""; { [ "$CMD" = "run" ] || [ "$CMD" = "test" ]; } && [ "$MODE" != fuzz ] && [ "${HUA_SPLIT:-1}" != 0 ] && SPLIT="--split"
 if [ "$CMD" = "run" ] || [ "$CMD" = "test" ]; then   # the "compiled ..." line is build chatter: gone unless -v, then on stderr

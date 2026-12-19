@@ -1,0 +1,26 @@
+// json module: parse, emit, typed access.
+use json
+
+data Item
+    name Text
+    qty Int
+end
+
+>> emit_item(Item("bolt", 3)) == "{\"name\":\"bolt\",\"qty\":3}"
+rule emit_item(i Item) Text
+    json.emit(i)
+end
+
+>> read_qty("{\"name\":\"nut\",\"qty\":9}") == 9
+>> read_qty("not json") == 0
+rule read_qty(s Text) Int
+    r = json.parse<Item>(s)
+    when r
+        Pass(i) => i.qty
+        Fail(e) => 0
+    end
+end
+
+rule main(sys)
+    sys.print(emit_item(Item("washer", 1)))
+end

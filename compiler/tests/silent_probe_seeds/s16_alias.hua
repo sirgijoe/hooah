@@ -1,0 +1,16 @@
+// use with an alias, and a module constant read through it.
+use s10_util as u
+
+>> bumped(1) == 101
+rule bumped(n Int) Int
+    u.bump(n)
+end
+
+>> limit() == 100
+rule limit() Int
+    u.BASE
+end
+
+rule main(sys)
+    sys.print(bumped(2))
+end

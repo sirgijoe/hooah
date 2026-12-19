@@ -74,23 +74,26 @@ end
 EOT
 "$H" impact "$T/s.hua" area >"$T/a.txt" 2>&1; printf 'IMPACT area: 3 sites, 1 files, 0 test rules\nDEF s.hua:5 rule area(n Int) Int\nREF s.hua:12 call in rule shown\nREF s.hua:32 call in rule real\n// used by 2 rules: shown, real\n' >"$T/b.txt"; same "$T/a.txt" "$T/b.txt" "comments, strings, shadowing"
 
-# 5 the folder tree is the project: dot folders and build are skipped; links to folders are not followed (no loop/loop/ paths, no repeated sites)
-mkdir "$T/tree"; cp -R $I/p1/. "$T/tree/"; mkdir "$T/tree/.hidden" "$T/tree/build"; cp $I/p1/tests/deep.hua "$T/tree/.hidden/h.hua"; cp $I/p1/tests/deep.hua "$T/tree/build/b.hua"
+# 5 the folder tree is the project: dot folders and build output (a build folder with no .hua beneath it) are skipped; links to folders are not followed (no loop/loop/ paths, no repeated sites)
+mkdir "$T/tree"; cp -R $I/p1/. "$T/tree/"; mkdir "$T/tree/.hidden" "$T/tree/build"; cp $I/p1/tests/deep.hua "$T/tree/.hidden/h.hua"; mkdir "$T/tree/build/obj"; printf "int x;\n" >"$T/tree/build/b.c"; printf "x" >"$T/tree/build/obj/b.o"; mkdir "$T/tree/build/.cache"; cp $I/p1/tests/deep.hua "$T/tree/build/.cache/b.hua"
 (cd "$T/tree" && ln -s . loop && ln -s . tree && ln -s .. up)
 "$H" impact "$T/tree/app.hua" Shape >"$T/a.txt" 2>&1; same "$T/a.txt" "$G/p1_Shape.expected" "impact on a tree with dot folders, build and link loops"
+# 5b (group 20) a build folder with .hua beneath it is source (src/build/ categories) and is read
+mkdir -p "$T/tree/sub/build/perf"; cp $I/p1/tests/deep.hua "$T/tree/sub/build/perf/b.hua"
+"$H" impact "$T/tree/app.hua" Shape >"$T/a.txt" 2>&1; grep -Fq "REF sub/build/perf/b.hua:" "$T/a.txt" && grep -Fq "IMPACT Shape: 24 sites, 5 files" "$T/a.txt" || bad "impact skips a build folder that holds .hua: $(head -n 3 "$T/a.txt" | tr "\n" "|")"
 "$H" context "$T/tree/app.hua" total >"$T/a.txt" 2>&1; grep -Eq "(loop|tree|up)/" "$T/a.txt" && bad "context on a tree with link loops names a path through a link"
 mkdir -p "$T/deep/a/b/c/d/e/f"; printf 'rule first() Int\n    1\nend\n' >"$T/deep/m.hua"
 printf 'use m\n\nrule x() Int\n    m.first()\nend\n' >"$T/deep/a/b/c/d/e/ok.hua"; printf 'use m\n\nrule y() Int\n    m.first()\nend\n' >"$T/deep/a/b/c/d/e/f/toodeep.hua"
 "$H" impact "$T/deep/m.hua" first >"$T/a.txt" 2>&1; grep -q 'a/b/c/d/e/ok' "$T/a.txt" || bad "five folders down should be read"; grep -q 'toodeep' "$T/a.txt" && bad "six folders down should not be read"
 
-# 6 the project is cut at 600 files and at 8 MB, with a notice
+# 6 the project is cut at 5000 files and at 16 MB (impact.MAX_FILES, MAX_BYTES), with a notice
 mkdir "$T/many"; printf 'rule first() Int\n    1\nend\n' >"$T/many/a.hua"; n=0
-while [ $n -lt 610 ]; do printf 'rule r%s() Int\n    1\nend\n' $n >"$T/many/f$n.hua"; n=$((n + 1)); done
-"$H" impact "$T/many/a.hua" first >"$T/a.txt" 2>&1; [ "$(tail -n 1 "$T/a.txt")" = "(project cut at 600 files)" ] || bad "impact on 611 files should end with the 600-file notice: $(tail -n 1 "$T/a.txt")"
+while [ $n -lt 5010 ]; do printf 'rule r%s() Int\n    1\nend\n' $n >"$T/many/f$n.hua"; n=$((n + 1)); done
+"$H" impact "$T/many/a.hua" first >"$T/a.txt" 2>&1; [ "$(tail -n 1 "$T/a.txt")" = "(project cut at 5000 files)" ] || bad "impact on 5011 files should end with the 5000-file notice: $(tail -n 1 "$T/a.txt")"
 "$H" impact $I/p3/lib.hua parse 2>&1 | grep -q 'project cut' && bad "a small project must not print a cut notice"
 mkdir "$T/big"; printf 'rule first() Int\n    1\nend\n' >"$T/big/a.hua"; n=1
-while [ $n -le 40 ]; do yes '// padding padding padding padding padding padding padding' | head -c 250000 >"$T/big/b$n.hua"; n=$((n + 1)); done
-"$H" impact "$T/big/a.hua" first >"$T/a.txt" 2>&1; [ "$(tail -n 1 "$T/a.txt")" = "(project cut at 8 MB)" ] || bad "impact on 10 MB of files should end with the 8 MB notice: $(tail -n 1 "$T/a.txt")"
+while [ $n -le 70 ]; do yes '// padding padding padding padding padding padding padding' | head -c 250000 >"$T/big/b$n.hua"; n=$((n + 1)); done
+"$H" impact "$T/big/a.hua" first >"$T/a.txt" 2>&1; [ "$(tail -n 1 "$T/a.txt")" = "(project cut at 16 MB)" ] || bad "impact on 17.5 MB of files should end with the 16 MB notice: $(tail -n 1 "$T/a.txt")"
 
 # 7 context: callers come from the whole project, tests included; a type lists its references
 "$H" context $I/p3/lib.hua parse --no-core >"$T/a.txt" 2>&1; sed -n '/^=== callers ===$/,/^$/p' "$T/a.txt" >"$T/cb.txt"
@@ -179,7 +182,7 @@ rc=$(rc_of "$H" context "$T/inc/app.hua" first --no-core)
 printf 'rule broken(\n' >"$T/inc/b1.hua"; printf 'rule broken(\n' >"$T/inc/b2.hua"; rm "$T/inc/checker.hua"
 rc=$(rc_of "$H" impact "$T/inc/app.hua" first)
 [ "$rc" = 3 ] && [ "$(sed -n 1p "$T/o.txt")" = "INCOMPLETE: 2 file(s) skipped (b1.hua, b2.hua)" ] || bad "impact with two files that do not parse: rc $rc, first line: $(sed -n 1p "$T/o.txt")"
-rc=$(rc_of "$H" impact "$T/many/a.hua" first); [ "$rc" = 3 ] && [ "$(sed -n 1p "$T/o.txt" | cut -c1-12)" = "INCOMPLETE: " ] || bad "impact on a project cut at 600 files: rc $rc, first line: $(sed -n 1p "$T/o.txt")"
+rc=$(rc_of "$H" impact "$T/many/a.hua" first); [ "$rc" = 3 ] && [ "$(sed -n 1p "$T/o.txt" | cut -c1-12)" = "INCOMPLETE: " ] || bad "impact on a project cut at 5000 files: rc $rc, first line: $(sed -n 1p "$T/o.txt")"
 rc=$(rc_of "$H" impact $I/p3/lib.hua parse); [ "$rc" = 0 ] && ! grep -q INCOMPLETE "$T/o.txt" || bad "a complete project must not say INCOMPLETE (rc $rc)"
 
 # 13 (B3) one exit code table: 0 ok, 1 failed or refused, 2 usage, 3 ambiguous, unknown symbol or incomplete

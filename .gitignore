@@ -1,4 +1,6 @@
 build/
+# Group 20 fixture: a source category folder named build (compiler/tests/modroot/buildcat), not build output
+!/compiler/tests/modroot/buildcat/build/
 bin/
 unsloth_compiled_cache/
 **/__pycache__/

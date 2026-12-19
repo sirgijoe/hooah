@@ -1,0 +1,18 @@
+// Group 20 (F3): the message form still compiles and runs; `hua check` warns that the text is not used yet (run.sh counts the warnings).
+choice S
+    Ready "all good"
+    Blocked(why Text) f"blocked: {why}"
+end
+
+rule show(s S) Text
+    when s
+        Ready => return "ready"
+        Blocked(why) => return why
+    end
+end
+>> show(Ready) == "ready"
+>> show(Blocked("rain")) == "rain"
+
+rule main(sys)
+    sys.print(show(Blocked(why: "late")))
+end

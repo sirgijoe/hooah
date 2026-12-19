@@ -21,7 +21,7 @@ chk "quiet test: the summary" "$out" "9 examples: 9 passed, 0 failed"
 chk "test -v: PASS lines" "$(grep -c '^PASS ' "$T/v.out")" 9
 chk "test -v: build line on stderr only" "$(grep -c '^compiled ' "$T/v.err")$(grep -c '^compiled ' "$T/v.out")" 10
 printf 'rule f() Int\n    1\nend\n\n>> f() == 1\n>> f() == 2\n' >"$T/bad.hua"
-"$H" test "$T/bad.hua" >"$T/b.out" 2>&1; chk "failing test exit" $? 1
+HUA_TEST_HINT=0 "$H" test "$T/bad.hua" >"$T/b.out" 2>&1; chk "failing test exit" $? 1
 chk "failing test: FAIL line and summary only" "$(cat "$T/b.out" | wc -l | tr -d ' ')$(grep -c '^FAIL ' "$T/b.out")$(grep -c '^PASS ' "$T/b.out")" 210
 # (B4) hua run: stdout is the program's output only; the build line is on stderr and only with -v
 "$H" run "$F" >"$T/r.out" 2>"$T/r.err"; chk "run exit" $? 0
@@ -47,7 +47,7 @@ for pos in "-v $F" "--verbose $F" "$F --verbose"; do
   "$H" test $pos >"$T/p.out" 2>"$T/p.err"; chk "test [$pos] exit" $? 0
   chk "test [$pos]: PASS lines" "$(grep -c '^PASS ' "$T/p.out")" 9
 done
-"$H" test -v "$F" -o "$T/ignored" >/dev/null 2>&1; chk "test -v file -o x" $? 0
+"$H" test -v "$F" -o "$T/ignored" >/dev/null 2>&1; chk "test -v file -o x (group 20: -o is for build only, usage error)" $? 2
 "$H" test --fuzz "$F" >"$T/f0.out" 2>&1; chk "test --fuzz exit" $? 0
 for pos in "--fuzz $F -v" "--fuzz -v $F" "-v --fuzz $F" "$F --fuzz -v" "$F -v --fuzz" "-v $F --fuzz"; do
   "$H" test $pos >"$T/f1.out" 2>&1; chk "test [$pos] exit" $? 0

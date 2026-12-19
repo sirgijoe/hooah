@@ -2,6 +2,7 @@
 # W1 the entry given with the wrong letter case on the command line still finds the module root (names come from the real path) and passes
 # W2 `use Fishing.plan` is an error on Windows too, though the file system would open fishing\plan.hua
 # W3 `hua test <folder> --recursive` lists the same files, in the same order, as on Linux (proj.testlist)
+# W4 (group 20) a source category folder named build (buildcat\build\, buildcat\build\perf\) is listed and tested like any other folder
 $ErrorActionPreference = "Continue"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
 $Hua = Join-Path $Root "hua.ps1"; $HuaExe = Join-Path $Root "bin\hua.exe"; $D = Join-Path $Root "compiler\tests\modroot"
@@ -14,5 +15,10 @@ if ($LASTEXITCODE -eq 0 -or -not (($o -join "`n").Contains('the folder is named 
 $o = @(& $HuaExe testlist (Join-Path $D "proj") --recursive 2>$null | ForEach-Object { "$_" })
 $want = @(Get-Content -LiteralPath (Join-Path $D "proj.testlist") | Where-Object { $_ -ne "" })
 if (($o -join "`n") -ne ($want -join "`n")) { Bad "W3 testlist: $($o -join ' | ')" }
+$o = @(& $HuaExe testlist (Join-Path $D "buildcat") --recursive 2>$null | ForEach-Object { "$_" })
+$want = @(Get-Content -LiteralPath (Join-Path $D "buildcat.testlist") | Where-Object { $_ -ne "" })
+if (($o -join "`n") -ne ($want -join "`n")) { Bad "W4 testlist build category: $($o -join ' | ')" }
+$o = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $Hua test (Join-Path $D "buildcat") --recursive 2>&1 | ForEach-Object { "$_" })
+if ($LASTEXITCODE -ne 0 -or -not (($o -join "`n").Contains('3 files pass'))) { Bad "W4 test -r runs build\ files: $($o -join ' | ')" }
 if ($fail -eq 0) { Write-Host "modroot (Windows): all checks pass" }
 exit $fail

@@ -1,0 +1,55 @@
+// Nested control flow: when inside each, return from an arm, early exits.
+choice Cmd
+    Push(n Int)
+    Pop
+    Clear
+end
+
+>> run_all([Push(1), Push(2), Pop, Push(5)]) == [1, 5]
+>> run_all([Push(1), Clear, Push(2)]) == [2]
+rule run_all(cmds [Cmd]) [Int]
+    stack = [Int]()
+    each c from cmds
+        when c
+            Push(n) => stack.add(n)
+            Pop =>
+                _ = stack.pop()
+            Clear =>
+                stack = [Int]()
+        end
+    end
+    stack
+end
+
+>> first_pop([Push(1), Pop]) == 1
+>> first_pop([Push(2)]) == 0
+rule first_pop(cmds [Cmd]) Int
+    pushed = 0
+    each c from cmds
+        when c
+            Push(n) => pushed = n
+            Pop => return pushed
+            _ => continue
+        end
+    end
+    0
+end
+
+>> classify([3, 0 - 2, 0]) == ["pos", "neg", "zero"]
+rule classify(xs [Int]) [Text]
+    res = [Text]()
+    each x from xs
+        if x > 0
+            res.add("pos")
+        else if x < 0
+            res.add("neg")
+        else
+            res.add("zero")
+        end
+    end
+    res
+end
+
+rule main(sys)
+    sys.print(run_all([Push(3), Push(4)]))
+end

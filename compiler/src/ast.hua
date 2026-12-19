@@ -7,6 +7,7 @@ data VariantDecl
     name Text
     fields [FieldDecl]
     has_msg Bool
+    msg_line Int
 end
 
 data DataDecl

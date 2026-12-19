@@ -1402,10 +1402,18 @@ rule _check_ctor_types(prog ast.ProgramAst, ln Int, cname Text, fields [ast.Fiel
 end
 
 // A variant constructor takes exactly its declared values, of the declared types.
-rule _check_variant_ctor(prog ast.ProgramAst, ln Int, label Text, vd ast.VariantDecl, args [Int], arg_names [Text]) ast.ProgramAst
-    if vd.has_msg and vd.fields.len == 0
-        return prog
+// `f(a, b)`: the positional form of a call to rule `f`, for the named-argument error (group 20)
+rule _named_sig(name Text, params [ast.ParamDecl]) Text
+    ns = [Text]()
+    each pd from params
+        ns.add(pd.name)
     end
+    name + "(" + ns.join(", ") + ")"
+end
+>> _named_sig("add", [ast.ParamDecl("a", "Int"), ast.ParamDecl("b", "Int")]) == "add(a, b)"
+
+// group 20 (F3): a variant with a message text (`Ready "all good"`) is checked like any other; it used to skip every check when it had no values
+rule _check_variant_ctor(prog ast.ProgramAst, ln Int, label Text, vd ast.VariantDecl, args [Int], arg_names [Text]) ast.ProgramAst
     if args.len != vd.fields.len
         prog.errors.add(f"line {ln}: variant `{label}` takes {vd.fields.len} value(s), found {args.len}")
         return prog
@@ -3923,6 +3931,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 end
                 prog = _check_expr(prog, env, a, a_want)
             end
+            // group 20 (F1): a name before an argument is read only by `data` and variant constructors; any other call says so
+            named_ok = false
+            named_sig = ""
             cnode = prog.exprs[callee]
             when cnode.kind
                 ast.EIdent(cname) =>
@@ -3993,6 +4004,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         end
                     else if env.rules.contains(cname)
                         rd = env.rules[cname]
+                        named_sig = _named_sig(cname, rd.params)
                         if args.len != rd.params.len
                             prog.errors.add(f"line {ln}: rule `{cname}` takes {rd.params.len} args, found {args.len}")
                         else
@@ -4011,6 +4023,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         end
                     else if env.datas.contains(cname)
                         dd = env.datas[cname]
+                        named_ok = true
                         if f"handle {cname}" in prog.natives
                             prog.errors.add(f"line {ln}: `{cname}` is a native handle; only its plugin's C code can make one, so call the `native rule` that returns it")
                         end
@@ -4052,6 +4065,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = cname
                     else if env.variant_to_choice.contains(cname)
                         ty = env.variant_to_choice[cname]
+                        named_ok = true
                         if env.choices.contains(ty)
                             each lv from env.choices[ty].variants
                                 if lv.name == cname
@@ -4194,6 +4208,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             matched = false
                             each mr from mp.rules
                                 if mr.name == mname
+                                    named_sig = _named_sig(f"{mname_mod}.{mname}", mr.params)
                                     if args.len != mr.params.len
                                         prog.errors.add(f"line {ln}: rule `{mname_mod}.{mname}` takes {mr.params.len} args, found {args.len}")
                                     else
@@ -4216,6 +4231,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             end
                             each md from mp.datas
                                 if md.name == mname
+                                    named_ok = true
                                     if f"handle {mname}" in mp.natives
                                         prog.errors.add(f"line {ln}: `{mname_mod}.{mname}` is a native handle; only its plugin's C code can make one, so call the `native rule` that returns it")
                                     end
@@ -4246,7 +4262,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             each mc from mp.choices
                                 each mv from mc.variants
                                     if mv.name == mname
-                                        prog = _check_variant_ctor(prog, ln, f"{mname_mod}.{mname}", ast.VariantDecl(mv.name, _qual_fields(mname_mod, mp, mv.fields), mv.has_msg), args, arg_names)
+                                        named_ok = true
+                                        prog = _check_variant_ctor(prog, ln, f"{mname_mod}.{mname}", ast.VariantDecl(mv.name, _qual_fields(mname_mod, mp, mv.fields), mv.has_msg, mv.msg_line), args, arg_names)
                                         ty = f"{mname_mod}.{mc.name}"
                                         matched = true
                                     end
@@ -4733,6 +4750,27 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         prog = _check_expr(prog, env, callee, "")
                     end
                 _ => prog = _check_expr(prog, env, callee, "")
+            end
+            if not named_ok
+                named_at = -1
+                each nai from 0..args.len
+                    if named_at < 0 and nai < arg_names.len and arg_names[nai] != ""
+                        named_at = nai
+                    end
+                end
+                if named_at >= 0
+                    named_lbl = ""
+                    when cnode.kind
+                        ast.EIdent(nl_n) => named_lbl = nl_n
+                        ast.EField(_, nl_m) => named_lbl = "." + nl_m
+                        _ => _ = 0
+                    end
+                    if named_sig != ""
+                        prog.errors.add(f"line {ln}: named arguments are only for `data` and variant constructors, so `{arg_names[named_at]}:` cannot be used here; write the arguments in order without names: `{named_sig}`")
+                    else
+                        prog.errors.add(f"line {ln}: named arguments are only for `data` and variant constructors, so `{arg_names[named_at]}:` cannot be used here; write `{named_lbl}(..)` with the arguments in order and no names")
+                    end
+                end
             end
     end
     prog.exprs[id].ty = ty
@@ -6591,6 +6629,14 @@ rule silent_warnings(prog ast.ProgramAst) [Text]
         sids = _rule_stmts(prog, r.body)
         res = res.concat(_param_copy(prog, r, sids, value_rule))
         res = res.concat(_plain_braces(prog, r, sids))
+    end
+    // group 20 (F3, decision D3): the text after a variant is kept by the parser and used nowhere yet; say so where it is written
+    each c from prog.choices
+        each v from c.variants
+            if v.has_msg
+                res.add(f"line {v.msg_line}: warning: the message text after variant `{v.name}` is not used yet (`Text(..)` and `sys.print` show the variant and its values, not this text)")
+            end
+        end
     end
     res
 end

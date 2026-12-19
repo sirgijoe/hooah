@@ -65,6 +65,20 @@ HUA_TEST_HINT=0 sh "$HS" test "$T/q2/app.hua" >"$T/o" 2>&1; rc=$?
 [ $rc -eq 1 ] && grep -Fq '5 examples: 4 passed, 1 failed' "$T/o" || bad "S9 single file unchanged (rc $rc): $(one "$T/o")"
 "$H" testlist "$D/proj" --recursive >"$T/o" 2>/dev/null && cmp -s "$T/o" "$D/proj.testlist" || bad "S9 testlist order: $(one "$T/o")"
 mkdir "$T/empty"; "$H" testlist "$T/empty" >/dev/null 2>&1; [ $? -eq 1 ] || bad "S9 empty folder should exit 1"
+# S11 (group 20) a source folder named build is walked; a build folder with no .hua beneath it (generated output) is still skipped
+B="$D/buildcat"
+"$H" testlist "$B" --recursive >"$T/o" 2>/dev/null && cmp -s "$T/o" "$D/buildcat.testlist" || bad "S11 testlist build category: $(one "$T/o")"
+sh "$HS" test "$B" --recursive >"$T/o" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -Fq 'test compiler/tests/modroot/buildcat: 3 files pass' "$T/o" || bad "S11 test -r runs build/ files (rc $rc): $(one "$T/o")"
+cp -r "$B" "$T/b1"; printf '\n>> speed() == 4\n' >>"$T/b1/build/perf/probe.hua"
+HUA_TEST_HINT=0 sh "$HS" test "$T/b1" -r >"$T/o" 2>&1; rc=$?
+[ $rc -eq 1 ] && grep -Fq 'FAIL build/perf/probe.hua: line' "$T/o" || bad "S11 unimported nested build module, failing example (rc $rc): $(one "$T/o")"
+sh "$HS" impact "$B/app.hua" speed >"$T/o" 2>&1
+grep -Fq 'DEF build/perf/probe.hua:2' "$T/o" || bad "S11 impact sees build/: $(one "$T/o")"
+sh "$HS" deps "$B/app.hua" >"$T/o" 2>&1
+grep -Fq 'tools (build/tools.hua, 5 lines): label' "$T/o" || bad "S11 deps: $(one "$T/o")"
+cp -r "$B" "$T/b2"; mkdir -p "$T/b2/out/build/c"; printf 'x\n' >"$T/b2/out/build/c/app.c"; mkdir -p "$T/b2/out/build/.cache"; cp "$T/b2/build/tools.hua" "$T/b2/out/build/.cache/t.hua"
+"$H" testlist "$T/b2" --recursive >"$T/o" 2>/dev/null && cmp -s "$T/o" "$D/buildcat.testlist" || bad "S11 generated build folders stay skipped: $(one "$T/o")"
 # S10 gate guard: no hua.toml in the repo root, compiler/ or compiler/src (it would change the compiler's own module root)
 for g in . compiler compiler/src; do [ -f "$g/hua.toml" ] && bad "S10 stray marker $g/hua.toml"; done
 [ $fail -eq 0 ] && echo "modroot: all checks pass"

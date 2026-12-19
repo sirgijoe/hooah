@@ -1,0 +1,41 @@
+// File-private names and constants of several types.
+_SECRET = 7
+NAME = "probe"
+ENABLED = true
+SCALE = 0.5
+MAX = 1_000
+
+>> reveal() == 7
+rule reveal() Int
+    _helper(_SECRET)
+end
+
+rule _helper(n Int) Int
+    n
+end
+
+>> cap(5000) == 1000
+>> cap(5) == 5
+rule cap(n Int) Int
+    if n > MAX
+        return MAX
+    end
+    n
+end
+
+>> mode() == "probe on"
+rule mode() Text
+    if ENABLED
+        return NAME + " on"
+    end
+    NAME + " off"
+end
+
+>> half_of(3) == 1.5
+rule half_of(n Int) Float
+    Float(n) * SCALE
+end
+
+rule main(sys)
+    sys.print(mode())
+end

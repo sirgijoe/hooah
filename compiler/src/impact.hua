@@ -5,13 +5,19 @@ use lexer
 use parser
 use ast
 
-MAX_FILES = 600
+// Walk limits (group 21, measured Dec 2026 on Linux): memory follows source bytes more than files. 5000 generated 1.6 KB modules (7.8 MB) took
+// impact 4.1 s and 270 MB, rename 35 s and 288 MB; dense code costs about 175 bytes of memory per source byte (6.7 MB of compiler source: 37 s,
+// 1.2 GB). 16 MB fits 5000 files of up to 3.3 KB each; past either cap the answer says INCOMPLETE, and rename and patch refuse.
+MAX_FILES = 5000
 MAX_FILE_BYTES = 1048576
-MAX_BYTES = 8000000
+MAX_BYTES = 16777216
+MAX_BYTES_MB = 16
 MAX_DEPTH = 5
 MAX_FOLDERS = 500
 MAX_EXPAND = 4
 MAX_USER_NAMES = 8
+BUILD_SCAN = 20000
+BUILD_SCAN_DEPTH = 32
 
 // One file of the project. `rel` is its path under the project root (always with `/`) and is what the output shows (`models.hua:8`); `name` is the module
 // name `entry` for the entry file, else `rel` without `.hua`. `aliases` maps a name written after `use` in this file to the index of the project file it means.
@@ -129,6 +135,59 @@ end
 >> _few(["a", "b"]) == "a, b"
 >> _few(["a", "b", "c", "d", "e", "f", "g"]) == "a, b, c, d, e, +2 more"
 
+// Group 20: whether a folder walk (impact's project walk, `hua testlist`, the did-you-mean search) skips the entry `nm` at `full`. Dot names and
+// node_modules are skipped. A folder named `build` is skipped only when no .hua file lies anywhere beneath it: generated output holds C files,
+// binaries and logs, while a source category (src/build/, src/build/perf/probe.hua) is walked like any other folder.
+rule skip_folder(files fs.Read, full Text, nm Text) Bool
+    if nm.starts_with(".") or nm == "node_modules"
+        return true
+    end
+    if nm != "build"
+        return false
+    end
+    not _has_hua_below(files, full)
+end
+
+// Whether a .hua file lies anywhere under `dir`: breadth first, each folder in name order, links to folders not followed, dot folders and node_modules
+// not entered. Past BUILD_SCAN entries or BUILD_SCAN_DEPTH levels it answers true, so a folder it could not finish is walked rather than silently skipped.
+rule _has_hua_below(files fs.Read, dir Text) Bool
+    level = [dir]
+    seen = 0
+    depth = 0
+    while level.len > 0
+        if depth >= BUILD_SCAN_DEPTH
+            return true
+        end
+        next_level = [Text]()
+        each d from level
+            each nm from files.list(d).or([Text]()).sorted
+                seen += 1
+                if seen > BUILD_SCAN
+                    return true
+                end
+                if nm.starts_with(".") or nm == "node_modules"
+                    continue
+                end
+                full = _join(d, nm)
+                when files.info(full)
+                    Fail(_) => _ = 0
+                    Pass(inf) =>
+                        if inf.is_folder
+                            if not inf.is_link
+                                next_level.add(full)
+                            end
+                        else if nm.ends_with(".hua")
+                            return true
+                        end
+                end
+            end
+        end
+        level = next_level
+        depth += 1
+    end
+    false
+end
+
 data Walk
     paths [Text]
     bytes Int
@@ -142,7 +201,7 @@ data Walk
 end
 
 // The .hua files under the root, folder level by folder level: the files of the root first, then those one folder down, and so on, each level in
-// name order, so a cut keeps the files nearest the entry. Dot folders, `build` and `node_modules` are skipped, links to folders are not followed.
+// name order, so a cut keeps the files nearest the entry. Dot folders, node_modules and `build` folders without .hua (skip_folder) are skipped, links to folders are not followed.
 rule _walk(files fs.Read, entry_rel Text, entry_bytes Int) Walk
     w = Walk([Text](), entry_bytes, false, false, false, 0, [Text](), [Text](), 0)
     count = 1
@@ -159,7 +218,7 @@ rule _walk(files fs.Read, entry_rel Text, entry_bytes Int) Walk
             names = files.list(ask).or([Text]())
             sorted_names = names.sorted
             each nm from sorted_names
-                if nm.starts_with(".") or nm == "build" or nm == "node_modules"
+                if skip_folder(files, _join(dir, nm), nm)
                     continue
                 end
                 full = _join(dir, nm)
@@ -614,9 +673,20 @@ rule load_project(files fs.Files, entry_path Text, focus_path Text, cwd Text) Pr
         notes.add(f"(project cut at {MAX_FILES} files)")
     end
     if w.cut_bytes
-        notes.add("(project cut at 8 MB)")
+        notes.add(f"(project cut at {MAX_BYTES_MB} MB)")
     end
     Pass(Project(pfs, notes, focus, _incomplete(w, unreadable, skipped)))
+end
+
+// True when the walk stopped at a cap (MAX_FILES, MAX_BYTES or MAX_FOLDERS), so files past it were never read; a file that does not parse or is
+// too big or too deep is named by `incomplete` but is not a cap.
+rule capped(pm Project) Bool
+    each n from pm.notes
+        if n.starts_with("(project cut at ")
+            return true
+        end
+    end
+    false
 end
 
 // The first line of every answer that was found without reading the whole project: how many files were skipped or cut (`INCOMPLETE: 2 file(s) skipped
@@ -632,7 +702,7 @@ rule _incomplete(w Walk, unreadable [Text], unparsed [Text]) Text
         why.add(f"project cut at {MAX_FILES} files")
     end
     if w.cut_bytes
-        why.add("project cut at 8 MB")
+        why.add(f"project cut at {MAX_BYTES_MB} MB")
     end
     if w.cut_folders
         why.add(f"project cut at {MAX_FOLDERS} folders")

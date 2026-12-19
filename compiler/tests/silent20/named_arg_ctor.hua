@@ -1,0 +1,26 @@
+// Group 20 (F1): `data` and variant constructors keep their named arguments (any order, mixed with positional ones).
+data Pt
+    x Int
+    y Int
+end
+
+choice Shape
+    Dot
+    Box(w Int, h Int)
+end
+
+rule area(s Shape) Int
+    when s
+        Box(w, h) => return w * h
+        Dot => return 0
+    end
+end
+>> Pt(y: 2, x: 1) == Pt(1, 2)
+>> Pt(1, y: 2) == Pt(1, 2)
+>> area(Box(h: 3, w: 2)) == 6
+>> area(Box(2, h: 5)) == 10
+
+rule main(sys)
+    p = Pt(y: 4, x: 3)
+    sys.print(p.x - p.y)
+end
