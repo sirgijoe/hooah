@@ -1,0 +1,12 @@
+>> spin(1) == 1
+rule spin(n Int) Int
+    i = 0
+    while true
+        i += 1
+    end
+    n
+end
+
+rule main(sys)
+    sys.print(Text(spin(1)))
+end

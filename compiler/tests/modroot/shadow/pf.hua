@@ -1,0 +1,3 @@
+rule which() Int
+    1
+end

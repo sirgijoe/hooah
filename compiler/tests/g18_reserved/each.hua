@@ -1,0 +1,5 @@
+rule main(sys)
+    each data from [1, 2]
+        sys.print(Text(data))
+    end
+end

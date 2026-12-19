@@ -13,11 +13,11 @@ grep -Fq 'Core Details & Edge Rules' "$T/l" && bad "L1 lists topic still prints 
 # L2 the alias `list` and `fm --for lists` print the same text
 "$H" fm --topic list >"$T/a" 2>&1; cmp -s "$T/a" "$T/l" || bad "L2 fm --topic list differs from lists"
 "$H" fm --for lists >"$T/a" 2>&1; cmp -s "$T/a" "$T/l" || bad "L2 fm --for lists differs from lists"
-# L3 core_notes and fm --brief are byte-identical to the group 15c build
+# L3 core_notes and fm --brief are byte-identical to the group 15c build (group 19: re-pinned for the module-root core line and the folder-test sentence, Joseph Option A)
 h=$("$H" fm --topic core_notes 2>&1 | sha256sum | cut -c1-64)
-[ "$h" = 78f919674b69d5b2a4b1e3214c18a381e6845b33e8e48a3e6854de9e87eef245 ] || bad "L3 core_notes changed ($h)"
+[ "$h" = 1c7f001254a24bafe1f883298443984e1bb79996073f4bfa3c979b1a67e54ea9 ] || bad "L3 core_notes changed ($h)"
 "$H" fm --brief >"$T/b" 2>&1; h=$(sha256sum <"$T/b" | cut -c1-64)
-[ "$h" = ee9f3164c77ad809edcc0d3e9ee8b311b69695907df5851f9331aa84ce20e4fa ] && [ "$(wc -c <"$T/b")" -eq 2190 ] || bad "L3 fm --brief changed ($(wc -c <"$T/b") bytes, $h)"
+[ "$h" = d42bc5a76a9871eeb9eca7faa358d98de9d45ab61617da8b1cbc0fdfc7b98776 ] && [ "$(wc -c <"$T/b")" -eq 2244 ] || bad "L3 fm --brief changed ($(wc -c <"$T/b") bytes, $h)"
 # L4 the alias `collections` prints lists, maps and sets (group 17; core_notes, maps and sets before)
 "$H" fm --topic collections >"$T/c" 2>&1; rc=$?; "$H" fm --topic lists,maps,sets >"$T/c2" 2>&1
 [ $rc -eq 0 ] && [ -s "$T/c" ] && cmp -s "$T/c" "$T/c2" || bad "L4 fm --topic collections (rc $rc): $(head -c 100 "$T/c")"

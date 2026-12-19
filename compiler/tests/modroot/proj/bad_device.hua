@@ -1,0 +1,6 @@
+// Group 19: a Windows device name cannot be a module name on any system.
+use fishing.nul
+
+rule main(sys)
+    sys.print("x")
+end

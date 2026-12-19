@@ -1,0 +1,6 @@
+// Group 19: a bare `use bait` is bait.hua in the module root, never this file's own folder; the error shows `use fishing.bait`.
+use bait
+
+rule main(sys)
+    sys.print(bait.kind())
+end

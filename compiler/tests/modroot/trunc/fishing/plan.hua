@@ -1,0 +1,3 @@
+rule tag() Int
+    22
+end

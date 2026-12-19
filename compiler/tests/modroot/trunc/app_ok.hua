@@ -1,0 +1,8 @@
+// Group 19: `use fishing.plan` loads fishing/plan.hua (not fishing.hua) and the module is called by its last name, `plan`.
+use fishing.plan
+
+rule probe() Int
+    plan.tag()
+end
+
+>> probe() == 22

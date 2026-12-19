@@ -79,10 +79,10 @@ sh "$HS" run "$D/ok.hua" >"$T/o" 2>&1; [ "$(tr '\n' '|' <"$T/o")" = 'a,b|2|1|[[1
 grep -Fq 'Core Details & Edge Rules' "$T/c" && bad "C1 collections still prints core_notes"
 "$H" fm --topic collection >"$T/a" 2>&1; cmp -s "$T/a" "$T/c" || bad "C1 fm --topic collection differs from collections"
 "$H" fm --for collections >"$T/a" 2>&1; cmp -s "$T/a" "$T/c" || bad "C1 fm --for collections differs from collections"
-# C2 core_notes and fm --brief are byte-identical to group 16
+# C2 core_notes and fm --brief are byte-identical to group 16 (group 19: re-pinned for the module-root core line, Joseph Option A)
 h=$("$H" fm --topic core_notes 2>&1 | sha256sum | cut -c1-64)
-[ "$h" = 78f919674b69d5b2a4b1e3214c18a381e6845b33e8e48a3e6854de9e87eef245 ] || bad "C2 core_notes changed ($h)"
+[ "$h" = 1c7f001254a24bafe1f883298443984e1bb79996073f4bfa3c979b1a67e54ea9 ] || bad "C2 core_notes changed ($h)"
 "$H" fm --brief >"$T/b" 2>&1; h=$(sha256sum <"$T/b" | cut -c1-64)
-[ "$h" = ee9f3164c77ad809edcc0d3e9ee8b311b69695907df5851f9331aa84ce20e4fa ] && [ "$(wc -c <"$T/b")" -eq 2190 ] || bad "C2 fm --brief changed ($(wc -c <"$T/b") bytes, $h)"
+[ "$h" = d42bc5a76a9871eeb9eca7faa358d98de9d45ab61617da8b1cbc0fdfc7b98776 ] && [ "$(wc -c <"$T/b")" -eq 2244 ] || bad "C2 fm --brief changed ($(wc -c <"$T/b") bytes, $h)"
 echo "temp17: $n derived-value cases"; [ $fail -eq 0 ] && echo "PASS temp17"
 exit $fail

@@ -1,0 +1,3 @@
+rule seven() Int
+    7
+end

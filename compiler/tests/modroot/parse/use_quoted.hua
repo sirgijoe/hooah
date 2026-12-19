@@ -1,0 +1,6 @@
+// Group 19: a quoted path after `use` is an error that shows the module form.
+use "fishing/plan.hua"
+
+rule main(sys)
+    sys.print("x")
+end

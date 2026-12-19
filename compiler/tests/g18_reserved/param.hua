@@ -1,0 +1,7 @@
+rule f(when Int) Int
+    return when
+end
+
+rule main(sys)
+    sys.print(Text(f(1)))
+end

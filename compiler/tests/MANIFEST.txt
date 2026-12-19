@@ -1601,3 +1601,71 @@ reject	compiler/tests/temp17/keys_add.hua	`m.keys` makes a new value
 reject	compiler/tests/temp17/toset_add.hua	changes a set in place, but this is not a variable
 reject	compiler/tests/temp17/sortkey_add.hua	`ps.sorted(..)` makes a new value
 reject	compiler/tests/temp17/item_of_temp.hua	changes a list in place, but this is not a variable
+# Group 18 (Dec 2026): clearer errors. A keyword used as a variable, parameter, loop variable or rule name says it is a reserved word and suggests a new name
+reject	compiler/tests/g18_reserved/param.hua	`when` is a reserved word in Hooah and cannot be used as a parameter name; rename it (for example `when_val`)
+reject	compiler/tests/g18_reserved/assign.hua	`from` is a reserved word in Hooah and cannot be used as a variable name; rename it
+reject	compiler/tests/g18_reserved/each.hua	`data` is a reserved word in Hooah and cannot be used as a loop variable name
+reject	compiler/tests/g18_reserved/expr.hua	unexpected `in`: `in` is a reserved word in Hooah; if it is meant as a variable name, rename it
+# an Int where a Float is wanted (call argument, `return`, a rule's last value) is not widened; the error says what to write
+reject	compiler/tests/g18_widen/arg_var.hua	expects Float, found Int; an Int is not widened to Float here: write `Float(a)`
+reject	compiler/tests/g18_widen/arg_lit.hua	an Int is not widened to Float here: write `5.0`
+reject	compiler/tests/g18_widen/ret.hua	return type expects Float, found Int; an Int is not widened to Float here: write `Float(n)`
+reject	compiler/tests/g18_widen/tail.hua	rule `g` returns Int, expected Float; an Int is not widened to Float here: write `Float(n)`
+pass	compiler/tests/g18_widen/ok.hua
+# printing an untyped empty `[]` (printed nothing) and `json.parse<T>` with an unknown `T` (checked cleanly) are check errors
+reject	compiler/tests/g18_open/print_empty.hua	of an empty `[]` or `{}` with no item type cannot be printed
+reject	compiler/tests/g18_open/out_print_empty.hua	`.print(..)` of an empty `[]` or `{}` with no item type cannot be printed
+reject	compiler/tests/g18_open/json_unknown.hua	unknown type `Foo` in `json.parse<Foo>`
+# regex constructs from other dialects (`\b`, `\1`, `\p`, `[[:alpha:]]`, `a++`) are Fail(regex.BadPattern) naming the construct and the supported dialect (were silent mismatches)
+pass	compiler/tests/g18_regex/dialect.hua
+# patch FAIL lines name the file (was `FAIL entry:`), R815 in a `>>` example is a FAIL for that example, the test time limit names itself, 100k-deep brackets / long chains are errors; checked by compiler/tests/g18_misc/run.sh
+support	compiler/tests/g18_misc/patchme.hua
+support	compiler/tests/g18_misc/deeprec.hua
+support	compiler/tests/g18_misc/spin.hua
+
+# Group 19 (module roots, docs/DESIGN-module-roots.md): hua.toml marks the module root; use a.b is a/b.hua under it; use a.b as name; strict use lines.
+# Also checked by compiler/tests/modroot/run.sh (working folder, shadow and plugin rules, case twins, tools, hua test <folder> --recursive) and run.ps1 (Windows).
+reject	compiler/tests/modroot/trunc/app.hua	unknown name `fishing`
+pass	compiler/tests/modroot/trunc/app_ok.hua	1 examples: 1 passed, 0 failed
+support	compiler/tests/modroot/trunc/fishing.hua
+support	compiler/tests/modroot/trunc/fishing/plan.hua
+reject	compiler/tests/modroot/parse/use_dotdot.hua	`use` takes a module name, not a file path: write `use pf` or `use fishing.plan`
+reject	compiler/tests/modroot/parse/use_quoted.hua	`use` takes a module name, not a file path
+reject	compiler/tests/modroot/parse/use_slash.hua	`use` takes a module name, not a file path
+reject	compiler/tests/modroot/parse/use_trailing.hua	unexpected `extra` after `use json`; write one module per line, optionally `as name`
+pass	compiler/tests/modroot/parse/as_variable.hua
+pass	compiler/tests/modroot/flat/app.hua
+support	compiler/tests/modroot/flat/util.hua
+pass	compiler/tests/modroot/selfnames/app.hua	1 examples: 1 passed, 0 failed
+support	compiler/tests/modroot/selfnames/parser.hua
+support	compiler/tests/modroot/selfnames/checker.hua
+support	compiler/tests/modroot/selfnames/ast.hua
+pass	compiler/tests/modroot/proj/app.hua	4 examples: 4 passed, 0 failed
+pass	compiler/tests/modroot/proj/fishing/plan.hua	3 examples: 3 passed, 0 failed
+pass	compiler/tests/modroot/proj/automotive/oil.hua	2 examples: 2 passed, 0 failed
+pass	compiler/tests/modroot/proj/pf.hua
+pass	compiler/tests/modroot/proj/fishing/bait.hua
+reject	compiler/tests/modroot/proj/fishing/bad_sibling.hua	exists beside this file: write `use fishing.bait`
+reject	compiler/tests/modroot/proj/bad_missing.hua	there is no nothere.hua in the module root
+reject	compiler/tests/modroot/proj/bad_moved.hua	did you mean `use automotive.oil`?
+reject	compiler/tests/modroot/proj/bad_plugins.hua	`plugins` is not a module folder
+reject	compiler/tests/modroot/proj/bad_device.hua	is a device name on Windows
+reject	compiler/tests/modroot/proj/bad_case.hua	the folder is named `fishing`; write `use fishing.plan`
+pass	compiler/tests/modroot/alias/app.hua	1 examples: 1 passed, 0 failed
+reject	compiler/tests/modroot/alias/dup.hua	give each its own name: `use fishing.setup as fishing_setup` and `use automotive.setup as automotive_setup`
+reject	compiler/tests/modroot/alias/two_names.hua	use one name in every file: `use fishing.setup as
+support	compiler/tests/modroot/alias/other.hua
+support	compiler/tests/modroot/alias/fishing/setup.hua
+support	compiler/tests/modroot/alias/automotive/setup.hua
+support	compiler/tests/modroot/alias/gardening/setup.hua
+support	compiler/tests/modroot/alias/tools/json.hua
+reject	compiler/tests/modroot/alias/std_name.hua	`json` is a standard module; write `use tools.json as tools_json`
+pass	compiler/tests/modroot/alias/std_alias.hua	1 examples: 1 passed, 0 failed
+reject	compiler/tests/modroot/alias/as_entry.hua	reserved
+reject	compiler/tests/modroot/badtoml/app.hua	hua.toml: settings are not supported yet
+reject	compiler/tests/modroot/shadow/inner/src/library.hua	sits beside this file
+support	compiler/tests/modroot/shadow/pf.hua
+support	compiler/tests/modroot/shadow/inner/src/pf.hua
+pass	compiler/tests/modroot/plug/sub/app.hua	1 examples: 1 passed, 0 failed
+support	compiler/tests/modroot/plug/plugins/demo/demo.hua
+support	compiler/tests/modroot/plug/plugins/demo/demo_part.hua

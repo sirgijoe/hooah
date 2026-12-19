@@ -1,0 +1,8 @@
+// Group 19: the root entry uses a module in a subfolder.
+use fishing.plan
+
+rule probe() Text
+    plan.trip(1)
+end
+
+>> probe() == "worm x2"

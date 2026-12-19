@@ -1,0 +1,6 @@
+// Group 19: letter case must match the folder exactly, on every system.
+use Fishing.plan
+
+rule main(sys)
+    sys.print("x")
+end

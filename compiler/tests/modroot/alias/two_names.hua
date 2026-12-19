@@ -1,0 +1,7 @@
+// Group 19: one file under two names in one program is an error (one name per file for the whole program).
+use fishing.setup as fset
+use other
+
+rule main(sys)
+    sys.print(fset.name() + other.both())
+end

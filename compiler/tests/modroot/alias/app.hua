@@ -1,0 +1,10 @@
+// Group 19: three category files named setup.hua in one program, each given its own name with `as`.
+use fishing.setup as fishing_setup
+use automotive.setup as automotive_setup
+use gardening.setup as gardening_setup
+
+rule all() Text
+    fishing_setup.name() + "," + automotive_setup.name() + "," + gardening_setup.name()
+end
+
+>> all() == "fishing,automotive,gardening"

@@ -1,0 +1,9 @@
+// Group 19: a file in a subfolder of the module root (proj, marked by proj/hua.toml) uses the root's pf.hua and its sibling as `fishing.bait`.
+use pf
+use fishing.bait
+
+rule trip(n Int) Text
+    bait.kind() + " x" + Text(pf.double(n))
+end
+
+>> trip(2) == "worm x4"

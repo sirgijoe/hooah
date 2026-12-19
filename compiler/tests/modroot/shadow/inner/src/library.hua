@@ -1,0 +1,8 @@
+// Group 19: `use pf` means the module root's pf.hua, but another pf.hua sits beside this file (a forgotten hua.toml); an error, not a silent pick.
+use pf
+
+rule probe() Int
+    pf.which()
+end
+
+>> probe() == 2

@@ -6,7 +6,7 @@
 # Each invocation works in its own temporary directory (removed on exit), so concurrent runs never share files.
 ROOT=$(cd "$(dirname "$0")" && pwd)
 HUA="$ROOT/bin/hua"; RT="$ROOT/compiler/runtime"; HUA_TOOLS="$ROOT/tools"
-USAGE="usage: $0 <check|build|test|run> file.hua [-v] [-o out] [--allow-slow (test --fuzz, patch)] [patch: --strict --no-fuzz --line old new] [-- args]   or   $0 test|status <folder>   or   $0 new <name> [folder]   or   $0 patch file.hua --delete <rule>   or   $0 pin|trust <plugin folder>   or   $0 toolchain [status|path]   or   $0 outline|context|slice|impact|deps|search|rename|fm|fmt ...   or   $0 help (every command with its flags)"
+USAGE="usage: $0 <check|build|test|run> file.hua [-v] [-o out] [--allow-slow (test --fuzz, patch)] [patch: --strict --no-fuzz --line old new] [-- args]   or   $0 test <folder> [--recursive]   or   $0 status <folder>   or   $0 new <name> [folder]   or   $0 patch file.hua --delete <rule>   or   $0 pin|trust <plugin folder>   or   $0 toolchain [status|path]   or   $0 outline|context|slice|impact|deps|search|rename|fm|fmt ...   or   $0 help (every command with its flags)"
 [ $# -ge 1 ] || { echo "$USAGE" >&2; exit 2; }
 # --timings (check and test, any position before any `--`): one last line `timings: parse N check N codegen N [cc N run N] ms` (F1)
 # --allow-slow (any position, before any `--`): fuzz step-limit hits from slow recursion (naive fib) become WARN, loops still FAIL (HUA_FUZZ_ALLOW_SLOW=1)
@@ -36,9 +36,10 @@ case "$CMD" in fmt|outline|impact|context|fm|search|deps|slice|rename|new|diagno
 # status [folder] (A10): bin/hua's summary lines, then `test <folder>` as `tests:` (its failure lines, at most 8); exit 1 only when a test fails
 if [ "$CMD" = "status" ]; then
   [ -x "$HUA" ] || { echo "Missing bin/hua. Run ./bootstrap.sh first." >&2; exit 1; }
-  [ $# -le 2 ] || { echo "usage: $0 status [folder]" >&2; exit 2; }
+  _sr=""; if [ $# -eq 3 ] && { [ "$3" = "--recursive" ] || [ "$3" = "-r" ]; }; then _sr=--recursive; set -- "$1" "$2"; fi
+  [ $# -le 2 ] || { echo "usage: $0 status [folder] [--recursive]" >&2; exit 2; }
   _d=${2:-.}; "$HUA" status "$_d" || exit $?
-  _o=$(HUA_TEST_HINT=0 sh "$ROOT/hua.sh" test "$_d" </dev/null 2>&1); _rc=$?
+  _o=$(HUA_TEST_HINT=0 sh "$ROOT/hua.sh" test "$_d" $_sr </dev/null 2>&1); _rc=$?
   printf '%s\n' "$_o" | sed '$d' | head -n 8
   _l=$(printf '%s\n' "$_o" | tail -n 1); echo "tests: ${_l#*: }"
   case "$_l" in *": no .hua files with examples"*) exit 0 ;; esac
@@ -51,19 +52,31 @@ esac
 if [ "$CMD" = "patch" ]; then HUA_TEST_VERBOSE=1; export HUA_TEST_VERBOSE; fi   # patch output keeps its PASS lines
 [ $# -ge 2 ] || { echo "$USAGE" >&2; exit 2; }
 [ -x "$HUA" ] || { echo "Missing bin/hua. Run ./bootstrap.sh first." >&2; exit 1; }
-# test <folder>: `hua test` on every .hua file of the folder (not its subfolders) that has `>>` examples; the output of each failing file (at most 5
-# lines, without its own summary), then one summary line. Exit 1 when one fails or none has examples.
+# test <folder> [--recursive|-r]: `hua test` on every .hua file with `>>` examples that `bin/hua testlist` lists (the folder itself; with --recursive its
+# subfolders too, see docs/DESIGN-module-roots.md 2.7); the output of each failing file (at most 5 lines, without its own summary), then one summary
+# line. Each file is its own entry; a used module that is itself in the list runs its examples only in its own run (HUA_TEST_LISTED), one that is not
+# runs them with every file that uses it. Exit 1 when one fails or none has examples.
+_tr=""
+if [ "$CMD" = "test" ] && [ $# -eq 3 ] && [ -d "$2" ] && { [ "$3" = "--recursive" ] || [ "$3" = "-r" ]; }; then _tr=--recursive; set -- "$1" "$2"; fi
+if [ "$CMD" = "test" ] && [ $# -eq 3 ] && [ -d "$3" ] && { [ "$2" = "--recursive" ] || [ "$2" = "-r" ]; }; then _tr=--recursive; set -- "$1" "$3"; fi
 if [ "$CMD" = "test" ] && [ $# -eq 2 ] && [ -d "$2" ]; then
   D=${2%/}; [ -n "$D" ] || D=/; _n=0; _nf=0; _fail=""; _skip=0; _hf=""
-  for f in "$D"/*.hua; do
-    [ -f "$f" ] || continue
-    grep -q '^[[:space:]]*>>' "$f" || { _skip=$((_skip + 1)); continue; }
-    _n=$((_n + 1))
-    _o=$(HUA_TEST_HINT=0 sh "$ROOT/hua.sh" test "$f" </dev/null 2>&1) && continue
-    _nf=$((_nf + 1)); _fail="$_fail${_fail:+, }$(basename "$f")"
+  _TL=$(mktemp -d "${TMPDIR:-/tmp}/hua.XXXXXX") || { echo "hua.sh: cannot create a work directory" >&2; exit 1; }
+  trap 'rm -rf "$_TL"' EXIT
+  "$HUA" testlist "$D" $_tr >"$_TL/rel" 2>"$_TL/note"
+  while IFS= read -r r; do [ -n "$r" ] && printf '%s\n' "$D/$r"; done <"$_TL/rel" >"$_TL/listed"
+  if [ -z "$_tr" ]; then
+    for f in "$D"/*.hua; do [ -f "$f" ] || continue; grep -q '^[[:space:]]*>>' "$f" || _skip=$((_skip + 1)); done
+  fi
+  while IFS= read -r r; do
+    [ -n "$r" ] || continue
+    f="$D/$r"; _n=$((_n + 1))
+    _o=$(HUA_TEST_HINT=0 HUA_TEST_LISTED="$_TL/listed" sh "$ROOT/hua.sh" test "$f" </dev/null 2>&1) && continue
+    _nf=$((_nf + 1)); _fail="$_fail${_fail:+, }$r"
     [ -z "$_hf" ] && printf '%s\n' "$_o" | grep -Eq '^[0-9]+ examples?: [0-9]+ passed, [1-9][0-9]* failed$' && _hf=$f
     printf '%s\n' "$_o" | grep -Ev '^(PASS |[0-9]+ examples?: )' | head -n 5
-  done
+  done <"$_TL/rel"
+  grep -v '^$' "$_TL/note"
   _sk=""; [ $_skip -gt 0 ] && _sk=" ($_skip without examples)"
   [ $_n -eq 0 ] && { echo "test $D: no .hua files with examples$_sk"; exit 1; }
   [ $_nf -eq 0 ] && { echo "test $D: $_n files pass$_sk"; exit 0; }
@@ -334,8 +347,11 @@ hua_run_timeout() {
 if [ "$CMD" = "patch" ] || [ "$CMD" = "test" ]; then
   # group 15c: the runtime writes the failed-example count here; a failing `test` then ends with one `hua diagnose` hint line (HUA_TEST_HINT=0: none)
   [ "$CMD" = "test" ] && [ "$MODE" = test ] && [ "${HUA_TEST_HINT:-1}" != 0 ] && { HUA_TEST_FAILS_FILE="$WORK/test.fails"; export HUA_TEST_FAILS_FILE; }
-  hua_run_timeout "${HUA_TEST_TIMEOUT:-${HUA_FUZZ_TIMEOUT:-30}}" "$WORK/$STEM.exe" "$@"
+  HUA_LIMIT="${HUA_TEST_TIMEOUT:-${HUA_FUZZ_TIMEOUT:-30}}"
+  hua_run_timeout "$HUA_LIMIT" "$WORK/$STEM.exe" "$@"
   RC=$?
+  # group 18: a run stopped by the time limit says so (it used to end with exit 124 and no message; hua.ps1 already said it)
+  [ $RC -eq 124 ] && echo "hua: timed out after ${HUA_LIMIT}s (a loop or a recursion that does not end?); set HUA_TEST_TIMEOUT=<seconds> to change the limit, 0 = none" >&2
   [ "$CMD" = "test" ] && [ "${HUA_TIMINGS:-}" = 1 ] && hua_timings "cc $T_CC run $(( $(hua_ms) - T_RUN0 ))"
   unset HUA_TEST_FAILS_FILE
   [ "$CMD" = "test" ] && [ -s "$WORK/test.fails" ] && echo "hint: run hua diagnose $ENTRY to group failures by rule"

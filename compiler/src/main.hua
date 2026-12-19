@@ -58,6 +58,13 @@ data LoadState
     base_dir Text
     natives [NativePlugin]
     blobs {Text: [Bytes]}
+    // group 19: the hua.toml that marks the module root (base_dir), "" when the root is the entry's own folder
+    marker Text
+    // module name -> its file, file -> "name<TAB>importing file" (one file, one name for the whole program)
+    name_file {Text: Text}
+    file_name {Text: Text}
+    // the root-relative file whose `use` lines are being resolved
+    importer Text
 end
 
 
@@ -510,8 +517,8 @@ rule _data_module(m Manifest, blobs [Bytes]) ast.LoadedModule
         exprs.add(ast.ExprNode(ast.EBytesData(blobs[i]), 1, ""))
         consts.add(ast.ConstDecl(_data_const(m.data.or([Text]())[i]), i, 1))
     end
-    prog = ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), consts, [ast.RuleDecl](), [ast.TestCase](), exprs, [ast.StmtNode](), [Text](), [Text]())
-    ast.LoadedModule(f"{m.name}_data", prog, m.name)
+    prog = ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), consts, [ast.RuleDecl](), [ast.TestCase](), exprs, [ast.StmtNode](), [Text](), [Text](), [Text]())
+    ast.LoadedModule(f"{m.name}_data", prog, m.name, "")
 end
 
 rule _load_plugin(files fs.Read, shipped fs.Read, name Text, is_shipped Bool, st LoadState) LoadState
@@ -607,6 +614,200 @@ rule _load_plugin(files fs.Read, shipped fs.Read, name Text, is_shipped Bool, st
     st
 end
 
+rule _join_dir(d Text, name Text) Text
+    if d == "" or d == "."
+        return name
+    end
+    if d.ends_with("/")
+        return d + name
+    end
+    f"{d}/{name}"
+end
+
+// The module root as a prefix to join with a root-relative path: "" for the working folder (as `path.parent` gave before).
+rule _root_or_empty(files fs.Files, f Text) Text
+    d = _find_root(files, f).dir
+    if d == "."
+        return ""
+    end
+    d
+end
+
+// A module's file under the module root, for messages.
+rule _mod_file(lm ast.LoadedModule) Text
+    if lm.file != ""
+        return lm.file
+    end
+    f"{lm.name}.hua"
+end
+
+// Group 19: the module root of an entry file (impact.find_root, shared with the agent tools).
+rule _find_root(files fs.Files, in_path Text) impact.ModRoot
+    impact.find_root(files, in_path)
+end
+
+// Where a module error says the root is.
+rule _root_desc(st LoadState) Text
+    if st.marker == ""
+        return f"{st.base_dir} (the entry's folder, no hua.toml)"
+    end
+    f"{st.base_dir} (marked by {st.marker})"
+end
+
+rule _is_seg(s Text) Bool
+    if s == ""
+        return false
+    end
+    each c from s.chars
+        if not (c == "_" or (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9"))
+            return false
+        end
+    end
+    not (s[0..1] >= "0" and s[0..1] <= "9")
+end
+
+>> _is_seg("fishing") == true
+>> _is_seg("Hooah Prompt") == false
+>> _is_seg("1x") == false
+
+rule _is_device_name(s Text) Bool
+    l = s.lower
+    if l in ["con", "prn", "aux", "nul"]
+        return true
+    end
+    l.len == 4 and (l.starts_with("com") or l.starts_with("lpt")) and l[3..4] >= "1" and l[3..4] <= "9"
+end
+
+>> _is_device_name("NUL") == true
+>> _is_device_name("com7") == true
+>> _is_device_name("comb") == false
+
+// `fishing/setup.hua` -> `fishing.setup`
+rule _dotted(rel Text) Text
+    r = rel
+    if r.ends_with(".hua")
+        r = r[0..r.len - 4]
+    end
+    r.replace("/", ".")
+end
+
+>> _dotted("fishing/setup.hua") == "fishing.setup"
+
+// Exact letter case: each part of `rel` must be the real name in its folder (Windows and macOS would open `Fishing` for `fishing`).
+rule _case_err(files fs.Read, upath Text, rel Text) Text
+    parts = rel.split("/")
+    dir = ""
+    each i from 0..parts.len
+        want = parts[i]
+        names = [Text]()
+        lres = files.list(".")
+        if dir != ""
+            lres = files.list(dir)
+        end
+        when lres
+            Pass(ns) => names = ns
+            Fail(_) => return ""
+        end
+        exact = false
+        other = ""
+        each nm from names
+            if nm == want
+                exact = true
+            else if nm.lower == want.lower
+                other = nm
+            end
+        end
+        if exact and other != ""
+            return f"`use {upath}`: {_join_dir(dir, want)} and {_join_dir(dir, other)} differ only by case; rename one"
+        end
+        if not exact and other != ""
+            what = "folder"
+            fixed = other
+            if i == parts.len - 1
+                what = "file"
+                fixed = other[0..other.len - 4]
+            end
+            good = [Text]()
+            each j from 0..parts.len
+                if j < i
+                    good.add(parts[j])
+                else if j == i
+                    good.add(fixed)
+                else
+                    good.add(parts[j])
+                end
+            end
+            return f"`use {upath}`: the {what} is named `{fixed}`; write `use {_dotted(good.join("/"))}`"
+        end
+        dir = _join_dir(dir, want)
+    end
+    ""
+end
+
+// A `use` in one of the user's own files (not a plugin's): `use pf`, `use fishing.plan`, `use fishing.setup as fishing_setup`.
+rule _resolve_user(files fs.Read, shipped fs.Read, upath Text, local Text, st LoadState) LoadState
+    segs = upath.split(".")
+    importer = st.importer
+    if segs[0] == "plugins"
+        st.bundle.errors.add(f"`use {upath}`: `plugins` is not a module folder; a plugin is used by its own name (`use {segs[segs.len - 1]}`)")
+        return st
+    end
+    each s from segs
+        if _is_device_name(s)
+            st.bundle.errors.add(f"`use {upath}`: `{s}` is a device name on Windows, so it cannot be a module or folder name on any system; rename it")
+            return st
+        end
+    end
+    plain = segs.len == 1 and local == upath
+    alt = upath.replace(".", "_")
+    if not plain
+        if checker.is_std_mod(local)
+            st.bundle.errors.add(f"`use {upath}{_as_text(upath, local)}`: `{local}` is a standard module; write `use {upath} as {alt}`")
+            return st
+        end
+        if files.exists(f"plugins/{local}/plugin.json") or shipped.exists(f"{local}/plugin.json")
+            st.bundle.errors.add(f"`use {upath}{_as_text(upath, local)}`: `{local}` is the name of a plugin; write `use {upath} as {alt}`")
+            return st
+        end
+    end
+    rel = segs.join("/") + ".hua"
+    ce = _case_err(files, upath, rel)
+    if ce != ""
+        st.bundle.errors.add(ce)
+        return st
+    end
+    if segs.len == 1
+        idir = path.parent(importer)
+        if idir != "" and idir != "." and files.exists(f"{idir}/{segs[0]}.hua")
+            near = _dotted(f"{idir}/{segs[0]}.hua")
+            ok_near = true
+            each ps from idir.split("/")
+                if not _is_seg(ps)
+                    ok_near = false
+                end
+            end
+            if files.exists(rel) or files.exists(f"plugins/{segs[0]}/plugin.json") or shipped.exists(f"{segs[0]}/plugin.json")
+                fix = f"If {idir} is its own project, put an empty hua.toml in it"
+                if ok_near
+                    fix = f"{fix}; to use the nearby file write `use {near}`"
+                end
+                st.bundle.errors.add(f"{importer}: `use {upath}` means {rel} in the module root {_root_desc(st)}, but {idir}/{segs[0]}.hua sits beside this file. {fix}")
+                return st
+            end
+            fix = f"put an empty hua.toml in {idir} if it is its own project"
+            if ok_near
+                fix = f"write `use {near}`"
+            end
+            st.bundle.errors.add(f"{importer}: no module `{segs[0]}`: there is no {rel} in the module root {_root_desc(st)}; {idir}/{segs[0]}.hua exists beside this file: {fix}")
+            return st
+        end
+    end
+    if plain
+        return _resolve_dep(files, shipped, "", local, st)
+    end
+    _load_module(files, shipped, local, rel, "", st)
+end
+
 // `use dep` seen in a module of `origin` ("" = the user's own files).
 rule _resolve_dep(files fs.Read, shipped fs.Read, origin Text, dep Text, st LoadState) LoadState
     if origin != ""
@@ -666,7 +867,117 @@ rule _resolve_dep(files fs.Read, shipped fs.Read, origin Text, dep Text, st Load
     _load_module(files, shipped, dep, f"{dep}.hua", "", st)
 end
 
+// Group 19: where else under the module root a file named `fname` lives (2.6 #4): a bounded walk in name order, at most 3 hits; dot folders,
+// build, node_modules, plugins and links are skipped.
+rule _find_named(files fs.Read, fname Text) [Text]
+    hits = [Text]()
+    level = [""]
+    seen = 0
+    while level.len > 0 and seen < 400
+        next_level = [Text]()
+        each dir from level
+            seen += 1
+            ask = dir
+            if ask == ""
+                ask = "."
+            end
+            each nm from files.list(ask).or([Text]()).sorted
+                if nm.starts_with(".") or nm in ["build", "node_modules", "plugins"]
+                    continue
+                end
+                full = _join_dir(dir, nm)
+                when files.info(full)
+                    Fail(_) => _ = 0
+                    Pass(inf) =>
+                        if inf.is_folder and not inf.is_link
+                            next_level.add(full)
+                        else if nm == fname and hits.len < 3
+                            hits.add(full)
+                        end
+                end
+            end
+        end
+        level = next_level
+    end
+    hits
+end
+
+// The tail of a "no module" error under the module root: the file elsewhere under the root, as the `use` line to write.
+rule _did_you_mean(files fs.Read, file_path Text) Text
+    hits = _find_named(files, path.name(file_path))
+    good = [Text]()
+    each h from hits
+        if h != file_path
+            ok = true
+            each sg from _dotted(h).split(".")
+                if not _is_seg(sg)
+                    ok = false
+                end
+            end
+            if ok
+                good.add(f"`use {_dotted(h)}`")
+            end
+        end
+    end
+    if good.len == 1
+        return f"; did you mean {good[0]}?"
+    end
+    if good.len > 1
+        return f"; it exists as {good.join(", ")}"
+    end
+    ""
+end
+
+// The `use` lines of one module (`file_path`, root-relative; "" when it is not known, as for a patch's new text).
+rule _resolve_uses(files fs.Read, shipped fs.Read, prog ast.ProgramAst, origin Text, mod_name Text, file_path Text, st LoadState) LoadState
+    each di from 0..prog.uses.len
+        dep = prog.uses[di]
+        upath = dep
+        if di < prog.use_paths.len
+            upath = prog.use_paths[di]
+        end
+        if dep == "entry" and upath != dep
+            st.bundle.errors.add(f"`use {upath} as entry`: the name `entry` is reserved (it is the name of the program's own file); pick another name")
+        else if dep == "entry"
+            st.bundle.errors.add("module name `entry` is reserved (it is the name of the program's own file); rename entry.hua")
+        else if upath != dep and checker.is_std_mod(upath)
+            st.bundle.errors.add(f"`use {upath} as {dep}`: a standard module keeps its own name; write `use {upath}`")
+        else if upath == dep and checker.is_std_mod(dep)
+            _ = 0
+        else if origin != ""
+            if upath != dep
+                st.bundle.errors.add(f"plugin `{origin}`: `use {upath}`{_as_text(upath, dep)} in module `{mod_name}`: a plugin's own files use plain module names (plugins stay flat)")
+            else
+                st = _resolve_dep(files, shipped, origin, dep, st)
+            end
+        else
+            st.importer = file_path
+            st = _resolve_user(files, shipped, upath, dep, st)
+        end
+    end
+    st
+end
+
 rule _load_module(files fs.Read, shipped fs.Read, mod_name Text, file_path Text, origin Text, st LoadState) LoadState
+    if origin == "" and mod_name != "entry"
+        when st.name_file.get(mod_name)
+            Hold(f0) =>
+                if f0 != file_path
+                    st.bundle.errors.add(f"two modules are named `{mod_name}` ({f0} and {file_path}); give each its own name: `use {_dotted(f0)} as {_dotted(f0).replace(".", "_")}` and `use {_dotted(file_path)} as {_dotted(file_path).replace(".", "_")}`")
+                    return st
+                end
+            Absent => st.name_file[mod_name] = file_path
+        end
+        when st.file_name.get(file_path)
+            Hold(nu) =>
+                parts = nu.split("\t")
+                if parts[0] != mod_name
+                    st.bundle.errors.add(f"{file_path} is used as `{parts[0]}` ({parts[1]}) and as `{mod_name}` ({st.importer}); use one name in every file: `use {_dotted(file_path)} as {parts[0]}`")
+                    return st
+                end
+            Absent => st.file_name[file_path] = f"{mod_name}\t{st.importer}"
+        end
+    end
     if mod_name in st.visited
         return st
     end
@@ -679,24 +990,33 @@ rule _load_module(files fs.Read, shipped fs.Read, mod_name Text, file_path Text,
     src_res = cap.read(file_path)
     when src_res
         Fail(e) =>
-            st.bundle.errors.add(_read_fail(mod_name, file_path, origin, e))
+            msg = _read_fail(mod_name, file_path, origin, e)
+            if origin == "" and mod_name != "entry" and (st.marker != "" or file_path.contains("/")) and msg.starts_with("no module")
+                msg = f"no module `{mod_name}`: there is no {file_path} in the module root {_root_desc(st)} and no plugin named `{mod_name}`" + _did_you_mean(cap, file_path)
+            end
+            st.bundle.errors.add(msg)
             return st
         Pass(src) =>
             prog = parser.parse(src)
-            each dep from prog.uses
-                if dep == "entry"
-                    st.bundle.errors.add("module name `entry` is reserved (it is the name of the program's own file); rename entry.hua")
-                else if not checker.is_std_mod(dep)
-                    st = _resolve_dep(files, shipped, origin, dep, st)
-                end
-            end
+            st = _resolve_uses(files, shipped, prog, origin, mod_name, file_path, st)
             st.visited.add(mod_name)
-            st.bundle.modules.add(ast.LoadedModule(mod_name, prog, origin))
+            mfile = ""
+            if origin == ""
+                mfile = file_path
+            end
+            st.bundle.modules.add(ast.LoadedModule(mod_name, prog, origin, mfile))
             each err from prog.errors
                 st.bundle.errors.add(f"{mod_name}: {err}")
             end
     end
     st
+end
+
+rule _as_text(upath Text, dep Text) Text
+    if upath.ends_with(dep) and (upath == dep or upath.ends_with("." + dep))
+        return ""
+    end
+    f" as {dep}"
 end
 
 // Hooah's shipped plugins: HUA_PLUGIN_ROOT when set (fixtures use it), else plugins/ beside the folder holding this compiler.
@@ -795,7 +1115,7 @@ rule _strip_plugin_tests(mods [ast.LoadedModule], entry_path Text) [ast.LoadedMo
         else
             pr = lm.prog
             pr.tests = [ast.TestCase]()
-            kept.add(ast.LoadedModule(lm.name, pr, lm.origin))
+            kept.add(ast.LoadedModule(lm.name, pr, lm.origin, lm.file))
         end
     end
     kept
@@ -917,15 +1237,13 @@ rule _fmt(args [Text], files fs.Files, out io.Out) fails Text
 end
 
 rule _load_entry_bundle(files fs.Files, app_dir Text, env_root Text?, in_path Text, check_it Bool) ast.ModuleBundle fails Text
-    base_dir = path.parent(in_path)
-    if base_dir == ""
-        base_dir = "."
-    end
-    entry_name = path.name(in_path)
+    mr = _find_root(files, in_path)
+    base_dir = mr.dir
+    entry_name = mr.entry_rel
     root = plugin_root(env_root, app_dir)
     base_files = files.read_only(base_dir)
     root_files = files.read_only(root)
-    st = _load_program(base_files, root_files, root, base_dir, entry_name, in_path, false)
+    st = _load_program(base_files, root_files, root, base_dir, entry_name, in_path, false, mr)
     if st.bundle.errors.len > 0
         return Fail(st.bundle.errors[0])
     end
@@ -1544,7 +1862,7 @@ rule _resolve_target_mod(file Text, entry_file Text, base_dir Text, mods [ast.Lo
         if lm.origin != "" or lm.name == "entry"
             continue
         end
-        mp = path.join(base_dir, f"{lm.name}.hua")
+        mp = path.join(base_dir, lm.file)
         if _same_path(file, mp, is_win)
             return lm.name
         end
@@ -1700,22 +2018,16 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Te
         end
         parsed_by_file[fp] = pp
     end
-    base_dir = path.parent(entry_file)
-    if base_dir == ""
-        base_dir = "."
-    end
-    entry_name = path.name(entry_file)
+    mr = _find_root(files, entry_file)
+    base_dir = mr.dir
+    entry_name = mr.entry_rel
     root = plugin_root(env_root, app_dir)
     base_files = files.read_only(base_dir)
     root_files = files.read_only(root)
-    st = _load_program(base_files, root_files, root, base_dir, entry_name, entry_file, false)
+    st = _load_program(base_files, root_files, root, base_dir, entry_name, entry_file, false, mr)
     each fp from file_order
         pp = parsed_by_file[fp]
-        each dep from pp.uses
-            if dep != "entry" and not checker.is_std_mod(dep) and not (dep in st.visited)
-                st = _resolve_dep(base_files, root_files, "", dep, st)
-            end
-        end
+        st = _resolve_uses(base_files, root_files, pp, "", "", "", st)
     end
     if st.bundle.errors.len > 0
         each le from st.bundle.errors
@@ -1739,7 +2051,7 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Te
     patched_mods = [ast.LoadedModule]()
     each lm from st.bundle.modules
         when parsed_by_mod.get(lm.name)
-            Hold(np) => patched_mods.add(ast.LoadedModule(lm.name, np, lm.origin))
+            Hold(np) => patched_mods.add(ast.LoadedModule(lm.name, np, lm.origin, lm.file))
             Absent => patched_mods.add(lm)
         end
     end
@@ -1755,7 +2067,8 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Te
         if fuzz_rules.len > 0 and not no_fuzz
             fmode = f"fuzz:{fuzz_rules.join(",")}"
         end
-        c_src = codegen.emit_bundle_c(checked, fmode, typed)
+        // the FAIL lines of the entry's examples name the entry file, as `hua test` does (was `FAIL entry:`)
+        c_src = _entry_define("test", entry_name) + codegen.emit_bundle_c(checked, fmode, typed)
         files.write(stage_c, c_src).or_err(f"cannot write {stage_c}")?
         _write_native(files, checked, st, stage_c)?
         mlines = [Text]()
@@ -1786,20 +2099,14 @@ end
 
 // Load the project of `entry_file` with `file` replaced by `new_prog` (source `new_src`) and type-check the whole bundle. `tmod` is "" when `file` is not a module of that project.
 rule _patch_check(file Text, entry_file Text, new_prog ast.ProgramAst, new_src Text, files fs.Files, app_dir Text, env_root Text?, is_win Bool) PatchCheck
-    base_dir = path.parent(entry_file)
-    if base_dir == ""
-        base_dir = "."
-    end
-    entry_name = path.name(entry_file)
+    mr = _find_root(files, entry_file)
+    base_dir = mr.dir
+    entry_name = mr.entry_rel
     root = plugin_root(env_root, app_dir)
     base_files = files.read_only(base_dir)
     root_files = files.read_only(root)
-    st = _load_program(base_files, root_files, root, base_dir, entry_name, entry_file, false)
-    each dep from new_prog.uses
-        if dep != "entry" and not checker.is_std_mod(dep) and not (dep in st.visited)
-            st = _resolve_dep(base_files, root_files, "", dep, st)
-        end
-    end
+    st = _load_program(base_files, root_files, root, base_dir, entry_name, entry_file, false, mr)
+    st = _resolve_uses(base_files, root_files, new_prog, "", "", "", st)
     src_by_mod = {Text: Text}()
     none = ast.ModuleBundle([ast.LoadedModule](), [Text]())
     if st.bundle.errors.len > 0
@@ -1813,11 +2120,11 @@ rule _patch_check(file Text, entry_file Text, new_prog ast.ProgramAst, new_src T
     src_by_mod[tmod] = new_src
     each lm from st.bundle.modules
         if lm.name == tmod
-            patched_mods.add(ast.LoadedModule(tmod, new_prog, ""))
+            patched_mods.add(ast.LoadedModule(tmod, new_prog, "", lm.file))
         else
             patched_mods.add(lm)
             if lm.origin == "" and lm.name != "entry"
-                mp = path.join(base_dir, f"{lm.name}.hua")
+                mp = path.join(base_dir, lm.file)
                 when files.read(mp)
                     Pass(ms) => src_by_mod[lm.name] = ms
                     Fail(_) => _ = 0
@@ -1851,7 +2158,7 @@ rule _check_importers(file Text, target Text, old_src Text, old_prog ast.Program
                     importers.add(site.file)
                 end
             end
-            root = path.parent(file)
+            root = _root_or_empty(files, file)
             each fi from importers
                 ip = pm.files[fi].rel
                 if root != ""
@@ -1883,7 +2190,7 @@ rule _patch_users(files fs.Files, entry_file Text, file Text) [Text]
     when impact.load_project(files, entry_file, file, "")
         Fail(_) => return res
         Pass(pm) =>
-            root = path.parent(entry_file)
+            root = _root_or_empty(files, entry_file)
             each i from 0..pm.files.len
                 pf = pm.files[i]
                 if i == pm.focus or pf.prog.tests.len == 0 or not (pm.focus in pf.aliases.values)
@@ -2085,7 +2392,7 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
                     diff_mods = [ast.LoadedModule]()
                     each lm from st.bundle.modules
                         if lm.name == "entry"
-                            diff_mods.add(ast.LoadedModule("entry", diff_prog, ""))
+                            diff_mods.add(ast.LoadedModule("entry", diff_prog, "", lm.file))
                         else
                             diff_mods.add(lm)
                         end
@@ -2104,6 +2411,8 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
             end
             c_src = codegen.emit_bundle_c(checked, fmode, typed)
         end
+        // the FAIL lines of the entry's examples name the entry file, as `hua test` does (was `FAIL entry:`)
+        c_src = _entry_define("test", path.name(entry_file)) + c_src
         files.write(stage_c, c_src).or_err(f"cannot write {stage_c}")?
         _write_native(files, checked, st, stage_c)?
         files.write(stage_hua, pr.src).or_err(f"cannot write {stage_hua}")?
@@ -2261,10 +2570,7 @@ end
 // anything bigger as its outline (what `hua outline --project` prints).
 rule _context_project(files fs.Files, app_dir Text, env_root Text?, file Text, out io.Out) fails Text
     bundle = _load_entry_bundle(files, app_dir, env_root, file, false)?
-    base_dir = path.parent(file)
-    if base_dir == ""
-        base_dir = "."
-    end
+    base_dir = _find_root(files, file).dir
     labels = [Text]()
     srcs = [Text]()
     total = 0
@@ -2275,7 +2581,7 @@ rule _context_project(files fs.Files, app_dir Text, env_root Text?, file Text, o
         fpath = file
         label = path.name(file)
         if lm.name != "entry"
-            label = f"{lm.name}.hua"
+            label = lm.file
             fpath = path.join(base_dir, label)
         end
         src = files.read(fpath).or_err(f"cannot read {fpath}")?
@@ -2399,16 +2705,13 @@ rule _diagnose(args [Text], files fs.Files, runner proc.Runner, app_dir Text, en
         return Pass(1)
     end
     bundle = _load_entry_bundle(files, app_dir, env_root, file, false)?
-    base_dir = path.parent(file)
-    if base_dir == ""
-        base_dir = "."
-    end
+    base_dir = _find_root(files, file).dir
     srcs = {Text: Text}()
     each lm from bundle.modules
         if lm.origin == ""
             fp = file
             if lm.name != "entry"
-                fp = path.join(base_dir, f"{lm.name}.hua")
+                fp = path.join(base_dir, lm.file)
             end
             srcs[lm.name] = files.read(fp).or_err(f"cannot read {fp}")?
         end
@@ -2727,8 +3030,12 @@ rule _write_native(files fs.Files, bundle ast.ModuleBundle, st LoadState, out_pa
 end
 
 // Load the program, with the shipped `tls` plugin first when `with_tls` (the entry module stays last).
-rule _load_program(base fs.Read, shipped fs.Read, root Text, base_dir Text, entry_name Text, in_path Text, with_tls Bool) LoadState
-    st = LoadState(ast.ModuleBundle([ast.LoadedModule](), [Text]()), [Text](), [Text](), [Manifest](), [Text](), [Text](), root, base_dir, [NativePlugin](), {Text: [Bytes]}())
+rule _load_program(base fs.Read, shipped fs.Read, root Text, base_dir Text, entry_name Text, in_path Text, with_tls Bool, mr impact.ModRoot) LoadState
+    st = LoadState(ast.ModuleBundle([ast.LoadedModule](), [Text]()), [Text](), [Text](), [Manifest](), [Text](), [Text](), root, base_dir, [NativePlugin](), {Text: [Bytes]}(), mr.marker, {Text: Text}(), {Text: Text}(), "")
+    if mr.err != ""
+        st.bundle.errors.add(mr.err)
+        return st
+    end
     if with_tls
         st = _load_plugin(base, shipped, "tls", true, st)
     end
@@ -2852,6 +3159,16 @@ rule main(sys) fails Text
                 sys.exit(_exit_code(e))
         end
     end
+    if sys.args.len >= 1 and sys.args[0] == "testlist"
+        when _testlist(sys.args, sys.files, sys.out)
+            Pass(_) => return Pass(Nothing)
+            Fail(e) =>
+                if e != ""
+                    sys.warn(e)
+                end
+                sys.exit(_exit_code(e))
+        end
+    end
     if sys.args.len >= 1 and sys.args[0] == "new"
         when _new(sys.args, sys.files, sys.out)
             Pass(_) => return Pass(Nothing)
@@ -2948,11 +3265,9 @@ rule main(sys) fails Text
     in_path = sys.args[1]
     out_path = sys.args[2]
 
-    base_dir = path.parent(in_path)
-    if base_dir == ""
-        base_dir = "."
-    end
-    entry_name = path.name(in_path)
+    mr = _find_root(sys.files, in_path)
+    base_dir = mr.dir
+    entry_name = mr.entry_rel
     root = plugin_root(sys.env("HUA_PLUGIN_ROOT"), sys.app_dir())
     is_windows = sys.env("OS").or("") == "Windows_NT"
     base_files = sys.files.read_only(base_dir)
@@ -2964,7 +3279,7 @@ rule main(sys) fails Text
     // F1 `--timings`: hua.sh sets HUA_TIMINGS=1 and reads `<out.c>.timings` (parse, check and codegen in ms)
     timing = sys.env("HUA_TIMINGS").or("") == "1"
     t_start = sys.clock.mono_ms()
-    st = _load_program(base_files, root_files, root, base_dir, entry_name, in_path, with_tls)
+    st = _load_program(base_files, root_files, root, base_dir, entry_name, in_path, with_tls, mr)
     ms_parse = sys.clock.mono_ms() - t_start
     ms_check = 0
     bundle = ast.ModuleBundle([ast.LoadedModule](), [Text]())
@@ -2973,7 +3288,7 @@ rule main(sys) fails Text
         pass_no += 1
         if pass_no > 1
             t_reload = sys.clock.mono_ms()
-            st = _load_program(base_files, root_files, root, base_dir, entry_name, in_path, with_tls)
+            st = _load_program(base_files, root_files, root, base_dir, entry_name, in_path, with_tls, mr)
             ms_parse += sys.clock.mono_ms() - t_reload
         end
         each pe from _plugin_errors(st.bundle.modules, st.manifests)
@@ -2992,6 +3307,9 @@ rule main(sys) fails Text
                 sys.warn(hint)
             end
             return Fail(_error_count(st.bundle.errors.unique.len))
+        end
+        if mode == "test"
+            st.bundle.modules = _drop_listed_tests(sys.files, st.bundle.modules, base_dir, sys.env("HUA_TEST_LISTED"), is_windows)
         end
         t_check = sys.clock.mono_ms()
         bundle = checker.check_bundle_mode(st.bundle, mode)
@@ -3068,7 +3386,7 @@ rule _shown_errors(errs [Text], mods [ast.LoadedModule], entry_name Text) [Text]
         else
             each lm from mods
                 if lm.origin == "" and lm.name != "entry" and e.starts_with(f"{lm.name}: ")
-                    e = f"{lm.name}.hua" + e[lm.name.len..e.len]
+                    e = _mod_file(lm) + e[lm.name.len..e.len]
                     break
                 end
             end
@@ -3129,14 +3447,14 @@ rule _help(files fs.Files, app_dir Text, out io.Out) fails Text
     Pass(Nothing)
 end
 
-HUA_COMMANDS = ["help", "check", "build", "test", "run", "patch", "pin", "trust", "toolchain", "fmt", "outline", "impact", "context", "fm", "search", "deps", "slice", "rename", "status", "new", "diagnose", "version"]
+HUA_COMMANDS = ["help", "check", "build", "test", "run", "patch", "pin", "trust", "toolchain", "fmt", "outline", "impact", "context", "fm", "search", "deps", "slice", "rename", "status", "new", "diagnose", "version", "testlist"]
 
 // C10: one warning line per local that is assigned but never read (group 14: and per silent no-op, checker.silent_warnings), in the files of the program (not plugins), at most 5 then `(+N more warnings)`.
 rule _unused_warnings(mods [ast.LoadedModule], entry_name Text) [Text]
     found = [Text]()
     each lm from mods
         if lm.origin == ""
-            fname = f"{lm.name}.hua"
+            fname = _mod_file(lm)
             if lm.name == "entry"
                 fname = entry_name
             end
@@ -3162,7 +3480,7 @@ rule _add_snippets(bundle ast.ModuleBundle, base fs.Read, entry_name Text) ast.M
     each lm from bundle.modules
         m = lm
         if lm.origin == "" and lm.prog.tests.len > 0
-            fname = f"{lm.name}.hua"
+            fname = _mod_file(lm)
             if lm.name == "entry"
                 fname = entry_name
             end
@@ -3241,18 +3559,25 @@ rule _deps(args [Text], files fs.Files, out io.Out) fails Text
         out.print(f"{path.name(file)} uses no modules")
         return Pass(Nothing)
     end
-    dir = path.parent(file)
-    if dir == ""
-        dir = "."
-    end
-    each u from prog.uses
+    dir = _find_root(files, file).dir
+    each ui from 0..prog.uses.len
+        u = prog.uses[ui]
         q = path.name(u)
+        up = u
+        if ui < prog.use_paths.len
+            up = prog.use_paths[ui]
+        end
+        rel = impact.use_rel(up)
         what = "plugin"
-        if checker.is_std_mod(u)
+        if checker.is_std_mod(u) and up == u
             what = "std"
         else
-            when files.read(path.join(dir, u + ".hua"))
-                Pass(ms) => what = f"{ms.lines.len} lines"
+            when files.read(path.join(dir, rel))
+                Pass(ms) =>
+                    what = f"{ms.lines.len} lines"
+                    if rel != f"{u}.hua"
+                        what = f"{rel}, {ms.lines.len} lines"
+                    end
                 Fail(_) => _ = 0
             end
         end
@@ -3341,12 +3666,10 @@ end
 
 // The errors of checking `fp` as an entry (test mode), with the project files named in `srcs` (normalised path -> text) read from `srcs`.
 rule _ren_check(files fs.Files, app_dir Text, env_root Text?, fp Text, srcs {Text: Text}) [Text]
-    base_dir = path.parent(fp)
-    if base_dir == ""
-        base_dir = "."
-    end
+    mr = _find_root(files, fp)
+    base_dir = mr.dir
     proot = plugin_root(env_root, app_dir)
-    st = _load_program(files.read_only(base_dir), files.read_only(proot), proot, base_dir, path.name(fp), fp, false)
+    st = _load_program(files.read_only(base_dir), files.read_only(proot), proot, base_dir, mr.entry_rel, fp, false, mr)
     if st.bundle.errors.len > 0
         return st.bundle.errors
     end
@@ -3356,7 +3679,7 @@ rule _ren_check(files fs.Files, app_dir Text, env_root Text?, fp Text, srcs {Tex
         if lm.origin == ""
             mp = fp
             if lm.name != "entry"
-                mp = path.join(base_dir, f"{lm.name}.hua")
+                mp = path.join(base_dir, lm.file)
             end
             key = _norm_path(mp)
             if key in srcs
@@ -3364,7 +3687,7 @@ rule _ren_check(files fs.Files, app_dir Text, env_root Text?, fp Text, srcs {Tex
                 each pe from pr.errors
                     errs.add(f"{lm.name}: {pe}")
                 end
-                mods.add(ast.LoadedModule(lm.name, pr, lm.origin))
+                mods.add(ast.LoadedModule(lm.name, pr, lm.origin, lm.file))
                 continue
             end
         end
@@ -3685,10 +4008,7 @@ rule _rename(args [Text], files fs.Files, rnd rand.Source, cwd Text, app_dir Tex
     if pm.incomplete != ""
         return Fail(f"hua rename: refused, the project is incomplete ({pm.incomplete})")
     end
-    root = path.parent(file)
-    if root == ""
-        root = "."
-    end
+    root = _find_root(files, file).dir
     plan = _ren_none(0, "")
     if fld != ""
         plan = _ren_field_plan(pm, root, file, tyn, fld, new, files, app_dir, env_root)?
@@ -3787,10 +4107,142 @@ rule _status(args [Text], files fs.Files, out io.Out) fails Text
     else
         out.print(f"files: {names.join(", ")}")
     end
+    mr = _find_root(files, _join_dir(base, "_.hua"))
+    if mr.marker != ""
+        out.print(f"module root: {mr.dir} ({mr.marker})")
+    end
+    if mr.err != ""
+        out.print(mr.err)
+    end
     each b from bad
         out.print(b)
     end
     Pass(Nothing)
+end
+
+// Group 19 `hua test <folder>`: the wrapper lists every file it tests as its own entry (HUA_TEST_LISTED names that list, one path per line);
+// a used module in that list runs its examples in its own run, so this run drops them (each listed file's examples run once). A used module
+// that is not in the list keeps its examples here.
+rule _drop_listed_tests(files fs.Files, mods [ast.LoadedModule], base_dir Text, listed Text?, is_win Bool) [ast.LoadedModule]
+    lf = listed.or("")
+    if lf == ""
+        return mods
+    end
+    keys = [Text]()
+    when files.read(lf)
+        Pass(txt) =>
+            each ln from txt.lines
+                k = _canon_path(ln.trim, files, is_win)
+                if k != ""
+                    keys.add(k)
+                end
+            end
+        Fail(_) => return mods
+    end
+    kept = [ast.LoadedModule]()
+    each lm from mods
+        drop = false
+        if lm.origin == "" and lm.name != "entry" and lm.file != "" and lm.prog.tests.len > 0
+            drop = _canon_path(path.join(base_dir, lm.file), files, is_win) in keys
+        end
+        if drop
+            pr = lm.prog
+            pr.tests = [ast.TestCase]()
+            kept.add(ast.LoadedModule(lm.name, pr, lm.origin, lm.file))
+        else
+            kept.add(lm)
+        end
+    end
+    kept
+end
+
+rule _has_example(src Text) Bool
+    each ln from src.lines
+        if ln.trim.starts_with(">>")
+            return true
+        end
+    end
+    false
+end
+
+// Group 19 `hua testlist <folder> [--recursive|-r]`: the .hua files with a `>>` line that `hua test <folder>` runs, one path per line relative to the
+// folder (with `/`), level by level, each folder in name order. Dot folders, build, node_modules, plugins and links to folders are skipped. Without
+// --recursive only the folder itself, and a note on stderr counts the subfolders that hold examples. Nothing found: exit 1.
+rule _testlist(args [Text], files fs.Files, out io.Out) fails Text
+    usage = "usage: hua testlist <folder> [--recursive]"
+    dir = ""
+    rec = false
+    each a from args[1..args.len]
+        if a == "--recursive" or a == "-r"
+            rec = true
+        else if a.starts_with("-")
+            return Fail(f"hua testlist: unknown flag `{a}`; {usage}")
+        else if dir == ""
+            dir = a
+        else
+            return Fail(usage)
+        end
+    end
+    if dir == ""
+        return Fail(usage)
+    end
+    found = [Text]()
+    sub_with = [Text]()
+    level = [""]
+    depth = 0
+    while level.len > 0 and depth < 64
+        next_level = [Text]()
+        each rel from level
+            full = dir
+            if rel != ""
+                full = _join_dir(dir, rel)
+            end
+            names = files.list(full).or([Text]())
+            each nm from names.sorted
+                if nm.starts_with(".") or nm in ["build", "node_modules", "plugins"]
+                    continue
+                end
+                r2 = nm
+                if rel != ""
+                    r2 = f"{rel}/{nm}"
+                end
+                when files.info(_join_dir(dir, r2))
+                    Fail(_) => _ = 0
+                    Pass(inf) =>
+                        if inf.is_folder
+                            if not inf.is_link
+                                next_level.add(r2)
+                            end
+                        else if nm.ends_with(".hua") and _has_example(files.read(_join_dir(dir, r2)).or(""))
+                            if depth == 0 or rec
+                                found.add(r2)
+                            else
+                                top = r2.split("/")[0]
+                                if not (top in sub_with)
+                                    sub_with.add(top)
+                                end
+                            end
+                        end
+                end
+            end
+        end
+        level = next_level
+        depth += 1
+    end
+    each f from found
+        out.print(f)
+    end
+    if sub_with.len > 0
+        verb = "were"
+        if sub_with.len == 1
+            verb = "was"
+        end
+        out.warn(f"note: {_count_of(sub_with.len, "subfolder")} with examples {verb} not tested; add --recursive")
+    end
+    if found.len == 0
+        return Fail("")
+    end
+    Pass("")
 end
 
 // E2 `hua new <name> [folder]`: writes <name>.hua (a plain rule and a `fails` rule, each with `>>` examples) and <name>_test.hua (`use <name>`, one
@@ -3829,7 +4281,22 @@ rule _new(args [Text], files fs.Files, out io.Out) fails Text
     m = [f"// {name}: say in one line what this module does", "", ">> double(2) == 4", "rule double(x Int) Int", "    x * 2", "end", "",
         ">> parse_count(\"12\") == Pass(12)", ">> parse_count(\"x\") == Fail(\"not a count: x\")", "rule parse_count(s Text) Int fails Text",
         "    when Int(s)", "        Hold(n) => return Pass(n)", "        Absent => return Fail(f\"not a count: {s}\")", "    end", "end", ""]
-    t = [f"use {name}", "", ">> check() == Pass(24)", "rule check() Int fails Text", f"    n = {name}.parse_count(\"12\")?",
+    // group 19: inside a folder below the module root the test file names the module by its path (`use fishing.gear`)
+    uline = f"use {name}"
+    nmr = _find_root(files, p2)
+    ndir = path.parent(nmr.entry_rel)
+    if ndir != "" and ndir != "."
+        segs_ok = true
+        each sg from ndir.split("/")
+            if not _is_seg(sg)
+                segs_ok = false
+            end
+        end
+        if segs_ok
+            uline = f"use {ndir.replace("/", ".")}.{name}"
+        end
+    end
+    t = [uline, "", ">> check() == Pass(24)", "rule check() Int fails Text", f"    n = {name}.parse_count(\"12\")?",
         f"    Pass({name}.double(n))", "end", ""]
     files.write(p1, m.join("\n")).or_err(f"hua new: cannot write {p1}")?
     files.write(p2, t.join("\n")).or_err(f"hua new: cannot write {p2}")?

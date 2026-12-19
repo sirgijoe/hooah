@@ -1,0 +1,24 @@
+>> down(3) == 0
+>> loop(3) == 0
+>> fine(2) == 2
+rule down(n Int) Int
+    if n == 0
+        return 0
+    end
+    1 + down(n + 1)
+end
+
+rule loop(n Int) Int
+    if n == 0
+        return 0
+    end
+    loop(n + 1)
+end
+
+rule fine(n Int) Int
+    n
+end
+
+rule main(sys)
+    sys.print(Text(fine(1)))
+end

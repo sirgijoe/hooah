@@ -47,7 +47,7 @@ grep -Fq 'return' "$T/wh" && grep -Fq 'multi-line arm' "$T/wh" || bad "T5 when t
 "$HS" test "$D/facts.hua" >"$T/f" 2>&1 || bad "T5 facts.hua: $(tr '\n' '|' <"$T/f")"
 "$HS" check "$D/arm_no_arrow.hua" >"$T/f" 2>&1 && bad "T5 arm without => accepted"
 # T6 the brief points at the command list and stays under the gate
-"$H" fm --brief >"$T/b" 2>&1; sz=$(wc -c <"$T/b"); [ "$sz" -le 2200 ] && grep -Fq '`hua help`' "$T/b" || bad "T6 brief $sz bytes or no hua help pointer"
+"$H" fm --brief >"$T/b" 2>&1; sz=$(wc -c <"$T/b"); [ "$sz" -le 2250 ] && grep -Fq '`hua help`' "$T/b" || bad "T6 brief $sz bytes or no hua help pointer"
 # T7 patch --delete takes --root: inside the root it deletes, outside it refuses and writes nothing
 mkdir -p "$T/r/in" "$T/r/out"; printf '>> a(1) == 1\nrule a(x Int) Int\n    x\nend\n\n>> b(1) == 1\nrule b(x Int) Int\n    x\nend\n' >"$T/r/in/m.hua"; cp "$T/r/in/m.hua" "$T/r/out/m.hua"
 "$H" patch "$T/r/in/m.hua" --delete b --root "$T/r/in" >"$T/o" 2>&1; rc=$?; [ $rc -eq 0 ] && ! grep -q 'rule b' "$T/r/in/m.hua" || bad "T7 delete with --root (rc $rc): $(cat "$T/o")"

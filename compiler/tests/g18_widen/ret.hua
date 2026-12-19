@@ -1,0 +1,7 @@
+rule f(n Int) Float
+    return n
+end
+
+rule main(sys)
+    sys.print(Text(f(7)))
+end

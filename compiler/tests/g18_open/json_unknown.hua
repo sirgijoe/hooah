@@ -1,0 +1,7 @@
+rule main(sys)
+    r = json.parse<Foo>("{}")
+    when r
+        Pass(v) => sys.print("ok")
+        Fail(e) => sys.print(e.message)
+    end
+end

@@ -191,6 +191,11 @@ char* hua_stack_floor = NULL;
 
 static void depth_trace_exit(void);
 void hua_depth_fault(void) {
+    if (hua_test_jmp) {   /* group 18: inside a `>>` example this ends only the example, as a FAIL line naming it (was: the whole test run stopped) */
+        char m[200];
+        snprintf(m, sizeof m, "recursion too deep (more than %d nested calls); the rule that calls itself never reaches its base case for this input", HUA_MAX_DEPTH);
+        hua_fault("R815", m);
+    }
     hua_stack_floor = NULL;   /* the trace below needs a little stack */
     fprintf(stderr, "fault[R815]: recursion too deep (more than %d nested rule calls, or the stack is full)\n", HUA_MAX_DEPTH);
     depth_trace_exit();
@@ -199,6 +204,11 @@ void hua_depth_fault(void) {
 /* Group 8 (4.8): a rule that ends by calling itself runs as a loop; one that does so more than HUA_MAX_TAIL times in a row
    (a missing or unreachable base case) stops with the same fault code and trace as deep nesting. */
 void hua_tail_fault(void) {
+    if (hua_test_jmp) {   /* group 18: inside a `>>` example, a FAIL line for this example only */
+        char m[200];
+        snprintf(m, sizeof m, "recursion too deep (more than %d calls in a row); the rule that calls itself never reaches its base case for this input", HUA_MAX_TAIL);
+        hua_fault("R815", m);
+    }
     hua_stack_floor = NULL;
     fprintf(stderr, "fault[R815]: recursion too deep (more than %d calls in a row of a rule that ends by calling itself)\n", HUA_MAX_TAIL);
     depth_trace_exit();
@@ -15672,16 +15682,30 @@ static bool rx_match_seq(const char* pat, const char* p_end, const char* txt, co
 /* A pattern that cannot be a regex is `Fail(regex.BadPattern(pattern, reason))`, never a quiet "no match" and never a fault
    (R812 is retired for these calls): unbalanced ( or ), a [ without its ], a trailing backslash, a repeat (* + ?) with nothing
    before it, and {m,n} with m greater than n. `*why` names the first problem found. */
-static bool rx_valid(const char* pat, const char** why) {
+/* Escapes the engine knows: \d \D \w \W \s \S \n \r \t. Any other ASCII letter or digit after a backslash (\b, \A, \1, \p, \x, \u ...)
+   belongs to another regex dialect; it used to match the bare letter, a silent mismatch, so it is a BadPattern that names it. */
+static bool rx_esc_known(char ec) {
+    if (!((ec >= 'a' && ec <= 'z') || (ec >= 'A' && ec <= 'Z') || (ec >= '0' && ec <= '9'))) return true;   /* an escaped symbol: literal */
+    return ec == 'd' || ec == 'D' || ec == 'w' || ec == 'W' || ec == 's' || ec == 'S' || ec == 'n' || ec == 'r' || ec == 't';
+}
+
+static bool rx_valid(const char* pat, const char** why, char* what) {
     const char* dummy = NULL;
     if (!why) why = &dummy;
     int depth = 0;
     bool atom = false;   /* something that can be repeated stands just before */
+    bool rep = false;    /* a repeat stands just before (so `a**`, `a++`, `a*+` repeat a repeat) */
     const char* p = pat;
     while (*p) {
         char c = *p;
+        if (c != '*' && c != '+' && c != '?' && c != '{') rep = false;
         if (c == '\\') {
             if (!p[1]) { *why = "trailing backslash"; return false; }
+            if (!rx_esc_known(p[1])) {
+                *why = "unsupported escape";
+                if (what) { what[0] = '\\'; what[1] = p[1]; what[2] = 0; }
+                return false;
+            }
             size_t en = 1;
             (void)rx_cp(p + 1, &en);
             p += 1 + en;
@@ -15691,6 +15715,16 @@ static bool rx_valid(const char* pat, const char** why) {
             if (*p == '^') p++;
             if (*p == ']') p++;
             while (*p && *p != ']') {
+                if (*p == '\\' && p[1] && !rx_esc_known(p[1])) {
+                    *why = "unsupported escape";
+                    if (what) { what[0] = '\\'; what[1] = p[1]; what[2] = 0; }
+                    return false;
+                }
+                if (*p == '[' && p[1] == ':') {
+                    *why = "unsupported POSIX class";
+                    if (what) { size_t k = 0; while (p[k] && p[k] != ']' && k < 20) { what[k] = p[k]; k++; } if (p[k] == ']') { what[k] = ']'; k++; } what[k] = 0; }
+                    return false;
+                }
                 if (*p == '\\' && p[1]) p += 2;
                 else p++;
             }
@@ -15711,9 +15745,15 @@ static bool rx_valid(const char* pat, const char** why) {
         } else if (c == '^') {
             p++; atom = false;
         } else if (c == '*' || c == '+' || c == '?') {
+            if (rep) {
+                *why = "a repeat of a repeat (possessive or doubled quantifier)";
+                if (what) { what[0] = p[-1] == '}' ? '}' : p[-1]; what[1] = c; what[2] = 0; }
+                return false;
+            }
             if (!atom) { *why = "nothing to repeat"; return false; }
             p++;
             if (*p == '?') p++;   /* lazy */
+            rep = true;
         } else if (c == '{' && atom) {
             char* ep = NULL;
             long long m1 = strtoll(p + 1, &ep, 10);
@@ -15733,6 +15773,7 @@ static bool rx_valid(const char* pat, const char** why) {
                     if (m2 >= 0 && m1 > m2) { *why = "repeat range is backwards"; return false; }
                     p = after;
                     if (*p == '?') p++;
+                    rep = true;
                     continue;
                 }
             }
@@ -15751,8 +15792,12 @@ static bool rx_valid(const char* pat, const char** why) {
 /* true, with the `Fail(regex.BadPattern(pattern, reason))` value in *err, when the pattern is not a valid regex */
 static bool rx_bad(const char* pat, HuaVal* err) {
     const char* why = NULL;
-    if (rx_valid(pat, &why)) return false;
-    HuaVal fv[2] = { hua_text(pat), hua_text(why ? why : "bad pattern") };
+    char what[24] = {0};
+    if (rx_valid(pat, &why, what)) return false;
+    char reason[512];
+    if (what[0]) snprintf(reason, sizeof reason, "%s `%s`; Hooah regex supports literals, . [...] [^...] ( ) (?:...) | ^ $ * + ? {m,n} (lazy *? +? ?\\?) and the escapes \\d \\D \\w \\W \\s \\S \\n \\r \\t or an escaped symbol (\\. \\( \\\\)", why ? why : "bad pattern", what);
+    else snprintf(reason, sizeof reason, "%s", why ? why : "bad pattern");
+    HuaVal fv[2] = { hua_text(pat), hua_text(reason) };
     const char* fn[2] = { "pattern", "reason" };
     *err = hua_fail(hua_data("regex.BadPattern", 0, 2, fn, fv, NULL));
     return true;

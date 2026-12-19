@@ -1,0 +1,8 @@
+// Group 19: no hua.toml anywhere above: `use util` is util.hua beside the entry, as before.
+use util
+
+rule probe() Int
+    util.seven()
+end
+
+>> probe() == 7

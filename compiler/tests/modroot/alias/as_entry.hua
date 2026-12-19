@@ -1,0 +1,6 @@
+// Group 19: `entry` is reserved for the program's own file.
+use fishing.setup as entry
+
+rule main(sys)
+    sys.print("x")
+end

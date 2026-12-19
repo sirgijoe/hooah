@@ -117,12 +117,16 @@ data ProgramAst
     stmts [StmtNode]
     errors [Text]
     natives [Text]
+    // the module path of each `use` line, as written (`fishing.plan`); `uses` holds the name it is called by (`plan`, or the name after `as`)
+    use_paths [Text]
 end
 
 data LoadedModule
     name Text
     prog ProgramAst
     origin Text
+    // the source file, relative to the module root with `/` (`fishing/plan.hua`); "" for plugin and data modules
+    file Text
 end
 
 data ModuleBundle

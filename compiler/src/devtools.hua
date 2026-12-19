@@ -581,15 +581,19 @@ rule _fm_chunks_only(fm Text, need [Text]) Text
 end
 
 // The place a module is written on a `// where:line` note: the file path under the entry's folder (`entry` is the entry file itself).
-rule _where(mod_name Text, entry_label Text) Text
+rule _where(mod_name Text, file Text, entry_label Text) Text
     if mod_name == "entry"
         return entry_label
+    end
+    if file != ""
+        return file
     end
     f"{mod_name}.hua"
 end
 
->> _where("entry", "app.hua") == "app.hua"
->> _where("sub/x", "app.hua") == "sub/x.hua"
+>> _where("entry", "", "app.hua") == "app.hua"
+>> _where("sub/x", "", "app.hua") == "sub/x.hua"
+>> _where("plan", "fishing/plan.hua", "app.hua") == "fishing/plan.hua"
 
 // The `>>` lines of the module that name the rule, wherever they stand (the ones attached above it too), with their line numbers; at most 12 lines.
 rule _test_lines(src Text, rule_name Text, span_start Int, span_end Int) [Text]
@@ -785,7 +789,7 @@ rule _ref_lines(bundle ast.ModuleBundle, tmod Text, idents [Text], ty_strs [Text
                 end
             end
             if hit
-                dlines = [f"data {pfx}{d.name}  // {_where(lm.name, entry_label)}:{d.line}"]
+                dlines = [f"data {pfx}{d.name}  // {_where(lm.name, lm.file, entry_label)}:{d.line}"]
                 each df from d.fields
                     dlines.add(f"    {df.name} {df.ty}")
                 end
@@ -822,16 +826,16 @@ rule _ref_lines(bundle ast.ModuleBundle, tmod Text, idents [Text], ty_strs [Text
                         vs.add(v.name)
                     end
                 end
-                type_lines.add(f"choice {pfx}{c.name}: {vs.join(" | ")}  // {_where(lm.name, entry_label)}:{c.line}")
+                type_lines.add(f"choice {pfx}{c.name}: {vs.join(" | ")}  // {_where(lm.name, lm.file, entry_label)}:{c.line}")
             end
         end
         each k from lm.prog.consts
             if k.name in idents or f"{pfx}{k.name}" in idents
                 if lm.name == tmod and k.line >= 1 and k.line <= entry_lines.len
                     kline = _cut_const(entry_lines[k.line - 1].trim)
-                    type_lines.add(f"const {kline}  // {_where(lm.name, entry_label)}:{k.line}")
+                    type_lines.add(f"const {kline}  // {_where(lm.name, lm.file, entry_label)}:{k.line}")
                 else
-                    type_lines.add(f"const {pfx}{k.name}  // {_where(lm.name, entry_label)}:{k.line}")
+                    type_lines.add(f"const {pfx}{k.name}  // {_where(lm.name, lm.file, entry_label)}:{k.line}")
                 end
             end
         end
@@ -845,9 +849,9 @@ rule _ref_lines(bundle ast.ModuleBundle, tmod Text, idents [Text], ty_strs [Text
                     doc = _doc_comment(entry_lines, cr.line)
                 end
                 if doc != ""
-                    callee_lines.add(f"{_rule_sig(cr)}  // {_where(lm.name, entry_label)}:{cr.line} {doc}")
+                    callee_lines.add(f"{_rule_sig(cr)}  // {_where(lm.name, lm.file, entry_label)}:{cr.line} {doc}")
                 else
-                    callee_lines.add(f"{_rule_sig(cr)}  // {_where(lm.name, entry_label)}:{cr.line}")
+                    callee_lines.add(f"{_rule_sig(cr)}  // {_where(lm.name, lm.file, entry_label)}:{cr.line}")
                 end
             end
         end
@@ -860,7 +864,7 @@ rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms T
     if tmod == ""
         tmod = "entry"
     end
-    entry = ast.LoadedModule("", parser.parse(""), "")
+    entry = ast.LoadedModule("", parser.parse(""), "", "")
     found_entry = false
     each lm from bundle.modules
         if lm.name == tmod
@@ -875,8 +879,8 @@ rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms T
     out = [Text]()
     if entry.prog.uses.len > 0
         ulines = [Text]()
-        each u from entry.prog.uses
-            ulines.add(f"use {u}")
+        each ui from 0..entry.prog.uses.len
+            ulines.add(use_line(entry.prog, ui))
         end
         out.add("=== uses ===")
         out.add(ulines.join("\n"))
@@ -2550,7 +2554,7 @@ rule rule_slice(bundle ast.ModuleBundle, entry_src Text, target_mod Text, target
     if tmod == ""
         tmod = "entry"
     end
-    entry = ast.LoadedModule("", parser.parse(""), "")
+    entry = ast.LoadedModule("", parser.parse(""), "", "")
     found_entry = false
     each lm from bundle.modules
         if lm.name == tmod
@@ -3356,7 +3360,7 @@ rule diagnose(bundle ast.ModuleBundle, srcs {Text: Text}, entry_label Text, show
                 labels.add(entry_label)
             else
                 stems.add(lm.name)
-                labels.add(f"{lm.name}.hua")
+                labels.add(_where(lm.name, lm.file, ""))
             end
         end
     end
@@ -3567,3 +3571,20 @@ rule diagnose(bundle ast.ModuleBundle, srcs {Text: Text}, entry_label Text, show
     end
     DiagOut(body.join("\n"), code)
 end
+
+// Group 19: the `use` line `i` of a file as written: `use pf`, `use fishing.plan`, `use fishing.setup as fishing_setup`.
+rule use_line(prog ast.ProgramAst, i Int) Text
+    u = prog.uses[i]
+    if i >= prog.use_paths.len
+        return f"use {u}"
+    end
+    p = prog.use_paths[i]
+    if p == u or p.ends_with("." + u)
+        return f"use {p}"
+    end
+    f"use {p} as {u}"
+end
+
+>> use_line(parser.parse("use a.b\nuse c.d as e\nuse f\n"), 0) == "use a.b"
+>> use_line(parser.parse("use a.b\nuse c.d as e\nuse f\n"), 1) == "use c.d as e"
+>> use_line(parser.parse("use a.b\nuse c.d as e\nuse f\n"), 2) == "use f"

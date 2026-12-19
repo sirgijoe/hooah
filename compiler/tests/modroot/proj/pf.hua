@@ -1,0 +1,6 @@
+// The project's shared module: every file under the module root reaches it as `use pf`.
+rule double(n Int) Int
+    n + n
+end
+
+>> double(2) == 4

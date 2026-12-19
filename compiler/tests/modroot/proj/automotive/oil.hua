@@ -1,0 +1,8 @@
+// Group 19: a second category folder uses the same root module.
+use pf
+
+rule quarts(n Int) Int
+    pf.double(n)
+end
+
+>> quarts(3) == 6

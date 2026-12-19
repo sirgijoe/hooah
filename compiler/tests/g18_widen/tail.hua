@@ -1,0 +1,7 @@
+rule g(n Int) Float
+    n
+end
+
+rule main(sys)
+    sys.print(Text(g(7)))
+end

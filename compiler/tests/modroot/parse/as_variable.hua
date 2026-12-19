@@ -1,0 +1,7 @@
+// Group 19: `as` is read as a word only after `use x`; a variable named `as` still compiles.
+rule bump(n Int) Int
+    as = n + 1
+    as
+end
+
+>> bump(1) == 2

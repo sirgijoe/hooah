@@ -1,0 +1,5 @@
+use fishing.setup as fishing_setup
+
+rule both() Text
+    fishing_setup.name()
+end

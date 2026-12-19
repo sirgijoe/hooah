@@ -1,0 +1,6 @@
+// Group 19: text after the module name was dropped without a word; now an error.
+use json extra
+
+rule main(sys)
+    sys.print("x")
+end

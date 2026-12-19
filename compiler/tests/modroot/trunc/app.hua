@@ -1,0 +1,9 @@
+// Group 19 (module roots): `use fishing.plan` was read as `use fishing` (the rest of the line was dropped), so fishing.hua loaded and
+// fishing.tag() gave 11. Now the module is fishing/plan.hua, called `plan`, and `fishing.tag()` is an unknown module.
+use fishing.plan
+
+rule probe() Int
+    fishing.tag()
+end
+
+>> probe() == 11

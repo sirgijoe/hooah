@@ -1,0 +1,7 @@
+rule show(out io.Out)
+    out.print([])
+end
+
+rule main(sys)
+    show(sys.out)
+end

@@ -88,6 +88,10 @@ rule _err(p Parser, line Int, msg Text) Parser
     p
 end
 
+rule _reserved_msg(w Text, what Text) Text
+    f"`{w}` is a reserved word in Hooah and cannot be used as a {what}; rename it (for example `{w}_val`)"
+end
+
 rule _add_expr(p Parser, kind ast.ExprKind, line Int) ExprParse
     id = p.prog.exprs.len
     p.prog.exprs.add(ast.ExprNode(kind, line, "?"))
@@ -589,7 +593,14 @@ rule _postfix_on(base ExprParse) ExprParse
     p = base.p
     cur = base.id
     targ_str = ""
+    steps = 0
     while true
+        // group 18: a chain of more than 200 `.name` / `(..)` / `[..]` / `?` steps ran the checker's recursion out (R815)
+        steps += 1
+        if steps > 201
+            p = _err(p, _tok(p).line, "more than 200 `.name`, call, index or `?` steps in one chain; split it with a variable")
+            return ExprParse(p, -1, false)
+        end
         if _tok(p).kind == "OP" and _tok(p).val == "<" and _generic_callee(p, cur)
             old_pos = p.pos
             p2 = _try_skip_type_args(p)
@@ -851,6 +862,8 @@ rule _parse_primary(p Parser) ExprParse
         p = _err(p, t.line, "`if` is a statement in Hooah, not a value; assign inside each branch instead (`if c` / `y = 1` / `else` / `y = 2` / `end`)")
     else if t.kind == "NL" and p.pos > 0 and (p.tokens[p.pos - 1].kind == "OP" or (p.tokens[p.pos - 1].kind == "KW" and p.tokens[p.pos - 1].val in ["and", "or", "div", "not", "in"]))
         p = _err(p, t.line, f"the line ends after `{p.tokens[p.pos - 1].val}`; the expression needs a right side")
+    else if t.kind == "KW"
+        p = _err(p, t.line, f"unexpected `{t.val}`: `{t.val}` is a reserved word in Hooah; if it is meant as a variable name, rename it (for example `{t.val}_val`)")
     else
         p = _err(p, t.line, f"unexpected `{t.val}`")
     end
@@ -1182,6 +1195,10 @@ rule _parse_stmt(p Parser) StmtParse
     if t.kind == "KW" and t.val == "each"
         p = _bump(p)
         vt = _tok(p)
+        if vt.kind == "KW" and vt.val != "from"
+            p = _err(p, t.line, _reserved_msg(vt.val, "loop variable name"))
+            return StmtParse(p, -1, false)
+        end
         if vt.kind != "IDENT"
             p = _err(p, t.line, "expected loop variable name after `each`")
             return StmtParse(p, -1, false)
@@ -1305,6 +1322,10 @@ rule _parse_stmt(p Parser) StmtParse
         return _add_stmt(p, ast.SWhen(hd.id, arms), t.line)
     end
 
+    if t.kind == "KW" and _tok_at(p, 1).kind == "OP" and _tok_at(p, 1).val in ["=", "+=", "-=", "*=", "/="]
+        p = _err(p, t.line, _reserved_msg(t.val, "variable name"))
+        return StmtParse(p, -1, false)
+    end
     lhs = _parse_expr(p)
     if not lhs.ok
         return StmtParse(lhs.p, -1, false)
@@ -1439,6 +1460,10 @@ rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int], is_native B
     t = _tok(p)
     p = _bump(p)
     nt = _tok(p)
+    if nt.kind == "KW" and _tok_at(p, 1).kind == "("
+        p = _err(p, t.line, _reserved_msg(nt.val, "rule name"))
+        return _skip_line(p)
+    end
     if nt.kind != "IDENT"
         p = _err(p, t.line, "expected rule name")
         return _skip_line(p)
@@ -1453,7 +1478,9 @@ rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int], is_native B
     params = [ast.ParamDecl]()
     while _tok(p).kind != ")" and _tok(p).kind != "EOF"
         pt = _tok(p)
-        if pt.kind != "IDENT"
+        if pt.kind == "KW" and pt.val not in ["true", "false", "Nothing"]
+            p = _err(p, pt.line, _reserved_msg(pt.val, "parameter name"))
+        else if pt.kind != "IDENT"
             p = _err(p, pt.line, "expected parameter name")
             break
         end
@@ -1602,6 +1629,53 @@ rule _nesting_overflow(tokens [lexer.Token]) Int
     0
 end
 
+rule _use_path_msg() Text
+    "`use` takes a module name, not a file path: write `use pf` or `use fishing.plan` (folders under the module root, joined with dots)"
+end
+
+// After `use`: NAME (. NAME)* [as NAME], then the end of the line. The dotted path goes to `use_paths`, the name the module is called by
+// (the last part, or the name after `as`) to `uses`. Group 19: text after the name was dropped (`use fishing.plan` loaded fishing.hua).
+rule _parse_use(p Parser, line Int) Parser
+    segs = [_tok(p).val]
+    p = _bump(p)
+    while _tok(p).kind == "." and _tok_at(p, 1).kind == "IDENT"
+        segs.add(_tok_at(p, 1).val)
+        p = _bump(_bump(p))
+    end
+    full = segs.join(".")
+    nt = _tok(p)
+    if nt.kind == "." and _tok_at(p, 1).kind == "KW"
+        kw = _tok_at(p, 1).val
+        return _err(p, line, f"`{kw}` is a reserved word in Hooah and cannot be a module or folder name; rename it")
+    end
+    if nt.kind in [".", "DOTDOT", "STR"] or (nt.kind == "OP" and nt.val == "/")
+        return _err(p, line, _use_path_msg())
+    end
+    local = segs[segs.len - 1]
+    if nt.kind == "IDENT" and nt.val == "as"
+        at = _tok_at(p, 1)
+        if at.kind != "IDENT"
+            return _err(p, line, f"expected a name after `use {full} as`")
+        end
+        local = at.val
+        p = _bump(_bump(p))
+        nt = _tok(p)
+    end
+    if nt.kind != "NL" and nt.kind != "EOF"
+        word = nt.val
+        return _err(p, line, f"unexpected `{word}` after `use {full}`; write one module per line, optionally `as name`")
+    end
+    p.prog.uses.add(local)
+    p.prog.use_paths.add(full)
+    p
+end
+
+>> parse("use a.b\n").use_paths == ["a.b"]
+>> parse("use a.b\n").uses == ["b"]
+>> parse("use a.b as c\nuse json\n").uses == ["c", "json"]
+>> parse("use a b\n").errors.len == 1
+>> parse("use ../x\n").errors.len == 1
+
 rule parse(src Text) ast.ProgramAst
     lr = lexer.lex(src)
     prog = ast.ProgramAst(
@@ -1615,11 +1689,19 @@ rule parse(src Text) ast.ProgramAst
         [ast.StmtNode](),
         lr.errors,
         [Text](),
+        [Text](),
     )
     deep = _nesting_overflow(lr.tokens)
     if deep > 0
         prog.errors.add(f"line {deep}: blocks nested more than 200 deep; move the inner part into its own rule")
         return prog
+    end
+    // the lexer already reported brackets nested more than 200 deep; parsing them anyway ran the parser's recursion out
+    // (a 100,000-deep `((((..))))` stopped the compiler with R815 instead of this error), so stop here
+    each le from lr.errors
+        if le.contains("brackets nested more than 200 deep")
+            return prog
+        end
     end
     p = Parser(lr.tokens, 0, prog)
     pending_tests = [Int]()
@@ -1636,11 +1718,12 @@ rule parse(src Text) ast.ProgramAst
             mt = _tok(p)
             if seen_item
                 p = _err(p, t.line, "`use` must appear at the top of the file")
+            else if mt.kind in ["STR", ".", "DOTDOT"] or (mt.kind == "OP" and mt.val == "/")
+                p = _err(p, t.line, _use_path_msg())
             else if mt.kind != "IDENT"
                 p = _err(p, t.line, "expected module name after `use`")
             else
-                p.prog.uses.add(mt.val)
-                p = _bump(p)
+                p = _parse_use(p, t.line)
             end
             p = _skip_line(p)
             continue

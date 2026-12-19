@@ -294,22 +294,6 @@ rule _load(rel Text, shown Text, src Text) PFile?
     Hold(PFile(rel, shown, _is_test_path(rel), prog, _expand(lexer.lex(src).tokens), src.lines, {Text: Int}()))
 end
 
-// Where a `use` of `u` written in the file `from_rel` leads: the same folder first, then each folder above it up to the root.
-rule _resolve_use(byrel {Text: Int}, from_rel Text, u Text) Int
-    dir = _dir_of(from_rel)
-    while true
-        when byrel.get(_join(dir, f"{u}.hua"))
-            Hold(ix) => return ix
-            Absent => _ = 0
-        end
-        if dir == ""
-            break
-        end
-        dir = _dir_of(dir)
-    end
-    -1
-end
-
 rule _is_abs(p Text) Bool
     q = p.replace("\\", "/")
     q.starts_with("/") or (q.len >= 2 and q[1..2] == ":")
@@ -393,14 +377,135 @@ end
 >> _rel_under("C:\\w\\x", "x\\z.hua", "C:\\w") == "z.hua"
 >> _rel_under("x", "c:\\w\\x\\z.hua", "C:\\w") == "z.hua"
 
+// Group 19 (docs/DESIGN-module-roots.md): the module root of an entry file. `dir` is the folder every `use` path and plugins/ are read from,
+// `entry_rel` the entry file relative to it (with `/`), `marker` the hua.toml that marks it ("" = none: the root is the entry's folder).
+data ModRoot
+    dir Text
+    entry_rel Text
+    marker Text
+    err Text
+end
+
+rule _join_dir(d Text, name Text) Text
+    if d == "" or d == "."
+        return name
+    end
+    if d.ends_with("/")
+        return d + name
+    end
+    f"{d}/{name}"
+end
+
+>> _join_dir("/", "a") == "/a"
+>> _join_dir("c:", "a") == "c:/a"
+>> _join_dir(".", "a") == "a"
+
+// hua.toml version 1 only marks the root: blank lines and `#` comments, nothing else.
+rule _toml_err(txt Text) Text
+    each ln from txt.lines
+        t = ln.trim
+        if t != "" and not t.starts_with("#")
+            return "hua.toml: settings are not supported yet; leave the file empty (it only marks the module root)"
+        end
+    end
+    ""
+end
+
+>> _toml_err("") == ""
+>> _toml_err("# a marker\n\n") == ""
+>> _toml_err("root = \"src\"").starts_with("hua.toml: settings")
+
+// A folder between the entry's folder and the module root may not hold plugins/ (never read): an error, not a silent skip.
+rule _stray_plugins(files fs.Files, dir Text, root Text, marker Text) Text
+    pd = _join_dir(dir, "plugins")
+    if files.exists(_join_dir(pd, "TRUSTED.json"))
+        return f"{pd}/TRUSTED.json is not read: the module root is {root} (marked by {marker}), so trust is recorded in {_join_dir(root, "plugins")}/TRUSTED.json. Move it there, or put an empty hua.toml in {dir} if that folder is its own project"
+    end
+    when files.list(pd)
+        Pass(names) =>
+            each nm from names
+                if files.exists(_join_dir(_join_dir(pd, nm), "plugin.json"))
+                    return f"{pd}/{nm} is not read: the module root is {root} (marked by {marker}), so plugins live in {_join_dir(root, "plugins")}. Move it there, or put an empty hua.toml in {dir} if that folder is its own project"
+                end
+            end
+        Fail(_) => _ = 0
+    end
+    ""
+end
+
+// The nearest folder at or above the entry's real folder that holds hua.toml; without one, the entry's folder exactly as before.
+rule find_root(files fs.Files, in_path Text) ModRoot
+    base_dir = path.parent(in_path)
+    if base_dir == ""
+        base_dir = "."
+    end
+    name = path.name(in_path)
+    real = ""
+    when files.realpath(base_dir)
+        Pass(rp) => real = _clean(rp)
+        Fail(_) => return ModRoot(base_dir, name, "", "")
+    end
+    d = real
+    below = [Text]()
+    steps = 0
+    while steps < 256
+        tp = _join_dir(d, "hua.toml")
+        if files.exists(tp)
+            terr = ""
+            when files.read(tp)
+                Pass(txt) => terr = _toml_err(txt)
+                Fail(_) => terr = f"cannot read {tp}"
+            end
+            if below.len == 0
+                return ModRoot(base_dir, name, _join_dir(base_dir, "hua.toml"), terr)
+            end
+            rel = [Text]()
+            idx = below.len - 1
+            while idx >= 0
+                rel.add(below[idx])
+                idx -= 1
+            end
+            if terr == ""
+                sd = real
+                each _ from 0..below.len
+                    terr = _stray_plugins(files, sd, d, tp)
+                    if terr != ""
+                        break
+                    end
+                    sd = path.parent(sd)
+                end
+            end
+            rel.add(name)
+            return ModRoot(d, rel.join("/"), tp, terr)
+        end
+        up = path.parent(d)
+        if up == "" or up == "." or up == d
+            break
+        end
+        below.add(path.name(d))
+        d = up
+        steps += 1
+    end
+    ModRoot(base_dir, name, "", "")
+end
+
+// The file a `use` path names under the module root: `fishing.plan` -> `fishing/plan.hua` (the compiler's rule; no search through folders).
+rule use_rel(upath Text) Text
+    upath.replace(".", "/") + ".hua"
+end
+
+>> use_rel("fishing.plan") == "fishing/plan.hua"
+>> use_rel("pf") == "pf.hua"
+
 // Reads the project around `entry_path`. `focus_path` is the file `hua context` asks about ("" when none): it is part of the project even when it
 // lies outside the entry's folder.
 rule load_project(files fs.Files, entry_path Text, focus_path Text, cwd Text) Project fails Text
-    root = path.parent(entry_path)
-    if root == ""
-        root = "."
+    mr = find_root(files, entry_path)
+    if mr.err != ""
+        return Fail(mr.err)
     end
-    entry_rel = path.name(entry_path)
+    root = mr.dir
+    entry_rel = mr.entry_rel
     base = files.read_only(root)
     entry_src = base.read(entry_rel).or_err(f"cannot read {entry_path}")?
     entry_prog = parser.parse(entry_src)
@@ -472,10 +577,19 @@ rule load_project(files fs.Files, entry_path Text, focus_path Text, cwd Text) Pr
     end
     each i from 0..pfs.len
         al = {Text: Int}()
-        each u from pfs[i].prog.uses
-            ix = _resolve_use(byrel, pfs[i].rel, u)
-            if ix >= 0 and ix != i
-                al[u] = ix
+        up = pfs[i].prog.use_paths
+        each ui from 0..pfs[i].prog.uses.len
+            u = pfs[i].prog.uses[ui]
+            p = u
+            if ui < up.len
+                p = up[ui]
+            end
+            when byrel.get(use_rel(p))
+                Hold(ix) =>
+                    if ix != i
+                        al[u] = ix
+                    end
+                Absent => _ = 0
             end
         end
         pfs[i].aliases = al

@@ -961,7 +961,7 @@ rule _check_paths(prog ast.ProgramAst, env Env, body [Int], rname Text, eff_ret 
             if lex >= 0 and lex < prog.exprs.len
                 lty = prog.exprs[lex].ty
                 if not top and not _type_compat(lty, eff_ret)
-                    prog.errors.add(f"line {lst.line}: rule `{rname}` returns {lty} on this path, expected {eff_ret}")
+                    prog.errors.add(f"line {lst.line}: rule `{rname}` returns {lty} on this path, expected {eff_ret}{_float_hint(prog, lex, lty, eff_ret)}")
                 end
                 prog = _check_ret_value(prog, lex, eff_ret, lst.line)
             end
@@ -2497,6 +2497,24 @@ rule _ty_has_bytes(env Env, t Text, depth Int) Bool
 end
 
 // The hint added when a json.Value is given to a typed slot (a rule argument, a field, a returned value).
+// An Int where a Float is wanted (a call argument or a returned value) is not widened there; say what to write.
+rule _float_hint(prog ast.ProgramAst, aid Int, got Text, want Text) Text
+    if got != "Int" or want != "Float"
+        return ""
+    end
+    if aid >= 0 and aid < prog.exprs.len
+        when prog.exprs[aid].kind
+            ast.EInt(iv) => return f"; an Int is not widened to Float here: write `{iv}.0`"
+            _ => _ = 0
+        end
+    end
+    lb = _expr_label(prog, aid)
+    if lb == ""
+        lb = "x"
+    end
+    f"; an Int is not widened to Float here: write `Float({lb})`"
+end
+
 rule _jv_hint(got Text, want Text) Text
     if got != "json.Value"
         return ""
@@ -3982,7 +4000,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                 aty = prog.exprs[args[ai]].ty
                                 pty = rd.params[ai].ty
                                 if not _type_compat(aty, pty)
-                                    prog.errors.add(f"line {ln}: argument `{rd.params[ai].name}` of `{cname}` expects {pty}, found {aty}{_jv_hint(aty, pty)}{_bytes_hint(prog, args[ai], aty, pty)}")
+                                    prog.errors.add(f"line {ln}: argument `{rd.params[ai].name}` of `{cname}` expects {pty}, found {aty}{_jv_hint(aty, pty)}{_bytes_hint(prog, args[ai], aty, pty)}{_float_hint(prog, args[ai], aty, pty)}")
                                 end
                             end
                         end
@@ -4183,7 +4201,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                             aty = prog.exprs[args[ai]].ty
                                             pty = _qualify_ty(mname_mod, mp, mr.params[ai].ty)
                                             if not _type_compat(aty, pty)
-                                                prog.errors.add(f"line {ln}: argument `{mr.params[ai].name}` of `{mname_mod}.{mname}` expects {pty}, found {aty}{_jv_hint(aty, pty)}{_bytes_hint(prog, args[ai], aty, pty)}")
+                                                prog.errors.add(f"line {ln}: argument `{mr.params[ai].name}` of `{mname_mod}.{mname}` expects {pty}, found {aty}{_jv_hint(aty, pty)}{_bytes_hint(prog, args[ai], aty, pty)}{_float_hint(prog, args[ai], aty, pty)}")
                                             end
                                         end
                                     end
@@ -4278,6 +4296,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     else if bt == "io.Out" and mname == "write_bytes" and args.len == 1
                         ty = "Nothing"
                     else if bt == "System" and mname in ["print", "warn", "exit"]
+                        if mname != "exit"
+                            prog = _check_print_arg(prog, ln, mname, args)
+                        end
                         ty = "Nothing"
                     else if bt == "StdMod:http" and mname == "fake"
                         ty = "http.Client"
@@ -4454,6 +4475,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             prog.errors.add(f"line {ln}: `json.parse` cannot read Bytes; read the field as Text and decode it with `base64.decode_bytes(t)`")
                         end
                         if arg_names.len > args.len
+                            prog = _check_type_arg(prog, env, ln, _canon_ty(arg_names[args.len]), "json.parse")
                             ty = f"{_canon_ty(arg_names[args.len])}!json.Error"
                         else
                             ty = "json.Value"
@@ -4469,6 +4491,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "[[Text]]"
                     else if bt == "StdMod:csv" and mname == "recs"
                         if arg_names.len > args.len
+                            prog = _check_type_arg(prog, env, ln, _canon_ty(arg_names[args.len]), "csv.recs")
                             ty = f"[{_canon_ty(arg_names[args.len])}]!csv.Error"
                         else
                             ty = "[?]"
@@ -4509,6 +4532,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             ty = "?"
                         end
                     else if mname == "print" or mname == "warn"
+                        prog = _check_print_arg(prog, ln, mname, args)
                         ty = "Nothing"
                     else if mname == "add" and bt == "{?: ?}"
                         prog.errors.add(f"line {ln}: `" + "{}" + "` is an empty map; for an empty set write `{Text}()` (or `{Int}()`)")
@@ -5650,7 +5674,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                     if ret_ty != "" and ret_ty != "Nothing"
                         gty = prog.exprs[ex].ty
                         if not _type_compat(gty, ret_ty)
-                            prog.errors.add(f"line {st.line}: return type expects {ret_ty}, found {gty}")
+                            prog.errors.add(f"line {st.line}: return type expects {ret_ty}, found {gty}{_float_hint(prog, ex, gty, ret_ty)}")
                         else if _bare_ok(gty, ret_ty) and not _yields_result(prog, ex)
                             prog.errors.add(f"line {st.line}: this rule can fail, so `return` needs `Pass(...)` or `Fail(...)`, not a bare {gty}; write `return Pass(value)`")
                         end
@@ -5845,6 +5869,35 @@ rule _bad_key_in(t Text) Text
         return _bad_key_in(_map_val_type(t))
     end
     ""
+end
+
+// `print(x)` / `warn(x)` of a list, map or set whose item type nothing fixes (`[]`, `{}`): it has no text form to print.
+rule _check_print_arg(prog ast.ProgramAst, ln Int, mname Text, args [Int]) ast.ProgramAst
+    if args.len != 1 or args[0] < 0 or args[0] >= prog.exprs.len
+        return prog
+    end
+    // a variable whose type is still open already has its own error ("cannot tell what `x` holds")
+    when prog.exprs[args[0]].kind
+        ast.EIdent(_) => return prog
+        _ => _ = 0
+    end
+    at = prog.exprs[args[0]].ty
+    if at.contains("[?]") or at.contains("{?: ?}") or at.contains("{?}")
+        prog.errors.add(f"line {ln}: `.{mname}(..)` of an empty `[]` or `" + "{}` with no item type cannot be printed; write the type (`[Int]()`, `{Text: Int}()`), or print the text (`\"[]\"`)")
+    end
+    prog
+end
+
+// The type argument of `json.parse<T>` / `csv.recs<T>` must name known types (an unknown `T` used to check cleanly and
+// fail only in the C compiler or at run time).
+rule _check_type_arg(prog ast.ProgramAst, env Env, ln Int, t Text, call Text) ast.ProgramAst
+    uw = _unknown_type_name(env, t)
+    if uw != ""
+        where = "in `" + call + "<" + t + ">`"
+        prog.errors.add(f"line {ln}: {_unknown_type_msg(env, uw, where)}")
+        return prog
+    end
+    _check_written_type(prog, env, ln, t)
 end
 
 // The checks for a type written in an expression (`[T]()`, `{K: V}()`, `{T}()`): known type names and legal map keys.
@@ -6340,7 +6393,7 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
                         if lex >= 0 and lex < prog.exprs.len
                             lty = prog.exprs[lex].ty
                             if not _type_compat(lty, eff_ret)
-                                prog.errors.add(f"line {lst.line}: rule `{r.name}` returns {lty}, expected {eff_ret}")
+                                prog.errors.add(f"line {lst.line}: rule `{r.name}` returns {lty}, expected {eff_ret}{_float_hint(prog, lex, lty, eff_ret)}")
                             end
                         end
                     _ => _ = 0
@@ -6440,7 +6493,7 @@ rule check_bundle(bundle ast.ModuleBundle) ast.ModuleBundle
         m = bundle.modules[idx]
         checked = _check_module(m.name, m.prog, mods)
         mods[m.name] = checked
-        bundle.modules[idx] = ast.LoadedModule(m.name, checked, m.origin)
+        bundle.modules[idx] = ast.LoadedModule(m.name, checked, m.origin, m.file)
         each e from checked.errors
             bundle.errors.add(f"{m.name}: {e}")
         end
@@ -6448,7 +6501,7 @@ rule check_bundle(bundle ast.ModuleBundle) ast.ModuleBundle
     bundle
 end
 
->> check(ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text]())).errors.len == 0
+>> check(ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text]())).errors.len == 0
 rule check(prog ast.ProgramAst) ast.ProgramAst
     _check_module("main", prog, {Text: ast.ProgramAst}())
 end

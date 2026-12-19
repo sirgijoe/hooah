@@ -1,0 +1,7 @@
+// Group 19: two modules named `setup` in one program; the error shows the `as` lines to write.
+use fishing.setup
+use automotive.setup
+
+rule main(sys)
+    sys.print(setup.name())
+end

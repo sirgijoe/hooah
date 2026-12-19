@@ -1,0 +1,4 @@
+// Group 19: hua.toml version 1 only marks the module root; a setting in it is an error, not ignored.
+rule main(sys)
+    sys.print("x")
+end

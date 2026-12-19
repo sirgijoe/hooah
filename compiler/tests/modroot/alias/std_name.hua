@@ -1,0 +1,6 @@
+// Group 19: a module reached by a dotted path may not take a standard module's name.
+use tools.json
+
+rule main(sys)
+    sys.print(json.shape())
+end

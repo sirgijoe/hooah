@@ -1,0 +1,6 @@
+// Group 19: a missing module under a marked root names the root.
+use nothere
+
+rule main(sys)
+    sys.print("x")
+end

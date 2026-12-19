@@ -1,0 +1,3 @@
+rule two() Int
+    2
+end

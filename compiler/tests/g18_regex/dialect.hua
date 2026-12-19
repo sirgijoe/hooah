@@ -1,0 +1,37 @@
+// Group 18: a construct from another regex dialect is Fail(regex.BadPattern) naming it, not a silent mismatch.
+>> why("\\bcat\\b") == "unsupported escape `\\b`"
+>> why("(a)\\1") == "unsupported escape `\\1`"
+>> why("[[:alpha:]]+") == "unsupported POSIX class `[:alpha:]`"
+>> why("[\\p]") == "unsupported escape `\\p`"
+>> why("a++") == "a repeat of a repeat (possessive or doubled quantifier) `++`"
+>> why("a*?") == "ok"
+>> why("a{2}?b\\.c\\d\\s\\w\\(") == "ok"
+>> why("(?<n>a)") == "unsupported group syntax (only (?:...) is supported)"
+>> names_dialect("\\bx") == true
+rule why(pat Text) Text
+    r = regex.matches(pat, "a cat")
+    when r
+        Pass(_) => "ok"
+        Fail(e) =>
+            when e
+                regex.BadPattern(_, reason) => reason.split(";")[0]
+                _ => "other"
+            end
+    end
+end
+
+rule names_dialect(pat Text) Bool
+    r = regex.find(pat, "x")
+    when r
+        Pass(_) => false
+        Fail(e) =>
+            when e
+                regex.BadPattern(_, reason) => reason.contains("Hooah regex supports") and reason.contains("\\d")
+                _ => false
+            end
+    end
+end
+
+rule main(sys)
+    sys.print(why("\\bcat\\b"))
+end

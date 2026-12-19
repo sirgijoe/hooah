@@ -53,3 +53,10 @@ Blocks do **not** rely on indentation to close; every compound header closes wit
   ```
 - **Inline examples (`>>`):** `>> expr` (boolean assertion, e.g. `>> add(2, 3) == 5` or `>> (2, 3) == 5` directly above `rule`).
 - **CLI:** `hua check <file>`, `hua test <file>`, `hua build <file> [-OutExe out.exe]`, `hua run <file>` (the launchers `hua.cmd`/`hua.ps1`; `hua.sh` on Linux and macOS takes `-o out` instead). The compiler binary itself is `hua <build|test> <in.hua> <out.c>`.
+
+## 6. Modules and folders
+- **`use` line:** `use name`, `use folder.name` or `use folder.name as local`, at the top of the file, one module per line. Parts are identifiers joined by dots; no file paths, quotes, `..` or extension. Anything else on the line is an error (it used to be dropped silently).
+- **Module root:** the nearest folder at or above the entry file that holds `hua.toml` (version 1: empty or `#` comments only; a setting is an error); without one, the entry's own folder. `use fishing.plan` is `<root>/fishing/plan.hua` from every file of the program, and project plugins and `plugins/TRUSTED.json` are read from `<root>/plugins/`.
+- **Names:** a module is called by its last part (`plan.rule()`) or its `as` name. One name per file for the whole program: two files under one name, or one file under two names, is an error. A dotted or aliased module may not take a standard module's name, a plugin's name or `entry`; a plugin's own files use plain names.
+- **No silent choice:** a bare `use pf` written in a file below the root, with another `pf.hua` beside that file, is an error naming both files; so is a `plugins/` folder or `TRUSTED.json` between the entry and the root. Letter case must match the real file and folder names on every system; Windows device names (`con`, `nul`, `com1`, ...) are refused.
+- **Folder tests:** `hua test <folder>` tests the folder's files with `>>` examples; `--recursive` adds subfolders. A used module that is itself in that list runs its examples once, in its own run.

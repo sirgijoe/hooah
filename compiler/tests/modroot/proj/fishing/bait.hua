@@ -1,0 +1,5 @@
+rule kind() Text
+    "worm"
+end
+
+>> kind() == "worm"

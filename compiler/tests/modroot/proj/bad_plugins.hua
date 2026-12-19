@@ -1,0 +1,6 @@
+// Group 19: `plugins` is not a folder of modules.
+use plugins.demo
+
+rule main(sys)
+    sys.print("x")
+end

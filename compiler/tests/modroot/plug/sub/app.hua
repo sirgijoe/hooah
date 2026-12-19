@@ -1,0 +1,8 @@
+// Group 19: a project plugin lives in plugins/ of the module root (plug, marked by plug/hua.toml), not beside the entry.
+use demo
+
+rule probe() Text
+    demo.shout("hey")
+end
+
+>> probe() == "HEY!"

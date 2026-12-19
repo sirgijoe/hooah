@@ -1,0 +1,8 @@
+>> dbl(2) == 4
+rule dbl(n Int) Int
+    n * 2
+end
+
+rule main(sys)
+    sys.print(Text(dbl(3)))
+end

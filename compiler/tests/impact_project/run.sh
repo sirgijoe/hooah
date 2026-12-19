@@ -243,7 +243,7 @@ rc=$(rc_of "$H" impact "$T/fld/cli.hua" nothing_here); [ "$rc" = 3 ] && grep -q 
 
 # 17 300 KB files are read (limit is 1 MB so compiler/src/checker.hua is searchable), and symlinks to sibling folders are skipped via Info.is_link
 mkdir -p "$T/sib/real_sub"
-printf 'use real_sub/lib\n\nrule main(sys)\n    sys.print(Text(lib.ping()))\nend\n' >"$T/sib/app.hua"
+printf 'use real_sub.lib\n\nrule main(sys)\n    sys.print(Text(lib.ping()))\nend\n' >"$T/sib/app.hua"
 { printf 'rule ping() Int\n    42\nend\n'; yes '// padding padding padding padding' | head -c 300000; } >"$T/sib/real_sub/lib.hua"
 ln -s real_sub "$T/sib/link_sub"
 rc=$(rc_of "$H" impact "$T/sib/app.hua" ping)

@@ -1,4 +1,4 @@
-use shapes
+use sub.shapes
 
 rule go() Int
     shapes.area(3)

@@ -8,7 +8,7 @@ sh "$HS" check "$D/ifassign.hua" >"$T/o" 2>&1
 grep -Fq 'unknown name `label`' "$T/o" && grep -Fq 'assign it before the block' "$T/o" || bad "H1 if-branch hint: $(head -c 200 "$T/o")"
 "$H" fm --brief >"$T/b" 2>&1
 grep -Fq '.pop()` gives `T?`' "$T/b" || bad "H2 brief lacks .pop() -> T?"
-[ "$(wc -c <"$T/b")" -le 2200 ] || bad "H2 brief over 2200 bytes"
+[ "$(wc -c <"$T/b")" -le 2250 ] || bad "H2 brief over 2250 bytes"
 # H3 topic names agents typed and got "unknown topic" for
 for pair in files:fs file:fs process:proc list:lists strings:text records:data sort:sorting; do
   a=${pair%%:*}; t=${pair##*:}

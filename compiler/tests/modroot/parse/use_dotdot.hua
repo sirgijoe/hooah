@@ -1,0 +1,6 @@
+// Group 19: a file path after `use` is an error that shows the module form.
+use ../pf
+
+rule main(sys)
+    sys.print("x")
+end

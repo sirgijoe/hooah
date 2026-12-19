@@ -1,0 +1,6 @@
+// Group 19: a module that is not in the module root but lives in a folder under it: the error shows the `use` line to write.
+use oil
+
+rule main(sys)
+    sys.print(Text(oil.quarts(1)))
+end

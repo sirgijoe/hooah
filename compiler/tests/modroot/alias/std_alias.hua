@@ -1,0 +1,8 @@
+// Group 19: the fix for std_name.hua: give the module its own name.
+use tools.json as tools_json
+
+rule probe() Text
+    tools_json.shape()
+end
+
+>> probe() == "mine"

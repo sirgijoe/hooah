@@ -1,0 +1,6 @@
+// Group 19: `use fishing/plan` was read as `use fishing` (the rest of the line was dropped); now an error that shows `use fishing.plan`.
+use fishing/plan
+
+rule main(sys)
+    sys.print("x")
+end

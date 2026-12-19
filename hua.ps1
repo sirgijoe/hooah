@@ -77,12 +77,14 @@ if ($all.Count -ge 1 -and @("fmt", "outline", "impact", "context", "fm", "search
 if ($all.Count -ge 1 -and [string]$all[0] -eq "status") {
     $HuaTool = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "bin\hua.exe"
     if (-not (Test-Path -LiteralPath $HuaTool)) { [Console]::Error.WriteLine("Missing $HuaTool. Run .\bootstrap.cmd first."); exit 1 }
-    if ($all.Count -gt 2) { [Console]::Error.WriteLine("usage: hua status [folder]"); exit 2 }
+    $sr = @()
+    if ($all.Count -eq 3 -and (@("--recursive", "-r") -contains [string]$all[2])) { $sr = @("--recursive"); $all = @($all[0], $all[1]) }
+    if ($all.Count -gt 2) { [Console]::Error.WriteLine("usage: hua status [folder] [--recursive]"); exit 2 }
     $sd = if ($all.Count -eq 2) { [string]$all[1] } else { "." }
     & $HuaTool status $sd
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $env:HUA_TEST_HINT = "0"   # group 15c: no `hua diagnose` hint under status
-    $o = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $MyInvocation.MyCommand.Path test $sd 2>&1 | ForEach-Object { "$_" })
+    $o = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $MyInvocation.MyCommand.Path test $sd @sr 2>&1 | ForEach-Object { "$_" })
     $src = $LASTEXITCODE
     Remove-Item Env:HUA_TEST_HINT -ErrorAction SilentlyContinue
     if ($o.Count -gt 1) { $o[0..($o.Count - 2)] | Select-Object -First 8 | ForEach-Object { Write-Host $_ } }
@@ -114,21 +116,41 @@ if ($Command -eq "pin" -or $Command -eq "trust") {   # hua pin <plugin folder>: 
     & $HuaPin $Command (Resolve-Path -LiteralPath $all[1]).Path
     exit $LASTEXITCODE
 }
-# test <folder>: `hua test` on every .hua file of the folder (not its subfolders) that has `>>` examples; the output of each failing file (at most 5
-# lines, without its own summary), then one summary line. Exit 1 when one fails or none has examples. Same as hua.sh. UNTESTED-WIN
+# test <folder> [--recursive|-r]: `hua test` on every .hua file with `>>` examples that `bin\hua.exe testlist` lists (the folder itself; with --recursive
+# its subfolders too, docs/DESIGN-module-roots.md 2.7); the output of each failing file (at most 5 lines, without its own summary), then one summary line.
+# A used module that is itself in the list runs its examples only in its own run (HUA_TEST_LISTED). Exit 1 when one fails or none has examples. Same as hua.sh. UNTESTED-WIN
+$TestRec = $false
+if ($Command -eq "test" -and $all.Count -eq 3 -and (@("--recursive", "-r") -contains [string]$all[2]) -and (Test-Path -LiteralPath ([string]$all[1]) -PathType Container)) { $TestRec = $true; $all = @($all[0], $all[1]) }
+if ($Command -eq "test" -and $all.Count -eq 3 -and (@("--recursive", "-r") -contains [string]$all[1]) -and (Test-Path -LiteralPath ([string]$all[2]) -PathType Container)) { $TestRec = $true; $all = @($all[0], $all[2]) }
 if ($Command -eq "test" -and $all.Count -eq 2 -and (Test-Path -LiteralPath ([string]$all[1]) -PathType Container)) {
     $D = ([string]$all[1]).TrimEnd('\', '/'); if (-not $D) { $D = [string]$all[1] }
+    $HuaTool = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "bin\hua.exe"
+    if (-not (Test-Path -LiteralPath $HuaTool)) { [Console]::Error.WriteLine("Missing $HuaTool. Run .\bootstrap.cmd first."); exit 1 }
+    $tlArgs = @("testlist", $D); if ($TestRec) { $tlArgs += "--recursive" }
+    $noteFile = [System.IO.Path]::GetTempFileName()
+    $rels = @(& $HuaTool @tlArgs 2>$noteFile | ForEach-Object { "$_" } | Where-Object { $_ -ne "" })
+    $notes = @(Get-Content -LiteralPath $noteFile | Where-Object { $_ -ne "" }); Remove-Item -LiteralPath $noteFile -ErrorAction SilentlyContinue
+    $listFile = [System.IO.Path]::GetTempFileName()
+    Set-Content -LiteralPath $listFile -Value @($rels | ForEach-Object { Join-Path $D ($_ -replace '/', '\') }) -Encoding UTF8
     $self = $MyInvocation.MyCommand.Path; $n = 0; $failed = @(); $skip = 0; $hf = ""; $hint0 = $env:HUA_TEST_HINT; $env:HUA_TEST_HINT = "0"
-    foreach ($f in (Get-ChildItem -LiteralPath ([string]$all[1]) -File | Where-Object { $_.Extension -eq ".hua" } | Sort-Object Name)) {
-        if (-not (Select-String -LiteralPath $f.FullName -Pattern '^\s*>>' -Quiet)) { $skip++; continue }
+    if (-not $TestRec) {
+        foreach ($f in (Get-ChildItem -LiteralPath ([string]$all[1]) -File | Where-Object { $_.Extension -eq ".hua" })) {
+            if (-not (Select-String -LiteralPath $f.FullName -Pattern '^\s*>>' -Quiet)) { $skip++ }
+        }
+    }
+    $env:HUA_TEST_LISTED = $listFile
+    foreach ($r in $rels) {
+        $fp = Join-Path $D ($r -replace '/', '\')
         $n++
-        $o = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $self test $f.FullName 2>&1 | ForEach-Object { "$_" })
+        $o = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $self test $fp 2>&1 | ForEach-Object { "$_" })
         if ($LASTEXITCODE -eq 0) { continue }
-        $failed += $f.Name
-        if (-not $hf -and (($o -join "`n") -match '(?m)^\d+ examples?: \d+ passed, [1-9]\d* failed\r?$')) { $hf = Join-Path $D $f.Name }
+        $failed += $r
+        if (-not $hf -and (($o -join "`n") -match '(?m)^\d+ examples?: \d+ passed, [1-9]\d* failed\r?$')) { $hf = $fp }
         $o | Where-Object { $_ -notmatch '^(PASS |\d+ examples?: )' } | Select-Object -First 5 | ForEach-Object { Write-Host $_ }
     }
+    Remove-Item Env:HUA_TEST_LISTED -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $listFile -ErrorAction SilentlyContinue
     if ($hint0) { $env:HUA_TEST_HINT = $hint0 } else { Remove-Item Env:HUA_TEST_HINT -ErrorAction SilentlyContinue }
+    $notes | ForEach-Object { Write-Host $_ }
     $sk = if ($skip -gt 0) { " ($skip without examples)" } else { "" }
     if ($n -eq 0) { Write-Host "test ${D}: no .hua files with examples$sk"; exit 1 }
     if ($failed.Count -eq 0) { Write-Host "test ${D}: $n files pass$sk"; exit 0 }
@@ -415,9 +437,11 @@ try {
         $p = [System.Diagnostics.Process]::Start($psi)
         $outTask = $p.StandardOutput.ReadToEndAsync()
         $errTask = $p.StandardError.ReadToEndAsync()
-        if (-not $p.WaitForExit($timeoutSec * 1000)) {
+        # group 18: HUA_TEST_TIMEOUT=0 means no limit, as in hua.sh (WaitForExit(0) used to stop the program at once). UNTESTED-WIN
+        $waitMs = if ($timeoutSec -le 0) { -1 } else { $timeoutSec * 1000 }
+        if (-not $p.WaitForExit($waitMs)) {
             try { $p.Kill() } catch { }
-            [Console]::Error.WriteLine("hua: timed out after ${timeoutSec}s")
+            [Console]::Error.WriteLine("hua: timed out after ${timeoutSec}s (a loop or a recursion that does not end?); set HUA_TEST_TIMEOUT=<seconds> to change the limit, 0 = none")
             $code = 124
         } else {
             $p.WaitForExit()

@@ -1,0 +1,4 @@
+rule main(sys)
+    from = 3
+    sys.print(Text(from))
+end

@@ -1,0 +1,8 @@
+>> half(3) == 1.5
+rule half(n Int) Float
+    Float(n) / 2.0
+end
+
+rule main(sys)
+    sys.print(Text(half(3)))
+end

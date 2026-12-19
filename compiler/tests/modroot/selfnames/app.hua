@@ -1,0 +1,10 @@
+// Group 19: a program's own modules may be called parser, checker and ast (the names of the compiler's source files).
+use parser
+use checker
+use ast
+
+rule probe() Int
+    parser.one() + checker.two() + ast.three()
+end
+
+>> probe() == 6

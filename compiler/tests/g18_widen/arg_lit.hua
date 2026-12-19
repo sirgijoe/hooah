@@ -1,0 +1,7 @@
+rule half(x Float) Float
+    x / 2
+end
+
+rule main(sys)
+    sys.print(Text(half(5)))
+end
