@@ -578,3 +578,37 @@ Results: all 24 runs PASS on the first check (new 66/66, regression 96/96, visib
 - W is 1.4% lower on the mean and 3.0% on the median: inside the ~4% spread (ranges overlap, 89,517-99,854 vs 90,428-101,855), so no measurable effect on cost or pass rate. W agents mentioned the warning in 7 of 12 final reports (from the hand-backs, not graded); O agents had no such warning.
 Caveats: same as retest 1 (prompt read from a file, shared header with a stray paragraph, hidden grader reachable in the VM, concurrent runs, one task, Haiku only). Subject-agent slips: W r11 made one unneeded past-chat read call (no effect on the work); O r5 saved a plan.hua.orig backup beside its workdir.
 Decision: keep the warning (it costs nothing measurable and names the cause); no change to the compiler or prompts.
+
+## G27 pilot: does one added line (run `diagnose` first) change cost on single-file bug tasks? (Dec 20 2026)
+Setup: 10 single-file planted-bug tasks (T01-T10, kit in `hooah bench/g27/`, proof `G27 PROOF: OK (buggy FAIL 10/10, fixed PASS 10/10)`), Haiku subjects, 3 reps per task per arm = 60 runs. Arm A: control (helpers listed, diagnose not directed). Arm C: A plus one line: "When a `>>` example fails, run `$HUA diagnose <file.hua>` on that file before reading any source." Compiler: repo HEAD `c2da048`, bootstrapped in a scratch copy, `bin/hua` sha256 `7137bd5abdeea29eb892933f6654cb924078423c362a5fa138d5eed622ab1679`. Raw data: `hooah bench/g27/pilot-results.tsv`, per-run helper logs in `pilot-logs.tgz`.
+Results (tokens per run, all 60 re-graded PASS on the hidden tests, 30/30 in each arm):
+- A: mean 85,328, median 85,448, range 83,330-87,115, mean tool calls 5.07.
+- C: mean 85,806, median 86,031, range 83,607-87,140, mean tool calls 5.00.
+- C is 0.6% higher on the mean and 0.7% on the median: inside the ~4% spread, no measurable effect. Per task, C minus A ranges from -643 to +1,682 tokens (C higher on 7 of 10 tasks).
+- Adoption: `diagnose` was called in 27 of 30 C runs and 0 of 30 A runs; A used only fm/test/patch. Adoption followed the prompt line and did not change cost or correctness. The fixed per-agent overhead (~78-80k tokens) dominates and hides small differences.
+Harness change: the first T01 launch told agents only to `cat` the prompt path, so 5 of 6 used the wrong shell and did no work; those 6 runs are voided (kept aside, `*-void1`) and T01 was relaunched with a launch prompt that names the device shell for every run alike. Runs ran up to 12-18 at once, so elapsed times are not comparable.
+Caveats: hidden tests reachable by path inside the subject VM (not checked whether any run read them; all 60 passed on the first check); the launch prompt overrides the instruction file's "no device tools" line; Haiku only; Windows not tested; single-file tasks only, so this says nothing about larger projects.
+Decision: keep `diagnose` available and documented, add no prompt directive (no measurable gain); next step is the size curve if Joseph approves.
+
+## G28 size curve: planted bug (`packing.cartons`, `>=` vs `>`) at S 159 / M 2,089 / L 10,091 lines (Dec 20 2026)
+Setup: kit in `hooah bench/g28/` (proof `G28 PROOF: OK (buggy FAIL 3/3, fixed PASS 3/3)`), Haiku subjects, arms A (control) and C (A plus the one-line "run `$HUA diagnose` first"), 3 reps per cell = 18 runs. Compiler: repo HEAD `c2da048`, `bin/hua` sha256 `f346f55a4116fe2ff349720745ade91f30a483172e1a3b6dda2707f5da4122bb`. Data: `pilot-results.tsv` (tokens, calls), `pilot-collect.tsv` (harness columns).
+Results (tokens per run; mean / median; mean tool calls). All 18 runs PASS (visible and 9/9 hidden), each on its first check:
+- S: A 86,883 / 86,665 / 6.0; C 87,517 / 86,098 / 6.0.
+- M: A 90,460 / 90,136 / 6.3; C 92,331 / 91,655 / 7.7.
+- L: A 90,490 / 89,109 / 8.0; C 94,401 / 93,411 / 9.7.
+- C minus A on the mean: S +0.7%, M +2.1%, L +4.3% (medians -0.7%, +1.7%, +4.8%). Only L reaches the ~4% line, with 3 runs per cell, so this is a hint that the line costs more as size grows, not a finding. C is never cheaper.
+- Size cost is small for both arms: L is about 4-8% above S, because agents follow the call chain and the fixed ~80k overhead dominates.
+- Adoption: `diagnose` was called in every run of both arms (control runs included, 1 call each; S-C-r1 made 2). The failing-test output itself points agents at the helper, so the control arm already used it and arm C did not isolate `diagnose`.
+Caveats: A and C are near-identical treatments (both used diagnose), so this cannot say whether `diagnose` helps; it only shows the extra line adds nothing. Hidden tests reachable by path in the VM (not checked for reads); up to 6 runs at once; source bytes printed by `cat`/Read not logged; L is mostly template families; Haiku only; Linux only.
+Decision: no prompt directive. To test `diagnose` itself, a no-diagnose arm (helper unlisted and its failure hint suppressed) is needed; that is a rule/compiler-surface choice for Joseph.
+
+## G28 arm N: size curve without `diagnose` (Dec 20 2026)
+Arm N = arm A with the `diagnose` line removed from the prompt, `HUA_TEST_HINT=0` (no "run hua diagnose" hint under a failing test) and a direct `diagnose` call refused by the wrapper ("unknown command"). No compiler change; same compiler `bin/hua` sha256 `f346f55a4116fe2ff349720745ade91f30a483172e1a3b6dda2707f5da4122bb` and same S/M/L tasks as the earlier G28 section. 9 runs, 3 per size, Haiku. Data: `hooah bench/g28/pilot-results-N.tsv`.
+All 9 PASS (first check). Mean tokens (median) with the earlier arms for comparison:
+- S: N 86,300 (85,815); A 86,883 (86,665); C 87,517 (86,098).
+- M: N 94,583 (95,859); A 90,460 (90,136); C 92,331 (91,655).
+- L: N 89,507 (88,359); A 90,490 (89,109); C 94,401 (93,411).
+- Mean tool calls: N 5.7 / 6.3 / 7.0; A 6.0 / 6.3 / 8.0; C 6.0 / 7.7 / 9.7 (S / M / L).
+- N vs A: S -0.7%, M +4.6%, L -1.1%. No consistent direction: N is the cheapest arm at S and L and the most expensive at M. The spread between arms (about 5%) is as large as the spread within an arm, so with 3 runs per cell this is noise.
+Leaks and caveats: the N logs show 1 refused `diagnose` attempt and 1 `hua help` call (help still listed `diagnose` in its output, not filtered). The other G28 caveats apply (hidden tests readable by path, up to 9 runs at once, Haiku only, Linux only, source bytes from `cat`/Read not logged).
+Conclusion: on this task at 159, 2,089 and 10,091 lines, `diagnose` neither lowered nor raised cost measurably (A and C used it; N did not). Keep it as an optional, documented helper; no cost case for a prompt directive or for removing it. The single-bug tasks fit one rule far from the symptom, which `context`/`search` also reach quickly, so a task where the cause is hard to locate would be a fairer test.
