@@ -1,0 +1,278 @@
+// kiln.hua - kiln firing planner.
+// Takes a firing schedule (a preset or a text file) and prints the timeline:
+// when each segment finishes on the wall clock, total firing time, the cone
+// the peak lands on, a rough power cost, and rule-of-thumb warnings.
+//
+// Usage: hua run examples/apps/kiln.hua <bisque04|glaze6|file> [kiln_kw] [cents_per_kwh]
+// File format, one segment per line (temperatures in F):
+//     rate_per_hour  target_temp  [soak_minutes]
+//     80 250 60
+
+ROOM_F = 70
+QUARTZ_F = 1063
+BOIL_F = 212
+DUTY = 0.6
+COOL_DUTY = 0.2
+GLAZE_F = 2000
+DAY_MIN = 1440
+
+data Segment
+    rate Int
+    target Int
+    soak Int
+end
+
+data Cone
+    name Text
+    temp Int
+end
+
+rule bisque04() [Segment]
+    [
+        Segment(80, 250, 60),
+        Segment(200, 1000, 0),
+        Segment(100, 1100, 0),
+        Segment(180, 1695, 0),
+        Segment(80, 1945, 10)
+    ]
+end
+
+rule glaze6() [Segment]
+    [
+        Segment(100, 220, 0),
+        Segment(350, 2000, 0),
+        Segment(108, 2232, 10),
+        Segment(150, 1700, 0)
+    ]
+end
+
+rule cones() [Cone]
+    [
+        Cone("022", 1087), Cone("018", 1252), Cone("010", 1657),
+        Cone("08", 1728), Cone("06", 1828), Cone("05", 1888),
+        Cone("04", 1945), Cone("03", 1987), Cone("1", 2079),
+        Cone("5", 2167), Cone("6", 2232), Cone("7", 2262),
+        Cone("8", 2280), Cone("9", 2300), Cone("10", 2345)
+    ]
+end
+
+>> (5, 9) == 4
+>> (9, 5) == 4
+rule gap(a Int, b Int) Int
+    if a > b
+        return a - b
+    end
+    b - a
+end
+
+>> (1945) == "04"
+>> (2230) == "6"
+>> (1100) == "022"
+rule nearest_cone(peak Int) Text
+    best = "022"
+    best_gap = 100000
+    each c from cones()
+        g = gap(c.temp, peak)
+        if g < best_gap
+            best_gap = g
+            best = c.name
+        end
+    end
+    best
+end
+
+>> (185) == "3h 05m"
+>> (59) == "0h 59m"
+rule fmt_hm(m Int) Text
+    h = m div 60
+    rest = Text(m % 60).pad_start(2, "0")
+    f"{h}h {rest}m"
+end
+
+// Minute of the day plus minutes elapsed, as HH:MM with a day marker.
+>> (600, 30) == "10:30"
+>> (1380, 120) == "01:00 (+1d)"
+rule clock_at(start_min Int, elapsed Int) Text
+    t = start_min + elapsed
+    days = t div DAY_MIN
+    m = t % DAY_MIN
+    hh = Text(m div 60).pad_start(2, "0")
+    mm = Text(m % 60).pad_start(2, "0")
+    if days > 0
+        return f"{hh}:{mm} (+{days}d)"
+    end
+    f"{hh}:{mm}"
+end
+
+// Ramp minutes only (the soak is added by the caller).
+>> (Segment(100, 1100, 0), 1000) == 60
+>> (Segment(150, 1700, 0), 2000) == 120
+rule ramp_minutes(s Segment, from_temp Int) Int
+    (gap(s.target, from_temp) * 60) div s.rate
+end
+
+>> (1000, 1100, 1063) == true
+>> (1100, 1000, 1063) == true
+>> (200, 900, 1063) == false
+rule crosses(a Int, b Int, mark Int) Bool
+    if a < b
+        return a < mark and mark <= b
+    end
+    b < mark and mark <= a
+end
+
+>> warnings(glaze6()).len == 0
+>> warnings(bisque04()).len == 0
+>> warnings([Segment(400, 1945, 0)]).len == 2
+>> warnings([Segment(108, 2232, 0), Segment(500, 900, 0)]).len == 1
+rule warnings(segs [Segment]) [Text]
+    notes = [Text]()
+    peak = ROOM_F
+    each p from segs
+        if p.target > peak
+            peak = p.target
+        end
+    end
+    cur = ROOM_F
+    n = 1
+    each s from segs
+        rising = s.target > cur
+        if crosses(cur, s.target, BOIL_F) and rising and s.rate > 200
+            notes.add(f"segment {n}: {s.rate} F/hr through 212 F, damp ware can blow out. Candle first.")
+        end
+        if crosses(cur, s.target, QUARTZ_F) and s.rate > 150
+            if not rising
+                notes.add(f"segment {n}: cooling {s.rate} F/hr through quartz inversion (1063 F), risk of dunting.")
+            else if peak <= GLAZE_F
+                notes.add(f"segment {n}: {s.rate} F/hr up through quartz inversion (1063 F). Fine for bisqued ware, slow down for greenware.")
+            end
+        end
+        cur = s.target
+        n += 1
+    end
+    if peak > 2350
+        notes.add(f"peak {peak} F is above cone 10, check the kiln rating.")
+    end
+    notes
+end
+
+>> parse_line("80 250 60").is_pass
+>> parse_line("fast 250").is_fail
+>> parse_line("0 250").is_fail
+rule parse_line(line Text) Segment fails Text
+    w = line.words
+    if w.len < 2
+        return Fail("need rate and target in: " + line)
+    end
+    rate = Int(w[0]).ok_or("bad rate in: " + line)?
+    target = Int(w[1]).ok_or("bad target in: " + line)?
+    soak = 0
+    if w.len > 2
+        soak = Int(w[2]).ok_or("bad soak in: " + line)?
+    end
+    if rate <= 0
+        return Fail("rate must be above 0 in: " + line)
+    end
+    Pass(Segment(rate, target, soak))
+end
+
+rule load(files fs.Read, src Text) [Segment] fails Text
+    if src == "bisque04"
+        return Pass(bisque04())
+    end
+    if src == "glaze6"
+        return Pass(glaze6())
+    end
+    txt = files.read(src).or_err("cannot read schedule " + src)?
+    segs = [Segment]()
+    each raw from txt.lines
+        t = raw.trim
+        if t.is_empty or t.starts_with("//")
+            continue
+        end
+        seg = parse_line(t)?
+        segs.add(seg)
+    end
+    if segs.is_empty
+        return Fail("no segments in " + src)
+    end
+    Pass(segs)
+end
+
+rule pad_right(s Text, w Int) Text
+    if s.len >= w
+        return s
+    end
+    s + "".pad_start(w - s.len, " ")
+end
+
+// Prints the plan and returns total minutes.
+rule plan(out io.Out, segs [Segment], start_min Int, kw Float, cents Float) Int
+    out.print("================ FIRING PLAN ================")
+    out.print(pad_right("SEG", 5) + pad_right("RAMP", 12) + pad_right("TO", 9) + pad_right("SOAK", 8) + pad_right("TAKES", 10) + "DONE AT")
+    cur = ROOM_F
+    peak = ROOM_F
+    total = 0
+    cool_min = 0
+    n = 1
+    each s from segs
+        took = ramp_minutes(s, cur) + s.soak
+        total += took
+        if s.target < cur
+            cool_min += took
+        end
+        dir = "up"
+        if s.target < cur
+            dir = "down"
+        end
+        line = pad_right(Text(n), 5) + pad_right(f"{s.rate}/hr {dir}", 12) + pad_right(f"{s.target} F", 9)
+        line = line + pad_right(f"{s.soak}m", 8) + pad_right(fmt_hm(took), 10) + clock_at(start_min, total)
+        out.print(line)
+        if s.target > peak
+            peak = s.target
+        end
+        cur = s.target
+        n += 1
+    end
+    out.print("")
+    out.print(f"TOTAL:  {fmt_hm(total)}   finish {clock_at(start_min, total)}")
+    out.print(f"PEAK:   {peak} F  (about cone {nearest_cone(peak)})")
+    heat_hours = Float(total - cool_min) / 60.0
+    cool_hours = Float(cool_min) / 60.0
+    kwh = kw * heat_hours * DUTY + kw * cool_hours * COOL_DUTY
+    dollars = kwh * cents / 100.0
+    out.print(f"POWER:  about {kwh.fixed(1)} kWh, roughly \${dollars.fixed(2)} (estimate, {kw.fixed(1)} kW kiln, 60% duty heating, 20% cooling)")
+    notes = warnings(segs)
+    out.print("")
+    if notes.is_empty
+        out.print("CHECKS: no warnings")
+    else
+        out.print("CHECKS:")
+        each w from notes
+            out.print("  ! " + w)
+        end
+    end
+    out.print("=============================================")
+    total
+end
+
+rule main(sys) fails Text
+    src = "bisque04"
+    kw = 8.0
+    cents = 18.0
+    if sys.args.len > 0
+        src = sys.args[0]
+    end
+    if sys.args.len > 1
+        kw = Float(sys.args[1]).or(8.0)
+    end
+    if sys.args.len > 2
+        cents = Float(sys.args[2]).or(18.0)
+    end
+    segs = load(sys.files, src)?
+    now = sys.clock.now_ms
+    local_min = (now div 60000) + sys.clock.offset_min(now)
+    start_min = local_min % DAY_MIN
+    _ = plan(sys.out, segs, start_min, kw, cents)
+    Pass(Nothing)
+end

@@ -1,0 +1,471 @@
+// delve.hua - a tiny roguelike in the terminal.
+// Every run carves a new cave. Fight down five floors and take the relic.
+//
+// Usage: hua run examples/apps/delve.hua [seed]
+//   A seed replays the same dungeon, so two people can race the same run.
+// Keys (type one or several, then Enter: "dddws" walks five steps):
+//   w a s d  move, walk into a monster to attack
+//   q        quaff a potion (+8 hp)
+//   x        give up
+// Map: @ you   # rock   . floor   > stairs   $ gold   ! potion   / blade   * relic
+
+W = 44
+H = 16
+CELLS = 704
+START_X = 22
+START_Y = 8
+LAST_DEPTH = 5
+CARVE_STEPS = 520
+
+WALL = 0
+FLOOR = 1
+STAIRS = 2
+GOLD = 3
+POTION = 4
+BLADE = 5
+RELIC = 6
+
+data Hero
+    x Int
+    y Int
+    hp Int
+    max_hp Int
+    atk Int
+    gold Int
+    potions Int
+    kills Int
+end
+
+data Mob
+    name Text
+    glyph Text
+    x Int
+    y Int
+    hp Int
+    atk Int
+end
+
+data Game
+    tiles [Int]
+    mobs [Mob]
+    hero Hero
+    depth Int
+    log [Text]
+    over Bool
+    won Bool
+end
+
+>> (0, 0) == 0
+>> (3, 2) == 91
+rule idx(x Int, y Int) Int
+    y * W + x
+end
+
+>> (2, 9) == 7
+>> (9, 2) == 7
+rule gap(a Int, b Int) Int
+    if a > b
+        return a - b
+    end
+    b - a
+end
+
+>> (-4) == -1
+>> (0) == 0
+>> (9) == 1
+rule sign(n Int) Int
+    if n > 0
+        return 1
+    end
+    if n < 0
+        return -1
+    end
+    0
+end
+
+// 0..n-1, whatever the upper-bound rule of rng.int is.
+rule roll(rng rand.Source, n Int) Int
+    r = rng.int(0, 100000)
+    r % n
+end
+
+>> (0) == 1
+>> (1) == -1
+>> (2) == 0
+rule dir_x(d Int) Int
+    if d == 0
+        return 1
+    end
+    if d == 1
+        return -1
+    end
+    0
+end
+
+>> (2) == 1
+>> (3) == -1
+>> (0) == 0
+rule dir_y(d Int) Int
+    if d == 2
+        return 1
+    end
+    if d == 3
+        return -1
+    end
+    0
+end
+
+>> (0) == "#"
+>> (6) == "*"
+rule tile_glyph(t Int) Text
+    when t
+        0 => "#"
+        1 => "."
+        2 => ">"
+        3 => "\$"
+        4 => "!"
+        5 => "/"
+        6 => "*"
+        _ => "?"
+    end
+end
+
+// Drunkard's walk from the middle: one connected cave, so the stairs are always reachable.
+>> carve(rand.fake(7))[idx(22, 8)] == 1
+>> carve(rand.fake(7))[0] == 0
+rule carve(rng rand.Source) [Int]
+    tiles = [Int]()
+    each i from 0..CELLS
+        tiles.add(WALL)
+    end
+    x = START_X
+    y = START_Y
+    steps = 0
+    while steps < CARVE_STEPS
+        tiles[idx(x, y)] = FLOOR
+        d = roll(rng, 4)
+        nx = x + dir_x(d)
+        ny = y + dir_y(d)
+        if nx >= 1 and nx < W - 1 and ny >= 1 and ny < H - 1
+            x = nx
+            y = ny
+        end
+        steps += 1
+    end
+    tiles
+end
+
+rule free_cell(rng rand.Source, tiles [Int], taken [Int]) Int
+    c = 0
+    found = false
+    while not found
+        c = roll(rng, CELLS)
+        if tiles[c] == FLOOR and not taken.contains(c)
+            found = true
+        end
+    end
+    c
+end
+
+rule make_mob(kind Int, x Int, y Int) Mob
+    if kind <= 0
+        return Mob("rat", "r", x, y, 4, 1)
+    end
+    if kind == 1
+        return Mob("goblin", "g", x, y, 7, 2)
+    end
+    if kind == 2
+        return Mob("orc", "o", x, y, 11, 3)
+    end
+    Mob("wraith", "W", x, y, 14, 4)
+end
+
+>> new_level(rand.fake(3), Hero(22, 8, 20, 20, 3, 0, 1, 0), 1, [Text]()).mobs.len == 4
+>> new_level(rand.fake(3), Hero(1, 1, 20, 20, 3, 0, 1, 0), 2, [Text]()).hero.x == 22
+rule new_level(rng rand.Source, old Hero, depth Int, log [Text]) Game
+    tiles = carve(rng)
+    taken = [idx(START_X, START_Y)]
+
+    goal = free_cell(rng, tiles, taken)
+    if depth >= LAST_DEPTH
+        tiles[goal] = RELIC
+    else
+        tiles[goal] = STAIRS
+    end
+    each k from 0..3
+        gc = free_cell(rng, tiles, taken)
+        tiles[gc] = GOLD
+    end
+    pc = free_cell(rng, tiles, taken)
+    tiles[pc] = POTION
+    if depth % 2 == 1
+        bc = free_cell(rng, tiles, taken)
+        tiles[bc] = BLADE
+    end
+
+    mobs = [Mob]()
+    each j from 0..(3 + depth)
+        mc = free_cell(rng, tiles, taken)
+        taken.add(mc)
+        pick = roll(rng, 2)
+        kind = pick + depth div 2
+        mobs.add(make_mob(kind, mc % W, mc div W))
+    end
+
+    hero = old
+    hero.x = START_X
+    hero.y = START_Y
+    Game(tiles, mobs, hero, depth, log, false, false)
+end
+
+>> ([Mob("rat", "r", 3, 4, 4, 1)], 3, 4) == 0
+>> ([Mob("rat", "r", 3, 4, 4, 1)], 5, 5) == -1
+rule mob_at(mobs [Mob], x Int, y Int) Int
+    each i from 0..mobs.len
+        if mobs[i].x == x and mobs[i].y == y
+            return i
+        end
+    end
+    -1
+end
+
+rule render(g Game) [Text]
+    rows = [Text]()
+    each yy from 0..H
+        row = ""
+        each xx from 0..W
+            mi = mob_at(g.mobs, xx, yy)
+            if xx == g.hero.x and yy == g.hero.y
+                row = row + "@"
+            else if mi >= 0
+                row = row + g.mobs[mi].glyph
+            else
+                row = row + tile_glyph(g.tiles[idx(xx, yy)])
+            end
+        end
+        rows.add(row)
+    end
+    h = g.hero
+    rows.add(f"Floor {g.depth}/{LAST_DEPTH}   HP {h.hp}/{h.max_hp}   Atk {h.atk}   Gold {h.gold}   Potions {h.potions}   Kills {h.kills}")
+    from_i = 0
+    if g.log.len > 6
+        from_i = g.log.len - 6
+    end
+    each li from from_i..g.log.len
+        rows.add("  " + g.log[li])
+    end
+    rows
+end
+
+rule hero_step(g Game, rng rand.Source, dx Int, dy Int) Game
+    nx = g.hero.x + dx
+    ny = g.hero.y + dy
+    cell = idx(nx, ny)
+    t = g.tiles[cell]
+    if t == WALL
+        g.log.add("Solid rock.")
+        return g
+    end
+
+    ms = g.mobs
+    mi = mob_at(ms, nx, ny)
+    if mi >= 0
+        m = ms[mi]
+        bonus = roll(rng, 3)
+        dmg = g.hero.atk + bonus
+        m.hp = m.hp - dmg
+        if m.hp <= 0
+            dead = ms.remove_at(mi)
+            g.hero.kills += 1
+            g.log.add(f"You hit the {dead.name} for {dmg}. It drops!")
+        else
+            ms[mi] = m
+            g.log.add(f"You hit the {m.name} for {dmg} ({m.hp} left).")
+        end
+        g.mobs = ms
+        return g
+    end
+
+    g.hero.x = nx
+    g.hero.y = ny
+    if t == STAIRS
+        g.log.add(f"You climb down to floor {g.depth + 1}. It smells worse.")
+        return new_level(rng, g.hero, g.depth + 1, g.log)
+    end
+    if t == RELIC
+        g.log.add("The relic is yours. HOOAH!")
+        g.won = true
+        g.over = true
+        return g
+    end
+    if t == FLOOR
+        return g
+    end
+
+    ts = g.tiles
+    ts[cell] = FLOOR
+    g.tiles = ts
+    if t == GOLD
+        found = roll(rng, 10)
+        g.hero.gold += 5 + found
+        g.log.add(f"Gold! +{5 + found}.")
+    end
+    if t == POTION
+        g.hero.potions += 1
+        g.log.add("A potion. Smells like motor pool coffee.")
+    end
+    if t == BLADE
+        g.hero.atk += 2
+        g.log.add("A sharper blade. Atk +2.")
+    end
+    g
+end
+
+rule quaff(g Game) Game
+    if g.hero.potions <= 0
+        g.log.add("No potions left.")
+        return g
+    end
+    g.hero.potions -= 1
+    g.hero.hp += 8
+    if g.hero.hp > g.hero.max_hp
+        g.hero.hp = g.hero.max_hp
+    end
+    g.log.add(f"Glug. HP {g.hero.hp}.")
+    g
+end
+
+>> (Game([1, 1], [Mob("rat", "r", 5, 5, 4, 1)], Hero(1, 0, 20, 20, 3, 0, 0, 0), 1, [Text](), false, false), 1, 0) == false
+rule open_for_mob(g Game, x Int, y Int) Bool
+    if x == g.hero.x and y == g.hero.y
+        return false
+    end
+    if g.tiles[idx(x, y)] == WALL
+        return false
+    end
+    mob_at(g.mobs, x, y) < 0
+end
+
+// Monsters next to you bite; monsters that can smell you (7 steps) close in.
+rule mobs_turn(g Game, rng rand.Source) Game
+    each i from 0..g.mobs.len
+        m = g.mobs[i]
+        ddx = g.hero.x - m.x
+        ddy = g.hero.y - m.y
+        dist = gap(m.x, g.hero.x) + gap(m.y, g.hero.y)
+        if dist == 1
+            extra = roll(rng, 2)
+            hurt = m.atk + extra
+            g.hero.hp -= hurt
+            g.log.add(f"The {m.name} bites you for {hurt}.")
+        else if dist <= 7
+            sx = m.x + sign(ddx)
+            sy = m.y + sign(ddy)
+            moved = false
+            if gap(ddx, 0) >= gap(ddy, 0) and ddx != 0 and open_for_mob(g, sx, m.y)
+                m.x = sx
+                moved = true
+            end
+            if not moved and ddy != 0 and open_for_mob(g, m.x, sy)
+                m.y = sy
+                moved = true
+            end
+            if not moved and ddx != 0 and open_for_mob(g, sx, m.y)
+                m.x = sx
+            end
+            ms = g.mobs
+            ms[i] = m
+            g.mobs = ms
+        end
+    end
+    if g.hero.hp <= 0
+        g.hero.hp = 0
+        g.over = true
+        g.log.add("You fall. The cave keeps your gold.")
+    end
+    g
+end
+
+>> (Hero(0, 0, 5, 20, 3, 12, 0, 4), 3, false) == 202
+>> (Hero(0, 0, 5, 20, 3, 12, 0, 4), 5, true) == 802
+rule score(h Hero, depth Int, won Bool) Int
+    total = h.gold + h.kills * 10 + depth * 50
+    if won
+        total += 500
+    end
+    total
+end
+
+// Clears the terminal and homes the cursor (ESC[2J ESC[H), so the map redraws in place
+// instead of scrolling and a step is visible as the @ moving.
+rule show(out io.Out, g Game, turn Int)
+    out.write_bytes(Bytes([27, 91, 50, 74, 27, 91, 72]).or(Bytes("")))
+    each row from render(g)
+        out.print(row)
+    end
+    out.print(f"Turn {turn}. Keys then Enter: w up, s down, a left, d right, q potion, x quit")
+end
+
+rule main(sys)
+    rng = sys.random
+    seed_note = "random cave"
+    if sys.args.len > 0
+        seed = Int(sys.args[0]).or(1)
+        rng = rand.fake(seed)
+        seed_note = f"seed {seed}"
+    end
+
+    start = Hero(START_X, START_Y, 20, 20, 3, 0, 1, 0)
+    g = new_level(rng, start, 1, [Text]())
+    g.log.add(f"DELVE ({seed_note}). Type keys then Enter: wasd move, q potion, x quit. Reach > then take * on floor 5.")
+    turn = 0
+    show(sys.out, g, turn)
+
+    while not g.over
+        line = sys.read_line().or("x")
+        // Only this turn's messages are shown, so an old fight does not look like a new one.
+        g.log = [Text]()
+        each ch from line.trim.lower.chars
+            if g.over
+                break
+            end
+            floor_before = g.depth
+            acted = true
+            if ch == "w"
+                g = hero_step(g, rng, 0, -1)
+            else if ch == "s"
+                g = hero_step(g, rng, 0, 1)
+            else if ch == "a"
+                g = hero_step(g, rng, -1, 0)
+            else if ch == "d"
+                g = hero_step(g, rng, 1, 0)
+            else if ch == "q"
+                g = quaff(g)
+            else if ch == "x"
+                g.log.add("You climb back out.")
+                g.over = true
+                acted = false
+            else
+                acted = false
+            end
+            if acted
+                turn += 1
+            end
+            if acted and not g.over and g.depth == floor_before
+                g = mobs_turn(g, rng)
+            end
+        end
+        if g.log.is_empty
+            g.log.add("Quiet. Nothing reaches you.")
+        end
+        show(sys.out, g, turn)
+    end
+
+    pts = score(g.hero, g.depth, g.won)
+    sys.out.print("")
+    if g.won
+        sys.out.print(f"VICTORY. Score {pts}.")
+    else
+        sys.out.print(f"Run over on floor {g.depth}. Score {pts}.")
+    end
+end

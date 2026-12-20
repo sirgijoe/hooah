@@ -1789,3 +1789,6 @@ reject	compiler/tests/silent26/mod_paren.hua	`u26_shapes.Circle()` names none of
 reject	compiler/tests/silent26/multi_paren.hua	`Bad()` names none of the 1 value(s) of `Bad`
 pass	compiler/tests/silent26/good_paren_ok.hua	2 examples: 2 passed, 0 failed
 reject	compiler/tests/silent26/map_neg_key.hua	`-1` is in this map twice
+pass	examples/apps/delve.hua	24 examples: 24 passed
+pass	examples/apps/kiln.hua	21 examples: 21 passed
+pass	examples/apps/sitrep.hua	20 examples: 20 passed

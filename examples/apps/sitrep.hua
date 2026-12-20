@@ -1,0 +1,267 @@
+// sitrep.hua - SITREP for any folder.
+// Walks a folder and reports: size by file type, the heaviest files,
+// stale files (untouched for N days), likely duplicates, and a
+// GREEN / AMBER / RED readiness call.
+// Usage: hua run examples/apps/sitrep.hua <folder> [stale_days]
+
+DAY_MS = 86_400_000
+MAX_DEPTH = 8
+TOP_N = 5
+
+data Entry
+    folder Text
+    name Text
+    ext Text
+    size Int
+    modified Int
+end
+
+data Bucket
+    ext Text
+    count Int
+    bytes Int
+end
+
+data Report
+    total_files Int
+    total_bytes Int
+    stale Int
+    dupes Int
+    status Text
+end
+
+>> ("notes.TXT") == "txt"
+>> ("Makefile") == "(none)"
+>> ("a.tar.gz") == "gz"
+rule ext_of(name Text) Text
+    parts = name.split(".")
+    if parts.len < 2
+        return "(none)"
+    end
+    parts.last.or("").lower
+end
+
+>> (512) == "512 B"
+>> (1536) == "1.5 KB"
+>> (5242880) == "5.0 MB"
+rule human(n Int) Text
+    if n < 1024
+        return f"{n} B"
+    end
+    if n < 1048576
+        return (n / 1024).fixed(1) + " KB"
+    end
+    if n < 1073741824
+        return (n / 1048576).fixed(1) + " MB"
+    end
+    (n / 1073741824).fixed(1) + " GB"
+end
+
+>> (50, 100, 20) == "##########"
+>> (0, 100, 20) == ""
+>> (5, 0, 20) == ""
+rule bar(part Int, whole Int, width Int) Text
+    if whole <= 0
+        return ""
+    end
+    n = (part * width) div whole
+    "".pad_start(n, "#")
+end
+
+>> ("ab", 5) == "ab   "
+>> ("abcdef", 3) == "abcdef"
+rule pad_right(s Text, w Int) Text
+    if s.len >= w
+        return s
+    end
+    s + "".pad_start(w - s.len, " ")
+end
+
+>> (".git") == true
+>> ("src") == false
+rule skip_folder(name Text) Bool
+    name in [".git", "node_modules", "build", "bin", "__pycache__", ".venv"]
+end
+
+// Joins with the separator the folder already uses, so Windows paths stay Windows paths.
+>> ("C:\\a", "b.txt") == "C:\\a\\b.txt"
+>> ("a/b", "c") == "a/b/c"
+>> ("a/", "c") == "a/c"
+rule join(dir Text, name Text) Text
+    if dir.ends_with("/") or dir.ends_with("\\")
+        return dir + name
+    end
+    if dir.contains("\\")
+        return dir + "\\" + name
+    end
+    dir + "/" + name
+end
+
+// SHA-256 of the first 64 KB. With an equal size and name, an equal start is a real copy for practical purposes.
+rule fingerprint(files fs.Read, p Text) Text fails Text
+    id = files.open(p).or_err("open")?
+    chunk = files.read_chunk(id, 65536)
+    files.close(id)
+    got = chunk.or_err("read")?
+    Pass(hash.sha256(got.or(Bytes(""))))
+end
+
+// Depth-first walk. Unreadable folders and files are skipped, not fatal.
+rule scan(files fs.Read, dir Text, depth Int, acc [Entry]) [Entry]
+    if depth > MAX_DEPTH
+        return acc
+    end
+    names = files.list(dir).or([Text]()).sorted
+    each n from names
+        p = join(dir, n)
+        ir = files.info(p)
+        when ir
+            Pass(info) =>
+                if info.is_folder
+                    if not skip_folder(n) and not info.is_link
+                        acc = scan(files, p, depth + 1, acc)
+                    end
+                else
+                    acc.add(Entry(dir, n, ext_of(n), info.size, info.modified))
+                end
+            _ => continue
+        end
+    end
+    acc
+end
+
+rule by_type(entries [Entry]) [Bucket]
+    counts = {Text: Int}()
+    sizes = {Text: Int}()
+    each e from entries
+        counts[e.ext] += 1
+        sizes[e.ext] += e.size
+    end
+    out = [Bucket]()
+    each k from counts.keys
+        out.add(Bucket(k, counts[k], sizes[k]))
+    end
+    out.sorted(.bytes, desc)
+end
+
+>> (10, 0, 0) == "GREEN"
+>> (10, 3, 0) == "AMBER"
+>> (10, 6, 0) == "RED"
+>> (0, 0, 0) == "GREEN"
+rule readiness(total Int, stale Int, dupes Int) Text
+    if total == 0
+        return "GREEN"
+    end
+    drag = ((stale + dupes) * 100) div total
+    if drag >= 50
+        return "RED"
+    end
+    if drag >= 20
+        return "AMBER"
+    end
+    "GREEN"
+end
+
+rule sitrep(files fs.Read, out io.Out, dir Text, now Int, stale_days Int) Report
+    entries = scan(files, dir, 0, [Entry]())
+    total = 0
+    each e1 from entries
+        total += e1.size
+    end
+
+    out.print("==================== SITREP ====================")
+    out.print(f"AO:     {dir}")
+    out.print(f"FILES:  {entries.len}    WEIGHT: {human(total)}")
+    out.print("")
+
+    out.print("-- LOAD BY TYPE --")
+    buckets = by_type(entries)
+    shown = 0
+    each b from buckets
+        if shown < 10
+            line = pad_right("." + b.ext, 18) + pad_right(f"{b.count} files", 14)
+            out.print(line + pad_right(human(b.bytes), 10) + bar(b.bytes, total, 24))
+        end
+        shown += 1
+    end
+    out.print("")
+
+    out.print("-- HEAVIEST --")
+    heavy = entries.sorted(.size, desc)
+    each i from 0..heavy.len
+        if i < TOP_N
+            h = heavy[i]
+            out.print(pad_right(human(h.size), 10) + join(h.folder, h.name))
+        end
+    end
+    out.print("")
+
+    limit = now - stale_days * DAY_MS
+    stale = 0
+    oldest = entries.sorted(.modified)
+    out.print(f"-- STALE (untouched {stale_days}+ days) --")
+    each s from oldest
+        if s.modified > 0 and s.modified < limit
+            if stale < TOP_N
+                age = (now - s.modified) div DAY_MS
+                out.print(pad_right(f"{age}d", 10) + join(s.folder, s.name))
+            end
+            stale += 1
+        end
+    end
+    out.print(f"total stale: {stale}")
+    out.print("")
+
+    // Same name and size is only a candidate; the content fingerprint confirms it.
+    seen = {Text: Text}()
+    prints = {Text: Text}()
+    dupes = 0
+    wasted = 0
+    out.print("-- DUPLICATES (same name, size and content start) --")
+    each d from entries
+        if d.size == 0
+            continue
+        end
+        key = f"{d.name}|{d.size}"
+        here = join(d.folder, d.name)
+        if key in seen
+            first = seen[key]
+            if not (first in prints)
+                prints[first] = fingerprint(files, first).or("")
+            end
+            mine = fingerprint(files, here).or("")
+            if mine != "" and mine == prints[first]
+                if dupes < TOP_N
+                    out.print(f"{here}  ==  {first}")
+                end
+                dupes += 1
+                wasted += d.size
+            end
+        else
+            seen[key] = here
+        end
+    end
+    out.print(f"space held by duplicates: {human(wasted)}")
+    out.print(f"total duplicates: {dupes}")
+    out.print("")
+
+    status = readiness(entries.len, stale, dupes)
+    out.print(f"READINESS: {status}")
+    out.print("================================================")
+    Report(entries.len, total, stale, dupes, status)
+end
+
+rule main(sys)
+    dir = "."
+    days = 180
+    if sys.args.len > 0
+        dir = sys.args[0]
+    end
+    if sys.args.len > 1
+        days = Int(sys.args[1]).or(180)
+    end
+    r = sitrep(sys.files, sys.out, dir, sys.clock.now_ms, days)
+    if r.status == "RED"
+        sys.exit(2)
+    end
+end
