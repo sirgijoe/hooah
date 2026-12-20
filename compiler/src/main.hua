@@ -3341,7 +3341,10 @@ rule main(sys) fails Text
         if bundle.errors.len == 0 and pass_no == 1
             all_w = _all_warnings(bundle.modules, entry_name)
             n_warn += all_w.len
-            each uw from _capped_warnings(all_w)
+            if sys.env("HUA_WARN_ALL").or("") != "1"   // group 26: `hua check --strict` prints every warning
+                all_w = _capped_warnings(all_w)
+            end
+            each uw from all_w
                 sys.warn(uw)
             end
         end
@@ -3498,7 +3501,7 @@ rule _all_warnings(mods [ast.LoadedModule], entry_name Text) [Text]
             end
         end
     end
-    found
+    found.unique   // group 26: a warning found once per pattern of a multi-pattern `when` arm prints once
 end
 
 // At most 5 warning lines, then `(+N more warnings)`.

@@ -1,0 +1,5 @@
+// group 26: a negative Int key written twice is a duplicate key, as a positive one is (group 23 F9)
+rule f() Int
+    k = {-1: 1, -1: 2}
+    k.len
+end

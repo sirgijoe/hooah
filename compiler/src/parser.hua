@@ -1199,6 +1199,12 @@ end
 >> parse("rule f(n Int) Int\n    if n > 1\n        return 1\n    else\n        return 2\n    ends\nend\n\n>> f(1) == 1\n").errors == ["line 1: expected `end` for `rule f` before line 9, where the next `>>` example starts; add `end` there"]
 // group 24 (D6, audit F11-F13): a block header, a field, a variant and a constant each end at their line; text after one on the same line is
 // an error (it used to become the first body statement, a second field or a second constant). `msg` gets the text found, in backticks.
+// Group 26: a stray `:` `then` `do` `{` `,` `=` `->` (or a `|` the lexer dropped) gets a plain fix, and the rest of the line is skipped (up to an
+// `end`), so the line gives one error, not a second "unexpected" one.
+>> parse("rule f(x Int) Int\n    if x > 0:\n        return 1\n    end\n    return 0\nend\n").errors == ["line 2: the `if` line ends after its condition; Hooah has no `:` here; remove it"]
+>> parse("data P\n    name Text, age Int\nend\n").errors == ["line 2: one field per line in `data P`, with no commas; put `age` on the next line"]
+>> parse("rule f(x Int) -> Int\n    return x\nend\n").errors.len == 1
+>> parse("rule f(x Int) Int\n    while x > 0 do\n        x -= 1\n    end\n    x\nend\n").errors == ["line 2: the `while` line ends after its condition; Hooah has no `do` here; remove it"]
 rule _line_end(p Parser, msg Text) Parser
     t = _tok(p)
     // an `end` on the header line has its own message (group 22: the `end` closed the block early)
@@ -1209,7 +1215,110 @@ rule _line_end(p Parser, msg Text) Parser
     if tv == ""
         tv = t.kind
     end
-    _err(p, t.line, msg.replace("{found}", f"`{tv}`"))
+    m = msg.replace("{found}", f"`{tv}`")
+    head = msg
+    cut = msg.index_of("; put {found}").or(-1)
+    if cut >= 0
+        head = msg[0..cut]
+    end
+    in_choice = msg.contains("`choice ")
+    is_header = msg.starts_with("the `")
+    // a `|` or `;` the lexer already reported on this line (it makes no token)
+    lex_pipe = false
+    lex_other = false
+    each le from p.prog.errors
+        if le.starts_with(f"line {t.line}:") and le.len > f"line {t.line}:".len and "0123456789".contains(le[f"line {t.line}:".len..f"line {t.line}:".len + 1])
+            if le.contains("`|` is not an operator")
+                lex_pipe = true
+            else
+                lex_other = true
+            end
+        end
+    end
+    nx = _tok_at(p, 1)
+    if lex_pipe and in_choice
+        // `choice C = A | B`, `A | B`: the lexer's "write `or`" is the wrong fix here; this message replaces it
+        kept = [Text]()
+        each le2 from p.prog.errors
+            if not (le2.starts_with(f"line {t.line}:") and le2.contains("`|` is not an operator"))
+                kept.add(le2)
+            end
+        end
+        p.prog.errors = kept
+    end
+    if t.kind == ":" or tv == ":"
+        m = head + "; Hooah has no `:` here; remove it"
+    else if t.kind == "IDENT" and tv in ["then", "do"]
+        m = head + f"; Hooah has no `{tv}` here; remove it"
+    else if tv == "{"
+        m = head + "; Hooah blocks have no `{`: remove `{` and `}` and close the block with `end`"
+    else if tv == "-" and nx.val == ">" and nx.line == t.line and nx.col == t.col + 1
+        m = head + "; Hooah has no `->`: write the return type right after the `)`, as in `rule f(x Int) Int`"
+    else if (tv == "=" or lex_pipe) and in_choice and is_header
+        m = head + "; list the variants on the lines below, one per line, with no `=` or `|`"
+    else if lex_pipe and in_choice
+        m = head + f", with no `|`; put `{tv}` on the next line"
+    else if tv == "=" and is_header
+        m = head + "; Hooah has no `=` here: write the body on the lines below"
+    else if tv == ","
+        if is_header or nx.kind in ["NL", "EOF"]
+            m = head + "; remove the `,`"
+        else
+            m = head + f", with no commas; put `{nx.val}` on the next line"
+        end
+    end
+    if tv == "{" and not lex_other
+        // `{ ... }` (no line breaks inside, the lexer keeps them in the bracket): its `}` closes the block as `end` would, so a missing
+        // `end` is not a second error
+        depth = 0
+        j = p.pos
+        while j < p.tokens.len
+            tj = p.tokens[j]
+            if tj.kind == "{"
+                depth += 1
+            else if tj.kind == "}"
+                depth -= 1
+                if depth == 0
+                    break
+                end
+            end
+            j += 1
+        end
+        if j + 1 < p.tokens.len and p.tokens[j].kind == "}" and p.tokens[j + 1].kind in ["NL", "EOF"]
+            q = _err(p, t.line, m)
+            q.tokens[j] = lexer.Token("KW", "end", q.tokens[j].line, q.tokens[j].col)
+            q.pos = j
+            return q
+        end
+    end
+    if lex_other or (lex_pipe and not in_choice)
+        // the lexer's error on this line already names the problem; this one would only echo it
+        return _skip_rest(p)
+    end
+    if m == msg.replace("{found}", f"`{tv}`")
+        // any other token (a body statement on the header line) keeps the group 24 behaviour: it is parsed as the next item
+        return _err(p, t.line, m)
+    end
+    _skip_rest(_err(p, t.line, m))
+end
+
+// group 26: the lexer reported an error on this line (its errors read `line L:C: ...`; the parser's `line L: ...`)
+rule _lex_err_on(p Parser, line Int) Bool
+    pre = f"line {line}:"
+    each le from p.prog.errors
+        if le.starts_with(pre) and le.len > pre.len and "0123456789".contains(le[pre.len..pre.len + 1])
+            return true
+        end
+    end
+    false
+end
+
+// The rest of a line after an error, up to its line break or an `end` on it (the `end` still closes its block).
+rule _skip_rest(p Parser) Parser
+    while _tok(p).kind != "NL" and _tok(p).kind != "EOF" and not (_tok(p).kind == "KW" and _tok(p).val == "end")
+        p = _bump(p)
+    end
+    p
 end
 
 // A statement in a `when` arm ends at its line, as in any block (audit F12). A statement that already ate its line break (`return` alone) is done.
@@ -1252,7 +1361,10 @@ rule _parse_block(p Parser, stop_words [Text]) BlockParse
             nt = _tok(p)
             pt = _tok_at(p, -1)
             if nt.kind != "NL" and nt.kind != "EOF" and pt.kind != "NL"
-                p = _err(p, nt.line, "one statement per line; put the next statement on a new line")
+                // group 26: not when the lexer already reported this line (`y = 1; z = 2`, `x = a | b`: the `;` or `|` made no token)
+                if not _lex_err_on(p, nt.line)
+                    p = _err(p, nt.line, "one statement per line; put the next statement on a new line")
+                end
                 if not (nt.kind == "KW" and nt.val in stop_words)
                     p = _skip_line(p)
                 end
@@ -1398,7 +1510,7 @@ rule _parse_stmt(p Parser) StmtParse
         if not hd.ok
             return StmtParse(hd.p, -1, false)
         end
-        p = hd.p
+        p = _line_end(hd.p, "the `when` line ends after the value it matches; put {found} and the arms on the next lines")   // group 26: as for `if` (group 24)
         arms = [ast.ArmNode]()
         while true
             p = _skip_nl(p)
@@ -1680,14 +1792,21 @@ rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int], is_native B
             break
         end
     end
+    hdr_bad = false
     if _tok(p).kind == ")"
         p = _bump(p)
     else
         p = _err(p, t.line, "expected `)` after parameters")
+        // group 26: the `(` never closed, so the lexer kept the next lines inside it (no line breaks): skip the rest of the header's own
+        // line and do not also report the body's first word as text after the header
+        while _tok(p).kind != "NL" and _tok(p).kind != "EOF" and _tok(p).line == t.line
+            p = _bump(p)
+        end
+        hdr_bad = true
     end
     ret_ty = "Nothing"
     err_ty = ""
-    if _tok(p).kind != "NL" and _tok(p).kind != "EOF" and not (_tok(p).kind == "KW" and _tok(p).val == "fails")
+    if not hdr_bad and _tok(p).kind != "NL" and _tok(p).kind != "EOF" and not (_tok(p).kind == "KW" and _tok(p).val == "fails")
         tp = _read_type_str(p)
         p = tp.p
         if tp.stmts.len > 0
@@ -1704,7 +1823,7 @@ rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int], is_native B
             p = _err(p, t.line, "expected error type after `fails`")
         end
     end
-    if not is_native
+    if not is_native and not hdr_bad
         p = _line_end(p, "the `rule " + name + "` line ends after its header; put {found} and the rest of the body on the next line")
     end
     if is_native

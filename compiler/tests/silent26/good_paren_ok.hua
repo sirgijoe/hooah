@@ -1,0 +1,15 @@
+// group 26 (coverage of group 24 F24): `V()` for a variant with no values stays legal, also in a multi-pattern arm
+choice R
+    Good
+    Fine
+    Bad(why Text)
+end
+
+>> f(Fine) == 1
+>> f(Bad("x")) == 0
+rule f(r R) Int
+    when r
+        Good(), Fine() => return 1
+        Bad(_) => return 0
+    end
+end

@@ -1,0 +1,4 @@
+// group 26: `->` before the return type gives one error that shows the Hooah form
+rule f(x Int) -> Int
+    return x
+end

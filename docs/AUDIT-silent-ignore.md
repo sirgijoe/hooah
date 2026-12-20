@@ -309,3 +309,25 @@ Messages of groups 22-24 are unchanged; the skip note is appended to the root er
 changes). Not changed: `hua fm --brief` and FM.md (byte-identical). `LexResult` and `ProgramAst` gained `warnings` / `lex_warnings`.
 Seen, not changed: `rule g(n Int Int` gives "expected `)` after parameters" and then "the `rule g` line ends after its header" on the next
 (body) line, a misleading second message from group 24's header check.
+
+## Group 26 (2026-12-19, built on the group 25 tree: HEAD f6992fe + 39c76a2 + uncommitted group 25)
+
+Corpus: every `.hua` under compiler/src, compiler/tests, examples, plugins and tools in the scratch tree (1,732 files, silent26 left out),
+checked with the group 25 and the group 26 compiler and diffed (RAN): no exit code changes, one output change (below). Tests:
+`compiler/tests/silent26/run.sh` (every fix fixture fails on group 25, all pass on group 26, RAN) and `run.ps1` (UNTESTED-WIN, runs hua as
+`cmd /c "hua.cmd ... 2>&1"`); 25 fixtures appended to MANIFEST.txt. New seed reproduces itself; `hua fm --brief` and FM.md byte-identical.
+
+| item | result | kind | corpus |
+|---|---|---|---|
+| Stray `:` `then` `do` `{` `,` `=` `->` after a header, field, variant or constant line (and `|` / `;`, which the lexer drops) | FIXED (parser `_line_end`): one plain error and the rest of the line skipped (up to an `end` on it): "Hooah has no `:` here; remove it", "Hooah has no `do` here; remove it", "Hooah blocks have no `{`: remove `{` and `}` and close the block with `end`" (a `{ .. }` body's `}` then closes the block, so no second "expected `end`"), "Hooah has no `->`: write the return type right after the `)`", "one field per line in `data P`, with no commas; put `age` on the next line" (a trailing comma: "remove the `,`"), `choice C = A \| B`: "list the variants on the lines below, one per line, with no `=` or `\|`" (it replaces the lexer's "write `or`"), `A \| B`: "one variant per line in `choice C`, with no `\|`". Any other token after a header (a body statement) keeps its group 24 message and parsing. When the lexer already reported the line (`y = 1; z = 2`, `x = a \| b`, `# note`), the parser adds no echo ("one statement per line" is dropped). Lexer: `;` says "Hooah has no `;`: a statement ends at the end of its line; remove it" | error | 1 file changes: miscompile-tests/hint_hash_comment.hua loses its echo line (2 -> 1 errors, the `#` error stays) |
+| A warning inside a multi-pattern `when` arm printed once per pattern | FIXED: `_all_warnings` returns `found.unique` (prints and counts once) | warning | 0 files |
+| `when n 1 => "a"` on one line was accepted | FIXED: "the `when` line ends after the value it matches; put `1` and the arms on the next lines" | error | 0 files flagged |
+| `total = 0 // reset`, `i = i + 1 // next` gave "this drops the number after it" | FIXED: one word after `//` that follows an operator is decided at the end of the file: still the old error when the word is a name the file's code uses (`return total // count`; kept because MANIFEST line `slash_slash_name.hua` is append-only and expects the error), else the group 25 one-word rule (warning for one lowercase letter or a word with `_`, else nothing) | error -> none/warning | 0 files |
+| `hua check --strict` printed 5 warnings | FIXED: hua.sh and hua.ps1 set `HUA_WARN_ALL=1` for `check --strict`; the compiler then skips the cap. Plain `check` keeps 5 + `(+N more warnings)` | launcher + main | 0 files (no file runs with --strict) |
+| Fixtures: unused `use .. as` alias, unused plugin `use` (plugin has `>>` examples), `Hold()`, `Pass()`, `mod.V()`, `V()` in a multi-pattern arm, `Good()` legal | ADDED (no change needed). `unused_uses`' `tests.len > 0` branch does not check `origin == ""`, but plugin modules are loaded with their tests removed, so a plugin `use` still warns (no false negative) | fixtures | - |
+| `{-1: 1, -1: 2}` was accepted | FIXED: `_lit_key` reads `-<Int>` (and `-0` as `0`): "`-1` is in this map twice" | error | 0 files |
+| `rule g(n Int Int` gave a second, misleading "the `rule g` line ends after its header" on the body line | FIXED: after "expected `)` after parameters" the rest of the header line is skipped and the header-end check is not run (the open `(` keeps the next lines in one lexer line) | parser | 0 files |
+
+Seen, not changed: the manifest `probe` class ignores column 3 (both runners), so `probe compiler/tests/silent22/print_ok.hua checked cleanly`
+asserts only exit 0 (the only one of 124 probe lines with a column 3). Proposed for Joseph: a probe's column 3 must appear in the `check`
+output, as `pass` does.

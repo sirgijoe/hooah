@@ -1,0 +1,8 @@
+// group 26: an unused `use` of a plugin whose module has `>>` examples still warns (a plugin's examples are not run by
+// `hua test` on this file). Needs HUA_PLUGIN_ROOT=compiler/tests/plugins/shipped_ok/shipped (run.sh sets it): support in MANIFEST.txt.
+use demo
+
+>> f(1) == 2
+rule f(n Int) Int
+    n + 1
+end

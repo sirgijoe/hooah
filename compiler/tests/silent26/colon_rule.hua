@@ -1,0 +1,4 @@
+// group 26: a `:` after a rule header gives one plain error
+rule f(x Int) Int:
+    return x
+end

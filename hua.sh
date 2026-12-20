@@ -221,7 +221,8 @@ if [ "$CMD" = "run" ] || [ "$CMD" = "test" ]; then   # the "compiled ..." line i
   if [ "$VERBOSE" != 0 ] && [ -n "$VERBOSE" ]; then "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" $SPLIT >&2 || exit $?
   else "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" $SPLIT >/dev/null || exit $?; fi
 else
-  if [ "$CMD" = "check" ]; then HUA_WARN_COUNT=1 "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" >/dev/null || exit $?   # check prints only its OK line (the compiler writes the warning count to <gen.c>.warnings)
+  _wall=0; [ $_strict -eq 1 ] && _wall=1   # group 26: --strict prints every warning (plain check keeps the cap of 5)
+  if [ "$CMD" = "check" ]; then HUA_WARN_ALL=$_wall HUA_WARN_COUNT=1 "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" >/dev/null || exit $?   # check prints only its OK line (the compiler writes the warning count to <gen.c>.warnings)
   else "$HUA" "$MODE" "$ENTRY" "$WORK/$STEM.gen.c" || exit $?; fi
 fi
 if [ "$CMD" = "check" ]; then   # group 24 (D4): "cleanly" only when no warning was printed; --strict makes a warning exit 1

@@ -7480,6 +7480,18 @@ rule _lit_key(prog ast.ProgramAst, id Int) Text
     when prog.exprs[id].kind
         ast.EStr(sv) => return "\"" + sv + "\""
         ast.EInt(v) => return v.replace("_", "")
+        ast.EUnary(op, rhs) =>
+            // group 26: a negative Int key (`{-1: 1, -1: 2}`) is a literal key too
+            if op == "-"
+                when prog.exprs[rhs].kind
+                    ast.EInt(v) =>
+                        if v.replace("_", "") == "0"
+                            return "0"
+                        end
+                        return "-" + v.replace("_", "")
+                    _ => _ = 0
+                end
+            end
         _ => return ""
     end
     ""

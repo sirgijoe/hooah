@@ -1,0 +1,3 @@
+// group 26: `choice C = A | B` gives one error that names `=` and `|` (not "write `or`" plus a second parser error)
+choice C = A | B
+end

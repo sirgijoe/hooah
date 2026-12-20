@@ -1,0 +1,10 @@
+// group 26: a warning inside a multi-pattern `when` arm prints once (it printed once per pattern) and counts once
+>> f(1) == 1
+rule f(n Int) Int
+    when n
+        1, 2, 3 =>
+            n + 1
+            return 1
+        _ => return 0
+    end
+end

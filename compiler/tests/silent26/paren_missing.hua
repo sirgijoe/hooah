@@ -1,0 +1,4 @@
+// group 26: a rule header with no `)` gives one error, not a second one on the first body line
+rule g(n Int Int
+    return n
+end

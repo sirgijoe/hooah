@@ -285,6 +285,8 @@ end
 >> lex("rule f(p Text) Text\n    p + \"a\" // \"/x\"\nend\n").warnings.len == 1
 >> lex("rule f() Int\n    5 // done\nend\n").warnings.len == 0
 >> lex("rule f() Int\n    5 // the amount\nend\n").warnings.len == 0
+>> lex("rule f(i Int) Int\n    i = i + 1 // next\n    total = 0 // reset\n    i + total\nend\n").errors.len == 0
+>> lex("rule f(total Int, count Int) Int\n    return total // count\nend\n").errors.len == 1
 rule lex(src Text) LexResult
     tokens = [Token]()
     errors = [Text]()
@@ -348,7 +350,8 @@ rule lex(src Text) LexResult
                         break
                     end
                 end
-                // `total // count`: one bare name after an operator reads as Python division too
+                // `total // count`: one bare name after an operator reads as Python division too. Group 26: decided at the end of the file:
+                // an error when the word is a name the file's code uses, else the group 25 rule for one word (`total = 0 // reset` is legal)
                 if not only_num and tokens.len >= 2 and tokens[tokens.len - 2].line == line and (tokens[tokens.len - 2].kind == "OP" or (tokens[tokens.len - 2].kind == "KW" and tokens[tokens.len - 2].val == "return"))
                     word = ""
                     each wi from c_start..idx
@@ -356,7 +359,11 @@ rule lex(src Text) LexResult
                     end
                     word = word.trim
                     if word.len > 0 and word[0..1] in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "_"] and not word.contains(" ") and not word.contains(".")
-                        only_num = true
+                        // group 26: decided at the end of the file (an error only when the word is a name of the file)
+                        f2_err = true
+                        f2_line.add(line)
+                        f2_txt.add(word)
+                        f2_kind.add("word_div")
                     end
                 end
                 if only_num
@@ -636,6 +643,8 @@ rule lex(src Text) LexResult
             errors.add(f"line {line}:{col}: `&` is not an operator in Hooah; write `and`")
         else if c == "|"
             errors.add(f"line {line}:{col}: `|` is not an operator in Hooah; write `or`")
+        else if c == ";"
+            errors.add(f"line {line}:{col}: Hooah has no `;`: a statement ends at the end of its line; remove it (a second statement goes on its own line)")
         else if c == "!"
             errors.add(f"line {line}:{col}: `!` alone is not an operator in Hooah; write `not x` (`!=` is fine)")
         else if c.len == 1 and not (" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~".contains(c))
@@ -681,7 +690,16 @@ rule lex(src Text) LexResult
         end
         each fi from 0..f2_line.len
             f2_w = f2_txt[fi]
-            if f2_kind[fi] == "name"
+            if f2_kind[fi] == "word_div"
+                if f2_w in f2_names
+                    errors.add(f"line {f2_line[fi]}: `//` starts a comment, so this drops the number after it; for integer division write `div` (`n div 2`)")
+                    continue
+                end
+                if _f2_shape(" " + f2_w) != "name"
+                    continue
+                end
+            end
+            if f2_kind[fi] == "name" or f2_kind[fi] == "word_div"
                 // one bare word warns only when it reads as a name: one lowercase letter, a `_` in it, or a name the file's code uses
                 bare = f2_w.replace("(", "").replace(")", "").trim
                 if not ((bare.len == 1 and "abcdefghijklmnopqrstuvwxyz".contains(bare)) or (bare.contains("_") and bare.trim("_") != "") or bare in f2_names)

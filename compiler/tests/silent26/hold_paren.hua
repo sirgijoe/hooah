@@ -1,0 +1,7 @@
+// group 26 (coverage of group 24 F24): `Hold()` names none of the value it holds
+rule f(x Int?) Int
+    when x
+        Hold() => return 1
+        Absent => return 0
+    end
+end

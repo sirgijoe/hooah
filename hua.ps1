@@ -262,7 +262,7 @@ try {
         if ($LASTEXITCODE -ne 0) { if ($StageInfo) { Write-Host $StageInfo }; $code = $LASTEXITCODE; break }
     } else {
         if ($Command -eq "run" -or $Command -eq "test" -or $Command -eq "check") {   # the "compiled ..." line is build chatter: gone unless -v, then on stderr
-            if ($Verbose -and $Command -ne "check") { & $HuaExe $Mode $EntryAbs $GenC | ForEach-Object { [Console]::Error.WriteLine($_) } } else { if ($Command -eq "check") { $env:HUA_WARN_COUNT = "1" }; & $HuaExe $Mode $EntryAbs $GenC | Out-Null; Remove-Item Env:HUA_WARN_COUNT -ErrorAction SilentlyContinue }
+            if ($Verbose -and $Command -ne "check") { & $HuaExe $Mode $EntryAbs $GenC | ForEach-Object { [Console]::Error.WriteLine($_) } } else { if ($Command -eq "check") { $env:HUA_WARN_COUNT = "1"; if ($CheckStrict) { $env:HUA_WARN_ALL = "1" } }; & $HuaExe $Mode $EntryAbs $GenC | Out-Null; Remove-Item Env:HUA_WARN_COUNT -ErrorAction SilentlyContinue; Remove-Item Env:HUA_WARN_ALL -ErrorAction SilentlyContinue }   # group 26: --strict prints every warning (UNTESTED-WIN)
         } else {
             & $HuaExe $Mode $EntryAbs $GenC
         }

@@ -1764,3 +1764,28 @@ reject	compiler/tests/silent25/cascade_header.hua	(skipped 5 lines of the body, 
 reject	compiler/tests/silent25/cascade_stray.hua	unexpected top-level `rules` (skipped 4 lines of the body, up to the `end` on line 7)
 reject	compiler/tests/silent25/cascade_fold.hua	unexpected top-level `print` (and the next 2 lines, to line 9)
 reject	compiler/tests/silent25/cascade_two_roots.hua	line 7: unexpected top-level `rules` (skipped 1 line of the body
+reject	compiler/tests/silent26/colon_if.hua	the `if` line ends after its condition; Hooah has no `:` here; remove it
+reject	compiler/tests/silent26/colon_rule.hua	the `rule f` line ends after its header; Hooah has no `:` here; remove it
+reject	compiler/tests/silent26/data_commas.hua	one field per line in `data P`, with no commas; put `age` on the next line
+reject	compiler/tests/silent26/choice_pipe_head.hua	list the variants on the lines below, one per line, with no `=` or `|`
+reject	compiler/tests/silent26/choice_pipe_body.hua	one variant per line in `choice C`, with no `|`; put `B` on the next line
+reject	compiler/tests/silent26/arrow_rule.hua	Hooah has no `->`: write the return type right after the `)`
+reject	compiler/tests/silent26/brace_rule.hua	Hooah blocks have no `{`: remove `{` and `}` and close the block with `end`
+reject	compiler/tests/silent26/do_while.hua	the `while` line ends after its condition; Hooah has no `do` here; remove it
+reject	compiler/tests/silent26/semicolon.hua	Hooah has no `;`: a statement ends at the end of its line
+reject	compiler/tests/silent26/when_head.hua	the `when` line ends after the value it matches; put `1` and the arms on the next lines
+reject	compiler/tests/silent26/paren_missing.hua	line 2: expected `)` after parameters
+pass	compiler/tests/silent26/slash_word_ok.hua	1 examples: 1 passed, 0 failed
+pass	compiler/tests/silent26/slash_word_warn.hua	warning: `//` starts a comment here, so `step_size` is ignored
+pass	compiler/tests/silent26/warn_dedup.hua	warning: `n + 1` is computed and discarded here
+pass	compiler/tests/silent26/strict_all.hua	(+2 more warnings)
+probe	compiler/tests/silent26/u26_helper.hua
+pass	compiler/tests/silent26/unused_alias.hua	warning: `use u26_helper as hh` is not used
+support	compiler/tests/silent26/unused_plugin.hua
+reject	compiler/tests/silent26/hold_paren.hua	`Hold()` names none of the 1 value(s) of `Hold`
+reject	compiler/tests/silent26/pass_paren.hua	`Pass()` names none of the 1 value(s) of `Pass`
+probe	compiler/tests/silent26/u26_shapes.hua
+reject	compiler/tests/silent26/mod_paren.hua	`u26_shapes.Circle()` names none of the 1 value(s) of `u26_shapes.Circle`
+reject	compiler/tests/silent26/multi_paren.hua	`Bad()` names none of the 1 value(s) of `Bad`
+pass	compiler/tests/silent26/good_paren_ok.hua	2 examples: 2 passed, 0 failed
+reject	compiler/tests/silent26/map_neg_key.hua	`-1` is in this map twice

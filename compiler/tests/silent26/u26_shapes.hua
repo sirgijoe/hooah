@@ -1,0 +1,5 @@
+// group 26: a module with a choice, used by mod_paren.hua
+choice Shape
+    Dot
+    Circle(r Int)
+end

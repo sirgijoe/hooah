@@ -1,0 +1,13 @@
+// group 26 (coverage of group 24 F24): `V()` in a multi-pattern arm
+choice R
+    Good
+    Fine
+    Bad(why Text)
+end
+
+rule f(r R) Int
+    when r
+        Good, Bad() => return 1
+        Fine => return 0
+    end
+end

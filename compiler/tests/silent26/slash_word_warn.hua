@@ -1,0 +1,6 @@
+// group 26: one word with a `_` after `//` reads as a dropped operand: a warning (group 25 rule), not an error
+>> f(1) == 2
+rule f(n Int) Int
+    x = n + 1 // step_size
+    x
+end

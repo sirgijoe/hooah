@@ -1,0 +1,7 @@
+// group 26: an unused `use ... as` of a user module with no examples is named with its alias
+use u26_helper as hh
+
+>> f(1) == 2
+rule f(n Int) Int
+    n + 1
+end

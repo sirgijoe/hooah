@@ -1,0 +1,4 @@
+// group 26: `A | B` in a choice body gives one error: one variant per line
+choice C
+    A | B
+end

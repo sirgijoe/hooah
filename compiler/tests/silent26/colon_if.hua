@@ -1,0 +1,7 @@
+// group 26: a `:` after a block header (Python habit) gives one plain error, not a second "unexpected `:`"
+rule f(x Int) Int
+    if x > 0:
+        return 1
+    end
+    return 0
+end

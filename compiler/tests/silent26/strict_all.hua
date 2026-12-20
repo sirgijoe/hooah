@@ -1,0 +1,12 @@
+// group 26: seven warnings; plain `check` shows 5 and "(+2 more warnings)", `check --strict` shows all 7
+>> f() == 0
+rule f() Int
+    a = 1
+    b = 2
+    c = 3
+    d = 4
+    e = 5
+    g = 6
+    h = 7
+    0
+end

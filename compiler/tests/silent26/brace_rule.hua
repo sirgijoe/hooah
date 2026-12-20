@@ -1,0 +1,4 @@
+// group 26: a `{ ... }` body gives one error; the `}` closes the rule, so no second "expected `end`"
+rule f(x Int) Int {
+    return x
+}

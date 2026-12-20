@@ -1,0 +1,6 @@
+// group 26: an arm on the `when` line is an error, as text after an `if` header is (group 24)
+rule f(n Int) Text
+    when n 1 => "a"
+        _ => "b"
+    end
+end

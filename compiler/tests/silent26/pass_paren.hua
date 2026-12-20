@@ -1,0 +1,14 @@
+// group 26 (coverage of group 24 F24): `Pass()` names none of the value it holds
+rule g(n Int) Int fails Text
+    if n > 0
+        return Pass(n)
+    end
+    Fail("neg")
+end
+
+rule f(n Int) Int
+    when g(n)
+        Pass() => return 1
+        Fail(_) => return 0
+    end
+end

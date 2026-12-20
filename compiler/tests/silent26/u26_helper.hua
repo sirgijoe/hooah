@@ -1,0 +1,4 @@
+// group 26: a user module with no `>>` examples, used by unused_alias.hua
+rule twice(n Int) Int
+    n * 2
+end

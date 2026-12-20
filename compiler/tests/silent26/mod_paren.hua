@@ -1,0 +1,9 @@
+// group 26 (coverage of group 24 F24): `mod.V()` for a variant that holds a value
+use u26_shapes
+
+rule f(s u26_shapes.Shape) Int
+    when s
+        u26_shapes.Circle() => return 1
+        u26_shapes.Dot => return 0
+    end
+end

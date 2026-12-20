@@ -1,0 +1,5 @@
+// group 26: `;` between two statements gives one error (the lexer's), not a second "one statement per line"
+rule f(x Int) Int
+    y = 1; z = 2
+    return x + y + z
+end

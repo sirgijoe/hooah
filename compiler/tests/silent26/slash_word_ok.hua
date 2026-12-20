@@ -1,0 +1,7 @@
+// group 26: one plain word after `//` that is no name of this file is a comment, not the old "drops the number" error
+>> f(1) == 2
+rule f(i Int) Int
+    total = 0 // reset
+    i = i + 1 // next
+    i + total
+end

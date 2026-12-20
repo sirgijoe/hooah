@@ -1,0 +1,4 @@
+// group 26: fields written on one line with commas give one error (no second "expected field name ... found `,`")
+data P
+    name Text, age Int
+end
