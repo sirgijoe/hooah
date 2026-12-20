@@ -79,7 +79,7 @@ Every limit here is either a choice (it keeps programs easy to check and hard to
 - **No user-defined threads or async.** Races, locks and deadlocks are a common source of subtle bugs in AI-written code. Today you get `net.wait` multiplexing, streaming `proc` and `http`, and single-threaded UI loops.
 - **No user-defined generics or traits.** This keeps the type checker small and its errors short. Generics exist only on the built-in types (`[T]`, `{K: V}`, `{T}`, `T?`, `T fails E`, `json.parse<T>`, `csv.recs<T>`).
 - **No browser or WebAssembly target.** It needs a new code generator and runtime, not a change to the language.
-- **No debugger, profiler or language server.** They would be tools built on top of the compiler; editors have syntax highlighting, and agents use `outline`, `context`, `impact` and `patch`.
+- **No debugger, profiler or language server in the shipped `hua` command.** A separate Python front end used during development has experimental `debug`, `profile` and `lsp` commands, but it is not part of this repository; here, editors have syntax highlighting, and agents use `outline`, `context`, `impact` and `patch`.
 - **Looping backwards over long text with invalid UTF-8 in it is slow.** Backward steps are exact only for valid text.
 - **Windows builds need a second bootstrap pass after a code generator change.**
 

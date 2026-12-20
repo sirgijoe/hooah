@@ -6,11 +6,11 @@
 # Each invocation works in its own temporary directory (removed on exit), so concurrent runs never share files.
 ROOT=$(cd "$(dirname "$0")" && pwd)
 HUA="$ROOT/bin/hua"; RT="$ROOT/compiler/runtime"; HUA_TOOLS="$ROOT/tools"
-USAGE="usage: $0 <check|build|test|run> file.hua [-v] [-o out] [check: --strict] [--allow-slow (test --fuzz, patch)] [patch: --strict --no-fuzz --line old new] [-- args]   or   $0 test <folder> [--recursive]   or   $0 status <folder>   or   $0 new <name> [folder]   or   $0 patch file.hua --delete <rule>   or   $0 pin|trust <plugin folder>   or   $0 toolchain [status|path]   or   $0 outline|context|slice|impact|deps|search|rename|fm|fmt ...   or   $0 help (every command with its flags)"
+USAGE="usage: $0 <check|build|test|run> file.hua [-v] [-o out] [check: --strict] [--allow-slow (test --fuzz, patch)] [patch: --strict --no-fuzz --line old new --verbose] [-- args]   or   $0 test <folder> [--recursive]   or   $0 status <folder>   or   $0 new <name> [folder]   or   $0 patch file.hua --delete <rule>   or   $0 pin|trust <plugin folder>   or   $0 toolchain [status|path]   or   $0 outline|context|slice|impact|deps|search|rename|fm|fmt ...   or   $0 help (every command with its flags)"
 [ $# -ge 1 ] || { echo "$USAGE" >&2; exit 2; }
 # --timings (check and test, any position before any `--`): one last line `timings: parse N check N codegen N [cc N run N] ms` (F1)
 # --allow-slow (any position, before any `--`): fuzz step-limit hits from slow recursion (naive fib) become WARN, loops still FAIL (HUA_FUZZ_ALLOW_SLOW=1)
-# -v / --verbose (every command but patch; any position before the program's own arguments and before any `--`, so before or after the file name, -o or --fuzz): same as HUA_VERBOSE=1
+# -v / --verbose (every command but patch, whose own `--verbose` is read below; any position before the program's own arguments and before any `--`, so before or after the file name, -o or --fuzz): same as HUA_VERBOSE=1
 # -o / -OutExe (any letter case) take the next word as the output name; only `build` has them (group 20)
 hua_outflag() { case "$1" in -o|-O|-[Oo][Uu][Tt][Ee][Xx][Ee]) return 0 ;; esac; return 1; }
 _n=$#; _i=0; _dd=0; _c1=$1; _ent=0; _skip=0; _stop=0; _slow=0; _strict=0
@@ -52,7 +52,24 @@ case "$CMD" in
   check|build|test|run|pin|trust|patch) ;;
   *) [ -x "$HUA" ] && exec "$HUA" "$@"; echo "hua.sh: unknown command '$CMD'" >&2; echo "$USAGE" >&2; exit 2 ;;   # bin/hua says `did you mean` (1.9)
 esac
-if [ "$CMD" = "patch" ]; then HUA_TEST_VERBOSE=1; export HUA_TEST_VERBOSE; fi   # patch output keeps its PASS lines
+# patch output is compact by default: no PASS line per example; the counts, fuzz, diff and warning lines and the result line stay, and a
+# rejected patch starts with `PATCH REJECTED` and shows the `>>` line of each failing example under its FAIL line. `--verbose` (patch only; taken
+# out here, never as the value of --line, --body-file, --entry, --root, --batch or --delete) gives the full old output, a PASS line per example.
+_pverb=0
+if [ "$CMD" = "patch" ]; then
+  _pv=0; _pn=$#; _pi=0
+  while [ "$_pi" -lt "$_pn" ]; do
+    _a=$1; shift; _pi=$((_pi + 1))
+    if [ "$_pv" -gt 0 ]; then _pv=$((_pv - 1)); set -- "$@" "$_a"; continue; fi
+    case "$_a" in
+      --verbose) _pverb=1; continue ;;
+      --line) _pv=2 ;;
+      --body-file|--entry|--root|--batch|--delete) _pv=1 ;;
+    esac
+    set -- "$@" "$_a"
+  done
+  if [ $_pverb -eq 1 ]; then HUA_TEST_VERBOSE=1; export HUA_TEST_VERBOSE; else unset HUA_TEST_VERBOSE; fi
+fi
 [ $# -ge 2 ] || { echo "$USAGE" >&2; exit 2; }
 [ -x "$HUA" ] || { echo "Missing bin/hua. Run ./bootstrap.sh first." >&2; exit 1; }
 # group 20 (F4-F6): check, build, test, pin and trust take one file (test: or one folder) and only their own flags, in any order; any other
@@ -242,7 +259,7 @@ EXTRA=""; [ "$(uname)" = "Darwin" ] && EXTRA="-Wl,-stack_size,0x10000000"
 # it is built in this run's work directory and moved into place, so concurrent runs never write the same file.
 OPT="-O2"; { [ "$CMD" = "test" ] || [ "$CMD" = "patch" ]; } && OPT="-O0"
 CFLAGS="-std=gnu11 $OPT -ffp-contract=off -w"
-KEY=$(cat "$RT/hua_rt.c" "$RT/hua_rt.h" "$RT/hua_plugin.h" "$RT/hua_font_data.h" "$RT/stb_truetype.h" 2>/dev/null | cksum | tr ' ' '_')
+KEY=$(cat "$RT/hua_rt.c" "$RT/hua_rt.h" "$RT/hua_plugin.h" "$RT/hua_font_data.h" "$RT/stb_truetype.h" "$RT/hua_case_table.h" "$RT/hua_observe.h" 2>/dev/null | cksum | tr ' ' '_')
 KEY="$KEY-$(printf '%s %s' "$HUA_CC_ID" "$CFLAGS" | cksum | tr ' ' '_')"
 RTO="$ROOT/build/rt/$KEY/hua_rt.o"
 if [ ! -f "$RTO" ]; then
@@ -341,6 +358,40 @@ if [ "$CMD" = "build" ]; then
 fi
 # Portable timeout runner (exit 124 on timeout; exact child exit code otherwise): GNU timeout -> Homebrew gtimeout -> pure POSIX watcher.
 # 0 (or 0.0) means no limit; fractional values round up to whole seconds in the watcher tier; child stdin is </dev/null (tests do not read interactive input).
+# compact patch output (see _pverb): prints the test run's output $1 with the `>>` line of each failing example under its FAIL line,
+# as `  file:line: >> call` (a short `>> (args) == v` gets the rule's name in front); the patched file's line is read from the staged copy
+hua_patch_calls() {
+  _map="$WORK/patch.map"; : > "$_map"; _tb=$(printf '\t')
+  if [ -f "$STAGE_MANIFEST" ]; then
+    while IFS=$_tb read -r sp dp; do [ -n "$sp" ] && [ -n "$dp" ] && printf '%s\t%s\n' "$dp" "$sp" >> "$_map"; done < "$STAGE_MANIFEST"
+  fi
+  [ -f "$STAGE_HUA" ] && printf '%s\t%s\n' "$ENTRY" "$STAGE_HUA" >> "$_map"
+  awk -v edir="$(dirname "${ENTRY:-.}")" '
+    function bn(p) { sub(/.*\//, "", p); return p }
+    function readable(p,   t, r) { r = (getline t < p); if (r >= 0) close(p); return r >= 0 }
+    FNR == NR { split($0, kv, "\t"); m[kv[1]] = kv[2]; b = bn(kv[1]); mb[b] = (b in mb) ? "" : kv[2]; next }
+    {
+      print
+      if ($0 !~ /^FAIL /) next
+      s = substr($0, 6); i = index(s, ": "); if (i == 0) next
+      f = substr(s, 1, i - 1); n = split(substr(s, i + 2), w, " ")
+      if (n < 3 || w[2] != "line") next
+      ln = w[3]; sub(/:$/, "", ln); if (ln !~ /^[0-9]+$/) next
+      p = ""
+      if (f in m) p = m[f]
+      else if ((bn(f) in mb) && mb[bn(f)] != "") p = mb[bn(f)]
+      else if (readable(f)) p = f
+      else if (readable(edir "/" f)) p = edir "/" f
+      if (p == "") next
+      k = 0; ex = ""
+      while ((getline t < p) > 0) { k++; if (k == ln + 0) { ex = t; break } }
+      close(p)
+      sub(/^[ \t]+/, "", ex); if (substr(ex, 1, 2) != ">>") next
+      ex = substr(ex, 3); sub(/^[ \t]+/, "", ex); sub(/[ \t\r]+$/, "", ex)
+      if (substr(ex, 1, 1) == "(") ex = w[1] ex
+      print "  " f ":" ln ": >> " ex
+    }' "$_map" "$1"
+}
 hua_run_timeout() {
   _t=$1; shift
   if command -v timeout >/dev/null 2>&1; then
@@ -400,8 +451,14 @@ if [ "$CMD" = "patch" ] || [ "$CMD" = "test" ]; then
   # group 15c: the runtime writes the failed-example count here; a failing `test` then ends with one `hua diagnose` hint line (HUA_TEST_HINT=0: none)
   [ "$CMD" = "test" ] && [ "$MODE" = test ] && [ "${HUA_TEST_HINT:-1}" != 0 ] && { HUA_TEST_FAILS_FILE="$WORK/test.fails"; export HUA_TEST_FAILS_FILE; }
   HUA_LIMIT="${HUA_TEST_TIMEOUT:-${HUA_FUZZ_TIMEOUT:-30}}"
+  if [ "$CMD" = "patch" ] && [ $_pverb -eq 0 ]; then
+    hua_run_timeout "$HUA_LIMIT" "$WORK/$STEM.exe" "$@" > "$WORK/patch.out"
+    RC=$?
+    if [ $RC -eq 0 ]; then cat "$WORK/patch.out"; else echo "PATCH REJECTED"; hua_patch_calls "$WORK/patch.out"; fi
+  else
   hua_run_timeout "$HUA_LIMIT" "$WORK/$STEM.exe" "$@"
   RC=$?
+  fi
   # group 18: a run stopped by the time limit says so (it used to end with exit 124 and no message; hua.ps1 already said it)
   [ $RC -eq 124 ] && echo "hua: timed out after ${HUA_LIMIT}s (a loop or a recursion that does not end?); set HUA_TEST_TIMEOUT=<seconds> to change the limit, 0 = none" >&2
   [ "$CMD" = "test" ] && [ "${HUA_TIMINGS:-}" = 1 ] && hua_timings "cc $T_CC run $(( $(hua_ms) - T_RUN0 ))"

@@ -62,6 +62,60 @@ function Write-HuaTimings([string]$GenCPath, [string]$Extra) {   # F1 (UNTESTED-
 $all = @($kept)
 # patch: fuzz faults are WARN unless --strict (HUA_FUZZ_SOFT=1); a loop that never ends always FAILs
 if ($all.Count -ge 1 -and [string]$all[0] -eq "patch") { if ($all -contains "--strict") { Remove-Item Env:HUA_FUZZ_SOFT -ErrorAction SilentlyContinue } else { $env:HUA_FUZZ_SOFT = "1" } }
+# patch output is compact by default, as in hua.sh: no PASS line per example; the counts, fuzz, diff and warning lines and the result line
+# stay, and a rejected patch starts with `PATCH REJECTED` and shows the `>>` line of each failing example under its FAIL line. `--verbose`
+# (patch only; taken out here, never as the value of --line, --body-file, --entry, --root, --batch or --delete) gives the full old output. UNTESTED-WIN
+$PatchVerbose = $false
+if ($all.Count -ge 1 -and [string]$all[0] -eq "patch") {
+    $pk = @(); $pv = 0
+    foreach ($w in $all) {
+        $ws = [string]$w
+        if ($pv -gt 0) { $pv--; $pk += $w; continue }
+        if ($ws -ceq "--verbose") { $PatchVerbose = $true; continue }
+        if ($ws -ceq "--line") { $pv = 2 } elseif (@("--body-file", "--entry", "--root", "--batch", "--delete") -ccontains $ws) { $pv = 1 }
+        $pk += $w
+    }
+    $all = @($pk)
+}
+# compact patch output: the test run's output with `  file:line: >> call` under each FAIL line of an example (a short `>> (args) == v` gets the
+# rule's name in front); the patched file's line is read from its staged copy. Same as hua_patch_calls in hua.sh. UNTESTED-WIN
+function Add-HuaPatchCalls([string]$Text, [string]$EntryPath, [string]$StagePath, [string]$ManifestPath) {
+    $map = @{}; $byName = @{}; $pairs = @()
+    if ($ManifestPath -and (Test-Path -LiteralPath $ManifestPath)) {
+        foreach ($l in [System.IO.File]::ReadAllLines($ManifestPath)) { $p = $l.Split("`t"); if ($p.Count -ge 2 -and $p[0] -and $p[1]) { $pairs += ,@($p[1], $p[0]) } }
+    }
+    if ($EntryPath -and $StagePath -and (Test-Path -LiteralPath $StagePath)) { $pairs += ,@($EntryPath, $StagePath) }
+    foreach ($pr in $pairs) {
+        $map[$pr[0]] = $pr[1]; $b = [System.IO.Path]::GetFileName($pr[0])
+        if ($byName.ContainsKey($b)) { $byName[$b] = "" } else { $byName[$b] = $pr[1] }
+    }
+    $edir = if ($EntryPath) { Split-Path -Parent $EntryPath } else { "." }
+    $lines = @($Text -split "\r?\n")
+    if ($lines.Count -gt 0 -and $lines[$lines.Count - 1] -eq "") { $lines = @($lines | Select-Object -First ($lines.Count - 1)) }
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($line in $lines) {
+        [void]$sb.Append($line + "`n")
+        if (-not $line.StartsWith("FAIL ")) { continue }
+        $s = $line.Substring(5); $i = $s.IndexOf(": "); if ($i -lt 0) { continue }
+        $f = $s.Substring(0, $i); $w = @($s.Substring($i + 2).Split(" "))
+        if ($w.Count -lt 3 -or $w[1] -cne "line") { continue }
+        $ln = $w[2].TrimEnd(":"); if ($ln -notmatch '^\d+$') { continue }
+        $p = ""
+        if ($map.ContainsKey($f)) { $p = $map[$f] }
+        elseif ($byName.ContainsKey([System.IO.Path]::GetFileName($f)) -and $byName[[System.IO.Path]::GetFileName($f)]) { $p = $byName[[System.IO.Path]::GetFileName($f)] }
+        elseif (Test-Path -LiteralPath $f -PathType Leaf) { $p = $f }
+        elseif (Test-Path -LiteralPath (Join-Path $edir $f) -PathType Leaf) { $p = Join-Path $edir $f }
+        if (-not $p) { continue }
+        $src = [System.IO.File]::ReadAllLines($p); $n = [int]$ln
+        if ($n -lt 1 -or $n -gt $src.Count) { continue }
+        $ex = $src[$n - 1].Trim()
+        if (-not $ex.StartsWith(">>")) { continue }
+        $ex = $ex.Substring(2).Trim()
+        if ($ex.StartsWith("(")) { $ex = $w[0] + $ex }
+        [void]$sb.Append("  ${f}:${ln}: >> $ex`n")
+    }
+    return $sb.ToString()
+}
 # hua.cmd toolchain: fetch the bundled C compiler (zig cc) once; see tools\toolchain.ps1. UNTESTED-WIN.
 if ($all.Count -ge 1 -and [string]$all[0] -eq "toolchain") {
     $rest = if ($all.Count -gt 1) { @($all[1..($all.Count - 1)]) } else { @() }
@@ -232,7 +286,7 @@ if ($EntryHua -ne "") {
     $EntryAbs = ""
     $Stem = "batch"
 }
-if ($Command -eq "patch" -or ($Command -eq "test" -and $Verbose)) { $env:HUA_TEST_VERBOSE = "1" }   # patch output keeps its PASS lines
+if (($Command -eq "patch" -and $PatchVerbose) -or ($Command -eq "test" -and $Verbose)) { $env:HUA_TEST_VERBOSE = "1" } elseif ($Command -eq "patch") { Remove-Item Env:HUA_TEST_VERBOSE -ErrorAction SilentlyContinue }   # patch: PASS lines only with --verbose
 $Mode = if ($Command -eq "test" -and $Fuzz) { "fuzz" } elseif ($Command -eq "test" -or $Command -eq "check") { "test" } else { "build" }
 $Work = Join-Path ([System.IO.Path]::GetTempPath()) ("hua." + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
@@ -301,7 +355,7 @@ try {
     $OptMsvc = if ($Command -eq "test" -or $Command -eq "patch") { "/Od" } else { "/O2" }
     $Flags = if ($CcKind -eq "gnu") { "-std=gnu11 $OptGnu -ffp-contract=off -w $CcId" } else { "/nologo /W3 $OptMsvc /std:c11" }
     $sb = New-Object System.Text.StringBuilder
-    foreach ($n in "hua_rt.c", "hua_rt.h", "hua_plugin.h", "hua_font_data.h", "stb_truetype.h") {
+    foreach ($n in "hua_rt.c", "hua_rt.h", "hua_plugin.h", "hua_font_data.h", "stb_truetype.h", "hua_case_table.h", "hua_observe.h") {
         [void]$sb.Append([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes((Join-Path $RtDir $n)))).Replace("-", ""))
     }
     [void]$sb.Append($Flags)
@@ -483,13 +537,15 @@ try {
         $waitMs = if ($timeoutSec -le 0) { -1 } else { $timeoutSec * 1000 }
         if (-not $p.WaitForExit($waitMs)) {
             try { $p.Kill() } catch { }
+            if ($Command -eq "patch" -and -not $PatchVerbose) { Write-Host "PATCH REJECTED" }
             [Console]::Error.WriteLine("hua: timed out after ${timeoutSec}s (a loop or a recursion that does not end?); set HUA_TEST_TIMEOUT=<seconds> to change the limit, 0 = none")
             $code = 124
         } else {
             $p.WaitForExit()
             $so = $outTask.GetAwaiter().GetResult()
             $se = $errTask.GetAwaiter().GetResult()
-            if ($so) { [Console]::Out.Write($so) }
+            if ($Command -eq "patch" -and -not $PatchVerbose -and $p.ExitCode -ne 0) { Write-Host "PATCH REJECTED"; if ($so) { [Console]::Out.Write((Add-HuaPatchCalls $so $EntryAbs $StageHua $StageManifest)) } }
+            elseif ($so) { [Console]::Out.Write($so) }
             if ($se) { [Console]::Error.Write($se) }
             $code = $p.ExitCode
         }
