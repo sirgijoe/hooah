@@ -7,7 +7,7 @@
 #   Each fixture runs with HUA_PLUGIN_ROOT set to <its folder>/shipped, so shipped plugins are per-fixture.
 #   pass    must pass `hua.sh test` (its >> examples hold, and it builds and runs)
 #   reject  must be rejected by `hua.sh check`: non-zero exit, no crash, and a diagnostic on stderr
-#   probe   must pass `hua.sh check`; a program to compile that has no >> examples to test
+#   probe   must pass `hua.sh check` (and, when column 3 is set, its output must contain that text); a program to compile that has no >> examples to test
 #   support a file only another fixture loads (a plugin module, a helper); listed so nothing is unclassified, not run by itself
 # Also fails when a .hua file under compiler/tests (miscompile-tests included) is missing from the manifest,
 # is listed twice, or the manifest names a file that does not exist.
@@ -52,7 +52,10 @@ EOF_ONE
       echo "FAIL astra  $f"; tail -n 20 "$tmp" | sed 's/^/        | /'; exit 1 ;;
     support) echo "ok   support $f"; exit 0 ;;
     probe)
-      if "$HUASH" check "$f" >"$tmp" 2>&1; then echo "ok   probe  $f"; exit 0; fi
+      if "$HUASH" check "$f" >"$tmp" 2>&1; then
+        if [ -n "$want" ] && ! grep -Fq -- "$want" "$tmp"; then printf 'FAIL probe  %s (check output lacks: %s)\n' "$f" "$want"; exit 1; fi
+        echo "ok   probe  $f"; exit 0
+      fi
       printf 'FAIL probe  %s (check failed)\n' "$f"; head -n 8 "$tmp" | sed 's/^/        | /'; exit 1 ;;
     *) printf 'FAIL %s %s (unknown class)\n' "$cls" "$f"; exit 1 ;;
   esac

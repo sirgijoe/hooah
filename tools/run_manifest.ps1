@@ -76,7 +76,7 @@ foreach ($e in $entries) {
     }
     $ok = switch ($e.Class) {
         "pass"   { $rc -eq 0 -and ($e.Want -eq "" -or ([string]($out | Out-String)).Contains($e.Want)) }
-        "probe"  { $rc -eq 0 }
+        "probe"  { $rc -eq 0 -and ($e.Want -eq "" -or ([string]($out | Out-String)).Contains($e.Want)) }
         "rejectbuild" { $rc -gt 0 -and $rc -lt 126 -and (($out | Out-String).Trim() -ne "") -and $stderrHasWant }
         "reject" { $rc -gt 0 -and $rc -lt 126 -and (($out | Out-String).Trim() -ne "") -and $stderrHasWant }
     }
