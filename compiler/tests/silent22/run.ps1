@@ -1,4 +1,4 @@
-# Group 22 (Dec 2026): the checks of run.sh for hua.ps1 / bin\hua.exe. UNTESTED-WIN (written on Linux; the first Windows run verifies it).
+# Group 22 (Dec 2026): the checks of run.sh for hua.ps1 / bin\hua.exe. Written on Linux; first Windows run PASS Dec 20 2026 (tools\run_winsuites.ps1).
 # Each reject fixture gives exactly ONE error line holding the text; quiet fixtures check with no warning; `hua rename` caps its file list.
 $ErrorActionPreference = "Continue"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path

@@ -1,0 +1,24 @@
+# Windows only: runs the run.ps1 of each Windows suite and prints one PASS/FAIL line per suite, then a summary line.
+# A suite fails when its run.ps1 exits non-zero or prints a line starting with FAIL. The full output is in build\winsuites.log.
+# Needs bin\hua.exe built first (tools\winverify.ps1 does that). First Windows run PASS Dec 20 2026 (7 suites, 0 failed).
+$ErrorActionPreference = "Continue"
+$root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+Set-Location -LiteralPath $root
+New-Item -ItemType Directory -Force -Path build | Out-Null
+$log = Join-Path $root "build\winsuites.log"
+"" | Set-Content -LiteralPath $log
+$suites = @("silent20", "silent22", "silent23", "silent24", "silent25", "silent26", "modroot")
+$failed = 0
+foreach ($s in $suites) {
+    $f = Join-Path $root "compiler\tests\$s\run.ps1"
+    if (-not (Test-Path -LiteralPath $f)) { Write-Output "FAIL $s (no run.ps1)"; $failed++; continue }
+    $out = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $f 2>&1 | ForEach-Object { "$_" })
+    $rc = $LASTEXITCODE
+    "=== $s (exit $rc)" | Add-Content -LiteralPath $log
+    $out | Add-Content -LiteralPath $log
+    $bad = @($out | Where-Object { $_ -match '^FAIL' })
+    if ($rc -ne 0 -or $bad.Count -gt 0) { Write-Output "FAIL $s (exit $rc, $($bad.Count) FAIL line(s)): $(($bad | Select-Object -First 1))"; $failed++ }
+    else { Write-Output "PASS $s" }
+}
+if ($failed -eq 0) { Write-Output "WINSUITES: PASS ($($suites.Count) suites, 0 failed)"; exit 0 }
+Write-Output "WINSUITES: FAIL ($($suites.Count) suites, $failed failed; see build\winsuites.log)"; exit 1

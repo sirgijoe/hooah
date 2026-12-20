@@ -1,4 +1,4 @@
-# Group 20 (Dec 2026): the launcher items of run.sh (L1-L8) for hua.ps1. UNTESTED-WIN (written on Linux; the first Windows run verifies it).
+# Group 20 (Dec 2026): the launcher items of run.sh (L1-L8) for hua.ps1. Written on Linux; first Windows run PASS Dec 20 2026 (tools\run_winsuites.ps1).
 # An unknown flag or an extra file is exit 2 with the usage line; build takes -o and -OutExe the same way; pin/trust take one folder; run hands every word after the file to the program.
 $ErrorActionPreference = "Continue"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path

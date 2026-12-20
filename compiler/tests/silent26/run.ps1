@@ -1,4 +1,4 @@
-# Group 26 (Dec 2026): the checks of run.sh for hua.cmd / bin\hua.exe. UNTESTED-WIN (written on Linux; the first Windows run verifies it).
+# Group 26 (Dec 2026): the checks of run.sh for hua.cmd / bin\hua.exe. Written on Linux; first Windows run PASS Dec 20 2026 (tools\run_winsuites.ps1).
 # hua is run as `cmd /c "hua.cmd ... 2>&1"`, as tools/run_manifest.ps1 does. Reject fixtures give exactly the error lines listed.
 $ErrorActionPreference = "Continue"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path

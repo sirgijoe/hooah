@@ -1,4 +1,4 @@
-# Group 19 (module roots): the Windows items of run.sh. UNTESTED-WIN (written on Linux; the first Windows run verifies it).
+# Group 19 (module roots): the Windows items of run.sh. Written on Linux; first Windows run PASS Dec 20 2026 (tools\run_winsuites.ps1).
 # W1 the entry given with the wrong letter case on the command line still finds the module root (names come from the real path) and passes
 # W2 `use Fishing.plan` is an error on Windows too, though the file system would open fishing\plan.hua
 # W3 `hua test <folder> --recursive` lists the same files, in the same order, as on Linux (proj.testlist)
