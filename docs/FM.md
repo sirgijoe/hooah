@@ -269,7 +269,6 @@ end
 - `hua patch --batch plan.json [--root dir]`: several items at once. `hua patch <file> --delete <rule> [--root dir]`: remove an unused rule.
 - `hua rename <file> <old|Type.field> <new>`: project-wide, compile-checked. `hua fmt <file> [--check|--stdout]`: whitespace only.
 - `hua version`, `hua pin <plugin folder>`, `hua trust <plugin folder>`, `hua toolchain [status|path]`.
-- `./hua` (Python front end) also has: `lint`, `repair`, `inspect`, `permissions`, `doc`, `fix --stdout`, `trial`, `lsp`, `profile`, `debug`, `check --json`, `run --trace|--profile|--stack`, `test --coverage`.
 <!-- chunk: tools -->
 <!-- brief: - Tools: `outline [--project]`, `context`, `impact`, `patch`, `fm --list` / `--topic` / `--brief`, `fmt`; exit codes 0 ok, 1 failed or refused, 2 usage, 3 ambiguous, unknown or incomplete. -->
 - Source tools: `hua outline <file> [--project]` (signatures with line numbers; `--project` every module the entry uses); `hua context <file> <rule> [--type] [--no-core] [--entry app.hua]` (the rule, its types, callees, callers, `=== tests ===` and FM); `hua context <file> <CONST> [--key k]` (a const, or one entry of its map); `hua context --project <entry>` (raw source under 4 KB, else the outline).

@@ -82,4 +82,18 @@ PATH="$T/notimeout" HUA_TEST_TIMEOUT=15 "$H" test "$T/bad.hua" >/dev/null 2>&1; 
 PATH="$T/notimeout" HUA_TEST_TIMEOUT=0 "$H" test "$F" >/dev/null 2>&1; chk "POSIX watcher: timeout=0 (no limit) passes" $? 0
 PATH="$T/notimeout" HUA_TEST_TIMEOUT=0.5 "$H" test "$F" >/dev/null 2>&1; chk "POSIX watcher: fractional timeout=0.5 fast pass" $? 0
 PATH="$T/notimeout" HUA_TEST_TIMEOUT=0.5 "$H" test "$T/hang.hua" >/dev/null 2>&1; chk "POSIX watcher: fractional timeout=0.5 hang exits 124" $? 124
+# Front-end flags (Dec 20 2026): the Python front end is not in the repository, so the launchers reject its flags and commands the same way
+# on every platform, and no tracked launcher or manual routes to it or names it (compiler/tests/frontflags/run.ps1 is the hua.ps1 version).
+printf 'rule g() Int\n    2\nend\n\n>> g() == 2\n' >"$T/ff.hua"
+"$H" check "$T/ff.hua" --json >/dev/null 2>"$T/ff.err"; chk "check --json exit" $? 2
+chk "check --json message" "$(grep -c 'unknown flag `--json`' "$T/ff.err")" 1
+"$H" test "$T/ff.hua" --coverage >/dev/null 2>"$T/ff.err"; chk "test --coverage exit" $? 2
+chk "test --coverage message" "$(grep -c 'unknown flag `--coverage`' "$T/ff.err")" 1
+"$H" test "$T/ff.hua" --json >/dev/null 2>"$T/ff.err"; chk "test --json exit" $? 2
+chk "test --json message" "$(grep -c 'unknown flag `--json`' "$T/ff.err")" 1
+"$H" lint "$T/ff.hua" >/dev/null 2>"$T/ff.err"; chk "lint exit" $? 2
+chk "lint message" "$(grep -c 'unknown command `lint`' "$T/ff.err")" 1
+chk "hua.ps1 has no route to the Python front end" "$(grep -c -i 'astra\|python' "$ROOT/hua.ps1")" 0
+chk "FM.md does not name the Python front end" "$(grep -c 'Python front end\|\./hua ' "$ROOT/docs/FM.md")" 0
+chk "hua help does not name the Python front end" "$("$H" help 2>&1 | grep -c 'Python front end')" 0
 rm -rf "$T"; [ $fail -eq 0 ] && echo "test_hua_sh: ok"; exit $fail

@@ -8,42 +8,6 @@
 $ErrorActionPreference = "Stop"
 $usage = "usage: hua.cmd <check|build|test|run> file.hua [-v] [-OutExe out.exe] [-Gui] [check: --strict] [--allow-slow (test --fuzz, patch)] [-- args]   or   hua.cmd pin|trust <plugin folder>   or   hua.cmd toolchain [status|path]   or   hua.cmd outline|context|slice|impact|deps|search|rename|fm|fmt ...   or   hua.cmd help (every command with its flags)"
 $all = @($args)
-# Astra commands use the isolated WSL build. Never interpret arguments after -- as tool flags.
-$astraCommands = @('fix','permissions','inspect','doc','lint','repair','profile','debug','identity','parity','applications','library','affected','compile','compare','property','bench','score','repro','lock','package','trial')
-$astraFlags = @{
-    check = @('--json','--strict-labels','--explain')
-    run = @('--trace','--profile','--stack','--policy')
-    test = @('--coverage','--json')
-    fm = @('--dependencies','--budget','--level','--traps','--stats')
-}
-if ($all.Count -gt 0) {
-    $astraCmd = [string]$all[0]
-    $astraUse = $astraCommands -ccontains $astraCmd
-    for ($index=1; $index -lt $all.Count -and $all[$index] -cne '--'; $index++) {
-        if ($astraFlags[$astraCmd] -ccontains $all[$index]) { $astraUse = $true }
-    }
-    if ($astraUse) {
-        function ConvertTo-AstraLinuxPath([string]$Path) {
-            if ($Path -match '^([a-zA-Z]):[\\/](.*)$') {
-                return '/mnt/' + $Matches[1].ToLowerInvariant() + '/' + $Matches[2].Replace('\','/')
-            }
-            return $Path.Replace('\','/')
-        }
-        $astraRoot = ConvertTo-AstraLinuxPath $PSScriptRoot
-        $astraArgs = @()
-        $passThrough = $false
-        foreach ($arg in $all) {
-            if ($arg -ceq '--') { $passThrough = $true }
-            if ($passThrough) { $astraArgs += $arg } else { $astraArgs += ConvertTo-AstraLinuxPath $arg }
-        }
-        if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'bin\hua'))) {
-            [Console]::Error.WriteLine('Astra requires the WSL compiler. Run sh bootstrap.sh under WSL in the copy.')
-            exit 1
-        }
-        & wsl.exe --exec python3 "$astraRoot/hua" @astraArgs
-        exit $LASTEXITCODE
-    }
-}
 
 # --allow-slow (any position, before any `--`): fuzz step-limit hits from slow recursion become WARN (HUA_FUZZ_ALLOW_SLOW=1); loops still FAIL
 $dd = [array]::IndexOf($all, "--"); $kept = @(); $slowSeen = $false
