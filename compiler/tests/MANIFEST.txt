@@ -1576,6 +1576,7 @@ support	compiler/tests/diagnose15/hidden/texts.hua
 pass	compiler/tests/paramcopy15/plan.hua	`plan` is a copy here, the caller's map is unchanged and `plan` is not read again
 pass	compiler/tests/paramcopy15/plan_more.hua	`xs` is a copy here
 pass	compiler/tests/paramcopy15/plan_ok.hua
+pass	compiler/tests/paramcopy15/recursive_list.hua	`out` is a copy here, the caller's list is unchanged
 pass	compiler/tests/testhint15/pass.hua
 support	compiler/tests/testhint15/fail.hua
 support	compiler/tests/testhint15/dir/a.hua
@@ -1784,3 +1785,4 @@ reject	compiler/tests/silent26/map_neg_key.hua	`-1` is in this map twice
 pass	examples/apps/delve.hua	24 examples: 24 passed
 pass	examples/apps/kiln.hua	21 examples: 21 passed
 pass	examples/apps/sitrep.hua	20 examples: 20 passed
+probe	compiler/tests/mcp_parity/driver.hua

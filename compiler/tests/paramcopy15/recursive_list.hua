@@ -1,0 +1,18 @@
+// Regression: a Nothing rule that passes a list parameter back into a self-recursive call
+// and mutates it in a loop must still emit the parameter-copy warning.
+rule _walk_bad(n Int, out [Text]) Nothing
+    each k from ["a", "b"]
+        if n > 0
+            _ = _walk_bad(n - 1, out)
+        else
+            out.add(k)
+        end
+    end
+    Nothing
+end
+
+rule main(sys)
+    xs = [Text]()
+    _walk_bad(1, xs)
+    sys.print(Text(xs.len))
+end

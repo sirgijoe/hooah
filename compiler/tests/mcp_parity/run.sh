@@ -1,9 +1,11 @@
 #!/bin/sh
-# MCP parity & refusal suite (POSIX): verifies initialize, tools/list (14 tools), all 14 tool calls,
-# workspace confinement (outside, .., absolute, symlink), self-patch guard, unknown tool, and malformed JSON.
-ROOT=$(cd "$(dirname "$0")/../../.." && pwd); H="$ROOT/bin/hua"
-T=$(mktemp -d "${TMPDIR:-/tmp}/mcp_parity.XXXXXX") || exit 1
-OUT=$(mktemp -d "${TMPDIR:-/tmp}/mcp_out.XXXXXX") || exit 1
+# MCP parity & refusal suite (POSIX, 100% Hooah driver): verifies initialize, tools/list (14 tools), all 14 tool calls,
+# CLI content parity, workspace confinement (outside, .., absolute, symlink, nested non-existent symlink write),
+# self-patch guard, unknown tool, malformed JSON, and live stale-cache invalidation.
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd); H="$ROOT/bin/hua"; DRV="$ROOT/compiler/tests/mcp_parity/driver.hua"
+TD="${TMPDIR:-/tmp}"; TD="${TD%/}"
+T=$(mktemp -d "$TD/mcp_parity.XXXXXX") || exit 1
+OUT=$(mktemp -d "$TD/mcp_out.XXXXXX") || exit 1
 trap 'rm -rf "$T" "$OUT"' EXIT
 
 printf 'rule add1(x Int) Int\n    x + 1\nend\n\n>> add1(2) == 3\nrule main(sys)\n    sys.print(Text(add1(2)))\nend\n' > "$T/app.hua"
@@ -45,23 +47,9 @@ sh "$ROOT/hua.sh" check "$T/app.hua" > "$T/c7.txt" 2>&1
   printf '%s\n' '{bad json'
 } | "$H" mcp --root "$T" > "$T/out.jsonl" 2>&1 || { echo "FAIL mcp_parity: exit $?"; cat "$T/out.jsonl"; exit 1; }
 
-python3 - "$ROOT/compiler/tests/mcp_parity/golden.json" "$T/out.jsonl" "$T" <<'PY' || exit 1
-import json, sys
-g = json.load(open(sys.argv[1]))
-lines = [json.loads(l) for l in open(sys.argv[2]).read().splitlines() if l.strip()]
-tdir = sys.argv[3]
-assert len(lines) == 23, len(lines)
-assert lines[0]["result"]["protocolVersion"] == g["protocolVersion"]
-assert [t["name"] for t in lines[1]["result"]["tools"]] == g["tools"]
-for i, want in enumerate(g["isError"]):
-    got = lines[i + 2]["result"]["isError"]
-    assert got == want, f"req {i+3}: got {got}, want {want}: {lines[i+2]}"
-for i in range(8):
-    got_txt = lines[i + 2]["result"]["content"][0]["text"].strip()
-    want_txt = open(f"{tdir}/c{i}.txt").read().strip()
-    assert got_txt == want_txt, f"req {i+3} text mismatch:\ngot={got_txt!r}\nwant={want_txt!r}"
-assert lines[20]["result"]["isError"] is True and "outside workspace root" in lines[20]["result"]["content"][0]["text"]
-assert lines[21]["result"]["isError"] is True and "outside workspace root" in lines[21]["result"]["content"][0]["text"]
-assert lines[22]["error"]["code"] == g["bad_json_error_code"]
-print("PASS mcp_parity")
-PY
+sh "$ROOT/hua.sh" run "$DRV" -- check-batch "$ROOT/compiler/tests/mcp_parity/golden.json" "$T/out.jsonl" "$T" || exit 1
+
+C="$T/cache_proj"; mkdir -p "$C"
+printf 'rule cmp1(x Int) Bool\n    x > 1\nend\n\n>> cmp1(2)\nrule main(sys)\n    sys.print(Text(cmp1(2)))\nend\n' > "$C/app.hua"
+sh "$ROOT/hua.sh" run "$DRV" -- check-cache "$H" "$C" || exit 1
+echo "PASS mcp_parity"

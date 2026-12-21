@@ -22,5 +22,7 @@ sh "$HS" test "$D/plan_ok.hua" >"$T/o" 2>&1 || bad "P3 plan_ok.hua test: $(tr '\
 # P4 the group 14 message for a rule that returns Nothing is unchanged
 sh "$HS" check compiler/tests/silent14/param_copy.hua >"$T/o" 2>&1
 grep -Fq 'line 3: warning: `m` is a copy here, the caller'"'"'s map is unchanged; return the new value (`rule fill(m ...) {Text: Int}` ending with `m`) and assign it at the call' "$T/o" || bad "P4 group 14 message changed: $(tr '\n' '|' <"$T/o" | head -c 300)"
+# P5 recursive pass-back in a Nothing rule still warns
+one "$D/recursive_list.hua" 1 'line 8: warning: `out` is a copy here, the caller'"'"'s list is unchanged'
 [ $fail -eq 0 ] && echo "PASS paramcopy15"
 exit $fail

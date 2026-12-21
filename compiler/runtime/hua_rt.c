@@ -335,6 +335,7 @@ void hua_fault(const char* code, const char* msg) {
 #ifdef HUA_OBSERVE
     obs_stack();
 #endif
+    fflush(stdout);
     fprintf(stderr, "fault[%s]: %s\n", code, msg);
     char where[640];
     fault_where(where, sizeof where);
@@ -9367,6 +9368,7 @@ HuaVal hua_env_get(HuaVal cap, HuaVal name) {
 }
 
 HuaVal hua_sys_read_line(void) {
+    fflush(stdout);
     SB sb = {0};
     int ch = fgetc(stdin);
     if (ch == EOF) return hua_absent();
@@ -9386,6 +9388,7 @@ HuaVal hua_sys_read_line(void) {
    through the same stdin stream as sys.read_line, so the two can be mixed (read_line first, then the rest as bytes).
    Windows stdin is already in binary mode (hua_sys_init): no newline change, Ctrl-Z is not the end. */
 HuaVal hua_sys_stdin_bytes(void) {
+    fflush(stdout);
     size_t cap = 65536, len = 0;
     unsigned char* buf = (unsigned char*)xmalloc(cap);
     for (;;) {

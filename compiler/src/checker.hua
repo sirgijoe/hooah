@@ -7153,6 +7153,32 @@ rule _noop_stmts(prog ast.ProgramAst, body [Int], tail_used Bool, value_rule Boo
     res
 end
 
+rule _reads_non_self(prog ast.ProgramAst, eid Int, rname Text, value_rule Bool) [Text]
+    if not value_rule and eid >= 0 and eid < prog.exprs.len
+        when prog.exprs[eid].kind
+            ast.ECall(callee, args, _) =>
+                when prog.exprs[callee].kind
+                    ast.EIdent(cn) =>
+                        if cn == rname
+                            out = [Text]()
+                            each a from args
+                                if a >= 0 and a < prog.exprs.len
+                                    when prog.exprs[a].kind
+                                        ast.EIdent(_) => _ = 0
+                                        _ => out = out.concat(_idents_in(prog, a, 0))
+                                    end
+                                end
+                            end
+                            return out
+                        end
+                    _ => _ = 0
+                end
+            _ => _ = 0
+        end
+    end
+    _idents_in(prog, eid, 0)
+end
+
 // A list, map, set or record parameter changed (`m[k] = v`, `p.f = v`, `xs.add(..)`, `m.remove(..)`) in a rule that returns
 // Nothing, and not read after the change: the rule works on its own copy, so the change is lost.
 rule _param_copy(prog ast.ProgramAst, r ast.RuleDecl, sids [Int], value_rule Bool) [Text]
@@ -7197,7 +7223,7 @@ rule _param_copy(prog ast.ProgramAst, r ast.RuleDecl, sids [Int], value_rule Boo
         reads = [Text]()
         when st.kind
             ast.SAssign(target, op, val) =>
-                reads = _idents_in(prog, val, 0)
+                reads = _reads_non_self(prog, val, r.name, value_rule)
                 rt = _root_ident(prog, target)
                 plain = false
                 when prog.exprs[target].kind
@@ -7211,7 +7237,7 @@ rule _param_copy(prog ast.ProgramAst, r ast.RuleDecl, sids [Int], value_rule Boo
                     reads = reads.concat(_idents_in(prog, target, 0))
                 end
             ast.SExpr(e) =>
-                reads = _idents_in(prog, e, 0)
+                reads = _reads_non_self(prog, e, r.name, value_rule)
                 when prog.exprs[e].kind
                     ast.ECall(callee, _, _) =>
                         when prog.exprs[callee].kind

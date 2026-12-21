@@ -8,8 +8,24 @@ data ToolRes
     is_err Bool
 end
 
+data McpCache
+    entries {Text: ToolRes}
+    hits Int
+    misses Int
+end
+
+data HandleRes
+    reply Text?
+    cache McpCache
+end
+
+rule new_cache() McpCache
+    McpCache({Text: ToolRes}(), 0, 0)
+end
+
 data McpCfg
     work_root Text
+    raw_root Text
     repo_root Text
     bin_path Text
     is_win Bool
@@ -89,7 +105,7 @@ rule _confine_path(files fs.Files, cfg McpCfg, raw Text, for_write Bool, base_di
     end
     base = base_dir
     if base == ""
-        base = cfg.work_root
+        base = cfg.raw_root
     end
     joined = raw
     if not _is_abs(raw, cfg.is_win)
@@ -133,7 +149,10 @@ rule _confine_path(files fs.Files, cfg McpCfg, raw Text, for_write Bool, base_di
     if for_write and not cfg.allow_self and _is_self_path(resolved, cfg.repo_root, cfg.is_win)
         return Fail("Refused: cannot patch Hooah's own compiler/plugin sources (pass --allow-self-patch to override)")
     end
-    Pass(resolved)
+    if cfg.is_win
+        return Pass(joined.replace("/", "\\"))
+    end
+    Pass(joined)
 end
 
 rule _combine_out(stdout Text, stderr Text) Text
@@ -683,7 +702,7 @@ rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args 
                 Pass(fp) => cli.add(fp)
             end
         else
-            cli.add(cfg.work_root)
+            cli.add(cfg.raw_root)
         end
         return _run_bin(runner, cfg, cli)
     end
@@ -736,7 +755,7 @@ rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args 
                 Pass(fp) => cli.add(fp)
             end
         else
-            cli.add(cfg.work_root)
+            cli.add(cfg.raw_root)
         end
         if _bool_arg(args, "recursive", false)
             cli.add("--recursive")
@@ -794,7 +813,7 @@ rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args 
                 Pass(fp) => cli.add(fp)
             end
         else
-            cli.add(cfg.work_root)
+            cli.add(cfg.raw_root)
         end
         return _run_bin(runner, cfg, cli)
     end
@@ -859,13 +878,138 @@ rule _negotiate(requested Text) Text
     SUPPORTED_PROTOCOLS[SUPPORTED_PROTOCOLS.len - 1]
 end
 
+rule _collect_hua_hashes(files fs.Files, base Text, rel Text, depth Int) [Text]
+    out = [Text]()
+    if depth > 8
+        return out
+    end
+    dir = base
+    if rel != ""
+        dir = path.join(base, rel)
+    end
+    when files.list(dir)
+        Fail(_) => return out
+        Pass(_) => _ = 0
+    end
+    items = files.list(dir).or([Text]()).sorted
+    each name from items
+        if name == ".git" or name == "build" or name == "bin" or name == "to_delete" or name == "node_modules"
+            continue
+        end
+        sub_rel = name
+        if rel != ""
+            sub_rel = rel + "/" + name
+        end
+        full = path.join(dir, name)
+        when files.info(full)
+            Fail(_) => _ = 0
+            Pass(st) =>
+                if st.is_folder
+                    each child_h from _collect_hua_hashes(files, base, sub_rel, depth + 1)
+                        out.add(child_h)
+                    end
+                else if name.ends_with(".hua") or name == "hua.toml"
+                    txt = files.read(full).or("")
+                    out.add(sub_rel + "=" + hash.sha256(txt))
+                end
+        end
+    end
+    out
+end
+
+rule _dir_tree_hash(files fs.Files, root Text) Text
+    parts = _collect_hua_hashes(files, root, "", 0)
+    hash.sha256(parts.join("\n"))
+end
+
+rule _scope_dir(files fs.Files, cfg McpCfg, file_path Text) Text
+    cur = path.parent(file_path)
+    if cur == ""
+        return cfg.work_root
+    end
+    if files.exists(path.join(cur, "hua.toml"))
+        return cur
+    end
+    if _is_within(cur, cfg.work_root, cfg.is_win)
+        return cfg.work_root
+    end
+    cur
+end
+
+rule _cache_key(files fs.Files, cfg McpCfg, name Text, args {Text: json.Value}) Text?
+    if name == "hua_fm"
+        fm_txt = files.read(path.join(cfg.repo_root, "docs/FM.md")).or("")
+        fh = hash.sha256(fm_txt)
+        f_raw = _str_arg(args, "file")
+        if f_raw != ""
+            when _confine_path(files, cfg, f_raw, false, "")
+                Fail(_) => return Absent
+                Pass(fp) => fh = fh + ":" + hash.sha256(files.read(fp).or(""))
+            end
+        end
+        return Hold(name + "|" + json.emit(json.Map(args)) + "|" + fh)
+    end
+    if name == "hua_search"
+        fld = _str_arg(args, "folder")
+        sdir = cfg.work_root
+        if fld != ""
+            when _confine_path(files, cfg, fld, false, "")
+                Fail(_) => return Absent
+                Pass(fp) => sdir = fp
+            end
+        end
+        return Hold(name + "|" + json.emit(json.Map(args)) + "|" + _dir_tree_hash(files, sdir))
+    end
+    if name == "hua_slice" or (name == "hua_outline" and not _bool_arg(args, "project", false))
+        f_raw = _str_arg(args, "file")
+        if f_raw == ""
+            return Absent
+        end
+        when _confine_path(files, cfg, f_raw, false, "")
+            Fail(_) => return Absent
+            Pass(fp) => return Hold(name + "|" + json.emit(json.Map(args)) + "|" + hash.sha256(files.read(fp).or("")))
+        end
+    end
+    if name == "hua_outline" or name == "hua_context" or name == "hua_deps" or name == "hua_check"
+        f_raw = _str_arg(args, "file")
+        if f_raw == ""
+            return Absent
+        end
+        when _confine_path(files, cfg, f_raw, false, "")
+            Fail(_) => return Absent
+            Pass(fp) =>
+                sdir = _scope_dir(files, cfg, fp)
+                return Hold(name + "|" + json.emit(json.Map(args)) + "|" + _dir_tree_hash(files, sdir))
+        end
+    end
+    if name == "hua_impact"
+        e_raw = _str_arg(args, "entry")
+        if e_raw == ""
+            return Absent
+        end
+        when _confine_path(files, cfg, e_raw, false, "")
+            Fail(_) => return Absent
+            Pass(ep) =>
+                sdir = _scope_dir(files, cfg, ep)
+                return Hold(name + "|" + json.emit(json.Map(args)) + "|" + _dir_tree_hash(files, sdir))
+        end
+    end
+    Absent
+end
+
 rule handle_line(files fs.Files, runner proc.Runner, cfg McpCfg, raw Text, seq Int) Text?
+    hr = handle_line_cached(files, runner, cfg, new_cache(), raw, seq)
+    hr.reply
+end
+
+rule handle_line_cached(files fs.Files, runner proc.Runner, cfg McpCfg, cache McpCache, raw Text, seq Int) HandleRes
+    next_cache = cache
     line = raw.trim
     if line == ""
-        return Absent
+        return HandleRes(Absent, next_cache)
     end
     when json.parse<{Text: json.Value}>(line)
-        Fail(e) => return Hold(_reply_err(json.Null, -32700, f"Parse error: {e}"))
+        Fail(e) => return HandleRes(Hold(_reply_err(json.Null, -32700, f"Parse error: {e}")), next_cache)
         Pass(req) =>
             has_id = _has_key(req, "id")
             id_val = req.get("id").or(json.Null)
@@ -882,11 +1026,11 @@ rule handle_line(files fs.Files, runner proc.Runner, cfg McpCfg, raw Text, seq I
                     "capabilities": json.Map({"tools": json.Map({Text: json.Value}())}),
                     "serverInfo": json.Map({"name": json.Text("hua-mcp"), "version": json.Text("0.4.0")})
                 })
-                return Hold(_reply_ok(id_val, res))
+                return HandleRes(Hold(_reply_ok(id_val, res)), next_cache)
             else if method == "notifications/initialized"
-                return Absent
+                return HandleRes(Absent, next_cache)
             else if method == "tools/list"
-                return Hold(_reply_ok(id_val, json.Map({"tools": json.List(_tools_list())})))
+                return HandleRes(Hold(_reply_ok(id_val, json.Map({"tools": json.List(_tools_list())}))), next_cache)
             else if method == "tools/call"
                 params = {Text: json.Value}()
                 when req.get("params")
@@ -899,17 +1043,38 @@ rule handle_line(files fs.Files, runner proc.Runner, cfg McpCfg, raw Text, seq I
                     Hold(av) => targs = av.as_map.or({Text: json.Value}())
                     Absent => _ = 0
                 end
-                tres = _call_tool(files, runner, cfg, tname, targs, seq)
+                ckey_opt = _cache_key(files, cfg, tname, targs)
+                tres = ToolRes("", false)
+                hit = false
+                when ckey_opt
+                    Hold(ckey) =>
+                        when next_cache.entries.get(ckey)
+                            Hold(cached) =>
+                                tres = cached
+                                hit = true
+                                next_cache.hits += 1
+                            Absent =>
+                                tres = _call_tool(files, runner, cfg, tname, targs, seq)
+                                next_cache.misses += 1
+                                if next_cache.entries.len >= 256
+                                    next_cache.entries = {Text: ToolRes}()
+                                end
+                                next_cache.entries[ckey] = tres
+                        end
+                    Absent =>
+                        tres = _call_tool(files, runner, cfg, tname, targs, seq)
+                end
+                _ = hit
                 res = json.Map({
                     "content": json.List([json.Map({"type": json.Text("text"), "text": json.Text(tres.text)})]),
                     "isError": json.Bool(tres.is_err)
                 })
-                return Hold(_reply_ok(id_val, res))
+                return HandleRes(Hold(_reply_ok(id_val, res)), next_cache)
             else
                 if has_id
-                    return Hold(_reply_err(id_val, -32601, f"Method not found: {method}"))
+                    return HandleRes(Hold(_reply_err(id_val, -32601, f"Method not found: {method}")), next_cache)
                 end
             end
     end
-    Absent
+    HandleRes(Absent, next_cache)
 end

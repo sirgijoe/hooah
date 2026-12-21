@@ -119,6 +119,65 @@ end
         Fail-Suite "self-patch guard failed: $($selfOut.result.content[0].text)"
     }
 
+    # Live stale-cache checks in a single long-lived `hua mcp` process:
+    # same-size external edit, added file, deleted file, and renamed rule
+    $C = Join-Path $T "cache_proj"
+    New-Item -ItemType Directory -Force -Path $C | Out-Null
+    $cApp = Join-Path $C "app.hua"
+    [System.IO.File]::WriteAllText($cApp, "rule cmp1(x Int) Bool`n    x > 1`nend`n`n>> cmp1(2)`nrule main(sys)`n    sys.print(Text(cmp1(2)))`nend`n", (New-Object System.Text.UTF8Encoding($false)))
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $hua
+    $psi.Arguments = "mcp --root `"$C`""
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $false
+    $psi.UseShellExecute = $false
+    $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $origInEnc = [Console]::InputEncoding
+    [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    [Console]::InputEncoding = $origInEnc
+    function Send-Mcp([string]$j) {
+        $proc.StandardInput.WriteLine($j)
+        $proc.StandardInput.Flush()
+        $rl = $proc.StandardOutput.ReadLine()
+        if (-not $rl) { throw "EOF from hua mcp on: $j" }
+        $obj = $rl | ConvertFrom-Json
+        if (-not $obj.result) { throw "non-result reply on [$j]: $rl" }
+        return $obj
+    }
+    $c1 = Send-Mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hua_context","arguments":{"file":"app.hua","name":"cmp1"}}}'
+    $c2 = Send-Mcp '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hua_context","arguments":{"file":"app.hua","name":"cmp1"}}}'
+    if ($c1.result.content[0].text -ne $c2.result.content[0].text -or $c1.result.content[0].text -notmatch "x > 1") { Fail-Suite "cache warm mismatch" }
+    # Same-size external edit (> -> <)
+    [System.IO.File]::WriteAllText($cApp, "rule cmp1(x Int) Bool`n    x < 1`nend`n`n>> cmp1(2)`nrule main(sys)`n    sys.print(Text(cmp1(2)))`nend`n", (New-Object System.Text.UTF8Encoding($false)))
+    $c3 = Send-Mcp '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"hua_context","arguments":{"file":"app.hua","name":"cmp1"}}}'
+    if ($c3.result.content[0].text -notmatch "x < 1") { Fail-Suite "stale cache after same-size edit" }
+    # Added file outside server
+    $cExtra = Join-Path $C "extra.hua"
+    [System.IO.File]::WriteAllText($cExtra, "rule needle_fn() Int`n    7`nend`n", (New-Object System.Text.UTF8Encoding($false)))
+    $c4 = Send-Mcp '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"hua_search","arguments":{"word":"needle_fn"}}}'
+    if ($c4.result.isError -or $c4.result.content[0].text -notmatch "extra.hua") { Fail-Suite "stale cache after added file" }
+    # Deleted file outside server
+    Remove-Item -Force -LiteralPath $cExtra
+    $c5 = Send-Mcp '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"hua_search","arguments":{"word":"needle_fn"}}}'
+    if (-not $c5.result.isError) { Fail-Suite "stale cache after deleted file" }
+    # Renamed rule
+    $c6 = Send-Mcp '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"hua_rename","arguments":{"file":"app.hua","old":"cmp1","new":"cmp2"}}}'
+    $c7 = Send-Mcp '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"hua_outline","arguments":{"file":"app.hua"}}}'
+    if ($c6.result.isError -or $c7.result.content[0].text -notmatch "cmp2") { Fail-Suite "stale cache after rename" }
+    # Imported-module edit must invalidate hua_deps
+    $cMod = Join-Path $C "mod_u.hua"
+    [System.IO.File]::WriteAllText($cMod, "rule u1() Int`n    1`nend`n", (New-Object System.Text.UTF8Encoding($false)))
+    [System.IO.File]::WriteAllText($cApp, "use mod_u`n`nrule cmp2(x Int) Int`n    mod_u.u1() + x`nend`n", (New-Object System.Text.UTF8Encoding($false)))
+    $c8 = Send-Mcp '{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"hua_deps","arguments":{"file":"app.hua"}}}'
+    if ($c8.result.isError -or $c8.result.content[0].text -notmatch "mod_u \(3 lines\)") { Fail-Suite "hua_deps initial failed: $($c8.result.content[0].text)" }
+    [System.IO.File]::WriteAllText($cMod, "rule u1() Int`n    1`nend`n`nrule u2() Int`n    2`nend`n", (New-Object System.Text.UTF8Encoding($false)))
+    $c9 = Send-Mcp '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"hua_deps","arguments":{"file":"app.hua"}}}'
+    if ($c9.result.isError -or $c9.result.content[0].text -notmatch "mod_u \(7 lines\)") { Fail-Suite "stale cache in hua_deps after imported module edit: $($c9.result.content[0].text)" }
+    $proc.StandardInput.Close()
+    $proc.WaitForExit(5000) | Out-Null
+
     Write-Output "PASS mcp_parity"
     Cleanup
 }

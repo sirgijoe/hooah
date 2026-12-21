@@ -3230,6 +3230,10 @@ rule main(sys) fails Text
         end
         is_win = sys.env("OS").or("") == "Windows_NT"
         work_root = sys.files.realpath(root_arg).or(root_arg)
+        raw_root = work_root
+        if root_arg.starts_with("/") or (is_win and ((root_arg.len >= 2 and root_arg[1..2] == ":") or root_arg.starts_with("\\")))
+            raw_root = root_arg
+        end
         app_dir = sys.app_dir()
         repo_root = path.parent(app_dir)
         bin_name = "hua"
@@ -3238,14 +3242,17 @@ rule main(sys) fails Text
         end
         bin_path = path.join(app_dir, bin_name)
         tmp_dir = sys.env("TEMP").or(sys.env("TMPDIR").or("/tmp"))
-        mcfg = mcp.McpCfg(work_root, repo_root, bin_path, is_win, allow_self, tmp_dir)
+        mcfg = mcp.McpCfg(work_root, raw_root, repo_root, bin_path, is_win, allow_self, tmp_dir)
+        mcache = mcp.new_cache()
         mseq = 0
         while true
             when sys.read_line()
                 Absent => return Pass(Nothing)
                 Hold(line) =>
                     mseq += 1
-                    when mcp.handle_line(sys.files, sys.proc, mcfg, line, mseq)
+                    hr = mcp.handle_line_cached(sys.files, sys.proc, mcfg, mcache, line, mseq)
+                    mcache = hr.cache
+                    when hr.reply
                         Hold(reply) => sys.print(reply)
                         Absent => _ = 0
                     end
