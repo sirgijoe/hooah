@@ -76,6 +76,20 @@ n=$((n+1)); sed '/^<!-- desc: regex /d' docs/FM.md >"$T/FM.nodesc"; FM_AUDIT_FM=
 n=$((n+1)); "$H" fm --topic lists >"$T/lt" 2>&1; grep -Fq '## FM Containers & Sorting' "$T/lt" && grep -Fq -- '- Lists `[T]`:' "$T/lt" && ! grep -Fq 'Core Details' "$T/lt" || { echo "FAIL fm --topic lists is not the lists chunk: $(head -c 120 "$T/lt")"; bad=1; }
 n=$((n+1)); FM_AUDIT_FM=docs/FM.md FM_AUDIT_FILES=none sh tools/fm_audit >"$T/fa" 2>&1 || { echo "FAIL fm_audit rejects docs/FM.md: $(tail -n 2 "$T/fa")"; bad=1; }
 n=$((n+1)); sed 's|^<!-- brief: - `regex`:|<!-- brief: - EDITED `regex`:|' docs/FM.md >"$T/FM.edit"; mkdir -p "$T/ed/bin" "$T/ed/docs"; cp "$T/FM.edit" "$T/ed/docs/FM.md"; cp "$H" "$T/ed/bin/hua"; "$T/ed/bin/hua" fm --brief --topic regex 2>&1 | grep -Fq 'EDITED `regex`' || { echo "FAIL an edited brief line does not change fm --brief --topic"; bad=1; }
+# (A4) brief bytes & regex signatures match the checker (no b.decode; regex.* fails regex.Error) and type-check cleanly
+n=$((n+1)); "$H" fm --brief --topic bytes,regex >"$T/br" 2>&1
+! grep -Fq 'b.decode' "$T/br" && grep -Fq 'b.as_text' "$T/br" && grep -Fq 'regex.find_all(pat, s)` -> `[Text] fails regex.Error`' "$T/br" || { echo "FAIL fm --brief --topic bytes,regex has stale signature: $(cat "$T/br")"; bad=1; }
+cat > "$T/a4_ok.hua" <<'EOF'
+rule use_brief(s Text) Text? fails regex.Error
+    b = Bytes(s)
+    xs = regex.find_all("[a-z]+", s)?
+    if xs.len == 0
+        return Pass(Absent)
+    end
+    Pass(b.as_text)
+end
+EOF
+n=$((n+1)); "$ROOT/hua.sh" check "$T/a4_ok.hua" >"$T/a4c" 2>&1 || { echo "FAIL A4 brief signatures do not typecheck: $(cat "$T/a4c")"; bad=1; }
 # Stage 2 (A3/A4): context and atomic patch
 n=$((n+1)); "$H" context examples/reference/01-filetool/filetool.hua walk --no-core >"$T/cx" 2>&1; grep -Fq '=== uses ===' "$T/cx" && grep -Fq 'use flags' "$T/cx" && grep -Fq '=== rule walk' "$T/cx" && [ "$(wc -c < "$T/cx")" -le 3000 ] || { echo "FAIL context walk"; bad=1; }
 n=$((n+1)); "$H" context compiler/tests/multi_core.hua score --entry compiler/tests/multi_app.hua --no-core >"$T/cxm" 2>&1; grep -Fq '=== callers ===' "$T/cxm" && grep -Fq '// multi_app.hua:' "$T/cxm" || { echo "FAIL context --entry cross-module callers"; bad=1; }

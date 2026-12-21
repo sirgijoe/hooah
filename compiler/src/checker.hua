@@ -1073,7 +1073,7 @@ end
 
 // A fallible call written as a statement drops its failure. `tail` is true for the statements that end the rule: the
 // last one is the rule's own result when the rule can fail. Write `_ = call()` to ignore a failure on purpose.
-rule _check_dropped(prog ast.ProgramAst, body [Int], tail Bool, rule_fails Bool, rname Text) ast.ProgramAst
+rule _check_dropped(prog ast.ProgramAst, body [Int], tail Bool, rule_fails Bool, returns_val Bool, rname Text) ast.ProgramAst
     each i from 0..body.len
         sid = body[i]
         if sid < 0 or sid >= prog.stmts.len
@@ -1088,7 +1088,11 @@ rule _check_dropped(prog ast.ProgramAst, body [Int], tail Bool, rule_fails Bool,
                     dropped = ety.contains("!") and _known_ty(ety)
                     if dropped
                         what = _ret_err_ty(ety)
-                        prog.errors.add(f"line {st.line}: this call can fail with {what}, but the failure is dropped; add `?`, handle it with `when`, or write `_ = ...` to ignore it on purpose")
+                        if is_tail and returns_val
+                            prog.errors.add(f"line {st.line}: this call can fail with {what}; add `fails {what}` to `rule {rname}` and `?`, or handle it with `when` / `.or(default)`")
+                        else
+                            prog.errors.add(f"line {st.line}: this call can fail with {what}, but the failure is dropped; add `?`, handle it with `when`, or write `_ = ...` to ignore it on purpose")
+                        end
                     else
                         when prog.exprs[ex].kind
                             ast.ECall(callee, _, _) =>
@@ -1099,7 +1103,11 @@ rule _check_dropped(prog ast.ProgramAst, body [Int], tail Bool, rule_fails Bool,
                                             cbt = prog.exprs[cb].ty
                                         end
                                         if (mname in ["ok_or", "or_err"] and cb >= 0 and not cbt.starts_with("UserMod:")) or (mname == "ask" and cbt == "ai.Model") or (mname in ["parse", "recs"] and cbt in ["StdMod:json", "StdMod:csv"])
-                                            prog.errors.add(f"line {st.line}: `.{mname}(..)` can fail, but the failure is dropped; add `?`, handle it with `when`, or write `_ = ...` to ignore it on purpose")
+                                            if is_tail and returns_val
+                                                prog.errors.add(f"line {st.line}: `.{mname}(..)` can fail; add `fails ...` to `rule {rname}` and `?`, or handle it with `when` / `.or(default)`")
+                                            else
+                                                prog.errors.add(f"line {st.line}: `.{mname}(..)` can fail, but the failure is dropped; add `?`, handle it with `when`, or write `_ = ...` to ignore it on purpose")
+                                            end
                                         end
                                     _ => _ = 0
                                 end
@@ -1109,16 +1117,16 @@ rule _check_dropped(prog ast.ProgramAst, body [Int], tail Bool, rule_fails Bool,
                 end
             ast.SIf(_, branches, else_body) =>
                 each br from branches
-                    prog = _check_dropped(prog, br, is_tail, rule_fails, rname)
+                    prog = _check_dropped(prog, br, is_tail, rule_fails, returns_val, rname)
                 end
-                prog = _check_dropped(prog, else_body, is_tail, rule_fails, rname)
-            ast.SWhile(_, wb) => prog = _check_dropped(prog, wb, false, rule_fails, rname)
+                prog = _check_dropped(prog, else_body, is_tail, rule_fails, returns_val, rname)
+            ast.SWhile(_, wb) => prog = _check_dropped(prog, wb, false, rule_fails, returns_val, rname)
             ast.SEach(_, _, eb) =>
                 // `each` over a Result (or an Option) is reported where the loop is checked (_plain_use, site "each")
-                prog = _check_dropped(prog, eb, false, rule_fails, rname)
+                prog = _check_dropped(prog, eb, false, rule_fails, returns_val, rname)
             ast.SWhen(_, arms) =>
                 each arm from arms
-                    prog = _check_dropped(prog, arm.body, is_tail, rule_fails, rname)
+                    prog = _check_dropped(prog, arm.body, is_tail, rule_fails, returns_val, rname)
                 end
             _ => _ = 0
         end
@@ -6538,7 +6546,7 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
         prog = _float_inits(prog, renv, r.body)
         value_rule = r.ret_ty != "Nothing" and r.ret_ty != ""
         prog = _walk_flow(prog, r.body, false, r.name, value_rule, eff_ret)
-        prog = _check_dropped(prog, r.body, true, eff_ret.contains("!"), r.name)
+        prog = _check_dropped(prog, r.body, true, eff_ret.contains("!"), eff_ret != "Nothing", r.name)
         if value_rule and r.body.len == 0
             prog.errors.add(f"line {r.line}: rule `{r.name}` returns {eff_ret}, but its body is empty; end it with a value")
         end

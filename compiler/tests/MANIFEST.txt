@@ -439,6 +439,7 @@ pass compiler/tests/regex_utf8.hua
 pass compiler/tests/regex_result.hua
 pass compiler/tests/or_err_option_result.hua
 reject compiler/tests/miscompile-tests/regex_dropped_bare.hua
+reject	compiler/tests/miscompile-tests/regex_tail_suggest.hua	add `fails regex.Error` to `rule sample`
 reject compiler/tests/miscompile-tests/regex_unhandled_value.hua
 reject compiler/tests/miscompile-tests/regex_arm_typo.hua
 reject compiler/tests/miscompile-tests/regex_arm_binds.hua

@@ -338,7 +338,7 @@
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Containers & Sorting
-- `Bytes`: `Bytes(txt)`, `Bytes([ints])`, `b.len`, `b[i]` -> `Int`, `b[a..b]`, `b.decode` -> `Text?`, `base64.encode(b)`, `base64.decode(t)` -> `Text?`, `base64.decode_bytes(t)` -> `Bytes?`.
+- `Bytes`: `Bytes(txt)`, `Bytes([ints])` -> `Bytes?`, `b.len`, `b[i]` -> `Int`, `b[a..b]`, `b.as_text` -> `Text?`, `base64.encode(b)`, `base64.decode(t)` -> `Text?`, `base64.decode_bytes(t)` -> `Bytes?`.
 #### topic text
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
@@ -613,7 +613,7 @@
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
-- `regex`: `.matches(pat, s)` -> `Bool fails regex.Error`, `.find(pat, s)` -> `Text?`, `.find_all(pat, s)` -> `[Text]`, `.replace(pat, s, r)`, `.split(pat, s)`.
+- `regex`: `regex.matches(pat, s)` -> `Bool fails regex.Error`, `regex.find(pat, s)` -> `Text? fails regex.Error`, `regex.find_all(pat, s)` -> `[Text] fails regex.Error`, `regex.replace(pat, s, r)` -> `Text fails regex.Error`, `regex.split(pat, s)` -> `[Text] fails regex.Error`.
 #### topic http
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
@@ -1188,14 +1188,14 @@ end
 - Per-item: `xs.map(rule)`, `xs.keep(rule)`, `xs.any(rule)`, `xs.all(rule)` (1-arg pure non-fails rule name, or `mod.rule`).
 - Sorting: `xs.sorted`, `xs.sorted(desc)`, `xs.sorted(.field)`, `xs.sorted(.field, desc)`, `xs.sorted(key_rule)`, `xs.sorted(mod.key_rule)`.
 - Maps `{K: V}` (`Text`/`Int` keys): `{}`, `{K: V}()`, `m[k] = v`, `m.get(k)` -> `V?`, `k in m`, `m.remove(k)`, `m.keys`, `m.values`, `m.len`.
-- `Bytes`: `Bytes(txt)`, `Bytes([ints])`, `b.len`, `b[i]` -> `Int`, `b[a..b]`, `b.decode` -> `Text?`, `base64.encode(b)`, `base64.decode(t)` -> `Text?`, `base64.decode_bytes(t)` -> `Bytes?`.
+- `Bytes`: `Bytes(txt)`, `Bytes([ints])` -> `Bytes?`, `b.len`, `b[i]` -> `Int`, `b[a..b]`, `b.as_text` -> `Text?`, `base64.encode(b)`, `base64.decode(t)` -> `Text?`, `base64.decode_bytes(t)` -> `Bytes?`.
 - Text: `.len`, `.trim`, `.trim(chars)`, `.lower`, `.upper`, `.words`, `.words(seps)`, `.lines`, `.chars`, `.split(sep)`, `.replace(a, b)`, `.after(p)`, `.starts_with(p)`, `.ends_with(p)`, `.contains(p)`, `.index_of(p)`, `.pad_start(w, fill)`, `.is_digits`, `.is_letters`, `xs.join(sep)`.
 
 ## FM Capabilities & Stdlib
 - `io`: `sys.out` (`.print(v)`, `.warn(v)`, `.write_bytes(b)`), `sys.read_line()` -> `Text?`, `sys.stdin_bytes()` -> `Bytes`, `sys.env(k)` -> `Text?`, `io.fake_out()`.
 - `fs`: `sys.files` (`fs.Files`/`fs.Read`): `.read(p)`, `.write(p, t)`, `.append(p, t)`, `.read_bytes(p)`, `.write_bytes(p, b)`, `.exists(p)`, `.list(d)`, `.make_dir(d)`, `.move(s, d)`, `.copy(s, d)`, `.remove(p)`, `.info(p)`, `.zip`/`.zip_list`/`.unzip`, `.read_only(d)`, `fs.fake({...})`.
 - `path`: `path.join(a, b)`, `path.name(p)`, `path.stem(p)`, `path.ext(p)`, `path.parent(p)` -> `Text`.
-- `regex`: `.matches(pat, s)` -> `Bool fails regex.Error`, `.find(pat, s)` -> `Text?`, `.find_all(pat, s)` -> `[Text]`, `.replace(pat, s, r)`, `.split(pat, s)`.
+- `regex`: `regex.matches(pat, s)` -> `Bool fails regex.Error`, `regex.find(pat, s)` -> `Text? fails regex.Error`, `regex.find_all(pat, s)` -> `[Text] fails regex.Error`, `regex.replace(pat, s, r)` -> `Text fails regex.Error`, `regex.split(pat, s)` -> `[Text] fails regex.Error`.
 - `hash`: `sha1`/`sha256`/`sha384`/`sha512(x)` -> hex `Text`; `hmac_sha1`/`hmac_sha256`/`hmac_sha384`/`hmac_sha512(k, m)` -> hex `Text`; `*_raw(...)` -> `Bytes`.
 
 # FM-flags
