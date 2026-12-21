@@ -8,6 +8,16 @@ end
 
 >> count_down(1000000, 0) == 1000000
 
+rule swap_down(n Int, a Int, b Int) Int
+    if n == 0
+        return a
+    end
+    return swap_down(n - 1, b, a)
+end
+
+>> swap_down(1000000, 10, 20) == 10
+>> swap_down(1000001, 10, 20) == 20
+
 rule main(sys)
     sys.print(f"{count_down(1000000, 0)}")
 end

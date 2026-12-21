@@ -1786,4 +1786,4 @@ pass	examples/apps/delve.hua	24 examples: 24 passed
 pass	examples/apps/kiln.hua	21 examples: 21 passed
 pass	examples/apps/sitrep.hua	20 examples: 20 passed
 probe	compiler/tests/mcp_parity/driver.hua
-pass	compiler/tests/tco_boxed.hua	1 examples: 1 passed
+pass	compiler/tests/tco_boxed.hua	3 examples: 3 passed
