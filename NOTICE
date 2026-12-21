@@ -3,3 +3,7 @@ Copyright 2026 Joseph Learn (sirgijoe)
 
 This product includes software developed by Joseph Learn (sirgijoe).
 https://sirgijoe.com
+
+This product includes Unicode(R) Character Database data files (Unicode 15.1.0)
+in plugins/unicode/tools/ucd/ under the Unicode License V3; see
+plugins/unicode/tools/ucd/LICENSE.
