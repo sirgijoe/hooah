@@ -147,6 +147,9 @@ data Parser
     tokens [lexer.Token]
     pos Int
     prog ast.ProgramAst
+    expr_base Int
+    stmt_base Int
+    prev_exprs [ast.ExprNode]
 end
 
 rule _tok(p Parser) lexer.Token
@@ -217,14 +220,26 @@ rule _reserved_msg(w Text, what Text) Text
     f"`{w}` is a reserved word in Hooah and cannot be used as a {what}; rename it (for example `{w}_val`)"
 end
 
+rule _expr_at(p Parser, id Int) ast.ExprNode
+    if id < p.expr_base
+        return p.prev_exprs[id]
+    end
+    p.prog.exprs[id - p.expr_base]
+end
+
+rule _set_expr_ty(p Parser, id Int, ty Text) Parser
+    p.prog.exprs[id - p.expr_base].ty = ty
+    p
+end
+
 rule _add_expr(p Parser, kind ast.ExprKind, line Int) ExprParse
-    id = p.prog.exprs.len
+    id = p.expr_base + p.prog.exprs.len
     p.prog.exprs.add(ast.ExprNode(kind, line, "?"))
     ExprParse(p, id, true)
 end
 
 rule _add_stmt(p Parser, kind ast.StmtKind, line Int) StmtParse
-    id = p.prog.stmts.len
+    id = p.stmt_base + p.prog.stmts.len
     p.prog.stmts.add(ast.StmtNode(kind, line))
     StmtParse(p, id, true)
 end
@@ -251,13 +266,13 @@ rule _parse_type(p Parser) ExprParse
             return ExprParse(p, -1, false)
         end
         p = _bump(p)
-        name = f"[{p.prog.exprs[inner.id].ty}]"
+        name = f"[{_expr_at(p, inner.id).ty}]"
         if _tok(p).kind == "?"
             p = _bump(p)
             name = f"{name}?"
         end
         res = _add_expr(p, ast.EIdent(name), t.line)
-        res.p.prog.exprs[res.id].ty = name
+        res.p = _set_expr_ty(res.p, res.id, name)
         return res
     end
     if t.kind == "{"
@@ -269,14 +284,14 @@ rule _parse_type(p Parser) ExprParse
         p = kt.p
         if _tok(p).kind == "}"
             p = _bump(p)
-            name = "{" + p.prog.exprs[kt.id].ty + "}"
-            p = _set_item_check(p, t.line, p.prog.exprs[kt.id].ty)
+            name = "{" + _expr_at(p, kt.id).ty + "}"
+            p = _set_item_check(p, t.line, _expr_at(p, kt.id).ty)
             if _tok(p).kind == "?"
                 p = _bump(p)
                 name = f"{name}?"
             end
             res = _add_expr(p, ast.EIdent(name), t.line)
-            res.p.prog.exprs[res.id].ty = name
+            res.p = _set_expr_ty(res.p, res.id, name)
             return res
         end
         if _tok(p).kind != ":"
@@ -294,13 +309,13 @@ rule _parse_type(p Parser) ExprParse
             return ExprParse(p, -1, false)
         end
         p = _bump(p)
-        name = "{" + p.prog.exprs[kt.id].ty + ": " + p.prog.exprs[vt.id].ty + "}"
+        name = "{" + _expr_at(p, kt.id).ty + ": " + _expr_at(p, vt.id).ty + "}"
         if _tok(p).kind == "?"
             p = _bump(p)
             name = f"{name}?"
         end
         res = _add_expr(p, ast.EIdent(name), t.line)
-        res.p.prog.exprs[res.id].ty = name
+        res.p = _set_expr_ty(res.p, res.id, name)
         return res
     end
     if t.kind == "IDENT" or (t.kind == "KW" and t.val == "Nothing")
@@ -319,7 +334,7 @@ rule _parse_type(p Parser) ExprParse
             name = f"{name}?"
         end
         res = _add_expr(p, ast.EIdent(name), t.line)
-        res.p.prog.exprs[res.id].ty = name
+        res.p = _set_expr_ty(res.p, res.id, name)
         return res
     end
     p = _err(p, t.line, f"expected type name, found `{t.val}`")
@@ -338,12 +353,12 @@ rule _read_type_str(p Parser) BlockParse
         end
         p = _bump(p)
         id = inner.stmts[0]
-        name = f"[{p.prog.exprs[id].ty}]"
+        name = f"[{_expr_at(p, id).ty}]"
         if _tok(p).kind == "?"
             p = _bump(p)
             name = f"{name}?"
         end
-        p.prog.exprs[id].ty = name
+        p = _set_expr_ty(p, id, name)
         return BlockParse(p, [id])
     end
     if t.kind == "{"
@@ -352,14 +367,14 @@ rule _read_type_str(p Parser) BlockParse
         p = k.p
         if k.stmts.len > 0 and _tok(p).kind == "}"
             p = _bump(p)
-            st = p.prog.exprs[k.stmts[0]].ty
+            st = _expr_at(p, k.stmts[0]).ty
             p = _set_item_check(p, t.line, st)
             sname = "{" + st + "}"
             if _tok(p).kind == "?"
                 p = _bump(p)
                 sname = f"{sname}?"
             end
-            sid = p.prog.exprs.len
+            sid = p.expr_base + p.prog.exprs.len
             p.prog.exprs.add(ast.ExprNode(ast.ENothing, t.line, sname))
             return BlockParse(p, [sid])
         end
@@ -373,14 +388,14 @@ rule _read_type_str(p Parser) BlockParse
             return BlockParse(p, [Int]())
         end
         p = _bump(p)
-        kt = p.prog.exprs[k.stmts[0]].ty
-        vt = p.prog.exprs[v.stmts[0]].ty
+        kt = _expr_at(p, k.stmts[0]).ty
+        vt = _expr_at(p, v.stmts[0]).ty
         name = "{" + kt + ": " + vt + "}"
         if _tok(p).kind == "?"
             p = _bump(p)
             name = f"{name}?"
         end
-        id = p.prog.exprs.len
+        id = p.expr_base + p.prog.exprs.len
         p.prog.exprs.add(ast.ExprNode(ast.ENothing, t.line, name))
         return BlockParse(p, [id])
     end
@@ -399,7 +414,7 @@ rule _read_type_str(p Parser) BlockParse
             p = _bump(p)
             name = f"{name}?"
         end
-        id = p.prog.exprs.len
+        id = p.expr_base + p.prog.exprs.len
         p.prog.exprs.add(ast.ExprNode(ast.ENothing, t.line, name))
         return BlockParse(p, [id])
     end
@@ -679,7 +694,8 @@ rule _try_skip_type_args(p Parser) Parser
                             p = _err(p, bad_line, f"`{bad_val}` cannot appear inside `<...>`; a type argument holds only type names, `[ ]`, `{{ }}`, `:`, `,`, `.` and `?`")
                             return p
                         end
-                        return Parser(p.tokens, nxt_idx, p.prog)
+                        p.pos = nxt_idx
+                        return p
                     end
                     return p
                 end
@@ -699,7 +715,7 @@ end
 
 // Type arguments `<T>` follow only these names (json.parse<T>, csv.recs<T>, x.ask<T>); anywhere else `<` is less-than.
 rule _generic_callee(p Parser, id Int) Bool
-    when p.prog.exprs[id].kind
+    when _expr_at(p, id).kind
         ast.EField(_, nm) => return nm in ["parse", "recs", "ask"]
         _ => return false
     end
@@ -1084,9 +1100,9 @@ rule _parse_fstr(p Parser, raw Text, ln Int) ExprParse
             each stk from lr.tokens
                 sub_toks.add(lexer.Token(stk.kind, stk.val, ln, stk.col))
             end
-            sub_p = Parser(sub_toks, 0, p.prog)
+            sub_p = Parser(sub_toks, 0, p.prog, p.expr_base, p.stmt_base, p.prev_exprs)
             ep = _parse_expr(sub_p)
-            p = Parser(p.tokens, p.pos, ep.p.prog)
+            p.prog = ep.p.prog
             if not ep.ok or _tok(ep.p).kind != "EOF"
                 p = _err(p, ln, f"invalid expression `{expr_txt}` in f-string")
                 return ExprParse(p, -1, false)
@@ -1782,7 +1798,7 @@ rule _parse_data(p Parser) Parser
             p = _skip_line(p)
             continue
         end
-        fields.add(ast.FieldDecl(ft.val, p.prog.exprs[tp.stmts[0]].ty))
+        fields.add(ast.FieldDecl(ft.val, _expr_at(p, tp.stmts[0]).ty))
         p = _line_end(p, "one field per line in `data " + name + "`; put {found} on the next line")
     end
     end_ln = t.line
@@ -1837,7 +1853,7 @@ rule _parse_choice(p Parser) Parser
                     p = _err(p, fnm.line, "expected variant field type")
                     break
                 end
-                fields.add(ast.FieldDecl(fnm.val, p.prog.exprs[tp.stmts[0]].ty))
+                fields.add(ast.FieldDecl(fnm.val, _expr_at(p, tp.stmts[0]).ty))
                 if _tok(p).kind == ","
                     p = _bump(p)
                 else
@@ -1908,7 +1924,7 @@ rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int], is_native B
                 p = _err(p, pt.line, f"expected type for parameter `{pt.val}`")
                 break
             end
-            ptype = p.prog.exprs[tp.stmts[0]].ty
+            ptype = _expr_at(p, tp.stmts[0]).ty
         end
         params.add(ast.ParamDecl(pt.val, ptype))
         if _tok(p).kind == ","
@@ -1935,7 +1951,7 @@ rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int], is_native B
         tp = _read_type_str(p)
         p = tp.p
         if tp.stmts.len > 0
-            ret_ty = p.prog.exprs[tp.stmts[0]].ty
+            ret_ty = _expr_at(p, tp.stmts[0]).ty
         end
     end
     if _tok(p).kind == "KW" and _tok(p).val == "fails"
@@ -1943,7 +1959,7 @@ rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int], is_native B
         etp = _read_type_str(p)
         p = etp.p
         if etp.stmts.len > 0
-            err_ty = p.prog.exprs[etp.stmts[0]].ty
+            err_ty = _expr_at(p, etp.stmts[0]).ty
         else
             p = _err(p, t.line, "expected error type after `fails`")
         end
@@ -1965,11 +1981,11 @@ rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int], is_native B
     each ti from 0..pending_tests.len
         ex_id = pending_tests[ti]
         ln = pending_lines[ti]
-        ex = p.prog.exprs[ex_id]
+        ex = _expr_at(p, ex_id)
         when ex.kind
             ast.EBinary(op, lhs_id, rhs_id) =>
                 if op == "=="
-                    lhs = p.prog.exprs[lhs_id]
+                    lhs = _expr_at(p, lhs_id)
                     when lhs.kind
                         ast.EIdent(nm) =>
                             if nm == "__SHORT__"
@@ -1984,7 +2000,7 @@ rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int], is_native B
                                 p.prog.tests.add(ast.TestCase(ex_id, ln, f"line {ln}"))
                             end
                         ast.ECall(c_id, c_args, c_names) =>
-                            cn = p.prog.exprs[c_id]
+                            cn = _expr_at(p, c_id)
                             is_short = false
                             when cn.kind
                                 ast.EIdent(cnm) =>
@@ -2144,7 +2160,9 @@ rule parse(src Text) ast.ProgramAst
             return prog
         end
     end
-    p = Parser(lr.tokens, 0, prog)
+    p = Parser(lr.tokens, 0, prog, 0, 0, [ast.ExprNode]())
+    all_exprs = [ast.ExprNode]()
+    all_stmts = [ast.StmtNode]()
     pending_tests = [Int]()
     pending_lines = [Int]()
     seen_item = false
@@ -2307,6 +2325,18 @@ rule parse(src Text) ast.ProgramAst
         // `native` is contextual: only at the start of a line and only before `rule` or `handle`, so it stays a usable name elsewhere
         if t.kind == "IDENT" and t.val == "native" and _tok_at(p, 1).kind == "KW" and _tok_at(p, 1).val == "rule"
             seen_item = true
+            p.prev_exprs = [ast.ExprNode]()
+            each ex from p.prog.exprs
+                all_exprs.add(ex)
+            end
+            each st from p.prog.stmts
+                all_stmts.add(st)
+            end
+            p.prog.exprs = [ast.ExprNode]()
+            p.prog.stmts = [ast.StmtNode]()
+            p.expr_base = all_exprs.len
+            p.stmt_base = all_stmts.len
+            p.prev_exprs = all_exprs
             p = _parse_rule(_bump(p), [Int](), [Int](), true)
             continue
         end
@@ -2320,6 +2350,18 @@ rule parse(src Text) ast.ProgramAst
         end
         if t.kind == "KW" and t.val == "rule"
             seen_item = true
+            p.prev_exprs = [ast.ExprNode]()
+            each ex from p.prog.exprs
+                all_exprs.add(ex)
+            end
+            each st from p.prog.stmts
+                all_stmts.add(st)
+            end
+            p.prog.exprs = [ast.ExprNode]()
+            p.prog.stmts = [ast.StmtNode]()
+            p.expr_base = all_exprs.len
+            p.stmt_base = all_stmts.len
+            p.prev_exprs = all_exprs
             n_err_before = p.prog.errors.len
             p = _parse_rule(p, pending_tests, pending_lines, false)
             if p.prog.rules.len > 0
@@ -2381,6 +2423,17 @@ rule parse(src Text) ast.ProgramAst
             utl_next = _skip_nl(p).pos
         end
     end
+    p.prev_exprs = [ast.ExprNode]()
+    each ex from p.prog.exprs
+        all_exprs.add(ex)
+    end
+    each st from p.prog.stmts
+        all_stmts.add(st)
+    end
+    p.prog.exprs = all_exprs
+    p.prog.stmts = all_stmts
+    p.expr_base = 0
+    p.stmt_base = 0
     each ti from 0..pending_tests.len
         // `>> (2) == 4` is short for a call of the rule that follows it; with no rule after it the placeholder would leak into the diagnostics
         orphan_short = false

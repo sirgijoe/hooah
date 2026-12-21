@@ -673,3 +673,16 @@ Test: `compiler/tests/limits21/run.sh` (`D3`: incomplete project whose target ex
 - **`plugins/unicode/tools/gen_data.hua`:** Rewrote `gen_data.py` (moved to `to_delete/`) in pure Hooah reading pinned Unicode `15.1.0` UCD files (`plugins/unicode/tools/ucd/{UnicodeData,CompositionExclusions,CaseFolding}.txt`). Output verified **byte-identical** to `plugins/unicode/data/unidata.bin` (`88,201` bytes, SHA-256 `35B15117641C8FA408CFD9F517F4524D422A4D01F2B891BDA714818C389E4863`).
 - **`plugins/zones/tools/gen_zones.hua`:** Rewrote the TZif -> `zones.bin` converter from `gen_zones.py` (moved to `to_delete/`) in pure Hooah. Output on unpacked `tzdata==2026.6` (`2026.6/2026f`) verified **byte-identical** to `plugins/zones/data/zones.bin` (`85,987` bytes, `598` names, `324` records, SHA-256 `df4652a4b7a624399cf1eae2faaa87d9cb4307cdaa3dd21d17ad69f3e95d330f`).
 - **Verification:** `check_lang_policy.hua` (`10/10` passed, `0 debt file(s) listed`); `plugins/unicode/tests/{all,conformance,use_unicode}.hua` (`574/574`, `24/24`, `33/33` passed); `plugins/zones/tests/{all,compare}.hua` (`234/234`, `120/120` passed).
+
+## Parser local AST buffers (`parser.hua`) — quadratic COW copy fix (Dec 21 2026; seed sha256 `590437b1f26136c5ffb79d4984e8d1df55d041d61db3039760acaab40f3c5a4c`)
+- **Cause:** `Parser` holds `prog ast.ProgramAst`, and `r = _parse_*(p)` keeps `p` alive in callers while callees call `_add_expr` / `_add_stmt`, triggering O(N^2) copy-on-write copies of the entire file's `exprs` and `stmts` lists (`123 ms` lex vs `1,225 ms` parser-only on `compiler/src/checker.hua`'s `55,143` tokens).
+- **Changed (`compiler/src/parser.hua`):** Added `expr_base`, `stmt_base`, and read-only `prev_exprs` to `Parser` (with `_expr_at` and `_set_expr_ty`). `parse()` flushes `p.prog.exprs` and `p.prog.stmts` into `all_exprs` / `all_stmts` before each `rule` / `native rule` and at EOF, keeping per-rule AST buffers small while emitting final global IDs (`expr_base + len`). Seed `compiler/bootstrap/hua.c` refreshed (`590437b1...`).
+- **Timings (`.\hua.cmd check <file> --timings`, Windows, single run each before/after):**
+  - `compiler/src/main.hua` (9 modules): `parse 3491 -> 1015 ms` (`-70.9%`, `3.44x`), `check 601 -> 598 ms`, `codegen 0 ms`
+  - `compiler/src/checker.hua` (`342 KB`): `parse 1363 -> 314 ms` (`-77.0%`, `4.34x`), `check 193 -> 203 ms`, `codegen 0 ms`
+  - `compiler/src/parser.hua` (`85 KB`): `parse 202 -> 113 ms` (`-44.1%`, `1.79x`), `check 59 -> 58 ms`, `codegen 0 ms`
+- **Verification:**
+  - `rebuild.cmd -Install`: fixpoint verified (`gen1.c == gen2.c == hua.c`, SHA-256 `590437b1...`).
+  - Old (`f8c7687`) vs. new `bin\hua.exe` generated C comparison across all `pass` fixtures in `compiler/tests/MANIFEST.txt` and `examples/apps/`: `124/124` byte-for-byte identical, `0` mismatches.
+  - Windows: `parser.hua` tests (`68/68`), `run_winsuites.ps1` + `mcp_parity` (`13/13` suites PASS), `run_manifest.ps1` (`1,717` fixtures, `0` failed).
+  - WSL Linux: `bootstrap.sh` (fixpoint verified), `test_hua_sh.sh` (`ok`), `run_manifest.sh -j 4` (`1,717` fixtures, `0` failed), `san_compiler.sh` (ASan+UBSan+LSan, self-compile identical, `1,717` fixtures, `patch_strict`, `patch_compact`, `mcp_parity`, `0` sanitizer reports).
