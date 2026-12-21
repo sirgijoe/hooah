@@ -1096,6 +1096,8 @@ reject	compiler/tests/ui_cap/reject_helper_sys_ui.hua	only `main` receives `sys`
 reject	compiler/tests/ui_cap/reject_bad_arg.hua	must be Int, found Text
 reject	compiler/tests/ui_cap/reject_arg_count.hua	takes 5 argument(s)
 reject	compiler/tests/ui_cap/reject_unknown_call.hua	has no method
+reject	compiler/tests/ui_cap/reject_copy.hua	use `.clip_set(txt)`
+reject	compiler/tests/ui_cap/reject_text.hua	use `.draw_text(x, y, px, fg, bg, bold, txt)`
 reject	compiler/tests/plugins/plugin_ui_param/entry.hua	takes `ui.Ui` in rule `draw_it` but plugin.json needs only []; add "ui" to needs
 support	compiler/tests/plugins/plugin_ui_param/plugins/demo/FM-demo.md
 support	compiler/tests/plugins/plugin_ui_param/plugins/demo/demo.hua

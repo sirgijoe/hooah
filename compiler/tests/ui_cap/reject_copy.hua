@@ -1,0 +1,6 @@
+use ui
+
+rule main(sys)
+    u = sys.ui
+    _ = u.copy("hello")
+end

@@ -1,0 +1,6 @@
+use ui
+
+rule main(sys)
+    u = sys.ui
+    u.text(10, 10, 0, 16, 16777215, "hello")
+end

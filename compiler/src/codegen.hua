@@ -401,9 +401,6 @@ rule _emit_ui_call(ctx EmitCtx, mname Text, args [Int]) Text
     if mname == "box" and args.len == 6
         return f"(hua_ui_box(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i, ({_emit_expr(ctx, args[3])}).as.i, ({_emit_expr(ctx, args[4])}).as.i, ({_emit_expr(ctx, args[5])}).as.i), hua_nothing())"
     end
-    if mname == "text" and args.len == 6
-        return f"(hua_ui_text(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i, ({_emit_expr(ctx, args[3])}).as.i, ({_emit_expr(ctx, args[4])}).as.i, {_emit_expr(ctx, args[5])}), hua_nothing())"
-    end
     if mname == "glyph" and args.len == 5
         return f"(hua_ui_glyph(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.i, ({_emit_expr(ctx, args[3])}).as.i, {_emit_expr(ctx, args[4])}), hua_nothing())"
     end
@@ -412,9 +409,6 @@ rule _emit_ui_call(ctx EmitCtx, mname Text, args [Int]) Text
     end
     if mname == "present" and args.len == 0
         return "(hua_ui_present(), hua_nothing())"
-    end
-    if mname == "copy" and args.len == 1
-        return f"hua_ui_copy({_emit_expr(ctx, args[0])})"
     end
     if mname == "clip_set" and args.len == 1
         return f"hua_ui_copy({_emit_expr(ctx, args[0])})"

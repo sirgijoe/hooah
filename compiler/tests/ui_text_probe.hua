@@ -24,7 +24,7 @@ rule main(sys)
     y = line(u, y, 16, true, "16 px bold: Settings  Files  Tools")
     y = line(u, y, 20, false, "20 px: Greek Ωμέγα  Cyrillic Привет")
     y = line(u, y, 28, true, "28 px bold: Hooah Joe")
-    u.text(20, y + 8, 760, 1, 15658734, "old 8x16 bitmap font, kept for code and logs")
+    u.draw_text(20, y + 8, 16, 15658734, 1579032, false, "proportional Inter text")
     u.present()
     running = true
     while running

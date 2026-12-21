@@ -1761,11 +1761,9 @@ rule _builtin_sig(kind Text, name Text) Text
         "ui.clear" => return "I"
         "ui.rect" => return "I,I,I,I,I"
         "ui.box" => return "I,I,I,I,I,I"
-        "ui.text" => return "I,I,I,I,I,T"
         "ui.glyph" => return "I,I,I,I,T"
         "ui.resizable" => return "-"
         "ui.present" => return "-"
-        "ui.copy" => return "T"
         "ui.clip_set" => return "T"
         "ui.clip_get" => return "-"
         "ui.text_width" => return "T,I,B"
@@ -4420,7 +4418,13 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Int"
                     else if bt == "StdMod:ui" and mname == "font_metrics"
                         ty = "[Int]"
-                    else if bt == "StdMod:ui" and mname in ["open", "copy", "clip_set", "place", "target", "clip_get", "fake_pixel", "mods", "win_open", "geometry", "screens", "fit", "step", "clear", "rect", "box", "text", "glyph", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "draw_image", "win_close"]
+                    else if bt == "StdMod:ui" and mname == "copy"
+                        prog.errors.add(f"line {ln}: `ui.copy` was removed; use `u.clip_set(txt)` on `sys.ui` or a `ui.Ui` parameter")
+                        ty = "?"
+                    else if bt == "StdMod:ui" and mname == "text"
+                        prog.errors.add(f"line {ln}: `ui.text` was removed; use `u.draw_text(x, y, px, fg, bg, bold, txt)` on `sys.ui` or a `ui.Ui` parameter")
+                        ty = "?"
+                    else if bt == "StdMod:ui" and mname in ["open", "clip_set", "place", "target", "clip_get", "fake_pixel", "mods", "win_open", "geometry", "screens", "fit", "step", "clear", "rect", "box", "glyph", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "draw_image", "win_close"]
                         prog.errors.add(f"line {ln}: `ui.{mname}` is not a module function; windows and drawing need the capability: call it on `sys.ui` in `main`, or on a `ui.Ui` parameter (`u.{mname}(...)`)")
                         ty = "?"
                     else if bt.starts_with("StdMod:") and _std_mod_fns(bt.after("StdMod:")).len > 0 and not (mname in _std_mod_fns(bt.after("StdMod:")))
@@ -4540,7 +4544,13 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "ai.Error"
                     else if bt == "StdMod:ui" and mname == "fake"
                         ty = "ui.Ui"
-                    else if bt == "ui.Ui" and mname in ["open", "copy", "clip_set", "place", "target"]
+                    else if bt == "ui.Ui" and mname == "copy"
+                        prog.errors.add(f"line {ln}: `ui.Ui` has no `.copy(..)`; use `.clip_set(txt)`")
+                        ty = "Bool"
+                    else if bt == "ui.Ui" and mname == "text"
+                        prog.errors.add(f"line {ln}: `ui.Ui` has no `.text(..)`; use `.draw_text(x, y, px, fg, bg, bold, txt)`")
+                        ty = "Nothing"
+                    else if bt == "ui.Ui" and mname in ["open", "clip_set", "place", "target"]
                         ty = "Bool"
                     else if bt == "ui.Ui" and mname in ["clip_get", "step"]
                         ty = "Text"
@@ -4548,7 +4558,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Int"
                     else if bt == "ui.Ui" and mname in ["geometry", "screens", "fit", "font_metrics"]
                         ty = "[Int]"
-                    else if bt == "ui.Ui" and mname in ["clear", "rect", "box", "text", "glyph", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "draw_image", "win_close"]
+                    else if bt == "ui.Ui" and mname in ["clear", "rect", "box", "glyph", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "draw_image", "win_close"]
                         ty = "Nothing"
                     else if _is_set(bt) and bt.ends_with("}") and _known_ty(bt)
                         prog = _check_set_method(prog, ln, bt, mname, args, base_id)
