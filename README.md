@@ -20,15 +20,72 @@
 
 > A small, strict language where wrong code fails early, says exactly what to write instead, and can't be mistaken for another language.
 
-Hooah (command `hua`) is written in Hooah. The compiler turns `.hua` files into C11 and builds native programs with MSVC on Windows, or with `cc` (gcc or clang) on Linux and macOS. It exists so AI models—from small local LLMs to the largest cloud frontier models—can write correct programs, and so a person can still read what each piece does without reading the body.
+Hooah (command `hua`) is a compiled, statically typed language, written in Hooah. It exists so AI models—from small local LLMs to the largest cloud frontier models—can write correct programs, and so a person can still read what each piece does without reading the body. It is free and open source.
 
-## What makes it different
+**Contents:** [At a glance](#at-a-glance) · [Install](#install) · [First program](#run-your-first-program) · [A taste](#a-taste-of-the-language) · [What makes it different](#what-makes-it-different) · [Built with Hooah](#built-with-hooah) · [For AI agents](#for-ai-agents) · [Speed](#speed) · [Limits](#what-hooah-cant-do-and-why) · [Models](#models) · [How it is verified](#how-it-is-verified) · [What's in here](#whats-in-here)
 
-### 🎯 Hard to write wrong
-Every block closes with `end`, so one mistake doesn't cascade through the file. `a / b` always gives a `Float`; whole-number division is `a div b`. Nothing that looks like another language behaves differently from it.
+## At a glance
 
-### 🏷️ The label can't lie
-Each rule carries its signature (what goes in, what comes out, how it can fail) and `>>` tests. All of it is checked, so a reviewer can read the labels alone and trust them.
+| Question | Answer |
+|---|---|
+| Compiled or interpreted? | Compiled. `.hua` files become C11, then a native program. |
+| Where is the compiler? | In this repository, written in Hooah. It builds from a committed C seed and reproduces its own output byte for byte. |
+| How is it typed? | Statically. Types are checked before anything runs, including optional values (`T?`) and results that can fail (`T fails E`). |
+| Memory? | Values copy on write. No raw pointers and no shared mutable object graphs. |
+| Object-oriented? | No. Programs are rules (functions), `data` records and `choice` variants matched with `when`. |
+| Standard library? | Yes: text, lists, maps, sets, JSON, CSV, files, processes, HTTP, sockets, signals, math and native windows. |
+| Other libraries? | Plugins in this repository, such as sqlite, postgres, tls, image, pdf and websocket, each pinned by hash. There is no third-party registry, on purpose. |
+| C interop? | Through native plugins, which must be pinned and trusted before they load. |
+| Platforms? | Windows, Linux and macOS, built and tested on every push. |
+| Tools for agents? | Built in: `outline`, `context`, `impact`, `patch`, a field manual (`hua fm`) and an MCP server (`hua mcp`). |
+| Licence? | Apache 2.0. |
+
+## Install
+
+### Windows
+
+You need Visual Studio or the Build Tools with the C++ workload (MSVC). From the repository root, build `bin\hua.exe` once from the committed C seed (it finds MSVC with `vswhere`, or uses a developer prompt you already opened; no PowerShell and no execution-policy setting involved):
+
+```cmd
+.\bootstrap.cmd
+```
+
+Check that the compiler still reproduces itself (runs `bootstrap.cmd` first if `bin\hua.exe` is missing):
+
+```cmd
+.\compiler\rebuild.cmd
+```
+
+### Linux and macOS
+
+You only need a C compiler (`cc`). Build the compiler from the committed C seed (this also verifies the self-hosting fixpoint):
+
+```sh
+sh ./bootstrap.sh
+```
+
+## Run your first program
+
+A report on the folder you are in:
+
+```cmd
+.\hua.cmd run .\examples\apps\sitrep.hua .
+```
+
+```sh
+sh ./hua.sh run ./examples/apps/sitrep.hua .
+```
+
+It prints the size by file type, the heaviest files, stale files, likely duplicates and a GREEN, AMBER or RED call. Two more to try:
+
+```sh
+sh ./hua.sh run ./examples/apps/kiln.hua bisque04    # a kiln firing plan with times and a power estimate
+sh ./hua.sh run ./examples/apps/delve.hua            # a terminal roguelike
+```
+
+Run a file's tests with `hua test <file>`. An unknown command prints the usage line and exits with status 2. Each of these three programs is under 500 lines, with its tests beside each rule.
+
+## A taste of the language
 
 ```text
 >> double(4) == 8
@@ -37,8 +94,43 @@ rule double(n Int) Int
 end
 ```
 
+The line starting `>>` is a test. The signature says what goes in, what comes out and how the rule can fail. All of it is checked, so a reviewer can read the labels alone and trust them.
+
+## What makes it different
+
+### 🎯 Hard to write wrong
+Every block closes with `end`, so one mistake doesn't cascade through the file. `a / b` always gives a `Float`; whole-number division is `a div b`. Nothing that looks like another language behaves differently from it.
+
+### 🏷️ The label can't lie
+Each rule carries its signature (what goes in, what comes out, how it can fail) and `>>` tests. A result that can fail has to be handled, and an expression whose result would depend on call order is rejected.
+
 ### ⚙️ Native and self-hosting
-The compiler compiles itself and reproduces its own output byte for byte. Results are checked under ASan and LSan on Linux.
+The compiler compiles itself and reproduces its own output byte for byte. Everything in this repository is written in Hooah, apart from the C it compiles to, the launch and test scripts, and a short named list of independent test checks.
+
+## Built with Hooah
+
+| Program | What it is | Where |
+|---|---|---|
+| `sitrep` | Folder report with a readiness call | [`examples/apps/sitrep.hua`](./examples/apps/sitrep.hua) |
+| `kiln` | Kiln firing planner | [`examples/apps/kiln.hua`](./examples/apps/kiln.hua) |
+| `delve` | Terminal roguelike with seeded dungeons | [`examples/apps/delve.hua`](./examples/apps/delve.hua) |
+| Hooah Prompt | Offline prompt library, a native desktop app of more than 1,200 files | separate project |
+| Squire | Inventory and collection manager | separate project |
+| ROM packer | Binary file packer | separate project |
+| Hooah Joe | A local AI agent, working and being polished | separate project |
+
+There are also ten reference programs in [`examples/reference/`](./examples/reference), from a file tool to a web app.
+
+## For AI agents
+
+If a model or an agent is going to write Hooah from this repository, start here:
+
+1. Load the manual before writing any code: `hua fm --brief` prints the short core (about 2 KB), `hua fm --topic <name>` prints one chunk and `hua fm --list` lists them. The full text is [`docs/FM.md`](./docs/FM.md). Do not guess the syntax from another language.
+2. Read and change code in small pieces: `hua outline --project <entry.hua>` (signatures only), `hua context <file>` and `hua context --project <entry.hua>` (the code that matters), `hua impact <entry.hua> <name>` (every place a rule is used), and `hua patch <file> <rule>` (replace one rule atomically; it keeps the attached `>>` tests, runs them, and fuzzes the signature before it writes).
+3. `hua test <file>` prints one summary line when everything passes. Add `-v` for the full output.
+4. `hua mcp` serves the same commands to agents that speak MCP. It keeps parsed modules in memory between calls.
+
+[`docs/AGENT-WORKFLOW.md`](./docs/AGENT-WORKFLOW.md) has the full workflow, and the limits below and [`docs/KNOWN-BUGS.md`](./docs/KNOWN-BUGS.md) say what to expect.
 
 ## Speed
 
@@ -60,7 +152,8 @@ These measure the speed of the native programs Hooah produces, not how cheap Hoo
 
 Every limit here is either a choice (it keeps programs easy to check and hard to get wrong) or work that has not been done yet. None stops you from building command-line tools, servers, scrapers, bots, data tools or desktop programs today.
 
-**Left out on purpose**
+<details>
+<summary><b>Left out on purpose</b></summary>
 
 - **No inline lambdas or closures.** `xs.map(rule_name)`, `.keep`, `.any` and `.all` take the name of a one-parameter rule and cannot capture a local variable; use `each` for that. There are no captured environments to get wrong, and one way to write each thing.
 - **No nested patterns, default parameters or variadic functions.** A pattern is a variant name plus names to bind, so `Pass(Happy)` needs a second `when`. The grammar stays small and every construct has one form.
@@ -74,27 +167,21 @@ Every limit here is either a choice (it keeps programs easy to check and hard to
 - **A read-only handle (`fs.Read`) cannot be passed where `fs.Files` is expected.** A read-only handle must never gain write access.
 - **`f"{xs.first}"` prints `Hold(1)`, and `run(cmd)` uses a shell.** Options print as options; `run_args` avoids the shell.
 
-**Not built yet**
+</details>
+
+<details>
+<summary><b>Not built yet</b></summary>
 
 - **No user-defined threads or async.** Races, locks and deadlocks are a common source of subtle bugs in AI-written code. Today you get `net.wait` multiplexing, streaming `proc` and `http`, and single-threaded UI loops.
 - **No user-defined generics or traits.** This keeps the type checker small and its errors short. Generics exist only on the built-in types (`[T]`, `{K: V}`, `{T}`, `T?`, `T fails E`, `json.parse<T>`, `csv.recs<T>`).
 - **No browser or WebAssembly target.** It needs a new code generator and runtime, not a change to the language.
-- **No debugger, profiler or language server in the shipped `hua` command.** A separate Python front end used during development has experimental `debug`, `profile` and `lsp` commands, but it is not part of this repository; here, editors have syntax highlighting, and agents use `outline`, `context`, `impact` and `patch`.
+- **No debugger, profiler or language server in the shipped `hua` command.** Editors have syntax highlighting, and agents use `outline`, `context`, `impact` and `patch`.
 - **Looping backwards over long text with invalid UTF-8 in it is slow.** Backward steps are exact only for valid text.
 - **Windows builds need a second bootstrap pass after a code generator change.**
 
+</details>
+
 Known bugs are listed in [`docs/KNOWN-BUGS.md`](./docs/KNOWN-BUGS.md).
-
-## For AI agents
-
-If a model or an agent is going to write Hooah from this repository, start here:
-
-1. Load the manual before writing any code: `hua fm --brief` prints the short core (about 2 KB), `hua fm --topic <name>` prints one chunk and `hua fm --list` lists them. The full text is [`docs/FM.md`](./docs/FM.md). Do not guess the syntax from another language.
-2. Read and change code in small pieces: `hua outline --project <entry.hua>` (signatures only), `hua context <file>` and `hua context --project <entry.hua>` (the code that matters), `hua impact <entry.hua> <name>` (every place a rule is used), and `hua patch <file> <rule>` (replace one rule atomically; it keeps the attached `>>` tests, runs them, and fuzzes the signature before it writes).
-3. `hua test <file>` prints one summary line when everything passes. Add `-v` for the full output.
-4. `tools/hua_mcp/server.py` exposes the same commands as an MCP server for agents that speak MCP.
-
-[`docs/AGENT-WORKFLOW.md`](./docs/AGENT-WORKFLOW.md) has the full workflow, and the limits above and [`docs/KNOWN-BUGS.md`](./docs/KNOWN-BUGS.md) say what to expect.
 
 ## Models
 
@@ -107,47 +194,13 @@ The compiler works on its own. Frontier models can write Hooah directly using th
 
 **Why Qwen, and training your own:** Qwen3.5 is the base because it scored best of the bases tried so far; the ledger also lists a Gemma 4 12B run (39), and differences this small are within the noise noted above. Its content filters do not touch what Hooah needs. The training and scoring scripts are in [`training/`](./training), so you can train a model on any base you prefer. The training data itself (`training/data`) is gitignored and is not in the repository.
 
-## Quickstart
+## How it is verified
 
-### Windows
-
-You need Visual Studio or the Build Tools with the C++ workload (MSVC). From the repository root, build `bin\hua.exe` once from the committed C seed (it finds MSVC with `vswhere`, or uses a developer prompt you already opened; no PowerShell and no execution-policy setting involved):
-
-```cmd
-.\bootstrap.cmd
-```
-
-Then:
-
-```cmd
-.\hua.cmd test .\compiler\tests\selfhost_features.hua
-.\hua.cmd run .\compiler\tests\hello_basic.hua
-```
-
-Check that the compiler still reproduces itself (runs `bootstrap.cmd` first if `bin\hua.exe` is missing):
-
-```cmd
-.\compiler\rebuild.cmd
-```
-
-> Windows (MSVC) is checked on a real Windows machine: the fixpoint, the fixture suite and the PowerShell wrapper were run there for the current compiler.
-
-### Linux and macOS
-
-You only need a C compiler (`cc`). Build the compiler from the committed C seed (this also verifies the self-hosting fixpoint), then use it:
-
-```sh
-sh ./bootstrap.sh
-sh ./hua.sh run ./compiler/tests/hello_basic.hua
-sh ./hua.sh test ./compiler/tests/map_get_opt.hua
-sh ./hua.sh run ./compiler/tests/proc_run_args.hua -- first second
-```
-
-Anything after `--` is passed to the program. An unknown command prints the usage line and exits with status 2.
-
-The Windows-only `ui` module is not available there.
-
-> macOS and Linux are both built and tested on every push by CI (fixpoint verified, all compiler tests passing).
+- More than 1,700 fixtures run on Windows, Linux and macOS on every push.
+- The compiler must reproduce its own C output byte for byte before a change is accepted.
+- The compiler itself is built with address, undefined-behaviour and leak checking and run across the whole fixture set on Linux.
+- Generated programs are compared across both code generators and across C compilers.
+- Every measured result, including the ones that were withdrawn, is in [`docs/BENCHMARK-LEDGER.md`](./docs/BENCHMARK-LEDGER.md).
 
 ## What's in here
 
@@ -157,7 +210,7 @@ The Windows-only `ui` module is not available there.
 | `compiler/bootstrap/` | The compiler's own C output (`hua.c`), used to build it on Linux and macOS |
 | `examples/` | Example programs: `apps/`, `reference/`, `language_test/` and `benchmarks/` |
 | `plugins/` | Optional native plugins (sqlite, tls, image, audio, mysql, redis and more), each pinned by hash and checked for the system calls it may use |
-| `tools/` | Test and verification scripts, the MCP server (`hua_mcp/`) and the benchmark helpers |
+| `tools/` | Test, proof and verification scripts and the benchmark helpers |
 | `docs/` | Field manual, agent workflow, known bugs and the benchmark ledger |
 | `editors/` | Syntax highlighting |
 | `training/` | Fine-tuning, evaluation and cloud-GPU scripts used to train models to write Hooah, with engineering notes |
@@ -170,10 +223,6 @@ The Windows-only `ui` module is not available there.
 - [`compiler/SPEC.md`](./compiler/SPEC.md): the language surface
 - [`docs/BENCHMARK-LEDGER.md`](./docs/BENCHMARK-LEDGER.md): every measured result, with the compiler hash
 
-<p align="center">
-  <sub>Made by Joe, free and open source. More at <a href="https://sirgijoe.com">sirgijoe.com</a></sub>
-</p>
-
 ## AI assistance
 Hooah is built by Joseph Learn, who set the goal, directs the work, reviews every commit and is the author of record. AI tools did a large share of the writing, and this is what each did:
 
@@ -183,3 +232,11 @@ Hooah is built by Joseph Learn, who set the goal, directs the work, reviews ever
 - **Codex (OpenAI)** and **Grok (xAI)** also helped earlier in the project.
 
 Joseph reviews every commit, and the test suite runs before each one.
+
+## License
+
+Apache License 2.0. See [`LICENSE`](./LICENSE) and [`NOTICE`](./NOTICE).
+
+<p align="center">
+  <sub>Made by Joe, free and open source. More at <a href="https://sirgijoe.com">sirgijoe.com</a></sub>
+</p>
