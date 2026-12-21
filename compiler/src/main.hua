@@ -2772,6 +2772,9 @@ rule _diagnose(args [Text], files fs.Files, runner proc.Runner, app_dir Text, en
     if pm.incomplete != ""
         out.print(pm.incomplete)
         out.print(d.text)
+        if d.code == 0
+            return Pass(0)
+        end
         return Pass(3)
     end
     out.print(d.text)

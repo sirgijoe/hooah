@@ -45,5 +45,9 @@ HUA_TEST_HINT=0 "$H" diagnose "$T/big/lib.hua" >"$T/o" 2>&1; rc=$?
 printf '>> special(1) == 3\nrule special(x Int) Int\n    x + 1\nend\n' >"$T/small/lib.hua"
 HUA_TEST_HINT=0 "$H" diagnose "$T/small/lib.hua" >"$T/o" 2>&1; rc=$?
 [ $rc -eq 1 ] && ! grep -q INCOMPLETE "$T/o" || bad "D2 diagnose on a small project (rc $rc): $(one "$T/o")"
+# D3 diagnose on an incomplete project whose target examples all pass: prints INCOMPLETE, exits 0
+printf '>> special(1) == 2\nrule special(x Int) Int\n    x + 1\nend\n' >"$T/big/lib.hua"
+HUA_TEST_HINT=0 "$H" diagnose "$T/big/lib.hua" >"$T/o" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(sed -n 1p "$T/o" | cut -c1-12)" = "INCOMPLETE: " ] && grep -Fq 'all 1 examples pass' "$T/o" || bad "D3 diagnose passing on a cut project (rc $rc): $(one "$T/o")"
 if [ $fail -eq 0 ]; then echo "limits21: all checks passed"; else echo "limits21: FAILED"; fi
 exit $fail
