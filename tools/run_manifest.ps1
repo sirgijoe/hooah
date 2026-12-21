@@ -12,7 +12,9 @@ if (-not (Test-Path -LiteralPath $BinHua)) { Write-Error "run_manifest: missing 
 if ((Get-Item -LiteralPath $SeedC).LastWriteTimeUtc -gt (Get-Item -LiteralPath $BinHua).LastWriteTimeUtc) {
     Write-Warning "run_manifest: bin\hua.exe is older than compiler\bootstrap\hua.c"
 }
-Write-Host ("run_manifest: bin\hua.exe sha256 " + (Get-FileHash -LiteralPath $BinHua -Algorithm SHA256).Hash.ToLowerInvariant())
+$sha = [System.Security.Cryptography.SHA256]::Create()
+try { $fs = [System.IO.File]::OpenRead($BinHua); try { $binHash = ([System.BitConverter]::ToString($sha.ComputeHash($fs))).Replace("-", "").ToLowerInvariant() } finally { $fs.Dispose() } } finally { $sha.Dispose() }
+Write-Host ("run_manifest: bin\hua.exe sha256 " + $binHash)
 if (-not $Manifest) { $Manifest = Join-Path $Root "compiler\tests\MANIFEST.txt" }
 $Hua = Join-Path $Root "hua.cmd"
 $entries = @()

@@ -10,9 +10,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Bootstrap compiler from C seed (bootstrap.cmd)
+        shell: cmd
+        run: .\bootstrap.cmd
+
       - uses: ilammy/msvc-dev-cmd@v1
 
-      - name: Build the compiler and check that it reproduces itself
+      - name: Check compiler reproduces itself
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -22,8 +26,7 @@ jobs:
             cl /nologo /O2 /std:c11 /I $rt $c "$rt\hua_rt.c" "/Fe:$exe" /Fo:build\bootstrap\ /link /STACK:268435456
             if ($LASTEXITCODE -ne 0) { throw "cl failed for $c" }
           }
-          Build-C "compiler\bootstrap\hua.c" "build\bootstrap\hua_seed.exe"
-          & build\bootstrap\hua_seed.exe build compiler\src\main.hua build\bootstrap\gen1.c
+          & bin\hua.exe build compiler\src\main.hua build\bootstrap\gen1.c
           if ($LASTEXITCODE -ne 0) { throw "seed build failed" }
           Build-C "build\bootstrap\gen1.c" "build\bootstrap\hua_gen1.exe"
           & build\bootstrap\hua_gen1.exe build compiler\src\main.hua build\bootstrap\gen2.c

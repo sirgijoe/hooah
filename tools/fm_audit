@@ -18,6 +18,46 @@ if [ -f "$fmfile" ]; then
     /^<!-- desc: / { d = $0; sub(/^<!-- desc: [^ ]+ ?/, "", d); sub(/ ?-->$/, "", d); nd[$3]++; ld[$3] = length(d); next }
     /^<!-- chunk: / { ch[++n] = $3 }
     END { for (i = 1; i <= n; i++) { c = ch[i]; if (nd[c] != 1 || ld[c] < 1 || ld[c] > 50) { print "FAIL " f ": chunk " c " needs one desc line of 1..50 characters"; miss++ } }; exit miss > 0 }' "$fmfile" || bad=$((bad + 1))
+  # A4: every dotted member/call in a brief line must appear in FM.md, and every `fn(...)` -> `Ret` must not omit `fails` from its chunk's full signature
+  awk -v f="$fmfile" '
+    function flush_chunk(    s, m, seg, fn, ret, b, bseg) {
+      if (name == "" || name == "core_brief" || name == "core_notes" || name == "history" || body == "") return
+      s = brief
+      while (match(s, /\.[A-Za-z_][A-Za-z0-9_]*/)) {
+        m = substr(s, RSTART, RLENGTH)
+        s = substr(s, RSTART + RLENGTH)
+        if (m ~ /^\.(hua|md|json|exe|sh|c|h|so|0|k|rule)$/) continue
+        if (index(all_body, m) == 0) {
+          print "FAIL " f ": brief of chunk " name " names `" m "` not in manual"
+          miss++
+        }
+      }
+      s = brief
+      while (match(s, /[A-Za-z_][A-Za-z0-9_]*\([^)]*\)` -> `[^`]+`/)) {
+        seg = substr(s, RSTART, RLENGTH)
+        s = substr(s, RSTART + RLENGTH)
+        fn = seg; sub(/\(.*/, "", fn)
+        ret = seg; sub(/.*` -> `/, "", ret); sub(/`$/, "", ret)
+        if (ret !~ /fails /) {
+          b = body
+          while (match(b, "(^|[^A-Za-z0-9_])" fn "\\([^)]*\\)` -> `[^`]+`")) {
+            bseg = substr(b, RSTART, RLENGTH)
+            b = substr(b, RSTART + RLENGTH)
+            if (bseg ~ /fails /) {
+              print "FAIL " f ": brief of chunk " name " omits `fails` on `" fn "()` (" ret " vs " bseg ")"
+              miss++
+              break
+            }
+          }
+        }
+      }
+    }
+    NR == FNR { if ($0 !~ /^<!-- /) all_body = all_body "\n" $0; next }
+    /^<!-- chunk: / { flush_chunk(); name = $3; brief = ""; body = ""; next }
+    /^<!-- brief: / { brief = brief "\n" $0; next }
+    /^<!-- / { next }
+    name != "" { body = body "\n" $0 }
+    END { flush_chunk(); exit miss > 0 }' "$fmfile" "$fmfile" || bad=$((bad + 1))
 fi
 for md in ${FM_AUDIT_FILES:-docs/FM.md plugins/*/FM-*.md}; do
   [ -f "$md" ] || continue
