@@ -1,6 +1,6 @@
 # Hooah Field Manual (Compiler-Verified)
 
-<!-- `hua fm FILE` prints Core plus only the chunks the file needs. A chunk runs from its `<!-- chunk: name -->` line to the next one; the marker lines are not printed. Every chunk but the two Core ones has `<!-- brief: text -->` lines (several lines are joined) that `hua fm --brief` prints for it; tools/fm_audit fails a chunk without one. Each chunk has one `<!-- desc: name text -->` line below (at most 50 characters) that `hua fm --list` prints after its size. HUA_FM_FULL=1 loads whole sections. The names are read by compiler/src/devtools.hua; tools/fm_audit checks that they match. -->
+<!-- `hua fm FILE` prints Core plus chunks matched approximately by tokens in the file (an unrelated chunk can appear). A chunk runs from its `<!-- chunk: name -->` line to the next one; the marker lines are not printed. Every chunk but the two Core ones has `<!-- brief: text -->` lines (several lines are joined) that `hua fm --brief` prints for it; tools/fm_audit fails a chunk without one. Each chunk has one `<!-- desc: name text -->` line below (at most 50 characters) that `hua fm --list` prints after its size. HUA_FM_FULL=1 loads whole sections. The names are read by compiler/src/devtools.hua; tools/fm_audit checks that they match. -->
 <!-- desc: core_brief core syntax, types, traps -->
 <!-- desc: core_notes edge rules: exits, side effects -->
 <!-- desc: data records and choices -->
@@ -45,7 +45,7 @@
 ## FM Core (Always Loaded)
 <!-- chunk: core_brief -->
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -66,7 +66,7 @@
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 <!-- chunk: core_notes -->
 - **Core Details & Edge Rules:**
-  - `main` returns `Nothing`, so it ends with code 0, or code 1 when a `fails` main returns `Fail` (the error goes to stderr) or a fault stops it. `sys.exit(n)` ends the program at once with code `n` (`Int` 0..255, else fault R814); only `main` has `sys`, so only `main` calls it (a helper hands its result up to `main`).
+  - `main` returns `Nothing` (code 0; `Fail` -> stderr, code 1; a `fails` `main` returns `Pass(Nothing)` on success). `sys.args[0]` is the first user arg. `sys.exit(n)` ends at once (`Int` 0..255, else fault R814; `main` only).
   - A call with a side effect (`.pop()`, `.add(..)`, `.remove_at(..)`, `.remove(..)`, a call that uses `sys.out`, `rng` or another capability) next to another part of the same expression that uses what it changes, or that has a side effect of its own in a map literal, range, slice, index or assignment target, is an error: "bind the call to a variable first" (`v = xs.pop()` on its own line, then use `v`). `f"{xs.pop()}{xs.pop()}"` and `a() + b()` run left to right.
   - A rule that returns a value must end in a value on every path: an `if` without `else`, a loop, or a literal `when` with no `_` arm as the last statement is an error. When the last statement is a `when`, it must cover every variant (or `Hold` and `Absent`, `Pass` and `Fail`, `true` and `false`) or end in `_`.
   - A rule with `fails E` must return `Pass(value)` or `Fail(e)` (never bare `T`); `Pass`/`Fail` in a rule without `fails` is an error.
@@ -75,7 +75,7 @@
   - `Int(s)` / `Float(s)` are strict: leading spaces, hex, `inf` and `nan` give `Absent` (`Int(s)` also on overflow). Float division by zero is a fault (R802). An empty `[]`, `{}` or `Absent` takes its type from the first thing stored in it (`xs.add(e)`, `xs[i] = e`, `m[k] += d`, `xs.concat(list)`, `xs = call()`, `b = Hold(e)`); a name still open at the end of its block is an error ("cannot tell what `xs` holds": write `xs = [Int]()`), so R813 can only come from untyped JSON. An `Int` and a `Float` are equal only when they are exactly the same number.
   - Built-in methods are checked for argument count and types (`"abc".trim(1, 2)` is an error). A mixed Int and Float list or map literal is one `Float` collection (`[1, 2.5]` is `[1.0, 2.5]`).
   - `each i from 0..n` (the end is excluded: `0..3` gives 0, 1, 2; `xs[a..b]` also stops before `b`). `return x` leaves a rule early; `break` and `continue` work inside `while` and `each`; `not x` negates a Bool (also `and`, `or`).
-  - `hua check` and `hua build` type-check `>>` examples too (an error says "in a `>>` example"); only `hua test` runs them. Only `== expected` is valid in short `>> (args)` form (for a `fails` rule write `== Pass(v)` or `== Fail(e)`); to check `.is_fail` or fields, name the rule: `>> f(args).is_fail`. Running `hua test entry.hua` runs tests in the entry file and every `use`d module; `hua test <folder>` runs each listed file's examples once (`--recursive` adds subfolders).
+  - `>>` examples are optional per rule; `hua check`/`build` type-check them (an error says "in a `>>` example") without running; `hua test`, `diagnose` and `patch` run them. Only `== expected` is valid in short `>> (args)` form (for a `fails` rule write `== Pass(v)` or `== Fail(e)`); to check `.is_fail` or fields, name the rule: `>> f(args).is_fail`. Running `hua test entry.hua` runs tests in the entry file and every `use`d module; `hua test <folder>` runs each listed file's examples once (`--recursive` adds subfolders).
   - Rounding ties go away from zero, not to even: `2.5.round(0)` is `3.0`, `(-2.5).round(0)` is `-3.0`.
   - `xs.map(rule)`, `.keep`, `.any` and `.all` take the NAME of a one-parameter rule (`xs.map(double)`), never an inline expression or lambda.
   - Lists `[T]`: `.len`, `.is_empty`, `.add(x)` (mutates in place), `.remove_at(i)` -> `T`, `.pop()` -> `T?` (`Absent` when empty: `xs.pop().or(d)`), `.get(i)` -> `T?`, `.first` / `.last` / `.min` / `.max` -> `T?`, `.sum`, `.unique`, `.reversed`, `.concat(other)`, `.count(x)`, `.index_of(x)` -> `Int?`, `xs[a..b]`, `x in xs`.
@@ -85,7 +85,7 @@
 ## FM Data & Choice
 <!-- chunk: data -->
 <!-- brief: - `data Name ... end`, `choice Name ... end`: construct positionally `Item("a", 1)`. Copy-on-write values (reassign `xs = f(xs)`); capabilities mutate shared state. -->
-- Every type name written in a field, parameter or result must exist (`Strng` is an error and names the closest type). A record has only its own fields (`p.len` is an error); a field may be called `keys` or `values`, also across modules.
+- Every type name written in a field, parameter or result must exist (`Strng` is an error and names the closest type). A record has only its own fields (`p.len` is an error); a field may be called `keys` or `values`, also across modules. Complete declaration: `data Item` / `    name Text` / `    qty Int` / `end` and `choice Kind` / `    Empty` / `    Tagged(label Text)` / `end`.
 - Construct records positionally: `Item("mug", 2)` (optional fields `[T]?`, `{K: V}?` work normally). Copy-on-write value semantics isolate mutations on copied `data`/`[T]`/`{K: V}` values — helpers that transform a collection must return it and callers must reassign (`xs = add_one(xs)`). Capability handles (`io.Out`, `fs.Files`, `rand.Source`, `http.Client`, `proc.Runner`) are the exception and mutate shared state.
 - `Text(v)`, f-strings and `out.print` show a payload variant by position (`Gray(4)`); `json.emit` writes `{"Gray":{"level":4}}`.
 <!-- chunk: when -->
@@ -172,6 +172,7 @@ end
 - `fs.fake` / `fs.fake_read` accept `{Text: Bytes}`
 - `fs.Files` is accepted where `fs.Read` is expected (it only loosens: `fs.Read` is still not accepted where `fs.Files` is).
 - `files.zip`, `zip_list` and `unzip` work on `fs.fake` (stored entries, the same checks as the real disk). `hua check|test|build` on a plugin's own source file that is native or has data files says so (test it through `use <plugin>`, e.g. its `tests/all.hua`).
+- File-reading `main` example: `rule main(sys) fails fs.Error` / `    if sys.args.len == 0` / `        return Pass(Nothing)` / `    end` / `    sys.print(sys.files.read(sys.args[0])?)` / `    Pass(Nothing)` / `end`.
 <!-- chunk: fsstream -->
 <!-- brief: - `fs` streaming (a file larger than memory): `id = files.open(p)?` -> Int (`fs.NotFound` for a missing file or a folder, `fs.Denied` outside a limited capability; also on `fs.Read`), `files.read_chunk(id, max)` -> `Bytes? fails fs.Error` (exactly `max` bytes unless the end came first, at most 8 MB; `Absent` at the end), `files.read_line(id)` -> `Text? fails fs.Error` (no `\n` / `\r\n`; the last line even with no newline; a leading BOM dropped; a NUL byte or a line over 64 MB is `fs.Failed`), `files.close(id)`; chunks and lines mix on one reader; 32 readers at once; a bad or closed id is `fs.Failed`; the fake reads a snapshot of the stored file. -->
 - `fs` streaming (a file larger than memory): `id = files.open(p)?` -> Int (`fs.NotFound` for a missing file or a folder, `fs.Denied` outside a limited capability; also on `fs.Read`), `files.read_chunk(id, max)` -> `Bytes? fails fs.Error` (exactly `max` bytes unless the end came first, at most 8 MB; `Absent` at the end), `files.read_line(id)` -> `Text? fails fs.Error` (no `\n` / `\r\n`; the last line even with no newline; a leading BOM dropped; a NUL byte or a line over 64 MB is `fs.Failed`), `files.close(id)`; chunks and lines mix on one reader; 32 readers at once; a bad or closed id is `fs.Failed`; the fake reads a snapshot of the stored file.
@@ -254,11 +255,11 @@ end
 - `u.fake_pixel` also reads what `u.rect`, `u.box`, `u.glyph` and `u.clear` drew.
 <!-- chunk: commands -->
 <!-- brief: - `hua help` (also `hua --help`, `hua fm --tools`) lists every command with its flags, one line each. -->
-- `hua help` / `hua --help` / `hua fm --tools`: this list. Exit codes: 0 ok, 1 failed, refused, or unknown topic, 2 usage, unknown command, or unknown flag, 3 ambiguous, incomplete, or untracked (such as field `impact`).
+- `hua help` / `hua --help` / `hua fm --tools`: this list. Exit codes: 0 ok, 1 failed or refused, 2 usage, unknown command, or unknown flag, 3 ambiguous, incomplete, untracked, or unknown topic (such as field `impact` or `fm --topic`).
 - `hua check <file> [--timings] [--strict]`: type-check the program and its `>>` examples; with warnings it says `checked, with N warnings` (still exit 0), and `--strict` makes any warning exit 1.
 - `hua test <file|folder> [--recursive] [-v] [--timings] [--fuzz] [--allow-slow]`: run the `>>` examples (a folder: every .hua file in it; `--recursive` (`-r`) also its subfolders). `hua testlist <folder> [--recursive]`: the files `hua test <folder>` would run, one per line.
 - `hua run <file> [-v] [-- args]`: build and run (exits with the program's code). `hua build <file> [-o out]`: build a program.
-- `hua fm [file] [--brief] [--topic a,b] [--with-core] [--list] [--tools] [--for "words"]`: the manual; `--list` names the topics, and `--for "split words trim"` returns chunks matching any of the space-separated words.
+- `hua fm [file] [--brief] [--topic a,b] [--with-core] [--list] [--tools] [--for "words"]`: the manual (`file` selects Core plus chunks matched approximately by tokens in `file`; `--list` names the topics, and `--for "split words trim"` returns chunks matching any of the space-separated words).
 - `hua outline <file> [--project] [--with-tests] [--include-plugins]`: signatures with line numbers.
 - `hua context <file> <rule|CONST> [--type] [--no-core] [--entry app.hua] [--key k]` or `hua context --project <entry>`: a rule with its types, callees, callers, tests.
 - `hua slice <file> <rule>...`: only those rules with their `>>` lines. `hua impact <entry> <symbol>`: every definition and use as `file:line` (`NOT TRACKED` with exit 3 on record fields).
@@ -270,12 +271,12 @@ end
 - `hua rename <file> <old|Type.field> <new>`: project-wide, compile-checked. `hua fmt <file> [--check|--stdout]`: whitespace only.
 - `hua version`, `hua pin <plugin folder>`, `hua trust <plugin folder>`, `hua toolchain [status|path]`, `hua mcp [--root <dir>] [--allow-self-patch]` (an uncaught runtime fault exits the server; a new server starts with an empty cache).
 <!-- chunk: tools -->
-<!-- brief: - Tools: `outline [--project]`, `context`, `impact`, `patch`, `fm --list` / `--topic` / `--brief`, `fmt`; exit codes 0 ok, 1 failed/refused/unknown topic, 2 usage/unknown command/flag, 3 ambiguous/incomplete/untracked. -->
+<!-- brief: - Tools: `outline [--project]`, `context`, `impact`, `patch`, `fm --list` / `--topic` / `--brief`, `fmt`; exit codes 0 ok, 1 failed/refused, 2 usage/unknown command/flag, 3 ambiguous/incomplete/untracked/unknown topic. -->
 - Source tools: `hua outline <file> [--project]` (signatures with line numbers); `hua context <file> <rule> [--type] [--no-core] [--entry app.hua]`; `hua context <file> <CONST> [--key k]`; `hua context --project <entry>` (raw source under 4 KB, else outline).
 - `hua impact <entry.hua> <symbol>` returns `NOT TRACKED` on record fields and ends with `// used by N rules: ...` (up to 8).
 - `hua patch` rejects without `--entry` on a project cut at a walk cap (5000 files, 16 MB or 500 folders: `INCOMPLETE: ...`), as `rename` and `--delete` do; run from a narrower folder or module root. `--line "old" "new"` matches one trimmed line (0 or 2+ matches refuse). After writing, test files that `use` the patched file run and print `users: ...`.
 - `hua fm --list` lists topics with sizes; `hua fm --topic fs,json` loads chunks (`--with-core` adds Core). `hua test <folder>` runs each `.hua` file's examples once (`--recursive` adds subfolders); `hua search <word> [folder]` caps at 20 matches and exits 1 on no match.
-- Exit codes: 0 ok, 1 failed, refused, or unknown topic (`search` no match, `fm --topic` unknown), 2 usage, unknown command, or unknown flag, 3 ambiguous, incomplete (`diagnose` skipped files), or untracked (field `impact`). `hua run` exits with the program's code. See `hua help` (`hua fm --tools`) for the full command and flag list.
+- Exit codes: 0 ok, 1 failed or refused (`search` no match), 2 usage, unknown command, or unknown flag, 3 ambiguous, incomplete (`diagnose` skipped files), untracked (field `impact`), or unknown topic (`fm --topic`). `hua run` exits with the program's code. See `hua help` (`hua fm --tools`) for the full command and flag list.
 - `hua rename <file> Type.field new` updates the declaration, named arguments and `.field` reads typed as `Type`, refusing any site it cannot type.
 - Checker & runtime diagnostics: `check`/`test` warn on unused locals (drop with `_ = f()`), pure values on their own line (`xs.sorted`), mutated container/record params in a `Nothing` rule, and `{name}` without `f"..."`. Faults name rule and line; nesting deeper than 400000 calls (or deep `==`, `<`, `Text(v)`, `json.emit`) faults R815. Mistyped commands, flags, rules or topics add `did you mean`.
 - `hua version` is 3.0; plugin `hua` field must be `N.N[.N]` and `<= 3.0`. `hua pin` pins every module and fm file named by a plugin.
@@ -306,6 +307,6 @@ rule main(sys)
     end
 end
 ```
-- Finish-plan 4a (core capabilities): `http` failures are a typed `http.Error` (breaking, see `http`), `.bytes` / `.stdout_bytes` and Bytes request bodies, `proc` `read_line` / `wait`, `fs` `info` / `copy`, `hash` raw digests and `hmac_sha256`, and a missing `curl` on Unix is a clear `http.Failed`.
+- Finish-plan 4a (core capabilities): `http` failures are a typed `http.Error` (breaking, see `http`), `.bytes` / `.stdout_bytes` and Bytes request bodies, `proc` `read_line` / `wait`, `fs` `info` / `copy`, `hash` raw digests and `hmac_sha256`, and (superseded by Finish-plan G1 in `http`, which uses an internal HTTP/1.1 client with no `curl`) a missing `curl` on Unix used to be `http.Failed`.
 `sys.net` / `net.fake()` (TCP, UDP, typed `net.Error`), streaming `files.open` / `read_chunk` / `read_line` / `close`, `sys.signals` / `signal.fake()`, `runner.start_rw` / `write` / `close_input`
 - Checker fix (5b): a module's `Int fails Error` result may be handed on as the caller's `Int fails mod.Error` (it used to say "returns Int!Error, expected Int!mod.Error").

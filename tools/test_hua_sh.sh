@@ -39,7 +39,7 @@ printf 'rule main(sys)\n    sys.exit(7)\nend\n' >"$T/exit7.hua"; "$H" run "$T/ex
 "$H" run >/dev/null 2>&1; chk "run with no file (usage)" $? 2
 "$H" impact >/dev/null 2>&1; chk "impact usage" $? 2
 "$H" fm --nope >/dev/null 2>&1; chk "fm unknown flag" $? 2
-"$H" fm --topic nosuch >/dev/null 2>&1; chk "fm unknown topic" $? 1
+"$H" fm --topic nosuch >/dev/null 2>&1; chk "fm unknown topic" $? 3
 "$H" impact "$F" no_such_name >/dev/null 2>&1; chk "impact unknown symbol" $? 3
 mkdir "$T/imp"; cp "$F" "$T/imp/hb.hua"; "$H" impact "$T/imp/hb.hua" line_total >/dev/null 2>&1; chk "impact known symbol" $? 0
 # -v / --verbose in any position (before or after the file name, before or after --fuzz); a flag in the wrong place was once rejected as a file name

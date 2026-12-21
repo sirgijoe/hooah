@@ -3236,16 +3236,20 @@ rule _plugin_entry_hint(base fs.Read, in_path Text) Text
     f"note: {in_path} is a source file of a plugin (plugin.json is in its folder). A plugin that is native or has data files cannot be the entry itself: test it through a file that writes `use <plugin>`, such as its tests/all.hua"
 end
 
-// The exit code of a failed hua command: 2 for a usage error (wrong arguments), else 1.
+// The exit code of a failed hua command: 2 for a usage error (wrong arguments), 3 for unknown topic, else 1.
 rule _exit_code(msg Text) Int
     if msg.starts_with("usage:") or msg.contains("unknown flag")
         return 2
+    end
+    if msg.starts_with("hua fm: unknown topic ")
+        return 3
     end
     1
 end
 
 >> _exit_code("usage: hua fm") == 2
 >> _exit_code("hua outline: unknown flag `-x`") == 2
+>> _exit_code("hua fm: unknown topic `nope`; valid topics: core_brief") == 3
 >> _exit_code("cannot read a.hua") == 1
 
 rule main(sys) fails Text

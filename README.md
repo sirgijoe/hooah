@@ -107,7 +107,7 @@ The line starting `>>` is a test. The signature says what goes in, what comes ou
 Every block closes with `end`, so one mistake doesn't cascade through the file. `a / b` always gives a `Float`; whole-number division is `a div b`. Nothing that looks like another language behaves differently from it.
 
 ### 🏷️ The label can't lie
-Each rule carries its signature (what goes in, what comes out, how it can fail) and `>>` tests. A result that can fail has to be handled, and an expression whose result would depend on call order is rejected.
+Each rule carries its signature (what goes in, what comes out, how it can fail) and optional `>>` tests. A result that can fail has to be handled, and an expression whose result would depend on call order is rejected.
 
 ### ⚙️ Native and self-hosting
 The compiler compiles itself and reproduces its own output byte for byte. Everything in this repository is written in Hooah, apart from the C it compiles to, the launch and test scripts, and a short named list of independent test checks.

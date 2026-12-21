@@ -1,7 +1,7 @@
 #### brief
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -23,7 +23,7 @@
 #### topic core_brief
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -45,7 +45,7 @@
 #### topic core_notes
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -67,7 +67,7 @@
 #### topic data
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -92,7 +92,7 @@
 #### topic when
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -117,7 +117,7 @@
 #### topic use
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -142,7 +142,7 @@
 #### topic result
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -167,7 +167,7 @@
 #### topic lists
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -192,7 +192,7 @@
 #### topic round
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -217,7 +217,7 @@
 #### topic peritem
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -242,7 +242,7 @@
 #### topic sorting
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -267,7 +267,7 @@
 #### topic maps
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -292,7 +292,7 @@
 #### topic sets
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -317,7 +317,7 @@
 #### topic bytes
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -342,7 +342,7 @@
 #### topic text
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -367,7 +367,7 @@
 #### topic io
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -392,7 +392,7 @@
 #### topic appdir
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -417,7 +417,7 @@
 #### topic fs
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -442,7 +442,7 @@
 #### topic fsstream
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -467,7 +467,7 @@
 #### topic path
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -492,7 +492,7 @@
 #### topic time
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -517,7 +517,7 @@
 #### topic rand
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -542,7 +542,7 @@
 #### topic json
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -567,7 +567,7 @@
 #### topic csv
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -592,7 +592,7 @@
 #### topic regex
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -617,7 +617,7 @@
 #### topic http
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -642,7 +642,7 @@
 #### topic proc
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -667,7 +667,7 @@
 #### topic net
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -692,7 +692,7 @@
 #### topic signal
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -717,7 +717,7 @@
 #### topic dialogs
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -742,7 +742,7 @@
 #### topic hash
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -767,7 +767,7 @@
 #### topic math
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -792,7 +792,7 @@
 #### topic bits
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -823,7 +823,7 @@ end
 #### topic ai
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -848,7 +848,7 @@ end
 #### topic gzip
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -873,7 +873,7 @@ end
 #### topic env
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -898,7 +898,7 @@ end
 #### topic ui
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -923,7 +923,7 @@ end
 #### topic commands
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -948,7 +948,7 @@ end
 #### topic native
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -973,7 +973,7 @@ end
 #### topic history
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -998,7 +998,7 @@ end
 #### file core_only
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -1020,7 +1020,7 @@ end
 #### file local_bits
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -1042,7 +1042,7 @@ end
 #### file math_only
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -1070,7 +1070,7 @@ end
 #### file sys_files_only
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -1095,7 +1095,7 @@ end
 #### file proc_only
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -1130,7 +1130,7 @@ end
 #### file fstring_method
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -1155,7 +1155,7 @@ end
 #### file filetool
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return type for `Nothing`; `fails E` for fallible rules). Entry: `rule main(sys)` or `rule main(sys) fails Text` (`sys.args`, `sys.print`, `sys.warn`, `sys.exit(n)`).
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
