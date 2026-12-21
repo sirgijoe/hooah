@@ -175,8 +175,23 @@ end
     [System.IO.File]::WriteAllText($cMod, "rule u1() Int`n    1`nend`n`nrule u2() Int`n    2`nend`n", (New-Object System.Text.UTF8Encoding($false)))
     $c9 = Send-Mcp '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"hua_deps","arguments":{"file":"app.hua"}}}'
     if ($c9.result.isError -or $c9.result.content[0].text -notmatch "mod_u \(7 lines\)") { Fail-Suite "stale cache in hua_deps after imported module edit: $($c9.result.content[0].text)" }
+    # Error/fallback recovery in long-lived server
+    $cBad = Join-Path $C "bad_syntax.hua"
+    [System.IO.File]::WriteAllText($cBad, "rule broken(`n", (New-Object System.Text.UTF8Encoding($false)))
+    $c10 = Send-Mcp '{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"hua_check","arguments":{"file":"bad_syntax.hua"}}}'
+    if (-not $c10.result.isError) { Fail-Suite "expected isError on bad_syntax.hua" }
+    Remove-Item -Force -LiteralPath $cBad
+    $c11 = Send-Mcp '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"hua_outline","arguments":{"file":"app.hua"}}}'
+    if ($c11.result.isError -or $c11.result.content[0].text -notmatch "cmp2") { Fail-Suite "server failed to recover after error/fallback" }
     $proc.StandardInput.Close()
     $proc.WaitForExit(5000) | Out-Null
+    # Fresh server restart recovers cleanly with empty cache
+    $restartIn = Join-Path $T "restart.jsonl"
+    [System.IO.File]::WriteAllText($restartIn, '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hua_outline","arguments":{"file":"app.hua"}}}' + "`n", (New-Object System.Text.UTF8Encoding($false)))
+    $restartOut = (cmd /c "`"$hua`" mcp --root `"$C`" < `"$restartIn`" 2>&1") | ConvertFrom-Json
+    if ($restartOut.result.isError -or $restartOut.result.content[0].text -notmatch "cmp2") {
+        Fail-Suite "fresh restarted hua mcp failed: $($restartOut.result.content[0].text)"
+    }
 
     Write-Output "PASS mcp_parity"
     Cleanup

@@ -202,11 +202,35 @@ rule _check_cache(files fs.Files, runner proc.Runner, hua Text, cdir Text) Nothi
     if _res_err(c9, true) or not _res_text(c9).contains("mod_u (7 lines)")
         return Fail("stale cache in hua_deps after imported module edit")
     end
+    // Error/fallback recovery in long-lived server
+    bad_f = path.join(cdir, "bad_syntax.hua")
+    files.write(bad_f, "rule broken(\n").or_err("write bad_syntax")?
+    c10 = _send_recv(runner, pid, "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_check\",\"arguments\":{\"file\":\"bad_syntax.hua\"}}}")?
+    if not _res_err(c10, false)
+        return Fail("expected isError on bad_syntax.hua")
+    end
+    files.remove(bad_f).or_err("remove bad_syntax")?
+    c11 = _send_recv(runner, pid, "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_outline\",\"arguments\":{\"file\":\"app.hua\"}}}")?
+    if _res_err(c11, true) or not _res_text(c11).contains("cmp2")
+        return Fail("server failed to recover after error/fallback")
+    end
     runner.close_input(pid)
     rc = runner.wait(pid).or(1)
     runner.close(pid)
     if rc != 0
         return Fail(f"hua mcp exited {rc}")
+    end
+    // Fresh server restart recovers cleanly with empty cache
+    pid2 = runner.start_rw(hua, ["mcp", "--root", cdir], ".")
+    if pid2 == 0
+        return Fail("cannot restart hua mcp")
+    end
+    r_rst = _send_recv(runner, pid2, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_outline\",\"arguments\":{\"file\":\"app.hua\"}}}")?
+    runner.close_input(pid2)
+    rc2 = runner.wait(pid2).or(1)
+    runner.close(pid2)
+    if rc2 != 0 or _res_err(r_rst, true) or not _res_text(r_rst).contains("cmp2")
+        return Fail("fresh restarted hua mcp failed")
     end
     Pass(Nothing)
 end

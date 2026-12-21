@@ -19,6 +19,23 @@ data HandleRes
     cache McpCache
 end
 
+data CliSpec
+    kind Text
+    cli [Text]
+    notes [Text]
+    direct ToolRes
+end
+
+data CallPlan
+    reply Text?
+    need_run Bool
+    id_val json.Value
+    tname Text
+    targs {Text: json.Value}
+    ckey Text?
+    cache McpCache
+end
+
 rule new_cache() McpCache
     McpCache({Text: ToolRes}(), 0, 0)
 end
@@ -553,15 +570,15 @@ rule _call_patch(files fs.Files, runner proc.Runner, cfg McpCfg, args {Text: jso
     end
 end
 
-rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args {Text: json.Value}, seq Int) ToolRes
+rule _prepare_read_cli(files fs.Files, cfg McpCfg, name Text, args {Text: json.Value}) CliSpec
     notes = [Text]()
     if name == "hua_outline"
         f_raw = _str_arg(args, "file")
         if f_raw == ""
-            return ToolRes("hua_outline requires `file`", true)
+            return CliSpec("done", [Text](), notes, ToolRes("hua_outline requires `file`", true))
         end
         when _confine_path(files, cfg, f_raw, false, "")
-            Fail(e) => return ToolRes(e, true)
+            Fail(e) => return CliSpec("done", [Text](), notes, ToolRes(e, true))
             Pass(f) =>
                 cli = ["outline", f]
                 if _bool_arg(args, "project", false)
@@ -570,19 +587,19 @@ rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args 
                 if _bool_arg(args, "with_tests", false)
                     cli.add("--with-tests")
                 end
-                return _run_bin(runner, cfg, cli)
+                return CliSpec("bin", cli, notes, ToolRes("", false))
         end
     end
     if name == "hua_context"
         f_raw = _str_arg(args, "file")
         if f_raw == ""
-            return ToolRes("hua_context requires `file`", true)
+            return CliSpec("done", [Text](), notes, ToolRes("hua_context requires `file`", true))
         end
         when _confine_path(files, cfg, f_raw, false, "")
-            Fail(e) => return ToolRes(e, true)
+            Fail(e) => return CliSpec("done", [Text](), notes, ToolRes(e, true))
             Pass(f) =>
                 if _bool_arg(args, "project", false)
-                    return _run_bin(runner, cfg, ["context", "--project", f])
+                    return CliSpec("bin", ["context", "--project", f], notes, ToolRes("", false))
                 end
                 s_res = _alias_arg(args, "name", ["rule_name"])
                 if s_res.note != ""
@@ -590,7 +607,7 @@ rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args 
                 end
                 sym = s_res.val
                 if sym == ""
-                    return ToolRes("hua_context requires `name` (or `project: true`)", true)
+                    return CliSpec("done", [Text](), notes, ToolRes("hua_context requires `name` (or `project: true`)", true))
                 end
                 cli = ["context", f, sym]
                 if _bool_arg(args, "is_type", false)
@@ -602,19 +619,19 @@ rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args 
                 e_raw = _str_arg(args, "entry")
                 if e_raw != ""
                     when _confine_path(files, cfg, e_raw, false, "")
-                        Fail(ee) => return ToolRes(ee, true)
+                        Fail(ee) => return CliSpec("done", [Text](), notes, ToolRes(ee, true))
                         Pass(ep) =>
                             cli.add("--entry")
                             cli.add(ep)
                     end
                 end
-                return _with_notes(_run_bin(runner, cfg, cli), notes)
+                return CliSpec("bin", cli, notes, ToolRes("", false))
         end
     end
     if name == "hua_impact"
         e_raw = _str_arg(args, "entry")
         if e_raw == ""
-            return ToolRes("hua_impact requires `entry` and `name`", true)
+            return CliSpec("done", [Text](), notes, ToolRes("hua_impact requires `entry` and `name`", true))
         end
         s_res = _alias_arg(args, "name", ["symbol"])
         if s_res.note != ""
@@ -622,11 +639,11 @@ rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args 
         end
         sym = s_res.val
         if sym == ""
-            return ToolRes("hua_impact requires `entry` and `name`", true)
+            return CliSpec("done", [Text](), notes, ToolRes("hua_impact requires `entry` and `name`", true))
         end
         when _confine_path(files, cfg, e_raw, false, "")
-            Fail(e) => return ToolRes(e, true)
-            Pass(ent) => return _with_notes(_run_bin(runner, cfg, ["impact", ent, sym]), notes)
+            Fail(e) => return CliSpec("done", [Text](), notes, ToolRes(e, true))
+            Pass(ent) => return CliSpec("bin", ["impact", ent, sym], notes, ToolRes("", false))
         end
     end
     if name == "hua_fm"
@@ -635,9 +652,9 @@ rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args 
         f_raw = _str_arg(args, "file")
         if _bool_arg(args, "list", false)
             if f_raw != "" or topics != "" or for_w != ""
-                return ToolRes("hua_fm: `list: true` cannot be combined with `file`, `topics`, or `for`", true)
+                return CliSpec("done", [Text](), notes, ToolRes("hua_fm: `list: true` cannot be combined with `file`, `topics`, or `for`", true))
             end
-            return _run_bin(runner, cfg, ["fm", "--list"])
+            return CliSpec("bin", ["fm", "--list"], notes, ToolRes("", false))
         end
         cnt = 0
         if topics != ""
@@ -650,15 +667,15 @@ rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args 
             cnt += 1
         end
         if cnt > 1
-            return ToolRes("hua_fm: pass at most one of `file`, `topics`, or `for`", true)
+            return CliSpec("done", [Text](), notes, ToolRes("hua_fm: pass at most one of `file`, `topics`, or `for`", true))
         end
         if topics != "" and not _bool_arg(args, "brief", true)
-            return ToolRes("hua_fm: `brief: false` conflicts with `topics` (topic output always starts with the core brief); drop one of them", true)
+            return CliSpec("done", [Text](), notes, ToolRes("hua_fm: `brief: false` conflicts with `topics` (topic output always starts with the core brief); drop one of them", true))
         end
         cli = ["fm"]
         if f_raw != ""
             when _confine_path(files, cfg, f_raw, false, "")
-                Fail(e) => return ToolRes(e, true)
+                Fail(e) => return CliSpec("done", [Text](), notes, ToolRes(e, true))
                 Pass(fp) =>
                     cli.add(fp)
                     if _bool_arg(args, "brief", true)
@@ -675,8 +692,110 @@ rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args 
         else
             cli.add("--brief")
         end
-        return _run_bin(runner, cfg, cli)
+        return CliSpec("bin", cli, notes, ToolRes("", false))
     end
+    if name == "hua_search"
+        word = _str_arg(args, "word")
+        if word == ""
+            return CliSpec("done", [Text](), notes, ToolRes("hua_search requires `word`", true))
+        end
+        cli = ["search", word]
+        fld = _str_arg(args, "folder")
+        if fld != ""
+            when _confine_path(files, cfg, fld, false, "")
+                Fail(e) => return CliSpec("done", [Text](), notes, ToolRes(e, true))
+                Pass(fp) => cli.add(fp)
+            end
+        else
+            cli.add(cfg.raw_root)
+        end
+        return CliSpec("bin", cli, notes, ToolRes("", false))
+    end
+    if name == "hua_deps"
+        f_raw = _str_arg(args, "file")
+        if f_raw == ""
+            return CliSpec("done", [Text](), notes, ToolRes("hua_deps requires `file`", true))
+        end
+        when _confine_path(files, cfg, f_raw, false, "")
+            Fail(e) => return CliSpec("done", [Text](), notes, ToolRes(e, true))
+            Pass(f) => return CliSpec("bin", ["deps", f], notes, ToolRes("", false))
+        end
+    end
+    if name == "hua_slice"
+        f_raw = _str_arg(args, "file")
+        if f_raw == ""
+            return CliSpec("done", [Text](), notes, ToolRes("hua_slice requires `file` and `rules`", true))
+        end
+        when _confine_path(files, cfg, f_raw, false, "")
+            Fail(e) => return CliSpec("done", [Text](), notes, ToolRes(e, true))
+            Pass(f) =>
+                when args.get("rules")
+                    Absent => return CliSpec("done", [Text](), notes, ToolRes("hua_slice requires `file` and `rules` (a non-empty list of rule names)", true))
+                    Hold(rv) =>
+                        when rv.as_list
+                            Absent => return CliSpec("done", [Text](), notes, ToolRes("hua_slice requires `file` and `rules` (a non-empty list of rule names)", true))
+                            Hold(rlist) =>
+                                if rlist.len == 0
+                                    return CliSpec("done", [Text](), notes, ToolRes("hua_slice requires `file` and `rules` (a non-empty list of rule names)", true))
+                                end
+                                cli = ["slice", f]
+                                each r from rlist
+                                    rt = r.as_text.or("")
+                                    if rt == ""
+                                        return CliSpec("done", [Text](), notes, ToolRes("hua_slice requires `file` and `rules` (a non-empty list of rule names)", true))
+                                    end
+                                    cli.add(rt)
+                                end
+                                return CliSpec("bin", cli, notes, ToolRes("", false))
+                        end
+                end
+        end
+    end
+    if name == "hua_check"
+        f_raw = _str_arg(args, "file")
+        if f_raw == ""
+            return CliSpec("done", [Text](), notes, ToolRes("hua_check requires `file`", true))
+        end
+        when _confine_path(files, cfg, f_raw, false, "")
+            Fail(e) => return CliSpec("done", [Text](), notes, ToolRes(e, true))
+            Pass(f) =>
+                cli = ["check", f]
+                if _bool_arg(args, "strict", false)
+                    cli.add("--strict")
+                end
+                if _bool_arg(args, "timings", false)
+                    cli.add("--timings")
+                end
+                return CliSpec("driver", cli, notes, ToolRes("", false))
+        end
+    end
+    CliSpec("other", [Text](), notes, ToolRes("", false))
+end
+
+rule prepare_read_cli(files fs.Files, cfg McpCfg, name Text, args {Text: json.Value}) CliSpec
+    _prepare_read_cli(files, cfg, name, args)
+end
+
+rule with_notes(res ToolRes, notes [Text]) ToolRes
+    _with_notes(res, notes)
+end
+
+rule run_spec_subproc(runner proc.Runner, cfg McpCfg, spec CliSpec) ToolRes
+    if spec.kind == "done"
+        return spec.direct
+    end
+    if spec.kind == "driver"
+        return _with_notes(_run_driver(runner, cfg, spec.cli), spec.notes)
+    end
+    _with_notes(_run_bin(runner, cfg, spec.cli), spec.notes)
+end
+
+rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args {Text: json.Value}, seq Int) ToolRes
+    spec = _prepare_read_cli(files, cfg, name, args)
+    if spec.kind != "other"
+        return run_spec_subproc(runner, cfg, spec)
+    end
+    notes = [Text]()
     if name == "hua_rename"
         f_raw = _str_arg(args, "file")
         old_n = _str_arg(args, "old")
@@ -687,63 +806,6 @@ rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args 
         when _confine_path(files, cfg, f_raw, true, "")
             Fail(e) => return ToolRes(e, true)
             Pass(f) => return _run_bin(runner, cfg, ["rename", f, old_n, new_n])
-        end
-    end
-    if name == "hua_search"
-        word = _str_arg(args, "word")
-        if word == ""
-            return ToolRes("hua_search requires `word`", true)
-        end
-        cli = ["search", word]
-        fld = _str_arg(args, "folder")
-        if fld != ""
-            when _confine_path(files, cfg, fld, false, "")
-                Fail(e) => return ToolRes(e, true)
-                Pass(fp) => cli.add(fp)
-            end
-        else
-            cli.add(cfg.raw_root)
-        end
-        return _run_bin(runner, cfg, cli)
-    end
-    if name == "hua_deps"
-        f_raw = _str_arg(args, "file")
-        if f_raw == ""
-            return ToolRes("hua_deps requires `file`", true)
-        end
-        when _confine_path(files, cfg, f_raw, false, "")
-            Fail(e) => return ToolRes(e, true)
-            Pass(f) => return _run_bin(runner, cfg, ["deps", f])
-        end
-    end
-    if name == "hua_slice"
-        f_raw = _str_arg(args, "file")
-        if f_raw == ""
-            return ToolRes("hua_slice requires `file` and `rules`", true)
-        end
-        when _confine_path(files, cfg, f_raw, false, "")
-            Fail(e) => return ToolRes(e, true)
-            Pass(f) =>
-                when args.get("rules")
-                    Absent => return ToolRes("hua_slice requires `file` and `rules` (a non-empty list of rule names)", true)
-                    Hold(rv) =>
-                        when rv.as_list
-                            Absent => return ToolRes("hua_slice requires `file` and `rules` (a non-empty list of rule names)", true)
-                            Hold(rlist) =>
-                                if rlist.len == 0
-                                    return ToolRes("hua_slice requires `file` and `rules` (a non-empty list of rule names)", true)
-                                end
-                                cli = ["slice", f]
-                                each r from rlist
-                                    rt = r.as_text.or("")
-                                    if rt == ""
-                                        return ToolRes("hua_slice requires `file` and `rules` (a non-empty list of rule names)", true)
-                                    end
-                                    cli.add(rt)
-                                end
-                                return _run_bin(runner, cfg, cli)
-                        end
-                end
         end
     end
     if name == "hua_status"
@@ -761,24 +823,6 @@ rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args 
             cli.add("--recursive")
         end
         return _run_driver(runner, cfg, cli)
-    end
-    if name == "hua_check"
-        f_raw = _str_arg(args, "file")
-        if f_raw == ""
-            return ToolRes("hua_check requires `file`", true)
-        end
-        when _confine_path(files, cfg, f_raw, false, "")
-            Fail(e) => return ToolRes(e, true)
-            Pass(f) =>
-                cli = ["check", f]
-                if _bool_arg(args, "strict", false)
-                    cli.add("--strict")
-                end
-                if _bool_arg(args, "timings", false)
-                    cli.add("--timings")
-                end
-                return _run_driver(runner, cfg, cli)
-        end
     end
     if name == "hua_diagnose"
         f_raw = _str_arg(args, "file")
@@ -1002,14 +1046,41 @@ rule handle_line(files fs.Files, runner proc.Runner, cfg McpCfg, raw Text, seq I
     hr.reply
 end
 
-rule handle_line_cached(files fs.Files, runner proc.Runner, cfg McpCfg, cache McpCache, raw Text, seq Int) HandleRes
+rule format_tool_reply(id_val json.Value, tres ToolRes) Text
+    res = json.Map({
+        "content": json.List([json.Map({"type": json.Text("text"), "text": json.Text(tres.text)})]),
+        "isError": json.Bool(tres.is_err)
+    })
+    _reply_ok(id_val, res)
+end
+
+rule cache_store(cache McpCache, ckey_opt Text?, tres ToolRes) McpCache
     next_cache = cache
+    when ckey_opt
+        Hold(ckey) =>
+            next_cache.misses += 1
+            if next_cache.entries.len >= 256
+                next_cache.entries = {Text: ToolRes}()
+            end
+            next_cache.entries[ckey] = tres
+        Absent => _ = 0
+    end
+    next_cache
+end
+
+rule call_tool_subproc(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args {Text: json.Value}, seq Int) ToolRes
+    _call_tool(files, runner, cfg, name, args, seq)
+end
+
+rule plan_line(files fs.Files, cfg McpCfg, cache McpCache, raw Text) CallPlan
+    next_cache = cache
+    empty_args = {Text: json.Value}()
     line = raw.trim
     if line == ""
-        return HandleRes(Absent, next_cache)
+        return CallPlan(Absent, false, json.Null, "", empty_args, Absent, next_cache)
     end
     when json.parse<{Text: json.Value}>(line)
-        Fail(e) => return HandleRes(Hold(_reply_err(json.Null, -32700, f"Parse error: {e}")), next_cache)
+        Fail(e) => return CallPlan(Hold(_reply_err(json.Null, -32700, f"Parse error: {e}")), false, json.Null, "", empty_args, Absent, next_cache)
         Pass(req) =>
             has_id = _has_key(req, "id")
             id_val = req.get("id").or(json.Null)
@@ -1026,11 +1097,11 @@ rule handle_line_cached(files fs.Files, runner proc.Runner, cfg McpCfg, cache Mc
                     "capabilities": json.Map({"tools": json.Map({Text: json.Value}())}),
                     "serverInfo": json.Map({"name": json.Text("hua-mcp"), "version": json.Text("0.4.0")})
                 })
-                return HandleRes(Hold(_reply_ok(id_val, res)), next_cache)
+                return CallPlan(Hold(_reply_ok(id_val, res)), false, id_val, "", empty_args, Absent, next_cache)
             else if method == "notifications/initialized"
-                return HandleRes(Absent, next_cache)
+                return CallPlan(Absent, false, id_val, "", empty_args, Absent, next_cache)
             else if method == "tools/list"
-                return HandleRes(Hold(_reply_ok(id_val, json.Map({"tools": json.List(_tools_list())}))), next_cache)
+                return CallPlan(Hold(_reply_ok(id_val, json.Map({"tools": json.List(_tools_list())}))), false, id_val, "", empty_args, Absent, next_cache)
             else if method == "tools/call"
                 params = {Text: json.Value}()
                 when req.get("params")
@@ -1044,37 +1115,34 @@ rule handle_line_cached(files fs.Files, runner proc.Runner, cfg McpCfg, cache Mc
                     Absent => _ = 0
                 end
                 ckey_opt = _cache_key(files, cfg, tname, targs)
-                tres = ToolRes("", false)
-                hit = false
                 when ckey_opt
                     Hold(ckey) =>
                         when next_cache.entries.get(ckey)
                             Hold(cached) =>
-                                tres = cached
-                                hit = true
                                 next_cache.hits += 1
+                                return CallPlan(Hold(format_tool_reply(id_val, cached)), false, id_val, tname, targs, ckey_opt, next_cache)
                             Absent =>
-                                tres = _call_tool(files, runner, cfg, tname, targs, seq)
-                                next_cache.misses += 1
-                                if next_cache.entries.len >= 256
-                                    next_cache.entries = {Text: ToolRes}()
-                                end
-                                next_cache.entries[ckey] = tres
+                                return CallPlan(Absent, true, id_val, tname, targs, ckey_opt, next_cache)
                         end
                     Absent =>
-                        tres = _call_tool(files, runner, cfg, tname, targs, seq)
+                        return CallPlan(Absent, true, id_val, tname, targs, Absent, next_cache)
                 end
-                _ = hit
-                res = json.Map({
-                    "content": json.List([json.Map({"type": json.Text("text"), "text": json.Text(tres.text)})]),
-                    "isError": json.Bool(tres.is_err)
-                })
-                return HandleRes(Hold(_reply_ok(id_val, res)), next_cache)
             else
                 if has_id
-                    return HandleRes(Hold(_reply_err(id_val, -32601, f"Method not found: {method}")), next_cache)
+                    return CallPlan(Hold(_reply_err(id_val, -32601, f"Method not found: {method}")), false, id_val, "", empty_args, Absent, next_cache)
                 end
             end
     end
-    HandleRes(Absent, next_cache)
+    CallPlan(Absent, false, json.Null, "", empty_args, Absent, next_cache)
+end
+
+rule handle_line_cached(files fs.Files, runner proc.Runner, cfg McpCfg, cache McpCache, raw Text, seq Int) HandleRes
+    plan = plan_line(files, cfg, cache, raw)
+    next_cache = plan.cache
+    if not plan.need_run
+        return HandleRes(plan.reply, next_cache)
+    end
+    tres = _call_tool(files, runner, cfg, plan.tname, plan.targs, seq)
+    next_cache = cache_store(next_cache, plan.ckey, tres)
+    HandleRes(Hold(format_tool_reply(plan.id_val, tres)), next_cache)
 end

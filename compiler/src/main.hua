@@ -3245,16 +3245,37 @@ rule main(sys) fails Text
         mcfg = mcp.McpCfg(work_root, raw_root, repo_root, bin_path, is_win, allow_self, tmp_dir)
         mcache = mcp.new_cache()
         mseq = 0
+        cwd_mcp = sys.files.realpath(".").or(sys.env("PWD").or(""))
+        app_dir_mcp = sys.app_dir()
+        env_root_mcp = sys.env("HUA_PLUGIN_ROOT")
+        fm_full_mcp = sys.env("HUA_FM_FULL")
         while true
             when sys.read_line()
                 Absent => return Pass(Nothing)
                 Hold(line) =>
                     mseq += 1
-                    hr = mcp.handle_line_cached(sys.files, sys.proc, mcfg, mcache, line, mseq)
-                    mcache = hr.cache
-                    when hr.reply
-                        Hold(reply) => sys.print(reply)
-                        Absent => _ = 0
+                    plan = mcp.plan_line(sys.files, mcfg, mcache, line)
+                    mcache = plan.cache
+                    if not plan.need_run
+                        when plan.reply
+                            Hold(reply) => sys.print(reply)
+                            Absent => _ = 0
+                        end
+                    else
+                        spec = mcp.prepare_read_cli(sys.files, mcfg, plan.tname, plan.targs)
+                        tres = mcp.ToolRes("", false)
+                        if spec.kind == "done"
+                            tres = spec.direct
+                        else if spec.kind == "bin" or spec.kind == "driver"
+                            when _mcp_inproc(sys.files, app_dir_mcp, env_root_mcp, fm_full_mcp, is_win, cwd_mcp, spec)
+                                Pass(r) => tres = mcp.with_notes(r, spec.notes)
+                                Fail(_) => tres = mcp.run_spec_subproc(sys.proc, mcfg, spec)
+                            end
+                        else
+                            tres = mcp.call_tool_subproc(sys.files, sys.proc, mcfg, plan.tname, plan.targs, mseq)
+                        end
+                        mcache = mcp.cache_store(mcache, plan.ckey, tres)
+                        sys.print(mcp.format_tool_reply(plan.id_val, tres))
                     end
             end
         end
@@ -3666,6 +3687,99 @@ rule _search(args [Text], files fs.Files, out io.Out) fails Text
         out.print(hits[i])
     end
     Pass(Nothing)
+end
+
+rule _mcp_check_inproc(files fs.Files, app_dir Text, env_root Text?, is_win Bool, in_path Text, strict Bool) mcp.ToolRes fails Text
+    mr = _find_root(files, in_path)
+    base_dir = mr.dir
+    entry_name = mr.entry_rel
+    root = plugin_root(env_root, app_dir)
+    base_files = files.read_only(base_dir)
+    root_files = files.read_only(root)
+    with_tls = false
+    n_warn = 0
+    st = _load_program(base_files, root_files, root, base_dir, entry_name, in_path, with_tls, mr)
+    bundle = ast.ModuleBundle([ast.LoadedModule](), [Text]())
+    pass_no = 0
+    while pass_no < 2
+        pass_no += 1
+        if pass_no > 1
+            st = _load_program(base_files, root_files, root, base_dir, entry_name, in_path, with_tls, mr)
+        end
+        each pe from _plugin_errors(st.bundle.modules, st.manifests)
+            st.bundle.errors.add(pe)
+        end
+        if pass_no == 1
+            each sw from st.warnings
+                if sw.starts_with("warning:")
+                    n_warn += 1
+                end
+            end
+        end
+        if st.bundle.errors.len > 0
+            return Fail("fallback")
+        end
+        bundle = checker.check_bundle_mode(st.bundle, "check")
+        if bundle.errors.len == 0 and pass_no == 1
+            n_warn += _all_warnings(bundle.modules, entry_name).len
+        end
+        if bundle.errors.len > 0
+            return Fail("fallback")
+        end
+        if with_tls or not _tls_wanted(is_win, base_files, root_files, st, bundle)
+            break
+        end
+        with_tls = true
+    end
+    ws = "warnings"
+    if n_warn == 1
+        ws = "warning"
+    end
+    if n_warn == 0
+        return Pass(mcp.ToolRes(f"OK: {in_path} checked cleanly", false))
+    end
+    if strict
+        return Pass(mcp.ToolRes(f"FAIL: {in_path} checked, with {n_warn} {ws} (--strict: warnings fail)", true))
+    end
+    Pass(mcp.ToolRes(f"OK: {in_path} checked, with {n_warn} {ws}", false))
+end
+
+rule _mcp_inproc(files fs.Files, app_dir Text, env_root Text?, fm_full Text?, is_win Bool, cwd Text, spec mcp.CliSpec) mcp.ToolRes fails Text
+    if spec.cli.len == 0
+        return Fail("fallback")
+    end
+    cmd = spec.cli[0]
+    if cmd == "check"
+        if "--timings" in spec.cli or spec.cli.len < 2
+            return Fail("fallback")
+        end
+        return _mcp_check_inproc(files, app_dir, env_root, is_win, spec.cli[1], "--strict" in spec.cli)
+    end
+    out = io.fake_out()
+    if cmd == "outline"
+        _outline(spec.cli, files, app_dir, env_root, out)?
+    else if cmd == "context"
+        rc = _context(spec.cli, files, app_dir, env_root, cwd, out)?
+        if rc != 0
+            return Fail("fallback")
+        end
+    else if cmd == "impact"
+        rc = _impact(spec.cli, files, cwd, out)?
+        if rc != 0
+            return Fail("fallback")
+        end
+    else if cmd == "fm"
+        _fm(spec.cli, files, app_dir, env_root, fm_full, out)?
+    else if cmd == "deps"
+        _deps(spec.cli, files, out)?
+    else if cmd == "slice"
+        _slice(spec.cli, files, app_dir, env_root, out)?
+    else if cmd == "search"
+        _search(spec.cli, files, out)?
+    else
+        return Fail("fallback")
+    end
+    Pass(mcp.ToolRes(out.printed.join("\n").trim, false))
 end
 
 // The compile modes hua.sh passes as the first argument (`build`, `test`, `fuzz`, `fuzz:<rule>`, `fuzzdiff:..`).
