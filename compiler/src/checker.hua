@@ -2513,6 +2513,18 @@ end
 // The hint added when a json.Value is given to a typed slot (a rule argument, a field, a returned value).
 // An Int where a Float is wanted (a call argument or a returned value) is not widened there; say what to write.
 rule _float_hint(prog ast.ProgramAst, aid Int, got Text, want Text) Text
+    if got == "Float" and want == "Int"
+        if aid >= 0 and aid < prog.exprs.len
+            when prog.exprs[aid].kind
+                ast.EBinary(op, _, _) =>
+                    if op == "/"
+                        return "; `/` always returns Float: use `div` for integer division"
+                    end
+                _ => _ = 0
+            end
+        end
+        return ""
+    end
     if got != "Int" or want != "Float"
         return ""
     end

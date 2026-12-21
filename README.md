@@ -78,12 +78,17 @@ sh ./hua.sh run ./examples/apps/sitrep.hua .
 
 It prints the size by file type, the heaviest files, stale files, likely duplicates and a GREEN, AMBER or RED call. Two more to try:
 
+```cmd
+.\hua.cmd run .\examples\apps\kiln.hua bisque04
+.\hua.cmd run .\examples\apps\delve.hua
+```
+
 ```sh
 sh ./hua.sh run ./examples/apps/kiln.hua bisque04    # a kiln firing plan with times and a power estimate
 sh ./hua.sh run ./examples/apps/delve.hua            # a terminal roguelike
 ```
 
-Run a file's tests with `hua test <file>`. An unknown command prints the usage line and exits with status 2. Each of these three programs is under 500 lines, with its tests beside each rule.
+In the rest of this README, `hua` means `.\hua.cmd` on Windows and `sh ./hua.sh` on Linux and macOS. Run a file's tests with `hua test <file>`. An unknown command prints the usage line and exits with status 2. Each of these three programs is under 500 lines, with its tests beside each rule.
 
 ## A taste of the language
 
@@ -128,7 +133,7 @@ If a model or an agent is going to write Hooah from this repository, start here:
 1. Load the manual before writing any code: `hua fm --brief` prints the short core (about 2 KB), `hua fm --topic <name>` prints one chunk and `hua fm --list` lists them. The full text is [`docs/FM.md`](./docs/FM.md). Do not guess the syntax from another language.
 2. Read and change code in small pieces: `hua outline --project <entry.hua>` (signatures only), `hua context <file> <rule|CONST>` and `hua context --project <entry.hua>` (the code that matters), `hua impact <entry.hua> <name>` (every place a rule is used), and `hua patch <file> <rule> --line <old> <new>` (or `--stdin` / `--body-file <path>`; replaces one rule atomically, keeps attached `>>` tests, runs them, and fuzzes the signature before writing).
 3. `hua test <file>` prints one summary line when everything passes. Add `-v` for the full output.
-4. `hua mcp` serves the same commands to agents that speak MCP. It keeps parsed modules in memory between calls.
+4. `hua mcp` serves 14 tools (`hua_outline`, `hua_context`, `hua_impact`, `hua_fm`, `hua_patch`, `hua_test`, `hua_rename`, `hua_search`, `hua_deps`, `hua_slice`, `hua_status`, `hua_check`, `hua_diagnose`, `hua_new`) over MCP and keeps parsed modules in memory between calls. See [`docs/FM.md`](./docs/FM.md) (`hua fm --tools`) for CLI-only commands such as `fmt`, `testlist`, and `version`.
 
 [`docs/AGENT-WORKFLOW.md`](./docs/AGENT-WORKFLOW.md) has the full workflow, and the limits below and [`docs/KNOWN-BUGS.md`](./docs/KNOWN-BUGS.md) say what to expect.
 

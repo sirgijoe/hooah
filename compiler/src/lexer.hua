@@ -639,10 +639,22 @@ rule lex(src Text) LexResult
         end
         if c == "#"
             errors.add(f"line {line}:{col}: `#` is not a comment in Hooah; comments start with `//`")
+            while idx + 1 < n and chars[idx + 1] != "\n"
+                idx += 1
+                col += 1
+            end
         else if c == "&"
             errors.add(f"line {line}:{col}: `&` is not an operator in Hooah; write `and`")
+            if idx + 1 < n and chars[idx + 1] == "&"
+                idx += 1
+                col += 1
+            end
         else if c == "|"
             errors.add(f"line {line}:{col}: `|` is not an operator in Hooah; write `or`")
+            if idx + 1 < n and chars[idx + 1] == "|"
+                idx += 1
+                col += 1
+            end
         else if c == ";"
             errors.add(f"line {line}:{col}: Hooah has no `;`: a statement ends at the end of its line; remove it (a second statement goes on its own line)")
         else if c == "!"
@@ -659,10 +671,10 @@ rule lex(src Text) LexResult
     each ti from 0..tokens.len
         tk0 = tokens[ti]
         if tk0.kind == "IDENT" and tk0.val == "for" and ti + 2 < tokens.len and tokens[ti + 1].kind == "IDENT" and tokens[ti + 2].val == "in"
-            errors.add(f"line {tk0.line}: there is no `for` loop; write `each {tokens[ti + 1].val} from <list>` ... `end`")
+            errors.add(f"line {tk0.line}:{tk0.col}: there is no `for` loop; write `each {tokens[ti + 1].val} from <list>` ... `end`")
         end
         if (tk0.kind == "INT" or tk0.kind == "FLOAT") and ti + 1 < tokens.len and tokens[ti + 1].kind == "IDENT" and tokens[ti + 1].line == tk0.line and tokens[ti + 1].val.starts_with("e") and tokens[ti + 1].col == tk0.col + tk0.val.len
-            errors.add(f"line {tk0.line}: Hooah has no exponent numbers like `{tk0.val}{tokens[ti + 1].val}`; write the full number, such as `1000.0`")
+            errors.add(f"line {tk0.line}:{tk0.col}: Hooah has no exponent numbers like `{tk0.val}{tokens[ti + 1].val}`; write the full number, such as `1000.0`")
         end
     end
     // Guard against chains of operators so long that the compiler would run out of stack.

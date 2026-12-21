@@ -1,0 +1,7 @@
+rule f(a Bool, b Bool) Int
+    # hash comment with 123
+    if a && b
+        x = 1e3
+    end
+    0
+end
