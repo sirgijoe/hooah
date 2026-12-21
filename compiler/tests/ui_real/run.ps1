@@ -1,0 +1,39 @@
+$ErrorActionPreference = "Stop"
+$Here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Root = (Resolve-Path (Join-Path $Here "..\..\..")).Path
+$Tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("win_draw_image_" + [System.Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Force -Path $Tmp | Out-Null
+
+try {
+    $AppExe = Join-Path $Tmp "win_draw_image.exe"
+    $CheckExe = Join-Path $Tmp "win_check.exe"
+    $CheckC = Join-Path $Here "win_check.c"
+    $AppHua = Join-Path $Here "win_draw_image.hua"
+
+    & (Join-Path $Root "hua.cmd") build $AppHua -o $AppExe
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    $EnvCmd = ""
+    if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+        $vw = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+        $vs = & $vw -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+        $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
+        $EnvCmd = "call `"$vcvars`" >nul && "
+    }
+    cmd /c "${EnvCmd}cl /nologo /O2 `"$CheckC`" /Fe:`"$CheckExe`" /Fo:`"$Tmp\\`" user32.lib gdi32.lib"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    $proc = Start-Process -FilePath $AppExe -PassThru
+    try {
+        & $CheckExe
+        $rc = $LASTEXITCODE
+    } finally {
+        if (-not $proc.HasExited) {
+            $null = $proc.WaitForExit(3000)
+            if (-not $proc.HasExited) { $proc.Kill() }
+        }
+    }
+    exit $rc
+} finally {
+    Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue
+}

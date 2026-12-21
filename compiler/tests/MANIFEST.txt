@@ -1227,6 +1227,7 @@ probe	compiler/tests/result_err_qualified/errs_mod.hua
 # finish plan 7c: real ui windows on Linux (X11 through dlopen) and macOS (Cocoa), and ui.draw_image; the real-window run is compiler/tests/ui_real/run.sh
 pass	compiler/tests/ui_real/app.hua	3 examples: 3 passed
 pass	compiler/tests/ui_real/draw_image_api.hua	3 examples: 3 passed
+pass	compiler/tests/ui_real/win_draw_image.hua	2 examples: 2 passed
 reject	compiler/tests/ui_real/reject_draw_image_text.hua	must be Bytes, found Text
 reject	compiler/tests/ui_real/reject_draw_image_count.hua	takes 5 argument(s)
 reject	compiler/tests/ui_real/reject_draw_image_module.hua	is not a module function

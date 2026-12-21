@@ -7755,7 +7755,7 @@ HuaVal hua_ui_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized) 
 
 /* ui.draw_image(x, y, w, h, pixels): w * h pixels of 4 bytes (red, green, blue, alpha), rows from the top, alpha 0 = clear.
    A buffer shorter than w * h * 4 draws nothing. On the fake window the picture lands in the buffer ui.fake_pixel reads.
-   UNTESTED-WIN: a pixel that is not opaque is mixed with what the window shows there (read back with GetPixel). */
+   A pixel that is not opaque is mixed with what the window shows there (read back with GetPixel). */
 void hua_ui_draw_image(int64_t x, int64_t y, int64_t w, int64_t h, HuaVal pixels) {
     if (pixels.tag != HUA_BYTES || w <= 0 || h <= 0 || w > 16384 || h > 16384) return;
     if ((int64_t)w * h * 4 > pixels.as.y->len) return;

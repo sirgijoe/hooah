@@ -1,0 +1,54 @@
+// Real-window Windows test for u.draw_image (opaque, transparent, alpha-blended, and short/corrupt buffer).
+use ui
+
+BG = 1056816
+
+rule _image() Bytes
+    // 2 x 2 pixels, rgba: opaque red, opaque blue, transparent white, half-alpha white
+    px = [255, 0, 0, 255, 0, 0, 255, 255, 255, 255, 255, 0, 255, 255, 255, 128]
+    Bytes(px).or(Bytes("x"))
+end
+
+rule _fake_check() Int
+    u = ui.fake([0, 0, 320, 200])
+    u.clear(BG)
+    u.draw_image(20, 20, 2, 2, _image())
+    u.draw_image(30, 20, 2, 2, Bytes("ab"))
+    if u.fake_pixel(30, 20) != BG
+        return -1
+    end
+    u.fake_pixel(21, 21)
+end
+
+rule _missing_file() Bool
+    files = fs.fake({"C:/app/ok.txt": "x"})
+    when files.read_bytes("C:/app/missing.rgba")
+        Pass(_) => false
+        Fail(_) => true
+    end
+end
+
+>> _fake_check() == 8949912
+>> _missing_file() == true
+
+rule main(sys)
+    u = sys.ui
+    if not u.open("hua win draw_image test", 320, 200)
+        sys.out.print("open false")
+        return
+    end
+    u.clear(BG)
+    no_draw = sys.args.len > 0 and sys.args[0] == "--no-draw"
+    if not no_draw
+        u.draw_image(20, 20, 2, 2, _image())
+        u.draw_image(30, 20, 2, 2, Bytes("ab"))
+    end
+    u.present()
+    sys.out.print("open true")
+    while true
+        ev = u.step(40)
+        if ev == "quit"
+            break
+        end
+    end
+end
