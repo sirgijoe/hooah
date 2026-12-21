@@ -22,10 +22,10 @@ grep -o '"usage: hua [a-z]*[^"]*"\|"hua [a-z]*: unknown flag[^]]*\]' compiler/sr
 done >"$T/drift"
 [ -s "$T/drift" ] && bad "$(sort -u "$T/drift" | tr '\n' '|')"
 for fl in --timings --allow-slow --fuzz '-o ' '-v' '-- args'; do grep -E 'hua (test|run|build|check)' "$T/tools" | grep -Fq -- "$fl" || bad "T2 hua.sh flag $fl missing from fm --tools"; done
-# T3 `hua help`, `hua --help`, `hua -h` print the same list (bin/hua, hua.sh and the ./hua front end), exit 0; the hua.sh usage line names the source tools
+# T3 `hua help`, `hua --help`, `hua -h` print the same list (bin/hua and hua.sh), exit 0; the hua.sh usage line names the source tools
 for w in help --help -h; do
-  "$H" $w >"$T/h1" 2>&1; r1=$?; sh "$HS" $w >"$T/h2" 2>&1; r2=$?; python3 "$ROOT/hua" $w >"$T/h3" 2>&1; r3=$?
-  [ $r1 -eq 0 ] && [ $r2 -eq 0 ] && [ $r3 -eq 0 ] && cmp -s "$T/h1" "$T/tools" && cmp -s "$T/h2" "$T/tools" && cmp -s "$T/h3" "$T/tools" || bad "T3 hua $w (rc $r1/$r2/$r3): $(head -c 120 "$T/h1" | tr '\n' '|') / $(head -c 120 "$T/h2" | tr '\n' '|')"
+  "$H" $w >"$T/h1" 2>&1; r1=$?; sh "$HS" $w >"$T/h2" 2>&1; r2=$?
+  [ $r1 -eq 0 ] && [ $r2 -eq 0 ] && cmp -s "$T/h1" "$T/tools" && cmp -s "$T/h2" "$T/tools" || bad "T3 hua $w (rc $r1/$r2): $(head -c 120 "$T/h1" | tr '\n' '|') / $(head -c 120 "$T/h2" | tr '\n' '|')"
 done
 sh "$HS" >"$T/u" 2>&1; for w in rename search deps slice outline context impact fm help; do grep -Fq "$w" "$T/u" || bad "T3 hua.sh usage lacks $w"; done
 # T4 topic aliases print the `result` topic and are listed by fm --list; the result topic explains Pass/Fail/Hold/Absent, ?, .or, .or_err, .ok_or

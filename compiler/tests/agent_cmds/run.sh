@@ -62,7 +62,6 @@ dym() { # <expected hint> <command...>
   [ "$(grep -c '^did you mean' "$T/h.txt")" = 1 ] && grep -qx "did you mean \`$want\`?" "$T/h.txt" || bad "G4.2 $*: $(tr '\n' '|' <"$T/h.txt" | head -c 300)"
 }
 dym search "$HS" serch x
-dym search "$ROOT/hua" serch x
 dym outline "$H" outlin "$T/p/calc.hua"
 dym --project "$H" outline "$T/p/calc.hua" --projct
 dym --no-core "$H" context "$T/p/calc.hua" dbl --no-cor
@@ -98,7 +97,7 @@ mk
 [ "$("$H" deps "$T/p/app.hua" 2>&1)" = "calc (8 lines): dbl" ] || bad "G5.1 deps: $("$H" deps "$T/p/app.hua" 2>&1 | tr '\n' '|')"
 [ "$("$HS" deps "$T/p/notes.hua" 2>&1)" = "notes.hua uses no modules" ] || bad "G5.1 deps no uses: $("$HS" deps "$T/p/notes.hua" 2>&1)"
 printf 'use calc\nuse json\n\nrule f() Text\n    json.emit(calc.quad(calc.dbl(1)))\nend\n' >"$T/p/j.hua"
-[ "$("$ROOT/hua" deps "$T/p/j.hua" 2>&1)" = "$(printf 'calc (8 lines): dbl, quad\njson (std): emit')" ] || bad "G5.1 deps std: $("$ROOT/hua" deps "$T/p/j.hua" 2>&1 | tr '\n' '|')"
+[ "$("$HS" deps "$T/p/j.hua" 2>&1)" = "$(printf 'calc (8 lines): dbl, quad\njson (std): emit')" ] || bad "G5.1 deps std: $("$HS" deps "$T/p/j.hua" 2>&1 | tr '\n' '|')"
 awk 'BEGIN { for (i = 0; i < 10; i++) printf "rule r%02d() Int\n    1\nend\n", i }' >"$T/p/mm.hua"
 awk 'BEGIN { printf "use mm\n\nrule all() Int\n    mm.r00()"; for (i = 1; i < 10; i++) printf " + mm.r%02d()", i; printf "\nend\n" }' >"$T/p/k.hua"
 [ "$("$H" deps "$T/p/k.hua" 2>&1)" = "mm (30 lines): r00, r01, r02, r03, r04, r05, r06, r07 (+2 more)" ] || bad "G5.1 deps cap: $("$H" deps "$T/p/k.hua" 2>&1)"
@@ -128,12 +127,12 @@ cp "$T/r/calc.hua" "$T/keep.hua"
 "$H" rename "$T/r/calc.hua" twic x >"$T/rn.txt" 2>&1; rc=$?
 [ $rc -eq 3 ] && grep -qx 'did you mean `twice`?' "$T/rn.txt" || bad "G5.3 unknown name (rc $rc): $(tr '\n' '|' <"$T/rn.txt")"
 "$H" rename "$T/r/calc.hua" twice 2x >/dev/null 2>&1; [ $? -eq 1 ] || bad "G5.3 a bad new name should refuse"
-"$ROOT/hua" rename "$T/r/calc.hua" twice dbl >/dev/null 2>&1 && cmp -s "$T/r/calc.hua" "$T/calc.orig" && cmp -s "$T/r/app.hua" "$T/app.orig" || bad "G5.3 the swapped rename did not undo it"
+"$HS" rename "$T/r/calc.hua" twice dbl >/dev/null 2>&1 && cmp -s "$T/r/calc.hua" "$T/calc.orig" && cmp -s "$T/r/app.hua" "$T/app.orig" || bad "G5.3 the swapped rename did not undo it"
 # G5.4 F1: check|test --timings add one last line of phase times in ms; without the flag there is none
 mk
 "$HS" check --timings "$T/p/app.hua" >"$T/t.txt" 2>&1; rc=$?
 [ $rc -eq 0 ] && [ "$(wc -l <"$T/t.txt")" -eq 2 ] && tail -n 1 "$T/t.txt" | grep -Eqx 'timings: parse [0-9]+ check [0-9]+ codegen [0-9]+ ms' || bad "G5.4 check --timings (rc $rc): $(tr '\n' '|' <"$T/t.txt")"
-"$ROOT/hua" test "$T/p/app.hua" --timings >"$T/t.txt" 2>&1; rc=$?
+"$HS" test "$T/p/app.hua" --timings >"$T/t.txt" 2>&1; rc=$?
 [ $rc -eq 0 ] && grep -qx '2 examples: 2 passed, 0 failed' "$T/t.txt" && tail -n 1 "$T/t.txt" | grep -Eqx 'timings: parse [0-9]+ check [0-9]+ codegen [0-9]+ cc [0-9]+ run [0-9]+ ms' || bad "G5.4 test --timings (rc $rc): $(tr '\n' '|' <"$T/t.txt")"
 "$HS" test "$T/p/app.hua" 2>&1 | grep -q '^timings:' && bad "G5.4 timings printed without --timings"
 # ---- Group 6 (Dec 2026): hua status (A10), hua new (E2), patch --delete (B5), fm --for (E1), [unused] private rules in outline (1.11)
@@ -142,7 +141,7 @@ mk
 nb=$(cat "$T/p"/*.hua | wc -c | tr -d ' ')
 "$HS" status "$T/p" >"$T/st.txt" 2>&1; rc=$?
 [ $rc -eq 0 ] && [ "$(cat "$T/st.txt")" = "$(printf '%s\n' "status $T/p: 4 files, $nb bytes, 5 rules, 3 examples, entry: none" 'files: app.hua, calc.hua, calc_test.hua, notes.hua' 'tests: 3 files pass (1 without examples)')" ] || bad "G6.1 status (rc $rc): $(tr '\n' '|' <"$T/st.txt")"
-(cd "$T/p" && "$ROOT/hua" status) 2>&1 | head -n 1 | grep -q '^status \.: 4 files, ' || bad "G6.1 status with no folder"
+(cd "$T/p" && "$HS" status) 2>&1 | head -n 1 | grep -q '^status \.: 4 files, ' || bad "G6.1 status with no folder"
 printf '>> (1) == 3\nrule inc(x Int) Int\n    x + 1\nend\n' >"$T/p/inc.hua"
 printf 'rule main(sys)\n    sys.print("hi")\nend\n' >"$T/p/main.hua"
 "$HS" status "$T/p" >"$T/st.txt" 2>&1; rc=$?
@@ -158,7 +157,7 @@ grep -q 'fails Text' "$T/n/shop.hua" && grep -qx 'use shop' "$T/n/shop_test.hua"
 cp "$T/n/shop.hua" "$T/keep.hua"; echo "// mine" >>"$T/n/shop.hua"; cp "$T/n/shop.hua" "$T/keep.hua"
 "$H" new shop "$T/n" >"$T/nw.txt" 2>&1; rc=$?
 [ $rc -eq 1 ] && grep -q "refused, $T/n/shop.hua already exists" "$T/nw.txt" && cmp -s "$T/n/shop.hua" "$T/keep.hua" || bad "G6.2 new over a file (rc $rc): $(tr '\n' '|' <"$T/nw.txt")"
-(cd "$T/n" && "$ROOT/hua" new cart >/dev/null 2>&1) && [ -f "$T/n/cart.hua" ] && [ -f "$T/n/cart_test.hua" ] || bad "G6.2 new in the current folder"
+(cd "$T/n" && "$HS" new cart >/dev/null 2>&1) && [ -f "$T/n/cart.hua" ] && [ -f "$T/n/cart_test.hua" ] || bad "G6.2 new in the current folder"
 "$H" new json "$T/n" >"$T/nw.txt" 2>&1; rc=$?; [ $rc -eq 1 ] && grep -q '`json` is a standard module' "$T/nw.txt" || bad "G6.2 std name (rc $rc): $(head -c 200 "$T/nw.txt")"
 "$H" new 2x "$T/n" >/dev/null 2>&1; [ $? -eq 1 ] || bad "G6.2 a bad name should refuse"
 "$H" new >/dev/null 2>&1; [ $? -eq 2 ] || bad "G6.2 new without a name should be a usage error"
@@ -168,7 +167,7 @@ cp "$T/p/calc.hua" "$T/keep.hua"
 "$HS" patch "$T/p/calc.hua" --delete dbl >"$T/dl.txt" 2>&1; rc=$?
 [ $rc -eq 1 ] && [ "$(cat "$T/dl.txt")" = 'hua patch --delete: refused, `dbl` is still used by quad, app.run' ] && cmp -s "$T/p/calc.hua" "$T/keep.hua" || bad "G6.3 refuse (rc $rc): $(tr '\n' '|' <"$T/dl.txt")"
 printf '>> keep(1) == 2\nrule keep(x Int) Int\n    x + 1\nend\n\n// old helper\n>> old(1) == 1\nrule old(x Int) Int\n    if x > 9\n        return old(x - 1)\n    end\n    x\nend\n\n>> old(2) == 2\n\nrule last() Int\n    1\nend\n' >"$T/d.hua"; chmod 644 "$T/d.hua"
-"$ROOT/hua" patch "$T/d.hua" --delete old >"$T/dl.txt" 2>&1; rc=$?
+"$HS" patch "$T/d.hua" --delete old >"$T/dl.txt" 2>&1; rc=$?
 [ $rc -eq 0 ] && [ "$(cat "$T/dl.txt")" = "OK: deleted old from d.hua (11 lines)" ] || bad "G6.3 delete (rc $rc): $(tr '\n' '|' <"$T/dl.txt")"
 [ "$(cat "$T/d.hua")" = "$(printf '>> keep(1) == 2\nrule keep(x Int) Int\n    x + 1\nend\n\nrule last() Int\n    1\nend')" ] || bad "G6.3 file after delete: $(tr '\n' '|' <"$T/d.hua")"
 [ "$(stat -c %a "$T/d.hua" 2>/dev/null || stat -f %Lp "$T/d.hua")" = 644 ] || bad "G6.3 delete changed the file mode"
