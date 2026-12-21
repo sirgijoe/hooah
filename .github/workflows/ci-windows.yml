@@ -40,6 +40,10 @@ jobs:
         shell: pwsh
         run: ./hua.cmd run tools/check_lang_policy.hua
 
+      - name: MCP parity and refusals
+        shell: pwsh
+        run: ./compiler/tests/mcp_parity/run.ps1
+
       - name: Run the compiler tests (fixtures and expected outcomes come from compiler/tests/MANIFEST.txt)
         shell: pwsh
         env:

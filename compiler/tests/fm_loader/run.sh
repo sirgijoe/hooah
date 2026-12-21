@@ -166,7 +166,7 @@ if command -v python3 >/dev/null 2>&1; then
   n=$((n+1)); printf '%s\n%s\n' \
     '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hua_outline","arguments":{"file":"/etc/hostname"}}}' \
     '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hua_patch","arguments":{"file":"/tmp/outside.hua","target":"x","body":"rule x() Int\\n    1\\nend","no_test":true}}}' \
-    | python3 "$ROOT/tools/hua_mcp/server.py" --root "$T/other" >"$T/mcp.out" 2>&1 && grep -Fq 'outside workspace root' "$T/mcp.out" && [ "$(grep -c '"isError": true' "$T/mcp.out")" -eq 2 ] || { echo "FAIL MCP --root confinement: $(cat "$T/mcp.out")"; bad=1; }
+    | "$H" mcp --root "$T/other" >"$T/mcp.out" 2>&1 && grep -Fq 'outside workspace root' "$T/mcp.out" && [ "$(grep -Ec '"isError":[ ]*true' "$T/mcp.out")" -eq 2 ] || { echo "FAIL MCP --root confinement: $(cat "$T/mcp.out")"; bad=1; }
 fi
 # 6. Fuzzer: valid loop (sum_to) passes, recursion (fib) fails fast via R815, infinite loop fails fast via R815, real overflow (sq) fails via R801, plain test times out
 cat > "$T/sum_only.hua" <<'EOF'
@@ -237,9 +237,9 @@ n=$((n+1)); cp "$T/slow_base.hua" "$T/slow_f.hua"; sh "$ROOT/hua.sh" patch --all
 if command -v python3 >/dev/null 2>&1; then
   cp "$T/slow_base.hua" "$T/slow_m.hua"; cp "$T/slow_base.hua" "$T/slow_m2.hua"
   BODY_JSON='rule fib(n Int) Int\n    if n < 2\n        return n\n    end\n    fib(n - 1) + fib(n - 2)\nend'
-  n=$((n+1)); printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_patch\",\"arguments\":{\"file\":\"$T/slow_m.hua\",\"target\":\"fib\",\"add\":true,\"body\":\"$BODY_JSON\"}}}" | python3 "$ROOT/tools/hua_mcp/server.py" --root "$T" >"$T/m1.out" 2>&1; ! grep -Fq 'rule fib' "$T/slow_m.hua" && grep -Fq '"isError": true' "$T/m1.out" || { echo "FAIL MCP patch without allow_slow must refuse: $(cat "$T/m1.out")"; bad=1; }
-  n=$((n+1)); printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_patch\",\"arguments\":{\"file\":\"$T/slow_m2.hua\",\"target\":\"fib\",\"add\":true,\"allow_slow\":true,\"body\":\"$BODY_JSON\"}}}" | python3 "$ROOT/tools/hua_mcp/server.py" --root "$T" >"$T/m2.out" 2>&1; grep -Fq 'rule fib' "$T/slow_m2.hua" && ! grep -Fq '"isError": true' "$T/m2.out" || { echo "FAIL MCP patch allow_slow:true: $(cat "$T/m2.out")"; bad=1; }
-  n=$((n+1)); printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_test\",\"arguments\":{\"file\":\"$ROOT/compiler/tests/fuzz_recursion_loop.hua\",\"fuzz\":true,\"allow_slow\":true}}}" | python3 "$ROOT/tools/hua_mcp/server.py" --root "$ROOT" >"$T/m3.out" 2>&1; grep -Fq 'WARN fuzz fib(' "$T/m3.out" && ! grep -Fq '"isError": true' "$T/m3.out" || { echo "FAIL MCP test allow_slow:true: $(cat "$T/m3.out")"; bad=1; }
+  n=$((n+1)); printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_patch\",\"arguments\":{\"file\":\"$T/slow_m.hua\",\"target\":\"fib\",\"add\":true,\"body\":\"$BODY_JSON\"}}}" | "$H" mcp --root "$T" >"$T/m1.out" 2>&1; ! grep -Fq 'rule fib' "$T/slow_m.hua" && grep -Eq '"isError":[ ]*true' "$T/m1.out" || { echo "FAIL MCP patch without allow_slow must refuse: $(cat "$T/m1.out")"; bad=1; }
+  n=$((n+1)); printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_patch\",\"arguments\":{\"file\":\"$T/slow_m2.hua\",\"target\":\"fib\",\"add\":true,\"allow_slow\":true,\"body\":\"$BODY_JSON\"}}}" | "$H" mcp --root "$T" >"$T/m2.out" 2>&1; grep -Fq 'rule fib' "$T/slow_m2.hua" && ! grep -Eq '"isError":[ ]*true' "$T/m2.out" || { echo "FAIL MCP patch allow_slow:true: $(cat "$T/m2.out")"; bad=1; }
+  n=$((n+1)); printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_test\",\"arguments\":{\"file\":\"$ROOT/compiler/tests/fuzz_recursion_loop.hua\",\"fuzz\":true,\"allow_slow\":true}}}" | "$H" mcp --root "$ROOT" >"$T/m3.out" 2>&1; grep -Fq 'WARN fuzz fib(' "$T/m3.out" && ! grep -Eq '"isError":[ ]*true' "$T/m3.out" || { echo "FAIL MCP test allow_slow:true: $(cat "$T/m3.out")"; bad=1; }
 fi
 # 7. Round 2 audit regressions:
 # 7a. Positive hua patch --no-test on an existing file + symlink `<file>.hua.tmp` left untouched
@@ -295,7 +295,7 @@ if command -v python3 >/dev/null 2>&1; then
   n=$((n+1)); printf '%s\n%s\n' \
     '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hua_patch","arguments":{"file":"ok.hua","target":"inc","body":"rule inc(x Int) Int\n    x + 1\nend","no_test":true}}}' \
     '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hua_patch","arguments":{"edits":["x"]}}}' \
-    | python3 "$ROOT/tools/hua_mcp/server.py" --root "$T/r2/in" >"$T/mcp2.out" 2>&1 && grep -Fq 'OK: patched inc' "$T/mcp2.out" && grep -Fq 'must be an object' "$T/mcp2.out" && [ "$(grep -c '"id": 2' "$T/mcp2.out")" -eq 1 ] || { echo "FAIL MCP no_test / malformed edits: $(cat "$T/mcp2.out")"; bad=1; }
+    | "$H" mcp --root "$T/r2/in" >"$T/mcp2.out" 2>&1 && grep -Fq 'OK: patched inc' "$T/mcp2.out" && grep -Fq 'must be an object' "$T/mcp2.out" && [ "$(grep -Ec '"id":[ ]*2' "$T/mcp2.out")" -eq 1 ] || { echo "FAIL MCP no_test / malformed edits: $(cat "$T/mcp2.out")"; bad=1; }
 fi
 # 7. Batch patch rollback when second target directory is unwritable (skip under root user)
 if [ "$(id -u)" -ne 0 ]; then
@@ -480,8 +480,8 @@ n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a2/d.hua" id1 --body-file "$PF/a2/d_bod
 [ $rc -eq 0 ] && grep -Fq 'diff id1: no change on' "$PF/a2/od" && grep -Fq 'sampled boundary inputs (not a proof)' "$PF/a2/od" && ! grep -Fq 'identical' "$PF/a2/od" || { echo "FAIL A7 diff wording (rc=$rc): $(cat "$PF/a2/od")"; bad=1; }
 # A4: MCP names (file, name, entry, body), deprecated aliases, hua_fm brief+topics, protocol negotiation
 if command -v python3 >/dev/null 2>&1; then
-  mcp() { printf '%s\n' "$1" | python3 "$ROOT/tools/hua_mcp/server.py" --root "$T" 2>&1; }
-  mcp_r() { printf '%s\n' "$1" | python3 "$ROOT/tools/hua_mcp/server.py" --root "$ROOT" 2>&1; }
+  mcp() { printf '%s\n' "$1" | "$H" mcp --root "$T" 2>&1; }
+  mcp_r() { printf '%s\n' "$1" | "$H" mcp --root "$ROOT" 2>&1; }
   printf '>> id1(1) == 1\nrule id1(x Int) Int\n    x\nend\n' > "$PF/a2/m1.hua"; cp "$PF/a2/m1.hua" "$PF/a2/m2.hua"; cp "$PF/a2/m1.hua" "$PF/a2/m3.hua"
   n=$((n+1)); mcp "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_patch\",\"arguments\":{\"file\":\"$PF/a2/m1.hua\",\"name\":\"id1\",\"body\":\"rule id1(x Int) Int\\n    x + 1\\nend\",\"no_test\":true}}}" >"$PF/m1.out"
   grep -Fq 'OK: patched id1' "$PF/m1.out" && ! grep -Fq 'deprecated' "$PF/m1.out" && grep -Fq 'x + 1' "$PF/a2/m1.hua" || { echo "FAIL A4 hua_patch name: $(cat "$PF/m1.out")"; bad=1; }
@@ -494,14 +494,14 @@ if command -v python3 >/dev/null 2>&1; then
   n=$((n+1)); mcp_r "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_impact\",\"arguments\":{\"entry\":\"$ROOT/compiler/tests/multi_app.hua\",\"symbol\":\"score\"}}}" >"$PF/m5.out"
   grep -Fq 'IMPACT score' "$PF/m5.out" && grep -Fq 'deprecated' "$PF/m5.out" || { echo "FAIL A4 hua_impact symbol alias: $(cat "$PF/m5.out")"; bad=1; }
   n=$((n+1)); mcp "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_fm\",\"arguments\":{\"brief\":false,\"topics\":\"fs\"}}}" >"$PF/m6.out"
-  grep -Fq '"isError": true' "$PF/m6.out" && grep -Fq 'brief' "$PF/m6.out" || { echo "FAIL A4 hua_fm brief:false + topics must error: $(cat "$PF/m6.out")"; bad=1; }
+  grep -Eq '"isError":[ ]*true' "$PF/m6.out" && grep -Fq 'brief' "$PF/m6.out" || { echo "FAIL A4 hua_fm brief:false + topics must error: $(cat "$PF/m6.out")"; bad=1; }
   n=$((n+1)); mcp "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_fm\",\"arguments\":{\"brief\":true,\"topics\":\"fs\"}}}" >"$PF/m7.out"
-  grep -Fq 'Syntax & Blocks' "$PF/m7.out" && grep -Fq '`fs`:' "$PF/m7.out" && ! grep -Fq '"isError": true' "$PF/m7.out" || { echo "FAIL A4 hua_fm brief+topics must apply both: $(head -c 400 "$PF/m7.out")"; bad=1; }
+  grep -Fq 'Syntax & Blocks' "$PF/m7.out" && grep -Fq '`fs`:' "$PF/m7.out" && ! grep -Eq '"isError":[ ]*true' "$PF/m7.out" || { echo "FAIL A4 hua_fm brief+topics must apply both: $(head -c 400 "$PF/m7.out")"; bad=1; }
   n=$((n+1)); mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}' >"$PF/m8.out"
-  grep -Fq '"protocolVersion": "2025-03-26"' "$PF/m8.out" || { echo "FAIL A4 protocol echo: $(cat "$PF/m8.out")"; bad=1; }
+  grep -Eq '"protocolVersion":[ ]*"2025-03-26"' "$PF/m8.out" || { echo "FAIL A4 protocol echo: $(cat "$PF/m8.out")"; bad=1; }
   n=$((n+1)); mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}' >"$PF/m9.out"
-  grep -Fq '"protocolVersion": "2025-06-18"' "$PF/m9.out" || { echo "FAIL A4 protocol newest: $(cat "$PF/m9.out")"; bad=1; }
-  n=$((n+1)); printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | python3 "$ROOT/tools/hua_mcp/server.py" --root "$T" >"$PF/m10.out" 2>&1
+  grep -Eq '"protocolVersion":[ ]*"2025-06-18"' "$PF/m9.out" || { echo "FAIL A4 protocol newest: $(cat "$PF/m9.out")"; bad=1; }
+  n=$((n+1)); printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | "$H" mcp --root "$T" >"$PF/m10.out" 2>&1
   python3 -I - "$PF/m10.out" <<'EOT' || { echo "FAIL A4 tool schemas must use file/name/entry/body only"; bad=1; }
 import json, sys
 tools = json.loads(open(sys.argv[1]).read())["result"]["tools"]
@@ -514,50 +514,50 @@ sys.exit(0)
 EOT
   # MCP pre-freeze fixes: self-patch guard even at repo root, batch relative edits[].file against entry folder, context project, fm list, test verbose
   n=$((n+1)); mcp_r "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_patch\",\"arguments\":{\"file\":\"compiler/src/ast.hua\",\"name\":\"ProgramAst\",\"body\":\"data ProgramAst\\nend\",\"no_test\":true}}}" >"$PF/m11.out"
-  grep -Fq '"isError": true' "$PF/m11.out" && grep -Fq 'compiler/plugin sources' "$PF/m11.out" || { echo "FAIL MCP must refuse compiler/src self-patch even when --root is repo root: $(cat "$PF/m11.out")"; bad=1; }
+  grep -Eq '"isError":[ ]*true' "$PF/m11.out" && grep -Fq 'compiler/plugin sources' "$PF/m11.out" || { echo "FAIL MCP must refuse compiler/src self-patch even when --root is repo root: $(cat "$PF/m11.out")"; bad=1; }
   mkdir -p "$PF/mb/sub"
   printf 'use models\n\nrule main(sys)\n    sys.print(Text(models.twice(2)))\nend\n' >"$PF/mb/sub/app.hua"
   printf 'rule twice(n Int) Int\n    n * 2\nend\n' >"$PF/mb/sub/models.hua"
   n=$((n+1)); mcp "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_patch\",\"arguments\":{\"entry\":\"$PF/mb/sub/app.hua\",\"edits\":[{\"file\":\"models.hua\",\"name\":\"twice\",\"body\":\"rule twice(n Int) Int\\n    n + n\\nend\"}],\"no_test\":true}}}" >"$PF/m12.out"
-  grep -Fq 'OK: batch patched' "$PF/m12.out" && ! grep -Fq '"isError": true' "$PF/m12.out" && grep -Fq 'n + n' "$PF/mb/sub/models.hua" || { echo "FAIL MCP batch relative edits[].file must resolve against entry folder: $(cat "$PF/m12.out")"; bad=1; }
+  grep -Fq 'OK: batch patched' "$PF/m12.out" && ! grep -Eq '"isError":[ ]*true' "$PF/m12.out" && grep -Fq 'n + n' "$PF/mb/sub/models.hua" || { echo "FAIL MCP batch relative edits[].file must resolve against entry folder: $(cat "$PF/m12.out")"; bad=1; }
   n=$((n+1)); mcp "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_context\",\"arguments\":{\"file\":\"$PF/mb/sub/app.hua\",\"project\":true}}}" >"$PF/m13.out"
-  grep -Fq '=== models.hua ===' "$PF/m13.out" && ! grep -Fq '"isError": true' "$PF/m13.out" || { echo "FAIL MCP hua_context project:true: $(cat "$PF/m13.out")"; bad=1; }
+  grep -Fq '=== models.hua ===' "$PF/m13.out" && ! grep -Eq '"isError":[ ]*true' "$PF/m13.out" || { echo "FAIL MCP hua_context project:true: $(cat "$PF/m13.out")"; bad=1; }
   n=$((n+1)); mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hua_fm","arguments":{"list":true}}}' >"$PF/m14.out"
-  grep -Fq 'tools ' "$PF/m14.out" && grep -Fq 'fs ' "$PF/m14.out" && ! grep -Fq '"isError": true' "$PF/m14.out" || { echo "FAIL MCP hua_fm list:true: $(cat "$PF/m14.out")"; bad=1; }
+  grep -Fq 'tools ' "$PF/m14.out" && grep -Fq 'fs ' "$PF/m14.out" && ! grep -Eq '"isError":[ ]*true' "$PF/m14.out" || { echo "FAIL MCP hua_fm list:true: $(cat "$PF/m14.out")"; bad=1; }
   n=$((n+1)); mcp_r "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_test\",\"arguments\":{\"file\":\"$ROOT/compiler/tests/hello_basic.hua\",\"verbose\":true}}}" >"$PF/m15.out"
-  grep -Fq 'PASS ' "$PF/m15.out" && ! grep -Fq '"isError": true' "$PF/m15.out" || { echo "FAIL MCP hua_test verbose:true: $(cat "$PF/m15.out")"; bad=1; }
+  grep -Fq 'PASS ' "$PF/m15.out" && ! grep -Eq '"isError":[ ]*true' "$PF/m15.out" || { echo "FAIL MCP hua_test verbose:true: $(cat "$PF/m15.out")"; bad=1; }
   # MCP agent-command tools: rename, search, deps, slice, status, new, patch delete/line, test folder (HUA_MCP_SERVER overrides the server path)
-  MS="${HUA_MCP_SERVER:-$ROOT/tools/hua_mcp/server.py}"
-  mcpt() { printf '%s\n' "$2" | python3 "$MS" --root "$1" 2>&1; }
+  MS="${HUA_MCP_SERVER:-$H}"
+  mcpt() { printf '%s\n' "$2" | "$MS" mcp --root "$1" 2>&1; }
   mcall() { printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"%s","arguments":%s}}' "$1" "$2"; }
   MT="$PF/mt"; mkdir -p "$MT"
   printf '>> inc(1) == 2\nrule inc(x Int) Int\n    x + 1\nend\n\n>> twice(2) == 4\nrule twice(x Int) Int\n    x * 2\nend\n\n>> unused(1) == 1\nrule unused(x Int) Int\n    x\nend\n' > "$MT/m.hua"
   n=$((n+1)); mcpt "$MT" "$(mcall hua_rename "{\"file\":\"m.hua\",\"old\":\"inc\",\"new\":\"bump\"}")" >"$PF/n1.out"
-  grep -Fq 'rule bump' "$MT/m.hua" && ! grep -Fq 'Unknown tool' "$PF/n1.out" && ! grep -Fq '"isError": true' "$PF/n1.out" || { echo "FAIL MCP hua_rename: $(cat "$PF/n1.out")"; bad=1; }
+  grep -Fq 'rule bump' "$MT/m.hua" && ! grep -Fq 'Unknown tool' "$PF/n1.out" && ! grep -Eq '"isError":[ ]*true' "$PF/n1.out" || { echo "FAIL MCP hua_rename: $(cat "$PF/n1.out")"; bad=1; }
   n=$((n+1)); mcpt "$MT" "$(mcall hua_rename "{\"file\":\"../../etc/x.hua\",\"old\":\"a\",\"new\":\"b\"}")" >"$PF/n2.out"
   grep -Fq 'outside workspace root' "$PF/n2.out" || { echo "FAIL MCP hua_rename must confine path: $(cat "$PF/n2.out")"; bad=1; }
   n=$((n+1)); mcpt "$MT" "$(mcall hua_search "{\"word\":\"twice\",\"folder\":\".\"}")" >"$PF/n3.out"
-  grep -Fq 'm.hua:' "$PF/n3.out" && ! grep -Fq 'Unknown tool' "$PF/n3.out" && ! grep -Fq '"isError": true' "$PF/n3.out" || { echo "FAIL MCP hua_search: $(cat "$PF/n3.out")"; bad=1; }
+  grep -Fq 'm.hua:' "$PF/n3.out" && ! grep -Fq 'Unknown tool' "$PF/n3.out" && ! grep -Eq '"isError":[ ]*true' "$PF/n3.out" || { echo "FAIL MCP hua_search: $(cat "$PF/n3.out")"; bad=1; }
   n=$((n+1)); mcpt "$MT" "$(mcall hua_search "{\"word\":\"twice\",\"folder\":\"/\"}")" >"$PF/n3b.out"
   grep -Fq 'outside workspace root' "$PF/n3b.out" || { echo "FAIL MCP hua_search must confine folder: $(cat "$PF/n3b.out")"; bad=1; }
   n=$((n+1)); mcpt "$MT" "$(mcall hua_deps "{\"file\":\"m.hua\"}")" >"$PF/n4.out"
-  grep -Fq 'm.hua' "$PF/n4.out" && ! grep -Fq 'Unknown tool' "$PF/n4.out" && ! grep -Fq '"isError": true' "$PF/n4.out" || { echo "FAIL MCP hua_deps: $(cat "$PF/n4.out")"; bad=1; }
+  grep -Fq 'm.hua' "$PF/n4.out" && ! grep -Fq 'Unknown tool' "$PF/n4.out" && ! grep -Eq '"isError":[ ]*true' "$PF/n4.out" || { echo "FAIL MCP hua_deps: $(cat "$PF/n4.out")"; bad=1; }
   n=$((n+1)); mcpt "$MT" "$(mcall hua_slice "{\"file\":\"m.hua\",\"rules\":[\"twice\"]}")" >"$PF/n5.out"
-  grep -Fq 'rule twice' "$PF/n5.out" && ! grep -Fq 'rule unused' "$PF/n5.out" && ! grep -Fq '"isError": true' "$PF/n5.out" || { echo "FAIL MCP hua_slice: $(cat "$PF/n5.out")"; bad=1; }
+  grep -Fq 'rule twice' "$PF/n5.out" && ! grep -Fq 'rule unused' "$PF/n5.out" && ! grep -Eq '"isError":[ ]*true' "$PF/n5.out" || { echo "FAIL MCP hua_slice: $(cat "$PF/n5.out")"; bad=1; }
   n=$((n+1)); mcpt "$MT" "$(mcall hua_slice "{\"file\":\"m.hua\",\"rules\":[]}")" >"$PF/n5b.out"
-  grep -Fq '"isError": true' "$PF/n5b.out" && grep -Fq 'rules' "$PF/n5b.out" || { echo "FAIL MCP hua_slice empty rules must error: $(cat "$PF/n5b.out")"; bad=1; }
+  grep -Eq '"isError":[ ]*true' "$PF/n5b.out" && grep -Fq 'rules' "$PF/n5b.out" || { echo "FAIL MCP hua_slice empty rules must error: $(cat "$PF/n5b.out")"; bad=1; }
   n=$((n+1)); mcpt "$MT" "$(mcall hua_status "{}")" >"$PF/n6.out"
-  grep -Fq 'status' "$PF/n6.out" && ! grep -Fq 'Unknown tool' "$PF/n6.out" && ! grep -Fq '"isError": true' "$PF/n6.out" || { echo "FAIL MCP hua_status: $(cat "$PF/n6.out")"; bad=1; }
+  grep -Fq 'status' "$PF/n6.out" && ! grep -Fq 'Unknown tool' "$PF/n6.out" && ! grep -Eq '"isError":[ ]*true' "$PF/n6.out" || { echo "FAIL MCP hua_status: $(cat "$PF/n6.out")"; bad=1; }
   n=$((n+1)); mcpt "$MT" "$(mcall hua_new "{\"name\":\"proj\",\"folder\":\"np\"}")" >"$PF/n7.out"
-  [ -f "$MT/np/proj.hua" ] && ! grep -Fq 'Unknown tool' "$PF/n7.out" && ! grep -Fq '"isError": true' "$PF/n7.out" || { echo "FAIL MCP hua_new: $(cat "$PF/n7.out")"; bad=1; }
+  [ -f "$MT/np/proj.hua" ] && ! grep -Fq 'Unknown tool' "$PF/n7.out" && ! grep -Eq '"isError":[ ]*true' "$PF/n7.out" || { echo "FAIL MCP hua_new: $(cat "$PF/n7.out")"; bad=1; }
   n=$((n+1)); mcpt "$MT" "$(mcall hua_patch "{\"file\":\"m.hua\",\"name\":\"twice\",\"line\":{\"old\":\"x * 2\",\"new\":\"x + x\"}}")" >"$PF/n8.out"
-  grep -Fq 'x + x' "$MT/m.hua" && grep -Fq 'OK: patched twice' "$PF/n8.out" && ! grep -Fq '"isError": true' "$PF/n8.out" || { echo "FAIL MCP hua_patch line: $(cat "$PF/n8.out")"; bad=1; }
+  grep -Fq 'x + x' "$MT/m.hua" && grep -Fq 'OK: patched twice' "$PF/n8.out" && ! grep -Eq '"isError":[ ]*true' "$PF/n8.out" || { echo "FAIL MCP hua_patch line: $(cat "$PF/n8.out")"; bad=1; }
   n=$((n+1)); mcpt "$MT" "$(mcall hua_test "{\"folder\":\".\"}")" >"$PF/n10.out"
-  grep -Fq 'FAIL' "$PF/n10.out" || { ! grep -Fq 'Unknown tool' "$PF/n10.out" && ! grep -Fq 'requires `file`' "$PF/n10.out" && ! grep -Fq '"isError": true' "$PF/n10.out"; } || { echo "FAIL MCP hua_test folder: $(cat "$PF/n10.out")"; bad=1; }
+  grep -Fq 'FAIL' "$PF/n10.out" || { ! grep -Fq 'Unknown tool' "$PF/n10.out" && ! grep -Fq 'requires `file`' "$PF/n10.out" && ! grep -Eq '"isError":[ ]*true' "$PF/n10.out"; } || { echo "FAIL MCP hua_test folder: $(cat "$PF/n10.out")"; bad=1; }
   n=$((n+1)); mcpt "$MT" "$(mcall hua_patch "{\"file\":\"m.hua\",\"delete\":\"unused\"}")" >"$PF/n9.out"
-  ! grep -Fq 'rule unused' "$MT/m.hua" && grep -Fq 'rule bump' "$MT/m.hua" && ! grep -Fq '"isError": true' "$PF/n9.out" || { echo "FAIL MCP hua_patch delete: $(cat "$PF/n9.out")"; bad=1; }
+  ! grep -Fq 'rule unused' "$MT/m.hua" && grep -Fq 'rule bump' "$MT/m.hua" && ! grep -Eq '"isError":[ ]*true' "$PF/n9.out" || { echo "FAIL MCP hua_patch delete: $(cat "$PF/n9.out")"; bad=1; }
   n=$((n+1)); mcpt "$MT" "$(mcall hua_patch "{\"file\":\"m.hua\",\"delete\":\"bump\",\"body\":\"x\"}")" >"$PF/n11.out"
-  grep -Fq '"isError": true' "$PF/n11.out" && grep -Fq 'cannot be combined' "$PF/n11.out" || { echo "FAIL MCP hua_patch delete+body must error: $(cat "$PF/n11.out")"; bad=1; }
+  grep -Eq '"isError":[ ]*true' "$PF/n11.out" && grep -Fq 'cannot be combined' "$PF/n11.out" || { echo "FAIL MCP hua_patch delete+body must error: $(cat "$PF/n11.out")"; bad=1; }
 fi
 # exit codes of patch (B's table): a usage error is 2, a refused or failed patch is 1
 n=$((n+1)); "$H" patch "$PF/a2/base.hua" id1 >"$T/u1" 2>&1; rc=$?; [ $rc -eq 2 ] && grep -Fq 'usage: hua patch' "$T/u1" || { echo "FAIL patch with no body must be a usage error, exit 2 (rc=$rc): $(cat "$T/u1")"; bad=1; }

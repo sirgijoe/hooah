@@ -1,0 +1,915 @@
+// Native Hooah MCP server (`hua mcp [--root <dir>] [--allow-self-patch]`): JSON-RPC 2.0 over stdio.
+// Mirrors `tools/hua_mcp/server.py` (14 tools, workspace confinement, self-patch guard).
+
+SUPPORTED_PROTOCOLS = ["2024-11-05", "2025-03-26", "2025-06-18"]
+
+data ToolRes
+    text Text
+    is_err Bool
+end
+
+data McpCfg
+    work_root Text
+    repo_root Text
+    bin_path Text
+    is_win Bool
+    allow_self Bool
+    tmp_dir Text
+end
+
+rule _norm_path(p Text, is_win Bool) Text
+    n = p.replace("\\", "/")
+    if is_win
+        return n.lower
+    end
+    n
+end
+
+rule _is_within(child Text, parent Text, is_win Bool) Bool
+    c = _norm_path(child, is_win)
+    p = _norm_path(parent, is_win)
+    if c == p
+        return true
+    end
+    if not p.ends_with("/")
+        p = p + "/"
+    end
+    c.starts_with(p)
+end
+
+rule _is_self_path(resolved Text, repo_root Text, is_win Bool) Bool
+    each sub from ["compiler", "plugins", "tools", "docs"]
+        if _is_within(resolved, path.join(repo_root, sub), is_win)
+            return true
+        end
+    end
+    false
+end
+
+rule _is_abs(p Text, is_win Bool) Bool
+    if p.starts_with("/")
+        return true
+    end
+    if is_win and p.len >= 2 and p[1] == ":"
+        return true
+    end
+    false
+end
+
+rule _lexical_norm(p Text, is_win Bool) Text
+    parts = p.replace("\\", "/").split("/")
+    stack = [Text]()
+    prefix = ""
+    if p.starts_with("/")
+        prefix = "/"
+    end
+    each seg from parts
+        if seg == "" or seg == "."
+            continue
+        else if seg == ".."
+            if stack.len > 0 and stack[stack.len - 1] != ".."
+                if is_win and stack.len == 1 and stack[0].ends_with(":")
+                    _ = 0
+                else
+                    _ = stack.pop()
+                end
+            else if prefix == ""
+                stack.add("..")
+            end
+        else
+            stack.add(seg)
+        end
+    end
+    prefix + stack.join("/")
+end
+
+rule _confine_path(files fs.Files, cfg McpCfg, raw Text, for_write Bool, base_dir Text) Text fails Text
+    if raw.trim == ""
+        return Fail("empty path")
+    end
+    base = base_dir
+    if base == ""
+        base = cfg.work_root
+    end
+    joined = raw
+    if not _is_abs(raw, cfg.is_win)
+        joined = path.join(base, raw)
+    end
+    resolved = ""
+    when files.realpath(joined)
+        Pass(rp) => resolved = rp
+        Fail(_) =>
+            cur = joined
+            tail = [Text]()
+            found = false
+            while not found
+                par = path.parent(cur)
+                nm = path.name(cur)
+                if nm != ""
+                    tail.add(nm)
+                end
+                if par == "" or par == cur
+                    break
+                end
+                when files.realpath(par)
+                    Pass(rp_par) =>
+                        resolved = rp_par
+                        ti = tail.len - 1
+                        while ti >= 0
+                            resolved = path.join(resolved, tail[ti])
+                            ti -= 1
+                        end
+                        found = true
+                    Fail(_) => cur = par
+                end
+            end
+            if not found
+                resolved = _lexical_norm(joined, cfg.is_win)
+            end
+    end
+    if not _is_within(resolved, cfg.work_root, cfg.is_win)
+        return Fail(f"Refused: '{raw}' resolves outside workspace root {cfg.work_root}")
+    end
+    if for_write and not cfg.allow_self and _is_self_path(resolved, cfg.repo_root, cfg.is_win)
+        return Fail("Refused: cannot patch Hooah's own compiler/plugin sources (pass --allow-self-patch to override)")
+    end
+    Pass(resolved)
+end
+
+rule _combine_out(stdout Text, stderr Text) Text
+    a = stdout.trim
+    b = stderr.trim
+    if a != "" and b != ""
+        return a + "\n" + b
+    end
+    if a != ""
+        return a
+    end
+    b
+end
+
+rule _run_bin(runner proc.Runner, cfg McpCfg, args [Text]) ToolRes
+    when runner.run_args(cfg.bin_path, args, 30000)
+        Pass(r) => ToolRes(r.stdout.trim, r.code != 0)
+        Fail(e) => ToolRes(f"failed to run hua binary: {e}", true)
+    end
+end
+
+rule _run_driver(runner proc.Runner, cfg McpCfg, args [Text]) ToolRes
+    if cfg.is_win
+        dargs = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(cfg.repo_root, "hua.ps1")].concat(args)
+        when runner.run_args("powershell", dargs, 120000)
+            Pass(r) => return ToolRes(r.stdout.trim, r.code != 0)
+            Fail(e) => return ToolRes(f"failed to run hua.ps1: {e}", true)
+        end
+    end
+    dargs = [path.join(cfg.repo_root, "hua.sh")].concat(args)
+    when runner.run_args("sh", dargs, 120000)
+        Pass(r) => ToolRes(r.stdout.trim, r.code != 0)
+        Fail(e) => ToolRes(f"failed to run hua.sh: {e}", true)
+    end
+end
+
+rule _str_arg(args {Text: json.Value}, key Text) Text
+    when args.get(key)
+        Hold(v) => v.as_text.or("")
+        Absent => ""
+    end
+end
+
+rule _bool_arg(args {Text: json.Value}, key Text, fallback Bool) Bool
+    when args.get(key)
+        Hold(v) => v.as_bool.or(fallback)
+        Absent => fallback
+    end
+end
+
+rule _has_key(args {Text: json.Value}, key Text) Bool
+    when args.get(key)
+        Hold(_) => true
+        Absent => false
+    end
+end
+
+data AliasRes
+    val Text
+    note Text
+end
+
+rule _alias_arg(args {Text: json.Value}, canon Text, olds [Text]) AliasRes
+    v = _str_arg(args, canon)
+    if v != ""
+        return AliasRes(v, "")
+    end
+    each ok from olds
+        ov = _str_arg(args, ok)
+        if ov != ""
+            return AliasRes(ov, f"[note] `{ok}` is deprecated; use `{canon}`")
+        end
+    end
+    AliasRes("", "")
+end
+
+rule _schema(props {Text: json.Value}, req [Text]) json.Value
+    m = {"type": json.Text("object"), "properties": json.Map(props)}
+    if req.len > 0
+        rlist = [json.Value]()
+        each r from req
+            rlist.add(json.Text(r))
+        end
+        m["required"] = json.List(rlist)
+    end
+    json.Map(m)
+end
+
+rule _prop_str(info Text) json.Value
+    json.Map({"type": json.Text("string"), "description": json.Text(info)})
+end
+
+rule _prop_bool(info Text, fallback Bool) json.Value
+    json.Map({"type": json.Text("boolean"), "default": json.Bool(fallback), "description": json.Text(info)})
+end
+
+rule _tool_def(name Text, info Text, schema json.Value) json.Value
+    json.Map({"name": json.Text(name), "description": json.Text(info), "inputSchema": schema})
+end
+
+rule _tools_list() [json.Value]
+    out = [json.Value]()
+    out.add(_tool_def("hua_outline", "Compact outline (signatures and line numbers) of a .hua file or whole project (--project), omitting >> tests by default.", _schema({
+        "file": _prop_str("Path to .hua file inside workspace root"),
+        "project": _prop_bool("Outline all project modules", false),
+        "with_tests": _prop_bool("Include >> tests", false)
+    }, ["file"])))
+    out.add(_tool_def("hua_context", "One-shot rule/type context (uses, exact source span, referenced types/consts, callees/callers, === tests ===, slim FM + plugin docs) or whole small project (`project: true`, raw source under 4 KB else outline).", _schema({
+        "file": _prop_str("Path to .hua file inside workspace root (entry file when `project: true`)"),
+        "name": _prop_str("Rule name (or type name if is_type=true); omit when `project: true`"),
+        "project": _prop_bool("Whole project in one call: raw source under 4 KB, else outline", false),
+        "is_type": _prop_bool("Set true if `name` is a data/choice type", false),
+        "no_core": _prop_bool("Omit FM Core", false),
+        "entry": _prop_str("Optional entry .hua file to resolve cross-module callers")
+    }, ["file"])))
+    out.add(_tool_def("hua_impact", "List every definition and cross-module reference site of a rule, data, choice, variant, or const.", _schema({
+        "entry": _prop_str("Entry .hua file inside workspace root"),
+        "name": _prop_str("Symbol or mod.symbol (deprecated alias: symbol)")
+    }, ["entry"])))
+    out.add(_tool_def("hua_fm", "Fetch concise Hooah Field Manual: brief core (--brief), topic list with sizes (`list: true`), cold-start topics (e.g. 'fs,json,http'), task words (`for`), or per-file brief chunks.", _schema({
+        "brief": _prop_bool("Core brief. With `topics` the output always starts with the core brief, so `brief: false` together with `topics` is an error", true),
+        "list": _prop_bool("List every valid topic name with its byte size (`hua fm --list`)", false),
+        "topics": _prop_str("Comma-separated topic names (e.g. 'fs,json,flags'); not together with `file`"),
+        "for": _prop_str("Task description words (`fm --for \"words\"`) to select relevant topics; not together with `topics` or `file`"),
+        "file": _prop_str("Optional .hua file inside workspace root to detect needed chunks from")
+    }, [])))
+    out.add(_tool_def("hua_patch", "Atomically replace/add a rule, data, choice, const, or use import—or apply an atomic multi-item/multi-file batch (`edits`)—preserving attached >> tests, checking bundle membership, and running tests + boundary fuzzing + differential diff before committing.", _schema({
+        "file": _prop_str("Path to .hua file inside workspace root (optional when every item in `edits` specifies `file`)"),
+        "name": _prop_str("Target name for a single edit: a rule, data, choice, const, 'use', or `tests:<rule>`"),
+        "body": _prop_str("Complete item text (with optional // comment and >> tests); for `tests:<rule>` only the >> lines. Not needed with remove"),
+        "remove": _prop_bool("Delete the rule/data/choice/const `name`; with `tests:<rule>` delete that rule's >> tests only", false),
+        "add": _prop_bool("Insert a new item instead of replacing", false),
+        "edits": json.Map({"type": json.Text("array"), "description": json.Text("Atomic multi-item/multi-file batch")}),
+        "allow_fewer_tests": _prop_bool("Allow replacing a rule with fewer >> tests", false),
+        "allow_slow": _prop_bool("With fuzz: slow recursion hitting the step limit is a WARN, not a FAIL", false),
+        "no_test": _prop_bool("Skip >> tests and fuzzing", false),
+        "no_fuzz": _prop_bool("Skip boundary fuzzing and the differential diff; >> tests still run", false),
+        "strict": _prop_bool("Boundary-fuzz faults and checker warnings FAIL the patch", false),
+        "verbose": _prop_bool("Print a PASS line per example (--verbose)", false),
+        "entry": _prop_str("Optional entry .hua file to check/test the whole bundle"),
+        "delete": _prop_str("Delete the rule named here from `file` (`patch <file> --delete <rule>`)"),
+        "line": json.Map({"type": json.Text("object"), "description": json.Text("Replace one line of rule `name` in `file` (`--line old new`)"), "properties": json.Map({"old": _prop_str("Line to match"), "new": _prop_str("Replacement line")}), "required": json.List([json.Text("old"), json.Text("new")])})
+    }, [])))
+    out.add(_tool_def("hua_test", "Run >> examples (and optional signature-driven boundary fuzzing) on a .hua file inside workspace root.", _schema({
+        "file": _prop_str("Path to .hua file inside workspace root"),
+        "fuzz": _prop_bool("Enable boundary fuzzing", false),
+        "allow_slow": _prop_bool("With fuzz: slow recursion hitting the step limit is a WARN, not a FAIL", false),
+        "verbose": _prop_bool("Print a PASS line per example (-v)", false),
+        "folder": _prop_str("Folder inside workspace root: run every .hua file's examples (`test <folder>`); instead of `file`"),
+        "recursive": _prop_bool("With `folder`: also run subfolders (`--recursive`)", false)
+    }, [])))
+    out.add(_tool_def("hua_rename", "Rename a rule, data, choice, or const project-wide (`rename <file> <old> <new>`): the definition and every reference.", _schema({
+        "file": _prop_str("Path to .hua file inside workspace root that defines the symbol"),
+        "old": _prop_str("Current name"),
+        "new": _prop_str("New name")
+    }, ["file", "old", "new"])))
+    out.add(_tool_def("hua_search", "Find a word across the .hua files of a folder (`search <word> [folder]`).", _schema({
+        "word": _prop_str("Word to find"),
+        "folder": _prop_str("Folder inside workspace root (default: workspace root)")
+    }, ["word"])))
+    out.add(_tool_def("hua_deps", "List the modules a .hua file uses and the modules that use it (`deps <file>`).", _schema({
+        "file": _prop_str("Path to .hua file inside workspace root")
+    }, ["file"])))
+    out.add(_tool_def("hua_slice", "Print only the named rules (with their >> tests) of a .hua file (`slice <file> <rule>...`).", _schema({
+        "file": _prop_str("Path to .hua file inside workspace root"),
+        "rules": json.Map({"type": json.Text("array"), "items": json.Map({"type": json.Text("string")}), "description": json.Text("Rule names to print (at least one)")})
+    }, ["file", "rules"])))
+    out.add(_tool_def("hua_status", "One-glance project summary: files, rules, examples, entry, and test result (`status [folder]`).", _schema({
+        "folder": _prop_str("Folder inside workspace root (default: workspace root)"),
+        "recursive": _prop_bool("Also scan subfolders (`--recursive`)", false)
+    }, [])))
+    out.add(_tool_def("hua_check", "Type-check a .hua file and its >> examples without running them (`check <file>`).", _schema({
+        "file": _prop_str("Path to .hua file inside workspace root"),
+        "strict": _prop_bool("Treat checker warnings as errors (exit non-zero)", false),
+        "timings": _prop_bool("Include compiler phase timings", false)
+    }, ["file"])))
+    out.add(_tool_def("hua_diagnose", "Run >> examples and group failures by rule, likeliest culprit first (`diagnose <file>`).", _schema({
+        "file": _prop_str("Path to .hua file inside workspace root"),
+        "rule": _prop_str("Focus on one failing rule (`--rule <name>`)"),
+        "all": _prop_bool("Lift output size cap (`--all`)", false)
+    }, ["file"])))
+    out.add(_tool_def("hua_new", "Scaffold a new project (`new <name> [folder]`): a starter .hua file that passes its own test.", _schema({
+        "name": _prop_str("Project name"),
+        "folder": _prop_str("Folder inside workspace root to create it in (default: workspace root)")
+    }, ["name"])))
+    out
+end
+
+rule _patch_flags(args {Text: json.Value}, entry_confined Text, no_test Bool) [Text]
+    out = [Text]()
+    if _bool_arg(args, "strict", false)
+        out.add("--strict")
+    end
+    if _bool_arg(args, "no_fuzz", false)
+        out.add("--no-fuzz")
+    end
+    if entry_confined != ""
+        out.add("--entry")
+        out.add(entry_confined)
+    end
+    if _bool_arg(args, "allow_fewer_tests", false)
+        out.add("--allow-fewer-tests")
+    end
+    if _bool_arg(args, "allow_slow", false)
+        out.add("--allow-slow")
+    end
+    if no_test
+        out.add("--no-test")
+    end
+    if _bool_arg(args, "verbose", false)
+        out.add("--verbose")
+    end
+    out
+end
+
+rule _with_notes(res ToolRes, notes [Text]) ToolRes
+    if notes.len == 0
+        return res
+    end
+    if res.text != ""
+        return ToolRes(notes.join("\n") + "\n" + res.text, res.is_err)
+    end
+    ToolRes(notes.join("\n"), res.is_err)
+end
+
+rule _call_patch(files fs.Files, runner proc.Runner, cfg McpCfg, args {Text: json.Value}, seq Int) ToolRes
+    notes = [Text]()
+    no_test = _bool_arg(args, "no_test", false)
+    del_name = _str_arg(args, "delete")
+    if del_name != ""
+        if _has_key(args, "edits") or _has_key(args, "body") or _str_arg(args, "name") != "" or _has_key(args, "line") or _bool_arg(args, "add", false) or _bool_arg(args, "remove", false)
+            return ToolRes("hua_patch: `delete` cannot be combined with `name`, `body`, `edits`, `line`, `add` or `remove`", true)
+        end
+        f_raw = _str_arg(args, "file")
+        if f_raw == ""
+            return ToolRes("hua_patch `delete` requires `file`", true)
+        end
+        when _confine_path(files, cfg, f_raw, true, "")
+            Fail(e) => return ToolRes(e, true)
+            Pass(f) => return _run_driver(runner, cfg, ["patch", f, "--delete", del_name, "--root", cfg.work_root])
+        end
+    end
+    when args.get("line")
+        Hold(lv) =>
+            when lv.as_map
+                Absent => return ToolRes("hua_patch `line` must be an object with string `old` and `new`", true)
+                Hold(_) => _ = 0
+            end
+            lm = lv.as_map.or({Text: json.Value}())
+            old_l = _str_arg(lm, "old")
+            new_l = _str_arg(lm, "new")
+            if old_l == "" or not _has_key(lm, "new")
+                return ToolRes("hua_patch `line` must be an object with string `old` and `new`", true)
+            end
+            lt_res = _alias_arg(args, "name", ["target", "rule_name"])
+            if lt_res.note != ""
+                notes.add(lt_res.note)
+            end
+            lt = lt_res.val
+            f_raw = _str_arg(args, "file")
+            if f_raw == "" or lt == ""
+                return ToolRes("hua_patch `line` requires `file` and `name`", true)
+            end
+            if _has_key(args, "edits") or _has_key(args, "body") or _bool_arg(args, "remove", false) or _bool_arg(args, "add", false)
+                return ToolRes("hua_patch: `line` cannot be combined with `body`, `edits`, `add` or `remove`", true)
+            end
+            when _confine_path(files, cfg, f_raw, true, "")
+                Fail(e) => return ToolRes(e, true)
+                Pass(f) =>
+                    cli = ["patch", f, lt, "--line", old_l, new_l, "--root", cfg.work_root]
+                    if no_test
+                        cli.add("--no-test")
+                        return _run_bin(runner, cfg, cli)
+                    end
+                    return _with_notes(_run_driver(runner, cfg, cli), notes)
+            end
+        Absent => _ = 0
+    end
+    entry_confined = ""
+    e_raw = _str_arg(args, "entry")
+    if e_raw != ""
+        when _confine_path(files, cfg, e_raw, false, "")
+            Fail(e) => return ToolRes(e, true)
+            Pass(ep) => entry_confined = ep
+        end
+    end
+    when args.get("edits")
+        Hold(ev) =>
+            when ev.as_list
+                Absent => return ToolRes("hua_patch `edits` must be a non-empty list", true)
+                Hold(elist) =>
+                    if elist.len == 0
+                        return ToolRes("hua_patch `edits` must be a non-empty list", true)
+                    end
+                    default_f = ""
+                    df_raw = _str_arg(args, "file")
+                    if df_raw != ""
+                        when _confine_path(files, cfg, df_raw, true, "")
+                            Fail(e) => return ToolRes(e, true)
+                            Pass(df) => default_f = df
+                        end
+                    end
+                    batch_base = cfg.work_root
+                    if entry_confined != ""
+                        batch_base = path.parent(entry_confined)
+                    else if default_f != ""
+                        batch_base = path.parent(default_f)
+                    end
+                    clean_edits = [json.Value]()
+                    each edv from elist
+                        edm = edv.as_map.or({Text: json.Value}())
+                        if edm.len == 0
+                            return ToolRes("each item in `edits` must be an object", true)
+                        end
+                        ed_res = _alias_arg(edm, "name", ["target"])
+                        if ed_res.note != ""
+                            notes.add(ed_res.note)
+                        end
+                        ed_name = ed_res.val
+                        if ed_name == ""
+                            return ToolRes("each item in `edits` must have a non-empty string `name`", true)
+                        end
+                        ed_body = _str_arg(edm, "body")
+                        if not _has_key(edm, "body") and not _bool_arg(edm, "remove", false)
+                            return ToolRes("each item in `edits` must have string `body` (`body` is optional with `remove`)", true)
+                        end
+                        ef_raw = _str_arg(edm, "file")
+                        ef_res = default_f
+                        if ef_raw != ""
+                            when _confine_path(files, cfg, ef_raw, true, batch_base)
+                                Fail(e) => return ToolRes(e, true)
+                                Pass(ep) => ef_res = ep
+                            end
+                        else if default_f == ""
+                            return ToolRes("batch edit missing `file` (and no default file given)", true)
+                        end
+                        cm = {
+                            "file": json.Text(ef_res),
+                            "target": json.Text(ed_name),
+                            "body": json.Text(ed_body),
+                            "add": json.Bool(_bool_arg(edm, "add", false)),
+                            "remove": json.Bool(_bool_arg(edm, "remove", false))
+                        }
+                        clean_edits.add(json.Map(cm))
+                    end
+                    tpath = path.join(cfg.tmp_dir, f"hua_mcp_batch_{seq}.json")
+                    _ = files.write(tpath, json.emit(json.Map({"edits": json.List(clean_edits)})))
+                    cli = ["patch"]
+                    if default_f != ""
+                        cli.add(default_f)
+                    end
+                    cli.add("--batch")
+                    cli.add(tpath)
+                    cli.add("--root")
+                    cli.add(cfg.work_root)
+                    each fl from _patch_flags(args, entry_confined, no_test)
+                        cli.add(fl)
+                    end
+                    res = _run_driver(runner, cfg, cli)
+                    if no_test
+                        res = _run_bin(runner, cfg, cli)
+                    end
+                    _ = files.remove(tpath)
+                    return _with_notes(res, notes)
+            end
+        Absent => _ = 0
+    end
+    t_res = _alias_arg(args, "name", ["target", "rule_name"])
+    if t_res.note != ""
+        notes.add(t_res.note)
+    end
+    target = t_res.val
+    f_raw = _str_arg(args, "file")
+    if f_raw == "" or target == "" or (not _has_key(args, "body") and not _bool_arg(args, "remove", false))
+        return ToolRes("hua_patch requires either `edits` or (`file`, `name`, `body`; `body` is optional with `remove`)", true)
+    end
+    when _confine_path(files, cfg, f_raw, true, "")
+        Fail(e) => return ToolRes(e, true)
+        Pass(f) =>
+            tpath = path.join(cfg.tmp_dir, f"hua_mcp_body_{seq}.hua")
+            _ = files.write(tpath, _str_arg(args, "body"))
+            cli = ["patch", f, target, "--body-file", tpath, "--root", cfg.work_root]
+            if _bool_arg(args, "add", false)
+                cli.add("--add")
+            end
+            if _bool_arg(args, "remove", false)
+                cli.add("--remove")
+            end
+            each fl from _patch_flags(args, entry_confined, no_test)
+                cli.add(fl)
+            end
+            res = _run_driver(runner, cfg, cli)
+            if no_test
+                res = _run_bin(runner, cfg, cli)
+            end
+            _ = files.remove(tpath)
+            return _with_notes(res, notes)
+    end
+end
+
+rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args {Text: json.Value}, seq Int) ToolRes
+    notes = [Text]()
+    if name == "hua_outline"
+        f_raw = _str_arg(args, "file")
+        if f_raw == ""
+            return ToolRes("hua_outline requires `file`", true)
+        end
+        when _confine_path(files, cfg, f_raw, false, "")
+            Fail(e) => return ToolRes(e, true)
+            Pass(f) =>
+                cli = ["outline", f]
+                if _bool_arg(args, "project", false)
+                    cli.add("--project")
+                end
+                if _bool_arg(args, "with_tests", false)
+                    cli.add("--with-tests")
+                end
+                return _run_bin(runner, cfg, cli)
+        end
+    end
+    if name == "hua_context"
+        f_raw = _str_arg(args, "file")
+        if f_raw == ""
+            return ToolRes("hua_context requires `file`", true)
+        end
+        when _confine_path(files, cfg, f_raw, false, "")
+            Fail(e) => return ToolRes(e, true)
+            Pass(f) =>
+                if _bool_arg(args, "project", false)
+                    return _run_bin(runner, cfg, ["context", "--project", f])
+                end
+                s_res = _alias_arg(args, "name", ["rule_name"])
+                if s_res.note != ""
+                    notes.add(s_res.note)
+                end
+                sym = s_res.val
+                if sym == ""
+                    return ToolRes("hua_context requires `name` (or `project: true`)", true)
+                end
+                cli = ["context", f, sym]
+                if _bool_arg(args, "is_type", false)
+                    cli.add("--type")
+                end
+                if _bool_arg(args, "no_core", false)
+                    cli.add("--no-core")
+                end
+                e_raw = _str_arg(args, "entry")
+                if e_raw != ""
+                    when _confine_path(files, cfg, e_raw, false, "")
+                        Fail(ee) => return ToolRes(ee, true)
+                        Pass(ep) =>
+                            cli.add("--entry")
+                            cli.add(ep)
+                    end
+                end
+                return _with_notes(_run_bin(runner, cfg, cli), notes)
+        end
+    end
+    if name == "hua_impact"
+        e_raw = _str_arg(args, "entry")
+        if e_raw == ""
+            return ToolRes("hua_impact requires `entry` and `name`", true)
+        end
+        s_res = _alias_arg(args, "name", ["symbol"])
+        if s_res.note != ""
+            notes.add(s_res.note)
+        end
+        sym = s_res.val
+        if sym == ""
+            return ToolRes("hua_impact requires `entry` and `name`", true)
+        end
+        when _confine_path(files, cfg, e_raw, false, "")
+            Fail(e) => return ToolRes(e, true)
+            Pass(ent) => return _with_notes(_run_bin(runner, cfg, ["impact", ent, sym]), notes)
+        end
+    end
+    if name == "hua_fm"
+        topics = _str_arg(args, "topics")
+        for_w = _str_arg(args, "for")
+        f_raw = _str_arg(args, "file")
+        if _bool_arg(args, "list", false)
+            if f_raw != "" or topics != "" or for_w != ""
+                return ToolRes("hua_fm: `list: true` cannot be combined with `file`, `topics`, or `for`", true)
+            end
+            return _run_bin(runner, cfg, ["fm", "--list"])
+        end
+        cnt = 0
+        if topics != ""
+            cnt += 1
+        end
+        if f_raw != ""
+            cnt += 1
+        end
+        if for_w != ""
+            cnt += 1
+        end
+        if cnt > 1
+            return ToolRes("hua_fm: pass at most one of `file`, `topics`, or `for`", true)
+        end
+        if topics != "" and not _bool_arg(args, "brief", true)
+            return ToolRes("hua_fm: `brief: false` conflicts with `topics` (topic output always starts with the core brief); drop one of them", true)
+        end
+        cli = ["fm"]
+        if f_raw != ""
+            when _confine_path(files, cfg, f_raw, false, "")
+                Fail(e) => return ToolRes(e, true)
+                Pass(fp) =>
+                    cli.add(fp)
+                    if _bool_arg(args, "brief", true)
+                        cli.add("--brief")
+                    end
+            end
+        else if for_w != ""
+            cli.add("--for")
+            cli.add(for_w)
+        else if topics != ""
+            cli.add("--topic")
+            cli.add(topics)
+            cli.add("--with-core")
+        else
+            cli.add("--brief")
+        end
+        return _run_bin(runner, cfg, cli)
+    end
+    if name == "hua_rename"
+        f_raw = _str_arg(args, "file")
+        old_n = _str_arg(args, "old")
+        new_n = _str_arg(args, "new")
+        if f_raw == "" or old_n == "" or new_n == ""
+            return ToolRes("hua_rename requires `file`, `old` and `new`", true)
+        end
+        when _confine_path(files, cfg, f_raw, true, "")
+            Fail(e) => return ToolRes(e, true)
+            Pass(f) => return _run_bin(runner, cfg, ["rename", f, old_n, new_n])
+        end
+    end
+    if name == "hua_search"
+        word = _str_arg(args, "word")
+        if word == ""
+            return ToolRes("hua_search requires `word`", true)
+        end
+        cli = ["search", word]
+        fld = _str_arg(args, "folder")
+        if fld != ""
+            when _confine_path(files, cfg, fld, false, "")
+                Fail(e) => return ToolRes(e, true)
+                Pass(fp) => cli.add(fp)
+            end
+        else
+            cli.add(cfg.work_root)
+        end
+        return _run_bin(runner, cfg, cli)
+    end
+    if name == "hua_deps"
+        f_raw = _str_arg(args, "file")
+        if f_raw == ""
+            return ToolRes("hua_deps requires `file`", true)
+        end
+        when _confine_path(files, cfg, f_raw, false, "")
+            Fail(e) => return ToolRes(e, true)
+            Pass(f) => return _run_bin(runner, cfg, ["deps", f])
+        end
+    end
+    if name == "hua_slice"
+        f_raw = _str_arg(args, "file")
+        if f_raw == ""
+            return ToolRes("hua_slice requires `file` and `rules`", true)
+        end
+        when _confine_path(files, cfg, f_raw, false, "")
+            Fail(e) => return ToolRes(e, true)
+            Pass(f) =>
+                when args.get("rules")
+                    Absent => return ToolRes("hua_slice requires `file` and `rules` (a non-empty list of rule names)", true)
+                    Hold(rv) =>
+                        when rv.as_list
+                            Absent => return ToolRes("hua_slice requires `file` and `rules` (a non-empty list of rule names)", true)
+                            Hold(rlist) =>
+                                if rlist.len == 0
+                                    return ToolRes("hua_slice requires `file` and `rules` (a non-empty list of rule names)", true)
+                                end
+                                cli = ["slice", f]
+                                each r from rlist
+                                    rt = r.as_text.or("")
+                                    if rt == ""
+                                        return ToolRes("hua_slice requires `file` and `rules` (a non-empty list of rule names)", true)
+                                    end
+                                    cli.add(rt)
+                                end
+                                return _run_bin(runner, cfg, cli)
+                        end
+                end
+        end
+    end
+    if name == "hua_status"
+        cli = ["status"]
+        fld = _str_arg(args, "folder")
+        if fld != ""
+            when _confine_path(files, cfg, fld, false, "")
+                Fail(e) => return ToolRes(e, true)
+                Pass(fp) => cli.add(fp)
+            end
+        else
+            cli.add(cfg.work_root)
+        end
+        if _bool_arg(args, "recursive", false)
+            cli.add("--recursive")
+        end
+        return _run_driver(runner, cfg, cli)
+    end
+    if name == "hua_check"
+        f_raw = _str_arg(args, "file")
+        if f_raw == ""
+            return ToolRes("hua_check requires `file`", true)
+        end
+        when _confine_path(files, cfg, f_raw, false, "")
+            Fail(e) => return ToolRes(e, true)
+            Pass(f) =>
+                cli = ["check", f]
+                if _bool_arg(args, "strict", false)
+                    cli.add("--strict")
+                end
+                if _bool_arg(args, "timings", false)
+                    cli.add("--timings")
+                end
+                return _run_driver(runner, cfg, cli)
+        end
+    end
+    if name == "hua_diagnose"
+        f_raw = _str_arg(args, "file")
+        if f_raw == ""
+            return ToolRes("hua_diagnose requires `file`", true)
+        end
+        when _confine_path(files, cfg, f_raw, false, "")
+            Fail(e) => return ToolRes(e, true)
+            Pass(f) =>
+                cli = ["diagnose", f]
+                rl = _str_arg(args, "rule")
+                if rl != ""
+                    cli.add("--rule")
+                    cli.add(rl)
+                end
+                if _bool_arg(args, "all", false)
+                    cli.add("--all")
+                end
+                return _run_driver(runner, cfg, cli)
+        end
+    end
+    if name == "hua_new"
+        pn = _str_arg(args, "name")
+        if pn == ""
+            return ToolRes("hua_new requires `name`", true)
+        end
+        cli = ["new", pn]
+        fld = _str_arg(args, "folder")
+        if fld != ""
+            when _confine_path(files, cfg, fld, true, "")
+                Fail(e) => return ToolRes(e, true)
+                Pass(fp) => cli.add(fp)
+            end
+        else
+            cli.add(cfg.work_root)
+        end
+        return _run_bin(runner, cfg, cli)
+    end
+    if name == "hua_test"
+        fld = _str_arg(args, "folder")
+        f_raw = _str_arg(args, "file")
+        if fld != ""
+            if f_raw != "" or _bool_arg(args, "fuzz", false)
+                return ToolRes("hua_test: `folder` cannot be combined with `file` or `fuzz`", true)
+            end
+            when _confine_path(files, cfg, fld, false, "")
+                Fail(e) => return ToolRes(e, true)
+                Pass(fp) =>
+                    cli = ["test", fp]
+                    if _bool_arg(args, "recursive", false)
+                        cli.add("--recursive")
+                    end
+                    if _bool_arg(args, "verbose", false)
+                        cli.add("-v")
+                    end
+                    return _with_notes(_run_driver(runner, cfg, cli), notes)
+            end
+        end
+        if f_raw == ""
+            return ToolRes("hua_test requires `file` (or `folder`)", true)
+        end
+        when _confine_path(files, cfg, f_raw, false, "")
+            Fail(e) => return ToolRes(e, true)
+            Pass(f) =>
+                cli = ["test"]
+                if _bool_arg(args, "fuzz", false)
+                    cli.add("--fuzz")
+                end
+                cli.add(f)
+                if _bool_arg(args, "verbose", false)
+                    cli.add("-v")
+                end
+                if _bool_arg(args, "allow_slow", false)
+                    cli.add("--allow-slow")
+                end
+                return _run_driver(runner, cfg, cli)
+        end
+    end
+    if name == "hua_patch"
+        return _call_patch(files, runner, cfg, args, seq)
+    end
+    ToolRes(f"Unknown tool: {name}", true)
+end
+
+rule _reply_ok(id_val json.Value, result json.Value) Text
+    json.emit(json.Map({"jsonrpc": json.Text("2.0"), "id": id_val, "result": result}))
+end
+
+rule _reply_err(id_val json.Value, code Int, msg Text) Text
+    json.emit(json.Map({"jsonrpc": json.Text("2.0"), "id": id_val, "error": json.Map({"code": json.Int(code), "message": json.Text(msg)})}))
+end
+
+rule _negotiate(requested Text) Text
+    if requested in SUPPORTED_PROTOCOLS
+        return requested
+    end
+    SUPPORTED_PROTOCOLS[SUPPORTED_PROTOCOLS.len - 1]
+end
+
+rule handle_line(files fs.Files, runner proc.Runner, cfg McpCfg, raw Text, seq Int) Text?
+    line = raw.trim
+    if line == ""
+        return Absent
+    end
+    when json.parse<{Text: json.Value}>(line)
+        Fail(e) => return Hold(_reply_err(json.Null, -32700, f"Parse error: {e}"))
+        Pass(req) =>
+            has_id = _has_key(req, "id")
+            id_val = req.get("id").or(json.Null)
+            method = _str_arg(req, "method")
+            if method == "initialize"
+                params = {Text: json.Value}()
+                when req.get("params")
+                    Hold(pv) => params = pv.as_map.or({Text: json.Value}())
+                    Absent => _ = 0
+                end
+                proto = _negotiate(_str_arg(params, "protocolVersion"))
+                res = json.Map({
+                    "protocolVersion": json.Text(proto),
+                    "capabilities": json.Map({"tools": json.Map({Text: json.Value}())}),
+                    "serverInfo": json.Map({"name": json.Text("hua-mcp"), "version": json.Text("0.4.0")})
+                })
+                return Hold(_reply_ok(id_val, res))
+            else if method == "notifications/initialized"
+                return Absent
+            else if method == "tools/list"
+                return Hold(_reply_ok(id_val, json.Map({"tools": json.List(_tools_list())})))
+            else if method == "tools/call"
+                params = {Text: json.Value}()
+                when req.get("params")
+                    Hold(pv) => params = pv.as_map.or({Text: json.Value}())
+                    Absent => _ = 0
+                end
+                tname = _str_arg(params, "name")
+                targs = {Text: json.Value}()
+                when params.get("arguments")
+                    Hold(av) => targs = av.as_map.or({Text: json.Value}())
+                    Absent => _ = 0
+                end
+                tres = _call_tool(files, runner, cfg, tname, targs, seq)
+                res = json.Map({
+                    "content": json.List([json.Map({"type": json.Text("text"), "text": json.Text(tres.text)})]),
+                    "isError": json.Bool(tres.is_err)
+                })
+                return Hold(_reply_ok(id_val, res))
+            else
+                if has_id
+                    return Hold(_reply_err(id_val, -32601, f"Method not found: {method}"))
+                end
+            end
+    end
+    Absent
+end

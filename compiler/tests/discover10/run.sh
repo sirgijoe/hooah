@@ -53,6 +53,6 @@ mkdir -p "$T/r/in" "$T/r/out"; printf '>> a(1) == 1\nrule a(x Int) Int\n    x\ne
 "$H" patch "$T/r/in/m.hua" --delete b --root "$T/r/in" >"$T/o" 2>&1; rc=$?; [ $rc -eq 0 ] && ! grep -q 'rule b' "$T/r/in/m.hua" || bad "T7 delete with --root (rc $rc): $(cat "$T/o")"
 "$H" patch "$T/r/out/m.hua" --delete b --root "$T/r/in" >"$T/o" 2>&1; rc=$?; [ $rc -eq 1 ] && grep -q 'outside allowed root' "$T/o" && grep -q 'rule b' "$T/r/out/m.hua" || bad "T7 delete outside --root (rc $rc): $(cat "$T/o")"
 "$H" patch "$T/r/in/m.hua" --delete a --root >"$T/o" 2>&1; [ $? -eq 2 ] || bad "T7 --root without a folder should be a usage error"
-grep -Fq '"--delete", str(args["delete"]), "--root"' tools/hua_mcp/server.py || bad "T7 the MCP delete path does not pass --root"
+grep -Fq '"--delete", del_name, "--root"' compiler/src/mcp.hua || bad "T7 the MCP delete path does not pass --root"
 [ $fail -eq 0 ] && echo "discover10: all checks passed"
 exit $fail

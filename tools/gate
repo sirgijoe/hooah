@@ -17,6 +17,7 @@ step "hua pin"                 sh compiler/tests/pin_empty_files/run.sh
 step "fmt, outline, fm, fm_audit, ship_plugins" sh compiler/tests/dev_tools/run.sh
 step "split C units (test/run cache)" sh compiler/tests/split_units/run.sh
 step "fm loader (chunks)"       sh compiler/tests/fm_loader/run.sh
+step "mcp parity and refusals" sh compiler/tests/mcp_parity/run.sh
 step "impact and context over the project" sh compiler/tests/impact_project/run.sh
 step "impact used-by, patch --line and users, test <folder>" sh compiler/tests/agent_cmds/run.sh
 step "patch --strict (warnings fail)" sh compiler/tests/patch_strict/run.sh

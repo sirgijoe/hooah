@@ -1,0 +1,25 @@
+{
+  "protocolVersion": "2025-03-26",
+  "tools": [
+    "hua_outline",
+    "hua_context",
+    "hua_impact",
+    "hua_fm",
+    "hua_patch",
+    "hua_test",
+    "hua_rename",
+    "hua_search",
+    "hua_deps",
+    "hua_slice",
+    "hua_status",
+    "hua_check",
+    "hua_diagnose",
+    "hua_new"
+  ],
+  "isError": [
+    false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false,
+    true, true, true, true
+  ],
+  "bad_json_error_code": -32700
+}

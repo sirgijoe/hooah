@@ -61,7 +61,7 @@ grep -q '"scopeName": "source.hooah"' editors/hooah.tmLanguage.json && grep -q '
 # 8 (B12) outline lists signatures; it does not check the program, so nothing in its output or its descriptions calls it "compiler-verified"
 printf 'rule f(x Int) Int\n    x + "a"\nend\n' >"$T/broken.hua"; "$H" outline "$T/broken.hua" --project >"$T/ob.txt" 2>&1; rc=$?
 { [ $rc -eq 0 ] && grep -q '^rule f(x Int) Int' "$T/ob.txt" && ! grep -qi 'verified' "$T/ob.txt"; } || bad "outline of a file that fails check: exit $rc, $(head -n 2 "$T/ob.txt" | tr '\n' '|')"
-grep -qi 'compiler-verified' docs/AGENT-WORKFLOW.md tools/hua_mcp/server.py && bad "docs/AGENT-WORKFLOW.md or tools/hua_mcp/server.py still calls outline compiler-verified"
+grep -qi 'compiler-verified' docs/AGENT-WORKFLOW.md compiler/src/mcp.hua && bad "docs/AGENT-WORKFLOW.md or compiler/src/mcp.hua still calls outline compiler-verified"
 # 9 (agent bake-off, Dec 2026) `outline --project` takes a folder (its main.hua, or its only .hua file); more than one .hua and no main.hua is a clear error
 mkdir -p "$T/proj1" "$T/proj2"; printf 'rule double(x Int) Int\n    x * 2\nend\n\nrule main(sys)\n    sys.print(double(2))\nend\n' >"$T/proj1/main.hua"
 cp "$T/proj1/main.hua" "$T/proj2/a.hua"; cp "$T/proj1/main.hua" "$T/proj2/b.hua"

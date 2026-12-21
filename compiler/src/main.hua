@@ -4,6 +4,7 @@ use checker
 use codegen
 use devtools
 use impact
+use mcp
 
 // The language version this compiler implements (MAJOR.MINOR). A plugin.json `hua` field is the oldest compiler the plugin works with.
 HUA_VERSION = "3.0"
@@ -3210,6 +3211,47 @@ rule main(sys) fails Text
                 sys.exit(_exit_code(e))
         end
     end
+    if sys.args.len >= 1 and sys.args[0] == "mcp"
+        root_arg = sys.env("HUA_MCP_ROOT").or(".")
+        allow_self = false
+        mi = 1
+        while mi < sys.args.len
+            ma = sys.args[mi]
+            if ma == "--root" and mi + 1 < sys.args.len
+                root_arg = sys.args[mi + 1]
+                mi += 2
+            else if ma == "--allow-self-patch"
+                allow_self = true
+                mi += 1
+            else
+                sys.warn(f"usage: hua mcp [--root <dir>] [--allow-self-patch]")
+                sys.exit(2)
+            end
+        end
+        is_win = sys.env("OS").or("") == "Windows_NT"
+        work_root = sys.files.realpath(root_arg).or(root_arg)
+        app_dir = sys.app_dir()
+        repo_root = path.parent(app_dir)
+        bin_name = "hua"
+        if is_win
+            bin_name = "hua.exe"
+        end
+        bin_path = path.join(app_dir, bin_name)
+        tmp_dir = sys.env("TEMP").or(sys.env("TMPDIR").or("/tmp"))
+        mcfg = mcp.McpCfg(work_root, repo_root, bin_path, is_win, allow_self, tmp_dir)
+        mseq = 0
+        while true
+            when sys.read_line()
+                Absent => return Pass(Nothing)
+                Hold(line) =>
+                    mseq += 1
+                    when mcp.handle_line(sys.files, sys.proc, mcfg, line, mseq)
+                        Hold(reply) => sys.print(reply)
+                        Absent => _ = 0
+                    end
+            end
+        end
+    end
     if sys.args.len >= 1 and sys.args[0] == "status"
         when _status(sys.args, sys.files, sys.out)
             Pass(_) => return Pass(Nothing)
@@ -3518,7 +3560,7 @@ rule _help(files fs.Files, app_dir Text, out io.Out) fails Text
     Pass(Nothing)
 end
 
-HUA_COMMANDS = ["help", "check", "build", "test", "run", "patch", "pin", "trust", "toolchain", "fmt", "outline", "impact", "context", "fm", "search", "deps", "slice", "rename", "status", "new", "diagnose", "version", "testlist"]
+HUA_COMMANDS = ["help", "check", "build", "test", "run", "patch", "pin", "trust", "toolchain", "fmt", "outline", "impact", "context", "fm", "search", "deps", "slice", "rename", "status", "new", "diagnose", "version", "testlist", "mcp"]
 
 // C10: one warning line per local that is assigned but never read (group 14: and per silent no-op, checker.silent_warnings), in the files of the program (not plugins), at most 5 then `(+N more warnings)`.
 rule _all_warnings(mods [ast.LoadedModule], entry_name Text) [Text]

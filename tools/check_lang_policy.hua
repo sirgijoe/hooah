@@ -30,7 +30,6 @@ DEBT_FILES = [
     "plugins/zones/tools/gen_tests.py",
     "plugins/zones/tools/gen_zones.py",
     "tools/proof/gen_typed.py",
-    "tools/hua_mcp/server.py",
 ]
 
 EXACT_ALLOWED = [

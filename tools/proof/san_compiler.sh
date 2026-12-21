@@ -33,7 +33,7 @@ bad=0
 sh tools/run_manifest.sh -j "$J" "$MAN" >"$D/san_compiler-run.txt" 2>&1 || bad=1
 cat "$D/san_compiler-run.txt" >>"$LOG"; LAST=$(tail -n 1 "$D/san_compiler-run.txt")
 suites=""
-for s in patch_strict patch_compact; do
+for s in patch_strict patch_compact mcp_parity; do
   if sh "compiler/tests/$s/run.sh" >>"$LOG" 2>&1; then suites="$suites $s ok,"; else suites="$suites $s FAIL,"; bad=1; fi
 done
 REP=$(grep -c -E 'ERROR: AddressSanitizer|ERROR: LeakSanitizer|runtime error:' "$LOG")

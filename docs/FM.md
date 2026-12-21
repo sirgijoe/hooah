@@ -268,7 +268,7 @@ end
 - `hua patch <file> <rule> (--stdin|--body-file f|--remove|--line old new) [--add] [--no-test] [--no-fuzz] [--strict] [--allow-slow] [--allow-fewer-tests] [--entry app.hua] [--root dir] [--verbose]`: replace or add one item after check and tests. `--strict` rejects the patch on a fuzz fault (default WARN) or on any checker warning in the patched program (as `hua check --strict` counts them). Output is compact: counts, failures, fuzz and diff lines, the result line; a rejected patch starts with `PATCH REJECTED` and shows the `>>` line under each FAIL; `--verbose` adds a PASS line per example.
 - `hua patch --batch plan.json [--root dir]`: several items at once. `hua patch <file> --delete <rule> [--root dir]`: remove an unused rule.
 - `hua rename <file> <old|Type.field> <new>`: project-wide, compile-checked. `hua fmt <file> [--check|--stdout]`: whitespace only.
-- `hua version`, `hua pin <plugin folder>`, `hua trust <plugin folder>`, `hua toolchain [status|path]`.
+- `hua version`, `hua pin <plugin folder>`, `hua trust <plugin folder>`, `hua toolchain [status|path]`, `hua mcp [--root <dir>] [--allow-self-patch]`.
 <!-- chunk: tools -->
 <!-- brief: - Tools: `outline [--project]`, `context`, `impact`, `patch`, `fm --list` / `--topic` / `--brief`, `fmt`; exit codes 0 ok, 1 failed or refused, 2 usage, 3 ambiguous, unknown or incomplete. -->
 - Source tools: `hua outline <file> [--project]` (signatures with line numbers); `hua context <file> <rule> [--type] [--no-core] [--entry app.hua]`; `hua context <file> <CONST> [--key k]`; `hua context --project <entry>` (raw source under 4 KB, else outline).
