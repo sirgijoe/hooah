@@ -1,0 +1,503 @@
+// Generate plugins/zones/data/zones.bin from an unpacked tzdata/zoneinfo folder.
+// Usage: hua run plugins/zones/tools/gen_zones.hua -- <zoneinfo_dir> [out_file] [version]
+// Defaults: out_file = plugins/zones/data/zones.bin
+
+data TzType
+    off Int
+    dst Int
+    abbr Text
+end
+
+data TzRule
+    month Int
+    week Int
+    day Int
+    secs Int
+end
+
+data TzFooter
+    ok Bool
+    std_name Text
+    std_off Int
+    has_dst Bool
+    dst_name Text
+    dst_off Int
+    r1 TzRule
+    r2 TzRule
+end
+
+data TzifData
+    types [TzType]
+    times [Int]
+    idx [Int]
+    footer Text
+end
+
+rule _u16_be(b Bytes, p Int) Int
+    b[p] * 256 + b[p + 1]
+end
+
+rule _u32_be(b Bytes, p Int) Int
+    ((b[p] * 256 + b[p + 1]) * 256 + b[p + 2]) * 256 + b[p + 3]
+end
+
+rule _i32_be(b Bytes, p Int) Int
+    v = _u32_be(b, p)
+    if v >= 2147483648
+        return v - 4294967296
+    end
+    v
+end
+
+rule _i64_be(b Bytes, p Int) Int
+    hi = _i32_be(b, p)
+    lo = _u32_be(b, p + 4)
+    hi * 4294967296 + lo
+end
+
+rule _push_u16(buf [Int], x Int) [Int]
+    out = buf
+    out.add((x div 256) % 256)
+    out.add(x % 256)
+    out
+end
+
+rule _push_u32(buf [Int], x Int) [Int]
+    out = buf
+    out.add((x div 16777216) % 256)
+    out.add((x div 65536) % 256)
+    out.add((x div 256) % 256)
+    out.add(x % 256)
+    out
+end
+
+rule _push_i32(buf [Int], x Int) [Int]
+    v = x
+    if v < 0
+        v = v + 4294967296
+    end
+    _push_u32(buf, v)
+end
+
+rule _parse_tzif(raw Bytes) TzifData
+    // v1 header at 20..44
+    v1_isut = _u32_be(raw, 20)
+    v1_isstd = _u32_be(raw, 24)
+    v1_leap = _u32_be(raw, 28)
+    v1_timecnt = _u32_be(raw, 32)
+    v1_typecnt = _u32_be(raw, 36)
+    v1_charcnt = _u32_be(raw, 40)
+    p = 44 + v1_timecnt * 4 + v1_timecnt + v1_typecnt * 6 + v1_charcnt + v1_leap * 8 + v1_isstd + v1_isut
+
+    // v2+ header at p+20..p+44
+    isut = _u32_be(raw, p + 20)
+    isstd = _u32_be(raw, p + 24)
+    leap = _u32_be(raw, p + 28)
+    timecnt = _u32_be(raw, p + 32)
+    typecnt = _u32_be(raw, p + 36)
+    charcnt = _u32_be(raw, p + 40)
+    p += 44
+
+    times = [Int]()
+    each i from 0..timecnt
+        times.add(_i64_be(raw, p + 8 * i))
+    end
+    p += 8 * timecnt
+
+    idx = [Int]()
+    each i from 0..timecnt
+        idx.add(raw[p + i])
+    end
+    p += timecnt
+
+    raw_off = [Int]()
+    raw_dst = [Int]()
+    raw_ai = [Int]()
+    each i from 0..typecnt
+        off = _i32_be(raw, p + 6 * i)
+        dst = raw[p + 6 * i + 4]
+        ai = raw[p + 6 * i + 5]
+        raw_off.add(off)
+        raw_dst.add(dst)
+        raw_ai.add(ai)
+    end
+    p += 6 * typecnt
+
+    chars_start = p
+    p += charcnt
+    p += leap * 12 + isstd + isut
+
+    f_lo = p
+    f_hi = raw.len
+    while f_lo < f_hi and raw[f_lo] == 10
+        f_lo += 1
+    end
+    while f_hi > f_lo and raw[f_hi - 1] == 10
+        f_hi -= 1
+    end
+    footer = ""
+    if f_hi > f_lo
+        footer = raw[f_lo..f_hi].as_text.or("")
+    end
+
+    types = [TzType]()
+    each i from 0..typecnt
+        ai = raw_ai[i]
+        e = chars_start + ai
+        while e < chars_start + charcnt and raw[e] != 0
+            e += 1
+        end
+        abbr = raw[chars_start + ai..e].as_text.or("")
+        types.add(TzType(raw_off[i], raw_dst[i], abbr))
+    end
+
+    TzifData(types, times, idx, footer)
+end
+
+data StrParse
+    text Text
+    next Int
+end
+
+data IntParse
+    val Int
+    next Int
+end
+
+rule _is_alpha(b Int) Bool
+    (b >= 65 and b <= 90) or (b >= 97 and b <= 122)
+end
+
+rule _is_digit(b Int) Bool
+    b >= 48 and b <= 57
+end
+
+rule _parse_name(s Text, i Int) StrParse
+    bs = Bytes(s)
+    if bs[i] == 60
+        j = i + 1
+        while j < bs.len and bs[j] != 62
+            j += 1
+        end
+        return StrParse(s[i + 1..j], j + 1)
+    end
+    j = i
+    while j < bs.len and _is_alpha(bs[j])
+        j += 1
+    end
+    StrParse(s[i..j], j)
+end
+
+rule _parse_hms(s Text, i0 Int) IntParse
+    bs = Bytes(s)
+    i = i0
+    sign = 1
+    if i < bs.len and (bs[i] == 43 or bs[i] == 45)
+        if bs[i] == 45
+            sign = -1
+        end
+        i += 1
+    end
+    j = i
+    while j < bs.len and (_is_digit(bs[j]) or bs[j] == 58)
+        j += 1
+    end
+    parts = s[i..j].split(":")
+    h = Int(parts.get(0).or("0")).or(0)
+    m = Int(parts.get(1).or("0")).or(0)
+    sec = Int(parts.get(2).or("0")).or(0)
+    IntParse(sign * (h * 3600 + m * 60 + sec), j)
+end
+
+rule _parse_footer(f Text) TzFooter
+    empty_r = TzRule(0, 0, 0, 0)
+    if f == ""
+        return TzFooter(false, "", 0, false, "", 0, empty_r, empty_r)
+    end
+    np1 = _parse_name(f, 0)
+    sn = np1.text
+    sp1 = _parse_hms(f, np1.next)
+    so = -sp1.val
+    i = sp1.next
+    if i >= f.len
+        return TzFooter(true, sn, so, false, "", 0, empty_r, empty_r)
+    end
+    np2 = _parse_name(f, i)
+    dn = np2.text
+    i = np2.next
+    do = so + 3600
+    if i < f.len and f[i..i + 1] != ","
+        sp2 = _parse_hms(f, i)
+        do = -sp2.val
+        i = sp2.next
+    end
+    rules = [TzRule]()
+    each _ from 0..2
+        // ,Mm.w.d[/hms]
+        i += 2
+        j = i
+        while j < f.len and f[j..j + 1] != "," and f[j..j + 1] != "/"
+            j += 1
+        end
+        mp = f[i..j].split(".")
+        m = Int(mp.get(0).or("0")).or(0)
+        w = Int(mp.get(1).or("0")).or(0)
+        d = Int(mp.get(2).or("0")).or(0)
+        t = 7200
+        i = j
+        if i < f.len and f[i..i + 1] == "/"
+            tp = _parse_hms(f, i + 1)
+            t = tp.val
+            i = tp.next
+        end
+        rules.add(TzRule(m, w, d, t))
+    end
+    TzFooter(true, sn, so, true, dn, do, rules[0], rules[1])
+end
+
+rule _type_eq(a TzType, b TzType) Bool
+    a.off == b.off and a.dst == b.dst and a.abbr == b.abbr
+end
+
+data KeyRes
+    keys [TzType]
+    idx Int
+end
+
+rule _key_index(keys [TzType], k TzType) KeyRes
+    each i from 0..keys.len
+        if _type_eq(keys[i], k)
+            return KeyRes(keys, i)
+        end
+    end
+    out = keys
+    out.add(k)
+    KeyRes(out, out.len - 1)
+end
+
+rule _find_type(types [TzType], off Int, abbr Text, want_dst Int) TzType?
+    // want_dst: 0 or 1
+    each t from types
+        if t.off == off and t.abbr == abbr and t.dst == want_dst
+            return Hold(t)
+        end
+    end
+    each t from types
+        if t.off == off and t.abbr == abbr
+            return Hold(t)
+        end
+    end
+    Absent
+end
+
+rule _build_record(raw_bytes Bytes) Bytes
+    tz = _parse_tzif(raw_bytes)
+    ft = _parse_footer(tz.footer)
+
+    // Type in effect at 1970-01-01T00:00:00Z (t = 0)
+    init = tz.types[0]
+    found_le0 = false
+    each i from 0..tz.times.len
+        if tz.times[i] <= 0
+            init = tz.types[tz.idx[i]]
+            found_le0 = true
+        end
+    end
+    if not found_le0
+        // If no transition <= 0, pick first non-DST type if any, else types[0]
+        each t from tz.types
+            if t.dst == 0
+                init = t
+                break
+            end
+        end
+    end
+
+    keys = [TzType]()
+    kr0 = _key_index(keys, init)
+    keys = kr0.keys
+    init_i = kr0.idx
+
+    trans_t = [Int]()
+    trans_i = [Int]()
+    each i from 0..tz.times.len
+        t = tz.times[i]
+        if t > 0 and t <= 4294967295
+            trans_t.add(t)
+            krt = _key_index(keys, tz.types[tz.idx[i]])
+            keys = krt.keys
+            trans_i.add(krt.idx)
+        end
+    end
+
+    has_foot = 0
+    foot_s = 0
+    foot_d = 0
+    if ft.ok
+        s_t = _find_type(tz.types, ft.std_off, ft.std_name, 0).or(TzType(ft.std_off, 0, ft.std_name))
+        if not ft.has_dst
+            krs = _key_index(keys, s_t)
+            keys = krs.keys
+        else
+            d_t = _find_type(tz.types, ft.dst_off, ft.dst_name, 1).or(TzType(ft.dst_off, 1, ft.dst_name))
+            krs = _key_index(keys, s_t)
+            keys = krs.keys
+            foot_s = krs.idx
+            krd = _key_index(keys, d_t)
+            keys = krd.keys
+            foot_d = krd.idx
+            has_foot = 1
+        end
+    end
+
+    out = [keys.len, init_i]
+    out = _push_u16(out, trans_t.len)
+    out.add(has_foot)
+    if has_foot == 1
+        out.add(foot_s)
+        out.add(foot_d)
+        each r from [ft.r1, ft.r2]
+            out.add(r.month)
+            out.add(r.week)
+            out.add(r.day)
+            out = _push_i32(out, r.secs)
+        end
+    end
+    each k from keys
+        ab = Bytes(k.abbr)
+        out = _push_i32(out, k.off)
+        out.add(k.dst * 128 + ab.len)
+        each j from 0..6
+            if j < ab.len
+                out.add(ab[j])
+            else
+                out.add(0)
+            end
+        end
+    end
+    each i from 0..trans_t.len
+        out = _push_u32(out, trans_t[i])
+        out.add(trans_i[i])
+    end
+    Bytes(out).or(Bytes(""))
+end
+
+rule main(sys)
+    tzdir = sys.args.get(0).or("")
+    if tzdir == ""
+        sys.print("usage: gen_zones.hua -- <zoneinfo_dir> [out_file] [version]")
+        return
+    end
+    out_path = sys.args.get(1).or("plugins/zones/data/zones.bin")
+    ver = sys.args.get(2).or("")
+    if ver == ""
+        zi_text = sys.read(f"{tzdir}/tzdata.zi").or("")
+        first_line = zi_text.lines.get(0).or("").trim
+        toks = first_line.split(" ")
+        ver = toks.get(toks.len - 1).or("unknown")
+    end
+
+    parent_dir = tzdir
+    sl = -1
+    each i from 0..tzdir.len
+        ch = tzdir[i..i + 1]
+        if ch == "/" or ch == "\\"
+            sl = i
+        end
+    end
+    if sl > 0
+        parent_dir = tzdir[0..sl]
+    end
+    zones_text = sys.read(f"{parent_dir}/zones").or("")
+    if zones_text == ""
+        sys.print(f"gen_zones: missing {parent_dir}/zones")
+        return
+    end
+    zlist = [Text]()
+    each raw_l from zones_text.lines
+        l = raw_l.trim
+        if l != ""
+            zlist.add(l)
+        end
+    end
+    zsorted = zlist.sorted
+
+    files = sys.files
+    recs = [Bytes]()
+    rec_index = {Text: Int}()
+    names = [Text]()
+    name_ri = [Int]()
+
+    each n from zsorted
+        rb = files.read_bytes(f"{tzdir}/{n}")
+        when rb
+            Pass(raw) =>
+                r = _build_record(raw)
+                rk = Text(r)
+                ri = 0
+                if rec_index.contains(rk)
+                    ri = rec_index.get(rk).or(0)
+                else
+                    ri = recs.len
+                    recs.add(r)
+                    rec_index[rk] = ri
+                end
+                names.add(n)
+                name_ri.add(ri)
+            Fail(_) => _ = 0
+        end
+    end
+
+    ver_b = Bytes(ver)
+    head_len = 16 + 1 + ver_b.len
+    names_blob = [Int]()
+    name_off = [Int]()
+    each n from names
+        name_off.add(names_blob.len)
+        nb = Bytes(n)
+        names_blob.add(nb.len)
+        each j from 0..nb.len
+            names_blob.add(nb[j])
+        end
+    end
+
+    names_idx_off = head_len
+    recs_idx_off = names_idx_off + 6 * names.len
+    blob_off = recs_idx_off + 4 * recs.len
+    rec_base = blob_off + names_blob.len
+    rec_off = [Int]()
+    pos = rec_base
+    each r from recs
+        rec_off.add(pos)
+        pos += r.len
+    end
+
+    out = [72, 90, 48, 49]
+    out = _push_u16(out, names.len)
+    out = _push_u16(out, recs.len)
+    out = _push_u32(out, names_idx_off)
+    out = _push_u32(out, recs_idx_off)
+    out.add(ver_b.len)
+    each j from 0..ver_b.len
+        out.add(ver_b[j])
+    end
+    each i from 0..names.len
+        out = _push_u32(out, blob_off + name_off[i])
+        out = _push_u16(out, name_ri[i])
+    end
+    each o from rec_off
+        out = _push_u32(out, o)
+    end
+    each b from names_blob
+        out.add(b)
+    end
+    each r from recs
+        each j from 0..r.len
+            out.add(r[j])
+        end
+    end
+
+    blob = Bytes(out).or(Bytes(""))
+    _ = files.write_bytes(out_path, blob)
+    sys.print(f"tzdata {ver}: {names.len} names, {recs.len} distinct records, {blob.len} bytes -> {out_path}")
+end

@@ -1,0 +1,382 @@
+// Generate plugins/unicode/data/unidata.bin from pinned UCD files (UnicodeData.txt, CompositionExclusions.txt, CaseFolding.txt).
+// Usage: hua run plugins/unicode/tools/gen_data.hua -- [ucd_dir] [out_file] [version]
+// Defaults: ucd_dir = plugins/unicode/tools/ucd, out_file = plugins/unicode/data/unidata.bin, version = 15.1.0
+
+rule _hex_val(s Text) Int
+    t = s.trim
+    if t == ""
+        return -1
+    end
+    v = 0
+    bs = Bytes(t)
+    each i from 0..bs.len
+        b = bs[i]
+        d = -1
+        if b >= 48 and b <= 57
+            d = b - 48
+        else if b >= 65 and b <= 70
+            d = b - 55
+        else if b >= 97 and b <= 102
+            d = b - 87
+        else
+            return -1
+        end
+        v = v * 16 + d
+    end
+    v
+end
+
+rule _push_u24(buf [Int], x Int) [Int]
+    out = buf
+    out.add((x div 65536) % 256)
+    out.add((x div 256) % 256)
+    out.add(x % 256)
+    out
+end
+
+rule _push_u32(buf [Int], x Int) [Int]
+    out = buf
+    out.add((x div 16777216) % 256)
+    out.add((x div 65536) % 256)
+    out.add((x div 256) % 256)
+    out.add(x % 256)
+    out
+end
+
+rule _parse_cps(s Text) [Int]
+    out = [Int]()
+    each tok from s.trim.split(" ")
+        t = tok.trim
+        if t != ""
+            v = _hex_val(t)
+            if v >= 0
+                out.add(v)
+            end
+        end
+    end
+    out
+end
+
+rule _canon_order(cps [Int], ccc_map {Int: Int}) [Int]
+    if cps.len <= 1
+        return cps
+    end
+    out = [Int]()
+    each c from cps
+        out.add(c)
+    end
+    // insertion sort on contiguous runs with ccc > 0
+    i = 1
+    while i < out.len
+        ci = ccc_map.get(out[i]).or(0)
+        if ci > 0
+            j = i
+            while j > 0
+                cj = ccc_map.get(out[j - 1]).or(0)
+                if cj > ci
+                    tmp = out[j]
+                    out[j] = out[j - 1]
+                    out[j - 1] = tmp
+                    j -= 1
+                else
+                    break
+                end
+            end
+        end
+        i += 1
+    end
+    out
+end
+
+rule _expand_decomp(c Int, primary {Int: [Int]}, secondary {Int: [Int]}, use_sec Bool) [Int]
+    if c >= 44032 and c <= 55203
+        return [c]
+    end
+    if primary.contains(c)
+        raw = primary.get(c).or([Int]())
+        out = [Int]()
+        each sub from raw
+            each x from _expand_decomp(sub, primary, secondary, use_sec)
+                out.add(x)
+            end
+        end
+        return out
+    end
+    if use_sec and secondary.contains(c)
+        raw = secondary.get(c).or([Int]())
+        out = [Int]()
+        each sub from raw
+            each x from _expand_decomp(sub, primary, secondary, use_sec)
+                out.add(x)
+            end
+        end
+        return out
+    end
+    [c]
+end
+
+rule _key_cps(cps [Int]) Text
+    parts = [Text]()
+    each c from cps
+        parts.add(Text(c))
+    end
+    parts.join(",")
+end
+
+rule _same_cps(a [Int], b [Int]) Bool
+    if a.len != b.len
+        return false
+    end
+    each i from 0..a.len
+        if a[i] != b[i]
+            return false
+        end
+    end
+    true
+end
+
+data CompEntry
+    first Int
+    second Int
+    comp Int
+end
+
+rule main(sys)
+    ucd_dir = sys.args.get(0).or("plugins/unicode/tools/ucd")
+    out_path = sys.args.get(1).or("plugins/unicode/data/unidata.bin")
+    ver_str = sys.args.get(2).or("15.1.0")
+
+    ud_text = sys.read(f"{ucd_dir}/UnicodeData.txt").or("")
+    ex_text = sys.read(f"{ucd_dir}/CompositionExclusions.txt").or("")
+    cf_text = sys.read(f"{ucd_dir}/CaseFolding.txt").or("")
+    if ud_text == "" or ex_text == "" or cf_text == ""
+        sys.print(f"gen_data: missing UCD files in {ucd_dir}")
+        return
+    end
+
+    ccc_map = {Int: Int}()
+    canon_map = {Int: [Int]}()
+    compat_map = {Int: [Int]}()
+    excl_set = {Int}()
+    fold_map = {Int: [Int]}()
+
+    each raw_line from ex_text.lines
+        line = raw_line.split("#")[0].trim
+        if line != ""
+            cp = _hex_val(line)
+            if cp >= 0
+                excl_set.add(cp)
+            end
+        end
+    end
+
+    each raw_line from ud_text.lines
+        line = raw_line.trim
+        if line == ""
+            continue
+        end
+        cols = line.split(";")
+        if cols.len < 6
+            continue
+        end
+        cp = _hex_val(cols[0])
+        if cp < 0
+            continue
+        end
+        k = Int(cols[3].trim).or(0)
+        if k > 0
+            ccc_map[cp] = k
+        end
+        dec = cols[5].trim
+        if dec != ""
+            if dec.starts_with("<")
+                gt = dec.index_of(">").or(-1)
+                if gt >= 0
+                    cps = _parse_cps(dec[gt + 1..dec.len])
+                    if cps.len > 0
+                        compat_map[cp] = cps
+                    end
+                end
+            else
+                cps = _parse_cps(dec)
+                if cps.len > 0
+                    canon_map[cp] = cps
+                end
+            end
+        end
+    end
+
+    each raw_line from cf_text.lines
+        line = raw_line.split("#")[0].trim
+        if line == ""
+            continue
+        end
+        cols = line.split(";")
+        if cols.len < 3
+            continue
+        end
+        st = cols[1].trim
+        if st == "C" or st == "F"
+            cp = _hex_val(cols[0])
+            cps = _parse_cps(cols[2])
+            if cp >= 0 and cps.len > 0
+                fold_map[cp] = cps
+            end
+        end
+    end
+
+    pool = [Int]()
+    pool_idx = {Text: Int}()
+    ccc_buf = [Int]()
+    nccc = 0
+    canon_buf = [Int]()
+    ncanon = 0
+    compat_buf = [Int]()
+    ncompat = 0
+    comp_map = {Int: CompEntry}()
+    fold_buf = [Int]()
+    nfold = 0
+
+    each c from 0..1114112
+        if c >= 55296 and c <= 57343
+            continue
+        end
+        k = ccc_map.get(c).or(0)
+        if k > 0
+            ccc_buf = _push_u24(ccc_buf, c)
+            ccc_buf.add(k)
+            nccc += 1
+        end
+        if c >= 44032 and c <= 55203
+            continue
+        end
+        nfd = _canon_order(_expand_decomp(c, canon_map, compat_map, false), ccc_map)
+        nfkd = _canon_order(_expand_decomp(c, canon_map, compat_map, true), ccc_map)
+        if not _same_cps(nfd, [c])
+            pk = _key_cps(nfd)
+            off = 0
+            if pool_idx.contains(pk)
+                off = pool_idx.get(pk).or(0)
+            else
+                off = pool.len
+                each pc from nfd
+                    pool = _push_u24(pool, pc)
+                end
+                pool_idx[pk] = off
+            end
+            canon_buf = _push_u24(canon_buf, c)
+            canon_buf.add(nfd.len)
+            canon_buf = _push_u24(canon_buf, off)
+            ncanon += 1
+        end
+        if not _same_cps(nfkd, nfd)
+            pk = _key_cps(nfkd)
+            off = 0
+            if pool_idx.contains(pk)
+                off = pool_idx.get(pk).or(0)
+            else
+                off = pool.len
+                each pc from nfkd
+                    pool = _push_u24(pool, pc)
+                end
+                pool_idx[pk] = off
+            end
+            compat_buf = _push_u24(compat_buf, c)
+            compat_buf.add(nfkd.len)
+            compat_buf = _push_u24(compat_buf, off)
+            ncompat += 1
+        end
+        if canon_map.contains(c)
+            raw_dec = canon_map.get(c).or([Int]())
+            if raw_dec.len == 2 and (c not in excl_set)
+                a = raw_dec[0]
+                b = raw_dec[1]
+                if ccc_map.get(a).or(0) == 0
+                    comp_map[a * 1114112 + b] = CompEntry(a, b, c)
+                end
+            end
+        end
+        if fold_map.contains(c)
+            fcps = fold_map.get(c).or([Int]())
+            pk = _key_cps(fcps)
+            off = 0
+            if pool_idx.contains(pk)
+                off = pool_idx.get(pk).or(0)
+            else
+                off = pool.len
+                each pc from fcps
+                    pool = _push_u24(pool, pc)
+                end
+                pool_idx[pk] = off
+            end
+            fold_buf = _push_u24(fold_buf, c)
+            fold_buf.add(fcps.len)
+            fold_buf = _push_u24(fold_buf, off)
+            nfold += 1
+        end
+    end
+
+    comp_keys = comp_map.keys.sorted
+    comp_buf = [Int]()
+    each ck from comp_keys
+        ce = comp_map.get(ck).or(CompEntry(0, 0, 0))
+        comp_buf = _push_u24(comp_buf, ce.first)
+        comp_buf = _push_u24(comp_buf, ce.second)
+        comp_buf = _push_u24(comp_buf, ce.comp)
+    end
+
+    s0 = _push_u32([Int](), nccc).concat(ccc_buf)
+    s1 = _push_u32([Int](), ncanon).concat(canon_buf)
+    s2 = _push_u32([Int](), ncompat).concat(compat_buf)
+    s3 = _push_u32([Int](), comp_keys.len).concat(comp_buf)
+    s4 = _push_u32([Int](), nfold).concat(fold_buf)
+
+    pos = 32
+    off0 = pos
+    pos += s0.len
+    off1 = pos
+    pos += s1.len
+    off2 = pos
+    pos += s2.len
+    off3 = pos
+    pos += s3.len
+    off4 = pos
+    pos += s4.len
+    off5 = pos
+
+    vparts = ver_str.split(".")
+    maj = Int(vparts.get(0).or("15")).or(15)
+    min = Int(vparts.get(1).or("1")).or(1)
+    upd = Int(vparts.get(2).or("0")).or(0)
+
+    out = [72, 85, 78, 49, maj, min, upd, 0]
+    out = _push_u32(out, off0)
+    out = _push_u32(out, off1)
+    out = _push_u32(out, off2)
+    out = _push_u32(out, off3)
+    out = _push_u32(out, off4)
+    out = _push_u32(out, off5)
+    each b from s0
+        out.add(b)
+    end
+    each b from s1
+        out.add(b)
+    end
+    each b from s2
+        out.add(b)
+    end
+    each b from s3
+        out.add(b)
+    end
+    each b from s4
+        out.add(b)
+    end
+    each b from pool
+        out.add(b)
+    end
+
+    blob = Bytes(out).or(Bytes(""))
+    files = sys.files
+    _ = files.write_bytes(out_path, blob)
+    sys.print(f"unicode {ver_str} bytes {blob.len} offsets [{off0}, {off1}, {off2}, {off3}, {off4}, {off5}] counts ccc/canon/compat/comp/fold {nccc} {ncanon} {ncompat} {comp_keys.len} {nfold}")
+end

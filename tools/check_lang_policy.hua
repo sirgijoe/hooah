@@ -47,10 +47,7 @@ PERM_PYTHON_SCRIPTS = [
     "training/lambda/setup.sh",
 ]
 
-DEBT_FILES = [
-    "plugins/unicode/tools/gen_data.py",
-    "plugins/zones/tools/gen_zones.py",
-]
+// No pending non-Hooah debt files remain.
 
 EXACT_ALLOWED = [
     ".gitignore",
@@ -106,13 +103,10 @@ end
 >> _classify("compiler/src/main.hua") == "ok"
 >> _classify("hua.ps1") == "ok"
 >> _classify("compiler/tests/http_real/server.py") == "ok"
->> _classify("plugins/unicode/tools/gen_data.py") == "debt"
+>> _classify("plugins/unicode/tools/gen_data.py") == "fail"
 >> _classify("compiler/tests/new_rogue.py") == "fail"
 >> _classify("examples/random.sh") == "fail"
 rule _classify(f Text) Text
-    if f in DEBT_FILES
-        return "debt"
-    end
     if f in EXACT_ALLOWED or f in PERM_PYTHON
         return "ok"
     end
