@@ -699,3 +699,12 @@ Test: `compiler/tests/limits21/run.sh` (`D3`: incomplete project whose target ex
   - Piped-output check (prior `FAIL` line before hanging example): earlier stdout line appears before the timeout message on both Windows and WSL.
   - `Hooah Joe v2\app\app.hua` (no `HUA_TEST_TIMEOUT` env var set): `4,228` examples passed, `0` failed.
   - Windows `rebuild.cmd -Install` fixpoint `96a7c437...`, `run_winsuites.ps1` (`14/14` PASS), `run_manifest.ps1` (`1,720` fixtures, `0` failed); WSL `bootstrap.sh`, `test_hua_sh.sh`, `g18_misc/run.sh`, `run_manifest.sh -j 4` (`1,720` fixtures, `0` failed), `san_compiler.sh` (`0` reports).
+
+## Cold-review message group: A7, A8, A9 (Dec 21 2026; seed sha256 `1676180257c02ef147aa8d12c00db38be53e5ea28912ddf756e99a14ffe79ec9`)
+- **Cold-review baseline (`f433733`):** `21` FIX NAMED, `8` PARTLY, `1` WRONG OR MISLEADING (out of `30` scored mistakes).
+- **Changed (`compiler/src/parser.hua`, `compiler/src/checker.hua`):**
+  - **A7:** `rule f(n Int = 2) Int` now reports `default parameter values are not supported; pass the value at each call or add a small wrapper rule` instead of `expected ')' after parameters`.
+  - **A8:** Inline lambda rejection now also suggests `or use an \`each\` loop when a local variable is needed`.
+  - **A9:** `_unknown_type_msg` maps common foreign type typos/aliases (`Strng`/`String`/`str` -> `Text`, `Integer`/`int64`/`i64` -> `Int`, `Double`/`f64` -> `Float`, `Boolean` -> `Bool`, `Void`/`none`/`nil` -> `Nothing`) and `_closest_call` suggests the closest in-scope rule, data, or variant constructor (`duble(3)` -> `did you mean \`double\`?`).
+- **Fixtures added:** `default_param_suggest.hua`, `lambda_each_suggest.hua`, `unknown_type_call_suggest.hua` (`1,724` manifest fixtures).
+- **Verification:** Windows `rebuild.cmd -Install` fixpoint `16761802...`, `run_winsuites.ps1` (`15/15` PASS), `run_manifest.ps1` (`1,724` fixtures, `0` failed); WSL `bootstrap.sh`, `test_hua_sh.sh`, `fm_loader/run.sh`, `run_manifest.sh -j 4` (`1,724` fixtures, `0` failed), `san_compiler.sh` (`0` reports).

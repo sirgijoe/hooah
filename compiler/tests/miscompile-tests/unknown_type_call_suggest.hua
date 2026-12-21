@@ -1,0 +1,7 @@
+rule double(n Int) Int
+    n * 2
+end
+
+rule sample(s Strng) Int
+    duble(3)
+end

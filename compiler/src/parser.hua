@@ -801,7 +801,7 @@ rule _postfix_on(base ExprParse) ExprParse
                 end
             end
             if _tok(p).kind == "ARROW"
-                p = _err(p, t.line, "no inline lambdas: write a named rule and pass it, `xs.map(name)` (rule name(x Int) Int)")
+                p = _err(p, t.line, "no inline lambdas: write a named rule and pass it, `xs.map(name)` (rule name(x Int) Int), or use an `each` loop when a local variable is needed")
                 return ExprParse(p, -1, false)
             end
             if _tok(p).kind != ")"
@@ -1907,6 +1907,7 @@ rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int], is_native B
     end
     p = _bump(p)
     params = [ast.ParamDecl]()
+    hdr_bad = false
     while _tok(p).kind != ")" and _tok(p).kind != "EOF"
         pt = _tok(p)
         if pt.kind == "KW" and pt.val not in ["true", "false", "Nothing"]
@@ -1927,16 +1928,23 @@ rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int], is_native B
             ptype = _expr_at(p, tp.stmts[0]).ty
         end
         params.add(ast.ParamDecl(pt.val, ptype))
+        if _tok(p).kind == "OP" and _tok(p).val == "="
+            p = _err(p, t.line, "default parameter values are not supported; pass the value at each call or add a small wrapper rule")
+            while _tok(p).kind != "NL" and _tok(p).kind != "EOF" and _tok(p).line == t.line
+                p = _bump(p)
+            end
+            hdr_bad = true
+            break
+        end
         if _tok(p).kind == ","
             p = _bump(p)
         else
             break
         end
     end
-    hdr_bad = false
     if _tok(p).kind == ")"
         p = _bump(p)
-    else
+    else if not hdr_bad
         p = _err(p, t.line, "expected `)` after parameters")
         // group 26: the `(` never closed, so the lexer kept the next lines inside it (no line breaks): skip the rest of the header's own
         // line and do not also report the body's first word as text after the header

@@ -4099,7 +4099,11 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             end
                         end
                     else
-                        prog.errors.add(f"line {ln}: unknown call `{cname}`{_call_hint(cname)}")
+                        chint = _call_hint(cname)
+                        if chint == ""
+                            chint = _closest_call(env, cname)
+                        end
+                        prog.errors.add(f"line {ln}: unknown call `{cname}`{chint}")
                     end
                 ast.EField(base_id, mname) =>
                     cbase_want = ""
@@ -6237,10 +6241,44 @@ rule _unknown_type_name(env Env, t Text) Text
     ""
 end
 
-// "unknown type" message for the name `w`, naming the closest known type when there is one.
-rule _unknown_type_msg(env Env, w Text, where Text) Text
+// Closest candidate in `cands` within edit distance 2 (case-insensitive); "" when none.
+rule _closest_in(w Text, cands [Text]) Text
     best = ""
     best_d = 3
+    wl = w.lower
+    each c from cands
+        d = _edit_dist(wl, c.lower)
+        if d < best_d
+            best_d = d
+            best = c
+        end
+    end
+    best
+end
+
+// "; did you mean `double`?" for an unknown call close to an in-scope rule, data, or variant constructor.
+rule _closest_call(env Env, cname Text) Text
+    cands = [Text]()
+    each rn from env.rules.keys
+        if not rn.starts_with("_") or cname.starts_with("_")
+            cands.add(rn)
+        end
+    end
+    each dn from env.datas.keys
+        cands.add(dn)
+    end
+    each vn from env.variant_to_choice.keys
+        cands.add(vn)
+    end
+    best = _closest_in(cname, cands)
+    if best != ""
+        return f"; did you mean `{best}`?"
+    end
+    ""
+end
+
+// "unknown type" message for the name `w`, naming the closest known type when there is one.
+rule _unknown_type_msg(env Env, w Text, where Text) Text
     cands = ["Int", "Float", "Bool", "Text", "Bytes", "Nothing"]
     each dn from env.datas.keys
         cands.add(dn)
@@ -6248,11 +6286,19 @@ rule _unknown_type_msg(env Env, w Text, where Text) Text
     each cn from env.choices.keys
         cands.add(cn)
     end
-    each c from cands
-        d = _edit_dist(w.lower, c.lower)
-        if d < best_d
-            best_d = d
-            best = c
+    best = _closest_in(w, cands)
+    if best == ""
+        wl = w.lower
+        if wl == "str" or _edit_dist(wl, "string") <= 2
+            best = "Text"
+        else if wl in ["integer", "int32", "int64", "i32", "i64"]
+            best = "Int"
+        else if wl in ["double", "f32", "f64", "number"]
+            best = "Float"
+        else if wl == "boolean"
+            best = "Bool"
+        else if wl in ["void", "none", "nil"]
+            best = "Nothing"
         end
     end
     hint = ""

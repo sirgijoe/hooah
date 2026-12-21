@@ -440,6 +440,9 @@ pass compiler/tests/regex_result.hua
 pass compiler/tests/or_err_option_result.hua
 reject compiler/tests/miscompile-tests/regex_dropped_bare.hua
 reject	compiler/tests/miscompile-tests/regex_tail_suggest.hua	add `fails regex.Error` to `rule sample`
+reject	compiler/tests/miscompile-tests/default_param_suggest.hua	default parameter values are not supported
+reject	compiler/tests/miscompile-tests/lambda_each_suggest.hua	each
+reject	compiler/tests/miscompile-tests/unknown_type_call_suggest.hua	did you mean `Text`
 reject compiler/tests/miscompile-tests/regex_unhandled_value.hua
 reject compiler/tests/miscompile-tests/regex_arm_typo.hua
 reject compiler/tests/miscompile-tests/regex_arm_binds.hua
