@@ -1,7 +1,7 @@
 #!/bin/sh
 # H3 typed-vs-boxed fuzz check (H3-DESIGN.md section 5; budget per step 500, S6 gate 2000).
 # Usage: sh tools/proof/fuzz_typed.sh [COUNT] [SEED0] [-j N] [--fails-weight W]      defaults 500, 1, -j 2, weight 1 (W makes the `fails` and `tryr` templates W times as likely; also env GEN_FAILS_WEIGHT)
-# tools/proof/gen_typed.py writes COUNT programs (each a function of its seed); each runs boxed (HUA_TYPED=0) and typed (the default, HUA_TYPED unset) (hua.sh run, C compiler HUA_CC, default `cc`);
+# tools/proof/gen_typed.hua writes COUNT programs (each a function of its seed); each runs boxed (HUA_TYPED=0) and typed (the default, HUA_TYPED unset) (hua.sh run, C compiler HUA_CC, default `cc`);
 # stdout, stderr and exit code must be equal. Also reports how many programs ended in a fault. A disagreement leaves its program and outputs in build/fuzz-typed/<seed>/.
 ROOT=$(cd "$(dirname "$0")/../.." && pwd) || exit 2
 cd "$ROOT" || exit 2
@@ -27,7 +27,7 @@ done
 export HUA_CC=${HUA_CC:-cc}
 [ -x bin/hua ] || { echo "fuzz_typed: missing bin/hua" >&2; exit 2; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/fzt.XXXXXX"); trap 'rm -rf "$T"' EXIT
-python3 -I tools/proof/gen_typed.py "$T" "$COUNT" "$SEED0" || exit 2
+sh hua.sh run tools/proof/gen_typed.hua -- "$T" "$COUNT" "$SEED0" || exit 2
 ls "$T"/p*.hua | tr '\n' '\0' | xargs -0 -n 1 -P "$JOBS" sh tools/proof/fuzz_typed.sh --one >"$T/out"
 ok=$(grep -c '^ok ' "$T/out"); fl=$(grep -c '^okfault' "$T/out"); rj=$(grep -c '^okreject' "$T/out"); d=$(grep -c '^DIFF' "$T/out")
 grep '^DIFF' "$T/out" | sort

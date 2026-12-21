@@ -657,3 +657,14 @@ Test: `compiler/tests/limits21/run.sh` (`D3`: incomplete project whose target ex
     - After editing `lexer.hua`, `hua_outline --project main.hua`: `58 / 58 / 61 ms` (mean `59 ms`, ~`60x` faster)
     - After editing `lexer.hua`, `hua_check main.hua`: `880 / 864 / 906 ms` (mean `883 ms`, ~`5.2x` faster than CLI `4,579 ms`)
     - Conditions: measured on `compiler/src` (9 modules, ~15,000 lines) with a small module (`lexer.hua`) edited; `--root .` over the full 1,700-file repo still pays ~1.0 s of tree hashing on every call, and editing a very large single file still costs a full re-parse of that file.
+
+## `gen_typed.hua` rewrite and boxed-mode self-TCO (Dec 21 2026; seed sha256 `4aa6576a7c59bd122a137fc44da9847d26cb573e288271566d958502d060f715`)
+- **Pure-Hooah `gen_typed` (`tools/proof/gen_typed.hua`):** Replaced `tools/proof/gen_typed.py` (moved to `to_delete/`) with `gen_typed.hua` across all 11 templates (`plain`, `rec`, `wide`, `branch`, `list`, `fails`, `flow`, `tryr`, `nfails`, `opt`, `shape`, plus cross-module `mxSEED.hua`). Reclassified the 4 oracle/fonttools scripts (`make_font_data.py`, `gen_corpus.py`, `gen_examples.py`, `gen_tests.py`) to `PERM_PYTHON` in `tools/check_lang_policy.hua`, leaving 2 honest debt files (`gen_data.py`, `gen_zones.py`).
+  - **Seed note:** `gen_typed.hua` uses `rand.fake(seed)` instead of Python's `random.Random(seed)`, so previously recorded seed numbers generate different programs.
+- **Boxed-mode self-TCO (`compiler/src/codegen.hua`):** While fuzzing with `gen_typed.hua`, seed 110 exposed a behavioral gap: typed mode turned self tail calls into a loop (`goto _tco_top;`), while boxed mode (`HUA_TYPED=0`) pushed real stack frames and hit `fault[R815]` at 400,000 nested calls on `count_down(1000000, 0)`. Extended `_tco_name` and `_emit_tail_self` to lower self tail calls in boxed mode too (owning new args left-to-right, dropping scopes, sweeping `_tm_fn`, and jumping to `_tco_top`). Added failing-first fixture `compiler/tests/tco_boxed.hua` (`>> count_down(1000000, 0) == 1000000`).
+- **Verification:**
+  - `fuzz_typed.sh 500 1 -j 4` (WSL, exact comparison with no stack-trace normalization): `PASS: 500 programs (seeds 1..500), 0 disagree; 147 ended in a fault, 318 ran clean, 35 rejected by the checker` (seed 110 agrees).
+  - `typed_run_diff.sh` (WSL): 591/593 identical boxed vs typed (`2` window-probe diffs from live mouse movement in WSLg: `ui_win2_probe.hua`, `ui_window_probe.hua`; `1` skipped by list).
+  - `nine_build.sh`: not run in WSL (`clang` not installed on PATH; `gcc` only).
+  - `san_compiler.sh`: PASS (ASan+UBSan+LSan, self-compile identical, 1,712 fixtures, `patch_strict`, `patch_compact`, `mcp_parity`, 0 sanitizer reports); `sanitize.sh` PASS (24/24); `tco_boxed.hua` (`HUA_TYPED=0`) PASS under ASan+UBSan+LSan (`1000000`, 0 leaks).
+  - `run_manifest.sh` (WSL): 1,712 fixtures, 0 failed. `check_lang_policy.hua`: 10/10 passed, 2 debt files.

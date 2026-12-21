@@ -6,7 +6,7 @@
 # A compiler that is not installed is skipped and named on stderr (the bundled zig: `sh tools/toolchain.sh path`).
 # Usage: sh tools/proof/nine_build.sh [COUNT] [SEED0] [-j N]     defaults 2000, 1, -j 2
 #        sh tools/proof/nine_build.sh --one FILE.hua            build and run one program (worker; prints one result line)
-# Programs come from tools/proof/gen_typed.py. Each line of the result: ok <seed>, okfault <seed>, okreject <seed>, or DIFF <seed> <builds that differ>.
+# Programs come from tools/proof/gen_typed.hua. Each line of the result: ok <seed>, okfault <seed>, okreject <seed>, or DIFF <seed> <builds that differ>.
 # A DIFF leaves the program and every build's outputs in build/nine-build/<seed>/. Exit 0 when nothing differs.
 ROOT=$(cd "$(dirname "$0")/../.." && pwd) || exit 2
 cd "$ROOT" || exit 2
@@ -90,7 +90,7 @@ done
 [ -x bin/hua ] || { echo "nine_build: missing bin/hua" >&2; exit 2; }
 command -v gcc >/dev/null && command -v clang >/dev/null || { echo "nine_build: needs gcc and clang on PATH" >&2; exit 2; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/nbg.XXXXXX"); trap 'rm -rf "$T"' EXIT
-python3 -I tools/proof/gen_typed.py "$T" "$COUNT" "$SEED0" || exit 2
+sh hua.sh run tools/proof/gen_typed.hua -- "$T" "$COUNT" "$SEED0" || exit 2
 ls "$T"/p*.hua | tr '\n' '\0' | xargs -0 -n 1 -P "$JOBS" sh "$0" --one >"$T/out"
 ok=$(grep -c '^ok ' "$T/out"); fl=$(grep -c '^okfault' "$T/out"); rj=$(grep -c '^okreject' "$T/out"); rn=$(grep -c '^okrun' "$T/out"); d=$(grep -c '^DIFF' "$T/out")
 grep '^DIFF' "$T/out" | sort

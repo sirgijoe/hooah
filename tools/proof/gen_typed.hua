@@ -1,0 +1,1151 @@
+// Program generator for the H3 typed-vs-boxed fuzz checks (tools/proof/fuzz_typed.sh, tools/proof/nine_build.sh).
+// Usage: hua run tools/proof/gen_typed.hua -- OUTDIR COUNT [SEED0] [--fails-weight W]
+
+rule _new_rng(seed Int) rand.Source
+    rand.fake(seed)
+end
+
+rule _rand_int(r rand.Source, n Int) Int
+    if n <= 1
+        return 0
+    end
+    r.int(0, n - 1)
+end
+
+rule _rand_range(r rand.Source, lo Int, hi Int) Int
+    r.int(lo, hi)
+end
+
+rule _rand_prob(r rand.Source, pct Int) Bool
+    r.int(0, 99) < pct
+end
+
+rule _pick(r rand.Source, xs [Text]) Text
+    xs[_rand_int(r, xs.len)]
+end
+
+data E
+    code Text
+    ty Text
+    faults [Text]
+    has_call Bool
+    is_const Bool
+end
+
+data Param
+    name Text
+    ty Text
+end
+
+data Sig
+    name Text
+    params [Param]
+    ret Text
+    kind Text
+end
+
+data RuleOut
+    sig Sig
+    text Text
+    extras [Sig]
+end
+
+INTS = ["0", "1", "-1", "2", "3", "7", "-5", "100", "255", "9223372036854775807", "(-9223372036854775807 - 1)", "9223372036854775806", "3037000500", "9007199254740991", "9007199254740993", "-3037000500"]
+SMALL = ["0", "1", "-1", "2", "3", "7", "-5", "100", "255"]
+NZ = ["1", "2", "3", "7", "-5", "100", "255"]
+SMALLF = ["0.0", "1.0", "-1.5", "0.1", "2.5", "100.0"]
+NZF = ["1.0", "-1.5", "0.1", "2.5", "100.0"]
+
+rule _big_flts() [Text]
+    zs = [Text]()
+    each _ from 0..308
+        zs.add("0")
+    end
+    z = zs.join("")
+    ["0.0", "1.0", "-1.5", "0.1", "2.5", "100.0", "0.30000000000000004", "-0.0", f"1{z}.0", "123456789.125"]
+end
+
+rule _shape_decl() Text
+    "choice Sh\n    Dot(n Int)\n    Disc(r Float, solid Bool)\n    Pair(a Int, b Int)\n    Tag(label Text, size Int)\nend\n"
+end
+
+rule _union(a [Text], b [Text]) [Text]
+    out = a[0..a.len]
+    each x from b
+        if not (x in out)
+            out.add(x)
+        end
+    end
+    out
+end
+
+rule _compatible(a E, b E) Bool
+    ar = a.faults.len > 0 or a.has_call
+    br = b.faults.len > 0 or b.has_call
+    if ar and br
+        if a.has_call or b.has_call
+            return false
+        end
+        return _union(a.faults, b.faults).len <= 1
+    end
+    true
+end
+
+rule _lit(r rand.Source, ty Text, small Bool, nonzero Bool) E
+    if ty == "Int"
+        if nonzero
+            return E(_pick(r, NZ), "Int", [Text](), false, true)
+        end
+        if small or _rand_prob(r, 90)
+            return E(_pick(r, SMALL), "Int", [Text](), false, true)
+        end
+        return E(_pick(r, INTS), "Int", [Text](), false, true)
+    end
+    if ty == "Float"
+        if nonzero
+            return E(_pick(r, NZF), "Float", [Text](), false, true)
+        end
+        if small or _rand_prob(r, 70)
+            return E(_pick(r, SMALLF), "Float", [Text](), false, true)
+        end
+        return E(_pick(r, _big_flts()), "Float", [Text](), false, true)
+    end
+    E(_pick(r, ["true", "false"]), "Bool", [Text](), false, true)
+end
+
+rule _fix(r rand.Source, e E, ty Text, nonzero Bool) E
+    if e.is_const
+        return _lit(r, ty, true, nonzero)
+    end
+    e
+end
+
+rule _leaf(r rand.Source, ty Text, env [Param], small Bool) E
+    cands = [Text]()
+    each p from env
+        if p.ty == ty
+            cands.add(p.name)
+        else if ty == "Int" and p.ty == "[Int]"
+            cands.add(f"{p.name}.len")
+            idx = _rand_range(r, 0, 2)
+            cands.add(f"{p.name}[{idx}]")
+        end
+    end
+    if cands.len > 0 and _rand_prob(r, 65)
+        return E(_pick(r, cands), ty, [Text](), false, false)
+    end
+    _lit(r, ty, small, false)
+end
+
+rule _expr(r rand.Source, ty Text, env [Param], d Int, calls [Sig], small Bool) E
+    if d <= 0 or _rand_prob(r, 20)
+        return _leaf(r, ty, env, small)
+    end
+    if ty == "Int"
+        k = _pick(r, ["+", "-", "*", "div", "%", "neg", "floor", "call", "if0", "bits"])
+        if k == "+" or k == "-" or k == "*"
+            l = _expr(r, "Int", env, d - 1, calls, small)
+            rr = _expr(r, "Int", env, d - 1, calls, small)
+            if not _compatible(l, rr)
+                rr = _leaf(r, "Int", env, small)
+            end
+            if l.is_const and rr.is_const
+                l = _lit(r, "Int", true, false)
+                rr = _lit(r, "Int", true, false)
+            end
+            return E(f"({l.code} {k} {rr.code})", "Int", _union(_union(l.faults, rr.faults), ["ovf"]), l.has_call or rr.has_call, l.is_const and rr.is_const)
+        end
+        if k == "div" or k == "%"
+            l = _expr(r, "Int", env, d - 1, calls, small)
+            rr = _expr(r, "Int", env, d - 1, calls, small)
+            if not _compatible(l, rr)
+                rr = _leaf(r, "Int", env, small)
+            end
+            if l.is_const and rr.is_const
+                l = _lit(r, "Int", true, false)
+                rr = _lit(r, "Int", true, true)
+            else if rr.is_const or _rand_prob(r, 70)
+                rr = _lit(r, "Int", true, true)
+            end
+            cls = "irem"
+            if k == "div"
+                cls = "idiv"
+            end
+            return E(f"({l.code} {k} {rr.code})", "Int", _union(_union(l.faults, rr.faults), [cls, "ovf"]), l.has_call or rr.has_call, l.is_const and rr.is_const)
+        end
+        if k == "neg"
+            x0 = _expr(r, "Int", env, d - 1, calls, small)
+            x = _fix(r, x0, "Int", false)
+            return E(f"(-({x.code}))", "Int", _union(x.faults, ["ovf"]), x.has_call, x0.is_const)
+        end
+        if k == "floor"
+            x0 = _expr(r, "Float", env, d - 1, calls, true)
+            x = _fix(r, x0, "Float", false)
+            return E(f"({x.code}).floor", "Int", _union(x.faults, ["ovf"]), x.has_call, x0.is_const)
+        end
+        if k == "bits"
+            op = _pick(r, ["and", "or", "xor", "not", "shl", "shr"])
+            if op == "and" or op == "or" or op == "xor"
+                l = _expr(r, "Int", env, d - 1, calls, small)
+                rr = _expr(r, "Int", env, d - 1, calls, small)
+                if not _compatible(l, rr)
+                    rr = _leaf(r, "Int", env, small)
+                end
+                if l.is_const and rr.is_const
+                    l = _lit(r, "Int", true, false)
+                    rr = _lit(r, "Int", true, false)
+                end
+                return E(f"bits.{op}({l.code}, {rr.code})", "Int", _union(l.faults, rr.faults), true, false)
+            end
+            x0 = _expr(r, "Int", env, d - 1, calls, small)
+            x = _fix(r, x0, "Int", false)
+            if op == "not"
+                return E(f"bits.not({x.code})", "Int", x.faults, true, false)
+            end
+            n = _pick(r, ["64", "-1"])
+            fl = _union(x.faults, ["bsh"])
+            if _rand_prob(r, 96)
+                n = _pick(r, ["0", "1", "5", "31", "32", "62", "63"])
+                fl = x.faults
+            end
+            return E(f"bits.{op}({x.code}, {n})", "Int", fl, true, false)
+        end
+        if k == "call" and calls.len > 0
+            return _call(r, "Int", env, calls)
+        end
+        return _leaf(r, ty, env, small)
+    end
+    if ty == "Float"
+        k = _pick(r, ["+", "-", "*", "/", "neg", "mix", "float", "call"])
+        if k == "+" or k == "-" or k == "*"
+            l = _expr(r, "Float", env, d - 1, calls, true)
+            rr = _expr(r, "Float", env, d - 1, calls, true)
+            if not _compatible(l, rr)
+                rr = _leaf(r, "Float", env, true)
+            end
+            if l.is_const and rr.is_const
+                l = _lit(r, "Float", true, false)
+                rr = _lit(r, "Float", true, false)
+            end
+            return E(f"({l.code} {k} {rr.code})", "Float", _union(_union(l.faults, rr.faults), ["fl"]), l.has_call or rr.has_call, l.is_const and rr.is_const)
+        end
+        if k == "/"
+            tl = _pick(r, ["Float", "Int"])
+            tr = _pick(r, ["Float", "Int"])
+            l = _expr(r, tl, env, d - 1, calls, true)
+            rr = _expr(r, tr, env, d - 1, calls, true)
+            if not _compatible(l, rr)
+                rr = _leaf(r, tr, env, true)
+            end
+            if l.is_const and rr.is_const
+                l = _lit(r, tl, true, false)
+                rr = _lit(r, tr, true, false)
+            end
+            return E(f"({l.code} / {rr.code})", "Float", _union(_union(l.faults, rr.faults), ["fl", "fdiv"]), l.has_call or rr.has_call, l.is_const and rr.is_const)
+        end
+        if k == "neg"
+            x0 = _expr(r, "Float", env, d - 1, calls, small)
+            x = _fix(r, x0, "Float", false)
+            return E(f"(-({x.code}))", "Float", _union(x.faults, ["fl"]), x.has_call, x0.is_const)
+        end
+        if k == "mix"
+            l = _expr(r, "Int", env, d - 1, calls, true)
+            rr = _expr(r, "Float", env, d - 1, calls, true)
+            if not _compatible(l, rr)
+                rr = _leaf(r, "Float", env, true)
+            end
+            if l.is_const and rr.is_const
+                l = _lit(r, "Int", true, false)
+                rr = _lit(r, "Float", true, false)
+            end
+            op = _pick(r, ["+", "-", "*"])
+            return E(f"({l.code} {op} {rr.code})", "Float", _union(_union(l.faults, rr.faults), ["fl", "ovf"]), l.has_call or rr.has_call, l.is_const and rr.is_const)
+        end
+        if k == "float"
+            x0 = _expr(r, "Int", env, d - 1, calls, true)
+            x = _fix(r, x0, "Int", false)
+            return E(f"Float({x.code})", "Float", x.faults, x.has_call, x0.is_const)
+        end
+        if k == "call" and calls.len > 0
+            return _call(r, "Float", env, calls)
+        end
+        return _leaf(r, ty, env, small)
+    end
+    k = _pick(r, ["cmpi", "cmpf", "cmpm", "not", "and", "or", "eqb", "empty", "call"])
+    if k == "cmpi" or k == "cmpf" or k == "cmpm"
+        tl = "Int"
+        tr = "Int"
+        sm = small
+        if k == "cmpf"
+            tl = "Float"
+            tr = "Float"
+            sm = true
+        else if k == "cmpm"
+            tl = "Int"
+            tr = "Float"
+            sm = true
+        end
+        l = _expr(r, tl, env, d - 1, calls, sm)
+        rr = _expr(r, tr, env, d - 1, calls, sm)
+        if not _compatible(l, rr)
+            rr = _leaf(r, tr, env, sm)
+        end
+        if l.is_const and rr.is_const
+            l = _lit(r, tl, true, false)
+            rr = _lit(r, tr, true, false)
+        end
+        op = _pick(r, ["<", "<=", ">", ">=", "==", "!="])
+        return E(f"({l.code} {op} {rr.code})", "Bool", _union(l.faults, rr.faults), l.has_call or rr.has_call, l.is_const and rr.is_const)
+    end
+    if k == "not"
+        x = _expr(r, "Bool", env, d - 1, calls, small)
+        return E(f"(not {x.code})", "Bool", x.faults, x.has_call, x.is_const)
+    end
+    if k == "and" or k == "or"
+        l = _expr(r, "Bool", env, d - 1, calls, small)
+        rr = _expr(r, "Bool", env, d - 1, calls, small)
+        if l.has_call and rr.has_call
+            rr = _leaf(r, "Bool", env, false)
+        end
+        return E(f"({l.code} {k} {rr.code})", "Bool", _union(l.faults, rr.faults), l.has_call or rr.has_call, l.is_const and rr.is_const)
+    end
+    if k == "eqb"
+        l = _expr(r, "Bool", env, d - 1, calls, small)
+        rr = _expr(r, "Bool", env, d - 1, calls, small)
+        if not _compatible(l, rr)
+            rr = _leaf(r, "Bool", env, small)
+        end
+        if l.is_const and rr.is_const
+            l = _lit(r, "Bool", true, false)
+            rr = _lit(r, "Bool", true, false)
+        end
+        op = _pick(r, ["==", "!="])
+        return E(f"({l.code} {op} {rr.code})", "Bool", _union(l.faults, rr.faults), l.has_call or rr.has_call, l.is_const and rr.is_const)
+    end
+    if k == "empty"
+        ls = [Text]()
+        each p from env
+            if p.ty == "[Int]"
+                ls.add(p.name)
+            end
+        end
+        if ls.len > 0
+            nm = _pick(r, ls)
+            return E(f"{nm}.is_empty", "Bool", [Text](), false, false)
+        end
+        return _leaf(r, "Bool", env, false)
+    end
+    if k == "call" and calls.len > 0
+        return _call(r, "Bool", env, calls)
+    end
+    _leaf(r, "Bool", env, false)
+end
+
+rule _call(r rand.Source, ty Text, env [Param], calls [Sig]) E
+    cands = [Sig]()
+    each c from calls
+        if c.ret == ty
+            cands.add(c)
+        end
+    end
+    if cands.len == 0
+        return _leaf(r, ty, env, false)
+    end
+    sig = cands[_rand_int(r, cands.len)]
+    args = [Text]()
+    each pa from sig.params
+        if pa.ty == "[Int]"
+            ls = [Text]()
+            each p from env
+                if p.ty == "[Int]"
+                    ls.add(p.name)
+                end
+            end
+            if ls.len > 0
+                args.add(_pick(r, ls))
+            else
+                args.add("[1, 2, 3, 4]")
+            end
+        else
+            args.add(_leaf(r, pa.ty, env, true).code)
+        end
+    end
+    alist = args.join(", ")
+    E(f"{sig.name}({alist})", ty, ["ovf", "idiv", "irem", "fl", "fdiv"], true, false)
+end
+
+rule _scalar_params(r rand.Source, k Int) [Param]
+    out = [Param]()
+    each j from 0..k
+        out.add(Param(f"p{j}", _pick(r, ["Int", "Int", "Float", "Bool"])))
+    end
+    out
+end
+
+rule _decl(params [Param]) Text
+    parts = [Text]()
+    each p from params
+        parts.add(f"{p.name} {p.ty}")
+    end
+    parts.join(", ")
+end
+
+rule _fail_args(r rand.Source, params [Param]) Text
+    parts = [Text]()
+    each p from params
+        parts.add(_lit(r, p.ty, true, false).code)
+    end
+    parts.join(", ")
+end
+
+rule _compound_stmt(r rand.Source, locs [Param], env [Param], calls [Sig], ind Text) Text
+    cands = [Param]()
+    each p from locs
+        if p.ty == "Int" or p.ty == "Float"
+            cands.add(p)
+        end
+    end
+    if cands.len == 0
+        return ""
+    end
+    p = cands[_rand_int(r, cands.len)]
+    if p.ty == "Int"
+        op = _pick(r, ["+=", "-=", "*="])
+        rhs = _expr(r, "Int", env, 2, calls, false).code
+        if _rand_prob(r, 30)
+            rhs = _pick(r, ["9223372036854775807", "3037000500", "(-1)", "2"])
+        end
+        return f"{ind}{p.name} {op} {rhs}"
+    end
+    op = _pick(r, ["+=", "-=", "*=", "/="])
+    rhs = _expr(r, "Float", env, 2, calls, false).code
+    if op == "/="
+        rhs = _pick(r, NZF)
+        if _rand_prob(r, 30)
+            rhs = _pick(r, ["0.0", "0.0", "2.5"])
+        end
+    end
+    f"{ind}{p.name} {op} {rhs}"
+end
+
+rule _short_circuit(r rand.Source, env [Param], ints_f [Sig]) Text
+    op = _pick(r, ["and", "or"])
+    left = _leaf(r, "Bool", env, false)
+    ivs = [Text]()
+    each p from env
+        if p.ty == "Int"
+            ivs.add(p.name)
+        end
+    end
+    k = "fault"
+    if ints_f.len > 0
+        k = _pick(r, ["try", "or", "fault"])
+    end
+    if k == "fault" and ivs.len == 0
+        k = "none"
+        if ints_f.len > 0
+            k = "try"
+        end
+    end
+    right = _leaf(r, "Bool", env, false).code
+    if k == "try"
+        fs = ints_f[_rand_int(r, ints_f.len)]
+        fa = _fail_args(r, fs.params)
+        s0 = _pick(r, SMALL)
+        right = f"({fs.name}({fa})? > {s0})"
+    else if k == "or"
+        fs = ints_f[_rand_int(r, ints_f.len)]
+        fa = _fail_args(r, fs.params)
+        s0 = _pick(r, SMALL)
+        s1 = _pick(r, SMALL)
+        right = f"({fs.name}({fa}).or({s0}) > {s1})"
+    else if k == "fault"
+        a0 = _pick(r, ivs)
+        a1 = _pick(r, ivs)
+        right = f"({a0} div {a1} > 0)"
+    end
+    f"{left.code} {op} {right}"
+end
+
+rule _gen_plain(r rand.Source, idx Int, calls [Sig], fcalls [Sig]) RuleOut
+    name = f"r{idx}"
+    np = _rand_range(r, 1, 3)
+    params = [Param]()
+    each k from 0..np
+        params.add(Param(f"p{k}", _pick(r, ["Int", "Int", "Float", "Bool", "[Int]"])))
+    end
+    ret = _pick(r, ["Int", "Int", "Float", "Bool"])
+    env = params[0..params.len]
+    lines = [Text]()
+    ind = "    "
+    if fcalls.len > 0 and _rand_prob(r, 40)
+        fc = fcalls[_rand_int(r, fcalls.len)]
+        args = [Text]()
+        each fp from fc.params
+            if fp.ty == "[Int]"
+                args.add("[1, 2, 3]")
+            else
+                args.add(_lit(r, fp.ty, true, false).code)
+            end
+        end
+        dflt = _lit(r, fc.ret, true, false).code
+        if fc.ret == "Float" and _rand_prob(r, 30)
+            dflt = _pick(r, NZ)
+        end
+        alist = args.join(", ")
+        lines.add(f"{ind}fv = {fc.name}({alist}).or({dflt})")
+        env.add(Param("fv", fc.ret))
+    end
+    nloc = _rand_range(r, 0, 3)
+    locs = [Param]()
+    each k from 0..nloc
+        t = _pick(r, ["Int", "Float", "Bool"])
+        e = _expr(r, t, env, 2, calls, false)
+        lines.add(f"{ind}v{k} = {e.code}")
+        env.add(Param(f"v{k}", t))
+        locs.add(Param(f"v{k}", t))
+    end
+    if locs.len > 0
+        nc = _rand_range(r, 0, 2)
+        each _ from 0..nc
+            ln = _compound_stmt(r, locs, env, calls, ind)
+            if ln != ""
+                lines.add(ln)
+            end
+        end
+    end
+    nblocks = _rand_range(r, 0, 2)
+    each b from 0..nblocks
+        kind = _pick(r, ["if", "while", "each", "ifret"])
+        if kind == "if" or kind == "ifret"
+            c = _expr(r, "Bool", env, 2, calls, false)
+            lines.add(f"{ind}if {c.code}")
+            if kind == "ifret"
+                re = _expr(r, ret, env, 2, calls, false).code
+                lines.add(f"{ind}    return {re}")
+            else if locs.len > 0
+                lp = locs[_rand_int(r, locs.len)]
+                le = _expr(r, lp.ty, env, 2, calls, false).code
+                lines.add(f"{ind}    {lp.name} = {le}")
+            else
+                lines.add(f"{ind}    _ = 0")
+            end
+            if _rand_prob(r, 50) and locs.len > 0
+                lp2 = locs[_rand_int(r, locs.len)]
+                le2 = _expr(r, lp2.ty, env, 2, calls, false).code
+                lines.add(f"{ind}else")
+                lines.add(f"{ind}    {lp2.name} = {le2}")
+            end
+            lines.add(f"{ind}end")
+        else if kind == "while"
+            iv = f"i{b}"
+            lim = _rand_range(r, 1, 20)
+            wc = _expr(r, "Bool", env, 1, [Sig](), false).code
+            lines.add(f"{ind}{iv} = 0")
+            lines.add(f"{ind}while {iv} < {lim} and {wc}")
+            if locs.len > 0
+                lp = locs[_rand_int(r, locs.len)]
+                le = _expr(r, lp.ty, env, 2, calls, false).code
+                lines.add(f"{ind}    {lp.name} = {le}")
+            end
+            lines.add(f"{ind}    {iv} = {iv} + 1")
+            lines.add(f"{ind}end")
+        else
+            iv = f"j{b}"
+            lim = _rand_range(r, 1, 20)
+            lines.add(f"{ind}each {iv} from 0..{lim}")
+            if locs.len > 0
+                lp = locs[_rand_int(r, locs.len)]
+                le = _expr(r, lp.ty, env, 2, calls, false).code
+                lines.add(f"{ind}    {lp.name} = {le}")
+            else
+                lines.add(f"{ind}    _ = 0")
+            end
+            lines.add(f"{ind}end")
+        end
+    end
+    tail = _expr(r, ret, env, 3, calls, false).code
+    lines.add(f"{ind}{tail}")
+    decl = _decl(params)
+    body = lines.join("\n")
+    RuleOut(Sig(name, params, ret, "plain"), f"rule {name}({decl}) {ret}\n{body}\nend\n", [Sig]())
+end
+
+rule _gen_rec(r rand.Source, idx Int) RuleOut
+    name = f"r{idx}"
+    ret = _pick(r, ["Int", "Float"])
+    params = [Param("n", "Int"), Param("acc", ret)]
+    env = params[0..params.len]
+    bound = _rand_range(r, 2, 9)
+    r0 = _expr(r, ret, env, 2, [Sig](), false).code
+    env2 = env[0..env.len]
+    env2.add(Param("k", "Int"))
+    s0 = _expr(r, ret, env2, 2, [Sig](), false).code
+    txt = f"rule {name}(n Int, acc {ret}) {ret}\n    if n <= 0 or n > {bound}\n        return {r0}\n    end\n    k = n - 1\n    s = {s0}\n    {name}(k, s)\nend\n"
+    RuleOut(Sig(name, params, ret, "rec"), txt, [Sig]())
+end
+
+rule _gen_wide(r rand.Source, idx Int) RuleOut
+    name = f"w{idx}"
+    np_w = _rand_range(r, 1, 2)
+    params = _scalar_params(r, np_w)
+    w1 = _expr(r, "Int", params, 2, [Sig](), false).code
+    w2 = _expr(r, "Float", params, 2, [Sig](), false).code
+    tail = _expr(r, "Float", params, 2, [Sig](), false).code
+    decl = _decl(params)
+    txt = f"rule {name}({decl}) Float\n    w = {w1}\n    w = {w2}\n    (w + {tail})\nend\n"
+    RuleOut(Sig(name, params, "Float", "wide"), txt, [Sig]())
+end
+
+rule _gen_branch(r rand.Source, idx Int) RuleOut
+    name = f"b{idx}"
+    np = _rand_range(r, 1, 2)
+    params = [Param]()
+    each k from 0..np
+        params.add(Param(f"p{k}", _pick(r, ["Int", "Bool"])))
+    end
+    c0 = _expr(r, "Bool", params, 2, [Sig](), false).code
+    t1 = _expr(r, "Int", params, 2, [Sig](), false).code
+    env_t = params[0..params.len]
+    env_t.add(Param("t", "Int"))
+    r1 = _expr(r, "Int", env_t, 1, [Sig](), false).code
+    t2 = _expr(r, "Bool", params, 2, [Sig](), false).code
+    decl = _decl(params)
+    txt = f"rule {name}({decl}) Int\n    res = 0\n    if {c0}\n        t = {t1}\n        res = {r1}\n    else\n        t = {t2}\n        if t\n            res = 7\n        end\n    end\n    res\nend\n"
+    RuleOut(Sig(name, params, "Int", "branch"), txt, [Sig]())
+end
+
+rule _gen_fails(r rand.Source, idx Int, calls [Sig]) RuleOut
+    name = f"f{idx}"
+    np_w = _rand_range(r, 1, 2)
+    params = _scalar_params(r, np_w)
+    ret = _pick(r, ["Int", "Int", "Float", "Bool"])
+    c0 = _expr(r, "Bool", params, 1, [Sig](), false).code
+    c_list = [Sig]()
+    if ret == "Int"
+        c_list = calls
+    end
+    p0 = _expr(r, ret, params, 3, c_list, false).code
+    decl = _decl(params)
+    txt = f"rule {name}({decl}) {ret} fails Text\n    if {c0}\n        return Fail(\"bad {idx}\")\n    end\n    Pass({p0})\nend\n"
+    RuleOut(Sig(name, params, ret, "fails"), txt, [Sig]())
+end
+
+rule _gen_flow(r rand.Source, idx Int, fcalls [Sig]) RuleOut
+    name = f"fl{idx}"
+    params = [Param("xs", "[Int]")]
+    np = _rand_range(r, 1, 2)
+    each k from 0..np
+        params.add(Param(f"p{k}", _pick(r, ["Int", "Int", "Float", "Bool"])))
+    end
+    env = params[0..params.len]
+    ind = "    "
+    env_x = env[0..env.len]
+    env_x.add(Param("x", "Int"))
+    env_x.add(Param("acc", "Int"))
+    ax = _expr(r, "Int", env_x, 2, [Sig](), false).code
+    lines = [f"{ind}acc = 0", f"{ind}each x from xs", f"{ind}    acc = {ax}", f"{ind}end"]
+    env.add(Param("acc", "Int"))
+    nf = _rand_range(r, 2, 4)
+    fitems = [Text]()
+    each _ from 0..nf
+        fitems.add(_pick(r, SMALLF))
+    end
+    flist = fitems.join(", ")
+    env_f = env[0..env.len]
+    env_f.add(Param("f", "Float"))
+    env_f.add(Param("ft", "Float"))
+    fe = _expr(r, "Float", env_f, 2, [Sig](), false).code
+    lines.add(f"{ind}fs = [{flist}]")
+    lines.add(f"{ind}ft = 0.0")
+    lines.add(f"{ind}each f from fs")
+    lines.add(f"{ind}    ft = {fe}")
+    lines.add(f"{ind}end")
+    env.add(Param("ft", "Float"))
+    nb = _rand_range(r, 2, 4)
+    bitems = [Text]()
+    each _ from 0..nb
+        bitems.add(_pick(r, ["true", "false"]))
+    end
+    blist = bitems.join(", ")
+    bc = _expr(r, "Bool", env, 1, [Sig](), false).code
+    bnz = _pick(r, NZ)
+    lines.add(f"{ind}bs = [{blist}]")
+    lines.add(f"{ind}bn = 0")
+    lines.add(f"{ind}each b from bs")
+    lines.add(f"{ind}    if b and {bc}")
+    lines.add(f"{ind}        bn = bn + {bnz}")
+    lines.add(f"{ind}    end")
+    lines.add(f"{ind}end")
+    env.add(Param("bn", "Int"))
+    ints = [Sig]()
+    fls = [Sig]()
+    each fc from fcalls
+        if fc.ret == "Int"
+            ints.add(fc)
+        else if fc.ret == "Float"
+            fls.add(fc)
+        end
+    end
+    if ints.len > 0 and _rand_prob(r, 70)
+        fc = ints[_rand_int(r, ints.len)]
+        fa = _fail_args(r, fc.params)
+        d0 = _expr(r, "Int", env, 2, [Sig](), false).code
+        lines.add(f"{ind}q = {fc.name}({fa}).or({d0})")
+        env.add(Param("q", "Int"))
+    end
+    if fls.len > 0 and _rand_prob(r, 50)
+        fc = fls[_rand_int(r, fls.len)]
+        fa = _fail_args(r, fc.params)
+        d0 = _expr(r, "Float", env, 1, [Sig](), false).code
+        lines.add(f"{ind}qf = {fc.name}({fa}).or({d0})")
+        env.add(Param("qf", "Float"))
+    end
+    if ints.len > 0 and _rand_prob(r, 70)
+        fc = ints[_rand_int(r, ints.len)]
+        fa = _fail_args(r, fc.params)
+        env_v = env[0..env.len]
+        env_v.add(Param("v", "Int"))
+        pas = _expr(r, "Int", env_v, 2, [Sig](), false).code
+        fe2 = _expr(r, "Int", env, 1, [Sig](), false).code
+        lines.add(f"{ind}when {fc.name}({fa})")
+        lines.add(f"{ind}    Pass(v) => {pas}")
+        lines.add(f"{ind}    Fail(m) => {fe2} + m.len")
+        lines.add(f"{ind}end")
+    else
+        lines.add(f"{ind}" + _expr(r, "Int", env, 2, [Sig](), false).code)
+    end
+    decl = _decl(params)
+    body = lines.join("\n")
+    RuleOut(Sig(name, params, "Int", "flow"), f"rule {name}({decl}) Int\n{body}\nend\n", [Sig]())
+end
+
+rule _gen_nfails(r rand.Source, idx Int) RuleOut
+    name = f"n{idx}"
+    np_w = _rand_range(r, 1, 2)
+    params = _scalar_params(r, np_w)
+    ind = "    "
+    c0 = _expr(r, "Bool", params, 1, [Sig](), false).code
+    t0 = _expr(r, "Int", params, 2, [Sig](), false).code
+    s0 = _pick(r, SMALL)
+    lines = [f"{ind}if {c0}", f"{ind}    return Fail(\"{name}\")", f"{ind}end", f"{ind}t = {t0}", f"{ind}if t > {s0}", f"{ind}    return Fail(f\"big {{t}}\")", f"{ind}end"]
+    if _rand_prob(r, 50)
+        lines.add(f"{ind}Pass(Nothing)")
+    end
+    decl = _decl(params)
+    body = lines.join("\n")
+    RuleOut(Sig(name, params, "Nothing", "nfails"), f"rule {name}({decl}) fails Text\n{body}\nend\n", [Sig]())
+end
+
+rule _gen_tryr(r rand.Source, idx Int, fcalls [Sig], ncalls [Sig]) RuleOut
+    name = f"t{idx}"
+    np_w = _rand_range(r, 1, 2)
+    params = _scalar_params(r, np_w)
+    env = params[0..params.len]
+    ind = "    "
+    lines = [Text]()
+    k = 0
+    each fi from 0..fcalls.len
+        if k >= 2
+            break
+        end
+        fc = fcalls[fi]
+        fa = _fail_args(r, fc.params)
+        lines.add(f"{ind}a{k} = {fc.name}({fa})?")
+        env.add(Param(f"a{k}", fc.ret))
+        k += 1
+    end
+    if fcalls.len > 0 and _rand_prob(r, 50)
+        fc = fcalls[_rand_int(r, fcalls.len)]
+        fa = _fail_args(r, fc.params)
+        dl = _lit(r, fc.ret, true, false).code
+        lines.add(f"{ind}d{k} = {fc.name}({fa}).or({dl})")
+        env.add(Param(f"d{k}", fc.ret))
+    end
+    if fcalls.len > 0 and _rand_prob(r, 50)
+        fa_s = fcalls[_rand_int(r, fcalls.len)]
+        same = [Sig]()
+        each fc from fcalls
+            if fc.ret == fa_s.ret
+                same.add(fc)
+            end
+        end
+        fb_s = same[_rand_int(r, same.len)]
+        dd = f"{fb_s.name}({_fail_args(r, fb_s.params)}).or({_lit(r, fa_s.ret, true, false).code})"
+        if _rand_prob(r, 50)
+            dd = f"{fb_s.name}({_fail_args(r, fb_s.params)})?"
+        end
+        lines.add(f"{ind}h{k} = {fa_s.name}({_fail_args(r, fa_s.params)}).or({dd})")
+        env.add(Param(f"h{k}", fa_s.ret))
+    end
+    if ncalls.len > 0 and _rand_prob(r, 60)
+        nc = ncalls[_rand_int(r, ncalls.len)]
+        lines.add(f"{ind}{nc.name}({_fail_args(r, nc.params)})?")
+    end
+    if ncalls.len > 0 and _rand_prob(r, 40)
+        nc = ncalls[_rand_int(r, ncalls.len)]
+        lines.add(f"{ind}when {nc.name}({_fail_args(r, nc.params)})")
+        lines.add(f"{ind}    Pass(_) => _ = 0")
+        lines.add(f"{ind}    Fail(m) => _ = m.len")
+        lines.add(f"{ind}end")
+    end
+    if _rand_prob(r, 60)
+        ints_f = [Sig]()
+        each fc from fcalls
+            if fc.ret == "Int"
+                ints_f.add(fc)
+            end
+        end
+        sc = _short_circuit(r, env, ints_f)
+        if sc != ""
+            lines.add(f"{ind}if {sc}")
+            lines.add(f"{ind}    return Fail(\"sc{idx}\")")
+            lines.add(f"{ind}end")
+        end
+    end
+    bc = _expr(r, "Bool", env, 1, [Sig](), false).code
+    pe = _expr(r, "Int", env, 3, [Sig](), false).code
+    lines.add(f"{ind}if {bc}")
+    lines.add(f"{ind}    return Fail(\"t{idx}\")")
+    lines.add(f"{ind}end")
+    lines.add(f"{ind}Pass({pe})")
+    decl = _decl(params)
+    body = lines.join("\n")
+    RuleOut(Sig(name, params, "Int", "tryr"), f"rule {name}({decl}) Int fails Text\n{body}\nend\n", [Sig]())
+end
+
+rule _gen_opt(r rand.Source, idx Int) RuleOut
+    p = f"o{idx}"
+    q = f"oq{idx}"
+    c = f"oc{idx}"
+    th = _pick(r, SMALL)
+    prod = f"rule {p}(xs [Int], k Int) Int?\n    each i from 0..xs.len\n        if xs[i] > k\n            return Hold(i)\n        end\n    end\n    Absent\nend\n"
+    env = [Param("xs", "[Int]"), Param("k", "Int"), Param("i", "Int")]
+    qe = _expr(r, "Int", env, 2, [Sig](), false).code
+    qq = f"rule {q}(xs [Int], k Int) Int?\n    i = {p}(xs, k)?\n    Hold({qe})\nend\n"
+    env2 = [Param("xs", "[Int]"), Param("k", "Int")]
+    d = _expr(r, "Int", env2, 1, [Sig](), false).code
+    env3 = [Param("xs", "[Int]"), Param("k", "Int"), Param("j", "Int"), Param("a", "Int")]
+    ce = _expr(r, "Int", env3, 1, [Sig](), false).code
+    cc = f"rule {c}(xs [Int], k Int) Int\n    a = {p}(xs, k).or({d})\n    when {q}(xs, k + ({th}))\n        Hold(j) => a + {ce}\n        Absent => a\n    end\nend\n"
+    params = [Param("xs", "[Int]"), Param("k", "Int")]
+    RuleOut(Sig(c, params, "Int", "plain"), prod + qq + cc, [Sig(p, params, "Int?", "optp"), Sig(q, params, "Int?", "optq")])
+end
+
+rule _gen_shape(r rand.Source, idx Int) RuleOut
+    name = f"sh{idx}"
+    params = [Param("p0", "Int"), Param("p1", "Float"), Param("p2", "Bool")]
+    c1 = _expr(r, "Bool", params, 1, [Sig](), false).code
+    b1 = _expr(r, "Bool", params, 1, [Sig](), false).code
+    c2 = _expr(r, "Bool", params, 1, [Sig](), false).code
+    i2 = _expr(r, "Int", params, 1, [Sig](), false).code
+    env_n = [Param("p0", "Int"), Param("p1", "Float"), Param("p2", "Bool"), Param("n", "Int")]
+    e_dot = _expr(r, "Float", env_n, 2, [Sig](), false).code
+    env_r = [Param("p0", "Int"), Param("p1", "Float"), Param("p2", "Bool"), Param("rr", "Float")]
+    e_disc = _expr(r, "Float", env_r, 2, [Sig](), false).code
+    env_ab = [Param("p0", "Int"), Param("p1", "Float"), Param("p2", "Bool"), Param("a", "Int"), Param("b", "Int")]
+    e_pair = _expr(r, "Float", env_ab, 2, [Sig](), false).code
+    env_sz = [Param("p0", "Int"), Param("p1", "Float"), Param("p2", "Bool"), Param("size", "Int")]
+    e_tag = _expr(r, "Float", env_sz, 1, [Sig](), false).code
+    lines = [
+        "    s = Dot(p0)",
+        f"    if {c1}",
+        f"        s = Disc(p1, {b1})",
+        f"    else if {c2}",
+        f"        s = Pair(p0, {i2})",
+        "    else if p2",
+        f"        s = Tag(\"t{idx}\", p0)",
+        "    end",
+        "    when s",
+        f"        Dot(n) => {e_dot}",
+        "        Disc(rr, solid) =>",
+        "            if solid",
+        f"                return {e_disc}",
+        "            end",
+        "            rr * 2.0",
+        f"        Pair(a, b) => {e_pair}",
+        f"        Tag(_, size) => {e_tag}",
+        "    end",
+    ]
+    body = lines.join("\n")
+    RuleOut(Sig(name, params, "Float", "shape"), f"rule {name}(p0 Int, p1 Float, p2 Bool) Float\n{body}\nend\n", [Sig]())
+end
+
+rule _gen_list(r rand.Source, idx Int) RuleOut
+    name = f"ls{idx}"
+    suffs = ["a", "b", "c", "d"]
+    rets = ["Int", "Int", "Bool", "Float"]
+    texts = [Text]()
+    extras = [Sig]()
+    hnames = [Text]()
+    each i from 0..4
+        hn = f"h{idx}{suffs[i]}"
+        e = _expr(r, rets[i], [Param("p", "Int")], 2, [Sig](), false).code
+        texts.add(f"rule {hn}(p Int) {rets[i]}\n    {e}\nend\n")
+        hnames.add(hn)
+        extras.add(Sig(hn, [Param("p", "Int")], rets[i], "helper"))
+    end
+    lines = [
+        f"    ys = xs.map({hnames[0]})",
+        f"    zs = ys.sorted({hnames[1]})",
+        f"    ks = zs.keep({hnames[2]})",
+        f"    fs = xs.map({hnames[3]})",
+        "    t = fs.len + ks.len",
+        "    each q from ks",
+        "        t = t + q",
+        "    end",
+        f"    if zs.any({hnames[2]})",
+        "        t += 1",
+        "    end",
+        f"    if zs.all({hnames[2]})",
+        "        t += 2",
+        "    end",
+        "    t + xs.len",
+    ]
+    htxt = texts.join("\n")
+    body = lines.join("\n")
+    RuleOut(Sig(name, [Param("xs", "[Int]")], "Int", "list"), f"{htxt}rule {name}(xs [Int]) Int\n{body}\nend\n", extras)
+end
+
+data ProgOut
+    text Text
+    mod_name Text
+    mod_text Text
+end
+
+rule _args_for(r rand.Source, params [Param]) Text
+    out = [Text]()
+    each p from params
+        if p.ty == "[Int]"
+            n = _rand_range(r, 3, 5)
+            its = [Text]()
+            each _ from 0..n
+                its.add(_pick(r, SMALL))
+            end
+            s = its.join(", ")
+            out.add(f"[{s}]")
+        else
+            sm = _rand_prob(r, 50)
+            out.add(_lit(r, p.ty, sm, false).code)
+        end
+    end
+    out.join(", ")
+end
+
+rule _gen_program(seed Int, fw Int) ProgOut
+    r = _new_rng(seed)
+    entries = [Sig]()
+    texts = [Text]()
+    calls = [Sig]()
+    fcalls = [Sig]()
+    ncalls = [Sig]()
+    nrules = _rand_range(r, 3, 8)
+    mod_name = ""
+    mod_text = ""
+    if _rand_prob(r, 35)
+        mod_name = f"mx{seed}"
+        mcalls = [Sig]()
+        mtexts = [Text]()
+        each k from 0..2
+            ro = _gen_plain(r, k, mcalls, [Sig]())
+            mcalls.add(ro.sig)
+            mtexts.add(ro.text)
+        end
+        mbody = mtexts.join("\n")
+        buse = ""
+        if mbody.contains("bits.")
+            buse = "use bits\n"
+        end
+        mod_text = f"// module for generated program seed {seed} (S9 cross-module calls)\n{buse}{mbody}"
+        each ms from mcalls
+            qn = f"{mod_name}.{ms.name}"
+            qsig = Sig(qn, ms.params, ms.ret, "xmod")
+            calls.add(qsig)
+            entries.add(qsig)
+        end
+    end
+    kinds = ["plain", "plain", "plain", "plain", "plain", "plain", "rec", "wide", "branch", "list", "flow", "opt", "shape"]
+    each _ from 0..fw
+        kinds.add("fails")
+    end
+    nw = fw div 2
+    if nw < 1
+        nw = 1
+    end
+    each _ from 0..nw
+        kinds.add("nfails")
+    end
+    tw = 1
+    if fw > 1
+        tw = fw - 1
+    end
+    each _ from 0..tw
+        kinds.add("tryr")
+    end
+    has_shape = false
+    each i from 0..nrules
+        kind = _pick(r, kinds)
+        if kind == "tryr" and fcalls.len == 0
+            kind = "fails"
+        end
+        if kind == "plain"
+            ro = _gen_plain(r, i, calls, fcalls)
+            calls.add(ro.sig)
+            entries.add(ro.sig)
+            texts.add(ro.text)
+        else if kind == "rec"
+            ro = _gen_rec(r, i)
+            calls.add(ro.sig)
+            entries.add(ro.sig)
+            texts.add(ro.text)
+        else if kind == "wide"
+            ro = _gen_wide(r, i)
+            calls.add(ro.sig)
+            entries.add(ro.sig)
+            texts.add(ro.text)
+        else if kind == "branch"
+            ro = _gen_branch(r, i)
+            calls.add(ro.sig)
+            entries.add(ro.sig)
+            texts.add(ro.text)
+        else if kind == "shape"
+            has_shape = true
+            ro = _gen_shape(r, i)
+            calls.add(ro.sig)
+            entries.add(ro.sig)
+            texts.add(ro.text)
+        else if kind == "flow"
+            ro = _gen_flow(r, i, fcalls)
+            calls.add(ro.sig)
+            entries.add(ro.sig)
+            texts.add(ro.text)
+        else if kind == "opt"
+            ro = _gen_opt(r, i)
+            each ex from ro.extras
+                entries.add(ex)
+            end
+            calls.add(ro.sig)
+            entries.add(ro.sig)
+            texts.add(ro.text)
+        else if kind == "nfails"
+            ro = _gen_nfails(r, i)
+            ncalls.add(ro.sig)
+            entries.add(ro.sig)
+            texts.add(ro.text)
+        else if kind == "fails"
+            ro = _gen_fails(r, i, calls)
+            fcalls.add(ro.sig)
+            entries.add(ro.sig)
+            texts.add(ro.text)
+        else if kind == "tryr"
+            ro = _gen_tryr(r, i, fcalls, ncalls)
+            fcalls.add(ro.sig)
+            entries.add(ro.sig)
+            texts.add(ro.text)
+        else
+            ro = _gen_list(r, i)
+            entries.add(ro.sig)
+            each ex from ro.extras
+                calls.add(ex)
+                entries.add(ex)
+            end
+            texts.add(ro.text)
+        end
+    end
+    main_lines = ["rule main(sys)", "    out = sys.out"]
+    n = 0
+    each ent from entries
+        if ent.kind == "helper"
+            continue
+        end
+        nr = _rand_range(r, 1, 3)
+        each _ from 0..nr
+            a = _args_for(r, ent.params)
+            if ent.kind == "nfails"
+                main_lines.add(f"    when {ent.name}({a})")
+                main_lines.add(f"        Pass(_) => out.print(\"n{n}\")")
+                main_lines.add("        Fail(m) => out.print(m)")
+                main_lines.add("    end")
+                n += 1
+            else if ent.kind == "fails"
+                dflt = "-1"
+                if ent.ret == "Float"
+                    dflt = "-1.0"
+                else if ent.ret == "Bool"
+                    dflt = "false"
+                end
+                main_lines.add(f"    x{n} = {ent.name}({a}).or({dflt})")
+                main_lines.add(f"    out.print(x{n})")
+                n += 1
+            else
+                main_lines.add(f"    x{n} = {ent.name}({a})")
+                main_lines.add(f"    out.print(x{n})")
+                n += 1
+            end
+        end
+    end
+    each ent from entries
+        if ent.kind == "helper" and _rand_prob(r, 50)
+            ni = _rand_range(r, 2, 4)
+            its = [Text]()
+            each _ from 0..ni
+                its.add(_pick(r, SMALL))
+            end
+            items = its.join(", ")
+            if ent.ret == "Bool"
+                main_lines.add(f"    out.print([{items}].keep({ent.name}))")
+            else if ent.ret == "Int" and _rand_prob(r, 50)
+                main_lines.add(f"    out.print([{items}].sorted({ent.name}))")
+            else
+                main_lines.add(f"    out.print([{items}].map({ent.name}))")
+            end
+        end
+    end
+    main_lines.add("end")
+    all_t = texts.join("\n")
+    head = f"// generated by tools/proof/gen_typed.hua, seed {seed}\n\n"
+    if all_t.contains("bits.")
+        head += "use bits\n\n"
+    end
+    if mod_name != ""
+        head += f"use {mod_name}\n\n"
+    end
+    if has_shape
+        head += _shape_decl() + "\n"
+    end
+    mbody2 = main_lines.join("\n")
+    ProgOut(f"{head}{all_t}\n{mbody2}\n", mod_name, mod_text)
+end
+
+rule main(sys) fails Text
+    if sys.args.len < 2
+        return Fail("usage: gen_typed.hua OUTDIR COUNT [SEED0] [--fails-weight W]")
+    end
+    outdir = sys.args[0]
+    count = Int(sys.args[1]).ok_or("bad COUNT")?
+    fw = Int(sys.env("GEN_FAILS_WEIGHT").or("1")).or(1)
+    s0 = 1
+    s0_set = false
+    i = 2
+    while i < sys.args.len
+        a = sys.args[i]
+        if a == "--fails-weight" and i + 1 < sys.args.len
+            fw = Int(sys.args[i + 1]).ok_or("bad --fails-weight")?
+            i += 2
+        else if not s0_set
+            s0 = Int(a).ok_or("bad SEED0")?
+            s0_set = true
+            i += 1
+        else
+            i += 1
+        end
+    end
+    each s from s0..(s0 + count)
+        po = _gen_program(s, fw)
+        sys.files.write(path.join(outdir, f"p{s}.hua"), po.text).or_err("write failed")?
+        if po.mod_name != ""
+            sys.files.write(path.join(outdir, f"{po.mod_name}.hua"), po.mod_text).or_err("write mod failed")?
+        end
+    end
+    Pass(Nothing)
+end

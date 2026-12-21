@@ -20,6 +20,10 @@ PERM_PYTHON = [
     "examples/benchmarks/speed/w2_text.py",
     "examples/benchmarks/speed/w3_files.py",
     "examples/benchmarks/speed/w4_maps_lists.py",
+    "compiler/runtime/fonts/make_font_data.py",   // external fonttools/pyftsubset asset builder
+    "plugins/unicode/tools/gen_corpus.py",       // independent unicodedata test oracle
+    "plugins/unicode/tools/gen_examples.py",     // independent unicodedata test oracle
+    "plugins/zones/tools/gen_tests.py",          // independent zoneinfo test oracle
 ]
 
 PERM_PYTHON_SCRIPTS = [
@@ -35,8 +39,6 @@ PERM_PYTHON_SCRIPTS = [
     "compiler/tests/toolchain_select/run.sh",
     "score_models.ps1",
     "tools/bench_typed.sh",
-    "tools/proof/fuzz_typed.sh",
-    "tools/proof/nine_build.sh",
     "tools/run_manifest.ps1",
     "tools/run_manifest.sh",
     "tools/test_hua_sh.sh",
@@ -46,13 +48,8 @@ PERM_PYTHON_SCRIPTS = [
 ]
 
 DEBT_FILES = [
-    "compiler/runtime/fonts/make_font_data.py",
-    "plugins/unicode/tools/gen_corpus.py",
     "plugins/unicode/tools/gen_data.py",
-    "plugins/unicode/tools/gen_examples.py",
-    "plugins/zones/tools/gen_tests.py",
     "plugins/zones/tools/gen_zones.py",
-    "tools/proof/gen_typed.py",
 ]
 
 EXACT_ALLOWED = [
@@ -109,7 +106,7 @@ end
 >> _classify("compiler/src/main.hua") == "ok"
 >> _classify("hua.ps1") == "ok"
 >> _classify("compiler/tests/http_real/server.py") == "ok"
->> _classify("tools/proof/gen_typed.py") == "debt"
+>> _classify("plugins/unicode/tools/gen_data.py") == "debt"
 >> _classify("compiler/tests/new_rogue.py") == "fail"
 >> _classify("examples/random.sh") == "fail"
 rule _classify(f Text) Text
