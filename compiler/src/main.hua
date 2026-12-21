@@ -3420,7 +3420,7 @@ rule main(sys) fails Text
             end
             return Fail(_error_count(st.bundle.errors.unique.len))
         end
-        if mode == "test"
+        if mode == "test" or mode == "check"
             st.bundle.modules = _drop_listed_tests(sys.files, st.bundle.modules, base_dir, sys.env("HUA_TEST_LISTED"), is_windows)
         end
         t_check = sys.clock.mono_ms()
@@ -3453,6 +3453,13 @@ rule main(sys) fails Text
     end
     if sys.env("HUA_WARN_COUNT").or("") == "1"
         sys.write(f"{out_path}.warnings", f"{n_warn}\n").or_err(f"cannot write {out_path}.warnings")?
+    end
+    if mode == "check"
+        if timing
+            sys.write(f"{out_path}.timings", f"parse {ms_parse} check {ms_check} codegen 0\n").or_err(f"cannot write {out_path}.timings")?
+        end
+        sys.print(f"checked {in_path} ({bundle.modules.len} module(s))")
+        return Pass(Nothing)
     end
 
     t_gen = sys.clock.mono_ms()
@@ -3663,7 +3670,7 @@ end
 
 // The compile modes hua.sh passes as the first argument (`build`, `test`, `fuzz`, `fuzz:<rule>`, `fuzzdiff:..`).
 rule _is_mode(a Text) Bool
-    a in ["build", "test", "fuzz"] or a.starts_with("fuzz:") or a.starts_with("fuzzdiff:")
+    a in ["build", "test", "check", "fuzz"] or a.starts_with("fuzz:") or a.starts_with("fuzzdiff:")
 end
 
 >> _is_mode("fuzz:dbl") == true

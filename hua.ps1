@@ -251,7 +251,7 @@ if ($EntryHua -ne "") {
     $Stem = "batch"
 }
 if (($Command -eq "patch" -and $PatchVerbose) -or ($Command -eq "test" -and $Verbose)) { $env:HUA_TEST_VERBOSE = "1" } elseif ($Command -eq "patch") { Remove-Item Env:HUA_TEST_VERBOSE -ErrorAction SilentlyContinue }   # patch: PASS lines only with --verbose
-$Mode = if ($Command -eq "test" -and $Fuzz) { "fuzz" } elseif ($Command -eq "test" -or $Command -eq "check") { "test" } else { "build" }
+$Mode = if ($Command -eq "test" -and $Fuzz) { "fuzz" } elseif ($Command -eq "check") { "check" } elseif ($Command -eq "test") { "test" } else { "build" }
 $Work = Join-Path ([System.IO.Path]::GetTempPath()) ("hua." + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
 $code = 1

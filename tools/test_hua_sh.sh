@@ -96,4 +96,5 @@ chk "lint message" "$(grep -c 'unknown command `lint`' "$T/ff.err")" 1
 chk "hua.ps1 has no route to the Python front end" "$(grep -c -i 'astra\|python' "$ROOT/hua.ps1")" 0
 chk "FM.md does not name the Python front end" "$(grep -c 'Python front end\|\./hua ' "$ROOT/docs/FM.md")" 0
 chk "hua help does not name the Python front end" "$("$H" help 2>&1 | grep -c 'Python front end')" 0
+chk "check --timings skips codegen" "$("$H" check "$T/ff.hua" --timings 2>&1 | grep -c 'codegen 0 ms')" 1
 rm -rf "$T"; [ $fail -eq 0 ] && echo "test_hua_sh: ok"; exit $fail

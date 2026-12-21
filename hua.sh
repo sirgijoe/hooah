@@ -229,7 +229,7 @@ hua_timings() {   # F1: prints the phase line; $1 = extra phases (`cc N run N`) 
   _tl=$(cat "$WORK/$STEM.gen.c.timings" 2>/dev/null) || _tl="parse ? check ? codegen ?"
   echo "timings: $_tl${1:+ $1} ms"
 }
-MODE=build; { [ "$CMD" = "test" ] || [ "$CMD" = "check" ]; } && MODE=test
+MODE=build; [ "$CMD" = "test" ] && MODE=test; [ "$CMD" = "check" ] && MODE=check
 if [ "$CMD" = "test" ] && [ "$PRE_FUZZ" -eq 1 ]; then MODE=fuzz; fi
 if [ "$CMD" = "test" ] && [ "$_fz" -eq 1 ]; then MODE=fuzz; fi
 # test and run write split C (one unit per module, compiled once per text and cached, see hua_units); HUA_SPLIT=0 writes one file

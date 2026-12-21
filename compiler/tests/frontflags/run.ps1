@@ -16,6 +16,7 @@ function Run([string]$argline) {
     & cmd /c "`"$Hua`" $argline >`"$of`" 2>`"$ef`""
     $script:rc = $LASTEXITCODE
     Pop-Location
+    $script:o = (@(Get-Content -LiteralPath $of | ForEach-Object { "$_" }) -join " | ")
     $script:e = (@(Get-Content -LiteralPath $ef | ForEach-Object { "$_" }) -join " | ")
 }
 function Rejects([string]$argline, [string]$want) {
@@ -30,6 +31,8 @@ try {
     Rejects "lint ff.hua" "unknown command ``lint``"
     Run "test ff.hua"
     if ($rc -ne 0) { Bad "plain test should still pass (rc $rc): $e" }
+    Run "check ff.hua --timings"
+    if ($rc -ne 0 -or $o -notmatch 'codegen 0 ms') { Bad "check --timings should report codegen 0 ms (rc $rc): $o" }
     $ps1 = [System.IO.File]::ReadAllText((Join-Path $Root "hua.ps1"))
     if ($ps1 -match '(?i)astra|python') { Bad "hua.ps1 still routes to the Python front end" }
     $fm = [System.IO.File]::ReadAllText((Join-Path $Root "docs\FM.md"))
