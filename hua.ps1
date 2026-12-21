@@ -279,10 +279,11 @@ try {
         $StageInfo = (& $HuaExe @pArgs | Out-String).Trim()
         if ($LASTEXITCODE -ne 0) { if ($StageInfo) { Write-Host $StageInfo }; $code = $LASTEXITCODE; break }
     } else {
+        $SplitArgs = if (($Command -eq "run" -or $Command -eq "test") -and $Mode -ne "fuzz" -and $env:HUA_SPLIT -ne "0") { @("--split") } else { @() }
         if ($Command -eq "run" -or $Command -eq "test" -or $Command -eq "check") {   # the "compiled ..." line is build chatter: gone unless -v, then on stderr
-            if ($Verbose -and $Command -ne "check") { & $HuaExe $Mode $EntryAbs $GenC | ForEach-Object { [Console]::Error.WriteLine($_) } } else { if ($Command -eq "check") { $env:HUA_WARN_COUNT = "1"; if ($CheckStrict) { $env:HUA_WARN_ALL = "1" } }; & $HuaExe $Mode $EntryAbs $GenC | Out-Null; Remove-Item Env:HUA_WARN_COUNT -ErrorAction SilentlyContinue; Remove-Item Env:HUA_WARN_ALL -ErrorAction SilentlyContinue }   # group 26: --strict prints every warning (UNTESTED-WIN)
+            if ($Verbose -and $Command -ne "check") { & $HuaExe $Mode $EntryAbs $GenC @SplitArgs | ForEach-Object { [Console]::Error.WriteLine($_) } } else { if ($Command -eq "check") { $env:HUA_WARN_COUNT = "1"; if ($CheckStrict) { $env:HUA_WARN_ALL = "1" } }; & $HuaExe $Mode $EntryAbs $GenC @SplitArgs | Out-Null; Remove-Item Env:HUA_WARN_COUNT -ErrorAction SilentlyContinue; Remove-Item Env:HUA_WARN_ALL -ErrorAction SilentlyContinue }   # group 26: --strict prints every warning (UNTESTED-WIN)
         } else {
-            & $HuaExe $Mode $EntryAbs $GenC
+            & $HuaExe $Mode $EntryAbs $GenC @SplitArgs
         }
         if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
     }
@@ -378,8 +379,32 @@ try {
         }
         if ($PlanFail) { break }
         $PlanLibArgs = @($PlanLibs | ForEach-Object { "-l$_" })
-        & $CcPath @CcPre @GnuFlags $GenC $ObjForLink @PlanObjs @GnuLibs @PlanLibArgs -o $Built
-        if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
+        if (Test-Path -LiteralPath "$GenC.units") {
+            $UBase = if ($env:HUA_UNIT_CACHE) { $env:HUA_UNIT_CACHE } else { Join-Path $RepoRoot "build\unit" }
+            $UDir = Join-Path $UBase $Key
+            New-Item -ItemType Directory -Force -Path $UDir | Out-Null
+            $UnitObjs = @()
+            $AllUnits = @($GenC) + @([System.IO.File]::ReadAllLines("$GenC.units") | Where-Object { $_ })
+            $ui = 0
+            foreach ($uf in $AllUnits) {
+                $uh = ([BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($uf)))).Replace("-", "").ToLowerInvariant()
+                $uo = Join-Path $UDir "$uh.o"
+                $UnitObjs += $uo
+                if (-not (Test-Path -LiteralPath $uo)) {
+                    $utmp = Join-Path $Work "u_$ui.o"
+                    & $CcPath @CcPre @GnuFlags -c $uf -o $utmp
+                    if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; $PlanFail = 1; break }
+                    try { Move-Item -LiteralPath $utmp -Destination $uo -Force -ErrorAction Stop } catch { }
+                }
+                $ui++
+            }
+            if ($PlanFail) { break }
+            & $CcPath @CcPre @GnuFlags @UnitObjs $ObjForLink @PlanObjs @GnuLibs @PlanLibArgs -o $Built
+            if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
+        } else {
+            & $CcPath @CcPre @GnuFlags $GenC $ObjForLink @PlanObjs @GnuLibs @PlanLibArgs -o $Built
+            if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
+        }
     }
     else {
         # MSVC environment: an already-open developer shell, else cached vcvars64 env in build\msvc_env.txt, else vswhere/vcvars64.bat
@@ -459,8 +484,39 @@ try {
         foreach ($l in $PlanLibs) { $PlanObjArgs += " $l.lib" }
         New-Item -ItemType Directory -Force -Path $PlanTmp | Out-Null
         $Rsp = Join-Path $PlanTmp "link.rsp"
-        [System.IO.File]::WriteAllText($Rsp, "`"$GenC`" `"$ObjForLink`"$PlanObjArgs`r`n", (New-Object System.Text.UTF8Encoding($false)))
-        $LinkArgs = @($MsvcBase + @("/I$RtDir", "@$Rsp", "/Fe:$Built", "/Fo:$Work\", "/link", "/STACK:268435456"))
+        if (Test-Path -LiteralPath "$GenC.units") {
+            $UBase = if ($env:HUA_UNIT_CACHE) { $env:HUA_UNIT_CACHE } else { Join-Path $RepoRoot "build\unit" }
+            $UDir = Join-Path $UBase $Key
+            New-Item -ItemType Directory -Force -Path $UDir | Out-Null
+            $UnitObjs = @()
+            $AllUnits = @($GenC) + @([System.IO.File]::ReadAllLines("$GenC.units") | Where-Object { $_ })
+            $ui = 0
+            foreach ($uf in $AllUnits) {
+                $uh = ([BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($uf)))).Replace("-", "").ToLowerInvariant()
+                $uo = Join-Path $UDir "$uh.obj"
+                $UnitObjs += $uo
+                if (-not (Test-Path -LiteralPath $uo)) {
+                    $utmp = Join-Path $Work "u_$ui.obj"
+                    if ($QuietCl) {
+                        $clOut = & $ClExe @MsvcBase /c "/I$RtDir" $uf "/Fo:$utmp"
+                        if ($LASTEXITCODE -ne 0) { $clOut | ForEach-Object { [Console]::Error.WriteLine($_) }; $code = $LASTEXITCODE; $PlanFail = 1; break }
+                        if ($Verbose) { $clOut | ForEach-Object { [Console]::Error.WriteLine($_) } }
+                    } else {
+                        & $ClExe @MsvcBase /c "/I$RtDir" $uf "/Fo:$utmp"
+                        if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; $PlanFail = 1; break }
+                    }
+                    try { Move-Item -LiteralPath $utmp -Destination $uo -Force -ErrorAction Stop } catch { }
+                }
+                $ui++
+            }
+            if ($PlanFail) { break }
+            $UnitArgs = ""; foreach ($uo in $UnitObjs) { $UnitArgs += " `"$uo`"" }
+            [System.IO.File]::WriteAllText($Rsp, "$UnitArgs `"$ObjForLink`"$PlanObjArgs`r`n", (New-Object System.Text.UTF8Encoding($false)))
+            $LinkArgs = @($MsvcBase + @("@$Rsp", "/Fe:$Built", "/link", "/STACK:268435456"))
+        } else {
+            [System.IO.File]::WriteAllText($Rsp, "`"$GenC`" `"$ObjForLink`"$PlanObjArgs`r`n", (New-Object System.Text.UTF8Encoding($false)))
+            $LinkArgs = @($MsvcBase + @("/I$RtDir", "@$Rsp", "/Fe:$Built", "/Fo:$Work\", "/link", "/STACK:268435456"))
+        }
         if ($IsGuiBuild) { $LinkArgs += @("/SUBSYSTEM:WINDOWS", "/ENTRY:mainCRTStartup") }
         if ($QuietCl) {
             $clOut = & $ClExe @LinkArgs
