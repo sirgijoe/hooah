@@ -32,5 +32,19 @@ jobs:
       - name: MCP parity and refusals
         run: sh ./compiler/tests/mcp_parity/run.sh
 
+      - name: Install Linux X11 test dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb libx11-dev
+
+      - name: Real-window UI tests (Linux Xvfb)
+        if: runner.os == 'Linux'
+        run: |
+          out=$(sh ./compiler/tests/ui_real/run.sh)
+          printf '%s\n' "$out"
+          if printf '%s\n' "$out" | grep -q '^SKIP '; then
+            echo "ui_real skipped in CI; treating skip as failure" >&2
+            exit 1
+          fi
+
       - name: Run the compiler tests (fixtures and expected outcomes come from compiler/tests/MANIFEST.txt)
         run: sh ./tools/run_manifest.sh -j 2
