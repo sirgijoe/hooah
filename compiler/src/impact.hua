@@ -345,12 +345,25 @@ rule _expand_deep(toks [lexer.Token], level Int) [lexer.Token]
     res
 end
 
-rule _load(rel Text, shown Text, src Text) PFile?
-    prog = parser.parse(src)
-    if prog.errors.len > 0
-        return Absent
+data LoadRes
+    pf PFile?
+    cache parser.AstCache?
+end
+
+rule _load(rel Text, shown Text, src Text, acache parser.AstCache?, ckey Text) LoadRes
+    prog = ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text](), [Int](), [Text]())
+    next_c = acache
+    when acache
+        Absent => prog = parser.parse(src)
+        Hold(ac) =>
+            pr = parser.parse_cached_res(ac, ckey, src, false)
+            prog = pr.prog
+            next_c = Hold(pr.cache)
     end
-    Hold(PFile(rel, shown, _is_test_path(rel), prog, _expand(lexer.lex(src).tokens), src.lines, {Text: Int}()))
+    if prog.errors.len > 0
+        return LoadRes(Absent, next_c)
+    end
+    LoadRes(Hold(PFile(rel, shown, _is_test_path(rel), prog, _expand(lexer.lex(src).tokens), src.lines, {Text: Int}())), next_c)
 end
 
 rule _is_abs(p Text) Bool
@@ -558,7 +571,16 @@ end
 
 // Reads the project around `entry_path`. `focus_path` is the file `hua context` asks about ("" when none): it is part of the project even when it
 // lies outside the entry's folder.
+data ProjectRes
+    proj Project
+    cache parser.AstCache?
+end
+
 rule load_project(files fs.Files, entry_path Text, focus_path Text, cwd Text) Project fails Text
+    Pass(load_project_res(files, entry_path, focus_path, cwd, Absent)?.proj)
+end
+
+rule load_project_res(files fs.Files, entry_path Text, focus_path Text, cwd Text, acache parser.AstCache?) ProjectRes fails Text
     mr = find_root(files, entry_path)
     if mr.err != ""
         return Fail(mr.err)
@@ -566,24 +588,38 @@ rule load_project(files fs.Files, entry_path Text, focus_path Text, cwd Text) Pr
     root = mr.dir
     entry_rel = mr.entry_rel
     base = files.read_only(root)
-    entry_src = base.read(entry_rel).or_err(f"cannot read {entry_path}")?
-    entry_prog = parser.parse(entry_src)
+    entry_ckey = path.join(root, entry_rel)
+    entry_src = parser.read_cached_by_key(base, entry_rel, acache, entry_ckey).or_err(f"cannot read {entry_path}")?
+    cur_cache = acache
+    entry_prog = ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text](), [Int](), [Text]())
+    when cur_cache
+        Absent => entry_prog = parser.parse(entry_src)
+        Hold(ac) =>
+            pr0 = parser.parse_cached_res(ac, entry_ckey, entry_src, false)
+            entry_prog = pr0.prog
+            cur_cache = Hold(pr0.cache)
+    end
     if entry_prog.errors.len > 0
         return Fail(entry_prog.errors[0])
     end
     w = _walk(base, entry_rel, entry_src.len)
     pfs = [PFile]()
-    when _load(entry_rel, "entry", entry_src)
+    lr0 = _load(entry_rel, "entry", entry_src, cur_cache, entry_ckey)
+    cur_cache = lr0.cache
+    when lr0.pf
         Hold(pf) => pfs.add(pf)
         Absent => _ = 0
     end
     skipped = [Text]()
     unreadable = w.unreadable
     each rel from w.paths
-        when base.read(rel)
+        ckey = path.join(root, rel)
+        when parser.read_cached_by_key(base, rel, cur_cache, ckey)
             Fail(_) => unreadable.add(rel)
             Pass(src) =>
-                when _load(rel, _no_ext(rel), src)
+                lr2 = _load(rel, _no_ext(rel), src, cur_cache, ckey)
+                cur_cache = lr2.cache
+                when lr2.pf
                     Hold(pf2) => pfs.add(pf2)
                     Absent => skipped.add(rel)
                 end
@@ -612,14 +648,18 @@ rule load_project(files fs.Files, entry_path Text, focus_path Text, cwd Text) Pr
         if found < 0
             fsrc = ""
             fshown = path.stem(focus_path)
+            fckey = focus_path
             if frel != ""
-                fsrc = base.read(frel).or_err(f"cannot read {focus_path}")?
+                fckey = path.join(root, frel)
+                fsrc = parser.read_cached_by_key(base, frel, acache, fckey).or_err(f"cannot read {focus_path}")?
                 fshown = _no_ext(frel)
             else
-                fsrc = files.read(focus_path).or_err(f"cannot read {focus_path}")?
+                fsrc = parser.read_files_cached(files, acache, focus_path).or_err(f"cannot read {focus_path}")?
                 frel = f"../{path.name(focus_path)}"
             end
-            when _load(frel, fshown, fsrc)
+            lr3 = _load(frel, fshown, fsrc, cur_cache, fckey)
+            cur_cache = lr3.cache
+            when lr3.pf
                 Hold(pf3) =>
                     pfs.add(pf3)
                     found = pfs.len - 1
@@ -675,7 +715,7 @@ rule load_project(files fs.Files, entry_path Text, focus_path Text, cwd Text) Pr
     if w.cut_bytes
         notes.add(f"(project cut at {MAX_BYTES_MB} MB)")
     end
-    Pass(Project(pfs, notes, focus, _incomplete(w, unreadable, skipped)))
+    Pass(ProjectRes(Project(pfs, notes, focus, _incomplete(w, unreadable, skipped)), cur_cache))
 end
 
 // True when the walk stopped at a cap (MAX_FILES, MAX_BYTES or MAX_FOLDERS), so files past it were never read; a file that does not parse or is

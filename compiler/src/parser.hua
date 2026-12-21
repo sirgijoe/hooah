@@ -1,6 +1,131 @@
 use lexer
 use ast
 
+data CachedParse
+    sha256 Text
+    src Text
+    prog ast.ProgramAst
+    bytes Int
+end
+
+data AstCache
+    entries {Text: CachedParse}
+    snaps {Text: [Text]}
+    stats [Int]
+    max_bytes Int
+end
+
+rule new_ast_cache(max_bytes Int) AstCache
+    AstCache({Text: CachedParse}(), {Text: [Text]}(), [0, 0, 0], max_bytes)
+end
+
+rule set_snaps(cache AstCache, snaps {Text: [Text]}) AstCache
+    ks = cache.snaps.keys
+    each k from ks
+        cache.snaps.remove(k)
+    end
+    each k from snaps.keys
+        cache.snaps[k] = snaps[k]
+    end
+    cache
+end
+
+rule read_cached_by_key(files fs.Read, file_path Text, cache_opt AstCache?, ckey Text) Text fails fs.Error
+    when cache_opt
+        Hold(cache) =>
+            key = ckey.replace("\\", "/")
+            when cache.snaps.get(key)
+                Hold(pair) =>
+                    if pair.len >= 1
+                        return Pass(pair[0])
+                    end
+                Absent => _ = 0
+            end
+        Absent => _ = 0
+    end
+    files.read(file_path)
+end
+
+rule read_cached(files fs.Read, cache_opt AstCache?, p Text) Text fails fs.Error
+    when cache_opt
+        Hold(cache) =>
+            key = p.replace("\\", "/")
+            when cache.snaps.get(key)
+                Hold(pair) =>
+                    if pair.len >= 1
+                        return Pass(pair[0])
+                    end
+                Absent => _ = 0
+            end
+        Absent => _ = 0
+    end
+    files.read(p)
+end
+
+rule read_files_cached(files fs.Files, cache_opt AstCache?, p Text) Text fails fs.Error
+    when cache_opt
+        Hold(cache) =>
+            key = p.replace("\\", "/")
+            when cache.snaps.get(key)
+                Hold(pair) =>
+                    if pair.len >= 1
+                        return Pass(pair[0])
+                    end
+                Absent => _ = 0
+            end
+        Absent => _ = 0
+    end
+    files.read(p)
+end
+
+data ParseRes
+    prog ast.ProgramAst
+    cache AstCache
+end
+
+rule parse_cached_res(cache AstCache, p Text, src Text, clone_it Bool) ParseRes
+    key = p.replace("\\", "/")
+    h = hash.sha256(src)
+    c = cache
+    when c.entries.get(key)
+        Hold(ent) =>
+            if ent.sha256 == h
+                c.stats[1] += 1
+                if clone_it
+                    return ParseRes(ast.clone_program(ent.prog), c)
+                end
+                return ParseRes(ent.prog, c)
+            end
+        Absent => _ = 0
+    end
+    c.stats[2] += 1
+    prog = parse(src)
+    when c.entries.get(key)
+        Hold(old_ent) => c.stats[0] -= old_ent.bytes
+        Absent => _ = 0
+    end
+    if c.stats[0] + src.len > c.max_bytes
+        eks = c.entries.keys
+        each ek from eks
+            c.entries.remove(ek)
+        end
+        c.stats[0] = 0
+    end
+    c.entries[key] = CachedParse(h, src, prog, src.len)
+    c.stats[0] += src.len
+    if clone_it
+        return ParseRes(ast.clone_program(prog), c)
+    end
+    ParseRes(prog, c)
+end
+
+rule parse_cached(cache_opt AstCache?, p Text, src Text, clone_it Bool) ast.ProgramAst
+    when cache_opt
+        Absent => return parse(src)
+        Hold(cache) => return parse_cached_res(cache, p, src, clone_it).prog
+    end
+end
+
 data ExprParse
     p Parser
     id Int

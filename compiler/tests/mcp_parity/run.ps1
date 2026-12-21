@@ -183,6 +183,34 @@ end
     Remove-Item -Force -LiteralPath $cBad
     $c11 = Send-Mcp '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"hua_outline","arguments":{"file":"app.hua"}}}'
     if ($c11.result.isError -or $c11.result.content[0].text -notmatch "cmp2") { Fail-Suite "server failed to recover after error/fallback" }
+    # Mutation-safety: repeated check -> outline -> check on a file with 1 warning must stay 1 warning
+    $cWarn = Join-Path $C "warn_mod.hua"
+    [System.IO.File]::WriteAllText($cWarn, "rule wfn() Int`n    unused_x = 1`n    42`nend`n", (New-Object System.Text.UTF8Encoding($false)))
+    $w1 = Send-Mcp '{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"hua_check","arguments":{"file":"warn_mod.hua"}}}'
+    $w2 = Send-Mcp '{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"hua_outline","arguments":{"file":"warn_mod.hua"}}}'
+    $w3 = Send-Mcp '{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"hua_check","arguments":{"file":"warn_mod.hua"}}}'
+    if ($w1.result.content[0].text -notmatch "with 1 warning" -or $w2.result.content[0].text -notmatch "wfn" -or $w3.result.content[0].text -notmatch "with 1 warning") {
+        Fail-Suite "AstCache mutation check failed: [$($w1.result.content[0].text)] / [$($w3.result.content[0].text)]"
+    }
+    # Edit-loop: edit imported mod_u.hua and re-run outline --project on app.hua
+    [System.IO.File]::WriteAllText($cMod, "rule u1() Int`n    1`nend`n`nrule u3() Int`n    3`nend`n", (New-Object System.Text.UTF8Encoding($false)))
+    $o1 = Send-Mcp '{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"hua_outline","arguments":{"file":"app.hua","project":true}}}'
+    if ($o1.result.isError -or $o1.result.content[0].text -notmatch "u3") { Fail-Suite "stale AstCache on outline --project after imported module edit" }
+    # Widened read-only consistency: outline, deps, slice, impact, context --project in mixed order twice + check
+    $ro1a = (Send-Mcp '{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"hua_outline","arguments":{"file":"app.hua"}}}').result.content[0].text
+    $ro1b = (Send-Mcp '{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"hua_deps","arguments":{"file":"app.hua"}}}').result.content[0].text
+    $ro1c = (Send-Mcp '{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"hua_slice","arguments":{"file":"app.hua","rules":["cmp2"]}}}').result.content[0].text
+    $ro1d = (Send-Mcp '{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"hua_impact","arguments":{"entry":"app.hua","name":"u1"}}}').result.content[0].text
+    $ro1e = (Send-Mcp '{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"hua_context","arguments":{"file":"app.hua","project":true}}}').result.content[0].text
+    $roChk = Send-Mcp '{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"hua_check","arguments":{"file":"app.hua"}}}'
+    $ro2e = (Send-Mcp '{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"hua_context","arguments":{"file":"app.hua","project":true}}}').result.content[0].text
+    $ro2d = (Send-Mcp '{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"hua_impact","arguments":{"entry":"app.hua","name":"u1"}}}').result.content[0].text
+    $ro2c = (Send-Mcp '{"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"hua_slice","arguments":{"file":"app.hua","rules":["cmp2"]}}}').result.content[0].text
+    $ro2b = (Send-Mcp '{"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"hua_deps","arguments":{"file":"app.hua"}}}').result.content[0].text
+    $ro2a = (Send-Mcp '{"jsonrpc":"2.0","id":26,"method":"tools/call","params":{"name":"hua_outline","arguments":{"file":"app.hua"}}}').result.content[0].text
+    if ($roChk.result.isError -or $ro1a -ne $ro2a -or $ro1b -ne $ro2b -or $ro1c -ne $ro2c -or $ro1d -ne $ro2d -or $ro1e -ne $ro2e) {
+        Fail-Suite "read-only AstCache consistency mismatch across mixed tool order"
+    }
     $proc.StandardInput.Close()
     $proc.WaitForExit(5000) | Out-Null
     # Fresh server restart recovers cleanly with empty cache

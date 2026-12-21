@@ -646,3 +646,14 @@ Test: `compiler/tests/limits21/run.sh` (`D3`: incomplete project whose target ex
 - **Why:** `hua.ps1` and `hua.sh` previously passed `mode = "test"` for `hua check`, causing `main.hua` to run `_add_snippets`, `codegen.emit_bundle_c`, `sys.write(out_path, c_src)`, and `_write_native` before discarding the `.c` file (`1,128 ms` of wasted codegen on `compiler/src/main.hua`).
 - **Changed:** Added `"check"` mode in `compiler/src/main.hua`, `hua.ps1`, and `hua.sh`. In `"check"` mode, `main.hua` stops after typechecking and writing `.warnings`/`.timings` (`codegen 0`).
 - **Timing (`.\hua.cmd check --timings compiler\src\main.hua`, Windows, 3 runs):** `4,613 / 4,539 / 4,585 ms` (mean `4,579 ms`, `codegen 0 ms` on all 3 runs) vs `5,588 ms` before (`codegen 1,128 ms`; ~`18%` faster).
+
+## `hua mcp` in-process read/check dispatch (Commit A) and size-bounded `AstCache` (Commit B) (Dec 21 2026; seed sha256 `d5439b40e95c83e090682e8071c643b1bc61c131dfd95208a897a71031033097`)
+- **Commit A (`4fb5b53`, in-process dispatch, no parse cache):** Dispatched `hua_outline`, `hua_context`, `hua_impact`, `hua_fm`, `hua_deps`, `hua_slice`, `hua_search`, and `hua_check` (non-`--timings`) in-process via `io.fake_out()` with automatic subprocess fallback on errors/non-zero exit.
+  - Baseline (`hua_outline --project` + `hua_check` on `compiler/src/main.hua` in one `hua mcp --root .` session, Windows, 3 runs): `11,245 / 11,390 / 11,581 ms` (mean `11,405 ms`).
+  - 2,000-mutant fuzz test (6,000 calls across `hua_outline`, `hua_deps`, `hua_check` in one `hua mcp` session, WSL): `0` faults, `6,000` replies.
+- **Commit B (32 MB byte-bounded `AstCache`, `ParseRes` persistence, read-only zero-copy):** Caches parsed `ProgramAst` per module keyed by SHA-256 (`ast.clone_program` isolates `checker` mutations only on `hua_check` / `hua_context`; read-only tools `outline`, `deps`, `slice`, `impact`, `context --project` reuse cached ASTs with zero copy).
+  - Single-session edit-small-module benchmark (`compiler/src` copy in `%TEMP%`, `--root <dir>`, 3 runs):
+    - Cold `hua_outline --project main.hua`: `3,486 / 3,564 / 3,615 ms` (mean `3,555 ms`)
+    - After editing `lexer.hua`, `hua_outline --project main.hua`: `58 / 58 / 61 ms` (mean `59 ms`, ~`60x` faster)
+    - After editing `lexer.hua`, `hua_check main.hua`: `880 / 864 / 906 ms` (mean `883 ms`, ~`5.2x` faster than CLI `4,579 ms`)
+    - Conditions: measured on `compiler/src` (9 modules, ~15,000 lines) with a small module (`lexer.hua`) edited; `--root .` over the full 1,700-file repo still pays ~1.0 s of tree hashing on every call, and editing a very large single file still costs a full re-parse of that file.

@@ -214,6 +214,36 @@ rule _check_cache(files fs.Files, runner proc.Runner, hua Text, cdir Text) Nothi
     if _res_err(c11, true) or not _res_text(c11).contains("cmp2")
         return Fail("server failed to recover after error/fallback")
     end
+    // Mutation-safety: repeated check -> outline -> check on a file with 1 warning must stay 1 warning
+    warn_f = path.join(cdir, "warn_mod.hua")
+    files.write(warn_f, "rule wfn() Int\n    unused_x = 1\n    42\nend\n").or_err("write warn_mod")?
+    w1 = _send_recv(runner, pid, "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_check\",\"arguments\":{\"file\":\"warn_mod.hua\"}}}")?
+    w2 = _send_recv(runner, pid, "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_outline\",\"arguments\":{\"file\":\"warn_mod.hua\"}}}")?
+    w3 = _send_recv(runner, pid, "{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_check\",\"arguments\":{\"file\":\"warn_mod.hua\"}}}")?
+    if not _res_text(w1).contains("with 1 warning") or not _res_text(w2).contains("wfn") or not _res_text(w3).contains("with 1 warning")
+        return Fail("AstCache mutation check failed")
+    end
+    // Edit-loop: edit imported mod_u.hua and re-run outline --project on app.hua
+    files.write(mod_u, "rule u1() Int\n    1\nend\n\nrule u3() Int\n    3\nend\n").or_err("write mod_u 3")?
+    o1 = _send_recv(runner, pid, "{\"jsonrpc\":\"2.0\",\"id\":15,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_outline\",\"arguments\":{\"file\":\"app.hua\",\"project\":true}}}")?
+    if _res_err(o1, true) or not _res_text(o1).contains("u3")
+        return Fail("stale AstCache on outline --project after imported module edit")
+    end
+    // Widened read-only consistency: outline, deps, slice, impact, context --project in mixed order twice + check
+    ro1a = _res_text(_send_recv(runner, pid, "{\"jsonrpc\":\"2.0\",\"id\":16,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_outline\",\"arguments\":{\"file\":\"app.hua\"}}}")?)
+    ro1b = _res_text(_send_recv(runner, pid, "{\"jsonrpc\":\"2.0\",\"id\":17,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_deps\",\"arguments\":{\"file\":\"app.hua\"}}}")?)
+    ro1c = _res_text(_send_recv(runner, pid, "{\"jsonrpc\":\"2.0\",\"id\":18,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_slice\",\"arguments\":{\"file\":\"app.hua\",\"rules\":[\"cmp2\"]}}}")?)
+    ro1d = _res_text(_send_recv(runner, pid, "{\"jsonrpc\":\"2.0\",\"id\":19,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_impact\",\"arguments\":{\"entry\":\"app.hua\",\"name\":\"u1\"}}}")?)
+    ro1e = _res_text(_send_recv(runner, pid, "{\"jsonrpc\":\"2.0\",\"id\":20,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_context\",\"arguments\":{\"file\":\"app.hua\",\"project\":true}}}")?)
+    ro_chk = _send_recv(runner, pid, "{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_check\",\"arguments\":{\"file\":\"app.hua\"}}}")?
+    ro2e = _res_text(_send_recv(runner, pid, "{\"jsonrpc\":\"2.0\",\"id\":22,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_context\",\"arguments\":{\"file\":\"app.hua\",\"project\":true}}}")?)
+    ro2d = _res_text(_send_recv(runner, pid, "{\"jsonrpc\":\"2.0\",\"id\":23,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_impact\",\"arguments\":{\"entry\":\"app.hua\",\"name\":\"u1\"}}}")?)
+    ro2c = _res_text(_send_recv(runner, pid, "{\"jsonrpc\":\"2.0\",\"id\":24,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_slice\",\"arguments\":{\"file\":\"app.hua\",\"rules\":[\"cmp2\"]}}}")?)
+    ro2b = _res_text(_send_recv(runner, pid, "{\"jsonrpc\":\"2.0\",\"id\":25,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_deps\",\"arguments\":{\"file\":\"app.hua\"}}}")?)
+    ro2a = _res_text(_send_recv(runner, pid, "{\"jsonrpc\":\"2.0\",\"id\":26,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_outline\",\"arguments\":{\"file\":\"app.hua\"}}}")?)
+    if _res_err(ro_chk, true) or ro1a != ro2a or ro1b != ro2b or ro1c != ro2c or ro1d != ro2d or ro1e != ro2e
+        return Fail("read-only AstCache consistency mismatch across mixed tool order")
+    end
     runner.close_input(pid)
     rc = runner.wait(pid).or(1)
     runner.close(pid)

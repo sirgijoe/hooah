@@ -126,6 +126,24 @@ data ProgramAst
     lex_warnings [Text]
 end
 
+rule clone_program(p ProgramAst) ProgramAst
+    ProgramAst(
+        p.uses[0..p.uses.len],
+        p.datas[0..p.datas.len],
+        p.choices[0..p.choices.len],
+        p.consts[0..p.consts.len],
+        p.rules[0..p.rules.len],
+        p.tests[0..p.tests.len],
+        p.exprs[0..p.exprs.len],
+        p.stmts[0..p.stmts.len],
+        p.errors[0..p.errors.len],
+        p.natives[0..p.natives.len],
+        p.use_paths[0..p.use_paths.len],
+        p.use_lines[0..p.use_lines.len],
+        p.lex_warnings[0..p.lex_warnings.len]
+    )
+end
+
 data LoadedModule
     name Text
     prog ProgramAst

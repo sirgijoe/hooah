@@ -66,6 +66,8 @@ data LoadState
     file_name {Text: Text}
     // the root-relative file whose `use` lines are being resolved
     importer Text
+    acache parser.AstCache?
+    clone_ast Bool
 end
 
 
@@ -993,7 +995,13 @@ rule _load_module(files fs.Read, shipped fs.Read, mod_name Text, file_path Text,
     end
     st.visiting.add(mod_name)
     cap = _cap_for(files, shipped, st, origin)
-    src_res = cap.read(file_path)
+    ckey = file_path
+    if origin == ""
+        ckey = path.join(st.base_dir, file_path)
+    else
+        ckey = origin + ":" + file_path
+    end
+    src_res = parser.read_cached_by_key(cap, file_path, st.acache, ckey)
     when src_res
         Fail(e) =>
             msg = _read_fail(mod_name, file_path, origin, e)
@@ -1003,7 +1011,14 @@ rule _load_module(files fs.Read, shipped fs.Read, mod_name Text, file_path Text,
             st.bundle.errors.add(msg)
             return st
         Pass(src) =>
-            prog = parser.parse(src)
+            prog = ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text](), [Int](), [Text]())
+            when st.acache
+                Absent => prog = parser.parse(src)
+                Hold(ac) =>
+                    pr = parser.parse_cached_res(ac, ckey, src, st.clone_ast)
+                    prog = pr.prog
+                    st.acache = Hold(pr.cache)
+            end
             st = _resolve_uses(files, shipped, prog, origin, mod_name, file_path, st)
             st.visited.add(mod_name)
             mfile = ""
@@ -1242,14 +1257,27 @@ rule _fmt(args [Text], files fs.Files, out io.Out) fails Text
     end
 end
 
+data BundleRes
+    bundle ast.ModuleBundle
+    cache parser.AstCache?
+end
+
 rule _load_entry_bundle(files fs.Files, app_dir Text, env_root Text?, in_path Text, check_it Bool) ast.ModuleBundle fails Text
+    Pass(_load_entry_bundle_res(files, app_dir, env_root, in_path, check_it, Absent)?.bundle)
+end
+
+rule _load_entry_bundle_cached(files fs.Files, app_dir Text, env_root Text?, in_path Text, check_it Bool, acache parser.AstCache?) ast.ModuleBundle fails Text
+    Pass(_load_entry_bundle_res(files, app_dir, env_root, in_path, check_it, acache)?.bundle)
+end
+
+rule _load_entry_bundle_res(files fs.Files, app_dir Text, env_root Text?, in_path Text, check_it Bool, acache parser.AstCache?) BundleRes fails Text
     mr = _find_root(files, in_path)
     base_dir = mr.dir
     entry_name = mr.entry_rel
     root = plugin_root(env_root, app_dir)
     base_files = files.read_only(base_dir)
     root_files = files.read_only(root)
-    st = _load_program(base_files, root_files, root, base_dir, entry_name, in_path, false, mr)
+    st = _load_program_cached(base_files, root_files, root, base_dir, entry_name, in_path, false, mr, acache, check_it)
     if st.bundle.errors.len > 0
         return Fail(st.bundle.errors[0])
     end
@@ -1258,9 +1286,9 @@ rule _load_entry_bundle(files fs.Files, app_dir Text, env_root Text?, in_path Te
         if checked.errors.len > 0
             return Fail(checked.errors[0])
         end
-        return Pass(checked)
+        return Pass(BundleRes(checked, st.acache))
     end
-    Pass(st.bundle)
+    Pass(BundleRes(st.bundle, st.acache))
 end
 
 // `hua outline <file> [--project] [--with-tests] [--include-plugins]`: the uses, types, constants and rules of one file or project, with line numbers.
@@ -1325,12 +1353,21 @@ end
 
 // A folder with no entry file: every .hua file by name, `=== name ===` before each, about 60,000 chars at most.
 rule _outline_folder(files fs.Files, path Text, with_tests Bool) [Text] fails Text
-    base = path
+    Pass(_outline_folder_res(files, path, with_tests, Absent)?.lines)
+end
+
+data OutlineFolderRes
+    lines [Text]
+    cache parser.AstCache?
+end
+
+rule _outline_folder_res(files fs.Files, folder Text, with_tests Bool, acache parser.AstCache?) OutlineFolderRes fails Text
+    base = folder
     while base.len > 1 and (base.ends_with("/") or base.ends_with("\\"))
         base = base[0..base.len - 1]
     end
     names = [Text]()
-    each nm from files.list(path).or_err(f"cannot list {path}")?
+    each nm from files.list(folder).or_err(f"cannot list {folder}")?
         if nm.ends_with(".hua")
             names.add(nm)
         end
@@ -1339,9 +1376,19 @@ rule _outline_folder(files fs.Files, path Text, with_tests Bool) [Text] fails Te
     res = [Text]()
     size = 0
     shown = 0
+    cur_c = acache
     each nm from names
         part = [f"=== {nm} ==="]
-        prog = parser.parse(files.read(f"{base}/{nm}").or(""))
+        fp = f"{base}/{nm}"
+        src = parser.read_files_cached(files, cur_c, fp).or("")
+        prog = ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text](), [Int](), [Text]())
+        when cur_c
+            Absent => prog = parser.parse(src)
+            Hold(ac) =>
+                pr = parser.parse_cached_res(ac, fp, src, false)
+                prog = pr.prog
+                cur_c = Hold(pr.cache)
+        end
         if prog.errors.len > 0
             part.add(prog.errors[0])
         else
@@ -1364,10 +1411,15 @@ rule _outline_folder(files fs.Files, path Text, with_tests Bool) [Text] fails Te
     if shown < names.len
         res.add(f"(+{names.len - shown} files not shown)")
     end
-    Pass(res)
+    Pass(OutlineFolderRes(res, cur_c))
 end
 
 rule _outline(args [Text], files fs.Files, app_dir Text, env_root Text?, out io.Out) fails Text
+    _ = _outline_cached(args, files, app_dir, env_root, out, Absent)?
+    Pass(Nothing)
+end
+
+rule _outline_cached(args [Text], files fs.Files, app_dir Text, env_root Text?, out io.Out, acache parser.AstCache?) parser.AstCache? fails Text
     file = ""
     project = false
     with_tests = false
@@ -1392,34 +1444,56 @@ rule _outline(args [Text], files fs.Files, app_dir Text, env_root Text?, out io.
         return Fail("usage: hua outline <file.hua> [--project] [--with-tests] [--include-plugins]")
     end
     if not project and not with_tests
-        src = files.read(file).or_err(f"cannot read {file}")?
-        each line from devtools.outline(src)?
+        src = parser.read_files_cached(files, acache, file).or_err(f"cannot read {file}")?
+        cur_c = acache
+        prog = ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text](), [Int](), [Text]())
+        when cur_c
+            Absent => prog = parser.parse(src)
+            Hold(ac) =>
+                pr = parser.parse_cached_res(ac, file, src, false)
+                prog = pr.prog
+                cur_c = Hold(pr.cache)
+        end
+        if prog.errors.len > 0
+            return Fail(prog.errors[0])
+        end
+        each line from devtools.outline_prog(prog, false)
             out.print(line)
         end
-        return Pass(Nothing)
+        return Pass(cur_c)
     end
     if not project
-        src = files.read(file).or_err(f"cannot read {file}")?
-        prog = parser.parse(src)
+        src = parser.read_files_cached(files, acache, file).or_err(f"cannot read {file}")?
+        cur_c = acache
+        prog = ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text](), [Int](), [Text]())
+        when cur_c
+            Absent => prog = parser.parse(src)
+            Hold(ac) =>
+                pr = parser.parse_cached_res(ac, file, src, false)
+                prog = pr.prog
+                cur_c = Hold(pr.cache)
+        end
         if prog.errors.len > 0
             return Fail(prog.errors[0])
         end
         each line from devtools.mark_unused(src, prog, devtools.outline_prog(prog, with_tests))
             out.print(line)
         end
-        return Pass(Nothing)
+        return Pass(cur_c)
     end
     entry = _project_entry(files, file)?
     if entry == ""
-        each line from _outline_folder(files, file, with_tests)?
+        ofr = _outline_folder_res(files, file, with_tests, acache)?
+        each line from ofr.lines
             out.print(line)
         end
-        return Pass(Nothing)
+        return Pass(ofr.cache)
     end
-    bundle = _load_entry_bundle(files, app_dir, env_root, entry, false)?
-    each line from devtools.outline_project(bundle, with_tests, include_plugins)
+    br = _load_entry_bundle_res(files, app_dir, env_root, entry, false, acache)?
+    each line from devtools.outline_project(br.bundle, with_tests, include_plugins)
         out.print(line)
     end
+    Pass(br.cache)
 end
 
 rule _err_line_no(err Text) Int
@@ -2482,7 +2556,16 @@ end
 // `hua context <file> <rule_name> [--type] [--no-core] [--entry <app.hua>]`: one-shot rule/type slice with uses, referenced types, callees, callers, and slim FM + plugin docs.
 // `hua context <file> <rule> [--type] [--no-core] [--entry <app.hua>]` | `hua context <file> <CONST> [--key k]` | `hua context --project <entry.hua>`.
 // Exit codes: 0 ok, 1 failed or refused, 2 usage, 3 the project search skipped files (the first line says INCOMPLETE).
+data IntCacheRes
+    code Int
+    cache parser.AstCache?
+end
+
 rule _context(args [Text], files fs.Files, app_dir Text, env_root Text?, cwd Text, out io.Out) Int fails Text
+    Pass(_context_cached(args, files, app_dir, env_root, cwd, out, Absent)?.code)
+end
+
+rule _context_cached(args [Text], files fs.Files, app_dir Text, env_root Text?, cwd Text, out io.Out, acache parser.AstCache?) IntCacheRes fails Text
     file = ""
     target = ""
     entry_opt = ""
@@ -2526,8 +2609,8 @@ rule _context(args [Text], files fs.Files, app_dir Text, env_root Text?, cwd Tex
         if file == "" or target != ""
             return Fail("usage: hua context --project <entry.hua>")
         end
-        _context_project(files, app_dir, env_root, file, out)?
-        return Pass(0)
+        c_out = _context_project_cached(files, app_dir, env_root, file, out, acache)?
+        return Pass(IntCacheRes(0, c_out))
     end
     if file == "" or target == ""
         return Fail("usage: hua context <file.hua> <rule_name> [--type] [--no-core] [--entry <app.hua>] | hua context --project <entry.hua>")
@@ -2535,7 +2618,7 @@ rule _context(args [Text], files fs.Files, app_dir Text, env_root Text?, cwd Tex
     if entry_opt != "" and not entry_opt.ends_with(".hua")
         return Fail("hua context: --entry must be a .hua file")
     end
-    src = files.read(file).or_err(f"cannot read {file}")?
+    src = parser.read_files_cached(files, acache, file).or_err(f"cannot read {file}")?
     docs = path.join(path.parent(app_dir), "docs/FM.md")
     fm = files.read(docs).or_err(f"cannot read {docs}")?
     entry_file = entry_opt
@@ -2543,7 +2626,9 @@ rule _context(args [Text], files fs.Files, app_dir Text, env_root Text?, cwd Tex
         entry_file = file
     end
     tmod = _mod_name_for_file(file, entry_file)
-    bundle = _load_entry_bundle(files, app_dir, env_root, entry_file, true)?
+    br = _load_entry_bundle_res(files, app_dir, env_root, entry_file, true, acache)?
+    bundle = br.bundle
+    cur_c = br.cache
     kline_no = 0
     has_rule = false
     each lm from bundle.modules
@@ -2565,7 +2650,7 @@ rule _context(args [Text], files fs.Files, app_dir Text, env_root Text?, cwd Tex
             return Fail(f"hua context: no const `{target}` in {file}")
         end
         out.print(devtools.const_context(src, kline_no, target, key, path.name(file))?)
-        return Pass(0)
+        return Pass(IntCacheRes(0, cur_c))
     end
     // Load brief FM only for plugins actually referenced inside the target rule's text
     plugin_chunks = [Text]()
@@ -2595,7 +2680,9 @@ rule _context(args [Text], files fs.Files, app_dir Text, env_root Text?, cwd Tex
             end
         end
     end
-    pm = impact.load_project(files, entry_file, file, cwd)?
+    pr_res = impact.load_project_res(files, entry_file, file, cwd, cur_c)?
+    pm = pr_res.proj
+    cur_c = pr_res.cache
     callers = [Text]()
     refs = [Text]()
     res = impact.resolve_in_focus(pm, target, is_type)
@@ -2615,13 +2702,19 @@ rule _context(args [Text], files fs.Files, app_dir Text, env_root Text?, cwd Tex
     each note from pm.notes
         out.print(note)
     end
-    Pass(code)
+    Pass(IntCacheRes(code, cur_c))
 end
 
 // `hua context --project <entry.hua>`: a project of every module the entry reaches through `use` that is under 4 KB in all is printed as source,
 // anything bigger as its outline (what `hua outline --project` prints).
 rule _context_project(files fs.Files, app_dir Text, env_root Text?, file Text, out io.Out) fails Text
-    bundle = _load_entry_bundle(files, app_dir, env_root, file, false)?
+    _ = _context_project_cached(files, app_dir, env_root, file, out, Absent)?
+    Pass(Nothing)
+end
+
+rule _context_project_cached(files fs.Files, app_dir Text, env_root Text?, file Text, out io.Out, acache parser.AstCache?) parser.AstCache? fails Text
+    br = _load_entry_bundle_res(files, app_dir, env_root, file, false, acache)?
+    bundle = br.bundle
     base_dir = _find_root(files, file).dir
     labels = [Text]()
     srcs = [Text]()
@@ -2654,19 +2747,25 @@ rule _context_project(files fs.Files, app_dir Text, env_root Text?, file Text, o
     each line from devtools.outline_project(bundle, false, false)
         out.print(line)
     end
+    Pass(br.cache)
 end
 
 // `hua impact <entry.hua> <symbol>`: every declaration and use of a symbol in the project (all .hua files under the entry's folder).
 // Exit codes (the table of every hua command, docs/FM.md): 0 ok, 1 failed or refused input, 2 usage, 3 AMBIGUOUS name (several modules declare it and the
 // entry file is not one of them), name not found or a record field (not tracked), or an INCOMPLETE answer (the first line says which files were skipped).
 rule _impact(args [Text], files fs.Files, cwd Text, out io.Out) Int fails Text
+    Pass(_impact_cached(args, files, cwd, out, Absent)?.code)
+end
+
+rule _impact_cached(args [Text], files fs.Files, cwd Text, out io.Out, acache parser.AstCache?) IntCacheRes fails Text
     if args.len != 3
         return Fail("usage: hua impact <entry.hua> <symbol>   (exit codes: 0 ok, 1 failed or refused, 2 usage, 3 ambiguous, unknown or incomplete)")
     end
     if not args[1].ends_with(".hua")
         return Fail("hua impact: the entry must be a .hua file")
     end
-    pm = impact.load_project(files, args[1], "", cwd)?
+    pr_res = impact.load_project_res(files, args[1], "", cwd, acache)?
+    pm = pr_res.proj
     code = 0
     if pm.incomplete != ""
         out.print(pm.incomplete)
@@ -2675,7 +2774,7 @@ rule _impact(args [Text], files fs.Files, cwd Text, out io.Out) Int fails Text
     res = impact.resolve(pm, args[2])
     if res.ambiguous != ""
         out.print(res.ambiguous)
-        return Pass(3)
+        return Pass(IntCacheRes(3, pr_res.cache))
     end
     owner = ""
     if not res.found
@@ -2703,7 +2802,7 @@ rule _impact(args [Text], files fs.Files, cwd Text, out io.Out) Int fails Text
     each note from pm.notes
         out.print(note)
     end
-    Pass(code)
+    Pass(IntCacheRes(code, pr_res.cache))
 end
 
 // Group 15a `hua diagnose <file.hua> [--rule <name>] [--all]`: runs `hua test -v` on the file (hua.sh; hua.ps1 on Windows, UNTESTED-WIN) and hands
@@ -3091,7 +3190,11 @@ end
 
 // Load the program, with the shipped `tls` plugin first when `with_tls` (the entry module stays last).
 rule _load_program(base fs.Read, shipped fs.Read, root Text, base_dir Text, entry_name Text, in_path Text, with_tls Bool, mr impact.ModRoot) LoadState
-    st = LoadState(ast.ModuleBundle([ast.LoadedModule](), [Text]()), [Text](), [Text](), [Manifest](), [Text](), [Text](), root, base_dir, [NativePlugin](), {Text: [Bytes]}(), mr.marker, {Text: Text}(), {Text: Text}(), "")
+    _load_program_cached(base, shipped, root, base_dir, entry_name, in_path, with_tls, mr, Absent, false)
+end
+
+rule _load_program_cached(base fs.Read, shipped fs.Read, root Text, base_dir Text, entry_name Text, in_path Text, with_tls Bool, mr impact.ModRoot, acache parser.AstCache?, clone_ast Bool) LoadState
+    st = LoadState(ast.ModuleBundle([ast.LoadedModule](), [Text]()), [Text](), [Text](), [Manifest](), [Text](), [Text](), root, base_dir, [NativePlugin](), {Text: [Bytes]}(), mr.marker, {Text: Text}(), {Text: Text}(), "", acache, clone_ast)
     if mr.err != ""
         st.bundle.errors.add(mr.err)
         return st
@@ -3244,6 +3347,7 @@ rule main(sys) fails Text
         tmp_dir = sys.env("TEMP").or(sys.env("TMPDIR").or("/tmp"))
         mcfg = mcp.McpCfg(work_root, raw_root, repo_root, bin_path, is_win, allow_self, tmp_dir)
         mcache = mcp.new_cache()
+        acache = parser.new_ast_cache(33554432)
         mseq = 0
         cwd_mcp = sys.files.realpath(".").or(sys.env("PWD").or(""))
         app_dir_mcp = sys.app_dir()
@@ -3267,8 +3371,10 @@ rule main(sys) fails Text
                         if spec.kind == "done"
                             tres = spec.direct
                         else if spec.kind == "bin" or spec.kind == "driver"
-                            when _mcp_inproc(sys.files, app_dir_mcp, env_root_mcp, fm_full_mcp, is_win, cwd_mcp, spec)
-                                Pass(r) => tres = mcp.with_notes(r, spec.notes)
+                            when _mcp_inproc(sys.files, app_dir_mcp, env_root_mcp, fm_full_mcp, is_win, cwd_mcp, spec, acache)
+                                Pass(ir) =>
+                                    tres = mcp.with_notes(ir.res, spec.notes)
+                                    acache = ir.cache
                                 Fail(_) => tres = mcp.run_spec_subproc(sys.proc, mcfg, spec)
                             end
                         else
@@ -3689,7 +3795,12 @@ rule _search(args [Text], files fs.Files, out io.Out) fails Text
     Pass(Nothing)
 end
 
-rule _mcp_check_inproc(files fs.Files, app_dir Text, env_root Text?, is_win Bool, in_path Text, strict Bool) mcp.ToolRes fails Text
+data InprocRes
+    res mcp.ToolRes
+    cache parser.AstCache
+end
+
+rule _mcp_check_inproc(files fs.Files, app_dir Text, env_root Text?, is_win Bool, in_path Text, strict Bool, acache parser.AstCache) InprocRes fails Text
     mr = _find_root(files, in_path)
     base_dir = mr.dir
     entry_name = mr.entry_rel
@@ -3698,13 +3809,13 @@ rule _mcp_check_inproc(files fs.Files, app_dir Text, env_root Text?, is_win Bool
     root_files = files.read_only(root)
     with_tls = false
     n_warn = 0
-    st = _load_program(base_files, root_files, root, base_dir, entry_name, in_path, with_tls, mr)
+    st = _load_program_cached(base_files, root_files, root, base_dir, entry_name, in_path, with_tls, mr, Hold(acache), true)
     bundle = ast.ModuleBundle([ast.LoadedModule](), [Text]())
     pass_no = 0
     while pass_no < 2
         pass_no += 1
         if pass_no > 1
-            st = _load_program(base_files, root_files, root, base_dir, entry_name, in_path, with_tls, mr)
+            st = _load_program_cached(base_files, root_files, root, base_dir, entry_name, in_path, with_tls, mr, st.acache, true)
         end
         each pe from _plugin_errors(st.bundle.modules, st.manifests)
             st.bundle.errors.add(pe)
@@ -3731,20 +3842,21 @@ rule _mcp_check_inproc(files fs.Files, app_dir Text, env_root Text?, is_win Bool
         end
         with_tls = true
     end
+    next_c = st.acache.or(acache)
     ws = "warnings"
     if n_warn == 1
         ws = "warning"
     end
     if n_warn == 0
-        return Pass(mcp.ToolRes(f"OK: {in_path} checked cleanly", false))
+        return Pass(InprocRes(mcp.ToolRes(f"OK: {in_path} checked cleanly", false), next_c))
     end
     if strict
-        return Pass(mcp.ToolRes(f"FAIL: {in_path} checked, with {n_warn} {ws} (--strict: warnings fail)", true))
+        return Pass(InprocRes(mcp.ToolRes(f"FAIL: {in_path} checked, with {n_warn} {ws} (--strict: warnings fail)", true), next_c))
     end
-    Pass(mcp.ToolRes(f"OK: {in_path} checked, with {n_warn} {ws}", false))
+    Pass(InprocRes(mcp.ToolRes(f"OK: {in_path} checked, with {n_warn} {ws}", false), next_c))
 end
 
-rule _mcp_inproc(files fs.Files, app_dir Text, env_root Text?, fm_full Text?, is_win Bool, cwd Text, spec mcp.CliSpec) mcp.ToolRes fails Text
+rule _mcp_inproc(files fs.Files, app_dir Text, env_root Text?, fm_full Text?, is_win Bool, cwd Text, spec mcp.CliSpec, acache parser.AstCache) InprocRes fails Text
     if spec.cli.len == 0
         return Fail("fallback")
     end
@@ -3753,33 +3865,39 @@ rule _mcp_inproc(files fs.Files, app_dir Text, env_root Text?, fm_full Text?, is
         if "--timings" in spec.cli or spec.cli.len < 2
             return Fail("fallback")
         end
-        return _mcp_check_inproc(files, app_dir, env_root, is_win, spec.cli[1], "--strict" in spec.cli)
+        return _mcp_check_inproc(files, app_dir, env_root, is_win, spec.cli[1], "--strict" in spec.cli, acache)
     end
     out = io.fake_out()
+    next_c = acache
     if cmd == "outline"
-        _outline(spec.cli, files, app_dir, env_root, out)?
+        oc = _outline_cached(spec.cli, files, app_dir, env_root, out, Hold(acache))?
+        next_c = oc.or(acache)
     else if cmd == "context"
-        rc = _context(spec.cli, files, app_dir, env_root, cwd, out)?
-        if rc != 0
+        ic = _context_cached(spec.cli, files, app_dir, env_root, cwd, out, Hold(acache))?
+        if ic.code != 0
             return Fail("fallback")
         end
+        next_c = ic.cache.or(acache)
     else if cmd == "impact"
-        rc = _impact(spec.cli, files, cwd, out)?
-        if rc != 0
+        ic2 = _impact_cached(spec.cli, files, cwd, out, Hold(acache))?
+        if ic2.code != 0
             return Fail("fallback")
         end
+        next_c = ic2.cache.or(acache)
     else if cmd == "fm"
         _fm(spec.cli, files, app_dir, env_root, fm_full, out)?
     else if cmd == "deps"
-        _deps(spec.cli, files, out)?
+        dc = _deps_cached(spec.cli, files, out, Hold(acache))?
+        next_c = dc.or(acache)
     else if cmd == "slice"
-        _slice(spec.cli, files, app_dir, env_root, out)?
+        sc = _slice_cached(spec.cli, files, app_dir, env_root, out, Hold(acache))?
+        next_c = sc.or(acache)
     else if cmd == "search"
         _search(spec.cli, files, out)?
     else
         return Fail("fallback")
     end
-    Pass(mcp.ToolRes(out.printed.join("\n").trim, false))
+    Pass(InprocRes(mcp.ToolRes(out.printed.join("\n").trim, false), next_c))
 end
 
 // The compile modes hua.sh passes as the first argument (`build`, `test`, `fuzz`, `fuzz:<rule>`, `fuzzdiff:..`).
@@ -3795,18 +3913,31 @@ end
 // 1.5 `hua deps <file.hua>`: one line per module the file uses, `calc (8 lines): dbl, quad` with the names its rules use from it (sorted, at most 8,
 // then `(+N more)`; `-` for none). A standard module says `(std)`, a module that is no file beside it `(plugin)`.
 rule _deps(args [Text], files fs.Files, out io.Out) fails Text
+    _ = _deps_cached(args, files, out, Absent)?
+    Pass(Nothing)
+end
+
+rule _deps_cached(args [Text], files fs.Files, out io.Out, acache parser.AstCache?) parser.AstCache? fails Text
     if args.len != 2 or args[1].starts_with("-")
         return Fail("usage: hua deps <file.hua>")
     end
     file = args[1]
-    src = files.read(file).or_err(f"cannot read {file}")?
-    prog = parser.parse(src)
+    src = parser.read_files_cached(files, acache, file).or_err(f"cannot read {file}")?
+    cur_c = acache
+    prog = ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text](), [Int](), [Text]())
+    when cur_c
+        Absent => prog = parser.parse(src)
+        Hold(ac) =>
+            pr = parser.parse_cached_res(ac, file, src, false)
+            prog = pr.prog
+            cur_c = Hold(pr.cache)
+    end
     if prog.errors.len > 0
         return Fail(f"{path.name(file)}: {prog.errors[0]}")
     end
     if prog.uses.len == 0
         out.print(f"{path.name(file)} uses no modules")
-        return Pass(Nothing)
+        return Pass(cur_c)
     end
     dir = _find_root(files, file).dir
     each ui from 0..prog.uses.len
@@ -3833,11 +3964,16 @@ rule _deps(args [Text], files fs.Files, out io.Out) fails Text
         used = devtools.used_from(prog, q)
         out.print(f"{q} ({what}): {used}")
     end
-    Pass(Nothing)
+    Pass(cur_c)
 end
 
 // 1.4 `hua slice <file.hua> <rule> [rule ...]` (also `a,b`): the named rules with their `>>` lines, then the types, consts and callees they use, once.
 rule _slice(args [Text], files fs.Files, app_dir Text, env_root Text?, out io.Out) fails Text
+    _ = _slice_cached(args, files, app_dir, env_root, out, Absent)?
+    Pass(Nothing)
+end
+
+rule _slice_cached(args [Text], files fs.Files, app_dir Text, env_root Text?, out io.Out, acache parser.AstCache?) parser.AstCache? fails Text
     usage = "usage: hua slice <file.hua> <rule> [rule ...]"
     if args.len < 3 or args[1].starts_with("-")
         return Fail(usage)
@@ -3858,10 +3994,10 @@ rule _slice(args [Text], files fs.Files, app_dir Text, env_root Text?, out io.Ou
     if targets.len == 0
         return Fail(usage)
     end
-    src = files.read(file).or_err(f"cannot read {file}")?
-    bundle = _load_entry_bundle(files, app_dir, env_root, file, false)?
-    out.print(devtools.rule_slice(bundle, src, "entry", targets, path.name(file))?)
-    Pass(Nothing)
+    src = parser.read_files_cached(files, acache, file).or_err(f"cannot read {file}")?
+    br = _load_entry_bundle_res(files, app_dir, env_root, file, false, acache)?
+    out.print(devtools.rule_slice(br.bundle, src, "entry", targets, path.name(file))?)
+    Pass(br.cache)
 end
 
 rule _is_name(s Text) Bool
