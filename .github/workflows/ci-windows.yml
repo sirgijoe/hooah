@@ -40,6 +40,16 @@ jobs:
         shell: pwsh
         run: ./hua.cmd run tools/check_lang_policy.hua
 
+      - name: Unicode data byte-identical
+        shell: pwsh
+        run: |
+          ./hua.cmd run plugins/unicode/tools/gen_data.hua -- plugins/unicode/tools/ucd build/unidata_ci.bin 15.1.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $a = (Get-FileHash plugins/unicode/data/unidata.bin).Hash
+          $b = (Get-FileHash build/unidata_ci.bin).Hash
+          Remove-Item -Force build/unidata_ci.bin
+          if ($a -ne $b) { throw "unidata.bin mismatch: $a != $b" }
+
       - name: MCP parity and refusals
         shell: pwsh
         run: ./compiler/tests/mcp_parity/run.ps1

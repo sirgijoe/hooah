@@ -23,6 +23,12 @@ jobs:
       - name: Repo language policy
         run: sh ./hua.sh run tools/check_lang_policy.hua
 
+      - name: Unicode data byte-identical
+        run: |
+          sh ./hua.sh run plugins/unicode/tools/gen_data.hua -- plugins/unicode/tools/ucd build/unidata_ci.bin 15.1.0
+          cmp -s plugins/unicode/data/unidata.bin build/unidata_ci.bin
+          rm -f build/unidata_ci.bin
+
       - name: MCP parity and refusals
         run: sh ./compiler/tests/mcp_parity/run.sh
 
