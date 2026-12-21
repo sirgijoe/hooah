@@ -1,0 +1,5 @@
+rule bad() [Text]
+    xs = [1, 2, 3]
+    ys = ["x", "y", "z"]
+    ys[xs.pop().or(0)..xs.len]
+end

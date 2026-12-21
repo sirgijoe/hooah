@@ -1,0 +1,4 @@
+rule bad() {Text: Text}
+    xs = ["a", "b", "c"]
+    {xs.pop().or("?"): xs.pop().or("?")}
+end

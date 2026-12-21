@@ -1787,3 +1787,8 @@ pass	examples/apps/kiln.hua	21 examples: 21 passed
 pass	examples/apps/sitrep.hua	20 examples: 20 passed
 probe	compiler/tests/mcp_parity/driver.hua
 pass	compiler/tests/tco_boxed.hua	3 examples: 3 passed
+reject	compiler/tests/call_order_checks/reject_map_literal.hua	the order is not defined here
+reject	compiler/tests/call_order_checks/reject_range.hua	the order is not defined here
+reject	compiler/tests/call_order_checks/reject_slice.hua	the order is not defined here
+reject	compiler/tests/call_order_checks/reject_index_target.hua	the order is not defined here
+reject	compiler/tests/call_order_checks/reject_assign_target.hua	the order is not defined here

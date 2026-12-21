@@ -1,0 +1,5 @@
+rule bad() Text
+    xs = ["a", "b", "c"]
+    ys = ["x", "y", "z"]
+    ys[xs.len - 1] + xs.pop().or("?")
+end
