@@ -683,7 +683,7 @@ Test: `compiler/tests/limits21/run.sh` (`D3`: incomplete project whose target ex
   - `compiler/src/parser.hua` (`85 KB`): `parse 202 -> 113 ms` (`-44.1%`, `1.79x`), `check 59 -> 58 ms`, `codegen 0 ms`
 - **Verification:**
   - `rebuild.cmd -Install`: fixpoint verified (`gen1.c == gen2.c == hua.c`, SHA-256 `590437b1...`).
-  - Old (`f8c7687`) vs. new `bin\hua.exe` generated C comparison across all `pass` fixtures in `compiler/tests/MANIFEST.txt` and `examples/apps/`: `124/124` byte-for-byte identical, `0` mismatches.
+  - Old (`f8c7687`) vs. new (`2adf6c4`) generated C comparison across all `pass` fixtures, `examples/apps/`, and `probe` fixtures in `compiler/tests/MANIFEST.txt`: `480/484` pass+apps (`4` skipped, `0` mismatches) and `113/125` probes (`12` skipped with no `main`, `0` mismatches) — `593` byte-for-byte identical, `0` mismatches.
   - Windows: `parser.hua` tests (`68/68`), `run_winsuites.ps1` + `mcp_parity` (`13/13` suites PASS), `run_manifest.ps1` (`1,717` fixtures, `0` failed).
   - WSL Linux: `bootstrap.sh` (fixpoint verified), `test_hua_sh.sh` (`ok`), `run_manifest.sh -j 4` (`1,717` fixtures, `0` failed), `san_compiler.sh` (ASan+UBSan+LSan, self-compile identical, `1,717` fixtures, `patch_strict`, `patch_compact`, `mcp_parity`, `0` sanitizer reports).
 
