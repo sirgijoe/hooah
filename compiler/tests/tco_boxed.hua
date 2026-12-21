@@ -1,0 +1,13 @@
+// Regression: self-tail recursion must run in constant stack space in both typed and boxed modes.
+rule count_down(n Int, acc Int) Int
+    if n == 0
+        return acc
+    end
+    return count_down(n - 1, acc + 1)
+end
+
+>> count_down(1000000, 0) == 1000000
+
+rule main(sys)
+    sys.print(f"{count_down(1000000, 0)}")
+end

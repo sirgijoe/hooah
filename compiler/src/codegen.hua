@@ -1285,14 +1285,14 @@ rule _ctx_raw_ret(ctx EmitCtx) Bool
     ctx.typed and not ctx.has_err and _scalar_ty(ctx.ret_ty) != ""
 end
 
-// Group 8 (4.8): a rule can turn `return self(args)` into a jump back to its start when it is a typed entry with a raw result,
+// Group 8 (4.8): a rule can turn `return self(args)` into a jump back to its start when it has a raw result,
 // no `fails`, and only raw scalar parameters (no `sys`): then nothing but the parameters carries over. Returns the rule's name, or "".
-rule _tco_name(r ast.RuleDecl, tentry Bool, rraw {Text: Text}) Text
-    if not tentry or _oparam_rule(r) or not _raw_ret_rule(r) or r.params.len == 0
+rule _tco_name(r ast.RuleDecl, typed Bool, tentry Bool, rraw {Text: Text}) Text
+    if (typed and not tentry) or _oparam_rule(r) or not _raw_ret_rule(r) or r.params.len == 0
         return ""
     end
     each pm from r.params
-        if pm.name == "sys" or _scalar_ty(pm.ty) == "" or not rraw.contains(pm.name)
+        if pm.name == "sys" or _scalar_ty(pm.ty) == "" or (typed and not rraw.contains(pm.name))
             return ""
         end
     end
@@ -1319,21 +1319,40 @@ rule _emit_tail_self(ctx EmitCtx, ex Int, indent Text) Text
             end
             when ctx.prog.exprs[callee].kind
                 ast.EIdent(cname) =>
-                    if cname != ctx.self_rule
+                    if cname != ctx.self_rule or cname in ctx.locals
                         return ""
                     end
                 _ => return ""
             end
-            tg = _call_target(ctx, ex)
-            when tg
-                Hold(t) =>
-                    if t.cm != ctx.mod_name or t.rd.name != ctx.self_rule or t.rd.params.len != args.len
-                        return ""
+            raw_tco = _ctx_raw_ret(ctx)
+            self_rd = Absent
+            if raw_tco
+                tg = _call_target(ctx, ex)
+                when tg
+                    Hold(t) =>
+                        if t.cm == ctx.mod_name and t.rd.name == ctx.self_rule and t.rd.params.len == args.len
+                            self_rd = Hold(t.rd)
+                        end
+                    Absent => _ = 0
+                end
+            else
+                each rd from ctx.prog.rules
+                    if rd.name == ctx.self_rule and rd.params.len == args.len
+                        self_rd = Hold(rd)
+                        break
                     end
+                end
+            end
+            when self_rd
+                Hold(rd) =>
                     out = f"{indent}{{\n"
                     each ai from 0..args.len
-                        pt = _scalar_ty(t.rd.params[ai].ty)
-                        out += f"{indent}    {_c_scalar(pt)} _tca_{ai} = {_raw_for(ctx, args[ai], pt)};\n"
+                        pt = _scalar_ty(rd.params[ai].ty)
+                        if raw_tco
+                            out += f"{indent}    {_c_scalar(pt)} _tca_{ai} = {_raw_for(ctx, args[ai], pt)};\n"
+                        else
+                            out += f"{indent}    HuaVal _tca_{ai} = hua_own({_emit_expr(ctx, args[ai])});\n"
+                        end
                     end
                     out += _emit_drop_scopes(ctx.scopes, 0, indent + "    ")
                     if not ctx.no_tm
@@ -1342,7 +1361,11 @@ rule _emit_tail_self(ctx EmitCtx, ex Int, indent Text) Text
                     out += f"{indent}    if (++_tco_n > HUA_MAX_TAIL) hua_tail_fault();\n"
                     out += f"{indent}    if (hua_fuzz_jmp) hua_fuzz_call();\n"
                     each ai from 0..args.len
-                        out += f"{indent}    r_{t.rd.params[ai].name} = _tca_{ai};\n"
+                        if raw_tco
+                            out += f"{indent}    r_{rd.params[ai].name} = _tca_{ai};\n"
+                        else
+                            out += f"{indent}    v_{rd.params[ai].name} = _tca_{ai};\n"
+                        end
                     end
                     out += f"{indent}    goto _tco_top;\n"
                     out += f"{indent}}}\n"
@@ -4517,8 +4540,13 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                     else if _ctx_raw_ret(ctx)
                         out += _emit_ret_raw(ctx, ex, indent)
                     else
-                        re = _emit_expr(ctx, ex)
-                        out += _emit_ret(ctx, re, indent, ctx.has_err and ctx.ret_ty == "Nothing")
+                        tco = _emit_tail_self(ctx, ex, indent)
+                        if tco != ""
+                            out += tco
+                        else
+                            re = _emit_expr(ctx, ex)
+                            out += _emit_ret(ctx, re, indent, ctx.has_err and ctx.ret_ty == "Nothing")
+                        end
                     end
                 end
             ast.SBreak =>
@@ -4546,8 +4574,13 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                     else if _ctx_raw_ret(ctx)
                         out += _emit_ret_raw(ctx, ex, indent)
                     else
-                        ee = _emit_expr(ctx, ex)
-                        out += _emit_ret(ctx, ee, indent, ctx.has_err and ctx.ret_ty == "Nothing")
+                        tco = _emit_tail_self(ctx, ex, indent)
+                        if tco != ""
+                            out += tco
+                        else
+                            ee = _emit_expr(ctx, ex)
+                            out += _emit_ret(ctx, ee, indent, ctx.has_err and ctx.ret_ty == "Nothing")
+                        end
                     end
                 else
                     out += f"{indent}size_t _tm_s_{sid} = hua_temp_mark();\n"
@@ -5358,7 +5391,7 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
         end
         tail = r.ret_ty != "Nothing" or r.err_ty != ""
         fg = mode == "fuzz" or mode.starts_with("fuzz:") or mode.starts_with("fuzzdiff:")
-        ctx = EmitCtx(m.name, m.prog, mods, locals, r.err_ty != "", r.ret_ty, {Int: Text}(), [pscope], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), no_tm, tentry and _oparam_rule(r), fg, _tco_name(r, tentry, rraw))
+        ctx = EmitCtx(m.name, m.prog, mods, locals, r.err_ty != "", r.ret_ty, {Int: Text}(), [pscope], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), no_tm, tentry and _oparam_rule(r), fg, _tco_name(r, typed, tentry, rraw))
         blk = _emit_block(ctx, r.body, "    ", tail)
         if blk.code.contains("goto _tco_top;")
             out += "    int64_t _tco_n = 0;\n  _tco_top:;\n"
