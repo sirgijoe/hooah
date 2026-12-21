@@ -6,6 +6,7 @@ J=${2:-4}; LOG=build/gate.log; mkdir -p build; : > "$LOG"; FAIL=0
 step() { printf '%-28s' "$1"; shift; if "$@" >>"$LOG" 2>&1; then echo ok; else echo FAILED; FAIL=1; fi; }
 step "bootstrap + fixpoint"    sh bootstrap.sh
 step "seed is current"         sh -c 'cmp -s build/bootstrap/gen2.c compiler/bootstrap/hua.c'
+step "repo language policy"    sh hua.sh run tools/check_lang_policy.hua
 step "run_manifest"            sh tools/run_manifest.sh -j "$J"
 step "runtime fault probes"    sh compiler/tests/rv_faults/run.sh
 step "http (local server, no curl)" sh compiler/tests/http_real/run.sh

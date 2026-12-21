@@ -20,5 +20,8 @@ jobs:
       - name: Launcher checks
         run: sh ./tools/test_hua_sh.sh
 
+      - name: Repo language policy
+        run: sh ./hua.sh run tools/check_lang_policy.hua
+
       - name: Run the compiler tests (fixtures and expected outcomes come from compiler/tests/MANIFEST.txt)
         run: sh ./tools/run_manifest.sh -j 2

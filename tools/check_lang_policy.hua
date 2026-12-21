@@ -1,0 +1,146 @@
+// check_lang_policy: enforce the repo language policy (100% Hooah outside explicit launchers, C seed/runtime/plugins,
+// test/CI scripts, benchmark tooling, and named exceptions). Prints pending debt visibly on every run.
+// Run: hua.cmd run tools\check_lang_policy.hua   or   sh hua.sh run tools/check_lang_policy.hua
+
+DOCS_OR_ASSETS = [".hua", ".md", ".txt", ".json", ".toml", ".csv", ".log", ".html", ".svg", ".tsv", ".png", ".bmp", ".jpg", ".gif", ".tga", ".bin", ".expected", ".want", ".golden", ".testlist", ".allow", ".lists", ".pin"]
+
+PERM_PYTHON = [
+    "compiler/tests/audio_plugin/make_fixtures.py",
+    "compiler/tests/audio_plugin/make_tests.py",
+    "compiler/tests/http_real/server.py",
+    "compiler/tests/http_tls/server.py",
+    "compiler/tests/image_plugin/gen_fixtures.py",
+    "compiler/tests/image_plugin/pillow_check.py",
+    "compiler/tests/postgres_plugin/gen_fixtures.py",
+    "compiler/tests/postgres_plugin/record_proxy.py",
+    "compiler/tests/tls_plugin/tls_server.py",
+    "tools/bench_tokens/bench_ab.py",
+    "examples/benchmarks/speed/run_speed_bench.py",
+    "examples/benchmarks/speed/w1_loops_math.py",
+    "examples/benchmarks/speed/w2_text.py",
+    "examples/benchmarks/speed/w3_files.py",
+    "examples/benchmarks/speed/w4_maps_lists.py",
+]
+
+DEBT_FILES = [
+    "compiler/runtime/fonts/make_font_data.py",
+    "plugins/unicode/tools/gen_corpus.py",
+    "plugins/unicode/tools/gen_data.py",
+    "plugins/unicode/tools/gen_examples.py",
+    "plugins/zones/tools/gen_tests.py",
+    "plugins/zones/tools/gen_zones.py",
+    "tools/proof/gen_typed.py",
+    "tools/hua_mcp/server.py",
+]
+
+EXACT_ALLOWED = [
+    ".gitignore",
+    ".gitattributes",
+    "LICENSE",
+    "NOTICE",
+    "bootstrap.sh",
+    "bootstrap.cmd",
+    "hua.sh",
+    "hua.ps1",
+    "hua.cmd",
+    "score_models.ps1",
+    "compiler/rebuild.cmd",
+    "compiler/rebuild.ps1",
+    ".github/workflows/ci.yml",
+    ".github/workflows/ci-windows.yml",
+    "tools/fm_audit",
+    "tools/gate",
+    "plugins/dates/mk_zones",
+    "plugins/zones/mk_zones",
+    "compiler/tests/dialogs_posix.sh",
+    "compiler/tests/fm_loader/brief_dump.sh",
+    "compiler/tests/postgres_plugin/pg_up.sh",
+    "compiler/tests/postgres_plugin/record_fixtures.sh",
+    "compiler/tests/rtcache/static.sh",
+    "compiler/tests/tls_plugin/gen_fixtures.sh",
+]
+
+rule _has_suffix(s Text, suffixes [Text]) Bool
+    each suf from suffixes
+        if s.ends_with(suf)
+            return true
+        end
+    end
+    false
+end
+
+rule _is_suite_script(f Text) Bool
+    if not (f.starts_with("compiler/tests/") or f.starts_with("plugins/"))
+        return false
+    end
+    f.ends_with("/run.sh") or f.ends_with("/run.ps1") or (f.starts_with("plugins/") and f.ends_with(".sh"))
+end
+
+rule _is_tools_script(f Text) Bool
+    if not f.starts_with("tools/")
+        return false
+    end
+    f.ends_with(".sh") or f.ends_with(".ps1")
+end
+
+// Returns "ok", "debt", or "fail" for one repo-relative path (forward slashes).
+>> _classify("compiler/src/main.hua") == "ok"
+>> _classify("hua.ps1") == "ok"
+>> _classify("compiler/tests/http_real/server.py") == "ok"
+>> _classify("tools/hua_mcp/server.py") == "debt"
+>> _classify("compiler/tests/new_rogue.py") == "fail"
+>> _classify("examples/random.sh") == "fail"
+rule _classify(f Text) Text
+    if f in DEBT_FILES
+        return "debt"
+    end
+    if f in EXACT_ALLOWED or f in PERM_PYTHON
+        return "ok"
+    end
+    if _has_suffix(f, DOCS_OR_ASSETS)
+        return "ok"
+    end
+    if f.ends_with("/.gitignore") or f.ends_with("/LICENSE")
+        return "ok"
+    end
+    if f.starts_with("compiler/bootstrap/") or f.starts_with("compiler/runtime/") or f.starts_with("editors/") or f.starts_with("training/")
+        return "ok"
+    end
+    if f.starts_with("plugins/") and (f.ends_with(".c") or f.ends_with(".h") or f.ends_with(".patch") or f.ends_with(".pem") or f.contains("/tests/") or f.contains("/vendor/"))
+        return "ok"
+    end
+    if f.starts_with("compiler/tests/") and (f.ends_with(".c") or f.ends_with(".h"))
+        return "ok"
+    end
+    if _is_suite_script(f) or _is_tools_script(f)
+        return "ok"
+    end
+    "fail"
+end
+
+rule main(sys) fails Text
+    res = sys.proc.run_args("git", ["ls-files"], 0).or_err("cannot run git ls-files")?
+    if res.code != 0
+        return Fail("git ls-files failed")
+    end
+    bad = 0
+    debt = 0
+    each raw from res.stdout.lines
+        f = raw.trim.replace("\\", "/")
+        if f != ""
+            kind = _classify(f)
+            if kind == "debt"
+                debt += 1
+                sys.print(f"DEBT non-Hooah: {f}")
+            else if kind == "fail"
+                sys.warn(f"FAIL lang_policy: unexpected non-Hooah file: {f}")
+                bad += 1
+            end
+        end
+    end
+    sys.print(f"lang_policy: {debt} debt file(s) listed")
+    if bad > 0
+        return Fail(f"lang_policy: {bad} unexpected non-Hooah file(s)")
+    end
+    Pass(Nothing)
+end

@@ -36,6 +36,10 @@ jobs:
           Write-Host "OK: the compiler reproduces its own output (self-hosting verified)"
           Copy-Item build\bootstrap\hua_gen1.exe bin\hua.exe -Force
 
+      - name: Repo language policy
+        shell: pwsh
+        run: ./hua.cmd run tools/check_lang_policy.hua
+
       - name: Run the compiler tests (fixtures and expected outcomes come from compiler/tests/MANIFEST.txt)
         shell: pwsh
         env:
