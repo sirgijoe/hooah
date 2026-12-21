@@ -6,6 +6,13 @@ param([string]$Manifest = "")
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 Set-Location $Root
+$BinHua = Join-Path $Root "bin\hua.exe"
+$SeedC = Join-Path $Root "compiler\bootstrap\hua.c"
+if (-not (Test-Path -LiteralPath $BinHua)) { Write-Error "run_manifest: missing $BinHua (run compiler\rebuild.cmd -Install)"; exit 1 }
+if ((Get-Item -LiteralPath $SeedC).LastWriteTimeUtc -gt (Get-Item -LiteralPath $BinHua).LastWriteTimeUtc) {
+    Write-Warning "run_manifest: bin\hua.exe is older than compiler\bootstrap\hua.c"
+}
+Write-Host ("run_manifest: bin\hua.exe sha256 " + (Get-FileHash -LiteralPath $BinHua -Algorithm SHA256).Hash.ToLowerInvariant())
 if (-not $Manifest) { $Manifest = Join-Path $Root "compiler\tests\MANIFEST.txt" }
 $Hua = Join-Path $Root "hua.cmd"
 $entries = @()
@@ -78,4 +85,4 @@ foreach ($e in $entries) {
     if ($ok) { Write-Host "ok   $($e.Class) $($e.Path)" } else { Write-Host "FAIL $($e.Class) $($e.Path) (exit $rc)"; ($out | Out-String -Stream | Select-Object -First 8) | ForEach-Object { Write-Host "        | $_" }; $fails++ }
 }
 Write-Host "run_manifest: $($entries.Count) fixtures, $fails failed"
-exit ([int]($fails -gt 0))
+exit ([int]($entries.Count -eq 0 -or $fails -gt 0))

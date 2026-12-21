@@ -97,6 +97,6 @@ grep '^DIFF' "$T/out" | sort
 tot=$((ok + fl + rj + rn + d))
 [ "$tot" -eq "$COUNT" ] || { echo "nine_build: $((COUNT - tot)) program(s) produced no result"; d=$((d + COUNT - tot)); }
 share=$(( (fl * 100 + COUNT / 2) / COUNT ))
-[ "$d" -eq 0 ] && st=PASS || st=FAIL
+[ "$tot" -gt 0 ] && [ "$tot" -eq "$COUNT" ] && [ "$d" -eq 0 ] && st=PASS || st=FAIL
 echo "nine_build: $st: $COUNT programs (seeds $SEED0..$((SEED0 + COUNT - 1))), $d disagree; $fl ended in a fault ($share%), $ok ran clean, $rn ran clean with a non-zero exit, $rj rejected by the checker (same in every build)"
 [ "$d" -eq 0 ]

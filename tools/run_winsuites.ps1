@@ -20,5 +20,5 @@ foreach ($s in $suites) {
     if ($rc -ne 0 -or $bad.Count -gt 0) { Write-Output "FAIL $s (exit $rc, $($bad.Count) FAIL line(s)): $(($bad | Select-Object -First 1))"; $failed++ }
     else { Write-Output "PASS $s" }
 }
-if ($failed -eq 0) { Write-Output "WINSUITES: PASS ($($suites.Count) suites, 0 failed)"; exit 0 }
+if ($suites.Count -gt 0 -and $failed -eq 0) { Write-Output "WINSUITES: PASS ($($suites.Count) suites, 0 failed)"; exit 0 }
 Write-Output "WINSUITES: FAIL ($($suites.Count) suites, $failed failed; see build\winsuites.log)"; exit 1

@@ -78,7 +78,7 @@ while [ "$i" -le "$N" ]; do
   i=$((i + 1))
 done
 
-if [ "$bad" -eq 0 ] && [ "$hang" -eq 0 ]; then st=PASS; else st=FAIL; fi
+if [ "$((acc + rej))" -gt 0 ] && [ "$bad" -eq 0 ] && [ "$hang" -eq 0 ]; then st=PASS; else st=FAIL; fi
 warn=""; [ -n "$TO" ] || warn=" (no timeout command: hangs not detected)"
 where=""; [ "$st" = PASS ] || where="; saved in $CR/"
 echo "fuzz_parse: $st N=$N seed=$SEED over $NSRC fixtures: $acc exit 0, $rej normal errors, $bad crashes, $hang hangs$warn$where"

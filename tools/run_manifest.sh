@@ -65,6 +65,13 @@ JOBS=1
 if [ "$1" = "-j" ]; then JOBS=$2; shift 2; fi
 MANIFEST=${1:-$ROOT/compiler/tests/MANIFEST.txt}
 [ -f "$MANIFEST" ] || { echo "run_manifest: no manifest at $MANIFEST" >&2; exit 2; }
+[ -x "$ROOT/bin/hua" ] || { echo "run_manifest: missing $ROOT/bin/hua (run sh bootstrap.sh)" >&2; exit 1; }
+if [ "$ROOT/compiler/bootstrap/hua.c" -nt "$ROOT/bin/hua" ]; then
+  echo "WARNING: bin/hua is older than compiler/bootstrap/hua.c" >&2
+fi
+_hsum=$(sha256sum "$ROOT/bin/hua" 2>/dev/null | awk '{print $1}')
+[ -n "$_hsum" ] || _hsum=$(shasum -a 256 "$ROOT/bin/hua" 2>/dev/null | awk '{print $1}')
+echo "run_manifest: bin/hua sha256 $_hsum"
 T=$(mktemp -d "${TMPDIR:-/tmp}/manifest.XXXXXX"); trap 'rm -rf "$T"' EXIT
 # Normalise to "<class><TAB><path>[<TAB><text>]": only the whitespace after the class becomes a tab.
 tr -d '\r' <"$MANIFEST" | grep -Ev '^[[:space:]]*(#|$)' | sed 's/[[:space:]]*$//' | sed 's/^[[:space:]]*//' | sed "s/^\([a-z]*\)[[:space:]][[:space:]]*/\1$TAB/" >"$T/list"
@@ -92,4 +99,4 @@ fails=$(grep -c '^FAIL' "$T/out"); total=$(wc -l <"$T/list" | tr -d ' ')
 got=$(grep -Ec '^(ok|FAIL)' "$T/out")
 if [ "$got" -ne "$total" ]; then echo "FAIL $((total - got)) fixture(s) produced no result (a worker died)"; fails=$((fails + total - got)); fi
 echo "run_manifest: $total fixtures, $fails failed"
-[ "$fails" -eq 0 ]
+[ "$total" -gt 0 ] && [ "$fails" -eq 0 ]

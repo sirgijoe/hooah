@@ -39,6 +39,6 @@ tr '\n' '\0' <"$T/list" | xargs -0 -n 1 -P "$JOBS" sh -c 'set -- $0; exec sh too
 n=$(wc -l <"$T/list" | tr -d ' '); d=$(grep -c '^DIFF' "$T/out"); g=$(grep -c '^ok' "$T/out")
 grep '^DIFF' "$T/out" | sort
 [ "$((d + g))" -eq "$n" ] || { echo "typed_run_diff: $((n - d - g)) fixture(s) produced no result"; d=$((d + n - d - g)); }
-[ "$d" -eq 0 ] && st=PASS || st=FAIL
+[ "$n" -gt 0 ] && [ "$d" -eq 0 ] && st=PASS || st=FAIL
 echo "typed_run_diff: $st: $g of $n fixtures give identical stdout, stderr and exit code boxed and typed, $d differ, $(wc -l <"$T/skip" | tr -d ' ') skipped by list"
-[ "$d" -eq 0 ]
+[ "$st" = PASS ]

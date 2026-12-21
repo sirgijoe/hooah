@@ -33,6 +33,6 @@ ok=$(grep -c '^ok ' "$T/out"); fl=$(grep -c '^okfault' "$T/out"); rj=$(grep -c '
 grep '^DIFF' "$T/out" | sort
 tot=$((ok + fl + rj + d))
 [ "$tot" -eq "$COUNT" ] || { echo "fuzz_typed: $((COUNT - tot)) program(s) produced no result"; d=$((d + COUNT - tot)); }
-[ "$d" -eq 0 ] && st=PASS || st=FAIL
+[ "$tot" -gt 0 ] && [ "$tot" -eq "$COUNT" ] && [ "$d" -eq 0 ] && st=PASS || st=FAIL
 echo "fuzz_typed: $st: $COUNT programs (seeds $SEED0..$((SEED0 + COUNT - 1))), $d disagree; $fl ended in a fault, $ok ran clean, $rj rejected by the checker (same in both modes)"
 [ "$d" -eq 0 ]
