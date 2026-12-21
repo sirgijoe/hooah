@@ -1957,7 +1957,7 @@ rule _print_patch_errors_multi(errs [Text], src_by_mod {Text: Text}, fallback_sr
     end
 end
 
-rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Text, allow_fewer Bool, no_test Bool, no_fuzz Bool, stage_c Text, stage_manifest Text, files fs.Files, runner proc.Runner, rnd rand.Source, is_win Bool, app_dir Text, env_root Text?, typed Bool, out io.Out) fails Text
+rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Text, allow_fewer Bool, no_test Bool, no_fuzz Bool, strict Bool, stage_c Text, stage_manifest Text, files fs.Files, runner proc.Runner, rnd rand.Source, is_win Bool, app_dir Text, env_root Text?, typed Bool, out io.Out) fails Text
     raw = files.read(plan_path).or_err(f"cannot read batch plan {plan_path}")?
     plan = _load_plan(raw, plan_path)?
     plan_base = path.parent(plan_path)
@@ -2067,6 +2067,9 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Te
         _print_patch_errors_multi(checked.errors, src_by_mod, err_src, out)
         return Fail(f"{checked.errors.len} check error(s); no files changed")
     end
+    if _strict_refused(strict, checked.modules, st.warnings, entry_name, entry_file, out)
+        return Fail("no files changed")
+    end
     if stage_c != "" and stage_manifest != "" and not no_test
         fmode = "test"
         if fuzz_rules.len > 0 and not no_fuzz
@@ -2090,6 +2093,35 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Te
     end
     _write_files_atomic(files, rnd, file_order, cur_srcs, orig_srcs)?
     out.print(f"OK: batch patched {plan.edits.len} edit(s) across {file_order.len} file(s)")
+end
+
+// `hua patch --strict` / `--batch --strict` (one meaning with `hua check --strict`: nothing with a warning passes): every checker warning of the
+// patched program, counted as `hua check --strict` counts them, old or new, refuses the patch. Prints `PATCH REJECTED`, each warning and
+// `FAIL: <entry> checked, with N warning(s) (--strict: warnings fail)` on stderr and answers true; false (nothing printed) without --strict or warnings.
+rule _strict_refused(strict Bool, mods [ast.LoadedModule], load_warnings [Text], entry_name Text, entry_label Text, out io.Out) Bool
+    if not strict
+        return false
+    end
+    found = [Text]()
+    each lw from load_warnings
+        if lw.starts_with("warning:")
+            found.add(lw)
+        end
+    end
+    found = found.concat(_all_warnings(mods, entry_name))
+    if found.len == 0
+        return false
+    end
+    out.warn("PATCH REJECTED")
+    each w from found
+        out.warn(w)
+    end
+    noun = "warnings"
+    if found.len == 1
+        noun = "warning"
+    end
+    out.warn(f"FAIL: {entry_label} checked, with {found.len} {noun} (--strict: warnings fail)")
+    true
 end
 
 // What loading and checking one patched module inside the project of `entry_file` found.
@@ -2245,6 +2277,7 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
     line_mode = false
     line_old = ""
     line_new = ""
+    strict = false
     i = 1
     while i < args.len
         a = args[i]
@@ -2269,8 +2302,8 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
             line_new = args[i + 2]
             i += 2
         else if a == "--strict"
-            // the launcher (hua.sh / hua.ps1) reads this one: without it fuzz faults are WARN, with it they FAIL; here it is only accepted
-            no_test = no_test
+            // the launcher (hua.sh / hua.ps1) also reads this one: without it fuzz faults are WARN, with it they FAIL; here any checker warning refuses the patch
+            strict = true
         else if a == "--allow-slow"
             // the launcher (hua.sh / hua.ps1) turns this into HUA_FUZZ_ALLOW_SLOW=1 for the test run; here it is only accepted
             no_test = no_test
@@ -2328,7 +2361,7 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
         i += 1
     end
     if batch_file != ""
-        return _patch_batch(batch_file, file, entry_opt, root_opt, allow_fewer, no_test, no_fuzz, stage_c, stage_manifest, files, runner, rnd, is_win, app_dir, env_root, typed, out)
+        return _patch_batch(batch_file, file, entry_opt, root_opt, allow_fewer, no_test, no_fuzz, strict, stage_c, stage_manifest, files, runner, rnd, is_win, app_dir, env_root, typed, out)
     end
     if line_mode and (use_stdin or body_file != "" or is_remove or is_add or rule_name.starts_with("tests:"))
         return Fail("usage: hua patch <file.hua> <rule> --line <old text> <new text> (not with --stdin, --body-file, --remove, --add or tests:)")
@@ -2392,6 +2425,9 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
     if pc.errors.len > 0
         _print_patch_errors_multi(pc.errors, pc.src_by_mod, pr.src, out)
         return Fail(f"{pc.errors.len} check error(s); {file} untouched")
+    end
+    if _strict_refused(strict, checked.modules, st.warnings, _find_root(files, entry_file).entry_rel, entry_file, out)
+        return Fail(f"{file} untouched")
     end
     if entry_opt == "" and not is_add and pr.kind in ["rule", "data", "choice", "const", "removed"]
         _check_importers(file, rule_name, src, old_prog, new_prog, pr.src, files, app_dir, env_root, is_win, out)?
