@@ -164,7 +164,7 @@ end
 // connect() with a TLS handshake that the server never answers
 rule tls_silent() Text
     n = net.fake()
-    l = n.listen("0.0.0.0:465").or(0)
+    _ = n.listen("0.0.0.0:465").or(0)
     o = topts()
     o.tls = tls.with_timeout(tls.default_options(), 20)
     when smtp.connect(n, o)

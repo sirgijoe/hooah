@@ -13,10 +13,10 @@ choice TriageTag
 end
 
 choice AuditError
-    EmptyInput "no Hooah source files supplied"
-    ReadFailed(path Text, why Text) f"cannot read {path}: {why}"
-    WriteFailed(path Text, why Text) f"cannot write {path}: {why}"
-    BadBaseline(why Text) f"invalid baseline JSON: {why}"
+    EmptyInput
+    ReadFailed(path Text, why Text)
+    WriteFailed(path Text, why Text)
+    BadBaseline(why Text)
 end
 
 data RuleMetric

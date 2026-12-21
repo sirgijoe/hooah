@@ -652,7 +652,7 @@ end
 // ---- misuse
 rule before_open(which Int) Text
     n = net.fake()
-    l = n.listen("0.0.0.0:80").or(0)
+    _ = n.listen("0.0.0.0:80").or(0)
     c = websocket.start_client(n, rand.fake(1), "ws://example.test/", websocket.default_config()).or(_spare())
     if which == 0
         when websocket.send_text(n, c, "x")
@@ -751,7 +751,7 @@ end
 
 rule connect_silent() Text
     n = net.fake()
-    l = n.listen("0.0.0.0:80").or(0)
+    _ = n.listen("0.0.0.0:80").or(0)
     cfg = websocket.with_timeout(websocket.default_config(), 30)
     when websocket.connect(n, rand.fake(1), "ws://example.test/", cfg)
         Fail(e) => _en(e)

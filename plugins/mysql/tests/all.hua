@@ -319,7 +319,6 @@ rule test_multipacket_reassembly() Text
     // Build a text resultset whose single row contains a 16,777,216-byte string (split across 2 packets: 0xFFFFFF + remainder)
     // Total row payload: 4 bytes lenenc_int (0xFD + 3-byte len? Wait: 16777216 >= 16777216 so 0xFE + 8-byte len = 9 bytes) + 16777216 bytes = 16777225 bytes.
     // Packet 5: 16777215 bytes (0xFFFFFF), Packet 6: 10 bytes!
-    big_len = 16777216
     hdrs = (fixtures.pkt(1, [1])
         .concat(fixtures.coldef_pkt(2, "s", 251, 45, 0))
         .concat(fixtures.eof_pkt(3, 0, 2)))

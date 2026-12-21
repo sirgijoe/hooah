@@ -431,7 +431,7 @@ end
 // a listener that never says 220
 rule silent_server() Text
     n = net.fake()
-    l = n.listen("0.0.0.0:25").or(0)
+    _ = n.listen("0.0.0.0:25").or(0)
     o = popts()
     o.timeout_ms = 20
     when smtp.connect(n, o)

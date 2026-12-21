@@ -1,9 +1,0 @@
-// Double an integer.
->> (2) == 4
-rule twice(n Int) Int
-    n + n
-end
-
-rule main(sys)
-    sys.print(twice(3))
-end

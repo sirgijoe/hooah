@@ -361,8 +361,8 @@ rule too_many() Text
     n = net.fake()
     ls = n.listen("srv.test:80").or(0)
     a = n.connect("srv.test:80", 100).or(0)
-    b = n.connect("srv.test:80", 100).or(0)
-    c = n.connect("srv.test:80", 100).or(0)
+    _ = n.connect("srv.test:80", 100).or(0)
+    _ = n.connect("srv.test:80", 100).or(0)
     d = n.connect("srv.test:80", 100).or(0)
     stop = signal.fake()
     s = pump(n, httpd.new_server(ls, httpd.Limits(8192, 16384, 64, 1048576, 100, 3, 4096)), stop, 3)
@@ -394,7 +394,7 @@ end
 
 rule start_twice() Text
     n = net.fake()
-    a = httpd.start(n, "h:81", httpd.default_limits())
+    _ = httpd.start(n, "h:81", httpd.default_limits())
     when httpd.start(n, "h:81", httpd.default_limits())
         Pass(srv) => return "started"
         Fail(e) => return "address in use"

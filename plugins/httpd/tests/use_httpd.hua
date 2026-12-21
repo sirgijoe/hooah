@@ -85,7 +85,7 @@ end
 rule ask(n net.Net, c Int, s httpd.Server, notes Notes, stop signal.Watch, raw Text) Text
     _ = n.write(c, raw)
     t1 = turn(n, s, notes, stop, 0)
-    t2 = turn(n, t1.srv, t1.notes, stop, 0)
+    _ = turn(n, t1.srv, t1.notes, stop, 0)
     r = n.read(c, 65536, 0)
     when r
         Pass(b) => return b.as_text.or("<binary>").replace("\r\n", "|")
@@ -124,7 +124,7 @@ rule two_posts() Text
     _ = n.write(c, "GET /notes/1 HTTP/1.1\r\nHost: h\r\n\r\nGET /notes/5 HTTP/1.1\r\nHost: h\r\n\r\n")
     t5 = turn(n, t4.srv, t4.notes, stop, 0)
     t6 = turn(n, t5.srv, t5.notes, stop, 0)
-    t7 = turn(n, t6.srv, t6.notes, stop, 0)
+    _ = turn(n, t6.srv, t6.notes, stop, 0)
     out = drain(n, c)
     n.close(c)
     n.close(ls)

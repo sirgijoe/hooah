@@ -205,10 +205,10 @@ rule _fuzz(seed Int, rounds Int) Bool
         end
         z = parts.join("")
         h = markdown.to_html(z)
-        x = markdown.to_text(z)
-        y = markdown.title(z)
-        f = markdown.front_matter(z)
-        b = markdown.body(z)
+        _ = markdown.to_text(z)
+        _ = markdown.title(z)
+        _ = markdown.front_matter(z)
+        _ = markdown.body(z)
         if h.contains("<script") or h.contains("href=\"javascript")
             return false
         end

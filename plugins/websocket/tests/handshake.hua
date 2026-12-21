@@ -342,7 +342,7 @@ end
 rule silent_client(ms Int) Text
     n = net.fake()
     l = n.listen("0.0.0.0:80").or(0)
-    cl = n.connect("example.test:80", 0).or(0)
+    _ = n.connect("example.test:80", 0).or(0)
     s = websocket.start_server(n, l, websocket.default_config(), 0).or(websocket.server_over(websocket.plain_link(0), websocket.default_config()))
     when websocket.advance(n, s, ms)
         Fail(e) => _en(e)
@@ -416,7 +416,7 @@ end
 // two clients drawing from one random source send different keys
 rule two_keys() Bool
     n = net.fake()
-    l = n.listen("0.0.0.0:80").or(0)
+    _ = n.listen("0.0.0.0:80").or(0)
     r = rand.fake(5)
     a = websocket.start_client(n, r, "ws://example.test/", websocket.default_config()).or(websocket.server_over(websocket.plain_link(0), websocket.default_config()))
     b = websocket.start_client(n, r, "ws://example.test/", websocket.default_config()).or(websocket.server_over(websocket.plain_link(0), websocket.default_config()))

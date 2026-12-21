@@ -163,6 +163,7 @@ TOOLS = [
                 "brief": {"type": "boolean", "default": True, "description": "Core brief. With `topics` the output always starts with the core brief, so `brief: false` together with `topics` is an error"},
                 "list": {"type": "boolean", "default": False, "description": "List every valid topic name with its byte size (`hua fm --list`)"},
                 "topics": {"type": "string", "description": "Comma-separated topic names (e.g. 'fs,json,flags'); not together with `file`"},
+                "for": {"type": "string", "description": "Task description words (`fm --for \"words\"`) to select relevant topics; not together with `topics` or `file`"},
                 "file": {"type": "string", "description": "Optional .hua file inside workspace root to detect needed chunks from"},
             },
         },
@@ -197,7 +198,8 @@ TOOLS = [
                 "allow_slow": {"type": "boolean", "default": False, "description": "Fuzz: a rule that only hits the step limit through slow recursion (naive fib) is a WARN, not a FAIL; real loops still fail"},
                 "no_test": {"type": "boolean", "default": False},
                 "no_fuzz": {"type": "boolean", "default": False, "description": "Skip boundary fuzzing and the differential diff; >> tests still run"},
-                "strict": {"type": "boolean", "default": False, "description": "Boundary-fuzz faults FAIL the patch (default: they are WARN; a loop that never ends always fails)"},
+                "strict": {"type": "boolean", "default": False, "description": "Boundary-fuzz faults and checker warnings FAIL the patch (default: fuzz faults are WARN; a loop that never ends always fails)"},
+                "verbose": {"type": "boolean", "default": False, "description": "Print a PASS line per example (--verbose)"},
                 "entry": {"type": "string", "description": "Optional entry .hua file to check/test the whole bundle (without it, files that use the patched name are checked too)"},
                 "delete": {"type": "string", "description": "Delete the rule named here from `file` (`patch <file> --delete <rule>`); runs no tests; not with `name`, `body`, `edits`"},
                 "line": {
@@ -220,6 +222,7 @@ TOOLS = [
                 "allow_slow": {"type": "boolean", "default": False, "description": "With fuzz: slow recursion hitting the step limit is a WARN, not a FAIL; real loops still fail"},
                 "verbose": {"type": "boolean", "default": False, "description": "Print a PASS line per example (-v)"},
                 "folder": {"type": "string", "description": "Folder inside workspace root: run every .hua file's examples (`test <folder>`); instead of `file`"},
+                "recursive": {"type": "boolean", "default": False, "description": "With `folder`: also run subfolders (`--recursive`)"},
             },
         },
     },
@@ -274,7 +277,36 @@ TOOLS = [
         "description": "One-glance project summary: files, rules, examples, entry, and test result (`status [folder]`).",
         "inputSchema": {
             "type": "object",
-            "properties": {"folder": {"type": "string", "description": "Folder inside workspace root (default: workspace root)"}},
+            "properties": {
+                "folder": {"type": "string", "description": "Folder inside workspace root (default: workspace root)"},
+                "recursive": {"type": "boolean", "default": False, "description": "Also scan subfolders (`--recursive`)"},
+            },
+        },
+    },
+    {
+        "name": "hua_check",
+        "description": "Type-check a .hua file and its >> examples without running them (`check <file>`).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "file": {"type": "string", "description": "Path to .hua file inside workspace root"},
+                "strict": {"type": "boolean", "default": False, "description": "Treat checker warnings as errors (exit non-zero)"},
+                "timings": {"type": "boolean", "default": False, "description": "Include compiler phase timings"},
+            },
+            "required": ["file"],
+        },
+    },
+    {
+        "name": "hua_diagnose",
+        "description": "Run >> examples and group failures by rule, likeliest culprit first (`diagnose <file>`).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "file": {"type": "string", "description": "Path to .hua file inside workspace root"},
+                "rule": {"type": "string", "description": "Focus on one failing rule (`--rule <name>`)"},
+                "all": {"type": "boolean", "default": False, "description": "Lift output size cap (`--all`)"},
+            },
+            "required": ["file"],
         },
     },
     {
@@ -344,18 +376,20 @@ def _call_tool(name, args, notes=None):
         if name == "hua_fm":
             cli = ["fm"]
             if args.get("list"):
-                if args.get("file") or args.get("topics"):
-                    return "hua_fm: `list: true` cannot be combined with `file` or `topics`", True
+                if args.get("file") or args.get("topics") or args.get("for"):
+                    return "hua_fm: `list: true` cannot be combined with `file`, `topics`, or `for`", True
                 rc, txt = _run_bin(["fm", "--list"])
                 return txt, rc != 0
-            if args.get("topics") and args.get("file"):
-                return "hua_fm: pass either `file` or `topics`, not both", True
+            if sum(bool(args.get(k)) for k in ("topics", "file", "for")) > 1:
+                return "hua_fm: pass at most one of `file`, `topics`, or `for`", True
             if args.get("topics") and args.get("brief") is False:
                 return "hua_fm: `brief: false` conflicts with `topics` (topic output always starts with the core brief); drop one of them", True
             if args.get("file"):
                 cli.append(str(_confine_path(args["file"])))
                 if args.get("brief", True):
                     cli.append("--brief")
+            elif args.get("for"):
+                cli.extend(["--for", str(args["for"])])
             elif args.get("topics"):
                 cli.extend(["--topic", args["topics"], "--with-core"])  # the tool keeps the core brief first
             else:
@@ -390,6 +424,26 @@ def _call_tool(name, args, notes=None):
             cli = ["status"]
             if args.get("folder"):
                 cli.append(str(_confine_path(args["folder"])))
+            if args.get("recursive"):
+                cli.append("--recursive")
+            rc, txt = _run_driver(cli)
+            return txt, rc != 0
+        if name == "hua_check":
+            f = str(_confine_path(args["file"]))
+            cli = ["check", f]
+            if args.get("strict"):
+                cli.append("--strict")
+            if args.get("timings"):
+                cli.append("--timings")
+            rc, txt = _run_driver(cli)
+            return txt, rc != 0
+        if name == "hua_diagnose":
+            f = str(_confine_path(args["file"]))
+            cli = ["diagnose", f]
+            if args.get("rule"):
+                cli.extend(["--rule", str(args["rule"])])
+            if args.get("all"):
+                cli.append("--all")
             rc, txt = _run_driver(cli)
             return txt, rc != 0
         if name == "hua_new":
@@ -405,6 +459,8 @@ def _call_tool(name, args, notes=None):
                 if args.get("file") or args.get("fuzz"):
                     return "hua_test: `folder` cannot be combined with `file` or `fuzz`", True
                 cli = ["test", str(_confine_path(args["folder"]))]
+                if args.get("recursive"):
+                    cli.append("--recursive")
                 if args.get("verbose"):
                     cli.append("-v")
                 rc, txt = _run_driver(cli)
@@ -452,6 +508,8 @@ def _call_tool(name, args, notes=None):
                     cli.append("--allow-slow")
                 if no_test:
                     cli.append("--no-test")
+                if args.get("verbose"):
+                    cli.append("--verbose")
                 rc, txt = runner(cli)
                 return txt, rc != 0
             entry_confined = str(_confine_path(args["entry"])) if args.get("entry") else None
@@ -505,6 +563,8 @@ def _call_tool(name, args, notes=None):
                         cli.append("--no-fuzz")
                     if no_test:
                         cli.append("--no-test")
+                    if args.get("verbose"):
+                        cli.append("--verbose")
                     rc, txt = runner(cli)
                     return txt, rc != 0
                 finally:
@@ -537,6 +597,8 @@ def _call_tool(name, args, notes=None):
                     cli.append("--allow-slow")
                 if no_test:
                     cli.append("--no-test")
+                if args.get("verbose"):
+                    cli.append("--verbose")
                 rc, txt = runner(cli)
                 return txt, rc != 0
             finally:

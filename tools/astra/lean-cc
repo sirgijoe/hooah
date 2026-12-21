@@ -1,3 +1,0 @@
-#!/bin/sh
-set -eu
-exec "${ASTRA_CC:-cc}" -ffunction-sections -fdata-sections -Wl,--gc-sections "$@"

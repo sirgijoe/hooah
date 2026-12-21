@@ -105,7 +105,7 @@ end
 
 rule remove_task(app App, i Int) App
     next = app
-    gone = next.tasks.remove_at(i)
+    _ = next.tasks.remove_at(i)
     next
 end
 
@@ -138,7 +138,7 @@ rule update(u ui.Ui, app App, ev Text) App
     else if ev == "key:ESC"
         next.draft = ""
     else if ev == "key:CTRL_C"
-        ok = u.clip_set(_pending(app).join("\n"))
+        _ = u.clip_set(_pending(app).join("\n"))
     else if ev == "key:TAB"
         next.dark = not app.dark
     else if ev.starts_with("resize:")
@@ -236,10 +236,10 @@ end
 // everything after the window is open: restore, run the events, save. The fake window has no `open`, so tests call this.
 rule session(u ui.Ui, files fs.Files, settings Text, fit [Int], s Saved, max_events Int) Nothing
     if fit.len == 4
-        ok = u.place(fit[0], fit[1], fit[2], fit[3], false)
+        _ = u.place(fit[0], fit[1], fit[2], fit[3], false)
     end
     app = loop(u, App(s.tasks, "", s.dark, fit[2], fit[3], false), max_events)
-    ok = save(files, settings, app, u.geometry())
+    _ = save(files, settings, app, u.geometry())
 end
 
 // open the window, then run the session; false when no window could be opened

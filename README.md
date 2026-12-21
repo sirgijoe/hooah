@@ -20,7 +20,7 @@
 
 > A small, strict language where wrong code fails early, says exactly what to write instead, and can't be mistaken for another language.
 
-Hooah (command `hua`) is written in Hooah. The compiler turns `.hua` files into C11 and builds native programs with MSVC on Windows, or with `cc` (gcc or clang) on Linux and macOS. It exists so local AI models can write correct programs, and so a person can still read what each piece does without reading the body.
+Hooah (command `hua`) is written in Hooah. The compiler turns `.hua` files into C11 and builds native programs with MSVC on Windows, or with `cc` (gcc or clang) on Linux and macOS. It exists so AI models—from small local LLMs to the largest cloud frontier models—can write correct programs, and so a person can still read what each piece does without reading the body.
 
 ## What makes it different
 
@@ -98,7 +98,7 @@ If a model or an agent is going to write Hooah from this repository, start here:
 
 ## Models
 
-The compiler works on its own. The models are what let an AI write Hooah: small open models fine-tuned on Hooah programs, which need the field manual ([`docs/FM.md`](./docs/FM.md)) in the prompt. They run in Ollama (`ollama run hf.co/<repo>`):
+The compiler works on its own. Frontier models can write Hooah directly using the field manual ([`docs/FM.md`](./docs/FM.md)) and the agent tools above; for running offline, the fine-tuned small open models below also need the field manual in the prompt and run in Ollama (`ollama run hf.co/<repo>`):
 
 - [Hooah-Qwen3.5-4B](https://huggingface.co/Sirgijoe/Hooah-Qwen3.5-4B)
 - [Hooah-Qwen3.5-9B](https://huggingface.co/Sirgijoe/Hooah-Qwen3.5-9B)

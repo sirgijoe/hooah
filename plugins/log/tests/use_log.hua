@@ -24,9 +24,9 @@ rule two_lines_in_file() Text
     files = fs.fake({})
     clock = time.fake_clock(0)
     lg = log.logger("app")
-    a = log.write(files, "a.log", lg, log.Info, clock, "one", [], false)
-    b = log.write(files, "a.log", lg, log.Debug, clock, "hidden", [], false)
-    c = log.write(files, "a.log", lg, log.Error, clock, "two", [], false)
+    _ = log.write(files, "a.log", lg, log.Info, clock, "one", [], false)
+    _ = log.write(files, "a.log", lg, log.Debug, clock, "hidden", [], false)
+    _ = log.write(files, "a.log", lg, log.Error, clock, "two", [], false)
     r = files.read("a.log")
     when r
         Pass(t) => return t

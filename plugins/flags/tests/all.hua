@@ -15,7 +15,7 @@ rule run(args [Text]) Text
 end
 
 rule summary(p flags.Parsed) Text
-    v = p.given.get("verbose")
+    _ = p.given.get("verbose")
     parts = [Text(flags.get_bool(p, "verbose").or(false)), Text(flags.get_bool(p, "all").or(false)), Text(flags.get_bool(p, "force").or(false)), Text(flags.get_int(p, "count").or(-1)), flags.get_text(p, "out").or("?"), Text(flags.get_float(p, "ratio").or(-1.0)), flags.get_list(p, "include").or([]).join("+"), flags.get_text(p, "name").or("?"), flags.positional(p).join("+")]
     parts.join("|")
 end
