@@ -919,7 +919,7 @@ end
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
-- **`ui` is now a capability (breaking):** `sys.ui` (type `ui.Ui`, `main` only; a helper takes `u ui.Ui`; a plugin gets a `ui.Ui` only as a parameter and lists `ui` in `needs`, like `net`) and `u = ui.fake(screens)` for tests; every former module call `ui.rect(..)` is now `u.rect(..)` and a module call is an error; `dialogs` was already `sys.dialogs`. The fake works on every system (finish-plan 7c below: real windows on Linux and macOS too).
+- **`ui` is now a capability (breaking):** `sys.ui` (type `ui.Ui`, `main` only; a helper takes `u ui.Ui`; a plugin gets a `ui.Ui` only as a parameter and lists `ui` in `needs`, like `net`) and `u = ui.fake(screens)` for tests; every former module call `ui.rect(..)` is now `u.rect(..)` and a module call is an error (except pure `ui.text_width`, `ui.text_fit`, `ui.font_metrics`); `dialogs` was already `sys.dialogs`. The fake works on every system (finish-plan 7c below: real windows on Linux and macOS too).
 #### topic commands
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**

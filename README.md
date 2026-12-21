@@ -126,7 +126,7 @@ There are also ten reference programs in [`examples/reference/`](./examples/refe
 If a model or an agent is going to write Hooah from this repository, start here:
 
 1. Load the manual before writing any code: `hua fm --brief` prints the short core (about 2 KB), `hua fm --topic <name>` prints one chunk and `hua fm --list` lists them. The full text is [`docs/FM.md`](./docs/FM.md). Do not guess the syntax from another language.
-2. Read and change code in small pieces: `hua outline --project <entry.hua>` (signatures only), `hua context <file>` and `hua context --project <entry.hua>` (the code that matters), `hua impact <entry.hua> <name>` (every place a rule is used), and `hua patch <file> <rule>` (replace one rule atomically; it keeps the attached `>>` tests, runs them, and fuzzes the signature before it writes).
+2. Read and change code in small pieces: `hua outline --project <entry.hua>` (signatures only), `hua context <file> <rule|CONST>` and `hua context --project <entry.hua>` (the code that matters), `hua impact <entry.hua> <name>` (every place a rule is used), and `hua patch <file> <rule> --line <old> <new>` (or `--stdin` / `--body-file <path>`; replaces one rule atomically, keeps attached `>>` tests, runs them, and fuzzes the signature before writing).
 3. `hua test <file>` prints one summary line when everything passes. Add `-v` for the full output.
 4. `hua mcp` serves the same commands to agents that speak MCP. It keeps parsed modules in memory between calls.
 
@@ -160,7 +160,7 @@ Every limit here is either a choice (it keeps programs easy to check and hard to
 - **No shared mutable object graphs and no raw pointers.** Values copy on write, which keeps programs memory safe and lets the compiler check that a pure rule has no side effects. Model a graph with ids in lists or maps.
 - **No third-party package registry.** Plugins are pinned by hash and their native symbols are audited, so a plugin cannot quietly gain a network or process capability.
 - **One type per variable, and a name cannot be reused while it is in scope.** Reuse caused use-after-free in the generated C.
-- **A rule must end in a value on every path.** Falling off the end used to return garbage.
+- **A value-returning rule must end in a value on every path.** Falling off the end used to return garbage.
 - **`.add`, `.pop` and `.remove_at` work only on a variable, not on a call result.** On a call result the change would be silently lost.
 - **Out-of-range slices fault instead of clamping.** A wrong index should stop the program, not hide.
 - **No `&&`, `||`, `for x in` or exponent literals like `1e3`.** One way to write each thing, and the error message tells you which.
