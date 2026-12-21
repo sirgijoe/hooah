@@ -16,35 +16,15 @@ where cl >nul 2>nul
 if not errorlevel 1 goto :have_cl
 
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
-if not exist "%VSWHERE%" goto :no_seed
-echo bootstrap: missing compiler\bootstrap\hua.c >&2
-exit /b 1
-
-:no_msvc
+if not exist "%VSWHERE%" goto :no_msvc
 set "VSDIR="
 for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
-if not defined VSDIR goto :no_seed
-echo bootstrap: missing compiler\bootstrap\hua.c >&2
-exit /b 1
-
-:no_msvc
-if not exist "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" goto :no_seed
-echo bootstrap: missing compiler\bootstrap\hua.c >&2
-exit /b 1
-
-:no_msvc
+if not defined VSDIR goto :no_msvc
+if not exist "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" goto :no_msvc
 call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul
-if errorlevel 1 goto :no_seed
-echo bootstrap: missing compiler\bootstrap\hua.c >&2
-exit /b 1
-
-:no_msvc
+if errorlevel 1 goto :no_msvc
 where cl >nul 2>nul
-if errorlevel 1 goto :no_seed
-echo bootstrap: missing compiler\bootstrap\hua.c >&2
-exit /b 1
-
-:no_msvc
+if errorlevel 1 goto :no_msvc
 
 :have_cl
 if not exist "%OUT%" mkdir "%OUT%"

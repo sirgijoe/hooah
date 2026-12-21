@@ -33,6 +33,19 @@ try {
     if ($rc -ne 0) { Bad "plain test should still pass (rc $rc): $e" }
     Run "check ff.hua --timings"
     if ($rc -ne 0 -or $o -notmatch 'codegen 0 ms') { Bad "check --timings should report codegen 0 ms (rc $rc): $o" }
+    # A6: launcher vs hua.exe parity for version, unknown command, and spelling hints
+    Run "version"
+    if ($rc -ne 0 -or $o -notmatch '^hua ') { Bad "version should exit 0 and print 'hua ...' (rc $rc): o='$o' e='$e'" }
+    Rejects "chek" "did you mean"
+    Rejects "no_such_command" "unknown command"
+    # A3: hua test <folder> with subfolders must test the folder's own files and not abort on the subfolder note
+    $dir = Join-Path $T "dir_sub"
+    $sub = Join-Path $dir "sub"
+    New-Item -ItemType Directory -Force -Path $sub | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $dir "ok.hua"), "rule f() Int`n    2`nend`n`n>> f() == 2`n", $utf8)
+    [System.IO.File]::WriteAllText((Join-Path $sub "child.hua"), "rule c() Int`n    3`nend`n`n>> c() == 3`n", $utf8)
+    Run "test dir_sub"
+    if ($rc -ne 0 -or $o -notmatch 'subfolders? with examples' -or $o -notmatch '1 files pass') { Bad "test folder with subfolders failed (rc $rc): o='$o' e='$e'" }
     $ps1 = [System.IO.File]::ReadAllText((Join-Path $Root "hua.ps1"))
     if ($ps1 -match '(?i)astra|python') { Bad "hua.ps1 still routes to the Python front end" }
     $fm = [System.IO.File]::ReadAllText((Join-Path $Root "docs\FM.md"))

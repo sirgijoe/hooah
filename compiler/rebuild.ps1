@@ -52,8 +52,19 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 # UNTESTED-WIN: the second round below was written on Linux and has not run on Windows.
 # After a code generator change gen1.c (made by the old code generator) and gen2.c (made by the new one) legitimately differ.
 # That used to need a manual second pass; this script now does it: it builds gen2.c, runs it to make gen3.c, and the fixpoint is gen2.c == gen3.c.
-$H2 = (Get-FileHash -Algorithm SHA256 $Gen1C).Hash
-$H3 = (Get-FileHash -Algorithm SHA256 $Gen2C).Hash
+function Get-Sha256Hex([string]$Path) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $fs = [System.IO.File]::OpenRead($Path)
+        try { return ([System.BitConverter]::ToString($sha.ComputeHash($fs))).Replace("-", "") }
+        finally { $fs.Dispose() }
+    } finally {
+        $sha.Dispose()
+    }
+}
+
+$H2 = Get-Sha256Hex $Gen1C
+$H3 = Get-Sha256Hex $Gen2C
 Write-Host "gen1.c SHA256: $H2"
 Write-Host "gen2.c SHA256: $H3"
 $Final = $Gen1Exe
@@ -66,7 +77,7 @@ if ($H2 -ne $H3) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & $Gen2Exe build $EntryHua $Gen3C
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    $H4 = (Get-FileHash -Algorithm SHA256 $Gen3C).Hash
+    $H4 = Get-Sha256Hex $Gen3C
     Write-Host "gen3.c SHA256: $H4"
     if ($H3 -ne $H4) {
         Write-Error "Fixpoint mismatch between gen2.c and gen3.c!"

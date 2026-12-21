@@ -121,14 +121,15 @@ if ($all.Count -ge 2 -and [string]$all[0] -eq "patch" -and (($all -contains "--n
     & $HuaTool @all
     exit $LASTEXITCODE
 }
-if ($all.Count -lt 2) { [Console]::Error.WriteLine($usage); exit 2 }
-$Command = $all[0]
+if ($all.Count -eq 0) { [Console]::Error.WriteLine($usage); exit 2 }
+$Command = [string]$all[0]
 if (@("check", "build", "test", "run", "pin", "trust", "patch") -notcontains $Command) {
-    # bin\hua.exe prints the unknown command with a `did you mean` line (1.9). UNTESTED-WIN
+    # bin\hua.exe handles `version`, `help`, and unknown commands with a `did you mean` line (1.9).
     $HuaTool = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "bin\hua.exe"
     if (Test-Path -LiteralPath $HuaTool) { & $HuaTool @all; exit $LASTEXITCODE }
     [Console]::Error.WriteLine("hua: unknown command '$Command'"); [Console]::Error.WriteLine($usage); exit 2
 }
+if ($all.Count -lt 2) { [Console]::Error.WriteLine($usage); exit 2 }
 # group 20 (F4-F6): check, build, test, pin and trust take one file (test: or one folder) and only their own flags, in any order; any other
 # word is exit 2 with the command's usage line (it used to be ignored). `run`: the words after the file go to the program. Same table as hua.sh. UNTESTED-WIN
 $StrictVerbose = $false
@@ -180,8 +181,13 @@ if ($Command -eq "test" -and $all.Count -eq 2 -and (Test-Path -LiteralPath ([str
     if (-not (Test-Path -LiteralPath $HuaTool)) { [Console]::Error.WriteLine("Missing $HuaTool. Run .\bootstrap.cmd first."); exit 1 }
     $tlArgs = @("testlist", $D); if ($TestRec) { $tlArgs += "--recursive" }
     $noteFile = [System.IO.Path]::GetTempFileName()
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
     $rels = @(& $HuaTool @tlArgs 2>$noteFile | ForEach-Object { "$_" } | Where-Object { $_ -ne "" })
+    $tlRc = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
     $notes = @(Get-Content -LiteralPath $noteFile | Where-Object { $_ -ne "" }); Remove-Item -LiteralPath $noteFile -ErrorAction SilentlyContinue
+    if ($tlRc -ne 0) { $notes | ForEach-Object { [Console]::Error.WriteLine($_) }; exit $tlRc }
     $listFile = [System.IO.Path]::GetTempFileName()
     Set-Content -LiteralPath $listFile -Value @($rels | ForEach-Object { Join-Path $D ($_ -replace '/', '\') }) -Encoding UTF8
     $self = $MyInvocation.MyCommand.Path; $n = 0; $failed = @(); $skip = 0; $hf = ""; $hint0 = $env:HUA_TEST_HINT; $env:HUA_TEST_HINT = "0"

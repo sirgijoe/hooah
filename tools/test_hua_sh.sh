@@ -97,4 +97,18 @@ chk "hua.ps1 has no route to the Python front end" "$(grep -c -i 'astra\|python'
 chk "FM.md does not name the Python front end" "$(grep -c 'Python front end\|\./hua ' "$ROOT/docs/FM.md")" 0
 chk "hua help does not name the Python front end" "$("$H" help 2>&1 | grep -c 'Python front end')" 0
 chk "check --timings skips codegen" "$("$H" check "$T/ff.hua" --timings 2>&1 | grep -c 'codegen 0 ms')" 1
+# A6: launcher vs bin/hua parity for version, unknown command, and spelling hints
+"$H" version >"$T/ver.out" 2>"$T/ver.err"; chk "version exit" $? 0
+chk "version output" "$(grep -c '^hua ' "$T/ver.out")" 1
+"$H" chek >/dev/null 2>"$T/chek.err"; chk "chek exit" $? 2
+chk "chek spelling hint" "$(grep -c 'did you mean' "$T/chek.err")" 1
+"$H" no_such_command >/dev/null 2>"$T/nsc.err"; chk "no_such_command exit" $? 2
+chk "no_such_command message" "$(grep -c 'unknown command' "$T/nsc.err")" 1
+# A3: hua test <folder> with subfolders tests own files and prints subfolder note
+mkdir -p "$T/dir_sub/sub"
+printf 'rule f() Int\n    2\nend\n\n>> f() == 2\n' >"$T/dir_sub/ok.hua"
+printf 'rule c() Int\n    3\nend\n\n>> c() == 3\n' >"$T/dir_sub/sub/child.hua"
+"$H" test "$T/dir_sub" >"$T/ds.out" 2>"$T/ds.err"; chk "test folder with subfolders exit" $? 0
+chk "test folder with subfolders summary" "$(cat "$T/ds.out" "$T/ds.err" | grep -c '1 files pass')" 1
+chk "test folder with subfolders note" "$(cat "$T/ds.out" "$T/ds.err" | grep -c 'subfolders* with examples')" 1
 rm -rf "$T"; [ $fail -eq 0 ] && echo "test_hua_sh: ok"; exit $fail
