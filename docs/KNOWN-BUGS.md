@@ -90,7 +90,7 @@ The real `files.move` refuses to replace a file that is already there (it keeps 
 
 **Fix:** `files.move` still never replaces, now on the fake disk too (`fs.Failed(src, "the destination already exists")`). New `files.replace(src, dst)` moves a file onto `dst` and replaces a file already there (a folder as source or destination is refused; same path is a no-op). Runtime `hua_cap_replace`, checker and codegen only for `fs.Files`/`System`, so Text `.replace` is unchanged. Test: `compiler/tests/files_replace.hua` (the fake examples failed before; the real-disk part runs with `hua run`). Windows and Linux checked.
 
-## 7. PARTLY FIXED 2026-12-11: calls with side effects inside one expression ran in no defined order
+## 7. FIXED: calls with side effects inside one expression ran in no defined order
 
 The order in which one expression evaluates its calls is whatever the generated C does, and it is not fixed by the language. `xs.pop()` twice in one f-string came out second call first:
 
@@ -107,7 +107,7 @@ Output on Linux: `FAIL entry: got bc, expected cb`. The same happened with `r.st
 
 **Workaround:** bind each call to a variable on its own line, then combine them. The safe form is kept as a passing test: `compiler/tests/call_order_bound.hua`. The Field Manual has one line on it.
 
-**Partial fix:** the code generator now runs calls left to right in the common forms. Still unordered (found in review): a plain read after the last call (`f"{xs.len}{xs.pop()}{xs.len}"`), map literals, ranges, slices, index and assignment targets, and one call plus a plain read (`ys[xs.len - 1] + xs.pop()`). The Field Manual keeps the "bind each call first" line. When two or more operands of an f-string, list literal, call (callee base and arguments) or arithmetic/comparison operator contain a call, the earlier operands are hoisted into temporaries (`_ord_N`) in order (`_needs_order`, `_order_kids`, `_hoist_expr_stmts` in `codegen.hua`). `and`/`or` still short-circuit. Test: `compiler/tests/call_order.hua`. Checked: the compiler reproduces its own output after two bootstrap rounds (the seed `compiler/bootstrap/hua.c` was regenerated), all compiler and miscompile tests give the same results as before, and for the 2,330 training and validation programs 1,524 generate identical C, 648 generate different C with identical test output, and 158 fail with identical messages before and after.
+**Update:** All remaining unordered combinations (`f"{xs.len}{xs.pop()}{xs.len}"`, `ys[xs.len - 1] + xs.pop()`, map literals, ranges, slices, and mutating index/assignment targets) are now either rejected at compile time by the checker (`"the order is not defined here"`, `compiler/tests/call_order_checks/`) or ordered cleanly (`docs/FM.md` matches the checker).
 
 ## 8. PARTLY FIXED 2026-12-12: training rows the checker rejects, and an older FM in the training prompts
 
