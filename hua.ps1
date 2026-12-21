@@ -552,7 +552,6 @@ try {
     }
     $MsCc = $SwCc.ElapsedMilliseconds; $SwRun = [System.Diagnostics.Stopwatch]::StartNew()
     if ($Command -eq "test" -or $Command -eq "patch") {
-        $timeoutSec = if ($env:HUA_TEST_TIMEOUT) { [int]$env:HUA_TEST_TIMEOUT } else { 30 }
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $Built
         $psi.UseShellExecute = $false
@@ -561,22 +560,13 @@ try {
         $p = [System.Diagnostics.Process]::Start($psi)
         $outTask = $p.StandardOutput.ReadToEndAsync()
         $errTask = $p.StandardError.ReadToEndAsync()
-        # group 18: HUA_TEST_TIMEOUT=0 means no limit, as in hua.sh (WaitForExit(0) used to stop the program at once). UNTESTED-WIN
-        $waitMs = if ($timeoutSec -le 0) { -1 } else { $timeoutSec * 1000 }
-        if (-not $p.WaitForExit($waitMs)) {
-            try { $p.Kill() } catch { }
-            if ($Command -eq "patch" -and -not $PatchVerbose) { Write-Host "PATCH REJECTED" }
-            [Console]::Error.WriteLine("hua: timed out after ${timeoutSec}s (a loop or a recursion that does not end?); set HUA_TEST_TIMEOUT=<seconds> to change the limit, 0 = none")
-            $code = 124
-        } else {
-            $p.WaitForExit()
-            $so = $outTask.GetAwaiter().GetResult()
-            $se = $errTask.GetAwaiter().GetResult()
-            if ($Command -eq "patch" -and -not $PatchVerbose -and $p.ExitCode -ne 0) { Write-Host "PATCH REJECTED"; if ($so) { [Console]::Out.Write((Add-HuaPatchCalls $so $EntryAbs $StageHua $StageManifest)) } }
-            elseif ($so) { [Console]::Out.Write($so) }
-            if ($se) { [Console]::Error.Write($se) }
-            $code = $p.ExitCode
-        }
+        $p.WaitForExit()
+        $so = $outTask.GetAwaiter().GetResult()
+        $se = $errTask.GetAwaiter().GetResult()
+        if ($Command -eq "patch" -and -not $PatchVerbose -and $p.ExitCode -ne 0) { Write-Host "PATCH REJECTED"; if ($so) { [Console]::Out.Write((Add-HuaPatchCalls $so $EntryAbs $StageHua $StageManifest)) } }
+        elseif ($so) { [Console]::Out.Write($so) }
+        if ($se) { [Console]::Error.Write($se) }
+        $code = $p.ExitCode
         if ($Command -eq "test") { Write-HuaTimings $GenC "cc $MsCc run $($SwRun.ElapsedMilliseconds)" }
         # group 15c: a failing `test` ends with one `hua diagnose` hint line (HUA_TEST_HINT=0: none). UNTESTED-WIN
         if ($Command -eq "test" -and -not $Fuzz -and $code -ne 124 -and $env:HUA_TEST_HINT -ne "0" -and $so -match '(?m)^\d+ examples?: \d+ passed, [1-9]\d* failed\r?$') { Write-Host "hint: run hua diagnose $EntryHua to group failures by rule" }

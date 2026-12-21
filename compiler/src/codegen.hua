@@ -5518,17 +5518,21 @@ rule _eb_tests(m ast.LoadedModule, mods {Text: ast.ProgramAst}, typed Bool) Text
     ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false, false, "")
     // a FAIL line names the file: the entry's name comes from HUA_ENTRY_NAME (main.hua defines it as the file given to `hua test`)
     lab = f"\"{m.name}: "
+    wfile = f"\"{m.name}.hua\""
     if m.name == "entry" and m.prog.tests.len > 0
         out += "#ifndef HUA_ENTRY_NAME\n#define HUA_ENTRY_NAME \"entry\"\n#endif\n"
         lab = "HUA_ENTRY_NAME \": "
+        wfile = "HUA_ENTRY_NAME"
     else if m.origin == "" and m.file != ""
         lab = f"\"{m.file}: "
+        wfile = f"\"{_esc_c(m.file)}\""
     else if m.origin == ""
         lab = f"\"{m.name}.hua: "
+        wfile = f"\"{m.name}.hua\""
     end
     each t from m.prog.tests
         // group 14: a fault inside the example ends only this example (hua_test_faulted prints it as a FAIL)
-        out += "    {\n        size_t _tm_t = hua_temp_mark();\n        jmp_buf _tj;\n        if (setjmp(_tj) == 0) {\n        hua_test_begin(&_tj);\n"
+        out += f"    {{\n        size_t _tm_t = hua_temp_mark();\n        jmp_buf _tj;\n        if (setjmp(_tj) == 0) {{\n        hua_test_watch({wfile}, {t.line});\n        hua_test_begin(&_tj);\n"
         when m.prog.exprs[t.expr_id].kind
             ast.EBinary(op, lhs, rhs) =>
                 if op == "=="

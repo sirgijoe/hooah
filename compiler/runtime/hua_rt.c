@@ -45,8 +45,8 @@ BOOLEAN WINAPI SystemFunction036(PVOID RandomBuffer, ULONG RandomBufferLength);
 #include <netdb.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
-#include <pthread.h>
 #endif
+#include <pthread.h>
 #include <poll.h>
 #ifdef __linux__
 #include <sys/syscall.h>   /* renameat2 only; macOS (and the zig cc macOS headers) have no such use */
@@ -3110,6 +3110,113 @@ static int64_t g_test_depth0 = 0;
 static size_t g_test_pend0 = 0;
 static size_t test_pend_len(void);
 static void test_pend_reset(size_t n);
+
+/* Per-example watchdog for `hua test` / `hua patch` (HUA_TEST_TIMEOUT seconds, default 30, 0 = none). */
+static const char* g_tw_file = NULL;
+static int g_tw_line = 0;
+static int g_tw_active = 0;
+static int64_t g_tw_start_ms = 0;
+static int64_t g_tw_limit_ms = -1;
+static char g_tw_limit_str[32] = "30";
+static int g_tw_inited = 0;
+#ifdef _WIN32
+static CRITICAL_SECTION g_tw_lock;
+static int64_t tw_now_ms(void) { return (int64_t)GetTickCount64(); }
+static DWORD WINAPI tw_thread(LPVOID arg) {
+    (void)arg;
+    for (;;) {
+        Sleep(50);
+        EnterCriticalSection(&g_tw_lock);
+        if (g_tw_active && (tw_now_ms() - g_tw_start_ms) >= g_tw_limit_ms) {
+            const char* f = g_tw_file ? g_tw_file : "entry";
+            int ln = g_tw_line;
+            LeaveCriticalSection(&g_tw_lock);
+            fflush(stdout);
+            fprintf(stderr, "hua: example at %s:%d did not finish in %ss (a loop or recursion that does not end?); set HUA_TEST_TIMEOUT=<seconds> to change the limit, 0 = none\n", f, ln, g_tw_limit_str);
+            fflush(stderr);
+            ExitProcess(124);
+        }
+        LeaveCriticalSection(&g_tw_lock);
+    }
+    return 0;
+}
+#else
+static pthread_mutex_t g_tw_lock = PTHREAD_MUTEX_INITIALIZER;
+static int64_t tw_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000LL);
+}
+static void* tw_thread(void* arg) {
+    (void)arg;
+    struct timespec req;
+    req.tv_sec = 0;
+    req.tv_nsec = 50000000L;
+    for (;;) {
+        nanosleep(&req, NULL);
+        pthread_mutex_lock(&g_tw_lock);
+        if (g_tw_active && (tw_now_ms() - g_tw_start_ms) >= g_tw_limit_ms) {
+            const char* f = g_tw_file ? g_tw_file : "entry";
+            int ln = g_tw_line;
+            pthread_mutex_unlock(&g_tw_lock);
+            fflush(stdout);
+            fprintf(stderr, "hua: example at %s:%d did not finish in %ss (a loop or recursion that does not end?); set HUA_TEST_TIMEOUT=<seconds> to change the limit, 0 = none\n", f, ln, g_tw_limit_str);
+            fflush(stderr);
+            _exit(124);
+        }
+        pthread_mutex_unlock(&g_tw_lock);
+    }
+    return NULL;
+}
+#endif
+static void tw_lock(void) {
+#ifdef _WIN32
+    EnterCriticalSection(&g_tw_lock);
+#else
+    pthread_mutex_lock(&g_tw_lock);
+#endif
+}
+static void tw_unlock(void) {
+#ifdef _WIN32
+    LeaveCriticalSection(&g_tw_lock);
+#else
+    pthread_mutex_unlock(&g_tw_lock);
+#endif
+}
+static void tw_init(void) {
+    if (g_tw_inited) return;
+    g_tw_inited = 1;
+    const char* s = getenv("HUA_TEST_TIMEOUT");
+    if (!s || !*s) s = getenv("HUA_FUZZ_TIMEOUT");
+    if (!s || !*s) s = "30";
+    char* end = NULL;
+    double sec = strtod(s, &end);
+    if (end == s || sec <= 0.0) {
+        g_tw_limit_ms = 0;
+        return;
+    }
+    g_tw_limit_ms = (int64_t)(sec * 1000.0 + 0.5);
+    if (g_tw_limit_ms < 1) g_tw_limit_ms = 1;
+    snprintf(g_tw_limit_str, sizeof(g_tw_limit_str), "%s", s);
+#ifdef _WIN32
+    InitializeCriticalSection(&g_tw_lock);
+    HANDLE th = CreateThread(NULL, 0, tw_thread, NULL, 0, NULL);
+    if (th) CloseHandle(th);
+#else
+    pthread_t th;
+    if (pthread_create(&th, NULL, tw_thread, NULL) == 0) pthread_detach(th);
+#endif
+}
+void hua_test_watch(const char* file, int line) {
+    tw_init();
+    if (g_tw_limit_ms <= 0) return;
+    tw_lock();
+    g_tw_file = file;
+    g_tw_line = line;
+    g_tw_start_ms = tw_now_ms();
+    g_tw_active = 1;
+    tw_unlock();
+}
 void hua_test_begin(jmp_buf* jb) {
     g_test_depth0 = hua_depth;
     g_test_pend0 = test_pend_len();
@@ -3119,10 +3226,12 @@ void hua_test_begin(jmp_buf* jb) {
 }
 void hua_test_end(void) {
     hua_test_jmp = NULL;
+    if (g_tw_limit_ms > 0) { tw_lock(); g_tw_active = 0; tw_unlock(); }
 }
 /* the example `label` faulted: one FAIL line with the fault, then where it happened */
 void hua_test_faulted(const char* label) {
     hua_test_jmp = NULL;
+    if (g_tw_limit_ms > 0) { tw_lock(); g_tw_active = 0; tw_unlock(); }
     hua_depth = g_test_depth0;
     test_pend_reset(g_test_pend0);
     g_test_fail++;

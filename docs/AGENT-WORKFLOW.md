@@ -31,7 +31,7 @@ Use the compiler-as-API tools instead of reading full `.hua` files or the full 4
 | 2 | usage error: missing or wrong arguments, an unknown flag, an unknown command |
 | 3 | `impact` / `context`: AMBIGUOUS name, unknown symbol (`no definitions or references found`), a record field (`NOT TRACKED`), or an INCOMPLETE answer |
 
-`hua run` exits with the program's own code, so read a code from `run` as the program's, not as this table. `hua test` stops a test run that takes longer than `HUA_TEST_TIMEOUT` seconds (default 30) with the code of `timeout`, 124.
+`hua run` exits with the program's own code, so read a code from `run` as the program's, not as this table. `hua test` stops any single `>>` example that takes longer than `HUA_TEST_TIMEOUT` seconds (default 30, 0 = none) with the code of `timeout`, 124.
 
 ## Quiet output
 

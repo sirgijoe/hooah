@@ -220,6 +220,7 @@ HuaVal hua_to_text(HuaVal v);
 void hua_fault(const char* code, const char* msg);
 extern jmp_buf* hua_fuzz_jmp;
 extern jmp_buf* hua_test_jmp;
+void hua_test_watch(const char* file, int line);
 void hua_test_begin(jmp_buf* jb);
 void hua_test_end(void);
 void hua_test_faulted(const char* label);

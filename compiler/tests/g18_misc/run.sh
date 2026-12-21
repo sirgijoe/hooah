@@ -14,7 +14,7 @@ HUA_TEST_HINT=0 sh "$HS" test "$D/deeprec.hua" >"$T/o" 2>&1; rc=$?
 [ $rc -ne 0 ] && grep -Fq 'FAIL deeprec.hua: line 1: down(3) == 0: fault[R815]: recursion too deep' "$T/o" && grep -Fq 'FAIL deeprec.hua: line 2: loop(3) == 0: fault[R815]: recursion too deep' "$T/o" && grep -Fq 'never reaches its base case' "$T/o" && grep -Fq '3 examples: 1 passed, 2 failed' "$T/o" || bad "R1 R815 in examples (rc $rc): $(tr '\n' '|' <"$T/o" | head -c 400)"
 # W1 the test time limit names itself
 HUA_TEST_TIMEOUT=2 HUA_TEST_HINT=0 sh "$HS" test "$D/spin.hua" >"$T/o" 2>&1; rc=$?
-[ $rc -eq 124 ] && grep -Fq 'hua: timed out after 2s' "$T/o" && grep -Fq 'HUA_TEST_TIMEOUT' "$T/o" || bad "W1 time limit (rc $rc): $(tr '\n' '|' <"$T/o" | head -c 300)"
+[ $rc -eq 124 ] && grep -Fq 'hua: example at spin.hua:1 did not finish in 2s' "$T/o" && grep -Fq 'HUA_TEST_TIMEOUT' "$T/o" || bad "W1 time limit (rc $rc): $(tr '\n' '|' <"$T/o" | head -c 300)"
 # N1 100,000-deep brackets: the lexer's error, no R815
 awk 'BEGIN { n = 100000; s = ""; for (i = 0; i < n; i++) s = s "("; s = s "1"; for (i = 0; i < n; i++) s = s ")"; printf "rule main(sys)\n    x = %s\n    sys.print(Text(x))\nend\n", s }' >"$T/deep.hua"
 sh "$HS" check "$T/deep.hua" >"$T/o" 2>&1; rc=$?

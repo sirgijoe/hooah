@@ -450,17 +450,14 @@ hua_run_timeout() {
 if [ "$CMD" = "patch" ] || [ "$CMD" = "test" ]; then
   # group 15c: the runtime writes the failed-example count here; a failing `test` then ends with one `hua diagnose` hint line (HUA_TEST_HINT=0: none)
   [ "$CMD" = "test" ] && [ "$MODE" = test ] && [ "${HUA_TEST_HINT:-1}" != 0 ] && { HUA_TEST_FAILS_FILE="$WORK/test.fails"; export HUA_TEST_FAILS_FILE; }
-  HUA_LIMIT="${HUA_TEST_TIMEOUT:-${HUA_FUZZ_TIMEOUT:-30}}"
   if [ "$CMD" = "patch" ] && [ $_pverb -eq 0 ]; then
-    hua_run_timeout "$HUA_LIMIT" "$WORK/$STEM.exe" "$@" > "$WORK/patch.out"
+    "$WORK/$STEM.exe" "$@" </dev/null > "$WORK/patch.out"
     RC=$?
     if [ $RC -eq 0 ]; then cat "$WORK/patch.out"; else echo "PATCH REJECTED"; hua_patch_calls "$WORK/patch.out"; fi
   else
-  hua_run_timeout "$HUA_LIMIT" "$WORK/$STEM.exe" "$@"
-  RC=$?
+    "$WORK/$STEM.exe" "$@" </dev/null
+    RC=$?
   fi
-  # group 18: a run stopped by the time limit says so (it used to end with exit 124 and no message; hua.ps1 already said it)
-  [ $RC -eq 124 ] && echo "hua: timed out after ${HUA_LIMIT}s (a loop or a recursion that does not end?); set HUA_TEST_TIMEOUT=<seconds> to change the limit, 0 = none" >&2
   [ "$CMD" = "test" ] && [ "${HUA_TIMINGS:-}" = 1 ] && hua_timings "cc $T_CC run $(( $(hua_ms) - T_RUN0 ))"
   unset HUA_TEST_FAILS_FILE
   [ "$CMD" = "test" ] && [ -s "$WORK/test.fails" ] && echo "hint: run hua diagnose $ENTRY to group failures by rule"
