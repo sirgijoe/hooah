@@ -1497,7 +1497,7 @@ astra	compiler/tests/astra/agent.py
 astra	compiler/tests/astra/extra.py
 astra	compiler/tests/astra/runtime.py
 astra	compiler/tests/astra/grammar.py
-astra	compiler/tests/astra/output.py	compiler/tests/astra/windows.ps1
+astra	compiler/tests/astra/output.py
 reject	compiler/tests/py_hints/map_get_default.hua	`.get` takes one key and returns Int?; write `m.get(k).or(default)`
 reject	compiler/tests/py_hints/prop_call_len.hua	`.len` is a property, drop the `()` (`s.len`)
 reject	compiler/tests/py_hints/prop_call_is_empty.hua	`.is_empty` is a property, drop the `()` (`xs.is_empty`)

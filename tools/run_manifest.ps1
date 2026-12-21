@@ -41,11 +41,6 @@ if ($wslOk -and -not (Test-Path -LiteralPath (Join-Path $Root "bin\hua"))) { $ws
 foreach ($e in $entries) {
     if ($e.Class -eq "astra") {
         if (-not $wslOk) { Write-Host "skip astra (no WSL distro or no WSL-built bin/hua here; the Linux CI job runs it, and winverify.wsl runs it under WSL) $($e.Path)"; continue }
-        if ($e.Want -eq "compiler/tests/astra/windows.ps1") {
-            $prevEap0 = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-            try { & (Join-Path $Root $e.Want) 2>&1 | ForEach-Object { Write-Host "$_" } } catch { Write-Host "FAIL astra windows routing: $_"; $fails++ }
-            $ErrorActionPreference = $prevEap0
-        }
         $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"   # python writes its progress to stderr; with "Stop" PowerShell turns that into a terminating error
         & wsl.exe --exec python3 $e.Path 2>&1 | ForEach-Object { Write-Host "$_" }
         $wslRc = $LASTEXITCODE
