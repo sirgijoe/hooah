@@ -279,11 +279,19 @@ try {
         $StageInfo = (& $HuaExe @pArgs | Out-String).Trim()
         if ($LASTEXITCODE -ne 0) { if ($StageInfo) { Write-Host $StageInfo }; $code = $LASTEXITCODE; break }
     } else {
-        $SplitArgs = if (($Command -eq "run" -or $Command -eq "test") -and $Mode -ne "fuzz" -and $env:HUA_SPLIT -ne "0") { @("--split") } else { @() }
+        $UseSplit = (($Command -eq "run" -or $Command -eq "test") -and $Mode -ne "fuzz" -and $env:HUA_SPLIT -ne "0")
         if ($Command -eq "run" -or $Command -eq "test" -or $Command -eq "check") {   # the "compiled ..." line is build chatter: gone unless -v, then on stderr
-            if ($Verbose -and $Command -ne "check") { & $HuaExe $Mode $EntryAbs $GenC @SplitArgs | ForEach-Object { [Console]::Error.WriteLine($_) } } else { if ($Command -eq "check") { $env:HUA_WARN_COUNT = "1"; if ($CheckStrict) { $env:HUA_WARN_ALL = "1" } }; & $HuaExe $Mode $EntryAbs $GenC @SplitArgs | Out-Null; Remove-Item Env:HUA_WARN_COUNT -ErrorAction SilentlyContinue; Remove-Item Env:HUA_WARN_ALL -ErrorAction SilentlyContinue }   # group 26: --strict prints every warning (UNTESTED-WIN)
+            if ($Verbose -and $Command -ne "check") {
+                if ($UseSplit) { & $HuaExe $Mode $EntryAbs $GenC "--split" | ForEach-Object { [Console]::Error.WriteLine($_) } }
+                else { & $HuaExe $Mode $EntryAbs $GenC | ForEach-Object { [Console]::Error.WriteLine($_) } }
+            } else {
+                if ($Command -eq "check") { $env:HUA_WARN_COUNT = "1"; if ($CheckStrict) { $env:HUA_WARN_ALL = "1" } }
+                if ($UseSplit) { & $HuaExe $Mode $EntryAbs $GenC "--split" | Out-Null }
+                else { & $HuaExe $Mode $EntryAbs $GenC | Out-Null }
+                Remove-Item Env:HUA_WARN_COUNT -ErrorAction SilentlyContinue; Remove-Item Env:HUA_WARN_ALL -ErrorAction SilentlyContinue
+            }   # group 26: --strict prints every warning (UNTESTED-WIN)
         } else {
-            & $HuaExe $Mode $EntryAbs $GenC @SplitArgs
+            & $HuaExe $Mode $EntryAbs $GenC
         }
         if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
     }
