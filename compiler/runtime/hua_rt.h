@@ -618,6 +618,7 @@ void hua_cap_out_write_bytes(HuaVal cap, HuaVal b);
 HuaVal hua_cap_written(HuaVal cap);
 HuaVal hua_sys_http(void);
 HuaVal hua_http_fake(HuaVal routes);
+HuaVal hua_http_fake_statuses(HuaVal routes, HuaVal statuses);
 HuaVal hua_http_get(HuaVal cap, HuaVal url);
 HuaVal hua_http_post(HuaVal cap, HuaVal url, HuaVal body, HuaVal content_type);
 HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVal headers);

@@ -19,7 +19,7 @@
     "native/AUDIT-EXTRA.txt": "sha256:e1b4f98055b2f0344e59ce7a9057c7f6ce81ad4d35b2dabec53cadf9c4ddad15",
     "sqlite.hua": "sha256:494842b33bc31d02dff1bed79fe56add7d2c7fd3e596704a69e4415e02c2f6f1",
     "sqlite_raw.hua": "sha256:bf7fb7d307fecf99baf43af7e2264daf434efdcb0b11463883f21a7daaa29f0a",
-    "FM-sqlite.md": "sha256:d9abeacfbc45fb08dc1a2f12d2e3f7774d394294dd677616c0ddd094dc337bd5",
+    "FM-sqlite.md": "sha256:26526448be9c3eb401e5aa6017c00f38eadda2851804cd1a70efdb5b53437203",
     "native/shim.c": "sha256:25b6dec39b8b7dffe616c24f5b958e50fa049fec35463ba35f1a7b374ca06906",
     "vendor/sqlite3.c": "sha256:d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
     "native/AUDIT.txt": "sha256:8e801f46ed2daff2da3bb936e75d6e76ed98d3416bb9e3409096fd5c90db7fe3",

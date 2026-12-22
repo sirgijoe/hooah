@@ -95,7 +95,7 @@
     },
     "sqlite": {
       "version": "0.1.0",
-      "manifest": "sha256:7de228f928ad2951a6d8c767a4a5f10d7a342374d24b4d02f01bac500e0a0ec9"
+      "manifest": "sha256:9e470daa578bbc56ca88e6e256e92e0f5c6080b7964d8384a6a3b0e930b4732c"
     },
     "textdiff": {
       "version": "0.1.0",

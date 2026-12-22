@@ -1913,7 +1913,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "mod:regex.find_all" => return "T,T"
         "mod:regex.replace" => return "T,T,T"
         "mod:regex.split" => return "T,T"
-        "mod:http.fake" => return "HM"
+        "mod:http.fake" => return "HM|HM,IM"
         "mod:http.BadUrl" => return "T"
         "mod:http.Unreachable" => return "T,T"
         "mod:http.TimedOut" => return "T"
@@ -4626,7 +4626,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     else if bt.starts_with("StdMod:") and _std_mod_fns(bt.after("StdMod:")).len > 0 and not (mname in _std_mod_fns(bt.after("StdMod:")))
                         smod = bt.after("StdMod:")
                         if smod == "http" and mname == "Response"
-                            prog.errors.add(f"line {ln}: `http` has no function `Response`: " + "a program cannot build a response; in a test, get one from a fake: `http.fake({\"http://x\": \"body\"})` and `client.get(\"http://x\")`")
+                            prog.errors.add(f"line {ln}: `http` has no function `Response`: " + "a program cannot build a response; in a test, get one from a fake: `http.fake({\"http://x\": \"body\"})` (a second map gives a status: `{\"http://x\": 503}`) and `client.get(\"http://x\")`")
                         else
                             prog.errors.add(f"line {ln}: `{smod}` has no function `{mname}`; see FM.md for the list")
                         end
@@ -8213,6 +8213,7 @@ rule builtin_signatures() [Text]
         "`regex.replace(pat, txt, repl)` -> `Text fails regex.Error`",
         "`regex.split(pat, txt)` -> `[Text] fails regex.Error`",
         "`http.fake(routes)` -> `http.Client`",
+        "`http.fake(routes, statuses)` -> `http.Client`",
         "`client.get(url)` -> `http.Response fails http.Error`",
         "`client.post(url, body, content_type)` -> `http.Response fails http.Error`",
         "`client.request(method, url, body, headers)` -> `http.Response fails http.Error`",

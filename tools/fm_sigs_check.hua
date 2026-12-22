@@ -148,6 +148,9 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "fs:routes" or key == "http:routes" or key == "proc:routes" or key == "dialogs:routes" or key == "env:vars" or key == "proc:vars"
         return "{\"a\": \"b\"}"
     end
+    if key == "http:statuses"
+        return "{\"a\": 503}"
+    end
     if key == "rand:seed"
         return "1"
     end

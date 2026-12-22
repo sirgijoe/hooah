@@ -1,0 +1,22 @@
+// A6: `http.fake(routes, statuses)` answers a url with that status; a url not in `statuses` answers 200.
+rule _status(client http.Client, url Text) Int fails http.Error
+    r = client.get(url)?
+    Pass(r.status)
+end
+
+rule _ok(client http.Client, url Text) Bool fails http.Error
+    r = client.get(url)?
+    Pass(r.ok)
+end
+
+rule _client() http.Client
+    http.fake({"http://a": "busy", "http://b": "fine"}, {"http://a": 503})
+end
+
+>> _status(_client(), "http://a") == Pass(503)
+>> _status(_client(), "http://b") == Pass(200)
+>> _ok(_client(), "http://a") == Pass(false)
+
+rule main(sys)
+    sys.print("x")
+end

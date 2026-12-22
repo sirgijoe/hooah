@@ -66,22 +66,30 @@ sh ./bootstrap.sh
 
 ## Run your first program
 
-A report on the folder you are in:
+A report on the folder you are in.
+
+Windows:
 
 ```cmd
 .\hua.cmd run .\examples\apps\sitrep.hua .
 ```
 
+Linux and macOS:
+
 ```sh
 sh ./hua.sh run ./examples/apps/sitrep.hua .
 ```
 
-It prints the size by file type, the heaviest files, stale files, likely duplicates and a GREEN, AMBER or RED call. Two more to try:
+It prints the size by file type, the heaviest files, stale files, likely duplicates and a GREEN, AMBER or RED call. Two more to try.
+
+Windows:
 
 ```cmd
 .\hua.cmd run .\examples\apps\kiln.hua bisque04
 .\hua.cmd run .\examples\apps\delve.hua
 ```
+
+Linux and macOS:
 
 ```sh
 sh ./hua.sh run ./examples/apps/kiln.hua bisque04    # a kiln firing plan with times and a power estimate
@@ -166,7 +174,7 @@ Every limit here is either a choice (it keeps programs easy to check and hard to
 - **No third-party package registry.** Plugins are pinned by hash and their native symbols are audited, so a plugin cannot quietly gain a network or process capability.
 - **One type per variable, and a name cannot be reused while it is in scope.** Reuse caused use-after-free in the generated C.
 - **A value-returning rule must end in a value on every path.** Falling off the end used to return garbage.
-- **`.add`, `.pop` and `.remove_at` work only on a variable, not on a call result.** On a call result the change would be silently lost.
+- **`.add`, `.pop` and `.remove_at` work only on a variable, field or item, not on a call result.** On a call result the change would be silently lost.
 - **Out-of-range slices fault instead of clamping.** A wrong index should stop the program, not hide.
 - **No `&&`, `||`, `for x in` or exponent literals like `1e3`.** One way to write each thing, and the error message tells you which.
 - **A read-only handle (`fs.Read`) cannot be passed where `fs.Files` is expected.** A read-only handle must never gain write access.

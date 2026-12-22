@@ -1,0 +1,7 @@
+rule _say() Text
+    "goto _tco_top;"
+end
+
+rule main(sys)
+    sys.print(_say())
+end

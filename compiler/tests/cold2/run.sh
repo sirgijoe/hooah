@@ -17,6 +17,8 @@ printf 'rule main(sys)\n    sys.print("ok")\nend\n' >"$T/ok.hua"
 rc 2 "B5 check typo" check "$T/ok.hua" --strcit; has "B5 check hint" 'did you mean `--strict`?'
 rc 2 "B5 test typo" test "$T/ok.hua" --fuz; has "B5 test hint" 'did you mean `--fuzz`?'
 rc 2 "B5 bare fm" fm; has "B5 fm usage" '--for'; has "B5 fm usage" '--builtins'; has "B5 fm usage" '--with-core'
+"$ROOT/bin/hua" build compiler/tests/cold2/label.hua "$T/label.c" >"$T/o" 2>&1 || bad "B7 build: $(tr '\n' '|' <"$T/o")"
+[ "$(grep -c '^  _tco_top:;' "$T/label.c")" = 0 ] || bad "B7 a label with no goto in generated C"
 sh "$(dirname "$0")/../cold2_patch/run.sh" || fail=1
 [ $fail -eq 0 ] && echo "PASS cold2"
 exit $fail

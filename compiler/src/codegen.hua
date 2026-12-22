@@ -3391,6 +3391,9 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             if bname == "http" and mname == "fake" and args.len == 1
                                 return f"hua_http_fake({_emit_expr(ctx, args[0])})"
                             end
+                            if bname == "http" and mname == "fake" and args.len == 2
+                                return f"hua_http_fake_statuses({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                            end
                             if bname == "proc" and mname == "fake" and args.len == 1
                                 return f"hua_proc_fake({_emit_expr(ctx, args[0])})"
                             end
@@ -5403,7 +5406,8 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
         fg = mode == "fuzz" or mode.starts_with("fuzz:") or mode.starts_with("fuzzdiff:")
         ctx = EmitCtx(m.name, m.prog, mods, locals, r.err_ty != "", r.ret_ty, {Int: Text}(), [pscope], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), no_tm, tentry and _oparam_rule(r), fg, _tco_name(r, typed, tentry, rraw))
         blk = _emit_block(ctx, r.body, "    ", tail)
-        if blk.code.contains("goto _tco_top;")
+        // a real jump ends its C line; the same words inside a string literal of the program do not
+        if blk.code.contains("goto _tco_top;\n")
             out += "    int64_t _tco_n = 0;\n  _tco_top:;\n"
         end
         out += blk.code

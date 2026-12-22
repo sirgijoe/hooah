@@ -13336,6 +13336,18 @@ HuaVal hua_http_fake(HuaVal routes) {
     return v;
 }
 
+/* http.fake(routes, statuses): the status a fake url answers with (200 when it is not in statuses; kept with proc.fake's codes) */
+HuaVal hua_http_fake_statuses(HuaVal routes, HuaVal statuses) {
+    HuaVal v = hua_http_fake(routes);
+    v.as.cap->fake_codes = make_cap_box(statuses);
+    return v;
+}
+
+static int64_t http_fake_status(HuaVal cap, HuaVal url) {
+    int64_t c = proc_fake_code(cap, url);
+    return c ? c : 200;
+}
+
 #ifdef _WIN32
 static wchar_t* rt_to_wide(const char* s) {
     if (!s) s = "";
@@ -14379,7 +14391,7 @@ HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaV
             const char* fp; size_t fl;
             if (fv.tag != HUA_BYTES) fv = hua_to_text(fv);
             http_body_of(fv, &fp, &fl);
-            return hua_pass(make_http_response(200, fp, fl));
+            return hua_pass(make_http_response(http_fake_status(cap, url), fp, fl));
         }
         return HTTP_UNREACHABLE(url, ft == 2 ? "no fake answers left" : "no fake route matched");
     }
@@ -14725,7 +14737,7 @@ HuaVal hua_http_stream(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVa
                 HuaVal t = hua_to_text(fvv);
                 if (t.tag == HUA_TEXT && t.as.t) rt_stream_put(s, t.as.t, strlen(t.as.t));
             }
-            s->status = 200;
+            s->status = (int)http_fake_status(cap, url);
             s->state = 1;
         } else {
             strcpy(s->err, ft == 2 ? "no fake answers left" : "no fake route matched");

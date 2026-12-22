@@ -23,6 +23,9 @@ $ok = Put "ok.hua" "rule main(sys)`n    sys.print(`"ok`")`nend`n"
 Run 2 "B5 check typo" "check `"$ok`" --strcit"; Has "B5 check hint" 'did you mean `--strict`?'
 Run 2 "B5 test typo" "test `"$ok`" --fuz"; Has "B5 test hint" 'did you mean `--fuzz`?'
 Run 2 "B5 bare fm" 'fm'; Has "B5 fm usage" '--for'; Has "B5 fm usage" '--builtins'; Has "B5 fm usage" '--with-core'
+$lc = Join-Path $T "label.c"
+& .\bin\hua.exe build compiler\tests\cold2\label.hua $lc | Out-Null; if ($LASTEXITCODE -ne 0) { Bad "B7 build failed" }
+if (Select-String -LiteralPath $lc -Pattern '^  _tco_top:;' -Quiet) { Bad "B7 a label with no goto in generated C" }
 Remove-Item -Recurse -Force -LiteralPath $T -ErrorAction SilentlyContinue
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "..\cold2_patch\run.ps1"); if ($LASTEXITCODE -ne 0) { $script:fail = 1 }
 if ($script:fail -eq 0) { Write-Output "PASS cold2"; exit 0 }
