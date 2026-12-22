@@ -1,0 +1,3 @@
+rule f(xs [Int]) [Int]
+    xs.reverse()
+end

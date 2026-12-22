@@ -562,7 +562,8 @@ rule _completeness_check(chk Text, b_mods [Text], b_meths [Text], out io.Out) In
     // unless it is an explicit error-stub or property-only check.
     err_or_prop = [
         "as_bool", "as_float", "as_int", "as_list", "as_map", "as_text",
-        "is_empty", "len", "to_list", "asked", "printed", "text", "copy"
+        "is_empty", "len", "to_list", "asked", "printed", "text", "copy",
+        "reverse", "append_text"
     ]
     ui_stubs = [
         "open", "clip_set", "place", "target", "clip_get", "fake_pixel",
@@ -705,6 +706,85 @@ rule _completeness_check(chk Text, b_mods [Text], b_meths [Text], out io.Out) In
     0
 end
 
+rule _alias_check(cg Text, out io.Out) Int
+    // Mechanically scan codegen.hua for two built-in names calling the same hua_* runtime function
+    // in the same dispatch rule. Allowed list is empty unless explicitly justified.
+    cur_rule = ""
+    cur_mname = ""
+    seen_pairs = [Text]()
+    rt_keys = [Text]()
+    rt_names = [Text]()
+    lines = cg.lines
+    each idx from 0..lines.len
+        t = lines[idx].trim
+        if t.starts_with("rule ")
+            cur_rule = t.after("rule ")
+            lp = cur_rule.index_of("(").or(cur_rule.len)
+            cur_rule = cur_rule[0..lp].trim
+            cur_mname = ""
+            continue
+        end
+        if t.contains("mname == \"") and not t.contains("mname in [")
+            m2 = t.after("mname == \"")
+            if m2.contains("\"")
+                cur_mname = m2[0..m2.index_of("\"").or(0)]
+            end
+        else if t.starts_with("else if ") or t.starts_with("end")
+            if not t.contains("mname == \"")
+                cur_mname = ""
+            end
+        end
+        if cur_mname != "" and t.starts_with("return ") and t.contains("hua_")
+            h_after = t.after("hua_")
+            // Extract identifier chars of hua_*
+            fn_end = 0
+            while fn_end < h_after.len
+                c = h_after[fn_end]
+                if not (c.is_letters or c.is_digits or c == "_")
+                    break
+                end
+                fn_end += 1
+            end
+            hua_fn = "hua_" + h_after[0..fn_end]
+            // Ignore generic wrappers/nothing and variant constructors (hua_data_of)
+            is_upper = cur_mname.len > 0 and cur_mname[0] >= "A" and cur_mname[0] <= "Z"
+            if not is_upper and not (hua_fn in ["hua_nothing", "hua_int", "hua_float", "hua_bool", "hua_text", "hua_to_float_val", "hua_pend_push", "hua_str_pend", "hua_data_of"])
+                rk = cur_rule + "|" + hua_fn
+                pair = rk + "|" + cur_mname
+                if not (pair in seen_pairs)
+                    seen_pairs.add(pair)
+                    rt_keys.add(rk)
+                    rt_names.add(cur_mname)
+                end
+            end
+            cur_mname = ""
+        end
+    end
+    dups = [Text]()
+    each i from 0..rt_keys.len
+        names_for_k = [Text]()
+        each j from 0..rt_keys.len
+            if rt_keys[j] == rt_keys[i] and not (rt_names[j] in names_for_k)
+                names_for_k.add(rt_names[j])
+            end
+        end
+        if names_for_k.len > 1
+            msg = rt_keys[i] + " <- " + names_for_k.join(", ")
+            if not (msg in dups)
+                dups.add(msg)
+            end
+        end
+    end
+    out.print(f"Alias check (codegen runtime grouping): {seen_pairs.len} dispatch(es), {dups.len} alias group(s)")
+    each d from dups
+        out.print(f"  FAIL ALIAS: {d}")
+    end
+    if dups.len > 0 or seen_pairs.len == 0
+        return 1
+    end
+    0
+end
+
 rule _reverse_report(runner proc.Runner, files fs.Files, found [SigEntry], out io.Out) Int fails Text
     res = runner.run_args("sh", ["-c", "./hua.sh fm --builtins"], 0)?
     if res.code != 0
@@ -777,7 +857,15 @@ rule _reverse_report(runner proc.Runner, files fs.Files, found [SigEntry], out i
         Pass(chk_txt) =>
             comp_rc = _completeness_check(chk_txt, b_mods, b_meths, out)
     end
-    if missing.len > 0 or total_b == 0 or comp_rc != 0
+    alias_rc = 0
+    when files.read("compiler/src/codegen.hua")
+        Fail(e) =>
+            out.print(f"FAIL fm_sigs: cannot read compiler/src/codegen.hua: {e}")
+            alias_rc = 1
+        Pass(cg_txt) =>
+            alias_rc = _alias_check(cg_txt, out)
+    end
+    if missing.len > 0 or total_b == 0 or comp_rc != 0 or alias_rc != 0
         return Pass(1)
     end
     Pass(0)

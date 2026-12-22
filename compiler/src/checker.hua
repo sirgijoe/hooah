@@ -349,7 +349,7 @@ end
 
 // What an operation needs, for a message.
 rule _op_need(name Text) Text
-    if name in ["add", "pop", "remove_at", "sum", "first", "last", "min", "max", "map", "keep", "any", "all", "sorted", "unique", "reversed", "reverse", "concat", "join"]
+    if name in ["add", "pop", "remove_at", "sum", "first", "last", "min", "max", "map", "keep", "any", "all", "sorted", "unique", "reversed", "concat", "join"]
         return "a list"
     end
     if name in ["trim", "lower", "upper", "words", "lines", "chars", "codes", "split", "replace", "after", "pad_start", "starts_with", "ends_with", "is_digits", "is_letters"]
@@ -1686,7 +1686,6 @@ rule _builtin_sig(kind Text, name Text) Text
         "list.contains" => return "E"
         "list.join" => return "T"
         "list.reversed" => return "-"
-        "list.reverse" => return "-"
         "list.first" => return "-"
         "list.last" => return "-"
         "list.sum" => return "-"
@@ -1924,7 +1923,6 @@ rule _fs_sig(name Text) Text
         "read_bytes" => return "T"
         "write_bytes" => return "T,Y"
         "append" => return "T,T"
-        "append_text" => return "T,T"
         "exists" => return "T"
         "list" => return "T"
         "make_dir" => return "T"
@@ -2098,7 +2096,7 @@ rule _check_builtin(prog ast.ProgramAst, ln Int, bt Text, mname Text, args [Int]
         parts = chosen.split(",")
         each pi from 0..parts.len
             aty = prog.exprs[args[pi]].ty
-            if aty == "Bytes" and parts[pi] == "T" and kind in ["sys", "fs"] and mname in ["write", "append", "append_text", "replace"]
+            if aty == "Bytes" and parts[pi] == "T" and kind in ["sys", "fs"] and mname in ["write", "append", "replace"]
                 if mname == "write"
                     prog.errors.add(f"line {ln}: `files.write` takes Text; to write Bytes use `files.write_bytes(p, b)`")
                 else
@@ -3797,7 +3795,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             end
                         Absent => _ = 0
                     end
-                    if ty == "?" and not is_rec and bt in ["Int", "Float", "Bool"] and fname in ["len", "is_empty", "trim", "lower", "upper", "words", "lines", "chars", "codes", "is_digits", "is_letters", "first", "last", "min", "max", "sum", "unique", "reversed", "reverse", "sorted", "keys", "values", "to_list", "to_set", "printed"]
+                    if ty == "?" and not is_rec and bt in ["Int", "Float", "Bool"] and fname in ["len", "is_empty", "trim", "lower", "upper", "words", "lines", "chars", "codes", "is_digits", "is_letters", "first", "last", "min", "max", "sum", "unique", "reversed", "sorted", "keys", "values", "to_list", "to_set", "printed"]
                         prog.errors.add(f"line {ln}: `{bt}` has no field or property `.{fname}`; it works on a list, map, set or Text, not on {bt} values")
                         ty = "?"
                     else if ty == "?" and not is_rec and _prop_misfit(bt, fname) != ""
@@ -3834,7 +3832,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             end
                         else if fname == "values" and (_is_map(bt) or bt == "?")
                             ty = f"[{_map_val_type(bt)}]"
-                        else if fname in ["sorted", "reversed", "reverse", "unique"] and (bt.starts_with("[") or bt == "Text" or bt == "?")
+                        else if fname == "reverse" and (bt.starts_with("[") or bt == "Text" or bt == "?")
+                            prog.errors.add(f"line {ln}: `.reverse` was removed (lists do not mutate in place); use `.reversed` for a new reversed value")
+                            ty = bt
+                        else if fname in ["sorted", "reversed", "unique"] and (bt.starts_with("[") or bt == "Text" or bt == "?")
                             if fname == "sorted" and bt.starts_with("[") and not _orderable_elem(_elem_type(bt))
                                 prog.errors.add(f"line {ln}: `.sorted` with no key cannot order `{_elem_type(bt)}` items (they would keep their old order); use `.sorted(field)` or `.sorted(rule)`")
                             end
@@ -4634,7 +4635,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Nothing!fs.Error"
                     else if mname == "replace" and args.len == 2 and (bt == "System" or bt == "fs.Files")
                         ty = "Nothing!fs.Error"
-                    else if mname in ["write", "append", "append_text", "move", "make_dir", "unzip", "zip"] and (bt == "System" or bt == "fs.Files" or bt == "?")
+                    else if mname == "append_text" and (bt == "System" or bt == "fs.Files" or bt == "?")
+                        prog.errors.add(f"line {ln}: `.append_text(..)` was removed; use `.append(p, txt)`")
+                        ty = "Nothing!fs.Error"
+                    else if mname in ["write", "append", "move", "make_dir", "unzip", "zip"] and (bt == "System" or bt == "fs.Files" or bt == "?")
                         ty = "Nothing!fs.Error"
                     else if mname == "zip_list" and (bt == "System" or bt == "fs.Files" or bt == "?")
                         ty = "[Text]!fs.Error"
@@ -4739,7 +4743,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         end
                     else if mname in ["map", "keep", "any", "all"] and bt.starts_with("[")
                         ty = _fn_call_type(prog, env, args, bt, mname)
-                    else if mname in ["sorted", "reversed", "reverse", "unique", "concat"] and (bt.starts_with("[") or bt == "Text" or bt == "?")
+                    else if mname == "reverse" and (bt.starts_with("[") or bt == "Text" or bt == "?")
+                        prog.errors.add(f"line {ln}: `.reverse()` was removed (lists do not mutate in place); use `.reversed` for a new reversed value")
+                        ty = bt
+                    else if mname in ["sorted", "reversed", "unique", "concat"] and (bt.starts_with("[") or bt == "Text" or bt == "?")
                         if mname == "sorted" and args.len == 0 and bt.starts_with("[") and not _orderable_elem(_elem_type(bt))
                             prog.errors.add(f"line {ln}: `.sorted` with no key cannot order `{_elem_type(bt)}` items (they would keep their old order); use `.sorted(field)` or `.sorted(rule)`")
                         end
@@ -7916,7 +7923,6 @@ rule builtin_signatures() [Text]
         "`xs.index_of(x)` -> `Int?`",
         "`xs.sorted(desc)` -> `[T]`",
         "`xs.reversed()` -> `[T]`",
-        "`xs.reverse()` -> `[T]`",
         "`xs.unique()` -> `[T]`",
         "`xs.concat(other)` -> `[T]`",
         "`xs.first()` -> `T?`",
@@ -7976,7 +7982,6 @@ rule builtin_signatures() [Text]
         "`files.read(p)` -> `Text fails fs.Error`",
         "`files.write(p, txt)` -> `Nothing fails fs.Error`",
         "`files.append(p, txt)` -> `Nothing fails fs.Error`",
-        "`files.append_text(p, txt)` -> `Nothing fails fs.Error`",
         "`files.replace(p, txt)` -> `Nothing fails fs.Error`",
         "`files.read_bytes(p)` -> `Bytes fails fs.Error`",
         "`files.write_bytes(p, b)` -> `Nothing fails fs.Error`",

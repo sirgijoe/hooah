@@ -3102,7 +3102,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
             if fname == "sorted"
                 return f"hua_list_sorted({be}, false)"
             end
-            if fname == "reversed" or fname == "reverse"
+            if fname == "reversed"
                 return f"hua_list_reversed({be})"
             end
             if fname == "first"
@@ -3620,9 +3620,6 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     if mname == "append" and args.len == 2
                         return f"hua_cap_append({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                     end
-                    if mname == "append_text" and args.len == 2
-                        return f"hua_cap_append_text({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
-                    end
                     if mname == "remove" and args.len == 1
                         if _is_map(ctx.prog.exprs[base_id].ty)
                             bp = _emit_lval_ptr(ctx, base_id)
@@ -3860,7 +3857,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                         end
                         return f"hua_list_sorted({be}, {desc_s})"
                     end
-                    if (mname == "reversed" or mname == "reverse") and args.len == 0
+                    if mname == "reversed" and args.len == 0
                         return f"hua_list_reversed({be})"
                     end
                     if mname == "first" and args.len == 0

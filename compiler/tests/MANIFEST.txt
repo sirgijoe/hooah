@@ -1801,3 +1801,5 @@ reject	compiler/tests/call_order_checks/reject_range.hua	the order is not define
 reject	compiler/tests/call_order_checks/reject_slice.hua	the order is not defined here
 reject	compiler/tests/call_order_checks/reject_index_target.hua	the order is not defined here
 reject	compiler/tests/call_order_checks/reject_assign_target.hua	the order is not defined here
+reject	compiler/tests/miscompile-tests/reject_reverse.hua	use `.reversed` for a new reversed value
+reject	compiler/tests/miscompile-tests/reject_append_text.hua	use `.append(p, txt)`

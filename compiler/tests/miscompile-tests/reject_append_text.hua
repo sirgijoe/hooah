@@ -1,0 +1,6 @@
+use fs
+
+rule f(files fs.Files) Nothing fails fs.Error
+    files.append_text("a.txt", "x")?
+    Pass(Nothing)
+end
