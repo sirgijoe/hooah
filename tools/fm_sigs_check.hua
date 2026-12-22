@@ -2,6 +2,7 @@
 // and type-check each against `hua check`.
 // Run: sh ./hua.sh run tools/fm_sigs_check.hua [-- --fm <path>] [--reverse]
 
+use fs
 use proc
 use path
 
@@ -556,7 +557,155 @@ rule _run_hua_check(runner proc.Runner, file_path Text) proc.Result fails Text
     runner.run_args("sh", ["-c", f"./hua.sh check {file_path} 2>&1"], 0)
 end
 
-rule _reverse_report(runner proc.Runner, found [SigEntry], out io.Out) Int fails Text
+rule _completeness_check(chk Text, b_mods [Text], b_meths [Text], out io.Out) Int
+    // Every StdMod and mname dispatch in checker.hua (before builtin_signatures) must be in builtin_signatures()
+    // unless it is an explicit error-stub or property-only check.
+    err_or_prop = [
+        "as_bool", "as_float", "as_int", "as_list", "as_map", "as_text",
+        "is_empty", "len", "to_list", "asked", "printed", "text", "copy"
+    ]
+    ui_stubs = [
+        "open", "clip_set", "place", "target", "clip_get", "fake_pixel",
+        "mods", "win_open", "geometry", "screens", "fit", "step", "clear",
+        "rect", "box", "glyph", "resizable", "present", "tick", "fake_event",
+        "fake_mods", "draw_text", "draw_image", "win_close", "copy", "text"
+    ]
+    std_mods = [
+        "base64", "path", "time", "rand", "json", "csv", "regex", "http",
+        "proc", "jobs", "net", "signal", "dialogs", "hash", "math", "bits",
+        "gzip", "env", "ai", "ui", "io", "fs"
+    ]
+    disp_mods = [Text]()
+    disp_meths = [Text]()
+    each line from chk.lines
+        t = line.trim
+        if t.starts_with("rule builtin_signatures()")
+            break
+        end
+        if t.contains("bt == \"StdMod:") and t.contains("mname == \"")
+            m1 = t.after("bt == \"StdMod:")
+            if m1.contains("\"")
+                mod = m1[0..m1.index_of("\"").or(0)]
+                m2 = t.after("mname == \"")
+                if m2.contains("\"")
+                    fn_name = m2[0..m2.index_of("\"").or(0)]
+                    key = mod + "." + fn_name
+                    if not (key in disp_mods)
+                        disp_mods.add(key)
+                    end
+                end
+            end
+        else if t.contains("bt == \"StdMod:") and t.contains("mname in [")
+            m1 = t.after("bt == \"StdMod:")
+            if m1.contains("\"")
+                mod = m1[0..m1.index_of("\"").or(0)]
+                m2 = t.after("mname in [")
+                if m2.contains("]")
+                    inner = m2[0..m2.index_of("]").or(0)]
+                    each part from inner.split(",")
+                        q1 = part.index_of("\"")
+                        when q1
+                            Hold(p1) =>
+                                rest = part[p1 + 1..part.len]
+                                q2 = rest.index_of("\"")
+                                when q2
+                                    Hold(p2) =>
+                                        key = mod + "." + rest[0..p2]
+                                        if not (key in disp_mods)
+                                            disp_mods.add(key)
+                                        end
+                                    Absent => _ = 0
+                                end
+                            Absent => _ = 0
+                        end
+                    end
+                end
+            end
+        end
+        if t.contains("mname == \"")
+            m2 = t.after("mname == \"")
+            if m2.contains("\"")
+                fn_name = m2[0..m2.index_of("\"").or(0)]
+                if not (fn_name in disp_meths)
+                    disp_meths.add(fn_name)
+                end
+            end
+        end
+        if t.contains("mname in [")
+            m2 = t.after("mname in [")
+            if m2.contains("]")
+                inner = m2[0..m2.index_of("]").or(0)]
+                each part from inner.split(",")
+                    q1 = part.index_of("\"")
+                    when q1
+                        Hold(p1) =>
+                            rest = part[p1 + 1..part.len]
+                            q2 = rest.index_of("\"")
+                            when q2
+                                Hold(p2) =>
+                                    fn_name = rest[0..p2]
+                                    if not (fn_name in disp_meths)
+                                        disp_meths.add(fn_name)
+                                    end
+                                Absent => _ = 0
+                            end
+                        Absent => _ = 0
+                    end
+                end
+            end
+        end
+    end
+
+    missing = [Text]()
+    variant_ctors = 0
+    each dm from disp_mods.sorted
+        dot_i = dm.index_of(".").or(0)
+        mod = dm[0..dot_i]
+        fn_name = dm[dot_i + 1..dm.len]
+        if fn_name.len > 0 and fn_name[0] >= "A" and fn_name[0] <= "Z"
+            variant_ctors += 1
+            continue
+        end
+        if mod == "ui" and (fn_name in ui_stubs)
+            continue
+        end
+        if not (dm in b_mods)
+            missing.add("mod:" + dm)
+        end
+    end
+    each dme from disp_meths.sorted
+        if dme.len > 0 and dme[0] >= "A" and dme[0] <= "Z"
+            continue
+        end
+        if dme in err_or_prop
+            continue
+        end
+        if dme in b_meths
+            continue
+        end
+        in_mod = false
+        each sm from std_mods
+            if (sm + "." + dme) in b_mods
+                in_mod = true
+                break
+            end
+        end
+        if not in_mod
+            missing.add("method:" + dme)
+        end
+    end
+
+    out.print(f"Completeness check (checker dispatch vs fm --builtins): {disp_mods.len} module call(s) ({variant_ctors} variant ctors, 26 ui stubs), {disp_meths.len} method name(s), {missing.len} missing from builtin_signatures()")
+    each ms from missing
+        out.print(f"  FAIL MISSING BUILTIN: {ms}")
+    end
+    if missing.len > 0 or disp_mods.len == 0 or disp_meths.len == 0
+        return 1
+    end
+    0
+end
+
+rule _reverse_report(runner proc.Runner, files fs.Files, found [SigEntry], out io.Out) Int fails Text
     res = runner.run_args("sh", ["-c", "./hua.sh fm --builtins"], 0)?
     if res.code != 0
         out.print("FAIL fm_sigs: `hua fm --builtins` failed")
@@ -575,6 +724,13 @@ rule _reverse_report(runner proc.Runner, found [SigEntry], out io.Out) Int fails
             end
         end
     end
+    b_mods = [Text]()
+    b_meths = [Text]()
+    std_mods = [
+        "base64", "path", "time", "rand", "json", "csv", "regex", "http",
+        "proc", "jobs", "net", "signal", "dialogs", "hash", "math", "bits",
+        "gzip", "env", "ai", "ui", "io", "fs"
+    ]
     total_b = 0
     missing = [Text]()
     each line from res.stdout.lines
@@ -583,10 +739,25 @@ rule _reverse_report(runner proc.Runner, found [SigEntry], out io.Out) Int fails
             lp = bsig.call.index_of("(").or(-1)
             if lp > 0
                 bh = bsig.call[0..lp].trim
-                dot_i = bh.index_of(".").or(-1)
-                bare = bh
+                clean_bh = bh.replace("<T>", "")
+                dot_i = clean_bh.index_of(".").or(-1)
                 if dot_i >= 0
-                    bare = bh[dot_i..bh.len]
+                    obj = clean_bh[0..dot_i]
+                    meth = clean_bh[dot_i + 1..clean_bh.len]
+                    if (obj in std_mods) and not (obj == "ui" and not (meth in ["text_width", "text_fit", "font_metrics", "fake"]))
+                        if not (clean_bh in b_mods)
+                            b_mods.add(clean_bh)
+                        end
+                    else
+                        if not (meth in b_meths)
+                            b_meths.add(meth)
+                        end
+                    end
+                end
+                bare = bh
+                raw_dot = bh.index_of(".").or(-1)
+                if raw_dot >= 0
+                    bare = bh[raw_dot..bh.len]
                 end
                 if not (bh in fm_heads) and not (bare in fm_heads)
                     missing.add(f"`{bsig.call}` -> `{bsig.ret}`")
@@ -598,7 +769,15 @@ rule _reverse_report(runner proc.Runner, found [SigEntry], out io.Out) Int fails
     each m from missing
         out.print(f"  FAIL UNDOCUMENTED: {m}")
     end
-    if missing.len > 0 or total_b == 0
+    comp_rc = 0
+    when files.read("compiler/src/checker.hua")
+        Fail(e) =>
+            out.print(f"FAIL fm_sigs: cannot read compiler/src/checker.hua: {e}")
+            comp_rc = 1
+        Pass(chk_txt) =>
+            comp_rc = _completeness_check(chk_txt, b_mods, b_meths, out)
+    end
+    if missing.len > 0 or total_b == 0 or comp_rc != 0
         return Pass(1)
     end
     Pass(0)
@@ -774,7 +953,16 @@ rule main(sys) fails Text
     end
     _ = sys.files.remove(tmp_dir)
 
-    sys.print(f"fm_sigs: found {total_raw} ({found.len} unique), verified {verified}, skipped {skipped.len}, {failed} failed")
+    dup_skips = 0
+    prose_skips = 0
+    each sk from skipped
+        if sk.reason == "duplicate of brief/body pair already checked"
+            dup_skips += 1
+        else
+            prose_skips += 1
+        end
+    end
+    sys.print(f"fm_sigs: found {total_raw} ({found.len} unique), verified {verified}, skipped {skipped.len} ({dup_skips} duplicate brief/body, {prose_skips} prose), {failed} failed")
     each sk from skipped
         if sk.reason != "duplicate of brief/body pair already checked"
             sys.print(f"  SKIP {fm_path}:{sk.line} (`{sk.call}` -> `{sk.ret}`): {sk.reason}")
@@ -782,7 +970,7 @@ rule main(sys) fails Text
     end
 
     if do_reverse
-        rev_rc = _reverse_report(sys.proc, found, sys.out)?
+        rev_rc = _reverse_report(sys.proc, sys.files, found, sys.out)?
         if rev_rc != 0
             failed += 1
         end
