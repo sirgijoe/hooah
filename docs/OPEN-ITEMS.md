@@ -11,8 +11,13 @@ Single consolidated list of remaining open items from `docs/KNOWN-BUGS.md`, `doc
 - **146 `hooah_train_5.jsonl` rows** (`docs/KNOWN-BUGS.md#L112-L116`): `x = Nothing` placeholders later assigned in `when` arms and empty types after `.ok_or(..)?`/`.or_err(..)?` are rejected by `hua check` (dropped in `hooah_train_6.jsonl`).
   - **Proposed outcome:** Keep strict checker rejection; train on `hooah_train_6.jsonl` and future clean exports.
 
+- **`tools/check_repo_hua.hua` on Windows:** run with no arguments it fails to start `bin/hua.exe` (relative path with forward slashes); `.\hua.cmd run tools\check_repo_hua.hua -- x "<full path>\bin\hua.exe"` passes.
+  - **Proposed outcome:** Resolve the default path in the tool.
+- **Test time limit (cold review 2, A1):** `HUA_TEST_TIMEOUT` stays 30 s; the review suggested 10 s, but two plugin examples take over 3 s and Joe v2 has examples of 15 s.
+  - **Proposed outcome:** Revisit after the slow Joe v2 `calcpage` examples are split.
+
 ## 2. Windows Verification Status (`tools/run_winsuites.ps1`)
-- **Verified in `tools/run_winsuites.ps1` (27 suites):** `fs_copy_win`, `fs_unzip_win`, `fs_err_win`, `proc_env_win`, `proc_rw_win`, `net_win`, `http_win`, `signal_win`, `stack_limit_win`, `diag_flags_win`, `native_plugin_win` (`nativedemo`, `sqlite`, `tools/plugin_audit.ps1`), and `toolchain_win` (`toolchain status`, `HUA_CC=msvc`).
+- **Verified in `tools/run_winsuites.ps1` (28 suites):** `fs_copy_win`, `fs_unzip_win`, `fs_err_win`, `proc_env_win`, `proc_rw_win`, `net_win`, `http_win`, `signal_win`, `stack_limit_win`, `diag_flags_win`, `native_plugin_win` (`nativedemo`, `sqlite`, `tools/plugin_audit.ps1`), `toolchain_win` (`toolchain status`, `HUA_CC=msvc`), and `cold2`.
 - **Verified on demand (outside `run_winsuites.ps1`):** bundled `zig cc` (`0.17.1`) download/SHA-256/unpack/compile on Windows (`rtcache` behaviour check passed with `zig cc`), and `zig` variants (`boxed-zig-O2`, `typed-zig-O2`) of `tools/proof/nine_build.sh` (`10/10`, `0 disagree`). No open `UNTESTED-WIN` items remain.
 
 ## 3. `UNTESTED-MAC` (macOS hardware not yet run)
