@@ -13,8 +13,12 @@ Single consolidated list of remaining open items from `docs/KNOWN-BUGS.md`, `doc
   - **Proposed outcome:** Keep strict checker rejection; train on `hooah_train_6.jsonl` and future clean exports.
 
 ## 2. Windows Verification Status (`tools/run_winsuites.ps1`)
-- **Verified in `tools/run_winsuites.ps1` (26 suites):** `fs_copy_win`, `fs_unzip_win`, `proc_env_win`, `proc_rw_win`, `net_win`, `http_win`, `signal_win`, `stack_limit_win`, `diag_flags_win`, `native_plugin_win` (`nativedemo`, `sqlite`, `tools/plugin_audit.ps1`), and `toolchain_win` (`toolchain status`, `HUA_CC=msvc`).
-- **Remaining Windows item:** Bundled `zig cc` download/unpack path (`tools/toolchain.ps1` install branch; requires downloading the pinned `zig` archive or setting `HUA_TC_MIRROR`).
+- **Verified in `tools/run_winsuites.ps1` (27 suites):** `fs_copy_win`, `fs_unzip_win`, `fs_err_win`, `proc_env_win`, `proc_rw_win`, `net_win`, `http_win`, `signal_win`, `stack_limit_win`, `diag_flags_win`, `native_plugin_win` (`nativedemo`, `sqlite`, `tools/plugin_audit.ps1`), and `toolchain_win` (`toolchain status`, `HUA_CC=msvc`).
+- **Remaining Windows & Toolchain items:**
+  - Bundled `zig cc` download/unpack path (`tools/toolchain.ps1` install branch; requires downloading the pinned `zig` archive or setting `HUA_TC_MIRROR`).
+  - `zig` variant of `tools/proof/nine_build.sh` (`zig cc` cross/backend build matrix).
+- **Data Version:**
+  - Unicode character tables (`plugins/unicode/data/unidata.bin`) are currently at Unicode **15.1.0** (`plugins/unicode/tools/gen_data.hua`); check/upgrade to the newest final Unicode release.
 
 ## 3. `UNTESTED-MAC` (macOS hardware not yet run)
 - **Full MacBook verification** (`STATE.md`, `docs/KNOWN-BUGS.md#L239`): `sh bootstrap.sh; sh tools/gate -j 2` has not run on real macOS hardware (CI `macos-latest` runs `bootstrap.sh`, `test_hua_sh.sh`, `mcp_parity`, and `run_manifest.sh`).

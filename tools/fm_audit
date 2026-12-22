@@ -8,6 +8,56 @@ total=0; bad=0
 # every chunk of the manual (but the two Core ones) has a `<!-- brief: ... -->` line: the text `hua fm --brief` prints for it (FM_AUDIT_FM=<file> audits another manual, for the tests)
 fmfile=${FM_AUDIT_FM:-docs/FM.md}
 if [ -f "$fmfile" ]; then
+  if grep -Ein 'UNTESTED-WIN|UNTESTED-MAC|finish[- ]plan' "$fmfile" >/dev/null 2>&1; then
+    echo "FAIL $fmfile: contains forbidden status tag (UNTESTED-WIN, UNTESTED-MAC, or finish-plan):"
+    grep -Ein 'UNTESTED-WIN|UNTESTED-MAC|finish[- ]plan' "$fmfile" | head -n 5
+    bad=$((bad + 1))
+  fi
+  if [ -f "$ROOT/compiler/runtime/hua_rt.c" ] && [ -f "$ROOT/compiler/src/checker.hua" ]; then
+    awk -v fm="$fmfile" '
+      BEGIN { err = 0 }
+      FNR == NR { fm_txt = fm_txt "\n" $0; next }
+      {
+        s = $0
+        while (match(s, /(hua_fault\("R8[0-9][0-9]"|fault\[R8[0-9][0-9]\])/)) {
+          m = substr(s, RSTART, RLENGTH)
+          s = substr(s, RSTART + RLENGTH)
+          if (match(m, /R8[0-9][0-9]/)) {
+            code = substr(m, RSTART, RLENGTH)
+            rcodes[code] = 1
+          }
+        }
+      }
+      END {
+        for (c in rcodes) {
+          if (index(fm_txt, c) == 0) { print "FAIL " fm ": missing runtime fault code " c " from hua_rt.c"; err++ }
+        }
+        exit (err > 0)
+      }' "$fmfile" "$ROOT/compiler/runtime/hua_rt.c" || bad=$((bad + 1))
+    awk -v fm="$fmfile" '
+      BEGIN { err = 0 }
+      FNR == NR { fm_txt = fm_txt "\n" $0; next }
+      /if ty == "(fs|net|http)\.Error"/ {
+        mod = $0; sub(/.*if ty == "/, "", mod); sub(/\.Error".*/, "", mod); next
+      }
+      mod != "" && /return \[/ {
+        line = $0; mod_cur = mod; mod = ""
+        while (match(line, /"[A-Za-z0-9_]+"/)) {
+          v = substr(line, RSTART + 1, RLENGTH - 2)
+          line = substr(line, RSTART + RLENGTH)
+          vars[mod_cur "." v] = 1
+        }
+      }
+      END {
+        for (k in vars) {
+          vname = k; sub(/^[^.]*\./, "", vname)
+          if (index(fm_txt, k) == 0 && index(fm_txt, vname "(") == 0) {
+            print "FAIL " fm ": missing error variant " k " from checker.hua"; err++
+          }
+        }
+        exit (err > 0)
+      }' "$fmfile" "$ROOT/compiler/src/checker.hua" || bad=$((bad + 1))
+  fi
   awk -v f="$fmfile" '
     function flush() { if (name != "" && name != "core_brief" && name != "core_notes" && !has) { print "FAIL " f ": chunk " name " has no brief line"; miss++ } }
     /^<!-- chunk: / { flush(); name = $3; has = 0; next }
