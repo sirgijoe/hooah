@@ -1435,7 +1435,17 @@ rule _check_ctor_types(prog ast.ProgramAst, ln Int, cname Text, fields [ast.Fiel
         if named
             fnm = arg_names[ai]
             if fnm in seen
-                prog.errors.add(f"line {ln}: `{cname}` gets field `{fnm}` twice")
+                unset = ""
+                each fd0 from fields
+                    if unset == "" and not (fd0.name in arg_names)
+                        unset = fd0.name
+                    end
+                end
+                alt = ""
+                if unset != ""
+                    alt = f", or rename it to `{unset}`, which is not set"
+                end
+                prog.errors.add(f"line {ln}: `{cname}` gets field `{fnm}` twice; remove the second `{fnm}:`{alt}")
             end
             seen.add(fnm)
             each fd from fields
@@ -3950,6 +3960,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                     rec_names.add(fd2.name)
                                 end
                                 rec_list = rec_names.join(", ")
+                                near = _closest_in(fname, rec_names)
+                                if near != ""
+                                    rec_list = rec_list + f"; did you mean `{near}`?"
+                                end
                                 prog.errors.add(f"line {ln}: `{bt}` has no field or property `.{fname}`; its fields are: {rec_list}")
                             end
                         Absent => _ = 0
@@ -4048,9 +4062,23 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             if prog.exprs[idx_id].ty == "Float" and not _is_map(bt)
                 prog.errors.add(f"line {ln}: an index must be Int, found Float; use `div` for integer division (`n div 2`)")
             else if _is_map(bt) and _known_ty(bt) and not _key_fits(prog.exprs[idx_id].ty, _map_key_type(bt))
-                prog.errors.add(f"line {ln}: this map has {_map_key_type(bt)} keys, but the key is {prog.exprs[idx_id].ty}")
+                key_fix = ""
+                if _map_key_type(bt) == "Int" and prog.exprs[idx_id].ty == "Float"
+                    key_fix = "; write the Int itself, or convert a Float key with `.floor` or `.ceil`"
+                end
+                prog.errors.add(f"line {ln}: this map has {_map_key_type(bt)} keys, but the key is {prog.exprs[idx_id].ty}{key_fix}")
             else if bt.starts_with("[") and _known_ty(bt) and _known_ty(prog.exprs[idx_id].ty) and not (prog.exprs[idx_id].ty in ["Int", "Float"])
                 prog.errors.add(f"line {ln}: a list index must be Int, found {prog.exprs[idx_id].ty}")
+            end
+            neg_k = _negative_literal(prog, idx_id)
+            if neg_k != "" and neg_k != "0" and (bt == "Text" or bt == "Bytes")
+                prog.errors.add(f"line {ln}: index -{neg_k} is out of range: there is no counting from the end; write `s[s.len - {neg_k}]`")
+            else if neg_k != "" and neg_k != "0" and bt.starts_with("[")
+                if neg_k == "1"
+                    prog.errors.add(f"line {ln}: index -1 is out of range: there is no counting from the end; the last item is `xs.last` (an Option: `xs.last.or(d)`) or `xs[xs.len - 1]`")
+                else
+                    prog.errors.add(f"line {ln}: index -{neg_k} is out of range: there is no counting from the end; write `xs[xs.len - {neg_k}]`")
+                end
             end
             if bt == "Bytes" and _known_ty(prog.exprs[idx_id].ty) and prog.exprs[idx_id].ty != "Int" and prog.exprs[idx_id].ty != "Float"
                 prog.errors.add(f"line {ln}: a Bytes index must be Int, found {prog.exprs[idx_id].ty}")
@@ -4225,7 +4253,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             prog.errors.add(f"line {ln}: `{cname}` is a native handle; only its plugin's C code can make one, so call the `native rule` that returns it")
                         end
                         if args.len > 0 and args.len != dd.fields.len
-                            prog.errors.add(f"line {ln}: data `{cname}` has {dd.fields.len} fields, found {args.len}")
+                            prog.errors.add(f"line {ln}: data `{cname}` has {dd.fields.len} fields, found {args.len}{_ctor_count_hint(cname, dd.fields, args.len, arg_names)}")
                         end
                         each ai from 0..args.len
                             if ai < arg_names.len and arg_names[ai] != ""
@@ -4237,7 +4265,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                     end
                                 end
                                 if not has_f
-                                    prog.errors.add(f"line {ln}: data `{cname}` has no field `{anm}`")
+                                    prog.errors.add(f"line {ln}: data `{cname}` has no field `{anm}`{_field_hint(anm, dd.fields)}")
                                 end
                             end
                         end
@@ -4336,7 +4364,19 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         end
                         or_aty = prog.exprs[args[0]].ty
                         if or_ok != "" and _known_ty(or_ok) and _known_ty(or_aty) and not _value_fits(or_aty, or_ok)
-                            prog.errors.add(f"line {ln}: argument 1 of `.or` must be a value of the Result's type ({or_ok}), found {or_aty}")
+                            sample = ""
+                            if or_ok == "Int"
+                                sample = ", such as `.or(0)`,"
+                            else if or_ok == "Float"
+                                sample = ", such as `.or(0.0)`,"
+                            else if or_ok == "Text"
+                                sample = ", such as `.or(\"\")`,"
+                            else if or_ok == "Bool"
+                                sample = ", such as `.or(false)`,"
+                            else if or_ok.starts_with("[")
+                                sample = ", such as `.or([])`,"
+                            end
+                            prog.errors.add(f"line {ln}: argument 1 of `.or` must be a value of the Result's type ({or_ok}), found {or_aty}; give a default of type {or_ok}{sample} or handle the failure with `when`")
                         end
                     end
                     if mname in ["fixed", "round"] and args.len == 1 and (_is_numeric(bt) or bt == "?")
@@ -4440,7 +4480,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                         prog.errors.add(f"line {ln}: `{mname_mod}.{mname}` is a native handle; only its plugin's C code can make one, so call the `native rule` that returns it")
                                     end
                                     if args.len > 0 and args.len != md.fields.len
-                                        prog.errors.add(f"line {ln}: data `{mname_mod}.{mname}` has {md.fields.len} fields, found {args.len}")
+                                        prog.errors.add(f"line {ln}: data `{mname_mod}.{mname}` has {md.fields.len} fields, found {args.len}{_ctor_count_hint(mname_mod + "." + mname, md.fields, args.len, arg_names)}")
                                     end
                                     each ai from 0..args.len
                                         if ai < arg_names.len and arg_names[ai] != ""
@@ -4452,7 +4492,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                                 end
                                             end
                                             if not has_f
-                                                prog.errors.add(f"line {ln}: data `{mname_mod}.{mname}` has no field `{anm}`")
+                                                prog.errors.add(f"line {ln}: data `{mname_mod}.{mname}` has no field `{anm}`{_field_hint(anm, md.fields)}")
                                             end
                                         end
                                     end
@@ -6450,6 +6490,63 @@ rule _closest_in(w Text, cands [Text]) Text
         end
     end
     best
+end
+
+rule _field_names(fields [ast.FieldDecl]) [Text]
+    out = [Text]()
+    each fd from fields
+        out.add(fd.name)
+    end
+    out
+end
+
+// what to write for a field name the data does not have: the closest one, else all of them
+rule _field_hint(anm Text, fields [ast.FieldDecl]) Text
+    names = _field_names(fields)
+    best = _closest_in(anm, names)
+    if best != ""
+        return f"; did you mean `{best}`?"
+    end
+    listed = names.join(", ")
+    f"; its fields are: {listed}"
+end
+
+// after "has N fields, found M": which are missing, and the named form to write
+rule _ctor_count_hint(label Text, fields [ast.FieldDecl], nargs Int, arg_names [Text]) Text
+    names = _field_names(fields)
+    parts = [Text]()
+    missing = [Text]()
+    each i from 0..names.len
+        parts.add(names[i] + ": ..")
+        given = i < nargs
+        if arg_names.len > 0 and arg_names[0] != ""
+            given = names[i] in arg_names
+        end
+        if not given
+            missing.add("`" + names[i] + "`")
+        end
+    end
+    form = label + "(" + parts.join(", ") + ")"
+    lack = ""
+    if missing.len > 0
+        lack = "; missing " + missing.join(", ")
+    end
+    f"{lack}; write `{form}`"
+end
+
+// The literal k of an index written `-k`, else "": a list has no counting from the end.
+rule _negative_literal(prog ast.ProgramAst, id Int) Text
+    when prog.exprs[id].kind
+        ast.EUnary(op, rhs) =>
+            if op == "-"
+                when prog.exprs[rhs].kind
+                    ast.EInt(v) => return v
+                    _ => _ = 0
+                end
+            end
+        _ => _ = 0
+    end
+    ""
 end
 
 // "; did you mean `double`?" for an unknown call close to an in-scope rule, data, or variant constructor.

@@ -1,0 +1,4 @@
+rule main(sys)
+    m = {1: 3}
+    sys.print(Text(m[1.0]))
+end

@@ -1,0 +1,4 @@
+rule main(sys)
+    xs = [7]
+    sys.print(Text(xs[-1]))
+end

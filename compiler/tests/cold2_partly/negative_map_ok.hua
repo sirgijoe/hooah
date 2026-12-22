@@ -1,0 +1,4 @@
+rule main(sys)
+    m = {-1: "a"}
+    sys.print(m[-1])
+end

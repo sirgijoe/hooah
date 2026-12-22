@@ -1,0 +1,9 @@
+data Pair
+    left Text
+    right Text
+end
+
+rule main(sys)
+    p = Pair(left: "a")
+    sys.print(p.left)
+end
