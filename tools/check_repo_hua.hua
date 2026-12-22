@@ -1,0 +1,60 @@
+use fs
+
+rule _load_exclusions(files fs.Files, path Text) {Text: Text} fails Text
+    raw = files.read(path).or_err(f"cannot read {path}")?
+    out = {Text: Text}()
+    each ln from raw.lines
+        s = ln.trim
+        if s == "" or s.starts_with("#")
+            continue
+        end
+        parts = s.split("\t")
+        if parts.len < 2 or parts[1].trim == ""
+            return Fail(f"{path}: exclusion line missing reason: {s}")
+        end
+        out[parts[0].trim] = parts[1].trim
+    end
+    Pass(out)
+end
+
+rule main(sys) fails Text
+    hua_bin = "bin/hua"
+    if sys.files.exists("bin/hua.exe")
+        hua_bin = "bin/hua.exe"
+    end
+    if sys.args.len >= 2 and sys.args[1].trim != ""
+        hua_bin = sys.args[1].trim
+    end
+    exclusions = _load_exclusions(sys.files, "tools/hua_check_exclusions.txt")?
+    ls = sys.proc.run_args("git", ["ls-files", "*.hua"], 30000).or_err("git ls-files failed")?
+    if ls.code != 0
+        return Fail(f"git ls-files exited {ls.code}: {ls.stdout.trim}")
+    end
+    checked = 0
+    excluded = 0
+    failed = 0
+    each raw_ln from ls.stdout.lines
+        f = raw_ln.trim.replace("\\", "/")
+        if f == "" or f.starts_with("compiler/tests/")
+            continue
+        end
+        if f in exclusions
+            excluded += 1
+            continue
+        end
+        res = sys.proc.run_args(hua_bin, ["check", f, "build/repo_check_tmp.c"], 30000).or_err(f"failed to run {hua_bin} check {f}")?
+        checked += 1
+        if res.code != 0
+            failed += 1
+            sys.warn(f"FAIL: {f}: {res.stdout.trim}")
+        end
+    end
+    sys.print(f"repo_hua_check: {checked} checked, {excluded} excluded, {failed} failed")
+    if checked == 0
+        return Fail("repo_hua_check: 0 files checked")
+    end
+    if failed > 0
+        return Fail(f"repo_hua_check: {failed} file(s) failed")
+    end
+    Pass(Nothing)
+end

@@ -30,4 +30,5 @@ STATE.md
 
 # Local benchmark kit (planning docs, generated tasks, run folders)
 hooah bench/
+corpus_updated/
 to_delete/

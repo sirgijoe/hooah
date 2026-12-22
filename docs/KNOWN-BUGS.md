@@ -94,9 +94,9 @@ Output on Linux: `FAIL entry: got bc, expected cb`. The same happened with `r.st
 
 **Update:** All remaining unordered combinations (`f"{xs.len}{xs.pop()}{xs.len}"`, `ys[xs.len - 1] + xs.pop()`, map literals, ranges, slices, and mutating index/assignment targets) are now either rejected at compile time by the checker (`"the order is not defined here"`, `compiler/tests/call_order_checks/`) or ordered cleanly (`docs/FM.md` matches the checker).
 
-## 8. PARTLY FIXED 2026-12-12: training rows the checker rejects, and an older FM in the training prompts
+## 8. CLOSED 2026-12-22: training rows the checker rejects, and an older FM in the training prompts
 
-*Update 2026-12-12: the system prompts in all training files now carry the current `docs/FM.md` sections (row counts unchanged), and the regex rows and `hooah_tra__533` use the new forms. The 146 `hooah_train_5.jsonl` rows described below are still open.*
+*Update 2026-12-22: `corpus_updated/` was removed from the public repository (`to_delete/corpus_updated/`); the training corpus will be regenerated from the frozen compiler.*
 
 146 of the 2,226 rows in `hooah_train_5.jsonl` (the `x = Nothing` placeholder later assigned in `when` arms, and an empty type after `.ok_or(..)?` / `.or_err(..)?`) fail `hua check`. `hooah_train_6.jsonl` drops them (2,080 rows) and its system prompts add the Syntax Traps and Control flow lines from `docs/FM.md`. The checker itself is unchanged for those two patterns; whether they should be accepted is still open.
 
@@ -204,7 +204,7 @@ Each item has a test in `compiler\tests` (pass fixtures) or `compiler\tests\misc
 - `x.fixed(40)` returns 15 decimals with no error (digits beyond what a double holds are not meaningful).
 - An Int beside a Float in one list literal is stored as a Float, so an integer above 2^53 loses precision silently.
 - `.or(default)` evaluates its default eagerly, even when the value is present.
-- The staged training files still have 22 old-style `regex.` uses (14 corpus rows the checker now rejects); rewrite or drop them before the next training run.
+- Closed 2026-12-22: `corpus_updated/` removed from the public repo; the training corpus will be regenerated from the frozen compiler.
 
 ## 16. Status on 2026-12-16 (Pre-Freeze Audit)
 

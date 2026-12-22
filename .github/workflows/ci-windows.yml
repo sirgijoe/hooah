@@ -47,13 +47,9 @@ jobs:
         shell: pwsh
         run: ./hua.cmd check --strict compiler/src/main.hua
 
-      - name: Examples check
+      - name: Repo-wide hua check
         shell: pwsh
-        run: |
-          Get-ChildItem -Recurse -Filter *.hua examples | Sort-Object FullName | ForEach-Object {
-            ./hua.cmd check $_.FullName | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "FAIL: $($_.FullName)" }
-          }
+        run: ./hua.cmd run tools/check_repo_hua.hua
 
       - name: Unicode data byte-identical
         shell: pwsh

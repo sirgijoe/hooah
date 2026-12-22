@@ -26,11 +26,8 @@ jobs:
       - name: Compiler strict check
         run: sh ./hua.sh check --strict compiler/src/main.hua
 
-      - name: Examples check
-        run: |
-          for f in $(find examples -name "*.hua" | sort); do
-            sh ./hua.sh check "$f" >/dev/null || { echo "FAIL: $f"; exit 1; }
-          done
+      - name: Repo-wide hua check
+        run: sh ./hua.sh run tools/check_repo_hua.hua
 
       - name: Unicode data byte-identical
         run: |

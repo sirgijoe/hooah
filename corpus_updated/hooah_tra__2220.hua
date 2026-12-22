@@ -1,7 +1,0 @@
-use regex
-
->> extract_digits("a1 b22") == ["1", "22"]
->> extract_digits("none") == [Text]()
-rule extract_digits(s Text) [Text]
-    regex.find_all("\\d+", s).or([Text]())
-end

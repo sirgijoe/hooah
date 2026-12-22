@@ -1,9 +1,0 @@
-use regex
-
->> redact_secrets("user   tok_abc99  ssn 123-45-6789") == "user [TOKEN] ssn ***-**-****"
->> redact_secrets("clean\t\tline") == "clean line"
-rule redact_secrets(log Text) Text
-    s = regex.replace("tok_[A-Za-z0-9]+", log, "[TOKEN]").or(log)
-    s = regex.replace("\\d{3}-\\d{2}-\\d{4}", s, "***-**-****").or(s)
-    regex.replace("\\s+", s, " ").or(s).trim
-end

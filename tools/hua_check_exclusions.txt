@@ -1,0 +1,15 @@
+# Tracked .hua files outside compiler/tests/ excluded from direct `hua check`.
+# Format: <repo-relative-path><TAB><reason>
+plugins/audio/audio.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
+plugins/audio/audio_raw.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
+plugins/image/image.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
+plugins/image/image_raw.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
+plugins/nativedemo/nativedemo.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
+plugins/nativedemo/nativedemo_raw.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
+plugins/sqlite/sqlite.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
+plugins/sqlite/sqlite_raw.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
+plugins/tls/tls.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
+plugins/tls/tls_raw.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
+plugins/unicode/unicode.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
+plugins/websocket/websocket.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
+plugins/zones/zones.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
