@@ -1827,3 +1827,4 @@ pass	compiler/tests/ctor_swap_warn_ok.hua
 probe	compiler/tests/diag_flags_win/swap_warn.hua
 reject	compiler/tests/const_overflow/three_factors_overflow.hua	does not fit in a 64-bit Int
 reject	compiler/tests/const_overflow/sum_overflow.hua	does not fit in a 64-bit Int
+reject	compiler/tests/named_args/reject_mixed_args.hua	cannot mix positional and named arguments

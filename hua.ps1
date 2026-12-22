@@ -319,7 +319,12 @@ try {
     # gcc/clang-style compiler; else the bundled zig cc (hua.cmd toolchain); else Visual Studio, as before.
     . (Join-Path $RepoRoot "tools\toolchain.lib.ps1")
     $CcKind = "msvc"; $CcPath = $null; $CcPre = @(); $CcId = "msvc"
-    if ($env:HUA_CC -and $env:HUA_CC -ine "msvc") {
+    if ($env:HUA_CC -and $env:HUA_CC -ieq "zig") {
+        $zig = Get-HuaTcZig
+        if (-not $zig) { [Console]::Error.WriteLine("hua: HUA_CC is set to 'zig', but the bundled toolchain is not installed (run: hua.cmd toolchain)"); $code = 1; break }
+        $p = Get-HuaTcPin; $CcKind = "gnu"; $CcPath = $zig; $CcPre = @("cc"); $CcId = "zig-$($p.Version)-$($p.Sha)"
+    }
+    elseif ($env:HUA_CC -and $env:HUA_CC -ine "msvc") {
         $cc = Get-Command $env:HUA_CC -ErrorAction SilentlyContinue
         if (-not $cc) { [Console]::Error.WriteLine("hua: HUA_CC is set to '$($env:HUA_CC)', which is not a program on this machine"); $code = 1; break }
         $CcKind = "gnu"; $CcPath = $cc.Source; $CcId = "override:$CcPath"
@@ -361,7 +366,8 @@ try {
             if ($f[0] -eq "abi") { if ($f[1] -ne "1") { [Console]::Error.WriteLine("hua: this plugin plan is for C interface version $($f[1]); hua.ps1 reads version 1"); $PlanFail = 1 } }
             elseif ($f[0] -eq "cc") {
                 $ext = if ($CcKind -eq "gnu") { ".o" } else { ".obj" }
-                $dir = Join-Path $RepoRoot ("build\plug\" + $f[1] + "-" + $FlagHash)
+                $vtag = if ($CcId -like "zig-*" -and $f[4] -match '(^|;|\\|/)vendor($|;|\\|/)') { "-noubsan" } else { "" }
+                $dir = Join-Path $RepoRoot ("build\plug\" + $f[1] + "-" + $FlagHash + $vtag)
                 $obj = Join-Path $dir ([System.IO.Path]::GetFileNameWithoutExtension($f[2]) + $ext)
                 $PlanObjs += $obj
                 if (-not (Test-Path -LiteralPath $obj)) { $PlanCc += ,@($f[2], $f[3], $f[4], $f[5], $obj, $dir) }
@@ -384,6 +390,7 @@ try {
         foreach ($pc in $PlanCc) {
             New-Item -ItemType Directory -Force -Path $PlanTmp, $pc[5] | Out-Null
             $a = @($GnuFlags + @("-include", $pc[1]))
+            if ($CcId -like "zig-*" -and $pc[2] -match '(^|;|\\|/)vendor($|;|\\|/)') { $a += "-fno-sanitize=undefined" }
             foreach ($d in $pc[2].Split(";")) { if ($d -and $d -ne "-") { $a += @("-I", $d) } }
             foreach ($d in $pc[3].Split(";")) { if ($d -and $d -ne "-") { $a += "-D$d" } }
             $tmpo = Join-Path $PlanTmp ([System.IO.Path]::GetFileName($pc[4]))

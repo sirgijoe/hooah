@@ -84,7 +84,7 @@
 
 ## FM Data & Choice
 <!-- chunk: data -->
-<!-- brief: - `data`/`choice`: positional `Item("a", 1)` is standard; named `User(first_name: a, last_name: b)` (any order; mixing: pos at `i`, named by name) for 2+ same-type fields. Copy-on-write values; capabilities mutate shared state. -->
+<!-- brief: - `data`/`choice`: positional `Item("a", 1)` is standard; named `User(first_name: a, last_name: b)` (any order; all positional or all named, no mixing) for 2+ same-type fields. Copy-on-write values; capabilities mutate shared state. -->
 - Every type name written in a field, parameter or result must exist (`Strng` is an error and names the closest type). A record has only its own fields (`p.len` is an error); a field may be called `keys` or `values`, also across modules. Complete declaration:
 ```
 data Item
@@ -102,7 +102,7 @@ rule show_item(it Item, k Kind) Text
     end
 end
 ```
-- Construct records positionally as the standard form: `Item("mug", 2)`. Use the named form (`User(first_name: a, last_name: b)`) when a record has two or more fields of the same type. Named arguments may come in any order (`Item(qty: 2, name: "mug")`), and the same rules apply to `choice` variant constructors (`Rect(h: 3.0, w: 2.0)`). Mixing positional and named arguments matches each positional argument to the field at its position `i` and each named argument by name (avoid mixing out of order, since a positional argument at `i` collides with a named argument for field `i`). Wrong field names report `data \`Type\` has no field \`x\`` (`variant \`V\` has no value named \`x\`` on variants); duplicate field names report `` \`Type\` gets field \`x\` twice ``. Optional fields `[T]?`, `{K: V}?` work normally. Copy-on-write value semantics isolate mutations on copied `data`/`[T]`/`{K: V}` values — helpers that transform a collection must return it and callers must reassign (`xs = add_one(xs)`). Capability handles (`io.Out`, `fs.Files`, `rand.Source`, `http.Client`, `proc.Runner`) are the exception and mutate shared state.
+- Construct records positionally as the standard form: `Item("mug", 2)`. Use the named form (`User(first_name: a, last_name: b)`) when a record has two or more fields of the same type. Named arguments may come in any order (`Item(qty: 2, name: "mug")`), and the same rules apply to `choice` variant constructors (`Rect(h: 3.0, w: 2.0)`). A constructor call must be **all positional or all named** (mixing positional and named arguments is an error). Wrong field names report `data \`Type\` has no field \`x\`` (`variant \`V\` has no value named \`x\`` on variants); duplicate field names report `` \`Type\` gets field \`x\` twice ``. Optional fields `[T]?`, `{K: V}?` work normally. Copy-on-write value semantics isolate mutations on copied `data`/`[T]`/`{K: V}` values — helpers that transform a collection must return it and callers must reassign (`xs = add_one(xs)`). Capability handles (`io.Out`, `fs.Files`, `rand.Source`, `http.Client`, `proc.Runner`) are the exception and mutate shared state.
 - `Text(v)`, f-strings and `out.print` show a payload variant by position (`Gray(4)`); `json.emit` writes `{"Gray":{"level":4}}`.
 <!-- chunk: when -->
 <!-- brief: - `when x ... end`: `Pat => expr` or indented block; `Info => ...`, `Blocked(why) => ...`, literals, `_ => ...` last. -->

@@ -88,7 +88,7 @@
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Data & Choice
-- `data`/`choice`: positional `Item("a", 1)` is standard; named `User(first_name: a, last_name: b)` (any order; mixing: pos at `i`, named by name) for 2+ same-type fields. Copy-on-write values; capabilities mutate shared state.
+- `data`/`choice`: positional `Item("a", 1)` is standard; named `User(first_name: a, last_name: b)` (any order; all positional or all named, no mixing) for 2+ same-type fields. Copy-on-write values; capabilities mutate shared state.
 #### topic when
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
@@ -1116,7 +1116,7 @@ end
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Data & Choice
-- `data`/`choice`: positional `Item("a", 1)` is standard; named `User(first_name: a, last_name: b)` (any order; mixing: pos at `i`, named by name) for 2+ same-type fields. Copy-on-write values; capabilities mutate shared state.
+- `data`/`choice`: positional `Item("a", 1)` is standard; named `User(first_name: a, last_name: b)` (any order; all positional or all named, no mixing) for 2+ same-type fields. Copy-on-write values; capabilities mutate shared state.
 - `when x ... end`: `Pat => expr` or indented block; `Info => ...`, `Blocked(why) => ...`, literals, `_ => ...` last.
 
 ## FM Errors & Options
@@ -1176,7 +1176,7 @@ end
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Data & Choice
-- `data`/`choice`: positional `Item("a", 1)` is standard; named `User(first_name: a, last_name: b)` (any order; mixing: pos at `i`, named by name) for 2+ same-type fields. Copy-on-write values; capabilities mutate shared state.
+- `data`/`choice`: positional `Item("a", 1)` is standard; named `User(first_name: a, last_name: b)` (any order; all positional or all named, no mixing) for 2+ same-type fields. Copy-on-write values; capabilities mutate shared state.
 - `when x ... end`: `Pat => expr` or indented block; `Info => ...`, `Blocked(why) => ...`, literals, `_ => ...` last.
 - Multi-file modules: `use helper` loads helper.hua (`helper.Item`, `helper.rule_name(...)`); leading `_` is private. Folders: empty `hua.toml` marks root; `use a.b` loads `a/b.hua` (`b.rule(...)`); `use a.b as c` renames it; bare `use pf` is root `pf.hua`.
 

@@ -1,0 +1,8 @@
+data Item
+    name Text
+    qty Int
+end
+
+rule f() Item
+    Item("mug", qty: 2)
+end

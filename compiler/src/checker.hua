@@ -1375,10 +1375,7 @@ rule _check_ctor_swap(prog ast.ProgramAst, ln Int, cname Text, fields [ast.Field
     if fields.len < 2 or args.len != fields.len
         return prog
     end
-    fnames = [Text]()
-    each fd from fields
-        fnames.add(fd.name)
-    end
+    anms = [Text]()
     each ai from 0..args.len
         anm = ""
         if args[ai] >= 0 and args[ai] < prog.exprs.len
@@ -1388,27 +1385,48 @@ rule _check_ctor_swap(prog ast.ProgramAst, ln Int, cname Text, fields [ast.Field
                 _ => _ = 0
             end
         end
-        if anm != "" and anm != fields[ai].name and anm in fnames
-            raw_args = [Text]()
-            named_fix = [Text]()
-            each j from 0..args.len
-                al = _op_label(prog, args[j])
-                if al == ""
-                    al = "..."
+        anms.add(anm)
+    end
+    each i from 0..args.len
+        if anms[i] == "" or anms[i] == fields[i].name
+            continue
+        end
+        each j from (i + 1)..args.len
+            if anms[i] == fields[j].name and anms[j] == fields[i].name
+                raw_args = [Text]()
+                named_fix = [Text]()
+                each k from 0..args.len
+                    al = _op_label(prog, args[k])
+                    if al == ""
+                        al = "..."
+                    end
+                    raw_args.add(al)
+                    named_fix.add(f"{fields[k].name}: {al}")
                 end
-                raw_args.add(al)
-                named_fix.add(f"{fields[j].name}: {al}")
+                raw_joined = raw_args.join(", ")
+                named_joined = named_fix.join(", ")
+                prog.lex_warnings.add(f"line {ln}: warning: {cname}({raw_joined}): `{anms[i]}` is passed as field `{fields[i].name}` and `{anms[j]}` as `{fields[j].name}`; if that is intended write {cname}({named_joined})")
+                return prog
             end
-            raw_joined = raw_args.join(", ")
-            named_joined = named_fix.join(", ")
-            prog.lex_warnings.add(f"line {ln}: warning: {cname}({raw_joined}): `{anm}` is passed as field `{fields[ai].name}`; if that is intended write {cname}({named_joined})")
-            return prog
         end
     end
     prog
 end
 
 rule _check_ctor_types(prog ast.ProgramAst, ln Int, cname Text, fields [ast.FieldDecl], args [Int], arg_names [Text], class_done Bool) ast.ProgramAst
+    has_named = false
+    has_pos = false
+    each ai from 0..args.len
+        if ai < arg_names.len and arg_names[ai] != ""
+            has_named = true
+        else
+            has_pos = true
+        end
+    end
+    if has_named and has_pos
+        prog.errors.add(f"line {ln}: `{cname}` cannot mix positional and named arguments; pass all arguments by position or all by name (`field: value`)")
+        return prog
+    end
     seen = [Text]()
     each ai from 0..args.len
         want = ""

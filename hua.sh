@@ -275,9 +275,11 @@ hua_plan() {   # a function, so its `set --` never touches the program's own arg
     case "$kind" in
       abi) [ "$a" = 1 ] || { echo "hua: this plugin plan is for C interface version $a; hua.sh reads version 1" >&2; return 1; } ;;
       cc)
-        PK="$a-$(printf '%s %s' "$HUA_CC_ID" "$CFLAGS" | cksum | tr ' ' '_')"; OBJ="$ROOT/build/plug/$PK/$(basename "$b" .c).o"
+        VTAG=""; if [ "$HUA_CC_KIND" = bundled ] && printf '%s' "$d" | grep -Eq '(^|;|/)vendor($|;|/)'; then VTAG="-noubsan"; fi
+        PK="$a-$(printf '%s %s%s' "$HUA_CC_ID" "$CFLAGS" "$VTAG" | cksum | tr ' ' '_')"; OBJ="$ROOT/build/plug/$PK/$(basename "$b" .c).o"
         if [ ! -f "$OBJ" ]; then
           set -- $CFLAGS -I"$RT" -include "$c"
+          if [ "$HUA_CC_KIND" = bundled ] && printf '%s' "$d" | grep -Eq '(^|;|/)vendor($|;|/)'; then set -- "$@" -fno-sanitize=undefined; fi
           OLDIFS=$IFS; IFS=';'; for i in $d; do [ "$i" = "-" ] || set -- "$@" -I"$i"; done; for i in $e; do [ "$i" = "-" ] || set -- "$@" -D"$i"; done; IFS=$OLDIFS
           hua_cc "$@" -c "$b" -o "$WORK/plug.o" || return 1
           mkdir -p "$ROOT/build/plug/$PK" && mv -f "$WORK/plug.o" "$OBJ.$$" && mv -f "$OBJ.$$" "$OBJ" || return 1

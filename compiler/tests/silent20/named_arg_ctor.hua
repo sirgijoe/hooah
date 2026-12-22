@@ -1,4 +1,4 @@
-// Group 20 (F1): `data` and variant constructors keep their named arguments (any order, mixed with positional ones).
+// Group 20 (F1): `data` and variant constructors keep their named arguments (any order; all positional or all named).
 data Pt
     x Int
     y Int
@@ -16,9 +16,9 @@ rule area(s Shape) Int
     end
 end
 >> Pt(y: 2, x: 1) == Pt(1, 2)
->> Pt(1, y: 2) == Pt(1, 2)
+>> Pt(x: 1, y: 2) == Pt(1, 2)
 >> area(Box(h: 3, w: 2)) == 6
->> area(Box(2, h: 5)) == 10
+>> area(Box(w: 2, h: 5)) == 10
 
 rule main(sys)
     p = Pt(y: 4, x: 3)

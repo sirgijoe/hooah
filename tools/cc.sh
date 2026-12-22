@@ -9,6 +9,10 @@
 
 hua_cc_select() {
   HUA_CC_KIND=""; HUA_CC_BIN=""; HUA_CC_ID=""
+  if [ "$HUA_CC" = "zig" ]; then
+    HUA_CC_BIN=$(hua_tc_zig 2>/dev/null) || { echo "hua: HUA_CC is set to 'zig', but the bundled toolchain is not installed (run: hua toolchain)" >&2; return 1; }
+    HUA_CC_KIND=bundled; HUA_CC_ID="zig-$(hua_tc_version)-$(hua_tc_sha)"; return 0
+  fi
   if [ -n "$HUA_CC" ]; then
     HUA_CC_BIN=$(command -v "$HUA_CC" 2>/dev/null) || { echo "hua: HUA_CC is set to '$HUA_CC', which is not a program on this machine" >&2; return 1; }
     HUA_CC_KIND=override; HUA_CC_ID="override:$HUA_CC_BIN"; return 0

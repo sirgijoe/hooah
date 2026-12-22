@@ -7,20 +7,14 @@ choice Shape
     Rect(w Float, h Float)
 end
 
->> check_all() == "mug:2|mug:3|mug:4|3.0x2.0|5.0x4.0"
+>> check_all() == "mug:2|mug:3|3.0x2.0"
 rule check_all() Text
     a = Item("mug", 2)
     b = Item(qty: 3, name: "mug")
-    c = Item("mug", qty: 4)
     s1 = Rect(h: 2.0, w: 3.0)
-    s2 = Rect(5.0, h: 4.0)
     t1 = ""
     when s1
         Rect(w, h) => t1 = f"{w}x{h}"
     end
-    t2 = ""
-    when s2
-        Rect(w, h) => t2 = f"{w}x{h}"
-    end
-    f"{a.name}:{a.qty}|{b.name}:{b.qty}|{c.name}:{c.qty}|{t1}|{t2}"
+    f"{a.name}:{a.qty}|{b.name}:{b.qty}|{t1}"
 end
