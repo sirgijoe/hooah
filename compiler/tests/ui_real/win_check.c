@@ -2,18 +2,18 @@
 #include <windows.h>
 #include <stdio.h>
 
+#ifndef PW_CLIENTONLY
+#define PW_CLIENTONLY 0x00000001
+#endif
+#ifndef PW_RENDERFULLCONTENT
+#define PW_RENDERFULLCONTENT 0x00000002
+#endif
+
 static int eq_rgb(COLORREF c, int r, int g, int b) {
     return GetRValue(c) == r && GetGValue(c) == g && GetBValue(c) == b;
 }
 
 int main(void) {
-    USEROBJECTFLAGS uoif;
-    DWORD need = 0;
-    HWINSTA ws = GetProcessWindowStation();
-    if (!ws || !GetUserObjectInformationA(ws, UOI_FLAGS, &uoif, sizeof(uoif), &need) || !(uoif.dwFlags & WSF_VISIBLE)) {
-        printf("SKIP ui_real: no interactive desktop session\n");
-        return 0;
-    }
     HWND hwnd = NULL;
     for (int i = 0; i < 100; i++) {
         hwnd = FindWindowA(NULL, "hua win draw_image test");
@@ -27,15 +27,31 @@ int main(void) {
 
     COLORREF p00 = CLR_INVALID, p10 = CLR_INVALID, p01 = CLR_INVALID, p11 = CLR_INVALID, p_short = CLR_INVALID;
     for (int i = 0; i < 40; i++) {
-        HDC hdc = GetDC(hwnd);
-        if (hdc) {
-            p00 = GetPixel(hdc, 20, 20);
-            p10 = GetPixel(hdc, 21, 20);
-            p01 = GetPixel(hdc, 20, 21);
-            p11 = GetPixel(hdc, 21, 21);
-            p_short = GetPixel(hdc, 30, 20);
-            ReleaseDC(hwnd, hdc);
-            if (p00 != CLR_INVALID && eq_rgb(p00, 255, 0, 0)) break;
+        RECT rc = {0};
+        if (GetClientRect(hwnd, &rc) && rc.right > 30 && rc.bottom > 21) {
+            int w = rc.right - rc.left;
+            int h = rc.bottom - rc.top;
+            HDC wdc = GetDC(hwnd);
+            if (wdc) {
+                HDC mem = CreateCompatibleDC(wdc);
+                HBITMAP bmp = mem ? CreateCompatibleBitmap(wdc, w, h) : NULL;
+                if (mem && bmp) {
+                    HGDIOBJ old = SelectObject(mem, bmp);
+                    if (!PrintWindow(hwnd, mem, PW_CLIENTONLY | PW_RENDERFULLCONTENT)) {
+                        SendMessageA(hwnd, WM_PRINTCLIENT, (WPARAM)mem, PRF_CLIENT | PRF_ERASEBKGND);
+                    }
+                    p00 = GetPixel(mem, 20, 20);
+                    p10 = GetPixel(mem, 21, 20);
+                    p01 = GetPixel(mem, 20, 21);
+                    p11 = GetPixel(mem, 21, 21);
+                    p_short = GetPixel(mem, 30, 20);
+                    SelectObject(mem, old);
+                }
+                if (bmp) DeleteObject(bmp);
+                if (mem) DeleteDC(mem);
+                ReleaseDC(hwnd, wdc);
+                if (p00 != CLR_INVALID && eq_rgb(p00, 255, 0, 0)) break;
+            }
         }
         Sleep(50);
     }

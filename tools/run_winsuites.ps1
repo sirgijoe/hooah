@@ -20,7 +20,7 @@ foreach ($s in $suites) {
     $skips = @($out | Where-Object { $_ -match '^SKIP' })
     if ($rc -ne 0 -or $bad.Count -gt 0) { Write-Output "FAIL $s (exit $rc, $($bad.Count) FAIL line(s)): $(($bad | Select-Object -First 1))"; $failed++ }
     elseif ($skips.Count -gt 0) {
-        if ($s -eq "ui_real" -or $s -eq "rtcache") { Write-Output "$(($skips | Select-Object -First 1))" }
+        if ($s -eq "rtcache") { Write-Output "$(($skips | Select-Object -First 1))" }
         else { Write-Output "FAIL $s (unexpected skip): $(($skips | Select-Object -First 1))"; $failed++ }
     }
     else { Write-Output "PASS $s" }
