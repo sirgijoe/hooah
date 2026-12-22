@@ -1,0 +1,68 @@
+use proc
+
+rule main(sys)
+    bad = 0
+    r = sys.proc.with_env({"HUA_E_OVER": "over", "HUA_E_NEW": "new"})
+    // 1. run_args with cmd
+    a1 = r.run_args("cmd", ["/c", "echo %HUA_E_PARENT%/%HUA_E_OVER%/%HUA_E_NEW%"], 0)
+    when a1
+        Pass(x) =>
+            if x.stdout.trim != "parent/over/new"
+                bad += 1
+                sys.print("FAIL run_args: got [" + x.stdout.trim + "]")
+            end
+        Fail(e) =>
+            bad += 1
+            sys.print("FAIL run_args: " + e)
+    end
+    // 2. chained with_env via shell run (_wpopen env swap)
+    chained = r.with_env({"HUA_E_LATER": "later", "HUA_E_OVER": "chained"})
+    a2 = chained.run("echo %HUA_E_PARENT%/%HUA_E_OVER%/%HUA_E_NEW%/%HUA_E_LATER%")
+    when a2
+        Pass(x) =>
+            if x.stdout.trim != "parent/chained/new/later"
+                bad += 1
+                sys.print("FAIL chained run: got [" + x.stdout.trim + "]")
+            end
+        Fail(e) =>
+            bad += 1
+            sys.print("FAIL chained run: " + e)
+    end
+    // 3. parent sys.proc must be restored / unchanged
+    a3 = sys.proc.run("echo %HUA_E_PARENT%/%HUA_E_OVER%/%HUA_E_NEW%")
+    when a3
+        Pass(x) =>
+            if x.stdout.trim != "parent/parent/%HUA_E_NEW%"
+                bad += 1
+                sys.print("FAIL parent restored: got [" + x.stdout.trim + "]")
+            end
+        Fail(e) =>
+            bad += 1
+            sys.print("FAIL parent restored: " + e)
+    end
+    // 4. streaming start with_env
+    id = r.start("cmd", ["/c", "echo %HUA_E_NEW%"], "")
+    line = r.read_line(id).or("none")
+    _ = r.wait(id)
+    r.close(id)
+    if line != "new"
+        bad += 1
+        sys.print("FAIL start: got [" + line + "]")
+    end
+    // 5. bad env name
+    b = sys.proc.with_env({"A=B": "x"}).run("echo no")
+    when b
+        Pass(_) =>
+            bad += 1
+            sys.print("FAIL bad env name passed")
+        Fail(e) =>
+            if not e.contains("bad environment")
+                bad += 1
+                sys.print("FAIL bad env msg: " + e)
+            end
+    end
+    if bad > 0
+        sys.exit(1)
+    end
+    sys.print("proc_env_win ok")
+end

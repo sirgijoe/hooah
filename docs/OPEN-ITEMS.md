@@ -19,7 +19,6 @@ Single consolidated list of remaining open items from `docs/KNOWN-BUGS.md`, `doc
   - `hua.ps1` native plugin build & `sqlite` plugin on Windows (`docs/FM.md#L288,L291`). — **Proposed outcome:** Run `compiler/tests/native_plugin` and `compiler/tests/sqlite_plugin` on Windows and add to `run_winsuites.ps1`.
 - **Runtime (`compiler/runtime/hua_rt.c`):**
   - WinHTTP error mapping and binary bodies (`hua_rt.c:13330,14336`, `docs/FM.md#L201`). — **Proposed outcome:** Add a localhost WinHTTP test in `run_winsuites.ps1` and remove `UNTESTED-WIN`.
-  - Process `with_env` (`_wpopen` env swap, `hua_rt.c:9713`) and two-way streaming pipes (`Sleep`/`PeekNamedPipe`/anonymous pipes, `hua_rt.c:10187,10290,10406,10478`, `docs/FM.md#L206`). — **Proposed outcome:** Port the `sys.proc` streaming/env test to Windows and add to `run_winsuites.ps1`.
   - `signal` watch on Windows (`Ctrl-C`, `Ctrl-Break`, window close, `docs/FM.md#L214`). — **Proposed outcome:** Add a Windows console/signal test to `run_winsuites.ps1` and clear `UNTESTED-WIN`.
   - Winsock `sys.net` (`hua_rt.c:10732`, `docs/FM.md#L210`). — **Proposed outcome:** Port the loopback `sys.net` test to Windows and add to `run_winsuites.ps1`.
   - `GetCurrentThreadStackLimits` thread stack check (`hua_rt.c:243`). — **Proposed outcome:** Covered by recursion-limit fixture on Windows; verify and clear marker.

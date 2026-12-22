@@ -9710,7 +9710,7 @@ HuaVal hua_proc_run(HuaVal cap, HuaVal cmd) {
 #ifdef _WIN32
     /* the command is UTF-8 in Hooah: hand it to the shell wide, or a non-ASCII path in it would be read in the ANSI code page */
     wchar_t* wcmd = fs_wide(cstr);
-    /* with_env: _wpopen cannot take an environment, so the names are set in this process around the call and put back (UNTESTED-WIN) */
+    /* with_env: _wpopen cannot take an environment, so the names are set in this process around the call and put back */
     int64_t nov = 0;
     wchar_t** ovn = NULL; wchar_t** ovold = NULL;
     if (proc_has_env(cap)) {
@@ -10184,7 +10184,7 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
     HANDLE rd = NULL, wr = NULL, in_rd = NULL, in_wr = NULL;
     if (!CreatePipe(&rd, &wr, &sa, rw ? 65536 : 0)) { xfree(wcl); xfree(wcwd); return hua_int(0); }
     SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
-    if (rw) {   /* the program's input: a pipe whose write end stays with us (UNTESTED-WIN) */
+    if (rw) {   /* the program's input: a pipe whose write end stays with us */
         if (!CreatePipe(&in_rd, &in_wr, &sa, 65536)) { CloseHandle(rd); CloseHandle(wr); xfree(wcl); xfree(wcwd); return hua_int(0); }
         SetHandleInformation(in_wr, HANDLE_FLAG_INHERIT, 0);
     }
@@ -10287,7 +10287,7 @@ HuaVal hua_proc_poll(HuaVal cap, HuaVal id) {
 }
 
 /* Wait a moment (at most about 100 ms) for the program to write or end, so a blocking read does not spin.
-   UNTESTED-WIN (Sleep and PeekNamedPipe in ps_pump), UNTESTED-MAC (poll on the pipe, same as Linux). */
+   UNTESTED-MAC (poll on the pipe, same as Linux). */
 static void ps_wait_data(PsSlot* s) {
 #ifdef _WIN32
     (void)s;
@@ -10403,7 +10403,7 @@ static void rt_sleep_ms(int ms) {
 /* ---------------------------------------------------------------- proc: two-way pipes (start_rw / write / close_input)
    start_rw gives the program a pipe for its standard input. write puts bytes into it (draining the program's output while it
    waits, so neither side can block the other); close_input ends the program's input. On a fake the canned answer comes first and
-   everything written is echoed after it. The Windows half is UNTESTED-WIN (anonymous pipes, 64 KB buffers). */
+   everything written is echoed after it. */
 static void proc_data_of(HuaVal v, const char** p, size_t* n) {
     if (v.tag == HUA_BYTES && v.as.y) { *p = (const char*)v.as.y->data; *n = (size_t)v.as.y->len; return; }
     *p = (v.tag == HUA_TEXT && v.as.t) ? v.as.t : "";

@@ -1,0 +1,70 @@
+use proc
+
+rule main(sys)
+    if sys.args.len < 1
+        sys.exit(2)
+    end
+    child = sys.args[0]
+    r = sys.proc
+    bad = 0
+
+    // 1. Small Text + Bytes writes, then close_input, then read_line + wait
+    id = r.start_rw(child, [Text](), "")
+    if id == 0
+        sys.print("FAIL start_rw returned 0")
+        sys.exit(1)
+    end
+    w1 = r.write(id, "alpha\n")
+    w2 = r.write(id, Bytes("beta\n"))
+    if w1.is_fail or w2.is_fail
+        bad += 1
+        sys.print("FAIL small write")
+    end
+    r.close_input(id)
+    l1 = r.read_line(id).or("?")
+    l2 = r.read_line(id).or("?")
+    eof = r.read_line(id).is_absent
+    rc = r.wait(id).or(-1)
+    r.close(id)
+    if l1 != "E:alpha" or l2 != "E:beta" or not eof or rc != 0
+        bad += 1
+        sys.print(f"FAIL small rw: l1=[{l1}] l2=[{l2}] eof={eof} rc={rc}")
+    end
+
+    // 2. Large (> 80 KB) write to exercise 64 KB Windows anonymous pipe buffer + ps_pump
+    id2 = r.start_rw(child, [Text](), "")
+    chunk = "".pad_start(200, "x") + "\n"
+    each i from 0..450
+        wr = r.write(id2, chunk)
+        if wr.is_fail
+            bad += 1
+            sys.print("FAIL large write")
+            break
+        end
+    end
+    r.close_input(id2)
+    count = 0
+    while true
+        when r.read_line(id2)
+            Absent => break
+            Hold(ln) =>
+                if ln.len != 202
+                    bad += 1
+                    sys.print(f"FAIL large line len={ln.len}")
+                    break
+                end
+                count += 1
+        end
+    end
+    rc2 = r.wait(id2).or(-1)
+    r.close(id2)
+    if count != 450 or rc2 != 0
+        bad += 1
+        sys.print(f"FAIL large count={count} rc2={rc2}")
+    end
+
+    if bad > 0
+        sys.exit(1)
+    end
+    sys.print("proc_rw_win ok")
+end

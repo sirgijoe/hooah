@@ -1,0 +1,8 @@
+rule main(sys)
+    while true
+        when sys.read_line()
+            Absent => break
+            Hold(line) => sys.print("E:" + line)
+        end
+    end
+end
