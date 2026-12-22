@@ -195,7 +195,7 @@ Every limit here is either a choice (it keeps programs easy to check and hard to
 - **No debugger, profiler or language server in the shipped `hua` command.** Editors have syntax highlighting, and agents use `outline`, `context`, `impact` and `patch`.
 - **Looping backwards over long text with invalid UTF-8 in it is slow.** Backward steps are exact only for valid text.
 - **Windows builds need a second bootstrap pass after a code generator change.**
-- **Value copies in general assignments (`r = f(x)`) and ~6% call-order hoisting overhead.** Only direct `x = f(.., x, ..)` moves `x`. Calls are not the cost: 20M small calls take under 0.5 s with Int, record, Text or list arguments.
+- **Some value copies, and ~6% call-order hoisting overhead.** `x = f(.., x, ..)` and `r = f(x); x = r.x` move `x`; a call that also reads `r`, or a second name for the record, still copies. Calls are not the cost: 20M small calls take under 0.5 s with Int, record, Text or list arguments.
 - **UI platform limits.** Linux and macOS have no `drop:` events yet, Linux `u.screens()` returns a single `_NET_WORKAREA` screen, and under `ui.fake` `u.open` answers `false` (it opens no window).
 - **Windows `net.connect` local refusal latency.** Winsock takes ~2 s to report `net.Unreachable` on a refused local TCP connection.
 

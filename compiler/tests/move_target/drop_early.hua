@@ -1,0 +1,111 @@
+// `r = f(x, ..)` releases the old `r` before the call when the right side does not read it, so a list `r` still held is not copied.
+// The two large examples are quadratic without that (they do not finish within the 30 s example limit).
+data R
+    x [Int]
+    n Int
+end
+
+rule grow(x [Int], i Int) R
+    x.add(i)
+    R(x: x, n: x.len)
+end
+
+rule kept_after(k Int) Int
+    x = [Int]()
+    r = R(x: [Int](), n: 0)
+    each i from 0..k
+        r = grow(x, i)
+        x = r.x
+    end
+    r.x.len + x.len
+end
+
+rule read_before_call(k Int) Int
+    x = [Int]()
+    r = R(x: [Int](), n: 0)
+    total = 0
+    each i from 0..k
+        total = total + r.x.len
+        r = grow(x, i)
+        x = r.x
+    end
+    total
+end
+
+>> kept_after(150000) == 300000
+>> read_before_call(150000) == 11249925000
+
+// the right side reads the target: it must still be there
+rule reads_target(k Int) Int
+    r = R(x: [Int](), n: 0)
+    each i from 0..k
+        x = r.x
+        r = grow(x, r.n)
+    end
+    r.x.len + r.x.sum
+end
+
+>> reads_target(5) == 15
+
+// a name bound out of the old value is used by the call that replaces it
+data Box
+    item Text?
+    out [Text]
+end
+
+rule put(out [Text], s Text) Box
+    out.add(s)
+    Box(item: Hold(s + "!"), out: out)
+end
+
+rule rebound(k Int) Text
+    b = Box(item: Hold("a"), out: [Text]())
+    out = [Text]()
+    each i from 0..k
+        when b.item
+            Hold(v) =>
+                b = put(out, v)
+                out = b.out
+            Absent => _ = 0
+        end
+    end
+    out.join(",")
+end
+
+>> rebound(3) == "a,a!,a!!"
+
+// looping over a list of the old value while the value is replaced
+rule over_old() Int
+    r = grow([1, 2, 3], 4)
+    total = 0
+    each v from r.x
+        y = [Int]()
+        r = grow(y, v)
+        total = total + v + r.n
+    end
+    total
+end
+
+>> over_old() == 14
+
+// a failing call leaves the rule after the old value is gone
+rule may_fail(x [Int], stop Bool) R fails Text
+    if stop
+        return Fail("stop")
+    end
+    Pass(grow(x, 1))
+end
+
+rule early_exit(stop Bool) Int fails Text
+    x = [0]
+    r = R(x: [9], n: 1)
+    r = may_fail(x, stop)?
+    Pass(r.n)
+end
+
+>> early_exit(true).is_fail
+>> early_exit(false) == Pass(2)
+
+rule main(sys)
+    sys.print(Text(kept_after(10)))
+end

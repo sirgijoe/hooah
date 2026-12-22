@@ -1,0 +1,331 @@
+// Every shape of `r = f(x); x = r.x`, with `r` and `x` read in each position after the move. The expected values follow from
+// f appending i on pass i, so x is [0, .., i]; each rule returns "wrong/checked".
+data R
+    x [Int]
+    n Int
+end
+
+rule grow(x [Int], i Int) R
+    x.add(i)
+    R(x: x, n: x.len)
+end
+
+// 0 when the list and count are those of a run that has made k passes
+rule wrong(x [Int], n Int, k Int) Int
+    if x.len == k and n == k and x.sum == k * (k - 1) div 2
+        return 0
+    end
+    1
+end
+
+rule kept_now(k Int) Text
+    x = [Int]()
+    r = R(x: [Int](), n: 0)
+    bad = 0
+    seen = 0
+    each i from 0..k
+        r = grow(x, i)
+        x = r.x
+        bad += wrong(r.x, r.n, i + 1) + wrong(x, x.len, i + 1)
+        seen += 1
+    end
+    bad += wrong(r.x, r.n, k)
+    bad += wrong(x, x.len, k)
+    f"{bad}/{seen}"
+end
+
+>> kept_now(40) == "0/40"
+
+rule kept_mutated(k Int) Text
+    x = [Int]()
+    r = R(x: [Int](), n: 0)
+    bad = 0
+    seen = 0
+    each i from 0..k
+        r = grow(x, i)
+        x = r.x
+        x.add(99)
+        bad += wrong(r.x, r.n, i + 1)
+        if x.len != i + 2 or x[i + 1] != 99
+            bad += 1
+        end
+        _ = x.pop()
+        seen += 1
+    end
+    bad += wrong(r.x, r.n, k)
+    bad += wrong(x, x.len, k)
+    f"{bad}/{seen}"
+end
+
+>> kept_mutated(40) == "0/40"
+
+rule kept_next(k Int) Text
+    x = [Int]()
+    r = R(x: [Int](), n: 0)
+    bad = 0
+    seen = 0
+    each i from 0..k
+        bad += wrong(r.x, r.n, i) + wrong(x, x.len, i)
+        seen += 1
+        r = grow(x, i)
+        x = r.x
+    end
+    bad += wrong(r.x, r.n, k)
+    bad += wrong(x, x.len, k)
+    f"{bad}/{seen}"
+end
+
+>> kept_next(40) == "0/40"
+
+rule kept_after(k Int) Text
+    x = [Int]()
+    r = R(x: [Int](), n: 0)
+    bad = 0
+    seen = 0
+    each i from 0..k
+        r = grow(x, i)
+        x = r.x
+    end
+    bad += wrong(r.x, r.n, k)
+    bad += wrong(r.x, r.n, k) + wrong(x, x.len, k)
+    seen += 1
+    bad += wrong(x, x.len, k)
+    f"{bad}/{seen}"
+end
+
+>> kept_after(40) == "0/1"
+
+rule plain_now(k Int) Text
+    x = [Int]()
+    r = R(x: [Int](), n: 0)
+    bad = 0
+    seen = 0
+    each i from 0..k
+        r = grow(x, i)
+        x = r.x
+        bad += wrong(r.x, r.n, i + 1) + wrong(x, x.len, i + 1)
+        seen += 1
+    end
+    bad += wrong(x, x.len, k)
+    f"{bad}/{seen}"
+end
+
+>> plain_now(40) == "0/40"
+
+rule plain_mutated(k Int) Text
+    x = [Int]()
+    r = R(x: [Int](), n: 0)
+    bad = 0
+    seen = 0
+    each i from 0..k
+        r = grow(x, i)
+        x = r.x
+        x.add(99)
+        bad += wrong(r.x, r.n, i + 1)
+        if x.len != i + 2 or x[i + 1] != 99
+            bad += 1
+        end
+        _ = x.pop()
+        seen += 1
+    end
+    bad += wrong(x, x.len, k)
+    f"{bad}/{seen}"
+end
+
+>> plain_mutated(40) == "0/40"
+
+rule plain_next(k Int) Text
+    x = [Int]()
+    r = R(x: [Int](), n: 0)
+    bad = 0
+    seen = 0
+    each i from 0..k
+        bad += wrong(r.x, r.n, i) + wrong(x, x.len, i)
+        seen += 1
+        r = grow(x, i)
+        x = r.x
+    end
+    bad += wrong(x, x.len, k)
+    f"{bad}/{seen}"
+end
+
+>> plain_next(40) == "0/40"
+
+rule plain_after(k Int) Text
+    x = [Int]()
+    r = R(x: [Int](), n: 0)
+    bad = 0
+    seen = 0
+    each i from 0..k
+        r = grow(x, i)
+        x = r.x
+    end
+    bad += wrong(r.x, r.n, k) + wrong(x, x.len, k)
+    seen += 1
+    bad += wrong(x, x.len, k)
+    f"{bad}/{seen}"
+end
+
+>> plain_after(40) == "0/1"
+
+rule read_first_now(k Int) Text
+    x = [Int]()
+    r = R(x: [Int](), n: 0)
+    bad = 0
+    seen = 0
+    each i from 0..k
+        bad += wrong(r.x, r.n, i)
+        r = grow(x, i)
+        x = r.x
+        bad += wrong(r.x, r.n, i + 1) + wrong(x, x.len, i + 1)
+        seen += 1
+    end
+    bad += wrong(x, x.len, k)
+    f"{bad}/{seen}"
+end
+
+>> read_first_now(40) == "0/40"
+
+rule read_first_mutated(k Int) Text
+    x = [Int]()
+    r = R(x: [Int](), n: 0)
+    bad = 0
+    seen = 0
+    each i from 0..k
+        bad += wrong(r.x, r.n, i)
+        r = grow(x, i)
+        x = r.x
+        x.add(99)
+        bad += wrong(r.x, r.n, i + 1)
+        if x.len != i + 2 or x[i + 1] != 99
+            bad += 1
+        end
+        _ = x.pop()
+        seen += 1
+    end
+    bad += wrong(x, x.len, k)
+    f"{bad}/{seen}"
+end
+
+>> read_first_mutated(40) == "0/40"
+
+rule read_first_next(k Int) Text
+    x = [Int]()
+    r = R(x: [Int](), n: 0)
+    bad = 0
+    seen = 0
+    each i from 0..k
+        bad += wrong(r.x, r.n, i)
+        bad += wrong(r.x, r.n, i) + wrong(x, x.len, i)
+        seen += 1
+        r = grow(x, i)
+        x = r.x
+    end
+    bad += wrong(x, x.len, k)
+    f"{bad}/{seen}"
+end
+
+>> read_first_next(40) == "0/40"
+
+rule read_first_after(k Int) Text
+    x = [Int]()
+    r = R(x: [Int](), n: 0)
+    bad = 0
+    seen = 0
+    each i from 0..k
+        bad += wrong(r.x, r.n, i)
+        r = grow(x, i)
+        x = r.x
+    end
+    bad += wrong(r.x, r.n, k) + wrong(x, x.len, k)
+    seen += 1
+    bad += wrong(x, x.len, k)
+    f"{bad}/{seen}"
+end
+
+>> read_first_after(40) == "0/1"
+
+rule other_name_now(k Int) Text
+    x = [Int]()
+    r = R(x: [Int](), n: 0)
+    bad = 0
+    seen = 0
+    each i from 0..k
+        s = grow(x, i)
+        bad += wrong(s.x, s.n, i + 1)
+        r = s
+        x = r.x
+        bad += wrong(r.x, r.n, i + 1) + wrong(x, x.len, i + 1)
+        seen += 1
+    end
+    bad += wrong(x, x.len, k)
+    f"{bad}/{seen}"
+end
+
+>> other_name_now(40) == "0/40"
+
+rule other_name_mutated(k Int) Text
+    x = [Int]()
+    r = R(x: [Int](), n: 0)
+    bad = 0
+    seen = 0
+    each i from 0..k
+        s = grow(x, i)
+        bad += wrong(s.x, s.n, i + 1)
+        r = s
+        x = r.x
+        x.add(99)
+        bad += wrong(r.x, r.n, i + 1)
+        if x.len != i + 2 or x[i + 1] != 99
+            bad += 1
+        end
+        _ = x.pop()
+        seen += 1
+    end
+    bad += wrong(x, x.len, k)
+    f"{bad}/{seen}"
+end
+
+>> other_name_mutated(40) == "0/40"
+
+rule other_name_next(k Int) Text
+    x = [Int]()
+    r = R(x: [Int](), n: 0)
+    bad = 0
+    seen = 0
+    each i from 0..k
+        bad += wrong(r.x, r.n, i) + wrong(x, x.len, i)
+        seen += 1
+        s = grow(x, i)
+        bad += wrong(s.x, s.n, i + 1)
+        r = s
+        x = r.x
+    end
+    bad += wrong(x, x.len, k)
+    f"{bad}/{seen}"
+end
+
+>> other_name_next(40) == "0/40"
+
+rule other_name_after(k Int) Text
+    x = [Int]()
+    r = R(x: [Int](), n: 0)
+    bad = 0
+    seen = 0
+    each i from 0..k
+        s = grow(x, i)
+        bad += wrong(s.x, s.n, i + 1)
+        r = s
+        x = r.x
+    end
+    bad += wrong(r.x, r.n, k) + wrong(x, x.len, k)
+    seen += 1
+    bad += wrong(x, x.len, k)
+    f"{bad}/{seen}"
+end
+
+>> other_name_after(40) == "0/1"
+
+rule main(sys)
+    sys.print(kept_now(3))
+end

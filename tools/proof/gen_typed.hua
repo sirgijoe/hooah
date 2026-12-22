@@ -907,6 +907,106 @@ rule _gen_list(r rand.Source, idx Int) RuleOut
     RuleOut(Sig(name, [Param("xs", "[Int]")], "Int", "list"), f"{htxt}rule {name}(xs [Int]) Int\n{body}\nend\n", extras)
 end
 
+rule _move_decl() Text
+    "data Mv\n    x [Int]\n    n Int\nend\n"
+end
+
+// One statement that reads or changes `r` and `x` around `r = f(x, ..); x = r.x`. `acc` stays small.
+rule _move_probe(r rand.Source, ind Text, tag Text) [Text]
+    c = _pick(r, SMALL)
+    k = _rand_range(r, 0, 9)
+    if k == 0
+        return [ind + "acc = (acc * 7 + r.n) % 100003"]
+    end
+    if k == 1
+        return [ind + "acc = (acc * 7 + r.x.len + r.x.sum) % 100003"]
+    end
+    if k == 2
+        return [ind + "acc = (acc * 7 + x.len + x.sum) % 100003"]
+    end
+    if k == 3
+        return [ind + "x.add(" + c + ")", ind + "acc = (acc * 7 + r.x.len * 31 + x.len) % 100003", ind + "_ = x.pop()"]
+    end
+    if k == 4
+        return [ind + "if x.len > 0", ind + "    x[0] = " + c, ind + "end", ind + "acc = (acc * 7 + r.x.sum - x.sum) % 100003"]
+    end
+    if k == 5
+        return [ind + "t" + tag + " = r", ind + "x.add(" + c + ")", ind + "acc = (acc * 7 + t" + tag + ".x.sum + t" + tag + ".n) % 100003"]
+    end
+    if k == 6
+        return [ind + "y" + tag + " = x", ind + "y" + tag + ".add(" + c + ")", ind + "acc = (acc * 7 + y" + tag + ".len - x.len) % 100003"]
+    end
+    if k == 7
+        return [ind + "if acc % 3 == 0", ind + "    r = Mv(x: [" + c + "], n: acc % 11)", ind + "end"]
+    end
+    if k == 8
+        return [ind + "if x.len > 6", ind + "    x = [Int]()", ind + "end"]
+    end
+    [ind + "if r.x.len != x.len", ind + "    acc = (acc + 1) % 100003", ind + "end"]
+end
+
+// `r = f(x, ..)` then `x = r.x`, sometimes through a second name, with `r` sometimes read by the call itself.
+rule _move_pair(r rand.Source, ind Text, f Text, v Text, tag Text) [Text]
+    arg = v
+    if _rand_prob(r, 15)
+        arg = "r.n % 13"
+    end
+    if _rand_prob(r, 20)
+        out = [ind + "s" + tag + " = " + f + "(x, " + arg + ")", ind + "r = s" + tag, ind + "x = r.x"]
+        if _rand_prob(r, 50)
+            out.add(ind + "acc = (acc * 7 + s" + tag + ".x.len + s" + tag + ".n) % 100003")
+        end
+        return out
+    end
+    [ind + "r = " + f + "(x, " + arg + ")", ind + "x = r.x"]
+end
+
+rule _gen_move(r rand.Source, idx Int) RuleOut
+    name = f"mv{idx}"
+    f = f"mvf{idx}"
+    body_f = _pick(r, ["    x.add(v)\n    Mv(x: x, n: x.len)", "    if v % 2 == 0\n        x.add(v)\n    end\n    Mv(x: x, n: v)", "    n = x.len\n    x.add(v)\n    Mv(x: x, n: n + x.len)", "    Mv(x: x, n: v)"])
+    lines = ["    x = xs[0..xs.len]", "    r = Mv(x: [Int](), n: 0)", "    acc = 0"]
+    ns = _rand_range(r, 0, 2)
+    each j from 0..ns
+        v0 = _pick(r, SMALL)
+        pa = _move_pair(r, "    ", f, v0, f"a{j}")
+        lines = lines.concat(pa)
+        if _rand_prob(r, 60)
+            mm = _move_probe(r, "    ", f"a{j}")
+            lines = lines.concat(mm)
+        end
+    end
+    lim = _rand_range(r, 2, 12)
+    lines.add(f"    each i from 0..(k % 5 + {lim})")
+    if _rand_prob(r, 35)
+        mm = _move_probe(r, "        ", "b")
+        lines = lines.concat(mm)
+    end
+    if _rand_prob(r, 30)
+        lines.add("        if i % 3 != 1")
+        mm = _move_pair(r, "            ", f, "i % 7", "c")
+        lines = lines.concat(mm)
+        lines.add("        end")
+    else
+        mm = _move_pair(r, "        ", f, "i % 7", "c")
+        lines = lines.concat(mm)
+    end
+    np = _rand_range(r, 0, 3)
+    each j from 0..np
+        mm = _move_probe(r, "        ", f"d{j}")
+        lines = lines.concat(mm)
+    end
+    lines.add("    end")
+    if _rand_prob(r, 50)
+        mm = _move_probe(r, "    ", "e")
+        lines = lines.concat(mm)
+    end
+    lines.add("    (acc * 7 + x.len + x.sum) % 100003")
+    body = lines.join("\n")
+    helper = "rule " + f + "(x [Int], v Int) Mv\n" + body_f + "\nend\n"
+    RuleOut(Sig(name, [Param("xs", "[Int]"), Param("k", "Int")], "Int", "plain"), helper + f"rule {name}(xs [Int], k Int) Int\n{body}\nend\n", [Sig]())
+end
+
 data ProgOut
     text Text
     mod_name Text
@@ -964,7 +1064,8 @@ rule _gen_program(seed Int, fw Int) ProgOut
             entries.add(qsig)
         end
     end
-    kinds = ["plain", "plain", "plain", "plain", "plain", "plain", "rec", "wide", "branch", "list", "flow", "opt", "shape"]
+    kinds = ["plain", "plain", "plain", "plain", "plain", "plain", "rec", "wide", "branch", "list", "flow", "opt", "shape", "move", "move", "move", "move"]
+    has_move = false
     each _ from 0..fw
         kinds.add("fails")
     end
@@ -1011,6 +1112,12 @@ rule _gen_program(seed Int, fw Int) ProgOut
         else if kind == "shape"
             has_shape = true
             ro = _gen_shape(r, i)
+            calls.add(ro.sig)
+            entries.add(ro.sig)
+            texts.add(ro.text)
+        else if kind == "move"
+            has_move = true
+            ro = _gen_move(r, i)
             calls.add(ro.sig)
             entries.add(ro.sig)
             texts.add(ro.text)
@@ -1112,6 +1219,9 @@ rule _gen_program(seed Int, fw Int) ProgOut
     end
     if has_shape
         head += _shape_decl() + "\n"
+    end
+    if has_move
+        head += _move_decl() + "\n"
     end
     mbody2 = main_lines.join("\n")
     ProgOut(f"{head}{all_t}\n{mbody2}\n", mod_name, mod_text)

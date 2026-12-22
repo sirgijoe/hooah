@@ -9,7 +9,7 @@ A constant product that does not fit in a 64-bit Int is rejected at compile time
 The order in which one expression evaluates its calls is not defined by the language. Forms where the order would change the result are rejected ("the order is not defined here") or ordered as written. Binding each call to a variable first is always safe. (Numbered for `compiler/tests/call_order_bound.hua`.)
 
 ## Limits (by choice or not yet built, not bugs)
-- **Copies:** `r = f(x); x = r.x` copies `x`, because `r` still holds it (`x = f(x)` moves it). Avoiding the copy needs full liveness analysis.
+- **Copies:** `r = f(x); x = r.x` no longer copies `x`. It still copies when the call also reads `r` (`r = f(x, r.n)`) or a second name holds the record (`s = f(x); r = s`): about 4 s against 7 ms for 40,000 appends (2026-12-22).
 - **Call order:** hoisting for it adds about 6% in ordinary loops (measured 2026-12-12, not since) and copies a list that is passed and popped in one expression.
 - **Checker reach:** checks use inferred types; where a type is unknown, the check is skipped.
 - `run(cmd)` uses a shell (`run_args` does not). `f"{xs.first}"` prints `Hold(1)`. A slice out of range faults `R803` rather than clamping.

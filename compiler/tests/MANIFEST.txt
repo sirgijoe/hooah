@@ -1850,3 +1850,5 @@ reject	compiler/tests/cold2_partly/fallback.hua	give a default of type Int, such
 reject	compiler/tests/cold2_partly/negative.hua	the last item is `xs.last` (an Option: `xs.last.or(d)`) or `xs[xs.len - 1]`
 reject	compiler/tests/cold2_partly/negative_text.hua	write `s[s.len - 2]`
 pass	compiler/tests/cold2_partly/negative_map_ok.hua
+pass	compiler/tests/move_target/drop_early.hua
+pass	compiler/tests/move_target/values.hua

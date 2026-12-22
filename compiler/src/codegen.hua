@@ -4323,6 +4323,27 @@ rule _take_slot_arg(ctx EmitCtx, target Int, op Text, val Int) Int
     -1
 end
 
+// `r = f(x, ..)` where the right side moves an argument and never reads `r`: the old `r` is dead, so it is released before the
+// call. It often still holds the very list being moved, and `f` would then copy it.
+rule _old_value_dead(ctx EmitCtx, val Int, target Text) Bool
+    if target == "_" or not (target in ctx.locals) or _is_raw_local(ctx, target)
+        return false
+    end
+    if not _dead_in(_uses_of(ctx, val).to_set, target)
+        return false
+    end
+    when ctx.prog.exprs[val].kind
+        ast.ECall(_, args, _) =>
+            each a from args
+                if ctx.hoisted.contains(a) and ctx.hoisted[a].starts_with("hua_move(")
+                    return true
+                end
+            end
+        _ => return false
+    end
+    false
+end
+
 // `p = sp.p`: when `sp` is not read as a whole later and `sp.p` is not read later, the field moves out of `sp` instead of being copied.
 rule _plan_take_field(ctx EmitCtx, val Int, target Text) EmitCtx
     if val < 0 or val >= ctx.prog.exprs.len
@@ -4406,6 +4427,9 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                 out += ctx.mpre
                 ctx.mpre = ""
                 if mtarget != ""
+                    if _old_value_dead(ctx, val, mtarget)
+                        out += f"{indent}hua_set(&v_{mtarget}, hua_nothing());\n"
+                    end
                     ctx = _plan_take_field(ctx, val, mtarget)
                 end
                 hrt = HoistRes("", ctx)

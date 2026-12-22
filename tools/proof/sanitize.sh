@@ -29,6 +29,10 @@ TOTAL=$(wc -l <"$D/pass.all" | tr -d ' ')
 # The sample manifest sits in its own folder: run_manifest.sh checks every .hua file under the manifest's folder.
 SD=build/sanitize-sample; mkdir -p "$SD" || exit 1; SAMPLE=$SD/sample.txt
 awk -v n="$N" -v t="$TOTAL" 'int((NR-1)*n/t) < int(NR*n/t)' "$D/pass.all" >"$SAMPLE"
+# Always run, whatever the sample: the fixtures for values moved out of a live record (a mistake there is a memory error).
+FORCE='compiler/tests/move_target/'
+grep -F "$FORCE" "$D/pass.all" | while IFS= read -r line; do grep -Fqx -- "$line" "$SAMPLE" || printf '%s\n' "$line" >>"$SAMPLE"; done
+echo "sanitize: always included:" $(grep -F "$FORCE" "$SAMPLE" | awk '{print $2}') | tee -a "$LOG"
 
 HUA_CC=$WRAP ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
   sh tools/run_manifest.sh -j 2 "$SAMPLE" >"$D/sanitize-run.txt" 2>&1
