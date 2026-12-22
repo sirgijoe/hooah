@@ -22,7 +22,6 @@ Single consolidated list of remaining open items from `docs/KNOWN-BUGS.md`, `doc
   - Process `with_env` (`_wpopen` env swap, `hua_rt.c:9713`) and two-way streaming pipes (`Sleep`/`PeekNamedPipe`/anonymous pipes, `hua_rt.c:10187,10290,10406,10478`, `docs/FM.md#L206`). — **Proposed outcome:** Port the `sys.proc` streaming/env test to Windows and add to `run_winsuites.ps1`.
   - `signal` watch on Windows (`Ctrl-C`, `Ctrl-Break`, window close, `docs/FM.md#L214`). — **Proposed outcome:** Add a Windows console/signal test to `run_winsuites.ps1` and clear `UNTESTED-WIN`.
   - Winsock `sys.net` (`hua_rt.c:10732`, `docs/FM.md#L210`). — **Proposed outcome:** Port the loopback `sys.net` test to Windows and add to `run_winsuites.ps1`.
-  - `files.copy` / `files.unzip` Windows paths (`hua_rt.c:13054`, `docs/KNOWN-BUGS.md#L175`). — **Proposed outcome:** Run `fs_copy` and `zip` fixtures in `run_winsuites.ps1` and clear `UNTESTED-WIN`.
   - `GetCurrentThreadStackLimits` thread stack check (`hua_rt.c:243`). — **Proposed outcome:** Covered by recursion-limit fixture on Windows; verify and clear marker.
 - **Launchers & suites:**
   - `compiler/tests/silent22/run.ps1` (Linux `run.sh` exists), `hua diagnose` Windows path (`main.hua:2808`), and `hua.ps1` `HUA_TEST_TIMEOUT=0` / `-Gui` / `--timings` edge flags (`hua.ps1:3,14,16,19,31,45,89,96,118`). — **Proposed outcome:** Add `silent22` and `diagnose`/`--timings` checks to `run_winsuites.ps1` and clear markers.

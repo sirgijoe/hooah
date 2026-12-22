@@ -13051,7 +13051,7 @@ static HuaVal zfake_zip(HuaVal cap, HuaVal dest, HuaVal paths) {
    since 1970-01-01 UTC, is_folder. On the fake disk `modified` is a counter that rises with every write (0 for a file that was
    seeded and never written, 0 for a folder): only the order of two values means something there.
    files.copy(src, dst) -> Nothing fails fs.Error: copies one file's bytes to a new name. Never replaces what is there (Failed
-   "the destination already exists"), the folder of dst must exist, a folder as src is refused. UNTESTED-WIN, UNTESTED-MAC. */
+   "the destination already exists"), the folder of dst must exist, a folder as src is refused. UNTESTED-MAC. */
 static HuaVal make_fs_info(int64_t size, int64_t modified, bool is_folder, bool is_link) {
     const char* fn[4] = { "size", "modified", "is_folder", "is_link" };
     HuaVal fv[4] = { hua_int(size), hua_int(modified), hua_bool(is_folder), hua_bool(is_link) };
@@ -13066,7 +13066,7 @@ static HuaVal real_info(const char* p, HuaVal orig) {
     xfree(w);
     if (!ok) {
         DWORD e = GetLastError();
-        if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND || e == ERROR_INVALID_NAME || e == ERROR_BAD_PATHNAME) return fs_notfound(orig);
+        if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND || e == ERROR_INVALID_NAME || e == ERROR_BAD_PATHNAME || e == ERROR_DIRECTORY) return fs_notfound(orig);
         return fs_failed(orig, "cannot read the file information");
     }
     bool dir = (fa.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
