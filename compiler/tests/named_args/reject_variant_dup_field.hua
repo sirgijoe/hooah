@@ -1,0 +1,7 @@
+choice Shape
+    Rect(w Float, h Float)
+end
+
+rule f() Shape
+    Rect(w: 1.0, w: 2.0)
+end

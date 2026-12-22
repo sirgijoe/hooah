@@ -1371,6 +1371,43 @@ end
 
 // Constructor arguments against the declared field types: named arguments by name, the rest by position.
 // `class_done` says the older positional class check already ran (and reported what it could).
+rule _check_ctor_swap(prog ast.ProgramAst, ln Int, cname Text, fields [ast.FieldDecl], args [Int]) ast.ProgramAst
+    if fields.len < 2 or args.len != fields.len
+        return prog
+    end
+    fnames = [Text]()
+    each fd from fields
+        fnames.add(fd.name)
+    end
+    each ai from 0..args.len
+        anm = ""
+        if args[ai] >= 0 and args[ai] < prog.exprs.len
+            when prog.exprs[args[ai]].kind
+                ast.EIdent(v) => anm = v
+                ast.EField(_, fnm) => anm = fnm
+                _ => _ = 0
+            end
+        end
+        if anm != "" and anm != fields[ai].name and anm in fnames
+            raw_args = [Text]()
+            named_fix = [Text]()
+            each j from 0..args.len
+                al = _op_label(prog, args[j])
+                if al == ""
+                    al = "..."
+                end
+                raw_args.add(al)
+                named_fix.add(f"{fields[j].name}: {al}")
+            end
+            raw_joined = raw_args.join(", ")
+            named_joined = named_fix.join(", ")
+            prog.lex_warnings.add(f"line {ln}: warning: {cname}({raw_joined}): `{anm}` is passed as field `{fields[ai].name}`; if that is intended write {cname}({named_joined})")
+            return prog
+        end
+    end
+    prog
+end
+
 rule _check_ctor_types(prog ast.ProgramAst, ln Int, cname Text, fields [ast.FieldDecl], args [Int], arg_names [Text], class_done Bool) ast.ProgramAst
     seen = [Text]()
     each ai from 0..args.len
@@ -4164,6 +4201,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         end
                         if args.len > 0 and args.len == dd.fields.len
                             prog = _check_ctor_types(prog, ln, cname, dd.fields, args, arg_names, (not named_args))
+                            if not named_args
+                                prog = _check_ctor_swap(prog, ln, cname, dd.fields, args)
+                            end
                         end
                         ty = cname
                     else if env.variant_to_choice.contains(cname)
@@ -4359,8 +4399,17 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                             end
                                         end
                                     end
+                                    q_named = false
+                                    each qan from arg_names
+                                        if qan != ""
+                                            q_named = true
+                                        end
+                                    end
                                     if args.len > 0 and args.len == md.fields.len
                                         prog = _check_ctor_types(prog, ln, f"{mname_mod}.{mname}", _qual_fields(mname_mod, mp, md.fields), args, arg_names, false)
+                                        if not q_named
+                                            prog = _check_ctor_swap(prog, ln, f"{mname_mod}.{mname}", md.fields, args)
+                                        end
                                     end
                                     ty = f"{mname_mod}.{mname}"
                                     matched = true

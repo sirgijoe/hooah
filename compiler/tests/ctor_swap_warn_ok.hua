@@ -1,0 +1,11 @@
+data User
+    first_name Text
+    last_name Text
+end
+
+>> ok_calls("Ada", "Lovelace") == "Ada Lovelace|Lovelace Ada"
+rule ok_calls(first_name Text, last_name Text) Text
+    a = User(first_name, last_name)
+    b = User(first_name: last_name, last_name: first_name)
+    f"{a.first_name} {a.last_name}|{b.first_name} {b.last_name}"
+end

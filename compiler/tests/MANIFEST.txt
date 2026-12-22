@@ -1818,3 +1818,12 @@ reject	compiler/tests/miscompile-tests/div_hint_operands.hua	write `a div b`
 reject	compiler/tests/miscompile-tests/bare_pass_hint.hua	remove `Pass(..)` and write `1`
 reject	compiler/tests/miscompile-tests/float_opt_hint.hua	unwrap it with `Float(s).or(0.0)`
 reject	compiler/tests/miscompile-tests/mixed_list_hint.hua	wrap both in a `data` record
+pass	compiler/tests/named_args/named_ok.hua
+reject	compiler/tests/named_args/reject_data_bad_field.hua	data `Item` has no field `nope`
+reject	compiler/tests/named_args/reject_data_dup_field.hua	`Item` gets field `name` twice
+reject	compiler/tests/named_args/reject_variant_bad_field.hua	variant `Rect` has no value named `nope`
+reject	compiler/tests/named_args/reject_variant_dup_field.hua	`Rect` gets field `w` twice
+pass	compiler/tests/ctor_swap_warn_ok.hua
+probe	compiler/tests/diag_flags_win/swap_warn.hua
+reject	compiler/tests/const_overflow/three_factors_overflow.hua	does not fit in a 64-bit Int
+reject	compiler/tests/const_overflow/sum_overflow.hua	does not fit in a 64-bit Int

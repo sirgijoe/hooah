@@ -1,0 +1,8 @@
+data User
+    first_name Text
+    last_name Text
+end
+
+rule make_swapped(first_name Text, last_name Text) User
+    User(last_name, first_name)
+end

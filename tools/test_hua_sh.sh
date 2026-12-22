@@ -114,4 +114,8 @@ chk "test folder with subfolders note" "$(cat "$T/ds.out" "$T/ds.err" | grep -c 
 "$H" run "$ROOT/compiler/tests/fs_error_conformance.hua" >"$T/fse.out" 2>&1; fse_rc=$?; chk "fs_error_conformance exit" $fse_rc 0
 [ $fse_rc -eq 0 ] || cat "$T/fse.out"
 chk "fs_error_conformance pass" "$(grep -c 'PASS fs_error_conformance' "$T/fse.out")" 1
+"$H" check "$ROOT/compiler/tests/diag_flags_win/swap_warn.hua" >"$T/sw.out" 2>&1; chk "swap_warn check exit" $? 0
+chk "swap_warn message" "$(grep -c 'User(first_name: last_name, last_name: first_name)' "$T/sw.out")" 1
+"$H" check --strict "$ROOT/compiler/tests/diag_flags_win/swap_warn.hua" >/dev/null 2>&1; chk "swap_warn --strict exit" $? 1
+"$H" check --strict "$ROOT/compiler/tests/ctor_swap_warn_ok.hua" >/dev/null 2>&1; chk "ctor_swap_warn_ok --strict exit" $? 0
 rm -rf "$T"; [ $fail -eq 0 ] && echo "test_hua_sh: ok"; exit $fail

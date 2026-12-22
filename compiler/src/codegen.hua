@@ -502,6 +502,43 @@ rule _emit_data_args(ctx EmitCtx, dname Text, dd ast.DataDecl, args [Int], arg_n
     f"hua_data_of(\"{dname}\", 0LL, {dd.fields.len}LL, {djoined})"
 end
 
+rule _emit_variant_args(ctx EmitCtx, prog ast.ProgramAst, cname Text, tg Int, args [Int], arg_names [Text]) Text
+    if args.len == 0
+        return f"hua_choice_of(\"{cname}\", {tg}LL, 0LL)"
+    end
+    fields = [ast.FieldDecl]()
+    each c from prog.choices
+        each v from c.variants
+            if v.name == cname
+                fields = v.fields
+            end
+        end
+    end
+    cargs = [Text]()
+    each fi from 0..args.len
+        aidx = -1
+        if fi < fields.len
+            fnm = fields[fi].name
+            each ai from 0..args.len
+                if ai < arg_names.len and arg_names[ai] == fnm
+                    aidx = ai
+                end
+            end
+            if aidx < 0 and fi < args.len and (fi >= arg_names.len or arg_names[fi] == "")
+                aidx = fi
+            end
+        end
+        if aidx >= 0
+            cargs.add(_emit_expr(ctx, args[aidx]))
+        else
+            cargs.add("hua_nothing()")
+        end
+    end
+    cjoined = cargs.join(", ")
+    cfn = _variant_field_names(prog, cname)
+    f"hua_choice_named(\"{cname}\", {tg}LL, \"{cfn}\", {args.len}LL, {cjoined})"
+end
+
 rule _is_type_ctor_call(prog ast.ProgramAst, callee Int, args [Int]) Bool
     if args.len != 0 or callee < 0 or callee >= prog.exprs.len
         return false
@@ -3177,16 +3214,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     end
                     if _is_choice_variant(ctx.prog, cname)
                         tg = _variant_tag(ctx.prog, cname)
-                        if args.len == 0
-                            return f"hua_choice_of(\"{cname}\", {tg}LL, 0LL)"
-                        end
-                        cargs = [Text]()
-                        each a from args
-                            cargs.add(_emit_expr(ctx, a))
-                        end
-                        cjoined = cargs.join(", ")
-                        cfn = _variant_field_names(ctx.prog, cname)
-                        return f"hua_choice_named(\"{cname}\", {tg}LL, \"{cfn}\", {args.len}LL, {cjoined})"
+                        return _emit_variant_args(ctx, ctx.prog, cname, tg, args, arg_names)
                     end
                     is_data = false
                     each d from ctx.prog.datas
@@ -3443,16 +3471,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                                 mp = ctx.mods[bname]
                                 if _is_choice_variant(mp, mname)
                                     tg = _variant_tag(mp, mname)
-                                    if args.len == 0
-                                        return f"hua_choice_of(\"{mname}\", {tg}LL, 0LL)"
-                                    end
-                                    cargs = [Text]()
-                                    each a from args
-                                        cargs.add(_emit_expr(ctx, a))
-                                    end
-                                    cjoined = cargs.join(", ")
-                                    cfn = _variant_field_names(mp, mname)
-                                    return f"hua_choice_named(\"{mname}\", {tg}LL, \"{cfn}\", {args.len}LL, {cjoined})"
+                                    return _emit_variant_args(ctx, mp, mname, tg, args, arg_names)
                                 end
                                 each md from mp.datas
                                     if md.name == mname

@@ -84,7 +84,7 @@
 
 ## FM Data & Choice
 <!-- chunk: data -->
-<!-- brief: - `data Name ... end`, `choice Name ... end`: construct positionally `Item("a", 1)`. Copy-on-write values (reassign `xs = f(xs)`); capabilities mutate shared state. -->
+<!-- brief: - `data`/`choice`: positional `Item("a", 1)` is standard; named `User(first_name: a, last_name: b)` (any order; mixing: pos at `i`, named by name) for 2+ same-type fields. Copy-on-write values; capabilities mutate shared state. -->
 - Every type name written in a field, parameter or result must exist (`Strng` is an error and names the closest type). A record has only its own fields (`p.len` is an error); a field may be called `keys` or `values`, also across modules. Complete declaration:
 ```
 data Item
@@ -102,7 +102,7 @@ rule show_item(it Item, k Kind) Text
     end
 end
 ```
-- Construct records positionally: `Item("mug", 2)`, or with named fields `Item(qty: 2, name: "mug")` for `data` and `choice` variant constructors (optional fields `[T]?`, `{K: V}?` work normally). Copy-on-write value semantics isolate mutations on copied `data`/`[T]`/`{K: V}` values — helpers that transform a collection must return it and callers must reassign (`xs = add_one(xs)`). Capability handles (`io.Out`, `fs.Files`, `rand.Source`, `http.Client`, `proc.Runner`) are the exception and mutate shared state.
+- Construct records positionally as the standard form: `Item("mug", 2)`. Use the named form (`User(first_name: a, last_name: b)`) when a record has two or more fields of the same type. Named arguments may come in any order (`Item(qty: 2, name: "mug")`), and the same rules apply to `choice` variant constructors (`Rect(h: 3.0, w: 2.0)`). Mixing positional and named arguments matches each positional argument to the field at its position `i` and each named argument by name (avoid mixing out of order, since a positional argument at `i` collides with a named argument for field `i`). Wrong field names report `data \`Type\` has no field \`x\`` (`variant \`V\` has no value named \`x\`` on variants); duplicate field names report `` \`Type\` gets field \`x\` twice ``. Optional fields `[T]?`, `{K: V}?` work normally. Copy-on-write value semantics isolate mutations on copied `data`/`[T]`/`{K: V}` values — helpers that transform a collection must return it and callers must reassign (`xs = add_one(xs)`). Capability handles (`io.Out`, `fs.Files`, `rand.Source`, `http.Client`, `proc.Runner`) are the exception and mutate shared state.
 - `Text(v)`, f-strings and `out.print` show a payload variant by position (`Gray(4)`); `json.emit` writes `{"Gray":{"level":4}}`.
 <!-- chunk: when -->
 <!-- brief: - `when x ... end`: `Pat => expr` or indented block; `Info => ...`, `Blocked(why) => ...`, literals, `_ => ...` last. -->
@@ -112,7 +112,7 @@ end
   - Several patterns share an arm: `1, 2 => ...`, `Dot, Line => ...` (no bound names, no `_`). An Int range `0..10 => ...` matches 0 to 9 (end excluded, as in `each`); an arm that overlaps an earlier range is an error.
 - A `when` arm after `_` is an error (`_` goes last); two used modules may not declare the same variant name. `when` arms must be real cases of the value (a variant, `Pass`/`Fail`/`Hold`/`Absent`, `true`/`false`, an Int/Text literal) or `_`; a misspelt arm, a duplicate arm, a Float arm or an empty `when` is an error.
 <!-- chunk: use -->
-<!-- brief: - Multi-file modules: place `use helper` at the top of the file; reference imported items as `helper.Item`, `helper.rule_name(...)`, `helper.CONST`. Leading `_` keeps items file-private. Folders: an empty `hua.toml` marks the module root; `use fishing.plan` loads `fishing/plan.hua` under it and is called `plan.rule(...)`; `use fishing.setup as fishing_setup` names it yourself (same name in every file); a bare `use pf` is `pf.hua` in the root, never the file's own folder. -->
+<!-- brief: - Multi-file modules: `use helper` loads helper.hua (`helper.Item`, `helper.rule_name(...)`); leading `_` is private. Folders: empty `hua.toml` marks root; `use a.b` loads `a/b.hua` (`b.rule(...)`); `use a.b as c` renames it; bare `use pf` is root `pf.hua`. -->
 - Multi-file modules: place `use helper` at the top of the file; reference imported items as `helper.Item`, `helper.rule_name(...)`, `helper.CONST`. Leading `_` keeps items file-private. Folders: an empty `hua.toml` marks the module root; `use fishing.plan` loads `fishing/plan.hua` under it and is called `plan.rule(...)`; `use fishing.setup as fishing_setup` names it yourself (same name in every file); a bare `use pf` is `pf.hua` in the root, never the file's own folder.
 
 ## FM Errors & Options
