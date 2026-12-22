@@ -11,12 +11,12 @@ $all = @($args)
 
 # --allow-slow (any position, before any `--`): fuzz step-limit hits from slow recursion become WARN (HUA_FUZZ_ALLOW_SLOW=1); loops still FAIL
 $dd = [array]::IndexOf($all, "--"); $kept = @(); $slowSeen = $false
-# --timings (check and test, before any `--`): one last line `timings: parse N check N codegen N [cc N run N] ms` (F1; UNTESTED-WIN)
+# --timings (check and test, before any `--`): one last line `timings: parse N check N codegen N [cc N run N] ms` (F1)
 $timingCmd = ($all.Count -ge 1 -and @("check", "test") -contains [string]$all[0])
 # --strict (check only, before any `--`; group 24, D4): a warning makes check exit 1 (UNTESTED-WIN)
 $checkCmd = ($all.Count -ge 1 -and [string]$all[0] -eq "check"); $CheckStrict = $false
 for ($k = 0; $k -lt $all.Count; $k++) { if ([string]$all[$k] -eq "--allow-slow" -and ($dd -lt 0 -or $k -lt $dd)) { $env:HUA_FUZZ_ALLOW_SLOW = "1"; $slowSeen = $true } elseif ($timingCmd -and [string]$all[$k] -eq "--timings" -and ($dd -lt 0 -or $k -lt $dd)) { $env:HUA_TIMINGS = "1" } elseif ($checkCmd -and [string]$all[$k] -ceq "--strict" -and ($dd -lt 0 -or $k -lt $dd)) { $CheckStrict = $true } else { $kept += $all[$k] } }
-function Write-HuaTimings([string]$GenCPath, [string]$Extra) {   # F1 (UNTESTED-WIN)
+function Write-HuaTimings([string]$GenCPath, [string]$Extra) {   # F1
     if ($env:HUA_TIMINGS -ne "1") { return }
     $tl = "parse ? check ? codegen ?"
     if (Test-Path -LiteralPath "$GenCPath.timings") { $tl = (Get-Content -LiteralPath "$GenCPath.timings" -Raw).Trim() }

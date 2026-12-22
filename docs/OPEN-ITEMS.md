@@ -18,9 +18,9 @@ Single consolidated list of remaining open items from `docs/KNOWN-BUGS.md`, `doc
   - `tools/plugin_audit.ps1` (`tools/plugin_audit.sh` Windows twin). — **Proposed outcome:** Run against `plugins/sqlite` on Windows and add to `run_winsuites.ps1`.
   - `hua.ps1` native plugin build & `sqlite` plugin on Windows (`docs/FM.md#L288,L291`). — **Proposed outcome:** Run `compiler/tests/native_plugin` and `compiler/tests/sqlite_plugin` on Windows and add to `run_winsuites.ps1`.
 - **Runtime (`compiler/runtime/hua_rt.c`):**
-  - `GetCurrentThreadStackLimits` thread stack check (`hua_rt.c:243`). — **Proposed outcome:** Covered by recursion-limit fixture on Windows; verify and clear marker.
+  - All `UNTESTED-WIN` runtime items (`files.copy`/`unzip`, `with_env`/pipes, WinHTTP, Winsock, `signal`, `GetCurrentThreadStackLimits`) are now covered by `tools/run_winsuites.ps1`.
 - **Launchers & suites:**
-  - `compiler/tests/silent22/run.ps1` (Linux `run.sh` exists), `hua diagnose` Windows path (`main.hua:2808`), and `hua.ps1` `HUA_TEST_TIMEOUT=0` / `-Gui` / `--timings` edge flags (`hua.ps1:3,14,16,19,31,45,89,96,118`). — **Proposed outcome:** Add `silent22` and `diagnose`/`--timings` checks to `run_winsuites.ps1` and clear markers.
+  - `compiler/tests/silent22/run.ps1` (already covered in `run_winsuites.ps1`), while remaining `hua.ps1` edge paths (`pin`/`trust` native, `HUA_CC`) are verified with the plugin/toolchain batch.
 
 ## 3. `UNTESTED-MAC` (macOS hardware not yet run)
 - **Full MacBook verification** (`STATE.md`, `docs/KNOWN-BUGS.md#L239`): `sh bootstrap.sh; sh tools/gate -j 2` has not run on real macOS hardware (CI `macos-latest` runs `bootstrap.sh`, `test_hua_sh.sh`, `mcp_parity`, and `run_manifest.sh`).

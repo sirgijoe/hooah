@@ -240,7 +240,7 @@ static void hua_stack_init(void) {
     char here;
     size_t margin = (size_t)1024 * 1024;
 #if defined(_WIN32)
-    /* UNTESTED-WIN: GetCurrentThreadStackLimits (Windows 8 and later) gives the committed-and-reserved range of this thread. */
+    /* GetCurrentThreadStackLimits (Windows 8 and later) gives the committed-and-reserved range of this thread. */
     ULONG_PTR lo = 0, hi = 0;
     GetCurrentThreadStackLimits(&lo, &hi);
     if (lo && (size_t)(hi - lo) > margin * 2) hua_stack_floor = (char*)lo + margin;

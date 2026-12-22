@@ -1,0 +1,8 @@
+>> ok_val() == 1
+rule ok_val() Int
+    1
+end
+
+rule main(sys)
+    sys.print(ok_val())
+end

@@ -1809,3 +1809,6 @@ probe	compiler/tests/proc_rw_win/rw_test.hua
 probe	compiler/tests/http_win/http_body_test.hua
 probe	compiler/tests/http_win/http_err_test.hua
 probe	compiler/tests/signal_win/sig_child.hua
+probe	compiler/tests/stack_limit_win/stack_test.hua
+probe	compiler/tests/diag_flags_win/fail_prog.hua
+probe	compiler/tests/diag_flags_win/ok_prog.hua

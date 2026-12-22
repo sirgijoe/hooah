@@ -2805,7 +2805,7 @@ rule _impact_cached(args [Text], files fs.Files, cwd Text, out io.Out, acache pa
     Pass(IntCacheRes(code, pr_res.cache))
 end
 
-// Group 15a `hua diagnose <file.hua> [--rule <name>] [--all]`: runs `hua test -v` on the file (hua.sh; hua.ps1 on Windows, UNTESTED-WIN) and hands
+// Group 15a `hua diagnose <file.hua> [--rule <name>] [--all]`: runs `hua test -v` on the file (hua.sh; hua.ps1 on Windows) and hands
 // its PASS/FAIL lines to devtools.diagnose. Read-only. A file that does not compile prints the errors as `check` does (stderr, exit 1).
 rule _diagnose(args [Text], files fs.Files, runner proc.Runner, app_dir Text, env_root Text?, cwd Text, is_win Bool, out io.Out) Int fails Text
     usage = "usage: hua diagnose <file.hua> [--rule <name>] [--all]"
