@@ -46,7 +46,7 @@ jobs:
       - name: Unicode data byte-identical
         shell: pwsh
         run: |
-          ./hua.cmd run plugins/unicode/tools/gen_data.hua -- plugins/unicode/tools/ucd build/unidata_ci.bin 15.1.0
+          ./hua.cmd run plugins/unicode/tools/gen_data.hua -- plugins/unicode/tools/ucd build/unidata_ci.bin 17.0.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $a = (Get-FileHash plugins/unicode/data/unidata.bin).Hash
           $b = (Get-FileHash build/unidata_ci.bin).Hash

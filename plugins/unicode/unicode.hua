@@ -1,16 +1,16 @@
-// unicode: Unicode normalisation (NFC, NFD, NFKC, NFKD) and full case folding, from a packed table of Unicode 15.1.
-// Pure: no capability. The table is the plugin data file data/unidata.bin (made by tools/gen_data.py); Hangul is done by arithmetic.
-// The Unicode version is 15.1.0 (unicode_version()). Hooah Text never holds U+0000 and never holds a surrogate, so neither occurs in an input or an output.
+// unicode: Unicode normalisation (NFC, NFD, NFKC, NFKD) and full case folding, from a packed table of Unicode 17.0.
+// Pure: no capability. The table is the plugin data file data/unidata.bin (made by tools/gen_data.hua); Hangul is done by arithmetic.
+// The Unicode version is 17.0.0 (unicode_version()). Hooah Text never holds U+0000 and never holds a surrogate, so neither occurs in an input or an output.
 
 use unicode_data
 
 // Section starts inside the data file (they are also stored in its header; a test checks they agree).
 _CCC = 32
-_CANON = 3724
-_COMPAT = 18155
-_COMP = 44843
-_FOLD = 53316
-_POOL = 64030
+_CANON = 3908
+_COMPAT = 18479
+_COMP = 45426
+_FOLD = 54079
+_POOL = 65178
 
 // ---- reading the table ---------------------------------------------------------------------------------
 
@@ -112,7 +112,7 @@ end
 // ---- the table's own header ----------------------------------------------------------------------------
 
 // The Unicode version of the tables, as "major.minor.update".
->> unicode_version() == "15.1.0"
+>> unicode_version() == "17.0.0"
 rule unicode_version() Text
     b = unicode_data.UNIDATA_BIN
     f"{b[4]}.{b[5]}.{b[6]}"

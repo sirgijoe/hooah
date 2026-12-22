@@ -25,7 +25,7 @@ jobs:
 
       - name: Unicode data byte-identical
         run: |
-          sh ./hua.sh run plugins/unicode/tools/gen_data.hua -- plugins/unicode/tools/ucd build/unidata_ci.bin 15.1.0
+          sh ./hua.sh run plugins/unicode/tools/gen_data.hua -- plugins/unicode/tools/ucd build/unidata_ci.bin 17.0.0
           cmp -s plugins/unicode/data/unidata.bin build/unidata_ci.bin
           rm -f build/unidata_ci.bin
 

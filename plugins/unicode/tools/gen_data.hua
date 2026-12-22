@@ -1,6 +1,6 @@
 // Generate plugins/unicode/data/unidata.bin from pinned UCD files (UnicodeData.txt, CompositionExclusions.txt, CaseFolding.txt).
 // Usage: hua run plugins/unicode/tools/gen_data.hua -- [ucd_dir] [out_file] [version]
-// Defaults: ucd_dir = plugins/unicode/tools/ucd, out_file = plugins/unicode/data/unidata.bin, version = 15.1.0
+// Defaults: ucd_dir = plugins/unicode/tools/ucd, out_file = plugins/unicode/data/unidata.bin, version = 17.0.0
 
 rule _hex_val(s Text) Int
     t = s.trim
@@ -144,7 +144,7 @@ end
 rule main(sys)
     ucd_dir = sys.args.get(0).or("plugins/unicode/tools/ucd")
     out_path = sys.args.get(1).or("plugins/unicode/data/unidata.bin")
-    ver_str = sys.args.get(2).or("15.1.0")
+    ver_str = sys.args.get(2).or("17.0.0")
 
     ud_text = sys.read(f"{ucd_dir}/UnicodeData.txt").or("")
     ex_text = sys.read(f"{ucd_dir}/CompositionExclusions.txt").or("")
