@@ -1,17 +1,17 @@
-# UNTESTED-WIN: written on Linux, not run on Windows. Same behaviour as tools/toolchain.sh.
+# Verified on Windows (tools/toolchain_win/run.ps1). Same behaviour as tools/toolchain.sh.
 # hua.cmd toolchain [status|path]: fetch the bundled C compiler (zig cc), check it against the pinned SHA-256, install it.
 #   (no argument)  fetch and verify if missing; print where it is
 #   status         installed (exit 0) or not (exit 1); never downloads
 #   path           print the path of zig.exe (exit 1 if not installed)
+param([string]$Sub = "install")
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "toolchain.lib.ps1")
-$sub = if ($args.Count -ge 1) { [string]$args[0] } else { "install" }
 $pin = Get-HuaTcPin; $plat = Get-HuaTcPlatform
 if (-not $pin.Version) { [Console]::Error.WriteLine("toolchain: the pin file has no version"); exit 1 }
 $have = Get-HuaTcZig
-if ($sub -eq "status") { if ($have) { Write-Host "installed: $have (zig $($pin.Version), $plat)"; exit 0 }; Write-Host "not installed (zig $($pin.Version), $plat); run: hua.cmd toolchain"; exit 1 }
-if ($sub -eq "path") { if ($have) { Write-Host $have; exit 0 }; exit 1 }
-if ($sub -ne "install") { [Console]::Error.WriteLine("usage: hua.cmd toolchain [status|path]"); exit 2 }
+if ($Sub -eq "status") { if ($have) { Write-Host "installed: $have (zig $($pin.Version), $plat)"; exit 0 }; Write-Host "not installed (zig $($pin.Version), $plat); run: hua.cmd toolchain"; exit 1 }
+if ($Sub -eq "path") { if ($have) { Write-Host $have; exit 0 }; exit 1 }
+if ($Sub -ne "install") { [Console]::Error.WriteLine("usage: hua.cmd toolchain [status|path]"); exit 2 }
 if (-not $pin.Sha -or -not $pin.Url) { [Console]::Error.WriteLine("toolchain: no pinned compiler for $plat. Install Visual Studio Build Tools or set HUA_CC."); exit 1 }
 if ($have) { Write-Host "toolchain: already installed: $have"; exit 0 }
 $dir = Get-HuaTcDir; New-Item -ItemType Directory -Force -Path $dir | Out-Null

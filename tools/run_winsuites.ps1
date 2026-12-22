@@ -7,7 +7,7 @@ Set-Location -LiteralPath $root
 New-Item -ItemType Directory -Force -Path build | Out-Null
 $log = Join-Path $root "build\winsuites.log"
 "" | Set-Content -LiteralPath $log
-$suites = @("silent20", "silent22", "silent23", "silent24", "silent25", "silent26", "modroot", "rtcache", "patch_compact", "frontflags", "patch_strict", "split_units", "mcp_parity", "ui_real", "bootstrap_win", "fs_copy_win", "fs_unzip_win", "proc_env_win", "proc_rw_win", "net_win", "http_win", "signal_win", "stack_limit_win", "diag_flags_win")
+$suites = @("silent20", "silent22", "silent23", "silent24", "silent25", "silent26", "modroot", "rtcache", "patch_compact", "frontflags", "patch_strict", "split_units", "mcp_parity", "ui_real", "bootstrap_win", "fs_copy_win", "fs_unzip_win", "proc_env_win", "proc_rw_win", "net_win", "http_win", "signal_win", "stack_limit_win", "diag_flags_win", "native_plugin_win", "toolchain_win")
 $failed = 0
 foreach ($s in $suites) {
     $f = Join-Path $root "compiler\tests\$s\run.ps1"

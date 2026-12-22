@@ -80,10 +80,10 @@ function Add-HuaPatchCalls([string]$Text, [string]$EntryPath, [string]$StagePath
     }
     return $sb.ToString()
 }
-# hua.cmd toolchain: fetch the bundled C compiler (zig cc) once; see tools\toolchain.ps1. UNTESTED-WIN.
+# hua.cmd toolchain: fetch the bundled C compiler (zig cc) once; see tools\toolchain.ps1.
 if ($all.Count -ge 1 -and [string]$all[0] -eq "toolchain") {
-    $rest = if ($all.Count -gt 1) { @($all[1..($all.Count - 1)]) } else { @() }
-    & (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "tools\toolchain.ps1") @rest
+    $tcScript = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "tools\toolchain.ps1"
+    if ($all.Count -gt 1) { & $tcScript ([string]$all[1]) } else { & $tcScript }
     exit $LASTEXITCODE
 }
 # source tools: hua fmt, outline, impact, context, fm, search, deps, slice, rename, new, diagnose; help, --help, -h print every command (search, deps, slice, rename, new, diagnose, help: UNTESTED-WIN)
@@ -315,7 +315,7 @@ try {
     $IsGuiBuild = ($Command -eq "build") -and ($Gui -or ($EntryRaw -match "(?m)^\s*use\s+ui\b"))
     $LinkExtra = if ($IsGuiBuild) { "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup" } else { "" }
 
-    # C compiler (UNTESTED-WIN for the zig and HUA_CC branches): HUA_CC=msvc forces Visual Studio; HUA_CC=<program> uses that
+    # C compiler (zig fallback UNTESTED-WIN unless cached): HUA_CC=msvc forces Visual Studio; HUA_CC=<program> uses that
     # gcc/clang-style compiler; else the bundled zig cc (hua.cmd toolchain); else Visual Studio, as before.
     . (Join-Path $RepoRoot "tools\toolchain.lib.ps1")
     $CcKind = "msvc"; $CcPath = $null; $CcPre = @(); $CcId = "msvc"
@@ -349,7 +349,7 @@ try {
     $OutAbs = $null
     $Built = Join-Path $Work "$Stem.exe"
 
-    # Native plugins (UNTESTED-WIN): the compiler wrote "$GenC.plan" (tab-separated: abi 1; cc <key> <src> <genh> <incs;-joined or -> <defs;-joined or ->; lib <os> <name>).
+    # Native plugins: the compiler wrote "$GenC.plan" (tab-separated: abi 1; cc <key> <src> <genh> <incs;-joined or -> <defs;-joined or ->; lib <os> <name>).
     # Each cc line is compiled once into build\plug\<key>-<hash of compiler id and flags>\ and linked in; `lib windows` lines add system libraries.
     $PlanObjs = @(); $PlanLibs = @(); $PlanCc = @(); $PlanFail = 0
     $PlanFile = "$GenC.plan"

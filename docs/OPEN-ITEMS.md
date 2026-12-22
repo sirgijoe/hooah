@@ -12,15 +12,9 @@ Single consolidated list of remaining open items from `docs/KNOWN-BUGS.md`, `doc
 - **146 `hooah_train_5.jsonl` rows** (`docs/KNOWN-BUGS.md#L112-L116`): `x = Nothing` placeholders later assigned in `when` arms and empty types after `.ok_or(..)?`/`.or_err(..)?` are rejected by `hua check` (dropped in `hooah_train_6.jsonl`).
   - **Proposed outcome:** Keep strict checker rejection; train on `hooah_train_6.jsonl` and future clean exports.
 
-## 2. `UNTESTED-WIN` (Windows paths written on Linux, not yet exercised in automated Windows tests)
-- **Toolchain & native plugins:**
-  - `tools/toolchain.ps1`, `tools/toolchain.lib.ps1`, `hua.ps1` bundled `zig cc` fallback (`docs/FM.md#L282`). — **Proposed outcome:** Add a `toolchain` check to `run_winsuites.ps1` and clear `UNTESTED-WIN`.
-  - `tools/plugin_audit.ps1` (`tools/plugin_audit.sh` Windows twin). — **Proposed outcome:** Run against `plugins/sqlite` on Windows and add to `run_winsuites.ps1`.
-  - `hua.ps1` native plugin build & `sqlite` plugin on Windows (`docs/FM.md#L288,L291`). — **Proposed outcome:** Run `compiler/tests/native_plugin` and `compiler/tests/sqlite_plugin` on Windows and add to `run_winsuites.ps1`.
-- **Runtime (`compiler/runtime/hua_rt.c`):**
-  - All `UNTESTED-WIN` runtime items (`files.copy`/`unzip`, `with_env`/pipes, WinHTTP, Winsock, `signal`, `GetCurrentThreadStackLimits`) are now covered by `tools/run_winsuites.ps1`.
-- **Launchers & suites:**
-  - `compiler/tests/silent22/run.ps1` (already covered in `run_winsuites.ps1`), while remaining `hua.ps1` edge paths (`pin`/`trust` native, `HUA_CC`) are verified with the plugin/toolchain batch.
+## 2. Windows Verification Status (`tools/run_winsuites.ps1`)
+- **Verified in `tools/run_winsuites.ps1` (26 suites):** `fs_copy_win`, `fs_unzip_win`, `proc_env_win`, `proc_rw_win`, `net_win`, `http_win`, `signal_win`, `stack_limit_win`, `diag_flags_win`, `native_plugin_win` (`nativedemo`, `sqlite`, `tools/plugin_audit.ps1`), and `toolchain_win` (`toolchain status`, `HUA_CC=msvc`).
+- **Remaining Windows item:** Bundled `zig cc` download/unpack path (`tools/toolchain.ps1` install branch; requires downloading the pinned `zig` archive or setting `HUA_TC_MIRROR`).
 
 ## 3. `UNTESTED-MAC` (macOS hardware not yet run)
 - **Full MacBook verification** (`STATE.md`, `docs/KNOWN-BUGS.md#L239`): `sh bootstrap.sh; sh tools/gate -j 2` has not run on real macOS hardware (CI `macos-latest` runs `bootstrap.sh`, `test_hua_sh.sh`, `mcp_parity`, and `run_manifest.sh`).

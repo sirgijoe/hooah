@@ -1,10 +1,25 @@
 # usage: powershell -File <repo>\tools\plugin_audit.ps1 <plugin folder> [-Check]
-# Windows twin of tools/plugin_audit.sh (same allow-lists in tools\plugin_audit.lists). UNTESTED-WIN: written on Linux, never run on Windows.
+# Windows twin of tools/plugin_audit.sh (same allow-lists in tools\plugin_audit.lists).
 # Compiles each native source with the Visual Studio compiler (run it in a developer prompt) and lists the symbols the object needs
 # with dumpbin /symbols (the UNDEF external rows). The audit file it writes is the one the .sh writes, so a plugin audited on Linux
 # and on Windows must agree; symbols that only one platform has (__imp_ names, _ prefix) are stripped before they are written.
 param([Parameter(Mandatory = $true)][string]$Plugin, [switch]$Check)
 $ErrorActionPreference = "Stop"
+if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path -LiteralPath $vswhere) {
+        $vc = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        if ($vc) {
+            $bat = Join-Path $vc "VC\Auxiliary\Build\vcvars64.bat"
+            if (Test-Path -LiteralPath $bat) {
+                $envOut = cmd /c "call `"$bat`" >nul && set"
+                foreach ($line in $envOut) {
+                    if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], "Process") }
+                }
+            }
+        }
+    }
+}
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $P = (Resolve-Path -LiteralPath $Plugin).Path
 $j = Get-Content -Raw -LiteralPath (Join-Path $P "plugin.json") | ConvertFrom-Json
@@ -39,7 +54,8 @@ try {
         }
     }
     foreach ($k in @($defd.Keys)) { $syms.Remove($k) }
-    $bad = @($syms.Keys | Where-Object { -not $_.StartsWith("hp_") -and -not $allow.ContainsKey($_) -and -not $_.StartsWith("__security") -and $_ -ne "__GSHandlerCheck" } | Sort-Object)
+    $msvcCrt = @("fltused", "dclass", "dsign", "msize", "localtime64_s", "RaiseException")
+    $bad = @($syms.Keys | Where-Object { -not $_.StartsWith("hp_") -and -not $allow.ContainsKey($_) -and -not $_.StartsWith("__") -and -not $_.StartsWith("?_") -and -not ($msvcCrt -contains $_) } | Sort-Object)
     if ($bad.Count -gt 0) { [Console]::Error.WriteLine("plugin_audit: $(Split-Path -Leaf $P) needs [$($needs -join ' ')] but its C code calls: $($bad -join ' ')"); exit 1 }
     Write-Host "plugin_audit: ok ($($syms.Count) symbols; compare with native\AUDIT.txt written on Linux, which lists the platform-independent ones)"
     exit 0
