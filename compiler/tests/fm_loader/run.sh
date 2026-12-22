@@ -588,5 +588,120 @@ n=$((n+1)); "$H" fm --topic when --with-core >"$T/tw2" 2>&1; head -n 1 "$T/tw2" 
 n=$((n+1)); HUA_PLUGIN_ROOT="$ROOT/plugins" "$H" fm --topic flags >"$T/tf" 2>&1; [ "$(head -c 1 "$T/tf")" != "" ] && [ -n "$(head -n 1 "$T/tf")" ] || { echo "FAIL fm --topic of a plugin starts with an empty line"; bad=1; }
 # fm --brief (Core) says how a sibling module is used
 n=$((n+1)); "$H" fm --brief | grep -Fq '`use util` loads util.hua' || { echo "FAIL fm --brief lacks the multi-file line"; bad=1; }
+# Batch B chunk coverage: every dynamically-picked FM chunk has a tiny program and `hua fm <file>` includes it
+chk_chunk() {
+  ch="$1"; want="$2"; code="$3"
+  n=$((n+1))
+  printf '%s\n' "$code" >"$T/ch_${ch}.hua"
+  "$H" fm "$T/ch_${ch}.hua" >"$T/ch_${ch}.out" 2>&1 || { echo "FAIL fm chunk $ch: hua fm exited $?"; bad=1; return; }
+  grep -Fq -- "$want" "$T/ch_${ch}.out" || { echo "FAIL fm chunk $ch: output lacks '$want'"; bad=1; }
+}
+chk_chunk data 'Construct records' 'data Pt
+    x Int
+end'
+chk_chunk when 'Pattern match with' 'rule f(x Int?) Int
+    when x
+        Hold(v) => v
+        Absent => 0
+    end
+end'
+chk_chunk use 'Multi-file modules:' 'use path'
+chk_chunk result 'Option `T?`' 'rule f() Int fails Text
+    Pass(1)
+end'
+chk_chunk round 'Rounding ties' 'rule f() Float
+    1.5.round(0)
+end'
+chk_chunk peritem '`.keep`' 'rule d(x Int) Int
+    x * 2
+end
+rule f() [Int]
+    [1].map(d)
+end'
+chk_chunk sorting 'Sorting:' 'rule f() [Int]
+    [2, 1].sorted
+end'
+chk_chunk maps 'Maps `{K: V}`' 'rule f() {Text: Int}
+    {"a": 1}
+end'
+chk_chunk sets 'Sets `{T}`' 'rule f() {Int}
+    {1, 2}
+end'
+chk_chunk bytes '`Bytes(' 'rule f() Bytes
+    Bytes("a")
+end'
+chk_chunk text '`.trim`' 'rule f() Text
+    "a ".trim
+end'
+chk_chunk io 'sys.out' 'rule main(sys)
+    sys.out.print("a")
+end'
+chk_chunk appdir 'app_dir' 'rule main(sys)
+    _ = sys.app_dir
+end'
+chk_chunk fs 'sys.files' 'rule main(sys)
+    _ = sys.files.exists("a")
+end'
+chk_chunk fsstream 'streaming' 'rule main(sys)
+    _ = sys.files.open("a")
+end'
+chk_chunk path 'path.join' 'use path
+rule f() Text
+    path.join("a", "b")
+end'
+chk_chunk time 'sys.clock' 'rule main(sys)
+    _ = sys.clock.now_ms()
+end'
+chk_chunk rand 'sys.random' 'rule main(sys)
+    _ = sys.random.int(1, 2)
+end'
+chk_chunk json 'json.emit' 'rule f() Text
+    json.emit(1)
+end'
+chk_chunk csv 'csv.parse' 'rule f() Text
+    csv.emit([["a"]])
+end'
+chk_chunk regex 'regex.matches' 'rule f() Bool fails regex.Error
+    regex.matches("a", "a")
+end'
+chk_chunk http 'sys.http' 'rule main(sys)
+    _ = sys.http.get("http://x")
+end'
+chk_chunk proc 'sys.proc' 'rule main(sys)
+    _ = sys.proc.run("true")
+end'
+chk_chunk net 'sys.net' 'rule main(sys)
+    _ = sys.net.listen("127.0.0.1:0")
+end'
+chk_chunk signal 'sys.signals' 'rule main(sys)
+    _ = sys.signals.requested()
+end'
+chk_chunk dialogs 'sys.dialogs' 'rule main(sys)
+    _ = sys.dialogs.available()
+end'
+chk_chunk hash 'hash.sha256' 'rule f() Text
+    hash.sha256("a")
+end'
+chk_chunk math 'math.sqrt' 'use math
+rule f() Float
+    math.sqrt(4.0)
+end'
+chk_chunk bits 'bits.and' 'use bits
+rule f() Int
+    bits.and(1, 3)
+end'
+chk_chunk ai 'sys.model' 'rule main(sys)
+    _ = sys.model.ask("hi")
+end'
+chk_chunk gzip 'gzip.pack' 'use gzip
+rule f() Bytes
+    gzip.pack(Bytes("a"))
+end'
+chk_chunk env 'sys.vars' 'rule main(sys)
+    _ = sys.vars.get("HOME")
+end'
+chk_chunk ui 'ui.Ui' 'rule main(sys)
+    _ = sys.ui.screens()
+end'
 echo "fm_loader: $n checks, $([ $bad -eq 0 ] && echo 0 || echo some) failed"
 [ $bad -eq 0 ]
