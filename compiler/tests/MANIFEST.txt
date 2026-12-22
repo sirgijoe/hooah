@@ -1008,7 +1008,7 @@ pass	plugins/yaml/tests/unsupported.hua	111 examples: 111 passed
 pass	plugins/yaml/tests/emit.hua	133 examples: 133 passed
 pass	plugins/yaml/tests/hostile.hua	37 examples: 37 passed
 pass	plugins/yaml/tests/use_yaml.hua	22 examples: 22 passed
-pass	compiler/tests/lazy_or/or_lazy_default.hua	4 examples: 4 passed
+pass	compiler/tests/lazy_or/or_lazy_default.hua	6 examples: 6 passed
 probe	compiler/tests/rv_faults/deep_recursion.hua
 probe	compiler/tests/rv_faults/deep_data.hua
 probe	compiler/tests/rv_faults/deep_data_eq.hua

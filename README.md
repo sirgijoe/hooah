@@ -170,7 +170,7 @@ Every limit here is either a choice (it keeps programs easy to check and hard to
 - **Out-of-range slices fault instead of clamping.** A wrong index should stop the program, not hide.
 - **No `&&`, `||`, `for x in` or exponent literals like `1e3`.** One way to write each thing, and the error message tells you which.
 - **A read-only handle (`fs.Read`) cannot be passed where `fs.Files` is expected.** A read-only handle must never gain write access.
-- **`f"{xs.first}"` prints `Hold(1)`, `.or(default)` evaluates `default` eagerly, and `run(cmd)` uses a shell.** Options print as options; use `when` for lazy fallback; `run_args` avoids the shell.
+- **`f"{xs.first}"` prints `Hold(1)`, and `run(cmd)` uses a shell.** Options print as options; `run_args` avoids the shell. (`a.or(d)` is lazy: `d` is evaluated only when `a` is `Absent` or failed, on an Option and on a Result alike.)
 - **No test blocks.** Separate `test "..."` blocks add another scoping and fixture syntax to maintain; write a private helper rule (`rule _helper(...)`) with `>>` example lines right above it instead.
 - **No user-defined interfaces.** Dynamic dispatch and trait objects add hidden indirection; fake the built-in capability underneath (`fs.fake`, `http.fake`, `net.fake`, `ui.fake`), or model your own implementations as a `choice` and `when` on it.
 

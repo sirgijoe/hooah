@@ -125,7 +125,7 @@ end
 - An Option or a Result has only `.or(d)`, `.ok_or(e)` (Option only), `.or_err(e)` (Result only) and `.is_pass`/`.is_fail`/`.is_hold`/`.is_absent`; take the value out (`?`, `.or(d)`, `when`) before `.len`, `.add`, `each`, `[i]`, `[a..b]` or `in` (`m.get(k).len` is an error).
 - Option `T?`: `Hold(x)` or `Absent`; unwrap with `x.or(default)` -> `T`, `x.ok_or(err)` -> `T fails E`, or `when v` with `Hold(x) =>` and `Absent =>` arms (aliases: `fm --topic fails`, `errors`, `optional`, `option`).
 - A call that can fail may not be dropped as a bare statement; use `v = call()?`, a `when`, or `_ = call()` to ignore it on purpose. `.ok_or(e)?` / `.or_err(e)?` need `e` to match the rule's `fails` type.
-- `a.or(d)` evaluates `d` only when `a` is Absent/failed (`d` may be `?`)
+- `a.or(d)` evaluates `d` only when `a` is Absent/failed, on an Option and a Result alike (`d` may be `?`)
 - a variable that holds `T` cannot be assigned a `T fails E` result (take the value out first: `x = call()?` or `x = call().or(d)`)
 - A local `choice Error` and a module's `Error` are different types (a module's types read `mod.Type` in messages and in `?`, `==` and argument checks; breaking: code that leaned on the bare name matching now needs `.or_err(..)` or a `when`).
 

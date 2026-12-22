@@ -7,8 +7,7 @@ Single consolidated list of remaining open items from `docs/KNOWN-BUGS.md`, `doc
   - **Proposed outcome:** Accept as a design limit for 3.0 (documented in `README.md` limits); revisit general liveness-based moves only if real workloads bottleneck on it.
 - **Call-heavy loops & call-order hoisting** (`docs/KNOWN-BUGS.md#L145,L149`): 20M small rule calls (~5 s vs CPython ~4 s), ~6% call-order hoisting overhead, and copying a list when passed and popped in one expression.
   - **Proposed outcome:** Accept as a design limit for 3.0 (documented in `README.md` limits and `KNOWN-BUGS.md`).
-- **`.or(default)` eager evaluation** (`docs/KNOWN-BUGS.md#L221,L238`): intentional by design (use `when` for lazy fallback).
-  - **Proposed outcome:** Accept as a design limit for 3.0 (documented in `README.md` limits); close as by-design.
+- **Closed: `.or(default)` is lazy** on an Option and on a Result (`compiler/tests/lazy_or`): the default is evaluated only when the value is `Absent` or failed. `docs/KNOWN-BUGS.md` still says eager in two places.
 - **146 `hooah_train_5.jsonl` rows** (`docs/KNOWN-BUGS.md#L112-L116`): `x = Nothing` placeholders later assigned in `when` arms and empty types after `.ok_or(..)?`/`.or_err(..)?` are rejected by `hua check` (dropped in `hooah_train_6.jsonl`).
   - **Proposed outcome:** Keep strict checker rejection; train on `hooah_train_6.jsonl` and future clean exports.
 
