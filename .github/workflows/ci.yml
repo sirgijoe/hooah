@@ -17,6 +17,9 @@ jobs:
       - name: Build the compiler and check that it reproduces itself
         run: sh ./bootstrap.sh
 
+      - name: Seed is current
+        run: cmp -s build/bootstrap/gen2.c compiler/bootstrap/hua.c
+
       - name: Launcher checks
         run: sh ./tools/test_hua_sh.sh
 
@@ -34,6 +37,33 @@ jobs:
           sh ./hua.sh run plugins/unicode/tools/gen_data.hua -- plugins/unicode/tools/ucd build/unidata_ci.bin 17.0.0
           cmp -s plugins/unicode/data/unidata.bin build/unidata_ci.bin
           rm -f build/unidata_ci.bin
+
+      - name: Agent commands and dev tools
+        run: |
+          sh ./compiler/tests/agent_cmds/run.sh
+          sh ./compiler/tests/dev_tools/run.sh
+          sh ./compiler/tests/fm_loader/run.sh
+          sh ./compiler/tests/impact_project/run.sh
+          sh ./compiler/tests/patch_strict/run.sh
+          sh ./compiler/tests/patch_perms/run.sh
+          sh ./compiler/tests/pin_empty_files/run.sh
+          sh ./compiler/tests/split_units/run.sh
+          sh ./compiler/tests/toolchain_select/run.sh
+
+      - name: Runtime fault probes, net, and HTTP/TLS
+        run: |
+          sh ./compiler/tests/rv_faults/run.sh
+          sh ./compiler/tests/net_real/run.sh
+          sh ./compiler/tests/http_real/run.sh
+          sh ./compiler/tests/http_tls/run.sh
+
+      - name: Native, sqlite, image, audio, and tls plugins
+        run: |
+          sh ./compiler/tests/native_plugin/run.sh
+          sh ./compiler/tests/sqlite_plugin/run.sh
+          sh ./compiler/tests/image_plugin/run.sh
+          sh ./compiler/tests/audio_plugin/run.sh
+          sh ./compiler/tests/tls_plugin/run.sh
 
       - name: MCP parity and refusals
         run: sh ./compiler/tests/mcp_parity/run.sh

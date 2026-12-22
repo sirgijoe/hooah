@@ -1443,25 +1443,6 @@ rule _outline_cached(args [Text], files fs.Files, app_dir Text, env_root Text?, 
     if file == ""
         return Fail("usage: hua outline <file.hua> [--project] [--with-tests] [--include-plugins]")
     end
-    if not project and not with_tests
-        src = parser.read_files_cached(files, acache, file).or_err(f"cannot read {file}")?
-        cur_c = acache
-        prog = ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text](), [Int](), [Text]())
-        when cur_c
-            Absent => prog = parser.parse(src)
-            Hold(ac) =>
-                pr = parser.parse_cached_res(ac, file, src, false)
-                prog = pr.prog
-                cur_c = Hold(pr.cache)
-        end
-        if prog.errors.len > 0
-            return Fail(prog.errors[0])
-        end
-        each line from devtools.outline_prog(prog, false)
-            out.print(line)
-        end
-        return Pass(cur_c)
-    end
     if not project
         src = parser.read_files_cached(files, acache, file).or_err(f"cannot read {file}")?
         cur_c = acache

@@ -32,3 +32,7 @@ Single consolidated list of remaining open items from `docs/KNOWN-BUGS.md`, `doc
   - **Proposed outcome:** Accept as a 3.0 platform limit (documented in `README.md` limits).
 - Linux `u.screens()` returns 1 screen (`_NET_WORKAREA`) instead of multi-monitor work areas.
   - **Proposed outcome:** Accept as a 3.0 platform limit (documented in `README.md` limits).
+
+## 5. Untested Integration Suites
+- **`postgres_plugin` live-server suite** (`compiler/tests/postgres_plugin/run.sh`): recorded-conversation unit tests (`plugins/postgres/tests/*.hua`) run in `run_manifest` on all 3 OSes, but `postgres_plugin/run.sh` skips in `tools/gate` when no PostgreSQL server is installed and is not run in CI.
+  - **Proposed outcome:** Install `postgresql` in the `ubuntu-latest` CI job (or run `compiler/tests/postgres_plugin/run.sh` once on a machine with PostgreSQL installed before release).
