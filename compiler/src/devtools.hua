@@ -3,6 +3,7 @@ use lexer
 use parser
 use ast
 use impact
+use checker
 
 // ---- hua fmt -------------------------------------------------------------------------------------------------------
 // The formatter rewrites only whitespace: the indentation of each line (4 spaces per block level), trailing spaces, runs of blank
@@ -3657,3 +3658,233 @@ end
 >> use_line(parser.parse("use a.b\nuse c.d as e\nuse f\n"), 0) == "use a.b"
 >> use_line(parser.parse("use a.b\nuse c.d as e\nuse f\n"), 1) == "use c.d as e"
 >> use_line(parser.parse("use a.b\nuse c.d as e\nuse f\n"), 2) == "use f"
+
+// HUA_UNKNOWN=1 (diagnostic, changes nothing the checker accepts): every place in the checked tree where a check needs the type of a
+// value and the type is unknown, so the check does not happen. One line each: `unknown-type<TAB>kind<TAB>module<TAB>line<TAB>detail`.
+rule unknown_type(t Text) Bool
+    t == "" or t == "?" or t.contains("[?") or t.contains("{?") or t.contains(": ?")
+end
+
+>> unknown_type("?") and unknown_type("[?]") and unknown_type("{Text: ?}") and not unknown_type("Int?") and not unknown_type("Int??")
+
+data SkipCtx
+    mod Text
+    ret Text
+    uses [Text]
+    named {Text}
+end
+
+rule _skip_line(c SkipCtx, kind Text, line Int, detail Text) Text
+    f"unknown-type\t{kind}\t{c.mod}\t{line}\t{detail}"
+end
+
+rule _ty_unknown(p ast.ProgramAst, id Int) Bool
+    id >= 0 and id < p.exprs.len and unknown_type(p.exprs[id].ty)
+end
+
+// a module name used as a receiver (`bits.and(..)`) is not a value
+rule _is_mod_ref(p ast.ProgramAst, c SkipCtx, id Int) Bool
+    if id < 0 or id >= p.exprs.len
+        return false
+    end
+    when p.exprs[id].kind
+        ast.EIdent(nm) => nm in c.uses or checker.is_std_mod(nm)
+        _ => false
+    end
+end
+
+rule _skips_expr(p ast.ProgramAst, c SkipCtx, id Int, acc [Text]) [Text]
+    out = acc
+    if id < 0 or id >= p.exprs.len
+        return out
+    end
+    ln = p.exprs[id].line
+    kids = [Int]()
+    when p.exprs[id].kind
+        ast.ECall(callee, args, _) =>
+            target = ""
+            checked_args = false
+            if callee >= 0 and callee < p.exprs.len
+                when p.exprs[callee].kind
+                    ast.EField(base, m) =>
+                        if _is_mod_ref(p, c, base)
+                            target = m
+                            checked_args = m in c.named
+                        else
+                            if _ty_unknown(p, base)
+                                out.add(_skip_line(c, "method-on-unknown", ln, m))
+                            end
+                            out = _skips_expr(p, c, base, out)
+                            target = m
+                            checked_args = m in ["add", "contains", "get", "split", "replace", "starts_with", "ends_with", "index_of", "pad_start", "after", "concat"]
+                        end
+                    ast.EIdent(nm) =>
+                        target = nm
+                        checked_args = nm in c.named
+                    _ => out = _skips_expr(p, c, callee, out)
+                end
+            end
+            if checked_args
+                each a from args
+                    if _ty_unknown(p, a)
+                        out.add(_skip_line(c, "argument", ln, target))
+                    end
+                end
+            end
+            kids = args
+        ast.EField(base, m) =>
+            if not _is_mod_ref(p, c, base)
+                if _ty_unknown(p, base)
+                    out.add(_skip_line(c, "field-on-unknown", ln, m))
+                end
+                kids = [base]
+            end
+        ast.EBinary(op, l, r) =>
+            if _ty_unknown(p, l) or _ty_unknown(p, r)
+                out.add(_skip_line(c, "operator", ln, op))
+            end
+            kids = [l, r]
+        ast.EChain(ops, es) =>
+            each e from es
+                if _ty_unknown(p, e)
+                    out.add(_skip_line(c, "operator", ln, ops[0]))
+                    break
+                end
+            end
+            kids = es
+        ast.EUnary(op, r) =>
+            if _ty_unknown(p, r)
+                out.add(_skip_line(c, "operator", ln, op))
+            end
+            kids = [r]
+        ast.EIndex(base, i) =>
+            if _ty_unknown(p, base) or _ty_unknown(p, i)
+                out.add(_skip_line(c, "index", ln, ""))
+            end
+            kids = [base, i]
+        ast.ESlice(base, a, b) =>
+            if _ty_unknown(p, base)
+                out.add(_skip_line(c, "index", ln, "slice"))
+            end
+            kids = [base, a, b]
+        ast.ETry(x) => kids = [x]
+        ast.ERange(a, b) => kids = [a, b]
+        ast.EList(items) => kids = items
+        ast.ESet(items) => kids = items
+        ast.EMap(ks, vs) => kids = ks.concat(vs)
+        ast.EFStr(_, parts) => kids = parts
+        _ => _ = 0
+    end
+    each k from kids
+        out = _skips_expr(p, c, k, out)
+    end
+    out
+end
+
+rule _skips_block(p ast.ProgramAst, c SkipCtx, body [Int], tail Bool, acc [Text]) [Text]
+    out = acc
+    each idx from 0..body.len
+        sid = body[idx]
+        if sid < 0 or sid >= p.stmts.len
+            continue
+        end
+        ln = p.stmts[sid].line
+        last = tail and idx == body.len - 1
+        wants = c.ret != "" and c.ret != "Nothing"
+        when p.stmts[sid].kind
+            ast.SAssign(t, op, v) =>
+                if _ty_unknown(p, v) and t >= 0 and not _ty_unknown(p, t)
+                    out.add(_skip_line(c, "assignment", ln, op))
+                end
+                out = _skips_expr(p, c, v, out)
+                when p.exprs[t].kind
+                    ast.EIdent(_) => _ = 0
+                    _ => out = _skips_expr(p, c, t, out)
+                end
+            ast.SExpr(e) =>
+                if last and wants and _ty_unknown(p, e)
+                    out.add(_skip_line(c, "return-value", ln, c.ret))
+                end
+                out = _skips_expr(p, c, e, out)
+            ast.SReturn(e) =>
+                if wants and _ty_unknown(p, e)
+                    out.add(_skip_line(c, "return-value", ln, c.ret))
+                end
+                out = _skips_expr(p, c, e, out)
+            ast.SIf(conds, branches, els) =>
+                each cd from conds
+                    if _ty_unknown(p, cd)
+                        out.add(_skip_line(c, "condition", ln, "if"))
+                    end
+                    out = _skips_expr(p, c, cd, out)
+                end
+                each b from branches
+                    out = _skips_block(p, c, b, last, out)
+                end
+                out = _skips_block(p, c, els, last, out)
+            ast.SWhile(cd, b) =>
+                if _ty_unknown(p, cd)
+                    out.add(_skip_line(c, "condition", ln, "while"))
+                end
+                out = _skips_expr(p, c, cd, out)
+                out = _skips_block(p, c, b, false, out)
+            ast.SEach(_, it, b) =>
+                if _ty_unknown(p, it)
+                    out.add(_skip_line(c, "each", ln, ""))
+                end
+                out = _skips_expr(p, c, it, out)
+                out = _skips_block(p, c, b, false, out)
+            ast.SWhen(head, arms) =>
+                if _ty_unknown(p, head)
+                    out.add(_skip_line(c, "when", ln, ""))
+                end
+                out = _skips_expr(p, c, head, out)
+                each a from arms
+                    out = _skips_block(p, c, a.body, last, out)
+                end
+            _ => _ = 0
+        end
+    end
+    out
+end
+
+rule unknown_skips(bundle ast.ModuleBundle) [Text]
+    named = {Text}()
+    each m from bundle.modules
+        each r from m.prog.rules
+            named.add(r.name)
+        end
+        each d from m.prog.datas
+            named.add(d.name)
+        end
+        each ch from m.prog.choices
+            each v from ch.variants
+                named.add(v.name)
+            end
+        end
+    end
+    out = [Text]()
+    each m from bundle.modules
+        mn = m.name
+        if m.file != ""
+            mn = m.file
+        end
+        c = SkipCtx(mn, "", m.prog.uses, named)
+        each r from m.prog.rules
+            rc = SkipCtx(mn, r.ret_ty, m.prog.uses, named)
+            out = _skips_block(m.prog, rc, r.body, true, out)
+        end
+        each t from m.prog.tests
+            out = _skips_expr(m.prog, c, t.expr_id, out)
+        end
+    end
+    out.unique
+end
+
+rule _skips_of(src Text) [Text]
+    loaded = ast.LoadedModule("entry", parser.parse(src), "", "")
+    unknown_skips(checker.check_bundle_mode(ast.ModuleBundle([loaded], [Text]()), "test"))
+end
+
+>> _skips_of("rule main(sys)\n    x = 1\n    sys.print(x + 1)\nend\n").len == 0
+>> _skips_of("rule main(sys)\n    when json.parse<[Int]>(\"1\")\n        Pass(v) => sys.print(v)\n        Fail(e) => sys.print(e.gone)\n    end\nend\n") == ["unknown-type\tfield-on-unknown\tentry\t4\tgone"]

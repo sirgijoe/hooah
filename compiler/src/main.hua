@@ -3712,6 +3712,11 @@ rule main(sys) fails Text
     if sys.env("HUA_WARN_COUNT").or("") == "1"
         sys.write(f"{out_path}.warnings", f"{n_warn}\n").or_err(f"cannot write {out_path}.warnings")?
     end
+    if sys.env("HUA_UNKNOWN").or("") == "1"
+        each ul from devtools.unknown_skips(bundle)
+            sys.warn(ul)
+        end
+    end
     if mode == "check"
         if timing
             sys.write(f"{out_path}.timings", f"parse {ms_parse} check {ms_check} codegen 0\n").or_err(f"cannot write {out_path}.timings")?

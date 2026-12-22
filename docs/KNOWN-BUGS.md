@@ -10,6 +10,7 @@ The order in which one expression evaluates its calls is not defined by the lang
 
 ## Limits (by choice or not yet built, not bugs)
 - **Copies:** `r = f(x); x = r.x` no longer copies `x`. It still copies when the call also reads `r` (`r = f(x, r.n)`) or a second name holds the record (`s = f(x); r = s`): about 4 s against 7 ms for 40,000 appends (2026-12-22).
+- **Unknown types skip checks:** a constant read from another module, the bindings of a `when` arm that names an imported choice without its module, and the error of `json.parse` have no type, so wrong code passes `check` and faults R813 or prints `Nothing` when run. `HUA_UNKNOWN=1 hua check` lists the sites.
 - **Call order:** hoisting for it adds about 6% in ordinary loops (measured 2026-12-12, not since) and copies a list that is passed and popped in one expression.
 - **Checker reach:** checks use inferred types; where a type is unknown, the check is skipped.
 - `run(cmd)` uses a shell (`run_args` does not). `f"{xs.first}"` prints `Hold(1)`. A slice out of range faults `R803` rather than clamping.
