@@ -90,7 +90,7 @@ fn make_rows(missions [core.Mission], plan planner.Plan, sim runner.Sim) [Row]
     rows
 
 fn _row(id Text, kind Text, state Text) Row
-    Row(id, title: id, kind, priority: 5, depth: 0, state, reason: "", attempts: 2, steps_done: 3, steps_planned: 3, started: 10, ended: 14, waited: 1)
+    Row(id: id, title: id, kind: kind, priority: 5, depth: 0, state: state, reason: "", attempts: 2, steps_done: 3, steps_planned: 3, started: 10, ended: 14, waited: 1)
 
 >> ([_row("a", "write", "done"), _row("b", "write", "failed"), _row("c", "picture", "skipped")]) == Counts(1, 1, 1)
 >> ([]) == Counts(0, 0, 0)

@@ -23,6 +23,15 @@ jobs:
       - name: Repo language policy
         run: sh ./hua.sh run tools/check_lang_policy.hua
 
+      - name: Compiler strict check
+        run: sh ./hua.sh check --strict compiler/src/main.hua
+
+      - name: Shipped examples check
+        run: |
+          for f in $(find examples/apps examples/reference -name "*.hua" | sort); do
+            sh ./hua.sh check "$f" >/dev/null || { echo "FAIL: $f"; exit 1; }
+          done
+
       - name: Unicode data byte-identical
         run: |
           sh ./hua.sh run plugins/unicode/tools/gen_data.hua -- plugins/unicode/tools/ucd build/unidata_ci.bin 17.0.0
