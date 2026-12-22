@@ -733,3 +733,6 @@ Test: `compiler/tests/limits21/run.sh` (`D3`: incomplete project whose target ex
 - **Generated C:** of 626 pass and probe fixtures, 588 identical, 38 changed, each only by added release lines.
 - **Proofs:** gate PASS; san_compiler PASS (1777/0); fuzz_typed 2000, 0 disagree; typed_run_diff 612/612; nine_build 20, 0 disagree (zig builds skipped: not installed); sanitize 25 fixtures with both move_target fixtures forced in, PASS; old against new compiler, 1000 generated programs typed and boxed, 1267 runs with differing C gave equal output, 0 differ.
 - **Fuzzer label:** `fuzz_typed.sh` reports a fault behind more than 300 bytes of warnings as "rejected by the checker" (67 of 2000 here); all 2000 compile, and both modes are compared either way.
+
+## Stack size (Dec 22 2026)
+- `bin\hua.exe` and a built program both reserve 256 MiB (read from the PE header); `rv_faults/deep_recursion.hua` ends in fault R815 by `run` and as a built exe. The "16 MiB" line in KNOWN-BUGS was out of date and is removed.

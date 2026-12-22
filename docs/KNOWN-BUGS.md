@@ -14,7 +14,6 @@ The order in which one expression evaluates its calls is not defined by the lang
 - **Call order:** hoisting for it adds about 6% in ordinary loops (measured 2026-12-12, not since) and copies a list that is passed and popped in one expression.
 - **Checker reach:** checks use inferred types; where a type is unknown, the check is skipped.
 - `run(cmd)` uses a shell (`run_args` does not). `f"{xs.first}"` prints `Hold(1)`. A slice out of range faults `R803` rather than clamping.
-- Windows `hua.ps1` and CI use a 16 MiB stack; `rebuild.ps1` uses 256 MiB.
 
 ## Not run on hardware
 - macOS: CI runs bootstrap, the launcher tests, `mcp_parity` and the manifest; real hardware has not run `sh tools/gate -j 2`, and the Cocoa, `tls` and `zig` paths are unverified (`docs/OPEN-ITEMS.md`).
