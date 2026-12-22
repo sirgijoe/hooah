@@ -710,7 +710,7 @@ rule _alias_check(cg Text, out io.Out) Int
     // Mechanically scan codegen.hua for two built-in names calling the same hua_* runtime function
     // in the same dispatch rule. Allowed list is empty unless explicitly justified.
     cur_rule = ""
-    cur_mname = ""
+    cur_mnames = [Text]()
     seen_pairs = [Text]()
     rt_keys = [Text]()
     rt_names = [Text]()
@@ -721,22 +721,53 @@ rule _alias_check(cg Text, out io.Out) Int
             cur_rule = t.after("rule ")
             lp = cur_rule.index_of("(").or(cur_rule.len)
             cur_rule = cur_rule[0..lp].trim
-            cur_mname = ""
+            cur_mnames = [Text]()
             continue
         end
-        if t.contains("mname == \"") and not t.contains("mname in [")
-            m2 = t.after("mname == \"")
-            if m2.contains("\"")
-                cur_mname = m2[0..m2.index_of("\"").or(0)]
+        if t.contains("mname == \"") or t.contains("mname in [")
+            cur_mnames = [Text]()
+            rest = t
+            while rest.contains("mname == \"")
+                rest = rest.after("mname == \"")
+                if rest.contains("\"")
+                    q = rest.index_of("\"").or(0)
+                    nm = rest[0..q]
+                    if not (nm in cur_mnames)
+                        cur_mnames.add(nm)
+                    end
+                    rest = rest[q + 1..rest.len]
+                else
+                    break
+                end
+            end
+            if t.contains("mname in [")
+                inner = t.after("mname in [")
+                if inner.contains("]")
+                    inner = inner[0..inner.index_of("]").or(0)]
+                    each part from inner.split(",")
+                        q1 = part.index_of("\"")
+                        when q1
+                            Hold(p1) =>
+                                r2 = part[p1 + 1..part.len]
+                                q2 = r2.index_of("\"")
+                                when q2
+                                    Hold(p2) =>
+                                        nm = r2[0..p2]
+                                        if not (nm in cur_mnames)
+                                            cur_mnames.add(nm)
+                                        end
+                                    Absent => _ = 0
+                                end
+                            Absent => _ = 0
+                        end
+                    end
+                end
             end
         else if t.starts_with("else if ") or t.starts_with("end")
-            if not t.contains("mname == \"")
-                cur_mname = ""
-            end
+            cur_mnames = [Text]()
         end
-        if cur_mname != "" and t.starts_with("return ") and t.contains("hua_")
+        if cur_mnames.len > 0 and t.starts_with("return ") and t.contains("hua_")
             h_after = t.after("hua_")
-            // Extract identifier chars of hua_*
             fn_end = 0
             while fn_end < h_after.len
                 c = h_after[fn_end]
@@ -745,19 +776,28 @@ rule _alias_check(cg Text, out io.Out) Int
                 end
                 fn_end += 1
             end
+            // Skip dynamic interpolated names like hua_path_{mname}(...)
+            if fn_end < h_after.len and h_after[fn_end] == "{"
+                cur_mnames = [Text]()
+                continue
+            end
             hua_fn = "hua_" + h_after[0..fn_end]
-            // Ignore generic wrappers/nothing and variant constructors (hua_data_of)
-            is_upper = cur_mname.len > 0 and cur_mname[0] >= "A" and cur_mname[0] <= "Z"
-            if not is_upper and not (hua_fn in ["hua_nothing", "hua_int", "hua_float", "hua_bool", "hua_text", "hua_to_float_val", "hua_pend_push", "hua_str_pend", "hua_data_of"])
-                rk = cur_rule + "|" + hua_fn
-                pair = rk + "|" + cur_mname
-                if not (pair in seen_pairs)
-                    seen_pairs.add(pair)
-                    rt_keys.add(rk)
-                    rt_names.add(cur_mname)
+            // Ignore generic wrappers/nothing, variant constructors (hua_data_of), and parameterized/cross-type helpers
+            if not (hua_fn in ["hua_nothing", "hua_int", "hua_float", "hua_bool", "hua_text", "hua_to_float_val", "hua_pend_push", "hua_str_pend", "hua_data_of", "hua_csv_parse", "hua_csv_emit", "hua_cap_printed"])
+                each cm from cur_mnames
+                    is_upper = cm.len > 0 and cm[0] >= "A" and cm[0] <= "Z"
+                    if not is_upper
+                        rk = cur_rule + "|" + hua_fn
+                        pair = rk + "|" + cm
+                        if not (pair in seen_pairs)
+                            seen_pairs.add(pair)
+                            rt_keys.add(rk)
+                            rt_names.add(cm)
+                        end
+                    end
                 end
             end
-            cur_mname = ""
+            cur_mnames = [Text]()
         end
     end
     dups = [Text]()
