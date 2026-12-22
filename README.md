@@ -170,7 +170,7 @@ Every limit here is either a choice (it keeps programs easy to check and hard to
 - **Out-of-range slices fault instead of clamping.** A wrong index should stop the program, not hide.
 - **No `&&`, `||`, `for x in` or exponent literals like `1e3`.** One way to write each thing, and the error message tells you which.
 - **A read-only handle (`fs.Read`) cannot be passed where `fs.Files` is expected.** A read-only handle must never gain write access.
-- **`f"{xs.first}"` prints `Hold(1)`, and `run(cmd)` uses a shell.** Options print as options; `run_args` avoids the shell.
+- **`f"{xs.first}"` prints `Hold(1)`, `.or(default)` evaluates `default` eagerly, and `run(cmd)` uses a shell.** Options print as options; use `when` for lazy fallback; `run_args` avoids the shell.
 
 </details>
 
@@ -183,6 +183,8 @@ Every limit here is either a choice (it keeps programs easy to check and hard to
 - **No debugger, profiler or language server in the shipped `hua` command.** Editors have syntax highlighting, and agents use `outline`, `context`, `impact` and `patch`.
 - **Looping backwards over long text with invalid UTF-8 in it is slow.** Backward steps are exact only for valid text.
 - **Windows builds need a second bootstrap pass after a code generator change.**
+- **Value copies in general assignments (`r = f(x)`) and ~6% call-order hoisting overhead.** Only direct `x = f(.., x, ..)` moves `x`; call-heavy loops run around ~5 s per 20M small calls.
+- **UI platform limits on Linux/macOS and `ui.fake`.** Linux and macOS have no `drop:` events yet, Linux `u.screens()` returns a single `_NET_WORKAREA` screen, and tests using `ui.fake` split `run`/`session` so `u.open` is not called.
 
 </details>
 

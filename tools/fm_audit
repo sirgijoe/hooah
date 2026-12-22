@@ -74,5 +74,9 @@ for md in ${FM_AUDIT_FILES:-docs/FM.md plugins/*/FM-*.md}; do
     fi
   done
 done
+if [ "${FM_AUDIT_FILES:-}" != "none" ] && [ "$total" -eq 0 ]; then
+  echo "FAIL fm_audit: found 0 examples to compile"
+  bad=$((bad + 1))
+fi
 echo "fm_audit: $total example(s), $bad failed"
 [ "$bad" -eq 0 ]

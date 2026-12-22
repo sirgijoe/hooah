@@ -85,7 +85,23 @@
 ## FM Data & Choice
 <!-- chunk: data -->
 <!-- brief: - `data Name ... end`, `choice Name ... end`: construct positionally `Item("a", 1)`. Copy-on-write values (reassign `xs = f(xs)`); capabilities mutate shared state. -->
-- Every type name written in a field, parameter or result must exist (`Strng` is an error and names the closest type). A record has only its own fields (`p.len` is an error); a field may be called `keys` or `values`, also across modules. Complete declaration: `data Item` / `    name Text` / `    qty Int` / `end` and `choice Kind` / `    Empty` / `    Tagged(label Text)` / `end`.
+- Every type name written in a field, parameter or result must exist (`Strng` is an error and names the closest type). A record has only its own fields (`p.len` is an error); a field may be called `keys` or `values`, also across modules. Complete declaration:
+```
+data Item
+    name Text
+    qty Int
+end
+choice Kind
+    Empty
+    Tagged(label Text)
+end
+rule show_item(it Item, k Kind) Text
+    when k
+        Empty => f"{it.name}:{it.qty}"
+        Tagged(lbl) => f"{lbl}:{it.name}"
+    end
+end
+```
 - Construct records positionally: `Item("mug", 2)` (optional fields `[T]?`, `{K: V}?` work normally). Copy-on-write value semantics isolate mutations on copied `data`/`[T]`/`{K: V}` values — helpers that transform a collection must return it and callers must reassign (`xs = add_one(xs)`). Capability handles (`io.Out`, `fs.Files`, `rand.Source`, `http.Client`, `proc.Runner`) are the exception and mutate shared state.
 - `Text(v)`, f-strings and `out.print` show a payload variant by position (`Gray(4)`); `json.emit` writes `{"Gray":{"level":4}}`.
 <!-- chunk: when -->
@@ -172,7 +188,16 @@ end
 - `fs.fake` / `fs.fake_read` accept `{Text: Bytes}`
 - `fs.Files` is accepted where `fs.Read` is expected (it only loosens: `fs.Read` is still not accepted where `fs.Files` is).
 - `files.zip`, `zip_list` and `unzip` work on `fs.fake` (stored entries, the same checks as the real disk). `hua check|test|build` on a plugin's own source file that is native or has data files says so (test it through `use <plugin>`, e.g. its `tests/all.hua`).
-- File-reading `main` example: `rule main(sys) fails fs.Error` / `    if sys.args.len == 0` / `        return Pass(Nothing)` / `    end` / `    sys.print(sys.files.read(sys.args[0])?)` / `    Pass(Nothing)` / `end`.
+- File-reading `main` example:
+```
+rule main(sys) fails fs.Error
+    if sys.args.len == 0
+        return Pass(Nothing)
+    end
+    sys.print(sys.files.read(sys.args[0])?)
+    Pass(Nothing)
+end
+```
 <!-- chunk: fsstream -->
 <!-- brief: - `fs` streaming (a file larger than memory): `id = files.open(p)?` -> Int (`fs.NotFound` for a missing file or a folder, `fs.Denied` outside a limited capability; also on `fs.Read`), `files.read_chunk(id, max)` -> `Bytes? fails fs.Error` (exactly `max` bytes unless the end came first, at most 8 MB; `Absent` at the end), `files.read_line(id)` -> `Text? fails fs.Error` (no `\n` / `\r\n`; the last line even with no newline; a leading BOM dropped; a NUL byte or a line over 64 MB is `fs.Failed`), `files.close(id)`; chunks and lines mix on one reader; 32 readers at once; a bad or closed id is `fs.Failed`; the fake reads a snapshot of the stored file. -->
 - `fs` streaming (a file larger than memory): `id = files.open(p)?` -> Int (`fs.NotFound` for a missing file or a folder, `fs.Denied` outside a limited capability; also on `fs.Read`), `files.read_chunk(id, max)` -> `Bytes? fails fs.Error` (exactly `max` bytes unless the end came first, at most 8 MB; `Absent` at the end), `files.read_line(id)` -> `Text? fails fs.Error` (no `\n` / `\r\n`; the last line even with no newline; a leading BOM dropped; a NUL byte or a line over 64 MB is `fs.Failed`), `files.close(id)`; chunks and lines mix on one reader; 32 readers at once; a bad or closed id is `fs.Failed`; the fake reads a snapshot of the stored file.
