@@ -25,6 +25,16 @@ waitport() { i=0; while [ $i -lt 60 ]; do
     else sleep 2; return 0; fi
     i=$((i + 1)); sleep 0.1; done; return 1; }
 
+# the python helpers print `ready` once they are listening; wait for that (up to 30 s), and take another port if one dies
+pyserve() {   # pyserve <mode> <args after the port>: starts tls_server.py, sets PORT
+  mode=$1; shift; try=0
+  while [ $try -lt 3 ]; do try=$((try + 1)); nextport; log="$T/py.$PORT.log"
+    "$PY" -I "$HERE/tls_server.py" "$mode" "$PORT" "$@" >"$log" 2>&1 & pid=$!; PIDS="$PIDS $pid"
+    i=0; while [ $i -lt 300 ] && kill -0 "$pid" 2>/dev/null; do grep -q '^ready' "$log" && return 0; i=$((i + 1)); sleep 0.1; done
+  done
+  bad "tls_server.py $mode did not start: $(tail -3 "$log")"; return 1
+}
+
 # 0 the throwaway CA and certificates; a 3 MB file to fetch
 sh "$HERE/gen_fixtures.sh" "$T/fx" || { bad "gen_fixtures.sh failed"; exit 1; }
 FX="$T/fx"; head -c 3000000 /dev/urandom > "$FX/big.bin"; printf 'small body' > "$FX/small.bin"; : > "$FX/empty.pem"
@@ -73,12 +83,12 @@ o=$(run get no-such-host.invalid 443 "$FX/ca.pem"); case "$o" in *Resolve*|*Conn
 
 # 3 helper servers: a stalled peer, a close without close_notify, a close with it
 if [ -n "$PY" ]; then
-  nextport; p=$PORT; "$PY" -I "$HERE/tls_server.py" silent "$p" 30 >"$T/py.$p.log" 2>&1 & PIDS="$PIDS $!"; waitport "$p" || bad "tls_server.py on port $p did not start: $(tail -3 "$T/py.$p.log")"
+  pyserve silent 30; p=$PORT
   s1=$(date +%s); o=$(run get 127.0.0.1 "$p" "$FX/ca.pem"); expect "a stalled peer" "Timeout" "$o"
   [ $(( $(date +%s) - s1 )) -lt 20 ] || bad "the stalled peer took too long to time out"
-  nextport; p=$PORT; "$PY" -I "$HERE/tls_server.py" trunc "$p" "$FX/ec.pem" "$FX/ec.key" 0 >"$T/py.$p.log" 2>&1 & PIDS="$PIDS $!"; waitport "$p" || bad "tls_server.py on port $p did not start: $(tail -3 "$T/py.$p.log")"
+  pyserve trunc "$FX/ec.pem" "$FX/ec.key" 0; p=$PORT
   o=$(run get localhost "$p" "$FX/ca.pem"); expect "early close: the data" "read 31 bytes" "$o"; expect "early close is reported" "without close_notify" "$o"
-  nextport; p=$PORT; "$PY" -I "$HERE/tls_server.py" trunc "$p" "$FX/ec.pem" "$FX/ec.key" 1 >"$T/py.$p.log" 2>&1 & PIDS="$PIDS $!"; waitport "$p" || bad "tls_server.py on port $p did not start: $(tail -3 "$T/py.$p.log")"
+  pyserve trunc "$FX/ec.pem" "$FX/ec.key" 1; p=$PORT
   o=$(run get localhost "$p" "$FX/ca.pem"); expect "clean close: the data" "read 31 bytes" "$o"; expect "clean close is clean" "end clean" "$o"
 else echo "note tls_plugin: python3 not installed; the stalled-peer, early-close and fuzz checks are skipped"; fi
 
@@ -129,8 +139,8 @@ if [ -n "$SANCC" ]; then
   if [ -n "$PY" ] && san build "$SRC" fz; then
     # the good path under the sanitizers first, then the fuzz: 4 kinds of hostile server, many seeds
     o=$(timeout 120 "$T/fz.bin" get localhost "$PORT_ec" "$FX/ca.pem" /small.bin 2>"$T/fz.err"); expect "sanitizer build over a real socket" "get ok" "$o"
-    COUNT=${TLS_FUZZ_COUNT:-240}; nextport; fp=$PORT
-    "$PY" -I "$HERE/tls_server.py" fuzz "$fp" "$PORT_ec" 4242 "$((COUNT + 2))" 2>/dev/null & PIDS="$PIDS $!"; waitport "$fp"
+    COUNT=${TLS_FUZZ_COUNT:-240}
+    pyserve fuzz "$PORT_ec" 4242 "$((COUNT + 2))"; fp=$PORT
     i=0; fz_bad=0; ok=0; smallref=$(ref "$PORT_ec" /small.bin)
     while [ $i -lt "$COUNT" ]; do
       i=$((i + 1)); timeout 30 "$T/fz.bin" get 127.0.0.1 "$fp" "$FX/ca.pem" /small.bin >"$T/fz.out" 2>"$T/fz.err"; rc=$?

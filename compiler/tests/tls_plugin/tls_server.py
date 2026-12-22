@@ -8,7 +8,7 @@ import random, select, socket, ssl, sys, time
 
 def listen(port):
     s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    s.bind(("127.0.0.1", int(port))); s.listen(8); return s
+    s.bind(("127.0.0.1", int(port))); s.listen(8); print("ready", flush=True); return s
 
 def silent(port, secs):
     s = listen(port); end = time.time() + float(secs); keep = []
