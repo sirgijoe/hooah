@@ -15,22 +15,24 @@ FAKEZIG='#!/bin/sh
 echo "zig $*" >> "$FAKE_LOG"; shift
 exec "'"$REALCC"'" "$@"'
 build() { rm -f "$T/out"; "$H" build "$SRC" -o "$T/out" >"$T/b.out" 2>&1 && [ -x "$T/out" ] && [ "$("$T/out")" = "built with the chosen compiler" ]; }
+# macOS sh (bash 3.2) keeps `X=y fn` assignments after a function returns, so the variables are set in a subshell
+bwith() { ( export "$@"; build ); }
 export FAKE_LOG="$T/log"; : > "$FAKE_LOG"
 # 1 HUA_CC names the compiler; a missing one is a clear error
 printf '#!/bin/sh\necho "wrapper $*" >> "$FAKE_LOG"\nexec "%s" "$@"\n' "$REALCC" > "$T/wrap"; chmod +x "$T/wrap"
-HUA_CC="$T/wrap" HUA_TOOLCHAIN_DIR="$T/none" build || bad "HUA_CC wrapper did not build: $(cat "$T/b.out")"
+bwith HUA_CC="$T/wrap" HUA_TOOLCHAIN_DIR="$T/none" || bad "HUA_CC wrapper did not build: $(cat "$T/b.out")"
 grep -q '^wrapper ' "$FAKE_LOG" || bad "HUA_CC wrapper was not called"
-HUA_CC="$T/does-not-exist" HUA_TOOLCHAIN_DIR="$T/none" build && bad "a missing HUA_CC was accepted"
+bwith HUA_CC="$T/does-not-exist" HUA_TOOLCHAIN_DIR="$T/none" && bad "a missing HUA_CC was accepted"
 grep -q 'HUA_CC' "$T/b.out" || bad "a missing HUA_CC gave no message naming HUA_CC"
 # 2 bundled compiler is preferred over the installed one, only with the matching marker
 D="$T/tc/zig-$VER-$PLAT"; mkdir -p "$D/ziglang"; printf '%s\n' "$FAKEZIG" > "$D/ziglang/zig"; chmod +x "$D/ziglang/zig"
 printf 'wrong' > "$D/.pinned-sha256"; : > "$FAKE_LOG"
-HUA_TOOLCHAIN_DIR="$T/tc" build || bad "build with a marker-less toolchain folder failed: $(cat "$T/b.out")"
+bwith HUA_TOOLCHAIN_DIR="$T/tc" || bad "build with a marker-less toolchain folder failed: $(cat "$T/b.out")"
 grep -q '^zig ' "$FAKE_LOG" && bad "a toolchain folder with the wrong marker was used"
 printf '%s' "$SHA" > "$D/.pinned-sha256"; : > "$FAKE_LOG"
-HUA_TOOLCHAIN_DIR="$T/tc" build || bad "bundled build failed: $(cat "$T/b.out")"
+bwith HUA_TOOLCHAIN_DIR="$T/tc" || bad "bundled build failed: $(cat "$T/b.out")"
 grep -q '^zig cc ' "$FAKE_LOG" || bad "the bundled zig was not used first"
-: > "$FAKE_LOG"; HUA_CC="$T/wrap" HUA_TOOLCHAIN_DIR="$T/tc" build; grep -q '^zig ' "$FAKE_LOG" && bad "HUA_CC did not win over the bundled compiler"
+: > "$FAKE_LOG"; bwith HUA_CC="$T/wrap" HUA_TOOLCHAIN_DIR="$T/tc" ; grep -q '^zig ' "$FAKE_LOG" && bad "HUA_CC did not win over the bundled compiler"
 # 3 nothing at all: a message that points to `hua toolchain`
 mkdir -p "$T/bin"; for p in sh basename dirname mktemp rm cat cksum tr grep uname cp mv mkdir cmp awk sed head; do q=$(command -v $p) && ln -sf "$q" "$T/bin/$p"; done
 rm -f "$T/out"; PATH="$T/bin" HUA_TOOLCHAIN_DIR="$T/none" "$H" build "$SRC" -o "$T/out" >"$T/b.out" 2>&1 && bad "built with no compiler at all"
@@ -54,6 +56,6 @@ grep -q MISMATCH "$T/t.out" || bad "mismatch message missing"
 HUA_TOOLCHAIN_DIR="$T/tc2" HUA_TOOLCHAIN_PIN="$T/bad.pin" "$H" toolchain status >/dev/null 2>&1 && bad "status said installed after a refused download"
 HUA_TOOLCHAIN_DIR="$T/tc2" HUA_TOOLCHAIN_PIN="$T/good.pin" "$H" toolchain >"$T/t.out" 2>&1 || bad "fetch with a matching hash failed: $(cat "$T/t.out")"
 HUA_TOOLCHAIN_DIR="$T/tc2" HUA_TOOLCHAIN_PIN="$T/good.pin" "$H" toolchain status >/dev/null 2>&1 || bad "status says not installed after a fetch"
-: > "$FAKE_LOG"; HUA_TOOLCHAIN_DIR="$T/tc2" HUA_TOOLCHAIN_PIN="$T/good.pin" build || bad "build after fetch failed: $(cat "$T/b.out")"
+: > "$FAKE_LOG"; bwith HUA_TOOLCHAIN_DIR="$T/tc2" HUA_TOOLCHAIN_PIN="$T/good.pin" || bad "build after fetch failed: $(cat "$T/b.out")"
 grep -q '^zig cc ' "$FAKE_LOG" || bad "the fetched compiler was not used"
 [ $fail -eq 0 ] && echo "ok   toolchain_select"; exit $fail
