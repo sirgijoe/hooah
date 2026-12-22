@@ -14,8 +14,7 @@ Single consolidated list of remaining open items from `docs/KNOWN-BUGS.md`, `doc
 
 ## 2. Windows Verification Status (`tools/run_winsuites.ps1`)
 - **Verified in `tools/run_winsuites.ps1` (27 suites):** `fs_copy_win`, `fs_unzip_win`, `fs_err_win`, `proc_env_win`, `proc_rw_win`, `net_win`, `http_win`, `signal_win`, `stack_limit_win`, `diag_flags_win`, `native_plugin_win` (`nativedemo`, `sqlite`, `tools/plugin_audit.ps1`), and `toolchain_win` (`toolchain status`, `HUA_CC=msvc`).
-- **Remaining Windows & Toolchain items:**
-  - `zig` variant of `tools/proof/nine_build.sh` (`zig cc` cross/backend build matrix).
+- **Verified on demand (outside `run_winsuites.ps1`):** bundled `zig cc` (`0.17.1`) download/SHA-256/unpack/compile on Windows (`rtcache` behaviour check passed with `zig cc`), and `zig` variants (`boxed-zig-O2`, `typed-zig-O2`) of `tools/proof/nine_build.sh` (`10/10`, `0 disagree`). No open `UNTESTED-WIN` items remain.
 
 ## 3. `UNTESTED-MAC` (macOS hardware not yet run)
 - **Full MacBook verification** (`STATE.md`, `docs/KNOWN-BUGS.md#L239`): `sh bootstrap.sh; sh tools/gate -j 2` has not run on real macOS hardware (CI `macos-latest` runs `bootstrap.sh`, `test_hua_sh.sh`, `mcp_parity`, and `run_manifest.sh`).
