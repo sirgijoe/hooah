@@ -1433,7 +1433,7 @@ rule _outline_cached(args [Text], files fs.Files, app_dir Text, env_root Text?, 
         else if a == "--include-plugins"
             include_plugins = true
         else if a.starts_with("-")
-            return Fail(devtools.with_hint(f"hua outline: unknown flag `{a}`", a, ["--project", "--with-tests", "--include-plugins"]))
+            return Fail(_unknown_flag("outline", a))
         else if file == ""
             file = a
         else
@@ -2144,10 +2144,12 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Te
             mlines.add(f"{sp}\t{fp}")
         end
         files.write(stage_manifest, mlines.join("\n") + "\n").or_err(f"cannot write {stage_manifest}")?
+
         out.print(f"STAGED: batch ({plan.edits.len} edit(s) across {file_order.len} file(s))")
         return Pass(Nothing)
     end
     _write_files_atomic(files, rnd, file_order, cur_srcs, orig_srcs)?
+
     out.print(f"OK: batch patched {plan.edits.len} edit(s) across {file_order.len} file(s)")
 end
 
@@ -2406,7 +2408,7 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
             i += 1
             stage_manifest = args[i]
         else if a.starts_with("-")
-            return Fail(devtools.with_hint(f"hua patch: unknown flag `{a}`", a, ["--stdin", "--add", "--allow-fewer-tests", "--no-test", "--no-fuzz", "--remove", "--line", "--strict", "--allow-slow", "--body-file", "--batch", "--entry", "--root"]))
+            return Fail(_unknown_flag("patch", a))
         else if file == ""
             file = a
         else if rule_name == ""
@@ -2527,12 +2529,15 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
         if users.len > 0
             files.write(stage_hua + ".users", users.join("\n") + "\n").or_err(f"cannot write {stage_hua}.users")?
         end
+
         out.print(f"STAGED: {rule_name} in {file} (lines {pr.start_line}..{pr.end_line})")
         return Pass(Nothing)
     end
     _write_files_atomic(files, rnd, [file], {file: pr.src}, {file: src})?
+
     out.print(f"OK: patched {rule_name} in {file} (lines {pr.start_line}..{pr.end_line})")
 end
+
 
 // `hua context <file> <rule_name> [--type] [--no-core] [--entry <app.hua>]`: one-shot rule/type slice with uses, referenced types, callees, callers, and slim FM + plugin docs.
 // `hua context <file> <rule> [--type] [--no-core] [--entry <app.hua>]` | `hua context <file> <CONST> [--key k]` | `hua context --project <entry.hua>`.
@@ -2576,7 +2581,7 @@ rule _context_cached(args [Text], files fs.Files, app_dir Text, env_root Text?, 
             i += 1
             entry_opt = args[i]
         else if a.starts_with("-")
-            return Fail(devtools.with_hint(f"hua context: unknown flag `{a}`", a, ["--project", "--type", "--key", "--no-core", "--entry"]))
+            return Fail(_unknown_flag("context", a))
         else if file == ""
             file = a
         else if target == ""
@@ -2734,6 +2739,20 @@ end
 // `hua impact <entry.hua> <symbol>`: every declaration and use of a symbol in the project (all .hua files under the entry's folder).
 // Exit codes (the table of every hua command, docs/FM.md): 0 ok, 1 failed or refused input, 2 usage, 3 AMBIGUOUS name (several modules declare it and the
 // entry file is not one of them), name not found or a record field (not tracked), or an INCOMPLETE answer (the first line says which files were skipped).
+// B3: `Order.customer` (the spelling `rename` takes) is answered like the bare field: not tracked, exit 3. "" when it is not a field.
+rule _qualified_field(pm impact.Project, symbol Text) Text
+    parts = symbol.split(".")
+    if parts.len < 2
+        return ""
+    end
+    fld = parts[parts.len - 1]
+    owners = impact.field_owner(pm, fld)
+    if not (parts[parts.len - 2] in owners.split(", "))
+        return ""
+    end
+    f"NOT TRACKED: {fld} is a field of {owners}; field uses are not tracked"
+end
+
 rule _impact(args [Text], files fs.Files, cwd Text, out io.Out) Int fails Text
     Pass(_impact_cached(args, files, cwd, out, Absent)?.code)
 end
@@ -2768,6 +2787,9 @@ rule _impact_cached(args [Text], files fs.Files, cwd Text, out io.Out, acache pa
     else if owner != ""
         out.print(f"NOT TRACKED: {args[2]} is a field of {owner}; field uses are not tracked")
         code = 3
+    else if _qualified_field(pm, args[2]) != ""
+        out.print(_qualified_field(pm, args[2]))
+        code = 3
     else
         out.print(f"(no definitions or references found for `{args[2]}`)")
         names = [Text]()
@@ -2789,7 +2811,7 @@ end
 // Group 15a `hua diagnose <file.hua> [--rule <name>] [--all]`: runs `hua test -v` on the file (hua.sh; hua.ps1 on Windows) and hands
 // its PASS/FAIL lines to devtools.diagnose. Read-only. A file that does not compile prints the errors as `check` does (stderr, exit 1).
 rule _diagnose(args [Text], files fs.Files, runner proc.Runner, app_dir Text, env_root Text?, cwd Text, is_win Bool, out io.Out) Int fails Text
-    usage = "usage: hua diagnose <file.hua> [--rule <name>] [--all]"
+    usage = _usage("diagnose")
     file = ""
     only = ""
     all = false
@@ -2805,7 +2827,7 @@ rule _diagnose(args [Text], files fs.Files, runner proc.Runner, app_dir Text, en
             i += 1
             only = args[i]
         else if a.starts_with("-")
-            return Fail(devtools.with_hint(f"hua diagnose: unknown flag `{a}`", a, ["--rule", "--all"]))
+            return Fail(_unknown_flag("diagnose", a))
         else if file == ""
             file = a
         else
@@ -2956,17 +2978,18 @@ rule _fm(args [Text], files fs.Files, app_dir Text, env_root Text?, full Text?, 
                 end
             end
         else if a.starts_with("-")
-            return Fail(devtools.with_hint(f"hua fm: unknown flag `{a}`", a, ["--brief", "--with-core", "--list", "--topic", "--tools", "--for", "--builtins"]))
+            return Fail(_unknown_flag("fm", a))
         else if file == ""
             file = a
         else
-            return Fail("usage: hua fm <file.hua> [--brief] | hua fm --brief | hua fm --topic <t1,t2,...> | hua fm --list | hua fm --tools")
+            return Fail(_usage("fm"))
         end
         i += 1
     end
     if file == "" and not brief and not list_all and topics.len == 0 and for_words == "" and not tools_only
-        return Fail("usage: hua fm <file.hua> [--brief] | hua fm --brief | hua fm --topic <t1,t2,...> | hua fm --list | hua fm --tools")
+        return Fail(_usage("fm"))
     end
+    no_match = ""
     docs = path.join(path.parent(app_dir), "docs/FM.md")
     fm = files.read(docs).or_err(f"cannot read {docs}")?
     root = plugin_root(env_root, app_dir)
@@ -2989,6 +3012,11 @@ rule _fm(args [Text], files fs.Files, app_dir Text, env_root Text?, full Text?, 
             valid_for.add(tl.split(" ")[0])
         end
         found_for = devtools.fm_for_topics(for_words, valid_for)
+        each mt from devtools.fm_for_methods(for_words, devtools.fm_chunks(fm), found_for.len)
+            if not (mt in found_for)
+                found_for.add(mt)
+            end
+        end
         // an alias (`lists`, `fails`) stands for its chunk, the same as under `--topic`
         for_topics = [Text]()
         each ft from found_for
@@ -2998,6 +3026,9 @@ rule _fm(args [Text], files fs.Files, app_dir Text, env_root Text?, full Text?, 
                 end
             end
         end
+        if for_topics.len == 0
+            no_match = f"hua fm: no topic matched `{for_words}`; `hua fm --list` shows the topics"
+        end
         if file == ""
             each ft from for_topics
                 if not (ft in topics)
@@ -3006,8 +3037,7 @@ rule _fm(args [Text], files fs.Files, app_dir Text, env_root Text?, full Text?, 
             end
             if topics.len == 0
                 out.print(devtools.fm_brief(fm, [Text]()))
-                out.print(f"(no topic matched: {for_words})")
-                return Pass(Nothing)
+                return Fail(no_match)
             end
         end
     end
@@ -3111,6 +3141,10 @@ rule _fm(args [Text], files fs.Files, app_dir Text, env_root Text?, full Text?, 
             end
         end
     end
+    if no_match != ""
+        return Fail(no_match)
+    end
+    Pass(Nothing)
 end
 
 // For native plugins: <out>.<plugin>.gen.h (the prototypes the shim must match) and <out>.plan (what the driver compiles and links).
@@ -3222,12 +3256,88 @@ rule _plugin_entry_hint(base fs.Read, in_path Text) Text
     f"note: {in_path} is a source file of a plugin (plugin.json is in its folder). A plugin that is native or has data files cannot be the entry itself: test it through a file that writes `use <plugin>`, such as its tests/all.hua"
 end
 
-// The exit code of a failed hua command: 2 for a usage error (wrong arguments), 3 for unknown topic, else 1.
+// B5: one flag list per command. Usage lines, unknown-flag hints and the launchers (hua.ps1 and hua.sh, through `hua flag-usage`)
+// all read it. A form is the flag and its value; `a | b` is two spellings of one flag.
+rule _flags(cmd Text) [Text]
+    when cmd
+        "check" => return ["-v", "--timings", "--strict (warnings fail: exit 1)"]
+        "build" => return ["-v", "-o out | -OutExe out", "-Gui"]
+        "test" => return ["-v", "--timings", "--fuzz", "--allow-slow", "--recursive"]
+        "outline" => return ["--project", "--with-tests", "--include-plugins"]
+        "context" => return ["--type", "--no-core", "--entry app.hua", "--key k", "--project"]
+        "fm" => return ["--brief", "--topic t1,t2", "--for \"words\"", "--list", "--tools", "--builtins", "--with-core"]
+        "diagnose" => return ["--rule name", "--all"]
+        "patch" => return ["--stdin", "--body-file f", "--remove", "--line old new", "--delete rule", "--batch plan", "--add", "--no-test", "--no-fuzz", "--strict", "--allow-slow", "--allow-fewer-tests", "--entry app.hua", "--root dir", "--verbose"]
+        "testlist", "status" => return ["--recursive"]
+        "fmt" => return ["--check", "--stdout"]
+        "mcp" => return ["--root dir", "--allow-self-patch"]
+        _ => return [Text]()
+    end
+end
+
+rule _flag_names(cmd Text) [Text]
+    names = [Text]()
+    each form from _flags(cmd)
+        each one from form.split(" | ")
+            names.add(one.split(" ")[0])
+        end
+    end
+    names
+end
+
+rule _head(cmd Text) Text
+    when cmd
+        "check" => return "hua check file.hua"
+        "build" => return "hua build file.hua"
+        "test" => return "hua test <file.hua|folder>"
+        "run" => return "hua run <file.hua> [-- args]"
+        "outline" => return "hua outline <file.hua>"
+        "context" => return "hua context <file.hua> <rule|CONST>"
+        "impact" => return "hua impact <entry.hua> <symbol>"
+        "deps" => return "hua deps <file.hua>"
+        "slice" => return "hua slice <file.hua> <rule> [rule ...]"
+        "diagnose" => return "hua diagnose <file.hua>"
+        "patch" => return "hua patch <file.hua> <rule>"
+        "testlist" => return "hua testlist <folder>"
+        "status" => return "hua status [folder]"
+        "fmt" => return "hua fmt <file.hua>"
+        "pin", "trust" => return f"hua {cmd} <plugin folder>"
+        _ => return f"hua {cmd}"
+    end
+end
+
+>> _usage("check") == "usage: hua check file.hua [-v] [--timings] [--strict (warnings fail: exit 1)]"
+>> _usage("fm") == "usage: hua fm (<file.hua> | --brief | --topic t1,t2 | --for \"words\" | --list | --tools | --builtins) [--with-core]"
+rule _usage(cmd Text) Text
+    if cmd == "fm"
+        pick = ["<file.hua>"]
+        each form from _flags(cmd)
+            if form != "--with-core"
+                pick.add(form)
+            end
+        end
+        return f"usage: hua fm ({pick.join(" | ")}) [--with-core]"
+    end
+    s = "usage: " + _head(cmd)
+    each form from _flags(cmd)
+        s += " [" + form + "]"
+    end
+    s
+end
+
+>> _unknown_flag("check", "--strcit").contains("did you mean `--strict`?")
+>> _unknown_flag("test", "--fuz").contains("did you mean `--fuzz`?")
+>> _unknown_flag("build", "--OutEx").contains("unknown flag `--OutEx`")
+rule _unknown_flag(cmd Text, word Text) Text
+    devtools.with_hint(f"hua {cmd}: unknown flag `{word}`", word, _flag_names(cmd)) + "\n" + _usage(cmd)
+end
+
+// The exit code of a failed hua command: 2 for a usage error (wrong arguments), 3 for unknown topic or no topic match, else 1.
 rule _exit_code(msg Text) Int
     if msg.starts_with("usage:") or msg.contains("unknown flag")
         return 2
     end
-    if msg.starts_with("hua fm: unknown topic ")
+    if msg.starts_with("hua fm: unknown topic ") or msg.starts_with("hua fm: no topic matched")
         return 3
     end
     1
@@ -3250,6 +3360,15 @@ rule main(sys) fails Text
     end
     if sys.args.len >= 2 and sys.args[0] == "fmt"
         return _fmt(sys.args, sys.files, sys.out)
+    end
+    // Not a user command: the launchers print usage from the same flag list (`flag-usage <cmd>`, or with the unknown word, exit 2).
+    if sys.args.len >= 2 and sys.args[0] == "flag-usage"
+        if sys.args.len == 2
+            sys.print(_usage(sys.args[1]))
+            return Pass(Nothing)
+        end
+        sys.warn(_unknown_flag(sys.args[1], sys.args[2]))
+        sys.exit(2)
     end
     // Group 10: `hua help`, `hua --help` and `hua -h` print the command list (the `commands` chunk of docs/FM.md, the same text as `hua fm --tools`)
     if sys.args.len >= 1 and sys.args[0] in ["help", "--help", "-h"]
@@ -3951,7 +4070,7 @@ rule _deps_cached(args [Text], files fs.Files, out io.Out, acache parser.AstCach
                 Fail(_) => _ = 0
             end
         end
-        used = devtools.used_from(prog, q)
+        used = devtools.used_from(prog, src, q)
         out.print(f"{q} ({what}): {used}")
     end
     Pass(cur_c)
@@ -4556,14 +4675,14 @@ end
 // folder (with `/`), level by level, each folder in name order. Dot folders, node_modules, plugins, links to folders and `build` folders without .hua (impact.skip_folder) are skipped. Without
 // --recursive only the folder itself, and a note on stderr counts the subfolders that hold examples. Nothing found: exit 1.
 rule _testlist(args [Text], files fs.Files, out io.Out) fails Text
-    usage = "usage: hua testlist <folder> [--recursive]"
+    usage = _usage("testlist")
     dir = ""
     rec = false
     each a from args[1..args.len]
         if a == "--recursive" or a == "-r"
             rec = true
         else if a.starts_with("-")
-            return Fail(f"hua testlist: unknown flag `{a}`; {usage}")
+            return Fail(_unknown_flag("testlist", a))
         else if dir == ""
             dir = a
         else

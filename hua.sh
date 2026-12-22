@@ -76,12 +76,6 @@ fi
 # word is exit 2 with the command's usage line (it used to be ignored). `run`: the words after the file go to the program. hua.ps1 has the same table.
 hua_strict() {
   _sc=$1; shift; _np=0; _p1=""; _sfz=0; _src=0; _sdd=0; _sw=file; { [ "$_sc" = pin ] || [ "$_sc" = trust ]; } && _sw=folder
-  case "$_sc" in
-    check) _su="usage: hua check file.hua [-v] [--timings] [--strict (warnings fail: exit 1)]" ;;
-    build) _su="usage: hua build file.hua [-v] [-o out | -OutExe out] [-Gui]" ;;
-    test) _su="usage: hua test file.hua [-v] [--timings] [--fuzz [--allow-slow]]   or   hua test <folder> [--recursive] [-v] [--timings]" ;;
-    *) _su="usage: hua $_sc <plugin folder>" ;;
-  esac
   while [ $# -gt 0 ]; do
     _w=$1; shift
     if [ $_sdd -eq 0 ]; then
@@ -93,19 +87,19 @@ hua_strict() {
         build:-[Gg][Uu][Ii]) continue ;;   # Windows: no console window; nothing to do on Linux and macOS
       esac
       if [ "$_sc" = build ] && hua_outflag "$_w"; then
-        [ $# -ge 1 ] || { echo "hua build: $_w needs a file name" >&2; echo "$_su" >&2; exit 2; }
+        [ $# -ge 1 ] || { echo "hua build: $_w needs a file name" >&2; "$HUA" flag-usage "$_sc" >&2; exit 2; }
         shift; continue
       fi
-      case "$_w" in -?*) echo "hua $_sc: unknown flag \`$_w\`" >&2; echo "$_su" >&2; exit 2 ;; esac
+      case "$_w" in -?*) "$HUA" flag-usage "$_sc" "$_w"; exit 2 ;; esac
     fi
     _np=$((_np + 1)); [ $_np -eq 1 ] && { _p1=$_w; continue; }
-    echo "hua $_sc: one $_sw at a time; \`$_w\` is an extra argument (run hua $_sc once for each $_sw)" >&2; echo "$_su" >&2; exit 2
+    echo "hua $_sc: one $_sw at a time; \`$_w\` is an extra argument (run hua $_sc once for each $_sw)" >&2; "$HUA" flag-usage "$_sc" >&2; exit 2
   done
-  [ $_np -ge 1 ] || { echo "$_su" >&2; exit 2; }
-  [ $_slow -eq 1 ] && [ $_sfz -eq 0 ] && { echo "hua $_sc: \`--allow-slow\` is only for \`test --fuzz\` and \`patch\`" >&2; echo "$_su" >&2; exit 2; }
+  [ $_np -ge 1 ] || { "$HUA" flag-usage "$_sc" >&2; exit 2; }
+  [ $_slow -eq 1 ] && [ $_sfz -eq 0 ] && { echo "hua $_sc: \`--allow-slow\` is only for \`test --fuzz\` and \`patch\`" >&2; "$HUA" flag-usage "$_sc" >&2; exit 2; }
   if [ "$_sc" = test ] && [ -d "$_p1" ]; then
-    [ $_sfz -eq 0 ] || { echo "hua test: \`--fuzz\` takes a file, not a folder" >&2; echo "$_su" >&2; exit 2; }
-  elif [ $_src -eq 1 ]; then echo "hua $_sc: \`--recursive\` is for a folder" >&2; echo "$_su" >&2; exit 2
+    [ $_sfz -eq 0 ] || { echo "hua test: \`--fuzz\` takes a file, not a folder" >&2; "$HUA" flag-usage "$_sc" >&2; exit 2; }
+  elif [ $_src -eq 1 ]; then echo "hua $_sc: \`--recursive\` is for a folder" >&2; "$HUA" flag-usage "$_sc" >&2; exit 2
   fi
   return 0
 }

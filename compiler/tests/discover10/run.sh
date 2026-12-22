@@ -21,6 +21,18 @@ grep -o '"usage: hua [a-z]*[^"]*"\|"hua [a-z]*: unknown flag[^]]*\]' compiler/sr
   done
 done >"$T/drift"
 [ -s "$T/drift" ] && bad "$(sort -u "$T/drift" | tr '\n' '|')"
+# B5: the same for the flag table usage and hints are built from (rule _flags in main.hua)
+sed -n '/^rule _flags(/,/^end/p' compiler/src/main.hua | grep '=> return \[' >"$T/table"
+[ -s "$T/table" ] || bad "T2 cannot read the flag table"
+while IFS= read -r ln; do
+  lhs=${ln%%=>*}
+  for c in $(printf '%s' "$lhs" | tr -d '",'); do
+    for fl in $(printf '%s' "${ln#*=>}" | grep -o -- '--[a-z][a-z-]*' | sort -u); do
+      grep -F "hua $c" "$T/tools" | grep -Fq -- "$fl" || echo "T2 table flag $fl of \`hua $c\` is missing from fm --tools"
+    done
+  done
+done <"$T/table" >"$T/drift2"
+[ -s "$T/drift2" ] && bad "$(sort -u "$T/drift2" | tr '\n' '|')"
 for fl in --timings --allow-slow --fuzz '-o ' '-v' '-- args'; do grep -E 'hua (test|run|build|check)' "$T/tools" | grep -Fq -- "$fl" || bad "T2 hua.sh flag $fl missing from fm --tools"; done
 # T3 `hua help`, `hua --help`, `hua -h` print the same list (bin/hua and hua.sh), exit 0; the hua.sh usage line names the source tools
 for w in help --help -h; do

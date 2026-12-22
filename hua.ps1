@@ -134,7 +134,9 @@ if ($all.Count -lt 2) { [Console]::Error.WriteLine($usage); exit 2 }
 # word is exit 2 with the command's usage line (it used to be ignored). `run`: the words after the file go to the program. Same table as hua.sh. UNTESTED-WIN
 $StrictVerbose = $false
 if (@("check", "build", "test", "pin", "trust") -contains $Command) {
-    $su = if ($Command -eq "check") { "usage: hua check file.hua [-v] [--timings] [--strict (warnings fail: exit 1)]" } elseif ($Command -eq "build") { "usage: hua build file.hua [-v] [-o out | -OutExe out] [-Gui]" } elseif ($Command -eq "test") { "usage: hua test file.hua [-v] [--timings] [--fuzz [--allow-slow]]   or   hua test <folder> [--recursive] [-v] [--timings]" } else { "usage: hua $Command <plugin folder>" }
+    # B5: usage and unknown-flag text come from the compiler's one flag list (`hua flag-usage`), the same for hua.sh.
+    $HuaFlags = Join-Path $PSScriptRoot "bin\hua.exe"
+    function Get-Su { if (Test-Path -LiteralPath $HuaFlags) { "$(& $HuaFlags flag-usage $Command)" } else { "usage: hua $Command" } }
     $sw = if ($Command -eq "pin" -or $Command -eq "trust") { "folder" } else { "file" }
     $np = 0; $p1 = ""; $sfz = $false; $src = $false; $sdd = $false; $sKept = @($Command)
     for ($k = 1; $k -lt $all.Count; $k++) {
@@ -146,20 +148,20 @@ if (@("check", "build", "test", "pin", "trust") -contains $Command) {
             if ($Command -eq "test" -and ($w -ceq "--recursive" -or $w -ceq "-r")) { $src = $true; $sKept += $w; continue }
             if ($Command -eq "build" -and $w -ieq "-Gui") { $sKept += $w; continue }
             if ($Command -eq "build" -and ($w -ieq "-OutExe" -or $w -ieq "-o")) {
-                if ($k + 1 -ge $all.Count) { [Console]::Error.WriteLine("hua build: $w needs a file name"); [Console]::Error.WriteLine($su); exit 2 }
+                if ($k + 1 -ge $all.Count) { [Console]::Error.WriteLine("hua build: $w needs a file name"); [Console]::Error.WriteLine((Get-Su)); exit 2 }
                 $sKept += $w; $sKept += $all[$k + 1]; $k++; continue
             }
-            if ($w.Length -gt 1 -and $w.StartsWith("-")) { [Console]::Error.WriteLine("hua ${Command}: unknown flag ``$w``"); [Console]::Error.WriteLine($su); exit 2 }
+            if ($w.Length -gt 1 -and $w.StartsWith("-")) { if (Test-Path -LiteralPath $HuaFlags) { & $HuaFlags flag-usage $Command $w } else { [Console]::Error.WriteLine("hua ${Command}: unknown flag ``$w``") }; exit 2 }
         }
         $np++; $sKept += $w
         if ($np -eq 1) { $p1 = $w; continue }
-        [Console]::Error.WriteLine("hua ${Command}: one $sw at a time; ``$w`` is an extra argument (run hua $Command once for each $sw)"); [Console]::Error.WriteLine($su); exit 2
+        [Console]::Error.WriteLine("hua ${Command}: one $sw at a time; ``$w`` is an extra argument (run hua $Command once for each $sw)"); [Console]::Error.WriteLine((Get-Su)); exit 2
     }
-    if ($np -lt 1) { [Console]::Error.WriteLine($su); exit 2 }
-    if ($slowSeen -and -not $sfz) { [Console]::Error.WriteLine("hua ${Command}: ``--allow-slow`` is only for ``test --fuzz`` and ``patch``"); [Console]::Error.WriteLine($su); exit 2 }
+    if ($np -lt 1) { [Console]::Error.WriteLine((Get-Su)); exit 2 }
+    if ($slowSeen -and -not $sfz) { [Console]::Error.WriteLine("hua ${Command}: ``--allow-slow`` is only for ``test --fuzz`` and ``patch``"); [Console]::Error.WriteLine((Get-Su)); exit 2 }
     if ($Command -eq "test" -and (Test-Path -LiteralPath $p1 -PathType Container)) {
-        if ($sfz) { [Console]::Error.WriteLine("hua test: ``--fuzz`` takes a file, not a folder"); [Console]::Error.WriteLine($su); exit 2 }
-    } elseif ($src) { [Console]::Error.WriteLine("hua ${Command}: ``--recursive`` is for a folder"); [Console]::Error.WriteLine($su); exit 2 }
+        if ($sfz) { [Console]::Error.WriteLine("hua test: ``--fuzz`` takes a file, not a folder"); [Console]::Error.WriteLine((Get-Su)); exit 2 }
+    } elseif ($src) { [Console]::Error.WriteLine("hua ${Command}: ``--recursive`` is for a folder"); [Console]::Error.WriteLine((Get-Su)); exit 2 }
     $all = @($sKept)
 }
 if ($Command -eq "pin" -or $Command -eq "trust") {   # hua pin <plugin folder>: record the current hash of each file plugin.json lists; hua trust <folder>: allow a native plugin you added (plugins\TRUSTED.json). UNTESTED-WIN

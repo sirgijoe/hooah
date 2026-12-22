@@ -8221,6 +8221,7 @@ rule builtin_signatures() [Text]
         "`client.state(id)` -> `Text`",
         "`client.close(id)` -> `Nothing`",
         "`proc.fake(routes)` -> `proc.Runner`",
+        "`proc.fake(routes, codes)` -> `proc.Runner`",
         "`runner.run(cmd)` -> `proc.Result fails Text`",
         "`runner.run_args(program, [args], timeout_ms)` -> `proc.Result fails Text`",
         "`runner.with_env(vars)` -> `proc.Runner`",

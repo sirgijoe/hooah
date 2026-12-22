@@ -182,10 +182,8 @@ cmp -s "$T/f1.txt" "$T/f2.txt" || bad "G6.4 fm --for differs from --topic sortin
 printf 'use calc\n\n>> check() == 4\nrule check() Int\n    calc.quad(1)\nend\n' >"$T/visible.hua"
 "$H" fm "$T/visible.hua" --brief >"$T/f1.txt" 2>&1; "$H" fm "$T/visible.hua" --brief --for "read a csv file" >"$T/f2.txt" 2>&1
 ! grep -q '`csv`' "$T/f1.txt" && grep -q '`csv`' "$T/f2.txt" && grep -q '`fs`' "$T/f2.txt" || bad "G6.4 fm <file> --for csv: $(grep -c . "$T/f2.txt") lines"
-"$H" fm --for "nothing useful here" >"$T/f1.txt" 2>&1; rc=$?; [ $rc -eq 0 ] && cmp -s "$T/f1.txt" - <<EOF || bad "G6.4 no topic matched (rc $rc): $(tail -n 1 "$T/f1.txt")"
-$("$H" fm --brief)
-(no topic matched: nothing useful here)
-EOF
+# (cold review 2, A4: nothing matched is exit 3 and says so; the short manual still comes first)
+"$H" fm --for "nothing useful here" >"$T/f1.txt" 2>"$T/f2.txt"; rc=$?; [ $rc -eq 3 ] && [ "$(cat "$T/f1.txt")" = "$("$H" fm --brief)" ] && grep -q 'no topic matched' "$T/f2.txt" || bad "G6.4 no topic matched (rc $rc): $(tail -n 1 "$T/f2.txt")"
 # G6.5 1.11: outline marks a private rule that nothing in its file uses (calls, rule values, f-string holes) with [unused]; public rules are not marked
 printf 'rule _dead() Int\n    1\nend\n\nrule _live() Int\n    2\nend\n\nrule _inhole() Int\n    3\nend\n\nrule pub() Text\n    f"{_inhole()} {_live() + 1}"\nend\n\nrule other() Int\n    9\nend\n' >"$T/o.hua"
 [ "$("$H" outline "$T/o.hua" 2>&1)" = "$(printf 'rule _dead() Int  // line 1 [unused]\nrule _live() Int  // line 5\nrule _inhole() Int  // line 9\nrule pub() Text  // line 13\nrule other() Int  // line 17')" ] || bad "G6.5 outline unused: $("$H" outline "$T/o.hua" 2>&1 | tr '\n' '|')"

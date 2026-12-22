@@ -2518,8 +2518,9 @@ end
 
 // ---- hua deps, hua slice, hua rename (Group 5) ------------------------------------------------------------------------
 
-// 1.5: the names a file's rules use from module `q` (`q.rule(..)`, `q.CONST`, `q.Type`), sorted, at most 8 then `(+N more)`; `-` when none.
-rule used_from(prog ast.ProgramAst, q Text) Text
+// 1.5: the names a file uses from module `q`: calls and constants in rules, and, from the source text (A5), type names in signatures and
+// records and whatever `>>` lines call (`q.Type`, `q.fake`). Sorted, at most 8 then `(+N more)`; `-` when none.
+rule used_from(prog ast.ProgramAst, src Text, q Text) Text
     idents = [Text]()
     each r from prog.rules
         idents = _collect_idents(prog, r.body, idents)
@@ -2534,6 +2535,14 @@ rule used_from(prog ast.ProgramAst, q Text) Text
             end
         end
     end
+    toks = lexer.lex(src).tokens
+    each i from 0..toks.len
+        if i + 2 < toks.len and toks[i].kind == "IDENT" and toks[i].val == q and toks[i + 1].val == "." and toks[i + 2].kind in ["IDENT", "KW"]
+            if not (i > 0 and toks[i - 1].val in [".", "use"]) and not (toks[i + 2].val in names)
+                names.add(toks[i + 2].val)
+            end
+        end
+    end
     if names.len == 0
         return "-"
     end
@@ -2544,8 +2553,9 @@ rule used_from(prog ast.ProgramAst, q Text) Text
     f"{names[0..8].join(", ")} (+{names.len - 8} more)"
 end
 
->> used_from(parser.parse("use m\nrule f() Int\n    m.b(m.a(1)) + m.K\nend\n"), "m") == "K, a, b"
->> used_from(parser.parse("use m\nrule f() Int\n    1\nend\n"), "m") == "-"
+>> used_from(parser.parse("use m\nrule f() Int\n    m.b(m.a(1)) + m.K\nend\n"), "use m\nrule f() Int\n    m.b(m.a(1)) + m.K\nend\n", "m") == "K, a, b"
+>> used_from(parser.parse("use m\nrule f() Int\n    1\nend\n"), "use m\nrule f() Int\n    1\nend\n", "m") == "-"
+>> used_from(parser.parse(""), ">> f(m.fake()) == 1\nrule f(c m.Client) Int fails m.Error\n", "m") == "Client, Error, fake"
 
 // 1.4 `hua slice`: the named rules of module `target_mod` (attached `>>` lines and comments included, then the other `>>` lines that name them),
 // followed once by the types, consts and callees they share (as in `hua context`, without callers or FM).
@@ -2895,6 +2905,65 @@ rule fm_for_topics(words Text, valid [Text]) [Text]
         w = ""
     end
     res
+end
+
+// A4: a word that is a method or function named in a chunk's text (`s.split(..)`, `.words`) finds that chunk. Only the chunks
+// that hold the most of the words count; with a topic already named, a lone word adds nothing.
+rule fm_for_methods(words Text, chunks [FmChunk], named Int) [Text]
+    ws = {Text}()
+    w = ""
+    each c from (words.lower + " ").chars
+        if c.is_letters or c.is_digits or c == "_"
+            w += c
+            continue
+        end
+        if w.len >= 3
+            ws.add(w)
+        end
+        w = ""
+    end
+    best = 0
+    res = [Text]()
+    each ch from chunks
+        if ch.name.starts_with("core_") or ch.name in ["history", "commands", "tools"]
+            continue
+        end
+        score = 0
+        each x from ws
+            if _names_method(ch.text, x)
+                score += 1
+            end
+        end
+        if score > best
+            best = score
+            res = [Text]()
+        end
+        if score == best and score > 0 and not (ch.name in res)
+            res.add(ch.name)
+        end
+    end
+    if named > 0 and best < 2
+        return [Text]()
+    end
+    res
+end
+
+// Does the text hold `.name` as a whole name (`.split(`, `.words` but not `.wordsmith`)?
+>> _names_method("`s.split(sep)` and `.trim`", "split")
+>> _names_method("`.trim`", "trim")
+>> not _names_method("`.trimmed` and split", "trim")
+rule _names_method(text Text, name Text) Bool
+    parts = text.split("." + name)
+    each i from 1..parts.len
+        rest = parts[i]
+        if rest == ""
+            return true
+        end
+        if not _word_char(rest[0..1])
+            return true
+        end
+    end
+    false
 end
 
 >> fm_for_topics("Sort the rows, then parse JSON", ["sorting", "json", "use"]) == ["sorting", "json"]

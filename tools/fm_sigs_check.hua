@@ -706,6 +706,82 @@ rule _completeness_check(chk Text, b_mods [Text], b_meths [Text], out io.Out) In
     0
 end
 
+// How many arguments a documented call takes: top-level commas between the outer parentheses.
+>> _arg_count("proc.run_args(program, [args], timeout_ms)") == 3
+>> _arg_count("jobs.fake()") == 0
+>> _arg_count("a.f({k: 1, j: 2}, b)") == 2
+rule _arg_count(call Text) Int
+    open = call.index_of("(").or(-1)
+    if open < 0 or call[open + 1..call.len - 1].trim == ""
+        return 0
+    end
+    n = 1
+    depth = 0
+    each c from call[open + 1..call.len - 1].chars
+        if c in ["[", "(", "{"]
+            depth += 1
+        else if c in ["]", ")", "}"]
+            depth -= 1
+        else if c == "," and depth == 0
+            n += 1
+        end
+    end
+    n
+end
+
+// A5: every argument count the checker accepts (`_builtin_sig`, `_fs_sig`) has its own line in `fm --builtins`.
+rule _arity_check(chk Text, listed {Text}, out io.Out) Int
+    missing = [Text]()
+    checked = 0
+    inside = ""
+    each line from chk.lines
+        t = line.trim
+        if line.starts_with("rule ")
+            inside = line.after("rule ").split("(")[0]
+        end
+        if not (inside in ["_builtin_sig", "_fs_sig"]) or not t.starts_with("\"") or not t.contains("=> return \"")
+            continue
+        end
+        key = t[1..t.len].split("\"")[0]
+        spec = t.after("=> return \"").split("\"")[0]
+        name = key
+        if name.starts_with("mod:")
+            name = name.after("mod:")
+        end
+        parts = name.split(".")
+        last = parts[parts.len - 1]
+        if inside == "_builtin_sig" and last != "" and last[0..1] >= "A" and last[0..1] <= "Z"
+            continue
+        end
+        if not key.starts_with("mod:")
+            name = last
+        end
+        each alt from spec.split("|")
+            n = 0
+            if alt != "-"
+                n = alt.split(",").len
+            end
+            // a method with no arguments may be a property (`x.abs`, not `math.abs(x)`), and a name the list does not hold at
+            // all is one too; the completeness check covers missing names
+            if not (name in listed) or (n == 0 and not key.starts_with("mod:"))
+                continue
+            end
+            checked += 1
+            if not (f"{name}/{n}" in listed)
+                missing.add(f"{key} with {n} argument(s)")
+            end
+        end
+    end
+    out.print(f"Arity check (checker signatures vs fm --builtins): {checked} form(s), {missing.len} missing")
+    each m from missing
+        out.print(f"  FAIL MISSING OVERLOAD: {m}")
+    end
+    if missing.len > 0 or checked == 0
+        return 1
+    end
+    0
+end
+
 rule _alias_check(cg Text, out io.Out) Int
     // Mechanically scan codegen.hua for two built-in names calling the same hua_* runtime function
     // in the same dispatch rule. Allowed list is empty unless explicitly justified.
@@ -853,9 +929,17 @@ rule _reverse_report(runner proc.Runner, files fs.Files, found [SigEntry], out i
     ]
     total_b = 0
     missing = [Text]()
+    listed = {Text}()
     each line from res.stdout.lines
         each bsig from _extract_line_sigs(line, 0, "builtins")
             total_b += 1
+            head = bsig.call.split("(")[0].trim.replace("<T>", "")
+            hp = head.split(".")
+            argc = _arg_count(bsig.call)
+            listed.add(head)
+            listed.add(f"{head}/{argc}")
+            listed.add(hp[hp.len - 1])
+            listed.add(f"{hp[hp.len - 1]}/{argc}")
             lp = bsig.call.index_of("(").or(-1)
             if lp > 0
                 bh = bsig.call[0..lp].trim
@@ -896,6 +980,9 @@ rule _reverse_report(runner proc.Runner, files fs.Files, found [SigEntry], out i
             comp_rc = 1
         Pass(chk_txt) =>
             comp_rc = _completeness_check(chk_txt, b_mods, b_meths, out)
+            if _arity_check(chk_txt, listed, out) != 0
+                comp_rc = 1
+            end
     end
     alias_rc = 0
     when files.read("compiler/src/codegen.hua")

@@ -290,10 +290,10 @@ end
 <!-- chunk: commands -->
 <!-- brief: - `hua help` (also `hua --help`, `hua fm --tools`) lists every command with its flags, one line each. -->
 - `hua help` / `hua --help` / `hua fm --tools`: this list. Exit codes: 0 ok, 1 failed or refused, 2 usage, unknown command, or unknown flag, 3 ambiguous, incomplete, untracked, or unknown topic (such as field `impact` or `fm --topic`).
-- `hua check <file> [--timings] [--strict]`: type-check the program and its `>>` examples; with warnings it says `checked, with N warnings` (still exit 0), and `--strict` makes any warning exit 1.
+- `hua check <file> [-v] [--timings] [--strict]`: type-check the program and its `>>` examples; with warnings it says `checked, with N warnings` (still exit 0), and `--strict` makes any warning exit 1.
 - `hua test <file|folder> [--recursive] [-v] [--timings] [--fuzz] [--allow-slow]`: run the `>>` examples (a folder: every .hua file in it; `--recursive` (`-r`) also its subfolders). `hua testlist <folder> [--recursive]`: the files `hua test <folder>` would run, one per line.
-- `hua run <file> [-v] [-- args]`: build and run (exits with the program's code). `hua build <file> [-o out]`: build a program.
-- `hua fm [file] [--brief] [--topic a,b] [--with-core] [--list] [--tools] [--builtins] [--for "words"]`: the manual (`file` selects Core plus chunks matched approximately by tokens in `file`; `--list` names the topics, `--builtins` dumps every built-in signature the checker knows, and `--for "split words trim"` returns chunks matching any of the space-separated words).
+- `hua run <file> [-v] [-- args]`: build and run (exits with the program's code). `hua build <file> [-v] [-o out] [-Gui]`: build a program.
+- `hua fm [file] [--brief] [--topic a,b] [--with-core] [--list] [--tools] [--builtins] [--for "words"]`: the manual (`file` selects Core plus chunks matched approximately by tokens in `file`; `--list` names the topics, `--builtins` dumps every built-in signature the checker knows, and `--for "split words trim"` returns the chunks the space-separated words name, by topic or by method name; when nothing matches it says so and exits 3).
 - `hua outline <file> [--project] [--with-tests] [--include-plugins]`: signatures with line numbers.
 - `hua context <file> <rule|CONST> [--type] [--no-core] [--entry app.hua] [--key k]` or `hua context --project <entry>`: a rule with its types, callees, callers, tests.
 - `hua slice <file> <rule>...`: only those rules with their `>>` lines. `hua impact <entry> <symbol>`: every definition and use as `file:line` (`NOT TRACKED` with exit 3 on record fields).
