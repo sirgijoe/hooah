@@ -20,7 +20,7 @@ end
 rule main(sys) fails Text
     hua_bin = "bin/hua"
     if sys.files.exists("bin/hua.exe")
-        hua_bin = "bin/hua.exe"
+        hua_bin = sys.files.realpath("bin/hua.exe").or("bin/hua.exe")   // Windows cannot start a relative path with forward slashes
     end
     if sys.args.len >= 2 and sys.args[1].trim != ""
         hua_bin = sys.args[1].trim

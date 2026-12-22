@@ -43,6 +43,7 @@ foreach ($d in ($listed | Group-Object | Where-Object { $_.Count -gt 1 })) { Wri
 if ($bad) { Write-Host "run_manifest: the manifest is inconsistent"; exit 1 }
 
 $fails = 0
+$savedPluginRoot = $env:HUA_PLUGIN_ROOT   # restored at the end: a leaked value made later suites and the repo check fail
 # Astra tests run under WSL (Ubuntu + python3). Where no WSL distro answers (GitHub's Windows runner), they are skipped with a visible line; the Linux CI job runs them.
 $wslOk = $false
 try { & wsl.exe --exec true 2>$null | Out-Null; $wslOk = ($LASTEXITCODE -eq 0) } catch { $wslOk = $false }
@@ -61,13 +62,13 @@ foreach ($e in $entries) {
     if ($e.Class -eq "support") { Write-Host "ok   support $($e.Path)"; continue }   # loaded by another fixture, not run by itself
     $f = $e.Path -replace "/", "\"
     $verb = if ($e.Class -eq "pass") { "test" } elseif ($e.Class -eq "rejectbuild") { "build" } else { "check" }
-    $extra = if ($e.Class -eq "rejectbuild") { " -OutExe `"$env:TEMP\manifest_rb.exe`"" } else { "" }
+    $extra = if ($e.Class -eq "rejectbuild") { " -OutExe `"$env:TEMP\manifest_rb_$PID.exe`"" } else { "" }
     $fdir = (Split-Path -Parent $f) -replace "\\", "/"   # each fixture sees only its own shipped\ folder (the nearest one above a fixture that lives inside it)
     $cut = $fdir.IndexOf("/shipped/")
     if ($cut -ge 0) { $fdir = $fdir.Substring(0, $cut) }
     $env:HUA_PLUGIN_ROOT = Join-Path (Join-Path (Get-Location).Path $fdir) "shipped"
     if (($f -replace "\\", "/") -like "compiler/tests/native_plugin/*.hua" -or ($f -replace "\\", "/") -like "compiler/tests/sqlite_plugin/*.hua" -or ($f -replace "\\", "/") -like "compiler/tests/rv_faults/native_*.hua" -or $fdir -like "plugins/*" -or $fdir -like "examples/*") { $env:HUA_PLUGIN_ROOT = Join-Path (Get-Location).Path "plugins" }   # Hooah's own plugins are tested against the real shipped set
-    $errFile = Join-Path $env:TEMP "manifest_err.txt"
+    $errFile = Join-Path $env:TEMP "manifest_err_$PID.txt"
     $out = & cmd /c "`"$Hua`" $verb `"$f`"$extra 2>&1"
     $rc = $LASTEXITCODE
     $stderrHasWant = $true
@@ -86,5 +87,6 @@ foreach ($e in $entries) {
     }
     if ($ok) { Write-Host "ok   $($e.Class) $($e.Path)" } else { Write-Host "FAIL $($e.Class) $($e.Path) (exit $rc)"; ($out | Out-String -Stream | Select-Object -First 8) | ForEach-Object { Write-Host "        | $_" }; $fails++ }
 }
+$env:HUA_PLUGIN_ROOT = $savedPluginRoot
 Write-Host "run_manifest: $($entries.Count) fixtures, $fails failed"
 exit ([int]($entries.Count -eq 0 -or $fails -gt 0))

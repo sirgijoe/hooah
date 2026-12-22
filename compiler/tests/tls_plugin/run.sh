@@ -73,12 +73,12 @@ o=$(run get no-such-host.invalid 443 "$FX/ca.pem"); case "$o" in *Resolve*|*Conn
 
 # 3 helper servers: a stalled peer, a close without close_notify, a close with it
 if [ -n "$PY" ]; then
-  nextport; p=$PORT; "$PY" -I "$HERE/tls_server.py" silent "$p" 30 & PIDS="$PIDS $!"; waitport "$p"
+  nextport; p=$PORT; "$PY" -I "$HERE/tls_server.py" silent "$p" 30 >"$T/py.$p.log" 2>&1 & PIDS="$PIDS $!"; waitport "$p" || bad "tls_server.py on port $p did not start: $(tail -3 "$T/py.$p.log")"
   s1=$(date +%s); o=$(run get 127.0.0.1 "$p" "$FX/ca.pem"); expect "a stalled peer" "Timeout" "$o"
   [ $(( $(date +%s) - s1 )) -lt 20 ] || bad "the stalled peer took too long to time out"
-  nextport; p=$PORT; "$PY" -I "$HERE/tls_server.py" trunc "$p" "$FX/ec.pem" "$FX/ec.key" 0 & PIDS="$PIDS $!"; waitport "$p"
+  nextport; p=$PORT; "$PY" -I "$HERE/tls_server.py" trunc "$p" "$FX/ec.pem" "$FX/ec.key" 0 >"$T/py.$p.log" 2>&1 & PIDS="$PIDS $!"; waitport "$p" || bad "tls_server.py on port $p did not start: $(tail -3 "$T/py.$p.log")"
   o=$(run get localhost "$p" "$FX/ca.pem"); expect "early close: the data" "read 31 bytes" "$o"; expect "early close is reported" "without close_notify" "$o"
-  nextport; p=$PORT; "$PY" -I "$HERE/tls_server.py" trunc "$p" "$FX/ec.pem" "$FX/ec.key" 1 & PIDS="$PIDS $!"; waitport "$p"
+  nextport; p=$PORT; "$PY" -I "$HERE/tls_server.py" trunc "$p" "$FX/ec.pem" "$FX/ec.key" 1 >"$T/py.$p.log" 2>&1 & PIDS="$PIDS $!"; waitport "$p" || bad "tls_server.py on port $p did not start: $(tail -3 "$T/py.$p.log")"
   o=$(run get localhost "$p" "$FX/ca.pem"); expect "clean close: the data" "read 31 bytes" "$o"; expect "clean close is clean" "end clean" "$o"
 else echo "note tls_plugin: python3 not installed; the stalled-peer, early-close and fuzz checks are skipped"; fi
 

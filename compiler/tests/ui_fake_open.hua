@@ -1,0 +1,13 @@
+// ui.fake never opens a real window: u.open answers false on every platform.
+use ui
+
+rule opens(w Int) Bool
+    u = ui.fake([])
+    u.open("fake", w, 100)
+end
+
+>> not opens(200)
+
+rule main(sys)
+    sys.print(Text(opens(200)))
+end

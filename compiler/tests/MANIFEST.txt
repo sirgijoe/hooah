@@ -1839,3 +1839,5 @@ reject	compiler/tests/cold2/set_contains_one_error.hua	1 error(s)
 reject	compiler/tests/cold2/http_response_hint.hua	a program cannot build a response; in a test, get one from a fake: `http.fake({"http://x": "body"})`
 reject	compiler/tests/cold2/http_response_one_error.hua	1 error(s)
 reject	compiler/tests/cold2/unknown_named_one_error.hua	1 error(s)
+pass	compiler/tests/ui_fake_open.hua	1 examples: 1 passed
+support	compiler/tests/junction_win/probe.hua

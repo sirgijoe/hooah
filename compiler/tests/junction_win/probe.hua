@@ -1,0 +1,12 @@
+// read_only(dir) must follow a junction to its real path and refuse one that leaves dir. Run by run.ps1, which makes the junction.
+rule main(sys)
+    ro = sys.files.read_only(sys.args[0])
+    when ro.read("in.txt")
+        Pass(v) => sys.print("in: " + v)
+        Fail(e) => sys.print(f"in: {e}")
+    end
+    when ro.read("link/s.txt")
+        Pass(v) => sys.print("escape: " + v)
+        Fail(e) => sys.print(f"escape: {e}")
+    end
+end

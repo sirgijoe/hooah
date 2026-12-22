@@ -7574,6 +7574,7 @@ static bool px_real_win_open(int slot, int id, HuaVal title, int64_t w, int64_t 
 void hua_ui_resizable(void) { g_ui_resizable = 1; }
 
 HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
+    if (g_px_fake) return hua_bool(false);          /* the fake window never opens a real one */
     if (g_ui_resizable) {
         /* Per-monitor DPI awareness (v2), looked up at run time so old Windows still starts. */
         typedef BOOL (WINAPI *SetDpiCtxFn)(HANDLE);
