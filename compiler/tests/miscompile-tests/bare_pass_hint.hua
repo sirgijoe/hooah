@@ -1,0 +1,3 @@
+rule f() Int
+    Pass(1)
+end

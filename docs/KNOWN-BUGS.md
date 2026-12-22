@@ -65,24 +65,9 @@ Output on Linux: `FAIL entry: got Nothing, expected 0`.
 
 **Fix:** `checker.hua` now rejects `run` unless it gets exactly one argument and `run_args` unless it gets exactly three arguments (program, `[args]`, timeout in ms; 0 = none), with the message "`run_args` takes 3 arguments ... found N". Tests: `miscompile-tests/run_args_two.hua`, `run_two_args.hua` (rejected).
 
-## 5. OPEN (rough edge): a constant product that overflows is found only at run time
+## 5. CLOSED: constant product overflow is caught at compile time
 
-`BIG_A * BIG_B` with `4000000000` for both is 1.6e19, which does not fit in a 64-bit `Int`. The checker accepts it and the program stops at run time with `fault[R801]: integer overflow`; moving the operands into variables faults the same way. The fault is correct; the gap is that nothing is said when the program is checked, even for two literal constants.
-
-```
-BIG_A = 4000000000
-BIG_B = 4000000000
-
-rule product_const() Int
-    BIG_A * BIG_B
-end
-
-rule main(sys)
-    sys.print(f"{product_const()}")
-end
-```
-
-**Workaround:** keep products inside the 64-bit range.
+`BIG_A * BIG_B` with `4000000000` for both (`1.6e19`) is now rejected during type checking (`does not fit in a 64-bit Int`). Covered by `compiler/tests/const_overflow/product_overflow.hua` (and `product_fits_ok.hua` for products that fit). Non-constant variables still fault `R801` at run time as intended.
 
 ## 6. FIXED 2026-12-08: `files.move` onto an existing name, and the fake disk disagreed
 

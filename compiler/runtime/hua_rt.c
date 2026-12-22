@@ -13194,6 +13194,11 @@ static HuaVal real_realpath(const char* p, HuaVal orig) {
         if (errno == EACCES) return fs_denied(orig);
         return fs_failed(orig, "cannot resolve the path");
     }
+    size_t plen = strlen(p);
+    if (plen > 1 && p[plen - 1] == '/' && !fs_dir_exists(rp)) {
+        free(rp);
+        return fs_notfound(orig);
+    }
     HuaVal res = hua_pass(hua_text(rp));
     free(rp);
     return res;

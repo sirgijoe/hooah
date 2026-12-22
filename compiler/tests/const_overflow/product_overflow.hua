@@ -1,0 +1,6 @@
+BIG_A = 4000000000
+BIG_B = 4000000000
+
+rule product_const() Int
+    BIG_A * BIG_B
+end

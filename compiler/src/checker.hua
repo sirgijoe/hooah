@@ -2510,16 +2510,81 @@ end
 
 // The hint added when a json.Value is given to a typed slot (a rule argument, a field, a returned value).
 // An Int where a Float is wanted (a call argument or a returned value) is not widened there; say what to write.
+rule _op_label(prog ast.ProgramAst, id Int) Text
+    lb = _expr_label(prog, id)
+    if lb != ""
+        return lb
+    end
+    if id >= 0 and id < prog.exprs.len
+        when prog.exprs[id].kind
+            ast.EInt(v) => return v
+            _ => _ = 0
+        end
+    end
+    ""
+end
+
 rule _float_hint(prog ast.ProgramAst, aid Int, got Text, want Text) Text
     if got == "Float" and want == "Int"
         if aid >= 0 and aid < prog.exprs.len
             when prog.exprs[aid].kind
-                ast.EBinary(op, _, _) =>
+                ast.EBinary(op, lhs, rhs) =>
                     if op == "/"
+                        ll = _op_label(prog, lhs)
+                        rl = _op_label(prog, rhs)
+                        if ll != "" and rl != ""
+                            return f"; `/` always returns Float: use `div` for integer division (write `{ll} div {rl}`)"
+                        end
                         return "; `/` always returns Float: use `div` for integer division"
                     end
                 _ => _ = 0
             end
+        end
+        return ""
+    end
+    if got == "Pass" and not want.contains("!")
+        if aid >= 0 and aid < prog.exprs.len
+            when prog.exprs[aid].kind
+                ast.ECall(_, cargs, _) =>
+                    if cargs.len == 1
+                        il = _op_label(prog, cargs[0])
+                        if il != ""
+                            return f"; `Pass(..)` is only for rules declared with `fails`: remove `Pass(..)` and write `{il}`"
+                        end
+                    end
+                _ => _ = 0
+            end
+        end
+        return "; `Pass(..)` is only for rules declared with `fails`: remove `Pass(..)` and return the value directly"
+    end
+    if _is_opt(got) and _type_compat(_opt_inner(got), want)
+        lb_opt = _val_label(prog, aid)
+        if aid >= 0 and aid < prog.exprs.len
+            when prog.exprs[aid].kind
+                ast.ECall(oc, oargs, _) =>
+                    if oargs.len == 1 and oc >= 0 and oc < prog.exprs.len
+                        when prog.exprs[oc].kind
+                            ast.EIdent(onm) =>
+                                al = _op_label(prog, oargs[0])
+                                if al != ""
+                                    lb_opt = f"{onm}({al})"
+                                end
+                            _ => _ = 0
+                        end
+                    end
+                _ => _ = 0
+            end
+        end
+        d_opt = _plain_default(want)
+        if lb_opt != "this value" and d_opt != ""
+            return f"; `{lb_opt}` is `{got}` (can be Absent): unwrap it with `{lb_opt}.or({d_opt})` or `when {lb_opt}`"
+        end
+        return ""
+    end
+    if _shape_kind(got) == "result" and not want.contains("!")
+        lb_res = _val_label(prog, aid)
+        if lb_res != "this value"
+            return f"; `{lb_res}` can fail (`{_ty_show(got)}`): unwrap it with `{lb_res}?` in a rule that `fails`, `{lb_res}.or(default)`, or `when {lb_res}`"
         end
         return ""
     end
@@ -3209,7 +3274,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         if json_lit
                             mixed = true
                         else
-                            prog.errors.add(f"line {prog.exprs[it2].line}: list items must all have the same type, found {first_k} and {t2}")
+                            prog.errors.add(f"line {prog.exprs[it2].line}: list items must all have the same type, found {first_k} and {t2}; convert one or wrap both in a `data` record (e.g. `data Item` with `{first_k}` and `{t2}` fields)")
                         end
                         break
                     end

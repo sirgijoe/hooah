@@ -1813,3 +1813,8 @@ probe	compiler/tests/stack_limit_win/stack_test.hua
 probe	compiler/tests/diag_flags_win/fail_prog.hua
 probe	compiler/tests/diag_flags_win/ok_prog.hua
 probe	compiler/tests/fs_error_conformance.hua
+reject	compiler/tests/const_overflow/product_overflow.hua	does not fit in a 64-bit Int
+reject	compiler/tests/miscompile-tests/div_hint_operands.hua	write `a div b`
+reject	compiler/tests/miscompile-tests/bare_pass_hint.hua	remove `Pass(..)` and write `1`
+reject	compiler/tests/miscompile-tests/float_opt_hint.hua	unwrap it with `Float(s).or(0.0)`
+reject	compiler/tests/miscompile-tests/mixed_list_hint.hua	wrap both in a `data` record

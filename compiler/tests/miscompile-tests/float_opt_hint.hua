@@ -1,0 +1,3 @@
+rule f(s Text) Float
+    Float(s)
+end
