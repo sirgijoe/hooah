@@ -5,7 +5,7 @@ Single consolidated list of remaining open items from `docs/KNOWN-BUGS.md`, `doc
 ## 1. Optimization & Language-Design Open Items
 - **General liveness-based `move` in `codegen.hua`**: `x = rule(.., x, ..)` moves `x` (`hua_move`/`hua_adopt`), and `parser.hua` flushes per top-level rule (`3,491 -> 1,015 ms` on `main.hua`). General `r = f(x); x = r.x` in user code still copies `x` because `r` keeps a reference alive.
   - **Proposed outcome:** Accept as a design limit for 3.0 (documented in `README.md` limits); revisit general liveness-based moves only if real workloads bottleneck on it.
-- **Call-heavy loops & call-order hoisting** (`docs/KNOWN-BUGS.md`, Limits): 20M small rule calls (~5 s vs CPython ~4 s), ~6% call-order hoisting overhead, and copying a list when passed and popped in one expression.
+- **Call-order hoisting** (`docs/KNOWN-BUGS.md`, Limits): ~6% overhead in ordinary loops (not re-measured since 2026-12-12), and a list is copied when passed and popped in one expression.
   - **Proposed outcome:** Accept as a design limit for 3.0 (documented in `README.md` limits and `KNOWN-BUGS.md`).
 - **Closed: `.or(default)` is lazy** on an Option and on a Result (`compiler/tests/lazy_or`): the default is evaluated only when the value is `Absent` or failed.
 

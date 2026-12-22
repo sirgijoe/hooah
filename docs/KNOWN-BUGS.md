@@ -10,7 +10,7 @@ The order in which one expression evaluates its calls is not defined by the lang
 
 ## Limits (by choice or not yet built, not bugs)
 - **Copies:** `r = f(x); x = r.x` copies `x`, because `r` still holds it (`x = f(x)` moves it). Avoiding the copy needs full liveness analysis.
-- **Call-heavy loops:** 20M small rule calls take about 5 s (CPython about 4 s). Hoisting for call order adds about 6% in ordinary loops and copies a list that is passed and popped in one expression.
+- **Call order:** hoisting for it adds about 6% in ordinary loops (measured 2026-12-12, not since) and copies a list that is passed and popped in one expression.
 - **Checker reach:** checks use inferred types; where a type is unknown, the check is skipped.
 - `run(cmd)` uses a shell (`run_args` does not). `f"{xs.first}"` prints `Hold(1)`. A slice out of range faults `R803` rather than clamping.
 - Windows `hua.ps1` and CI use a 16 MiB stack; `rebuild.ps1` uses 256 MiB.

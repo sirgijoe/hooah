@@ -151,13 +151,15 @@ Generated C built with gcc `-O2` and typed code generation (the default), compar
 
 | Workload | CPython 3.14.4 | Hooah | Speedup |
 |---|---|---|---|
-| 20M `Int` rule calls | 1,078 ms | 21 ms | 50.9x |
-| 20M `Float` and `Bool` calls | 1,788 ms | 76 ms | 23.4x |
-| 70M loop iterations with integer math | 3,410 ms | 175 ms | 19.5x |
-| 25M fallible calls (`fails`, `?`, `.or`) | 2,844 ms | 199 ms | 14.3x |
-| `fib(35)`, naive recursion | 485 ms | 60 ms | 8.0x |
+| 20M `Int` rule calls | 1,078 ms | 21 ms | 51.3x |
+| 20M `Float` and `Bool` calls | 1,788 ms | 90 ms | 19.9x |
+| 70M loop iterations with integer math | 3,410 ms | 171 ms | 19.9x |
+| 25M fallible calls (`fails`, `?`, `.or`) | 2,844 ms | 210 ms | 13.5x |
+| `fib(35)`, naive recursion | 485 ms | 60 ms | 8.1x |
 | 20,000 text replace, split, join | 22 ms | 12 ms | 1.8x |
-| 20M list reads | 400 ms | 303 ms | 1.3x |
+| 20M list reads | 400 ms | 86 ms | 4.7x |
+
+The Hooah times for the call, loop, fallible-call, `fib` and list rows were re-measured on 2026-12-22 (best of 3); the text row and the CPython column are from the earlier run.
 
 These measure the speed of the native programs Hooah produces, not how cheap Hooah is for an AI to write. Token cost against Python is measured separately, and the three-way comparison (plain Python, Python with an equal slicing tool, Hooah) has not been published yet. Every run, with compiler hashes, is in [`docs/BENCHMARK-LEDGER.md`](./docs/BENCHMARK-LEDGER.md).
 
@@ -193,7 +195,7 @@ Every limit here is either a choice (it keeps programs easy to check and hard to
 - **No debugger, profiler or language server in the shipped `hua` command.** Editors have syntax highlighting, and agents use `outline`, `context`, `impact` and `patch`.
 - **Looping backwards over long text with invalid UTF-8 in it is slow.** Backward steps are exact only for valid text.
 - **Windows builds need a second bootstrap pass after a code generator change.**
-- **Value copies in general assignments (`r = f(x)`) and ~6% call-order hoisting overhead.** Only direct `x = f(.., x, ..)` moves `x`; call-heavy loops run around ~5 s per 20M small calls.
+- **Value copies in general assignments (`r = f(x)`) and ~6% call-order hoisting overhead.** Only direct `x = f(.., x, ..)` moves `x`. Calls are not the cost: 20M small calls take under 0.5 s with Int, record, Text or list arguments.
 - **UI platform limits.** Linux and macOS have no `drop:` events yet, Linux `u.screens()` returns a single `_NET_WORKAREA` screen, and under `ui.fake` `u.open` answers `false` (it opens no window).
 - **Windows `net.connect` local refusal latency.** Winsock takes ~2 s to report `net.Unreachable` on a refused local TCP connection.
 

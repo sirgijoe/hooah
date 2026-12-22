@@ -719,3 +719,9 @@ Test: `compiler/tests/limits21/run.sh` (`D3`: incomplete project whose target ex
 - **Method:** each of the review's 37 files (35 in `review-scratch\mistakes`, plus `fake503` and `escapes` probes) run on a copy with both `c837fad` and the current compiler. `32` give the same output, so the reviewer's rating stands. The `5` that changed are the 5 rated WRONG OR MISLEADING (`option`, `access`, `loop`, `set`, `fake503`); each suggested fix was applied to the file and passes `hua test`.
 - **Result (self-rated for the 5, not an independent review):** FIX NAMED `24 -> 29`, PARTLY `6`, NO HELP `1`, WRONG OR MISLEADING `5 -> 0`, ACCEPTED SILENTLY `1`.
 - `forever.hua` (NO HELP) prints nothing until the `30` s limit, then names the example; unchanged from `c837fad`.
+
+## Call-heavy loops: the "about 5 s" limit (Dec 22 2026; compiler at `18240c2`)
+- **Source of the figure:** written before typed code generation, when every value was a tagged, reference-counted `HuaVal` (`docs/CANT-DO.md` at `c0c6fef`). It stayed in `KNOWN-BUGS.md` after typed code generation became the default.
+- **Now (WSL, gcc, three runs, ms):** `compiler/tests/perf` typed: `calls` 21/21/22, `flt` 91/90/90, `loops` 173/172/171, `fails` 210/212/215, `fib` 60/60/64, `lists` 87/89/88. Boxed (`HUA_TYPED=0`): `calls` 820/815/813, `flt` 2215/2208/2267, `loops` 1435/1440/1470, `fails` 2420/2407/2422, `fib` 669/669/668, `lists` 593/657/599.
+- **20M calls with non-scalar arguments, typed:** record 427/418/417, Text 270/277/272, list 166/161/158. No program tried takes near 5 s, so nothing was changed in the compiler. No profiler is installed under WSL; the typed/boxed difference is the breakdown.
+- **README table:** `flt` (76 -> 90) and `fails` (199 -> 210) are slower than the figures it had. A `c837fad` compiler built the same day gives 92/91/91 and 207/209/215, so this is not from the round-two changes; cause not traced further. CPython was not re-run.
