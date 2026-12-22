@@ -12,6 +12,8 @@ data McpCache
     entries {Text: ToolRes}
     hits Int
     misses Int
+    core_sent Bool // this session already has the FM core from a context reply
+    core_pending Bool // the call being run will include it
 end
 
 data HandleRes
@@ -37,8 +39,33 @@ data CallPlan
 end
 
 rule new_cache() McpCache
-    McpCache({Text: ToolRes}(), 0, 0)
+    McpCache({Text: ToolRes}(), 0, 0, false, false)
 end
+
+// The arguments `hua_context` runs with: after the first reply of a session that carried the FM core,
+// later ones leave it out unless the call says `core: true`. Project mode never carries it.
+data CoreArgs
+    args {Text: json.Value}
+    includes Bool
+end
+
+rule _core_args(tname Text, args {Text: json.Value}, sent Bool) CoreArgs
+    if tname != "hua_context" or _bool_arg(args, "project", false) or _bool_arg(args, "no_core", false)
+        return CoreArgs(args, false)
+    end
+    if sent and not _bool_arg(args, "core", false)
+        next = args
+        next["no_core"] = json.Bool(true)
+        return CoreArgs(next, false)
+    end
+    CoreArgs(args, true)
+end
+
+>> _core_args("hua_context", {Text: json.Value}(), false).includes
+>> not _core_args("hua_context", {Text: json.Value}(), true).includes
+>> _core_args("hua_context", {"core": json.Bool(true)}, true).includes
+>> not _core_args("hua_outline", {Text: json.Value}(), false).includes
+>> _bool_arg(_core_args("hua_context", {Text: json.Value}(), true).args, "no_core", false)
 
 data McpCfg
     work_root Text
@@ -283,6 +310,7 @@ rule _tools_list() [json.Value]
         "project": _prop_bool("Whole project in one call: raw source under 4 KB, else outline", false),
         "is_type": _prop_bool("Set true if `name` is a data/choice type", false),
         "no_core": _prop_bool("Omit FM Core", false),
+        "core": _prop_bool("Send FM Core again; by default only the first context reply of a session has it", false),
         "entry": _prop_str("Optional entry .hua file to resolve cross-module callers")
     }, ["file"])))
     out.add(_tool_def("hua_impact", "List every definition and cross-module reference site of a rule, data, choice, variant, or const.", _schema({
@@ -1056,6 +1084,10 @@ end
 
 rule cache_store(cache McpCache, ckey_opt Text?, tres ToolRes) McpCache
     next_cache = cache
+    if next_cache.core_pending and not tres.is_err
+        next_cache.core_sent = true
+    end
+    next_cache.core_pending = false
     when ckey_opt
         Hold(ckey) =>
             next_cache.misses += 1
@@ -1086,6 +1118,7 @@ rule plan_line(files fs.Files, cfg McpCfg, cache McpCache, raw Text) CallPlan
             id_val = req.get("id").or(json.Null)
             method = _str_arg(req, "method")
             if method == "initialize"
+                next_cache.core_sent = false
                 params = {Text: json.Value}()
                 when req.get("params")
                     Hold(pv) => params = pv.as_map.or({Text: json.Value}())
@@ -1114,12 +1147,18 @@ rule plan_line(files fs.Files, cfg McpCfg, cache McpCache, raw Text) CallPlan
                     Hold(av) => targs = av.as_map.or({Text: json.Value}())
                     Absent => _ = 0
                 end
+                core = _core_args(tname, targs, next_cache.core_sent)
+                targs = core.args
+                next_cache.core_pending = core.includes
                 ckey_opt = _cache_key(files, cfg, tname, targs)
                 when ckey_opt
                     Hold(ckey) =>
                         when next_cache.entries.get(ckey)
                             Hold(cached) =>
                                 next_cache.hits += 1
+                                if core.includes and not cached.is_err
+                                    next_cache.core_sent = true
+                                end
                                 return CallPlan(Hold(format_tool_reply(id_val, cached)), false, id_val, tname, targs, ckey_opt, next_cache)
                             Absent =>
                                 return CallPlan(Absent, true, id_val, tname, targs, ckey_opt, next_cache)

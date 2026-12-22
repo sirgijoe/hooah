@@ -148,7 +148,12 @@ end
     }
     $c1 = Send-Mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hua_context","arguments":{"file":"app.hua","name":"cmp1"}}}'
     $c2 = Send-Mcp '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hua_context","arguments":{"file":"app.hua","name":"cmp1"}}}'
-    if ($c1.result.content[0].text -ne $c2.result.content[0].text -or $c1.result.content[0].text -notmatch "x > 1") { Fail-Suite "cache warm mismatch" }
+    # The FM core comes with the first context reply of a session only; `core: true` asks for it again.
+    $t1 = $c1.result.content[0].text; $t2 = $c2.result.content[0].text
+    if ($t1 -notmatch "x > 1" -or $t2 -notmatch "x > 1") { Fail-Suite "cache warm mismatch" }
+    if (-not $t1.Contains("## FM Core") -or $t2.Contains("## FM Core")) { Fail-Suite "the FM core must come with the first context reply only" }
+    $c2b = Send-Mcp '{"jsonrpc":"2.0","id":40,"method":"tools/call","params":{"name":"hua_context","arguments":{"file":"app.hua","name":"cmp1","core":true}}}'
+    if ($c2b.result.content[0].text -ne $t1) { Fail-Suite "core: true must include the FM core again" }
     # Same-size external edit (> -> <)
     [System.IO.File]::WriteAllText($cApp, "rule cmp1(x Int) Bool`n    x < 1`nend`n`n>> cmp1(2)`nrule main(sys)`n    sys.print(Text(cmp1(2)))`nend`n", (New-Object System.Text.UTF8Encoding($false)))
     $c3 = Send-Mcp '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"hua_context","arguments":{"file":"app.hua","name":"cmp1"}}}'

@@ -162,8 +162,28 @@ rule _check_cache(files fs.Files, runner proc.Runner, hua Text, cdir Text) Nothi
     c2 = _send_recv(runner, pid, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_context\",\"arguments\":{\"file\":\"app.hua\",\"name\":\"cmp1\"}}}")?
     t1 = _res_text(c1)
     t2 = _res_text(c2)
-    if t1 != t2 or not t1.contains("x > 1")
+    // The FM core comes with the first context call of a session only; `core: true` asks for it again.
+    if not t1.contains("x > 1") or not t2.contains("x > 1")
         return Fail("cache warm mismatch")
+    end
+    if not t1.contains("## FM Core")
+        return Fail("first context call of a session must include the FM core")
+    end
+    if t2.contains("## FM Core") or t2.len >= t1.len
+        return Fail("a later context call must omit the FM core")
+    end
+    c2b = _send_recv(runner, pid, "{\"jsonrpc\":\"2.0\",\"id\":40,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_context\",\"arguments\":{\"file\":\"app.hua\",\"name\":\"cmp1\",\"core\":true}}}")?
+    if _res_text(c2b) != t1
+        return Fail("core: true must include the FM core again")
+    end
+    c2c = _send_recv(runner, pid, "{\"jsonrpc\":\"2.0\",\"id\":41,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_context\",\"arguments\":{\"file\":\"app.hua\",\"name\":\"cmp1\"}}}")?
+    if _res_text(c2c) != t2
+        return Fail("a repeated context call must stay without the FM core")
+    end
+    c2i = _send_recv(runner, pid, "{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}")?
+    c2d = _send_recv(runner, pid, "{\"jsonrpc\":\"2.0\",\"id\":43,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_context\",\"arguments\":{\"file\":\"app.hua\",\"name\":\"cmp1\"}}}")?
+    if _res_err(c2i, false) or _res_text(c2d) != t1
+        return Fail("a new session (initialize) must include the FM core again")
     end
     // Same-size external edit (> -> <)
     files.write(app, "rule cmp1(x Int) Bool\n    x < 1\nend\n\n>> cmp1(2)\nrule main(sys)\n    sys.print(Text(cmp1(2)))\nend\n").or_err("write app")?
