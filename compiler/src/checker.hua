@@ -1466,6 +1466,18 @@ end
 
 // A variant constructor takes exactly its declared values, of the declared types.
 // `f(a, b)`: the positional form of a call to rule `f`, for the named-argument error (group 20)
+// Has this line already said the call is unknown? Then "write it positionally" would be advice about nothing (A6).
+>> _unknown_callee(["line 3: unknown call `f`"], 3)
+>> not _unknown_callee(["line 3: unknown call `f`"], 4)
+rule _unknown_callee(errors [Text], ln Int) Bool
+    each e from errors
+        if e.starts_with(f"line {ln}: ") and (e.contains("unknown call") or e.contains("has no function") or e.contains("has no rule"))
+            return true
+        end
+    end
+    false
+end
+
 rule _named_sig(name Text, params [ast.ParamDecl]) Text
     ns = [Text]()
     each pd from params
@@ -2424,6 +2436,30 @@ rule _val_label(prog ast.ProgramAst, id Int) Text
     "this value"
 end
 
+// How to take a value out of what `a` or `b` wraps. An Option is never told to use a bare `?`.
+>> _take_out("Int?", "Int").contains(".ok_or(err)?")
+>> not _take_out("Int?", "Int").contains("(`?`")
+>> _take_out("Int!Text", "Int").starts_with("(`?` in a rule that fails")
+rule _take_out(a Text, b Text) Text
+    opt = _shape_kind(a) == "option" or _shape_kind(b) == "option"
+    res = _shape_kind(a) == "result" or _shape_kind(b) == "result"
+    if opt and not res
+        return "(`.or(default)`, `.ok_or(err)?` in a rule that fails, or `when` with `Hold(v) =>` and `Absent =>` arms)"
+    end
+    if res and not opt
+        return "(`?` in a rule that fails, `.or(default)`, or `when` with `Pass(v) =>` and `Fail(e) =>` arms)"
+    end
+    "(`.or(default)` or a `when`)"
+end
+
+// `.err` does not exist: lead with `when`, the one way to read an error.
+rule _no_err_msg(what Text, lbl Text, kind Text) Text
+    if kind == "result"
+        return f"there is no {what}; read the error with `when {lbl}` and `Pass(v) =>` / `Fail(e) =>` arms (`e` is the error)"
+    end
+    f"there is no {what}; an Option has no error: use `when {lbl}` with `Hold(v) =>` / `Absent =>` arms, or `{lbl}.ok_or(err)?` in a rule that fails"
+end
+
 // The message for an operation on an Option or a Result that only its payload has (group 13): the actual type, what the
 // operation needs, and the fix. `what` names the operation (`` `.add` ``, `` `each` ``), `need` what it needs.
 rule _wrap_msg(prog ast.ProgramAst, id Int, what Text, need Text, t Text) Text
@@ -2431,6 +2467,9 @@ rule _wrap_msg(prog ast.ProgramAst, id Int, what Text, need Text, t Text) Text
     shown = f"`{lbl}`"
     if lbl == "this value"
         shown = lbl
+    end
+    if what in ["`.err`", "`.error`"]
+        return _no_err_msg(what, lbl, _shape_kind(t))
     end
     if _shape_kind(t) == "result"
         return f"{what} needs {need}, found `{_ty_show(t)}` ({shown} can fail); unwrap it first: `v = {lbl}?` in a rule that `fails`, `{lbl}.or(d)`, or `when` with `Pass(v) =>` and `Fail(e) =>` arms"
@@ -3603,7 +3642,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     end
                     ty = "Text"
                 else if _num_wrapped(lt) or _num_wrapped(rt)
-                    prog.errors.add(f"line {ln}: `{op}` needs Int or Float, found {lt} and {rt}; take the value out first (`call()?` in a rule that fails, `.or(default)`, or a `when`)")
+                    prog.errors.add(f"line {ln}: `{op}` needs Int or Float, found {lt} and {rt}; take the value out first {_take_out(lt, rt)}")
                     ty = "?"
                 else if _plain_nonnum(lt) or _plain_nonnum(rt)
                     hint = ""
@@ -4586,7 +4625,11 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "?"
                     else if bt.starts_with("StdMod:") and _std_mod_fns(bt.after("StdMod:")).len > 0 and not (mname in _std_mod_fns(bt.after("StdMod:")))
                         smod = bt.after("StdMod:")
-                        prog.errors.add(f"line {ln}: `{smod}` has no function `{mname}`; see FM.md for the list")
+                        if smod == "http" and mname == "Response"
+                            prog.errors.add(f"line {ln}: `http` has no function `Response`: " + "a program cannot build a response; in a test, get one from a fake: `http.fake({\"http://x\": \"body\"})` and `client.get(\"http://x\")`")
+                        else
+                            prog.errors.add(f"line {ln}: `{smod}` has no function `{mname}`; see FM.md for the list")
+                        end
                     else if bt == "StdMod:regex"
                         if mname == "matches"
                             ty = "Bool!regex.Error"
@@ -4723,8 +4766,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             ty = "Nothing"
                         else if mname == "sorted"
                             ty = f"[{_elem_type(bt)}]"
-                        else
+                        else if mname in ["union", "intersect", "minus"]
                             ty = bt
+                        else
+                            ty = "?"
                         end
                     else if bt == "StdMod:fs" and mname in ["NotFound", "Denied", "BadPath", "Failed"]
                         ty = "fs.Error"
@@ -4962,7 +5007,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         named_at = nai
                     end
                 end
-                if named_at >= 0
+                if named_at >= 0 and not _unknown_callee(prog.errors, ln)
                     named_lbl = ""
                     when cnode.kind
                         ast.EIdent(nl_n) => named_lbl = nl_n
@@ -5774,7 +5819,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                     _ => _ = 0
                 end
                 if op != "=" and _num_wrapped(vty)
-                    prog.errors.add(f"line {st.line}: `{op}` needs a plain value, found {vty}; take the value out first (`call()?` in a rule that fails, `.or(default)`, or a `when`)")
+                    prog.errors.add(f"line {st.line}: `{op}` needs a plain value, found {vty}; take the value out first {_take_out(vty, "")}")
                 end
                 root_nm = _root_ident(prog, target)
                 if root_nm != "" and root_nm in env.consts

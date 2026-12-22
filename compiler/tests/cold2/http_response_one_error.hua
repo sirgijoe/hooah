@@ -1,0 +1,4 @@
+use http
+rule f() http.Client
+    http.fake({"http://x": http.Response(status: 503)})
+end

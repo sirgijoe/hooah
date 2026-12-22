@@ -1,0 +1,5 @@
+rule f(x Int?) Int
+    n = 0
+    n += x
+    n
+end

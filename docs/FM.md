@@ -118,12 +118,12 @@ end
 ## FM Errors & Options
 <!-- chunk: result -->
 <!-- brief: - `T fails E`: `Pass(x)` / `Fail(e)` / `?` to propagate; `.or(default)`, `.ok_or(e)` (`T?` -> `T fails E`), `.or_err(msg)`, `.is_pass`/`.is_fail`/`.is_hold`/`.is_absent`. -->
-- Result `T fails E`: wrap with `Pass(x)` or `Fail(e)`. Propagate early with `?` (`v = fallible()?` or `fallible().or_err("msg")?`); `?` is only valid in a rule that `fails` or returns an Option, and `?` on an Option inside a `fails E` rule needs `.ok_or(e)?`. `.or_err(msg)` is for a Result only; on an Option it is an error (use `.ok_or(e)?`); an unknown function on a std module (`hash.nope(..)`) is an error.
+- Result `T fails E`: wrap with `Pass(x)` or `Fail(e)`. Propagate early with `?` (`v = fallible()?` or `fallible().or_err("msg")?`); `?` is only valid in a rule that `fails` or returns an Option, and `?` on an Option inside a `fails E` rule needs `.ok_or(e)?`. `x.or_err(err)` -> `T fails E` is for a Result only; on an Option it is an error (use `.ok_or(e)?`); an unknown function on a std module (`hash.nope(..)`) is an error.
 - `.or(default)` on a Result: the default must be a value of its `T` (`count(s).or("zero")` for `Int fails Text` is an error). `in` needs a list, map, set or Text on the right and an item of that type on the left (a `json.Value` never fits).
 - Predicates: `.is_pass`, `.is_fail`, `.is_hold`, `.is_absent`.
 - To read the error text of a failed call, use `when r` with `Pass(v) =>` and `Fail(e) =>` arms; there is no `.err` accessor.
 - An Option or a Result has only `.or(d)`, `.ok_or(e)` (Option only), `.or_err(e)` (Result only) and `.is_pass`/`.is_fail`/`.is_hold`/`.is_absent`; take the value out (`?`, `.or(d)`, `when`) before `.len`, `.add`, `each`, `[i]`, `[a..b]` or `in` (`m.get(k).len` is an error).
-- Option `T?`: `Hold(x)` or `Absent`; unwrap with `x.or(default)` -> `T`, `x.ok_or(err)` -> `T fails E`, `x.or_err(err)` -> `T fails E` (Result only), or `when v` with `Hold(x) =>` and `Absent =>` arms (aliases: `fm --topic fails`, `errors`, `optional`, `option`).
+- Option `T?`: `Hold(x)` or `Absent`; unwrap with `x.or(default)` -> `T`, `x.ok_or(err)` -> `T fails E`, or `when v` with `Hold(x) =>` and `Absent =>` arms (aliases: `fm --topic fails`, `errors`, `optional`, `option`).
 - A call that can fail may not be dropped as a bare statement; use `v = call()?`, a `when`, or `_ = call()` to ignore it on purpose. `.ok_or(e)?` / `.or_err(e)?` need `e` to match the rule's `fails` type.
 - `a.or(d)` evaluates `d` only when `a` is Absent/failed (`d` may be `?`)
 - a variable that holds `T` cannot be assigned a `T fails E` result (take the value out first: `x = call()?` or `x = call().or(d)`)

@@ -672,6 +672,9 @@ rule lex(src Text) LexResult
         tk0 = tokens[ti]
         if tk0.kind == "IDENT" and tk0.val == "for" and ti + 2 < tokens.len and tokens[ti + 1].kind == "IDENT" and tokens[ti + 2].val == "in"
             errors.add(f"line {tk0.line}:{tk0.col}: there is no `for` loop; write `each {tokens[ti + 1].val} from <list>` ... `end`")
+            // Read on as the `each` loop it meant to be, so its `end` is not reported as an extra one (B1).
+            tokens[ti] = Token("KW", "each", tk0.line, tk0.col)
+            tokens[ti + 2] = Token("KW", "from", tokens[ti + 2].line, tokens[ti + 2].col)
         end
         if (tk0.kind == "INT" or tk0.kind == "FLOAT") and ti + 1 < tokens.len and tokens[ti + 1].kind == "IDENT" and tokens[ti + 1].line == tk0.line and tokens[ti + 1].val.starts_with("e") and tokens[ti + 1].col == tk0.col + tk0.val.len
             errors.add(f"line {tk0.line}:{tk0.col}: Hooah has no exponent numbers like `{tk0.val}{tokens[ti + 1].val}`; write the full number, such as `1000.0`")

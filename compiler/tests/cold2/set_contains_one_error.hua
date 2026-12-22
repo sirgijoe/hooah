@@ -1,0 +1,3 @@
+rule f(s {Text}) Bool
+    s.contains("a")
+end

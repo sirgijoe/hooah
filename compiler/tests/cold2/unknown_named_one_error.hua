@@ -1,0 +1,4 @@
+use math
+rule f() Float
+    math.nope(a: 1.0)
+end

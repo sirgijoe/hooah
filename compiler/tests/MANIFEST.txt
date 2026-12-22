@@ -1829,3 +1829,11 @@ probe	compiler/tests/diag_flags_win/swap_warn.hua
 reject	compiler/tests/const_overflow/three_factors_overflow.hua	does not fit in a 64-bit Int
 reject	compiler/tests/const_overflow/sum_overflow.hua	does not fit in a 64-bit Int
 reject	compiler/tests/named_args/reject_mixed_args.hua	cannot mix positional and named arguments
+reject	compiler/tests/cold2/option_hint.hua	(`.or(default)`, `.ok_or(err)?` in a rule that fails, or `when` with `Hold(v) =>` and `Absent =>` arms)
+reject	compiler/tests/cold2/option_hint_assign.hua	(`.or(default)`, `.ok_or(err)?` in a rule that fails, or `when` with `Hold(v) =>` and `Absent =>` arms)
+reject	compiler/tests/cold2/err_hint.hua	there is no `.err`; read the error with `when files.read(..)` and `Pass(v) =>` / `Fail(e) =>` arms
+reject	compiler/tests/cold2/for_loop_one_error.hua	1 error(s)
+reject	compiler/tests/cold2/set_contains_one_error.hua	1 error(s)
+reject	compiler/tests/cold2/http_response_hint.hua	a program cannot build a response; in a test, get one from a fake: `http.fake({"http://x": "body"})` and `client.get("http://x")`
+reject	compiler/tests/cold2/http_response_one_error.hua	1 error(s)
+reject	compiler/tests/cold2/unknown_named_one_error.hua	1 error(s)

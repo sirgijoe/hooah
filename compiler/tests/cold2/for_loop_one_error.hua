@@ -1,0 +1,7 @@
+rule f(xs [Int]) Int
+    n = 0
+    for x in xs
+        n += x
+    end
+    n
+end
