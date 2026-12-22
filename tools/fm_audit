@@ -78,5 +78,10 @@ if [ "${FM_AUDIT_FILES:-}" != "none" ] && [ "$total" -eq 0 ]; then
   echo "FAIL fm_audit: found 0 examples to compile"
   bad=$((bad + 1))
 fi
+if [ "${FM_AUDIT_FILES:-}" != "none" ] && [ -f "$ROOT/tools/fm_sigs_check.hua" ]; then
+  if ! "$ROOT/hua.sh" run "$ROOT/tools/fm_sigs_check.hua"; then
+    bad=$((bad + 1))
+  fi
+fi
 echo "fm_audit: $total example(s), $bad failed"
 [ "$bad" -eq 0 ]

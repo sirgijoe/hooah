@@ -1,0 +1,727 @@
+// fm_sigs_check: extract documented `call(...)` -> `Ret` signatures from docs/FM.md
+// and type-check each against `hua check`.
+// Run: sh ./hua.sh run tools/fm_sigs_check.hua [-- --fm <path>] [--reverse]
+
+use fs
+use proc
+use path
+
+data SigEntry
+    line Int
+    chunk Text
+    call Text
+    ret Text
+end
+
+data SkipEntry
+    line Int
+    call Text
+    ret Text
+    reason Text
+end
+
+data RuleLineMap
+    gen_line Int
+    fm_line Int
+    call Text
+    ret Text
+end
+
+data CallBuild
+    expr Text
+    params [Text]
+    err Text
+end
+
+data ExprRet
+    expr Text
+    ret Text
+end
+
+CHUNKS_PRELUDE = "data Item\n    name Text\n    qty Int\nend\nrule is_pos(n Int) Bool\n    n > 0\nend\n"
+
+rule _prose_skip_reason(call Text, ret Text) Text
+    if call == "*_raw(...)" and ret == "Bytes"
+        return "wildcard summary for hash.*_raw (explicitly checked via hash rules)"
+    end
+    if call == ".state(id)" and ret == "running"
+        return "stream state string description, not a Hooah type"
+    end
+    if call == "query(...)" and ret == "[{Text: Value}]"
+        return "sqlite plugin note in history (tested by plugins/sqlite)"
+    end
+    ""
+end
+
+rule _chunk_arg(chunk Text, arg Text) Text
+    key = chunk + ":" + arg
+    if key == "core_brief:s" or key == "core_notes:s"
+        return "\"1\""
+    end
+    if key == "core_notes:i" or key == "lists:i" or key == "bytes:i" or key == "time:ms" or key == "ui:ms" or key == "ui:x" or key == "ui:y"
+        return "0"
+    end
+    if key == "core_notes:x" or key == "lists:x" or key == "rand:lo" or key == "json:v" or key == "fsstream:id" or key == "proc:id" or key == "net:conn" or key == "net:sock" or key == "ui:id"
+        return "1"
+    end
+    if key == "core_notes:rule" or key == "lists:rule" or key == "peritem:rule"
+        return "is_pos"
+    end
+    if key == "round:x"
+        return "1.5"
+    end
+    if key == "round:d" or key == "round:digits"
+        return "1"
+    end
+    if key == "maps:k" or key == "text:p"
+        return "\"a\""
+    end
+    if key == "sets:t"
+        return "sb"
+    end
+    if key == "sets:desc" or key == "sorting:desc"
+        return "desc"
+    end
+    if key == "bytes:[ints]"
+        return "[65, 66]"
+    end
+    if key == "bytes:t"
+        return "\"YWI=\""
+    end
+    if key == "bytes:text"
+        return "\"ab\""
+    end
+    if key == "bytes:sep"
+        return "Bytes(\",\")"
+    end
+    if key == "bytes:p"
+        return "\"a.bin\""
+    end
+    if key == "bytes:b"
+        return "Bytes(\"ab\")"
+    end
+    if key == "io:k" or key == "io:name" or key == "env:name"
+        return "\"HOME\""
+    end
+    if key == "fs:p" or key == "fs:src"
+        return "\"a.txt\""
+    end
+    if key == "fs:txt" or key == "ui:txt" or key == "proc:data"
+        return "\"hi\""
+    end
+    if key == "fs:dir"
+        return "\".\""
+    end
+    if key == "fs:dst"
+        return "\"b.txt\""
+    end
+    if key == "fs:zip_path"
+        return "\"a.zip\""
+    end
+    if key == "fsstream:max" or key == "net:max"
+        return "64"
+    end
+    if key == "path:p"
+        return "\"a/b.txt\""
+    end
+    if key == "time:dt"
+        return "time.from_ms(0)"
+    end
+    if key == "rand:hi" or key == "net:ms"
+        return "10"
+    end
+    if key == "rand:xs"
+        return "xs"
+    end
+    if key == "json:txt"
+        return "\"{}\""
+    end
+    if key == "csv:txt"
+        return "\"a,b\""
+    end
+    if key == "csv:rows"
+        return "[[\"a\", \"b\"]]"
+    end
+    if key == "regex:pat"
+        return "\"[a-z]+\""
+    end
+    if key == "regex:s" or key == "regex:txt"
+        return "\"abc\""
+    end
+    if key == "regex:r" or key == "regex:repl"
+        return "\"x\""
+    end
+    if key == "http:method"
+        return "\"GET\""
+    end
+    if key == "http:url"
+        return "\"http://example.com\""
+    end
+    if key == "http:body"
+        return "\"\""
+    end
+    if key == "http:headers"
+        return "{\"Accept\": \"text/plain\"}"
+    end
+    if key == "proc:cmd"
+        return "\"echo hi\""
+    end
+    if key == "net:addr"
+        return "\"127.0.0.1:80\""
+    end
+    if key == "net:[ids]"
+        return "[1]"
+    end
+    if key == "dialogs:title"
+        return "\"Open\""
+    end
+    if key == "dialogs:default_name"
+        return "\"out.txt\""
+    end
+    if key == "dialogs:exts"
+        return "[\"txt\"]"
+    end
+    if key == "gzip:b"
+        return "Bytes(\"hi\")"
+    end
+    if key == "gzip:max"
+        return "1024"
+    end
+    if key == "ui:title"
+        return "\"App\""
+    end
+    if key == "ui:w" or key == "ui:h" or key == "ui:max_w"
+        return "100"
+    end
+    if key == "ui:px"
+        return "14"
+    end
+    if key == "ui:bold" or key == "ui:maximized"
+        return "false"
+    end
+    ""
+end
+
+rule _receiver(chunk Text, obj Text) [Text]
+    key = chunk + ":" + obj
+    if key == "core_notes:" or key == "core_notes:xs" or key == "lists:" or key == "lists:xs" or key == "peritem:xs" or key == "sets:" or key == "sorting:"
+        return ["xs", "xs [Int]"]
+    end
+    if key == "round:x"
+        return ["1.5"]
+    end
+    if key == "maps:m"
+        return ["m", "m {Text: Int}"]
+    end
+    if key == "sets:s"
+        return ["sa", "sa {Int}", "sb {Int}"]
+    end
+    if key == "bytes:b"
+        return ["Bytes(\"ab\")"]
+    end
+    if key == "bytes:pieces"
+        return ["[Bytes(\"a\")]"]
+    end
+    if key == "bytes:files" or key == "fs:" or key == "fsstream:files"
+        return ["files", "files fs.Files"]
+    end
+    if key == "text:" or key == "text:s"
+        return ["\"abc\""]
+    end
+    if key == "time:clock"
+        return ["clock", "clock time.Clock"]
+    end
+    if key == "rand:rng"
+        return ["rng", "rng rand.Source"]
+    end
+    if key == "http:client"
+        return ["client", "client http.Client"]
+    end
+    if key == "proc:runner"
+        return ["runner", "runner proc.Runner"]
+    end
+    if key == "net:n"
+        return ["n", "n net.Net"]
+    end
+    if key == "dialogs:d"
+        return ["d", "d dialogs.Picker"]
+    end
+    if key == "env:"
+        return ["e", "e env.Env"]
+    end
+    if key == "ui:u"
+        return ["u", "u ui.Ui"]
+    end
+    [Text]()
+end
+
+rule _chunk_use(chunk Text) Text
+    if chunk == "bytes"
+        return "base64"
+    end
+    if chunk in ["path", "time", "rand", "json", "csv", "regex", "http", "proc", "net", "dialogs", "gzip", "env", "ui", "fs"]
+        return chunk
+    end
+    if chunk == "fsstream"
+        return "fs"
+    end
+    ""
+end
+
+rule _replace_word(s Text, word Text, repl Text) Text
+    out = ""
+    i = 0
+    n = s.len
+    wlen = word.len
+    while i < n
+        if i + wlen <= n and s[i..i + wlen] == word
+            prev_ok = i == 0
+            if not prev_ok
+                pc = s[i - 1]
+                prev_ok = not (pc.is_letters or pc.is_digits or pc == "_")
+            end
+            next_ok = i + wlen == n
+            if not next_ok
+                nc = s[i + wlen]
+                next_ok = not (nc.is_letters or nc.is_digits or nc == "_")
+            end
+            if prev_ok and next_ok
+                out += repl
+                i += wlen
+                continue
+            end
+        end
+        out += s[i]
+        i += 1
+    end
+    out
+end
+
+rule _subst_generics(expr Text, ret Text) ExprRet
+    r = ret.replace("{K: V}", "{Text: Int}")
+    r = r.replace("V?", "Int?")
+    r = _replace_word(r, "V", "Int")
+    e = expr
+    if e.contains("<T>")
+        e = e.replace("<T>", "<Item>")
+        r = _replace_word(r, "T", "Item")
+    else
+        r = r.replace("[T]", "[Int]").replace("{T}", "{Int}").replace("T?", "Int?")
+        r = _replace_word(r, "T", "Int")
+    end
+    ExprRet(e, r)
+end
+
+rule _extract_line_sigs(line Text, lineno Int, chunk Text) [SigEntry]
+    out = [SigEntry]()
+    pos = 0
+    n = line.len
+    while pos < n
+        q1 = line[pos..n].index_of("`")
+        when q1
+            Absent => break
+            Hold(o1) =>
+                start1 = pos + o1 + 1
+                q2 = line[start1..n].index_of("`")
+                when q2
+                    Absent => break
+                    Hold(o2) =>
+                        end1 = start1 + o2
+                        call = line[start1..end1].trim
+                        after1 = end1 + 1
+                        pos = after1
+                        if call.contains("(") and call.contains(")")
+                            rest = line[after1..n]
+                            trimmed = rest.trim
+                            if trimmed.starts_with("->")
+                                after_arrow = trimmed[2..trimmed.len].trim
+                                if after_arrow.starts_with("`")
+                                    q4 = after_arrow[1..after_arrow.len].index_of("`")
+                                    when q4
+                                        Hold(o4) =>
+                                            ret = after_arrow[1..1 + o4].trim
+                                            out.add(SigEntry(lineno, chunk, call, ret))
+                                        Absent => _ = 0
+                                    end
+                                end
+                            end
+                        end
+                end
+        end
+    end
+    out
+end
+
+rule _build_call(chunk Text, raw_call Text) CallBuild
+    call = raw_call
+    if call.starts_with("v = ")
+        call = call[4..call.len]
+    end
+    lp_opt = call.index_of("(")
+    rp_opt = call.index_of(")")
+    lp = lp_opt.or(-1)
+    rp = rp_opt.or(-1)
+    if lp < 0 or rp <= lp
+        return CallBuild("", [Text](), f"bad signature syntax: {raw_call}")
+    end
+    head = call[0..lp].trim
+    args_str = call[lp + 1..rp].trim
+    params = [Text]()
+    needs_sys = false
+    recv_expr = head
+    if head.starts_with("sys.")
+        needs_sys = true
+    else if head.starts_with(".")
+        rec = _receiver(chunk, "")
+        if rec.len == 0
+            return CallBuild("", [Text](), f"unmapped receiver for ({chunk}, {raw_call})")
+        end
+        recv_expr = rec[0] + head
+        each j from 1..rec.len
+            params.add(rec[j])
+        end
+    else if head.contains(".")
+        dot_i = head.index_of(".").or(-1)
+        obj = head[0..dot_i]
+        meth = head[dot_i + 1..head.len]
+        rec = _receiver(chunk, obj)
+        if rec.len > 0
+            recv_expr = rec[0] + "." + meth
+            each j from 1..rec.len
+                params.add(rec[j])
+            end
+        end
+    end
+    arg_vals = [Text]()
+    if args_str != ""
+        each raw_arg from args_str.split(",")
+            a = raw_arg.trim
+            val = _chunk_arg(chunk, a)
+            if val == ""
+                return CallBuild("", [Text](), f"unmapped arg `{a}` in ({chunk}, {raw_call})")
+            end
+            arg_vals.add(val)
+            if chunk == "rand" and a == "xs" and not ("xs [Int]" in params)
+                params.add("xs [Int]")
+            end
+        end
+    end
+    expr = recv_expr + "(" + arg_vals.join(", ") + ")"
+    if needs_sys
+        params = ["sys"]
+    end
+    CallBuild(expr, params, "")
+end
+
+rule _emit_rule(name Text, params [Text], ret Text, expr Text) [Text]
+    if params.len == 1 and params[0] == "sys"
+        if ret.contains(" fails ")
+            fi = ret.index_of(" fails ").or(0)
+            ok_t = ret[0..fi].trim
+            err_t = ret[fi + 7..ret.len].trim
+            return [
+                f"rule _check_{name}(v {ok_t})",
+                "    _ = v",
+                "end",
+                f"rule {name}(sys) Nothing fails {err_t}",
+                f"    _check_{name}({expr}?)",
+                "    Pass(Nothing)",
+                "end",
+            ]
+        end
+        return [
+            f"rule _check_{name}(v {ret})",
+            "    _ = v",
+            "end",
+            f"rule {name}(sys)",
+            f"    _check_{name}({expr})",
+            "end",
+        ]
+    end
+    pstr = params.join(", ")
+    if ret.contains(" fails ")
+        fi = ret.index_of(" fails ").or(0)
+        ok_t = ret[0..fi].trim
+        err_t = ret[fi + 7..ret.len].trim
+        if ok_t == "Nothing"
+            return [
+                f"rule {name}({pstr}) Nothing fails {err_t}",
+                f"    {expr}?",
+                "    Pass(Nothing)",
+                "end",
+            ]
+        end
+        return [
+            f"rule {name}({pstr}) {ok_t} fails {err_t}",
+            f"    v = {expr}?",
+            "    Pass(v)",
+            "end",
+        ]
+    end
+    if ret == "Nothing"
+        return [f"rule {name}({pstr})", f"    {expr}", "end"]
+    end
+    [f"rule {name}({pstr}) {ret}", f"    {expr}", "end"]
+end
+
+rule _run_hua_check(runner proc.Runner, file_path Text) proc.Result fails Text
+    runner.run_args("sh", ["-c", f"./hua.sh check {file_path} 2>&1"], 0)
+end
+
+rule _reverse_report(files fs.Files, fm_text Text, out io.Out)
+    chk_res = files.read("compiler/src/checker.hua")
+    when chk_res
+        Fail(e) =>
+            out.print(f"Reverse scan skipped: {e}")
+            return
+        Pass(chk) =>
+            calls = [Text]()
+            each line from chk.lines
+                t = line.trim
+                if t.contains("bt == \"StdMod:") and t.contains("mname == \"")
+                    m1 = t.after("bt == \"StdMod:")
+                    if m1.contains("\"")
+                        mod = m1[0..m1.index_of("\"").or(0)]
+                        m2 = t.after("mname == \"")
+                        if m2.contains("\"")
+                            fn_name = m2[0..m2.index_of("\"").or(0)]
+                            key = mod + "." + fn_name
+                            if not (key in calls)
+                                calls.add(key)
+                            end
+                        end
+                    end
+                else if t.contains("bt == \"StdMod:") and t.contains("mname in [")
+                    m1 = t.after("bt == \"StdMod:")
+                    if m1.contains("\"")
+                        mod = m1[0..m1.index_of("\"").or(0)]
+                        m2 = t.after("mname in [")
+                        if m2.contains("]")
+                            inner = m2[0..m2.index_of("]").or(0)]
+                            each part from inner.split(",")
+                                q1 = part.index_of("\"")
+                                when q1
+                                    Hold(p1) =>
+                                        rest = part[p1 + 1..part.len]
+                                        q2 = rest.index_of("\"")
+                                        when q2
+                                            Hold(p2) =>
+                                                key = mod + "." + rest[0..p2]
+                                                if not (key in calls)
+                                                    calls.add(key)
+                                                end
+                                            Absent => _ = 0
+                                        end
+                                    Absent => _ = 0
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            undoc = [Text]()
+            each c from calls.sorted
+                dot_i = c.index_of(".").or(0)
+                mod = c[0..dot_i]
+                fn_name = c[dot_i + 1..c.len]
+                if mod == "ui" and not (fn_name in ["text_width", "text_fit", "font_metrics"])
+                    continue
+                end
+                if not fm_text.contains(c) and not fm_text.contains(fn_name)
+                    undoc.add(c)
+                end
+            end
+            out.print(f"Reverse scan (checker StdMod calls): {calls.len} total, {undoc.len} undocumented in FM.md")
+            each u from undoc
+                out.print(f"  UNDOCUMENTED: {u}")
+            end
+    end
+end
+
+rule main(sys) fails Text
+    fm_path = "docs/FM.md"
+    do_reverse = false
+    i = 0
+    while i < sys.args.len
+        a = sys.args[i]
+        if a == "--fm" and i + 1 < sys.args.len
+            fm_path = sys.args[i + 1]
+            i += 2
+            continue
+        else if a == "--reverse"
+            do_reverse = true
+        end
+        i += 1
+    end
+
+    txt = ""
+    when sys.files.read(fm_path)
+        Pass(s) => txt = s
+        Fail(e) =>
+            sys.warn(f"FAIL fm_sigs: cannot read {fm_path}: {e}")
+            sys.exit(1)
+    end
+
+    chunk = "core_brief"
+    found = [SigEntry]()
+    skipped = [SkipEntry]()
+    seen = [Text]()
+    lines = txt.lines
+    each idx from 0..lines.len
+        line = lines[idx]
+        t = line.trim
+        if t.starts_with("<!--") and t.contains("chunk:")
+            after_c = t.after("chunk:").trim
+            end_c = after_c.index_of(" ").or(after_c.index_of("-").or(after_c.len))
+            chunk = after_c[0..end_c].trim
+            continue
+        end
+        each sg from _extract_line_sigs(line, idx + 1, chunk)
+            rskip = _prose_skip_reason(sg.call, sg.ret)
+            if rskip != ""
+                skipped.add(SkipEntry(sg.line, sg.call, sg.ret, rskip))
+                continue
+            end
+            k = sg.chunk + "|" + sg.call + "|" + sg.ret
+            if k in seen
+                skipped.add(SkipEntry(sg.line, sg.call, sg.ret, "duplicate of brief/body pair already checked"))
+            else
+                seen.add(k)
+                found.add(sg)
+            end
+        end
+    end
+
+    total_raw = found.len + skipped.len
+    if found.len == 0
+        sys.warn(f"FAIL fm_sigs: extracted 0 signatures from {fm_path}")
+        sys.exit(1)
+    end
+
+    chunks = [Text]()
+    each sg from found
+        if not (sg.chunk in chunks)
+            chunks.add(sg.chunk)
+        end
+    end
+
+    tmp_dir = path.join(sys.app_dir(), "_fm_sigs_tmp")
+    _ = sys.files.make_dir(tmp_dir)
+    created_files = [Text]()
+
+    verified = 0
+    failed = 0
+    each ch from chunks
+        use_mod = _chunk_use(ch)
+        uses = [Text]()
+        if use_mod != ""
+            uses.add(f"use {use_mod}")
+        end
+        chunk_rules = [Text]()
+        line_map = [RuleLineMap]()
+        sys_idx = 0
+        sig_idx = 0
+        each sg from found
+            if sg.chunk != ch
+                continue
+            end
+            cb = _build_call(ch, sg.call)
+            if cb.err != ""
+                sys.print(f"FAIL {fm_path}:{sg.line} (`{sg.call}` -> `{sg.ret}`): {cb.err}")
+                failed += 1
+                sig_idx += 1
+                continue
+            end
+            er = _subst_generics(cb.expr, sg.ret)
+            if cb.params.len == 1 and cb.params[0] == "sys"
+                sub_path = path.join(tmp_dir, f"{ch}_sys_{sys_idx}.hua")
+                sys_idx += 1
+                r_lines = _emit_rule("main", ["sys"], er.ret, er.expr)
+                src = (uses.concat(r_lines)).join("\n") + "\n"
+                _ = sys.files.write(sub_path, src)
+                created_files.add(sub_path)
+                res = _run_hua_check(sys.proc, sub_path)?
+                if res.code != 0
+                    sys.print(f"FAIL {fm_path}:{sg.line} (`{sg.call}` -> `{sg.ret}`): {res.stdout.trim}")
+                    failed += 1
+                else
+                    verified += 1
+                end
+            else
+                start_line = uses.len + 7 + chunk_rules.len + 1
+                r_lines = _emit_rule(f"sig_{sig_idx}", cb.params, er.ret, er.expr)
+                each off from 0..r_lines.len
+                    line_map.add(RuleLineMap(start_line + off, sg.line, sg.call, sg.ret))
+                end
+                each rl from r_lines
+                    chunk_rules.add(rl)
+                end
+            end
+            sig_idx += 1
+        end
+
+        if chunk_rules.len > 0
+            chunk_path = path.join(tmp_dir, f"chunk_{ch}.hua")
+            src_lines = uses.concat([CHUNKS_PRELUDE]).concat(chunk_rules)
+            _ = sys.files.write(chunk_path, src_lines.join("\n") + "\n")
+            created_files.add(chunk_path)
+            res = _run_hua_check(sys.proc, chunk_path)?
+            if res.code != 0
+                err_txt = res.stdout.trim
+                bad_lines = [Int]()
+                each eline from err_txt.lines
+                    if eline.contains("line ")
+                        after_l = eline.after("line ")
+                        colon_i = after_l.index_of(":").or(-1)
+                        if colon_i > 0
+                            gl_opt = Int(after_l[0..colon_i].trim)
+                            when gl_opt
+                                Hold(gl) =>
+                                    each rlm from line_map
+                                        if rlm.gen_line == gl and not (rlm.fm_line in bad_lines)
+                                            bad_lines.add(rlm.fm_line)
+                                            sys.print(f"FAIL {fm_path}:{rlm.fm_line} (`{rlm.call}` -> `{rlm.ret}`)")
+                                        end
+                                    end
+                                Absent => _ = 0
+                            end
+                        end
+                    end
+                end
+                sys.print(err_txt)
+                if bad_lines.len > 0
+                    failed += bad_lines.len
+                else
+                    failed += 1
+                end
+            else
+                each sg from found
+                    if sg.chunk == ch and not sg.call.starts_with("sys.")
+                        verified += 1
+                    end
+                end
+            end
+        end
+    end
+
+    each cf from created_files
+        _ = sys.files.remove(cf)
+    end
+    _ = sys.files.remove(tmp_dir)
+
+    sys.print(f"fm_sigs: found {total_raw} ({found.len} unique), verified {verified}, skipped {skipped.len}, {failed} failed")
+    each sk from skipped
+        if sk.reason != "duplicate of brief/body pair already checked"
+            sys.print(f"  SKIP {fm_path}:{sk.line} (`{sk.call}` -> `{sk.ret}`): {sk.reason}")
+        end
+    end
+
+    if do_reverse
+        _reverse_report(sys.files, txt, sys.out)
+    end
+
+    if failed > 0 or verified == 0
+        sys.exit(1)
+    end
+    Pass(Nothing)
+end
