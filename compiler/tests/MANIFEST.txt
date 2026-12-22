@@ -1818,6 +1818,7 @@ reject	compiler/tests/miscompile-tests/div_hint_operands.hua	write `a div b`
 reject	compiler/tests/miscompile-tests/bare_pass_hint.hua	remove `Pass(..)` and write `1`
 reject	compiler/tests/miscompile-tests/float_opt_hint.hua	unwrap it with `Float(s).or(0.0)`
 reject	compiler/tests/miscompile-tests/mixed_list_hint.hua	wrap both in a `data` record
+reject	compiler/tests/miscompile-tests/mixed_map_hint.hua	pass the literal directly to `json.emit({...})`
 pass	compiler/tests/named_args/named_ok.hua
 reject	compiler/tests/named_args/reject_data_bad_field.hua	data `Item` has no field `nope`
 reject	compiler/tests/named_args/reject_data_dup_field.hua	`Item` gets field `name` twice

@@ -3439,7 +3439,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         if json_map
                             mixed_vals = true
                         else
-                            prog.errors.add(f"line {prog.exprs[vs[mi]].line}: map values must all have the same type, found {first_val} and {v2}")
+                            prog.errors.add(f"line {prog.exprs[vs[mi]].line}: map values must all have the same type, found {first_val} and {v2}" + "; use a `data` record, or pass the literal directly to `json.emit({...})`")
                             break
                         end
                     end

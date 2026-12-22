@@ -1,0 +1,3 @@
+rule f() {Text: Int}
+    {"a": 1, "b": "x"}
+end
