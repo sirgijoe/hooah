@@ -161,3 +161,13 @@ end
 rule is_cap_ty(t Text) Bool
     t in ["System", "fs.Files", "fs.Read", "io.Out", "time.Clock", "rand.Source", "http.Client", "proc.Runner", "jobs.Runner", "net.Net", "signal.Watch", "env.Env", "ai.Model", "dialogs.Picker", "ui.Ui"]
 end
+
+// `name(a Int, b Text)`: a rule's signature as the patch report names it (A8).
+>> sig_text(RuleDecl("f", [ParamDecl("a", "Int"), ParamDecl("b", "Text")], "Int", "", [Int](), 1, 3)) == "f(a Int, b Text)"
+rule sig_text(r RuleDecl) Text
+    parts = [Text]()
+    each p from r.params
+        parts.add(p.name + " " + p.ty)
+    end
+    r.name + "(" + parts.join(", ") + ")"
+end

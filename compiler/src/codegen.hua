@@ -5993,7 +5993,7 @@ rule _emit_fuzz_suite(entry ast.LoadedModule, target_rule Text, is_diff Bool) Fu
     end
     r_idx = 0
     each r from entry.prog.rules
-        if r.name == "main" or r.params.len == 0 or r.name.starts_with("__hua_prev_")
+        if r.name.starts_with("__hua_prev_")
             continue
         end
         if targets.len == 0 and r.name.starts_with("_")
@@ -6003,19 +6003,34 @@ rule _emit_fuzz_suite(entry ast.LoadedModule, target_rule Text, is_diff Bool) Fu
             continue
         end
         has_prev = is_diff and (f"__hua_prev_{r.name}" in prev_names)
-        // Skip rules with any capability or unsupported param type
+        // Skip rules with any capability or unsupported param type; a patch (`targets`) is told why (A8)
         param_vals = [[FuzzVal]]()
-        ok = true
+        why = ""
+        if r.name == "main"
+            why = "`main` is not fuzzed"
+        else if r.params.len == 0
+            why = "no parameters"
+        end
         each pi from 0..r.params.len
+            if why != ""
+                break
+            end
             p = r.params[pi]
             vs = _fuzz_vals(entry, p.ty, 0, f"r{r.line}_p{pi}")
             if vs.len == 0
-                ok = false
+                if _is_cap_ty(p.ty)
+                    why = f"`{p.name} {p.ty}` is a capability"
+                else
+                    why = f"no sample values for `{p.name} {p.ty}`"
+                end
                 break
             end
             param_vals.add(vs)
         end
-        if not ok
+        if why != ""
+            if targets.len > 0
+                calls += f"    printf(\"fuzz %s: skipped (%s)\\n\", \"{_esc_c(ast.sig_text(r))}\", \"{_esc_c(why)}\");\n"
+            end
             continue
         end
         combos = [[FuzzVal]()]
@@ -6041,6 +6056,9 @@ rule _emit_fuzz_suite(entry ast.LoadedModule, target_rule Text, is_diff Bool) Fu
         end
         fn_name = f"_hua_fuzz_{mod_c}_r{r_idx}"
         r_idx += 1
+        if targets.len > 0
+            calls += f"    printf(\"fuzz %s: %d cases\\n\", \"{_esc_c(ast.sig_text(r))}\", {combos.len});\n"
+        end
         defs += f"static void {fn_name}(void) {{\n    jmp_buf _jb;\n"
         if has_prev
             defs += "    jmp_buf _jb_old;\n"

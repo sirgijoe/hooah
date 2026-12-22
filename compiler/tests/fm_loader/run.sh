@@ -391,7 +391,7 @@ n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a2/w3.hua" nth --add --strict --body-fi
 [ $rc -eq 1 ] && grep -Fq 'FAIL fuzz nth(' "$PF/a2/o3" && cmp -s "$PF/a2/w3.hua" "$PF/a2/base.hua" || { echo "FAIL A2 --strict must FAIL (rc=$rc): $(cat "$PF/a2/o3")"; bad=1; }
 cp "$PF/a2/base.hua" "$PF/a2/w4.hua"
 n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a2/w4.hua" nth --add --no-fuzz --body-file "$PF/a2/nth.hua" >"$PF/a2/o4" 2>&1; rc=$?
-[ $rc -eq 0 ] && ! grep -Fq 'fuzz' "$PF/a2/o4" && grep -Fq 'examples:' "$PF/a2/o4" && grep -Fq 'rule nth' "$PF/a2/w4.hua" || { echo "FAIL A2 --no-fuzz must skip fuzz but run tests (rc=$rc): $(cat "$PF/a2/o4")"; bad=1; }
+[ $rc -eq 0 ] && [ "$(grep -c 'fuzz' "$PF/a2/o4")" = 1 ] && grep -q '^fuzz nth(.*: skipped (--no-fuzz)$' "$PF/a2/o4" && grep -Fq 'examples:' "$PF/a2/o4" && grep -Fq 'rule nth' "$PF/a2/w4.hua" || { echo "FAIL A2 --no-fuzz must skip fuzz but run tests (rc=$rc): $(cat "$PF/a2/o4")"; bad=1; }
 cp "$PF/a2/base.hua" "$PF/a2/w5.hua"
 n=$((n+1)); sh "$ROOT/hua.sh" patch "$PF/a2/w5.hua" nth --add --no-fuzz --body-file "$PF/a2/nth_badtest.hua" >"$PF/a2/o5" 2>&1; rc=$?
 [ $rc -eq 1 ] && grep -Fq 'FAIL' "$PF/a2/o5" && cmp -s "$PF/a2/w5.hua" "$PF/a2/base.hua" || { echo "FAIL A2 --no-fuzz must keep >> tests (rc=$rc): $(cat "$PF/a2/o5")"; bad=1; }

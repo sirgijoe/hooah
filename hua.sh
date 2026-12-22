@@ -371,8 +371,10 @@ hua_patch_calls() {
       if ($0 !~ /^FAIL /) next
       s = substr($0, 6); i = index(s, ": "); if (i == 0) next
       f = substr(s, 1, i - 1); n = split(substr(s, i + 2), w, " ")
-      if (n < 3 || w[2] != "line") next
-      ln = w[3]; sub(/:$/, "", ln); if (ln !~ /^[0-9]+$/) next
+      # `FAIL file: rule line N: ..` (short form) or `FAIL file: line N: ..` (full form)
+      at = (w[1] == "line") ? 1 : 2
+      if (n < at + 1 || w[at] != "line") next
+      ln = w[at + 1]; sub(/:$/, "", ln); if (ln !~ /^[0-9]+$/) next
       p = ""
       if (f in m) p = m[f]
       else if ((bn(f) in mb) && mb[bn(f)] != "") p = mb[bn(f)]

@@ -88,7 +88,7 @@ sh ./hua.sh run ./examples/apps/kiln.hua bisque04    # a kiln firing plan with t
 sh ./hua.sh run ./examples/apps/delve.hua            # a terminal roguelike
 ```
 
-In the rest of this README, `hua` means `.\hua.cmd` on Windows and `sh ./hua.sh` on Linux and macOS. Run a file's tests with `hua test <file>`. An unknown command prints the usage line and exits with status 2. Each of these three programs is under 500 lines, with its tests beside each rule.
+In the rest of this README, `hua` means `.\hua.cmd` on Windows and `sh ./hua.sh` on Linux and macOS. Run a file's tests with `hua test <file>` (each example gets 30 seconds; set `HUA_TEST_TIMEOUT=<seconds>` to change that, `0` for no limit). An unknown command prints the usage line and exits with status 2. Each of these three programs is under 500 lines, with its tests beside each rule.
 
 ## A taste of the language
 

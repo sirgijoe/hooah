@@ -62,8 +62,10 @@ function Add-HuaPatchCalls([string]$Text, [string]$EntryPath, [string]$StagePath
         if (-not $line.StartsWith("FAIL ")) { continue }
         $s = $line.Substring(5); $i = $s.IndexOf(": "); if ($i -lt 0) { continue }
         $f = $s.Substring(0, $i); $w = @($s.Substring($i + 2).Split(" "))
-        if ($w.Count -lt 3 -or $w[1] -cne "line") { continue }
-        $ln = $w[2].TrimEnd(":"); if ($ln -notmatch '^\d+$') { continue }
+        # `FAIL file: rule line N: ..` (short form) or `FAIL file: line N: ..` (full form)
+        $at = if ($w.Count -ge 2 -and $w[0] -ceq "line") { 0 } else { 1 }
+        if ($w.Count -lt ($at + 2) -or $w[$at] -cne "line") { continue }
+        $ln = $w[$at + 1].TrimEnd(":"); if ($ln -notmatch '^\d+$') { continue }
         $p = ""
         if ($map.ContainsKey($f)) { $p = $map[$f] }
         elseif ($byName.ContainsKey([System.IO.Path]::GetFileName($f)) -and $byName[[System.IO.Path]::GetFileName($f)]) { $p = $byName[[System.IO.Path]::GetFileName($f)] }

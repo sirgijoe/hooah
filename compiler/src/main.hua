@@ -2144,12 +2144,22 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Te
             mlines.add(f"{sp}\t{fp}")
         end
         files.write(stage_manifest, mlines.join("\n") + "\n").or_err(f"cannot write {stage_manifest}")?
-
+        if no_fuzz
+            each lm from patched_mods
+                each fr from fuzz_rules
+                    _say_fuzz_skipped(lm.prog, fr, "--no-fuzz", out)
+                end
+            end
+        end
         out.print(f"STAGED: batch ({plan.edits.len} edit(s) across {file_order.len} file(s))")
         return Pass(Nothing)
     end
     _write_files_atomic(files, rnd, file_order, cur_srcs, orig_srcs)?
-
+    each lm from patched_mods
+        each fr from fuzz_rules
+            _say_fuzz_skipped(lm.prog, fr, "--no-test", out)
+        end
+    end
     out.print(f"OK: batch patched {plan.edits.len} edit(s) across {file_order.len} file(s)")
 end
 
@@ -2529,15 +2539,27 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
         if users.len > 0
             files.write(stage_hua + ".users", users.join("\n") + "\n").or_err(f"cannot write {stage_hua}.users")?
         end
-
+        if no_fuzz and pr.kind == "rule"
+            _say_fuzz_skipped(new_prog, rule_name, "--no-fuzz", out)
+        end
         out.print(f"STAGED: {rule_name} in {file} (lines {pr.start_line}..{pr.end_line})")
         return Pass(Nothing)
     end
     _write_files_atomic(files, rnd, [file], {file: pr.src}, {file: src})?
-
+    if pr.kind == "rule"
+        _say_fuzz_skipped(new_prog, rule_name, "--no-test", out)
+    end
     out.print(f"OK: patched {rule_name} in {file} (lines {pr.start_line}..{pr.end_line})")
 end
 
+// A8: every patched signature gets fuzz counts (from the test run) or, here, why there are none.
+rule _say_fuzz_skipped(prog ast.ProgramAst, name Text, why Text, out io.Out) Nothing
+    each r from prog.rules
+        if r.name == name
+            out.print(f"fuzz {ast.sig_text(r)}: skipped ({why})")
+        end
+    end
+end
 
 // `hua context <file> <rule_name> [--type] [--no-core] [--entry <app.hua>]`: one-shot rule/type slice with uses, referenced types, callees, callers, and slim FM + plugin docs.
 // `hua context <file> <rule> [--type] [--no-core] [--entry <app.hua>]` | `hua context <file> <CONST> [--key k]` | `hua context --project <entry.hua>`.

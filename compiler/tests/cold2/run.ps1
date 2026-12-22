@@ -24,5 +24,6 @@ Run 2 "B5 check typo" "check `"$ok`" --strcit"; Has "B5 check hint" 'did you mea
 Run 2 "B5 test typo" "test `"$ok`" --fuz"; Has "B5 test hint" 'did you mean `--fuzz`?'
 Run 2 "B5 bare fm" 'fm'; Has "B5 fm usage" '--for'; Has "B5 fm usage" '--builtins'; Has "B5 fm usage" '--with-core'
 Remove-Item -Recurse -Force -LiteralPath $T -ErrorAction SilentlyContinue
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "..\cold2_patch\run.ps1"); if ($LASTEXITCODE -ne 0) { $script:fail = 1 }
 if ($script:fail -eq 0) { Write-Output "PASS cold2"; exit 0 }
 exit 1
