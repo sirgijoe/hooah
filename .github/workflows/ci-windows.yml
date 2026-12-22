@@ -57,6 +57,10 @@ jobs:
         shell: pwsh
         run: ./compiler/tests/mcp_parity/run.ps1
 
+      - name: Windows suites
+        shell: pwsh
+        run: ./tools/run_winsuites.ps1
+
       - name: Run the compiler tests (fixtures and expected outcomes come from compiler/tests/MANIFEST.txt)
         shell: pwsh
         env:

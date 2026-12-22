@@ -111,4 +111,6 @@ printf 'rule c() Int\n    3\nend\n\n>> c() == 3\n' >"$T/dir_sub/sub/child.hua"
 "$H" test "$T/dir_sub" >"$T/ds.out" 2>"$T/ds.err"; chk "test folder with subfolders exit" $? 0
 chk "test folder with subfolders summary" "$(cat "$T/ds.out" "$T/ds.err" | grep -c '1 files pass')" 1
 chk "test folder with subfolders note" "$(cat "$T/ds.out" "$T/ds.err" | grep -c 'subfolders* with examples')" 1
+"$H" run "$ROOT/compiler/tests/fs_error_conformance.hua" >"$T/fse.out" 2>&1; chk "fs_error_conformance exit" $? 0
+chk "fs_error_conformance pass" "$(grep -c 'PASS fs_error_conformance' "$T/fse.out")" 1
 rm -rf "$T"; [ $fail -eq 0 ] && echo "test_hua_sh: ok"; exit $fail

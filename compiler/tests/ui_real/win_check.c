@@ -7,6 +7,13 @@ static int eq_rgb(COLORREF c, int r, int g, int b) {
 }
 
 int main(void) {
+    USEROBJECTFLAGS uoif;
+    DWORD need = 0;
+    HWINSTA ws = GetProcessWindowStation();
+    if (!ws || !GetUserObjectInformationA(ws, UOI_FLAGS, &uoif, sizeof(uoif), &need) || !(uoif.dwFlags & WSF_VISIBLE)) {
+        printf("SKIP ui_real: no interactive desktop session\n");
+        return 0;
+    }
     HWND hwnd = NULL;
     for (int i = 0; i < 100; i++) {
         hwnd = FindWindowA(NULL, "hua win draw_image test");

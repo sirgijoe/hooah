@@ -7,7 +7,7 @@ Set-Location -LiteralPath $root
 New-Item -ItemType Directory -Force -Path build | Out-Null
 $log = Join-Path $root "build\winsuites.log"
 "" | Set-Content -LiteralPath $log
-$suites = @("silent20", "silent22", "silent23", "silent24", "silent25", "silent26", "modroot", "rtcache", "patch_compact", "frontflags", "patch_strict", "split_units", "mcp_parity", "ui_real", "bootstrap_win", "fs_copy_win", "fs_unzip_win", "proc_env_win", "proc_rw_win", "net_win", "http_win", "signal_win", "stack_limit_win", "diag_flags_win", "native_plugin_win", "toolchain_win")
+$suites = @("silent20", "silent22", "silent23", "silent24", "silent25", "silent26", "modroot", "rtcache", "patch_compact", "frontflags", "patch_strict", "split_units", "mcp_parity", "ui_real", "bootstrap_win", "fs_copy_win", "fs_unzip_win", "fs_err_win", "proc_env_win", "proc_rw_win", "net_win", "http_win", "signal_win", "stack_limit_win", "diag_flags_win", "native_plugin_win", "toolchain_win")
 $failed = 0
 foreach ($s in $suites) {
     $f = Join-Path $root "compiler\tests\$s\run.ps1"
@@ -17,7 +17,12 @@ foreach ($s in $suites) {
     "=== $s (exit $rc)" | Add-Content -LiteralPath $log
     $out | Add-Content -LiteralPath $log
     $bad = @($out | Where-Object { $_ -match '^FAIL' })
+    $skips = @($out | Where-Object { $_ -match '^SKIP' })
     if ($rc -ne 0 -or $bad.Count -gt 0) { Write-Output "FAIL $s (exit $rc, $($bad.Count) FAIL line(s)): $(($bad | Select-Object -First 1))"; $failed++ }
+    elseif ($skips.Count -gt 0) {
+        if ($s -eq "ui_real" -or $s -eq "rtcache") { Write-Output "$(($skips | Select-Object -First 1))" }
+        else { Write-Output "FAIL $s (unexpected skip): $(($skips | Select-Object -First 1))"; $failed++ }
+    }
     else { Write-Output "PASS $s" }
 }
 if ($suites.Count -gt 0 -and $failed -eq 0) { Write-Output "WINSUITES: PASS ($($suites.Count) suites, 0 failed)"; exit 0 }

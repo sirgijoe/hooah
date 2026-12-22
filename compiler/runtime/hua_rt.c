@@ -4082,6 +4082,14 @@ static HuaVal fs_notfound(HuaVal path) {
     return hua_fail(hua_data("fs.NotFound", 0, 1, fn, fv, NULL));
 }
 
+#ifdef _WIN32
+static HuaVal fs_win_error(HuaVal path, DWORD e, const char* fallback) {
+    if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND || e == ERROR_INVALID_NAME || e == ERROR_BAD_PATHNAME || e == ERROR_DIRECTORY)
+        return fs_notfound(path);
+    return fs_failed(path, fallback);
+}
+#endif
+
 static bool fs_dir_exists(const char* d) {
 #ifdef _WIN32
     wchar_t* w = fs_wide(d);
@@ -4138,8 +4146,9 @@ static HuaVal real_remove(const char* p, HuaVal orig) {
 #ifdef _WIN32
     wchar_t* w = fs_wide(p);
     BOOL ok = fs_dir_exists(p) ? RemoveDirectoryW(w) : DeleteFileW(w);
+    DWORD e = ok ? 0 : GetLastError();
     xfree(w);
-    if (!ok) return fs_failed(orig, "cannot remove (in use, protected, or a folder that is not empty)");
+    if (!ok) return fs_win_error(orig, e, "cannot remove (in use, protected, or a folder that is not empty)");
 #else
     if (remove(p) != 0) return fs_failed(orig, "cannot remove (in use, protected, or a folder that is not empty)");
 #endif
@@ -4186,9 +4195,10 @@ static HuaVal real_replace(const char* s, const char* d, HuaVal orig) {
     wchar_t* ws = fs_wide(s);
     wchar_t* wd = fs_wide(d);
     BOOL ok = MoveFileExW(ws, wd, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED);
+    DWORD e = ok ? 0 : GetLastError();
     xfree(ws);
     xfree(wd);
-    if (!ok) return fs_failed(orig, "cannot replace (in use, protected, or is the destination folder there?)");
+    if (!ok) return fs_win_error(orig, e, "cannot replace (in use, protected, or is the destination folder there?)");
 #else
     if (rename(s, d) != 0) return fs_failed(orig, "cannot replace (is the destination folder there?)");
 #endif
@@ -4246,9 +4256,10 @@ static HuaVal real_move(const char* s, const char* d, HuaVal orig) {
     wchar_t* ws = fs_wide(s);
     wchar_t* wd = fs_wide(d);
     BOOL ok = MoveFileExW(ws, wd, MOVEFILE_COPY_ALLOWED);
+    DWORD e = ok ? 0 : GetLastError();
     xfree(ws);
     xfree(wd);
-    if (!ok) return fs_failed(orig, "cannot move (is the destination folder there?)");
+    if (!ok) return fs_win_error(orig, e, "cannot move (is the destination folder there?)");
 #else
     {   /* never replace a destination that appeared after the check above */
         int rc = hua_rename_noreplace(s, d);
@@ -4296,7 +4307,13 @@ HuaVal hua_cap_append_text(HuaVal cap, HuaVal path, HuaVal content) {
         if (r.tag == HUA_RES && !r.as.res.ok) return r;
     }
     FILE* f = rt_fopen(fp, "ab");
-    if (!f) return fs_failed(path, "cannot open the file to append");
+    if (!f) {
+#ifdef _WIN32
+        return fs_win_error(path, GetLastError(), "cannot open the file to append");
+#else
+        return fs_failed(path, "cannot open the file to append");
+#endif
+    }
     const char* t = (content.tag == HUA_TEXT && content.as.t) ? content.as.t : "";
     size_t n = strlen(t);
     bool ok = fwrite(t, 1, n, f) == n && fflush(f) == 0;
@@ -12488,14 +12505,32 @@ static HuaVal zfake_list(HuaVal cap, HuaVal zpath);
 static HuaVal zfake_unzip(HuaVal cap, HuaVal zpath, HuaVal dest);
 static HuaVal zfake_zip(HuaVal cap, HuaVal dest, HuaVal paths);
 
+static uint8_t* z_read_archive(const char* rp, HuaVal zpath, size_t* n, HuaVal* err) {
+    if (fs_dir_exists(rp)) { *err = fs_notfound(zpath); return NULL; }
+    const char* why = "";
+    uint8_t* d = z_read_file(rp, n, &why);
+    if (!d) {
+#ifdef _WIN32
+        DWORD e = GetLastError();
+        if (e == 0 && errno == ENOENT) e = ERROR_FILE_NOT_FOUND;
+        *err = fs_win_error(zpath, e, why);
+#else
+        if (errno == ENOENT || errno == ENOTDIR || errno == ENAMETOOLONG) *err = fs_notfound(zpath);
+        else *err = fs_failed(zpath, why);
+#endif
+        return NULL;
+    }
+    return d;
+}
+
 HuaVal hua_cap_zip_list(HuaVal cap, HuaVal zpath) {
     if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return zfake_list(cap, zpath);
     bool den = false;
     HuaVal rp = z_real_path(cap, zpath, &den);
     if (den) return fs_denied(zpath);
-    size_t n = 0; const char* why = "";
-    uint8_t* d = z_read_file(rp.as.t ? rp.as.t : "", &n, &why);
-    if (!d) return fs_failed(zpath, why);
+    size_t n = 0; const char* why = ""; HuaVal zerr = hua_nothing();
+    uint8_t* d = z_read_archive(rp.as.t ? rp.as.t : "", zpath, &n, &zerr);
+    if (!d) return zerr;
     ZEnt* ents = NULL;
     int cnt = z_parse(d, n, &ents, &why);
     if (cnt < 0) { xfree(d); return fs_failed(zpath, why); }
@@ -12618,9 +12653,9 @@ HuaVal hua_cap_unzip(HuaVal cap, HuaVal zpath, HuaVal dest) {
     HuaVal rd = z_real_path(cap, dest, &den2);
     if (den) return fs_denied(zpath);
     if (den2) return fs_denied(dest);
-    size_t n = 0; const char* why = "";
-    uint8_t* d = z_read_file(rp.as.t ? rp.as.t : "", &n, &why);
-    if (!d) return fs_failed(zpath, why);
+    size_t n = 0; const char* why = ""; HuaVal zerr = hua_nothing();
+    uint8_t* d = z_read_archive(rp.as.t ? rp.as.t : "", zpath, &n, &zerr);
+    if (!d) return zerr;
     ZEnt* ents = NULL;
     int cnt = z_parse(d, n, &ents, &why);
     if (cnt < 0) { xfree(d); return fs_failed(zpath, why); }
@@ -13069,12 +13104,9 @@ static HuaVal real_info(const char* p, HuaVal orig) {
     wchar_t* w = fs_wide(p);
     WIN32_FILE_ATTRIBUTE_DATA fa;
     BOOL ok = GetFileAttributesExW(w, GetFileExInfoStandard, &fa);
+    DWORD e = ok ? 0 : GetLastError();
     xfree(w);
-    if (!ok) {
-        DWORD e = GetLastError();
-        if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND || e == ERROR_INVALID_NAME || e == ERROR_BAD_PATHNAME || e == ERROR_DIRECTORY) return fs_notfound(orig);
-        return fs_failed(orig, "cannot read the file information");
-    }
+    if (!ok) return fs_win_error(orig, e, "cannot read the file information");
     bool dir = (fa.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
     bool lnk = (fa.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
     uint64_t sz = ((uint64_t)fa.nFileSizeHigh << 32) | (uint64_t)fa.nFileSizeLow;
@@ -13129,8 +13161,9 @@ static HuaVal real_realpath(const char* p, HuaVal orig) {
     wchar_t* fp = win_final_path(w);
     if (!fp) {
         DWORD a = GetFileAttributesW(w);
+        DWORD e = (a == INVALID_FILE_ATTRIBUTES) ? GetLastError() : 0;
         xfree(w);
-        if (a == INVALID_FILE_ATTRIBUTES) return fs_notfound(orig);
+        if (a == INVALID_FILE_ATTRIBUTES) return fs_win_error(orig, e, "cannot resolve the path");
         return fs_failed(orig, "cannot resolve the path");
     }
     xfree(w);
@@ -13206,7 +13239,13 @@ static HuaVal real_copy(const char* s, const char* d, HuaVal src) {
     if (!fs_win_path_strict(s, false) || !fs_win_path_strict(d, true)) return fs_failed(src, nodest);
 #endif
     FILE* in = rt_fopen(s, "rb");
-    if (!in) return fs_failed(src, "cannot read the file");
+    if (!in) {
+#ifdef _WIN32
+        return fs_win_error(src, GetLastError(), "cannot read the file");
+#else
+        return fs_failed(src, "cannot read the file");
+#endif
+    }
     FILE* out = z_fopen_excl(d);
     if (!out) {
         fclose(in);

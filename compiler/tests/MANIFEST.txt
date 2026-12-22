@@ -1812,3 +1812,4 @@ probe	compiler/tests/signal_win/sig_child.hua
 probe	compiler/tests/stack_limit_win/stack_test.hua
 probe	compiler/tests/diag_flags_win/fail_prog.hua
 probe	compiler/tests/diag_flags_win/ok_prog.hua
+probe	compiler/tests/fs_error_conformance.hua

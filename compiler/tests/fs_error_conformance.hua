@@ -1,0 +1,154 @@
+// Conformance test: compares fs.Error kinds across sys.files (real disk) and fs.fake (reference)
+// for bad inputs: missing file, missing parent folder, file with trailing slash, folder as file.
+use fs
+
+rule _err_kind(e fs.Error) Text
+    when e
+        fs.NotFound(_) => "NotFound"
+        fs.Denied(_) => "Denied"
+        fs.BadPath(_) => "BadPath"
+        fs.Failed(_, _) => "Failed"
+    end
+end
+
+rule _run_suite(f fs.Files, base Text) [Text]
+    out = [Text]()
+    inputs = [
+        base + "/missing.txt",
+        base + "/nodir/x.txt",
+        base + "/file.txt/",
+        base + "/dir"
+    ]
+    labels = ["missing", "no_parent", "file_slash", "dir_as_file"]
+    each idx from 0..inputs.len
+        p = inputs[idx]
+        lbl = labels[idx]
+
+        when f.read(p)
+            Pass(_) => out.add(f"read|{lbl}|Pass")
+            Fail(e) => out.add(f"read|{lbl}|" + _err_kind(e))
+        end
+        when f.read_bytes(p)
+            Pass(_) => out.add(f"read_bytes|{lbl}|Pass")
+            Fail(e) => out.add(f"read_bytes|{lbl}|" + _err_kind(e))
+        end
+        when f.write(p, "a")
+            Pass(_) => out.add(f"write|{lbl}|Pass")
+            Fail(e) => out.add(f"write|{lbl}|" + _err_kind(e))
+        end
+        if lbl == "missing" or lbl == "no_parent"
+            _ = f.remove(p)
+        end
+        when f.write_bytes(p, Bytes("a"))
+            Pass(_) => out.add(f"write_bytes|{lbl}|Pass")
+            Fail(e) => out.add(f"write_bytes|{lbl}|" + _err_kind(e))
+        end
+        if lbl == "missing" or lbl == "no_parent"
+            _ = f.remove(p)
+        end
+        when f.append(p, "a")
+            Pass(_) => out.add(f"append|{lbl}|Pass")
+            Fail(e) => out.add(f"append|{lbl}|" + _err_kind(e))
+        end
+        if lbl == "missing" or lbl == "no_parent"
+            _ = f.remove(p)
+            if lbl == "no_parent"
+                _ = f.remove(base + "/nodir")
+            end
+        end
+        when f.list(p)
+            Pass(_) => out.add(f"list|{lbl}|Pass")
+            Fail(e) => out.add(f"list|{lbl}|" + _err_kind(e))
+        end
+        when f.info(p)
+            Pass(_) => out.add(f"info|{lbl}|Pass")
+            Fail(e) => out.add(f"info|{lbl}|" + _err_kind(e))
+        end
+        when f.realpath(p)
+            Pass(_) => out.add(f"realpath|{lbl}|Pass")
+            Fail(e) => out.add(f"realpath|{lbl}|" + _err_kind(e))
+        end
+        if lbl != "dir_as_file"
+            when f.remove(p)
+                Pass(_) => out.add(f"remove|{lbl}|Pass")
+                Fail(e) => out.add(f"remove|{lbl}|" + _err_kind(e))
+            end
+        end
+        if lbl != "dir_as_file"
+            when f.move(p, base + "/out_m.txt")
+                Pass(_) => out.add(f"move_src|{lbl}|Pass")
+                Fail(e) => out.add(f"move_src|{lbl}|" + _err_kind(e))
+            end
+        end
+        when f.replace(p, base + "/out_r.txt")
+            Pass(_) => out.add(f"replace_src|{lbl}|Pass")
+            Fail(e) => out.add(f"replace_src|{lbl}|" + _err_kind(e))
+        end
+        when f.copy(p, base + "/out_c.txt")
+            Pass(_) => out.add(f"copy_src|{lbl}|Pass")
+            Fail(e) => out.add(f"copy_src|{lbl}|" + _err_kind(e))
+        end
+        when f.copy(base + "/file.txt", p)
+            Pass(_) => out.add(f"copy_dst|{lbl}|Pass")
+            Fail(e) => out.add(f"copy_dst|{lbl}|" + _err_kind(e))
+        end
+        when f.open(p)
+            Pass(id) =>
+                f.close(id)
+                out.add(f"open|{lbl}|Pass")
+            Fail(e) => out.add(f"open|{lbl}|" + _err_kind(e))
+        end
+        when f.zip_list(p)
+            Pass(_) => out.add(f"zip_list|{lbl}|Pass")
+            Fail(e) => out.add(f"zip_list|{lbl}|" + _err_kind(e))
+        end
+        when f.unzip(p, base + "/uout")
+            Pass(_) => out.add(f"unzip|{lbl}|Pass")
+            Fail(e) => out.add(f"unzip|{lbl}|" + _err_kind(e))
+        end
+    end
+    out
+end
+
+rule main(sys)
+    files = sys.files
+    base = "build/fs_err_conf"
+    _ = files.remove(base + "/missing.txt")
+    _ = files.remove(base + "/nodir/x.txt")
+    _ = files.remove(base + "/nodir")
+    _ = files.remove(base + "/file.txt")
+    _ = files.remove(base + "/dir/inside.txt")
+    _ = files.remove(base + "/dir")
+    _ = files.remove(base + "/out_m.txt")
+    _ = files.remove(base + "/out_r.txt")
+    _ = files.remove(base + "/out_c.txt")
+    _ = files.remove(base)
+    _ = files.make_dir(base + "/dir")
+    _ = files.write(base + "/file.txt", "hello")
+    _ = files.write(base + "/dir/inside.txt", "x")
+
+    fk = fs.fake({
+        base + "/file.txt": "hello",
+        base + "/dir/inside.txt": "x"
+    })
+
+    want = _run_suite(fk, base)
+    got = _run_suite(files, base)
+
+    bad = 0
+    each i from 0..want.len
+        if got[i] != want[i]
+            bad += 1
+            sys.print(f"MISMATCH: real=[{got[i]}] fake=[{want[i]}]")
+        end
+    end
+    sys.print(f"fs_error_conformance: {want.len} checks, {bad} mismatch(es)")
+    _ = files.remove(base + "/file.txt")
+    _ = files.remove(base + "/dir/inside.txt")
+    _ = files.remove(base + "/dir")
+    _ = files.remove(base)
+    if bad > 0
+        sys.exit(1)
+    end
+    sys.print("PASS fs_error_conformance")
+end
