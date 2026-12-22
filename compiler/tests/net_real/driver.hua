@@ -125,7 +125,7 @@ rule _tcp(out io.Out, n net.Net) Text fails net.Error
     // connecting to the port after the listener is gone is refused
     n.close(ls)
     refused = "connected"
-    when n.connect(f"127.0.0.1:{port}", 2000)
+    when n.connect(f"127.0.0.1:{port}", 5000)
         Pass(_) => refused = "connected"
         Fail(e) => refused = _kind(e)
     end

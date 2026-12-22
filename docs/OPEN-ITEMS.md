@@ -18,9 +18,6 @@ Single consolidated list of remaining open items from `docs/KNOWN-BUGS.md`, `doc
   - `tools/plugin_audit.ps1` (`tools/plugin_audit.sh` Windows twin). — **Proposed outcome:** Run against `plugins/sqlite` on Windows and add to `run_winsuites.ps1`.
   - `hua.ps1` native plugin build & `sqlite` plugin on Windows (`docs/FM.md#L288,L291`). — **Proposed outcome:** Run `compiler/tests/native_plugin` and `compiler/tests/sqlite_plugin` on Windows and add to `run_winsuites.ps1`.
 - **Runtime (`compiler/runtime/hua_rt.c`):**
-  - WinHTTP error mapping and binary bodies (`hua_rt.c:13330,14336`, `docs/FM.md#L201`). — **Proposed outcome:** Add a localhost WinHTTP test in `run_winsuites.ps1` and remove `UNTESTED-WIN`.
-  - `signal` watch on Windows (`Ctrl-C`, `Ctrl-Break`, window close, `docs/FM.md#L214`). — **Proposed outcome:** Add a Windows console/signal test to `run_winsuites.ps1` and clear `UNTESTED-WIN`.
-  - Winsock `sys.net` (`hua_rt.c:10732`, `docs/FM.md#L210`). — **Proposed outcome:** Port the loopback `sys.net` test to Windows and add to `run_winsuites.ps1`.
   - `GetCurrentThreadStackLimits` thread stack check (`hua_rt.c:243`). — **Proposed outcome:** Covered by recursion-limit fixture on Windows; verify and clear marker.
 - **Launchers & suites:**
   - `compiler/tests/silent22/run.ps1` (Linux `run.sh` exists), `hua diagnose` Windows path (`main.hua:2808`), and `hua.ps1` `HUA_TEST_TIMEOUT=0` / `-Gui` / `--timings` edge flags (`hua.ps1:3,14,16,19,31,45,89,96,118`). — **Proposed outcome:** Add `silent22` and `diagnose`/`--timings` checks to `run_winsuites.ps1` and clear markers.

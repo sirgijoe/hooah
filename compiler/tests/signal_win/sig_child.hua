@@ -1,0 +1,24 @@
+use signal
+
+rule main(sys)
+    if sys.args.len < 2
+        sys.exit(2)
+    end
+    mode = sys.args[0]
+    ready = sys.args[1]
+    w = sys.signals
+    _ = sys.files.write(ready, "up\n")
+    if mode == "clean"
+        while true
+            if w.wait(50)
+                sys.print("reason=" + w.reason())
+                sys.exit(0)
+            end
+        end
+    else
+        // stuck: never calls requested/wait, so 1st signal is absorbed and 2nd kills it
+        while true
+            sys.clock.sleep(50)
+        end
+    end
+end

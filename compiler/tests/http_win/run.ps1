@@ -1,0 +1,84 @@
+$ErrorActionPreference = "Continue"
+$root = (Resolve-Path "$PSScriptRoot\..\..\..").Path
+Set-Location -LiteralPath $root
+
+# 1. Error mapping (BadUrl, Unreachable)
+$eout = @(& .\hua.cmd run compiler\tests\http_win\http_err_test.hua 2>&1 | ForEach-Object { "$_" })
+if ($LASTEXITCODE -ne 0 -or -not ($eout -contains "http_win errors ok")) {
+    Write-Output "FAIL http_win: http_err_test failed (exit $LASTEXITCODE)"
+    $eout | ForEach-Object { Write-Output $_ }
+    exit 1
+}
+
+# 2. Local HttpListener for 200 text, 200 binary with NUL, 404, and POST Bytes body
+$listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
+$listener.Start()
+$port = $listener.LocalEndpoint.Port
+$base = "http://127.0.0.1:$port"
+
+$srvJob = Start-Job -ScriptBlock {
+    param($port)
+    # Use a fresh TcpListener? Wait: we can't pass $listener across jobs, so start listener inside job and wait, or use Runspace!
+}
+$srvJob | Remove-Job -Force
+
+# Use a background PowerShell runspace in the same process so the bound port is ready immediately
+$ps = [PowerShell]::Create()
+$ps.AddScript({
+    param($listener)
+    for ($reqNum = 0; $reqNum -lt 4; $reqNum++) {
+        $client = $listener.AcceptTcpClient()
+        $stream = $client.GetStream()
+        $buf = New-Object byte[] 4096
+        $read = $stream.Read($buf, 0, $buf.Length)
+        $reqText = [System.Text.Encoding]::ASCII.GetString($buf, 0, $read)
+        $firstLine = ($reqText -split "`r`n")[0]
+        $hdrEnd = $reqText.IndexOf("`r`n`r`n")
+        $bodyBytes = [byte[]]@()
+        if ($hdrEnd -ge 0 -and $read -gt ($hdrEnd + 4)) {
+            $bodyLen = $read - ($hdrEnd + 4)
+            $bodyBytes = New-Object byte[] $bodyLen
+            [Array]::Copy($buf, $hdrEnd + 4, $bodyBytes, 0, $bodyLen)
+        }
+        if ($firstLine -like "GET /text *") {
+            $respBody = [System.Text.Encoding]::UTF8.GetBytes("hello win")
+            $hdr = "HTTP/1.1 200 OK`r`nContent-Length: $($respBody.Length)`r`nConnection: close`r`n`r`n"
+        } elseif ($firstLine -like "GET /bin *") {
+            $respBody = [byte[]]@(65, 0, 66, 67)
+            $hdr = "HTTP/1.1 200 OK`r`nContent-Length: $($respBody.Length)`r`nConnection: close`r`n`r`n"
+        } elseif ($firstLine -like "GET /404 *") {
+            $respBody = [System.Text.Encoding]::UTF8.GetBytes("nope")
+            $hdr = "HTTP/1.1 404 Not Found`r`nContent-Length: $($respBody.Length)`r`nConnection: close`r`n`r`n"
+        } elseif ($firstLine -like "POST /echo *") {
+            $respBody = $bodyBytes
+            $hdr = "HTTP/1.1 200 OK`r`nContent-Length: $($respBody.Length)`r`nConnection: close`r`n`r`n"
+        } else {
+            $respBody = [byte[]]@()
+            $hdr = "HTTP/1.1 400 Bad Request`r`nContent-Length: 0`r`nConnection: close`r`n`r`n"
+        }
+        $hdrBytes = [System.Text.Encoding]::ASCII.GetBytes($hdr)
+        $stream.Write($hdrBytes, 0, $hdrBytes.Length)
+        if ($respBody.Length -gt 0) { $stream.Write($respBody, 0, $respBody.Length) }
+        $stream.Flush()
+        $client.Close()
+    }
+}).AddArgument($listener) | Out-Null
+$handle = $ps.BeginInvoke()
+
+try {
+    $bout = @(& .\hua.cmd run compiler\tests\http_win\http_body_test.hua -- $base 2>&1 | ForEach-Object { "$_" })
+    $rc = $LASTEXITCODE
+} finally {
+    $ps.EndInvoke($handle) | Out-Null
+    $ps.Dispose()
+    $listener.Stop()
+}
+
+if ($rc -ne 0 -or -not ($bout -contains "http_win body ok")) {
+    Write-Output "FAIL http_win: http_body_test failed (exit $rc)"
+    $bout | ForEach-Object { Write-Output $_ }
+    exit 1
+}
+
+Write-Output "PASS http_win"
+exit 0

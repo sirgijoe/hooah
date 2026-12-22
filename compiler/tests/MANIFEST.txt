@@ -1803,3 +1803,9 @@ reject	compiler/tests/call_order_checks/reject_index_target.hua	the order is not
 reject	compiler/tests/call_order_checks/reject_assign_target.hua	the order is not defined here
 reject	compiler/tests/miscompile-tests/reject_reverse.hua	use `.reversed` for a new reversed value
 reject	compiler/tests/miscompile-tests/reject_append_text.hua	use `.append(p, txt)`
+probe	compiler/tests/proc_env_win/env_test.hua
+probe	compiler/tests/proc_rw_win/echo_child.hua
+probe	compiler/tests/proc_rw_win/rw_test.hua
+probe	compiler/tests/http_win/http_body_test.hua
+probe	compiler/tests/http_win/http_err_test.hua
+probe	compiler/tests/signal_win/sig_child.hua

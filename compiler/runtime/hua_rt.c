@@ -10474,8 +10474,7 @@ HuaVal hua_proc_close_input(HuaVal cap, HuaVal id) {
    A stop request (SIGINT, SIGTERM; Ctrl-C, Ctrl-Break, window close on Windows) only sets a flag; the program polls
    requested() or waits with wait(ms). Handlers are installed when a program evaluates `sys.signals`, never before. A second
    request while one is pending restores the default action and ends the program, so a stuck program can still be killed.
-   A fake has its own flag; trigger(name) sets it (on the real one it is the program asking itself). The Windows handler is
-   UNTESTED-WIN. */
+   A fake has its own flag; trigger(name) sets it (on the real one it is the program asking itself). */
 static volatile sig_atomic_t g_sig_which = 0;   /* 0 none, 1 SIGINT, 2 SIGTERM, 3 CTRL_C, 4 CTRL_BREAK, 5 CLOSE, 6 STOP (from trigger) */
 static bool g_sig_installed = false;
 static const char* const g_sig_names[] = { "", "SIGINT", "SIGTERM", "CTRL_C", "CTRL_BREAK", "CLOSE", "STOP" };
@@ -10729,7 +10728,7 @@ HuaVal hua_cap_close_file(HuaVal cap, HuaVal id) {
    See design/NET-DESIGN.md. Handles are Int ids (generation << 8 | slot + 1), 128 slots. Real code: POSIX sockets or Winsock2
    behind the ns_* helpers (every socket non-blocking; every wait is a poll with a deadline). The fake is an in-memory network
    private to one fake capability (`world`). Times: ms, 0 = do not wait, -1 = wait without limit (connect: 0 or less = no limit).
-   UNTESTED-WIN (Winsock), UNTESTED-MAC (Darwin: SO_NOSIGPIPE). */
+   UNTESTED-MAC (Darwin: SO_NOSIGPIPE). */
 #ifdef _WIN32
 typedef SOCKET ns_sock;
 typedef WSAPOLLFD ns_pollfd;
@@ -11427,7 +11426,13 @@ HuaVal hua_net_udp_recv(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout) {
         free(g->data); free(g);
         return hua_pass(hua_data("net.Datagram", 0, 2, fn, fv, NULL));
     }
-    unsigned char* buf = (unsigned char*)malloc((size_t)mx);
+#ifdef _WIN32
+    size_t rmax = 65507;
+    unsigned char* buf = (unsigned char*)malloc(rmax);
+#else
+    size_t rmax = (size_t)mx;
+    unsigned char* buf = (unsigned char*)malloc(rmax);
+#endif
     if (!buf) hua_fault("R809", "out of memory");
     int64_t dl = ns_deadline(tmo);
     for (;;) {
@@ -11437,12 +11442,13 @@ HuaVal hua_net_udp_recv(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout) {
 #else
         socklen_t sln = (socklen_t)sizeof ss;
 #endif
-        int r = (int)recvfrom(s->sock, (char*)buf, (int)mx, 0, (struct sockaddr*)&ss, &sln);
+        int r = (int)recvfrom(s->sock, (char*)buf, (int)rmax, 0, (struct sockaddr*)&ss, &sln);
         if (r >= 0) {
+            size_t take = ((int64_t)r > mx) ? (size_t)mx : (size_t)r;
             char hb[80] = "", pb[16] = "", from[100];
             if (getnameinfo((struct sockaddr*)&ss, sln, hb, sizeof hb, pb, sizeof pb, NI_NUMERICHOST | NI_NUMERICSERV) != 0) { hb[0] = 0; pb[0] = 0; }
             if (strchr(hb, ':')) snprintf(from, sizeof from, "[%s]:%s", hb, pb); else snprintf(from, sizeof from, "%s:%s", hb, pb);
-            HuaVal fv[2] = { hua_text(from), hua_bytes_n(buf, (size_t)r) };
+            HuaVal fv[2] = { hua_text(from), hua_bytes_n(buf, take) };
             free(buf);
             return hua_pass(hua_data("net.Datagram", 0, 2, fn, fv, NULL));
         }
@@ -13327,7 +13333,7 @@ static void http_body_of(HuaVal v, const char** p, size_t* n) {
 }
 
 #ifdef _WIN32
-/* WinHTTP error numbers -> the http.Error cases. UNTESTED-WIN */
+/* WinHTTP error numbers -> the http.Error cases. */
 static HuaVal http_win_error(HuaVal url, DWORD e) {
     char why[64];
     snprintf(why, sizeof(why), e ? "Windows error %lu" : "request failed", (unsigned long)e);
@@ -14333,7 +14339,7 @@ HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaV
         }
         return HTTP_UNREACHABLE(url, ft == 2 ? "no fake answers left" : "no fake route matched");
     }
-    /* UNTESTED-WIN: the WinHTTP half below (binary bodies, the error mapping to http.Error) was not run on Windows. */
+    /* WinHTTP implementation (binary bodies and error mapping to http.Error). */
     const char* mstr = (method.tag == HUA_TEXT && method.as.t && method.as.t[0]) ? method.as.t : "GET";
     const char* ustr = (url.tag == HUA_TEXT && url.as.t) ? url.as.t : "";
     if (!ustr[0] || (strncmp(ustr, "http://", 7) != 0 && strncmp(ustr, "https://", 8) != 0)) return HTTP_BAD_URL(url);

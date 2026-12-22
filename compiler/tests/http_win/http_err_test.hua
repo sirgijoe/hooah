@@ -1,0 +1,63 @@
+use http
+use net
+
+rule _err_kind(e http.Error) Text
+    when e
+        http.BadUrl(_) => "BadUrl"
+        http.Unreachable(_, _) => "Unreachable"
+        http.TimedOut(_) => "TimedOut"
+        http.Tls(_, _) => "Tls"
+        http.Failed(_, _) => "Failed"
+    end
+end
+
+rule main(sys)
+    n = sys.net
+    c = sys.http
+    bad = 0
+
+    // Start a tiny single-threaded HTTP/1.1 test server on loopback
+    ls = 0
+    when n.listen("127.0.0.1:0")
+        Pass(id) => ls = id
+        Fail(e) =>
+            sys.print(f"FAIL listen: {e}")
+            sys.exit(1)
+    end
+    port = n.local_port(ls)
+
+    // Pick an unused port for Unreachable test
+    ls2 = n.listen("127.0.0.1:0").or(-1)
+    closed_port = n.local_port(ls2)
+    n.close(ls2)
+
+    // Test 1: BadUrl
+    when c.get("not-a-url")
+        Pass(_) =>
+            bad += 1
+            sys.print("FAIL BadUrl passed")
+        Fail(e) =>
+            if _err_kind(e) != "BadUrl"
+                bad += 1
+                sys.print("FAIL BadUrl got " + _err_kind(e))
+            end
+    end
+
+    // Test 2: Unreachable (closed port)
+    when c.get(f"http://127.0.0.1:{closed_port}/")
+        Pass(_) =>
+            bad += 1
+            sys.print("FAIL Unreachable passed")
+        Fail(e) =>
+            if _err_kind(e) != "Unreachable"
+                bad += 1
+                sys.print("FAIL Unreachable got " + _err_kind(e))
+            end
+    end
+
+    n.close(ls)
+    if bad > 0
+        sys.exit(1)
+    end
+    sys.print("http_win errors ok")
+end
