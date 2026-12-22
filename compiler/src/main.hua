@@ -2944,6 +2944,11 @@ rule _fm(args [Text], files fs.Files, app_dir Text, env_root Text?, full Text?, 
             brief = true
         else if a == "--tools"
             tools_only = true
+        else if a == "--builtins"
+            each sig from checker.builtin_signatures()
+                out.print(sig)
+            end
+            return Pass(Nothing)
         else if a == "--for"
             if i + 1 >= args.len
                 return Fail("usage: hua fm [file.hua] --for \"<task words>\"")
@@ -2970,7 +2975,7 @@ rule _fm(args [Text], files fs.Files, app_dir Text, env_root Text?, full Text?, 
                 end
             end
         else if a.starts_with("-")
-            return Fail(devtools.with_hint(f"hua fm: unknown flag `{a}`", a, ["--brief", "--with-core", "--list", "--topic", "--tools", "--for"]))
+            return Fail(devtools.with_hint(f"hua fm: unknown flag `{a}`", a, ["--brief", "--with-core", "--list", "--topic", "--tools", "--for", "--builtins"]))
         else if file == ""
             file = a
         else

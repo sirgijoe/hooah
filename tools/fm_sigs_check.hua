@@ -2,7 +2,6 @@
 // and type-check each against `hua check`.
 // Run: sh ./hua.sh run tools/fm_sigs_check.hua [-- --fm <path>] [--reverse]
 
-use fs
 use proc
 use path
 
@@ -58,11 +57,26 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "core_brief:s" or key == "core_notes:s"
         return "\"1\""
     end
-    if key == "core_notes:i" or key == "lists:i" or key == "bytes:i" or key == "time:ms" or key == "ui:ms" or key == "ui:x" or key == "ui:y"
+    if key == "result:default"
         return "0"
     end
-    if key == "core_notes:x" or key == "lists:x" or key == "rand:lo" or key == "json:v" or key == "fsstream:id" or key == "proc:id" or key == "net:conn" or key == "net:sock" or key == "ui:id"
+    if key == "result:err"
+        return "\"err\""
+    end
+    if key == "core_notes:i" or key == "lists:i" or key == "bytes:i" or key == "time:ms" or key == "ui:ms" or key == "ui:x" or key == "ui:y" or key == "ui:n" or key == "ui:scale" or key == "ui:color" or key == "ui:fg" or key == "ui:bg" or key == "ui:radius"
+        return "0"
+    end
+    if key == "core_notes:x" or key == "lists:x" or key == "lists:other" or key == "round:y" or key == "rand:lo" or key == "json:v" or key == "fsstream:id" or key == "proc:id" or key == "proc:timeout_ms" or key == "net:conn" or key == "net:sock" or key == "net:listener" or key == "net:id" or key == "ui:id" or key == "http:id" or key == "math:x" or key == "math:y" or key == "math:a" or key == "math:b" or key == "math:lo" or key == "math:hi" or key == "bits:a" or key == "bits:b" or key == "bits:n"
+        if key == "lists:other"
+            return "[2]"
+        end
         return "1"
+    end
+    if key == "lists:sep" or key == "text:sep" or key == "text:seps" or key == "text:chars" or key == "text:a" or key == "text:b" or key == "text:sub" or key == "text:fill"
+        return "\",\""
+    end
+    if key == "text:w"
+        return "4"
     end
     if key == "core_notes:rule" or key == "lists:rule" or key == "peritem:rule"
         return "is_pos"
@@ -73,13 +87,22 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "round:d" or key == "round:digits"
         return "1"
     end
-    if key == "maps:k" or key == "text:p"
+    if key == "maps:k" or key == "text:p" or key == "io:v" or key == "json:key" or key == "signal:name"
         return "\"a\""
     end
-    if key == "sets:t"
+    if key == "io:n"
+        return "0"
+    end
+    if key == "io:b"
+        return "Bytes(\"ab\")"
+    end
+    if key == "sets:t" or key == "sets:x"
+        if key == "sets:x"
+            return "1"
+        end
         return "sb"
     end
-    if key == "sets:desc" or key == "sorting:desc"
+    if key == "sets:desc" or key == "sorting:desc" or key == "lists:desc"
         return "desc"
     end
     if key == "bytes:[ints]"
@@ -97,26 +120,47 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "bytes:p"
         return "\"a.bin\""
     end
-    if key == "bytes:b"
+    if key == "bytes:b" or key == "bytes:other"
         return "Bytes(\"ab\")"
     end
     if key == "io:k" or key == "io:name" or key == "env:name"
         return "\"HOME\""
     end
-    if key == "fs:p" or key == "fs:src"
+    if key == "fs:p" or key == "fs:src" or key == "fsstream:p" or key == "proc:src" or key == "path:a" or key == "path:b"
         return "\"a.txt\""
     end
-    if key == "fs:txt" or key == "ui:txt" or key == "proc:data"
+    if key == "fs:txt" or key == "ui:txt" or key == "proc:data" or key == "ai:prompt" or key == "hash:x" or key == "hash:key" or key == "hash:msg"
         return "\"hi\""
     end
-    if key == "fs:dir"
+    if key == "fs:dir" or key == "proc:cwd"
         return "\".\""
     end
-    if key == "fs:dst"
+    if key == "fs:dst" or key == "proc:dst"
         return "\"b.txt\""
     end
     if key == "fs:zip_path"
         return "\"a.zip\""
+    end
+    if key == "fs:[paths]"
+        return "[\"a.txt\"]"
+    end
+    if key == "fs:routes" or key == "http:routes" or key == "proc:routes" or key == "dialogs:routes" or key == "env:vars" or key == "proc:vars"
+        return "{\"a\": \"b\"}"
+    end
+    if key == "rand:seed"
+        return "1"
+    end
+    if key == "ai:replies"
+        return "[\"hi\"]"
+    end
+    if key == "ui:screens"
+        return "[0, 0, 800, 600]"
+    end
+    if key == "ui:rows"
+        return "\"#\""
+    end
+    if key == "ui:pixels"
+        return "Bytes(\"abcd\")"
     end
     if key == "fsstream:max" or key == "net:max"
         return "64"
@@ -127,7 +171,7 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "time:dt"
         return "time.from_ms(0)"
     end
-    if key == "rand:hi" or key == "net:ms"
+    if key == "rand:hi" or key == "net:ms" or key == "signal:ms"
         return "10"
     end
     if key == "rand:xs"
@@ -135,6 +179,9 @@ rule _chunk_arg(chunk Text, arg Text) Text
     end
     if key == "json:txt"
         return "\"{}\""
+    end
+    if key == "json:default"
+        return "json.Null"
     end
     if key == "csv:txt"
         return "\"a,b\""
@@ -160,14 +207,23 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "http:body"
         return "\"\""
     end
+    if key == "http:content_type"
+        return "\"text/plain\""
+    end
     if key == "http:headers"
         return "{\"Accept\": \"text/plain\"}"
     end
-    if key == "proc:cmd"
-        return "\"echo hi\""
+    if key == "proc:cmd" or key == "proc:program"
+        return "\"echo\""
+    end
+    if key == "proc:[args]"
+        return "[\"hi\"]"
     end
     if key == "net:addr"
         return "\"127.0.0.1:80\""
+    end
+    if key == "net:data"
+        return "\"hi\""
     end
     if key == "net:[ids]"
         return "[1]"
@@ -204,6 +260,9 @@ end
 
 rule _receiver(chunk Text, obj Text) [Text]
     key = chunk + ":" + obj
+    if key == "result:x"
+        return ["ox", "ox Int?"]
+    end
     if key == "core_notes:" or key == "core_notes:xs" or key == "lists:" or key == "lists:xs" or key == "peritem:xs" or key == "sets:" or key == "sorting:"
         return ["xs", "xs [Int]"]
     end
@@ -222,8 +281,14 @@ rule _receiver(chunk Text, obj Text) [Text]
     if key == "bytes:pieces"
         return ["[Bytes(\"a\")]"]
     end
-    if key == "bytes:files" or key == "fs:" or key == "fsstream:files"
+    if key == "bytes:files" or key == "fs:" or key == "fs:files" or key == "fsstream:files"
         return ["files", "files fs.Files"]
+    end
+    if key == "io:out"
+        return ["o", "o io.Out"]
+    end
+    if key == "json:jv"
+        return ["jv", "jv json.Value"]
     end
     if key == "text:" or key == "text:s"
         return ["\"abc\""]
@@ -240,14 +305,23 @@ rule _receiver(chunk Text, obj Text) [Text]
     if key == "proc:runner"
         return ["runner", "runner proc.Runner"]
     end
+    if key == "proc:j"
+        return ["j", "j jobs.Runner"]
+    end
     if key == "net:n"
         return ["n", "n net.Net"]
+    end
+    if key == "signal:w"
+        return ["w", "w signal.Watch"]
     end
     if key == "dialogs:d"
         return ["d", "d dialogs.Picker"]
     end
-    if key == "env:"
+    if key == "env:" or key == "env:e"
         return ["e", "e env.Env"]
+    end
+    if key == "ai:model"
+        return ["model", "model ai.Model"]
     end
     if key == "ui:u"
         return ["u", "u ui.Ui"]
@@ -255,17 +329,20 @@ rule _receiver(chunk Text, obj Text) [Text]
     [Text]()
 end
 
-rule _chunk_use(chunk Text) Text
+rule _chunk_use(chunk Text) [Text]
     if chunk == "bytes"
-        return "base64"
+        return ["base64"]
     end
-    if chunk in ["path", "time", "rand", "json", "csv", "regex", "http", "proc", "net", "dialogs", "gzip", "env", "ui", "fs"]
-        return chunk
+    if chunk == "proc"
+        return ["proc", "jobs"]
+    end
+    if chunk in ["path", "time", "rand", "json", "csv", "regex", "http", "net", "signal", "dialogs", "hash", "math", "bits", "ai", "gzip", "env", "ui", "fs", "io"]
+        return [chunk]
     end
     if chunk == "fsstream"
-        return "fs"
+        return ["fs"]
     end
-    ""
+    [Text]()
 end
 
 rule _replace_word(s Text, word Text, repl Text) Text
@@ -297,17 +374,23 @@ rule _replace_word(s Text, word Text, repl Text) Text
     out
 end
 
-rule _subst_generics(expr Text, ret Text) ExprRet
+rule _subst_generics(chunk Text, expr Text, ret Text) ExprRet
     r = ret.replace("{K: V}", "{Text: Int}")
     r = r.replace("V?", "Int?")
     r = _replace_word(r, "V", "Int")
     e = expr
+    if chunk == "round"
+        r = _replace_word(r, "T", "Float")
+        return ExprRet(e, r)
+    end
     if e.contains("<T>")
         e = e.replace("<T>", "<Item>")
         r = _replace_word(r, "T", "Item")
     else
         r = r.replace("[T]", "[Int]").replace("{T}", "{Int}").replace("T?", "Int?")
         r = _replace_word(r, "T", "Int")
+        r = _replace_word(r, "U", "Bool")
+        r = _replace_word(r, "E", "Text")
     end
     ExprRet(e, r)
 end
@@ -369,7 +452,12 @@ rule _build_call(chunk Text, raw_call Text) CallBuild
     params = [Text]()
     needs_sys = false
     recv_expr = head
-    if head.starts_with("sys.")
+    if chunk == "result" and raw_call.starts_with("x.or_err(")
+        recv_expr = "Pass(1).or_err"
+    else if chunk == "json" and raw_call.starts_with("jv.or(")
+        recv_expr = "jvo.or"
+        params.add("jvo json.Value?")
+    else if head.starts_with("sys.")
         needs_sys = true
     else if head.starts_with(".")
         rec = _receiver(chunk, "")
@@ -468,74 +556,52 @@ rule _run_hua_check(runner proc.Runner, file_path Text) proc.Result fails Text
     runner.run_args("sh", ["-c", f"./hua.sh check {file_path} 2>&1"], 0)
 end
 
-rule _reverse_report(files fs.Files, fm_text Text, out io.Out)
-    chk_res = files.read("compiler/src/checker.hua")
-    when chk_res
-        Fail(e) =>
-            out.print(f"Reverse scan skipped: {e}")
-            return
-        Pass(chk) =>
-            calls = [Text]()
-            each line from chk.lines
-                t = line.trim
-                if t.contains("bt == \"StdMod:") and t.contains("mname == \"")
-                    m1 = t.after("bt == \"StdMod:")
-                    if m1.contains("\"")
-                        mod = m1[0..m1.index_of("\"").or(0)]
-                        m2 = t.after("mname == \"")
-                        if m2.contains("\"")
-                            fn_name = m2[0..m2.index_of("\"").or(0)]
-                            key = mod + "." + fn_name
-                            if not (key in calls)
-                                calls.add(key)
-                            end
-                        end
-                    end
-                else if t.contains("bt == \"StdMod:") and t.contains("mname in [")
-                    m1 = t.after("bt == \"StdMod:")
-                    if m1.contains("\"")
-                        mod = m1[0..m1.index_of("\"").or(0)]
-                        m2 = t.after("mname in [")
-                        if m2.contains("]")
-                            inner = m2[0..m2.index_of("]").or(0)]
-                            each part from inner.split(",")
-                                q1 = part.index_of("\"")
-                                when q1
-                                    Hold(p1) =>
-                                        rest = part[p1 + 1..part.len]
-                                        q2 = rest.index_of("\"")
-                                        when q2
-                                            Hold(p2) =>
-                                                key = mod + "." + rest[0..p2]
-                                                if not (key in calls)
-                                                    calls.add(key)
-                                                end
-                                            Absent => _ = 0
-                                        end
-                                    Absent => _ = 0
-                                end
-                            end
-                        end
-                    end
-                end
-            end
-            undoc = [Text]()
-            each c from calls.sorted
-                dot_i = c.index_of(".").or(0)
-                mod = c[0..dot_i]
-                fn_name = c[dot_i + 1..c.len]
-                if mod == "ui" and not (fn_name in ["text_width", "text_fit", "font_metrics"])
-                    continue
-                end
-                if not fm_text.contains(c) and not fm_text.contains(fn_name)
-                    undoc.add(c)
-                end
-            end
-            out.print(f"Reverse scan (checker StdMod calls): {calls.len} total, {undoc.len} undocumented in FM.md")
-            each u from undoc
-                out.print(f"  UNDOCUMENTED: {u}")
-            end
+rule _reverse_report(runner proc.Runner, found [SigEntry], out io.Out) Int fails Text
+    res = runner.run_args("sh", ["-c", "./hua.sh fm --builtins"], 0)?
+    if res.code != 0
+        out.print("FAIL fm_sigs: `hua fm --builtins` failed")
+        return Pass(1)
     end
+    fm_heads = [Text]()
+    each sg from found
+        lp = sg.call.index_of("(").or(-1)
+        if lp > 0
+            h = sg.call[0..lp].trim
+            if h.starts_with("v = ")
+                h = h[4..h.len].trim
+            end
+            if not (h in fm_heads)
+                fm_heads.add(h)
+            end
+        end
+    end
+    total_b = 0
+    missing = [Text]()
+    each line from res.stdout.lines
+        each bsig from _extract_line_sigs(line, 0, "builtins")
+            total_b += 1
+            lp = bsig.call.index_of("(").or(-1)
+            if lp > 0
+                bh = bsig.call[0..lp].trim
+                dot_i = bh.index_of(".").or(-1)
+                bare = bh
+                if dot_i >= 0
+                    bare = bh[dot_i..bh.len]
+                end
+                if not (bh in fm_heads) and not (bare in fm_heads)
+                    missing.add(f"`{bsig.call}` -> `{bsig.ret}`")
+                end
+            end
+        end
+    end
+    out.print(f"Reverse check (fm --builtins): {total_b} built-in(s), {missing.len} undocumented in FM.md")
+    each m from missing
+        out.print(f"  FAIL UNDOCUMENTED: {m}")
+    end
+    if missing.len > 0 or total_b == 0
+        return Pass(1)
+    end
+    Pass(0)
 end
 
 rule main(sys) fails Text
@@ -612,10 +678,9 @@ rule main(sys) fails Text
     verified = 0
     failed = 0
     each ch from chunks
-        use_mod = _chunk_use(ch)
         uses = [Text]()
-        if use_mod != ""
-            uses.add(f"use {use_mod}")
+        each um from _chunk_use(ch)
+            uses.add(f"use {um}")
         end
         chunk_rules = [Text]()
         line_map = [RuleLineMap]()
@@ -632,7 +697,7 @@ rule main(sys) fails Text
                 sig_idx += 1
                 continue
             end
-            er = _subst_generics(cb.expr, sg.ret)
+            er = _subst_generics(ch, cb.expr, sg.ret)
             if cb.params.len == 1 and cb.params[0] == "sys"
                 sub_path = path.join(tmp_dir, f"{ch}_sys_{sys_idx}.hua")
                 sys_idx += 1
@@ -717,7 +782,10 @@ rule main(sys) fails Text
     end
 
     if do_reverse
-        _reverse_report(sys.files, txt, sys.out)
+        rev_rc = _reverse_report(sys.proc, found, sys.out)?
+        if rev_rc != 0
+            failed += 1
+        end
     end
 
     if failed > 0 or verified == 0
