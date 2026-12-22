@@ -47,10 +47,10 @@ jobs:
         shell: pwsh
         run: ./hua.cmd check --strict compiler/src/main.hua
 
-      - name: Shipped examples check
+      - name: Examples check
         shell: pwsh
         run: |
-          Get-ChildItem -Recurse -Filter *.hua examples/apps,examples/reference | Sort-Object FullName | ForEach-Object {
+          Get-ChildItem -Recurse -Filter *.hua examples | Sort-Object FullName | ForEach-Object {
             ./hua.cmd check $_.FullName | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "FAIL: $($_.FullName)" }
           }

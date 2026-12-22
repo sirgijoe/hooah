@@ -61,12 +61,11 @@ rule format_report(entries [model.LogEntry], stats {Text: model.ServiceStat}) Te
     if entries.len > 0
         first_iso = time.iso(time.from_ms(entries[0].ms))
     end
-    payload = {
+    json.emit({
         "count": entries.len,
         "first_ts": first_iso,
         "services": rows
-    }
-    json.emit(payload)
+    })
 end
 
 rule generate_entries(seed Int, count Int, clock time.Clock) [model.LogEntry]

@@ -218,7 +218,7 @@ The compiler works on its own. Frontier models can write Hooah directly using th
 |---|---|
 | `compiler/` | The self-hosting compiler (`src/`), the C11 runtime (`runtime/`), the locked surface spec (`SPEC.md`) and its tests |
 | `compiler/bootstrap/` | The compiler's own C output (`hua.c`), used to build it on Linux and macOS |
-| `examples/` | Example programs: `apps/`, `reference/`, `language_test/` and `benchmarks/` |
+| `examples/` | Example programs: `apps/`, `reference/` and `benchmarks/` |
 | `plugins/` | Optional native plugins (sqlite, tls, image, audio, mysql, redis and more), each pinned by hash and checked for the system calls it may use |
 | `tools/` | Test, proof and verification scripts and the benchmark helpers |
 | `docs/` | Field manual, agent workflow, known bugs and the benchmark ledger |
