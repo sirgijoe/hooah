@@ -68,9 +68,9 @@ jobs:
       - name: MCP parity and refusals
         run: sh ./compiler/tests/mcp_parity/run.sh
 
-      - name: Install Linux X11 test dependencies
+      - name: Install Linux X11 and PostgreSQL test dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y xvfb libx11-dev
+        run: sudo apt-get update && sudo apt-get install -y xvfb libx11-dev postgresql
 
       - name: Real-window UI tests (Linux Xvfb)
         if: runner.os == 'Linux'
@@ -79,6 +79,16 @@ jobs:
           printf '%s\n' "$out"
           if printf '%s\n' "$out" | grep -q '^SKIP '; then
             echo "ui_real skipped in CI; treating skip as failure" >&2
+            exit 1
+          fi
+
+      - name: PostgreSQL plugin live-server tests (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          out=$(sh ./compiler/tests/postgres_plugin/run.sh)
+          printf '%s\n' "$out"
+          if printf '%s\n' "$out" | grep -q '^SKIP '; then
+            echo "postgres_plugin skipped in CI; treating skip as failure" >&2
             exit 1
           fi
 
