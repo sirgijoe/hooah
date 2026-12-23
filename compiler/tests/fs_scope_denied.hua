@@ -38,3 +38,36 @@ rule _list(files fs.Files) Bool
 end
 
 >> _list(fs.fake({"x": "X"}))
+
+// An absolute path that is inside the folder is not a path that leaves it; one that is outside still is, also through `..` or a longer name.
+rule _abs(p Text) Text
+    ro = fs.fake({"/data/in/a.txt": "A", "/data/x": "X", "/data/in2/b": "B"}).read_only("/data/in")
+    when ro.read(p)
+        Pass(t) => t
+        Fail(e) => when e
+            fs.Denied(_) => "denied"
+            fs.NotFound(_) => "notfound"
+            _ => "other"
+        end
+    end
+end
+
+>> _abs("a.txt") == "A"
+>> _abs("/data/in/a.txt") == "A"
+>> _abs("//data/./in//a.txt") == "A"
+>> _abs("/data/in/none") == "notfound"
+>> _abs("/data/x") == "denied"
+>> _abs("/data/in/../x") == "denied"
+>> _abs("/data/in2/b") == "denied"
+>> _abs("/data") == "denied"
+>> _abs("/") == "denied"
+
+rule _abs_rest(files fs.Files) Text
+    ro = files.read_only("/data/in")
+    names = ro.list("/data/in").or(["denied"])
+    in_ok = ro.exists("/data/in/a.txt")
+    out_ok = ro.exists("/data/x")
+    f"{names} {in_ok} {out_ok}"
+end
+
+>> _abs_rest(fs.fake({"/data/in/a.txt": "A", "/data/x": "X", "/data/in/sub/c": "C"})) == "[\"a.txt\", \"sub\"] true false"

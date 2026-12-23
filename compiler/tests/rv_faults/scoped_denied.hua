@@ -53,6 +53,45 @@ rule main(sys)
     if _verdict(up, "secret.txt") != "read S"
         bad.add("a folder reached through .. in the handle's own path was refused")
     end
+    // an absolute path inside the folder is allowed, however the folder and the path are written; outside stays denied
+    _ = files.make_dir(base + "/in/sub")
+    _ = files.make_dir(base + "/in2")
+    _ = files.write(base + "/in2/ok.txt", "N")
+    _ = files.write(base + "/in/sub/c.txt", "C")
+    _ = run.run(f"ln -s ok.txt {base}/in/self.txt; ln -s .. {base}/in/up; ln -s in {base}/alias; ln -s sub/deep {base}/in/jump; mkdir {base}/in/sub/deep")
+    here = files.realpath(base).or("")
+    abs_checks = [["/in/ok.txt", "read K"], ["/in/sub/c.txt", "read C"], ["//in/./ok.txt", "read K"], ["/in/../in/ok.txt", "read K"],
+        ["/alias/ok.txt", "read K"], ["/in/self.txt", "read K"], ["/in/none.txt", "notfound"], ["/in/nodir/none.txt", "notfound"], ["/in/jump/../c.txt", "read C"],
+        ["/secret.txt", "denied"], ["/in/../secret.txt", "denied"], ["/in2/ok.txt", "denied"], ["/in/link.txt", "denied"], ["/in/up/secret.txt", "denied"],
+        ["/in/up/in/ok.txt", "read K"], ["", "denied"], ["/none.txt", "denied"]]
+    each root from [base + "/in", here + "/in", base + "/alias", here + "/alias", base + "/in/", base + "/in2/../in"]
+        ra = files.read_only(root)
+        each c from abs_checks
+            v = _verdict(ra, here + c[0])
+            if v != c[1]
+                bad.add(f"root {root}, read (absolute) {c[0]}: {v}")
+            end
+        end
+        back = ra.realpath("ok.txt").or("no path")
+        if _verdict(ra, back) != "read K"
+            bad.add(f"root {root}: the path realpath gave was refused")
+        end
+        if not ra.list(here + "/in").or([]).contains("ok.txt")
+            bad.add(f"root {root}: list of the folder by its absolute path was refused")
+        end
+        if ra.list(here).is_pass
+            bad.add(f"root {root}: list of the parent by its absolute path was allowed")
+        end
+        when ra.info(here + "/in/self.txt")
+            Pass(i) => if not i.is_link
+                bad.add(f"root {root}: info by absolute path lost is_link")
+            end
+            Fail(_) => bad.add(f"root {root}: info by absolute path failed")
+        end
+    end
+    if _verdict(files.read_only("/"), here + "/in/ok.txt") != "read K"
+        bad.add("read_only(/) refused a file under it")
+    end
     if bad.is_empty
         sys.print("scoped_denied ok")
     else

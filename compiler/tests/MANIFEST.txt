@@ -1852,6 +1852,7 @@ reject	compiler/tests/cold2/http_response_one_error.hua	1 error(s)
 reject	compiler/tests/cold2/unknown_named_one_error.hua	1 error(s)
 pass	compiler/tests/ui_fake_open.hua	1 examples: 1 passed
 support	compiler/tests/junction_win/probe.hua
+support	compiler/tests/reparse_win/probe.hua
 reject	compiler/tests/cold2_partly/typo.hua	data `Pair` has no field `rigth`; did you mean `right`?
 reject	compiler/tests/cold2_partly/dup.hua	`Pair` gets field `left` twice; remove the second `left:`, or rename it to `right`, which is not set
 reject	compiler/tests/cold2_partly/missing.hua	missing `right`; write `Pair(left: .., right: ..)`

@@ -4102,8 +4102,8 @@ HuaVal hua_fs_fake_read(HuaVal files) {
     return v;
 }
 
-/* A capability scoped to a folder may not leave it: no absolute paths, no `..` that climbs out,
-   and (where the OS allows) no symlink that points outside. */
+/* A capability scoped to a folder may not leave it: no `..` that climbs out, no symlink or junction that points outside, and an
+   absolute path only when it is inside the folder (abs_in_root turns it into the path from the folder first). */
 static bool rel_leaves_root(const char* rel) {
     if (!rel) return false;
     if (rel[0] == '/' || rel[0] == '\\') return true;
@@ -4180,12 +4180,188 @@ static bool win_confine(const char* root, const char* full) {
 }
 #endif
 
+/* What is left of `p` below the folder `dir`, both absolute and compared name by name ("." and doubled separators skipped, `..` kept as it
+   is); NULL when `p` does not start with `dir`. `back` says whether `\\` separates names too. */
+static const char* path_below(const char* dir, const char* p, bool back) {
+#define PB_SEP(c) ((c) == '/' || (back && (c) == '\\'))
+    const char* q[2] = { dir, p };
+    for (;;) {
+        size_t n[2];
+        for (int k = 0; k < 2; k++) {
+            while (PB_SEP(*q[k]) || (*q[k] == '.' && (q[k][1] == '\0' || PB_SEP(q[k][1])))) q[k]++;
+            n[k] = 0;
+            while (q[k][n[k]] && !PB_SEP(q[k][n[k]])) n[k]++;
+        }
+        if (n[0] == 0) return q[1];
+        if (n[0] != n[1] || strncmp(q[0], q[1], n[0]) != 0) return NULL;
+        q[0] += n[0];
+        q[1] += n[1];
+    }
+#undef PB_SEP
+}
+
+#ifdef _WIN32
+/* A resolved path without its \\?\ prefix (\\?\UNC\server\x becomes \\server\x), in place. */
+static void win_plain(wchar_t* w) {
+    if (wcsncmp(w, L"\\\\?\\UNC\\", 8) == 0) { w[6] = L'\\'; memmove(w, w + 6, (wcslen(w + 6) + 1) * sizeof(wchar_t)); }
+    else if (wcsncmp(w, L"\\\\?\\", 4) == 0 && w[4] && w[5] == L':') memmove(w, w + 4, (wcslen(w + 4) + 1) * sizeof(wchar_t));
+}
+
+/* The full path as Windows reads it (`..` and `.` taken out, `\` between names); nothing on disk is looked at. */
+static wchar_t* win_full(const char* s) {
+    wchar_t* w = fs_wide(s);
+    for (wchar_t* c = w; *c; c++) if (*c == L'/') *c = L'\\';
+    win_plain(w);
+    DWORD n = GetFullPathNameW(w, 0, NULL, NULL);
+    wchar_t* out = (wchar_t*)xmalloc(((size_t)n + 2) * sizeof(wchar_t));
+    DWORD got = n ? GetFullPathNameW(w, n + 1, out, NULL) : 0;
+    if (got == 0 || got > n) out[0] = L'\0';
+    xfree(w);
+    return out;
+}
+
+static const wchar_t* win_below(const wchar_t* dir, const wchar_t* p) {
+    size_t m = wcslen(dir);
+    while (m > 0 && dir[m - 1] == L'\\') m--;
+    if (m == 0 || _wcsnicmp(dir, p, m) != 0 || (p[m] != L'\0' && p[m] != L'\\')) return NULL;
+    p += m;
+    while (*p == L'\\') p++;
+    return p;
+}
+#endif
+
+/* An absolute path given to a capability limited to `root`: the path from `root` (malloc'd by xmalloc, "." for the folder itself), or NULL when it is
+   not inside. First as written, then with the links in the folder part resolved (never the last name, so info still sees a link). The
+   caller checks the answer like any relative path, so this can only name something below `root`. */
+static char* abs_in_root(const char* root, const char* p, bool fake) {
+    char* out = NULL;
+    const char* rest;
+    if (fake) {
+        rest = path_below(root, p, true);
+        if (!FFS_SEP(root[0]) || !FFS_SEP(p[0]) || !rest) return NULL;
+        return xstrdup(*rest ? rest : ".");
+    }
+#ifdef _WIN32
+    wchar_t* wp = win_full(p);
+    wchar_t* wr = win_full(root);
+    const wchar_t* wrest = win_below(wr, wp);
+    wchar_t* joined = NULL;
+    if (!wrest) {
+        wchar_t* t = path_wide(root);
+        wchar_t* rr = win_final_path(t);
+        xfree(t);
+        if (rr) {
+            win_plain(rr);
+            wrest = win_below(rr, wp);
+            /* resolving looks at the disk, so only on a drive the folder is on: never a share or a device that the path names */
+            if (!wrest && wp[0] && wp[1] == L':' && wp[2] == L'\\' && (_wcsnicmp(wp, wr, 2) == 0 || _wcsnicmp(wp, rr, 2) == 0)) {
+                size_t e = wcslen(wp);
+                while (e > 3 && wp[e - 1] == L'\\') e--;
+                size_t b = e;
+                while (b > 3 && wp[b - 1] != L'\\') b--;
+                wchar_t* par;
+                for (;;) {   /* the folder part, or the nearest folder above it that exists */
+                    wchar_t keep = wp[b];
+                    wp[b] = L'\0';
+                    par = win_final_path(wp);
+                    wp[b] = keep;
+                    if (par || b <= 3) break;
+                    b--;
+                    while (b > 3 && wp[b - 1] != L'\\') b--;
+                }
+                if (par) {
+                    win_plain(par);
+                    size_t pl = wcslen(par);
+                    joined = (wchar_t*)xmalloc((pl + wcslen(wp + b) + 2) * sizeof(wchar_t));
+                    wcscpy(joined, par);
+                    if (pl > 0 && joined[pl - 1] != L'\\') wcscat(joined, L"\\");
+                    wcscat(joined, wp + b);
+                    free(par);
+                    wrest = win_below(rr, joined);
+                }
+                if (!wrest) {
+                    wchar_t* all = win_final_path(wp);
+                    if (all) {
+                        win_plain(all);
+                        const wchar_t* same = win_below(rr, all);
+                        if (same && !*same) wrest = L"";
+                        free(all);
+                    }
+                }
+            }
+            if (wrest) {
+                char* u = rt_utf8_malloc(*wrest ? wrest : L".");
+                if (u) { out = xstrdup(u); free(u); }
+                wrest = NULL;
+            }
+            free(rr);
+        }
+    }
+    if (wrest) {
+        char* u = rt_utf8_malloc(*wrest ? wrest : L".");
+        if (u) { out = xstrdup(u); free(u); }
+    }
+    if (joined) xfree(joined);
+    xfree(wp);
+    xfree(wr);
+    return out;
+#else
+    if (p[0] != '/') return NULL;
+    char cwd[4096], rr[4096], rp[4096];
+    if (root[0] == '/') rest = path_below(root, p, false);
+    else {
+        rest = getcwd(cwd, sizeof cwd) ? path_below(cwd, p, false) : NULL;
+        if (rest) rest = path_below(root, rest, false);
+    }
+    if (rest && !rel_leaves_root(rest)) return xstrdup(*rest ? rest : ".");
+    if (!realpath(root, rr)) return NULL;
+    size_t e = strlen(p);
+    while (e > 1 && p[e - 1] == '/') e--;
+    size_t b = e;
+    while (b > 0 && p[b - 1] != '/') b--;
+    bool dots = (e - b == 1 && p[b] == '.') || (e - b == 2 && p[b] == '.' && p[b + 1] == '.');
+    if (!dots) {
+        char* par = xstrdup(p);
+        par[b] = '\0';
+        bool have = realpath(par, rp) != NULL;
+        while (!have && errno == ENOENT && b > 1) {   /* the nearest folder above it that exists */
+            b--;
+            while (b > 0 && p[b - 1] != '/') b--;
+            par[b] = '\0';
+            have = realpath(par, rp) != NULL;
+        }
+        if (have) {
+            size_t rl = strlen(rp);
+            char* joined = (char*)xmalloc(rl + strlen(p + b) + 2);
+            sprintf(joined, "%s/%s", rp, p + b);
+            rest = path_below(rr, joined, false);
+            if (rest) out = xstrdup(*rest ? rest : ".");
+            xfree(joined);
+        }
+        xfree(par);
+        if (out) return out;
+    }
+    if (!realpath(p, rp)) return NULL;
+    rest = path_below(rr, rp, false);
+    if (rest && (dots || !*rest)) out = xstrdup(*rest ? rest : ".");
+    return out;
+#endif
+}
+
 /* A path that leaves the folder a capability was limited to is never a fault: *denied is set, the result is "" and the
    file call answers Fail(fs.Denied(path)) (or false for exists). */
-static HuaVal join_rel_try(const char* root, const char* rel, bool* denied) {
+static HuaVal join_rel_try(const char* root, const char* rel, bool fake, bool* denied) {
     if (!root || strcmp(root, ".") == 0 || root[0] == '\0') return hua_text(rel);
-    if (rel_leaves_root(rel)) { *denied = true; return hua_text(""); }
+    char* below = NULL;
+    if (rel[0] == '/' || rel[0] == '\\' || (rel[0] && rel[1] == ':' && (rel[2] == '/' || rel[2] == '\\'))) {
+        below = abs_in_root(root, rel, fake);
+        if (!below) { *denied = true; return hua_text(""); }
+        rel = below;
+    }
+    if (rel_leaves_root(rel)) { if (below) xfree(below); *denied = true; return hua_text(""); }
     HuaVal full = hua_path_join(hua_text(root), hua_text(rel));
+    if (below) xfree(below);
+    if (fake) return full;   /* a fake disk has no links, and what is on the real one does not matter to it */
 #ifndef _WIN32
     {
         char rr[4096], rf[4096], parent[4096];
@@ -4202,7 +4378,7 @@ static HuaVal join_rel_try(const char* root, const char* rel, bool* denied) {
         }
         if (have && realpath(root, rr)) {
             size_t n = strlen(rr);
-            if (strncmp(rf, rr, n) != 0 || (rf[n] != '\0' && rf[n] != '/')) {
+            if (strncmp(rf, rr, n) != 0 || (rf[n] != '\0' && rf[n] != '/' && n > 1)) {   /* n is 1 for "/" only */
                 *denied = true;
                 return hua_text("");
             }
@@ -4217,7 +4393,7 @@ static HuaVal join_rel_try(const char* root, const char* rel, bool* denied) {
 /* the capability's own root, or a root that nothing is inside (a read_only("../x") that left its folder) */
 static HuaVal cap_join(HuaVal cap, const char* rel, bool* denied) {
     if (cap.as.cap->deny_all) { *denied = true; return hua_text(""); }
-    return join_rel_try(cap.as.cap->root_dir, rel, denied);
+    return join_rel_try(cap.as.cap->root_dir, rel, cap.as.cap->fake_files != NULL, denied);
 }
 
 static HuaVal fs_denied(HuaVal path) {
@@ -13719,16 +13895,30 @@ static HuaVal make_fs_info(int64_t size, int64_t modified, bool is_folder, bool 
     return hua_data("fs.Info", 0, 4, fn, fv, NULL);
 }
 
+#ifdef _WIN32
+/* Is this reparse point a link? A symbolic link and a junction stand for another name, which Windows marks with one bit of the tag; a OneDrive
+   placeholder, a deduplicated or a compressed file does not. When the tag cannot be read the answer is yes, so a folder walk does not enter it. */
+static bool win_reparse_is_link(const wchar_t* w) {
+    HANDLE h = CreateFileW(w, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (h == INVALID_HANDLE_VALUE) return true;
+    FILE_ATTRIBUTE_TAG_INFO ti;
+    BOOL ok = GetFileInformationByHandleEx(h, FileAttributeTagInfo, &ti, sizeof ti);
+    CloseHandle(h);
+    return !ok || (ti.ReparseTag & 0x20000000u) != 0;
+}
+#endif
+
 static HuaVal real_info(const char* p, HuaVal orig) {
 #ifdef _WIN32
     wchar_t* w = path_wide(p);
     WIN32_FILE_ATTRIBUTE_DATA fa;
     BOOL ok = GetFileAttributesExW(w, GetFileExInfoStandard, &fa);
     DWORD e = ok ? 0 : GetLastError();
+    bool lnk = ok && (fa.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 && win_reparse_is_link(w);
     xfree(w);
     if (!ok) return fs_win_error(orig, e, "cannot read the file information");
     bool dir = (fa.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-    bool lnk = (fa.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
     uint64_t sz = ((uint64_t)fa.nFileSizeHigh << 32) | (uint64_t)fa.nFileSizeLow;
     uint64_t ft = ((uint64_t)fa.ftLastWriteTime.dwHighDateTime << 32) | (uint64_t)fa.ftLastWriteTime.dwLowDateTime;
     int64_t ms = ft >= 116444736000000000ULL ? (int64_t)((ft - 116444736000000000ULL) / 10000ULL) : 0;

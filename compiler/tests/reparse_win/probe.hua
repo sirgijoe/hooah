@@ -1,0 +1,9 @@
+// info(p).is_link for each path given. Run by run.ps1, which makes the links and the reparse points.
+rule main(sys)
+    each p from sys.args
+        when sys.files.info(p)
+            Pass(i) => sys.print(f"{path.name(p)} link={i.is_link} folder={i.is_folder}")
+            Fail(e) => sys.print(f"{path.name(p)} {e}")
+        end
+    end
+end

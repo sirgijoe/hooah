@@ -1,4 +1,46 @@
 // read_only(dir) must follow a junction to its real path and refuse one that leaves dir. Run by run.ps1, which makes the junction.
+// An absolute path inside dir is allowed; one outside it (also through .. or the junction) is refused.
+rule verdict(ro fs.Read, p Text) Text
+    when ro.read(p)
+        Pass(v) => v
+        Fail(e) => when e
+            fs.Denied(_) => "denied"
+            fs.NotFound(_) => "notfound"
+            _ => "other"
+        end
+    end
+end
+
+rule absolute(files fs.Files, dir Text, how Text, root Text) [Text]
+    ro = files.read_only(root)
+    slashed = dir.replace("\\", "/")
+    base = path.parent(dir)
+    checks = [[dir + "\\in.txt", "inside"], [slashed + "/in.txt", "inside"], [dir.upper + "\\IN.TXT", "inside"], [dir + "\\..\\scope\\in.txt", "inside"],
+        ["\\\\?\\" + dir + "\\in.txt", "inside"], [dir + "\\none.txt", "notfound"], [dir + "\\nodir\\none.txt", "notfound"], [dir + "\\back\\in.txt", "inside"],
+        [base + "\\alias\\in.txt", "inside"], [base + "\\alias\\nodir\\none.txt", "notfound"], [dir + "\\link\\s.txt", "denied"], [base + "\\outside\\s.txt", "denied"], [dir + "\\..\\outside\\s.txt", "denied"],
+        [base + "\\scope2\\n.txt", "denied"], [base + "\\none.txt", "denied"], [base, "denied"], ["\\\\localhost\\none\\x", "denied"], [dir[0..2] + "in.txt", "denied"]]
+    bad = [Text]()
+    each c from checks
+        v = verdict(ro, c[0])
+        if v != c[1]
+            bad.add(f"WRONG {how}: {c[0]} gave {v}, want {c[1]}")
+        end
+    end
+    if verdict(ro, ro.realpath("in.txt").or("")) != "inside"
+        bad.add(f"WRONG {how}: the path realpath gave was refused")
+    end
+    if not ro.list(dir).or([]).contains("in.txt") or ro.list(base).is_pass
+        bad.add(f"WRONG {how}: list by absolute path")
+    end
+    when ro.info(dir + "\\back")
+        Pass(i) => if not i.is_link
+            bad.add(f"WRONG {how}: info by absolute path lost is_link")
+        end
+        Fail(e) => bad.add(f"WRONG {how}: info {e}")
+    end
+    bad
+end
+
 rule main(sys)
     ro = sys.files.read_only(sys.args[0])
     when ro.read("in.txt")
@@ -9,4 +51,9 @@ rule main(sys)
         Pass(v) => sys.print("escape: " + v)
         Fail(e) => sys.print(f"escape: {e}")
     end
+    wrong = absolute(sys.files, sys.args[0], "absolute root", sys.args[0])
+    wrong = wrong.concat(absolute(sys.files, sys.args[0], "relative root", sys.args[1]))
+    wrong = wrong.concat(absolute(sys.files, sys.args[0], "root through a junction", path.parent(sys.args[0]) + "\\alias"))
+    sys.print(wrong)
+    sys.print("absolute: done")
 end
