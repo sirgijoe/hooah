@@ -101,5 +101,12 @@ if build append; then
   rm -rf "$T/ap"
 fi
 
+# ---- hua test <folder> goes on after a file whose check writes a warning to stderr
+mkdir -p "$T/tf"
+printf 'use path\n\n>> one() == 1\nrule one() Int\n    1\nend\n' >"$T/tf/a.hua"
+printf '>> two() == 3\nrule two() Int\n    2\nend\n' >"$T/tf/b.hua"
+sh "$HS" test "$T/tf" >"$T/o" 2>&1
+has "$T/o" "2 files, 1 FAIL (b.hua)" "test <folder> with a warning in its first file"
+
 [ $fail -eq 0 ] && echo "l4: ok ($n checks)"
 exit $fail

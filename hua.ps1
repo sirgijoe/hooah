@@ -106,6 +106,7 @@ if ($all.Count -ge 1 -and [string]$all[0] -eq "status") {
     & $HuaTool status $sd
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $env:HUA_TEST_HINT = "0"   # group 15c: no `hua diagnose` hint under status
+    $ErrorActionPreference = "Continue"   # a warning on stderr is not the end of the run (see test <folder>)
     $o = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $MyInvocation.MyCommand.Path test $sd @sr 2>&1 | ForEach-Object { "$_" })
     $src = $LASTEXITCODE
     Remove-Item Env:HUA_TEST_HINT -ErrorAction SilentlyContinue
@@ -201,6 +202,7 @@ if ($Command -eq "test" -and $all.Count -eq 2 -and (Test-Path -LiteralPath ([str
         }
     }
     $env:HUA_TEST_LISTED = $listFile
+    $ErrorActionPreference = "Continue"   # under Stop, Windows PowerShell ends the whole run at the first line a test writes to stderr (a warning)
     foreach ($r in $rels) {
         $fp = Join-Path $D ($r -replace '/', '\')
         $n++
@@ -210,6 +212,7 @@ if ($Command -eq "test" -and $all.Count -eq 2 -and (Test-Path -LiteralPath ([str
         if (-not $hf -and (($o -join "`n") -match '(?m)^\d+ examples?: \d+ passed, [1-9]\d* failed\r?$')) { $hf = $fp }
         $o | Where-Object { $_ -notmatch '^(PASS |\d+ examples?: )' } | Select-Object -First 5 | ForEach-Object { Write-Host $_ }
     }
+    $ErrorActionPreference = $prevEap
     Remove-Item Env:HUA_TEST_LISTED -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $listFile -ErrorAction SilentlyContinue
     if ($hint0) { $env:HUA_TEST_HINT = $hint0 } else { Remove-Item Env:HUA_TEST_HINT -ErrorAction SilentlyContinue }
     $notes | ForEach-Object { Write-Host $_ }

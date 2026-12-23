@@ -107,5 +107,14 @@ RunIn "$T\ap" "`"$T\append.exe`""
 foreach ($w in "zero byte: true [65, 0, 66, 10, 120]", "bom: true [239, 187, 191, 65, 120]", "new file: true [`"one`", `"two`"]", "no folder: false", "big file: 300 quick: true") { Ok ($all.Contains($w)) "append: lacks [$w]" }
 Remove-Item -LiteralPath "$T\ap" -Recurse -Force
 
+# hua test <folder> and hua status go on after a file whose check writes a warning to stderr
+New-Item -ItemType Directory -Force "$T\tf" | Out-Null
+[IO.File]::WriteAllText("$T\tf\a.hua", "use path`n`n>> one() == 1`nrule one() Int`n    1`nend`n")
+[IO.File]::WriteAllText("$T\tf\b.hua", ">> two() == 3`nrule two() Int`n    2`nend`n")
+$out = @(& cmd /c "`"$Hua`" test `"$T\tf`" 2>&1" | ForEach-Object { "$_" }); $rc = $LASTEXITCODE; $all = $out -join "`n"
+Ok ($rc -eq 1 -and $all.Contains("2 files, 1 FAIL (b.hua)") -and $all.Contains("got 2, expected 3")) "test <folder> with a warning in its first file"
+$out = @(& cmd /c "`"$Hua`" status `"$T\tf`" 2>&1" | ForEach-Object { "$_" }); $rc = $LASTEXITCODE; $all = $out -join "`n"
+Ok ($rc -eq 1 -and $all.Contains("tests: 2 files, 1 FAIL (b.hua)")) "status of a folder with a warning"
+
 if ($fail -eq 0) { Write-Host "l4 (Windows): ok ($n checks)" }
 exit $fail
