@@ -10,9 +10,9 @@ Hooah is for anyone and any model that writes code, and for the people who read 
 
 Hooah does not try to replace other languages. It tries to make sure nobody has to use it together with another one in the same program. A program is either entirely inside Hooah's scope and needs nothing else, or it is plainly outside and belongs wholly to another language. A program that is 90% Hooah and 10% something else is the failure to prevent, because it gets rewritten in the other language.
 
-Inside the scope (must be buildable end to end): scripts and command-line tools, desktop apps, bots and background services, small web services and apps, data cleaning and reports, AI agents, static sites, games and simulations, system glue.
+Inside the scope (must be buildable end to end): scripts and command-line tools, desktop apps, phone apps for Android and iPhone (to be built; added 2026-12-23), bots and background services, small web services and apps, data cleaning and reports, AI agents, static sites, games and simulations, system glue.
 
-Outside the scope, said plainly so nobody starts and then stalls: machine learning and data science, mobile apps, embedded and firmware work, and anything that must run inside a browser (until a browser target exists, see program 11).
+Outside the scope, said plainly so nobody starts and then stalls: machine learning and data science, embedded and firmware work, and anything that must run inside a browser (until a browser target exists, see program 11).
 
 ## The goal behind the test
 
