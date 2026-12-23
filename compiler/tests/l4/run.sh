@@ -60,5 +60,15 @@ if build tree; then
   cd "$ROOT" || exit 1
 fi
 
+# ---- output redirected to a file is there while the program runs, and stays when it is killed
+if build out_file; then
+  for how in sleep busy; do
+    "$T/out_file" $how >"$T/$how.out" 2>&1 & pid=$!
+    sleep 2; kill -9 $pid; wait $pid 2>/dev/null
+    has "$T/$how.out" "first line" "a killed program's file ($how)"
+    has "$T/$how.out" "second line" "a killed program's file ($how)"
+  done
+fi
+
 [ $fail -eq 0 ] && echo "l4: ok ($n checks)"
 exit $fail

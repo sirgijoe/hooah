@@ -3051,11 +3051,42 @@ static FILE* rt_fopen(const char* path, const char* mode) {
 static int g_argc = 0;
 static char** g_argv = NULL;
 
-/* Standard output is a pipe: another program is reading it, so every print is handed over at once (C07). A file or a console
-   keeps the C library's own buffering. */
-static bool g_out_pipe = false;
+/* Standard output is a pipe: another program is reading it, so every print is handed over at once (C07). A file is handed over
+   about ten times a second by a thread started at the first print, so what was printed is there to read while the program
+   works or waits, and stays if it is killed; a flush at every print made 300,000 prints 4.6x slower. A console keeps the C
+   library's own buffering. */
+static bool g_out_pipe = false, g_out_file = false, g_out_flushing = false;
+#ifdef _WIN32
+static DWORD WINAPI out_flusher(LPVOID arg) {
+    (void)arg;
+    for (;;) { Sleep(100); fflush(stdout); }
+}
+#else
+static void* out_flusher(void* arg) {
+    (void)arg;
+    for (;;) {
+        struct timespec t = { 0, 100 * 1000 * 1000 };
+        nanosleep(&t, NULL);
+        fflush(stdout);
+    }
+    return NULL;
+}
+#endif
 static void out_sent(void) {
-    if (g_out_pipe) fflush(stdout);
+    if (g_out_pipe) { fflush(stdout); return; }
+    if (!g_out_file || g_out_flushing) return;
+    g_out_flushing = true;
+#ifdef _WIN32
+    HANDLE th = CreateThread(NULL, 0, out_flusher, NULL, 0, NULL);
+    if (th) CloseHandle(th); else g_out_pipe = true;   /* no thread: flush at every print instead */
+#else
+    sigset_t all, was;   /* signals stay with the program's own thread */
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &was);
+    pthread_t th;
+    if (pthread_create(&th, NULL, out_flusher, NULL) == 0) pthread_detach(th); else g_out_pipe = true;
+    pthread_sigmask(SIG_SETMASK, &was, NULL);
+#endif
 }
 
 #ifdef _WIN32
@@ -3076,7 +3107,9 @@ void hua_sys_init(int argc, char** argv) {
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
     _setmode(_fileno(stderr), _O_BINARY);
-    g_out_pipe = GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) == FILE_TYPE_PIPE;
+    DWORD out_kind = GetFileType(GetStdHandle(STD_OUTPUT_HANDLE));
+    g_out_pipe = out_kind == FILE_TYPE_PIPE;
+    g_out_file = out_kind == FILE_TYPE_DISK;
     /* On a console, show and read UTF-8 (all Hooah Text is UTF-8). Both calls fail harmlessly when there is no console
        (output redirected); the old code pages are put back when the program ends so the user's shell is left as it was. */
     {
@@ -3104,7 +3137,10 @@ void hua_sys_init(int argc, char** argv) {
     if (wa) LocalFree(wa);
 #else
     struct stat out_st;
-    g_out_pipe = fstat(STDOUT_FILENO, &out_st) == 0 && (S_ISFIFO(out_st.st_mode) || S_ISSOCK(out_st.st_mode));
+    if (fstat(STDOUT_FILENO, &out_st) == 0) {
+        g_out_pipe = S_ISFIFO(out_st.st_mode) || S_ISSOCK(out_st.st_mode);
+        g_out_file = S_ISREG(out_st.st_mode);
+    }
 #endif
 }
 

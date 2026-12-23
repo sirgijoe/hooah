@@ -1,0 +1,18 @@
+// What a program printed is in the file it is redirected to while it still runs, so it is not lost if the program is killed.
+// run.sh and run.ps1 start this with output to a file, kill it after a moment and read the file. It waits ("sleep") or
+// works ("busy") after printing.
+rule main(sys)
+    clock = sys.clock
+    sys.print("first line")
+    sys.out.print("second line")
+    if sys.args[0] == "sleep"
+        clock.sleep(60000)
+    else
+        t0 = clock.mono_ms()
+        n = 0
+        while clock.mono_ms() - t0 < 60000
+            n = (n + 1) % 1000
+        end
+    end
+    sys.print("never reached")
+end

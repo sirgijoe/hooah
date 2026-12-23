@@ -75,5 +75,15 @@ foreach ($w in @(@("quiet", "run_args failed: false, quick: True"), @("timeout",
     $script:out = @(Get-Content "$td\$($w[0]).out"); Ok (($out -join "`n") -like "*$($w[1])*") "tree $($w[0]): output"
 }
 
+# output redirected to a file is there while the program runs, and stays when it is killed
+Build "out_file"
+foreach ($how in "sleep", "busy") {
+    $p = Start-Process -FilePath "$T\out_file.exe" -ArgumentList $how -RedirectStandardOutput "$T\$how.out" -PassThru -WindowStyle Hidden
+    Start-Sleep -Seconds 2
+    Stop-Process -Id $p.Id -Force; $null = $p.WaitForExit(10000)
+    $script:rc = 0; $script:out = @(Get-Content "$T\$how.out")
+    Ok (($out -join "|") -ceq "first line|second line") "a killed program's file ($how)"
+}
+
 if ($fail -eq 0) { Write-Host "l4 (Windows): ok ($n checks)" }
 exit $fail
