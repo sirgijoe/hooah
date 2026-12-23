@@ -1,6 +1,6 @@
 # FM-mqtt
 
-`use mqtt` is an MQTT 3.1.1 client written in pure Hooah (no native client library): it speaks MQTT 3.1.1 over `net.Net` and uses the `tls` plugin for encryption. It needs `net` and `rand` (both come from `main`: `sys.net`, `sys.random`; tests use `net.fake()` and `rand.fake(seed)`) and requires `tls 0.1.0`. One connection is an `mqtt.Client`, holding the socket, optional `tls.Conn`, `rand.Source` (used to draw non-zero 16-bit packet IDs), and limits, with no buffered bytes left between calls. Every network call takes `net.Net` (`sys.net`) first.
+`use mqtt` is an MQTT 3.1.1 client written in pure Hooah (no native client library): it speaks MQTT 3.1.1 over `net.Net` and uses the `tls` plugin for encryption. It needs `net` and `rand` (both come from `main`: `sys.net`, `sys.random`; tests use `net.fake()` and `rand.fake(seed)`) and requires `tls 0.1.0`. One connection is an `mqtt.Client`, holding the socket, optional `tls.Conn`, `rand.Source` (used to draw non-zero 16-bit packet IDs), limits, and the messages that arrived while another call waited for its answer (`recv` gives them out first). Every network call takes `net.Net` (`sys.net`) first.
 
 - **Types:**
   - `TlsMode`: `MqTlsOff`, `MqTlsRequire` (default).
@@ -18,7 +18,7 @@
     - `MqTooBig(why Text)` — incoming packet remaining length exceeded `max_packet`.
     - `MqMisuse(why Text)` — invalid caller argument (empty `host`, `keepalive` outside `0..65535`, `password` set without `username`, unsupported QoS `!= 0, 1`, empty `topic` in `publish`, or empty `filters` in `subscribe`/`unsubscribe`).
   - `Message`: incoming `PUBLISH` (`topic Text`, `payload Bytes`, `qos Int`, `retain Bool`, `dup Bool`).
-  - `Client`: connection handle (`sock Int`, `conn tls.Conn?`, `rng rand.Source`, `host Text`, `timeout_ms Int`, `max_packet Int`, `session_present Bool`).
+  - `Client`: connection handle (`sock Int`, `conn tls.Conn?`, `rng rand.Source`, `host Text`, `timeout_ms Int`, `max_packet Int`, `session_present Bool`, `held net.Net`, `held_in Int`, `held_out Int`: a queue in memory, for the plugin only). Copies of a `Client` share the queue. A client takes three of the 128 sockets a program can have open (one real, two for the queue).
 
 - **Options & Defaults:**
   - `options(client_id Text) Options` — defaults: `clean_session true`, `keepalive 60`, `username ""`, `password ""`, `will Absent`, `tls_mode MqTlsRequire`, `roots tls.default_options().roots` (bundled Mozilla roots), `insecure false`, `timeout_ms 30000` (30 s per wait), `max_packet 16777216` (16 MB).
@@ -47,6 +47,7 @@
   - `unsubscribe(n net.Net, cl Client, filters [Text]) Nothing fails Error` — sends `UNSUBSCRIBE` and waits for `UNSUBACK` with matching packet ID.
   - `ping(n net.Net, cl Client) Nothing fails Error` — sends `PINGREQ` and waits for `PINGRESP`.
   - `recv(n net.Net, cl Client) Message fails Error` — reads the next incoming `PUBLISH` (skipping `PINGRESP`); automatically sends `PUBACK` for incoming QoS 1 messages.
+  - `waiting(cl Client) Bool` — has a message come while `publish` (QoS 1), `subscribe`, `unsubscribe` or `ping` waited for its answer? Such messages are kept in order, also when that call failed, and `recv` returns them first, without waiting (a QoS 1 one is acknowledged then, so it still needs the connection). A program that waits with `n.wait([cl.sock], ms)` checks `waiting(cl)` too. One call keeps at most 10,000 messages or about 64 MB, then fails with `MqProtocol`.
 
 - **Errors:**
   - `error_text(e Error) Text` — formats any `mqtt.Error` as a one-line string.

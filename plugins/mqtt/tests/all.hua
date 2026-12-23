@@ -176,3 +176,110 @@ rule long_then_short() Text
 end
 
 >> long_then_short() == "ab"
+
+// Messages that arrive before the answer a call waits for are kept, in order, and recv gives them out before what is still on the
+// connection. A QoS 1 one is acknowledged when recv hands it over, not before.
+rule early(call Text) Text
+    k = link()
+    cl = mqtt.new_client(k.cli, rand.fake(9), "mq", mqtt.with_timeout(opts(), 200))
+    pid = rand.fake(9).int(1, 65535)
+    feed(k, fixtures.publish_qos0("a", "1", true))
+    feed(k, fixtures.publish_qos1("b", 7, "2", false))
+    why = ""
+    if call == "subscribe"
+        feed(k, fixtures.suback(pid, [1]))
+        when mqtt.subscribe(k.n, cl, ["#"], 1)
+            Pass(g) => why = f"{g}"
+            Fail(e) => why = mqtt.error_text(e)
+        end
+    else
+        res = "ok"
+        when call
+            "ping" =>
+                feed(k, fixtures.PINGRESP)
+                when mqtt.ping(k.n, cl)
+                    Pass(_) => _ = 0
+                    Fail(e) => res = mqtt.error_text(e)
+                end
+            "publish" =>
+                feed(k, fixtures.puback(pid))
+                when mqtt.publish(k.n, cl, "t", Bytes("x"), 1, false)
+                    Pass(_) => _ = 0
+                    Fail(e) => res = mqtt.error_text(e)
+                end
+            "unsubscribe" =>
+                feed(k, fixtures.unsuback(pid))
+                when mqtt.unsubscribe(k.n, cl, ["#"])
+                    Pass(_) => _ = 0
+                    Fail(e) => res = mqtt.error_text(e)
+                end
+            _ =>
+                // no answer at all: the call fails, what came is still there
+                when mqtt.ping(k.n, cl)
+                    Pass(_) => _ = 0
+                    Fail(e) => res = mqtt.error_text(e)
+                end
+        end
+        why = res
+    end
+    _ = sent(k)
+    feed(k, fixtures.publish_qos0("c", "3", false))
+    got = ""
+    acks = ""
+    each i from 0..3
+        when mqtt.recv(k.n, cl)
+            Pass(m) => got = got + f" {m.topic}{m.payload.as_text.or("")}q{m.qos}{m.retain}"
+            Fail(e) => got = got + " " + mqtt.error_text(e)
+        end
+        w = k.n.read(k.srv, 100, 0).or(Bytes(""))
+        acks = acks + f" {w.to_list}"
+        if call == "nothing"
+            break
+        end
+    end
+    why + got + acks
+end
+
+>> early("subscribe") == "[1] a1q0true b2q1false c3q0false [] [64, 2, 0, 7] []"
+>> early("ping") == "ok a1q0true b2q1false c3q0false [] [64, 2, 0, 7] []"
+>> early("publish") == "ok a1q0true b2q1false c3q0false [] [64, 2, 0, 7] []"
+>> early("unsubscribe") == "ok a1q0true b2q1false c3q0false [] [64, 2, 0, 7] []"
+>> early("nothing") == "timeout: no answer from mq:1883 in time a1q0true []"
+
+// two clients keep their messages apart, and many can wait
+rule many(count Int) Int
+    k = link()
+    cl = mqtt.new_client(k.cli, rand.fake(9), "mq", opts())
+    other = mqtt.new_client(0, rand.fake(9), "mq", opts())
+    // a client that is gone gives its sockets back
+    each i from 0..200
+        gone = mqtt.new_client(0, rand.fake(i), "mq", opts())
+        if gone.held_out == 0
+            return -4
+        end
+    end
+    each i from 0..count
+        feed(k, fixtures.publish_qos0(f"t{i}", "x", false))
+    end
+    feed(k, fixtures.PINGRESP)
+    if mqtt.ping(k.n, cl).is_fail or mqtt.recv(k.n, other).is_pass
+        return -1
+    end
+    if not mqtt.waiting(cl) or mqtt.waiting(other)
+        return -2
+    end
+    each i from 0..count
+        when mqtt.recv(k.n, cl)
+            Pass(m) => if m.topic != f"t{i}"
+                return i
+            end
+            Fail(_) => return i
+        end
+    end
+    if mqtt.waiting(cl)
+        return -3
+    end
+    count
+end
+
+>> many(500) == 500

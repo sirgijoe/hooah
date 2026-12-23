@@ -1342,7 +1342,7 @@ pass	plugins/redis/tests/hostile.hua	35 examples: 35 passed
 support	plugins/redis/tests/tls_certs.hua
 pass	plugins/redis/tests/tls_upgrade.hua	28 examples: 28 passed
 pass	plugins/redis/tests/use_redis.hua	24 examples: 24 passed
-pass	plugins/mqtt/tests/all.hua	37 examples: 37 passed
+pass	plugins/mqtt/tests/all.hua	43 examples: 43 passed
 support	plugins/mqtt/tests/fixtures.hua
 pass	plugins/mqtt/tests/fuzz.hua	31 examples: 31 passed
 pass	plugins/mqtt/tests/hostile.hua	38 examples: 38 passed

@@ -61,10 +61,16 @@ data Client
     timeout_ms Int
     max_packet Int
     session_present Bool
+    held net.Net
+    held_in Int
+    held_out Int
 end
 
 READ_MAX = 262144
 MAX_REMAINING = 268435455
+// What one call keeps for recv while it waits for its answer: at most this many messages, and no new one past this many bytes.
+HELD_MAX = 10000
+HELD_BYTES = 67108864
 
 // ---- options -------------------------------------------------------------------------------------------------
 
@@ -287,8 +293,7 @@ data Packet
     inbox Inbox
 end
 
-// Never asks for more than the packet being read still needs: what follows it stays on the connection for the next call (a Client
-// holds no bytes between calls).
+// Never asks for more than the packet being read still needs: what follows it stays on the connection for the next call.
 rule _fill_more(n net.Net, cl Client, ib Inbox, want Int) Inbox fails Error
     chunk = _recv(n, cl, want.min(READ_MAX))?
     Pass(Inbox(ib.buf[ib.pos..ib.buf.len].concat(chunk), 0))
@@ -340,10 +345,56 @@ rule _read_packet(n net.Net, cl Client, ib Inbox) Packet fails Error
     Pass(Packet(pkt_type, flags, body, Inbox(cur.buf, p + rem_len)))
 end
 
+// ---- messages that came before an answer ----------------------------------------------------------------------
+
+// `held` is a network in memory, shared by every copy of the Client, with one connection used as a queue: PUBLISH packets are written to
+// `held_in` as they came and read back from `held_out`.
+rule _hold(cl Client, pkt Packet) Nothing fails Error
+    when cl.held.write(cl.held_in, _frame(3, pkt.flags, pkt.body))
+        Fail(_) => Fail(MqProtocol("a message came before the answer and could not be kept (too many sockets open)"))
+        Pass(_) => Pass(Nothing)
+    end
+end
+
+// Has a message come while another call waited for its answer? recv returns it without waiting.
+rule waiting(cl Client) Bool
+    cl.held.wait([cl.held_out], 0).len > 0
+end
+
+rule _take_held(cl Client) Packet? fails Error
+    if not waiting(cl)
+        return Pass(Absent)
+    end
+    q = Client(cl.held_out, Absent, cl.rng, cl.host, 0, cl.max_packet, false, cl.held, cl.held_in, cl.held_out)
+    pkt = _read_packet(cl.held, q, Inbox(Bytes(""), 0))?
+    Pass(Hold(pkt))
+end
+
+// The next packet that is not a PUBLISH. The server may send messages before the answer a call waits for: they are kept for recv.
+rule _read_answer(n net.Net, cl Client) Packet fails Error
+    count = 0
+    size = 0
+    while count < HELD_MAX and size < HELD_BYTES
+        pkt = _read_packet(n, cl, Inbox(Bytes(""), 0))?
+        if pkt.pkt_type != 3
+            return Pass(pkt)
+        end
+        _hold(cl, pkt)?
+        count += 1
+        size += pkt.body.len
+    end
+    Fail(MqProtocol(f"no answer after {count} messages"))
+end
+
 // ---- connect & TLS -------------------------------------------------------------------------------------------
 
 rule new_client(sock Int, rng rand.Source, host Text, o Options) Client
-    Client(sock, Absent, rng, host, o.timeout_ms, o.max_packet, false)
+    held = net.fake()
+    l = held.listen("held:1").or(0)
+    defer held.close(l)
+    held_in = held.connect("held:1", 0).or(0)
+    held_out = held.accept(l, 0).or(0)
+    Client(sock, Absent, rng, host, o.timeout_ms, o.max_packet, false, held, held_in, held_out)
 end
 
 rule start_tls(cl Client, o Options) Client fails Error
@@ -360,7 +411,7 @@ rule start_tls(cl Client, o Options) Client fails Error
         Pass(c) =>
             fk.close(c.id)
             conn = tls.Conn(cl.sock, c.sess, cl.host, false)
-            return Pass(Client(cl.sock, Hold(conn), cl.rng, cl.host, cl.timeout_ms, cl.max_packet, cl.session_present))
+            return Pass(Client(cl.sock, Hold(conn), cl.rng, cl.host, cl.timeout_ms, cl.max_packet, cl.session_present, cl.held, cl.held_in, cl.held_out))
     end
 end
 
@@ -500,7 +551,7 @@ rule attach(n net.Net, rng rand.Source, sock Int, host Text, o Options) Client f
                         end
                         return Fail(MqProtocol(f"invalid CONNACK return code {rc}"))
                     end
-                    return Pass(Client(cl.sock, cl.conn, cl.rng, cl.host, cl.timeout_ms, cl.max_packet, sp == 1))
+                    return Pass(Client(cl.sock, cl.conn, cl.rng, cl.host, cl.timeout_ms, cl.max_packet, sp == 1, cl.held, cl.held_in, cl.held_out))
             end
     end
 end
@@ -558,7 +609,7 @@ rule publish(n net.Net, cl Client, topic Text, payload Bytes, qos Int, retain Bo
             if qos == 0
                 return Pass(Nothing)
             end
-            when _read_packet(n, cl, Inbox(Bytes(""), 0))
+            when _read_answer(n, cl)
                 Fail(e) =>
                     _abort(n, cl)
                     return Fail(e)
@@ -597,7 +648,7 @@ rule subscribe(n net.Net, cl Client, filters [Text], qos Int) [Int] fails Error
             _abort(n, cl)
             return Fail(e)
         Pass(_) =>
-            when _read_packet(n, cl, Inbox(Bytes(""), 0))
+            when _read_answer(n, cl)
                 Fail(e) =>
                     _abort(n, cl)
                     return Fail(e)
@@ -643,7 +694,7 @@ rule unsubscribe(n net.Net, cl Client, filters [Text]) Nothing fails Error
             _abort(n, cl)
             return Fail(e)
         Pass(_) =>
-            when _read_packet(n, cl, Inbox(Bytes(""), 0))
+            when _read_answer(n, cl)
                 Fail(e) =>
                     _abort(n, cl)
                     return Fail(e)
@@ -668,7 +719,7 @@ rule ping(n net.Net, cl Client) Nothing fails Error
             _abort(n, cl)
             return Fail(e)
         Pass(_) =>
-            when _read_packet(n, cl, Inbox(Bytes(""), 0))
+            when _read_answer(n, cl)
                 Fail(e) =>
                     _abort(n, cl)
                     return Fail(e)
@@ -682,9 +733,51 @@ rule ping(n net.Net, cl Client) Nothing fails Error
     end
 end
 
-// Receive the next incoming PUBLISH message. Automatically sends PUBACK for QoS 1.
-// Skips PINGRESP packets if encountered.
+// The message in a PUBLISH packet; a QoS 1 one is acknowledged here.
+rule _message(n net.Net, cl Client, flags Int, b Bytes) Message fails Error
+    qos = (flags div 2) % 4
+    if qos > 1
+        _abort(n, cl)
+        return Fail(MqProtocol(f"unsupported incoming PUBLISH QoS {qos}"))
+    end
+    dup = (flags div 8) % 2 == 1
+    ret = flags % 2 == 1
+    if b.len < 2
+        _abort(n, cl)
+        return Fail(MqProtocol("PUBLISH packet truncated before topic length"))
+    end
+    tlen = _rd_u16(b, 0)
+    pos = 2
+    if pos + tlen > b.len
+        _abort(n, cl)
+        return Fail(MqProtocol("PUBLISH topic extends past end of packet"))
+    end
+    topic = b[pos..pos + tlen].as_text.ok_or(MqBadValue("PUBLISH topic is not valid UTF-8"))?
+    pos += tlen
+    if qos == 1
+        if pos + 2 > b.len
+            _abort(n, cl)
+            return Fail(MqProtocol("QoS 1 PUBLISH missing packet id"))
+        end
+        pid = _rd_u16(b, pos)
+        pos += 2
+        when _send(n, cl, _frame(4, 0, _be16(pid)))
+            Fail(e) =>
+                _abort(n, cl)
+                return Fail(e)
+            Pass(_) => _ = 0
+        end
+    end
+    Pass(Message(topic, b[pos..b.len], qos, ret, dup))
+end
+
+// Receive the next incoming PUBLISH message: first those that came while another call waited for its answer, then from the
+// connection. Automatically sends PUBACK for QoS 1. Skips PINGRESP packets if encountered.
 rule recv(n net.Net, cl Client) Message fails Error
+    when _take_held(cl)?
+        Hold(h) => return _message(n, cl, h.flags, h.body)
+        Absent => _ = 0
+    end
     ib = Inbox(Bytes(""), 0)
     steps = 0
     while steps < 1000
@@ -695,47 +788,9 @@ rule recv(n net.Net, cl Client) Message fails Error
                 return Fail(e)
             Pass(pkt) =>
                 ib = pkt.inbox
-                if pkt.pkt_type == 13
-                    // PINGRESP: keep waiting for PUBLISH
-                    steps += 0
-                else if pkt.pkt_type == 3
-                    qos = (pkt.flags div 2) % 4
-                    if qos > 1
-                        _abort(n, cl)
-                        return Fail(MqProtocol(f"unsupported incoming PUBLISH QoS {qos}"))
-                    end
-                    dup = (pkt.flags div 8) % 2 == 1
-                    ret = pkt.flags % 2 == 1
-                    b = pkt.body
-                    if b.len < 2
-                        _abort(n, cl)
-                        return Fail(MqProtocol("PUBLISH packet truncated before topic length"))
-                    end
-                    tlen = _rd_u16(b, 0)
-                    pos = 2
-                    if pos + tlen > b.len
-                        _abort(n, cl)
-                        return Fail(MqProtocol("PUBLISH topic extends past end of packet"))
-                    end
-                    topic = b[pos..pos + tlen].as_text.ok_or(MqBadValue("PUBLISH topic is not valid UTF-8"))?
-                    pos += tlen
-                    if qos == 1
-                        if pos + 2 > b.len
-                            _abort(n, cl)
-                            return Fail(MqProtocol("QoS 1 PUBLISH missing packet id"))
-                        end
-                        pid = _rd_u16(b, pos)
-                        pos += 2
-                        when _send(n, cl, _frame(4, 0, _be16(pid)))
-                            Fail(e) =>
-                                _abort(n, cl)
-                                return Fail(e)
-                            Pass(_) => _ = 0
-                        end
-                    end
-                    payload = b[pos..b.len]
-                    return Pass(Message(topic, payload, qos, ret, dup))
-                else
+                if pkt.pkt_type == 3
+                    return _message(n, cl, pkt.flags, pkt.body)
+                else if pkt.pkt_type != 13
                     _abort(n, cl)
                     return Fail(MqProtocol(f"unexpected MQTT packet type {pkt.pkt_type} in recv"))
                 end

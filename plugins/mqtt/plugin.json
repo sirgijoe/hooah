@@ -17,7 +17,7 @@
   "fm": "FM-mqtt.md",
   "fake": "",
   "files": {
-    "mqtt.hua": "sha256:f9769213b6c6767aa4b9a6142406edfe3cc062b612e093334e4873bbb798dd2c",
-    "FM-mqtt.md": "sha256:513ec881fc49e0a668fa62ca15e89f2e645e8b857ca345b1f6728f2c983f9570"
+    "mqtt.hua": "sha256:9e2fa7596bc34b3efdc3e6966d53428f4d1ce4d783e8898cb52af485d2e1cf61",
+    "FM-mqtt.md": "sha256:1d403a95359792f9e258f53ba2266b156d3f2377c5cce068bb2d69eebb9eb43f"
   }
 }
