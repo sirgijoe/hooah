@@ -1673,6 +1673,9 @@ support	compiler/tests/modroot/alias/gardening/setup.hua
 support	compiler/tests/modroot/alias/tools/json.hua
 reject	compiler/tests/modroot/alias/std_name.hua	`json` is a standard module; write `use tools.json as tools_json`
 pass	compiler/tests/modroot/alias/std_alias.hua	1 examples: 1 passed, 0 failed
+reject	compiler/tests/modroot/stdname/bad_net.hua	line 2: `use net` is Hooah's own module `net`, but there is also a file net.hua in the module root
+support	compiler/tests/modroot/stdname/net.hua
+pass	compiler/tests/modroot/stdname/json.hua	1 examples: 1 passed, 0 failed
 reject	compiler/tests/modroot/alias/as_entry.hua	reserved
 reject	compiler/tests/modroot/badtoml/app.hua	hua.toml: settings are not supported yet
 reject	compiler/tests/modroot/shadow/inner/src/library.hua	sits beside this file

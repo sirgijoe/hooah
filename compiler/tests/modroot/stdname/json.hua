@@ -1,0 +1,7 @@
+// `use json` in a file that is itself json.hua is the module of Hooah: a file does not use itself.
+use json
+
+>> json.emit([1]) == "[1]"
+rule main(sys)
+    sys.print(json.emit([1]))
+end

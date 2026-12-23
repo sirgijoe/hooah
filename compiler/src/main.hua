@@ -952,7 +952,14 @@ rule _resolve_uses(files fs.Read, shipped fs.Read, prog ast.ProgramAst, origin T
             end
             st.bundle.errors.add(f"{at}`use {upath} as {dep}`: a standard module keeps its own name; write `use {upath}`")
         else if upath == dep and checker.is_std_mod(dep)
-            _ = 0
+            // a file of that name in the module root could never be loaded: say so instead of quietly using the built-in one
+            if origin == "" and file_path != f"{dep}.hua" and files.exists(f"{dep}.hua")
+                at = ""
+                if di < prog.use_lines.len
+                    at = f"{mod_name}: line {prog.use_lines[di]}: "
+                end
+                st.bundle.errors.add(f"{at}`use {dep}` is Hooah's own module `{dep}`, but there is also a file {dep}.hua in the module root {_root_desc(st)}, which `use` can never reach; rename {dep}.hua")
+            end
         else if origin != ""
             if upath != dep
                 st.bundle.errors.add(f"plugin `{origin}`: `use {upath}`{_as_text(upath, dep)} in module `{mod_name}`: a plugin's own files use plain module names (plugins stay flat)")

@@ -1,0 +1,6 @@
+// A file named like one of the modules of Hooah itself: `use net` cannot reach net.hua, so it is an error (it was ignored).
+use net
+
+rule main(sys)
+    sys.print(net.hello())
+end
