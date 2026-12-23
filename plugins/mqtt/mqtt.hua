@@ -287,15 +287,17 @@ data Packet
     inbox Inbox
 end
 
-rule _fill_more(n net.Net, cl Client, ib Inbox) Inbox fails Error
-    chunk = _recv(n, cl, READ_MAX)?
+// Never asks for more than the packet being read still needs: what follows it stays on the connection for the next call (a Client
+// holds no bytes between calls).
+rule _fill_more(n net.Net, cl Client, ib Inbox, want Int) Inbox fails Error
+    chunk = _recv(n, cl, want.min(READ_MAX))?
     Pass(Inbox(ib.buf[ib.pos..ib.buf.len].concat(chunk), 0))
 end
 
 rule _read_exact(n net.Net, cl Client, ib Inbox, need Int) Inbox fails Error
     cur = ib
     while cur.buf.len - cur.pos < need
-        cur = _fill_more(n, cl, cur)?
+        cur = _fill_more(n, cl, cur, need - (cur.buf.len - cur.pos))?
     end
     Pass(cur)
 end
@@ -314,7 +316,7 @@ rule _read_packet(n net.Net, cl Client, ib Inbox) Packet fails Error
     bytes_used = 0
     while true
         if pos >= cur.buf.len
-            cur = _fill_more(n, cl, Inbox(cur.buf, pos))?
+            cur = _fill_more(n, cl, Inbox(cur.buf, pos), 1)?
             pos = cur.pos
         end
         enc = cur.buf[pos]

@@ -138,3 +138,41 @@ rule test_recv_qos1() Text
 end
 
 >> test_recv_qos1() == "topic=sensors/1 body=42.0 qos=1 ret=true ack=true"
+
+// Several packets that arrive in one read are each delivered: recv takes one packet off the connection and leaves the rest there.
+rule two_at_once(first [Int], second [Int]) Text
+    k = link()
+    cl = mqtt.new_client(k.cli, rand.fake(1), "mq", mqtt.with_timeout(opts(), 200))
+    both = [Int]()
+    each x from first
+        both.add(x)
+    end
+    each x from second
+        both.add(x)
+    end
+    feed(k, both)
+    got = ""
+    each i from 0..2
+        when mqtt.recv(k.n, cl)
+            Pass(m) => got = got + m.topic
+            Fail(e) => got = got + " then " + mqtt.error_text(e)
+        end
+    end
+    got
+end
+
+// topic "a" payload "1", topic "b" payload "2" (QoS 0)
+>> two_at_once([48, 4, 0, 1, 97, 49], [48, 4, 0, 1, 98, 50]) == "ab"
+// a PINGRESP between them, and a QoS 1 message (acknowledged) after a QoS 0 one
+>> two_at_once([48, 4, 0, 1, 97, 49, 208, 0], [50, 6, 0, 1, 98, 0, 7, 50]) == "ab"
+
+// a packet whose length takes two bytes, followed by another
+rule long_then_short() Text
+    xs = [48, 205, 1, 0, 1, 97]
+    each i from 0..202
+        xs.add(120)
+    end
+    two_at_once(xs, [48, 4, 0, 1, 98, 50])
+end
+
+>> long_then_short() == "ab"

@@ -59,7 +59,7 @@
     },
     "mqtt": {
       "version": "0.1.0",
-      "manifest": "sha256:2770d3e84e84ce9953f65050c731ae03e9993d351d69dfc04af277dbf1a2e18e"
+      "manifest": "sha256:57257c7b9bd00009baee32bb2ed6c677a27c7b1f355dbb9b1b0d08dcdc7f680e"
     },
     "mysql": {
       "version": "0.1.0",
