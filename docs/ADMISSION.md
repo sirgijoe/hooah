@@ -12,7 +12,7 @@ Hooah does not try to replace other languages. It tries to make sure nobody has 
 
 Inside the scope (must be buildable end to end): scripts and command-line tools, desktop apps, phone apps for Android and iPhone (to be built; added 2026-12-23), bots and background services, small web services and apps, data cleaning and reports, AI agents, static sites, games and simulations, system glue.
 
-Outside the scope, said plainly so nobody starts and then stalls: machine learning and data science, embedded and firmware work, and anything that must run inside a browser (until a browser target exists, see program 11).
+Outside the scope, said plainly so nobody starts and then stalls: training machine learning models, embedded and firmware work, and anything that must run inside a browser (until a browser target exists, see program 11).
 
 ## The goal behind the test
 
