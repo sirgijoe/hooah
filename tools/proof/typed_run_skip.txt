@@ -1,2 +1,4 @@
 # Fixtures that print their own work directory or other per-run values (tools/proof/typed_run_diff.sh does not run them)
 compiler/tests/app_dir_probe.hua
+# prints how long two loops took
+compiler/tests/l4/fold_speed.hua
