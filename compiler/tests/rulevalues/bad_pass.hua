@@ -1,0 +1,11 @@
+rule double(n Int) Int
+    n * 2
+end
+
+rule go(f rule(Text) Int) Int
+    f("x")
+end
+
+rule use_it() Int
+    go(double)
+end

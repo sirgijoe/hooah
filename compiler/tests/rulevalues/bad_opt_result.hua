@@ -1,0 +1,7 @@
+rule go(f rule() Text) Bool
+    f().is_absent
+end
+
+rule use_it(f (rule() Text)?) Bool
+    go(f)
+end

@@ -1,0 +1,11 @@
+// Must be refused. A rule name on the right of `+=`.
+rule total() Int
+    3
+end
+>> total() == 3
+
+rule go() Int
+    n = 1
+    n += total
+    n
+end

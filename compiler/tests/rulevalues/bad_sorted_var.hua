@@ -1,0 +1,3 @@
+rule go(xs [Int], n Int) [Int]
+    xs.sorted(n)
+end

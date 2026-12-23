@@ -1,0 +1,6 @@
+use kit2
+
+rule go() Int
+    f = kit2._hidden
+    f(1)
+end

@@ -1,0 +1,8 @@
+rule double(n Int) Int
+    n * 2
+end
+
+rule go(fs [rule(Int) Int]) Int
+    double = fs[0]
+    double(1)
+end

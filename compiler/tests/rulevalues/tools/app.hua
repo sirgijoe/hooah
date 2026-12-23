@@ -1,0 +1,65 @@
+// L2: a program for the tools (outline, impact, slice, context, rename, patch, fmt); run.sh and run.ps1 work on a copy.
+use lib
+
+data Box
+    w Int
+    h Int
+end
+
+data Button
+    label Text
+    on_press rule(Box, Int) Box
+    spare (rule(Text) Int fails Text)?
+end
+
+choice Step
+    Change(run rule(Box) Int, n Int)
+    Stop
+end
+
+rule grow(b Box, n Int) Box
+    Box(b.w + n, b.h)
+end
+
+rule area(b Box) Int
+    b.w * b.h
+end
+
+rule pick(big Bool) rule(Box, Int) Box
+    if big
+        return grow
+    end
+    f = grow
+    f
+end
+>> pick(true)(Box(1, 2), 3) == Box(4, 2)
+
+rule press(b Button, f rule(Box) Int) Int
+    f(b.on_press(Box(1, 1), 2))
+end
+>> press(Button("a", grow, Absent), area) == 3
+>> [Box(1, 2)].map(area) == [2]
+
+rule go(s Step) Int
+    when s
+        Change(run, n) => run(Box(n, n))
+        Stop => lib.next(0)
+    end
+end
+>> go(Change(area, 3)) == 9
+
+rule spread(
+    f
+    rule(Int) Int,
+    g rule(
+        Int,
+        rule(Int) Int
+    ) Int,
+) Int
+    f(g(1, lib.next))
+end
+
+rule main(sys System)
+    b = Button("a", grow, Absent)
+    sys.out.print(f"{press(b, area)}")
+end

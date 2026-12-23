@@ -1,0 +1,7 @@
+rule double(n Int) Int
+    n * 2
+end
+
+rule go(fs [rule(Int) Int]) Bool
+    double in fs
+end

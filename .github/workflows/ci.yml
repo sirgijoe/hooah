@@ -55,6 +55,7 @@ jobs:
           sh ./compiler/tests/rv_faults/run.sh
           sh ./compiler/tests/batch1/run.sh
           sh ./compiler/tests/defer/run.sh
+          sh ./compiler/tests/rulevalues/run.sh
           sh ./compiler/tests/net_real/run.sh
           sh ./compiler/tests/http_real/run.sh
           sh ./compiler/tests/http_tls/run.sh

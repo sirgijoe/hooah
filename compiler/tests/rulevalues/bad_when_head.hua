@@ -1,0 +1,12 @@
+// Must be refused. `when` over a rule name is a forgotten call.
+rule total() Int
+    3
+end
+>> total() == 3
+
+rule go() Text
+    when total
+        3 => "three"
+        _ => "other"
+    end
+end

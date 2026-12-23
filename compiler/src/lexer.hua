@@ -320,7 +320,11 @@ rule lex(src Text) LexResult
                     la_w = la_w + chars[la_j]
                     la_j += 1
                 end
-                if la_w in ["end", "else", "rule", "data", "choice"]
+                // `rule (` is a rule type (`rule(Int) Bool`), not a declaration
+                while la_j < n and chars[la_j] == " "
+                    la_j += 1
+                end
+                if la_w in ["end", "else", "rule", "data", "choice"] and not (la_w == "rule" and la_j < n and chars[la_j] == "(")
                     depth = 0
                 end
             end

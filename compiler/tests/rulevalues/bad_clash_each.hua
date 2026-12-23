@@ -1,0 +1,11 @@
+rule double(n Int) Int
+    n * 2
+end
+
+rule go(fs [rule(Int) Int]) Int
+    total = 0
+    each double from fs
+        total += double(1)
+    end
+    total
+end

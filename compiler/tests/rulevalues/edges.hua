@@ -1,0 +1,192 @@
+// L2: rule values in the places that needed care: `defer`, `?` inside an expression, chains of calls, changed lists and maps, types from a module.
+use shapes
+
+rule double(n Int) Int
+    n * 2
+end
+
+rule next(n Int) Int
+    n + 1
+end
+
+rule zero(n Int) Int
+    n * 0
+end
+
+rule make(k Text) rule(Int) Int
+    when k
+        "double" => double
+        "next" => next
+        _ => zero
+    end
+end
+>> make("double")(make("next")(4)) == 10
+>> make("?")(4) == 0
+
+rule risky(n Int) Int fails Text
+    if n > 9
+        return Fail("too big")
+    end
+    Pass(n)
+end
+
+// `?` in the middle of an expression, a value call as an argument of a value call
+rule sum_of(f rule(Int) Int fails Text, g rule(Int) Int, a Int, b Int) Int fails Text
+    total = f(g(a))? + g(f(b)?) * 10
+    Pass(total)
+end
+>> sum_of(risky, next, 1, 2).or(0) == 32
+>> sum_of(risky, next, 9, 2).is_fail
+>> sum_of(risky, next, 1, 10) == Fail("too big")
+
+// a deferred call of a rule value: the rule is the one the variable held at the `defer` line
+rule say_a(out io.Out)
+    out.print("a")
+end
+
+rule say_b(out io.Out)
+    out.print("b")
+end
+
+rule later(out io.Out, f rule(io.Out)) Int
+    g = f
+    defer g(out)
+    g = say_b
+    defer g(out)
+    out.print("body")
+    1
+end
+
+rule later_shown() [Text]
+    o = io.fake_out()
+    _ = later(o, say_a)
+    o.printed
+end
+>> later_shown() == ["body", "b", "a"]
+
+data Hook
+    done rule(io.Out)
+end
+
+rule field_later(out io.Out, h Hook) Int
+    defer h.done(out)
+    out.print("body")
+    1
+end
+
+rule field_shown() [Text]
+    o = io.fake_out()
+    _ = field_later(o, Hook(say_a))
+    o.printed
+end
+>> field_shown() == ["body", "a"]
+
+// lists and maps that change
+rule changed(n Int) Int
+    fs = [rule(Int) Int]()
+    fs.add(double)
+    fs.add(next)
+    fs[0] = next
+    m = {Text: rule(Int) Int}()
+    m["d"] = double
+    m["n"] = fs[1]
+    last = fs.pop().or(zero)
+    out = last(n) + fs.len + m["d"](n) + m["n"](n)
+    each f from m.values
+        out += f(1)
+    end
+    out
+end
+>> changed(10) == 11 + 1 + 20 + 11 + 2 + 2
+
+rule first_or(fs [rule(Int) Int], n Int) Int
+    fs.first.or(zero)(n) + fs.last.or(double)(n)
+end
+>> first_or([next], 4) == 10
+>> first_or([rule(Int) Int](), 4) == 8
+
+// the rules of a list, made by a per-item call
+>> ["double", "next"].map(make).map(run5) == [10, 6]
+rule run5(f rule(Int) Int) Int
+    f(5)
+end
+
+// types of a module, read from here: `shapes.Box`
+rule area_of(b shapes.Box) Int
+    b.w * b.h
+end
+
+rule wide(b shapes.Box) Bool
+    b.w > b.h
+end
+
+rule boxes() [shapes.Box]
+    [shapes.Box(2, 3), shapes.Box(5, 1)]
+end
+>> shapes.total(boxes(), area_of) == 11
+>> shapes.total(boxes(), shapes.edge) == 22
+>> boxes().map(shapes.edge) == [10, 12]
+>> boxes().keep(wide).len == 1
+>> boxes().sorted(shapes.edge).first.or(shapes.Box(0, 0)).w == 2
+>> shapes.Scale("x2", double).apply(4) == 8
+>> shapes.scaled(shapes.Scale("x2", double), 4) == 8
+>> shapes.named("edge")(shapes.Box(1, 1)) == 4
+>> shapes.BY_NAME.len == 2
+
+// recursion through a value, more than a few parameters, Float, a tail call
+rule times(n Int, f rule(Int) Int, v Int) Int
+    if n == 0
+        return v
+    end
+    times(n - 1, f, f(v))
+end
+>> times(3, double, 1) == 8
+>> times(100000, next, 0) == 100000
+
+rule six(a Int, b Text, c Float, d [Int], e Bool, f Int) Text
+    f"{a}{b}{c}{d}{e}{f}"
+end
+
+rule call6(g rule(Int, Text, Float, [Int], Bool, Int) Text) Text
+    g(1, "b", 2.5, [3], true, 6)
+end
+>> call6(six) == "1b2.5[3]true6"
+
+rule mean(a Float, b Float) Float
+    (a + b) / 2.0
+end
+
+rule mixed(f rule(Float, Float) Float) Float
+    f(1.0, 2.0) + 0.5
+end
+>> mixed(mean) == 2.0
+
+rule while_ok(f rule(Int) Bool, n Int) Int
+    i = 0
+    while f(i) and i < n
+        i += 1
+    end
+    i
+end
+
+rule small(n Int) Bool
+    n < 3
+end
+>> while_ok(small, 10) == 3
+>> while_ok(small, 2) == 2
+
+rule opt_call(f (rule(Int) Int)?, n Int) Int
+    f.or(next)(n)
+end
+>> opt_call(Hold(double), 3) == 6
+>> opt_call(Absent, 3) == 4
+
+// a record that holds one is copied like any record, and shown with its type
+rule shown() Text
+    s = shapes.Scale("x2", double)
+    t = s
+    t.apply = next
+    f"{s.apply(5)} {t.apply(5)} {s} {[double]}"
+end
+>> shown() == "10 6 Scale(name: \"x2\", apply: rule(Int) Int) [rule(Int) Int]"
+

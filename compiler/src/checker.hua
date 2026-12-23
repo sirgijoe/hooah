@@ -32,7 +32,7 @@ rule _cap_types(mods {Text: ast.ProgramAst}) {Text: Text}
                 was = caps.get(modn + "." + d.name).or("")
                 each f from d.fields
                     c = _cap_named(caps, modn, mp.uses, f.ty)
-                    if c != "" and (was == "" or (was == "fs.Read" and c != "fs.Read"))
+                    if _cap_rank(c) > _cap_rank(was)
                         was = c
                         caps[modn + "." + d.name] = c
                         more = true
@@ -44,7 +44,7 @@ rule _cap_types(mods {Text: ast.ProgramAst}) {Text: Text}
                 each v from ch.variants
                     each vf from v.fields
                         c2 = _cap_named(caps, modn, mp.uses, vf.ty)
-                        if c2 != "" and (was2 == "" or (was2 == "fs.Read" and c2 != "fs.Read"))
+                        if _cap_rank(c2) > _cap_rank(was2)
                             was2 = c2
                             caps[modn + "." + ch.name] = c2
                             more = true
@@ -57,17 +57,34 @@ rule _cap_types(mods {Text: ast.ProgramAst}) {Text: Text}
     caps
 end
 
+// Which one names the type when it holds several: a capability that can change something, then `fs.Read`, then a rule value ("rule").
+rule _cap_rank(c Text) Int
+    if c == ""
+        return 0
+    end
+    if c == "rule"
+        return 1
+    end
+    if c == "fs.Read"
+        return 2
+    end
+    3
+end
+
 // The capability in the type text `t`, written in module `modn` which uses `uses`; "" when there is none.
 >> _cap_named({Text: Text}(), "m", [Text](), "{Text: [io.Out?]}") == "io.Out"
 >> _cap_named({"a.Holder": "ui.Ui"}, "m", ["a"], "[a.Holder]!Text") == "ui.Ui"
 >> _cap_named({"m.Holder": "fs.Read"}, "m", [Text](), "Holder") == "fs.Read"
 >> _cap_named({"m.Holder": "fs.Read"}, "m", [Text](), "fs.Error?") == ""
+>> _cap_named({Text: Text}(), "m", [Text](), "[rule(=Bool|io.Out)]") == "rule"
 rule _cap_named(caps {Text: Text}, modn Text, uses [Text], t Text) Text
     found = ""
     each w from t.words("[]{}:?!, ")
         c = ""
         if ast.is_cap_ty(w)
             c = w
+        else if ast.has_rule_ty(w)
+            c = "rule"
         else if caps.contains(w)
             c = caps[w]
         else if caps.contains(modn + "." + w)
@@ -79,15 +96,25 @@ rule _cap_named(caps {Text: Text}, modn Text, uses [Text], t Text) Text
                 end
             end
         end
-        if c != "" and (found == "" or found == "fs.Read")
+        if _cap_rank(c) > _cap_rank(found)
             found = c
         end
     end
     found
 end
 
-// The capability inside a value of type `t`, at any depth; "" when it holds none.
+// The capability inside a value of type `t`, at any depth; "" when it holds none. A rule value is not one: what a rule does with a capability
+// is in its type, because it has to be handed one.
 rule _cap_in(env Env, t Text) Text
+    c = _held_in(env, t)
+    if c == "rule"
+        return ""
+    end
+    c
+end
+
+// The capability, or "rule" for a rule value, inside a value of type `t`: such a value cannot be compared, ordered, used as a key or written as JSON.
+rule _held_in(env Env, t Text) Text
     if t in ["", "?", "Int", "Text", "Bool", "Float", "Bytes", "Nothing"]
         return ""
     end
@@ -95,9 +122,16 @@ rule _cap_in(env Env, t Text) Text
 end
 
 // How a message names a value that is, or contains, the capability `cap`.
+>> _cap_phrase("Button", "rule") == "`Button`, which holds a rule value"
 >> _cap_phrase("io.Out", "io.Out") == "a capability (`io.Out`)"
 >> _cap_phrase("Holder", "io.Out") == "`Holder`, which holds a capability (`io.Out`)"
 rule _cap_phrase(t Text, cap Text) Text
+    if cap == "rule"
+        if ast.is_rule_ty(t)
+            return f"a rule value (`{t}`)"
+        end
+        return f"`{t}`, which holds a rule value"
+    end
     if t == cap
         return f"a capability (`{cap}`)"
     end
@@ -106,9 +140,15 @@ end
 
 // `what` (`==`, `.unique`, ..) compares or orders values of type `t`: an error when that is or holds a capability.
 rule _no_cap_cmp(prog ast.ProgramAst, env Env, ln Int, what Text, verb Text, t Text) ast.ProgramAst
-    cap = _cap_in(env, t)
-    if cap != ""
-        prog.errors.add(f"line {ln}: `{what}` cannot {verb} {_cap_phrase(t, cap)}; a capability has no value of its own, so {verb} a plain field instead")
+    cap = _held_in(env, t)
+    if cap == "rule" and ast.is_rule_ty(t)
+        prog.errors.add(f"line {ln}: `{what}` cannot {verb} {_cap_phrase(t, cap)}; {verb} what the rule returns, or keep a name next to it and {verb} that")
+    else if cap != ""
+        kind = "capability"
+        if cap == "rule"
+            kind = "rule value"
+        end
+        prog.errors.add(f"line {ln}: `{what}` cannot {verb} {_cap_phrase(t, cap)}; a {kind} has no value of its own, so {verb} a plain field instead")
     end
     prog
 end
@@ -136,7 +176,7 @@ rule _variant_field_ty(env Env, vname Text, idx Int) Text
     each v from env.choices[cname].variants
         if v.name == vname and idx < v.fields.len
             fty = v.fields[idx].ty
-            if _known_ty(fty) and not fty.contains(".")
+            if _known_ty(fty) and (not fty.contains(".") or ast.has_rule_ty(fty))
                 return fty
             end
         end
@@ -571,7 +611,7 @@ rule _yields_result(prog ast.ProgramAst, ex Int) Bool
     en = prog.exprs[ex]
     when en.kind
         ast.ECall(callee, args, arg_names) =>
-            if callee >= 0 and callee < prog.exprs.len
+            if callee >= 0 and callee < prog.exprs.len and not ast.is_rule_ty(prog.exprs[callee].ty)
                 cn = prog.exprs[callee]
                 when cn.kind
                     ast.EField(base, mname) =>
@@ -1210,7 +1250,7 @@ rule _check_dropped(prog ast.ProgramAst, body [Int], tail Bool, rule_fails Bool,
                                         if cb >= 0
                                             cbt = prog.exprs[cb].ty
                                         end
-                                        if (mname in ["ok_or", "or_err"] and cb >= 0 and not cbt.starts_with("UserMod:")) or (mname == "ask" and cbt == "ai.Model") or (mname in ["parse", "recs"] and cbt in ["StdMod:json", "StdMod:csv"])
+                                        if not _value_call(prog, callee) and (mname in ["ok_or", "or_err"] and cb >= 0 and not cbt.starts_with("UserMod:")) or (mname == "ask" and cbt == "ai.Model") or (mname in ["parse", "recs"] and cbt in ["StdMod:json", "StdMod:csv"])
                                             if is_tail and returns_val
                                                 prog.errors.add(f"line {st.line}: `.{mname}(..)` can fail; add `fails ...` to `rule {rname}` and `?`, or handle it with `when` / `.or(default)`")
                                             else
@@ -1312,18 +1352,38 @@ rule _fn_arg_rule(prog ast.ProgramAst, env Env, aid Int) ast.RuleDecl?
             if env.rules.contains(nm)
                 return Hold(env.rules[nm])
             end
+            if nm == "desc"
+                return Absent
+            end
         ast.EField(sb, mname) =>
             if sb >= 0 and prog.exprs[sb].ty.starts_with("UserMod:")
                 modn = prog.exprs[sb].ty.after("UserMod:")
                 if env.mods.contains(modn)
                     each mr from env.mods[modn].rules
                         if mr.name == mname
-                            return Hold(mr)
+                            // the module writes its own types bare; from here they read `mod.Type`
+                            qr = mr
+                            each pi from 0..qr.params.len
+                                qr.params[pi].ty = _qualify_ty(modn, env.mods[modn], qr.params[pi].ty)
+                            end
+                            qr.ret_ty = _qualify_ty(modn, env.mods[modn], qr.ret_ty)
+                            return Hold(qr)
                         end
                     end
                 end
+                return Absent
             end
         _ => _ = 0
+    end
+    // L2: a rule value (a variable, a field, an item, a call that returns one)
+    vt = prog.exprs[aid].ty
+    if ast.is_rule_ty(vt)
+        rt = ast.rule_ty_parts(vt)
+        ps = [ast.ParamDecl]()
+        each p from rt.params
+            ps.add(ast.ParamDecl("", p))
+        end
+        return Hold(ast.RuleDecl("", ps, rt.ret, rt.err, [Int](), 0, 0))
     end
     Absent
 end
@@ -1336,27 +1396,17 @@ rule _fn_arg_name(prog ast.ProgramAst, aid Int) Text
             if sb >= 0 and prog.exprs[sb].ty.starts_with("UserMod:")
                 name = f"{prog.exprs[sb].ty.after("UserMod:")}.{mname}"
             else
-                name = mname
+                name = _val_label(prog, aid)
             end
-        _ => _ = 0
+        _ => name = _val_label(prog, aid)
     end
     name
 end
 
-// The capability the one parameter of the rule named at `aid` is or holds; the type is read in the module that declares the rule.
-rule _rule_param_cap(env Env, prog ast.ProgramAst, aid Int, rd ast.RuleDecl) Text
+// The capability the one parameter of the rule `rd` is or holds.
+rule _rule_param_cap(env Env, rd ast.RuleDecl) Text
     if rd.params.len != 1
         return ""
-    end
-    when prog.exprs[aid].kind
-        ast.EField(sb, _) =>
-            if sb >= 0 and prog.exprs[sb].ty.starts_with("UserMod:")
-                modn = prog.exprs[sb].ty.after("UserMod:")
-                if env.mods.contains(modn)
-                    return _cap_named(env.caps, modn, env.mods[modn].uses, rd.params[0].ty)
-                end
-            end
-        _ => _ = 0
     end
     _cap_in(env, rd.params[0].ty)
 end
@@ -1382,8 +1432,8 @@ rule _check_fn_arg(prog ast.ProgramAst, env Env, ln Int, args [Int], list_ty Tex
                 prog.errors.add(f"line {ln}: `.{mname}({shown})` needs a rule that takes exactly 1 parameter (the item), but `{shown}` takes {rd.params.len}")
             else if _capability_ty(rd.params[0].ty)
                 prog.errors.add(f"line {ln}: `.{mname}({shown})` needs a rule that takes the item, but `{shown}` takes a capability (`{rd.params[0].ty}`); a list rule has no authority: do the work in `main` with a loop, passing the capability yourself")
-            else if _rule_param_cap(env, prog, aid, rd) != ""
-                prog.errors.add(f"line {ln}: `.{mname}({shown})` needs a rule that takes the item, but `{shown}` takes {_cap_phrase(rd.params[0].ty, _rule_param_cap(env, prog, aid, rd))}; a list rule has no authority: write the loop with `each` instead")
+            else if _rule_param_cap(env, rd) != ""
+                prog.errors.add(f"line {ln}: `.{mname}({shown})` needs a rule that takes the item, but `{shown}` takes {_cap_phrase(rd.params[0].ty, _rule_param_cap(env, rd))}; a list rule has no authority: write the loop with `each` instead")
             else if list_ty.starts_with("[") and _known_ty(list_ty) and not _value_fits(_elem_type(list_ty), rd.params[0].ty)
                 prog.errors.add(f"line {ln}: `.{mname}({shown})` passes each {_elem_type(list_ty)} to `{shown}`, which expects {rd.params[0].ty}")
             end
@@ -1398,10 +1448,10 @@ rule _check_fn_arg(prog ast.ProgramAst, env Env, ln Int, args [Int], list_ty Tex
             when prog.exprs[aid].kind
                 ast.EIdent(nm) =>
                     if env.names.contains(nm) and _known_ty(env.names[nm])
-                        prog.errors.add(f"line {ln}: `.{mname}({nm})` needs a rule name, but `{nm}` is a variable")
+                        prog.errors.add(f"line {ln}: `.{mname}({nm})` needs a rule that takes the item, but `{nm}` is {_ty_show(env.names[nm])}")
                     end
                 _ =>
-                    prog.errors.add(f"line {ln}: `.{mname}(..)` needs a rule name (a rule of this file or `module.rule`)")
+                    prog.errors.add(f"line {ln}: `.{mname}(..)` needs a rule that takes the item: a rule of this file, `module.rule` or a rule value")
             end
     end
     prog
@@ -1428,6 +1478,22 @@ rule _fn_call_type(prog ast.ProgramAst, env Env, args [Int], list_ty Text, mname
     "?"
 end
 
+// `.sorted(f)` with a rule value `f`: it takes the item and nothing else.
+rule _check_key_value(prog ast.ProgramAst, ln Int, aid Int, list_ty Text) ast.ProgramAst
+    t = prog.exprs[aid].ty
+    if not ast.is_rule_ty(t)
+        return prog
+    end
+    nm = _fn_arg_name(prog, aid)
+    ps = ast.rule_ty_parts(t).params
+    if ps.len != 1
+        prog.errors.add(f"line {ln}: `.sorted({nm})` needs a rule that takes exactly 1 parameter (the item), but `{nm}` takes {ps.len}")
+    else if list_ty.starts_with("[") and _known_ty(list_ty) and not _value_fits(_elem_type(list_ty), ps[0])
+        prog.errors.add(f"line {ln}: `.sorted({nm})` passes each {_elem_type(list_ty)} to `{nm}`, which expects {ps[0]}")
+    end
+    prog
+end
+
 // `.sorted(key)`: a key rule must exist and take exactly one parameter (the item).
 rule _check_sort_key(prog ast.ProgramAst, env Env, ln Int, aid Int, list_ty Text) ast.ProgramAst
     if aid < 0 or aid >= prog.exprs.len
@@ -1435,7 +1501,7 @@ rule _check_sort_key(prog ast.ProgramAst, env Env, ln Int, aid Int, list_ty Text
     end
     when _fn_arg_rule(prog, env, aid)
         Hold(kr) =>
-            kcap = _rule_param_cap(env, prog, aid, kr)
+            kcap = _rule_param_cap(env, kr)
             if kcap != ""
                 kshown = _fn_arg_name(prog, aid)
                 prog.errors.add(f"line {ln}: `.sorted({kshown})` needs a rule that takes the item, but `{kshown}` takes {_cap_phrase(kr.params[0].ty, kcap)}; a list rule has no authority: sort by a plain field (`.sorted(.field)`), or work the keys out in an `each` loop first")
@@ -1458,8 +1524,10 @@ rule _check_sort_key(prog ast.ProgramAst, env Env, ln Int, aid Int, list_ty Text
                 else if list_ty.starts_with("[") and not _value_fits(_elem_type(list_ty), rd.params[0].ty)
                     prog.errors.add(f"line {ln}: `.sorted({nm})` passes each {_elem_type(list_ty)} to `{nm}`, which expects {rd.params[0].ty}")
                 end
+            else if env.names.contains(nm) and ast.is_rule_ty(env.names[nm])
+                prog = _check_key_value(prog, ln, aid, list_ty)
             else if env.names.contains(nm) and _known_ty(env.names[nm])
-                prog.errors.add(f"line {ln}: `.sorted({nm})` needs a rule name, `.field` or `desc`, but `{nm}` is a variable")
+                prog.errors.add(f"line {ln}: `.sorted({nm})` needs a rule, `.field` or `desc`, but `{nm}` is {_ty_show(env.names[nm])}")
             end
         ast.EField(sb, mname) =>
             if sb < 0 and list_ty.starts_with("[") and _known_ty(list_ty)
@@ -1483,6 +1551,9 @@ rule _check_sort_key(prog ast.ProgramAst, env Env, ln Int, aid Int, list_ty Text
                         end
                 end
             end
+            if sb >= 0 and not prog.exprs[sb].ty.starts_with("UserMod:")
+                prog = _check_key_value(prog, ln, aid, list_ty)
+            end
             if sb >= 0 and prog.exprs[sb].ty.starts_with("UserMod:")
                 modn = prog.exprs[sb].ty.after("UserMod:")
                 if env.mods.contains(modn)
@@ -1492,8 +1563,11 @@ rule _check_sort_key(prog ast.ProgramAst, env Env, ln Int, aid Int, list_ty Text
                             found = true
                             if mr.params.len != 1
                                 prog.errors.add(f"line {ln}: `.sorted({modn}.{mname})` needs a rule that takes exactly 1 parameter (the item), but it takes {mr.params.len}")
-                            else if list_ty.starts_with("[") and _known_ty(list_ty) and not _value_fits(_elem_type(list_ty), mr.params[0].ty)
-                                prog.errors.add(f"line {ln}: `.sorted({modn}.{mname})` passes each {_elem_type(list_ty)} to `{modn}.{mname}`, which expects {mr.params[0].ty}")
+                            else if list_ty.starts_with("[") and _known_ty(list_ty)
+                                kpt = _qualify_ty(modn, env.mods[modn], mr.params[0].ty)
+                                if not _value_fits(_elem_type(list_ty), kpt)
+                                    prog.errors.add(f"line {ln}: `.sorted({modn}.{mname})` passes each {_elem_type(list_ty)} to `{modn}.{mname}`, which expects {kpt}")
+                                end
                             end
                         end
                     end
@@ -1504,6 +1578,7 @@ rule _check_sort_key(prog ast.ProgramAst, env Env, ln Int, aid Int, list_ty Text
             end
         _ =>
             sk_ty = prog.exprs[aid].ty
+            prog = _check_key_value(prog, ln, aid, list_ty)
             if _known_ty(sk_ty) and (_plain_type(sk_ty) or sk_ty.ends_with("?"))
                 prog.errors.add(f"line {ln}: `.sorted(..)` needs a rule name, `.field` or `desc`, found {sk_ty}")
             end
@@ -2702,6 +2777,9 @@ rule _nominal_kind(env Env, t Text) Text
     if not _known_ty(t) or t.contains("!") or t.ends_with("?") or t.starts_with("[") or t.starts_with("{") or _plain_type(t)
         return ""
     end
+    if ast.is_rule_ty(t)
+        return "rule"
+    end
     if _capability_ty(t)
         return "capability"
     end
@@ -2738,7 +2816,7 @@ end
 
 // `json.emit` and its kind work on plain data: a capability can be neither written out nor made from text.
 rule _no_cap_json(prog ast.ProgramAst, env Env, ln Int, call Text, verb Text, t Text) ast.ProgramAst
-    cap = _cap_in(env, t)
+    cap = _held_in(env, t)
     if cap != ""
         prog.errors.add(f"line {ln}: `{call}` cannot {verb} {_cap_phrase(t, cap)}; use a record with only the plain fields")
     end
@@ -2871,6 +2949,9 @@ rule _float_hint(prog ast.ProgramAst, aid Int, got Text, want Text) Text
 end
 
 rule _jv_hint(got Text, want Text) Text
+    if ast.is_rule_ty(got) and _known_ty(want) and _rule_call_ty(got) == want
+        return "; call the rule: write its name with `(..)`"
+    end
     if got != "json.Value"
         return ""
     end
@@ -2957,12 +3038,30 @@ rule _plain_use(prog ast.ProgramAst, env Env, id Int, ln Int, site Text, other T
             Absent => _ = 0
         end
         prog.errors.add(f"line {ln}: {subj} is a record (`{t}`), so it cannot be {verb}; read a field with `{acc}.{fld}`")
+    else if kind == "rule" and env.rules.contains(nm) and not env.names.contains(nm)
+        prog.errors.add(f"line {ln}: `{nm}` is a rule, not a value of type {_plain_want(site, other)}; call it: `{nm}(..)`")
+    else if kind == "rule"
+        prog.errors.add(f"line {ln}: {subj} is a rule value (`{t}`), so it cannot be {verb}; call it: `{acc}(..)`")
     else if kind == "choice"
         prog.errors.add(f"line {ln}: {subj} is a choice (`{t}`), so it cannot be {verb}; match its cases with `when`")
     else
         prog.errors.add(f"line {ln}: {subj} is a capability (`{t}`), so it cannot be {verb}; call its methods instead")
     end
     prog
+end
+
+// What a use of a value needs, for the message about a rule named without a call.
+rule _plain_want(site Text, other Text) Text
+    if site in ["cond", "logic", "not"]
+        return "Bool"
+    end
+    if site in ["index", "slice", "each"]
+        return "list, map or Text"
+    end
+    if other in ["Text", "Float"]
+        return other
+    end
+    "Int"
 end
 
 // The plain type the other side of a binary operator asks of a json.Value (for the message only).
@@ -3473,6 +3572,121 @@ rule _check_order_assign(prog ast.ProgramAst, env Env, ln Int, target Int, val I
     prog
 end
 
+// ---- L2: rules as values
+
+// Why the rule `r` of `prog` cannot be a value; "" when it can.
+rule _no_rule_value(r ast.RuleDecl, prog ast.ProgramAst) Text
+    if r.name == "main"
+        return "is where the program starts, so it cannot be a value; move the work into a rule of its own"
+    end
+    if f"rule {r.name}" in prog.natives
+        return "is a native rule, so it cannot be a value; write a rule that calls it and use that name"
+    end
+    ""
+end
+
+// The type of what a call to a value of the rule type `t` gives: `Int`, `Nothing`, `Int!Text`.
+rule _rule_call_ty(t Text) Text
+    rt = ast.rule_ty_parts(t)
+    if rt.err != ""
+        return f"{rt.ret}!{rt.err}"
+    end
+    rt.ret
+end
+
+// `f"{total}"` with a rule `total`: the text of a rule is only its type, so the call was forgotten.
+rule _forgot_call(prog ast.ProgramAst, env Env, id Int, ln Int) ast.ProgramAst
+    if id < 0 or id >= prog.exprs.len or not ast.is_rule_ty(prog.exprs[id].ty)
+        return prog
+    end
+    nm = _expr_label(prog, id)
+    is_name = env.rules.contains(nm) and not env.names.contains(nm)
+    when prog.exprs[id].kind
+        ast.EField(b, _) => is_name = b >= 0 and prog.exprs[b].ty.starts_with("UserMod:")
+        _ => _ = 0
+    end
+    if is_name
+        prog.errors.add(f"line {ln}: `{nm}` is a rule, not a value to show; call it: `{nm}(..)`")
+    end
+    prog
+end
+
+// The rule type of the field `name` of a record of type `bt`, as it reads here; "" when there is no such field or it holds something else.
+rule _field_rule_ty(env Env, bt Text, name Text) Text
+    if not _known_ty(bt) or _is_opt(bt)
+        return ""
+    end
+    when _lookup_data_in_mods(env, bt)
+        Hold(dd) =>
+            each f from dd.fields
+                if f.name == name and ast.is_rule_ty(f.ty)
+                    return _field_ty_from(env, bt, f.ty)
+                end
+            end
+        Absent => _ = 0
+    end
+    ""
+end
+
+// `b.width(2)`, `b.on_pres(2)`: what the record `bt` has under that name, or a field near it that holds a rule.
+rule _field_call_hint(env Env, bt Text, name Text) Text
+    when _lookup_data_in_mods(env, bt)
+        Hold(dd) =>
+            near = [Text]()
+            each f from dd.fields
+                if f.name == name
+                    return f"; the field `{name}` is {f.ty}, not a rule"
+                end
+                if ast.is_rule_ty(f.ty)
+                    near.add(f.name)
+                end
+            end
+            c = _closest_in(name, near)
+            if c != ""
+                return f"; did you mean `.{c}(..)`?"
+            end
+        Absent => _ = 0
+    end
+    ""
+end
+
+// The call of a rule value: the number and the types of the arguments. The callee expression keeps the rule type, which is how the rest of
+// the compiler knows this call from a call by name.
+rule _check_value_call(prog ast.ProgramAst, ln Int, callee Int, t Text, args [Int]) ast.ProgramAst
+    prog.exprs[callee].ty = t
+    lbl = _expr_label(prog, callee)
+    if lbl == ""
+        lbl = "this rule value"
+    else
+        lbl = f"`{lbl}`"
+    end
+    ps = ast.rule_ty_parts(t).params
+    if args.len != ps.len
+        prog.errors.add(f"line {ln}: {lbl} is a `{t}`, so it takes {ps.len} args, found {args.len}")
+        return prog
+    end
+    each ai from 0..args.len
+        aty = prog.exprs[args[ai]].ty
+        if not _type_compat(aty, ps[ai])
+            prog.errors.add(f"line {ln}: argument {ai + 1} of {lbl} expects {ps[ai]}, found {aty}{_jv_hint(aty, ps[ai])}{_bytes_hint(prog, args[ai], aty, ps[ai])}{_float_hint(prog, args[ai], aty, ps[ai])}")
+        end
+    end
+    prog
+end
+
+// Is the callee a value (a variable, a field, an item) and not the name of a rule or a method?
+rule _value_call(prog ast.ProgramAst, callee Int) Bool
+    callee >= 0 and callee < prog.exprs.len and ast.is_rule_ty(prog.exprs[callee].ty)
+end
+
+// A name that holds a rule value may not also be the name of a rule of this file: `f(3)` would call the rule, not the value.
+rule _name_clash(prog ast.ProgramAst, env Env, ln Int, nm Text, t Text) ast.ProgramAst
+    if ast.is_rule_ty(t) and env.rules.contains(nm)
+        prog.errors.add(f"line {ln}: `{nm}` holds a rule value, but line {env.rules[nm].line} declares a rule `{nm}`, so `{nm}(..)` could mean either; rename one of them")
+    end
+    prog
+end
+
 rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
     if id < 0 or id >= prog.exprs.len
         return prog
@@ -3488,6 +3702,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
         ast.EFStr(_, parts) =>
             each pid from parts
                 prog = _check_expr(prog, env, pid, "")
+                prog = _forgot_call(prog, env, pid, ln)
             end
             ty = "Text"
         ast.ENothing => ty = "Nothing"
@@ -3518,9 +3733,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     prog.errors.add(f"line {ln}: `{nm}` takes {vfields} value(s); write `{nm}(..)` with its values")
                 end
             else if env.rules.contains(nm)
-                ty = env.rules[nm].ret_ty
-                if want != "~key"
-                    prog.errors.add(f"line {ln}: `{nm}` is a rule, not a value; call it: `{nm}(..)`")
+                // L2: a rule's name is a value of its rule type
+                ty = ast.decl_rule_ty(env.rules[nm])
+                why = _no_rule_value(env.rules[nm], prog)
+                if why != ""
+                    prog.errors.add(f"line {ln}: `{nm}` {why}")
+                    ty = "?"
                 end
             else if env.datas.contains(nm)
                 ty = nm
@@ -3542,6 +3760,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 prog.errors.add(f"line {prog.use_lines[au]}: `use {prog.use_paths[au]} as {prog.uses[au]}` names the module `{prog.uses[au]}`, so `{nm}` is unknown in this file; write `{prog.uses[au]}.` where the code says `{nm}.`, or remove ` as {prog.uses[au]}`")
             else if env.mods.contains(nm)
                 prog.errors.add(f"line {ln}: module `{nm}` is not imported; add `use {nm}` at the top")
+            else if ast.is_rule_ty(nm)
+                prog.errors.add(f"line {ln}: `{nm}` is a type, not a value; a rule value is the name of a rule that has this type")
             else
                 if nm in env.gone
                     prog.errors.add(f"line {ln}: unknown name `{nm}`; it is assigned only inside a block (`if`, loop or `when` arm), so assign it before the block (`{nm} = ...`) and update it in the branches")
@@ -3701,7 +3921,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 if _known_ty(k2) and mi == 0 and (k2 in ["Float", "Bool", "Bytes", "json.Value"] or k2.starts_with("[") or k2.starts_with("{"))
                     prog.errors.add(f"line {prog.exprs[ks[mi]].line}: a map key must be Text or Int, found {k2}; use a list of records, or convert the key (`Text(x)`)")
                 end
-                kcap = _cap_in(env, k2)
+                kcap = _held_in(env, k2)
                 if _known_ty(k2) and mi == 0 and kcap != "" and not k2.starts_with("[") and not k2.starts_with("{")
                     prog.errors.add(f"line {prog.exprs[ks[mi]].line}: a map key must be Text or Int, found {_cap_phrase(k2, kcap)}; use a plain field as the key")
                 end
@@ -3942,7 +4162,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     end
                 end
                 if op in ["==", "!="] and not _types_clash(lt, rt) and not _bare_case(prog, env, lhs) and not _bare_case(prog, env, rhs)
-                    if _cap_in(env, lt) != ""
+                    if _held_in(env, lt) != ""
                         prog = _no_cap_cmp(prog, env, ln, op, "compare", lt)
                     else
                         prog = _no_cap_cmp(prog, env, ln, op, "compare", rt)
@@ -4095,11 +4315,16 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                 end
                             end
                         end
-                        if not found and want == "~key"
+                        if not found
                             each mr from mp.rules
                                 if mr.name == fname
-                                    ty = mr.ret_ty
+                                    ty = _qualify_ty(mname, mp, ast.decl_rule_ty(mr))
                                     found = true
+                                    why = _no_rule_value(mr, mp)
+                                    if why != ""
+                                        prog.errors.add(f"line {ln}: `{mname}.{fname}` {why}")
+                                        ty = "?"
+                                    end
                                 end
                             end
                         end
@@ -4434,6 +4659,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 end
                 prog = _check_expr(prog, env, a, a_want)
             end
+            value_ty = ""   // L2: the rule type of the callee when it is a value
             // group 20 (F1): a name before an argument is read only by `data` and variant constructors; any other call says so
             named_ok = false
             named_sig = ""
@@ -4468,6 +4694,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     else if cname == "Text"
                         if args.len != 1
                             prog.errors.add(f"line {ln}: `Text(..)` takes 1 argument, found {args.len}")
+                        else
+                            prog = _forgot_call(prog, env, args[0], ln)
                         end
                         ty = "Text"
                     else if cname == "Bytes"
@@ -4579,6 +4807,19 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                 end
                             end
                         end
+                    else if env.names.contains(cname) and ast.is_rule_ty(env.names[cname])
+                        value_ty = env.names[cname]
+                        prog = _check_value_call(prog, ln, callee, value_ty, args)
+                    else if env.names.contains(cname) and not _known_ty(env.names[cname]) and prog.errors.len > 0
+                        // its type is unknown because of an error reported above
+                        ty = "?"
+                    else if env.names.contains(cname) and _known_ty(env.names[cname])
+                        ntw = env.names[cname]
+                        nfix = ""
+                        if _is_opt(ntw) and ast.is_rule_ty(ntw[0..ntw.len - 1])
+                            nfix = f"; take the rule out first: `when {cname}` / `Hold(f) => f(..)`"
+                        end
+                        prog.errors.add(f"line {ln}: `{cname}` is {_ty_show(ntw)}, not a rule, so it cannot be called{nfix}")
                     else
                         chint = _call_hint(cname)
                         if chint == ""
@@ -4594,6 +4835,13 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     end
                     prog = _check_expr(prog, env, base_id, cbase_want)
                     bt = prog.exprs[base_id].ty
+                    value_ty = _field_rule_ty(env, bt, mname)
+                    if value_ty != ""
+                        prog = _check_value_call(prog, ln, callee, value_ty, args)
+                        // none of the built-in methods below is meant, whatever the field is called
+                        bt = "?"
+                        mname = ""
+                    end
                     // an Option or a Result has only the methods in _wrap_ops (group 13): `g.add(3)` on `[Int]?` changed nothing,
                     // `g.pop()` crashed, and `.ok_or(e)` on a Result turned Pass into Fail
                     wrap_k = _shape_kind(bt)
@@ -4844,6 +5092,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     else if bt == "io.Out" and mname == "write_bytes" and args.len == 1
                         ty = "Nothing"
                     else if bt == "System" and mname in ["print", "warn", "exit"]
+                        if args.len == 1
+                            prog = _forgot_call(prog, env, args[0], ln)
+                        end
                         if mname != "exit"
                             prog = _check_print_arg(prog, ln, mname, args)
                         end
@@ -5105,6 +5356,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     else if (mname == "print" or mname == "warn") and _print_recv_bad(bt)
                         prog.errors.add(f"line {ln}: `{bt}` has no method `.{mname}(..)`; write `sys.{mname}(x)` inside `rule main(sys)`, or `out.{mname}(x)` with an `io.Out`")
                     else if mname == "print" or mname == "warn"
+                        if args.len == 1
+                            prog = _forgot_call(prog, env, args[0], ln)
+                        end
                         prog = _check_print_arg(prog, ln, mname, args)
                         ty = "Nothing"
                     else if mname == "add" and bt == "{?: ?}"
@@ -5177,7 +5431,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text"
                     else if mname in ["split", "words"] and (bt == "Text" or bt == "?")
                         ty = "[Text]"
-                    else if mname in ["contains", "index_of", "count", "unique"] and bt.starts_with("[") and _known_ty(bt) and _cap_in(env, bt) != ""
+                    else if mname in ["contains", "index_of", "count", "unique"] and bt.starts_with("[") and _known_ty(bt) and _held_in(env, bt) != ""
                         prog = _no_cap_cmp(prog, env, ln, f".{mname}", "compare", _elem_type(bt))
                         ty = {"contains": "Bool", "index_of": "Int?", "count": "Int"}.get(mname).or(bt)
                     else if mname in ["contains", "starts_with", "ends_with"] and (bt == "Text" or bt.starts_with("[") or _is_map(bt) or bt == "?")
@@ -5282,7 +5536,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         else if mhint != ""
                             prog.errors.add(f"line {ln}: `{bt}` has no method `.{mname}(..)` ({mhint})")
                         else
-                            prog.errors.add(f"line {ln}: `{bt}` has no method `.{mname}(..)`")
+                            prog.errors.add(f"line {ln}: `{bt}` has no method `.{mname}(..)`{_field_call_hint(env, bt, mname)}")
                         end
                     end
                 ast.EList(el_items) =>
@@ -5324,7 +5578,18 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     else
                         prog = _check_expr(prog, env, callee, "")
                     end
-                _ => prog = _check_expr(prog, env, callee, "")
+                _ =>
+                    prog = _check_expr(prog, env, callee, "")
+                    cty = prog.exprs[callee].ty
+                    if ast.is_rule_ty(cty)
+                        value_ty = cty
+                        prog = _check_value_call(prog, ln, callee, value_ty, args)
+                    else if _known_ty(cty)
+                        prog.errors.add(f"line {ln}: a call needs a rule, but this is {_ty_show(cty)}")
+                    end
+            end
+            if value_ty != ""
+                ty = _rule_call_ty(value_ty)
             end
             if not named_ok
                 named_at = -1
@@ -6123,6 +6388,9 @@ rule _check_defer(prog ast.ProgramAst, env Env, ex Int, ln Int) ast.ProgramAst
         ast.ETry(_) => why = "takes a call without `?`: the block is already leaving, so a failure of the deferred call is ignored; remove the `?`"
         ast.EField(_, nm) => why = f"needs a call that does something (`defer files.close(id)`); `.{nm}` only gives a value, which would be dropped"
         ast.ECall(callee, _, _) =>
+            if _value_call(prog, callee)
+                return prog
+            end
             when prog.exprs[callee].kind
                 ast.EIdent(cn) =>
                     if not env.rules.contains(cn)
@@ -6275,6 +6543,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                         if nm == "desc"
                             prog.errors.add(f"line {st.line}: `desc` is reserved for `.sorted(desc)`; use another variable name")
                         end
+                        prog = _name_clash(prog, env, st.line, nm, vty)
                         if op == "=" and not env.names.contains(nm)
                             env.names[nm] = vty
                         else if not env.names.contains(nm)
@@ -6298,7 +6567,14 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                             end
                             c_old = _ty_class(env.names[nm])
                             c_new = _ty_class(vty)
+                            if op != "=" and ast.is_rule_ty(env.names[nm])
+                                prog.errors.add(f"line {st.line}: `{nm}` holds a rule value (`{env.names[nm]}`), so `{op}` cannot change it")
+                            else if op != "="
+                                prog = _no_rule_operand(prog, st.line, op, vty, val)
+                            end
                             if op == "=" and _is_opt(env.names[nm]) and _is_opt(vty) and _known_ty(env.names[nm]) and _known_ty(vty) and _slot_class(env.names[nm]) != _slot_class(vty)
+                                prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type")
+                            else if op == "=" and (ast.is_rule_ty(env.names[nm]) or ast.is_rule_ty(vty)) and _types_clash(env.names[nm], vty)
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type")
                             else if op == "=" and c_old != "" and c_new != "" and c_old != c_new
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type")
@@ -6323,6 +6599,11 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                         when tnode.kind
                             ast.EField(fb, fnm) =>
                                 fty = prog.exprs[target].ty
+                                if op != "=" and ast.is_rule_ty(fty)
+                                    prog.errors.add(f"line {st.line}: field `{fnm}` holds a rule value (`{fty}`), so `{op}` cannot change it")
+                                else if op != "="
+                                    prog = _no_rule_operand(prog, st.line, op, vty, val)
+                                end
                                 if fb >= 0 and op == "+=" and _plus_eq_hint(fty) != ""
                                     prog.errors.add(f"line {st.line}: field `{fnm}` is {fty}: {_plus_eq_hint(fty)}")
                                 end
@@ -6346,6 +6627,11 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                                 end
                             ast.EIndex(ib, ii) =>
                                 bty = prog.exprs[ib].ty
+                                if op != "=" and ast.is_rule_ty(prog.exprs[target].ty)
+                                    prog.errors.add(f"line {st.line}: this item is a rule value (`{prog.exprs[target].ty}`), so `{op}` cannot change it")
+                                else if op != "="
+                                    prog = _no_rule_operand(prog, st.line, op, vty, val)
+                                end
                                 if _is_map(bty) and _known_ty(bty)
                                     slot_v = _map_val_type(bty)
                                     if op != "=" and _num_wrapped(slot_v)
@@ -6469,11 +6755,16 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                 end
                 inner_env = env
                 inner_env.names[vname] = _elem_type(prog.exprs[iter].ty)
+                prog = _name_clash(prog, env, st.line, vname, inner_env.names[vname])
                 prog = _check_loop_body(prog, inner_env, b, ret_ty)
                 env = _widen_env(prog, env, b)
                 env = _note_gone(prog, env, b)
             ast.SWhen(head, arms) =>
                 prog = _check_expr(prog, env, head, "")
+                if ast.is_rule_ty(prog.exprs[head].ty)
+                    wl = _val_label(prog, head)
+                    prog.errors.add(f"line {st.line}: `when` looks at a value, and `{wl}` is a rule (`{prog.exprs[head].ty}`); call it: `when {wl}(..)`")
+                end
                 prog = _check_when_arms(prog, env, prog.exprs[head].ty, arms, st.line)
                 miss_st = _when_missing(env, prog.exprs[head].ty, arms)
                 if miss_st != ""
@@ -6534,6 +6825,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                             else
                                 arm_env.names[pb] = "?"
                             end
+                            prog = _name_clash(prog, env, arm.line, pb, arm_env.names[pb])
                         end
                     end
                     prog = _check_block(prog, arm_env, arm.body, ret_ty)
@@ -6672,7 +6964,7 @@ rule _call_err_ty(prog ast.ProgramAst, ex Int) Text
     end
     when prog.exprs[ex].kind
         ast.ECall(callee, args, _) =>
-            if callee >= 0 and callee < prog.exprs.len
+            if callee >= 0 and callee < prog.exprs.len and not _value_call(prog, callee)
                 when prog.exprs[callee].kind
                     ast.EField(base, mname) =>
                         if mname in ["ok_or", "or_err"] and args.len == 1 and args[0] >= 0 and args[0] < prog.exprs.len
@@ -6736,13 +7028,13 @@ end
 rule _cap_key_err(prog ast.ProgramAst, env Env, ln Int, t Text, where Text) ast.ProgramAst
     k = _cap_key_in(env, t)
     if k != ""
-        prog.errors.add(f"line {ln}: a map key must be Text or Int, found {_cap_phrase(k, _cap_in(env, k))}{where}; use a plain field as the key")
+        prog.errors.add(f"line {ln}: a map key must be Text or Int, found {_cap_phrase(k, _held_in(env, k))}{where}; use a plain field as the key")
     end
     prog
 end
 
 rule _cap_key_in(env Env, t Text) Text
-    if t.len < 2 or _cap_in(env, t) == ""
+    if t.len < 2 or _held_in(env, t) == ""
         return ""
     end
     if t.ends_with("?") or (t.starts_with("[") and t.ends_with("]"))
@@ -6754,7 +7046,7 @@ rule _cap_key_in(env Env, t Text) Text
     end
     if not _is_set(t) and _is_map(t) and t.ends_with("}")
         k = _map_key_type(t)
-        if _cap_in(env, k) != ""
+        if _held_in(env, k) != ""
             if _bad_key_in(t) == ""
                 return k
             end
@@ -6983,6 +7275,16 @@ end
 rule _unknown_type_name(env Env, t Text) Text
     each w from t.words("[]{}:?!, ")
         if w in ["Int", "Float", "Bool", "Text", "Nothing", "Bytes", "System", "fails", "?", "Method", "NativeError"]
+            continue
+        end
+        if ast.is_rule_ty(w)
+            rt = ast.rule_ty_parts(w)
+            each inner from rt.params.concat([rt.ret, rt.err])
+                uin = _unknown_type_name(env, inner)
+                if uin != ""
+                    return uin
+                end
+            end
             continue
         end
         dot = w.index_of(".")
@@ -7394,6 +7696,8 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
         kcall = _const_call(prog, env, k.expr_id)
         if kcall != ""
             prog.errors.add(f"line {k.line}: constant `{k.name}` is set by {kcall}; a constant holds numbers, text, lists and maps of them (and record values built from those), so compute anything else inside a rule")
+        else if _held_in(env, env.names[k.name]) == "rule"
+            prog.errors.add(f"line {k.line}: constant `{k.name}` cannot hold a rule value; a constant holds numbers, text, lists and maps of them, so call the rule by its name, or build this value inside a rule")
         end
     end
 
@@ -7443,6 +7747,7 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
                 prog.errors.add(f"line {r.line}: rule `{r.name}` has a parameter named `sys`; only `main` receives `sys`. Pass capabilities as typed parameters taken from `sys.out`, `sys.files` (e.g. `out io.Out`, `files fs.Files`)")
             end
             renv.names[pm.name] = pm.ty
+            prog = _name_clash(prog, renv, r.line, pm.name, pm.ty)
         end
         eff_ret = r.ret_ty
         if r.err_ty != ""
@@ -7468,7 +7773,7 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
                         if lex >= 0 and lex < prog.exprs.len
                             lty = prog.exprs[lex].ty
                             if not _type_compat(lty, eff_ret)
-                                prog.errors.add(f"line {lst.line}: rule `{r.name}` returns {lty}, expected {eff_ret}{_float_hint(prog, lex, lty, eff_ret)}")
+                                prog.errors.add(f"line {lst.line}: rule `{r.name}` returns {lty}, expected {eff_ret}{_jv_hint(lty, eff_ret)}{_float_hint(prog, lex, lty, eff_ret)}")
                             end
                         end
                     _ => _ = 0
@@ -7534,6 +7839,12 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
         end
     end
 
+    // L2: a rule type reads as it is written (`rule(Int) Bool`)
+    each oi from 0..prog.errors.len
+        if ast.has_rule_ty(prog.errors[oi])
+            prog.errors[oi] = ast.show_types(prog.errors[oi])
+        end
+    end
     prog
 end
 
@@ -7843,6 +8154,24 @@ rule _noun_of(t Text) Text
     ""
 end
 
+// `n += total` with a rule `total`: the call was forgotten.
+rule _no_rule_operand(prog ast.ProgramAst, ln Int, op Text, vty Text, val Int) ast.ProgramAst
+    if ast.is_rule_ty(vty)
+        nm = _val_label(prog, val)
+        prog.errors.add(f"line {ln}: `{op}` needs a value, and `{nm}` is a rule (`{vty}`); call it: `{nm}(..)`")
+    end
+    prog
+end
+
+// `tick` alone on a line: the call was forgotten.
+rule _uncalled(prog ast.ProgramAst, ln Int, ex Int) ast.ProgramAst
+    if ast.is_rule_ty(prog.exprs[ex].ty)
+        nm = _expr_label(prog, ex)
+        prog.errors.add(f"line {ln}: `{nm}` alone on this line does nothing, because it names a rule; call it: `{nm}(..)`")
+    end
+    prog
+end
+
 // Group 22: `Fail(..)`, `Pass(..)` or `Hold(..)` alone on a line that is not the rule's result is dropped and the rule goes on
 // (`if n < 0` / `Fail("negative")` / `end` returned the later `Pass(n)`). An error that names the `return` form.
 rule _dropped_results(prog ast.ProgramAst, body [Int], tail_used Bool) ast.ProgramAst
@@ -7857,6 +8186,8 @@ rule _dropped_results(prog ast.ProgramAst, body [Int], tail_used Bool) ast.Progr
             ast.SExpr(ex) =>
                 if not is_tail and ex >= 0 and ex < prog.exprs.len
                     when prog.exprs[ex].kind
+                        ast.EIdent(_) => prog = _uncalled(prog, st.line, ex)
+                        ast.EField(_, _) => prog = _uncalled(prog, st.line, ex)
                         ast.ECall(callee, _, _) =>
                             if callee >= 0 and callee < prog.exprs.len
                                 when prog.exprs[callee].kind
@@ -7900,6 +8231,18 @@ rule _bare_msg(prog ast.ProgramAst, ex Int) Text
             end
         ast.ECall(callee, cargs, _) =>
             if callee >= 0 and callee < prog.exprs.len
+                vt = prog.exprs[callee].ty
+                if ast.is_rule_ty(vt)
+                    vret = ast.rule_ty_parts(vt)
+                    if vret.ret != "Nothing" and vret.err == "" and not _takes_effect(prog, cargs)
+                        vl = _expr_label(prog, callee)
+                        if vl == ""
+                            vl = "the rule value"
+                        end
+                        return f"the result of `{vl}(..)` is discarded here; assign it (`x = {vl}(..)`) or remove the line"
+                    end
+                    return ""
+                end
                 when prog.exprs[callee].kind
                     ast.EIdent(cn) =>
                         built = f"`{cn}(..)` builds a value and discards it here; assign it (`x = ...`), return it, or remove the line"
@@ -7917,10 +8260,8 @@ rule _bare_msg(prog ast.ProgramAst, ex Int) Text
                         end
                         each r from prog.rules
                             if r.name == cn and r.ret_ty != "" and r.ret_ty != "Nothing" and r.err_ty == "" and not (f"rule {cn}" in prog.natives)
-                                each a from cargs
-                                    if a < 0 or a >= prog.exprs.len or _cap_like(prog.exprs[a].ty) or _cap_named(_cap_types({"own": prog}), "own", [Text](), prog.exprs[a].ty) != ""
-                                        return ""
-                                    end
+                                if _takes_effect(prog, cargs)
+                                    return ""
                                 end
                                 return f"the result of `{cn}(..)` is discarded here; assign it (`x = {cn}(..)`) or remove the line"
                             end
@@ -7931,6 +8272,16 @@ rule _bare_msg(prog ast.ProgramAst, ex Int) Text
         _ => _ = 0
     end
     ""
+end
+
+// Does one of the arguments `cargs` let the called rule do something (a capability, or a record that holds one)?
+rule _takes_effect(prog ast.ProgramAst, cargs [Int]) Bool
+    each a from cargs
+        if a < 0 or a >= prog.exprs.len or _cap_like(prog.exprs[a].ty) or _cap_named(_cap_types({"own": prog}), "own", [Text](), prog.exprs[a].ty) != ""
+            return true
+        end
+    end
+    false
 end
 
 // A type that may carry an effect into a rule (`System`, `io.Out`, a plugin handle), or an unknown one.
@@ -8749,7 +9100,7 @@ end
 >> _type_words("").len == 0
 rule _type_words(t Text) [Text]
     s = t
-    each ch from ["[", "]", "{", "}", ":", ",", "(", ")", "<", ">", "?"]
+    each ch from ["[", "]", "{", "}", ":", ",", "(", ")", "<", ">", "?", "=", "|", "~", "^", "/", "\\", ";"]
         s = s.replace(ch, " ")
     end
     s.words

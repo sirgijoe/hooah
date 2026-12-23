@@ -1,0 +1,7 @@
+data B
+    run rule(Int) Int
+end
+
+rule go(b B) Int
+    b.run("x")
+end

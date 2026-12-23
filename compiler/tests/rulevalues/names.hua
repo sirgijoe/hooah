@@ -1,0 +1,68 @@
+// L2: a field that holds a rule may have the name of a built-in method
+data Ops
+    add rule(Int) Int
+    pop rule() Int
+    map rule(Int) Int
+    or rule(Int) Int
+    ok_or rule(Int) Int
+    or_err rule(Int) Int
+    ask rule(Int) Int
+    get rule(Int) Int
+    sorted rule(Int) Int
+    contains rule(Int) Bool
+    remove rule(Int) Int
+    open rule(Int) Int
+    printed rule() Int
+    close rule(Int)
+end
+
+rule up(n Int) Int
+    n + 1
+end
+
+rule one() Int
+    1
+end
+
+rule pos(n Int) Bool
+    n > 0
+end
+
+rule nothing(n Int)
+    _ = n
+end
+
+rule ops() Ops
+    Ops(up, one, up, up, up, up, up, up, up, pos, up, up, one, nothing)
+end
+
+rule all(o Ops) Int
+    o.close(1)
+    defer o.close(2)
+    if o.contains(1) and not o.contains(0)
+        return o.add(1) + o.pop() + o.map(1) + o.or(1) + o.ok_or(1) + o.or_err(1) + o.ask(1) + o.get(1) + o.sorted(1) + o.remove(1) + o.open(1) + o.printed()
+    end
+    0
+end
+>> all(ops()) == 22
+
+rule raw(o Ops, n Int) Int
+    i = 0
+    total = 0
+    while i < n
+        v = o.or(i)
+        w = o.ok_or(i)
+        total += v * 2 + w
+        i += 1
+    end
+    total
+end
+>> raw(ops(), 3) == 18
+
+rule pick(xs [Int], fs [rule(Int) Int]) Int
+    a = fs[xs.pop().or(0)](xs.len)
+    ys = xs
+    b = fs[ys.len - 2](ys.pop().or(0))
+    a * 100 + b
+end
+>> pick([5, 6, 0], [up]) == 307

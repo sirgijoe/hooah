@@ -1,0 +1,5 @@
+// Must be refused. An item that is a rule value has no `+=`.
+rule go(fs [rule() Int]) [rule() Int]
+    fs[0] += 1
+    fs
+end

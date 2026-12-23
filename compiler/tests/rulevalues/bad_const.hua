@@ -1,0 +1,9 @@
+rule double(n Int) Int
+    n * 2
+end
+
+F = double
+
+rule go() Int
+    F(1)
+end

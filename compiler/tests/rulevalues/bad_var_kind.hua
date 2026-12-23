@@ -1,0 +1,11 @@
+rule double(n Int) Int
+    n * 2
+end
+
+rule go(big Bool) Int
+    f = double
+    if big
+        f = 3
+    end
+    f(1)
+end

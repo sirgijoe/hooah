@@ -1,0 +1,11 @@
+rule double(n Int) Int
+    n * 2
+end
+
+data Button
+    on_press rule() Int
+end
+
+rule make() Button
+    Button(double)
+end

@@ -1,0 +1,10 @@
+rule ready() Bool
+    true
+end
+
+rule go() Int
+    if ready
+        return 1
+    end
+    0
+end

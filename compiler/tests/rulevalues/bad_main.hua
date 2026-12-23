@@ -1,0 +1,8 @@
+rule go() Int
+    f = main
+    1
+end
+
+rule main(sys System)
+    sys.out.print("x")
+end

@@ -1,0 +1,8 @@
+data Button
+    label Text
+    on_press rule(Int) Int
+end
+
+rule go(s Text) Bool
+    csv.recs<Button>(s).is_pass
+end

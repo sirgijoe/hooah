@@ -1,0 +1,7 @@
+data Button
+    width Int
+end
+
+rule go(b Button) Int
+    b.width(1)
+end

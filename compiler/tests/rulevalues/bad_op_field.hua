@@ -1,0 +1,9 @@
+// Must be refused. A field that holds a rule value has no `+=`.
+data Box
+    f rule() Int
+end
+
+rule go(b Box) Box
+    b.f += 1
+    b
+end

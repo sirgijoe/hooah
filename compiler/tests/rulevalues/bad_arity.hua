@@ -1,0 +1,7 @@
+rule double(n Int) Int
+    n * 2
+end
+
+rule go(f rule(Int) Int) Int
+    f(1, 2)
+end

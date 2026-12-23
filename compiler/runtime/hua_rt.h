@@ -31,7 +31,8 @@ typedef enum {
     HUA_RES,
     HUA_DATA,
     HUA_CAP,
-    HUA_BYTES   /* appended last so no existing tag number moves */
+    HUA_BYTES,  /* appended last so no existing tag number moves */
+    HUA_RULE    /* L2: a rule as a value */
 } HuaTag;
 
 typedef struct HuaCap HuaCap;
@@ -69,8 +70,14 @@ struct HuaVal {
         HuaData* d;
         HuaCap* cap;
         HuaBytes* y;
+        struct { void (*fn)(void); const char* ty; } rule;   /* the rule's C function and its type as written; owns nothing */
     } as;
 };
+
+/* L2: a rule as a value. The caller casts the function back to the argument count of the rule type, which the checker has compared. */
+typedef void (*HuaRuleFn)(void);
+HuaVal hua_rule_val(HuaRuleFn fn, const char* ty);
+HuaRuleFn hua_rule_fn(HuaVal v);
 
 typedef enum {
     CAP_OUT = 1,
@@ -372,6 +379,7 @@ HuaVal hua_iter_list(HuaVal v);
 #define HUA_WANT_BOOL(v) do { if ((v).tag != HUA_BOOL) hua_tag_fault("Bool", (v)); } while (0)
 #define HUA_WANT_LIST(v) do { if ((v).tag != HUA_LIST) hua_tag_fault("a list", (v)); } while (0)
 #define HUA_WANT_BYTES(v) do { if ((v).tag != HUA_BYTES) hua_tag_fault("Bytes", (v)); } while (0)
+#define HUA_WANT_RULE(v) do { if ((v).tag != HUA_RULE) hua_tag_fault("a rule", (v)); } while (0)
 #define HUA_WANT_MAP(v) do { if ((v).tag != HUA_MAP) hua_tag_fault("a map", (v)); } while (0)
 
 /* Checked arithmetic & Do-not-inherit math */

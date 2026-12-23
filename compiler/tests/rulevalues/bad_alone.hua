@@ -1,0 +1,10 @@
+// Must be refused. A rule name alone on a line is a forgotten call.
+rule total() Int
+    3
+end
+>> total() == 3
+
+rule go(out io.Out)
+    total
+    out.print("done")
+end

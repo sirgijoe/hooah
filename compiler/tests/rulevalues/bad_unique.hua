@@ -1,0 +1,3 @@
+rule go(fs [rule(Int) Int]) Int
+    fs.unique.len
+end

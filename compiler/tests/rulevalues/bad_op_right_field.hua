@@ -1,0 +1,9 @@
+// Must be refused. A rule value on the right of `-=` on a field.
+data Box
+    n Int
+end
+
+rule go(b Box, f rule() Int) Box
+    b.n -= f
+    b
+end

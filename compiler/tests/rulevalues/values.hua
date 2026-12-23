@@ -1,0 +1,225 @@
+// L2: a rule's name is a value of its rule type: it can be stored, passed, returned and called.
+use kit
+
+data Button
+    label Text
+    on_press rule(Int) Int
+end
+
+data Table
+    rows [Button]
+    by_name {Text: rule(Int) Int}
+    spare (rule(Int) Int)?
+end
+
+choice Step
+    Change(run rule(Int) Int)
+    Say(text Text)
+end
+
+rule double(n Int) Int
+    n * 2
+end
+
+rule next(n Int) Int
+    n + 1
+end
+
+rule half(n Int) Int fails Text
+    if n % 2 == 1
+        return Fail(f"{n} is odd")
+    end
+    Pass((n / 2).floor)
+end
+
+rule first_word(s Text) Text?
+    s.words.first
+end
+
+rule hello() Text
+    "hello"
+end
+
+rule shout(out io.Out, s Text)
+    out.print(s.upper)
+end
+
+// a parameter
+rule twice(f rule(Int) Int, n Int) Int
+    f(f(n))
+end
+>> twice(double, 3) == 12
+>> twice(next, 3) == 5
+>> twice(kit.triple, 2) == 18
+
+// a result
+rule pick(big Bool) rule(Int) Int
+    if big
+        return double
+    end
+    next
+end
+>> pick(true)(5) == 10
+>> pick(false)(5) == 6
+>> twice(pick(true), 1) == 4
+
+// a field, called and read
+rule press(b Button, n Int) Int
+    b.on_press(n)
+end
+>> press(Button("x", double), 4) == 8
+>> press(Button("x", kit.triple), 4) == 12
+>> Button("x", next).on_press(1) == 2
+
+rule relabel(b Button, f rule(Int) Int) Button
+    b.on_press = f
+    b
+end
+>> press(relabel(Button("x", double), next), 4) == 5
+
+// a list, a map, an optional, a choice
+rule run_all(fs [rule(Int) Int], n Int) [Int]
+    out = [Int]()
+    each f from fs
+        out.add(f(n))
+    end
+    out
+end
+>> run_all([double, next, kit.triple], 5) == [10, 6, 15]
+>> run_all([rule(Int) Int](), 5) == []
+
+rule at(fs [rule(Int) Int], i Int, n Int) Int
+    fs[i](n)
+end
+>> at([double, next], 1, 7) == 8
+
+rule by_name(m {Text: rule(Int) Int}, k Text, n Int) Int
+    when m.get(k)
+        Hold(f) => f(n)
+        Absent => -1
+    end
+end
+>> by_name({"double": double, "next": next}, "double", 21) == 42
+>> by_name({"double": double}, "none", 21) == -1
+
+rule in_table(n Int) Int
+    t = Table([Button("a", double), Button("b", next)], {"t": kit.triple}, Hold(next))
+    total = 0
+    each b from t.rows
+        total += b.on_press(n)
+    end
+    total += t.by_name["t"](n)
+    when t.spare
+        Hold(f) => total += f(n)
+        Absent => total = 0
+    end
+    total
+end
+>> in_table(10) == 20 + 11 + 30 + 11
+
+rule go(s Step, n Int) Int
+    when s
+        Change(f) => f(n)
+        Say(t) => t.len
+    end
+end
+>> go(Change(double), 4) == 8
+>> go(Say("abc"), 4) == 3
+
+// `fails`, an optional result, no parameters, no result
+rule try_it(f rule(Int) Int fails Text, n Int) Int fails Text
+    v = f(n)?
+    Pass(v + 100)
+end
+>> try_it(half, 8).or(0) == 104
+>> try_it(half, 7).is_fail
+
+rule word_or(f rule(Text) Text?, s Text) Text
+    f(s).or("none")
+end
+>> word_or(first_word, "a b") == "a"
+>> word_or(first_word, "") == "none"
+
+rule call0(f rule() Text) Text
+    f()
+end
+>> call0(hello) == "hello"
+
+rule tell(out io.Out, say rule(io.Out, Text), s Text)
+    say(out, s)
+end
+
+rule told(s Text) [Text]
+    o = io.fake_out()
+    tell(o, shout, s)
+    o.printed
+end
+>> told("hi") == ["HI"]
+
+// a per-item call takes any rule value
+rule is_even(n Int) Bool
+    n % 2 == 0
+end
+
+rule neg(n Int) Int
+    0 - n
+end
+
+rule each_with(xs [Int], f rule(Int) Int) [Int]
+    xs.map(f)
+end
+>> each_with([1, 2], double) == [2, 4]
+
+rule kept(xs [Int], f rule(Int) Bool) [Int]
+    if xs.any(f) and not xs.all(f)
+        return xs.keep(f)
+    end
+    []
+end
+>> kept([1, 2, 3, 4], is_even) == [2, 4]
+
+rule ordered(xs [Int], k rule(Int) Int) [Int]
+    xs.sorted(k)
+end
+>> ordered([1, 3, 2], neg) == [3, 2, 1]
+>> [1, 2].map(pick(true)) == [2, 4]
+>> [1, 2].map(Button("x", kit.triple).on_press) == [3, 6]
+>> kit.ones(["a", "bb"]).map(kit.size) == [1, 2]
+
+// a variable
+rule local(big Bool) Int
+    f = next
+    if big
+        f = double
+    end
+    g = f
+    g(10) + f(1)
+end
+>> local(true) == 22
+>> local(false) == 13
+
+rule count(xs [Int]) Int
+    xs.len
+end
+
+rule same_name(xs [Int]) Int
+    count = count(xs)
+    count
+end
+>> same_name([1, 2, 3]) == 3
+
+// a rule type inside a rule type
+rule apply(op rule(rule(Int) Int, Int) Int, n Int) Int
+    op(double, n)
+end
+>> apply(twice, 1) == 4
+
+rule shown(f rule(Int) Int fails Text) Text
+    f"{f}"
+end
+>> shown(half) == "rule(Int) Int fails Text"
+
+rule main(sys System)
+    b = Button("go", double)
+    sys.out.print(f"{b.on_press(4)} {b}")
+end

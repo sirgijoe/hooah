@@ -1,0 +1,7 @@
+rule _hidden(n Int) Int
+    n
+end
+
+rule shown(n Int) Int
+    _hidden(n)
+end

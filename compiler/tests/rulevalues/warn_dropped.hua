@@ -1,0 +1,4 @@
+rule go(f rule(Int) Int, n Int) Int
+    f(n)
+    1
+end

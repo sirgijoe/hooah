@@ -641,7 +641,9 @@ rule _all_kids(prog ast.ProgramAst, id Int) [Int]
                 kids.add(v)
             end
         ast.ECall(callee, args, _) =>
-            if not _is_type_ctor_call(prog, callee, args)
+            if ast.is_rule_ty(prog.exprs[callee].ty)
+                kids.add(callee)
+            else if not _is_type_ctor_call(prog, callee, args)
                 when prog.exprs[callee].kind
                     ast.EField(cbase, _) =>
                         if _has_call(prog, cbase)
@@ -686,7 +688,7 @@ rule _lazy_or_base(prog ast.ProgramAst, id Int) Int
     end
     when prog.exprs[id].kind
         ast.ECall(callee, args, _) =>
-            if args.len != 1 or callee < 0 or args[0] < 0
+            if args.len != 1 or callee < 0 or args[0] < 0 or ast.is_rule_ty(prog.exprs[callee].ty)
                 return -1
             end
             when prog.exprs[callee].kind
@@ -802,7 +804,10 @@ rule _mutated_names(prog ast.ProgramAst, id Int) [Text]
                     each x from _mutated_names(prog, cb)
                         names.add(x)
                     end
-                _ => _ = 0
+                _ =>
+                    each x from _mutated_names(prog, callee)
+                        names.add(x)
+                    end
             end
             each a from args
                 each x from _mutated_names(prog, a)
@@ -1097,13 +1102,17 @@ rule _emit_defer(ctx EmitCtx, sid Int, call Int, indent Text) StmtEmit
     ids = [Int]()
     when ctx.prog.exprs[call].kind
         ast.ECall(callee, args, _) =>
-            when ctx.prog.exprs[callee].kind
-                ast.EField(base, _) =>
-                    bt = ctx.prog.exprs[base].ty
-                    if bt != "System" and not bt.starts_with("UserMod:") and not bt.starts_with("StdMod:")
-                        ids.add(base)
-                    end
-                _ => _ = 0
+            if ast.is_rule_ty(ctx.prog.exprs[callee].ty)
+                ids.add(callee)
+            else
+                when ctx.prog.exprs[callee].kind
+                    ast.EField(base, _) =>
+                        bt = ctx.prog.exprs[base].ty
+                        if bt != "System" and not bt.starts_with("UserMod:") and not bt.starts_with("StdMod:")
+                            ids.add(base)
+                        end
+                    _ => _ = 0
+                end
             end
             ids = ids.concat(args)
         _ => _ = 0
@@ -1170,6 +1179,9 @@ rule _want_macro(ty Text) Text
     if ty.starts_with("{") and ty.ends_with("}")
         return "HUA_WANT_MAP"
     end
+    if ast.is_rule_ty(ty)
+        return "HUA_WANT_RULE"
+    end
     ""
 end
 
@@ -1220,7 +1232,7 @@ rule _checked(ctx EmitCtx, vid Int, want Text, e Text) Text
     if wm == "HUA_WANT_BYTES"
         return f"hua_want_bytes({e})"
     end
-    if wm == "HUA_WANT_LIST" or wm == "HUA_WANT_MAP"
+    if (wm == "HUA_WANT_LIST" or wm == "HUA_WANT_MAP") and not ast.has_rule_ty(want)
         return f"hua_check_shape({e}, \"{_esc_c(want)}\")"
     end
     e
@@ -1243,7 +1255,7 @@ rule _call_arg(ctx EmitCtx, pdecl ast.RuleDecl?, ai Int, aid Int) Text
         Hold(rd) =>
             if ai < rd.params.len and _unknown_ty(ctx.prog.exprs[aid].ty)
                 pty = rd.params[ai].ty
-                if _want_macro(pty) in ["HUA_WANT_LIST", "HUA_WANT_MAP"]
+                if _want_macro(pty) in ["HUA_WANT_LIST", "HUA_WANT_MAP"] and not ast.has_rule_ty(pty)
                     if ae.starts_with("hua_move(")
                         ae = f"hua_check_shape_own({ae}, \"{_esc_c(pty)}\")"
                     else
@@ -2492,7 +2504,7 @@ rule _raw_or_base(prog ast.ProgramAst, id Int) Int
     end
     when prog.exprs[id].kind
         ast.ECall(callee, args, _) =>
-            if args.len != 1 or callee < 0 or callee >= prog.exprs.len or args[0] < 0 or args[0] >= prog.exprs.len
+            if args.len != 1 or callee < 0 or callee >= prog.exprs.len or args[0] < 0 or args[0] >= prog.exprs.len or ast.is_rule_ty(prog.exprs[callee].ty)
                 return -1
             end
             when prog.exprs[callee].kind
@@ -2856,6 +2868,54 @@ rule _cond_c(ctx EmitCtx, id Int) Text
     _bool_of(ctx, id, _emit_expr(ctx, id))
 end
 
+// L2: the rule `name` of module `modn` as a value: its C function and its type as the user writes it (what `Text(f)` shows). "" when `prog` has no such rule.
+rule _rule_val(ctx EmitCtx, modn Text, prog ast.ProgramAst, name Text) Text
+    if modn == ctx.mod_name and name in ctx.locals
+        return ""
+    end
+    when _find_rule(prog, name)
+        Hold(rd) => return f"hua_rule_val((HuaRuleFn){_cm(modn)}_rule_{name}, \"{_esc_c(ast.show_types(ast.decl_rule_ty(rd)))}\")"
+        Absent => return ""
+    end
+    ""
+end
+
+// L2: the call of a rule value: the C function in it, with the argument count its type has.
+rule _emit_value_call(ctx EmitCtx, callee Int, args [Int]) Text
+    sig = [Text]()
+    as_c = [Text]()
+    each a from args
+        sig.add("HuaVal")
+        as_c.add(_emit_expr(ctx, a))
+    end
+    if args.len == 0
+        sig.add("void")
+    end
+    f"((HuaVal (*)({sig.join(", ")}))hua_rule_fn({_emit_expr(ctx, callee)}))({as_c.join(", ")})"
+end
+
+// L2: the C function a per-item call (`xs.map(f)`) runs on each item when `aid` is a rule value and not the plain name of a rule; else "".
+rule _item_fn(ctx EmitCtx, aid Int) Text
+    if not ast.is_rule_ty(ctx.prog.exprs[aid].ty)
+        return ""
+    end
+    when ctx.prog.exprs[aid].kind
+        ast.EIdent(nm) =>
+            if not (nm in ctx.locals) and _find_rule(ctx.prog, nm).is_hold
+                return ""
+            end
+        ast.EField(fb, fnm) =>
+            if fb >= 0 and ctx.prog.exprs[fb].ty.starts_with("UserMod:")
+                fmod = ctx.prog.exprs[fb].ty.after("UserMod:")
+                if ctx.mods.contains(fmod) and _find_rule(ctx.mods[fmod], fnm).is_hold
+                    return ""
+                end
+            end
+        _ => _ = 0
+    end
+    f"(HuaVal (*)(HuaVal))hua_rule_fn({_emit_expr(ctx, aid)})"
+end
+
 rule _emit_expr(ctx EmitCtx, id Int) Text
     if id < 0 or id >= ctx.prog.exprs.len
         return "hua_nothing()"
@@ -2906,6 +2966,12 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     end
                 end
                 return f"v_{nm}"
+            end
+            if ast.is_rule_ty(node.ty)
+                rv = _rule_val(ctx, ctx.mod_name, ctx.prog, nm)
+                if rv != ""
+                    return rv
+                end
             end
             f"{_cm(ctx.mod_name)}_g_{nm}"
         ast.EList(items) =>
@@ -3095,6 +3161,12 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             tg = _variant_tag(mp, fname)
                             return f"hua_choice_of(\"{fname}\", {tg}LL, 0LL)"
                         end
+                        if ast.is_rule_ty(node.ty)
+                            rv = _rule_val(ctx, bname, mp, fname)
+                            if rv != ""
+                                return rv
+                            end
+                        end
                         return f"{_cm(bname)}_g_{fname}"
                     end
                 _ => _ = 0
@@ -3238,6 +3310,9 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
             f"hua_field_get({be}, \"{fname}\")"
         ast.ECall(callee, args, arg_names) =>
             cnode = ctx.prog.exprs[callee]
+            if ast.is_rule_ty(cnode.ty)
+                return _emit_value_call(ctx, callee, args)
+            end
             when cnode.kind
                 ast.EIdent(cname) =>
                     if cname == "Text" and args.len == 1
@@ -3902,7 +3977,10 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                         end
                     end
                     if mname in ["map", "keep", "any", "all"] and args.len == 1
-                        fn_c = ""
+                        fn_c = _item_fn(ctx, args[0])
+                        if fn_c != ""
+                            return f"hua_list_{mname}_fn({be}, {fn_c})"
+                        end
                         when ctx.prog.exprs[args[0]].kind
                             ast.EIdent(fnm) => fn_c = f"{_cm(ctx.mod_name)}_rule_{fnm}"
                             ast.EField(fb, fnm) =>
@@ -3921,6 +3999,11 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                         rfn = ""
                         mfn = ""
                         each aid from args
+                            vfn = _item_fn(ctx, aid)
+                            if vfn != ""
+                                mfn = vfn
+                                continue
+                            end
                             when ctx.prog.exprs[aid].kind
                                 ast.EIdent(anm) =>
                                     if anm == "desc"
@@ -6123,7 +6206,7 @@ rule _emit_fuzz_suite(entry ast.LoadedModule, target_rule Text, is_diff Bool) Fu
                 if _is_cap_ty(p.ty)
                     why = f"`{p.name} {p.ty}` is a capability"
                 else
-                    why = f"no sample values for `{p.name} {p.ty}`"
+                    why = f"no sample values for `{p.name} {ast.show_types(p.ty)}`"
                 end
                 break
             end

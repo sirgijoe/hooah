@@ -1,0 +1,15 @@
+rule double(n Int) Int
+    n * 2
+end
+
+rule name_of(n Int) Text
+    f"{n}"
+end
+
+rule go(big Bool) Int
+    f = double
+    if big
+        f = name_of
+    end
+    f(1)
+end

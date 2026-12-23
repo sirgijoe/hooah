@@ -1,0 +1,3 @@
+data B
+    f rule(Int) Int fails
+end

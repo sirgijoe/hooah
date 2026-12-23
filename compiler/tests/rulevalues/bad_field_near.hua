@@ -1,0 +1,7 @@
+data Button
+    on_press rule(Int) Int
+end
+
+rule go(b Button) Int
+    b.on_pres(1)
+end

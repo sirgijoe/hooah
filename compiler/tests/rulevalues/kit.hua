@@ -1,0 +1,19 @@
+data Item
+    name Text
+end
+
+rule triple(n Int) Int
+    n * 3
+end
+
+rule ones(names [Text]) [Item]
+    names.map(item)
+end
+
+rule item(name Text) Item
+    Item(name)
+end
+
+rule size(i Item) Int
+    i.name.len
+end

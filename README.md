@@ -170,7 +170,7 @@ Every limit here is either a choice (it keeps programs easy to check and hard to
 <details>
 <summary><b>Left out on purpose</b></summary>
 
-- **No inline lambdas or closures.** `xs.map(rule_name)`, `.keep`, `.any` and `.all` take the name of a one-parameter rule and cannot capture a local variable; use `each` for that. There are no captured environments to get wrong, and one way to write each thing.
+- **No inline lambdas or closures.** A rule's name is a value (`f = double`, a record field `on_press rule(Int) Int`, `xs.map(f)`), but it cannot capture a local variable: pass what the rule needs, or use `each`. There are no captured environments to get wrong, and one way to write each thing.
 - **No nested patterns, default parameters or variadic functions.** A pattern is a variant name plus names to bind, so `Pass(Happy)` needs a second `when`. The grammar stays small and every construct has one form.
 - **No `with` or `finally` blocks.** `defer files.close(id)` closes a handle on every way out of its block, and `hua check` warns about an id that can leak. One statement covers handles and your own cleanup rules.
 - **No shared mutable object graphs and no raw pointers.** Values copy on write, which keeps programs memory safe and lets the compiler check that a pure rule has no side effects. Model a graph with ids in lists or maps.

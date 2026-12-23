@@ -1,0 +1,3 @@
+rule go(outs [io.Out], f rule(io.Out) Int) [Int]
+    outs.map(f)
+end

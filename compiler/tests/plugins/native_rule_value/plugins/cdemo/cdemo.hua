@@ -1,0 +1,45 @@
+use cdemo_raw
+
+data Acc
+    h cdemo_raw.Acc
+end
+
+>> add(2, 3).or(-1) == 5
+>> add(9223372036854775807, 1).is_fail
+rule add(a Int, b Int) Int fails Text
+    when cdemo_raw.add(a, b)
+        Pass(v) => Pass(v)
+        Fail(e) => Fail(e.msg)
+    end
+end
+
+>> shout("hey").or("?") == "HEY!"
+rule shout(s Text) Text fails Text
+    when cdemo_raw.shout(s)
+        Pass(v) => Pass(v)
+        Fail(e) => Fail(e.msg)
+    end
+end
+
+>> total(Bytes([1, 2, 255]).or(Bytes(""))) == 258
+rule total(b Bytes) Int
+    cdemo_raw.total(b)
+end
+
+// the define CDEMO_FACTOR=3 and the header in the include folder reach the C compiler
+>> scaled(5) == 15
+rule scaled(n Int) Int
+    f = cdemo_raw.scaled
+    f(n)
+end
+
+>> run_acc() == 12
+rule run_acc() Int
+    when cdemo_raw.acc_new(5)
+        Pass(h) =>
+            a = Acc(h)
+            _ = cdemo_raw.acc_add(a.h, 3)
+            cdemo_raw.acc_add(a.h, 4)
+        Fail(_) => -1
+    end
+end

@@ -1,0 +1,10 @@
+rule double(n Int) Int
+    n * 2
+end
+
+rule go(m (rule(Int) Int)?) Int
+    when m
+        Hold(double) => double(1)
+        Absent => 0
+    end
+end

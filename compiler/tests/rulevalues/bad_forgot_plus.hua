@@ -1,0 +1,7 @@
+rule total() Int
+    3
+end
+
+rule go() Int
+    total + 1
+end

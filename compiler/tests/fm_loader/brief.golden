@@ -18,7 +18,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 #### topic core_brief
 ## FM Core (Always Loaded)
@@ -40,7 +40,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 #### topic core_notes
 ## FM Core (Always Loaded)
@@ -62,7 +62,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 #### topic data
 ## FM Core (Always Loaded)
@@ -84,7 +84,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Data & Choice
@@ -109,7 +109,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Data & Choice
@@ -134,7 +134,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Data & Choice
@@ -159,7 +159,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Errors & Options
@@ -184,7 +184,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Errors & Options
@@ -209,7 +209,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Containers & Sorting
@@ -234,7 +234,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Containers & Sorting
@@ -259,11 +259,36 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Containers & Sorting
-- Per-item: `xs.map(rule)`, `xs.keep(rule)`, `xs.any(rule)`, `xs.all(rule)` (1-arg pure non-fails rule name, or `mod.rule`).
+- Per-item: `xs.map(rule)`, `xs.keep(rule)`, `xs.any(rule)`, `xs.all(rule)` (1-arg pure non-fails rule: its name, `mod.rule` or a rule value).
+#### topic rulevalues
+## FM Core (Always Loaded)
+- **Syntax & Blocks:**
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
+  - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
+  - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
+  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+- **Types & Values:**
+  - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
+  - Text: `+` or `f"...{expr}..."` (no quotes/`\"` inside `{...}`). Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
+- **Control Flow & Traps:**
+  - `if` is a statement, not a value. Value-returning rules must return on every path.
+  - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
+  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
+  - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
+  - Bind side-effect calls (`v = xs.pop()`) first.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
+  - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
+
+## FM Containers & Sorting
+- Rules as values: `f = double`, `helper.double`; type `rule(Int, Text) Bool`, `rule(Text) Int fails Text`, `rule(Text)` (types only, no names); call `f(3)`, `b.on_press(3)`, `fs[0](3)`. `?` belongs to the result (`rule() Text?`); an optional rule is `(rule() Text)?`. No inline rules, no capture; no `==`, `<`, map key, set item, JSON or constant.
 #### topic sorting
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
@@ -284,7 +309,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Containers & Sorting
@@ -309,7 +334,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Containers & Sorting
@@ -334,7 +359,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Containers & Sorting
@@ -359,7 +384,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Containers & Sorting
@@ -384,7 +409,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Containers & Sorting
@@ -409,7 +434,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -434,7 +459,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -459,7 +484,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -484,7 +509,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -509,7 +534,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -534,7 +559,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -559,7 +584,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -584,7 +609,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -609,7 +634,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -634,7 +659,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -659,7 +684,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -684,7 +709,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -709,7 +734,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -734,7 +759,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -759,7 +784,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -784,7 +809,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -809,7 +834,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -834,7 +859,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -865,7 +890,7 @@ end
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -890,7 +915,7 @@ end
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -915,7 +940,7 @@ end
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -940,7 +965,7 @@ end
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -965,7 +990,7 @@ end
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -990,7 +1015,7 @@ end
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -1015,7 +1040,7 @@ end
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -1040,7 +1065,7 @@ end
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 #### file local_bits
 ## FM Core (Always Loaded)
@@ -1062,7 +1087,7 @@ end
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 #### file math_only
 ## FM Core (Always Loaded)
@@ -1084,7 +1109,7 @@ end
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Containers & Sorting
@@ -1112,7 +1137,7 @@ end
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
@@ -1137,7 +1162,7 @@ end
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Data & Choice
@@ -1172,7 +1197,7 @@ end
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Containers & Sorting
@@ -1197,7 +1222,7 @@ end
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
+  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Data & Choice
@@ -1210,7 +1235,7 @@ end
 
 ## FM Containers & Sorting
 - Float/Math: `x.round(d)` -> `Float`, `x.fixed(d)` -> `Text` (`d` 0..15), `x.floor` / `x.ceil` -> `Int`, `x.abs`, `x.sqrt`.
-- Per-item: `xs.map(rule)`, `xs.keep(rule)`, `xs.any(rule)`, `xs.all(rule)` (1-arg pure non-fails rule name, or `mod.rule`).
+- Per-item: `xs.map(rule)`, `xs.keep(rule)`, `xs.any(rule)`, `xs.all(rule)` (1-arg pure non-fails rule: its name, `mod.rule` or a rule value).
 - Sorting: `xs.sorted`, `xs.sorted(desc)`, `xs.sorted(.field)`, `xs.sorted(.field, desc)`, `xs.sorted(key_rule)`, `xs.sorted(mod.key_rule)`.
 - Maps `{K: V}` (`Text`/`Int` keys): `{}`, `{K: V}()`, `m[k] = v`, `m.get(k)` -> `V?`, `k in m`, `m.remove(k)`, `m.keys`, `m.values`, `m.len`.
 - `Bytes`: `Bytes(txt)`, `Bytes([ints])` -> `Bytes?`, `b.len`, `b[i]` -> `Int`, `b[a..b]`, `b.as_text` -> `Text?`, `base64.encode(b)`, `base64.decode(t)` -> `Text?`, `base64.decode_bytes(t)` -> `Bytes?`.

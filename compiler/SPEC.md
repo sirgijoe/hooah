@@ -7,6 +7,7 @@ Every rule below is designed to eliminate Python/Rust near-misses, prevent casca
 
 ## 1. Distinct Keywords & Declarations
 - **Functions (rules):** `rule name(x Int, y Text) Text` (returns `Nothing` if return type omitted; `rule name(x Text) Int fails Text` for fallible functions).
+- **Rules as values:** a rule's name without `(..)` is a value of its rule type: `rule(Int) Bool`, `rule(Text) Int fails Text`, `rule(Text)` (returns `Nothing`). The type stands where a type does (parameter, result, field, list item, map value; not a map key, set item or constant). `?` belongs to the result; an optional rule is `(rule() Text)?`. Types match exactly. `f(3)`, `b.on_press(3)` and `fs[0](3)` call one, and `.map`, `.keep`, `.any`, `.all` and `.sorted` take one. No capture and no inline rules. A rule value, or a record that holds one, has no `==`, order, key or JSON form. A name that holds a rule value may not also be the name of a rule of the file.
 - **Entry point:** `rule main(sys)` or `rule main(sys) fails Text`.
 - **Records (`data`):**
   ```text

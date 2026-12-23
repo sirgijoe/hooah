@@ -1,0 +1,4 @@
+rule go(f rule(Int) fails Text) Int
+    f(1)
+    1
+end

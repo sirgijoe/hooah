@@ -473,7 +473,7 @@ reject compiler/tests/miscompile-tests/p1_pluseq_field_list.hua
 reject compiler/tests/miscompile-tests/p1_pluseq_index_list.hua
 reject compiler/tests/miscompile-tests/p1_pluseq_list.hua
 reject compiler/tests/miscompile-tests/p1_pluseq_map.hua
-reject compiler/tests/miscompile-tests/p1_rule_value.hua
+pass compiler/tests/miscompile-tests/p1_rule_value.hua
 reject compiler/tests/miscompile-tests/p1_sys_arg.hua
 reject compiler/tests/miscompile-tests/p1_sys_value.hua
 reject compiler/tests/miscompile-tests/p1_type_value.hua
@@ -623,7 +623,7 @@ reject	compiler/tests/list_fns/reject_any_not_bool.hua	`.any(label)` needs a rul
 reject	compiler/tests/list_fns/reject_item_type.hua	`.map(shout)` passes each Int to `shout`, which expects Text
 reject	compiler/tests/list_fns/reject_fails_rule.hua	`.map(parse)` needs a rule that cannot fail
 reject	compiler/tests/list_fns/reject_unknown_rule.hua	unknown name `nope`
-reject	compiler/tests/list_fns/reject_variable.hua	`.map(f)` needs a rule name, but `f` is a variable
+reject	compiler/tests/list_fns/reject_variable.hua	`.map(f)` needs a rule that takes the item, but `f` is Int
 reject	compiler/tests/list_fns/reject_no_arg.hua	`.keep(..)` takes one rule name, found 0 arguments
 reject	compiler/tests/list_fns/reject_result_type.hua	cannot join Int and Text
 # xs.all(rule) (S12): pass fixture (empty list, short-circuit by a later fault, module rule, records) and rejects; a rule that takes a capability is a clear error for map and all
@@ -1936,6 +1936,96 @@ reject compiler/tests/cap_inside/bad_set.hua	a set holds Text or Int items, not 
 reject compiler/tests/cap_inside/bad_emit.hua	`json.emit` cannot encode `Holder`, which holds a capability (`io.Out`)
 reject compiler/tests/cap_inside/bad_emit_list.hua	`json.emit_pretty` cannot encode `{Text: [Msg]}`, which holds a capability (`io.Out`)
 reject compiler/tests/cap_inside/bad_parse.hua	`json.parse` cannot make `Holder`, which holds a capability (`io.Out`)
-reject compiler/tests/cap_inside/bad_module.hua	`.map(parts.write)` needs a rule that takes the item, but `parts.write` takes `Desk`, which holds a capability (`io.Out`)
+reject compiler/tests/cap_inside/bad_module.hua	`.map(parts.write)` needs a rule that takes the item, but `parts.write` takes `parts.Desk`, which holds a capability (`io.Out`)
 support compiler/tests/cap_inside/parts.hua
 probe compiler/tests/cap_inside/ok.hua
+
+# L2: rules as values (compiler/tests/rulevalues/run.sh has the sanitizer runs and the tools)
+pass	compiler/tests/rulevalues/values.hua	35 examples: 35 passed, 0 failed
+pass	compiler/tests/rulevalues/edges.hua	29 examples: 29 passed, 0 failed
+pass	compiler/tests/rulevalues/order.hua	4 examples: 4 passed, 0 failed
+pass	compiler/tests/rulevalues/names.hua	3 examples: 3 passed, 0 failed
+pass	compiler/tests/rulevalues/tools/app.hua	4 examples: 4 passed, 0 failed
+probe	compiler/tests/rulevalues/warn_dropped.hua	the result of `f(..)` is discarded here; assign it (`x = f(..)`) or remove the line
+support	compiler/tests/rulevalues/kit.hua
+support	compiler/tests/rulevalues/kit2.hua
+support	compiler/tests/rulevalues/shapes.hua
+support	compiler/tests/rulevalues/tools/lib.hua
+reject	compiler/tests/rulevalues/bad_arg.hua	line 6: argument 1 of `f` expects Int, found Text
+reject	compiler/tests/rulevalues/bad_arity.hua	line 6: `f` is a `rule(Int) Int`, so it takes 1 args, found 2
+reject	compiler/tests/rulevalues/bad_call_int.hua	line 2: `n` is Int, not a rule, so it cannot be called
+reject	compiler/tests/rulevalues/bad_call_item.hua	line 2: a call needs a rule, but this is Int
+reject	compiler/tests/rulevalues/bad_call_opt.hua	line 2: `f` is (rule(Int) Int)?, not a rule, so it cannot be called; take the rule out first: `when f` / `Hold(f) => f(..)`
+reject	compiler/tests/rulevalues/bad_clash_each.hua	line 7: `double` holds a rule value, but line 1 declares a rule `double`, so `double(..)` could mean either; rename one of them
+reject	compiler/tests/rulevalues/bad_clash_local.hua	line 6: `double` holds a rule value, but line 1 declares a rule `double`, so `double(..)` could mean either; rename one of them
+reject	compiler/tests/rulevalues/bad_clash_param.hua	line 5: `double` holds a rule value, but line 1 declares a rule `double`, so `double(..)` could mean either; rename one of them
+reject	compiler/tests/rulevalues/bad_clash_when.hua	line 7: `double` holds a rule value, but line 1 declares a rule `double`, so `double(..)` could mean either; rename one of them
+reject	compiler/tests/rulevalues/bad_const.hua	line 5: constant `F` cannot hold a rule value; a constant holds numbers, text, lists and maps of them, so call the rule by its name, or build this value inside a rule
+reject	compiler/tests/rulevalues/bad_csv.hua	line 7: `csv.recs` cannot make `Button`, which holds a rule value; use a record with only the plain fields
+reject	compiler/tests/rulevalues/bad_dropped_fail.hua	line 2: this call can fail with Text, but the failure is dropped; add `?`, handle it with `when`, or write `_ = ...` to ignore it on purpose
+reject	compiler/tests/rulevalues/bad_eq.hua	line 6: `==` cannot compare a rule value (`rule(Int) Int`); compare what the rule returns, or keep a name next to it and compare that
+reject	compiler/tests/rulevalues/bad_eq_record.hua	line 11: `==` cannot compare `Button`, which holds a rule value; a rule value has no value of its own, so compare a plain field instead
+reject	compiler/tests/rulevalues/bad_fails.hua	line 13: argument `f` of `go` expects rule(Int) Int, found rule(Int) Int fails Text
+reject	compiler/tests/rulevalues/bad_field_arg.hua	line 6: argument 1 of `b.run` expects Int, found Text
+reject	compiler/tests/rulevalues/bad_field_call.hua	line 6: `Button` has no method `.width(..)`; the field `width` is Int, not a rule
+reject	compiler/tests/rulevalues/bad_field_near.hua	line 6: `Button` has no method `.on_pres(..)`; did you mean `.on_press(..)`?
+reject	compiler/tests/rulevalues/bad_forgot.hua	line 6: `total` is a rule, not a value to show; call it: `total(..)`
+reject	compiler/tests/rulevalues/bad_forgot_cond.hua	line 6: `ready` is a rule, not a value of type Bool; call it: `ready(..)`
+reject	compiler/tests/rulevalues/bad_forgot_plus.hua	line 6: `total` is a rule, not a value of type Int; call it: `total(..)`
+reject	compiler/tests/rulevalues/bad_forgot_ret.hua	line 6: rule `go` returns rule() Int, expected Int; call the rule: write its name with `(..)`
+reject	compiler/tests/rulevalues/bad_forgot_text.hua	line 6: `total` is a rule, not a value to show; call it: `total(..)`
+reject	compiler/tests/rulevalues/bad_generic.hua	line 2: `rule` cannot appear inside `<...>`; a type argument holds only type names, `[ ]`, `{ }`, `:`, `,`, `.` and `?`
+reject	compiler/tests/rulevalues/bad_in.hua	line 6: `in` cannot compare a rule value (`rule(Int) Int`); compare what the rule returns, or keep a name next to it and compare that
+reject	compiler/tests/rulevalues/bad_json.hua	line 11: `json.emit` cannot encode `Button`, which holds a rule value; use a record with only the plain fields
+reject	compiler/tests/rulevalues/bad_json_in.hua	line 7: `json.parse` cannot make `Button`, which holds a rule value; use a record with only the plain fields
+reject	compiler/tests/rulevalues/bad_keep_type.hua	line 2: `.keep(f)` needs a rule that returns Bool, but `f` returns Int
+reject	compiler/tests/rulevalues/bad_key.hua	line 1: a map key must be Text or Int, found a rule value (`rule(Int) Int`) (parameter `m` of rule `go`); use a plain field as the key
+reject	compiler/tests/rulevalues/bad_key_lit.hua	line 6: a map key must be Text or Int, found a rule value (`rule(Int) Int`); use a plain field as the key
+reject	compiler/tests/rulevalues/bad_less.hua	line 2: `f` is a rule value (`rule(Int) Int`), so it cannot be ordered with `<` or `>`; call it: `f(..)`
+reject	compiler/tests/rulevalues/bad_main.hua	line 2: `main` is where the program starts, so it cannot be a value; move the work into a rule of its own
+reject	compiler/tests/rulevalues/bad_map_args.hua	line 2: `.map(..)` takes one rule name, found 2 arguments; write `xs.map(rule_name)`
+reject	compiler/tests/rulevalues/bad_map_cap.hua	line 2: `.map(f)` needs a rule that takes the item, but `f` takes a capability (`io.Out`); a list rule has no authority: do the work in `main` with a loop, passing the capability yourself
+reject	compiler/tests/rulevalues/bad_map_fails.hua	line 2: `.map(f)` needs a rule that cannot fail, but `f` is `fails Text`; handle the failure inside the rule with `when`
+reject	compiler/tests/rulevalues/bad_map_item.hua	line 2: `.map(..)` needs a rule that takes the item: a rule of this file, `module.rule` or a rule value
+reject	compiler/tests/rulevalues/bad_map_nothing.hua	line 2: `.map(f)` needs a rule that returns a value, but `f` returns nothing
+reject	compiler/tests/rulevalues/bad_map_opt.hua	line 2: `.map(f)` needs a rule that takes the item, but `f` is (rule(Int) Int)?
+reject	compiler/tests/rulevalues/bad_map_two.hua	line 6: `.map(f)` needs a rule that takes exactly 1 parameter (the item), but `f` takes 2
+reject	compiler/tests/rulevalues/bad_map_type.hua	line 2: `.map(f)` passes each Int to `f`, which expects Text
+reject	compiler/tests/rulevalues/bad_mod_none.hua	line 4: module `kit2` has no `nothing_here`
+reject	compiler/tests/rulevalues/bad_named.hua	line 2: named arguments are only for `data` and variant constructors, so `n:` cannot be used here; write `f(..)` with the arguments in order and no names
+reject	compiler/tests/rulevalues/bad_opt_result.hua	line 2: `.is_absent` needs an Option or a Result, but this is `Text`
+reject	compiler/tests/rulevalues/bad_order.hua	line 2: `.sorted` with no key cannot order `rule(Int) Int` items (they would keep their old order); use `.sorted(field)` or `.sorted(rule)`
+reject	compiler/tests/rulevalues/bad_pass.hua	line 10: argument `f` of `go` expects rule(Text) Int, found rule(Int) Int
+reject	compiler/tests/rulevalues/bad_plus.hua	line 7: `f` holds a rule value (`rule(Int) Int`), so `+=` cannot change it
+reject	compiler/tests/rulevalues/bad_private.hua	line 4: `kit2._hidden` is private to `kit2.hua`
+reject	compiler/tests/rulevalues/bad_set.hua	line 6: a set holds Text or Int items, not rule(Int) Int; for other items keep a list and use `.unique`
+reject	compiler/tests/rulevalues/bad_sorted_two.hua	line 2: `.sorted(f)` needs a rule that takes exactly 1 parameter (the item), but `f` takes 2
+reject	compiler/tests/rulevalues/bad_sorted_type.hua	line 2: `.sorted(f)` passes each Int to `f`, which expects Text
+reject	compiler/tests/rulevalues/bad_sorted_var.hua	line 2: `.sorted(n)` needs a rule, `.field` or `desc`, but `n` is Int
+reject	compiler/tests/rulevalues/bad_store.hua	line 10: field `on_press` of `Button` is rule() Int, found rule(Int) Int
+reject	compiler/tests/rulevalues/bad_try.hua	line 2: `?` needs an Option (`T?`) or a Result (`T fails E`), found Int; remove the `?`
+reject	compiler/tests/rulevalues/bad_type_gap.hua	line 1: expected a type inside `rule(..)`, found `,`; a rule type is written `rule(Int, Text) Bool`
+reject	compiler/tests/rulevalues/bad_type_name.hua	line 1: unknown type `Intt` in parameter `f` of rule `go`; did you mean `Int`?
+reject	compiler/tests/rulevalues/bad_type_named.hua	line 1: a rule type lists the types only, without names; remove `n` (`rule(Int, Text) Bool`)
+reject	compiler/tests/rulevalues/bad_type_noclose.hua	line 1: expected `)` to close the types of `rule(..)`
+reject	compiler/tests/rulevalues/bad_type_nofails.hua	line 2: expected error type after `fails`
+reject	compiler/tests/rulevalues/bad_type_open.hua	line 1: a rule type lists the types only, without names; remove `Int` (`rule(Int, Text) Bool`)
+reject	compiler/tests/rulevalues/bad_type_opt.hua	line 1: this `?` could belong to the rule or to its result; an optional rule is written `(rule(..))?`, a rule with an optional result `rule(..) Text?`
+reject	compiler/tests/rulevalues/bad_type_paren.hua	line 1: expected `)` after the rule type in `( )`
+reject	compiler/tests/rulevalues/bad_type_value.hua	line 2: `rule(Int) Int` is a type, not a value; a rule value is the name of a rule that has this type
+reject	compiler/tests/rulevalues/bad_unique.hua	line 2: `.unique` cannot compare a rule value (`rule(Int) Int`); compare what the rule returns, or keep a name next to it and compare that
+reject	compiler/tests/rulevalues/bad_value_cond.hua	line 2: `ready` is a rule value (`rule() Bool`), so it cannot be used as a condition; call it: `ready(..)`
+reject	compiler/tests/rulevalues/bad_value_plus.hua	line 2: `f` is a rule value (`rule() Int`), so it cannot be used in arithmetic; call it: `f(..)`
+reject	compiler/tests/rulevalues/bad_var.hua	line 12: `f` holds rule(Int) Int but this assigns rule(Int) Text; a variable keeps one type
+reject	compiler/tests/rulevalues/bad_var_kind.hua	line 8: `f` holds rule(Int) Int but this assigns Int; a variable keeps one type
+reject	compiler/tests/plugins/native_rule_value/entry.hua	`cdemo_raw.scaled` is a native rule, so it cannot be a value; write a rule that calls it and use that name
+support	compiler/tests/plugins/native_rule_value/plugins/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_rule_value/plugins/cdemo/cdemo_raw.hua
+reject	compiler/tests/rulevalues/bad_alone.hua	`total` alone on this line does nothing, because it names a rule; call it: `total(..)`
+reject	compiler/tests/rulevalues/bad_print.hua	`total` is a rule, not a value to show; call it: `total(..)`
+reject	compiler/tests/rulevalues/bad_op_right.hua	`+=` needs a value, and `total` is a rule (`rule() Int`); call it: `total(..)`
+reject	compiler/tests/rulevalues/bad_op_right_field.hua	`-=` needs a value, and `f` is a rule (`rule() Int`); call it: `f(..)`
+reject	compiler/tests/rulevalues/bad_op_right_item.hua	`*=` needs a value, and `f` is a rule (`rule() Int`); call it: `f(..)`
+reject	compiler/tests/rulevalues/bad_op_field.hua	field `f` holds a rule value (`rule() Int`), so `+=` cannot change it
+reject	compiler/tests/rulevalues/bad_op_item.hua	this item is a rule value (`rule() Int`), so `+=` cannot change it
+reject	compiler/tests/rulevalues/bad_when_head.hua	`when` looks at a value, and `total` is a rule (`rule() Int`); call it: `when total(..)`

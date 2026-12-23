@@ -1,0 +1,6 @@
+rule go(ready rule() Bool) Int
+    if ready
+        return 1
+    end
+    0
+end

@@ -316,7 +316,7 @@ end
 rule _params(ps [ast.ParamDecl]) Text
     xs = [Text]()
     each p from ps
-        xs.add(f"{p.name} {p.ty}")
+        xs.add(f"{p.name} {ast.show_types(p.ty)}")
     end
     xs.join(", ")
 end
@@ -324,10 +324,10 @@ end
 rule _rule_sig(r ast.RuleDecl) Text
     sig = f"rule {r.name}({_params(r.params)})"
     if r.ret_ty != ""
-        sig = f"{sig} {r.ret_ty}"
+        sig = f"{sig} {ast.show_types(r.ret_ty)}"
     end
     if r.err_ty != ""
-        sig = f"{sig} fails {r.err_ty}"
+        sig = f"{sig} fails {ast.show_types(r.err_ty)}"
     end
     sig
 end
@@ -340,7 +340,7 @@ rule outline_prog(prog ast.ProgramAst, with_tests Bool) [Text]
     each d from prog.datas
         dfields = [Text]()
         each df from d.fields
-            dfields.add(f"{df.name} {df.ty}")
+            dfields.add(f"{df.name} {ast.show_types(df.ty)}")
         end
         es.add(Entry(d.line, f"data {d.name}({dfields.join(", ")})"))
     end
@@ -349,7 +349,7 @@ rule outline_prog(prog ast.ProgramAst, with_tests Bool) [Text]
         each v from c.variants
             vfields = [Text]()
             each vf from v.fields
-                vfields.add(f"{vf.name} {vf.ty}")
+                vfields.add(f"{vf.name} {ast.show_types(vf.ty)}")
             end
             if vfields.len > 0
                 vs.add(f"{v.name}({vfields.join(", ")})")
@@ -794,7 +794,7 @@ rule _ref_lines(bundle ast.ModuleBundle, tmod Text, idents [Text], ty_strs [Text
             if hit
                 dlines = [f"data {pfx}{d.name}  // {_where(lm.name, lm.file, entry_label)}:{d.line}"]
                 each df from d.fields
-                    dlines.add(f"    {df.name} {df.ty}")
+                    dlines.add(f"    {df.name} {ast.show_types(df.ty)}")
                 end
                 dlines.add("end")
                 type_lines.add(dlines.join("\n"))
@@ -822,7 +822,7 @@ rule _ref_lines(bundle ast.ModuleBundle, tmod Text, idents [Text], ty_strs [Text
                     if v.fields.len > 0
                         vfs = [Text]()
                         each vf from v.fields
-                            vfs.add(f"{vf.name} {vf.ty}")
+                            vfs.add(f"{vf.name} {ast.show_types(vf.ty)}")
                         end
                         vs.add(f"{v.name}({vfs.join(", ")})")
                     else
@@ -942,9 +942,9 @@ rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms T
 
     // Collect referenced identifiers & type names
     idents = _collect_idents(entry.prog, target_rule.body, [Text]()).unique
-    ty_strs = [target_rule.ret_ty, target_rule.err_ty]
+    ty_strs = [ast.show_types(target_rule.ret_ty), target_rule.err_ty]
     each p from target_rule.params
-        ty_strs.add(p.ty)
+        ty_strs.add(ast.show_types(p.ty))
     end
     refl = _ref_lines(bundle, tmod, idents, ty_strs, [target], entry_src.lines, entry_label)
     type_lines = refl.types
@@ -2027,6 +2027,8 @@ rule fm_pick(src Text) FmPick
                 need.add("data")
             else if t.val == "fails"
                 need.add("result")
+            else if t.val == "rule" and nxt.kind == "("
+                need.add("rulevalues")
             else if t.val == "use"
                 need.add("use")
                 if nxt.kind == "IDENT"
@@ -2602,10 +2604,10 @@ rule rule_slice(bundle ast.ModuleBundle, entry_src Text, target_mod Text, target
                     end
                 end
                 idents = _collect_idents(entry.prog, r.body, idents)
-                ty_strs.add(r.ret_ty)
+                ty_strs.add(ast.show_types(r.ret_ty))
                 ty_strs.add(r.err_ty)
                 each p from r.params
-                    ty_strs.add(p.ty)
+                    ty_strs.add(ast.show_types(p.ty))
                 end
                 break
             end
@@ -3049,7 +3051,11 @@ end
 
 // The type named in a checker error about a missing field: "`T` has no field ..." gives `T`, "" when the error is not one.
 rule missing_field_type(err Text) Text
-    when err.index_of("` has no field")
+    at = err.index_of("` has no field")
+    if at.is_absent
+        at = err.index_of("` has no method")   // `b.on_press(2)`: a field that holds a rule is called like a method
+    end
+    when at
         Hold(p) =>
             j = p - 1
             while j >= 0
@@ -3067,12 +3073,13 @@ end
 >> missing_field_type("entry: line 8: data `models.Item` has no field `zz2q`") == "models.Item"
 >> missing_field_type("entry: line 11: `.sorted(.zz3q)`: `Item` has no field `zz3q`") == "Item"
 >> missing_field_type("entry: line 2: unknown name `zz4q`") == ""
+>> missing_field_type("entry: line 2: `Item` has no method `.zz5q(..)`") == "Item"
 
 // Group 11 added the names agents asked for in the trap runs (files, process, lists, strings, records, sort).
 // Group 10: other names `hua fm --topic` accepts for a chunk (listed by `hua fm --list` with the chunk's size). `tools` also brings `commands`.
 // Group 15b added `fail`, `capabilities` and `collections` (failed lookups in agent runs); an alias may name several chunks, comma-separated.
 // Group 16: `lists` is its own chunk now (was an alias of core_notes); `list` names it. `collections` named core_notes, maps and sets until group 17; now lists, maps and sets (about 2,100 B, not 5,400 B).
-FM_TOPIC_ALIASES = {"close": "defer", "cleanup": "defer", "leak": "defer", "fails": "result", "fail": "result", "errors": "result", "optional": "result", "option": "result", "files": "fs", "file": "fs", "process": "proc", "list": "lists", "strings": "text", "records": "data", "sort": "sorting", "capabilities": "io,env", "capability": "io,env", "collections": "lists,maps,sets", "collection": "lists,maps,sets"}
+FM_TOPIC_ALIASES = {"callback": "rulevalues", "callbacks": "rulevalues", "function": "rulevalues", "functions": "rulevalues", "closure": "rulevalues", "lambda": "rulevalues", "close": "defer", "cleanup": "defer", "leak": "defer", "fails": "result", "fail": "result", "errors": "result", "optional": "result", "option": "result", "files": "fs", "file": "fs", "process": "proc", "list": "lists", "strings": "text", "records": "data", "sort": "sorting", "capabilities": "io,env", "capability": "io,env", "collections": "lists,maps,sets", "collection": "lists,maps,sets"}
 
 // The chunk names a requested topic stands for: an alias gives its chunk(s), `tools` gives `commands` and `tools`, any other name itself.
 rule fm_topic_names(t Text) [Text]

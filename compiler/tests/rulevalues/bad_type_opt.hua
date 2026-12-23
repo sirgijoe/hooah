@@ -1,0 +1,3 @@
+rule go(f rule(Int)?) Int
+    1
+end

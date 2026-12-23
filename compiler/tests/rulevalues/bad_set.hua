@@ -1,0 +1,8 @@
+rule double(n Int) Int
+    n * 2
+end
+
+rule go() Int
+    s = {double}
+    s.len
+end

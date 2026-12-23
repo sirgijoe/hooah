@@ -169,7 +169,153 @@ end
 rule sig_text(r RuleDecl) Text
     parts = [Text]()
     each p from r.params
-        parts.add(p.name + " " + p.ty)
+        parts.add(p.name + " " + show_types(p.ty))
     end
     r.name + "(" + parts.join(", ") + ")"
+end
+
+// ---- L2: rule types. A type is text everywhere, and many places look at its edges for `?`, `!`, `[..]` and `{K: V}`. So a rule type is one opaque
+// word in it: `rule(Text) Int fails Text` is kept as `rule(=Int^Text|Text)` (the result and its error, then the parameters), with the marks
+// inside it written as others (`?` `~`, `!` `^`, `[` `<`, `]` `>`, `{` `/`, `}` `\`, `: ` `;`). `show_types` turns it back for a message.
+data RuleTy
+    params [Text]
+    ret Text
+    err Text
+end
+
+>> rule_ty(["Int"], "Bool", "") == "rule(=Bool|Int)"
+>> rule_ty([Text](), "Text?", "") == "rule(=Text~)"
+>> rule_ty(["[Int]", "{Text: Int?}"], "Int", "Text") == "rule(=Int^Text|<Int>|/Text;Int~\\)"
+rule rule_ty(params [Text], ret Text, err Text) Text
+    s = ret
+    if err != ""
+        s = s + "!" + err
+    end
+    each p from params
+        s = s + "|" + p
+    end
+    s = s.replace("?", "~").replace("!", "^").replace("[", "<").replace("]", ">").replace("{", "/").replace("}", "\\").replace(": ", ";")
+    "rule(=" + s + ")"
+end
+
+// The rule type of the declared rule `r`.
+>> decl_rule_ty(RuleDecl("f", [ParamDecl("a", "Int"), ParamDecl("b", "Text")], "Int", "Text", [Int](), 1, 3)) == "rule(=Int^Text|Int|Text)"
+rule decl_rule_ty(r RuleDecl) Text
+    ps = [Text]()
+    each p from r.params
+        ps.add(p.ty)
+    end
+    ret = r.ret_ty
+    if ret == ""
+        ret = "Nothing"
+    end
+    rule_ty(ps, ret, r.err_ty)
+end
+
+// The index of the `)` that closes the `(` first met at or after `start`, or -1.
+rule _close_paren(t Text, start Int) Int
+    depth = 0
+    each i from start..t.len
+        c = t[i..i + 1]
+        if c == "("
+            depth += 1
+        else if c == ")"
+            depth -= 1
+            if depth == 0
+                return i
+            end
+        end
+    end
+    -1
+end
+
+// Is the whole type a rule type (not an option, a list or a result of one)?
+>> is_rule_ty("rule(=Bool|Int)") and is_rule_ty(rule_ty(["rule(=Int|Int)"], "rule(=Int)", ""))
+>> not is_rule_ty("rule(=Bool|Int)?") and not is_rule_ty("[rule(=Bool|Int)]") and not is_rule_ty("rule(=Int)!rule(=Int)")
+rule is_rule_ty(t Text) Bool
+    t.starts_with("rule(=") and t.ends_with(")") and _close_paren(t, 0) == t.len - 1
+end
+
+// A rule type anywhere in `t`?
+rule has_rule_ty(t Text) Bool
+    t.contains("rule(=")
+end
+
+// The parts of a rule type (`is_rule_ty(t)` holds). A rule type inside it stays as it is; everything else gets its own marks back.
+>> rule_ty_parts("rule(=Int^Text|<Int>|/Text;Int~\\)") == RuleTy(["[Int]", "{Text: Int?}"], "Int", "Text")
+>> rule_ty_parts("rule(=rule(=Int~|<Int>)|rule(=Nothing))") == RuleTy(["rule(=Nothing)"], "rule(=Int~|<Int>)", "")
+rule rule_ty_parts(t Text) RuleTy
+    parts = [Text]()
+    cur = ""
+    depth = 0
+    each c from t[6..t.len - 1].chars
+        if c == "("
+            depth += 1
+        else if c == ")"
+            depth -= 1
+        end
+        if depth > 0 or c == ")"
+            cur = cur + c
+        else if c == "|"
+            parts.add(cur)
+            cur = ""
+        else
+            cur = cur + {"~": "?", "^": "!", "<": "[", ">": "]", "/": "{", "\\": "}", ";": ": "}.get(c).or(c)
+        end
+    end
+    parts.add(cur)
+    ret = parts.remove_at(0)
+    err = ""
+    d2 = 0
+    each i from 0..ret.len
+        c2 = ret[i..i + 1]
+        if c2 == "("
+            d2 += 1
+        else if c2 == ")"
+            d2 -= 1
+        else if c2 == "!" and d2 == 0
+            err = ret[i + 1..ret.len]
+            ret = ret[0..i]
+            break
+        end
+    end
+    RuleTy(parts, ret, err)
+end
+
+// Every rule type inside the text `msg` as the user writes it: `rule(Int) Bool`, and `(rule(Int) Bool)?` when it is an option.
+>> show_types("expects rule(=Bool|Int), found [rule(=Int^Text|<Int>)]") == "expects rule(Int) Bool, found [rule([Int]) Int fails Text]"
+>> show_types("rule(=Int)? and rule(=Nothing|rule(=Int~))") == "(rule() Int)? and rule(rule() Int?)"
+>> show_types("a stray rule(= stays") == "a stray rule(= stays"
+rule show_types(msg Text) Text
+    if not has_rule_ty(msg)
+        return msg
+    end
+    out = ""
+    rest = msg
+    while true
+        at = rest.index_of("rule(=").or(-1)
+        if at < 0
+            break
+        end
+        out = out + rest[0..at]
+        rest = rest[at..rest.len]
+        to = _close_paren(rest, 0)
+        if to < 0
+            break
+        end
+        rt = rule_ty_parts(rest[0..to + 1])
+        shown = "rule(" + show_types(rt.params.join(", ")) + ")"
+        if rt.ret != "Nothing"
+            shown = shown + " " + show_types(rt.ret)
+        end
+        if rt.err != ""
+            shown = shown + " fails " + show_types(rt.err)
+        end
+        rest = rest[to + 1..rest.len]
+        if rest.starts_with("?") or rest.starts_with("!")
+            shown = "(" + shown + ")"
+        end
+        out = out + shown
+    end
+    out + rest
 end

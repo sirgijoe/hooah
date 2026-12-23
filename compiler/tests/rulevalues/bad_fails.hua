@@ -1,0 +1,14 @@
+rule risky(n Int) Int fails Text
+    if n < 0
+        return Fail("no")
+    end
+    Pass(n)
+end
+
+rule go(f rule(Int) Int) Int
+    f(1)
+end
+
+rule use_it() Int
+    go(risky)
+end

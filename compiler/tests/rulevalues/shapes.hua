@@ -1,0 +1,38 @@
+data Box
+    w Int
+    h Int
+end
+
+data Scale
+    name Text
+    apply rule(Int) Int
+end
+
+BY_NAME = ["edge", "area"]
+
+rule edge(b Box) Int
+    2 * (b.w + b.h)
+end
+
+rule area(b Box) Int
+    b.w * b.h
+end
+
+rule total(bs [Box], f rule(Box) Int) Int
+    sum = 0
+    each b from bs
+        sum += f(b)
+    end
+    sum
+end
+
+rule scaled(s Scale, n Int) Int
+    s.apply(n)
+end
+
+rule named(k Text) rule(Box) Int
+    if k == "edge"
+        return edge
+    end
+    area
+end

@@ -578,9 +578,19 @@ static const char* tag_kind_name(HuaVal v) {
         case HUA_DATA: return "a record";
         case HUA_CAP: return "a capability";
         case HUA_BYTES: return "Bytes";
+        case HUA_RULE: return "a rule";
     }
     return "a value of another kind";
 }
+
+HuaVal hua_rule_val(HuaRuleFn fn, const char* ty) {
+    HuaVal v = {0};
+    v.tag = HUA_RULE;
+    v.as.rule.fn = fn;
+    v.as.rule.ty = ty;
+    return v;
+}
+HuaRuleFn hua_rule_fn(HuaVal v) { if (v.tag != HUA_RULE || !v.as.rule.fn) hua_tag_fault("a rule", v); return v.as.rule.fn; }
 
 void hua_tag_fault(const char* want, HuaVal got) {
     char msg[160];
@@ -866,6 +876,7 @@ static uint64_t hua_val_hash(HuaVal k) {
             }
             return hua_mix64(h);
         }
+        case HUA_RULE: break;   /* the checker lets no rule value be a key */
     }
     return 0;
 }
@@ -1309,6 +1320,7 @@ HuaVal hua_own(HuaVal v) {
         case HUA_BYTES:
             if (v.as.y && v.as.y->rc > 0) v.as.y->rc++;
             return v;
+        case HUA_RULE: return v;   /* a C function: nothing to count */
     }
     return v;
 }
@@ -1467,6 +1479,7 @@ static void drop_one(HuaVal v) {
         case HUA_BYTES:
             if (v.as.y && v.as.y->rc > 0 && --v.as.y->rc == 0) xfree(v.as.y);
             return;
+        case HUA_RULE: return;
     }
 }
 
@@ -1575,6 +1588,7 @@ static void mark_immortal_inner(HuaVal* v) {
             if (v->as.y && v->as.y->rc > 0) { v->as.y->rc = -1; g_immortal_allocs += 1; }
             v->flags |= HUA_IMMORTAL;
             return;
+        case HUA_RULE: return;
     }
 }
 
@@ -1732,6 +1746,8 @@ bool hua_eq(HuaVal a, HuaVal b) {
             return a.as.cap == b.as.cap;
         case HUA_BYTES:
             return a.as.y->len == b.as.y->len && memcmp(a.as.y->data, b.as.y->data, (size_t)a.as.y->len) == 0;
+        case HUA_RULE:
+            return a.as.rule.fn == b.as.rule.fn;
     }
     return false;
 }
@@ -1837,6 +1853,9 @@ static void show_val(SB* sb, HuaVal v, bool top_level) {
             break;
         case HUA_CAP:
             sb_str(sb, "<capability>");
+            break;
+        case HUA_RULE:
+            sb_str(sb, v.as.rule.ty ? v.as.rule.ty : "a rule");
             break;
         case HUA_BYTES: {
             static const char HX[] = "0123456789abcdef";
@@ -4902,6 +4921,7 @@ static void emit_json_val(SB* sb, HuaVal v) {
             }
             break;
         case HUA_BYTES: hua_fault("R813", "json.emit cannot encode Bytes; encode it first with base64.encode(b)"); break;
+        case HUA_RULE: hua_fault("R813", "json.emit cannot encode a rule"); break;
         default: sb_str(sb, "null"); break;
     }
 }

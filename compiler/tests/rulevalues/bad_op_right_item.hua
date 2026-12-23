@@ -1,0 +1,5 @@
+// Must be refused. A rule value on the right of `*=` on an item.
+rule go(xs [Int], f rule() Int) [Int]
+    xs[0] *= f
+    xs
+end

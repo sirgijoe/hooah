@@ -196,7 +196,7 @@ rule _skip_to_end(p Parser) Parser
     p = _skip_line(p)
     while _tok(p).kind != "EOF" and depth > 0
         t = _tok(p)
-        if t.kind == "KW" and t.val in ["rule", "data", "choice", "if", "while", "each", "when"]
+        if t.kind == "KW" and t.val in ["rule", "data", "choice", "if", "while", "each", "when"] and not _is_rule_ty_at(p, p.pos)
             depth += 1
         else if t.kind == "KW" and t.val == "end"
             depth -= 1
@@ -209,9 +209,14 @@ rule _skip_to_end(p Parser) Parser
     p
 end
 
+// L2: does `rule` at token `at` start a rule type (`rule(Int) Bool`)? A declaration has a name after the word.
+rule _is_rule_ty_at(p Parser, at Int) Bool
+    at + 1 < p.tokens.len and p.tokens[at].kind == "KW" and p.tokens[at].val == "rule" and p.tokens[at + 1].kind == "("
+end
+
 rule _err(p Parser, line Int, msg Text) Parser
     // a line break or the end of the file is named in words, never printed raw inside backticks
-    m = msg.replace("unexpected `\n`", "unexpected end of line").replace("`\n`", "the end of the line").replace("unexpected ``", "unexpected end of file").replace("found ``", "found the end of the file")
+    m = ast.show_types(msg).replace("unexpected `\n`", "unexpected end of line").replace("`\n`", "the end of the line").replace("unexpected ``", "unexpected end of file").replace("found ``", "found the end of the file")
     p.prog.errors.add(f"line {line}: {m}")
     p
 end
@@ -252,98 +257,88 @@ rule _set_item_check(p Parser, ln Int, item Text) Parser
     _err(p, ln, f"a set holds Text or Int items, not {item}; for other items keep a list and use `.unique`")
 end
 
-rule _parse_type(p Parser) ExprParse
+// L2: a rule type. The types in the brackets, then the result when a type follows, then `fails E`. A `?` after the result belongs to the result:
+// `rule() Text?` gives back a `Text?`; an optional rule is `(rule() Text)?`.
+rule _read_rule_ty(p Parser) BlockParse
     t = _tok(p)
-    if t.kind == "["
-        p = _bump(p)
-        inner = _parse_type(p)
-        if not inner.ok
-            return inner
-        end
-        p = inner.p
-        if _tok(p).kind != "]"
-            p = _err(p, t.line, "expected `]` in list type")
-            return ExprParse(p, -1, false)
-        end
-        p = _bump(p)
-        name = f"[{_expr_at(p, inner.id).ty}]"
-        if _tok(p).kind == "?"
+    p = _bump(_bump(p))
+    params = [Text]()
+    while _tok(p).kind != ")"
+        named = _tok(p).kind == "IDENT" and (_tok_at(p, 1).kind in ["IDENT", "[", "{"] or (_tok_at(p, 1).kind == "KW" and _tok_at(p, 1).val in ["rule", "Nothing"]))
+        if named
+            nm = _tok(p).val
+            p = _err(p, t.line, f"a rule type lists the types only, without names; remove `{nm}` (`rule(Int, Text) Bool`)")
             p = _bump(p)
-            name = f"{name}?"
         end
-        res = _add_expr(p, ast.EIdent(name), t.line)
-        res.p = _set_expr_ty(res.p, res.id, name)
-        return res
+        pt = _read_type_str(p)
+        p = pt.p
+        if pt.stmts.len == 0
+            p = _err(p, t.line, f"expected a type inside `rule(..)`, found `{_tok(p).val}`; a rule type is written `rule(Int, Text) Bool`")
+            return BlockParse(p, [Int]())
+        end
+        params.add(_expr_at(p, pt.stmts[0]).ty)
+        if _tok(p).kind != ","
+            break
+        end
+        p = _bump(p)
     end
-    if t.kind == "{"
-        p = _bump(p)
-        kt = _parse_type(p)
-        if not kt.ok
-            return kt
-        end
-        p = kt.p
-        if _tok(p).kind == "}"
-            p = _bump(p)
-            name = "{" + _expr_at(p, kt.id).ty + "}"
-            p = _set_item_check(p, t.line, _expr_at(p, kt.id).ty)
-            if _tok(p).kind == "?"
-                p = _bump(p)
-                name = f"{name}?"
-            end
-            res = _add_expr(p, ast.EIdent(name), t.line)
-            res.p = _set_expr_ty(res.p, res.id, name)
-            return res
-        end
-        if _tok(p).kind != ":"
-            p = _err(p, t.line, "expected `:` in map type")
-            return ExprParse(p, -1, false)
-        end
-        p = _bump(p)
-        vt = _parse_type(p)
-        if not vt.ok
-            return vt
-        end
-        p = vt.p
-        if _tok(p).kind != "}"
-            p = _err(p, t.line, "expected `}` in map type")
-            return ExprParse(p, -1, false)
-        end
-        p = _bump(p)
-        name = "{" + _expr_at(p, kt.id).ty + ": " + _expr_at(p, vt.id).ty + "}"
-        if _tok(p).kind == "?"
-            p = _bump(p)
-            name = f"{name}?"
-        end
-        res = _add_expr(p, ast.EIdent(name), t.line)
-        res.p = _set_expr_ty(res.p, res.id, name)
-        return res
+    if _tok(p).kind != ")"
+        p = _err(p, t.line, "expected `)` to close the types of `rule(..)`")
+        return BlockParse(p, [Int]())
     end
-    if t.kind == "IDENT" or (t.kind == "KW" and t.val == "Nothing")
+    p = _bump(p)
+    ret = "Nothing"
+    err = ""
+    if _tok(p).kind == "?"
+        p = _err(p, t.line, "this `?` could belong to the rule or to its result; an optional rule is written `(rule(..))?`, a rule with an optional result `rule(..) Text?`")
         p = _bump(p)
-        name = t.val
-        if _tok(p).kind == "."
-            p = _bump(p)
-            nt = _tok(p)
-            if nt.kind == "IDENT"
-                name = f"{name}.{nt.val}"
-                p = _bump(p)
-            end
+    else if _tok(p).kind in ["IDENT", "[", "{"] or (_tok(p).kind == "KW" and _tok(p).val == "Nothing") or _is_rule_ty_at(p, p.pos) or (_tok(p).kind == "(" and _is_rule_ty_at(p, p.pos + 1))
+        rt = _read_type_str(p)
+        p = rt.p
+        if rt.stmts.len == 0
+            return rt
         end
-        if _tok(p).kind == "?"
-            p = _bump(p)
-            name = f"{name}?"
-        end
-        res = _add_expr(p, ast.EIdent(name), t.line)
-        res.p = _set_expr_ty(res.p, res.id, name)
-        return res
+        ret = _expr_at(p, rt.stmts[0]).ty
     end
-    p = _err(p, t.line, f"expected type name, found `{t.val}`")
-    ExprParse(p, -1, false)
+    if _tok(p).kind == "KW" and _tok(p).val == "fails"
+        p = _bump(p)
+        et = _read_type_str(p)
+        p = et.p
+        if et.stmts.len == 0
+            p = _err(p, t.line, "expected error type after `fails`")
+            return BlockParse(p, [Int]())
+        end
+        err = _expr_at(p, et.stmts[0]).ty
+    end
+    id = p.expr_base + p.prog.exprs.len
+    p.prog.exprs.add(ast.ExprNode(ast.ENothing, t.line, ast.rule_ty(params, ret, err)))
+    BlockParse(p, [id])
 end
 
 rule _read_type_str(p Parser) BlockParse
     // Reuse a lightweight parser returning [dummy] and storing text in EIdent; returns p + dummy
     t = _tok(p)
+    if _is_rule_ty_at(p, p.pos)
+        return _read_rule_ty(p)
+    end
+    if t.kind == "(" and _is_rule_ty_at(p, p.pos + 1)
+        rin = _read_rule_ty(_bump(p))
+        p = rin.p
+        if rin.stmts.len == 0
+            return rin
+        end
+        if _tok(p).kind != ")"
+            p = _err(p, t.line, "expected `)` after the rule type in `( )`")
+            return BlockParse(p, [Int]())
+        end
+        p = _bump(p)
+        if _tok(p).kind == "?"
+            p = _bump(p)
+            rid = rin.stmts[0]
+            p = _set_expr_ty(p, rid, _expr_at(p, rid).ty + "?")
+        end
+        return BlockParse(p, rin.stmts)
+    end
     if t.kind == "["
         p = _bump(p)
         inner = _read_type_str(p)
@@ -920,6 +915,14 @@ rule _parse_primary(p Parser) ExprParse
         p = _bump(p)
         return _add_expr(p, ast.ETodo, t.line)
     end
+    if _is_rule_ty_at(p, p.pos)
+        // a type in an expression: `[rule(Int) Int]()`, `{Text: rule(Int) Int}()`
+        rt = _read_rule_ty(p)
+        if rt.stmts.len == 0
+            return ExprParse(rt.p, -1, false)
+        end
+        return _add_expr(rt.p, ast.EIdent(_expr_at(rt.p, rt.stmts[0]).ty), t.line)
+    end
     if t.kind == "IDENT"
         p = _bump(p)
         return _add_expr(p, ast.EIdent(t.val), t.line)
@@ -1288,7 +1291,7 @@ end
 // its `end`). Scans the current declaration's block keywords to say which; was "unexpected `else`: reserved word, rename it".
 rule _stray_else_msg(p Parser) Text
     start = p.pos - 1
-    while start > 0 and not (p.tokens[start].kind == "KW" and p.tokens[start].val in ["rule", "data", "choice"])
+    while start > 0 and not (p.tokens[start].kind == "KW" and p.tokens[start].val in ["rule", "data", "choice"] and not _is_rule_ty_at(p, start))
         start -= 1
     end
     kinds = [Text]()
@@ -1298,7 +1301,7 @@ rule _stray_else_msg(p Parser) Text
     prev_else = false
     each k from start..p.pos
         tk = p.tokens[k]
-        if tk.kind == "KW" and tk.val in ["rule", "if", "while", "each", "when"]
+        if tk.kind == "KW" and tk.val in ["rule", "if", "while", "each", "when"] and not _is_rule_ty_at(p, k)
             if not (tk.val == "if" and prev_else)
                 kinds.add(tk.val)
                 lines.add(tk.line)
@@ -2093,8 +2096,10 @@ end
 rule _nesting_overflow(tokens [lexer.Token]) Int
     depth = 0
     prev_else = false
-    each tk from tokens
-        if tk.kind == "KW" and tk.val in ["rule", "data", "choice", "if", "while", "each", "when"]
+    each ti from 0..tokens.len
+        tk = tokens[ti]
+        rule_ty = tk.val == "rule" and ti + 1 < tokens.len and tokens[ti + 1].kind == "("
+        if tk.kind == "KW" and tk.val in ["rule", "data", "choice", "if", "while", "each", "when"] and not rule_ty
             if not (tk.val == "if" and prev_else)
                 depth += 1
                 if depth > 201

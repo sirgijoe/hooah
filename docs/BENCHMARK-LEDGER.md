@@ -782,3 +782,15 @@ Test: `compiler/tests/limits21/run.sh` (`D3`: incomplete project whose target ex
 - **Bar:** Windows manifest 1862/0, suites 31/31, strict, lang policy and the file check OK; WSL gate PASS; san_compiler 1862/0, 0 reports; fuzz_typed 2000, 0 disagree; typed_run_diff 637/637 (1 skipped by list); nine_build 20, 0 disagree (zig builds skipped: not installed). macOS not run.
 - **Manual, in the same commit:** FM.md says how to write a brace in an f-string (`{{`), and that `run_args` puts error output into `.stdout` while `run` leaves it on the program's own stderr. Both checked by running them on Windows and WSL; no behaviour changed.
 - **Compiler:** seed ce4d5a5f.
+
+## L2: rules as values, first half of D1 (Dec 23 2026)
+- **Change:** a rule's name is a value of a rule type (`rule(Int) Bool`, `rule(Text) Int fails Text`, `rule(Text)`): stored in a record, choice, list or map, passed, returned, called (`f(3)`, `b.on_press(3)`, `fs[0](3)`), deferred, and given to `.map`/`.keep`/`.any`/`.all`/`.sorted`. One reader for rule types: `?` belongs to the result, an optional rule is `(rule() Text)?`. No capture, no inline rules (L3). A value is a C function pointer and its type text: no allocation, and a value stays 24 bytes.
+- **Refused, each with its own message:** `==`, order, membership, map key, set item, JSON, CSV, constants, `main` and `native` rules as values, a name that holds a rule value and is also a rule of the file.
+- **Decided while building:** a bare rule name in an f-string, `Text(..)`, `print`, a condition, arithmetic, `+=`, a `when`, or alone on a line stays an error ("call it"), because it is nearly always a forgotten call; a variable that holds a rule shows its type. Constants are not in the design's list of places, so they are refused.
+- **Fixed on the way:** `ds.map(parts.write)` and `.sorted(parts.key)` with a module's own record type were refused (the parameter type was compared without its module name).
+- **Not done:** `compiler/src` does not use a rule value itself: the seed of the commit before cannot read a rule type, so the sources would no longer build from it.
+- **Failing first:** 76 reject fixtures; on 09af554 all but 3 (controls) lack the message.
+- **Existing code:** 916 files, as a program and as a test: generated C byte-identical to 09af554, except `p1_rule_value.hua`, which 09af554 refuses. Two fixtures changed because the language did: `p1_rule_value.hua` (`x = helper`) is a `pass` now, and the text of `list_fns/reject_variable.hua`. No file of the apps folder newly fails.
+- **Sanitizers:** `rulevalues/run.sh`: 5 programs with 75 examples under ASan, UBSan and LSan, and under the runtime's leak check: 0 reports.
+- **Bar:** Windows (run in a clone of the same tree, compared file by file) manifest 1950/0, suites 32/32, strict, lang policy and the file check OK; WSL gate PASS; san_compiler 1950/0, 0 reports; fuzz_typed 2000, 0 disagree; typed_run_diff 643/643 (1 skipped by list); nine_build 20, 0 disagree (zig builds skipped: not installed). Self-compile 3.66 s (3.64 s before L1b, 3.65 s before L2; medians of 9). macOS not run.
+- **Compiler:** seed b91a91a3.

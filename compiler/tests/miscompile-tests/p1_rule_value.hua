@@ -3,5 +3,5 @@ rule helper(n Int) Int
 end
 rule main(sys)
     x = helper
-    sys.print("a")
+    sys.print(Text(x(1)))
 end

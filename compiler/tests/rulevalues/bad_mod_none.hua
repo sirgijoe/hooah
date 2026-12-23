@@ -1,0 +1,6 @@
+use kit2
+
+rule go() Int
+    f = kit2.nothing_here
+    1
+end

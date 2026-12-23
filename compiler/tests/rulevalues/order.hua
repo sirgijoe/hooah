@@ -1,0 +1,51 @@
+rule pr(out io.Out, s Int) Int
+    out.print(Text(s))
+    s
+end
+
+rule add(a Int, b Int, c Int) Int
+    a * 100 + b * 10 + c
+end
+
+rule sub1(n Int) Int
+    n - 1
+end
+
+rule mk(out io.Out) rule(Int) Int
+    out.print("mk")
+    sub1
+end
+
+rule named() [Text]
+    out = io.fake_out()
+    v = add(pr(out, 1), pr(out, 2), pr(out, 3))
+    out.print(Text(v))
+    out.printed
+end
+>> named() == ["1", "2", "3", "123"]
+
+rule valued(f rule(Int, Int, Int) Int) [Text]
+    out = io.fake_out()
+    v = f(pr(out, 1), pr(out, 2), pr(out, 3))
+    out.print(Text(v))
+    out.printed
+end
+>> valued(add) == ["1", "2", "3", "123"]
+
+rule made() [Text]
+    out = io.fake_out()
+    v = mk(out)(pr(out, 7))
+    out.print(Text(v))
+    out.printed
+end
+>> made() == ["mk", "7", "6"]
+
+rule sum2(f rule(io.Out, Int) Int) [Text]
+    out = io.fake_out()
+    v = f(out, 1) + f(out, 2) * f(out, 3)
+    w = [f(out, 4), f(out, 5)]
+    x = f"{f(out, 6)}{f(out, 7)}"
+    out.print(Text(v) + Text(w) + x)
+    out.printed
+end
+>> sum2(pr) == ["1", "2", "3", "4", "5", "6", "7", "7[4, 5]67"]

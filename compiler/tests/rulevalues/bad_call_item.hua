@@ -1,0 +1,3 @@
+rule go(xs [Int]) Int
+    xs[0](1)
+end

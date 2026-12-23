@@ -1,0 +1,3 @@
+rule go(xs [Int], f rule(Int) Bool) [Int]
+    xs.map(f, 2)
+end

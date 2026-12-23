@@ -1,0 +1,12 @@
+rule double(n Int) Int
+    n * 2
+end
+
+data Button
+    label Text
+    on_press rule(Int) Int
+end
+
+rule go(a Button, b Button) Bool
+    a == b
+end

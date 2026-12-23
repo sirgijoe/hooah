@@ -1,0 +1,4 @@
+rule go() Int
+    f = rule(Int) Int
+    1
+end
