@@ -24,5 +24,13 @@ fi
 sh "$HS" test "$D/zip_names.hua" >"$T/o" 2>&1; rc=$?
 n=$((n+1)); [ $rc -eq 0 ] || bad "zip_names.hua examples: exit $rc: $(tail -5 "$T/o" | tr '\n' '|' | head -c 500)"
 
+# ---- httpd: a partly received request must not make step stop waiting
+HUA_PLUGIN_ROOT="$ROOT/plugins" timeout 120 sh "$HS" run "$ROOT/plugins/httpd/tests/idle.hua" >"$T/o" 2>&1; rc=$?
+if grep -q '^SKIP' "$T/o"; then echo "skip httpd idle (no sockets)"; else
+  n=$((n+1)); [ $rc -eq 0 ] || bad "httpd idle.hua: exit $rc: $(tail -5 "$T/o" | tr '\n' '|' | head -c 500)"
+  has "$T/o" "idle turns waited: true" "a partly received request"
+  has "$T/o" "request completed: 1" "the rest of the request arrives"
+fi
+
 [ $fail -eq 0 ] && echo "l4: ok ($n checks)"
 exit $fail

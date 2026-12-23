@@ -1,0 +1,44 @@
+// A request that has only partly arrived must not make httpd.step stop waiting: three turns of 200 ms take about 600 ms,
+// not no time (which used a whole core). Real sockets on 127.0.0.1; run by compiler/tests/l4.
+use httpd
+
+rule serve(n net.Net, clock time.Clock, stop signal.Watch, out io.Out) Nothing fails net.Error
+    l = n.listen("127.0.0.1:0")?
+    srv = httpd.new_server(l, httpd.default_limits())
+    c = n.connect(f"127.0.0.1:{n.local_port(l)}", 5000)?
+    defer n.close(c)
+    n.write(c, "GET / HTTP/1.1\r\nHost: x\r\n")?
+    s = srv
+    got = 0
+    each i from 0..10      // let the connection be accepted and the half request read
+        st = httpd.step(n, s, stop, 20)
+        s = st.server
+        got += st.jobs.len
+    end
+    t0 = clock.mono_ms()
+    each i from 0..3
+        st = httpd.step(n, s, stop, 200)
+        s = st.server
+        got += st.jobs.len
+    end
+    idle = clock.mono_ms() - t0
+    out.print(f"idle turns waited: {idle >= 450}")
+    n.write(c, "\r\n")?
+    each i from 0..50
+        st = httpd.step(n, s, stop, 20)
+        s = st.server
+        got += st.jobs.len
+        if got > 0
+            break
+        end
+    end
+    out.print(f"request completed: {got}")
+    Pass(Nothing)
+end
+
+rule main(sys)
+    r = serve(sys.net, sys.clock, signal.fake(), sys.out)
+    if r.is_fail
+        sys.print("SKIP no sockets")
+    end
+end

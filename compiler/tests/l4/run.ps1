@@ -23,5 +23,11 @@ Ok ($all.Contains("failed NUL:")) "zip of a device"
 $out = @(& cmd /c "`"$Hua`" test `"$D\zip_names.hua`" 2>&1" | ForEach-Object { "$_" }); $rc = $LASTEXITCODE
 Ok ($rc -eq 0) "zip_names.hua examples"
 
+# httpd: a partly received request must not make step stop waiting
+$env:HUA_PLUGIN_ROOT = Join-Path $Root "plugins"
+$out = @(& cmd /c "`"$Hua`" run `"$Root\plugins\httpd\tests\idle.hua`" 2>&1" | ForEach-Object { "$_" }); $rc = $LASTEXITCODE; $all = $out -join "`n"
+Remove-Item Env:\HUA_PLUGIN_ROOT
+Ok ($rc -eq 0 -and $all.Contains("idle turns waited: true") -and $all.Contains("request completed: 1")) "a partly received request"
+
 if ($fail -eq 0) { Write-Host "l4 (Windows): ok ($n checks)" }
 exit $fail

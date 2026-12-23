@@ -1132,6 +1132,7 @@ pass	plugins/httpd/tests/all.hua	222 examples: 222 passed
 pass	plugins/httpd/tests/server.hua	69 examples: 69 passed
 pass	plugins/httpd/tests/hostile.hua	38 examples: 38 passed
 pass	plugins/httpd/tests/use_httpd.hua	17 examples: 17 passed
+probe	plugins/httpd/tests/idle.hua	run by compiler/tests/l4
 # phase 5a small fixes: a variable keeps one type across `fails` results; fake sockets freed with the fake; fs.Files where fs.Read is wanted
 reject	compiler/tests/var_type_fails_result.hua	a variable keeps one type
 pass	compiler/tests/var_type_fails_result_ok.hua
