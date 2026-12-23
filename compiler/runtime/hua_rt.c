@@ -12919,6 +12919,14 @@ static bool z_safe_name(const char* nm) {
     }
     return true;
 }
+/* why files.zip will not store a name it was given: the same names z_safe_name refuses, told apart */
+static const char* z_name_fault(const char* nm) {
+    if (z_safe_name(nm)) return (nm[strlen(nm) - 1] == '/' || nm[strlen(nm) - 1] == '\\') ? "it names a folder, not a file" : NULL;
+    if (!nm[0]) return "the file name is empty";
+    if (nm[0] == '/' || nm[0] == '\\' || (nm[1] == ':' && ((nm[0] | 32) >= 'a' && (nm[0] | 32) <= 'z')))
+        return "an absolute path cannot be stored in a zip; use a path relative to the working folder";
+    return "a zip name cannot have a '.' or '..' part, a ':' or a control character";
+}
 static bool z_is_dir_name(const char* nm) { size_t n = strlen(nm); return n > 0 && (nm[n - 1] == '/' || nm[n - 1] == '\\'); }
 
 static HuaVal z_real_path(HuaVal cap, HuaVal p, bool* den) {
@@ -13272,7 +13280,8 @@ HuaVal hua_cap_zip(HuaVal cap, HuaVal dest, HuaVal paths) {
     for (int64_t i = 0; i < cnt; i++) {
         HuaVal pv = paths.as.l->items[i];
         const char* nm = (pv.tag == HUA_TEXT && pv.as.t) ? pv.as.t : "";
-        if (!z_safe_name(nm) || z_is_dir_name(nm)) { xfree(body.buf); xfree(cd.buf); return fs_failed(pv, "unsafe or empty file name"); }
+        const char* bad = z_name_fault(nm);
+        if (bad) { xfree(body.buf); xfree(cd.buf); return fs_failed(pv, bad); }
         bool den_p = false;
         HuaVal rp = z_real_path(cap, pv, &den_p);
         if (den_p) { xfree(body.buf); xfree(cd.buf); return fs_denied(pv); }
@@ -13479,7 +13488,8 @@ static HuaVal zfake_zip(HuaVal cap, HuaVal dest, HuaVal paths) {
     for (int64_t i = 0; i < cnt; i++) {
         HuaVal pv = paths.as.l->items[i];
         const char* nm = (pv.tag == HUA_TEXT && pv.as.t) ? pv.as.t : "";
-        if (!z_safe_name(nm) || z_is_dir_name(nm)) { xfree(body.buf); xfree(cd.buf); return fs_failed(pv, "unsafe or empty file name"); }
+        const char* bad = z_name_fault(nm);
+        if (bad) { xfree(body.buf); xfree(cd.buf); return fs_failed(pv, bad); }
         size_t n = 0; HuaVal fail = hua_nothing();
         uint8_t* data = zfake_read(cap, pv, &n, &fail);
         if (!data) { xfree(body.buf); xfree(cd.buf); return fail; }

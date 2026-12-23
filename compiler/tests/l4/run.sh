@@ -20,5 +20,9 @@ if build zip_folder; then
   [ -z "$P" ] || has "$T/o" "failed p: it is not a regular file" "zip of a named pipe"
 fi
 
+# ---- files.zip says why it refuses a name
+sh "$HS" test "$D/zip_names.hua" >"$T/o" 2>&1; rc=$?
+n=$((n+1)); [ $rc -eq 0 ] || bad "zip_names.hua examples: exit $rc: $(tail -5 "$T/o" | tr '\n' '|' | head -c 500)"
+
 [ $fail -eq 0 ] && echo "l4: ok ($n checks)"
 exit $fail

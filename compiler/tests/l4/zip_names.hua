@@ -1,0 +1,29 @@
+// files.zip says why it will not store a name, on the real disk and on the fake one.
+rule why(e fs.Error) Text
+    when e
+        fs.NotFound(p) => "missing"
+        fs.Denied(p) => "denied"
+        fs.BadPath(p) => "bad"
+        fs.Failed(p, w) => w
+    end
+end
+
+rule zip_it(files fs.Files, p Text) Text
+    when files.zip("a.zip", [p])
+        Pass(x) => "ok"
+        Fail(e) => why(e)
+    end
+end
+
+>> zip_it(fs.fake({}), "/etc/hosts") == "an absolute path cannot be stored in a zip; use a path relative to the working folder"
+>> zip_it(fs.fake({}), "C:\\x.txt") == "an absolute path cannot be stored in a zip; use a path relative to the working folder"
+>> zip_it(fs.fake({}), "../x.txt") == "a zip name cannot have a '.' or '..' part, a ':' or a control character"
+>> zip_it(fs.fake({}), "sub/") == "it names a folder, not a file"
+>> zip_it(fs.fake({}), "") == "the file name is empty"
+rule refused_names() Bool
+    true
+end
+
+rule main(sys)
+    sys.print(zip_it(sys.files, "/etc/hosts"))
+end

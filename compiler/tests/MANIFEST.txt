@@ -25,6 +25,7 @@ pass compiler/tests/hello_basic.hua
 pass compiler/tests/http_stream.hua
 pass compiler/tests/int_round.hua
 probe compiler/tests/l4/zip_folder.hua
+pass compiler/tests/l4/zip_names.hua
 pass compiler/tests/jobs_api.hua
 pass	compiler/tests/jobs_copy_probe.hua	the job from `r.copy`
 pass compiler/tests/json_control_chars.hua
