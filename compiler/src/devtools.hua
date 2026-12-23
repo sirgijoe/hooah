@@ -2454,7 +2454,7 @@ rule unused_locals(prog ast.ProgramAst) [Text]
 end
 
 // 1.8: the label of each `>>` example of `prog` gets a second line with the first body line of the rule below it (`rule inc: x + 1`, at most
-// 60 characters of code), which `hua test` prints under a FAIL line, and (group 14) a third line with the example itself (empty
+// 60 characters of code) when the example is about that rule (the short `(args) == value` form, or it names the rule), which `hua test` prints under a FAIL line, and (group 14) a third line with the example itself (empty
 // second line when there is no rule below), printed when the example faults. `src` is the module's source.
 rule with_snippets(prog ast.ProgramAst, src Text) ast.ProgramAst
     lines = src.lines
@@ -2468,7 +2468,18 @@ rule with_snippets(prog ast.ProgramAst, src Text) ast.ProgramAst
                 best = ri
             end
         end
+        written = ""
+        if t.line >= 1 and t.line <= lines.len
+            written = lines[t.line - 1].trim
+            if written.starts_with(">>")
+                written = written[2..written.len].trim
+            end
+        end
+        about = false
         if best >= 0
+            about = written.starts_with("(") or has_word(written, prog.rules[best].name)
+        end
+        if about
             rb = prog.rules[best]
             code = ""
             ln = rb.line
@@ -2488,11 +2499,8 @@ rule with_snippets(prog ast.ProgramAst, src Text) ast.ProgramAst
             end
         end
         // group 14: a third line, the example as written, which `hua test` prints when the example faults
-        if t.line >= 1 and t.line <= lines.len
-            ex = lines[t.line - 1].trim
-            if ex.starts_with(">>")
-                ex = ex[2..ex.len].trim
-            end
+        if written != ""
+            ex = written
             if ex.len > 80
                 ex = ex[0..77] + "..."
             end

@@ -84,5 +84,14 @@ if build fold_speed; then
   has "$T/o" "fold under 7 times each: true" "fold speed"
 fi
 
+# ---- a failing example is shown with the rule below it only when it is about that rule
+printf '>> 1 + 1 == 3\nrule helper() Int\n    5\nend\n\n>> dbl(2) == 5\nrule other() Int\n    6\nend\n\nrule dbl(x Int) Int\n    x * 2\nend\n\n>> inc(1) == 3\nrule inc(x Int) Int\n    x + 1\nend\n\n>> (1) == 9\nrule dec(x Int) Int\n    x - 1\nend\n' >"$T/lbl.hua"
+sh "$HS" test "$T/lbl.hua" >"$T/o" 2>&1
+has "$T/o" "line 1: got 2, expected 3" "an example that is about no rule"
+hasnt "$T/o" "rule helper" "an example that does not mention the rule below it"
+hasnt "$T/o" "rule other" "an example about another rule"
+has "$T/o" "  rule inc: x + 1" "an example above the rule it calls"
+has "$T/o" "  rule dec: x - 1" "a short example above its rule"
+
 [ $fail -eq 0 ] && echo "l4: ok ($n checks)"
 exit $fail

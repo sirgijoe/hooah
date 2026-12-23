@@ -94,5 +94,11 @@ Build "fold_speed"
 RunIn "$T" "`"$T\fold_speed.exe`""
 Ok ($rc -eq 0 -and $all.Contains("same sum: true") -and $all.Contains("fold under 7 times each: True".ToLower())) "fold speed"
 
+# a failing example is shown with the rule below it only when it is about that rule
+[IO.File]::WriteAllText("$T\lbl.hua", ">> 1 + 1 == 3`nrule helper() Int`n    5`nend`n`n>> dbl(2) == 5`nrule other() Int`n    6`nend`n`nrule dbl(x Int) Int`n    x * 2`nend`n`n>> inc(1) == 3`nrule inc(x Int) Int`n    x + 1`nend`n`n>> (1) == 9`nrule dec(x Int) Int`n    x - 1`nend`n")
+$out = @(& cmd /c "`"$Hua`" test `"$T\lbl.hua`" 2>&1" | ForEach-Object { "$_" }); $rc = $LASTEXITCODE; $all = $out -join "`n"
+Ok ($all.Contains("line 1: got 2, expected 3") -and -not $all.Contains("rule helper") -and -not $all.Contains("rule other")) "an example that is not about the rule below it"
+Ok ($all.Contains("  rule inc: x + 1") -and $all.Contains("  rule dec: x - 1")) "an example about the rule below it"
+
 if ($fail -eq 0) { Write-Host "l4 (Windows): ok ($n checks)" }
 exit $fail
