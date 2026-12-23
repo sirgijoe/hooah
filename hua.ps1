@@ -428,7 +428,10 @@ try {
                 $ui++
             }
             if ($PlanFail) { break }
-            & $CcPath @CcPre @GnuFlags @UnitObjs $ObjForLink @PlanObjs @GnuLibs @PlanLibArgs -o $Built
+            # one object per module: too many for a command line (32,767 characters) in a big program, so they go in a response file
+            $LinkRsp = Join-Path $Work "link.rsp"
+            [IO.File]::WriteAllLines($LinkRsp, [string[]]@(@($UnitObjs) + @($ObjForLink) + @($PlanObjs) | Where-Object { $_ } | ForEach-Object { '"' + $_.Replace('\', '/') + '"' }))
+            & $CcPath @CcPre @GnuFlags "@$LinkRsp" @GnuLibs @PlanLibArgs -o $Built
             if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
         } else {
             & $CcPath @CcPre @GnuFlags $GenC $ObjForLink @PlanObjs @GnuLibs @PlanLibArgs -o $Built
