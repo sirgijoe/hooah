@@ -3,8 +3,15 @@ rule _show(files fs.Files, name Text) Text
     f"{files.read_bytes(name).or(Bytes("")).to_list}"
 end
 
+rule _clear(files fs.Files)
+    each name from ["nul.bin", "bom.txt", "new.txt", "big.txt"]
+        _ = files.remove(name)
+    end
+end
+
 rule main(sys)
     files = sys.files
+    _clear(files)
     _ = files.write_bytes("nul.bin", Bytes([65, 0, 66, 10]).or(Bytes("")))
     a = files.append("nul.bin", "x").is_pass
     sys.print(f"zero byte: {a} {_show(files, "nul.bin")}")
@@ -27,5 +34,5 @@ rule main(sys)
     ms = sys.clock.mono_ms() - t
     grew = files.read_bytes("big.txt").or(Bytes("")).len - block.len
     sys.print(f"big file: {grew} quick: {ms < 3000}")
-    sys.print(f"took {ms} ms")
+    _clear(files)
 end
