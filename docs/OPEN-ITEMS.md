@@ -12,6 +12,11 @@ Single consolidated list of remaining open items from `docs/KNOWN-BUGS.md`, `doc
 - **Test time limit (cold review 2, A1):** `HUA_TEST_TIMEOUT` stays 30 s; the review suggested 10 s, but two plugin examples take over 3 s and Joe v2 has examples of 15 s.
   - **Proposed outcome:** Revisit after the slow Joe v2 `calcpage` examples are split.
 
+- **Checks skipped for unknown types** (`docs/KNOWN-BUGS.md`): imported constants, unqualified imported `when` arms and the `json.parse` error have no type.
+  - **Proposed outcome:** fix all three before the freeze; some existing code will start failing `check`.
+- **Stack size:** closed. Every build path reserves 256 MiB (`compiler/SPEC.md`, section 5).
+- **Call-heavy loops:** closed. 20M small calls take under 1 s typed or boxed (`docs/BENCHMARK-LEDGER.md`).
+
 ## 2. Windows Verification Status (`tools/run_winsuites.ps1`)
 - **Verified in `tools/run_winsuites.ps1` (29 suites):** `fs_copy_win`, `fs_unzip_win`, `fs_err_win`, `proc_env_win`, `proc_rw_win`, `net_win`, `http_win`, `signal_win`, `stack_limit_win`, `diag_flags_win`, `native_plugin_win` (`nativedemo`, `sqlite`, `tools/plugin_audit.ps1`), `toolchain_win` (`toolchain status`, `HUA_CC=msvc`), `cold2`, and `junction_win`.
 - **Verified on demand (outside `run_winsuites.ps1`):** bundled `zig cc` (`0.17.1`) download/SHA-256/unpack/compile on Windows (`rtcache` behaviour check passed with `zig cc`), and `zig` variants (`boxed-zig-O2`, `typed-zig-O2`) of `tools/proof/nine_build.sh` (`10/10`, `0 disagree`). No open `UNTESTED-WIN` items remain.
@@ -26,7 +31,8 @@ Single consolidated list of remaining open items from `docs/KNOWN-BUGS.md`, `doc
   - Native plugin & `sqlite` plugin macOS linking (`docs/FM.md#L288,L291`) and bundled `zig cc` on macOS (`docs/FM.md#L282`). — **Proposed outcome:** Run `native_plugin`, `sqlite_plugin`, and `toolchain` tests on `macos-latest` CI / macOS hardware before 3.0 release and clear `UNTESTED-MAC`.
 
 ## 4. Known UI Platform Gaps (`docs/UI-STATUS.md`)
-- No `drop:` events on Linux/macOS (`docs/FM.md#L253`).
-  - **Proposed outcome:** Accept as a 3.0 platform limit (documented in `README.md` limits).
-- Linux `u.screens()` returns 1 screen (`_NET_WORKAREA`) instead of multi-monitor work areas.
-  - **Proposed outcome:** Accept as a 3.0 platform limit (documented in `README.md` limits).
+Report only (Dec 22 2026); nothing built. Joseph decides.
+- **No `drop:` events on Linux.** Needs the XDND protocol in `hua_rt.c`: mark the window `XdndAware`, answer the drag's `ClientMessage`s, convert the `XdndSelection` to `text/uri-list`, decode `file://` paths. No new library (libX11 is already loaded). Test: a drag-source mode in `compiler/tests/ui_real/xinject.c`, run under Xvfb in CI. Not covered by that: real file managers, and drags from Wayland programs through XWayland.
+- **No `drop:` events on macOS.** Needs `registerForDraggedTypes:` plus `draggingEntered:` and `performDragOperation:` on a view class made at run time. No new library (AppKit is already loaded). CI can prove it compiles and that the handler turns a pasteboard into events; a real drag needs a Mac with a person at it.
+- **Linux `u.screens()` returns one screen.** Needs Xinerama (`libXinerama.so.1`, loaded with `dlopen`, one screen as the fallback when absent), each screen clipped to `_NET_WORKAREA`. XRandR would also name the primary monitor but is more code. Test: Xvfb with two `-screen`s and `+xinerama`. Not covered: real mixed-size or scaled monitors, and panels on a second monitor. No Mac needed; macOS already lists every screen, though that has not run on a Mac.
+  - **Proposed outcome:** build the Linux screens fix (small, fully testable here); leave both drop gaps as 3.0 limits until a Mac and a Linux desktop are on hand.
