@@ -1,0 +1,9 @@
+data P
+    ns [Int]
+end
+
+rule go()
+    p = P([1])
+    f = (x Int) => p.ns.add(x)
+    f(1)
+end

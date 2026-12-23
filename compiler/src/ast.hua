@@ -82,6 +82,11 @@ choice ExprKind
     ERange(lo Int, hi Int)
     ESet(items [Int])
     EBytesData(blob Bytes)
+    // L3: `x => x + n`: an inline rule. The parser leaves `ty` of a parameter written without a type "" and `caps` empty; the checker fills
+    // `caps` with the variables of the enclosing rule that the body reads, and the rule type of the whole expression goes in its node.
+    EInline(params [ParamDecl], body Int, caps [ParamDecl])
+    // made by `lift` for code generation from an inline rule that captures: the C rule it became and the captured values
+    EClosure(fn Text, caps [Int])
 end
 
 data ExprNode
@@ -177,10 +182,12 @@ end
 // ---- L2: rule types. A type is text everywhere, and many places look at its edges for `?`, `!`, `[..]` and `{K: V}`. So a rule type is one opaque
 // word in it: `rule(Text) Int fails Text` is kept as `rule(=Int^Text|Text)` (the result and its error, then the parameters), with the marks
 // inside it written as others (`?` `~`, `!` `^`, `[` `<`, `]` `>`, `{` `/`, `}` `\`, `: ` `;`). `show_types` turns it back for a message.
+// L3: `action(Text) Int` is the same word with a `*` first: `rule(=*Int|Text)`.
 data RuleTy
     params [Text]
     ret Text
     err Text
+    action Bool
 end
 
 >> rule_ty(["Int"], "Bool", "") == "rule(=Bool|Int)"
@@ -210,6 +217,21 @@ rule decl_rule_ty(r RuleDecl) Text
         ret = "Nothing"
     end
     rule_ty(ps, ret, r.err_ty)
+end
+
+// The `action` type with the parameters and the result of the rule type `t`.
+>> as_action("rule(=Bool|Int)") == "rule(=*Bool|Int)" and as_action("rule(=*Bool|Int)") == "rule(=*Bool|Int)"
+rule as_action(t Text) Text
+    if is_action_ty(t)
+        return t
+    end
+    "rule(=*" + t[6..t.len]
+end
+
+// Is the whole type an `action` type?
+>> is_action_ty("rule(=*Int)") and not is_action_ty("rule(=Int)") and not is_action_ty("[rule(=*Int)]")
+rule is_action_ty(t Text) Bool
+    t.starts_with("rule(=*") and is_rule_ty(t)
 end
 
 // The index of the `)` that closes the `(` first met at or after `start`, or -1.
@@ -242,13 +264,19 @@ rule has_rule_ty(t Text) Bool
 end
 
 // The parts of a rule type (`is_rule_ty(t)` holds). A rule type inside it stays as it is; everything else gets its own marks back.
->> rule_ty_parts("rule(=Int^Text|<Int>|/Text;Int~\\)") == RuleTy(["[Int]", "{Text: Int?}"], "Int", "Text")
->> rule_ty_parts("rule(=rule(=Int~|<Int>)|rule(=Nothing))") == RuleTy(["rule(=Nothing)"], "rule(=Int~|<Int>)", "")
+>> rule_ty_parts("rule(=Int^Text|<Int>|/Text;Int~\\)") == RuleTy(["[Int]", "{Text: Int?}"], "Int", "Text", false)
+>> rule_ty_parts("rule(=rule(=Int~|<Int>)|rule(=Nothing))") == RuleTy(["rule(=Nothing)"], "rule(=Int~|<Int>)", "", false)
+>> rule_ty_parts("rule(=*Nothing|rule(=*Int))") == RuleTy(["rule(=*Int)"], "Nothing", "", true)
 rule rule_ty_parts(t Text) RuleTy
     parts = [Text]()
     cur = ""
     depth = 0
-    each c from t[6..t.len - 1].chars
+    is_action = t.starts_with("rule(=*")
+    from_at = 6
+    if is_action
+        from_at = 7
+    end
+    each c from t[from_at..t.len - 1].chars
         if c == "("
             depth += 1
         else if c == ")"
@@ -279,13 +307,14 @@ rule rule_ty_parts(t Text) RuleTy
             break
         end
     end
-    RuleTy(parts, ret, err)
+    RuleTy(parts, ret, err, is_action)
 end
 
 // Every rule type inside the text `msg` as the user writes it: `rule(Int) Bool`, and `(rule(Int) Bool)?` when it is an option.
 >> show_types("expects rule(=Bool|Int), found [rule(=Int^Text|<Int>)]") == "expects rule(Int) Bool, found [rule([Int]) Int fails Text]"
 >> show_types("rule(=Int)? and rule(=Nothing|rule(=Int~))") == "(rule() Int)? and rule(rule() Int?)"
 >> show_types("a stray rule(= stays") == "a stray rule(= stays"
+>> show_types("found rule(=*Nothing|Text)") == "found action(Text)"
 rule show_types(msg Text) Text
     if not has_rule_ty(msg)
         return msg
@@ -304,7 +333,11 @@ rule show_types(msg Text) Text
             break
         end
         rt = rule_ty_parts(rest[0..to + 1])
-        shown = "rule(" + show_types(rt.params.join(", ")) + ")"
+        word = "rule("
+        if rt.action
+            word = "action("
+        end
+        shown = word + show_types(rt.params.join(", ")) + ")"
         if rt.ret != "Nothing"
             shown = shown + " " + show_types(rt.ret)
         end

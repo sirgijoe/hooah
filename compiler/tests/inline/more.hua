@@ -1,0 +1,181 @@
+// L3: inline rules next to recursion, constants, Results, `when` names, loops, maps and JSON.
+use kit
+use json
+use io
+
+LIMIT = 4
+NAMES = ["a", "b"]
+
+data Node
+    n Int
+    kids [Node]
+end
+
+rule _sum(t Node) Int
+    t.n + t.kids.fold(0, (a, k) => a + _sum(k))
+end
+>> _sum(Node(1, [Node(2, []), Node(3, [Node(4, [])])])) == 10
+
+rule lim(xs [Int]) [Int]
+    xs.keep(x => x < LIMIT and NAMES.len == 2)
+end
+>> lim([1, 7]) == [1]
+
+rule res(s Text) Text
+    r = kit.parse(s)
+    f = () => r.or(7)
+    o = kit.maybe(s)
+    g = () => o.or(8)
+    h = () => r.is_fail
+    f"{f()} {g()} {h()}"
+end
+>> res("x") == "7 8 true"
+>> res("3") == "3 3 false"
+
+rule binds(o Int?, ps [kit.Pt]) [Int]
+    out = [Int]()
+    when o
+        Hold(v) => out = ps.map(p => p.x + v)
+        Absent => out = ps.map(p => kit.apply(q => q + p.y, 1))
+    end
+    out
+end
+>> binds(Hold(1), [kit.Pt(1, 2)]) == [2]
+>> binds(Absent, [kit.Pt(1, 2)]) == [3]
+
+rule loops(n Int) Int
+    t = 0
+    while [1, 2].any(x => x + t < n)
+        t += 1
+        each v from [1, 2]
+            t += [v].map(x => x + 1).sum - 1 - v
+        end
+    end
+    t
+end
+>> loops(5) == 4
+
+rule memo() Int
+    cache = {Text: Int}()
+    cache["a"] = 3
+    xs = ["a", "zz"].map(k => cache.get(k).or(k.len))
+    cache["zz"] = 50
+    xs.sum + cache["zz"]
+end
+>> memo() == 55
+
+rule widen(b Bool) Float
+    f = (x Float) => x * 2
+    if b
+        f = x => x + 1
+    end
+    f(1.0)
+end
+>> widen(true) == 2.0
+
+rule unwrap(xs [Int?]) [Int]
+    xs.keep(x => x.is_hold).map(x => x.or(0))
+end
+>> unwrap([Hold(1), Absent]) == [1]
+
+rule choice_out(xs [Int]) [kit.Move]
+    xs.map(x => kit.Stay)
+end
+>> choice_out([1]).len == 1
+
+rule recs(xs [Int]) Text
+    ps = xs.map(x => kit.Pt(x, x * 2))
+    json.emit(ps.map(p => {"x": p.x, "y": p.y}))
+end
+>> recs([1]) == "[{\"x\":1,\"y\":2}]"
+
+rule groups(ws [Text]) {Text: Int}
+    ws.fold({Text: Int}(), (m, w) => kit.bump(m, w))
+end
+>> groups(["a", "b", "a"]) == {"a": 2, "b": 1}
+
+rule empties(xs [Int]) [[Int]]
+    xs.map(x => [Int]())
+end
+>> empties([1, 2]) == [[], []]
+
+rule many(a Int, b Int, c Int) Int
+    f = (x Int) => a * 100 + b * 10 + c + x
+    a = 0
+    f(a) + f(0)
+end
+>> many(1, 2, 3) == 246
+
+rule chain(n Int, f rule(Int) Int) rule(Int) Int
+    if n == 0
+        return f
+    end
+    chain(n - 1, x => f(x) + n)
+end
+>> chain(3, x => x)(1) == 7
+>> chain(500, x => x)(0) == 125250
+
+rule note(out io.Out, f rule(Int) Int)
+    out.print(f(1))
+end
+
+rule d(k Int) [Text]
+    out = io.fake_out()
+    inner(out, k)
+    out.printed
+end
+>> d(4) == ["body", "5"]
+
+rule inner(out io.Out, k Int)
+    defer note(out, x => x + k)
+    k = 100
+    out.print("body")
+end
+
+rule fl(xs [Int]) [Float]
+    ys = [Float]()
+    fs = [rule(Int) Float]()
+    fs.add(x => Float(x))
+    fs.add(x => x / 2)
+    each f from fs
+        ys = ys.concat(xs.map(f))
+    end
+    ys
+end
+>> fl([1, 2]) == [1.0, 2.0, 0.5, 1.0]
+
+rule parse_all(xs [Text]) [Int?]
+    xs.map(x => Int(x))
+end
+>> parse_all(["1", "z"]) == [Hold(1), Absent]
+
+rule holds(xs [Int]) [Int?]
+    f = (x Int) => Hold(x + 1)
+    xs.map(f)
+end
+>> holds([1]) == [Hold(2)]
+
+rule logic(xs [Int], a Bool) [Int]
+    xs.keep(x => a and x > 1 or x == 0)
+end
+>> logic([0, 1, 2], true) == [0, 2]
+
+rule lens(ws [Text]) [Int]
+    ws.map(w => w.len)
+end
+>> lens(["a b", "c"]) == [3, 1]
+
+rule slices(xs [Int], n Int) [[Int]]
+    [0, 1].map(i => xs[i..n])
+end
+>> slices([1, 2, 3], 3) == [[1, 2, 3], [2, 3]]
+
+rule firsts(m {Text: [Int]}) [Int]
+    m.keys.map(k => m[k][0])
+end
+>> firsts({"a": [4], "b": [5, 6]}) == [4, 5]
+
+rule fold_acc(xs [Int]) [[Int]]
+    xs.fold([[Int]()], (acc, x) => acc.concat([acc.last.or([Int]()).concat([x])]))
+end
+>> fold_acc([1, 2]) == [[], [1], [1, 2]]

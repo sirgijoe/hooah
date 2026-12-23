@@ -1,0 +1,5 @@
+F = (x Int) => x + 1
+
+rule go() Int
+    F(1)
+end

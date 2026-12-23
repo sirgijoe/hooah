@@ -1,0 +1,7 @@
+rule ap(f rule(Int))
+    f(1)
+end
+
+rule go()
+    ap(x => x + 1)
+end

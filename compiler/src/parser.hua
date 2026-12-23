@@ -214,6 +214,43 @@ rule _is_rule_ty_at(p Parser, at Int) Bool
     at + 1 < p.tokens.len and p.tokens[at].kind == "KW" and p.tokens[at].val == "rule" and p.tokens[at + 1].kind == "("
 end
 
+// L3: `action(Text) Int`, a rule type whose rule may hold a capability. `action` is a word only where a type is read, so it stays an ordinary name elsewhere.
+rule _is_action_ty_at(p Parser, at Int) Bool
+    at + 1 < p.tokens.len and p.tokens[at].kind == "IDENT" and p.tokens[at].val == "action" and p.tokens[at + 1].kind == "("
+end
+
+rule _is_fn_ty_at(p Parser, at Int) Bool
+    _is_rule_ty_at(p, at) or _is_action_ty_at(p, at)
+end
+
+// In an expression `action(..)` is a type only inside a typed empty list or map: `[action(Text)]()`, `{Text: action() Int}()`.
+rule _action_in_ctor(p Parser) Bool
+    if not _is_action_ty_at(p, p.pos)
+        return false
+    end
+    depth = 0
+    i = p.pos
+    while i + 2 < p.tokens.len
+        k = p.tokens[i].kind
+        if k in ["NL", "EOF"]
+            return false
+        end
+        if k in ["(", "[", "{"]
+            depth += 1
+        else if k in [")", "]", "}"]
+            if depth > 0
+                depth -= 1
+            else if k == ")"
+                return false
+            else if p.tokens[i + 1].kind == "("
+                return p.tokens[i + 2].kind == ")"
+            end
+        end
+        i += 1
+    end
+    false
+end
+
 rule _err(p Parser, line Int, msg Text) Parser
     // a line break or the end of the file is named in words, never printed raw inside backticks
     m = ast.show_types(msg).replace("unexpected `\n`", "unexpected end of line").replace("`\n`", "the end of the line").replace("unexpected ``", "unexpected end of file").replace("found ``", "found the end of the file")
@@ -261,6 +298,7 @@ end
 // `rule() Text?` gives back a `Text?`; an optional rule is `(rule() Text)?`.
 rule _read_rule_ty(p Parser) BlockParse
     t = _tok(p)
+    is_action = t.val == "action"
     p = _bump(_bump(p))
     params = [Text]()
     while _tok(p).kind != ")"
@@ -292,7 +330,7 @@ rule _read_rule_ty(p Parser) BlockParse
     if _tok(p).kind == "?"
         p = _err(p, t.line, "this `?` could belong to the rule or to its result; an optional rule is written `(rule(..))?`, a rule with an optional result `rule(..) Text?`")
         p = _bump(p)
-    else if _tok(p).kind in ["IDENT", "[", "{"] or (_tok(p).kind == "KW" and _tok(p).val == "Nothing") or _is_rule_ty_at(p, p.pos) or (_tok(p).kind == "(" and _is_rule_ty_at(p, p.pos + 1))
+    else if _tok(p).kind in ["IDENT", "[", "{"] or (_tok(p).kind == "KW" and _tok(p).val == "Nothing") or _is_rule_ty_at(p, p.pos) or (_tok(p).kind == "(" and _is_fn_ty_at(p, p.pos + 1))
         rt = _read_type_str(p)
         p = rt.p
         if rt.stmts.len == 0
@@ -310,18 +348,22 @@ rule _read_rule_ty(p Parser) BlockParse
         end
         err = _expr_at(p, et.stmts[0]).ty
     end
+    rty = ast.rule_ty(params, ret, err)
+    if is_action
+        rty = ast.as_action(rty)
+    end
     id = p.expr_base + p.prog.exprs.len
-    p.prog.exprs.add(ast.ExprNode(ast.ENothing, t.line, ast.rule_ty(params, ret, err)))
+    p.prog.exprs.add(ast.ExprNode(ast.ENothing, t.line, rty))
     BlockParse(p, [id])
 end
 
 rule _read_type_str(p Parser) BlockParse
     // Reuse a lightweight parser returning [dummy] and storing text in EIdent; returns p + dummy
     t = _tok(p)
-    if _is_rule_ty_at(p, p.pos)
+    if _is_fn_ty_at(p, p.pos)
         return _read_rule_ty(p)
     end
-    if t.kind == "(" and _is_rule_ty_at(p, p.pos + 1)
+    if t.kind == "(" and _is_fn_ty_at(p, p.pos + 1)
         rin = _read_rule_ty(_bump(p))
         p = rin.p
         if rin.stmts.len == 0
@@ -796,7 +838,7 @@ rule _postfix_on(base ExprParse) ExprParse
                 end
             end
             if _tok(p).kind == "ARROW"
-                p = _err(p, t.line, "no inline lambdas: write a named rule and pass it, `xs.map(name)` (rule name(x Int) Int), or use an `each` loop when a local variable is needed")
+                p = _err(p, t.line, "an inline rule starts with the names it takes: `x => x + 1`, `(a, b) => a + b`, `() => 1`")
                 return ExprParse(p, -1, false)
             end
             if _tok(p).kind != ")"
@@ -877,8 +919,180 @@ rule _postfix_on(base ExprParse) ExprParse
     ExprParse(p, cur, true)
 end
 
+// ---- L3: inline rules, `x => x + 1`
+
+// The index of the `)` that closes the `(` at token `at`, or -1.
+rule _close_at(p Parser, at Int) Int
+    depth = 0
+    i = at
+    while i < p.tokens.len and p.tokens[i].kind != "EOF"
+        k = p.tokens[i].kind
+        if k in ["(", "[", "{"]
+            depth += 1
+        else if k in [")", "]", "}"]
+            depth -= 1
+            if depth <= 0
+                return i
+            end
+        end
+        i += 1
+    end
+    -1
+end
+
+// Does an inline rule start at this token: `x =>`, `(a, b) =>`, `() =>`?
+rule _is_inline(p Parser) Bool
+    k = _tok(p).kind
+    if k == "IDENT"
+        return _tok_at(p, 1).kind == "ARROW"
+    end
+    if k != "("
+        return false
+    end
+    c = _close_at(p, p.pos)
+    c > 0 and c + 1 < p.tokens.len and p.tokens[c + 1].kind == "ARROW"
+end
+
+// `->` at token `at`: the lexer gives it as `-` and `>`.
+rule _thin_arrow_at(p Parser, at Int) Bool
+    at + 1 < p.tokens.len and p.tokens[at].kind == "OP" and p.tokens[at].val == "-" and p.tokens[at + 1].kind == "OP" and p.tokens[at + 1].val == ">" and p.tokens[at + 1].line == p.tokens[at].line and p.tokens[at + 1].col == p.tokens[at].col + 1
+end
+
+// How another language writes an inline rule, when this token starts one; "" when it does not.
+rule _foreign_inline(p Parser) Text
+    t = _tok(p)
+    n = _tok_at(p, 1)
+    if t.kind == "IDENT" and t.val == "lambda" and (n.kind in ["IDENT", ":"])
+        return "lambda x: .."
+    end
+    if t.kind == "IDENT" and _thin_arrow_at(p, p.pos + 1)
+        return "x -> .."
+    end
+    if t.kind == "("
+        c = _close_at(p, p.pos)
+        if c > 0 and _thin_arrow_at(p, c + 1)
+            return "(x) -> .."
+        end
+    end
+    if t.kind == "IDENT" and t.val in ["fn", "func", "function", "fun"] and n.kind == "("
+        c2 = _close_at(p, p.pos + 1)
+        if c2 > 0 and c2 + 1 < p.tokens.len
+            a = p.tokens[c2 + 1]
+            if a.line == p.tokens[c2].line and (a.kind in ["IDENT", "INT", "FLOAT", "STR", "FSTR", "{", "ARROW"] or (a.kind == "KW" and a.val in ["return", "true", "false"]) or _thin_arrow_at(p, c2 + 1))
+                return f"{t.val}(x) .."
+            end
+        end
+    end
+    ""
+end
+
+>> parse("rule f(xs [Int]) [Int]\n    xs.map(x => x + 1)\nend\n").errors.len == 0
+>> parse("rule f(xs [Int]) Int\n    g(xs, () => 1, (a, b Int) => a + b)\nend\n").errors.len == 0
+>> parse("rule f(xs [Int]) [Int]\n    xs.map((x, x) => x)\nend\n").errors == ["line 2: this inline rule has two parameters named `x`"]
+>> parse("rule f(xs [Int]) [Int]\n    xs.map(x -> x + 1)\nend\n").errors == ["line 2: Hooah writes an inline rule with `=>`: `x => x + 1`, not `x -> ..`"]
+>> parse("rule f(xs [Int]) [Int]\n    xs.map(|x| x + 1)\nend\n").errors == ["line 2:12: Hooah writes an inline rule with `=>`: `x => x + 1`, not `|x| ..`"]
+rule _parse_inline(p Parser) ExprParse
+    t = _tok(p)
+    // `a => b => c => ..`: each one is a step of recursion
+    chain = 0
+    while p.pos + 2 * chain + 1 < p.tokens.len and p.tokens[p.pos + 2 * chain].kind == "IDENT" and p.tokens[p.pos + 2 * chain + 1].kind == "ARROW" and chain <= 20
+        chain += 1
+    end
+    if chain > 20
+        return ExprParse(_err(p, t.line, "more than 20 inline rules inside each other; write named rules"), -1, false)
+    end
+    params = [ast.ParamDecl]()
+    if t.kind == "IDENT"
+        params.add(ast.ParamDecl(t.val, ""))
+        p = _bump(p)
+    else
+        p = _bump(p)
+        while _tok(p).kind != ")"
+            nt = _tok(p)
+            if nt.kind != "IDENT"
+                return ExprParse(_err(p, nt.line, f"expected a parameter name, found `{nt.val}`; an inline rule is `x => x + 1`, `(a, b) => a + b` or `(x Int) => x + 1`"), -1, false)
+            end
+            p = _bump(p)
+            pty = ""
+            if not (_tok(p).kind in [",", ")"])
+                tr = _read_type_str(p)
+                p = tr.p
+                if tr.stmts.len == 0
+                    return ExprParse(_err(p, nt.line, f"expected a type after the parameter `{nt.val}`, found `{_tok(p).val}`"), -1, false)
+                end
+                pty = _expr_at(p, tr.stmts[0]).ty
+            end
+            each q from params
+                if q.name == nt.val and q.name != "_"
+                    p = _err(p, nt.line, f"this inline rule has two parameters named `{nt.val}`")
+                end
+            end
+            params.add(ast.ParamDecl(nt.val, pty))
+            if _tok(p).kind != ","
+                break
+            end
+            p = _bump(p)
+        end
+        if _tok(p).kind != ")"
+            return ExprParse(_err(p, t.line, f"expected `,` or `)` after a parameter of an inline rule, found `{_tok(p).val}`"), -1, false)
+        end
+        p = _bump(p)
+    end
+    p = _bump(p)
+    b = _tok(p)
+    if b.kind in ["NL", "EOF"] or (b.kind == "KW" and b.val in ["if", "while", "each", "when", "return", "break", "continue"])
+        return ExprParse(_err(p, t.line, "an inline rule is one value on the same line, `x => x + 1`; for more than that write a named rule and pass its name"), -1, false)
+    end
+    body = _parse_expr(p)
+    if not body.ok
+        return body
+    end
+    p = body.p
+    o = _tok(p)
+    if o.kind == "OP" and o.val in ["=", "+=", "-=", "*=", "/="]
+        root = _root_name(p, body.id)
+        each q2 from params
+            if q2.name == root
+                root = ""
+            end
+        end
+        msg = "an inline rule is one value, so it cannot assign; write the new value: `x => x + 1`"
+        if root != ""
+            msg = f"`{root}` was captured as a copy, so this change would be lost; return the new value"
+        end
+        return ExprParse(_err(p, o.line, msg), -1, false)
+    end
+    _add_expr(p, ast.EInline(params, body.id, [ast.ParamDecl]()), t.line)
+end
+
+// The variable a place (`x`, `x.f`, `x[i]`) starts with; "" for anything else.
+rule _root_name(p Parser, id Int) Text
+    when _expr_at(p, id).kind
+        ast.EIdent(n) => n
+        ast.EField(b, _) =>
+            if b < 0
+                return ""
+            end
+            _root_name(p, b)
+        ast.EIndex(b, _) => _root_name(p, b)
+        _ => ""
+    end
+end
+
 rule _parse_primary(p Parser) ExprParse
     t = _tok(p)
+    if t.kind == "IDENT" or t.kind == "("
+        if _is_inline(p)
+            return _parse_inline(p)
+        end
+        if t.kind == "IDENT" and _tok_at(p, 1).kind == "IDENT" and _tok_at(p, 2).kind == "ARROW" and _tok_at(p, 2).line == t.line
+            return ExprParse(_err(p, t.line, f"a parameter with its type is written in brackets: `({t.val} {_tok_at(p, 1).val}) => ..`"), -1, false)
+        end
+        foreign = _foreign_inline(p)
+        if foreign != ""
+            return ExprParse(_err(p, t.line, f"Hooah writes an inline rule with `=>`: `x => x + 1`, not `{foreign}`"), -1, false)
+        end
+    end
     if t.kind == "INT"
         p = _bump(p)
         return _add_expr(p, ast.EInt(t.val), t.line)
@@ -915,7 +1129,7 @@ rule _parse_primary(p Parser) ExprParse
         p = _bump(p)
         return _add_expr(p, ast.ETodo, t.line)
     end
-    if _is_rule_ty_at(p, p.pos)
+    if _is_rule_ty_at(p, p.pos) or _action_in_ctor(p)
         // a type in an expression: `[rule(Int) Int]()`, `{Text: rule(Int) Int}()`
         rt = _read_rule_ty(p)
         if rt.stmts.len == 0
@@ -1212,15 +1426,33 @@ rule _parse_pat(p Parser, line Int) PatParse
     PatParse(p, pmod, pname, pbinds, phi, true)
 end
 
-rule _line_has_arrow(p Parser) Bool
-    i = p.pos
-    while i < p.tokens.len
-        tk = p.tokens[i]
+// Does this line of a `when` start a new arm? Only when a pattern and `=>` come first. Another `=>` on a line belongs to an inline rule:
+// `ys = xs.map(x => x + 1)`, `return x => x + n`, `(a, b) => a + b`.
+>> arm_at(lexer.lex("Hold(v) => v").tokens, 0) and arm_at(lexer.lex("1, 2 => f(x => x)").tokens, 0) and arm_at(lexer.lex("fs.NotFound(p) => 1").tokens, 0)
+>> not arm_at(lexer.lex("ys = xs.map(x => x + 1)").tokens, 0) and not arm_at(lexer.lex("f = x => x + 1").tokens, 0)
+>> not arm_at(lexer.lex("return x => x").tokens, 0) and not arm_at(lexer.lex("(a, b) => a + b").tokens, 0) and not arm_at(lexer.lex("xs.map(x => 1)").tokens, 0)
+rule arm_at(toks [lexer.Token], start Int) Bool
+    depth = 0
+    i = start
+    if start < toks.len and toks[start].kind == "("
+        return false
+    end
+    while i < toks.len
+        tk = toks[i]
         if tk.kind == "NL" or tk.kind == "EOF"
             return false
         end
-        if tk.kind == "ARROW"
-            return true
+        if tk.kind in ["(", "[", "{"]
+            depth += 1
+        else if tk.kind in [")", "]", "}"]
+            depth -= 1
+        else if depth == 0
+            if tk.kind == "ARROW"
+                return true
+            end
+            if (tk.kind == "OP" and tk.val in ["=", "+=", "-=", "*=", "/="]) or (tk.kind == "KW" and tk.val in ["return", "if", "while", "each", "when"])
+                return false
+            end
         end
         i += 1
     end
@@ -1751,7 +1983,7 @@ rule _parse_stmt(p Parser) StmtParse
                         if nt.kind == "EOF" or (nt.kind == "KW" and nt.val == "end")
                             break
                         end
-                        if _line_has_arrow(p)
+                        if arm_at(p.tokens, p.pos)
                             break
                         end
                         arm_st = _parse_stmt(p)

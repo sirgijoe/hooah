@@ -1,0 +1,7 @@
+rule go(k Text) rule(Int) Int
+    when k
+        "a" =>
+            x => x + 1
+        _ => x => x
+    end
+end

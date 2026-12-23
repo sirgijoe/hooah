@@ -79,6 +79,9 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "text:w"
         return "4"
     end
+    if key == "peritem:start"
+        return "0"
+    end
     if key == "core_notes:rule" or key == "lists:rule" or key == "peritem:rule"
         return "is_pos"
     end
@@ -394,6 +397,7 @@ rule _subst_generics(chunk Text, expr Text, ret Text) ExprRet
         r = r.replace("[T]", "[Int]").replace("{T}", "{Int}").replace("T?", "Int?")
         r = _replace_word(r, "T", "Int")
         r = _replace_word(r, "U", "Bool")
+        r = _replace_word(r, "A", "Int")
         r = _replace_word(r, "E", "Text")
     end
     ExprRet(e, r)
@@ -489,6 +493,9 @@ rule _build_call(chunk Text, raw_call Text) CallBuild
         each raw_arg from args_str.split(",")
             a = raw_arg.trim
             val = _chunk_arg(chunk, a)
+            if head.ends_with(".fold") and a == "rule"
+                val = "(acc, x) => acc + x"
+            end
             if val == ""
                 return CallBuild("", [Text](), f"unmapped arg `{a}` in ({chunk}, {raw_call})")
             end

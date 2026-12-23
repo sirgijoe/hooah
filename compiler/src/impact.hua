@@ -969,6 +969,42 @@ rule _body_type(toks [lexer.Token], s Int, j Int) Bool
     pv.kind == "OP" and pv.val == "<" and nx.kind == "OP" and nx.val == ">"
 end
 
+// Is the line that starts at token `i` an arm of a `when`? `x => x + 1` alone on a line is an inline rule: no case has a small first letter.
+rule _arm_line(toks [lexer.Token], i Int) Bool
+    if toks[i].kind == "IDENT" and i + 1 < toks.len and toks[i + 1].kind == "ARROW"
+        c = toks[i].val.chars.first.or("")
+        if c.is_letters and c == c.lower
+            return false
+        end
+    end
+    parser.arm_at(toks, i)
+end
+
+// Is the `=>` at token `i` the one of an arm: the first outside brackets on a line that starts an arm?
+rule _arm_arrow(toks [lexer.Token], i Int, arrow [Bool], n Int) Bool
+    ln = toks[i].line
+    if ln < 1 or ln > n or not arrow[ln]
+        return false
+    end
+    depth = 0
+    j = i - 1
+    while j >= 0 and toks[j].line == ln
+        if toks[j].kind == "ARROW" and depth == 0
+            return false
+        end
+        if toks[j].kind in [")", "]", "}"]
+            depth += 1
+        else if toks[j].kind in ["(", "[", "{"]
+            depth -= 1
+            if depth < 0
+                return false
+            end
+        end
+        j -= 1
+    end
+    true
+end
+
 // The declarations of the target in its own file.
 rule _def_sites(pm Project, tg Target, variants [Text]) [Site]
     pf = pm.files[tg.file]
@@ -1121,9 +1157,12 @@ rule _use_sites(pm Project, fi Int, tg Target, names [Text], variants [Text]) [S
         if t0.col > 0 and t0.line >= 1 and t0.line <= n
             if t0.kind == "TEST"
                 is_t[t0.line] = true
-            else if t0.kind == "ARROW"
-                arrow[t0.line] = true
             end
+        end
+    end
+    each ai from 0..toks.len
+        if _first(toks, ai) and toks[ai].line >= 1 and toks[ai].line <= n and _arm_line(toks, ai)
+            arrow[toks[ai].line] = true
         end
     end
     // declaration positions (field, variant, parameter, rule, type and constant names: never uses) and type positions
@@ -1280,6 +1319,50 @@ rule _use_sites(pm Project, fi Int, tg Target, names [Text], variants [Text]) [S
                     locs[k3] = cur3
                 end
                 j += 1
+            end
+        end
+    end
+    // L3: an inline rule's parameters are its own names, from its `=>` to the end of its value
+    each i from 1..toks.len
+        if toks[i].kind == "ARROW" and not (_arm_arrow(toks, i, arrow, n))
+            own = {Text}()
+            lo = i - 1
+            if toks[lo].kind == ")"
+                pd2 = 1
+                while lo > 0 and pd2 > 0
+                    lo -= 1
+                    if toks[lo].kind == ")"
+                        pd2 += 1
+                    else if toks[lo].kind == "("
+                        pd2 -= 1
+                    end
+                    if toks[lo].kind == "IDENT"
+                        if pd2 == 1 and toks[lo - 1].kind in ["(", ","]
+                            own.add(toks[lo].val)
+                            decl[lo] = true
+                        else
+                            typ[lo] = true
+                        end
+                    end
+                end
+            else
+                own.add(toks[lo].val)
+                decl[lo] = true
+            end
+            bd = 0
+            q = i + 1
+            while q < toks.len and bd >= 0
+                qt = toks[q]
+                if qt.kind in ["(", "[", "{"]
+                    bd += 1
+                else if qt.kind in [")", "]", "}"]
+                    bd -= 1
+                else if bd == 0 and qt.kind in [",", "NL", "EOF"]
+                    break
+                else if qt.kind == "IDENT" and qt.val in own and toks[q - 1].kind != "." and not (q + 1 < toks.len and toks[q + 1].kind == "(")
+                    decl[q] = true
+                end
+                q += 1
             end
         end
     end

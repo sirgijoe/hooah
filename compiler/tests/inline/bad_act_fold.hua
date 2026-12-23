@@ -1,0 +1,10 @@
+use io
+
+rule ok(out io.Out, n Int) Int
+    out.print("x")
+    n
+end
+
+rule go(out io.Out, xs [Int]) Int
+    xs.fold(0, (a, x) => a + ok(out, x))
+end

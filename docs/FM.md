@@ -10,8 +10,9 @@
 <!-- desc: defer close handles on every exit, leak warning -->
 <!-- desc: lists index, slice, add, pop, sort, copy -->
 <!-- desc: round Float rounding -->
-<!-- desc: peritem map, keep, any, all -->
+<!-- desc: peritem map, keep, any, all, fold -->
 <!-- desc: rulevalues rules as values, callbacks -->
+<!-- desc: inline x => e, captured copies, action(..) -->
 <!-- desc: sorting sort keys, desc, stable -->
 <!-- desc: maps maps {K: V}: get, remove, order -->
 <!-- desc: sets sets {T}: add, in, union, order -->
@@ -64,7 +65,7 @@
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
-  - No inline lambdas: `xs.map(f)` / `.keep` / `.any` / `.all` take a 1-arg rule (rules are values).
+  - Inline rules: `xs.keep(x => x > n)`, `.map`, `.any`, `.all`, `xs.fold(0, (a, x) => a + x)`.
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 <!-- chunk: core_notes -->
 - **Core Details & Edge Rules:**
@@ -79,7 +80,7 @@
   - `each i from 0..n` (the end is excluded: `0..3` gives 0, 1, 2; `xs[a..b]` also stops before `b`). `return x` leaves a rule early; `break` and `continue` work inside `while` and `each`; `not x` negates a Bool (also `and`, `or`).
   - `>>` examples are optional per rule; `hua check`/`build` type-check them (an error says "in a `>>` example") without running; `hua test`, `diagnose` and `patch` run them. Only `== expected` is valid in short `>> (args)` form (for a `fails` rule write `== Pass(v)` or `== Fail(e)`); to check `.is_fail` or fields, name the rule: `>> f(args).is_fail`. Running `hua test entry.hua` runs tests in the entry file and every `use`d module; `hua test <folder>` runs each listed file's examples once (`--recursive` adds subfolders).
   - Rounding ties go away from zero, not to even: `2.5.round(0)` is `3.0`, `(-2.5).round(0)` is `-3.0`.
-  - `xs.map(rule)`, `.keep`, `.any` and `.all` take the NAME of a one-parameter rule (`xs.map(double)`) or a variable, parameter or field that holds one, never an inline expression or lambda.
+  - `xs.map(rule)`, `.keep`, `.any`, `.all`, `.sorted` and `.fold` take an inline rule (`x => x * 2`), the NAME of a one-parameter rule (`double`) or a variable, parameter or field that holds one.
   - Lists `[T]`: `.len`, `.is_empty`, `.add(x)` (mutates in place), `.remove_at(i)` -> `T`, `.pop()` -> `T?` (`Absent` when empty: `xs.pop().or(d)`), `.get(i)` -> `T?`, `.first` / `.last` / `.min` / `.max` -> `T?`, `.sum`, `.unique`, `.reversed`, `.concat(other)`, `.count(x)`, `.index_of(x)` -> `Int?`, `xs[a..b]`, `x in xs`.
   - Option `T?`: wrap with `Hold(x)` or `Absent`. Unwrap with `.or(default)` or `.ok_or(err)` (turns `T?` into `T fails E`).
   - Comparison chains use only `<`/`<=` or only `>`/`>=`; `==`/`!=` between unrelated types is an error. Constants must be literals; `desc` is reserved; `+=` does not work on lists/maps (use `.add` / `.concat`).
@@ -165,8 +166,9 @@ end
 - `-2.5.floor` means `(-2.5).floor`.
 - `Text(Float)` and `out.print` show the shortest text that reads back exactly (`0.30000000000000004`)
 <!-- chunk: peritem -->
-<!-- brief: - Per-item: `xs.map(rule)`, `xs.keep(rule)`, `xs.any(rule)`, `xs.all(rule)` (1-arg pure non-fails rule: its name, `mod.rule` or a rule value). -->
-- Per-item rules: `xs.map(rule)` -> `[U]`, `xs.keep(rule)` -> `[T]`, `xs.any(rule)` -> `Bool` (stops at first `true`; `false` on empty), `xs.all(rule)` -> `Bool` (stops at first `false`; `true` on empty). The rule takes one parameter (the item), neither a capability nor a record that holds one, cannot be `fails`, and for `keep`/`any`/`all` returns `Bool`; write a rule of this file (`xs.map(double)`), of a module (`xs.map(helper.double)`) or a rule value (`xs.map(f)`, `xs.sorted(b.key)`), never an inline expression. Items run left to right.
+<!-- brief: - Per-item: `xs.map(x => x * 2)`, `xs.keep(rule)`, `xs.any(rule)`, `xs.all(rule)`, `xs.fold(start, (acc, x) => ..)` (pure non-fails rule: inline, its name, `mod.rule` or a rule value). -->
+- Per-item rules: `xs.map(rule)` -> `[U]`, `xs.keep(rule)` -> `[T]`, `xs.any(rule)` -> `Bool` (stops at first `true`; `false` on empty), `xs.all(rule)` -> `Bool` (stops at first `false`; `true` on empty). The rule takes one parameter (the item), neither a capability nor a record that holds one, cannot be `fails`, and for `keep`/`any`/`all` returns `Bool`; write an inline rule (`xs.map(x => x * 2)`), a rule of this file (`xs.map(double)`), of a module (`xs.map(helper.double)`) or a rule value (`xs.map(f)`, `xs.sorted(b.key)`). Items run left to right.
+- `xs.fold(start, rule)` -> `A`, the type of `start`: the rule takes the value so far and the item, and gives the next value (`xs.fold(0, (sum, x) => sum + x)`; `start` on an empty list). Start a Float sum with `0.0` and an empty list with its type (`[Int]()`). For a step that is more than one expression write an `each` loop.
 ```
 rule is_even(n Int) Bool
     n % 2 == 0
@@ -175,9 +177,20 @@ end
 rule all_even(xs [Int]) Bool
     xs.all(is_even)
 end
+
+rule over(xs [Int], lim Int) [Int]
+    xs.keep(x => x > lim)
+end
+
+rule longest(ws [Text]) Int
+    ws.fold(0, (best, w) => best.max(w.len))
+end
+
+>> over([1, 5, 9], 4) == [5, 9]
+>> longest(["a", "abc"]) == 3
 ```
 <!-- chunk: rulevalues -->
-<!-- brief: - Rules as values: `f = double`, `helper.double`; type `rule(Int, Text) Bool`, `rule(Text) Int fails Text`, `rule(Text)` (types only, no names); call `f(3)`, `b.on_press(3)`, `fs[0](3)`. `?` belongs to the result (`rule() Text?`); an optional rule is `(rule() Text)?`. No inline rules, no capture; no `==`, `<`, map key, set item, JSON or constant. -->
+<!-- brief: - Rules as values: `f = double`, `helper.double`; type `rule(Int, Text) Bool`, `rule(Text) Int fails Text`, `rule(Text)` (types only, no names); call `f(3)`, `b.on_press(3)`, `fs[0](3)`. `?` belongs to the result (`rule() Text?`); an optional rule is `(rule() Text)?`. No `==`, `<`, map key, set item, JSON or constant. -->
 - A rule's name without `(..)` is a value: `f = double`, `apply(helper.double, 3)`, `return next`. Its type is written like the rule, without names: `rule(Int) Bool`, `rule(Text) Int fails Text`, `rule(Text)` (returns `Nothing`), `rule() Text`. A rule type stands wherever a type does: parameter, result, record or choice field, list item, map value.
 ```
 data Button
@@ -215,12 +228,40 @@ end
 ```
 - `?` after the result belongs to the result: `rule() Text?` gives a `Text?`. An optional rule is `(rule() Text)?`; take it out first (`when f` / `Hold(g) => g()`, or `f.or(double)(3)`).
 - The types must match exactly: a rule that `fails Text` does not fit `rule(Int) Int`. `f(x)?` works when the type says `fails`.
-- A rule value carries nothing with it: no inline rule (`x => x * 2`) and no captured local, so pass what the rule needs as an argument. A capability it uses is a parameter, visible in its type (`rule(io.Out, Text)`). `main` and `native` rules cannot be values.
+- A named rule carries nothing with it; an inline rule carries copies of the locals it reads (topic `inline`). A capability a `rule(..)` uses is a parameter, visible in its type (`rule(io.Out, Text)`); a value that holds one is an `action(..)`. `main` and `native` rules cannot be values.
 - `==`, `<`, `in`, `.unique`, a map key, a set item, `json.emit`, `json.parse<T>` and a top-level constant refuse a rule value and a record that holds one. `Text(f)` shows the type.
 - A variable, parameter or `when` name that holds a rule value cannot have the name of a rule of the file (error naming both); other variables still can (`count = count(xs)`).
+<!-- chunk: inline -->
+<!-- brief: - Inline rules: `x => e`, `(a, b) => e`, `() => e`, one expression. Types come from the place it goes to; else write them: `f = (x Int) => x + n`. Outer locals are copied when it is made and cannot be changed inside. `action(Int)` is a rule value that may hold a capability: `Button("go", n => out.print(n))` with a field `on_press action(Int)`. -->
+- An inline rule is one expression: `x => x * 2`, `(a, b) => a + b`, `() => 0`. It goes where a rule value goes: a list method, an argument, a field, a list or map, a result. Its parameter types come from that place; where nothing says them, write them: `f = (x Int) => x * 2`. For more than one expression write a named rule and call it: `x => step(x, n)`.
+- It may read the locals and parameters around it. Each is copied when the inline rule is made, so a later change is not seen, and changing one inside is an error ("`total` was captured as a copy, so this change would be lost; return the new value"): build a value with `.fold` or an `each` loop.
+- `action(Int) Text` is the type of a rule value that may hold a capability. An inline rule that reads a capability, a record that holds one, or another action is an action. A plain rule fits an `action` place, an action never fits a `rule` place, and the list methods take no action: use `each`. A record with an `action` field is treated as a capability.
+- A bare `x => ..` at the start of a line inside a `when` reads as an arm: write `(x) => ..`. Parameters cannot reuse the name of a variable in scope.
+```
+data Src
+    next_line action() Text fails fs.Error
+end
+
+rule opened(files fs.Files, path Text) Src
+    Src(() => files.read(path))
+end
+
+rule adder(k Int) rule(Int) Int
+    x => x + k
+end
+
+rule sums(xs [Int], k Int) [Int]
+    f = (x Int) => x + k
+    xs.map(f)
+end
+
+>> adder(5)(1) == 6
+>> sums([1, 2], 10) == [11, 12]
+>> opened(fs.fake({"a": "hi"}), "a").next_line().or("") == "hi"
+```
 <!-- chunk: sorting -->
-<!-- brief: - Sorting: `xs.sorted`, `xs.sorted(desc)`, `xs.sorted(.field)`, `xs.sorted(.field, desc)`, `xs.sorted(key_rule)`, `xs.sorted(mod.key_rule)`. -->
-- Sorting: `xs.sorted`, `xs.sorted(desc)`, `xs.sorted(.field)`, `xs.sorted(.field, desc)`, `xs.sorted(key_rule)`, `xs.sorted(module.key_rule)` (the rule takes one parameter of the item type). The sort is stable: items with an equal key keep their order, also with `desc`. One key per sort; for two keys sort by the second key first: `xs.sorted(.b).sorted(.a)`.
+<!-- brief: - Sorting: `xs.sorted`, `xs.sorted(desc)`, `xs.sorted(.field)`, `xs.sorted(.field, desc)`, `xs.sorted(p => p.x + p.y)`, `xs.sorted(key_rule)`. -->
+- Sorting: `xs.sorted`, `xs.sorted(desc)`, `xs.sorted(.field)`, `xs.sorted(.field, desc)`, `xs.sorted(p => p.x + p.y)`, `xs.sorted(key_rule)`, `xs.sorted(module.key_rule)` (the rule takes one parameter of the item type). The sort is stable: items with an equal key keep their order, also with `desc`. One key per sort; for two keys sort by the second key first: `xs.sorted(.b).sorted(.a)`.
 <!-- chunk: maps -->
 <!-- brief: - Maps `{K: V}` (`Text`/`Int` keys): `{}`, `{K: V}()`, `m[k] = v`, `m.get(k)` -> `V?`, `k in m`, `m.remove(k)`, `m.keys`, `m.values`, `m.len`. -->
 - Maps `{K: V}` (`K` is `Text` or `Int`; a Float, Bool or list key, or a Float lookup in an `Int` map, is an error): `{}` or `{K: V}()`, `m[k] = v`, `m[k] += delta`, `m.get(k)` -> `V?`, `m.remove(k)` -> `V?`, `m.contains(k)` -> `Bool` (or `k in m`), `m.keys`, `m.values`, `m.len`. `m[k]` on a missing key faults R804 (use `m.get(k)`); `m[k] += delta` on a missing key starts from 0. A map literal with mixed value types is only valid written directly inside `json.emit(...)`; binding it to a variable first is an error (use a `data` record); Int and Float values alone are not mixed, they make one `{K: Float}` map. Order: a map keeps insertion order (the order keys were first added, stable): `each`, `m.keys`, `m.values`, `Text(m)` and `json.emit` all follow it; writing an existing key keeps its place, `m.remove(k)` leaves the others where they were, and a key added again after a remove goes to the end. `m.remove(k)` and `s.remove(x)` are O(1) on average (no pass over the map), `k in m` and `m[k]` too.

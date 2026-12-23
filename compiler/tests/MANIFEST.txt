@@ -441,7 +441,7 @@ pass compiler/tests/or_err_option_result.hua
 reject compiler/tests/miscompile-tests/regex_dropped_bare.hua
 reject	compiler/tests/miscompile-tests/regex_tail_suggest.hua	add `fails regex.Error` to `rule sample`
 reject	compiler/tests/miscompile-tests/default_param_suggest.hua	default parameter values are not supported
-reject	compiler/tests/miscompile-tests/lambda_each_suggest.hua	each
+pass	compiler/tests/miscompile-tests/lambda_each_suggest.hua	1 examples: 1 passed, 0 failed
 reject	compiler/tests/miscompile-tests/unknown_type_call_suggest.hua	did you mean `Text`
 reject	compiler/tests/miscompile-tests/b2_div_int.hua	use `div` for integer division
 reject	compiler/tests/miscompile-tests/b2_syntax_single.hua	write `and`
@@ -1506,7 +1506,7 @@ reject	compiler/tests/py_hints/prop_call_len.hua	`.len` is a property, drop the 
 reject	compiler/tests/py_hints/prop_call_is_empty.hua	`.is_empty` is a property, drop the `()` (`xs.is_empty`)
 reject	compiler/tests/py_hints/line_ends_op.hua	the line ends after `+`; the expression needs a right side
 reject	compiler/tests/py_hints/line_ends_and.hua	the line ends after `and`; the expression needs a right side
-reject	compiler/tests/py_hints/lambda_arg.hua	no inline lambdas: write a named rule and pass it, `xs.map(name)`
+reject	compiler/tests/py_hints/lambda_arg.hua	Hooah writes an inline rule with `=>`: `x => x + 1`, not `lambda x: ..`
 reject	compiler/tests/py_hints/did_you_mean.hua	unknown name `totl`; did you mean `total`?
 support	compiler/tests/py_hints/pyh_config.hua
 reject	compiler/tests/py_hints/did_you_mean_mod.hua	unknown name `FEE_REGIONS`; did you mean `pyh_config.FEE_REGIONS`?
@@ -2029,3 +2029,81 @@ reject	compiler/tests/rulevalues/bad_op_right_item.hua	`*=` needs a value, and `
 reject	compiler/tests/rulevalues/bad_op_field.hua	field `f` holds a rule value (`rule() Int`), so `+=` cannot change it
 reject	compiler/tests/rulevalues/bad_op_item.hua	this item is a rule value (`rule() Int`), so `+=` cannot change it
 reject	compiler/tests/rulevalues/bad_when_head.hua	`when` looks at a value, and `total` is a rule (`rule() Int`); call it: `when total(..)`
+# L3: inline rules, capture by copy, action(..) and .fold (compiler/tests/inline/run.sh has the sanitizer runs and the tools)
+pass	compiler/tests/inline/values.hua	55 examples: 55 passed, 0 failed
+pass	compiler/tests/inline/arms.hua	11 examples: 11 passed, 0 failed
+pass	compiler/tests/inline/actions.hua	8 examples: 8 passed, 0 failed
+pass	compiler/tests/inline/more.hua	26 examples: 26 passed, 0 failed
+pass	compiler/tests/inline/tools/app.hua	5 examples: 5 passed, 0 failed
+probe	compiler/tests/inline/warn_alone.hua	this inline rule on its own line does nothing: writing it does not call it; pass it or assign it (`f = ...`)
+support	compiler/tests/inline/kit.hua
+support	compiler/tests/inline/tools/lib.hua
+reject	compiler/tests/inline/bad_near_lambda.hua	line 2: Hooah writes an inline rule with `=>`: `x => x + 1`, not `lambda x: ..`
+reject	compiler/tests/inline/bad_near_bars.hua	line 2:12: Hooah writes an inline rule with `=>`: `x => x + 1`, not `|x| ..`
+reject	compiler/tests/inline/bad_near_bars_two.hua	line 2:16: Hooah writes an inline rule with `=>`: `x => x + 1`, not `|x| ..`
+reject	compiler/tests/inline/bad_near_fn.hua	line 2: Hooah writes an inline rule with `=>`: `x => x + 1`, not `fn(x) ..`
+reject	compiler/tests/inline/bad_near_function.hua	line 2: Hooah writes an inline rule with `=>`: `x => x + 1`, not `function(x) ..`
+reject	compiler/tests/inline/bad_near_thin.hua	line 2: Hooah writes an inline rule with `=>`: `x => x + 1`, not `x -> ..`
+reject	compiler/tests/inline/bad_near_backslash.hua	line 2:12: Hooah writes an inline rule with `=>`: `x => x + 1`, not `\x -> ..`
+reject	compiler/tests/inline/bad_near_typed.hua	line 2: a parameter with its type is written in brackets: `(x Int) => ..`
+reject	compiler/tests/inline/bad_cap_assign.hua	line 3: `total` was captured as a copy, so this change would be lost; return the new value
+reject	compiler/tests/inline/bad_cap_plus.hua	line 3: `total` was captured as a copy, so this change would be lost; return the new value
+reject	compiler/tests/inline/bad_cap_add.hua	line 7: `found` was captured as a copy, so this change would be lost; return the new value
+reject	compiler/tests/inline/bad_cap_pop.hua	line 3: `xs` was captured as a copy, so this change would be lost; return the new value
+reject	compiler/tests/inline/bad_cap_remove_at.hua	line 3: `xs` was captured as a copy, so this change would be lost; return the new value
+reject	compiler/tests/inline/bad_cap_remove.hua	line 3: `m` was captured as a copy, so this change would be lost; return the new value
+reject	compiler/tests/inline/bad_cap_index.hua	line 3: `m` was captured as a copy, so this change would be lost; return the new value
+reject	compiler/tests/inline/bad_cap_field.hua	line 7: `p` was captured as a copy, so this change would be lost; return the new value
+reject	compiler/tests/inline/bad_cap_inner.hua	line 7: `p` was captured as a copy, so this change would be lost; return the new value
+reject	compiler/tests/inline/bad_own_assign.hua	line 2: an inline rule is one value, so it cannot assign; write the new value: `x => x + 1`
+reject	compiler/tests/inline/bad_no_type.hua	line 2: the type of `x` is not known here; write it: `(x Int) => ..`
+reject	compiler/tests/inline/bad_count.hua	line 2: this inline rule takes 2, but a rule that takes the item is needed here, which takes 1 parameter
+reject	compiler/tests/inline/bad_count_fold.hua	line 2: this inline rule takes 1, but a rule that takes the value so far and the item is needed here, which takes 2 parameters
+reject	compiler/tests/inline/bad_count_param.hua	line 6: this inline rule takes 0, but a `rule(Int) Int` is needed here, which takes 1 parameter
+reject	compiler/tests/inline/bad_result.hua	line 6: this inline rule gives Text, expected Int
+reject	compiler/tests/inline/bad_keep_type.hua	line 2: this inline rule gives Int, expected Bool
+reject	compiler/tests/inline/bad_param_type.hua	line 6: argument `f` of `ap` expects rule(Int) Int, found rule(Text) Int
+reject	compiler/tests/inline/bad_type_name.hua	line 2: unknown type `Intt` here; did you mean `Int`?
+reject	compiler/tests/inline/bad_fold_type.hua	line 2: this inline rule gives Text, expected Int
+reject	compiler/tests/inline/bad_fold_float.hua	line 2: this inline rule gives Float, expected Int; the result has the type of the start value, so start with a Float (`0.0`)
+reject	compiler/tests/inline/bad_fold_open.hua	line 2: cannot tell what the start value of `.fold(..)` holds; write it with its type, for example `[Int]()` or `{Text: Int}()`
+reject	compiler/tests/inline/bad_fold_args.hua	line 2: `.fold(..)` takes the start value and a rule, found 1 arguments; write `xs.fold(0, (total, x) => total + x)`
+reject	compiler/tests/inline/bad_fold_named.hua	line 6: `.fold(.., add)` passes each Int to `add`, whose second parameter is Text
+reject	compiler/tests/inline/bad_fold_one.hua	line 6: `.fold(.., inc)` needs a rule that takes 2 parameters (the value so far, the item), but `inc` takes 1
+reject	compiler/tests/inline/bad_fold_text.hua	line 2: `Text` has no method `.fold(..)`
+reject	compiler/tests/inline/bad_fold_set.hua	line 2: a set has no `.fold(..)`; write `s.to_list.fold(start, rule)`
+reject	compiler/tests/inline/bad_fold_fails.hua	line 6: `.fold(.., add)` needs a rule that cannot fail, but `add` is `fails Text`; handle the failure inside the rule with `when`
+reject	compiler/tests/inline/bad_nothing.hua	line 10: this inline rule gives Nothing, expected Int
+reject	compiler/tests/inline/bad_want_nothing.hua	line 6: this inline rule gives Int, but a `rule(Int)` gives nothing back; use a call that does its work and returns nothing, or change the type of the place it goes to
+reject	compiler/tests/inline/bad_can_fail.hua	line 6: `.map(x => ..)` needs a rule that cannot fail, but `x => ..` is `fails Text`; handle the failure inside the rule with `when`
+reject	compiler/tests/inline/bad_try.hua	line 6: `?` in an inline rule hands the failure to whoever calls the inline rule, and this one cannot fail; handle the value inside it (`.or(default)`), or write a named rule that `fails`
+reject	compiler/tests/inline/bad_open_result.hua	line 2: cannot tell what this inline rule gives; write an empty value with its type (`[Int]()`), or write a named rule
+reject	compiler/tests/inline/bad_bare.hua	line 6: this inline rule can fail, so its value must be `Pass(...)` or `Fail(...)`, not a bare Int; write `Pass(value)`
+reject	compiler/tests/inline/bad_shadow.hua	line 2: the parameter `x` of this inline rule has the same name as a variable already in scope; use another name
+reject	compiler/tests/inline/bad_twice.hua	line 2: this inline rule has two parameters named `a`
+reject	compiler/tests/inline/bad_clash.hua	line 6: `double` holds a rule value, but line 1 declares a rule `double`, so `double(..)` could mean either; rename one of them
+reject	compiler/tests/inline/bad_unknown.hua	line 2: unknown name `y`
+reject	compiler/tests/inline/bad_const.hua	line 1: constant `F` cannot hold a rule value; a constant holds numbers, text, lists and maps of them, so call the rule by its name, or build this value inside a rule
+reject	compiler/tests/inline/bad_arm.hua	line 4: this `when` is over type Text, so its arms must be Text literals (or `_`), not `x`; if this line is an inline rule and not an arm, write `(x) => ..`
+reject	compiler/tests/inline/bad_eq.hua	line 3: `==` cannot compare a rule value (`rule(Int) Int`); compare what the rule returns, or keep a name next to it and compare that
+reject	compiler/tests/inline/bad_json.hua	line 5: `json.emit` cannot encode `[rule(Int) Int]`, which holds a rule value; use a record with only the plain fields
+reject	compiler/tests/inline/bad_chain.hua	line 2: more than 20 inline rules inside each other; write named rules
+reject	compiler/tests/inline/bad_act_map.hua	line 4: this inline rule captures `out`, a capability (`io.Out`), so it is an action, and a rule is needed here; a list rule has no authority: write the loop with `each` instead
+reject	compiler/tests/inline/bad_act_keep.hua	line 9: this inline rule captures `out`, a capability (`io.Out`), so it is an action, and a rule is needed here; a list rule has no authority: write the loop with `each` instead
+reject	compiler/tests/inline/bad_act_fold.hua	line 9: this inline rule captures `out`, a capability (`io.Out`), so it is an action, and a rule is needed here; a list rule has no authority: write the loop with `each` instead
+reject	compiler/tests/inline/bad_act_sorted.hua	line 9: this inline rule captures `out`, a capability (`io.Out`), so it is an action, and a rule is needed here; a list rule has no authority: write the loop with `each` instead
+reject	compiler/tests/inline/bad_act_value.hua	line 2: `.map(f)` takes a rule, but `f` is an action, which may hold a capability; a list rule has no authority: write the loop with `each` instead
+reject	compiler/tests/inline/bad_act_value_sorted.hua	line 2: `.sorted(f)` takes a rule, but `f` is an action, which may hold a capability; a list rule has no authority: sort by a plain field (`.sorted(.field)`), or work the keys out in an `each` loop first
+reject	compiler/tests/inline/bad_act_value_fold.hua	line 2: `.fold(.., f)` takes a rule, but `f` is an action, which may hold a capability; a list rule has no authority: write the loop with `each` instead
+reject	compiler/tests/inline/bad_act_to_rule.hua	line 8: this inline rule captures `out`, a capability (`io.Out`), so it is an action, and a rule is needed here; declare the place it goes to as an `action(..)`
+reject	compiler/tests/inline/bad_act_param.hua	line 6: argument `f` of `ap` expects rule(Int), found action(Int)
+reject	compiler/tests/inline/bad_act_ret.hua	line 4: this inline rule captures `out`, a capability (`io.Out`), so it is an action, and a rule is needed here; declare the place it goes to as an `action(..)`
+reject	compiler/tests/inline/bad_act_nest.hua	line 2: this inline rule captures `f`, an action (`action(Int) Int`), so it is an action, and a rule is needed here; declare the place it goes to as an `action(..)`
+reject	compiler/tests/inline/bad_act_eq.hua	line 6: `==` cannot compare `B`, which holds an action; a rule value has no value of its own, so compare a plain field instead
+reject	compiler/tests/inline/bad_act_json.hua	line 8: `json.emit` cannot encode `B`, which holds an action; use a record with only the plain fields
+reject	compiler/tests/inline/bad_act_rec_map.hua	line 11: `.map(size)` needs a rule that takes the item, but `size` takes `B`, which holds an action; a list rule has no authority: write the loop with `each` instead
+reject	compiler/tests/inline/bad_act_order.hua	line 4: the order is not defined here: this expression has a call that changes `f` (or does I/O) next to another part that also uses `f` or has its own side effect; bind the call to a variable first (`v = ...` on its own line), then use `v`
+reject	compiler/tests/inline/bad_act_order_map.hua	line 2: the order is not defined here: this expression has a call that changes `f` (or does I/O) next to another part that also uses `f` or has its own side effect; bind the call to a variable first (`v = ...` on its own line), then use `v`
+reject	compiler/tests/inline/bad_act_value_name.hua	line 2: unknown call `action`; `action(..)` is a type, not a value: an action value is an inline rule that uses a capability, or any rule
+reject	compiler/tests/inline/bad_act_type_value.hua	line 2: unknown name `Int`
+reject	compiler/tests/inline/bad_cap_sys.hua	line 2: an inline rule cannot use `sys` itself; bind the capability first (`out = sys.out`) and use that

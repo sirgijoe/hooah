@@ -1,0 +1,131 @@
+// L3: `action(..)`, a rule value that may hold a capability. It is a capability-kind value.
+use fs
+use io
+
+data Button
+    label Text
+    on_press action(Int)
+end
+
+data Src
+    next_line action() Text fails fs.Error
+    name Text
+end
+
+rule log(out io.Out, s Text)
+    out.print(s)
+end
+
+rule teller(out io.Out, who Text) action(Int)
+    n => log(out, f"{who} {n}")
+end
+
+rule press(b Button, n Int)
+    b.on_press(n)
+end
+
+rule opened(files fs.Files, p Text) Src
+    Src(() => files.read(p), p)
+end
+
+rule first(s Src) Text
+    s.next_line().or("none")
+end
+
+// a plain rule fits an action
+rule call(f action(Int) Int, n Int) Int
+    f(n)
+end
+
+rule double(n Int) Int
+    n * 2
+end
+>> call(double, 4) == 8
+>> call(n => n + 1, 4) == 5
+
+rule wrap(f action(Int) Int) action(Int) Int
+    n => f(n) + 1
+end
+>> wrap(double)(4) == 9
+
+rule pressed() [Text]
+    out = io.fake_out()
+    b = Button("a", teller(out, "x"))
+    press(b, 3)
+    b.on_press(4)
+    press(Button("b", n => log(out, f"plain {n}")), 5)
+    fs2 = [teller(out, "l"), teller(out, "m")]
+    each f from fs2
+        f(6)
+    end
+    m = {"k": teller(out, "map")}
+    m["k"](7)
+    out.printed
+end
+>> pressed() == ["x 3", "x 4", "plain 5", "l 6", "m 6", "map 7"]
+
+rule reads(files fs.Files) Text
+    first(opened(files, "a.txt")) + first(opened(files, "b.txt"))
+end
+>> reads(fs.fake({"a.txt": "A"})) == "Anone"
+
+rule spare(out io.Out, on Bool) (action())?
+    if on
+        return Hold(() => log(out, "on"))
+    end
+    Absent
+end
+
+rule spares() [Text]
+    out = io.fake_out()
+    each on from [true, false]
+        when spare(out, on)
+            Hold(f) => f()
+            Absent => out.print("off")
+        end
+    end
+    out.printed
+end
+>> spares() == ["on", "off"]
+
+rule deferred() [Text]
+    out = io.fake_out()
+    _later(teller(out, "d"))
+    out.printed
+end
+>> deferred() == ["d 1", "d 2"]
+
+rule _later(f action(Int))
+    defer f(2)
+    f(1)
+end
+
+// calls run left to right
+rule noted(out io.Out, k Int) action(Int) Int
+    n => _note(out, n + k)
+end
+
+rule _note(out io.Out, n Int) Int
+    out.print(n)
+    n
+end
+
+rule ordered() [Text]
+    out = io.fake_out()
+    f = noted(out, 0)
+    g = noted(out, 10)
+    v = f(1) * 100 + g(2) + f(3)
+    xs = [f(4), g(5)]
+    t = f"{f(6)}{g(7)}"
+    w = call(f, 8) - g(9)
+    out.print(f"{v} {xs} {t} {w}")
+    out.printed
+end
+>> ordered() == ["1", "12", "3", "4", "15", "6", "17", "8", "19", "115 [4, 15] 617 -11"]
+
+rule main(sys System)
+    out = sys.out
+    press(Button("go", n => out.print(f"pressed {n}")), 1)
+    say = (s Text) => out.print(s)
+    say(f"{Button("go", _ => say("no"))}")
+end

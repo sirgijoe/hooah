@@ -1,0 +1,10 @@
+use io
+
+rule ok(out io.Out, n Int) Bool
+    out.print("x")
+    n > 1
+end
+
+rule go(out io.Out, xs [Int]) [Int]
+    xs.keep(x => ok(out, x))
+end

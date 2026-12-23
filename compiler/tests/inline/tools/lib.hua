@@ -1,0 +1,4 @@
+// support for app.hua
+rule twice(n Int) Int
+    n * 2
+end

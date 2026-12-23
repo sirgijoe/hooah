@@ -1,0 +1,63 @@
+// Ruling 1: a `when` arm starts only where a pattern is followed by `=>`; an inline rule may stand on every line of an arm's body
+choice Shape
+    Circle(r Int)
+    Rect(w Int, h Int)
+    Empty
+end
+
+rule use_it(f rule(Int) Int, n Int) Int
+    f(n)
+end
+
+rule area(s Shape, xs [Int]) Int
+    when s
+        Circle(r) =>
+            a = xs.map(x => x * r)
+            f = (x Int) => x + r
+            b = use_it(x => x + 1, r)
+            a.add(use_it(x => x, 1))
+            each y from xs.keep(x => x > 0)
+                a.add(use_it(q => q + y, r))
+            end
+            if xs.any(x => x == 1)
+                a.add(f(b))
+            end
+            a.fold(0, (t, x) => t + x)
+        Rect(w, h) => use_it(n => n * h, w)
+        Empty => xs.fold(0, (t, x) => t + x)
+    end
+end
+>> area(Circle(2), [1, 2]) == 2 + 4 + 1 + 3 + 4 + 5
+>> area(Rect(3, 4), []) == 12
+>> area(Empty, [1, 2]) == 3
+
+rule maker(kind Text, k Int) rule(Int) Int
+    when kind
+        "add" =>
+            (x) => x + k
+        "swap" =>
+            (x) => k - x
+        "none" => _ => 0
+        _ =>
+            return (x Int) => x
+    end
+end
+>> maker("add", 2)(5) == 7
+>> maker("swap", 2)(5) == -3
+>> maker("none", 2)(5) == 0
+>> maker("", 2)(5) == 5
+
+rule early(n Int, k Int) Int
+    when n
+        0 => return use_it(x => x + k, 1)
+        1, 2 => k = use_it(x => x * k, 3)
+        3..5 =>
+            k += [1].map(x => x + k).sum
+        _ => k = 0
+    end
+    k
+end
+>> early(0, 5) == 6
+>> early(1, 5) == 15
+>> early(4, 5) == 11
+>> early(9, 5) == 0

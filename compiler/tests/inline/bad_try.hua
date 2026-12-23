@@ -1,0 +1,7 @@
+rule half(n Int) Int fails Text
+    Pass(n)
+end
+
+rule go(xs [Int]) [Int] fails Text
+    Pass(xs.map(x => half(x)?))
+end

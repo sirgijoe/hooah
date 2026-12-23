@@ -1,0 +1,3 @@
+rule go(s {Int}) Int
+    s.fold(0, (a, c) => a + c)
+end

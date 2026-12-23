@@ -1,0 +1,4 @@
+rule go()
+    f = action(Int)
+    _ = f
+end

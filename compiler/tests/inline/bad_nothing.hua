@@ -1,0 +1,11 @@
+rule ap(f rule(Int) Int) Int
+    f(1)
+end
+
+rule nop(n Int)
+    _ = n
+end
+
+rule go() Int
+    ap(x => nop(x))
+end

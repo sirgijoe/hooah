@@ -1,0 +1,7 @@
+rule ap(f rule(Int) Int fails Text) Int
+    f(1).or(0)
+end
+
+rule go() Int
+    ap(x => x + 1)
+end

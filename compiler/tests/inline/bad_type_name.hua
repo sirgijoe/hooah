@@ -1,0 +1,4 @@
+rule go() Int
+    f = (x Intt) => 1
+    f(1)
+end

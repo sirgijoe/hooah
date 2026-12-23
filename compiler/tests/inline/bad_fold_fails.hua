@@ -1,0 +1,7 @@
+rule add(a Int, b Int) Int fails Text
+    Pass(a + b)
+end
+
+rule go(xs [Int]) Int
+    xs.fold(0, add)
+end

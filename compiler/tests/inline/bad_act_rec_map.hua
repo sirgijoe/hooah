@@ -1,0 +1,12 @@
+data B
+    n Int
+    f action()
+end
+
+rule size(b B) Int
+    b.n
+end
+
+rule go(bs [B]) [Int]
+    bs.map(size)
+end

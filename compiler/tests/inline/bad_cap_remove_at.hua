@@ -1,0 +1,5 @@
+rule go() Int
+    xs = [1]
+    f = () => xs.remove_at(0)
+    f()
+end

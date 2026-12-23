@@ -1,0 +1,3 @@
+rule go(xs [Int]) [Int]
+    xs.keep(x => x + 1)
+end

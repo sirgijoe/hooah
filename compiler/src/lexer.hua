@@ -278,6 +278,43 @@ rule _f2_shape(t Text) Text
     "expr"
 end
 
+// L3: the index after the parameters of an inline rule written as another language does (`|a, b|` or `\a ->` at `idx`), or 0 when this is not one.
+>> _foreign_params("f(|a, b| a)".chars, 2, [Token("(", "(", 1, 2)]) == 8 and _foreign_params("a | b".chars, 2, [Token("IDENT", "a", 1, 1)]) == 0
+>> _foreign_params("f(\\x -> x)".chars, 2, [Token("(", "(", 1, 2)]) == 7 and _foreign_params("f(\\n)".chars, 2, [Token("(", "(", 1, 2)]) == 0
+rule _foreign_params(chars [Text], idx Int, tokens [Token]) Int
+    if tokens.len == 0
+        return 0
+    end
+    prev = tokens[tokens.len - 1]
+    if not (prev.kind in ["(", ",", "[", ":", "ARROW"] or (prev.kind == "OP" and prev.val == "=") or (prev.kind == "KW" and prev.val == "return"))
+        return 0
+    end
+    i = idx + 1
+    named = false
+    while i < chars.len
+        c = chars[i]
+        if c == "|" and chars[idx] == "|"
+            if named
+                return i + 1
+            end
+            return 0
+        end
+        if c == "-" and chars[idx] == "\\" and i + 1 < chars.len and chars[i + 1] == ">"
+            if named
+                return i + 2
+            end
+            return 0
+        end
+        if c.is_letters or c == "_"
+            named = true
+        else if not (c in [" ", ","] or (named and c.is_digits))
+            return 0
+        end
+        i += 1
+    end
+    0
+end
+
 >> lex("rule add(a Int) Int\n    a + 1\nend").errors.len == 0
 >> lex("rule f()\n    g(1,\nend\n").tokens.map(_tok_kind).count("NL") == 3
 >> lex("rule f()\n    g(1,\n      endX,\n      2)\nend\n").tokens.map(_tok_kind).count("NL") == 3
@@ -653,6 +690,27 @@ rule lex(src Text) LexResult
                 idx += 1
                 col += 1
             end
+        else if (c == "|" or c == "\\") and _foreign_params(chars, idx, tokens) > 0
+            // `|x| x + 1`, `\x -> x + 1`: an inline rule as other languages write it. One message; the tokens go on as `(x) => x + 1`
+            fp_end = _foreign_params(chars, idx, tokens)
+            fp_shape = "|x| .."
+            if c == "\\"
+                fp_shape = "\\x -> .."
+            end
+            errors.add(f"line {line}:{col}: Hooah writes an inline rule with `=>`: `x => x + 1`, not `{fp_shape}`")
+            tokens.add(Token("(", "(", line, col))
+            fp_n = 0
+            each fw from chars[idx + 1..fp_end].join("").words("|->, \\")
+                if fp_n > 0
+                    tokens.add(Token(",", ",", line, col))
+                end
+                tokens.add(Token("IDENT", fw, line, col))
+                fp_n += 1
+            end
+            tokens.add(Token(")", ")", line, col))
+            tokens.add(Token("ARROW", "=>", line, col))
+            col += fp_end - idx - 1
+            idx = fp_end - 1
         else if c == "|"
             errors.add(f"line {line}:{col}: `|` is not an operator in Hooah; write `or`")
             if idx + 1 < n and chars[idx + 1] == "|"

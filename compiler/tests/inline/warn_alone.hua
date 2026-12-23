@@ -1,0 +1,6 @@
+// an inline rule on its own line is made and dropped: a warning
+rule go(n Int) Int
+    (x Int) => x + n
+    n
+end
+>> go(1) == 1

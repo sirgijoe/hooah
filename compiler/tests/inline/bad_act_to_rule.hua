@@ -1,0 +1,9 @@
+use io
+
+rule ap(f rule(Int))
+    f(1)
+end
+
+rule go(out io.Out)
+    ap(x => out.print(f"{x}"))
+end

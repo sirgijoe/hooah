@@ -1,0 +1,5 @@
+rule go() Int
+    m = {"a": 1}
+    f = () => m["a"] = 2
+    m["a"]
+end

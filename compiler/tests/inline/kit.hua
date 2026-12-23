@@ -1,0 +1,50 @@
+// support for values.hua: a module whose rules and records take rule values
+data Knob
+    name Text
+    turn rule(Int) Int
+end
+
+choice Move
+    By(f rule(Int) Int)
+    Stay
+end
+
+rule apply(f rule(Int) Int, n Int) Int
+    f(n)
+end
+
+rule adder(k Int) rule(Int) Int
+    n => n + k
+end
+
+rule run(m Move, n Int) Int
+    when m
+        By(f) => f(n)
+        Stay => n
+    end
+end
+
+data Pt
+    x Int
+    y Int
+end
+
+rule pts(ps [Pt], score rule(Pt) Int) [Int]
+    ps.map(score)
+end
+
+rule parse(s Text) Int fails Text
+    when Int(s)
+        Hold(n) => Pass(n)
+        Absent => Fail("no")
+    end
+end
+
+rule maybe(s Text) Int?
+    Int(s)
+end
+
+rule bump(m {Text: Int}, w Text) {Text: Int}
+    m[w] = m.get(w).or(0) + 1
+    m
+end

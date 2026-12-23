@@ -1,0 +1,7 @@
+rule ap(f rule(Int))
+    f(1)
+end
+
+rule go(f action(Int))
+    ap(f)
+end

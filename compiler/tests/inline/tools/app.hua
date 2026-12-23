@@ -1,0 +1,59 @@
+// L3: a program for the tools (rename, impact, outline, slice, fmt); run.sh and run.ps1 work on a copy.
+use io
+use lib
+
+data Item
+    price Int
+    count Int
+end
+
+data Button
+    label Text
+    on_press action(Item)
+end
+
+choice Pick
+    By(f rule(Item) Bool)
+    All
+end
+
+rule cost(it Item) Int
+    it.price * it.count
+end
+
+rule total(items [Item]) Int
+    items.fold(0, (total, it) => total + cost(it))
+end
+>> total([Item(2, 3), Item(1, 1)]) == 7
+
+rule rate(n Int) Int
+    n + 1
+end
+
+rule picked(items [Item], p Pick, lim Int) [Int]
+    when p
+        By(f) => items.keep(f).map(it => cost(it))
+        All =>
+            big = items.keep((it Item) => cost(it) > lim and rate(it.count) > 0)
+            xs = big.map(rate => lib.twice(rate.price)).map(x => rate(x) + rate(lim))
+            xs.sorted(x => 0 - x)
+    end
+end
+>> picked([Item(2, 3), Item(1, 1)], By(it => it.count == 1), 0) == [1]
+>> picked([Item(2, 3), Item(1, 1)], All, 0) == [6, 4]
+
+rule adder(k Int) rule(Int) Int
+    x => rate(x) + k
+end
+>> adder(1)(1) == 3
+
+rule button(out io.Out) Button
+    Button("a", it => out.print(f"{cost(it)} {[1].map(n => rate(n))}"))
+end
+
+rule pressed() [Text]
+    out = io.fake_out()
+    button(out).on_press(Item(2, 2))
+    out.printed
+end
+>> pressed() == ["4 [2]"]

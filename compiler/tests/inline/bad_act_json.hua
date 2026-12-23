@@ -1,0 +1,9 @@
+use json
+
+data B
+    f action()
+end
+
+rule go(a B) Text
+    json.emit(a)
+end

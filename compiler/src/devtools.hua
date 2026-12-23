@@ -57,15 +57,13 @@ rule _logical_lines(toks [lexer.Token]) [LogicalLine]
             if cur.len > 0
                 f = cur[0]
                 l = cur[cur.len - 1]
-                has_arrow = false
+                // an inline rule has a `=>` too; only the one after a pattern starts an arm
+                has_arrow = parser.arm_at(cur, 0)
                 arrow_when = false
                 each ti from 0..cur.len
-                    if cur[ti].kind == "ARROW"
-                        has_arrow = true
-                        // `Fail(e) => when e`: the arm body is a `when` that opens on the same line
-                        if ti + 1 < cur.len and cur[ti + 1].kind == "KW" and cur[ti + 1].val == "when"
-                            arrow_when = true
-                        end
+                    // `Fail(e) => when e`: the arm body is a `when` that opens on the same line
+                    if has_arrow and cur[ti].kind == "ARROW" and ti + 1 < cur.len and cur[ti + 1].kind == "KW" and cur[ti + 1].val == "when"
+                        arrow_when = true
                     end
                 end
                 res.add(LogicalLine(f.line, l.line, f.kind, f.val, l.kind == "ARROW", has_arrow, arrow_when))
@@ -560,6 +558,7 @@ rule _collect_expr_idents(prog ast.ProgramAst, id Int, out [Text]) [Text]
         ast.ERange(lo, hi) =>
             out = _collect_expr_idents(prog, lo, out)
             out = _collect_expr_idents(prog, hi, out)
+        ast.EInline(_, body, _) => out = _collect_expr_idents(prog, body, out)
         _ => _ = 0
     end
     out
@@ -1637,7 +1636,7 @@ rule _fm_modules() [Text]
 end
 
 rule _fm_methods() [Text]
-    ["add", "pop", "remove_at", "get", "first", "last", "min", "max", "sum", "unique", "reversed", "concat", "count", "index_of", "map", "keep", "any", "all", "sorted", "keys", "values", "remove", "union", "intersect", "minus", "to_list", "to_set", "join", "len", "is_empty", "split", "trim", "lower", "upper", "words", "lines", "chars", "replace", "after", "starts_with", "ends_with", "contains", "pad_start", "is_digits", "is_letters", "as_text", "read_bytes", "write_bytes"]
+    ["add", "pop", "remove_at", "get", "first", "last", "min", "max", "sum", "unique", "reversed", "concat", "count", "index_of", "map", "keep", "any", "all", "fold", "sorted", "keys", "values", "remove", "union", "intersect", "minus", "to_list", "to_set", "join", "len", "is_empty", "split", "trim", "lower", "upper", "words", "lines", "chars", "replace", "after", "starts_with", "ends_with", "contains", "pad_start", "is_digits", "is_letters", "as_text", "read_bytes", "write_bytes"]
 end
 
 rule fm_needs(src Text) FmNeeds
@@ -1869,7 +1868,7 @@ end
 // Method name -> the chunk that explains it.
 rule _fm_method_chunks() {Text: Text}
     {
-        "map": "peritem", "keep": "peritem", "any": "peritem", "all": "peritem",
+        "map": "peritem", "keep": "peritem", "any": "peritem", "all": "peritem", "fold": "peritem",
         "sorted": "sorting",
         "keys": "maps", "values": "maps", "remove": "maps",
         "union": "sets", "intersect": "sets", "minus": "sets", "to_list": "sets", "to_set": "sets",
@@ -2009,6 +2008,7 @@ rule fm_pick(src Text) FmPick
     syss = _fm_sys_chunks()
     need = [Text]()
     plugins = [Text]()
+    line_at = 0
     each i from 0..all.len
         t = all[i]
         prev = lexer.Token("NL", "", 0, 0)
@@ -2018,6 +2018,9 @@ rule fm_pick(src Text) FmPick
         nxt = lexer.Token("EOF", "", 0, 0)
         if i + 1 < all.len
             nxt = all[i + 1]
+        end
+        if prev.kind == "NL"
+            line_at = i
         end
         if t.kind == "KW"
             if t.val in ["data", "choice"]
@@ -2041,6 +2044,10 @@ rule fm_pick(src Text) FmPick
             end
         else if t.kind == "?"
             need.add("result")
+        else if t.kind == "ARROW"
+            if not parser.arm_at(all, line_at)
+                need.add("inline")
+            end
         else if t.kind == "FLOAT"
             need.add("round")
         else if t.kind == "{"
@@ -2058,6 +2065,8 @@ rule fm_pick(src Text) FmPick
                 need.add("bytes")
             else if t.val == "native"
                 need.add("native")
+            else if t.val == "action" and nxt.kind == "("
+                need.add("inline")
             else if t.val == "defer" and nxt.kind == "IDENT"
                 need.add("defer")
             end
@@ -2342,6 +2351,7 @@ rule _reads(prog ast.ProgramAst, root Int, acc {Text}) {Text}
             ast.ERange(lo, hi) =>
                 stack.add(lo)
                 stack.add(hi)
+            ast.EInline(_, ibody, _) => stack.add(ibody)
             _ => _ = 0
         end
     end
@@ -3079,7 +3089,7 @@ end
 // Group 10: other names `hua fm --topic` accepts for a chunk (listed by `hua fm --list` with the chunk's size). `tools` also brings `commands`.
 // Group 15b added `fail`, `capabilities` and `collections` (failed lookups in agent runs); an alias may name several chunks, comma-separated.
 // Group 16: `lists` is its own chunk now (was an alias of core_notes); `list` names it. `collections` named core_notes, maps and sets until group 17; now lists, maps and sets (about 2,100 B, not 5,400 B).
-FM_TOPIC_ALIASES = {"callback": "rulevalues", "callbacks": "rulevalues", "function": "rulevalues", "functions": "rulevalues", "closure": "rulevalues", "lambda": "rulevalues", "close": "defer", "cleanup": "defer", "leak": "defer", "fails": "result", "fail": "result", "errors": "result", "optional": "result", "option": "result", "files": "fs", "file": "fs", "process": "proc", "list": "lists", "strings": "text", "records": "data", "sort": "sorting", "capabilities": "io,env", "capability": "io,env", "collections": "lists,maps,sets", "collection": "lists,maps,sets"}
+FM_TOPIC_ALIASES = {"callback": "rulevalues", "callbacks": "rulevalues", "function": "rulevalues", "functions": "rulevalues", "closure": "inline", "lambda": "inline", "action": "inline", "fold": "peritem", "reduce": "peritem", "close": "defer", "cleanup": "defer", "leak": "defer", "fails": "result", "fail": "result", "errors": "result", "optional": "result", "option": "result", "files": "fs", "file": "fs", "process": "proc", "list": "lists", "strings": "text", "records": "data", "sort": "sorting", "capabilities": "io,env", "capability": "io,env", "collections": "lists,maps,sets", "collection": "lists,maps,sets"}
 
 // The chunk names a requested topic stands for: an alias gives its chunk(s), `tools` gives `commands` and `tools`, any other name itself.
 rule fm_topic_names(t Text) [Text]
@@ -3796,6 +3806,7 @@ rule _skips_expr(p ast.ProgramAst, c SkipCtx, id Int, acc [Text]) [Text]
         ast.ESet(items) => kids = items
         ast.EMap(ks, vs) => kids = ks.concat(vs)
         ast.EFStr(_, parts) => kids = parts
+        ast.EInline(_, ib, _) => kids = [ib]
         _ => _ = 0
     end
     each k from kids

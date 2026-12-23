@@ -675,6 +675,7 @@ rule _all_kids(prog ast.ProgramAst, id Int) [Int]
         ast.ERange(lo, hi) =>
             kids.add(lo)
             kids.add(hi)
+        ast.EClosure(_, caps) => kids = caps
         _ => return kids
     end
     kids
@@ -1962,6 +1963,10 @@ rule _rs_expr(prog ast.ProgramAst, id Int, sc RawScan) RawScan
             each v from vs
                 sc = _rs_expr(prog, v, sc)
             end
+        ast.EClosure(_, caps) =>
+            each cp from caps
+                sc = _rs_expr(prog, cp, sc)
+            end
         _ => _ = 0
     end
     sc
@@ -2880,21 +2885,117 @@ rule _rule_val(ctx EmitCtx, modn Text, prog ast.ProgramAst, name Text) Text
     ""
 end
 
-// L2: the call of a rule value: the C function in it, with the argument count its type has.
+// L2: the call of a rule value: `hua_rv<n>` calls the C function in it, and hands an inline rule the values it captured (L3).
 rule _emit_value_call(ctx EmitCtx, callee Int, args [Int]) Text
-    sig = [Text]()
-    as_c = [Text]()
+    as_c = [_emit_expr(ctx, callee)]
     each a from args
-        sig.add("HuaVal")
         as_c.add(_emit_expr(ctx, a))
     end
-    if args.len == 0
-        sig.add("void")
-    end
-    f"((HuaVal (*)({sig.join(", ")}))hua_rule_fn({_emit_expr(ctx, callee)}))({as_c.join(", ")})"
+    f"hua_rv{args.len}({as_c.join(", ")})"
 end
 
-// L2: the C function a per-item call (`xs.map(f)`) runs on each item when `aid` is a rule value and not the plain name of a rule; else "".
+// ---- L3: inline rules become C rules. `lift` runs once before any C is written. Each inline rule of a module turns into a rule of that module
+// whose first parameters are the captured variables; the expression becomes the name of that rule when it captures nothing (so it costs what
+// a named rule costs), else an `EClosure` that holds the values. Everything after this sees rules, names and closures only.
+rule _lift(bundle ast.ModuleBundle) ast.ModuleBundle
+    each mi from 0..bundle.modules.len
+        ids = _inline_ids(bundle.modules[mi].prog)
+        if ids.len > 0
+            bundle.modules[mi].prog = _lift_module(bundle.modules[mi].prog, ids)
+        end
+    end
+    bundle
+end
+
+rule _inline_ids(prog ast.ProgramAst) [Int]
+    ids = [Int]()
+    each i from 0..prog.exprs.len
+        when prog.exprs[i].kind
+            ast.EInline(_, _, _) =>
+                if ast.is_rule_ty(prog.exprs[i].ty)
+                    ids.add(i)
+                end
+            _ => _ = 0
+        end
+    end
+    ids
+end
+
+rule _lift_module(prog ast.ProgramAst, ids [Int]) ast.ProgramAst
+    taken = {Text}()
+    each r from prog.rules
+        taken.add(r.name)
+    end
+    each id from ids
+        node = prog.exprs[id]
+        when node.kind
+            ast.EInline(ps, body, caps) =>
+                n = 1
+                while f"_inline_{node.line}_{n}" in taken
+                    n += 1
+                end
+                name = f"_inline_{node.line}_{n}"
+                taken.add(name)
+                rt = ast.rule_ty_parts(node.ty)
+                params = caps
+                each i from 0..ps.len
+                    pname = ps[i].name
+                    if pname == "_"
+                        pname = f"_unused_{i}"
+                    end
+                    params.add(ast.ParamDecl(pname, rt.params[i]))
+                end
+                sid = prog.stmts.len
+                prog.stmts.add(ast.StmtNode(ast.SExpr(body), node.line))
+                prog.rules.add(ast.RuleDecl(name, params, rt.ret, rt.err, [sid], node.line, -1))
+                if caps.len == 0
+                    prog.exprs[id].kind = ast.EIdent(name)
+                else
+                    held = [Int]()
+                    each c from caps
+                        held.add(prog.exprs.len)
+                        prog.exprs.add(ast.ExprNode(ast.EIdent(c.name), node.line, c.ty))
+                    end
+                    prog.exprs[id].kind = ast.EClosure(name, held)
+                end
+            _ => _ = 0
+        end
+    end
+    prog
+end
+
+// The C functions a closure value holds: each takes the captured values as an array, then the arguments, and calls the rule `_lift` made.
+// Only the prototypes when `body` is false.
+rule _eb_thunks(m ast.LoadedModule, body Bool) Text
+    out = ""
+    if m.prog.rules.len == 0 or m.prog.rules[m.prog.rules.len - 1].end_line != -1
+        return out
+    end
+    each e from m.prog.exprs
+        when e.kind
+            ast.EClosure(fnm, caps) =>
+                ps = ["const HuaVal* env"]
+                as_c = [Text]()
+                each i from 0..caps.len
+                    as_c.add(f"env[{i}]")
+                end
+                each j from 0..ast.rule_ty_parts(e.ty).params.len
+                    ps.add(f"HuaVal a{j}")
+                    as_c.add(f"a{j}")
+                end
+                out += f"static HuaVal {_cm(m.name)}_clo{fnm}({ps.join(", ")})"
+                if body
+                    out += f" {{ return {_cm(m.name)}_rule_{fnm}({as_c.join(", ")}); }}\n"
+                else
+                    out += ";\n"
+                end
+            _ => _ = 0
+        end
+    end
+    out
+end
+
+// L2: the C text of the rule value a per-item call (`xs.map(f)`) runs on each item when `aid` is not the plain name of a rule; else "".
 rule _item_fn(ctx EmitCtx, aid Int) Text
     if not ast.is_rule_ty(ctx.prog.exprs[aid].ty)
         return ""
@@ -2913,7 +3014,20 @@ rule _item_fn(ctx EmitCtx, aid Int) Text
             end
         _ => _ = 0
     end
-    f"(HuaVal (*)(HuaVal))hua_rule_fn({_emit_expr(ctx, aid)})"
+    _emit_expr(ctx, aid)
+end
+
+// The C name of the rule that `aid` names, for a list method: `m4_main_rule_double`; "" when it is not a name of a rule.
+rule _named_fn(ctx EmitCtx, aid Int) Text
+    when ctx.prog.exprs[aid].kind
+        ast.EIdent(fnm) => return f"{_cm(ctx.mod_name)}_rule_{fnm}"
+        ast.EField(fb, fnm) =>
+            if fb >= 0 and ctx.prog.exprs[fb].ty.starts_with("UserMod:")
+                return f"{_cm(ctx.prog.exprs[fb].ty.after("UserMod:"))}_rule_{fnm}"
+            end
+        _ => _ = 0
+    end
+    ""
 end
 
 rule _emit_expr(ctx EmitCtx, id Int) Text
@@ -2946,6 +3060,13 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
             f"hua_text_lit(\"{_esc_c(s)}\")"
         ast.EFStr(lits, parts) => _emit_fstr(ctx, lits, parts)
         ast.ENothing => "hua_nothing()"
+        ast.EInline(_, _, _) => "hua_nothing()"   // _lift left none
+        ast.EClosure(fnm, caps) =>
+            cs = [Text]()
+            each cp from caps
+                cs.add(_emit_expr(ctx, cp))
+            end
+            f"hua_closure((HuaRuleFn){_cm(ctx.mod_name)}_clo{fnm}, \"{_esc_c(ast.show_types(node.ty))}\", {caps.len}LL, {cs.join(", ")})"
         ast.EBytesData(bd) => f"hua_bytes_n({_cm(ctx.mod_name)}_dat_{id}, {bd.len})"
         ast.ETodo => "(hua_fault(\"R805\", \"reached todo\"), hua_nothing())"
         ast.EIdent(nm) =>
@@ -3979,29 +4100,31 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     if mname in ["map", "keep", "any", "all"] and args.len == 1
                         fn_c = _item_fn(ctx, args[0])
                         if fn_c != ""
-                            return f"hua_list_{mname}_fn({be}, {fn_c})"
+                            return f"hua_list_{mname}_rv({be}, {fn_c})"
                         end
-                        when ctx.prog.exprs[args[0]].kind
-                            ast.EIdent(fnm) => fn_c = f"{_cm(ctx.mod_name)}_rule_{fnm}"
-                            ast.EField(fb, fnm) =>
-                                if fb >= 0 and ctx.prog.exprs[fb].ty.starts_with("UserMod:")
-                                    fn_c = f"{_cm(ctx.prog.exprs[fb].ty.after("UserMod:"))}_rule_{fnm}"
-                                end
-                            _ => _ = 0
-                        end
+                        fn_c = _named_fn(ctx, args[0])
                         if fn_c != ""
                             return f"hua_list_{mname}_fn({be}, {fn_c})"
                         end
+                    end
+                    if mname == "fold" and args.len == 2
+                        fst = _emit_expr(ctx, args[0])
+                        fval = _item_fn(ctx, args[1])
+                        if fval != ""
+                            return f"hua_list_fold_rv({be}, {fst}, {fval})"
+                        end
+                        return f"hua_list_fold_fn({be}, {fst}, {_named_fn(ctx, args[1])})"
                     end
                     if mname == "sorted"
                         desc_s = "false"
                         kf = ""
                         rfn = ""
                         mfn = ""
+                        vkey = ""
                         each aid from args
                             vfn = _item_fn(ctx, aid)
                             if vfn != ""
-                                mfn = vfn
+                                vkey = vfn
                                 continue
                             end
                             when ctx.prog.exprs[aid].kind
@@ -4022,6 +4145,9 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                         end
                         if kf != ""
                             return f"hua_list_sorted_field({be}, \"{kf}\", {desc_s})"
+                        end
+                        if vkey != ""
+                            return f"hua_list_sorted_by_rv({be}, {vkey}, {desc_s})"
                         end
                         if mfn != ""
                             return f"hua_list_sorted_by_fn({be}, {mfn}, {desc_s})"
@@ -5484,7 +5610,7 @@ rule _eb_protos(m ast.LoadedModule, typed Bool, sc Text) Text
             out += f"{sc}{_entry_ret_c(r)} {_cm(m.name)}_ruleT_{r.name}({_entry_proto(r)});\n"
         end
     end
-    out
+    out + _eb_thunks(m, false)
 end
 
 rule _eb_bigs(m ast.LoadedModule) Text
@@ -5675,7 +5801,7 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
             out += "}\n\n"
         end
     end
-    out
+    out + _eb_thunks(m, true)
 end
 
 // The statements that set the constants of module `m` (once, before any test or `main`).
@@ -5793,6 +5919,7 @@ end
 >> emit_bundle_c(ast.ModuleBundle([ast.LoadedModule("main", ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text](), [Int](), [Text]()), "", "")], [Text]()), "build", false).contains("hua_rt.h")
 rule emit_bundle_c(bundle ast.ModuleBundle, mode Text, typed Bool) Text
     out = "#include \"hua_rt.h\"\n#include <stdio.h>\n#include <string.h>\n\n"
+    bundle = _lift(bundle)
     mods = {Text: ast.ProgramAst}()
     origins = {Text: Text}()
     each m from bundle.modules
@@ -5876,6 +6003,7 @@ end
 // key for its cached object file: editing one module's rules or examples changes only that module's unit.
 rule emit_bundle_units(bundle ast.ModuleBundle, mode Text, typed Bool) [Text]
     incl = "#include \"hua_rt.h\"\n#include <stdio.h>\n#include <string.h>\n\n"
+    bundle = _lift(bundle)
     mods = {Text: ast.ProgramAst}()
     origins = {Text: Text}()
     each m from bundle.modules

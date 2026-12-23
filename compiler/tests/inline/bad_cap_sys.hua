@@ -1,0 +1,4 @@
+rule main(sys System)
+    f = () => sys.out.print("x")
+    f()
+end

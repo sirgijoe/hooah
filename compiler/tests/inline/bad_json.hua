@@ -1,0 +1,6 @@
+use json
+
+rule go(n Int) Text
+    f = (x Int) => x + n
+    json.emit([f])
+end

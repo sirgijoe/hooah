@@ -1,0 +1,7 @@
+rule inc(a Int) Int
+    a + 1
+end
+
+rule go(xs [Int]) Int
+    xs.fold(0, inc)
+end

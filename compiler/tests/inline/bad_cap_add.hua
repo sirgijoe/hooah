@@ -1,0 +1,9 @@
+rule each_do(f rule(Int))
+    f(1)
+end
+
+rule go() Int
+    found = [Int]()
+    each_do(x => found.add(x))
+    found.len
+end

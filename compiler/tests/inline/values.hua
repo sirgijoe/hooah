@@ -1,0 +1,209 @@
+// L3: inline rules. `x => e`, `(a, b) => e`, `() => e`, `(x Int) => e`; the names they use from outside are copied when they are made.
+use kit
+
+data Button
+    label Text
+    on_press rule(Int) Int
+end
+
+data Src
+    next_line rule() Text?
+    size rule(Text, Int) Int
+end
+
+choice Step
+    Change(run rule(Int) Int)
+    Stop
+end
+
+rule half(n Int) Int fails Text
+    if n % 2 == 1
+        return Fail(f"{n} is odd")
+    end
+    Pass((n / 2).floor)
+end
+
+rule double(n Int) Int
+    n * 2
+end
+
+// the list methods give the parameter its type
+rule over(xs [Int], lim Int) [Int]
+    xs.keep(x => x > lim)
+end
+>> over([1, 5, 9], 4) == [5, 9]
+>> over([], 4) == []
+>> [1, 2, 3].map(x => x * 2) == [2, 4, 6]
+>> [1, 2, 3].map(x => f"n{x}") == ["n1", "n2", "n3"]
+>> [1, 2, 3].any(x => x == 2)
+>> [1, 2, 3].all(x => x < 3) == false
+>> ["bb", "a", "ccc"].sorted(s => s.len) == ["a", "bb", "ccc"]
+>> ["bb", "a", "ccc"].sorted(s => s.len, desc) == ["ccc", "bb", "a"]
+>> [[3, 4], [1]].map(xs => xs.map(x => x + xs.len)) == [[5, 6], [2]]
+>> [1, 2].map((x Int) => x + 1) == [2, 3]
+
+// fold
+rule total(xs [Int]) Int
+    xs.fold(0, (acc, x) => acc + x)
+end
+>> total([1, 2, 3]) == 6
+>> total([]) == 0
+>> ["a", "b", "c"].fold("", (acc, s) => acc + s) == "abc"
+>> [1, 2].fold(0.5, (acc, x) => acc + x) == 3.5
+>> [3, 1, 2].fold([Int](), (acc, x) => [x].concat(acc)) == [2, 1, 3]
+>> [3, 9, 2].fold(0, (best, x) => best.max(x)) == 9
+
+rule plus(a Int, b Int) Int
+    a + b
+end
+>> [1, 2, 3].fold(10, plus) == 16
+
+// the copy is made when the inline rule is made
+rule copies() [Int]
+    n = 1
+    f = (x Int) => x + n
+    n = 100
+    xs = [1]
+    g = () => xs.len
+    xs.add(2)
+    [f(0), n, g(), xs.len]
+end
+>> copies() == [1, 100, 1, 2]
+
+rule each_own() [Int]
+    fs = [rule() Int]()
+    each i from 0..3
+        fs.add(() => i * 10)
+    end
+    fs.map(f => f())
+end
+>> each_own() == [0, 10, 20]
+
+// a parameter, a result, a field, a list, a map, an optional, a choice
+rule twice(f rule(Int) Int, n Int) Int
+    f(f(n))
+end
+>> twice(x => x * 3, 2) == 18
+
+rule adder(k Int) rule(Int) Int
+    x => x + k
+end
+>> adder(5)(1) == 6
+>> twice(adder(5), 1) == 11
+>> kit.adder(2)(1) == 3
+
+rule scaler(k Int) rule(Int) Int
+    if k == 0
+        return _ => 0
+    end
+    return x => x * k
+end
+>> scaler(0)(9) == 0
+>> scaler(4)(9) == 36
+
+rule spare(on Bool, k Int) (rule(Int) Int)?
+    if on
+        return Hold(x => x + k)
+    end
+    Absent
+end
+>> spare(true, 1).or(x => x)(5) == 6
+>> spare(false, 1).or(x => x)(5) == 5
+
+rule press(b Button, n Int) Int
+    b.on_press(n)
+end
+>> press(Button("a", n => n + 1), 1) == 2
+>> press(Button(label: "a", on_press: n => n + 2), 1) == 3
+>> press(Button(on_press: n => n + 3, label: "a"), 1) == 4
+>> kit.apply(n => n * n, 7) == 49
+>> kit.Knob("v", n => n - 1).turn(3) == 2
+>> kit.run(kit.By(n => n + 8), 1) == 9
+>> kit.pts([kit.Pt(1, 2)], p => p.x * 10 + p.y) == [12]
+
+rule table(k Int, name Text) Int
+    fs = [(n Int) => n + k, (n Int) => n * k, double]
+    fs.add(n => n - k)
+    m = {"a": (n Int) => n + k, "b": double}
+    m["c"] = n => n * 100
+    fs[0] = n => 0 - n
+    m.get(name).or(n => n)(fs.map(f => f(10)).sum)
+end
+>> table(3, "a") == 50
+>> table(3, "c") == 4700
+>> table(3, "z") == 47
+
+rule go(s Step, n Int) Int
+    when s
+        Change(f) => f(n)
+        Stop => -1
+    end
+end
+>> go(Change(n => n * 5), 2) == 10
+
+// no parameter, two, an optional result, a failure
+rule reader(xs [Text]) Src
+    Src(() => xs.first, (s, n) => s.len + n + xs.len)
+end
+>> reader(["q"]).next_line().or("") == "q"
+>> reader([]).next_line().is_absent
+>> reader(["q"]).size("abc", 1) == 5
+
+rule try_it(f rule(Int) Int fails Text, n Int) Text
+    when f(n)
+        Pass(v) => f"ok {v}"
+        Fail(e) => e
+    end
+end
+>> try_it(n => half(n), 8) == "ok 4"
+>> try_it(n => half(n), 7) == "7 is odd"
+>> try_it(n => Pass(half(n)? + 1), 8) == "ok 5"
+>> try_it(n => Pass(half(n)? + 1), 7) == "7 is odd"
+>> try_it(_ => Fail("no"), 7) == "no"
+
+// an inline rule in an inline rule, one that calls a captured rule
+rule compose(f rule(Int) Int, g rule(Int) Int) rule(Int) Int
+    x => g(f(x))
+end
+>> compose(x => x + 1, x => x * 2)(3) == 8
+
+rule curry() rule(Int) rule(Int) Int
+    a => b => a * 10 + b
+end
+>> curry()(4)(2) == 42
+
+rule grid(w Int, h Int) [[Int]]
+    [0, 1].map(y => [0, 1].map(x => (y * h + x) * w))
+end
+>> grid(2, 3) == [[0, 2], [6, 8]]
+
+// a variable keeps its type, Text shows the type
+rule swap(big Bool) Int
+    f = (x Int) => x + 1
+    if big
+        f = x => x + 1000
+    end
+    f(1)
+end
+>> swap(true) == 1001
+>> swap(false) == 2
+>> Text((x Int) => x + 1) == "rule(Int) Int"
+
+rule show(k Int) Text
+    f = (x Int) => x + k
+    f"{f}"
+end
+>> show(1) == "rule(Int) Int"
+
+// the value may go on the next line inside brackets
+rule long_one(xs [Int]) [Int]
+    xs.map(x =>
+        x + 1)
+end
+>> long_one([1]) == [2]
+
+rule floats(xs [Float]) [Float]
+    scale = 2
+    xs.map(x => x * scale)
+end
+>> floats([1.5]) == [3.0]

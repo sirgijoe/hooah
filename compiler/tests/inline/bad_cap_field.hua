@@ -1,0 +1,9 @@
+data P
+    n Int
+end
+
+rule go() Int
+    p = P(1)
+    f = () => p.n = 2
+    p.n
+end

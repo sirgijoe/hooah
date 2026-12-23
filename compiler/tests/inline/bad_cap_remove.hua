@@ -1,0 +1,5 @@
+rule go() Bool
+    m = {"a": 1}
+    f = () => m.remove("a")
+    f().is_hold
+end

@@ -1,0 +1,7 @@
+data B
+    f action()
+end
+
+rule go(a B, b B) Bool
+    a == b
+end

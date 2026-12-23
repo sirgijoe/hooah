@@ -1,0 +1,5 @@
+use io
+
+rule go(out io.Out) rule(Int)
+    x => out.print(f"{x}")
+end

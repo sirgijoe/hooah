@@ -7,7 +7,10 @@ Every rule below is designed to eliminate Python/Rust near-misses, prevent casca
 
 ## 1. Distinct Keywords & Declarations
 - **Functions (rules):** `rule name(x Int, y Text) Text` (returns `Nothing` if return type omitted; `rule name(x Text) Int fails Text` for fallible functions).
-- **Rules as values:** a rule's name without `(..)` is a value of its rule type: `rule(Int) Bool`, `rule(Text) Int fails Text`, `rule(Text)` (returns `Nothing`). The type stands where a type does (parameter, result, field, list item, map value; not a map key, set item or constant). `?` belongs to the result; an optional rule is `(rule() Text)?`. Types match exactly. `f(3)`, `b.on_press(3)` and `fs[0](3)` call one, and `.map`, `.keep`, `.any`, `.all` and `.sorted` take one. No capture and no inline rules. A rule value, or a record that holds one, has no `==`, order, key or JSON form. A name that holds a rule value may not also be the name of a rule of the file.
+- **Rules as values:** a rule's name without `(..)` is a value of its rule type: `rule(Int) Bool`, `rule(Text) Int fails Text`, `rule(Text)` (returns `Nothing`). The type stands where a type does (parameter, result, field, list item, map value; not a map key, set item or constant). `?` belongs to the result; an optional rule is `(rule() Text)?`. Types match exactly. `f(3)`, `b.on_press(3)` and `fs[0](3)` call one, and `.map`, `.keep`, `.any`, `.all`, `.sorted` and `.fold` take one. A rule value, or a record that holds one, has no `==`, order, key or JSON form. A name that holds a rule value may not also be the name of a rule of the file.
+- **Inline rules:** `x => e`, `(a, b) => e`, `() => e`, `(x Int) => e`: a rule value written where it is used, with one expression as its body. A parameter without a type takes it from the place the rule goes to (list method, argument, field, item, result, an existing variable). The locals and parameters it reads are copied when it is made and are read-only inside. A parameter may not have the name of a variable in scope. In a `when`, a pattern followed by `=>` at the start of a line is an arm; an inline rule alone on such a line is written `(x) => e`.
+- **Actions:** `action(Int) Text` is a rule type whose value may hold a capability. An inline rule that captures a capability, a value that holds one, or another action has an `action` type. A rule fits an action; an action never fits a rule, and no list method takes one. A type with an action in it is treated as a capability, and calling an action is a side effect for the order rule.
+- **Fold:** `xs.fold(start, rule)` gives a value of the type of `start`: the rule takes the value so far and the item.
 - **Entry point:** `rule main(sys)` or `rule main(sys) fails Text`.
 - **Records (`data`):**
   ```text
@@ -48,7 +51,7 @@ Blocks do **not** rely on indentation to close; every compound header closes wit
 ## 5. Control Flow & Tests
 - **Conditionals:** `if cond` / `else if cond` / `else` ... `end`.
 - **Loops:** `while cond ... end`, `each x from xs ... end`, `each i from 0..n ... end`, `break`, `continue`.
-- **Values that hold a capability:** a type with a capability in it at any depth is treated as a capability: no `==`, order, membership, sort key, map key or JSON, and no per-item rule takes it (`.map`, `.keep`, `.any`, `.all`, `.sorted(rule)`). Its plain fields can be used for all of these.
+- **Values that hold a capability:** a type with a capability in it at any depth is treated as a capability: no `==`, order, membership, sort key, map key or JSON, and no per-item rule takes it (`.map`, `.keep`, `.any`, `.all`, `.sorted(rule)`, `.fold`). Its plain fields can be used for all of these.
 - **Cleanup:** `defer <call>` runs the call (a rule, or a method of a capability) when its enclosing block ends, on every way out except a fault and `sys.exit`; last `defer` first; receiver and arguments are evaluated on the `defer` line; its result and failure are dropped. A `defer` that is the last statement of its block is an error (it would run at once). `defer` is a word only at the start of a statement with a name after it.
 - **Pattern matching (`when`):**
   ```text

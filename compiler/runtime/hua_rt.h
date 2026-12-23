@@ -36,6 +36,7 @@ typedef enum {
 } HuaTag;
 
 typedef struct HuaCap HuaCap;
+typedef struct HuaClo HuaClo;
 
 /* Bytes: an immutable run of bytes with its length (may hold NUL); rc < 0 means immortal */
 typedef struct {
@@ -71,13 +72,112 @@ struct HuaVal {
         HuaCap* cap;
         HuaBytes* y;
         struct { void (*fn)(void); const char* ty; } rule;   /* the rule's C function and its type as written; owns nothing */
+        struct { HuaClo* c; const char* ty; } clo;             /* HUA_RULE with HUA_CLO: an inline rule and the values it captured */
     } as;
 };
 
 /* L2: a rule as a value. The caller casts the function back to the argument count of the rule type, which the checker has compared. */
 typedef void (*HuaRuleFn)(void);
 HuaVal hua_rule_val(HuaRuleFn fn, const char* ty);
-HuaRuleFn hua_rule_fn(HuaVal v);
+/* L3: an inline rule that captures. The values it uses are copied when it is written; `fn` is a C function that takes them before the
+   arguments. One block, counted like a list; a HUA_RULE value that has HUA_CLO in its flags holds one. */
+#define HUA_CLO 4
+struct HuaClo {
+    int64_t rc;
+    HuaRuleFn fn;
+    int64_t n;
+    HuaVal caps[];
+};
+HuaVal hua_closure(HuaRuleFn fn, const char* ty, int64_t n, ...);
+
+/* The call of a rule value with 0 to 16 arguments. */
+#define HUA_RV_OK(f) do { if ((f).tag != HUA_RULE || !(f).as.rule.fn) hua_tag_fault("a rule", (f)); } while (0)
+void hua_tag_fault(const char* want, HuaVal got);
+static inline HuaVal hua_rv0(HuaVal f) {
+    HUA_RV_OK(f);
+    if (f.flags & HUA_CLO) return ((HuaVal (*)(const HuaVal*))f.as.clo.c->fn)(f.as.clo.c->caps);
+    return ((HuaVal (*)(void))f.as.rule.fn)();
+}
+static inline HuaVal hua_rv1(HuaVal f, HuaVal a0) {
+    HUA_RV_OK(f);
+    if (f.flags & HUA_CLO) return ((HuaVal (*)(const HuaVal*, HuaVal))f.as.clo.c->fn)(f.as.clo.c->caps, a0);
+    return ((HuaVal (*)(HuaVal))f.as.rule.fn)(a0);
+}
+static inline HuaVal hua_rv2(HuaVal f, HuaVal a0, HuaVal a1) {
+    HUA_RV_OK(f);
+    if (f.flags & HUA_CLO) return ((HuaVal (*)(const HuaVal*, HuaVal, HuaVal))f.as.clo.c->fn)(f.as.clo.c->caps, a0, a1);
+    return ((HuaVal (*)(HuaVal, HuaVal))f.as.rule.fn)(a0, a1);
+}
+static inline HuaVal hua_rv3(HuaVal f, HuaVal a0, HuaVal a1, HuaVal a2) {
+    HUA_RV_OK(f);
+    if (f.flags & HUA_CLO) return ((HuaVal (*)(const HuaVal*, HuaVal, HuaVal, HuaVal))f.as.clo.c->fn)(f.as.clo.c->caps, a0, a1, a2);
+    return ((HuaVal (*)(HuaVal, HuaVal, HuaVal))f.as.rule.fn)(a0, a1, a2);
+}
+static inline HuaVal hua_rv4(HuaVal f, HuaVal a0, HuaVal a1, HuaVal a2, HuaVal a3) {
+    HUA_RV_OK(f);
+    if (f.flags & HUA_CLO) return ((HuaVal (*)(const HuaVal*, HuaVal, HuaVal, HuaVal, HuaVal))f.as.clo.c->fn)(f.as.clo.c->caps, a0, a1, a2, a3);
+    return ((HuaVal (*)(HuaVal, HuaVal, HuaVal, HuaVal))f.as.rule.fn)(a0, a1, a2, a3);
+}
+static inline HuaVal hua_rv5(HuaVal f, HuaVal a0, HuaVal a1, HuaVal a2, HuaVal a3, HuaVal a4) {
+    HUA_RV_OK(f);
+    if (f.flags & HUA_CLO) return ((HuaVal (*)(const HuaVal*, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.clo.c->fn)(f.as.clo.c->caps, a0, a1, a2, a3, a4);
+    return ((HuaVal (*)(HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.rule.fn)(a0, a1, a2, a3, a4);
+}
+static inline HuaVal hua_rv6(HuaVal f, HuaVal a0, HuaVal a1, HuaVal a2, HuaVal a3, HuaVal a4, HuaVal a5) {
+    HUA_RV_OK(f);
+    if (f.flags & HUA_CLO) return ((HuaVal (*)(const HuaVal*, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.clo.c->fn)(f.as.clo.c->caps, a0, a1, a2, a3, a4, a5);
+    return ((HuaVal (*)(HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.rule.fn)(a0, a1, a2, a3, a4, a5);
+}
+static inline HuaVal hua_rv7(HuaVal f, HuaVal a0, HuaVal a1, HuaVal a2, HuaVal a3, HuaVal a4, HuaVal a5, HuaVal a6) {
+    HUA_RV_OK(f);
+    if (f.flags & HUA_CLO) return ((HuaVal (*)(const HuaVal*, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.clo.c->fn)(f.as.clo.c->caps, a0, a1, a2, a3, a4, a5, a6);
+    return ((HuaVal (*)(HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.rule.fn)(a0, a1, a2, a3, a4, a5, a6);
+}
+static inline HuaVal hua_rv8(HuaVal f, HuaVal a0, HuaVal a1, HuaVal a2, HuaVal a3, HuaVal a4, HuaVal a5, HuaVal a6, HuaVal a7) {
+    HUA_RV_OK(f);
+    if (f.flags & HUA_CLO) return ((HuaVal (*)(const HuaVal*, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.clo.c->fn)(f.as.clo.c->caps, a0, a1, a2, a3, a4, a5, a6, a7);
+    return ((HuaVal (*)(HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.rule.fn)(a0, a1, a2, a3, a4, a5, a6, a7);
+}
+static inline HuaVal hua_rv9(HuaVal f, HuaVal a0, HuaVal a1, HuaVal a2, HuaVal a3, HuaVal a4, HuaVal a5, HuaVal a6, HuaVal a7, HuaVal a8) {
+    HUA_RV_OK(f);
+    if (f.flags & HUA_CLO) return ((HuaVal (*)(const HuaVal*, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.clo.c->fn)(f.as.clo.c->caps, a0, a1, a2, a3, a4, a5, a6, a7, a8);
+    return ((HuaVal (*)(HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.rule.fn)(a0, a1, a2, a3, a4, a5, a6, a7, a8);
+}
+static inline HuaVal hua_rv10(HuaVal f, HuaVal a0, HuaVal a1, HuaVal a2, HuaVal a3, HuaVal a4, HuaVal a5, HuaVal a6, HuaVal a7, HuaVal a8, HuaVal a9) {
+    HUA_RV_OK(f);
+    if (f.flags & HUA_CLO) return ((HuaVal (*)(const HuaVal*, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.clo.c->fn)(f.as.clo.c->caps, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9);
+    return ((HuaVal (*)(HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.rule.fn)(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9);
+}
+static inline HuaVal hua_rv11(HuaVal f, HuaVal a0, HuaVal a1, HuaVal a2, HuaVal a3, HuaVal a4, HuaVal a5, HuaVal a6, HuaVal a7, HuaVal a8, HuaVal a9, HuaVal a10) {
+    HUA_RV_OK(f);
+    if (f.flags & HUA_CLO) return ((HuaVal (*)(const HuaVal*, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.clo.c->fn)(f.as.clo.c->caps, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10);
+    return ((HuaVal (*)(HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.rule.fn)(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10);
+}
+static inline HuaVal hua_rv12(HuaVal f, HuaVal a0, HuaVal a1, HuaVal a2, HuaVal a3, HuaVal a4, HuaVal a5, HuaVal a6, HuaVal a7, HuaVal a8, HuaVal a9, HuaVal a10, HuaVal a11) {
+    HUA_RV_OK(f);
+    if (f.flags & HUA_CLO) return ((HuaVal (*)(const HuaVal*, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.clo.c->fn)(f.as.clo.c->caps, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11);
+    return ((HuaVal (*)(HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.rule.fn)(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11);
+}
+static inline HuaVal hua_rv13(HuaVal f, HuaVal a0, HuaVal a1, HuaVal a2, HuaVal a3, HuaVal a4, HuaVal a5, HuaVal a6, HuaVal a7, HuaVal a8, HuaVal a9, HuaVal a10, HuaVal a11, HuaVal a12) {
+    HUA_RV_OK(f);
+    if (f.flags & HUA_CLO) return ((HuaVal (*)(const HuaVal*, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.clo.c->fn)(f.as.clo.c->caps, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12);
+    return ((HuaVal (*)(HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.rule.fn)(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12);
+}
+static inline HuaVal hua_rv14(HuaVal f, HuaVal a0, HuaVal a1, HuaVal a2, HuaVal a3, HuaVal a4, HuaVal a5, HuaVal a6, HuaVal a7, HuaVal a8, HuaVal a9, HuaVal a10, HuaVal a11, HuaVal a12, HuaVal a13) {
+    HUA_RV_OK(f);
+    if (f.flags & HUA_CLO) return ((HuaVal (*)(const HuaVal*, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.clo.c->fn)(f.as.clo.c->caps, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13);
+    return ((HuaVal (*)(HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.rule.fn)(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13);
+}
+static inline HuaVal hua_rv15(HuaVal f, HuaVal a0, HuaVal a1, HuaVal a2, HuaVal a3, HuaVal a4, HuaVal a5, HuaVal a6, HuaVal a7, HuaVal a8, HuaVal a9, HuaVal a10, HuaVal a11, HuaVal a12, HuaVal a13, HuaVal a14) {
+    HUA_RV_OK(f);
+    if (f.flags & HUA_CLO) return ((HuaVal (*)(const HuaVal*, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.clo.c->fn)(f.as.clo.c->caps, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+    return ((HuaVal (*)(HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.rule.fn)(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+}
+static inline HuaVal hua_rv16(HuaVal f, HuaVal a0, HuaVal a1, HuaVal a2, HuaVal a3, HuaVal a4, HuaVal a5, HuaVal a6, HuaVal a7, HuaVal a8, HuaVal a9, HuaVal a10, HuaVal a11, HuaVal a12, HuaVal a13, HuaVal a14, HuaVal a15) {
+    HUA_RV_OK(f);
+    if (f.flags & HUA_CLO) return ((HuaVal (*)(const HuaVal*, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.clo.c->fn)(f.as.clo.c->caps, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15);
+    return ((HuaVal (*)(HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal, HuaVal))f.as.rule.fn)(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15);
+}
 
 typedef enum {
     CAP_OUT = 1,
@@ -528,6 +628,14 @@ HuaVal hua_list_map_fn(HuaVal l, HuaVal (*fn)(HuaVal));
 HuaVal hua_list_keep_fn(HuaVal l, HuaVal (*fn)(HuaVal));
 HuaVal hua_list_any_fn(HuaVal l, HuaVal (*fn)(HuaVal));
 HuaVal hua_list_all_fn(HuaVal l, HuaVal (*fn)(HuaVal));
+HuaVal hua_list_fold_fn(HuaVal l, HuaVal start, HuaVal (*fn)(HuaVal, HuaVal));
+/* the same six with a rule value (`_fn` takes the C function of a rule named in the call) */
+HuaVal hua_list_sorted_by_rv(HuaVal l, HuaVal f, bool desc);
+HuaVal hua_list_map_rv(HuaVal l, HuaVal f);
+HuaVal hua_list_keep_rv(HuaVal l, HuaVal f);
+HuaVal hua_list_any_rv(HuaVal l, HuaVal f);
+HuaVal hua_list_all_rv(HuaVal l, HuaVal f);
+HuaVal hua_list_fold_rv(HuaVal l, HuaVal start, HuaVal f);
 HuaVal hua_list_reversed(HuaVal l);
 HuaVal hua_list_first(HuaVal l);
 HuaVal hua_list_last(HuaVal l);

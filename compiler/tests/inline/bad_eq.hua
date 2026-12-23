@@ -1,0 +1,4 @@
+rule go() Bool
+    f = (x Int) => x
+    f == f
+end

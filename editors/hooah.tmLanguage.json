@@ -33,7 +33,7 @@
       ]
     },
     "number": { "name": "constant.numeric.hooah", "match": "\\b[0-9]+(\\.[0-9]+)?\\b" },
-    "ruletype": { "name": "entity.name.type.rule.hooah", "match": "\\brule(?=\\()" },
+    "ruletype": { "name": "entity.name.type.rule.hooah", "match": "\\b(rule|action)(?=\\()" },
     "declaration": {
       "match": "\\b(rule|data|choice)\\s+([A-Za-z_][A-Za-z0-9_]*)",
       "captures": { "1": { "name": "keyword.declaration.hooah" }, "2": { "name": "entity.name.function.hooah" } }

@@ -265,6 +265,11 @@ rule _keep(prog ast.ProgramAst, st Walk, id Int) Walk
             each x from ks.concat(vs)
                 st = _keep(prog, st, x)
             end
+        ast.EInline(_, _, caps) =>
+            // an id an inline rule captured lives on in it, and may be closed there
+            each c from caps
+                st = _settle(st, c.name)
+            end
         _ => _ = 0
     end
     st

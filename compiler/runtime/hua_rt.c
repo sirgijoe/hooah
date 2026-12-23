@@ -590,7 +590,22 @@ HuaVal hua_rule_val(HuaRuleFn fn, const char* ty) {
     v.as.rule.ty = ty;
     return v;
 }
-HuaRuleFn hua_rule_fn(HuaVal v) { if (v.tag != HUA_RULE || !v.as.rule.fn) hua_tag_fault("a rule", v); return v.as.rule.fn; }
+HuaVal hua_closure(HuaRuleFn fn, const char* ty, int64_t n, ...) {
+    HuaClo* c = (HuaClo*)xmalloc(sizeof(HuaClo) + (size_t)n * sizeof(HuaVal));
+    c->rc = 1;
+    c->fn = fn;
+    c->n = n;
+    va_list ap;
+    va_start(ap, n);
+    for (int64_t i = 0; i < n; i++) c->caps[i] = hua_own(va_arg(ap, HuaVal));
+    va_end(ap);
+    HuaVal v = {0};
+    v.tag = HUA_RULE;
+    v.flags = HUA_CLO;
+    v.as.clo.c = c;
+    v.as.clo.ty = ty;
+    return hua_track(v);
+}
 
 void hua_tag_fault(const char* want, HuaVal got) {
     char msg[160];
@@ -1320,7 +1335,9 @@ HuaVal hua_own(HuaVal v) {
         case HUA_BYTES:
             if (v.as.y && v.as.y->rc > 0) v.as.y->rc++;
             return v;
-        case HUA_RULE: return v;   /* a C function: nothing to count */
+        case HUA_RULE:   /* a plain rule is a C function: nothing to count */
+            if ((v.flags & HUA_CLO) && v.as.clo.c->rc > 0) v.as.clo.c->rc++;
+            return v;
     }
     return v;
 }
@@ -1479,7 +1496,12 @@ static void drop_one(HuaVal v) {
         case HUA_BYTES:
             if (v.as.y && v.as.y->rc > 0 && --v.as.y->rc == 0) xfree(v.as.y);
             return;
-        case HUA_RULE: return;
+        case HUA_RULE:
+            if ((v.flags & HUA_CLO) && v.as.clo.c->rc > 0 && --v.as.clo.c->rc == 0) {
+                for (int64_t i = 0; i < v.as.clo.c->n; i++) hua_drop(v.as.clo.c->caps[i]);
+                xfree(v.as.clo.c);
+            }
+            return;
     }
 }
 
@@ -1588,7 +1610,13 @@ static void mark_immortal_inner(HuaVal* v) {
             if (v->as.y && v->as.y->rc > 0) { v->as.y->rc = -1; g_immortal_allocs += 1; }
             v->flags |= HUA_IMMORTAL;
             return;
-        case HUA_RULE: return;
+        case HUA_RULE:
+            if ((v->flags & HUA_CLO) && v->as.clo.c->rc > 0) {
+                v->as.clo.c->rc = -1;
+                g_immortal_allocs += 1;
+                for (int64_t i = 0; i < v->as.clo.c->n; i++) mark_immortal_inner(&v->as.clo.c->caps[i]);
+            }
+            return;
     }
 }
 
@@ -5215,6 +5243,93 @@ HuaVal hua_list_all_fn(HuaVal l, HuaVal (*fn)(HuaVal)) {
     }
     return hua_bool(true);
 }
+
+/* The same with a rule value: an inline rule that captures, or a variable or field that holds a rule. */
+HuaVal hua_list_sorted_by_rv(HuaVal l, HuaVal f, bool desc) {
+    NOT_WRAPPED(l, "a list");
+    if (l.tag != HUA_LIST || !l.as.l) return hua_list_new();
+    int64_t n = l.as.l->len;
+    HuaVal out = hua_list_new();
+    if (n == 0) return out;
+    SortEntry* arr = (SortEntry*)xmalloc((size_t)n * sizeof(SortEntry));
+    for (int64_t i = 0; i < n; i++) {
+        arr[i].item = l.as.l->items[i];
+        arr[i].key = hua_rv1(f, arr[i].item);
+        arr[i].idx = i;
+    }
+    qsort(arr, (size_t)n, sizeof(SortEntry), desc ? cmp_sort_desc : cmp_sort_asc);
+    for (int64_t i = 0; i < n; i++) hua_list_add(&out, arr[i].item);
+    xfree(arr);
+    return out;
+}
+
+HuaVal hua_list_map_rv(HuaVal l, HuaVal f) {
+    NOT_WRAPPED(l, "a list");
+    HuaVal out = hua_list_new();
+    if (l.tag != HUA_LIST || !l.as.l) return out;
+    int64_t n = l.as.l->len;
+    for (int64_t i = 0; i < n && i < l.as.l->len; i++) {
+        HuaVal r = hua_rv1(f, l.as.l->items[i]);
+        hua_list_add(&out, r);
+    }
+    return out;
+}
+
+HuaVal hua_list_keep_rv(HuaVal l, HuaVal f) {
+    NOT_WRAPPED(l, "a list");
+    HuaVal out = hua_list_new();
+    if (l.tag != HUA_LIST || !l.as.l) return out;
+    int64_t n = l.as.l->len;
+    for (int64_t i = 0; i < n && i < l.as.l->len; i++) {
+        HuaVal item = l.as.l->items[i];
+        HuaVal r = hua_rv1(f, item);
+        if (r.tag != HUA_BOOL) hua_tag_fault("Bool", r);
+        if (r.as.b) hua_list_add(&out, item);
+    }
+    return out;
+}
+
+HuaVal hua_list_any_rv(HuaVal l, HuaVal f) {
+    NOT_WRAPPED(l, "a list");
+    if (l.tag != HUA_LIST || !l.as.l) return hua_bool(false);
+    int64_t n = l.as.l->len;
+    for (int64_t i = 0; i < n && i < l.as.l->len; i++) {
+        HuaVal r = hua_rv1(f, l.as.l->items[i]);
+        if (r.tag != HUA_BOOL) hua_tag_fault("Bool", r);
+        if (r.as.b) return hua_bool(true);
+    }
+    return hua_bool(false);
+}
+
+HuaVal hua_list_all_rv(HuaVal l, HuaVal f) {
+    NOT_WRAPPED(l, "a list");
+    if (l.tag != HUA_LIST || !l.as.l) return hua_bool(true);
+    int64_t n = l.as.l->len;
+    for (int64_t i = 0; i < n && i < l.as.l->len; i++) {
+        HuaVal r = hua_rv1(f, l.as.l->items[i]);
+        if (r.tag != HUA_BOOL) hua_tag_fault("Bool", r);
+        if (!r.as.b) return hua_bool(false);
+    }
+    return hua_bool(true);
+}
+
+/* xs.fold(start, rule): the value so far moves into each call, so a rule that adds to it works in place; what a call leaves behind is freed
+   before the next one. */
+#define FOLD_BODY(CALL) \
+    NOT_WRAPPED(l, "a list"); \
+    HuaVal acc = hua_own(start); \
+    if (l.tag == HUA_LIST && l.as.l) { \
+        int64_t n = l.as.l->len; \
+        for (int64_t i = 0; i < n && i < l.as.l->len; i++) { \
+            size_t mark = hua_temp_mark(); \
+            HuaVal a = hua_move(&acc); \
+            acc = hua_own(CALL); \
+            hua_temp_sweep(mark); \
+        } \
+    } \
+    return hua_track(acc);
+HuaVal hua_list_fold_fn(HuaVal l, HuaVal start, HuaVal (*fn)(HuaVal, HuaVal)) { FOLD_BODY(fn(a, l.as.l->items[i])) }
+HuaVal hua_list_fold_rv(HuaVal l, HuaVal start, HuaVal f) { FOLD_BODY(hua_rv2(f, a, l.as.l->items[i])) }
 
 HuaVal hua_list_reversed(HuaVal l) {
     NOT_WRAPPED(l, "a list");

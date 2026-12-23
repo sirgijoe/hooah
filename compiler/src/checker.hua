@@ -68,7 +68,10 @@ rule _cap_rank(c Text) Int
     if c == "fs.Read"
         return 2
     end
-    3
+    if c == "action"
+        return 3
+    end
+    4
 end
 
 // The capability in the type text `t`, written in module `modn` which uses `uses`; "" when there is none.
@@ -77,12 +80,15 @@ end
 >> _cap_named({"m.Holder": "fs.Read"}, "m", [Text](), "Holder") == "fs.Read"
 >> _cap_named({"m.Holder": "fs.Read"}, "m", [Text](), "fs.Error?") == ""
 >> _cap_named({Text: Text}(), "m", [Text](), "[rule(=Bool|io.Out)]") == "rule"
+>> _cap_named({Text: Text}(), "m", [Text](), "[rule(=*Bool|Int)]?") == "action"
 rule _cap_named(caps {Text: Text}, modn Text, uses [Text], t Text) Text
     found = ""
     each w from t.words("[]{}:?!, ")
         c = ""
         if ast.is_cap_ty(w)
             c = w
+        else if w.starts_with("rule(=*")
+            c = "action"
         else if ast.has_rule_ty(w)
             c = "rule"
         else if caps.contains(w)
@@ -104,7 +110,7 @@ rule _cap_named(caps {Text: Text}, modn Text, uses [Text], t Text) Text
 end
 
 // The capability inside a value of type `t`, at any depth; "" when it holds none. A rule value is not one: what a rule does with a capability
-// is in its type, because it has to be handed one.
+// is in its type, because it has to be handed one. An `action` is one ("action"): it may hold a capability its type does not name.
 rule _cap_in(env Env, t Text) Text
     c = _held_in(env, t)
     if c == "rule"
@@ -125,7 +131,14 @@ end
 >> _cap_phrase("Button", "rule") == "`Button`, which holds a rule value"
 >> _cap_phrase("io.Out", "io.Out") == "a capability (`io.Out`)"
 >> _cap_phrase("Holder", "io.Out") == "`Holder`, which holds a capability (`io.Out`)"
+>> _cap_phrase("Holder", "action") == "`Holder`, which holds an action"
 rule _cap_phrase(t Text, cap Text) Text
+    if cap == "action"
+        if ast.is_rule_ty(t)
+            return f"an action (`{t}`)"
+        end
+        return f"`{t}`, which holds an action"
+    end
     if cap == "rule"
         if ast.is_rule_ty(t)
             return f"a rule value (`{t}`)"
@@ -141,11 +154,11 @@ end
 // `what` (`==`, `.unique`, ..) compares or orders values of type `t`: an error when that is or holds a capability.
 rule _no_cap_cmp(prog ast.ProgramAst, env Env, ln Int, what Text, verb Text, t Text) ast.ProgramAst
     cap = _held_in(env, t)
-    if cap == "rule" and ast.is_rule_ty(t)
+    if cap in ["rule", "action"] and ast.is_rule_ty(t)
         prog.errors.add(f"line {ln}: `{what}` cannot {verb} {_cap_phrase(t, cap)}; {verb} what the rule returns, or keep a name next to it and {verb} that")
     else if cap != ""
         kind = "capability"
-        if cap == "rule"
+        if cap in ["rule", "action"]
             kind = "rule value"
         end
         prog.errors.add(f"line {ln}: `{what}` cannot {verb} {_cap_phrase(t, cap)}; a {kind} has no value of its own, so {verb} a plain field instead")
@@ -497,7 +510,7 @@ end
 
 // What an operation needs, for a message.
 rule _op_need(name Text) Text
-    if name in ["add", "pop", "remove_at", "sum", "first", "last", "min", "max", "map", "keep", "any", "all", "sorted", "unique", "reversed", "concat", "join"]
+    if name in ["add", "pop", "remove_at", "sum", "first", "last", "min", "max", "map", "keep", "any", "all", "fold", "sorted", "unique", "reversed", "concat", "join"]
         return "a list"
     end
     if name in ["trim", "lower", "upper", "words", "lines", "chars", "codes", "split", "replace", "after", "pad_start", "starts_with", "ends_with", "is_digits", "is_letters"]
@@ -518,6 +531,16 @@ end
 rule _type_compat(got Text, want Text) Bool
     if got == "?" or want == "?" or want == "" or got == want
         return true
+    end
+    // L3: a rule may be passed where an action is wanted (it holds nothing); an action never fits a rule
+    if ast.is_action_ty(want)
+        return ast.is_rule_ty(got) and ast.as_action(got) == want
+    end
+    if ast.is_rule_ty(want) or ast.is_rule_ty(got) and not (_is_opt(want) or want.contains("!"))
+        return false
+    end
+    if _is_opt(got) and _is_opt(want) and ast.is_rule_ty(_opt_inner(want)) and ast.is_rule_ty(_opt_inner(got))
+        return _type_compat(_opt_inner(got), _opt_inner(want))
     end
     // an `fs.Files` may be passed where `fs.Read` is wanted (the callee can only read)
     if got == "fs.Files" and want == "fs.Read"
@@ -1282,12 +1305,30 @@ rule _check_dropped(prog ast.ProgramAst, body [Int], tail Bool, rule_fails Bool,
     prog
 end
 
+// `?` inside an inline rule leaves the inline rule, not the rule it is written in.
+rule _check_try_inline(prog ast.ProgramAst, env Env, inner Int, ln Int) ast.ProgramAst
+    if env.cur_err == "" and not _is_opt(env.cur_ret)
+        prog.errors.add(f"line {ln}: `?` in an inline rule hands the failure to whoever calls the inline rule, and this one cannot fail; handle the value inside it (`.or(default)`), or write a named rule that `fails`")
+        return prog
+    end
+    env.cur_rule = "this inline rule"
+    n0 = prog.errors.len
+    prog = _check_try_ctx(prog, env, inner, ln)
+    each i from n0..prog.errors.len
+        prog.errors[i] = prog.errors[i].replace("rule `this inline rule`", "this inline rule")
+    end
+    prog
+end
+
 // `?` (ETry) hands a failure to the caller, so the enclosing rule must be able to fail the same way.
 rule _check_try_ctx(prog ast.ProgramAst, env Env, inner Int, ln Int) ast.ProgramAst
     if env.cur_rule == "" or inner < 0 or inner >= prog.exprs.len
         return prog
     end
     rn = env.cur_rule
+    if rn == "~inline"
+        return _check_try_inline(prog, env, inner, ln)
+    end
     rule_fails = env.cur_err != ""
     rule_opt = (not rule_fails) and _is_opt(env.cur_ret)
     if not rule_fails and not rule_opt
@@ -1428,6 +1469,10 @@ rule _check_fn_arg(prog ast.ProgramAst, env Env, ln Int, args [Int], list_ty Tex
     when found
         Hold(rd) =>
             shown = _fn_arg_name(prog, aid)
+            if ast.is_action_ty(prog.exprs[aid].ty)
+                prog.errors.add(f"line {ln}: `.{mname}({shown})` takes a rule, but `{shown}` is an action, which may hold a capability; a list rule has no authority: write the loop with `each` instead")
+                return prog
+            end
             if rd.params.len != 1
                 prog.errors.add(f"line {ln}: `.{mname}({shown})` needs a rule that takes exactly 1 parameter (the item), but `{shown}` takes {rd.params.len}")
             else if _capability_ty(rd.params[0].ty)
@@ -1450,8 +1495,61 @@ rule _check_fn_arg(prog ast.ProgramAst, env Env, ln Int, args [Int], list_ty Tex
                     if env.names.contains(nm) and _known_ty(env.names[nm])
                         prog.errors.add(f"line {ln}: `.{mname}({nm})` needs a rule that takes the item, but `{nm}` is {_ty_show(env.names[nm])}")
                     end
+                ast.EInline(_, _, _) => _ = 0   // reported by _check_inline
                 _ =>
                     prog.errors.add(f"line {ln}: `.{mname}(..)` needs a rule that takes the item: a rule of this file, `module.rule` or a rule value")
+            end
+    end
+    prog
+end
+
+// `xs.fold(start, rule)`: the rule takes the value so far and the item, and gives the next value, of the type of `start`.
+rule _check_fold(prog ast.ProgramAst, env Env, ln Int, args [Int], list_ty Text) ast.ProgramAst
+    if args.len != 2
+        prog.errors.add(f"line {ln}: `.fold(..)` takes the start value and a rule, found {args.len} arguments; write `xs.fold(0, (total, x) => total + x)`")
+        return prog
+    end
+    sty = prog.exprs[args[0]].ty
+    if _open_ty(sty)
+        prog.errors.add(f"line {ln}: cannot tell what the start value of `.fold(..)` holds; write it with its type, for example `[Int]()` or " + "`{Text: Int}()`")
+        return prog
+    end
+    aid = args[1]
+    when _fn_arg_rule(prog, env, aid)
+        Hold(rd) =>
+            shown = _fn_arg_name(prog, aid)
+            if ast.is_action_ty(prog.exprs[aid].ty)
+                prog.errors.add(f"line {ln}: `.fold(.., {shown})` takes a rule, but `{shown}` is an action, which may hold a capability; a list rule has no authority: write the loop with `each` instead")
+                return prog
+            end
+            if rd.params.len != 2
+                prog.errors.add(f"line {ln}: `.fold(.., {shown})` needs a rule that takes 2 parameters (the value so far, the item), but `{shown}` takes {rd.params.len}")
+                return prog
+            end
+            each pm from rd.params
+                pcap = _cap_in(env, pm.ty)
+                if pcap != ""
+                    prog.errors.add(f"line {ln}: `.fold(.., {shown})`: `{shown}` takes {_cap_phrase(pm.ty, pcap)}; a list rule has no authority: write the loop with `each` instead")
+                    return prog
+                end
+            end
+            if _known_ty(sty) and not _value_fits(sty, rd.params[0].ty)
+                prog.errors.add(f"line {ln}: `.fold(.., {shown})` starts with {sty}, but the first parameter of `{shown}` is {rd.params[0].ty}")
+            else if list_ty.starts_with("[") and _known_ty(list_ty) and not _value_fits(_elem_type(list_ty), rd.params[1].ty)
+                prog.errors.add(f"line {ln}: `.fold(.., {shown})` passes each {_elem_type(list_ty)} to `{shown}`, whose second parameter is {rd.params[1].ty}")
+            else if rd.err_ty != ""
+                prog.errors.add(f"line {ln}: `.fold(.., {shown})` needs a rule that cannot fail, but `{shown}` is `fails {rd.err_ty}`; handle the failure inside the rule with `when`")
+            else if _known_ty(sty) and rd.ret_ty != sty and rd.ret_ty != "?"
+                fhint = ""
+                if sty == "Int" and rd.ret_ty == "Float"
+                    fhint = "; start with a Float (`0.0`)"
+                end
+                prog.errors.add(f"line {ln}: `.fold(.., {shown})` starts with {sty}, but `{shown}` returns {_fn_ret_text(rd)}; the result must have the type of the start value{fhint}")
+            end
+        Absent =>
+            when prog.exprs[aid].kind
+                ast.EInline(_, _, _) => _ = 0   // reported by _check_inline
+                _ => prog.errors.add(f"line {ln}: the second argument of `.fold(..)` is a rule that takes the value so far and the item: `(total, x) => total + x`, or the name of a rule")
             end
     end
     prog
@@ -1501,6 +1599,11 @@ rule _check_sort_key(prog ast.ProgramAst, env Env, ln Int, aid Int, list_ty Text
     end
     when _fn_arg_rule(prog, env, aid)
         Hold(kr) =>
+            if ast.is_action_ty(prog.exprs[aid].ty)
+                kact = _fn_arg_name(prog, aid)
+                prog.errors.add(f"line {ln}: `.sorted({kact})` takes a rule, but `{kact}` is an action, which may hold a capability; a list rule has no authority: sort by a plain field (`.sorted(.field)`), or work the keys out in an `each` loop first")
+                return prog
+            end
             kcap = _rule_param_cap(env, kr)
             if kcap != ""
                 kshown = _fn_arg_name(prog, aid)
@@ -1975,6 +2078,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "list.remove_at" => return "I"
         "list.get" => return "I"
         "list.concat" => return "S"
+
         "list.count" => return "E"
         "list.index_of" => return "E"
         "list.contains" => return "E"
@@ -2656,6 +2760,11 @@ rule _val_label(prog ast.ProgramAst, id Int) Text
     end
     if id >= 0 and id < prog.exprs.len
         when prog.exprs[id].kind
+            ast.EInline(ips, _, _) =>
+                if ips.len == 1
+                    return f"{ips[0].name} => .."
+                end
+                return f"({ips.map(p => p.name).join(", ")}) => .."
             ast.ECall(callee, _, _) =>
                 if callee >= 0 and callee < prog.exprs.len
                     when prog.exprs[callee].kind
@@ -3308,9 +3417,18 @@ rule _kids_of(prog ast.ProgramAst, id Int) [Int]
         ast.ERange(lo, hi) =>
             kids.add(lo)
             kids.add(hi)
+        ast.EInline(_, body, _) => kids.add(body)
         _ => _ = 0
     end
     kids
+end
+
+// Is this an inline rule? Its body runs when it is called, not where it is written.
+rule _is_inline(prog ast.ProgramAst, id Int) Bool
+    when prog.exprs[id].kind
+        ast.EInline(_, _, _) => true
+        _ => false
+    end
 end
 
 // Does the method `m` on a capability of type `cty` change something (write, print, draw a random number, wait)? Queries do not.
@@ -3355,11 +3473,16 @@ end
 // and the capability behind any call that receives or uses one (`out.print(..)`, `note(out, ..)`, `rng.int(..)`).
 rule _fx_roots(prog ast.ProgramAst, env Env, id Int, depth Int) [Text]
     roots = [Text]()
-    if id < 0 or id >= prog.exprs.len or depth > 40
+    if id < 0 or id >= prog.exprs.len or depth > 40 or _is_inline(prog, id)
         return roots
     end
     when prog.exprs[id].kind
         ast.ECall(callee, args, _) =>
+            // L3: an action may use the capability it holds
+            if ast.is_action_ty(prog.exprs[callee].ty)
+                art = _root_ident(prog, callee)
+                roots.add(art + "!")   // any capability may be inside it
+            end
             when prog.exprs[callee].kind
                 ast.EField(cb, cm) =>
                     if cb >= 0
@@ -3401,7 +3524,7 @@ end
 
 // Does the expression read a property of a capability (`h.out.written`)?
 rule _reads_cap(prog ast.ProgramAst, id Int, depth Int) Bool
-    if id < 0 or id >= prog.exprs.len or depth > 40
+    if id < 0 or id >= prog.exprs.len or depth > 40 or _is_inline(prog, id)
         return false
     end
     when prog.exprs[id].kind
@@ -3439,6 +3562,13 @@ rule _mentions(prog ast.ProgramAst, id Int, name Text, depth Int) Bool
     false
 end
 
+rule _action_name(root Text) Text
+    if root == ""
+        return "?"
+    end
+    root
+end
+
 // Operands that are evaluated in no defined order (`unordered`), or in order but with a plain read of a name another operand changes.
 // Returns the name that is in conflict, or "" when the operands are fine.
 rule _order_conflict(prog ast.ProgramAst, env Env, kids [Int], unordered Bool) Text
@@ -3456,7 +3586,10 @@ rule _order_conflict(prog ast.ProgramAst, env Env, kids [Int], unordered Bool) T
         end
     end
     if unordered and n_eff >= 2
-        if first_root.ends_with(".")
+        if first_root == "!"
+            return "?"
+        end
+        if first_root.ends_with(".") or first_root.ends_with("!")
             return first_root[0..first_root.len - 1]
         end
         return first_root
@@ -3472,8 +3605,11 @@ rule _order_conflict(prog ast.ProgramAst, env Env, kids [Int], unordered Bool) T
             each j from 0..kids.len
                 held = r.ends_with(".")
                 nm = r
-                if held
+                if held or r.ends_with("!")
                     nm = r[0..r.len - 1]
+                end
+                if j != i and r.ends_with("!") and rootsets[j].len == 0 and _reads_cap(prog, kids[j], 0)
+                    return _action_name(nm)
                 end
                 if j != i and not (r in rootsets[j]) and not (nm in rootsets[j]) and _mentions(prog, kids[j], nm, 0) and (not held or _reads_cap(prog, kids[j], 0))
                     return nm
@@ -3661,6 +3797,10 @@ rule _check_value_call(prog ast.ProgramAst, ln Int, callee Int, t Text, args [In
         lbl = f"`{lbl}`"
     end
     ps = ast.rule_ty_parts(t).params
+    if ps.len > 16
+        prog.errors.add(f"line {ln}: {lbl} takes {ps.len} parameters; a rule value can take at most 16, so put some of them in a `data` record")
+        return prog
+    end
     if args.len != ps.len
         prog.errors.add(f"line {ln}: {lbl} is a `{t}`, so it takes {ps.len} args, found {args.len}")
         return prog
@@ -3687,6 +3827,413 @@ rule _name_clash(prog ast.ProgramAst, env Env, ln Int, nm Text, t Text) ast.Prog
     prog
 end
 
+// ---- L3: inline rules
+
+// `x => x + 1` at the start of a line in a `when` reads as an arm; as an inline rule it is written `(x) => x + 1`.
+rule _arm_inline_hint(arm ast.ArmNode) Text
+    c = arm.pat_name.chars.first.or("")
+    if arm.pat_mod == "" and arm.pat_binds.len == 0 and c.is_letters and c == c.lower
+        return f"; if this line is an inline rule and not an arm, write `({arm.pat_name}) => ..`"
+    end
+    ""
+end
+
+// Does an inline rule take its type from what this expression is given to: the rule itself, or one in a list, a map or a call here?
+rule _has_inline(prog ast.ProgramAst, id Int) Bool
+    if id < 0 or id >= prog.exprs.len
+        return false
+    end
+    when prog.exprs[id].kind
+        ast.EInline(_, _, _) => return true
+        ast.EList(items) => return _any_inline(prog, items)
+        ast.EMap(_, vs) => return _any_inline(prog, vs)
+        ast.ECall(callee, args, _) =>
+            when prog.exprs[callee].kind
+                ast.EIdent(cn) => return cn in ["Hold", "Pass", "Fail"] and _any_inline(prog, args)
+                _ => return false
+            end
+        _ => return false
+    end
+    false
+end
+
+rule _any_inline(prog ast.ProgramAst, ids [Int]) Bool
+    each id from ids
+        if _has_inline(prog, id)
+            return true
+        end
+    end
+    false
+end
+
+// The type the field `name` (or the one at `ai`, when `name` is "") has in `fields`; "" when there is none.
+rule _slot_ty(fields [ast.FieldDecl], name Text, ai Int) Text
+    each i from 0..fields.len
+        if (name != "" and fields[i].name == name) or (name == "" and i == ai)
+            return fields[i].ty
+        end
+    end
+    ""
+end
+
+// The type an argument of a call is expected to have, for an inline rule in it; "" when nothing says. For a list method the text starts
+// with `~item ` or `~fold `: the rule may not hold a capability. The receiver is checked already.
+rule _arg_want(prog ast.ProgramAst, env Env, callee Int, args [Int], names [Text], ai Int, want Text) Text
+    aname = names.get(ai).or("")
+    if ast.is_rule_ty(prog.exprs[callee].ty)
+        return ast.rule_ty_parts(prog.exprs[callee].ty).params.get(ai).or("")
+    end
+    when prog.exprs[callee].kind
+        ast.EIdent(cn) =>
+            if env.rules.contains(cn)
+                if ai < env.rules[cn].params.len
+                    return env.rules[cn].params[ai].ty
+                end
+                return ""
+            end
+            if env.datas.contains(cn)
+                return _slot_ty(env.datas[cn].fields, aname, ai)
+            end
+            if env.variant_to_choice.contains(cn)
+                each lv from env.choices[env.variant_to_choice[cn]].variants
+                    if lv.name == cn
+                        return _slot_ty(lv.fields, aname, ai)
+                    end
+                end
+            end
+            if env.names.contains(cn) and ast.is_rule_ty(env.names[cn])
+                return ast.rule_ty_parts(env.names[cn]).params.get(ai).or("")
+            end
+            if cn == "Hold" and _is_opt(want)
+                return _opt_inner(want)
+            end
+            if cn == "Pass" and _top_bang(want) > 0
+                return want[0.._top_bang(want)]
+            end
+            if cn == "Fail" and _top_bang(want) > 0
+                return want[_top_bang(want) + 1..want.len]
+            end
+        ast.EField(b, m) =>
+            bt = prog.exprs[b].ty
+            fty = _field_rule_ty(env, bt, m)
+            if fty != ""
+                return ast.rule_ty_parts(fty).params.get(ai).or("")
+            end
+            if bt.starts_with("UserMod:")
+                modn = bt.after("UserMod:")
+                if not env.mods.contains(modn)
+                    return ""
+                end
+                mp = env.mods[modn]
+                raw = ""
+                each mr from mp.rules
+                    if mr.name == m and ai < mr.params.len
+                        raw = mr.params[ai].ty
+                    end
+                end
+                each md from mp.datas
+                    if md.name == m
+                        raw = _slot_ty(md.fields, aname, ai)
+                    end
+                end
+                each mc from mp.choices
+                    each mv from mc.variants
+                        if mv.name == m
+                            raw = _slot_ty(mv.fields, aname, ai)
+                        end
+                    end
+                end
+                return _qualify_ty(modn, mp, raw)
+            end
+            if _is_list(bt)
+                item = _elem_type(bt)
+                if m in ["map", "sorted"]
+                    return "~item " + ast.rule_ty([item], "?", "")
+                end
+                if m in ["keep", "any", "all"]
+                    return "~item " + ast.rule_ty([item], "Bool", "")
+                end
+                if m == "fold" and (args.len != 2 or ai != 1 or _open_ty(prog.exprs[args[0]].ty))
+                    return "~none"
+                end
+                if m == "fold"
+                    st = prog.exprs[args[0]].ty
+                    return "~fold " + ast.rule_ty([st, item], st, "")
+                end
+                if m == "add"
+                    return item
+                end
+                if m == "concat"
+                    return bt
+                end
+            end
+            if m in ["map", "keep", "any", "all", "sorted", "fold"] and not _is_list(bt) and _known_ty(bt) and not _open_ty(bt)
+                return "~none"
+            end
+            if m == "or" and _is_opt(bt)
+                return _opt_inner(bt)
+            end
+            if m == "or" and _top_bang(bt) > 0
+                return bt[0.._top_bang(bt)]
+            end
+        _ => _ = 0
+    end
+    ""
+end
+
+// The type of the place an assignment stores into, when the value has an inline rule in it.
+rule _target_ty(prog ast.ProgramAst, env Env, target Int) Text
+    when prog.exprs[target].kind
+        ast.EIdent(nm) => return env.names.get(nm).or("")
+        _ => return _check_expr(prog, env, target, "").exprs[target].ty
+    end
+    ""
+end
+
+// The variables of the enclosing rule that `body` reads, with their types, in the order they first appear. `params` are the inline rule's own.
+rule _captures(prog ast.ProgramAst, env Env, params [ast.ParamDecl], body Int) [ast.ParamDecl]
+    own = {Text}()
+    each p from params
+        own.add(p.name)
+    end
+    found = [ast.ParamDecl]()
+    seen = {Text}()
+    stack = [body]
+    while stack.len > 0
+        id = stack.pop().or(-1)
+        if id < 0 or id >= prog.exprs.len
+            continue
+        end
+        here = [ast.ParamDecl]()
+        when prog.exprs[id].kind
+            ast.EIdent(nm) => here.add(ast.ParamDecl(nm, prog.exprs[id].ty))
+            ast.EInline(_, _, inner) => here = inner
+            ast.ECall(callee, args, _) =>
+                // `total(3)` is always the rule `total`, also next to a variable `total`
+                named = false
+                when prog.exprs[callee].kind
+                    ast.EIdent(cn) => named = env.rules.contains(cn)
+                    _ => _ = 0
+                end
+                stack = stack.concat(args.reversed)
+                if not named
+                    stack.add(callee)
+                end
+            _ => stack = stack.concat(_kids_of(prog, id).reversed)
+        end
+        each h from here
+            if not (h.name in own) and not (h.name in seen) and env.names.contains(h.name) and not (h.name in env.consts)
+                seen.add(h.name)
+                found.add(h)
+            end
+        end
+    end
+    found
+end
+
+// `.add(..)`, `.pop()` and the like on a captured variable: the inline rule holds a copy, so the change would be lost.
+rule _check_captured_change(prog ast.ProgramAst, body Int, caps [ast.ParamDecl]) ast.ProgramAst
+    stack = [body]
+    while stack.len > 0
+        id = stack.pop().or(-1)
+        if id < 0 or id >= prog.exprs.len or _is_inline(prog, id)
+            continue
+        end
+        when prog.exprs[id].kind
+            ast.ECall(callee, _, _) =>
+                when prog.exprs[callee].kind
+                    ast.EField(b, m) =>
+                        if m in ["add", "pop", "remove_at", "remove"] and b >= 0 and (prog.exprs[b].ty.starts_with("[") or prog.exprs[b].ty.starts_with("{"))
+                            root = _root_ident(prog, b)
+                            if caps.any(c => c.name == root)
+                                prog.errors.add(f"line {prog.exprs[id].line}: `{root}` was captured as a copy, so this change would be lost; return the new value")
+                            end
+                        end
+                    _ => _ = 0
+                end
+            _ => _ = 0
+        end
+        stack = stack.concat(_kids_of(prog, id))
+    end
+    prog
+end
+
+// `x => x + n`. `want` is the rule type of the place it is given to ("" when nothing says; see `_arg_want`): it gives the parameters written
+// without a type theirs, and the result the body must fit. Runs again for each pass over a loop body, so it writes nothing it later reads.
+rule _check_inline(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
+    ln = prog.exprs[id].line
+    if want == "~none"
+        prog.exprs[id].ty = "?"   // the call it is given to is an error of its own
+        return prog
+    end
+    params = [ast.ParamDecl]()
+    body = -1
+    when prog.exprs[id].kind
+        ast.EInline(ps, b, _) =>
+            params = ps
+            body = b
+        _ => return prog
+    end
+    w = want
+    of_list = want.starts_with("~item ") or want.starts_with("~fold ")
+    if of_list
+        w = want[6..want.len]
+    end
+    while w.ends_with("?") and w.len > 1 and not ast.is_rule_ty(w)
+        w = w[0..w.len - 1]
+    end
+    has = ast.is_rule_ty(w)
+    wt = ast.RuleTy([Text](), "?", "", false)
+    // what the expression is after an error here, so the place it goes to reports nothing more
+    after = "?"
+    if has
+        wt = ast.rule_ty_parts(w)
+        if wt.ret != "?"
+            after = w
+        end
+    end
+    prog.exprs[id].ty = after
+    n0 = prog.errors.len
+    if has and wt.params.len != params.len
+        takes = f"{wt.params.len} parameters"
+        if wt.params.len == 1
+            takes = "1 parameter"
+        end
+        what = f"a `{w}`"
+        if want.starts_with("~item ")
+            what = "a rule that takes the item"
+        else if want.starts_with("~fold ")
+            what = "a rule that takes the value so far and the item"
+        end
+        prog.errors.add(f"line {ln}: this inline rule takes {params.len}, but {what} is needed here, which takes {takes}")
+        return prog
+    end
+    benv = env
+    benv.cur_rule = "~inline"
+    benv.cur_ret = ""
+    benv.cur_err = ""
+    ptys = [Text]()
+    each i from 0..params.len
+        p = params[i]
+        pty = p.ty
+        if pty != ""
+            prog = _check_written_type(prog, env, ln, pty)
+        else if has and _known_ty(wt.params[i]) and not _open_ty(wt.params[i])
+            pty = wt.params[i]
+        else
+            if n0 == 0 or not has
+                prog.errors.add(f"line {ln}: the type of `{p.name}` is not known here; write it: `({p.name} Int) => ..`")
+            end
+            return prog
+        end
+        ptys.add(pty)
+        if p.name == "_"
+            continue
+        end
+        if p.name == "desc"
+            prog.errors.add(f"line {ln}: `desc` is reserved for `.sorted(desc)`; use another parameter name")
+        end
+        if p.name == "sys"
+            prog.errors.add(f"line {ln}: only `main` receives `sys`; use another parameter name")
+        else if env.names.contains(p.name)
+            prog.errors.add(f"line {ln}: the parameter `{p.name}` of this inline rule has the same name as a variable already in scope; use another name")
+        end
+        prog = _name_clash(prog, env, ln, p.name, pty)
+        benv.names[p.name] = pty
+    end
+    eff = ""
+    if has and wt.ret != "?"
+        benv.cur_ret = wt.ret
+        benv.cur_err = wt.err
+        eff = _rule_call_ty(w)
+    end
+    bwant = eff
+    if eff == "Nothing"
+        bwant = ""
+    end
+    prog = _check_expr(prog, benv, body, bwant)
+    if prog.errors.len > n0
+        return prog
+    end
+    bty = prog.exprs[body].ty
+    ret = wt.ret
+    err = wt.err
+    if eff == "Nothing"
+        if bty != "Nothing"
+            prog.errors.add(f"line {ln}: this inline rule gives {_ty_show(bty)}, but a `{w}` gives nothing back; use a call that does its work and returns nothing, or change the type of the place it goes to")
+        end
+    else if eff != ""
+        prog = _coerce_ret(prog, body, eff)
+        bty = prog.exprs[body].ty
+        if err == "" and _yields_result(prog, body)
+            prog.errors.add(f"line {ln}: the value of this inline rule can fail, but {ret} is expected; handle the failure inside it (`.or(default)`)")
+        else if not _type_compat(bty, eff)
+            fhint = _float_hint(prog, body, bty, eff)
+            if want.starts_with("~fold ") and ret == "Int" and bty == "Float"
+                fhint = "; the result has the type of the start value, so start with a Float (`0.0`)"
+            end
+            prog.errors.add(f"line {ln}: this inline rule gives {bty}, expected {eff}{fhint}")
+        else if _bare_ok(bty, eff) and not _yields_result(prog, body)
+            prog.errors.add(f"line {ln}: this inline rule can fail, so its value must be `Pass(...)` or `Fail(...)`, not a bare {bty}; write `Pass(value)`")
+        else
+            prog = _check_ret_value(prog, body, eff, ln)
+        end
+    else
+        ret = bty
+        at = _top_bang(bty)
+        if at > 0
+            ret = bty[0..at]
+            err = bty[at + 1..bty.len]
+        end
+        if _yields_result(prog, body)
+            prog.errors.add(f"line {ln}: the value of this inline rule can fail; handle the failure inside it (`.or(default)`), or write a named rule that `fails`")
+        else if ret != "Nothing" and (not _known_ty(ret) or _open_ty(ret))
+            prog.errors.add(f"line {ln}: cannot tell what this inline rule gives; write an empty value with its type (`[Int]()`), or write a named rule")
+        end
+    end
+    caps = _captures(prog, env, params, body)
+    held = ""
+    held_cap = ""
+    held_ty = ""
+    each ci from 0..caps.len
+        c = caps[ci]
+        if c.ty == "System"
+            prog.errors.add(f"line {ln}: an inline rule cannot use `{c.name}` itself; bind the capability first (`out = {c.name}.out`) and use that")
+        else if _open_ty(c.ty) or not (_known_ty(c.ty) or c.ty == "Nothing")
+            prog.errors.add(f"line {ln}: cannot tell what `{c.name}` holds where this inline rule captures it; give it a type before this line, for example `{c.name} = [Int]()`")
+        end
+        cc = _cap_in(env, c.ty)
+        if cc != "" and held == ""
+            held = c.name
+            held_cap = cc
+            held_ty = c.ty
+        end
+        if c.name in env.resvars
+            caps[ci].ty = "?"
+        end
+    end
+    prog = _check_captured_change(prog, body, caps)
+    is_act = held != ""
+    if is_act and has and not wt.action
+
+        fix = "; declare the place it goes to as an `action(..)`"
+        if of_list
+            fix = "; a list rule has no authority: write the loop with `each` instead"
+        end
+        prog.errors.add(f"line {ln}: this inline rule captures `{held}`, {_cap_phrase(held_ty, held_cap)}, so it is an action, and a rule is needed here{fix}")
+    end
+    if prog.errors.len > n0
+        return prog
+    end
+    prog.exprs[id].kind = ast.EInline(params, body, caps)
+    rty = ast.rule_ty(ptys, ret, err)
+    if is_act or wt.action
+        rty = ast.as_action(rty)
+    end
+    prog.exprs[id].ty = rty
+    prog
+end
+
 rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
     if id < 0 or id >= prog.exprs.len
         return prog
@@ -3707,6 +4254,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             ty = "Text"
         ast.ENothing => ty = "Nothing"
         ast.EBytesData(_) => ty = "Bytes"
+        ast.EInline(_, _, _) => return _check_inline(prog, env, id, want)
+        ast.EClosure(_, _) => return prog
         ast.ETodo =>
             if want != ""
                 ty = want
@@ -3819,6 +4368,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             end
             each it2 from items
                 t2 = prog.exprs[it2].ty
+                // one action among rules makes it a list of actions
+                if ast.is_action_ty(t2) and ast.is_rule_ty(ety)
+                    ety = ast.as_action(ety)
+                end
                 if _known_ty(t2)
                     if first_k == ""
                         first_k = t2
@@ -3881,6 +4434,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ast.EMap(_, _) => v_want = "~json"
                         _ => _ = 0
                     end
+                else if _has_inline(prog, vs[i])
+                    v_want = _map_val_type(want)
                 end
                 prog = _check_expr(prog, env, vs[i], v_want)
                 if kty == "?"
@@ -3918,6 +4473,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             each mi from 0..ks.len
                 k2 = prog.exprs[ks[mi]].ty
                 v2 = prog.exprs[vs[mi]].ty
+                if ast.is_action_ty(v2) and ast.is_rule_ty(vty)
+                    vty = ast.as_action(vty)
+                end
                 if _known_ty(k2) and mi == 0 and (k2 in ["Float", "Bool", "Bytes", "json.Value"] or k2.starts_with("[") or k2.starts_with("{"))
                     prog.errors.add(f"line {prog.exprs[ks[mi]].line}: a map key must be Text or Int, found {k2}; use a list of records, or convert the key (`Text(x)`)")
                 end
@@ -4641,8 +5199,33 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     is_sorted_call = sm in ["sorted", "map", "keep", "any", "all"]
                 _ => _ = 0
             end
-            each a from args
+            // an inline rule takes the types of its parameters from the receiver or the callee, so that is checked before the arguments
+            pre = false
+            if _any_inline(prog, args)
+                when prog.exprs[callee].kind
+                    ast.EIdent(_) => _ = 0
+                    ast.EList(_) => _ = 0
+                    ast.EMap(_, _) => _ = 0
+                    ast.ESet(_) => _ = 0
+                    ast.EField(pb, _) =>
+                        pb_want = ""
+                        when prog.exprs[pb].kind
+                            ast.EIdent(_) => pb_want = "~base"
+                            _ => _ = 0
+                        end
+                        prog = _check_expr(prog, env, pb, pb_want)
+                        pre = true
+                    _ =>
+                        prog = _check_expr(prog, env, callee, "")
+                        pre = true
+                end
+            end
+            each ai0 from 0..args.len
+                a = args[ai0]
                 a_want = ""
+                if _has_inline(prog, a)
+                    a_want = _arg_want(prog, env, callee, args, arg_names, ai0, want)
+                end
                 if is_sorted_call
                     when prog.exprs[a].kind
                         ast.EIdent(_) => a_want = "~key"
@@ -4822,6 +5405,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         prog.errors.add(f"line {ln}: `{cname}` is {_ty_show(ntw)}, not a rule, so it cannot be called{nfix}")
                     else
                         chint = _call_hint(cname)
+                        if cname == "action"
+                            chint = "; `action(..)` is a type, not a value: an action value is an inline rule that uses a capability, or any rule"
+                        end
                         if chint == ""
                             chint = _closest_call(env, cname)
                         end
@@ -4833,7 +5419,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ast.EIdent(_) => cbase_want = "~base"
                         _ => _ = 0
                     end
-                    prog = _check_expr(prog, env, base_id, cbase_want)
+                    if not pre
+                        prog = _check_expr(prog, env, base_id, cbase_want)
+                    end
                     bt = prog.exprs[base_id].ty
                     value_ty = _field_rule_ty(env, bt, mname)
                     if value_ty != ""
@@ -4868,6 +5456,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     end
                     if mname in ["map", "keep", "any", "all"] and bt.starts_with("[")
                         prog = _check_fn_arg(prog, env, ln, args, bt, mname)
+                    end
+                    if mname == "fold" and bt.starts_with("[")
+                        prog = _check_fold(prog, env, ln, args, bt)
                     end
                     if mname == "or_err" and bt.len > 1 and _is_opt(bt) and not (_top_bang(bt) > 0) and not bt.starts_with("StdMod:") and not bt.starts_with("UserMod:")
                         prog.errors.add(f"line {ln}: `.or_err(..)` is for a Result (`T fails E`), not an Option ({bt}); write `.ok_or(e)?` to turn an Option into a failure")
@@ -5453,6 +6044,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             prog = _coerce_to(prog, args[0], _opt_inner(bt), true)
                         end
                         ty = prog.exprs[args[0]].ty
+                        // an action, or a rule when there is none: an action
+                        if ast.is_rule_ty(ty) and _is_opt(bt) and ast.is_action_ty(_opt_inner(bt))
+                            ty = ast.as_action(ty)
+                        end
                         // `v.as_list.or([])`: an open default (`[]`, `{}`) takes the Option's json.Value type
                         if _is_opt(bt) and _known_ty(bt) and not bt.contains("!") and not _known_ty(ty) and _opt_inner(bt).contains("json.Value")
                             ty = _opt_inner(bt)
@@ -5500,6 +6095,11 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         end
                     else if mname in ["map", "keep", "any", "all"] and bt.starts_with("[")
                         ty = _fn_call_type(prog, env, args, bt, mname)
+                    else if mname == "fold" and bt.starts_with("[")
+                        ty = "?"
+                        if args.len == 2 and not _open_ty(prog.exprs[args[0]].ty)
+                            ty = prog.exprs[args[0]].ty
+                        end
                     else if mname == "reverse" and (bt.starts_with("[") or bt == "Text" or bt == "?")
                         prog.errors.add(f"line {ln}: `.reverse()` was removed (lists do not mutate in place); use `.reversed` for a new reversed value")
                         ty = bt
@@ -5579,7 +6179,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         prog = _check_expr(prog, env, callee, "")
                     end
                 _ =>
-                    prog = _check_expr(prog, env, callee, "")
+                    if not pre
+                        prog = _check_expr(prog, env, callee, "")
+                    end
                     cty = prog.exprs[callee].ty
                     if ast.is_rule_ty(cty)
                         value_ty = cty
@@ -6252,12 +6854,12 @@ rule _check_when_arms(prog ast.ProgramAst, env Env, head_ty Text, arms [ast.ArmN
             else if ht == "json.Value" and arm2.pat_mod != "json" and arm2.pat_name in allowed
                 prog.errors.add(f"line {arm2.line}: the cases of json.Value are written with their module: `json.{arm2.pat_name}`, not `{arm2.pat_name}`")
             else if not (arm2.pat_name in allowed)
-                prog.errors.add(f"line {arm2.line}: `{arm2.pat_name}` is not a case of {what} (its cases: {cases}); check the spelling, or use `_` for everything else")
+                prog.errors.add(f"line {arm2.line}: `{arm2.pat_name}` is not a case of {what} (its cases: {cases}); check the spelling, or use `_` for everything else{_arm_inline_hint(arm2)}")
             end
         else if mode == "NONE"
             prog.errors.add(f"line {arm2.line}: a Float cannot be matched by `when`; `{arm2.pat_name}` never matches. Compare it with `if`")
         else if arm2.pat_mod != mode
-            prog.errors.add(f"line {arm2.line}: this `when` is over type {ht}, so its arms must be {ht} literals (or `_`), not `{arm2.pat_name}`")
+            prog.errors.add(f"line {arm2.line}: this `when` is over type {ht}, so its arms must be {ht} literals (or `_`), not `{arm2.pat_name}`{_arm_inline_hint(arm2)}")
         end
     end
     prog
@@ -6513,7 +7115,11 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
         end
         when st.kind
             ast.SAssign(target, op, val) =>
-                prog = _check_expr(prog, env, val, "")
+                v_want = ""
+                if _has_inline(prog, val)
+                    v_want = _target_ty(prog, env, target)
+                end
+                prog = _check_expr(prog, env, val, v_want)
                 vty = prog.exprs[val].ty
                 tnode = prog.exprs[target]
                 // `r = Pass([])`: the Result's payload is an empty list or map that nothing can fill in later
@@ -6574,7 +7180,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                             end
                             if op == "=" and _is_opt(env.names[nm]) and _is_opt(vty) and _known_ty(env.names[nm]) and _known_ty(vty) and _slot_class(env.names[nm]) != _slot_class(vty)
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type")
-                            else if op == "=" and (ast.is_rule_ty(env.names[nm]) or ast.is_rule_ty(vty)) and _types_clash(env.names[nm], vty)
+                            else if op == "=" and (ast.is_rule_ty(env.names[nm]) or ast.is_rule_ty(vty)) and _known_ty(vty) and _known_ty(env.names[nm]) and not _type_compat(vty, env.names[nm])
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type")
                             else if op == "=" and c_old != "" and c_new != "" and c_old != c_new
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type")
@@ -6681,7 +7287,12 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                         end
                 end
                 prog = _check_order_assign(prog, env, st.line, target, val)
-            ast.SExpr(ex) => prog = _check_expr(prog, env, ex, "")
+            ast.SExpr(ex) =>
+                x_want = ""
+                if _has_inline(prog, ex) and ast.has_rule_ty(ret_ty)
+                    x_want = ret_ty   // the last value of a rule that returns a rule
+                end
+                prog = _check_expr(prog, env, ex, x_want)
             ast.SDefer(ex) => prog = _check_defer(prog, env, ex, st.line)
             ast.SReturn(ex) =>
                 if ex >= 0
@@ -7944,8 +8555,10 @@ rule _check_set_method(prog ast.ProgramAst, ln Int, bt Text, mname Text, args [I
         prog.errors.add(f"line {ln}: `{bt}` has no method `.contains(..)`; write `x in s`")
         return prog
     end
-    if mname in ["map", "keep", "any", "all"]
-        if mname == "keep"
+    if mname in ["map", "keep", "any", "all", "fold"]
+        if mname == "fold"
+            prog.errors.add(f"line {ln}: a set has no `.fold(..)`; write `s.to_list.fold(start, rule)`")
+        else if mname == "keep"
             prog.errors.add(f"line {ln}: a set has no `.keep(..)`; write `s.to_list.keep(rule).to_set`")
         else
             prog.errors.add(f"line {ln}: a set has no `.{mname}(..)`; write `s.to_list.{mname}(rule)`")
@@ -8305,6 +8918,7 @@ rule _noop_msg(prog ast.ProgramAst, ex Int) Text
         ast.EInt(_) => return "this value on its own line does nothing; assign it (`x = ...`) or remove the line"
         ast.EFloat(_) => return "this value on its own line does nothing; assign it (`x = ...`) or remove the line"
         ast.EBool(_) => return "this value on its own line does nothing; assign it (`x = ...`) or remove the line"
+        ast.EInline(_, _, _) => return "this inline rule on its own line does nothing: writing it does not call it; pass it or assign it (`f = ...`)"
         ast.EList(_) => return "this list on its own line does nothing; assign it (`x = ...`) or remove the line"
         ast.EMap(_, _) => return "this map on its own line does nothing; assign it (`x = ...`) or remove the line"
         ast.ESet(_) => return "this set on its own line does nothing; assign it (`x = ...`) or remove the line"
@@ -9133,6 +9747,7 @@ rule builtin_signatures() [Text]
         "`xs.keep(rule)` -> `[T]`",
         "`xs.any(rule)` -> `Bool`",
         "`xs.all(rule)` -> `Bool`",
+        "`xs.fold(start, rule)` -> `A`",
         "`x.round(digits)` -> `Float`",
         "`x.fixed(digits)` -> `Text`",
         "`x.sqrt()` -> `Float`",
