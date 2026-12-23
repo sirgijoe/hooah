@@ -1,0 +1,31 @@
+// files.append on the real disk, in the folder it runs in: the old bytes stay, and the file is not rewritten on every call.
+rule _show(files fs.Files, name Text) Text
+    f"{files.read_bytes(name).or(Bytes("")).to_list}"
+end
+
+rule main(sys)
+    files = sys.files
+    _ = files.write_bytes("nul.bin", Bytes([65, 0, 66, 10]).or(Bytes("")))
+    a = files.append("nul.bin", "x").is_pass
+    sys.print(f"zero byte: {a} {_show(files, "nul.bin")}")
+    _ = files.write_bytes("bom.txt", Bytes([239, 187, 191, 65]).or(Bytes("")))
+    b = files.append("bom.txt", "x").is_pass
+    sys.print(f"bom: {b} {_show(files, "bom.txt")}")
+    c = files.append("new.txt", "one\n").is_pass and files.append("new.txt", "two\n").is_pass
+    sys.print(f"new file: {c} {files.read("new.txt").or("?").lines}")
+    sys.print(f"no folder: {files.append("no/such.txt", "x").is_pass}")
+    // 300 appends to a 32 MB file: rewriting it each time reads and writes 20 GB
+    block = "0123456789abcdef"
+    while block.len < 20000000
+        block = block + block
+    end
+    _ = files.write("big.txt", block)
+    t = sys.clock.mono_ms()
+    each i from 0..300
+        _ = files.append("big.txt", "x")
+    end
+    ms = sys.clock.mono_ms() - t
+    grew = files.read_bytes("big.txt").or(Bytes("")).len - block.len
+    sys.print(f"big file: {grew} quick: {ms < 3000}")
+    sys.print(f"took {ms} ms")
+end

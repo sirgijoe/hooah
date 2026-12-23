@@ -1,0 +1,44 @@
+// `files.append` adds to the end of what the file holds, whatever that is: a file with a zero byte, a BOM or bytes that are no text
+// used to lose its contents (the text was read, failed, and only the new text was written). The real disk: l4/append.hua.
+rule _after(files fs.Files, start Bytes) Text
+    _ = files.write_bytes("a.bin", start)
+    r = files.append("a.bin", "xé")
+    s = files.append("a.bin", "")
+    f"{r.is_pass} {s.is_pass} {files.read_bytes("a.bin").or(Bytes("")).to_list}"
+end
+
+>> _after(fs.fake({}), Bytes([65, 0, 66, 10]).or(Bytes(""))) == "true true [65, 0, 66, 10, 120, 195, 169]"
+>> _after(fs.fake({}), Bytes([239, 187, 191, 65]).or(Bytes(""))) == "true true [239, 187, 191, 65, 120, 195, 169]"
+>> _after(fs.fake({}), Bytes([255, 254]).or(Bytes(""))) == "true true [255, 254, 120, 195, 169]"
+>> _after(fs.fake({}), Bytes("")) == "true true [120, 195, 169]"
+
+// text files, a new file, a missing folder, a folder; what was read before the append does not change
+rule _text() Text
+    files = fs.fake({"t.txt": "one", "d/x": ""})
+    old = files.read("t.txt").or("?")
+    a = files.append("t.txt", "two").is_pass
+    b = files.append("t.txt", "three").is_pass
+    c = files.append("new.txt", "n").is_pass
+    d = files.append("no/such.txt", "n").is_pass
+    e = files.append("d", "n").is_pass
+    f"{old} {files.read("t.txt").or("?")} {files.read("new.txt").or("?")} {a} {b} {c} {d} {e}"
+end
+
+>> _text() == "one onetwothree n true true true false false"
+
+// two handles made from one map do not see each other's appends
+rule _apart() Text
+    start = {"t.txt": "one"}
+    a = fs.fake(start)
+    b = fs.fake(start)
+    _ = a.append("t.txt", "A")
+    _ = a.append("t.txt", "A")
+    _ = b.append("t.txt", "B")
+    f"{a.read("t.txt").or("?")} {b.read("t.txt").or("?")} {start["t.txt"]}"
+end
+
+>> _apart() == "oneAA oneB one"
+
+rule main(sys)
+    sys.print("run with hua test")
+end

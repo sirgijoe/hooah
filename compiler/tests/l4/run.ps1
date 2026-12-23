@@ -100,5 +100,12 @@ $out = @(& cmd /c "`"$Hua`" test `"$T\lbl.hua`" 2>&1" | ForEach-Object { "$_" })
 Ok ($all.Contains("line 1: got 2, expected 3") -and -not $all.Contains("rule helper") -and -not $all.Contains("rule other")) "an example that is not about the rule below it"
 Ok ($all.Contains("  rule inc: x + 1") -and $all.Contains("  rule dec: x - 1")) "an example about the rule below it"
 
+# files.append keeps what the file holds and does not rewrite it
+Build "append"
+New-Item -ItemType Directory -Force "$T\ap" | Out-Null
+RunIn "$T\ap" "`"$T\append.exe`""
+foreach ($w in "zero byte: true [65, 0, 66, 10, 120]", "bom: true [239, 187, 191, 65, 120]", "new file: true [`"one`", `"two`"]", "no folder: false", "big file: 300 quick: true") { Ok ($all.Contains($w)) "append: lacks [$w]" }
+Remove-Item -LiteralPath "$T\ap" -Recurse -Force
+
 if ($fail -eq 0) { Write-Host "l4 (Windows): ok ($n checks)" }
 exit $fail

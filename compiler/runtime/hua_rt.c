@@ -3280,8 +3280,9 @@ static HuaVal sys_read_as(HuaVal path, HuaVal orig) { return sys_read_impl(path,
 
 HuaVal hua_sys_read(HuaVal path) { return sys_read_as(path, path); }
 
-static HuaVal sys_write_raw(HuaVal path, const void* data, size_t want, HuaVal orig) {
-    FILE* f = rt_fopen(path.as.t, "wb");
+/* `how` is "wb" (the file becomes these bytes) or "ab" (they go on the end; what the file holds is not read or rewritten) */
+static HuaVal sys_put_raw(HuaVal path, const void* data, size_t want, HuaVal orig, const char* how) {
+    FILE* f = rt_fopen(path.as.t, how);
     if (!f) {
         HuaVal fv[2] = { orig, hua_text("cannot write file") };
         const char* fn[2] = { "path", "reason" };
@@ -3289,12 +3290,16 @@ static HuaVal sys_write_raw(HuaVal path, const void* data, size_t want, HuaVal o
     }
     bool wok = (want == 0 || fwrite(data, 1, want, f) == want) && fflush(f) == 0 && !ferror(f);
     if (fclose(f) != 0) wok = false;
-    if (!wok) {   /* the file was opened (and so truncated) by this call; it is left as it is, nothing else is touched */
+    if (!wok) {   /* a write has truncated the file by now; it is left as it is, nothing else is touched */
         HuaVal fv[2] = { orig, hua_text("cannot write to the file (disk full?)") };
         const char* fn[2] = { "path", "reason" };
         return hua_fail(hua_data("fs.Failed", 3, 2, fn, fv, NULL));
     }
     return hua_pass(hua_nothing());
+}
+
+static HuaVal sys_write_raw(HuaVal path, const void* data, size_t want, HuaVal orig) {
+    return sys_put_raw(path, data, want, orig, "wb");
 }
 
 static HuaVal sys_write_as(HuaVal path, HuaVal content, HuaVal orig) {
@@ -3914,6 +3919,18 @@ static HuaVal ffs_write(HuaVal* mpp, const char* full, HuaVal content, HuaVal or
     if (ok) { hua_map_set(mpp, hua_text(c.p), content); ffs_stamp(mpp, c.p); }
     xfree(c.p);
     return ok ? hua_pass(hua_nothing()) : ffs_failed(orig, "cannot write file");
+}
+
+/* The text goes on the end of what the fake file holds, Text or Bytes (as on the real disk); a new file is a write. */
+static HuaVal ffs_append(HuaVal* mpp, const char* full, HuaVal content, HuaVal orig) {
+    FfsPath c = ffs_canon(*mpp, full, true);
+    if (c.bad || c.slash || !ffs_file(*mpp, c.p)) { xfree(c.p); return ffs_write(mpp, full, content, orig); }
+    HuaVal* at = hua_index_ptr(mpp, hua_text(c.p));
+    if (at->tag == HUA_BYTES) hua_set(at, hua_bytes_concat(*at, hua_bytes_of_text(content)));
+    else hua_text_append(at, content);
+    ffs_stamp(mpp, c.p);
+    xfree(c.p);
+    return hua_pass(hua_nothing());
 }
 
 static bool ffs_exists(HuaVal* mpp, const char* full) {
@@ -4556,9 +4573,14 @@ HuaVal hua_cap_append(HuaVal cap, HuaVal path, HuaVal content) {
         const char* fn[1] = { "path" };
         return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
     }
-    HuaVal cur = hua_cap_read(cap, path);
-    HuaVal prev = (cur.tag == HUA_RES && cur.as.res.ok) ? *cur.as.res.val : hua_text("");
-    return hua_cap_write(cap, path, hua_text_cat(prev, content));
+    NEED_TEXT(content);
+    size_t n = strlen(content.as.t);
+    if (cap.tag != HUA_CAP) return sys_put_raw(path, content.as.t, n, path, "ab");
+    bool den = false;
+    HuaVal full = cap_join(cap, path.as.t, &den);
+    if (den) return fs_denied(path);
+    if (cap.as.cap->fake_files) return ffs_append(cap.as.cap->fake_files, full.as.t, content, path);
+    return sys_put_raw(full, content.as.t, n, path, "ab");
 }
 
 /* append_text: real append (never rewrites the file), parent folders are made, flushed to the OS on every call so a crash

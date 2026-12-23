@@ -24,6 +24,7 @@ pass compiler/tests/hash_api.hua
 pass compiler/tests/hello_basic.hua
 pass compiler/tests/http_stream.hua
 pass compiler/tests/int_round.hua
+probe compiler/tests/l4/append.hua
 probe compiler/tests/l4/fold_speed.hua
 probe compiler/tests/l4/out_file.hua
 probe compiler/tests/l4/tree.hua
@@ -1861,6 +1862,7 @@ pass	compiler/tests/move_target/drop_early.hua
 pass	compiler/tests/move_target/values.hua
 pass	compiler/tests/move_target/assign.hua
 probe	compiler/tests/inplace/copies.hua
+pass	compiler/tests/fs_append_bytes.hua	6 examples: 6 passed, 0 failed
 reject compiler/tests/unknown_types/ai_error.hua	has no field
 reject compiler/tests/unknown_types/arm_record.hua	cannot join
 reject compiler/tests/unknown_types/arm_variant.hua	cannot join

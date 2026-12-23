@@ -93,5 +93,13 @@ hasnt "$T/o" "rule other" "an example about another rule"
 has "$T/o" "  rule inc: x + 1" "an example above the rule it calls"
 has "$T/o" "  rule dec: x - 1" "a short example above its rule"
 
+# ---- files.append keeps what the file holds and does not rewrite it
+mkdir -p "$T/ap"
+if build append; then
+  (cd "$T/ap" && timeout 120 "$T/append") >"$T/o" 2>&1
+  for w in "zero byte: true [65, 0, 66, 10, 120]" "bom: true [239, 187, 191, 65, 120]" 'new file: true ["one", "two"]' "no folder: false" "big file: 300 quick: true"; do has "$T/o" "$w" "append"; done
+  rm -rf "$T/ap"
+fi
+
 [ $fail -eq 0 ] && echo "l4: ok ($n checks)"
 exit $fail
