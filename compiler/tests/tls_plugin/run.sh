@@ -7,6 +7,7 @@
 # (119 examples over net.fake(), run by run_manifest). Needs openssl; python3 (standard library) runs the helper servers: without it those
 # checks are skipped with a note. Run from the repo root after ./bootstrap.sh:  sh compiler/tests/tls_plugin/run.sh
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT" || exit 2
+command -v timeout >/dev/null 2>&1 || timeout() { _s=$1; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$_s" "$@"; }   # macOS has no timeout
 SRC=plugins/tls/tests/real_net.hua
 HERE=compiler/tests/tls_plugin
 export HUA_PLUGIN_ROOT="$ROOT/plugins"

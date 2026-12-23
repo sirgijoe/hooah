@@ -8,6 +8,7 @@
 #   6  sizes: a program with only http:// literals does not link Mbed TLS; one that may use https does
 # Needs python3 and openssl; without them the checks are skipped with a note.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT" || exit 2
+command -v timeout >/dev/null 2>&1 || timeout() { _s=$1; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$_s" "$@"; }   # macOS has no timeout
 D=compiler/tests/http_tls
 export HUA_PLUGIN_ROOT="$ROOT/plugins"
 command -v openssl >/dev/null 2>&1 || { echo "note http_tls: openssl is not installed; skipped"; exit 0; }

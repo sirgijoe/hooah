@@ -7,6 +7,7 @@
 #   part 4: rw                 `cat` started with start_rw: 2000 lines written while its output is read, all come back
 # Run from the repo root after ./bootstrap.sh:  sh compiler/tests/net_real/run.sh
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+command -v timeout >/dev/null 2>&1 || timeout() { _s=$1; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$_s" "$@"; }   # macOS has no timeout
 D="$ROOT/compiler/tests/net_real"
 T=$(mktemp -d "${TMPDIR:-/tmp}/net_real.XXXXXX"); SRV=""
 trap 'kill $SRV 2>/dev/null; rm -rf "$T"' EXIT
