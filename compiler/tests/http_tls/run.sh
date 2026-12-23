@@ -27,12 +27,12 @@ sh hua.sh build "$D/driver.hua" -o "$T/driver" >"$T/build.out" 2>&1 || { bad "th
 startsrv() {   # startsrv <name> [cert key]: sets PORT_<name>
   n=$1; shift
   "$PY" -I "$D/server.py" "$@" >"$T/port.$n" 2>"$T/srv.$n.log" & PIDS="$PIDS $!"
-  i=0; while [ ! -s "$T/port.$n" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+  i=0; while [ ! -s "$T/port.$n" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done
   eval "PORT_$n=$(head -n 1 "$T/port.$n")"
 }
 startsrv http; startsrv ec "$FX/ec.pem" "$FX/ec.key"; startsrv named "$FX/named.pem" "$FX/named.key"
 startsrv expired "$FX/expired.pem" "$FX/expired.key"; startsrv rogue "$FX/rogue.pem" "$FX/rogue.key"
-for n in http ec named expired rogue; do eval "p=\$PORT_$n"; [ -n "$p" ] || { bad "server $n did not start"; exit 1; }; done
+for n in http ec named expired rogue; do eval "p=\$PORT_$n"; [ -n "$p" ] || { bad "server $n did not start: $(tail -n 5 "$T/srv.$n.log")"; exit 1; }; done
 export SSL_CERT_FILE="$FX/ca.pem"
 EC=$PORT_ec; HP=$PORT_http
 run() { timeout 60 "$T/driver" "$@" 2>&1; }
@@ -123,7 +123,7 @@ while True:
     c, _ = srv.accept(); threading.Thread(target=serve, args=(c,), daemon=True).start()
 PY
 "$PY" -I "$T/proxy.py" "$T/proxy.log" > "$T/port.proxy" & PIDS="$PIDS $!"
-i=0; while [ ! -s "$T/port.proxy" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done; PX=$(head -n 1 "$T/port.proxy")
+i=0; while [ ! -s "$T/port.proxy" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done; PX=$(head -n 1 "$T/port.proxy")
 o=$(NO_PROXY= no_proxy= http_proxy="http://127.0.0.1:$PX" "$T/driver" get "http://127.0.0.1:$HP/text" 2>&1)
 expect "http through a proxy" "status=200 ok=true len=5 sha256=$SHA_HELLO body=hello" "$o"
 grep -q "^GET http://127.0.0.1:$HP/text" "$T/proxy.log" && ok "the proxy saw the absolute url" || bad "the proxy did not see the request"

@@ -1,7 +1,7 @@
 # A tiny local HTTP(S) server for compiler/tests/http_real/run.sh. Prints its port on the first line.
 #   GET /text -> 200 "hello"      GET /missing -> 404 "nope"      GET /bin -> the 256 byte values, twice
 #   GET /big -> 3 MB of a repeating pattern      POST /echo -> the request body, exactly
-import sys, ssl
+import sys, ssl, socketserver
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 class H(BaseHTTPRequestHandler):
@@ -19,7 +19,11 @@ class H(BaseHTTPRequestHandler):
         self._send(200, self.rfile.read(n))
 
 cert = sys.argv[1] if len(sys.argv) > 1 else None
-srv = HTTPServer(("127.0.0.1", 0), H)
+# HTTPServer looks up this machine's name when it binds; on a Mac CI machine that can take longer than the test waits
+class S(HTTPServer):
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self); self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
+srv = S(("127.0.0.1", 0), H)
 if cert:
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(cert)
     srv.socket = ctx.wrap_socket(srv.socket, server_side=True)

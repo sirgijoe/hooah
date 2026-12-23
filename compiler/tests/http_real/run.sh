@@ -22,7 +22,7 @@ unset SSL_CERT_FILE
 # ---- part 2: a local server
 if command -v python3 >/dev/null 2>&1; then
   python3 "$D/server.py" > "$T/port1" 2>/dev/null & SRV1=$!
-  i=0; while [ ! -s "$T/port1" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+  i=0; while [ ! -s "$T/port1" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done
   P=$(head -n 1 "$T/port1")
   if [ -z "$P" ]; then no "local server" "did not start"; else
     export no_proxy=127.0.0.1 NO_PROXY=127.0.0.1; unset http_proxy HTTP_PROXY

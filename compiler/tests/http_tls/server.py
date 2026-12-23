@@ -3,7 +3,7 @@
 #   /redir 302 -> /text   /redir_abs 302 -> absolute url on this host   /redir3 307 -> /echo (a POST keeps its body); POST /redir_post 302 -> /text (becomes a GET)   /loop 302 -> /loop
 #   /big 1 MB (Content-Length)   /close 200 with no length, ends by closing   /hang accepts, sends nothing for 60 s   /trunc says 100 bytes, sends 10
 #   /stream 3 pieces 0.3 s apart   /head HEAD-able   POST /echo returns the body   /who returns the Authorization header   /bad  garbage, not HTTP
-import gzip, socket, ssl, sys, time
+import gzip, socket, socketserver, ssl, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BIG = (bytes(range(251)) * 5000)[:1048576]
@@ -59,9 +59,12 @@ class H(BaseHTTPRequestHandler):
         elif self.path == "/redir_post": self._send(302, b"", [("Location", "/text")])
         else: self._send(200, body, ctype="application/octet-stream")
 
+# HTTPServer looks up this machine's name when it binds; on a Mac CI machine that can take longer than the test waits
 class S(ThreadingHTTPServer):
     daemon_threads = True
     scheme = "http"
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self); self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
 
 srv = S(("127.0.0.1", 0), H)
 if len(sys.argv) > 2:
