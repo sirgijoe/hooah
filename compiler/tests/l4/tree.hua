@@ -2,6 +2,11 @@
 //   grand <marker>                 the grandchild: waits 3 s and writes the marker; if it was ended there is no marker
 //   sleep                          keeps a child alive
 //   <mode> <shell> <flag> <line>   the parent: runs `<shell> <flag> <line>`, a child that starts the grandchild
+// some modes end without closing the program on purpose, so the id comes from here and not from `start` in the same block
+rule begin(r proc.Runner, shell Text, rest [Text]) Int
+    r.start(shell, rest, ".")
+end
+
 rule main(sys)
     r = sys.proc
     clock = sys.clock
@@ -23,7 +28,7 @@ rule main(sys)
             res = r.run_args(shell, rest, limit)
             sys.print(f"run_args failed: {res.is_fail}, quick: {clock.mono_ms() - t0 < 2500}")
         else
-            id = r.start(shell, rest, ".")
+            id = begin(r, shell, rest)
             sys.print(f"started: {id != 0}")
             if mode == "wait" or mode == "wait_noclose"
                 _ = r.wait(id)
