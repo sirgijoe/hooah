@@ -5350,7 +5350,9 @@ HuaVal hua_list_all_rv(HuaVal l, HuaVal f) {
 }
 
 /* xs.fold(start, rule): the value so far moves into each call, so a rule that adds to it works in place; what a call leaves behind is freed
-   before the next one. */
+   before the next one. An Int, Float or Bool value so far has nothing to own, and is passed as it is: moving and owning it anyway made the
+   loop about twice as slow (the copies in between stall the processor). */
+#define FOLD_PLAIN(v) ((v).tag == HUA_INT || (v).tag == HUA_FLOAT || (v).tag == HUA_BOOL)
 #define FOLD_BODY(CALL) \
     NOT_WRAPPED(l, "a list"); \
     HuaVal acc = hua_own(start); \
@@ -5358,8 +5360,14 @@ HuaVal hua_list_all_rv(HuaVal l, HuaVal f) {
         int64_t n = l.as.l->len; \
         for (int64_t i = 0; i < n && i < l.as.l->len; i++) { \
             size_t mark = hua_temp_mark(); \
-            HuaVal a = hua_move(&acc); \
-            acc = hua_own(CALL); \
+            if (FOLD_PLAIN(acc)) { \
+                HuaVal a = acc; \
+                HuaVal r = CALL; \
+                if (FOLD_PLAIN(r)) acc = r; else acc = hua_own(r); \
+            } else { \
+                HuaVal a = hua_move(&acc); \
+                acc = hua_own(CALL); \
+            } \
             hua_temp_sweep(mark); \
         } \
     } \

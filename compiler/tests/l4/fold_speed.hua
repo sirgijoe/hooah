@@ -1,0 +1,40 @@
+// Summing with .fold costs a few times what an `each` loop costs, not ten: the runtime passed the value so far through steps
+// only text, lists and records need. Both are timed in the same run (best of 3) and only their ratio is judged.
+rule with_fold(xs [Int], k Int) Int
+    xs.fold(0, (a, x) => a + x + k)
+end
+
+rule with_each(xs [Int], k Int) Int
+    t = 0
+    each x from xs
+        t = t + x + k
+    end
+    t
+end
+
+rule main(sys)
+    clock = sys.clock
+    xs = [Int]()
+    each i from 0..1000000
+        xs.add(i % 100)
+    end
+    best_each = 1000000
+    best_fold = 1000000
+    a = 0
+    b = 0
+    each round from 0..3
+        t0 = clock.mono_ms()
+        each r from 0..20
+            a = with_each(xs, r % 3)
+        end
+        t1 = clock.mono_ms()
+        each r from 0..20
+            b = with_fold(xs, r % 3)
+        end
+        t2 = clock.mono_ms()
+        best_each = best_each.min(t1 - t0)
+        best_fold = best_fold.min(t2 - t1)
+    end
+    sys.print(f"same sum: {a == b}")
+    sys.print(f"fold under 7 times each: {best_fold < best_each * 7} (each {best_each} ms, fold {best_fold} ms)")
+end

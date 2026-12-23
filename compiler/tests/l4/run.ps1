@@ -85,5 +85,10 @@ foreach ($how in "sleep", "busy") {
     Ok (($out -join "|") -ceq "first line|second line") "a killed program's file ($how)"
 }
 
+# .fold over Ints costs a few times an `each` loop, not ten times
+Build "fold_speed"
+RunIn "$T" "`"$T\fold_speed.exe`""
+Ok ($rc -eq 0 -and $all.Contains("same sum: true") -and $all.Contains("fold under 7 times each: True".ToLower())) "fold speed"
+
 if ($fail -eq 0) { Write-Host "l4 (Windows): ok ($n checks)" }
 exit $fail

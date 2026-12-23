@@ -24,6 +24,7 @@ pass compiler/tests/hash_api.hua
 pass compiler/tests/hello_basic.hua
 pass compiler/tests/http_stream.hua
 pass compiler/tests/int_round.hua
+probe compiler/tests/l4/fold_speed.hua
 probe compiler/tests/l4/out_file.hua
 probe compiler/tests/l4/tree.hua
 probe compiler/tests/l4/zip_folder.hua

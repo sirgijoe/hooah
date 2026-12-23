@@ -70,5 +70,12 @@ if build out_file; then
   done
 fi
 
+# ---- .fold over Ints costs a few times an `each` loop, not ten times
+if build fold_speed; then
+  "$T/fold_speed" >"$T/o" 2>&1
+  has "$T/o" "same sum: true" "fold and each"
+  has "$T/o" "fold under 7 times each: true" "fold speed"
+fi
+
 [ $fail -eq 0 ] && echo "l4: ok ($n checks)"
 exit $fail
