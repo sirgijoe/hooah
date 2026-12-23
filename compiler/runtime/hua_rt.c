@@ -45,6 +45,7 @@ BOOLEAN WINAPI SystemFunction036(PVOID RandomBuffer, ULONG RandomBufferLength);
 #include <netdb.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
+#include <sys/sysctl.h>   /* the process list, to end a whole tree */
 #endif
 #include <pthread.h>
 #include <poll.h>
@@ -10199,6 +10200,72 @@ static void proc_job_let_go(HANDLE job) {
 }
 #endif
 
+#ifndef _WIN32
+/* Ends a running program we started and everything it started. Its own process group is not enough: a Hooah program puts each
+   program it starts in a group of that one's own. So: stop it, then look for processes that are a child of one already found or
+   in a group led by one, stopping each as it is found (a stopped one starts nothing new), until a pass finds none; then kill all.
+   What had detached itself, or had left the group and lost its parent, is not reached. UNTESTED-MAC (the sysctl process list). */
+typedef struct { pid_t* at; size_t n, cap; } PidSet;
+static bool pid_in(const PidSet* s, pid_t p) {
+    for (size_t i = 0; i < s->n; i++) if (s->at[i] == p) return true;
+    return false;
+}
+static bool proc_tree_take(PidSet* s, pid_t pid, pid_t parent, pid_t group) {
+    if (pid <= 1 || pid == getpid() || pid_in(s, pid) || (!pid_in(s, parent) && !pid_in(s, group))) return false;
+    if (s->n == s->cap) {
+        s->cap *= 2;
+        s->at = (pid_t*)xrealloc(s->at, s->cap * sizeof(pid_t));
+    }
+    s->at[s->n++] = pid;
+    kill(pid, SIGSTOP);
+    return true;
+}
+static bool proc_tree_pass(PidSet* s) {
+    bool more = false;
+#ifdef __APPLE__
+    int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL };
+    size_t len = 0;
+    if (sysctl(mib, 3, NULL, &len, NULL, 0) != 0) return false;
+    len += len / 8 + 1024;   /* room for what starts in between */
+    struct kinfo_proc* all = (struct kinfo_proc*)xmalloc(len);
+    if (sysctl(mib, 3, all, &len, NULL, 0) == 0)
+        for (size_t i = 0; i < len / sizeof(struct kinfo_proc); i++)
+            if (proc_tree_take(s, all[i].kp_proc.p_pid, all[i].kp_eproc.e_ppid, all[i].kp_eproc.e_pgid)) more = true;
+    xfree(all);
+#else
+    DIR* d = opendir("/proc");
+    if (!d) return false;
+    struct dirent* e;
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_name[0] < '1' || e->d_name[0] > '9') continue;
+        char path[300], line[512];
+        snprintf(path, sizeof path, "/proc/%s/stat", e->d_name);
+        FILE* f = fopen(path, "r");
+        if (!f) continue;
+        size_t got = fread(line, 1, sizeof line - 1, f);
+        fclose(f);
+        line[got] = 0;
+        char* after = strrchr(line, ')');   /* the name in brackets may hold anything */
+        long parent = 0, group = 0;
+        if (after && sscanf(after + 1, " %*c %ld %ld", &parent, &group) == 2
+            && proc_tree_take(s, (pid_t)atol(e->d_name), (pid_t)parent, (pid_t)group)) more = true;
+    }
+    closedir(d);
+#endif
+    return more;
+}
+static void proc_tree_kill(pid_t root) {
+    PidSet s = { (pid_t*)xmalloc(16 * sizeof(pid_t)), 1, 16 };
+    s.at[0] = root;
+    kill(-root, SIGSTOP);
+    kill(root, SIGSTOP);
+    while (proc_tree_pass(&s)) {}
+    kill(-root, SIGKILL);
+    for (size_t i = 0; i < s.n; i++) kill(s.at[i], SIGKILL);
+    xfree(s.at);
+}
+#endif
+
 HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms) {
     const char* ex = (exe.tag == HUA_TEXT && exe.as.t) ? exe.as.t : "";
     int64_t n = (args.tag == HUA_LIST && args.as.l) ? args.as.l->len : 0;
@@ -10360,7 +10427,7 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
             } else if (got == 0) break;
         } else if (reaped) break;
     }
-    if (timed_out || capped) kill(-pid, SIGKILL);
+    if (timed_out || capped) { if (reaped) kill(-pid, SIGKILL); else proc_tree_kill(pid); }
     close(pfd[0]);
     if (!reaped) waitpid(pid, &st, 0);
     rc = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
@@ -10416,8 +10483,7 @@ static void ps_stop(PsSlot* s) {
     if (s->job) TerminateJobObject(s->job, 1); else if (s->proc) TerminateProcess(s->proc, 1);
     if (s->proc) WaitForSingleObject(s->proc, 2000);
 #else
-    kill(-s->pid, SIGKILL);
-    kill(s->pid, SIGKILL);
+    proc_tree_kill(s->pid);
     int st; while (waitpid(s->pid, &st, 0) < 0 && errno == EINTR) {}
 #endif
     s->state = 2;

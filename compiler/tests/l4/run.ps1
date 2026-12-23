@@ -53,6 +53,7 @@ $env:HUA_CC = $saved
 Build "tree"
 $td = "$T\tree"; New-Item -ItemType Directory -Force $td | Out-Null
 Copy-Item "$T\tree.exe" "$td\t.exe"
+Copy-Item "$T\tree.exe" "$td\tree.exe"
 function Tree($mode, $name, [bool]$stays) {
     $line = "start /b .\t.exe grand $name.m"
     if ($stays) { $line += " & .\t.exe sleep" }
@@ -63,6 +64,9 @@ $die = @{ timeout = "run_timeout"; kill = "kill"; closerun = "close"; exitrun = 
 $ps = @()
 foreach ($k in $live.Keys) { $ps += Tree $live[$k] $k $false }
 foreach ($k in $die.Keys) { $ps += Tree $die[$k] $k $true }
+# the child is a Hooah program that started the grandchild itself, with run_args or start (each makes a tree of its own)
+$nest = @{ nkill = @("kill", "nest"); ntimeout = @("run_timeout", "nest"); nclose = @("close", "nest"); nexit = @("nowait", "nest"); nskill = @("kill", "nest_start") }
+foreach ($k in $nest.Keys) { $ps += Start-Process -FilePath "$td\t.exe" -ArgumentList "$($nest[$k][0]) `"$td\tree.exe`" $($nest[$k][1]) $k.m" -WorkingDirectory $td -RedirectStandardOutput "$td\$k.out" -PassThru -WindowStyle Hidden }
 $killed = Tree "run" "killed" $true    # the program itself is ended while its child runs
 Start-Sleep -Milliseconds 1500
 Stop-Process -Id $killed.Id -Force
@@ -70,7 +74,7 @@ foreach ($p in $ps) { $null = $p.WaitForExit(60000) }
 Start-Sleep -Seconds 5
 $script:rc = 0
 foreach ($k in $live.Keys) { $script:out = @(Get-Content "$td\$k.out"); Ok (Test-Path "$td\$k.m") "tree ${k}: the grandchild should have lived" }
-foreach ($k in @($die.Keys) + "killed") { $script:out = @(Get-Content "$td\$k.out"); Ok (-not (Test-Path "$td\$k.m")) "tree ${k}: the grandchild should have been ended" }
+foreach ($k in @($die.Keys) + @($nest.Keys) + "killed") { $script:out = @(Get-Content "$td\$k.out"); Ok (-not (Test-Path "$td\$k.m")) "tree ${k}: the grandchild should have been ended" }
 foreach ($w in @(@("quiet", "run_args failed: false, quick: True"), @("timeout", "run_args failed: True"), @("wait", "state: done:0"), @("kill", "state: killed"))) {
     $script:out = @(Get-Content "$td\$($w[0]).out"); Ok (($out -join "`n") -like "*$($w[1])*") "tree $($w[0]): output"
 }

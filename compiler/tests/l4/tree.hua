@@ -1,6 +1,8 @@
 // Which of the programs a program started outlive it. run.sh and run.ps1 compile this and use it in three roles:
 //   grand <marker>                 the grandchild: waits 3 s and writes the marker; if it was ended there is no marker
 //   sleep                          keeps a child alive
+//   nest <marker>                  a child that runs the grandchild with run_args (its own tree inside ours) and waits for it
+//   nest_start <marker>            the same with start
 //   <mode> <shell> <flag> <line>   the parent: runs `<shell> <flag> <line>`, a child that starts the grandchild
 // some modes end without closing the program on purpose, so the id comes from here and not from `start` in the same block
 rule begin(r proc.Runner, shell Text, rest [Text]) Int
@@ -16,6 +18,12 @@ rule main(sys)
         _ = sys.files.write(sys.args[1], "x")
     else if mode == "sleep"
         clock.sleep(6000)
+    else if mode == "nest"
+        _ = r.run_args(path.join(sys.app_dir(), "tree"), ["grand", sys.args[1]], 0)
+    else if mode == "nest_start"
+        id = begin(r, path.join(sys.app_dir(), "tree"), ["grand", sys.args[1]])
+        clock.sleep(6000)
+        r.close(id)
     else
         shell = sys.args[1]
         rest = [sys.args[2], sys.args[3]]

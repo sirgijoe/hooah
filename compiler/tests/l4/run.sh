@@ -49,10 +49,17 @@ if build tree; then
   one kill         kill     no  "$G kill.m >/dev/null 2>&1 & $S" &
   one close        closerun no  "$G closerun.m >/dev/null 2>&1 & $S" &
   one nowait       exitrun  no  "$G exitrun.m >/dev/null 2>&1 & $S" &
+  # the child is a Hooah program that started the grandchild itself, with run_args or start (each makes a group of its own)
+  nest() { timeout 60 "$T/tree" "$1" "$T/tree" "$3" "$2.m" >"$T/td/$2.out" 2>&1; echo $? >"$T/td/$2.rc"; }
+  nest kill        nkill    nest &
+  nest run_timeout ntimeout nest &
+  nest close       nclose   nest &
+  nest nowait      nexit    nest &
+  nest kill        nskill   nest_start &
   wait; sleep 5
   for c in quiet holds wait noclose closed nowait; do n=$((n+1)); [ -f $c.m ] || bad "tree $c: the grandchild should have lived: $(cat $c.out)"; done
-  for c in timeout kill closerun exitrun; do n=$((n+1)); [ ! -f $c.m ] || bad "tree $c: the grandchild should have been ended: $(cat $c.out)"; done
-  for c in quiet holds wait noclose closed nowait timeout kill closerun exitrun; do n=$((n+1)); [ "$(cat $c.rc)" = 0 ] || bad "tree $c: exit $(cat $c.rc): $(cat $c.out)"; done
+  for c in timeout kill closerun exitrun nkill ntimeout nclose nexit nskill; do n=$((n+1)); [ ! -f $c.m ] || bad "tree $c: the grandchild should have been ended: $(cat $c.out)"; done
+  for c in quiet holds wait noclose closed nowait timeout kill closerun exitrun nkill ntimeout nclose nexit nskill; do n=$((n+1)); [ "$(cat $c.rc)" = 0 ] || bad "tree $c: exit $(cat $c.rc): $(cat $c.out)"; done
   has holds.out "run_args failed: false, quick: true" "run_args returns when its child ends, though a grandchild holds the pipe"
   has timeout.out "run_args failed: true" "run_args times out"
   has wait.out "state: done:0" "wait"
