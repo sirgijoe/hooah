@@ -1,0 +1,27 @@
+// files.zip of something that is not a regular file is refused with the reason. run.sh and run.ps1 make the folder `d` (and a
+// named pipe `p` on Linux and macOS) in an empty folder and run this there.
+rule why(e fs.Error) Text
+    when e
+        fs.NotFound(p) => "missing " + p
+        fs.Denied(p) => "denied " + p
+        fs.BadPath(p) => "bad " + p
+        fs.Failed(p, w) => "failed " + p + ": " + w
+    end
+end
+
+rule zip_it(files fs.Files, out Text, p Text) Text
+    when files.zip(out, [p])
+        Pass(x) => "ok"
+        Fail(e) => why(e)
+    end
+end
+
+rule main(sys)
+    files = sys.files
+    _ = files.make_dir("d")
+    sys.print(zip_it(files, "a.zip", "d"))
+    sys.print(f"left a zip: {files.exists("a.zip")}")
+    each p from sys.args
+        sys.print(zip_it(files, "b.zip", p))
+    end
+end

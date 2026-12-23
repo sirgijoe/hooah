@@ -12829,9 +12829,25 @@ static FILE* z_fopen(const char* path, bool write) {
 #endif
 }
 static uint8_t* z_read_file(const char* path, size_t* n, const char** why) {
+    /* only a regular file has a size and content to take: a folder opens on some systems and reports nonsense (huge on ext4,
+       0 on tmpfs), and opening a named pipe would block */
+#ifdef _WIN32
+    wchar_t* wp = path_wide(path);
+    DWORD at = GetFileAttributesW(wp);
+    xfree(wp);
+    if (at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY)) { *why = "it is a folder, not a file"; return NULL; }
+#else
+    struct stat st;
+    if (stat(path, &st) == 0 && !S_ISREG(st.st_mode)) {
+        *why = S_ISDIR(st.st_mode) ? "it is a folder, not a file" : "it is not a regular file";
+        errno = 0;
+        return NULL;
+    }
+#endif
     FILE* f = z_fopen(path, false);
     if (!f) { *why = "cannot open the file"; return NULL; }
 #ifdef _WIN32
+    if (GetFileType((HANDLE)_get_osfhandle(_fileno(f))) != FILE_TYPE_DISK) { fclose(f); *why = "it is not a regular file"; return NULL; }
     _fseeki64(f, 0, SEEK_END);
     int64_t sz = (int64_t)_ftelli64(f);
     _fseeki64(f, 0, SEEK_SET);
