@@ -30,6 +30,7 @@ end
 // send raw bytes as a client, let the server handle one connection, return the whole answer and the rig with the server's new state
 rule _ask(r Rig, raw Text) Turn
     c = r.n.connect(ADDR, 100).or(0)
+    defer r.n.close(c)
     _ = r.n.write(c, raw)
     after = r
     when webapp.serve_one(r.n, r.files, r.source, r.clock, r.lg, r.srv, 0)
@@ -37,7 +38,6 @@ rule _ask(r Rig, raw Text) Turn
         Fail(e) => return Turn("server error " + e, r)
     end
     got = r.n.read(c, 100000, 0)
-    r.n.close(c)
     when got
         Pass(b) => return Turn(b.as_text.or("(binary)"), after)
         Fail(_) => return Turn("(no answer)", after)
@@ -152,6 +152,19 @@ rule _log() Text
 end
 
 >> _log() == "2026-11-30T00:53:20Z INFO t request method=GET path=/ status=200\n2026-11-30T00:53:20Z WARN t bad request status=400"
+
+// a store that cannot be written fails the request; its connection is closed all the same, so 200 failures in a row use no socket up
+rule _full_disk() Text
+    r = _rig("[]")
+    r.files = fs.fake({"data/notes.json.tmp/blocked": ""})
+    answers = {Text}()
+    each i from 0..200
+        answers.add(_ask(r, _req("POST", "/api/notes", "{\"title\": \"a\", \"body\": \"b\"}")).answer)
+    end
+    answers.to_list.join(" / ")
+end
+
+>> _full_disk() == "server error cannot write data/notes.json.tmp"
 
 rule main(sys)
     sys.print("run with: hua test tests.hua")

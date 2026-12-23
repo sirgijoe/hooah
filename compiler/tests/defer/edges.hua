@@ -1,0 +1,114 @@
+// L1: deferred calls with every kind of argument, a `?` inside a deferred call's arguments, option and list results, and defers in `main`.
+rule say(files fs.Files, word Text)
+    _ = files.append("log", word + " ")
+end
+
+rule give(files fs.Files, bad Bool) Text fails Text
+    say(files, "give")
+    if bad
+        return Fail("no")
+    end
+    Pass("given")
+end
+
+data Box
+    name Text
+    xs [Text]
+end
+
+rule show(files fs.Files, b Box, n Int, f Float, t Text?, m {Text: Int})
+    say(files, f"{b.name}/{b.xs.join("+")}/{n}/{f}/{t.or("-")}/{m.len}")
+end
+
+rule args_fail(files fs.Files, bad Bool) Int fails Text
+    k = files_n(files)
+    defer show(files, Box(name: "b" + "c", xs: ["p", "q"]), 3 * k, 1.5, Hold("t"), {"a": 1})
+    defer keep(files.exists("log"), "first" + word(bad)?, files.list("").or([Text]()))
+    say(files, "body")
+    Pass(4)
+end
+
+rule word(bad Bool) Text fails Text
+    if bad
+        return Fail("no")
+    end
+    Pass("w")
+end
+
+rule keep(a Bool, w Text, xs [Text])
+    _ = f"{a}{w}{xs.len}"
+end
+
+rule files_n(files fs.Files) Int
+    files.list("").or([Text]()).len
+end
+
+rule big(files fs.Files, n Int) [Text]
+    out = [Text]()
+    i = 0
+    while i < n
+        defer say(files, out.join(""))
+        out.add(f"{i}")
+        i += 1
+        if i == 3
+            return out
+        end
+    end
+    out
+end
+
+rule typed(files fs.Files, n Int, x Float) Int
+    defer say(files, f"{n + 1}{x * 2.0}")
+    n * 2
+end
+
+rule opt(files fs.Files, n Int) Int?
+    defer say(files, "o")
+    if n == 0
+        return Absent
+    end
+    Hold(n)
+end
+
+rule in_when(files fs.Files, r Text) Text
+    when give(files, r == "bad")
+        Pass(v) =>
+            defer say(files, v)
+            return v + "!"
+        Fail(e) =>
+            defer say(files, e)
+            return e
+    end
+end
+
+rule both(which Int) Text
+    files = fs.fake({"log": ""})
+    h = ""
+    when which
+        0 => h = f"{args_fail(files, false).or(0)}"
+        1 => h = f"{args_fail(files, true).or(0)}"
+        2 => h = big(files, 5).join(",")
+        3 => h = f"{typed(files, 4, 1.25)}"
+        4 => h = f"{opt(files, 0).or(9)}{opt(files, 3).or(9)}"
+        5 => h = in_when(files, "bad") + in_when(files, "x")
+        _ => h = ""
+    end
+    f"{h}|{files.read("log").or("")}"
+end
+
+>> both(0) == "4|body bc/p+q/3/1.5/t/1 "
+>> both(1) == "0|bc/p+q/3/1.5/t/1 "
+>> both(2) == "0,1,2| 0 01 "
+>> both(3) == "8|52.5 "
+>> both(4) == "93|o o "
+>> both(5) == "nogiven!|give no give given "
+rule done() Bool
+    true
+end
+
+rule main(sys)
+    defer sys.print("bye")
+    defer sys.files.close(3)
+    sys.print("hi")
+    defer sys.warn("w")
+end

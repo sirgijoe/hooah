@@ -1047,12 +1047,15 @@ rule _has_hoistable(ctx EmitCtx, id Int) Bool
     false
 end
 
-// A scope entry that starts with "@" is a compiler temporary (named without the user's `v_` prefix); any other entry is a user variable.
+// A scope entry that starts with "@" is a compiler temporary (named without the user's `v_` prefix); one that starts with "!" is the C text of
+// a deferred call (L1), run where the scope is left; any other entry is a user variable. Entries go last-first, so defers do too.
 rule _emit_drop_scope(vars [Text], indent Text) Text
     out = ""
     i = vars.len - 1
     while i >= 0
-        if vars[i].starts_with("@")
+        if vars[i].starts_with("!")
+            out += f"{indent}{vars[i][1..vars[i].len]}\n"
+        else if vars[i].starts_with("@")
             out += f"{indent}hua_drop({vars[i].after("@")});\n"
         else
             out += f"{indent}hua_drop(v_{vars[i]});\n"
@@ -1070,6 +1073,68 @@ rule _emit_drop_scopes(scopes [[Text]], from_idx Int, indent Text) Text
         si -= 1
     end
     out
+end
+
+// L1: is a deferred call waiting in any open scope?
+>> _defer_pending([["x"], ["@it_1", "!{ }"]])
+>> not _defer_pending([["x"], [Text]()])
+rule _defer_pending(scopes [[Text]]) Bool
+    each sc from scopes
+        each e from sc
+            if e.starts_with("!")
+                return true
+            end
+        end
+    end
+    false
+end
+
+// L1: `defer <call>`. The receiver (unless it is `sys` or a module) and each argument are evaluated now into owned C locals (copies); the call
+// on them becomes a scope entry, which every way out of the block emits through `_emit_drop_scope`. The call has its own temporary mark,
+// so it leaves nothing behind and touches nothing of the value being returned.
+rule _emit_defer(ctx EmitCtx, sid Int, call Int, indent Text) StmtEmit
+    out = f"{indent}size_t _tm_s_{sid} = hua_temp_mark();\n"
+    ids = [Int]()
+    when ctx.prog.exprs[call].kind
+        ast.ECall(callee, args, _) =>
+            when ctx.prog.exprs[callee].kind
+                ast.EField(base, _) =>
+                    bt = ctx.prog.exprs[base].ty
+                    if bt != "System" and not bt.starts_with("UserMod:") and not bt.starts_with("StdMod:")
+                        ids.add(base)
+                    end
+                _ => _ = 0
+            end
+            ids = ids.concat(args)
+        _ => _ = 0
+    end
+    capt = {Int: Text}()
+    each i from 0..ids.len
+        hr = _hoist_expr_stmts(ctx, ids[i], indent, true)
+        ctx = hr.ctx
+        nm = f"_df_{sid}_{i}"
+        out += hr.pre
+        out += f"{indent}HuaVal {nm} = hua_own({_emit_expr(ctx, ids[i])});\n"
+        // in the scope at once: a `?` in the next argument leaves with this one already owned
+        ctx.scopes = _scope_add(ctx.scopes, "@" + nm)
+        capt[ids[i]] = nm
+    end
+    out += f"{indent}hua_temp_sweep(_tm_s_{sid});\n"
+    dctx = ctx
+    dctx.hraw = {Int: Text}()
+    each cid from capt.keys
+        dctx.hoisted[cid] = capt[cid]
+    end
+    code = f"{{ size_t _tm_d_{sid} = hua_temp_mark(); (void)({_emit_expr(dctx, call)}); hua_temp_sweep(_tm_d_{sid}); }}"
+    ctx.scopes = _scope_add(ctx.scopes, "!" + code)
+    StmtEmit(out, ctx)
+end
+
+rule _scope_add(scopes [[Text]], entry Text) [[Text]]
+    sc = scopes[scopes.len - 1]
+    sc.add(entry)
+    scopes[scopes.len - 1] = sc
+    scopes
 end
 
 // Runtime kind checks at the edges of typed code: a value that came from untyped JSON may be of any kind, so a rule
@@ -1335,7 +1400,7 @@ end
 // More than HUA_MAX_TAIL (100,000,000) jumps in a row fault R815, and under fuzzing each jump still counts as a call, so a
 // tail call that never ends still stops. Returns "" when it does not apply.
 rule _emit_tail_self(ctx EmitCtx, ex Int, indent Text) Text
-    if ctx.self_rule == "" or ex < 0 or ex >= ctx.prog.exprs.len
+    if ctx.self_rule == "" or ex < 0 or ex >= ctx.prog.exprs.len or _defer_pending(ctx.scopes)
         return ""
     end
     when ctx.prog.exprs[ex].kind
@@ -1937,6 +2002,7 @@ rule _rs_block(prog ast.ProgramAst, body [Int], sc RawScan) RawScan
                 end
             ast.SExpr(ex) => sc = _rs_expr(prog, ex, sc)
             ast.SReturn(ex) => sc = _rs_expr(prog, ex, sc)
+            ast.SDefer(ex) => sc = _rs_expr(prog, ex, sc)
             ast.SBreak => _ = 0
             ast.SContinue => _ = 0
             ast.SIf(conds, branches, else_body) =>
@@ -4060,6 +4126,7 @@ rule _live_stmt(ctx EmitCtx, sid Int, out {Text}) {Text}
                 _ => return out.union(vu).union(_place_uses(ctx, target).to_set)
             end
         ast.SExpr(e) => return out.union(_uses_of(ctx, e).to_set)
+        ast.SDefer(e) => return out.union(_uses_of(ctx, e).to_set)
         ast.SReturn(e) => return _uses_of(ctx, e).to_set
         ast.SBreak => return ctx.brk
         ast.SContinue => return ctx.cont
@@ -4631,6 +4698,10 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                     out += f"{indent}(void)({ee});\n"
                     out += f"{indent}hua_temp_sweep(_tm_s_{sid});\n"
                 end
+            ast.SDefer(ex) =>
+                df = _emit_defer(ctx, sid, ex, indent)
+                ctx = df.ctx
+                out += df.code
             ast.SIf(conds, branches, else_body) =>
                 cur_indent = indent
                 extra_closes = [Text]()

@@ -319,6 +319,10 @@ static void fault_where(char* buf, size_t cap) {
 /* `hua test` (group 14): while an example runs, a fault ends only that example (a FAIL with the fault text and where it
    happened); the others still run and the summary is printed. Set by hua_test_begin, cleared by hua_test_end. */
 jmp_buf* hua_test_jmp = NULL;
+/* L1: a fault never runs deferred calls, so under tests and fuzzing, where it does not end the process, the harness closes the files,
+   programs, sockets, streams, jobs and windows opened since the example (or fuzz case) began. Defined at the end of this file. */
+static void rt_handles_mark(void);
+static void rt_handles_close_new(void);
 static char hua_test_err[256] = {0};
 static char hua_test_loc[640] = {0};
 
@@ -350,6 +354,7 @@ void hua_fuzz_begin(void) {
     g_fuzz_alloc_bytes = 0;
     g_fuzz_t0 = clock();
     hua_fuzz_err[0] = '\0';
+    rt_handles_mark();
 }
 
 void hua_fuzz_step(void) {
@@ -381,6 +386,7 @@ void hua_fuzz_fail(const char* rule_name, const char* input_desc, int is_big_pro
     static int seen_len = 0;
     g_fuzz_cases++;
     hua_depth = 0;
+    rt_handles_close_new();
     const char* err = hua_fuzz_err[0] ? hua_fuzz_err : "fault";
     int is_mem_budget = (strstr(err, "fuzz memory limit exceeded") != NULL);
     int is_big_step = (is_big_probe && strstr(err, "fault[R815]") != NULL);
@@ -430,6 +436,7 @@ void hua_fuzz_diff_old_fault(const char* rule_name, const char* input_desc, HuaV
     g_diff_total++;
     g_diff_changed++;
     hua_depth = 0;
+    rt_handles_close_new();
     if (!g_diff_rule[0]) snprintf(g_diff_rule, sizeof(g_diff_rule), "%s", rule_name);
     if (g_diff_sample_count < 3) {
         const char* err = hua_fuzz_err[0] ? hua_fuzz_err : "fault";
@@ -3255,6 +3262,7 @@ void hua_test_begin(jmp_buf* jb) {
     g_test_pend0 = test_pend_len();
     hua_test_err[0] = '\0';
     hua_test_loc[0] = '\0';
+    rt_handles_mark();
     hua_test_jmp = jb;
 }
 void hua_test_end(void) {
@@ -3266,6 +3274,7 @@ void hua_test_faulted(const char* label) {
     hua_test_jmp = NULL;
     if (g_tw_limit_ms > 0) { tw_lock(); g_tw_active = 0; tw_unlock(); }
     hua_depth = g_test_depth0;
+    rt_handles_close_new();
     test_pend_reset(g_test_pend0);
     g_test_fail++;
     const char* ex = test_example(label);
@@ -6890,6 +6899,7 @@ static void px_fb_reset(void) {}
 static int g_px_wid_next = 1;
 static int g_px_wslot[PX_MAXWIN];       /* id of the window in this slot, 0 = free */
 static int g_px_tgt = 0;                /* id of the draw target, 0 = main */
+static int64_t g_px_resets = 0;         /* how often every window was reset (ui.fake): ids start again at 1 then */
 #ifndef HUA_NO_FONT
 static uint32_t* g_px_fbs[PX_MAXWIN + 1];   /* fake pixel buffers parked while their window is not the target (0 = main) */
 #endif
@@ -6926,6 +6936,7 @@ static void px_win_reset_all(void) {
     for (int i = 0; i < PX_MAXWIN; i++) g_px_wslot[i] = 0;
     g_px_tgt = 0;
     g_px_wid_next = 1;
+    g_px_resets++;
 }
 
 HuaVal hua_ui_win_open(HuaVal title, int64_t w, int64_t h) {
@@ -14678,6 +14689,7 @@ typedef struct {
     volatile int state;        /* 0 running, 1 done, 2 failed */
     volatile int cancel;
     volatile int orphan;       /* closed while still running: the worker cleans up */
+    int64_t seq;               /* grows with each stream opened (see rt_handles_close_new) */
     long status;
     char* buf;                 /* data that has arrived and not been read yet */
     size_t len, cap;
@@ -14691,6 +14703,7 @@ typedef struct {
 } RtStream;
 
 static RtStream g_streams[RT_STREAMS];
+static int64_t g_stream_seq = 0;
 #ifdef _WIN32
 /* the locks live outside the slots so clearing a slot never clears a lock */
 static CRITICAL_SECTION g_stream_cs[RT_STREAMS];
@@ -14866,6 +14879,7 @@ HuaVal hua_http_stream(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVa
     const char* ustr = (url.tag == HUA_TEXT && url.as.t) ? url.as.t : "";
     const char* bstr = (body.tag == HUA_TEXT && body.as.t) ? body.as.t : "";
     memset(s, 0, sizeof(*s));
+    s->seq = ++g_stream_seq;
 #ifdef _WIN32
     if (!g_stream_cs_ready[slot]) { InitializeCriticalSection(&g_stream_cs[slot]); g_stream_cs_ready[slot] = 1; }
 #endif
@@ -14963,10 +14977,7 @@ HuaVal hua_http_state(HuaVal cap, HuaVal id) {
     return hua_text(out);
 }
 
-HuaVal hua_http_close(HuaVal cap, HuaVal id) {
-    (void)cap;
-    RtStream* s = rt_stream_get(id);
-    if (!s) return hua_nothing();
+static void rt_stream_close(RtStream* s) {
 #ifdef _WIN32
     EnterCriticalSection(RT_CS(s));
     if (s->state != 0) rt_stream_free(s);
@@ -14975,6 +14986,12 @@ HuaVal hua_http_close(HuaVal cap, HuaVal id) {
 #else
     rt_stream_free(s);
 #endif
+}
+
+HuaVal hua_http_close(HuaVal cap, HuaVal id) {
+    (void)cap;
+    RtStream* s = rt_stream_get(id);
+    if (s) rt_stream_close(s);
     return hua_nothing();
 }
 
@@ -14995,6 +15012,7 @@ HuaVal hua_http_close(HuaVal cap, HuaVal id) {
 typedef struct {
     int used;
     int64_t gen;
+    int64_t seq;               /* grows with each job started (see rt_handles_close_new) */
     int fake;
     int state;                 /* 0 running, 1 done, 2 failed */
     char err[200];
@@ -15006,6 +15024,7 @@ typedef struct {
 } RtJob;
 
 static RtJob g_jobs[RT_JOBS];
+static int64_t g_job_seq = 0;
 
 static void job_put(RtJob* j, const char* d) {
     size_t n = strlen(d);
@@ -15075,6 +15094,7 @@ static RtJob* job_new(int* slot_out) {
             int64_t gen = g_jobs[i].gen + 1;
             memset(&g_jobs[i], 0, sizeof(RtJob));
             g_jobs[i].gen = gen;
+            g_jobs[i].seq = ++g_job_seq;
             g_jobs[i].used = 1;
             *slot_out = i;
             return &g_jobs[i];
@@ -16456,4 +16476,30 @@ HuaVal hua_hp_finish(HpCall* c, int32_t rc, int fails, int rkind, int opt, HuaVa
     hp_call_free(c);
     if (opt) val = is_absent ? hua_absent() : hua_hold(val);
     return fails ? hua_pass(val) : val;
+}
+
+/* ---------------------------------------------------------------- handles left open by a faulted example (L1)
+   hua_test_begin and hua_fuzz_begin note how many handles of each kind were ever opened; after a caught fault everything opened since is
+   closed. Handles opened before the example stay as they are. */
+static struct { int64_t fr, ps, ns, stream, job, resets; int wid; } g_hmark;
+
+static void rt_handles_mark(void) {
+    g_hmark.fr = g_fr_gen;
+    g_hmark.ps = g_ps_gen;
+    g_hmark.ns = g_ns_gen;
+    g_hmark.stream = g_stream_seq;
+    g_hmark.job = g_job_seq;
+    g_hmark.resets = g_px_resets;
+    g_hmark.wid = g_px_wid_next;
+}
+
+static void rt_handles_close_new(void) {
+    for (int i = 0; i < g_fr_cap; i++) if (g_fr[i].used && g_fr[i].gen > g_hmark.fr) fr_release(&g_fr[i]);
+    for (int i = 0; i < PS_SLOTS; i++) if (g_ps[i].used && g_ps[i].gen > g_hmark.ps) ps_release(&g_ps[i]);
+    for (int i = 0; i < NS_SLOTS; i++) if (g_ns[i].used && g_ns[i].gen > g_hmark.ns) ns_release(i);
+    for (int i = 0; i < RT_STREAMS; i++) if (g_streams[i].used && !g_streams[i].orphan && g_streams[i].seq > g_hmark.stream) rt_stream_close(&g_streams[i]);
+    for (int i = 0; i < RT_JOBS; i++) if (g_jobs[i].used && g_jobs[i].seq > g_hmark.job) job_release(&g_jobs[i]);
+    /* a ui.fake since the mark cleared every older window and started the ids again */
+    int first = g_px_resets != g_hmark.resets ? 1 : g_hmark.wid;
+    for (int i = 0; i < PX_MAXWIN; i++) if (g_px_wslot[i] >= first) hua_ui_win_close(g_px_wslot[i]);
 }

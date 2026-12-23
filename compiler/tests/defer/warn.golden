@@ -1,0 +1,17 @@
+warn.hua: line 9: warning: the reader from `files.open` on line 9 is still open when `?` on line 10 leaves; add `defer files.close(id)` after line 9
+warn.hua: line 16: warning: the listener from `n.listen` on line 16 is still open when `return` on line 18 leaves; add `defer n.close(id)` after line 16
+warn.hua: line 26: warning: the program from `r.start` on line 26 is still open when `break` on line 28 leaves; add `defer r.close(id)` after line 26
+warn.hua: line 36: warning: the program from `r.start_rw` on line 36 is still open when `continue` on line 38 leaves; add `defer r.close(id)` after line 36
+warn.hua: line 45: warning: the job from `j.copy` on line 45 is still open when the rule `by_end` ends; add `defer j.close(id)` after line 45
+warn.hua: line 51: warning: the stream from `c.stream` on line 51 is still open when its block ends; add `defer c.close(id)` after line 51
+warn.hua: line 57: warning: the window from `u.win_open` on line 57 is still open when the rule ends on line 58; add `defer u.win_close(id)` after line 57
+warn.hua: line 63: warning: the socket from `n.udp_bind` on line 63 is still open when its block ends; add `defer n.close(id)` after line 63
+warn.hua: line 69: warning: the job from `j.copy` on line 69 can never be closed: its id is dropped here; keep it (`id = ..`) and add `defer j.close(id)`
+warn.hua: line 73: warning: the connection from `n.connect` on line 73 is still open when `return` on line 74 leaves; add `defer n.close(id)` at the start of the `Pass(id)` arm
+warn.hua: line 80: warning: the reader from `files.open` on line 80 is still open when the rule ends on line 85; add `defer files.close(id)` after line 80
+warn.hua: line 90: warning: the reader from `files.open` on line 90 is still open when the rule ends on line 91; add `defer files.close(id)` after line 90
+warn.hua: line 95: warning: the connection from `n.accept` on line 95 is still open when `?` on line 96 leaves; add `defer n.close(c)` after line 95
+warn.hua: line 108: warning: `walk` calls itself here while the `defer` on line 107 waits, so this is an ordinary call and not a loop: a deep recursion can reach the depth limit (R815)
+warn.hua: line 113: warning: the reader from `files.open` on line 113 is still open when `?` on line 114 leaves; take the id out of `r` (`id = r?`) and add `defer files.close(id)`
+warn.hua: line 121: warning: the connection from `n.connect` on line 121 is still open when `?` on line 124 leaves; add `defer n.close(conn)` at the start of the `Pass(conn)` arm
+warn.hua: line 132: warning: the reader from `files.open` on line 132 is still open when `?` on line 134 leaves; add `defer files.close(id)` after line 133

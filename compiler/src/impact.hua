@@ -947,6 +947,14 @@ rule _first(toks [lexer.Token], i Int) Bool
     toks[i].col > 0 and (i == 0 or toks[i - 1].line != toks[i].line)
 end
 
+// L1: is token `i` the word of a `defer <call>` statement, not a use of something called `defer`?
+rule _defer_word(toks [lexer.Token], i Int) Bool
+    if toks[i].val != "defer" or i + 1 >= toks.len or toks[i + 1].kind != "IDENT" or toks[i + 1].line != toks[i].line
+        return false
+    end
+    _first(toks, i) or toks[i - 1].kind == "ARROW"
+end
+
 // A type written inside a rule body: `[Shape]()`, `{Text: Shape}()` or `parse<Shape>(x)`; `s` and `j` are the first and last token of the name.
 rule _body_type(toks [lexer.Token], s Int, j Int) Bool
     if s == 0 or j + 2 >= toks.len
@@ -1280,7 +1288,7 @@ rule _use_sites(pm Project, fi Int, tg Target, names [Text], variants [Text]) [S
         if t.kind != "IDENT" or decl[i] or not (t.val in names) or ln6 < 1 or ln6 > n
             continue
         end
-        if ln6 in seen
+        if ln6 in seen or _defer_word(toks, i)
             continue
         end
         key = ""

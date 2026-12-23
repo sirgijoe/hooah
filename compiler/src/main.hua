@@ -1,6 +1,7 @@
 use ast
 use parser
 use checker
+use leaks
 use codegen
 use devtools
 use impact
@@ -3854,6 +3855,9 @@ rule _all_warnings(mods [ast.LoadedModule], entry_name Text) [Text]
             end
             each sw from checker.silent_warnings(lm.prog)
                 found.add(f"{fname}: {sw}")
+            end
+            each lw from leaks.leak_warnings(lm.prog, lm.name, mods)
+                found.add(f"{fname}: {lw}")
             end
             each w from devtools.unused_locals(lm.prog)
                 found.add(f"{fname}: {w}")

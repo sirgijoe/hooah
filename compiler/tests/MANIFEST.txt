@@ -1122,7 +1122,7 @@ pass	examples/reference/10-system-glue/backup.hua	13 examples: 13 passed
 # reference programs 1 to 5 (finish plan E2): whole programs with their own tests, run against fakes
 pass	examples/reference/01-filetool/tests.hua	22 examples: 22 passed
 pass	examples/reference/02-scraper/tests.hua	17 examples: 17 passed
-pass	examples/reference/03-webapp/tests.hua	12 examples: 12 passed
+pass	examples/reference/03-webapp/tests.hua	13 examples: 13 passed
 pass	examples/reference/04-taskboard/tests.hua	14 examples: 14 passed
 pass	examples/reference/05-watchbot/tests.hua	18 examples: 18 passed
 # library plugin: httpd (HTTP/1.1 server over net.Net; tests run on net.fake and signal.fake against the real plugins/ folder)
@@ -1873,3 +1873,21 @@ probe compiler/tests/batch1/long_path.hua
 probe compiler/tests/batch1/many_readers.hua
 probe compiler/tests/batch1/pipe_live.hua
 probe compiler/tests/batch1/pipe_live_child.hua
+pass	compiler/tests/defer/exits.hua	14 examples: 14 passed, 0 failed
+pass	compiler/tests/defer/kinds.hua	8 examples: 8 passed, 0 failed
+pass	compiler/tests/defer/kinds_leak.hua	8 examples: 8 passed, 0 failed
+pass	compiler/tests/defer/edges.hua	6 examples: 6 passed, 0 failed
+pass	compiler/tests/defer/names.hua	6 examples: 6 passed, 0 failed
+probe	compiler/tests/defer/warn.hua	is still open when `?` on line 10 leaves; add `defer files.close(id)` after line 9
+probe	compiler/tests/defer/quiet.hua	checked cleanly
+probe	compiler/tests/defer/w_lib.hua	checked cleanly
+reject	compiler/tests/defer/bad_assign.hua	line 6: `defer` takes one call, not an assignment
+reject	compiler/tests/defer/bad_word.hua	(`defer files.close(id)`), not `return`
+reject	compiler/tests/defer/bad_try.hua	`defer` takes a call without `?`
+reject	compiler/tests/defer/bad_no_call.hua	has no field or property `.close`
+reject	compiler/tests/defer/bad_value.hua	`.sum` only gives a value, which would be dropped
+reject	compiler/tests/defer/bad_copy.hua	`defer` works on copies taken on this line
+reject	compiler/tests/defer/bad_pure.hua	`.split(..)` only makes a value, which would be dropped
+reject	compiler/tests/defer/bad_type.hua	argument `n` of `shut` expects Int, found Text
+reject	compiler/tests/defer/bad_last.hua	but a path ends in a `defer`, whose call gives no value
+reject	compiler/tests/defer/bad_ctor.hua	`P(..)` only makes a value, which would be dropped

@@ -1,0 +1,8 @@
+rule shut(n Int) Int fails Text
+    Pass(n)
+end
+
+rule f() Int fails Text
+    defer shut(1)?
+    Pass(1)
+end

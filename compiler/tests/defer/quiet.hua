@@ -1,0 +1,133 @@
+// L1: every id here is closed, deferred, returned or stored on each path, so nothing is warned about (run.ps1 and run.sh check with --strict).
+use w_lib
+
+data Conn
+    id Int
+    name Text
+end
+
+rule boom() Int fails Text
+    Fail("boom")
+end
+
+rule deferred(files fs.Files) Int fails Text
+    id = files.open("f").or_err("open")?
+    defer files.close(id)
+    v = boom()?
+    Pass(v)
+end
+
+rule by_hand(files fs.Files) Text fails fs.Error
+    id = files.open("f")?
+    line = files.read_line(id)
+    files.close(id)
+    text = line?
+    Pass(text.or(""))
+end
+
+rule returned(n net.Net) Int fails net.Error
+    id = n.listen("127.0.0.1:0")?
+    Pass(id)
+end
+
+rule returned_result(n net.Net) Int fails net.Error
+    n.listen("127.0.0.1:0")
+end
+
+rule in_record(n net.Net) Conn fails net.Error
+    id = n.listen("127.0.0.1:0")?
+    Pass(Conn(id: id, name: "a"))
+end
+
+rule in_list(r proc.Runner) [Int]
+    ids = [Int]()
+    each i from 0..3
+        id = r.start("x", [f"{i}"], "")
+        ids.add(id)
+    end
+    ids
+end
+
+rule in_map(j jobs.Runner) {Int: Text}
+    names = {Int: Text}()
+    id = j.copy("a", "b")
+    names[id] = "a"
+    names
+end
+
+rule refused(r proc.Runner) Int fails Text
+    id = r.start("x", [], "")
+    if id == 0
+        return Fail("start")
+    end
+    defer r.close(id)
+    v = boom()?
+    Pass(v)
+end
+
+rule refused_not(j jobs.Runner) Int
+    id = j.copy("a", "b")
+    if id > 0
+        defer j.close(id)
+        return 1
+    end
+    0
+end
+
+rule result_first(files fs.Files) Int fails fs.Error
+    r = files.open("f")
+    if r.is_fail
+        return Pass(0)
+    end
+    id = r?
+    defer files.close(id)
+    Pass(1)
+end
+
+rule arms(files fs.Files) Text
+    when files.open("f")
+        Pass(id) =>
+            defer files.close(id)
+            return files.read_line(id).or(Absent).or("")
+        Fail(_) => return "none"
+    end
+end
+
+rule closed_by_rule(files fs.Files) Text
+    id = files.open("f").or(0)
+    line = w_lib.first(files, id)
+    w_lib.finish(files, id)
+    line
+end
+
+rule deferred_rule(files fs.Files) Text
+    id = files.open("f").or(0)
+    defer w_lib.finish(files, id)
+    w_lib.first(files, id)
+end
+
+// the same variable, opened again after it was closed
+rule again(u ui.Ui) Int
+    pop = u.win_open("a", 10, 10)
+    u.win_close(pop)
+    pop = u.win_open("b", 10, 10)
+    u.win_close(pop)
+    pop
+end
+
+rule until_open(n net.Net) Int
+    id = 0
+    while true
+        id = n.connect("h:1", 100).or(0)
+        if id != 0
+            break
+        end
+    end
+    n.close(id)
+    id
+end
+
+// `u.open` gives no id and the main window has no close: nothing to warn about
+rule main(sys)
+    _ = sys.ui.open("w", 10, 10)
+end

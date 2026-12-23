@@ -1,0 +1,851 @@
+// L1: the leak warning (docs/FM.md, topic `defer`). An id that a capability hands out (`files.open`, `runner.start`, `n.connect`, ..) must be
+// closed, deferred, returned or stored on every path out of the block of the variable that holds it. This walks each rule once, statement by
+// statement, with the list of ids open at that point; a loop body is walked once. Read after the check (every expression has its type).
+// Warnings only (`--strict` counts them). `u.open` is not an opener: it gives no id and nothing closes the main window.
+use ast
+use checker
+
+data Handle
+    // the variables that hold the id, or the Result it came in; empty once the last one was overwritten
+    names [Text]
+    line Int
+    what Text
+    // the call that closes it, up to its `(`, the name to close, and where the `defer` goes
+    closer Text
+    id Text
+    place Text
+    // the name still holds the Result, not the id
+    wrapped Bool
+    // block depth of the outermost variable that holds it (a rule's own body is 1)
+    depth Int
+end
+
+data Walk
+    open [Handle]
+    // control does not reach the next statement (`return`, `break`, `continue`, `sys.exit`, a loop that never ends)
+    ended Bool
+    seen {Text}
+    out [Text]
+    // names whose id was closed, stored or given to something that keeps it
+    hit {Text}
+    // what is open at the `break`s and `continue`s of the loop being walked
+    brk [Handle]
+    broke Bool
+    cont [Handle]
+end
+
+data Ctx
+    prog ast.ProgramAst
+    mods [ast.LoadedModule]
+    mod_name Text
+    rname Text
+    depth Int
+    loop_depth Int
+    vars {Text: Int}
+    defers [Int]
+    calls [Text]
+end
+
+rule _start(open [Handle]) Walk
+    Walk(open, false, {Text}(), [Text](), {Text}(), [Handle](), false, [Handle]())
+end
+
+// What the capability method `m` on type `bt` opens, or "".
+>> _opens("fs.Read", "open") == "reader"
+>> _opens("ui.Ui", "open") == ""
+>> _opens("proc.Runner", "run") == ""
+rule _opens(bt Text, m Text) Text
+    key = bt + "." + m
+    when key
+        "fs.Files.open", "fs.Read.open" => return "reader"
+        "proc.Runner.start", "proc.Runner.start_rw" => return "program"
+        "net.Net.connect", "net.Net.accept" => return "connection"
+        "net.Net.listen" => return "listener"
+        "net.Net.udp_bind" => return "socket"
+        "http.Client.stream" => return "stream"
+        "jobs.Runner.copy" => return "job"
+        "ui.Ui.win_open" => return "window"
+        _ => return ""
+    end
+    ""
+end
+
+rule _valid(prog ast.ProgramAst, id Int) Bool
+    id >= 0 and id < prog.exprs.len
+end
+
+// The name an expression is, or "" when it is not a plain name.
+rule _name_of(prog ast.ProgramAst, id Int) Text
+    if not _valid(prog, id)
+        return ""
+    end
+    when prog.exprs[id].kind
+        ast.EIdent(nm) => return nm
+        _ => return ""
+    end
+    ""
+end
+
+// The expression under `?`, `.or(d)`, `.or_err(e)` and `.ok_or(e)`: they hand the same id on.
+rule _peel(prog ast.ProgramAst, id Int) Int
+    if not _valid(prog, id)
+        return id
+    end
+    when prog.exprs[id].kind
+        ast.ETry(x) => return _peel(prog, x)
+        ast.ECall(callee, _, _) =>
+            if _valid(prog, callee)
+                when prog.exprs[callee].kind
+                    ast.EField(b, m) =>
+                        if m in ["or", "or_err", "ok_or"] and _valid(prog, b) and not prog.exprs[b].ty.contains("Mod:")
+                            return _peel(prog, b)
+                        end
+                    _ => return id
+                end
+            end
+        _ => return id
+    end
+    id
+end
+
+// Is the value of `id`, which holds a handle, still the opener's Result (`r = files.open(p)`), not the id itself? Read from how it is written:
+// `?` and `.or(d)` take the id out, `r2 = r` does not. Programs, streams, jobs and windows give a plain id.
+rule _is_result(prog ast.ProgramAst, id Int) Bool
+    if not _valid(prog, id)
+        return false
+    end
+    when prog.exprs[id].kind
+        ast.EIdent(_) => return true
+        ast.ECall(callee, _, _) =>
+            if _valid(prog, callee)
+                when prog.exprs[callee].kind
+                    ast.EField(_, m) => return m in ["open", "connect", "listen", "accept", "udp_bind", "or_err", "ok_or"]
+                    _ => return false
+                end
+            end
+        _ => return false
+    end
+    false
+end
+
+// The handle that the call `id` opens for the variable `nm`, or Absent when it is not a call that opens one.
+rule _opened(ctx Ctx, id Int, nm Text, depth Int, place Text) Handle?
+    if not _valid(ctx.prog, id)
+        return Absent
+    end
+    when ctx.prog.exprs[id].kind
+        ast.ECall(callee, _, _) =>
+            if not _valid(ctx.prog, callee)
+                return Absent
+            end
+            when ctx.prog.exprs[callee].kind
+                ast.EField(b, m) =>
+                    if not _valid(ctx.prog, b)
+                        return Absent
+                    end
+                    noun = _opens(ctx.prog.exprs[b].ty, m)
+                    if noun == ""
+                        return Absent
+                    end
+                    recv = checker.expr_label(ctx.prog, b)
+                    if recv == ""
+                        recv = "(..)"
+                    end
+                    closer = "close"
+                    if m == "win_open"
+                        closer = "win_close"
+                    end
+                    ln = ctx.prog.exprs[id].line
+                    where = place
+                    if where == ""
+                        where = f"after line {ln}"
+                    end
+                    return Hold(Handle([nm], ln, f"the {noun} from `{recv}.{m}`", f"{recv}.{closer}", nm, where, false, depth))
+                _ => return Absent
+            end
+        _ => return Absent
+    end
+    Absent
+end
+
+// ---- the state ---------------------------------------------------------------------------------------------------------
+
+rule _merge(a [Handle], b [Handle]) [Handle]
+    res = a
+    each h from b
+        found = -1
+        each i from 0..res.len
+            if res[i].line == h.line and res[i].what == h.what
+                found = i
+            end
+        end
+        // the branch that took the id out of its Result knows how to close it
+        if found >= 0 and res[found].wrapped and not h.wrapped
+            res[found] = _named(res[found], h.id, h.place)
+        end
+        if found < 0
+            res.add(h)
+        else
+            each n from h.names
+                if not (n in res[found].names)
+                    res[found].names.add(n)
+                end
+            end
+        end
+    end
+    res
+end
+
+// The id has a name of its own from here on (`id = r?`, `Pass(id) =>`).
+rule _named(h Handle, id Text, place Text) Handle
+    h.id = id
+    h.place = place
+    h.wrapped = false
+    h
+end
+
+rule _advice(h Handle) Text
+    if h.wrapped
+        return f"take the id out of `{h.id}` (`id = {h.id}?`) and add `defer {h.closer}(id)`"
+    end
+    f"add `defer {h.closer}({h.id})` {h.place}"
+end
+
+rule _held(open [Handle], nm Text) Bool
+    each h from open
+        if nm in h.names
+            return true
+        end
+    end
+    false
+end
+
+// The id that `nm` holds is closed, stored or given away: nothing to warn about any more.
+rule _settle(st Walk, nm Text) Walk
+    if nm == "" or not _held(st.open, nm)
+        return st
+    end
+    kept = [Handle]()
+    each h from st.open
+        if nm in h.names
+            each n from h.names
+                st.hit.add(n)
+            end
+        else
+            kept.add(h)
+        end
+    end
+    st.open = kept
+    st
+end
+
+// `id` is put somewhere that outlives the statement (a list, a record, another variable's value).
+rule _keep(prog ast.ProgramAst, st Walk, id Int) Walk
+    if not _valid(prog, id) or st.open.len == 0
+        return st
+    end
+    root = _peel(prog, id)
+    when prog.exprs[root].kind
+        ast.EIdent(nm) => return _settle(st, nm)
+        ast.EList(items) =>
+            each x from items
+                st = _keep(prog, st, x)
+            end
+        ast.ESet(items) =>
+            each x from items
+                st = _keep(prog, st, x)
+            end
+        ast.EMap(ks, vs) =>
+            each x from ks.concat(vs)
+                st = _keep(prog, st, x)
+            end
+        _ => _ = 0
+    end
+    st
+end
+
+rule _report(st Walk, h Handle, how Text) Walk
+    key = f"{h.line}:{h.what}"
+    if key in st.seen
+        return st
+    end
+    st.seen.add(key)
+    st.out.add(f"line {h.line}: warning: {h.what} on line {h.line} is still open when {how}; {_advice(h)}")
+    st
+end
+
+// The rule is left here: every id still open is lost.
+rule _leave(st Walk, how Text) Walk
+    each h from st.open
+        st = _report(st, h, how)
+    end
+    st.ended = true
+    st
+end
+
+// The block at `depth` and the blocks inside it are left; the rest of the ids stay open.
+rule _leave_block(st Walk, depth Int, how Text) Walk
+    kept = [Handle]()
+    each h from st.open
+        if h.depth >= depth
+            st = _report(st, h, how)
+        else
+            kept.add(h)
+        end
+    end
+    st.open = kept
+    st
+end
+
+rule _dropped(st Walk, h Handle) Walk
+    st.out.add(f"line {h.line}: warning: {h.what} on line {h.line} can never be closed: its id is dropped here; keep it (`id = ..`) and add `defer {h.closer}(id)`")
+    st
+end
+
+// The warnings and break states found by walking a block, on the state `st` that goes on after it.
+rule _carry(st Walk, b Walk) Walk
+    st.seen = b.seen
+    st.out = b.out
+    st.hit = b.hit
+    st.brk = b.brk
+    st.broke = b.broke
+    st.cont = b.cont
+    st
+end
+
+// ---- conditions --------------------------------------------------------------------------------------------------------
+
+rule _int_lit(prog ast.ProgramAst, id Int) Int?
+    if not _valid(prog, id)
+        return Absent
+    end
+    when prog.exprs[id].kind
+        ast.EInt(v) => return Int(v)
+        ast.EUnary(op, r) =>
+            if op == "-" and _int_lit(prog, r).is_hold
+                return Hold(0 - _int_lit(prog, r).or(0))
+            end
+        _ => return Absent
+    end
+    Absent
+end
+
+rule _flip(op Text) Text
+    when op
+        "<" => return ">"
+        ">" => return "<"
+        "<=" => return ">="
+        ">=" => return "<="
+        _ => return op
+    end
+    op
+end
+
+// Does `id op v` being `truth` say that the id is 0 or less, so that nothing was opened (`if id == 0`)?
+>> _no_id("==", 0, true)
+>> _no_id(">", 0, false)
+>> not _no_id("==", 0, false)
+>> not _no_id("==", 5, true)
+rule _no_id(op Text, v Int, truth Bool) Bool
+    if truth
+        return (op in ["==", "<="] and v <= 0) or (op == "<" and v <= 1)
+    end
+    (op in ["!=", ">"] and v <= 0) or (op == ">=" and v <= 1)
+end
+
+// Does the condition `c` being `truth` mean that `h` was never opened?
+rule _not_open(prog ast.ProgramAst, c Int, h Handle, truth Bool) Bool
+    if not _valid(prog, c)
+        return false
+    end
+    when prog.exprs[c].kind
+        ast.EUnary(op, r) => return op == "not" and _not_open(prog, r, h, not truth)
+        ast.EBinary(op, l, r) =>
+            if (op == "and" and truth) or (op == "or" and not truth)
+                return _not_open(prog, l, h, truth) or _not_open(prog, r, h, truth)
+            end
+            if op == "and" or op == "or"
+                return _not_open(prog, l, h, truth) and _not_open(prog, r, h, truth)
+            end
+            if _name_of(prog, l) in h.names and _int_lit(prog, r).is_hold
+                return _no_id(op, _int_lit(prog, r).or(0), truth)
+            end
+            if _name_of(prog, r) in h.names and _int_lit(prog, l).is_hold
+                return _no_id(_flip(op), _int_lit(prog, l).or(0), truth)
+            end
+            return false
+        ast.EField(b, m) =>
+            if not (_name_of(prog, b) in h.names)
+                return false
+            end
+            return (truth and m in ["is_fail", "is_absent"]) or (not truth and m in ["is_pass", "is_hold"])
+        _ => return false
+    end
+    false
+end
+
+rule _refine(prog ast.ProgramAst, open [Handle], c Int, truth Bool) [Handle]
+    kept = [Handle]()
+    each h from open
+        if not _not_open(prog, c, h, truth)
+            kept.add(h)
+        end
+    end
+    kept
+end
+
+// ---- expressions, in the order they run --------------------------------------------------------------------------------
+
+rule _eval(ctx Ctx, st Walk, id Int) Walk
+    // with nothing open there is nothing to follow
+    if st.open.len == 0 or not _valid(ctx.prog, id)
+        return st
+    end
+    when ctx.prog.exprs[id].kind
+        ast.ETry(inner) =>
+            st = _eval(ctx, st, inner)
+            src = _name_of(ctx.prog, _peel(ctx.prog, inner))
+            each h from st.open
+                // `id = r?` where `r` is the Result of the opener: on that path nothing was opened
+                if not (src in h.names)
+                    st = _report(st, h, f"`?` on line {ctx.prog.exprs[id].line} leaves")
+                end
+            end
+        ast.ECall(callee, args, _) =>
+            if _valid(ctx.prog, callee)
+                when ctx.prog.exprs[callee].kind
+                    ast.EField(b, _) => st = _eval(ctx, st, b)
+                    _ => _ = 0
+                end
+            end
+            each a from args
+                st = _eval(ctx, st, a)
+            end
+            st = _call(ctx, st, callee, args)
+        _ =>
+            each k from checker.kids_of(ctx.prog, id)
+                st = _eval(ctx, st, k)
+            end
+    end
+    st
+end
+
+rule _call(ctx Ctx, st Walk, callee Int, args [Int]) Walk
+    if st.open.len == 0 or not _valid(ctx.prog, callee)
+        return st
+    end
+    when ctx.prog.exprs[callee].kind
+        ast.EIdent(cn) =>
+            when _rule_in(ctx.prog, cn)
+                Hold(rd) => return _give(ctx, st, ctx.mod_name, ctx.prog, rd, args)
+                Absent => _ = 0
+            end
+            if not (cn in ["Text", "Float", "Int", "Bytes"])
+                each a from args
+                    st = _keep(ctx.prog, st, a)
+                end
+            end
+        ast.EField(b, m) =>
+            if not _valid(ctx.prog, b)
+                return st
+            end
+            bt = ctx.prog.exprs[b].ty
+            if bt == "System"
+                if m == "exit"
+                    st.ended = true
+                end
+            else if bt.starts_with("UserMod:")
+                mname = bt.after("UserMod:")
+                each lm from ctx.mods
+                    if lm.name == mname
+                        when _rule_in(lm.prog, m)
+                            Hold(rd) => return _give(ctx, st, mname, lm.prog, rd, args)
+                            Absent => _ = 0
+                        end
+                    end
+                end
+                each a from args
+                    st = _keep(ctx.prog, st, a)
+                end
+            else if ast.is_cap_ty(bt)
+                if m in ["close", "win_close"] and args.len == 1
+                    st = _settle(st, _name_of(ctx.prog, args[0]))
+                end
+            else if m in ["add", "concat", "or", "or_err", "ok_or"] or bt == "" or bt == "?"
+                each a from args
+                    st = _keep(ctx.prog, st, a)
+                end
+            end
+        _ => _ = 0
+    end
+    st
+end
+
+rule _rule_in(prog ast.ProgramAst, name Text) ast.RuleDecl?
+    each r from prog.rules
+        if r.name == name
+            return Hold(r)
+        end
+    end
+    Absent
+end
+
+// An id passed to a rule of the program is settled when that rule closes, stores or returns it; a rule that only reads leaves it open.
+rule _give(ctx Ctx, st Walk, mname Text, prog ast.ProgramAst, rd ast.RuleDecl, args [Int]) Walk
+    each i from 0..args.len
+        nm = _name_of(ctx.prog, args[i])
+        if nm == ""
+            st = _keep(ctx.prog, st, args[i])
+        else if _held(st.open, nm) and i < rd.params.len
+            if _takes(ctx, mname, prog, rd, rd.params[i].name)
+                st = _settle(st, nm)
+            end
+        end
+    end
+    st
+end
+
+rule _takes(ctx Ctx, mname Text, prog ast.ProgramAst, rd ast.RuleDecl, pname Text) Bool
+    if f"rule {rd.name}" in prog.natives or ctx.calls.len > 4
+        return true
+    end
+    key = f"{mname}.{rd.name}.{pname}"
+    if key in ctx.calls
+        return false
+    end
+    c2 = _rule_ctx(prog, ctx.mods, mname, rd)
+    c2.calls = ctx.calls
+    c2.calls.add(key)
+    w = _block(c2, _start([Handle([pname], rd.line, "", "", pname, "", false, 1)]), rd.body, _gives_value(rd))
+    pname in w.hit
+end
+
+// ---- statements --------------------------------------------------------------------------------------------------------
+
+rule _deeper(ctx Ctx) Ctx
+    ctx.depth += 1
+    ctx
+end
+
+rule _gives_value(r ast.RuleDecl) Bool
+    (r.ret_ty != "" and r.ret_ty != "Nothing") or r.err_ty != ""
+end
+
+// `return ex`, and the last value of a rule: the ids inside the value go to the caller, every other one is lost.
+rule _result(ctx Ctx, st Walk, ex Int, ln Int, how Text) Walk
+    if ex >= 0
+        st = _eval(ctx, st, ex)
+        st = _keep(ctx.prog, st, ex)
+        if ctx.defers.len > 0 and _calls_self(ctx, ex)
+            st.out.add(f"line {ln}: warning: `{ctx.rname}` calls itself here while the `defer` on line {ctx.defers[ctx.defers.len - 1]} waits, so this is an ordinary call and not a loop: a deep recursion can reach the depth limit (R815)")
+        end
+    end
+    _leave(st, how)
+end
+
+rule _calls_self(ctx Ctx, ex Int) Bool
+    when ctx.prog.exprs[ex].kind
+        ast.ECall(callee, _, _) => return _name_of(ctx.prog, callee) == ctx.rname
+        _ => return false
+    end
+    false
+end
+
+rule _assign(ctx Ctx, st Walk, target Int, op Text, val Int) Walk
+    st = _eval(ctx, st, val)
+    nm = _name_of(ctx.prog, target)
+    if nm == ""
+        st = _eval(ctx, st, target)
+        st = _keep(ctx.prog, st, val)
+        when ctx.prog.exprs[target].kind
+            ast.EIndex(_, ix) => st = _keep(ctx.prog, st, ix)   // `conns[id] = ..` keeps the id as a key
+            _ => _ = 0
+        end
+        return st
+    end
+    if op != "="
+        return st
+    end
+    root = _peel(ctx.prog, val)
+    if nm == "_"
+        when _opened(ctx, root, "id", ctx.depth, "")
+            Hold(h) => return _dropped(st, h)
+            Absent => return st
+        end
+    end
+    depth = ctx.vars.get(nm).or(ctx.depth)
+    src = _name_of(ctx.prog, root)
+    if src == nm
+        return st
+    end
+    // `nm` no longer holds what it held
+    each i from 0..st.open.len
+        rest = [Text]()
+        each n from st.open[i].names
+            if n != nm
+                rest.add(n)
+            end
+        end
+        st.open[i].names = rest
+        if src != "" and src in rest
+            st.open[i].names.add(nm)
+            if st.open[i].wrapped and not _is_result(ctx.prog, val)
+                st.open[i] = _named(st.open[i], nm, f"after line {ctx.prog.exprs[val].line}")
+            end
+            if depth < st.open[i].depth
+                st.open[i].depth = depth
+            end
+        end
+    end
+    if src != ""
+        return st
+    end
+    when _opened(ctx, root, nm, depth, "")
+        Hold(h) =>
+            h2 = h
+            h2.wrapped = _is_result(ctx.prog, val)
+            st.open.add(h2)
+        Absent => st = _keep(ctx.prog, st, val)
+    end
+    st
+end
+
+rule _if(ctx Ctx, st Walk, conds [Int], branches [[Int]], else_body [Int], tail Bool) Walk
+    live = false
+    merged = [Handle]()
+    each ci from 0..conds.len
+        st = _eval(ctx, st, conds[ci])
+        b0 = st
+        b0.open = _refine(ctx.prog, st.open, conds[ci], true)
+        b = _block(_deeper(ctx), b0, branches[ci], tail)
+        if not b.ended
+            live = true
+            merged = _merge(merged, b.open)
+        end
+        st = _carry(st, b)
+        st.open = _refine(ctx.prog, st.open, conds[ci], false)
+    end
+    last = _block(_deeper(ctx), st, else_body, tail)
+    if not last.ended
+        live = true
+        merged = _merge(merged, last.open)
+    end
+    st = _carry(st, last)
+    st.open = merged
+    st.ended = not live
+    st
+end
+
+// A loop: `cond` is -1 for `each`. What is open after it: what was open before (it may not run at all), at the end of a turn, at each
+// `continue` and at each `break`; `while true` is left by `break` only.
+rule _loop(ctx Ctx, st Walk, cond Int, item Text, body [Int]) Walk
+    forever = false
+    if _valid(ctx.prog, cond)
+        when ctx.prog.exprs[cond].kind
+            ast.EBool(v) => forever = v
+            _ => _ = 0
+        end
+    end
+    lctx = _deeper(ctx)
+    lctx.loop_depth = lctx.depth
+    if item != ""
+        lctx.vars[item] = lctx.depth
+    end
+    b0 = st
+    b0.brk = [Handle]()
+    b0.broke = false
+    b0.cont = [Handle]()
+    b0.open = _refine(ctx.prog, st.open, cond, true)
+    b = _block(lctx, b0, body, false)
+    after = b.brk
+    if not forever
+        ends = _merge(st.open, b.cont)
+        if not b.ended
+            ends = _merge(ends, b.open)
+        end
+        after = _merge(after, _refine(ctx.prog, ends, cond, false))
+    end
+    st.seen = b.seen
+    st.out = b.out
+    st.hit = b.hit
+    st.open = after
+    st.ended = forever and not b.broke
+    st
+end
+
+rule _when(ctx Ctx, st Walk, head Int, arms [ast.ArmNode], tail Bool) Walk
+    st = _eval(ctx, st, head)
+    src = _name_of(ctx.prog, head)
+    live = false
+    merged = [Handle]()
+    literal = arms.len > 0
+    other = false
+    each arm from arms
+        b0 = st
+        actx = _deeper(ctx)
+        each bn from arm.pat_binds
+            actx.vars[bn] = actx.depth
+        end
+        good = arm.pat_mod == "" and arm.pat_name in ["Pass", "Hold"]
+        none = (arm.pat_mod == "" and arm.pat_name in ["Fail", "Absent"]) or (arm.pat_mod == "INT" and Int(arm.pat_name).or(1) <= 0)
+        bind = ""
+        if good and arm.pat_binds.len > 0 and arm.pat_binds[0] != "_"
+            bind = arm.pat_binds[0]
+        end
+        if good
+            // `when files.open(p)`: the arm's name holds the id
+            hn = bind
+            if hn == ""
+                hn = "id"
+            end
+            when _opened(ctx, head, hn, actx.depth, f"at the start of the `{arm.pat_name}({hn})` arm")
+                Hold(h) =>
+                    if bind == ""
+                        b0 = _dropped(b0, h)
+                    else
+                        b0.open.add(h)
+                    end
+                Absent => _ = 0
+            end
+        end
+        if src != "" and none
+            kept = [Handle]()
+            each h2 from b0.open
+                if not (src in h2.names)
+                    kept.add(h2)
+                end
+            end
+            b0.open = kept
+        end
+        if src != "" and bind != ""
+            each i from 0..b0.open.len
+                if src in b0.open[i].names
+                    b0.open[i].names.add(bind)
+                    if b0.open[i].wrapped
+                        b0.open[i] = _named(b0.open[i], bind, f"at the start of the `{arm.pat_name}({bind})` arm")
+                    end
+                end
+            end
+        end
+        if arm.pat_name == "_" and arm.pat_mod == ""
+            other = true
+        end
+        if not (arm.pat_mod in ["STR", "INT", "RANGE"])
+            literal = false
+        end
+        b = _block(actx, b0, arm.body, tail)
+        if not b.ended
+            live = true
+            merged = _merge(merged, b.open)
+        end
+        st = _carry(st, b)
+    end
+    if arms.len == 0 or (literal and not other)
+        live = true
+        merged = _merge(merged, st.open)
+    end
+    st.open = merged
+    st.ended = not live
+    st
+end
+
+rule _block(ctx Ctx, st Walk, body [Int], tail Bool) Walk
+    each bi from 0..body.len
+        sid = body[bi]
+        if st.ended or sid < 0 or sid >= ctx.prog.stmts.len
+            break
+        end
+        ln = ctx.prog.stmts[sid].line
+        last = tail and bi == body.len - 1
+        when ctx.prog.stmts[sid].kind
+            ast.SAssign(target, op, val) =>
+                st = _assign(ctx, st, target, op, val)
+                nm = _name_of(ctx.prog, target)
+                if nm != "" and not ctx.vars.contains(nm)
+                    ctx.vars[nm] = ctx.depth
+                end
+            ast.SExpr(ex) =>
+                if last
+                    st = _result(ctx, st, ex, ln, f"the rule ends on line {ln}")
+                else
+                    st = _eval(ctx, st, ex)
+                    when _opened(ctx, _peel(ctx.prog, ex), "id", ctx.depth, "")
+                        Hold(h) => st = _dropped(st, h)
+                        Absent => _ = 0
+                    end
+                end
+            ast.SReturn(ex) => st = _result(ctx, st, ex, ln, f"`return` on line {ln} leaves")
+            ast.SDefer(ex) =>
+                // from here on every way out runs the call, so an id it closes is settled
+                st = _eval(ctx, st, ex)
+                st.ended = false
+                ctx.defers.add(ln)
+            ast.SBreak =>
+                st = _leave_block(st, ctx.loop_depth, f"`break` on line {ln} leaves")
+                st.brk = _merge(st.brk, st.open)
+                st.broke = true
+                st.ended = true
+            ast.SContinue =>
+                st = _leave_block(st, ctx.loop_depth, f"`continue` on line {ln} leaves")
+                st.cont = _merge(st.cont, st.open)
+                st.ended = true
+            ast.SIf(conds, branches, else_body) => st = _if(ctx, st, conds, branches, else_body, last)
+            ast.SWhile(cond, wb) =>
+                st = _eval(ctx, st, cond)
+                st = _loop(ctx, st, cond, "", wb)
+            ast.SEach(item, iter, eb) =>
+                st = _eval(ctx, st, iter)
+                st = _loop(ctx, st, -1, item, eb)
+            ast.SWhen(head, arms) => st = _when(ctx, st, head, arms, last)
+        end
+    end
+    if not st.ended
+        how = "its block ends"
+        if ctx.depth == 1
+            how = f"the rule `{ctx.rname}` ends"
+        end
+        st = _leave_block(st, ctx.depth, how)
+    end
+    st
+end
+
+rule _rule_ctx(prog ast.ProgramAst, mods [ast.LoadedModule], mname Text, r ast.RuleDecl) Ctx
+    vars = {Text: Int}()
+    each p from r.params
+        vars[p.name] = 1
+    end
+    Ctx(prog, mods, mname, r.name, 1, 0, vars, [Int](), [Text]())
+end
+
+// The warnings for one module of the program `mods`.
+rule leak_warnings(prog ast.ProgramAst, mod_name Text, mods [ast.LoadedModule]) [Text]
+    res = [Text]()
+    // most files open nothing: one pass over the expressions says so
+    any = false
+    each e from prog.exprs
+        when e.kind
+            ast.EField(b, m) =>
+                if _valid(prog, b) and _opens(prog.exprs[b].ty, m) != ""
+                    any = true
+                    break
+                end
+            _ => _ = 0
+        end
+    end
+    each s from prog.stmts
+        when s.kind
+            ast.SDefer(_) =>
+                any = true
+                break
+            _ => _ = 0
+        end
+    end
+    if not any
+        return res
+    end
+    each r from prog.rules
+        w = _block(_rule_ctx(prog, mods, mod_name, r), _start([Handle]()), r.body, _gives_value(r))
+        res = res.concat(w.out)
+    end
+    res
+end

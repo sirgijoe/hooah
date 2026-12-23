@@ -1,0 +1,149 @@
+// L1: 300 early exits for each kind of handle, each with its `defer`. Without it the fakes refuse at try 129 (sockets), 17 (programs),
+// 9 (http streams), 25 (jobs) and 9 (windows): kinds_leak.hua has the same rules with no `defer`.
+rule boom() Int fails Text
+    Fail("boom")
+end
+
+rule reader(files fs.Files) Int fails Text
+    id = files.open("f").or_err("open refused")?
+    defer files.close(id)
+    if id % 1048576 != 1
+        return Fail("a reader was left open")
+    end
+    v = boom()?
+    Pass(id + v)
+end
+
+rule sock(n net.Net) Int fails Text
+    id = n.listen("127.0.0.1:0").or_err("listen refused")?
+    defer n.close(id)
+    v = boom()?
+    Pass(id + v)
+end
+
+rule udp(n net.Net) Int fails Text
+    id = n.udp_bind("127.0.0.1:0").or_err("bind refused")?
+    defer n.close(id)
+    v = boom()?
+    Pass(id + v)
+end
+
+rule kid(r proc.Runner) Int fails Text
+    id = r.start("x", [], "")
+    if id == 0
+        return Fail("start refused")
+    end
+    defer r.close(id)
+    v = boom()?
+    Pass(id + v)
+end
+
+rule kid_rw(r proc.Runner) Int fails Text
+    id = r.start_rw("x", [], "")
+    if id == 0
+        return Fail("start refused")
+    end
+    defer r.close(id)
+    v = boom()?
+    Pass(id + v)
+end
+
+rule strm(c http.Client) Int fails Text
+    id = c.stream("GET", "http://x/a", "", {})
+    defer c.close(id)
+    if c.state(id).starts_with("failed")
+        return Fail(c.state(id))
+    end
+    v = boom()?
+    Pass(id + v)
+end
+
+rule job(j jobs.Runner) Int fails Text
+    id = j.copy("a", "b")
+    if id == 0
+        return Fail("copy refused")
+    end
+    defer j.close(id)
+    v = boom()?
+    Pass(id + v)
+end
+
+rule win(u ui.Ui) Int fails Text
+    id = u.win_open("w", 100, 100)
+    if id == 0
+        return Fail("window refused")
+    end
+    defer u.win_close(id)
+    v = boom()?
+    Pass(id + v)
+end
+
+rule stops(kind Text) Text
+    files = fs.fake({"f": "x\n"})
+    n = net.fake()
+    r = proc.fake({"x": "y"})
+    c = http.fake({"http://x/a": "body"})
+    j = jobs.fake()
+    u = ui.fake([0, 0, 800, 600])
+    each i from 1..301
+        w = ""
+        when kind
+            "reader" =>
+                when reader(files)
+                    Fail(e) => w = e
+                    Pass(_) => w = "no failure"
+                end
+            "socket" =>
+                when sock(n)
+                    Fail(e) => w = e
+                    Pass(_) => w = "no failure"
+                end
+            "udp" =>
+                when udp(n)
+                    Fail(e) => w = e
+                    Pass(_) => w = "no failure"
+                end
+            "program" =>
+                when kid(r)
+                    Fail(e) => w = e
+                    Pass(_) => w = "no failure"
+                end
+            "program rw" =>
+                when kid_rw(r)
+                    Fail(e) => w = e
+                    Pass(_) => w = "no failure"
+                end
+            "stream" =>
+                when strm(c)
+                    Fail(e) => w = e
+                    Pass(_) => w = "no failure"
+                end
+            "job" =>
+                when job(j)
+                    Fail(e) => w = e
+                    Pass(_) => w = "no failure"
+                end
+            _ =>
+                when win(u)
+                    Fail(e) => w = e
+                    Pass(_) => w = "no failure"
+                end
+        end
+        if w != "boom"
+            return f"try {i}: {w}"
+        end
+    end
+    "300 tries"
+end
+
+>> stops("reader") == "300 tries"
+>> stops("socket") == "300 tries"
+>> stops("udp") == "300 tries"
+>> stops("program") == "300 tries"
+>> stops("program rw") == "300 tries"
+>> stops("stream") == "300 tries"
+>> stops("job") == "300 tries"
+>> stops("window") == "300 tries"
+rule done() Bool
+    true
+end

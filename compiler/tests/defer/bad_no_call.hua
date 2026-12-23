@@ -1,0 +1,4 @@
+rule f(files fs.Files, id Int)
+    _ = id
+    defer files.close
+end

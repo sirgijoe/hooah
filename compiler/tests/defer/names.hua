@@ -1,0 +1,45 @@
+// L1: `defer` is a word only before a name at the start of a statement; everywhere else it stays an ordinary name.
+data Job
+    defer Text
+    n Int
+end
+
+rule defer(x Int) Int
+    x + 1
+end
+
+rule local() Int
+    defer = 3
+    defer += 1
+    defer
+end
+
+rule listed() Int
+    defer = [1, 2]
+    defer.add(3)
+    defer[0] = 5
+    each x from defer
+        _ = x
+    end
+    defer.len + defer[0]
+end
+
+rule called(files fs.Files) Int
+    defer(4)
+    defer files.remove("a")
+    defer(6)
+end
+
+rule passed(defer Int) Int
+    defer * 2
+end
+
+>> defer(1) == 2
+>> local() == 4
+>> listed() == 8
+>> called(fs.fake({"a": ""})) == 7
+>> passed(4) == 8
+>> Job(defer: "a", n: 1).defer == "a"
+rule done() Bool
+    true
+end

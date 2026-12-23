@@ -1024,6 +1024,8 @@ rule _check_paths(prog ast.ProgramAst, env Env, body [Int], rname Text, eff_ret 
             end
         ast.SAssign(_, _, _) =>
             prog.errors.add(f"line {lst.line}: rule `{rname}` returns {eff_ret}, but a path ends in an assignment; end it with a value")
+        ast.SDefer(_) =>
+            prog.errors.add(f"line {lst.line}: rule `{rname}` returns {eff_ret}, but a path ends in a `defer`, whose call gives no value; end it with a value")
         _ => _ = 0
     end
     prog
@@ -2410,6 +2412,15 @@ rule _expr_label(prog ast.ProgramAst, id Int) Text
         _ => return ""
     end
     ""
+end
+
+// For leaks.hua: the name path an expression is written as ("" for any other), and the expressions directly inside one.
+rule expr_label(prog ast.ProgramAst, id Int) Text
+    _expr_label(prog, id)
+end
+
+rule kids_of(prog ast.ProgramAst, id Int) [Int]
+    _kids_of(prog, id)
 end
 
 // The end of the message for an in-place method (`.add`, `.pop`, `.remove_at`, `.remove`) on a value that is not a variable
@@ -5130,6 +5141,7 @@ rule _check_stmt(prog ast.ProgramAst, env Env, sid Int, ret_ty Text) Env
                 _ => prog = _check_expr(prog, env, target, "")
             end
         ast.SExpr(ex) => prog = _check_expr(prog, env, ex, "")
+        ast.SDefer(ex) => prog = _check_expr(prog, env, ex, "")
         ast.SReturn(ex) =>
             if ex >= 0
                 prog = _check_expr(prog, env, ex, ret_ty)
@@ -5872,6 +5884,44 @@ rule _plus_eq_hint(ty Text) Text
     ""
 end
 
+// L1: what follows `defer` must be a call that does something: a rule of the program, or a method of a capability. It works on copies taken
+// at the `defer` line and its result is dropped, so a change to a list or a computed value would do nothing; that is an error.
+rule _check_defer(prog ast.ProgramAst, env Env, ex Int, ln Int) ast.ProgramAst
+    n0 = prog.errors.len
+    prog = _check_expr(prog, env, ex, "")
+    if prog.errors.len > n0
+        return prog
+    end
+    why = ""
+    when prog.exprs[ex].kind
+        ast.ETry(_) => why = "takes a call without `?`: the block is already leaving, so a failure of the deferred call is ignored; remove the `?`"
+        ast.EField(_, nm) => why = f"needs a call that does something (`defer files.close(id)`); `.{nm}` only gives a value, which would be dropped"
+        ast.ECall(callee, _, _) =>
+            when prog.exprs[callee].kind
+                ast.EIdent(cn) =>
+                    if not env.rules.contains(cn)
+                        why = f"needs a call that does something (`defer files.close(id)`); `{cn}(..)` only makes a value, which would be dropped"
+                    end
+                ast.EField(b, m) =>
+                    bt = prog.exprs[b].ty
+                    if bt in ["", "?", "System"] or bt.starts_with("UserMod:") or _capability_ty(bt)
+                        return prog
+                    end
+                    if m in ["add", "remove", "remove_at", "pop"]
+                        why = f"works on copies taken on this line, so `.{m}(..)` would change nothing; make the change where it is needed"
+                    else
+                        why = f"needs a call that does something (`defer files.close(id)`); `.{m}(..)` only makes a value, which would be dropped"
+                    end
+                _ => _ = 0
+            end
+        _ => why = "needs a call that does something: `defer files.close(id)`"
+    end
+    if why != ""
+        prog.errors.add(f"line {ln}: `defer` {why}")
+    end
+    prog
+end
+
 rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.ProgramAst
     declared = {Text: Int}()
     each sid from body
@@ -6043,6 +6093,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                 end
                 prog = _check_order_assign(prog, st.line, target, val)
             ast.SExpr(ex) => prog = _check_expr(prog, env, ex, "")
+            ast.SDefer(ex) => prog = _check_defer(prog, env, ex, st.line)
             ast.SReturn(ex) =>
                 if ex >= 0
                     prog = _check_expr(prog, env, ex, ret_ty)
@@ -7325,6 +7376,7 @@ rule _stmt_roots(prog ast.ProgramAst, sid Int) [Int]
             res.add(target)
             res.add(val)
         ast.SExpr(e) => res.add(e)
+        ast.SDefer(e) => res.add(e)
         ast.SReturn(e) => res.add(e)
         ast.SIf(conds, _, _) => res = conds
         ast.SWhile(c, _) => res.add(c)

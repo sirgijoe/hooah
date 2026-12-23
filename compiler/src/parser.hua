@@ -1521,8 +1521,41 @@ rule _parse_block(p Parser, stop_words [Text]) BlockParse
     BlockParse(p, stmts)
 end
 
+// L1: `defer` is a word only at the start of a statement, with a name after it on the same line (`defer files.close(id)`). That was never
+// legal before, so a variable, a rule or a field called `defer` keeps its meaning (`defer = 1`, `defer(x)`, `defer.len`).
+rule _is_defer(p Parser) Bool
+    t = _tok(p)
+    nt = _tok_at(p, 1)
+    t.kind == "IDENT" and t.val == "defer" and nt.line == t.line and (nt.kind == "IDENT" or (nt.kind == "KW" and nt.val in ["return", "break", "continue", "if", "while", "each", "when", "end"]))
+end
+
+>> parse("rule f(x Int)\n    defer g(x)\nend\n").stmts.len == 1
+>> parse("rule f(x Int)\n    defer y = g(x)\nend\n").errors == ["line 2: `defer` takes one call, not an assignment; write `defer f(x)`"]
+>> parse("rule f(x Int)\n    defer return\nend\n").errors == ["line 2: `defer` takes one call that runs when the block ends (`defer files.close(id)`), not `return`"]
+rule _parse_defer(p Parser) StmtParse
+    t = _tok(p)
+    p = _bump(p)
+    nt = _tok(p)
+    if nt.kind == "KW"
+        return StmtParse(_err(p, t.line, f"`defer` takes one call that runs when the block ends (`defer files.close(id)`), not `{nt.val}`"), -1, false)
+    end
+    ex = _parse_expr(p)
+    if not ex.ok
+        return StmtParse(ex.p, -1, false)
+    end
+    p = ex.p
+    op = _tok(p)
+    if op.kind == "OP" and op.val in ["=", "+=", "-=", "*=", "/="]
+        return StmtParse(_err(p, t.line, "`defer` takes one call, not an assignment; write `defer f(x)`"), -1, false)
+    end
+    _add_stmt(p, ast.SDefer(ex.id), t.line)
+end
+
 rule _parse_stmt(p Parser) StmtParse
     t = _tok(p)
+    if _is_defer(p)
+        return _parse_defer(p)
+    end
     if t.kind == "KW" and t.val == "else"
         p = _err(p, t.line, _stray_else_msg(p))
         p = _skip_orphan_else(p)

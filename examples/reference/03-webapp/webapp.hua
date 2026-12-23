@@ -262,6 +262,7 @@ rule serve_one(n net.Net, files fs.Files, source rand.Source, clock time.Clock, 
     when got
         Fail(_) => return Pass(srv)
         Pass(conn) =>
+            defer n.close(conn)
             next = srv
             when read_request(n, conn, 2000)
                 Fail(status) =>
@@ -276,7 +277,6 @@ rule serve_one(n net.Net, files fs.Files, source rand.Source, clock time.Clock, 
                     _ = n.write(conn, render(out.resp))
                     next.log_lines.add(log.render(lg, log.Info, clock, "request", [log.Field("method", req.method), log.Field("path", req.target), log.Field("status", Text(out.resp.status))], false))
             end
-            n.close(conn)
             Pass(next)
     end
 end

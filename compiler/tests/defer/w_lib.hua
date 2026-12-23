@@ -1,0 +1,8 @@
+// L1: rules of another module that take an id: one only reads, one closes.
+rule first(files fs.Files, id Int) Text
+    files.read_line(id).or(Absent).or("")
+end
+
+rule finish(files fs.Files, id Int)
+    files.close(id)
+end

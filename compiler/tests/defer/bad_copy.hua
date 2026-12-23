@@ -1,0 +1,5 @@
+rule f() Int
+    xs = [1]
+    defer xs.add(2)
+    xs.len
+end

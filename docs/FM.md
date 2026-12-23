@@ -7,6 +7,7 @@
 <!-- desc: when pattern matching -->
 <!-- desc: use multi-file modules -->
 <!-- desc: result fails, Pass/Fail, ?, T? -->
+<!-- desc: defer close handles on every exit, leak warning -->
 <!-- desc: lists index, slice, add, pop, sort, copy -->
 <!-- desc: round Float rounding -->
 <!-- desc: peritem map, keep, any, all -->
@@ -59,7 +60,7 @@
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
   - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
-  - `return x` exits early; `break`/`continue` in loops; Bool: `and` `or` `not`.
+  - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
   - No inline lambdas: `xs.map(rule_name)` / `.keep` / `.any` / `.all` take a 1-arg rule name.
@@ -128,6 +129,24 @@ end
 - `a.or(d)` evaluates `d` only when `a` is Absent/failed, on an Option and a Result alike (`d` may be `?`)
 - a variable that holds `T` cannot be assigned a `T fails E` result (take the value out first: `x = call()?` or `x = call().or(d)`)
 - A local `choice Error` and a module's `Error` are different types (a module's types read `mod.Type` in messages and in `?`, `==` and argument checks; breaking: code that leaned on the bare name matching now needs `.or_err(..)` or a `when`).
+<!-- chunk: defer -->
+<!-- brief: - `defer files.close(id)` right after the open: the call runs when its block ends (last value, `return`, `?`, `break`, `continue`, end of a loop turn), last `defer` first; receiver and arguments are copied at the `defer` line; one call, no `?`, a failure is ignored; not run on a fault or `sys.exit`. `check` warns when an id from `files.open`, `runner.start`/`start_rw`, `n.connect`/`listen`/`accept`/`udp_bind`, `client.stream`, `jobs.copy` or `u.win_open` can leave its block open. -->
+- `defer <call>` runs the call when the block it is written in ends, on every way out: the last line, `return`, a `?` that fails, `break`, `continue` and the end of each loop turn. Several run last-first, after the value being returned was computed. Put it right after the open:
+```hooah
+rule first_line(files fs.Files, path Text) Text fails fs.Error
+    id = files.open(path)?
+    defer files.close(id)
+    line = files.read_line(id)?
+    Pass(line.or(""))
+end
+
+>> first_line(fs.fake({"a.txt": "one\ntwo\n"}), "a.txt") == Pass("one")
+```
+- What follows `defer` is one call that does something: a method of a capability or a rule of the program (`defer say(out, "done")`). Its receiver and arguments are evaluated on the `defer` line, as copies; a later change to the variable does not reach it. No assignment and no `?`; its result is dropped and its failure is ignored. In an `if`, a `when` arm or a loop body it belongs to that block, not to the rule.
+- A fault (`R8xx`) and `sys.exit(n)` run no deferred call; the system closes the handles. Under `hua test` and `--fuzz` the harness closes what a faulting example left open.
+- A rule that calls itself under a pending `defer` is an ordinary call, not a loop, so a deep recursion can reach the depth limit; `check` warns.
+- The leak warning: an id from `files.open`, `runner.start`, `runner.start_rw`, `n.connect`, `n.listen`, `n.accept`, `n.udp_bind`, `client.stream`, `jobs.copy` or `u.win_open` must be closed, deferred, returned or stored (a list, a map, a record, a rule that closes or keeps it) on every path out of its block; the warning names the line that opens it and the exit that loses it (`--strict` fails). `if id == 0` and a `Fail` arm count as not opened. Closing twice does no harm.
+- `defer` is a word only at the start of a statement with a name after it; a variable, field or rule may still be called `defer`.
 
 ## FM Containers & Sorting
 <!-- chunk: lists -->

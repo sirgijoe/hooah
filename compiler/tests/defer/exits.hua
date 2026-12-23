@@ -1,0 +1,198 @@
+// L1: a deferred call runs once on every way out of its block, last-first, after the value that leaves was computed. Each rule writes its trace
+// to a fake file, so the order can be read back.
+rule say(files fs.Files, word Text)
+    _ = files.append("log", word + " ")
+end
+
+rule trace(files fs.Files) Text
+    files.read("log").or("").trim
+end
+
+rule boom(bad Bool) Int fails Text
+    if bad
+        return Fail("boom")
+    end
+    Pass(7)
+end
+
+rule by_return(files fs.Files) Int
+    defer say(files, "close")
+    say(files, "work")
+    return 5
+end
+
+rule by_value(files fs.Files) Text
+    word = "kept"
+    defer say(files, word)
+    word = "changed"
+    word
+end
+
+rule by_try(files fs.Files, bad Bool) Int fails Text
+    defer say(files, "one")
+    v = boom(bad)?
+    defer say(files, "two")
+    say(files, "work")
+    Pass(v)
+end
+
+rule by_end(files fs.Files)
+    if true
+        defer say(files, "inner")
+        say(files, "a")
+    end
+    say(files, "b")
+end
+
+rule loops(files fs.Files)
+    each i from 0..4
+        defer say(files, f"t{i}")
+        if i == 1
+            continue
+        end
+        if i == 2
+            break
+        end
+        say(files, f"w{i}")
+    end
+    n = 0
+    while n < 2
+        defer say(files, f"u{n}")
+        n += 1
+    end
+    say(files, "after")
+end
+
+// `return` leaves two blocks and the rule: the innermost block goes first
+rule nested(files fs.Files) Int
+    defer say(files, "rule")
+    each i from 0..3
+        defer say(files, f"turn{i}")
+        if i == 1
+            defer say(files, "if")
+            return i
+        end
+    end
+    9
+end
+
+rule in_arm(files fs.Files, n Int) Text
+    when n
+        1 =>
+            defer say(files, "arm1")
+            say(files, "in")
+        2 => defer say(files, "arm2")
+        _ => say(files, "none")
+    end
+    trace(files)
+end
+
+rule last_first(files fs.Files)
+    defer say(files, "a")
+    defer say(files, "b")
+    defer say(files, "c")
+end
+
+// a deferred call that fails is ignored; the ones before it still run
+rule failing(files fs.Files) Text
+    if true
+        defer say(files, "still")
+        defer boom(true)
+        say(files, "work")
+    end
+    trace(files)
+end
+
+// the arguments are copies made at the `defer` line
+rule note(files fs.Files, xs [Int], t Text)
+    say(files, f"{xs.len}{t}")
+end
+
+rule copies(files fs.Files)
+    xs = [1, 2]
+    t = "x"
+    defer note(files, xs, t + "!")
+    xs.add(3)
+    t = "y"
+    note(files, xs, t)
+end
+
+rule run(which Text) Text
+    files = fs.fake({"log": ""})
+    head = ""
+    when which
+        "return" => head = f"{by_return(files)}"
+        "value" => head = by_value(files)
+        "try" => head = f"{by_try(files, false).or(0)}"
+        "try fails" => head = f"{by_try(files, true).or(0)}"
+        "end" => by_end(files)
+        "loops" => loops(files)
+        "nested" => head = f"{nested(files)}"
+        "last first" => last_first(files)
+        "copies" => copies(files)
+        "arm 1" => return in_arm(files, 1)
+        "arm 2" => return in_arm(files, 2)
+        _ => return failing(files)
+    end
+    f"{head}|{trace(files)}"
+end
+
+>> run("return") == "5|work close"
+>> run("value") == "changed|kept"
+>> run("try") == "7|work two one"
+>> run("try fails") == "0|one"
+>> run("end") == "|a inner b"
+>> run("loops") == "|w0 t0 t1 t2 u0 u1 after"
+>> run("nested") == "1|turn0 if turn1 rule"
+>> run("last first") == "|c b a"
+>> run("copies") == "|3y 2x!"
+>> run("arm 1") == "in arm1"
+>> run("arm 2") == "arm2"
+>> run("failing") == "work still"
+rule done() Bool
+    true
+end
+
+// 100 files, a failure in the middle: every reader opened before it is closed. A reader's id ends in its slot number, and a new reader takes
+// the lowest free slot, so the next one gets slot 1 only when nothing was left open.
+rule read_first(files fs.Files, path Text, i Int) Text fails Text
+    id = files.open(path).or_err("open")?
+    defer files.close(id)
+    line = files.read_line(id).or_err("read")?
+    if i == 50
+        return Fail("bad line")
+    end
+    Pass(line.or(""))
+end
+
+rule many() Text fails Text
+    files = fs.fake({"f": "x\n"})
+    good = 0
+    each i from 0..100
+        if read_first(files, "f", i).is_pass
+            good += 1
+        end
+    end
+    id = files.open("f").or_err("open")?
+    defer files.close(id)
+    Pass(f"{good} read, next slot {id % 1048576}")
+end
+
+>> many() == Pass("99 read, next slot 1")
+
+// a self tail call under a pending defer is an ordinary call: each level's defer runs, the deepest first
+rule down(files fs.Files, n Int) Int
+    if n == 0
+        return 0
+    end
+    defer say(files, f"d{n}")
+    down(files, n - 1)
+end
+
+rule downs() Text
+    files = fs.fake({"log": ""})
+    _ = down(files, 3)
+    trace(files)
+end
+
+>> downs() == "d1 d2 d3"

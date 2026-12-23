@@ -1,0 +1,7 @@
+rule shut(n Int)
+    _ = n
+end
+
+rule f()
+    defer y = shut(1)
+end

@@ -1,0 +1,4 @@
+rule f(s Text) Int
+    defer s.split(",")
+    1
+end

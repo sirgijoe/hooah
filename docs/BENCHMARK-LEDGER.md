@@ -752,3 +752,13 @@ Test: `compiler/tests/limits21/run.sh` (`D3`: incomplete project whose target ex
 - **Cost, measured:** 300,000 printed lines through a pipe, 3 runs: 0.25-0.28 s before, 0.39-0.45 s after. Output to a file or console is unchanged.
 - **Handle leak probe:** with fakes, a `?` exit leaves the handle open for sockets (refused at try 129), child processes (17), HTTP streams (9) and jobs (25).
 - **Compiler:** seed 495d6f7f.
+
+## L1: `defer` and the leak warning (Dec 23 2026)
+- **Change:** `defer <call>` runs a call when its block ends, on every way out (last value, `return`, `?`, `break`, `continue`, end of a loop turn), last-first, with the receiver and arguments copied at the `defer` line. A fault and `sys.exit` run none. `check` warns when an id from `files.open`, `runner.start`/`start_rw`, `n.connect`/`listen`/`accept`/`udp_bind`, `client.stream`, `jobs.copy` or `u.win_open` can leave its block open, and when a rule calls itself under a pending `defer`. After a caught fault the test and fuzz harness closes what the example or case opened.
+- **Ruled (Joseph):** `u.open` is not in the warning and gets no closer: it gives no id and nothing closes the main window.
+- **Failing first:** with fakes, a `?` exit without `defer` stops at try 129 (sockets), 17 (programs), 9 (HTTP streams), 25 (jobs), 9 (windows); 300 tries pass with it. After 200 faulting examples, five of six handle kinds could not open their full number on the old runtime (`ui.fake` resets windows, so that one passed before); all six do now. The same leak across fuzz cases showed up as a false R815.
+- **Existing code:** 716 files (pass and probe fixtures, examples, plugins), typed and boxed: 1770 outputs byte-identical, 0 different; 13 native plugin files cannot be compiled as an entry. The warning found one real leak, in `examples/reference/03-webapp` (a failed save left the connection open), fixed here with a test; the other hits (about 106 lines) are fake handles in test files that are never closed. `compiler/src` and the shipped plugin sources have none.
+- **Bar:** Windows manifest 1816/0, suites 31/31, strict, lang policy and repo check (223) OK; WSL gate PASS; san_compiler 1816/0, 0 reports; fuzz_typed 2000, 0 disagree; typed_run_diff 624/624 (1 skipped by list); nine_build 20, 0 disagree (zig builds skipped: not installed).
+- **Sanitizers, generated programs:** 13 fixtures (the `defer` ones, the web app, handle fakes) clean under ASan, UBSan and LSan. Examples that fault leak the memory of the abandoned frame under LSan: the byte counts are the same on the compiler before this change, in 7 files.
+- **Tests:** `compiler/tests/defer` (18 fixtures, `run.sh` in the gate and CI, `run.ps1` in winsuites). macOS not run.
+- **Compiler:** seed e7028d09.

@@ -38,7 +38,7 @@
     },
     "keyword": {
       "name": "keyword.control.hooah",
-      "match": "\\b(use|rule|data|choice|if|else|while|each|from|when|end|return|break|continue|and|or|not|div|in|fails|todo)\\b"
+      "match": "\\b(use|rule|data|choice|if|else|while|each|from|when|end|return|break|continue|defer(?=\\s+[A-Za-z_])|and|or|not|div|in|fails|todo)\\b"
     },
     "constant": { "name": "constant.language.hooah", "match": "\\b(true|false|Nothing|Absent|Hold|Pass|Fail)\\b" },
     "type": { "name": "entity.name.type.hooah", "match": "\\b[A-Z][A-Za-z0-9]*\\b" },

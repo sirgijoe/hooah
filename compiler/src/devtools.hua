@@ -468,6 +468,8 @@ rule _collect_idents(prog ast.ProgramAst, stmts [Int], out [Text]) [Text]
                 out = _collect_expr_idents(prog, val, out)
             ast.SExpr(ex) =>
                 out = _collect_expr_idents(prog, ex, out)
+            ast.SDefer(ex) =>
+                out = _collect_expr_idents(prog, ex, out)
             ast.SReturn(ex) =>
                 out = _collect_expr_idents(prog, ex, out)
             ast.SIf(conds, branches, else_body) =>
@@ -1877,7 +1879,7 @@ rule _fm_method_chunks() {Text: Text}
         "is_letters": "text", "join": "text", "index_of": "text",
         "round": "round", "fixed": "round", "floor": "round", "ceil": "round", "abs": "round", "sqrt": "round",
         "or": "result", "ok_or": "result", "or_err": "result", "is_pass": "result", "is_fail": "result", "is_hold": "result", "is_absent": "result",
-        "open": "fsstream", "read_chunk": "fsstream", "app_dir": "appdir",
+        "open": "fsstream", "read_chunk": "fsstream", "app_dir": "appdir", "close": "defer", "win_close": "defer",
     }
 end
 
@@ -2054,6 +2056,8 @@ rule fm_pick(src Text) FmPick
                 need.add("bytes")
             else if t.val == "native"
                 need.add("native")
+            else if t.val == "defer" and nxt.kind == "IDENT"
+                need.add("defer")
             end
             if prev.kind == "."
                 need.add(meths.get(t.val).or(""))
@@ -2383,6 +2387,7 @@ rule unused_locals(prog ast.ProgramAst) [Text]
                     reads = _reads(prog, val, reads)
                 ast.SExpr(e) => reads = _reads(prog, e, reads)
                 ast.SReturn(re) => reads = _reads(prog, re, reads)
+                ast.SDefer(de) => reads = _reads(prog, de, reads)
                 ast.SIf(conds, branches, else_body) =>
                     each c from conds
                         reads = _reads(prog, c, reads)
@@ -2635,7 +2640,7 @@ rule rename_in_line(line Text, qual Text, old Text, new Text) Text
     each p from word_spots(line, old)
         ok = true
         if qual == ""
-            ok = p == 0 or cs[p - 1] != "."
+            ok = (p == 0 or cs[p - 1] != ".") and not (old == "defer" and _defer_word_at(cs, p))
         else
             qc = (qual + ".").chars
             ok = p >= qc.len and _chars_at(cs, p - qc.len, qc) and (p == qc.len or not _word_char(cs[p - qc.len - 1]))
@@ -2647,6 +2652,17 @@ rule rename_in_line(line Text, qual Text, old Text, new Text) Text
     replace_spots(line, keep, old.chars.len, new)
 end
 
+// L1: is the `defer` at `p` the word of a `defer <call>` statement (first on its line or in its arm, a name right after it)?
+rule _defer_word_at(cs [Text], p Int) Bool
+    before = cs[0..p].join("").trim
+    after = cs[p + 5..cs.len].join("")
+    rest = after.trim
+    (before == "" or before.ends_with("=>")) and after.starts_with(" ") and rest != "" and _word_char(rest[0..1])
+end
+
+>> rename_in_line("    defer defer(3)", "", "defer", "later") == "    defer later(3)"
+>> rename_in_line("    1 => defer say(defer)", "", "defer", "later") == "    1 => defer say(later)"
+>> rename_in_line("    defer = defer + 1", "", "defer", "later") == "    later = later + 1"
 >> rename_in_line("    dbl(dbl(x)) + a.dbl", "", "dbl", "twice") == "    twice(twice(x)) + a.dbl"
 >> rename_in_line("    calc.dbl(3) + dbl + xcalc.dbl", "calc", "dbl", "twice") == "    calc.twice(3) + dbl + xcalc.dbl"
 >> rename_in_line("dbl2 + dbl", "", "dbl", "t") == "dbl2 + t"
@@ -3056,7 +3072,7 @@ end
 // Group 10: other names `hua fm --topic` accepts for a chunk (listed by `hua fm --list` with the chunk's size). `tools` also brings `commands`.
 // Group 15b added `fail`, `capabilities` and `collections` (failed lookups in agent runs); an alias may name several chunks, comma-separated.
 // Group 16: `lists` is its own chunk now (was an alias of core_notes); `list` names it. `collections` named core_notes, maps and sets until group 17; now lists, maps and sets (about 2,100 B, not 5,400 B).
-FM_TOPIC_ALIASES = {"fails": "result", "fail": "result", "errors": "result", "optional": "result", "option": "result", "files": "fs", "file": "fs", "process": "proc", "list": "lists", "strings": "text", "records": "data", "sort": "sorting", "capabilities": "io,env", "capability": "io,env", "collections": "lists,maps,sets", "collection": "lists,maps,sets"}
+FM_TOPIC_ALIASES = {"close": "defer", "cleanup": "defer", "leak": "defer", "fails": "result", "fail": "result", "errors": "result", "optional": "result", "option": "result", "files": "fs", "file": "fs", "process": "proc", "list": "lists", "strings": "text", "records": "data", "sort": "sorting", "capabilities": "io,env", "capability": "io,env", "collections": "lists,maps,sets", "collection": "lists,maps,sets"}
 
 // The chunk names a requested topic stands for: an alias gives its chunk(s), `tools` gives `commands` and `tools`, any other name itself.
 rule fm_topic_names(t Text) [Text]
@@ -3806,6 +3822,7 @@ rule _skips_block(p ast.ProgramAst, c SkipCtx, body [Int], tail Bool, acc [Text]
                     out.add(_skip_line(c, "return-value", ln, c.ret))
                 end
                 out = _skips_expr(p, c, e, out)
+            ast.SDefer(e) => out = _skips_expr(p, c, e, out)
             ast.SReturn(e) =>
                 if wants and _ty_unknown(p, e)
                     out.add(_skip_line(c, "return-value", ln, c.ret))

@@ -172,6 +172,7 @@ Every limit here is either a choice (it keeps programs easy to check and hard to
 
 - **No inline lambdas or closures.** `xs.map(rule_name)`, `.keep`, `.any` and `.all` take the name of a one-parameter rule and cannot capture a local variable; use `each` for that. There are no captured environments to get wrong, and one way to write each thing.
 - **No nested patterns, default parameters or variadic functions.** A pattern is a variant name plus names to bind, so `Pass(Happy)` needs a second `when`. The grammar stays small and every construct has one form.
+- **No `with` or `finally` blocks.** `defer files.close(id)` closes a handle on every way out of its block, and `hua check` warns about an id that can leak. One statement covers handles and your own cleanup rules.
 - **No shared mutable object graphs and no raw pointers.** Values copy on write, which keeps programs memory safe and lets the compiler check that a pure rule has no side effects. Model a graph with ids in lists or maps.
 - **No third-party package registry.** Plugins are pinned by hash and their native symbols are audited, so a plugin cannot quietly gain a network or process capability.
 - **One type per variable, and a name cannot be reused while it is in scope.** Reuse caused use-after-free in the generated C.

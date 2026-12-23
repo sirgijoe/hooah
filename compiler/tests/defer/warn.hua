@@ -1,0 +1,137 @@
+// L1: one leak per rule, one warning per leak. run.ps1 and run.sh compare the whole list with warn.golden.
+use w_lib
+
+rule boom() Int fails Text
+    Fail("boom")
+end
+
+rule by_try(files fs.Files) Int fails Text
+    id = files.open("f").or_err("open")?
+    v = boom()?
+    files.close(id)
+    Pass(v)
+end
+
+rule by_return(n net.Net, early Bool) Int
+    id = n.listen("127.0.0.1:0").or(0)
+    if early
+        return 1
+    end
+    n.close(id)
+    2
+end
+
+rule by_break(r proc.Runner)
+    each i from 0..3
+        id = r.start("x", [], "")
+        if i == 1
+            break
+        end
+        r.close(id)
+    end
+end
+
+rule by_continue(r proc.Runner)
+    each i from 0..3
+        id = r.start_rw("x", [], "")
+        if i == 1
+            continue
+        end
+        r.close(id)
+    end
+end
+
+rule by_end(j jobs.Runner)
+    id = j.copy("a", "b")
+    _ = j.state(id)
+end
+
+rule by_block(c http.Client, go Bool)
+    if go
+        id = c.stream("GET", "http://x/a", "", {})
+        _ = c.state(id)
+    end
+end
+
+rule by_value(u ui.Ui) Bool
+    id = u.win_open("w", 10, 10)
+    u.target(id)
+end
+
+rule by_turn(n net.Net)
+    each i from 0..3
+        id = n.udp_bind("127.0.0.1:0").or(0)
+        _ = i + id
+    end
+end
+
+rule dropped(j jobs.Runner)
+    _ = j.copy("a", "b")
+end
+
+rule in_arm(n net.Net) Int
+    when n.connect("h:1", 100)
+        Pass(id) => return 1
+        Fail(_) => return 0
+    end
+end
+
+rule one_arm(files fs.Files, k Int) Int fails fs.Error
+    id = files.open("f")?
+    when k
+        1 => files.close(id)
+        _ => _ = 0
+    end
+    Pass(k)
+end
+
+// a rule that only reads the id does not take it over
+rule only_reads(files fs.Files) Text
+    id = files.open("f").or(0)
+    w_lib.first(files, id)
+end
+
+rule accepts(n net.Net, srv Int) Int fails net.Error
+    c = n.accept(srv, 0)?
+    _ = n.write(c, "hi")?
+    n.close(c)
+    Pass(0)
+end
+
+// the call under a pending defer is no loop
+rule walk(files fs.Files, n Int) Int
+    if n == 0
+        return 0
+    end
+    id = files.open("f").or(0)
+    defer files.close(id)
+    walk(files, n - 1)
+end
+
+// the id is still inside its Result at first: the advice names the id
+rule from_result(files fs.Files) Int fails Text
+    r = files.open("f")
+    v = boom()?
+    id = r.or_err("open")?
+    files.close(id)
+    Pass(v)
+end
+
+rule from_arm(n net.Net) Int fails Text
+    got = n.connect("h:1", 100)
+    when got
+        Pass(conn) =>
+            v = boom()?
+            n.close(conn)
+            return Pass(v)
+        Fail(_) => return Pass(0)
+    end
+end
+
+rule from_later(files fs.Files) Int fails fs.Error
+    r = files.open("f")
+    id = r?
+    _ = files.read_line(id)?
+    files.close(id)
+    Pass(1)
+end

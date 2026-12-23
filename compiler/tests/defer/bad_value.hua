@@ -1,0 +1,4 @@
+rule f(xs [Int]) Int
+    defer xs.sum
+    1
+end
