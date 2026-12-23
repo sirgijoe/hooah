@@ -14,6 +14,8 @@ Inside the scope (must be buildable end to end): scripts and command-line tools,
 
 Outside the scope, said plainly so nobody starts and then stalls: training machine learning models, embedded and firmware work, and anything that must run inside a browser (until a browser target exists, see program 11).
 
+If someone wants to do something with Hooah, it should be possible, as long as it does not hurt the language. "Outside the scope" means Hooah does not do the heavy work itself, not that it is forbidden. (Joseph, 2026-12-23)
+
 ## The goal behind the test
 
 One toolchain per project: a whole program builds with one `hua build`. Every gap that sends someone to another language also sends them to a second build system, and that makes not using Hooah the easier choice. So covering what programs need inside Hooah comes first; calling out to other languages is the last resort, not the plan.
