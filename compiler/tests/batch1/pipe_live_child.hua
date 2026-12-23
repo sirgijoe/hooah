@@ -1,0 +1,6 @@
+// Used by pipe_live.hua: prints one line, then stays alive (asleep; reading input would flush and hide the bug) so the parent can see whether the line arrived.
+rule main(sys)
+    sys.print("ready")
+    sys.clock.sleep(20000)
+    sys.print("bye")
+end

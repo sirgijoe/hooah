@@ -2,6 +2,10 @@
 
 Hooah keeps its mission: small, strict, one way to write each thing. It should also be enough that a solo developer writes their everyday programs in it and uses Python or Rust only when there is no other way.
 
+## Who Hooah is for (Joseph, 2026-12-23)
+
+Hooah is for anyone and any model that writes code, and for the people who read it. The language is not built around a model: models are built around languages. Small local models benefit from the same strictness as the largest ones, and they work in the part of the language they can handle; the field manual loads only what a task needs, so they never have to see the rest. What one size of model can or cannot write is not a reason to leave a feature out, cut one, or weaken one. The tests for a feature are: the checker can verify it, it behaves the same on every machine, and it earns its place in shorter programs or new capability.
+
 ## The scope rule
 
 Hooah does not try to replace other languages. It tries to make sure nobody has to use it together with another one in the same program. A program is either entirely inside Hooah's scope and needs nothing else, or it is plainly outside and belongs wholly to another language. A program that is 90% Hooah and 10% something else is the failure to prevent, because it gets rewritten in the other language.
@@ -25,12 +29,12 @@ Two kinds: a Hooah plugin is written in Hooah (HTML, Markdown, dates can be), an
 A feature goes in only if all of these hold:
 1. **Efficient:** programs that do not use it pay nothing.
 2. **Secure:** anything that touches the outside world comes through a capability handed to `main` (like `sys.files`), and has a fake for tests.
-3. **AI-friendly:** exactly one way to write it; a wrong use is a compile error that says what to write; a held-out benchmark shows the 4B/9B models use it correctly after training.
+3. **AI-friendly:** exactly one way to write it; a wrong use is a compile error that says what to write. This is judged for any model that writes Hooah. A feature is never refused because a small model cannot use it (see "Who Hooah is for" above).
 4. **Human-readable:** the signature shows what it needs and how it fails (`fails E`, capability arguments).
 5. **Not already writable:** if a few lines of Hooah using existing pieces do it, it is an example, not a built-in.
 6. **Shipped whole:** an FM section (a new volume if it is not needed by every program; Core stays small), a fixture that failed before, and training rows.
 
-Out by design: classes and inheritance, closures, generators, `eval`, shared-memory threads, raw pointers.
+Out by design: classes and inheritance, `eval`, shared-memory threads, raw pointers. Closures and generators were on this list until 2026-12-23; that refusal leaned on what a small model can write, so both are being re-judged in `docs/DESIGN-language-additions.md`.
 
 ## Audit: what exists (updated 2026-12-14)
 

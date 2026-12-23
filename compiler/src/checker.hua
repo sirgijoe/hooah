@@ -1827,6 +1827,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "proc.read_line" => return "I"
         "proc.wait" => return "I"
         "proc.start_rw" => return "T,TL,T"
+        "proc.start_detached" => return "T,TL,T"
         "proc.write" => return "I,TY"
         "proc.close_input" => return "I"
         "net.listen" => return "T"
@@ -4752,6 +4753,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Int"
                     else if bt == "proc.Runner" and mname == "start_rw"
                         ty = "Int"
+                    else if bt == "proc.Runner" and mname == "start_detached" and args.len == 3
+                        ty = "Nothing!Text"
                     else if bt == "proc.Runner" and mname == "write"
                         ty = "Nothing!Text"
                     else if bt == "proc.Runner" and mname == "close_input"
@@ -8430,7 +8433,7 @@ rule builtin_signatures() [Text]
         "`files.read(p)` -> `Text fails fs.Error`",
         "`files.write(p, txt)` -> `Nothing fails fs.Error`",
         "`files.append(p, txt)` -> `Nothing fails fs.Error`",
-        "`files.replace(p, txt)` -> `Nothing fails fs.Error`",
+        "`files.replace(src, dst)` -> `Nothing fails fs.Error`",
         "`files.read_bytes(p)` -> `Bytes fails fs.Error`",
         "`files.write_bytes(p, b)` -> `Nothing fails fs.Error`",
         "`files.exists(p)` -> `Bool`",
@@ -8499,6 +8502,7 @@ rule builtin_signatures() [Text]
         "`runner.with_env(vars)` -> `proc.Runner`",
         "`runner.start(program, [args], cwd)` -> `Int`",
         "`runner.start_rw(program, [args], cwd)` -> `Int`",
+        "`runner.start_detached(program, [args], cwd)` -> `Nothing fails Text`",
         "`runner.read_line(id)` -> `Text?`",
         "`runner.wait(id)` -> `Int?`",
         "`runner.poll(id)` -> `Text`",

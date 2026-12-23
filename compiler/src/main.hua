@@ -1230,6 +1230,7 @@ rule _trust(folder Text, files fs.Files, out io.Out) fails Text
     plugins[m.name] = TrustedEntry(m.version, _sha(txt))
     files.write(tpath, json.emit_pretty(TrustedList(1, plugins)) + "\n").or_err(f"cannot write {tpath}")?
     out.print(f"trusted {m.name} {m.version} in {tpath}")
+    out.print(f"note: `{m.name}` is native code. It runs with full access to this machine and your account; its `needs` list does not limit it. Keep this trust only if you trust whoever wrote it.")
 end
 
 // `hua fmt <file> [--check|--stdout]`: rewrite the whitespace of a source file (see devtools.hua); --check only reports, --stdout prints.

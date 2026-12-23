@@ -2833,6 +2833,26 @@ static wchar_t* fs_wide(const char* s) {
     return w;
 }
 
+/* A file path for the system. Windows stops at 260 characters unless the full path carries the \\?\ prefix, so a long one is
+   made absolute and prefixed (\\?\UNC\ for a share). Short paths are passed on unchanged. */
+static wchar_t* path_wide(const char* s) {
+    wchar_t* w = fs_wide(s);
+    DWORD n = GetFullPathNameW(w, 0, NULL, NULL);
+    if (n < 248 || wcsncmp(w, L"\\\\?\\", 4) == 0) return w;
+    wchar_t* full = (wchar_t*)xmalloc(((size_t)n + 8) * sizeof(wchar_t));
+    DWORD got = GetFullPathNameW(w, n, full + 8, NULL);
+    if (got == 0 || got >= n) { xfree(full); return w; }
+    bool unc = full[8] == L'\\' && full[9] == L'\\';
+    const wchar_t* head = unc ? L"\\\\?\\UNC" : L"\\\\?\\";
+    size_t hl = wcslen(head), skip = unc ? 1 : 0;
+    wchar_t* out = (wchar_t*)xmalloc((hl + got + 8) * sizeof(wchar_t));
+    wcscpy(out, head);
+    wcscpy(out + hl, full + 8 + skip);
+    xfree(full);
+    xfree(w);
+    return out;
+}
+
 /* UTF-16 to a UTF-8 string from plain malloc (never freed: used for the arguments); NULL on failure. */
 static char* rt_utf8_malloc(const wchar_t* w) {
     int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
@@ -2847,7 +2867,7 @@ static char* rt_utf8_malloc(const wchar_t* w) {
 /* fopen with a UTF-8 path: on Windows widen it and use _wfopen; elsewhere plain fopen. */
 static FILE* rt_fopen(const char* path, const char* mode) {
 #ifdef _WIN32
-    wchar_t* wp = fs_wide(path);
+    wchar_t* wp = path_wide(path);
     wchar_t wm[8] = { 0 };
     for (int i = 0; i < 7 && mode[i]; i++) wm[i] = (wchar_t)mode[i];
     FILE* f = _wfopen(wp, wm);
@@ -2861,6 +2881,13 @@ static FILE* rt_fopen(const char* path, const char* mode) {
 /* System */
 static int g_argc = 0;
 static char** g_argv = NULL;
+
+/* Standard output is a pipe: another program is reading it, so every print is handed over at once (C07). A file or a console
+   keeps the C library's own buffering. */
+static bool g_out_pipe = false;
+static void out_sent(void) {
+    if (g_out_pipe) fflush(stdout);
+}
 
 #ifdef _WIN32
 static UINT g_old_out_cp = 0, g_old_in_cp = 0;
@@ -2880,6 +2907,7 @@ void hua_sys_init(int argc, char** argv) {
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
     _setmode(_fileno(stderr), _O_BINARY);
+    g_out_pipe = GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) == FILE_TYPE_PIPE;
     /* On a console, show and read UTF-8 (all Hooah Text is UTF-8). Both calls fail harmlessly when there is no console
        (output redirected); the old code pages are put back when the program ends so the user's shell is left as it was. */
     {
@@ -2905,6 +2933,9 @@ void hua_sys_init(int argc, char** argv) {
         }
     }
     if (wa) LocalFree(wa);
+#else
+    struct stat out_st;
+    g_out_pipe = fstat(STDOUT_FILENO, &out_st) == 0 && (S_ISFIFO(out_st.st_mode) || S_ISSOCK(out_st.st_mode));
 #endif
 }
 
@@ -2924,11 +2955,13 @@ void hua_sys_print(HuaVal v) {
             for (int64_t i = 0; i < v.as.l->len; i++) {
                 printf("%s\n", v.as.l->items[i].as.t);
             }
+            out_sent();
             return;
         }
     }
     HuaVal s = hua_to_text(v);
     printf("%s\n", s.as.t);
+    out_sent();
 }
 
 /* sys.exit(n): the program ends at once with exit code n (0..255, else fault R814). Output already printed is flushed by exit(). */
@@ -3040,7 +3073,7 @@ HuaVal hua_sys_write(HuaVal path, HuaVal content) { return sys_write_as(path, co
 HuaVal hua_fs_exists(HuaVal path) {
 #ifdef _WIN32
     /* a file, as before (a folder was never "exists" here); wide so a non-ASCII name is found */
-    wchar_t* w = fs_wide(path.as.t);
+    wchar_t* w = path_wide(path.as.t);
     DWORD a = GetFileAttributesW(w);
     xfree(w);
     return hua_bool(a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY));
@@ -3356,6 +3389,7 @@ void hua_cap_out_write_bytes(HuaVal cap, HuaVal b) {
         return;
     }
     if (b.as.y->len > 0) fwrite(b.as.y->data, 1, (size_t)b.as.y->len, stdout);
+    out_sent();
 }
 
 HuaVal hua_cap_written(HuaVal cap) {
@@ -3856,7 +3890,7 @@ static wchar_t* win_final_path(const wchar_t* w) {
    but cannot be opened, or a path with no existing part that can be resolved, is a fault. A root that does not exist at
    all has nothing below it to reach through a link, so access to it is left to the file operation (NotFound, or created). */
 static bool win_confine(const char* root, const char* full) {
-    wchar_t* wr = fs_wide(root);
+    wchar_t* wr = path_wide(root);
     wchar_t* rr = win_final_path(wr);
     if (!rr) {
         DWORD a = GetFileAttributesW(wr);
@@ -3865,7 +3899,7 @@ static bool win_confine(const char* root, const char* full) {
         return false;
     }
     xfree(wr);
-    wchar_t* wf = fs_wide(full);
+    wchar_t* wf = path_wide(full);
     size_t n = wcslen(wf);
     wchar_t* rf = win_final_path(wf);
     while (!rf && n > 0) {   /* a file not made yet: resolve the nearest folder above it that exists */
@@ -4021,8 +4055,12 @@ static HuaVal list_real_dir(const char* d, HuaVal orig) {
     while (wl > 0 && (w[wl - 1] == L'\\' || w[wl - 1] == L'/')) wl--;
     if (wl == 0) wcscpy(w, L"*");
     else wcscpy(w + wl, L"\\*");
+    char* pat8 = rt_utf8_malloc(w);
+    wchar_t* lw = path_wide(pat8 ? pat8 : "*");
+    free(pat8);
     WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW(w, &fd);
+    HANDLE h = FindFirstFileW(lw, &fd);
+    xfree(lw);
     xfree(w);
     if (h == INVALID_HANDLE_VALUE) {
         HuaVal fv[1] = { orig };
@@ -4092,7 +4130,7 @@ static HuaVal fs_win_error(HuaVal path, DWORD e, const char* fallback) {
 
 static bool fs_dir_exists(const char* d) {
 #ifdef _WIN32
-    wchar_t* w = fs_wide(d);
+    wchar_t* w = path_wide(d);
     DWORD a = GetFileAttributesW(w);
     xfree(w);
     return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
@@ -4104,7 +4142,7 @@ static bool fs_dir_exists(const char* d) {
 
 static bool fs_path_exists(const char* p) {
 #ifdef _WIN32
-    wchar_t* w = fs_wide(p);
+    wchar_t* w = path_wide(p);
     DWORD a = GetFileAttributesW(w);
     xfree(w);
     return a != INVALID_FILE_ATTRIBUTES;
@@ -4116,7 +4154,7 @@ static bool fs_path_exists(const char* p) {
 
 static void fs_mk_one(const char* d) {
 #ifdef _WIN32
-    wchar_t* w = fs_wide(d);
+    wchar_t* w = path_wide(d);
     CreateDirectoryW(w, NULL);
     xfree(w);
 #else
@@ -4144,7 +4182,7 @@ static HuaVal real_make_dir(const char* d, HuaVal orig) {
 static HuaVal real_remove(const char* p, HuaVal orig) {
     if (!fs_path_exists(p)) return fs_notfound(orig);
 #ifdef _WIN32
-    wchar_t* w = fs_wide(p);
+    wchar_t* w = path_wide(p);
     BOOL ok = fs_dir_exists(p) ? RemoveDirectoryW(w) : DeleteFileW(w);
     DWORD e = ok ? 0 : GetLastError();
     xfree(w);
@@ -4192,8 +4230,8 @@ static HuaVal real_replace(const char* s, const char* d, HuaVal orig) {
 #ifdef _WIN32
     if (!fs_win_path_strict(s, false) || !fs_win_path_strict(d, !fs_dir_exists(s)))
         return fs_failed(orig, "cannot replace (is the destination folder there?)");
-    wchar_t* ws = fs_wide(s);
-    wchar_t* wd = fs_wide(d);
+    wchar_t* ws = path_wide(s);
+    wchar_t* wd = path_wide(d);
     BOOL ok = MoveFileExW(ws, wd, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED);
     DWORD e = ok ? 0 : GetLastError();
     xfree(ws);
@@ -4253,8 +4291,8 @@ static HuaVal real_move(const char* s, const char* d, HuaVal orig) {
 #ifdef _WIN32
     if (!fs_win_path_strict(s, false) || !fs_win_path_strict(d, !fs_dir_exists(s)))
         return fs_failed(orig, "cannot move (is the destination folder there?)");
-    wchar_t* ws = fs_wide(s);
-    wchar_t* wd = fs_wide(d);
+    wchar_t* ws = path_wide(s);
+    wchar_t* wd = path_wide(d);
     BOOL ok = MoveFileExW(ws, wd, MOVEFILE_COPY_ALLOWED);
     DWORD e = ok ? 0 : GetLastError();
     xfree(ws);
@@ -10290,6 +10328,92 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
 HuaVal hua_proc_start(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) { return proc_start_impl(cap, exe, args, cwd, false); }
 HuaVal hua_proc_start_rw(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) { return proc_start_impl(cap, exe, args, cwd, true); }
 
+/* proc.start_detached(program, [args], cwd): a program that keeps running after this one ends. No pipes: its input and
+   output go nowhere, and there is no id to poll or kill. Windows: no job of ours, its own process group, no console
+   (a job made by whoever started THIS program still applies, unless that job allows breaking away). Elsewhere: its own
+   session, forked twice so it is never a zombie of ours. UNTESTED-MAC. */
+HuaVal hua_proc_start_detached(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) {
+    const char* ex = (exe.tag == HUA_TEXT && exe.as.t) ? exe.as.t : "";
+    const char* wd = (cwd.tag == HUA_TEXT && cwd.as.t) ? cwd.as.t : "";
+    int64_t n = (args.tag == HUA_LIST && args.as.l) ? args.as.l->len : 0;
+    if (!ex[0]) return hua_fail(hua_text("proc: no program named"));
+    for (int64_t i = 0; i < n; i++)
+        if (args.as.l->items[i].tag != HUA_TEXT) return hua_fail(hua_text("proc: every argument must be Text"));
+    if (proc_env_bad(cap)) return hua_fail(hua_text("proc: bad environment (an empty name, `=` in a name, or a NUL)"));
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_procs) {
+        SB key = {0};
+        sb_str(&key, ex);
+        for (int64_t i = 0; i < n; i++) {
+            HuaVal a = args.as.l->items[i];
+            sb_append(&key, " ", 1);
+            sb_str(&key, a.as.t ? a.as.t : "");
+        }
+        HuaVal fkey = hua_text(key.buf ? key.buf : "");
+        HuaVal opt = hua_map_get(*cap.as.cap->fake_procs, fkey);
+        xfree(key.buf);
+        if (!opt.as.opt.has) return hua_fail(hua_text("proc: could not start the program"));
+        return hua_pass(hua_nothing());
+    }
+    bool started = false;
+#ifdef _WIN32
+    SB cl = {0};
+    proc_quote_arg(&cl, ex);
+    for (int64_t i = 0; i < n; i++) { sb_append(&cl, " ", 1); proc_quote_arg(&cl, args.as.l->items[i].as.t); }
+    wchar_t* wcl = proc_wide(cl.buf ? cl.buf : "");
+    xfree(cl.buf);
+    wchar_t* wcwd = wd[0] ? proc_wide(wd) : NULL;
+    wchar_t* wenv = proc_env_block(cap);
+    STARTUPINFOW si;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi;
+    memset(&pi, 0, sizeof(pi));
+    DWORD flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | (wenv ? CREATE_UNICODE_ENVIRONMENT : 0);
+    BOOL ok = CreateProcessW(NULL, wcl, NULL, NULL, FALSE, flags | CREATE_BREAKAWAY_FROM_JOB, wenv, wcwd, &si, &pi);
+    if (!ok && GetLastError() == ERROR_ACCESS_DENIED) ok = CreateProcessW(NULL, wcl, NULL, NULL, FALSE, flags, wenv, wcwd, &si, &pi);
+    xfree(wcl); xfree(wcwd); xfree(wenv);
+    if (ok) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); started = true; }
+#else
+    char** av = (char**)xmalloc(sizeof(char*) * (size_t)(n + 2));
+    av[0] = (char*)ex;
+    for (int64_t i = 0; i < n; i++) av[i + 1] = args.as.l->items[i].as.t;
+    av[n + 1] = NULL;
+    int efd[2];
+    if (pipe(efd) != 0) { xfree(av); return hua_fail(hua_text("proc: could not start the program")); }
+    fcntl(efd[1], F_SETFD, FD_CLOEXEC);
+    char** envp = proc_envp(cap);
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(efd[0]);
+        setsid();
+        pid_t two = fork();
+        if (two != 0) { if (two < 0) { char c = 1; if (write(efd[1], &c, 1) < 0) {} } _exit(0); }
+        int nul = open("/dev/null", O_RDWR);
+        if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); if (nul > 2) close(nul); }
+        if (wd[0] && chdir(wd) != 0) { char c = 1; if (write(efd[1], &c, 1) < 0) {} _exit(127); }
+        if (envp) environ = envp;
+        execvp(ex, av);
+        { char c = 1; if (write(efd[1], &c, 1) < 0) {} }
+        _exit(127);
+    }
+    xfree(av);
+    proc_envp_free(envp);
+    close(efd[1]);
+    if (pid > 0) {
+        char c;
+        ssize_t er;
+        do { er = read(efd[0], &c, 1); } while (er < 0 && errno == EINTR);
+        started = er == 0;
+        int st;
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    }
+    close(efd[0]);
+#endif
+    if (!started) return hua_fail(hua_text("proc: could not start the program"));
+    return hua_pass(hua_nothing());
+}
+
 HuaVal hua_proc_poll(HuaVal cap, HuaVal id) {
     (void)cap;
     PsSlot* s = ps_get(id);
@@ -10576,12 +10700,12 @@ HuaVal hua_signal_trigger(HuaVal cap, HuaVal name) {
 }
 
 /* ---------------------------------------------------------------- streaming file reads (files.open / read_chunk / read_line / close)
-   A reader id works on one open file; memory use is the chunk or the line, never the file. 32 readers at once. A fake opens a
+   A reader id works on one open file; memory use is the chunk or the line, never the file. Any number of readers at once. A fake opens a
    snapshot of the stored file. read_chunk(id, max) gives up to max bytes (exactly max unless the end came first; max is capped
    at 8 MB), Absent at the end. read_line(id) gives one line without its "\n" or "\r\n" (the last line even with no newline; a
    leading UTF-8 BOM is dropped; a line over 64 MB or with a NUL byte is fs.Failed). Ids carry a generation like proc ids. */
-#define FR_SLOTS 32
 #define FR_BUF 65536
+#define FR_ID_BITS 20   /* the slot part of an id: room for a million open readers, more than any system allows */
 #define FR_LINE_CAP ((size_t)64 * 1024 * 1024)
 typedef struct {
     bool used, at_start;
@@ -10591,14 +10715,15 @@ typedef struct {
     unsigned char* buf; size_t bpos, blen;     /* read-ahead */
     char* path;
 } FrSlot;
-static FrSlot g_fr[FR_SLOTS];
+static FrSlot* g_fr = NULL;   /* grows as readers are opened; the system's own limit is the only one */
+static int g_fr_cap = 0;
 static int64_t g_fr_gen = 0;
 static bool g_fr_atexit = false;
 
 static FrSlot* fr_get(HuaVal id) {
     if (id.tag != HUA_INT || id.as.i <= 0) return NULL;
-    int64_t slot = (id.as.i & 0xFF) - 1, gen = id.as.i >> 8;
-    if (slot < 0 || slot >= FR_SLOTS) return NULL;
+    int64_t slot = (id.as.i & ((1 << FR_ID_BITS) - 1)) - 1, gen = id.as.i >> FR_ID_BITS;
+    if (slot < 0 || slot >= g_fr_cap) return NULL;
     FrSlot* s = &g_fr[slot];
     return (s->used && s->gen == gen) ? s : NULL;
 }
@@ -10610,7 +10735,24 @@ static void fr_release(FrSlot* s) {
     memset(s, 0, sizeof(*s));
 }
 
-static void fr_cleanup(void) { for (int i = 0; i < FR_SLOTS; i++) fr_release(&g_fr[i]); }
+static void fr_cleanup(void) { for (int i = 0; i < g_fr_cap; i++) fr_release(&g_fr[i]); }
+
+/* a free slot, growing the table when every one is in use; -1 when there is no memory for more */
+static int fr_slot(void) {
+    for (int i = 0; i < g_fr_cap; i++) if (!g_fr[i].used) return i;
+    int cap = g_fr_cap ? g_fr_cap * 2 : 32;
+    if (cap >= (1 << FR_ID_BITS)) return -1;
+    FrSlot* more = (FrSlot*)realloc(g_fr, sizeof(FrSlot) * (size_t)cap);
+    if (!more) return -1;
+    memset(more + g_fr_cap, 0, sizeof(FrSlot) * (size_t)(cap - g_fr_cap));
+#ifdef _WIN32
+    if (cap > 256 && _getmaxstdio() < 8192) (void)_setmaxstdio(8192);   /* the C library stops at 512 streams unless told */
+#endif
+    int first = g_fr_cap;
+    g_fr = more;
+    g_fr_cap = cap;
+    return first;
+}
 
 static HuaVal fr_failed(const char* path, const char* why) {
     HuaVal fv[2] = { hua_text(path ? path : ""), hua_text(why) };
@@ -10640,9 +10782,8 @@ HuaVal hua_cap_open(HuaVal cap, HuaVal path) {
     bool den = false;
     HuaVal full = (cap.tag == HUA_CAP) ? cap_join(cap, path.as.t, &den) : path;
     if (den) return fs_denied(path);
-    int slot = -1;
-    for (int i = 0; i < FR_SLOTS; i++) if (!g_fr[i].used) { slot = i; break; }
-    if (slot < 0) return fr_failed(path.as.t, "too many open files (32 readers at once)");
+    int slot = fr_slot();
+    if (slot < 0) return fr_failed(path.as.t, "too many open files");
     FrSlot* s = &g_fr[slot];
     memset(s, 0, sizeof(*s));
     if (cap.tag == HUA_CAP && cap.as.cap->fake_files) {
@@ -10676,7 +10817,7 @@ HuaVal hua_cap_open(HuaVal cap, HuaVal path) {
     strcpy(s->path, path.as.t);
     s->used = true; s->at_start = true; s->gen = ++g_fr_gen;
     if (!g_fr_atexit) { atexit(fr_cleanup); g_fr_atexit = true; }
-    return hua_pass(hua_int((s->gen << 8) | (slot + 1)));
+    return hua_pass(hua_int((s->gen << FR_ID_BITS) | (slot + 1)));
 }
 
 HuaVal hua_cap_read_chunk(HuaVal cap, HuaVal id, HuaVal max) {
@@ -12413,7 +12554,7 @@ typedef struct { char* name; uint32_t method, crc, csize, usize, lho, flags; } Z
 
 static FILE* z_fopen(const char* path, bool write) {
 #ifdef _WIN32
-    wchar_t* w = fs_wide(path);
+    wchar_t* w = path_wide(path);
     FILE* f = _wfopen(w, write ? L"wb" : L"rb");
     xfree(w);
     return f;
@@ -12558,7 +12699,7 @@ static bool z_is_link(const char* path) {
     /* only a symbolic link or a junction (mount point) counts: other reparse points, such as a OneDrive placeholder,
        are ordinary files and folders for this purpose */
     if (strchr(path, '*') || strchr(path, '?')) return true;   /* not a real name; never let FindFirstFile glob it */
-    wchar_t* w = fs_wide(path);
+    wchar_t* w = path_wide(path);
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW(w, &fd);
     xfree(w);
@@ -12593,7 +12734,7 @@ static bool z_chain_clean(const char* root, const char* rel) {
 /* the real location of dir (links resolved) must be root itself or inside it */
 static bool z_inside_root(const char* root, const char* dir) {
 #ifdef _WIN32
-    wchar_t* wr = fs_wide(root); wchar_t* wd = fs_wide(dir);
+    wchar_t* wr = path_wide(root); wchar_t* wd = path_wide(dir);
     HANDLE hr = CreateFileW(wr, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
     HANDLE hd = CreateFileW(wd, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
     xfree(wr); xfree(wd);
@@ -12624,7 +12765,7 @@ static bool z_inside_root(const char* root, const char* dir) {
 /* create path for writing, failing if anything is already there (and never through a final link) */
 static FILE* z_fopen_excl(const char* path) {
 #ifdef _WIN32
-    wchar_t* w = fs_wide(path);
+    wchar_t* w = path_wide(path);
     FILE* f = _wfopen(w, L"wbx");
     xfree(w);
     return f;
@@ -13102,7 +13243,7 @@ static HuaVal make_fs_info(int64_t size, int64_t modified, bool is_folder, bool 
 
 static HuaVal real_info(const char* p, HuaVal orig) {
 #ifdef _WIN32
-    wchar_t* w = fs_wide(p);
+    wchar_t* w = path_wide(p);
     WIN32_FILE_ATTRIBUTE_DATA fa;
     BOOL ok = GetFileAttributesExW(w, GetFileExInfoStandard, &fa);
     DWORD e = ok ? 0 : GetLastError();
@@ -13158,7 +13299,7 @@ HuaVal hua_cap_info(HuaVal cap, HuaVal path) {
 
 static HuaVal real_realpath(const char* p, HuaVal orig) {
 #ifdef _WIN32
-    wchar_t* w = fs_wide(p);
+    wchar_t* w = path_wide(p);
     wchar_t* fp = win_final_path(w);
     if (!fp) {
         DWORD a = GetFileAttributesW(w);
@@ -13228,7 +13369,7 @@ HuaVal hua_cap_realpath(HuaVal cap, HuaVal path) {
 
 static void fs_unlink_path(const char* p) {
 #ifdef _WIN32
-    wchar_t* w = fs_wide(p);
+    wchar_t* w = path_wide(p);
     _wremove(w);
     xfree(w);
 #else
@@ -14884,7 +15025,7 @@ static FILE* job_fopen(const char* path, const char* mode) { return rt_fopen(pat
 /* create a file that must not exist yet (never through a link, never over something else); NULL with errno EEXIST if taken */
 static FILE* job_fopen_new(const char* path) {
 #ifdef _WIN32
-    wchar_t* w = fs_wide(path);
+    wchar_t* w = path_wide(path);
     FILE* f = _wfopen(w, L"wbx");
     xfree(w);
     return f;

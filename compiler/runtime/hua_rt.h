@@ -657,6 +657,7 @@ HuaVal hua_proc_state(HuaVal cap, HuaVal id);
 HuaVal hua_proc_kill(HuaVal cap, HuaVal id);
 HuaVal hua_proc_close(HuaVal cap, HuaVal id);
 HuaVal hua_proc_start_rw(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd);
+HuaVal hua_proc_start_detached(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd);
 HuaVal hua_proc_write(HuaVal cap, HuaVal id, HuaVal data);
 HuaVal hua_proc_close_input(HuaVal cap, HuaVal id);
 HuaVal hua_sys_signals(void);

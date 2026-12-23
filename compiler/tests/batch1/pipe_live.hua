@@ -1,0 +1,26 @@
+// Output through a pipe arrives while the program that printed it is still running (it used to arrive only at exit).
+// args: the built child program. Prints "live" when the line came in before the child ended.
+rule first_line(r proc.Runner, clock time.Clock, id Int) Text
+    text = ""
+    tries = 0
+    while not ("ready" in text) and tries < 250
+        text += r.poll(id)
+        clock.sleep(20)
+        tries += 1
+    end
+    text
+end
+
+rule main(sys)
+    r = sys.proc
+    id = r.start_rw(sys.args[0], [], "")
+    got = first_line(r, sys.clock, id)
+    st = r.state(id)
+    if "ready" in got and st == "running"
+        sys.print("live")
+    else
+        sys.print(f"not live: `{got.trim}` {st}")
+    end
+    r.kill(id)
+    r.close(id)
+end

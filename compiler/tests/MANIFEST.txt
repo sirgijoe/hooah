@@ -1868,3 +1868,8 @@ probe compiler/tests/unknown_types/lib.hua
 pass compiler/tests/unknown_types/ok.hua
 reject compiler/tests/unknown_types/or_err_var.hua	expects Int, found Text
 reject compiler/tests/unknown_types/or_err_direct.hua	expects Int, found Text
+probe compiler/tests/batch1/detached.hua
+probe compiler/tests/batch1/long_path.hua
+probe compiler/tests/batch1/many_readers.hua
+probe compiler/tests/batch1/pipe_live.hua
+probe compiler/tests/batch1/pipe_live_child.hua

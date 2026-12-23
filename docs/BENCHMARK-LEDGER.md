@@ -745,3 +745,10 @@ Test: `compiler/tests/limits21/run.sh` (`D3`: incomplete project whose target ex
 - **Generated C:** 589 pass and probe fixtures identical, 20 changed, 0 changed exit status.
 - **Bar:** Windows manifest 1793/0, suites 29/29, strict, lang policy and repo check OK; WSL gate PASS; san_compiler 1793/0, 0 reports; fuzz_typed 2000, 0 disagree; typed_run_diff 613/613; nine_build 20, 0 disagree (zig builds skipped).
 - **Proof note:** `typed_run_diff.sh` must run under `xvfb-run`: on a real display the two UI probes wait for a person and differ by what the person does (611/613 on the first try).
+
+## Runtime batch 1 (Dec 23 2026)
+- **Changes:** piped output is sent at each print; Windows paths over 260 characters work; `proc.start_detached`; the fixed limit of 32 file readers is gone (the table grows); `hua trust` says a native plugin has full access; FM corrected (`files.replace(src, dst)`, missing window events, overflow, `make_dir`, `remove`, children die with the parent).
+- **Tests:** `compiler/tests/batch1` (in the gate, winsuites and CI). Piped output failed on the old runtime (`not live`); long paths failed (`fs.NotFound`). The first Linux gate failed on piped output (the non-Windows half had not been written) and on a changed FM brief; both fixed, gate rerun.
+- **Cost, measured:** 300,000 printed lines through a pipe, 3 runs: 0.25-0.28 s before, 0.39-0.45 s after. Output to a file or console is unchanged.
+- **Handle leak probe:** with fakes, a `?` exit leaves the handle open for sockets (refused at try 129), child processes (17), HTTP streams (9) and jobs (25).
+- **Compiler:** seed 495d6f7f.

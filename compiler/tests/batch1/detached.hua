@@ -1,0 +1,13 @@
+// proc.start_detached: the program it starts is still running after this one has ended. args: this program, a file.
+// Run with `child <file>` it waits, then writes the file; otherwise it starts itself that way and ends at once.
+rule main(sys) fails Text
+    a = sys.args
+    if a.len == 2 and a[0] == "child"
+        sys.clock.sleep(1500)
+        _ = sys.files.write(a[1], "alive").or_err("write failed")?
+        return Pass(Nothing)
+    end
+    _ = sys.proc.start_detached(a[0], ["child", a[1]], "")?
+    sys.print("started")
+    Pass(Nothing)
+end

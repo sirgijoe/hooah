@@ -12,6 +12,7 @@ step "repo-wide hua check"     sh hua.sh run tools/check_repo_hua.hua
 step "unicode data byte-identical" sh -c 'sh hua.sh run plugins/unicode/tools/gen_data.hua -- plugins/unicode/tools/ucd build/unidata_gate.bin 17.0.0 && cmp -s plugins/unicode/data/unidata.bin build/unidata_gate.bin && rm -f build/unidata_gate.bin'
 step "run_manifest"            sh tools/run_manifest.sh -j "$J"
 step "runtime fault probes"    sh compiler/tests/rv_faults/run.sh
+step "batch 1 runtime checks"   sh compiler/tests/batch1/run.sh
 step "http (local server, no curl)" sh compiler/tests/http_real/run.sh
 step "https, no curl (throwaway CA, strace)" sh compiler/tests/http_tls/run.sh
 step "sockets, files, signals, pipes" sh compiler/tests/net_real/run.sh

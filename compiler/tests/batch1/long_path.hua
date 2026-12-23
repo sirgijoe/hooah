@@ -1,0 +1,27 @@
+// A path over 260 characters (Windows stops there without the long-path prefix): make, write, read, list, move, remove.
+rule deep(root Text) Text
+    p = root
+    each i from 0..8
+        p = f"{p}/segment_{i}_abcdefghijklmnopqrstuvwxyz0123456789"
+    end
+    p
+end
+
+rule roundtrip(files fs.Files, root Text) Text fails fs.Error
+    d = deep(root)
+    _ = files.make_dir(d)?
+    a = f"{d}/a.txt"
+    b = f"{d}/b.txt"
+    _ = files.write(a, "long")?
+    got = files.read(a)?
+    names = files.list(d)?
+    _ = files.move(a, b)?
+    there = files.exists(b)
+    _ = files.remove(b)?
+    gone = not files.exists(b)
+    Pass(f"{a.len > 300} {got} {names.len} {there} {gone}")
+end
+
+rule main(sys) fails fs.Error
+    sys.print(roundtrip(sys.files, "build/long_path_probe")?)
+end

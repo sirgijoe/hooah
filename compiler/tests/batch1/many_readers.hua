@@ -1,0 +1,28 @@
+// More files open at once than the old fixed table of 32 held: 100 readers, each read, then closed.
+rule open_all(files fs.Files, dir Text, n Int) [Int] fails fs.Error
+    _ = files.make_dir(dir)?
+    ids = []
+    each i from 0..n
+        p = f"{dir}/f{i}.txt"
+        _ = files.write(p, f"{i}")?
+        id = files.open(p)?
+        ids.add(id)
+    end
+    Pass(ids)
+end
+
+rule sum_lines(files fs.Files, ids [Int]) Int fails fs.Error
+    total = 0
+    each id from ids
+        line = files.read_line(id)?
+        total += Int(line.or("0")).or(0)
+        files.close(id)
+    end
+    Pass(total)
+end
+
+rule main(sys) fails fs.Error
+    ids = open_all(sys.files, "build/many_readers_probe", 100)?
+    total = sum_lines(sys.files, ids)?
+    sys.print(f"{ids.len} open, sum {total}")
+end
