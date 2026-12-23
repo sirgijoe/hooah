@@ -8,8 +8,11 @@ end
 // one exchange: listen, connect, accept, send a word, give back what the server end read
 rule roundtrip(n net.Net, word Text) Text fails net.Error
     ls = n.listen("demo.test:1")?
+    defer n.close(ls)
     c = n.connect("demo.test:1", 100)?
+    defer n.close(c)
     s = n.accept(ls, 100)?
+    defer n.close(s)
     n.write(c, word)?
     got = n.read(s, 100, 100)?
     Pass(got.as_text.or("?"))

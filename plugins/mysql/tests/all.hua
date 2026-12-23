@@ -12,6 +12,7 @@ end
 rule link() Link
     n = net.fake()
     l = n.listen("my:3306").or(0)
+    defer n.close(l)
     c = n.connect("my:3306", 0).or(0)
     s = n.accept(l, 0).or(0)
     Link(n, s, c)

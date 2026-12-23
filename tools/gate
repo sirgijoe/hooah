@@ -8,7 +8,7 @@ step "bootstrap + fixpoint"    sh bootstrap.sh
 step "seed is current"         sh -c 'cmp -s build/bootstrap/gen2.c compiler/bootstrap/hua.c'
 step "repo language policy"    sh hua.sh run tools/check_lang_policy.hua
 step "compiler strict check"   sh hua.sh check --strict compiler/src/main.hua
-step "repo-wide hua check"     sh hua.sh run tools/check_repo_hua.hua
+step "strict check, every .hua file" sh hua.sh run tools/check_repo_hua.hua
 step "unicode data byte-identical" sh -c 'sh hua.sh run plugins/unicode/tools/gen_data.hua -- plugins/unicode/tools/ucd build/unidata_gate.bin 17.0.0 && cmp -s plugins/unicode/data/unidata.bin build/unidata_gate.bin && rm -f build/unidata_gate.bin'
 step "run_manifest"            sh tools/run_manifest.sh -j "$J"
 step "runtime fault probes"    sh compiler/tests/rv_faults/run.sh

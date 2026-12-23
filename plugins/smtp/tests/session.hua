@@ -44,6 +44,7 @@ end
 rule env(script Text, o smtp.Options) Env
     n = net.fake()
     l = n.listen("0.0.0.0:25").or(0)
+    defer n.close(l)
     id = n.connect("mail.test:25", 0).or(0)
     srv = n.accept(l, 0).or(0)
     _ = n.write(srv, Bytes(script))
@@ -431,7 +432,8 @@ end
 // a listener that never says 220
 rule silent_server() Text
     n = net.fake()
-    _ = n.listen("0.0.0.0:25").or(0)
+    lsn = n.listen("0.0.0.0:25").or(0)
+    defer n.close(lsn)
     o = popts()
     o.timeout_ms = 20
     when smtp.connect(n, o)

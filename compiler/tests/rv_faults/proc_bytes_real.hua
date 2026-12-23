@@ -1,6 +1,5 @@
 // proc_bytes_real.hua: a real program's output keeps every byte in `proc.Result.stdout_bytes`, for run and run_args (C2);
 // `.stdout` is the same output as Text cut at the first NUL byte. Linux and macOS (sh, printf). `hua run` prints "proc_bytes_real ok".
-use proc
 
 rule main(sys)
     r = sys.proc

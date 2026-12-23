@@ -1,7 +1,6 @@
 // unzip_atomic.hua: files.unzip checks every entry before it writes the first one. A later entry that already exists
 // (or is damaged, or goes through a link) leaves the folder untouched. Real disk, Linux/macOS:
 //   hua run compiler/tests/rv_faults/unzip_atomic.hua     prints "unzip_atomic ok" (compiler/tests/rv_faults/run.sh checks it)
-use proc
 
 rule _text(files fs.Files, p Text) Text
     t = files.read(p)

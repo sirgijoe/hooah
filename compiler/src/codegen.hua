@@ -6176,7 +6176,7 @@ rule _emit_fuzz_suite(entry ast.LoadedModule, target_rule Text, is_diff Bool) Fu
             end
             fdesc = _esc_c(labels.join(", "))
             arg_str = args_c.join(", ")
-            defs += "    {\n        size_t _tm_f = hua_temp_mark();\n"
+            defs += "    {\n        hua_fuzz_case();\n"
             defs += inits
             defs += "        hua_fuzz_begin();\n"
             defs += "        hua_fuzz_jmp = &_jb;\n"
@@ -6205,7 +6205,7 @@ rule _emit_fuzz_suite(entry ast.LoadedModule, target_rule Text, is_diff Bool) Fu
             defs += f"            hua_fuzz_fail(\"{_esc_c(r.name)}\", \"{fdesc}\", {big_probe});\n"
             defs += "        }\n"
             defs += "        hua_fuzz_jmp = NULL;\n"
-            defs += "        hua_temp_sweep(_tm_f);\n    }\n"
+            defs += "        hua_fuzz_case_end();\n    }\n"
         end
         defs += "}\n\n"
         calls += f"    {fn_name}();\n"

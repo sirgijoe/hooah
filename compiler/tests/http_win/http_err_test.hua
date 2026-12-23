@@ -1,5 +1,4 @@
 use http
-use net
 
 rule _err_kind(e http.Error) Text
     when e
@@ -24,7 +23,7 @@ rule main(sys)
             sys.print(f"FAIL listen: {e}")
             sys.exit(1)
     end
-    port = n.local_port(ls)
+    _ = n.local_port(ls)
 
     // Pick an unused port for Unreachable test
     ls2 = n.listen("127.0.0.1:0").or(-1)

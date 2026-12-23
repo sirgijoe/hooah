@@ -68,5 +68,6 @@ rule main(sys)
             end
         end
     end
+    u.win_close(pop)
     sys.print("done")
 end

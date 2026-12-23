@@ -63,19 +63,24 @@ end
 
 rule _tcp(out io.Out, n net.Net) Text fails net.Error
     ls = n.listen("127.0.0.1:0")?
+    defer n.close(ls)
     port = n.local_port(ls)
     _check(out, "listen port", port > 0, f"port {port}")
     // nothing to accept yet
     a = "accepted"
     when n.accept(ls, 50)
-        Pass(_) => a = "accepted"
+        Pass(id) =>
+            n.close(id)
+            a = "accepted"
         Fail(e) => a = _kind(e)
     end
     _check(out, "accept times out", a == "TimedOut", a)
     c = n.connect(f"127.0.0.1:{port}", 2000)?
+    defer n.close(c)
     ready = n.wait([ls], 2000)
     _check(out, "wait sees the pending connection", ready.len == 1, f"{ready.len}")
     s = n.accept(ls, 2000)?
+    defer n.close(s)
     _check(out, "peer text", n.peer(c) == f"127.0.0.1:{port}", n.peer(c))
     // nothing to read yet
     r = "read"
@@ -126,13 +131,17 @@ rule _tcp(out io.Out, n net.Net) Text fails net.Error
     n.close(ls)
     refused = "connected"
     when n.connect(f"127.0.0.1:{port}", 5000)
-        Pass(_) => refused = "connected"
+        Pass(id) =>
+            n.close(id)
+            refused = "connected"
         Fail(e) => refused = _kind(e)
     end
     _check(out, "refused", refused == "Unreachable", refused)
     bad = "connected"
     when n.connect("no-port-here", 100)
-        Pass(_) => bad = "connected"
+        Pass(id) =>
+            n.close(id)
+            bad = "connected"
         Fail(e) => bad = _kind(e)
     end
     _check(out, "bad address", bad == "BadAddress", bad)
@@ -140,7 +149,9 @@ rule _tcp(out io.Out, n net.Net) Text fails net.Error
     l1 = n.listen("127.0.0.1:0")?
     again = "listening"
     when n.listen(f"127.0.0.1:{n.local_port(l1)}")
-        Pass(_) => again = "listening"
+        Pass(id) =>
+            n.close(id)
+            again = "listening"
         Fail(e) => again = _kind(e)
     end
     _check(out, "address in use", again == "Failed", again)
@@ -150,7 +161,9 @@ end
 
 rule _udp(out io.Out, n net.Net) Text fails net.Error
     a = n.udp_bind("127.0.0.1:0")?
+    defer n.close(a)
     b = n.udp_bind("127.0.0.1:0")?
+    defer n.close(b)
     pa = n.local_port(a)
     pb = n.local_port(b)
     _check(out, "udp ports", pa > 0 and pb > 0 and pa != pb, f"{pa} {pb}")
@@ -202,6 +215,7 @@ end
 
 rule _serve(n net.Net, w signal.Watch, files fs.Files, portfile Text) Text fails net.Error
     ls = n.listen("127.0.0.1:0")?
+    defer n.close(ls)
     _ = files.write(portfile, Text(n.local_port(ls)))
     conns = [Int]()
     served = 0
@@ -233,6 +247,7 @@ end
 
 rule _client(n net.Net, port Int) Text fails net.Error
     c = n.connect(f"127.0.0.1:{port}", 2000)?
+    defer n.close(c)
     n.write(c, "hello")?
     got = _read_all(n, c, 5)?
     n.close(c)
@@ -241,6 +256,7 @@ end
 
 rule _lines(files fs.Files, p Text) Text fails fs.Error
     id = files.open(p)?
+    defer files.close(id)
     count = 0
     total = 0
     more = true
@@ -258,6 +274,7 @@ end
 
 rule _chunks(files fs.Files, p Text, size Int) Text fails fs.Error
     id = files.open(p)?
+    defer files.close(id)
     count = 0
     all = Bytes("")
     more = true
@@ -275,6 +292,7 @@ end
 
 rule _rw(r proc.Runner, program Text) Text fails Text
     id = r.start_rw(program, [], "")
+    defer r.close(id)
     if id == 0
         return Fail("could not start")
     end

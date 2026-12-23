@@ -4,7 +4,6 @@
 // For each chosen file it also prints length in characters, exists, and the first 20 chars read back.
 // Text .len counts characters, not bytes: the path C:\Users\Sirgijoe\Desktop\dialog test\ + "cafe" with an e-acute + " test.txt" is 51 characters (52 UTF-8 bytes). 51 means decoded right; 52 means the e-acute came back as two characters.
 // Run it twice: once choosing things, once pressing Cancel in every dialog.
-use dialogs
 
 rule _show(v Text?) Text
     v.or("cancelled")

@@ -9,7 +9,7 @@ rule g(files fs.Read) Text fails fs.Error
 end
 rule h(m ai.Model) Int fails ai.Error
     v = m.ask<Int>("q")?
-    w = Absent.ok_or(ai.Unavailable("x"))?
+    _ = Absent.ok_or(ai.Unavailable("x"))?
     Pass(v)
 end
 >> f(Absent) == Fail(fs.NotFound("p"))

@@ -1,7 +1,6 @@
 // bytes_real_file.hua: on the real disk files.write_bytes / read_bytes keep every byte exactly (NUL, CR, LF, 0x1A, 0xFF;
 // no newline translation, no BOM removal), and files.read of a file with a NUL byte is still fs.Failed. Linux/macOS:
 //   hua run compiler/tests/rv_faults/bytes_real_file.hua     prints "bytes_real_file ok" (compiler/tests/rv_faults/run.sh checks it)
-use proc
 
 rule _all() Bytes
     xs = [Int]()

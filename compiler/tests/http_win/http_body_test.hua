@@ -1,4 +1,3 @@
-use http
 
 rule main(sys)
     if sys.args.len < 1

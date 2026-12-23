@@ -17,9 +17,9 @@ end
 rule _clean(files fs.Files, dir Text)
     names = files.list(dir).or([])
     each n from names
-        gone = files.remove(path.join(dir, n))
+        _ = files.remove(path.join(dir, n))
     end
-    gone2 = files.remove(dir)
+    _ = files.remove(dir)
 end
 
 rule _run(out io.Out, files fs.Files, base Text) Int
@@ -54,7 +54,7 @@ rule _run(out io.Out, files fs.Files, base Text) Int
     bad += _check(out, "remove non-ascii path", d1.is_pass)
     bad += _check(out, "exists is false after remove", not files.exists(uni))
     // writing straight to a non-ascii path must make that exact name
-    w3 = files.write(uni, "w")
+    _ = files.write(uni, "w")
     names3 = files.list(dir).or([])
     bad += _check(out, "write non-ascii path makes the right name", "café test.txt" in names3)
     bad += _check(out, "read back after direct write equals w", _got(files, uni) == "w")

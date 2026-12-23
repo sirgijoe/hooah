@@ -71,7 +71,7 @@ n=$((n+1)); [ $rc -eq 0 ] || bad "rename defer: $(tr '\n' '|' <"$T/o" | head -c 
 has "$T/p/names.hua" '    defer files.remove("a")' "rename keeps the word"; has "$T/p/names.hua" "    later(6)" "rename changes the rule"
 sh "$HS" rename "$T/p/exits.hua" say tell >"$T/o" 2>&1; has "$T/p/exits.hua" '    defer tell(files, "c")' "rename inside a deferred call"
 sh "$HS" test "$T/p/exits.hua" >"$T/o" 2>&1; has "$T/o" "14 examples: 14 passed" "exits.hua after rename"
-printf 'rule last_first(files fs.Files)\n    defer tell(files, "a")\n    defer tell(files, "b")\n    defer tell(files, "c")\n    tell(files, "")\nend\n' >"$T/new.txt"
+printf 'rule last_first(files fs.Files)\n    defer tell(files, "a")\n    defer tell(files, "b")\n    defer tell(files, "c")\n    tell(files, "end")\nend\n' >"$T/new.txt"
 sh "$HS" patch "$T/p/exits.hua" last_first --body-file "$T/new.txt" --no-fuzz >"$T/o" 2>&1; rc=$?
 n=$((n+1)); [ $rc -eq 0 ] || bad "patch a rule with defer: $(tr '\n' '|' <"$T/o" | head -c 400)"
 printf 'rule  f(files fs.Files)\n  if true\n      defer files.close(1)\n  end\nend\n' >"$T/p/f.hua"

@@ -91,7 +91,7 @@ rule mix(n Int) Float fails Text
     a = twice(n)?
     r = ratio(a, 4)?
     b = big(a).or(false)
-    c = check(a)?
+    _ = check(a)?
     if b
         return Pass(r + 1.0)
     end

@@ -1,7 +1,6 @@
 // scoped_denied.hua: real disk, Linux/macOS. A folder-scoped handle (files.read_only(dir)) asked for a path outside the
 // folder (.., an absolute path, a symlink that points out) answers Fail(fs.Denied), never a fault.
 //   hua run compiler/tests/rv_faults/scoped_denied.hua     prints "scoped_denied ok" (compiler/tests/rv_faults/run.sh checks it)
-use proc
 
 rule _is_denied(e fs.Error) Bool
     when e

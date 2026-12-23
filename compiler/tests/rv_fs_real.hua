@@ -1,7 +1,6 @@
 // rv_fs_real.hua: real-disk checks for the file safety fixes (run it: `hua run compiler/tests/rv_fs_real.hua`, Linux/macOS).
 // It works under build/rv_fs_real and prints "rv_fs_real ok" or WRONG lines. `hua test` has no sys, so it runs no examples.
 use jobs
-use proc
 
 rule _wait(r jobs.Runner, id Int) Text
     st = r.state(id)

@@ -182,7 +182,9 @@ rule _wins() Text
     u = ui.fake([0, 0, 1920, 1040])
     a = u.win_open("out one", 400, 300)
     b = u.win_open("out two", 400, 300)
+    defer u.win_close(b)
     bad = u.win_open("no size", 0, 300)
+    defer u.win_close(bad)
     t1 = u.target(a)
     u.draw_text(2, 2, 16, 16777215, 0, false, "A")
     u.target(b)
@@ -203,6 +205,7 @@ rule _wins() Text
     u.win_close(a)
     after = u.target(a)
     again = u.win_open("three", 10, 10)
+    defer u.win_close(again)
     f"{a},{b},{bad},{t1},{t0},{t_none},{px_b},{px_a >= 0},{px_main},{after},{again}|{ev.join(",")}"
 end
 
@@ -216,6 +219,7 @@ rule _wins_limit() Text
     end
     u.win_close(ids[3])
     reuse = u.win_open("w", 100, 100)
+    defer u.win_close(reuse)
     ids.join(",") + f"|{reuse}"
 end
 
@@ -230,6 +234,7 @@ rule _wins_closed_target() Text
     ok = u.target(a)
     u = ui.fake([0, 0, 1920, 1040])
     n = u.win_open("w", 100, 100)
+    defer u.win_close(n)
     f"{ok},{n}"
 end
 

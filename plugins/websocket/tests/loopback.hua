@@ -61,6 +61,7 @@ end
 rule pair(ccfg websocket.Config, scfg websocket.Config) Pair fails Text
     n = net.fake()
     l = n.listen("0.0.0.0:80").or(0)
+    defer n.close(l)
     c = websocket.start_client(n, rand.fake(7), "ws://example.test/chat", ccfg).or_err("start_client")?
     s = websocket.start_server(n, l, scfg, 0).or_err("start_server")?
     s = websocket.advance(n, s, 0).or_err("server advance")?
@@ -652,7 +653,8 @@ end
 // ---- misuse
 rule before_open(which Int) Text
     n = net.fake()
-    _ = n.listen("0.0.0.0:80").or(0)
+    lsn = n.listen("0.0.0.0:80").or(0)
+    defer n.close(lsn)
     c = websocket.start_client(n, rand.fake(1), "ws://example.test/", websocket.default_config()).or(_spare())
     if which == 0
         when websocket.send_text(n, c, "x")
@@ -739,7 +741,9 @@ end
 rule accept_blocking() Text
     n = net.fake()
     l = n.listen("0.0.0.0:80").or(0)
+    defer n.close(l)
     cl = n.connect("example.test:80", 0).or(0)
+    defer n.close(cl)
     _ = n.write(cl, Bytes("GET /x HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"))
     when websocket.accept(n, l, websocket.default_config(), 0)
         Fail(e) => _en(e)
@@ -751,7 +755,8 @@ end
 
 rule connect_silent() Text
     n = net.fake()
-    _ = n.listen("0.0.0.0:80").or(0)
+    lsn2 = n.listen("0.0.0.0:80").or(0)
+    defer n.close(lsn2)
     cfg = websocket.with_timeout(websocket.default_config(), 30)
     when websocket.connect(n, rand.fake(1), "ws://example.test/", cfg)
         Fail(e) => _en(e)
@@ -774,6 +779,7 @@ end
 rule accept_nobody() Text
     n = net.fake()
     l = n.listen("0.0.0.0:80").or(0)
+    defer n.close(l)
     when websocket.accept(n, l, websocket.default_config(), 0)
         Fail(e) => _en(e)
         Pass(c) => "ok"
@@ -796,6 +802,7 @@ end
 rule secure_pair(roots Bytes) Secure fails Text
     n = net.fake()
     l = n.listen("0.0.0.0:443").or(0)
+    defer n.close(l)
     o = tls.Options(roots, 0, false)
     tc = tls.start_client(n, "example.test", 443, o).or_err("tls client")?
     ts = tls.start_server(n, l, _b(fixtures.EC_CERT), _b(fixtures.EC_KEY), 0).or_err("tls server")?

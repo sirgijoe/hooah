@@ -1,4 +1,3 @@
-use signal
 
 rule main(sys)
     if sys.args.len < 2

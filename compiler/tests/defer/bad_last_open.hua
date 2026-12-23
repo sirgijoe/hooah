@@ -1,0 +1,5 @@
+rule touch(files fs.Files) fails fs.Error
+    files.write("a", "x")?
+    id = files.open("a")?
+    defer files.close(id)
+end

@@ -1,6 +1,5 @@
 // dialogs_posix_probe.hua: used by dialogs_posix.sh. Calls the four real dialogs once each (Linux or macOS, helper
 // programs found on PATH) and prints what came back on one line. Not meant to be run by hand: it opens real dialogs.
-use dialogs
 
 rule main(sys)
     d = sys.dialogs

@@ -29,7 +29,7 @@ jobs:
       - name: Compiler strict check
         run: sh ./hua.sh check --strict compiler/src/main.hua
 
-      - name: Repo-wide hua check
+      - name: Strict check of every tracked .hua file
         run: sh ./hua.sh run tools/check_repo_hua.hua
 
       - name: Unicode data byte-identical

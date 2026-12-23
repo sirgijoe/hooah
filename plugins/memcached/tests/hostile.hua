@@ -4,8 +4,10 @@ use memcached
 rule probe_get(raw Text, max_val Int, max_items Int) Text
     n = net.fake()
     l = n.listen("mc:11211").or(0)
+    defer n.close(l)
     c = n.connect("mc:11211", 0).or(0)
     s = n.accept(l, 0).or(0)
+    defer n.close(s)
     _ = n.write(s, Bytes(raw))
     o = memcached.with_limits(memcached.with_tls(memcached.options(), memcached.McTlsOff), max_val, max_items)
     mc = memcached.new_client(c, "mc", o)

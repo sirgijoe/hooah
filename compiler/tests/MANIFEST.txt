@@ -25,7 +25,7 @@ pass compiler/tests/hello_basic.hua
 pass compiler/tests/http_stream.hua
 pass compiler/tests/int_round.hua
 pass compiler/tests/jobs_api.hua
-pass compiler/tests/jobs_copy_probe.hua
+pass	compiler/tests/jobs_copy_probe.hua	the job from `r.copy`
 pass compiler/tests/json_control_chars.hua
 pass compiler/tests/json_parser.hua
 pass compiler/tests/json_shape.hua
@@ -101,7 +101,7 @@ probe compiler/tests/dialogs_api.hua
 probe compiler/tests/dialogs_posix_probe.hua
 probe compiler/tests/dialogs_probe.hua
 probe compiler/tests/fs_unicode_path.hua
-probe compiler/tests/proc_stream_probe.hua
+probe	compiler/tests/proc_stream_probe.hua	the program from `r.start`
 pass	compiler/tests/ui_api.hua	2 examples: 2 passed
 probe compiler/tests/ui_resize_probe.hua
 pass	compiler/tests/ui_text_api.hua	12 examples: 12 passed
@@ -513,7 +513,7 @@ pass compiler/tests/miscompile-tests/p2_ok_or_fits.hua
 reject compiler/tests/miscompile-tests/p2_drop_result_rule.hua
 reject compiler/tests/miscompile-tests/p2_drop_result_fs.hua
 reject compiler/tests/miscompile-tests/p2_drop_result_tail.hua
-pass compiler/tests/miscompile-tests/p2_drop_result_ok.hua
+pass	compiler/tests/miscompile-tests/p2_drop_result_ok.hua	`xs.first` computes a value and discards it here
 pass compiler/tests/miscompile-tests/p2_neg_literal_method.hua
 reject compiler/tests/miscompile-tests/p2_chain_mixed.hua
 reject compiler/tests/miscompile-tests/p2_chain_eq.hua
@@ -707,7 +707,7 @@ support	compiler/tests/plugins/plugin_takes_sys/plugins/demo/demo.hua
 support	compiler/tests/plugins/plugin_takes_sys/plugins/demo/demo_part.hua
 support	compiler/tests/plugins/plugin_takes_sys/plugins/demo/plugin.json
 support	compiler/tests/plugins/plugin_uses_ui/plugins/demo/FM-demo.md
-support	compiler/tests/plugins/plugin_uses_ui/plugins/demo/demo.hua
+support	compiler/tests/plugins/plugin_uses_ui/plugins/demo/demo.hua	`use ui` is not used
 support	compiler/tests/plugins/plugin_uses_ui/plugins/demo/demo_part.hua
 support	compiler/tests/plugins/plugin_uses_ui/plugins/demo/plugin.json
 support	compiler/tests/plugins/shipped_and_local/plugins/demo/FM-demo.md
@@ -1554,7 +1554,7 @@ reject	compiler/tests/hints11/ifassign.hua	assign it before the block
 pass	compiler/tests/hints11/facts.hua
 reject	compiler/tests/hints11/loopassign.hua	assign it before the block
 reject	compiler/tests/hints11/whenassign.hua	assign it before the block
-pass	compiler/tests/hints11/rangegap.hua
+pass	compiler/tests/hints11/rangegap.hua	so 9 matches none of these arms
 # Group 13 exact receiver checks (Dec 2026): an Option or a Result takes only `.or`/`.ok_or`/`.or_err`/`.is_*`; `.sorted`/`.unique`/`.concat` are list-only; `.now_ms` only on a clock; also checked by compiler/tests/recv13/run.sh (41-case matrix, runtime guards)
 pass	compiler/tests/recv13/ok.hua
 reject	compiler/tests/recv13/opt_add.hua	`.add` needs a list, found `[Int]?`
@@ -1578,7 +1578,7 @@ support	compiler/tests/diagnose15/fault.hua
 support	compiler/tests/diagnose15/many/many.hua
 support	compiler/tests/diagnose15/bad.hua
 # Group 15b (Dec 2026): a `when` with value arms inside an `if` that is not the rule's result warns once; `fm --topic` aliases (capabilities, fail, collections) and close-name hints; every Text method of the `text` topic runs; checked by compiler/tests/lookup15/run.sh
-probe	compiler/tests/lookup15/whenif.hua
+probe	compiler/tests/lookup15/whenif.hua	the `when` arms are values and are discarded here
 pass	compiler/tests/lookup15/whenif_ok.hua
 pass	compiler/tests/lookup15/textmethods.hua
 # Group 15c (Dec 2026): diagnose lists a callee whose own examples pass as evidence, never "rule it out" (diagnose15/run.sh D7); the by-value parameter warning covers value rules (paramcopy15/run.sh); a failing `hua test` ends with one `hua diagnose` hint line (testhint15/run.sh)
@@ -1756,7 +1756,7 @@ reject	compiler/tests/silent24/data_header.hua	the `data Person` line ends after
 pass	compiler/tests/silent24/lines_ok.hua	4 examples: 4 passed, 0 failed
 reject	compiler/tests/silent24/variant_empty_parens.hua	`Bad()` names none of the 1 value(s) of `Bad`
 pass	compiler/tests/silent24/variant_parens_ok.hua	4 examples: 4 passed, 0 failed
-pass	compiler/tests/silent_probe_seeds/s18_msgvariant.hua	5 examples: 5 passed, 0 failed
+pass	compiler/tests/silent_probe_seeds/s18_msgvariant.hua	the message text after variant `Ready` is not used yet
 pass	compiler/tests/silent25/f2_member.hua	warning: `//` starts a comment here, so `k` is ignored
 pass	compiler/tests/silent25/f2_paren.hua	warning: `//` starts a comment here, so `n` is ignored
 pass	compiler/tests/silent25/f2_text.hua	warning: `//` starts a comment here, so `"/catalog.json"` is ignored
@@ -1827,7 +1827,7 @@ reject	compiler/tests/named_args/reject_data_dup_field.hua	`Item` gets field `na
 reject	compiler/tests/named_args/reject_variant_bad_field.hua	variant `Rect` has no value named `nope`
 reject	compiler/tests/named_args/reject_variant_dup_field.hua	`Rect` gets field `w` twice
 pass	compiler/tests/ctor_swap_warn_ok.hua
-probe	compiler/tests/diag_flags_win/swap_warn.hua
+probe	compiler/tests/diag_flags_win/swap_warn.hua	`last_name` is passed as field `first_name`
 reject	compiler/tests/const_overflow/three_factors_overflow.hua	does not fit in a 64-bit Int
 reject	compiler/tests/const_overflow/sum_overflow.hua	does not fit in a 64-bit Int
 reject	compiler/tests/named_args/reject_mixed_args.hua	cannot mix positional and named arguments
@@ -1873,11 +1873,12 @@ probe compiler/tests/batch1/long_path.hua
 probe compiler/tests/batch1/many_readers.hua
 probe compiler/tests/batch1/pipe_live.hua
 probe compiler/tests/batch1/pipe_live_child.hua
-pass	compiler/tests/defer/exits.hua	14 examples: 14 passed, 0 failed
+pass	compiler/tests/defer/exits.hua	calls itself here while the `defer` on line
 pass	compiler/tests/defer/kinds.hua	8 examples: 8 passed, 0 failed
-pass	compiler/tests/defer/kinds_leak.hua	8 examples: 8 passed, 0 failed
+pass	compiler/tests/defer/kinds_leak.hua	is still open when
 pass	compiler/tests/defer/edges.hua	6 examples: 6 passed, 0 failed
-pass	compiler/tests/defer/names.hua	6 examples: 6 passed, 0 failed
+pass	compiler/tests/defer/names.hua	warning: the result of `defer(..)` is discarded here
+pass	compiler/tests/defer/warn_last.hua	is still open when the rule ends on line 7; nothing in its block comes after that line; close it there with `files.close(..)`, or do not open it
 probe	compiler/tests/defer/warn.hua	is still open when `?` on line 10 leaves; add `defer files.close(id)` after line 9
 probe	compiler/tests/defer/quiet.hua	checked cleanly
 probe	compiler/tests/defer/w_lib.hua	checked cleanly
@@ -1889,5 +1890,23 @@ reject	compiler/tests/defer/bad_value.hua	`.sum` only gives a value, which would
 reject	compiler/tests/defer/bad_copy.hua	`defer` works on copies taken on this line
 reject	compiler/tests/defer/bad_pure.hua	`.split(..)` only makes a value, which would be dropped
 reject	compiler/tests/defer/bad_type.hua	argument `n` of `shut` expects Int, found Text
-reject	compiler/tests/defer/bad_last.hua	but a path ends in a `defer`, whose call gives no value
+reject	compiler/tests/defer/bad_last.hua	line 6: this `defer` runs as soon as the rule `f` ends, because it is the last line in it; move it up, above the lines it should wait for
 reject	compiler/tests/defer/bad_ctor.hua	`P(..)` only makes a value, which would be dropped
+reject	compiler/tests/defer/bad_last_if.hua	line 4: this `defer` runs as soon as the `if` on line 3 ends, because it is the last line in it; move it to the line after `id = ...`
+reject	compiler/tests/defer/bad_last_else.hua	line 6: this `defer` runs as soon as the `else` of the `if` on line 3 ends, because it is the last line in it; move it to the line after `id = ...`
+reject	compiler/tests/defer/bad_last_elif.hua	line 6: this `defer` runs as soon as the `else if` on line 5 ends, because it is the last line in it; move it to the line after `id = ...`
+reject	compiler/tests/defer/bad_last_each.hua	line 5: this `defer` runs as soon as a turn of the `each` on line 3 ends, because it is the last line in it; move it to the line after `id = ...`
+reject	compiler/tests/defer/bad_last_while.hua	line 5: this `defer` runs as soon as a turn of the `while` on line 3 ends, because it is the last line in it; move it to the line after `id = ...`
+reject	compiler/tests/defer/bad_last_when.hua	line 4: this `defer` runs as soon as the `when` arm on line 4 ends, because it is the last line in it; move it to the line after `id = ...`
+reject	compiler/tests/defer/bad_last_open.hua	line 4: this `defer` runs as soon as the rule `touch` ends, because it is the last line in it; nothing in it uses `id` after line 3; write the call without `defer`
+pass	compiler/src/ast.hua
+pass	compiler/src/checker.hua
+pass	compiler/src/codegen.hua
+pass	compiler/src/devtools.hua
+pass	compiler/src/impact.hua
+pass	compiler/src/leaks.hua
+pass	compiler/src/lexer.hua
+pass	compiler/src/main.hua
+pass	compiler/src/mcp.hua
+pass	compiler/src/parser.hua
+pass	tools/check_repo_hua.hua

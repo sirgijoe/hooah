@@ -14,10 +14,10 @@ end
 
 choice ParseErr
     UnexpectedEnd
-    UnexpectedChar(pos Int, ch Text) f"unexpected {ch} at {pos}"
-    BadNumber(pos Int) f"bad number at {pos}"
-    BadEscape(pos Int) f"bad escape at {pos}"
-    UnterminatedStr(pos Int) f"unterminated string at {pos}"
+    UnexpectedChar(pos Int, ch Text)
+    BadNumber(pos Int)
+    BadEscape(pos Int)
+    UnterminatedStr(pos Int)
 end
 
 data StepVal

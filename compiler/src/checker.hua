@@ -1024,9 +1024,7 @@ rule _check_paths(prog ast.ProgramAst, env Env, body [Int], rname Text, eff_ret 
             end
         ast.SAssign(_, _, _) =>
             prog.errors.add(f"line {lst.line}: rule `{rname}` returns {eff_ret}, but a path ends in an assignment; end it with a value")
-        ast.SDefer(_) =>
-            prog.errors.add(f"line {lst.line}: rule `{rname}` returns {eff_ret}, but a path ends in a `defer`, whose call gives no value; end it with a value")
-        _ => _ = 0
+        _ => _ = 0   // a path that ends in a `defer` is reported by _check_last_defer
     end
     prog
 end
@@ -5922,6 +5920,83 @@ rule _check_defer(prog ast.ProgramAst, env Env, ex Int, ln Int) ast.ProgramAst
     prog
 end
 
+// A `defer` that is the last line of a block runs at once, before the work it was meant to follow (the handle is closed before its first
+// use). `what` names the block as the message does; `assigned` is where each name was last assigned, for the fix.
+rule _check_last_defer(prog ast.ProgramAst, body [Int], what Text, assigned {Text: Int}) ast.ProgramAst
+    each i from 0..body.len
+        sid = body[i]
+        if sid < 0 or sid >= prog.stmts.len
+            continue
+        end
+        ln = prog.stmts[sid].line
+        when prog.stmts[sid].kind
+            ast.SAssign(target, _, _) =>
+                nm = _expr_label(prog, target)
+                if nm != ""
+                    assigned[nm] = ln
+                end
+            ast.SDefer(ex) =>
+                if i == body.len - 1
+                    fix = "move it up, above the lines it should wait for, or write the call without `defer`"
+                    each nm2 from _defer_names(prog, ex)
+                        if assigned.contains(nm2) and assigned[nm2] < ln
+                            fix = f"move it to the line after `{nm2} = ...`"
+                            if i > 0 and prog.stmts[body[i - 1]].line == assigned[nm2]
+                                fix = f"nothing in it uses `{nm2}` after line {assigned[nm2]}; write the call without `defer`, or move the lines that use `{nm2}` into it"
+                            end
+                            break
+                        end
+                    end
+                    prog.errors.add(f"line {ln}: this `defer` runs as soon as {what} ends, because it is the last line in it; {fix}")
+                end
+            ast.SIf(conds, branches, else_body) =>
+                each bi from 0..branches.len
+                    bwhat = f"the `if` on line {ln}"
+                    if bi > 0
+                        bwhat = f"the `else if` on line {prog.exprs[conds[bi]].line}"
+                    end
+                    prog = _check_last_defer(prog, branches[bi], bwhat, assigned)
+                end
+                prog = _check_last_defer(prog, else_body, f"the `else` of the `if` on line {ln}", assigned)
+            ast.SWhile(_, wb) => prog = _check_last_defer(prog, wb, f"a turn of the `while` on line {ln}", assigned)
+            ast.SEach(_, _, eb) => prog = _check_last_defer(prog, eb, f"a turn of the `each` on line {ln}", assigned)
+            ast.SWhen(_, arms) =>
+                each arm from arms
+                    prog = _check_last_defer(prog, arm.body, f"the `when` arm on line {arm.line}", assigned)
+                end
+            _ => _ = 0
+        end
+    end
+    prog
+end
+
+// The plain names a deferred call reads: its arguments first (`id` in `files.close(id)`), then the receiver.
+rule _defer_names(prog ast.ProgramAst, ex Int) [Text]
+    out = [Text]()
+    if ex < 0 or ex >= prog.exprs.len
+        return out
+    end
+    when prog.exprs[ex].kind
+        ast.ECall(callee, args, _) =>
+            each a from args
+                nm = _expr_label(prog, a)
+                if nm != ""
+                    out.add(nm)
+                end
+            end
+            when prog.exprs[callee].kind
+                ast.EField(b, _) =>
+                    bn = _expr_label(prog, b)
+                    if bn != ""
+                        out.add(bn)
+                    end
+                _ => _ = 0
+            end
+        _ => _ = 0
+    end
+    out
+end
+
 rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.ProgramAst
     declared = {Text: Int}()
     each sid from body
@@ -7108,6 +7183,7 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
             eff_ret = f"{r.ret_ty}!{r.err_ty}"
         end
         prog = _check_block(prog, renv, r.body, eff_ret)
+        prog = _check_last_defer(prog, r.body, f"the rule `{r.name}`", {Text: Int}())
         prog = _dropped_results(prog, r.body, (r.ret_ty != "" and r.ret_ty != "Nothing") or r.err_ty != "")
         prog = _coerce_tail(prog, r.body, eff_ret)
         prog = _float_inits(prog, renv, r.body)

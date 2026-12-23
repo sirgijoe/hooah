@@ -216,6 +216,7 @@ end
 rule pair(cfg websocket.Config) Pair
     n = net.fake()
     l = n.listen("0.0.0.0:80").or(0)
+    defer n.close(l)
     c = websocket.start_client(n, rand.fake(7), "ws://example.test/chat", cfg).or(_spare())
     s = websocket.start_server(n, l, cfg, 0).or(_spare())
     s = websocket.advance(n, s, 0).or(s)
@@ -303,7 +304,9 @@ rule hs_fuzz(seed Int, rounds Int) Bool
     each i from 0..rounds
         n = net.fake()
         l = n.listen("0.0.0.0:80").or(0)
+        defer n.close(l)
         cl = n.connect("h:80", 0).or(0)
+        defer n.close(cl)
         lines = [Text]()
         each j from 0..r.int(0, 8)
             lines.add(pieces[r.int(0, 12)])

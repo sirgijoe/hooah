@@ -84,6 +84,8 @@ done <"$T/list"
 MDIR=$(dirname "$MANIFEST"); case "$MDIR" in "$ROOT"/*) MDIR=${MDIR#"$ROOT"/} ;; esac   # fixtures live beside their manifest
 find "$MDIR" -name '*.hua' | sed 's|^\./||' | sort >"$T/disk"
 cut -f2 "$T/list" | sort >"$T/listed"
+# the compiler's own files must be listed too (their `>>` examples run like any other fixture's)
+if [ "$MDIR" = compiler/tests ]; then ls compiler/src/*.hua >>"$T/disk"; sort -o "$T/disk" "$T/disk"; fi
 comm -23 "$T/disk" "$T/listed" | sed 's/^/FAIL not classified in the manifest: /' >"$T/problems"
 uniq -d "$T/listed" | sed 's/^/FAIL listed twice: /' >>"$T/problems"
 if [ -s "$T/problems" ]; then cat "$T/problems"; bad=1; fi

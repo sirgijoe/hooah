@@ -1,4 +1,15 @@
+// `hua check --strict` on every tracked .hua file: an error or a warning fails. Left out, each with its reason:
+//   - `reject` and `rejectbuild` fixtures of compiler/tests/MANIFEST.txt, which must fail (tools/run_manifest checks that they do);
+//   - a warning of a `pass` or `probe` fixture whose manifest text quotes that warning (the fixture is about it);
+//   - an error of a `support` file, which another fixture loads and which is no program by itself (its warnings still fail);
+//   - the files of tools/hua_check_exclusions.txt.
+// Usage: hua run tools/check_repo_hua.hua [-- <compiler>]
 use fs
+
+data Row
+    class Text
+    text Text
+end
 
 rule _load_exclusions(files fs.Files, path Text) {Text: Text} fails Text
     raw = files.read(path).or_err(f"cannot read {path}")?
@@ -17,6 +28,71 @@ rule _load_exclusions(files fs.Files, path Text) {Text: Text} fails Text
     Pass(out)
 end
 
+>> _rows("# c\npass a.hua\nreject\tb.hua\tsome text\n") == {"a.hua": Row("pass", ""), "b.hua": Row("reject", "some text")}
+rule _rows(src Text) {Text: Row}
+    out = {Text: Row}()
+    each ln from src.lines
+        s = ln.trim
+        if s == "" or s.starts_with("#")
+            continue
+        end
+        ws = s.words
+        if ws.len < 2
+            continue
+        end
+        text = ""
+        if s.contains("\t")
+            parts = s.split("\t")
+            if parts.len > 2
+                text = parts[2].trim
+            end
+        end
+        out[ws[1]] = Row(ws[0], text)
+    end
+    out
+end
+
+// The folder a file finds shipped plugins in, as tools/run_manifest does it: a fixture sees only its own `shipped` folder.
+>> _plugin_root("compiler/tests/a/x.hua") == "compiler/tests/a/shipped"
+>> _plugin_root("compiler/tests/plugins/p/shipped/d/d.hua") == "compiler/tests/plugins/p/shipped"
+>> _plugin_root("plugins/tls/tests/all.hua") == "plugins"
+rule _plugin_root(f Text) Text
+    real = f.starts_with("compiler/tests/native_plugin/") or f.starts_with("compiler/tests/sqlite_plugin/") or f.starts_with("compiler/tests/rv_faults/native_")
+    if real or not f.starts_with("compiler/tests/")
+        return "plugins"
+    end
+    if f.contains("/shipped/")
+        return f.split("/shipped/")[0] + "/shipped"
+    end
+    parts = f.split("/")
+    parts[0..parts.len - 1].join("/") + "/shipped"
+end
+
+rule _warnings(out Text) [Text]
+    out.lines.keep(_is_warning)
+end
+
+rule _is_warning(ln Text) Bool
+    ln.contains("warning: ")
+end
+
+// Why the check of one file fails, or "".
+>> _verdict(Row("pass", ""), 0, "checked x") == ""
+>> _verdict(Row("pass", ""), 0, "x.hua: line 1: warning: `a` is assigned but never read") == "x.hua: line 1: warning: `a` is assigned but never read"
+>> _verdict(Row("pass", "is assigned but"), 0, "x.hua: line 1: warning: `a` is assigned but never read") == ""
+>> _verdict(Row("support", ""), 1, "no module `m`") == ""
+>> _verdict(Row("", ""), 1, "x.hua: line 1: bad") == "x.hua: line 1: bad"
+rule _verdict(row Row, code Int, out Text) Text
+    if code != 0 and row.class != "support"
+        return out.trim
+    end
+    ws = _warnings(out)
+    if row.text != "" and out.contains(row.text)
+        return ""
+    end
+    ws.join("\n")
+end
+
 rule main(sys) fails Text
     hua_bin = "bin/hua"
     if sys.files.exists("bin/hua.exe")
@@ -26,30 +102,44 @@ rule main(sys) fails Text
         hua_bin = sys.args[1].trim
     end
     exclusions = _load_exclusions(sys.files, "tools/hua_check_exclusions.txt")?
+    rows = _rows(sys.files.read("compiler/tests/MANIFEST.txt").or_err("cannot read compiler/tests/MANIFEST.txt")?)
     ls = sys.proc.run_args("git", ["ls-files", "*.hua"], 30000).or_err("git ls-files failed")?
     if ls.code != 0
         return Fail(f"git ls-files exited {ls.code}: {ls.stdout.trim}")
     end
+    root = sys.files.realpath(".").or(".")
     checked = 0
     excluded = 0
     failed = 0
+    parts = 0
+    rejects = 0
     each raw_ln from ls.stdout.lines
         f = raw_ln.trim.replace("\\", "/")
-        if f == "" or f.starts_with("compiler/tests/")
+        if f == ""
+            continue
+        end
+        row = rows.get(f).or(Row("", ""))
+        if row.class in ["reject", "rejectbuild"]
+            rejects += 1
             continue
         end
         if f in exclusions
             excluded += 1
             continue
         end
-        res = sys.proc.run_args(hua_bin, ["check", f, "build/repo_check_tmp.c"], 30000).or_err(f"failed to run {hua_bin} check {f}")?
+        runner = sys.proc.with_env({"HUA_PLUGIN_ROOT": f"{root}/{_plugin_root(f)}"})
+        res = runner.run_args(hua_bin, ["check", f, "build/repo_check_tmp.c"], 30000).or_err(f"failed to run {hua_bin} check {f}")?
         checked += 1
-        if res.code != 0
+        if res.code != 0 and row.class == "support"
+            parts += 1
+        end
+        why = _verdict(row, res.code, res.stdout)
+        if why != ""
             failed += 1
-            sys.warn(f"FAIL: {f}: {res.stdout.trim}")
+            sys.warn(f"FAIL: {f}: {why}")
         end
     end
-    sys.print(f"repo_hua_check: {checked} checked, {excluded} excluded, {failed} failed")
+    sys.print(f"repo_hua_check --strict: {checked} checked ({parts} parts of a fixture, no program by themselves), {rejects} reject fixtures and {excluded} listed files left out, {failed} failed")
     if checked == 0
         return Fail("repo_hua_check: 0 files checked")
     end

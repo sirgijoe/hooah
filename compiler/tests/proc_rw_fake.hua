@@ -10,6 +10,7 @@ use proc
 
 rule _talk(r proc.Runner) Text fails Text
     id = r.start_rw("filter", ["-x"], "")
+    defer r.close(id)
     r.write(id, "alpha\n")?
     r.write(id, Bytes("beta\ngam"))?
     r.write(id, "ma\n")?
@@ -54,6 +55,7 @@ rule _plain(r proc.Runner) Text
     a = _w(r, id)
     b = _w(r, 99999)
     c = r.start_rw("nothing", [], "")
+    defer r.close(c)
     r.close(id)
     f"{a} {b} {c}"
 end

@@ -22,7 +22,7 @@ rule main(sys)
     bad += _check(out, "variable value is café varié", v == "café varié")
     base = sys.env("TEMP").or(sys.env("TMPDIR").or("/tmp"))
     dir = path.join(base, "café probe dir")
-    made = sys.files.make_dir(dir)
+    _ = sys.files.make_dir(dir)
     file = path.join(dir, "naïve.txt")
     w = sys.files.write(file, "x")
     bad += _check(out, "file written under an accented folder", w.is_pass)
@@ -38,7 +38,7 @@ rule main(sys)
         Fail(_) => code = -2
     end
     bad += _check(out, f"proc.run finds the accented path (exit code {code})", code == 0)
-    gone = sys.files.remove(file)
-    gone2 = sys.files.remove(dir)
+    _ = sys.files.remove(file)
+    _ = sys.files.remove(dir)
     sys.print(f"win_unicode_probe: {bad} failed")
 end

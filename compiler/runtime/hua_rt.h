@@ -224,6 +224,8 @@ void hua_test_watch(const char* file, int line);
 void hua_test_begin(jmp_buf* jb);
 void hua_test_end(void);
 void hua_test_faulted(const char* label);
+void hua_fuzz_case(void);
+void hua_fuzz_case_end(void);
 void hua_fuzz_begin(void);
 void hua_fuzz_step(void);
 void hua_fuzz_call(void);

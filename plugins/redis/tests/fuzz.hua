@@ -44,8 +44,10 @@ end
 rule outcome(bs [Int]) Text
     n = net.fake()
     l = n.listen("rd:6379").or(0)
+    defer n.close(l)
     c = n.connect("rd:6379", 0).or(0)
     s = n.accept(l, 0).or(0)
+    defer n.close(s)
     _ = n.write(s, Bytes(bs).or(Bytes("")))
     o = redis.with_limits(redis.with_tls(redis.options(), redis.RdTlsOff), 100000, 1000, 16)
     db = redis.new_db(c, "rd", o)

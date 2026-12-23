@@ -52,6 +52,7 @@ end
 rule _pair(host Text, cert Text, roots Text, insecure Bool) Pair fails Text
     n = net.fake()
     l = n.listen("0.0.0.0:443").or(0)
+    defer n.close(l)
     o = tls.Options(_pem(roots), 0, insecure)
     c = tls.start_client(n, host, 443, o).or_err("client start")?
     s = tls.start_server(n, l, _pem(cert), _pem(f"{cert}.key"), 0).or_err("server start")?
@@ -314,6 +315,7 @@ end
 rule _fake0(what Text) Text fails Text
     f = tls.fake()
     l = f.net.listen("example.org:443").or(0)
+    defer f.net.close(l)
     when what
         "connect" =>
             when tls.fake_connect(f, "example.org", 443)
@@ -328,6 +330,7 @@ rule _fake0(what Text) Text fails Text
         "echo" =>
             c = tls.fake_connect(f, "example.org", 443).or_err("connect")?
             srv = f.net.accept(l, 0).or(0)
+            defer f.net.close(srv)
             _ = tls.write_text(f.net, c, "hello")
             got = f.net.read(srv, 100, 0).or(Bytes(""))
             _ = f.net.write(srv, "world!")
@@ -389,9 +392,11 @@ end
 rule _junk0(payload Bytes, then_close Bool) Text fails Text
     n = net.fake()
     l = n.listen("0.0.0.0:443").or(0)
+    defer n.close(l)
     o = tls.Options(_pem("ca"), 0, false)
     c = tls.start_client(n, "example.test", 443, o).or_err("start")?
     peer = n.accept(l, 0).or(0)
+    defer n.close(peer)
     _ = tls.advance(n, c, 0)
     _ = n.write(peer, payload)
     if then_close
@@ -485,18 +490,21 @@ end
 rule _leak(what Text) Text fails Text
     n = net.fake()
     l = n.listen("0.0.0.0:443").or(0)
+    defer n.close(l)
     when what
         "client" =>
             when tls.connect(n, "example.test", 443)
                 Pass(c) => return Pass("connected")
                 Fail(e) =>
                     peer = n.accept(l, 0).or(0)
+                    defer n.close(peer)
                     _ = n.read(peer, 4096, 0).or(Bytes("x"))
                     b = n.read(peer, 10, 0).or(Bytes("x"))
                     return Pass(f"{_name(e)} peer sees {b.len}")
             end
         "server" =>
             raw = n.connect("example.test:443", 0).or(0)
+            defer n.close(raw)
             when tls.accept(n, l, _pem("ec"), _pem("ec.key"), 0)
                 Pass(c) => return Pass("accepted")
                 Fail(e) =>

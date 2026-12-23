@@ -1,7 +1,6 @@
 // read_nul.hua: a real file with a NUL byte is never read as its silent prefix: files.read gives
 // Fail(fs.Failed(path, "the file contains a NUL byte")). Real disk, Linux/macOS:
 //   hua run compiler/tests/rv_faults/read_nul.hua     prints "read_nul ok" (compiler/tests/rv_faults/run.sh checks it)
-use proc
 
 rule _why(files fs.Files, p Text) Text
     when files.read(p)

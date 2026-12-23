@@ -18,8 +18,10 @@ end
 rule session(user Text) Text
     n = net.fake()
     l = n.listen("my:3306").or(0)
+    defer n.close(l)
     c = n.connect("my:3306", 0).or(0)
     s = n.accept(l, 0).or(0)
+    defer n.close(s)
     _ = n.write(s, fixtures.raw(fixtures.handshake_v10("mysql_native_password", false).concat(fixtures.ok_pkt(2, 0, 0, 2, 0))))
     o = mysql.with_tls(mysql.with_password(mysql.options(user, "shop"), "pw"), mysql.MyTlsOff)
     when mysql.attach(n, rand.fake(1), c, "my", o)

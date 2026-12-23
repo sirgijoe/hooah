@@ -104,6 +104,7 @@ rule _pool() Text
         ids.add(r.copy("a", "b"))
     end
     extra = r.copy("a", "b")
+    defer r.close(extra)
     each id from ids
         r.close(id)
     end

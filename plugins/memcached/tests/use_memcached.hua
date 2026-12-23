@@ -4,8 +4,10 @@ use fixtures
 rule session() Text
     n = net.fake()
     l = n.listen("mc:11211").or(0)
+    defer n.close(l)
     c = n.connect("mc:11211", 0).or(0)
     s = n.accept(l, 0).or(0)
+    defer n.close(s)
     mc = memcached.new_client(c, "mc", memcached.with_tls(memcached.options(), memcached.McTlsOff))
     _ = n.write(s, Bytes(fixtures.STORED))
     _ = memcached.set(n, mc, "k", Bytes("v"), 0, 0)

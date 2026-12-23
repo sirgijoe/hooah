@@ -4,8 +4,10 @@ use mqtt
 rule probe_recv(xs [Int], max_pkt Int) Text
     n = net.fake()
     l = n.listen("mq:1883").or(0)
+    defer n.close(l)
     c = n.connect("mq:1883", 0).or(0)
     s = n.accept(l, 0).or(0)
+    defer n.close(s)
     _ = n.write(s, Bytes(xs).or(Bytes("")))
     o = mqtt.with_max_packet(mqtt.with_tls(mqtt.options("c"), mqtt.MqTlsOff), max_pkt)
     cl = mqtt.new_client(c, rand.fake(1), "mq", o)

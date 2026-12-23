@@ -3904,4 +3904,4 @@ rule _skips_of(src Text) [Text]
 end
 
 >> _skips_of("rule main(sys)\n    x = 1\n    sys.print(x + 1)\nend\n").len == 0
->> _skips_of("rule main(sys)\n    when json.parse<[Int]>(\"1\")\n        Pass(v) => sys.print(v)\n        Fail(e) => sys.print(e.gone)\n    end\nend\n") == ["unknown-type\tfield-on-unknown\tentry\t4\tgone"]
+>> _skips_of("rule main(sys)\n    r = Fail(\"no\")\n    when r\n        Pass(v) => sys.print(v.gone)\n        Fail(e) => sys.print(e)\n    end\nend\n") == ["unknown-type\tfield-on-unknown\tentry\t4\tgone"]

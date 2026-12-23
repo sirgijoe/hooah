@@ -4,8 +4,11 @@ use net
 
 rule _one(n net.Net) Int fails net.Error
     ls = n.listen("127.0.0.1:9000")?
+    defer n.close(ls)
     c = n.connect("127.0.0.1:9000", 0)?
+    defer n.close(c)
     s = n.accept(ls, 0)?
+    defer n.close(s)
     n.write(c, "x")?
     got = n.read(s, 10, 0)?
     Pass(got.len)
@@ -27,11 +30,16 @@ end
 rule _one_net_full() Bool
     n = net.fake()
     count = 0
+    held = [Int]()
     each i from 0..140
         r = n.listen(f"127.0.0.1:{9100 + i}")
         if r.is_pass
             count += 1
+            held.add(r.or(0))
         end
+    end
+    each h from held
+        n.close(h)
     end
     count == 128
 end

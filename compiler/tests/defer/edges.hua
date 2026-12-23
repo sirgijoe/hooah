@@ -109,6 +109,6 @@ end
 rule main(sys)
     defer sys.print("bye")
     defer sys.files.close(3)
-    sys.print("hi")
     defer sys.warn("w")
+    sys.print("hi")
 end

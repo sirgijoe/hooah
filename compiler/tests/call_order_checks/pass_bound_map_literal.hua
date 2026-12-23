@@ -10,7 +10,7 @@ rule _map_bound() Text
     v1 = note(out, "v1", 10)
     k2 = note(out, "k2", 2)
     v2 = note(out, "v2", 20)
-    m = {k1: v1, k2: v2}
+    _ = {k1: v1, k2: v2}
     out.printed.join(",")
 end
 

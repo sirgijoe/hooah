@@ -42,6 +42,7 @@ end
 rule secure(script Text, o smtp.Options, roots Bytes) Sec fails Text
     n = net.fake()
     l = n.listen("0.0.0.0:465").or(0)
+    defer n.close(l)
     to = tls.Options(roots, 0, false)
     tc = tls.start_client(n, "example.test", 465, to).or_err("tls client")?
     ts = tls.start_server(n, l, _b(fixtures.EC_CERT), _b(fixtures.EC_KEY), 0).or_err("tls server")?
@@ -164,7 +165,8 @@ end
 // connect() with a TLS handshake that the server never answers
 rule tls_silent() Text
     n = net.fake()
-    _ = n.listen("0.0.0.0:465").or(0)
+    lsn = n.listen("0.0.0.0:465").or(0)
+    defer n.close(lsn)
     o = topts()
     o.tls = tls.with_timeout(tls.default_options(), 20)
     when smtp.connect(n, o)

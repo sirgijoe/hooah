@@ -1,6 +1,6 @@
 rule t_dd() Bool
     files = fs.fake({})
-    r = files.make_dir("d/../a.txt")
+    _ = files.make_dir("d/../a.txt")
     files.exists("a.txt") == false and files.list("d").is_pass
 end
 

@@ -44,8 +44,10 @@ end
 rule outcome(bs [Int], how Int) Text
     n = net.fake()
     l = n.listen("mq:1883").or(0)
+    defer n.close(l)
     c = n.connect("mq:1883", 0).or(0)
     s = n.accept(l, 0).or(0)
+    defer n.close(s)
     _ = n.write(s, fixtures.raw(bs))
     o = mqtt.with_max_packet(mqtt.with_tls(mqtt.options("c"), mqtt.MqTlsOff), 100000)
     if how == 0

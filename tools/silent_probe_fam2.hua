@@ -8,7 +8,6 @@
 // extra: ERR = number of error lines (more than 1 is a cascade), else new diagnostic lines; names: yes when a diagnostic says `line N:` of the
 // mutated line; tested: yes when `hua test` ran on it; alt: result of the optional second compiler on an accepted mutant (ok / REJ / -);
 // repair: for an ERR whose message says "did you mean `X`", the outcome of applying it (fixed_tests, fixed, not_fixed, none).
-use fs
 use proc
 
 data Run

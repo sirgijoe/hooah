@@ -62,7 +62,7 @@ $t1 = [System.IO.File]::ReadAllText("$T\p\names.hua"); Ok ($rc -eq 0 -and $t1.Co
 Hua "rename `"$T\p\exits.hua`" say tell"
 $t2 = [System.IO.File]::ReadAllText("$T\p\exits.hua"); Ok ($rc -eq 0 -and $t2.Contains('    defer tell(files, "c")')) "rename inside a deferred call"
 Hua "test `"$T\p\exits.hua`""; Ok ($all.Contains("14 examples: 14 passed")) "exits.hua after rename"
-Put "$T\new.txt" "rule last_first(files fs.Files)`n    defer tell(files, `"a`")`n    defer tell(files, `"b`")`n    defer tell(files, `"c`")`n    tell(files, `"`")`nend`n"
+Put "$T\new.txt" "rule last_first(files fs.Files)`n    defer tell(files, `"a`")`n    defer tell(files, `"b`")`n    defer tell(files, `"c`")`n    tell(files, `"end`")`nend`n"
 Hua "patch `"$T\p\exits.hua`" last_first --body-file `"$T\new.txt`" --no-fuzz"; Ok ($rc -eq 0) "patch a rule with defer"
 Put "$T\p\f.hua" "rule f(files fs.Files)`n  if true`n      defer files.close(1)`n  end`nend`n"
 Hua "fmt `"$T\p\f.hua`""; Ok (([System.IO.File]::ReadAllText("$T\p\f.hua")).Contains("`n        defer files.close(1)")) "fmt"

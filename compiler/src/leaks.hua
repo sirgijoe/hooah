@@ -18,6 +18,8 @@ data Handle
     wrapped Bool
     // block depth of the outermost variable that holds it (a rule's own body is 1)
     depth Int
+    // opened by the last statement of its block
+    last Bool
 end
 
 data Walk
@@ -160,7 +162,7 @@ rule _opened(ctx Ctx, id Int, nm Text, depth Int, place Text) Handle?
                     if where == ""
                         where = f"after line {ln}"
                     end
-                    return Hold(Handle([nm], ln, f"the {noun} from `{recv}.{m}`", f"{recv}.{closer}", nm, where, false, depth))
+                    return Hold(Handle([nm], ln, f"the {noun} from `{recv}.{m}`", f"{recv}.{closer}", nm, where, false, depth, false))
                 _ => return Absent
             end
         _ => return Absent
@@ -205,6 +207,10 @@ rule _named(h Handle, id Text, place Text) Handle
 end
 
 rule _advice(h Handle) Text
+    if h.last
+        // a `defer` on the block's last line would be an error (it runs at once)
+        return f"nothing in its block comes after that line; close it there with `{h.closer}(..)`, or do not open it"
+    end
     if h.wrapped
         return f"take the id out of `{h.id}` (`id = {h.id}?`) and add `defer {h.closer}(id)`"
     end
@@ -516,7 +522,7 @@ rule _takes(ctx Ctx, mname Text, prog ast.ProgramAst, rd ast.RuleDecl, pname Tex
     c2 = _rule_ctx(prog, ctx.mods, mname, rd)
     c2.calls = ctx.calls
     c2.calls.add(key)
-    w = _block(c2, _start([Handle([pname], rd.line, "", "", pname, "", false, 1)]), rd.body, _gives_value(rd))
+    w = _block(c2, _start([Handle([pname], rd.line, "", "", pname, "", false, 1, false)]), rd.body, _gives_value(rd))
     pname in w.hit
 end
 
@@ -760,6 +766,13 @@ rule _block(ctx Ctx, st Walk, body [Int], tail Bool) Walk
         when ctx.prog.stmts[sid].kind
             ast.SAssign(target, op, val) =>
                 st = _assign(ctx, st, target, op, val)
+                if bi == body.len - 1
+                    each hi from 0..st.open.len
+                        if st.open[hi].line == ln and st.open[hi].place.starts_with("after line")
+                            st.open[hi].last = true
+                        end
+                    end
+                end
                 nm = _name_of(ctx.prog, target)
                 if nm != "" and not ctx.vars.contains(nm)
                     ctx.vars[nm] = ctx.depth

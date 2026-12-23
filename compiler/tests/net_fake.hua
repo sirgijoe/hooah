@@ -17,8 +17,11 @@ end
 // a request / answer exchange between a client and a server end of the same program
 rule _echo(n net.Net) Text fails net.Error
     ls = n.listen("127.0.0.1:8080")?
+    defer n.close(ls)
     c = n.connect("127.0.0.1:8080", 1000)?
+    defer n.close(c)
     s = n.accept(ls, 1000)?
+    defer n.close(s)
     n.write(c, "hello ")?
     n.write(c, Bytes("world"))?
     got = n.read(s, 100, 1000)?
@@ -58,24 +61,32 @@ rule _errs(n net.Net) Text
     c = _run_connect(n, "host:99999")
     d = _run_connect(n, ":80")
     ls = n.listen("a.test:1")
+    kept = [Int]()
     when ls
-        Pass(_) => _ = 0
+        Pass(id) => kept.add(id)
         Fail(_) => _ = 0
     end
     e = _listen_text(n, "a.test:1")
+    each k from kept
+        n.close(k)
+    end
     f"{a}/{b}/{c}/{d}/{e}"
 end
 
 rule _run_connect(n net.Net, addr Text) Text
     when n.connect(addr, 100)
-        Pass(_) => "connected"
+        Pass(id) =>
+            n.close(id)
+            "connected"
         Fail(e) => _why(e)
     end
 end
 
 rule _listen_text(n net.Net, addr Text) Text
     when n.listen(addr)
-        Pass(_) => "listening"
+        Pass(id) =>
+            n.close(id)
+            "listening"
         Fail(e) => _why(e)
     end
 end
@@ -85,16 +96,21 @@ end
 // timeouts: nothing to accept, nothing to read while the peer is open
 rule _timeouts(n net.Net) Text
     ls = n.listen("h:7").or(0)
+    defer n.close(ls)
     a = _accept_text(n, ls)
     c = n.connect("h:7", 100).or(0)
+    defer n.close(c)
     s = n.accept(ls, 100).or(0)
+    defer n.close(s)
     b = _read_text(n, s)
     f"{a}/{b}"
 end
 
 rule _accept_text(n net.Net, ls Int) Text
     when n.accept(ls, 10)
-        Pass(_) => "accepted"
+        Pass(id) =>
+            n.close(id)
+            "accepted"
         Fail(e) => _why(e)
     end
 end
@@ -111,8 +127,10 @@ end
 // a closed or unknown id is Closed; port 0 picks a port; peer and local_port
 rule _closed(n net.Net) Text
     ls = n.listen("127.0.0.1:0").or(0)
+    defer n.close(ls)
     port = n.local_port(ls)
     c = n.connect(f"127.0.0.1:{port}", 100).or(0)
+    defer n.close(c)
     s = n.accept(ls, 100).or(0)
     n.close(s)
     w = n.write(c, "x")
@@ -131,10 +149,13 @@ end
 // net.wait: which ids are ready
 rule _wait(n net.Net) Text
     ls = n.listen("h:9").or(0)
+    defer n.close(ls)
     r0 = n.wait([ls], 0).len
     c = n.connect("h:9", 100).or(0)
+    defer n.close(c)
     r1 = n.wait([ls], 0).len
     s = n.accept(ls, 0).or(0)
+    defer n.close(s)
     r2 = n.wait([s, c], 0).len
     n.write(c, "x").or(Nothing)
     r3 = n.wait([s, c], 0)
@@ -146,7 +167,9 @@ end
 // UDP: bind, send to a bound name, receive with the sender; sending to nobody is dropped; two fakes never meet
 rule _udp(n net.Net) Text
     a = n.udp_bind("h:5000").or(0)
+    defer n.close(a)
     b = n.udp_bind("h:5001").or(0)
+    defer n.close(b)
     n.udp_send(a, "h:5001", "ping").or(Nothing)
     n.udp_send(a, "h:6000", "lost").or(Nothing)
     got = n.udp_recv(b, 100, 10)
@@ -160,6 +183,7 @@ end
 
 rule _udp_empty(n net.Net) Text
     b = n.udp_bind("h:5001").or(0)
+    defer n.close(b)
     when n.udp_recv(b, 100, 10)
         Pass(d) => "got"
         Fail(e) => _why(e)
@@ -172,6 +196,7 @@ rule _two_fakes() Text
     n1 = net.fake()
     n2 = net.fake()
     ls = n1.listen("h:1").or(0)
+    defer n1.close(ls)
     _run_connect(n2, "h:1")
 end
 

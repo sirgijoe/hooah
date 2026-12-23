@@ -15,7 +15,7 @@ rule h(xs [Int], z Int) Int
 end
 
 rule main(sys)
-    big = 1000000000000.0 * 1000000000000.0
+    _ = 1000000000000.0 * 1000000000000.0
     sys.out.print(g(2.5, 5))
     xs = [9223372036854775807, 1]
     sys.out.print(h([1, 2], 5))

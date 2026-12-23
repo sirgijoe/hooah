@@ -68,8 +68,10 @@ end
 rule run(roots Bytes, user Text, second Text) Text fails Text
     n = net.fake()
     l = n.listen("0.0.0.0:587").or(0)
+    defer n.close(l)
     id = n.connect("example.test:587", 0).or(0)
     srv = n.accept(l, 0).or(0)
+    defer n.close(srv)
     o = opts()
     if user != ""
         o = smtp.with_login(o, user, "pw")
@@ -122,8 +124,10 @@ end
 rule no_login_before_tls() Text
     n = net.fake()
     l = n.listen("0.0.0.0:587").or(0)
+    defer n.close(l)
     id = n.connect("example.test:587", 0).or(0)
     srv = n.accept(l, 0).or(0)
+    defer n.close(srv)
     _ = n.write(srv, Bytes(GREET + EHLO1))
     c = smtp.over_plain(id, smtp.with_login(opts(), "u", "p"))
     c = smtp.greeting(n, c).or(c)
@@ -140,8 +144,10 @@ end
 rule cmd_while_pending() Text
     n = net.fake()
     l = n.listen("0.0.0.0:587").or(0)
+    defer n.close(l)
     id = n.connect("example.test:587", 0).or(0)
     srv = n.accept(l, 0).or(0)
+    defer n.close(srv)
     _ = n.write(srv, Bytes(GREET + EHLO1 + "220 go\r\n"))
     c = smtp.over_plain(id, opts())
     c = smtp.greeting(n, c).or(c)

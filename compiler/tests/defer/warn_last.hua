@@ -1,0 +1,9 @@
+// L1: a handle opened on the last line of its block: a `defer` after it would run at once (an error), so the warning does not ask for one.
+rule touch(files fs.Files, keep Bool) Bool fails fs.Error
+    id = 0
+    if keep
+        id = files.open("a.txt")?
+    end
+    Pass(id == 0)
+end
+>> touch(fs.fake({"a.txt": "x"}), false).or(false)

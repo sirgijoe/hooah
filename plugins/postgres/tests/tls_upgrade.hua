@@ -36,7 +36,9 @@ end
 rule server_conn(sock Int) tls.Conn fails tls.Error
     pn = net.fake()
     l = pn.listen("srv:1").or(0)
-    _ = pn.connect("srv:1", 0)
+    defer pn.close(l)
+    unused_end = pn.connect("srv:1", 0).or(0)
+    defer pn.close(unused_end)
     t = tls.start_server(pn, l, Bytes(tls_certs.CERT_PEM), Bytes(tls_certs.KEY_PEM), 0)?
     Pass(tls.Conn(sock, t.sess, "", false))
 end
@@ -59,6 +61,7 @@ end
 rule setup(answer Text) Setup
     f = net.fake()
     l = f.listen("pg:5432").or(0)
+    defer f.close(l)
     c = f.connect("pg:5432", 0).or(0)
     s = f.accept(l, 0).or(0)
     _ = f.write(s, Bytes(answer))

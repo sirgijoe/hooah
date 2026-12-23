@@ -155,6 +155,7 @@ rule _check_cache(files fs.Files, runner proc.Runner, hua Text, cdir Text) Nothi
     extra = path.join(cdir, "extra.hua")
     mod_u = path.join(cdir, "mod_u.hua")
     pid = runner.start_rw(hua, ["mcp", "--root", cdir], ".")
+    defer runner.close(pid)
     if pid == 0
         return Fail("cannot start hua mcp")
     end
@@ -272,6 +273,7 @@ rule _check_cache(files fs.Files, runner proc.Runner, hua Text, cdir Text) Nothi
     end
     // Fresh server restart recovers cleanly with empty cache
     pid2 = runner.start_rw(hua, ["mcp", "--root", cdir], ".")
+    defer runner.close(pid2)
     if pid2 == 0
         return Fail("cannot restart hua mcp")
     end

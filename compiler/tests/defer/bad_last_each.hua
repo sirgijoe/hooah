@@ -1,0 +1,9 @@
+rule read(files fs.Files, keep Bool, n Int) Text fails fs.Error
+    id = files.open("a")?
+    each i from 0..n
+        files.write(f"b{i}", "x")?
+        defer files.close(id)
+    end
+    line = files.read_line(id)?
+    Pass(line.or(""))
+end

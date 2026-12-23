@@ -183,6 +183,18 @@ Every limit here is either a choice (it keeps programs easy to check and hard to
 - **A read-only handle (`fs.Read`) cannot be passed where `fs.Files` is expected.** A read-only handle must never gain write access.
 - **`f"{xs.first}"` prints `Hold(1)`, and `run(cmd)` uses a shell.** Options print as options; `run_args` avoids the shell. (`a.or(d)` is lazy: `d` is evaluated only when `a` is `Absent` or failed, on an Option and on a Result alike.)
 - **No test blocks.** Separate `test "..."` blocks add another scoping and fixture syntax to maintain; write a private helper rule (`rule _helper(...)`) with `>>` example lines right above it instead.
+- **No threads and no async.** Results must be the same on every run. Child processes do heavy work side by side, and `net.wait`, streaming `proc` and `http`, and the UI loop wait on several things at once.
+- **One integer type.** `Int` is 64-bit and signed and faults on overflow; there are no unsigned or narrower types, and `bits` does the bit work.
+- **No computed top-level values.** A constant holds a value, not a call; a rule with no parameters already says "compute this".
+- **No GPU calls in the core.** What a GPU draws or computes depends on the machine's driver, so that belongs in a plugin.
+- **No memory-mapped files.** Values are copies, so a mapped file would be copied anyway; read a large file in pieces with `files.open`.
+- **No touch or pen input.** Hooah's windows are for desktop programs driven by keyboard and mouse.
+- **A program cannot redirect its own output.** Whoever starts it does that (`> file`, a pipe, `proc`).
+- **No WebAssembly, browser or freestanding target.** The runtime and every capability need an operating system.
+- **No exit hook.** `defer` and the shutdown signals (`signal`) cover cleanup, where the reader can see it.
+- **A program cannot read its own call stack.** The fault report prints it; a program that branched on it would change when code moves.
+- **No profiler in the language.** It is a tool, not a language feature.
+- **No installers or code signing.** Each vendor has its own tools and certificates, so the result would differ by machine; use those tools on the built program.
 - **No user-defined interfaces.** Dynamic dispatch and trait objects add hidden indirection; fake the built-in capability underneath (`fs.fake`, `http.fake`, `net.fake`, `ui.fake`), or model your own implementations as a `choice` and `when` on it.
 
 </details>
@@ -190,10 +202,8 @@ Every limit here is either a choice (it keeps programs easy to check and hard to
 <details>
 <summary><b>Not built yet</b></summary>
 
-- **No user-defined threads or async.** Races, locks and deadlocks are a common source of subtle bugs in AI-written code. Today you get `net.wait` multiplexing, streaming `proc` and `http`, and single-threaded UI loops.
 - **No user-defined generics or traits.** This keeps the type checker small and its errors short. Generics exist only on the built-in types (`[T]`, `{K: V}`, `{T}`, `T?`, `T fails E`, `json.parse<T>`, `csv.recs<T>`).
-- **No browser or WebAssembly target.** It needs a new code generator and runtime, not a change to the language.
-- **No debugger, profiler or language server in the shipped `hua` command.** Editors have syntax highlighting, and agents use `outline`, `context`, `impact` and `patch`.
+- **No debugger or language server in the shipped `hua` command.** Editors have syntax highlighting, and agents use `outline`, `context`, `impact` and `patch`.
 - **Looping backwards over long text with invalid UTF-8 in it is slow.** Backward steps are exact only for valid text.
 - **Windows builds need a second bootstrap pass after a code generator change.**
 - **Some value copies, and ~6% call-order hoisting overhead.** `x = f(.., x, ..)` and `r = f(x); x = r.x` move `x`; a call that also reads `r`, or a second name for the record, still copies. Calls are not the cost: 20M small calls take under 0.5 s with Int, record, Text or list arguments.

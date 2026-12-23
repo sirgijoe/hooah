@@ -9,7 +9,7 @@ rule _slice_bound() Text
     ys = [1, 2, 3, 4, 5]
     lo = note(out, "a", 1)
     hi = note(out, "b", 3)
-    zs = ys[lo..hi]
+    _ = ys[lo..hi]
     out.printed.join(",")
 end
 

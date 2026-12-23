@@ -27,9 +27,9 @@ rule main(sys)
             sys.print("FAIL a file written in app_dir is not found there")
             bad += 1
         end
-        gone = sys.files.remove(here)
+        _ = sys.files.remove(here)
     end
-    u = ui.fake([0, 0, 1024, 768])
+    _ = ui.fake([0, 0, 1024, 768])
     if sys.app_dir() != "/fake/app"
         sys.print("FAIL fake app_dir")
         bad += 1

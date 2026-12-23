@@ -44,8 +44,10 @@ end
 rule outcome(bs [Int]) Text
     n = net.fake()
     l = n.listen("mc:11211").or(0)
+    defer n.close(l)
     c = n.connect("mc:11211", 0).or(0)
     s = n.accept(l, 0).or(0)
+    defer n.close(s)
     _ = n.write(s, Bytes(bs).or(Bytes("")))
     o = memcached.with_limits(memcached.with_tls(memcached.options(), memcached.McTlsOff), 100000, 100)
     mc = memcached.new_client(c, "mc", o)

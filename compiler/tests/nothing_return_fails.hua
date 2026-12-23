@@ -2,7 +2,7 @@
 // Before the fix the flag-off code returned a bare Nothing, so `when` took the `_` arm and `?` / Text(...) crashed or read garbage.
 
 rule g(n Int)
-    x = n
+    _ = n
 end
 
 rule h(n Int) Nothing fails Text

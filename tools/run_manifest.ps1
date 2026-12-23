@@ -39,6 +39,11 @@ foreach ($f in Get-ChildItem -Recurse -Filter *.hua $MDir) {
     $rel = ($f.FullName.Substring($Root.Length + 1) -replace "\\", "/")
     if ($listed -notcontains $rel) { Write-Host "FAIL not classified in the manifest: $rel"; $bad = 1 }
 }
+if ($MDir -eq (Join-Path $Root "compiler\tests")) {   # the compiler's own files must be listed too (their `>>` examples run like any other fixture's)
+    foreach ($f in Get-ChildItem -Filter *.hua (Join-Path $Root "compiler\src")) {
+        if ($listed -notcontains "compiler/src/$($f.Name)") { Write-Host "FAIL not classified in the manifest: compiler/src/$($f.Name)"; $bad = 1 }
+    }
+}
 foreach ($d in ($listed | Group-Object | Where-Object { $_.Count -gt 1 })) { Write-Host "FAIL listed twice: $($d.Name)"; $bad = 1 }
 if ($bad) { Write-Host "run_manifest: the manifest is inconsistent"; exit 1 }
 

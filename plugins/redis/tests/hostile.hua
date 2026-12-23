@@ -4,8 +4,10 @@ use redis
 rule probe(raw Text, max_bulk Int, max_array Int, max_depth Int) Text
     n = net.fake()
     l = n.listen("rd:6379").or(0)
+    defer n.close(l)
     c = n.connect("rd:6379", 0).or(0)
     s = n.accept(l, 0).or(0)
+    defer n.close(s)
     _ = n.write(s, Bytes(raw))
     o = redis.with_limits(redis.with_tls(redis.options(), redis.RdTlsOff), max_bulk, max_array, max_depth)
     db = redis.new_db(c, "rd", o)

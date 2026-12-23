@@ -8,6 +8,7 @@ use fs
 
 rule _lines(files fs.Read, p Text) Text fails fs.Error
     id = files.open(p)?
+    defer files.close(id)
     out = [Text]()
     more = true
     while more
@@ -36,6 +37,7 @@ end
 // chunks: full chunks, then the short rest, then Absent
 rule _chunks(files fs.Files, p Text, n Int) Text fails fs.Error
     id = files.open(p)?
+    defer files.close(id)
     sizes = [Int]()
     glued = Bytes("")
     more = true
@@ -66,6 +68,7 @@ end
 // a line first, then chunks from where the line stopped; a Bytes file with a NUL byte reads as chunks
 rule _mixed(files fs.Files) Text fails fs.Error
     id = files.open("m.txt")?
+    defer files.close(id)
     first = files.read_line(id)?.or("?")
     rest = files.read_chunk(id, 100)?
     n = 0
@@ -84,6 +87,7 @@ rule _bom() Text
     b = Bytes([239, 187, 191, 104, 105, 10, 97, 0, 98, 10]).or(Bytes(""))
     files = fs.fake({"b.txt": b})
     id = files.open("b.txt").or(0)
+    defer files.close(id)
     first = files.read_line(id).or(Hold("?")).or("?")
     second = "ok"
     when files.read_line(id)

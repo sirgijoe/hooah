@@ -69,6 +69,7 @@ rule _bad(r proc.Runner) Text
     c = r.wait(0).is_absent
     d = r.wait(99999).is_absent
     id = r.start("nothing", [], "")
+    defer r.close(id)
     e = r.read_line(id).is_absent
     f"{a} {b} {c} {d} {id} {e}"
 end

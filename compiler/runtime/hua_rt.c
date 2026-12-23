@@ -78,6 +78,80 @@ static HuaVal* g_temps = NULL;
 static size_t g_temp_len = 0;
 static size_t g_temp_cap = 0;
 
+/* Memory of a faulting example or fuzz case. A caught fault jumps over the drops of every rule it leaves, so what those rules held would
+   stay allocated until the end of the run. While a case runs, each program value's block is noted in this set (open addressing, no
+   tombstones); after a fault the blocks still in it are freed. Values that outlive a case are immortal and leave the set. The runtime's own
+   tables use plain malloc and are never in it. Costs an ordinary run one test of g_case_n per xfree and of g_case_on per xmalloc. */
+static void** g_case = NULL;
+static size_t g_case_cap = 0, g_case_n = 0;
+static bool g_case_on = false;
+
+static size_t case_slot(const void* p) {
+    uint64_t h = (uint64_t)(uintptr_t)p >> 4;
+    h *= 0x9E3779B97F4A7C15ULL;
+    return (size_t)(h >> 32) & (g_case_cap - 1);
+}
+
+static void case_put(void* p) {
+    size_t i = case_slot(p);
+    while (g_case[i]) i = (i + 1) & (g_case_cap - 1);
+    g_case[i] = p;
+    g_case_n++;
+}
+
+static void case_add(void* p) {
+    if ((g_case_n + 1) * 2 > g_case_cap) {
+        void** old = g_case;
+        size_t oc = g_case_cap;
+        g_case_cap = oc ? oc * 2 : 1024;
+        g_case = (void**)calloc(g_case_cap, sizeof(void*));
+        if (!g_case) { fprintf(stderr, "fault[R809]: out of memory\n"); exit(1); }
+        g_case_n = 0;
+        for (size_t i = 0; i < oc; i++) if (old[i]) case_put(old[i]);
+        free(old);
+    }
+    case_put(p);
+}
+
+static void case_del(const void* p) {
+    size_t m = g_case_cap - 1, i = case_slot(p);
+    while (g_case[i] != p) {
+        if (!g_case[i]) return;
+        i = (i + 1) & m;
+    }
+    /* move later entries of the same run back over the hole, so a lookup never needs a tombstone */
+    for (size_t j = (i + 1) & m; g_case[j]; j = (j + 1) & m) {
+        size_t home = case_slot(g_case[j]);
+        if (((j - home) & m) >= ((j - i) & m)) { g_case[i] = g_case[j]; i = j; }
+    }
+    g_case[i] = NULL;
+    g_case_n--;
+}
+
+/* native handles made in this case: a plugin's own memory is freed by its close function, not by free() */
+static HuaCap** g_case_caps = NULL;
+static size_t g_case_caps_n = 0, g_case_caps_cap = 0;
+static void case_cap(HuaCap* c) {
+    if (!g_case_on) return;
+    if (g_case_caps_n == g_case_caps_cap) {
+        g_case_caps_cap = g_case_caps_cap ? g_case_caps_cap * 2 : 16;
+        HuaCap** nc = (HuaCap**)realloc(g_case_caps, g_case_caps_cap * sizeof(HuaCap*));
+        if (!nc) { fprintf(stderr, "fault[R809]: out of memory\n"); exit(1); }
+        g_case_caps = nc;
+    }
+    g_case_caps[g_case_caps_n++] = c;
+}
+static void case_cap_gone(const HuaCap* c) {
+    for (size_t k = g_case_caps_n; k-- > 0; ) if (g_case_caps[k] == c) { g_case_caps[k] = g_case_caps[--g_case_caps_n]; return; }
+}
+
+static void case_begin(void) {
+    g_case_caps_n = 0;
+    if (g_case_n) memset(g_case, 0, g_case_cap * sizeof(void*));
+    g_case_n = 0;
+    g_case_on = true;
+}
+
 static void* xmalloc(size_t n) {
 #ifdef HUA_OBSERVE
     obs_allocations++;
@@ -95,6 +169,7 @@ static void* xmalloc(size_t n) {
         exit(1);
     }
     g_live_allocs++;
+    if (g_case_on) case_add(p);
     return p;
 }
 
@@ -109,18 +184,22 @@ static void* xrealloc(void* p, size_t n) {
         }
         g_fuzz_alloc_bytes += n;
     }
+    bool noted = p ? false : g_case_on;
+    if (p && g_case_n) { size_t was = g_case_n; case_del(p); noted = g_case_n < was; }
     void* np = realloc(p, n ? n : 1);
     if (!np) {
         fprintf(stderr, "fault[R809]: out of memory\n");
         exit(1);
     }
     if (!p) g_live_allocs++;
+    if (noted) case_add(np);
     return np;
 }
 
 static void xfree(void* p) {
     if (!p) return;
     g_live_allocs--;
+    if (g_case_n) case_del(p);
     free(p);
 }
 
@@ -134,6 +213,7 @@ static char* xstrdup(const char* s) {
 
 #define HUA_STR_HDR(t) ((HuaStr*)((char*)(t) - offsetof(HuaStr, data)))
 
+static void case_forget_texts(void);   /* the cursor cache below may name a freed text */
 size_t hua_temp_mark(void) {
     return g_temp_len;
 }
@@ -160,6 +240,25 @@ void hua_temp_sweep(size_t mark) {
         HuaVal t = g_temps[--g_temp_len];
         hua_drop(t);
     }
+}
+
+/* The case that began at case_begin faulted: drop its temporaries, then free what the rules it left still held. */
+static void case_free(size_t mark) {
+    hua_temp_sweep(mark);
+    g_case_on = false;
+    for (size_t k = 0; k < g_case_caps_n; k++) {
+        HuaCap* c = g_case_caps[k];
+        if (c->close_fn && c->ptr) c->close_fn(c->ptr);
+    }
+    g_case_caps_n = 0;
+    for (size_t i = 0; i < g_case_cap; i++) {
+        if (!g_case[i]) continue;
+        free(g_case[i]);
+        g_case[i] = NULL;
+        g_live_allocs--;
+    }
+    g_case_n = 0;
+    case_forget_texts();
 }
 
 void hua_rt_check_leaks(void) {
@@ -260,6 +359,7 @@ static void hua_stack_init(void) {
 
 jmp_buf* hua_fuzz_jmp = NULL;
 static char hua_fuzz_err[256] = {0};
+static bool g_fuzz_faulted = false;
 static int g_fuzz_cases = 0;
 static int g_fuzz_fail = 0;
 static int g_fuzz_warn = 0;
@@ -328,6 +428,7 @@ static char hua_test_loc[640] = {0};
 
 void hua_fault(const char* code, const char* msg) {
     if (hua_fuzz_jmp) {
+        g_fuzz_faulted = true;
         snprintf(hua_fuzz_err, sizeof(hua_fuzz_err), "fault[%s]: %s", code, msg);
         longjmp(*hua_fuzz_jmp, 1);
     }
@@ -355,6 +456,18 @@ void hua_fuzz_begin(void) {
     g_fuzz_t0 = clock();
     hua_fuzz_err[0] = '\0';
     rt_handles_mark();
+}
+
+/* One fuzz case, inputs included (the runs of the new and the old rule of a `patch` share the inputs). */
+static size_t g_fuzz_temp0 = 0;
+void hua_fuzz_case(void) {
+    g_fuzz_temp0 = hua_temp_mark();
+    g_fuzz_faulted = false;
+    case_begin();
+}
+void hua_fuzz_case_end(void) {
+    if (g_fuzz_faulted) case_free(g_fuzz_temp0);
+    else { g_case_on = false; hua_temp_sweep(g_fuzz_temp0); }
 }
 
 void hua_fuzz_step(void) {
@@ -1224,6 +1337,7 @@ static TextCursor *text_cursor(const char *s) {
         if (text_cursors[i].key == s) return &text_cursors[i];
     return NULL;
 }
+static void case_forget_texts(void) { memset(text_cursors, 0, sizeof text_cursors); }
 static void forget_text(const char *s) {
     TextCursor *cursor=text_cursor(s);
     if (cursor) cursor->key=NULL;
@@ -1332,6 +1446,7 @@ static void drop_one(HuaVal v) {
             HuaCap* c = v.as.cap;
             if (c && c->rc > 0 && --c->rc == 0) {
                 if (c->kind == CAP_NET && c->is_fake) ns_release_world(c->world);   /* a fake network's sockets go with it */
+                if (c->kind == CAP_PLUGIN) case_cap_gone(c);
                 if (c->kind == CAP_PLUGIN && c->close_fn && c->ptr) c->close_fn(c->ptr);   /* a native handle: its plugin frees it, once */
                 xfree(c->root_dir);
                 drop_cap_box(c->fake_files);
@@ -1387,7 +1502,7 @@ static void mark_immortal_inner(HuaVal* v) {
         case HUA_TEXT:
             if (v->as.t) {
                 HuaStr* hs = HUA_STR_HDR(v->as.t);
-                if (hs->rc > 0) { hs->rc = -1; g_immortal_allocs += 1; }
+                if (hs->rc > 0) { hs->rc = -1; g_immortal_allocs += 1; if (g_case_n) case_del(hs); }   /* a long literal, built the first time it is read */
             }
             v->flags |= HUA_IMMORTAL;
             return;
@@ -3148,6 +3263,7 @@ void hua_test_assert_eq(HuaVal got, HuaVal want, const char* label) {
 
 static int64_t g_test_depth0 = 0;
 static size_t g_test_pend0 = 0;
+static size_t g_test_temp0 = 0;
 static size_t test_pend_len(void);
 static void test_pend_reset(size_t n);
 
@@ -3263,10 +3379,13 @@ void hua_test_begin(jmp_buf* jb) {
     hua_test_err[0] = '\0';
     hua_test_loc[0] = '\0';
     rt_handles_mark();
+    g_test_temp0 = hua_temp_mark();
+    case_begin();
     hua_test_jmp = jb;
 }
 void hua_test_end(void) {
     hua_test_jmp = NULL;
+    g_case_on = false;
     if (g_tw_limit_ms > 0) { tw_lock(); g_tw_active = 0; tw_unlock(); }
 }
 /* the example `label` faulted: one FAIL line with the fault, then where it happened */
@@ -3276,6 +3395,7 @@ void hua_test_faulted(const char* label) {
     hua_depth = g_test_depth0;
     rt_handles_close_new();
     test_pend_reset(g_test_pend0);
+    case_free(g_test_temp0);
     g_test_fail++;
     const char* ex = test_example(label);
     if (ex) printf("FAIL %.*s: %s: %s\n", test_head_len(label), label, ex, hua_test_err[0] ? hua_test_err : "fault");
@@ -16464,6 +16584,7 @@ HuaVal hua_hp_finish(HpCall* c, int32_t rc, int fails, int rkind, int opt, HuaVa
             val = make_cap(CAP_PLUGIN);
             val.as.cap->ptr = hptr;
             val.as.cap->close_fn = close_fn;
+            case_cap(val.as.cap);
             val.as.cap->type_name = type_name;
             break;
     }

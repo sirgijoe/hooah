@@ -34,7 +34,7 @@ end
 rule second_read_empty() Text
     client = http.fake({"http://joe/ping": "hello"})
     id = client.stream("GET", "http://joe/ping", "", {"X-NR-Token": "t"})
-    first = client.read(id)
+    _ = client.read(id)
     again = client.read(id)
     client.close(id)
     again

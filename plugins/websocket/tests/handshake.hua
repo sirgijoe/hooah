@@ -20,13 +20,6 @@ end
 KEY = "dGhlIHNhbXBsZSBub25jZQ=="
 OKREQ = "GET /chat HTTP/1.1\r\nHost: example.test\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
 
-// a fake network with a listener on any host, port 80
-rule _net() net.Net
-    n = net.fake()
-    _ = n.listen("0.0.0.0:80")
-    n
-end
-
 // reads what is queued for an id as text ("" when nothing)
 rule _rd(n net.Net, id Int) Text
     when n.read(id, 65536, 0)
@@ -52,7 +45,9 @@ end
 rule _start(url Text, cfg websocket.Config) Started fails Text
     n = net.fake()
     l = n.listen("0.0.0.0:80").or(0)
+    defer n.close(l)
     l2 = n.listen("0.0.0.0:8080").or(0)
+    defer n.close(l2)
     c = websocket.start_client(n, rand.fake(3), url, cfg).or_err("start_client")?
     id = n.accept(l, 0).or(0)
     if id == 0
@@ -191,7 +186,9 @@ end
 
 // URLs the client refuses (nothing is connected) and the connect failures
 rule start_err(url Text) Text
-    n = _net()
+    n = net.fake()
+    l = n.listen("0.0.0.0:80").or(0)
+    defer n.close(l)
     when websocket.start_client(n, rand.fake(1), url, websocket.default_config())
         Fail(e) => _en(e)
         Pass(c) => "ok"
@@ -232,10 +229,12 @@ end
 rule v6() Text
     n = net.fake()
     l = n.listen("[::1]:9000").or(0)
+    defer n.close(l)
     when websocket.start_client(n, rand.fake(1), "ws://[::1]:9000/x", websocket.default_config())
         Fail(e) => _en(e)
         Pass(c) =>
             id = n.accept(l, 0).or(0)
+            defer n.close(id)
             _rd(n, id)
     end
 end
@@ -254,10 +253,15 @@ end
 rule serve(req Text, cfg websocket.Config) Srv fails Text
     n = net.fake()
     l = n.listen("0.0.0.0:80").or(0)
+    defer n.close(l)
     cl = n.connect("example.test:80", 0).or(0)
     _ = n.write(cl, Bytes(req))
-    s = websocket.start_server(n, l, cfg, 0).or_err("accept")?
-    Pass(Srv(n, cl, s))
+    when websocket.start_server(n, l, cfg, 0)
+        Pass(s) => Pass(Srv(n, cl, s))
+        Fail(_) =>
+            n.close(cl)
+            Fail("accept")
+    end
 end
 
 // "state/protocol/path" after the handshake, or the error name followed by the first line the client was answered with
@@ -327,7 +331,9 @@ end
 rule slow_client() Text
     n = net.fake()
     l = n.listen("0.0.0.0:80").or(0)
+    defer n.close(l)
     cl = n.connect("example.test:80", 0).or(0)
+    defer n.close(cl)
     s = websocket.start_server(n, l, websocket.default_config(), 0).or(websocket.server_over(websocket.plain_link(0), websocket.default_config()))
     s0 = websocket.advance(n, s, 0).or(s)
     _ = n.write(cl, Bytes(OKREQ[0..30]))
@@ -342,7 +348,9 @@ end
 rule silent_client(ms Int) Text
     n = net.fake()
     l = n.listen("0.0.0.0:80").or(0)
-    _ = n.connect("example.test:80", 0).or(0)
+    defer n.close(l)
+    cl = n.connect("example.test:80", 0).or(0)
+    defer n.close(cl)
     s = websocket.start_server(n, l, websocket.default_config(), 0).or(websocket.server_over(websocket.plain_link(0), websocket.default_config()))
     when websocket.advance(n, s, ms)
         Fail(e) => _en(e)
@@ -356,6 +364,7 @@ end
 rule client_hangs_up() Text
     n = net.fake()
     l = n.listen("0.0.0.0:80").or(0)
+    defer n.close(l)
     cl = n.connect("example.test:80", 0).or(0)
     _ = n.write(cl, Bytes("GET /chat HTT"))
     n.close(cl)
@@ -384,6 +393,7 @@ end
 rule no_listener_client() Text
     n = net.fake()
     l = n.listen("0.0.0.0:80").or(0)
+    defer n.close(l)
     when websocket.start_server(n, l, websocket.default_config(), 0)
         Fail(e) => _en(e)
         Pass(c) => "ok"
@@ -416,7 +426,8 @@ end
 // two clients drawing from one random source send different keys
 rule two_keys() Bool
     n = net.fake()
-    _ = n.listen("0.0.0.0:80").or(0)
+    l = n.listen("0.0.0.0:80").or(0)
+    defer n.close(l)
     r = rand.fake(5)
     a = websocket.start_client(n, r, "ws://example.test/", websocket.default_config()).or(websocket.server_over(websocket.plain_link(0), websocket.default_config()))
     b = websocket.start_client(n, r, "ws://example.test/", websocket.default_config()).or(websocket.server_over(websocket.plain_link(0), websocket.default_config()))

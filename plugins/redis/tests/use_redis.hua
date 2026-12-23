@@ -5,8 +5,10 @@ use fixtures
 rule session() Text
     n = net.fake()
     l = n.listen("rd:6379").or(0)
+    defer n.close(l)
     c = n.connect("rd:6379", 0).or(0)
     s = n.accept(l, 0).or(0)
+    defer n.close(s)
     _ = n.write(s, Bytes(fixtures.SIMPLE_OK))
     o = redis.with_tls(redis.with_password(redis.options(), "pw"), redis.RdTlsOff)
     when redis.attach(n, c, "rd", o)

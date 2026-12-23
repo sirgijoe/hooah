@@ -81,7 +81,9 @@ rule in_arm(files fs.Files, n Int) Text
         1 =>
             defer say(files, "arm1")
             say(files, "in")
-        2 => defer say(files, "arm2")
+        2 =>
+            defer say(files, "arm2")
+            say(files, "in2")
         _ => say(files, "none")
     end
     trace(files)
@@ -91,6 +93,7 @@ rule last_first(files fs.Files)
     defer say(files, "a")
     defer say(files, "b")
     defer say(files, "c")
+    say(files, "end")
 end
 
 // a deferred call that fails is ignored; the ones before it still run
@@ -144,10 +147,10 @@ end
 >> run("end") == "|a inner b"
 >> run("loops") == "|w0 t0 t1 t2 u0 u1 after"
 >> run("nested") == "1|turn0 if turn1 rule"
->> run("last first") == "|c b a"
+>> run("last first") == "|end c b a"
 >> run("copies") == "|3y 2x!"
 >> run("arm 1") == "in arm1"
->> run("arm 2") == "arm2"
+>> run("arm 2") == "in2 arm2"
 >> run("failing") == "work still"
 rule done() Bool
     true

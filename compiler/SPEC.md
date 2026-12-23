@@ -47,7 +47,7 @@ Blocks do **not** rely on indentation to close; every compound header closes wit
 ## 5. Control Flow & Tests
 - **Conditionals:** `if cond` / `else if cond` / `else` ... `end`.
 - **Loops:** `while cond ... end`, `each x from xs ... end`, `each i from 0..n ... end`, `break`, `continue`.
-- **Cleanup:** `defer <call>` runs the call (a rule, or a method of a capability) when its enclosing block ends, on every way out except a fault and `sys.exit`; last `defer` first; receiver and arguments are evaluated on the `defer` line; its result and failure are dropped. `defer` is a word only at the start of a statement with a name after it.
+- **Cleanup:** `defer <call>` runs the call (a rule, or a method of a capability) when its enclosing block ends, on every way out except a fault and `sys.exit`; last `defer` first; receiver and arguments are evaluated on the `defer` line; its result and failure are dropped. A `defer` that is the last statement of its block is an error (it would run at once). `defer` is a word only at the start of a statement with a name after it.
 - **Pattern matching (`when`):**
   ```text
   when res

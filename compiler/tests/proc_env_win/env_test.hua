@@ -1,4 +1,3 @@
-use proc
 
 rule main(sys)
     bad = 0
