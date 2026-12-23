@@ -38,12 +38,15 @@ if command -v python3 >/dev/null 2>&1; then
     out=$("$T/driver" get "ftp://127.0.0.1/x"); [ "$out" = "error BadUrl ftp://127.0.0.1/x" ] && ok "other scheme is BadUrl" || no "ftp" "$out"
     out=$("$T/driver" get ""); [ "$out" = "error BadUrl " ] && ok "empty url is BadUrl" || no "empty url" "$out"
     if command -v openssl >/dev/null 2>&1; then
-      openssl req -x509 -newkey rsa:2048 -nodes -keyout "$T/key.pem" -out "$T/cert.pem" -days 1 -subj "/CN=127.0.0.1" >/dev/null 2>&1 && cat "$T/key.pem" >> "$T/cert.pem"
-      python3 "$D/server.py" "$T/cert.pem" > "$T/port2" 2>/dev/null & SRV2=$!
-      i=0; while [ ! -s "$T/port2" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+      openssl req -x509 -newkey rsa:2048 -nodes -keyout "$T/key.pem" -out "$T/cert.pem" -days 1 -subj "/CN=127.0.0.1" >"$T/ssl.log" 2>&1 && cat "$T/key.pem" >> "$T/cert.pem"
+      python3 "$D/server.py" "$T/cert.pem" > "$T/port2" 2>"$T/srv2.log" & SRV2=$!
+      # up to 30 s: a CI machine can be slow to start the second server
+      i=0; while [ ! -s "$T/port2" ] && [ $i -lt 300 ] && kill -0 $SRV2 2>/dev/null; do sleep 0.1; i=$((i+1)); done
       P2=$(head -n 1 "$T/port2")
-      out=$("$T/driver" get "https://127.0.0.1:$P2/text")
-      case "$out" in "error Tls https://127.0.0.1:$P2/text "*) ok "self-signed certificate is Tls";; *) no "self-signed" "$out";; esac
+      if [ -z "$P2" ]; then no "https server" "did not start; openssl: $(tail -n 3 "$T/ssl.log"); server: $(tail -n 5 "$T/srv2.log")"; else
+        out=$("$T/driver" get "https://127.0.0.1:$P2/text")
+        case "$out" in "error Tls https://127.0.0.1:$P2/text "*) ok "self-signed certificate is Tls";; *) no "self-signed" "$out";; esac
+      fi
     else echo "skip self-signed certificate (no openssl)"; fi
   fi
 else echo "skip part 2 (needs python3)"; fi
