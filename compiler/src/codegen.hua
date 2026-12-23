@@ -4624,11 +4624,17 @@ rule _old_value_dead(ctx EmitCtx, val Int, target Text) Bool
 end
 
 // `p = sp.p`: when `sp` is not read as a whole later and `sp.p` is not read later, the field moves out of `sp` instead of being copied.
+// `out = b`: when `b` is not read later, its value moves to `out`, so a later change to `out` works in place (`b` holds Nothing until
+// it is assigned again or its block ends).
 rule _plan_take_field(ctx EmitCtx, val Int, target Text) EmitCtx
     if val < 0 or val >= ctx.prog.exprs.len
         return ctx
     end
     when ctx.prog.exprs[val].kind
+        ast.EIdent(nm) =>
+            if nm in ctx.locals and nm != "_" and nm != target and target != "_" and not _is_raw_local(ctx, nm) and _dead_in(ctx.st_out, nm) and not ctx.hoisted.contains(val)
+                ctx.hoisted[val] = f"hua_take_var(&v_{nm})"
+            end
         ast.EField(vb, vf) =>
             if vb < 0
                 return ctx

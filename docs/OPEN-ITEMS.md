@@ -3,7 +3,7 @@
 Single consolidated list of remaining open items from `docs/KNOWN-BUGS.md`, `docs/UI-STATUS.md`, and `UNTESTED-WIN` / `UNTESTED-MAC` markers in the codebase, each with a proposed outcome.
 
 ## 1. Optimization & Language-Design Open Items
-- **General liveness-based `move` in `codegen.hua`**: `x = rule(.., x, ..)` moves `x` (`hua_move`/`hua_adopt`), and `parser.hua` flushes per top-level rule (`3,491 -> 1,015 ms` on `main.hua`). `r = f(x); x = r.x` now releases the old `r` before the call; a call that also reads `r`, or a second name for the record, still copies.
+- **General liveness-based `move` in `codegen.hua`**: `x = rule(.., x, ..)` moves `x` (`hua_move`/`hua_adopt`), and `parser.hua` flushes per top-level rule (`3,491 -> 1,015 ms` on `main.hua`). `r = f(x); x = r.x` now releases the old `r` before the call, and `out = b` moves `b` when it is not read again; a call that also reads `r`, or a second name for the record that is still read (even one field of it: `out = b`, then `b.n`), still copies.
   - **Proposed outcome:** Accept as a design limit for 3.0 (documented in `README.md` limits); revisit general liveness-based moves only if real workloads bottleneck on it.
 - **Call-order hoisting** (`docs/KNOWN-BUGS.md`, Limits): ~6% overhead in ordinary loops (not re-measured since 2026-12-12), and a list is copied when passed and popped in one expression.
   - **Proposed outcome:** Accept as a design limit for 3.0 (documented in `README.md` limits and `KNOWN-BUGS.md`).

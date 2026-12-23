@@ -262,8 +262,10 @@ static void case_free(size_t mark) {
     case_forget_texts();
 }
 
+static void copy_stats(void);
 void hua_rt_check_leaks(void) {
     hua_rt_jobs_shutdown();
+    copy_stats();
     hua_temp_sweep(0);
     if (g_temps) {
         free(g_temps);
@@ -1134,6 +1136,15 @@ HuaVal hua_take_slot(HuaVal* slot) {
     return v;
 }
 
+/* `out = b` where b is dead afterwards: b keeps Nothing and the temporary list owns the reference until the statement ends. */
+HuaVal hua_take_var(HuaVal* v) {
+    HuaVal t = *v;
+    if ((t.flags & HUA_IMMORTAL) || t.tag == HUA_NOTHING || t.tag == HUA_INT || t.tag == HUA_FLOAT || t.tag == HUA_BOOL) return t;
+    if (t.tag == HUA_OPT && !t.as.opt.has) return t;   /* hua_track does not keep an Absent */
+    *v = hua_nothing();
+    return hua_track(t);
+}
+
 HuaVal hua_index_get(HuaVal base, HuaVal idx) {
     if (base.tag == HUA_MAP) return hua_map_at(base, idx);
     if (base.tag == HUA_TEXT) { NEED_INT(idx); return hua_text_at(base, idx.as.i); }
@@ -1644,9 +1655,15 @@ HuaVal hua_clone(HuaVal v) {
     return hua_track(hua_own(v));
 }
 
+/* Copies made because a value being changed was shared. HUA_COPY_STATS=1 prints them at the end of the program (tests of what is
+   changed in place count copies instead of timing them). */
+static int64_t g_cow_lists = 0, g_cow_items = 0, g_cow_maps = 0, g_cow_entries = 0, g_cow_records = 0;
+
 static void cow_list(HuaVal* l) {
     if (!l || l->tag != HUA_LIST || !l->as.l || l->as.l->rc == 1) return;
     HuaList* old = l->as.l;
+    g_cow_lists++;
+    g_cow_items += old->len;
     HuaList* nl = (HuaList*)xmalloc(sizeof(HuaList));
     nl->rc = 1;
     nl->len = old->len;
@@ -1663,6 +1680,8 @@ static void cow_list(HuaVal* l) {
 static void cow_map(HuaVal* m) {
     if (!m || m->tag != HUA_MAP || !m->as.m || m->as.m->rc == 1) return;
     HuaMap* old = m->as.m;
+    g_cow_maps++;
+    g_cow_entries += old->len;
     MAP_FLAT(old);
     HuaMap* nm = (HuaMap*)xmalloc(sizeof(HuaMap));
     nm->rc = 1;
@@ -1690,9 +1709,17 @@ static void cow_map(HuaVal* m) {
     m->as.m = nm;
 }
 
+static void copy_stats(void) {
+    const char* v = getenv("HUA_COPY_STATS");
+    if (!v || strcmp(v, "1") != 0) return;
+    fprintf(stderr, "copies: lists=%lld items=%lld maps=%lld entries=%lld records=%lld\n", (long long)g_cow_lists, (long long)g_cow_items,
+            (long long)g_cow_maps, (long long)g_cow_entries, (long long)g_cow_records);
+}
+
 static void cow_data(HuaVal* rec) {
     if (!rec || rec->tag != HUA_DATA || !rec->as.d || rec->as.d->rc == 1) return;
     HuaData* old = rec->as.d;
+    g_cow_records++;
     HuaData* nd = (HuaData*)xmalloc(sizeof(HuaData));
     nd->rc = 1;
     nd->name = xstrdup(old->name);

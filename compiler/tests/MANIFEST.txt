@@ -1859,6 +1859,8 @@ reject	compiler/tests/cold2_partly/negative_text.hua	write `s[s.len - 2]`
 pass	compiler/tests/cold2_partly/negative_map_ok.hua
 pass	compiler/tests/move_target/drop_early.hua
 pass	compiler/tests/move_target/values.hua
+pass	compiler/tests/move_target/assign.hua
+probe	compiler/tests/inplace/copies.hua
 reject compiler/tests/unknown_types/ai_error.hua	has no field
 reject compiler/tests/unknown_types/arm_record.hua	cannot join
 reject compiler/tests/unknown_types/arm_variant.hua	cannot join

@@ -964,7 +964,9 @@ end
 rule _gen_move(r rand.Source, idx Int) RuleOut
     name = f"mv{idx}"
     f = f"mvf{idx}"
-    body_f = _pick(r, ["    x.add(v)\n    Mv(x: x, n: x.len)", "    if v % 2 == 0\n        x.add(v)\n    end\n    Mv(x: x, n: v)", "    n = x.len\n    x.add(v)\n    Mv(x: x, n: n + x.len)", "    Mv(x: x, n: v)"])
+    body_f = _pick(r, ["    x.add(v)\n    Mv(x: x, n: x.len)", "    if v % 2 == 0\n        x.add(v)\n    end\n    Mv(x: x, n: v)", "    n = x.len\n    x.add(v)\n    Mv(x: x, n: n + x.len)", "    Mv(x: x, n: v)",
+        "    y = x\n    y.add(v)\n    Mv(x: y, n: y.len)", "    y = x\n    y.add(v)\n    Mv(x: y, n: x.len)", "    m = Mv(x: x, n: v)\n    out = m\n    out.x.add(v)\n    out",
+        "    m = Mv(x: x, n: v)\n    out = m\n    out.x.add(v)\n    out.n = m.x.len + out.x.len\n    out", "    m = Mv(x: x, n: v)\n    each j from 0..2\n        out = m\n        out.x.add(j)\n        if v % 2 == j\n            m = out\n        end\n    end\n    m"])
     lines = ["    x = xs[0..xs.len]", "    r = Mv(x: [Int](), n: 0)", "    acc = 0"]
     ns = _rand_range(r, 0, 2)
     each j from 0..ns

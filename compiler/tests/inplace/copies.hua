@@ -1,0 +1,102 @@
+// Each mode changes a value n times through a rule that starts with `out = b`. Run with HUA_COPY_STATS=1, the program prints how many
+// shared values had to be copied (compiler/tests/inplace/run.sh and run.ps1): none may grow with n.
+data Box
+    items [Int]
+    names {Text: Int}
+    seen {Int}
+    n Int
+end
+
+data Outer
+    tag Text
+    inner Box
+end
+
+choice State
+    Idle
+    Busy(left Int)
+end
+
+data Machine
+    state State
+    log [Text]
+end
+
+rule new_box() Box
+    Box([Int](), {Text: Int}(), {Int}(), 0)
+end
+
+rule push(b Box, x Int) Box
+    out = b
+    out.items.add(x)
+    out
+end
+
+rule push_ok(b Box, x Int) Box fails Text
+    out = b
+    if x < 0
+        return Fail("negative")
+    end
+    out.items.add(x)
+    Pass(out)
+end
+
+rule note(b Box, x Int) Box
+    out = b
+    out.names[Text(x)] = x
+    out.seen.add(x)
+    out
+end
+
+rule push_inner(o Outer, x Int) Outer
+    out = o
+    out.inner.items.add(x)
+    out
+end
+
+rule put(xs [Int], x Int) [Int]
+    out = xs
+    out.add(x)
+    out
+end
+
+rule step(m Machine, x Int) Machine
+    out = m
+    out.state = Busy(x)
+    out.log.add("step")
+    out
+end
+
+rule work(mode Text, n Int) Int
+    b = new_box()
+    o = Outer("t", new_box())
+    xs = [Int]()
+    m = Machine(Idle, [Text]())
+    each i from 0..n
+        if mode == "rule"
+            b = push(b, i)
+        else if mode == "fails"
+            b = push_ok(b, i).or(new_box())
+        else if mode == "map"
+            b = note(b, i)
+        else if mode == "nested"
+            o = push_inner(o, i)
+        else if mode == "list"
+            xs = put(xs, i)
+        else if mode == "choice"
+            m = step(m, i)
+        else if mode == "second"
+            s = push(b, i)
+            b = s
+        else if mode == "shared"
+            old = b
+            b = push(b, i)
+            b.n += old.items.len
+        end
+    end
+    b.items.len + b.names.len + b.seen.len + o.inner.items.len + xs.len + m.log.len
+end
+
+rule main(sys)
+    sys.print(Text(work(sys.args[0], 500)))
+end

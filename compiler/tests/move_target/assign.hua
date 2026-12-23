@@ -1,0 +1,268 @@
+// `out = b` moves the value when `b` is not read later. Every rule here keeps a second holder of the old value, or reads `b` on some
+// path, so a move that was wrong shows as a changed or missing value.
+data Box
+    items [Int]
+    names {Text: Int}
+    seen {Int}
+    raw Bytes
+    title Text
+    n Int
+end
+
+data Outer
+    inner Box
+    boxes [Box]
+end
+
+choice Shape
+    Dot
+    Many(xs [Int], label Text)
+end
+
+data Holder
+    shape Shape
+    maybe [Int]?
+end
+
+rule mk() Box
+    Box([1, 2], {"a": 1}, {1}, Bytes("ab"), "t", 0)
+end
+
+rule show(b Box) Text
+    f"{b.items} {b.names} {b.seen} {b.raw.len} {b.title} {b.n}"
+end
+
+rule change(b Box) Box
+    out = b
+    out.items.add(9)
+    out.items[0] = 7
+    out.names["z"] = 26
+    out.seen.add(5)
+    out.raw = Bytes("xyz")
+    out.title += "!"
+    out.n += 1
+    out
+end
+
+// the caller still holds the record
+>> caller_keeps() == "[1, 2] {\"a\": 1} {1} 2 t 0 / [7, 2, 9] {\"a\": 1, \"z\": 26} {1, 5} 3 t! 1"
+rule caller_keeps() Text
+    a = mk()
+    b = change(a)
+    show(a) + " / " + show(b)
+end
+
+// a second name, a list, a map and a record hold it while the variable goes through the rule
+>> others_hold() == "[1, 2] [1, 2] [1, 2] [1, 2] [7, 2, 9]"
+rule others_hold() Text
+    a = mk()
+    second = a
+    in_list = [a]
+    in_map = {"k": a}
+    o = Outer(a, [a])
+    a = change(a)
+    f"{second.items} {in_list[0].items} {in_map["k"].items} {o.inner.items} {a.items}"
+end
+
+// only the inner list is shared
+>> inner_shared() == "[1, 2] [7, 2, 9]"
+rule inner_shared() Text
+    a = mk()
+    xs = a.items
+    b = change(a)
+    f"{xs} {b.items}"
+end
+
+// the source is read later, whole or by field, in a branch, in a loop and after it
+rule read_later(k Int) Text
+    b = mk()
+    out = b
+    out.items.add(k)
+    if k > 1
+        return f"{b.items} {out.items}"
+    end
+    out.n = b.n + b.items.len
+    f"{out.items} {out.n}"
+end
+
+>> read_later(1) == "[1, 2, 1] 2"
+>> read_later(2) == "[1, 2] [1, 2, 2]"
+
+// the loop goes round again: `b` is read by the next pass
+>> round_again(3) == "[1, 2] 3 9"
+rule round_again(k Int) Text
+    b = mk()
+    total = 0
+    adds = 0
+    each i from 0..k
+        out = b
+        out.items.add(i)
+        total += out.items.len
+        adds += 1
+    end
+    f"{b.items} {adds} {total}"
+end
+
+>> while_again(3) == "[1, 2] 9"
+rule while_again(k Int) Text
+    b = mk()
+    total = 0
+    i = 0
+    while i < k
+        i += 1
+        out = b
+        if i == 2
+            out.items.add(i)
+            total += out.items.len
+            continue
+        end
+        out.items.add(i)
+        total += out.items.len
+    end
+    f"{b.items} {total}"
+end
+
+// the variable is assigned again before the next pass, sometimes
+>> swap(5) == "[1, 2, 0, 1, 3] [1, 2, 0, 2, 4]"
+rule swap(k Int) Text
+    a = mk()
+    b = mk()
+    b.items.add(0)
+    a.items.add(0)
+    each i from 1..k
+        t = a
+        a = b
+        b = t
+        b.items.add(i)
+    end
+    f"{a.items} {b.items}"
+end
+
+// moved in one branch, read in the other
+rule branch(k Int) Text
+    b = mk()
+    out = mk()
+    if k == 1
+        out = b
+        out.items.add(k)
+    else
+        out.items = b.items
+        out.items.add(b.items.len)
+    end
+    f"{out.items}"
+end
+
+>> branch(1) == "[1, 2, 1]"
+>> branch(2) == "[1, 2, 2]"
+
+// a deferred call holds the value it was given
+rule tally(b Box, o io.Out)
+    o.print(f"{b.items}")
+end
+
+rule deferred(o io.Out) Int
+    b = mk()
+    defer tally(b, o)
+    out = b
+    out.items.add(3)
+    out.items.len
+end
+
+// an inline rule holds a copy of what it captured
+>> captured() == "[3, 4] [1, 2, 3]"
+rule captured() Text
+    b = mk()
+    add = action(b)
+    out = b
+    out.items.add(3)
+    f"{add} {out.items}"
+end
+
+rule action(b Box) [Int]
+    b.items.map(x => x + b.items.len)
+end
+
+// names bound by `when` and by `each` are second holders of a part
+rule grow(s Shape) Shape
+    out = s
+    when out
+        Dot => return Many([1], "one")
+        Many(xs, label) =>
+            ys = xs
+            ys.add(xs.len)
+            return Many(ys, label + "+")
+    end
+end
+
+>> shapes() == "Many([1, 1], \"one+\") Many([1], \"one\")"
+rule shapes() Text
+    a = grow(Dot)
+    b = a
+    b = grow(b)
+    f"{b} {a}"
+end
+
+>> each_part() == "[[1], [2]] [[1, 0], [2, 0]]"
+rule each_part() Text
+    xss = [[1], [2]]
+    res = [[Int]]()
+    each xs from xss
+        ys = xs
+        ys.add(0)
+        res.add(ys)
+    end
+    f"{xss} {res}"
+end
+
+// options, text and an iterated list
+>> option_part() == "Hold([1]) Hold([1, 2]) Absent"
+rule option_part() Text
+    h = Holder(Dot, Hold([1]))
+    k = h
+    when k.maybe
+        Hold(xs) =>
+            ys = xs
+            ys.add(2)
+            k.maybe = Hold(ys)
+        Absent => _ = 0
+    end
+    none = Holder(Dot, Absent)
+    m = none
+    f"{h.maybe} {k.maybe} {m.maybe}"
+end
+
+>> texts() == "ab abc"
+rule texts() Text
+    a = "ab"
+    keep = [a]
+    b = a
+    b += "c"
+    f"{keep[0]} {b}"
+end
+
+>> looped() == "[1, 2, 1, 2] 2"
+rule looped() Text
+    xs = [1, 2]
+    n = 0
+    each x from xs
+        ys = xs
+        ys.add(x)
+        xs = ys
+        n += 1
+    end
+    f"{xs} {n}"
+end
+
+// a value of a wider type takes the moved one
+>> widened() == "Hold([1, 2])"
+rule widened() Text
+    xs = [1, 2]
+    m = Hold([0])
+    m = Hold(xs)
+    k = m
+    f"{k}"
+end
+
+rule main(sys)
+    sys.print(Text(deferred(sys.out)))
+end
