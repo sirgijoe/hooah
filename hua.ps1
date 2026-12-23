@@ -385,7 +385,8 @@ try {
     if ($CcKind -eq "gnu") {
         $GnuFlags = @("-std=gnu11", $OptGnu, "-ffp-contract=off", "-w", "-I", $RtDir)
         $GnuLibs = @("-lshell32", "-luser32", "-lgdi32", "-lwinhttp", "-lws2_32", "-ladvapi32", "-lcomdlg32", "-lole32", "-Wl,--stack,268435456")
-        if ($IsGuiBuild) { $GnuLibs += "-mwindows" }
+        # zig accepts -mwindows and ignores it, so it gets the linker option; gcc keeps -mwindows
+        if ($IsGuiBuild) { $GnuLibs += $(if ($CcId -like "zig-*") { "-Wl,--subsystem,windows" } else { "-mwindows" }) }
         if ($NeedRt) {
             & $CcPath @CcPre @GnuFlags -c (Join-Path $RtDir "hua_rt.c") -o (Join-Path $RtTmp "hua_rt.o")
             if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; break }
