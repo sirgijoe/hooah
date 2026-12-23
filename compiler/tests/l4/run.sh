@@ -32,5 +32,33 @@ if grep -q '^SKIP' "$T/o"; then echo "skip httpd idle (no sockets)"; else
   has "$T/o" "request completed: 1" "the rest of the request arrives"
 fi
 
+# ---- a grandchild outlives a normal finish; a timeout, kill, close or end of the program while the child runs ends the tree
+mkdir -p "$T/td"
+if build tree; then
+  cd "$T/td" || exit 1
+  # each case: mode, marker wanted (yes/no), the child's shell line with M for the marker. The cases run at once (they mostly sleep).
+  one() { timeout 60 "$T/tree" "$1" /bin/sh -c "$4" >"$T/td/$2.out" 2>&1; echo $? >"$T/td/$2.rc"; }
+  G="'$T/tree' grand"; S="'$T/tree' sleep"
+  one run          quiet    yes "$G quiet.m >/dev/null 2>&1 &" &
+  one run          holds    yes "$G holds.m &" &
+  one wait         wait     yes "$G wait.m >/dev/null 2>&1 &" &
+  one wait_noclose noclose  yes "$G noclose.m >/dev/null 2>&1 &" &
+  one close        closed   yes "$G closed.m >/dev/null 2>&1 &" &
+  one nowait       nowait   yes "$G nowait.m >/dev/null 2>&1 &" &
+  one run_timeout  timeout  no  "$G timeout.m >/dev/null 2>&1 & $S" &
+  one kill         kill     no  "$G kill.m >/dev/null 2>&1 & $S" &
+  one close        closerun no  "$G closerun.m >/dev/null 2>&1 & $S" &
+  one nowait       exitrun  no  "$G exitrun.m >/dev/null 2>&1 & $S" &
+  wait; sleep 5
+  for c in quiet holds wait noclose closed nowait; do n=$((n+1)); [ -f $c.m ] || bad "tree $c: the grandchild should have lived: $(cat $c.out)"; done
+  for c in timeout kill closerun exitrun; do n=$((n+1)); [ ! -f $c.m ] || bad "tree $c: the grandchild should have been ended: $(cat $c.out)"; done
+  for c in quiet holds wait noclose closed nowait timeout kill closerun exitrun; do n=$((n+1)); [ "$(cat $c.rc)" = 0 ] || bad "tree $c: exit $(cat $c.rc): $(cat $c.out)"; done
+  has holds.out "run_args failed: false, quick: true" "run_args returns when its child ends, though a grandchild holds the pipe"
+  has timeout.out "run_args failed: true" "run_args times out"
+  has wait.out "state: done:0" "wait"
+  has kill.out "state: killed" "kill"
+  cd "$ROOT" || exit 1
+fi
+
 [ $fail -eq 0 ] && echo "l4: ok ($n checks)"
 exit $fail

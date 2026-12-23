@@ -49,5 +49,31 @@ foreach ($k in $kinds) {
 }
 $env:HUA_CC = $saved
 
+# a grandchild outlives a normal finish; a timeout, kill, close or end of the program while the child runs ends the tree
+Build "tree"
+$td = "$T\tree"; New-Item -ItemType Directory -Force $td | Out-Null
+Copy-Item "$T\tree.exe" "$td\t.exe"
+function Tree($mode, $name, [bool]$stays) {
+    $line = "start /b .\t.exe grand $name.m"
+    if ($stays) { $line += " & .\t.exe sleep" }
+    return Start-Process -FilePath "$td\t.exe" -ArgumentList "$mode cmd /c `"$line`"" -WorkingDirectory $td -RedirectStandardOutput "$td\$name.out" -PassThru -WindowStyle Hidden
+}
+$live = @{ quiet = "run"; wait = "wait"; noclose = "wait_noclose"; closed = "close"; nowait = "nowait" }
+$die = @{ timeout = "run_timeout"; kill = "kill"; closerun = "close"; exitrun = "nowait" }
+$ps = @()
+foreach ($k in $live.Keys) { $ps += Tree $live[$k] $k $false }
+foreach ($k in $die.Keys) { $ps += Tree $die[$k] $k $true }
+$killed = Tree "run" "killed" $true    # the program itself is ended while its child runs
+Start-Sleep -Milliseconds 1500
+Stop-Process -Id $killed.Id -Force
+foreach ($p in $ps) { $null = $p.WaitForExit(60000) }
+Start-Sleep -Seconds 5
+$script:rc = 0
+foreach ($k in $live.Keys) { $script:out = @(Get-Content "$td\$k.out"); Ok (Test-Path "$td\$k.m") "tree ${k}: the grandchild should have lived" }
+foreach ($k in @($die.Keys) + "killed") { $script:out = @(Get-Content "$td\$k.out"); Ok (-not (Test-Path "$td\$k.m")) "tree ${k}: the grandchild should have been ended" }
+foreach ($w in @(@("quiet", "run_args failed: false, quick: True"), @("timeout", "run_args failed: True"), @("wait", "state: done:0"), @("kill", "state: killed"))) {
+    $script:out = @(Get-Content "$td\$($w[0]).out"); Ok (($out -join "`n") -like "*$($w[1])*") "tree $($w[0]): output"
+}
+
 if ($fail -eq 0) { Write-Host "l4 (Windows): ok ($n checks)" }
 exit $fail

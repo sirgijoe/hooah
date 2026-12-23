@@ -1,0 +1,46 @@
+// Which of the programs a program started outlive it. run.sh and run.ps1 compile this and use it in three roles:
+//   grand <marker>                 the grandchild: waits 3 s and writes the marker; if it was ended there is no marker
+//   sleep                          keeps a child alive
+//   <mode> <shell> <flag> <line>   the parent: runs `<shell> <flag> <line>`, a child that starts the grandchild
+rule main(sys)
+    r = sys.proc
+    clock = sys.clock
+    mode = sys.args[0]
+    if mode == "grand"
+        clock.sleep(3000)
+        _ = sys.files.write(sys.args[1], "x")
+    else if mode == "sleep"
+        clock.sleep(6000)
+    else
+        shell = sys.args[1]
+        rest = [sys.args[2], sys.args[3]]
+        if mode == "run" or mode == "run_timeout"
+            limit = 0
+            if mode == "run_timeout"
+                limit = 1000
+            end
+            t0 = clock.mono_ms()
+            res = r.run_args(shell, rest, limit)
+            sys.print(f"run_args failed: {res.is_fail}, quick: {clock.mono_ms() - t0 < 2500}")
+        else
+            id = r.start(shell, rest, ".")
+            sys.print(f"started: {id != 0}")
+            if mode == "wait" or mode == "wait_noclose"
+                _ = r.wait(id)
+                sys.print(f"state: {r.state(id)}")
+                if mode == "wait"
+                    r.close(id)
+                end
+            else
+                clock.sleep(1200)
+                if mode == "close"
+                    r.close(id)
+                else if mode == "kill"
+                    r.kill(id)
+                    sys.print(f"state: {r.state(id)}")
+                end
+                // "nowait": the program ends here without having asked about the child
+            end
+        end
+    end
+end

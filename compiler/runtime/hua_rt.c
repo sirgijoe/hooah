@@ -10103,6 +10103,7 @@ HuaVal hua_proc_run(HuaVal cap, HuaVal cmd) {
    Output (stdout + stderr) is capped at PROC_OUT_CAP bytes. Windows children run in a Job Object that
    kills the whole tree on timeout or when the program ends. POSIX children get their own process group. */
 #define PROC_OUT_CAP ((size_t)64 * 1024 * 1024)
+#define PROC_AFTER_MAX ((size_t)1024 * 1024)   /* read after the program ended: more than a pipe holds */
 
 #ifdef _WIN32
 static wchar_t* proc_wide(const char* s) {
@@ -10137,6 +10138,20 @@ static void proc_quote_arg(SB* sb, const char* a) {
         }
     }
     sb_append(sb, "\"", 1);
+}
+#endif
+
+/* Which programs end with ours (run_args, start, start_rw; the same rule on every system):
+   - a program still running at its timeout, at kill or close, or when ours ends is ended with everything it started;
+   - once it has ended by itself, what it started is left alone (a server or a background job goes on).
+   Windows keeps each in a job object that ends its members when the last handle closes, which also covers ours being killed;
+   proc_job_let_go drops that before the handle is closed after a normal end. Elsewhere each is its own process group. */
+#ifdef _WIN32
+static void proc_job_let_go(HANDLE job) {
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
+    memset(&jl, 0, sizeof(jl));
+    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &jl, sizeof(jl));
+    CloseHandle(job);
 }
 #endif
 
@@ -10213,6 +10228,8 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
     ULONGLONG t0 = GetTickCount64();
+    bool gone = false;       /* the program ended: take what is in the pipe, not what something it started goes on writing */
+    size_t after = 0;
     for (;;) {
         DWORD avail = 0;
         char buf[4096];
@@ -10223,9 +10240,11 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
                 else { capped = true; }
             }
             if (capped) break;
+            if (!gone) gone = WaitForSingleObject(pi.hProcess, 0) == WAIT_OBJECT_0;
+            if (gone && (after += got) > PROC_AFTER_MAX) break;
             continue;
         }
-        if (WaitForSingleObject(pi.hProcess, 0) == WAIT_OBJECT_0) {
+        if (gone || WaitForSingleObject(pi.hProcess, 0) == WAIT_OBJECT_0) {
             /* process ended: drain what is left, then stop */
             if (PeekNamedPipe(rd, NULL, 0, NULL, &avail, NULL) && avail > 0) continue;
             break;
@@ -10242,7 +10261,7 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
     rc = (int64_t)ec;
     CloseHandle(rd);
     CloseHandle(pi.hProcess);
-    if (job) CloseHandle(job);
+    if (job) { if (timed_out || capped) CloseHandle(job); else proc_job_let_go(job); }
 #else
     int pfd[2];
     if (pipe(pfd) != 0) return hua_fail(hua_text("proc: could not create a pipe"));
@@ -10270,9 +10289,14 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
     proc_envp_free(envp);
     struct timespec ts0;
     clock_gettime(CLOCK_MONOTONIC, &ts0);
+    bool reaped = false;     /* the program ended: take what is in the pipe, and do not wait for what it started to close it */
+    int st = 0;
+    size_t after = 0;
     for (;;) {
         int wait_ms = 100;
-        if (tmo > 0) {
+        if (!reaped && waitpid(pid, &st, WNOHANG) == pid) reaped = true;
+        if (reaped) wait_ms = 0;
+        else if (tmo > 0) {
             struct timespec ts;
             clock_gettime(CLOCK_MONOTONIC, &ts);
             int64_t el = (int64_t)(ts.tv_sec - ts0.tv_sec) * 1000 + (ts.tv_nsec - ts0.tv_nsec) / 1000000;
@@ -10288,13 +10312,13 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
             if (got > 0) {
                 if (sb.len + (size_t)got <= PROC_OUT_CAP) sb_append(&sb, buf, (size_t)got);
                 else { capped = true; break; }
+                if (reaped && (after += (size_t)got) > PROC_AFTER_MAX) break;
             } else if (got == 0) break;
-        }
+        } else if (reaped) break;
     }
     if (timed_out || capped) kill(-pid, SIGKILL);
     close(pfd[0]);
-    int st = 0;
-    waitpid(pid, &st, 0);
+    if (!reaped) waitpid(pid, &st, 0);
     rc = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
 #endif
     if (timed_out) { xfree(sb.buf); return hua_fail(hua_text("proc: timed out")); }
@@ -10355,8 +10379,10 @@ static void ps_stop(PsSlot* s) {
     s->state = 2;
 }
 
+static void ps_pump(PsSlot* s);
 static void ps_release(PsSlot* s) {
     if (!s->used) return;
+    ps_pump(s);   /* a program that has ended is not stopped: what it started goes on */
     ps_stop(s);
 #ifdef _WIN32
     if (!s->fake) { if (s->rd) CloseHandle(s->rd); if (s->proc) CloseHandle(s->proc); if (s->job) CloseHandle(s->job); if (s->wr_in) CloseHandle(s->wr_in); }
@@ -10408,6 +10434,7 @@ static void ps_pump(PsSlot* s) {
             ps_add(s, tmp, got);
         }
         s->code = (int)ec; s->state = 1;
+        if (s->job) { proc_job_let_go(s->job); s->job = NULL; }
     }
 #else
     for (;;) {
