@@ -1,0 +1,9 @@
+use cfg
+
+rule first() Int
+    cfg.NAMES[0]
+end
+
+rule main(sys)
+    sys.print(Text(first()))
+end

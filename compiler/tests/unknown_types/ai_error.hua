@@ -1,0 +1,7 @@
+rule main(sys)
+    r = ai.fake(["zz"]).ask<Int>("q")
+    when r
+        Pass(v) => sys.print("ok")
+        Fail(e) => sys.print(e.message)
+    end
+end

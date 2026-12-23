@@ -1,0 +1,5 @@
+LIMIT = 10
+RATE = 2
+NAMES = ["a", "b"]
+TABLE = {"a": 1}
+DOUBLE = LIMIT * RATE

@@ -1,0 +1,6 @@
+rule main(sys)
+    x = 3
+    if x == []
+        sys.print("y")
+    end
+end

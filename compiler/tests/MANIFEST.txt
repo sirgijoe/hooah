@@ -1852,3 +1852,19 @@ reject	compiler/tests/cold2_partly/negative_text.hua	write `s[s.len - 2]`
 pass	compiler/tests/cold2_partly/negative_map_ok.hua
 pass	compiler/tests/move_target/drop_early.hua
 pass	compiler/tests/move_target/values.hua
+reject compiler/tests/unknown_types/ai_error.hua	has no field
+reject compiler/tests/unknown_types/arm_record.hua	cannot join
+reject compiler/tests/unknown_types/arm_variant.hua	cannot join
+probe compiler/tests/unknown_types/cfg.hua
+reject compiler/tests/unknown_types/const_int.hua	a variable keeps one type
+reject compiler/tests/unknown_types/const_list.hua	returns Text, expected Int
+reject compiler/tests/unknown_types/csv_error.hua	it has `.message` and `.reason`
+reject compiler/tests/unknown_types/empty_list_compare.hua	which are never equal
+reject compiler/tests/unknown_types/empty_map_compare.hua	which are never equal
+reject compiler/tests/unknown_types/json_error_direct.hua	it has `.message` and `.reason`
+reject compiler/tests/unknown_types/json_error_typed.hua	it has `.message` and `.reason`
+reject compiler/tests/unknown_types/json_error_var.hua	it has `.message` and `.reason`
+probe compiler/tests/unknown_types/lib.hua
+pass compiler/tests/unknown_types/ok.hua
+reject compiler/tests/unknown_types/or_err_var.hua	expects Int, found Text
+reject compiler/tests/unknown_types/or_err_direct.hua	expects Int, found Text

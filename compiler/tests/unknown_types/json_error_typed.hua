@@ -1,0 +1,11 @@
+data P
+    a Int
+end
+
+rule main(sys)
+    r = json.parse<P>("{")
+    when r
+        Pass(v) => sys.print("ok")
+        Fail(e) => sys.print(e.mesage)
+    end
+end

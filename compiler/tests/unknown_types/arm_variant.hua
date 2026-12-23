@@ -1,0 +1,12 @@
+use lib
+
+rule f(t lib.Tok) Int
+    when t
+        Words(x, n) => return x + n
+        Stop => return 0
+    end
+end
+
+rule main(sys)
+    sys.print(Text(f(lib.Words("a", 1))))
+end

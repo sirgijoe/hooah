@@ -1,0 +1,6 @@
+rule main(sys)
+    name = "a"
+    if {} != name
+        sys.print("y")
+    end
+end

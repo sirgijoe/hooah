@@ -1,0 +1,69 @@
+// Legal uses of what unknown_types/ rejects: every value here now has a type.
+use cfg
+use lib
+
+rule scaled(rate Float) Float
+    rate * 2.0
+end
+>> scaled(Float(cfg.LIMIT)) == 20.0
+
+rule limits() Int
+    n = cfg.LIMIT + cfg.DOUBLE
+    each name from cfg.NAMES
+        n += name.len
+    end
+    n + cfg.TABLE.get("a").or(0)
+end
+>> limits() == 33
+
+rule read(t lib.Tok) Text
+    when t
+        Words(x, n) => return x + Text(n)
+        Stop => return "stop"
+    end
+end
+>> read(lib.Words("a", 1)) == "a1"
+>> read(lib.Stop) == "stop"
+
+rule point(p lib.Pt) Text
+    when p
+        Pt(x, label) => return label + Text(x)
+    end
+end
+>> point(lib.Pt(2, "p")) == "p2"
+
+rule why(txt Text) Bool
+    r = json.parse(txt)
+    when r
+        Pass(v) => return false
+        Fail(e) => return e.message.len > 0 and e.reason.len > 0
+    end
+end
+>> why("{")
+
+rule ai_why() Bool
+    when ai.fake(["zz"]).ask<Int>("q")
+        Pass(v) => return false
+        Fail(e) =>
+            when e
+                ai.BadReply(reason, reply) => return reply == "zz"
+                ai.Unavailable(reason) => return false
+            end
+    end
+end
+>> ai_why()
+
+rule empties(xs [Int], m {Text: Int}, o [Int]?, j {Int}) Bool
+    xs == [] and m == {} and o != [] and j == {}
+end
+>> empties([], {}, Absent, {Int}()) or true
+
+rule converted(txt Text) Text
+    r = json.parse(txt).or_err("bad input")
+    when r
+        Pass(v) => return "ok"
+        Fail(msg) => return msg
+    end
+end
+>> converted("{") == "bad input"
+>> converted("1") == "ok"

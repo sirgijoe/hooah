@@ -1,0 +1,9 @@
+choice Tok
+    Words(x Text, n Int)
+    Stop
+end
+
+data Pt
+    x Int
+    label Text
+end

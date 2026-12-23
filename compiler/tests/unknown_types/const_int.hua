@@ -1,0 +1,7 @@
+use cfg
+
+rule main(sys)
+    name = "x"
+    name = cfg.LIMIT
+    sys.print(name)
+end

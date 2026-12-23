@@ -12,8 +12,7 @@ Single consolidated list of remaining open items from `docs/KNOWN-BUGS.md`, `doc
 - **Test time limit (cold review 2, A1):** `HUA_TEST_TIMEOUT` stays 30 s; the review suggested 10 s, but two plugin examples take over 3 s and Joe v2 has examples of 15 s.
   - **Proposed outcome:** Revisit after the slow Joe v2 `calcpage` examples are split.
 
-- **Checks skipped for unknown types** (`docs/KNOWN-BUGS.md`): imported constants, unqualified imported `when` arms and the `json.parse` error have no type.
-  - **Proposed outcome:** fix all three before the freeze; some existing code will start failing `check`.
+- **Checks skipped for unknown types:** closed (2026-12-23). Constants of a used module, imported `when` arms written without the module, and the error bound by `Fail(..)` now have types, and `[]` / `{}` compare only with a collection. No file in `plugins`, `examples` or a copy of the Joe v2 app changed its `check` result.
 - **Stack size:** closed. Every build path reserves 256 MiB (`compiler/SPEC.md`, section 5).
 - **Call-heavy loops:** closed. 20M small calls take under 1 s typed or boxed (`docs/BENCHMARK-LEDGER.md`).
 

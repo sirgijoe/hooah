@@ -1,0 +1,10 @@
+rule need(n Int) Int
+    n
+end
+
+rule main(sys)
+    when json.parse("{").or_err("bad input")
+        Pass(v) => sys.print("ok")
+        Fail(msg) => sys.print(Text(need(msg)))
+    end
+end

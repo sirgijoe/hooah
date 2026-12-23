@@ -15,6 +15,7 @@ data Env
     cur_err Text
     resvars [Text]
     gone [Text]
+    mod_consts {Text: Text}
 end
 
 rule _variant_field_ty(env Env, vname Text, idx Int) Text
@@ -2252,6 +2253,7 @@ rule _collect_result_vars(prog ast.ProgramAst, body [Int]) [Text]
                     ast.EIdent(nm) =>
                         if _yields_result(prog, val)
                             names.add(nm)
+                            names.add(f"{nm}!{val}")
                         end
                     _ => _ = 0
                 end
@@ -2552,7 +2554,7 @@ rule _nominal_kind(env Env, t Text) Text
     if _capability_ty(t)
         return "capability"
     end
-    if t in ["http.Response", "proc.Result", "time.DateTime", "fs.Info", "net.Datagram", "NativeError"] or _lookup_data_in_mods(env, t).is_hold
+    if t in ["http.Response", "proc.Result", "time.DateTime", "fs.Info", "net.Datagram", "NativeError", "json.Error", "csv.Error"] or _lookup_data_in_mods(env, t).is_hold
         return "record"
     end
     if _choice_variants(env, t).len > 0 or _stdlib_variants(t).len > 0
@@ -2847,15 +2849,27 @@ rule _result_binder_ty(prog ast.ProgramAst, env Env, head Int, pat Text) Text
         if pat == "Pass"
             return ht[0..tb]
         end
-        // the failure of `json.parse<T>` / `csv.recs<T>` / `.ask<T>` stays untyped (`e.message` reads it)
-        if ht[tb + 1..ht.len] in ["json.Error", "csv.Error", "ai.Error"]
-            return "?"
-        end
         return ht[tb + 1..ht.len]
     end
     payload = _yields_result(prog, head)
+    err_ty = _call_err_ty(prog, head)
     when prog.exprs[head].kind
-        ast.EIdent(hn) => payload = payload or hn in env.resvars
+        ast.EIdent(hn) =>
+            payload = payload or hn in env.resvars
+            // `_collect_result_vars` also records `name!<expression>` for each call it is assigned from; calls that fail
+            // with different types say nothing
+            errs = [Text]()
+            each rv from env.resvars
+                if rv.starts_with(hn + "!")
+                    et = _call_err_ty(prog, Int(rv.after(hn + "!")).or(-1))
+                    if not (et in errs)
+                        errs.add(et)
+                    end
+                end
+            end
+            if errs.len == 1
+                err_ty = errs[0]
+            end
         _ => _ = 0
     end
     if not payload or not _known_ty(ht)
@@ -2863,6 +2877,9 @@ rule _result_binder_ty(prog ast.ProgramAst, env Env, head Int, pat Text) Text
     end
     if pat == "Pass"
         return ht
+    end
+    if err_ty != ""
+        return err_ty
     end
     "?"
 end
@@ -3686,6 +3703,29 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 if op in ["<", "<=", ">", ">="] and (lt == "Bytes" or rt == "Bytes")
                     prog.errors.add(f"line {ln}: Bytes has no order, so `{op}` cannot compare {lt} with {rt}; compare with `==` or read single bytes with `b[i]`")
                 end
+                if op in ["==", "!="]
+                    empty = ""
+                    other = ""
+                    if lt == "[?]" or lt == "{?: ?}"
+                        empty = lt
+                        other = rt
+                    else if rt == "[?]" or rt == "{?: ?}"
+                        empty = rt
+                        other = lt
+                    end
+                    if empty != "" and _known_ty(other)
+                        // `{}` also stands for an empty set
+                        fits = other.starts_with("[")
+                        lit = "[]"
+                        if empty != "[?]"
+                            fits = other.starts_with("{")
+                            lit = "{}"
+                        end
+                        if not fits
+                            prog.errors.add(f"line {ln}: `{op}` compares {other} with `{lit}`, which are never equal; compare with a value of the same type (for an Option or Result, unwrap it first)")
+                        end
+                    end
+                end
                 if op in ["==", "!="] and _types_clash(lt, rt)
                     prog.errors.add(f"line {ln}: `{op}` compares {lt} with {rt}, which are never equal; compare values of the same type (convert one first, e.g. `Text(n)` or `Int(s)`)")
                 end
@@ -3805,7 +3845,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         found = false
                         each k from mp.consts
                             if k.name == fname
-                                ty = "?"
+                                ty = env.mod_consts.get(f"{mname}.{fname}").or("?")
                                 found = true
                                 if k.expr_id >= 0 and k.expr_id < mp.exprs.len
                                     when mp.exprs[k.expr_id].kind
@@ -3924,6 +3964,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text"
                     else
                         prog.errors.add(f"line {ln}: `NativeError` has no field `.{fname}`; it has `.code` and `.msg`")
+                    end
+                else if bt == "json.Error" or bt == "csv.Error"
+                    if fname == "message" or fname == "reason"
+                        ty = "Text"
+                    else
+                        prog.errors.add(f"line {ln}: `{bt}` has no field or property `.{fname}`; it has `.message` and `.reason`")
                     end
                 else if bt == "fs.Info"
                     if fname in ["size", "modified"]
@@ -6086,7 +6132,10 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                 end
                 each arm from arms
                     arm_env = env
-                    max_binds = _pattern_arity(env, arm)
+                    arm_mod = _arm_mod(env, arm, prog.exprs[head].ty)
+                    named_arm = arm
+                    named_arm.pat_mod = arm_mod
+                    max_binds = _pattern_arity(env, named_arm)
                     if max_binds >= 0 and arm.pat_binds.len > max_binds
                         prog.errors.add(f"line {arm.line}: `{arm.pat_name}` has {max_binds} value(s), but the pattern names {arm.pat_binds.len}")
                     end
@@ -6119,12 +6168,12 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                                 arm_env.names[pb] = head_ty[0..head_ty.len - 1]
                             else if arm.pat_mod == "" and arm.pat_name in ["Pass", "Fail"] and not env.variant_to_choice.contains(arm.pat_name)
                                 arm_env.names[pb] = _result_binder_ty(prog, env, head, arm.pat_name)
-                            else if arm.pat_mod == ""
+                            else if arm_mod == ""
                                 arm_env.names[pb] = _variant_field_ty(env, arm.pat_name, pbi)
-                            else if arm.pat_mod in ["json", "fs", "ai", "regex", "http", "net", "gzip"] and not env.mods.contains(arm.pat_mod)
-                                arm_env.names[pb] = _stdlib_variant_field_ty(arm.pat_mod, arm.pat_name)
-                            else if env.mods.contains(arm.pat_mod)
-                                arm_env.names[pb] = _mod_variant_field_ty(env, arm.pat_mod, arm.pat_name, pbi)
+                            else if arm_mod in ["json", "fs", "ai", "regex", "http", "net", "gzip"] and not env.mods.contains(arm_mod)
+                                arm_env.names[pb] = _stdlib_variant_field_ty(arm_mod, arm.pat_name)
+                            else if env.mods.contains(arm_mod)
+                                arm_env.names[pb] = _mod_variant_field_ty(env, arm_mod, arm.pat_name, pbi)
                             else
                                 arm_env.names[pb] = "?"
                             end
@@ -6179,7 +6228,123 @@ rule _build_env(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAst})
     each k from prog.consts
         const_names.add(k.name)
     end
-    Env(mod_name, names, rules, datas, choices, v2c, mods, prog.uses, const_names, "", "", "", [Text](), [Text]())
+    Env(mod_name, names, rules, datas, choices, v2c, mods, prog.uses, const_names, "", "", "", [Text](), [Text](), {Text: Text}())
+end
+
+// The types of the constants of module `modn`, keyed `modn.NAME`, as they read from outside it. Errors inside the module
+// are its own check's business; a type that cannot be worked out is "?".
+rule _mod_const_types(mp ast.ProgramAst, modn Text, mods {Text: ast.ProgramAst}, depth Int) {Text: Text}
+    out = {Text: Text}()
+    menv = _build_env(modn, mp, mods)
+    if depth < 4
+        each u from mp.uses
+            if mods.contains(u)
+                inner = _mod_const_types(mods[u], u, mods, depth + 1)
+                each key from inner.keys
+                    menv.mod_consts[key] = inner[key]
+                end
+            end
+        end
+    end
+    m = mp
+    each k from mp.consts
+        m = _check_expr(m, menv, k.expr_id, "")
+        t = "?"
+        if k.expr_id >= 0 and k.expr_id < m.exprs.len
+            t = m.exprs[k.expr_id].ty
+        end
+        menv.names[k.name] = t
+        if _known_ty(t)
+            out[f"{modn}.{k.name}"] = _qualify_ty(modn, mp, t)
+        else
+            out[f"{modn}.{k.name}"] = "?"
+        end
+    end
+    out
+end
+
+// Does module `mp` declare a choice case or a record called `name`?
+rule _mod_has_case(mp ast.ProgramAst, name Text) Bool
+    each c from mp.choices
+        each v from c.variants
+            if v.name == name
+                return true
+            end
+        end
+    end
+    each d from mp.datas
+        if d.name == name
+            return true
+        end
+    end
+    false
+end
+
+// The module an arm's case comes from. An arm may name an imported case without its module (`Words(x, n)`): take the
+// module of the value being matched, else the only used module that has the case.
+rule _arm_mod(env Env, arm ast.ArmNode, head_ty Text) Text
+    nm = arm.pat_name
+    if arm.pat_mod != "" or nm in ["Pass", "Fail", "Hold", "Absent", "_"] or env.variant_to_choice.contains(nm) or env.datas.contains(nm)
+        return arm.pat_mod
+    end
+    hits = [Text]()
+    each u from env.uses
+        if env.mods.contains(u) and _mod_has_case(env.mods[u], nm)
+            hits.add(u)
+        end
+    end
+    dot = head_ty.index_of(".")
+    when dot
+        Hold(di) =>
+            if head_ty[0..di] in hits
+                return head_ty[0..di]
+            end
+        Absent => _ = 0
+    end
+    if hits.len == 1
+        return hits[0]
+    end
+    arm.pat_mod
+end
+
+// The error type of a call that fails with a built-in error (`json.parse`, `csv.recs`, `.ask<T>`) or with the value given to
+// `.ok_or(..)` / `.or_err(..)` (known once the call is checked); "" for any other.
+rule _call_err_ty(prog ast.ProgramAst, ex Int) Text
+    if ex < 0 or ex >= prog.exprs.len
+        return ""
+    end
+    when prog.exprs[ex].kind
+        ast.ECall(callee, args, _) =>
+            if callee >= 0 and callee < prog.exprs.len
+                when prog.exprs[callee].kind
+                    ast.EField(base, mname) =>
+                        if mname in ["ok_or", "or_err"] and args.len == 1 and args[0] >= 0 and args[0] < prog.exprs.len
+                            aty = prog.exprs[args[0]].ty
+                            if _known_ty(aty)
+                                return aty
+                            end
+                            return ""
+                        end
+                        bname = ""
+                        if base >= 0 and base < prog.exprs.len
+                            when prog.exprs[base].kind
+                                ast.EIdent(nm) => bname = nm
+                                _ => _ = 0
+                            end
+                        end
+                        if mname == "ask" and not (bname in prog.uses)
+                            return "ai.Error"
+                        else if mname == "parse" and bname == "json"
+                            return "json.Error"
+                        else if mname in ["parse", "recs"] and bname == "csv"
+                            return "csv.Error"
+                        end
+                    _ => _ = 0
+                end
+            end
+        _ => _ = 0
+    end
+    ""
 end
 
 // A map key must be Text or Int (never a Float, Bool, Bytes, json.Value, list, map, set or Option). Returns the first bad key type written anywhere in the type text `t`; "" when fine.
@@ -6816,6 +6981,15 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
     each d2 from prog.datas
         if env.choices.contains(d2.name) or env.variant_to_choice.contains(d2.name)
             prog.errors.add(f"line {d2.line}: data `{d2.name}` has the same name as a choice or a variant; rename one of them")
+        end
+    end
+
+    each u from prog.uses
+        if env.mods.contains(u)
+            found_tys = _mod_const_types(env.mods[u], u, env.mods, 0)
+            each key from found_tys.keys
+                env.mod_consts[key] = found_tys[key]
+            end
         end
     end
 

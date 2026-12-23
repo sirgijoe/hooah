@@ -1,0 +1,11 @@
+use lib
+
+rule f(p lib.Pt) Int
+    when p
+        Pt(x, label) => return x + label
+    end
+end
+
+rule main(sys)
+    sys.print(Text(f(lib.Pt(1, "a"))))
+end

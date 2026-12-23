@@ -736,3 +736,12 @@ Test: `compiler/tests/limits21/run.sh` (`D3`: incomplete project whose target ex
 
 ## Stack size (Dec 22 2026)
 - `bin\hua.exe` and a built program both reserve 256 MiB (read from the PE header); `rv_faults/deep_recursion.hua` ends in fault R815 by `run` and as a built exe. The "16 MiB" line in KNOWN-BUGS was out of date and is removed.
+
+## Unknown types get types (Dec 23 2026)
+- **Change (checker):** constants of a used module, imported `when` arms written without the module, and the error bound by `Fail(..)` (`json.parse`, `csv.recs`, `.ask<T>`, `.ok_or`, `.or_err`) are now typed; `[]` / `{}` compare only with a collection; `json.Error` / `csv.Error` expose `.message` and `.reason`.
+- **Failing first:** 13 programs in `compiler/tests/unknown_types/` passed `check` before and are rejected now (11 as first written, 2 `.or_err` cases found while measuring).
+- **Existing code:** `check` output unchanged, old compiler against new, for `plugins` (185 files), `examples` (35) and a copy of the Joe v2 app (126).
+- **Unchecked sites** (`HUA_UNKNOWN=1`, before the two `.or_err` cases were added): `compiler/src` 6 -> 4, plugins 677 -> 170, Joe v2 copy about 250 -> 141. Not all remaining sites are classified; most sampled are empty literals in examples.
+- **Generated C:** 589 pass and probe fixtures identical, 20 changed, 0 changed exit status.
+- **Bar:** Windows manifest 1793/0, suites 29/29, strict, lang policy and repo check OK; WSL gate PASS; san_compiler 1793/0, 0 reports; fuzz_typed 2000, 0 disagree; typed_run_diff 613/613; nine_build 20, 0 disagree (zig builds skipped).
+- **Proof note:** `typed_run_diff.sh` must run under `xvfb-run`: on a real display the two UI probes wait for a person and differ by what the person does (611/613 on the first try).
