@@ -86,12 +86,15 @@ chk deep_recursion "fault[R815]: recursion too deep"
 chk deep_recursion "in entry.down (line 3)"
 # S10 F6: the temporaries of a range bound with `.or` are swept each pass, so the program fits in a small address space (HUA_TYPED=0 and 1).
 chk_mem() {  # file, address-space limit in KB, expected output
+    # macOS refuses `ulimit -v`: run there without the limit, so only the output and exit code are checked (Linux enforces it)
+    limit=$2; note=""
+    (ulimit -v "$2") >/dev/null 2>&1 || { limit=""; note=", no memory limit here"; }
     for tmode in 0 1; do
         exe=$(mktemp "${TMPDIR:-/tmp}/rvmem.XXXXXX")
         if ! HUA_TYPED=$tmode "$ROOT/hua.sh" build "$D/$1.hua" -o "$exe" >/dev/null 2>&1; then echo "FAIL $1 (build, HUA_TYPED=$tmode)"; bad=1; rm -f "$exe"; continue; fi
-        out=$( (ulimit -v "$2"; "$exe") 2>&1 ); rc=$?
+        out=$( (if [ -n "$limit" ]; then ulimit -v "$limit"; fi; "$exe") 2>&1 ); rc=$?
         rm -f "$exe"
-        if [ "$out" = "$3" ] && [ $rc -eq 0 ]; then echo "ok   $1 (HUA_TYPED=$tmode)"; else echo "FAIL $1 (HUA_TYPED=$tmode, rc=$rc): $out"; bad=1; fi
+        if [ "$out" = "$3" ] && [ $rc -eq 0 ]; then echo "ok   $1 (HUA_TYPED=$tmode$note)"; else echo "FAIL $1 (HUA_TYPED=$tmode, rc=$rc): $out"; bad=1; fi
     done
 }
 chk_mem range_or_temp_growth 60000 2000000
