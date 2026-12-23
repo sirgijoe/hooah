@@ -1,0 +1,22 @@
+// Two calls that may print, in a place with no defined order.
+data Holder
+    out io.Out
+    n Int
+end
+
+choice Msg
+    Quiet
+    Loud(h Holder)
+end
+
+rule shout(h Holder) Int
+    h.out.print("side effect")
+    h.n * 2
+end
+
+rule main(sys)
+    a = Holder(sys.out, 1)
+    hs = [a, Holder(sys.out, 2)]
+    m = {"a": shout(a), "b": shout(a)}
+    sys.print(f"{m}")
+end

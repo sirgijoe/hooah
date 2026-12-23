@@ -1,0 +1,7 @@
+// The capability is found in another module's types, through a map and an option.
+use parts
+
+rule main(sys)
+    ds = [parts.desk(sys.out, 1)]
+    sys.print(f"{ds.map(parts.write)}")
+end

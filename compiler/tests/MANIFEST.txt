@@ -1910,3 +1910,32 @@ pass	compiler/src/main.hua
 pass	compiler/src/mcp.hua
 pass	compiler/src/parser.hua
 pass	tools/check_repo_hua.hua
+
+# L1b: a type that holds a capability is treated as one
+reject compiler/tests/cap_inside/bad_map.hua	`.map(shout)` needs a rule that takes the item, but `shout` takes `Holder`, which holds a capability (`io.Out`)
+reject compiler/tests/cap_inside/bad_keep.hua	`.keep(loud)` needs a rule that takes the item, but `loud` takes `Holder`, which holds a capability (`io.Out`)
+reject compiler/tests/cap_inside/bad_sorted_rule.hua	`.sorted(shout)` needs a rule that takes the item, but `shout` takes `Holder`, which holds a capability (`io.Out`)
+reject compiler/tests/cap_inside/bad_sorted_desc.hua	`.sorted(desc)` cannot order `Holder`, which holds a capability (`io.Out`)
+reject compiler/tests/cap_inside/bad_sorted_field.hua	`.sorted(.out)` cannot order a capability (`io.Out`)
+reject compiler/tests/cap_inside/bad_eq.hua	`==` cannot compare `Holder`, which holds a capability (`io.Out`)
+reject compiler/tests/cap_inside/bad_eq_bare.hua	`!=` cannot compare a capability (`io.Out`)
+reject compiler/tests/cap_inside/bad_eq_list.hua	`==` cannot compare `[[Holder]]`, which holds a capability (`io.Out`)
+reject compiler/tests/cap_inside/bad_eq_choice.hua	`==` cannot compare `Msg`, which holds a capability (`io.Out`)
+reject compiler/tests/cap_inside/bad_in.hua	`in` cannot compare `Holder`, which holds a capability (`io.Out`)
+reject compiler/tests/cap_inside/bad_contains.hua	`.contains` cannot compare `Holder`, which holds a capability (`io.Out`)
+reject compiler/tests/cap_inside/bad_index_of.hua	`.index_of` cannot compare `Holder`, which holds a capability (`io.Out`)
+reject compiler/tests/cap_inside/bad_count.hua	`.count` cannot compare `Holder`, which holds a capability (`io.Out`)
+reject compiler/tests/cap_inside/bad_unique.hua	`.unique` cannot compare `Holder`, which holds a capability (`io.Out`)
+reject compiler/tests/cap_inside/bad_order.hua	`<` cannot order `[Holder]`, which holds a capability (`io.Out`)
+reject compiler/tests/cap_inside/bad_order_of_calls.hua	the order is not defined here: this expression has a call that changes `a`
+reject compiler/tests/cap_inside/bad_order_of_reads.hua	the order is not defined here: this expression has a call that changes `a`
+reject compiler/tests/cap_inside/bad_key.hua	a map key must be Text or Int, found `Holder`, which holds a capability (`io.Out`)
+reject compiler/tests/cap_inside/bad_key_type.hua	a map key must be Text or Int, found `Holder`, which holds a capability (`io.Out`)
+reject compiler/tests/cap_inside/bad_key_param.hua	a map key must be Text or Int, found `Holder`, which holds a capability (`io.Out`) (parameter `m` of rule `size`)
+reject compiler/tests/cap_inside/bad_set.hua	a set holds Text or Int items, not Holder
+reject compiler/tests/cap_inside/bad_emit.hua	`json.emit` cannot encode `Holder`, which holds a capability (`io.Out`)
+reject compiler/tests/cap_inside/bad_emit_list.hua	`json.emit_pretty` cannot encode `{Text: [Msg]}`, which holds a capability (`io.Out`)
+reject compiler/tests/cap_inside/bad_parse.hua	`json.parse` cannot make `Holder`, which holds a capability (`io.Out`)
+reject compiler/tests/cap_inside/bad_module.hua	`.map(parts.write)` needs a rule that takes the item, but `parts.write` takes `Desk`, which holds a capability (`io.Out`)
+support compiler/tests/cap_inside/parts.hua
+probe compiler/tests/cap_inside/ok.hua

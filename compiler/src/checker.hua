@@ -16,6 +16,113 @@ data Env
     resvars [Text]
     gone [Text]
     mod_consts {Text: Text}
+    caps {Text: Text}
+end
+
+// The record and choice types that contain a capability at any depth, keyed `module.Type`, with the capability found (one that can change
+// something before `fs.Read`). A value of such a type is treated as that capability (L1b).
+rule _cap_types(mods {Text: ast.ProgramAst}) {Text: Text}
+    caps = {Text: Text}()
+    more = true
+    while more
+        more = false
+        each modn from mods.keys
+            mp = mods[modn]
+            each d from mp.datas
+                was = caps.get(modn + "." + d.name).or("")
+                each f from d.fields
+                    c = _cap_named(caps, modn, mp.uses, f.ty)
+                    if c != "" and (was == "" or (was == "fs.Read" and c != "fs.Read"))
+                        was = c
+                        caps[modn + "." + d.name] = c
+                        more = true
+                    end
+                end
+            end
+            each ch from mp.choices
+                was2 = caps.get(modn + "." + ch.name).or("")
+                each v from ch.variants
+                    each vf from v.fields
+                        c2 = _cap_named(caps, modn, mp.uses, vf.ty)
+                        if c2 != "" and (was2 == "" or (was2 == "fs.Read" and c2 != "fs.Read"))
+                            was2 = c2
+                            caps[modn + "." + ch.name] = c2
+                            more = true
+                        end
+                    end
+                end
+            end
+        end
+    end
+    caps
+end
+
+// The capability in the type text `t`, written in module `modn` which uses `uses`; "" when there is none.
+>> _cap_named({Text: Text}(), "m", [Text](), "{Text: [io.Out?]}") == "io.Out"
+>> _cap_named({"a.Holder": "ui.Ui"}, "m", ["a"], "[a.Holder]!Text") == "ui.Ui"
+>> _cap_named({"m.Holder": "fs.Read"}, "m", [Text](), "Holder") == "fs.Read"
+>> _cap_named({"m.Holder": "fs.Read"}, "m", [Text](), "fs.Error?") == ""
+rule _cap_named(caps {Text: Text}, modn Text, uses [Text], t Text) Text
+    found = ""
+    each w from t.words("[]{}:?!, ")
+        c = ""
+        if ast.is_cap_ty(w)
+            c = w
+        else if caps.contains(w)
+            c = caps[w]
+        else if caps.contains(modn + "." + w)
+            c = caps[modn + "." + w]
+        else if caps.len > 0 and not w.contains(".")
+            each u from uses
+                if c == "" and caps.contains(u + "." + w)
+                    c = caps[u + "." + w]
+                end
+            end
+        end
+        if c != "" and (found == "" or found == "fs.Read")
+            found = c
+        end
+    end
+    found
+end
+
+// The capability inside a value of type `t`, at any depth; "" when it holds none.
+rule _cap_in(env Env, t Text) Text
+    if t in ["", "?", "Int", "Text", "Bool", "Float", "Bytes", "Nothing"]
+        return ""
+    end
+    _cap_named(env.caps, env.mod_name, env.uses, t)
+end
+
+// How a message names a value that is, or contains, the capability `cap`.
+>> _cap_phrase("io.Out", "io.Out") == "a capability (`io.Out`)"
+>> _cap_phrase("Holder", "io.Out") == "`Holder`, which holds a capability (`io.Out`)"
+rule _cap_phrase(t Text, cap Text) Text
+    if t == cap
+        return f"a capability (`{cap}`)"
+    end
+    f"`{t}`, which holds a capability (`{cap}`)"
+end
+
+// `what` (`==`, `.unique`, ..) compares or orders values of type `t`: an error when that is or holds a capability.
+rule _no_cap_cmp(prog ast.ProgramAst, env Env, ln Int, what Text, verb Text, t Text) ast.ProgramAst
+    cap = _cap_in(env, t)
+    if cap != ""
+        prog.errors.add(f"line {ln}: `{what}` cannot {verb} {_cap_phrase(t, cap)}; a capability has no value of its own, so {verb} a plain field instead")
+    end
+    prog
+end
+
+// Is the expression `Absent`, an empty `[]` or `{}`, or a variant with no values? Comparing with one looks at no capability.
+rule _bare_case(prog ast.ProgramAst, env Env, id Int) Bool
+    when prog.exprs[id].kind
+        ast.EIdent(nm) => return nm == "Absent" or (env.variant_to_choice.contains(nm) and not env.names.contains(nm))
+        ast.EField(b, _) => return b >= 0 and prog.exprs[b].ty.starts_with("UserMod:")
+        ast.EList(items) => return items.len == 0
+        ast.EMap(ks, _) => return ks.len == 0
+        _ => return false
+    end
+    false
 end
 
 rule _variant_field_ty(env Env, vname Text, idx Int) Text
@@ -1236,6 +1343,24 @@ rule _fn_arg_name(prog ast.ProgramAst, aid Int) Text
     name
 end
 
+// The capability the one parameter of the rule named at `aid` is or holds; the type is read in the module that declares the rule.
+rule _rule_param_cap(env Env, prog ast.ProgramAst, aid Int, rd ast.RuleDecl) Text
+    if rd.params.len != 1
+        return ""
+    end
+    when prog.exprs[aid].kind
+        ast.EField(sb, _) =>
+            if sb >= 0 and prog.exprs[sb].ty.starts_with("UserMod:")
+                modn = prog.exprs[sb].ty.after("UserMod:")
+                if env.mods.contains(modn)
+                    return _cap_named(env.caps, modn, env.mods[modn].uses, rd.params[0].ty)
+                end
+            end
+        _ => _ = 0
+    end
+    _cap_in(env, rd.params[0].ty)
+end
+
 rule _fn_ret_text(rd ast.RuleDecl) Text
     if rd.ret_ty == "" or rd.ret_ty == "Nothing"
         return "nothing"
@@ -1257,6 +1382,8 @@ rule _check_fn_arg(prog ast.ProgramAst, env Env, ln Int, args [Int], list_ty Tex
                 prog.errors.add(f"line {ln}: `.{mname}({shown})` needs a rule that takes exactly 1 parameter (the item), but `{shown}` takes {rd.params.len}")
             else if _capability_ty(rd.params[0].ty)
                 prog.errors.add(f"line {ln}: `.{mname}({shown})` needs a rule that takes the item, but `{shown}` takes a capability (`{rd.params[0].ty}`); a list rule has no authority: do the work in `main` with a loop, passing the capability yourself")
+            else if _rule_param_cap(env, prog, aid, rd) != ""
+                prog.errors.add(f"line {ln}: `.{mname}({shown})` needs a rule that takes the item, but `{shown}` takes {_cap_phrase(rd.params[0].ty, _rule_param_cap(env, prog, aid, rd))}; a list rule has no authority: write the loop with `each` instead")
             else if list_ty.starts_with("[") and _known_ty(list_ty) and not _value_fits(_elem_type(list_ty), rd.params[0].ty)
                 prog.errors.add(f"line {ln}: `.{mname}({shown})` passes each {_elem_type(list_ty)} to `{shown}`, which expects {rd.params[0].ty}")
             end
@@ -1306,9 +1433,22 @@ rule _check_sort_key(prog ast.ProgramAst, env Env, ln Int, aid Int, list_ty Text
     if aid < 0 or aid >= prog.exprs.len
         return prog
     end
+    when _fn_arg_rule(prog, env, aid)
+        Hold(kr) =>
+            kcap = _rule_param_cap(env, prog, aid, kr)
+            if kcap != ""
+                kshown = _fn_arg_name(prog, aid)
+                prog.errors.add(f"line {ln}: `.sorted({kshown})` needs a rule that takes the item, but `{kshown}` takes {_cap_phrase(kr.params[0].ty, kcap)}; a list rule has no authority: sort by a plain field (`.sorted(.field)`), or work the keys out in an `each` loop first")
+                return prog
+            end
+        Absent => _ = 0
+    end
     when prog.exprs[aid].kind
         ast.EIdent(nm) =>
             if nm == "desc"
+                if list_ty.starts_with("[") and _known_ty(list_ty)
+                    prog = _no_cap_cmp(prog, env, ln, ".sorted(desc)", "order", _elem_type(list_ty))
+                end
                 return prog
             end
             if env.rules.contains(nm)
@@ -1331,6 +1471,7 @@ rule _check_sort_key(prog ast.ProgramAst, env Env, ln Int, aid Int, list_ty Text
                         each sf from dd.fields
                             if sf.name == mname
                                 sk_found = true
+                                prog = _no_cap_cmp(prog, env, ln, f".sorted(.{mname})", "order", sf.ty)
                             end
                         end
                         if not sk_found
@@ -2595,6 +2736,15 @@ rule _bytes_hint(prog ast.ProgramAst, aid Int, got Text, want Text) Text
     f"; `{lb}` is Bytes, not Text; convert it with `{lb}.as_text` (a `Text?`: Absent when the bytes are not valid UTF-8 text)"
 end
 
+// `json.emit` and its kind work on plain data: a capability can be neither written out nor made from text.
+rule _no_cap_json(prog ast.ProgramAst, env Env, ln Int, call Text, verb Text, t Text) ast.ProgramAst
+    cap = _cap_in(env, t)
+    if cap != ""
+        prog.errors.add(f"line {ln}: `{call}` cannot {verb} {_cap_phrase(t, cap)}; use a record with only the plain fields")
+    end
+    prog
+end
+
 // Does the type `t` hold Bytes anywhere inside it (a list, map, option, a record field or a choice payload)?
 rule _ty_has_bytes(env Env, t Text, depth Int) Bool
     if depth > 4
@@ -3081,9 +3231,30 @@ rule _cap_effect(cty Text, m Text) Bool
     true
 end
 
+// Can the call to `callee` run a rule? Building a record or a variant, or a list method, only stores the capability it is given.
+rule _runs_rule(prog ast.ProgramAst, env Env, callee Int) Bool
+    when prog.exprs[callee].kind
+        ast.EIdent(nm) => return env.rules.contains(nm) or not (env.datas.contains(nm) or env.variant_to_choice.contains(nm) or nm in ["Hold", "Pass", "Fail"])
+        ast.EField(b, m) =>
+            if b < 0
+                return true
+            end
+            bt = prog.exprs[b].ty
+            if bt.starts_with("[") or bt.starts_with("{")
+                return false
+            end
+            if bt.starts_with("UserMod:") and env.mods.contains(bt.after("UserMod:"))
+                return not _mod_has_case(env.mods[bt.after("UserMod:")], m)
+            end
+            return true
+        _ => return true
+    end
+    true
+end
+
 // The names an expression changes by a side effect: the variable behind `.pop()`, `.add(..)`, `.remove_at(..)`, `.remove(..)`,
 // and the capability behind any call that receives or uses one (`out.print(..)`, `note(out, ..)`, `rng.int(..)`).
-rule _fx_roots(prog ast.ProgramAst, id Int, depth Int) [Text]
+rule _fx_roots(prog ast.ProgramAst, env Env, id Int, depth Int) [Text]
     roots = [Text]()
     if id < 0 or id >= prog.exprs.len or depth > 40
         return roots
@@ -3111,10 +3282,12 @@ rule _fx_roots(prog ast.ProgramAst, id Int, depth Int) [Text]
                 _ => _ = 0
             end
             each a from args
-                if _capability_ty(prog.exprs[a].ty) and prog.exprs[a].ty != "fs.Read"
+                if not (_cap_in(env, prog.exprs[a].ty) in ["", "fs.Read"]) and _runs_rule(prog, env, callee)
                     rt3 = _root_ident(prog, a)
                     if rt3 == ""
                         rt3 = "?"
+                    else if not _capability_ty(prog.exprs[a].ty)
+                        rt3 = rt3 + "."   // only the capability inside it can change; its plain fields cannot
                     end
                     roots.add(rt3)
                 end
@@ -3122,9 +3295,29 @@ rule _fx_roots(prog ast.ProgramAst, id Int, depth Int) [Text]
         _ => _ = 0
     end
     each k from _kids_of(prog, id)
-        roots = roots.concat(_fx_roots(prog, k, depth + 1))
+        roots = roots.concat(_fx_roots(prog, env, k, depth + 1))
     end
     roots
+end
+
+// Does the expression read a property of a capability (`h.out.written`)?
+rule _reads_cap(prog ast.ProgramAst, id Int, depth Int) Bool
+    if id < 0 or id >= prog.exprs.len or depth > 40
+        return false
+    end
+    when prog.exprs[id].kind
+        ast.EField(b, _) =>
+            if b >= 0 and _capability_ty(prog.exprs[b].ty)
+                return true
+            end
+        _ => _ = 0
+    end
+    each k from _kids_of(prog, id)
+        if _reads_cap(prog, k, depth + 1)
+            return true
+        end
+    end
+    false
 end
 
 // Does the expression mention the variable `name`?
@@ -3149,12 +3342,12 @@ end
 
 // Operands that are evaluated in no defined order (`unordered`), or in order but with a plain read of a name another operand changes.
 // Returns the name that is in conflict, or "" when the operands are fine.
-rule _order_conflict(prog ast.ProgramAst, kids [Int], unordered Bool) Text
+rule _order_conflict(prog ast.ProgramAst, env Env, kids [Int], unordered Bool) Text
     rootsets = [[Text]]()
     n_eff = 0
     first_root = ""
     each k from kids
-        rs = _fx_roots(prog, k, 0)
+        rs = _fx_roots(prog, env, k, 0)
         rootsets.add(rs)
         if rs.len > 0
             n_eff += 1
@@ -3164,6 +3357,9 @@ rule _order_conflict(prog ast.ProgramAst, kids [Int], unordered Bool) Text
         end
     end
     if unordered and n_eff >= 2
+        if first_root.ends_with(".")
+            return first_root[0..first_root.len - 1]
+        end
         return first_root
     end
     if n_eff == 0
@@ -3175,8 +3371,13 @@ rule _order_conflict(prog ast.ProgramAst, kids [Int], unordered Bool) Text
                 continue
             end
             each j from 0..kids.len
-                if j != i and not (r in rootsets[j]) and _mentions(prog, kids[j], r, 0)
-                    return r
+                held = r.ends_with(".")
+                nm = r
+                if held
+                    nm = r[0..r.len - 1]
+                end
+                if j != i and not (r in rootsets[j]) and not (nm in rootsets[j]) and _mentions(prog, kids[j], nm, 0) and (not held or _reads_cap(prog, kids[j], 0))
+                    return nm
                 end
             end
         end
@@ -3193,7 +3394,7 @@ rule _order_error(prog ast.ProgramAst, ln Int, root Text) ast.ProgramAst
 end
 
 // The check run on every expression after its parts are typed.
-rule _check_order(prog ast.ProgramAst, id Int) ast.ProgramAst
+rule _check_order(prog ast.ProgramAst, env Env, id Int) ast.ProgramAst
     node = prog.exprs[id]
     kids = [Int]()
     unordered = false
@@ -3236,7 +3437,7 @@ rule _check_order(prog ast.ProgramAst, id Int) ast.ProgramAst
     if kids.len < 2
         return prog
     end
-    root = _order_conflict(prog, kids, unordered)
+    root = _order_conflict(prog, env, kids, unordered)
     if root != ""
         prog = _order_error(prog, node.line, root)
     end
@@ -3259,13 +3460,13 @@ rule _target_idx_kids(prog ast.ProgramAst, id Int) [Int]
     kids
 end
 
-rule _check_order_assign(prog ast.ProgramAst, ln Int, target Int, val Int) ast.ProgramAst
+rule _check_order_assign(prog ast.ProgramAst, env Env, ln Int, target Int, val Int) ast.ProgramAst
     kids = _target_idx_kids(prog, target)
     if kids.len == 0
         return prog
     end
     kids.add(val)
-    root = _order_conflict(prog, kids, true)
+    root = _order_conflict(prog, env, kids, true)
     if root != ""
         prog = _order_error(prog, ln, root)
     end
@@ -3499,6 +3700,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 v2 = prog.exprs[vs[mi]].ty
                 if _known_ty(k2) and mi == 0 and (k2 in ["Float", "Bool", "Bytes", "json.Value"] or k2.starts_with("[") or k2.starts_with("{"))
                     prog.errors.add(f"line {prog.exprs[ks[mi]].line}: a map key must be Text or Int, found {k2}; use a list of records, or convert the key (`Text(x)`)")
+                end
+                kcap = _cap_in(env, k2)
+                if _known_ty(k2) and mi == 0 and kcap != "" and not k2.starts_with("[") and not k2.starts_with("{")
+                    prog.errors.add(f"line {prog.exprs[ks[mi]].line}: a map key must be Text or Int, found {_cap_phrase(k2, kcap)}; use a plain field as the key")
                 end
                 if _known_ty(k2)
                     if first_key == ""
@@ -3736,6 +3941,19 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         end
                     end
                 end
+                if op in ["==", "!="] and not _types_clash(lt, rt) and not _bare_case(prog, env, lhs) and not _bare_case(prog, env, rhs)
+                    if _cap_in(env, lt) != ""
+                        prog = _no_cap_cmp(prog, env, ln, op, "compare", lt)
+                    else
+                        prog = _no_cap_cmp(prog, env, ln, op, "compare", rt)
+                    end
+                end
+                if op in ["<", "<=", ">", ">="] and (lt.starts_with("[") or lt.starts_with("{"))
+                    prog = _no_cap_cmp(prog, env, ln, op, "order", lt)
+                end
+                if op in ["in", "not in"] and rt.starts_with("[") and _known_ty(rt)
+                    prog = _no_cap_cmp(prog, env, ln, op, "compare", _elem_type(rt))
+                end
                 if op in ["==", "!="] and _types_clash(lt, rt)
                     prog.errors.add(f"line {ln}: `{op}` compares {lt} with {rt}, which are never equal; compare values of the same type (convert one first, e.g. `Text(n)` or `Int(s)`)")
                 end
@@ -3786,6 +4004,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
         ast.EChain(_, items) =>
             each it from items
                 prog = _check_expr(prog, env, it, "")
+                prog = _no_cap_cmp(prog, env, ln, "a < b < c", "compare", prog.exprs[it].ty)
             end
             ty = "Bool"
         ast.EField(base, fname) =>
@@ -4067,6 +4286,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         else if fname in ["sorted", "reversed", "unique"] and (bt.starts_with("[") or bt == "Text" or bt == "?")
                             if fname == "sorted" and bt.starts_with("[") and not _orderable_elem(_elem_type(bt))
                                 prog.errors.add(f"line {ln}: `.sorted` with no key cannot order `{_elem_type(bt)}` items (they would keep their old order); use `.sorted(field)` or `.sorted(rule)`")
+                            end
+                            if fname == "unique" and bt.starts_with("[") and _known_ty(bt)
+                                prog = _no_cap_cmp(prog, env, ln, ".unique", "compare", _elem_type(bt))
                             end
                             ty = bt
                         else if fname in ["first", "last", "min", "max"] and (bt.starts_with("[") or bt == "?")
@@ -4807,6 +5029,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         if args.len == 1 and _ty_has_bytes(env, prog.exprs[args[0]].ty, 0)
                             prog.errors.add(f"line {ln}: `json.{mname}` cannot encode Bytes; encode it first with `base64.encode(b)`")
                         end
+                        if args.len == 1
+                            prog = _no_cap_json(prog, env, ln, f"json.{mname}", "encode", prog.exprs[args[0]].ty)
+                        end
                         ty = "Text"
                     else if bt == "StdMod:json" and mname == "parse"
                         if arg_names.len > args.len and _ty_has_bytes(env, arg_names[args.len], 0)
@@ -4952,6 +5177,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text"
                     else if mname in ["split", "words"] and (bt == "Text" or bt == "?")
                         ty = "[Text]"
+                    else if mname in ["contains", "index_of", "count", "unique"] and bt.starts_with("[") and _known_ty(bt) and _cap_in(env, bt) != ""
+                        prog = _no_cap_cmp(prog, env, ln, f".{mname}", "compare", _elem_type(bt))
+                        ty = {"contains": "Bool", "index_of": "Int?", "count": "Int"}.get(mname).or(bt)
                     else if mname in ["contains", "starts_with", "ends_with"] and (bt == "Text" or bt.starts_with("[") or _is_map(bt) or bt == "?")
                         ty = "Bool"
                     else if mname == "index_of" and (bt == "Text" or bt.starts_with("[") or bt == "?")
@@ -5121,7 +5349,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             end
     end
     prog.exprs[id].ty = ty
-    prog = _check_order(prog, id)
+    prog = _check_order(prog, env, id)
     prog
 end
 
@@ -6166,7 +6394,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                             _ => _ = 0
                         end
                 end
-                prog = _check_order_assign(prog, st.line, target, val)
+                prog = _check_order_assign(prog, env, st.line, target, val)
             ast.SExpr(ex) => prog = _check_expr(prog, env, ex, "")
             ast.SDefer(ex) => prog = _check_defer(prog, env, ex, st.line)
             ast.SReturn(ex) =>
@@ -6357,7 +6585,7 @@ rule _build_env(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAst})
     each k from prog.consts
         const_names.add(k.name)
     end
-    Env(mod_name, names, rules, datas, choices, v2c, mods, prog.uses, const_names, "", "", "", [Text](), [Text](), {Text: Text}())
+    Env(mod_name, names, rules, datas, choices, v2c, mods, prog.uses, const_names, "", "", "", [Text](), [Text](), {Text: Text}(), {Text: Text}())
 end
 
 // The types of the constants of module `modn`, keyed `modn.NAME`, as they read from outside it. Errors inside the module
@@ -6504,6 +6732,39 @@ rule _bad_key_in(t Text) Text
     ""
 end
 
+// A map type written with a key that is or holds a capability, at any depth of `t`; `where` says where the type is written.
+rule _cap_key_err(prog ast.ProgramAst, env Env, ln Int, t Text, where Text) ast.ProgramAst
+    k = _cap_key_in(env, t)
+    if k != ""
+        prog.errors.add(f"line {ln}: a map key must be Text or Int, found {_cap_phrase(k, _cap_in(env, k))}{where}; use a plain field as the key")
+    end
+    prog
+end
+
+rule _cap_key_in(env Env, t Text) Text
+    if t.len < 2 or _cap_in(env, t) == ""
+        return ""
+    end
+    if t.ends_with("?") or (t.starts_with("[") and t.ends_with("]"))
+        inner = t[0..t.len - 1]
+        if t.starts_with("[") and t.ends_with("]")
+            inner = t[1..t.len - 1]
+        end
+        return _cap_key_in(env, inner)
+    end
+    if not _is_set(t) and _is_map(t) and t.ends_with("}")
+        k = _map_key_type(t)
+        if _cap_in(env, k) != ""
+            if _bad_key_in(t) == ""
+                return k
+            end
+            return ""
+        end
+        return _cap_key_in(env, _map_val_type(t))
+    end
+    ""
+end
+
 // Group 22: the brackets of `[T]()` / `{K: V}()` must hold type names. `["".Value]()` was taken as an unknown item type and
 // ran as a list of anything; `[zzz.Value]()` with no module `zzz` checked cleanly. "" when `eid` is a type, else the message.
 rule _type_expr_bad(prog ast.ProgramAst, env Env, eid Int) Text
@@ -6582,6 +6843,7 @@ rule _check_type_arg(prog ast.ProgramAst, env Env, ln Int, t Text, call Text) as
         prog.errors.add(f"line {ln}: {_unknown_type_msg(env, uw, where)}")
         return prog
     end
+    prog = _no_cap_json(prog, env, ln, call, "make", t)
     _check_written_type(prog, env, ln, t)
 end
 
@@ -6597,7 +6859,7 @@ rule _check_written_type(prog ast.ProgramAst, env Env, ln Int, t Text) ast.Progr
     if bk != ""
         prog.errors.add(f"line {ln}: a map key must be Text or Int, found {bk}; use a list of records, or convert the key (`Text(x)`)")
     end
-    prog
+    _cap_key_err(prog, env, ln, t, "")
 end
 
 // `s.len()`: a property called like a method gives "`.len` is a property, drop the `()` (`s.len`)"; "" otherwise.
@@ -6957,8 +7219,9 @@ rule _check_native_rule(prog ast.ProgramAst, env Env, r ast.RuleDecl) ast.Progra
     prog
 end
 
-rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAst}) ast.ProgramAst
+rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAst}, caps {Text: Text}) ast.ProgramAst
     env = _build_env(mod_name, prog, mods)
+    env.caps = caps
     seen_d = [Text]()
     each d from prog.datas
         if d.name in seen_d
@@ -7024,6 +7287,7 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
             if ubk != ""
                 prog.errors.add(f"line {ud.line}: a map key must be Text or Int, found {ubk} (field `{uf.name}` of `{ud.name}`)")
             end
+            prog = _cap_key_err(prog, env, ud.line, uf.ty, f" (field `{uf.name}` of `{ud.name}`)")
         end
     end
     each uc from prog.choices
@@ -7048,6 +7312,7 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
             if ubk3 != ""
                 prog.errors.add(f"line {ur.line}: a map key must be Text or Int, found {ubk3} (parameter `{up.name}` of rule `{ur.name}`)")
             end
+            prog = _cap_key_err(prog, env, ur.line, up.ty, f" (parameter `{up.name}` of rule `{ur.name}`)")
         end
         uw4 = _unknown_type_name(env, ur.ret_ty)
         if uw4 == ""
@@ -7061,6 +7326,7 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
         if ubk4 != ""
             prog.errors.add(f"line {ur.line}: a map key must be Text or Int, found {ubk4} (result of rule `{ur.name}`)")
         end
+        prog = _cap_key_err(prog, env, ur.line, ur.ret_ty, f" (result of rule `{ur.name}`)")
     end
 
     // a variant is found by its name alone, so a name may be declared once
@@ -7298,9 +7564,10 @@ rule check_bundle(bundle ast.ModuleBundle) ast.ModuleBundle
     each m from bundle.modules
         mods[m.name] = m.prog
     end
+    caps = _cap_types(mods)
     each idx from 0..bundle.modules.len
         m = bundle.modules[idx]
-        checked = _check_module(m.name, m.prog, mods)
+        checked = _check_module(m.name, m.prog, mods, caps)
         mods[m.name] = checked
         bundle.modules[idx] = ast.LoadedModule(m.name, checked, m.origin, m.file)
         each e from checked.errors
@@ -7312,7 +7579,7 @@ end
 
 >> check(ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text](), [Int](), [Text]())).errors.len == 0
 rule check(prog ast.ProgramAst) ast.ProgramAst
-    _check_module("main", prog, {Text: ast.ProgramAst}())
+    _check_module("main", prog, {Text: ast.ProgramAst}(), _cap_types({"main": prog}))
 end
 
 // A method call on a set `{T}` (`bt`): `.add(x)` / `.remove(x)` change it in place; `.union`, `.intersect`, `.minus` take a set
@@ -7651,7 +7918,7 @@ rule _bare_msg(prog ast.ProgramAst, ex Int) Text
                         each r from prog.rules
                             if r.name == cn and r.ret_ty != "" and r.ret_ty != "Nothing" and r.err_ty == "" and not (f"rule {cn}" in prog.natives)
                                 each a from cargs
-                                    if a < 0 or a >= prog.exprs.len or _cap_like(prog.exprs[a].ty)
+                                    if a < 0 or a >= prog.exprs.len or _cap_like(prog.exprs[a].ty) or _cap_named(_cap_types({"own": prog}), "own", [Text](), prog.exprs[a].ty) != ""
                                         return ""
                                     end
                                 end

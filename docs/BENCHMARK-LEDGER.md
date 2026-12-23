@@ -772,3 +772,13 @@ Test: `compiler/tests/limits21/run.sh` (`D3`: incomplete project whose target ex
 - **Docs:** README "Left out on purpose" has a line for each item that stays out for good.
 - **Bar:** Windows manifest 1834/0 (1835 rows since: `warn_last.hua`, run alone), suites 31/31, strict, lang policy and the file check OK; WSL gate PASS; san_compiler 1835/0, 0 reports; fuzz_typed 2000, 0 disagree; typed_run_diff 636/636 (1 skipped by list); nine_build 20, 0 disagree (zig builds skipped: not installed). macOS not run.
 - **Compiler:** seed c075074c.
+
+## L1b: a type that holds a capability is treated as one (Dec 23 2026)
+- **Change:** the checker looks for a capability at any depth of a type (record, choice, list, map, option, a module's types). `xs.map(shout)` where `shout` takes a record with an `io.Out` field compiled and printed before; it is an error now. Applied to `.map`/`.keep`/`.any`/`.all`, `.sorted` (rule, `desc` and `.field`), `==`, `<`, `in`/`contains`/`index_of`/`count`/`unique`, map keys, `json.emit`/`emit_pretty`/`parse<T>`, `csv.recs`/`ask`, the rule about calls in one expression whose order is not defined, and the warning about a dropped result. Sets already took only Text and Int.
+- **Decided while building:** a bare capability in `==` is refused too; `x == Absent`, `xs == []` and `s == Idle` (a variant without fields) stay legal, as does `.sorted(.name)` by a plain field.
+- **Failing first:** 25 reject fixtures in `compiler/tests/cap_inside`; the compiler before this change accepts 23 (sets were refused already; one was refused for another reason). `ok.hua` holds what must stay legal.
+- **Programs that newly fail: none.** Checked before the change was made final: 899 tracked files that are not reject fixtures, and 1,493 files of the apps folder (read only). 20 files there fail, all of them with the compiler before this change too, with the same messages.
+- **Existing code:** 914 files, as a program and as a test: generated C byte-identical.
+- **Bar:** Windows manifest 1862/0, suites 31/31, strict, lang policy and the file check OK; WSL gate PASS; san_compiler 1862/0, 0 reports; fuzz_typed 2000, 0 disagree; typed_run_diff 637/637 (1 skipped by list); nine_build 20, 0 disagree (zig builds skipped: not installed). macOS not run.
+- **Manual, in the same commit:** FM.md says how to write a brace in an f-string (`{{`), and that `run_args` puts error output into `.stdout` while `run` leaves it on the program's own stderr. Both checked by running them on Windows and WSL; no behaviour changed.
+- **Compiler:** seed ce4d5a5f.

@@ -1,0 +1,62 @@
+// What stays legal for a type that holds a capability: `each`, a plain field, a sort by a plain field, a test for the empty case, storing it,
+// and a rule that prints on a line of its own.
+use parts
+
+data Holder
+    out io.Out
+    n Int
+end
+
+choice Msg
+    Quiet
+    Loud(h Holder)
+end
+
+data Tree
+    kids [Tree]
+    note Text
+end
+
+rule shout(h Holder) Int
+    h.out.print(f"n is {h.n}")
+    h.n * 2
+end
+
+rule twice(n Int) Int
+    n * 2
+end
+
+rule find(hs [Holder], n Int) Holder?
+    each h from hs
+        if h.n == n
+            return Hold(h)
+        end
+    end
+    Absent
+end
+
+>> Tree([Tree([Tree](), "a")], "b") == Tree([Tree([Tree](), "a")], "b")
+rule kinds(m Msg) Text
+    if m == Quiet
+        return "quiet"
+    end
+    "loud"
+end
+
+rule main(sys)
+    hs = [Holder(sys.out, 3), Holder(sys.out, 1)]
+    hs.add(Holder(sys.out, 2))
+    total = 0
+    each h from hs.sorted(.n)
+        total += shout(h)
+    end
+    ns = [Int]()
+    each h from hs
+        ns.add(h.n)
+    end
+    sys.print(f"{total} {ns.map(twice)} {hs == []} {find(hs, 9) == Absent} {hs.reversed.len} {shout(hs[0])} {hs[0].n}")
+    shout(hs[0])
+    sys.print(kinds(Quiet) + " " + kinds(Loud(hs[0])))
+    d = parts.desk(sys.out, 7)
+    sys.print(f"{parts.write(d)}")
+end

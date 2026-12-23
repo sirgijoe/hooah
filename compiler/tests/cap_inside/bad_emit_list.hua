@@ -1,0 +1,23 @@
+// At any depth.
+use json
+
+data Holder
+    out io.Out
+    n Int
+end
+
+choice Msg
+    Quiet
+    Loud(h Holder)
+end
+
+rule shout(h Holder) Int
+    h.out.print("side effect")
+    h.n * 2
+end
+
+rule main(sys)
+    a = Holder(sys.out, 1)
+    hs = [a, Holder(sys.out, 2)]
+    sys.print(json.emit_pretty({"x": [Loud(a)]}))
+end

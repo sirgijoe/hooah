@@ -1,0 +1,25 @@
+// And for a parameter.
+rule size(m {Holder: Int}) Int
+    m.len
+end
+
+data Holder
+    out io.Out
+    n Int
+end
+
+choice Msg
+    Quiet
+    Loud(h Holder)
+end
+
+rule shout(h Holder) Int
+    h.out.print("side effect")
+    h.n * 2
+end
+
+rule main(sys)
+    a = Holder(sys.out, 1)
+    hs = [a, Holder(sys.out, 2)]
+    sys.print(f"{size({a: 1})}")
+end

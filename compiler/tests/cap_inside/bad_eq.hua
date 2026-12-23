@@ -1,0 +1,21 @@
+// Two records that hold a capability cannot be compared: `==` answered `false` without a word.
+data Holder
+    out io.Out
+    n Int
+end
+
+choice Msg
+    Quiet
+    Loud(h Holder)
+end
+
+rule shout(h Holder) Int
+    h.out.print("side effect")
+    h.n * 2
+end
+
+rule main(sys)
+    a = Holder(sys.out, 1)
+    hs = [a, Holder(sys.out, 2)]
+    sys.print(f"{a == a}")
+end

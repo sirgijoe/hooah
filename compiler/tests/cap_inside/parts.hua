@@ -1,0 +1,23 @@
+// A record of another module that holds a capability two levels down (used by bad_module.hua and ok.hua).
+data Pen
+    out io.Out
+end
+
+data Desk
+    pens {Text: Pen?}
+    n Int
+end
+
+rule desk(out io.Out, n Int) Desk
+    Desk({"red": Hold(Pen(out))}, n)
+end
+
+rule write(d Desk) Int
+    each p from d.pens.values
+        when p
+            Hold(pen) => pen.out.print("side effect")
+            Absent => _ = 0
+        end
+    end
+    d.n
+end
