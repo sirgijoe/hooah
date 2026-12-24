@@ -105,8 +105,9 @@ choice StmtKind
     SWhile(cond Int, body [Int])
     SEach(var_name Text, iter Int, body [Int])
     SWhen(head Int, arms [ArmNode])
-    // L1: `defer <call>`: the receiver and the arguments are evaluated here, the call runs when the enclosing block ends
-    SDefer(call Int)
+    // L1: `defer <call>`: the receiver and the arguments are evaluated here, the call runs when the enclosing block ends; `ignored` for
+    // `defer _ = <call>`: its failure is dropped on purpose
+    SDefer(call Int, ignored Bool)
 end
 
 data StmtNode

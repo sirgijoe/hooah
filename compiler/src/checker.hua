@@ -6327,7 +6327,7 @@ rule _check_stmt(prog ast.ProgramAst, env Env, sid Int, ret_ty Text) Env
                 _ => prog = _check_expr(prog, env, target, "")
             end
         ast.SExpr(ex) => prog = _check_expr(prog, env, ex, "")
-        ast.SDefer(ex) => prog = _check_expr(prog, env, ex, "")
+        ast.SDefer(ex, _) => prog = _check_expr(prog, env, ex, "")
         ast.SReturn(ex) =>
             if ex >= 0
                 prog = _check_expr(prog, env, ex, ret_ty)
@@ -7072,7 +7072,21 @@ end
 
 // L1: what follows `defer` must be a call that does something: a rule of the program, or a method of a capability. It works on copies taken
 // at the `defer` line and its result is dropped, so a change to a list or a computed value would do nothing; that is an error.
-rule _check_defer(prog ast.ProgramAst, env Env, ex Int, ln Int) ast.ProgramAst
+// `defer _ = f(x)` says that the failure is ignored on purpose, so a call that cannot fail there is an error too.
+rule _check_defer(prog ast.ProgramAst, env Env, ex Int, ignored Bool, ln Int) ast.ProgramAst
+    n0 = prog.errors.len
+    prog = _check_defer_call(prog, env, ex, ln)
+    if ignored and prog.errors.len == n0
+        df = _defer_fail(prog, ex)
+        if df.known and df.err == ""
+            sh = _deferred_name(prog, ex)
+            prog.errors.add(f"line {ln}: `defer _ = ..` ignores a failure on purpose, but this call cannot fail; write `defer {sh}(..)`")
+        end
+    end
+    prog
+end
+
+rule _check_defer_call(prog ast.ProgramAst, env Env, ex Int, ln Int) ast.ProgramAst
     n0 = prog.errors.len
     prog = _check_expr(prog, env, ex, "")
     if prog.errors.len > n0
@@ -7080,7 +7094,7 @@ rule _check_defer(prog ast.ProgramAst, env Env, ex Int, ln Int) ast.ProgramAst
     end
     why = ""
     when prog.exprs[ex].kind
-        ast.ETry(_) => why = "takes a call without `?`: the block is already leaving, so a failure of the deferred call is ignored; remove the `?`"
+        ast.ETry(_) => why = "takes a call without `?`: the block is already leaving, so there is nothing to hand the failure to; remove the `?` (`defer _ = f(x)` ignores a failure on purpose)"
         ast.EField(_, nm) => why = f"needs a call that does something (`defer files.close(id)`); `.{nm}` only gives a value, which would be dropped"
         ast.ECall(callee, _, _) =>
             if _value_call(prog, callee)
@@ -7111,6 +7125,62 @@ rule _check_defer(prog ast.ProgramAst, env Env, ex Int, ln Int) ast.ProgramAst
     prog
 end
 
+// How the call `ex` can fail ("fs.Error"), "" when it cannot; `known` is false when its type is not known.
+data DeferFail
+    err Text
+    known Bool
+end
+
+rule _defer_fail(prog ast.ProgramAst, ex Int) DeferFail
+    ty = prog.exprs[ex].ty
+    if _top_bang(ty) >= 0
+        return DeferFail(ty[_top_bang(ty) + 1..ty.len], true)
+    end
+    when prog.exprs[ex].kind
+        ast.ECall(callee, _, _) =>
+            when prog.exprs[callee].kind
+                ast.EField(b, m) =>
+                    // its type is not known without a `<T>`, but it always can fail
+                    if m == "ask" and prog.exprs[b].ty == "ai.Model"
+                        return DeferFail("ai.Error", true)
+                    end
+                _ => _ = 0
+            end
+        _ => _ = 0
+    end
+    DeferFail("", ty == "Nothing" or _known_ty(ty))
+end
+
+// The deferred call as its messages show it: `files.remove`, `h.done`; `f` for one without a name (`fs[0](1)`).
+rule _deferred_name(prog ast.ProgramAst, ex Int) Text
+    nm = ""
+    when prog.exprs[ex].kind
+        ast.ECall(callee, _, _) => nm = _expr_label(prog, callee)
+        _ => _ = 0
+    end
+    if nm == ""
+        return "f"
+    end
+    nm
+end
+
+// A deferred call that can fail: the failure reaches nobody, so say so, unless `defer _ = ..` drops it on purpose.
+rule _deferred_failures(prog ast.ProgramAst, sids [Int]) [Text]
+    res = [Text]()
+    each sid from sids
+        when prog.stmts[sid].kind
+            ast.SDefer(ex, ignored) =>
+                df = _defer_fail(prog, ex)
+                if not ignored and df.err != ""
+                    sh = _deferred_name(prog, ex)
+                    res.add(f"line {prog.stmts[sid].line}: warning: this deferred call can fail with {df.err}, but the failure is dropped; if it matters, call it without `defer` (with `?` or `when`); to ignore it on purpose, write `defer _ = {sh}(..)`")
+                end
+            _ => _ = 0
+        end
+    end
+    res
+end
+
 // A `defer` that is the last line of a block runs at once, before the work it was meant to follow (the handle is closed before its first
 // use). `what` names the block as the message does; `assigned` is where each name was last assigned, for the fix.
 rule _check_last_defer(prog ast.ProgramAst, body [Int], what Text, assigned {Text: Int}) ast.ProgramAst
@@ -7126,7 +7196,7 @@ rule _check_last_defer(prog ast.ProgramAst, body [Int], what Text, assigned {Tex
                 if nm != ""
                     assigned[nm] = ln
                 end
-            ast.SDefer(ex) =>
+            ast.SDefer(ex, _) =>
                 if i == body.len - 1
                     fix = "move it up, above the lines it should wait for, or write the call without `defer`"
                     each nm2 from _defer_names(prog, ex)
@@ -7390,7 +7460,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                     x_want = ret_ty   // the last value of a rule that returns a rule
                 end
                 prog = _check_expr(prog, env, ex, x_want)
-            ast.SDefer(ex) => prog = _check_defer(prog, env, ex, st.line)
+            ast.SDefer(ex, ignored) => prog = _check_defer(prog, env, ex, ignored, st.line)
             ast.SReturn(ex) =>
                 if ex >= 0
                     prog = _check_expr(prog, env, ex, ret_ty)
@@ -8688,6 +8758,7 @@ rule silent_warnings(prog ast.ProgramAst) [Text]
         sids = _rule_stmts(prog, r.body)
         res = res.concat(_param_copy(prog, r, sids, value_rule))
         res = res.concat(_plain_braces(prog, r, sids))
+        res = res.concat(_deferred_failures(prog, sids))
         res = res.concat(_unreachable(prog, r.body))
         res = res.concat(_lost_result_type(prog, r))
     end
@@ -8740,7 +8811,7 @@ rule _stmt_roots(prog ast.ProgramAst, sid Int) [Int]
             res.add(target)
             res.add(val)
         ast.SExpr(e) => res.add(e)
-        ast.SDefer(e) => res.add(e)
+        ast.SDefer(e, _) => res.add(e)
         ast.SReturn(e) => res.add(e)
         ast.SIf(conds, _, _) => res = conds
         ast.SWhile(c, _) => res.add(c)

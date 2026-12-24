@@ -17,9 +17,12 @@ function Ok($good, $what) { $script:n++; if (-not $good) { Write-Host "FAIL defe
 Hua "check --strict `"$D\warn.hua`""
 $w = @($out | Where-Object { $_.Contains(": warning: ") }) -join "`n"
 Ok ($rc -eq 1 -and $w -ceq ([System.IO.File]::ReadAllText("$D\warn.golden").Replace("`r", "").TrimEnd("`n"))) "warn.hua against warn.golden"
+Hua "check --strict `"$D\fail_warn.hua`""
+$w = @($out | Where-Object { $_.Contains(": warning: ") }) -join "`n"
+Ok ($rc -eq 1 -and $w -ceq ([System.IO.File]::ReadAllText("$D\fail_warn.golden").Replace("`r", "").TrimEnd("`n"))) "fail_warn.hua against fail_warn.golden"
 Hua "check --strict `"$D\kinds_leak.hua`""
 Ok (@($out | Where-Object { $_.Contains("is still open when") }).Count -eq 8) "kinds_leak.hua: want 8 leak warnings"
-foreach ($f in @("quiet", "kinds", "edges")) { Hua "check --strict `"$D\$f.hua`""; Ok ($rc -eq 0 -and -not $all.Contains("warning")) "$f.hua --strict" }
+foreach ($f in @("quiet", "kinds", "edges", "fail_ok")) { Hua "check --strict `"$D\$f.hua`""; Ok ($rc -eq 0 -and -not $all.Contains("warning")) "$f.hua --strict" }
 
 # 200 examples that open one handle and fault, then one that opens many: the test harness closed what each fault left open
 function Harness($name, $ty, $open, $make, $body, $want) {
@@ -52,19 +55,29 @@ Hua "run `"$T\stop.hua`" x"
 Ok ($rc -eq 3 -and $all.Contains("start") -and -not $all.Contains("deferred")) "sys.exit runs no deferred call"
 
 # the tools
-Copy-Item "$D\names.hua", "$D\exits.hua" "$T\p"; Put "$T\p\hua.toml" ""
+Copy-Item "$D\names.hua", "$D\exits.hua", "$D\fail_ok.hua", "$D\fail_lib.hua" "$T\p"; Put "$T\p\hua.toml" ""
 Hua "impact `"$T\p\names.hua`" defer"; Ok ($all.Contains("IMPACT defer: 4 sites") -and -not $all.Contains("names.hua:29")) "impact does not count the word defer"
 Hua "impact `"$T\p\exits.hua`" boom"; Ok ($all.Contains("call in rule failing")) "impact in a deferred call"
 Hua "slice `"$T\p\exits.hua`" last_first"; Ok ($all.Contains('defer say(files, "c")') -and $all.Contains("rule say(files fs.Files, word Text)")) "slice"
 Hua "outline `"$T\p\exits.hua`""; Ok ($all.Contains("rule last_first(files fs.Files)")) "outline"
 Hua "rename `"$T\p\names.hua`" defer later"
-$t1 = [System.IO.File]::ReadAllText("$T\p\names.hua"); Ok ($rc -eq 0 -and $t1.Contains('    defer files.remove("a")') -and $t1.Contains("    later(6)")) "rename of a rule called defer"
+$t1 = [System.IO.File]::ReadAllText("$T\p\names.hua"); Ok ($rc -eq 0 -and $t1.Contains('    defer _ = files.remove("a")') -and $t1.Contains("    later(6)")) "rename of a rule called defer"
 Hua "rename `"$T\p\exits.hua`" say tell"
 $t2 = [System.IO.File]::ReadAllText("$T\p\exits.hua"); Ok ($rc -eq 0 -and $t2.Contains('    defer tell(files, "c")')) "rename inside a deferred call"
+Hua "impact `"$T\p\fail_ok.hua`" risky"; Ok ($all.Contains("call in rule order")) "impact in defer _ ="
+Hua "slice `"$T\p\fail_ok.hua`" leaves"; Ok ($all.Contains('defer _ = risky(files, "bye")') -and $all.Contains("rule risky(files fs.Files, word Text) Int fails Text")) "slice of defer _ ="
+Hua "outline `"$T\p\fail_ok.hua`""; Ok ($all.Contains("rule leaves(files fs.Files, n Int) Int fails Text")) "outline with defer _ ="
+Hua "rename `"$T\p\fail_ok.hua`" risky shaky"
+$t3 = [System.IO.File]::ReadAllText("$T\p\fail_ok.hua"); Ok ($rc -eq 0 -and $t3.Contains('    defer _ = shaky(files, "bye")') -and $t3.Contains("v = fail_lib.risky(n)?")) "rename inside defer _ ="
+Hua "test `"$T\p\fail_ok.hua`""; Ok ($all.Contains("7 examples: 7 passed")) "fail_ok.hua after rename"
+Put "$T\new2.txt" "rule leaves(files fs.Files, n Int) Int fails Text`n    defer _ = shaky(files, `"bye`")`n    v = fail_lib.risky(n)?`n    Pass(v + v)`nend`n"
+Hua "patch `"$T\p\fail_ok.hua`" leaves --body-file `"$T\new2.txt`" --no-fuzz"; Ok ($rc -eq 0 -and ([System.IO.File]::ReadAllText("$T\p\fail_ok.hua")).Contains("Pass(v + v)")) "patch a rule with defer _ ="
 Hua "test `"$T\p\exits.hua`""; Ok ($all.Contains("14 examples: 14 passed")) "exits.hua after rename"
 Put "$T\new.txt" "rule last_first(files fs.Files)`n    defer tell(files, `"a`")`n    defer tell(files, `"b`")`n    defer tell(files, `"c`")`n    tell(files, `"end`")`nend`n"
 Hua "patch `"$T\p\exits.hua`" last_first --body-file `"$T\new.txt`" --no-fuzz"; Ok ($rc -eq 0) "patch a rule with defer"
 Put "$T\p\f.hua" "rule f(files fs.Files)`n  if true`n      defer files.close(1)`n  end`nend`n"
 Hua "fmt `"$T\p\f.hua`""; Ok (([System.IO.File]::ReadAllText("$T\p\f.hua")).Contains("`n        defer files.close(1)")) "fmt"
+Put "$T\p\g.hua" "rule g(files fs.Files)`n  if true`n      defer _ = files.remove(`"a`")`n      files.close(1)`n  end`nend`n"
+Hua "fmt `"$T\p\g.hua`""; Ok (([System.IO.File]::ReadAllText("$T\p\g.hua")).Contains("`n        defer _ = files.remove(`"a`")")) "fmt of defer _ ="
 Hua "fm --topic defer"; Ok ($all.Contains("last-first")) "fm --topic defer"
 if ($fail -eq 0) { Write-Host "PASS defer (Windows, $n checks)" } else { exit 1 }

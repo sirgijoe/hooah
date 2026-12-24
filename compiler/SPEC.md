@@ -52,7 +52,7 @@ Blocks do **not** rely on indentation to close; every compound header closes wit
 - **Conditionals:** `if cond` / `else if cond` / `else` ... `end`.
 - **Loops:** `while cond ... end`, `each x from xs ... end`, `each i from 0..n ... end`, `break`, `continue`.
 - **Values that hold a capability:** a type with a capability in it at any depth is treated as a capability: no `==`, order, membership, sort key, map key or JSON, and no per-item rule takes it (`.map`, `.keep`, `.any`, `.all`, `.sorted(rule)`, `.fold`). Its plain fields can be used for all of these.
-- **Cleanup:** `defer <call>` runs the call (a rule, or a method of a capability) when its enclosing block ends, on every way out except a fault and `sys.exit`; last `defer` first; receiver and arguments are evaluated on the `defer` line; its result and failure are dropped. A `defer` that is the last statement of its block is an error (it would run at once). `defer` is a word only at the start of a statement with a name after it.
+- **Cleanup:** `defer <call>` runs the call (a rule, or a method of a capability) when its enclosing block ends, on every way out except a fault and `sys.exit`; last `defer` first; receiver and arguments are evaluated on the `defer` line; its result and failure are dropped. `check` warns when the call can fail; `defer _ = <call>` drops the failure on purpose, runs the same, and is an error when the call cannot fail. A `defer` that is the last statement of its block is an error (it would run at once). `defer` is a word only at the start of a statement with a name after it.
 - **Pattern matching (`when`):**
   ```text
   when res

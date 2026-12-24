@@ -26,7 +26,7 @@ end
 
 rule called(files fs.Files) Int
     defer(4)
-    defer files.remove("a")
+    defer _ = files.remove("a")
     defer(6)
 end
 

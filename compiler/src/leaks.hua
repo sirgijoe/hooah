@@ -793,7 +793,7 @@ rule _block(ctx Ctx, st Walk, body [Int], tail Bool) Walk
                     end
                 end
             ast.SReturn(ex) => st = _result(ctx, st, ex, ln, f"`return` on line {ln} leaves")
-            ast.SDefer(ex) =>
+            ast.SDefer(ex, _) =>
                 // from here on every way out runs the call, so an id it closes is settled
                 st = _eval(ctx, st, ex)
                 st.ended = false
@@ -852,7 +852,7 @@ rule leak_warnings(prog ast.ProgramAst, mod_name Text, mods [ast.LoadedModule]) 
     end
     each s from prog.stmts
         when s.kind
-            ast.SDefer(_) =>
+            ast.SDefer(_, _) =>
                 any = true
                 break
             _ => _ = 0

@@ -1765,13 +1765,23 @@ rule _is_defer(p Parser) Bool
 end
 
 >> parse("rule f(x Int)\n    defer g(x)\nend\n").stmts.len == 1
->> parse("rule f(x Int)\n    defer y = g(x)\nend\n").errors == ["line 2: `defer` takes one call, not an assignment; write `defer f(x)`"]
+>> parse("rule f(x Int)\n    defer y = g(x)\nend\n").errors == ["line 2: `defer` takes one call, not an assignment; write `defer f(x)` (or `defer _ = f(x)` to ignore a failure on purpose)"]
+>> parse("rule f(x Int)\n    defer _ = g(x)\nend\n").errors == []
+>> parse("rule f(x Int)\n    defer _ += g(x)\nend\n").errors.len == 1
+>> parse("rule f(x Int)\n    defer _ = y = g(x)\nend\n").errors.len == 1
+>> parse("rule f(x Int)\n    defer _ = return\nend\n").errors == ["line 2: `defer` takes one call that runs when the block ends (`defer files.close(id)`), not `return`"]
 >> parse("rule f(x Int)\n    defer return\nend\n").errors == ["line 2: `defer` takes one call that runs when the block ends (`defer files.close(id)`), not `return`"]
 rule _parse_defer(p Parser) StmtParse
     t = _tok(p)
     p = _bump(p)
     nt = _tok(p)
-    if nt.kind == "KW"
+    eq = _tok_at(p, 1)
+    ignored = nt.kind == "IDENT" and nt.val == "_" and eq.kind == "OP" and eq.val == "=" and _tok_at(p, 2).line == t.line
+    if ignored
+        p = _bump(_bump(p))
+        nt = _tok(p)
+    end
+    if nt.kind == "KW" and nt.val in ["return", "break", "continue", "if", "while", "each", "when", "end"]
         return StmtParse(_err(p, t.line, f"`defer` takes one call that runs when the block ends (`defer files.close(id)`), not `{nt.val}`"), -1, false)
     end
     ex = _parse_expr(p)
@@ -1781,9 +1791,9 @@ rule _parse_defer(p Parser) StmtParse
     p = ex.p
     op = _tok(p)
     if op.kind == "OP" and op.val in ["=", "+=", "-=", "*=", "/="]
-        return StmtParse(_err(p, t.line, "`defer` takes one call, not an assignment; write `defer f(x)`"), -1, false)
+        return StmtParse(_err(p, t.line, "`defer` takes one call, not an assignment; write `defer f(x)` (or `defer _ = f(x)` to ignore a failure on purpose)"), -1, false)
     end
-    _add_stmt(p, ast.SDefer(ex.id), t.line)
+    _add_stmt(p, ast.SDefer(ex.id, ignored), t.line)
 end
 
 rule _parse_stmt(p Parser) StmtParse

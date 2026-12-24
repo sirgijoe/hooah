@@ -96,11 +96,11 @@ rule last_first(files fs.Files)
     say(files, "end")
 end
 
-// a deferred call that fails is ignored; the ones before it still run
+// a deferred call that fails is ignored (`defer _ =`: on purpose); the ones before it still run
 rule failing(files fs.Files) Text
     if true
         defer say(files, "still")
-        defer boom(true)
+        defer _ = boom(true)
         say(files, "work")
     end
     trace(files)
