@@ -830,3 +830,15 @@ Test: `compiler/tests/limits21/run.sh` (`D3`: incomplete project whose target ex
 - **Apps folder (copy, 2,231 files):** `hua test` with the new compiler: 26 fail: 25 do not check, the same 25 as with the compiler before, and one hit a cache error of the bundled zig and passed when run again. No example fails.
 - **Bar (run in a clone of the same commits):** Windows manifest 2040/0, suites 35/35, strict, lang policy and the file check OK; WSL gate PASS; san_compiler 2040/0, 0 reports; fuzz_typed 2000, 0 disagree; typed_run_diff 658/659: the one difference was the new `l4/append.hua` itself, which printed a time and left its files behind; it does neither now and was run again on its own, with no difference; nine_build 20, 0 disagree (zig builds skipped: not installed). macOS not run.
 - **Compiler:** seed ccb68e0d.
+
+## Bugs from the app builders, second batch (Dec 23 2026)
+- **Fixed, test first** (`compiler/tests/apps_bugs1`, `compiler/tests/opt_open`, plugin tests): B69 write through a dangling link; B30 key in `Text(http.Error)`; B63 permissions on `copy` and `replace` (Linux, macOS); B41 `html.escape` and `'`; B37 child line over 8 MB; B88 ended programs counting toward 16; B43 self tail calls with boxed parameters; B56, B62 zero byte cutting child output and `sys.read_line`; B36 redis read-ahead; B39 textdiff and CR; and `[Absent]` taking bare values.
+- **Found on the way:** child output was lost when a read crossed the 8 MB that are held: `read_line` gave 133,688 of 300,000 lines. Every line read also moved everything held.
+- **`read_line`, 400,000 lines (22 MB), Windows:** 13.0 to 13.1 s before with 8.4 of 21.5 M characters delivered; 0.93 to 1.02 s after, all delivered. `poll`: 536 to 560 ms before, 565 to 601 after.
+- **Self tail calls, Windows, before / after:** 50 x 200,000 turns with a list 220 to 240 / 61 to 69 ms; 10 x 200,000 with a record 180 to 200 / 139 to 156; 20 x 200,000 growing a list 254 to 260 / 177 to 198.
+- **File writes (5,000 new, overwrite, append, write+replace; 2,000 copies):** no difference outside the noise on Windows or Linux (WSL).
+- **redis on loopback:** 3,000 GET 344 to 434 ms before, 344 to 377 after; 5,000 GET in a pipeline 30 to 43 / 30 to 31; 5,000-item LRANGE 15 to 16 / 15 to 16; one 4 MB GET 13 to 16 / 13 to 15.
+- **Flush to disk, NOT added, ms per file of 100 bytes:** Windows write 0.19 to 0.21, with a flush 3.8 to 4.9; write+replace 0.49 to 0.52, with a flush 4.9 to 5.5. WSL (virtual disk) 0.05 to 0.09, with a flush 3.6 to 4.4.
+- **`Absent` check:** 1,867 app files that name `Absent`, old against new compiler: no result differs.
+- **Self-compile (same source, 6 runs each, Windows):** 4.03 to 4.09 s before, 4.05 to 4.08 s after.
+- **Bar:** Windows manifest 2142/0, suites 38/38, strict, lang policy and the file check OK. WSL: `tools/gate` PASS (the first run failed one step, the golden copy of `fm --brief`, updated since); san_compiler 2142/0, 0 reports; fuzz_typed 2000, 0 disagree; typed_run_diff 667/667; nine_build 20, 0 disagree (zig builds skipped: not installed). macOS not run.
