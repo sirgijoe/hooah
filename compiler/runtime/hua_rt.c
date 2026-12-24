@@ -6001,8 +6001,10 @@ static HuaVal ai_bad_reply(const char* why, HuaVal raw) {
     return hua_fail(hua_data("ai.BadReply", 1, 2, fn, fv, why));
 }
 
-static HuaVal json_parse_big(HuaVal txt, bool* big);
-static const char* json_fail_text(HuaVal r);
+static HuaVal json_read(HuaVal txt, bool keep_big);
+static bool json_is_big(HuaVal v);
+static bool json_has_big(HuaVal v);
+static HuaVal ai_big_reply(HuaVal v, const char* tn, HuaVal raw);
 
 /* model.ask<T>(prompt). A fake model (ai.fake(replies)) answers with the next reply and treats it the way a real
    model's text would be read:
@@ -6021,14 +6023,13 @@ HuaVal hua_ai_ask(HuaVal cap, HuaVal prompt, const char* expect_kind, int64_t nv
     HuaVal raw = hua_list_at(*cap.as.cap->fake_replies, cap.as.cap->reply_idx++);
     if (raw.tag != HUA_TEXT || !raw.as.t) raw = hua_to_text(raw);
     const char* tn = expect_kind ? expect_kind : "";
-    bool big = false;
-    HuaVal parsed = json_parse_big(raw, &big);
+    HuaVal parsed = json_read(raw, true);
     bool json_ok = !(parsed.tag == HUA_RES && !parsed.as.res.ok);
     HuaVal pv = json_ok ? *parsed.as.res.val : hua_nothing();
     if (nvariants > 0) {
         HuaVal name = hua_nothing();
         if (json_ok && pv.tag == HUA_TEXT && pv.as.t) name = pv;
-        else if (!json_ok) name = hua_text_trim(raw);
+        else if (!json_ok || json_is_big(pv)) name = hua_text_trim(raw);
         if (name.tag != HUA_TEXT) return ai_bad_reply("reply is not a variant name", raw);
         va_list ap;
         va_start(ap, nvariants);
@@ -6046,7 +6047,8 @@ HuaVal hua_ai_ask(HuaVal cap, HuaVal prompt, const char* expect_kind, int64_t nv
         if (json_ok && pv.tag == HUA_TEXT) return hua_pass(pv);
         return hua_pass(raw);
     }
-    if (!json_ok) return ai_bad_reply(big ? json_fail_text(parsed) : "invalid json reply", raw);
+    if (!json_ok) return ai_bad_reply("invalid json reply", raw);
+    if (json_has_big(pv)) return ai_big_reply(pv, tn, raw);
     bool shape_ok = true;
     if (strcmp(tn, "Int") == 0) shape_ok = pv.tag == HUA_INT;
     else if (strcmp(tn, "Float") == 0) {
@@ -6162,8 +6164,24 @@ typedef struct {
     const char* p;
     const char* err;
     int depth;
+    bool keep_big;      /* a typed reader: keep an integer outside 64 bits for the type to decide (json_is_big) */
     char big[160];      /* the message about an integer that does not fit in 64 bits; err points at it */
 } JsonP;
+
+/* the parser never makes a data value, so one stands for an integer outside 64 bits: its one field is the digits */
+static HuaVal json_big(const char* digits) {
+    const char* fn[1] = { "digits" };
+    HuaVal fv[1] = { hua_text(digits) };
+    return hua_data("json.big", 0, 1, fn, fv, NULL);
+}
+
+static bool json_is_big(HuaVal v) { return v.tag == HUA_DATA; }
+
+static void json_big_msg(char* out, size_t cap, const char* num) {
+    int sign = num[0] == '-', digits = (int)(strlen(num) - (size_t)sign);
+    if (digits <= 60) snprintf(out, cap, "the integer %s does not fit in 64 bits", num);
+    else snprintf(out, cap, "the integer %.*s... (%d digits) does not fit in 64 bits", 60 + sign, num, digits);
+}
 
 #define JSON_MAX_DEPTH 256
 
@@ -6330,9 +6348,12 @@ static HuaVal jp_val(JsonP* jp) {
         errno = 0;
         long long iv = is_f ? 0 : strtoll(buf, NULL, 10);
         if (!is_f && errno == ERANGE) {   /* reading it as a Float would change its last digits without a word */
-            int sign = buf[0] == '-', digits = (int)(len - (size_t)sign);
-            if (digits <= 60) snprintf(jp->big, sizeof jp->big, "the integer %s does not fit in 64 bits", buf);
-            else snprintf(jp->big, sizeof jp->big, "the integer %.*s... (%d digits) does not fit in 64 bits", 60 + sign, buf, digits);
+            if (jp->keep_big) {
+                out = json_big(buf);
+                xfree(buf);
+                return out;
+            }
+            json_big_msg(jp->big, sizeof jp->big, buf);
             xfree(buf);
             jp->err = jp->big;
             return hua_nothing();
@@ -6359,18 +6380,17 @@ HuaVal hua_json_get(HuaVal v, HuaVal key) {
     return hua_absent();
 }
 
-/* *big (may be NULL): set when the text was refused for an integer that does not fit in 64 bits */
-static HuaVal json_parse_big(HuaVal txt, bool* big) {
+static HuaVal json_read(HuaVal txt, bool keep_big) {
     JsonP jp;
     jp.p = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
     jp.err = NULL;
     jp.depth = 0;
+    jp.keep_big = keep_big;
     HuaVal v = jp_val(&jp);
     if (!jp.err) {
         jp_ws(&jp);
         if (*jp.p) jp.err = "trailing characters";
     }
-    if (big) *big = jp.err == jp.big;
     if (jp.err) {
         HuaVal fv[2] = { hua_text(jp.err), hua_text(jp.err) };
         const char* fn[2] = { "message", "reason" };
@@ -6379,10 +6399,22 @@ static HuaVal json_parse_big(HuaVal txt, bool* big) {
     return hua_pass(v);
 }
 
-HuaVal hua_json_parse(HuaVal txt) { return json_parse_big(txt, NULL); }
+HuaVal hua_json_parse(HuaVal txt) { return json_read(txt, false); }
 
-/* the message of a failed json.parse */
-static const char* json_fail_text(HuaVal r) { return r.as.res.val->as.d->fields[0].as.t; }
+/* the first integer outside 64 bits kept anywhere in a parsed value */
+static const HuaVal* json_find_big(const HuaVal* v) {
+    const HuaVal* hit = NULL;
+    if (json_is_big(*v)) return v;
+    if (v->tag == HUA_LIST && v->as.l) {
+        for (int64_t i = 0; i < v->as.l->len && !hit; i++) hit = json_find_big(&v->as.l->items[i]);
+    } else if (v->tag == HUA_MAP && v->as.m) {
+        MAP_FLAT(v->as.m);
+        for (int64_t i = 0; i < v->as.m->len && !hit; i++) hit = json_find_big(&v->as.m->entries[i].val);
+    }
+    return hit;
+}
+
+static bool json_has_big(HuaVal v) { return json_find_big(&v) != NULL; }
 
 /* ---------------------------------------------------------------- typed json.parse<T> and csv.recs<T>
    The compiler passes the type text of T, the module it was written in, and a descriptor of every data type and choice
@@ -6505,6 +6537,22 @@ static const char* shape_kind(HuaVal v) {
 
 static HuaVal shape_val(Shape* sh, HuaVal v, Tk ty, const char* scope);
 
+/* an integer outside 64 bits where only a Float could take it: the error names the number, as the parser's does */
+static void shape_fail_big(Shape* sh, HuaVal big) {
+    if (sh->err) return;
+    char m[160];
+    json_big_msg(m, sizeof m, big.as.d->fields[0].as.t);
+    sh->err = shape_dup_n(m, strlen(m));
+}
+
+/* a part of the value that no type describes is kept as parsed, so it may not hold such a number */
+static HuaVal shape_open(Shape* sh, HuaVal v) {
+    const HuaVal* big = json_find_big(&v);
+    if (!big) return v;
+    shape_fail_big(sh, *big);
+    return hua_nothing();
+}
+
 static size_t path_push(Shape* sh, const char* name, size_t n, bool idx) {
     size_t mark = sh->path.buf ? sh->path.len : 0;
     if (!sh->path.buf) sb_str(&sh->path, "");
@@ -6608,7 +6656,8 @@ static HuaVal shape_choice(Shape* sh, HuaVal v, Tk ty, const char* key, const ch
     } else {
         size_t mark = path_push(sh, vn, strlen(vn), false);
         HuaVal* vals = NULL; const char** names = NULL; int nf = 0;
-        if (body.tag != HUA_MAP) shape_fail(sh, "expected an object, found %s", shape_kind(body));
+        if (json_is_big(body)) shape_fail_big(sh, body);
+        else if (body.tag != HUA_MAP) shape_fail(sh, "expected an object, found %s", shape_kind(body));
         else if (shape_fields(sh, body, vtk, 4, nvt, newscope, &vals, &names, &nf)) {
             result = hua_data(vn, tag, nf, names, vals, NULL);
             if (nf > 0) result.as.d->is_variant = 1;
@@ -6624,12 +6673,18 @@ static HuaVal shape_val(Shape* sh, HuaVal v, Tk ty, const char* scope) {
     tk_trim(&ty);
     char* tn = NULL;
 #define SHAPE_MISMATCH() do { tn = shape_dup_n(ty.p, ty.n); shape_fail(sh, "expected %s, found %s", tn, shape_kind(v)); xfree(tn); return hua_nothing(); } while (0)
-    if (ty.n == 0) return v;
+    if (ty.n == 0) return shape_open(sh, v);
     if (tk_is_option(ty)) {
         if (v.tag == HUA_NOTHING) return hua_absent();
         Tk in = { ty.p, ty.n - 1 };
         HuaVal r = shape_val(sh, v, in, scope);
         return sh->err ? hua_nothing() : hua_hold(r);
+    }
+    if (json_is_big(v)) {
+        if (!tk_is(ty, "Float")) { shape_fail_big(sh, v); return hua_nothing(); }
+        double dv = strtod(v.as.d->fields[0].as.t, NULL);   /* the nearest Float, as for the digits with ".0" */
+        if (!isfinite(dv)) { sh->err = shape_dup_n("number out of range", 19); return hua_nothing(); }
+        return hua_float(dv);
     }
     if (tk_is(ty, "Int")) { if (v.tag != HUA_INT) SHAPE_MISMATCH(); return v; }
     if (tk_is(ty, "Float")) {
@@ -6641,7 +6696,7 @@ static HuaVal shape_val(Shape* sh, HuaVal v, Tk ty, const char* scope) {
     if (tk_is(ty, "Text")) { if (v.tag != HUA_TEXT) SHAPE_MISMATCH(); return v; }
     if (tk_is(ty, "Bool")) { if (v.tag != HUA_BOOL) SHAPE_MISMATCH(); return v; }
     if (tk_is(ty, "Nothing")) { if (v.tag != HUA_NOTHING) SHAPE_MISMATCH(); return v; }
-    if (tk_is(ty, "json.Value")) return v; /* the open part of a typed shape: kept as parsed */
+    if (tk_is(ty, "json.Value")) return shape_open(sh, v); /* the open part of a typed shape: kept as parsed */
     if (ty.p[0] == '[' && ty.p[ty.n - 1] == ']') {
         if (v.tag != HUA_LIST || !v.as.l) SHAPE_MISMATCH();
         Tk in = { ty.p + 1, ty.n - 2 };
@@ -6731,7 +6786,7 @@ static HuaVal shape_val(Shape* sh, HuaVal v, Tk ty, const char* scope) {
         Tk* vt0 = NULL;
         int nv = shape_rec(sh->defs, 'V', key, NULL, &vt0, NULL);
         if (nv > 0) { xfree(vt0); result = shape_choice(sh, v, ty, key, newscope); }
-        else result = v; /* a type the compiler gave no shape for: keep the value as parsed */
+        else result = shape_open(sh, v); /* a type the compiler gave no shape for: keep the value as parsed */
     }
     xfree(key); xfree(newscope);
     return result;
@@ -6752,7 +6807,7 @@ HuaVal hua_json_parse_as(HuaVal txt, const char* type_text, const char* scope, c
         snprintf(m, sizeof m, "invalid UTF-8 at byte %zu", bad);
         return shape_error("json.Error", m);
     }
-    HuaVal parsed = hua_json_parse(txt);
+    HuaVal parsed = json_read(txt, true);
     if (parsed.tag != HUA_RES || !parsed.as.res.ok) return parsed;
     Shape sh = { defs, {0}, NULL };
     Tk ty = { type_text, strlen(type_text) };
@@ -6764,6 +6819,22 @@ HuaVal hua_json_parse_as(HuaVal txt, const char* type_text, const char* scope, c
         return out;
     }
     return hua_pass(r);
+}
+
+/* a reply to ask<T> that holds an integer outside 64 bits, T not a data type: only a Float may take one. A list or a
+   map is checked against T here; one of data types or choices has no shape here, so the number stays an error. */
+static HuaVal ai_big_reply(HuaVal v, const char* tn, HuaVal raw) {
+    Shape sh = { "", {0}, NULL };
+    Tk ty = { tn, strlen(tn) };
+    if (tk_is_option(ty)) ty.n--;   /* ask<T?> gives the value itself, not an Option */
+    HuaVal r = hua_nothing();
+    if (tn[0] == '[' || tn[0] == '{' || tk_is(ty, "Float")) r = shape_val(&sh, v, ty, "");
+    else shape_fail_big(&sh, *json_find_big(&v));
+    xfree(sh.path.buf);
+    if (!sh.err) return hua_pass(r);
+    HuaVal out = ai_bad_reply(strcmp(sh.err, "number out of range") == 0 ? "invalid json reply" : sh.err, raw);
+    xfree(sh.err);
+    return out;
 }
 
 /* model.ask<Record>: the (fake) reply is JSON and is checked against the record exactly like json.parse<T>. */
@@ -6926,11 +6997,9 @@ HuaVal hua_csv_recs(HuaVal txt, const char* type_text, const char* scope, const 
                 if (!bad_cell && opt) v = hua_hold(v);
             } else {
                 /* lists, maps, nested data, choices: the cell holds JSON (or, for a choice, a variant name) */
-                bool big = false;
-                HuaVal pj = json_parse_big(hua_text(cs), &big);
+                HuaVal pj = json_read(hua_text(cs), true);
                 HuaVal jv = (pj.tag == HUA_RES && pj.as.res.ok) ? *pj.as.res.val : hua_text(cs);
-                if (big) shape_fail(&sh, "%s", json_fail_text(pj));
-                else v = shape_val(&sh, jv, base, newscope);
+                v = shape_val(&sh, jv, base, newscope);
                 if (sh.err) {
                     char m[900];
                     snprintf(m, sizeof m, "row %lld, column `%.*s`: %.700s", (long long)r + 1, (int)fname.n, fname.p, sh.err);

@@ -1,4 +1,6 @@
-// An integer in JSON that does not fit in 64 bits is an error that names it: it was read as a Float and lost its last digits.
+// A JSON integer that does not fit in 64 bits is never read into an Int or an untyped value (its last digits would change
+// without a word): that is an error that names it. Where a Float is expected it is the nearest one, as if written with
+// ".0", and a field the type does not have is ignored.
 use ai
 use csv
 use json
@@ -61,8 +63,11 @@ end
 
 >> _typed("{\"id\": 99999999999999999999}") == f"{BIG}|{BIG}"
 >> _typed("{\"id\": 5}") == "read 5"
-// also in a field the record does not have, where a Float is expected, and in a json.Value
->> _typed("{\"id\": 5, \"other\": 99999999999999999999}") == f"{BIG}|{BIG}"
+// a field the record does not have is ignored, at any depth
+>> _typed("{\"id\": 5, \"other\": 99999999999999999999}") == "read 5"
+>> _typed("{\"other\": {\"a\": [1, -99999999999999999999]}, \"id\": 5}") == "read 5"
+// a mistake after the number is still found
+>> _typed("{\"other\": 99999999999999999999, \"id\": 5") == "expected ',' or '}'|expected ',' or '}'"
 
 rule _loose(price Text, rest Text) Text
     when json.parse<Loose>("{\"id\": 1, \"price\": " + price + ", \"rest\": " + rest + "}")
@@ -71,9 +76,117 @@ rule _loose(price Text, rest Text) Text
     end
 end
 
->> _loose("99999999999999999999", "0") == BIG
+// where a Float is expected, and not in a json.Value
+>> _loose("99999999999999999999", "0") == "read 1e+20"
 >> _loose("0", "[99999999999999999999]") == BIG
 >> _loose("2.5", "[1]") == "read 2.5"
+
+// the same Float as the text with ".0"
+rule _same(n Text) Bool
+    json.parse<Float>(n) == json.parse<Float>(n + ".0") and json.parse<Float>(n).or(0.0) != 0.0
+end
+
+>> _same("9223372036854775808")
+>> _same("-9223372036854775809")
+>> _same("18446744073709551615")
+>> _same("123456789012345678901234567890")
+>> _same(_long(300))
+
+data Deep
+    a [Float]
+    m {Text: Float}
+    o Float?
+    inner [Wide]
+    k Kind
+end
+
+data Wide
+    x Float
+end
+
+choice Kind
+    Plain
+    Sized(n Float)
+end
+
+BIGF = "99999999999999999999"
+
+rule _deep(a Text, m Text, o Text, x Text, k Text) Text
+    txt = "{\"a\": " + a + ", \"m\": " + m + ", \"o\": " + o + ", \"inner\": [{\"x\": " + x + ", \"no\": " + BIGF + "}], \"k\": " + k + "}"
+    when json.parse<Deep>(txt)
+        Pass(d) => f"read {d.a[0] > 10000000000000000000.0} {d.m.len} {d.o.or(0.0) > 10000000000000000000.0} {d.inner[0].x > 10000000000000000000.0} {d.k}"
+        Fail(e) => e.message
+    end
+end
+
+>> _deep(f"[{BIGF}]", "{\"z\": " + BIGF + "}", BIGF, BIGF, "{\"Sized\": {\"n\": " + BIGF + ", \"no\": " + BIGF + "}}") == "read true 1 true true Sized(1e+20)"
+>> _deep("[1e20]", "{}", "null", "1e20", BIGF) == BIG
+>> _deep("[1e20]", "{}", "null", "1e20", "{\"Sized\": " + BIGF + "}") == BIG
+
+// where an Int or a Text is expected the number is named
+data Ints
+    xs [Int]
+    o Int?
+    m {Text: Int}
+    t Text
+end
+
+rule _ints(xs Text, o Text, m Text, t Text) Text
+    when json.parse<Ints>("{\"xs\": " + xs + ", \"o\": " + o + ", \"m\": " + m + ", \"t\": " + t + "}")
+        Pass(r) => f"read {r.xs}"
+        Fail(e) => e.message
+    end
+end
+
+>> _ints(f"[1, {BIGF}]", "1", "{}", "\"\"") == BIG
+>> _ints("[]", BIGF, "{}", "\"\"") == BIG
+>> _ints("[]", "1", "{\"a\": " + BIGF + "}", "\"\"") == BIG
+>> _ints("[]", "1", "{}", BIGF) == BIG
+>> _ints("[1]", "1", "{}", "\"\"") == "read [1]"
+
+// inside a json.Value, however deep, it still fails
+rule _open1(txt Text) Text
+    when json.parse<json.Value>(txt)
+        Pass(v) => "read"
+        Fail(e) => e.message
+    end
+end
+
+rule _open2(txt Text) Text
+    when json.parse<[json.Value]>(f"[{txt}]")
+        Pass(v) => "read"
+        Fail(e) => e.message
+    end
+end
+
+rule _open3(txt Text) Text
+    when json.parse<{Text: json.Value}>("{\"a\": " + txt + "}")
+        Pass(v) => "read"
+        Fail(e) => e.message
+    end
+end
+
+rule _open(txt Text) Text
+    f"{_open1(txt)}|{_open2(txt)}|{_open3(txt)}"
+end
+
+>> _open(BIGF) == f"{BIG}|{BIG}|{BIG}"
+>> _open("{\"d\": [1, {\"e\": " + BIGF + "}]}") == f"{BIG}|{BIG}|{BIG}"
+>> _open("[1.5]") == "read|read|read"
+
+// too large even for a Float: fails where a Float is expected, as 1e400 does
+rule _float(txt Text) Text
+    when json.parse<Float>(txt)
+        Pass(x) => f"read {x}"
+        Fail(e) => e.message
+    end
+end
+
+>> _float("1e400") == "number out of range"
+>> _float(_long(401)) == "number out of range"
+>> _float("-" + _long(401)) == "number out of range"
+>> _typed("{\"id\": " + _long(401) + "}") == f"the integer {_long(60)}... (401 digits) does not fit in 64 bits|the integer {_long(60)}... (401 digits) does not fit in 64 bits"
+>> _typed("{\"id\": 5, \"other\": " + _long(401) + "}") == "read 5"
 
 // a cell of csv.recs that holds JSON
 rule _ids(cell Text) Text
@@ -95,6 +208,20 @@ end
 
 >> _any("7") == "read 7"
 >> _any("99999999999999999999") == f"row 2, column `v`: {BIG}"
+
+data Floats
+    xs [Float]
+end
+
+rule _floats(cell Text) Text
+    when csv.recs<Floats>(f"xs\n{cell}\n")
+        Pass(rs) => f"read {rs[0].xs[0] > 10000000000000000000.0}"
+        Fail(e) => e.message
+    end
+end
+
+>> _floats("[99999999999999999999]") == "read true"
+>> _floats(f"[{_long(401)}]") == "row 2, column `xs`: number out of range"
 
 // a model's reply is checked like json.parse<T>
 rule _bad(e ai.Error) Text
@@ -123,3 +250,81 @@ end
 >> _reply("{\"id\": 99999999999999999999}") == BIG
 >> _reply_int("41") == "read 41"
 >> _reply_int("99999999999999999999") == BIG
+>> _reply("{\"id\": 7, \"other\": 99999999999999999999}") == "read 7"
+>> _reply_int(_long(401)) == f"the integer {_long(60)}... (401 digits) does not fit in 64 bits"
+
+rule _reply_f(txt Text) Text
+    m = ai.fake([txt])
+    when m.ask<Float>("how much")
+        Pass(x) => f"read {x}"
+        Fail(e) => _bad(e)
+    end
+end
+
+rule _reply_opt(txt Text) Text
+    m = ai.fake([txt])
+    when m.ask<Float?>("how much")
+        Pass(x) => f"read {x}"
+        Fail(e) => _bad(e)
+    end
+end
+
+rule _reply_float(txt Text) Text
+    f"{_reply_f(txt)}|{_reply_opt(txt)}"
+end
+
+>> _reply_float("99999999999999999999") == "read 1e+20|read 1e+20"
+>> _reply_float(_long(401)) == "invalid json reply|invalid json reply"
+>> _reply_float("1e400") == "invalid json reply|invalid json reply"
+
+rule _reply_list(txt Text) Text
+    m = ai.fake([txt])
+    when m.ask<[Float]>("how much")
+        Pass(xs) => f"read {xs}"
+        Fail(e) => _bad(e)
+    end
+end
+
+rule _reply_map(txt Text) Text
+    m = ai.fake([txt])
+    when m.ask<{Text: Float}>("how much")
+        Pass(x) => f"read {x}"
+        Fail(e) => _bad(e)
+    end
+end
+
+rule _reply_ints(txt Text) Text
+    m = ai.fake([txt])
+    when m.ask<[Int]>("how many")
+        Pass(x) => f"read {x}"
+        Fail(e) => _bad(e)
+    end
+end
+
+// a list or map of records from ask has no shape to check against, so the number stays an error there
+rule _reply_rows(txt Text) Text
+    m = ai.fake([txt])
+    when m.ask<[Row]>("rows")
+        Pass(x) => "read"
+        Fail(e) => _bad(e)
+    end
+end
+
+>> _reply_list("[99999999999999999999, 2]") == "read [1e+20, 2.0]"
+>> _reply_list(f"[{_long(401)}]") == "invalid json reply"
+>> _reply_map("{\"a\": 99999999999999999999}") == "read {\"a\": 1e+20}"
+>> _reply_ints("[99999999999999999999]") == BIG
+>> _reply_rows("[{\"id\": 99999999999999999999}]") == BIG
+>> _reply_rows("[{\"id\": 1, \"other\": 99999999999999999999}]") == BIG
+
+// ask<T?> gives the value itself, for a list too
+rule _reply_opt_list(txt Text) Text
+    m = ai.fake([txt])
+    when m.ask<[Float]?>("how much")
+        Pass(xs) => f"read {xs}"
+        Fail(e) => _bad(e)
+    end
+end
+
+>> _reply_opt_list("[99999999999999999999]") == "read [1e+20]"
+>> _reply_opt_list("[2]") == "read [2]"
