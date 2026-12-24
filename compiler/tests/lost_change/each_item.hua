@@ -1,0 +1,16 @@
+// S3: a change of the item of an `each`: the list keeps its old items.
+data Acct
+    name Text
+    balance Int
+    tags [Text]
+end
+
+rule pay(accts [Acct]) [Acct]
+    each a from accts
+        a.balance += 5
+        a.tags.add("seen")
+    end
+    accts
+end
+
+>> pay([Acct("a", 1, [])]).len == 1

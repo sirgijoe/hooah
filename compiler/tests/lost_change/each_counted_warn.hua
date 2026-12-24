@@ -1,0 +1,16 @@
+// S3: as counted_warn.hua, for an `each` item: read back, so legal, but the list keeps its old numbers.
+data Tally
+    n Int
+end
+
+>> high([Tally(1), Tally(5)]) == 1
+rule high(ts [Tally]) Int
+    found = 0
+    each t from ts
+        t.n += 1
+        if t.n > 3
+            found += 1
+        end
+    end
+    found
+end

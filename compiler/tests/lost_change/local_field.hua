@@ -1,0 +1,11 @@
+// S3: the same for a field.
+data Cart
+    items [Text]
+end
+
+>> count(Cart([])) == 0
+rule count(c Cart) Int
+    items = c.items
+    items.add("mug")
+    c.items.len
+end

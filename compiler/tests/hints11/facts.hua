@@ -17,7 +17,7 @@ rule copy_check() Int
     a = [1, 2]
     b = a
     b.add(3)
-    a.len
+    a.len * 10 + b.len
 end
 
 rule ws(s Text) Int
@@ -34,7 +34,7 @@ end
 
 >> msg(-1) == "bad neg"
 >> msg(2) == "ok 2"
->> copy_check() == 2
+>> copy_check() == 23
 >> ws("a  b\tc") == 3
 >> bar(3) == "###"
 >> risky(-1).or_err("x").is_pass == false

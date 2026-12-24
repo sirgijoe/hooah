@@ -51,7 +51,7 @@ rule cow_isolation_check() Bool
     d2.tags.add("mutated")
     d2.counts["alpha"] += 4
     d2.title = "Beta"
-    d1.tags.len == 1 and d2.tags.len == 2 and d1.counts["alpha"] == 1 and d2.counts["alpha"] == 5 and d1.title == "Alpha"
+    d1.tags.len == 1 and d2.tags.len == 2 and d1.counts["alpha"] == 1 and d2.counts["alpha"] == 5 and d1.title == "Alpha" and d2.title == "Beta"
 end
 
 >> normalize_word("Hello, World!") == "helloworld"

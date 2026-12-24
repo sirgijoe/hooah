@@ -1,0 +1,17 @@
+// S3: only `a.name` is read after the change of `a.balance`: the field counts by itself. The read of the next turn is a read of the next item.
+data Acct
+    name Text
+    balance Int
+end
+
+>> names([Acct("a", 1)]) == "a"
+rule names(accts [Acct]) Text
+    res = ""
+    each a from accts
+        if a.balance > 0
+            a.balance = 0
+        end
+        res += a.name
+    end
+    res
+end

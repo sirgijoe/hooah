@@ -1,0 +1,192 @@
+// S3: changes of an `each` item, a `when` binding or a local copy that something sees: stored, returned, shown, passed on, or read back.
+// No error, no warning.
+data Acct
+    name Text
+    balance Int
+    tags [Text]
+end
+
+choice Shape
+    Poly(points [Int])
+    Dot
+end
+
+// changed, then stored
+>> paid([Acct("a", 1, [])]) == [Acct("a", 6, ["seen"])]
+rule paid(accts [Acct]) [Acct]
+    res = [Acct]()
+    each a from accts
+        a.balance += 5
+        a.tags.add("seen")
+        res.add(a)
+    end
+    res
+end
+
+// changed, then put back
+>> put_back([Acct("a", 1, [])], {"k": [1]}) == 11
+rule put_back(accts [Acct], m {Text: [Int]}) Int
+    each i from 0..accts.len
+        a = accts[i]
+        a.balance = 9
+        accts[i] = a
+    end
+    each k from m.keys
+        v = m[k]
+        v.add(2)
+        m[k] = v
+    end
+    accts[0].balance + m["k"].len
+end
+
+// the place itself
+>> in_place([Acct("a", 1, [])], {"k": Acct("b", 1, [])}) == 5
+rule in_place(accts [Acct], m {Text: Acct}) Int
+    accts[0].balance += 1
+    accts[0].tags.add("x")
+    m["k"].balance += 1
+    accts[0].balance + accts[0].tags.len + m["k"].balance
+end
+
+// a `when` binding used after the change, on one path only
+>> closed(Poly([1, 2])) == Poly([1, 2, 1])
+rule closed(s Shape) Shape
+    when s
+        Poly(ps) =>
+            if ps.len > 1
+                ps.add(ps[0])
+                return Poly(ps)
+            end
+        Dot => _ = 0
+    end
+    s
+end
+
+// the item taken out is the value of the rule
+>> last_tag(Hold(Acct("a", 1, ["x"]))) == Hold("x")
+rule last_tag(o Acct?) Text?
+    when o
+        Hold(a) => a.tags.pop()
+        Absent => Absent
+    end
+end
+
+// the copy as a work list: read on the next turn of a loop inside
+>> summed([[1, 2], [3]]) == 6
+rule summed(rows [[Int]]) Int
+    sum = 0
+    each r from rows
+        while r.len > 0
+            sum += r[0]
+            _ = r.remove_at(0)
+        end
+    end
+    sum
+end
+
+// a local made before the loop: the change is read on the next turn, above the line that makes it
+>> steps([Acct("a", 0, [])], 3) == 2
+rule steps(accts [Acct], k Int) Int
+    top = 0
+    cur = accts[0]
+    each _ from 0..k
+        top = top.max(cur.tags.len)
+        cur.tags.add("t")
+    end
+    top
+end
+
+// taken at the end of a turn, read at the start of the next one
+>> carried([Acct("a", 1, []), Acct("b", 2, [])]) == 7
+rule carried(accts [Acct]) Int
+    sum = 0
+    prev = accts[0]
+    each a from accts
+        sum += prev.tags.len + prev.balance
+        prev = a
+        prev.balance += 5
+        if a.name == "stop"
+            break
+        end
+    end
+    sum + prev.balance - prev.balance
+end
+
+// a change that serves another change, which is used
+>> chained([Acct("a", 1, [])]) == 3
+rule chained(accts [Acct]) Int
+    a = accts[0]
+    a.balance += 1
+    a.tags.add(Text(a.balance))
+    a.tags.join("").len + a.balance
+end
+
+// shown while it is changed again
+rule shown(out io.Out, accts [Acct])
+    each a from accts
+        a.balance += 1
+        a.name = say(out, a)
+        out.print(a.name)
+    end
+end
+
+rule say(out io.Out, a Acct) Text
+    out.print(f"{a.name} {a.balance}")
+    a.name
+end
+
+// used in an f-string, an inline rule and a `defer`
+>> inlined([Acct("a", 1, ["x"])], [1, 2]) == "[3, 4]x,y"
+rule inlined(accts [Acct], ns [Int]) Text
+    a = accts[0]
+    a.balance = 2
+    b = accts[0]
+    b.tags.add("y")
+    f"{ns.map(n => n + a.balance)}{b.tags.join(",")}"
+end
+
+// a number changed, then used
+>> doubled([1, 2]) == 9
+rule doubled(ns [Int]) Int
+    sum = 0
+    each n from ns
+        n += 1
+        n = n * 2 - n.min(1)
+        sum += n
+    end
+    sum + 1
+end
+
+// `x = x` in an arm that does nothing, and a variable that also holds values of its own
+>> idle([1, 2], [Acct("a", 1, [])]) == 3
+rule idle(ns [Int], accts [Acct]) Int
+    sum = 0
+    cur = Acct("", 0, [])
+    each n from ns
+        when Int(Text(n))
+            Hold(k) => sum += k
+            Absent => n = n
+        end
+        a = accts[0]
+        a.balance = n
+        a = a
+        sum += a.balance - n
+        cur = accts[0]
+        cur.balance = n
+    end
+    sum
+end
+
+// a rule that calls itself and shows what it was given
+rule trail(out io.Out, xs [Int], n Int)
+    out.print(xs.len)
+    if n > 0
+        xs.add(n)
+        trail(out, xs, n - 1)
+    end
+end
+
+rule main(sys)
+    shown(sys.out, [Acct("a", 1, [])])
+    trail(sys.out, [Int](), 2)
+end

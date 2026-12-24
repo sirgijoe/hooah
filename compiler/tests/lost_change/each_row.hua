@@ -1,0 +1,10 @@
+// S3: a row of a table, two loops deep: the cell and the row are copies.
+>> zeroed([[1, 2]]) == [[1, 2]]
+rule zeroed(rows [[Int]]) [[Int]]
+    each n from 0..2
+        each r from rows
+            r[n] = 0
+        end
+    end
+    rows
+end
