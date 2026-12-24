@@ -2300,6 +2300,7 @@ reject	compiler/tests/pow_int/float_exp.hua	argument 1 of `Int.pow` must be Int,
 reject	compiler/tests/ai_plain_ask.hua	`.ask(..)` needs the type of the reply
 # B2, B94, B78 (Dec 2026): run by silent_wrong/run.sh and run.ps1
 probe	compiler/tests/silent_wrong/child_streams.hua
+probe	compiler/tests/silent_wrong/list_denied.hua
 probe	compiler/tests/silent_wrong/not_a_program.hua
 probe	compiler/tests/silent_wrong/proc_read.hua
 # B28, B114 (Dec 2026): a change of a parameter that nobody can see is an error; a record field counts by itself; a dropped call to a rule that can only change its own copy too

@@ -1,0 +1,13 @@
+// B15: a folder that may not be listed answered NotFound, which reads as "there is nothing there".
+rule main(sys) fails fs.Error
+    when sys.files.list(sys.args[0])
+        Pass(names) => sys.print(f"listed: {names.len}")
+        Fail(e) =>
+            when e
+                fs.Denied(_) => sys.print("denied")
+                fs.NotFound(_) => sys.print("not found")
+                _ => sys.print("other")
+            end
+    end
+    Pass(Nothing)
+end

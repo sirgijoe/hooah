@@ -4569,9 +4569,11 @@ static HuaVal list_real_dir(const char* d, HuaVal orig) {
     free(pat8);
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW(lw, &fd);
+    DWORD fe = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
     xfree(lw);
     xfree(w);
     if (h == INVALID_HANDLE_VALUE) {
+        if (fe == ERROR_ACCESS_DENIED) return fs_denied(orig);   /* it is there: we may not look */
         HuaVal fv[1] = { orig };
         const char* fn[1] = { "path" };
         return hua_fail(hua_data("fs.NotFound", 0, 1, fn, fv, NULL));
@@ -4586,6 +4588,7 @@ static HuaVal list_real_dir(const char* d, HuaVal orig) {
 #else
     DIR* dp = opendir(d[0] ? d : ".");
     if (!dp) {
+        if (errno == EACCES || errno == EPERM) return fs_denied(orig);   /* EPERM: macOS privacy protection */
         HuaVal fv[1] = { orig };
         const char* fn[1] = { "path" };
         return hua_fail(hua_data("fs.NotFound", 0, 1, fn, fv, NULL));

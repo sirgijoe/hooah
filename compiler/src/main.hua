@@ -3639,6 +3639,13 @@ rule main(sys) fails Text
     mode = sys.args[0]
     in_path = sys.args[1]
     out_path = sys.args[2]
+    // this binary only writes C: a flag of the launchers (`-o`, `-Gui`) was taken as the name of the C file, or ignored, and it said "compiled"
+    each a from sys.args[2..sys.args.len]
+        if a.starts_with("-") and a != "--split"
+            sys.warn(f"hua: unknown flag `{a}`: bin/hua writes C only (`hua {mode} <in.hua> <out.c>`); to make a program use `hua.cmd build <in.hua> -OutExe <out.exe>` or `hua.sh build <in.hua> -o <out>`")
+            sys.exit(2)
+        end
+    end
 
     mr = _find_root(sys.files, in_path)
     base_dir = mr.dir

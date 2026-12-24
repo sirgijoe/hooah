@@ -48,5 +48,20 @@ sh "$HS" run plugins/zones/tests/unknown_name.hua >"$T/o" 2>&1 && bad "B118 a zo
 has "$T/o" 'fault[R804]: key is not in the map' "B118 a zone that is none"
 grep -Fq 'in _no_zone_with_this_name (zones.hua' "$T/o" || bad "B118 the fault names no zone rule: $(tr '\n' '|' <"$T/o" | head -c 400)"
 has "$T/o" '0' "B118 UTC built by hand"
+if build list_denied; then
+  mkdir "$T/locked"; chmod 000 "$T/locked"
+  if ! ls "$T/locked" >/dev/null 2>&1; then   # root may list anything
+    "$T/list_denied" "$T/locked" >"$T/o" 2>&1
+    has "$T/o" 'denied' "B15 a folder that may not be listed"
+  fi
+  chmod 755 "$T/locked"
+  "$T/list_denied" "$T/no-such-folder" >"$T/o" 2>&1
+  has "$T/o" 'not found' "B15 a folder that is not there"
+fi
+# bin/hua only writes C: `-o x -Gui` wrote the C to a file called "-o" and said "compiled"
+( cd "$T" && "$ROOT/bin/hua" build "$D/list_denied.hua" -o out -Gui ) >"$T/o" 2>&1; rc=$?; n=$((n+1))
+{ [ $rc -eq 2 ] && [ ! -e "$T/-o" ] && grep -q 'hua.sh' "$T/o"; } || bad "raw build with -o: code $rc: $(head -c 300 "$T/o")"
+( cd "$T" && "$ROOT/bin/hua" build "$D/list_denied.hua" out.c -Gui ) >"$T/o" 2>&1; rc=$?; n=$((n+1))
+[ $rc -eq 2 ] || bad "raw build with -Gui: code $rc: $(head -c 300 "$T/o")"
 [ $fail -eq 0 ] && echo "PASS silent_wrong ($n checks)"
 exit $fail
