@@ -1172,7 +1172,7 @@ reject	compiler/tests/plugins/data_escapes/entry.hua	data entry `../outside.bin`
 # native route (D1, D2, G0): native rule / native handle, hua_plugin.h, the plan, trust, the fences
 pass	plugins/nativedemo/tests/all.hua	34 examples: 34 passed
 # sqlite plugin (D3 / M6): sqlite.memory() is the fake; the real-disk, cache, sanitizer and cross checks are compiler/tests/sqlite_plugin/run.sh
-pass	plugins/sqlite/tests/all.hua	257 examples: 257 passed
+pass	plugins/sqlite/tests/all.hua	273 examples: 273 passed
 pass	plugins/sqlite/tests/use_sqlite.hua	13 examples: 13 passed
 pass	compiler/tests/plugins/native_local_ok/entry.hua	3 examples: 3 passed
 pass	compiler/tests/plugins/native_shipped_ok/entry.hua	3 examples: 3 passed
@@ -1824,6 +1824,7 @@ pass	examples/apps/delve.hua	24 examples: 24 passed
 pass	examples/apps/kiln.hua	21 examples: 21 passed
 pass	examples/apps/sitrep.hua	20 examples: 20 passed
 probe	compiler/tests/mcp_parity/driver.hua
+probe	compiler/tests/mcp_confine/driver.hua
 pass	compiler/tests/tco_boxed.hua	3 examples: 3 passed
 reject	compiler/tests/call_order_checks/reject_map_literal.hua	the order is not defined here
 reject	compiler/tests/call_order_checks/reject_range.hua	the order is not defined here

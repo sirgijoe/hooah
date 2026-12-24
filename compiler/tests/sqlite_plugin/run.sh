@@ -20,6 +20,10 @@ files after read only use: app.db
 outside, up: Denied
 outside, absolute: Denied
 outside, deep: Denied
+attach with a full capability: Denied Sql Denied Sql Denied
+attach of a new file: Denied Sql Denied Sql Denied
+attach through a read-only folder: Denied Sql Denied Sql Denied
+files after the attaches: app.db,box,secret.db
 not a database: Corrupt
 missing folder: Io
 second connection while the first writes: Busy

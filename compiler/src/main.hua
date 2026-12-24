@@ -1333,8 +1333,9 @@ rule _project_entry(files fs.Files, path Text) Text fails Text
         return Pass(f"{base}/{found[0]}")
     end
     mains = [Text]()
+    fd = _in_folder(files, base)
     each nm from found
-        body = files.read(f"{base}/{nm}").or("")
+        body = fd.cap.read(fd.under + nm).or("")
         if body.contains("\nrule main(") or body.starts_with("rule main(")
             mains.add(nm)
         end
@@ -1358,6 +1359,19 @@ rule _project_entry(files fs.Files, path Text) Text fails Text
     end
     listed = cands[0..k].join(", ")
     Fail(f"hua outline --project: folder {path} has {what} ({listed}{more}); name one")
+end
+
+// The .hua files of a folder, read the way a build reads them: inside the module root, so a file that is a link out of it is not read (by any of
+// `outline --project`, `status`, `testlist`; for `hua mcp` the module root is inside its --root). `under` is the folder below the module root, "" or `sub/`.
+data InFolder
+    cap fs.Read
+    under Text
+end
+
+rule _in_folder(files fs.Files, dir Text) InFolder
+    mr = _find_root(files, _join_dir(dir, "_.hua"))
+    rel = mr.entry_rel
+    InFolder(files.read_only(mr.dir), rel[0..rel.len - 5])
 end
 
 // A folder with no entry file: every .hua file by name, `=== name ===` before each, about 60,000 chars at most.
@@ -1386,10 +1400,11 @@ rule _outline_folder_res(files fs.Files, folder Text, with_tests Bool, acache pa
     size = 0
     shown = 0
     cur_c = acache
+    fd = _in_folder(files, base)
     each nm from names
         part = [f"=== {nm} ==="]
         fp = f"{base}/{nm}"
-        src = parser.read_files_cached(files, cur_c, fp).or("")
+        src = parser.read_cached_by_key(fd.cap, fd.under + nm, cur_c, fp).or("")
         prog = ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text](), [Int](), [Text]())
         when cur_c
             Absent => prog = parser.parse(src)
@@ -2917,16 +2932,20 @@ end
 
 // The FM text of the plugin `name` (its fm file), looked up beside the file first, then in Hooah's plugins folder; "" when there is none.
 rule _plugin_fm(files fs.Files, local_dir Text, root Text, name Text) Text
-    dirs = [path.join(local_dir, f"plugins/{name}"), path.join(root, name)]
-    each d from dirs
-        mt = files.read(path.join(d, "plugin.json"))
+    // each is read inside its own folder: the `fm` name in a project's plugin.json, or a link there, cannot name a file elsewhere
+    caps = [files.read_only(local_dir), files.read_only(root)]
+    dirs = [f"plugins/{name}", name]
+    each di from 0..dirs.len
+        cap = caps[di]
+        d = dirs[di]
+        mt = cap.read(f"{d}/plugin.json")
         when mt
             Fail(_) => _ = 0
             Pass(txt) =>
                 when json.parse<Manifest>(txt)
                     Fail(_) => _ = 0
                     Pass(m) =>
-                        when files.read(path.join(d, m.fm))
+                        when cap.read(f"{d}/{m.fm}")
                             Fail(_) => _ = 0
                             Pass(body) => return body
                         end
@@ -2938,7 +2957,7 @@ end
 
 // The topic names `hua fm --topic` accepts, with sizes and a short description (group 16): the chunks of docs/FM.md in document order (their
 // `<!-- desc: -->` line), the aliases (`= chunk`), then the FM files of the plugins in `root` (`plugin`). Callers read the name as the first word.
-rule _fm_topics(files fs.Files, fm Text, root Text) [Text]
+rule _fm_topics(files fs.Files, fm Text, root Text, beside Text) [Text]
     res = [Text]()
     each ch from devtools.fm_chunks(fm)
         res.add(f"{ch.name} {ch.text.len} {devtools.fm_desc(fm, ch.name)}".trim)
@@ -2951,8 +2970,8 @@ rule _fm_topics(files fs.Files, fm Text, root Text) [Text]
         end
         res.add(f"{al} {sz} = {devtools.FM_TOPIC_ALIASES.get(al).or(al)}")
     end
-    each pn from files.list(root).or([Text]()).concat(files.list("plugins").or([Text]())).unique.sorted
-        body = _plugin_fm(files, ".", root, pn)
+    each pn from files.list(root).or([Text]()).concat(files.read_only(beside).list("plugins").or([Text]())).unique.sorted
+        body = _plugin_fm(files, beside, root, pn)
         if body != ""
             res.add(f"{pn} {body.len} plugin")
         end
@@ -2971,11 +2990,15 @@ rule _fm(args [Text], files fs.Files, app_dir Text, env_root Text?, full Text?, 
     topics = [Text]()
     for_words = ""
     tools_only = false
+    beside = "."   // the folder whose plugins/ is the project's own; `hua mcp` names its --root (internal flag, not in the usage line)
     i = 1
     while i < args.len
         a = args[i]
         if a == "--brief"
             brief = true
+        else if a == "--beside" and i + 1 < args.len
+            i += 1
+            beside = args[i]
         else if a == "--tools"
             tools_only = true
         else if a == "--builtins"
@@ -3030,7 +3053,7 @@ rule _fm(args [Text], files fs.Files, app_dir Text, env_root Text?, full Text?, 
     end
     root = plugin_root(env_root, app_dir)
     if list_all
-        each tl from _fm_topics(files, fm, root)
+        each tl from _fm_topics(files, fm, root, beside)
             out.print(tl)
         end
         return Pass(Nothing)
@@ -3039,7 +3062,7 @@ rule _fm(args [Text], files fs.Files, app_dir Text, env_root Text?, full Text?, 
     for_topics = [Text]()
     if for_words != ""
         valid_for = [Text]()
-        each tl from _fm_topics(files, fm, root)
+        each tl from _fm_topics(files, fm, root, beside)
             valid_for.add(tl.split(" ")[0])
         end
         found_for = devtools.fm_for_topics(for_words, valid_for)
@@ -3090,7 +3113,7 @@ rule _fm(args [Text], files fs.Files, app_dir Text, env_root Text?, full Text?, 
     if file == ""
         if topics.len > 0
             valid = [Text]()
-            each tl from _fm_topics(files, fm, root)
+            each tl from _fm_topics(files, fm, root, beside)
                 valid.add(tl.split(" ")[0])
             end
             each tp from topics
@@ -3115,7 +3138,7 @@ rule _fm(args [Text], files fs.Files, app_dir Text, env_root Text?, full Text?, 
             end
             each tp from topics
                 if not (tp in known)
-                    body = _plugin_fm(files, ".", root, tp)
+                    body = _plugin_fm(files, beside, root, tp)
                     if body != ""
                         if tt != ""
                             out.print("")
@@ -4106,6 +4129,7 @@ rule _deps_cached(args [Text], files fs.Files, out io.Out, acache parser.AstCach
         return Pass(cur_c)
     end
     dir = _find_root(files, file).dir
+    base = files.read_only(dir)   // as the compiler reads modules: a link out of the module root is not one
     each ui from 0..prog.uses.len
         u = prog.uses[ui]
         q = path.name(u)
@@ -4118,7 +4142,7 @@ rule _deps_cached(args [Text], files fs.Files, out io.Out, acache parser.AstCach
         if checker.is_std_mod(u) and up == u
             what = "std"
         else
-            when files.read(path.join(dir, rel))
+            when base.read(rel)
                 Pass(ms) =>
                     what = f"{ms.lines.len} lines"
                     if rel != f"{u}.hua"
@@ -4636,8 +4660,15 @@ rule _status(args [Text], files fs.Files, out io.Out) fails Text
     nex = 0
     mains = [Text]()
     bad = [Text]()
+    fd = _in_folder(files, base)
     each nm from names
-        src = files.read(f"{base}/{nm}").or("")
+        src = ""
+        when fd.cap.read(fd.under + nm)
+            Pass(txt) => src = txt
+            Fail(_) =>
+                bad.add(f"cannot be read inside the project folder (a link to a file outside it?): {nm}")
+                continue
+        end
         nbytes += Bytes(src).len
         each ln from src.lines
             if ln.trim.starts_with(">>")
@@ -4751,6 +4782,7 @@ rule _testlist(args [Text], files fs.Files, out io.Out) fails Text
     end
     found = [Text]()
     sub_with = [Text]()
+    fd = _in_folder(files, dir)
     level = [""]
     depth = 0
     while level.len > 0 and depth < 64
@@ -4776,7 +4808,7 @@ rule _testlist(args [Text], files fs.Files, out io.Out) fails Text
                             if not inf.is_link
                                 next_level.add(r2)
                             end
-                        else if nm.ends_with(".hua") and _has_example(files.read(_join_dir(dir, r2)).or(""))
+                        else if nm.ends_with(".hua") and _has_example(fd.cap.read(fd.under + r2).or(""))
                             if depth == 0 or rec
                                 found.add(r2)
                             else

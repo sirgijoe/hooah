@@ -7,8 +7,9 @@
      so a Stmt can never outlive the connection it points into; close(db) finalizes every statement of it first;
    - a closed database or a finished statement is the code -100 (`Closed`), never a crash;
    - one statement per prepare (a second statement after the first is -101, so a string that was built with a `;` cannot smuggle one in);
-   - ATTACH of a named file is refused (an authorizer), so SQL cannot reach a file the path fence did not check; VACUUM INTO
-     'file' is an ATTACH of a named file and is refused with it, a plain VACUUM works;
+   - ATTACH of a named file is refused (an authorizer), however the name is given (literal, parameter, expression), so SQL cannot
+     reach a file the path fence did not check; VACUUM INTO 'file' is an ATTACH of a named file and is refused with it, a plain
+     VACUUM works; the pragmas that move SQLite's folders (data_store_directory, temp_store_directory) are refused;
    - loading extensions is compiled out (plugin.json defines), temp files stay in memory (SQLITE_TEMP_STORE=3),
      file: URIs are off (SQLITE_USE_URI=0), double-quoted strings are names only (SQLITE_DQS=0), foreign keys are on,
      the schema is not trusted and the defensive switch is on (a writable_schema cannot corrupt the file);
@@ -105,9 +106,12 @@ static void stmt_unlink(Stmt* s) {
 /* refuse what would reach files the path fence never saw */
 static int authorizer(void* user, int action, const char* a, const char* b, const char* c, const char* d) {
     (void)user; (void)b; (void)c; (void)d;
-    /* ATTACH names a file: only the empty name (a private temporary database, which VACUUM uses inside) is allowed, so
-       neither ATTACH nor VACUUM INTO can touch a path that was not checked. */
-    if (action == SQLITE_ATTACH && a && a[0]) return SQLITE_DENY;
+    /* ATTACH names a file: only the literal empty name (a private temporary database, which VACUUM uses inside) is allowed, so
+       neither ATTACH nor VACUUM INTO can touch a path that was not checked. SQLite passes NULL when the name is not a literal
+       (`?`, `:name`, an expression, a subquery): the file is not known here, so that is refused too. */
+    if (action == SQLITE_ATTACH && (!a || a[0])) return SQLITE_DENY;
+    /* these two change, for the whole process, the folder where SQLite puts files; `a` is the pragma's name as written */
+    if (action == SQLITE_PRAGMA && a && (sqlite3_stricmp(a, "data_store_directory") == 0 || sqlite3_stricmp(a, "temp_store_directory") == 0)) return SQLITE_DENY;
     return SQLITE_OK;
 }
 
