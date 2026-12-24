@@ -27,6 +27,11 @@ for n in $needs; do allow="$allow $(list_of "$n")"; done
 EXTRA="$P/native/AUDIT-EXTRA.txt"; extra=""
 [ -f "$EXTRA" ] && extra=$(awk -F'\t' '/^#/ || NF<2 {next} {print $1}' "$EXTRA")
 allow="$allow $extra"
+# macOS puts one more underscore before every C name (___error is __error), and its libraries are built from other names than Linux's.
+# The recorded file is Linux's, so on a Mac --check only holds every symbol to the allow list, and nothing is written.
+host=$(uname -s)
+if [ "$host" = Darwin ]; then strip='s/^_//'; else strip='s/^_\([^_]\)/\1/'; fi
+[ "$host" = Darwin ] && [ "$MODE" != --check ] && { echo "plugin_audit: the recorded file is written on Linux, not on a Mac"; exit 2; }
 : > "$T/syms"; : > "$T/defd"; i=0
 for s in $srcs; do
   i=$((i+1))
@@ -34,8 +39,8 @@ for s in $srcs; do
   for d in $inc; do set -- "$@" "-I$P/$d"; done
   for d in $defs; do set -- "$@" "-D$d"; done
   "$CC" "$@" "$P/$s" -o "$T/o$i.o" 2>"$T/err" || { echo "plugin_audit: $s does not compile:"; head -5 "$T/err"; exit 1; }
-  nm -u "$T/o$i.o" | awk '{print $NF}' | sed 's/@.*//; s/^_\([^_]\)/\1/' >> "$T/syms"
-  nm --defined-only "$T/o$i.o" | awk 'NF>=3 {print $NF}' | sed 's/@.*//; s/^_\([^_]\)/\1/' >> "$T/defd"
+  nm -u "$T/o$i.o" | awk '{print $NF}' | sed "s/@.*//; $strip" >> "$T/syms"
+  if [ $host = Darwin ]; then nm -U "$T/o$i.o"; else nm --defined-only "$T/o$i.o"; fi | awk 'NF>=3 {print $NF}' | sed "s/@.*//; $strip" >> "$T/defd"
 done
 # a symbol that one source of the plugin defines and another uses (the shim calling the library) is not an outside call
 sort -u "$T/syms" > "$T/uniq0"; sort -u "$T/defd" > "$T/defd.s"
@@ -57,6 +62,7 @@ fi
   echo "undefined symbols, one per line:"; cut -f1 "$T/rows"; } > "$T/audit"
 AUD=$(sed -n 's/.*"audit":"\([^"]*\)".*/\1/p' "$P/plugin.json"); [ -n "$AUD" ] || AUD=native/AUDIT.txt
 case $MODE in
-  --check) cmp -s "$T/audit" "$P/$AUD" && { echo "ok   plugin_audit $NAME"; exit 0; }; echo "plugin_audit: $P/$AUD is out of date (run: sh tools/plugin_audit.sh $ORIG_ARG1 --write, then tools/ship_plugins.sh)"; exit 1 ;;
+  --check) [ "$host" = Darwin ] && { echo "ok   plugin_audit $NAME (every symbol is allowed; the recorded list is Linux's and is not compared on a Mac)"; exit 0; }
+    cmp -s "$T/audit" "$P/$AUD" && { echo "ok   plugin_audit $NAME"; exit 0; }; echo "plugin_audit: $P/$AUD is out of date (run: sh tools/plugin_audit.sh $ORIG_ARG1 --write, then tools/ship_plugins.sh)"; exit 1 ;;
   *) cp "$T/audit" "$P/$AUD"; echo "plugin_audit: $NAME ok, $(wc -l < "$T/uniq" | tr -d ' ') symbols recorded in $AUD" ;;
 esac
