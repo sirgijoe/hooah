@@ -72,8 +72,8 @@ foreach ($k in @("stall", "slow")) { if (-not $stall[$k].WaitForExit(120000)) { 
 $script:lines = @(Get-Content -LiteralPath "$T\stall.out")
 Test-Line "stall: TimedOut, after 30 s true" "n.write to a peer that reads nothing"
 Test-Line "still open: 100" "n.write to a peer that reads nothing"
-$script:lines = @(Get-Content -LiteralPath "$T\slow.out" | ForEach-Object { $_ -replace ",.*", "" })
-Test-Line "slow: Pass 16" "n.write to a peer that reads slowly"
+$script:lines = @(Get-Content -LiteralPath "$T\slow.out")
+Test-Line "slow: Pass, one write over 30 s true" "n.write to a peer that reads slowly"
 
 & cmd /c "rmdir /s /q `"$T`""
 if ($fail -eq 0) { Write-Output "apps_bugs1 (Windows): $n checks, 0 failed" }

@@ -15,13 +15,14 @@ rule _error(e net.Error) Text
     end
 end
 
-// Connects, reads about 20 KB a second for 45 s, then the rest at once.
+// Connects, reads about 300 KB a second for 45 s, then the rest at once. Not much slower: a system may say nothing about its free
+// space until a large part of its receive buffer (up to 4 MB on macOS) is free, and 20 KB a second looked like no reader at all.
 rule _slow(n net.Net, c time.Clock, port Text) Nothing fails net.Error
     id = n.connect(f"127.0.0.1:{port}", 5000)?
     defer n.close(id)
     t0 = c.mono_ms()
     while c.mono_ms() - t0 < 45000
-        _ = n.read(id, 2048, 1000)?
+        _ = n.read(id, 32768, 1000)?
         c.sleep(100)
     end
     while n.read(id, 1048576, 10000)?.len > 0
@@ -64,17 +65,11 @@ rule main(sys) fails net.Error
         kid = sys.proc.start(sys.args[0], ["child", Text(n.local_port(ls))], "")
         defer sys.proc.close(kid)
         a = n.accept(ls, 10000)?
-        r = _send(n, a, block)
-        blocks = 1
-        longest = 0
-        while r == "Pass" and blocks < 16
-            t0 = c.mono_ms()
-            r = _send(n, a, block)
-            longest = longest.max(c.mono_ms() - t0)
-            blocks += 1
-        end
-        waited = longest > 30000
-        sys.print(f"slow: {r} {blocks}, one write over 30 s {waited}")
+        // one write, larger than the buffers of both systems and what the peer takes in 45 s together: it lasts over 30 s and goes on
+        t0 = c.mono_ms()
+        r = _send(n, a, "".pad_start(24000000, "x"))
+        waited = c.mono_ms() - t0 > 30000
+        sys.print(f"slow: {r}, one write over 30 s {waited}")
         n.close(a)
         _ = sys.proc.wait(kid)
     end

@@ -97,8 +97,7 @@ if [ $STALL = yes ]; then
   wait $P1; wait $P2
   has "$T/stall.out" "stall: TimedOut, after 30 s true" "n.write to a peer that reads nothing"
   has "$T/stall.out" "still open: 100" "n.write to a peer that reads nothing"
-  grep -q '^slow: Pass 16,' "$T/slow.out" && echo "slow: Pass" >"$T/o" || cp "$T/slow.out" "$T/o"
-  has "$T/o" "slow: Pass" "n.write to a peer that reads slowly"
+  has "$T/slow.out" "slow: Pass, one write over 30 s true" "n.write to a peer that reads slowly"
 fi
 
 [ $fail -eq 0 ] && echo "apps_bugs1: $n checks, 0 failed"
