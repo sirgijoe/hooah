@@ -1,0 +1,5 @@
+rule main(sys)
+    n = 0 - 3
+    k = 41
+    sys.print(Text(n.pow(k)))
+end

@@ -14,7 +14,6 @@ data Env
     cur_ret Text
     cur_err Text
     resvars [Text]
-    half {Text: Text}
     gone [Text]
     mod_consts {Text: Text}
     caps {Text: Text}
@@ -380,14 +379,17 @@ rule _method_hint(name Text) Text
     end
 end
 
-// Where the `!` of a Result type `T!E` sits when it is not inside `[..]` or `{..}`; -1 when the type is not a Result.
+// Where the `!` of a Result type `T!E` sits when it is not inside `[..]`, `{..}` or `(..)`; -1 when the type is not a Result.
+// An Option around a Result is `(T!E)?`: `T!E?` is a Result whose error is an Option.
+>> _top_bang("Int!Text") == 3
+>> _top_bang("(Int!Text)?") == -1
 rule _top_bang(t Text) Int
     depth = 0
     each i from 0..t.len
         c = t[i..i + 1]
-        if c == "[" or c == "{"
+        if c == "[" or c == "{" or c == "("
             depth += 1
-        else if c == "]" or c == "}"
+        else if c == "]" or c == "}" or c == ")"
             depth -= 1
         else if c == "!" and depth == 0
             return i
@@ -601,7 +603,7 @@ rule _filled(open Text, item Text) Text
         return item
     end
     if open == "Option?"
-        return item + "?"
+        return _opt_of(item)
     end
     ""
 end
@@ -636,7 +638,7 @@ rule _type_compat(got Text, want Text) Bool
     gbang = _top_bang(got)
     wbang = _top_bang(want)
     if gbang >= 0 and wbang >= 0
-        return _type_compat(got[0..gbang], want[0..wbang]) and _type_compat(got[gbang + 1..got.len], want[wbang + 1..want.len])
+        return _type_compat(_res_side(got, "Pass"), _res_side(want, "Pass")) and _type_compat(_res_side(got, "Fail"), _res_side(want, "Fail"))
     end
     // A Result value (`T!E` outside any brackets) is never a plain `T`: `Pass(regex.find_all(..))` or a list-typed slot given
     // `files.list(d)` must be unwrapped first. (Only the bracketed kinds are decided here; the rest fall through as before.)
@@ -894,11 +896,78 @@ rule _is_opt(t Text) Bool
     t.ends_with("?")
 end
 
+>> _opt_inner("(Int!Text)?") == "Int!Text"
 rule _opt_inner(t Text) Text
     if _is_opt(t)
-        return t[0..t.len - 1]
+        return _unbox(t[0..t.len - 1])
     end
     "?"
+end
+
+// The type `T?` of an optional `t`.
+>> _opt_of("Int") == "Int?"
+>> _opt_of("Int!Text") == "(Int!Text)?"
+rule _opt_of(t Text) Text
+    if _top_bang(t) > 0
+        return f"({t})?"
+    end
+    t + "?"
+end
+
+// `(T!E)` without its parentheses.
+rule _unbox(t Text) Text
+    if t.starts_with("(") and t.ends_with(")")
+        return t[1..t.len - 1]
+    end
+    t
+end
+
+// The Result type with the value type `ok` and the error type `err`; `_` is the side nobody has said yet (`Pass("a")` alone is a `Text!_`).
+>> _res_of("Int", "Text") == "Int!Text"
+>> _res_of("Int!Text", "_") == "(Int!Text)!_"
+>> _res_of("_", "Int?") == "_!(Int?)"
+rule _res_of(ok Text, err Text) Text
+    a = ok
+    if _top_bang(ok) > 0
+        a = f"({ok})"
+    end
+    b = err
+    if _top_bang(err) > 0 or _is_opt(err)
+        b = f"({err})"
+    end
+    f"{a}!{b}"
+end
+
+// What the types `a` and `b` of one place say together: `a`, with each unknown side of a Result in it taken from `b`.
+>> _merged("Int!_", "_!Text") == "Int!Text"
+>> _merged("[(_!Text)?]", "[(Int!_)?]") == "[(Int!Text)?]"
+>> _merged("{Text: Int!_}", "{Text: Int!m.Error}") == "{Text: Int!m.Error}"
+>> _merged("Int!_", "Text!_") == "Int!_"
+rule _merged(a Text, b Text) Text
+    if a in ["_", "?", ""]
+        return b
+    end
+    if a == b or b in ["_", "?", ""]
+        return a
+    end
+    at = _top_bang(a)
+    bt = _top_bang(b)
+    if at > 0 and bt > 0
+        return _res_of(_merged(_unbox(a[0..at]), _unbox(b[0..bt])), _merged(_unbox(a[at + 1..a.len]), _unbox(b[bt + 1..b.len])))
+    end
+    if at > 0 or bt > 0
+        return a
+    end
+    if _is_opt(a) and _is_opt(b)
+        return _opt_of(_merged(_opt_inner(a), _opt_inner(b)))
+    end
+    if _is_list(a) and _is_list(b)
+        return "[" + _merged(_elem_type(a), _elem_type(b)) + "]"
+    end
+    if _is_map(a) and _is_map(b)
+        return "{" + _merged(_map_key_type(a), _map_key_type(b)) + ": " + _merged(_map_val_type(a), _map_val_type(b)) + "}"
+    end
+    a
 end
 
 rule is_std_mod(name Text) Bool
@@ -1024,7 +1093,7 @@ end
 
 // A fully known type: no unknown `?` part and not an internal placeholder.
 rule _known_ty(t Text) Bool
-    if t in ["", "?", "Option?", "??", "Pass", "Fail", "Method", "FieldKey", "SortDesc", "Nothing", "Nothing?"]
+    if t in ["", "?", "_", "Option?", "??", "Pass", "Fail", "Method", "FieldKey", "SortDesc", "Nothing", "Nothing?"]
         return false
     end
     if t.starts_with("StdMod:") or t.starts_with("UserMod:")
@@ -1081,6 +1150,10 @@ rule _value_fits(got Text, want Text) Bool
     end
     if got == want
         return true
+    end
+    // a Result slot holds `Pass(value)`, never the bare value
+    if _top_bang(want) > 0 and _top_bang(got) < 0
+        return false
     end
     if _is_numeric(got) and _is_numeric(want)
         return not (got == "Float" and want == "Int")
@@ -1240,7 +1313,10 @@ rule _when_missing(env Env, head_ty Text, arms [ast.ArmNode]) Text
     if not _known_ty(head_ty)
         return ""
     end
-    if head_ty.contains("!")
+    if _top_bang(head_ty) > 0
+        if ast.half_known(head_ty)
+            return ""
+        end
         return _missing_of(names, ["Pass", "Fail"])
     end
     if head_ty.ends_with("?")
@@ -1400,7 +1476,7 @@ rule _check_dropped(prog ast.ProgramAst, body [Int], tail Bool, rule_fails Bool,
             ast.SExpr(ex) =>
                 if ex >= 0 and ex < prog.exprs.len and not (is_tail and rule_fails)
                     ety = prog.exprs[ex].ty
-                    dropped = ety.contains("!") and _known_ty(ety)
+                    dropped = _top_bang(ety) > 0 and _known_ty(ety) and not ast.half_known(ety)
                     if dropped
                         what = _ret_err_ty(ety)
                         if is_tail and returns_val
@@ -1480,8 +1556,11 @@ rule _check_try_ctx(prog ast.ProgramAst, env Env, inner Int, ln Int) ast.Program
         return prog
     end
     ity = prog.exprs[inner].ty
-    if ity.contains("!")
-        ee = _ret_err_ty(ity)
+    if _top_bang(ity) > 0
+        ee = _res_side(ity, "Fail")
+        if ee == "?"
+            return prog
+        end
         if rule_opt
             prog.errors.add(f"line {ln}: this `?` can fail with {ee}, but rule `{rn}` returns {env.cur_ret}, which cannot carry a failure; declare the rule `fails {ee}`")
         else if not _value_fits(ee, env.cur_err)
@@ -2061,10 +2140,14 @@ rule _coerce_to(prog ast.ProgramAst, id Int, slot Text, scalar Bool) ast.Program
     node = prog.exprs[id]
     if node.ty in ["Pass", "Fail"] and _top_bang(slot) > 0 and _known_ty(slot)
         prog = _coerce_half(prog, id, slot)
+        slot_show = slot
+        if ast.half_known(slot)
+            slot_show = _half_show(slot)
+        end
         when node.kind
             ast.ECall(_, hargs, _) =>
                 if hargs.len == 1 and not _value_fits(prog.exprs[hargs[0]].ty, _res_side(slot, node.ty))
-                    prog.errors.add(f"line {node.line}: `{node.ty}(..)` holds {prog.exprs[hargs[0]].ty}, but {slot} is wanted here; it must be {_res_side(slot, node.ty)}")
+                    prog.errors.add(f"line {node.line}: `{node.ty}(..)` holds {prog.exprs[hargs[0]].ty}, but {slot_show} is wanted here; it must be {_res_side(slot, node.ty)}")
                 end
             _ => _ = 0
         end
@@ -2087,7 +2170,7 @@ rule _coerce_to(prog ast.ProgramAst, id Int, slot Text, scalar Bool) ast.Program
                         all_fit = false
                     end
                 end
-                if all_fit and _known_ty(slot)
+                if all_fit and _known_ty(slot) and not ast.half_known(slot)
                     prog.exprs[id].ty = slot
                 end
             end
@@ -2101,7 +2184,7 @@ rule _coerce_to(prog ast.ProgramAst, id Int, slot Text, scalar Bool) ast.Program
                         all_fit = false
                     end
                 end
-                if all_fit and _known_ty(slot)
+                if all_fit and _known_ty(slot) and not ast.half_known(slot)
                     prog.exprs[id].ty = slot
                 end
             end
@@ -2112,7 +2195,7 @@ rule _coerce_to(prog ast.ProgramAst, id Int, slot Text, scalar Bool) ast.Program
                         if cn == "Hold" and _is_opt(slot) and slot != "?"
                             inner = _opt_inner(slot)
                             prog = _coerce_to(prog, args[0], inner, true)
-                            if prog.exprs[args[0]].ty == inner and _known_ty(inner)
+                            if (prog.exprs[args[0]].ty == inner or prog.exprs[args[0]].ty in ["Pass", "Fail"]) and _known_ty(inner) and not ast.half_known(inner)
                                 prog.exprs[id].ty = slot
                             end
                         end
@@ -2196,13 +2279,13 @@ rule _recv_kind(bt Text) Text
     if bt == "Bytes"
         return "bytes"
     end
-    if bt.ends_with("?") and _known_ty(bt) and not bt.contains("!")
+    if bt.ends_with("?") and _known_ty(bt) and _top_bang(bt) < 0
         return "opt"
     end
-    if bt == "[Option?]" or bt.starts_with("[") and _known_ty(bt) and not bt.contains("!")
+    if bt == "[Option?]" or _is_list(bt) and _known_ty(bt)
         return "list"
     end
-    if _is_map(bt) and (_known_ty(bt) or _map_val_type(bt) == "Option?") and not bt.contains("!")
+    if _is_map(bt) and (_known_ty(bt) or _map_val_type(bt) == "Option?")
         return "map"
     end
     when bt
@@ -2265,7 +2348,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "map.contains" => return "K"
         "int.round" => return "I"
         "int.fixed" => return "I"
-        "int.pow" => return "N"
+        "int.pow" => return "I"
         "int.min" => return "I"
         "int.max" => return "I"
         "int.abs" => return "-"
@@ -2698,6 +2781,9 @@ rule _check_builtin(prog ast.ProgramAst, ln Int, bt Text, mname Text, args [Int]
                     wrap_hint = _hold_hint(aty, _elem_type(bt))
                 else if parts[pi] == "V"
                     wrap_hint = _hold_hint(aty, _opt_inner(bt))
+                end
+                if kind == "int" and mname == "pow" and aty == "Float"
+                    wrap_hint = "; for a Float result write `Float(n).pow(y)`"
                 end
                 prog.errors.add(f"line {ln}: argument {pi + 1} of `{label}` must be {_cls_name(parts[pi])}, found {aty}{wrap_hint}")
             end
@@ -3400,10 +3486,9 @@ end
 // The type a `Pass(v)` / `Fail(e)` binder takes from the head of its `when`: the value or the error part of `T fails E`;
 // for a head the checker types as its payload (`json.parse<P>(..)`, `x.ok_or(..)`, or a variable holding one) the payload
 // `T` (and json.Error for a failed `json.parse`). "?" when the head says nothing.
-// What `Pass(x)` or `Fail(e)`, or a variable that so far holds only such a value, has inside: the type of `x` or `e`, or "?".
-rule _half_ty(prog ast.ProgramAst, env Env, id Int) Text
+// What `Pass(x)` or `Fail(e)` has inside: the type of `x` or `e`, or "?".
+rule _half_ty(prog ast.ProgramAst, id Int) Text
     when prog.exprs[id].kind
-        ast.EIdent(nm) => return env.half.get(nm).or("?")
         ast.ECall(callee, args, _) =>
             if args.len == 1 and _half_call(prog, callee) != ""
                 return prog.exprs[args[0]].ty
@@ -3411,6 +3496,29 @@ rule _half_ty(prog ast.ProgramAst, env Env, id Int) Text
         _ => _ = 0
     end
     "?"
+end
+
+// The type of an expression as a place that stores it remembers it: `Pass(x)` is a `T!_` and `Fail(e)` a `_!E` when the type inside is known.
+rule _stored_ty(prog ast.ProgramAst, id Int) Text
+    ty = prog.exprs[id].ty
+    if not (ty in ["Pass", "Fail"])
+        return ty
+    end
+    when prog.exprs[id].kind
+        ast.ECall(callee, args, _) =>
+            if args.len == 1 and _half_call(prog, callee) != ""
+                inside = _stored_ty(prog, args[0])
+                if not (_known_ty(inside) or inside == "Nothing")
+                    return ty
+                end
+                if ty == "Pass"
+                    return _res_of(inside, "_")
+                end
+                return _res_of("_", inside)
+            end
+        _ => _ = 0
+    end
+    ty
 end
 
 // "Pass" or "Fail" when that is the name called, else "".
@@ -3428,89 +3536,104 @@ end
 // The side of the Result type `t` that `Pass(..)` or `Fail(..)` fills: `Int` or `Text` of `Int!Text`.
 >> _res_side("Int!Text", "Pass") == "Int"
 >> _res_side("[Int!Text]!m.Error", "Fail") == "m.Error"
+>> _res_side("Int!_", "Fail") == "?"
 rule _res_side(t Text, which Text) Text
     tb = _top_bang(t)
+    side = t[tb + 1..t.len]
     if which == "Pass"
-        return t[0..tb]
+        side = t[0..tb]
     end
-    t[tb + 1..t.len]
+    if side == "_"
+        return "?"
+    end
+    _unbox(side)
 end
 
-// The one Result type of the values `ids` of a list or map literal in which `Pass(..)` or `Fail(..)` stands: the type of another item that is
-// known in full, else `T!E` from what the `Pass(..)` and the `Fail(..)` items hold; "" when the items do not say.
-rule _results_ty(prog ast.ProgramAst, env Env, ids [Int]) Text
-    full = ""
-    okp = ""
-    erp = ""
+// The one type of the values `ids` of a list or map literal when some of them are a Result known by half (`Pass(1)`): the type of an item that is
+// known in full, else what the items say together (`T!E`, or `T!_` when none fails); "" when there is no such item.
+rule _results_ty(prog ast.ProgramAst, ids [Int]) Text
+    acc = ""
+    some = false
     each id from ids
-        t = prog.exprs[id].ty
-        inside = _half_ty(prog, env, id)
-        if t == "Pass" and okp == "" and _known_ty(inside)
-            okp = inside
-        else if t == "Fail" and erp == "" and _known_ty(inside)
-            erp = inside
-        else if full == "" and _known_ty(t) and _top_bang(t) > 0
-            full = t
+        t = _stored_ty(prog, id)
+        if ast.half_known(t)
+            some = true
+        else if acc == "" and _known_ty(t) and t.contains("!")
+            acc = t
         end
     end
-    if okp == "" and erp == ""
+    if not some
         return ""
     end
-    if full != ""
-        return full
+    each id from ids
+        t = _stored_ty(prog, id)
+        if _known_ty(t)
+            acc = _merged(acc, t)
+        end
     end
-    if okp != "" and erp != ""
-        return f"{okp}!{erp}"
-    end
-    ""
+    acc
 end
 
-// Why the value `val` (of type `vty`) cannot be stored in the variable `nm`, for the types that are known only in part: `Pass(x)`, `Fail(e)`
-// and the nothing that a rule without a result gives. "" when it can, or when both types are known (that is checked elsewhere).
+// What a variable whose Result is known by half holds, for a message.
+>> _half_show("Int!_") == "`Pass(..)` with Int inside"
+rule _half_show(t Text) Text
+    if t in ["Pass", "Fail"]
+        return f"`{t}(..)`"
+    end
+    if _res_side(t, "Fail") == "?"
+        return f"`Pass(..)` with {_res_side(t, "Pass")} inside"
+    end
+    f"`Fail(..)` with {_res_side(t, "Fail")} inside"
+end
+
+// Why the value `val` (of type `vty`) cannot be stored in the variable `nm`, when one of the two is a Result, `Pass(x)`, `Fail(e)` or the
+// nothing that a rule without a result gives. "" when it can, or when that is checked elsewhere.
 rule _half_misfit(prog ast.ProgramAst, env Env, nm Text, val Int, vty Text) Text
     held = env.names[nm]
     if vty == "Nothing" and _known_ty(held)
         return f"`{nm}` holds {held} but this assigns Nothing: the rule called here returns no value"
     end
+    open = held in ["Pass", "Fail"] or _top_bang(held) > 0 and ast.half_known(held)
     if vty in ["Pass", "Fail"]
-        inside = _half_ty(prog, env, val)
-        if held in ["Pass", "Fail"]
-            if held == vty and _known_ty(inside) and not _value_fits(inside, env.half.get(nm).or("?"))
-                return f"`{nm}` holds `{held}(..)` with {env.half.get(nm).or("?")} inside, but this assigns one with {inside}; a variable keeps one type"
-            end
-        else if _known_ty(held) and _top_bang(held) < 0
+        if not _known_ty(held)
+            return ""
+        end
+        if _top_bang(held) < 0
             return f"`{nm}` holds {held} but this assigns `{vty}(..)`; a variable keeps one type"
-        else if _known_ty(held) and not _value_fits(inside, _res_side(held, vty))
-            return f"`{nm}` holds {held} but this assigns `{vty}(..)` with {inside} inside; it must be {_res_side(held, vty)}"
         end
-        return ""
+        inside = _half_ty(prog, val)
+        if _value_fits(inside, _res_side(held, vty))
+            return ""
+        end
+        if open
+            return f"`{nm}` holds {_half_show(held)}, but this assigns one with {inside}; a variable keeps one type"
+        end
+        return f"`{nm}` holds {held} but this assigns `{vty}(..)` with {inside} inside; it must be {_res_side(held, vty)}"
     end
-    if held in ["Pass", "Fail"] and _known_ty(vty)
-        if _top_bang(vty) < 0
-            return f"`{nm}` holds `{held}(..)` but this assigns {vty}; a variable keeps one type: write `Pass(value)`, or take the value out first"
+    if open and _known_ty(vty) and _top_bang(vty) < 0
+        which = "Fail"
+        if held == "Pass" or held != "Fail" and _res_side(held, "Fail") == "?"
+            which = "Pass"
         end
-        if not _value_fits(env.half.get(nm).or("?"), _res_side(vty, held))
-            return f"`{nm}` holds `{held}(..)` with {env.half.get(nm).or("?")} inside, but this assigns {vty}; a variable keeps one type"
+        return f"`{nm}` holds `{which}(..)` but this assigns {vty}; a variable keeps one type: write `Pass(value)`, or take the value out first"
+    end
+    if _known_ty(held) and _known_ty(vty) and _top_bang(held) > 0 and _top_bang(vty) > 0 and not _type_compat(vty, held)
+        shown = held
+        if open
+            shown = _half_show(held) + ","
         end
+        return f"`{nm}` holds {shown} but this assigns {vty}; a variable keeps one type"
     end
     ""
 end
 
-// The type a variable that holds `Pass(..)` or `Fail(..)` gets from the value assigned next; "" when that says no more.
-rule _half_filled(prog ast.ProgramAst, env Env, nm Text, val Int) Text
-    vty = prog.exprs[val].ty
-    if _top_bang(vty) > 0 and _known_ty(vty)
-        return vty
+// The variable `nm` after a value of type `got` was stored in it (or, for a list or map type `got`, in one of its slots): a side of a Result
+// that was unknown so far is taken from it.
+rule _half_fill(env Env, nm Text, got Text) Env
+    if env.names.contains(nm) and ast.half_known(env.names[nm]) and _known_ty(got)
+        env.names[nm] = _merged(env.names[nm], got)
     end
-    inside = _half_ty(prog, env, val)
-    mine = env.half.get(nm).or("?")
-    if vty in ["Pass", "Fail"] and vty != env.names[nm] and (_known_ty(inside) or inside == "Nothing") and (_known_ty(mine) or mine == "Nothing")
-        if vty == "Pass"
-            return f"{inside}!{mine}"
-        end
-        return f"{mine}!{inside}"
-    end
-    ""
+    env
 end
 
 rule _result_binder_ty(prog ast.ProgramAst, env Env, head Int, pat Text) Text
@@ -3520,13 +3643,10 @@ rule _result_binder_ty(prog ast.ProgramAst, env Env, head Int, pat Text) Text
     ht = prog.exprs[head].ty
     tb = _top_bang(ht)
     if tb > 0 and not ht.starts_with("StdMod:") and not ht.starts_with("UserMod:")
-        if pat == "Pass"
-            return ht[0..tb]
-        end
-        return ht[tb + 1..ht.len]
+        return _res_side(ht, pat)
     end
     if ht == pat
-        return _half_ty(prog, env, head)
+        return _half_ty(prog, head)
     end
     payload = _yields_result(prog, head)
     err_ty = _call_err_ty(prog, head)
@@ -4217,10 +4337,10 @@ rule _arg_want(prog ast.ProgramAst, env Env, callee Int, args [Int], names [Text
                 return _opt_inner(want)
             end
             if cn == "Pass" and _top_bang(want) > 0
-                return want[0.._top_bang(want)]
+                return _res_side(want, "Pass")
             end
             if cn == "Fail" and _top_bang(want) > 0
-                return want[_top_bang(want) + 1..want.len]
+                return _res_side(want, "Fail")
             end
         ast.EField(b, m) =>
             bt = prog.exprs[b].ty
@@ -4283,7 +4403,7 @@ rule _arg_want(prog ast.ProgramAst, env Env, callee Int, args [Int], names [Text
                 return _opt_inner(bt)
             end
             if m == "or" and _top_bang(bt) > 0
-                return bt[0.._top_bang(bt)]
+                return _res_side(bt, "Pass")
             end
         _ => _ = 0
     end
@@ -4491,12 +4611,12 @@ rule _check_inline(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramA
         ret = bty
         at = _top_bang(bty)
         if at > 0
-            ret = bty[0..at]
-            err = bty[at + 1..bty.len]
+            ret = _res_side(bty, "Pass")
+            err = _res_side(bty, "Fail")
         end
         if _yields_result(prog, body)
             prog.errors.add(f"line {ln}: the value of this inline rule can fail; handle the failure inside it (`.or(default)`), or write a named rule that `fails`")
-        else if ret != "Nothing" and (not _known_ty(ret) or _open_ty(ret))
+        else if err == "?" or ret != "Nothing" and (not _known_ty(ret) or _open_ty(ret))
             prog.errors.add(f"line {ln}: cannot tell what this inline rule gives; write an empty value with its type (`[Int]()`), or write a named rule")
         end
     end
@@ -4738,7 +4858,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     ety = "Float"
                 end
             end
-            res_ty = _results_ty(prog, env, items)
+            res_ty = _results_ty(prog, items)
             if res_ty != "" and not json_lit
                 each it6 from items
                     prog = _coerce_to(prog, it6, res_ty, true)
@@ -4883,7 +5003,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     vty = "Float"
                 end
             end
-            res_vty = _results_ty(prog, env, vs)
+            res_vty = _results_ty(prog, vs)
             if res_vty != "" and not json_map
                 each vi4 from vs
                     prog = _coerce_to(prog, vi4, res_vty, true)
@@ -4930,16 +5050,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             if ity in ["Pass", "Fail"]
                 ty = "?"
                 if ity == "Pass"
-                    ty = _half_ty(prog, env, inner)
+                    ty = _half_ty(prog, inner)
                 end
             else if _is_opt(ity)
                 ty = _opt_inner(ity)
-            else if ity.contains("!")
-                bang = ity.index_of("!")
-                when bang
-                    Hold(bi) => ty = ity[0..bi]
-                    Absent => ty = ity
-                end
+            else if _top_bang(ity) > 0
+                ty = _res_side(ity, "Pass")
             else
                 ty = ity
             end
@@ -5167,7 +5283,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         prog.errors.add(f"line {ln}: `.{fname}` needs an Option or a Result, but this is `{nr}`")
                     end
                     // a Result is never Hold or Absent: `regex.find(..).is_hold` is always false (the value is `Pass(Hold(..))`)
-                    if fname in ["is_hold", "is_absent"] and bt.contains("!") and not bt.starts_with("[") and not bt.starts_with("{") and not bt.starts_with("StdMod:") and not bt.starts_with("UserMod:")
+                    if fname in ["is_hold", "is_absent"] and _top_bang(bt) > 0 and not bt.starts_with("StdMod:") and not bt.starts_with("UserMod:")
                         prog.errors.add(f"line {ln}: `.{fname}` is always false on a Result (`{bt}`): its cases are `Pass`/`Fail`. Match `Pass(Hold(..))` with `when`, or unwrap it with `?` first")
                     end
                 end
@@ -5438,7 +5554,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             if fname in ["min", "max"] and bt.starts_with("[") and not _orderable_elem(_elem_type(bt))
                                 prog.errors.add(f"line {ln}: `.{fname}` cannot compare `{_elem_type(bt)}` items; use a list of Int, Float, Text or Bool")
                             end
-                            ty = f"{_elem_type(bt)}?"
+                            ty = _opt_of(_elem_type(bt))
                         else if fname == "sum" and (bt.starts_with("[") or bt == "?")
                             if bt.starts_with("[") and not _summable_elem(_elem_type(bt))
                                 prog.errors.add(f"line {ln}: `.sum` needs a list of Int or Float, found `{bt}`")
@@ -5672,7 +5788,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             prog.errors.add(f"line {ln}: `Hold(..)` takes 1 argument (the value), found {args.len}")
                         end
                         if args.len == 1
-                            ty = f"{prog.exprs[args[0]].ty}?"
+                            ty = _opt_of(_stored_ty(prog, args[0]))
                         else
                             ty = "Option?"
                         end
@@ -5827,9 +5943,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         // `.or(d)` on a Result (`T fails E`, or a call the checker types as its payload `T`): the default must be a `T`
                         or_ok = ""
                         if _top_bang(bt) > 0
-                            or_ok = bt[0.._top_bang(bt)]
+                            or_ok = _res_side(bt, "Pass")
                         else if bt == "Pass"
-                            or_ok = _half_ty(prog, env, base_id)
+                            or_ok = _half_ty(prog, base_id)
                         else if not _is_opt(bt) and _yields_result(prog, base_id)
                             or_ok = bt
                         else if not _is_opt(bt)
@@ -6306,6 +6422,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         if arg_names.len > args.len
                             ty = f"{_canon_ty(arg_names[args.len])}!ai.Error"
                         else
+                            if bt == "ai.Model"
+                                prog.errors.add(f"line {ln}: `.ask(..)` needs the type of the reply, since the reply is checked against it: write `.ask<Text>(prompt)` (or a record, a choice, Int, ...); it can fail with ai.Error")
+                            end
                             ty = "?"
                         end
                     else if (mname == "print" or mname == "warn") and _print_recv_bad(bt)
@@ -6329,7 +6448,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     else if mname == "float"
                         ty = "Float"
                     else if mname == "pick" and args.len >= 1
-                        ty = f"{_elem_type(prog.exprs[args[0]].ty)}?"
+                        ty = _opt_of(_elem_type(prog.exprs[args[0]].ty))
                     else if mname == "read" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read" or bt == "?")
                         ty = "Text!fs.Error"
                     else if mname == "read_bytes" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read" or bt == "?")
@@ -6360,7 +6479,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = _elem_type(bt)
                     else if mname == "remove" and (_is_map(bt) or bt.starts_with("[") or bt == "System" or bt == "fs.Files" or bt == "?")
                         if _is_map(bt)
-                            ty = f"{_map_val_type(bt)}?"
+                            ty = _opt_of(_map_val_type(bt))
                         else if bt == "System" or bt == "fs.Files"
                             ty = "Nothing!fs.Error"
                         else
@@ -6397,17 +6516,20 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         if _is_map(bt) and args.len == 2
                             ty = "?"
                         else if _is_map(bt)
-                            ty = f"{_map_val_type(bt)}?"
+                            ty = _opt_of(_map_val_type(bt))
                         else
-                            ty = f"{_elem_type(bt)}?"
+                            ty = _opt_of(_elem_type(bt))
                         end
                     else if mname == "pop" and (bt.starts_with("[") or bt == "?")
-                        ty = f"{_elem_type(bt)}?"
+                        ty = _opt_of(_elem_type(bt))
                     else if mname == "or" and args.len == 1
-                        if _is_opt(bt) and _known_ty(bt) and not bt.contains("!")
+                        if _is_opt(bt) and _known_ty(bt) and _top_bang(bt) < 0
                             prog = _coerce_to(prog, args[0], _opt_inner(bt), true)
                         end
                         ty = prog.exprs[args[0]].ty
+                        if _is_opt(bt) and _top_bang(bt) < 0 and _top_bang(_opt_inner(bt)) > 0
+                            ty = _merged(_opt_inner(bt), _stored_ty(prog, args[0]))
+                        end
                         // an action, or a rule when there is none: an action
                         if ast.is_rule_ty(ty) and _is_opt(bt) and ast.is_action_ty(_opt_inner(bt))
                             ty = ast.as_action(ty)
@@ -6418,7 +6540,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         end
                         // `.or(d)` on a Result gives the Result's value type: `regex.find(..).or("")` is still a `Text?`, not a Text.
                         if _top_bang(bt) > 0 and not _is_opt(bt)
-                            ok_part = bt[0.._top_bang(bt)]
+                            ok_part = _res_side(bt, "Pass")
                             if _known_ty(ok_part)
                                 ty = ok_part
                             end
@@ -6427,7 +6549,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         if _open_ty(ty)
                             or_val = ""
                             if _top_bang(bt) > 0 and not _is_opt(bt)
-                                or_val = bt[0.._top_bang(bt)]
+                                or_val = _res_side(bt, "Pass")
                             else if _is_opt(bt) and not bt.contains("!")
                                 or_val = _opt_inner(bt)
                             else if not _is_opt(bt) and (_yields_result(prog, base_id) or bt != "?")
@@ -6439,20 +6561,15 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         end
                     else if mname == "ok_or" or mname == "or_err"
                         ty = _opt_inner(bt)
-                        if _is_opt(bt) and _known_ty(bt) and not bt.contains("!") and args.len == 1 and _known_ty(prog.exprs[args[0]].ty) and _known_ty(ty)
-                            ty = f"{ty}!{prog.exprs[args[0]].ty}"
+                        if _is_opt(bt) and _known_ty(bt) and _top_bang(bt) < 0 and args.len == 1 and _known_ty(prog.exprs[args[0]].ty) and _known_ty(ty)
+                            ty = _res_of(ty, prog.exprs[args[0]].ty)
                         end
-                        if not _is_opt(bt) and bt.contains("!")
-                            bang_oe = bt.index_of("!")
-                            when bang_oe
-                                Hold(bi_oe) =>
-                                    ty = bt[0..bi_oe]
-                                    // `T? fails E` (regex.find, a rule returning `T? fails E`): the value after the conversion is still an Option,
-                                    // so keep it a Result with the new failure type, or `?` would read it as an Option.
-                                    if args.len == 1 and _known_ty(prog.exprs[args[0]].ty)
-                                        ty = f"{ty}!{prog.exprs[args[0]].ty}"
-                                    end
-                                Absent => ty = "?"
+                        if not _is_opt(bt) and _top_bang(bt) > 0
+                            ty = _res_side(bt, "Pass")
+                            // `T? fails E` (regex.find, a rule returning `T? fails E`): the value after the conversion is still an Option,
+                            // so keep it a Result with the new failure type, or `?` would read it as an Option.
+                            if args.len == 1 and _known_ty(prog.exprs[args[0]].ty)
+                                ty = _res_of(ty, prog.exprs[args[0]].ty)
                             end
                         else if not _is_opt(bt) and bt != "?" and bt != ""
                             ty = bt
@@ -6472,14 +6589,17 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             prog.errors.add(f"line {ln}: `.sorted` with no key cannot order `{_elem_type(bt)}` items (they would keep their old order); use `.sorted(field)` or `.sorted(rule)`")
                         end
                         ty = bt
+                        if mname == "concat" and args.len == 1 and ast.half_known(bt)
+                            ty = _merged(bt, prog.exprs[args[0]].ty)
+                        end
                     else if mname in ["first", "last"] and (bt.starts_with("[") or bt == "?")
-                        ty = f"{_elem_type(bt)}?"
+                        ty = _opt_of(_elem_type(bt))
                     else if mname in ["min", "max"]
                         if args.len == 0
                             if bt.starts_with("[") and not _orderable_elem(_elem_type(bt))
                                 prog.errors.add(f"line {ln}: `.{mname}` cannot compare `{_elem_type(bt)}` items; use a list of Int, Float, Text or Bool")
                             end
-                            ty = f"{_elem_type(bt)}?"
+                            ty = _opt_of(_elem_type(bt))
                         else
                             ty = bt
                         end
@@ -6657,6 +6777,9 @@ rule _concat_refine(prog ast.ProgramAst, env Env, id Int, depth Int) Env
                             aty = prog.exprs[args[0]].ty
                             when prog.exprs[cb].kind
                                 ast.EIdent(nm) =>
+                                    if _is_list(aty)
+                                        env = _half_fill(env, nm, aty)
+                                    end
                                     if env.names.contains(nm) and env.names[nm] in ["[?]", "[Option?]"] and _is_list(aty) and _known_ty(aty)
                                         env.names[nm] = "[" + _filled(_elem_type(env.names[nm]), _elem_type(aty)) + "]"
                                     end
@@ -6664,6 +6787,9 @@ rule _concat_refine(prog ast.ProgramAst, env Env, id Int, depth Int) Env
                             end
                             when prog.exprs[args[0]].kind
                                 ast.EIdent(nm2) =>
+                                    if _is_list(bty)
+                                        env = _half_fill(env, nm2, bty)
+                                    end
                                     if env.names.contains(nm2) and env.names[nm2] in ["[?]", "[Option?]"] and _is_list(bty) and _known_ty(bty)
                                         env.names[nm2] = "[" + _filled(_elem_type(env.names[nm2]), _elem_type(bty)) + "]"
                                     end
@@ -6696,7 +6822,8 @@ rule _refine_stmt(prog ast.ProgramAst, env Env, st ast.StmtNode) Env
                                 if mname == "add" and cb >= 0
                                     when prog.exprs[cb].kind
                                         ast.EIdent(nm) =>
-                                            ety = prog.exprs[args[0]].ty
+                                            ety = _stored_ty(prog, args[0])
+                                            env = _half_fill(env, nm, f"[{ety}]")
                                             if env.names.contains(nm) and env.names[nm] in ["[?]", "[Option?]"] and _known_ty(ety)
                                                 env.names[nm] = "[" + _filled(_elem_type(env.names[nm]), ety) + "]"
                                             end
@@ -6712,22 +6839,22 @@ rule _refine_stmt(prog ast.ProgramAst, env Env, st ast.StmtNode) Env
             env = _concat_refine(prog, env, val, 0)
             when prog.exprs[target].kind
                 ast.EIdent(nm) =>
-                    vty = prog.exprs[val].ty
+                    vty = _stored_ty(prog, val)
                     if op == "=" and env.names.contains(nm)
+                        env = _half_fill(env, nm, vty)
                         if env.names[nm] in ["Pass", "Fail"]
-                            full = _half_filled(prog, env, nm, val)
-                            if full != ""
-                                env.names[nm] = full
+                            if _top_bang(vty) > 0 and _known_ty(vty)
+                                env.names[nm] = vty
                             end
                         else if env.names[nm] == "Option?" and _is_opt(vty) and _known_ty(vty)
                             env.names[nm] = vty
-                        else if env.names[nm] == "[?]" and vty.starts_with("[") and _known_ty(vty) and not vty.contains("!")
+                        else if env.names[nm] == "[?]" and vty.starts_with("[") and _known_ty(vty) and _top_bang(vty) < 0
                             env.names[nm] = vty
-                        else if env.names[nm] == "[Option?]" and _is_list(vty) and _known_ty(vty) and not vty.contains("!")
+                        else if env.names[nm] == "[Option?]" and _is_list(vty) and _known_ty(vty) and _top_bang(vty) < 0
                             env.names[nm] = "[" + _filled("Option?", _elem_type(vty)) + "]"
-                        else if _is_map(env.names[nm]) and _map_val_type(env.names[nm]) == "Option?" and _is_map(vty) and _known_ty(vty) and not vty.contains("!")
+                        else if _is_map(env.names[nm]) and _map_val_type(env.names[nm]) == "Option?" and _is_map(vty) and _known_ty(vty) and _top_bang(vty) < 0
                             env.names[nm] = "{" + _map_key_type(vty) + ": " + _filled("Option?", _map_val_type(vty)) + "}"
-                        else if env.names[nm] == "{?: ?}" and _is_map(vty) and _known_ty(vty) and not vty.contains("!")
+                        else if env.names[nm] == "{?: ?}" and _is_map(vty) and _known_ty(vty) and _top_bang(vty) < 0
                             env.names[nm] = vty
                         end
                     end
@@ -6735,7 +6862,12 @@ rule _refine_stmt(prog ast.ProgramAst, env Env, st ast.StmtNode) Env
                     when prog.exprs[ib].kind
                         ast.EIdent(nm) =>
                             kty = prog.exprs[ii].ty
-                            vty = prog.exprs[val].ty
+                            vty = _stored_ty(prog, val)
+                            if op == "=" and env.names.contains(nm) and _is_map(env.names[nm])
+                                env = _half_fill(env, nm, "{" + _map_key_type(env.names[nm]) + ": " + vty + "}")
+                            else if op == "="
+                                env = _half_fill(env, nm, f"[{vty}]")
+                            end
                             if env.names.contains(nm) and env.names[nm] == "{?: ?}" and _known_ty(kty) and _known_ty(vty)
                                 env.names[nm] = "{" + kty + ": " + vty + "}"
                             else if env.names.contains(nm) and env.names[nm] in ["[?]", "[Option?]"] and _known_ty(vty) and vty != "Nothing"
@@ -7161,14 +7293,14 @@ rule _check_when_arms(prog ast.ProgramAst, env Env, head_ty Text, arms [ast.ArmN
     ht = head_ty
     // `Text?!regex.Error` (a Result whose value is an Option) has an `?` inside, so it is not a "known" type; it is still a Result,
     // and its arms are Pass/Fail: `Hold`/`Absent` arms over it would never match and the rule would return Nothing.
-    is_result = ht.contains("!") and not ht.starts_with("[") and not ht.starts_with("{") and not ht.starts_with("StdMod:") and not ht.starts_with("UserMod:")
+    is_result = _top_bang(ht) > 0 and not ht.starts_with("StdMod:") and not ht.starts_with("UserMod:")
     if not _known_ty(ht) and not is_result
         return _check_arm_names(prog, env, arms)
     end
     mode = ""
     allowed = [Text]()
     what = ""
-    if ht.contains("!")
+    if _top_bang(ht) > 0
         mode = "variants"
         allowed = ["Pass", "Fail"]
         what = "a Result"
@@ -7421,18 +7553,6 @@ rule _defer_fail(prog ast.ProgramAst, ex Int) DeferFail
     if _top_bang(ty) >= 0
         return DeferFail(ty[_top_bang(ty) + 1..ty.len], true)
     end
-    when prog.exprs[ex].kind
-        ast.ECall(callee, _, _) =>
-            when prog.exprs[callee].kind
-                ast.EField(b, m) =>
-                    // its type is not known without a `<T>`, but it always can fail
-                    if m == "ask" and prog.exprs[b].ty == "ai.Model"
-                        return DeferFail("ai.Error", true)
-                    end
-                _ => _ = 0
-            end
-        _ => _ = 0
-    end
     DeferFail("", ty == "Nothing" or _known_ty(ty))
 end
 
@@ -7599,10 +7719,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                         end
                         prog = _name_clash(prog, env, st.line, nm, vty)
                         if op == "=" and not env.names.contains(nm)
-                            env.names[nm] = vty
-                            if vty in ["Pass", "Fail"]
-                                env.half[nm] = _half_ty(prog, env, val)
-                            end
+                            env.names[nm] = _stored_ty(prog, val)
                         else if not env.names.contains(nm)
                             prog.errors.add(f"line {st.line}: `{nm}` used before assignment")
                         else if nm != "_"
@@ -7636,7 +7753,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                             end
                             if half_why != ""
                                 prog.errors.add(f"line {st.line}: {half_why}")
-                            else if op == "=" and _is_opt(env.names[nm]) and _is_opt(vty) and _known_ty(env.names[nm]) and _known_ty(vty) and _slot_class(env.names[nm]) != _slot_class(vty)
+                            else if op == "=" and _is_opt(env.names[nm]) and _is_opt(vty) and _known_ty(env.names[nm]) and _known_ty(vty) and _slot_class(env.names[nm]) != _slot_class(vty) and not ((ast.half_known(env.names[nm]) or ast.half_known(vty)) and _type_compat(vty, env.names[nm]))
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type")
                             else if op == "=" and env.names[nm] != "Option?" and _absent_clash(vty, env.names[nm])
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type: with `Absent` in it every value is `Hold(value)` or `Absent`")
@@ -7880,7 +7997,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                             end
                             head_ty = prog.exprs[head].ty
                             if arm.pat_mod == "" and arm.pat_name == "Hold" and head_ty.len > 1 and head_ty.ends_with("?") and not head_ty.ends_with("??") and not (_is_foreign_call(prog, head) and (env.datas.contains(head_ty[0..head_ty.len - 1]) or env.choices.contains(head_ty[0..head_ty.len - 1])))
-                                arm_env.names[pb] = head_ty[0..head_ty.len - 1]
+                                arm_env.names[pb] = _opt_inner(head_ty)
                             else if arm.pat_mod == "" and arm.pat_name in ["Pass", "Fail"] and not env.variant_to_choice.contains(arm.pat_name)
                                 arm_env.names[pb] = _result_binder_ty(prog, env, head, arm.pat_name)
                             else if arm_mod == ""
@@ -7944,7 +8061,7 @@ rule _build_env(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAst})
     each k from prog.consts
         const_names.add(k.name)
     end
-    Env(mod_name, names, rules, datas, choices, v2c, mods, prog.uses, const_names, "", "", "", [Text](), {Text: Text}(), [Text](), {Text: Text}(), {Text: Text}())
+    Env(mod_name, names, rules, datas, choices, v2c, mods, prog.uses, const_names, "", "", "", [Text](), [Text](), {Text: Text}(), {Text: Text}())
 end
 
 // The types of the constants of module `modn`, keyed `modn.NAME`, as they read from outside it. Errors inside the module

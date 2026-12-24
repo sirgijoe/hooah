@@ -1,0 +1,5 @@
+// An Int with a Float power would not be an Int: write `Float(n).pow(0.5)`.
+rule main(sys)
+    n = 9
+    sys.print(Text(n.pow(0.5)))
+end

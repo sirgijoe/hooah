@@ -235,6 +235,27 @@ rule is_action_ty(t Text) Bool
     t.starts_with("rule(=*") and is_rule_ty(t)
 end
 
+// Is a side of a Result inside the type `t` not known yet? `Pass("a")` stored in a list makes it a `[Text!_]`, `Fail(3)` a `[_!Int]`.
+>> half_known("[Text!_]") and half_known("(_!Int)?") and half_known("{Text: _!m.Error}")
+>> not half_known("Text!_a") and not half_known("a_!Text") and not half_known("Int!Text")
+rule half_known(t Text) Bool
+    if not t.contains("!_") and not t.contains("_!")
+        return false
+    end
+    word = ""
+    each c from t.chars
+        if c in ["[", "]", "{", "}", "(", ")", " ", ":", "!", "?"]
+            if word == "_"
+                return true
+            end
+            word = ""
+        else
+            word += c
+        end
+    end
+    word == "_"
+end
+
 // The index of the `)` that closes the `(` first met at or after `start`, or -1.
 rule _close_paren(t Text, start Int) Int
     depth = 0

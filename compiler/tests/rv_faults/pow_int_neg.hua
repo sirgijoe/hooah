@@ -1,0 +1,5 @@
+rule main(sys)
+    n = 2
+    k = 0 - 1
+    sys.print(Text(n.pow(k)))
+end

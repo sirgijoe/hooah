@@ -1,0 +1,6 @@
+// The variable keeps what `Hold(Pass(..))` holds.
+rule main(sys)
+    o = Hold(Pass("x"))
+    o = Hold(Pass(1))
+    sys.print(Text(o))
+end

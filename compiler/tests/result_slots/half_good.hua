@@ -1,0 +1,164 @@
+// Correct code with a Result known only by half: lists and maps of only `Pass(..)` or `Fail(..)`, and a Result inside an Option.
+rule half(n Int) Int fails Text
+    if n % 2 == 1
+        return Fail("odd")
+    end
+    Pass(n div 2)
+end
+
+rule all_pass() [Int]
+    out = [Int]()
+    each x from [Pass(1), Pass(2)]
+        when x
+            Pass(n) => out.add(n)
+            Fail(_) => _ = 0
+        end
+    end
+    out
+end
+
+rule grown() [Text]
+    xs = [Pass(1)]
+    xs.add(Fail("no"))
+    xs.add(half(6))
+    ys = []
+    ys.add(Fail("first"))
+    ys.add(Pass(4))
+    ys = ys.concat(xs)
+    m = {"a": Pass(7)}
+    m["b"] = Fail("bad")
+    ys.add(m["a"])
+    ys.add(m["b"])
+    out = [Text]()
+    each y from ys
+        when y
+            Pass(n) => out.add(Text(n + 1))
+            Fail(e) => out.add(e + "!")
+        end
+    end
+    out
+end
+
+rule joined() Int
+    both = [Pass(1)].concat([Fail("abc")])
+    total = 0
+    each x from both
+        when x
+            Pass(n) => total += n
+            Fail(e) => total += e.len
+        end
+    end
+    total
+end
+
+rule held(n Int) Text
+    o = Absent
+    if n > 0
+        o = Hold(half(n))
+    end
+    when o
+        Hold(r) =>
+            when r
+                Pass(v) => Text(v + 1)
+                Fail(e) => e + "!"
+            end
+        Absent => "none"
+    end
+end
+
+rule held_pass(n Int) Int
+    o = Hold(Pass(n))
+    if n == 0
+        o = Hold(Fail("zero"))
+    end
+    when o
+        Hold(r) =>
+            when r
+                Pass(v) => v + 1
+                Fail(e) => e.len
+            end
+        Absent => 0
+    end
+end
+
+rule ends(n Int) Text
+    xs = [half(n), half(4)]
+    out = "-"
+    when xs.first
+        Hold(r) =>
+            when r
+                Pass(v) => out = Text(v)
+                Fail(e) => out = e
+            end
+        Absent => _ = 0
+    end
+    if xs.last.is_hold and not xs.pop().is_absent
+        out += "+"
+    end
+    r2 = xs.last.or(Pass(40))
+    when r2
+        Pass(v) => out + Text(v + 1)
+        Fail(e) => out + e
+    end
+end
+
+rule taken(n Int) Int fails Text
+    xs = [Pass(n)]
+    if n > 5
+        xs = [half(n)]
+    end
+    Pass(xs[0]? + 1)
+end
+
+rule nested() Int
+    total = 0
+    each row from [[Pass(1)], [Fail("abc"), Pass(5)]]
+        each r from row
+            when r
+                Pass(n) => total += n
+                Fail(e) => total += e.len
+            end
+        end
+    end
+    total
+end
+
+rule widened() Float
+    xs = [half(4)]
+    fs = [frac(1)]
+    fs.add(Pass(2))
+    fs[0] = Pass(3)
+    o = Hold(frac(1))
+    o = Hold(Pass(4))
+    total = Float(xs.len)
+    each f from fs
+        total += f.or(0.0)
+    end
+    when o
+        Hold(r) => total += r.or(0.0)
+        Absent => _ = 0
+    end
+    total / 2
+end
+
+rule frac(n Int) Float fails Text
+    Pass(Float(n))
+end
+
+>> all_pass() == [1, 2]
+>> grown() == ["first!", "5", "2", "no!", "4", "8", "bad!"]
+>> joined() == 4
+>> held(4) == "3"
+>> held(3) == "odd!"
+>> held(0) == "none"
+>> held_pass(3) == 4
+>> held_pass(0) == 4
+>> ends(2) == "1+2"
+>> ends(3) == "odd+odd"
+>> taken(3) == Pass(4)
+>> taken(7) == Fail("odd")
+>> nested() == 9
+>> widened() == 5.0
+rule main(sys)
+    sys.print(Text(grown()))
+end

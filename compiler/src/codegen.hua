@@ -4230,8 +4230,11 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                             return f"hua_num_max({be}, {_emit_expr(ctx, args[0])})"
                         end
                     end
-                    if mname == "pow" and args.len == 1 and ctx.prog.exprs[base_id].ty == "Float"
-                        return f"hua_math_pow({be}, {_emit_expr(ctx, args[0])})"
+                    if mname == "pow" and args.len == 1
+                        if ctx.prog.exprs[base_id].ty == "Float"
+                            return f"hua_math_pow({be}, {_emit_expr(ctx, args[0])})"
+                        end
+                        return f"hua_num_pow({be}, {_emit_expr(ctx, args[0])})"
                     end
                     if mname == "sum" and args.len == 0
                         if ctx.prog.exprs[id].ty == "Float"
@@ -6549,10 +6552,11 @@ end
 // Nothing here runs, and no C changes, when `ctx.verify` is false.
 
 // Has the type a part the checker does not know: `?`, `[?]`, `{?: ?}`, `Option?` (the type of `Absent`)? `[Text?]` has none.
+>> _v_open("[Text!_]") and _v_open("(_!Text)?")
 >> _v_open("[?]") and _v_open("Option?") and _v_open("[Option?]") and _v_open("{Text: ?}") and _v_open("")
 >> not _v_open("[Text?]") and not _v_open("{Text: [Int]?}") and not _v_open("m.MyOption?") and not _v_open("Int")
 rule _v_open(t Text) Bool
-    if t == ""
+    if t == "" or ast.half_known(t)
         return true
     end
     word = ""

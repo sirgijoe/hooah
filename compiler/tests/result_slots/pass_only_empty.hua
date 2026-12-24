@@ -1,0 +1,10 @@
+// An empty list takes its type from the first `Pass(..)` too.
+rule half(n Int) Int fails Text
+    Pass(n div 2)
+end
+rule main(sys)
+    xs = []
+    xs.add(Pass("a"))
+    xs.add(half(4))
+    sys.print(Text(xs))
+end

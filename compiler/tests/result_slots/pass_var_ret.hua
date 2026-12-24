@@ -1,0 +1,8 @@
+// A variable that holds `Pass(..)` with a Text inside, returned from a rule that gives an Int.
+rule take() Int fails Text
+    r = Pass("a")
+    r
+end
+rule main(sys)
+    sys.print(Text(take().or(0)))
+end

@@ -1,0 +1,8 @@
+// `ask` without `<T>` was typed as if it could not fail.
+rule reply(m ai.Model) Text
+    t = m.ask("hi")
+    t + "!"
+end
+rule main(sys)
+    sys.print(reply(sys.model))
+end

@@ -1,0 +1,10 @@
+// A map of only `Pass(..)`.
+rule main(sys)
+    ys = [1]
+    m = {"k": Pass("a")}
+    when m["k"]
+        Pass(n) => ys.add(n)
+        Fail(_) => _ = 0
+    end
+    sys.print(Text(ys))
+end

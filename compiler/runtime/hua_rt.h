@@ -650,6 +650,7 @@ HuaVal hua_any_index_of(HuaVal c, HuaVal x);
 int64_t hua_list_count(HuaVal l, HuaVal item);
 HuaVal hua_num_min(HuaVal a, HuaVal b);
 HuaVal hua_num_max(HuaVal a, HuaVal b);
+HuaVal hua_num_pow(HuaVal a, HuaVal b);
 HuaVal hua_num_abs(HuaVal a);
 
 HuaVal hua_text_words_of(HuaVal t, HuaVal seps);

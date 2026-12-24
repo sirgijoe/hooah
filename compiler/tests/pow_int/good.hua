@@ -1,0 +1,29 @@
+// `n.pow(k)` on an Int gives an Int; the faults are in rv_faults (pow_int_neg, pow_int_big, pow_int_low).
+rule cube(n Int) Int
+    n.pow(3)
+end
+
+>> 2.pow(10) == 1024
+>> 2.pow(0) == 1
+>> 0.pow(0) == 1
+>> 0.pow(5) == 0
+>> 7.pow(1) == 7
+>> (-3).pow(3) == -27
+>> (-3).pow(4) == 81
+>> 2.pow(62) == 4611686018427387904
+>> (-2).pow(63) == -9223372036854775807 - 1
+>> 3.pow(39) == 4052555153018976267
+>> 1.pow(9223372036854775807) == 1
+>> (-1).pow(9223372036854775807) == -1
+>> (-1).pow(9223372036854775806) == 1
+>> 0.pow(9223372036854775807) == 0
+>> cube(5) + 1 == 126
+>> [1, 2, 3].map(cube) == [1, 8, 27]
+rule main(sys)
+    n = 2
+    k = 3
+    sys.print(Text(n.pow(k)))
+    n = n.pow(k) div 3
+    xs = [10, 20, 30]
+    sys.print(Text(xs[n.pow(0)]))
+end

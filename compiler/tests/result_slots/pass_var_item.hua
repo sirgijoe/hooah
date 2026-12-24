@@ -1,0 +1,10 @@
+// A variable that holds `Pass(..)` is checked like `Pass(..)` itself where a Result with a known type is stored.
+rule half(n Int) Int fails Text
+    Pass(n div 2)
+end
+rule main(sys)
+    xs = [half(4)]
+    r = Pass("a")
+    xs.add(r)
+    sys.print(Text(xs))
+end

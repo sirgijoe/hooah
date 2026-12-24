@@ -1,7 +1,7 @@
 #!/bin/sh
 # The checked run mode (HUA_VERIFY=1; compiler/runtime/hua_verify.h): every value is tested against its declared type.
 # 1. off by default: the C has no test in it. 2. on: correct code runs as before and nothing is reported. 3. a wrong type written into the C
-# by this script is found, in the fault and in the report file. 4. each program in holes/ is a known hole of the checker: `check` refuses it
+# by this script is found, in the fault and in the report file. 4. each program in holes/ (none now; a new hole goes there) is a known hole of the checker: `check` refuses it
 # (the hole is closed) or the mode stops it with R816. Run alone: sh compiler/tests/verify/run.sh. Windows twin: run.ps1.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT" || exit 1
 HS="$ROOT/hua.sh"; D=compiler/tests/verify; T=$(mktemp -d "${TMPDIR:-/tmp}/verify.XXXXXX"); trap 'rm -rf "$T"' EXIT; fail=0; n=0
@@ -17,6 +17,10 @@ ok; HUA_VERIFY=1 HUA_VERIFY_REPORT="$T/rep" sh "$HS" test $D/ok.hua >"$T/o" 2>&1
 [ $rc -eq 0 ] && grep -q '13 examples: 13 passed' "$T/o" || bad "ok.hua under the mode (exit $rc): $(tr '\n' '|' <"$T/o" | head -c 400)"
 if [ -f "$T/rep" ] && grep -q '^HOLE\|^UNKNOWN' "$T/rep"; then bad "ok.hua is correct, but reported: $(grep '^HOLE\|^UNKNOWN' "$T/rep" | head -2 | tr '\t\n' ' |')"; fi
 
+# a Result known by half (`Text!_`) and an Option around a Result (`(Int!Text)?`) are types the mode reads too
+ok; HUA_VERIFY=1 HUA_VERIFY_REPORT="$T/rep3" sh "$HS" test compiler/tests/result_slots/half_good.hua >"$T/o" 2>&1; rc=$?
+[ $rc -eq 0 ] && ! grep -q '^HOLE' "$T/rep3" 2>/dev/null || bad "half_good.hua under the mode (exit $rc): $(cat "$T/rep3" "$T/o" 2>/dev/null | grep -v '^UNKNOWN' | tr '\t\n' ' |' | head -c 400)"
+
 ok; HUA_VERIFY=1 bin/hua build $D/ok.hua "$T/on.c" >/dev/null 2>&1
 sed 's/"Int", \("[^"]*", [^,]*, [0-9]*, "value Box\.w"\)/"Text", \1/' "$T/on.c" >"$T/sab.c"
 cmp -s "$T/on.c" "$T/sab.c" && bad "found no test for the value Box.w in the C"
@@ -28,6 +32,7 @@ if ${CC:-cc} -w -O0 -I compiler/runtime -o "$T/sab" "$T/sab.c" compiler/runtime/
 else bad "the checked C does not compile: $(head -c 300 "$T/o")"; fi
 
 for f in $D/holes/*.hua; do
+  [ -f "$f" ] || continue
   case $f in *_lib.hua) continue ;; esac
   ok; if sh "$HS" check $f >"$T/o" 2>&1; then
     HUA_VERIFY=1 sh "$HS" run $f >"$T/o" 2>&1; rc=$?

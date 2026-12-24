@@ -919,7 +919,7 @@ end
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
-- `ai`: `ai.fake(replies)` -> `ai.Model`, `sys.model`, `model.ask<T>(prompt)` -> `T fails ai.Error` (T a choice, Text, Int, Float, Bool, list, map or record; the reply is checked against T like `json.parse<T>`, and a wrong shape is `ai.BadReply`), `ai.Unavailable(reason)`, `ai.BadReply(reason, reply)`.
+- `ai`: `ai.fake(replies)` -> `ai.Model`, `sys.model`, `model.ask<T>(prompt)` -> `T fails ai.Error` (`<T>` is required; T a choice, Text, Int, Float, Bool, list, map or record; the reply is checked against T like `json.parse<T>`, and a wrong shape is `ai.BadReply`), `ai.Unavailable(reason)`, `ai.BadReply(reason, reply)`.
 #### topic gzip
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**

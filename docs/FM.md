@@ -163,7 +163,7 @@ end
 - Lists copy on assignment: after `b = a` and `b.add(3)`, `a` is unchanged. A parameter is a copy too: a rule that changes a list returns it (`xs = bump(xs)`).
 <!-- chunk: round -->
 <!-- brief: - Float/Math: `x.round(d)` -> `Float`, `x.fixed(d)` -> `Text` (`d` 0..15), `x.floor` / `x.ceil` -> `Int`, `x.abs`, `x.sqrt`. -->
-  - Decimal tie-away-from-zero rounding & numeric methods: `x.round(digits)` -> `Float`, `x.fixed(digits)` -> `Text` (a literal `digits` must be 0 to 15), `x.sqrt()` -> `Float`, `x.pow(y)` -> `T`, `x.min(y)` -> `T`, `x.max(y)` -> `T`; properties `x.floor` / `x.ceil` -> `Int`, `x.abs`. The tie goes away from zero on the decimal text: `2.5.round(0)` is `3.0`, `(-2.5).round(0)` is `-3.0`, `1.005.round(2)` is `1.01`, `(-2.5).fixed(0)` is `"-3"`.
+  - Decimal tie-away-from-zero rounding & numeric methods: `x.round(digits)` -> `Float`, `x.fixed(digits)` -> `Text` (a literal `digits` must be 0 to 15), `x.sqrt()` -> `Float`, `x.pow(y)` -> `T`, `x.min(y)` -> `T`, `x.max(y)` -> `T`; properties `x.floor` / `x.ceil` -> `Int`, `x.abs`. On an Int, `n.pow(k)` takes an Int `k` and gives an `Int` (`2.pow(10) == 1024`): a negative `k` faults R814, a result that does not fit faults R801, and a Float power is an error (write `Float(n).pow(0.5)`). The tie goes away from zero on the decimal text: `2.5.round(0)` is `3.0`, `(-2.5).round(0)` is `-3.0`, `1.005.round(2)` is `1.01`, `(-2.5).fixed(0)` is `"-3"`.
 - `-2.5.floor` means `(-2.5).floor`.
 - `Text(Float)` and `out.print` show the shortest text that reads back exactly (`0.30000000000000004`)
 <!-- chunk: peritem -->
@@ -388,8 +388,8 @@ rule low_byte(x Int) Int
 end
 ```
 <!-- chunk: ai -->
-<!-- brief: - `ai`: `ai.fake(replies)` -> `ai.Model`, `sys.model`, `model.ask<T>(prompt)` -> `T fails ai.Error` (T a choice, Text, Int, Float, Bool, list, map or record; the reply is checked against T like `json.parse<T>`, and a wrong shape is `ai.BadReply`), `ai.Unavailable(reason)`, `ai.BadReply(reason, reply)`. -->
-- `ai`: `ai.fake(replies)` -> `ai.Model`, `sys.model`, `model.ask<T>(prompt)` -> `T fails ai.Error` (T a choice, Text, Int, Float, Bool, list, map or record; the reply is checked against T like `json.parse<T>`, and a wrong shape is `ai.BadReply`), `ai.Unavailable(reason)`, `ai.BadReply(reason, reply)`.
+<!-- brief: - `ai`: `ai.fake(replies)` -> `ai.Model`, `sys.model`, `model.ask<T>(prompt)` -> `T fails ai.Error` (`<T>` is required; T a choice, Text, Int, Float, Bool, list, map or record; the reply is checked against T like `json.parse<T>`, and a wrong shape is `ai.BadReply`), `ai.Unavailable(reason)`, `ai.BadReply(reason, reply)`. -->
+- `ai`: `ai.fake(replies)` -> `ai.Model`, `sys.model`, `model.ask<T>(prompt)` -> `T fails ai.Error` (`<T>` is required; T a choice, Text, Int, Float, Bool, list, map or record; the reply is checked against T like `json.parse<T>`, and a wrong shape is `ai.BadReply`), `ai.Unavailable(reason)`, `ai.BadReply(reason, reply)`.
 - `model.asked` -> `[Text]` is every prompt a fake model was asked, in order.
 <!-- chunk: gzip -->
 <!-- brief: - `gzip.pack(b)` -> `Bytes` and `gzip.unpack(b, max)` -> `Bytes fails gzip.Error` (`gzip.BadData(reason)` for corrupt or cut-short data, `gzip.TooBig(reason)` when the result would exceed `max` bytes; multi-member files read; `pack` is deterministic). -->

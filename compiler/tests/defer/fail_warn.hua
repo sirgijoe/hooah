@@ -37,7 +37,7 @@ rule main(sys)
 end
 
 rule model(m ai.Model)
-    defer m.ask("hi")
+    defer m.ask<Text>("hi")
     _ = 0
 end
 

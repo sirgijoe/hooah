@@ -884,6 +884,9 @@ probe	compiler/tests/rv_faults/math_asin_range.hua
 probe	compiler/tests/rv_faults/math_acos_range.hua
 probe	compiler/tests/rv_faults/math_pow_nan.hua
 probe	compiler/tests/rv_faults/math_pow_zero_neg.hua
+probe	compiler/tests/rv_faults/pow_int_neg.hua
+probe	compiler/tests/rv_faults/pow_int_big.hua
+probe	compiler/tests/rv_faults/pow_int_low.hua
 probe	compiler/tests/rv_faults/math_exp_big.hua
 probe	compiler/tests/rv_faults/math_floor_big.hua
 probe	compiler/tests/rv_faults/math_ceil_big.hua
@@ -2243,9 +2246,6 @@ reject	compiler/tests/opt_open/set.hua	this list holds Option? items, but this a
 reject	compiler/tests/opt_open/slice.hua	must be an item of the list, found Int
 reject	compiler/tests/opt_open/var_back.hua	`x` holds Int but this assigns Option?
 pass	compiler/tests/verify/ok.hua	13 examples: 13 passed
-support	compiler/tests/verify/holes/pow_int.hua
-support	compiler/tests/verify/holes/pass_only_list.hua
-support	compiler/tests/verify/holes/pass_in_hold.hua
 reject	compiler/tests/result_slots/absent_result.hua	`Fail(..)` holds Option?, but this rule is declared `Int fails Text`
 reject	compiler/tests/result_slots/absent_set.hua	a set holds Text or Int items, not Option?
 reject	compiler/tests/result_slots/absent_set_add.hua	this set holds Int, so `.add` cannot use Option?
@@ -2279,3 +2279,21 @@ reject	compiler/tests/result_slots/pass_var.hua	argument 1 of `[Text].add` must 
 reject	compiler/tests/result_slots/list_literal.hua	argument 1 of `[Int].add` must be an item of the list, found Text
 reject	compiler/tests/result_slots/list_literal_item.hua	`Pass(..)` holds Text, but Int!Text is wanted here
 reject	compiler/tests/result_slots/map_literal_item.hua	`Fail(..)` holds Int, but Int!Text is wanted here
+reject	compiler/tests/result_slots/call_in_hold.hua	argument 1 of `[Text].add` must be an item of the list, found Int
+reject	compiler/tests/result_slots/fail_in_hold.hua	argument 1 of `[Int].add` must be an item of the list, found Text
+reject	compiler/tests/result_slots/fail_only_list.hua	argument 1 of `[Int].add` must be an item of the list, found Text
+reject	compiler/tests/result_slots/hold_retype.hua	`o` holds (Text!_)? but this assigns (Int!_)?; a variable keeps one type
+reject	compiler/tests/result_slots/pass_in_hold.hua	argument 1 of `[Int].add` must be an item of the list, found Text
+reject	compiler/tests/result_slots/pass_only_add.hua	`Pass(..)` holds Int, but `Pass(..)` with Text inside is wanted here
+reject	compiler/tests/result_slots/pass_only_empty.hua	argument 1 of `[Text!_].add` must be an item of the list, found Int!Text
+reject	compiler/tests/result_slots/pass_only_first.hua	argument 1 of `[Int].add` must be an item of the list, found Text
+reject	compiler/tests/result_slots/pass_only_item.hua	argument 1 of `[Int!Text].add` must be an item of the list, found Int
+reject	compiler/tests/result_slots/pass_only_list.hua	argument 1 of `[Int].add` must be an item of the list, found Text
+reject	compiler/tests/result_slots/pass_only_map.hua	argument 1 of `[Int].add` must be an item of the list, found Text
+reject	compiler/tests/result_slots/pass_only_then_fail.hua	argument 1 of `[Int].add` must be an item of the list, found Text
+reject	compiler/tests/result_slots/pass_var_item.hua	argument 1 of `[Int!Text].add` must be an item of the list, found Text!_
+reject	compiler/tests/result_slots/pass_var_ret.hua	rule `take` returns Text!_, expected Int!Text
+pass	compiler/tests/result_slots/half_good.hua	14 examples: 14 passed
+pass	compiler/tests/pow_int/good.hua	16 examples: 16 passed
+reject	compiler/tests/pow_int/float_exp.hua	argument 1 of `Int.pow` must be Int, found Float
+reject	compiler/tests/ai_plain_ask.hua	`.ask(..)` needs the type of the reply

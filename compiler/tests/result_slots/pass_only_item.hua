@@ -1,0 +1,9 @@
+// A plain value is no item of a list of Results.
+rule half(n Int) Int fails Text
+    Pass(n div 2)
+end
+rule main(sys)
+    xs = [half(4)]
+    xs.add(5)
+    sys.print(Text(xs))
+end

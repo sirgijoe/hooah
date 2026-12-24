@@ -103,6 +103,10 @@ static HuaVTy* hv_part(const char** p, const char* mod) {
         t->a = hv_type(&s, mod);
         if (*s == ':') { t->k = VK_MAP; s++; while (*s == ' ') s++; t->b = hv_type(&s, mod); }
         if (*s == '}') s++;
+    } else if (*s == '(') { /* `(T!E)?`: an option around a result */
+        s++;
+        t = hv_type(&s, mod);
+        if (*s == ')') s++;
     } else if (strncmp(s, "rule(=", 6) == 0) {
         int depth = 0;
         t = hv_new(VK_RULE, mod);
@@ -113,12 +117,13 @@ static HuaVTy* hv_part(const char** p, const char* mod) {
         const char* b = s;
         while ((*s >= 'A' && *s <= 'Z') || (*s >= 'a' && *s <= 'z') || (*s >= '0' && *s <= '9') || *s == '_' || *s == '.' || *s == '~') s++;
         size_t n = (size_t)(s - b);
-        if (n == 0) { t = hv_new(VK_UNKNOWN, mod); if (*s && *s != ']' && *s != '}' && *s != '!' && *s != ':') s++; }
+        if (n == 0) { t = hv_new(VK_UNKNOWN, mod); if (*s && *s != ']' && *s != '}' && *s != ')' && *s != '!' && *s != ':') s++; }
         else {
             static const struct { const char* n; int k; } basic[] = {{"Int", VK_INT}, {"Float", VK_FLOAT}, {"~num", VK_NUM}, {"Bool", VK_BOOL}, {"Text", VK_TEXT},
                 {"Bytes", VK_BYTES}, {"Nothing", VK_NOTHING}, {"json.Value", VK_JSON}, {"Pass", VK_RESANY}, {"Fail", VK_RESANY}, {0, 0}};
             t = NULL;
             char* nm = hv_dup(b, n);
+            if (strcmp(nm, "_") == 0) t = hv_new(VK_UNKNOWN, mod); /* the side of a result nobody has said yet: `Text!_` */
             if (strcmp(nm, "Option") == 0 && *s == '?') { t = hv_new(VK_OPT, mod); t->a = hv_new(VK_UNKNOWN, mod); s++; }
             for (int i = 0; !t && basic[i].n; i++) if (strcmp(nm, basic[i].n) == 0) t = hv_new(basic[i].k, mod);
             if (!t) t = hv_name(nm, mod);

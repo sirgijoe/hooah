@@ -1,0 +1,13 @@
+// `.first` of a list of only `Pass(..)` is an Option around a Result.
+rule main(sys)
+    ys = [1]
+    when [Pass("a")].first
+        Hold(q) =>
+            when q
+                Pass(s) => ys.add(s)
+                Fail(_) => _ = 0
+            end
+        Absent => _ = 0
+    end
+    sys.print(Text(ys))
+end

@@ -1,0 +1,16 @@
+// `Hold(f())` of a rule that fails: the value inside is Int, not Text.
+rule half(n Int) Int fails Text
+    Pass(n div 2)
+end
+rule main(sys)
+    ys = ["a"]
+    when Hold(half(4))
+        Hold(q) =>
+            when q
+                Pass(n) => ys.add(n)
+                Fail(e) => ys.add(e)
+            end
+        Absent => _ = 0
+    end
+    sys.print(Text(ys))
+end

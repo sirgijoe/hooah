@@ -1,0 +1,11 @@
+// A list of only `Fail(..)`: the error is Text, so it does not fit [Int].
+rule main(sys)
+    ys = [1]
+    each x from [Fail("a")]
+        when x
+            Pass(_) => _ = 0
+            Fail(e) => ys.add(e)
+        end
+    end
+    sys.print(Text(ys))
+end

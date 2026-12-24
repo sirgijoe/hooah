@@ -1,0 +1,13 @@
+// The first `Fail(..)` added says what a failure holds; the next one must agree.
+rule main(sys)
+    ys = [1]
+    xs = [Pass(1)]
+    xs.add(Fail("no"))
+    each x from xs
+        when x
+            Pass(n) => ys.add(n)
+            Fail(e) => ys.add(e)
+        end
+    end
+    sys.print(Text(ys))
+end

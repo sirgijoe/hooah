@@ -21,7 +21,14 @@ if ($rc -ne 0 -or $o -notmatch "13 examples: 13 passed") { Write-Bad "ok.hua und
 if (Test-Path -LiteralPath "$T\rep") { $r = @(Select-String -LiteralPath "$T\rep" -Pattern "^(HOLE|UNKNOWN)"); if ($r.Count) { Write-Bad "ok.hua is correct, but reported: $($r[0].Line)" } }
 $env:HUA_VERIFY_REPORT = $null
 
-foreach ($f in Get-ChildItem "$D\holes\*.hua" -Exclude *_lib.hua) {
+# a Result known by half (`Text!_`) and an Option around a Result (`(Int!Text)?`) are types the mode reads too
+$n++; $env:HUA_VERIFY_REPORT = "$T\rep3"
+$o = Invoke-Hua "test compiler\tests\result_slots\half_good.hua"
+if ($rc -ne 0) { Write-Bad "half_good.hua under the mode (exit $rc): $o" }
+if (Test-Path -LiteralPath "$T\rep3") { $r = @(Select-String -LiteralPath "$T\rep3" -Pattern "^HOLE"); if ($r.Count) { Write-Bad "half_good.hua is correct, but reported: $($r[0].Line)" } }
+$env:HUA_VERIFY_REPORT = $null
+
+foreach ($f in Get-ChildItem "$D\holes\*.hua" -Exclude *_lib.hua -ErrorAction SilentlyContinue) {
     $n++; $env:HUA_VERIFY = $null; $o = Invoke-Hua "check $D\holes\$($f.Name)"
     if ($rc -ne 0) { continue }
     $env:HUA_VERIFY = "1"; $o = Invoke-Hua "run $D\holes\$($f.Name)"

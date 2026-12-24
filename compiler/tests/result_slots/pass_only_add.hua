@@ -1,0 +1,6 @@
+// The list remembers what `Pass(..)` holds when more is added.
+rule main(sys)
+    xs = [Pass("a")]
+    xs.add(Pass(1))
+    sys.print(Text(xs))
+end

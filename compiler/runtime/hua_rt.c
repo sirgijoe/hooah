@@ -5846,6 +5846,18 @@ HuaVal hua_num_abs(HuaVal a) {
     return hua_int(a.as.i < 0 ? hua_ineg(a.as.i) : a.as.i);
 }
 
+/* n.pow(k): an Int gives an Int. A negative power has no Int result (fault R814), one that does not fit is fault R801 like `*`. */
+HuaVal hua_num_pow(HuaVal a, HuaVal b) {
+    if (a.tag == HUA_FLOAT) return hua_math_pow(a, b);
+    int64_t base = hua_want_int(a).as.i, k = hua_want_int(b).as.i, r = 1;
+    if (k < 0) hua_fault("R814", "math domain error: Int pow with a negative power (use Float(n).pow(k))");
+    if (base == 0 || base == 1) return hua_int(k == 0 ? 1 : base);
+    if (base == -1) return hua_int(k % 2 == 0 ? 1 : -1);
+    /* |base| >= 2 here, so more than 63 steps always overflow and stop in hua_imul */
+    for (; k > 0; k--) r = hua_imul(r, base);
+    return hua_int(r);
+}
+
 HuaVal hua_num_sqrt(HuaVal v) {
     return hua_float(sqrt(hua_as_float(v)));
 }

@@ -1,0 +1,14 @@
+// `Hold(Fail(..))`: the error inside is Text.
+rule main(sys)
+    ys = [1]
+    o = Hold(Fail("x"))
+    when o
+        Hold(q) =>
+            when q
+                Pass(_) => _ = 0
+                Fail(e) => ys.add(e)
+            end
+        Absent => _ = 0
+    end
+    sys.print(Text(ys))
+end

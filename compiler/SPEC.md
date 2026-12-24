@@ -38,11 +38,12 @@ Blocks do **not** rely on indentation to close; every compound header closes wit
 ## 3. Types, Conversions, and Distinct Wrappers
 - **Core types:** `Int` (64-bit signed), `Float` (64-bit IEEE), `Bool` (`true`, `false`), `Text`, `Nothing` (value `Nothing`), `[T]` list, `{K: V}` map (`Text` or `Int` keys).
 - **Option (`T?`):** `Hold(x)` and `Absent`. A bare `T` is an error wherever a `T?` is expected (argument, field, variant value, assignment, list item, map value, result), and `Absent` is an error where a plain `T` is. A list or map that holds `Absent` holds optionals, also before its first `Hold(x)` says of what.
-- **Result (`T fails E`):** `Pass(x)` and `Fail(e)` (or `fails E` alone for `Nothing fails E`).
+- **Result (`T fails E`):** `Pass(x)` and `Fail(e)` (or `fails E` alone for `Nothing fails E`). A variable, list, map or `Hold(..)` that has only `Pass(x)` in it so far remembers the type of `x`, and the first failure stored says what a failure holds (the same for `Fail(e)`); a message writes the side not known yet as `_` (`Text!_`), and an Option around a Result as `(T!E)?`. A bare value never fits where a Result is stored.
 - **Explicit conversions:** `Float(n)`, `Text(x)`, `Int(t)` -> `Int?`, `Float(t)` -> `Float?`, `Int(f)` (truncates toward zero).
 
 ## 4. Operators & Do-Not-Inherit Math Rules
 - **Division:** `a / b` **always returns `Float`** (`7 / 2 == 3.5`). Whole-number division uses `a div b` (`7 div 2 == 3`, truncating toward zero). Division or remainder by zero faults (`R802`).
+- **Power:** `n.pow(k)` on an Int takes an Int `k` and gives an Int; a negative `k` faults (`R814`), a result outside 64 bits faults (`R801`) like `*`, and a Float `k` is a check error. `x.pow(y)` on a Float gives a Float (faults as `math.pow`).
 - **Remainder:** `a % b` keeps the dividend sign (`-7 % 2 == -1`).
 - **Rounding:** `f.round(digits)` returns `Float` rounding decimal ties **away from zero** (`(2.625).round(2) == 2.63`, `(-2.625).round(2) == -2.63`). `f.fixed(digits)` formats with the same decimal tie-away-from-zero rule (`(58.25).fixed(1) == "58.3"`). `f.floor`, `f.ceil` return `Int`.
 - **Text joining:** `+` joins `Text` (`"a" + "b"`) and `f"..."` interpolates (`f"n={x}"`); adjacent string literals (`"a" "b"`) are a checker error.
