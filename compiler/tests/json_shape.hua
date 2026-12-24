@@ -112,9 +112,9 @@ end
 // extra fields are allowed
 >> _one_msg("{\"n\":4,\"other\":\"x\"}") == "ok 4"
 // huge numbers: an Int beyond 64 bits fails, a Float takes it
->> _one_msg("{\"n\":99999999999999999999}") == "field `n`: expected Int, found Float"
+>> _one_msg("{\"n\":99999999999999999999}") == "the integer 99999999999999999999 does not fit in 64 bits"
 >> _one_msg("{\"n\":9223372036854775807}") == "ok 9223372036854775807"
->> _one_msg("{\"n\":9223372036854775808}") == "field `n`: expected Int, found Float"
+>> _one_msg("{\"n\":9223372036854775808}") == "the integer 9223372036854775808 does not fit in 64 bits"
 >> _one_msg("{\"n\":-9223372036854775808}") == "ok -9223372036854775808"
 >> _one_msg("{\"n\":1e999}") == "number out of range"
 // bad escapes (invalid UTF-8 input cannot be written in a test literal; it fails with "invalid UTF-8 at byte N")

@@ -1,0 +1,5 @@
+rule main(sys)
+    x = 5
+    x = Absent
+    sys.print(x)
+end

@@ -36,7 +36,7 @@ function Loop($k, $open) { "    good = 0`n    each i from 0..$k`n        id = $o
 Harness "reader" "fs.Files" 'h.open("f").or(0)' 'fs.fake({"f": "x"})' "    top = 0`n    each i from 0..30`n        id = h.open(`"f`").or(0)`n        top = id % 1048576`n    end`n    top" 30
 Harness "socket" "net.Net" 'h.listen("127.0.0.1:0").or(0)' 'net.fake()' (Loop 30 'h.listen("127.0.0.1:0").or(0)') 30
 Harness "program" "proc.Runner" 'h.start("x", [], "")' 'proc.fake({"x": "y"})' (Loop 16 'h.start("x", [], "")') 16
-Harness "job" "jobs.Runner" 'h.copy("a", "b")' 'jobs.fake()' (Loop 24 'h.copy("a", "b")') 24
+Harness "job" "jobs.Runner" 'h.copy("a", "b")' 'jobs.fake({"a": ["x"]})' (Loop 24 'h.copy("a", "b")') 24
 Harness "window" "ui.Ui" 'h.win_open("w", 10, 10)' 'ui.fake([0, 0, 800, 600])' (Loop 8 'h.win_open("w", 10, 10)') 8
 Harness "stream" "http.Client" 'h.stream("GET", "http://x/a", "", {})' 'http.fake({"http://x/a": "b"})' "    good = 0`n    each i from 0..8`n        id = h.stream(`"GET`", `"http://x/a`", `"`", {})`n        if not h.state(id).starts_with(`"failed`")`n            good += 1`n        end`n    end`n    good" 8
 

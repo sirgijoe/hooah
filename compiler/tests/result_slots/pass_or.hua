@@ -1,0 +1,5 @@
+rule main(sys)
+    r = Pass("x")
+    n = r.or(1)
+    sys.print(Text(n + 1))
+end

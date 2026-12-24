@@ -1,0 +1,5 @@
+// must be rejected: sync is for the program that writes, so a read-only view (fs.Read) has no `.sync`
+rule main(sys)
+    ro = sys.files.read_only("d")
+    _ = ro.sync("a")
+end

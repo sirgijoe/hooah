@@ -1,9 +1,0 @@
-// `r` holds `Int fails Text`; any `Fail(..)` may be assigned to it later.
-rule f() Int fails Text
-    Pass(1)
-end
-rule main(sys)
-    r = f()
-    r = Fail(3)
-    sys.print(Text(r))
-end

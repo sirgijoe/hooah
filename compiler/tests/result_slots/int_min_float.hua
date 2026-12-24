@@ -1,0 +1,4 @@
+rule main(sys)
+    a = 3.min(2.5)
+    sys.print(Text(a))
+end

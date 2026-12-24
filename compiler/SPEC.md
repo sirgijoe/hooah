@@ -37,7 +37,7 @@ Blocks do **not** rely on indentation to close; every compound header closes wit
 
 ## 3. Types, Conversions, and Distinct Wrappers
 - **Core types:** `Int` (64-bit signed), `Float` (64-bit IEEE), `Bool` (`true`, `false`), `Text`, `Nothing` (value `Nothing`), `[T]` list, `{K: V}` map (`Text` or `Int` keys).
-- **Option (`T?`):** `Hold(x)` and `Absent`. A bare `T` is an error wherever a `T?` is expected (argument, field, variant value, assignment, list item, map value, result).
+- **Option (`T?`):** `Hold(x)` and `Absent`. A bare `T` is an error wherever a `T?` is expected (argument, field, variant value, assignment, list item, map value, result), and `Absent` is an error where a plain `T` is. A list or map that holds `Absent` holds optionals, also before its first `Hold(x)` says of what.
 - **Result (`T fails E`):** `Pass(x)` and `Fail(e)` (or `fails E` alone for `Nothing fails E`).
 - **Explicit conversions:** `Float(n)`, `Text(x)`, `Int(t)` -> `Int?`, `Float(t)` -> `Float?`, `Int(f)` (truncates toward zero).
 
@@ -63,7 +63,7 @@ Blocks do **not** rely on indentation to close; every compound header closes wit
 - **Inline examples (`>>`):** `>> expr` (boolean assertion, e.g. `>> add(2, 3) == 5` or `>> (2, 3) == 5` directly above `rule`).
 - **CLI:** `hua check <file>`, `hua test <file>`, `hua build <file> [-OutExe out.exe]`, `hua run <file>` (`-o out` and `-OutExe out` are the same on every launcher; an unknown flag or a second file is a usage error, exit 2; `hua run <file> [-v]` gives every later word to the program). The compiler binary itself is `hua <build|test> <in.hua> <out.c>`.
 
-- **Recursion:** every build path (`hua.ps1`, `hua.sh`, `bootstrap`, `rebuild`) gives the program a 256 MiB stack (on Linux the runtime raises its own soft limit; a lower hard limit gives less). Past 400,000 nested rule calls, or when the stack is full, it stops with fault R815.
+- **Recursion:** every build path (`hua.ps1`, `hua.sh`, `bootstrap`, `rebuild`) gives the program a 256 MiB stack (on Linux the runtime raises its own soft limit; a lower hard limit gives less). Past 400,000 nested rule calls, or when the stack is full, it stops with fault R815. A rule whose last act is to call itself (`return f(..)` or the last line, whatever the types of its parameters and result) is a loop and does not nest; more than 100,000,000 such turns in a row is also R815. `main`, a call under a pending `defer` and a call with `?` after it are ordinary calls.
 - **Checked run mode (a testing tool, off by default):** with `HUA_VERIFY=1` set, `build`, `run` and `test` write C that tests every value against its declared type (written or inferred) where it enters a parameter, field, list, map, set, variable or result; a wrong one stops with fault R816, which names the source line, the type expected and the value found. A value where the checker has no full type is listed as `unverified` on stderr. `HUA_VERIFY_REPORT=FILE` lists every site in FILE and does not stop. Details: `compiler/runtime/hua_verify.h`.
 
 ## 6. Modules and folders

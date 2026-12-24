@@ -1,0 +1,16 @@
+rule f() Int fails Text
+    Pass(3)
+end
+
+rule want(t Text) Text
+    t + "!"
+end
+
+rule main(sys)
+    result = Fail("none")
+    result = f()
+    when result
+        Pass(m) => sys.print(want(m))
+        Fail(e) => sys.print(e)
+    end
+end

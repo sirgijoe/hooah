@@ -52,3 +52,20 @@ rule test_large() Bool
 end
 
 >> test_large()
+
+// A carriage return is part of its line, so a CRLF file comes back byte for byte.
+>> roundtrip("a\r\nb\r\nc\r\n", "a\r\nX\r\nc\r\n", 1)
+>> roundtrip("a\r\nb\r\n", "a\nb\n", 3)
+>> roundtrip("a\nb\n", "a\nb\r\n", 0)
+>> roundtrip("a\r\nb", "a\r\nc\r", 3)
+>> roundtrip("\r\n", "", 3)
+>> textdiff.unified("a", "b", "x\r\n", "x\n", 3).or("?") == "--- a\n+++ b\n@@ -1,1 +1,1 @@\n-x\r\n+x\n"
+>> textdiff.unified("a", "b", "x\r\n", "x\r\n", 3).or("?") == ""
+
+// A patch file that was itself saved with CRLF (its first line ends in one): it fits a target with either line ending, whose own is kept.
+CRLF_PATCH = "--- a\r\n+++ b\r\n@@ -1,2 +1,2 @@\r\n x\r\n-y\r\n+z\r\n"
+
+>> textdiff.apply("x\ny\n", CRLF_PATCH) == Pass("x\nz\n")
+>> textdiff.apply("x\ny\n", CRLF_PATCH + "\\ No newline at end of file\r\n") == Pass("x\nz")
+>> textdiff.apply("x\r\ny\r\n", CRLF_PATCH) == Pass("x\r\nz\r\n")
+>> textdiff.apply("x\r\ny\r\n", "@@ -1,2 +1,2 @@\n x\n-y\n+z\n").is_fail

@@ -1,0 +1,19 @@
+use binder_lib
+data Area
+    a Text
+end
+
+rule want(t Text) Text
+    t + "!"
+end
+
+rule f(x binder_lib.Ex) Text
+    when x
+        Area(n) => want(n)
+        Other => ""
+    end
+end
+
+rule main(sys)
+    sys.print(f(binder_lib.Area(3)))
+end

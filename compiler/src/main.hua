@@ -2759,7 +2759,7 @@ rule _context_project_cached(files fs.Files, app_dir Text, env_root Text?, file 
             out.print(f"=== {labels[k]} ===")
             out.print(srcs[k].trim)
         end
-        return Pass(Nothing)
+        return Pass(br.cache)
     end
     each line from devtools.outline_project(bundle, false, false)
         out.print(line)

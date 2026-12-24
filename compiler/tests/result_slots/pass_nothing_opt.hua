@@ -1,0 +1,7 @@
+rule f() Int? fails Text
+    Pass(Nothing)
+end
+
+rule main(sys)
+    sys.print(Text(f()))
+end

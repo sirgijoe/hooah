@@ -1,8 +1,0 @@
-// `jobs.fake()` without its map passes check; no code is made for it, so it gives Nothing.
-rule go(j jobs.Runner) Int
-    j.copy("a", "b")
-end
-rule main(sys)
-    j = jobs.fake()
-    sys.print(Text(go(j)))
-end

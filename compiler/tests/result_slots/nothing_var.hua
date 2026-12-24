@@ -1,0 +1,9 @@
+rule quiet()
+    _ = 0
+end
+
+rule main(sys)
+    n = 1
+    n = quiet()
+    sys.print(Text(n))
+end

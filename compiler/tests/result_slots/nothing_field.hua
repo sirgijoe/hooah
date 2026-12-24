@@ -1,0 +1,13 @@
+data P
+    v Int
+end
+
+rule quiet()
+    _ = 0
+end
+
+rule main(sys)
+    p = P(1)
+    p.v = quiet()
+    sys.print(Text(p.v))
+end

@@ -1,0 +1,11 @@
+// A list that holds only `Pass(..)`: nothing says what a failure holds, so the item type stays unknown and `n` fits [Int].
+rule main(sys)
+    ys = [1]
+    each x from [Pass("a")]
+        when x
+            Pass(n) => ys.add(n)
+            Fail(_) => _ = 0
+        end
+    end
+    sys.print(Text(ys))
+end

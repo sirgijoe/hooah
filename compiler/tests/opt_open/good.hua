@@ -1,0 +1,74 @@
+// `Absent` first, the type of what stands beside it later: lists, maps, records and names that start open.
+data O
+    v Int?
+end
+
+data T
+    v [Int?]
+    m {Text: Int?}
+end
+
+rule opts(xs [Int?]) Int
+    n = 0
+    each x from xs
+        when x
+            Hold(v) => n += v
+            Absent => n += 100
+        end
+    end
+    n
+end
+
+rule some(b Bool) [Int?] fails Text
+    xs = [Absent]
+    if b
+        xs.add(Hold(4))
+    end
+    Pass(xs)
+end
+
+rule lone() [Int?]
+    [Absent]
+end
+
+rule pack(x Int?) O
+    O(x)
+end
+
+rule all() Text
+    xs = [Absent]
+    xs[0] = Hold(5)
+    xs.add(Hold(6))
+    ys = xs.concat([Hold(7), Absent])
+    zs = [Absent]
+    zs = ys
+    m = {"a": Absent}
+    m["b"] = Hold(1)
+    n = Absent
+    n = Hold(3)
+    f"{xs} {ys} {zs} {m} {n}"
+end
+
+>> all() == "[Hold(5), Hold(6)] [Hold(5), Hold(6), Hold(7), Absent] [Hold(5), Hold(6), Hold(7), Absent] {\"a\": Absent, \"b\": Hold(1)} Hold(3)"
+>> opts([Absent]) == 100
+>> opts([Absent, Hold(2), Absent]) == 202
+>> some(false) == Pass([Absent])
+>> some(true)?.len == 2
+>> lone() == [Absent]
+>> lone().contains(Absent)
+>> T([Absent], {"a": Absent}).v.len == 1
+>> pack(Absent).v == Absent
+
+rule nested() Text
+    xs = [[Absent], [Hold(1)]]
+    xs[0].add(Hold(2))
+    m = {"a": [Absent, Hold(1)]}
+    m["b"] = [Absent]
+    r = O(Absent)
+    r.v = Hold(2)
+    r.v = Absent
+    q = [Absent, Hold("a")]
+    f"{xs} {m} {r} {q.len} {q[0] == Absent} {q.contains("a")} {"b" in q}"
+end
+
+>> nested() == "[[Absent, Hold(2)], [Hold(1)]] {\"a\": [Absent, Hold(1)], \"b\": [Absent]} O(v: Absent) 2 true true false"

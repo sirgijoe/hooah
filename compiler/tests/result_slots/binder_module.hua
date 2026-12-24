@@ -1,0 +1,18 @@
+use binder_lib
+choice Item
+    One(k binder_lib.Bag)
+end
+
+rule first(xs [Text]) Text
+    xs[0] + "!"
+end
+
+rule f(c Item) Text
+    when c
+        One(k) => first(k.tags.keys)
+    end
+end
+
+rule main(sys)
+    sys.print(f(One(binder_lib.Bag({3: 4}))))
+end

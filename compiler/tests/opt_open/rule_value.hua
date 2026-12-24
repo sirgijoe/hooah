@@ -1,0 +1,8 @@
+rule wanti(n Int) Int
+    n
+end
+
+rule main(sys)
+    f = wanti
+    sys.print(f(Absent))
+end

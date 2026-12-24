@@ -56,6 +56,9 @@ data Db
 end
 
 READ_MAX = 262144
+// The longest line (a simple string, an error, a number or a length), and the shortest reply: a prefix and CRLF.
+MAX_LINE = 65536
+MIN_REPLY = 3
 
 // ---- options -------------------------------------------------------------------------------------------------
 
@@ -237,51 +240,59 @@ data ReplyRead
     inbox Inbox
 end
 
-rule _fill_more(n net.Net, db Db, ib Inbox) Inbox fails Error
-    chunk = _recv(n, db, READ_MAX)?
-    Inbox_out = ib.buf[ib.pos..ib.buf.len].concat(chunk)
-    Pass(Inbox(Inbox_out, 0))
+// Never asks for more than the replies being read still need: what follows them stays on the connection for the next call (a Db holds
+// no bytes between calls).
+rule _fill_more(n net.Net, db Db, ib Inbox, want Int) Inbox fails Error
+    chunk = _recv(n, db, want.min(READ_MAX))?
+    Pass(Inbox(ib.buf[ib.pos..ib.buf.len].concat(chunk), 0))
 end
 
-rule _read_line(n net.Net, db Db, ib Inbox) LineRead fails Error
+// `more` is the fewest bytes that must follow this line (MIN_REPLY for each reply still to come), so one read can take them along.
+rule _read_line(n net.Net, db Db, ib Inbox, more Int) LineRead fails Error
     cur = ib
+    seen = 0
+    limit = db.max_bulk.min(MAX_LINE)
     while true
         buf = cur.buf
         pos = cur.pos
-        j = pos
-        found = false
+        j = pos + seen
         while j + 1 < buf.len
             if buf[j] == 13 and buf[j + 1] == 10
-                found = true
-                break
+                txt = buf[pos..j].as_text.ok_or(RdBadValue("RESP2 line is not valid UTF-8"))?
+                return Pass(LineRead(txt, Inbox(buf, j + 2)))
             end
             j += 1
         end
-        if found
-            txt = buf[pos..j].as_text.ok_or(RdBadValue("RESP2 line is not valid UTF-8"))?
-            return Pass(LineRead(txt, Inbox(buf, j + 2)))
+        seen = j - pos
+        have = buf.len - pos
+        if have > limit
+            return Fail(RdTooBig(f"RESP2 line exceeds limit of {limit} bytes"))
         end
-        if buf.len - pos > db.max_bulk
-            return Fail(RdTooBig(f"RESP2 line exceeds limit of {db.max_bulk} bytes"))
+        short = 2
+        if have == 0
+            short = MIN_REPLY
+        else if buf[buf.len - 1] == 13
+            short = 1
         end
-        cur = _fill_more(n, db, cur)?
+        cur = _fill_more(n, db, cur, short + more)?
     end
     Fail(RdProtocol("unreachable"))
 end
 
-rule _read_exact(n net.Net, db Db, ib Inbox, need Int) Inbox fails Error
+rule _read_exact(n net.Net, db Db, ib Inbox, need Int, more Int) Inbox fails Error
     cur = ib
     while cur.buf.len - cur.pos < need
-        cur = _fill_more(n, db, cur)?
+        cur = _fill_more(n, db, cur, need - (cur.buf.len - cur.pos) + more)?
     end
     Pass(cur)
 end
 
-rule _read_reply(n net.Net, db Db, ib Inbox, depth Int) ReplyRead fails Error
+// `more`: the fewest bytes that must follow this reply, as for _read_line.
+rule _read_reply(n net.Net, db Db, ib Inbox, depth Int, more Int) ReplyRead fails Error
     if depth > db.max_depth
         return Fail(RdTooBig(f"RESP2 array nesting exceeds limit of {db.max_depth}"))
     end
-    lr = _read_line(n, db, ib)?
+    lr = _read_line(n, db, ib, more)?
     line = lr.line
     cur = lr.inbox
     if line.len < 1
@@ -310,7 +321,7 @@ rule _read_reply(n net.Net, db Db, ib Inbox, depth Int) ReplyRead fails Error
         if sz > db.max_bulk
             return Fail(RdTooBig(f"RESP2 bulk string of {sz} bytes exceeds limit {db.max_bulk}"))
         end
-        cur = _read_exact(n, db, cur, sz + 2)?
+        cur = _read_exact(n, db, cur, sz + 2, more)?
         p = cur.pos
         if cur.buf[p + sz] != 13 or cur.buf[p + sz + 1] != 10
             return Fail(RdProtocol("RESP2 bulk string missing CRLF terminator"))
@@ -330,8 +341,8 @@ rule _read_reply(n net.Net, db Db, ib Inbox, depth Int) ReplyRead fails Error
             return Fail(RdTooBig(f"RESP2 array of {cnt} items exceeds limit {db.max_array}"))
         end
         items = [Value]()
-        each _i from 0..cnt
-            rr = _read_reply(n, db, cur, depth + 1)?
+        each i from 0..cnt
+            rr = _read_reply(n, db, cur, depth + 1, more + (cnt - i - 1) * MIN_REPLY)?
             items.add(rr.val)
             cur = rr.inbox
         end
@@ -416,7 +427,7 @@ rule attach(n net.Net, sock Int, host Text, o Options) Db fails Error
                 return Fail(e)
             Pass(_) => _ = 0
         end
-        when _read_reply(n, db, ib, 0)
+        when _read_reply(n, db, ib, 0, 0)
             Fail(e) =>
                 _abort(n, db)
                 return Fail(e)
@@ -440,7 +451,7 @@ rule attach(n net.Net, sock Int, host Text, o Options) Db fails Error
                 return Fail(e)
             Pass(_) => _ = 0
         end
-        when _read_reply(n, db, ib, 0)
+        when _read_reply(n, db, ib, 0, 0)
             Fail(e) =>
                 _abort(n, db)
                 return Fail(e)
@@ -486,7 +497,7 @@ rule _exchange_one(n net.Net, db Db, wire Bytes) Value fails Error
             _abort(n, db)
             return Fail(e)
         Pass(_) =>
-            when _read_reply(n, db, Inbox(Bytes(""), 0), 0)
+            when _read_reply(n, db, Inbox(Bytes(""), 0), 0, 0)
                 Fail(e) =>
                     _abort(n, db)
                     return Fail(e)
@@ -537,8 +548,8 @@ rule pipeline(n net.Net, db Db, cmds [[Bytes]]) [Value] fails Error
         Pass(_) =>
             out = [Value]()
             ib = Inbox(Bytes(""), 0)
-            each _i from 0..cmds.len
-                when _read_reply(n, db, ib, 0)
+            each i from 0..cmds.len
+                when _read_reply(n, db, ib, 0, (cmds.len - i - 1) * MIN_REPLY)
                     Fail(e) =>
                         _abort(n, db)
                         return Fail(e)

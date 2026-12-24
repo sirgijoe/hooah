@@ -1,0 +1,7 @@
+rule wantl(xs [Int]) Int
+    xs.len
+end
+
+rule main(sys)
+    sys.print(wantl([Absent]))
+end

@@ -1,0 +1,17 @@
+// `Hold(Pass(..))`: the type of the Result inside the Option stays unknown, so `s` fits [Int].
+data B
+    r [Int]
+end
+rule main(sys)
+    b = B([])
+    o = Hold(Pass("x"))
+    when o
+        Hold(q) =>
+            when q
+                Pass(s) => b.r.add(s)
+                Fail(_) => _ = 0
+            end
+        Absent => _ = 0
+    end
+    sys.print(Text(b))
+end

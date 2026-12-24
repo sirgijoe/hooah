@@ -1,0 +1,161 @@
+// `return self(..)` with a list, map, record, Text or choice parameter is a jump, as it is with plain numbers: 500,000 turns do not
+// reach the depth limit (400,000), and the parameters carry the right values over.
+data State
+    at Int
+    seen {Text}
+    log [Int]
+end
+
+choice Step
+    Go(n Int)
+    Halt
+end
+
+rule listed(xs [Int], i Int, stop Int) Int
+    if i >= stop
+        return i + xs.len
+    end
+    listed(xs, i + 1, stop)
+end
+
+>> listed([1, 2], 0, 500000) == 500002
+
+rule crawl(s State) State
+    if s.at >= 500000
+        return s
+    end
+    out = s
+    out.at += 1
+    if out.at % 100000 == 0
+        out.log.add(out.at)
+    end
+    crawl(out)
+end
+
+>> crawl(State(0, {"a"}, [Int]())) == State(500000, {"a"}, [100000, 200000, 300000, 400000, 500000])
+
+// the arguments are all computed before any parameter changes
+rule swap(n Int, a [Text], b [Text]) Text
+    if n == 0
+        return a.join(",") + "|" + b.join(",")
+    end
+    return swap(n - 1, b, a)
+end
+
+>> swap(500000, ["x"], ["y", "z"]) == "x|y,z"
+>> swap(500001, ["x"], ["y", "z"]) == "y,z|x"
+
+rule both(n Int, xs [Int], m {Text: Int}) [Int]
+    if n == 0
+        return xs.concat(m.values)
+    end
+    ys = xs
+    if ys.len > 3
+        ys = ys[1..ys.len]
+    end
+    ys.add(n)
+    m2 = m
+    m2["k"] = xs.len
+    both(n - 1, ys, m2)
+end
+
+>> both(500000, [Int](), {Text: Int}()) == [4, 3, 2, 1, 4]
+
+// a rule that can fail: with a plain result (its typed entry has out-parameters), with a boxed one, and with none
+rule until(xs [Int], i Int, stop Int) Int fails Text
+    if i == stop
+        return Pass(xs[0])
+    end
+    if i > stop
+        return Fail(f"passed {stop}")
+    end
+    until(xs, i + 1, stop)
+end
+
+>> until([7], 0, 500000) == Pass(7)
+>> until([7], 9, 3) == Fail("passed 3")
+
+rule gather(acc Text, left Int) Text fails Text
+    if left == 0
+        return Pass(acc)
+    end
+    if left < 0
+        return Fail(acc)
+    end
+    return gather(acc[0..acc.len.min(3)] + Text(left % 10), left - 1)
+end
+
+>> gather("", 500000) == Pass("0981")
+>> gather("neg", -1) == Fail("neg")
+
+rule walk(s Step, xs [Int]) Nothing fails Text
+    when s
+        Halt => return Fail(f"halted with {xs.len}")
+        Go(n) =>
+            if n == 0
+                return walk(Halt, xs)
+            end
+            return walk(Go(n - 1), xs)
+    end
+end
+
+>> walk(Go(500000), [1, 2]) == Fail("halted with 2")
+
+// from inside loops; an optional and a rule value
+rule hunt(xs [Int], x Float, best Int?, f rule(Int) Int) Text
+    each v from xs
+        while x < 500000.0
+            y = x + 1.0
+            if v == 2
+                return hunt(xs, y, Hold(f(v)), f)
+            end
+            break
+        end
+    end
+    f"{x} {best}"
+end
+
+rule twice(n Int) Int
+    n * 2
+end
+
+>> hunt([1, 2, 3], 0.0, Absent, twice) == "500000.0 Hold(4)"
+
+rule widen(n Int, f Float, tag Text) Text
+    if n == 0
+        return tag + Text(f)
+    end
+    widen(n - 1, Float(n), tag)
+end
+
+>> widen(500000, 0.5, "f") == "f1.0"
+
+// a parameter that the rule changes, and a caller whose list must stay as it was
+rule drain(xs [Int], total Int) Int
+    if xs.len == 0
+        return total
+    end
+    v = xs.pop().or(0)
+    drain(xs, total + v)
+end
+
+rule kept() Bool
+    ys = [Int]()
+    each i from 0..450000
+        ys.add(1)
+    end
+    n = drain(ys, 0)
+    n == 450000 and ys.len == 450000
+end
+
+>> kept()
+
+// a name that hides the rule, and a call that is not in tail position, are ordinary calls
+rule fib(n Int, memo {Int: Int}) Int
+    if n < 2
+        return n
+    end
+    fib(n - 1, memo) + fib(n - 2, memo)
+end
+
+>> fib(15, {Int: Int}()) == 610

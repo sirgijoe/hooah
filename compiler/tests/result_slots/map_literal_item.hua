@@ -1,0 +1,8 @@
+rule f() Int fails Text
+    Pass(1)
+end
+
+rule main(sys)
+    m = {"a": f(), "b": Fail(3)}
+    sys.print(Text(m))
+end

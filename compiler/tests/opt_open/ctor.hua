@@ -1,0 +1,8 @@
+data P
+    v Int
+end
+
+rule main(sys)
+    p = P(Absent)
+    sys.print(p.v + 1)
+end

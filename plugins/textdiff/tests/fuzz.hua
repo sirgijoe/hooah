@@ -11,7 +11,11 @@ rule gen_text(seed Int) Text
     lines = [Text]()
     each _i from 0..n
         x = step(x)
-        lines.add(f"L{x % 6}")
+        cr = ""
+        if (x div 64) % 4 == 0
+            cr = "\r"
+        end
+        lines.add(f"L{x % 6}{cr}")
     end
     out = lines.join("\n")
     if (x div 16) % 2 == 0 and n > 0

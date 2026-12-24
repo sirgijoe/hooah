@@ -1,0 +1,8 @@
+rule half(n Int) Int fails Text
+    Pass(n div 2)
+end
+rule main(sys)
+    xs = [1]
+    xs.add(half(4).or_err("bad"))
+    sys.print(Text(xs[1] + 1))
+end

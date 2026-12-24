@@ -1,0 +1,142 @@
+// Correct code beside the refused programs of this folder: results held in variables, record patterns, fields of a module's type.
+use binder_lib
+data Point
+    x Int
+    y Text
+end
+
+choice Item
+    One(k binder_lib.Bag, name Text)
+    None
+end
+
+rule half(n Int) Int fails Text
+    if n % 2 == 1
+        return Fail("odd")
+    end
+    Pass(n div 2)
+end
+
+rule late(n Int) Text
+    r = Fail("none")
+    if n > 0
+        r = half(n)
+    end
+    when r
+        Pass(m) => Text(m + 1)
+        Fail(e) => e + "!"
+    end
+end
+
+rule both(ok Bool) Text
+    r = Pass(1)
+    if not ok
+        r = Fail("no")
+    end
+    when r
+        Pass(n) => Text(n + 1)
+        Fail(e) => e + "!"
+    end
+end
+
+rule wide(n Int) Float fails Text
+    r = Fail("none")
+    r = frac(n)
+    r = Pass(1)
+    Pass(r? + 0.5)
+end
+
+rule frac(n Int) Float fails Text
+    Pass(Float(n))
+end
+
+rule parsed(t Text) Int fails Text
+    r = json.parse(t)
+    v = r.or(json.Null)
+    when v
+        json.Int(n) => return Pass(n)
+        _ => _ = 0
+    end
+    when r
+        Pass(_) => Fail("no Int")
+        Fail(_) => Fail("no json")
+    end
+end
+
+rule converted(t Text) Int fails Int
+    r = json.parse(t).or_err(7)
+    Pass(r?.as_int.or(0))
+end
+
+rule table(t Text) Int
+    r = csv.parse(t)
+    r.or([]).len
+end
+
+rule show(p Point) Text
+    when p
+        Point(a, b) => b + Text(a + 1)
+    end
+end
+
+rule keys(i Item) [Int]
+    when i
+        One(k, _) => k.tags.keys
+        None => []
+    end
+end
+
+rule results() [Text]
+    xs = [half(4), half(3)]
+    xs.add(Pass(9))
+    xs.add(Fail("last"))
+    out = [Text]()
+    each r from xs
+        when r
+            Pass(n) => out.add(Text(n))
+            Fail(e) => out.add(e)
+        end
+    end
+    out
+end
+
+>> results() == ["2", "odd", "9", "last"]
+rule literals() [Text]
+    out = [Text]()
+    each r from [Pass(1), Fail("no"), half(6)]
+        when r
+            Pass(n) => out.add(Text(n + 1))
+            Fail(e) => out.add(e)
+        end
+    end
+    m = {"a": Fail("bad"), "b": Pass(2)}
+    when m["a"]
+        Pass(n) => out.add(Text(n))
+        Fail(e) => out.add(e + "!")
+    end
+    out
+end
+
+>> literals() == ["2", "no", "4", "bad!"]
+>> late(4) == "3"
+>> late(3) == "odd!"
+>> late(0) == "none!"
+>> both(true) == "2"
+>> both(false) == "no!"
+>> wide(3) == Pass(1.5)
+>> parsed("3") == Pass(3)
+>> parsed("[]") == Fail("no Int")
+>> parsed("[") == Fail("no json")
+>> converted("[") == Fail(7)
+>> converted("5") == Pass(5)
+>> table("a,b\n1,2\n") == 2
+>> show(Point(1, "p")) == "p2"
+>> keys(One(binder_lib.Bag({3: 4}), "a")) == [3]
+>> 2.5.pow(2) == 6.25
+>> 4.0.pow(0.5) == 2.0
+>> jobs.fake().copy("a", "b") == 0
+>> 3.min(2) == 2
+>> 3.5.max(9) == 9.0
+rule main(sys)
+    sys.print(late(4))
+end

@@ -1,0 +1,6 @@
+rule main(sys)
+    xs = [Absent, Absent]
+    ys = xs[0..1]
+    ys.add(5)
+    sys.print(f"{ys}")
+end

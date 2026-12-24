@@ -1,0 +1,4 @@
+rule main(sys)
+    m = {"a": 1, "b": Pass(2)}
+    sys.print(Text(m))
+end

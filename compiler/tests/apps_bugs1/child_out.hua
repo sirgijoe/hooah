@@ -1,0 +1,163 @@
+// child_out <path of this program> <case>: starts itself as the child and checks what it reads from it.
+rule _child(out io.Out, what Text)
+    if what == "nul"
+        // b, zero, newline, a, newline, x, zero, y, newline, z, zero
+        out.write_bytes(Bytes([98, 0, 10, 97, 10, 120, 0, 121, 10, 122, 0]).or(Bytes("")))
+    else if what == "long"
+        block = Bytes("".pad_start(500000, "é"))
+        out.write_bytes(Bytes("x"))
+        each i from 0..9
+            out.write_bytes(block)
+        end
+        out.write_bytes(Bytes("\nend\n"))
+    else if what == "many"
+        each i from 0..300000
+            out.print(f"line {i} of many, longer than the 8 MB that are held at once")
+        end
+    end
+end
+
+rule _all(r proc.Runner, c time.Clock, id Int) [Text]
+    got = [Text]()
+    t0 = c.mono_ms()
+    while c.mono_ms() - t0 < 30000
+        ended = r.state(id) != "running"
+        s = r.poll(id)
+        if s != ""
+            got.add(s)
+        else if ended
+            break
+        else
+            c.sleep(5)
+        end
+    end
+    got
+end
+
+// "x" and then only `é`: a cut inside a character would show
+rule _whole(t Text) Bool
+    t.replace("é", "") in ["x", "", "\nend\n", "x\nend\n"]
+end
+
+rule main(sys)
+    if sys.args[0] == "wait"
+        _ = sys.stdin_bytes()
+        return
+    end
+    if sys.args[0] == "child"
+        _child(sys.out, sys.args[1])
+        return
+    end
+    me = sys.args[0]
+    r = sys.proc
+    if sys.args[1] == "nul"
+        id = r.start(me, ["child", "nul"], "")
+        t = _all(r, sys.clock, id).join("")
+        r.close(id)
+        ok = t == "b�\na\nx�y\nz�"
+        sys.print(f"poll: {t.len} {ok}")
+        id = r.start(me, ["child", "nul"], "")
+        lines = [Text]()
+        while lines.len < 9
+            when r.read_line(id)
+                Hold(l) => lines.add(l)
+                Absent => break
+            end
+        end
+        r.close(id)
+        ok = lines == ["b�", "a", "x�y", "z�"]
+        sys.print(f"read_line: {lines.len} {ok}")
+        f = proc.fake({"p": Bytes([97, 0, 98, 10, 99]).or(Bytes(""))})
+        id = f.start("p", [Text](), "")
+        ok = f.poll(id) == "a�b\nc"
+        f.close(id)
+        id = f.start("p", [Text](), "")
+        ok2 = f.read_line(id) == Hold("a�b")
+        f.close(id)
+        sys.print(f"fake: {ok} {ok2}")
+    else if sys.args[1] == "long"
+        id = r.start(me, ["child", "long"], "")
+        parts = _all(r, sys.clock, id)
+        n = 0
+        whole = true
+        each p from parts
+            n += p.len
+            whole = whole and _whole(p)
+        end
+        st = r.state(id)
+        sys.print(f"poll: {n} characters, whole {whole}, {st}")
+        r.close(id)
+        id = r.start(me, ["child", "long"], "")
+        n = 0
+        whole = true
+        last = ""
+        while true
+            when r.read_line(id)
+                Hold(l) =>
+                    n += l.len
+                    whole = whole and (_whole(l) or l == "end")
+                    last = l
+                Absent => break
+            end
+        end
+        sys.print(f"read_line: {n} characters, whole {whole}, last {last}")
+        r.close(id)
+        id = r.start(me, ["child", "many"], "")
+        n = 0
+        t0 = sys.clock.mono_ms()
+        while true
+            when r.read_line(id)
+                Hold(l) =>
+                    if not l.starts_with(f"line {n} ")
+                        break
+                    end
+                    n += 1
+                Absent => break
+            end
+        end
+        quick = sys.clock.mono_ms() - t0 < 15000
+        sys.print(f"many lines: {n}, quick {quick}")
+        r.close(id)
+    else
+        // more programs than the limit of 16, each ended and none closed
+        bad = 0
+        ids = [Int]()
+        each i from 0..40
+            id = r.start(me, ["child", "none"], "")
+            if id == 0
+                bad += 1
+            else
+                _ = r.wait(id)
+            end
+            ids.add(id)
+        end
+        kept = 0
+        each id from ids
+            if r.state(id) == "done:0"
+                kept += 1
+            end
+            r.close(id)
+        end
+        sys.print(f"ended: {bad} refused, {kept} still say done")
+        ids = [Int]()
+        each i from 0..16
+            ids.add(r.start_rw(me, ["wait"], ""))
+        end
+        more = r.start(me, ["child", "none"], "")
+        why = r.state(more)
+        sys.print(f"running: {more} {why}")
+        r.close(more)
+        r.close(ids[3])
+        more = r.start(me, ["child", "none"], "")
+        fine = more > 0
+        sys.print(f"after one is closed: {fine}")
+        r.close(more)
+        more = r.start("no-such-program-here", [Text](), "")
+        why = r.state(more)
+        sys.print(f"missing: {more} {why}")
+        r.close(more)
+        each id from ids
+            r.close(id)
+        end
+    end
+end

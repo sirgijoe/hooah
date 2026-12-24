@@ -1,0 +1,3 @@
+rule main(sys)
+    sys.print("abc".starts_with(Absent))
+end

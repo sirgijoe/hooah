@@ -30,6 +30,16 @@ probe compiler/tests/l4/out_file.hua
 probe compiler/tests/l4/tree.hua
 probe compiler/tests/l4/zip_folder.hua
 pass compiler/tests/l4/zip_names.hua
+probe compiler/tests/apps_bugs1/child_out.hua
+pass compiler/tests/apps_bugs1/http_error_text.hua
+pass compiler/tests/apps_bugs1/json_big_int.hua
+probe compiler/tests/apps_bugs1/keep_mode.hua
+probe compiler/tests/apps_bugs1/link_write.hua
+probe compiler/tests/apps_bugs1/net_stall.hua
+probe compiler/tests/apps_bugs1/stdin_line.hua
+pass compiler/tests/apps_bugs1/sync_fake.hua
+probe compiler/tests/apps_bugs1/sync_real.hua
+pass compiler/tests/apps_bugs1/tail_boxed.hua
 pass compiler/tests/jobs_api.hua
 pass	compiler/tests/jobs_copy_probe.hua	the job from `r.copy`
 pass compiler/tests/json_control_chars.hua
@@ -661,8 +671,8 @@ reject	compiler/tests/plugins/shipped_and_local/entry.hua	exists in this project
 pass	compiler/tests/plugins/local_tampered/entry.hua	warning: plugin `demo`: demo_part.hua does not match its recorded hash
 pass	compiler/tests/plugins/shipped_tests_inside/shipped/demo/tests/all.hua	3 examples: 3 passed
 # the html plugin (M3): its own tests run against the real plugins/ folder
-pass	plugins/html/tests/all.hua	27 examples: 27 passed
-pass	plugins/html/tests/links.hua	13 examples: 13 passed, 0 failed
+pass	plugins/html/tests/all.hua	32 examples: 32 passed
+pass	plugins/html/tests/links.hua	14 examples: 14 passed, 0 failed
 # library plugins: dates, markdown (their own tests run against the real plugins/ folder)
 pass	plugins/dates/tests/all.hua	161 examples: 161 passed
 pass	plugins/dates/tests/use_dates.hua	103 examples: 103 passed
@@ -1040,6 +1050,7 @@ reject	compiler/tests/http_fails_text_rejected.hua	this `?` can fail with http.E
 reject	compiler/tests/http_error_wrong_case.hua	`NoSuchCase` is not a case of http.Error
 reject	compiler/tests/http_error_wrong_arity.hua	`BadUrl` has 1 value(s), but the pattern names 2
 reject	compiler/tests/capabilities_c/reject_ro_copy.hua	`fs.Read` has no method `.copy(..)`
+reject	compiler/tests/capabilities_c/reject_ro_sync.hua	`fs.Read` has no method `.sync(..)`
 reject	compiler/tests/capabilities_c/reject_info_arg.hua	argument 1 of `fs.Files.info` must be Text, found Int
 reject	compiler/tests/capabilities_c/reject_info_field.hua	`fs.Info` has no field `.length`
 pass	compiler/tests/capabilities_c/realpath_and_is_link.hua	1 examples: 1 passed
@@ -1335,7 +1346,7 @@ pass	plugins/mysql/tests/hostile.hua	131 examples: 131 passed
 support	plugins/mysql/tests/tls_certs.hua
 pass	plugins/mysql/tests/tls_upgrade.hua	125 examples: 125 passed
 pass	plugins/mysql/tests/use_mysql.hua	119 examples: 119 passed
-pass	plugins/redis/tests/all.hua	29 examples: 29 passed
+pass	plugins/redis/tests/all.hua	32 examples: 32 passed
 support	plugins/redis/tests/fixtures.hua
 pass	plugins/redis/tests/fuzz.hua	26 examples: 26 passed
 pass	plugins/redis/tests/hostile.hua	35 examples: 35 passed
@@ -1368,7 +1379,7 @@ pass	plugins/ipnet/tests/all.hua	13 examples: 13 passed
 pass	plugins/ipnet/tests/fuzz.hua	5 examples: 5 passed
 pass	plugins/ipnet/tests/hostile.hua	18 examples: 18 passed
 pass	plugins/ipnet/tests/use_ipnet.hua	5 examples: 5 passed
-pass	plugins/textdiff/tests/all.hua	15 examples: 15 passed
+pass	plugins/textdiff/tests/all.hua	26 examples: 26 passed
 pass	plugins/textdiff/tests/fuzz.hua	5 examples: 5 passed
 pass	plugins/textdiff/tests/hostile.hua	12 examples: 12 passed
 pass	plugins/textdiff/tests/use_textdiff.hua	5 examples: 5 passed
@@ -2205,21 +2216,66 @@ reject	compiler/tests/opt_bare/opt_bytes.hua	argument `a` of `g` expects Bytes?,
 reject	compiler/tests/opt_bare/opt_set.hua	argument `a` of `g` expects {Text}?, found {Text}; write `Hold(value)` (or `Absent`)
 support	compiler/tests/opt_bare/opt_lib.hua
 pass	compiler/tests/opt_bare/good.hua	4 examples: 4 passed
+reject	compiler/tests/opt_open/add.hua	must be an item of the list, found Int; write `Hold(value)`
+reject	compiler/tests/opt_open/add_in_if.hua	must be an item of the list, found Int; write `Hold(value)`
+reject	compiler/tests/opt_open/arg_int.hua	argument `n` of `wanti` expects Int, found Option?
+reject	compiler/tests/opt_open/arg_text.hua	must be Text, found Option?
+reject	compiler/tests/opt_open/concat.hua	must be a list of the same type, found [Int]
+reject	compiler/tests/opt_open/concat_back.hua	must be a list of the same type, found [Option?]
+reject	compiler/tests/opt_open/ctor.hua	field `v` of `P` is Int, found Option?
+reject	compiler/tests/opt_open/ctor_item.hua	field `v` of `P` is Int, found Option?
+reject	compiler/tests/opt_open/field.hua	field `v` is Int but this assigns Option?
+pass	compiler/tests/opt_open/good.hua	10 examples: 10 passed
+reject	compiler/tests/opt_open/map_get_or.hua	must be a value of the Option's type, found Int
+reject	compiler/tests/opt_open/map_plus.hua	this map holds Option?, so `+=` cannot change a value
+reject	compiler/tests/opt_open/map_reassign.hua	`xs` holds {Text: Option?} but this assigns {Text: Int}
+reject	compiler/tests/opt_open/map_reassign_back.hua	`xs` holds {Text: Int} but this assigns {Text: Option?}
+reject	compiler/tests/opt_open/map_set.hua	this map holds Option? values, but this assigns Int; write `Hold(value)`
+reject	compiler/tests/opt_open/map_values.hua	must be an item of the list, found Int
+reject	compiler/tests/opt_open/nested_list.hua	this list holds `Absent` and a bare value
+reject	compiler/tests/opt_open/param.hua	argument `xs` of `wantl` expects [Int], found [Option?]
+reject	compiler/tests/opt_open/reassign.hua	`xs` holds [Option?] but this assigns [Int]
+reject	compiler/tests/opt_open/reassign_back.hua	`xs` holds [Int] but this assigns [Option?]
+reject	compiler/tests/opt_open/ret_list.hua	returns [Option?], expected [Int]
+reject	compiler/tests/opt_open/ret_pass.hua	`Pass(..)` holds [Option?]
+reject	compiler/tests/opt_open/rule_value.hua	expects Int, found Option?
+reject	compiler/tests/opt_open/set.hua	this list holds Option? items, but this assigns Int; write `Hold(value)`
+reject	compiler/tests/opt_open/slice.hua	must be an item of the list, found Int
+reject	compiler/tests/opt_open/var_back.hua	`x` holds Int but this assigns Option?
 pass	compiler/tests/verify/ok.hua	13 examples: 13 passed
-support	compiler/tests/verify/holes/absent_field.hua
-support	compiler/tests/verify/holes/absent_first.hua
-support	compiler/tests/verify/holes/absent_result.hua
-support	compiler/tests/verify/holes/absent_store.hua
-support	compiler/tests/verify/holes/fail_retype.hua
-support	compiler/tests/verify/holes/jobs_fake.hua
-support	compiler/tests/verify/holes/nothing_item.hua
-support	compiler/tests/verify/holes/or_err_item.hua
-support	compiler/tests/verify/holes/parse_var.hua
-support	compiler/tests/verify/holes/pass_item.hua
-support	compiler/tests/verify/holes/pow.hua
-support	compiler/tests/verify/holes/binder_lib.hua
-support	compiler/tests/verify/holes/binder_module.hua
-support	compiler/tests/verify/holes/binder_record.hua
-support	compiler/tests/verify/holes/binder_same_name.hua
-support	compiler/tests/verify/holes/fail_first.hua
-support	compiler/tests/verify/holes/pass_var.hua
+support	compiler/tests/verify/holes/pow_int.hua
+support	compiler/tests/verify/holes/pass_only_list.hua
+support	compiler/tests/verify/holes/pass_in_hold.hua
+reject	compiler/tests/result_slots/absent_result.hua	`Fail(..)` holds Option?, but this rule is declared `Int fails Text`
+reject	compiler/tests/result_slots/absent_set.hua	a set holds Text or Int items, not Option?
+reject	compiler/tests/result_slots/absent_set_add.hua	this set holds Int, so `.add` cannot use Option?
+support	compiler/tests/result_slots/binder_lib.hua
+reject	compiler/tests/result_slots/binder_module.hua	argument `xs` of `first` expects [Text], found [Int]
+reject	compiler/tests/result_slots/binder_record.hua	argument 1 of `[Text].add` must be an item of the list, found Int
+reject	compiler/tests/result_slots/binder_same_name.hua	argument `t` of `want` expects Text, found Int
+reject	compiler/tests/result_slots/csv_var.hua	argument `xs` of `rows` expects [[Text]], found [[Text]]!csv.Error
+reject	compiler/tests/result_slots/fail_first.hua	argument `t` of `want` expects Text, found Int
+reject	compiler/tests/result_slots/fail_in_branch.hua	argument `t` of `want` expects Text, found Int
+reject	compiler/tests/result_slots/fail_item.hua	`Fail(..)` holds Int, but Int!Text is wanted here
+reject	compiler/tests/result_slots/fail_retype.hua	`r` holds Int!Text but this assigns `Fail(..)` with Int inside
+reject	compiler/tests/result_slots/fail_then_bare.hua	`r` holds `Fail(..)` but this assigns Int
+reject	compiler/tests/result_slots/fail_then_other.hua	`r` holds `Fail(..)` with Int inside, but this assigns Int!Text
+pass	compiler/tests/result_slots/good.hua	21 examples: 21 passed
+reject	compiler/tests/result_slots/int_min_float.hua	argument 1 of `Int.min` must be Int, found Float
+reject	compiler/tests/result_slots/nothing_field.hua	field `v` is Int but this assigns Nothing
+reject	compiler/tests/result_slots/nothing_item.hua	argument 1 of `[Int].add` must be an item of the list, found Nothing
+reject	compiler/tests/result_slots/nothing_literal.hua	this list holds nothing (a rule that returns no value) and a value of type Int
+reject	compiler/tests/result_slots/nothing_var.hua	`n` holds Int but this assigns Nothing: the rule called here returns no value
+reject	compiler/tests/result_slots/or_err_item.hua	argument 1 of `[Int].add` must be an item of the list, found Int!Text
+reject	compiler/tests/result_slots/parse_arg.hua	argument `v` of `count` expects json.Value, found json.Value!json.Error
+reject	compiler/tests/result_slots/parse_var.hua	argument `v` of `count` expects json.Value, found json.Value!json.Error
+reject	compiler/tests/result_slots/pass_field.hua	field `v` of `P` is Int, found Pass
+reject	compiler/tests/result_slots/pass_item.hua	argument 1 of `[Int].add` must be an item of the list, found Pass
+reject	compiler/tests/result_slots/pass_map.hua	this map holds `Pass(..)` and a plain value
+reject	compiler/tests/result_slots/pass_nothing_opt.hua	`Pass(..)` holds Nothing, but this rule is declared `Int? fails Text`
+reject	compiler/tests/result_slots/pass_or.hua	argument 1 of `.or` must be a value of the Result's type (Text), found Int
+reject	compiler/tests/result_slots/pass_text_arg.hua	argument 2 of `Text.replace` must be Text, found Pass
+reject	compiler/tests/result_slots/pass_var.hua	argument 1 of `[Text].add` must be an item of the list, found Int
+reject	compiler/tests/result_slots/list_literal.hua	argument 1 of `[Int].add` must be an item of the list, found Text
+reject	compiler/tests/result_slots/list_literal_item.hua	`Pass(..)` holds Text, but Int!Text is wanted here
+reject	compiler/tests/result_slots/map_literal_item.hua	`Fail(..)` holds Int, but Int!Text is wanted here

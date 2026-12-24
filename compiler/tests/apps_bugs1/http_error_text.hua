@@ -1,0 +1,39 @@
+// The text of an http.Error does not show the secret part of its address (a key after `?`, a password before the host). Its `url` is whole.
+rule _url(e http.Error) Text
+    when e
+        http.BadUrl(u) => u
+        http.Unreachable(u, _) => u
+        http.TimedOut(u) => u
+        http.Tls(u, _) => u
+        http.Failed(u, _) => u
+    end
+end
+
+rule _got(url Text) http.Response fails http.Error
+    http.fake({"http://none.test/": "x"}).get(url)
+end
+
+rule _said(url Text) Text
+    when _got(url)
+        Pass(_) => "answered"
+        Fail(e) => f"{e}"
+    end
+end
+
+>> _said("https://a.test/feed?key=SECRET1&n=5") == "http.Unreachable(url: \"https://a.test/feed?key=***&n=***\", reason: \"no fake route matched\")"
+>> Text(http.TimedOut("https://joe:pw@a.test:81/x")) == "http.TimedOut(url: \"https://***@a.test:81/x\")"
+>> Text(http.BadUrl("joe:pw@a.test/x")) == "http.BadUrl(url: \"***@a.test/x\")"
+>> Text(http.Failed("http://a.test/@x?SECRET#frag", "r")) == "http.Failed(url: \"http://a.test/@x?***\", reason: \"r\")"
+>> Text(http.Failed("http://a.test/?a=b=c&&d=&e", "r")) == "http.Failed(url: \"http://a.test/?a=***&&d=&***\", reason: \"r\")"
+>> Text(http.Tls("http://a.test/a\"b\\c", "r")) == "http.Tls(url: \"http://a.test/a\\\"b\\\\c\", reason: \"r\")"
+>> not Text([http.TimedOut("http://a.test/?k=SECRET2")]).contains("SECRET2")
+>> not Text(_got("http://a.test/?k=SECRET3")).contains("SECRET3")
+>> Text(http.TimedOut("http://a.test/plain")) == "http.TimedOut(url: \"http://a.test/plain\")"
+>> _url(http.TimedOut("http://a.test/?k=SECRET4")) == "http://a.test/?k=SECRET4"
+>> http.TimedOut("http://a.test/?k=1") != http.TimedOut("http://a.test/?k=2")
+
+data Page
+    url Text
+end
+
+>> Text(Page("http://a.test/?k=mine")) == "Page(url: \"http://a.test/?k=mine\")"

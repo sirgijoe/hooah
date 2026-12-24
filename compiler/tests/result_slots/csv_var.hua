@@ -1,0 +1,8 @@
+rule rows(xs [[Text]]) Int
+    xs.len
+end
+
+rule main(sys)
+    got = csv.parse("a,b\n")
+    sys.print(Text(rows(got)))
+end

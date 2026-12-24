@@ -1,0 +1,5 @@
+rule main(sys)
+    s = {1, 2}
+    s.add(Absent)
+    sys.print(Text(s))
+end

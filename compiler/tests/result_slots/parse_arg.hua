@@ -1,0 +1,10 @@
+rule count(v json.Value) Int
+    when v
+        json.Int(n) => n
+        _ => 0
+    end
+end
+
+rule main(sys)
+    sys.print(Text(count(json.parse("3"))))
+end

@@ -1,9 +1,0 @@
-// `Absent` in a field that is not optional.
-data P
-    v Int
-end
-rule main(sys)
-    p = P(1)
-    p.v = Absent
-    sys.print(Text(p.v + 1))
-end

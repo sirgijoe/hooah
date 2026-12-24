@@ -1,0 +1,40 @@
+// Linux and macOS, umask 022, in a folder with: secret (600), tool (755), closed (600, a new version of plain), plain (644).
+rule _mode(r proc.Runner, p Text) Text
+    when r.run_args("ls", ["-l", p], 10000)
+        Pass(x) => x.stdout[0..10]
+        Fail(e) => e
+    end
+end
+
+rule main(sys) fails fs.Error
+    f = sys.files
+    r = sys.proc
+    f.copy("secret", "secret.copy")?
+    f.copy("tool", "tool.copy")?
+    m1 = _mode(r, "secret.copy")
+    m2 = _mode(r, "tool.copy")
+    sys.print(f"copy: {m1} {m2}")
+    f.write("new1", "y\n")?
+    f.replace("new1", "secret")?
+    f.write("new2", "y\n")?
+    f.replace("new2", "tool")?
+    m1 = _mode(r, "secret")
+    m2 = _mode(r, "tool")
+    sys.print(f"replace: {m1} {m2}")
+    f.replace("closed", "plain")?
+    f.write("new3", "y\n")?
+    f.replace("new3", "brand-new")?
+    m1 = _mode(r, "plain")
+    m2 = _mode(r, "brand-new")
+    sys.print(f"own mode: {m1} {m2}")
+    j = sys.jobs
+    id = j.copy("secret", "secret.job")
+    while j.state(id) == "running"
+        _ = j.read(id)
+        sys.clock.sleep(5)
+    end
+    j.close(id)
+    m1 = _mode(r, "secret.job")
+    sys.print(f"job: {m1}")
+    Pass(Nothing)
+end

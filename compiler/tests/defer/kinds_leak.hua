@@ -75,7 +75,7 @@ rule stops(kind Text) Text
     n = net.fake()
     r = proc.fake({"x": "y"})
     c = http.fake({"http://x/a": "body"})
-    j = jobs.fake()
+    j = jobs.fake({"a": ["x"]})
     u = ui.fake([0, 0, 800, 600])
     each i from 1..301
         w = ""

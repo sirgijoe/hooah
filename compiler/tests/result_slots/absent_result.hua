@@ -1,0 +1,6 @@
+rule f() Int fails Text
+    Fail(Absent)
+end
+rule main(sys)
+    sys.print(Text(f()))
+end

@@ -1,0 +1,24 @@
+// files.sync(p) on a fake disk answers like the real one: a file is fine, a missing one is NotFound, a folder is Failed.
+rule _disk() fs.Files
+    fs.fake({"d/a.txt": "one", "top.txt": "two"})
+end
+
+>> _disk().sync("d/a.txt") == Pass(Nothing)
+>> _disk().sync("top.txt") == Pass(Nothing)
+>> _disk().sync("d/none") == Fail(fs.NotFound("d/none"))
+>> _disk().sync("none/a.txt") == Fail(fs.NotFound("none/a.txt"))
+>> _disk().sync("d/a.txt/") == Fail(fs.NotFound("d/a.txt/"))
+>> _disk().sync("d") == Fail(fs.Failed("d", "sync takes a file, not a folder"))
+
+// it changes nothing
+rule _after() Text fails fs.Error
+    f = _disk()
+    f.append("d/a.txt", "+")?
+    m = f.info("d/a.txt")?.modified
+    f.sync("d/a.txt")?
+    same = f.info("d/a.txt")?.modified == m
+    t = f.read("d/a.txt")?
+    Pass(f"{t} {same}")
+end
+
+>> _after() == Pass("one+ true")

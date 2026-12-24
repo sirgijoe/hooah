@@ -1,6 +1,6 @@
 # FM-redis
 
-`use redis` is a Redis RESP2 client written in pure Hooah (no native client library): it speaks the RESP2 protocol over `net.Net` and uses the `tls` plugin for encryption. It needs `net` (from `main`: `sys.net`; tests use `net.fake()`) and requires `tls 0.1.0`. One connection is a `redis.Db`, holding the socket, optional `tls.Conn`, and limits, with no buffered bytes left between calls. Every network call takes `net.Net` (`sys.net`) first.
+`use redis` is a Redis RESP2 client written in pure Hooah (no native client library): it speaks the RESP2 protocol over `net.Net` and uses the `tls` plugin for encryption. It needs `net` (from `main`: `sys.net`; tests use `net.fake()`) and requires `tls 0.1.0`. One connection is a `redis.Db`, holding the socket, optional `tls.Conn`, and limits, with no buffered bytes left between calls: a call reads its own replies and no byte more, so replies that are already there wait for the calls that follow. Every network call takes `net.Net` (`sys.net`) first.
 
 - **Types:**
   - `TlsMode`: `RdTlsOff`, `RdTlsRequire` (default).
@@ -14,7 +14,7 @@
     - `RdClosed(why Text)` — peer closed the connection or socket is closed.
     - `RdProtocol(why Text)` — unknown RESP2 prefix, invalid integer/length, missing `\r\n`, or unexpected reply type.
     - `RdBadValue(why Text)` — RESP2 line, `GET` text, or `HGETALL` field name is not valid UTF-8.
-    - `RdTooBig(why Text)` — bulk string exceeded `max_bulk`, array exceeded `max_array`, or nesting exceeded `max_depth`.
+    - `RdTooBig(why Text)` — bulk string exceeded `max_bulk`, array exceeded `max_array`, or nesting exceeded `max_depth`; also a line (simple string, error, number) over 64 KB.
     - `RdMisuse(why Text)` — invalid caller argument (empty `host`, empty command arguments, or empty `vals`/`members` in `lpush`/`rpush`/`sadd`).
   - `Value`: `RdSimple(s Text)` (`+`), `RdErr(msg Text)` (`-`), `RdInt(n Int)` (`:`), `RdBulk(b Bytes)` (`$`), `RdNil` (`$-1` / `*-1`), `RdArray(items [Value])` (`*`).
   - `Db`: connection handle (`sock Int`, `conn tls.Conn?`, `host Text`, `timeout_ms Int`, `max_bulk Int`, `max_array Int`, `max_depth Int`).

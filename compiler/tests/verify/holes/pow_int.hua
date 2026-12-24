@@ -1,0 +1,5 @@
+// `n.pow(k)` on an Int passes check as Int; no code is made for it, so it gives Nothing. What a negative power or an overflow gives is not decided.
+rule main(sys)
+    n = 2
+    sys.print(Text(n.pow(3)))
+end

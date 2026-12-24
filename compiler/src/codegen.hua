@@ -1371,6 +1371,10 @@ end
 // H3 S8: `return ex` / the last expression of an entry with out-parameters. `Pass(x)` writes the raw value, `Fail(e)` the error;
 // anything else is built boxed and taken apart.
 rule _emit_ret_oent(ctx EmitCtx, ex Int, indent Text) Text
+    tco = _emit_tail_self(ctx, ex, indent)
+    if tco != ""
+        return tco
+    end
     rt = _scalar_ty(ctx.ret_ty)
     when ctx.prog.exprs[ex].kind
         ast.ECall(callee, args, _) =>
@@ -1412,26 +1416,26 @@ rule _ctx_raw_ret(ctx EmitCtx) Bool
     ctx.typed and not ctx.has_err and _scalar_ty(ctx.ret_ty) != ""
 end
 
-// Group 8 (4.8): a rule can turn `return self(args)` into a jump back to its start when it has a raw result,
-// no `fails`, and only raw scalar parameters (no `sys`): then nothing but the parameters carries over. Returns the rule's name, or "".
-rule _tco_name(r ast.RuleDecl, typed Bool, tentry Bool, rraw {Text: Text}) Text
-    if (typed and not tentry) or _oparam_rule(r) or not _raw_ret_rule(r) or r.params.len == 0
+// Group 8 (4.8): a rule can turn `return self(args)` into a jump back to its start: nothing but the parameters carries over, and the
+// result of the call is the result of the rule. Not `main` (`sys`), and not a rule without parameters. Returns the rule's name, or "".
+rule _tco_name(r ast.RuleDecl) Text
+    if r.params.len == 0
         return ""
     end
     each pm from r.params
-        if pm.name == "sys" or _scalar_ty(pm.ty) == "" or (typed and not rraw.contains(pm.name))
+        if pm.name == "sys"
             return ""
         end
     end
     r.name
 end
 
-// `return self(a, b)` in a rule that `_tco_name` allows: the arguments are computed left to right into temporaries, the locals are
-// dropped as for a return, then the parameters take the new values and control goes back to the top (no new C frame, no depth count).
-// More than HUA_MAX_TAIL (100,000,000) jumps in a row fault R815, and under fuzzing each jump still counts as a call, so a
-// tail call that never ends still stops. Returns "" when it does not apply.
+// `return self(a, b)` in a rule that `_tco_name` allows: the arguments are computed left to right into temporaries, a boxed one owned as the
+// parameter would own it (`hua_adopt`), the locals are dropped as for a return, then the parameters take the new values and control goes back
+// to the top (no new C frame, no depth count). More than HUA_MAX_TAIL (100,000,000) jumps in a row fault R815, and under fuzzing each jump
+// still counts as a call, so a tail call that never ends still stops. Returns "" when it does not apply.
 rule _emit_tail_self(ctx EmitCtx, ex Int, indent Text) Text
-    if ctx.self_rule == "" or ex < 0 or ex >= ctx.prog.exprs.len or _defer_pending(ctx.scopes)
+    if ctx.self_rule == "" or ex < 0 or ex >= ctx.prog.exprs.len or ctx.hoisted.contains(ex) or _defer_pending(ctx.scopes)
         return ""
     end
     when ctx.prog.exprs[ex].kind
@@ -1451,35 +1455,33 @@ rule _emit_tail_self(ctx EmitCtx, ex Int, indent Text) Text
                     end
                 _ => return ""
             end
-            raw_tco = _ctx_raw_ret(ctx)
-            self_rd = Absent
-            if raw_tco
-                tg = _call_target(ctx, ex)
-                when tg
-                    Hold(t) =>
-                        if t.cm == ctx.mod_name and t.rd.name == ctx.self_rule and t.rd.params.len == args.len
-                            self_rd = Hold(t.rd)
-                        end
-                    Absent => _ = 0
-                end
-            else
-                each rd from ctx.prog.rules
-                    if rd.name == ctx.self_rule and rd.params.len == args.len
-                        self_rd = Hold(rd)
-                        break
-                    end
-                end
-            end
+            self_rd = _find_rule(ctx.prog, ctx.self_rule)
             when self_rd
                 Hold(rd) =>
+                    if rd.params.len != args.len
+                        return ""
+                    end
+                    tentry = ctx.typed and _has_typed_entry(ctx.prog, rd)
+                    if tentry and _call_target_gen(ctx, ex, ctx.oent).is_absent
+                        return ""   // an argument of a type that is only known at run time: the boxed wrapper checks it
+                    end
                     out = f"{indent}{{\n"
                     each ai from 0..args.len
                         pt = _scalar_ty(rd.params[ai].ty)
-                        if raw_tco
-                            out += f"{indent}    {_c_scalar(pt)} _tca_{ai} = {_raw_for(ctx, args[ai], pt)};\n"
+                        if tentry and pt != ""
+                            rv = _raw_for(ctx, args[ai], pt)
+                            if ctx.raw.contains(rd.params[ai].name)
+                                out += f"{indent}    {_c_scalar(pt)} _tca_{ai} = {rv};\n"
+                            else
+                                out += f"{indent}    HuaVal _tca_{ai} = {_box_raw(pt, rv)};\n"
+                            end
                         else
-                            tce = _v_slot(ctx, ctx.mod_name, rd.params[ai].ty, args[ai], f"argument {rd.params[ai].name} of {rd.name}", _emit_expr(ctx, args[ai]))
-                            out += f"{indent}    HuaVal _tca_{ai} = hua_own({tce});\n"
+                            out += f"{indent}    HuaVal _tca_{ai} = {_call_arg(ctx, ctx.mod_name, self_rd, ai, args[ai])};\n"
+                            wm = _want_macro(rd.params[ai].ty)
+                            if wm != ""
+                                out += f"{indent}    {wm}(_tca_{ai});\n"
+                            end
+                            out += f"{indent}    hua_adopt(&_tca_{ai});\n"
                         end
                     end
                     out += _emit_drop_scopes(ctx.scopes, 0, indent + "    ")
@@ -1489,10 +1491,11 @@ rule _emit_tail_self(ctx EmitCtx, ex Int, indent Text) Text
                     out += f"{indent}    if (++_tco_n > HUA_MAX_TAIL) hua_tail_fault();\n"
                     out += f"{indent}    if (hua_fuzz_jmp) hua_fuzz_call();\n"
                     each ai from 0..args.len
-                        if raw_tco
-                            out += f"{indent}    r_{rd.params[ai].name} = _tca_{ai};\n"
+                        pn = rd.params[ai].name
+                        if tentry and _scalar_ty(rd.params[ai].ty) != "" and ctx.raw.contains(pn)
+                            out += f"{indent}    r_{pn} = _tca_{ai};\n"
                         else
-                            out += f"{indent}    v_{rd.params[ai].name} = _tca_{ai};\n"
+                            out += f"{indent}    v_{pn} = _tca_{ai};\n"
                         end
                     end
                     out += f"{indent}    goto _tco_top;\n"
@@ -3708,6 +3711,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                             if bname == "signal" and mname == "fake" and args.len == 0
                                 return "hua_signal_fake()"
                             end
+                            if bname == "jobs" and mname == "fake" and args.len == 0
+                                return "hua_jobs_fake(hua_map_new())"
+                            end
                             if bname == "jobs" and mname == "fake" and args.len == 1
                                 return f"hua_jobs_fake({_emit_expr(ctx, args[0])})"
                             end
@@ -3956,6 +3962,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     end
                     if mname == "copy" and args.len == 2 and ctx.prog.exprs[base_id].ty in ["System", "fs.Files"]
                         return f"hua_cap_copy({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                    end
+                    if mname == "sync" and args.len == 1 and ctx.prog.exprs[base_id].ty in ["System", "fs.Files"]
+                        return f"hua_cap_sync({be}, {_emit_expr(ctx, args[0])})"
                     end
                     if mname == "info" and args.len == 1 and ctx.prog.exprs[base_id].ty in ["System", "fs.Files", "fs.Read"]
                         return f"hua_cap_info({be}, {_emit_expr(ctx, args[0])})"
@@ -4220,6 +4229,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                         if args.len == 1
                             return f"hua_num_max({be}, {_emit_expr(ctx, args[0])})"
                         end
+                    end
+                    if mname == "pow" and args.len == 1 and ctx.prog.exprs[base_id].ty == "Float"
+                        return f"hua_math_pow({be}, {_emit_expr(ctx, args[0])})"
                     end
                     if mname == "sum" and args.len == 0
                         if ctx.prog.exprs[id].ty == "Float"
@@ -5798,7 +5810,7 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
         end
         tail = r.ret_ty != "Nothing" or r.err_ty != ""
         fg = mode == "fuzz" or mode.starts_with("fuzz:") or mode.starts_with("fuzzdiff:")
-        ctx = EmitCtx(m.name, m.prog, mods, locals, r.err_ty != "", r.ret_ty, {Int: Text}(), [pscope], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), no_tm, tentry and _oparam_rule(r), fg, _tco_name(r, typed, tentry, rraw), verify, vtypes, r.line, r.name)
+        ctx = EmitCtx(m.name, m.prog, mods, locals, r.err_ty != "", r.ret_ty, {Int: Text}(), [pscope], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), no_tm, tentry and _oparam_rule(r), fg, _tco_name(r), verify, vtypes, r.line, r.name)
         blk = _emit_block(ctx, r.body, "    ", tail)
         // a real jump ends its C line; the same words inside a string literal of the program do not
         if blk.code.contains("goto _tco_top;\n")

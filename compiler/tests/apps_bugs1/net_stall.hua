@@ -1,0 +1,81 @@
+// net_stall <path of this program> <case>: a peer that stops reading makes n.write give TimedOut after 30 s; one that reads slowly does not.
+use net
+
+rule _send(n net.Net, id Int, block Text) Text
+    when n.write(id, block)
+        Pass(_) => "Pass"
+        Fail(e) => _error(e)
+    end
+end
+
+rule _error(e net.Error) Text
+    when e
+        net.TimedOut(_) => "TimedOut"
+        _ => Text(e)
+    end
+end
+
+// Connects, reads about 20 KB a second for 45 s, then the rest at once.
+rule _slow(n net.Net, c time.Clock, port Text) Nothing fails net.Error
+    id = n.connect(f"127.0.0.1:{port}", 5000)?
+    defer n.close(id)
+    t0 = c.mono_ms()
+    while c.mono_ms() - t0 < 45000
+        _ = n.read(id, 2048, 1000)?
+        c.sleep(100)
+    end
+    while n.read(id, 1048576, 10000)?.len > 0
+        c.sleep(0)
+    end
+    Pass(Nothing)
+end
+
+rule main(sys) fails net.Error
+    n = sys.net
+    c = sys.clock
+    if sys.args[0] == "child"
+        return _slow(n, c, sys.args[1])
+    end
+    block = "".pad_start(1000000, "x")
+    ls = n.listen("127.0.0.1:0")?
+    defer n.close(ls)
+    if sys.args[1] == "stall"
+        a = n.connect(f"127.0.0.1:{n.local_port(ls)}", 5000)?
+        defer n.close(a)
+        b = n.accept(ls, 5000)?
+        defer n.close(b)
+        // nobody reads b
+        r = _send(n, a, block)
+        blocks = 1
+        t0 = c.mono_ms()
+        while r == "Pass" and blocks < 200
+            t0 = c.mono_ms()
+            r = _send(n, a, block)
+            blocks += 1
+        end
+        ms = c.mono_ms() - t0
+        in_time = ms >= 29000 and ms < 45000
+        sys.print(f"stall: {r}, after 30 s {in_time}")
+        // the connection is still open: what was sent can be read
+        got = n.read(b, 100, 1000)?.len
+        sys.print(f"still open: {got}")
+    else
+        kid = sys.proc.start(sys.args[0], ["child", Text(n.local_port(ls))], "")
+        defer sys.proc.close(kid)
+        a = n.accept(ls, 10000)?
+        r = _send(n, a, block)
+        blocks = 1
+        longest = 0
+        while r == "Pass" and blocks < 16
+            t0 = c.mono_ms()
+            r = _send(n, a, block)
+            longest = longest.max(c.mono_ms() - t0)
+            blocks += 1
+        end
+        waited = longest > 30000
+        sys.print(f"slow: {r} {blocks}, one write over 30 s {waited}")
+        n.close(a)
+        _ = sys.proc.wait(kid)
+    end
+    Pass(Nothing)
+end

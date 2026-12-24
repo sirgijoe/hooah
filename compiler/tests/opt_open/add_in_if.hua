@@ -1,0 +1,7 @@
+rule main(sys)
+    xs = [Absent]
+    if sys.args.len == 0
+        xs.add(5)
+    end
+    sys.print(xs)
+end

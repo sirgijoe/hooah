@@ -1,0 +1,11 @@
+rule main(sys)
+    xs = [Fail("n"), Pass(2)]
+    ys = [1]
+    each x from xs
+        when x
+            Pass(n) => ys.add(n)
+            Fail(e) => ys.add(e)
+        end
+    end
+    sys.print(Text(ys))
+end
