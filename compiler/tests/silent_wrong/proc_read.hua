@@ -21,5 +21,7 @@ rule main(sys) fails fs.Error
     e = sys.files.read("empty.txt")?.len
     n = sys.files.read("some.txt")?.len
     sys.print(f"files: {e} {n}")
+    sys.files.remove("empty.txt")?
+    sys.files.remove("some.txt")?
     Pass(Nothing)
 end

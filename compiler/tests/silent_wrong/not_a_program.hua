@@ -14,6 +14,8 @@ rule main(sys) fails fs.Error
     sys.files.write("odd.sh", "#!/no/such/shell\necho ran\n")?
     _ = sys.proc.run_args("chmod", ["+x", "odd.sh"], 5000)
     sys.print("no interpreter: " + _tell(sys.proc, "./odd.sh", [], 5000))
+    sys.files.remove("made.sh")?
+    sys.files.remove("odd.sh")?
     sys.print("a folder: " + _tell(sys.proc, "/", [], 5000))
     sys.print("own 127: " + _tell(sys.proc, "/bin/sh", ["-c", "exit 127"], 5000))
     sys.print("closed output: " + _tell(sys.proc, "/bin/sh", ["-c", "exec >&- 2>&-; sleep 5"], 300))
