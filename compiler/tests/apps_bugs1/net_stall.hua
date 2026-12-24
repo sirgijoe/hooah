@@ -45,9 +45,10 @@ rule main(sys) fails net.Error
         b = n.accept(ls, 5000)?
         defer n.close(b)
         // nobody reads b
+        // timed from before the first write: with a small socket buffer (macOS) that one is already the write that stalls
+        t0 = c.mono_ms()
         r = _send(n, a, block)
         blocks = 1
-        t0 = c.mono_ms()
         while r == "Pass" and blocks < 200
             t0 = c.mono_ms()
             r = _send(n, a, block)
