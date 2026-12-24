@@ -1,0 +1,7 @@
+// B118: a zone built by hand whose name is no zone: a fault, not a made-up offset (it gave 516882540).
+use zones
+
+rule main(sys)
+    sys.print(zones.offset_at(zones.Zone("UTC", 0), 0))
+    sys.print(zones.offset_at(zones.Zone("Mars/Base", 0), 0))
+end

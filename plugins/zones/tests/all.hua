@@ -27,6 +27,11 @@ rule _res(name Text, y Int, mo Int, d Int, h Int, mi Int, s Int) Text
     end
 end
 
+// ---- a zone built by hand (B118: it gave the offset 516882540): looked up by its name ----
+>> zones.offset_at(zones.Zone("UTC", 0), 0) == 0
+>> zones.at(zones.Zone("Asia/Kolkata", 3), 1797145509000).abbr == "IST"
+>> zones.resolve(zones.Zone("", 0), 2026, 1, 1, 0, 0, 0) == Fail(zones.UnknownZone(""))
+
 // ---- instant -> local time ----
 >> _show("UTC", 1797145509000) == "2026-12-13 7:5:9 UTC 0 false"
 >> _show("UTC", 0) == "1970-1-1 0:0:0 UTC 0 false"

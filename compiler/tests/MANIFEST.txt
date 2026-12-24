@@ -1247,8 +1247,9 @@ pass	plugins/unicode/tests/all.hua	574 examples: 574 passed
 pass	plugins/unicode/tests/use_unicode.hua	33 examples: 33 passed
 pass	plugins/unicode/tests/conformance.hua	24 examples: 24 passed
 # the zones plugin (F4): IANA zone data from a pinned tzdata file; compare.hua is generated from Python's zoneinfo
-pass	plugins/zones/tests/all.hua	234 examples: 234 passed
-pass	plugins/zones/tests/compare.hua	120 examples: 120 passed
+pass	plugins/zones/tests/all.hua	242 examples: 242 passed
+probe	plugins/zones/tests/unknown_name.hua
+pass	plugins/zones/tests/compare.hua	125 examples: 125 passed
 probe	compiler/tests/sqlite_plugin/real_disk.hua
 probe	compiler/tests/sqlite_plugin/fake_only.hua
 # a module's `T fails Error` handed on as the caller's `T fails mod.Error` (checker: the two spellings are one type)

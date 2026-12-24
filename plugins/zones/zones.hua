@@ -5,6 +5,8 @@
 use dates
 use zones_data
 
+// Made by `zone(name)`. `rec` is where the name stands in the table (from 1); a `Zone` built by hand has a `rec` that does not
+// match its name, and is then looked up by its name when it is used (B118).
 data Zone
     name Text
     rec Int
@@ -187,11 +189,9 @@ rule zone(name Text) Zone fails Error
     hi = _name_count() - 1
     while lo <= hi
         mid = (lo + hi) div 2
-        entry = _names_index(mid)
         n = _name_at(mid)
         if n == name
-            ri = _u16(entry + 4)
-            return Pass(Zone(name, _u32(_u32(12) + 4 * ri)))
+            return Pass(Zone(name, mid + 1))
         end
         if n < name
             lo = mid + 1
@@ -202,27 +202,63 @@ rule zone(name Text) Zone fails Error
     Fail(UnknownZone(name))
 end
 
+// Where the record of a zone starts, or -1 when its name is no zone.
+rule _record(z Zone) Int
+    i = z.rec - 1
+    if i < 0 or i >= _name_count() or _name_at(i) != z.name
+        i = zone(z.name).or(Zone("", 0)).rec - 1
+    end
+    if i < 0
+        return -1
+    end
+    _u32(_u32(12) + 4 * _u16(_names_index(i) + 4))
+end
+
+// The record, or a fault: these rules have no failure to give, and a made-up offset would pass for a real one.
+rule _record_or_fault(z Zone) Int
+    rec = _record(z)
+    if rec < 0
+        return _no_zone_with_this_name(z.name)
+    end
+    rec
+end
+
+rule _no_zone_with_this_name(name Text) Int
+    known = {Text: Int}()
+    known[name]
+end
+
+// For the examples: a wrong name stops the example.
+rule _z(name Text) Zone
+    zone(name).or(Zone(name, 0))
+end
+
 // ---- instant -> local time -----------------------------------------------------------------------------
 
-// Seconds east of UTC at the instant.
->> offset_at(zone("America/New_York").or(Zone("", 0)), 1797145509000) == -18000
->> offset_at(zone("Asia/Kathmandu").or(Zone("", 0)), 0) == 19800
->> offset_at(zone("UTC").or(Zone("", 0)), -5000) == 0
+// Seconds east of UTC at the instant. A zone built by hand is looked up by name; a name that is no zone faults.
+>> offset_at(Zone("UTC", 0), 0) == 0
+>> offset_at(Zone("Asia/Kathmandu", 0), 0) == 19800
+>> offset_at(Zone("UTC", 7), 0) == 0
+>> offset_at(Zone("America/New_York", 999999), 1797145509000) == -18000
+>> offset_at(_z("America/New_York"), 1797145509000) == -18000
+>> offset_at(_z("Asia/Kathmandu"), 0) == 19800
+>> offset_at(_z("UTC"), -5000) == 0
 rule offset_at(z Zone, ms Int) Int
-    _offset_secs(z.rec, _fdiv(ms, 1000))
+    _offset_secs(_record_or_fault(z), _fdiv(ms, 1000))
 end
 
 // Local civil time of an instant in a zone.
->> at(zone("UTC").or(Zone("", 0)), 0) == LocalTime(1970, 1, 1, 0, 0, 0, 0, "UTC", false)
->> at(zone("Asia/Kolkata").or(Zone("", 0)), 1797145509000) == LocalTime(2026, 12, 13, 12, 35, 9, 19800, "IST", false)
->> at(zone("America/New_York").or(Zone("", 0)), 1783000000000) == LocalTime(2026, 7, 2, 9, 46, 40, -14400, "EDT", true)
->> at(zone("Europe/London").or(Zone("", 0)), 1783000000000) == LocalTime(2026, 7, 2, 14, 46, 40, 3600, "BST", true)
->> at(zone("Australia/Lord_Howe").or(Zone("", 0)), 1797145509000) == LocalTime(2026, 12, 13, 18, 5, 9, 39600, "+11", true)
->> at(zone("America/New_York").or(Zone("", 0)), -1) == LocalTime(1969, 12, 31, 18, 59, 59, -18000, "EST", false)
+>> at(_z("UTC"), 0) == LocalTime(1970, 1, 1, 0, 0, 0, 0, "UTC", false)
+>> at(_z("Asia/Kolkata"), 1797145509000) == LocalTime(2026, 12, 13, 12, 35, 9, 19800, "IST", false)
+>> at(_z("America/New_York"), 1783000000000) == LocalTime(2026, 7, 2, 9, 46, 40, -14400, "EDT", true)
+>> at(_z("Europe/London"), 1783000000000) == LocalTime(2026, 7, 2, 14, 46, 40, 3600, "BST", true)
+>> at(_z("Australia/Lord_Howe"), 1797145509000) == LocalTime(2026, 12, 13, 18, 5, 9, 39600, "+11", true)
+>> at(_z("America/New_York"), -1) == LocalTime(1969, 12, 31, 18, 59, 59, -18000, "EST", false)
 rule at(z Zone, ms Int) LocalTime
     t = _fdiv(ms, 1000)
-    ti = _type_index(z.rec, t)
-    tp = _types_at(z.rec) + 11 * ti
+    rec = _record_or_fault(z)
+    ti = _type_index(rec, t)
+    tp = _types_at(rec) + 11 * ti
     off = _i32(tp)
     flags = _u8(tp + 4)
     abbr = zones_data.ZONES_BIN[tp + 5..tp + 5 + (flags % 128)].as_text.or("")
@@ -260,10 +296,11 @@ rule _check_local(mo Int, d Int, h Int, mi Int, s Int, y Int) Text
 end
 
 // What a wall-clock reading means in the zone.
->> resolve(zone("America/New_York").or(Zone("", 0)), 2026, 7, 4, 12, 0, 0) == Pass(Unique(1783180800000))
->> resolve(zone("America/New_York").or(Zone("", 0)), 2026, 11, 1, 1, 30, 0) == Pass(Ambiguous(1793511000000, 1793514600000))
->> resolve(zone("America/New_York").or(Zone("", 0)), 2026, 3, 8, 2, 30, 0) == Pass(Gap(1772953200000, -18000, -14400))
->> resolve(zone("UTC").or(Zone("", 0)), 2026, 2, 30, 0, 0, 0) == Fail(BadLocalTime("day"))
+>> resolve(_z("America/New_York"), 2026, 7, 4, 12, 0, 0) == Pass(Unique(1783180800000))
+>> resolve(_z("America/New_York"), 2026, 11, 1, 1, 30, 0) == Pass(Ambiguous(1793511000000, 1793514600000))
+>> resolve(_z("America/New_York"), 2026, 3, 8, 2, 30, 0) == Pass(Gap(1772953200000, -18000, -14400))
+>> resolve(_z("UTC"), 2026, 2, 30, 0, 0, 0) == Fail(BadLocalTime("day"))
+>> resolve(Zone("Mars/Base", 0), 2026, 1, 1, 0, 0, 0) == Fail(UnknownZone("Mars/Base"))
 // Looks at the offsets one day before and after the reading, so two
 // changes within 48 hours of each other are not told apart.
 rule resolve(z Zone, year Int, month Int, day Int, hour Int, minute Int, second Int) Resolved fails Error
@@ -271,7 +308,10 @@ rule resolve(z Zone, year Int, month Int, day Int, hour Int, minute Int, second 
     if bad != ""
         return Fail(BadLocalTime(bad))
     end
-    rec = z.rec
+    rec = _record(z)
+    if rec < 0
+        return Fail(UnknownZone(z.name))
+    end
     l = dates.to_days(dates.Date(year, month, day)) * 86400 + hour * 3600 + minute * 60 + second
     o1 = _offset_secs(rec, l - 86400)
     o2 = _offset_secs(rec, l + 86400)
