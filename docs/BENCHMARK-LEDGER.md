@@ -842,3 +842,11 @@ Test: `compiler/tests/limits21/run.sh` (`D3`: incomplete project whose target ex
 - **`Absent` check:** 1,867 app files that name `Absent`, old against new compiler: no result differs.
 - **Self-compile (same source, 6 runs each, Windows):** 4.03 to 4.09 s before, 4.05 to 4.08 s after.
 - **Bar:** Windows manifest 2142/0, suites 38/38, strict, lang policy and the file check OK. WSL: `tools/gate` PASS (the first run failed one step, the golden copy of `fm --brief`, updated since); san_compiler 2142/0, 0 reports; fuzz_typed 2000, 0 disagree; typed_run_diff 667/667; nine_build 20, 0 disagree (zig builds skipped: not installed). macOS not run.
+
+## `files.sync`, a time limit on `net.write`, big integers in JSON (Dec 23 2026)
+- **Joseph's rulings on B19/B2, B93, B70, B65, failing test first** (`compiler/tests/apps_bugs1`: `sync_*`, `net_stall`, `json_big_int`). B65 (a byte order mark is dropped by `files.read`) is only written down in FM.md.
+- **`files.sync`, per call, one run** (`sync_real.exe time`), Windows / Linux (WSL, ext4 on a virtual disk): 100 bytes 2.2 / 3.2 ms (the write alone 0.27 / under 0.01), 1 MB 2.1 / 3.4 ms, 50 MB 5.8 / 12.8 ms, nothing to flush 0.7 / 0.6 ms; write + sync + replace + sync 7.4 / 6.5 ms. Nothing else flushes (strace: only the file and its folder, on each `sync`).
+- **Not proven:** no power was cut. Windows flushes the file only and relies on NTFS writing its log with it; macOS (`F_FULLFSYNC`) was not run.
+- **`net.write`:** a peer that reads nothing: no end before (killed after 60 s), `TimedOut` after 30 s now. A peer that reads 20 KB a second passes, though one write waits over 30 s: a socket is writable again only when a large part of its buffer is free, so progress is read from the system (`TIOCOUTQ`, `SIO_TCP_INFO`, `SO_NWRITE`). `tls.write` gives `tls.Timeout` after 35 s (Windows, tried once); `tls.close` then waits up to 30 s more for its goodbye.
+- **JSON:** `json_big_int.hua`, 25 examples, 15 failed before. Two lines of `json_shape.hua` expected the old message.
+- **Bar:** Windows manifest 2159/0 (the first run failed `json_shape.hua`, updated since), suites 38/38, strict, lang policy and the file check OK. WSL: `tools/gate` PASS; san_compiler 2159/0, 0 reports; fuzz_typed 2000, 0 disagree; typed_run_diff 673/673; nine_build 20, 0 disagree (zig builds skipped: not installed). macOS not run.

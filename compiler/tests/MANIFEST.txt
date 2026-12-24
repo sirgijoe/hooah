@@ -32,9 +32,13 @@ probe compiler/tests/l4/zip_folder.hua
 pass compiler/tests/l4/zip_names.hua
 probe compiler/tests/apps_bugs1/child_out.hua
 pass compiler/tests/apps_bugs1/http_error_text.hua
+pass compiler/tests/apps_bugs1/json_big_int.hua
 probe compiler/tests/apps_bugs1/keep_mode.hua
 probe compiler/tests/apps_bugs1/link_write.hua
+probe compiler/tests/apps_bugs1/net_stall.hua
 probe compiler/tests/apps_bugs1/stdin_line.hua
+pass compiler/tests/apps_bugs1/sync_fake.hua
+probe compiler/tests/apps_bugs1/sync_real.hua
 pass compiler/tests/apps_bugs1/tail_boxed.hua
 pass compiler/tests/jobs_api.hua
 pass	compiler/tests/jobs_copy_probe.hua	the job from `r.copy`
@@ -1046,6 +1050,7 @@ reject	compiler/tests/http_fails_text_rejected.hua	this `?` can fail with http.E
 reject	compiler/tests/http_error_wrong_case.hua	`NoSuchCase` is not a case of http.Error
 reject	compiler/tests/http_error_wrong_arity.hua	`BadUrl` has 1 value(s), but the pattern names 2
 reject	compiler/tests/capabilities_c/reject_ro_copy.hua	`fs.Read` has no method `.copy(..)`
+reject	compiler/tests/capabilities_c/reject_ro_sync.hua	`fs.Read` has no method `.sync(..)`
 reject	compiler/tests/capabilities_c/reject_info_arg.hua	argument 1 of `fs.Files.info` must be Text, found Int
 reject	compiler/tests/capabilities_c/reject_info_field.hua	`fs.Info` has no field `.length`
 pass	compiler/tests/capabilities_c/realpath_and_is_link.hua	1 examples: 1 passed

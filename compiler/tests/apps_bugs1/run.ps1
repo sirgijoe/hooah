@@ -12,6 +12,11 @@ function Test-Line($want, $what) { $script:n++; if ($script:lines -cnotcontains 
 function Build($name) { $script:lines = @(& cmd /c "`"$Hua`" build `"$D\$name.hua`" -OutExe `"$T\$name.exe`" 2>&1" | ForEach-Object { "$_" }); $script:n++; if ($LASTEXITCODE -ne 0) { Write-Output "FAIL apps_bugs1 (Windows): build $name.hua: $($script:lines -join ' | ')"; $script:fail = 1 } }
 function RunIn($dir, $line) { Push-Location -LiteralPath $dir; $script:lines = @(& cmd /c "$line 2>&1" | ForEach-Object { "$_" }); Pop-Location }
 
+# a peer that reads nothing ends n.write after 30 s, one that reads slowly does not (both run beside the rest; looked at below)
+Build "net_stall"
+$stall = @{}
+foreach ($k in @("stall", "slow")) { $stall[$k] = Start-Process -FilePath "$T\net_stall.exe" -ArgumentList "`"$T\net_stall.exe`" $k" -RedirectStandardOutput "$T\$k.out" -NoNewWindow -PassThru }
+
 # a write does not go through a link that leads nowhere. A junction always works; a file symlink only where the account may make one
 Build "link_write"
 foreach ($kind in @("junction", "symlink")) {
@@ -50,6 +55,25 @@ RunIn $T "`"$T\stdin_line.exe`" < in.bin"
 Test-Line "1: 3 true" "zero byte on standard input"
 Test-Line "2: 1 true" "zero byte on standard input"
 Test-Line "3: 1 true" "zero byte on standard input"
+
+# files.sync
+Build "sync_real"
+New-Item -ItemType Directory -Force "$T\sy" | Out-Null
+RunIn "$T\sy" "`"$T\sync_real.exe`" check"
+Test-Line "file: Pass(Nothing) one" "files.sync"
+Test-Line "replace: Pass(Nothing) Pass(Nothing)" "files.sync"
+Test-Line "empty, not ASCII: Pass(Nothing)" "files.sync"
+Test-Line "missing: Fail(fs.NotFound(path: `"none`")) Fail(fs.NotFound(path: `"none/a.txt`"))" "files.sync"
+Test-Line "slash: Fail(fs.NotFound(path: `"d/in/a.txt/`"))" "files.sync"
+Test-Line "folder: Fail(fs.Failed(path: `"d`", reason: `"sync takes a file, not a folder`"))" "files.sync"
+Test-Line "absolute: true" "files.sync"
+
+foreach ($k in @("stall", "slow")) { if (-not $stall[$k].WaitForExit(120000)) { $stall[$k].Kill() }; $stall[$k].WaitForExit() }
+$script:lines = @(Get-Content -LiteralPath "$T\stall.out")
+Test-Line "stall: TimedOut, after 30 s true" "n.write to a peer that reads nothing"
+Test-Line "still open: 100" "n.write to a peer that reads nothing"
+$script:lines = @(Get-Content -LiteralPath "$T\slow.out" | ForEach-Object { $_ -replace ",.*", "" })
+Test-Line "slow: Pass 16" "n.write to a peer that reads slowly"
 
 & cmd /c "rmdir /s /q `"$T`""
 if ($fail -eq 0) { Write-Output "apps_bugs1 (Windows): $n checks, 0 failed" }

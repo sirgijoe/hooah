@@ -1,0 +1,72 @@
+// sync_real check: files.sync on the real disk, in an empty folder. sync_real time: what it costs. Without a word it does nothing.
+rule _cost(f fs.Files, c time.Clock, out io.Out) Nothing fails fs.Error
+    each size from [100, 1000000, 50000000]
+        body = "".pad_start(size, "x")
+        n = 100
+        if size > 1000000
+            n = 5
+        end
+        t0 = c.mono_ms()
+        each i from 0..n
+            f.write(f"s{i}", body)?
+        end
+        t1 = c.mono_ms()
+        each i from 0..n
+            f.sync(f"s{i}")?
+        end
+        t2 = c.mono_ms()
+        out.print(f"{size} bytes: write {(t1 - t0) * 1000 div n} us, sync {(t2 - t1) * 1000 div n} us")
+        each i from 0..n
+            f.remove(f"s{i}")?
+        end
+    end
+    // write, sync and replace, as a program that saves its state does it
+    t0 = c.mono_ms()
+    each i from 0..100
+        f.write("state.new", f"number {i}")?
+        f.sync("state.new")?
+        f.replace("state.new", "state")?
+        f.sync("state")?
+    end
+    out.print(f"write, sync, replace, sync: {(c.mono_ms() - t0) * 10} us")
+    t0 = c.mono_ms()
+    each i from 0..100
+        f.sync("state")?
+    end
+    out.print(f"nothing to flush: sync {(c.mono_ms() - t0) * 10} us")
+    Pass(Nothing)
+end
+
+rule main(sys) fails fs.Error
+    f = sys.files
+    if sys.args.len == 0
+        return Pass(Nothing)
+    end
+    if sys.args[0] == "time"
+        return _cost(f, sys.clock, sys.out)
+    end
+    f.make_dir("d/in")?
+    f.write("d/in/a.txt", "one")?
+    r1 = f.sync("d/in/a.txt")
+    t = f.read("d/in/a.txt")?
+    sys.print(f"file: {r1} {t}")
+    f.write("new", "two")?
+    r1 = f.sync("new")
+    f.replace("new", "d/in/a.txt")?
+    r2 = f.sync("d/in/a.txt")
+    sys.print(f"replace: {r1} {r2}")
+    f.write("vidé.txt", "")?
+    r1 = f.sync("vidé.txt")
+    sys.print(f"empty, not ASCII: {r1}")
+    r1 = f.sync("none")
+    r2 = f.sync("none/a.txt")
+    sys.print(f"missing: {r1} {r2}")
+    r1 = f.sync("d/in/a.txt/")
+    sys.print(f"slash: {r1}")
+    r1 = f.sync("d")
+    sys.print(f"folder: {r1}")
+    abs = f.realpath("d/in/a.txt")?
+    ok = f.sync(abs).is_pass
+    sys.print(f"absolute: {ok}")
+    Pass(Nothing)
+end

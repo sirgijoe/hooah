@@ -2452,6 +2452,7 @@ rule _fs_sig(name Text) Text
         "info" => return "T"
         "realpath" => return "T"
         "copy" => return "T,T"
+        "sync" => return "T"
         "replace" => return "T,T"
         "zip_list" => return "T"
         "unzip" => return "T,T"
@@ -3570,7 +3571,7 @@ rule _cap_effect(cty Text, m Text) Bool
         return false
     end
     if cty == "fs.Files"
-        return m in ["write", "append", "make_dir", "move", "remove", "write_bytes", "copy"]
+        return m in ["write", "append", "make_dir", "move", "remove", "write_bytes", "copy", "sync"]
     end
     if cty == "time.Clock"
         return m == "sleep"
@@ -6123,7 +6124,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "fs.Info!fs.Error"
                     else if mname == "realpath" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read")
                         ty = "Text!fs.Error"
-                    else if mname == "copy" and (bt == "System" or bt == "fs.Files")
+                    else if mname in ["copy", "sync"] and (bt == "System" or bt == "fs.Files")
                         ty = "Nothing!fs.Error"
                     else if mname == "write_bytes" and (bt == "System" or bt == "fs.Files" or bt == "?")
                         ty = "Nothing!fs.Error"
@@ -10037,6 +10038,7 @@ rule builtin_signatures() [Text]
         "`files.info(p)` -> `fs.Info fails fs.Error`",
         "`files.realpath(p)` -> `Text fails fs.Error`",
         "`files.copy(src, dst)` -> `Nothing fails fs.Error`",
+        "`files.sync(p)` -> `Nothing fails fs.Error`",
         "`files.zip(zip_path, [paths])` -> `Nothing fails fs.Error`",
         "`files.zip_list(zip_path)` -> `[Text] fails fs.Error`",
         "`files.unzip(zip_path, dir)` -> `Nothing fails fs.Error`",

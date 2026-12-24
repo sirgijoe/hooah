@@ -1,0 +1,125 @@
+// An integer in JSON that does not fit in 64 bits is an error that names it: it was read as a Float and lost its last digits.
+use ai
+use csv
+use json
+
+data Row
+    id Int
+end
+
+data Loose
+    id Int
+    price Float
+    rest json.Value
+end
+
+data Cell
+    name Text
+    ids [Int]
+end
+
+data AnyCell
+    v json.Value
+end
+
+BIG = "the integer 99999999999999999999 does not fit in 64 bits"
+
+rule _why(txt Text) Text
+    when json.parse(txt)
+        Pass(v) => f"read {v}"
+        Fail(e) => e.message
+    end
+end
+
+>> _why("12345678901234567890") == "the integer 12345678901234567890 does not fit in 64 bits"
+>> _why("-9223372036854775809") == "the integer -9223372036854775809 does not fit in 64 bits"
+>> _why("9223372036854775808") == "the integer 9223372036854775808 does not fit in 64 bits"
+>> _why("[1, {\"a\": [18446744073709551615]}]") == "the integer 18446744073709551615 does not fit in 64 bits"
+>> _why("9223372036854775807") == "read 9223372036854775807"
+>> _why("-9223372036854775808") == "read -9223372036854775808"
+
+// a very long one is cut in the message, with its size
+rule _long(n Int) Text
+    "1" + "".pad_start(n - 1, "0")
+end
+
+>> _why(_long(60)) == f"the integer {_long(60)} does not fit in 64 bits"
+>> _why(_long(400)) == f"the integer {_long(60)}... (400 digits) does not fit in 64 bits"
+>> _why("-" + _long(61)) == f"the integer -{_long(60)}... (61 digits) does not fit in 64 bits"
+
+// a number written with a fraction or an exponent is a Float, as before
+>> json.parse("12345678901234567890.0") == Pass(json.Float(12345678901234567000.0))
+>> json.parse("1e20") == Pass(json.Float(100000000000000000000.0))
+>> json.parse<Float>("-2.5e30") == Pass(-2500000000000000000000000000000.0)
+
+rule _typed(txt Text) Text
+    when json.parse<Row>(txt)
+        Pass(r) => f"read {r.id}"
+        Fail(e) => f"{e.message}|{e.reason}"
+    end
+end
+
+>> _typed("{\"id\": 99999999999999999999}") == f"{BIG}|{BIG}"
+>> _typed("{\"id\": 5}") == "read 5"
+// also in a field the record does not have, where a Float is expected, and in a json.Value
+>> _typed("{\"id\": 5, \"other\": 99999999999999999999}") == f"{BIG}|{BIG}"
+
+rule _loose(price Text, rest Text) Text
+    when json.parse<Loose>("{\"id\": 1, \"price\": " + price + ", \"rest\": " + rest + "}")
+        Pass(r) => f"read {r.price}"
+        Fail(e) => e.message
+    end
+end
+
+>> _loose("99999999999999999999", "0") == BIG
+>> _loose("0", "[99999999999999999999]") == BIG
+>> _loose("2.5", "[1]") == "read 2.5"
+
+// a cell of csv.recs that holds JSON
+rule _ids(cell Text) Text
+    when csv.recs<Cell>(f"name,ids\na,{cell}\n")
+        Pass(rs) => f"read {rs[0].ids}"
+        Fail(e) => e.message
+    end
+end
+
+>> _ids("[7]") == "read [7]"
+>> _ids("[99999999999999999999]") == f"row 2, column `ids`: {BIG}"
+
+rule _any(cell Text) Text
+    when csv.recs<AnyCell>(f"v\n{cell}\n")
+        Pass(rs) => f"read {rs[0].v}"
+        Fail(e) => e.message
+    end
+end
+
+>> _any("7") == "read 7"
+>> _any("99999999999999999999") == f"row 2, column `v`: {BIG}"
+
+// a model's reply is checked like json.parse<T>
+rule _bad(e ai.Error) Text
+    when e
+        ai.BadReply(why, _) => why
+        ai.Unavailable(why) => why
+    end
+end
+
+rule _reply(txt Text) Text
+    m = ai.fake([txt])
+    when m.ask<Row>("give me a row")
+        Pass(r) => f"read {r.id}"
+        Fail(e) => _bad(e)
+    end
+end
+
+rule _reply_int(txt Text) Text
+    m = ai.fake([txt])
+    when m.ask<Int>("how many")
+        Pass(n) => f"read {n}"
+        Fail(e) => _bad(e)
+    end
+end
+
+>> _reply("{\"id\": 99999999999999999999}") == BIG
+>> _reply_int("41") == "read 41"
+>> _reply_int("99999999999999999999") == BIG

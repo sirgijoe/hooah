@@ -50,6 +50,7 @@ BOOLEAN WINAPI SystemFunction036(PVOID RandomBuffer, ULONG RandomBufferLength);
 #include <pthread.h>
 #include <poll.h>
 #ifdef __linux__
+#include <sys/ioctl.h>     /* TIOCOUTQ */
 #include <sys/syscall.h>   /* renameat2 only; macOS (and the zig cc macOS headers) have no such use */
 #endif
 #endif
@@ -5988,6 +5989,9 @@ static HuaVal ai_bad_reply(const char* why, HuaVal raw) {
     return hua_fail(hua_data("ai.BadReply", 1, 2, fn, fv, why));
 }
 
+static HuaVal json_parse_big(HuaVal txt, bool* big);
+static const char* json_fail_text(HuaVal r);
+
 /* model.ask<T>(prompt). A fake model (ai.fake(replies)) answers with the next reply and treats it the way a real
    model's text would be read:
      Text      the reply as it is; a JSON string ("hi" with its quotes) is unquoted
@@ -6005,7 +6009,8 @@ HuaVal hua_ai_ask(HuaVal cap, HuaVal prompt, const char* expect_kind, int64_t nv
     HuaVal raw = hua_list_at(*cap.as.cap->fake_replies, cap.as.cap->reply_idx++);
     if (raw.tag != HUA_TEXT || !raw.as.t) raw = hua_to_text(raw);
     const char* tn = expect_kind ? expect_kind : "";
-    HuaVal parsed = hua_json_parse(raw);
+    bool big = false;
+    HuaVal parsed = json_parse_big(raw, &big);
     bool json_ok = !(parsed.tag == HUA_RES && !parsed.as.res.ok);
     HuaVal pv = json_ok ? *parsed.as.res.val : hua_nothing();
     if (nvariants > 0) {
@@ -6029,7 +6034,7 @@ HuaVal hua_ai_ask(HuaVal cap, HuaVal prompt, const char* expect_kind, int64_t nv
         if (json_ok && pv.tag == HUA_TEXT) return hua_pass(pv);
         return hua_pass(raw);
     }
-    if (!json_ok) return ai_bad_reply("invalid json reply", raw);
+    if (!json_ok) return ai_bad_reply(big ? json_fail_text(parsed) : "invalid json reply", raw);
     bool shape_ok = true;
     if (strcmp(tn, "Int") == 0) shape_ok = pv.tag == HUA_INT;
     else if (strcmp(tn, "Float") == 0) {
@@ -6145,6 +6150,7 @@ typedef struct {
     const char* p;
     const char* err;
     int depth;
+    char big[160];      /* the message about an integer that does not fit in 64 bits; err points at it */
 } JsonP;
 
 #define JSON_MAX_DEPTH 256
@@ -6311,11 +6317,17 @@ static HuaVal jp_val(JsonP* jp) {
         double dv = strtod(buf, NULL);
         errno = 0;
         long long iv = is_f ? 0 : strtoll(buf, NULL, 10);
-        /* an integer literal beyond Int range becomes a Float instead of silently saturating */
-        bool as_float = is_f || errno == ERANGE;
+        if (!is_f && errno == ERANGE) {   /* reading it as a Float would change its last digits without a word */
+            int sign = buf[0] == '-', digits = (int)(len - (size_t)sign);
+            if (digits <= 60) snprintf(jp->big, sizeof jp->big, "the integer %s does not fit in 64 bits", buf);
+            else snprintf(jp->big, sizeof jp->big, "the integer %.*s... (%d digits) does not fit in 64 bits", 60 + sign, buf, digits);
+            xfree(buf);
+            jp->err = jp->big;
+            return hua_nothing();
+        }
         xfree(buf);
-        if (as_float && !isfinite(dv)) { jp->err = "number out of range"; return hua_nothing(); }
-        out = as_float ? hua_float(dv) : hua_int((int64_t)iv);
+        if (is_f && !isfinite(dv)) { jp->err = "number out of range"; return hua_nothing(); }
+        out = is_f ? hua_float(dv) : hua_int((int64_t)iv);
         return out;
     }
     jp->err = "unexpected token";
@@ -6335,13 +6347,18 @@ HuaVal hua_json_get(HuaVal v, HuaVal key) {
     return hua_absent();
 }
 
-HuaVal hua_json_parse(HuaVal txt) {
-    JsonP jp = { (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "", NULL, 0 };
+/* *big (may be NULL): set when the text was refused for an integer that does not fit in 64 bits */
+static HuaVal json_parse_big(HuaVal txt, bool* big) {
+    JsonP jp;
+    jp.p = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
+    jp.err = NULL;
+    jp.depth = 0;
     HuaVal v = jp_val(&jp);
     if (!jp.err) {
         jp_ws(&jp);
         if (*jp.p) jp.err = "trailing characters";
     }
+    if (big) *big = jp.err == jp.big;
     if (jp.err) {
         HuaVal fv[2] = { hua_text(jp.err), hua_text(jp.err) };
         const char* fn[2] = { "message", "reason" };
@@ -6349,6 +6366,11 @@ HuaVal hua_json_parse(HuaVal txt) {
     }
     return hua_pass(v);
 }
+
+HuaVal hua_json_parse(HuaVal txt) { return json_parse_big(txt, NULL); }
+
+/* the message of a failed json.parse */
+static const char* json_fail_text(HuaVal r) { return r.as.res.val->as.d->fields[0].as.t; }
 
 /* ---------------------------------------------------------------- typed json.parse<T> and csv.recs<T>
    The compiler passes the type text of T, the module it was written in, and a descriptor of every data type and choice
@@ -6892,9 +6914,11 @@ HuaVal hua_csv_recs(HuaVal txt, const char* type_text, const char* scope, const 
                 if (!bad_cell && opt) v = hua_hold(v);
             } else {
                 /* lists, maps, nested data, choices: the cell holds JSON (or, for a choice, a variant name) */
-                HuaVal pj = hua_json_parse(hua_text(cs));
+                bool big = false;
+                HuaVal pj = json_parse_big(hua_text(cs), &big);
                 HuaVal jv = (pj.tag == HUA_RES && pj.as.res.ok) ? *pj.as.res.val : hua_text(cs);
-                v = shape_val(&sh, jv, base, newscope);
+                if (big) shape_fail(&sh, "%s", json_fail_text(pj));
+                else v = shape_val(&sh, jv, base, newscope);
                 if (sh.err) {
                     char m[900];
                     snprintf(m, sizeof m, "row %lld, column `%.*s`: %.700s", (long long)r + 1, (int)fname.n, fname.p, sh.err);
@@ -12231,6 +12255,54 @@ HuaVal hua_net_read(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout) {
     }
 }
 
+/* A write gives up when the peer has taken nothing for this long (as runner.write does). */
+#define NS_WRITE_IDLE_MS 30000
+
+#ifdef _WIN32
+typedef struct {   /* TCP_INFO_v0 of mstcpip.h (Windows 10 1703), which not every compiler's headers have */
+    int State; ULONG Mss; ULONG64 ConnectionTimeMs; BOOLEAN TimestampsEnabled;
+    ULONG RttUs, MinRttUs, BytesInFlight, Cwnd, SndWnd, RcvWnd, RcvBuf;
+    ULONG64 BytesOut, BytesIn;
+    ULONG BytesReordered, BytesRetrans, FastRetrans, DupAcksIn, TimeoutEpisodes;
+    UCHAR SynRetrans;
+} NsTcpInfo;
+#endif
+
+/* A number that grows as the peer's system takes more of what was already sent; always 0 where the system does not say. A socket is
+   reported writable only when a good part of its buffer is free (over 1 MB of it on a fast link), so a slow reader needs this. */
+static int64_t ns_taken(ns_sock sock) {
+#if defined(_WIN32)
+    NsTcpInfo ti;
+    DWORD ver = 0, got = 0;
+    memset(&ti, 0, sizeof ti);
+    if (WSAIoctl(sock, 0xD8000027u /* SIO_TCP_INFO */, &ver, sizeof ver, &ti, sizeof ti, &got, NULL, NULL) != 0) return 0;
+    return (int64_t)ti.BytesOut - (int64_t)ti.BytesRetrans - (int64_t)ti.BytesInFlight;
+#elif defined(__APPLE__) && defined(SO_NWRITE)
+    int left = 0;
+    socklen_t sl = (socklen_t)sizeof left;
+    return getsockopt(sock, SOL_SOCKET, SO_NWRITE, &left, &sl) == 0 ? -(int64_t)left : 0;
+#elif defined(__linux__) && defined(TIOCOUTQ)
+    int left = 0;
+    return ioctl(sock, TIOCOUTQ, &left) == 0 ? -(int64_t)left : 0;
+#else
+    (void)sock;
+    return 0;
+#endif
+}
+
+/* Wait until a write can go on. `idle` is when the last bytes went; the peer taking some moves it. 1 go on, 0 waited too long, -1 error */
+static int ns_wait_write(ns_sock sock, int64_t* idle) {
+    int64_t taken = ns_taken(sock);
+    for (;;) {
+        int64_t end = *idle + NS_WRITE_IDLE_MS, step = rt_mono_ms() + 500;
+        int w = ns_wait_one(sock, POLLOUT, step < end ? step : end);
+        if (w != 0) return w;
+        int64_t t = ns_taken(sock);
+        if (t > taken + 64) { taken = t; *idle = rt_mono_ms(); }   /* Windows counts the single bytes it sends to ask a peer that takes nothing (8 or so in 30 s) */
+        else if (rt_mono_ms() >= end) return 0;
+    }
+}
+
 HuaVal hua_net_write(HuaVal cap, HuaVal id, HuaVal data) {
     int sl = -1;
     NsSlot* s = ns_get(cap, id, &sl);
@@ -12244,13 +12316,14 @@ HuaVal hua_net_write(HuaVal cap, HuaVal id, HuaVal data) {
         return hua_pass(hua_nothing());
     }
     size_t off = 0;
+    int64_t idle = rt_mono_ms();
     while (off < n) {
         int flags = 0;
 #ifdef MSG_NOSIGNAL
         flags = MSG_NOSIGNAL;
 #endif
         int w = (int)send(s->sock, p + off, (int)(n - off > 1048576 ? 1048576 : n - off), flags);
-        if (w >= 0) { off += (size_t)w; continue; }
+        if (w >= 0) { off += (size_t)w; idle = rt_mono_ms(); continue; }
         int e = ns_err();
         if (e == NS_E_INTR) continue;
         if (e == NS_E_AGAIN
@@ -12258,8 +12331,9 @@ HuaVal hua_net_write(HuaVal cap, HuaVal id, HuaVal data) {
             || e == EWOULDBLOCK
 #endif
             ) {
-            int wr = ns_wait_one(s->sock, POLLOUT, -1);
+            int wr = ns_wait_write(s->sock, &idle);
             if (wr < 0) return ns_fail_errno(s->peer, ns_err());
+            if (wr == 0) return NS_TIMED_OUT(s->peer);
             continue;
         }
         return ns_fail_errno(s->peer, e);
@@ -12340,6 +12414,7 @@ HuaVal hua_net_udp_send(HuaVal cap, HuaVal id, HuaVal addr, HuaVal data) {
     for (struct addrinfo* ai = res; ai; ai = ai->ai_next) if (ai->ai_family == s->family) { pick = ai; break; }
     if (!pick) { freeaddrinfo(res); return NS_FAILED(a, "the address is of another family than the socket"); }
     HuaVal out = hua_pass(hua_nothing());
+    int64_t end = rt_mono_ms() + NS_WRITE_IDLE_MS;
     for (;;) {
         int w = (int)sendto(s->sock, p, (int)n, 0, pick->ai_addr, (int)pick->ai_addrlen);
         if (w >= 0) break;
@@ -12349,7 +12424,12 @@ HuaVal hua_net_udp_send(HuaVal cap, HuaVal id, HuaVal addr, HuaVal data) {
 #ifndef _WIN32
             || e == EWOULDBLOCK
 #endif
-            ) { if (ns_wait_one(s->sock, POLLOUT, -1) < 0) { out = ns_fail_errno(a, ns_err()); break; } continue; }
+            ) {
+            int wr = ns_wait_one(s->sock, POLLOUT, end);
+            if (wr > 0) continue;
+            out = wr < 0 ? ns_fail_errno(a, ns_err()) : NS_TIMED_OUT(a);
+            break;
+        }
         out = (e == NS_E_MSGSIZE) ? NS_FAILED(a, "the datagram is too large") : ns_fail_errno(a, e);
         break;
     }
@@ -14300,6 +14380,95 @@ HuaVal hua_cap_copy(HuaVal cap, HuaVal src, HuaVal dst) {
     if (cap.tag == HUA_CAP && cap.as.cap->fake_files)
         return ffs_copy(cap.as.cap->fake_files, rs.as.t ? rs.as.t : "", rd.as.t ? rd.as.t : "", src);
     return real_copy(rs.as.t ? rs.as.t : "", rd.as.t ? rd.as.t : "", src);
+}
+
+/* ---- files.sync(p): what the file holds, and its name, survive a power cut once this returned. Windows: FlushFileBuffers writes the file
+   and, on NTFS, the log that holds its name (and an earlier rename). Linux and macOS: fsync the file and then the folder its name is in;
+   on macOS only F_FULLFSYNC makes the drive empty its own cache. */
+#define SYNC_FOLDER_WHY "sync takes a file, not a folder"
+
+#ifndef _WIN32
+/* 0, or -1 with errno */
+static int fs_flush_path(const char* p, bool dir) {
+    int flags = O_CLOEXEC | O_NONBLOCK;   /* O_NONBLOCK: a pipe put there after the check must not stop us */
+    int fd = open(p, flags | O_RDONLY);
+    if (fd < 0 && errno == EACCES && !dir) fd = open(p, flags | O_WRONLY);
+    if (fd < 0) return -1;
+    int r = -1;
+#ifdef F_FULLFSYNC
+    r = fcntl(fd, F_FULLFSYNC);   /* a file system without it (a network one) gets the fsync below */
+#endif
+    if (r != 0) do r = fsync(fd); while (r != 0 && errno == EINTR);
+    int e = errno;
+    close(fd);
+    errno = e;
+    return r;
+}
+
+/* the folder that holds the name p; a file system where a folder cannot be flushed (EINVAL) keeps names by itself */
+static bool fs_flush_parent(const char* p) {
+    char* d = xstrdup(p);
+    char* slash = strrchr(d, '/');
+    if (slash) slash[slash == d ? 1 : 0] = '\0';
+    int r = fs_flush_path(slash ? d : ".", true);
+    if (r != 0 && (errno == EINVAL || errno == ENOTSUP)) r = 0;
+    xfree(d);
+    return r == 0;
+}
+#endif
+
+static HuaVal real_sync(const char* p, HuaVal orig) {
+    const char* why = "cannot flush the file to the disk";
+#ifdef _WIN32
+    if (!fs_path_exists(p) || !fs_win_path_strict(p, false)) return fs_notfound(orig);
+    if (fs_dir_exists(p)) return fs_failed(orig, SYNC_FOLDER_WHY);
+    wchar_t* w = path_wide(p);
+    HANDLE h = CreateFileW(w, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    DWORD e = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    xfree(w);
+    if (h == INVALID_HANDLE_VALUE) return fs_win_error(orig, e, "cannot open the file to flush it (in use or read-only?)");
+    BOOL ok = FlushFileBuffers(h);
+    CloseHandle(h);
+    if (!ok) return fs_failed(orig, why);
+#else
+    struct stat st, ln;
+    if (stat(p, &st) != 0) {
+        if (errno == ENOENT || errno == ENOTDIR || errno == ENAMETOOLONG) return fs_notfound(orig);
+        return fs_failed(orig, why);
+    }
+    if (S_ISDIR(st.st_mode)) return fs_failed(orig, SYNC_FOLDER_WHY);
+    if (!S_ISREG(st.st_mode)) return fs_failed(orig, "not a regular file");
+    if (fs_flush_path(p, false) != 0) return fs_failed(orig, why);
+    if (!fs_flush_parent(p)) return fs_failed(orig, "cannot flush the folder of the file to the disk");
+    if (lstat(p, &ln) == 0 && S_ISLNK(ln.st_mode)) {   /* through a link: also the folder the file itself is in */
+        char* rp = realpath(p, NULL);
+        bool ok = rp && fs_flush_parent(rp);
+        free(rp);
+        if (!ok) return fs_failed(orig, "cannot flush the folder of the file to the disk");
+    }
+#endif
+    return hua_pass(hua_nothing());
+}
+
+/* a fake disk loses nothing: only the answer is the same */
+static HuaVal ffs_sync(HuaVal* mpp, const char* full, HuaVal orig) {
+    FfsPath c = ffs_canon(*mpp, full, true);
+    HuaVal r;
+    if (c.bad) r = fs_notfound(orig);
+    else if (ffs_dir(*mpp, c.p)) r = fs_failed(orig, SYNC_FOLDER_WHY);
+    else if (c.slash || !ffs_file(*mpp, c.p)) r = fs_notfound(orig);
+    else r = hua_pass(hua_nothing());
+    xfree(c.p);
+    return r;
+}
+
+HuaVal hua_cap_sync(HuaVal cap, HuaVal path) {
+    if (cap.tag == HUA_CAP && cap.as.cap->read_only) return fs_denied(path);
+    bool den = false;
+    HuaVal full = (cap.tag == HUA_CAP) ? cap_join(cap, path.as.t, &den) : path;
+    if (den) return fs_denied(path);
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return ffs_sync(cap.as.cap->fake_files, full.as.t ? full.as.t : "", path);
+    return real_sync(full.as.t ? full.as.t : "", path);
 }
 
 /* ---------------------------------------------------------------- http */

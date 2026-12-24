@@ -3923,6 +3923,9 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     if mname == "copy" and args.len == 2 and ctx.prog.exprs[base_id].ty in ["System", "fs.Files"]
                         return f"hua_cap_copy({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                     end
+                    if mname == "sync" and args.len == 1 and ctx.prog.exprs[base_id].ty in ["System", "fs.Files"]
+                        return f"hua_cap_sync({be}, {_emit_expr(ctx, args[0])})"
+                    end
                     if mname == "info" and args.len == 1 and ctx.prog.exprs[base_id].ty in ["System", "fs.Files", "fs.Read"]
                         return f"hua_cap_info({be}, {_emit_expr(ctx, args[0])})"
                     end

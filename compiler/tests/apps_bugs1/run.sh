@@ -1,12 +1,20 @@
 #!/bin/sh
 # Fixes for bugs the app builders found (Dec 2026, second batch): one part per bug. Run alone: sh compiler/tests/apps_bugs1/run.sh. Windows twin: run.ps1.
-# http_error_text.hua and tail_boxed.hua are run by the manifest. Prints FAIL lines and a summary.
+# http_error_text.hua, json_big_int.hua, sync_fake.hua and tail_boxed.hua are run by the manifest. Prints FAIL lines and a summary.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT" || exit 1
 command -v timeout >/dev/null 2>&1 || timeout() { _s=$1; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$_s" "$@"; }   # macOS has no timeout
 HS="$ROOT/hua.sh"; D="$ROOT/compiler/tests/apps_bugs1"; T=$(mktemp -d "${TMPDIR:-/tmp}/apps_bugs1.XXXXXX"); trap 'rm -rf "$T"' EXIT; fail=0; n=0
 bad() { echo "FAIL apps_bugs1: $1"; fail=1; }
 has() { n=$((n+1)); grep -Fxq -- "$2" "$1" || bad "$3: lacks [$2]: $(tr '\n' '|' <"$1" | head -c 700)"; }
 build() { sh "$HS" build "$D/$1.hua" -o "$T/$1" >"$T/build.out" 2>&1 || { bad "$1.hua does not build: $(head -c 500 "$T/build.out")"; return 1; }; }
+
+# ---- a peer that reads nothing ends n.write after 30 s, one that reads slowly does not (both run beside the rest; looked at below)
+STALL=no
+if build net_stall; then
+  STALL=yes
+  timeout 100 "$T/net_stall" "$T/net_stall" stall >"$T/stall.out" 2>&1 & P1=$!
+  timeout 200 "$T/net_stall" "$T/net_stall" slow >"$T/slow.out" 2>&1 & P2=$!
+fi
 
 # ---- a write does not go through a link that leads nowhere (it made a file at the place the link names); info says it is a link
 if build link_write; then
@@ -63,6 +71,34 @@ if build stdin_line; then
   has "$T/o" "1: 3 true" "zero byte on standard input"
   has "$T/o" "2: 1 true" "zero byte on standard input"
   has "$T/o" "3: 1 true" "zero byte on standard input"
+fi
+
+# ---- files.sync: the file, then the folder of its name, and nothing else is ever flushed
+if build sync_real; then
+  mkdir "$T/sy"; cd "$T/sy" || exit 1
+  timeout 60 "$T/sync_real" check >"$T/o" 2>&1
+  has "$T/o" "file: Pass(Nothing) one" "files.sync"
+  has "$T/o" "replace: Pass(Nothing) Pass(Nothing)" "files.sync"
+  has "$T/o" "empty, not ASCII: Pass(Nothing)" "files.sync"
+  has "$T/o" 'missing: Fail(fs.NotFound(path: "none")) Fail(fs.NotFound(path: "none/a.txt"))' "files.sync"
+  has "$T/o" 'slash: Fail(fs.NotFound(path: "d/in/a.txt/"))' "files.sync"
+  has "$T/o" 'folder: Fail(fs.Failed(path: "d", reason: "sync takes a file, not a folder"))' "files.sync"
+  has "$T/o" "absolute: true" "files.sync"
+  if command -v strace >/dev/null 2>&1; then
+    rm -rf "$T/sy2"; mkdir "$T/sy2"; cd "$T/sy2" || exit 1
+    strace -f -y -e trace=fsync,fdatasync,sync,syncfs,sync_file_range -o "$T/tr" "$T/sync_real" check >/dev/null 2>&1
+    grep -o 'sync[a-z_]*([0-9]*<[^>]*>' "$T/tr" | sed "s|.*<$T/||; s|>||" | tr '\n' ' ' >"$T/o"; echo >>"$T/o"
+    has "$T/o" "sy2/d/in/a.txt sy2/d/in sy2/new sy2 sy2/d/in/a.txt sy2/d/in $(printf 'sy2/vid\\303\\251.txt') sy2 sy2/d/in/a.txt sy2/d/in " "what files.sync flushes"
+  fi
+  cd "$ROOT" || exit 1
+fi
+
+if [ $STALL = yes ]; then
+  wait $P1; wait $P2
+  has "$T/stall.out" "stall: TimedOut, after 30 s true" "n.write to a peer that reads nothing"
+  has "$T/stall.out" "still open: 100" "n.write to a peer that reads nothing"
+  grep -q '^slow: Pass 16,' "$T/slow.out" && echo "slow: Pass" >"$T/o" || cp "$T/slow.out" "$T/o"
+  has "$T/o" "slow: Pass" "n.write to a peer that reads slowly"
 fi
 
 [ $fail -eq 0 ] && echo "apps_bugs1: $n checks, 0 failed"
