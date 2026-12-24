@@ -2,6 +2,7 @@
 # A file with many examples compiles fast at every optimisation level. Each example has a setjmp; hundreds of them in one C function took Visual
 # Studio's /O2 many minutes (540 examples: 12). So no C function of a test program may hold more than one, and main holds none.
 # Run alone: sh compiler/tests/big_tests/run.sh. Windows twin: run.ps1 (it compiles with cl /O2).
+command -v timeout >/dev/null 2>&1 || timeout() { _s=$1; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$_s" "$@"; }   # macOS has no timeout
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT" || exit 1
 HS="$ROOT/hua.sh"; D=compiler/tests/big_tests; T=$(mktemp -d "${TMPDIR:-/tmp}/big_tests.XXXXXX"); trap 'rm -rf "$T"' EXIT; fail=0; n=0
 unset HUA_VERIFY HUA_TYPED HUA_SPLIT

@@ -77,7 +77,7 @@ if [ -n "$CCB" ] && printf 'int main(void){return 0;}' > "$T/s.c" && "$CCB" -fsa
   RT="$ROOT/compiler/runtime"; PL="$ROOT/plugins/audio"
   DEFS=$(sed -n 's/.*"defines":\[\([^]]*\)\].*/\1/p' "$PL/plugin.json" | tr -d '"' | tr ',' ' ')
   dargs=""; for d in $DEFS; do dargs="$dargs -D$d"; done
-  SAN="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+  SAN="-fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=undefined,float-cast-overflow -fno-omit-frame-pointer"
   san() {   # san <mode: build|test> <hua file> <name> <args...>
     mode=$1; file=$2; name=$3; shift 3
     "$ROOT/bin/hua" "$mode" "$file" "$T/$name.c" >/dev/null 2>&1 || { bad "the compiler rejected $file"; return; }

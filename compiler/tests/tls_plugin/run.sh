@@ -64,7 +64,9 @@ ref() { printf 'GET %s HTTP/1.0\r\n\r\n' "$2" | openssl s_client -quiet -ign_eof
 o=$(run get localhost "$PORT_ec" "$FX/ca.pem" /big.bin); expect "ec server, host localhost" "get ok" "$o"
 want=$(ref "$PORT_ec" /big.bin); case "$o" in *"sha256 $want"*) ;; *) bad "the 3 MB transfer differs from openssl s_client's copy";; esac
 case "$o" in *"read 30000"*) ;; *) bad "the 3 MB transfer read the wrong number of bytes: $(echo "$o" | head -1)";; esac
-expect "clean end" "end clean" "$o"
+# LibreSSL's s_server -WWW (macOS /usr/bin/openssl) closes without sending close_notify, and the program must say so
+if openssl version | grep -q LibreSSL; then expect "the server's close without close_notify is reported" "without close_notify" "$o"
+else expect "clean end" "end clean" "$o"; fi
 o=$(run get 127.0.0.1 "$PORT_ec" "$FX/ca.pem" /small.bin); expect "ec server by IP address" "get ok" "$o"
 o=$(run get localhost "$PORT_rsa" "$FX/ca.pem" /big.bin); expect "rsa server" "get ok" "$o"
 want=$(ref "$PORT_rsa" /big.bin); case "$o" in *"sha256 $want"*) ;; *) bad "the rsa 3 MB transfer differs";; esac

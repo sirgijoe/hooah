@@ -1,6 +1,22 @@
 --- a/stb_vorbis.c
 +++ b/stb_vorbis.c
-@@ -1583,8 +1583,9 @@
+@@ -1241,11 +1241,12 @@
+ static int lookup1_values(int entries, int dim)
+ {
+    int r = (int) floor(exp((float) log((float) entries) / dim));
+-   if ((int) floor(pow((float) r+1, dim)) <= entries)   // (int) cast for MinGW warning;
+-      ++r;                                              // floor() to avoid _ftol() when non-CRT
++   /* hp-audio patch 6: a damaged file gives a huge dim, pow() is then infinite and casting that to int is undefined; compare as doubles */
++   if (floor(pow((float) r+1, dim)) <= entries)
++      ++r;
+    if (pow((float) r+1, dim) <= entries)
+       return -1;
+-   if ((int) floor(pow((float) r, dim)) > entries)
++   if (floor(pow((float) r, dim)) > entries)
+       return -1;
+    return r;
+ }
+@@ -1583,8 +1584,9 @@
  {
     uint32 x;
     x = get8_packet(f);
@@ -12,7 +28,7 @@
     x += (uint32) get8_packet(f) << 24;
     return x;
  }
-@@ -3650,6 +3651,8 @@
+@@ -3650,6 +3652,8 @@
     if (!vorbis_validate(header))                    return error(f, VORBIS_invalid_setup);
     //file vendor
     len = get32_packet(f);
@@ -21,7 +37,7 @@
     f->vendor = (char*)setup_malloc(f, sizeof(char) * (len+1));
     if (f->vendor == NULL)                           return error(f, VORBIS_outofmem);
     for(i=0; i < len; ++i) {
-@@ -3659,14 +3662,18 @@
+@@ -3659,14 +3663,18 @@
     //user comments
     f->comment_list_length = get32_packet(f);
     f->comment_list = NULL;
@@ -41,7 +57,7 @@
        f->comment_list[i] = (char*)setup_malloc(f, sizeof(char) * (len+1));
        if (f->comment_list[i] == NULL)               return error(f, VORBIS_outofmem);
  
-@@ -5154,7 +5161,8 @@
+@@ -5154,7 +5162,8 @@
     // add (1<<23) to convert to int, then divide by 2^SHIFT, then add 0.5/2^SHIFT to round
     #define MAGIC(SHIFT) (1.5f * (1 << (23-SHIFT)) + 0.5f/(1 << SHIFT))
     #define ADDEND(SHIFT) (((150-SHIFT) << 23) + (1 << 22))
@@ -51,7 +67,7 @@
     #define check_endianness()
  #else
     #define FAST_SCALED_FLOAT_TO_INT(temp,x,s) ((int) ((x) * (1 << (s))))
-@@ -5169,7 +5177,7 @@
+@@ -5169,7 +5178,7 @@
     for (i=0; i < len; ++i) {
        FASTDEF(temp);
        int v = FAST_SCALED_FLOAT_TO_INT(temp, src[i],15);
@@ -60,7 +76,7 @@
           v = v < 0 ? -32768 : 32767;
        dest[i] = v;
     }
-@@ -5193,7 +5201,7 @@
+@@ -5193,7 +5202,7 @@
        for (i=0; i < n; ++i) {
           FASTDEF(temp);
           int v = FAST_SCALED_FLOAT_TO_INT(temp,buffer[i],15);
@@ -69,7 +85,7 @@
              v = v < 0 ? -32768 : 32767;
           output[o+i] = v;
        }
-@@ -5233,7 +5241,7 @@
+@@ -5233,7 +5242,7 @@
        for (i=0; i < (n<<1); ++i) {
           FASTDEF(temp);
           int v = FAST_SCALED_FLOAT_TO_INT(temp,buffer[i],15);
@@ -78,7 +94,7 @@
              v = v < 0 ? -32768 : 32767;
           output[o2+i] = v;
        }
-@@ -5283,7 +5291,7 @@
+@@ -5283,7 +5292,7 @@
              FASTDEF(temp);
              float f = data[i][d_offset+j];
              int v = FAST_SCALED_FLOAT_TO_INT(temp, f,15);//data[i][d_offset+j],15);

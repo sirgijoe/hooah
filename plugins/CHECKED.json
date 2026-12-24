@@ -3,7 +3,7 @@
   "plugins": {
     "audio": {
       "version": "0.1.0",
-      "manifest": "sha256:ac32b7218da446d572463afef86227f3097aedebc45cad7ccd1b8a0abb80a48c"
+      "manifest": "sha256:f61c124b0d5bce6a0efe10a7edf731e15f30f8d2ef24035c7d0a86dd17d450fb"
     },
     "bignum": {
       "version": "0.1.0",
