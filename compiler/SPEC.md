@@ -64,6 +64,7 @@ Blocks do **not** rely on indentation to close; every compound header closes wit
 - **CLI:** `hua check <file>`, `hua test <file>`, `hua build <file> [-OutExe out.exe]`, `hua run <file>` (`-o out` and `-OutExe out` are the same on every launcher; an unknown flag or a second file is a usage error, exit 2; `hua run <file> [-v]` gives every later word to the program). The compiler binary itself is `hua <build|test> <in.hua> <out.c>`.
 
 - **Recursion:** every build path (`hua.ps1`, `hua.sh`, `bootstrap`, `rebuild`) gives the program a 256 MiB stack (on Linux the runtime raises its own soft limit; a lower hard limit gives less). Past 400,000 nested rule calls, or when the stack is full, it stops with fault R815.
+- **Checked run mode (a testing tool, off by default):** with `HUA_VERIFY=1` set, `build`, `run` and `test` write C that tests every value against its declared type (written or inferred) where it enters a parameter, field, list, map, set, variable or result; a wrong one stops with fault R816, which names the source line, the type expected and the value found. A value where the checker has no full type is listed as `unverified` on stderr. `HUA_VERIFY_REPORT=FILE` lists every site in FILE and does not stop. Details: `compiler/runtime/hua_verify.h`.
 
 ## 6. Modules and folders
 - **`use` line:** `use name`, `use folder.name` or `use folder.name as local`, at the top of the file, one module per line. Parts are identifiers joined by dots; no file paths, quotes, `..` or extension. Anything else on the line is an error (it used to be dropped silently).

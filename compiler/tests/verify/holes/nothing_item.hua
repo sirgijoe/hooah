@@ -1,0 +1,9 @@
+// The "value" of a rule that returns nothing, stored in an `[Int]`.
+rule quiet()
+    _ = 0
+end
+rule main(sys)
+    xs = [1]
+    xs.add(quiet())
+    sys.print(Text(xs[1] + 1))
+end

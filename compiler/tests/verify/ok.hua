@@ -1,0 +1,85 @@
+// Correct code of every kind the checked run mode looks at: it must report nothing here. See run.sh.
+data Pair
+    left Int
+    right Text?
+end
+
+data Tree
+    name Text
+    kids [Tree]
+    tags {Text: Float}
+end
+
+choice Shape
+    Dot
+    Box(w Int, h Int)
+    Named(t Tree, f rule(Int) Int)
+end
+
+rule area(s Shape) Int
+    when s
+        Dot => 0
+        Box(w, h) => w * h
+        Named(t, f) => f(t.kids.len)
+    end
+end
+
+rule grow(t Tree, n Int) Tree
+    each i from 0..n
+        t.kids.add(Tree(f"k{i}", [], {"x": 0.5}))
+        t.tags[f"t{i}"] = 1.5
+    end
+    t
+end
+
+rule half(n Int) Int fails Text
+    if n % 2 == 1
+        return Fail("odd")
+    end
+    Pass(n div 2)
+end
+
+rule quarter(n Int) Int fails Text
+    Pass(half(half(n)?)?)
+end
+
+rule scale(big Bool) Float
+    x = 1
+    if big
+        x = 2.5
+    end
+    x * 2.0
+end
+
+rule count(text Text) Int fails Text
+    v = json.parse(text).or_err("bad json")?
+    when v
+        json.List(items) => Pass(items.len)
+        _ => Fail("not a list")
+    end
+end
+
+rule holes(xs [Int?]) Int
+    n = 0
+    each x from xs
+        n += x.or(10)
+    end
+    n
+end
+
+>> area(Dot) == 0
+>> area(Box(2, 3)) == 6
+>> area(Named(grow(Tree("a", [], {}), 3), n => n + 1)) == 4
+>> grow(Tree("a", [], {}), 2).tags["t1"] == 1.5
+>> quarter(8) == Pass(2)
+>> quarter(6) == Fail("odd")
+>> scale(true) == 5.0
+>> scale(false) == 2.0
+>> count("[1, 2]") == Pass(2)
+>> count("{") == Fail("bad json")
+>> holes([Hold(1), Absent]) == 11
+>> Pair(1, Absent).right.or("none") == "none"
+>> {"a": Pair(1, Hold("x"))}["a"].right == Hold("x")
+rule main(sys)
+    sys.print(Text(area(Box(2, 3))))
+end

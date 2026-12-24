@@ -1,0 +1,6 @@
+// `Pass(2)` stored in an `[Int]`.
+rule main(sys)
+    xs = [1]
+    xs.add(Pass(2))
+    sys.print(Text(xs[1] + 1))
+end

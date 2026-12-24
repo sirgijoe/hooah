@@ -1,0 +1,7 @@
+// `Absent` as the failure value of a rule that fails with Text.
+rule f() Int fails Text
+    Fail(Absent)
+end
+rule main(sys)
+    sys.print(Text(f()))
+end

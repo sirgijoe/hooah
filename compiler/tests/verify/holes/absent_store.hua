@@ -1,0 +1,6 @@
+// `xs.add(Absent)` on an `[Int]`: the type of `Absent` is not known, so it fits every slot (here a list item).
+rule main(sys)
+    xs = [1]
+    xs.add(Absent)
+    sys.print(Text(xs[1] + 1))
+end

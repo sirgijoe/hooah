@@ -1,0 +1,8 @@
+data Bag
+    tags {Int: Int}
+end
+
+choice Ex
+    Area(n Int)
+    Other
+end

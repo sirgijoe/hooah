@@ -23,6 +23,10 @@ data EmitCtx
     oent Bool
     fuzz_guard Bool
     self_rule Text
+    verify Bool
+    vtypes {Text: Text}
+    vline Int
+    vrule Text
 end
 
 data HoistRes
@@ -475,7 +479,7 @@ rule _shape_call(ctx EmitCtx, cfunc Text, arg Text, tname Text) Text
     f"{cfunc}({arg}, \"{_esc_c(tname)}\", \"{_esc_c(ctx.mod_name)}\", \"{_esc_c(defs)}\")"
 end
 
-rule _emit_data_args(ctx EmitCtx, dname Text, dd ast.DataDecl, args [Int], arg_names [Text]) Text
+rule _emit_data_args(ctx EmitCtx, tmod Text, dname Text, dd ast.DataDecl, args [Int], arg_names [Text]) Text
     if args.len == 0
         return f"hua_data_of(\"{dname}\", 0LL, 0LL)"
     end
@@ -493,7 +497,7 @@ rule _emit_data_args(ctx EmitCtx, dname Text, dd ast.DataDecl, args [Int], arg_n
         end
         dargs.add(f"\"{fnm}\"")
         if aidx >= 0
-            dargs.add(_checked(ctx, args[aidx], dd.fields[fi].ty, _emit_expr(ctx, args[aidx])))
+            dargs.add(_checked(ctx, args[aidx], dd.fields[fi].ty, _v_slot(ctx, tmod, dd.fields[fi].ty, args[aidx], f"field {dname}.{fnm}", _emit_expr(ctx, args[aidx]))))
         else
             dargs.add("hua_nothing()")
         end
@@ -502,7 +506,7 @@ rule _emit_data_args(ctx EmitCtx, dname Text, dd ast.DataDecl, args [Int], arg_n
     f"hua_data_of(\"{dname}\", 0LL, {dd.fields.len}LL, {djoined})"
 end
 
-rule _emit_variant_args(ctx EmitCtx, prog ast.ProgramAst, cname Text, tg Int, args [Int], arg_names [Text]) Text
+rule _emit_variant_args(ctx EmitCtx, tmod Text, prog ast.ProgramAst, cname Text, tg Int, args [Int], arg_names [Text]) Text
     if args.len == 0
         return f"hua_choice_of(\"{cname}\", {tg}LL, 0LL)"
     end
@@ -529,7 +533,7 @@ rule _emit_variant_args(ctx EmitCtx, prog ast.ProgramAst, cname Text, tg Int, ar
             end
         end
         if aidx >= 0
-            cargs.add(_emit_expr(ctx, args[aidx]))
+            cargs.add(_v_slot(ctx, tmod, fields[fi].ty, args[aidx], f"value {cname}.{fields[fi].name}", _emit_expr(ctx, args[aidx])))
         else
             cargs.add("hua_nothing()")
         end
@@ -1250,14 +1254,25 @@ end
 
 // The C text of each argument of a call to the rule `rname` in `prog`. An argument of unknown static type that goes into a
 // list or map parameter is shape-checked element by element at run time (the callee only checks the outer kind).
-rule _call_arg(ctx EmitCtx, pdecl ast.RuleDecl?, ai Int, aid Int) Text
+rule _call_arg(ctx EmitCtx, tmod Text, pdecl ast.RuleDecl?, ai Int, aid Int) Text
     ae = _emit_expr(ctx, aid)
+    moved = ae.starts_with("hua_move(")
+    if ctx.verify
+        moved = ctx.hoisted.get(aid).or("").starts_with("hua_move(")
+        when pdecl
+            Hold(vrd) =>
+                if ai < vrd.params.len
+                    ae = _v_slot(ctx, tmod, vrd.params[ai].ty, aid, f"argument {vrd.params[ai].name} of {vrd.name}", ae)
+                end
+            Absent => _ = 0
+        end
+    end
     when pdecl
         Hold(rd) =>
             if ai < rd.params.len and _unknown_ty(ctx.prog.exprs[aid].ty)
                 pty = rd.params[ai].ty
                 if _want_macro(pty) in ["HUA_WANT_LIST", "HUA_WANT_MAP"] and not ast.has_rule_ty(pty)
-                    if ae.starts_with("hua_move(")
+                    if moved
                         ae = f"hua_check_shape_own({ae}, \"{_esc_c(pty)}\")"
                     else
                         ae = f"hua_check_shape({ae}, \"{_esc_c(pty)}\")"
@@ -1269,11 +1284,11 @@ rule _call_arg(ctx EmitCtx, pdecl ast.RuleDecl?, ai Int, aid Int) Text
     ae
 end
 
-rule _call_args(ctx EmitCtx, prog ast.ProgramAst, rname Text, args [Int]) [Text]
+rule _call_args(ctx EmitCtx, tmod Text, prog ast.ProgramAst, rname Text, args [Int]) [Text]
     alist = [Text]()
     pdecl = _find_rule(prog, rname)
     each ai from 0..args.len
-        alist.add(_call_arg(ctx, pdecl, ai, args[ai]))
+        alist.add(_call_arg(ctx, tmod, pdecl, ai, args[ai]))
     end
     alist
 end
@@ -1281,6 +1296,9 @@ end
 rule _emit_ret(ctx EmitCtx, expr_c Text, indent Text, wrap_pass Bool) Text
     if ctx.oent
         return _emit_ret_split(ctx, expr_c, indent)
+    end
+    if ctx.verify
+        expr_c = _v_ret(ctx, expr_c)
     end
     out = f"{indent}{{\n"
     if wrap_pass
@@ -1460,7 +1478,8 @@ rule _emit_tail_self(ctx EmitCtx, ex Int, indent Text) Text
                         if raw_tco
                             out += f"{indent}    {_c_scalar(pt)} _tca_{ai} = {_raw_for(ctx, args[ai], pt)};\n"
                         else
-                            out += f"{indent}    HuaVal _tca_{ai} = hua_own({_emit_expr(ctx, args[ai])});\n"
+                            tce = _v_slot(ctx, ctx.mod_name, rd.params[ai].ty, args[ai], f"argument {rd.params[ai].name} of {rd.name}", _emit_expr(ctx, args[ai]))
+                            out += f"{indent}    HuaVal _tca_{ai} = hua_own({tce});\n"
                         end
                     end
                     out += _emit_drop_scopes(ctx.scopes, 0, indent + "    ")
@@ -1520,7 +1539,7 @@ rule _bind_init(ctx EmitCtx, bn Text, src Text) Text
         bty = ctx.raw[bn]
         return f"{_c_scalar(bty)} r_{bn} = {_unbox_raw(bty, src)};"
     end
-    f"HuaVal v_{bn} = hua_own({src});"
+    f"HuaVal v_{bn} = hua_own({_v_var(ctx, bn, src)});"
 end
 
 rule _block_ends_with_jump(prog ast.ProgramAst, body [Int], is_tail Bool) Bool
@@ -2409,7 +2428,7 @@ rule _emit_direct_args(ctx EmitCtx, id Int, tg DTarget) Text
         else if pt != ""
             parts.add(_emit_raw(ctx, args[ai]))
         else
-            parts.add(_call_arg(ctx, pd, ai, args[ai]))
+            parts.add(_call_arg(ctx, tg.cm, pd, ai, args[ai]))
         end
     end
     parts.join(", ")
@@ -2888,8 +2907,16 @@ end
 // L2: the call of a rule value: `hua_rv<n>` calls the C function in it, and hands an inline rule the values it captured (L3).
 rule _emit_value_call(ctx EmitCtx, callee Int, args [Int]) Text
     as_c = [_emit_expr(ctx, callee)]
-    each a from args
-        as_c.add(_emit_expr(ctx, a))
+    want = [Text]()
+    if ctx.verify and ast.is_rule_ty(ctx.prog.exprs[callee].ty)
+        want = ast.rule_ty_parts(ctx.prog.exprs[callee].ty).params
+    end
+    each i from 0..args.len
+        ae = _emit_expr(ctx, args[i])
+        if i < want.len
+            ae = _v_slot(ctx, ctx.mod_name, want[i], args[i], f"argument {i + 1} of a rule value", ae)
+        end
+        as_c.add(ae)
     end
     f"hua_rv{args.len}({as_c.join(", ")})"
 end
@@ -3031,6 +3058,13 @@ rule _named_fn(ctx EmitCtx, aid Int) Text
 end
 
 rule _emit_expr(ctx EmitCtx, id Int) Text
+    if ctx.verify
+        return _v_expr(ctx, id, _emit_plain(ctx, id))
+    end
+    _emit_plain(ctx, id)
+end
+
+rule _emit_plain(ctx EmitCtx, id Int) Text
     if id < 0 or id >= ctx.prog.exprs.len
         return "hua_nothing()"
     end
@@ -3081,6 +3115,9 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                 if nm in ctx.wide
                     if node.ty == "Float"
                         return f"hua_float(hua_as_float(v_{nm}))"
+                    end
+                    if node.ty == "Int" and ctx.verify
+                        return f"hua_v_whole(v_{nm})"   // a Float with a fraction stays one, so that the test sees it
                     end
                     if node.ty == "Int"
                         return f"(v_{nm}.tag == HUA_FLOAT ? hua_int((int64_t)v_{nm}.as.f) : v_{nm})"
@@ -3476,7 +3513,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     end
                     if _is_choice_variant(ctx.prog, cname)
                         tg = _variant_tag(ctx.prog, cname)
-                        return _emit_variant_args(ctx, ctx.prog, cname, tg, args, arg_names)
+                        return _emit_variant_args(ctx, ctx.mod_name, ctx.prog, cname, tg, args, arg_names)
                     end
                     is_data = false
                     each d from ctx.prog.datas
@@ -3487,7 +3524,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     if is_data
                         each d from ctx.prog.datas
                             if d.name == cname
-                                return _emit_data_args(ctx, cname, d, args, arg_names)
+                                return _emit_data_args(ctx, ctx.mod_name, cname, d, args, arg_names)
                             end
                         end
                     end
@@ -3498,7 +3535,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                             Absent => _ = 0
                         end
                     end
-                    alist = _call_args(ctx, ctx.prog, cname, args)
+                    alist = _call_args(ctx, ctx.mod_name, ctx.prog, cname, args)
                     joined = alist.join(", ")
                     return f"{_cm(ctx.mod_name)}_rule_{cname}({joined})"
                 ast.EField(base_id, mname) =>
@@ -3736,11 +3773,11 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                                 mp = ctx.mods[bname]
                                 if _is_choice_variant(mp, mname)
                                     tg = _variant_tag(mp, mname)
-                                    return _emit_variant_args(ctx, mp, mname, tg, args, arg_names)
+                                    return _emit_variant_args(ctx, bname, mp, mname, tg, args, arg_names)
                                 end
                                 each md from mp.datas
                                     if md.name == mname
-                                        return _emit_data_args(ctx, mname, md, args, arg_names)
+                                        return _emit_data_args(ctx, bname, mname, md, args, arg_names)
                                     end
                                 end
                                 if ctx.typed
@@ -3750,7 +3787,7 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                                         Absent => _ = 0
                                     end
                                 end
-                                alist = _call_args(ctx, mp, mname, args)
+                                alist = _call_args(ctx, bname, mp, mname, args)
                                 joined = alist.join(", ")
                                 return f"{_cm(bname)}_rule_{mname}({joined})"
                             end
@@ -3762,7 +3799,8 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                         if mname in ["add", "remove"] and args.len == 1
                             sbp = _emit_lval_ptr(ctx, base_id)
                             if sbp != ""
-                                return f"(hua_pend_push({_emit_expr(ctx, args[0])}), hua_set_{mname}_pend({sbp}))"
+                                sbv = _v_slot(ctx, ctx.mod_name, _v_elem(_v_ty(ctx, base_id)), args[0], f".{mname}(..)", _emit_expr(ctx, args[0]))
+                                return f"(hua_pend_push({sbv}), hua_set_{mname}_pend({sbp}))"
                             end
                         end
                         if mname in ["union", "intersect", "minus"] and args.len == 1
@@ -4082,7 +4120,8 @@ rule _emit_expr(ctx EmitCtx, id Int) Text
                     if mname == "add" and args.len == 1
                         bp = _emit_lval_ptr(ctx, base_id)
                         if bp != ""
-                            return f"(hua_pend_push({_emit_expr(ctx, args[0])}), hua_list_add_pend({bp}))"
+                            adv = _v_slot(ctx, ctx.mod_name, _v_elem(_v_ty(ctx, base_id)), args[0], ".add(..)", _emit_expr(ctx, args[0]))
+                            return f"(hua_pend_push({adv}), hua_list_add_pend({bp}))"
                         end
                     end
                     if mname == "pop" and args.len == 0
@@ -4457,7 +4496,7 @@ rule _plan_moves_in(ctx EmitCtx, id Int, roots [Int], target Text, indent Text) 
                             end
                         ast.EField(fb, ffn) =>
                             // `f(sp.p)`: the field moves out of `sp` when nothing else reads `sp` or that field afterwards
-                            if fb >= 0 and not ctx.hoisted.contains(a)
+                            if fb >= 0 and not ctx.hoisted.contains(a) and not ctx.verify
                                 when ctx.prog.exprs[fb].kind
                                     ast.EIdent(bn) =>
                                         if bn in ctx.locals and not _is_raw_local(ctx, bn) and bn != target and _has_data_field(ctx, ctx.prog.exprs[fb].ty, ffn) and not (bn in ctx.st_out) and not (f"{bn}.{ffn}" in ctx.st_out)
@@ -4568,7 +4607,7 @@ end
 // `xs[i] = f(xs[i], ..)` / `s.f = f(s.f, ..)`: the argument id that reads the very place being assigned, which then moves out of the
 // place into the call (the place holds Nothing meanwhile), so a callee that changes it works in place. -1 when the form does not fit.
 rule _take_slot_arg(ctx EmitCtx, target Int, op Text, val Int) Int
-    if op != "=" or val < 0 or target < 0
+    if op != "=" or val < 0 or target < 0 or ctx.verify
         return -1
     end
     root = _place_root(ctx.prog, target)
@@ -4636,7 +4675,8 @@ rule _plan_take_field(ctx EmitCtx, val Int, target Text) EmitCtx
                 ctx.hoisted[val] = f"hua_take_var(&v_{nm})"
             end
         ast.EField(vb, vf) =>
-            if vb < 0
+            // a checked run reads the whole record again, so no field is moved out of it
+            if vb < 0 or ctx.verify
                 return ctx
             end
             when ctx.prog.exprs[vb].kind
@@ -4669,6 +4709,9 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
         end
         st = ctx.prog.stmts[sid]
         ctx.st_out = outs_rev[body.len - 1 - idx]
+        if ctx.verify
+            ctx.vline = st.line
+        end
         last = is_tail and idx == body.len - 1
         // a statement that leaves the rule reads nothing afterwards
         when st.kind
@@ -4735,6 +4778,10 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                 if raw_tgt == ""
                     ve = _emit_expr(ctx, val)
                     if op == "="
+                        if ctx.verify
+                            ctx = _v_declare(ctx, target, body[idx..body.len])
+                            ve = _v_slot(ctx, ctx.mod_name, _v_place(ctx, target), val, _v_label(ctx.prog, target), ve)
+                        end
                         ve = _checked(ctx, val, tn.ty, ve)
                     end
                 end
@@ -4819,7 +4866,7 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                     ast.EIndex(base_id, idx_id) =>
                         bp = _emit_lval_ptr(ctx, base_id)
                         if bp != ""
-                            ie = _emit_expr(ctx, idx_id)
+                            ie = _v_slot(ctx, ctx.mod_name, _v_key(_v_ty(ctx, base_id)), idx_id, "a map key", _emit_expr(ctx, idx_id))
                             if op == "=" and tk >= 0
                                 out += f"{indent}{{ HuaVal* _tp = {_emit_lval_ptr(ctx, target)}; HuaVal _rv = hua_clone({ve}); hua_set(_tp, _rv); }}\n"
                             else if op == "="
@@ -4832,6 +4879,9 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                             end
                         end
                     _ => _ = 0
+                end
+                if ctx.verify and op != "="
+                    out += _v_after(ctx, target, indent)
                 end
                 if not pure_st
                     out += f"{indent}hua_temp_sweep(_tm_s_{sid});\n"
@@ -5095,7 +5145,11 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                         out += f"{indent}        {_c_scalar(rity)} r_{vname} = {ritem};\n"
                     else
                         out += f"{indent}        size_t _tm_i_{sid} = hua_temp_mark();\n"
-                        out += f"{indent}        HuaVal v_{vname} = hua_own(hua_list_at(it_{sid}, _idx_{sid}));\n"
+                        ival = f"hua_list_at(it_{sid}, _idx_{sid})"
+                        if ctx.verify
+                            ival = _v_wrap(ctx, ctx.mod_name, _v_var_ty(ctx.prog, b, vname), f"each {vname}", ival)
+                        end
+                        out += f"{indent}        HuaVal v_{vname} = hua_own({ival});\n"
                         out += f"{indent}        hua_temp_sweep(_tm_i_{sid});\n"
                     end
                 end
@@ -5111,6 +5165,9 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                     inner_ctx.scopes.add([vname])
                 end
                 inner_ctx.locals.add(vname)
+                if ctx.verify
+                    inner_ctx.vtypes[vname] = _v_var_ty(ctx.prog, b, vname)
+                end
                 inner_ctx.loop_depths.add(inner_ctx.scopes.len - 1)
                 sub = _emit_block(inner_ctx, b, indent + "        ", false)
                 out += sub.code
@@ -5142,6 +5199,13 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                 wh_ctx.scopes.add([f"@w_{sid}"])
                 each ai from 0..arms.len
                     arm = arms[ai]
+                    if ctx.verify
+                        each vb from arm.pat_binds
+                            ctx.vtypes[vb] = _v_var_ty(ctx.prog, arm.body, vb)
+                        end
+                        wh_ctx.vtypes = ctx.vtypes
+                        ctx.vline = arm.line
+                    end
                     kw = "if"
                     if ai > 0
                         kw = "else if"
@@ -5634,7 +5698,7 @@ rule _eb_bigs(m ast.LoadedModule) Text
     out
 end
 
-rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: Text}, mode Text, typed Bool, sc Text) Text
+rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: Text}, mode Text, typed Bool, sc Text, verify Bool) Text
     out = ""
     each r from m.prog.rules
         if f"rule {r.name}" in m.prog.natives
@@ -5656,7 +5720,7 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
         no_tm = false
         if tentry
             // a rule made only of scalar-pure statements needs no function-level temp mark
-            actx = EmitCtx(m.name, m.prog, mods, locals.concat(rraw.keys), r.err_ty != "", r.ret_ty, {Int: Text}(), [[Text]()], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), false, false, false, "")
+            actx = EmitCtx(m.name, m.prog, mods, locals.concat(rraw.keys), r.err_ty != "", r.ret_ty, {Int: Text}(), [[Text]()], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), false, false, false, "", verify, {Text: Text}(), 0, "")
             no_tm = _block_pure(actx, r.body, r.ret_ty != "Nothing" or r.err_ty != "")
         end
         ps = [Text]()
@@ -5692,6 +5756,14 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
             out += "    size_t _tm_fn = hua_temp_mark();\n"
         end
         pscope = [Text]()
+        if verify
+            each pm from r.params
+                if pm.name != "sys"
+                    vpar = _v_call(m.name, m.name, pm.ty, r.line, f"parameter {pm.name}", f"v_{pm.name}", 1)
+                    out += f"    v_{pm.name} = {vpar};\n"
+                end
+            end
+        end
         each pm from r.params
             if pm.name != "sys"
                 wm = _want_macro(pm.ty)
@@ -5715,9 +5787,18 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
                 out += f"    hua_adopt(&v_{ln});\n"
             end
         end
+        vtypes = {Text: Text}()
+        if verify
+            each pm from r.params
+                vtypes[pm.name] = pm.ty
+                if pm.ty == "Int" and pm.name in rwide
+                    vtypes[pm.name] = "~num"
+                end
+            end
+        end
         tail = r.ret_ty != "Nothing" or r.err_ty != ""
         fg = mode == "fuzz" or mode.starts_with("fuzz:") or mode.starts_with("fuzzdiff:")
-        ctx = EmitCtx(m.name, m.prog, mods, locals, r.err_ty != "", r.ret_ty, {Int: Text}(), [pscope], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), no_tm, tentry and _oparam_rule(r), fg, _tco_name(r, typed, tentry, rraw))
+        ctx = EmitCtx(m.name, m.prog, mods, locals, r.err_ty != "", r.ret_ty, {Int: Text}(), [pscope], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), no_tm, tentry and _oparam_rule(r), fg, _tco_name(r, typed, tentry, rraw), verify, vtypes, r.line, r.name)
         blk = _emit_block(ctx, r.body, "    ", tail)
         // a real jump ends its C line; the same words inside a string literal of the program do not
         if blk.code.contains("goto _tco_top;\n")
@@ -5811,9 +5892,9 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
 end
 
 // The statements that set the constants of module `m` (once, before any test or `main`).
-rule _eb_init(m ast.LoadedModule, mods {Text: ast.ProgramAst}, typed Bool) Text
+rule _eb_init(m ast.LoadedModule, mods {Text: ast.ProgramAst}, typed Bool, verify Bool) Text
     out = ""
-    ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false, false, "")
+    ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false, false, "", verify, {Text: Text}(), 0, "")
     each k from m.prog.consts
         out += "    {\n        size_t _tm_k = hua_temp_mark();\n"
         hrk = _hoist_expr_stmts(ctx, k.expr_id, "        ", false)
@@ -5846,9 +5927,9 @@ rule _eb_tls(bundle ast.ModuleBundle) Text
 end
 
 // The statements that run the >> examples of module `m`, in source order.
-rule _eb_tests(m ast.LoadedModule, mods {Text: ast.ProgramAst}, typed Bool) Text
+rule _eb_tests(m ast.LoadedModule, mods {Text: ast.ProgramAst}, typed Bool, verify Bool) Text
     out = ""
-    ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false, false, "")
+    ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false, false, "", verify, {Text: Text}(), 0, "")
     // a FAIL line names the file: the entry's name comes from HUA_ENTRY_NAME (main.hua defines it as the file given to `hua test`)
     lab = f"\"{m.name}: "
     wfile = f"\"{m.name}.hua\""
@@ -5924,6 +6005,16 @@ end
 
 >> emit_bundle_c(ast.ModuleBundle([ast.LoadedModule("main", ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text](), [Int](), [Text]()), "", "")], [Text]()), "build", false).contains("hua_rt.h")
 rule emit_bundle_c(bundle ast.ModuleBundle, mode Text, typed Bool) Text
+    _emit_bundle(bundle, mode, typed, false)
+end
+
+// The same program with every value tested against its type while it runs (HUA_VERIFY=1, see "checked run mode" below). Boxed code: the raw
+// scalars of typed code are taken out of their boxes on the word of the types that are under test.
+rule emit_bundle_checked(bundle ast.ModuleBundle, mode Text) Text
+    _emit_bundle(bundle, mode, false, true)
+end
+
+rule _emit_bundle(bundle ast.ModuleBundle, mode Text, typed Bool, verify Bool) Text
     out = "#include \"hua_rt.h\"\n#include <stdio.h>\n#include <string.h>\n\n"
     bundle = _lift(bundle)
     mods = {Text: ast.ProgramAst}()
@@ -5931,6 +6022,9 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text, typed Bool) Text
     each m from bundle.modules
         mods[m.name] = m.prog
         origins[m.name] = m.origin
+    end
+    if verify
+        out += _v_table(bundle)
     end
     out += _eb_natives(bundle, mods, origins)
 
@@ -5949,7 +6043,7 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text, typed Bool) Text
     end
 
     each m from bundle.modules
-        out += _eb_rules(m, mods, origins, mode, typed, "static ")
+        out += _eb_rules(m, mods, origins, mode, typed, "static ", verify)
     end
 
     fuzz_calls = ""
@@ -5982,14 +6076,14 @@ rule emit_bundle_c(bundle ast.ModuleBundle, mode Text, typed Bool) Text
     out += "int main(int argc, char** argv) {\n"
     out += "    hua_sys_init(argc, argv);\n"
     each m from bundle.modules
-        out += _eb_init(m, mods, typed)
+        out += _eb_init(m, mods, typed, verify)
     end
 
     out += _eb_tls(bundle)
 
     if mode == "test" or mode == "fuzz" or mode.starts_with("fuzz:") or mode.starts_with("fuzzdiff:")
         each m from bundle.modules
-            out += _eb_tests(m, mods, typed)
+            out += _eb_tests(m, mods, typed, verify)
         end
         if fuzz_calls != ""
             out += fuzz_calls
@@ -6042,14 +6136,14 @@ rule emit_bundle_units(bundle ast.ModuleBundle, mode Text, typed Bool) [Text]
     tests = [Text]()
     each m from bundle.modules
         cmn = _cm(m.name)
-        body = _eb_globals(m, "") + _eb_bigs(m) + _eb_rules(m, mods, origins, mode, typed, "")
-        ini = _eb_init(m, mods, typed)
+        body = _eb_globals(m, "") + _eb_bigs(m) + _eb_rules(m, mods, origins, mode, typed, "", false)
+        ini = _eb_init(m, mods, typed, false)
         if ini != ""
             body += f"void {cmn}_hua_init(void) {{\n{ini}}}\n\n"
             inits.add(cmn)
         end
         if mode == "test"
-            tst = _eb_tests(m, mods, typed)
+            tst = _eb_tests(m, mods, typed, false)
             if tst != ""
                 body += f"void {cmn}_hua_tests(void) {{\n{tst}}}\n\n"
                 tests.add(cmn)
@@ -6433,4 +6527,360 @@ end
 >> emit_c(ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text](), [Int](), [Text]()), "build").contains("#include \"hua_rt.h\"")
 rule emit_c(prog ast.ProgramAst, mode Text) Text
     emit_bundle_c(ast.ModuleBundle([ast.LoadedModule("main", prog, "", "")], [Text]()), mode, false)
+end
+
+// ---- checked run mode (HUA_VERIFY=1) --------------------------------------------------------------------------------------------------------
+// A testing tool for the checker: the C of a program tests every value against the type the checker gave it, or the type written in the source,
+// and stops with fault R816 at the first one that differs. The tests are in runtime/hua_verify.h. Two kinds of place are tested: a place a value
+// goes into (parameter, field, variant value, list item, map key and value, variable, result) and every expression that is read.
+// A type with an unknown part is tested as far as it is known, and the site is reported ("unverified").
+// Nothing here runs, and no C changes, when `ctx.verify` is false.
+
+// Has the type a part the checker does not know: `?`, `[?]`, `{?: ?}`, `Option?` (the type of `Absent`)? `[Text?]` has none.
+>> _v_open("[?]") and _v_open("Option?") and _v_open("[Option?]") and _v_open("{Text: ?}") and _v_open("")
+>> not _v_open("[Text?]") and not _v_open("{Text: [Int]?}") and not _v_open("m.MyOption?") and not _v_open("Int")
+rule _v_open(t Text) Bool
+    if t == ""
+        return true
+    end
+    word = ""
+    each c from t.chars
+        if c == "?"
+            if word == "" or word == "Option"
+                return true
+            end
+        else if c in ["[", "{", "(", " ", ":", ",", "!"]
+            word = ""
+        else
+            word += c
+        end
+    end
+    false
+end
+
+// The type of the items of a list or set type, or of the values of a map type; "" for any other type.
+>> _v_elem("[Int?]") == "Int?" and _v_elem("{Text}") == "Text" and _v_elem("{Text: [Int]}") == "[Int]" and _v_elem("Int") == ""
+rule _v_elem(t Text) Text
+    if t.starts_with("[") and t.ends_with("]")
+        return t[1..t.len - 1]
+    end
+    if t.starts_with("{") and t.ends_with("}")
+        when t.index_of(": ")
+            Hold(at) => return t[at + 2..t.len - 1]
+            Absent => return t[1..t.len - 1]
+        end
+    end
+    ""
+end
+
+// The key type of a map type; "" for any other type.
+>> _v_key("{Text: Int}") == "Text" and _v_key("[Int]") == ""
+rule _v_key(t Text) Text
+    if t.starts_with("{") and t.ends_with("}")
+        when t.index_of(": ")
+            Hold(at) => return t[1..at]
+            Absent => return ""
+        end
+    end
+    ""
+end
+
+// The C text that tests the C value `e` against the type `ty`, whose names are those of the module `tmod`. `place` is 0 for a value that is
+// read, 1 for a place it goes into, 2 for the result of a rule that returns nothing but can fail (only a Result is tested), 3 for the value of a
+// call: the checker gives some calls that can fail (`json.parse(s)`, `r.or_err(e)`) the type they have after `?`, so a Result is looked into.
+// A Result that then goes into a place as if it were the value is still found there.
+>> _v_call("util", "m", "Int", 7, "x", "v_x", 1) == "hua_v(v_x, \"Int\", \"m\", \"util.hua\", 7, \"x\", 1)"
+rule _v_call(mod_name Text, tmod Text, ty Text, line Int, what Text, e Text, place Int) Text
+    file = f"\"{_esc_c(mod_name)}.hua\""
+    if mod_name == "entry"
+        file = "HUA_ENTRY_NAME"
+    end
+    f"hua_v({e}, \"{_esc_c(ty)}\", \"{_esc_c(tmod)}\", {file}, {line}, \"{_esc_c(what)}\", {place})"
+end
+
+rule _v_wrap(ctx EmitCtx, tmod Text, ty Text, what Text, e Text) Text
+    if ty == ""
+        return e
+    end
+    _v_call(ctx.mod_name, tmod, ty, ctx.vline, what, e, 1)
+end
+
+// The value `e` of the expression `id` as it goes into a place of type `ty` ("" when nothing is known of the place).
+rule _v_slot(ctx EmitCtx, tmod Text, ty Text, id Int, what Text, e Text) Text
+    if not ctx.verify or ty == "" or id < 0
+        return e
+    end
+    _v_call(ctx.mod_name, tmod, ty, ctx.prog.exprs[id].line, what, e, 1)
+end
+
+// The value `e` of the expression `id`, tested against the type the checker gave the expression.
+rule _v_expr(ctx EmitCtx, id Int, e Text) Text
+    if id < 0 or id >= ctx.prog.exprs.len
+        return e
+    end
+    node = ctx.prog.exprs[id]
+    if node.ty in ["System", "Method", "FieldKey", "SortDesc"] or node.ty.starts_with("StdMod:") or node.ty.starts_with("UserMod:")
+        return e
+    end
+    when node.kind
+        ast.EInt(_) =>
+            if node.ty == "Int"
+                return e
+            end
+        ast.EFloat(_) =>
+            if node.ty == "Float"
+                return e
+            end
+        ast.EStr(_) =>
+            if node.ty == "Text"
+                return e
+            end
+        ast.EBool(_) =>
+            if node.ty == "Bool"
+                return e
+            end
+        _ => _ = 0
+    end
+    place = 0
+    when node.kind
+        ast.ECall(_, _, _) => place = 3
+        _ => _ = 0
+    end
+    t = _v_call(ctx.mod_name, ctx.mod_name, _v_ty(ctx, id), node.line, _v_label(ctx.prog, id), e, place)
+    if e.starts_with("hua_v_whole(")
+        return f"hua_v_int({t})"
+    end
+    t
+end
+
+// The type of an expression. A variable first set to `[]`, `{}` or `Absent` has an open type until something is stored in it; the type its later
+// reads have is used from the start.
+rule _v_ty(ctx EmitCtx, id Int) Text
+    node = ctx.prog.exprs[id]
+    when node.kind
+        ast.EIdent(nm) =>
+            if nm == "Absent" and _v_open(node.ty)
+                return "Option?"
+            end
+            if _v_open(node.ty) and nm in ctx.locals and ctx.vtypes.get(nm).or("") != ""
+                return ctx.vtypes[nm]
+            end
+        ast.EIndex(base, _) =>
+            if _v_open(node.ty)
+                et = _v_elem(_v_ty(ctx, base))
+                if et != ""
+                    return et
+                end
+            end
+        _ => _ = 0
+    end
+    node.ty
+end
+
+// A short name for an expression in a report: `xs`, `.name`, `xs[..]`, `load(..)`.
+rule _v_label(prog ast.ProgramAst, id Int) Text
+    if id < 0 or id >= prog.exprs.len
+        return "value"
+    end
+    when prog.exprs[id].kind
+        ast.EIdent(nm) => nm
+        ast.EField(_, nm) => f".{nm}"
+        ast.EIndex(base, _) => _v_label(prog, base) + "[..]"
+        ast.ESlice(base, _, _) => _v_label(prog, base) + "[a..b]"
+        ast.ECall(callee, _, _) => _v_label(prog, callee) + "(..)"
+        ast.ETry(inner) => _v_label(prog, inner) + "?"
+        ast.EBinary(op, _, _) => f"`{op}`"
+        ast.EUnary(op, _) => f"`{op}`"
+        ast.EList(_) => "list"
+        ast.EMap(_, _) => "map"
+        ast.ESet(_) => "set"
+        _ => "value"
+    end
+end
+
+// The types the reads of the variable `nm` have in `body`, its scope: the one known type; `~num` for Int and Float (a variable first set to an Int
+// and later to a Float holds either); "" when no read has a known type.
+rule _v_var_ty(prog ast.ProgramAst, body [Int], nm Text) Text
+    seen = [Text]()
+    each root from _v_roots(prog, body)
+        seen = _v_reads(prog, root, nm, seen)
+    end
+    if seen.len == 0
+        return ""
+    end
+    if seen.len == 2 and "Int" in seen and "Float" in seen
+        return "~num"
+    end
+    seen[0]
+end
+
+// The expressions of the statements of `body`, blocks inside it included.
+rule _v_roots(prog ast.ProgramAst, body [Int]) [Int]
+    ids = [Int]()
+    each sid from body
+        if sid < 0 or sid >= prog.stmts.len
+            continue
+        end
+        when prog.stmts[sid].kind
+            ast.SAssign(target, op, val) =>
+                ids.add(val)
+                when prog.exprs[target].kind
+                    ast.EIdent(_) =>
+                        if op != "="
+                            ids.add(target)
+                        end
+                    _ => ids.add(target)
+                end
+            ast.SExpr(ex) => ids.add(ex)
+            ast.SReturn(ex) => ids.add(ex)
+            ast.SDefer(ex, _) => ids.add(ex)
+            ast.SIf(conds, branches, else_body) =>
+                ids = ids.concat(conds)
+                each br from branches
+                    ids = ids.concat(_v_roots(prog, br))
+                end
+                ids = ids.concat(_v_roots(prog, else_body))
+            ast.SWhile(cond, b) =>
+                ids.add(cond)
+                ids = ids.concat(_v_roots(prog, b))
+            ast.SEach(_, iter, b) =>
+                ids.add(iter)
+                ids = ids.concat(_v_roots(prog, b))
+            ast.SWhen(head, arms) =>
+                ids.add(head)
+                each arm from arms
+                    ids = ids.concat(_v_roots(prog, arm.body))
+                end
+            _ => _ = 0
+        end
+    end
+    ids
+end
+
+rule _v_reads(prog ast.ProgramAst, id Int, nm Text, seen [Text]) [Text]
+    if id < 0 or id >= prog.exprs.len
+        return seen
+    end
+    when prog.exprs[id].kind
+        ast.EIdent(n) =>
+            t = prog.exprs[id].ty
+            if n == nm and not _v_open(t) and not t.starts_with("StdMod") and not t.starts_with("UserMod") and not (t in seen)
+                seen.add(t)
+            end
+            return seen
+        ast.ECall(callee, _, _) =>
+            // `_all_kids` leaves out the receiver of a method
+            when prog.exprs[callee].kind
+                ast.EField(base, _) => seen = _v_reads(prog, base, nm, seen)
+                _ => _ = 0
+            end
+        _ => _ = 0
+    end
+    each k from _all_kids(prog, id)
+        seen = _v_reads(prog, k, nm, seen)
+    end
+    seen
+end
+
+// The first assignment of a variable fixes the type its scope (`rest`, the statements from this one on) gives it.
+rule _v_declare(ctx EmitCtx, target Int, rest [Int]) EmitCtx
+    when ctx.prog.exprs[target].kind
+        ast.EIdent(nm) =>
+            if not (nm in ctx.locals)
+                t = _v_var_ty(ctx.prog, rest, nm)
+                if t in ["Int", "Float"] and nm in ctx.wide
+                    t = "~num"   // an Int that a branch may turn into a Float (`wide` goes by name, so another `nm` in the rule may be no number)
+                end
+                ctx.vtypes[nm] = t
+            end
+        _ => _ = 0
+    end
+    ctx
+end
+
+// The type of the place an assignment writes to. The checker types only the reads of a variable, not the name on the left side.
+rule _v_place(ctx EmitCtx, target Int) Text
+    when ctx.prog.exprs[target].kind
+        ast.EIdent(nm) => ctx.vtypes.get(nm).or("")
+        _ => _v_ty(ctx, target)
+    end
+end
+
+// The value `src` that a pattern name takes.
+rule _v_var(ctx EmitCtx, nm Text, src Text) Text
+    if not ctx.verify
+        return src
+    end
+    _v_wrap(ctx, ctx.mod_name, ctx.vtypes.get(nm).or(""), nm, src)
+end
+
+// After `x += v`, `x.f -= v`, `m[k] *= v`: the place itself is tested, since the runtime chose the kind of the result.
+rule _v_after(ctx EmitCtx, target Int, indent Text) Text
+    when ctx.prog.exprs[target].kind
+        ast.EIdent(nm) => return f"{indent}(void)({_v_wrap(ctx, ctx.mod_name, ctx.vtypes.get(nm).or(""), nm, f"v_{nm}")});\n"
+        _ =>
+            if _has_call(ctx.prog, target)
+                return ""
+            end
+            return f"{indent}(void)({_emit_expr(ctx, target)});\n"
+    end
+    ""
+end
+
+// The value `e` that leaves the rule.
+rule _v_ret(ctx EmitCtx, e Text) Text
+    if ctx.has_err
+        ety = "?"
+        each r from ctx.prog.rules
+            if r.name == ctx.vrule
+                ety = r.err_ty
+            end
+        end
+        place = 1
+        if ctx.ret_ty == "Nothing"
+            place = 2
+        end
+        return _v_call(ctx.mod_name, ctx.mod_name, ctx.ret_ty + "!" + ety, ctx.vline, f"result of {ctx.vrule}", e, place)
+    end
+    if ctx.ret_ty == "Nothing" or ctx.ret_ty == ""
+        return e
+    end
+    _v_call(ctx.mod_name, ctx.mod_name, ctx.ret_ty, ctx.vline, f"result of {ctx.vrule}", e, 1)
+end
+
+// The records, choices, native handles and `use`s of the program, for the names inside a type.
+rule _v_table(bundle ast.ModuleBundle) Text
+    fields = "static const HuaVField hua_v_fields[] = {\n"
+    decls = "static const HuaVDecl hua_v_decls[] = {\n"
+    at = 0
+    each m from bundle.modules
+        mn = _esc_c(m.name)
+        // a native handle is a record without fields too, so it comes first
+        each n from m.prog.natives
+            if n.starts_with("handle ")
+                decls += f"    {{'H', \"{mn}\", \"{n.after("handle ")}\", \"{m.origin}.{n.after("handle ")}\", 0, 0}},\n"
+            end
+        end
+        each d from m.prog.datas
+            decls += f"    {{'D', \"{mn}\", \"{d.name}\", \"{d.name}\", {at}, {d.fields.len}}},\n"
+            each f from d.fields
+                fields += f"    {{\"{f.name}\", \"{_esc_c(f.ty)}\"}},\n"
+            end
+            at += d.fields.len
+        end
+        each c from m.prog.choices
+            each v from c.variants
+                decls += f"    {{'C', \"{mn}\", \"{c.name}\", \"{v.name}\", {at}, {v.fields.len}}},\n"
+                each f from v.fields
+                    fields += f"    {{\"{f.name}\", \"{_esc_c(f.ty)}\"}},\n"
+                end
+                at += v.fields.len
+            end
+        end
+        each u from m.prog.uses
+            decls += f"    {{'U', \"{mn}\", \"{_esc_c(u)}\", \"\", 0, 0}},\n"
+        end
+    end
+    head = "#ifndef HUA_ENTRY_NAME\n#define HUA_ENTRY_NAME \"entry\"\n#endif\n"
+    head + "#include \"hua_verify.h\"\n" + fields + "    {0, 0}\n};\n" + decls + "    {0, 0, 0, 0, 0, 0}\n};\n#include \"hua_verify.h\"\n\n"
 end

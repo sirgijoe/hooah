@@ -2205,3 +2205,21 @@ reject	compiler/tests/opt_bare/opt_bytes.hua	argument `a` of `g` expects Bytes?,
 reject	compiler/tests/opt_bare/opt_set.hua	argument `a` of `g` expects {Text}?, found {Text}; write `Hold(value)` (or `Absent`)
 support	compiler/tests/opt_bare/opt_lib.hua
 pass	compiler/tests/opt_bare/good.hua	4 examples: 4 passed
+pass	compiler/tests/verify/ok.hua	13 examples: 13 passed
+support	compiler/tests/verify/holes/absent_field.hua
+support	compiler/tests/verify/holes/absent_first.hua
+support	compiler/tests/verify/holes/absent_result.hua
+support	compiler/tests/verify/holes/absent_store.hua
+support	compiler/tests/verify/holes/fail_retype.hua
+support	compiler/tests/verify/holes/jobs_fake.hua
+support	compiler/tests/verify/holes/nothing_item.hua
+support	compiler/tests/verify/holes/or_err_item.hua
+support	compiler/tests/verify/holes/parse_var.hua
+support	compiler/tests/verify/holes/pass_item.hua
+support	compiler/tests/verify/holes/pow.hua
+support	compiler/tests/verify/holes/binder_lib.hua
+support	compiler/tests/verify/holes/binder_module.hua
+support	compiler/tests/verify/holes/binder_record.hua
+support	compiler/tests/verify/holes/binder_same_name.hua
+support	compiler/tests/verify/holes/fail_first.hua
+support	compiler/tests/verify/holes/pass_var.hua

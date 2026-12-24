@@ -1,0 +1,16 @@
+// The names in a record pattern have no type.
+data Point
+    x Int
+end
+
+rule store(p Point) [Text]
+    out = [Text]()
+    when p
+        Point(a) => out.add(a)
+    end
+    out
+end
+
+rule main(sys)
+    sys.print(store(Point(1))[0])
+end

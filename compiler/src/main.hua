@@ -3739,7 +3739,9 @@ rule main(sys) fails Text
         bundle = _add_snippets(bundle, base_files, entry_name)
     end
     typed = sys.env("HUA_TYPED").or("") != "0"   // H3: typed code generation is the default; HUA_TYPED=0 turns it off (boxed code)
-    if sys.args.len >= 4 and sys.args[3] == "--split" and (mode == "test" or mode == "build")
+    // HUA_VERIFY=1: the checked run mode, a testing tool for the checker (see codegen.hua): one C file, boxed, every value tested against its type
+    verify = sys.env("HUA_VERIFY").or("") == "1"
+    if sys.args.len >= 4 and sys.args[3] == "--split" and not verify and (mode == "test" or mode == "build")
         // split C (hua.sh test/run): <out.c> is the main unit, <out.c>.u<N>.c one unit per module, <out.c>.units lists them
         units = codegen.emit_bundle_units(bundle, mode, typed)
         unames = [Text]()
@@ -3757,7 +3759,12 @@ rule main(sys) fails Text
         sys.print(f"compiled {in_path} ({bundle.modules.len} module(s), {units.len} C units) -> {out_path}")
         return Pass(Nothing)
     end
-    c_src = _entry_define(mode, entry_name) + codegen.emit_bundle_c(bundle, mode, typed)
+    c_src = ""
+    if verify
+        c_src = _entry_define("test", entry_name) + codegen.emit_bundle_checked(bundle, mode)
+    else
+        c_src = _entry_define(mode, entry_name) + codegen.emit_bundle_c(bundle, mode, typed)
+    end
     if typed and sys.env("HUA_TYPED_STATS").or("") == "1"
         sys.warn(_typed_stats(c_src))
     end

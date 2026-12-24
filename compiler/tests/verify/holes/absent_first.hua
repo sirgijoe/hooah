@@ -1,0 +1,9 @@
+// A list that starts with `Absent`: the first bare value stored in it makes the whole list `[Int]`.
+rule mk() [Int]
+    zs = [Absent]
+    zs.add(1)
+    zs
+end
+rule main(sys)
+    sys.print(Text(mk()[0] + 1))
+end

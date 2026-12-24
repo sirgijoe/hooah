@@ -1,0 +1,5 @@
+// `x.pow(n)` passes check as Float; no code is made for it, so it gives Nothing.
+rule main(sys)
+    x = 2.5
+    sys.print(Text(x.pow(2)))
+end
