@@ -1,0 +1,16 @@
+// Each `>>` example is its own C function; a fault or a failure in one leaves the others alone (run.sh, run.ps1).
+STEP = 3
+
+rule third(xs [Int]) Int
+    xs[2]
+end
+
+>> twice(2) == 4
+>> twice(2) == 5
+>> third([1, 2]) == 0
+>> twice(STEP) == 6
+>> [1, 2, 3].map(x => x * STEP) == [3, 6, 9]
+>> third([1, 2, 9]) > 8
+rule twice(n Int) Int
+    n * 2
+end

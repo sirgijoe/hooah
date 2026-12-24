@@ -2320,3 +2320,5 @@ reject	compiler/tests/slash_slash/call_after.hua	`//` starts a comment, so `xs.l
 reject	compiler/tests/slash_slash/fstring.hua	`//` starts a comment, so the rest of `n // k` in this f-string is dropped
 pass	compiler/tests/slash_slash/unknown_name_warn.hua	warning: `//` starts a comment here, so `step_size * 2` is ignored
 pass	compiler/tests/slash_slash/ok.hua	4 examples: 4 passed
+# Many examples in one file (Dec 2026): two of its six examples fail on purpose; run by big_tests/run.sh and run.ps1
+support	compiler/tests/big_tests/few.hua

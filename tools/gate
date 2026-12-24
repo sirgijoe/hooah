@@ -21,6 +21,7 @@ step "app builders' bugs"     sh compiler/tests/apps_bugs1/run.sh
 step "wrong answers with no error" sh compiler/tests/silent_wrong/run.sh
 step "records changed in place"  sh compiler/tests/inplace/run.sh
 step "checked run mode"         sh compiler/tests/verify/run.sh
+step "many examples compile fast" sh compiler/tests/big_tests/run.sh
 step "http (local server, no curl)" sh compiler/tests/http_real/run.sh
 step "https, no curl (throwaway CA, strace)" sh compiler/tests/http_tls/run.sh
 step "sockets, files, signals, pipes" sh compiler/tests/net_real/run.sh

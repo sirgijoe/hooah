@@ -5941,9 +5941,18 @@ rule _eb_tls(bundle ast.ModuleBundle) Text
     out
 end
 
-// The statements that run the >> examples of module `m`, in source order.
-rule _eb_tests(m ast.LoadedModule, mods {Text: ast.ProgramAst}, typed Bool, verify Bool) Text
+// The >> examples of a module: `defs` holds one C function per example, `calls` the statements that call them, in source order.
+data TestCode
+    defs Text
+    calls Text
+end
+
+// Each example is a C function of its own: it holds a setjmp, and the time Visual Studio's /O2 needs for one function with hundreds of them
+// grows out of hand (540 examples: 12 minutes; apart: 1 second).
+rule _eb_tests(m ast.LoadedModule, mods {Text: ast.ProgramAst}, typed Bool, verify Bool) TestCode
     out = ""
+    calls = ""
+    n_ex = 0
     ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false, false, "", verify, {Text: Text}(), 0, "")
     // a FAIL line names the file: the entry's name comes from HUA_ENTRY_NAME (main.hua defines it as the file given to `hua test`)
     lab = f"\"{m.name}: "
@@ -5961,7 +5970,10 @@ rule _eb_tests(m ast.LoadedModule, mods {Text: ast.ProgramAst}, typed Bool, veri
     end
     each t from m.prog.tests
         // group 14: a fault inside the example ends only this example (hua_test_faulted prints it as a FAIL)
-        out += f"    {{\n        size_t _tm_t = hua_temp_mark();\n        jmp_buf _tj;\n        if (setjmp(_tj) == 0) {{\n        hua_test_watch({wfile}, {t.line});\n        hua_test_begin(&_tj);\n"
+        n_ex += 1
+        ex_fn = f"{_cm(m.name)}_hua_ex_{n_ex}"
+        calls += f"    {ex_fn}();\n"
+        out += f"static void {ex_fn}(void) {{\n        size_t _tm_t = hua_temp_mark();\n        jmp_buf _tj;\n        if (setjmp(_tj) == 0) {{\n        hua_test_watch({wfile}, {t.line});\n        hua_test_begin(&_tj);\n"
         when m.prog.exprs[t.expr_id].kind
             ast.EBinary(op, lhs, rhs) =>
                 if op == "=="
@@ -5988,9 +6000,9 @@ rule _eb_tests(m ast.LoadedModule, mods {Text: ast.ProgramAst}, typed Bool, veri
                 out += f"        hua_test_assert(({te}).as.b, {lab}{_esc_c(t.label)}\");\n"
         end
         out += f"        hua_test_end();\n        }} else {{\n            hua_test_faulted({lab}{_esc_c(t.label)}\");\n        }}\n"
-        out += "        hua_temp_sweep(_tm_t);\n    }\n"
+        out += "        hua_temp_sweep(_tm_t);\n}\n\n"
     end
-    out
+    TestCode(out, calls)
 end
 
 // The end of `main` in build mode: call the entry module's `main` if it has one.
@@ -6088,6 +6100,16 @@ rule _emit_bundle(bundle ast.ModuleBundle, mode Text, typed Bool, verify Bool) T
         end
     end
 
+    with_tests = mode == "test" or mode == "fuzz" or mode.starts_with("fuzz:") or mode.starts_with("fuzzdiff:")
+    test_calls = ""
+    if with_tests
+        each m from bundle.modules
+            tc = _eb_tests(m, mods, typed, verify)
+            out += tc.defs
+            test_calls += tc.calls
+        end
+    end
+
     out += "int main(int argc, char** argv) {\n"
     out += "    hua_sys_init(argc, argv);\n"
     each m from bundle.modules
@@ -6096,10 +6118,8 @@ rule _emit_bundle(bundle ast.ModuleBundle, mode Text, typed Bool, verify Bool) T
 
     out += _eb_tls(bundle)
 
-    if mode == "test" or mode == "fuzz" or mode.starts_with("fuzz:") or mode.starts_with("fuzzdiff:")
-        each m from bundle.modules
-            out += _eb_tests(m, mods, typed, verify)
-        end
+    if with_tests
+        out += test_calls
         if fuzz_calls != ""
             out += fuzz_calls
         end
@@ -6159,8 +6179,8 @@ rule emit_bundle_units(bundle ast.ModuleBundle, mode Text, typed Bool) [Text]
         end
         if mode == "test"
             tst = _eb_tests(m, mods, typed, false)
-            if tst != ""
-                body += f"void {cmn}_hua_tests(void) {{\n{tst}}}\n\n"
+            if tst.calls != ""
+                body += tst.defs + f"void {cmn}_hua_tests(void) {{\n{tst.calls}}}\n\n"
                 tests.add(cmn)
             end
         end
