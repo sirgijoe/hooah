@@ -2303,6 +2303,8 @@ probe	compiler/tests/silent_wrong/child_streams.hua
 probe	compiler/tests/silent_wrong/list_denied.hua
 probe	compiler/tests/silent_wrong/not_a_program.hua
 probe	compiler/tests/silent_wrong/proc_read.hua
+# S2, S7, S8, S9 of the cold review (Dec 2026): run by child_procs/run.sh and run.ps1
+probe	compiler/tests/child_procs/child_procs.hua
 # B28, B114 (Dec 2026): a change of a parameter that nobody can see is an error; a record field counts by itself; a dropped call to a rule that can only change its own copy too
 reject	compiler/tests/lost_change/add_to_list.hua	`out` is a copy here, the caller's list is unchanged, so this change is lost
 reject	compiler/tests/lost_change/field_unread.hua	`t.n` is a copy here, the caller's record is unchanged and `t.n` is not read again, so this change is lost

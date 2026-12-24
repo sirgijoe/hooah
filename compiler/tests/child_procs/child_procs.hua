@@ -1,0 +1,192 @@
+// Child programs (cold review, Dec 2026). Run by run.sh and run.ps1 as `child_procs <part> <its own path> ..`; it is its own child too.
+// S2: an argument to a .cmd or .bat file (Windows) arrives as it is, or the call fails and says why.
+// S7: output written line by line is read as fast as it comes. S8: a start_detached program outlives a starter that is ended.
+// S9: a relative program path is meant from the caller's folder; `cwd` is only where the child runs.
+use json
+
+// S2: `script` hands its arguments on to `child_procs args ..`
+rule _send(run proc.Runner, script Text, args [Text]) Text
+    when run.run_args(script, args, 20000)
+        Pass(x) =>
+            if x.stdout.trim == json.emit(args)
+                return "same"
+            end
+            f"CHANGED: code {x.code} [{x.stdout.trim}] [{x.stderr.trim}]"
+        Fail(e) => e.replace(script, "S")
+    end
+end
+
+rule _send_all(run proc.Runner, out io.Out, script Text)
+    fine = [["hello"], ["a b", "c"], [""], ["", "", "x"], ["a\tb"], ["é日本😀"], ["C:\\dir\\", "x\\y z"]]
+    signs = [["x&echo INJECTED"], ["&echo INJECTED", "&&echo INJECTED", "||echo INJECTED"], ["^", "&", "|", "<", ">", "(", ")", "^&echo INJECTED"],
+        ["%USERNAME%"], ["%", "%%", "%1", "%*", "%~dp0", "50% & 60%"], ["%CMDCMDLINE:~-1%&echo INJECTED"], ["%cd:~,%"], ["!USERNAME!", "!"],
+        ["a,b", "k=v", ";", "'", "`id`", "~", "*", "?", "/?", "-", "@x"]]
+    each args from fine.concat(signs)
+        got = _send(run, script, args)
+        if got != "same"
+            out.print(f"{json.emit(args)}: {got}")
+        end
+    end
+    out.print(f"sent {fine.len + signs.len} lists")
+    out.print("quote: " + _send(run, script, ["\"&echo INJECTED"]))
+    out.print("quotes: " + _send(run, script, ["{\"a\": 1}"]))
+    out.print("line break: " + _send(run, script, ["a\necho INJECTED"]))
+    out.print("return: " + _send(run, script, ["a\rb"]))
+    out.print("last sign: " + _send(run, script, ["C:\\my files\\"]))
+    each n from [7000, 9000]
+        out.print(f"{n} long: " + _send(run, script, ["".pad_start(n, "x")]))
+    end
+end
+
+rule _start_script(run proc.Runner, out io.Out, script Text)
+    id = run.start(script, ["%USERNAME%", "a&echo INJECTED"], "")
+    out.print("start: " + run.read_line(id).or("nothing"))
+    run.close(id)
+    no = run.start(script, ["\"&echo INJECTED"], "")
+    out.print(f"start with a quote: {no} {run.state(no)}")
+    when run.start_detached(script, ["\"&echo INJECTED"], "")
+        Pass(_) => out.print("detached with a quote: started")
+        Fail(e) => out.print("detached with a quote: " + e.replace(script, "S"))
+    end
+end
+
+// S7
+rule _speed(run proc.Runner, clock time.Clock, me Text, what Text) Text
+    t0 = clock.mono_ms()
+    r = run.run_args(me, [what], 100000)
+    ms = clock.mono_ms() - t0
+    when r
+        Pass(x) =>
+            speed = f"slow ({ms} ms)"
+            if ms < 1500
+                speed = "in time"
+            end
+            f"{what}: {x.stdout.len} out, {x.stderr.len} err, {speed}"
+        Fail(e) => f"{what}: Fail: {e}"
+    end
+end
+
+rule _limit(run proc.Runner, clock time.Clock, me Text, what Text) Text
+    t0 = clock.mono_ms()
+    r = run.run_args(me, [what], 700)
+    ms = clock.mono_ms() - t0
+    when r
+        Pass(x) => f"{what}: ended with {x.code}"
+        Fail(e) => f"{what}: {e}, in time {ms < 5000}"
+    end
+end
+
+// S8: `mid` starts one detached and one ordinary program (each leaves a file after 6 s) and stays
+rule _left(files fs.Files, tag Text) Text
+    f"detached {files.exists(tag + "-detached.txt")}, ordinary {files.exists(tag + "-ordinary.txt")}"
+end
+
+rule _outlive(run proc.Runner, clock time.Clock, files fs.Files, out io.Out, me Text)
+    r = run.run_args(me, ["mid", me, "limit"], 2500)
+    out.print(f"mid by its time limit: {r.is_fail}")
+    // one more in between: the program that starts the detached one is two levels down
+    r2 = run.run_args(me, ["over", me, "deep"], 2500)
+    out.print(f"mid two levels down: {r2.is_fail}")
+    id = run.start(me, ["mid", me, "kill"], "")
+    out.print("mid by kill: " + run.read_line(id).or("nothing"))
+    run.kill(id)
+    run.close(id)
+    each _ from 0..100
+        if files.exists("limit-detached.txt") and files.exists("deep-detached.txt") and files.exists("kill-detached.txt")
+            break
+        end
+        clock.sleep(200)
+    end
+    clock.sleep(1000)
+    each tag from ["limit", "deep", "kill"]
+        out.print(f"{tag}: {_left(files, tag)}")
+    end
+end
+
+// S9
+rule _where(run proc.Runner, out io.Out, prog Text, cwd Text)
+    id = run.start(prog, ["where"], cwd)
+    out.print(f"start {prog} in [{cwd}]: " + run.read_line(id).or(run.state(id)))
+    run.close(id)
+    rw = run.start_rw(prog, ["where"], cwd)
+    out.print(f"start_rw {prog} in [{cwd}]: " + run.read_line(rw).or(run.state(rw)))
+    run.close(rw)
+end
+
+rule main(sys) fails fs.Error
+    what = sys.args[0]
+    run = sys.proc
+    if what == "args"
+        sys.print(json.emit(sys.args[1..]))
+    else if what == "out" or what == "err"
+        line = "".pad_start(1000, "e")
+        each _ from 0..3000
+            if what == "out"
+                sys.print(line)
+            else
+                sys.warn(line)
+            end
+        end
+    else if what == "chatter"
+        while true
+            sys.print("still here")
+        end
+    else if what == "silent"
+        sys.clock.sleep(20000)
+    else if what == "mark"
+        sys.clock.sleep(6000)
+        sys.files.write(sys.args[1], "x")?
+    else if what == "mid"
+        me = sys.args[1]
+        tag = sys.args[2]
+        id = run.start(me, ["mark", tag + "-ordinary.txt"], "")
+        defer run.close(id)
+        d = run.start_detached(me, ["mark", tag + "-detached.txt"], "")
+        sys.print(f"started {d.is_pass}")
+        sys.clock.sleep(20000)
+    else if what == "over"
+        _ = run.run_args(sys.args[1], ["mid", sys.args[1], sys.args[2]], 0)
+    else if what == "where"
+        here = path.name(sys.app_dir())
+        if here == "bin"
+            here = path.name(path.parent(sys.app_dir())) + "/bin"
+        end
+        folder = sys.files.read("folder.txt").or("?").trim
+        text = f"the one in {here}, running in {folder}"
+        sys.print(text)
+        if sys.args.len > 1
+            sys.files.write(sys.args[1], text)?
+        end
+    else if what == "scripts"
+        _send_all(run, sys.out, sys.args[2])
+        _start_script(run, sys.out, sys.args[2])
+    else if what == "speed"
+        sys.print(_speed(run, sys.clock, sys.args[1], "out"))
+        sys.print(_speed(run, sys.clock, sys.args[1], "err"))
+        sys.print(_limit(run, sys.clock, sys.args[1], "chatter"))
+        sys.print(_limit(run, sys.clock, sys.args[1], "silent"))
+    else if what == "outlive"
+        _outlive(run, sys.clock, sys.files, sys.out, sys.args[1])
+    else if what == "relative"
+        _where(run, sys.out, "./rel", "sub")
+        _where(run, sys.out, "./rel", "")
+        _where(run, sys.out, "bin/rel", "sub")
+        when run.run_args("bin/rel", ["where"], 20000)
+            Pass(x) => sys.print("run_args bin/rel: " + x.stdout.trim)
+            Fail(e) => sys.print("run_args bin/rel: " + e)
+        end
+        d = run.start_detached("bin/rel", ["where", "said.txt"], "sub")
+        each _ from 0..100
+            if sys.files.exists("sub/said.txt")
+                break
+            end
+            sys.clock.sleep(100)
+        end
+        sys.clock.sleep(200)
+        sys.print(f"start_detached bin/rel in [sub]: {d.is_pass} " + sys.files.read("sub/said.txt").or("nothing"))
+        only = run.start("./only_in_sub", ["where"], "sub")
+        sys.print(f"start ./only_in_sub in [sub]: {only}")
+        run.close(only)
+    end
+    Pass(Nothing)
+end

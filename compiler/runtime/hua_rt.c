@@ -3274,7 +3274,12 @@ void hua_sys_exit(HuaVal code) {
 
 void hua_sys_warn(HuaVal v) {
     HuaVal s = hua_to_text(v);
-    fprintf(stderr, "%s\n", s.as.t);
+    size_t n = strlen(s.as.t);
+    char* line = (char*)xmalloc(n + 1);   /* the line in one write: stderr has no buffer, and fprintf there wrote each character by itself on Windows */
+    memcpy(line, s.as.t, n);
+    line[n] = '\n';
+    fwrite(line, 1, n + 1, stderr);
+    xfree(line);
 }
 
 /* Everything from here to the end of the file. `sz` is what the system says it holds and is only a first guess: /proc and /sys report 0
@@ -10642,17 +10647,198 @@ static void proc_quote_arg(SB* sb, const char* a) {
     }
     sb_append(sb, "\"", 1);
 }
+
+static bool proc_is_sep(wchar_t c) { return c == L'/' || c == L'\\'; }
+
+static wchar_t* proc_full_path(const wchar_t* w) {
+    DWORD need = GetFullPathNameW(w, 0, NULL, NULL);
+    wchar_t* out = (wchar_t*)xmalloc(((size_t)need + 1) * sizeof(wchar_t));
+    DWORD got = need ? GetFullPathNameW(w, need, out, NULL) : 0;
+    out[got < need ? got : 0] = 0;
+    return out;
+}
+
+static bool proc_is_file(const wchar_t* w) {
+    DWORD at = GetFileAttributesW(w);
+    return at != INVALID_FILE_ATTRIBUTES && !(at & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+/* A script named without a folder: our program's folder, the current one (unless the system is told to leave it out), then the system's
+   and PATH, as CreateProcessW looks. Its full path, or NULL. */
+static wchar_t* proc_find_script(const wchar_t* name) {
+    size_t nl = wcslen(name);
+    for (int k = 0; k < 2; k++) {
+        if (k == 1 && !NeedCurrentDirectoryForExePathW(name)) continue;
+        DWORD room = 32768;
+        wchar_t* at = (wchar_t*)xmalloc(((size_t)room + nl + 2) * sizeof(wchar_t));
+        DWORD l = k == 0 ? GetModuleFileNameW(NULL, at, room) : GetCurrentDirectoryW(room, at);
+        if (l > 0 && l < room) {
+            if (k == 0) while (l > 0 && !proc_is_sep(at[l - 1])) l--;
+            else if (!proc_is_sep(at[l - 1])) at[l++] = L'\\';
+            memcpy(at + l, name, (nl + 1) * sizeof(wchar_t));
+            if (proc_is_file(at)) return at;
+        }
+        xfree(at);
+    }
+    for (int k = 0; k < 2; k++) {   /* the system folder, then PATH */
+        wchar_t sys[MAX_PATH + 1];
+        wchar_t* path = NULL;
+        if (k == 0) { UINT l = GetSystemDirectoryW(sys, MAX_PATH); if (l == 0 || l >= MAX_PATH) continue; }
+        else {
+            DWORD need = GetEnvironmentVariableW(L"PATH", NULL, 0);
+            if (need == 0) continue;
+            path = (wchar_t*)xmalloc((size_t)need * sizeof(wchar_t));
+            GetEnvironmentVariableW(L"PATH", path, need);
+        }
+        wchar_t* out = NULL;
+        DWORD need = SearchPathW(path ? path : sys, name, NULL, 0, NULL, NULL);
+        if (need > 0) {
+            out = (wchar_t*)xmalloc(((size_t)need + 1) * sizeof(wchar_t));
+            DWORD got = SearchPathW(path ? path : sys, name, NULL, need + 1, out, NULL);
+            if (got == 0 || got > need || !proc_is_file(out)) { xfree(out); out = NULL; }
+        }
+        xfree(path);
+        if (out) return out;
+    }
+    return NULL;
+}
+
+/* One word of the command line cmd.exe reads. In quotes nothing but `%` means anything to it (`"` is refused before this); a `%` is written
+   `%%cd:~,%`: the first `%` has no partner and stays, the rest is a variable's empty slice. */
+static void proc_cmd_word(SB* sb, const char* a, bool quote) {
+    if (quote) sb_append(sb, "\"", 1);
+    for (; *a; a++) { if (*a == '%') sb_str(sb, "%%cd:~,%"); else sb_append(sb, a, 1); }
+    if (quote) sb_append(sb, "\"", 1);
+}
+
+#define PROC_CMD_MAX 8191   /* characters cmd.exe takes in one command line */
+
+/* What CreateProcessW is given for a program and its arguments (*app NULL: the first word of *line names the program). NULL when all is
+   well, else why it cannot be started, as the rest of "`x` ..", and nothing to free.
+   - A relative path (`./x`, `bin/x`) is made a full one here, from our current folder: CreateProcessW would try our program's folder first.
+   - A .cmd or .bat file is run by cmd.exe, which reads the line by rules of its own, so the quoting of proc_quote_arg let an argument
+     run a command or name a variable. We call cmd.exe ourselves, and an argument it cannot hand on as it is is refused: a `"` (the script
+     would see two), a line break (ends the command), a last `\` before a closing quote (a script reads one, a program it calls none). */
+static const char* proc_win_line(const char* ex, HuaVal args, wchar_t** app, wchar_t** line) {
+    int64_t n = (args.tag == HUA_LIST && args.as.l) ? args.as.l->len : 0;
+    *app = NULL; *line = NULL;
+    if (strchr(ex, '"')) return "is not found";   /* no file name holds one, and it would end the name early */
+    wchar_t* w = proc_wide(ex);
+    bool has_dir = wcspbrk(w, L"/\\:") != NULL;
+    bool absolute = proc_is_sep(w[0]) || (w[0] && w[1] == L':' && proc_is_sep(w[2]));
+    wchar_t* full = proc_full_path(w);   /* also without the dots and spaces at the end that the system ignores */
+    size_t fl = wcslen(full);
+    bool script = fl > 4 && (_wcsicmp(full + fl - 4, L".cmd") == 0 || _wcsicmp(full + fl - 4, L".bat") == 0);
+    if (script && !has_dir) {
+        const wchar_t* name = full + fl;
+        while (name > full && !proc_is_sep(name[-1])) name--;
+        wchar_t* at = proc_find_script(name);
+        xfree(full);
+        full = at;
+    } else if (script && !proc_is_file(full)) { xfree(full); full = NULL; }
+    xfree(w);
+    if (!full) return "is not found";
+    char* fu = NULL;
+    if (script || (has_dir && !absolute && fl > 0)) {
+        int need = WideCharToMultiByte(CP_UTF8, 0, full, -1, NULL, 0, NULL, NULL);
+        fu = (char*)xmalloc((size_t)need + 1);
+        WideCharToMultiByte(CP_UTF8, 0, full, -1, fu, need, NULL, NULL);
+        fu[need] = 0;
+    }
+    xfree(full);
+    SB cl = {0};
+    if (!script) {
+        proc_quote_arg(&cl, fu ? fu : ex);
+        for (int64_t i = 0; i < n; i++) { sb_append(&cl, " ", 1); proc_quote_arg(&cl, args.as.l->items[i].as.t ? args.as.l->items[i].as.t : ""); }
+        xfree(fu);
+        *line = proc_wide(cl.buf ? cl.buf : "");
+        xfree(cl.buf);
+        return NULL;
+    }
+    const char* why = NULL;
+    sb_str(&cl, "cmd.exe /d /e:on /v:off /s /c \"");
+    proc_cmd_word(&cl, fu, true);
+    xfree(fu);
+    for (int64_t i = 0; i < n && !why; i++) {
+        const char* a = args.as.l->items[i].as.t ? args.as.l->items[i].as.t : "";
+        bool quote = a[0] == 0;
+        size_t al = strlen(a);
+        for (const char* p = a; *p && !why; p++) {
+            unsigned char c = (unsigned char)*p;
+            if (c == '"') why = "is a .cmd or .bat file: an argument with a `\"` in it cannot reach one unchanged";
+            else if (c < 32 && c != '\t') why = "is a .cmd or .bat file: an argument with a line break or another control character in it cannot reach one unchanged";
+            else if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || strchr("#$*+-./:?@\\_", c))) quote = true;
+        }
+        if (!why && quote && al > 0 && a[al - 1] == '\\')
+            why = "is a .cmd or .bat file: an argument that ends in `\\` and has a space or a sign like `&` in it cannot reach one unchanged";
+        sb_append(&cl, " ", 1);
+        proc_cmd_word(&cl, a, quote);
+    }
+    sb_append(&cl, "\"", 1);
+    wchar_t* wl = why ? NULL : proc_wide(cl.buf);
+    xfree(cl.buf);
+    if (wl && wcslen(wl) > PROC_CMD_MAX) why = "is a .cmd or .bat file: its arguments are too long for one (8191 characters in all, a `%` counts as 8)";
+    if (!why) {
+        wchar_t* cmd = (wchar_t*)xmalloc((MAX_PATH + 16) * sizeof(wchar_t));
+        UINT l = GetSystemDirectoryW(cmd, MAX_PATH);
+        if (l > 0 && l < MAX_PATH) { wcscpy(cmd + l, L"\\cmd.exe"); *app = cmd; *line = wl; return NULL; }
+        xfree(cmd);
+        why = "needs cmd.exe, which is not found";
+    }
+    xfree(wl);
+    return why;
+}
+
+/* A pipe whose read end can be waited for together with other things (CreatePipe's cannot); `sa` makes the write end one a child gets. */
+#define PROC_PIPE_SIZE 65536
+static bool proc_wait_pipe(HANDLE* rd, HANDLE* wr, SECURITY_ATTRIBUTES* sa) {
+    static volatile LONG made = 0;
+    wchar_t name[80];
+    swprintf(name, 80, L"\\\\.\\pipe\\hua-%lu-%ld-%llu", (unsigned long)GetCurrentProcessId(), (long)InterlockedIncrement(&made), (unsigned long long)GetTickCount64());
+    *rd = CreateNamedPipeW(name, PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                           PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, PROC_PIPE_SIZE, PROC_PIPE_SIZE, 0, NULL);
+    if (*rd == INVALID_HANDLE_VALUE) { *rd = NULL; return false; }
+    *wr = CreateFileW(name, GENERIC_WRITE | FILE_READ_ATTRIBUTES, 0, sa, OPEN_EXISTING, 0, NULL);
+    if (*wr == INVALID_HANDLE_VALUE) { CloseHandle(*rd); *rd = *wr = NULL; return false; }
+    return true;
+}
+#else
+/* A relative program path is meant from our current folder, not from the `cwd` the child is about to change to: its full path then, else a
+   copy of what was given (a name without a `/` is looked up in PATH). Free it with xfree; NULL when our folder has no path any more. */
+static char* proc_program(const char* ex, const char* wd) {
+    if (!wd[0] || ex[0] == '/' || !strchr(ex, '/')) return xstrdup(ex);
+    char* here = getcwd(NULL, 0);
+    if (!here) return NULL;
+    SB sb = {0};
+    sb_str(&sb, here);
+    free(here);
+    sb_append(&sb, "/", 1);
+    sb_str(&sb, ex);
+    return sb.buf;
+}
 #endif
 
 /* Which programs end with ours (run_args, start, start_rw; the same rule on every system):
    - a program still running at its timeout, at kill or close, or when ours ends is ended with everything it started;
    - once it has ended by itself, what it started is left alone (a server or a background job goes on).
    Windows keeps each in a job object that ends its members when the last handle closes, which also covers ours being killed;
-   proc_job_let_go drops that before the handle is closed after a normal end. Elsewhere each is its own process group. */
+   proc_job_let_go drops that before the handle is closed after a normal end. Elsewhere each is its own process group.
+   - what start_detached started is in none of this: the job lets it leave (BREAKAWAY_OK, also once let go: a job around it asks too). */
 #ifdef _WIN32
+static HANDLE proc_job_for(HANDLE proc) {
+    HANDLE job = CreateJobObjectW(NULL, NULL);
+    if (!job) return NULL;
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
+    memset(&jl, 0, sizeof(jl));
+    jl.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &jl, sizeof(jl));
+    if (!AssignProcessToJobObject(job, proc)) { CloseHandle(job); return NULL; }
+    return job;
+}
 static void proc_job_let_go(HANDLE job) {
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
     memset(&jl, 0, sizeof(jl));
+    jl.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
     SetInformationJobObject(job, JobObjectExtendedLimitInformation, &jl, sizeof(jl));
     CloseHandle(job);
 }
@@ -10756,21 +10942,14 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
     bool timed_out = false, capped = false;
     int64_t rc = 0;
 #ifdef _WIN32
-    SB cl = {0};
-    proc_quote_arg(&cl, ex);
-    for (int64_t i = 0; i < n; i++) {
-        sb_append(&cl, " ", 1);
-        proc_quote_arg(&cl, args.as.l->items[i].as.t ? args.as.l->items[i].as.t : "");
-    }
-    wchar_t* wcl = proc_wide(cl.buf ? cl.buf : "");
-    xfree(cl.buf);
+    wchar_t* wapp; wchar_t* wcl;
+    const char* no_line = proc_win_line(ex, args, &wapp, &wcl);
+    if (no_line) return proc_no_start(ex, no_line);
     SECURITY_ATTRIBUTES sa;
     sa.nLength = sizeof(sa); sa.lpSecurityDescriptor = NULL; sa.bInheritHandle = TRUE;
     HANDLE rd[2] = { NULL, NULL }, wr[2] = { NULL, NULL };
-    if (!CreatePipe(&rd[0], &wr[0], &sa, 0)) { xfree(wcl); return hua_fail(hua_text("proc: could not create a pipe")); }
-    if (!CreatePipe(&rd[1], &wr[1], &sa, 0)) { CloseHandle(rd[0]); CloseHandle(wr[0]); xfree(wcl); return hua_fail(hua_text("proc: could not create a pipe")); }
-    SetHandleInformation(rd[0], HANDLE_FLAG_INHERIT, 0);
-    SetHandleInformation(rd[1], HANDLE_FLAG_INHERIT, 0);
+    if (!proc_wait_pipe(&rd[0], &wr[0], &sa)) { xfree(wapp); xfree(wcl); return hua_fail(hua_text("proc: could not create a pipe")); }
+    if (!proc_wait_pipe(&rd[1], &wr[1], &sa)) { CloseHandle(rd[0]); CloseHandle(wr[0]); xfree(wapp); xfree(wcl); return hua_fail(hua_text("proc: could not create a pipe")); }
     HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
     STARTUPINFOW si;
     memset(&si, 0, sizeof(si));
@@ -10782,8 +10961,9 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
     PROCESS_INFORMATION pi;
     memset(&pi, 0, sizeof(pi));
     wchar_t* wenv = proc_env_block(cap);
-    BOOL ok = CreateProcessW(NULL, wcl, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | (wenv ? CREATE_UNICODE_ENVIRONMENT : 0), wenv, NULL, &si, &pi);
+    BOOL ok = CreateProcessW(wapp, wcl, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | (wenv ? CREATE_UNICODE_ENVIRONMENT : 0), wenv, NULL, &si, &pi);
     DWORD start_err = ok ? 0 : GetLastError();
+    xfree(wapp);
     xfree(wcl);
     xfree(wenv);
     CloseHandle(wr[0]); CloseHandle(wr[1]);
@@ -10797,40 +10977,65 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
         snprintf(why, sizeof why, "(Windows error %lu)", (unsigned long)start_err);
         return proc_no_start(ex, why);
     }
-    HANDLE job = CreateJobObjectW(NULL, NULL);
-    if (job) {
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
-        memset(&jl, 0, sizeof(jl));
-        jl.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &jl, sizeof(jl));
-        if (!AssignProcessToJobObject(job, pi.hProcess)) { CloseHandle(job); job = NULL; }
-    }
+    HANDLE job = proc_job_for(pi.hProcess);
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
+    /* One read is under way on each pipe, and we wait for either or for the program's end: looking every few milliseconds instead cost a
+       program that writes line by line about 1 ms a write (S7, Dec 2026). */
     ULONGLONG t0 = GetTickCount64();
     bool gone = false;       /* the program ended: take what is in the pipe, not what something it started goes on writing */
     size_t after = 0;
-    for (;;) {
-        char buf[4096];
-        size_t took = 0;
+    char* buf[2];
+    OVERLAPPED ov[2];
+    bool shut[2] = { false, false }, reading[2] = { false, false };
+    memset(ov, 0, sizeof(ov));
+    for (int k = 0; k < 2; k++) {
+        buf[k] = (char*)xmalloc(PROC_PIPE_SIZE);
+        ov[k].hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+        if (!ov[k].hEvent) shut[k] = true;
+    }
+    while (!capped) {
+        HANDLE on[3];
+        DWORD cnt = 0, wait_ms = INFINITE;
+        if (!gone) {
+            on[cnt++] = pi.hProcess;
+            if (tmo > 0) {
+                int64_t el = (int64_t)(GetTickCount64() - t0);
+                if (el >= tmo) {   /* also when it never stops writing */
+                    if (WaitForSingleObject(pi.hProcess, 0) != WAIT_OBJECT_0) { timed_out = true; break; }
+                    gone = true;
+                    continue;
+                }
+                wait_ms = tmo - el < 0x7fffffff ? (DWORD)(tmo - el) : 0x7fffffff;
+            }
+        } else wait_ms = 0;
+        for (int k = 0; k < 2; k++) {
+            if (!shut[k] && !reading[k]) {
+                if (ReadFile(rd[k], buf[k], PROC_PIPE_SIZE, NULL, &ov[k]) || GetLastError() == ERROR_IO_PENDING) reading[k] = true;
+                else shut[k] = true;
+            }
+            if (reading[k]) on[cnt++] = ov[k].hEvent;
+        }
+        if (cnt == 0) break;
+        DWORD woke = WaitForMultipleObjects(cnt, on, FALSE, wait_ms);
+        if (woke == WAIT_TIMEOUT || woke == WAIT_FAILED) { if (gone) break; if (woke == WAIT_FAILED) Sleep(5); continue; }
+        if (!gone && woke == WAIT_OBJECT_0) gone = true;
         for (int k = 0; k < 2 && !capped; k++) {
-            DWORD avail = 0, got = 0;
-            if (!PeekNamedPipe(rd[k], NULL, 0, NULL, &avail, NULL) || avail == 0) continue;
-            if (!ReadFile(rd[k], buf, (DWORD)(avail < sizeof(buf) ? avail : sizeof(buf)), &got, NULL)) continue;
-            if (sb[0].len + sb[1].len + got <= PROC_OUT_CAP) sb_append(&sb[k], buf, got);
+            if (!reading[k] || WaitForSingleObject(ov[k].hEvent, 0) != WAIT_OBJECT_0) continue;
+            DWORD got = 0;
+            reading[k] = false;
+            if (!GetOverlappedResult(rd[k], &ov[k], &got, FALSE)) { shut[k] = true; continue; }
+            if (sb[0].len + sb[1].len + got <= PROC_OUT_CAP) sb_append(&sb[k], buf[k], got);
             else capped = true;
-            took += got;
+            if (gone) after += got;
         }
-        if (capped) break;
-        if (took > 0) {
-            if (!gone) gone = WaitForSingleObject(pi.hProcess, 0) == WAIT_OBJECT_0;
-            if (gone && (after += took) > PROC_AFTER_MAX) break;
-            continue;
-        }
-        if (gone) break;
-        if (WaitForSingleObject(pi.hProcess, 0) == WAIT_OBJECT_0) { gone = true; continue; }   /* ended: one more look at the pipes, then stop */
-        if (tmo > 0 && (int64_t)(GetTickCount64() - t0) >= tmo) { timed_out = true; break; }
-        Sleep(5);
+        if (after > PROC_AFTER_MAX) break;
+    }
+    for (int k = 0; k < 2; k++) {
+        DWORD got = 0;
+        if (reading[k]) { CancelIo(rd[k]); GetOverlappedResult(rd[k], &ov[k], &got, TRUE); }   /* the buffer is the system's until then */
+        if (ov[k].hEvent) CloseHandle(ov[k].hEvent);
+        xfree(buf[k]);
     }
     if (timed_out || capped) {
         if (job) TerminateJobObject(job, 1); else TerminateProcess(pi.hProcess, 1);
@@ -11182,19 +11387,22 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
         return hua_int((s->gen << PS_ID_BITS) | (slot + 1));
     }
 #ifdef _WIN32
-    SB cl = {0};
-    proc_quote_arg(&cl, ex);
-    for (int64_t i = 0; i < n; i++) { sb_append(&cl, " ", 1); proc_quote_arg(&cl, args.as.l->items[i].as.t); }
-    wchar_t* wcl = proc_wide(cl.buf ? cl.buf : "");
-    xfree(cl.buf);
+    wchar_t* wapp; wchar_t* wcl;
+    const char* no_line = proc_win_line(ex, args, &wapp, &wcl);
+    if (no_line) {
+        static char why[200];
+        if (strcmp(no_line, "is not found") == 0) return ps_no_start("could not start the program");
+        snprintf(why, sizeof why, "it %s", no_line);
+        return ps_no_start(why);
+    }
     wchar_t* wcwd = wd[0] ? proc_wide(wd) : NULL;
     SECURITY_ATTRIBUTES sa;
     sa.nLength = sizeof(sa); sa.lpSecurityDescriptor = NULL; sa.bInheritHandle = TRUE;
     HANDLE rd = NULL, wr = NULL, in_rd = NULL, in_wr = NULL;
-    if (!CreatePipe(&rd, &wr, &sa, rw ? 65536 : 0)) { xfree(wcl); xfree(wcwd); return ps_no_start("could not start the program"); }
+    if (!CreatePipe(&rd, &wr, &sa, PROC_PIPE_SIZE)) { xfree(wapp); xfree(wcl); xfree(wcwd); return ps_no_start("could not start the program"); }
     SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
     if (rw) {   /* the program's input: a pipe whose write end stays with us */
-        if (!CreatePipe(&in_rd, &in_wr, &sa, 65536)) { CloseHandle(rd); CloseHandle(wr); xfree(wcl); xfree(wcwd); return ps_no_start("could not start the program"); }
+        if (!CreatePipe(&in_rd, &in_wr, &sa, 65536)) { CloseHandle(rd); CloseHandle(wr); xfree(wapp); xfree(wcl); xfree(wcwd); return ps_no_start("could not start the program"); }
         SetHandleInformation(in_wr, HANDLE_FLAG_INHERIT, 0);
     }
     HANDLE nul = rw ? INVALID_HANDLE_VALUE : CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
@@ -11207,38 +11415,33 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
     PROCESS_INFORMATION pi;
     memset(&pi, 0, sizeof(pi));
     wchar_t* wenv = proc_env_block(cap);
-    BOOL ok = CreateProcessW(NULL, wcl, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | (wenv ? CREATE_UNICODE_ENVIRONMENT : 0), wenv, wcwd, &si, &pi);
-    xfree(wcl); xfree(wcwd); xfree(wenv);
+    BOOL ok = CreateProcessW(wapp, wcl, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | (wenv ? CREATE_UNICODE_ENVIRONMENT : 0), wenv, wcwd, &si, &pi);
+    xfree(wapp); xfree(wcl); xfree(wcwd); xfree(wenv);
     CloseHandle(wr);
     if (rw) CloseHandle(in_rd);
     if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
     if (!ok) { CloseHandle(rd); if (rw) CloseHandle(in_wr); return ps_no_start("could not start the program"); }
-    HANDLE job = CreateJobObjectW(NULL, NULL);
-    if (job) {
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
-        memset(&jl, 0, sizeof(jl));
-        jl.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &jl, sizeof(jl));
-        if (!AssignProcessToJobObject(job, pi.hProcess)) { CloseHandle(job); job = NULL; }
-    }
+    HANDLE job = proc_job_for(pi.hProcess);
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
     s->rd = rd; s->proc = pi.hProcess; s->job = job;
     if (rw) { s->wr_in = in_wr; s->rw = true; }
 #else
+    char* prog = proc_program(ex, wd);
+    if (!prog) return ps_no_start("could not start the program");
     char** av = (char**)xmalloc(sizeof(char*) * (size_t)(n + 2));
-    av[0] = (char*)ex;
+    av[0] = prog;
     for (int64_t i = 0; i < n; i++) av[i + 1] = args.as.l->items[i].as.t;
     av[n + 1] = NULL;
     int pfd[2], efd[2], ifd[2] = { -1, -1 };
-    if (pipe(pfd) != 0) { xfree(av); return ps_no_start("could not start the program"); }
-    if (pipe(efd) != 0) { close(pfd[0]); close(pfd[1]); xfree(av); return ps_no_start("could not start the program"); }
-    if (rw && pipe(ifd) != 0) { close(pfd[0]); close(pfd[1]); close(efd[0]); close(efd[1]); xfree(av); return ps_no_start("could not start the program"); }
+    if (pipe(pfd) != 0) { xfree(av); xfree(prog); return ps_no_start("could not start the program"); }
+    if (pipe(efd) != 0) { close(pfd[0]); close(pfd[1]); xfree(av); xfree(prog); return ps_no_start("could not start the program"); }
+    if (rw && pipe(ifd) != 0) { close(pfd[0]); close(pfd[1]); close(efd[0]); close(efd[1]); xfree(av); xfree(prog); return ps_no_start("could not start the program"); }
     fcntl(efd[1], F_SETFD, FD_CLOEXEC);
     if (rw) { signal(SIGPIPE, SIG_IGN); fcntl(ifd[1], F_SETFD, FD_CLOEXEC); }
     char** envp = proc_envp(cap);
     pid_t pid = fork();
-    if (pid < 0) { close(pfd[0]); close(pfd[1]); close(efd[0]); close(efd[1]); if (rw) { close(ifd[0]); close(ifd[1]); } xfree(av); proc_envp_free(envp); return ps_no_start("could not start the program"); }
+    if (pid < 0) { close(pfd[0]); close(pfd[1]); close(efd[0]); close(efd[1]); if (rw) { close(ifd[0]); close(ifd[1]); } xfree(av); xfree(prog); proc_envp_free(envp); return ps_no_start("could not start the program"); }
     if (pid == 0) {
         setpgid(0, 0);
         if (rw) { dup2(ifd[0], 0); close(ifd[0]); close(ifd[1]); }
@@ -11250,11 +11453,11 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
         close(pfd[0]); close(pfd[1]); close(efd[0]);
         if (wd[0] && chdir(wd) != 0) { char c = 1; if (write(efd[1], &c, 1) < 0) {} _exit(127); }
         if (envp) environ = envp;
-        execvp(ex, av);
+        execvp(prog, av);
         { char c = 1; if (write(efd[1], &c, 1) < 0) {} }
         _exit(127);
     }
-    xfree(av);
+    xfree(av); xfree(prog);
     proc_envp_free(envp);
     close(pfd[1]); close(efd[1]);
     if (rw) close(ifd[0]);
@@ -11283,7 +11486,7 @@ HuaVal hua_proc_start_rw(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) { retu
 
 /* proc.start_detached(program, [args], cwd): a program that keeps running after this one ends. No pipes: its input and
    output go nowhere, and there is no id to poll or kill. Windows: no job of ours, its own process group, no console
-   (a job made by whoever started THIS program still applies, unless that job allows breaking away). Elsewhere: its own
+   (a job another tool put THIS program in still applies, unless that job allows breaking away; run_args and start's do). Elsewhere: its own
    session, forked twice so it is never a zombie of ours. UNTESTED-MAC. */
 HuaVal hua_proc_start_detached(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) {
     const char* ex = (exe.tag == HUA_TEXT && exe.as.t) ? exe.as.t : "";
@@ -11309,11 +11512,9 @@ HuaVal hua_proc_start_detached(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) 
     }
     bool started = false;
 #ifdef _WIN32
-    SB cl = {0};
-    proc_quote_arg(&cl, ex);
-    for (int64_t i = 0; i < n; i++) { sb_append(&cl, " ", 1); proc_quote_arg(&cl, args.as.l->items[i].as.t); }
-    wchar_t* wcl = proc_wide(cl.buf ? cl.buf : "");
-    xfree(cl.buf);
+    wchar_t* wapp; wchar_t* wcl;
+    const char* no_line = proc_win_line(ex, args, &wapp, &wcl);
+    if (no_line) return proc_no_start(ex, no_line);
     wchar_t* wcwd = wd[0] ? proc_wide(wd) : NULL;
     wchar_t* wenv = proc_env_block(cap);
     STARTUPINFOW si;
@@ -11322,17 +11523,19 @@ HuaVal hua_proc_start_detached(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) 
     PROCESS_INFORMATION pi;
     memset(&pi, 0, sizeof(pi));
     DWORD flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | (wenv ? CREATE_UNICODE_ENVIRONMENT : 0);
-    BOOL ok = CreateProcessW(NULL, wcl, NULL, NULL, FALSE, flags | CREATE_BREAKAWAY_FROM_JOB, wenv, wcwd, &si, &pi);
-    if (!ok && GetLastError() == ERROR_ACCESS_DENIED) ok = CreateProcessW(NULL, wcl, NULL, NULL, FALSE, flags, wenv, wcwd, &si, &pi);
-    xfree(wcl); xfree(wcwd); xfree(wenv);
+    BOOL ok = CreateProcessW(wapp, wcl, NULL, NULL, FALSE, flags | CREATE_BREAKAWAY_FROM_JOB, wenv, wcwd, &si, &pi);
+    if (!ok && GetLastError() == ERROR_ACCESS_DENIED) ok = CreateProcessW(wapp, wcl, NULL, NULL, FALSE, flags, wenv, wcwd, &si, &pi);
+    xfree(wapp); xfree(wcl); xfree(wcwd); xfree(wenv);
     if (ok) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); started = true; }
 #else
+    char* prog = proc_program(ex, wd);
+    if (!prog) return proc_no_start(ex, "cannot be looked up: the current folder is gone");
     char** av = (char**)xmalloc(sizeof(char*) * (size_t)(n + 2));
-    av[0] = (char*)ex;
+    av[0] = prog;
     for (int64_t i = 0; i < n; i++) av[i + 1] = args.as.l->items[i].as.t;
     av[n + 1] = NULL;
     int efd[2];
-    if (pipe(efd) != 0) { xfree(av); return hua_fail(hua_text("proc: could not start the program")); }
+    if (pipe(efd) != 0) { xfree(av); xfree(prog); return hua_fail(hua_text("proc: could not start the program")); }
     fcntl(efd[1], F_SETFD, FD_CLOEXEC);
     char** envp = proc_envp(cap);
     fflush(stdout);
@@ -11346,11 +11549,11 @@ HuaVal hua_proc_start_detached(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) 
         if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); if (nul > 2) close(nul); }
         if (wd[0] && chdir(wd) != 0) { char c = 1; if (write(efd[1], &c, 1) < 0) {} _exit(127); }
         if (envp) environ = envp;
-        execvp(ex, av);
+        execvp(prog, av);
         { char c = 1; if (write(efd[1], &c, 1) < 0) {} }
         _exit(127);
     }
-    xfree(av);
+    xfree(av); xfree(prog);
     proc_envp_free(envp);
     close(efd[1]);
     if (pid > 0) {
@@ -11454,7 +11657,7 @@ HuaVal hua_proc_state(HuaVal cap, HuaVal id) {
     (void)cap;
     PsSlot* s = ps_get(id);
     if (!s) {
-        char out[120];
+        char out[240];
         snprintf(out, sizeof(out), "failed:%s", (id.tag == HUA_INT && id.as.i == 0) ? g_ps_why : "no such process");
         return hua_text(out);
     }
