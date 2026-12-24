@@ -1,0 +1,212 @@
+// http_same.hua: the http client keeps the same rules on every system. `http_same <own path>` starts itself as the server (`serve`) and
+// prints one line per request; run.sh and run.ps1 compare the lines.
+rule has(t Text, part Text) Text
+    if t.lower.contains(part)
+        return "yes"
+    end
+    "no"
+end
+
+rule redirect(code Text, to Text) Text
+    f"HTTP/1.1 {code} Go\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+end
+
+rule plain(body Text) Text
+    f"HTTP/1.1 200 OK\r\nContent-Length: {body.len}\r\nConnection: close\r\n\r\n{body}"
+end
+
+rule chunks(rest Text) Text
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" + rest
+end
+
+// the answer to one request; `a` and `b` are the two ports of the server
+rule answer(req Text, a Int, b Int, count Int, injected Int) Text
+    words = req.split(" ")
+    path = words.get(1).or("/")
+    seen = f"{words.get(0).or("")} auth={has(req, "\r\nauthorization:")} cookie={has(req, "\r\ncookie:")} type={has(req, "\r\ncontent-type:")} x={has(req, "\r\nx-a: one\r\n")} body={has(req, "\r\n\r\npayload")}"
+    when path
+        "/count" => return plain(f"{count} requests, {injected} injected")
+        "/same" => return redirect("302", "/seen")
+        "/port" => return redirect("302", f"http://127.0.0.1:{b}/seen")
+        "/name" => return redirect("302", f"http://localhost:{a}/seen")
+        "/back" => return redirect("302", f"http://127.0.0.1:{b}/home")
+        "/home" => return redirect("302", f"http://127.0.0.1:{a}/seen")
+        "/303" => return redirect("303", "/seen")
+        "/307" => return redirect("307", "/seen")
+        "/307port" => return redirect("307", f"http://127.0.0.1:{b}/seen")
+        "/dir/rel" => return redirect("302", "next?q=1#part")
+        "/dir/next?q=1" => return plain("relative")
+        "/letter" => return redirect("302", "/x é€?q=a b")
+        "/x%20%C3%A9%E2%82%AC?q=a%20b" => return plain("escaped")
+        "/loop" => return redirect("302", "/loop")
+        "/nowhere" => return "HTTP/1.1 302 Go\r\nContent-Length: 4\r\nConnection: close\r\n\r\nstay"
+        "/short" => return "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nhello"
+        "/none" => return "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\n"
+        "/head" => return "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n"
+        "/304" => return "HTTP/1.1 304 Not Modified\r\nContent-Length: 100\r\nConnection: close\r\n\r\n"
+        "/close" => return "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nuntil close"
+        "/chunked" => return chunks("5;x=1\r\nhello\r\n1\r\n!\r\n0\r\nTrailer: t\r\n\r\n")
+        "/cut" => return chunks("5\r\nhello\r\n")
+        "/cutmid" => return chunks("9\r\nhello")
+        "/cutend" => return chunks("5\r\nhello\r\n0\r\n")
+        "/huge" => return chunks("ffffffffffffffff\r\nhello\r\n0\r\n\r\n")
+        "/minus" => return chunks("-5\r\nhello\r\n0\r\n\r\n")
+        "/letters" => return chunks("5\r\nhello\r\nxyz\r\nhello\r\n0\r\n\r\n")
+        "/noend" => return chunks("5\r\nhelloXX0\r\n\r\n")
+        _ => return plain(seen)
+    end
+end
+
+rule serve(n net.Net, out io.Out) Nothing fails net.Error
+    la = n.listen("127.0.0.1:0")?
+    defer n.close(la)
+    lb = n.listen("127.0.0.1:0")?
+    defer n.close(lb)
+    a = n.local_port(la)
+    b = n.local_port(lb)
+    out.print(a)
+    count = 0
+    injected = 0
+    while true
+        ready = n.wait([la, lb], 60000)
+        if ready.len == 0
+            return Pass(Nothing)
+        end
+        c = n.accept(ready[0], 5000)?
+        got = ""
+        each i from 0..50
+            part = n.read(c, 65536, 5000).or(Bytes(""))
+            got = got + part.as_text.or("")
+            if part.len == 0 or (got.contains("\r\n\r\n") and (not got.lower.contains("content-length: 7") or got.contains("payload")))
+                break
+            end
+        end
+        count += 1
+        if got.lower.contains("injected")
+            injected += 1
+        end
+        _ = n.write(c, answer(got, a, b, count, injected))
+        n.close(c)
+    end
+end
+
+rule told(t Text, base Text) Text
+    "Fail " + t.replace(base, "")
+end
+
+rule ask(h http.Client, method Text, base Text, path Text, body Text, headers {Text: Text}) Text
+    when h.request(method, base + path, body, headers)
+        Pass(x) => return f"{x.status} {x.body}".trim
+        Fail(e) => return told(Text(e), base)
+    end
+end
+
+rule fetch(h http.Client, base Text, path Text) Text
+    when h.get(base + path)
+        Pass(x) => return f"{x.status} {x.body}".trim
+        Fail(e) => return told(Text(e), base)
+    end
+end
+
+rule send(h http.Client, base Text, path Text, kind Text) Text
+    when h.post(base + path, "payload", kind)
+        Pass(x) => return f"{x.status} {x.body}".trim
+        Fail(e) => return told(Text(e), base)
+    end
+end
+
+rule kind_of(e http.Error) Text
+    when e
+        http.Failed(_, _) => return "http.Failed"
+        _ => return Text(e)
+    end
+end
+
+// a stream, read to its end
+rule stream(h http.Client, clock time.Clock, method Text, address Text, headers {Text: Text}, reason Bool) Text
+    id = h.stream(method, address, "", headers)
+    got = ""
+    each i from 0..2000
+        state = h.state(id)
+        got = got + h.read(id)
+        if state != "running"
+            h.close(id)
+            if state.starts_with("failed:") and not reason
+                return "failed"
+            end
+            return f"{state} {got}".trim
+        end
+        clock.sleep(10)
+    end
+    h.close(id)
+    "still running"
+end
+
+rule main(sys)
+    if sys.args[0] == "serve"
+        _ = serve(sys.net, sys.out)
+        return
+    end
+    p = sys.proc
+    id = p.start(sys.args[0], ["serve"], "")
+    port = p.read_line(id).or("0")
+    base = f"http://127.0.0.1:{port}"
+    h = sys.http
+    clock = sys.clock
+    none = {"X-A": "one"}
+    secret = {"Authorization": "Bearer s", "Cookie": "a=b", "Content-Type": "text/plain", "X-A": "one"}
+
+    // a header that would add a header of its own; nothing of it reaches the server
+    sys.print("value: " + ask(h, "GET", base, "/seen", "", {"X-A": "v\r\nX-Injected: yes"}))
+    sys.print("value, line feed: " + ask(h, "GET", base, "/seen", "", {"X-A": "v\nX-Injected: yes"}))
+    sys.print("name: " + ask(h, "GET", base, "/seen", "", {"X-B\r\nX-Injected: yes": "v"}))
+    sys.print("name, colon: " + ask(h, "GET", base, "/seen", "", {"X-Injected: yes, X-B": "v"}))
+    sys.print("name, empty: " + ask(h, "GET", base, "/seen", "", {"": "injected"}))
+    sys.print("content type: " + send(h, base, "/seen", "text/plain\r\nX-Injected: yes"))
+    sys.print("method: " + ask(h, "GET /injected HTTP/1.1\r\nX-Injected: yes\r\nX-Pad:", base, "/seen", "", none))
+    sys.print("stream value: " + stream(h, clock, "GET", base + "/seen", {"X-A": "v\r\nX-Injected: yes"}, true))
+    sys.print("stream name: " + stream(h, clock, "GET", base + "/seen", {"X-B: 1\r\nX-Injected": "v"}, true))
+    sys.print("stream method: " + stream(h, clock, "GET /injected HTTP/1.1\r\nX-Injected: yes\r\nX-Pad:", base + "/seen", none, true))
+    sys.print("arrived: " + fetch(h, base, "/count"))
+    sys.print("good: " + ask(h, "POST", base, "/seen", "payload", secret))
+    sys.print("empty value: " + ask(h, "GET", base, "/seen", "", {"X-Empty": "", "Authorization": "Bearer s", "X-A": "one"}))
+
+    // redirects
+    sys.print("to the same host: " + ask(h, "GET", base, "/same", "", secret))
+    sys.print("to another port: " + ask(h, "GET", base, "/port", "", secret))
+    sys.print("to another name: " + ask(h, "GET", base, "/name", "", secret))
+    sys.print("there and back: " + ask(h, "GET", base, "/back", "", secret))
+    sys.print("302 of a POST: " + ask(h, "POST", base, "/same", "payload", secret))
+    sys.print("303 of a POST: " + send(h, base, "/303", "text/plain"))
+    sys.print("307 of a POST: " + ask(h, "POST", base, "/307", "payload", secret))
+    sys.print("307 to another port: " + ask(h, "POST", base, "/307port", "payload", secret))
+    sys.print("relative: " + fetch(h, base, "/dir/rel"))
+    sys.print("not ASCII: " + fetch(h, base, "/letter"))
+    sys.print("loop: " + fetch(h, base, "/loop"))
+    sys.print("no address: " + fetch(h, base, "/nowhere"))
+    sys.print("stream to the same host: " + stream(h, clock, "GET", base + "/same", secret, true))
+    sys.print("stream to another port: " + stream(h, clock, "GET", base + "/port", secret, true))
+    sys.print("stream to another name: " + stream(h, clock, "GET", base + "/name", secret, true))
+
+    // replies that end early, and some that do not
+    sys.print("short: " + fetch(h, base, "/short"))
+    sys.print("short, post: " + send(h, base, "/short", "text/plain"))
+    sys.print("nothing came: " + fetch(h, base, "/none"))
+    sys.print("stream short: " + stream(h, clock, "GET", base + "/short", none, true))
+    each path from ["cut", "cutmid", "cutend", "huge", "minus", "letters", "noend"]
+        kind = "Pass"
+        when h.get(base + "/" + path)
+            Pass(x) => kind = f"Pass {x.body.len}"
+            Fail(e) => kind = kind_of(e)
+        end
+        sys.print(f"{path}: {kind}")
+        sys.print(f"stream {path}: " + stream(h, clock, "GET", base + "/" + path, none, false))
+    end
+    each path from ["chunked", "close", "304"]
+        sys.print(f"{path}: " + fetch(h, base, "/" + path))
+        sys.print(f"stream {path}: " + stream(h, clock, "GET", base + "/" + path, none, true))
+    end
+    sys.print("head: " + ask(h, "HEAD", base, "/head", "", none))
+    p.kill(id)
+    p.close(id)
+end

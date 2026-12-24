@@ -14650,17 +14650,6 @@ static int64_t http_fake_status(HuaVal cap, HuaVal url) {
     return c ? c : 200;
 }
 
-#ifdef _WIN32
-static wchar_t* rt_to_wide(const char* s) {
-    if (!s) s = "";
-    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
-    if (n <= 0) n = 1;
-    wchar_t* w = (wchar_t*)xmalloc((size_t)n * sizeof(wchar_t));
-    MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n);
-    return w;
-}
-#endif
-
 /* The errors of a failed request: http.BadUrl(url), http.Unreachable(url, reason), http.TimedOut(url), http.Tls(url, reason),
    http.Failed(url, reason). A reply with any status (404, 500 ...) is not a failure: it is a Response with ok false. */
 static HuaVal http_fail1(const char* name, int64_t tag, HuaVal url) {
@@ -14688,6 +14677,29 @@ static void http_body_of(HuaVal v, const char** p, size_t* n) {
     if (v.tag == HUA_BYTES && v.as.y) { *p = (const char*)v.as.y->data; *n = (size_t)v.as.y->len; return; }
     *p = (v.tag == HUA_TEXT && v.as.t) ? v.as.t : "";
     *n = strlen(*p);
+}
+
+/* the request headers as "Name: value\r\n" lines; -1 when a name or value could add a header line of its own */
+static int hc_headers_text(HuaVal headers, SB* out) {
+    if (headers.tag != HUA_MAP || !headers.as.m) return 0;
+    MAP_FLAT(headers.as.m);
+    for (int64_t i = 0; i < headers.as.m->len; i++) {
+        HuaVal hk = hua_to_text(headers.as.m->entries[i].key);
+        HuaVal hv = hua_to_text(headers.as.m->entries[i].val);
+        if (hk.tag == HUA_TEXT && hk.as.t && hv.tag == HUA_TEXT && hv.as.t) {
+            if (!hk.as.t[0] || strpbrk(hk.as.t, "\r\n:") || strpbrk(hv.as.t, "\r\n")) return -1;
+            sb_str(out, hk.as.t); sb_str(out, ": "); sb_str(out, hv.as.t); sb_str(out, "\r\n");
+        }
+    }
+    return 0;
+}
+
+/* What every request (get, post, request, stream; every system) checks before anything is sent. The headers land in *hb;
+   NULL when the request may go, else the reason it may not. */
+static const char* http_refused(const char* method, HuaVal headers, SB* hb) {
+    if (hc_headers_text(headers, hb) != 0) return "a header name or value holds a line break or a colon";
+    for (const char* q = method; *q; q++) if (!(isalnum((unsigned char)*q) || *q == '-' || *q == '_')) return "the method is not a valid HTTP method";
+    return NULL;
 }
 
 #ifdef _WIN32
@@ -15604,21 +15616,6 @@ static void hc_finish_conn(HttpC* c) {
     hc_reset_conn(c);
 }
 
-/* the request headers as "Name: value\r\n" lines; -1 when a name or value could add a header line of its own */
-static int hc_headers_text(HuaVal headers, SB* out) {
-    if (headers.tag != HUA_MAP || !headers.as.m) return 0;
-    MAP_FLAT(headers.as.m);
-    for (int64_t i = 0; i < headers.as.m->len; i++) {
-        HuaVal hk = hua_to_text(headers.as.m->entries[i].key);
-        HuaVal hv = hua_to_text(headers.as.m->entries[i].val);
-        if (hk.tag == HUA_TEXT && hk.as.t && hv.tag == HUA_TEXT && hv.as.t) {
-            if (!hk.as.t[0] || strpbrk(hk.as.t, "\r\n:") || strpbrk(hv.as.t, "\r\n")) return -1;
-            sb_str(out, hk.as.t); sb_str(out, ": "); sb_str(out, hv.as.t); sb_str(out, "\r\n");
-        }
-    }
-    return 0;
-}
-
 static HuaVal hc_error_val(HttpC* c, HuaVal url) {
     switch (c->ekind) {
         case HCE_BADURL: return HTTP_BAD_URL(url);
@@ -15631,8 +15628,8 @@ static HuaVal hc_error_val(HttpC* c, HuaVal url) {
 
 static HuaVal http_native_request(const char* mstr, HuaVal url, const char* body, size_t blen, HuaVal headers) {
     SB hb = {0};
-    if (hc_headers_text(headers, &hb) != 0) { xfree(hb.buf); return HTTP_FAILED(url, "a header name or value holds a line break or a colon"); }
-    for (const char* q = mstr; *q; q++) if (!(isalnum((unsigned char)*q) || *q == '-' || *q == '_')) { xfree(hb.buf); return HTTP_FAILED(url, "the method is not a valid HTTP method"); }
+    const char* no = http_refused(mstr, headers, &hb);
+    if (no) { xfree(hb.buf); return HTTP_FAILED(url, no); }
     HttpC* c = hc_new(mstr, url.as.t, body, blen, hb.buf, 0, NULL, NULL, NULL);
     xfree(hb.buf);
     if (!c) return HTTP_BAD_URL(url);
@@ -15664,6 +15661,265 @@ static HuaVal http_native_request(const char* mstr, HuaVal url, const char* body
 #ifdef _WIN32
 /* Windows uses WinHTTP and its own certificate store: the TLS engine is not used for http. */
 void hua_http_tls_install(const HuaTlsFns* f, const HuaVal* roots) { (void)f; (void)roots; }
+
+/* One request over WinHTTP, for `request` (and so get and post) and for the worker thread of `stream`. It follows the same rules as the
+   client of Linux and macOS: redirects are followed here and not by WinHTTP, so that Authorization and Cookie stay with the
+   host they were meant for, and a reply that ends early is a failure. Plain malloc/free only: a stream's worker runs it. */
+#define WH_MAX_REDIRECTS 10
+enum { WHF_NONE = 0, WHF_BADURL, WHF_WIN, WHF_TEXT };
+
+typedef struct {
+    const char* method; const char* url; const char* hdrs;   /* UTF-8; hdrs: "Name: value\r\n" lines */
+    const char* body; size_t blen;
+    int idle_ms;                 /* the longest wait for more of the reply */
+    size_t cap;                  /* the most bytes of a reply, 0 = no limit */
+    void* sink; void (*put)(void*, const char*, size_t);
+    volatile int* cancel;        /* NULL, or set by another thread to give up */
+    /* result */
+    int fail; DWORD werr; char why[128]; DWORD status;
+    int opened, in_body;         /* how far it came */
+} WhReq;
+
+typedef struct { int https; INTERNET_PORT port; wchar_t* host; wchar_t* path; } WhTarget;
+
+static void* wh_alloc(size_t n) {
+    void* p = malloc(n ? n : 1);
+    if (!p) { fprintf(stderr, "fault[R809]: out of memory\n"); exit(1); }
+    return p;
+}
+
+static wchar_t* wh_wide(const char* s, size_t len) {
+    int n = len ? MultiByteToWideChar(CP_UTF8, 0, s, (int)len, NULL, 0) : 0;
+    wchar_t* w = (wchar_t*)wh_alloc(((size_t)n + 1) * sizeof(wchar_t));
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s, (int)len, w, n);
+    w[n > 0 ? n : 0] = 0;
+    return w;
+}
+
+static void wh_put_sb(void* sp, const char* d, size_t n) { sb_append((SB*)sp, d, n); }
+
+static void wh_fail_win(WhReq* q, DWORD e) { q->fail = WHF_WIN; q->werr = e; }
+static void wh_fail_text(WhReq* q, const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(q->why, sizeof q->why, fmt, ap);
+    va_end(ap);
+    q->fail = WHF_TEXT;
+}
+
+/* 0 ok, -1 not a usable address */
+static int wh_target(const wchar_t* url, WhTarget* t) {
+    URL_COMPONENTSW uc;
+    memset(&uc, 0, sizeof(uc));
+    memset(t, 0, sizeof(*t));
+    uc.dwStructSize = sizeof(uc);
+    uc.dwHostNameLength = (DWORD)-1;
+    uc.dwUrlPathLength = (DWORD)-1;
+    uc.dwExtraInfoLength = (DWORD)-1;
+    if (!WinHttpCrackUrl(url, 0, 0, &uc) || !uc.lpszHostName || uc.dwHostNameLength == 0) return -1;
+    size_t hn = uc.dwHostNameLength, pn = uc.lpszUrlPath ? uc.dwUrlPathLength : 0, xn = uc.lpszExtraInfo ? uc.dwExtraInfoLength : 0, o = 0;
+    t->host = (wchar_t*)wh_alloc((hn + 1) * sizeof(wchar_t));
+    memcpy(t->host, uc.lpszHostName, hn * sizeof(wchar_t));
+    t->host[hn] = 0;
+    t->path = (wchar_t*)wh_alloc((pn + xn + 2) * sizeof(wchar_t));
+    if (pn == 0) t->path[o++] = L'/';
+    if (pn) { memcpy(t->path + o, uc.lpszUrlPath, pn * sizeof(wchar_t)); o += pn; }
+    if (xn) { memcpy(t->path + o, uc.lpszExtraInfo, xn * sizeof(wchar_t)); o += xn; }
+    t->path[o] = 0;
+    t->port = uc.nPort;
+    t->https = uc.nScheme == INTERNET_SCHEME_HTTPS;
+    return 0;
+}
+
+static void wh_target_free(WhTarget* t) { free(t->host); free(t->path); t->host = t->path = NULL; }
+
+/* take the `.` and `..` steps out of a path, up to its query */
+static void wh_dots(wchar_t* path) {
+    wchar_t* in = path; wchar_t* out = path;
+    while (*in && *in != L'?') {   /* `in` is at a slash */
+        wchar_t* e = in + 1;
+        while (*e && *e != L'/' && *e != L'?') e++;
+        size_t n = (size_t)(e - in);
+        int last = *e != L'/';
+        if (n == 2 && in[1] == L'.') { if (last) *out++ = L'/'; }
+        else if (n == 3 && in[1] == L'.' && in[2] == L'.') {
+            while (out > path && *--out != L'/') {}
+            if (last) *out++ = L'/';
+        } else { memmove(out, in, n * sizeof(wchar_t)); out += n; }
+        in = e;
+    }
+    memmove(out, in, (wcslen(in) + 1) * sizeof(wchar_t));
+}
+
+/* The address a Location header names, seen from `t`: 0 ok, -1 not http or https. The header holds one wchar_t for each byte that was sent. */
+static int wh_location(const WhTarget* t, const wchar_t* loc, WhTarget* nt) {
+    size_t ln = wcslen(loc), cap = ln * 3 + wcslen(t->host) + wcslen(t->path) + 32, o = 0;
+    wchar_t* u = (wchar_t*)wh_alloc(cap * sizeof(wchar_t));
+    size_t sch = 0;
+    while (loc[sch] && !wcschr(L":/?#", loc[sch])) sch++;
+    int rel = 0;
+    if (_wcsnicmp(loc, L"http://", 7) == 0 || _wcsnicmp(loc, L"https://", 8) == 0) u[0] = 0;
+    else if (loc[sch] == L':') { free(u); return -1; }
+    else if (loc[0] == L'/' && loc[1] == L'/') wcscpy(u, t->https ? L"https:" : L"http:");
+    else {
+        int v6 = wcschr(t->host, L':') != NULL && t->host[0] != L'[';
+        swprintf(u, cap, L"%ls%ls%ls%ls:%u", t->https ? L"https://" : L"http://", v6 ? L"[" : L"", t->host, v6 ? L"]" : L"", (unsigned)t->port);
+        rel = 1;
+    }
+    o = wcslen(u);
+    if (rel && loc[0] != L'/') {
+        size_t keep = wcscspn(t->path, loc[0] == L'#' ? L"#" : L"?#");
+        if (loc[0] != L'?' && loc[0] != L'#') while (keep > 0 && t->path[keep - 1] != L'/') keep--;
+        memcpy(u + o, t->path, keep * sizeof(wchar_t));
+        o += keep;
+    }
+    for (const wchar_t* p = loc; *p && *p != L'#'; p++) {
+        char b[4]; int bn = 1;
+        if (*p <= 0xff) b[0] = (char)*p;
+        else bn = WideCharToMultiByte(CP_ACP, 0, p, 1, b, sizeof b, NULL, NULL);
+        for (int i = 0; i < bn; i++) {
+            unsigned char ch = (unsigned char)b[i];
+            if (ch > 0x20 && ch < 0x7f) u[o++] = ch;
+            else { static const wchar_t H[] = L"0123456789ABCDEF"; u[o++] = L'%'; u[o++] = H[ch >> 4]; u[o++] = H[ch & 15]; }
+        }
+    }
+    u[o] = 0;
+    int r = wh_target(u, nt);
+    free(u);
+    if (r == 0) wh_dots(nt->path);
+    return r;
+}
+
+static int wh_named(const char* line, size_t n, const char* names) {   /* is the header line one of `names` (lower case, each ended by a comma) */
+    while (*names) {
+        size_t k = strcspn(names, ",");
+        if (n > k && line[k] == ':' && _strnicmp(line, names, k) == 0) return 1;
+        names += k + 1;
+    }
+    return 0;
+}
+
+/* Give the request its headers, one at a time: WinHTTP refuses a whole list for one line that it does not take, and the rest would be lost. */
+static int wh_headers(WhReq* q, HINTERNET r, const char* drop1, const char* drop2) {
+    for (const char* p = q->hdrs; p && *p; ) {
+        const char* e = strstr(p, "\r\n");
+        size_t n = e ? (size_t)(e - p) : strlen(p);
+        if (!wh_named(p, n, drop1) && !wh_named(p, n, drop2)) {
+            const char* v = (const char*)memchr(p, ':', n);
+            size_t nl = v ? (size_t)(v - p) : n, k = nl + 1;
+            while (k < n && (p[k] == ' ' || p[k] == '\t')) k++;
+            wchar_t* w = wh_wide(p, n);
+            /* with REPLACE an empty value means "take the header away" */
+            BOOL ok = WinHttpAddRequestHeaders(r, w, (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD | (k < n ? WINHTTP_ADDREQ_FLAG_REPLACE : 0));
+            free(w);
+            if (!ok) { wh_fail_text(q, "Windows does not accept the header %.*s", (int)(nl > 60 ? 60 : nl), p); return -1; }
+        }
+        p += n + (e ? 2 : 0);
+    }
+    return 0;
+}
+
+/* a header of the reply as malloc'ed text, NULL when it is not there */
+static wchar_t* wh_reply_header(HINTERNET r, DWORD which) {
+    DWORD n = 0;
+    if (WinHttpQueryHeaders(r, which, WINHTTP_HEADER_NAME_BY_INDEX, WINHTTP_NO_OUTPUT_BUFFER, &n, WINHTTP_NO_HEADER_INDEX)
+        || GetLastError() != ERROR_INSUFFICIENT_BUFFER) return NULL;
+    wchar_t* w = (wchar_t*)wh_alloc((size_t)n + sizeof(wchar_t));
+    if (!WinHttpQueryHeaders(r, which, WINHTTP_HEADER_NAME_BY_INDEX, w, &n, WINHTTP_NO_HEADER_INDEX)) { free(w); return NULL; }
+    w[n / sizeof(wchar_t)] = 0;
+    return w;
+}
+
+/* The body of the reply. WinHTTP reports a chunked body that is cut off or has a bad size as an error of the read, but says nothing when
+   a body is shorter than its Content-Length. */
+static void wh_body(WhReq* q, HINTERNET r, int no_body) {
+    char buf[16384];
+    uint64_t got = 0;
+    q->in_body = 1;
+    for (;;) {
+        DWORD avail = 0, n = 0;
+        if (q->cancel && *q->cancel) return;
+        BOOL ok = WinHttpQueryDataAvailable(r, &avail);
+        if (ok && avail > 0) ok = WinHttpReadData(r, buf, avail < sizeof buf ? avail : (DWORD)sizeof buf, &n);
+        if (!ok) {
+            DWORD e = GetLastError();
+            wchar_t* te = wh_reply_header(r, WINHTTP_QUERY_TRANSFER_ENCODING);
+            if (e == ERROR_WINHTTP_TIMEOUT || e == ERROR_WINHTTP_SECURE_FAILURE) wh_fail_win(q, e);
+            else if (e == ERROR_WINHTTP_INVALID_SERVER_RESPONSE && te) wh_fail_text(q, "the chunked reply was cut off or has a bad chunk size");
+            else wh_fail_text(q, "the connection failed before the whole reply arrived (Windows error %lu)", (unsigned long)e);
+            free(te);
+            return;
+        }
+        if (n == 0) break;
+        got += n;
+        if (q->cap && got > q->cap) { wh_fail_text(q, "the response is larger than 512 MB"); return; }
+        q->put(q->sink, buf, n);
+    }
+    if (no_body) return;
+    wchar_t* te = wh_reply_header(r, WINHTTP_QUERY_TRANSFER_ENCODING);
+    wchar_t* cl = te ? NULL : wh_reply_header(r, WINHTTP_QUERY_CONTENT_LENGTH);
+    if (cl) {
+        uint64_t want = 0;
+        const wchar_t* p = cl;
+        while (*p >= L'0' && *p <= L'9' && want < ((uint64_t)1 << 50)) want = want * 10 + (uint64_t)(*p++ - L'0');
+        if (got < want) wh_fail_text(q, "transfer closed with %llu bytes remaining to read", (unsigned long long)(want - got));
+    }
+    free(te); free(cl);
+}
+
+static void wh_exchange(WhReq* q) {
+    WhTarget t;
+    wchar_t* wurl = wh_wide(q->url, strlen(q->url));
+    int bad = wh_target(wurl, &t);
+    free(wurl);
+    if (bad) { q->fail = WHF_BADURL; return; }
+    const char* method = q->method;
+    size_t blen = q->blen;
+    const char* drop_host = "";   /* what no longer goes along after a redirect to another host */
+    const char* drop_body = "";   /* and after a redirect that turned the request into a GET */
+    HINTERNET s = WinHttpOpen(L"Hooah/3.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!s) wh_fail_win(q, GetLastError());
+    for (int hop = 0; q->fail == WHF_NONE && !(q->cancel && *q->cancel); hop++) {
+        wchar_t* wm = wh_wide(method, strlen(method));
+        HINTERNET c = WinHttpConnect(s, t.host, t.port, 0);
+        HINTERNET r = c ? WinHttpOpenRequest(c, wm, t.path, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, t.https ? WINHTTP_FLAG_SECURE : 0) : NULL;
+        DWORD off = WINHTTP_DISABLE_REDIRECTS, sl = sizeof(q->status);
+        wchar_t* loc = NULL;
+        int again = 0;
+        q->opened = r != NULL;
+        if (!r || !WinHttpSetOption(r, WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof off)) { wh_fail_win(q, GetLastError()); goto next; }
+        WinHttpSetTimeouts(r, 10000, 10000, 15000, q->idle_ms);
+        if (wh_headers(q, r, drop_host, drop_body) != 0) goto next;
+        if (!WinHttpSendRequest(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, blen ? (LPVOID)q->body : WINHTTP_NO_REQUEST_DATA, (DWORD)blen, (DWORD)blen, 0)
+            || !WinHttpReceiveResponse(r, NULL)) { wh_fail_win(q, GetLastError()); goto next; }
+        WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &q->status, &sl, WINHTTP_NO_HEADER_INDEX);
+        DWORD st = q->status;
+        if (st == 301 || st == 302 || st == 303 || st == 307 || st == 308) loc = wh_reply_header(r, WINHTTP_QUERY_LOCATION);
+        if (loc && loc[0]) {
+            WhTarget nt;
+            if (hop >= WH_MAX_REDIRECTS) { wh_fail_text(q, "too many redirects (more than %d)", WH_MAX_REDIRECTS); goto next; }
+            if (wh_location(&t, loc, &nt) != 0) { wh_fail_text(q, "the redirect goes to an address that is not http or https"); goto next; }
+            if (t.https && !nt.https) { wh_target_free(&nt); wh_fail_text(q, "the redirect goes from https to http"); goto next; }
+            if (nt.https != t.https || nt.port != t.port || _wcsicmp(nt.host, t.host) != 0) drop_host = "authorization,cookie,proxy-authorization,";
+            if (st == 303 || ((st == 301 || st == 302) && strcmp(method, "POST") == 0)) {
+                if (strcmp(method, "HEAD") != 0) method = "GET";
+                blen = 0;
+                drop_body = "content-type,content-length,";
+            }
+            wh_target_free(&t);
+            t = nt;
+            again = 1;
+        } else wh_body(q, r, strcmp(method, "HEAD") == 0 || st == 204 || st == 304);
+    next:
+        free(loc);
+        free(wm);
+        if (r) WinHttpCloseHandle(r);
+        if (c) WinHttpCloseHandle(c);
+        if (!again) break;
+    }
+    if (s) WinHttpCloseHandle(s);
+    wh_target_free(&t);
+}
 #endif
 
 /* http.fake route lookup. A route whose value is a list gives its answers one per request, in order (the list shrinks); once they are
@@ -15702,108 +15958,20 @@ HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaV
     const char* ustr = (url.tag == HUA_TEXT && url.as.t) ? url.as.t : "";
     if (!ustr[0] || (strncmp(ustr, "http://", 7) != 0 && strncmp(ustr, "https://", 8) != 0)) return HTTP_BAD_URL(url);
 #ifdef _WIN32
-    wchar_t* wurl = rt_to_wide(ustr);
-    wchar_t* wmeth = rt_to_wide(mstr);
-    URL_COMPONENTSW uc;
-    memset(&uc, 0, sizeof(uc));
-    uc.dwStructSize = sizeof(uc);
-    uc.dwHostNameLength = (DWORD)-1;
-    uc.dwUrlPathLength = (DWORD)-1;
-    uc.dwExtraInfoLength = (DWORD)-1;
-    if (!WinHttpCrackUrl(wurl, 0, 0, &uc) || !uc.lpszHostName || uc.dwHostNameLength == 0) {
-        xfree(wurl);
-        xfree(wmeth);
-        return HTTP_BAD_URL(url);
-    }
-    wchar_t* whost = (wchar_t*)xmalloc(((size_t)uc.dwHostNameLength + 1) * sizeof(wchar_t));
-    memcpy(whost, uc.lpszHostName, (size_t)uc.dwHostNameLength * sizeof(wchar_t));
-    whost[uc.dwHostNameLength] = 0;
-
-    size_t plen = (size_t)uc.dwUrlPathLength + (size_t)uc.dwExtraInfoLength;
-    wchar_t* wpath = (wchar_t*)xmalloc((plen + 2) * sizeof(wchar_t));
-    size_t pos = 0;
-    if (uc.lpszUrlPath && uc.dwUrlPathLength > 0) {
-        memcpy(wpath, uc.lpszUrlPath, (size_t)uc.dwUrlPathLength * sizeof(wchar_t));
-        pos += uc.dwUrlPathLength;
-    } else {
-        wpath[pos++] = L'/';
-    }
-    if (uc.lpszExtraInfo && uc.dwExtraInfoLength > 0) {
-        memcpy(wpath + pos, uc.lpszExtraInfo, (size_t)uc.dwExtraInfoLength * sizeof(wchar_t));
-        pos += uc.dwExtraInfoLength;
-    }
-    wpath[pos] = 0;
-
-    DWORD flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
-    HINTERNET hSess = WinHttpOpen(L"Hooah/3.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    HINTERNET hConn = hSess ? WinHttpConnect(hSess, whost, uc.nPort, 0) : NULL;
-    HINTERNET hReq = hConn ? WinHttpOpenRequest(hConn, wmeth, wpath, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags) : NULL;
-    DWORD open_err = GetLastError();
-    xfree(whost);
-    xfree(wpath);
-    xfree(wurl);
-    xfree(wmeth);
-    if (!hReq) {
-        if (hConn) WinHttpCloseHandle(hConn);
-        if (hSess) WinHttpCloseHandle(hSess);
-        return http_win_error(url, open_err);
-    }
-    WinHttpSetTimeouts(hReq, 10000, 10000, 15000, 30000);
-    if (headers.tag == HUA_MAP && headers.as.m) {
-        SB hb = {0};
-        MAP_FLAT(headers.as.m);
-        for (int64_t i = 0; i < headers.as.m->len; i++) {
-            HuaVal hk = hua_to_text(headers.as.m->entries[i].key);
-            HuaVal hv = hua_to_text(headers.as.m->entries[i].val);
-            if (hk.tag == HUA_TEXT && hk.as.t && hv.tag == HUA_TEXT && hv.as.t) {
-                sb_str(&hb, hk.as.t);
-                sb_str(&hb, ": ");
-                sb_str(&hb, hv.as.t);
-                sb_str(&hb, "\r\n");
-            }
-        }
-        if (hb.buf && hb.len > 0) {
-            wchar_t* wh = rt_to_wide(hb.buf);
-            WinHttpAddRequestHeaders(hReq, wh, (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
-            xfree(wh);
-        }
-        xfree(hb.buf);
-    }
-    DWORD wlen = (DWORD)blen;
-    BOOL ok = WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, wlen ? (LPVOID)bptr : WINHTTP_NO_REQUEST_DATA, wlen, wlen, 0);
-    if (ok) ok = WinHttpReceiveResponse(hReq, NULL);
-    if (!ok) {
-        DWORD le = GetLastError();
-        WinHttpCloseHandle(hReq);
-        WinHttpCloseHandle(hConn);
-        WinHttpCloseHandle(hSess);
-        return http_win_error(url, le);
-    }
-    DWORD status = 0;
-    DWORD slen = sizeof(status);
-    WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &slen, WINHTTP_NO_HEADER_INDEX);
+    SB hb = {0};
+    const char* no = http_refused(mstr, headers, &hb);
+    if (no) { xfree(hb.buf); return HTTP_FAILED(url, no); }
     SB resp = {0};
-    DWORD avail = 0;
-    bool read_failed = false;
-    DWORD read_err = 0;
-    while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
-        if (resp.len + (size_t)avail > HTTP_OUT_CAP) { read_failed = true; read_err = 0; break; }
-        char* chunk = (char*)xmalloc((size_t)avail);
-        DWORD got = 0;
-        BOOL rd_ok = WinHttpReadData(hReq, chunk, avail, &got);
-        if (!rd_ok) { read_err = GetLastError(); read_failed = true; xfree(chunk); break; }
-        if (got == 0) { xfree(chunk); break; }
-        sb_append(&resp, chunk, (size_t)got);
-        xfree(chunk);
-    }
-    WinHttpCloseHandle(hReq);
-    WinHttpCloseHandle(hConn);
-    WinHttpCloseHandle(hSess);
-    if (read_failed) {
-        xfree(resp.buf);
-        return read_err ? http_win_error(url, read_err) : HTTP_FAILED(url, "the response is larger than 512 MB");
-    }
-    HuaVal res = hua_pass(make_http_response((int64_t)status, resp.buf ? resp.buf : "", resp.len));
+    WhReq q = {0};
+    q.method = mstr; q.url = ustr; q.hdrs = hb.buf ? hb.buf : ""; q.body = bptr; q.blen = blen;
+    q.idle_ms = 30000; q.cap = HTTP_OUT_CAP; q.sink = &resp; q.put = wh_put_sb;
+    wh_exchange(&q);
+    xfree(hb.buf);
+    HuaVal res;
+    if (q.fail == WHF_NONE) res = hua_pass(make_http_response((int64_t)q.status, resp.buf ? resp.buf : "", resp.len));
+    else if (q.fail == WHF_BADURL) res = HTTP_BAD_URL(url);
+    else if (q.fail == WHF_TEXT) res = HTTP_FAILED(url, q.why);
+    else res = http_win_error(url, q.werr);
     xfree(resp.buf);
     return res;
 #else
@@ -15826,7 +15994,7 @@ HuaVal hua_http_post(HuaVal cap, HuaVal url, HuaVal body, HuaVal content_type) {
 
 /* ---------------------------------------------------------------- http streams
    client.stream(method, url, body, headers) starts a request on its own thread (Windows) or as a
-   non-blocking curl pipe (elsewhere) and returns at once with a small whole number to hold on to.
+   non-blocking client (elsewhere) and returns at once with a small whole number to hold on to.
    client.read(id) hands back whatever has arrived since the last read; client.state(id) says
    "running", "done:<status>" or "failed:<why>"; client.close(id) lets go. The window loop never waits.
    The worker thread uses plain malloc/free only: the runtime's own allocator is not thread-safe. */
@@ -15893,31 +16061,7 @@ static void rt_stream_free(RtStream* s) {
     s->used = 0;
 }
 
-static void rt_stream_headers_text(HuaVal headers, SB* out) {
-    if (headers.tag != HUA_MAP || !headers.as.m) return;
-    MAP_FLAT(headers.as.m);
-    for (int64_t i = 0; i < headers.as.m->len; i++) {
-        HuaVal hk = hua_to_text(headers.as.m->entries[i].key);
-        HuaVal hv = hua_to_text(headers.as.m->entries[i].val);
-        if (hk.tag == HUA_TEXT && hk.as.t && hv.tag == HUA_TEXT && hv.as.t) {
-            sb_str(out, hk.as.t);
-            sb_str(out, ": ");
-            sb_str(out, hv.as.t);
-            sb_str(out, "\r\n");
-        }
-    }
-}
-
 #ifdef _WIN32
-static wchar_t* rt_wide_plain(const char* s) {
-    int n = MultiByteToWideChar(CP_UTF8, 0, s ? s : "", -1, NULL, 0);
-    if (n <= 0) n = 1;
-    wchar_t* w = (wchar_t*)malloc((size_t)n * sizeof(wchar_t));
-    if (!w) { fprintf(stderr, "fault[R809]: out of memory\n"); exit(1); }
-    MultiByteToWideChar(CP_UTF8, 0, s ? s : "", -1, w, n);
-    return w;
-}
-
 static void rt_stream_finish(RtStream* s, int state, const char* why) {
     EnterCriticalSection(RT_CS(s));
     if (why) { strncpy(s->err, why, sizeof(s->err) - 1); s->err[sizeof(s->err) - 1] = '\0'; }
@@ -15926,80 +16070,24 @@ static void rt_stream_finish(RtStream* s, int state, const char* why) {
     LeaveCriticalSection(RT_CS(s));
 }
 
+static void rt_stream_put_locked(void* sp, const char* d, size_t n) {
+    RtStream* s = (RtStream*)sp;
+    EnterCriticalSection(RT_CS(s));
+    if (!s->orphan) rt_stream_put(s, d, n);
+    LeaveCriticalSection(RT_CS(s));
+}
+
 static DWORD WINAPI rt_stream_worker(LPVOID arg) {
     RtStream* s = (RtStream*)arg;
-    wchar_t* wurl = rt_wide_plain(s->url);
-    wchar_t* wmeth = rt_wide_plain(s->method);
-    URL_COMPONENTSW uc;
-    memset(&uc, 0, sizeof(uc));
-    uc.dwStructSize = sizeof(uc);
-    uc.dwHostNameLength = (DWORD)-1;
-    uc.dwUrlPathLength = (DWORD)-1;
-    uc.dwExtraInfoLength = (DWORD)-1;
-    if (!WinHttpCrackUrl(wurl, 0, 0, &uc) || !uc.lpszHostName || uc.dwHostNameLength == 0) {
-        free(wurl); free(wmeth);
-        rt_stream_finish(s, 2, "invalid url");
-        return 0;
-    }
-    wchar_t* whost = (wchar_t*)malloc(((size_t)uc.dwHostNameLength + 1) * sizeof(wchar_t));
-    memcpy(whost, uc.lpszHostName, (size_t)uc.dwHostNameLength * sizeof(wchar_t));
-    whost[uc.dwHostNameLength] = 0;
-    size_t plen = (size_t)uc.dwUrlPathLength + (size_t)uc.dwExtraInfoLength;
-    wchar_t* wpath = (wchar_t*)malloc((plen + 2) * sizeof(wchar_t));
-    size_t pos = 0;
-    if (uc.lpszUrlPath && uc.dwUrlPathLength > 0) {
-        memcpy(wpath, uc.lpszUrlPath, (size_t)uc.dwUrlPathLength * sizeof(wchar_t));
-        pos += uc.dwUrlPathLength;
-    } else {
-        wpath[pos++] = L'/';
-    }
-    if (uc.lpszExtraInfo && uc.dwExtraInfoLength > 0) {
-        memcpy(wpath + pos, uc.lpszExtraInfo, (size_t)uc.dwExtraInfoLength * sizeof(wchar_t));
-        pos += uc.dwExtraInfoLength;
-    }
-    wpath[pos] = 0;
-    DWORD flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
-    HINTERNET hSess = WinHttpOpen(L"Hooah/3.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    HINTERNET hConn = hSess ? WinHttpConnect(hSess, whost, uc.nPort, 0) : NULL;
-    HINTERNET hReq = hConn ? WinHttpOpenRequest(hConn, wmeth, wpath, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags) : NULL;
-    free(whost); free(wpath); free(wurl); free(wmeth);
-    if (!hReq) {
-        if (hConn) WinHttpCloseHandle(hConn);
-        if (hSess) WinHttpCloseHandle(hSess);
-        rt_stream_finish(s, 2, "connection failed");
-        return 0;
-    }
-    /* a reply can take minutes to be written: wait up to 10 minutes between chunks */
-    WinHttpSetTimeouts(hReq, 10000, 10000, 15000, 600000);
-    if (s->hdrs && s->hdrs[0]) {
-        wchar_t* wh = rt_wide_plain(s->hdrs);
-        WinHttpAddRequestHeaders(hReq, wh, (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
-        free(wh);
-    }
-    DWORD blen = (DWORD)strlen(s->body);
-    BOOL ok = WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, blen ? (LPVOID)s->body : WINHTTP_NO_REQUEST_DATA, blen, blen, 0);
-    if (ok) ok = WinHttpReceiveResponse(hReq, NULL);
-    if (!ok) {
-        WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSess);
-        rt_stream_finish(s, 2, "request failed");
-        return 0;
-    }
-    DWORD status = 0;
-    DWORD slen = sizeof(status);
-    WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &slen, WINHTTP_NO_HEADER_INDEX);
-    DWORD avail = 0;
-    char chunk[4096];
-    while (!s->cancel && WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
-        if (avail > sizeof(chunk)) avail = sizeof(chunk);
-        DWORD got = 0;
-        if (!WinHttpReadData(hReq, chunk, avail, &got) || got == 0) break;
-        EnterCriticalSection(RT_CS(s));
-        if (!s->orphan) rt_stream_put(s, chunk, (size_t)got);
-        LeaveCriticalSection(RT_CS(s));
-    }
-    WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSess);
-    s->status = (long)status;
-    rt_stream_finish(s, 1, NULL);
+    WhReq q = {0};
+    q.method = s->method; q.url = s->url; q.hdrs = s->hdrs; q.body = s->body; q.blen = strlen(s->body);
+    q.idle_ms = 600000;   /* a reply can take minutes to be written: wait up to 10 minutes between chunks */
+    q.sink = s; q.put = rt_stream_put_locked; q.cancel = &s->cancel;
+    wh_exchange(&q);
+    s->status = (long)q.status;
+    if (q.fail == WHF_NONE) rt_stream_finish(s, 1, NULL);
+    else rt_stream_finish(s, 2, q.fail == WHF_BADURL ? "invalid url" : q.fail == WHF_TEXT ? q.why
+        : q.in_body && q.werr == 12002 ? "timed out" : q.opened ? "request failed" : "connection failed");
     return 0;
 }
 #else
@@ -16051,31 +16139,31 @@ HuaVal hua_http_stream(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVa
         return hua_int(slot + 1);
     }
     if (strncmp(ustr, "http://", 7) != 0 && strncmp(ustr, "https://", 8) != 0) return hua_int(0);
+    SB hb = {0};
+    const char* no = http_refused(mstr, headers, &hb);
+    s->used = 1;
+    if (no) {
+        snprintf(s->err, sizeof(s->err), "%s", no);
+        s->state = 2;
+        xfree(hb.buf);
+        return hua_int(slot + 1);
+    }
+#ifdef _WIN32
     s->method = rt_dup(mstr);
     s->url = rt_dup(ustr);
     s->body = rt_dup(bstr);
-    SB hb = {0};
-    rt_stream_headers_text(headers, &hb);
-    s->hdrs = rt_dup(hb.buf ? hb.buf : "");
+    s->hdrs = rt_dup(hb.buf);
     xfree(hb.buf);
-#ifdef _WIN32
-    s->used = 1;
     s->th = CreateThread(NULL, 0, rt_stream_worker, s, 0, NULL);
     if (!s->th) { rt_stream_free(s); return hua_int(0); }
     CloseHandle(s->th);
     s->th = NULL;
 #else
     {
-        SB hb2 = {0};
-        HttpC* c = NULL;
-        s->used = 1;
-        if (hc_headers_text(headers, &hb2) != 0) { snprintf(s->err, sizeof(s->err), "a header name or value holds a line break or a colon"); s->state = 2; }
-        else {
-            c = hc_new(mstr, ustr, bstr, strlen(bstr), hb2.buf, 1, s, hc_sink_put, hc_sink_reset);
-            if (!c) { snprintf(s->err, sizeof(s->err), "the url is not valid"); s->state = 2; }
-            else s->hc = c;
-        }
-        xfree(hb2.buf);
+        HttpC* c = hc_new(mstr, ustr, bstr, strlen(bstr), hb.buf, 1, s, hc_sink_put, hc_sink_reset);
+        if (!c) { snprintf(s->err, sizeof(s->err), "the url is not valid"); s->state = 2; }
+        else s->hc = c;
+        xfree(hb.buf);
     }
 #endif
     return hua_int(slot + 1);
