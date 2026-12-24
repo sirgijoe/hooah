@@ -241,6 +241,23 @@ end
 >> _try("", "ATTACH DATABASE 'relative.db' AS other", _none()) == "Denied"
 >> _try("", "ATTACH DATABASE ':memory:' AS other", _none()) == "Denied"
 >> _try("CREATE TABLE t(a)", "VACUUM INTO '/tmp/hua-sqlite-test-copy.db'", _none()) == "Denied"
+// the name of the file as a parameter or an expression is refused like a literal one (S1, Dec 2026: `ATTACH DATABASE ?` was let through)
+>> _try("", "ATTACH DATABASE ? AS other", [_s("hua-sqlite-test.db")]) == "Denied"
+>> _try("", "ATTACH DATABASE ?1 AS other", [_s(":memory:")]) == "Denied"
+>> _try("", "ATTACH DATABASE :name AS other", [_s("hua-sqlite-test.db")]) == "Denied"
+>> _try("", "attach/**/? as other", [_s("hua-sqlite-test.db")]) == "Denied"
+>> _try("", "ATTACH DATABASE ? AS other", [sqlite.Blob(Bytes("hua-sqlite-test.db"))]) == "Denied"
+>> _try("", "ATTACH DATABASE 'hua-sqlite' || '-test.db' AS other", _none()) == "Denied"
+>> _try("", "ATTACH DATABASE ('hua-sqlite-test.db') AS other", _none()) == "Denied"
+>> _try("", "ATTACH DATABASE lower('HUA-SQLITE-TEST.DB') AS other", _none()) == "Denied"
+>> _try("", "ATTACH DATABASE CAST('hua-sqlite-test.db' AS TEXT) AS other", _none()) == "Denied"
+>> _try("", "EXPLAIN ATTACH DATABASE ? AS other", [_s("hua-sqlite-test.db")]) == "Denied"
+>> _try("CREATE TABLE t(a)", "VACUUM INTO ?", [_s("hua-sqlite-test-copy.db")]) == "Denied"
+>> _try("CREATE TABLE t(a)", "VACUUM main INTO 'hua-sqlite' || '-test-copy.db'", _none()) == "Denied"
+// the pragmas that move the folders SQLite writes to, for the whole process
+>> _try("", "PRAGMA data_store_directory = '.'", _none()) == "Denied"
+>> _try("", "PRAGMA main.Data_Store_Directory('.')", _none()) == "Denied"
+>> _try("", "PRAGMA temp_store_directory = '.'", _none()) == "Denied"
 >> _try("CREATE TABLE t(a); INSERT INTO t VALUES (1)", "VACUUM", _none()) == "ok 0"
 >> _try("", "SELECT load_extension('/lib/x.so')", _none()) == "Sql"
 >> _try("", "SELECT readfile('/etc/passwd')", _none()) == "Sql"
@@ -651,6 +668,7 @@ end
 >> _script("CREATE TABLE a(x); INSERT INTO a VALUES (?)") == "Misuse"
 >> _script("CREATE TABLE a(x UNIQUE); INSERT INTO a VALUES (1); INSERT INTO a VALUES (1)") == "Constraint 2067"
 >> _script("ATTACH 'x.db' AS y") == "Denied"
+>> _script("ATTACH 'x' || '.db' AS y") == "Denied"
 
 // a script stops at the first error, and what ran before it stays
 rule _script_partial() Int fails sqlite.Error

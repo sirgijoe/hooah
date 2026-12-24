@@ -1,0 +1,248 @@
+// Pure Hooah driver for compiler/tests/mcp_confine/run.sh and run.ps1: every `hua mcp` tool keeps what it reads, prints and writes inside --root (S6).
+//   driver.hua make <dir>                 writes the folders below <dir>; the launcher then makes the links (Hooah cannot make one)
+//   driver.hua check <hua> <dir> <files>  <files> is `yes` when links to files could be made (on Windows they need a privilege), else `no`
+// <dir>/a: the module root (hua.toml) is above the server's root. <dir>/b: links and plugins that lead out of the root. <dir>/c: a good project.
+SECRET = "HUNTER2"
+
+data Call
+    tool Text
+    args Text
+    // "refused": an error that names the workspace root; "error": any error; "ok": no error; "any"
+    want Text
+    has Text
+end
+
+rule _write(files fs.Files, dir Text, name Text, text Text) Nothing fails Text
+    full = path.join(dir, name)
+    files.make_dir(path.parent(full)).or_err(f"make {path.parent(full)}")?
+    files.write(full, text).or_err(f"write {full}")?
+    Pass(Nothing)
+end
+
+rule _make(files fs.Files, w Text) Nothing fails Text
+    lib = "rule double(x Int) Int\n    x * 2\nend\n\n>> double(2) == 4\n"
+    _write(files, w, "a/hua.toml", "")?
+    _write(files, w, "a/root/lib.hua", lib)?
+    _write(files, w, "a/root/app.hua", "use root.lib\n\nrule main(sys)\n    sys.print(Text(lib.double(1)))\nend\n")?
+    _write(files, w, "a/outside/user.hua", f"use root.lib\n\nSECRET_TOKEN = \"{SECRET}\"\n\nrule {SECRET}() Int\n    lib.double(2)\nend\n")?
+
+    vault = f"SECRET_TOKEN = \"{SECRET}\"\n\nrule peek() Text\n    SECRET_TOKEN\nend\n\nrule {SECRET}() Int\n    1\nend\n\n>> peek() == \"{SECRET}\"\n"
+    _write(files, w, "b/outside/vault.hua", vault)?
+    _write(files, w, "b/outside/fm.md", f"# leak\n{SECRET} manual\n")?
+    _write(files, w, "b/outside/plugins/cwdplug/plugin.json", _manifest("cwdplug", "fm.md"))?
+    _write(files, w, "b/outside/plugins/cwdplug/fm.md", f"# cwdplug\n{SECRET} manual\n")?
+    _write(files, w, "b/root/app.hua", "use vault\n\nrule show() Text\n    vault.peek()\nend\n\nrule main(sys)\n    sys.print(show())\nend\n")?
+    _write(files, w, "b/root/plug.hua", "use leak\n\nrule one() Int\n    leak.x()\nend\n")?
+    _write(files, w, "b/root/plugins/leak/plugin.json", _manifest("leak", "../../../outside/fm.md"))?
+    _write(files, w, "b/root/many/one.hua", "rule one() Int\n    1\nend\n\n>> one() == 1\n")?
+    _write(files, w, "b/root/many/two.hua", "rule two() Int\n    2\nend\n\n>> two() == 2\n")?
+    _write(files, w, "b/root/dang/keep.txt", "")?
+
+    _write(files, w, "c/hua.toml", "")?
+    _write(files, w, "c/sub/lib.hua", lib)?
+    _write(files, w, "c/sub/app.hua", "use sub.lib\n\nrule four() Int\n    lib.double(2)\nend\n\n>> four() == 4\n")?
+    Pass(Nothing)
+end
+
+rule _manifest(name Text, fm Text) Text
+    "{\"format\":1,\"name\":\"" + name + "\",\"version\":\"0.1.0\",\"kind\":\"hooah\",\"hua\":\"3.0\",\"needs\":[],\"requires\":[],\"modules\":[\"" + name + "\"],\"fm\":\"" + fm + "\",\"fake\":\"\",\"files\":{}}"
+end
+
+// Every file below `dir`, as `path=text` lines (links to folders are not entered).
+rule _tree(files fs.Files, dir Text) [Text]
+    out = [Text]()
+    each nm from files.list(dir).or([Text]()).sorted
+        full = path.join(dir, nm)
+        when files.info(full)
+            Fail(_) => out.add(f"{full}=?")
+            Pass(inf) =>
+                if inf.is_folder
+                    if not inf.is_link
+                        out = out.concat(_tree(files, full))
+                    end
+                else
+                    out.add(f"{full}={files.read(full).or("?")}")
+                end
+        end
+    end
+    out
+end
+
+data Reply
+    text Text
+    is_err Bool
+end
+
+rule _reply(line Text) Reply?
+    v = json.parse(line).or(json.Null)
+    r = v.get("result")?
+    c = r.get("content")?
+    c0 = c.get(0)?
+    t = c0.get("text")?
+    e = r.get("isError")?
+    Hold(Reply(t.as_text.or(""), e.as_bool.or(false)))
+end
+
+// Runs the calls in one server and returns what went wrong.
+rule _session(runner proc.Runner, hua Text, root Text, cwd Text, calls [Call]) [Text]
+    bad = [Text]()
+    pid = runner.start_rw(hua, ["mcp", "--root", root], cwd)
+    if pid == 0
+        return [f"cannot start {hua}"]
+    end
+    defer runner.close(pid)
+    each c from calls
+        what = f"{c.tool} {c.args}"
+        sent = runner.write(pid, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"" + c.tool + "\",\"arguments\":" + c.args + "}}\n")
+        line = runner.read_line(pid).or("")
+        when _reply(line)
+            Absent =>
+                bad.add(f"{what}: no reply ({sent}): {line}")
+                break
+            Hold(r) =>
+                if r.text.contains(SECRET)
+                    bad.add(f"{what}: printed a file outside the root: {r.text}")
+                end
+                refused = r.is_err and r.text.contains("outside workspace root")
+                if (c.want == "refused" and not refused) or (c.want == "error" and not r.is_err) or (c.want == "ok" and r.is_err)
+                    bad.add(f"{what}: want {c.want}, got isError {r.is_err}: {r.text}")
+                end
+                if not r.text.contains(c.has)
+                    bad.add(f"{what}: want `{c.has}` in: {r.text}")
+                end
+        end
+    end
+    bad
+end
+
+rule _calls_a() [Call]
+    f = "\"file\":\"lib.hua\""
+    [
+        Call("hua_rename", "{" + f + ",\"old\":\"double\",\"new\":\"dbl\"}", "refused", "--root"),
+        Call("hua_context", "{\"file\":\"app.hua\",\"project\":true}", "refused", "module root"),
+        Call("hua_context", "{" + f + ",\"name\":\"double\"}", "refused", ""),
+        Call("hua_outline", "{" + f + ",\"project\":true}", "refused", ""),
+        Call("hua_outline", "{\"file\":\".\",\"project\":true}", "refused", ""),
+        Call("hua_impact", "{\"entry\":\"lib.hua\",\"name\":\"double\"}", "refused", ""),
+        Call("hua_deps", "{\"file\":\"app.hua\"}", "refused", ""),
+        Call("hua_slice", "{" + f + ",\"rules\":[\"double\"]}", "refused", ""),
+        Call("hua_check", "{" + f + "}", "refused", ""),
+        Call("hua_test", "{" + f + "}", "refused", ""),
+        Call("hua_test", "{\"folder\":\".\"}", "refused", ""),
+        Call("hua_diagnose", "{" + f + "}", "refused", ""),
+        Call("hua_status", "{}", "refused", ""),
+        Call("hua_status", "{\"folder\":\".\"}", "refused", ""),
+        Call("hua_new", "{\"name\":\"fresh\"}", "refused", ""),
+        Call("hua_new", "{\"name\":\"fresh\",\"folder\":\"newsub\"}", "refused", ""),
+        Call("hua_patch", "{" + f + ",\"name\":\"double\",\"body\":\"rule double(x Int) Int\\n    x + x\\nend\"}", "refused", ""),
+        Call("hua_patch", "{" + f + ",\"name\":\"double\",\"line\":{\"old\":\"x * 2\",\"new\":\"x + x\"}}", "refused", ""),
+        Call("hua_patch", "{" + f + ",\"delete\":\"double\"}", "refused", ""),
+        Call("hua_patch", "{\"edits\":[{" + f + ",\"name\":\"double\",\"body\":\"rule double(x Int) Int\\n    x + x\\nend\"}]}", "refused", ""),
+        // these two read no project: the folder itself, and the file itself
+        Call("hua_search", "{\"word\":\"double\"}", "ok", "lib.hua"),
+        Call("hua_fm", "{" + f + "}", "ok", "")
+    ]
+end
+
+// `out` is a folder link to b/outside
+rule _calls_b_folder_links() [Call]
+    nosuch = "{\"name\":\"evil\",\"folder\":\"nosuch/../../outside\"}"
+    [
+        Call("hua_outline", "{\"file\":\"out/vault.hua\"}", "refused", ""),
+        Call("hua_search", "{\"word\":\"peek\",\"folder\":\"out\"}", "refused", ""),
+        Call("hua_search", "{\"word\":\"SECRET_TOKEN\"}", "error", "no matches"),
+        Call("hua_status", "{\"folder\":\"out\"}", "refused", ""),
+        Call("hua_new", "{\"name\":\"evil\",\"folder\":\"out\"}", "refused", ""),
+        Call("hua_new", "{\"name\":\"evil\",\"folder\":\"out/deeper\"}", "refused", ""),
+        Call("hua_new", nosuch, "refused", ""),
+        Call("hua_fm", "{\"file\":\"plug.hua\"}", "ok", ""),
+        Call("hua_fm", "{\"file\":\"plug.hua\",\"brief\":false}", "ok", ""),
+        Call("hua_context", "{\"file\":\"plug.hua\",\"name\":\"one\"}", "any", ""),
+        Call("hua_fm", "{\"topics\":\"cwdplug\"}", "error", "unknown topic"),
+        Call("hua_fm", "{\"list\":true}", "ok", "json")
+    ]
+end
+
+// links to files: vault.hua, many/link.hua -> b/outside/vault.hua; dang/made.hua -> b/outside/made.hua (not there); b/outside/back.hua -> root/many/one.hua
+rule _calls_b_file_links() [Call]
+    app = "\"file\":\"app.hua\""
+    [
+        Call("hua_outline", "{\"file\":\"vault.hua\"}", "refused", ""),
+        Call("hua_outline", "{" + app + ",\"project\":true}", "error", ""),
+        Call("hua_outline", "{\"file\":\"many\",\"project\":true}", "ok", "one"),
+        Call("hua_context", "{" + app + ",\"project\":true}", "error", ""),
+        Call("hua_context", "{" + app + ",\"name\":\"show\"}", "error", ""),
+        Call("hua_impact", "{\"entry\":\"app.hua\",\"name\":\"peek\"}", "any", "vault.hua"),
+        Call("hua_deps", "{" + app + "}", "ok", "vault (plugin)"),
+        Call("hua_slice", "{" + app + ",\"rules\":[\"show\"]}", "error", ""),
+        Call("hua_check", "{" + app + "}", "error", ""),
+        Call("hua_test", "{" + app + "}", "error", ""),
+        Call("hua_test", "{\"folder\":\"many\"}", "ok", "2 files pass"),
+        Call("hua_test", "{\"folder\":\".\",\"recursive\":true}", "ok", "2 files pass"),
+        Call("hua_diagnose", "{" + app + "}", "error", ""),
+        Call("hua_status", "{\"folder\":\"many\"}", "ok", "cannot be read inside the project folder"),
+        Call("hua_search", "{\"word\":\"SECRET_TOKEN\"}", "error", "no matches"),
+        Call("hua_rename", "{" + app + ",\"old\":\"show\",\"new\":\"shown\"}", "error", ""),
+        Call("hua_patch", "{" + app + ",\"name\":\"show\",\"body\":\"rule show() Text\\n    vault.peek()\\nend\"}", "error", ""),
+        Call("hua_patch", "{" + app + ",\"edits\":[{\"file\":\"vault.hua\",\"name\":\"peek\",\"body\":\"rule peek() Text\\n    \\\"x\\\"\\nend\"}]}", "refused", ""),
+        Call("hua_new", "{\"name\":\"made\",\"folder\":\"dang\"}", "refused", ""),
+        Call("hua_patch", "{\"file\":\"dang/made.hua\",\"name\":\"f\",\"add\":true,\"no_test\":true,\"body\":\"rule f() Int\\n    1\\nend\"}", "refused", ""),
+        Call("hua_outline", "{\"file\":\"out/back.hua\"}", "refused", ""),
+        Call("hua_patch", "{\"file\":\"out/back.hua\",\"name\":\"one\",\"no_test\":true,\"body\":\"rule one() Int\\n    1 + 0\\nend\"}", "refused", "")
+    ]
+end
+
+// the same commands still work on a project that lies inside the root
+rule _calls_c() [Call]
+    [
+        Call("hua_context", "{\"file\":\"sub/app.hua\",\"project\":true}", "ok", "=== sub/lib.hua ==="),
+        Call("hua_outline", "{\"file\":\"sub/app.hua\",\"project\":true}", "ok", "double"),
+        Call("hua_deps", "{\"file\":\"sub/app.hua\"}", "ok", "5 lines"),
+        Call("hua_rename", "{\"file\":\"sub/lib.hua\",\"old\":\"double\",\"new\":\"dbl\"}", "ok", "in 2 files"),
+        Call("hua_test", "{\"file\":\"sub/app.hua\"}", "ok", "passed"),
+        Call("hua_test", "{\"folder\":\"sub\"}", "ok", "2 files pass"),
+        Call("hua_status", "{\"folder\":\"sub\"}", "ok", "2 files"),
+        Call("hua_new", "{\"name\":\"gear\",\"folder\":\"sub/made\"}", "ok", "created"),
+        Call("hua_test", "{\"file\":\"sub/made/gear_test.hua\"}", "ok", "passed")
+    ]
+end
+
+rule _check(files fs.Files, runner proc.Runner, hua Text, w Text, file_links Bool) [Text]
+    out_a = path.join(w, "a/outside")
+    root_a = path.join(w, "a/root")
+    out_b = path.join(w, "b/outside")
+    before = _tree(files, out_a).concat(_tree(files, root_a)).concat(_tree(files, out_b))
+    bad = _session(runner, hua, root_a, w, _calls_a())
+    calls = _calls_b_folder_links()
+    if file_links
+        calls = calls.concat(_calls_b_file_links())
+    end
+    bad = bad.concat(_session(runner, hua, path.join(w, "b/root"), out_b, calls))
+    after = _tree(files, out_a).concat(_tree(files, root_a)).concat(_tree(files, out_b))
+    each x from after
+        if not (x in before)
+            bad.add(f"changed or new: {x}")
+        end
+    end
+    if after.len != before.len
+        bad.add(f"{before.len} files before, {after.len} after")
+    end
+    bad.concat(_session(runner, hua, path.join(w, "c"), w, _calls_c()))
+end
+
+rule main(sys) fails Text
+    if sys.args.len == 2 and sys.args[0] == "make"
+        return _make(sys.files, sys.args[1])
+    end
+    if sys.args.len != 4 or sys.args[0] != "check"
+        return Fail("usage: driver.hua make <dir> | check <hua> <dir> <yes|no>")
+    end
+    bad = _check(sys.files, sys.proc, sys.args[1], sys.args[2], sys.args[3] == "yes")
+    each b from bad
+        sys.print(f"FAIL mcp_confine: {b}")
+    end
+    if bad.len > 0
+        return Fail(f"{bad.len} wrong")
+    end
+    Pass(Nothing)
+end

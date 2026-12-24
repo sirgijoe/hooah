@@ -61,6 +61,26 @@ rule _persist(sys_files fs.Files, dir Text) Text fails sqlite.Error
     Pass(f"{_count(again)} {Text(rows[1]["name"])} {Text(rows[0]["blob"])}")
 end
 
+// S1: another database file named by a parameter or an expression, through any open database: the ATTACH and then a read through it
+rule _attach_kinds(db sqlite.Db, other Text) Text
+    got = [Text]()
+    each sql from ["ATTACH DATABASE ? AS s", "ATTACH DATABASE ? || '' AS s"]
+        when sqlite.exec(db, sql, [sqlite.Str(other)])
+            Fail(e) => got.add(_kind(e))
+            Pass(n) => got.add(f"ok {n}")
+        end
+        when sqlite.query(db, "SELECT k FROM s.keys", _none())
+            Fail(e) => got.add(_kind(e))
+            Pass(rows) => got.add(f"READ {rows}")
+        end
+    end
+    when sqlite.exec(db, "VACUUM INTO ?", [sqlite.Str(other + ".copy")])
+        Fail(e) => got.add(_kind(e))
+        Pass(n) => got.add(f"ok {n}")
+    end
+    got.join(" ")
+end
+
 rule main(sys) fails Text
     dir = sys.args[0]
     files = sys.files
@@ -84,6 +104,22 @@ rule main(sys) fails Text
     sys.print(f"outside, up: {_open_kind(rd, "../app.db")}")
     sys.print(f"outside, absolute: {_open_kind(rd, "/etc/passwd")}")
     sys.print(f"outside, deep: {_open_kind(rd, "sub/../../app.db")}")
+
+    // S1: SQL reaches no other database file, from a read-only folder or a full one
+    files.make_dir(path.join(dir, "box")).or_err("box")?
+    secret = path.join(dir, "secret.db")
+    sdb = sqlite.open(files, secret).or_err("secret")?
+    sqlite.script(sdb, "CREATE TABLE keys(k); INSERT INTO keys VALUES ('TOP-SECRET')").or_err("secret table")?
+    sqlite.close(sdb).or_err("secret close")?
+    bdb = sqlite.open(files, path.join(dir, "box/a.db")).or_err("box db")?
+    sqlite.script(bdb, "CREATE TABLE t(x)").or_err("box table")?
+    sys.print(f"attach with a full capability: {_attach_kinds(bdb, secret)}")
+    sys.print(f"attach of a new file: {_attach_kinds(bdb, path.join(dir, "made.db"))}")
+    sqlite.close(bdb).or_err("box close")?
+    rbox = sqlite.open(files.read_only(path.join(dir, "box")), "a.db").or_err("open box ro")?
+    sys.print(f"attach through a read-only folder: {_attach_kinds(rbox, secret)}")
+    sqlite.close(rbox).or_err("rbox close")?
+    sys.print(f"files after the attaches: {files.list(dir).or([Text]()).sorted.join(",")}")
 
     // a file that is not a database
     files.write(path.join(dir, "text.db"), "this is a text file, not a database, and long enough to be read as a header").or_err("write")?

@@ -155,16 +155,33 @@ rule _confine_path(files fs.Files, cfg McpCfg, raw Text, for_write Bool, base_di
     if not _is_abs(raw, cfg.is_win)
         joined = path.join(base, raw)
     end
+    unclear = f"Refused: '{raw}' cannot be resolved (a link that leads nowhere?), so it may lie outside workspace root {cfg.work_root}"
     resolved = ""
     when files.realpath(joined)
-        Pass(rp) => resolved = rp
+        Pass(rp) =>
+            resolved = rp
+            // The folder that holds the name counts too: a new file is written beside it and the module root is looked up from it, and with
+            // `out/back.hua` (`out` a link out of the root, `back.hua` a link into it) only the file itself is inside.
+            up = path.parent(joined)
+            if up != "" and _norm_path(rp, cfg.is_win) != _norm_path(cfg.work_root, cfg.is_win)
+                if not _is_within(files.realpath(up).or(""), cfg.work_root, cfg.is_win)
+                    return Fail(f"Refused: the folder of '{raw}' resolves outside workspace root {cfg.work_root}")
+                end
+            end
         Fail(_) =>
+            // it is there but leads nowhere: writing to it would make the file it points to, wherever that is
+            if files.info(joined).is_pass
+                return Fail(unclear)
+            end
             cur = joined
             tail = [Text]()
             found = false
             while not found
                 par = path.parent(cur)
                 nm = path.name(cur)
+                if nm == ".."
+                    return Fail(unclear)
+                end
                 if nm != ""
                     tail.add(nm)
                 end
@@ -180,7 +197,11 @@ rule _confine_path(files fs.Files, cfg McpCfg, raw Text, for_write Bool, base_di
                             ti -= 1
                         end
                         found = true
-                    Fail(_) => cur = par
+                    Fail(_) =>
+                        if files.info(par).is_pass
+                            return Fail(unclear)
+                        end
+                        cur = par
                 end
             end
             if not found
@@ -197,6 +218,73 @@ rule _confine_path(files fs.Files, cfg McpCfg, raw Text, for_write Bool, base_di
         return Pass(joined.replace("/", "\\"))
     end
     Pass(joined)
+end
+
+// Why the project of `file` (a file, or a folder) may not be used, "" when it may. A command reads its project from the module root: the nearest
+// folder at or above the file that holds hua.toml (impact.find_root). When that folder is above the workspace root, the project is made of files
+// outside it, and a project-wide command (rename, context, check, ..) would read and write them. The command keeps its reads inside the module root
+// (`read_only`), so a module root inside the workspace root keeps them inside the workspace root.
+rule _project_refusal(files fs.Read, cfg McpCfg, raw Text, file Text) Text
+    cur = file
+    when files.info(file)
+        Pass(inf) =>
+            if not inf.is_folder
+                cur = path.parent(file)
+            end
+        Fail(_) => cur = path.parent(file)
+    end
+    d = ""
+    while d == ""
+        when files.realpath(cur)
+            Pass(rp) => d = rp
+            Fail(_) =>
+                above = path.parent(cur)
+                if above == "" or above == cur
+                    return ""
+                end
+                cur = above
+        end
+    end
+    if cfg.is_win
+        d = d.replace("\\", "/")
+    end
+    each _ from 0..256
+        tp = path.join(d, "hua.toml")
+        if files.exists(tp)
+            if not _is_within(d, cfg.work_root, cfg.is_win)
+                return f"Refused: the module root of '{raw}' is {d} (marked by its hua.toml), outside workspace root {cfg.work_root}; start `hua mcp` with --root {d}, or put a hua.toml in the workspace root"
+            end
+            if not _is_within(files.realpath(tp).or(""), cfg.work_root, cfg.is_win)
+                return f"Refused: {tp} resolves outside workspace root {cfg.work_root}"
+            end
+            return ""
+        end
+        up = path.parent(d)
+        if up == "" or up == "." or up == d
+            break
+        end
+        d = up
+    end
+    ""
+end
+
+>> _project_refusal(fs.fake({"/w/a.hua": ""}), _test_cfg("/w"), "a.hua", "/w/a.hua") == ""
+>> _project_refusal(fs.fake({"/w/hua.toml": "", "/w/s/a.hua": ""}), _test_cfg("/w"), "s/a.hua", "/w/s/a.hua") == ""
+>> _project_refusal(fs.fake({"/w/hua.toml": "", "/w/s/a.hua": ""}), _test_cfg("/w/s"), "a.hua", "/w/s/a.hua").contains("outside workspace root /w/s")
+>> _project_refusal(fs.fake({"/w/hua.toml": "", "/w/s/a.hua": ""}), _test_cfg("/w/s"), "new/b.hua", "/w/s/new/b.hua").contains("module root")
+>> _project_refusal(fs.fake({"/w/hua.toml": "", "/w/s/hua.toml": "", "/w/s/a.hua": ""}), _test_cfg("/w/s"), "a.hua", "/w/s/a.hua") == ""
+rule _test_cfg(root Text) McpCfg
+    McpCfg(root, root, "/repo", "/repo/bin/hua", false, false, "/tmp")
+end
+
+// _confine_path for a file or folder whose project the command reads: its module root must be inside the workspace root too.
+rule _confine_project(files fs.Files, cfg McpCfg, raw Text, for_write Bool, base_dir Text) Text fails Text
+    p = _confine_path(files, cfg, raw, for_write, base_dir)?
+    why = _project_refusal(files, cfg, raw, p)
+    if why != ""
+        return Fail(why)
+    end
+    Pass(p)
 end
 
 rule _combine_out(stdout Text, stderr Text) Text
@@ -451,7 +539,7 @@ rule _call_patch(files fs.Files, runner proc.Runner, cfg McpCfg, args {Text: jso
         if f_raw == ""
             return ToolRes("hua_patch `delete` requires `file`", true)
         end
-        when _confine_path(files, cfg, f_raw, true, "")
+        when _confine_project(files, cfg, f_raw, true, "")
             Fail(e) => return ToolRes(e, true)
             Pass(f) => return _run_driver(runner, cfg, ["patch", f, "--delete", del_name, "--root", cfg.work_root])
         end
@@ -480,7 +568,7 @@ rule _call_patch(files fs.Files, runner proc.Runner, cfg McpCfg, args {Text: jso
             if _has_key(args, "edits") or _has_key(args, "body") or _bool_arg(args, "remove", false) or _bool_arg(args, "add", false)
                 return ToolRes("hua_patch: `line` cannot be combined with `body`, `edits`, `add` or `remove`", true)
             end
-            when _confine_path(files, cfg, f_raw, true, "")
+            when _confine_project(files, cfg, f_raw, true, "")
                 Fail(e) => return ToolRes(e, true)
                 Pass(f) =>
                     cli = ["patch", f, lt, "--line", old_l, new_l, "--root", cfg.work_root]
@@ -495,7 +583,7 @@ rule _call_patch(files fs.Files, runner proc.Runner, cfg McpCfg, args {Text: jso
     entry_confined = ""
     e_raw = _str_arg(args, "entry")
     if e_raw != ""
-        when _confine_path(files, cfg, e_raw, false, "")
+        when _confine_project(files, cfg, e_raw, false, "")
             Fail(e) => return ToolRes(e, true)
             Pass(ep) => entry_confined = ep
         end
@@ -511,7 +599,7 @@ rule _call_patch(files fs.Files, runner proc.Runner, cfg McpCfg, args {Text: jso
                     default_f = ""
                     df_raw = _str_arg(args, "file")
                     if df_raw != ""
-                        when _confine_path(files, cfg, df_raw, true, "")
+                        when _confine_project(files, cfg, df_raw, true, "")
                             Fail(e) => return ToolRes(e, true)
                             Pass(df) => default_f = df
                         end
@@ -543,7 +631,7 @@ rule _call_patch(files fs.Files, runner proc.Runner, cfg McpCfg, args {Text: jso
                         ef_raw = _str_arg(edm, "file")
                         ef_res = default_f
                         if ef_raw != ""
-                            when _confine_path(files, cfg, ef_raw, true, batch_base)
+                            when _confine_project(files, cfg, ef_raw, true, batch_base)
                                 Fail(e) => return ToolRes(e, true)
                                 Pass(ep) => ef_res = ep
                             end
@@ -587,7 +675,7 @@ rule _call_patch(files fs.Files, runner proc.Runner, cfg McpCfg, args {Text: jso
     if f_raw == "" or target == "" or (not _has_key(args, "body") and not _bool_arg(args, "remove", false))
         return ToolRes("hua_patch requires either `edits` or (`file`, `name`, `body`; `body` is optional with `remove`)", true)
     end
-    when _confine_path(files, cfg, f_raw, true, "")
+    when _confine_project(files, cfg, f_raw, true, "")
         Fail(e) => return ToolRes(e, true)
         Pass(f) =>
             tpath = path.join(cfg.tmp_dir, f"hua_mcp_body_{seq}.hua")
@@ -615,7 +703,7 @@ rule _prepare_read_cli(files fs.Files, cfg McpCfg, name Text, args {Text: json.V
         if f_raw == ""
             return CliSpec("done", [Text](), notes, ToolRes("hua_outline requires `file`", true))
         end
-        when _confine_path(files, cfg, f_raw, false, "")
+        when _confine_project(files, cfg, f_raw, false, "")
             Fail(e) => return CliSpec("done", [Text](), notes, ToolRes(e, true))
             Pass(f) =>
                 cli = ["outline", f]
@@ -633,7 +721,7 @@ rule _prepare_read_cli(files fs.Files, cfg McpCfg, name Text, args {Text: json.V
         if f_raw == ""
             return CliSpec("done", [Text](), notes, ToolRes("hua_context requires `file`", true))
         end
-        when _confine_path(files, cfg, f_raw, false, "")
+        when _confine_project(files, cfg, f_raw, false, "")
             Fail(e) => return CliSpec("done", [Text](), notes, ToolRes(e, true))
             Pass(f) =>
                 if _bool_arg(args, "project", false)
@@ -656,7 +744,7 @@ rule _prepare_read_cli(files fs.Files, cfg McpCfg, name Text, args {Text: json.V
                 end
                 e_raw = _str_arg(args, "entry")
                 if e_raw != ""
-                    when _confine_path(files, cfg, e_raw, false, "")
+                    when _confine_project(files, cfg, e_raw, false, "")
                         Fail(ee) => return CliSpec("done", [Text](), notes, ToolRes(ee, true))
                         Pass(ep) =>
                             cli.add("--entry")
@@ -679,7 +767,7 @@ rule _prepare_read_cli(files fs.Files, cfg McpCfg, name Text, args {Text: json.V
         if sym == ""
             return CliSpec("done", [Text](), notes, ToolRes("hua_impact requires `entry` and `name`", true))
         end
-        when _confine_path(files, cfg, e_raw, false, "")
+        when _confine_project(files, cfg, e_raw, false, "")
             Fail(e) => return CliSpec("done", [Text](), notes, ToolRes(e, true))
             Pass(ent) => return CliSpec("bin", ["impact", ent, sym], notes, ToolRes("", false))
         end
@@ -710,7 +798,8 @@ rule _prepare_read_cli(files fs.Files, cfg McpCfg, name Text, args {Text: json.V
         if topics != "" and not _bool_arg(args, "brief", true)
             return CliSpec("done", [Text](), notes, ToolRes("hua_fm: `brief: false` conflicts with `topics` (topic output always starts with the core brief); drop one of them", true))
         end
-        cli = ["fm"]
+        // `--beside`: the project's own plugins/ is the workspace's, not one in the folder the server happens to run in
+        cli = ["fm", "--beside", cfg.raw_root]
         if f_raw != ""
             when _confine_path(files, cfg, f_raw, false, "")
                 Fail(e) => return CliSpec("done", [Text](), notes, ToolRes(e, true))
@@ -754,7 +843,7 @@ rule _prepare_read_cli(files fs.Files, cfg McpCfg, name Text, args {Text: json.V
         if f_raw == ""
             return CliSpec("done", [Text](), notes, ToolRes("hua_deps requires `file`", true))
         end
-        when _confine_path(files, cfg, f_raw, false, "")
+        when _confine_project(files, cfg, f_raw, false, "")
             Fail(e) => return CliSpec("done", [Text](), notes, ToolRes(e, true))
             Pass(f) => return CliSpec("bin", ["deps", f], notes, ToolRes("", false))
         end
@@ -764,7 +853,7 @@ rule _prepare_read_cli(files fs.Files, cfg McpCfg, name Text, args {Text: json.V
         if f_raw == ""
             return CliSpec("done", [Text](), notes, ToolRes("hua_slice requires `file` and `rules`", true))
         end
-        when _confine_path(files, cfg, f_raw, false, "")
+        when _confine_project(files, cfg, f_raw, false, "")
             Fail(e) => return CliSpec("done", [Text](), notes, ToolRes(e, true))
             Pass(f) =>
                 when args.get("rules")
@@ -794,7 +883,7 @@ rule _prepare_read_cli(files fs.Files, cfg McpCfg, name Text, args {Text: json.V
         if f_raw == ""
             return CliSpec("done", [Text](), notes, ToolRes("hua_check requires `file`", true))
         end
-        when _confine_path(files, cfg, f_raw, false, "")
+        when _confine_project(files, cfg, f_raw, false, "")
             Fail(e) => return CliSpec("done", [Text](), notes, ToolRes(e, true))
             Pass(f) =>
                 cli = ["check", f]
@@ -841,7 +930,7 @@ rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args 
         if f_raw == "" or old_n == "" or new_n == ""
             return ToolRes("hua_rename requires `file`, `old` and `new`", true)
         end
-        when _confine_path(files, cfg, f_raw, true, "")
+        when _confine_project(files, cfg, f_raw, true, "")
             Fail(e) => return ToolRes(e, true)
             Pass(f) => return _run_bin(runner, cfg, ["rename", f, old_n, new_n])
         end
@@ -850,11 +939,15 @@ rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args 
         cli = ["status"]
         fld = _str_arg(args, "folder")
         if fld != ""
-            when _confine_path(files, cfg, fld, false, "")
+            when _confine_project(files, cfg, fld, false, "")
                 Fail(e) => return ToolRes(e, true)
                 Pass(fp) => cli.add(fp)
             end
         else
+            why = _project_refusal(files, cfg, ".", cfg.raw_root)
+            if why != ""
+                return ToolRes(why, true)
+            end
             cli.add(cfg.raw_root)
         end
         if _bool_arg(args, "recursive", false)
@@ -867,7 +960,7 @@ rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args 
         if f_raw == ""
             return ToolRes("hua_diagnose requires `file`", true)
         end
-        when _confine_path(files, cfg, f_raw, false, "")
+        when _confine_project(files, cfg, f_raw, false, "")
             Fail(e) => return ToolRes(e, true)
             Pass(f) =>
                 cli = ["diagnose", f]
@@ -887,17 +980,22 @@ rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args 
         if pn == ""
             return ToolRes("hua_new requires `name`", true)
         end
-        cli = ["new", pn]
+        dir = cfg.raw_root
         fld = _str_arg(args, "folder")
         if fld != ""
             when _confine_path(files, cfg, fld, true, "")
                 Fail(e) => return ToolRes(e, true)
-                Pass(fp) => cli.add(fp)
+                Pass(fp) => dir = fp
             end
-        else
-            cli.add(cfg.raw_root)
         end
-        return _run_bin(runner, cfg, cli)
+        // the two files it writes, by name: one of them may be there already as a link
+        each fnm from [f"{pn}.hua", f"{pn}_test.hua"]
+            when _confine_project(files, cfg, path.join(dir, fnm), true, "")
+                Fail(e) => return ToolRes(e, true)
+                Pass(_) => _ = 0
+            end
+        end
+        return _run_bin(runner, cfg, ["new", pn, dir])
     end
     if name == "hua_test"
         fld = _str_arg(args, "folder")
@@ -906,7 +1004,7 @@ rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args 
             if f_raw != "" or _bool_arg(args, "fuzz", false)
                 return ToolRes("hua_test: `folder` cannot be combined with `file` or `fuzz`", true)
             end
-            when _confine_path(files, cfg, fld, false, "")
+            when _confine_project(files, cfg, fld, false, "")
                 Fail(e) => return ToolRes(e, true)
                 Pass(fp) =>
                     cli = ["test", fp]
@@ -922,7 +1020,7 @@ rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args 
         if f_raw == ""
             return ToolRes("hua_test requires `file` (or `folder`)", true)
         end
-        when _confine_path(files, cfg, f_raw, false, "")
+        when _confine_project(files, cfg, f_raw, false, "")
             Fail(e) => return ToolRes(e, true)
             Pass(f) =>
                 cli = ["test"]
@@ -960,7 +1058,7 @@ rule _negotiate(requested Text) Text
     SUPPORTED_PROTOCOLS[SUPPORTED_PROTOCOLS.len - 1]
 end
 
-rule _collect_hua_hashes(files fs.Files, base Text, rel Text, depth Int) [Text]
+rule _collect_hua_hashes(files fs.Files, cfg McpCfg, base Text, rel Text, depth Int) [Text]
     out = [Text]()
     if depth > 8
         return out
@@ -986,8 +1084,12 @@ rule _collect_hua_hashes(files fs.Files, base Text, rel Text, depth Int) [Text]
         when files.info(full)
             Fail(_) => _ = 0
             Pass(st) =>
+                // a link out of the workspace root is not read, here or by any command
+                if st.is_link and not _is_within(files.realpath(full).or(""), cfg.work_root, cfg.is_win)
+                    continue
+                end
                 if st.is_folder
-                    each child_h from _collect_hua_hashes(files, base, sub_rel, depth + 1)
+                    each child_h from _collect_hua_hashes(files, cfg, base, sub_rel, depth + 1)
                         out.add(child_h)
                     end
                 else if name.ends_with(".hua") or name == "hua.toml"
@@ -999,8 +1101,8 @@ rule _collect_hua_hashes(files fs.Files, base Text, rel Text, depth Int) [Text]
     out
 end
 
-rule _dir_tree_hash(files fs.Files, root Text) Text
-    parts = _collect_hua_hashes(files, root, "", 0)
+rule _dir_tree_hash(files fs.Files, cfg McpCfg, root Text) Text
+    parts = _collect_hua_hashes(files, cfg, root, "", 0)
     hash.sha256(parts.join("\n"))
 end
 
@@ -1040,14 +1142,14 @@ rule _cache_key(files fs.Files, cfg McpCfg, name Text, args {Text: json.Value}) 
                 Pass(fp) => sdir = fp
             end
         end
-        return Hold(name + "|" + json.emit(json.Map(args)) + "|" + _dir_tree_hash(files, sdir))
+        return Hold(name + "|" + json.emit(json.Map(args)) + "|" + _dir_tree_hash(files, cfg, sdir))
     end
     if name == "hua_slice" or (name == "hua_outline" and not _bool_arg(args, "project", false))
         f_raw = _str_arg(args, "file")
         if f_raw == ""
             return Absent
         end
-        when _confine_path(files, cfg, f_raw, false, "")
+        when _confine_project(files, cfg, f_raw, false, "")
             Fail(_) => return Absent
             Pass(fp) => return Hold(name + "|" + json.emit(json.Map(args)) + "|" + hash.sha256(files.read(fp).or("")))
         end
@@ -1057,11 +1159,11 @@ rule _cache_key(files fs.Files, cfg McpCfg, name Text, args {Text: json.Value}) 
         if f_raw == ""
             return Absent
         end
-        when _confine_path(files, cfg, f_raw, false, "")
+        when _confine_project(files, cfg, f_raw, false, "")
             Fail(_) => return Absent
             Pass(fp) =>
                 sdir = _scope_dir(files, cfg, fp)
-                return Hold(name + "|" + json.emit(json.Map(args)) + "|" + _dir_tree_hash(files, sdir))
+                return Hold(name + "|" + json.emit(json.Map(args)) + "|" + _dir_tree_hash(files, cfg, sdir))
         end
     end
     if name == "hua_impact"
@@ -1069,11 +1171,11 @@ rule _cache_key(files fs.Files, cfg McpCfg, name Text, args {Text: json.Value}) 
         if e_raw == ""
             return Absent
         end
-        when _confine_path(files, cfg, e_raw, false, "")
+        when _confine_project(files, cfg, e_raw, false, "")
             Fail(_) => return Absent
             Pass(ep) =>
                 sdir = _scope_dir(files, cfg, ep)
-                return Hold(name + "|" + json.emit(json.Map(args)) + "|" + _dir_tree_hash(files, sdir))
+                return Hold(name + "|" + json.emit(json.Map(args)) + "|" + _dir_tree_hash(files, cfg, sdir))
         end
     end
     Absent
