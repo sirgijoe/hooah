@@ -1,0 +1,8 @@
+// S3: the values of a map are copies in an `each`.
+>> grown({"x": [1]}) == {"x": [1]}
+rule grown(m {Text: [Int]}) {Text: [Int]}
+    each v from m.values
+        v.add(9)
+    end
+    m
+end

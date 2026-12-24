@@ -2316,6 +2316,20 @@ reject	compiler/tests/lost_change/module_record.hua	`t` is a copy here, the call
 support	compiler/tests/lost_change/tally.hua
 pass	compiler/tests/lost_change/counted_warn.hua	`t` is a copy here, so the caller's `t.n` does not change
 pass	compiler/tests/lost_change/ok.hua	7 examples: 7 passed
+# S3 (Dec 2026): the same rule for an `each` item, a `when` binding and a local copied from a place
+reject	compiler/tests/lost_change/each_item.hua	line 10: `a` is a copy of the item here, the list `accts` is unchanged, so this change is lost; change the list by index (`each i from 0..accts.len`, then `accts[i].balance`)
+reject	compiler/tests/lost_change/each_field.hua	line 12: `a` is a copy of the item here, the list `accts` is unchanged
+reject	compiler/tests/lost_change/each_values.hua	`v` is a copy of the value here, the map `m` is unchanged, so this change is lost; change the map by key
+reject	compiler/tests/lost_change/each_row.hua	`r` is a copy of the item here, the list `rows` is unchanged
+reject	compiler/tests/lost_change/each_number.hua	`n` is a copy of the item here, the list `ns` is unchanged
+reject	compiler/tests/lost_change/each_shown.hua	line 10: `a` is a copy of the item here
+reject	compiler/tests/lost_change/when_binding.hua	`a` is a copy here, `accts[0]` is unchanged, so this change is lost; change it where it is stored (`accts[0].balance`)
+reject	compiler/tests/lost_change/when_variant.hua	`ps` is a copy here, `s` is unchanged, so this change is lost; after the change assign the new value back (`s = Poly(..)`)
+reject	compiler/tests/lost_change/local_index.hua	`first` is a copy of `accts[0]`, which is unchanged, so this change is lost; change `accts[0].balance` itself
+reject	compiler/tests/lost_change/local_field.hua	`items` is a copy of `c.items`, which is unchanged
+reject	compiler/tests/lost_change/local_get.hua	`it` is a copy of `m[nm]`, which is unchanged
+pass	compiler/tests/lost_change/each_counted_warn.hua	`t` is a copy here, so this changes `t.n` only in this block
+pass	compiler/tests/lost_change/ok_copies.hua	12 examples: 12 passed
 # B100 (Dec 2026): `//` after a value is an error when the whole comment is code whose names the file uses
 reject	compiler/tests/slash_slash/after_name.hua	`//` starts a comment, so `RESOURCES * 3600` is dropped; for integer division write `div`
 reject	compiler/tests/slash_slash/after_member.hua	`//` starts a comment, so `k` is dropped

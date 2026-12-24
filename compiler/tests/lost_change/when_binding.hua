@@ -1,0 +1,14 @@
+// S3: the name a `when` arm binds is a copy of the value inside.
+data Acct
+    name Text
+    balance Int
+end
+
+>> spent([Acct("a", 1)]) == 1
+rule spent(accts [Acct]) Int
+    when accts.first
+        Hold(a) => a.balance = 77
+        Absent => _ = 0
+    end
+    accts[0].balance
+end

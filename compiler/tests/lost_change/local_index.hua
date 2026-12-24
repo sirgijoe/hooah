@@ -1,0 +1,12 @@
+// S3: a local taken from a list is a copy; `accts[0]` stays as it was.
+data Acct
+    name Text
+    balance Int
+end
+
+>> first_balance([Acct("a", 1)]) == 1
+rule first_balance(accts [Acct]) Int
+    first = accts[0]
+    first.balance = 1000
+    accts[0].balance
+end

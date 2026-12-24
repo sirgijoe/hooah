@@ -1,0 +1,21 @@
+// S3: `say` prints `a`, so the change of `a.balance` is seen; what it gives back is stored in the copy and seen by nobody.
+data Acct
+    name Text
+    balance Int
+end
+
+rule shown(out io.Out, accts [Acct])
+    each a from accts
+        a.balance += 1
+        a.name = say(out, a)
+    end
+end
+
+rule say(out io.Out, a Acct) Text
+    out.print(f"{a.name} {a.balance}")
+    a.name
+end
+
+rule main(sys)
+    shown(sys.out, [Acct("a", 1)])
+end

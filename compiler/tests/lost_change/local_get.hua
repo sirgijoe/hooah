@@ -1,0 +1,15 @@
+// S3: the same for `m.get(k)`, and in a loop where each turn takes a new copy.
+data Stock
+    qty Int
+end
+
+>> sold({"a": Stock(3)}, ["a"])["a"].qty == 3
+rule sold(m {Text: Stock}, names [Text]) {Text: Stock}
+    each nm from names
+        it = m.get(nm).or(Stock(0))
+        if it.qty > 0
+            it.qty -= 1
+        end
+    end
+    m
+end

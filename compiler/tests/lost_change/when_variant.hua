@@ -1,0 +1,17 @@
+// S3: the values of a variant.
+choice Shape
+    Poly(points [Int])
+    Dot
+end
+
+>> closed(Poly([1])) == Poly([1])
+rule closed(s Shape) Shape
+    when s
+        Poly(ps) =>
+            if ps.len > 0
+                ps.add(ps[0])
+            end
+        Dot => _ = 0
+    end
+    s
+end

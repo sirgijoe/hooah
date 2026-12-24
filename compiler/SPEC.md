@@ -50,7 +50,7 @@ Blocks do **not** rely on indentation to close; every compound header closes wit
 - **Logic & comparisons:** `== != < <= > >=`, `and or not`, `x in xs`, `x not in xs`.
 
 ## 5. Control Flow & Tests
-- **Parameters are copies:** a list, map, set or record parameter changed in a rule does not change at the call. A change nobody can see is a check error: the parameter (for a record, the changed field) is not read after it, or a call that drops the result goes to a rule without capabilities that changes the variable it was given.
+- **Parameters are copies:** a list, map, set or record parameter changed in a rule does not change at the call. A change nobody can see is a check error: the parameter (for a record, the changed field) is not read after it, or a call that drops the result goes to a rule without capabilities that changes the variable it was given. An `each` item, a name a `when` arm binds and a local copied from a place (`first = xs[0]`, `it = m.get(k).or(d)`) follow the same rule: changed and then used is legal, changed and never read is an error that names the place to change.
 - **Conditionals:** `if cond` / `else if cond` / `else` ... `end`.
 - **Loops:** `while cond ... end`, `each x from xs ... end`, `each i from 0..n ... end`, `break`, `continue`.
 - **Values that hold a capability:** a type with a capability in it at any depth is treated as a capability: no `==`, order, membership, sort key, map key or JSON, and no per-item rule takes it (`.map`, `.keep`, `.any`, `.all`, `.sorted(rule)`, `.fold`). Its plain fields can be used for all of these.

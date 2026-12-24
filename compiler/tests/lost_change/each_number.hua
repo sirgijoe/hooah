@@ -1,0 +1,8 @@
+// S3: a new value for the item itself, read by nothing but the change.
+>> plus_one([1, 2]) == [1, 2]
+rule plus_one(ns [Int]) [Int]
+    each n from ns
+        n += 1
+    end
+    ns
+end
