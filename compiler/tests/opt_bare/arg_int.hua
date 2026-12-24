@@ -1,0 +1,7 @@
+rule g(a Int?) Int
+    a.or(-1)
+end
+
+rule main(sys)
+    _ = g(5)
+end

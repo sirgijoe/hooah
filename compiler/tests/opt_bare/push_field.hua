@@ -1,0 +1,9 @@
+data B
+    w [Int?]
+end
+
+rule main(sys)
+    b = B([])
+    b.w.add(2)
+    sys.print(f"{b}")
+end

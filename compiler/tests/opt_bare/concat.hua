@@ -1,0 +1,5 @@
+rule main(sys)
+    xs = [Text?]()
+    ys = xs.concat(["z"])
+    sys.print(f"{ys}")
+end

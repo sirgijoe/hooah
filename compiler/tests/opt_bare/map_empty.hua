@@ -1,0 +1,6 @@
+rule main(sys)
+    m = {}
+    m["a"] = Hold("x")
+    m["b"] = "y"
+    sys.print(f"{m}")
+end

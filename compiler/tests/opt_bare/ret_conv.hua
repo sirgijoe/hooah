@@ -1,0 +1,7 @@
+rule g() Text?
+    Text(5)
+end
+
+rule main(sys)
+    _ = g()
+end

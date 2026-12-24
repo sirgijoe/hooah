@@ -1,0 +1,5 @@
+use opt_lib
+
+rule main(sys)
+    sys.print(opt_lib.pick("x"))
+end

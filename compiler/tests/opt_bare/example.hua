@@ -1,0 +1,9 @@
+rule f(a Text?) Text
+    a.or("(absent)")
+end
+
+>> f("x") == "x"
+
+rule main(sys)
+    sys.print("a")
+end

@@ -1,0 +1,5 @@
+rule main(sys)
+    a = "x"
+    a = Hold("y")
+    sys.print(f"{a}")
+end

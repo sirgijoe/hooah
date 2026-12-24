@@ -1,0 +1,8 @@
+>> ("x") == "x"
+rule q(a Text?) Text
+    a.or("-")
+end
+
+rule main(sys)
+    sys.print("a")
+end

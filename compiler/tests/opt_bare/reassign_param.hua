@@ -1,0 +1,8 @@
+rule g(a Text?) Text
+    a = "y"
+    a.or("-")
+end
+
+rule main(sys)
+    _ = g(Absent)
+end

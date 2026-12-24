@@ -1,0 +1,8 @@
+choice C
+    V(a Text?, b Int)
+end
+
+rule main(sys)
+    c = V(b: 1, a: "x")
+    sys.print(c)
+end

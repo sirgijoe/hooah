@@ -1,0 +1,11 @@
+rule f(a Text?) Text
+    a.or("(absent)")
+end
+
+rule g(h rule(Text?) Text) Text
+    h("x")
+end
+
+rule main(sys)
+    sys.print(g(f))
+end

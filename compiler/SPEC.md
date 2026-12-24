@@ -37,7 +37,7 @@ Blocks do **not** rely on indentation to close; every compound header closes wit
 
 ## 3. Types, Conversions, and Distinct Wrappers
 - **Core types:** `Int` (64-bit signed), `Float` (64-bit IEEE), `Bool` (`true`, `false`), `Text`, `Nothing` (value `Nothing`), `[T]` list, `{K: V}` map (`Text` or `Int` keys).
-- **Option (`T?`):** `Hold(x)` and `Absent`.
+- **Option (`T?`):** `Hold(x)` and `Absent`. A bare `T` is an error wherever a `T?` is expected (argument, field, variant value, assignment, list item, map value, result).
 - **Result (`T fails E`):** `Pass(x)` and `Fail(e)` (or `fails E` alone for `Nothing fails E`).
 - **Explicit conversions:** `Float(n)`, `Text(x)`, `Int(t)` -> `Int?`, `Float(t)` -> `Float?`, `Int(f)` (truncates toward zero).
 

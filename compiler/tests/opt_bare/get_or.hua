@@ -1,0 +1,5 @@
+rule main(sys)
+    m = {Text: Text?}()
+    a = m.get("k").or("x")
+    sys.print(f"{a}")
+end

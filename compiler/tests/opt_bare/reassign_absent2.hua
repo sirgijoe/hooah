@@ -1,0 +1,6 @@
+rule main(sys)
+    a = Absent
+    a = Hold("z")
+    a = "y"
+    sys.print(a)
+end

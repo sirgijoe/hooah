@@ -1,0 +1,7 @@
+rule g() Text? fails Text
+    return Pass("x")
+end
+
+rule main(sys)
+    _ = g()
+end

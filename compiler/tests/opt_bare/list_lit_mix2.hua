@@ -1,0 +1,4 @@
+rule main(sys)
+    xs = ["b", Hold("a")]
+    sys.print(f"{xs}")
+end

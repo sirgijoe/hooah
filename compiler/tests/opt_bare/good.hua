@@ -1,0 +1,45 @@
+// What stays legal: `Hold(x)` and `Absent` in every position, and comparisons, which look through an optional.
+use json
+
+data B
+    v Float?
+    w [Int?]
+    m {Text: Text?}
+    r (rule(Text?) Text)?
+    l [Text]?
+end
+
+rule f(a Text?) Text
+    a.or("-")
+end
+
+rule filled() Text
+    b = B(Hold(5), [Hold(1), Absent], {"a": Absent}, Hold(f), Hold([]))
+    b.v = Absent
+    b.w.add(Hold(2))
+    b.w[0] = Absent
+    b.m["q"] = Hold("z")
+    a = Hold("x")
+    a = Absent
+    a = Hold("q")
+    f"{b.v} {b.w} {b.m} {b.l} {a} {f(a)} {f(["k"].first)} {f(b.m.get("q").or(Absent))}"
+end
+
+>> filled() == "Absent [Absent, Absent, Hold(2)] {\"a\": Absent, \"q\": Hold(\"z\")} Hold([]) Hold(\"q\") q k z"
+
+rule joined() [Text?]
+    xs = [Text?]()
+    xs.concat([Hold("z"), Absent])
+end
+
+>> joined() == [Hold("z"), Absent]
+
+rule compared(a Text?, xs [Text?]) [Bool]
+    [a == "x", a != "x", "x" in xs, xs.contains("x"), xs.index_of("x") == 0, xs.count("x") == 1]
+end
+
+>> compared(Hold("x"), [Hold("x"), Absent]) == [true, false, true, true, true, true]
+>> json.emit({"a": Hold("x"), "b": "y", "c": Absent}) == "{\"a\":\"x\",\"b\":\"y\",\"c\":null}"
+rule done() Bool
+    true
+end

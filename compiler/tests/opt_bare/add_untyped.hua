@@ -1,0 +1,6 @@
+rule main(sys)
+    xs = []
+    xs.add(Hold("z"))
+    xs.add("y")
+    sys.print(f"{xs}")
+end

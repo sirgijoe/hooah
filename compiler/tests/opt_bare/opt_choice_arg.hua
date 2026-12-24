@@ -1,0 +1,12 @@
+choice C
+    One
+    Two(n Int)
+end
+rule g(a C?) Bool
+    a.is_hold
+end
+
+rule main(sys)
+    sys.print(g(One))
+    sys.print(g(Two(1)))
+end

@@ -1,0 +1,8 @@
+rule f2(a Text?)
+    _ = a.is_hold
+end
+
+rule main(sys)
+    defer f2("x")
+    sys.print("a")
+end

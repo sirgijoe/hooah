@@ -1,0 +1,9 @@
+data Box
+    v Text?
+end
+choice Ch
+    One(a Text?)
+end
+rule pick(a Text?) Text
+    a.or("(absent)")
+end

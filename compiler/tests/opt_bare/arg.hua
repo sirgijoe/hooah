@@ -1,0 +1,7 @@
+rule f(a Text?) Text
+    a.or("(absent)")
+end
+
+rule main(sys)
+    f("x")
+end

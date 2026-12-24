@@ -1,0 +1,4 @@
+rule main(sys)
+    h = (a Text?) => a.or("-")
+    sys.print(h("x"))
+end

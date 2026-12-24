@@ -1,0 +1,7 @@
+rule g(a (rule(Text) Text)?) Bool
+    a.is_hold
+end
+
+rule main(sys)
+    sys.print(g(x => x))
+end

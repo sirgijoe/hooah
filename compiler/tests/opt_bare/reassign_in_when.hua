@@ -1,0 +1,8 @@
+rule main(sys)
+    a = Hold("x")
+    when 1
+        1 => a = "y"
+        _ => a = "z"
+    end
+    sys.print(a)
+end

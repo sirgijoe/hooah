@@ -1,0 +1,7 @@
+rule g(a {Text: Text?}) Int
+    a.len
+end
+
+rule main(sys)
+    _ = g({"k": "x"})
+end

@@ -1,0 +1,9 @@
+data B
+    v Text?
+end
+
+rule main(sys)
+    b = B(Absent)
+    b.v = "x"
+    sys.print(b)
+end

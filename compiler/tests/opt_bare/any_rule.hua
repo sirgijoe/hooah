@@ -1,0 +1,8 @@
+rule k(a Text?) Bool
+    a.is_hold
+end
+
+rule main(sys)
+    xs = ["x"]
+    sys.print(xs.any(k))
+end

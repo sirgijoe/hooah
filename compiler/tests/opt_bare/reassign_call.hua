@@ -1,0 +1,9 @@
+rule g() Text?
+    Hold("x")
+end
+
+rule main(sys)
+    a = g()
+    a = "y"
+    sys.print(a)
+end

@@ -1,0 +1,7 @@
+rule g(a fs.Files?) Bool
+    a.is_hold
+end
+
+rule main(sys)
+    sys.print(g(sys.files))
+end

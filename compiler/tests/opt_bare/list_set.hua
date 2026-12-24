@@ -1,0 +1,5 @@
+rule main(sys)
+    xs = [Hold("z")]
+    xs[0] = "y"
+    sys.print(f"{xs}")
+end

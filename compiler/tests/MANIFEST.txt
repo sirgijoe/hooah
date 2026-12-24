@@ -2122,3 +2122,74 @@ reject	compiler/tests/inline/bad_act_order_map.hua	line 2: the order is not defi
 reject	compiler/tests/inline/bad_act_value_name.hua	line 2: unknown call `action`; `action(..)` is a type, not a value: an action value is an inline rule that uses a capability, or any rule
 reject	compiler/tests/inline/bad_act_type_value.hua	line 2: unknown name `Int`
 reject	compiler/tests/inline/bad_cap_sys.hua	line 2: an inline rule cannot use `sys` itself; bind the capability first (`out = sys.out`) and use that
+
+# B61: a bare value where `T?` is expected is an error in every position; a comparison looks through the optional
+reject	compiler/tests/opt_bare/arg.hua	argument `a` of `f` expects Text?, found Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/arg_int.hua	argument `a` of `g` expects Int?, found Int; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/field_pos.hua	field `v` of `B` is Text?, found Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/field_named.hua	field `v` of `B` is Text?, found Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/field_list.hua	field `v` of `B` is [Text]?, found [Text]; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/field_assign.hua	field `v` is Text? but this assigns Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/variant.hua	field `a` of `V` is Text?, found Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/variant_named.hua	field `a` of `V` is Text?, found Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/reassign.hua	`a` holds Text? but this assigns Text; a variable keeps one type; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/reassign_absent2.hua	`a` holds Text? but this assigns Text; a variable keeps one type; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/reassign_call.hua	`a` holds Text? but this assigns Text; a variable keeps one type; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/reassign_record.hua	`a` holds R? but this assigns R; a variable keeps one type; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/reassign_list.hua	`a` holds [Int]? but this assigns [Int]; a variable keeps one type; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/reassign_param.hua	`a` holds Text? but this assigns Text; a variable keeps one type; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/reassign_in_if.hua	`a` holds Text? but this assigns Text; a variable keeps one type; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/reassign_in_when.hua	`a` holds Text? but this assigns Text; a variable keeps one type; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/add.hua	argument 1 of `[Text?].add` must be an item of the list, found Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/add_untyped.hua	argument 1 of `[Text?].add` must be an item of the list, found Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/concat.hua	argument 1 of `[Text?].concat` must be a list of the same type, found [Text]
+reject	compiler/tests/opt_bare/list_set.hua	this list holds Text? items, but this assigns Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/list_lit_arg.hua	argument `a` of `g` expects [Text?], found [Text]
+reject	compiler/tests/opt_bare/list_var_arg.hua	argument `a` of `g` expects [Text?], found [Text]
+reject	compiler/tests/opt_bare/list_lit_mix.hua	list items must all have the same type, found Text? and Text; convert one or wrap both in a `data` record (e.g
+reject	compiler/tests/opt_bare/list_lit_mix2.hua	list items must all have the same type, found Text and Text?; convert one or wrap both in a `data` record (e.g
+reject	compiler/tests/opt_bare/list_lit_mix3.hua	this list holds `Absent` and a bare value; wrap each value: `Hold(value)`
+reject	compiler/tests/opt_bare/map_set.hua	this map holds Text? values, but this assigns Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/map_lit_arg.hua	argument `a` of `g` expects {Text: Text?}, found {Text: Text}
+reject	compiler/tests/opt_bare/map_lit_mix.hua	map values must all have the same type, found Text? and Text; use a `data` record, or pass the literal directl
+reject	compiler/tests/opt_bare/map_empty.hua	this map holds Text? values, but this assigns Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/or_default.hua	argument 1 of `Text??.or` must be a value of the Option's type, found Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/pass_payload.hua	`Pass(..)` holds Text, but this rule is declared `Text? fails Text`; pass a Text?; write `Hold(value)` (or `Ab
+reject	compiler/tests/opt_bare/pass_payload_ret.hua	`Pass(..)` holds Text, but this rule is declared `Text? fails Text`; pass a Text?; write `Hold(value)` (or `Ab
+reject	compiler/tests/opt_bare/ret_conv.hua	this rule returns `Text?`, but this value is a bare Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/ret_conv2.hua	this rule returns `Text?`, but this value is a bare Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/ret_floatconv.hua	this rule returns `Float?`, but this value is a bare Float; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/ret_list.hua	rule `g` returns [Text], expected [Text?]
+reject	compiler/tests/opt_bare/ret_map.hua	rule `g` returns {Text: Text}, expected {Text: Text?}
+reject	compiler/tests/opt_bare/rulevalue_call.hua	argument 1 of `h` expects Text?, found Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/rulevalue_param.hua	argument 1 of `h` expects Text?, found Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/rulevalue_field.hua	argument 1 of `b.h` expects Text?, found Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/inline_typed.hua	argument 1 of `h` expects Text?, found Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/map_rule.hua	`.map(f)` passes each Text to `f`, which expects Text?
+reject	compiler/tests/opt_bare/keep_rule.hua	`.keep(k)` passes each Text to `k`, which expects Text?
+reject	compiler/tests/opt_bare/any_rule.hua	`.any(k)` passes each Text to `k`, which expects Text?
+reject	compiler/tests/opt_bare/sorted_rule.hua	`.sorted(k)` passes each Text to `k`, which expects Text?
+reject	compiler/tests/opt_bare/fold_item.hua	`.fold(.., k)` passes each Text to `k`, whose second parameter is Text?
+reject	compiler/tests/opt_bare/call_module.hua	argument `a` of `opt_lib.pick` expects Text?, found Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/ctor_module.hua	field `v` of `opt_lib.Box` is Text?, found Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/variant_module.hua	field `a` of `opt_lib.One` is Text?, found Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/defer_arg.hua	argument `a` of `f2` expects Text?, found Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/example.hua	argument `a` of `f` expects Text?, found Text; write `Hold(value)` (or `Absent`) (in a `>>` example)
+reject	compiler/tests/opt_bare/example_short.hua	argument `a` of `q` expects Text?, found Text; write `Hold(value)` (or `Absent`) (in a `>>` example)
+reject	compiler/tests/opt_bare/map_lit_absent.hua	this map holds `Absent` and a bare value; wrap each value: `Hold(value)`
+reject	compiler/tests/opt_bare/push_field.hua	argument 1 of `[Int?].add` must be an item of the list, found Int; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/nested_list.hua	argument 1 of `[[Text?]].add` must be an item of the list, found [Text]
+reject	compiler/tests/opt_bare/get_or.hua	argument 1 of `Text??.or` must be a value of the Option's type, found Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/opt_to_bare_reassign.hua	`a` holds Text but this assigns Text?; a variable keeps one type (take the value out first: `.or(default)` or 
+reject	compiler/tests/opt_bare/opt_to_bare_rec.hua	`a` holds R but this assigns R?; a variable keeps one type (take the value out first: `.or(default)` or a `whe
+reject	compiler/tests/opt_bare/opt_list_arg.hua	argument `a` of `g` expects [Text]?, found [Text]; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/opt_emptylist_arg.hua	argument `a` of `g` expects [Text]?, found [?]
+reject	compiler/tests/opt_bare/opt_emptymap_arg.hua	argument `a` of `g` expects {Text: Int}?, found {?: ?}
+reject	compiler/tests/opt_bare/opt_rule_arg.hua	argument `a` of `g` expects (rule(Text) Text)?, found rule(Text) Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/opt_rule_inline.hua	argument `a` of `g` expects (rule(Text) Text)?, found rule(Text) Text; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/opt_choice_arg.hua	argument `a` of `g` expects C?, found C; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/opt_cap.hua	argument `a` of `g` expects fs.Files?, found fs.Files; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/opt_bytes.hua	argument `a` of `g` expects Bytes?, found Bytes; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/opt_bare/opt_set.hua	argument `a` of `g` expects {Text}?, found {Text}; write `Hold(value)` (or `Absent`)
+support	compiler/tests/opt_bare/opt_lib.hua
+pass	compiler/tests/opt_bare/good.hua	4 examples: 4 passed

@@ -1,0 +1,7 @@
+rule g(a [Text?]) Int
+    a.len
+end
+
+rule main(sys)
+    _ = g(["x"])
+end

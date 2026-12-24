@@ -1,0 +1,7 @@
+rule g(a Bytes?) Bool
+    a.is_hold
+end
+
+rule main(sys)
+    sys.print(g(Bytes("x")))
+end

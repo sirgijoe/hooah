@@ -1,0 +1,9 @@
+data R
+    n Int
+end
+
+rule main(sys)
+    a = R(1)
+    a = Hold(R(2))
+    sys.print(f"{a}")
+end

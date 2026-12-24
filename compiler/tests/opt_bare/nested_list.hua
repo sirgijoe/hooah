@@ -1,0 +1,5 @@
+rule main(sys)
+    xs = [[Text?]]()
+    xs.add(["a"])
+    sys.print(f"{xs}")
+end

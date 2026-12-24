@@ -1,0 +1,8 @@
+rule k(a Text, b Text?) Text
+    a + b.or("-")
+end
+
+rule main(sys)
+    xs = ["x"]
+    sys.print(xs.fold("s", k))
+end

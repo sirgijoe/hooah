@@ -1,0 +1,6 @@
+use opt_lib
+
+rule main(sys)
+    b = opt_lib.One("x")
+    sys.print(f"{b}")
+end

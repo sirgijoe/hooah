@@ -1,0 +1,9 @@
+data B
+    v Text?
+    w Int
+end
+
+rule main(sys)
+    b = B(w: 1, v: "x")
+    sys.print(b)
+end
