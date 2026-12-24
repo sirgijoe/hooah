@@ -1,0 +1,5 @@
+rule main(sys)
+    xs = {"a": 5}
+    xs = {"b": Absent}
+    sys.print(xs["b"] + 1)
+end

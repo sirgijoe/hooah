@@ -1,0 +1,5 @@
+rule main(sys)
+    xs = [1, 2]
+    xs = [Absent]
+    sys.print(xs[0] + 1)
+end

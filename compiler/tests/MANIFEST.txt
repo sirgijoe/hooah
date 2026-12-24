@@ -2199,3 +2199,29 @@ reject	compiler/tests/opt_bare/opt_bytes.hua	argument `a` of `g` expects Bytes?,
 reject	compiler/tests/opt_bare/opt_set.hua	argument `a` of `g` expects {Text}?, found {Text}; write `Hold(value)` (or `Absent`)
 support	compiler/tests/opt_bare/opt_lib.hua
 pass	compiler/tests/opt_bare/good.hua	4 examples: 4 passed
+reject	compiler/tests/opt_open/add.hua	must be an item of the list, found Int; write `Hold(value)`
+reject	compiler/tests/opt_open/add_in_if.hua	must be an item of the list, found Int; write `Hold(value)`
+reject	compiler/tests/opt_open/arg_int.hua	argument `n` of `wanti` expects Int, found Option?
+reject	compiler/tests/opt_open/arg_text.hua	must be Text, found Option?
+reject	compiler/tests/opt_open/concat.hua	must be a list of the same type, found [Int]
+reject	compiler/tests/opt_open/concat_back.hua	must be a list of the same type, found [Option?]
+reject	compiler/tests/opt_open/ctor.hua	field `v` of `P` is Int, found Option?
+reject	compiler/tests/opt_open/ctor_item.hua	field `v` of `P` is Int, found Option?
+reject	compiler/tests/opt_open/field.hua	field `v` is Int but this assigns Option?
+pass	compiler/tests/opt_open/good.hua	10 examples: 10 passed
+reject	compiler/tests/opt_open/map_get_or.hua	must be a value of the Option's type, found Int
+reject	compiler/tests/opt_open/map_plus.hua	this map holds Option?, so `+=` cannot change a value
+reject	compiler/tests/opt_open/map_reassign.hua	`xs` holds {Text: Option?} but this assigns {Text: Int}
+reject	compiler/tests/opt_open/map_reassign_back.hua	`xs` holds {Text: Int} but this assigns {Text: Option?}
+reject	compiler/tests/opt_open/map_set.hua	this map holds Option? values, but this assigns Int; write `Hold(value)`
+reject	compiler/tests/opt_open/map_values.hua	must be an item of the list, found Int
+reject	compiler/tests/opt_open/nested_list.hua	this list holds `Absent` and a bare value
+reject	compiler/tests/opt_open/param.hua	argument `xs` of `wantl` expects [Int], found [Option?]
+reject	compiler/tests/opt_open/reassign.hua	`xs` holds [Option?] but this assigns [Int]
+reject	compiler/tests/opt_open/reassign_back.hua	`xs` holds [Int] but this assigns [Option?]
+reject	compiler/tests/opt_open/ret_list.hua	returns [Option?], expected [Int]
+reject	compiler/tests/opt_open/ret_pass.hua	`Pass(..)` holds [Option?]
+reject	compiler/tests/opt_open/rule_value.hua	expects Int, found Option?
+reject	compiler/tests/opt_open/set.hua	this list holds Option? items, but this assigns Int; write `Hold(value)`
+reject	compiler/tests/opt_open/slice.hua	must be an item of the list, found Int
+reject	compiler/tests/opt_open/var_back.hua	`x` holds Int but this assigns Option?

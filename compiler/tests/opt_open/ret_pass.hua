@@ -1,0 +1,4 @@
+rule mk() [Int] fails Text
+    Pass([Absent])
+end
+>> mk() == Pass([1])

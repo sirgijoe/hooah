@@ -1,0 +1,7 @@
+rule wanti(n Int) Int
+    n
+end
+
+rule main(sys)
+    sys.print(wanti(Absent))
+end

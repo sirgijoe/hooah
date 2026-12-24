@@ -1,0 +1,4 @@
+rule main(sys)
+    xs = {"a": Absent}
+    sys.print(xs.get("a").or(5))
+end

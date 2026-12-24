@@ -1,0 +1,5 @@
+rule main(sys)
+    xs = [Absent]
+    ys = xs.concat([7])
+    sys.print(ys[0])
+end

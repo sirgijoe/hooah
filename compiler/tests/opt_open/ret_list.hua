@@ -1,0 +1,4 @@
+rule mk() [Int]
+    [Absent]
+end
+>> mk() == [1]

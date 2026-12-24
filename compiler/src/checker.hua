@@ -543,9 +543,55 @@ rule _bare_item(t Text) Bool
     _known_ty(t) and not _is_opt(t)
 end
 
+// `Option?` is the type of `Absent`: an optional, of what is not known yet. Does one of the two types say so where the other holds a known
+// type that is no optional? Then they never fit, although a part of one is unknown. (In a json.Value slot `Absent` is null.)
+>> _absent_clash("[Option?]", "[Int]") and _absent_clash("Int", "Option?")
+>> _absent_clash("{Text: [Option?]}", "{Text: [Int]}")
+>> not _absent_clash("[Option?]", "[Int?]")
+>> not _absent_clash("[Option?]", "[?]")
+>> not _absent_clash("Option?", "json.Value")
+rule _absent_clash(a Text, b Text) Bool
+    if not a.contains("Option?") and not b.contains("Option?")
+        return false
+    end
+    if a == "Option?" or b == "Option?"
+        other = a
+        if a == "Option?"
+            other = b
+        end
+        return _bare_item(other) and other != "json.Value" and _top_bang(other) < 0
+    end
+    if _is_list(a) and _is_list(b)
+        return _absent_clash(_elem_type(a), _elem_type(b))
+    end
+    if _is_map(a) and _is_map(b)
+        return _absent_clash(_map_val_type(a), _map_val_type(b))
+    end
+    false
+end
+
+// What an open item type (`?`, or `Option?` after an `Absent`) becomes when an item of the known type `item` is stored; "" when it is not open.
+// A bare item beside `Absent` was reported where it stands, so the type goes on as the optional it should have been.
+>> _filled("?", "Int") == "Int"
+>> _filled("Option?", "Int?") == "Int?"
+>> _filled("Option?", "Int") == "Int?"
+>> _filled("Int", "Int") == ""
+rule _filled(open Text, item Text) Text
+    if open == "?" or open == "Option?" and _is_opt(item)
+        return item
+    end
+    if open == "Option?"
+        return item + "?"
+    end
+    ""
+end
+
 rule _type_compat(got Text, want Text) Bool
     if got == "?" or want == "?" or want == "" or got == want
         return true
+    end
+    if want == "Option?"
+        return _is_opt(got)
     end
     // L3: a rule may be passed where an action is wanted (it holds nothing); an action never fits a rule
     if ast.is_action_ty(want)
@@ -633,7 +679,7 @@ end
 >> _hold_hint("Int", "Int?") == "; write `Hold(value)` (or `Absent`)"
 >> _hold_hint("Text", "Int?") == ""
 rule _hold_hint(got Text, want Text) Text
-    if _bare_for_opt(got, want)
+    if _bare_for_opt(got, want) or want == "Option?" and _bare_item(got)
         return "; write `Hold(value)` (or `Absent`)"
     end
     ""
@@ -1002,6 +1048,9 @@ end
 // Does a value of type `got` fit a slot of type `want`? Unknown types always fit; numbers fit numbers except Float into Int.
 rule _value_fits(got Text, want Text) Bool
     if got == "{?: ?}" and _is_set(want) and want.ends_with("}")
+        return false
+    end
+    if _absent_clash(got, want)
         return false
     end
     if not _known_ty(got) or not _known_ty(want)
@@ -2101,10 +2150,10 @@ rule _recv_kind(bt Text) Text
     if bt.ends_with("?") and _known_ty(bt) and not bt.contains("!")
         return "opt"
     end
-    if bt.starts_with("[") and _known_ty(bt) and not bt.contains("!")
+    if bt == "[Option?]" or bt.starts_with("[") and _known_ty(bt) and not bt.contains("!")
         return "list"
     end
-    if _is_map(bt) and _known_ty(bt) and not bt.contains("!")
+    if _is_map(bt) and (_known_ty(bt) or _map_val_type(bt) == "Option?") and not bt.contains("!")
         return "map"
     end
     when bt
@@ -2461,6 +2510,13 @@ end
 
 // Does an argument of type `aty` fit the argument kind `cls` of a call on a receiver of type `bt`?
 rule _cls_ok(aty Text, cls Text, bt Text) Bool
+    // `Absent`, or an item type known only to be an optional: it cannot stand for a plain value, nor a plain value for it
+    if cls == "E" and _absent_clash(aty, _elem_type(bt)) or cls == "S" and _absent_clash(aty, bt) or cls == "V" and _absent_clash(aty, _opt_inner(bt))
+        return false
+    end
+    if aty == "Option?" and cls in ["T", "Y", "TY", "I", "N", "B", "L", "M"]
+        return false
+    end
     if not _known_ty(aty) or aty.contains("Nothing") or bt.contains("Nothing")
         return true
     end
@@ -2573,7 +2629,7 @@ rule _check_builtin(prog ast.ProgramAst, ln Int, bt Text, mname Text, args [Int]
                 else
                     prog.errors.add(f"line {ln}: `files.{mname}` takes Text and cannot add Bytes; read the file with `files.read_bytes(p)`, join with `.concat`, and write it back with `files.write_bytes(p, b)`")
                 end
-            else if not _cls_ok(aty, parts[pi], bt) and not (kind == "list" and mname in ["contains", "index_of", "count"] and _cls_ok(_cmp_ty(aty), parts[pi], _cmp_ty(bt)))
+            else if not _cls_ok(aty, parts[pi], bt) and not (kind == "list" and mname in ["contains", "index_of", "count"] and (_elem_type(bt) == "Option?" or _cls_ok(_cmp_ty(aty), parts[pi], _cmp_ty(bt))))
                 wrap_hint = ""
                 if parts[pi] in ["JL", "JM"]
                     wrap_hint = "; wrap each item (`json.Int(n)`)"
@@ -4342,7 +4398,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             if hint != ""
                 prog.errors.add(f"line {ln}: `{nm}` is not valid here ({hint})")
             else if nm == "Absent"
-                if _is_opt(want)
+                if _is_opt(want) and want != "?"
                     ty = want
                 else
                     ty = "Option?"
@@ -4433,7 +4489,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 end
                 prog = _check_expr(prog, env, it, child_want)
                 it_ty = prog.exprs[it].ty
-                if ety == "?" and it_ty != "?"
+                if ety == "?" and it_ty != "?" or ety.contains("Option?") and _known_ty(it_ty)
                     ety = it_ty
                 end
             end
@@ -4453,7 +4509,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 if t2 == "Option?" or _is_absent(prog, it2)
                     absent_at = true
                 end
-                if absent_at and not json_lit and (_bare_item(t2) or _bare_item(first_k))
+                if not json_lit and (absent_at and (_bare_item(t2) or _bare_item(first_k)) or _absent_clash(t2, ety))
                     prog.errors.add(f"line {prog.exprs[it2].line}: this list holds `Absent` and a bare value; wrap each value: `Hold(value)`")
                     break
                 end
@@ -4526,7 +4582,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 if kty == "?"
                     kty = prog.exprs[ks[i]].ty
                 end
-                if vty == "?"
+                if vty == "?" or vty.contains("Option?") and _known_ty(prog.exprs[vs[i]].ty)
                     vty = prog.exprs[vs[i]].ty
                 end
             end
@@ -4580,7 +4636,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 if v2 == "Option?" or _is_absent(prog, vs[mi])
                     absent_val = true
                 end
-                if absent_val and not json_map and (_bare_item(v2) or _bare_item(first_val))
+                if not json_map and (absent_val and (_bare_item(v2) or _bare_item(first_val)) or _absent_clash(v2, vty))
                     prog.errors.add(f"line {prog.exprs[vs[mi]].line}: this map holds `Absent` and a bare value; wrap each value: `Hold(value)`")
                     break
                 end
@@ -6368,7 +6424,7 @@ end
 
 // Is the type still open: an empty list or map literal, or `Absent`, that nothing has filled in yet?
 rule _open_ty(t Text) Bool
-    t == "Option?" or t.contains("[?]") or t.contains("{?: ?}") or t.contains("{?}")
+    t == "Option?" or t.contains("[?]") or t.contains("[Option?]") or t.contains("{?: ?}") or t.contains("{?}")
 end
 
 // `xs.concat(other)` in an expression: an open `xs` takes the type of a known `other`, and an open `other` takes the type of a known `xs`.
@@ -6386,15 +6442,15 @@ rule _concat_refine(prog ast.ProgramAst, env Env, id Int, depth Int) Env
                             aty = prog.exprs[args[0]].ty
                             when prog.exprs[cb].kind
                                 ast.EIdent(nm) =>
-                                    if env.names.contains(nm) and env.names[nm] == "[?]" and aty.starts_with("[") and _known_ty(aty)
-                                        env.names[nm] = aty
+                                    if env.names.contains(nm) and env.names[nm] in ["[?]", "[Option?]"] and _is_list(aty) and _known_ty(aty)
+                                        env.names[nm] = "[" + _filled(_elem_type(env.names[nm]), _elem_type(aty)) + "]"
                                     end
                                 _ => _ = 0
                             end
                             when prog.exprs[args[0]].kind
                                 ast.EIdent(nm2) =>
-                                    if env.names.contains(nm2) and env.names[nm2] == "[?]" and bty.starts_with("[") and _known_ty(bty)
-                                        env.names[nm2] = bty
+                                    if env.names.contains(nm2) and env.names[nm2] in ["[?]", "[Option?]"] and _is_list(bty) and _known_ty(bty)
+                                        env.names[nm2] = "[" + _filled(_elem_type(env.names[nm2]), _elem_type(bty)) + "]"
                                     end
                                 _ => _ = 0
                             end
@@ -6426,8 +6482,8 @@ rule _refine_stmt(prog ast.ProgramAst, env Env, st ast.StmtNode) Env
                                     when prog.exprs[cb].kind
                                         ast.EIdent(nm) =>
                                             ety = prog.exprs[args[0]].ty
-                                            if env.names.contains(nm) and env.names[nm] == "[?]" and _known_ty(ety)
-                                                env.names[nm] = "[" + ety + "]"
+                                            if env.names.contains(nm) and env.names[nm] in ["[?]", "[Option?]"] and _known_ty(ety)
+                                                env.names[nm] = "[" + _filled(_elem_type(env.names[nm]), ety) + "]"
                                             end
                                         _ => _ = 0
                                     end
@@ -6447,6 +6503,10 @@ rule _refine_stmt(prog ast.ProgramAst, env Env, st ast.StmtNode) Env
                             env.names[nm] = vty
                         else if env.names[nm] == "[?]" and vty.starts_with("[") and _known_ty(vty) and not vty.contains("!")
                             env.names[nm] = vty
+                        else if env.names[nm] == "[Option?]" and _is_list(vty) and _known_ty(vty) and not vty.contains("!")
+                            env.names[nm] = "[" + _filled("Option?", _elem_type(vty)) + "]"
+                        else if _is_map(env.names[nm]) and _map_val_type(env.names[nm]) == "Option?" and _is_map(vty) and _known_ty(vty) and not vty.contains("!")
+                            env.names[nm] = "{" + _map_key_type(vty) + ": " + _filled("Option?", _map_val_type(vty)) + "}"
                         else if env.names[nm] == "{?: ?}" and _is_map(vty) and _known_ty(vty) and not vty.contains("!")
                             env.names[nm] = vty
                         end
@@ -6458,8 +6518,10 @@ rule _refine_stmt(prog ast.ProgramAst, env Env, st ast.StmtNode) Env
                             vty = prog.exprs[val].ty
                             if env.names.contains(nm) and env.names[nm] == "{?: ?}" and _known_ty(kty) and _known_ty(vty)
                                 env.names[nm] = "{" + kty + ": " + vty + "}"
-                            else if env.names.contains(nm) and env.names[nm] == "[?]" and _known_ty(vty) and vty != "Nothing"
-                                env.names[nm] = "[" + vty + "]"
+                            else if env.names.contains(nm) and env.names[nm] in ["[?]", "[Option?]"] and _known_ty(vty) and vty != "Nothing"
+                                env.names[nm] = "[" + _filled(_elem_type(env.names[nm]), vty) + "]"
+                            else if env.names.contains(nm) and _is_map(env.names[nm]) and _map_val_type(env.names[nm]) == "Option?" and _known_ty(vty)
+                                env.names[nm] = "{" + _map_key_type(env.names[nm]) + ": " + _filled("Option?", vty) + "}"
                             end
                         _ => _ = 0
                     end
@@ -7273,6 +7335,8 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                             end
                             if op == "=" and _is_opt(env.names[nm]) and _is_opt(vty) and _known_ty(env.names[nm]) and _known_ty(vty) and _slot_class(env.names[nm]) != _slot_class(vty)
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type")
+                            else if op == "=" and env.names[nm] != "Option?" and _absent_clash(vty, env.names[nm])
+                                prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type: with `Absent` in it every value is `Hold(value)` or `Absent`")
                             else if op == "=" and _bare_for_opt(vty, env.names[nm])
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type{_hold_hint(vty, env.names[nm])}")
                             else if op == "=" and _bare_for_opt(env.names[nm], vty)
@@ -7335,7 +7399,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                                 else if op != "="
                                     prog = _no_rule_operand(prog, st.line, op, vty, val)
                                 end
-                                if _is_map(bty) and _known_ty(bty)
+                                if _is_map(bty) and (_known_ty(bty) or _map_val_type(bty) == "Option?")
                                     slot_v = _map_val_type(bty)
                                     if op != "=" and _num_wrapped(slot_v)
                                         prog.errors.add(f"line {st.line}: this map holds {slot_v}, so `{op}` cannot change a value; take the value out first (`.or(default)` or a `when`)")
@@ -7358,7 +7422,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                                     end
                                 else if bty == "Bytes"
                                     prog.errors.add(f"line {st.line}: Bytes cannot be changed in place; build a new value with `.concat` or a slice")
-                                else if bty.starts_with("[") and _known_ty(bty)
+                                else if bty.starts_with("[") and (_known_ty(bty) or bty == "[Option?]")
                                     slot_e = _elem_type(bty)
                                     if op != "=" and _num_wrapped(slot_e)
                                         prog.errors.add(f"line {st.line}: this list holds {slot_e}, so `{op}` cannot change an item; take the value out first (`.or(default)` or a `when`)")
@@ -7828,7 +7892,7 @@ rule _check_print_arg(prog ast.ProgramAst, ln Int, mname Text, args [Int]) ast.P
         _ => _ = 0
     end
     at = prog.exprs[args[0]].ty
-    if at.contains("[?]") or at.contains("{?: ?}") or at.contains("{?}")
+    if at.contains("[?]") or at.contains("[Option?]") or at.contains("{?: ?}") or at.contains("{?}")
         prog.errors.add(f"line {ln}: `.{mname}(..)` of an empty `[]` or `" + "{}` with no item type cannot be printed; write the type (`[Int]()`, `{Text: Int}()`), or print the text (`\"[]\"`)")
     end
     prog
