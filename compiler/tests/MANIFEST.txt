@@ -30,6 +30,7 @@ probe compiler/tests/l4/out_file.hua
 probe compiler/tests/l4/tree.hua
 probe compiler/tests/l4/zip_folder.hua
 pass compiler/tests/l4/zip_names.hua
+pass compiler/tests/apps_bugs1/tail_boxed.hua
 pass compiler/tests/jobs_api.hua
 pass	compiler/tests/jobs_copy_probe.hua	the job from `r.copy`
 pass compiler/tests/json_control_chars.hua
