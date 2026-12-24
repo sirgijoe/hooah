@@ -1,0 +1,69 @@
+#!/bin/sh
+# Fixes for bugs the app builders found (Dec 2026, second batch): one part per bug. Run alone: sh compiler/tests/apps_bugs1/run.sh. Windows twin: run.ps1.
+# http_error_text.hua and tail_boxed.hua are run by the manifest. Prints FAIL lines and a summary.
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT" || exit 1
+command -v timeout >/dev/null 2>&1 || timeout() { _s=$1; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$_s" "$@"; }   # macOS has no timeout
+HS="$ROOT/hua.sh"; D="$ROOT/compiler/tests/apps_bugs1"; T=$(mktemp -d "${TMPDIR:-/tmp}/apps_bugs1.XXXXXX"); trap 'rm -rf "$T"' EXIT; fail=0; n=0
+bad() { echo "FAIL apps_bugs1: $1"; fail=1; }
+has() { n=$((n+1)); grep -Fxq -- "$2" "$1" || bad "$3: lacks [$2]: $(tr '\n' '|' <"$1" | head -c 700)"; }
+build() { sh "$HS" build "$D/$1.hua" -o "$T/$1" >"$T/build.out" 2>&1 || { bad "$1.hua does not build: $(head -c 500 "$T/build.out")"; return 1; }; }
+
+# ---- a write does not go through a link that leads nowhere (it made a file at the place the link names); info says it is a link
+if build link_write; then
+  mkdir -p "$T/lw/in" "$T/lw/out"; cd "$T/lw" || exit 1
+  ln -s ../out/new in/dangle; ln -s real.txt in/good; echo old > in/real.txt
+  timeout 30 "$T/link_write" >"$T/o" 2>&1
+  W='Fail(fs.Failed(path: "in/dangle", reason: "it is a link to a file that does not exist"))'
+  has "$T/o" "write: $W" "write to a dangling link"
+  has "$T/o" "write_bytes: $W" "write_bytes to a dangling link"
+  has "$T/o" "append: $W" "append to a dangling link"
+  has "$T/o" "made outside: false" "write to a dangling link"
+  has "$T/o" "info: link=true folder=false size=0" "info of a dangling link"
+  has "$T/o" "exists: false" "exists of a dangling link"
+  has "$T/o" "good: Pass(Nothing) Pass(Nothing) through+more" "a link to a file"
+  has "$T/o" "new: Pass(Nothing) Pass(Nothing) ab" "a new file"
+  has "$T/o" "new append: Pass(Nothing) Pass(Nothing) 12" "append to a new file"
+  has "$T/o" 'cannot: Fail(fs.Failed(path: "in/none/x", reason: "cannot write file")) Fail(fs.Failed(path: "in", reason: "cannot write file"))' "no folder, a folder"
+  n=$((n+1)); [ -z "$(ls -A out)" ] || bad "a file was made outside: $(ls out)"
+  cd "$ROOT" || exit 1
+fi
+
+# ---- copy keeps the permissions, and so does writing a new file and replacing the old one with it
+if build keep_mode; then
+  mkdir "$T/km"; cd "$T/km" || exit 1
+  for f in secret tool closed plain; do echo "$f" > $f; done; chmod 600 secret closed; chmod 755 tool; chmod 644 plain
+  (umask 022; timeout 60 "$T/keep_mode") >"$T/o" 2>&1
+  has "$T/o" "copy: -rw------- -rwxr-xr-x" "files.copy"
+  has "$T/o" "replace: -rw------- -rwxr-xr-x" "files.replace"
+  has "$T/o" "own mode: -rw------- -rw-r--r--" "files.replace with a private new file"
+  has "$T/o" "job: -rw-------" "jobs.copy"
+  cd "$ROOT" || exit 1
+fi
+
+# ---- a child's zero bytes and lines over 8 MB, and programs that ended do not count toward the 16
+if build child_out; then
+  timeout 60 "$T/child_out" "$T/child_out" nul >"$T/o" 2>&1
+  has "$T/o" "poll: 11 true" "zero bytes from a child"
+  has "$T/o" "read_line: 4 true" "zero bytes from a child"
+  has "$T/o" "fake: true true" "zero bytes from a fake child"
+  timeout 60 "$T/child_out" "$T/child_out" long >"$T/o" 2>&1
+  has "$T/o" "poll: 4500006 characters, whole true, done:0" "a line of 9 MB"
+  has "$T/o" "read_line: 4500004 characters, whole true, last end" "a line of 9 MB"
+  has "$T/o" "many lines: 300000, quick true" "20 MB of lines (some were lost, and each line read moved all that was held)"
+  timeout 60 "$T/child_out" "$T/child_out" slots >"$T/o" 2>&1
+  has "$T/o" "ended: 0 refused, 40 still say done" "40 programs that ended"
+  has "$T/o" "running: 0 failed:16 programs are already running" "the 17th running program"
+  has "$T/o" "after one is closed: true" "the 17th running program"
+  has "$T/o" "missing: 0 failed:could not start the program" "a program that is not there"
+fi
+
+# ---- a zero byte does not cut sys.read_line
+if build stdin_line; then
+  printf 'a\0b\nc\n\0' | timeout 30 "$T/stdin_line" >"$T/o" 2>&1
+  has "$T/o" "1: 3 true" "zero byte on standard input"
+  has "$T/o" "2: 1 true" "zero byte on standard input"
+  has "$T/o" "3: 1 true" "zero byte on standard input"
+fi
+
+[ $fail -eq 0 ] && echo "apps_bugs1: $n checks, 0 failed"
+exit $fail

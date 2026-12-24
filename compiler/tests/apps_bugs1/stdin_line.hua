@@ -1,0 +1,13 @@
+// Reads "a\0b\n", "c\n" and "\0" from standard input: a zero byte, which Text cannot hold, must not cut the line.
+rule main(sys)
+    n = 0
+    while true
+        when sys.read_line()
+            Hold(l) =>
+                n += 1
+                right = l == ["a�b", "c", "�"].get(n - 1).or("?")
+                sys.print(f"{n}: {l.len} {right}")
+            Absent => break
+        end
+    end
+end

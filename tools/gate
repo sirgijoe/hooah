@@ -17,6 +17,7 @@ step "defer and the leak warning" sh compiler/tests/defer/run.sh
 step "rules as values"         sh compiler/tests/rulevalues/run.sh
 step "inline rules"            sh compiler/tests/inline/run.sh
 step "known-bug fixes"         sh compiler/tests/l4/run.sh
+step "app builders' bugs"     sh compiler/tests/apps_bugs1/run.sh
 step "records changed in place"  sh compiler/tests/inplace/run.sh
 step "http (local server, no curl)" sh compiler/tests/http_real/run.sh
 step "https, no curl (throwaway CA, strace)" sh compiler/tests/http_tls/run.sh

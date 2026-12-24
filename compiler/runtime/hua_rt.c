@@ -1829,6 +1829,34 @@ static void sb_append(SB* sb, const char* s, size_t n) {
 
 static void sb_str(SB* sb, const char* s) { sb_append(sb, s, strlen(s)); }
 
+/* An address as an http.Error prints it, without what may be a secret: the values after `?` and a user name and password before the host
+   become ***, and what follows `#` is left out. The `url` of the error itself is whole. Quoted like any Text in a record. */
+static void sb_quoted(SB* sb, const char* p, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        if (p[i] == '"' || p[i] == '\\') sb_append(sb, "\\", 1);
+        if (p[i] == '\n') sb_str(sb, "\\n"); else sb_append(sb, p + i, 1);
+    }
+}
+static void show_url(SB* sb, const char* u) {
+    const char* host = strstr(u, "://");
+    host = host ? host + 3 : u;
+    const char* at = NULL;
+    for (size_t i = 0, n = strcspn(host, "/?#"); i < n; i++) if (host[i] == '@') at = host + i;
+    sb_str(sb, "\"");
+    if (at) { sb_quoted(sb, u, (size_t)(host - u)); sb_str(sb, "***"); u = at; }
+    size_t n = strcspn(u, "?#");
+    sb_quoted(sb, u, n);
+    for (u += n; *u == '?' || *u == '&'; u += n) {   /* one name=value at a time; a part with no name is all value */
+        sb_append(sb, u++, 1);
+        n = strcspn(u, "&#");
+        const char* eq = (const char*)memchr(u, '=', n);
+        size_t name = eq ? (size_t)(eq - u) + 1 : 0;
+        sb_quoted(sb, u, name);
+        if (n > name) sb_str(sb, "***");
+    }
+    sb_str(sb, "\"");
+}
+
 static void show_val(SB* sb, HuaVal v, bool top_level) {
     STACK_GUARD();
     char tmp[128];
@@ -1902,7 +1930,9 @@ static void show_val(SB* sb, HuaVal v, bool top_level) {
                         sb_str(sb, v.as.d->field_names[i]);
                         sb_str(sb, ": ");
                     }
-                    show_val(sb, v.as.d->fields[i], false);
+                    if (i == 0 && v.as.d->fields[0].tag == HUA_TEXT && strncmp(v.as.d->name, "http.", 5) == 0 && v.as.d->field_names[0] && strcmp(v.as.d->field_names[0], "url") == 0)
+                        show_url(sb, v.as.d->fields[0].as.t);
+                    else show_val(sb, v.as.d->fields[i], false);
                 }
                 sb_str(sb, ")");
             }
@@ -3075,6 +3105,41 @@ static FILE* rt_fopen(const char* path, const char* mode) {
 #endif
 }
 
+/* For writing: `append` adds to the end, else the file becomes empty. A file that is not there is made, but never through a link that leads
+   nowhere: that would make a file at whatever place the link names, which may be outside the folder the program checked. NULL on failure,
+   with *dangling set when that was the reason. */
+static FILE* rt_fopen_put(const char* path, bool append, bool* dangling) {
+    *dangling = false;
+#ifdef _WIN32
+    wchar_t* w = path_wide(path);
+    DWORD a = GetFileAttributesW(w);   /* looks at the link itself */
+    if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        HANDLE h = CreateFileW(w, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        else if (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND) *dangling = true;
+    }
+    FILE* f = *dangling ? NULL : _wfopen(w, append ? L"ab" : L"wb");
+    xfree(w);
+    return f;
+#else
+    int how = O_WRONLY | (append ? O_APPEND : O_TRUNC);
+    int fd = open(path, how);
+    if (fd < 0 && errno == ENOENT) {
+        fd = open(path, how | O_CREAT | O_EXCL, 0666);   /* O_EXCL never goes through a link */
+        if (fd < 0 && errno == EEXIST) {
+            struct stat st;
+            fd = open(path, how);   /* made by someone else in between */
+            if (fd < 0 && errno == ENOENT && lstat(path, &st) == 0 && S_ISLNK(st.st_mode)) *dangling = true;
+        }
+    }
+    if (fd < 0) return NULL;
+    FILE* f = fdopen(fd, append ? "ab" : "wb");
+    if (!f) close(fd);
+    return f;
+#endif
+}
+#define DANGLING_WHY "it is a link to a file that does not exist"
+
 /* System */
 static int g_argc = 0;
 static char** g_argv = NULL;
@@ -3280,11 +3345,12 @@ static HuaVal sys_read_as(HuaVal path, HuaVal orig) { return sys_read_impl(path,
 
 HuaVal hua_sys_read(HuaVal path) { return sys_read_as(path, path); }
 
-/* `how` is "wb" (the file becomes these bytes) or "ab" (they go on the end; what the file holds is not read or rewritten) */
-static HuaVal sys_put_raw(HuaVal path, const void* data, size_t want, HuaVal orig, const char* how) {
-    FILE* f = rt_fopen(path.as.t, how);
+/* The file becomes these bytes, or with `append` they go on the end (what the file holds is not read or rewritten). */
+static HuaVal sys_put_raw(HuaVal path, const void* data, size_t want, HuaVal orig, bool append) {
+    bool dangling = false;
+    FILE* f = rt_fopen_put(path.as.t, append, &dangling);
     if (!f) {
-        HuaVal fv[2] = { orig, hua_text("cannot write file") };
+        HuaVal fv[2] = { orig, hua_text(dangling ? DANGLING_WHY : "cannot write file") };
         const char* fn[2] = { "path", "reason" };
         return hua_fail(hua_data("fs.Failed", 3, 2, fn, fv, NULL));
     }
@@ -3299,7 +3365,7 @@ static HuaVal sys_put_raw(HuaVal path, const void* data, size_t want, HuaVal ori
 }
 
 static HuaVal sys_write_raw(HuaVal path, const void* data, size_t want, HuaVal orig) {
-    return sys_put_raw(path, data, want, orig, "wb");
+    return sys_put_raw(path, data, want, orig, false);
 }
 
 static HuaVal sys_write_as(HuaVal path, HuaVal content, HuaVal orig) {
@@ -4654,6 +4720,20 @@ static bool fs_win_path_strict(const char* p, bool dest) {
 }
 #endif
 
+#ifndef _WIN32
+/* "Write a new file, then replace the old one" must not open a private file to everyone or stop a program from running: a source with the
+   permissions every new file gets takes those of the file it replaces, before the rename. One that was given others (chmod, files.copy of
+   such a file) keeps its own. Returns whether the source was changed; `was` is how it was. */
+static bool replace_keeps_mode(const char* s, const char* d, struct stat* was) {
+    static int plain = -1;   /* the permissions of a new file: 0666 without the umask, which can only be read by setting it */
+    struct stat old;
+    if (lstat(d, &old) != 0 || !S_ISREG(old.st_mode) || lstat(s, was) != 0 || !S_ISREG(was->st_mode)) return false;
+    if (plain < 0) { mode_t um = umask(077); umask(um); plain = 0666 & ~(int)um; }
+    if ((int)(was->st_mode & 07777) != plain || (old.st_mode & 0777) == (was->st_mode & 0777)) return false;
+    return chmod(s, old.st_mode & 0777) == 0;
+}
+#endif
+
 /* replace: like move, but a file already at the destination is replaced. A folder at the destination is refused,
    and so is a folder as the source. Same-path replace leaves the file alone. */
 static HuaVal real_replace(const char* s, const char* d, HuaVal orig) {
@@ -4671,7 +4751,12 @@ static HuaVal real_replace(const char* s, const char* d, HuaVal orig) {
     xfree(wd);
     if (!ok) return fs_win_error(orig, e, "cannot replace (in use, protected, or is the destination folder there?)");
 #else
-    if (rename(s, d) != 0) return fs_failed(orig, "cannot replace (is the destination folder there?)");
+    struct stat was;
+    bool changed = replace_keeps_mode(s, d, &was);
+    if (rename(s, d) != 0) {
+        if (changed) (void)chmod(s, was.st_mode & 07777);
+        return fs_failed(orig, "cannot replace (is the destination folder there?)");
+    }
 #endif
     return hua_pass(hua_nothing());
 }
@@ -4751,12 +4836,12 @@ HuaVal hua_cap_append(HuaVal cap, HuaVal path, HuaVal content) {
     }
     NEED_TEXT(content);
     size_t n = strlen(content.as.t);
-    if (cap.tag != HUA_CAP) return sys_put_raw(path, content.as.t, n, path, "ab");
+    if (cap.tag != HUA_CAP) return sys_put_raw(path, content.as.t, n, path, true);
     bool den = false;
     HuaVal full = cap_join(cap, path.as.t, &den);
     if (den) return fs_denied(path);
     if (cap.as.cap->fake_files) return ffs_append(cap.as.cap->fake_files, full.as.t, content, path);
-    return sys_put_raw(full, content.as.t, n, path, "ab");
+    return sys_put_raw(full, content.as.t, n, path, true);
 }
 
 /* append_text: real append (never rewrites the file), parent folders are made, flushed to the OS on every call so a crash
@@ -4782,7 +4867,9 @@ HuaVal hua_cap_append_text(HuaVal cap, HuaVal path, HuaVal content) {
         xfree(dir);
         if (r.tag == HUA_RES && !r.as.res.ok) return r;
     }
-    FILE* f = rt_fopen(fp, "ab");
+    bool dangling = false;
+    FILE* f = rt_fopen_put(fp, true, &dangling);
+    if (dangling) return fs_failed(path, DANGLING_WHY);
     if (!f) {
 #ifdef _WIN32
         return fs_win_error(path, GetLastError(), "cannot open the file to append");
@@ -10068,6 +10155,25 @@ HuaVal hua_env_get(HuaVal cap, HuaVal name) {
     return hua_sys_env(name);
 }
 
+/* Bytes from outside as Text where the call has no way to fail (sys.read_line, runner.poll, runner.read_line): Text cannot hold a zero byte and
+   would end there, so each one becomes U+FFFD and nothing after it is lost. */
+static HuaVal text_of_raw(const char* p, size_t n) {
+    if (n == 0 || !memchr(p, 0, n)) return hua_text_n(p, n);
+    SB sb = {0};
+    while (n > 0) {
+        const char* z = (const char*)memchr(p, 0, n);
+        size_t k = z ? (size_t)(z - p) : n;
+        sb_append(&sb, p, k);
+        if (!z) break;
+        sb_append(&sb, "\xEF\xBF\xBD", 3);
+        p += k + 1;
+        n -= k + 1;
+    }
+    HuaVal t = hua_text_n(sb.buf, sb.len);
+    xfree(sb.buf);
+    return t;
+}
+
 HuaVal hua_sys_read_line(void) {
     fflush(stdout);
     SB sb = {0};
@@ -10080,7 +10186,7 @@ HuaVal hua_sys_read_line(void) {
         }
         ch = fgetc(stdin);
     }
-    HuaVal out = hua_text(sb.buf ? sb.buf : "");
+    HuaVal out = text_of_raw(sb.buf ? sb.buf : "", sb.len);
     xfree(sb.buf);
     return hua_hold(out);
 }
@@ -10665,14 +10771,16 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
 }
 
 /* ---------------------------------------------------------------- proc streaming (start / poll / state / kill / close)
-   proc.start(program, [args], cwd) -> Int id (0 = could not start or no free slot, 16 slots), no shell, stdout and stderr
-   merged, stdin empty. proc.poll(id) -> Text: the COMPLETE new lines since the last poll ("\r\n" becomes "\n"; a last
-   line without a newline is held back until it ends or the program exits). proc.state(id) -> "running" | "done:<exit
+   proc.start(program, [args], cwd) -> Int id (0 = could not start, or 16 are running; state(0) says which), no shell, stdout and
+   stderr merged, stdin empty. A program that has ended does not count toward the 16: it keeps its id, its exit code and its unread
+   output until close. proc.poll(id) -> Text: the COMPLETE new lines since the last poll ("\r\n" becomes "\n"; a last
+   line without a newline is held back until it ends, the program exits or 8 MB of it are here). proc.state(id) -> "running" | "done:<exit
    code>" | "killed" | "failed:<why>". proc.kill(id) stops it and its children. proc.close(id) frees the slot (kills a
    program still running). Ids carry a generation, so a stale id answers "failed:no such process". Every program still
    running at exit is killed and freed. proc.fake({"echo hi": "hi\nthere\n"}) (key = program and arguments joined by
    spaces): start answers an id, the first poll gives the whole text, then state is "done:0". */
-#define PS_SLOTS 16
+#define PS_RUNNING 16                 /* programs running at once */
+#define PS_ID_BITS 20                 /* the low bits of an id are its place in the table + 1 */
 #define PS_BUF_CAP ((size_t)8 * 1024 * 1024)
 typedef struct {
     bool used, fake;
@@ -10680,7 +10788,8 @@ typedef struct {
     int state;                 /* 0 running, 1 done, 2 killed, 3 failed */
     int code;
     int fakecode;              /* a fake's exit code (proc.fake with codes) */
-    char* buf; size_t len, cap;
+    char* base; size_t cap;    /* the block; buf points into it, at what was not read yet */
+    char* buf; size_t len;
     char* fakeout; size_t fakelen, fakepos;   /* a fake's whole answer, and how much of it was already read */
     char err[120];
     bool rw, in_closed;        /* start_rw: the program's input is a pipe; in_closed once close_input ran (or the program ended) */
@@ -10690,16 +10799,42 @@ typedef struct {
     int fd; pid_t pid; int infd;
 #endif
 } PsSlot;
-static PsSlot g_ps[PS_SLOTS];
+static PsSlot** g_ps = NULL;           /* grows as needed; a slot stays where it is */
+static int g_ps_cap = 0;
+static const char* g_ps_why = "no such process";   /* why the last start gave 0: what state(0) answers */
 static int64_t g_ps_gen = 0;
 static bool g_ps_atexit = false;
 
 static PsSlot* ps_get(HuaVal id) {
     if (id.tag != HUA_INT || id.as.i <= 0) return NULL;
-    int64_t slot = (id.as.i & 0xFF) - 1, gen = id.as.i >> 8;
-    if (slot < 0 || slot >= PS_SLOTS) return NULL;
-    PsSlot* s = &g_ps[slot];
+    int64_t slot = (id.as.i & ((1 << PS_ID_BITS) - 1)) - 1, gen = id.as.i >> PS_ID_BITS;
+    if (slot < 0 || slot >= g_ps_cap) return NULL;
+    PsSlot* s = g_ps[slot];
     return (s->used && s->gen == gen) ? s : NULL;
+}
+
+static HuaVal ps_no_start(const char* why) { g_ps_why = why; return hua_int(0); }
+static void ps_pump(PsSlot* s);
+
+/* A free place for one more running program, or -1 when 16 are running (one that ended without anybody asking is noticed here). */
+static int ps_free_slot(void) {
+    int running = 0, slot = -1;
+    for (int i = 0; i < g_ps_cap; i++) if (g_ps[i]->used && g_ps[i]->state == 0) running++;
+    if (running >= PS_RUNNING) {
+        running = 0;
+        for (int i = 0; i < g_ps_cap; i++) if (g_ps[i]->used) { if (g_ps[i]->state == 0) ps_pump(g_ps[i]); if (g_ps[i]->state == 0) running++; }
+        if (running >= PS_RUNNING) return -1;
+    }
+    for (int i = 0; i < g_ps_cap; i++) if (!g_ps[i]->used) { slot = i; break; }
+    if (slot < 0 && g_ps_cap < (1 << PS_ID_BITS) - 1) {
+        /* not xmalloc: the table outlives the example that made it grow, whose memory is freed when it faults */
+        PsSlot** more = (PsSlot**)realloc(g_ps, (size_t)(g_ps_cap + 1) * sizeof(PsSlot*));
+        if (!more) return -1;
+        g_ps = more;
+        if (!(g_ps[g_ps_cap] = (PsSlot*)calloc(1, sizeof(PsSlot)))) return -1;
+        slot = g_ps_cap++;
+    }
+    return slot;
 }
 
 static void ps_stop(PsSlot* s) {
@@ -10714,7 +10849,6 @@ static void ps_stop(PsSlot* s) {
     s->state = 2;
 }
 
-static void ps_pump(PsSlot* s);
 static void ps_release(PsSlot* s) {
     if (!s->used) return;
     ps_pump(s);   /* a program that has ended is not stopped: what it started goes on */
@@ -10725,19 +10859,26 @@ static void ps_release(PsSlot* s) {
     if (!s->fake && s->fd >= 0) close(s->fd);
     if (!s->fake && s->rw && !s->in_closed && s->infd >= 0) close(s->infd);
 #endif
-    free(s->buf); free(s->fakeout);
+    free(s->base); free(s->fakeout);
     memset(s, 0, sizeof(*s));
 }
 
-static void ps_cleanup(void) { for (int i = 0; i < PS_SLOTS; i++) ps_release(&g_ps[i]); }
+static void ps_cleanup(void) { for (int i = 0; i < g_ps_cap; i++) ps_release(g_ps[i]); }
 
 static void ps_add(PsSlot* s, const char* p, size_t n) {
-    if (s->len + n > PS_BUF_CAP) n = PS_BUF_CAP > s->len ? PS_BUF_CAP - s->len : 0;
-    if (s->len + n + 1 > s->cap) {
+    size_t off = s->base ? (size_t)(s->buf - s->base) : 0;
+    if (off + s->len + n + 1 > s->cap && off > 0 && off >= s->len) {   /* at least half was read: move the rest to the front, so a line read costs no move of its own */
+        memmove(s->base, s->buf, s->len);
+        s->buf = s->base;
+        off = 0;
+    }
+    if (off + s->len + n + 1 > s->cap) {
         size_t nc = s->cap ? s->cap : 4096;
-        while (nc < s->len + n + 1) nc *= 2;
-        s->buf = (char*)realloc(s->buf, nc);
-        if (!s->buf) { s->cap = 0; s->len = 0; return; }
+        while (nc < off + s->len + n + 1) nc *= 2;
+        char* more = (char*)realloc(s->base, nc);
+        if (!more) { free(s->base); s->base = s->buf = NULL; s->cap = 0; s->len = 0; return; }
+        s->base = more;
+        s->buf = more + off;
         s->cap = nc;
     }
     memcpy(s->buf + s->len, p, n);
@@ -10745,57 +10886,72 @@ static void ps_add(PsSlot* s, const char* p, size_t n) {
     s->buf[s->len] = 0;
 }
 
-/* pull whatever the program has written, and notice its end */
+/* One read of what the program has written, at most `max` bytes, without waiting. False when there is nothing now or the pipe is at its end
+   (then it is closed: an ended program that nobody closes holds no handle). */
+static bool ps_read_some(PsSlot* s, size_t max) {
+    char tmp[4096];
+    if (max > sizeof(tmp)) max = sizeof(tmp);
+#ifdef _WIN32
+    DWORD avail = 0, got = 0;
+    if (!s->rd) return false;
+    if (!PeekNamedPipe(s->rd, NULL, 0, NULL, &avail, NULL)) { CloseHandle(s->rd); s->rd = NULL; return false; }
+    if (avail == 0) return false;
+    if (!ReadFile(s->rd, tmp, avail > max ? (DWORD)max : avail, &got, NULL) || got == 0) return false;
+    ps_add(s, tmp, got);
+#else
+    if (s->fd < 0) return false;
+    ssize_t r;
+    do { r = read(s->fd, tmp, max); } while (r < 0 && errno == EINTR);
+    if (r == 0) { close(s->fd); s->fd = -1; }
+    if (r <= 0) return false;
+    ps_add(s, tmp, (size_t)r);
+#endif
+    return true;
+}
+
+/* pull whatever the program has written (never more than PS_BUF_CAP held while it runs), and notice its end */
 static void ps_pump(PsSlot* s) {
     if (s->fake) return;
+    while (s->len < PS_BUF_CAP && ps_read_some(s, PS_BUF_CAP - s->len)) {}
+    if (s->state != 0) return;
 #ifdef _WIN32
-    for (;;) {
-        DWORD avail = 0;
-        if (!PeekNamedPipe(s->rd, NULL, 0, NULL, &avail, NULL) || avail == 0) break;
-        char tmp[4096];
-        DWORD got = 0;
-        if (s->len >= PS_BUF_CAP) break;
-        if (!ReadFile(s->rd, tmp, avail > sizeof(tmp) ? (DWORD)sizeof(tmp) : avail, &got, NULL) || got == 0) break;
-        ps_add(s, tmp, got);
-    }
-    if (s->state == 0 && WaitForSingleObject(s->proc, 0) == WAIT_OBJECT_0) {
-        DWORD ec = 0;
-        GetExitCodeProcess(s->proc, &ec);
-        for (;;) {   /* the rest of the output */
-            DWORD avail = 0;
-            if (!PeekNamedPipe(s->rd, NULL, 0, NULL, &avail, NULL) || avail == 0) break;
-            char tmp[4096]; DWORD got = 0;
-            if (!ReadFile(s->rd, tmp, avail > sizeof(tmp) ? (DWORD)sizeof(tmp) : avail, &got, NULL) || got == 0) break;
-            ps_add(s, tmp, got);
-        }
-        s->code = (int)ec; s->state = 1;
-        if (s->job) { proc_job_let_go(s->job); s->job = NULL; }
-    }
+    if (WaitForSingleObject(s->proc, 0) != WAIT_OBJECT_0) return;
+    DWORD ec = 0;
+    GetExitCodeProcess(s->proc, &ec);
+    s->code = (int)ec;
+    CloseHandle(s->proc);
+    s->proc = NULL;
+    if (s->job) { proc_job_let_go(s->job); s->job = NULL; }
+    if (s->wr_in) { CloseHandle(s->wr_in); s->wr_in = NULL; }
 #else
-    for (;;) {
-        char tmp[4096];
-        if (s->len >= PS_BUF_CAP) break;
-        ssize_t r = read(s->fd, tmp, sizeof(tmp));
-        if (r > 0) { ps_add(s, tmp, (size_t)r); continue; }
-        if (r < 0 && errno == EINTR) continue;
-        break;   /* EAGAIN: nothing now; 0: closed */
-    }
-    if (s->state == 0) {
-        int st = 0;
-        pid_t w = waitpid(s->pid, &st, WNOHANG);
-        if (w == s->pid) {
-            for (;;) {   /* the rest, after the program ended */
-                char tmp[4096];
-                ssize_t r = read(s->fd, tmp, sizeof(tmp));
-                if (r > 0) { ps_add(s, tmp, (size_t)r); continue; }
-                if (r < 0 && errno == EINTR) continue;
-                break;
-            }
-            s->code = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
-            s->state = 1;
-        }
-    }
+    int st = 0;
+    if (waitpid(s->pid, &st, WNOHANG) != s->pid) return;
+    s->code = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
+    if (s->rw && s->infd >= 0) { close(s->infd); s->infd = -1; }
 #endif
+    s->state = 1;
+    size_t was = s->len;   /* the rest, after the program ended: what the pipe held, past the cap too */
+    while (s->len - was < PROC_AFTER_MAX && ps_read_some(s, PROC_AFTER_MAX)) {}
+}
+
+/* How much of a full buffer without a newline to hand out: all of it, but never half a character. */
+static size_t ps_piece(const PsSlot* s) {
+    size_t n = s->len, k = 0;
+    while (k < 3 && k < n && ((unsigned char)s->buf[n - 1 - k] & 0xC0) == 0x80) k++;
+    if (k < n) {
+        unsigned char c = (unsigned char)s->buf[n - 1 - k];
+        size_t want = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+        if (want > k + 1) return n - k - 1;
+    }
+    return n;
+}
+
+static void ps_used_up(PsSlot* s, size_t n) {
+    s->buf += n;
+    s->len -= n;
+    if (s->len > 0) return;
+    s->buf = s->base;
+    if (s->state != 0) { free(s->base); s->base = s->buf = NULL; s->cap = 0; }
 }
 
 static HuaVal ps_take(PsSlot* s) {
@@ -10803,6 +10959,7 @@ static HuaVal ps_take(PsSlot* s) {
     size_t upto = 0;
     if (s->state != 0) upto = s->len;                       /* ended: everything, even a last line with no newline */
     else for (size_t i = s->len; i > 0; i--) if (s->buf[i - 1] == '\n') { upto = i; break; }
+    if (upto == 0 && s->state == 0 && s->len >= PS_BUF_CAP) upto = ps_piece(s);   /* a line longer than the buffer: in pieces, or the program would wait for ever */
     if (upto == 0) return hua_text("");
     char* out = (char*)xmalloc(upto + 1);
     size_t o = 0;
@@ -10811,10 +10968,9 @@ static HuaVal ps_take(PsSlot* s) {
         out[o++] = s->buf[i];
     }
     out[o] = 0;
-    HuaVal t = hua_text_n(out, o);
+    HuaVal t = text_of_raw(out, o);
     xfree(out);
-    memmove(s->buf, s->buf + upto, s->len - upto + 1);
-    s->len -= upto;
+    ps_used_up(s, upto);
     return t;
 }
 
@@ -10822,13 +10978,12 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
     const char* ex = (exe.tag == HUA_TEXT && exe.as.t) ? exe.as.t : "";
     const char* wd = (cwd.tag == HUA_TEXT && cwd.as.t) ? cwd.as.t : "";
     int64_t n = (args.tag == HUA_LIST && args.as.l) ? args.as.l->len : 0;
-    if (!ex[0]) return hua_int(0);
-    for (int64_t i = 0; i < n; i++) if (args.as.l->items[i].tag != HUA_TEXT) return hua_int(0);
-    if (proc_env_bad(cap)) return hua_int(0);
-    int slot = -1;
-    for (int i = 0; i < PS_SLOTS; i++) if (!g_ps[i].used) { slot = i; break; }
-    if (slot < 0) return hua_int(0);
-    PsSlot* s = &g_ps[slot];
+    if (!ex[0]) return ps_no_start("could not start the program");
+    for (int64_t i = 0; i < n; i++) if (args.as.l->items[i].tag != HUA_TEXT) return ps_no_start("could not start the program");
+    if (proc_env_bad(cap)) return ps_no_start("bad environment name");
+    int slot = ps_free_slot();
+    if (slot < 0) return ps_no_start("16 programs are already running");
+    PsSlot* s = g_ps[slot];
     memset(s, 0, sizeof(*s));
     if (!g_ps_atexit) { atexit(ps_cleanup); g_ps_atexit = true; }
     if (cap.tag == HUA_CAP && cap.as.cap->fake_procs) {
@@ -10842,7 +10997,7 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
         HuaVal fkey = hua_text(key.buf ? key.buf : "");
         HuaVal opt = hua_map_get(*cap.as.cap->fake_procs, fkey);
         xfree(key.buf);
-        if (!opt.as.opt.has) return hua_int(0);
+        if (!opt.as.opt.has) return ps_no_start("no fake command matched");
         s->fakecode = (int)proc_fake_code(cap, fkey);
         HuaVal fvv = *opt.as.opt.inner;
         HuaVal t = (fvv.tag == HUA_BYTES) ? fvv : hua_to_text(fvv);
@@ -10854,7 +11009,7 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
         s->fakeout[fln] = 0;
         s->fakelen = fln; s->fakepos = 0;
         s->used = true; s->gen = ++g_ps_gen; s->state = 0;
-        return hua_int((s->gen << 8) | (slot + 1));
+        return hua_int((s->gen << PS_ID_BITS) | (slot + 1));
     }
 #ifdef _WIN32
     SB cl = {0};
@@ -10866,10 +11021,10 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
     SECURITY_ATTRIBUTES sa;
     sa.nLength = sizeof(sa); sa.lpSecurityDescriptor = NULL; sa.bInheritHandle = TRUE;
     HANDLE rd = NULL, wr = NULL, in_rd = NULL, in_wr = NULL;
-    if (!CreatePipe(&rd, &wr, &sa, rw ? 65536 : 0)) { xfree(wcl); xfree(wcwd); return hua_int(0); }
+    if (!CreatePipe(&rd, &wr, &sa, rw ? 65536 : 0)) { xfree(wcl); xfree(wcwd); return ps_no_start("could not start the program"); }
     SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
     if (rw) {   /* the program's input: a pipe whose write end stays with us */
-        if (!CreatePipe(&in_rd, &in_wr, &sa, 65536)) { CloseHandle(rd); CloseHandle(wr); xfree(wcl); xfree(wcwd); return hua_int(0); }
+        if (!CreatePipe(&in_rd, &in_wr, &sa, 65536)) { CloseHandle(rd); CloseHandle(wr); xfree(wcl); xfree(wcwd); return ps_no_start("could not start the program"); }
         SetHandleInformation(in_wr, HANDLE_FLAG_INHERIT, 0);
     }
     HANDLE nul = rw ? INVALID_HANDLE_VALUE : CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
@@ -10887,7 +11042,7 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
     CloseHandle(wr);
     if (rw) CloseHandle(in_rd);
     if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
-    if (!ok) { CloseHandle(rd); if (rw) CloseHandle(in_wr); return hua_int(0); }
+    if (!ok) { CloseHandle(rd); if (rw) CloseHandle(in_wr); return ps_no_start("could not start the program"); }
     HANDLE job = CreateJobObjectW(NULL, NULL);
     if (job) {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
@@ -10906,14 +11061,14 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
     for (int64_t i = 0; i < n; i++) av[i + 1] = args.as.l->items[i].as.t;
     av[n + 1] = NULL;
     int pfd[2], efd[2], ifd[2] = { -1, -1 };
-    if (pipe(pfd) != 0) { xfree(av); return hua_int(0); }
-    if (pipe(efd) != 0) { close(pfd[0]); close(pfd[1]); xfree(av); return hua_int(0); }
-    if (rw && pipe(ifd) != 0) { close(pfd[0]); close(pfd[1]); close(efd[0]); close(efd[1]); xfree(av); return hua_int(0); }
+    if (pipe(pfd) != 0) { xfree(av); return ps_no_start("could not start the program"); }
+    if (pipe(efd) != 0) { close(pfd[0]); close(pfd[1]); xfree(av); return ps_no_start("could not start the program"); }
+    if (rw && pipe(ifd) != 0) { close(pfd[0]); close(pfd[1]); close(efd[0]); close(efd[1]); xfree(av); return ps_no_start("could not start the program"); }
     fcntl(efd[1], F_SETFD, FD_CLOEXEC);
     if (rw) { signal(SIGPIPE, SIG_IGN); fcntl(ifd[1], F_SETFD, FD_CLOEXEC); }
     char** envp = proc_envp(cap);
     pid_t pid = fork();
-    if (pid < 0) { close(pfd[0]); close(pfd[1]); close(efd[0]); close(efd[1]); if (rw) { close(ifd[0]); close(ifd[1]); } xfree(av); proc_envp_free(envp); return hua_int(0); }
+    if (pid < 0) { close(pfd[0]); close(pfd[1]); close(efd[0]); close(efd[1]); if (rw) { close(ifd[0]); close(ifd[1]); } xfree(av); proc_envp_free(envp); return ps_no_start("could not start the program"); }
     if (pid == 0) {
         setpgid(0, 0);
         if (rw) { dup2(ifd[0], 0); close(ifd[0]); close(ifd[1]); }
@@ -10941,7 +11096,7 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
         int st; while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
         close(pfd[0]);
         if (rw) close(ifd[1]);
-        return hua_int(0);
+        return ps_no_start("could not start the program");
     }
     fcntl(pfd[0], F_SETFL, fcntl(pfd[0], F_GETFL) | O_NONBLOCK);
     fcntl(pfd[0], F_SETFD, FD_CLOEXEC);
@@ -10950,7 +11105,7 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
     if (rw) { fcntl(ifd[1], F_SETFL, fcntl(ifd[1], F_GETFL) | O_NONBLOCK); s->infd = ifd[1]; s->rw = true; }
 #endif
     s->used = true; s->gen = ++g_ps_gen; s->state = 0;
-    return hua_int((s->gen << 8) | (slot + 1));
+    return hua_int((s->gen << PS_ID_BITS) | (slot + 1));
 }
 
 HuaVal hua_proc_start(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) { return proc_start_impl(cap, exe, args, cwd, false); }
@@ -11049,7 +11204,7 @@ HuaVal hua_proc_poll(HuaVal cap, HuaVal id) {
     if (s->fake) {
         if (s->state != 0) return hua_text("");
         if (!s->rw || s->in_closed) { s->state = 1; s->code = s->fakecode; }
-        HuaVal rest = hua_text_n(s->fakeout ? s->fakeout + s->fakepos : "", s->fakeout ? s->fakelen - s->fakepos : 0);
+        HuaVal rest = text_of_raw(s->fakeout ? s->fakeout + s->fakepos : "", s->fakeout ? s->fakelen - s->fakepos : 0);
         s->fakepos = s->fakelen;
         return rest;
     }
@@ -11064,6 +11219,7 @@ static void ps_wait_data(PsSlot* s) {
     Sleep(5);
 #else
     struct pollfd pf;
+    if (s->fd < 0) { usleep(2000); return; }   /* it closed its output and still runs */
     pf.fd = s->fd; pf.events = POLLIN; pf.revents = 0;
     int pr = poll(&pf, 1, 100);
     if (pr > 0 && (pf.revents & (POLLHUP | POLLERR)) && !(pf.revents & POLLIN)) usleep(2000);   /* closed, not reaped yet */
@@ -11085,21 +11241,21 @@ HuaVal hua_proc_read_line(HuaVal cap, HuaVal id) {
         size_t ln = nl ? (size_t)(nl - st) : left;
         s->fakepos += nl ? ln + 1 : ln;
         if (ln > 0 && st[ln - 1] == '\r') ln--;
-        return hua_hold(hua_text_n(st, ln));
+        return hua_hold(text_of_raw(st, ln));
     }
     for (;;) {
         ps_pump(s);
         char* nl = s->len ? (char*)memchr(s->buf, '\n', s->len) : NULL;
         size_t ln = 0, used = 0;
         if (nl) { ln = (size_t)(nl - s->buf); used = ln + 1; }
-        else if (s->state != 0 || s->len >= PS_BUF_CAP) { ln = s->len; used = s->len; }
+        else if (s->state != 0) { ln = s->len; used = s->len; }
+        else if (s->len >= PS_BUF_CAP) { ln = ps_piece(s); used = ln; }
         else { ps_wait_data(s); continue; }
         if (used == 0) return hua_absent();
         size_t tl = ln;
         if (tl > 0 && s->buf[tl - 1] == '\r' && nl) tl--;
-        HuaVal t = hua_text_n(s->buf, tl);
-        memmove(s->buf, s->buf + used, s->len - used + 1);
-        s->len -= used;
+        HuaVal t = text_of_raw(s->buf, tl);
+        ps_used_up(s, used);
         return hua_hold(t);
     }
 }
@@ -11127,7 +11283,11 @@ HuaVal hua_proc_wait(HuaVal cap, HuaVal id) {
 HuaVal hua_proc_state(HuaVal cap, HuaVal id) {
     (void)cap;
     PsSlot* s = ps_get(id);
-    if (!s) return hua_text("failed:no such process");
+    if (!s) {
+        char out[120];
+        snprintf(out, sizeof(out), "failed:%s", (id.tag == HUA_INT && id.as.i == 0) ? g_ps_why : "no such process");
+        return hua_text(out);
+    }
     ps_pump(s);
     if (s->state == 0) return hua_text("running");
     if (s->state == 2) return hua_text("killed");
@@ -11199,9 +11359,11 @@ HuaVal hua_proc_write(HuaVal cap, HuaVal id, HuaVal data) {
     }
     size_t off = 0;
     int64_t idle = rt_mono_ms();
+    if (n > 0 && s->state != 0) return hua_fail(hua_text("proc: the program closed its input or ended"));   /* its input went with it */
 #ifdef _WIN32
     while (off < n) {
         ps_pump(s);
+        if (s->state != 0) return hua_fail(hua_text("proc: the program closed its input or ended"));
         DWORD chunk = (DWORD)((n - off) < 4096 ? (n - off) : 4096), w = 0;
         if (!WriteFile(s->wr_in, p + off, chunk, &w, NULL)) return hua_fail(hua_text("proc: the program closed its input or ended"));
         off += w;
@@ -11213,6 +11375,7 @@ HuaVal hua_proc_write(HuaVal cap, HuaVal id, HuaVal data) {
         if (w < 0 && errno == EINTR) continue;
         if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
             ps_pump(s);   /* take the program's output so it can go on reading ours */
+            if (s->state != 0) return hua_fail(hua_text("proc: the program closed its input or ended"));
             if (rt_mono_ms() - idle > 30000) return hua_fail(hua_text("proc: the program does not read its input (waited 30 s)"));
             struct pollfd pf;
             pf.fd = s->infd; pf.events = POLLOUT; pf.revents = 0;
@@ -13414,20 +13577,33 @@ static bool z_inside_root(const char* root, const char* dir) {
 #endif
 }
 
-/* create path for writing, failing if anything is already there (and never through a final link) */
-static FILE* z_fopen_excl(const char* path) {
+/* create path for writing, failing if anything is already there (and never through a final link); `mode` is what the umask takes from */
+static FILE* fopen_excl_mode(const char* path, int mode) {
 #ifdef _WIN32
     wchar_t* w = path_wide(path);
     FILE* f = _wfopen(w, L"wbx");
     xfree(w);
     return f;
 #else
-    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0666);
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, (mode_t)mode);
     if (fd < 0) return NULL;
     FILE* f = fdopen(fd, "wb");
     if (!f) close(fd);
     return f;
 #endif
+}
+static FILE* z_fopen_excl(const char* path) { return fopen_excl_mode(path, 0666); }
+
+/* The permission bits a copy of the open file `in` is made with (as cp does): a private file stays private from the first byte on, a program
+   stays one. Windows: a new file takes the rights of its folder. */
+static int copy_mode(FILE* in) {
+#ifdef _WIN32
+    (void)in;
+#else
+    struct stat st;
+    if (fstat(fileno(in), &st) == 0) return (int)(st.st_mode & 0777);
+#endif
+    return 0666;
 }
 
 typedef struct { char* key; bool dir; } ZKey;
@@ -13928,8 +14104,10 @@ static HuaVal real_info(const char* p, HuaVal orig) {
     bool lnk = (lstat(p, &lst) == 0 && S_ISLNK(lst.st_mode));
     struct stat st;
     if (stat(p, &st) != 0) {
-        if (errno == ENOENT || errno == ENOTDIR || errno == ENAMETOOLONG) return fs_notfound(orig);
-        return fs_failed(orig, "cannot read the file information");
+        if (!lnk && (errno == ENOENT || errno == ENOTDIR || errno == ENAMETOOLONG)) return fs_notfound(orig);
+        if (!lnk || (errno != ENOENT && errno != ENOTDIR && errno != ELOOP)) return fs_failed(orig, "cannot read the file information");
+        st = lst;   /* a link that leads nowhere is there, and it is a link (the same answer as on Windows) */
+        st.st_size = 0;
     }
     bool dir = S_ISDIR(st.st_mode);
 #if defined(__APPLE__)
@@ -14061,7 +14239,7 @@ static HuaVal real_copy(const char* s, const char* d, HuaVal src) {
         return fs_failed(src, "cannot read the file");
 #endif
     }
-    FILE* out = z_fopen_excl(d);
+    FILE* out = fopen_excl_mode(d, copy_mode(in));
     if (!out) {
         fclose(in);
         if (fs_path_exists_noslash(d)) return fs_failed(src, "the destination already exists");
@@ -15699,14 +15877,14 @@ static void job_put(RtJob* j, const char* d) {
 static FILE* job_fopen(const char* path, const char* mode) { return rt_fopen(path, mode); }
 
 /* create a file that must not exist yet (never through a link, never over something else); NULL with errno EEXIST if taken */
-static FILE* job_fopen_new(const char* path) {
+static FILE* job_fopen_new(const char* path, int mode) {
 #ifdef _WIN32
     wchar_t* w = path_wide(path);
     FILE* f = _wfopen(w, L"wbx");
     xfree(w);
     return f;
 #else
-    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0666);
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, (mode_t)mode);
     if (fd < 0) return NULL;
     FILE* f = fdopen(fd, "wb");
     if (!f) { close(fd); (void)unlink(path); }
@@ -15851,12 +16029,12 @@ HuaVal hua_jobs_copy(HuaVal cap, HuaVal src, HuaVal dst) {
     j->in = job_fopen(s, "rb");
     if (!j->in) { free(j->part); j->part = NULL; job_fail(j, "cannot read the source"); return job_id_of(j, slot); }
     /* dst.part if it is free, else dst.<random>.part: always created exclusively, so a file that was already there is never touched */
-    j->outf = job_fopen_new(j->part);
+    j->outf = job_fopen_new(j->part, copy_mode(j->in));
     for (int attempt = 0; !j->outf && errno == EEXIST && attempt < 50; attempt++) {
         uint32_t r = 0;
         if (!os_random_bytes(&r, sizeof r)) r = (uint32_t)(attempt * 2654435761u) ^ (uint32_t)time(NULL);
         snprintf(j->part, pl, "%s.%08x.part", d, (unsigned)r);
-        j->outf = job_fopen_new(j->part);
+        j->outf = job_fopen_new(j->part, copy_mode(j->in));
     }
     if (!j->outf) { free(j->part); j->part = NULL; job_fail(j, "cannot create the destination (is the folder there?)"); return job_id_of(j, slot); }
     j->own_part = j->outf ? 1 : 0;   /* only a file this job really created may be removed by it */
@@ -17153,7 +17331,7 @@ static void rt_handles_mark(void) {
 
 static void rt_handles_close_new(void) {
     for (int i = 0; i < g_fr_cap; i++) if (g_fr[i].used && g_fr[i].gen > g_hmark.fr) fr_release(&g_fr[i]);
-    for (int i = 0; i < PS_SLOTS; i++) if (g_ps[i].used && g_ps[i].gen > g_hmark.ps) ps_release(&g_ps[i]);
+    for (int i = 0; i < g_ps_cap; i++) if (g_ps[i]->used && g_ps[i]->gen > g_hmark.ps) ps_release(g_ps[i]);
     for (int i = 0; i < NS_SLOTS; i++) if (g_ns[i].used && g_ns[i].gen > g_hmark.ns) ns_release(i);
     for (int i = 0; i < RT_STREAMS; i++) if (g_streams[i].used && !g_streams[i].orphan && g_streams[i].seq > g_hmark.stream) rt_stream_close(&g_streams[i]);
     for (int i = 0; i < RT_JOBS; i++) if (g_jobs[i].used && g_jobs[i].seq > g_hmark.job) job_release(&g_jobs[i]);
