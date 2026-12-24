@@ -29,7 +29,7 @@ rule _split_lines(s Text) SplitText
     if s == ""
         return SplitText([Text](), false)
     end
-    norm = s.replace("\r\n", "\n")
+    norm = s   // a "\r" before the "\n" stays in the line: without it a CRLF file could not be rebuilt
     has_nl = norm.ends_with("\n")
     if has_nl
         norm = norm[0..norm.len - 1]
@@ -467,6 +467,16 @@ rule apply(target Text, patch Text) Text fails Error
 
     sp = _split_lines(patch)
     plines = sp.lines
+    if plines[0].ends_with("\r")
+        // the patch file itself was saved with CRLF: its own lines lose the "\r", the text in them only when the target has none
+        keep = target.contains("\r\n")
+        each k from 0..plines.len
+            l = plines[k]
+            if l.ends_with("\r") and (not keep or l == "\r" or l.starts_with("\\"))
+                plines[k] = l[0..l.len - 1]
+            end
+        end
+    end
     i = 0
     // Skip optional --- / +++ headers
     while i < plines.len and not plines[i].starts_with("@@ ")

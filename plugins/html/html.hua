@@ -34,10 +34,16 @@ end
 
 // ---- writing -------------------------------------------------------------------------------------------
 
-// Escape text for use inside HTML text or a quoted attribute.
+// Escape text for use inside HTML text or a quoted attribute, in double or single quotes.
 >> escape("a < b & \"c\"") == "a &lt; b &amp; &quot;c&quot;"
+>> escape("' onclick='x") == "&#39; onclick=&#39;x"
 >> escape("plain") == "plain"
 rule escape(txt Text) Text
+    _escape(txt).replace("'", "&#39;")
+end
+
+// The same without the apostrophe, for what emit writes: its attributes are in double quotes.
+rule _escape(txt Text) Text
     out = ""
     each c from txt.chars
         when c
@@ -62,7 +68,7 @@ end
 rule _attrs_text(attrs {Text: Text}) Text
     out = ""
     each k from attrs.keys.sorted
-        out = out + " " + k + "=\"" + escape(attrs[k]) + "\""
+        out = out + " " + k + "=\"" + _escape(attrs[k]) + "\""
     end
     out
 end
@@ -72,7 +78,7 @@ end
 >> emit(Comment("hi")) == "<!--hi-->"
 rule emit(node Node) Text
     when node
-        TextNode(t) => return escape(t)
+        TextNode(t) => return _escape(t)
         Comment(t) => return "<!--" + t + "-->"
         Element(tag, attrs, kids) =>
             if tag == ""

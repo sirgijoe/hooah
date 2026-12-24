@@ -27,6 +27,12 @@ end
 
 >> roundtrip("<p class=\"a\">x &amp; y</p>") == "<p class=\"a\">x &amp; y</p>"
 
+// what escape gives is safe in single quotes too; emit writes double quotes and leaves the apostrophe
+>> html.escape("it's \"<&>") == "it&#39;s &quot;&lt;&amp;&gt;"
+>> html.attr(html.find_first(html.parse("<a title='" + html.escape("x' onclick='y") + "'>").or(html.TextNode("")), "a").or(html.TextNode("")), "title") == Hold("x' onclick='y")
+>> html.attr(html.find_first(html.parse("<a title='" + html.escape("x' onclick='y") + "'>").or(html.TextNode("")), "a").or(html.TextNode("")), "onclick") == Absent
+>> roundtrip("<p title=\"it's\">it's</p>") == "<p title=\"it's\">it's</p>"
+
 rule deep(n Int) Text
     out = ""
     each i from 0..n

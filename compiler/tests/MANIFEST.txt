@@ -667,8 +667,8 @@ reject	compiler/tests/plugins/shipped_and_local/entry.hua	exists in this project
 pass	compiler/tests/plugins/local_tampered/entry.hua	warning: plugin `demo`: demo_part.hua does not match its recorded hash
 pass	compiler/tests/plugins/shipped_tests_inside/shipped/demo/tests/all.hua	3 examples: 3 passed
 # the html plugin (M3): its own tests run against the real plugins/ folder
-pass	plugins/html/tests/all.hua	27 examples: 27 passed
-pass	plugins/html/tests/links.hua	13 examples: 13 passed, 0 failed
+pass	plugins/html/tests/all.hua	32 examples: 32 passed
+pass	plugins/html/tests/links.hua	14 examples: 14 passed, 0 failed
 # library plugins: dates, markdown (their own tests run against the real plugins/ folder)
 pass	plugins/dates/tests/all.hua	161 examples: 161 passed
 pass	plugins/dates/tests/use_dates.hua	103 examples: 103 passed
@@ -1341,7 +1341,7 @@ pass	plugins/mysql/tests/hostile.hua	131 examples: 131 passed
 support	plugins/mysql/tests/tls_certs.hua
 pass	plugins/mysql/tests/tls_upgrade.hua	125 examples: 125 passed
 pass	plugins/mysql/tests/use_mysql.hua	119 examples: 119 passed
-pass	plugins/redis/tests/all.hua	29 examples: 29 passed
+pass	plugins/redis/tests/all.hua	32 examples: 32 passed
 support	plugins/redis/tests/fixtures.hua
 pass	plugins/redis/tests/fuzz.hua	26 examples: 26 passed
 pass	plugins/redis/tests/hostile.hua	35 examples: 35 passed
@@ -1374,7 +1374,7 @@ pass	plugins/ipnet/tests/all.hua	13 examples: 13 passed
 pass	plugins/ipnet/tests/fuzz.hua	5 examples: 5 passed
 pass	plugins/ipnet/tests/hostile.hua	18 examples: 18 passed
 pass	plugins/ipnet/tests/use_ipnet.hua	5 examples: 5 passed
-pass	plugins/textdiff/tests/all.hua	15 examples: 15 passed
+pass	plugins/textdiff/tests/all.hua	26 examples: 26 passed
 pass	plugins/textdiff/tests/fuzz.hua	5 examples: 5 passed
 pass	plugins/textdiff/tests/hostile.hua	12 examples: 12 passed
 pass	plugins/textdiff/tests/use_textdiff.hua	5 examples: 5 passed

@@ -23,7 +23,7 @@
     },
     "html": {
       "version": "0.1.0",
-      "manifest": "sha256:1891e54b303fa011ec1a05f11f758ba26acaa1dc16fecac5d920f515cbd70b3e"
+      "manifest": "sha256:0aa9b1cd96f6286102c340f1bc3babd6533a8a9322babca1c15f3784a6f7218f"
     },
     "httpd": {
       "version": "0.1.0",
@@ -51,7 +51,7 @@
     },
     "markdown": {
       "version": "0.1.0",
-      "manifest": "sha256:f92e03efb1c1bf8707eb21775204f64ef9a90b1e43b0864136723e66857f47b6"
+      "manifest": "sha256:3c5db12d464d8a8ff2d0827f257214674a9e7a6c7310363b732f0c431ba4b6fd"
     },
     "memcached": {
       "version": "0.1.0",
@@ -79,7 +79,7 @@
     },
     "redis": {
       "version": "0.1.0",
-      "manifest": "sha256:25251556f96904fc68964f5b7a92794517c0c29f1fcf4f865a3f15a8ae2f392c"
+      "manifest": "sha256:bc28b3ac8f11e08eeb0ec905777cdee0b5d5806b62b5c1d747045074d89faddf"
     },
     "semver": {
       "version": "0.1.0",
@@ -99,7 +99,7 @@
     },
     "textdiff": {
       "version": "0.1.0",
-      "manifest": "sha256:1da55e07bc7fb3057bb9a7f4875fe8f4f0f93083ab10aa9bd8949ce5c1b03922"
+      "manifest": "sha256:478617d597236b8d3466645ce644e48fd825070a0f98af8d5d0ccd44164ab4bd"
     },
     "tls": {
       "version": "0.1.0",

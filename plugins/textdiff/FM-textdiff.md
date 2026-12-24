@@ -17,6 +17,8 @@
   - `apply(target Text, patch Text) Text fails Error` — applies a unified diff patch to `target`, returning `TdBadPatch` or `TdConflict` on failure.
   - `error_text(e Error) Text` — formats any `textdiff.Error` as a one-line string.
 
+- **Line endings:** a line ends at `\n`; a `\r` before it is part of the line, so a CRLF text comes back byte for byte, `TdEqual("a\r")` is what `diff` gives for `"a\r\n"`, and two texts that differ only in line endings differ in every line (for a diff without that, `.replace("\r\n", "\n")` both first). `apply` takes a patch file that was itself saved with CRLF.
+
 - **Not supported:** Character/word-level inline diff, fuzzy/offset hunk matching (`fuzz` factor), binary diffs, git rename/mode headers.
 
 - **Common mistakes:**

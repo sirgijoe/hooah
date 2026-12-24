@@ -16,7 +16,7 @@
   "fm": "FM-redis.md",
   "fake": "",
   "files": {
-    "redis.hua": "sha256:f845775c6e62f88e86287cbc662a0ada84f3bbddb734aeb6c121dc6866616c26",
-    "FM-redis.md": "sha256:7a706988ff91b1a51215f27ebb2604dda7ee75563ba4f8cf5eb214bedf276878"
+    "redis.hua": "sha256:61be2b2448914f01a7ad4c3e4a24a94e64e697fa092a5cf0ec93bd2699bd808a",
+    "FM-redis.md": "sha256:4710c242212686815d54f2d9ee638cffbcb2ccb6aeece6013afea2070abc09f2"
   }
 }

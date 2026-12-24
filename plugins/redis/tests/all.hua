@@ -30,6 +30,48 @@ rule opts() redis.Options
     redis.with_tls(redis.options(), redis.RdTlsOff)
 end
 
+// Replies that have already arrived for later calls stay on the connection: a call reads its own reply and no byte more.
+rule test_replies_queued() Text
+    k = link()
+    feed(k, "+OK\r\n$5\r\nhello\r\n:42\r\n*2\r\n$1\r\na\r\n*-1\r\n-ERR no\r\n$-1\r\n+PONG\r\n")
+    db = redis.new_db(k.cli, "rd", opts())
+    a = redis.set_text(k.n, db, "k", "hello", 0).is_pass
+    b = redis.get_text(k.n, db, "k").or(Absent).or("lost")
+    c = redis.incr(k.n, db, "n").or(-1)
+    d = redis.cmd(k.n, db, ["X"]).or(redis.RdNil)
+    d_ok = d == redis.RdArray([redis.RdBulk(Bytes("a")), redis.RdNil])
+    e = redis.cmd(k.n, db, ["BAD"]).is_fail
+    f = redis.get(k.n, db, "none").or(Hold(Bytes("lost"))).is_absent
+    g = redis.ping(k.n, db).or("lost")
+    f"{a} {b} {c} {d_ok} {e} {f} {g}"
+end
+
+>> test_replies_queued() == "true hello 42 true true true PONG"
+
+// Also after a pipeline, whose own replies are read together.
+rule test_pipeline_then_queued() Text
+    k = link()
+    feed(k, "+OK\r\n:1\r\n*3\r\n:1\r\n:2\r\n:3\r\n$3\r\nabc\r\n")
+    db = redis.new_db(k.cli, "rd", opts())
+    got = redis.pipeline_text(k.n, db, [["A"], ["B"], ["C"]]).or([redis.Value]())
+    after = redis.get_text(k.n, db, "k").or(Absent).or("lost")
+    f"{got.len} {after}"
+end
+
+>> test_pipeline_then_queued() == "3 abc"
+
+rule test_long_line() Text
+    k = link()
+    feed(k, "+" + "".pad_start(70000, "x") + "\r\n")
+    db = redis.new_db(k.cli, "rd", opts())
+    when redis.cmd(k.n, db, ["X"])
+        Pass(_) => "read"
+        Fail(e) => redis.error_text(e)
+    end
+end
+
+>> test_long_line() == "too big: RESP2 line exceeds limit of 65536 bytes"
+
 // AUTH (password and ACL user+password) + SELECT on attach
 rule test_attach_auth_select() Text
     k = link()
