@@ -1,0 +1,53 @@
+value: Fail http.Failed(url: "/seen", reason: "a header name or value holds a line break or a colon")
+value, line feed: Fail http.Failed(url: "/seen", reason: "a header name or value holds a line break or a colon")
+name: Fail http.Failed(url: "/seen", reason: "a header name or value holds a line break or a colon")
+name, colon: Fail http.Failed(url: "/seen", reason: "a header name or value holds a line break or a colon")
+name, empty: Fail http.Failed(url: "/seen", reason: "a header name or value holds a line break or a colon")
+content type: Fail http.Failed(url: "/seen", reason: "a header name or value holds a line break or a colon")
+method: Fail http.Failed(url: "/seen", reason: "the method is not a valid HTTP method")
+stream value: failed:a header name or value holds a line break or a colon
+stream name: failed:a header name or value holds a line break or a colon
+stream method: failed:the method is not a valid HTTP method
+arrived: 200 1 requests, 0 injected
+good: 200 POST auth=yes cookie=yes type=yes x=yes body=yes
+empty value: 200 GET auth=yes cookie=no type=no x=yes body=no
+to the same host: 200 GET auth=yes cookie=yes type=yes x=yes body=no
+to another port: 200 GET auth=no cookie=no type=yes x=yes body=no
+to another name: 200 GET auth=no cookie=no type=yes x=yes body=no
+there and back: 200 GET auth=no cookie=no type=yes x=yes body=no
+302 of a POST: 200 GET auth=yes cookie=yes type=no x=yes body=no
+303 of a POST: 200 GET auth=no cookie=no type=no x=no body=no
+307 of a POST: 200 POST auth=yes cookie=yes type=yes x=yes body=yes
+307 to another port: 200 POST auth=no cookie=no type=yes x=yes body=yes
+relative: 200 relative
+not ASCII: 200 escaped
+loop: Fail http.Failed(url: "/loop", reason: "too many redirects (more than 10)")
+no address: 302 stay
+stream to the same host: done:200 GET auth=yes cookie=yes type=yes x=yes body=no
+stream to another port: done:200 GET auth=no cookie=no type=yes x=yes body=no
+stream to another name: done:200 GET auth=no cookie=no type=yes x=yes body=no
+short: Fail http.Failed(url: "/short", reason: "transfer closed with 95 bytes remaining to read")
+short, post: Fail http.Failed(url: "/short", reason: "transfer closed with 95 bytes remaining to read")
+nothing came: Fail http.Failed(url: "/none", reason: "transfer closed with 7 bytes remaining to read")
+stream short: failed:transfer closed with 95 bytes remaining to read hello
+cut: http.Failed
+stream cut: failed
+cutmid: http.Failed
+stream cutmid: failed
+cutend: http.Failed
+stream cutend: failed
+huge: http.Failed
+stream huge: failed
+minus: http.Failed
+stream minus: failed
+letters: http.Failed
+stream letters: failed
+noend: http.Failed
+stream noend: failed
+chunked: 200 hello!
+stream chunked: done:200 hello!
+close: 200 until close
+stream close: done:200 until close
+304: 304
+stream 304: done:304
+head: 200

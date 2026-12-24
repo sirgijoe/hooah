@@ -40,6 +40,7 @@ probe compiler/tests/apps_bugs1/stdin_line.hua
 pass compiler/tests/apps_bugs1/sync_fake.hua
 probe compiler/tests/apps_bugs1/sync_real.hua
 pass compiler/tests/apps_bugs1/tail_boxed.hua
+probe compiler/tests/http_same/http_same.hua
 pass compiler/tests/jobs_api.hua
 pass	compiler/tests/jobs_copy_probe.hua	the job from `r.copy`
 pass compiler/tests/json_control_chars.hua
