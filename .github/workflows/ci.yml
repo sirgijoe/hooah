@@ -60,6 +60,8 @@ jobs:
           sh ./compiler/tests/l4/run.sh
           sh ./compiler/tests/apps_bugs1/run.sh
           sh ./compiler/tests/http_same/run.sh
+          sh ./compiler/tests/child_procs/run.sh
+          sh ./compiler/tests/mcp_confine/run.sh
           sh ./compiler/tests/inplace/run.sh
           sh ./compiler/tests/net_real/run.sh
           sh ./compiler/tests/http_real/run.sh
