@@ -558,6 +558,11 @@ rule _emit_rule(name Text, params [Text], ret Text, expr Text) [Text]
         ]
     end
     if ret == "Nothing"
+        // `xs.add(x)`: `xs` is read after it, or the change of the parameter is lost, which is an error
+        root = expr.split(".")[0]
+        if params.any(q => q.starts_with(root + " "))
+            return [f"rule {name}({pstr})", f"    {expr}", f"    _ = {root}", "end"]
+        end
         return [f"rule {name}({pstr})", f"    {expr}", "end"]
     end
     [f"rule {name}({pstr}) {ret}", f"    {expr}", "end"]

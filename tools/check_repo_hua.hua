@@ -105,7 +105,7 @@ rule main(sys) fails Text
     rows = _rows(sys.files.read("compiler/tests/MANIFEST.txt").or_err("cannot read compiler/tests/MANIFEST.txt")?)
     ls = sys.proc.run_args("git", ["ls-files", "*.hua"], 30000).or_err("git ls-files failed")?
     if ls.code != 0
-        return Fail(f"git ls-files exited {ls.code}: {ls.stdout.trim}")
+        return Fail(f"git ls-files exited {ls.code}: {ls.stderr.trim}")
     end
     root = sys.files.realpath(".").or(".")
     checked = 0
@@ -133,7 +133,7 @@ rule main(sys) fails Text
         if res.code != 0 and row.class == "support"
             parts += 1
         end
-        why = _verdict(row, res.code, res.stdout)
+        why = _verdict(row, res.code, res.stderr + res.stdout)
         if why != ""
             failed += 1
             sys.warn(f"FAIL: {f}: {why}")

@@ -1,0 +1,5 @@
+// B100: one name after a member (`xs.len // k`).
+>> per_group([1, 2, 3, 4], 2) == 4
+rule per_group(xs [Int], k Int) Int
+    xs.len // k
+end

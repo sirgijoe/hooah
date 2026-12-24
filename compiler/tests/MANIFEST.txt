@@ -1588,7 +1588,7 @@ reject	compiler/tests/recv13/res_ok_or.hua	`.ok_or(e)` is for an Option (`T?`), 
 # Group 14 silent no-ops and fault locations (Dec 2026): `hua check` warns on a pure value on its own line, a by-value parameter changed in a rule that returns Nothing, and `{name}` of a local in text without `f`; a fault names its rule and line; a faulting `>>` example is one FAIL; also checked by compiler/tests/silent14/run.sh
 pass	compiler/tests/silent14/noop.hua	write `xs = xs.sorted`
 pass	compiler/tests/silent14/noop_more.hua	`n + 1` is computed and discarded here
-pass	compiler/tests/silent14/param_copy.hua	`m` is a copy here
+reject	compiler/tests/silent14/param_copy.hua	`m` is a copy here
 pass	compiler/tests/silent14/fstr.hua	this is not an f-string
 pass	compiler/tests/silent14/quiet.hua
 support	compiler/tests/silent14/fault.hua
@@ -1607,10 +1607,10 @@ pass	compiler/tests/lookup15/textmethods.hua
 # Group 15c (Dec 2026): diagnose lists a callee whose own examples pass as evidence, never "rule it out" (diagnose15/run.sh D7); the by-value parameter warning covers value rules (paramcopy15/run.sh); a failing `hua test` ends with one `hua diagnose` hint line (testhint15/run.sh)
 support	compiler/tests/diagnose15/hidden/order.hua
 support	compiler/tests/diagnose15/hidden/texts.hua
-pass	compiler/tests/paramcopy15/plan.hua	`plan` is a copy here, the caller's map is unchanged and `plan` is not read again
-pass	compiler/tests/paramcopy15/plan_more.hua	`xs` is a copy here
+reject	compiler/tests/paramcopy15/plan.hua	`plan` is a copy here, the caller's map is unchanged and `plan` is not read again, so this change is lost
+reject	compiler/tests/paramcopy15/plan_more.hua	`xs` is a copy here
 pass	compiler/tests/paramcopy15/plan_ok.hua
-pass	compiler/tests/paramcopy15/recursive_list.hua	`out` is a copy here, the caller's list is unchanged
+reject	compiler/tests/paramcopy15/recursive_list.hua	`out` is a copy here, the caller's list is unchanged
 pass	compiler/tests/testhint15/pass.hua
 support	compiler/tests/testhint15/fail.hua
 support	compiler/tests/testhint15/dir/a.hua
@@ -1783,8 +1783,8 @@ pass	compiler/tests/silent24/lines_ok.hua	4 examples: 4 passed, 0 failed
 reject	compiler/tests/silent24/variant_empty_parens.hua	`Bad()` names none of the 1 value(s) of `Bad`
 pass	compiler/tests/silent24/variant_parens_ok.hua	4 examples: 4 passed, 0 failed
 pass	compiler/tests/silent_probe_seeds/s18_msgvariant.hua	the message text after variant `Ready` is not used yet
-pass	compiler/tests/silent25/f2_member.hua	warning: `//` starts a comment here, so `k` is ignored
-pass	compiler/tests/silent25/f2_paren.hua	warning: `//` starts a comment here, so `n` is ignored
+reject	compiler/tests/silent25/f2_member.hua	`//` starts a comment, so `k` is dropped
+reject	compiler/tests/silent25/f2_paren.hua	`//` starts a comment, so `n` is dropped
 pass	compiler/tests/silent25/f2_text.hua	warning: `//` starts a comment here, so `"/catalog.json"` is ignored
 pass	compiler/tests/silent25/f2_words_ok.hua	1 examples: 1 passed, 0 failed
 reject	compiler/tests/silent25/alias_std.hua	alias_std.hua: line 2: `use json as zq`: a standard module keeps its own name
@@ -2298,3 +2298,25 @@ pass	compiler/tests/result_slots/half_good.hua	14 examples: 14 passed
 pass	compiler/tests/pow_int/good.hua	16 examples: 16 passed
 reject	compiler/tests/pow_int/float_exp.hua	argument 1 of `Int.pow` must be Int, found Float
 reject	compiler/tests/ai_plain_ask.hua	`.ask(..)` needs the type of the reply
+# B2, B94, B78 (Dec 2026): run by silent_wrong/run.sh and run.ps1
+probe	compiler/tests/silent_wrong/child_streams.hua
+probe	compiler/tests/silent_wrong/not_a_program.hua
+probe	compiler/tests/silent_wrong/proc_read.hua
+# B28, B114 (Dec 2026): a change of a parameter that nobody can see is an error; a record field counts by itself; a dropped call to a rule that can only change its own copy too
+reject	compiler/tests/lost_change/add_to_list.hua	`out` is a copy here, the caller's list is unchanged, so this change is lost
+reject	compiler/tests/lost_change/field_unread.hua	`t.n` is a copy here, the caller's record is unchanged and `t.n` is not read again, so this change is lost
+reject	compiler/tests/lost_change/dropped_result.hua	`count_quietly` changes only its own copy of `t` and nothing comes back from it here
+reject	compiler/tests/lost_change/no_result.hua	`settle` changes only its own copy of `xs` and nothing comes back from it here
+reject	compiler/tests/lost_change/module_record.hua	`t` is a copy here, the caller's record is unchanged and `t` is not read again
+support	compiler/tests/lost_change/tally.hua
+pass	compiler/tests/lost_change/counted_warn.hua	`t` is a copy here, so the caller's `t.n` does not change
+pass	compiler/tests/lost_change/ok.hua	7 examples: 7 passed
+# B100 (Dec 2026): `//` after a value is an error when the whole comment is code whose names the file uses
+reject	compiler/tests/slash_slash/after_name.hua	`//` starts a comment, so `RESOURCES * 3600` is dropped; for integer division write `div`
+reject	compiler/tests/slash_slash/after_member.hua	`//` starts a comment, so `k` is dropped
+reject	compiler/tests/slash_slash/after_paren.hua	`//` starts a comment, so `n` is dropped
+reject	compiler/tests/slash_slash/in_condition.hua	`//` starts a comment, so `k == 0 and on` is dropped
+reject	compiler/tests/slash_slash/call_after.hua	`//` starts a comment, so `xs.len.max(1)` is dropped
+reject	compiler/tests/slash_slash/fstring.hua	`//` starts a comment, so the rest of `n // k` in this f-string is dropped
+pass	compiler/tests/slash_slash/unknown_name_warn.hua	warning: `//` starts a comment here, so `step_size * 2` is ignored
+pass	compiler/tests/slash_slash/ok.hua	4 examples: 4 passed

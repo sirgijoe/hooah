@@ -1,0 +1,11 @@
+// B114: `t.n` is changed and only `t.name` is read afterwards, so nobody sees the change (there was no message at all).
+data Tally
+    name Text
+    n Int
+end
+
+>> count(Tally("a", 0)) == "a"
+rule count(t Tally) Text
+    t.n += 1
+    t.name
+end

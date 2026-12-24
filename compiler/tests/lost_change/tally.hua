@@ -1,0 +1,5 @@
+// Used by module_record.hua.
+data Tally
+    n Int
+    name Text
+end

@@ -1,0 +1,5 @@
+// B100: after a bracket.
+>> middle(2, 10, 3) == 12
+rule middle(lo Int, hi Int, n Int) Int
+    (lo + hi) // n
+end

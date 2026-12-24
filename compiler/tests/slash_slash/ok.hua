@@ -1,0 +1,48 @@
+// Remarks after code stay remarks: no error and no warning.
+data Box
+    width Int // height
+    height Int // width * 2
+end
+
+choice Side
+    Left // Right
+    Right // Left
+end
+
+LIMIT = 3600 // one hour
+
+>> show(Box(3, 4), Left) == "12 left 12"
+rule show(b Box, s Side) Text // Text
+    area = b.width * b.height // in cells
+    t = Text(area) // that is b.width * b.height
+    u = t.trim // width and height
+    label = "left" // the label
+    if s == Right // the other side
+        label = "right" // = label
+    end
+    n = area // read/write
+    k = n // 32 bytes
+    f"{u} {label} {k}" // t, u, label
+end
+
+// the result, told in a remark (nothing is divided by a list)
+>> shown("ab") == 2
+rule shown(s Text) Int
+    xs = s.chars // ["a", "b"]
+    full = (xs.len > 0) // true
+    if full
+        return xs.len
+    end
+    0
+end
+
+>> link("a") == "http://a//b"
+rule link(host Text) Text
+    f"http://{host}//b" // the address
+end
+
+>> half(9) == 4
+rule half(n Int) Int
+    w = n + 1 // see half(n)...
+    (w - 1) div 2 // rounds down (9 gives 4)
+end

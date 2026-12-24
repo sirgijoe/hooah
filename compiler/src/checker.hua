@@ -5434,6 +5434,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Bool"
                     else if fname == "stdout_bytes"
                         ty = "Bytes"
+                    else if fname == "stderr"
+                        ty = "Text"
                     else
                         prog.errors.add(f"line {ln}: `proc.Result` has no field `.{fname}`")
                     end
@@ -9078,7 +9080,248 @@ rule check_bundle(bundle ast.ModuleBundle) ast.ModuleBundle
             bundle.errors.add(f"{m.name}: {e}")
         end
     end
+    if bundle.errors.len == 0
+        each lm from bundle.modules
+            each lc from _lost_changes(lm.name, lm.prog, mods, caps)
+                bundle.errors.add(f"{lm.name}: {lc}")
+            end
+        end
+    end
     bundle
+end
+
+// A change to a by-value parameter that nothing can see (B28, B114): an error. Read after the check, when every expression has its type.
+rule _lost_changes(modn Text, prog ast.ProgramAst, mods {Text: ast.ProgramAst}, caps {Text: Text}) [Text]
+    res = [Text]()
+    each r from prog.rules
+        if r.body.len > 0
+            value_rule = (r.ret_ty != "" and r.ret_ty != "Nothing") or r.err_ty != ""
+            sids = _rule_stmts(prog, r.body)
+            res = res.concat(_param_copy(prog, mods, r, sids, value_rule))
+            res = res.concat(_dropped_change(modn, prog, mods, caps, r, sids))
+        end
+    end
+    res
+end
+
+// `_ = count(t)`, or `fill(t)` with no result, where the rule has no capability and changes its parameter: the change stays in the copy
+// and nothing comes back, so the line does nothing.
+rule _dropped_change(modn Text, prog ast.ProgramAst, mods {Text: ast.ProgramAst}, caps {Text: Text}, r ast.RuleDecl, sids [Int]) [Text]
+    res = [Text]()
+    each sid from sids
+        call = -1
+        dropped = false
+        when prog.stmts[sid].kind
+            ast.SAssign(target, op, val) =>
+                if op == "=" and _is_ident(prog, target, "_")
+                    dropped = true
+                    call = val
+                end
+            ast.SExpr(se) => call = se
+            _ => _ = 0
+        end
+        if call < 0 or call >= prog.exprs.len
+            continue
+        end
+        when prog.exprs[call].kind
+            ast.ECall(callee, args, arg_names) =>
+                cmod = modn
+                cname = ""
+                shown = ""
+                when prog.exprs[callee].kind
+                    ast.EIdent(cn) =>
+                        cname = cn
+                        shown = cn
+                    ast.EField(cb, cm) =>
+                        when prog.exprs[cb].kind
+                            ast.EIdent(mn) =>
+                                if mn in prog.uses and mods.contains(mn)
+                                    cmod = mn
+                                    cname = cm
+                                    shown = f"{mn}.{cm}"
+                                end
+                            _ => _ = 0
+                        end
+                    _ => _ = 0
+                end
+                if cname == "" or not mods.contains(cmod) or arg_names.any(a => a != "")
+                    continue
+                end
+                cp = mods[cmod]
+                each cr from cp.rules
+                    if cr.name != cname or cr.params.len != args.len or cr.params.any(q => _cap_named(caps, cmod, cp.uses, q.ty) != "")
+                        continue
+                    end
+                    // a call on its own line: only when there is no result (a value may be the result of the rule this line ends)
+                    if not dropped and ((cr.ret_ty != "" and cr.ret_ty != "Nothing") or cr.err_ty != "")
+                        continue
+                    end
+                    changed = _changed_names(cp, mods, cr)
+                    // already an error in the rule itself: one message is enough
+                    if changed.len > 0 and _param_copy(cp, mods, cr, _rule_stmts(cp, cr.body), (cr.ret_ty != "" and cr.ret_ty != "Nothing") or cr.err_ty != "").len > 0
+                        continue
+                    end
+                    each ai from 0..args.len
+                        arg_nm = _root_ident(prog, args[ai])
+                        if arg_nm != "" and cr.params[ai].name in changed
+                            res.add(f"line {prog.stmts[sid].line}: `{shown}` changes only its own copy of `{arg_nm}` and nothing comes back from it here, so this line does nothing; return the changed value from `{shown}` and assign it (`{arg_nm} = {shown}(..)`)")
+                            break
+                        end
+                    end
+                end
+            _ => _ = 0
+        end
+    end
+    res
+end
+
+rule _is_ident(prog ast.ProgramAst, id Int, name Text) Bool
+    if id < 0 or id >= prog.exprs.len
+        return false
+    end
+    when prog.exprs[id].kind
+        ast.EIdent(nm) => return nm == name
+        _ => return false
+    end
+end
+
+// The parameters of a rule that one of its statements changes in place.
+rule _changed_names(prog ast.ProgramAst, mods {Text: ast.ProgramAst}, r ast.RuleDecl) {Text}
+    res = {Text}()
+    nouns = _by_value_nouns(prog, mods, r)
+    each sid from _rule_stmts(prog, r.body)
+        cp = _changed_path(prog, sid, nouns)
+        if cp != ""
+            res.add(cp.split(".")[0])
+        end
+    end
+    res
+end
+
+// The parameters that are a list, map, set or record, with the word for it.
+rule _by_value_nouns(prog ast.ProgramAst, mods {Text: ast.ProgramAst}, r ast.RuleDecl) {Text: Text}
+    nouns = {Text: Text}()
+    each pd from r.params
+        nn = _noun_of(pd.ty)
+        if nn == "text"
+            nn = ""
+        end
+        if nn == ""
+            each d from prog.datas
+                if d.name == pd.ty
+                    nn = "record"
+                end
+            end
+            tp = pd.ty.split(".")
+            if tp.len == 2 and tp[0] in prog.uses and mods.contains(tp[0])
+                each d2 from mods[tp[0]].datas
+                    if d2.name == tp[1]
+                        nn = "record"
+                    end
+                end
+            end
+        end
+        if nn != ""
+            nouns[pd.name] = nn
+        end
+    end
+    nouns
+end
+
+// What a statement changes in place in a parameter named in `nouns`: `p` (`p[i] = v`, `p.add(x)`), `p.f` (`p.f = v`, `p.f.add(x)`), or "".
+rule _changed_path(prog ast.ProgramAst, sid Int, nouns {Text: Text}) Text
+    when prog.stmts[sid].kind
+        ast.SAssign(target, op, _) =>
+            if nouns.contains(_root_ident(prog, target)) and (op != "=" or not _is_ident(prog, target, _root_ident(prog, target)))
+                return _place_path(prog, target)
+            end
+        ast.SExpr(e) =>
+            when prog.exprs[e].kind
+                ast.ECall(callee, _, _) =>
+                    when prog.exprs[callee].kind
+                        ast.EField(cb, cm) =>
+                            // the type of the receiver: `ctx.files.remove(p)` is a call on a capability, not a change of `ctx`
+                            if cm in ["add", "remove", "remove_at", "reverse", "clear", "insert", "pop"] and nouns.contains(_root_ident(prog, cb)) and _noun_of(prog.exprs[cb].ty) in ["list", "map", "set"]
+                                return _place_path(prog, cb)
+                            end
+                        _ => _ = 0
+                    end
+                _ => _ = 0
+            end
+        _ => _ = 0
+    end
+    ""
+end
+
+// The statements a body can end with: its last one, or the last ones of the branches of a last `if` or `when`.
+rule _tail_stmts(prog ast.ProgramAst, body [Int]) [Int]
+    res = [Int]()
+    if body.len == 0
+        return res
+    end
+    last = body[body.len - 1]
+    when prog.stmts[last].kind
+        ast.SIf(_, branches, else_body) =>
+            each b from branches
+                res = res.concat(_tail_stmts(prog, b))
+            end
+            res = res.concat(_tail_stmts(prog, else_body))
+        ast.SWhen(_, arms) =>
+            each a from arms
+                res = res.concat(_tail_stmts(prog, a.body))
+            end
+        _ => res.add(last)
+    end
+    res
+end
+
+// The variable a place starts with, and its first field when there is one: `p.f` for `p.f`, `p.f[i].g`; `p` for `p`, `p[i].g`.
+rule _place_path(prog ast.ProgramAst, id Int) Text
+    if id < 0 or id >= prog.exprs.len
+        return ""
+    end
+    when prog.exprs[id].kind
+        ast.EIdent(nm) => return nm
+        ast.EField(b, f) =>
+            when prog.exprs[b].kind
+                ast.EIdent(nm2) => return f"{nm2}.{f}"
+                _ => return _place_path(prog, b)
+            end
+        ast.EIndex(b2, _) => return _place_path(prog, b2)
+        _ => return ""
+    end
+end
+
+// What an expression reads: `x` for a variable, `x.f` for a field of one (the whole path is `x.f` too in `x.f.g`).
+rule _paths_in(prog ast.ProgramAst, id Int) [Text]
+    res = [Text]()
+    todo_ids = [id]
+    while todo_ids.len > 0
+        cur = todo_ids.pop().or(-1)
+        if cur < 0 or cur >= prog.exprs.len
+            continue
+        end
+        when prog.exprs[cur].kind
+            ast.EIdent(nm) =>
+                res.add(nm)
+                continue
+            ast.EField(b, f) =>
+                // `.name` alone (`xs.sorted(.name)`) has no base
+                if b >= 0 and b < prog.exprs.len
+                    when prog.exprs[b].kind
+                        ast.EIdent(nm2) =>
+                            res.add(f"{nm2}.{f}")
+                            continue
+                        _ => _ = 0
+                    end
+                end
+            _ => _ = 0
+        end
+        each k from _kids_of(prog, cur)
+            todo_ids.add(k)
+        end
+    end
+    res
 end
 
 >> check(ast.ProgramAst([Text](), [ast.DataDecl](), [ast.ChoiceDecl](), [ast.ConstDecl](), [ast.RuleDecl](), [ast.TestCase](), [ast.ExprNode](), [ast.StmtNode](), [Text](), [Text](), [Text](), [Int](), [Text]())).errors.len == 0
@@ -9160,9 +9403,8 @@ rule _check_set_method(prog ast.ProgramAst, ln Int, bt Text, mname Text, args [I
 end
 
 // Group 14: warnings for code that silently does nothing. Read after the check (every expression has its type):
-// a pure value on its own line (`xs.sorted`, `n + 1`, a string), a by-value parameter changed in a rule that returns
-// Nothing (the caller never sees it), and `{name}` of a local inside text without the `f` prefix. Warnings only.
-rule silent_warnings(prog ast.ProgramAst) [Text]
+// a pure value on its own line (`xs.sorted`, `n + 1`, a string), and `{name}` of a local inside text without the `f` prefix. Warnings only.
+rule silent_warnings(prog ast.ProgramAst, mods {Text: ast.ProgramAst}) [Text]
     res = [Text]()
     each r from prog.rules
         if r.body.len == 0
@@ -9171,7 +9413,7 @@ rule silent_warnings(prog ast.ProgramAst) [Text]
         value_rule = (r.ret_ty != "" and r.ret_ty != "Nothing") or r.err_ty != ""
         res = res.concat(_noop_stmts(prog, r.body, value_rule, value_rule, false, false))
         sids = _rule_stmts(prog, r.body)
-        res = res.concat(_param_copy(prog, r, sids, value_rule))
+        res = res.concat(_counted_in_copy(prog, mods, r, sids))
         res = res.concat(_plain_braces(prog, r, sids))
         res = res.concat(_deferred_failures(prog, sids))
         res = res.concat(_unreachable(prog, r.body))
@@ -9642,7 +9884,7 @@ rule _reads_non_self(prog ast.ProgramAst, eid Int, rname Text, value_rule Bool) 
                                 if a >= 0 and a < prog.exprs.len
                                     when prog.exprs[a].kind
                                         ast.EIdent(_) => _ = 0
-                                        _ => out = out.concat(_idents_in(prog, a, 0))
+                                        _ => out = out.concat(_paths_in(prog, a))
                                     end
                                 end
                             end
@@ -9653,98 +9895,58 @@ rule _reads_non_self(prog ast.ProgramAst, eid Int, rname Text, value_rule Bool) 
             _ => _ = 0
         end
     end
-    _idents_in(prog, eid, 0)
+    _paths_in(prog, eid)
 end
 
-// A list, map, set or record parameter changed (`m[k] = v`, `p.f = v`, `xs.add(..)`, `m.remove(..)`) in a rule that returns
-// Nothing, and not read after the change: the rule works on its own copy, so the change is lost.
-rule _param_copy(prog ast.ProgramAst, r ast.RuleDecl, sids [Int], value_rule Bool) [Text]
+// A list, map, set or record parameter changed (`m[k] = v`, `p.f = v`, `xs.add(..)`, `m.remove(..)`) and not read after the change:
+// the rule works on its own copy, so the change is lost. A changed field counts by itself: after `t.n += 1`, reading `t.name` does not see it.
+rule _param_copy(prog ast.ProgramAst, mods {Text: ast.ProgramAst}, r ast.RuleDecl, sids [Int], value_rule Bool) [Text]
     res = [Text]()
-    nouns = {Text: Text}()
-    tys = {Text: Text}()
-    each pd from r.params
-        nn = _noun_of(pd.ty)
-        if nn == "text"
-            nn = ""
-        end
-        if nn == ""
-            each d from prog.datas
-                if d.name == pd.ty
-                    nn = "record"
-                end
-            end
-        end
-        if nn != ""
-            nouns[pd.name] = nn
-            tys[pd.name] = pd.ty
-        end
-    end
+    nouns = _by_value_nouns(prog, mods, r)
     if nouns.len == 0
         return res
     end
-    first = {Text: Int}()
-    read_names = [Text]()
+    read_paths = [Text]()
     read_lines = [Int]()
     read_sids = [Int]()
-    chg_names = [Text]()
+    read_chg = [Text]()
+    chg_paths = [Text]()
     chg_sids = [Int]()
     loops = [[Int]]()
+    tails = _tail_stmts(prog, r.body)   // `xs.pop()` as the value of the rule: the item is what it is for
     each sid from sids
         st = prog.stmts[sid]
-        changed = ""
-        when st.kind
-            ast.SWhile(_, wb) => loops.add([sid].concat(_rule_stmts(prog, wb)))
-            ast.SEach(_, _, eb) => loops.add([sid].concat(_rule_stmts(prog, eb)))
-            _ => _ = 0
-        end
+        changed = _changed_path(prog, sid, nouns)
         reads = [Text]()
         when st.kind
-            ast.SAssign(target, op, val) =>
+            ast.SAssign(target, _, val) =>
                 reads = _reads_non_self(prog, val, r.name, value_rule)
-                rt = _root_ident(prog, target)
-                plain = false
                 when prog.exprs[target].kind
-                    ast.EIdent(_) => plain = true
-                    _ => _ = 0
+                    ast.EIdent(_) => _ = 0
+                    _ => reads = reads.concat(_paths_in(prog, target))
                 end
-                if nouns.contains(rt) and (not plain or op != "=")
-                    changed = rt
-                end
-                if not plain
-                    reads = reads.concat(_idents_in(prog, target, 0))
-                end
-            ast.SExpr(e) =>
-                reads = _reads_non_self(prog, e, r.name, value_rule)
-                when prog.exprs[e].kind
-                    ast.ECall(callee, _, _) =>
-                        when prog.exprs[callee].kind
-                            ast.EField(cb, cm) =>
-                                crt = _root_ident(prog, cb)
-                                if cm in ["add", "remove", "remove_at", "reverse", "clear", "insert", "pop"] and nouns.contains(crt)
-                                    changed = crt
-                                end
-                            _ => _ = 0
-                        end
-                    _ => _ = 0
-                end
+            ast.SExpr(e) => reads = _reads_non_self(prog, e, r.name, value_rule)
             _ =>
+                when st.kind
+                    ast.SWhile(_, wb) => loops.add([sid].concat(_rule_stmts(prog, wb)))
+                    ast.SEach(_, _, eb) => loops.add([sid].concat(_rule_stmts(prog, eb)))
+                    _ => _ = 0
+                end
                 each re from _stmt_roots(prog, sid)
-                    reads = reads.concat(_idents_in(prog, re, 0))
+                    reads = reads.concat(_paths_in(prog, re))
                 end
         end
         if changed != ""
-            chg_names.add(changed)
-            chg_sids.add(sid)
-            if not first.contains(changed) or st.line < first[changed]
-                first[changed] = st.line
+            if not (value_rule and sid in tails)
+                chg_paths.add(changed)
+                chg_sids.add(sid)
             end
         end
         each rn from reads
-            if rn != changed
-                read_names.add(rn)
-                read_lines.add(st.line)
-                read_sids.add(sid)
-            end
+            read_paths.add(rn)
+            read_lines.add(st.line)
+            read_sids.add(sid)
+            read_chg.add(changed)
         end
     end
     // group 15c: in a value rule, the local the rule returns when it was copied from a parameter (`updated = plan` ... `updated`)
@@ -9759,24 +9961,86 @@ rule _param_copy(prog ast.ProgramAst, r ast.RuleDecl, sids [Int], value_rule Boo
             _ => _ = 0
         end
     end
-    each pd2 from r.params
-        p = pd2.name
-        if first.contains(p)
+    each pd from r.params
+        p = pd.name
+        if not nouns.contains(p)
+            continue
+        end
+        // the parameter as a whole first, then each changed field by itself (only when every change is to a named field)
+        keys = [p]
+        each cp from chg_paths
+            if cp.starts_with(p + ".") and cp not in keys
+                keys.add(cp)
+            end
+        end
+        each key from keys
+            first = 0
+            each ci from 0..chg_paths.len
+                hit = chg_paths[ci] == key or (key == p and chg_paths[ci].starts_with(p + "."))
+                cl = prog.stmts[chg_sids[ci]].line
+                if hit and (first == 0 or cl < first)
+                    first = cl
+                end
+            end
+            if first == 0
+                continue
+            end
             later = false
-            each ri from 0..read_names.len
-                if read_names[ri] == p and (read_lines[ri] > first[p] or _same_loop(loops, read_sids[ri], p, chg_names, chg_sids))
+            each ri from 0..read_paths.len
+                rp = read_paths[ri]
+                sees = rp == p or rp == key or (key == p and rp.starts_with(p + "."))
+                own = read_chg[ri] == key or (key == p and read_chg[ri].starts_with(p + "."))
+                if sees and not own and (read_lines[ri] > first or _same_loop(loops, read_sids[ri], key, chg_paths, chg_sids))
                     later = true
                 end
             end
-            if not later and not value_rule
-                res.add(f"line {first[p]}: warning: `{p}` is a copy here, the caller's {nouns[p]} is unchanged; return the new value (`rule {r.name}({p} ...) {tys[p]}` ending with `{p}`) and assign it at the call")
-            else if not later
+            if later
+                continue
+            end
+            if not value_rule
+                res.add(f"line {first}: `{key}` is a copy here, the caller's {nouns[p]} is unchanged, so this change is lost; return the new value (`rule {r.name}({p} ...) {pd.ty}` ending with `{p}`) and assign it at the call")
+            else
                 fix = f"make the change on the value this rule returns, or return `{p}`"
                 if ret_name != "" and ret_name != p and _copied_from(prog, sids, ret_name, p)
                     fix = f"make the change on `{ret_name}`, the value this rule returns"
                 end
-                res.add(f"line {first[p]}: warning: `{p}` is a copy here, the caller's {nouns[p]} is unchanged and `{p}` is not read again; {fix}")
+                res.add(f"line {first}: `{key}` is a copy here, the caller's {nouns[p]} is unchanged and `{key}` is not read again, so this change is lost; {fix}")
             end
+            if key == p
+                break
+            end
+        end
+    end
+    res
+end
+
+// `t.n += 1` on a record parameter that the rule reads back but never uses as a whole (not returned, passed on or copied): the caller's
+// `t.n` stays as it was. The rule may mean it (its own scratch value), so this is a warning; `_param_copy` has the certain cases.
+rule _counted_in_copy(prog ast.ProgramAst, mods {Text: ast.ProgramAst}, r ast.RuleDecl, sids [Int]) [Text]
+    res = [Text]()
+    nouns = _by_value_nouns(prog, mods, r)
+    if nouns.len == 0
+        return res
+    end
+    whole = {Text}()
+    told = {Text}()
+    each sid from sids
+        each re from _stmt_roots(prog, sid)
+            each pt from _paths_in(prog, re)
+                whole.add(pt)
+            end
+        end
+    end
+    each sid2 from sids
+        when prog.stmts[sid2].kind
+            ast.SAssign(target, op, _) =>
+                pth = _changed_path(prog, sid2, nouns)
+                p = pth.split(".")[0]
+                if op != "=" and pth != p and nouns[p] == "record" and p not in whole and pth not in told
+                    told.add(pth)
+                    res.add(f"line {prog.stmts[sid2].line}: warning: `{p}` is a copy here, so the caller's `{pth}` does not change; if the caller needs it, return `{p}` and assign it at the call")
+                end
+            _ => _ = 0
         end
     end
     res
@@ -9787,7 +10051,7 @@ rule _same_loop(loops [[Int]], rsid Int, p Text, chg_names [Text], chg_sids [Int
     each lp from loops
         if rsid in lp
             each ci from 0..chg_names.len
-                if chg_names[ci] == p and chg_sids[ci] in lp
+                if (chg_names[ci] == p or chg_names[ci].starts_with(p + ".")) and chg_sids[ci] in lp
                     return true
                 end
             end

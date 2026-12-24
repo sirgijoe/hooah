@@ -1,0 +1,19 @@
+// B114: `t.n += 1` read back by the rule, the result used by the caller: legal (the copy may be meant as scratch), but `check` says that
+// the caller's `t.n` stays 0.
+data Tally
+    n Int
+end
+
+rule count_quietly(t Tally) Bool
+    t.n += 1
+    t.n > 0
+end
+
+>> once() == 0
+rule once() Int
+    t = Tally(0)
+    if count_quietly(t)
+        return t.n
+    end
+    -1
+end

@@ -5,7 +5,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -27,7 +27,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -49,7 +49,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -71,7 +71,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -88,7 +88,7 @@
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Data & Choice
-- `data`/`choice`: positional `Item("a", 1)` is standard; named `User(first_name: a, last_name: b)` (any order; all positional or all named, no mixing) for 2+ same-type fields. Copy-on-write values; capabilities mutate shared state.
+- `data`/`choice`: positional `Item("a", 1)` is standard; named `User(first_name: a, last_name: b)` (any order; all positional or all named, no mixing) for 2+ same-type fields. Copy-on-write values: return a changed parameter; capabilities mutate shared state.
 #### topic when
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
@@ -96,7 +96,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -121,7 +121,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -146,7 +146,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -171,7 +171,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -196,7 +196,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -221,7 +221,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -246,7 +246,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -271,7 +271,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -296,7 +296,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -321,7 +321,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -346,7 +346,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -371,7 +371,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -396,7 +396,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -421,7 +421,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -446,7 +446,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -471,7 +471,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -496,7 +496,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -521,7 +521,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -546,7 +546,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -571,7 +571,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -596,7 +596,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -621,7 +621,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -646,7 +646,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -671,7 +671,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -696,7 +696,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -721,7 +721,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -738,7 +738,7 @@
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
-- `proc`: `sys.proc` (`proc.Runner`) or `proc.fake(routes)` -> `proc.Runner` (stdout Text or Bytes), `runner.run(cmd)` -> `proc.Result fails Text`, `runner.run_args(program, [args], timeout_ms)` -> `proc.Result fails Text` (no shell, `0` = no limit; `Fail("proc: timed out")`) (`proc.Result` has `.code Int`, `.stdout Text`, `.stdout_bytes Bytes`, `.ok Bool`). Environment: `runner.with_env(vars)` -> `proc.Runner`, `runner.env` -> `{Text: Text}`. Streaming (no shell, stdout+stderr merged, 16 running at once): `runner.start(program, [args], cwd)` -> `Int`, `runner.read_line(id)` -> `Text?`, `runner.wait(id)` -> `Int?`, `runner.poll(id)` -> `Text`, `runner.state(id)` -> `Text` (`running`/`done:<code>`/`killed`/`failed:<why>`), `runner.kill(id)` -> `Nothing`, `runner.close(id)` -> `Nothing`. A program still running when yours ends is killed; `runner.start_detached(program, [args], cwd)` -> `Nothing fails Text` starts one that keeps running (no pipes, no id). Two-way pipes: `runner.start_rw(program, [args], cwd)` -> `Int`, `runner.write(id, data)` -> `Nothing fails Text`, `runner.close_input(id)` -> `Nothing`. Background file-copy jobs: `jobs.fake()` -> `jobs.Runner`, `j.copy(src, dst)` -> `Int`, `j.read(id)` -> `Text`, `j.state(id)` -> `Text`, `j.cancel(id)` -> `Nothing`, `j.close(id)` -> `Nothing`.
+- `proc`: `sys.proc` (`proc.Runner`) or `proc.fake(routes)` -> `proc.Runner` (stdout Text or Bytes), `runner.run(cmd)` -> `proc.Result fails Text`, `runner.run_args(program, [args], timeout_ms)` -> `proc.Result fails Text` (no shell, `0` = no limit; `Fail("proc: timed out")`) (`proc.Result` has `.code Int`, `.stdout Text`, `.stderr Text`, `.stdout_bytes Bytes`, `.ok Bool`). Environment: `runner.with_env(vars)` -> `proc.Runner`, `runner.env` -> `{Text: Text}`. Streaming (no shell, stdout+stderr merged, 16 running at once): `runner.start(program, [args], cwd)` -> `Int`, `runner.read_line(id)` -> `Text?`, `runner.wait(id)` -> `Int?`, `runner.poll(id)` -> `Text`, `runner.state(id)` -> `Text` (`running`/`done:<code>`/`killed`/`failed:<why>`), `runner.kill(id)` -> `Nothing`, `runner.close(id)` -> `Nothing`. A program still running when yours ends is killed; `runner.start_detached(program, [args], cwd)` -> `Nothing fails Text` starts one that keeps running (no pipes, no id). Two-way pipes: `runner.start_rw(program, [args], cwd)` -> `Int`, `runner.write(id, data)` -> `Nothing fails Text`, `runner.close_input(id)` -> `Nothing`. Background file-copy jobs: `jobs.fake()` -> `jobs.Runner`, `j.copy(src, dst)` -> `Int`, `j.read(id)` -> `Text`, `j.state(id)` -> `Text`, `j.cancel(id)` -> `Nothing`, `j.close(id)` -> `Nothing`.
 #### topic net
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
@@ -746,7 +746,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -771,7 +771,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -796,7 +796,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -821,7 +821,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -846,7 +846,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -871,7 +871,7 @@
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -902,7 +902,7 @@ end
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -927,7 +927,7 @@ end
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -952,7 +952,7 @@ end
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -977,7 +977,7 @@ end
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -1002,7 +1002,7 @@ end
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -1027,7 +1027,7 @@ end
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -1052,7 +1052,7 @@ end
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -1077,7 +1077,7 @@ end
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -1099,7 +1099,7 @@ end
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -1121,7 +1121,7 @@ end
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -1149,7 +1149,7 @@ end
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -1174,7 +1174,7 @@ end
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -1191,7 +1191,7 @@ end
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Data & Choice
-- `data`/`choice`: positional `Item("a", 1)` is standard; named `User(first_name: a, last_name: b)` (any order; all positional or all named, no mixing) for 2+ same-type fields. Copy-on-write values; capabilities mutate shared state.
+- `data`/`choice`: positional `Item("a", 1)` is standard; named `User(first_name: a, last_name: b)` (any order; all positional or all named, no mixing) for 2+ same-type fields. Copy-on-write values: return a changed parameter; capabilities mutate shared state.
 - `when x ... end`: `Pat => expr` or indented block; `Info => ...`, `Blocked(why) => ...`, literals, `_ => ...` last.
 
 ## FM Errors & Options
@@ -1201,7 +1201,7 @@ end
 - Text: `.len`, `.trim`, `.trim(chars)`, `.lower`, `.upper`, `.words`, `.words(seps)`, `.lines`, `.chars`, `.split(sep)`, `.replace(a, b)`, `.after(p)`, `.starts_with(p)`, `.ends_with(p)`, `.contains(p)`, `.index_of(p)`, `.pad_start(w, fill)`, `.is_digits`, `.is_letters`, `xs.join(sep)`.
 
 ## FM Capabilities & Stdlib
-- `proc`: `sys.proc` (`proc.Runner`) or `proc.fake(routes)` -> `proc.Runner` (stdout Text or Bytes), `runner.run(cmd)` -> `proc.Result fails Text`, `runner.run_args(program, [args], timeout_ms)` -> `proc.Result fails Text` (no shell, `0` = no limit; `Fail("proc: timed out")`) (`proc.Result` has `.code Int`, `.stdout Text`, `.stdout_bytes Bytes`, `.ok Bool`). Environment: `runner.with_env(vars)` -> `proc.Runner`, `runner.env` -> `{Text: Text}`. Streaming (no shell, stdout+stderr merged, 16 running at once): `runner.start(program, [args], cwd)` -> `Int`, `runner.read_line(id)` -> `Text?`, `runner.wait(id)` -> `Int?`, `runner.poll(id)` -> `Text`, `runner.state(id)` -> `Text` (`running`/`done:<code>`/`killed`/`failed:<why>`), `runner.kill(id)` -> `Nothing`, `runner.close(id)` -> `Nothing`. A program still running when yours ends is killed; `runner.start_detached(program, [args], cwd)` -> `Nothing fails Text` starts one that keeps running (no pipes, no id). Two-way pipes: `runner.start_rw(program, [args], cwd)` -> `Int`, `runner.write(id, data)` -> `Nothing fails Text`, `runner.close_input(id)` -> `Nothing`. Background file-copy jobs: `jobs.fake()` -> `jobs.Runner`, `j.copy(src, dst)` -> `Int`, `j.read(id)` -> `Text`, `j.state(id)` -> `Text`, `j.cancel(id)` -> `Nothing`, `j.close(id)` -> `Nothing`.
+- `proc`: `sys.proc` (`proc.Runner`) or `proc.fake(routes)` -> `proc.Runner` (stdout Text or Bytes), `runner.run(cmd)` -> `proc.Result fails Text`, `runner.run_args(program, [args], timeout_ms)` -> `proc.Result fails Text` (no shell, `0` = no limit; `Fail("proc: timed out")`) (`proc.Result` has `.code Int`, `.stdout Text`, `.stderr Text`, `.stdout_bytes Bytes`, `.ok Bool`). Environment: `runner.with_env(vars)` -> `proc.Runner`, `runner.env` -> `{Text: Text}`. Streaming (no shell, stdout+stderr merged, 16 running at once): `runner.start(program, [args], cwd)` -> `Int`, `runner.read_line(id)` -> `Text?`, `runner.wait(id)` -> `Int?`, `runner.poll(id)` -> `Text`, `runner.state(id)` -> `Text` (`running`/`done:<code>`/`killed`/`failed:<why>`), `runner.kill(id)` -> `Nothing`, `runner.close(id)` -> `Nothing`. A program still running when yours ends is killed; `runner.start_detached(program, [args], cwd)` -> `Nothing fails Text` starts one that keeps running (no pipes, no id). Two-way pipes: `runner.start_rw(program, [args], cwd)` -> `Int`, `runner.write(id, data)` -> `Nothing fails Text`, `runner.close_input(id)` -> `Nothing`. Background file-copy jobs: `jobs.fake()` -> `jobs.Runner`, `j.copy(src, dst)` -> `Int`, `j.read(id)` -> `Text`, `j.state(id)` -> `Text`, `j.cancel(id)` -> `Nothing`, `j.close(id)` -> `Nothing`.
 #### file fstring_method
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
@@ -1209,7 +1209,7 @@ end
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -1234,7 +1234,7 @@ end
   - `data Item ... end`, `choice Status ... end`, top-level `UPPER = literal`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
-  - Comments: `//` only (`#` and `--` are errors; `n // 2` is rejected: use `n div 2`).
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
@@ -1251,7 +1251,7 @@ end
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Data & Choice
-- `data`/`choice`: positional `Item("a", 1)` is standard; named `User(first_name: a, last_name: b)` (any order; all positional or all named, no mixing) for 2+ same-type fields. Copy-on-write values; capabilities mutate shared state.
+- `data`/`choice`: positional `Item("a", 1)` is standard; named `User(first_name: a, last_name: b)` (any order; all positional or all named, no mixing) for 2+ same-type fields. Copy-on-write values: return a changed parameter; capabilities mutate shared state.
 - `when x ... end`: `Pat => expr` or indented block; `Info => ...`, `Blocked(why) => ...`, literals, `_ => ...` last.
 - Multi-file modules: `use helper` loads helper.hua (`helper.Item`, `helper.rule_name(...)`); leading `_` is private. Folders: empty `hua.toml` marks root; `use a.b` loads `a/b.hua` (`b.rule(...)`); `use a.b as c` renames it; bare `use pf` is root `pf.hua`.
 

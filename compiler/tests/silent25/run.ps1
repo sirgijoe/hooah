@@ -29,8 +29,8 @@ function Quiet($f) {
     if ($script:rc -ne 0) { Bad "$f test (rc $($script:rc)): $($script:out -join ' | ')" }
 }
 # S1 audit F2
-Warn1 "f2_member.hua" 'f2_member.hua: line 4: warning: `//` starts a comment here, so `k` is ignored; for integer division write `div`; for text join use `+`'
-Warn1 "f2_paren.hua" 'f2_paren.hua: line 4: warning: `//` starts a comment here, so `n` is ignored; for integer division write `div`; for text join use `+`'
+Rej "f2_member.hua" 1 'f2_member.hua: line 4: `//` starts a comment, so `k` is dropped; for integer division write `div`, to join text write `+`'
+Rej "f2_paren.hua" 1 'f2_paren.hua: line 4: `//` starts a comment, so `n` is dropped; for integer division write `div`, to join text write `+`'
 Warn1 "f2_text.hua" 'f2_text.hua: line 4: warning: `//` starts a comment here, so `"/catalog.json"` is ignored; for integer division write `div`; for text join use `+`'
 Quiet "f2_words_ok.hua"
 # S2 probe f10_alias

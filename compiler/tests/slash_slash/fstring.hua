@@ -1,0 +1,5 @@
+// B100: `//` inside `{..}` dropped `k` with no message at all.
+>> show(9, 3) == "9"
+rule show(n Int, k Int) Text
+    f"{n // k}"
+end

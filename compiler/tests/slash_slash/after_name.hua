@@ -1,0 +1,7 @@
+// B100: Python's integer division. `RESOURCES * 3600` was dropped with a warning and the rule gave 10.
+RESOURCES = 8
+
+>> start(16) == 16
+rule start(slot Int) Int
+    slot // RESOURCES * 3600
+end

@@ -1,0 +1,16 @@
+// B114: the change is read back in `count_quietly`, but the caller drops the result, so the line does nothing.
+data Tally
+    n Int
+end
+
+rule count_quietly(t Tally) Bool
+    t.n += 1
+    t.n > 0
+end
+
+>> twice() == 0
+rule twice() Int
+    t = Tally(0)
+    _ = count_quietly(t)
+    t.n
+end

@@ -1,0 +1,25 @@
+// B78 (Linux): the system reports size 0 for a /proc file and a page for a /sys one; `read` and `read_bytes` took that as the content.
+rule main(sys) fails fs.Error
+    a = sys.files.read("/proc/meminfo")?
+    b = sys.files.read_bytes("/proc/meminfo")?
+    sys.print(f"read: {a.contains("MemTotal:")} {a.contains("MemFree:")}, bytes: {b.len > 200}")
+    // more than one page
+    id = sys.files.open("/proc/self/maps")?
+    defer sys.files.close(id)
+    m = sys.files.read("/proc/self/maps")?
+    sys.print(f"maps: {m.lines.len > 5} {m.ends_with("\n")}")
+    sys.print(f"size: {sys.files.info("/proc/meminfo")?.size}")
+    if sys.files.exists("/sys/kernel/mm/transparent_hugepage/enabled")
+        s = sys.files.read("/sys/kernel/mm/transparent_hugepage/enabled")?
+        sys.print(f"sys: {s.contains("never")}")
+    else
+        sys.print("sys: true")
+    end
+    sys.print(f"null: {sys.files.read("/dev/null")?.len}")
+    sys.files.write("empty.txt", "")?
+    sys.files.write("some.txt", "abc\n")?
+    e = sys.files.read("empty.txt")?.len
+    n = sys.files.read("some.txt")?.len
+    sys.print(f"files: {e} {n}")
+    Pass(Nothing)
+end

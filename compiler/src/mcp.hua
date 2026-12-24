@@ -211,9 +211,17 @@ rule _combine_out(stdout Text, stderr Text) Text
     b
 end
 
+// What a command said: its warnings and errors (stderr), then its output, as they come in a terminal.
+rule _said(r proc.Result) Text
+    if r.stderr.trim == ""
+        return r.stdout.trim
+    end
+    f"{r.stderr.trim}\n{r.stdout.trim}".trim
+end
+
 rule _run_bin(runner proc.Runner, cfg McpCfg, args [Text]) ToolRes
     when runner.run_args(cfg.bin_path, args, 30000)
-        Pass(r) => ToolRes(r.stdout.trim, r.code != 0)
+        Pass(r) => ToolRes(_said(r), r.code != 0)
         Fail(e) => ToolRes(f"failed to run hua binary: {e}", true)
     end
 end
@@ -222,15 +230,23 @@ rule _run_driver(runner proc.Runner, cfg McpCfg, args [Text]) ToolRes
     if cfg.is_win
         dargs = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(cfg.repo_root, "hua.ps1")].concat(args)
         when runner.run_args("powershell", dargs, 120000)
-            Pass(r) => return ToolRes(r.stdout.trim, r.code != 0)
+            Pass(r) => return ToolRes(_said(r), r.code != 0)
             Fail(e) => return ToolRes(f"failed to run hua.ps1: {e}", true)
         end
     end
     dargs = [path.join(cfg.repo_root, "hua.sh")].concat(args)
     when runner.run_args("sh", dargs, 120000)
-        Pass(r) => ToolRes(r.stdout.trim, r.code != 0)
+        Pass(r) => ToolRes(_said(r), r.code != 0)
         Fail(e) => ToolRes(f"failed to run hua.sh: {e}", true)
     end
+end
+
+// One patch, run once (B121: with `no_test` it ran twice, so an `add` answered "already exists" about its own first run).
+rule _run_patch(runner proc.Runner, cfg McpCfg, cli [Text], no_test Bool) ToolRes
+    if no_test
+        return _run_bin(runner, cfg, cli)
+    end
+    _run_driver(runner, cfg, cli)
 end
 
 rule _str_arg(args {Text: json.Value}, key Text) Text
@@ -556,10 +572,7 @@ rule _call_patch(files fs.Files, runner proc.Runner, cfg McpCfg, args {Text: jso
                     each fl from _patch_flags(args, entry_confined, no_test)
                         cli.add(fl)
                     end
-                    res = _run_driver(runner, cfg, cli)
-                    if no_test
-                        res = _run_bin(runner, cfg, cli)
-                    end
+                    res = _run_patch(runner, cfg, cli, no_test)
                     _ = files.remove(tpath)
                     return _with_notes(res, notes)
             end
@@ -589,10 +602,7 @@ rule _call_patch(files fs.Files, runner proc.Runner, cfg McpCfg, args {Text: jso
             each fl from _patch_flags(args, entry_confined, no_test)
                 cli.add(fl)
             end
-            res = _run_driver(runner, cfg, cli)
-            if no_test
-                res = _run_bin(runner, cfg, cli)
-            end
+            res = _run_patch(runner, cfg, cli, no_test)
             _ = files.remove(tpath)
             return _with_notes(res, notes)
     end

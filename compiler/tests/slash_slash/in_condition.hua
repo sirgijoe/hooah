@@ -1,0 +1,8 @@
+// B100: the rest of a condition, with `and`.
+>> even(4, 2, true) == 1
+rule even(n Int, k Int, on Bool) Int
+    while n > 0 and k < n // k == 0 and on
+        return 1
+    end
+    0
+end

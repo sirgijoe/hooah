@@ -1,0 +1,84 @@
+// Changes of a parameter that are not lost: each is returned, passed on, shown, read back, or made on a capability. No error, no warning.
+data Tally
+    n Int
+    names [Text]
+end
+
+data Ctx
+    files fs.Files
+    dir Text
+end
+
+>> count(Tally(1, [])) == Tally(2, [])
+rule count(t Tally) Tally
+    t.n += 1
+    t
+end
+
+>> named(Tally(0, []), "a") == Tally(1, ["a"])
+rule named(t Tally, name Text) Tally
+    t.names.add(name)
+    count(t)
+end
+
+// the value is the item taken out, not the list
+>> last_of([1, 2]) == Hold(2)
+rule last_of(xs [Int]) Int?
+    xs.pop()
+end
+
+// the own copy as a work list
+>> drained([1, 2, 3]) == 6
+rule drained(xs [Int]) Int
+    sum = 0
+    while xs.len > 0
+        sum += xs.pop().or(0)
+    end
+    sum
+end
+
+// a field set to a usable value, then used
+>> padded(Tally(0, ["x"])) == "x1"
+rule padded(t Tally) Text
+    if t.n < 1
+        t.n = 1
+    end
+    t.names.join("") + Text(t.n)
+end
+
+// the change of one turn is read in the next one
+>> turns(Tally(0, []), 3) == 3
+rule turns(t Tally, k Int) Int
+    seen = 0
+    each i from 0..k
+        seen = seen.max(t.names.len + 1)
+        t.names.add(Text(i))
+    end
+    seen
+end
+
+// 80 `+` before the only read: found however deep it is
+>> long_text(["a"]).len == 82
+rule long_text(xs [Text]) Text
+    xs.add("b")
+    xs.join("") + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1" + "1"
+end
+
+// a rule that can print is not useless when its result is dropped
+rule shown(out io.Out, t Tally) Bool
+    t = count(t)
+    t.names.add("seen")
+    out.print(t.names.join(","))
+    true
+end
+
+// `ctx.files.remove(..)` changes the disk, not `ctx`
+rule cleaned(ctx Ctx, name Text) Int
+    _ = ctx.files.remove(ctx.dir + name)
+    1
+end
+
+rule main(sys)
+    _ = shown(sys.out, Tally(0, []))
+    _ = cleaned(Ctx(sys.files, "./"), "no-such-file")
+end

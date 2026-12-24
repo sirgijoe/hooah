@@ -1,0 +1,21 @@
+// B94 (Linux, macOS): a file made by `files.write` has no execute permission. `run_args` answered Pass with exit code 127 and no text.
+rule _tell(run proc.Runner, exe Text, args [Text], ms Int) Text
+    when run.run_args(exe, args, ms)
+        Pass(x) => f"code {x.code}: {x.stdout.trim}"
+        Fail(e) => f"Fail: {e}"
+    end
+end
+
+rule main(sys) fails fs.Error
+    sys.files.write("made.sh", "#!/bin/sh\necho ran\n")?
+    sys.print("written: " + _tell(sys.proc, "./made.sh", [], 5000))
+    _ = sys.proc.run_args("chmod", ["+x", "made.sh"], 5000)
+    sys.print("after chmod: " + _tell(sys.proc, "./made.sh", [], 5000))
+    sys.files.write("odd.sh", "#!/no/such/shell\necho ran\n")?
+    _ = sys.proc.run_args("chmod", ["+x", "odd.sh"], 5000)
+    sys.print("no interpreter: " + _tell(sys.proc, "./odd.sh", [], 5000))
+    sys.print("a folder: " + _tell(sys.proc, "/", [], 5000))
+    sys.print("own 127: " + _tell(sys.proc, "/bin/sh", ["-c", "exit 127"], 5000))
+    sys.print("closed output: " + _tell(sys.proc, "/bin/sh", ["-c", "exec >&- 2>&-; sleep 5"], 300))
+    Pass(Nothing)
+end

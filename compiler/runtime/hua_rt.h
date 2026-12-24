@@ -223,7 +223,6 @@ struct HuaCap {
     int64_t fake_ms;
     bool has_fake_ms;
     uint64_t rng_state;
-    bool rng_secure;
     bool rng_real;   /* sys.random: OS randomness only, a failure is a fault (R811), never a clock-seeded fallback */
     HuaVal* fake_replies;
     int64_t reply_idx;

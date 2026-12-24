@@ -18,6 +18,7 @@ step "rules as values"         sh compiler/tests/rulevalues/run.sh
 step "inline rules"            sh compiler/tests/inline/run.sh
 step "known-bug fixes"         sh compiler/tests/l4/run.sh
 step "app builders' bugs"     sh compiler/tests/apps_bugs1/run.sh
+step "wrong answers with no error" sh compiler/tests/silent_wrong/run.sh
 step "records changed in place"  sh compiler/tests/inplace/run.sh
 step "checked run mode"         sh compiler/tests/verify/run.sh
 step "http (local server, no curl)" sh compiler/tests/http_real/run.sh

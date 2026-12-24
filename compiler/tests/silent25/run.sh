@@ -1,5 +1,5 @@
 #!/bin/sh
-# Group 25 (Dec 2026, docs/AUDIT-silent-ignore.md "Group 25"): a `//` comment after a value that reads as code is a warning (audit F2),
+# Group 25 (Dec 2026, docs/AUDIT-silent-ignore.md "Group 25"): a `//` comment after a value that reads as code is an error (audit F2, B100), a lone text after it a warning,
 # a `use ... as` error names the file and the `use` line (probe f10_alias), and a damaged block header gives one error, not a cascade.
 # Reject fixtures give exactly the error lines listed; the fixtures are also in MANIFEST.txt.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT" || exit 1
@@ -23,8 +23,8 @@ quiet() {  # quiet <file>: check passes with no warning, and its examples pass
   sh "$HS" test "$D/$1" >"$T/o" 2>&1 || bad "$1 test: $(tr '\n' '|' <"$T/o" | head -c 300)"
 }
 # S1 audit F2: `//` after a value whose comment reads as the rest of an expression (a name of the file, a member, a bracket, a text)
-warn1 f2_member.hua 'f2_member.hua: line 4: warning: `//` starts a comment here, so `k` is ignored; for integer division write `div`; for text join use `+`'
-warn1 f2_paren.hua 'f2_paren.hua: line 4: warning: `//` starts a comment here, so `n` is ignored; for integer division write `div`; for text join use `+`'
+rej f2_member.hua 1 'f2_member.hua: line 4: `//` starts a comment, so `k` is dropped; for integer division write `div`, to join text write `+`'
+rej f2_paren.hua 1 'f2_paren.hua: line 4: `//` starts a comment, so `n` is dropped; for integer division write `div`, to join text write `+`'
 warn1 f2_text.hua 'f2_text.hua: line 4: warning: `//` starts a comment here, so `"/catalog.json"` is ignored; for integer division write `div`; for text join use `+`'
 quiet f2_words_ok.hua
 # S2 probe f10_alias: the `use` line is named, for a standard module and for a user module the code still calls by its own name

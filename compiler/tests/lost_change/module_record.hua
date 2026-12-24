@@ -1,0 +1,9 @@
+// B114: a record type from another module is a copy too (only the file's own types were looked at).
+use tally
+
+>> count(tally.Tally(0, "x")) == 0
+rule count(t tally.Tally) Int
+    k = t.n
+    t.n += 1
+    k
+end

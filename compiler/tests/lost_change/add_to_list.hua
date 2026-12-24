@@ -1,0 +1,11 @@
+// B28: a list passed to a rule and appended to: the caller's list never changes. It was a warning; now it is an error.
+rule fill(out [Int])
+    out.add(1)
+end
+
+>> made() == 0
+rule made() Int
+    out = [Int]()
+    fill(out)
+    out.len
+end

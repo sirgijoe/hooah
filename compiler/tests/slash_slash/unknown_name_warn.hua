@@ -1,0 +1,6 @@
+// Code by its look, but with a name this file does not have: a warning, as before.
+>> f(1) == 2
+rule f(n Int) Int
+    x = n + 1 // step_size * 2
+    x
+end

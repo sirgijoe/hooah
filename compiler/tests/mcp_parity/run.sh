@@ -49,6 +49,16 @@ sh "$ROOT/hua.sh" check "$T/app.hua" > "$T/c7.txt" 2>&1
 
 sh "$ROOT/hua.sh" run "$DRV" -- check-batch "$ROOT/compiler/tests/mcp_parity/golden.json" "$T/out.jsonl" "$T" || exit 1
 
+# B121: with `no_test` the patch ran twice, so an `add` wrote the rule and then answered "already exists" (one rule, and a batch)
+N="$T/no_test_proj"; mkdir -p "$N"
+printf 'rule one() Int\n    1\nend\n\n>> one() == 1\n' > "$N/app.hua"
+{
+  printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hua_patch","arguments":{"file":"app.hua","name":"two","body":"rule two() Int\n    2\nend","add":true,"no_test":true}}}'
+  printf '%s\n' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hua_patch","arguments":{"file":"app.hua","edits":[{"name":"three","body":"rule three() Int\n    3\nend","add":true}],"no_test":true}}}'
+  printf '%s\n' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"hua_patch","arguments":{"file":"app.hua","name":"two","body":"rule two() Int\n    2\nend","add":true,"no_test":true}}}'
+} | "$H" mcp --root "$N" > "$T/nt.jsonl" 2>&1
+[ "$(grep -c '"isError":false' "$T/nt.jsonl")" = 2 ] && grep '"id":3' "$T/nt.jsonl" | grep -q 'already exists.*"isError":true' && [ "$(grep -c '^rule t' "$N/app.hua")" = 2 ] || { echo "FAIL mcp_parity: hua_patch add with no_test:"; cat "$T/nt.jsonl" "$N/app.hua"; exit 1; }
+
 C="$T/cache_proj"; mkdir -p "$C"
 printf 'rule cmp1(x Int) Bool\n    x > 1\nend\n\n>> cmp1(2)\nrule main(sys)\n    sys.print(Text(cmp1(2)))\nend\n' > "$C/app.hua"
 sh "$ROOT/hua.sh" run "$DRV" -- check-cache "$H" "$C" || exit 1

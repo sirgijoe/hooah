@@ -3277,12 +3277,32 @@ void hua_sys_warn(HuaVal v) {
     fprintf(stderr, "%s\n", s.as.t);
 }
 
+/* Everything from here to the end of the file. `sz` is what the system says it holds and is only a first guess: /proc and /sys report 0
+   or a whole page for files with other contents (B78). A NUL is put after the bytes. NULL when there is more than `max`. */
+static char* read_to_end(FILE* f, size_t sz, size_t max, size_t* n) {
+    size_t cap = sz + 1, len = 0;   /* one more than the size: a file that holds what it says ends in the first read */
+    char* buf = (char*)xmalloc(cap + 1);
+    for (;;) {
+        len += fread(buf + len, 1, cap - len, f);
+        if (len > max) { xfree(buf); return NULL; }
+        if (len < cap) break;
+        cap = cap < 65536 ? 65536 : cap * 2;
+        buf = (char*)xrealloc(buf, cap + 1);
+    }
+    buf[len] = '\0';
+    *n = len;
+    return buf;
+}
+
 /* `orig` is the path the program gave (what an error names); `path` is where the bytes really are */
 static HuaVal sys_read_impl(HuaVal path, HuaVal orig, bool as_bytes) {
+    size_t max = (size_t)SIZE_MAX / 4;
 #ifndef _WIN32
     {   /* a folder is not a file: the same NotFound that Windows gives */
         struct stat st0;
-        if (stat(path.as.t, &st0) == 0 && S_ISDIR(st0.st_mode)) {
+        bool there = stat(path.as.t, &st0) == 0;
+        if (there && !S_ISREG(st0.st_mode)) max = (size_t)1 << 30;   /* /dev/zero has no end */
+        if (there && S_ISDIR(st0.st_mode)) {
             HuaVal fv0[1] = { orig };
             const char* fn0[1] = { "path" };
             return hua_fail(hua_data("fs.NotFound", 0, 1, fn0, fv0, NULL));
@@ -3304,16 +3324,15 @@ static HuaVal sys_read_impl(HuaVal path, HuaVal orig, bool as_bytes) {
     int64_t sz = (int64_t)ftello(f);
     fseeko(f, 0, SEEK_SET);
 #endif
-    if (sz < 0 || (uint64_t)sz >= (uint64_t)SIZE_MAX / 2) {
+    size_t rd = 0;
+    char* buf = sz < 0 || (uint64_t)sz >= (uint64_t)max ? NULL : read_to_end(f, (size_t)sz, max, &rd);
+    if (!buf) {
         fclose(f);
         HuaVal fv[2] = { orig, hua_text("the file is too large to read") };
         const char* fn[2] = { "path", "reason" };
         return hua_fail(hua_data("fs.Failed", 3, 2, fn, fv, NULL));
     }
-    char* buf = (char*)xmalloc((size_t)(sz > 0 ? sz : 0) + 1);
-    size_t rd = sz > 0 ? fread(buf, 1, (size_t)sz, f) : 0;
-    buf[rd] = '\0';
-    bool read_bad = ferror(f) || (sz > 0 && rd != (size_t)sz);
+    bool read_bad = ferror(f) != 0;
     fclose(f);
     if (read_bad) {
         xfree(buf);
@@ -3668,17 +3687,7 @@ static bool os_random_bytes(void* buf, size_t n) {
 
 HuaVal hua_sys_random(void) {
     HuaVal v = make_cap(CAP_RAND);
-    uint64_t seed = 0x9E3779B97F4A7C15ULL;
-    struct timespec ts;
-    if (timespec_get(&ts, TIME_UTC) == TIME_UTC) {
-        seed ^= ((uint64_t)ts.tv_sec * 1000003ULL) ^ ((uint64_t)ts.tv_nsec << 17);
-    }
-    if (seed == 0) seed = 0x9E3779B97F4A7C15ULL;
-    v.as.cap->rng_state = seed;
-    /* Real source: every draw comes straight from the OS, so passwords are not guessable from a clock seed. */
-    uint64_t probe = 0;
-    v.as.cap->rng_secure = os_random_bytes(&probe, sizeof probe);
-    v.as.cap->rng_real = true;
+    v.as.cap->rng_real = true;   /* every draw comes straight from the operating system (rand_u64) */
     return v;
 }
 
@@ -5178,15 +5187,10 @@ HuaVal hua_rand_fake(int64_t seed) {
 
 static uint64_t rand_u64(HuaVal cap) {
     if (cap.as.cap->rng_real) {
-        /* the real source never falls back to a clock-seeded stream: no OS randomness is a fault, not a weaker random */
+        /* there is nothing to fall back to: no OS randomness is a fault, not a weaker random */
         uint64_t r = 0;
         if (os_random_bytes(&r, sizeof r)) return r;
         hua_fault("R811", "the operating system random source is not available");
-    }
-    if (cap.as.cap->rng_secure) {
-        uint64_t r = 0;
-        if (os_random_bytes(&r, sizeof r)) return r;
-        cap.as.cap->rng_secure = false;
     }
     return splitmix64(&cap.as.cap->rng_state);
 }
@@ -10320,12 +10324,15 @@ HuaVal hua_sys_stdin_bytes(void) {
 
 /* ---------------------------------------------------------------- proc */
 
-/* proc.Result(code, stdout, ok, stdout_bytes): `stdout` is the output as Text up to its first NUL byte, `stdout_bytes` is every byte */
-static HuaVal make_proc_result_n(int64_t code, const char* out_s, size_t n) {
-    const char* fn[4] = { "code", "stdout", "ok", "stdout_bytes" };
-    HuaVal fv[4] = { hua_int(code), hua_text_n(out_s ? out_s : "", out_s ? strnlen(out_s, n) : 0), hua_bool(code == 0), hua_bytes_n(out_s ? out_s : "", out_s ? n : 0) };
-    return hua_data("proc.Result", 0, 4, fn, fv, NULL);
+/* proc.Result(code, stdout, ok, stdout_bytes, stderr): `stdout` is the output as Text up to its first NUL byte, `stdout_bytes` is every
+   byte, `stderr` is what run_args caught of the error output ("" for run, whose child writes to our own stderr, and for a fake) */
+static HuaVal make_proc_result_err(int64_t code, const char* out_s, size_t n, const char* err_s, size_t en) {
+    const char* fn[5] = { "code", "stdout", "ok", "stdout_bytes", "stderr" };
+    HuaVal fv[5] = { hua_int(code), hua_text_n(out_s ? out_s : "", out_s ? strnlen(out_s, n) : 0), hua_bool(code == 0), hua_bytes_n(out_s ? out_s : "", out_s ? n : 0),
+                     text_of_raw(err_s ? err_s : "", err_s ? en : 0) };
+    return hua_data("proc.Result", 0, 5, fn, fv, NULL);
 }
+static HuaVal make_proc_result_n(int64_t code, const char* out_s, size_t n) { return make_proc_result_err(code, out_s, n, "", 0); }
 
 /* the bytes of a fake's answer: Bytes as they are, Text as its UTF-8 */
 static HuaVal make_proc_result_val(int64_t code, HuaVal v) {
@@ -10580,8 +10587,20 @@ HuaVal hua_proc_run(HuaVal cap, HuaVal cmd) {
     return out;
 }
 
+/* Why a program could not be started, for run_args: "proc: failed to start program: `x` ..." */
+static HuaVal proc_no_start(const char* ex, const char* why) {
+    SB m = {0};
+    sb_str(&m, "proc: failed to start program: `");
+    sb_str(&m, ex);
+    sb_str(&m, "` ");
+    sb_str(&m, why);
+    HuaVal r = hua_fail(hua_text(m.buf));
+    xfree(m.buf);
+    return r;
+}
+
 /* proc.run_args(exe, args, timeout_ms): no shell, argv array, optional timeout and kill (0 = no timeout).
-   Output (stdout + stderr) is capped at PROC_OUT_CAP bytes. Windows children run in a Job Object that
+   Output (stdout and stderr, each caught by itself, together) is capped at PROC_OUT_CAP bytes. Windows children run in a Job Object that
    kills the whole tree on timeout or when the program ends. POSIX children get their own process group. */
 #define PROC_OUT_CAP ((size_t)64 * 1024 * 1024)
 #define PROC_AFTER_MAX ((size_t)1024 * 1024)   /* read after the program ended: more than a pipe holds */
@@ -10730,7 +10749,7 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
         if (a.tag != HUA_TEXT) return hua_fail(hua_text("proc: every argument must be Text"));
     }
     if (proc_env_bad(cap)) return hua_fail(hua_text("proc: bad environment name"));
-    SB sb = {0};
+    SB sb[2] = {{0}, {0}};   /* what it wrote to stdout and to stderr */
     bool timed_out = false, capped = false;
     int64_t rc = 0;
 #ifdef _WIN32
@@ -10744,26 +10763,37 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
     xfree(cl.buf);
     SECURITY_ATTRIBUTES sa;
     sa.nLength = sizeof(sa); sa.lpSecurityDescriptor = NULL; sa.bInheritHandle = TRUE;
-    HANDLE rd = NULL, wr = NULL;
-    if (!CreatePipe(&rd, &wr, &sa, 0)) { xfree(wcl); return hua_fail(hua_text("proc: could not create a pipe")); }
-    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    HANDLE rd[2] = { NULL, NULL }, wr[2] = { NULL, NULL };
+    if (!CreatePipe(&rd[0], &wr[0], &sa, 0)) { xfree(wcl); return hua_fail(hua_text("proc: could not create a pipe")); }
+    if (!CreatePipe(&rd[1], &wr[1], &sa, 0)) { CloseHandle(rd[0]); CloseHandle(wr[0]); xfree(wcl); return hua_fail(hua_text("proc: could not create a pipe")); }
+    SetHandleInformation(rd[0], HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(rd[1], HANDLE_FLAG_INHERIT, 0);
     HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
     STARTUPINFOW si;
     memset(&si, 0, sizeof(si));
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdInput = (nul != INVALID_HANDLE_VALUE) ? nul : NULL;
-    si.hStdOutput = wr;
-    si.hStdError = wr;
+    si.hStdOutput = wr[0];
+    si.hStdError = wr[1];
     PROCESS_INFORMATION pi;
     memset(&pi, 0, sizeof(pi));
     wchar_t* wenv = proc_env_block(cap);
     BOOL ok = CreateProcessW(NULL, wcl, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | (wenv ? CREATE_UNICODE_ENVIRONMENT : 0), wenv, NULL, &si, &pi);
+    DWORD start_err = ok ? 0 : GetLastError();
     xfree(wcl);
     xfree(wenv);
-    CloseHandle(wr);
+    CloseHandle(wr[0]); CloseHandle(wr[1]);
     if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
-    if (!ok) { CloseHandle(rd); return hua_fail(hua_text("proc: failed to start program")); }
+    if (!ok) {
+        CloseHandle(rd[0]); CloseHandle(rd[1]);
+        if (start_err == ERROR_FILE_NOT_FOUND || start_err == ERROR_PATH_NOT_FOUND) return proc_no_start(ex, "is not found");
+        if (start_err == ERROR_BAD_EXE_FORMAT || start_err == ERROR_EXE_MACHINE_TYPE_MISMATCH) return proc_no_start(ex, "is not a program this system can run");
+        if (start_err == ERROR_ACCESS_DENIED) return proc_no_start(ex, "may not be run (access denied)");
+        char why[48];
+        snprintf(why, sizeof why, "(Windows error %lu)", (unsigned long)start_err);
+        return proc_no_start(ex, why);
+    }
     HANDLE job = CreateJobObjectW(NULL, NULL);
     if (job) {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
@@ -10778,24 +10808,24 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
     bool gone = false;       /* the program ended: take what is in the pipe, not what something it started goes on writing */
     size_t after = 0;
     for (;;) {
-        DWORD avail = 0;
         char buf[4096];
-        if (PeekNamedPipe(rd, NULL, 0, NULL, &avail, NULL) && avail > 0) {
-            DWORD got = 0;
-            if (ReadFile(rd, buf, (DWORD)(avail < sizeof(buf) ? avail : sizeof(buf)), &got, NULL) && got > 0) {
-                if (sb.len + got <= PROC_OUT_CAP) sb_append(&sb, buf, got);
-                else { capped = true; }
-            }
-            if (capped) break;
+        size_t took = 0;
+        for (int k = 0; k < 2 && !capped; k++) {
+            DWORD avail = 0, got = 0;
+            if (!PeekNamedPipe(rd[k], NULL, 0, NULL, &avail, NULL) || avail == 0) continue;
+            if (!ReadFile(rd[k], buf, (DWORD)(avail < sizeof(buf) ? avail : sizeof(buf)), &got, NULL)) continue;
+            if (sb[0].len + sb[1].len + got <= PROC_OUT_CAP) sb_append(&sb[k], buf, got);
+            else capped = true;
+            took += got;
+        }
+        if (capped) break;
+        if (took > 0) {
             if (!gone) gone = WaitForSingleObject(pi.hProcess, 0) == WAIT_OBJECT_0;
-            if (gone && (after += got) > PROC_AFTER_MAX) break;
+            if (gone && (after += took) > PROC_AFTER_MAX) break;
             continue;
         }
-        if (gone || WaitForSingleObject(pi.hProcess, 0) == WAIT_OBJECT_0) {
-            /* process ended: drain what is left, then stop */
-            if (PeekNamedPipe(rd, NULL, 0, NULL, &avail, NULL) && avail > 0) continue;
-            break;
-        }
+        if (gone) break;
+        if (WaitForSingleObject(pi.hProcess, 0) == WAIT_OBJECT_0) { gone = true; continue; }   /* ended: one more look at the pipes, then stop */
         if (tmo > 0 && (int64_t)(GetTickCount64() - t0) >= tmo) { timed_out = true; break; }
         Sleep(5);
     }
@@ -10806,43 +10836,72 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
     DWORD ec = 0;
     GetExitCodeProcess(pi.hProcess, &ec);
     rc = (int64_t)ec;
-    CloseHandle(rd);
+    CloseHandle(rd[0]); CloseHandle(rd[1]);
     CloseHandle(pi.hProcess);
     if (job) { if (timed_out || capped) CloseHandle(job); else proc_job_let_go(job); }
 #else
-    int pfd[2];
-    if (pipe(pfd) != 0) return hua_fail(hua_text("proc: could not create a pipe"));
+    int pfd[3][2];   /* its stdout, its stderr, and why it could not be started: nothing comes on that one when it was */
+    for (int k = 0; k < 3; k++) if (pipe(pfd[k]) != 0) {
+        while (k-- > 0) { close(pfd[k][0]); close(pfd[k][1]); }
+        return hua_fail(hua_text("proc: could not create a pipe"));
+    }
+    fcntl(pfd[2][1], F_SETFD, FD_CLOEXEC);
     char** argv = (char**)xmalloc((size_t)(n + 2) * sizeof(char*));
     argv[0] = (char*)ex;
     for (int64_t i = 0; i < n; i++) argv[i + 1] = (char*)args.as.l->items[i].as.t;
     argv[n + 1] = NULL;
     char** envp = proc_envp(cap);
     pid_t pid = fork();
-    if (pid < 0) { close(pfd[0]); close(pfd[1]); xfree(argv); proc_envp_free(envp); return hua_fail(hua_text("proc: failed to start program")); }
     if (pid == 0) {
         setpgid(0, 0);
+        /* our own stdin, stdout or stderr may be closed, so an end of a pipe can be 0, 1 or 2 itself: move them out of the way first */
+        int o = fcntl(pfd[0][1], F_DUPFD, 3), e = fcntl(pfd[1][1], F_DUPFD, 3), w = fcntl(pfd[2][1], F_DUPFD_CLOEXEC, 3);
+        for (int k = 0; k < 3; k++) { close(pfd[k][0]); close(pfd[k][1]); }
         int dn = open("/dev/null", O_RDONLY);
-        if (dn >= 0) { dup2(dn, 0); close(dn); }
-        dup2(pfd[1], 1);
-        dup2(pfd[1], 2);
-        close(pfd[0]); close(pfd[1]);
+        if (dn >= 0) { dup2(dn, 0); if (dn > 2) close(dn); }
+        dup2(o, 1); dup2(e, 2);
+        close(o); close(e);
         if (envp) environ = envp;
         execvp(ex, argv);
+        int why = errno;
+        if (write(w, &why, sizeof why) < 0) {}
         _exit(127);
     }
-    setpgid(pid, pid);
-    close(pfd[1]);
+    int start_err = pid < 0 ? errno : 0;
+    if (pid > 0) setpgid(pid, pid);
+    for (int k = 0; k < 3; k++) close(pfd[k][1]);
     xfree(argv);
     proc_envp_free(envp);
+    if (pid > 0) {
+        ssize_t er;
+        do { er = read(pfd[2][0], &start_err, sizeof start_err); } while (er < 0 && errno == EINTR);
+        if (er != (ssize_t)sizeof start_err) start_err = 0;
+        else while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+    }
+    close(pfd[2][0]);
+    if (start_err != 0) {   /* B94: this was Pass with exit code 127 and no text */
+        close(pfd[0][0]); close(pfd[1][0]);
+        struct stat st0;
+        if (start_err == ENOENT && !(strchr(ex, '/') && stat(ex, &st0) == 0)) return proc_no_start(ex, "is not found");
+        if (start_err == ENOENT) return proc_no_start(ex, "needs a program that is not found (the one its first line, `#!`, names?)");
+        if (start_err == EACCES) return proc_no_start(ex, strchr(ex, '/') && stat(ex, &st0) == 0 && S_ISREG(st0.st_mode) && access(ex, X_OK) != 0
+                                                      ? "is not marked as a program (no execute permission; `chmod +x` sets it)" : "may not be run (permission denied)");
+        return proc_no_start(ex, strerror(start_err));
+    }
+    fcntl(pfd[0][0], F_SETFD, FD_CLOEXEC);
+    fcntl(pfd[1][0], F_SETFD, FD_CLOEXEC);
     struct timespec ts0;
     clock_gettime(CLOCK_MONOTONIC, &ts0);
-    bool reaped = false;     /* the program ended: take what is in the pipe, and do not wait for what it started to close it */
+    bool reaped = false;     /* the program ended: take what is in the pipes, and do not wait for what it started to close them */
     int st = 0;
     size_t after = 0;
-    for (;;) {
-        int wait_ms = 100;
+    struct pollfd pf[2];
+    for (int k = 0; k < 2; k++) { pf[k].fd = pfd[k][0]; pf[k].events = POLLIN; }
+    while (!capped) {
+        bool shut = pf[0].fd < 0 && pf[1].fd < 0;
+        int wait_ms = shut ? 1 : 100;   /* both closed: it is about to end, or goes on without output */
         if (!reaped && waitpid(pid, &st, WNOHANG) == pid) reaped = true;
-        if (reaped) wait_ms = 0;
+        if (reaped) { if (shut) break; wait_ms = 0; }
         else if (tmo > 0) {
             struct timespec ts;
             clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -10850,28 +10909,31 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
             if (el >= tmo) { timed_out = true; break; }
             if (tmo - el < wait_ms) wait_ms = (int)(tmo - el);
         }
-        struct pollfd pf;
-        pf.fd = pfd[0]; pf.events = POLLIN; pf.revents = 0;
-        int pr = poll(&pf, 1, wait_ms);
-        if (pr > 0) {
+        pf[0].revents = pf[1].revents = 0;
+        int pr = poll(pf, 2, wait_ms);
+        if (pr <= 0) { if (reaped && pr == 0) break; continue; }
+        for (int k = 0; k < 2 && !capped; k++) {
+            if (pf[k].fd < 0 || pf[k].revents == 0) continue;
             char buf[4096];
-            ssize_t got = read(pfd[0], buf, sizeof(buf));
+            ssize_t got = read(pf[k].fd, buf, sizeof(buf));
             if (got > 0) {
-                if (sb.len + (size_t)got <= PROC_OUT_CAP) sb_append(&sb, buf, (size_t)got);
-                else { capped = true; break; }
-                if (reaped && (after += (size_t)got) > PROC_AFTER_MAX) break;
-            } else if (got == 0) break;
-        } else if (reaped) break;
+                if (sb[0].len + sb[1].len + (size_t)got <= PROC_OUT_CAP) sb_append(&sb[k], buf, (size_t)got);
+                else capped = true;
+                if (reaped) after += (size_t)got;
+            } else if (got == 0 || errno != EINTR) pf[k].fd = -1;   /* poll skips it from now on */
+        }
+        if (after > PROC_AFTER_MAX) break;
     }
     if (timed_out || capped) { if (reaped) kill(-pid, SIGKILL); else proc_tree_kill(pid); }
-    close(pfd[0]);
-    if (!reaped) waitpid(pid, &st, 0);
+    close(pfd[0][0]); close(pfd[1][0]);
+    if (!reaped) while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
     rc = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
 #endif
-    if (timed_out) { xfree(sb.buf); return hua_fail(hua_text("proc: timed out")); }
-    if (capped) { xfree(sb.buf); return hua_fail(hua_text("proc: output over 64 MB")); }
-    HuaVal out = hua_pass(make_proc_result_n(rc, sb.buf ? sb.buf : "", sb.len));
-    xfree(sb.buf);
+    HuaVal out = timed_out ? hua_fail(hua_text("proc: timed out"))
+               : capped ? hua_fail(hua_text("proc: output over 64 MB"))
+               : hua_pass(make_proc_result_err(rc, sb[0].buf, sb[0].len, sb[1].buf, sb[1].len));
+    xfree(sb[0].buf);
+    xfree(sb[1].buf);
     return out;
 }
 
@@ -13542,13 +13604,12 @@ static uint8_t* z_read_file(const char* path, size_t* n, const char** why) {
     int64_t sz = (int64_t)ftello(f);
     fseeko(f, 0, SEEK_SET);
 #endif
-    if (sz < 0 || (uint64_t)sz > (uint64_t)ZIP_MAX_TOTAL) { fclose(f); *why = "the file is too large"; return NULL; }
-    uint8_t* buf = (uint8_t*)xmalloc((size_t)sz + 1);
-    size_t got = sz ? fread(buf, 1, (size_t)sz, f) : 0;
+    char* buf = sz < 0 || (uint64_t)sz > (uint64_t)ZIP_MAX_TOTAL ? NULL : read_to_end(f, (size_t)sz, (size_t)ZIP_MAX_TOTAL, n);
+    bool bad = ferror(f) != 0;
     fclose(f);
-    if (got != (size_t)sz) { xfree(buf); *why = "cannot read the file"; return NULL; }
-    *n = got;
-    return buf;
+    if (!buf) { *why = "the file is too large"; return NULL; }
+    if (bad) { xfree(buf); *why = "cannot read the file"; return NULL; }
+    return (uint8_t*)buf;
 }
 static void z_free_ents(ZEnt* e, int n) { for (int i = 0; i < n; i++) xfree(e[i].name); xfree(e); }
 

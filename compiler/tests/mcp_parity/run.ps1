@@ -107,6 +107,18 @@ end
     if (-not $rJuncNew.result.isError -or $rJuncNew.result.content[0].text -notmatch "outside workspace root") {
         Fail-Suite "junction non-existent nested write was not refused: $($rJuncNew.result.content[0].text)"
     }
+    # B121: with `no_test` the patch ran twice, so an `add` wrote the rule and then answered "already exists" (one rule, and a batch)
+    $N = Join-Path $T "no_test_proj"; New-Item -ItemType Directory -Force $N | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $N "app.hua"), "rule one() Int`n    1`nend`n`n>> one() == 1`n", (New-Object System.Text.UTF8Encoding($false)))
+    $add = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hua_patch","arguments":{"file":"app.hua","name":"two","body":"rule two() Int\n    2\nend","add":true,"no_test":true}}}'
+    $batch = '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hua_patch","arguments":{"file":"app.hua","edits":[{"name":"three","body":"rule three() Int\n    3\nend","add":true}],"no_test":true}}}'
+    $ntIn = Join-Path $T "nt.jsonl"
+    [System.IO.File]::WriteAllText($ntIn, (@($add, $batch, $add) -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
+    $nt = @(cmd /c "`"$hua`" mcp --root `"$N`" < `"$ntIn`" 2>&1" | ForEach-Object { $_ | ConvertFrom-Json })
+    if ($nt[0].result.isError -or $nt[1].result.isError -or -not $nt[2].result.isError -or $nt[2].result.content[0].text -notmatch "already exists") {
+        Fail-Suite "hua_patch add with no_test: $(($nt | ForEach-Object { $_.result.content[0].text }) -join ' / ')"
+    }
+
     $rBad = $lines[22] | ConvertFrom-Json
     if ($rBad.error.code -ne $golden.bad_json_error_code) { Fail-Suite "bad json code $($rBad.error.code)" }
 

@@ -1,0 +1,46 @@
+// B2: a child's error output is apart from its output (run_args), and B94: a program that cannot be started is a failure that says why.
+// Run by run.sh and run.ps1, as its own child: `child_streams <its own path>`.
+rule _tell(run proc.Runner, exe Text, args [Text]) Text
+    when run.run_args(exe, args, 20000)
+        Pass(x) =>
+            err = x.stderr.trim.lines.join(" + ")
+            f"code {x.code}, stdout [{x.stdout.trim}], stderr [{err}], bytes {x.stdout_bytes.len}"
+        Fail(e) => f"Fail: {e}"
+    end
+end
+
+rule _much(run proc.Runner, me Text) Text
+    when run.run_args(me, [me, "much"], 20000)
+        Pass(x) => f"much: {x.stdout.lines.len} lines out, {x.stderr.lines.len} lines err, mixed {x.stdout.contains("e") or x.stderr.contains("o")}"
+        Fail(e) => f"much: Fail: {e}"
+    end
+end
+
+rule main(sys) fails Text
+    if sys.args.len > 1
+        what = sys.args[1]
+        if what == "binary"
+            sys.warn("frame 1")
+            sys.out.write_bytes(Bytes([0, 255, 10, 1]).or(Bytes("")))
+            sys.warn("frame 2")
+        else if what == "much"
+            // more than a pipe holds on both: a reader that empties one and then the other would wait for ever
+            each _ from 0..3000
+                sys.warn("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")
+                sys.print("oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo")
+            end
+        else
+            sys.warn("no such codec")
+            sys.exit(3)
+        end
+        return Pass(Nothing)
+    end
+    me = sys.args[0]
+    run = sys.proc
+    sys.print("binary: " + _tell(run, me, [me, "binary"]))
+    sys.print("fail: " + _tell(run, me, [me, "fail"]))
+    sys.print(_much(run, me))
+    sys.print("missing: " + _tell(run, "no-such-program-here", []))
+    sys.print("fake: " + _tell(proc.fake({"x": "hi"}), "x", []))
+    Pass(Nothing)
+end

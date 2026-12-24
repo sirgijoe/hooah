@@ -1312,6 +1312,10 @@ rule _parse_fstr(p Parser, raw Text, ln Int) ExprParse
                 p = _err(p, ln, f"invalid f-string interpolation: {err0}")
                 return ExprParse(p, -1, false)
             end
+            if _slashes_in(expr_txt)
+                p = _err(p, ln, f"`//` starts a comment, so the rest of `{expr_txt}` in this f-string is dropped; for integer division write `div`")
+                return ExprParse(p, -1, false)
+            end
             // the interpolation was lexed on its own, so its tokens say line 1; give them the string's real line
             sub_toks = [lexer.Token]()
             each stk from lr.tokens
@@ -1332,6 +1336,26 @@ rule _parse_fstr(p Parser, raw Text, ln Int) ExprParse
     end
     lits.add(buf)
     _add_expr(p, ast.EFStr(lits, parts), ln)
+end
+
+// Is there a `//` in this code outside a quoted text? (B100: inside `{..}` of an f-string it is never a comment)
+>> _slashes_in("n // k")
+>> not _slashes_in("f(\"http://a\") / 2")
+rule _slashes_in(code Text) Bool
+    cs = code.chars
+    i = 0
+    in_q = false
+    while i < cs.len
+        if in_q and cs[i] == "\\"
+            i += 1
+        else if cs[i] == "\""
+            in_q = not in_q
+        else if not in_q and cs[i] == "/" and i + 1 < cs.len and cs[i + 1] == "/"
+            return true
+        end
+        i += 1
+    end
+    false
 end
 
 data PatParse

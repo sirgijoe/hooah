@@ -1,0 +1,17 @@
+// B114: `settle` reads its change back and returns nothing, and it has no capability to show it with: the call does nothing.
+rule settle(xs [Int])
+    xs.add(1)
+    if xs.len > 3
+        xs.pop()
+    end
+    if xs.len == 0
+        return Nothing
+    end
+end
+
+>> after() == 0
+rule after() Int
+    xs = [Int]()
+    settle(xs)
+    xs.len
+end

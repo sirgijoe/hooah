@@ -1,0 +1,6 @@
+// B100: a call after `//`, whose names are all in the file.
+>> share(10, [1, 2]) == 10
+rule share(n Int, xs [Int]) Int
+    k = n // xs.len.max(1)
+    k
+end
