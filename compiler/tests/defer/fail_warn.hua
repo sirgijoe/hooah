@@ -1,0 +1,85 @@
+// A deferred call that can fail drops its failure: one warning for each kind of call. run.ps1 and run.sh compare the list with fail_warn.golden.
+use fail_lib
+
+data Hook
+    done rule(Int) fails Text
+    calm rule(Int)
+end
+
+rule boom(n Int) fails Text
+    if n > 0
+        return Fail("boom")
+    end
+end
+
+rule maybe(n Int) Int?
+    Hold(n)
+end
+
+rule own_rule()
+    defer boom(1)
+    _ = 0
+end
+
+rule in_module()
+    defer fail_lib.risky(1)
+    _ = 0
+end
+
+rule capability(files fs.Files)
+    defer files.remove("a")
+    _ = 0
+end
+
+rule main(sys)
+    defer sys.files.write("a", "b")
+    sys.print("x")
+end
+
+rule model(m ai.Model)
+    defer m.ask("hi")
+    _ = 0
+end
+
+rule rule_value(f rule(Int) Int fails Text)
+    defer f(1)
+    _ = 0
+end
+
+rule in_field(h Hook)
+    defer h.done(1)
+    _ = 0
+end
+
+rule in_list(fs1 [rule(Int) fails Text])
+    defer fs1[0](1)
+    _ = 0
+end
+
+rule nested(files fs.Files, n Int)
+    each i from 0..n
+        if i > 1
+            defer files.remove(f"{i}")
+            _ = i
+        end
+    end
+    when n
+        1 =>
+            defer files.remove("one")
+            _ = n
+        _ => _ = 0
+    end
+end
+
+// none of these can fail, or the failure is ignored on purpose
+rule quiet(files fs.Files, h Hook)
+    defer files.close(1)
+    defer maybe(1)
+    defer fail_lib.sure(1)
+    defer h.calm(1)
+    defer _ = files.remove("a")
+    defer _ = boom(1)
+    defer _ = fail_lib.risky(1)
+    defer _ = h.done(1)
+    _ = 0
+end

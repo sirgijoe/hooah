@@ -1903,6 +1903,18 @@ pass	compiler/tests/defer/warn_last.hua	is still open when the rule ends on line
 probe	compiler/tests/defer/warn.hua	is still open when `?` on line 10 leaves; add `defer files.close(id)` after line 9
 probe	compiler/tests/defer/quiet.hua	checked cleanly
 probe	compiler/tests/defer/w_lib.hua	checked cleanly
+probe	compiler/tests/defer/fail_lib.hua	checked cleanly
+probe	compiler/tests/defer/fail_warn.hua	this deferred call can fail with Text, but the failure is dropped
+pass	compiler/tests/defer/fail_ok.hua	7 examples: 7 passed, 0 failed
+reject	compiler/tests/defer/bad_ignore_sure.hua	`defer _ = ..` ignores a failure on purpose, but this call cannot fail; write `defer shut(..)`
+reject	compiler/tests/defer/bad_ignore_value.hua	`defer _ = ..` ignores a failure on purpose, but this call cannot fail; write `defer val(..)`
+reject	compiler/tests/defer/bad_ignore_try.hua	`defer` takes a call without `?`
+reject	compiler/tests/defer/bad_ignore_pure.hua	`.trim` only gives a value, which would be dropped
+reject	compiler/tests/defer/bad_ignore_copy.hua	`defer` works on copies taken on this line
+reject	compiler/tests/defer/bad_ignore_plus.hua	`defer` takes one call, not an assignment
+reject	compiler/tests/defer/bad_ignore_word.hua	(`defer files.close(id)`), not `return`
+reject	compiler/tests/defer/bad_ignore_none.hua	needs a call that does something
+reject	compiler/tests/defer/bad_ignore_last.hua	because it is the last line in it
 reject	compiler/tests/defer/bad_assign.hua	line 6: `defer` takes one call, not an assignment
 reject	compiler/tests/defer/bad_word.hua	(`defer files.close(id)`), not `return`
 reject	compiler/tests/defer/bad_try.hua	`defer` takes a call without `?`

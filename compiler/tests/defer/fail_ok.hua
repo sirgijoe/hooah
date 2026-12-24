@@ -1,0 +1,78 @@
+// `defer _ = f(x)` ignores a failure on purpose: no warning, and it runs exactly as `defer f(x)` does.
+use fail_lib
+
+rule say(files fs.Files, word Text)
+    _ = files.append("log", word + " ")
+end
+
+rule trace(files fs.Files) Text
+    files.read("log").or("").trim
+end
+
+rule risky(files fs.Files, word Text) Int fails Text
+    say(files, word)
+    Fail("no")
+end
+
+// last `defer` first; the failures reach nobody; the arguments are copies made on the `defer` line
+rule order(files fs.Files) Text
+    word = "one"
+    if true
+        defer _ = risky(files, word)
+        word = "two"
+        defer _ = risky(files, word)
+        word = "three"
+        defer say(files, word)
+        say(files, "work")
+    end
+    trace(files)
+end
+
+rule leaves(files fs.Files, n Int) Int fails Text
+    defer _ = risky(files, "bye")
+    v = fail_lib.risky(n)?
+    Pass(v * 2)
+end
+
+rule both(files fs.Files, n Int) Text
+    r = leaves(files, n)
+    f"{r} {trace(files)}"
+end
+
+rule arm(files fs.Files, n Int) Text
+    when n
+        1 =>
+            defer _ = files.remove("a")
+            say(files, "arm")
+        _ => say(files, "none")
+    end
+    left = files.exists("a")
+    f"{left} {trace(files)}"
+end
+
+rule value(files fs.Files, f rule(fs.Files, Text) Int fails Text) Text
+    if true
+        defer _ = f(files, "value")
+        say(files, "in")
+    end
+    trace(files)
+end
+
+rule closed(files fs.Files) Text fails fs.Error
+    id = files.open("a")?
+    defer files.close(id)
+    defer _ = files.remove("a")
+    line = files.read_line(id)?
+    Pass(line.or(""))
+end
+
+>> order(fs.fake({})) == "work three two one"
+>> both(fs.fake({}), 4) == "Pass(8) bye"
+>> both(fs.fake({}), -1) == "Fail(\"negative\") bye"
+>> arm(fs.fake({"a": "x"}), 1) == "false arm"
+>> arm(fs.fake({"a": "x"}), 2) == "true none"
+>> value(fs.fake({}), risky) == "in value"
+>> closed(fs.fake({"a": "x\ny"})) == Pass("x")
+rule done() Bool
+    true
+end

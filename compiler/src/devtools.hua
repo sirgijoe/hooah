@@ -466,7 +466,7 @@ rule _collect_idents(prog ast.ProgramAst, stmts [Int], out [Text]) [Text]
                 out = _collect_expr_idents(prog, val, out)
             ast.SExpr(ex) =>
                 out = _collect_expr_idents(prog, ex, out)
-            ast.SDefer(ex) =>
+            ast.SDefer(ex, _) =>
                 out = _collect_expr_idents(prog, ex, out)
             ast.SReturn(ex) =>
                 out = _collect_expr_idents(prog, ex, out)
@@ -2399,7 +2399,7 @@ rule unused_locals(prog ast.ProgramAst) [Text]
                     reads = _reads(prog, val, reads)
                 ast.SExpr(e) => reads = _reads(prog, e, reads)
                 ast.SReturn(re) => reads = _reads(prog, re, reads)
-                ast.SDefer(de) => reads = _reads(prog, de, reads)
+                ast.SDefer(de, _) => reads = _reads(prog, de, reads)
                 ast.SIf(conds, branches, else_body) =>
                     each c from conds
                         reads = _reads(prog, c, reads)
@@ -3848,7 +3848,7 @@ rule _skips_block(p ast.ProgramAst, c SkipCtx, body [Int], tail Bool, acc [Text]
                     out.add(_skip_line(c, "return-value", ln, c.ret))
                 end
                 out = _skips_expr(p, c, e, out)
-            ast.SDefer(e) => out = _skips_expr(p, c, e, out)
+            ast.SDefer(e, _) => out = _skips_expr(p, c, e, out)
             ast.SReturn(e) =>
                 if wants and _ty_unknown(p, e)
                     out.add(_skip_line(c, "return-value", ln, c.ret))

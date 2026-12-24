@@ -2023,7 +2023,7 @@ rule _rs_block(prog ast.ProgramAst, body [Int], sc RawScan) RawScan
                 end
             ast.SExpr(ex) => sc = _rs_expr(prog, ex, sc)
             ast.SReturn(ex) => sc = _rs_expr(prog, ex, sc)
-            ast.SDefer(ex) => sc = _rs_expr(prog, ex, sc)
+            ast.SDefer(ex, _) => sc = _rs_expr(prog, ex, sc)
             ast.SBreak => _ = 0
             ast.SContinue => _ = 0
             ast.SIf(conds, branches, else_body) =>
@@ -4339,7 +4339,7 @@ rule _live_stmt(ctx EmitCtx, sid Int, out {Text}) {Text}
                 _ => return out.union(vu).union(_place_uses(ctx, target).to_set)
             end
         ast.SExpr(e) => return out.union(_uses_of(ctx, e).to_set)
-        ast.SDefer(e) => return out.union(_uses_of(ctx, e).to_set)
+        ast.SDefer(e, _) => return out.union(_uses_of(ctx, e).to_set)
         ast.SReturn(e) => return _uses_of(ctx, e).to_set
         ast.SBreak => return ctx.brk
         ast.SContinue => return ctx.cont
@@ -4917,7 +4917,7 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                     out += f"{indent}(void)({ee});\n"
                     out += f"{indent}hua_temp_sweep(_tm_s_{sid});\n"
                 end
-            ast.SDefer(ex) =>
+            ast.SDefer(ex, _) =>
                 df = _emit_defer(ctx, sid, ex, indent)
                 ctx = df.ctx
                 out += df.code

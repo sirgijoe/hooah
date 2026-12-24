@@ -1,0 +1,16 @@
+rule shut(n Int)
+    _ = n
+end
+
+rule val(n Int) Int
+    n
+end
+
+rule bad(n Int) Int fails Text
+    Pass(n)
+end
+
+rule f(s Text, xs [Int])
+    _ = s.len + xs.len
+    defer _ = bad(1)
+end

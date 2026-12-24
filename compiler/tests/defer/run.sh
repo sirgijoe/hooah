@@ -15,7 +15,10 @@ n=$((n+1)); [ $rc -eq 1 ] || bad "warn.hua --strict: exit $rc, want 1"
 grep ': warning: ' "$T/o" >"$T/w"; n=$((n+1)); cmp -s "$T/w" $D/warn.golden || bad "warn.hua differs from warn.golden: $(diff "$T/w" $D/warn.golden | head -4 | tr '\n' '|')"
 sh "$HS" check --strict $D/kinds_leak.hua >"$T/o" 2>&1
 n=$((n+1)); [ "$(grep -c 'is still open when' "$T/o")" = 8 ] || bad "kinds_leak.hua: want 8 leak warnings, got $(grep -c 'is still open when' "$T/o")"
-for f in quiet kinds edges; do
+sh "$HS" check --strict $D/fail_warn.hua >"$T/o" 2>&1; rc=$?
+n=$((n+1)); [ $rc -eq 1 ] || bad "fail_warn.hua --strict: exit $rc, want 1"
+grep ': warning: ' "$T/o" >"$T/w"; n=$((n+1)); cmp -s "$T/w" $D/fail_warn.golden || bad "fail_warn.hua differs from fail_warn.golden: $(diff "$T/w" $D/fail_warn.golden | head -4 | tr '\n' '|')"
+for f in quiet kinds edges fail_ok; do
   sh "$HS" check --strict $D/$f.hua >"$T/o" 2>&1; rc=$?
   n=$((n+1)); [ $rc -eq 0 ] && ! grep -q warning "$T/o" || bad "$f.hua --strict (exit $rc): $(tr '\n' '|' <"$T/o" | head -c 400)"
 done
@@ -61,21 +64,31 @@ sh "$HS" run "$T/stop.hua" x >"$T/o" 2>&1; rc=$?
 has "$T/o" "start" "sys.exit"; hasnt "$T/o" "deferred" "sys.exit"; n=$((n+1)); [ $rc -eq 3 ] || bad "sys.exit(3): exit $rc"
 
 # the tools
-mkdir "$T/p"; cp $D/names.hua $D/exits.hua "$T/p/"; : >"$T/p/hua.toml"
+mkdir "$T/p"; cp $D/names.hua $D/exits.hua $D/fail_ok.hua $D/fail_lib.hua "$T/p/"; : >"$T/p/hua.toml"
 sh "$HS" impact "$T/p/names.hua" defer >"$T/o" 2>&1; has "$T/o" "IMPACT defer: 4 sites" "impact"; hasnt "$T/o" "names.hua:29" "impact counts the word defer"
 sh "$HS" impact "$T/p/exits.hua" boom >"$T/o" 2>&1; has "$T/o" "call in rule failing" "impact in a deferred call"
 sh "$HS" slice "$T/p/exits.hua" last_first >"$T/o" 2>&1; has "$T/o" 'defer say(files, "c")' "slice"; has "$T/o" "rule say(files fs.Files, word Text)" "slice lists the deferred callee"
 sh "$HS" outline "$T/p/exits.hua" >"$T/o" 2>&1; has "$T/o" "rule last_first(files fs.Files)" "outline"
 sh "$HS" rename "$T/p/names.hua" defer later >"$T/o" 2>&1; rc=$?
 n=$((n+1)); [ $rc -eq 0 ] || bad "rename defer: $(tr '\n' '|' <"$T/o" | head -c 300)"
-has "$T/p/names.hua" '    defer files.remove("a")' "rename keeps the word"; has "$T/p/names.hua" "    later(6)" "rename changes the rule"
+has "$T/p/names.hua" '    defer _ = files.remove("a")' "rename keeps the word"; has "$T/p/names.hua" "    later(6)" "rename changes the rule"
 sh "$HS" rename "$T/p/exits.hua" say tell >"$T/o" 2>&1; has "$T/p/exits.hua" '    defer tell(files, "c")' "rename inside a deferred call"
+sh "$HS" impact "$T/p/fail_ok.hua" risky >"$T/o" 2>&1; has "$T/o" "call in rule order" "impact in defer _ ="
+sh "$HS" slice "$T/p/fail_ok.hua" leaves >"$T/o" 2>&1; has "$T/o" 'defer _ = risky(files, "bye")' "slice of defer _ ="; has "$T/o" "rule risky(files fs.Files, word Text) Int fails Text" "slice lists the callee of defer _ ="
+sh "$HS" outline "$T/p/fail_ok.hua" >"$T/o" 2>&1; has "$T/o" "rule leaves(files fs.Files, n Int) Int fails Text" "outline with defer _ ="
+sh "$HS" rename "$T/p/fail_ok.hua" risky shaky >"$T/o" 2>&1; has "$T/p/fail_ok.hua" '    defer _ = shaky(files, "bye")' "rename inside defer _ ="; has "$T/p/fail_ok.hua" 'v = fail_lib.risky(n)?' "rename leaves the other module's rule"
+sh "$HS" test "$T/p/fail_ok.hua" >"$T/o" 2>&1; has "$T/o" "7 examples: 7 passed" "fail_ok.hua after rename"
+printf 'rule leaves(files fs.Files, n Int) Int fails Text\n    defer _ = shaky(files, "bye")\n    v = fail_lib.risky(n)?\n    Pass(v + v)\nend\n' >"$T/new2.txt"
+sh "$HS" patch "$T/p/fail_ok.hua" leaves --body-file "$T/new2.txt" --no-fuzz >"$T/o" 2>&1; rc=$?
+n=$((n+1)); [ $rc -eq 0 ] && grep -Fq 'Pass(v + v)' "$T/p/fail_ok.hua" || bad "patch a rule with defer _ =: $(tr '\n' '|' <"$T/o" | head -c 400)"
 sh "$HS" test "$T/p/exits.hua" >"$T/o" 2>&1; has "$T/o" "14 examples: 14 passed" "exits.hua after rename"
 printf 'rule last_first(files fs.Files)\n    defer tell(files, "a")\n    defer tell(files, "b")\n    defer tell(files, "c")\n    tell(files, "end")\nend\n' >"$T/new.txt"
 sh "$HS" patch "$T/p/exits.hua" last_first --body-file "$T/new.txt" --no-fuzz >"$T/o" 2>&1; rc=$?
 n=$((n+1)); [ $rc -eq 0 ] || bad "patch a rule with defer: $(tr '\n' '|' <"$T/o" | head -c 400)"
 printf 'rule  f(files fs.Files)\n  if true\n      defer files.close(1)\n  end\nend\n' >"$T/p/f.hua"
 sh "$HS" fmt "$T/p/f.hua" >"$T/o" 2>&1; has "$T/p/f.hua" "        defer files.close(1)" "fmt"
+printf 'rule  g(files fs.Files)\n  if true\n      defer _ = files.remove("a")\n      files.close(1)\n  end\nend\n' >"$T/p/g.hua"
+sh "$HS" fmt "$T/p/g.hua" >"$T/o" 2>&1; has "$T/p/g.hua" '        defer _ = files.remove("a")' "fmt of defer _ ="
 sh "$HS" fm --topic defer >"$T/o" 2>&1; has "$T/o" "last-first" "fm --topic defer"
 
 [ $fail -eq 0 ] && echo "PASS defer ($n checks)"

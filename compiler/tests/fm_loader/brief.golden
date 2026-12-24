@@ -188,7 +188,7 @@
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Errors & Options
-- `defer files.close(id)` right after the open: the call runs when its block ends (last value, `return`, `?`, `break`, `continue`, end of a loop turn), last `defer` first; receiver and arguments are copied at the `defer` line; one call, no `?`, never the last line of its block, a failure is ignored; not run on a fault or `sys.exit`. `check` warns when an id from `files.open`, `runner.start`/`start_rw`, `n.connect`/`listen`/`accept`/`udp_bind`, `client.stream`, `jobs.copy` or `u.win_open` can leave its block open.
+- `defer files.close(id)` right after the open: the call runs when its block ends (last value, `return`, `?`, `break`, `continue`, end of a loop turn), last `defer` first; receiver and arguments are copied at the `defer` line; one call, no `?`, never the last line of its block; `check` warns when the call can fail, `defer _ = f(x)` ignores the failure on purpose; not run on a fault or `sys.exit`. `check` warns when an id from `files.open`, `runner.start`/`start_rw`, `n.connect`/`listen`/`accept`/`udp_bind`, `client.stream`, `jobs.copy` or `u.win_open` can leave its block open.
 #### topic lists
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
