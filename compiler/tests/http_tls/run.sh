@@ -154,7 +154,8 @@ printf 'use http\nrule main(sys) fails http.Error\n    r = sys.http.get("https:/
 for n in plain lit lits; do sh hua.sh build "$T/$n.hua" -o "$T/$n" >/dev/null 2>&1 || bad "$n does not build"; done
 sp=$(wc -c < "$T/plain" | tr -d ' '); sl=$(wc -c < "$T/lit" | tr -d ' '); ss=$(wc -c < "$T/lits" | tr -d ' ')
 echo "note http_tls: sizes: no http $sp bytes, only http:// literals $sl bytes, an https:// literal $ss bytes"
-[ "$sl" -le $((sp + 8192)) ] && ok "a program with only http:// literals is at most 8 KB above one with no http" || bad "http:// only program is $((sl - sp)) bytes larger than a plain one"
+# the zig compiler also drops the unused http client from the plain program (about 56 KB on macOS); TLS itself adds over 500 KB
+[ "$sl" -le $((sp + 200000)) ] && ok "a program with only http:// literals links no TLS engine (at most 200 KB above one with no http)" || bad "http:// only program is $((sl - sp)) bytes larger than a plain one"
 [ "$ss" -gt $((sp + 500000)) ] && ok "a program with an https:// url links the TLS engine" || bad "the https program is too small ($ss): TLS was not linked"
 case "$("$T/lit" 2>&1)" in "") ;; *) ;; esac
 o=$("$T/lits" 2>&1); case "$o" in "error: "*|*"Failed"*|*"Unreachable"*) ok "the https program runs (and fails on the closed port as it should)";; *) bad "https literal program output: $o";; esac
