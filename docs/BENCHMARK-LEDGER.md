@@ -876,3 +876,8 @@ Test: `compiler/tests/limits21/run.sh` (`D3`: incomplete project whose target ex
 - **After (seed 095d1fad):** build 3,852 -> 3,965 ms (+2.9%), `check` 2,721 -> 2,777 ms (+2.1%) against L3, 7 runs.
 - **Still to win back:** that 2 to 3%. `_plain_braces` (the `{name}` warning) costs about 80 ms of a `check`. Program size +2.5%. Code written by Haiku +7% lexical tokens (entry above, not explained).
 - **Bar:** Windows manifest 2252/0, suites 44/44, strict, lang policy and the file check OK; WSL gate PASS, 5 plugin suites, san_compiler 0 reports, fuzz_typed 2000, typed_run_diff 688/688 (2 skipped by list), nine_build 20 (zig builds skipped); macOS 40/40 steps.
+
+## Local token A/B against Python, rerun (2026-12-25; compiler at `f06f852`, before the drawing calls; seed now `fbc90a67fb1b0c0e`)
+- **Method:** `tools/bench_tokens/bench_ab.py --no-think`, three jobs, three runs per side, Ollama. Python reads the whole file; no part-reading tool. Tokens are input plus output; "per round" is the sum of the three jobs, averaged over the runs.
+- **`qwen4:35b-a3b-q4_K_M` on both sides (no Hooah training):** Python 9/9 passed, 12 tries, 12,461 tokens per round; Hooah 9/9, 10 tries, 4,962 (60% fewer). Nearly all the saving is the large-file job (11,193 against about 1,421). Hooah used more on the small edit (about 1,200 against 625) and on the two-file job (1,605 to 3,702 against about 643).
+- **`qwen3.5:9b` Python against `hooah-qwen3.5:9b-2` Hooah:** Python 6/9, 18 tries, 50,418; Hooah 4/9, 19 tries, 10,608. **Not a fair test of today's Hooah:** that model was trained on a Hooah over 300 commits old. Hooah failed the two-file job 3 of 3 and passed the large one 1 of 3; Python failed the large one 3 of 3. Why the two-file job fails has not been looked into.
