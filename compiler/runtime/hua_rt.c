@@ -17516,6 +17516,8 @@ static bool rx_valid(const char* pat, const char** why, char* what) {
                 p += 2;   /* (?: is a plain group: no captures exist */
             }
             depth++; p++; atom = false;
+            /* the matcher gives up, without a word, far below this: refuse the pattern instead */
+            if (depth > 200) { *why = "groups nested more than 200 deep"; return false; }
         } else if (c == ')') {
             if (depth == 0) { *why = "unmatched parenthesis"; return false; }
             depth--; p++; atom = true;

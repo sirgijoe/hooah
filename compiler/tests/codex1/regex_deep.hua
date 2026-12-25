@@ -1,0 +1,27 @@
+use regex
+
+rule nest(n Int) Text
+    p = "a"
+    each i from 0..n
+        p = "(" + p + ")"
+    end
+    p
+end
+
+>> answer(200) == "match"
+>> answer(201) == "bad pattern"
+>> answer(50000) == "bad pattern"
+rule answer(n Int) Text
+    when regex.matches(nest(n), "a")
+        Pass(ok) =>
+            if ok
+                return "match"
+            end
+            return "no match"
+        Fail(_) => return "bad pattern"
+    end
+end
+
+rule main(sys)
+    sys.print(answer(2))
+end
