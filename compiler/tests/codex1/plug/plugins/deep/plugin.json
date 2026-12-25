@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "deep",
+  "version": "1.0.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "deep"
+  ],
+  "fm": "FM-deep.md",
+  "fake": "",
+  "files": {
+    "deep.hua": "sha256:e8197e2f35fd4b608790fc5b71472809fde4a7d1fb8ab04b9300e9f8f03ba7c1",
+    "FM-deep.md": "sha256:0645a9f334e97377004d815f3cea630a770f1fd2ad947e92e95d3b940c7b52fc"
+  }
+}

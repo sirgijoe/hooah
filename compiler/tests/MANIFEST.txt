@@ -2344,3 +2344,4 @@ support	compiler/tests/big_tests/few.hua
 reject compiler/tests/codex1/bad_local_absent.hua
 reject compiler/tests/codex1/bad_param_variant.hua
 pass compiler/tests/codex1/regex_split_empty.hua
+reject	compiler/tests/codex1/plug/entry.hua	an `action` may hold any capability

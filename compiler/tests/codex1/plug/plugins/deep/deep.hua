@@ -1,0 +1,17 @@
+data Box
+    files fs.Files?
+    run [proc.Runner]
+    cb action() Text
+end
+
+rule peek(b Box) Int
+    b.run.len
+end
+
+rule pick(d [dialogs.Picker]) Int
+    d.len
+end
+
+rule call(cb action() Text) Text
+    cb()
+end

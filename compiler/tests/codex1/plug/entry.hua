@@ -1,0 +1,5 @@
+use deep
+
+rule main(sys)
+    sys.print("hi")
+end

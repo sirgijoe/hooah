@@ -1058,6 +1058,49 @@ rule plugin_root(env_root Text?, app_dir Text) Text
 end
 
 // The capability a parameter type stands for, in the words of plugin.json `needs` ("" if it is not one).
+// The type names inside a type text, with the fields of every record and choice among them, each name once.
+rule _type_words(mods [ast.LoadedModule], ty Text) [Text]
+    seen = [Text]()
+    queue = [ty]
+    while queue.len > 0
+        t = queue[queue.len - 1]
+        queue.remove_at(queue.len - 1)
+        // an `action` type is written `rule(=*..` inside
+        if t.contains("rule(=*") and not ("action" in seen)
+            seen.add("action")
+        end
+        each punct from ["[", "]", "{", "}", "(", ")", "?", ",", ":"]
+            t = t.replace(punct, " ")
+        end
+        each w from t.split(" ")
+            if w != "" and not (w in seen)
+                seen.add(w)
+                parts = w.split(".")
+                short = parts[parts.len - 1]
+                each lm from mods
+                    each d from lm.prog.datas
+                        if d.name == short
+                            each f from d.fields
+                                queue.add(f.ty)
+                            end
+                        end
+                    end
+                    each c from lm.prog.choices
+                        if c.name == short
+                            each v from c.variants
+                                each f2 from v.fields
+                                    queue.add(f2.ty)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    seen
+end
+
 rule _cap_word(ty Text) Text
     when ty
         "fs.Files" => return "fs"
@@ -1107,18 +1150,24 @@ rule _plugin_errors(mods [ast.LoadedModule], ms [Manifest]) [Text]
                     bad.add(f"plugin `{m.name}`: module `{lm.name}` has a rule named `main`; only a program has `main`")
                 end
                 each pa from r.params
-                    if pa.ty == "System" or pa.ty == "io.Out"
-                        bad.add(f"plugin `{m.name}`: rule `{r.name}` takes `{pa.ty}`; a plugin gets authority only through the capabilities in `needs`")
-                    end
-                    if pa.ty == "dialogs.Picker"
-                        bad.add(f"plugin `{m.name}`: rule `{r.name}` takes `{pa.ty}`; a plugin cannot open dialogs")
-                    end
-                    cw = _cap_word(pa.ty)
-                    if cw != ""
-                        if not (cw in m.needs)
-                            bad.add(f"plugin `{m.name}` takes `{pa.ty}` in rule `{r.name}` but plugin.json needs only {m.needs}; add \"{cw}\" to needs or remove the parameter")
+                    // every type inside the parameter's type counts: `fs.Files?`, `[proc.Runner]`, a record that holds one
+                    each tw from _type_words(mods, pa.ty)
+                        if tw == "System" or tw == "io.Out"
+                            bad.add(f"plugin `{m.name}`: rule `{r.name}` takes `{pa.ty}`; a plugin gets authority only through the capabilities in `needs`")
                         end
-                        used.add(cw)
+                        if tw == "dialogs.Picker"
+                            bad.add(f"plugin `{m.name}`: rule `{r.name}` takes `{pa.ty}`; a plugin cannot open dialogs")
+                        end
+                        if tw == "action"
+                            bad.add(f"plugin `{m.name}`: rule `{r.name}` takes `{ast.show_types(pa.ty)}`; an `action` may hold any capability, so a plugin takes a `rule` value instead")
+                        end
+                        cw = _cap_word(tw)
+                        if cw != ""
+                            if not (cw in m.needs)
+                                bad.add(f"plugin `{m.name}` takes `{pa.ty}` in rule `{r.name}` but plugin.json needs only {m.needs}; add \"{cw}\" to needs or remove the parameter")
+                            end
+                            used.add(cw)
+                        end
                     end
                 end
             end
