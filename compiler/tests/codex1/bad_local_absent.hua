@@ -1,0 +1,4 @@
+rule main(sys)
+    Absent = "not_absent"
+    sys.print(Absent)
+end

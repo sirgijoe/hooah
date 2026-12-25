@@ -1,0 +1,12 @@
+choice Color
+    Red
+    Blue
+end
+
+rule echo_param(Red Text) Text
+    Red
+end
+
+rule main(sys)
+    sys.print(echo_param("actual"))
+end

@@ -2341,3 +2341,6 @@ pass	compiler/tests/slash_slash/unknown_name_warn.hua	warning: `//` starts a com
 pass	compiler/tests/slash_slash/ok.hua	4 examples: 4 passed
 # Many examples in one file (Dec 2026): two of its six examples fail on purpose; run by big_tests/run.sh and run.ps1
 support	compiler/tests/big_tests/few.hua
+reject compiler/tests/codex1/bad_local_absent.hua
+reject compiler/tests/codex1/bad_param_variant.hua
+pass compiler/tests/codex1/regex_split_empty.hua

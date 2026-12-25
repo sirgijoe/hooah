@@ -1187,6 +1187,56 @@ rule _cmp_clash(a Text, b Text) Bool
     _types_clash(a, b) and _types_clash(_cmp_ty(a), _cmp_ty(b))
 end
 
+rule _is_value_name(prog ast.ProgramAst, nm Text) Bool
+    if nm == "Absent"
+        return true
+    end
+    each c from prog.choices
+        if c.variants.any(v => v.name == nm)
+            return true
+        end
+    end
+    false
+end
+
+rule _value_name_msg(line Int, nm Text) Text
+    f"line {line}: `{nm}` is a value (a choice variant, or `Absent`), so it cannot name a variable or parameter; use another name"
+end
+
+// A parameter or variable named like a variant or `Absent` would be read as that value, not as what was stored in it.
+rule _value_names(prog ast.ProgramAst, r ast.RuleDecl) [Text]
+    res = [Text]()
+    each p from r.params
+        if _is_value_name(prog, p.name)
+            res.add(_value_name_msg(r.line, p.name))
+        end
+    end
+    each sid from _rule_stmts(prog, r.body)
+        names = [Text]()
+        when prog.stmts[sid].kind
+            ast.SAssign(target, op, _) =>
+                when prog.exprs[target].kind
+                    ast.EIdent(nm) => names.add(nm)
+                    _ => _ = 0
+                end
+            ast.SEach(vn, _, _) => names.add(vn)
+            ast.SWhen(_, arms) =>
+                each a from arms
+                    each pb from a.pat_binds
+                        names.add(pb)
+                    end
+                end
+            _ => _ = 0
+        end
+        each nm2 from names
+            if _is_value_name(prog, nm2)
+                res.add(_value_name_msg(prog.stmts[sid].line, nm2))
+            end
+        end
+    end
+    res
+end
+
 rule _root_ident(prog ast.ProgramAst, id Int) Text
     if id < 0 or id >= prog.exprs.len
         return ""
@@ -9100,6 +9150,7 @@ rule _lost_changes(modn Text, prog ast.ProgramAst, mods {Text: ast.ProgramAst}, 
             res = res.concat(_lost_in_copies(modn, prog, mods, caps, r, sids, value_rule))
             res = res.concat(_dropped_change(modn, prog, mods, caps, r, sids))
         end
+        res = res.concat(_value_names(prog, r))
     end
     res
 end

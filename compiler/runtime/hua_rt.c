@@ -17680,20 +17680,23 @@ HuaVal hua_regex_split(HuaVal pat, HuaVal txt) {
     HuaVal bad;
     if (rx_bad(ps, &bad)) return bad;
     HuaVal out = hua_list_new();
-    const char* cur = ts;
+    const char* start = ts;   /* where the piece being built begins */
+    const char* cur = ts;     /* where the next search begins */
     for (;;) {
         const char* ms = NULL;
         const char* me = NULL;
         if (!rx_search(ps, ts, cur, &ms, &me)) break;
-        if (me == ms && ms == cur && *cur == '\0') break;
-        hua_list_add(&out, hua_text_n(cur, (size_t)(ms - cur)));
-        if (me > ms) cur = me;
-        else {
+        if (me == ms && (ms == start || *ms == '\0')) {
+            /* an empty match at the start of a piece, or at the end of the text, cuts nothing: look further on */
             if (*ms == '\0') break;
             cur = ms + rx_step(ms);
+            continue;
         }
+        hua_list_add(&out, hua_text_n(start, (size_t)(ms - start)));
+        start = me;
+        cur = me;
     }
-    hua_list_add(&out, hua_text(cur));
+    hua_list_add(&out, hua_text(start));
     return hua_pass(out);
 }
 

@@ -1,0 +1,17 @@
+use regex
+
+>> parts("x*", "hello") == ["h", "e", "l", "l", "o"]
+>> parts("", "abc") == ["a", "b", "c"]
+>> parts("a*", "bab") == ["b", "b"]
+>> parts(",", ",a,,b,") == ["", "a", "", "b", ""]
+>> parts("x", "") == [""]
+rule parts(p Text, s Text) [Text]
+    when regex.split(p, s)
+        Pass(xs) => return xs
+        Fail(_) => return ["bad pattern"]
+    end
+end
+
+rule main(sys)
+    sys.print(parts(",", "a,b").join("|"))
+end
