@@ -516,7 +516,8 @@ rule apply(target Text, patch Text) Text fails Error
         n_seen = 0
         last_kind = ""
         saw_no_nl = false
-        while i < plines.len and not plines[i].starts_with("@@ ") and not plines[i].starts_with("--- ")
+        // a deleted line that starts with "-- " reads like a file header, so one ends the hunk only when the hunk has all its lines
+        while i < plines.len and not plines[i].starts_with("@@ ") and not (plines[i].starts_with("--- ") and o_seen >= hr.old_count and n_seen >= hr.new_count)
             ln = plines[i]
             if ln == "\\ No newline at end of file"
                 if last_kind == "+" or last_kind == " "

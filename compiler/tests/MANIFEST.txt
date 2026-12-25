@@ -1384,7 +1384,7 @@ pass	plugins/ipnet/tests/all.hua	13 examples: 13 passed
 pass	plugins/ipnet/tests/fuzz.hua	5 examples: 5 passed
 pass	plugins/ipnet/tests/hostile.hua	18 examples: 18 passed
 pass	plugins/ipnet/tests/use_ipnet.hua	5 examples: 5 passed
-pass	plugins/textdiff/tests/all.hua	26 examples: 26 passed
+pass	plugins/textdiff/tests/all.hua	28 examples: 28 passed
 pass	plugins/textdiff/tests/fuzz.hua	5 examples: 5 passed
 pass	plugins/textdiff/tests/hostile.hua	12 examples: 12 passed
 pass	plugins/textdiff/tests/use_textdiff.hua	5 examples: 5 passed

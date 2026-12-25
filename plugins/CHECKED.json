@@ -99,7 +99,7 @@
     },
     "textdiff": {
       "version": "0.1.0",
-      "manifest": "sha256:478617d597236b8d3466645ce644e48fd825070a0f98af8d5d0ccd44164ab4bd"
+      "manifest": "sha256:5ba860ccf33bbfa0c7c3b31278fe4a90b7c49406e2d3fcd9959ed6945df62028"
     },
     "tls": {
       "version": "0.1.0",

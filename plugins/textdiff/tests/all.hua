@@ -9,6 +9,8 @@ rule roundtrip(a Text, b Text, ctx Int) Bool
 end
 
 // Identical, empty-to-nonempty, nonempty-to-empty, both empty
+>> roundtrip("a\n-- comment\nb\n", "a\nb\n", 3)
+>> roundtrip("-- one\n-- two\nx\ny\n", "x\n-- three\ny\n", 3)
 >> roundtrip("", "", 3)
 >> roundtrip("", "hello\n", 3)
 >> roundtrip("hello\n", "", 3)
