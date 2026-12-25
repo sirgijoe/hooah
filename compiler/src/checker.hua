@@ -2471,6 +2471,9 @@ rule _builtin_sig(kind Text, name Text) Text
         "ui.rect" => return "I,I,I,I,I"
         "ui.box" => return "I,I,I,I,I,I"
         "ui.glyph" => return "I,I,I,I,T"
+        "ui.line" => return "I,I,I,I,I,I"
+        "ui.clip" => return "I,I,I,I"
+        "ui.unclip" => return "-"
         "ui.resizable" => return "-"
         "ui.present" => return "-"
         "ui.clip_set" => return "T"
@@ -6312,7 +6315,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     else if bt == "StdMod:ui" and mname == "text"
                         prog.errors.add(f"line {ln}: `ui.text` was removed; use `u.draw_text(x, y, px, fg, bg, bold, txt)` on `sys.ui` or a `ui.Ui` parameter")
                         ty = "?"
-                    else if bt == "StdMod:ui" and mname in ["open", "clip_set", "place", "target", "clip_get", "fake_pixel", "mods", "win_open", "geometry", "screens", "fit", "step", "clear", "rect", "box", "glyph", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "draw_image", "win_close"]
+                    else if bt == "StdMod:ui" and mname in ["open", "clip_set", "place", "target", "clip_get", "fake_pixel", "mods", "win_open", "geometry", "screens", "fit", "step", "clear", "rect", "box", "glyph", "line", "clip", "unclip", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "draw_image", "win_close"]
                         prog.errors.add(f"line {ln}: `ui.{mname}` is not a module function; windows and drawing need the capability: call it on `sys.ui` in `main`, or on a `ui.Ui` parameter (`u.{mname}(...)`)")
                         ty = "?"
                     else if bt.starts_with("StdMod:") and _std_mod_fns(bt.after("StdMod:")).len > 0 and not (mname in _std_mod_fns(bt.after("StdMod:")))
@@ -6455,7 +6458,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Int"
                     else if bt == "ui.Ui" and mname in ["geometry", "screens", "fit", "font_metrics"]
                         ty = "[Int]"
-                    else if bt == "ui.Ui" and mname in ["clear", "rect", "box", "glyph", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "draw_image", "win_close"]
+                    else if bt == "ui.Ui" and mname in ["clear", "rect", "box", "glyph", "line", "clip", "unclip", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "draw_image", "win_close"]
                         ty = "Nothing"
                     else if _is_set(bt) and bt.ends_with("}") and _known_ty(bt)
                         prog = _check_set_method(prog, ln, bt, mname, args, base_id)
@@ -11399,6 +11402,9 @@ rule builtin_signatures() [Text]
         "`u.rect(x, y, w, h, color)` -> `Nothing`",
         "`u.box(x, y, w, h, radius, color)` -> `Nothing`",
         "`u.glyph(x, y, scale, color, rows)` -> `Nothing`",
+        "`u.line(x1, y1, x2, y2, thickness, color)` -> `Nothing`",
+        "`u.clip(x, y, w, h)` -> `Nothing`",
+        "`u.unclip()` -> `Nothing`",
         "`u.draw_text(x, y, px, fg, bg, bold, txt)` -> `Nothing`",
         "`u.draw_image(x, y, w, h, pixels)` -> `Nothing`",
         "`u.present()` -> `Nothing`",

@@ -7492,6 +7492,116 @@ HuaVal hua_ui_text_fit(HuaVal txt, int64_t px, bool bold, int64_t max_w) {
     return hua_int(fit);
 }
 
+/* ui.clip: a stack of rectangles, each already cut to the one under it; every paint call draws only inside the top one. */
+#define PX_CLIPS 32
+static int64_t g_clip[PX_CLIPS][4];
+static int g_clip_n = 0, g_clip_over = 0;
+
+static void px_clip_apply(void);
+static void px_clip_cut(int64_t* x0, int64_t* y0, int64_t* x1, int64_t* y1);
+static void px_clip_reset(void) { g_clip_n = 0; g_clip_over = 0; px_clip_apply(); }
+
+void hua_ui_clip(int64_t x, int64_t y, int64_t w, int64_t h) {
+    if (g_clip_n >= PX_CLIPS) { g_clip_over++; return; }
+    int64_t lim = 1000000;
+    if (x < -lim) x = -lim;
+    if (x > lim) x = lim;
+    if (y < -lim) y = -lim;
+    if (y > lim) y = lim;
+    if (w < 0) w = 0;
+    if (w > 2 * lim) w = 2 * lim;
+    if (h < 0) h = 0;
+    if (h > 2 * lim) h = 2 * lim;
+    int64_t x0 = x, y0 = y, x1 = x + w, y1 = y + h;
+    px_clip_cut(&x0, &y0, &x1, &y1);
+    if (x1 < x0) x1 = x0;
+    if (y1 < y0) y1 = y0;
+    int64_t* c = g_clip[g_clip_n++];
+    c[0] = x0; c[1] = y0; c[2] = x1; c[3] = y1;
+    px_clip_apply();
+}
+
+void hua_ui_unclip(void) {
+    if (g_clip_over) { g_clip_over--; return; }
+    if (g_clip_n) g_clip_n--;
+    px_clip_apply();
+}
+
+static void px_clip_cut(int64_t* x0, int64_t* y0, int64_t* x1, int64_t* y1) {
+    if (!g_clip_n) return;
+    const int64_t* c = g_clip[g_clip_n - 1];
+    if (*x0 < c[0]) *x0 = c[0];
+    if (*y0 < c[1]) *y0 = c[1];
+    if (*x1 > c[2]) *x1 = c[2];
+    if (*y1 > c[3]) *y1 = c[3];
+}
+
+static bool px_clipped(int64_t x, int64_t y) {
+    if (!g_clip_n) return false;
+    const int64_t* c = g_clip[g_clip_n - 1];
+    return x < c[0] || y < c[1] || x >= c[2] || y >= c[3];
+}
+
+/* A smooth shape: how much of the pixel (x, y) it covers, 0 to 1. kind 0 = the circle of a rounded corner, centre (a, b),
+   radius r; kind 1 = a line with round ends from the centre of pixel (a, b) to that of pixel (c, d), r = half its thickness. */
+typedef struct { int kind; double a, b, c, d, r; } PxShape;
+
+static double px_cover(const PxShape* s, int64_t x, int64_t y) {
+    double px = (double)x + 0.5, py = (double)y + 0.5, dx, dy;
+    if (s->kind == 0) {
+        dx = px - s->a; dy = py - s->b;
+    } else {
+        double ax = s->a + 0.5, ay = s->b + 0.5, vx = s->c - s->a, vy = s->d - s->b, len = vx * vx + vy * vy;
+        double t = len > 0 ? ((px - ax) * vx + (py - ay) * vy) / len : 0;
+        if (t < 0) t = 0;
+        if (t > 1) t = 1;
+        dx = px - (ax + t * vx); dy = py - (ay + t * vy);
+    }
+    double v = s->r + 0.5 - sqrt(dx * dx + dy * dy);
+    return v <= 0 ? 0 : (v >= 1 ? 1 : v);
+}
+
+static uint32_t px_mix_cover(uint32_t cur, uint32_t rgb, double v) {
+    int a = (int)(v * 255.0 + 0.5);
+    uint32_t out = 0;
+    for (int sh = 0; sh <= 16; sh += 8) {
+        int c = (int)((cur >> sh) & 255), f = (int)((rgb >> sh) & 255);
+        out |= (uint32_t)((f * a + c * (255 - a) + 127) / 255) << sh;
+    }
+    return out;
+}
+
+/* ui.box as three filled bands and four smooth corners, the same on every surface. r is the corner ellipse's width and
+   height (as Windows RoundRect takes it), so the radius is r / 2. */
+typedef void (*PxFillFn)(int64_t x0, int64_t y0, int64_t x1, int64_t y1, uint32_t rgb);
+typedef void (*PxShapeFn)(int64_t x0, int64_t y0, int64_t x1, int64_t y1, const PxShape* s, uint32_t rgb);
+
+static void px_box_parts(int64_t x, int64_t y, int64_t w, int64_t h, int64_t r, uint32_t rgb, PxFillFn fill, PxShapeFn shape) {
+    if (w <= 0 || h <= 0 || w > 100000 || h > 100000 || x < -100000 || y < -100000 || x > 100000 || y > 100000) return;
+    int64_t k = r / 2;
+    if (k > w / 2) k = w / 2;
+    if (k > h / 2) k = h / 2;
+    if (k > 4096) k = 4096;
+    if (k <= 0) { fill(x, y, x + w, y + h, rgb); return; }
+    fill(x + k, y, x + w - k, y + k, rgb);
+    fill(x, y + k, x + w, y + h - k, rgb);
+    fill(x + k, y + h - k, x + w - k, y + h, rgb);
+    for (int i = 0; i < 4; i++) {
+        int64_t x0 = (i & 1) ? x + w - k : x, y0 = (i & 2) ? y + h - k : y;
+        PxShape s = { 0, (double)((i & 1) ? x + w - k : x + k), (double)((i & 2) ? y + h - k : y + k), 0, 0, (double)k };
+        shape(x0, y0, x0 + k, y0 + k, &s, rgb);
+    }
+}
+
+/* ui.line: the box that holds it, and the shape */
+static void px_line_parts(int64_t x1, int64_t y1, int64_t x2, int64_t y2, int64_t t, uint32_t rgb, PxShapeFn shape) {
+    int64_t lim = 100000;
+    if (t <= 0 || t > 1000 || x1 < -lim || x1 > lim || y1 < -lim || y1 > lim || x2 < -lim || x2 > lim || y2 < -lim || y2 > lim) return;
+    int64_t m = t / 2 + 2;
+    PxShape s = { 1, (double)x1, (double)y1, (double)x2, (double)y2, (double)t / 2.0 };
+    shape((x1 < x2 ? x1 : x2) - m, (y1 < y2 ? y1 : y2) - m, (x1 > x2 ? x1 : x2) + m + 1, (y1 > y2 ? y1 : y2) + m + 1, &s, rgb);
+}
+
 #define PX_FAKE_W 1024
 #define PX_FAKE_H 768
 static uint32_t* g_px_fb = NULL;
@@ -7503,6 +7613,7 @@ static void px_fake_fill(int64_t x0, int64_t y0, int64_t x1, int64_t y1, uint32_
     if (y0 < 0) y0 = 0;
     if (x1 > PX_FAKE_W) x1 = PX_FAKE_W;
     if (y1 > PX_FAKE_H) y1 = PX_FAKE_H;
+    px_clip_cut(&x0, &y0, &x1, &y1);
     if (x0 >= x1 || y0 >= y1) return;
     if (!g_px_fb) g_px_fb = (uint32_t*)calloc((size_t)PX_FAKE_W * PX_FAKE_H, sizeof(uint32_t));
     if (!g_px_fb) return;
@@ -7510,20 +7621,26 @@ static void px_fake_fill(int64_t x0, int64_t y0, int64_t x1, int64_t y1, uint32_
         for (int64_t xx = x0; xx < x1; xx++) g_px_fb[yy * PX_FAKE_W + xx] = (rgb & 0xFFFFFFu) | 0x1000000u;
 }
 
+static void px_fake_shape(int64_t x0, int64_t y0, int64_t x1, int64_t y1, const PxShape* sh, uint32_t rgb) {
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > PX_FAKE_W) x1 = PX_FAKE_W;
+    if (y1 > PX_FAKE_H) y1 = PX_FAKE_H;
+    px_clip_cut(&x0, &y0, &x1, &y1);
+    if (x0 >= x1 || y0 >= y1) return;
+    if (!g_px_fb) g_px_fb = (uint32_t*)calloc((size_t)PX_FAKE_W * PX_FAKE_H, sizeof(uint32_t));
+    if (!g_px_fb) return;
+    for (int64_t yy = y0; yy < y1; yy++)
+        for (int64_t xx = x0; xx < x1; xx++) {
+            double v = px_cover(sh, xx, yy);
+            uint32_t* p = &g_px_fb[yy * PX_FAKE_W + xx];
+            if (*p & 0x1000000u) { if (v > 0) *p = px_mix_cover(*p & 0xFFFFFFu, rgb, v) | 0x1000000u; }
+            else if (v >= 0.5) *p = (rgb & 0xFFFFFFu) | 0x1000000u;
+        }
+}
+
 static void px_fake_box(int64_t x, int64_t y, int64_t w, int64_t h, int64_t r, uint32_t rgb) {
-    if (w <= 0 || h <= 0 || w > 100000 || h > 100000 || x < -100000 || y < -100000 || x > 100000 || y > 100000) return;
-    double rad = (double)r / 2.0;
-    if (rad > (double)w / 2.0) rad = (double)w / 2.0;
-    if (rad > (double)h / 2.0) rad = (double)h / 2.0;
-    if (rad < 0) rad = 0;
-    for (int64_t row = 0; row < h; row++) {
-        double dy = 0;
-        if ((double)row + 0.5 < rad) dy = rad - ((double)row + 0.5);
-        else if ((double)(h - row) - 0.5 < rad) dy = rad - ((double)(h - row) - 0.5);
-        int64_t inset = 0;
-        if (dy > 0) inset = (int64_t)floor(rad - sqrt(rad * rad - dy * dy) + 0.5);
-        px_fake_fill(x + inset, y + row, x + w - inset, y + row + 1, rgb);
-    }
+    px_box_parts(x, y, w, h, r, rgb, px_fake_fill, px_fake_shape);
 }
 
 static void px_fake_glyph(int64_t x, int64_t y, int64_t scale, uint32_t rgb, HuaVal rows) {
@@ -7595,7 +7712,7 @@ void hua_ui_draw_text(int64_t x, int64_t y, int64_t px, int64_t fg, int64_t bg, 
                 if (yy < 0 || yy >= PX_FAKE_H) continue;
                 for (int col = 0; col < w; col++) {
                     int64_t xx = x + col;
-                    if (xx < 0 || xx >= PX_FAKE_W) continue;
+                    if (xx < 0 || xx >= PX_FAKE_W || px_clipped(xx, yy)) continue;
                     g_px_fb[yy * PX_FAKE_W + xx] = buf[(size_t)row * w + col] | 0x1000000u;
                 }
             }
@@ -7621,6 +7738,7 @@ HuaVal hua_ui_fake_pixel(int64_t x, int64_t y) { (void)x; (void)y; return hua_in
 static void px_blit(int64_t x, int64_t y, int w, int h, const uint32_t* rgb) { (void)x; (void)y; (void)w; (void)h; (void)rgb; }
 static void px_fake_fill(int64_t x0, int64_t y0, int64_t x1, int64_t y1, uint32_t rgb) { (void)x0; (void)y0; (void)x1; (void)y1; (void)rgb; }
 static void px_fake_box(int64_t x, int64_t y, int64_t w, int64_t h, int64_t r, uint32_t rgb) { (void)x; (void)y; (void)w; (void)h; (void)r; (void)rgb; }
+static void px_fake_shape(int64_t x0, int64_t y0, int64_t x1, int64_t y1, const PxShape* sh, uint32_t rgb) { (void)x0; (void)y0; (void)x1; (void)y1; (void)sh; (void)rgb; }
 static void px_fake_glyph(int64_t x, int64_t y, int64_t scale, uint32_t rgb, HuaVal rows) { (void)x; (void)y; (void)scale; (void)rgb; (void)rows; }
 #endif
 
@@ -7709,6 +7827,7 @@ void hua_ui_win_close(int64_t id64) {
 
 HuaVal hua_ui_target(int64_t id) {
     if (id < 0 || id > 1000000) return hua_bool(false);
+    px_clip_reset();
     return hua_bool(px_target_select((int)id));
 }
 
@@ -8457,6 +8576,7 @@ HuaVal hua_ui_step(int64_t timeout_ms) {
 }
 
 void hua_ui_clear(int64_t hex) {
+    px_clip_reset();
     if (g_px_fake) { px_fake_fill(0, 0, PX_FAKE_W, PX_FAKE_H, (uint32_t)(hex & 0xFFFFFF)); return; }
     if (!g_ui_memdc) return;
     g_ui_bg_ref = ui_colorref(hex);
@@ -8475,19 +8595,74 @@ void hua_ui_rect(int64_t x, int64_t y, int64_t w, int64_t h, int64_t hex) {
     DeleteObject(br);
 }
 
+static void win_fill(int64_t x0, int64_t y0, int64_t x1, int64_t y1, uint32_t rgb) {
+    if (x1 <= x0 || y1 <= y0) return;
+    HBRUSH br = CreateSolidBrush(ui_colorref((int64_t)rgb));
+    RECT rc = {(LONG)x0, (LONG)y0, (LONG)x1, (LONG)y1};
+    FillRect(g_ui_memdc, &rc, br);
+    DeleteObject(br);
+}
+
+/* GDI has no smooth edges: copy the part of the picture out, mix the colour into it, copy it back (which obeys the clip) */
+static void win_shape(int64_t x0, int64_t y0, int64_t x1, int64_t y1, const PxShape* sh, uint32_t rgb) {
+    static HDC dc = NULL;
+    static HBITMAP bm = NULL;
+    static uint32_t* px = NULL;
+    static int cw = 0, ch = 0;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > g_ui_w) x1 = g_ui_w;
+    if (y1 > g_ui_h) y1 = g_ui_h;
+    px_clip_cut(&x0, &y0, &x1, &y1);
+    if (x0 >= x1 || y0 >= y1) return;
+    int w = (int)(x1 - x0), h = (int)(y1 - y0);
+    if (!dc) dc = CreateCompatibleDC(NULL);
+    if (!dc) return;
+    if (w > cw || h > ch) {
+        int nw = w > cw ? w : cw, nh = h > ch ? h : ch;
+        BITMAPINFO bi;
+        memset(&bi, 0, sizeof(bi));
+        bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bi.bmiHeader.biWidth = nw;
+        bi.bmiHeader.biHeight = -nh;           /* top-down */
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = BI_RGB;
+        void* bits = NULL;
+        HBITMAP nb = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+        if (!nb) return;
+        SelectObject(dc, nb);
+        if (bm) DeleteObject(bm);
+        bm = nb; px = (uint32_t*)bits; cw = nw; ch = nh;
+    }
+    BitBlt(dc, 0, 0, w, h, g_ui_memdc, (int)x0, (int)y0, SRCCOPY);
+    GdiFlush();
+    for (int row = 0; row < h; row++)
+        for (int col = 0; col < w; col++) {
+            double v = px_cover(sh, x0 + col, y0 + row);
+            if (v > 0) px[(size_t)row * cw + col] = px_mix_cover(px[(size_t)row * cw + col] & 0xFFFFFFu, rgb, v);
+        }
+    BitBlt(g_ui_memdc, (int)x0, (int)y0, w, h, dc, 0, 0, SRCCOPY);
+}
+
+static void px_clip_apply(void) {
+    if (!g_ui_memdc) return;
+    if (!g_clip_n) { SelectClipRgn(g_ui_memdc, NULL); return; }
+    const int64_t* c = g_clip[g_clip_n - 1];
+    HRGN rg = CreateRectRgn((int)c[0], (int)c[1], (int)c[2], (int)c[3]);
+    SelectClipRgn(g_ui_memdc, rg);
+    DeleteObject(rg);
+}
+
+void hua_ui_line(int64_t x1, int64_t y1, int64_t x2, int64_t y2, int64_t t, int64_t hex) {
+    uint32_t c = (uint32_t)(hex & 0xFFFFFF);
+    if (g_px_fake) { px_line_parts(x1, y1, x2, y2, t, c, px_fake_shape); return; }
+    if (g_ui_memdc) px_line_parts(x1, y1, x2, y2, t, c, win_shape);
+}
+
 void hua_ui_box(int64_t x, int64_t y, int64_t w, int64_t h, int64_t r, int64_t hex) {
     if (g_px_fake) { px_fake_box(x, y, w, h, r, (uint32_t)(hex & 0xFFFFFF)); return; }
-    if (!g_ui_memdc) return;
-    COLORREF c = ui_colorref(hex);
-    HBRUSH br = CreateSolidBrush(c);
-    HPEN pen = CreatePen(PS_SOLID, 1, c);
-    HGDIOBJ ob = SelectObject(g_ui_memdc, br);
-    HGDIOBJ op = SelectObject(g_ui_memdc, pen);
-    RoundRect(g_ui_memdc, (int)x, (int)y, (int)(x + w), (int)(y + h), (int)r, (int)r);
-    SelectObject(g_ui_memdc, ob);
-    SelectObject(g_ui_memdc, op);
-    DeleteObject(br);
-    DeleteObject(pen);
+    if (g_ui_memdc) px_box_parts(x, y, w, h, r, (uint32_t)(hex & 0xFFFFFF), win_fill, win_shape);
 }
 
 void hua_ui_text(int64_t x, int64_t y, int64_t w, int64_t size, int64_t hex, HuaVal txt) {
@@ -8686,7 +8861,7 @@ void hua_ui_draw_image(int64_t x, int64_t y, int64_t w, int64_t h, HuaVal pixels
             if (yy < 0 || yy >= PX_FAKE_H) continue;
             for (int64_t col = 0; col < w; col++) {
                 int64_t xx = x + col;
-                if (xx < 0 || xx >= PX_FAKE_W) continue;
+                if (xx < 0 || xx >= PX_FAKE_W || px_clipped(xx, yy)) continue;
                 const unsigned char* q = d + ((size_t)row * (size_t)w + (size_t)col) * 4;
                 if (q[3] == 0) continue;
                 uint32_t cur = g_px_fb[yy * PX_FAKE_W + xx];
@@ -8777,6 +8952,13 @@ static void sw_fill(SwWin* s, int x0, int y0, int x1, int y1, uint32_t c) {
     if (y0 < 0) y0 = 0;
     if (x1 > s->w) x1 = s->w;
     if (y1 > s->h) y1 = s->h;
+    if (g_clip_n) {
+        const int64_t* k = g_clip[g_clip_n - 1];
+        if (x0 < k[0]) x0 = (int)k[0];
+        if (y0 < k[1]) y0 = (int)k[1];
+        if (x1 > k[2]) x1 = (int)k[2];
+        if (y1 > k[3]) y1 = (int)k[3];
+    }
     for (int y = y0; y < y1; y++) {
         uint32_t* row = s->px + (size_t)y * s->cw;
         for (int x = x0; x < x1; x++) row[x] = c;
@@ -9039,6 +9221,7 @@ HuaVal hua_ui_step(int64_t timeout_ms) {
 }
 
 void hua_ui_clear(int64_t hex) {
+    px_clip_reset();
     if (g_px_fake) { px_fake_fill(0, 0, PX_FAKE_W, PX_FAKE_H, (uint32_t)(hex & 0xFFFFFF)); return; }
     SwWin* s = sw_cur();
     if (!s) return;
@@ -9058,24 +9241,43 @@ void hua_ui_rect(int64_t x, int64_t y, int64_t w, int64_t h, int64_t hex) {
     sw_fill(s, (int)x, (int)y, (int)x1, (int)y1, (uint32_t)(hex & 0xFFFFFF));
 }
 
-/* a filled rounded rectangle; r is the corner ellipse's width and height (as Windows RoundRect takes it), so the radius is r / 2 */
+static void sw_fill64(int64_t x0, int64_t y0, int64_t x1, int64_t y1, uint32_t rgb) {
+    SwWin* s = sw_cur();
+    if (!s) return;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > s->w) x1 = s->w;
+    if (y1 > s->h) y1 = s->h;
+    if (x0 >= x1 || y0 >= y1) return;
+    sw_fill(s, (int)x0, (int)y0, (int)x1, (int)y1, rgb);
+}
+
+static void sw_shape(int64_t x0, int64_t y0, int64_t x1, int64_t y1, const PxShape* sh, uint32_t rgb) {
+    SwWin* s = sw_cur();
+    if (!s) return;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > s->w) x1 = s->w;
+    if (y1 > s->h) y1 = s->h;
+    px_clip_cut(&x0, &y0, &x1, &y1);
+    for (int64_t y = y0; y < y1; y++)
+        for (int64_t x = x0; x < x1; x++) {
+            double v = px_cover(sh, x, y);
+            uint32_t* p = &s->px[(size_t)y * s->cw + (size_t)x];
+            if (v > 0) *p = px_mix_cover(*p, rgb, v);
+        }
+}
+
+static void px_clip_apply(void) {}   /* every software paint loop asks the clip stack itself */
+
+void hua_ui_line(int64_t x1, int64_t y1, int64_t x2, int64_t y2, int64_t t, int64_t hex) {
+    uint32_t c = (uint32_t)(hex & 0xFFFFFF);
+    px_line_parts(x1, y1, x2, y2, t, c, g_px_fake ? px_fake_shape : sw_shape);
+}
+
 void hua_ui_box(int64_t x, int64_t y, int64_t w, int64_t h, int64_t r, int64_t hex) {
     if (g_px_fake) { px_fake_box(x, y, w, h, r, (uint32_t)(hex & 0xFFFFFF)); return; }
-    SwWin* s = sw_cur();
-    if (!s || w <= 0 || h <= 0 || w > 100000 || h > 100000 || x < -100000 || y < -100000 || x > 100000 || y > 100000) return;
-    double rad = (double)r / 2.0;
-    if (rad > (double)w / 2.0) rad = (double)w / 2.0;
-    if (rad > (double)h / 2.0) rad = (double)h / 2.0;
-    if (rad < 0) rad = 0;
-    uint32_t c = (uint32_t)(hex & 0xFFFFFF);
-    for (int64_t row = 0; row < h; row++) {
-        double dy = 0;
-        if ((double)row + 0.5 < rad) dy = rad - ((double)row + 0.5);
-        else if ((double)(h - row) - 0.5 < rad) dy = rad - ((double)(h - row) - 0.5);
-        int64_t inset = 0;
-        if (dy > 0) inset = (int64_t)floor(rad - sqrt(rad * rad - dy * dy) + 0.5);
-        sw_fill(s, (int)(x + inset), (int)(y + row), (int)(x + w - inset), (int)(y + row + 1), c);
-    }
+    px_box_parts(x, y, w, h, r, (uint32_t)(hex & 0xFFFFFF), sw_fill64, sw_shape);
 }
 
 #ifndef HUA_NO_FONT
@@ -9121,7 +9323,7 @@ static void sw_text_line(SwWin* s, int64_t x, int64_t y, int px, bool bold, uint
             if (yy < 0 || yy >= s->h) continue;
             for (int col = 0; col < g->w; col++) {
                 int64_t xx = x + gx[i] + g->xoff + col;
-                if (xx < 0 || xx >= s->w) continue;
+                if (xx < 0 || xx >= s->w || px_clipped(xx, yy)) continue;
                 int c = g->bmp[row * g->w + col];
                 if (!c) continue;
                 uint32_t* p = &s->px[(size_t)yy * s->cw + (size_t)xx];
@@ -9263,7 +9465,7 @@ void hua_ui_draw_image(int64_t x, int64_t y, int64_t w, int64_t h, HuaVal pixels
             if (yy < 0 || yy >= PX_FAKE_H) continue;
             for (int64_t col = 0; col < w; col++) {
                 int64_t xx = x + col;
-                if (xx < 0 || xx >= PX_FAKE_W) continue;
+                if (xx < 0 || xx >= PX_FAKE_W || px_clipped(xx, yy)) continue;
                 const unsigned char* q = d + ((size_t)row * (size_t)w + (size_t)col) * 4;
                 if (q[3] == 0) continue;
                 uint32_t cur = g_px_fb[yy * PX_FAKE_W + xx];
@@ -9281,7 +9483,7 @@ void hua_ui_draw_image(int64_t x, int64_t y, int64_t w, int64_t h, HuaVal pixels
         if (yy < 0 || yy >= s->h) continue;
         for (int64_t col = 0; col < w; col++) {
             int64_t xx = x + col;
-            if (xx < 0 || xx >= s->w) continue;
+            if (xx < 0 || xx >= s->w || px_clipped(xx, yy)) continue;
             const unsigned char* q = d + ((size_t)row * (size_t)w + (size_t)col) * 4;
             if (q[3] == 0) continue;
             uint32_t* p = &s->px[(size_t)yy * s->cw + (size_t)xx];
@@ -9306,7 +9508,7 @@ static void px_blit(int64_t x, int64_t y, int w, int h, const uint32_t* rgb) {
         if (yy < 0 || yy >= s->h) continue;
         for (int col = 0; col < w; col++) {
             int64_t xx = x + col;
-            if (xx < 0 || xx >= s->w) continue;
+            if (xx < 0 || xx >= s->w || px_clipped(xx, yy)) continue;
             s->px[(size_t)yy * s->cw + (size_t)xx] = rgb[(size_t)row * w + col] & 0xFFFFFF;
         }
     }

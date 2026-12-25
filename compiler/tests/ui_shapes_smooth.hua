@@ -1,0 +1,40 @@
+// u.box corners and u.line are smooth, u.clip keeps drawing inside its rectangle, clips nest, u.clear drops them.
+rule draw(u ui.Ui) Text
+    u.clear(0)
+    u.box(0, 0, 40, 40, 40, 16777215)
+    mid = u.fake_pixel(20, 20)
+    corner = u.fake_pixel(1, 1)
+    edge = u.fake_pixel(6, 5)
+    u.clear(0)
+    u.clip(10, 10, 20, 20)
+    u.rect(0, 0, 100, 100, 255)
+    inside = u.fake_pixel(15, 15)
+    outside = u.fake_pixel(5, 5)
+    u.clip(20, 0, 100, 100)
+    u.rect(0, 0, 100, 100, 65280)
+    nested = u.fake_pixel(25, 15)
+    left = u.fake_pixel(15, 15)
+    u.unclip()
+    u.rect(12, 12, 2, 2, 16711680)
+    back = u.fake_pixel(12, 12)
+    u.clear(0)
+    u.rect(50, 50, 1, 1, 255)
+    after = u.fake_pixel(50, 50)
+    u.line(10, 80, 30, 80, 1, 16777215)
+    on = u.fake_pixel(20, 80)
+    off = u.fake_pixel(20, 81)
+    u.line(0, 0, 40, 40, 2, 16777215)
+    soft = u.fake_pixel(21, 20)
+    f"{mid} {corner} {edge > 0 and edge < 16777215} {inside} {outside} {nested} {left} {back} {after} {on} {off} {soft > 0 and soft < 16777215}"
+end
+
+>> shapes() == "16777215 0 true 255 0 65280 255 16711680 255 16777215 0 true"
+rule shapes() Text
+    u = ui.fake([0, 0, 1920, 1080])
+    _ = u.open("t", 200, 200)
+    draw(u)
+end
+
+rule main(sys)
+    sys.print(shapes())
+end
