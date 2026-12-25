@@ -867,3 +867,12 @@ Test: `compiler/tests/limits21/run.sh` (`D3`: incomplete project whose target ex
 - **Code written:** new 85 / 69 / 64 lines and 570 / 553 / 541 lexical tokens; old 65 / 64 / 67 and 515 / 502 / 533 (mean 7% more tokens in the new cell). Not explained by a compiler change: the longer programs chose `each` loops where `.keep`/`.map` were still accepted.
 - **Session to session:** the old cell is the Dec 23 L3 cell run again: total tokens 77,071 then, 71,349 now (7% apart); code 555 to 572 then, 502 to 533 now. Compare within one session only.
 - **Limits:** one task. No run met the new lost-changes error, so this says nothing about that rule. About 69k of each total is fixed overhead, so a change in the code written moves the total very little.
+
+## Speed against L3, and the lost-changes analysis made cheaper (Dec 24 2026)
+- **Run:** Windows, same session, the two compilers alternating, medians. Old: e0a0d3f (L3). Same source for both.
+- **Programs (19aae74):** `examples/benchmarks/speed` w1 to w4: run time -2.8% to +0.4% (11 runs), repeat build -1.2% to +1.2% (5 runs), exe size +2.4 to +2.5%, output identical.
+- **Compiler (19aae74):** building the L3 compiler sources 3,877 -> 4,225 ms (+9.0%), `check` 2,773 -> 3,069 ms (+10.7%), 7 runs. Built in between: up to abc581e within 1.4%; the lost parameter change rule (3b372f0) about 3%; S3 about 5% more.
+- **Fixed:** one pass per rule collects the changed names, and scopes are worked out only for locals that copy a place; same diagnostics and generated C. Also: since S3, `k += 1` on a number or text parameter that is not read again was an error with a blank in the message; it is accepted again (fixture in `lost_change/ok_copies.hua`).
+- **After (seed 095d1fad):** build 3,852 -> 3,965 ms (+2.9%), `check` 2,721 -> 2,777 ms (+2.1%) against L3, 7 runs.
+- **Still to win back:** that 2 to 3%. `_plain_braces` (the `{name}` warning) costs about 80 ms of a `check`. Program size +2.5%. Code written by Haiku +7% lexical tokens (entry above, not explained).
+- **Bar:** Windows manifest 2252/0, suites 44/44, strict, lang policy and the file check OK; WSL gate PASS, 5 plugin suites, san_compiler 0 reports, fuzz_typed 2000, typed_run_diff 688/688 (2 skipped by list), nine_build 20 (zig builds skipped); macOS 40/40 steps.
