@@ -9443,14 +9443,26 @@ rule _rule_stmts(prog ast.ProgramAst, body [Int]) [Int]
         when prog.stmts[sid].kind
             ast.SIf(_, branches, else_body) =>
                 each b from branches
-                    stack = stack.concat(b)
+                    each s1 from b
+                        stack.add(s1)
+                    end
                 end
-                stack = stack.concat(else_body)
-            ast.SWhile(_, wb) => stack = stack.concat(wb)
-            ast.SEach(_, _, eb) => stack = stack.concat(eb)
+                each s2 from else_body
+                    stack.add(s2)
+                end
+            ast.SWhile(_, wb) =>
+                each s3 from wb
+                    stack.add(s3)
+                end
+            ast.SEach(_, _, eb) =>
+                each s4 from eb
+                    stack.add(s4)
+                end
             ast.SWhen(_, arms) =>
                 each a from arms
-                    stack = stack.concat(a.body)
+                    each s5 from a.body
+                        stack.add(s5)
+                    end
                 end
             _ => _ = 0
         end
@@ -10037,34 +10049,90 @@ rule _changed_place(prog ast.ProgramAst, sid Int) Int
     -1
 end
 
-// The copies of a rule that some statement may change: parameters, `each` items, `when` bindings, and locals assigned from a place.
-rule _copy_vars(prog ast.ProgramAst, r ast.RuleDecl, sids [Int]) [CopyVar]
-    res = [CopyVar]()
-    roots = {Text}()
+// The variables that a statement among `sids` may change: `inside` in place (`p.f = v`, `p.add(x)`, `p += v`), `given` by a new value (`p = v`),
+// and `placed`: those of `inside` that get the value of a place somewhere (`p = xs[0]`). With `counted` only `p.f += v` is looked for.
+data ChangedNames
+    inside {Text}
+    given {Text}
+    placed {Text}
+end
+
+rule _changed_vars(prog ast.ProgramAst, sids [Int], counted Bool) ChangedNames
+    inside = {Text}()
+    given = {Text}()
+    names = [Text]()   // `names[i] = value vals[i]`
+    vals = [Int]()
     each sid from sids
-        rt = _change_root(prog, sid)
-        if rt != "" and rt != "_"
-            roots.add(rt)
+        when prog.stmts[sid].kind
+            ast.SAssign(target, op, val) =>
+                when prog.exprs[target].kind
+                    ast.EIdent(nm) =>
+                        if op == "="
+                            names.add(nm)
+                            vals.add(val)
+                        else if not counted
+                            inside.add(nm)
+                        end
+                    _ =>
+                        if not counted or op != "="
+                            inside.add(_root_ident(prog, target))
+                        end
+                end
+            ast.SExpr(e) =>
+                if not counted
+                    when prog.exprs[e].kind
+                        ast.ECall(callee, _, _) =>
+                            when prog.exprs[callee].kind
+                                ast.EField(cb, _) => inside.add(_root_ident(prog, cb))
+                                _ => _ = 0
+                            end
+                        _ => _ = 0
+                    end
+                end
+            _ => _ = 0
         end
     end
-    if roots.len == 0
+    placed = {Text}()
+    if counted and inside.len == 0
+        return ChangedNames(inside, given, placed)
+    end
+    each i from 0..names.len
+        nm2 = names[i]
+        if not counted
+            given.add(nm2)
+        end
+        if nm2 in inside and nm2 not in placed and _copied_place(prog, vals[i]) != ""
+            placed.add(nm2)
+        end
+    end
+    ChangedNames(inside, given, placed)
+end
+
+// The copies of a rule that some statement may change: parameters, `each` items, `when` bindings, and locals assigned from a place.
+rule _copy_vars(prog ast.ProgramAst, r ast.RuleDecl, sids [Int], counted Bool) [CopyVar]
+    res = [CopyVar]()
+    names = _changed_vars(prog, sids, counted)
+    inside = names.inside
+    given = names.given
+    placed = names.placed
+    if inside.len == 0 and given.len == 0
         return res
     end
     each pd from r.params
-        if pd.name in roots
+        if pd.name in inside
             res.add(CopyVar(pd.name, "param", pd.ty, sids, -1, ""))
         end
     end
     each sid2 from sids
         when prog.stmts[sid2].kind
             ast.SEach(vn, iter, eb) =>
-                if vn in roots
+                if vn != "_" and (vn in inside or vn in given)
                     res.add(CopyVar(vn, "each", "", _rule_stmts(prog, eb), iter, ""))
                 end
             ast.SWhen(head, arms) =>
                 each a from arms
                     each pb from a.pat_binds
-                        if pb in roots
+                        if pb != "_" and (pb in inside or pb in given)
                             pat = a.pat_name
                             if a.pat_mod != ""
                                 pat = f"{a.pat_mod}.{pat}"
@@ -10076,9 +10144,15 @@ rule _copy_vars(prog ast.ProgramAst, r ast.RuleDecl, sids [Int]) [CopyVar]
             _ => _ = 0
         end
     end
+    if placed.len == 0
+        return res
+    end
     // a local lives from its first assignment to the end of that block; a later assignment in there is the same variable
     owned = {Text: {Int}}()
     each v from res
+        if v.name not in placed
+            continue
+        end
         have = owned.get(v.name).or({Int}())
         each vs from v.scope
             have.add(vs)
@@ -10090,7 +10164,7 @@ rule _copy_vars(prog ast.ProgramAst, r ast.RuleDecl, sids [Int]) [CopyVar]
             when prog.stmts[blk[i]].kind
                 ast.SAssign(target, op, _) =>
                     nm = _root_ident(prog, target)
-                    if op == "=" and nm in roots and _is_ident(prog, target, nm)
+                    if op == "=" and nm in placed and _is_ident(prog, target, nm)
                         own = owned.get(nm).or({Int}())
                         if blk[i] not in own
                             scope = _rule_stmts(prog, blk[i..])
@@ -10194,7 +10268,7 @@ end
 // the scope of the copy, and the copy did not get a new value in between. A read that only serves another lost change does not count.
 rule _lost_in_copies(modn Text, prog ast.ProgramAst, mods {Text: ast.ProgramAst}, caps {Text: Text}, r ast.RuleDecl, sids [Int], value_rule Bool) [Text]
     res = [Text]()
-    vars = _copy_vars(prog, r, sids)
+    vars = _copy_vars(prog, r, sids, false)
     if vars.len == 0
         return res
     end
@@ -10479,7 +10553,7 @@ end
 // the certain cases.
 rule _counted_in_copy(prog ast.ProgramAst, mods {Text: ast.ProgramAst}, r ast.RuleDecl, sids [Int]) [Text]
     res = [Text]()
-    each v from _copy_vars(prog, r, sids)
+    each v from _copy_vars(prog, r, sids, true)
         p = v.name
         if v.kind == "param" and _copy_noun(prog, mods, v.ty) != "record"
             continue
