@@ -4473,6 +4473,36 @@ rule _plan_moves(ctx EmitCtx, roots [Int], target Text, indent Text) EmitCtx
     ctx
 end
 
+// Does part of this expression run only if something before it says so (`and`, `or`, `.or(..)`, `?`)? A value read into a temporary ahead of
+// the statement would then be read even when the program never gets there.
+rule _runs_only_if(prog ast.ProgramAst, id Int) Bool
+    if id < 0 or id >= prog.exprs.len
+        return false
+    end
+    when prog.exprs[id].kind
+        ast.ETry(_) => return true
+        ast.EBinary(op, _, _) =>
+            if op == "and" or op == "or"
+                return true
+            end
+        ast.ECall(callee, _, _) =>
+            when prog.exprs[callee].kind
+                ast.EField(_, mn) =>
+                    if mn == "or"
+                        return true
+                    end
+                _ => _ = 0
+            end
+        _ => _ = 0
+    end
+    each k from _all_kids(prog, id)
+        if _runs_only_if(prog, k)
+            return true
+        end
+    end
+    false
+end
+
 rule _plan_moves_in(ctx EmitCtx, id Int, roots [Int], target Text, indent Text) EmitCtx
     if id < 0 or id >= ctx.prog.exprs.len
         return ctx
@@ -4501,7 +4531,7 @@ rule _plan_moves_in(ctx EmitCtx, id Int, roots [Int], target Text, indent Text) 
                                         end
                                     end
                                 end
-                                if total == covered and (an == target or _dead_in(ctx.st_out, an))
+                                if total == covered and (an == target or _dead_in(ctx.st_out, an)) and (sibs.len == 0 or not roots.any(rt3 => _runs_only_if(ctx.prog, rt3)))
                                     each sb2 from sibs
                                         ctx.mpre += f"{indent}HuaVal _mv_{sb2} = hua_clone({_emit_expr(ctx, sb2)});\n"
                                         ctx.hoisted[sb2] = f"_mv_{sb2}"

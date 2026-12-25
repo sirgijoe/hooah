@@ -1,0 +1,37 @@
+rule use_pair(xs [Int], first Int) Bool
+    xs.len > 0 and first == 1
+end
+
+rule use_pair_i(xs [Int], first Int) Int
+    xs.len + first
+end
+
+rule test_and() Bool
+    xs = [Int]()
+    false and use_pair(xs, xs[0])
+end
+
+rule test_or() Int
+    xs = [Int]()
+    Hold(5).or(use_pair_i(xs, xs[0]))
+end
+
+rule test_try() Int fails Text
+    xs = [Int]()
+    Pass(Int("nope").ok_or("bad")? + use_pair_i(xs, xs[0]))
+end
+
+>> test_and() == false
+rule _a() Int
+    1
+end
+
+>> test_or() == 5
+rule _b() Int
+    1
+end
+
+>> test_try() == Fail("bad")
+rule main(sys)
+    sys.print("ok")
+end
