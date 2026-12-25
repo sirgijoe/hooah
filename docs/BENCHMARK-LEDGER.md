@@ -859,3 +859,11 @@ Test: `compiler/tests/limits21/run.sh` (`D3`: incomplete project whose target ex
 - **Programs that are not tests:** the C of 179 programs is byte for byte the same as before.
 - **Not fixed:** one very large rule is still slow at `/O2` (`calcall.compute` in Hooah Joe: 17 s).
 - **Bar:** `compiler/tests/big_tests`, failing first. Windows manifest 2235/0 (the run before it had 1 failure: zig could not open a file of its own cache; that file then passed 3 of 3), suites 41/41, strict, lang policy and the file check OK. WSL: `tools/gate` PASS; san_compiler 2235/0, 0 reports; fuzz_typed 2000, 0 disagree; typed_run_diff 682/682; nine_build 20, 0 disagree (zig builds skipped: not installed). macOS not run.
+
+## Nine cold-review fixes, against L3 (Dec 24 2026)
+- **Run:** Haiku, 3 runs per cell, same session, the L3 task and instructions; each cell has its own compiler and manual. Old: e0a0d3f (L3). New: 19aae74 (seed 1aaf8928), which holds every change since L3, not only the nine fixes.
+- **Result:** all 6 pass (11 of 11 examples). Total tokens new 70,709 / 69,564 / 70,225 (mean 70,166, median 70,225); old 73,890 / 69,971 / 70,186 (mean 71,349, median 70,186): new is 1.7% lower by mean, 0.1% higher by median. Inside 3%.
+- **Test runs:** new 1 / 2 / 1, old 1 / 2 / 1. One new run failed once on a two-line inline rule.
+- **Code written:** new 85 / 69 / 64 lines and 570 / 553 / 541 lexical tokens; old 65 / 64 / 67 and 515 / 502 / 533 (mean 7% more tokens in the new cell). Not explained by a compiler change: the longer programs chose `each` loops where `.keep`/`.map` were still accepted.
+- **Session to session:** the old cell is the Dec 23 L3 cell run again: total tokens 77,071 then, 71,349 now (7% apart); code 555 to 572 then, 502 to 533 now. Compare within one session only.
+- **Limits:** one task. No run met the new lost-changes error, so this says nothing about that rule. About 69k of each total is fixed overhead, so a change in the code written moves the total very little.
