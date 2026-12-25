@@ -3318,6 +3318,13 @@ static size_t u8_seq(const unsigned char* p, size_t n) {
 static bool u8_all(const char* s, size_t n) {
     const unsigned char* p = (const unsigned char*)s;
     for (size_t i = 0; i < n; ) {
+        while (n - i >= 8) {   /* eight ASCII bytes at a time: most text is nothing else */
+            uint64_t w;
+            memcpy(&w, p + i, 8);
+            if (w & UINT64_C(0x8080808080808080)) break;
+            i += 8;
+        }
+        if (i >= n) break;
         size_t k = u8_seq(p + i, n - i);
         if (!k) return false;
         i += k;
