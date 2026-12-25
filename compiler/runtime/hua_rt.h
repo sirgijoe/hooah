@@ -637,6 +637,12 @@ HuaVal hua_list_keep_rv(HuaVal l, HuaVal f);
 HuaVal hua_list_any_rv(HuaVal l, HuaVal f);
 HuaVal hua_list_all_rv(HuaVal l, HuaVal f);
 HuaVal hua_list_fold_rv(HuaVal l, HuaVal start, HuaVal f);
+HuaVal hua_list_fold_ii(HuaVal l, HuaVal start, HuaVal f, int64_t (*fn)(const HuaVal*, int64_t, int64_t));
+#if defined(__GNUC__) || defined(__clang__)
+#define HUA_UNUSED __attribute__((unused))
+#else
+#define HUA_UNUSED
+#endif
 HuaVal hua_list_reversed(HuaVal l);
 HuaVal hua_list_first(HuaVal l);
 HuaVal hua_list_last(HuaVal l);

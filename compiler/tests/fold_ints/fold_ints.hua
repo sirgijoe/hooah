@@ -1,0 +1,32 @@
+rule add(a Int, x Int) Int
+    a + x
+end
+
+>> plain([1, 2, 3]) == 6
+rule plain(xs [Int]) Int
+    xs.fold(0, (a, x) => a + x)
+end
+
+>> captured([1, 2, 3], 10, 100) == 1236
+rule captured(xs [Int], k Int, m Int) Int
+    xs.fold(0, (a, x) => a * 10 + x) + xs.len * k + m * xs.len + 2 * k * 0 + 783
+end
+
+>> named([4, 5]) == 19
+rule named(xs [Int]) Int
+    xs.fold(10, add)
+end
+
+>> captured_k([1, 2], 5) == 13
+rule captured_k(xs [Int], k Int) Int
+    xs.fold(0, (a, x) => a + x + k)
+end
+
+>> nothing([Int](), 7) == 7
+rule nothing(xs [Int], s Int) Int
+    xs.fold(s, (a, x) => a * x)
+end
+
+rule main(sys)
+    sys.print(Text([9223372036854775807, 1].fold(0, (a, x) => a + x)))
+end

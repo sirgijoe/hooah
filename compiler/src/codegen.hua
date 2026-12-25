@@ -2996,7 +2996,7 @@ end
 
 // The C functions a closure value holds: each takes the captured values as an array, then the arguments, and calls the rule `_lift` made.
 // Only the prototypes when `body` is false.
-rule _eb_thunks(m ast.LoadedModule, body Bool) Text
+rule _eb_thunks(m ast.LoadedModule, body Bool, typed Bool) Text
     out = ""
     if m.prog.rules.len == 0 or m.prog.rules[m.prog.rules.len - 1].end_line != -1
         return out
@@ -3022,7 +3022,55 @@ rule _eb_thunks(m ast.LoadedModule, body Bool) Text
             _ => _ = 0
         end
     end
+    if not typed
+        return out
+    end
+    // `.fold` over Ints with an Int rule loops over its unboxed C function: one thunk for each rule that can be used so
+    each r from m.prog.rules
+        if _folds_ints(m.prog, r)
+            as_c = [Text]()
+            each i from 0..r.params.len - 2
+                as_c.add(f"env[{i}].as.i")
+            end
+            as_c.add("a0")
+            as_c.add("a1")
+            out += f"static HUA_UNUSED int64_t {_cm(m.name)}_foldii_{r.name}(const HuaVal* env, int64_t a0, int64_t a1)"
+            if body
+                out += f" {{ (void)env; return {_cm(m.name)}_ruleT_{r.name}({as_c.join(", ")}); }}\n"
+            else
+                out += ";\n"
+            end
+        end
+    end
     out
+end
+
+rule _folds_ints(mp ast.ProgramAst, r ast.RuleDecl) Bool
+    r.params.len >= 2 and r.ret_ty == "Int" and r.params.all(p => p.ty == "Int") and _raw_sig(r) and _has_typed_entry(mp, r)
+end
+
+// The C thunk for `.fold(start, f)` when `f` is such a rule of this module, "" else.
+rule _fold_thunk(ctx EmitCtx, aid Int) Text
+    if not ctx.typed or ctx.verify
+        return ""
+    end
+    nm = ""
+    when ctx.prog.exprs[aid].kind
+        ast.EClosure(fnm, _) => nm = fnm
+        ast.EIdent(n2) =>
+            if not (n2 in ctx.locals)
+                nm = n2
+            end
+        _ => _ = 0
+    end
+    when _find_rule(ctx.prog, nm)
+        Hold(rd) =>
+            if _folds_ints(ctx.prog, rd)
+                return f"{_cm(ctx.mod_name)}_foldii_{rd.name}"
+            end
+        Absent => return ""
+    end
+    ""
 end
 
 // L2: the C text of the rule value a per-item call (`xs.map(f)`) runs on each item when `aid` is not the plain name of a rule; else "".
@@ -4158,6 +4206,10 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     if mname == "fold" and args.len == 2
                         fst = _emit_expr(ctx, args[0])
                         fval = _item_fn(ctx, args[1])
+                        thunk = _fold_thunk(ctx, args[1])
+                        if fval != "" and thunk != ""
+                            return f"hua_list_fold_ii({be}, {fst}, {fval}, {thunk})"
+                        end
                         if fval != ""
                             return f"hua_list_fold_rv({be}, {fst}, {fval})"
                         end
@@ -5725,7 +5777,7 @@ rule _eb_protos(m ast.LoadedModule, typed Bool, sc Text) Text
             out += f"{sc}{_entry_ret_c(r)} {_cm(m.name)}_ruleT_{r.name}({_entry_proto(r)});\n"
         end
     end
-    out + _eb_thunks(m, false)
+    out + _eb_thunks(m, false, typed)
 end
 
 rule _eb_bigs(m ast.LoadedModule) Text
@@ -5933,7 +5985,7 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
             out += "}\n\n"
         end
     end
-    out + _eb_thunks(m, true)
+    out + _eb_thunks(m, true, typed)
 end
 
 // The statements that set the constants of module `m` (once, before any test or `main`).

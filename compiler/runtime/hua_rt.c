@@ -5700,6 +5700,18 @@ HuaVal hua_list_all_rv(HuaVal l, HuaVal f) {
     return hua_track(acc);
 HuaVal hua_list_fold_fn(HuaVal l, HuaVal start, HuaVal (*fn)(HuaVal, HuaVal)) { FOLD_BODY(fn(a, l.as.l->items[i])) }
 HuaVal hua_list_fold_rv(HuaVal l, HuaVal start, HuaVal f) { FOLD_BODY(hua_rv2(f, a, l.as.l->items[i])) }
+/* `f` is the rule value (it keeps the captured Ints), `fn` the same rule over unboxed Ints: no value is built for an item. */
+HuaVal hua_list_fold_ii(HuaVal l, HuaVal start, HuaVal f, int64_t (*fn)(const HuaVal*, int64_t, int64_t)) {
+    if (l.tag != HUA_LIST || !l.as.l || start.tag != HUA_INT) return hua_list_fold_rv(l, start, f);
+    const HuaVal* env = (f.flags & HUA_CLO) ? f.as.clo.c->caps : NULL;
+    int64_t acc = start.as.i;
+    for (int64_t i = 0; i < l.as.l->len; i++) {
+        HuaVal item = l.as.l->items[i];
+        if (item.tag != HUA_INT) hua_tag_fault("an Int", item);
+        acc = fn(env, acc, item.as.i);
+    }
+    return hua_int(acc);
+}
 
 HuaVal hua_list_reversed(HuaVal l) {
     NOT_WRAPPED(l, "a list");
