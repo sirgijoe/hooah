@@ -64,7 +64,7 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "result:err"
         return "\"err\""
     end
-    if key == "core_notes:i" or key == "lists:i" or key == "bytes:i" or key == "time:ms" or key == "ui:ms" or key == "ui:x" or key == "ui:y" or key == "ui:n" or key == "ui:scale" or key == "ui:color" or key == "ui:fg" or key == "ui:bg" or key == "ui:radius"
+    if key == "core_notes:i" or key == "lists:i" or key == "bytes:i" or key == "time:ms" or key == "ui:ms" or key == "ui:x" or key == "ui:y" or key == "ui:n" or key == "ui:scale" or key == "ui:color" or key == "ui:fg" or key == "ui:bg" or key == "ui:radius" or key in ["ui:x1", "ui:y1", "ui:x2", "ui:y2", "ui:thickness"]
         return "0"
     end
     if key == "core_notes:x" or key == "lists:x" or key == "lists:other" or key == "round:y" or key == "rand:lo" or key == "json:v" or key == "fsstream:id" or key == "proc:id" or key == "proc:timeout_ms" or key == "net:conn" or key == "net:sock" or key == "net:listener" or key == "net:id" or key == "ui:id" or key == "http:id" or key == "math:x" or key == "math:y" or key == "math:a" or key == "math:b" or key == "math:lo" or key == "math:hi" or key == "bits:a" or key == "bits:b" or key == "bits:n"
@@ -583,7 +583,7 @@ rule _completeness_check(chk Text, b_mods [Text], b_meths [Text], out io.Out) In
     ui_stubs = [
         "open", "clip_set", "place", "target", "clip_get", "fake_pixel",
         "mods", "win_open", "geometry", "screens", "fit", "step", "clear",
-        "rect", "box", "glyph", "resizable", "present", "tick", "fake_event",
+        "rect", "box", "glyph", "line", "clip", "unclip", "resizable", "present", "tick", "fake_event",
         "fake_mods", "draw_text", "draw_image", "win_close", "copy", "text"
     ]
     std_mods = [
