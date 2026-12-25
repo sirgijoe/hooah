@@ -3300,6 +3300,33 @@ static char* read_to_end(FILE* f, size_t sz, size_t max, size_t* n) {
 }
 
 /* `orig` is the path the program gave (what an error names); `path` is where the bytes really are */
+/* The length of the UTF-8 sequence that starts at p (of n bytes left), 0 when p does not start a whole and valid one. */
+static size_t u8_seq(const unsigned char* p, size_t n) {
+    unsigned char c = p[0];
+    if (c < 0x80) return 1;
+    size_t len = c >= 0xC2 && c <= 0xDF ? 2 : (c >= 0xE0 && c <= 0xEF ? 3 : (c >= 0xF0 && c <= 0xF4 ? 4 : 0));
+    if (!len || len > n) return 0;
+    for (size_t i = 1; i < len; i++)
+        if ((p[i] & 0xC0) != 0x80) return 0;
+    if (c == 0xE0 && p[1] < 0xA0) return 0;   /* overlong */
+    if (c == 0xED && p[1] > 0x9F) return 0;   /* a surrogate */
+    if (c == 0xF0 && p[1] < 0x90) return 0;
+    if (c == 0xF4 && p[1] > 0x8F) return 0;   /* past U+10FFFF */
+    return len;
+}
+
+static bool u8_all(const char* s, size_t n) {
+    const unsigned char* p = (const unsigned char*)s;
+    for (size_t i = 0; i < n; ) {
+        size_t k = u8_seq(p + i, n - i);
+        if (!k) return false;
+        i += k;
+    }
+    return true;
+}
+
+#define NOT_UTF8_WHY "the file is not valid UTF-8 text; read it with read_bytes"
+
 static HuaVal sys_read_impl(HuaVal path, HuaVal orig, bool as_bytes) {
     size_t max = (size_t)SIZE_MAX / 4;
 #ifndef _WIN32
@@ -3358,6 +3385,12 @@ static HuaVal sys_read_impl(HuaVal path, HuaVal orig, bool as_bytes) {
     if (strlen(text_start) != rd - (size_t)(text_start - buf)) {
         xfree(buf);
         HuaVal fv[2] = { orig, hua_text("the file contains a NUL byte") };
+        const char* fn[2] = { "path", "reason" };
+        return hua_fail(hua_data("fs.Failed", 3, 2, fn, fv, NULL));
+    }
+    if (!u8_all(text_start, rd - (size_t)(text_start - buf))) {
+        xfree(buf);
+        HuaVal fv[2] = { orig, hua_text(NOT_UTF8_WHY) };
         const char* fn[2] = { "path", "reason" };
         return hua_fail(hua_data("fs.Failed", 3, 2, fn, fv, NULL));
     }
@@ -3968,7 +4001,7 @@ static HuaVal ffs_read(HuaVal* mpp, const char* full, HuaVal orig) {
             if (n > 0 && memchr(d, 0, n)) r = ffs_failed(orig, "the file contains a NUL byte");
             else {
                 if (n >= 3 && d[0] == 0xEF && d[1] == 0xBB && d[2] == 0xBF) { d += 3; n -= 3; }
-                r = hua_pass(hua_text_n((const char*)d, n));
+                r = u8_all((const char*)d, n) ? hua_pass(hua_text_n((const char*)d, n)) : ffs_failed(orig, NOT_UTF8_WHY);
             }
         } else r = hua_pass(stored);
     }
@@ -10487,18 +10520,14 @@ HuaVal hua_env_get(HuaVal cap, HuaVal name) {
 }
 
 /* Bytes from outside as Text where the call has no way to fail (sys.read_line, runner.poll, runner.read_line): Text cannot hold a zero byte and
-   would end there, so each one becomes U+FFFD and nothing after it is lost. */
+   would end there, and it is always valid UTF-8, so each zero byte and each bad byte becomes U+FFFD and nothing after it is lost. */
 static HuaVal text_of_raw(const char* p, size_t n) {
-    if (n == 0 || !memchr(p, 0, n)) return hua_text_n(p, n);
+    if (n == 0 || (!memchr(p, 0, n) && u8_all(p, n))) return hua_text_n(p, n);
     SB sb = {0};
-    while (n > 0) {
-        const char* z = (const char*)memchr(p, 0, n);
-        size_t k = z ? (size_t)(z - p) : n;
-        sb_append(&sb, p, k);
-        if (!z) break;
-        sb_append(&sb, "\xEF\xBF\xBD", 3);
-        p += k + 1;
-        n -= k + 1;
+    for (size_t i = 0; i < n; ) {
+        size_t k = u8_seq((const unsigned char*)p + i, n - i);
+        if (k && p[i]) { sb_append(&sb, p + i, k); i += k; }
+        else { sb_append(&sb, "\xEF\xBF\xBD", 3); i++; }
     }
     HuaVal t = hua_text_n(sb.buf, sb.len);
     xfree(sb.buf);
@@ -10550,7 +10579,7 @@ HuaVal hua_sys_stdin_bytes(void) {
    byte, `stderr` is what run_args caught of the error output ("" for run, whose child writes to our own stderr, and for a fake) */
 static HuaVal make_proc_result_err(int64_t code, const char* out_s, size_t n, const char* err_s, size_t en) {
     const char* fn[5] = { "code", "stdout", "ok", "stdout_bytes", "stderr" };
-    HuaVal fv[5] = { hua_int(code), hua_text_n(out_s ? out_s : "", out_s ? strnlen(out_s, n) : 0), hua_bool(code == 0), hua_bytes_n(out_s ? out_s : "", out_s ? n : 0),
+    HuaVal fv[5] = { hua_int(code), text_of_raw(out_s ? out_s : "", out_s ? strnlen(out_s, n) : 0), hua_bool(code == 0), hua_bytes_n(out_s ? out_s : "", out_s ? n : 0),
                      text_of_raw(err_s ? err_s : "", err_s ? en : 0) };
     return hua_data("proc.Result", 0, 5, fn, fv, NULL);
 }
@@ -12249,6 +12278,7 @@ HuaVal hua_cap_read_line(HuaVal cap, HuaVal id) {
     s->at_start = false;
     if (n > 0 && b[n - 1] == '\r') n--;
     if (n && memchr(b, 0, n)) { xfree(sb.buf); return fr_failed(s->path, "the line contains a NUL byte"); }
+    if (!u8_all(b, n)) { xfree(sb.buf); return fr_failed(s->path, "the line is not valid UTF-8 text"); }
     HuaVal t = hua_text_n(b, n);
     xfree(sb.buf);
     return hua_pass(hua_hold(t));
@@ -15039,7 +15069,7 @@ HuaVal hua_cap_sync(HuaVal cap, HuaVal path) {
 static HuaVal make_http_response(int64_t status, const char* body, size_t n) {
     const char* fn[4] = { "status", "body", "ok", "bytes" };
     const char* b = body ? body : "";
-    HuaVal fv[4] = { hua_int(status), hua_text_n(b, body ? strnlen(b, n) : 0), hua_bool(status >= 200 && status < 300), hua_bytes_n(b, body ? n : 0) };
+    HuaVal fv[4] = { hua_int(status), text_of_raw(b, body ? strnlen(b, n) : 0), hua_bool(status >= 200 && status < 300), hua_bytes_n(b, body ? n : 0) };
     return hua_data("http.Response", 0, 4, fn, fv, NULL);
 }
 

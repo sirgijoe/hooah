@@ -2353,3 +2353,4 @@ reject	compiler/tests/plugins/native_project_trust_ignored/entry.hua	run `hua tr
 support	compiler/tests/plugins/native_project_trust_ignored/plugins/cdemo/cdemo.hua
 support	compiler/tests/plugins/native_project_trust_ignored/plugins/cdemo/cdemo_raw.hua
 pass	compiler/tests/ui_shapes_smooth.hua	1 examples: 1 passed
+pass	compiler/tests/utf8_in.hua	1 examples: 1 passed
