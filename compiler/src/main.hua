@@ -481,7 +481,8 @@ rule _plugin_dir(st LoadState, name Text, is_shipped Bool) Text
     path.join(st.base_dir, f"plugins/{name}")
 end
 
-// plugins/TRUSTED.json of a project: the user-added native plugins this project allows to run C code, written by `hua trust`.
+// plugins/trusted-local.json in Hooah's own folder: the user-added native plugins this user allows to run C code, written by `hua trust`.
+// It is kept outside every project, so that a downloaded project cannot say that its own plugin is trusted.
 data TrustedEntry
     version Text
     manifest Text
@@ -492,16 +493,36 @@ data TrustedList
     plugins {Text: TrustedEntry}
 end
 
-rule _trust_problem(files fs.Read, name Text, m Manifest, manifest_txt Text) Text
+// The record for the plugin folder `where`. `hua trust` writes full paths; a key that starts with "../" is read from the folder
+// that holds the record (Hooah's own test projects, whose stand-in plugin folder carries theirs).
+rule _trust_entry(files fs.Read, shipped fs.Read, tl TrustedList, where Text) TrustedEntry?
+    home = shipped.realpath(".").or("")
+    each key from tl.plugins.keys
+        at = key
+        if key.starts_with("../") and home != ""
+            at = files.realpath(path.join(home, key)).or("")
+        end
+        if at == where
+            return tl.plugins.get(key)
+        end
+    end
+    Absent
+end
+
+rule _trust_problem(files fs.Read, shipped fs.Read, name Text, m Manifest, manifest_txt Text) Text
     fix = f"plugin `{name}` contains C code outside Hooah's checked set; run `hua trust plugins/{name}` to allow it in this project"
-    res = files.read("plugins/TRUSTED.json")
+    where = files.realpath(f"plugins/{name}").or("")
+    if where == ""
+        return fix
+    end
+    res = shipped.read("trusted-local.json")
     when res
         Fail(_) => return fix
         Pass(ttxt) =>
             when json.parse<TrustedList>(ttxt)
-                Fail(je) => return f"plugins/TRUSTED.json: {je}"
+                Fail(je) => return f"trusted-local.json in Hooah's plugins folder: {je}"
                 Pass(tl) =>
-                    when tl.plugins.get(name)
+                    when _trust_entry(files, shipped, tl, where)
                         Absent => return fix
                         Hold(ent) =>
                             if ent.version != m.version or ent.manifest != _sha(manifest_txt)
@@ -583,7 +604,7 @@ rule _load_plugin(files fs.Read, shipped fs.Read, name Text, is_shipped Bool, st
                     problems = problems.concat(dr.changed)
                     problems = problems.concat(_unlisted_native_files(cap, f"{folder}/", m))
                     if m.kind == "native" and not is_shipped
-                        why_trust = _trust_problem(files, name, m, txt)
+                        why_trust = _trust_problem(files, shipped, name, m, txt)
                         if why_trust != ""
                             st.bundle.errors.add(f"plugin `{name}`: {why_trust}")
                             return st
@@ -1286,22 +1307,23 @@ rule _pin(folder Text, files fs.Files, out io.Out) fails Text
     out.print(f"pinned {m.name} {m.version}: {fresh.len} file(s)")
 end
 
-// `hua trust <plugin folder>`: allow a user-added native plugin (it runs C code) in this project; recorded in <project>/plugins/TRUSTED.json.
-rule _trust(folder Text, files fs.Files, out io.Out) fails Text
+// `hua trust <plugin folder>`: allow a user-added native plugin (it runs C code) in this project; recorded in Hooah's own folder.
+rule _trust(folder Text, files fs.Files, app_dir Text, env_root Text?, out io.Out) fails Text
     rd = files.read_only(folder)
     txt = rd.read("plugin.json").or_err(f"cannot read plugin.json in {folder}")?
     m = json.parse<Manifest>(txt).or_err("plugin.json: cannot read it as a plugin manifest")?
     if m.kind != "native"
         return Fail(f"plugin `{m.name}` is not a native plugin (it has no C code), so it needs no trust")
     end
-    tpath = path.join(path.parent(folder), "TRUSTED.json")
+    tpath = path.join(plugin_root(env_root, app_dir), "trusted-local.json")
+    where = files.realpath(folder).or_err(f"cannot find the folder {folder}")?
     plugins = {Text: TrustedEntry}()
     if files.exists(tpath)
         old = files.read(tpath).or_err(f"cannot read {tpath}")?
         tl = json.parse<TrustedList>(old).or_err(f"{tpath}: cannot read it")?
         plugins = tl.plugins
     end
-    plugins[m.name] = TrustedEntry(m.version, _sha(txt))
+    plugins[where] = TrustedEntry(m.version, _sha(txt))
     files.write(tpath, json.emit_pretty(TrustedList(1, plugins)) + "\n").or_err(f"cannot write {tpath}")?
     out.print(f"trusted {m.name} {m.version} in {tpath}")
     out.print(f"note: `{m.name}` is native code. It runs with full access to this machine and your account; its `needs` list does not limit it. Keep this trust only if you trust whoever wrote it.")
@@ -3476,7 +3498,7 @@ rule main(sys) fails Text
         return _pin(sys.args[1], sys.files, sys.out)
     end
     if sys.args.len == 2 and sys.args[0] == "trust"
-        return _trust(sys.args[1], sys.files, sys.out)
+        return _trust(sys.args[1], sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.out)
     end
     if sys.args.len >= 2 and sys.args[0] == "fmt"
         return _fmt(sys.args, sys.files, sys.out)

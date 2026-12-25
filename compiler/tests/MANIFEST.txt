@@ -2349,3 +2349,6 @@ pass	compiler/tests/codex1/short_circuit_sibling.hua	3 examples: 3 passed
 pass	compiler/tests/codex1/regex_deep.hua	3 examples: 3 passed
 support	compiler/tests/codex1/plug/plugins/deep/deep.hua
 pass	compiler/tests/fold_ints/fold_ints.hua	5 examples: 5 passed
+reject	compiler/tests/plugins/native_project_trust_ignored/entry.hua	run `hua trust plugins/cdemo`
+support	compiler/tests/plugins/native_project_trust_ignored/plugins/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_project_trust_ignored/plugins/cdemo/cdemo_raw.hua
