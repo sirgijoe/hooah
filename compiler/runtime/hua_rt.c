@@ -17389,6 +17389,18 @@ HuaVal hua_dialogs_pick_folder(HuaVal cap, HuaVal title) {
 
 /* ---------------------------------------------------------------- regex */
 
+/* Set when a match gave up at the depth limit: the answer is then unknown, so the call is a Fail, never "no match". */
+#ifdef _MSC_VER
+static __declspec(thread) bool rx_too_deep;
+#else
+static __thread bool rx_too_deep;
+#endif
+static bool rx_depth_spent(int depth) {
+    if (depth <= 4096) return false;
+    rx_too_deep = true;
+    return true;
+}
+
 static bool rx_match_seq(const char* pat, const char* p_end, const char* txt, const char* s, const char** out_end, int depth);
 
 static const char* rx_find_close(const char* p, const char* p_end, char open_c, char close_c) {
@@ -17488,7 +17500,7 @@ static bool rx_match_class(const char* cls, const char* cls_end, uint32_t ch) {
 }
 
 static bool rx_match_atom(const char* atom, const char* atom_end, const char* txt, const char* s, const char** out_end, int depth) {
-    if (depth > 4096 || atom >= atom_end) return false;
+    if (rx_depth_spent(depth) || atom >= atom_end) return false;
     if (*atom == '(') {
         const char* close = rx_find_close(atom + 1, atom_end, '(', ')');
         const char* inner = (atom[1] == '?' && atom[2] == ':') ? atom + 3 : atom + 1;   /* (?:...) groups like (...): there are no captures */
@@ -17539,7 +17551,7 @@ static bool rx_match_atom(const char* atom, const char* atom_end, const char* tx
 }
 
 static bool rx_match_branch(const char* pat, const char* p_end, const char* txt, const char* s, const char** out_end, int depth) {
-    if (depth > 4096) return false;
+    if (rx_depth_spent(depth)) return false;
     if (pat >= p_end) { *out_end = s; return true; }
     if (*pat == '^') {
         if (s != txt) return false;
@@ -17843,7 +17855,9 @@ static bool rx_search(const char* pat, const char* txt, const char* start, const
     const char* p_end = pat + plen;
     for (const char* s = start; ; s += rx_step(s)) {
         const char* end = NULL;
-        if (rx_match_seq(pat, p_end, txt, s, &end, 0)) {
+        bool hit = rx_match_seq(pat, p_end, txt, s, &end, 0);
+        if (rx_too_deep) return false;
+        if (hit) {
             *m_start = s;
             *m_end = end;
             return true;
@@ -17853,14 +17867,23 @@ static bool rx_search(const char* pat, const char* txt, const char* start, const
     return false;
 }
 
+static HuaVal rx_gave_up(const char* pat) {
+    HuaVal fv[2] = { hua_text(pat), hua_text("the pattern is too long or too deeply repeated to match") };
+    const char* fn[2] = { "pattern", "reason" };
+    return hua_fail(hua_data("regex.BadPattern", 0, 2, fn, fv, NULL));
+}
+
 HuaVal hua_regex_matches(HuaVal pat, HuaVal txt) {
     const char* ps = (pat.tag == HUA_TEXT && pat.as.t) ? pat.as.t : "";
     const char* ts = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
     HuaVal bad;
     if (rx_bad(ps, &bad)) return bad;
+    rx_too_deep = false;
     const char* ms = NULL;
     const char* me = NULL;
-    return hua_pass(hua_bool(rx_search(ps, ts, ts, &ms, &me)));
+    bool hit = rx_search(ps, ts, ts, &ms, &me);
+    if (rx_too_deep) return rx_gave_up(ps);
+    return hua_pass(hua_bool(hit));
 }
 
 HuaVal hua_regex_find(HuaVal pat, HuaVal txt) {
@@ -17868,9 +17891,10 @@ HuaVal hua_regex_find(HuaVal pat, HuaVal txt) {
     const char* ts = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
     HuaVal bad;
     if (rx_bad(ps, &bad)) return bad;
+    rx_too_deep = false;
     const char* ms = NULL;
     const char* me = NULL;
-    if (!rx_search(ps, ts, ts, &ms, &me)) return hua_pass(hua_absent());
+    if (!rx_search(ps, ts, ts, &ms, &me)) return rx_too_deep ? rx_gave_up(ps) : hua_pass(hua_absent());
     return hua_pass(hua_hold(hua_text_n(ms, (size_t)(me - ms))));
 }
 
@@ -17879,6 +17903,7 @@ HuaVal hua_regex_find_all(HuaVal pat, HuaVal txt) {
     const char* ts = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
     HuaVal bad;
     if (rx_bad(ps, &bad)) return bad;
+    rx_too_deep = false;
     HuaVal out = hua_list_new();
     const char* cur = ts;
     for (;;) {
@@ -17892,6 +17917,7 @@ HuaVal hua_regex_find_all(HuaVal pat, HuaVal txt) {
             cur = ms + rx_step(ms);
         }
     }
+    if (rx_too_deep) return rx_gave_up(ps);
     return hua_pass(out);
 }
 
@@ -17900,6 +17926,7 @@ HuaVal hua_regex_replace(HuaVal pat, HuaVal txt, HuaVal repl) {
     const char* ts = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
     HuaVal bad;
     if (rx_bad(ps, &bad)) return bad;
+    rx_too_deep = false;
     const char* rs = (repl.tag == HUA_TEXT && repl.as.t) ? repl.as.t : "";
     SB sb = {0};
     const char* cur = ts;
@@ -17916,9 +17943,11 @@ HuaVal hua_regex_replace(HuaVal pat, HuaVal txt, HuaVal repl) {
             cur = ms + rx_step(ms);
         }
     }
+    if (rx_too_deep) { xfree(sb.buf); return rx_gave_up(ps); }
     sb_str(&sb, cur);
     HuaVal out = hua_text(sb.buf ? sb.buf : "");
     xfree(sb.buf);
+    if (rx_too_deep) return rx_gave_up(ps);
     return hua_pass(out);
 }
 
@@ -17927,6 +17956,7 @@ HuaVal hua_regex_split(HuaVal pat, HuaVal txt) {
     const char* ts = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
     HuaVal bad;
     if (rx_bad(ps, &bad)) return bad;
+    rx_too_deep = false;
     HuaVal out = hua_list_new();
     const char* start = ts;   /* where the piece being built begins */
     const char* cur = ts;     /* where the next search begins */
@@ -17945,6 +17975,7 @@ HuaVal hua_regex_split(HuaVal pat, HuaVal txt) {
         cur = me;
     }
     hua_list_add(&out, hua_text(start));
+    if (rx_too_deep) return rx_gave_up(ps);
     return hua_pass(out);
 }
 

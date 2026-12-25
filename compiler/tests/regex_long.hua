@@ -1,0 +1,22 @@
+// A match that needs more steps than the matcher follows is Fail(regex.BadPattern), never a quiet "no match".
+rule long(n Int) Text
+    s = ""
+    each i from 0..n
+        s += "a"
+    end
+    s
+end
+
+rule answer(n Int) Text
+    s = long(n)
+    when regex.matches(s, s)
+        Pass(b) => return f"{b}"
+        Fail(_) => return "error"
+    end
+end
+
+>> answer(100) == "true"
+>> answer(9000) == "error"
+rule main(sys)
+    sys.print(answer(9000))
+end

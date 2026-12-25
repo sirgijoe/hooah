@@ -2354,3 +2354,4 @@ support	compiler/tests/plugins/native_project_trust_ignored/plugins/cdemo/cdemo.
 support	compiler/tests/plugins/native_project_trust_ignored/plugins/cdemo/cdemo_raw.hua
 pass	compiler/tests/ui_shapes_smooth.hua	1 examples: 1 passed
 pass	compiler/tests/utf8_in.hua	1 examples: 1 passed
+pass	compiler/tests/regex_long.hua	2 examples: 2 passed
