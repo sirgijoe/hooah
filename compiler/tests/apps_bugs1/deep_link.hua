@@ -1,0 +1,6 @@
+// a path below a link that leads out of a read_only folder is Denied even when it does not exist
+rule main(sys)
+    f = sys.files.read_only("in")
+    sys.print(f"deep: {f.read("away/a/b")}")
+    sys.print(f"plain: {f.read("no/such/file")}")
+end

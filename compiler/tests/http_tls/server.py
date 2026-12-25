@@ -39,6 +39,7 @@ class H(BaseHTTPRequestHandler):
         elif p == "/redir_rel": self._send(301, b"", [("Location", "text")])
         elif p == "/redir3": self._send(307, b"", [("Location", "/echo")])
         elif p == "/loop": self._send(302, b"", [("Location", "/loop")])
+        elif p == "/down": self._send(302, b"", [("Location", "http://127.0.0.1:1/text")])
         elif p == "/big": self._send(200, BIG, ctype="application/octet-stream")
         elif p == "/close":
             self.send_response(200); self.send_header("Connection", "close"); self.end_headers(); self.wfile.write(b"until close"); self.close_connection = True

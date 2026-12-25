@@ -4482,12 +4482,13 @@ static HuaVal join_rel_try(const char* root, const char* rel, bool fake, bool* d
         bool have = false;
         if (realpath(full.as.t, rf)) have = true;
         else {
-            /* target does not exist yet (a write): check the folder it would go in */
+            /* target does not exist: check the nearest folder above it that does (a link there decides where it would be) */
             size_t fl = strlen(full.as.t);
-            if (fl < sizeof parent) {
-                memcpy(parent, full.as.t, fl + 1);
-                char* slash = strrchr(parent, '/');
-                if (slash && slash != parent) { *slash = '\0'; have = realpath(parent, rf) != NULL; }
+            if (fl >= sizeof parent) { *denied = true; return hua_text(""); }   /* too long to follow */
+            memcpy(parent, full.as.t, fl + 1);
+            for (char* slash = strrchr(parent, '/'); !have && slash && slash != parent; slash = strrchr(parent, '/')) {
+                *slash = '\0';
+                have = realpath(parent, rf) != NULL;
             }
         }
         if (have && realpath(root, rr)) {
@@ -15785,6 +15786,7 @@ static int hc_redirect(HttpC* c) {
     HcTarget nt;
     if (hc_parse_url(full, &nt) != 0) { hc_fail(c, HCE_FAILED, "the redirect goes to an address that is not http or https"); xfree(full); return -1; }
     xfree(full);
+    if (c->t.scheme_https && !nt.scheme_https) { hc_target_free(&nt); hc_fail(c, HCE_FAILED, "the redirect goes from https to http"); return -1; }
     int same = nt.scheme_https == c->t.scheme_https && nt.port == c->t.port && hc_ieq_n(nt.host, c->t.host, strlen(c->t.host) + 1);
     if (!same) {
         char* nh = hc_drop_headers(c->hdrs, "authorization,cookie,proxy-authorization");

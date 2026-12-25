@@ -106,7 +106,11 @@ rule _is_self_path(resolved Text, repo_root Text, is_win Bool) Bool
     false
 end
 
+>> _is_abs("\\\\server\\share", true) and _is_abs("\\x", true) and not _is_abs("\\x", false) and not _is_abs("a\\x", true)
 rule _is_abs(p Text, is_win Bool) Bool
+    if is_win and p.starts_with("\\")
+        return true
+    end
     if p.starts_with("/")
         return true
     end
@@ -917,7 +921,43 @@ rule run_spec_subproc(runner proc.Runner, cfg McpCfg, spec CliSpec) ToolRes
     _with_notes(_run_bin(runner, cfg, spec.cli), spec.notes)
 end
 
+rule _parsed_args(src Text) {Text: json.Value}
+    json.parse<{Text: json.Value}>(src).or({Text: json.Value}())
+end
+
+// Names and paths go on the `hua` command line, where one that starts with "-" would be read as a flag. `body` and `for` are free
+// text and are not looked at.
+>> _flag_arg(_parsed_args("{\"name\": \"--root\"}")) == "name"
+>> _flag_arg(_parsed_args("{\"edits\": [{\"file\": \"-x\"}]}")) == "file"
+>> _flag_arg(_parsed_args("{\"name\": \"twice\", \"body\": \"-x\", \"for\": \"-y\"}")) == ""
+rule _flag_arg(args {Text: json.Value}) Text
+    keys = ["name", "target", "rule_name", "symbol", "old", "new", "delete", "topics", "file", "entry", "folder"]
+    each k from keys
+        if _str_arg(args, k).starts_with("-")
+            return k
+        end
+    end
+    when args.get("edits")
+        Absent => return ""
+        Hold(v) =>
+            each item from v.as_list.or([json.Value]())
+                each em from [item.as_map.or({Text: json.Value}())]
+                    each k from keys
+                        if _str_arg(em, k).starts_with("-")
+                            return k
+                        end
+                    end
+                end
+            end
+    end
+    ""
+end
+
 rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args {Text: json.Value}, seq Int) ToolRes
+    flagged = _flag_arg(args)
+    if flagged != ""
+        return ToolRes(f"`{flagged}` cannot start with `-`", true)
+    end
     spec = _prepare_read_cli(files, cfg, name, args)
     if spec.kind != "other"
         return run_spec_subproc(runner, cfg, spec)

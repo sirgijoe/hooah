@@ -36,6 +36,16 @@ if build link_write; then
   cd "$ROOT" || exit 1
 fi
 
+# ---- a path that does not exist below a link out of a read_only folder is refused, not looked for
+if build deep_link; then
+  mkdir -p "$T/dl/in" "$T/dl/out"; cd "$T/dl" || exit 1
+  ln -s ../out in/away
+  timeout 30 "$T/deep_link" >"$T/o" 2>&1
+  has "$T/o" 'deep: Fail(fs.Denied(path: "away/a/b"))' "below a link out of the folder"
+  has "$T/o" 'plain: Fail(fs.NotFound(path: "no/such/file"))' "a path that is just not there"
+  cd "$ROOT" || exit 1
+fi
+
 # ---- copy keeps the permissions, and so does writing a new file and replacing the old one with it
 if build keep_mode; then
   mkdir "$T/km"; cd "$T/km" || exit 1

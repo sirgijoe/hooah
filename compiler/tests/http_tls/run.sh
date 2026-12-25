@@ -56,6 +56,7 @@ for scheme in http https; do
   expect "$scheme redirect (relative, same host)" "status=200 ok=true len=5 sha256=$SHA_HELLO body=hello" "$(run get $B/redir)"
   expect "$scheme redirect (absolute, same host)" "status=200 ok=true len=5 sha256=$SHA_HELLO body=hello" "$(run get $B/redir_abs)"
   expect "$scheme redirect (relative path)" "status=200 ok=true len=5 sha256=$SHA_HELLO body=hello" "$(run get $B/redir_rel)"
+  if [ $scheme = https ]; then expect "https to http redirect is refused" "error Failed $B/down the redirect goes from https to http" "$(run get $B/down)"; fi
   expect "$scheme redirect loop stops" "error Failed $B/loop too many redirects (more than 10)" "$(run get $B/loop)"
   want=$("$PY" -I -c 'import hashlib;print(hashlib.sha256((bytes(range(251))*5000)[:1048576]).hexdigest())')
   expect "$scheme 1 MB body" "status=200 ok=true len=1048576 sha256=$want" "$(run get $B/big)"
