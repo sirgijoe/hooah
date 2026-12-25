@@ -32,3 +32,4 @@ STATE.md
 hooah bench/
 corpus_updated/
 to_delete/
+/plugins/trusted-local.json
