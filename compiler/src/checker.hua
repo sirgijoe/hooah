@@ -10280,6 +10280,10 @@ rule _lost_in_copies(modn Text, prog ast.ProgramAst, mods {Text: ast.ProgramAst}
         end
     end
     each v from vars
+        // a number or text parameter is the rule's own value: changing it is not a lost change
+        if v.kind == "param" and _copy_noun(prog, mods, v.ty) == ""
+            continue
+        end
         chg = [CopyChange]()
         each sid from v.scope
             cp = _copy_change(prog, mods, sid, v)

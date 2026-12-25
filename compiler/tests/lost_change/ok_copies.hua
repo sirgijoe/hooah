@@ -186,7 +186,15 @@ rule trail(out io.Out, xs [Int], n Int)
     end
 end
 
+// a number or text parameter is the rule's own value
+rule bumped(k Int, s Text) Int
+    k += 1
+    s += "a"
+    3
+end
+
 rule main(sys)
+    sys.print(bumped(1, "a"))
     shown(sys.out, [Acct("a", 1, [])])
     trail(sys.out, [Int](), 2)
 end
