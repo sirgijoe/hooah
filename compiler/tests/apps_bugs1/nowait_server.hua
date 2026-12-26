@@ -20,7 +20,12 @@ rule serve(n net.Net, out io.Out, clock time.Clock) Nothing fails net.Error
     Pass(Nothing)
 end
 
+// Run with no argument (as the fixture comparisons do) it does nothing: a real run prints a port that changes every time.
 rule main(sys)
+    if sys.args.is_empty
+        sys.print("usage: nowait_server serve")
+        return
+    end
     when serve(sys.net, sys.out, sys.clock)
         Pass(_) => return
         Fail(e) => sys.warn(f"server: {e}")

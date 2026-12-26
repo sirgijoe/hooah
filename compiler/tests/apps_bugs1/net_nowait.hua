@@ -111,6 +111,10 @@ rule trickle_stream(client http.Client, clock time.Clock, url Text) Text
 end
 
 rule main(sys)
+    if sys.args.is_empty
+        sys.print("usage: net_nowait <path of nowait_server>")
+        return
+    end
     when slow_reader(sys.net, sys.clock)
         Pass(t) => sys.print(t)
         Fail(e) => sys.print(f"slow_reader failed: {e}")
@@ -121,7 +125,7 @@ rule main(sys)
     end
     sys.print(unanswered(sys.net, sys.clock))
     sys.print(refused(sys.net))
-    server = sys.proc.start(sys.args[0], [], ".")
+    server = sys.proc.start(sys.args[0], ["serve"], ".")
     defer sys.proc.close(server)
     port = sys.proc.read_line(server).or("0")
     url = f"http://127.0.0.1:{port}/"
