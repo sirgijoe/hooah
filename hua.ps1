@@ -176,7 +176,8 @@ if ($Command -eq "pin" -or $Command -eq "trust") {   # hua pin <plugin folder>: 
 }
 # test <folder> [--recursive|-r]: `hua test` on every .hua file with `>>` examples that `bin\hua.exe testlist` lists (the folder itself; with --recursive
 # its subfolders too, docs/DESIGN-module-roots.md 2.7); the output of each failing file (at most 5 lines, without its own summary), then one summary line.
-# A used module that is itself in the list runs its examples only in its own run (HUA_TEST_LISTED). Exit 1 when one fails or none has examples. Same as hua.sh. UNTESTED-WIN
+# A used module that is itself in the list runs its examples only in its own run (HUA_TEST_LISTED). The files without examples are checked (B74).
+# Exit 1 when one fails or does not compile, or none has examples. Same as hua.sh.
 $TestRec = $false
 if ($Command -eq "test" -and $all.Count -eq 3 -and (@("--recursive", "-r") -contains [string]$all[2]) -and (Test-Path -LiteralPath ([string]$all[1]) -PathType Container)) { $TestRec = $true; $all = @($all[0], $all[1]) }
 if ($Command -eq "test" -and $all.Count -eq 3 -and (@("--recursive", "-r") -contains [string]$all[1]) -and (Test-Path -LiteralPath ([string]$all[2]) -PathType Container)) { $TestRec = $true; $all = @($all[0], $all[2]) }
@@ -192,15 +193,15 @@ if ($Command -eq "test" -and $all.Count -eq 2 -and (Test-Path -LiteralPath ([str
     $tlRc = $LASTEXITCODE
     $ErrorActionPreference = $prevEap
     $notes = @(Get-Content -LiteralPath $noteFile | Where-Object { $_ -ne "" }); Remove-Item -LiteralPath $noteFile -ErrorAction SilentlyContinue
-    if ($tlRc -ne 0) { $notes | ForEach-Object { [Console]::Error.WriteLine($_) }; exit $tlRc }
+    $bareArgs = @($tlArgs) + "--no-examples"
+    $ErrorActionPreference = "Continue"
+    $bare = @(& $HuaTool @bareArgs 2>$null | ForEach-Object { "$_" } | Where-Object { $_ -ne "" })
+    $ErrorActionPreference = $prevEap
+    if ($tlRc -ne 0 -and -not ($tlRc -eq 1 -and $bare.Count -gt 0)) { $notes | ForEach-Object { [Console]::Error.WriteLine($_) }; exit $tlRc }
     $listFile = [System.IO.Path]::GetTempFileName()
     Set-Content -LiteralPath $listFile -Value @($rels | ForEach-Object { Join-Path $D ($_ -replace '/', '\') }) -Encoding UTF8
     $self = $MyInvocation.MyCommand.Path; $n = 0; $failed = @(); $skip = 0; $hf = ""; $hint0 = $env:HUA_TEST_HINT; $env:HUA_TEST_HINT = "0"
-    if (-not $TestRec) {
-        foreach ($f in (Get-ChildItem -LiteralPath ([string]$all[1]) -File | Where-Object { $_.Extension -eq ".hua" })) {
-            if (-not (Select-String -LiteralPath $f.FullName -Pattern '^\s*>>' -Quiet)) { $skip++ }
-        }
-    }
+    if (-not $TestRec) { $skip = $bare.Count }
     $env:HUA_TEST_LISTED = $listFile
     $ErrorActionPreference = "Continue"   # under Stop, Windows PowerShell ends the whole run at the first line a test writes to stderr (a warning)
     foreach ($r in $rels) {
@@ -211,6 +212,12 @@ if ($Command -eq "test" -and $all.Count -eq 2 -and (Test-Path -LiteralPath ([str
         $failed += $r
         if (-not $hf -and (($o -join "`n") -match '(?m)^\d+ examples?: \d+ passed, [1-9]\d* failed\r?$')) { $hf = $fp }
         $o | Where-Object { $_ -notmatch '^(PASS |\d+ examples?: )' } | Select-Object -First 5 | ForEach-Object { Write-Host $_ }
+    }
+    foreach ($r in $bare) {
+        $o = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $self check (Join-Path $D ($r -replace '/', '\')) 2>&1 | ForEach-Object { "$_" })
+        if ($LASTEXITCODE -eq 0) { continue }
+        $n++; $failed += $r
+        $o | Select-Object -First 5 | ForEach-Object { Write-Host $_ }
     }
     $ErrorActionPreference = $prevEap
     Remove-Item Env:HUA_TEST_LISTED -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $listFile -ErrorAction SilentlyContinue

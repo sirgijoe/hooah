@@ -107,7 +107,7 @@ case "$CMD" in check|build|test|pin|trust) hua_strict "$@" ;; esac
 # test <folder> [--recursive|-r]: `hua test` on every .hua file with `>>` examples that `bin/hua testlist` lists (the folder itself; with --recursive its
 # subfolders too, see docs/DESIGN-module-roots.md 2.7); the output of each failing file (at most 5 lines, without its own summary), then one summary
 # line. Each file is its own entry; a used module that is itself in the list runs its examples only in its own run (HUA_TEST_LISTED), one that is not
-# runs them with every file that uses it. Exit 1 when one fails or none has examples.
+# runs them with every file that uses it. The files without examples are checked (B74). Exit 1 when one fails or does not compile, or none has examples.
 _tr=""
 if [ "$CMD" = "test" ] && [ $# -eq 3 ] && [ -d "$2" ] && { [ "$3" = "--recursive" ] || [ "$3" = "-r" ]; }; then _tr=--recursive; set -- "$1" "$2"; fi
 if [ "$CMD" = "test" ] && [ $# -eq 3 ] && [ -d "$3" ] && { [ "$2" = "--recursive" ] || [ "$2" = "-r" ]; }; then _tr=--recursive; set -- "$1" "$3"; fi
@@ -117,9 +117,8 @@ if [ "$CMD" = "test" ] && [ $# -eq 2 ] && [ -d "$2" ]; then
   trap 'rm -rf "$_TL"' EXIT
   "$HUA" testlist "$D" $_tr >"$_TL/rel" 2>"$_TL/note"
   while IFS= read -r r; do [ -n "$r" ] && printf '%s\n' "$D/$r"; done <"$_TL/rel" >"$_TL/listed"
-  if [ -z "$_tr" ]; then
-    for f in "$D"/*.hua; do [ -f "$f" ] || continue; grep -q '^[[:space:]]*>>' "$f" || _skip=$((_skip + 1)); done
-  fi
+  "$HUA" testlist "$D" $_tr --no-examples >"$_TL/bare" 2>/dev/null
+  [ -z "$_tr" ] && _skip=$(grep -c . "$_TL/bare")
   while IFS= read -r r; do
     [ -n "$r" ] || continue
     f="$D/$r"; _n=$((_n + 1))
@@ -128,6 +127,12 @@ if [ "$CMD" = "test" ] && [ $# -eq 2 ] && [ -d "$2" ]; then
     [ -z "$_hf" ] && printf '%s\n' "$_o" | grep -Eq '^[0-9]+ examples?: [0-9]+ passed, [1-9][0-9]* failed$' && _hf=$f
     printf '%s\n' "$_o" | grep -Ev '^(PASS |[0-9]+ examples?: )' | head -n 5
   done <"$_TL/rel"
+  while IFS= read -r r; do
+    [ -n "$r" ] || continue
+    _o=$(sh "$ROOT/hua.sh" check "$D/$r" </dev/null 2>&1) && continue
+    _n=$((_n + 1)); _nf=$((_nf + 1)); _fail="$_fail${_fail:+, }$r"
+    printf '%s\n' "$_o" | head -n 5
+  done <"$_TL/bare"
   grep -v '^$' "$_TL/note"
   _sk=""; [ $_skip -gt 0 ] && _sk=" ($_skip without examples)"
   [ $_n -eq 0 ] && { echo "test $D: no .hua files with examples$_sk"; exit 1; }

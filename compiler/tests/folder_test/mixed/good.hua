@@ -1,0 +1,4 @@
+>> two() == 2
+rule two() Int
+    2
+end

@@ -2378,3 +2378,7 @@ probe	compiler/tests/rv_faults/ui_key_capital.hua
 probe	compiler/tests/rv_faults/ui_key_ctrl_v.hua
 probe	compiler/tests/rv_faults/ui_key_second.hua
 probe	compiler/tests/rv_faults/file_limit.hua
+# B74: `hua test <folder>` also checks a file without examples; run with compiler/tests/folder_test/run.sh and run.ps1
+reject	compiler/tests/folder_test/only/broken.hua	returns Text, expected Int
+reject	compiler/tests/folder_test/mixed/broken.hua	returns Text, expected Int
+pass	compiler/tests/folder_test/mixed/good.hua	1 examples: 1 passed, 0 failed

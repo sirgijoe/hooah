@@ -1,0 +1,4 @@
+// No examples and nothing uses it: `hua test <folder>` must still check it (B74).
+rule broken() Int
+    "text"
+end

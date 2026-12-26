@@ -18,7 +18,12 @@ if (($o -join "`n") -ne ($want -join "`n")) { Bad "W3 testlist: $($o -join ' | '
 $o = @(& $HuaExe testlist (Join-Path $D "buildcat") --recursive 2>$null | ForEach-Object { "$_" })
 $want = @(Get-Content -LiteralPath (Join-Path $D "buildcat.testlist") | Where-Object { $_ -ne "" })
 if (($o -join "`n") -ne ($want -join "`n")) { Bad "W4 testlist build category: $($o -join ' | ')" }
-$o = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $Hua test (Join-Path $D "buildcat") --recursive 2>&1 | ForEach-Object { "$_" })
+# a copy without the reject fixture bad_moved.hua: it does not compile, so the folder test fails on it (B74)
+$Tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("modroot." + [guid]::NewGuid().ToString("N"))
+Copy-Item -Recurse (Join-Path $D "buildcat") $Tmp
+Remove-Item (Join-Path $Tmp "bad_moved.hua")
+$o = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $Hua test $Tmp --recursive 2>&1 | ForEach-Object { "$_" })
 if ($LASTEXITCODE -ne 0 -or -not (($o -join "`n").Contains('3 files pass'))) { Bad "W4 test -r runs build\ files: $($o -join ' | ')" }
+Remove-Item -Recurse -Force $Tmp
 if ($fail -eq 0) { Write-Host "modroot (Windows): all checks pass" }
 exit $fail

@@ -49,14 +49,18 @@ cp -r "$D/proj" "$T/p7"; sh "$HS" new gear "$T/p7/fishing" >"$T/o" 2>&1 && head 
 sh "$HS" status "$D/proj" >"$T/o" 2>&1; grep -q '^module root: .*proj (.*proj/hua.toml)$' "$T/o" || bad "S8 status root line: $(one "$T/o")"
 sh "$HS" status "$D/flat" >"$T/o" 2>&1; grep -q '^module root:' "$T/o" && bad "S8 status prints a root line without hua.toml: $(one "$T/o")"
 # S9 hua test <folder> [--recursive]
+# B74: the reject fixtures bad_*.hua have no examples and do not compile, so the folder as it is fails; the other checks use a copy without them
 sh "$HS" test "$D/proj" >"$T/o" 2>&1; rc=$?
-[ $rc -eq 0 ] && grep -Fq 'note: 2 subfolders with examples were not tested; add --recursive' "$T/o" && grep -Fq 'test compiler/tests/modroot/proj: 2 files pass (5 without examples)' "$T/o" || bad "S9 no flag (rc $rc): $(one "$T/o")"
-sh "$HS" test "$D/proj" --recursive >"$T/o" 2>&1; rc=$?
-[ $rc -eq 0 ] && grep -Fq 'test compiler/tests/modroot/proj: 5 files pass' "$T/o" && ! grep -q '^note' "$T/o" || bad "S9 --recursive (rc $rc): $(one "$T/o")"
-cp -r "$D/proj" "$T/q1"; printf '\n>> kind() == "fly"\n' >>"$T/q1/fishing/bait.hua"
+[ $rc -eq 1 ] && grep -Fq '7 files, 5 FAIL (bad_case.hua, bad_device.hua, bad_missing.hua, bad_moved.hua, bad_plugins.hua) (5 without examples)' "$T/o" || bad "S9 files without examples are checked (rc $rc): $(one "$T/o")"
+cp -r "$D/proj" "$T/p9"; rm "$T/p9"/bad_*.hua "$T/p9"/fishing/bad_*.hua
+sh "$HS" test "$T/p9" >"$T/o" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -Fq 'note: 2 subfolders with examples were not tested; add --recursive' "$T/o" && grep -Fq "test $T/p9: 2 files pass" "$T/o" || bad "S9 no flag (rc $rc): $(one "$T/o")"
+sh "$HS" test "$T/p9" --recursive >"$T/o" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -Fq "test $T/p9: 5 files pass" "$T/o" && ! grep -q '^note' "$T/o" || bad "S9 --recursive (rc $rc): $(one "$T/o")"
+cp -r "$T/p9" "$T/q1"; printf '\n>> kind() == "fly"\n' >>"$T/q1/fishing/bait.hua"
 HUA_TEST_HINT=0 sh "$HS" test "$T/q1" -r >"$T/o" 2>&1; rc=$?
 [ $rc -eq 1 ] && [ "$(grep -c 'FAIL fishing/bait.hua: line 7' "$T/o")" = 1 ] && grep -Fq "5 files, 1 FAIL (fishing/bait.hua)" "$T/o" || bad "S9 inside, once (rc $rc): $(one "$T/o")"
-cp -r "$D/proj" "$T/q2"; printf '\n>> double(1) == 3\n' >>"$T/q2/pf.hua"
+cp -r "$T/p9" "$T/q2"; printf '\n>> double(1) == 3\n' >>"$T/q2/pf.hua"
 HUA_TEST_HINT=0 sh "$HS" test "$T/q2/fishing" -r >"$T/o" 2>&1; rc=$?
 [ $rc -eq 1 ] && grep -Fq 'FAIL pf.hua: line' "$T/o" || bad "S9 outside, still run (rc $rc): $(one "$T/o")"
 HUA_TEST_HINT=0 sh "$HS" test "$T/q1" >"$T/o" 2>&1; rc=$?
@@ -68,9 +72,10 @@ mkdir "$T/empty"; "$H" testlist "$T/empty" >/dev/null 2>&1; [ $? -eq 1 ] || bad 
 # S11 (group 20) a source folder named build is walked; a build folder with no .hua beneath it (generated output) is still skipped
 B="$D/buildcat"
 "$H" testlist "$B" --recursive >"$T/o" 2>/dev/null && cmp -s "$T/o" "$D/buildcat.testlist" || bad "S11 testlist build category: $(one "$T/o")"
-sh "$HS" test "$B" --recursive >"$T/o" 2>&1; rc=$?
-[ $rc -eq 0 ] && grep -Fq 'test compiler/tests/modroot/buildcat: 3 files pass' "$T/o" || bad "S11 test -r runs build/ files (rc $rc): $(one "$T/o")"
-cp -r "$B" "$T/b1"; printf '\n>> speed() == 4\n' >>"$T/b1/build/perf/probe.hua"
+cp -r "$B" "$T/b0"; rm "$T/b0/bad_moved.hua"
+sh "$HS" test "$T/b0" --recursive >"$T/o" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -Fq "test $T/b0: 3 files pass" "$T/o" || bad "S11 test -r runs build/ files (rc $rc): $(one "$T/o")"
+cp -r "$T/b0" "$T/b1"; printf '\n>> speed() == 4\n' >>"$T/b1/build/perf/probe.hua"
 HUA_TEST_HINT=0 sh "$HS" test "$T/b1" -r >"$T/o" 2>&1; rc=$?
 [ $rc -eq 1 ] && grep -Fq 'FAIL build/perf/probe.hua: line' "$T/o" || bad "S11 unimported nested build module, failing example (rc $rc): $(one "$T/o")"
 sh "$HS" impact "$B/app.hua" speed >"$T/o" 2>&1

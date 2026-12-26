@@ -4867,13 +4867,17 @@ end
 // Group 19 `hua testlist <folder> [--recursive|-r]`: the .hua files with a `>>` line that `hua test <folder>` runs, one path per line relative to the
 // folder (with `/`), level by level, each folder in name order. Dot folders, node_modules, plugins, links to folders and `build` folders without .hua (impact.skip_folder) are skipped. Without
 // --recursive only the folder itself, and a note on stderr counts the subfolders that hold examples. Nothing found: exit 1.
+// `--no-examples` (for the launchers, B74) lists the other .hua files of the same walk, which `hua test <folder>` only checks.
 rule _testlist(args [Text], files fs.Files, out io.Out) fails Text
     usage = _usage("testlist")
     dir = ""
     rec = false
+    bare = false
     each a from args[1..args.len]
         if a == "--recursive" or a == "-r"
             rec = true
+        else if a == "--no-examples"
+            bare = true
         else if a.starts_with("-")
             return Fail(_unknown_flag("testlist", a))
         else if dir == ""
@@ -4913,10 +4917,10 @@ rule _testlist(args [Text], files fs.Files, out io.Out) fails Text
                             if not inf.is_link
                                 next_level.add(r2)
                             end
-                        else if nm.ends_with(".hua") and _has_example(fd.cap.read(fd.under + r2).or(""))
+                        else if nm.ends_with(".hua") and _has_example(fd.cap.read(fd.under + r2).or("")) != bare
                             if depth == 0 or rec
                                 found.add(r2)
-                            else
+                            else if not bare
                                 top = r2.split("/")[0]
                                 if not (top in sub_with)
                                     sub_with.add(top)
@@ -4939,7 +4943,7 @@ rule _testlist(args [Text], files fs.Files, out io.Out) fails Text
         end
         out.warn(f"note: {_count_of(sub_with.len, "subfolder")} with examples {verb} not tested; add --recursive")
     end
-    if found.len == 0
+    if found.len == 0 and not bare
         return Fail("")
     end
     Pass("")

@@ -43,6 +43,7 @@ jobs:
           sh ./compiler/tests/agent_cmds/run.sh
           sh ./compiler/tests/dev_tools/run.sh
           sh ./compiler/tests/fm_loader/run.sh
+          sh ./compiler/tests/folder_test/run.sh
           sh ./compiler/tests/impact_project/run.sh
           sh ./compiler/tests/patch_strict/run.sh
           sh ./compiler/tests/patch_perms/run.sh
