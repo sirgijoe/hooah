@@ -1,4 +1,5 @@
-// A port that is listened on is taken on every system, also under another address of this machine; after close it is free again.
+// A port that is listened on is taken on Windows and Linux, also under another address of this machine (macOS allows that,
+// as BSD does); after close it is free again everywhere.
 // takes the port, tries it again under the wildcard address, and finishes one connection on it
 rule first(n net.Net) Text fails net.Error
     ls = n.listen("127.0.0.1:47391")?

@@ -38,7 +38,8 @@ for f in $(find compiler/src plugins tools compiler/tests -name '*.hua' | sort);
   rm -f "$d/.fmt_probe_$$.hua"
   [ $r1 -eq $r2 ] || bad "formatting changed whether $f builds"
   # formatting may collapse a run of blank lines, which moves the rule line numbers named in the C (`entry.main (line 40)`): compare without them
-  sed 's/(line [0-9][0-9]*)/(line N)/g' "$T/c1.c" >"$T/c1n.c" 2>/dev/null; sed 's/(line [0-9][0-9]*)/(line N)/g' "$T/c2.c" >"$T/c2n.c" 2>/dev/null
+  LINES_OUT='s/(line [0-9][0-9]*)/(line N)/g; s/hua_at([0-9][0-9]*)/hua_at(N)/g'
+  sed "$LINES_OUT" "$T/c1.c" >"$T/c1n.c" 2>/dev/null; sed "$LINES_OUT" "$T/c2.c" >"$T/c2n.c" 2>/dev/null
   [ $r1 -ne 0 ] || cmp -s "$T/c1n.c" "$T/c2n.c" || bad "formatting changed the C code of $f"
 done
 [ $n -gt 500 ] || bad "found only $n files to format"

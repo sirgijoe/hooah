@@ -49,15 +49,15 @@
 <!-- chunk: core_brief -->
 - **Syntax & Blocks:**
   - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value` (literals and arithmetic on them), leading `_` = file-private.
+  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
-  - `Int` assigned to `Float` converts; a variable keeps one type, except that one given both `Int` and `Float` is a `Float`. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
-  - Text: `+` or `f"...{expr}..."` (a `{...}` may hold quoted text: `f"{names.join(", ")}"`). Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
+  - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
+  - Text: `+` or `f"...{expr}..."` . Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
@@ -72,7 +72,7 @@
   - `main` returns `Nothing` (code 0; `Fail` -> stderr, code 1; a `fails` `main` returns `Pass(Nothing)` on success). `sys.args[0]` is the first user arg. `sys.exit(n)` ends at once (`Int` 0..255, else fault R814; `main` only).
   - A call with a side effect (`.pop()`, `.add(..)`, `.remove_at(..)`, `.remove(..)`, a call that uses `sys.out`, `rng` or another capability) next to another part of the same expression that uses what it changes, or that has a side effect of its own in a map literal, range, slice, index or assignment target, is an error: "bind the call to a variable first" (`v = xs.pop()` on its own line, then use `v`). `f"{xs.pop()}{xs.pop()}"` and `a() + b()` run left to right.
   - A rule that returns a value must end in a value on every path: an `if` without `else`, a loop, or a literal `when` with no `_` arm as the last statement is an error. When the last statement is a `when`, it must cover every variant (or `Hold` and `Absent`, `Pass` and `Fail`, `true` and `false`) or end in `_`.
-  - A rule with `fails E` must return `Pass(value)` or `Fail(e)` (never bare `T`; in a `Nothing fails E` rule a bare `return`, or reaching `end`, is `Pass(Nothing)`); `Pass`/`Fail` in a rule without `fails` is an error.
+  - A rule with `fails E` must return `Pass(value)` or `Fail(e)` (never bare `T`, but `Nothing` rules may just `return`); `Pass`/`Fail` in a rule without `fails` is an error.
   - Lists, maps and records copy on assignment: after `b = a` and `b.add(3)`, `a` is unchanged.
   - Names are ASCII only; in strings the only escapes are `\n \r \t \$ \" \\` (`\$` is a literal `$`), any other `\x` is an error. `_` between digits is ignored (`1_000_000`). A `//` comment after a value is an error when all of it is code with names of the file (`slot // RESOURCES * 3600`, `n // 2`): "`//` starts a comment, so `RESOURCES * 3600` is dropped; for integer division write `div`, ..". In a remark add a word: `// that is w * h`. An `Int` literal beside Floats must be exactly representable as a Float (`9007199254740993` is an error, `9007199254740994` is not). A constant `Int` expression that does not fit in 64 bits (`4000000000 * 4000000000`) is an error when checking. A list or map literal holds one type (`[1, "a"]` is an error; use a `data` record), except a literal passed directly to `json.emit`.
   - `Int(s)` / `Float(s)` are strict: leading spaces, hex, `inf` and `nan` give `Absent` (`Int(s)` also on overflow). Float division by zero is a fault (R802). `Int` `+` `-` `*` that overflows is fault R801, never a wrap. An empty `[]`, `{}` or `Absent` takes its type from the first thing stored in it (`xs.add(e)`, `xs[i] = e`, `m[k] += d`, `xs.concat(list)`, `xs = call()`, `b = Hold(e)`); a name still open at the end of its block is an error ("cannot tell what `xs` holds": write `xs = [Int]()`), so R813 can only come from untyped JSON. An `Int` and a `Float` are equal only when they are exactly the same number.
@@ -83,7 +83,7 @@
   - `xs.map(rule)`, `.keep`, `.any`, `.all`, `.sorted` and `.fold` take an inline rule (`x => x * 2`), the NAME of a one-parameter rule (`double`) or a variable, parameter or field that holds one.
   - Lists `[T]`: `.len`, `.is_empty`, `.add(x)` (mutates in place), `.remove_at(i)` -> `T`, `.pop()` -> `T?` (`Absent` when empty: `xs.pop().or(d)`), `.get(i)` -> `T?`, `.first` / `.last` / `.min` / `.max` -> `T?`, `.sum`, `.unique`, `.reversed`, `.concat(other)`, `.count(x)`, `.index_of(x)` -> `Int?`, `xs[a..b]`, `x in xs`.
   - Option `T?`: wrap with `Hold(x)` or `Absent`. Unwrap with `.or(default)` or `.ok_or(err)` (turns `T?` into `T fails E`).
-  - Comparison chains use only `<`/`<=` or only `>`/`>=`; `==`/`!=` between unrelated types is an error. A constant holds literals, arithmetic on them, other constants, and lists, maps and records of those (no rule calls); `desc` is reserved; `+=` does not work on lists/maps (use `.add` / `.concat`).
+  - Comparison chains use only `<`/`<=` or only `>`/`>=`; `==`/`!=` between unrelated types is an error. Constants call no rules; `desc` is reserved; `+=` does not work on lists/maps (use `.add` / `.concat`).
 
 ## FM Data & Choice
 <!-- chunk: data -->

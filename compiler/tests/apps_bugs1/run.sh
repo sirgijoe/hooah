@@ -36,10 +36,11 @@ if build link_write; then
   cd "$ROOT" || exit 1
 fi
 
-# ---- a port that is listened on is taken, also under another address
+# ---- a port that is listened on is taken, also under another address (macOS itself allows the second one, as BSD does)
 if build port_taken; then
   timeout 30 "$T/port_taken" >"$T/o" 2>&1
-  has "$T/o" "taken reopened" "net.listen on a taken port"
+  W="taken reopened"; [ "$(uname)" = Darwin ] && W="free reopened"
+  has "$T/o" "$W" "net.listen on a taken port"
 fi
 
 # ---- an argument or a variable that is not UTF-8 becomes text with replacement marks
