@@ -57,6 +57,9 @@ for scheme in http https; do
   expect "$scheme redirect (absolute, same host)" "status=200 ok=true len=5 sha256=$SHA_HELLO body=hello" "$(run get $B/redir_abs)"
   expect "$scheme redirect (relative path)" "status=200 ok=true len=5 sha256=$SHA_HELLO body=hello" "$(run get $B/redir_rel)"
   if [ $scheme = https ]; then expect "https to http redirect is refused" "error Failed $B/down the redirect goes from https to http" "$(run get $B/down)"; fi
+  U="$scheme://ann:p%40ss@$H:$P"
+  case "$(run get $U/who)" in *"body=Basic YW5uOnBAc3M=") ok "$scheme login in the URL";; *) bad "$scheme login in the URL: $(run get $U/who)";; esac
+  case "$(run get $U/redir_who)" in *"body=Basic YW5uOnBAc3M=") ok "$scheme login stays through a same-host redirect";; *) bad "$scheme login through a redirect: $(run get $U/redir_who)";; esac
   expect "$scheme redirect loop stops" "error Failed $B/loop too many redirects (more than 10)" "$(run get $B/loop)"
   want=$("$PY" -I -c 'import hashlib;print(hashlib.sha256((bytes(range(251))*5000)[:1048576]).hexdigest())')
   expect "$scheme 1 MB body" "status=200 ok=true len=1048576 sha256=$want" "$(run get $B/big)"

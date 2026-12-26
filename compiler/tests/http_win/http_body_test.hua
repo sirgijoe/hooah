@@ -56,6 +56,33 @@ rule main(sys)
             sys.print(f"FAIL /echo: {e}")
     end
 
+    // 5. a login in the URL is sent as Basic, and stays through a redirect on the same host
+    with_login = base.replace("://", "://ann:p%40ss@")
+    each path from ["/who", "/redir_who"]
+        when c.get(with_login + path)
+            Pass(r) =>
+                if r.body != "Basic YW5uOnBAc3M="
+                    bad += 1
+                    sys.print(f"FAIL {path}: [{r.body}]")
+                end
+            Fail(e) =>
+                bad += 1
+                sys.print(f"FAIL {path}: {e}")
+        end
+    end
+
+    // 6. a gzip reply is unpacked
+    when c.get(base + "/gz")
+        Pass(r) =>
+            if r.body != "zipped hello"
+                bad += 1
+                sys.print(f"FAIL /gz: len={r.bytes.len}")
+            end
+        Fail(e) =>
+            bad += 1
+            sys.print(f"FAIL /gz: {e}")
+    end
+
     if bad > 0
         sys.exit(1)
     end

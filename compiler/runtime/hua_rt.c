@@ -15800,7 +15800,7 @@ static int hc_redirect(HttpC* c) {
     if (!same) {
         char* nh = hc_drop_headers(c->hdrs, "authorization,cookie,proxy-authorization");
         xfree(c->hdrs); c->hdrs = nh;
-    }
+    } else if (!nt.userinfo && c->t.userinfo) { nt.userinfo = c->t.userinfo; c->t.userinfo = NULL; }
     if (s == 303 || ((s == 301 || s == 302) && strcmp(c->method, "POST") == 0)) {
         if (strcmp(c->method, "HEAD") != 0) { xfree(c->method); c->method = xstrdup("GET"); }
         xfree(c->body); c->body = NULL; c->blen = 0;
@@ -16136,6 +16136,7 @@ typedef struct {
     /* result */
     int fail; DWORD werr; char why[128]; DWORD status;
     int opened, in_body;         /* how far it came */
+    int ask_gz, gz;              /* we asked for gzip; the reply says it is gzip */
 } WhReq;
 
 typedef struct { int https; INTERNET_PORT port; wchar_t* host; wchar_t* path; } WhTarget;
@@ -16190,6 +16191,42 @@ static int wh_target(const wchar_t* url, WhTarget* t) {
 }
 
 static void wh_target_free(WhTarget* t) { free(t->host); free(t->path); t->host = t->path = NULL; }
+
+/* The `Authorization: Basic ...` line for the `user:password@` of a URL (percent-decoded), NULL when it has none. Plain malloc. */
+static wchar_t* wh_login(const char* url) {
+    const char* p = strstr(url, "://");
+    if (!p) return NULL;
+    p += 3;
+    const char* end = p + strcspn(p, "/?#");
+    const char* at = NULL;
+    for (const char* q = p; q < end; q++) if (*q == '@') at = q;
+    if (!at) return NULL;
+    size_t n = (size_t)(at - p), o = 0;
+    unsigned char* u = (unsigned char*)wh_alloc(n + 1);
+    for (size_t i = 0; i < n; i++) {
+        if (p[i] == '%' && i + 2 < n && isxdigit((unsigned char)p[i + 1]) && isxdigit((unsigned char)p[i + 2])) {
+            char h[3] = { p[i + 1], p[i + 2], 0 };
+            u[o++] = (unsigned char)strtol(h, NULL, 16);
+            i += 2;
+        } else u[o++] = (unsigned char)p[i];
+    }
+    static const char T[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const char* head = "Authorization: Basic ";
+    size_t hn = strlen(head), k = hn;
+    char* line = (char*)wh_alloc(hn + (o + 2) / 3 * 4 + 1);
+    memcpy(line, head, hn);
+    for (size_t i = 0; i < o; i += 3) {
+        uint32_t v = (uint32_t)u[i] << 16 | (uint32_t)(i + 1 < o ? u[i + 1] : 0) << 8 | (uint32_t)(i + 2 < o ? u[i + 2] : 0);
+        line[k++] = T[v >> 18]; line[k++] = T[v >> 12 & 63];
+        line[k++] = i + 1 < o ? T[v >> 6 & 63] : '=';
+        line[k++] = i + 2 < o ? T[v & 63] : '=';
+    }
+    line[k] = 0;
+    wchar_t* w = wh_wide(line, k);
+    free(line);
+    free(u);
+    return w;
+}
 
 /* take the `.` and `..` steps out of a path, up to its query */
 static void wh_dots(wchar_t* path) {
@@ -16335,6 +16372,13 @@ static void wh_exchange(WhReq* q) {
     size_t blen = q->blen;
     const char* drop_host = "";   /* what no longer goes along after a redirect to another host */
     const char* drop_body = "";   /* and after a redirect that turned the request into a GET */
+    wchar_t* login = wh_login(q->url);   /* from the URL; an Authorization header of the caller wins */
+    for (const char* h = q->hdrs; login && h && *h; ) {
+        const char* e = strstr(h, "\r\n");
+        size_t n = e ? (size_t)(e - h) : strlen(h);
+        if (wh_named(h, n, "authorization,")) { free(login); login = NULL; }
+        h += n + (e ? 2 : 0);
+    }
     HINTERNET s = WinHttpOpen(L"Hooah/3.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!s) wh_fail_win(q, GetLastError());
     for (int hop = 0; q->fail == WHF_NONE && !(q->cancel && *q->cancel); hop++) {
@@ -16348,6 +16392,8 @@ static void wh_exchange(WhReq* q) {
         if (!r || !WinHttpSetOption(r, WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof off)) { wh_fail_win(q, GetLastError()); goto next; }
         WinHttpSetTimeouts(r, 10000, 10000, 15000, q->idle_ms);
         if (wh_headers(q, r, drop_host, drop_body) != 0) goto next;
+        if (login && !WinHttpAddRequestHeaders(r, login, (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD)) { wh_fail_win(q, GetLastError()); goto next; }
+        if (q->ask_gz && !WinHttpAddRequestHeaders(r, L"Accept-Encoding: gzip", (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD)) { wh_fail_win(q, GetLastError()); goto next; }
         if (!WinHttpSendRequest(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, blen ? (LPVOID)q->body : WINHTTP_NO_REQUEST_DATA, (DWORD)blen, (DWORD)blen, 0)
             || !WinHttpReceiveResponse(r, NULL)) { wh_fail_win(q, GetLastError()); goto next; }
         WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &q->status, &sl, WINHTTP_NO_HEADER_INDEX);
@@ -16358,7 +16404,8 @@ static void wh_exchange(WhReq* q) {
             if (hop >= WH_MAX_REDIRECTS) { wh_fail_text(q, "too many redirects (more than %d)", WH_MAX_REDIRECTS); goto next; }
             if (wh_location(&t, loc, &nt) != 0) { wh_fail_text(q, "the redirect goes to an address that is not http or https"); goto next; }
             if (t.https && !nt.https) { wh_target_free(&nt); wh_fail_text(q, "the redirect goes from https to http"); goto next; }
-            if (nt.https != t.https || nt.port != t.port || _wcsicmp(nt.host, t.host) != 0) drop_host = "authorization,cookie,proxy-authorization,";
+            int other = nt.https != t.https || nt.port != t.port || _wcsicmp(nt.host, t.host) != 0;
+            if (other) { drop_host = "authorization,cookie,proxy-authorization,"; free(login); login = NULL; }
             if (st == 303 || ((st == 301 || st == 302) && strcmp(method, "POST") == 0)) {
                 if (strcmp(method, "HEAD") != 0) method = "GET";
                 blen = 0;
@@ -16367,7 +16414,12 @@ static void wh_exchange(WhReq* q) {
             wh_target_free(&t);
             t = nt;
             again = 1;
-        } else wh_body(q, r, strcmp(method, "HEAD") == 0 || st == 204 || st == 304);
+        } else {
+            wchar_t* ce = q->ask_gz ? wh_reply_header(r, WINHTTP_QUERY_CONTENT_ENCODING) : NULL;
+            q->gz = ce && (_wcsicmp(ce, L"gzip") == 0 || _wcsicmp(ce, L"x-gzip") == 0);
+            free(ce);
+            wh_body(q, r, strcmp(method, "HEAD") == 0 || st == 204 || st == 304);
+        }
     next:
         free(loc);
         free(wm);
@@ -16376,6 +16428,7 @@ static void wh_exchange(WhReq* q) {
         if (!again) break;
     }
     if (s) WinHttpCloseHandle(s);
+    free(login);
     wh_target_free(&t);
 }
 #endif
@@ -16423,10 +16476,23 @@ HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaV
     WhReq q = {0};
     q.method = mstr; q.url = ustr; q.hdrs = hb.buf ? hb.buf : ""; q.body = bptr; q.blen = blen;
     q.idle_ms = 30000; q.cap = HTTP_OUT_CAP; q.sink = &resp; q.put = wh_put_sb;
+    q.ask_gz = 1;
+    for (const char* h = q.hdrs; *h; ) {
+        const char* e = strstr(h, "\r\n");
+        size_t n = e ? (size_t)(e - h) : strlen(h);
+        if (wh_named(h, n, "accept-encoding,")) q.ask_gz = 0;   /* the caller asked: the bytes come back as sent */
+        h += n + (e ? 2 : 0);
+    }
     wh_exchange(&q);
     xfree(hb.buf);
     HuaVal res;
-    if (q.fail == WHF_NONE) res = hua_pass(make_http_response((int64_t)q.status, resp.buf ? resp.buf : "", resp.len));
+    if (q.fail == WHF_NONE && q.gz && resp.len > 0) {
+        HuaVal un = hua_gzip_unpack(hua_bytes_n(resp.buf, resp.len), hua_int((int64_t)HTTP_OUT_CAP));
+        if (un.tag == HUA_RES && un.as.res.ok) {
+            HuaVal ub = *un.as.res.val;
+            res = hua_pass(make_http_response((int64_t)q.status, (const char*)ub.as.y->data, (size_t)ub.as.y->len));
+        } else res = HTTP_FAILED(url, "the gzip-compressed reply could not be unpacked");
+    } else if (q.fail == WHF_NONE) res = hua_pass(make_http_response((int64_t)q.status, resp.buf ? resp.buf : "", resp.len));
     else if (q.fail == WHF_BADURL) res = HTTP_BAD_URL(url);
     else if (q.fail == WHF_TEXT) res = HTTP_FAILED(url, q.why);
     else res = http_win_error(url, q.werr);

@@ -26,7 +26,7 @@ $srvJob | Remove-Job -Force
 $ps = [PowerShell]::Create()
 $ps.AddScript({
     param($listener)
-    for ($reqNum = 0; $reqNum -lt 4; $reqNum++) {
+    for ($reqNum = 0; $reqNum -lt 8; $reqNum++) {
         $client = $listener.AcceptTcpClient()
         $stream = $client.GetStream()
         $buf = New-Object byte[] 4096
@@ -52,6 +52,23 @@ $ps.AddScript({
         } elseif ($firstLine -like "POST /echo *") {
             $respBody = $bodyBytes
             $hdr = "HTTP/1.1 200 OK`r`nContent-Length: $($respBody.Length)`r`nConnection: close`r`n`r`n"
+        } elseif ($firstLine -like "GET /who *") {
+            $who = "none"
+            foreach ($line in ($reqText -split "`r`n")) { if ($line -like "Authorization:*") { $who = $line.Substring(14).Trim() } }
+            $respBody = [System.Text.Encoding]::ASCII.GetBytes($who)
+            $hdr = "HTTP/1.1 200 OK`r`nContent-Length: $($respBody.Length)`r`nConnection: close`r`n`r`n"
+        } elseif ($firstLine -like "GET /redir_who *") {
+            $respBody = [byte[]]@()
+            $hdr = "HTTP/1.1 302 Found`r`nLocation: who`r`nContent-Length: 0`r`nConnection: close`r`n`r`n"
+        } elseif ($firstLine -like "GET /gz *") {
+            $ms = New-Object System.IO.MemoryStream
+            $gz = New-Object System.IO.Compression.GZipStream($ms, [System.IO.Compression.CompressionMode]::Compress, $true)
+            $plain = [System.Text.Encoding]::ASCII.GetBytes("zipped hello")
+            $gz.Write($plain, 0, $plain.Length)
+            $gz.Close()
+            $respBody = $ms.ToArray()
+            $asked = if ($reqText -match "(?im)^Accept-Encoding:.*gzip") { "yes" } else { "no" }
+            $hdr = "HTTP/1.1 200 OK`r`nContent-Encoding: gzip`r`nX-Asked: $asked`r`nContent-Length: $($respBody.Length)`r`nConnection: close`r`n`r`n"
         } else {
             $respBody = [byte[]]@()
             $hdr = "HTTP/1.1 400 Bad Request`r`nContent-Length: 0`r`nConnection: close`r`n`r`n"
@@ -69,9 +86,11 @@ try {
     $bout = @(& .\hua.cmd run compiler\tests\http_win\http_body_test.hua -- $base 2>&1 | ForEach-Object { "$_" })
     $rc = $LASTEXITCODE
 } finally {
-    $ps.EndInvoke($handle) | Out-Null
-    $ps.Dispose()
+    # stopping the listener first ends a server that is still waiting for a request the program never made
+    Start-Sleep -Milliseconds 200
     $listener.Stop()
+    try { $ps.EndInvoke($handle) | Out-Null } catch { }
+    $ps.Dispose()
 }
 
 if ($rc -ne 0 -or -not ($bout -contains "http_win body ok")) {
