@@ -1,5 +1,5 @@
 // L1: the same rules without `defer`: the handles stay open and the fakes refuse a new one. `hua check` warns about each of the eight
-// rules (run.ps1 and run.sh count the warnings). Programs share one table, so `program rw` starts with the 16 that `program` left open.
+// rules (run.ps1 and run.sh count the warnings). Each proc.fake counts its own running places, so `program rw` also gets 16.
 rule boom() Int fails Text
     Fail("boom")
 end
@@ -132,7 +132,7 @@ end
 >> stops("socket") == "try 129: listen refused"
 >> stops("udp") == "try 129: bind refused"
 >> stops("program") == "try 17: start refused"
->> stops("program rw") == "try 1: start refused"
+>> stops("program rw") == "try 17: start refused"
 >> stops("stream") == "try 9: failed:no such stream"
 >> stops("job") == "try 25: copy refused"
 >> stops("window") == "try 9: window refused"
