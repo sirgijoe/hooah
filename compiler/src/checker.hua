@@ -2430,6 +2430,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "clock.offset_min" => return "I"
         "rand.int" => return "I,I"
         "rand.float" => return "-"
+        "rand.bytes" => return "I"
         "rand.pick" => return "L"
         "rand.shuffled" => return "L"
         "http.get" => return "T"
@@ -6527,6 +6528,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Int"
                     else if mname == "float"
                         ty = "Float"
+                    else if mname == "bytes" and bt == "rand.Source"
+                        ty = "Bytes"
                     else if mname == "pick" and args.len >= 1
                         ty = _opt_of(_elem_type(prog.exprs[args[0]].ty))
                     else if mname == "read" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read" or bt == "?")
@@ -11392,6 +11395,7 @@ rule builtin_signatures() [Text]
         "`rand.fake(seed)` -> `rand.Source`",
         "`rng.int(lo, hi)` -> `Int`",
         "`rng.float()` -> `Float`",
+        "`rng.bytes(n)` -> `Bytes`",
         "`rng.pick(xs)` -> `T?`",
         "`rng.shuffled(xs)` -> `[T]`",
         "`json.emit(v)` -> `Text`",

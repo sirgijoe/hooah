@@ -1,0 +1,5 @@
+rule main(sys)
+    rng = rand.fake(1)
+    _ = rng.bytes(1, 2)
+    sys.print("x")
+end

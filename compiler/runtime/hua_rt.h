@@ -606,6 +606,7 @@ HuaVal hua_time_iso(HuaVal dt);
 HuaVal hua_rand_fake(int64_t seed);
 int64_t hua_rand_int(HuaVal cap, int64_t lo, int64_t hi);
 double hua_rand_float(HuaVal cap);
+HuaVal hua_rand_bytes(HuaVal cap, int64_t n);
 HuaVal hua_rand_pick(HuaVal cap, HuaVal list);
 HuaVal hua_json_emit(HuaVal v);
 HuaVal hua_json_emit_pretty(HuaVal v);

@@ -2409,3 +2409,7 @@ reject	compiler/tests/core_names/reject_pbkdf2_pw.hua	argument 1 of `hash.pbkdf2
 reject	compiler/tests/core_names/reject_pbkdf2_rounds.hua	argument 3 of `hash.pbkdf2_sha256` must be Int
 reject	compiler/tests/core_names/reject_same_int.hua	argument 2 of `hash.same` must be Text or Bytes
 reject	compiler/tests/core_names/reject_same_one.hua	`hash.same` takes 2 argument(s)
+pass	compiler/tests/core_names/rand_bytes.hua	5 examples: 5 passed
+reject	compiler/tests/core_names/reject_rand_bytes_text.hua	argument 1 of `rand.Source.bytes` must be Int
+reject	compiler/tests/core_names/reject_rand_bytes_two.hua	`rand.Source.bytes` takes 1 argument(s)
+reject	compiler/tests/core_names/reject_rand_bytes_out.hua	`io.Out` has no method `.bytes(..)`

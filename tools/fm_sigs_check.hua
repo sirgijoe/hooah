@@ -247,6 +247,9 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "hash:rounds" or key == "hash:len"
         return "1"
     end
+    if key == "rand:n"
+        return "4"
+    end
     if key == "gzip:b"
         return "Bytes(\"hi\")"
     end

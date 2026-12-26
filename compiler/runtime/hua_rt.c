@@ -5388,6 +5388,31 @@ HuaVal hua_rand_pick(HuaVal cap, HuaVal list) {
     return hua_hold(hua_list_at(list, idx));
 }
 
+/* rng.bytes(n): a real source takes every byte from the operating system (no fallback, R811); a fake takes the next
+   draws of its seeded stream, 8 bytes each, low byte first, so the same seed gives the same bytes on every system. */
+#define HUA_RAND_BYTES_MAX 67108864
+HuaVal hua_rand_bytes(HuaVal cap, int64_t n) {
+    if (n < 0) hua_fault("R814", "rng.bytes needs n of 0 or more");
+    if (n > HUA_RAND_BYTES_MAX) hua_fault("R809", "too many random bytes (rng.bytes above 67108864)");
+    uint8_t* buf = (uint8_t*)xmalloc((size_t)n + 1);
+    if (cap.as.cap->rng_real) {
+        for (size_t off = 0; off < (size_t)n; ) {
+            size_t k = (size_t)n - off > 1048576 ? 1048576 : (size_t)n - off;
+            if (!os_random_bytes(buf + off, k)) hua_fault("R811", "the operating system random source is not available");
+            off += k;
+        }
+    } else {
+        uint64_t r = 0;
+        for (size_t i = 0; i < (size_t)n; i++) {
+            if (i % 8 == 0) r = splitmix64(&cap.as.cap->rng_state);
+            buf[i] = (uint8_t)(r >> (8 * (i % 8)));
+        }
+    }
+    HuaVal v = hua_bytes_n(buf, (size_t)n);
+    xfree(buf);
+    return v;
+}
+
 /* json.emit */
 static void emit_json_val(SB* sb, HuaVal v) {
     STACK_GUARD();

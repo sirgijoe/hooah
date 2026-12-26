@@ -4200,6 +4200,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     if mname == "int" and args.len == 2
                         return f"hua_int(hua_rand_int({be}, ({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i))"
                     end
+                    if mname == "bytes" and args.len == 1 and ctx.prog.exprs[base_id].ty == "rand.Source"
+                        return f"hua_rand_bytes({be}, ({_emit_expr(ctx, args[0])}).as.i)"
+                    end
                     if mname == "float" and args.len == 0
                         return f"hua_float(hua_rand_float({be}))"
                     end
