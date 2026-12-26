@@ -625,10 +625,12 @@ rule reason(status Int) Text
         503 => "Service Unavailable"
         504 => "Gateway Timeout"
         505 => "HTTP Version Not Supported"
+        507 => "Insufficient Storage"
         _ => "Status"
     end
 end
 
+>> reason(507) == "Insufficient Storage"
 >> text_response(200, "hi").body == Bytes("hi")
 >> header_of(text_response(200, "hi"), "content-type") == "text/plain; charset=utf-8"
 rule text_response(status Int, body Text) Response

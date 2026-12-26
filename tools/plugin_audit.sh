@@ -14,7 +14,8 @@ command -v nm >/dev/null 2>&1 || { echo "plugin_audit: nm not found"; exit 2; }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 # the words inside the `needs` array, which may be `[]` or `["fs"]` on one line or spread over lines (it ends at the first line holding a `]`, the needs line itself included)
 needs=$(awk '/"needs"/ {f=1} f {print} f && /\]/ {exit}' "$P/plugin.json" | sed 's/^.*"needs"//' | grep -o '"[a-z_]*"' | tr -d '"' | tr '\n' ' ')
-srcs=$(sed -n 's/.*"sources":\[\([^]]*\)\].*/\1/p' "$P/plugin.json" | tr -d '"' | tr ',' ' ')
+# the list may be written over several lines
+srcs=$(tr -d '\r\n' < "$P/plugin.json" | sed -n 's/.*"sources"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p' | tr -d '"' | tr ',' ' ')
 inc=$(sed -n 's/.*"include":\[\([^]]*\)\].*/\1/p' "$P/plugin.json" | tr -d '"' | tr ',' ' ')
 defs=$(sed -n 's/.*"defines":\[\([^]]*\)\].*/\1/p' "$P/plugin.json" | tr -d '"' | tr ',' ' ')
 [ -n "$srcs" ] || { echo "plugin_audit: $NAME has no native sources"; exit 2; }
