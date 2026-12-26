@@ -308,6 +308,7 @@ void hua_text_append(HuaVal* dst, HuaVal b);
 HuaVal hua_take_field(HuaVal* rec, const char* fname);
 HuaVal hua_take_slot(HuaVal* slot);
 HuaVal hua_take_var(HuaVal* v);
+HuaVal hua_take_rest(HuaVal* v, int n, ...);
 HuaVal hua_take_field_arg(HuaVal* rec, const char* fname);
 bool hua_or_test(HuaVal c);
 HuaVal hua_or_val(void);

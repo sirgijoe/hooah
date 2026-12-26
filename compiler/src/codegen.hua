@@ -4781,9 +4781,49 @@ rule _old_value_dead(ctx EmitCtx, val Int, target Text) Bool
     false
 end
 
+// The fields of the record `ty` (this module's or a used one's `mod.Name`); none when the name is not a `data` type.
+rule _data_fields(ctx EmitCtx, ty Text) [ast.FieldDecl]
+    each dd from ctx.prog.datas
+        if dd.name == ty
+            return dd.fields
+        end
+    end
+    di = ty.index_of(".").or(-1)
+    if di > 0 and ctx.mods.contains(ty[0..di])
+        each md from ctx.mods[ty[0..di]].datas
+            if md.name == ty[di + 1..ty.len]
+                return md.fields
+            end
+        end
+    end
+    [ast.FieldDecl]()
+end
+
+// `out = b` where `b` is read later, but only in some of its fields (`b.w`): those field names, so that `b` can keep them and hand the
+// rest to `out`. None when `b` is read as a whole, or when every field that would be handed over is a number, Bool or Text (sharing
+// those costs one record copy at most).
+rule _fields_kept(ctx EmitCtx, ty Text, nm Text) [Text]
+    kept = [Text]()
+    if nm in ctx.st_out
+        return kept
+    end
+    gain = false
+    each fd from _data_fields(ctx, ty)
+        if f"{nm}.{fd.name}" in ctx.st_out
+            kept.add(fd.name)
+        else if _scalar_ty(fd.ty) == "" and fd.ty != "Text"
+            gain = true
+        end
+    end
+    if not gain
+        return [Text]()
+    end
+    kept
+end
+
 // `p = sp.p`: when `sp` is not read as a whole later and `sp.p` is not read later, the field moves out of `sp` instead of being copied.
 // `out = b`: when `b` is not read later, its value moves to `out`, so a later change to `out` works in place (`b` holds Nothing until
-// it is assigned again or its block ends).
+// it is assigned again or its block ends). When only some fields of `b` are read later (`b.w`), `b` keeps those and `out` gets the record.
 rule _plan_take_field(ctx EmitCtx, val Int, target Text) EmitCtx
     if val < 0 or val >= ctx.prog.exprs.len
         return ctx
@@ -4792,6 +4832,12 @@ rule _plan_take_field(ctx EmitCtx, val Int, target Text) EmitCtx
         ast.EIdent(nm) =>
             if nm in ctx.locals and nm != "_" and nm != target and target != "_" and not _is_raw_local(ctx, nm) and _dead_in(ctx.st_out, nm) and not ctx.hoisted.contains(val)
                 ctx.hoisted[val] = f"hua_take_var(&v_{nm})"
+            else if nm in ctx.locals and nm != "_" and nm != target and target != "_" and not ctx.verify and not _is_raw_local(ctx, nm) and not ctx.hoisted.contains(val)
+                kept = _fields_kept(ctx, ctx.prog.exprs[val].ty, nm)
+                if kept.len > 0
+                    names = kept.map(k => "\"" + k + "\"").join(", ")
+                    ctx.hoisted[val] = f"hua_take_rest(&v_{nm}, {kept.len}, {names})"
+                end
             end
         ast.EField(vb, vf) =>
             // a checked run reads the whole record again, so no field is moved out of it

@@ -48,6 +48,14 @@ rule note(b Box, x Int) Box
     out
 end
 
+// `b` is read again after `out = b`, but only in a field that does not change
+rule push_reread(b Box, x Int) Box
+    out = b
+    out.items.add(x + b.n)
+    out.n = b.n
+    out
+end
+
 rule push_inner(o Outer, x Int) Outer
     out = o
     out.inner.items.add(x)
@@ -77,6 +85,8 @@ rule work(mode Text, n Int) Int
             b = push(b, i)
         else if mode == "fails"
             b = push_ok(b, i).or(new_box())
+        else if mode == "reread"
+            b = push_reread(b, i)
         else if mode == "map"
             b = note(b, i)
         else if mode == "nested"

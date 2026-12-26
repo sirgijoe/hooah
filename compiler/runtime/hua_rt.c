@@ -1751,6 +1751,38 @@ static void cow_data(HuaVal* rec) {
     rec->as.d = nd;
 }
 
+/* `out = b` where only the n named fields of b are read afterwards: when nothing else holds the record, it goes to `out` (the temporary
+   list owns the reference until the statement ends) and b keeps a record of its own with those fields, Nothing in the others. So a later
+   change of any other field of `out` works in place. A record that is shared stays shared. */
+HuaVal hua_take_rest(HuaVal* v, int n, ...) {
+    HuaVal t = *v;
+    if (t.tag != HUA_DATA || !t.as.d || t.as.d->rc != 1 || (t.flags & HUA_IMMORTAL)) return hua_clone(t);
+    HuaData* old = t.as.d;
+    HuaData* nd = (HuaData*)xmalloc(sizeof(HuaData));
+    nd->rc = 1;
+    nd->name = xstrdup(old->name);
+    nd->variant_tag = old->variant_tag;
+    nd->is_variant = old->is_variant;
+    nd->count = old->count;
+    nd->msg = old->msg ? xstrdup(old->msg) : NULL;
+    nd->field_names = (const char**)xmalloc((size_t)old->count * sizeof(char*));
+    nd->fields = (HuaVal*)xmalloc((size_t)old->count * sizeof(HuaVal));
+    for (int64_t i = 0; i < old->count; i++) {
+        const char* fname = old->field_names[i];
+        nd->field_names[i] = fname ? xstrdup(fname) : NULL;
+        nd->fields[i] = hua_nothing();
+        va_list ap;
+        va_start(ap, n);
+        for (int k = 0; k < n; k++) {
+            const char* want = va_arg(ap, const char*);
+            if (fname && strcmp(want, fname) == 0) { nd->fields[i] = hua_own(old->fields[i]); break; }
+        }
+        va_end(ap);
+    }
+    v->as.d = nd;
+    return hua_track(t);
+}
+
 /* Exact Int/Float comparison (no rounding of the Int to double), so == is transitive above 2^53:
    9007199254740993 == 9007199254740992.0 is false. Returns -1, 0, 1 for i < f, i == f, i > f; 2 when f is NaN. */
 static int cmp_int_float(int64_t i, double f) {

@@ -1,0 +1,399 @@
+// What a program can see of values that are changed in place: another holder never changes, and a record that was handed on (`out = c`)
+// still reads the same in every field used afterwards. Written before `out = c` and `x = x.concat(y)` learned to work in place.
+use io
+
+data Tag
+    name Text
+    ns [Int]
+end
+
+data Canvas
+    w Int
+    title Text
+    px [Int]
+    tags [Tag]
+    m {Text: [Int]}
+    sub Tag
+    cb Bool
+    maybe [Int]?
+end
+
+data Keep
+    v [Int]
+    n Int
+end
+
+rule canvas() Canvas
+    Canvas(4, "t", [1, 2, 3, 4], [Tag("a", [1]), Tag("b", [2])], {"k": [5]}, Tag("s", [9]), true, Hold([7]))
+end
+
+// ---- `out = c`, then other fields of `c`
+
+rule dot(c Canvas, at Int) Canvas
+    out = c
+    out.px[at % c.w] = 100
+    out
+end
+
+// the field that is read later is the field that changes
+rule read_changed(c Canvas) Text
+    out = c
+    out.px.add(5)
+    out.title += "x"
+    f"{c.px} {out.px} {c.title} {out.title} {c.px.len}"
+end
+
+rule read_nested(c Canvas) Text
+    out = c
+    out.sub.ns.add(1)
+    out.tags[0].ns.add(8)
+    out.tags.add(Tag("z", [Int]()))
+    out.m["k"] = [6]
+    out.w += 1
+    f"{c.sub.ns} {c.tags[0].ns} {c.tags.len} {c.m["k"]} {out.sub.ns} {out.tags[0].ns} {out.tags.len} {out.m["k"]} {c.w} {out.w}"
+end
+
+// the old name is changed in one field after the hand-over
+rule change_old(c Canvas) Text
+    out = c
+    c.px.add(77)
+    out.px.add(1)
+    f"{c.px} {out.px}"
+end
+
+rule change_old_field(c Canvas) Text
+    out = c
+    c.w = 9
+    out.px.add(1)
+    f"{c.w} {c.px} {out.w} {out.px}"
+end
+
+rule whole_later(c Canvas) Bool
+    out = c
+    out.px.add(1)
+    w = c.w
+    c != out and c.px.len == w
+end
+
+rule whole_in_branch(c Canvas, flag Bool) Canvas
+    out = c
+    out.px.add(c.w)
+    if flag
+        return c
+    end
+    out
+end
+
+rule in_loop(c Canvas) Text
+    log = ""
+    each i from 0..3
+        out = c
+        out.px[0] = i + 10
+        log += f"{out.px[0]}/{c.px[0]}/{c.w} "
+    end
+    log
+end
+
+rule in_while(c Canvas) Text
+    n = 0
+    out = c
+    while n < c.w
+        out.px.add(n)
+        if c.title == "stop"
+            break
+        end
+        n += 1
+    end
+    f"{out.px} {c.w}"
+end
+
+rule set_again(c Canvas) Text
+    out = c
+    out.px.add(1)
+    t = c.title
+    c = out
+    c.px.add(2)
+    f"{t} {c.px} {out.px}"
+end
+
+rule in_when(c Canvas) Text
+    out = c
+    out.px = [Int]()
+    when c.maybe
+        Hold(v) => return f"{v} {c.w} {out.px} {out.maybe.is_hold}"
+        Absent => return "none"
+    end
+end
+
+rule in_inline(c Canvas) [Int]
+    out = c
+    out.px.add(50)
+    out.px.keep(p => p > c.w)
+end
+
+rule in_inline_px(c Canvas) [Int]
+    out = c
+    out.px.add(50)
+    out.px.keep(p => not (p in c.px))
+end
+
+rule each_item(cs [Tag]) Text
+    log = ""
+    each c from cs
+        out = c
+        out.ns.add(0)
+        log += f"{c.name}{out.ns}"
+    end
+    each c from cs
+        log += f"{c.ns}"
+    end
+    log
+end
+
+rule try_it(n Int) Int fails Text
+    if n > 2
+        return Fail("big")
+    end
+    Pass(n)
+end
+
+rule early(c Canvas, n Int) Canvas fails Text
+    out = c
+    out.px.add(1)
+    k = try_it(n).or_err(f"big for {c.title}")?
+    out.px.add(k + c.w)
+    Pass(out)
+end
+
+rule deferred(p io.Out, c Canvas)
+    defer p.print(c.px)
+    defer p.print(f"{c.title}{c.w}")
+    out = c
+    out.px.add(1)
+    out.title = "new"
+    defer p.print(f"{out.px}{out.title}")
+    p.print(c.w)
+end
+
+rule deferred_text() Text
+    p = io.fake_out()
+    deferred(p, canvas())
+    p.printed.join("|")
+end
+
+rule caller_keeps() Text
+    a = canvas()
+    b = a
+    a = dot(a, 1)
+    d = dot(b, 2)
+    f"{a.px} {b.px} {d.px}"
+end
+
+rule caller_list() Text
+    cs = [canvas(), canvas()]
+    x = dot(cs[0], 0)
+    cs[1] = dot(cs[1], 3)
+    f"{x.px} {cs[0].px} {cs[1].px}"
+end
+
+>> dot(canvas(), 5).px == [1, 100, 3, 4]
+>> dot(canvas(), 5).title == "t"
+>> read_changed(canvas()) == "[1, 2, 3, 4] [1, 2, 3, 4, 5] t tx 4"
+>> read_nested(canvas()) == "[9] [1] 2 [5] [9, 1] [1, 8] 3 [6] 4 5"
+>> change_old(canvas()) == "[1, 2, 3, 4, 77] [1, 2, 3, 4, 1]"
+>> change_old_field(canvas()) == "9 [1, 2, 3, 4] 4 [1, 2, 3, 4, 1]"
+>> whole_later(canvas())
+>> whole_in_branch(canvas(), true) == canvas()
+>> whole_in_branch(canvas(), false).px == [1, 2, 3, 4, 4]
+>> in_loop(canvas()) == "10/1/4 11/1/4 12/1/4 "
+>> in_while(canvas()) == "[1, 2, 3, 4, 0, 1, 2, 3] 4"
+>> set_again(canvas()) == "t [1, 2, 3, 4, 1, 2] [1, 2, 3, 4, 1]"
+>> in_when(canvas()) == "[7] 4 [] true"
+>> in_inline(canvas()) == [50]
+>> in_inline_px(canvas()) == [50]
+>> each_item([Tag("a", [1]), Tag("b", [2])]) == "a[1, 0]b[2, 0][1][2]"
+>> early(canvas(), 1) == Pass(Canvas(4, "t", [1, 2, 3, 4, 1, 5], canvas().tags, {"k": [5]}, Tag("s", [9]), true, Hold([7])))
+>> early(canvas(), 3) == Fail("big for t")
+>> deferred_text() == "4|[1, 2, 3, 4, 1]new|t4|[1, 2, 3, 4]"
+>> caller_keeps() == "[1, 100, 3, 4] [1, 2, 3, 4] [1, 2, 100, 4]"
+>> caller_list() == "[100, 2, 3, 4] [1, 2, 3, 4] [1, 2, 3, 100]"
+rule _handed_on() Bool
+    true
+end
+
+// ---- `x = x.concat(y)`
+
+rule cat_other() Text
+    x = [1, 2]
+    y = x
+    x = x.concat([3])
+    z = x
+    x = x.concat(z)
+    f"{x} {y} {z}"
+end
+
+rule cat_self() [Int]
+    x = [1, 2, 3]
+    each _i from 0..3
+        x = x.concat(x)
+    end
+    x
+end
+
+rule cat_part() [Int]
+    x = [1, 2, 3]
+    x = x.concat(x[1..3])
+    x = x.concat([x.len, x[0]])
+    x
+end
+
+rule cat_nested() Text
+    row = [1]
+    x = [[Int]]()
+    each _i from 0..2
+        x = x.concat([row, row])
+        row.add(2)
+    end
+    x[0].add(9)
+    y = x
+    x = x.concat(y)
+    x[1].add(8)
+    f"{x} {y} {row}"
+end
+
+rule cat_records() Text
+    t = Tag("a", [1])
+    x = [t]
+    x = x.concat([t])
+    x[1].ns.add(5)
+    x = x.concat(x.reversed)
+    x[3].name = "q"
+    f"{x.map(t2 => t2.name)} {x[0].ns} {x[1].ns} {x[2].ns} {x[3].ns} {t.ns}"
+end
+
+rule cat_in_each() Text
+    x = [1, 2]
+    seen = [Int]()
+    each v from x
+        x = x.concat([v * 10])
+        seen = seen.concat([v])
+    end
+    f"{x} {seen}"
+end
+
+rule cat_param(x [Int], y [Int]) [Int]
+    x = x.concat(y)
+    x
+end
+
+rule cat_param_caller() Text
+    a = [1]
+    b = cat_param(a, a)
+    a = cat_param(a, b)
+    f"{a} {b}"
+end
+
+rule cat_field(k Keep, y [Int]) Text
+    old = k
+    k.v = k.v.concat(y)
+    k.v = k.v.concat(k.v)
+    kept = k.v
+    k.v = k.v.concat(old.v)
+    f"{old.v} {k.v} {kept}"
+end
+
+rule cat_const() Text
+    x = BASE
+    x = x.concat([4])
+    x = x.concat(BASE)
+    f"{x} {BASE}"
+end
+
+rule cat_literal(n Int) Int
+    total = 0
+    each _i from 0..n
+        x = [1, 2]
+        x = x.concat([3])
+        total += x.len
+    end
+    total
+end
+
+rule cat_empty() Text
+    x = [Int]()
+    x = x.concat([Int]())
+    y = x
+    x = x.concat([1])
+    x = x.concat(y)
+    f"{x} {y}"
+end
+
+rule cat_text() [Text]
+    s = "a"
+    x = [s]
+    x = x.concat([s, s + "b"])
+    s += "c"
+    x[0] += "z"
+    x = x.concat([s])
+    x
+end
+
+rule cat_fails(n Int) [Int] fails Text
+    x = [1]
+    x = x.concat([try_it(n)?])
+    Pass(x)
+end
+
+rule cat_deferred_text() Text
+    p = io.fake_out()
+    cat_deferred(p)
+    p.printed.join("|")
+end
+
+rule cat_deferred(p io.Out)
+    x = [1]
+    defer p.print(x)
+    x = x.concat([2])
+    defer p.print(x)
+    x = x.concat([3])
+    p.print(x)
+end
+
+rule cat_captured() Text
+    x = [1]
+    f = (v Int) => v + x.len
+    x = x.concat([2, 3])
+    f"{[10].map(f)} {x}"
+end
+
+rule bytes_cat() Int
+    b = Bytes("ab")
+    c = b
+    b = b.concat(c)
+    b.len * 10 + c.len
+end
+
+BASE = [1, 2, 3]
+
+>> cat_other() == "[1, 2, 3, 1, 2, 3] [1, 2] [1, 2, 3]"
+>> cat_self().len == 24
+>> cat_self()[0..7] == [1, 2, 3, 1, 2, 3, 1]
+>> cat_part() == [1, 2, 3, 2, 3, 5, 1]
+>> cat_nested() == "[[1, 9], [1, 8], [1, 2], [1, 2], [1, 9], [1], [1, 2], [1, 2]] [[1, 9], [1], [1, 2], [1, 2]] [1, 2, 2]"
+>> cat_records() == "[\"a\", \"a\", \"a\", \"q\"] [1] [1, 5] [1, 5] [1] [1]"
+>> cat_in_each() == "[1, 2, 10, 20] [1, 2]"
+>> cat_param([1], [2]) == [1, 2]
+>> cat_param_caller() == "[1, 1, 1] [1, 1]"
+>> cat_field(Keep([1], 0), [2]) == "[1] [1, 2, 1, 2, 1] [1, 2, 1, 2]"
+>> cat_const() == "[1, 2, 3, 4, 1, 2, 3] [1, 2, 3]"
+>> cat_literal(5) == 15
+>> cat_empty() == "[1] []"
+>> cat_text() == ["az", "a", "ab", "ac"]
+>> cat_fails(2) == Pass([1, 2])
+>> cat_fails(3) == Fail("big")
+>> cat_deferred_text() == "[1, 2, 3]|[1, 2]|[1]"
+>> cat_captured() == "[11] [1, 2, 3]"
+>> bytes_cat() == 42
+rule _concat() Bool
+    true
+end

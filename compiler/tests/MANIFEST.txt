@@ -12,6 +12,7 @@ pass compiler/tests/call_order_targets.hua
 pass compiler/tests/capabilities.hua
 pass compiler/tests/clock_offset.hua
 pass compiler/tests/clock_sleep.hua
+pass compiler/tests/copy_alias.hua
 pass compiler/tests/csv_shape.hua
 pass compiler/tests/files_append_text.hua
 pass compiler/tests/files_replace.hua

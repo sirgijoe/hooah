@@ -5,7 +5,7 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT" || exit 1
 T=$(mktemp -d "${TMPDIR:-/tmp}/inplace.XXXXXX"); trap 'rm -rf "$T"' EXIT; fail=0; n=0
 for ty in 1 0; do
   HUA_TYPED=$ty sh hua.sh build compiler/tests/inplace/copies.hua -o "$T/c$ty" >"$T/b" 2>&1 || { echo "FAIL inplace: copies.hua does not build: $(head -c 500 "$T/b")"; exit 1; }
-  for m in rule:500 fails:500 map:1000 nested:500 list:500 choice:500 second:500; do
+  for m in rule:500 fails:500 reread:500 map:1000 nested:500 list:500 choice:500 second:500; do
     n=$((n+1)); got=$(HUA_COPY_STATS=1 "$T/c$ty" "${m%%:*}" 2>&1 | tr '\n' ' ')
     [ "$got" = "${m##*:} copies: lists=0 items=0 maps=0 entries=0 records=0 " ] || { echo "FAIL inplace ${m%%:*} (HUA_TYPED=$ty): $got"; fail=1; }
   done
