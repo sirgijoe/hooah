@@ -1,0 +1,8 @@
+// B23/B57: the same for a second window.
+use ui
+
+rule main(sys)
+    u = ui.fake([0, 0, 800, 600])
+    u.fake_event("w1:key:INSERT")
+    sys.print("accepted")
+end

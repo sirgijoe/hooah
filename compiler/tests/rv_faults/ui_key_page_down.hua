@@ -1,0 +1,8 @@
+// B23/B57: no real window sends key:PAGE_DOWN, so ui.fake refuses it.
+use ui
+
+rule main(sys)
+    u = ui.fake([0, 0, 800, 600])
+    u.fake_event("key:PAGE_DOWN")
+    sys.print("accepted")
+end

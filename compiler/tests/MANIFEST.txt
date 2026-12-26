@@ -2368,3 +2368,10 @@ reject	compiler/tests/reject_read_in_files_list.hua	which can only read
 pass	compiler/tests/runtime_fixes/fake_mono.hua	6 examples: 6 passed
 pass	compiler/tests/runtime_fixes/fake_places.hua	4 examples: 4 passed
 pass	compiler/tests/runtime_fixes/two_fakes.hua	5 examples: 5 passed
+pass	compiler/tests/runtime_fixes/key_names.hua	2 examples: 2 passed
+probe	compiler/tests/rv_faults/ui_key_f1.hua
+probe	compiler/tests/rv_faults/ui_key_made_up.hua
+probe	compiler/tests/rv_faults/ui_key_page_down.hua
+probe	compiler/tests/rv_faults/ui_key_capital.hua
+probe	compiler/tests/rv_faults/ui_key_ctrl_v.hua
+probe	compiler/tests/rv_faults/ui_key_second.hua

@@ -7331,8 +7331,28 @@ HuaVal hua_ui_fake_cap(HuaVal screens) {
     return v;
 }
 
+/* the key names a real window sends (win32 WM_KEYDOWN, x_key_name, m_key); a-z and 0-9 besides */
+static void px_fake_key_check(const char* ev) {
+    static const char* const names[] = { "TAB", "SHIFT_TAB", "BACKSPACE", "DELETE", "UP", "DOWN", "LEFT", "RIGHT", "HOME", "END",
+        "PGUP", "PGDN", "SPACE", "ENTER", "SHIFT_ENTER", "CTRL_ENTER", "ESC", "CTRL_A", "CTRL_C", "CTRL_X", "CTRL_Z", "CTRL_Y" };
+    if (ev[0] == 'w' && ev[1] >= '0' && ev[1] <= '9') {   /* a second window's event: w<id>: */
+        const char* p = ev + 1;
+        while (*p >= '0' && *p <= '9') p++;
+        if (*p == ':') ev = p + 1;
+    }
+    if (strncmp(ev, "key:", 4) != 0) return;
+    const char* n = ev + 4;
+    if (((n[0] >= 'a' && n[0] <= 'z') || (n[0] >= '0' && n[0] <= '9')) && !n[1]) return;
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) if (strcmp(n, names[i]) == 0) return;
+    static char why[120];
+    snprintf(why, sizeof why, "ui.fake: no real window sends key:%.60s", n);
+    hua_fault("R814", why);
+}
+
 void hua_ui_fake_event(HuaVal ev) {
-    hua_px_event_push(ev.tag == HUA_TEXT && ev.as.t ? ev.as.t : "");
+    const char* e = ev.tag == HUA_TEXT && ev.as.t ? ev.as.t : "";
+    if (g_px_fake) px_fake_key_check(e);
+    hua_px_event_push(e);
 }
 
 /* The folder part of a file path, without a trailing separator ("/" and "C:\\" keep theirs; no separator = ".").

@@ -1,0 +1,26 @@
+// B23/B57: ui.fake takes every key name a real window sends (the others fault: see rv_faults/ui_key_*.hua).
+use ui
+
+rule _got(raw Text) Text
+    u = ui.fake([0, 0, 800, 600])
+    u.fake_event(raw)
+    u.step(0)
+end
+
+rule _all() [Text]
+    bad = [Text]()
+    names = "TAB SHIFT_TAB BACKSPACE DELETE UP DOWN LEFT RIGHT HOME END PGUP PGDN SPACE ENTER SHIFT_ENTER CTRL_ENTER ESC CTRL_A CTRL_C CTRL_X CTRL_Z CTRL_Y".split(" ")
+    names.add("a")
+    names.add("z")
+    names.add("0")
+    names.add("9")
+    each n from names
+        if _got(f"key:{n}") != f"key:{n}" or _got(f"w2:key:{n}") != f"w2:key:{n}"
+            bad.add(n)
+        end
+    end
+    bad
+end
+
+>> _all() == [Text]()
+>> _got("text:F1") == "text:F1"
