@@ -1,0 +1,31 @@
+// A port that is listened on is taken on every system, also under another address of this machine; after close it is free again.
+// takes the port, tries it again under the wildcard address, and finishes one connection on it
+rule first(n net.Net) Text fails net.Error
+    ls = n.listen("127.0.0.1:47391")?
+    defer n.close(ls)
+    again = "free"
+    when n.listen("0.0.0.0:47391")
+        Pass(o) => n.close(o)
+        Fail(_) => again = "taken"
+    end
+    c = n.connect("127.0.0.1:47391", 1000)?
+    defer n.close(c)
+    s = n.accept(ls, 1000)?
+    n.close(s)
+    Pass(again)
+end
+
+rule run(n net.Net) Text fails net.Error
+    again = first(n)?
+    // the finished connection does not keep the port
+    ls = n.listen("127.0.0.1:47391")?
+    n.close(ls)
+    Pass(f"{again} reopened")
+end
+
+rule main(sys)
+    when run(sys.net)
+        Pass(t) => sys.print(t)
+        Fail(e) => sys.print(f"failed: {e}")
+    end
+end

@@ -56,6 +56,11 @@ Test-Line "1: 3 true" "zero byte on standard input"
 Test-Line "2: 1 true" "zero byte on standard input"
 Test-Line "3: 1 true" "zero byte on standard input"
 
+# a port that is listened on is taken, also under another address
+Build "port_taken"
+RunIn $T "`"$T\port_taken.exe`""
+Test-Line "taken reopened" "net.listen on a taken port"
+
 # files.sync
 Build "sync_real"
 New-Item -ItemType Directory -Force "$T\sy" | Out-Null

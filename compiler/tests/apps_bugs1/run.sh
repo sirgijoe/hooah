@@ -36,6 +36,12 @@ if build link_write; then
   cd "$ROOT" || exit 1
 fi
 
+# ---- a port that is listened on is taken, also under another address
+if build port_taken; then
+  timeout 30 "$T/port_taken" >"$T/o" 2>&1
+  has "$T/o" "taken reopened" "net.listen on a taken port"
+fi
+
 # ---- an argument or a variable that is not UTF-8 becomes text with replacement marks
 if build bad_env; then
   # run without `timeout`: the one in newer Ubuntu refuses such an argument itself

@@ -12660,6 +12660,9 @@ HuaVal hua_net_listen(HuaVal cap, HuaVal addr) {
         if (sock == NS_INVALID) { last = ns_err(); continue; }
 #ifndef _WIN32
         { int one = 1; setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, (const char*)&one, sizeof one); }
+#else
+        /* without this Windows lets the same port be listened on again under another address of this machine */
+        { int one = 1; setsockopt(sock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char*)&one, sizeof one); }
 #endif
         if (bind(sock, ai->ai_addr, (int)ai->ai_addrlen) == 0 && listen(sock, 64) == 0) { g_ns[sl].family = ai->ai_family; break; }
         last = ns_err();
@@ -15152,6 +15155,7 @@ static int hc_headers_text(HuaVal headers, SB* out) {
         HuaVal hv = hua_to_text(headers.as.m->entries[i].val);
         if (hk.tag == HUA_TEXT && hk.as.t && hv.tag == HUA_TEXT && hv.as.t) {
             if (!hk.as.t[0] || strpbrk(hk.as.t, "\r\n:") || strpbrk(hv.as.t, "\r\n")) return -1;
+            if (strpbrk(hk.as.t, " \t")) return -2;
             sb_str(out, hk.as.t); sb_str(out, ": "); sb_str(out, hv.as.t); sb_str(out, "\r\n");
         }
     }
@@ -15161,7 +15165,9 @@ static int hc_headers_text(HuaVal headers, SB* out) {
 /* What every request (get, post, request, stream; every system) checks before anything is sent. The headers land in *hb;
    NULL when the request may go, else the reason it may not. */
 static const char* http_refused(const char* method, HuaVal headers, SB* hb) {
-    if (hc_headers_text(headers, hb) != 0) return "a header name or value holds a line break or a colon";
+    int bad = hc_headers_text(headers, hb);
+    if (bad == -2) return "a header name holds a space";
+    if (bad != 0) return "a header name or value holds a line break or a colon";
     for (const char* q = method; *q; q++) if (!(isalnum((unsigned char)*q) || *q == '-' || *q == '_')) return "the method is not a valid HTTP method";
     return NULL;
 }
@@ -15665,6 +15671,7 @@ static int hc_parse_head(HttpC* c, const char* h, size_t hl) {
     if (!e || hl < 12 || strncmp(h, "HTTP/1.", 7) != 0 || h[8] != ' ') { hc_fail(c, HCE_FAILED, "the reply is not HTTP"); return -1; }
     int st = 0;
     for (int i = 9; i < 12; i++) { if (h[i] < '0' || h[i] > '9') { hc_fail(c, HCE_FAILED, "the reply has a bad status line"); return -1; } st = st * 10 + (h[i] - '0'); }
+    if (hl > 12 && h[12] != ' ' && h[12] != '\r') { hc_fail(c, HCE_FAILED, "the reply has a bad status line"); return -1; }
     c->status = st; c->clen = -1; c->chunked = 0; c->gz = 0;
     xfree(c->loc); c->loc = NULL;
     const char* p = e + 2;
@@ -15682,7 +15689,8 @@ static int hc_parse_head(HttpC* c, const char* h, size_t hl) {
             if (nl == 14 && hc_ieq_n(p, "content-length", 14)) {
                 int64_t cl = 0; int ok = vl > 0;
                 for (size_t i = 0; i < vl; i++) { if (v[i] < '0' || v[i] > '9' || cl > (int64_t)1 << 50) { ok = 0; break; } cl = cl * 10 + (v[i] - '0'); }
-                if (ok) c->clen = cl;
+                if (!ok || (c->clen >= 0 && c->clen != cl)) { hc_fail(c, HCE_FAILED, "the reply has a bad Content-Length"); return -1; }
+                c->clen = cl;
             } else if (nl == 17 && hc_ieq_n(p, "transfer-encoding", 17)) {
                 if (vl >= 7 && hc_find(v, vl, "chunked")) c->chunked = 1;
                 else if (vl >= 7) { char* low = (char*)xmalloc(vl + 1); for (size_t i = 0; i < vl; i++) low[i] = (char)tolower((unsigned char)v[i]); low[vl] = 0; if (strstr(low, "chunked")) c->chunked = 1; xfree(low); }
@@ -15798,6 +15806,8 @@ static int hc_redirect(HttpC* c) {
     int s = c->status;
     if (!(s == 301 || s == 302 || s == 303 || s == 307 || s == 308) || !c->loc || !c->loc[0]) return 0;
     if (c->nred >= HC_MAX_REDIRECTS) { hc_fail(c, HCE_FAILED, "too many redirects (more than %d)", HC_MAX_REDIRECTS); return -1; }
+    size_t sch = strcspn(c->loc, ":/?#");   /* `file:`, `mailto:` ... is another scheme, not a path */
+    if (c->loc[sch] == ':' && !(sch == 4 && hc_ieq_n(c->loc, "http", 4)) && !(sch == 5 && hc_ieq_n(c->loc, "https", 5))) { hc_fail(c, HCE_FAILED, "the redirect goes to an address that is not http or https"); return -1; }
     char* full = hc_join_location(c, c->loc);
     HcTarget nt;
     if (hc_parse_url(full, &nt) != 0) { hc_fail(c, HCE_FAILED, "the redirect goes to an address that is not http or https"); xfree(full); return -1; }

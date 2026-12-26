@@ -34,6 +34,10 @@ class H(BaseHTTPRequestHandler):
                 self.wfile.write(b"%x\r\n" % len(part) + part + b"\r\n"); self.wfile.flush(); time.sleep(0.05)
             self.wfile.write(b"0\r\nX-Trailer: 1\r\n\r\n"); self.close_connection = True
         elif p == "/gzip": self._send(200, gzip.compress(b"zipped hello"), [("Content-Encoding", "gzip")])
+        elif p in ("/badlen", "/twolen", "/badstatus"):
+            head = {"/badlen": "200 OK\r\nContent-Length: 5x", "/twolen": "200 OK\r\nContent-Length: 5\r\nContent-Length: 4", "/badstatus": "99999 No\r\nContent-Length: 5"}[p]
+            self.wfile.write(("HTTP/1.1 " + head + "\r\nConnection: close\r\n\r\nhello").encode()); self.close_connection = True
+        elif p == "/filelink": self._send(302, b"", [("Location", "file:///etc/hostname")])
         elif p == "/redir_who": self._send(302, b"", [("Location", "who")])
         elif p == "/redir": self._send(302, b"", [("Location", "/text")])
         elif p == "/redir_abs": self._send(302, b"", [("Location", "%s://%s/text" % (self.server.scheme, self.headers["Host"]))])

@@ -2359,3 +2359,4 @@ support	compiler/tests/apps_bugs1/deep_link.hua
 support	compiler/tests/apps_bugs1/bad_env.hua
 reject	compiler/tests/reject_bad_utf8.hua	not valid UTF-8
 probe	compiler/tests/rv_faults/float_sqrt_neg.hua
+support	compiler/tests/apps_bugs1/port_taken.hua

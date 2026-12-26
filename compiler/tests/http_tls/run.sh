@@ -60,6 +60,10 @@ for scheme in http https; do
   U="$scheme://ann:p%40ss@$H:$P"
   case "$(run get $U/who)" in *"body=Basic YW5uOnBAc3M=") ok "$scheme login in the URL";; *) bad "$scheme login in the URL: $(run get $U/who)";; esac
   case "$(run get $U/redir_who)" in *"body=Basic YW5uOnBAc3M=") ok "$scheme login stays through a same-host redirect";; *) bad "$scheme login through a redirect: $(run get $U/redir_who)";; esac
+  expect "$scheme bad Content-Length" "error Failed $B/badlen the reply has a bad Content-Length" "$(run get $B/badlen)"
+  expect "$scheme two lengths" "error Failed $B/twolen the reply has a bad Content-Length" "$(run get $B/twolen)"
+  expect "$scheme bad status line" "error Failed $B/badstatus the reply has a bad status line" "$(run get $B/badstatus)"
+  expect "$scheme redirect to another scheme" "error Failed $B/filelink the redirect goes to an address that is not http or https" "$(run get $B/filelink)"
   expect "$scheme redirect loop stops" "error Failed $B/loop too many redirects (more than 10)" "$(run get $B/loop)"
   want=$("$PY" -I -c 'import hashlib;print(hashlib.sha256((bytes(range(251))*5000)[:1048576]).hexdigest())')
   expect "$scheme 1 MB body" "status=200 ok=true len=1048576 sha256=$want" "$(run get $B/big)"
