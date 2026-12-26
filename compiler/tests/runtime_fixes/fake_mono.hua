@@ -1,0 +1,28 @@
+// B96: the fake clock's mono_ms has its own zero point, so code that mixes the two clocks fails its tests.
+use time
+
+rule _apart(ms Int) Bool
+    clock = time.fake_clock(ms)
+    clock.mono_ms() != clock.now_ms()
+end
+
+>> _apart(0)
+>> _apart(1000000)
+>> _apart(1700000000000)
+
+rule _together(ms Int) [Int]
+    clock = time.fake_clock(1000)
+    mono = clock.mono_ms()
+    wall = clock.now_ms()
+    clock.sleep(ms)
+    [clock.mono_ms() - mono, clock.now_ms() - wall]
+end
+
+>> _together(250) == [250, 250]
+>> _together(-9) == [0, 0]
+
+rule _same_zero() Bool
+    time.fake_clock(1000).mono_ms() == time.fake_clock(9000).mono_ms()
+end
+
+>> _same_zero()

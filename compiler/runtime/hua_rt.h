@@ -221,6 +221,7 @@ struct HuaCap {
     HuaVal* fake_printed;
     HuaVal* fake_written; /* io.fake_out(): every byte given to write_bytes, as one Bytes */
     int64_t fake_ms;
+    int64_t fake_mono;   /* time.fake_clock: what mono_ms answers, on its own zero point */
     bool has_fake_ms;
     uint64_t rng_state;
     bool rng_real;   /* sys.random: OS randomness only, a failure is a fault (R811), never a clock-seeded fallback */

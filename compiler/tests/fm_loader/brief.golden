@@ -588,7 +588,7 @@
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
-- `time`: `sys.clock` / `time.fake_clock(ms)` -> `time.Clock`, `clock.now_ms()` -> `Int`, `clock.mono_ms()` -> `Int` (monotonic ms; time actions via difference of two calls; fake answers its own time), `clock.sleep(ms)` -> `Nothing` (fake advances at once; console programs only), `clock.offset_min(ms)` -> `Int` (minutes east of UTC; `-300` for New York in winter; fake gives 0), `time.from_ms(ms)` -> `time.DateTime`, `time.iso(dt)` -> `Text`.
+- `time`: `sys.clock` / `time.fake_clock(ms)` -> `time.Clock`, `clock.now_ms()` -> `Int`, `clock.mono_ms()` -> `Int` (monotonic ms; time actions via difference of two calls; a fake's is not its `now_ms`; both move with `sleep`), `clock.sleep(ms)` -> `Nothing` (fake advances at once; console programs only), `clock.offset_min(ms)` -> `Int` (minutes east of UTC; `-300` for New York in winter; fake gives 0), `time.from_ms(ms)` -> `time.DateTime`, `time.iso(dt)` -> `Text`.
 #### topic rand
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**

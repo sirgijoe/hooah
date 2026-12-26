@@ -5091,10 +5091,12 @@ HuaVal hua_path_parent(HuaVal p) {
 }
 
 /* time */
+#define FAKE_MONO_ZERO 5000000LL   /* not the fake wall time, so code that mixes the two clocks fails its tests */
 HuaVal hua_time_fake_clock(int64_t ms) {
     HuaVal v = make_cap(CAP_CLOCK);
     v.as.cap->has_fake_ms = true;
     v.as.cap->fake_ms = ms;
+    v.as.cap->fake_mono = FAKE_MONO_ZERO;
     return v;
 }
 
@@ -5108,9 +5110,9 @@ int64_t hua_clock_now_ms(HuaVal cap) {
 }
 
 /* clock.mono_ms(): milliseconds on a clock that only moves forward (never set back by a clock change); the zero point is
-   unspecified, so only differences mean something. A fake clock answers its own time (it moves with clock.sleep). */
+   unspecified, so only differences mean something. A fake clock starts at FAKE_MONO_ZERO and moves with clock.sleep. */
 int64_t hua_clock_mono_ms(HuaVal cap) {
-    if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) return cap.as.cap->fake_ms;
+    if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) return cap.as.cap->fake_mono;
 #ifdef _WIN32
     LARGE_INTEGER freq, cnt;
     if (QueryPerformanceFrequency(&freq) && freq.QuadPart > 0 && QueryPerformanceCounter(&cnt)) {
@@ -5130,7 +5132,7 @@ int64_t hua_clock_mono_ms(HuaVal cap) {
    moves its time forward and returns at once. Negative values count as 0. */
 void hua_clock_sleep(HuaVal cap, int64_t ms) {
     if (ms < 0) ms = 0;
-    if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) { cap.as.cap->fake_ms = hua_iadd(cap.as.cap->fake_ms, ms); return; }
+    if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) { cap.as.cap->fake_ms = hua_iadd(cap.as.cap->fake_ms, ms); cap.as.cap->fake_mono = hua_iadd(cap.as.cap->fake_mono, ms); return; }
     if (ms == 0) return;
 #ifdef _WIN32
     Sleep((DWORD)(ms > 0x7fffffffLL ? 0x7fffffffLL : ms));
