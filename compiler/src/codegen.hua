@@ -4814,6 +4814,7 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
             continue
         end
         st = ctx.prog.stmts[sid]
+        out += f"{indent}hua_at({st.line});\n"
         ctx.st_out = outs_rev[body.len - 1 - idx]
         if ctx.verify
             ctx.vline = st.line
@@ -5177,6 +5178,7 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                 if not pure_w
                     out += f"{indent}    size_t _tm_w_{sid} = hua_temp_mark();\n"
                 end
+                out += f"{indent}    hua_at({st.line});\n"
                 out += hrw.pre
                 out += f"{indent}    bool _wc_{sid} = {_cond_c(hrw.ctx, cond)};\n"
                 if not pure_w

@@ -290,6 +290,7 @@ void hua_rt_check_leaks(void) {
    eq, ordering, show, json.emit): the lowest stack address that is still safe, set once at start by hua_stack_init. */
 int64_t hua_depth = 0;
 const char* hua_rule_stack[HUA_MAX_DEPTH];
+int32_t hua_rule_line[HUA_MAX_DEPTH];
 char* hua_stack_floor = NULL;
 
 static void depth_trace_exit(void);
@@ -378,12 +379,16 @@ static int g_diff_sample_count = 0;
    "pick (line 12)" for a rule of the entry file (the stack holds "entry.pick (line 12)", the rule's own line) and
    "pick (util.hua line 3)" for a rule of module util. At most 5 frames, innermost first, outermost last; a run of the same
    rule (recursion) is one frame "pick (line 12) x40". Writes "in a <- b <- c" into buf, or "" when no rule is running. */
-static void fault_frame(char* out, size_t cap, const char* nm) {
+/* `at` is the line the frame was running, 0 to use the line the rule starts on */
+static void fault_frame(char* out, size_t cap, const char* nm, int32_t at) {
     const char* dot = strchr(nm, '.');
     const char* sp = strstr(nm, " (line ");
     if (!dot || !sp || dot > sp) { snprintf(out, cap, "%s", nm); return; }
-    if (strncmp(nm, "entry.", 6) == 0) { snprintf(out, cap, "%s", nm + 6); return; }
-    snprintf(out, cap, "%.*s (%.*s.hua line %s", (int)(sp - dot - 1), dot + 1, (int)(dot - nm), nm, sp + 7);
+    char line[24];
+    if (at > 0) snprintf(line, sizeof line, "%d)", at);
+    else snprintf(line, sizeof line, "%s", sp + 7);
+    if (strncmp(nm, "entry.", 6) == 0) { snprintf(out, cap, "%.*s (line %s", (int)(sp - nm - 6), nm + 6, line); return; }
+    snprintf(out, cap, "%.*s (%.*s.hua line %s", (int)(sp - dot - 1), dot + 1, (int)(dot - nm), nm, line);
 }
 static void fault_where(char* buf, size_t cap) {
     int64_t n = hua_depth;
@@ -410,7 +415,7 @@ static void fault_where(char* buf, size_t cap) {
     len += (size_t)snprintf(buf + len, cap - len, "in ");
     for (int r = 0; r < runs && len < cap; r++) {
         char fr[200];
-        fault_frame(fr, sizeof fr, hua_rule_stack[starts[r]]);
+        fault_frame(fr, sizeof fr, hua_rule_stack[starts[r]], hua_rule_line[starts[r]]);
         if (r > 0) len += (size_t)snprintf(buf + len, cap - len, "%s", (r == 4 && total_runs > 5) ? " <- ... <- " : " <- ");
         if (len >= cap) break;
         len += (size_t)snprintf(buf + len, cap - len, "%s", fr);
