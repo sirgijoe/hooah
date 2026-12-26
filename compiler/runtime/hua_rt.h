@@ -215,8 +215,11 @@ struct HuaCap {
     int64_t rc;
     HuaCapKind kind;
     bool read_only;
-    bool deny_all;   /* a read_only(dir) whose dir left the folder it was made from: every call answers fs.Denied */
+    bool deny_all;   /* a read_only(dir) or within(dir) whose dir left the folder it was made from: every call answers fs.Denied */
     char* root_dir;
+    bool limited;        /* read_only(dir) / within(dir): only what is inside root_dir */
+    HuaVal* narrowed;    /* the limited capability this one was narrowed from, or NULL */
+    char* sub_dir;       /* the path from that one's folder to this one's */
     HuaVal* fake_files;
     HuaVal* fake_printed;
     HuaVal* fake_written; /* io.fake_out(): every byte given to write_bytes, as one Bytes */
@@ -592,6 +595,11 @@ HuaVal hua_cap_info(HuaVal cap, HuaVal path);
 HuaVal hua_cap_realpath(HuaVal cap, HuaVal path);
 HuaVal hua_cap_copy(HuaVal cap, HuaVal src, HuaVal dst);
 HuaVal hua_cap_sync(HuaVal cap, HuaVal path);
+HuaVal hua_cap_within(HuaVal cap, HuaVal dir);
+HuaVal hua_cap_write_new(HuaVal cap, HuaVal path, HuaVal data);
+HuaVal hua_cap_write_private(HuaVal cap, HuaVal path, HuaVal data);
+HuaVal hua_cap_make_private(HuaVal cap, HuaVal path);
+HuaVal hua_cap_make_runnable(HuaVal cap, HuaVal path);
 HuaVal hua_path_join(HuaVal base, HuaVal part);
 HuaVal hua_path_name(HuaVal p);
 HuaVal hua_path_stem(HuaVal p);

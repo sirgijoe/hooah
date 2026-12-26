@@ -2631,6 +2631,11 @@ rule _fs_sig(name Text) Text
         "write" => return "T,T"
         "read_bytes" => return "T"
         "write_bytes" => return "T,Y"
+        "write_private" => return "T,TY"
+        "write_new" => return "T,TY"
+        "make_private" => return "T"
+        "make_runnable" => return "T"
+        "within" => return "T"
         "append" => return "T,T"
         "exists" => return "T"
         "list" => return "T"
@@ -3923,7 +3928,7 @@ rule _cap_effect(cty Text, m Text) Bool
         return false
     end
     if cty == "fs.Files"
-        return m in ["write", "append", "make_dir", "move", "remove", "write_bytes", "copy", "sync"]
+        return m in ["write", "append", "make_dir", "move", "remove", "write_bytes", "copy", "sync", "write_private", "write_new", "make_private", "make_runnable"]
     end
     if cty == "time.Clock"
         return m == "sleep"
@@ -6510,6 +6515,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "[Text]"
                     else if mname == "read_only" and (bt == "System" or bt == "fs.Files" or bt == "?")
                         ty = "fs.Read"
+                    else if mname == "within" and (bt == "System" or bt == "fs.Files")
+                        ty = "fs.Files"
                     else if mname == "now_ms" or mname == "int" or mname == "offset_min" or mname == "mono_ms"
                         ty = "Int"
                     else if mname == "float"
@@ -6524,7 +6531,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "fs.Info!fs.Error"
                     else if mname == "realpath" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read")
                         ty = "Text!fs.Error"
-                    else if mname in ["copy", "sync"] and (bt == "System" or bt == "fs.Files")
+                    else if mname in ["copy", "sync", "write_private", "write_new", "make_private", "make_runnable"] and (bt == "System" or bt == "fs.Files")
                         ty = "Nothing!fs.Error"
                     else if mname == "write_bytes" and (bt == "System" or bt == "fs.Files" or bt == "?")
                         ty = "Nothing!fs.Error"
@@ -11345,6 +11352,10 @@ rule builtin_signatures() [Text]
         "`files.replace(src, dst)` -> `Nothing fails fs.Error`",
         "`files.read_bytes(p)` -> `Bytes fails fs.Error`",
         "`files.write_bytes(p, b)` -> `Nothing fails fs.Error`",
+        "`files.write_private(p, data)` -> `Nothing fails fs.Error`",
+        "`files.write_new(p, data)` -> `Nothing fails fs.Error`",
+        "`files.make_private(p)` -> `Nothing fails fs.Error`",
+        "`files.make_runnable(p)` -> `Nothing fails fs.Error`",
         "`files.exists(p)` -> `Bool`",
         "`files.list(dir)` -> `[Text] fails fs.Error`",
         "`files.make_dir(dir)` -> `Nothing fails fs.Error`",
@@ -11358,6 +11369,7 @@ rule builtin_signatures() [Text]
         "`files.zip_list(zip_path)` -> `[Text] fails fs.Error`",
         "`files.unzip(zip_path, dir)` -> `Nothing fails fs.Error`",
         "`files.read_only(dir)` -> `fs.Read`",
+        "`files.within(dir)` -> `fs.Files`",
         "`fs.fake(routes)` -> `fs.Files`",
         "`fs.fake_read(routes)` -> `fs.Read`",
         "`files.open(p)` -> `Int fails fs.Error`",

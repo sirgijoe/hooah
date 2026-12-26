@@ -46,6 +46,7 @@ BOOLEAN WINAPI SystemFunction036(PVOID RandomBuffer, ULONG RandomBufferLength);
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #include <sys/sysctl.h>   /* the process list, to end a whole tree */
+#include <sys/acl.h>
 #endif
 #include <pthread.h>
 #include <poll.h>
@@ -1572,6 +1573,8 @@ static void drop_one(HuaVal v) {
                 if (c->kind == CAP_PLUGIN) case_cap_gone(c);
                 if (c->kind == CAP_PLUGIN && c->close_fn && c->ptr) c->close_fn(c->ptr);   /* a native handle: its plugin frees it, once */
                 xfree(c->root_dir);
+                xfree(c->sub_dir);
+                drop_cap_box(c->narrowed);
                 drop_cap_box(c->fake_files);
                 drop_cap_box(c->fake_printed);
                 drop_cap_box(c->fake_written);
@@ -1682,7 +1685,8 @@ static void mark_immortal_inner(HuaVal* v) {
             if (v->as.cap && v->as.cap->rc > 0) {
                 HuaCap* c = v->as.cap;
                 c->rc = -1;
-                g_immortal_allocs += 1 + (c->root_dir ? 1 : 0);
+                g_immortal_allocs += 1 + (c->root_dir ? 1 : 0) + (c->sub_dir ? 1 : 0);
+                mark_cap_box(c->narrowed);
                 mark_cap_box(c->fake_files);
                 mark_cap_box(c->fake_printed);
                 mark_cap_box(c->fake_written);
@@ -3452,26 +3456,13 @@ static bool u8_all(const char* s, size_t n) {
 
 #define NOT_UTF8_WHY "the file is not valid UTF-8 text; read it with read_bytes"
 
-static HuaVal sys_read_impl(HuaVal path, HuaVal orig, bool as_bytes) {
+/* the whole of an open file, which this closes, as Text or as Bytes */
+static HuaVal read_stream(FILE* f, HuaVal orig, bool as_bytes) {
     size_t max = (size_t)SIZE_MAX / 4;
 #ifndef _WIN32
-    {   /* a folder is not a file: the same NotFound that Windows gives */
-        struct stat st0;
-        bool there = stat(path.as.t, &st0) == 0;
-        if (there && !S_ISREG(st0.st_mode)) max = (size_t)1 << 30;   /* /dev/zero has no end */
-        if (there && S_ISDIR(st0.st_mode)) {
-            HuaVal fv0[1] = { orig };
-            const char* fn0[1] = { "path" };
-            return hua_fail(hua_data("fs.NotFound", 0, 1, fn0, fv0, NULL));
-        }
-    }
+    struct stat st0;
+    if (fstat(fileno(f), &st0) == 0 && !S_ISREG(st0.st_mode)) max = (size_t)1 << 30;   /* /dev/zero has no end */
 #endif
-    FILE* f = rt_fopen(path.as.t, "rb");
-    if (!f) {
-        HuaVal fv[1] = { orig };
-        const char* fn[1] = { "path" };
-        return hua_fail(hua_data("fs.NotFound", 0, 1, fn, fv, NULL));
-    }
 #ifdef _WIN32
     _fseeki64(f, 0, SEEK_END);
     int64_t sz = (int64_t)_ftelli64(f);
@@ -3524,9 +3515,41 @@ static HuaVal sys_read_impl(HuaVal path, HuaVal orig, bool as_bytes) {
     return out;
 }
 
+static HuaVal sys_read_impl(HuaVal path, HuaVal orig, bool as_bytes) {
+#ifndef _WIN32
+    {   /* a folder is not a file: the same NotFound that Windows gives */
+        struct stat st0;
+        if (stat(path.as.t, &st0) == 0 && S_ISDIR(st0.st_mode)) {
+            HuaVal fv0[1] = { orig };
+            const char* fn0[1] = { "path" };
+            return hua_fail(hua_data("fs.NotFound", 0, 1, fn0, fv0, NULL));
+        }
+    }
+#endif
+    FILE* f = rt_fopen(path.as.t, "rb");
+    if (!f) {
+        HuaVal fv[1] = { orig };
+        const char* fn[1] = { "path" };
+        return hua_fail(hua_data("fs.NotFound", 0, 1, fn, fv, NULL));
+    }
+    return read_stream(f, orig, as_bytes);
+}
+
 static HuaVal sys_read_as(HuaVal path, HuaVal orig) { return sys_read_impl(path, orig, false); }
 
 HuaVal hua_sys_read(HuaVal path) { return sys_read_as(path, path); }
+
+/* these bytes into an open file, which this closes */
+static HuaVal write_stream(FILE* f, const void* data, size_t want, HuaVal orig) {
+    bool wok = (want == 0 || fwrite(data, 1, want, f) == want) && fflush(f) == 0 && !ferror(f);
+    if (fclose(f) != 0) wok = false;
+    if (!wok) {   /* a write has truncated the file by now; it is left as it is, nothing else is touched */
+        HuaVal fv[2] = { orig, hua_text("cannot write to the file (disk full?)") };
+        const char* fn[2] = { "path", "reason" };
+        return hua_fail(hua_data("fs.Failed", 3, 2, fn, fv, NULL));
+    }
+    return hua_pass(hua_nothing());
+}
 
 /* The file becomes these bytes, or with `append` they go on the end (what the file holds is not read or rewritten). */
 static HuaVal sys_put_raw(HuaVal path, const void* data, size_t want, HuaVal orig, bool append) {
@@ -3537,14 +3560,7 @@ static HuaVal sys_put_raw(HuaVal path, const void* data, size_t want, HuaVal ori
         const char* fn[2] = { "path", "reason" };
         return hua_fail(hua_data("fs.Failed", 3, 2, fn, fv, NULL));
     }
-    bool wok = (want == 0 || fwrite(data, 1, want, f) == want) && fflush(f) == 0 && !ferror(f);
-    if (fclose(f) != 0) wok = false;
-    if (!wok) {   /* a write has truncated the file by now; it is left as it is, nothing else is touched */
-        HuaVal fv[2] = { orig, hua_text("cannot write to the file (disk full?)") };
-        const char* fn[2] = { "path", "reason" };
-        return hua_fail(hua_data("fs.Failed", 3, 2, fn, fv, NULL));
-    }
-    return hua_pass(hua_nothing());
+    return write_stream(f, data, want, orig);
 }
 
 static HuaVal sys_write_raw(HuaVal path, const void* data, size_t want, HuaVal orig) {
@@ -4636,6 +4652,55 @@ static HuaVal cap_join(HuaVal cap, const char* rel, bool* denied) {
     return join_rel_try(cap.as.cap->root_dir, rel, cap.as.cap->fake_files != NULL, denied);
 }
 
+#ifdef _WIN32
+typedef HANDLE Dh;
+#define DH_NONE INVALID_HANDLE_VALUE
+#define CF_SEP(c) ((c) == '/' || (c) == '\\')
+#else
+typedef int Dh;
+#define DH_NONE (-1)
+#define CF_SEP(c) ((c) == '/')
+#endif
+
+/* a place: a name in an open folder ("." is the folder itself). slash: the path ended in a separator, so only a folder fits. via_link: the
+   last name was reached through a link. */
+typedef struct { Dh dir; char* name; bool slash, via_link; } CfAt;
+typedef struct { bool there, dir, link, regular; int64_t size, ms; } CfSt;
+typedef enum { CF_FOLLOW, CF_SELF, CF_NOLINK } CfHow;   /* a link as the last name: walk it, or stop at the link itself; CF_NOLINK refuses every link */
+typedef enum { CF_R, CF_W, CF_A, CF_NEW } CfMode;
+#define CF_OUT 1     /* the path leads out of the folder */
+#define CF_BAD (-1)  /* errno says why */
+#define CF_MAX_LINKS 40
+
+static void dh_close(Dh d);
+static Dh cf_open_folder(const char* path);
+static void cf_done(CfAt* a);
+static void cf_stat(const CfAt* a, CfSt* st);
+static FILE* cf_fopen(const CfAt* a, CfMode mode, int perm);
+static int cf_place(Dh folder, const char* text, const char* rel, CfHow how, CfAt* out);
+static int cf_enter(const CfAt* a, Dh* out);
+static int cf_mkdirs(Dh root, const char* text, const char* rel, CfHow how);
+static int cf_find(HuaVal cap, const char* p, CfHow how, CfAt* out);
+static char* cf_rel(HuaVal cap, const char* p);
+static bool cf_leads_out(HuaVal cap, const char* p);
+static bool cf_what(HuaVal cap, const char* p, CfSt* st);
+static FILE* cf_reader(HuaVal cap, HuaVal path, HuaVal* fail);
+static HuaVal cf_read(HuaVal cap, HuaVal path, bool as_bytes);
+static HuaVal cf_write(HuaVal cap, HuaVal path, const void* data, size_t n, bool append);
+static HuaVal cf_names(HuaVal cap, HuaVal dir);
+static HuaVal cf_make_dir(HuaVal cap, HuaVal dir);
+static HuaVal cf_remove(HuaVal cap, HuaVal path);
+static HuaVal cf_move(HuaVal cap, HuaVal src, HuaVal dst, bool replace);
+static HuaVal cf_copy(HuaVal cap, HuaVal src, HuaVal dst);
+static HuaVal cf_info(HuaVal cap, HuaVal path);
+static HuaVal cf_sync(HuaVal cap, HuaVal path);
+static HuaVal cf_realpath(HuaVal cap, HuaVal path);
+
+/* true for a capability limited to a folder of the real disk: it goes through the cf_ functions (files inside one folder) */
+static bool cap_confined(HuaVal cap) {
+    return cap.tag == HUA_CAP && cap.as.cap->limited && !cap.as.cap->fake_files;
+}
+
 static HuaVal fs_denied(HuaVal path) {
     HuaVal fv[1] = { path };
     const char* fn[1] = { "path" };
@@ -4644,6 +4709,7 @@ static HuaVal fs_denied(HuaVal path) {
 
 HuaVal hua_cap_read(HuaVal cap, HuaVal path) {
     if (cap.tag != HUA_CAP) return hua_sys_read(path);
+    if (cap_confined(cap)) return cf_read(cap, path, false);
     bool den = false;
     HuaVal full = cap_join(cap, path.as.t, &den);
     if (den) return fs_denied(path);
@@ -4658,6 +4724,7 @@ HuaVal hua_cap_write(HuaVal cap, HuaVal path, HuaVal content) {
         const char* fn[1] = { "path" };
         return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
     }
+    if (cap_confined(cap)) return cf_write(cap, path, content.as.t, strlen(content.as.t), false);
     bool den = false;
     HuaVal full = cap_join(cap, path.as.t, &den);
     if (den) return fs_denied(path);
@@ -4667,6 +4734,7 @@ HuaVal hua_cap_write(HuaVal cap, HuaVal path, HuaVal content) {
 
 HuaVal hua_cap_read_bytes(HuaVal cap, HuaVal path) {
     if (cap.tag != HUA_CAP) return sys_read_impl(path, path, true);
+    if (cap_confined(cap)) return cf_read(cap, path, true);
     bool den = false;
     HuaVal full = cap_join(cap, path.as.t, &den);
     if (den) return fs_denied(path);
@@ -4682,6 +4750,7 @@ HuaVal hua_cap_write_bytes(HuaVal cap, HuaVal path, HuaVal content) {
         const char* fn[1] = { "path" };
         return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
     }
+    if (cap_confined(cap)) return cf_write(cap, path, content.as.y->data, (size_t)content.as.y->len, false);
     bool den = false;
     HuaVal full = cap_join(cap, path.as.t, &den);
     if (den) return fs_denied(path);
@@ -4691,6 +4760,10 @@ HuaVal hua_cap_write_bytes(HuaVal cap, HuaVal path, HuaVal content) {
 
 HuaVal hua_cap_exists(HuaVal cap, HuaVal path) {
     if (cap.tag != HUA_CAP) return hua_fs_exists(path);
+    if (cap_confined(cap)) {
+        CfSt st;
+        return hua_bool(cf_what(cap, path.as.t, &st) && !st.dir);
+    }
     bool den = false;
     HuaVal full = cap_join(cap, path.as.t, &den);
     if (den) return hua_bool(false);
@@ -4698,23 +4771,41 @@ HuaVal hua_cap_exists(HuaVal cap, HuaVal path) {
     return hua_fs_exists(full);
 }
 
-HuaVal hua_cap_read_only(HuaVal cap, HuaVal dir) {
+/* files.read_only(dir) and files.within(dir): the same files, limited to one folder. A limited one keeps the capability it was made from, so
+   what it reaches is always inside that one too (cf_base). */
+static HuaVal cap_narrow(HuaVal cap, HuaVal dir, bool read_only) {
     HuaVal v = make_cap(CAP_FILES);
-    v.as.cap->read_only = true;
+    HuaCap* c = v.as.cap;
+    c->limited = true;
+    c->read_only = read_only || (cap.tag == HUA_CAP && cap.as.cap->read_only);
     bool den = false;
-    HuaVal joined = (cap.tag == HUA_CAP) ? cap_join(cap, dir.as.t, &den) : dir;
-    if (den) v.as.cap->deny_all = true;   /* the folder is outside this one: every call on the new handle answers Denied */
-    const char* jr = joined.as.t;
-    bool fake = (cap.tag == HUA_CAP && cap.as.cap->fake_files);
-    /* "." or "" would mean "no folder limit" to cap_join; "./" keeps the limit */
-    v.as.cap->root_dir = xstrdup((!fake && (jr[0] == '\0' || strcmp(jr, ".") == 0)) ? "./" : jr);
-    if (cap.tag == HUA_CAP && cap.as.cap->fake_files) {
-        HuaBox* bx = (HuaBox*)cap.as.cap->fake_files;
-        if (bx->rc > 0) bx->rc++;
-        v.as.cap->fake_files = cap.as.cap->fake_files;
+    if (cap_confined(cap)) {
+        char* rel = cf_rel(cap, dir.as.t);
+        if (rel) {
+            c->root_dir = xstrdup(hua_path_join(hua_text(cap.as.cap->root_dir), hua_text(rel)).as.t);
+            c->sub_dir = rel;
+            c->narrowed = make_cap_box(cap);
+        } else den = true;
+    } else {
+        HuaVal joined = (cap.tag == HUA_CAP) ? cap_join(cap, dir.as.t, &den) : dir;
+        const char* jr = joined.as.t;
+        /* "." or "" would mean "no folder limit" to cap_join; "./" keeps the limit */
+        if (!den) c->root_dir = xstrdup(jr[0] == '\0' || strcmp(jr, ".") == 0 ? "./" : jr);
+        if (cap.tag == HUA_CAP && cap.as.cap->fake_files) {
+            HuaBox* bx = (HuaBox*)cap.as.cap->fake_files;
+            if (bx->rc > 0) bx->rc++;
+            c->fake_files = cap.as.cap->fake_files;
+        }
+    }
+    if (den) {   /* the folder is outside this one: every call on the new handle answers Denied */
+        c->deny_all = true;
+        c->root_dir = xstrdup("./");
     }
     return v;
 }
+
+HuaVal hua_cap_read_only(HuaVal cap, HuaVal dir) { return cap_narrow(cap, dir, true); }
+HuaVal hua_cap_within(HuaVal cap, HuaVal dir) { return cap_narrow(cap, dir, false); }
 
 /* The names inside a real folder (not the folder itself or its parent), sorted. */
 static HuaVal list_real_dir(const char* d, HuaVal orig) {
@@ -4769,6 +4860,7 @@ static HuaVal list_real_dir(const char* d, HuaVal orig) {
 
 HuaVal hua_cap_list(HuaVal cap, HuaVal dir) {
     HuaVal names = hua_list_new();
+    if (cap_confined(cap)) return cf_names(cap, dir);
     if (cap.tag == HUA_CAP && !cap.as.cap->fake_files) {
         bool den = false;
         HuaVal real = cap_join(cap, dir.as.t, &den);
@@ -4898,15 +4990,20 @@ static bool fs_win_path_strict(const char* p, bool dest) {
 #endif
 
 #ifndef _WIN32
+/* the permissions of a new file: 0666 without the umask, which can only be read by setting it */
+static int new_file_mode(void) {
+    static int plain = -1;
+    if (plain < 0) { mode_t um = umask(077); umask(um); plain = 0666 & ~(int)um; }
+    return plain;
+}
+
 /* "Write a new file, then replace the old one" must not open a private file to everyone or stop a program from running: a source with the
    permissions every new file gets takes those of the file it replaces, before the rename. One that was given others (chmod, files.copy of
    such a file) keeps its own. Returns whether the source was changed; `was` is how it was. */
 static bool replace_keeps_mode(const char* s, const char* d, struct stat* was) {
-    static int plain = -1;   /* the permissions of a new file: 0666 without the umask, which can only be read by setting it */
     struct stat old;
     if (lstat(d, &old) != 0 || !S_ISREG(old.st_mode) || lstat(s, was) != 0 || !S_ISREG(was->st_mode)) return false;
-    if (plain < 0) { mode_t um = umask(077); umask(um); plain = 0666 & ~(int)um; }
-    if ((int)(was->st_mode & 07777) != plain || (old.st_mode & 0777) == (was->st_mode & 0777)) return false;
+    if ((int)(was->st_mode & 07777) != new_file_mode() || (old.st_mode & 0777) == (was->st_mode & 0777)) return false;
     return chmod(s, old.st_mode & 0777) == 0;
 }
 #endif
@@ -5014,6 +5111,7 @@ HuaVal hua_cap_append(HuaVal cap, HuaVal path, HuaVal content) {
     NEED_TEXT(content);
     size_t n = strlen(content.as.t);
     if (cap.tag != HUA_CAP) return sys_put_raw(path, content.as.t, n, path, true);
+    if (cap_confined(cap)) return cf_write(cap, path, content.as.t, n, true);
     bool den = false;
     HuaVal full = cap_join(cap, path.as.t, &den);
     if (den) return fs_denied(path);
@@ -5030,6 +5128,7 @@ HuaVal hua_cap_append_text(HuaVal cap, HuaVal path, HuaVal content) {
         return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
     }
     if (cap.tag != HUA_CAP) return hua_cap_append(cap, path, content);
+    if (cap_confined(cap)) return hua_cap_append(cap, path, content);
     bool den = false;
     HuaVal full = cap_join(cap, path.as.t, &den);
     if (den) return fs_denied(path);
@@ -5068,6 +5167,7 @@ HuaVal hua_cap_remove(HuaVal cap, HuaVal path) {
         const char* fn[1] = { "path" };
         return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
     }
+    if (cap_confined(cap)) return cf_remove(cap, path);
     if (cap.tag == HUA_CAP && cap.as.cap->fake_files) {
         bool den = false;
         HuaVal full = cap_join(cap, path.as.t, &den);
@@ -5086,6 +5186,7 @@ HuaVal hua_cap_move(HuaVal cap, HuaVal src, HuaVal dst) {
         const char* fn[1] = { "path" };
         return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
     }
+    if (cap_confined(cap)) return cf_move(cap, src, dst, false);
     if (cap.tag != HUA_CAP || !cap.as.cap->fake_files) {
         bool den = false, den2 = false;
         HuaVal rs = (cap.tag == HUA_CAP) ? cap_join(cap, src.as.t, &den) : src;
@@ -5109,6 +5210,7 @@ HuaVal hua_cap_replace(HuaVal cap, HuaVal src, HuaVal dst) {
         const char* fn[1] = { "path" };
         return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
     }
+    if (cap_confined(cap)) return cf_move(cap, src, dst, true);
     if (cap.tag != HUA_CAP || !cap.as.cap->fake_files) {
         bool den = false, den2 = false;
         HuaVal rs = (cap.tag == HUA_CAP) ? cap_join(cap, src.as.t, &den) : src;
@@ -5135,6 +5237,7 @@ HuaVal hua_cap_make_dir(HuaVal cap, HuaVal dir) {
         const char* fn[1] = { "path" };
         return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
     }
+    if (cap_confined(cap)) return cf_make_dir(cap, dir);
     if (cap.tag != HUA_CAP || !cap.as.cap->fake_files) {
         bool den = false;
         HuaVal real = (cap.tag == HUA_CAP) ? cap_join(cap, dir.as.t, &den) : dir;
@@ -12444,7 +12547,7 @@ static int64_t fr_fill(FrSlot* s) {
 
 HuaVal hua_cap_open(HuaVal cap, HuaVal path) {
     bool den = false;
-    HuaVal full = (cap.tag == HUA_CAP) ? cap_join(cap, path.as.t, &den) : path;
+    HuaVal full = (cap.tag == HUA_CAP && !cap_confined(cap)) ? cap_join(cap, path.as.t, &den) : path;
     if (den) return fs_denied(path);
     int slot = fr_slot();
     if (slot < 0) return fr_failed(path.as.t, "too many open files");
@@ -12458,6 +12561,10 @@ HuaVal hua_cap_open(HuaVal cap, HuaVal path) {
         s->fdata = (unsigned char*)malloc(s->flen + 1);
         if (!s->fdata) hua_fault("R809", "out of memory");
         if (s->flen) memcpy(s->fdata, b.as.y->data, s->flen);
+    } else if (cap_confined(cap)) {
+        HuaVal fail = hua_nothing();
+        s->f = cf_reader(cap, path, &fail);
+        if (!s->f) return fail;
     } else {
 #ifndef _WIN32
         struct stat st0;
@@ -14421,6 +14528,33 @@ static FILE* z_fopen(const char* path, bool write) {
     return fopen(path, write ? "wb" : "rb");
 #endif
 }
+static uint8_t* z_read_stream(FILE* f, size_t* n, const char** why) {
+#ifdef _WIN32
+    if (GetFileType((HANDLE)_get_osfhandle(_fileno(f))) != FILE_TYPE_DISK) { fclose(f); *why = "it is not a regular file"; return NULL; }
+    _fseeki64(f, 0, SEEK_END);
+    int64_t sz = (int64_t)_ftelli64(f);
+    _fseeki64(f, 0, SEEK_SET);
+#else
+    fseeko(f, 0, SEEK_END);
+    int64_t sz = (int64_t)ftello(f);
+    fseeko(f, 0, SEEK_SET);
+#endif
+    char* buf = sz < 0 || (uint64_t)sz > (uint64_t)ZIP_MAX_TOTAL ? NULL : read_to_end(f, (size_t)sz, (size_t)ZIP_MAX_TOTAL, n);
+    bool bad = ferror(f) != 0;
+    fclose(f);
+    if (!buf) { *why = "the file is too large"; return NULL; }
+    if (bad) { xfree(buf); *why = "cannot read the file"; return NULL; }
+    return (uint8_t*)buf;
+}
+
+/* the same for a path of a capability limited to a folder; NULL with *why, or with *fail set to the answer to give (it is not there, it is outside) */
+static uint8_t* z_read_in(HuaVal cap, HuaVal path, size_t* n, const char** why, HuaVal* fail) {
+    CfSt st;
+    if (cf_what(cap, path.as.t, &st) && !st.regular) { *why = st.dir ? "it is a folder, not a file" : "it is not a regular file"; return NULL; }
+    FILE* f = cf_reader(cap, path, fail);
+    return f ? z_read_stream(f, n, why) : NULL;
+}
+
 static uint8_t* z_read_file(const char* path, size_t* n, const char** why) {
     /* only a regular file has a size and content to take: a folder opens on some systems and reports nonsense (huge on ext4,
        0 on tmpfs), and opening a named pipe would block */
@@ -14439,22 +14573,7 @@ static uint8_t* z_read_file(const char* path, size_t* n, const char** why) {
 #endif
     FILE* f = z_fopen(path, false);
     if (!f) { *why = "cannot open the file"; return NULL; }
-#ifdef _WIN32
-    if (GetFileType((HANDLE)_get_osfhandle(_fileno(f))) != FILE_TYPE_DISK) { fclose(f); *why = "it is not a regular file"; return NULL; }
-    _fseeki64(f, 0, SEEK_END);
-    int64_t sz = (int64_t)_ftelli64(f);
-    _fseeki64(f, 0, SEEK_SET);
-#else
-    fseeko(f, 0, SEEK_END);
-    int64_t sz = (int64_t)ftello(f);
-    fseeko(f, 0, SEEK_SET);
-#endif
-    char* buf = sz < 0 || (uint64_t)sz > (uint64_t)ZIP_MAX_TOTAL ? NULL : read_to_end(f, (size_t)sz, (size_t)ZIP_MAX_TOTAL, n);
-    bool bad = ferror(f) != 0;
-    fclose(f);
-    if (!buf) { *why = "the file is too large"; return NULL; }
-    if (bad) { xfree(buf); *why = "cannot read the file"; return NULL; }
-    return (uint8_t*)buf;
+    return z_read_stream(f, n, why);
 }
 static void z_free_ents(ZEnt* e, int n) { for (int i = 0; i < n; i++) xfree(e[i].name); xfree(e); }
 
@@ -14529,7 +14648,17 @@ static HuaVal zfake_list(HuaVal cap, HuaVal zpath);
 static HuaVal zfake_unzip(HuaVal cap, HuaVal zpath, HuaVal dest);
 static HuaVal zfake_zip(HuaVal cap, HuaVal dest, HuaVal paths);
 
-static uint8_t* z_read_archive(const char* rp, HuaVal zpath, size_t* n, HuaVal* err) {
+static uint8_t* z_read_archive(HuaVal cap, const char* rp, HuaVal zpath, size_t* n, HuaVal* err) {
+    if (cap_confined(cap)) {
+        const char* no = NULL;
+        CfSt st;
+        uint8_t* in = NULL;
+        *err = fs_notfound(zpath);
+        if (cf_what(cap, zpath.as.t, &st) && st.dir) return NULL;
+        in = z_read_in(cap, zpath, n, &no, err);
+        if (!in && no) *err = fs_failed(zpath, no);
+        return in;
+    }
     if (fs_dir_exists(rp)) { *err = fs_notfound(zpath); return NULL; }
     const char* why = "";
     uint8_t* d = z_read_file(rp, n, &why);
@@ -14553,7 +14682,7 @@ HuaVal hua_cap_zip_list(HuaVal cap, HuaVal zpath) {
     HuaVal rp = z_real_path(cap, zpath, &den);
     if (den) return fs_denied(zpath);
     size_t n = 0; const char* why = ""; HuaVal zerr = hua_nothing();
-    uint8_t* d = z_read_archive(rp.as.t ? rp.as.t : "", zpath, &n, &zerr);
+    uint8_t* d = z_read_archive(cap, rp.as.t ? rp.as.t : "", zpath, &n, &zerr);
     if (!d) return zerr;
     ZEnt* ents = NULL;
     int cnt = z_parse(d, n, &ents, &why);
@@ -14691,7 +14820,8 @@ HuaVal hua_cap_unzip(HuaVal cap, HuaVal zpath, HuaVal dest) {
     if (den) return fs_denied(zpath);
     if (den2) return fs_denied(dest);
     size_t n = 0; const char* why = ""; HuaVal zerr = hua_nothing();
-    uint8_t* d = z_read_archive(rp.as.t ? rp.as.t : "", zpath, &n, &zerr);
+    Dh droot = DH_NONE;
+    uint8_t* d = z_read_archive(cap, rp.as.t ? rp.as.t : "", zpath, &n, &zerr);
     if (!d) return zerr;
     ZEnt* ents = NULL;
     int cnt = z_parse(d, n, &ents, &why);
@@ -14803,62 +14933,69 @@ HuaVal hua_cap_unzip(HuaVal cap, HuaVal zpath, HuaVal dest) {
         xfree(keys); xfree(sorted); xfree(is_dir);
         if (clash) { why = clash; goto bad; }
     }
-    (void)real_make_dir(rd.as.t ? rd.as.t : "", dest);
-    for (int i = 0; i < cnt; i++) {
-        ZEnt* e = &ents[i];
-        SB out = {0};
-        sb_str(&out, rd.as.t ? rd.as.t : "");
-        size_t base = out.len;
-        if (base && out.buf[base - 1] != '/' && out.buf[base - 1] != '\\') sb_append(&out, "/", 1);
-        for (const char* q = e->name; *q; q++) { char c = (*q == '\\') ? '/' : *q; sb_append(&out, &c, 1); }
-        {   /* no link or junction on the way down from the extraction root (checked before anything is made) */
-            SB rel = {0};
-            sb_str(&rel, out.buf + base);
-            bool clean = z_chain_clean(rd.as.t ? rd.as.t : "", rel.buf ? rel.buf : "");
-            xfree(rel.buf);
-            if (!clean) { xfree(out.buf); why = "an entry goes through a link outside the folder"; goto bad; }
+    /* From here on nothing is looked up by its path again: the folder is opened, and every entry is made from it, never through a link. */
+    why = "cannot write a file";
+    {
+        const char* outside = "an entry goes through a link outside the folder";
+        const char* rroot = rd.as.t ? rd.as.t : "";
+        if (cap_confined(cap)) {
+            HuaVal mk = cf_make_dir(cap, dest);
+            if (!mk.as.res.ok) { z_free_ents(ents, cnt); xfree(d); return mk; }
+            CfAt at;
+            if (cf_find(cap, dest.as.t, CF_FOLLOW, &at) != 0 || cf_enter(&at, &droot) != 0) droot = DH_NONE;
+            cf_done(&at);
+        } else {
+            (void)real_make_dir(rroot, dest);
+            droot = cf_open_folder(rroot[0] ? rroot : ".");
         }
-        if (z_is_dir_name(e->name)) {
-            HuaVal mk = real_make_dir(out.buf, hua_text(e->name));
-            (void)mk;
-            bool inside = z_inside_root(rd.as.t ? rd.as.t : "", out.buf);
-            xfree(out.buf);
-            if (!inside) { why = "an entry goes through a link outside the folder"; goto bad; }
-            continue;
+        if (droot == DH_NONE) goto bad;
+        for (int i = 0; i < cnt; i++) {
+            ZEnt* e = &ents[i];
+            char* nm = xstrdup(e->name);
+            char* cut = NULL;   /* the last separator */
+            for (char* q = nm; *q; q++) { if (*q == '\\') *q = '/'; if (*q == '/') cut = q; }
+            int rc = 0;
+            if (cut) {   /* the folders on the way, or the entry itself when it is a folder */
+                *cut = '\0';
+                rc = cf_mkdirs(droot, rroot, nm, CF_NOLINK);
+                *cut = '/';
+            }
+            if (rc != 0 || z_is_dir_name(e->name)) {
+                xfree(nm);
+                if (rc != 0) { if (rc == CF_OUT) why = outside; goto bad; }
+                continue;
+            }
+            size_t ds = (size_t)e->lho + 30 + z_u16(d + e->lho + 26) + z_u16(d + e->lho + 28);
+            uint8_t* data = (uint8_t*)xmalloc((size_t)e->usize + 1);
+            bool ok;
+            if (e->method == 0) { if (e->usize) memcpy(data, d + ds, e->usize); ok = true; }
+            else ok = z_inflate(d + ds, e->csize, data, e->usize);
+            if (ok && z_crc32(data, e->usize) != e->crc) ok = false;
+            FILE* f = NULL;
+            if (!ok) why = "an entry is damaged";
+            else {
+                CfAt at;
+                rc = cf_place(droot, rroot, nm, CF_NOLINK, &at);
+                if (rc == 0) f = cf_fopen(&at, CF_NEW, 0666);
+                if (rc == CF_OUT) why = outside;
+                else if (!f && rc == 0 && errno == EEXIST) why = "a file already exists there";
+                cf_done(&at);
+            }
+            xfree(nm);
+            if (!f) { xfree(data); goto bad; }
+            size_t wr = e->usize ? fwrite(data, 1, e->usize, f) : 0;
+            bool wok = (wr == e->usize) && fflush(f) == 0 && !ferror(f);
+            if (fclose(f) != 0) wok = false;
+            xfree(data);
+            if (!wok) goto bad;
         }
-        /* parent folders */
-        for (size_t k = out.len; k > base; k--) {
-            if (out.buf[k - 1] == '/') { out.buf[k - 1] = '\0'; (void)real_make_dir(out.buf, hua_text(e->name)); out.buf[k - 1] = '/'; break; }
-        }
-        {   /* re-verify just before creating: the resolved parent folder must be inside the root */
-            size_t k = out.len;
-            while (k > base && out.buf[k - 1] != '/') k--;
-            bool inside;
-            if (k > base) { out.buf[k - 1] = '\0'; inside = z_inside_root(rd.as.t ? rd.as.t : "", out.buf); out.buf[k - 1] = '/'; }
-            else inside = z_inside_root(rd.as.t ? rd.as.t : "", rd.as.t ? rd.as.t : "");
-            if (!inside) { xfree(out.buf); why = "an entry goes through a link outside the folder"; goto bad; }
-        }
-        if (fs_path_exists(out.buf)) { xfree(out.buf); why = "a file already exists there"; goto bad; }
-        size_t ds = (size_t)e->lho + 30 + z_u16(d + e->lho + 26) + z_u16(d + e->lho + 28);
-        uint8_t* data = (uint8_t*)xmalloc((size_t)e->usize + 1);
-        bool ok;
-        if (e->method == 0) { if (e->usize) memcpy(data, d + ds, e->usize); ok = true; }
-        else ok = z_inflate(d + ds, e->csize, data, e->usize);
-        if (ok && z_crc32(data, e->usize) != e->crc) ok = false;
-        if (!ok) { xfree(data); xfree(out.buf); why = "an entry is damaged"; goto bad; }
-        FILE* f = z_fopen_excl(out.buf);
-        if (!f) { bool had = (errno == EEXIST); xfree(data); xfree(out.buf); why = had ? "a file already exists there" : "cannot write a file"; goto bad; }
-        size_t wr = e->usize ? fwrite(data, 1, e->usize, f) : 0;
-        bool wok = (wr == e->usize) && fflush(f) == 0 && !ferror(f);
-        if (fclose(f) != 0) wok = false;
-        xfree(data);
-        xfree(out.buf);
-        if (!wok) { why = "cannot write a file"; goto bad; }
+        dh_close(droot);
     }
     z_free_ents(ents, cnt);
     xfree(d);
     return hua_pass(hua_nothing());
 bad:
+    dh_close(droot);
     z_free_ents(ents, cnt);
     xfree(d);
     return fs_failed(zpath, why);
@@ -14879,7 +15016,15 @@ HuaVal hua_cap_zip(HuaVal cap, HuaVal dest, HuaVal paths) {
     bool den_d = false;
     HuaVal rdest = z_real_path(cap, dest, &den_d);
     if (den_d) return fs_denied(dest);
-    if (fs_path_exists(rdest.as.t ? rdest.as.t : "")) return fs_failed(dest, "the destination already exists");
+    if (!cap_confined(cap) && fs_path_exists(rdest.as.t ? rdest.as.t : "")) return fs_failed(dest, "the destination already exists");
+    if (cap_confined(cap)) {
+        CfAt at;
+        CfSt st;
+        memset(&st, 0, sizeof st);
+        if (cf_find(cap, dest.as.t, CF_SELF, &at) == 0) cf_stat(&at, &st);
+        cf_done(&at);
+        if (st.there) return fs_failed(dest, "the destination already exists");
+    }
     SB body = {0}, cd = {0};
     uint64_t total = 0;
     for (int64_t i = 0; i < cnt; i++) {
@@ -14891,8 +15036,13 @@ HuaVal hua_cap_zip(HuaVal cap, HuaVal dest, HuaVal paths) {
         HuaVal rp = z_real_path(cap, pv, &den_p);
         if (den_p) { xfree(body.buf); xfree(cd.buf); return fs_denied(pv); }
         size_t n = 0; const char* why = "";
-        uint8_t* data = z_read_file(rp.as.t ? rp.as.t : "", &n, &why);
-        if (!data) { xfree(body.buf); xfree(cd.buf); return fs_failed(pv, why); }
+        HuaVal fail = hua_nothing();
+        uint8_t* data = cap_confined(cap) ? z_read_in(cap, pv, &n, &why, &fail) : z_read_file(rp.as.t ? rp.as.t : "", &n, &why);
+        if (!data) {
+            xfree(body.buf); xfree(cd.buf);
+            bool out = fail.tag == HUA_RES && fail.as.res.val->as.d->variant_tag == 1;   /* fs.Denied */
+            return out ? fail : fs_failed(pv, why[0] ? why : "cannot open the file");
+        }
         total += n;
         if (n > ZIP_MAX_FILE || total > ZIP_MAX_TOTAL) { xfree(data); xfree(body.buf); xfree(cd.buf); return fs_failed(pv, "the files are too large to zip"); }
         char* nn = xstrdup(nm);
@@ -14916,7 +15066,14 @@ HuaVal hua_cap_zip(HuaVal cap, HuaVal dest, HuaVal paths) {
     z_put32(&all, 0x06054b50u); z_put16(&all, 0); z_put16(&all, 0); z_put16(&all, (uint32_t)cnt); z_put16(&all, (uint32_t)cnt);
     z_put32(&all, cdsz); z_put32(&all, cdoff); z_put16(&all, 0);
     xfree(body.buf); xfree(cd.buf);
-    FILE* f = z_fopen_excl(rdest.as.t ? rdest.as.t : "");
+    FILE* f = NULL;
+    if (cap_confined(cap)) {
+        CfAt at;
+        int rc = cf_find(cap, dest.as.t, CF_SELF, &at);
+        if (rc == 0) f = cf_fopen(&at, CF_NEW, 0666);
+        cf_done(&at);
+        if (rc == CF_OUT) { xfree(all.buf); return fs_denied(dest); }
+    } else f = z_fopen_excl(rdest.as.t ? rdest.as.t : "");
     if (!f) { xfree(all.buf); return fs_failed(dest, "cannot write the zip"); }
     size_t wr = fwrite(all.buf, 1, all.len, f);
     bool okw = (wr == all.len) && fflush(f) == 0 && !ferror(f);
@@ -15203,6 +15360,7 @@ static HuaVal ffs_info(HuaVal* mpp, const char* full, HuaVal orig) {
 }
 
 HuaVal hua_cap_info(HuaVal cap, HuaVal path) {
+    if (cap_confined(cap)) return cf_info(cap, path);
     bool den = false;
     HuaVal full = (cap.tag == HUA_CAP) ? cap_join(cap, path.as.t, &den) : path;
     if (den) return fs_denied(path);
@@ -15273,6 +15431,7 @@ static HuaVal ffs_realpath(HuaVal* mpp, const char* full, HuaVal orig) {
 }
 
 HuaVal hua_cap_realpath(HuaVal cap, HuaVal path) {
+    if (cap_confined(cap)) return cf_realpath(cap, path);
     bool den = false;
     HuaVal full = (cap.tag == HUA_CAP) ? cap_join(cap, path.as.t, &den) : path;
     if (den) return fs_denied(path);
@@ -15288,6 +15447,22 @@ static void fs_unlink_path(const char* p) {
 #else
     unlink(p);
 #endif
+}
+
+/* everything of one open file into another; both are closed */
+static bool copy_stream(FILE* in, FILE* out) {
+    char* buf = (char*)xmalloc(65536);
+    bool ok = true;
+    for (;;) {
+        size_t got = fread(buf, 1, 65536, in);
+        if (got > 0 && fwrite(buf, 1, got, out) != got) { ok = false; break; }
+        if (got < 65536) { if (ferror(in)) ok = false; break; }
+    }
+    xfree(buf);
+    fclose(in);
+    if (fflush(out) != 0 || ferror(out)) ok = false;
+    if (fclose(out) != 0) ok = false;
+    return ok;
 }
 
 static HuaVal real_copy(const char* s, const char* d, HuaVal src) {
@@ -15312,18 +15487,7 @@ static HuaVal real_copy(const char* s, const char* d, HuaVal src) {
         if (fs_path_exists_noslash(d)) return fs_failed(src, "the destination already exists");
         return fs_failed(src, nodest);
     }
-    char* buf = (char*)xmalloc(65536);
-    bool ok = true;
-    for (;;) {
-        size_t got = fread(buf, 1, 65536, in);
-        if (got > 0 && fwrite(buf, 1, got, out) != got) { ok = false; break; }
-        if (got < 65536) { if (ferror(in)) ok = false; break; }
-    }
-    xfree(buf);
-    fclose(in);
-    if (fflush(out) != 0 || ferror(out)) ok = false;
-    if (fclose(out) != 0) ok = false;
-    if (!ok) { fs_unlink_path(d); return fs_failed(src, "cannot copy the file"); }
+    if (!copy_stream(in, out)) { fs_unlink_path(d); return fs_failed(src, "cannot copy the file"); }
     return hua_pass(hua_nothing());
 }
 
@@ -15359,6 +15523,7 @@ static HuaVal ffs_copy(HuaVal* mpp, const char* sfull, const char* dfull, HuaVal
 
 HuaVal hua_cap_copy(HuaVal cap, HuaVal src, HuaVal dst) {
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) return fs_denied(src);
+    if (cap_confined(cap)) return cf_copy(cap, src, dst);
     bool den = false, den2 = false;
     HuaVal rs = (cap.tag == HUA_CAP) ? cap_join(cap, src.as.t, &den) : src;
     HuaVal rd = (cap.tag == HUA_CAP) ? cap_join(cap, dst.as.t, &den2) : dst;
@@ -15451,11 +15616,1291 @@ static HuaVal ffs_sync(HuaVal* mpp, const char* full, HuaVal orig) {
 
 HuaVal hua_cap_sync(HuaVal cap, HuaVal path) {
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) return fs_denied(path);
+    if (cap_confined(cap)) return cf_sync(cap, path);
     bool den = false;
     HuaVal full = (cap.tag == HUA_CAP) ? cap_join(cap, path.as.t, &den) : path;
     if (den) return fs_denied(path);
     if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return ffs_sync(cap.as.cap->fake_files, full.as.t ? full.as.t : "", path);
     return real_sync(full.as.t ? full.as.t : "", path);
+}
+
+/* ---------------------------------------------------------------- files inside one folder
+   A capability made by files.read_only(dir) or files.within(dir) reaches the disk only through this part. Checking a path and then using it
+   are two steps, and whoever can write in the folder can put a link in its place in between. So nothing here is looked up twice: the folder
+   is opened, every name on the way is opened from the folder before it without following a link, a link that is found is read and its
+   names are walked the same way, and the last name is opened (made, renamed, removed) from the folder that is then held open, again without
+   following a link. Linux and macOS: openat and its relatives with O_NOFOLLOW; Windows: NtCreateFile relative to a handle with
+   OBJ_DONT_REPARSE. What this cannot see: a hard link to a file outside, another disk mounted inside the folder, and a
+   subfolder that somebody moves out of the folder while a call is using it. Errors are kept in errno on every system. */
+#ifdef _WIN32
+/* ---- the system calls, Windows */
+typedef struct { USHORT Length, MaximumLength; PWSTR Buffer; } CfStr;
+typedef struct { ULONG Length; HANDLE RootDirectory; CfStr* ObjectName; ULONG Attributes; PVOID SecurityDescriptor, Qos; } CfObj;
+typedef struct { union { LONG Status; PVOID Pointer; } u; ULONG_PTR Information; } CfIo;
+typedef LONG (NTAPI *CfNtCreateFile)(PHANDLE, ACCESS_MASK, CfObj*, CfIo*, PLARGE_INTEGER, ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
+typedef LONG (NTAPI *CfNtSetInfo)(HANDLE, CfIo*, PVOID, ULONG, int);
+typedef struct { ULONG Flags; HANDLE RootDirectory; ULONG FileNameLength; WCHAR FileName[1]; } CfRename;
+static CfNtCreateFile g_nt_create = NULL;
+static CfNtSetInfo g_nt_set_info = NULL;
+
+static bool cf_nt_ready(void) {
+    if (!g_nt_create) {
+        HMODULE m = GetModuleHandleW(L"ntdll.dll");
+        if (m) {
+            g_nt_set_info = (CfNtSetInfo)(void*)GetProcAddress(m, "NtSetInformationFile");
+            g_nt_create = (CfNtCreateFile)(void*)GetProcAddress(m, "NtCreateFile");
+        }
+    }
+    return g_nt_create && g_nt_set_info;
+}
+
+static int cf_nt_errno(LONG st) {
+    switch ((ULONG)st) {
+        case 0xC0000034u: case 0xC000003Au: case 0xC000000Fu: return ENOENT;
+        case 0xC0000103u: return ENOTDIR;
+        case 0xC00000BAu: return EISDIR;
+        case 0xC0000035u: return EEXIST;
+        case 0xC000050Bu: return ELOOP;       /* a link where none may be */
+        case 0xC0000101u: return ENOTEMPTY;
+        case 0xC0000033u: return EINVAL;
+        case 0xC00000D4u: return EXDEV;
+        case 0xC000007Fu: return ENOSPC;
+        case 0xC0000022u: case 0xC0000043u: case 0xC0000056u: case 0xC0000061u: return EACCES;
+        default: return EIO;
+    }
+}
+
+/* One name as Windows itself would read it (dots and spaces at the end dropped), NULL for one that names no file: a device such as NUL, a
+   name with a ':' (another stream of a file) or a separator. "." is the empty name: the folder itself. */
+static wchar_t* cf_name(const char* name) {
+    if (strcmp(name, ".") == 0) return fs_wide("");
+    wchar_t* w = fs_wide(name);
+    size_t n = wcslen(w);
+    while (n > 0 && (w[n - 1] == L'.' || w[n - 1] == L' ')) w[--n] = L'\0';
+    static const wchar_t* dev[] = { L"CON", L"PRN", L"AUX", L"NUL", L"CONIN$", L"CONOUT$", NULL };
+    bool bad = n == 0 || wcspbrk(w, L":/\\") != NULL;
+    for (int i = 0; dev[i] && !bad; i++) bad = _wcsicmp(w, dev[i]) == 0;
+    if (n == 4 && (_wcsnicmp(w, L"COM", 3) == 0 || _wcsnicmp(w, L"LPT", 3) == 0) && w[3] >= L'0' && w[3] <= L'9') bad = true;
+    if (bad) { xfree(w); errno = EINVAL; return NULL; }
+    return w;
+}
+
+/* disp: 1 open, 2 make new, 3 open or make, 5 open or make, empty. `self` opens a link itself, else a link is ELOOP. */
+static HANDLE cf_nt(Dh dir, const char* name, DWORD access, ULONG disp, ULONG opts, bool self, PSECURITY_DESCRIPTOR sd) {
+    if (!cf_nt_ready()) { errno = EIO; return DH_NONE; }
+    wchar_t* w = cf_name(name);
+    if (!w) return DH_NONE;
+    CfStr us;
+    us.Length = us.MaximumLength = (USHORT)(wcslen(w) * sizeof(wchar_t));
+    us.Buffer = w;
+    CfObj oa;
+    memset(&oa, 0, sizeof oa);
+    oa.Length = sizeof oa;
+    oa.RootDirectory = dir;
+    oa.ObjectName = &us;
+    oa.Attributes = 0x40u /* OBJ_CASE_INSENSITIVE */ | (self ? 0u : 0x1000u /* OBJ_DONT_REPARSE */);
+    oa.SecurityDescriptor = sd;
+    CfIo io;
+    memset(&io, 0, sizeof io);
+    HANDLE h = DH_NONE;
+    LONG st = g_nt_create(&h, access | SYNCHRONIZE, &oa, &io, NULL, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                          disp, opts | 0x20u /* FILE_SYNCHRONOUS_IO_NONALERT */ | (self ? 0x200000u /* FILE_OPEN_REPARSE_POINT */ : 0u), NULL, 0);
+    xfree(w);
+    if (st < 0) { errno = cf_nt_errno(st); return DH_NONE; }
+    return h;
+}
+#define CF_NT_DIR 0x1u
+#define CF_NT_FILE 0x40u
+
+static void dh_close(Dh d) { if (d != DH_NONE) CloseHandle(d); }
+
+static int cf_dir(Dh dir, const char* name, Dh* out) {
+    *out = cf_nt(dir, name, FILE_READ_ATTRIBUTES | FILE_TRAVERSE, 1, CF_NT_DIR, false, NULL);
+    return *out == DH_NONE ? -1 : 0;
+}
+
+/* an ordinary path, links and all: the folder that the program itself named */
+static Dh cf_open_folder(const char* path) {
+    wchar_t* w = path_wide(path);
+    HANDLE h = CreateFileW(w, FILE_READ_ATTRIBUTES | FILE_TRAVERSE | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    DWORD e = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    xfree(w);
+    if (h == INVALID_HANDLE_VALUE) { errno = (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND || e == ERROR_INVALID_NAME) ? ENOENT : EACCES; return DH_NONE; }
+    BY_HANDLE_FILE_INFORMATION fi;
+    if (!GetFileInformationByHandle(h, &fi) || !(fi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) { CloseHandle(h); errno = ENOTDIR; return DH_NONE; }
+    return h;
+}
+
+static bool cf_is_link(HANDLE h) {
+    FILE_ATTRIBUTE_TAG_INFO ti;
+    if (!GetFileInformationByHandleEx(h, FileAttributeTagInfo, &ti, sizeof ti)) return true;
+    return (ti.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && (ti.ReparseTag & 0x20000000u);
+}
+
+/* 1: `name` is a link, and *target (xmalloc) is what it names; 0: it is not one, or not there; CF_OUT: a link of a kind that is not followed */
+static int cf_link(Dh dir, const char* name, char** target) {
+    HANDLE h = cf_nt(dir, name, FILE_READ_ATTRIBUTES, 1, 0, true, NULL);
+    if (h == DH_NONE) return 0;
+    if (!cf_is_link(h)) { CloseHandle(h); return 0; }
+    unsigned char* b = (unsigned char*)xmalloc(16384);
+    DWORD n = 0;
+    int r = CF_OUT;
+    if (DeviceIoControl(h, 0x000900A8 /* FSCTL_GET_REPARSE_POINT */, NULL, 0, b, 16384, &n, NULL) && n > 20) {
+        ULONG tag, flags = 0;
+        USHORT off, len;
+        memcpy(&tag, b, 4);
+        memcpy(&off, b + 8, 2);
+        memcpy(&len, b + 10, 2);
+        size_t at = 16;
+        bool sym = tag == 0xA000000Cu;
+        if (sym) { memcpy(&flags, b + 16, 4); at = 20; }
+        if ((sym || tag == 0xA0000003u) && at + off + len <= n) {
+            wchar_t* w = (wchar_t*)xmalloc((size_t)len + 2 * sizeof(wchar_t));
+            memcpy(w, b + at + off, len);
+            w[len / 2] = L'\0';
+            if (wcsncmp(w, L"\\??\\", 4) == 0) w[1] = L'\\';   /* the kernel's spelling of the prefix that win_plain takes off */
+            win_plain(w);
+            bool rel = sym && (flags & 1u);
+            if (!(rel && (w[0] == L'\\' || w[0] == L'/'))) {   /* a link from the top of the current drive is never one to a place in here */
+                char* u = rt_utf8_malloc(w);
+                if (u) { *target = xstrdup(u); free(u); r = 1; }
+            }
+            xfree(w);
+        }
+    }
+    xfree(b);
+    CloseHandle(h);
+    return r;
+}
+
+static void cf_stat(const CfAt* a, CfSt* st) {
+    memset(st, 0, sizeof *st);
+    HANDLE h = cf_nt(a->dir, a->name, FILE_READ_ATTRIBUTES, 1, 0, true, NULL);
+    if (h == DH_NONE) return;
+    BY_HANDLE_FILE_INFORMATION fi;
+    if (GetFileInformationByHandle(h, &fi)) {
+        st->there = true;
+        st->dir = (fi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        st->link = cf_is_link(h);
+        st->regular = !st->dir && !st->link;
+        st->size = st->dir ? 0 : (int64_t)(((uint64_t)fi.nFileSizeHigh << 32) | fi.nFileSizeLow);
+        uint64_t ft = ((uint64_t)fi.ftLastWriteTime.dwHighDateTime << 32) | fi.ftLastWriteTime.dwLowDateTime;
+        st->ms = ft >= 116444736000000000ULL ? (int64_t)((ft - 116444736000000000ULL) / 10000ULL) : 0;
+    }
+    CloseHandle(h);
+}
+
+static FILE* cf_stream(HANDLE h, CfMode mode) {
+    int fd = _open_osfhandle((intptr_t)h, _O_BINARY | (mode == CF_R ? _O_RDONLY : mode == CF_A ? _O_WRONLY | _O_APPEND : _O_WRONLY));
+    if (fd < 0) { CloseHandle(h); return NULL; }
+    FILE* f = _fdopen(fd, mode == CF_R ? "rb" : mode == CF_A ? "ab" : "wb");
+    if (!f) _close(fd);
+    return f;
+}
+
+/* `perm` (Linux and macOS): what the umask takes from, for a file that is made */
+static FILE* cf_fopen(const CfAt* a, CfMode mode, int perm) {
+    (void)perm;
+    if (a->slash) { errno = ENOTDIR; return NULL; }
+    DWORD access = mode == CF_R ? FILE_GENERIC_READ : mode == CF_A ? (FILE_GENERIC_WRITE & ~(DWORD)FILE_WRITE_DATA) : FILE_GENERIC_WRITE;
+    ULONG disp = mode == CF_R ? 1u : mode == CF_NEW ? 2u : mode == CF_A ? (a->via_link ? 1u : 3u) : (a->via_link ? 4u : 5u);
+    HANDLE h = cf_nt(a->dir, a->name, access, disp, CF_NT_FILE, false, NULL);
+    if (h == DH_NONE) { if (mode == CF_NEW && errno == ELOOP) errno = EEXIST; return NULL; }
+    return cf_stream(h, mode);
+}
+
+static int cf_mkdir(const CfAt* a) {
+    HANDLE h = cf_nt(a->dir, a->name, FILE_READ_ATTRIBUTES, 2, CF_NT_DIR, false, NULL);
+    if (h == DH_NONE) return -1;
+    CloseHandle(h);
+    return 0;
+}
+
+/* a file, an empty folder, or a link (never what it names) */
+static int cf_unlink(const CfAt* a) {
+    HANDLE h = cf_nt(a->dir, a->name, DELETE | FILE_READ_ATTRIBUTES, 1, 0, true, NULL);
+    if (h == DH_NONE) return -1;
+    ULONG ex = 0x1u | 0x2u;   /* delete, and take the name away at once even if somebody still reads the file (as DeleteFile does) */
+    CfIo io;
+    LONG st = g_nt_set_info(h, &io, &ex, sizeof ex, 64 /* FileDispositionInformationEx */);
+    if (st < 0 && (ULONG)st != 0xC0000101u && (ULONG)st != 0xC0000121u) {
+        BOOLEAN del = TRUE;
+        st = g_nt_set_info(h, &io, &del, sizeof del, 13 /* FileDispositionInformation */);
+    }
+    CloseHandle(h);
+    if (st < 0) { errno = cf_nt_errno(st); return -1; }
+    return 0;
+}
+
+static int cf_rename(const CfAt* s, const CfAt* d, bool replace) {
+    wchar_t* w = cf_name(d->name);
+    if (!w) return -1;
+    size_t wl = wcslen(w) * sizeof(wchar_t);
+    HANDLE h = cf_nt(s->dir, s->name, DELETE | FILE_READ_ATTRIBUTES, 1, 0, true, NULL);
+    if (h == DH_NONE) { xfree(w); return -1; }
+    size_t sz = sizeof(CfRename) + wl;
+    CfRename* r = (CfRename*)xmalloc(sz);
+    memset(r, 0, sz);
+    r->Flags = (replace ? 0x1u : 0u) | 0x2u /* at once, even if somebody still reads the old file */;
+    r->RootDirectory = d->dir;
+    r->FileNameLength = (ULONG)wl;
+    memcpy(r->FileName, w, wl);
+    CfIo io;
+    LONG st = g_nt_set_info(h, &io, r, (ULONG)sz, 65 /* FileRenameInformationEx */);
+    if ((ULONG)st == 0xC000000Du || (ULONG)st == 0xC0000003u || (ULONG)st == 0xC00000BBu || (ULONG)st == 0xC0000010u) {
+        r->Flags = replace ? 1u : 0u;   /* a file system without it: the old call, whose first field is the byte ReplaceIfExists */
+        st = g_nt_set_info(h, &io, r, (ULONG)sz, 10 /* FileRenameInformation */);
+    }
+    xfree(r);
+    xfree(w);
+    CloseHandle(h);
+    if (st < 0) { errno = cf_nt_errno(st); return -1; }
+    return 0;
+}
+
+static int cf_list(const CfAt* a, HuaVal* names) {
+    HANDLE h = cf_nt(a->dir, a->name, FILE_LIST_DIRECTORY, 1, CF_NT_DIR, false, NULL);
+    if (h == DH_NONE) return -1;
+    unsigned char* b = (unsigned char*)xmalloc(65536);
+    int rc = 0;
+    while (GetFileInformationByHandleEx(h, FileIdBothDirectoryInfo, b, 65536)) {
+        for (unsigned char* p = b;;) {
+            FILE_ID_BOTH_DIR_INFO* e = (FILE_ID_BOTH_DIR_INFO*)p;
+            size_t n = e->FileNameLength / sizeof(wchar_t);
+            wchar_t* w = (wchar_t*)xmalloc((n + 1) * sizeof(wchar_t));
+            memcpy(w, e->FileName, n * sizeof(wchar_t));
+            w[n] = L'\0';
+            if (wcscmp(w, L".") != 0 && wcscmp(w, L"..") != 0) {
+                char* u = rt_utf8_malloc(w);
+                if (u) { hua_list_add(names, hua_text(u)); free(u); }
+            }
+            xfree(w);
+            if (e->NextEntryOffset == 0) break;
+            p += e->NextEntryOffset;
+        }
+    }
+    if (GetLastError() != ERROR_NO_MORE_FILES) { errno = EACCES; rc = -1; }
+    xfree(b);
+    CloseHandle(h);
+    return rc;
+}
+
+static int cf_flush(const CfAt* a) {
+    HANDLE h = cf_nt(a->dir, a->name, FILE_GENERIC_WRITE, 1, CF_NT_FILE, false, NULL);
+    if (h == DH_NONE) return -1;
+    BOOL ok = FlushFileBuffers(h);
+    CloseHandle(h);
+    if (!ok) { errno = EIO; return -1; }
+    return 0;
+}
+
+/* An access list with one entry: this user, everything. It is protected, so nothing comes down from the folder above; for a folder it is
+   handed on to what is made inside. */
+typedef struct { SECURITY_DESCRIPTOR sd; void* user; ACL* acl; } CfOwn;
+static void cf_own_free(CfOwn* o) { free(o->user); free(o->acl); }
+static bool cf_own(CfOwn* o, bool folder) {
+    memset(o, 0, sizeof *o);
+    HANDLE tok = NULL;
+    DWORD n = 0;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) return false;
+    GetTokenInformation(tok, TokenUser, NULL, 0, &n);
+    o->user = n ? malloc(n) : NULL;
+    bool ok = o->user && GetTokenInformation(tok, TokenUser, o->user, n, &n);
+    CloseHandle(tok);
+    if (ok) {
+        PSID sid = ((TOKEN_USER*)o->user)->User.Sid;
+        DWORD al = (DWORD)(sizeof(ACL) + sizeof(ACCESS_ALLOWED_ACE) + GetLengthSid(sid));
+        o->acl = (ACL*)malloc(al);
+        ok = o->acl && InitializeAcl(o->acl, al, ACL_REVISION)
+            && AddAccessAllowedAceEx(o->acl, ACL_REVISION, folder ? OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE : 0, FILE_ALL_ACCESS, sid)
+            && InitializeSecurityDescriptor(&o->sd, SECURITY_DESCRIPTOR_REVISION)
+            && SetSecurityDescriptorOwner(&o->sd, sid, FALSE)
+            && SetSecurityDescriptorDacl(&o->sd, TRUE, o->acl, FALSE)
+            && SetSecurityDescriptorControl(&o->sd, SE_DACL_PROTECTED, SE_DACL_PROTECTED);
+    }
+    if (!ok) cf_own_free(o);
+    return ok;
+}
+
+/* does this disk keep access lists at all? FAT and exFAT take one without a word and drop it */
+static bool cf_has_acl(HANDLE h) {
+    DWORD flags = 0;
+    return GetVolumeInformationByHandleW(h, NULL, 0, NULL, NULL, &flags, NULL, 0) && (flags & FILE_PERSISTENT_ACLS);
+}
+
+static int cf_private(const CfAt* a) {
+    CfOwn own;
+    CfSt st;
+    cf_stat(a, &st);
+    if (!st.there || (a->slash && !st.dir)) { errno = ENOENT; return -1; }
+    HANDLE h = cf_nt(a->dir, a->name, READ_CONTROL | WRITE_DAC | WRITE_OWNER | FILE_READ_ATTRIBUTES, 1, st.dir ? CF_NT_DIR : CF_NT_FILE, false, NULL);
+    SECURITY_INFORMATION what = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
+    if (h == DH_NONE && errno == EACCES) {   /* no right to take it over: fine when it is ours already */
+        h = cf_nt(a->dir, a->name, READ_CONTROL | WRITE_DAC | FILE_READ_ATTRIBUTES, 1, st.dir ? CF_NT_DIR : CF_NT_FILE, false, NULL);
+        what &= ~(SECURITY_INFORMATION)OWNER_SECURITY_INFORMATION;
+    }
+    if (h == DH_NONE) return -1;
+    if (!cf_has_acl(h)) { CloseHandle(h); errno = ENOTSUP; return -1; }
+    bool ok = cf_own(&own, st.dir);
+    if (ok) {
+        if (!(what & OWNER_SECURITY_INFORMATION)) {
+            unsigned char b[256];   /* an owner id has at most 68 bytes */
+            DWORD n = 0;
+            PSID who = NULL;
+            BOOL dflt;
+            ok = GetKernelObjectSecurity(h, OWNER_SECURITY_INFORMATION, b, sizeof b, &n) && GetSecurityDescriptorOwner(b, &who, &dflt)
+                && who && EqualSid(who, ((TOKEN_USER*)own.user)->User.Sid);
+        }
+        ok = ok && SetKernelObjectSecurity(h, what, &own.sd) != 0;
+        cf_own_free(&own);
+    }
+    CloseHandle(h);
+    if (!ok) { errno = EACCES; return -1; }
+    return 0;
+}
+
+static int cf_runnable(const CfAt* a) {   /* every file may be run here: only the answers are those of the other systems */
+    CfSt st;
+    cf_stat(a, &st);
+    if (!st.there || (a->slash && !st.dir)) { errno = ENOENT; return -1; }
+    if (st.dir) { errno = EISDIR; return -1; }
+    return 0;
+}
+
+/* a new file that has only its owner in its access list from the moment it is made; *sub: see the macOS twin */
+static FILE* cf_new_private(CfAt* a, char** sub, Dh* up) {
+    (void)sub; (void)up;
+    CfOwn own;
+    if (!cf_own(&own, false)) { errno = EACCES; return NULL; }
+    HANDLE h = cf_nt(a->dir, a->name, FILE_GENERIC_WRITE, 2, CF_NT_FILE, false, &own.sd);
+    cf_own_free(&own);
+    if (h == DH_NONE) return NULL;
+    if (!cf_has_acl(h)) { CloseHandle(h); (void)cf_unlink(a); errno = ENOTSUP; return NULL; }
+    return cf_stream(h, CF_NEW);
+}
+#else
+/* ---- the system calls, Linux and macOS */
+#if defined(__linux__) && !defined(O_PATH)
+#define O_PATH 010000000   /* glibc shows it with _GNU_SOURCE only; the same number on x86-64 and arm64 */
+#endif
+
+static void dh_close(Dh d) { if (d >= 0) { int e = errno; close(d); errno = e; } }
+
+/* a folder to walk from: no right to list it is needed */
+static int cf_dir(Dh dir, const char* name, Dh* out) {
+#ifdef __linux__
+    *out = openat(dir, name, O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+#else
+    *out = openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+#ifdef O_SEARCH
+    if (*out < 0 && errno == EACCES) *out = openat(dir, name, O_SEARCH | O_NOFOLLOW | O_CLOEXEC);
+#endif
+#endif
+    return *out < 0 ? -1 : 0;
+}
+
+/* an ordinary path, links and all: the folder that the program itself named */
+static Dh cf_open_folder(const char* path) {
+#ifdef __linux__
+    return open(path, O_PATH | O_DIRECTORY | O_CLOEXEC);
+#else
+    int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+#ifdef O_SEARCH
+    if (fd < 0 && errno == EACCES) fd = open(path, O_SEARCH | O_CLOEXEC);
+#endif
+    return fd;
+#endif
+}
+
+/* 1: `name` is a link, and *target (xmalloc) is what it names; 0: it is not one, or not there; CF_BAD: too long to follow */
+static int cf_link(Dh dir, const char* name, char** target) {
+    char b[4096];
+    ssize_t n = readlinkat(dir, name, b, sizeof b);
+    if (n < 0) return 0;
+    if (n >= (ssize_t)sizeof b) { errno = ENAMETOOLONG; return CF_BAD; }
+    b[n] = '\0';
+    *target = xstrdup(b);
+    return 1;
+}
+
+static void cf_stat_of(const struct stat* s, CfSt* st) {
+    st->there = true;
+    st->dir = S_ISDIR(s->st_mode);
+    st->link = S_ISLNK(s->st_mode);
+    st->regular = S_ISREG(s->st_mode);
+    st->size = st->dir || st->link ? 0 : (int64_t)s->st_size;
+#if defined(__APPLE__)
+    st->ms = (int64_t)s->st_mtimespec.tv_sec * 1000 + (int64_t)(s->st_mtimespec.tv_nsec / 1000000);
+#else
+    st->ms = (int64_t)s->st_mtim.tv_sec * 1000 + (int64_t)(s->st_mtim.tv_nsec / 1000000);
+#endif
+}
+
+static void cf_stat(const CfAt* a, CfSt* st) {
+    struct stat s;
+    memset(st, 0, sizeof *st);
+    if (fstatat(a->dir, a->name, &s, AT_SYMLINK_NOFOLLOW) == 0) cf_stat_of(&s, st);
+}
+
+/* `perm`: what the umask takes from, for a file that is made */
+static FILE* cf_fopen(const CfAt* a, CfMode mode, int perm) {
+    if (a->slash) { errno = ENOTDIR; return NULL; }
+    int how = O_NOFOLLOW | O_CLOEXEC;
+    if (mode == CF_R) how |= O_RDONLY;
+    else how |= O_WRONLY | (mode == CF_W ? O_TRUNC : mode == CF_A ? O_APPEND : O_EXCL) | (a->via_link ? 0 : O_CREAT);
+    int fd = openat(a->dir, a->name, how, (mode_t)perm);
+    if (fd < 0) { if (mode == CF_NEW && errno == ELOOP) errno = EEXIST; return NULL; }
+    struct stat s;
+    if (mode == CF_R && fstat(fd, &s) == 0 && S_ISDIR(s.st_mode)) { close(fd); errno = EISDIR; return NULL; }
+    FILE* f = fdopen(fd, mode == CF_R ? "rb" : mode == CF_A ? "ab" : "wb");
+    if (!f) close(fd);
+    return f;
+}
+
+static int cf_mkdir(const CfAt* a) { return mkdirat(a->dir, a->name, 0777); }
+
+/* a file, an empty folder, or a link (never what it names) */
+static int cf_unlink(const CfAt* a) {
+    if (strcmp(a->name, ".") == 0) { errno = EINVAL; return -1; }
+    CfSt st;
+    cf_stat(a, &st);
+    if (a->slash && !st.dir) { errno = ENOTDIR; return -1; }
+    return unlinkat(a->dir, a->name, st.dir ? AT_REMOVEDIR : 0);
+}
+
+static int cf_rename(const CfAt* s, const CfAt* d, bool replace) {
+    if (replace) return renameat(s->dir, s->name, d->dir, d->name);
+#if defined(__linux__) && defined(SYS_renameat2)
+    if (syscall(SYS_renameat2, s->dir, s->name, d->dir, d->name, 1u /* RENAME_NOREPLACE */) == 0) return 0;
+    if (errno != ENOSYS && errno != EINVAL && errno != ENOTSUP) return -1;
+#elif defined(__APPLE__) && defined(RENAME_EXCL)
+    if (renameatx_np(s->dir, s->name, d->dir, d->name, RENAME_EXCL) == 0) return 0;
+    if (errno != ENOSYS && errno != EINVAL && errno != ENOTSUP) return -1;
+#endif
+    /* a kernel or file system without it, as in hua_rename_noreplace */
+    CfSt st;
+    cf_stat(s, &st);
+    if (st.there && !st.dir) {
+        if (linkat(s->dir, s->name, d->dir, d->name, 0) == 0) {
+            if (unlinkat(s->dir, s->name, 0) != 0 && errno != ENOENT) { (void)unlinkat(d->dir, d->name, 0); return -1; }
+            return 0;
+        }
+        if (errno != EPERM && errno != EOPNOTSUPP && errno != ENOTSUP && errno != EMLINK) return -1;
+    }
+    cf_stat(d, &st);
+    if (st.there) { errno = EEXIST; return -1; }
+    return renameat(s->dir, s->name, d->dir, d->name);
+}
+
+static int cf_list(const CfAt* a, HuaVal* names) {
+    int fd = openat(a->dir, a->name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -1;
+    DIR* dp = fdopendir(fd);
+    if (!dp) { dh_close(fd); return -1; }
+    struct dirent* de;
+    while ((de = readdir(dp)) != NULL) {
+        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+        hua_list_add(names, hua_text(de->d_name));
+    }
+    closedir(dp);
+    return 0;
+}
+
+/* The open file or folder itself, for what works on a descriptor (its permissions, a flush); O_NONBLOCK: a pipe put there must not stop us */
+static int cf_fd(const CfAt* a) {
+    int how = O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK;
+    int fd = openat(a->dir, a->name, how | O_RDONLY);
+    if (fd < 0 && errno == EACCES) fd = openat(a->dir, a->name, how | O_WRONLY);
+    return fd;
+}
+
+static int cf_flush_fd(int fd) {
+    int r = -1;
+#ifdef F_FULLFSYNC
+    r = fcntl(fd, F_FULLFSYNC);   /* a file system without it (a network one) gets the fsync below */
+#endif
+    if (r != 0) do r = fsync(fd); while (r != 0 && errno == EINTR);
+    return r;
+}
+
+/* the file, then the folder that holds its name (a file system where a folder cannot be flushed keeps names by itself) */
+static int cf_flush(const CfAt* a) {
+    int fd = cf_fd(a);
+    if (fd < 0) return -1;
+    int r = cf_flush_fd(fd);
+    dh_close(fd);
+    if (r != 0) return -1;
+    fd = openat(a->dir, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    r = cf_flush_fd(fd);
+    dh_close(fd);
+    return r != 0 && errno != EINVAL && errno != ENOTSUP ? -1 : 0;
+}
+
+static int cf_chmod(const CfAt* a, int perm) {
+    int fd = cf_fd(a);
+    if (fd < 0) return errno == EACCES ? fchmodat(a->dir, a->name, (mode_t)perm, AT_SYMLINK_NOFOLLOW) : -1;   /* ours, but we may neither read nor write it */
+    int r = fchmod(fd, (mode_t)perm);
+    dh_close(fd);
+    return r;
+}
+
+#ifdef __APPLE__
+/* macOS: an access list may let others in whatever the permission bits say. True when the open file has none, or lost it. */
+static bool cf_acl_any(int fd) {
+    acl_t l = acl_get_fd_np(fd, ACL_TYPE_EXTENDED);
+    if (!l) return false;
+    acl_entry_t e;
+    bool any = acl_get_entry(l, ACL_FIRST_ENTRY, &e) == 0;
+    acl_free(l);
+    return any;
+}
+static bool cf_acl_drop(int fd) {
+    if (!cf_acl_any(fd)) return true;
+    acl_t none = acl_init(1);
+    if (!none) return false;
+    (void)acl_set_fd_np(fd, none, ACL_TYPE_EXTENDED);
+    acl_free(none);
+    return !cf_acl_any(fd);
+}
+#endif
+
+/* true when nobody but the owner has a right to the open file now; a disk without permissions (FAT, some shares) says yes to a chmod and drops it */
+static bool cf_only_owner(int fd) {
+    struct stat s;
+#ifdef __APPLE__
+    if (cf_acl_any(fd)) return false;
+#endif
+    return fstat(fd, &s) == 0 && (s.st_mode & 077) == 0;
+}
+
+static int cf_private(const CfAt* a) {
+    struct stat s;
+    if (fstatat(a->dir, a->name, &s, AT_SYMLINK_NOFOLLOW) != 0) return -1;
+    if (a->slash && !S_ISDIR(s.st_mode)) { errno = ENOENT; return -1; }
+    if (S_ISLNK(s.st_mode)) { errno = ELOOP; return -1; }
+    if (!S_ISDIR(s.st_mode) && !S_ISREG(s.st_mode)) { errno = EINVAL; return -1; }
+    int fd = cf_fd(a);
+    if (fd < 0 && errno == EACCES && s.st_uid == geteuid()) {   /* ours, but we may neither read nor write it: the owner's bits first */
+        if (fchmodat(a->dir, a->name, S_ISDIR(s.st_mode) ? 0700 : 0600, AT_SYMLINK_NOFOLLOW) == 0) fd = cf_fd(a);
+        else errno = EACCES;
+    }
+    if (fd < 0) return -1;
+    struct stat o;
+    if (fstat(fd, &o) != 0 || o.st_dev != s.st_dev || o.st_ino != s.st_ino) { dh_close(fd); errno = ELOOP; return -1; }   /* swapped in between */
+    int r = fchmod(fd, S_ISDIR(s.st_mode) ? 0700 : s.st_mode & 0700);
+#ifdef __APPLE__
+    if (r == 0 && !cf_acl_drop(fd)) { errno = EACCES; r = -1; }
+#endif
+    if (r == 0 && !cf_only_owner(fd)) { errno = ENOTSUP; r = -1; }
+    dh_close(fd);
+    return r;
+}
+
+/* whoever may read it may run it */
+static int cf_runnable(const CfAt* a) {
+    struct stat s;
+    if (fstatat(a->dir, a->name, &s, AT_SYMLINK_NOFOLLOW) != 0) return -1;
+    if (S_ISLNK(s.st_mode)) { errno = ELOOP; return -1; }
+    if (S_ISDIR(s.st_mode)) { errno = EISDIR; return -1; }
+    if (a->slash) { errno = ENOENT; return -1; }
+    if (!S_ISREG(s.st_mode)) { errno = EINVAL; return -1; }
+    int m = (int)(s.st_mode & 07777);
+    m |= 0100 | ((m & 0444) >> 2);
+    return cf_chmod(a, m);
+}
+
+/* A new file that only its owner can open from the moment it is made. macOS: a list on the folder above can be handed down to a new file, so
+   there the file is made in a folder of its own (*sub, in *up) that has lost its list already. */
+static FILE* cf_new_private(CfAt* a, char** sub, Dh* up) {
+#ifdef __APPLE__
+    Dh in = DH_NONE;
+    if (mkdirat(a->dir, a->name, 0700) != 0) return NULL;
+    *sub = a->name;
+    *up = a->dir;
+    a->name = xstrdup("f");
+    a->dir = DH_NONE;
+    if (cf_dir(*up, *sub, &in) != 0) return NULL;
+    a->dir = in;
+    if (fchmod(in, 0700) != 0 || !cf_acl_drop(in)) { errno = ENOTSUP; return NULL; }
+#else
+    (void)sub; (void)up;
+#endif
+    int fd = openat(a->dir, a->name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) return NULL;
+    struct stat s;
+    if (fchmod(fd, 0600) != 0 || !cf_only_owner(fd) || fstat(fd, &s) != 0 || s.st_uid != geteuid()) {
+        close(fd);
+        (void)unlinkat(a->dir, a->name, 0);
+        errno = ENOTSUP;
+        return NULL;
+    }
+    FILE* f = fdopen(fd, "wb");
+    if (!f) { dh_close(fd); (void)unlinkat(a->dir, a->name, 0); }
+    return f;
+}
+#endif
+
+/* ---- walking a path (the same on every system) */
+static void cf_done(CfAt* a) {
+    int e = errno;
+    dh_close(a->dir);
+    a->dir = DH_NONE;
+    if (a->name) xfree(a->name);
+    a->name = NULL;
+    errno = e;
+}
+
+static char* cf_cat(const char* a, const char* sep, const char* b) {
+    size_t la = strlen(a), ls = strlen(sep), lb = strlen(b);
+    char* o = (char*)xmalloc(la + ls + lb + 1);
+    memcpy(o, a, la);
+    memcpy(o + la, sep, ls);
+    memcpy(o + la + ls, b, lb + 1);
+    return o;
+}
+
+/* the folder `root` by its real name, with `rest` behind it: a link that climbs out of the folder may come back into it */
+static char* cf_climb(const char* root, const char* rest) {
+#ifdef _WIN32
+    wchar_t* w = path_wide(root);
+    wchar_t* r = win_final_path(w);
+    xfree(w);
+    if (!r) return NULL;
+    win_plain(r);
+    char* u = rt_utf8_malloc(r);
+    free(r);
+#else
+    char* u = realpath(root, NULL);
+#endif
+    if (!u) return NULL;
+    char* o = cf_cat(u, "/../", rest);
+    free(u);
+    return o;
+}
+
+/* Walks `rel` from the open folder `root` (which this closes, or hands on in *out). `text` is the folder's path; it is only used to turn a link
+   to an absolute path into one from the folder, and that one is then walked like any other. 0, CF_OUT or CF_BAD. */
+static int cf_walk(Dh root, const char* text, const char* rel, CfHow how, CfAt* out) {
+    Dh st0[32];
+    Dh* st = st0;
+    size_t n = 1, cap = 32;
+    st[0] = root;
+    char* rest = xstrdup(rel);
+    char* cur = rest;
+    int links = 0, rc = CF_BAD, err = 0;
+    out->dir = DH_NONE; out->name = NULL; out->slash = false; out->via_link = false;
+    for (;;) {
+        while (CF_SEP(*cur)) cur++;
+        if (!*cur) {   /* the path ended in a folder that is open already */
+            out->name = xstrdup(".");
+            out->slash = true;
+            rc = 0;
+            break;
+        }
+        size_t k = 0;
+        while (cur[k] && !CF_SEP(cur[k])) k++;
+        char* name = (char*)xmalloc(k + 1);
+        memcpy(name, cur, k);
+        name[k] = '\0';
+        cur += k;
+        bool sep = CF_SEP(*cur);
+        const char* next = cur;
+        while (CF_SEP(*next)) next++;
+        bool last = *next == '\0';
+        char* target = NULL;
+        int lk = 0;
+        if (strcmp(name, ".") == 0) { xfree(name); continue; }
+        if (strcmp(name, "..") == 0) {
+            xfree(name);
+            if (n > 1) { dh_close(st[--n]); continue; }
+            target = cf_climb(text, next);   /* only a link leads here: the caller refused a path that climbs out by itself */
+            if (!target || how == CF_NOLINK) { if (target) xfree(target); rc = CF_OUT; break; }
+            next += strlen(next);
+            sep = false;
+            lk = 1;
+        } else if (last) {
+            lk = how == CF_SELF ? 0 : cf_link(st[n - 1], name, &target);
+            if (lk == 0) { out->name = name; out->slash = sep; rc = 0; break; }
+            xfree(name);
+            out->via_link = true;
+        } else {
+            Dh d;
+            if (cf_dir(st[n - 1], name, &d) == 0) {
+                xfree(name);
+                if (n == cap) {
+                    Dh* more = (Dh*)xmalloc(sizeof(Dh) * cap * 2);
+                    memcpy(more, st, sizeof(Dh) * n);
+                    if (st != st0) xfree(st);
+                    st = more;
+                    cap *= 2;
+                }
+                st[n++] = d;
+                continue;
+            }
+            err = errno;
+            lk = cf_link(st[n - 1], name, &target);
+            xfree(name);
+            if (lk == 0) { if (err == ELOOP) err = ENOENT; break; }
+        }
+        if (lk == CF_BAD) { err = ENOENT; break; }
+#ifdef _WIN32
+        if (lk == CF_OUT && !target) { rc = CF_OUT; break; }
+#endif
+        if (how == CF_NOLINK) { xfree(target); rc = CF_OUT; break; }
+        if (++links > CF_MAX_LINKS) { xfree(target); err = ENOENT; break; }
+        bool abs = CF_SEP(target[0]);
+#ifdef _WIN32
+        abs = abs || (target[0] && target[1] == ':');
+#endif
+        if (abs) {
+            char* in = abs_in_root(text, target, false);
+            xfree(target);
+            if (!in || rel_leaves_root(in)) { if (in) xfree(in); rc = CF_OUT; break; }
+            target = in;
+            while (n > 1) dh_close(st[--n]);
+        }
+        char* joined = cf_cat(target, sep ? "/" : "", next);
+        xfree(target);
+        xfree(rest);
+        rest = cur = joined;
+    }
+    out->dir = rc == 0 ? st[--n] : DH_NONE;
+    while (n > 0) dh_close(st[--n]);
+    if (st != st0) xfree(st);
+    xfree(rest);
+    errno = err;
+    return rc;
+}
+
+/* the place as an open folder */
+static int cf_enter(const CfAt* a, Dh* out) { return cf_dir(a->dir, a->name, out); }
+
+/* cf_walk from an open folder that stays the caller's */
+static int cf_place(Dh folder, const char* text, const char* rel, CfHow how, CfAt* out) {
+    out->dir = DH_NONE; out->name = NULL; out->slash = out->via_link = false;
+    Dh top;
+    return cf_dir(folder, ".", &top) == 0 ? cf_walk(top, text, rel, how, out) : CF_BAD;
+}
+
+/* Makes every folder of `rel` that is not there (from the open folder `root`, which stays the caller's). */
+static int cf_mkdirs(Dh root, const char* text, const char* rel, CfHow how) {
+    size_t n = strlen(rel);
+    char* buf = xstrdup(rel);
+    int rc = 0;
+    for (size_t i = 1; i <= n && rc == 0; i++) {
+        if (!(CF_SEP(rel[i]) || rel[i] == '\0') || CF_SEP(rel[i - 1])) continue;
+        buf[i] = '\0';
+        CfAt at;
+        rc = cf_place(root, text, buf, how, &at);
+        if (rc == 0) {
+            CfSt st;
+            cf_stat(&at, &st);
+            if (!st.there) {
+                if (at.via_link) { errno = ENOENT; rc = CF_BAD; }
+                else if (cf_mkdir(&at) != 0 && errno != EEXIST) rc = CF_BAD;
+                cf_stat(&at, &st);
+            }
+            if (rc == 0 && (!st.dir || st.link)) { errno = ENOTDIR; rc = CF_BAD; }
+        }
+        cf_done(&at);
+        buf[i] = rel[i];
+    }
+    xfree(buf);
+    return rc;
+}
+
+/* The folder of a limited capability, opened. A folder narrowed from another is walked from that one, link by link, every time: a link put in its place
+   later cannot make it wider than the one it came from. `make`: folders that are missing are made. */
+static int cf_base(HuaVal cap, bool make, Dh* out) {
+    HuaCap* c = cap.as.cap;
+    if (!c->narrowed) {
+        *out = cf_open_folder(c->root_dir);
+        if (*out == DH_NONE && errno == ENOENT && make) {
+            (void)real_make_dir(c->root_dir, hua_text(c->root_dir));
+            *out = cf_open_folder(c->root_dir);
+        }
+        return *out == DH_NONE ? CF_BAD : 0;
+    }
+    Dh up;
+    CfAt at;
+    int rc = cf_base(*c->narrowed, make, &up);
+    if (rc != 0) return rc;
+    if (make) {
+        rc = cf_mkdirs(up, c->narrowed->as.cap->root_dir, c->sub_dir, CF_FOLLOW);
+        if (rc != 0) { dh_close(up); return rc; }
+    }
+    rc = cf_walk(up, c->narrowed->as.cap->root_dir, c->sub_dir, CF_FOLLOW, &at);
+    if (rc != 0) return rc;
+    rc = cf_enter(&at, out) == 0 ? 0 : errno == ELOOP ? CF_OUT : CF_BAD;
+    cf_done(&at);
+    return rc;
+}
+
+/* the path from the capability's folder (xmalloc), or NULL when it leaves the folder as it is written */
+static char* cf_rel(HuaVal cap, const char* p) {
+    if (cap.as.cap->deny_all) return NULL;
+    char* rel;
+    if (p[0] == '/' || p[0] == '\\' || (p[0] && p[1] == ':' && (p[2] == '/' || p[2] == '\\'))) rel = abs_in_root(cap.as.cap->root_dir, p, false);
+    else rel = xstrdup(p);
+    if (rel && rel_leaves_root(rel)) { xfree(rel); rel = NULL; }
+    return rel;
+}
+
+static int cf_find(HuaVal cap, const char* p, CfHow how, CfAt* out) {
+    out->dir = DH_NONE; out->name = NULL; out->slash = out->via_link = false;
+    char* rel = cf_rel(cap, p);
+    if (!rel) return CF_OUT;
+    Dh base;
+    int rc = cf_base(cap, false, &base);
+    if (rc == 0) rc = cf_walk(base, cap.as.cap->root_dir, rel, how, out);
+    int e = errno;
+    xfree(rel);
+    errno = e;
+    return rc;
+}
+
+/* The same for a path of an unlimited capability: the folder part is opened as the system does it, links and all, and the last name is a place in it. */
+static int cf_find_free(const char* p, CfHow how, CfAt* out) {
+    out->dir = DH_NONE; out->name = NULL; out->slash = out->via_link = false;
+    size_t n = strlen(p);
+    if (n == 0) { errno = ENOENT; return CF_BAD; }
+    char* full = NULL;
+#ifdef _WIN32
+    bool slash = p[n - 1] == '/' || p[n - 1] == '\\';
+    if (!fs_win_path_strict(p, false)) { errno = ENOENT; return CF_BAD; }
+    wchar_t* w = win_full(p);
+    if (how == CF_FOLLOW) {
+        char* u8 = rt_utf8_malloc(w);
+        wchar_t* lw = path_wide(u8 ? u8 : "");
+        free(u8);
+        wchar_t* fin = win_final_path(lw);
+        xfree(lw);
+        if (!fin) { xfree(w); errno = ENOENT; return CF_BAD; }
+        win_plain(fin);
+        xfree(w);
+        w = (wchar_t*)xmalloc((wcslen(fin) + 1) * sizeof(wchar_t));
+        wcscpy(w, fin);
+        free(fin);
+    }
+    char* u = rt_utf8_malloc(w);
+    xfree(w);
+    if (!u) { errno = ENOENT; return CF_BAD; }
+    full = xstrdup(u);
+    free(u);
+#else
+    bool slash = p[n - 1] == '/';
+    if (how == CF_FOLLOW) {
+        char* r = realpath(p, NULL);
+        if (!r) return CF_BAD;
+        full = xstrdup(r);
+        free(r);
+    } else full = xstrdup(p);
+#endif
+    n = strlen(full);
+    while (n > 1 && CF_SEP(full[n - 1])) full[--n] = '\0';
+    size_t b = n;
+    while (b > 0 && !CF_SEP(full[b - 1])) b--;
+    const char* name = full + b;
+    int rc = CF_BAD;
+#ifdef _WIN32
+    bool whole = n <= 2 || !*name;   /* the top of a drive */
+    if (n == 2 && full[1] == ':') { char* t = cf_cat(full, "\\", ""); xfree(full); full = t; name = full; }
+#else
+    bool whole = !*name || strcmp(name, ".") == 0 || strcmp(name, "..") == 0;
+#endif
+    if (whole) {
+        out->dir = cf_open_folder(full);
+        out->name = xstrdup(".");
+        out->slash = true;
+    } else {
+        out->name = xstrdup(name);
+        out->slash = slash;
+        full[b] = '\0';
+        out->dir = cf_open_folder(b ? full : ".");
+    }
+    if (out->dir != DH_NONE) rc = 0;
+    int e = errno;
+    xfree(full);
+    if (rc != 0) cf_done(out);
+    errno = e;
+    return rc;
+}
+
+static int cf_at(HuaVal cap, const char* p, CfHow how, CfAt* out) {
+    return cap_confined(cap) ? cf_find(cap, p, how, out) : cf_find_free(p, how, out);
+}
+
+/* a link that leads out is refused also where only the link itself would be touched */
+static bool cf_leads_out(HuaVal cap, const char* p) {
+    CfAt at;
+    int rc = cf_find(cap, p, CF_FOLLOW, &at);
+    cf_done(&at);
+    return rc == CF_OUT;
+}
+
+/* what the path names in the end, links followed; false when that is nothing, or outside */
+static bool cf_what(HuaVal cap, const char* p, CfSt* st) {
+    CfAt at;
+    memset(st, 0, sizeof *st);
+    if (cf_find(cap, p, CF_FOLLOW, &at) == 0) {
+        cf_stat(&at, st);
+        if (st->link || (at.slash && !st->dir)) st->there = false;
+    }
+    cf_done(&at);
+    return st->there;
+}
+
+/* ---- the calls of a capability limited to a folder of the real disk; the answers are those of the unlimited ones */
+#define CF_READ_ONLY(cap) ((cap).tag == HUA_CAP && (cap).as.cap->read_only)
+
+/* the open file, or NULL with *fail set: Denied when the path leads out, else NotFound */
+static FILE* cf_reader(HuaVal cap, HuaVal path, HuaVal* fail) {
+    CfAt at;
+    int rc = cf_find(cap, path.as.t, CF_FOLLOW, &at);
+    FILE* f = rc == 0 ? cf_fopen(&at, CF_R, 0) : NULL;
+    if (!f) *fail = rc == CF_OUT || (rc == 0 && errno == ELOOP) ? fs_denied(path) : fs_notfound(path);
+    cf_done(&at);
+    return f;
+}
+
+static HuaVal cf_read(HuaVal cap, HuaVal path, bool as_bytes) {
+    HuaVal fail = hua_nothing();
+    FILE* f = cf_reader(cap, path, &fail);
+    return f ? read_stream(f, path, as_bytes) : fail;
+}
+
+static HuaVal cf_write(HuaVal cap, HuaVal path, const void* data, size_t n, bool append) {
+    CfAt at;
+    int rc = cf_find(cap, path.as.t, CF_FOLLOW, &at);
+    FILE* f = rc == 0 ? cf_fopen(&at, append ? CF_A : CF_W, 0666) : NULL;
+    HuaVal r;
+    if (f) r = write_stream(f, data, n, path);
+    else if (rc == CF_OUT || (rc == 0 && errno == ELOOP)) r = fs_denied(path);
+    else r = fs_failed(path, rc == 0 && at.via_link && errno == ENOENT ? DANGLING_WHY : "cannot write file");
+    cf_done(&at);
+    return r;
+}
+
+static HuaVal cf_names(HuaVal cap, HuaVal dir) {
+    CfAt at;
+    HuaVal names = hua_list_new();
+    int rc = cf_find(cap, dir.as.t, CF_FOLLOW, &at);
+    if (rc == 0) rc = cf_list(&at, &names);
+    HuaVal r;
+    if (rc == 0) r = hua_pass(hua_list_sorted(names, false));
+    else if (rc == CF_OUT || errno == ELOOP || errno == EACCES || errno == EPERM) r = fs_denied(dir);
+    else r = fs_notfound(dir);
+    cf_done(&at);
+    return r;
+}
+
+static HuaVal cf_make_dir(HuaVal cap, HuaVal dir) {
+    char* rel = cf_rel(cap, dir.as.t);
+    if (!rel) return fs_denied(dir);
+    Dh base;
+    int rc = cf_base(cap, true, &base);
+    if (rc == 0) {
+        rc = cf_mkdirs(base, cap.as.cap->root_dir, rel, CF_FOLLOW);
+        dh_close(base);
+    }
+    xfree(rel);
+    return rc == 0 ? hua_pass(hua_nothing()) : rc == CF_OUT ? fs_denied(dir) : fs_failed(dir, "cannot create folder");
+}
+
+static HuaVal cf_remove(HuaVal cap, HuaVal path) {
+    CfAt at;
+    CfSt st;
+    HuaVal r;
+    int rc = cf_find(cap, path.as.t, CF_SELF, &at);
+    if (rc == 0) cf_stat(&at, &st);
+    if (rc == CF_OUT || (rc == 0 && st.link && cf_leads_out(cap, path.as.t))) r = fs_denied(path);
+    else if (rc != 0 || !st.there || (at.slash && !st.dir)) r = fs_notfound(path);
+    else if (strcmp(at.name, ".") != 0 && cf_unlink(&at) == 0) r = hua_pass(hua_nothing());
+    else r = fs_failed(path, "cannot remove (in use, protected, or a folder that is not empty)");
+    cf_done(&at);
+    return r;
+}
+
+#ifndef _WIN32
+/* replace_keeps_mode, for two places: the permissions `s` must get before it takes the place of `d`, and what they were; false when it keeps its own */
+static bool cf_keep_mode(const CfAt* s, const CfAt* d, int* now, int* was) {
+    struct stat a, b;
+    if (fstatat(d->dir, d->name, &b, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(b.st_mode)) return false;
+    if (fstatat(s->dir, s->name, &a, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(a.st_mode)) return false;
+    *was = (int)(a.st_mode & 07777);
+    *now = (int)(b.st_mode & 0777);
+    return *was == new_file_mode() && *now != (*was & 0777) && cf_chmod(s, *now) == 0;
+}
+#endif
+
+/* move and replace */
+static HuaVal cf_move(HuaVal cap, HuaVal src, HuaVal dst, bool replace) {
+    CfAt s, d;
+    CfSt ss, ds, sw, dw;
+    int rs = cf_find(cap, src.as.t, CF_SELF, &s);
+    int rd = cf_find(cap, dst.as.t, CF_SELF, &d);
+    memset(&ss, 0, sizeof ss);
+    memset(&ds, 0, sizeof ds);
+    if (rs == 0) cf_stat(&s, &ss);
+    if (rd == 0) cf_stat(&d, &ds);
+    const char* no = replace ? "cannot replace (is the destination folder there?)" : "cannot move (is the destination folder there?)";
+    HuaVal r;
+    if (rs == CF_OUT || (ss.link && cf_leads_out(cap, src.as.t))) r = fs_denied(src);
+    else if (rd == CF_OUT || (ds.link && cf_leads_out(cap, dst.as.t))) r = fs_denied(dst);
+    else if (rs != 0 || !ss.there || (s.slash && !ss.dir)) r = fs_notfound(src);
+    else if (replace && strcmp(src.as.t, dst.as.t) == 0) r = hua_pass(hua_nothing());
+    else if (replace && (cf_what(cap, dst.as.t, &dw) && dw.dir)) r = fs_failed(src, "the destination is a folder");
+    else if (replace && (ss.dir || (cf_what(cap, src.as.t, &sw) && sw.dir))) r = fs_failed(src, "replace moves files, not folders");
+    else if (!replace && ds.there) r = fs_failed(src, "the destination already exists");
+    else if (rd != 0 || (d.slash && !ss.dir) || strcmp(s.name, ".") == 0 || strcmp(d.name, ".") == 0) r = fs_failed(src, no);
+    else {
+        int rc;
+#ifdef _WIN32
+        rc = cf_rename(&s, &d, replace);
+#else
+        int now = 0, was = 0;
+        bool changed = replace && cf_keep_mode(&s, &d, &now, &was);
+        rc = cf_rename(&s, &d, replace);
+        if (rc != 0 && changed) { int e = errno; (void)cf_chmod(&s, was); errno = e; }
+#endif
+        if (rc == 0) r = hua_pass(hua_nothing());
+        else if (!replace && (errno == EEXIST || errno == ENOTEMPTY)) r = fs_failed(src, "the destination already exists");
+        else r = fs_failed(src, no);
+    }
+    cf_done(&s);
+    cf_done(&d);
+    return r;
+}
+
+static HuaVal cf_copy(HuaVal cap, HuaVal src, HuaVal dst) {
+    CfAt s, d;
+    CfSt ss, ds;
+    int rs = cf_find(cap, src.as.t, CF_FOLLOW, &s);
+    int rd = cf_find(cap, dst.as.t, CF_SELF, &d);
+    memset(&ss, 0, sizeof ss);
+    memset(&ds, 0, sizeof ds);
+    if (rs == 0) cf_stat(&s, &ss);
+    if (rd == 0) cf_stat(&d, &ds);
+    HuaVal r;
+    if (rs == CF_OUT) r = fs_denied(src);
+    else if (rd == CF_OUT || (ds.link && cf_leads_out(cap, dst.as.t))) r = fs_denied(dst);
+    else if (rs != 0 || !ss.there || (s.slash && !ss.dir)) r = fs_notfound(src);
+    else if (ss.dir) r = fs_failed(src, "copy copies files, not folders");
+    else if (ds.there) r = fs_failed(src, "the destination already exists");
+    else {
+        FILE* in = cf_fopen(&s, CF_R, 0);
+        if (!in) r = errno == ELOOP ? fs_denied(src) : fs_failed(src, "cannot read the file");
+        else {
+            FILE* out = rd == 0 ? cf_fopen(&d, CF_NEW, copy_mode(in)) : NULL;
+            if (!out) {
+                r = fs_failed(src, rd == 0 && errno == EEXIST ? "the destination already exists" : "cannot copy (is the destination folder there?)");
+                fclose(in);
+            } else if (!copy_stream(in, out)) {
+                (void)cf_unlink(&d);
+                r = fs_failed(src, "cannot copy the file");
+            } else r = hua_pass(hua_nothing());
+        }
+    }
+    cf_done(&s);
+    cf_done(&d);
+    return r;
+}
+
+static HuaVal cf_info(HuaVal cap, HuaVal path) {
+    CfAt at;
+    CfSt st, to;
+    memset(&st, 0, sizeof st);
+    int rc = cf_find(cap, path.as.t, CF_SELF, &at);
+    if (rc == 0) cf_stat(&at, &st);
+    bool slash = at.slash;
+    cf_done(&at);
+    if (rc == CF_OUT || (st.link && cf_leads_out(cap, path.as.t))) return fs_denied(path);
+    if (rc == CF_BAD && errno == EACCES) return fs_failed(path, "cannot read the file information");
+    if (rc != 0 || !st.there) return fs_notfound(path);
+    bool lnk = st.link;
+#ifndef _WIN32
+    if (lnk && cf_what(cap, path.as.t, &to)) st = to;   /* a link that leads nowhere answers for itself */
+#else
+    (void)to;
+#endif
+    if (slash && !st.dir) return fs_notfound(path);
+    return hua_pass(make_fs_info(st.size, st.ms, st.dir, lnk));
+}
+
+static HuaVal cf_sync(HuaVal cap, HuaVal path) {
+    CfAt at;
+    CfSt st;
+    memset(&st, 0, sizeof st);
+    int rc = cf_find(cap, path.as.t, CF_FOLLOW, &at);
+    if (rc == 0) cf_stat(&at, &st);
+    HuaVal r;
+    if (rc == CF_OUT || (rc == 0 && st.link)) r = fs_denied(path);
+    else if (rc != 0 || !st.there || (at.slash && !st.dir)) r = fs_notfound(path);
+    else if (st.dir) r = fs_failed(path, SYNC_FOLDER_WHY);
+    else if (!st.regular) r = fs_failed(path, "not a regular file");
+    else {
+        rc = cf_flush(&at);
+#ifndef _WIN32
+        if (rc == 0 && at.via_link) {   /* also the folder that the link itself is in */
+            cf_done(&at);
+            rc = cf_find(cap, path.as.t, CF_SELF, &at);
+            int fd = rc == 0 ? openat(at.dir, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
+            if (fd >= 0) { (void)cf_flush_fd(fd); dh_close(fd); }
+        }
+#endif
+        r = rc == 0 ? hua_pass(hua_nothing()) : errno == ELOOP ? fs_denied(path) : fs_failed(path, "cannot flush the file to the disk");
+    }
+    cf_done(&at);
+    return r;
+}
+
+/* The answer is only a text, so it is found the usual way and refused unless that very text lies in every folder of the capability. */
+static HuaVal cf_realpath(HuaVal cap, HuaVal path) {
+    if (cf_leads_out(cap, path.as.t)) return fs_denied(path);
+    char* rel = cf_rel(cap, path.as.t);
+    if (!rel) return fs_denied(path);
+    HuaVal full = hua_path_join(hua_text(cap.as.cap->root_dir), hua_text(rel));
+    xfree(rel);
+    HuaVal r = real_realpath(full.as.t, path);
+    if (r.tag != HUA_RES || !r.as.res.ok) return r;
+    for (HuaVal c = cap;; c = *c.as.cap->narrowed) {
+        char* in = abs_in_root(c.as.cap->root_dir, r.as.res.val->as.t, false);
+        if (!in) return fs_denied(path);
+        xfree(in);
+        if (!c.as.cap->narrowed) return r;
+    }
+}
+
+/* ---- write_private, write_new, make_private, make_runnable: every capability of the real disk */
+#define CF_NO_RIGHTS_WHY "this disk cannot keep others from reading a file"
+
+static void cf_data(HuaVal v, const void** p, size_t* n) {
+    if (v.tag == HUA_BYTES) { *p = v.as.y ? (const void*)v.as.y->data : ""; *n = v.as.y ? (size_t)v.as.y->len : 0; return; }
+    NEED_TEXT(v);
+    *p = v.as.t;
+    *n = strlen(v.as.t);
+}
+
+static HuaVal cf_write_new(HuaVal cap, HuaVal path, HuaVal data) {
+    const void* p; size_t n;
+    cf_data(data, &p, &n);
+    CfAt at;
+    CfSt st;
+    memset(&st, 0, sizeof st);
+    HuaVal r;
+    int rc = cf_at(cap, path.as.t, CF_SELF, &at);
+    if (rc == 0) cf_stat(&at, &st);
+    if (rc == CF_OUT || (st.link && cap_confined(cap) && cf_leads_out(cap, path.as.t))) r = fs_denied(path);
+    else if (st.there) r = fs_failed(path, "the destination already exists");
+    else {
+        FILE* f = rc == 0 ? cf_fopen(&at, CF_NEW, 0666) : NULL;
+        if (!f) r = fs_failed(path, rc == 0 && errno == EEXIST ? "the destination already exists" : "cannot write file");
+        else {
+            r = write_stream(f, p, n, path);
+            if (!r.as.res.ok) (void)cf_unlink(&at);
+        }
+    }
+    cf_done(&at);
+    return r;
+}
+
+/* The new file is made beside the old one, for its owner only, filled, and then takes the name in one step. So nobody can have the old file
+   open and read the new text through it, and a link at `path` is replaced, not followed. */
+static HuaVal cf_write_private(HuaVal cap, HuaVal path, HuaVal data) {
+    const void* p; size_t n;
+    cf_data(data, &p, &n);
+    CfAt at, tmp;
+    CfSt st;
+    memset(&st, 0, sizeof st);
+    int rc = cf_at(cap, path.as.t, CF_SELF, &at);
+    if (rc == 0) cf_stat(&at, &st);
+    if (rc == CF_OUT || (st.link && cap_confined(cap) && cf_leads_out(cap, path.as.t))) { cf_done(&at); return fs_denied(path); }
+    if (rc != 0 || at.slash || (st.dir && !st.link)) { cf_done(&at); return fs_failed(path, "cannot write file"); }
+    uint64_t rnd = 0;
+    char name[40];
+    if (!os_random_bytes(&rnd, sizeof rnd)) { cf_done(&at); return fs_failed(path, "cannot write file"); }
+    snprintf(name, sizeof name, ".hua-%016llx.tmp", (unsigned long long)rnd);
+    memset(&tmp, 0, sizeof tmp);
+    tmp.name = xstrdup(name);
+    char* sub = NULL;
+    Dh up = DH_NONE;
+    HuaVal r;
+    FILE* f = cf_dir(at.dir, ".", &tmp.dir) == 0 ? cf_new_private(&tmp, &sub, &up) : NULL;
+    if (!f) r = fs_failed(path, errno == ENOTSUP ? CF_NO_RIGHTS_WHY : "cannot write file");
+    else {
+        r = write_stream(f, p, n, path);
+        if (r.as.res.ok && cf_rename(&tmp, &at, true) != 0) r = fs_failed(path, "cannot write file");
+        if (!r.as.res.ok) (void)cf_unlink(&tmp);
+    }
+    if (sub) {
+        CfAt box = { up, sub, false, false };
+        (void)cf_unlink(&box);
+        cf_done(&box);
+    }
+    cf_done(&tmp);
+    cf_done(&at);
+    return r;
+}
+
+static HuaVal cf_set_rights(HuaVal cap, HuaVal path, bool runnable) {
+    CfAt at;
+    int rc = cf_at(cap, path.as.t, CF_FOLLOW, &at);
+    int e = errno;
+    if (rc == 0) { rc = runnable ? cf_runnable(&at) : cf_private(&at); e = errno; }
+    cf_done(&at);
+    if (rc == 0) return hua_pass(hua_nothing());
+    if (rc == CF_OUT || (cap_confined(cap) && e == ELOOP)) return fs_denied(path);
+    if (e == ENOENT || e == ENOTDIR || e == ENAMETOOLONG) return fs_notfound(path);
+    if (e == EISDIR && runnable) return fs_failed(path, "it is a folder, not a file");
+    if (e == ENOTSUP) return fs_failed(path, CF_NO_RIGHTS_WHY);
+    return fs_failed(path, "cannot change who may use it");
+}
+
+HuaVal hua_cap_write_new(HuaVal cap, HuaVal path, HuaVal data) {
+    if (CF_READ_ONLY(cap)) return fs_denied(path);
+    if (cap.tag != HUA_CAP || !cap.as.cap->fake_files) return cf_write_new(cap, path, data);
+    bool den = false;
+    HuaVal full = cap_join(cap, path.as.t, &den);
+    if (den) return fs_denied(path);
+    FfsPath c = ffs_canon(*cap.as.cap->fake_files, full.as.t, true);
+    bool there = !c.bad && (ffs_file(*cap.as.cap->fake_files, c.p) || ffs_dir(*cap.as.cap->fake_files, c.p));
+    xfree(c.p);
+    return there ? fs_failed(path, "the destination already exists") : ffs_write(cap.as.cap->fake_files, full.as.t, data, path);
+}
+
+HuaVal hua_cap_write_private(HuaVal cap, HuaVal path, HuaVal data) {
+    if (CF_READ_ONLY(cap)) return fs_denied(path);
+    if (cap.tag != HUA_CAP || !cap.as.cap->fake_files) return cf_write_private(cap, path, data);
+    bool den = false;
+    HuaVal full = cap_join(cap, path.as.t, &den);
+    return den ? fs_denied(path) : ffs_write(cap.as.cap->fake_files, full.as.t, data, path);
+}
+
+/* a fake disk has one user: only the answers are the same */
+static HuaVal ffs_set_rights(HuaVal cap, HuaVal path, bool runnable) {
+    bool den = false;
+    HuaVal full = cap_join(cap, path.as.t, &den);
+    if (den) return fs_denied(path);
+    HuaVal mp = *cap.as.cap->fake_files;
+    FfsPath c = ffs_canon(mp, full.as.t, true);
+    HuaVal r;
+    if (!c.bad && ffs_dir(mp, c.p)) r = runnable ? fs_failed(path, "it is a folder, not a file") : hua_pass(hua_nothing());
+    else if (!c.bad && !c.slash && ffs_file(mp, c.p)) r = hua_pass(hua_nothing());
+    else r = fs_notfound(path);
+    xfree(c.p);
+    return r;
+}
+
+HuaVal hua_cap_make_private(HuaVal cap, HuaVal path) {
+    if (CF_READ_ONLY(cap)) return fs_denied(path);
+    return cap.tag == HUA_CAP && cap.as.cap->fake_files ? ffs_set_rights(cap, path, false) : cf_set_rights(cap, path, false);
+}
+
+HuaVal hua_cap_make_runnable(HuaVal cap, HuaVal path) {
+    if (CF_READ_ONLY(cap)) return fs_denied(path);
+    return cap.tag == HUA_CAP && cap.as.cap->fake_files ? ffs_set_rights(cap, path, true) : cf_set_rights(cap, path, true);
 }
 
 /* ---------------------------------------------------------------- http */
@@ -18635,6 +20080,7 @@ int hua_hp_path_arg(HuaVal cap, HuaVal rel, int fails, const char** path, int32_
         return 0;
     }
     HuaVal full = cap_join(cap, rel.as.t ? rel.as.t : "", &den);
+    if (!den && cap_confined(cap)) den = cf_leads_out(cap, rel.as.t);   /* also out of the folders this one was narrowed from. The plugin then opens the path by itself */
     if (den) {
         if (!fails) hp_unfailable(NULL, "the path is outside the folder this capability is limited to");
         *fail_out = hp_native_error_c(-4, "access denied: the path is outside the folder this capability is limited to");
