@@ -1155,6 +1155,7 @@ pass	plugins/httpd/tests/hostile.hua	39 examples: 39 passed
 pass	plugins/httpd/tests/use_httpd.hua	18 examples: 18 passed
 # idle.hua needs real sockets and is run by compiler/tests/l4; here it is only checked
 probe	plugins/httpd/tests/idle.hua
+probe	plugins/httpd/tests/slow_reader.hua
 # phase 5a small fixes: a variable keeps one type across `fails` results; fake sockets freed with the fake; fs.Files where fs.Read is wanted
 reject	compiler/tests/var_type_fails_result.hua	a variable keeps one type
 pass	compiler/tests/var_type_fails_result_ok.hua
