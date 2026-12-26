@@ -42,10 +42,12 @@ end
 // the place itself
 >> in_place([Acct("a", 1, [])], {"k": Acct("b", 1, [])}) == 5
 rule in_place(accts [Acct], m {Text: Acct}) Int
-    accts[0].balance += 1
-    accts[0].tags.add("x")
-    m["k"].balance += 1
-    accts[0].balance + accts[0].tags.len + m["k"].balance
+    mine = accts
+    held = m
+    mine[0].balance += 1
+    mine[0].tags.add("x")
+    held["k"].balance += 1
+    mine[0].balance + mine[0].tags.len + held["k"].balance
 end
 
 // a `when` binding used after the change, on one path only

@@ -1,0 +1,12 @@
+// B28: the same with a map, in a rule that shows what it read.
+rule tally(out io.Out, seen {Text: Int}, name Text)
+    seen[name] = 1
+    out.print(seen.len)
+end
+
+>> 1 + 1 == 2
+
+rule main(sys)
+    seen = {Text: Int}()
+    tally(sys.out, seen, "a")
+end

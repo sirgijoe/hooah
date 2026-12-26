@@ -1,0 +1,17 @@
+// B28: a list or map parameter changed, read back, and never returned or stored: the caller's stays as it was, so `check` warns.
+rule record(out [Int]) Int
+    out.add(1)
+    out.len
+end
+
+>> twice() == 0
+rule twice() Int
+    xs = [Int]()
+    n = record(xs)
+    n += record(xs)
+    xs.len * n
+end
+
+rule main(sys)
+    sys.print(twice())
+end

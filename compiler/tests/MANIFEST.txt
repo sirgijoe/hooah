@@ -1613,7 +1613,7 @@ support	compiler/tests/diagnose15/hidden/order.hua
 support	compiler/tests/diagnose15/hidden/texts.hua
 reject	compiler/tests/paramcopy15/plan.hua	`plan` is a copy here, the caller's map is unchanged and `plan` is not read again, so this change is lost
 reject	compiler/tests/paramcopy15/plan_more.hua	`xs` is a copy here
-pass	compiler/tests/paramcopy15/plan_ok.hua
+pass	compiler/tests/paramcopy15/plan_ok.hua	`xs` is a copy here, so the caller's list does not change
 reject	compiler/tests/paramcopy15/recursive_list.hua	`out` is a copy here, the caller's list is unchanged
 pass	compiler/tests/testhint15/pass.hua
 support	compiler/tests/testhint15/fail.hua
@@ -2318,7 +2318,7 @@ reject	compiler/tests/lost_change/no_result.hua	`settle` changes only its own co
 reject	compiler/tests/lost_change/module_record.hua	`t` is a copy here, the caller's record is unchanged and `t` is not read again
 support	compiler/tests/lost_change/tally.hua
 pass	compiler/tests/lost_change/counted_warn.hua	`t` is a copy here, so the caller's `t.n` does not change
-pass	compiler/tests/lost_change/ok.hua	7 examples: 7 passed
+pass	compiler/tests/lost_change/ok.hua	8 examples: 8 passed
 # S3 (Dec 2026): the same rule for an `each` item, a `when` binding and a local copied from a place
 reject	compiler/tests/lost_change/each_item.hua	line 10: `a` is a copy of the item here, the list `accts` is unchanged, so this change is lost; change the list by index (`each i from 0..accts.len`, then `accts[i].balance`)
 reject	compiler/tests/lost_change/each_field.hua	line 12: `a` is a copy of the item here, the list `accts` is unchanged
@@ -2333,6 +2333,8 @@ reject	compiler/tests/lost_change/local_field.hua	`items` is a copy of `c.items`
 reject	compiler/tests/lost_change/local_get.hua	`it` is a copy of `m[nm]`, which is unchanged
 pass	compiler/tests/lost_change/each_counted_warn.hua	`t` is a copy here, so this changes `t.n` only in this block
 pass	compiler/tests/lost_change/ok_copies.hua	12 examples: 12 passed
+pass	compiler/tests/lost_change/list_read_back.hua	`out` is a copy here, so the caller's list does not change
+pass	compiler/tests/lost_change/map_read_back.hua	`seen` is a copy here, so the caller's map does not change
 # B100 (Dec 2026): `//` after a value is an error when the whole comment is code whose names the file uses
 reject	compiler/tests/slash_slash/after_name.hua	`//` starts a comment, so `RESOURCES * 3600` is dropped; for integer division write `div`
 reject	compiler/tests/slash_slash/after_member.hua	`//` starts a comment, so `k` is dropped

@@ -9480,6 +9480,7 @@ rule silent_warnings(prog ast.ProgramAst, mods {Text: ast.ProgramAst}) [Text]
         res = res.concat(_noop_stmts(prog, r.body, value_rule, value_rule, false, false))
         sids = _rule_stmts(prog, r.body)
         res = res.concat(_counted_in_copy(prog, mods, r, sids))
+        res = res.concat(_kept_in_copy(prog, mods, r, sids, value_rule))
         res = res.concat(_plain_braces(prog, r, sids))
         res = res.concat(_deferred_failures(prog, sids))
         res = res.concat(_unreachable(prog, r.body))
@@ -10618,6 +10619,104 @@ rule _lost_copy_text(prog ast.ProgramAst, v CopyVar, c CopyChange) Text
         return f"line {ln}: `{v.name}` is a copy of `{src}` and is not read again, so this change is lost; use `{v.name}` after the change"
     end
     f"line {ln}: `{v.name}` is a copy of `{src}`, which is unchanged, so this change is lost; change `{src}{rest}` itself, or store the copy back after the change (`{src} = {v.name}`)"
+end
+
+// B28: a list, map or set parameter changed in place and read back, but never returned, stored or passed on: the caller's stays as it was.
+// The rule may mean it (its own work list), so this is a warning. A change that nothing reads is an error (`_lost_in_copies`).
+rule _kept_in_copy(prog ast.ProgramAst, mods {Text: ast.ProgramAst}, r ast.RuleDecl, sids [Int], value_rule Bool) [Text]
+    res = [Text]()
+    tails = {Int}()
+    if value_rule
+        each ts from _tail_stmts(prog, r.body)
+            tails.add(ts)
+        end
+    end
+    blocks = [[Int]]()
+    each v from _copy_vars(prog, r, sids, false)
+        p = v.name
+        noun = _copy_noun(prog, mods, v.ty)
+        if v.kind != "param" or noun not in ["list", "map", "set"]
+            continue
+        end
+        if blocks.len == 0
+            blocks = _blocks(prog, r.body)
+        end
+        chg = [CopyChange]()
+        kept = false   // it got a value of its own, or all of it goes somewhere
+        each sid from sids
+            new_val = _assigned_from(prog, sid, p)
+            if new_val >= 0
+                kept = true
+            end
+            cp = _copy_change(prog, mods, sid, v)
+            if cp != "" and sid not in tails and not _never_runs(prog, blocks, sid)
+                chg.add(CopyChange(sid, cp, false))
+            end
+            if _stmt_keeps(prog, mods, sid, p, sid in tails)
+                kept = true
+            end
+        end
+        if kept or chg.len == 0 or _unseen(prog, r, v, chg, blocks, value_rule).len > 0
+            continue
+        end
+        ln = prog.stmts[chg[0].sid].line
+        res.add(f"line {ln}: warning: `{p}` is a copy here, so the caller's {noun} does not change; if the caller needs it, return `{p}` and assign it at the call; if the change is only for this rule, copy it first (`mine = {p}`) and change `mine`")
+    end
+    res
+end
+
+// Does statement `sid` return, store or pass on the whole of `p` (or a list, map or record made from it)? Reading it does not count.
+rule _stmt_keeps(prog ast.ProgramAst, mods {Text: ast.ProgramAst}, sid Int, p Text, is_tail Bool) Bool
+    when prog.stmts[sid].kind
+        ast.SAssign(target, _, val) => return _keeps(prog, mods, target, p, true, 0) or _keeps(prog, mods, val, p, false, 0)
+        ast.SExpr(e) => return _keeps(prog, mods, e, p, not is_tail, 0)
+        ast.SDefer(e, _) => return _keeps(prog, mods, e, p, true, 0)
+        ast.SReturn(e) => return _keeps(prog, mods, e, p, false, 0)
+        ast.SIf(conds, _, _) => return conds.any(c => _keeps(prog, mods, c, p, true, 0))
+        ast.SWhile(c, _) => return _keeps(prog, mods, c, p, true, 0)
+        ast.SEach(_, it, _) => return _keeps(prog, mods, it, p, true, 0)
+        ast.SWhen(h, _) => return _keeps(prog, mods, h, p, true, 0)
+        _ => return false
+    end
+end
+
+// `read`: the value of `id` is only looked into here (a base, a condition, a comparison), it does not go anywhere.
+rule _keeps(prog ast.ProgramAst, mods {Text: ast.ProgramAst}, id Int, p Text, read Bool, depth Int) Bool
+    if id < 0 or id >= prog.exprs.len or depth > 200
+        return false
+    end
+    base = -1   // the value looked into: `b` of `b.f`, `b[i]`, `b.m(..)`
+    rest = [Int]()
+    when prog.exprs[id].kind
+        ast.EIdent(nm) => return nm == p and not read
+        ast.EField(b, _) => base = b
+        ast.EIndex(b, i) =>
+            base = b
+            rest = [i]
+        ast.ECall(callee, args, _) =>
+            if callee >= 0 and callee < prog.exprs.len
+                when prog.exprs[callee].kind
+                    ast.EField(cb, _) => base = cb
+                    _ => _ = 0
+                end
+            end
+            rest = args
+        ast.EBinary(op, a, b2) =>
+            cmp = op in ["==", "!=", "<", "<=", ">", ">=", "in", "not in"]
+            return _keeps(prog, mods, a, p, cmp, depth + 1) or _keeps(prog, mods, b2, p, cmp, depth + 1)
+        _ => rest = _kids_of(prog, id)
+    end
+    if rest.any(k => _keeps(prog, mods, k, p, false, depth + 1))
+        return true
+    end
+    if base < 0
+        return false
+    end
+    if _keeps(prog, mods, base, p, true, depth + 1)
+        return true
+    end
+    // `p.sorted`, `p[1..]`, `p[0]` of a list of lists: a list, map or record made from `p` that goes somewhere takes the change with it
+    not read and _copy_noun(prog, mods, prog.exprs[id].ty) != "" and _noun_of(prog.exprs[id].ty) != "text" and _paths_in(prog, id).any(q => _path_root(q) == p)
 end
 
 // `t.n += 1` on a record copy that the rule reads back but never uses as a whole (not returned, stored, passed on or copied): the caller's

@@ -1,5 +1,6 @@
 // Group 15c: value rules that change a by-value parameter and DO read it afterwards (returned, passed on, indexed, iterated,
-// read again in the same loop), change only a local, or use a capability parameter: `hua check` stays silent.
+// read again in the same loop), change only a local, or use a capability parameter: no error. B28: a list, map or set that is changed and only
+// read (not returned, stored or passed on) gets a warning.
 >> grow([1]) == [1, 1]
 rule grow(xs [Int]) [Int]
     xs.add(1)
