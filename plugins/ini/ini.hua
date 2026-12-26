@@ -203,9 +203,41 @@ rule _value(cs [Text], vs Int, ve Int, n Int) Text fails Error
         return Fail(Syntax(n, vs + 1, "quoted value is not closed; add a closing \""))
     end
     if i + 1 < ve
+        if _quoted_list(cs, i + 1, ve)
+            return Pass(cs[vs..ve].join(""))
+        end
         return Fail(Syntax(n, i + 2, "text after the closing quote; inline comments are not supported"))
     end
     Pass(parts.join(""))
+end
+
+// whether cs[start..ve) is one or more `;"..."`, the rest of a list such as `"#FF8000";"#000000"` (PrusaSlicer writes one
+// entry per extruder). Such a value is kept as written, quotes included.
+>> parse("c = \"#FF8000\";\"#000000\"").or(json.Null) == json.Map({"c": json.Text("\"#FF8000\";\"#000000\"")})
+>> parse("c = \"a\";\"\\\"b\";\"\"").is_pass
+>> parse("c = \"a\";b").is_fail
+>> parse("c = \"a\";\"b").is_fail
+>> parse("c = \"a\" ; \"b\"").is_fail
+>> parse("c = \"a\";").is_fail
+rule _quoted_list(cs [Text], start Int, ve Int) Bool
+    i = start
+    while i < ve
+        if cs[i] != ";" or i + 1 >= ve or cs[i + 1] != "\""
+            return false
+        end
+        i = i + 2
+        while i < ve and cs[i] != "\""
+            if cs[i] == "\\"
+                i = i + 1
+            end
+            i = i + 1
+        end
+        if i >= ve
+            return false
+        end
+        i = i + 1
+    end
+    true
 end
 
 // ---- emit ---------------------------------------------------------------------------------------------

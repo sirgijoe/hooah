@@ -39,6 +39,7 @@ Accepted:
 - Global keys before the first header.
 - Full-line comments starting with `;` or `#` (after optional spaces), and blank lines.
 - A value wholly inside `"..."`: quotes removed, escapes `\\ \" \n \r \t`.
+- A list of quoted strings, `"a";"b"` (no spaces around `;`): the value is the whole text as written, quotes included.
 - A leading BOM; LF and CRLF line ends.
 - Every value is `Text`. The program converts (`Int(s)`, `Float(s)`). Nothing is typed by guess (`yes`, `1`, `on` stay Text).
 - Names are case-sensitive (the Windows INI API is not).

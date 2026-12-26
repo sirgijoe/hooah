@@ -881,3 +881,12 @@ Test: `compiler/tests/limits21/run.sh` (`D3`: incomplete project whose target ex
 - **Method:** `tools/bench_tokens/bench_ab.py --no-think`, three jobs, three runs per side, Ollama. Python reads the whole file; no part-reading tool. Tokens are input plus output; "per round" is the sum of the three jobs, averaged over the runs.
 - **`qwen4:35b-a3b-q4_K_M` on both sides (no Hooah training):** Python 9/9 passed, 12 tries, 12,461 tokens per round; Hooah 9/9, 10 tries, 4,962 (60% fewer). Nearly all the saving is the large-file job (11,193 against about 1,421). Hooah used more on the small edit (about 1,200 against 625) and on the two-file job (1,605 to 3,702 against about 643).
 - **`qwen3.5:9b` Python against `hooah-qwen3.5:9b-2` Hooah:** Python 6/9, 18 tries, 50,418; Hooah 4/9, 19 tries, 10,608. **Not a fair test of today's Hooah:** that model was trained on a Hooah over 300 commits old. Hooah failed the two-file job 3 of 3 and passed the large one 1 of 3; Python failed the large one 3 of 3. Why the two-file job fails has not been looked into.
+
+## Review fixes and fault line numbers, against the last pushed version (2026-12-26; old `0755673`, new `fc93ab1`)
+- **Run:** Windows, one PC, old and new alternating, medians. Same source for both.
+- **Speed programs** (`examples/benchmarks/speed` w1 to w4, 7 runs, measured at `1615f0a`): run time -2.0% to +1.1%, output identical, exe +0.3 to +0.4%. They run 8 to 42 ms, so this shows no change, not a gain.
+- **Hot loop** (7 runs, `fc93ab1`): 2,599 -> 2,581 ms, exe +0.35%.
+- **A very large program** (the `0755673` compiler sources): `check` 2,999 -> 3,020 ms (+0.7%, 5 runs). Build 29.1 -> 31.6 s (+8%, 3 runs), exe +7%. The cost is the fault message naming the line that was running. First form was +20% build; removing a test before each store won back more than half.
+- **Still to win back:** that 8% build time and 7% size on large programs.
+- **Manual:** `docs/FM.md` 90,775 -> 90,908 bytes (+0.15%).
+- **Not run:** the token A/B with Haiku. These changes barely move what a model reads, and about 69k of each run is fixed overhead, so it could not show a difference.

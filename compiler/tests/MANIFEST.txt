@@ -997,8 +997,8 @@ reject	compiler/tests/miscompile-tests/open_types/reject_open_in_branch.hua	cann
 support	compiler/tests/open_types/qualified_binder/a9_kinds.hua
 pass	compiler/tests/open_types/qualified_binder/binder_types.hua	3 examples: 3 passed
 # library plugins batch 2: ini, uuid, url, bignum, pdf, xml, toml, yaml (their own tests run against the real plugins/ folder)
-pass	plugins/ini/tests/all.hua	110 examples: 110 passed
-pass	plugins/ini/tests/use_ini.hua	23 examples: 23 passed
+pass	plugins/ini/tests/all.hua	116 examples: 116 passed
+pass	plugins/ini/tests/use_ini.hua	29 examples: 29 passed
 pass	plugins/uuid/tests/all.hua	61 examples: 61 passed
 pass	plugins/uuid/tests/use_uuid.hua	21 examples: 21 passed
 pass	plugins/url/tests/all.hua	228 examples: 228 passed
