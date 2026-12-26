@@ -613,7 +613,7 @@
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
-- `rand`: `sys.random` / `rand.fake(seed)` -> `rand.Source`, `rng.int(lo, hi)` -> `Int`, `rng.float()` -> `Float`, `rng.pick(xs)` -> `T?`, `rng.shuffled(xs)` -> `[T]`; if the operating system random source is missing it faults (R811).
+- `rand`: `sys.random` / `rand.fake(seed)` -> `rand.Source`, `rng.int(lo, hi)` -> `Int`, `rng.float()` -> `Float`, `rng.pick(xs)` -> `T?`, `rng.shuffled(xs)` -> `[T]`, `rng.bytes(n)` -> `Bytes`; if the operating system random source is missing it faults (R811).
 #### topic json
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
@@ -838,7 +838,7 @@
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
-- `hash`: `sha1`/`sha256`/`sha384`/`sha512(x)` -> hex `Text`; `hmac_sha1`/`hmac_sha256`/`hmac_sha384`/`hmac_sha512(k, m)` -> hex `Text`; `*_raw(...)` -> `Bytes`.
+- `hash`: `sha1`/`sha256`/`sha384`/`sha512(x)` -> hex `Text`; `hmac_sha1`/`hmac_sha256`/`hmac_sha384`/`hmac_sha512(k, m)` -> hex `Text`; `*_raw(...)` -> `Bytes`; `pbkdf2_sha256(pw, salt, n, len)`, `same(a, b)`.
 #### topic math
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
@@ -944,7 +944,7 @@ end
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
-- `gzip.pack(b)` -> `Bytes` and `gzip.unpack(b, max)` -> `Bytes fails gzip.Error` (`gzip.BadData(reason)` for corrupt or cut-short data, `gzip.TooBig(reason)` when the result would exceed `max` bytes; multi-member files read; `pack` is deterministic).
+- `gzip.pack(b)` -> `Bytes` and `gzip.unpack(b, max)` -> `Bytes fails gzip.Error` (`gzip.BadData(reason)` for corrupt or cut-short data, `gzip.TooBig(reason)` when the result would exceed `max` bytes; multi-member files read; `pack` is deterministic; `pack_deflate`/`unpack_deflate` raw deflate, `pack_zlib`/`unpack_zlib` zlib).
 #### topic env
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
@@ -1271,7 +1271,7 @@ end
 - `fs`: `sys.files` (`fs.Files`/`fs.Read`): `.read(p)`, `.write(p, t)`, `.append(p, t)`, `.read_bytes(p)`, `.write_bytes(p, b)`, `.exists(p)`, `.list(d)`, `.make_dir(d)`, `.move(s, d)`, `.copy(s, d)`, `.sync(p)` (flush to disk), `.remove(p)`, `.info(p)`, `.zip`/`.zip_list`/`.unzip`, `.read_only(d)`, `fs.fake({...})`.
 - `path`: `path.join(a, b)`, `path.name(p)`, `path.stem(p)`, `path.ext(p)`, `path.parent(p)` -> `Text`.
 - `regex`: `regex.matches(pat, s)` -> `Bool fails regex.Error`, `regex.find(pat, s)` -> `Text? fails regex.Error`, `regex.find_all(pat, s)` -> `[Text] fails regex.Error`, `regex.replace(pat, s, r)` -> `Text fails regex.Error`, `regex.split(pat, s)` -> `[Text] fails regex.Error`.
-- `hash`: `sha1`/`sha256`/`sha384`/`sha512(x)` -> hex `Text`; `hmac_sha1`/`hmac_sha256`/`hmac_sha384`/`hmac_sha512(k, m)` -> hex `Text`; `*_raw(...)` -> `Bytes`.
+- `hash`: `sha1`/`sha256`/`sha384`/`sha512(x)` -> hex `Text`; `hmac_sha1`/`hmac_sha256`/`hmac_sha384`/`hmac_sha512(k, m)` -> hex `Text`; `*_raw(...)` -> `Bytes`; `pbkdf2_sha256(pw, salt, n, len)`, `same(a, b)`.
 
 # FM-flags
 
