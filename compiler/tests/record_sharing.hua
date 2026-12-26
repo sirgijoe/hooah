@@ -221,3 +221,18 @@ end
 >> csv_rows() == "[Three(a: 1, b: 2, c: 3), Three(a: 4, b: 5, c: 6)] Three(a: 1, b: 2, c: 33)"
 >> in_a_map() == "Three(a: 7, b: 7, c: 7) Three(a: 700, b: 7, c: 7) 50"
 >> clock_record() == "true 1970-01-01T00:00:00Z"
+
+// a constant record lives for the whole run; a copy of it is changed, not the constant
+ORIGIN = Three(0, 0, 0)
+
+LEAVES = [Leaf("k", [1])]
+
+rule from_const() Text
+    p = ORIGIN
+    p.a = 5
+    ls = LEAVES
+    ls[0].ns.add(2)
+    f"{ORIGIN} {p} {LEAVES} {ls}"
+end
+
+>> from_const() == "Three(a: 0, b: 0, c: 0) Three(a: 5, b: 0, c: 0) [Leaf(tag: \"k\", ns: [1])] [Leaf(tag: \"k\", ns: [1, 2])]"

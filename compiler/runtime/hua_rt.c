@@ -1355,9 +1355,17 @@ static const RecNames* rec_names(const char* name, int64_t count, const char** f
     return &g_recs[i];
 }
 
+/* A record is one block: the header, then its `count` fields. d->fields points into the block (NULL when there are none), so it is
+   never freed or reallocated by itself. */
+static HuaData* data_alloc(int64_t count) {
+    HuaData* d = (HuaData*)xmalloc(sizeof(HuaData) + (count > 0 ? (size_t)count * sizeof(HuaVal) : 0));
+    d->fields = count > 0 ? (HuaVal*)(d + 1) : NULL;
+    return d;
+}
+
 HuaVal hua_data(const char* name, int64_t tag, int64_t count, const char** fnames, HuaVal* fvals, const char* msg) {
     const RecNames* names = rec_names(name, count > 0 ? count : 0, fnames);
-    HuaData* d = (HuaData*)xmalloc(sizeof(HuaData));
+    HuaData* d = data_alloc(count);
     d->rc = 1;
     d->name = names->name;
     d->field_names = names->fields;
@@ -1365,12 +1373,7 @@ HuaVal hua_data(const char* name, int64_t tag, int64_t count, const char** fname
     d->is_variant = 0;
     d->count = count;
     d->msg = msg ? xstrdup(msg) : NULL;
-    if (count > 0) {
-        d->fields = (HuaVal*)xmalloc((size_t)count * sizeof(HuaVal));
-        for (int64_t i = 0; i < count; i++) d->fields[i] = hua_own(fvals[i]);
-    } else {
-        d->fields = NULL;
-    }
+    for (int64_t i = 0; i < count; i++) d->fields[i] = hua_own(fvals[i]);
     HuaVal v = {0};
     v.tag = HUA_DATA;
     v.as.d = d;
@@ -1557,7 +1560,6 @@ static void drop_one(HuaVal v) {
             if (d && d->rc > 0 && --d->rc == 0) {
                 for (int64_t i = 0; i < d->count; i++) hua_drop(d->fields[i]);
                 xfree((void*)d->msg);
-                xfree(d->fields);
                 xfree(d);
             }
             return;
@@ -1671,7 +1673,7 @@ static void mark_immortal_inner(HuaVal* v) {
             if (v->as.d && v->as.d->rc > 0) {
                 HuaData* d = v->as.d;
                 d->rc = -1;
-                g_immortal_allocs += 1 + (d->msg ? 1 : 0) + (d->count > 0 ? 1 : 0);
+                g_immortal_allocs += 1 + (d->msg ? 1 : 0);
                 for (int64_t i = 0; i < d->count; i++) mark_immortal_inner(&d->fields[i]);
             }
             v->flags |= HUA_IMMORTAL;
@@ -1797,7 +1799,7 @@ static void cow_data(HuaVal* rec) {
     if (!rec || rec->tag != HUA_DATA || !rec->as.d || rec->as.d->rc == 1) return;
     HuaData* old = rec->as.d;
     g_cow_records++;
-    HuaData* nd = (HuaData*)xmalloc(sizeof(HuaData));
+    HuaData* nd = data_alloc(old->count);
     nd->rc = 1;
     nd->name = old->name;
     nd->field_names = old->field_names;
@@ -1805,12 +1807,7 @@ static void cow_data(HuaVal* rec) {
     nd->is_variant = old->is_variant;
     nd->count = old->count;
     nd->msg = old->msg ? xstrdup(old->msg) : NULL;
-    if (old->count > 0) {
-        nd->fields = (HuaVal*)xmalloc((size_t)old->count * sizeof(HuaVal));
-        for (int64_t i = 0; i < old->count; i++) nd->fields[i] = hua_own(old->fields[i]);
-    } else {
-        nd->fields = NULL;
-    }
+    for (int64_t i = 0; i < old->count; i++) nd->fields[i] = hua_own(old->fields[i]);
     if (old->rc > 0) old->rc--;
     rec->flags &= (uint8_t)~HUA_IMMORTAL;
     rec->as.d = nd;
@@ -1823,7 +1820,7 @@ HuaVal hua_take_rest(HuaVal* v, int n, ...) {
     HuaVal t = *v;
     if (t.tag != HUA_DATA || !t.as.d || t.as.d->rc != 1 || (t.flags & HUA_IMMORTAL)) return hua_clone(t);
     HuaData* old = t.as.d;
-    HuaData* nd = (HuaData*)xmalloc(sizeof(HuaData));
+    HuaData* nd = data_alloc(old->count);
     nd->rc = 1;
     nd->name = old->name;
     nd->field_names = old->field_names;
@@ -1831,7 +1828,6 @@ HuaVal hua_take_rest(HuaVal* v, int n, ...) {
     nd->is_variant = old->is_variant;
     nd->count = old->count;
     nd->msg = old->msg ? xstrdup(old->msg) : NULL;
-    nd->fields = (HuaVal*)xmalloc((size_t)old->count * sizeof(HuaVal));
     for (int64_t i = 0; i < old->count; i++) {
         const char* fname = old->field_names[i];
         nd->fields[i] = hua_nothing();
