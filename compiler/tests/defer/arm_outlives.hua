@@ -11,5 +11,5 @@ rule main(sys)
     end
     port = n.local_port(mail)
     c = n.connect(f"127.0.0.1:{port}", 1000)
-    sys.print(f"port {port}, connect ok: {c.is_pass}")
+    sys.print(f"connect ok: {port > 0 and c.is_pass}")
 end
