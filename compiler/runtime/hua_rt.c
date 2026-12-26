@@ -13595,32 +13595,39 @@ static const uint32_t H256K[64] = {
 0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
 0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2 };
 
-static void h_sha256(const uint8_t* m, size_t n, uint8_t out[32]) {
-    uint32_t h[8] = { 0x6a09e667u,0xbb67ae85u,0x3c6ef372u,0xa54ff53au,0x510e527fu,0x9b05688cu,0x1f83d9abu,0x5be0cd19u };
-    size_t tn; uint8_t* p = h_pad(m, n, 64, 8, &tn);
-    for (size_t off = 0; off < tn; off += 64) {
-        uint32_t w[64];
-        for (int i = 0; i < 16; i++)
-            w[i] = ((uint32_t)p[off+4*i] << 24) | ((uint32_t)p[off+4*i+1] << 16) | ((uint32_t)p[off+4*i+2] << 8) | p[off+4*i+3];
-        for (int i = 16; i < 64; i++) {
-            uint32_t s0 = h_ror32(w[i-15], 7) ^ h_ror32(w[i-15], 18) ^ (w[i-15] >> 3);
-            uint32_t s1 = h_ror32(w[i-2], 17) ^ h_ror32(w[i-2], 19) ^ (w[i-2] >> 10);
-            w[i] = w[i-16] + s0 + w[i-7] + s1;
-        }
-        uint32_t a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],hh=h[7];
-        for (int i = 0; i < 64; i++) {
-            uint32_t S1 = h_ror32(e, 6) ^ h_ror32(e, 11) ^ h_ror32(e, 25);
-            uint32_t ch = (e & f) ^ (~e & g);
-            uint32_t t1 = hh + S1 + ch + H256K[i] + w[i];
-            uint32_t S0 = h_ror32(a, 2) ^ h_ror32(a, 13) ^ h_ror32(a, 22);
-            uint32_t mj = (a & b) ^ (a & c) ^ (b & c);
-            uint32_t t2 = S0 + mj;
-            hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
-        }
-        h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=hh;
+static const uint32_t H256IV[8] = { 0x6a09e667u,0xbb67ae85u,0x3c6ef372u,0xa54ff53au,0x510e527fu,0x9b05688cu,0x1f83d9abu,0x5be0cd19u };
+/* One 64-byte block into the state h. */
+static void h_sha256_block(uint32_t h[8], const uint8_t* p) {
+    uint32_t w[64];
+    for (int i = 0; i < 16; i++)
+        w[i] = ((uint32_t)p[4*i] << 24) | ((uint32_t)p[4*i+1] << 16) | ((uint32_t)p[4*i+2] << 8) | p[4*i+3];
+    for (int i = 16; i < 64; i++) {
+        uint32_t s0 = h_ror32(w[i-15], 7) ^ h_ror32(w[i-15], 18) ^ (w[i-15] >> 3);
+        uint32_t s1 = h_ror32(w[i-2], 17) ^ h_ror32(w[i-2], 19) ^ (w[i-2] >> 10);
+        w[i] = w[i-16] + s0 + w[i-7] + s1;
     }
-    xfree(p);
+    uint32_t a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],hh=h[7];
+    for (int i = 0; i < 64; i++) {
+        uint32_t S1 = h_ror32(e, 6) ^ h_ror32(e, 11) ^ h_ror32(e, 25);
+        uint32_t ch = (e & f) ^ (~e & g);
+        uint32_t t1 = hh + S1 + ch + H256K[i] + w[i];
+        uint32_t S0 = h_ror32(a, 2) ^ h_ror32(a, 13) ^ h_ror32(a, 22);
+        uint32_t mj = (a & b) ^ (a & c) ^ (b & c);
+        uint32_t t2 = S0 + mj;
+        hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+    }
+    h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=hh;
+}
+static void h_sha256_out(const uint32_t h[8], uint8_t out[32]) {
     for (int i = 0; i < 8; i++) { out[4*i] = (uint8_t)(h[i] >> 24); out[4*i+1] = (uint8_t)(h[i] >> 16); out[4*i+2] = (uint8_t)(h[i] >> 8); out[4*i+3] = (uint8_t)h[i]; }
+}
+static void h_sha256(const uint8_t* m, size_t n, uint8_t out[32]) {
+    uint32_t h[8];
+    memcpy(h, H256IV, sizeof(h));
+    size_t tn; uint8_t* p = h_pad(m, n, 64, 8, &tn);
+    for (size_t off = 0; off < tn; off += 64) h_sha256_block(h, p + off);
+    xfree(p);
+    h_sha256_out(h, out);
 }
 
 static const uint64_t H512K[80] = {
@@ -13789,6 +13796,82 @@ HuaVal hua_hash_hmac_sha256(HuaVal key, HuaVal msg) {
     HuaVal out = hua_text(sb.buf ? sb.buf : "");
     xfree(sb.buf);
     return out;
+}
+
+/* hash.pbkdf2_sha256 (RFC 8018, HMAC-SHA256): `len` bytes of key from password and salt. The two HMAC pad states are worked
+   out once, so each round is two compressions. rounds or len below 1 is R814; len above 1048576 is R809. */
+#define HUA_PBKDF2_MAX 1048576
+static uint8_t* h_pbkdf2(HuaVal password, HuaVal salt, HuaVal roundsv, HuaVal lenv) {
+    const uint8_t *kp, *sp; size_t kn, sn;
+    h_arg(password, &kp, &kn); h_arg(salt, &sp, &sn);
+    int64_t rounds = roundsv.as.i, len = lenv.as.i;
+    if (rounds < 1) hua_fault("R814", "hash.pbkdf2_sha256 needs rounds of 1 or more");
+    if (len < 1) hua_fault("R814", "hash.pbkdf2_sha256 needs a len of 1 or more");
+    if (len > HUA_PBKDF2_MAX) hua_fault("R809", "key too long (hash.pbkdf2_sha256 len above 1048576)");
+    uint8_t k[64];
+    memset(k, 0, sizeof(k));
+    if (kn > 64) h_sha256(kp, kn, k);
+    else if (kn) memcpy(k, kp, kn);
+    uint8_t pad[64];
+    uint32_t in0[8], out0[8];
+    memcpy(in0, H256IV, sizeof(in0)); memcpy(out0, H256IV, sizeof(out0));
+    for (int i = 0; i < 64; i++) pad[i] = k[i] ^ 0x36;
+    h_sha256_block(in0, pad);
+    for (int i = 0; i < 64; i++) pad[i] = k[i] ^ 0x5c;
+    h_sha256_block(out0, pad);
+    uint8_t* out = (uint8_t*)xmalloc((size_t)len);
+    uint8_t* first = (uint8_t*)xmalloc(sn + 4);
+    if (sn) memcpy(first, sp, sn);
+    uint8_t blk[64];   /* a 32-byte message after the 64-byte pad block: its padding and bit length are fixed */
+    memset(blk, 0, sizeof(blk));
+    blk[32] = 0x80; blk[62] = 0x03;
+    size_t done = 0;
+    for (uint32_t idx = 1; done < (size_t)len; idx++) {
+        for (int i = 0; i < 4; i++) first[sn + i] = (uint8_t)(idx >> (24 - 8 * i));
+        uint8_t u[32], t[32];
+        h_hmac_sha256(kp, kn, first, sn + 4, u);
+        memcpy(t, u, 32);
+        for (int64_t r = 1; r < rounds; r++) {
+            uint32_t h[8];
+            if (r % 128 == 0) hua_fuzz_step();
+            memcpy(blk, u, 32);
+            memcpy(h, in0, sizeof(h)); h_sha256_block(h, blk); h_sha256_out(h, u);
+            memcpy(blk, u, 32);
+            memcpy(h, out0, sizeof(h)); h_sha256_block(h, blk); h_sha256_out(h, u);
+            for (int i = 0; i < 32; i++) t[i] ^= u[i];
+        }
+        size_t take = (size_t)len - done < 32 ? (size_t)len - done : 32;
+        memcpy(out + done, t, take);
+        done += take;
+    }
+    xfree(first);
+    return out;
+}
+HuaVal hua_hash_pbkdf2_sha256_raw(HuaVal password, HuaVal salt, HuaVal rounds, HuaVal len) {
+    uint8_t* key = h_pbkdf2(password, salt, rounds, len);
+    HuaVal r = hua_bytes_n(key, (size_t)len.as.i);
+    xfree(key);
+    return r;
+}
+HuaVal hua_hash_pbkdf2_sha256(HuaVal password, HuaVal salt, HuaVal rounds, HuaVal len) {
+    uint8_t* key = h_pbkdf2(password, salt, rounds, len);
+    SB sb = {0};
+    h_hex(&sb, key, (size_t)len.as.i);
+    xfree(key);
+    HuaVal out = hua_text(sb.buf ? sb.buf : "");
+    xfree(sb.buf);
+    return out;
+}
+
+/* hash.same(a, b): every byte of equal-length inputs is read whatever they hold, so the time does not say where they differ.
+   Different lengths are false at once (the length is not kept secret). */
+HuaVal hua_hash_same(HuaVal a, HuaVal b) {
+    const uint8_t *ap, *bp; size_t an, bn;
+    h_arg(a, &ap, &an); h_arg(b, &bp, &bn);
+    if (an != bn) return hua_bool(false);
+    volatile uint8_t diff = 0;
+    for (size_t i = 0; i < an; i++) diff |= (uint8_t)(ap[i] ^ bp[i]);
+    return hua_bool(diff == 0);
 }
 
 /* ---------------------------------------------------------------- base64

@@ -2403,3 +2403,9 @@ reject	compiler/tests/core_names/reject_gzip_textz.hua	argument 1 of `gzip.pack_
 reject	compiler/tests/core_names/reject_gzip_unpack.hua	argument 1 of `gzip.unpack_deflate` must be Bytes
 reject	compiler/tests/core_names/reject_gzip_unz.hua	argument 2 of `gzip.unpack_zlib` must be Int
 reject	compiler/tests/core_names/reject_gzip_one.hua	`gzip.unpack_zlib` takes 2 argument(s)
+pass	compiler/tests/core_names/pbkdf2_same.hua	17 examples: 17 passed
+reject	compiler/tests/core_names/reject_pbkdf2_few.hua	`hash.pbkdf2_sha256` takes 4 argument(s)
+reject	compiler/tests/core_names/reject_pbkdf2_pw.hua	argument 1 of `hash.pbkdf2_sha256_raw` must be Text or Bytes
+reject	compiler/tests/core_names/reject_pbkdf2_rounds.hua	argument 3 of `hash.pbkdf2_sha256` must be Int
+reject	compiler/tests/core_names/reject_same_int.hua	argument 2 of `hash.same` must be Text or Bytes
+reject	compiler/tests/core_names/reject_same_one.hua	`hash.same` takes 2 argument(s)

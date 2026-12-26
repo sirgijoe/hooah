@@ -1000,7 +1000,7 @@ rule _std_mod_fns(m Text) [Text]
     else if m == "regex"
         fns = ["matches", "find", "find_all", "replace", "split", "BadPattern"]
     else if m == "hash"
-        fns = ["sha1", "sha256", "sha384", "sha512", "sha1_raw", "sha256_raw", "sha384_raw", "sha512_raw", "hmac_sha1", "hmac_sha256", "hmac_sha384", "hmac_sha512", "hmac_sha1_raw", "hmac_sha256_raw", "hmac_sha384_raw", "hmac_sha512_raw"]
+        fns = ["sha1", "sha256", "sha384", "sha512", "sha1_raw", "sha256_raw", "sha384_raw", "sha512_raw", "hmac_sha1", "hmac_sha256", "hmac_sha384", "hmac_sha512", "hmac_sha1_raw", "hmac_sha256_raw", "hmac_sha384_raw", "hmac_sha512_raw", "pbkdf2_sha256", "pbkdf2_sha256_raw", "same"]
     else if m == "base64"
         fns = ["encode", "decode", "decode_bytes"]
     else if m == "gzip"
@@ -2581,6 +2581,9 @@ rule _builtin_sig(kind Text, name Text) Text
         "mod:hash.hmac_sha256_raw" => return "TY,TY"
         "mod:hash.hmac_sha384_raw" => return "TY,TY"
         "mod:hash.hmac_sha512_raw" => return "TY,TY"
+        "mod:hash.pbkdf2_sha256" => return "TY,TY,I,I"
+        "mod:hash.pbkdf2_sha256_raw" => return "TY,TY,I,I"
+        "mod:hash.same" => return "TY,TY"
         "mod:base64.encode" => return "TY"
         "mod:base64.decode" => return "T"
         "mod:base64.decode_bytes" => return "T"
@@ -6299,6 +6302,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text"
                     else if bt == "StdMod:hash" and mname in ["sha1_raw", "sha256_raw", "sha384_raw", "sha512_raw", "hmac_sha1_raw", "hmac_sha256_raw", "hmac_sha384_raw", "hmac_sha512_raw"]
                         ty = "Bytes"
+                    else if bt == "StdMod:hash" and mname == "pbkdf2_sha256"
+                        ty = "Text"
+                    else if bt == "StdMod:hash" and mname == "pbkdf2_sha256_raw"
+                        ty = "Bytes"
+                    else if bt == "StdMod:hash" and mname == "same"
+                        ty = "Bool"
                     else if bt == "StdMod:base64" and mname == "encode"
                         ty = "Text"
                     else if bt == "StdMod:base64" and mname == "decode"
@@ -11475,6 +11484,9 @@ rule builtin_signatures() [Text]
         "`hash.hmac_sha256_raw(key, msg)` -> `Bytes`",
         "`hash.hmac_sha384_raw(key, msg)` -> `Bytes`",
         "`hash.hmac_sha512_raw(key, msg)` -> `Bytes`",
+        "`hash.pbkdf2_sha256(password, salt, rounds, len)` -> `Text`",
+        "`hash.pbkdf2_sha256_raw(password, salt, rounds, len)` -> `Bytes`",
+        "`hash.same(a, b)` -> `Bool`",
         "`math.pow(x, y)` -> `Float`",
         "`math.sqrt(x)` -> `Float`",
         "`math.exp(x)` -> `Float`",

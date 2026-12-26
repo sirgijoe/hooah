@@ -1,0 +1,26 @@
+// hash.pbkdf2_sha256 / _raw: the RFC 7914 (section 11) and RFC 6070 style vectors, more made with Python's hashlib.
+// hash.same: Text or Bytes, different lengths are false.
+
+// RFC 7914 section 11
+>> hash.pbkdf2_sha256("passwd", "salt", 1, 64) == "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783"
+>> hash.pbkdf2_sha256("Password", "NaCl", 80000, 64) == "4ddcd8f60b98be21830cee5ef22701f9641a4418d04c0414aeff08876b34ab56a1d425a1225833549adb841b51c9b3176a272bdebba1d078478f62b397f33c8d"
+>> hash.pbkdf2_sha256("password", "salt", 1, 32) == "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"
+>> hash.pbkdf2_sha256("password", "salt", 2, 32) == "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43"
+>> hash.pbkdf2_sha256("password", "salt", 4096, 32) == "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a"
+>> hash.pbkdf2_sha256("passwordPASSWORDpassword", "saltSALTsaltSALTsaltSALTsaltSALTsalt", 4096, 40) == "348c89dbcbd32b2f32d814b8116e84cf2b17347ebc1800181c4e2a1fb8dd53e1c635518c7dac47e9"
+>> hash.pbkdf2_sha256("", "", 1, 1) == "f7"
+>> hash.pbkdf2_sha256("kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk", "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss", 3, 33) == "6be523d1a321d6678d3894a758fb60fa96f751fccd754756d70720e6871664aef0"
+>> hash.pbkdf2_sha256("kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk", "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss", 3, 70) == "72141c7278cccbd09b871b5b82cc8639cde4c6223caaf1bbaa35c88c2ddbe00724386080a3d0db2d58e3945d2df875f27e1cdf3a1b96767f54f851c9051b4fb764a4ff9abed4"
+>> hash.pbkdf2_sha256(Bytes("password"), Bytes("salt"), 2, 32) == hash.pbkdf2_sha256("password", "salt", 2, 32)
+>> hash.pbkdf2_sha256_raw("password", "salt", 2, 32).to_list == [174, 77, 12, 149, 175, 107, 70, 211, 45, 10, 223, 249, 40, 240, 109, 208, 42, 48, 63, 142, 243, 194, 81, 223, 214, 226, 216, 90, 149, 71, 76, 67]
+>> hash.pbkdf2_sha256_raw("p", Bytes("s"), 1, 100).len == 100
+
+>> hash.same("abc", "abc") and hash.same("", "") and hash.same("abc", Bytes("abc"))
+>> hash.same(Bytes([0, 1, 2]).or(Bytes("")), Bytes([0, 1, 2]).or(Bytes("")))
+>> not hash.same(Bytes([0, 1, 2]).or(Bytes("")), Bytes([0, 1, 3]).or(Bytes("")))
+>> not hash.same(Bytes([0, 1]).or(Bytes("")), Bytes([0, 2]).or(Bytes("")))
+>> not hash.same("abc", "abd") and not hash.same("abc", "xbc") and not hash.same("abc", "ab") and not hash.same("", "a")
+
+rule main(sys)
+    sys.print("pbkdf2 and same ok")
+end

@@ -1,0 +1,4 @@
+rule main(sys)
+    _ = hash.same("a")
+    sys.print("x")
+end

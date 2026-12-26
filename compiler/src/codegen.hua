@@ -3869,6 +3869,12 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                             if bname == "hash" and mname in ["hmac_sha1", "hmac_sha256", "hmac_sha384", "hmac_sha512", "hmac_sha1_raw", "hmac_sha256_raw", "hmac_sha384_raw", "hmac_sha512_raw"] and args.len == 2
                                 return f"hua_hash_{mname}({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                             end
+                            if bname == "hash" and mname in ["pbkdf2_sha256", "pbkdf2_sha256_raw"] and args.len == 4
+                                return f"hua_hash_{mname}({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])}, {_emit_expr(ctx, args[3])})"
+                            end
+                            if bname == "hash" and mname == "same" and args.len == 2
+                                return f"hua_hash_same({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                            end
                             if bname == "regex" and mname == "matches" and args.len == 2
                                 return f"hua_regex_matches({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                             end
