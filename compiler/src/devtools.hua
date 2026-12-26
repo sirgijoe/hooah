@@ -2753,6 +2753,15 @@ rule code_mask(line Text) [Bool]
             end
         else if st == 2
             m.add(false)
+            if c == "\\" and nx == "u" and i + 2 < n and cs[i + 2] == "{"
+                // `\u{HEX}`: its braces and digits are text, not an interpolation
+                while i + 1 < n and cs[i] != "}" and cs[i] != "\""
+                    m.add(false)
+                    i += 1
+                end
+                i += 1
+                continue
+            end
             if c == "\\" and i + 1 < n
                 m.add(false)
                 i += 2

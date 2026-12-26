@@ -2385,3 +2385,15 @@ probe	compiler/tests/rv_faults/file_limit.hua
 reject	compiler/tests/folder_test/only/broken.hua	returns Text, expected Int
 reject	compiler/tests/folder_test/mixed/broken.hua	returns Text, expected Int
 pass	compiler/tests/folder_test/mixed/good.hua	1 examples: 1 passed, 0 failed
+# core names before the freeze: \u{HEX}, gzip raw deflate and zlib, pbkdf2, hash.same, rng.bytes
+pass	compiler/tests/core_names/escape_u.hua	9 examples: 9 passed
+reject	compiler/tests/core_names/reject_u_zero.hua	is not allowed
+reject	compiler/tests/core_names/reject_u_surrogate_low.hua	cannot name a surrogate
+reject	compiler/tests/core_names/reject_u_surrogate_high.hua	cannot name a surrogate
+reject	compiler/tests/core_names/reject_u_above_max.hua	is above 10FFFF
+reject	compiler/tests/core_names/reject_u_empty.hua	empty `\u{}`
+reject	compiler/tests/core_names/reject_u_unclosed.hua	unclosed `\u{`
+reject	compiler/tests/core_names/reject_u_seven.hua	takes 1 to 6 hex digits
+reject	compiler/tests/core_names/reject_u_not_hex.hua	takes 1 to 6 hex digits
+reject	compiler/tests/core_names/reject_u_no_brace.hua	needs braces
+reject	compiler/tests/core_names/reject_u_fstring.hua	cannot name a surrogate

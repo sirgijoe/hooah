@@ -134,6 +134,10 @@ rule _esc_c(s Text) Text
         else if c == "?"
             // `\?` so that no C trigraph (`??/`, `??=` ...) can form in a literal
             out += "\\?"
+        else if c < " " or (c.len == 1 and Bytes(c)[0] == 127)
+            // other control characters (from `\u{..}`) go in as octal, never raw
+            b = Bytes(c)[0]
+            out += f"\\{b div 64}{(b div 8) % 8}{b % 8}"
         else
             out += c
         end
