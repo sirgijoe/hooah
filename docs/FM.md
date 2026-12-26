@@ -57,7 +57,7 @@
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
   - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
-  - Text: `+` or `f"...{expr}..."` . Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
+  - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
