@@ -42,7 +42,7 @@ sh "$HS" check -v "$T/ok.hua" --timings >"$T/o" 2>&1 && grep -Fq 'checked cleanl
 sh "$HS" check "$T/ok.hua" -- >"$T/o" 2>&1 || bad "L5 check file -- (nothing after): $(tr '\n' '|' <"$T/o")"
 sh "$HS" test "$T/ok.hua" --fuzz -v >"$T/o" 2>&1 && grep -q '^PASS ' "$T/o" && grep -q '^fuzz: ' "$T/o" || bad "L5 test file --fuzz -v: $(tr '\n' '|' <"$T/o" | head -c 300)"
 sh "$HS" test --fuzz "$T/ok.hua" --allow-slow >"$T/o" 2>&1 && grep -q '^fuzz: ' "$T/o" || bad "L5 test --fuzz file --allow-slow: $(tr '\n' '|' <"$T/o" | head -c 300)"
-sh "$HS" test -r "$T" >"$T/o" 2>&1 && grep -Fq 'files pass' "$T/o" || bad "L5 test -r <folder>: $(tr '\n' '|' <"$T/o" | head -c 300)"
+sh "$HS" test -r "$T" >"$T/o" 2>&1; [ $? -ne 0 ] && grep -Fq '1 FAIL (bad.hua)' "$T/o" || bad "L5 test -r <folder>: $(tr '\n' '|' <"$T/o" | head -c 300)"
 # L6 build: -OutExe and -o name the output the same way (any order, -Gui accepted); hua.sh knew only -o and wrote build/cli/<stem>
 sh "$HS" build "$T/ok.hua" -OutExe "$T/b1" >/dev/null 2>&1 && [ -x "$T/b1" ] && [ "$("$T/b1")" = 3 ] || bad "L6 build -OutExe did not write $T/b1"
 sh "$HS" build -v "$T/ok.hua" -Gui -o "$T/b2" >/dev/null 2>&1 && [ -x "$T/b2" ] || bad "L6 build -v file -Gui -o did not write $T/b2"
