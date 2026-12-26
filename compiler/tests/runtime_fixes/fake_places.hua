@@ -24,8 +24,9 @@ end
 
 rule _full() [Text]
     r = proc.fake({"a": ""})
+    kept = [Int]()
     each i from 0..16
-        _ = r.start("a", [Text](), "")
+        kept.add(r.start("a", [Text](), ""))
     end
     narrowed = r.with_env({"X": "1"})
     [r.state(r.start("a", [Text](), "")), narrowed.state(narrowed.start("a", [Text](), ""))]

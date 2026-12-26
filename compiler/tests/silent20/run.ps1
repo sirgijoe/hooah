@@ -34,8 +34,8 @@ try {
     Hua pin $plug extra; Usage2 "L4 pin extra" '`extra` is an extra argument'
     Hua trust $plug extra; Usage2 "L4 trust extra" '`extra` is an extra argument'
     Hua check -v $ok --timings; if ($rc -ne 0 -or -not (($out -join "`n") -match 'checked cleanly')) { Bad "L5 check -v file --timings: $($out -join ' | ')" }
-    Hua test -r $T; if ($rc -ne 0 -or -not (($out -join "`n") -match 'files pass')) { Bad "L5 test -r <folder>: $($out -join ' | ')" }
-    Hua test $T -v; if ($rc -ne 0 -or -not (($out -join "`n") -match 'files pass')) { Bad "L5 test <folder> -v: $($out -join ' | ')" }
+    Hua test -r $T; if ($rc -eq 0 -or -not (($out -join "`n") -match '1 FAIL \(bad\.hua\)')) { Bad "L5 test -r <folder>: $($out -join ' | ')" }
+    Hua test $T -v; if ($rc -eq 0 -or -not (($out -join "`n") -match '1 FAIL \(bad\.hua\)')) { Bad "L5 test <folder> -v: $($out -join ' | ')" }
     $b1 = Join-Path $T "b1.exe"; Hua build $ok -OutExe $b1; if ($rc -ne 0 -or -not (Test-Path -LiteralPath $b1)) { Bad "L6 build -OutExe: $($out -join ' | ')" }
     $b2 = Join-Path $T "b2.exe"; Hua build -v $ok -o $b2; if ($rc -ne 0 -or -not (Test-Path -LiteralPath $b2)) { Bad "L6 build -v file -o: $($out -join ' | ')" }
     Hua run $argsf -o x -v; if ($rc -ne 0 -or ($out -join "`n").Trim() -ne "-o,x,-v") { Bad "L7 run file -o x -v: $($out -join ' | ')" }

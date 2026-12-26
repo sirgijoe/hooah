@@ -4917,6 +4917,9 @@ rule _testlist(args [Text], files fs.Files, out io.Out) fails Text
                             if not inf.is_link
                                 next_level.add(r2)
                             end
+                        else if bare and inf.is_link
+                            // a linked file without examples is not opened: it may lead outside the folder (hua mcp refuses that)
+                            continue
                         else if nm.ends_with(".hua") and _has_example(fd.cap.read(fd.under + r2).or("")) != bare
                             if depth == 0 or rec
                                 found.add(r2)
