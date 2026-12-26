@@ -75,6 +75,17 @@ rule step(m Machine, x Int) Machine
     out
 end
 
+rule cat(xs [Int], x Int) [Int]
+    out = xs
+    out = out.concat([x])
+    out
+end
+
+rule cat_field(b Box, x Int) Box
+    b.items = b.items.concat([x])
+    b
+end
+
 rule work(mode Text, n Int) Int
     b = new_box()
     o = Outer("t", new_box())
@@ -93,6 +104,16 @@ rule work(mode Text, n Int) Int
             o = push_inner(o, i)
         else if mode == "list"
             xs = put(xs, i)
+        else if mode == "concat"
+            xs = xs.concat([i])
+        else if mode == "concat_rule"
+            xs = cat(xs, i)
+        else if mode == "concat_field"
+            b = cat_field(b, i)
+        else if mode == "concat_held"
+            held = xs
+            xs = xs.concat([i])
+            b.n += held.len
         else if mode == "choice"
             m = step(m, i)
         else if mode == "second"

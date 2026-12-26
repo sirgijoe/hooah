@@ -5909,16 +5909,36 @@ HuaVal hua_list_unique(HuaVal l) {
     return out;
 }
 
+/* The items of b onto the end of l, which nothing else holds; room is made once. */
+static void list_put_all(HuaList* l, HuaVal b) {
+    if (b.tag != HUA_LIST || !b.as.l || b.as.l->len == 0) return;
+    const HuaList* src = b.as.l;
+    int64_t need = l->len + src->len;
+    if (need > l->cap) {
+        int64_t nc = l->cap * 2 > need ? l->cap * 2 : need;
+        l->items = (HuaVal*)xrealloc(l->items, (size_t)nc * sizeof(HuaVal));
+        l->cap = nc;
+    }
+    for (int64_t i = 0; i < src->len; i++) l->items[l->len++] = hua_own(src->items[i]);
+}
+
 HuaVal hua_list_concat(HuaVal a, HuaVal b) {
     NOT_WRAPPED(a, "a list"); NOT_WRAPPED(b, "a list");
     HuaVal out = hua_list_new();
-    if (a.tag == HUA_LIST && a.as.l) {
-        for (int64_t i = 0; i < a.as.l->len; i++) hua_list_add(&out, a.as.l->items[i]);
-    }
-    if (b.tag == HUA_LIST && b.as.l) {
-        for (int64_t i = 0; i < b.as.l->len; i++) hua_list_add(&out, b.as.l->items[i]);
-    }
+    if (a.tag == HUA_LIST && a.as.l) { g_cow_lists++; g_cow_items += a.as.l->len; }   /* a copy too: HUA_COPY_STATS counts it */
+    list_put_all(out.as.l, a);
+    list_put_all(out.as.l, b);
     return out;
+}
+
+/* `x = x.concat(b)`: in place when x holds the only reference to its list (then b is another list), as `add` does; else a new list. */
+void hua_list_extend(HuaVal* l, HuaVal b) {
+    NOT_WRAPPED(*l, "a list"); NOT_WRAPPED(b, "a list");
+    if (l->tag == HUA_LIST && l->as.l && l->as.l->rc == 1 && !(l->flags & HUA_IMMORTAL) && !(b.tag == HUA_LIST && b.as.l == l->as.l)) {
+        list_put_all(l->as.l, b);
+        return;
+    }
+    hua_set(l, hua_list_concat(*l, b));
 }
 
 HuaVal hua_any_index_of(HuaVal c, HuaVal x) {

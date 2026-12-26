@@ -659,6 +659,7 @@ HuaVal hua_list_max(HuaVal l);
 HuaVal hua_list_sum(HuaVal l);
 HuaVal hua_list_unique(HuaVal l);
 HuaVal hua_list_concat(HuaVal a, HuaVal b);
+void hua_list_extend(HuaVal* l, HuaVal b);
 HuaVal hua_any_index_of(HuaVal c, HuaVal x);
 int64_t hua_list_count(HuaVal l, HuaVal item);
 HuaVal hua_num_min(HuaVal a, HuaVal b);

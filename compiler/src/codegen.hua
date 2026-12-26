@@ -628,6 +628,54 @@ rule _append_pieces(ctx EmitCtx, val Int, nm Text, tty Text) [Int]
     pieces.reversed
 end
 
+// `xs = xs.concat(ys)` and `r.f = r.f.concat(ys)` (a list in a local, or in a field of one) where `ys` never reads that local: the old
+// list is not needed again, so the items go onto its end when nothing else holds it (hua_list_extend looks at that while running).
+// Returns the id of `ys`, or -1 when the form does not fit. A checked run keeps the plain form: it tests the value that is stored.
+rule _concat_onto(ctx EmitCtx, target Int, op Text, val Int) Int
+    if op != "=" or ctx.verify or target < 0 or val < 0 or ctx.hoisted.contains(val)
+        return -1
+    end
+    tt = ctx.prog.exprs[val].ty
+    root = _field_root(ctx.prog, target)
+    if root == "" or root == "_" or not (root in ctx.locals) or _is_raw_local(ctx, root)
+        return -1
+    end
+    if not tt.starts_with("[") or tt.ends_with("?") or _unknown_ty(tt)
+        return -1
+    end
+    when ctx.prog.exprs[val].kind
+        ast.ECall(callee, args, _) =>
+            if args.len != 1 or callee < 0
+                return -1
+            end
+            when ctx.prog.exprs[callee].kind
+                ast.EField(base, mname) =>
+                    if mname != "concat" or base < 0 or ctx.hoisted.contains(base) or ctx.prog.exprs[base].ty != tt
+                        return -1
+                    end
+                    if _same_place(ctx.prog, base, target) and _count_ident(ctx.prog, args[0], root) == 0
+                        return args[0]
+                    end
+                _ => return -1
+            end
+        _ => return -1
+    end
+    -1
+end
+
+// The local a plain field path (`x`, `x.f`, `x.f.g`) starts at; "" for anything else, an index included.
+rule _field_root(prog ast.ProgramAst, id Int) Text
+    if id < 0 or id >= prog.exprs.len
+        return ""
+    end
+    when prog.exprs[id].kind
+        ast.EIdent(n) => return n
+        ast.EField(b, _) => return _field_root(prog, b)
+        _ => return ""
+    end
+    ""
+end
+
 rule _all_kids(prog ast.ProgramAst, id Int) [Int]
     kids = [Int]()
     if id < 0 or id >= prog.exprs.len
@@ -4940,6 +4988,7 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                 out += tix_h.pre
                 out += hrv.pre
                 tn = ctx.prog.exprs[target]
+                cat = _concat_onto(ctx, target, op, val)
                 ve = ""
                 if raw_tgt == ""
                     ve = _emit_expr(ctx, val)
@@ -4989,7 +5038,9 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                                 out += f"{indent}(void)({ve});\n"
                             else if nm in ctx.locals
                                 apcs = _append_pieces(ctx, val, nm, ctx.prog.exprs[val].ty)
-                                if apcs.len > 0
+                                if cat >= 0
+                                    out += f"{indent}{{ HuaVal _nv = {_emit_expr(ctx, cat)}; hua_list_extend(&v_{nm}, _nv); }}\n"
+                                else if apcs.len > 0
                                     each apc from apcs
                                         out += f"{indent}hua_text_append(&v_{nm}, {_emit_expr(ctx, apc)});\n"
                                     end
@@ -5015,7 +5066,9 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                     ast.EField(_, _) =>
                         fp = _emit_lval_ptr(ctx, target)
                         if fp != ""
-                            if op == "=" and tk >= 0
+                            if cat >= 0
+                                out += f"{indent}{{ HuaVal _nv = hua_clone({_emit_expr(ctx, cat)}); HuaVal* _lp = {fp}; hua_list_extend(_lp, _nv); }}\n"
+                            else if op == "=" and tk >= 0
                                 out += f"{indent}{{ HuaVal* _tp = {fp}; HuaVal _nv = hua_clone({ve}); hua_set(_tp, _nv); }}\n"
                             else if op == "="
                                 out += f"{indent}{{ HuaVal _nv = hua_clone({ve}); HuaVal* _lp = {fp}; hua_set(_lp, _nv); }}\n"
