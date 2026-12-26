@@ -2358,3 +2358,4 @@ pass	compiler/tests/regex_long.hua	2 examples: 2 passed
 support	compiler/tests/apps_bugs1/deep_link.hua
 support	compiler/tests/apps_bugs1/bad_env.hua
 reject	compiler/tests/reject_bad_utf8.hua	not valid UTF-8
+probe	compiler/tests/rv_faults/float_sqrt_neg.hua

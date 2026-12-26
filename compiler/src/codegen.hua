@@ -913,7 +913,7 @@ rule _prop_fault(prog ast.ProgramAst, base Int, name Text) Text
         return "R801"
     end
     if name == "sqrt" and bty in ["Int", "Float"]
-        return "R806"
+        return "R814"
     end
     ""
 end

@@ -1,0 +1,4 @@
+rule main(sys)
+    a = -1.0
+    sys.print(f"{a.sqrt}")
+end

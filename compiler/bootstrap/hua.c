@@ -71032,7 +71032,7 @@ static HuaVal m7_codegen_ruleT__prop_fault(HuaVal v_prog, int64_t r_base, HuaVal
     hua_temp_sweep(_tm_c_507_0);
     if (_c_507_0) {
         {
-            HuaVal _ret = hua_own(hua_text_lit("R806"));
+            HuaVal _ret = hua_own(hua_text_lit("R814"));
             HUA_WANT_TEXT(_ret);
             hua_drop(v_bty);
             hua_drop(v_name);

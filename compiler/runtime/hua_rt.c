@@ -5926,7 +5926,9 @@ HuaVal hua_num_pow(HuaVal a, HuaVal b) {
 }
 
 HuaVal hua_num_sqrt(HuaVal v) {
-    return hua_float(sqrt(hua_as_float(v)));
+    double x = hua_as_float(v);
+    if (x < 0) hua_fault("R814", "math domain error: sqrt of a negative number");
+    return hua_float(sqrt(x));
 }
 
 HuaVal hua_text_words_of(HuaVal t, HuaVal seps) {
