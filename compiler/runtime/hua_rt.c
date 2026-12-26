@@ -1275,23 +1275,100 @@ HuaVal hua_fail(HuaVal err) {
     return hua_track(v);
 }
 
+/* One copy of each record's names (the type name and its field names), shared by every record that has it and kept for the whole run.
+   The names all come from the program's text, so there are only so many. Plain malloc: bookkeeping, not a program value (not counted
+   in g_live_allocs, not freed after a caught fault). Only the program's own thread makes records. */
+typedef struct {
+    uint64_t hash;
+    int64_t count;
+    const char* name;       /* NULL = an empty slot */
+    const char** fields;    /* count entries, an entry may be NULL; NULL when count is 0 */
+} RecNames;
+static RecNames* g_recs = NULL;
+static size_t g_rec_cap = 0, g_rec_n = 0;
+
+static uint64_t rec_names_hash(uint64_t h, const char* s) {
+    if (!s) return (h ^ 0xFF) * 0x100000001B3ULL;
+    for (; ; s++) {
+        h = (h ^ (unsigned char)*s) * 0x100000001B3ULL;
+        if (!*s) return h;
+    }
+}
+
+static const RecNames* rec_names(const char* name, int64_t count, const char** fnames) {
+    if (!name) name = "";
+    uint64_t h = rec_names_hash(0xCBF29CE484222325ULL ^ (uint64_t)count, name);
+    for (int64_t i = 0; i < count; i++) h = rec_names_hash(h, fnames ? fnames[i] : NULL);
+    if (g_rec_cap) {
+        for (size_t i = (size_t)h & (g_rec_cap - 1); g_recs[i].name; i = (i + 1) & (g_rec_cap - 1)) {
+            const RecNames* e = &g_recs[i];
+            if (e->hash != h || e->count != count || strcmp(e->name, name) != 0) continue;
+            int64_t k = 0;
+            for (; k < count; k++) {
+                const char* a = e->fields[k];
+                const char* b = fnames ? fnames[k] : NULL;
+                if (a != b && (!a || !b || strcmp(a, b) != 0)) break;
+            }
+            if (k == count) return e;
+        }
+    }
+    if ((g_rec_n + 1) * 2 > g_rec_cap) {
+        size_t nc = g_rec_cap ? g_rec_cap * 2 : 64;
+        RecNames* nt = (RecNames*)calloc(nc, sizeof(RecNames));
+        if (!nt) { fprintf(stderr, "fault[R809]: out of memory\n"); exit(1); }
+        for (size_t i = 0; i < g_rec_cap; i++) {
+            if (!g_recs[i].name) continue;
+            size_t j = (size_t)g_recs[i].hash & (nc - 1);
+            while (nt[j].name) j = (j + 1) & (nc - 1);
+            nt[j] = g_recs[i];
+        }
+        free(g_recs);
+        g_recs = nt;
+        g_rec_cap = nc;
+    }
+    /* one block: the array of field names, then the texts */
+    size_t bytes = (size_t)count * sizeof(char*) + strlen(name) + 1;
+    for (int64_t i = 0; i < count; i++) if (fnames && fnames[i]) bytes += strlen(fnames[i]) + 1;
+    char* block = (char*)malloc(bytes);
+    if (!block) { fprintf(stderr, "fault[R809]: out of memory\n"); exit(1); }
+    const char** fields = (const char**)block;
+    char* at = block + (size_t)count * sizeof(char*);
+    size_t len = strlen(name) + 1;
+    memcpy(at, name, len);
+    const char* kept_name = at;
+    at += len;
+    for (int64_t i = 0; i < count; i++) {
+        fields[i] = NULL;
+        if (!fnames || !fnames[i]) continue;
+        len = strlen(fnames[i]) + 1;
+        memcpy(at, fnames[i], len);
+        fields[i] = at;
+        at += len;
+    }
+    size_t i = (size_t)h & (g_rec_cap - 1);
+    while (g_recs[i].name) i = (i + 1) & (g_rec_cap - 1);
+    g_recs[i].hash = h;
+    g_recs[i].count = count;
+    g_recs[i].name = kept_name;
+    g_recs[i].fields = count > 0 ? fields : NULL;
+    g_rec_n++;
+    return &g_recs[i];
+}
+
 HuaVal hua_data(const char* name, int64_t tag, int64_t count, const char** fnames, HuaVal* fvals, const char* msg) {
+    const RecNames* names = rec_names(name, count > 0 ? count : 0, fnames);
     HuaData* d = (HuaData*)xmalloc(sizeof(HuaData));
     d->rc = 1;
-    d->name = xstrdup(name);
+    d->name = names->name;
+    d->field_names = names->fields;
     d->variant_tag = tag;
     d->is_variant = 0;
     d->count = count;
     d->msg = msg ? xstrdup(msg) : NULL;
     if (count > 0) {
-        d->field_names = (const char**)xmalloc((size_t)count * sizeof(char*));
         d->fields = (HuaVal*)xmalloc((size_t)count * sizeof(HuaVal));
-        for (int64_t i = 0; i < count; i++) {
-            d->field_names[i] = (fnames && fnames[i]) ? xstrdup(fnames[i]) : NULL;
-            d->fields[i] = hua_own(fvals[i]);
-        }
+        for (int64_t i = 0; i < count; i++) d->fields[i] = hua_own(fvals[i]);
     } else {
-        d->field_names = NULL;
         d->fields = NULL;
     }
     HuaVal v = {0};
@@ -1478,13 +1555,8 @@ static void drop_one(HuaVal v) {
         case HUA_DATA: {
             HuaData* d = v.as.d;
             if (d && d->rc > 0 && --d->rc == 0) {
-                for (int64_t i = 0; i < d->count; i++) {
-                    hua_drop(d->fields[i]);
-                    if (d->field_names && d->field_names[i]) xfree((void*)d->field_names[i]);
-                }
-                xfree((void*)d->name);
+                for (int64_t i = 0; i < d->count; i++) hua_drop(d->fields[i]);
                 xfree((void*)d->msg);
-                xfree((void*)d->field_names);
                 xfree(d->fields);
                 xfree(d);
             }
@@ -1599,11 +1671,8 @@ static void mark_immortal_inner(HuaVal* v) {
             if (v->as.d && v->as.d->rc > 0) {
                 HuaData* d = v->as.d;
                 d->rc = -1;
-                g_immortal_allocs += 1 + 1 + (d->msg ? 1 : 0) + (d->count > 0 ? 2 : 0);
-                for (int64_t i = 0; i < d->count; i++) {
-                    if (d->field_names && d->field_names[i]) g_immortal_allocs += 1;
-                    mark_immortal_inner(&d->fields[i]);
-                }
+                g_immortal_allocs += 1 + (d->msg ? 1 : 0) + (d->count > 0 ? 1 : 0);
+                for (int64_t i = 0; i < d->count; i++) mark_immortal_inner(&d->fields[i]);
             }
             v->flags |= HUA_IMMORTAL;
             return;
@@ -1730,20 +1799,16 @@ static void cow_data(HuaVal* rec) {
     g_cow_records++;
     HuaData* nd = (HuaData*)xmalloc(sizeof(HuaData));
     nd->rc = 1;
-    nd->name = xstrdup(old->name);
+    nd->name = old->name;
+    nd->field_names = old->field_names;
     nd->variant_tag = old->variant_tag;
     nd->is_variant = old->is_variant;
     nd->count = old->count;
     nd->msg = old->msg ? xstrdup(old->msg) : NULL;
     if (old->count > 0) {
-        nd->field_names = old->field_names ? (const char**)xmalloc((size_t)old->count * sizeof(char*)) : NULL;
         nd->fields = (HuaVal*)xmalloc((size_t)old->count * sizeof(HuaVal));
-        for (int64_t i = 0; i < old->count; i++) {
-            if (nd->field_names) nd->field_names[i] = old->field_names[i] ? xstrdup(old->field_names[i]) : NULL;
-            nd->fields[i] = hua_own(old->fields[i]);
-        }
+        for (int64_t i = 0; i < old->count; i++) nd->fields[i] = hua_own(old->fields[i]);
     } else {
-        nd->field_names = NULL;
         nd->fields = NULL;
     }
     if (old->rc > 0) old->rc--;
@@ -1760,16 +1825,15 @@ HuaVal hua_take_rest(HuaVal* v, int n, ...) {
     HuaData* old = t.as.d;
     HuaData* nd = (HuaData*)xmalloc(sizeof(HuaData));
     nd->rc = 1;
-    nd->name = xstrdup(old->name);
+    nd->name = old->name;
+    nd->field_names = old->field_names;
     nd->variant_tag = old->variant_tag;
     nd->is_variant = old->is_variant;
     nd->count = old->count;
     nd->msg = old->msg ? xstrdup(old->msg) : NULL;
-    nd->field_names = (const char**)xmalloc((size_t)old->count * sizeof(char*));
     nd->fields = (HuaVal*)xmalloc((size_t)old->count * sizeof(HuaVal));
     for (int64_t i = 0; i < old->count; i++) {
         const char* fname = old->field_names[i];
-        nd->field_names[i] = fname ? xstrdup(fname) : NULL;
         nd->fields[i] = hua_nothing();
         va_list ap;
         va_start(ap, n);

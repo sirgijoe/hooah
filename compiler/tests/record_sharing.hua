@@ -1,0 +1,223 @@
+// Records of one type share their type name and field names in the runtime (B119), and hold their fields in the same block as the
+// header. Nothing of that can be seen: copies stay independent, names print and emit as written, built-in and parsed records work.
+
+data Three
+    a Int
+    b Int
+    c Int
+end
+
+// the same field names under another type name, and the same type shape with other names
+data Other
+    a Int
+    b Int
+    c Int
+end
+
+data Swapped
+    c Int
+    b Int
+    a Int
+end
+
+data Leaf
+    tag Text
+    ns [Int]
+end
+
+data Tree
+    name Text
+    leaf Leaf
+    leaves [Leaf]
+    by {Text: Leaf}
+    maybe Leaf?
+end
+
+data Empty
+end
+
+choice Kind
+    Dot
+    Box(w Int, h Int)
+    Named(label Text, leaf Leaf)
+end
+
+data Held
+    k Kind
+    ks [Kind]
+end
+
+rule many(n Int) [Three]
+    xs = [Three]()
+    each i from 0..n
+        xs.add(Three(i, i + 1, i + 2))
+    end
+    xs
+end
+
+rule total(xs [Three]) Int
+    s = 0
+    each t from xs
+        s += t.a + t.b + t.c
+    end
+    s
+end
+
+// changing one of many records that share names changes only that one
+rule change_one(n Int, at Int) Text
+    xs = many(n)
+    ys = xs
+    ys[at].b += 1000
+    f"{xs[at].b} {ys[at].b} {total(xs)} {total(ys)}"
+end
+
+rule copies() Text
+    p = Three(1, 2, 3)
+    q = p
+    r = q
+    q.a = 10
+    r.c = 30
+    f"{p} {q} {r}"
+end
+
+rule same_names() Text
+    f"{Three(1, 2, 3)} {Other(1, 2, 3)} {Swapped(1, 2, 3)}"
+end
+
+rule swapped_fields() Text
+    s = Swapped(1, 2, 3)
+    f"{s.a} {s.b} {s.c}"
+end
+
+rule tree() Tree
+    Tree("t", Leaf("a", [1]), [Leaf("b", [2]), Leaf("c", [3])], {"k": Leaf("d", [4])}, Hold(Leaf("e", [5])))
+end
+
+rule nested() Text
+    x = tree()
+    y = x
+    y.leaf.ns.add(9)
+    y.leaves[1].tag += "!"
+    y.by["k"].ns.add(8)
+    y.maybe = Hold(Leaf("f", [Int]()))
+    f"{x}\n{y}"
+end
+
+rule emit_tree() Text
+    json.emit(tree())
+end
+
+rule round_tree() Bool
+    when json.parse<Tree>(json.emit(tree()))
+        Fail(_) => false
+        Pass(t) => t == tree() and json.emit(t) == json.emit(tree())
+    end
+end
+
+rule change_parsed() Text
+    when json.parse<[Three]>("[{\"a\":1,\"b\":2,\"c\":3},{\"c\":6,\"b\":5,\"a\":4}]")
+        Fail(e) => e.message
+        Pass(xs) =>
+            ys = xs
+            ys[1].a = 40
+            f"{xs} {ys}"
+    end
+end
+
+rule kinds() Held
+    Held(Box(1, 2), [Dot, Named("n", Leaf("l", [7])), Box(3, 4)])
+end
+
+rule kinds_text() Text
+    h = kinds()
+    j = h
+    j.ks[2] = Box(5, 6)
+    j.k = Dot
+    f"{h} / {j}"
+end
+
+rule box_size(k Kind) Int
+    when k
+        Dot => 0
+        Box(w, h) => w * h
+        Named(_, l) => l.ns.len
+    end
+end
+
+rule round_kinds() Bool
+    when json.parse<Held>(json.emit(kinds()))
+        Fail(_) => false
+        Pass(h) => h == kinds() and box_size(h.ks[2]) == 12
+    end
+end
+
+rule pretty_box() Text
+    json.emit_pretty(Box(1, 2))
+end
+
+rule empties() Text
+    e = Empty()
+    f = e
+    f"{e} {f} {e == f} {json.emit([e, f])}"
+end
+
+rule parse_error() Text
+    when json.parse<Three>("{\"a\":1,\"b\":true,\"c\":3}")
+        Fail(e) => f"{e.message} | {e.reason}"
+        Pass(t) => Text(t)
+    end
+end
+
+rule missing_file(files fs.Files) Text
+    when files.read("no/such")
+        Fail(e) =>
+            f = e
+            f"{e} {f == e}"
+        Pass(t) => t
+    end
+end
+
+rule csv_rows() Text
+    when csv.recs<Three>("c,a,b\n3,1,2\n6,4,5\n")
+        Fail(e) => e.message
+        Pass(xs) =>
+            ys = xs
+            ys[0].c = 33
+            f"{xs} {ys[0]}"
+    end
+end
+
+rule in_a_map() Text
+    m = {Text: Three}()
+    each i from 0..50
+        m[f"k{i}"] = Three(i, i, i)
+    end
+    n = m
+    n["k7"].a = 700
+    f"{m["k7"]} {n["k7"]} {m.len}"
+end
+
+rule clock_record() Text
+    d = time.from_ms(0)
+    e = d
+    f"{d == e} {time.iso(e)}"
+end
+
+>> change_one(1000, 500) == "501 1501 1501500 1502500"
+>> copies() == "Three(a: 1, b: 2, c: 3) Three(a: 10, b: 2, c: 3) Three(a: 1, b: 2, c: 30)"
+>> same_names() == "Three(a: 1, b: 2, c: 3) Other(a: 1, b: 2, c: 3) Swapped(c: 1, b: 2, a: 3)"
+>> swapped_fields() == "3 2 1"
+>> Three(1, 2, 3) == Three(1, 2, 3)
+>> nested() == "Tree(name: \"t\", leaf: Leaf(tag: \"a\", ns: [1]), leaves: [Leaf(tag: \"b\", ns: [2]), Leaf(tag: \"c\", ns: [3])], by: {\"k\": Leaf(tag: \"d\", ns: [4])}, maybe: Hold(Leaf(tag: \"e\", ns: [5])))\nTree(name: \"t\", leaf: Leaf(tag: \"a\", ns: [1, 9]), leaves: [Leaf(tag: \"b\", ns: [2]), Leaf(tag: \"c!\", ns: [3])], by: {\"k\": Leaf(tag: \"d\", ns: [4, 8])}, maybe: Hold(Leaf(tag: \"f\", ns: [])))"
+>> emit_tree() == "{\"name\":\"t\",\"leaf\":{\"tag\":\"a\",\"ns\":[1]},\"leaves\":[{\"tag\":\"b\",\"ns\":[2]},{\"tag\":\"c\",\"ns\":[3]}],\"by\":{\"k\":{\"tag\":\"d\",\"ns\":[4]}},\"maybe\":{\"tag\":\"e\",\"ns\":[5]}}"
+>> round_tree()
+>> change_parsed() == "[Three(a: 1, b: 2, c: 3), Three(a: 4, b: 5, c: 6)] [Three(a: 1, b: 2, c: 3), Three(a: 40, b: 5, c: 6)]"
+>> kinds_text() == "Held(k: Box(1, 2), ks: [Dot, Named(\"n\", Leaf(tag: \"l\", ns: [7])), Box(3, 4)]) / Held(k: Dot, ks: [Dot, Named(\"n\", Leaf(tag: \"l\", ns: [7])), Box(5, 6)])"
+>> round_kinds()
+>> pretty_box() == "{\n  \"Box\": {\n    \"w\": 1,\n    \"h\": 2\n  }\n}"
+>> empties() == "Empty Empty true [\"Empty\",\"Empty\"]"
+>> parse_error() == "field `b`: expected Int, found Bool | field `b`: expected Int, found Bool"
+>> missing_file(fs.fake({})) == "fs.NotFound(path: \"no/such\") true"
+>> csv_rows() == "[Three(a: 1, b: 2, c: 3), Three(a: 4, b: 5, c: 6)] Three(a: 1, b: 2, c: 33)"
+>> in_a_map() == "Three(a: 7, b: 7, c: 7) Three(a: 700, b: 7, c: 7) 50"
+>> clock_record() == "true 1970-01-01T00:00:00Z"
