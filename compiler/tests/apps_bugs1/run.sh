@@ -36,6 +36,12 @@ if build link_write; then
   cd "$ROOT" || exit 1
 fi
 
+# ---- an argument or a variable that is not UTF-8 becomes text with replacement marks
+if build bad_env; then
+  BADV=$(printf 'a\377b') timeout 30 "$T/bad_env" "$(printf 'c\376d')" >"$T/o" 2>&1
+  has "$T/o" "[97, 65533, 98] [99, 65533, 100]" "bad bytes in a variable and an argument"
+fi
+
 # ---- a path that does not exist below a link out of a read_only folder is refused, not looked for
 if build deep_link; then
   mkdir -p "$T/dl/in" "$T/dl/out"; cd "$T/dl" || exit 1

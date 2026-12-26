@@ -3238,9 +3238,11 @@ void hua_sys_init(int argc, char** argv) {
 #endif
 }
 
+static HuaVal text_of_raw(const char* p, size_t n);
+
 HuaVal hua_sys_args(void) {
     HuaVal list = hua_list_new();
-    for (int i = 1; i < g_argc; i++) hua_list_add(&list, hua_text(g_argv[i]));
+    for (int i = 1; i < g_argc; i++) hua_list_add(&list, text_of_raw(g_argv[i], strlen(g_argv[i])));
     return list;
 }
 
@@ -10504,7 +10506,7 @@ HuaVal hua_sys_env(HuaVal name) {
 #else
     const char* v = getenv(k);
     if (!v) return hua_absent();
-    return hua_hold(hua_text(v));
+    return hua_hold(text_of_raw(v, strlen(v)));
 #endif
 }
 

@@ -1,0 +1,5 @@
+rule main(sys)
+    v = sys.env("BADV").or("")
+    a = sys.args.join("|")
+    sys.print(f"{v.codes} {a.codes}")
+end
