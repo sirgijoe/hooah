@@ -2397,3 +2397,9 @@ reject	compiler/tests/core_names/reject_u_seven.hua	takes 1 to 6 hex digits
 reject	compiler/tests/core_names/reject_u_not_hex.hua	takes 1 to 6 hex digits
 reject	compiler/tests/core_names/reject_u_no_brace.hua	needs braces
 reject	compiler/tests/core_names/reject_u_fstring.hua	cannot name a surrogate
+pass	compiler/tests/core_names/gzip_deflate_zlib.hua	35 examples: 35 passed
+reject	compiler/tests/core_names/reject_gzip_text.hua	argument 1 of `gzip.pack_deflate` must be Bytes
+reject	compiler/tests/core_names/reject_gzip_textz.hua	argument 1 of `gzip.pack_zlib` must be Bytes
+reject	compiler/tests/core_names/reject_gzip_unpack.hua	argument 1 of `gzip.unpack_deflate` must be Bytes
+reject	compiler/tests/core_names/reject_gzip_unz.hua	argument 2 of `gzip.unpack_zlib` must be Int
+reject	compiler/tests/core_names/reject_gzip_one.hua	`gzip.unpack_zlib` takes 2 argument(s)

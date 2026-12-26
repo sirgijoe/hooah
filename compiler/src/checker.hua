@@ -1004,7 +1004,7 @@ rule _std_mod_fns(m Text) [Text]
     else if m == "base64"
         fns = ["encode", "decode", "decode_bytes"]
     else if m == "gzip"
-        fns = ["pack", "unpack", "BadData", "TooBig"]
+        fns = ["pack", "unpack", "pack_deflate", "unpack_deflate", "pack_zlib", "unpack_zlib", "BadData", "TooBig"]
     else if m == "bits"
         fns = ["and", "or", "xor", "not", "shl", "shr"]
     else if m == "jobs"
@@ -2586,6 +2586,10 @@ rule _builtin_sig(kind Text, name Text) Text
         "mod:base64.decode_bytes" => return "T"
         "mod:gzip.pack" => return "Y"
         "mod:gzip.unpack" => return "Y,I"
+        "mod:gzip.pack_deflate" => return "Y"
+        "mod:gzip.unpack_deflate" => return "Y,I"
+        "mod:gzip.pack_zlib" => return "Y"
+        "mod:gzip.unpack_zlib" => return "Y,I"
         "mod:gzip.BadData" => return "T"
         "mod:gzip.TooBig" => return "T"
         "mod:math.pow" => return "N,N"
@@ -6301,9 +6305,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text?"
                     else if bt == "StdMod:base64" and mname == "decode_bytes"
                         ty = "Bytes?"
-                    else if bt == "StdMod:gzip" and mname == "pack"
+                    else if bt == "StdMod:gzip" and mname in ["pack", "pack_deflate", "pack_zlib"]
                         ty = "Bytes"
-                    else if bt == "StdMod:gzip" and mname == "unpack"
+                    else if bt == "StdMod:gzip" and mname in ["unpack", "unpack_deflate", "unpack_zlib"]
                         ty = "Bytes!gzip.Error"
                     else if bt == "StdMod:gzip" and mname in ["BadData", "TooBig"]
                         ty = "gzip.Error"
@@ -11505,6 +11509,10 @@ rule builtin_signatures() [Text]
         "`bits.shr(a, n)` -> `Int`",
         "`gzip.pack(b)` -> `Bytes`",
         "`gzip.unpack(b, max)` -> `Bytes fails gzip.Error`",
+        "`gzip.pack_deflate(b)` -> `Bytes`",
+        "`gzip.unpack_deflate(b, max)` -> `Bytes fails gzip.Error`",
+        "`gzip.pack_zlib(b)` -> `Bytes`",
+        "`gzip.unpack_zlib(b, max)` -> `Bytes fails gzip.Error`",
         "`env.fake(vars)` -> `env.Env`",
         "`e.get(name)` -> `Text?`",
         "`ai.fake(replies)` -> `ai.Model`",

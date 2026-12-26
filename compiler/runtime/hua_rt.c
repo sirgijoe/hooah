@@ -14327,31 +14327,69 @@ static void gz_deflate_fixed(GzOut* o, const uint8_t* d, size_t n) {
 }
 static void gz_u32le(GzOut* o, uint32_t v) { for (int i = 0; i < 4; i++) gz_put(o, (uint8_t)(v >> (8 * i))); }
 
+/* One whole raw deflate stream (RFC 1951) after whatever o already holds: fixed codes, stored blocks when that is smaller. */
+static void gz_deflate(GzOut* o, const uint8_t* d, size_t n) {
+    size_t start = o->n;
+    gz_deflate_fixed(o, d, n);
+    size_t stored = n + 5 * (n ? (n + 65534) / 65535 : 1);
+    if (o->n - start > stored) {   /* did not shrink: store the bytes */
+        o->n = start; o->acc = 0; o->nb = 0;
+        size_t off = 0;
+        do {
+            size_t k = n - off > 65535 ? 65535 : n - off;
+            gz_put(o, off + k >= n ? 1 : 0);
+            gz_put(o, (uint8_t)(k & 0xFF)); gz_put(o, (uint8_t)(k >> 8));
+            gz_put(o, (uint8_t)(~k & 0xFF)); gz_put(o, (uint8_t)((~k >> 8) & 0xFF));
+            for (size_t j = 0; j < k; j++) gz_put(o, d[off + j]);
+            off += k;
+        } while (off < n);
+    }
+}
+static HuaVal gz_done(GzOut* o) {
+    HuaVal r = hua_bytes_n(o->p, o->n);
+    xfree(o->p);
+    return r;
+}
+
 HuaVal hua_gzip_pack(HuaVal b) {
     HUA_WANT_BYTES(b);
     const uint8_t* d = b.as.y->data; size_t n = (size_t)b.as.y->len;
     GzOut o = {0};
     static const uint8_t hdr[10] = {0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff};
     for (int i = 0; i < 10; i++) gz_put(&o, hdr[i]);
-    size_t start = o.n;
-    gz_deflate_fixed(&o, d, n);
-    size_t stored = n + 5 * (n ? (n + 65534) / 65535 : 1);
-    if (o.n - start > stored) {   /* did not shrink: store the bytes */
-        o.n = start; o.acc = 0; o.nb = 0;
-        size_t off = 0;
-        do {
-            size_t k = n - off > 65535 ? 65535 : n - off;
-            gz_put(&o, off + k >= n ? 1 : 0);
-            gz_put(&o, (uint8_t)(k & 0xFF)); gz_put(&o, (uint8_t)(k >> 8));
-            gz_put(&o, (uint8_t)(~k & 0xFF)); gz_put(&o, (uint8_t)((~k >> 8) & 0xFF));
-            for (size_t j = 0; j < k; j++) gz_put(&o, d[off + j]);
-            off += k;
-        } while (off < n);
-    }
+    gz_deflate(&o, d, n);
     gz_u32le(&o, z_crc32(d, n)); gz_u32le(&o, (uint32_t)(n & 0xFFFFFFFFu));
-    HuaVal r = hua_bytes_n(o.p, o.n);
-    xfree(o.p);
-    return r;
+    return gz_done(&o);
+}
+
+HuaVal hua_gzip_pack_deflate(HuaVal b) {
+    HUA_WANT_BYTES(b);
+    GzOut o = {0};
+    gz_deflate(&o, b.as.y->data, (size_t)b.as.y->len);
+    return gz_done(&o);
+}
+
+static uint32_t z_adler32(const uint8_t* d, size_t n) {
+    uint32_t a = 1, b = 0;
+    while (n) {
+        size_t k = n > 5552 ? 5552 : n;   /* the most bytes before b can overflow 32 bits */
+        n -= k;
+        while (k--) { a += *d++; b += a; }
+        a %= 65521; b %= 65521;
+    }
+    return (b << 16) | a;
+}
+
+/* zlib (RFC 1950): 0x78 0x9c, the deflate stream, Adler-32 big-endian. */
+HuaVal hua_gzip_pack_zlib(HuaVal b) {
+    HUA_WANT_BYTES(b);
+    const uint8_t* d = b.as.y->data; size_t n = (size_t)b.as.y->len;
+    GzOut o = {0};
+    gz_put(&o, 0x78); gz_put(&o, 0x9c);
+    gz_deflate(&o, d, n);
+    uint32_t a = z_adler32(d, n);
+    for (int i = 3; i >= 0; i--) gz_put(&o, (uint8_t)(a >> (8 * i)));
+    return gz_done(&o);
 }
 
 static HuaVal gz_err(int64_t tag, const char* name, const char* why) {
@@ -14404,6 +14442,52 @@ HuaVal hua_gzip_unpack(HuaVal b, HuaVal maxv) {
     xfree(out);
     return r;
 }
+
+/* gzip.unpack_deflate / unpack_zlib: one raw deflate stream, bare or inside a zlib wrapper, and nothing after it. The same
+   errors as gzip.unpack. */
+static HuaVal gz_unpack_one(HuaVal b, HuaVal maxv, bool zlib) {
+    HUA_WANT_BYTES(b);
+    const uint8_t* d = b.as.y->data; size_t n = (size_t)b.as.y->len;
+    size_t limit = maxv.as.i < 0 ? 0 : (size_t)maxv.as.i;
+    size_t p = 0;
+    if (zlib) {
+        if (n < 2 || (d[0] & 0x0F) != 8 || (d[0] >> 4) > 7 || ((unsigned)d[0] * 256u + d[1]) % 31u != 0)
+            return gz_err(0, "gzip.BadData", "not zlib data");
+        if (d[1] & 0x20) return gz_err(0, "gzip.BadData", "zlib data that needs a preset dictionary is not supported");
+        p = 2;
+    }
+    size_t cap = n * 4 + 4096; if (cap > limit) cap = limit;
+    uint8_t* out = (uint8_t*)xmalloc(cap + 1);
+    size_t prod = 0, used = 0; int r;
+    for (;;) {
+        r = z_inflate_ex(d + p, n - p, out, cap, &prod, &used);
+        if (r != 2 || cap >= limit) break;
+        size_t nc = cap < 4096 ? 4096 : cap * 2; if (nc > limit) nc = limit;
+        out = (uint8_t*)xrealloc(out, nc + 1); cap = nc;
+    }
+    const char* bad = NULL;
+    if (r == 1) bad = "corrupt or cut-short compressed data";
+    else if (r == 0) {
+        p += used;
+        if (zlib) {
+            if (n - p < 4) bad = "cut short before the zlib checksum";
+            else {
+                uint32_t want = ((uint32_t)d[p] << 24) | ((uint32_t)d[p + 1] << 16) | ((uint32_t)d[p + 2] << 8) | d[p + 3];
+                if (z_adler32(out, prod) != want) bad = "checksum mismatch";
+                p += 4;
+            }
+        }
+        if (!bad && p != n) bad = "unexpected bytes after the compressed data";
+    }
+    HuaVal res;
+    if (r == 2) res = gz_err(1, "gzip.TooBig", "the unpacked data is larger than the limit");
+    else if (bad) res = gz_err(0, "gzip.BadData", bad);
+    else res = hua_pass(hua_bytes_n(out, prod));
+    xfree(out);
+    return res;
+}
+HuaVal hua_gzip_unpack_deflate(HuaVal b, HuaVal max) { return gz_unpack_one(b, max, false); }
+HuaVal hua_gzip_unpack_zlib(HuaVal b, HuaVal max) { return gz_unpack_one(b, max, true); }
 
 /* ---- zip container ---- */
 static uint32_t z_u16(const uint8_t* p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8); }

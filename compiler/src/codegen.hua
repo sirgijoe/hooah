@@ -3832,11 +3832,11 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                             if bname == "base64" and mname in ["encode", "decode", "decode_bytes"] and args.len == 1
                                 return f"hua_base64_{mname}({_emit_expr(ctx, args[0])})"
                             end
-                            if bname == "gzip" and mname == "pack" and args.len == 1
-                                return f"hua_gzip_pack({_emit_expr(ctx, args[0])})"
+                            if bname == "gzip" and mname in ["pack", "pack_deflate", "pack_zlib"] and args.len == 1
+                                return f"hua_gzip_{mname}({_emit_expr(ctx, args[0])})"
                             end
-                            if bname == "gzip" and mname == "unpack" and args.len == 2
-                                return f"hua_gzip_unpack({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                            if bname == "gzip" and mname in ["unpack", "unpack_deflate", "unpack_zlib"] and args.len == 2
+                                return f"hua_gzip_{mname}({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                             end
                             if bname == "math" and mname in ["pow", "sqrt", "exp", "log", "log10", "log2", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "floor", "ceil", "round", "abs", "abs_int", "min_f", "max_f", "min_i", "max_i", "clamp_f", "clamp_i", "pi", "e"]
                                 margs = [Text]()

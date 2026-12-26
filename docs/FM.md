@@ -399,8 +399,9 @@ end
 - `ai`: `ai.fake(replies)` -> `ai.Model`, `sys.model`, `model.ask<T>(prompt)` -> `T fails ai.Error` (`<T>` is required; T a choice, Text, Int, Float, Bool, list, map or record; the reply is checked against T like `json.parse<T>`, and a wrong shape is `ai.BadReply`), `ai.Unavailable(reason)`, `ai.BadReply(reason, reply)`.
 - `model.asked` -> `[Text]` is every prompt a fake model was asked, in order.
 <!-- chunk: gzip -->
-<!-- brief: - `gzip.pack(b)` -> `Bytes` and `gzip.unpack(b, max)` -> `Bytes fails gzip.Error` (`gzip.BadData(reason)` for corrupt or cut-short data, `gzip.TooBig(reason)` when the result would exceed `max` bytes; multi-member files read; `pack` is deterministic). -->
+<!-- brief: - `gzip.pack(b)` -> `Bytes` and `gzip.unpack(b, max)` -> `Bytes fails gzip.Error` (`gzip.BadData(reason)` for corrupt or cut-short data, `gzip.TooBig(reason)` when the result would exceed `max` bytes; multi-member files read; `pack` is deterministic; `pack_deflate`/`unpack_deflate` raw deflate, `pack_zlib`/`unpack_zlib` zlib). -->
 - `gzip.pack(b)` -> `Bytes` and `gzip.unpack(b, max)` -> `Bytes fails gzip.Error` (`gzip.BadData(reason)` for corrupt or cut-short data, `gzip.TooBig(reason)` when the result would exceed `max` bytes; multi-member files read; `pack` is deterministic).
+- `gzip.pack_deflate(b)` / `gzip.pack_zlib(b)` -> `Bytes`, `gzip.unpack_deflate(b, max)` / `gzip.unpack_zlib(b, max)` -> `Bytes fails gzip.Error`: raw deflate and zlib (Adler-32), errors as `gzip.unpack`; nothing may follow the stream.
 <!-- chunk: env -->
 <!-- brief: - `sys.vars` -> `env.Env` (`.get(name)` -> `Text?`, same as `sys.env`; a helper takes `e env.Env`, a plugin lists `env` in `needs`), `env.fake(vars)` -> `env.Env` (`env.fake({"HOME": "/h"})` is a read-only fake; `env` is now a module name). -->
 - `sys.vars` -> `env.Env` (`.get(name)` -> `Text?`, same as `sys.env`; a helper takes `e env.Env`, a plugin lists `env` in `needs`), `env.fake(vars)` -> `env.Env` (`env.fake({"HOME": "/h"})` is a read-only fake; `env` is now a module name).
