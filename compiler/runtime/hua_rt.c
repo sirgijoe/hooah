@@ -15252,6 +15252,10 @@ static int64_t http_fake_status(HuaVal cap, HuaVal url) {
     return c ? c : 200;
 }
 
+static int64_t http_limit_of(HuaVal cap) { return cap.tag == HUA_CAP ? cap.as.cap->http_timeout_ms : 0; }
+/* the moment a limit runs out (0 = never); a huge limit does not wrap */
+static int64_t http_deadline(int64_t limit) { return limit > 0 ? rt_mono_ms() + (limit > (int64_t)1 << 50 ? (int64_t)1 << 50 : limit) : 0; }
+
 /* The errors of a failed request: http.BadUrl(url), http.Unreachable(url, reason), http.TimedOut(url), http.Tls(url, reason),
    http.Failed(url, reason). A reply with any status (404, 500 ...) is not a failure: it is a Response with ok false. */
 static HuaVal http_fail1(const char* name, int64_t tag, HuaVal url) {
@@ -16612,10 +16616,6 @@ HuaVal hua_http_with_timeout(HuaVal cap, HuaVal ms) {
     v.as.cap->http_timeout_ms = (ms.tag == HUA_INT && ms.as.i > 0) ? ms.as.i : 0;
     return v;
 }
-
-static int64_t http_limit_of(HuaVal cap) { return cap.tag == HUA_CAP ? cap.as.cap->http_timeout_ms : 0; }
-/* the moment a limit runs out (0 = never); a huge limit does not wrap */
-static int64_t http_deadline(int64_t limit) { return limit > 0 ? rt_mono_ms() + (limit > (int64_t)1 << 50 ? (int64_t)1 << 50 : limit) : 0; }
 
 /* http.fake route lookup. A route whose value is a list gives its answers one per request, in order (the list shrinks); once they are
    all used the route answers "no fake answers left". Returns 0 no route, 1 answer in *out, 2 the list is used up. */
