@@ -1,0 +1,9 @@
+rule w(f fs.Files) Text
+    "x"
+end
+rule main(sys)
+    ro = sys.files.read_only("x")
+    v = sys.files
+    v = ro
+    sys.print(w(v))
+end

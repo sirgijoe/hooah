@@ -1335,6 +1335,11 @@ rule _parse_fstr(p Parser, raw Text, ln Int) ExprParse
         i += 1
     end
     lits.add(buf)
+    // each part nests once more in the C that comes out, and C compilers stop at about 2,000 levels
+    if parts.len > 1000
+        p = _err(p, ln, "more than 1000 `{..}` parts in one f-string; build it in smaller pieces")
+        return ExprParse(p, -1, false)
+    end
     _add_expr(p, ast.EFStr(lits, parts), ln)
 end
 

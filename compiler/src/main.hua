@@ -2067,11 +2067,28 @@ rule _fresh_tmp_path(files fs.Files, rnd rand.Source, fp Text) Text fails Text
     Fail(f"cannot pick unique temp path beside {fp}")
 end
 
+// `files.read` drops a byte order mark, so a file that begins with one gets it back when it is rewritten
+rule _keep_mark(files fs.Files, fp Text, src Text) Text
+    mark = Bytes([239, 187, 191]).or(Bytes(""))
+    head = files.read_bytes(fp).or(Bytes(""))
+    if head.len >= 3 and head[0..3] == mark
+        return mark.as_text.or("") + src
+    end
+    src
+end
+
+>> marked_after_write()
+rule marked_after_write() Bool
+    f = fs.fake({"a.hua": f"{Bytes([239, 187, 191]).or(Bytes("")).as_text.or("")}old"})
+    _ = f.write("a.hua", _keep_mark(f, "a.hua", "new"))
+    f.read_bytes("a.hua").or(Bytes("")).len == 6
+end
+
 rule _write_files_atomic(files fs.Files, rnd rand.Source, order [Text], new_srcs {Text: Text}, orig_srcs {Text: Text}) fails Text
     written = [Text]()
     each fp from order
         tmp = _fresh_tmp_path(files, rnd, fp)?
-        when files.write(tmp, new_srcs[fp])
+        when files.write(tmp, _keep_mark(files, fp, new_srcs[fp]))
             Fail(e) =>
                 _ = files.remove(tmp)
                 each w from written

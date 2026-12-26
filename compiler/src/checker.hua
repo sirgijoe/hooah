@@ -4866,6 +4866,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 if _known_ty(t2)
                     if first_k == ""
                         first_k = t2
+                    else if first_k == "fs.Files" and t2 == "fs.Read"
+                        // the list takes its type from the first item, so this would pass a read-only one where writing is promised
+                        prog.errors.add(f"line {prog.exprs[it2].line}: this list holds fs.Files and fs.Read, which can only read; put the fs.Read item first for a list of fs.Read")
+                        break
                     else if _types_clash(first_k, t2)
                         if json_lit
                             mixed = true
@@ -7806,7 +7810,9 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                             else if op != "="
                                 prog = _no_rule_operand(prog, st.line, op, vty, val)
                             end
-                            if half_why != ""
+                            if op == "=" and env.names[nm] == "fs.Files" and vty == "fs.Read"
+                                prog.errors.add(f"line {st.line}: `{nm}` holds fs.Files but this assigns fs.Read, which can only read; use another name")
+                            else if half_why != ""
                                 prog.errors.add(f"line {st.line}: {half_why}")
                             else if op == "=" and _is_opt(env.names[nm]) and _is_opt(vty) and _known_ty(env.names[nm]) and _known_ty(vty) and _slot_class(env.names[nm]) != _slot_class(vty) and not ((ast.half_known(env.names[nm]) or ast.half_known(vty)) and _type_compat(vty, env.names[nm]))
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type")
