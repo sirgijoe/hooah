@@ -1,0 +1,15 @@
+// M18: the id leaves the `Pass(l)` arm in `mail` and is used after the `when`, so the advice must not be a `defer` inside the arm (that
+// closes the listener when the arm ends).
+rule main(sys)
+    n = sys.net
+    mail = 0
+    listening = n.listen("127.0.0.1:0")
+    when listening
+        Pass(l) =>
+            mail = l
+        Fail(_) => sys.exit(1)
+    end
+    port = n.local_port(mail)
+    c = n.connect(f"127.0.0.1:{port}", 1000)
+    sys.print(f"port {port}, connect ok: {c.is_pass}")
+end

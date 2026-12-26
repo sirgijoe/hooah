@@ -1914,6 +1914,7 @@ pass	compiler/tests/defer/kinds_leak.hua	is still open when
 pass	compiler/tests/defer/edges.hua	6 examples: 6 passed, 0 failed
 pass	compiler/tests/defer/names.hua	warning: the result of `defer(..)` is discarded here
 pass	compiler/tests/defer/warn_last.hua	is still open when the rule ends on line 7; nothing in its block comes after that line; close it there with `files.close(..)`, or do not open it
+probe	compiler/tests/defer/arm_outlives.hua	add `defer n.close(mail)` after that `when`, not in the arm: `mail` still holds it there
 probe	compiler/tests/defer/warn.hua	is still open when `?` on line 10 leaves; add `defer files.close(id)` after line 9
 probe	compiler/tests/defer/quiet.hua	checked cleanly
 probe	compiler/tests/defer/w_lib.hua	checked cleanly

@@ -607,6 +607,10 @@ rule _assign(ctx Ctx, st Walk, target Int, op Text, val Int) Walk
             if depth < st.open[i].depth
                 st.open[i].depth = depth
             end
+            // M18: `nm` outlives the arm, so a `defer` inside the arm would close what is still used after the `when`
+            if depth < ctx.depth and st.open[i].place.starts_with("at the start of the")
+                st.open[i] = _named(st.open[i], nm, f"after that `when`, not in the arm: `{nm}` still holds it there")
+            end
         end
     end
     if src != ""
