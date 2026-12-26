@@ -1,0 +1,264 @@
+// real.hua, run in an empty folder (run.sh, run.ps1): files.within / files.read_only on the real disk. Links out of the folder are refused for
+// every call, links that stay inside are followed, and nothing outside is ever changed. Prints "fs_confined ok" or WRONG lines.
+rule _why(e fs.Error) Text
+    when e
+        fs.Denied(_) => "denied"
+        fs.NotFound(_) => "notfound"
+        fs.BadPath(_) => "badpath"
+        fs.Failed(_, why) => why
+    end
+end
+
+rule _call(f fs.Files, op Text, p Text, q Text) Nothing fails fs.Error
+    when op
+        "write" => return f.write(p, q)
+        "write_bytes" => return f.write_bytes(p, Bytes(q))
+        "append" => return f.append(p, q)
+        "new" => return f.write_new(p, q)
+        "private" => return f.write_private(p, q)
+        "make_private" => return f.make_private(p)
+        "make_runnable" => return f.make_runnable(p)
+        "make_dir" => return f.make_dir(p)
+        "sync" => return f.sync(p)
+        "remove" => return f.remove(p)
+        "move" => return f.move(p, q)
+        "copy" => return f.copy(p, q)
+        "replace" => return f.replace(p, q)
+        "zip" => return f.zip(p, [q])
+        "unzip" => return f.unzip(p, q)
+        _ => return Fail(fs.Failed(op, "no such call"))
+    end
+end
+
+rule _do(f fs.Files, op Text, p Text, q Text) Text
+    when _call(f, op, p, q)
+        Pass(_) => "ok"
+        Fail(e) => _why(e)
+    end
+end
+
+rule _read(f fs.Read, p Text) Text
+    when f.read(p)
+        Pass(t) => t
+        Fail(e) => _why(e)
+    end
+end
+
+// a link to a folder: a junction on Windows, which needs no privilege, a symbolic link elsewhere. `to` is from the working folder.
+rule _link(run proc.Runner, files fs.Files, at Text, to Text)
+    here = files.realpath(".").or("")
+    if here.contains("\\")
+        a = at.replace("/", "\\")
+        t = to.replace("/", "\\")
+        _ = run.run(f"mklink /J {a} \"{here}\\{t}\" >nul")
+    else
+        _ = run.run_args("ln", ["-s", f"{here}/{to}", at], 0)
+    end
+end
+
+rule _outside(files fs.Files) Text
+    names = files.list("out").or([Text]()).join(",")
+    secret = _read(files, "out/secret.txt")
+    f"{names}={secret}"
+end
+
+rule main(sys)
+    files = sys.files
+    run = sys.proc
+    win = files.realpath(".").or("").contains("\\")
+    bad = [Text]()
+    _ = files.make_dir("box/sub")
+    _ = files.make_dir("out/deep")
+    _ = files.write("box/a.txt", "A")
+    _ = files.write("box/sub/b.txt", "B")
+    _ = files.write("out/secret.txt", "S")
+    _link(run, files, "box/l_out", "out")
+    _link(run, files, "box/l_in", "box/sub")
+    _link(run, files, "box/l_gone", "out/none")
+    before = _outside(files)
+    if _read(files, "box/l_out/secret.txt") != "S" or _read(files, "box/l_in/b.txt") != "B"
+        bad.add("the links were not made")
+    end
+    box = files.within("box")
+    ro = files.read_only("box")
+
+    // ---- reading
+    checks = [["a.txt", "A"], ["sub/b.txt", "B"], ["sub/../a.txt", "A"], ["l_in/b.txt", "B"], ["none", "notfound"], ["sub", "notfound"], ["a.txt/", "notfound"], ["none/x", "notfound"],
+        ["l_out/secret.txt", "denied"], ["l_out/none", "denied"], ["l_gone/x", "denied"], ["../out/secret.txt", "denied"], ["sub/../../out/secret.txt", "denied"], ["l_in/../l_out/secret.txt", "denied"]]
+    each c from checks
+        each f from [ro, box.read_only("."), box.read_only("sub/..")]
+            got = _read(f, c[0])
+            if got != c[1]
+                bad.add(f"read {c[0]}: {got}")
+            end
+        end
+        got2 = _read(box, c[0])
+        if got2 != c[1]
+            bad.add(f"within, read {c[0]}: {got2}")
+        end
+    end
+    here = files.realpath(".").or("")
+    if _read(box, here + "/box/a.txt") != "A" or _read(box, here + "/out/secret.txt") != "denied"
+        bad.add("absolute paths")
+    end
+    if box.exists("l_out/secret.txt") or not box.exists("l_in/b.txt") or box.list("l_out").is_pass or box.info("l_out/secret.txt").is_pass or box.info("l_out").is_pass
+        bad.add("exists, list or info saw the outside")
+    end
+    if box.realpath("l_out").is_pass or box.realpath("l_in/b.txt").is_fail or box.open("l_out/secret.txt").is_pass or box.read_bytes("l_out/secret.txt").is_pass
+        bad.add("realpath, open or read_bytes")
+    end
+    if box.list(".").or([Text]()) != ["a.txt", "l_gone", "l_in", "l_out", "sub"] or box.list("l_in").or([Text]()) != ["b.txt"]
+        bad.add("list")
+    end
+
+    // ---- changing something through a link that leads out
+    out_calls = [["write", "l_out/n", "x"], ["write", "l_out/secret.txt", "x"], ["write_bytes", "l_out/secret.txt", "x"], ["append", "l_out/secret.txt", "x"], ["new", "l_out/n", "x"],
+        ["private", "l_out/n", "x"], ["private", "l_out/secret.txt", "x"], ["make_private", "l_out/secret.txt", ""], ["make_private", "l_out", ""], ["make_runnable", "l_out/secret.txt", ""],
+        ["make_dir", "l_out/made", ""], ["make_dir", "l_gone/made", ""], ["sync", "l_out/secret.txt", ""], ["remove", "l_out/secret.txt", ""], ["remove", "l_out/deep", ""], ["remove", "l_out", ""],
+        ["move", "l_out/secret.txt", "m"], ["move", "a.txt", "l_out/m"], ["copy", "l_out/secret.txt", "m"], ["copy", "a.txt", "l_out/m"], ["replace", "l_out/secret.txt", "a.txt"],
+        ["replace", "a.txt", "l_out/secret.txt"], ["zip", "l_out/z.zip", "a.txt"], ["zip", "z.zip", "l_out/secret.txt"], ["write", "../out/n", "x"], ["remove", "../out/secret.txt", ""],
+        ["move", "a.txt", "../out/m"], ["private", "../out/n", "x"], ["new", "l_gone", "x"], ["private", "l_gone", "x"], ["write", "l_gone", "x"]]
+    each c from out_calls
+        r = _do(box, c[0], c[1], c[2])
+        if r != "denied"
+            bad.add(f"{c[0]} {c[1]} {c[2]}: {r}")
+        end
+        if _outside(files) != before
+            bad.add(f"{c[0]} {c[1]} {c[2]} changed the outside")
+        end
+    end
+    if _read(files, "box/a.txt") != "A" or files.exists("box/z.zip") or files.exists("box/m")
+        bad.add("a refused call changed something inside")
+    end
+
+    // ---- the same calls inside, straight and through a link that stays inside
+    each at from ["sub", "l_in"]
+        good = [["new", "n", "1"], ["append", "n", "2"], ["private", "n", "3"], ["private", "n", "4"], ["write", "n", "5"], ["write_bytes", "n", "6"], ["make_private", "n", ""],
+            ["make_runnable", "n", ""], ["sync", "n", ""], ["make_dir", "d/e/f", ""], ["remove", "d/e/f", ""], ["remove", "d/e", ""], ["remove", "d", ""]]
+        each c from good
+            r = _do(box, c[0], at + "/" + c[1], c[2])
+            if r != "ok"
+                bad.add(f"inside {at}: {c[0]} {c[1]}: {r}")
+            end
+        end
+        two = [Text]()
+        each c from [["copy", f"{at}/n", f"{at}/c"], ["move", f"{at}/c", "moved"], ["replace", "moved", f"{at}/n"], ["zip", f"{at}/z.zip", "a.txt"], ["unzip", f"{at}/z.zip", f"{at}/un"]]
+            two.add(_do(box, c[0], c[1], c[2]))
+        end
+        two = two.concat([_read(box, f"{at}/un/a.txt"), _read(box, f"{at}/n")]).concat(box.list(f"{at}/un").or([Text]())).concat(box.zip_list(f"{at}/z.zip").or([Text]()))
+        if two != ["ok", "ok", "ok", "ok", "ok", "A", "6", "a.txt", "1 a.txt"]
+            bad.add(f"inside {at}: {two}")
+        end
+        clean = [_do(box, "remove", "sub/un/a.txt", ""), _do(box, "remove", "sub/un", ""), _do(box, "remove", "sub/z.zip", ""), _do(box, "remove", "sub/n", "")]
+        if clean != ["ok", "ok", "ok", "ok"] or files.list("box/sub").or([Text]()) != ["b.txt"]
+            bad.add(f"inside {at}: something is left: {clean}")
+        end
+    end
+    // ---- the answers of the unlimited calls, given by a limited one
+    each c from [["new", "a.txt", "x", "the destination already exists"], ["new", "sub", "x", "the destination already exists"], ["private", "sub", "x", "cannot write file"],
+        ["private", "none/x", "x", "cannot write file"], ["write", "none/x", "x", "cannot write file"], ["write", "sub", "x", "cannot write file"], ["make_dir", "a.txt", "", "cannot create folder"],
+        ["make_dir", "a.txt/x", "", "cannot create folder"], ["remove", "none", "", "notfound"], ["remove", "sub", "", "cannot remove (in use, protected, or a folder that is not empty)"],
+        ["remove", ".", "", "cannot remove (in use, protected, or a folder that is not empty)"], ["move", "a.txt", "sub/b.txt", "the destination already exists"], ["move", "none", "x", "notfound"],
+        ["move", "a.txt", "none/x", "cannot move (is the destination folder there?)"], ["copy", "sub", "x", "copy copies files, not folders"], ["copy", "a.txt", "a.txt", "the destination already exists"],
+        ["copy", "a.txt", "none/x", "cannot copy (is the destination folder there?)"], ["replace", "a.txt", "sub", "the destination is a folder"], ["replace", "sub", "x", "replace moves files, not folders"],
+        ["replace", "a.txt", "none/x", "cannot replace (is the destination folder there?)"], ["replace", "a.txt", "a.txt", "ok"], ["make_private", "none", "", "notfound"],
+        ["make_runnable", "none", "", "notfound"], ["make_runnable", "sub", "", "it is a folder, not a file"], ["sync", "none", "", "notfound"], ["sync", "sub", "", "sync takes a file, not a folder"],
+        ["zip", "a.txt", "a.txt", "the destination already exists"], ["zip", "z", "sub", "it is a folder, not a file"], ["unzip", "none", "x", "notfound"]]
+        r = _do(box, c[0], c[1], c[2])
+        if r != c[3]
+            bad.add(f"answer of {c[0]} {c[1]} {c[2]}: {r}")
+        end
+        // `none` and `x` are names that are not there, so the unlimited call answers the same in the folder (`.` it would take away on Windows)
+        if c[1] != "."
+            q = c[2]
+            if c[0] in ["move", "copy", "replace", "unzip"]
+                q = "box/" + q
+            end
+            u = _do(files, c[0], "box/" + c[1], q)
+            // on Windows the unlimited move and replace say notfound when it is the folder of the destination that is missing
+            if u != r and c[0] != "zip" and not (win and c[2] == "none/x" and u == "notfound")
+                bad.add(f"unlimited {c[0]} {c[1]} {c[2]}: {u}")
+            end
+        end
+    end
+
+    // ---- an archive cannot leave the folder it is unpacked in, also through a link that stays inside the capability
+    _ = files.make_dir("l_out")
+    _ = files.write("l_out/evil.txt", "E")
+    _ = files.zip("box/evil.zip", ["l_out/evil.txt"])
+    r = _do(box, "unzip", "evil.zip", ".")
+    if r != "an entry goes through a link outside the folder" or _outside(files) != before
+        bad.add(f"unzip over a link: {r}")
+    end
+    _ = files.remove("box/evil.zip")
+
+    // ---- a folder that is not there yet
+    fresh = files.within("fresh/er").within("in")
+    r1 = _do(fresh, "write", "a", "x")
+    r2 = _do(fresh, "make_dir", "d", "")
+    r3 = _do(fresh, "write", "d/a", "x")
+    if [r1, r2, r3, _read(files, "fresh/er/in/d/a")] != ["cannot write file", "ok", "ok", "x"]
+        bad.add(f"a folder made later: {r1}, {r2}, {r3}")
+    end
+
+    // ---- narrowing: a folder that becomes a link later does not widen what was made from the folder above it
+    s1 = box.within("sub")
+    s2 = box.read_only("sub")
+    s3 = box.within("sub").within(".").read_only(".")
+    if _read(s1, "b.txt") != "B" or _read(s2, "b.txt") != "B" or _read(s3, "b.txt") != "B"
+        bad.add("a narrowed folder")
+    end
+    each d from ["..", "../out", "l_out", "/", here, here + "/out", "l_gone"]
+        if _read(box.within(d), "secret.txt") != "denied" or _read(box.read_only(d), "secret.txt") != "denied" or _do(box.within(d), "write", "n", "x") != "denied"
+            bad.add(f"narrowing to {d} was allowed")
+        end
+    end
+    _ = files.move("box/sub", "box/sub_was")
+    _link(run, files, "box/sub", "out")
+    got = [_read(s1, "secret.txt"), _read(s2, "secret.txt"), _read(s3, "secret.txt"), _do(s1, "write", "n", "x"), _do(s1, "remove", "secret.txt", ""), _do(s1, "make_dir", "n", "")]
+    if got != ["denied", "denied", "denied", "denied", "denied", "denied"] or _outside(files) != before
+        bad.add(f"a folder that became a link: {got}")
+    end
+
+    // ---- the calls of an unlimited capability
+    free = [_do(files, "new", "f.txt", "1"), _do(files, "new", "f.txt", "2"), _do(files, "private", "f.txt", "3"), _read(files, "f.txt"), _do(files, "make_private", "f.txt", ""),
+        _do(files, "make_runnable", "f.txt", ""), _do(files, "make_private", "none", ""), _do(files, "private", here + "/g.txt", "4"), _read(files, "g.txt"), _do(files, "make_private", "fresh", ""),
+        _do(files, "make_private", "fresh/", ""), _do(files, "write", "fresh/later.txt", "5"), _do(files, "private", "none/x", "6"), _do(files, "private", "", "6"), _do(files, "new", "fresh/", "6")]
+    if free != ["ok", "the destination already exists", "ok", "3", "ok", "ok", "notfound", "ok", "4", "ok", "ok", "ok", "cannot write file", "cannot write file", "the destination already exists"]
+        bad.add(f"unlimited: {free}")
+    end
+    if win
+        // names that mean something else to Windows: another stream of a file, a device, an 8.3 name, dots and spaces at the end
+        odd = [_read(box, "a.txt:s"), _do(box, "write", "a.txt:s", "x"), _do(box, "write", "NUL", "x"), _read(box, "NUL"), _do(box, "write", "com1", "x"), _read(box, "a.txt. ."), _read(box, "A.TXT"),
+            _read(box, "sub_was\\b.txt"), _read(box, "l_out\\secret.txt")]
+        if odd != ["notfound", "cannot write file", "cannot write file", "notfound", "cannot write file", "A", "A", "B", "denied"]
+            bad.add(f"Windows names: {odd}")
+        end
+    else
+        _ = run.run("cd box && ln -s ../out/secret.txt f_out && ln -s a.txt f_in && ln -s ../out/none f_none && ln -s nofile f_gone && ln -s ../box/a.txt f_round && ln -s f_loop f_loop && ln -s \"$PWD/a.txt\" f_abs")
+        dangling = "it is a link to a file that does not exist"
+        links = [["write", "f_out", "x", "denied"], ["append", "f_out", "x", "denied"], ["private", "f_out", "x", "denied"], ["new", "f_out", "x", "denied"], ["remove", "f_out", "", "denied"],
+            ["move", "f_out", "m", "denied"], ["replace", "a.txt", "f_out", "denied"], ["make_private", "f_out", "", "denied"], ["write", "f_none", "x", "denied"], ["new", "f_none", "x", "denied"],
+            ["write", "f_gone", "x", dangling], ["append", "f_gone", "x", dangling], ["new", "f_gone", "x", "the destination already exists"], ["write", "f_in", "A2", "ok"], ["append", "f_round", "+", "ok"],
+            ["write", "f_loop", "x", "cannot write file"], ["sync", "f_in", "", "ok"], ["private", "f_in", "P", "ok"], ["remove", "f_abs", "", "ok"], ["remove", "f_gone", "", "ok"]]
+        each c from links
+            r4 = _do(box, c[0], c[1], c[2])
+            if r4 != c[3]
+                bad.add(f"file link: {c[0]} {c[1]}: {r4}")
+            end
+        end
+        // write_private replaced the link f_in itself, so a.txt still has what was written through it
+        if [_read(box, "a.txt"), _read(box, "f_in"), _read(box, "f_out")] != ["A2+", "P", "denied"] or box.info("f_round").is_fail or _outside(files) != before
+            bad.add("file links")
+        end
+    end
+    if _outside(files) != before
+        bad.add("the outside changed: " + _outside(files))
+    end
+    if bad.is_empty
+        sys.print("fs_confined ok")
+    end
+    each b from bad
+        sys.print("WRONG " + b)
+    end
+end

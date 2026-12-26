@@ -2385,3 +2385,17 @@ probe	compiler/tests/rv_faults/file_limit.hua
 reject	compiler/tests/folder_test/only/broken.hua	returns Text, expected Int
 reject	compiler/tests/folder_test/mixed/broken.hua	returns Text, expected Int
 pass	compiler/tests/folder_test/mixed/good.hua	1 examples: 1 passed, 0 failed
+# files limited to one folder (read_only, within), private files, create only if absent: real disk and races by compiler/tests/fs_confined/run.sh and run.ps1
+pass	compiler/tests/fs_confined/fake.hua	37 examples: 37 passed, 0 failed
+probe	compiler/tests/fs_confined/real.hua
+probe	compiler/tests/fs_confined/race_ro.hua
+probe	compiler/tests/fs_confined/race_rw.hua
+probe	compiler/tests/fs_confined/private.hua
+reject	compiler/tests/fs_confined/reject_ro_within.hua	`fs.Read` has no method `.within(..)`
+reject	compiler/tests/fs_confined/reject_ro_private.hua	`fs.Read` has no method `.write_private(..)`
+reject	compiler/tests/fs_confined/reject_ro_new.hua	`fs.Read` has no method `.write_new(..)`
+reject	compiler/tests/fs_confined/reject_ro_runnable.hua	`fs.Read` has no method `.make_runnable(..)`
+reject	compiler/tests/fs_confined/reject_ro_make_private.hua	`fs.Read` has no method `.make_private(..)`
+reject	compiler/tests/fs_confined/reject_private_int.hua	argument 2 of `fs.Files.write_private` must be Text or Bytes, found Int
+reject	compiler/tests/fs_confined/reject_new_args.hua	`fs.Files.write_new` takes 2 argument(s)
+reject	compiler/tests/fs_confined/reject_dropped.hua	the failure is dropped

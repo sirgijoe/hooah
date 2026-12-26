@@ -1,0 +1,5 @@
+// must be rejected: a read-only view (fs.Read) changes nothing
+rule main(sys)
+    ro = sys.files.read_only("d")
+    _ = ro.make_private("a")
+end

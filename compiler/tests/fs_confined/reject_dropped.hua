@@ -1,0 +1,4 @@
+// must be rejected: make_private can fail, and a secret that stayed readable must not go unnoticed
+rule main(sys)
+    sys.files.make_private("a")
+end

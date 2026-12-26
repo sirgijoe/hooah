@@ -1,0 +1,24 @@
+// private.hua, run in an empty folder where new files can be read by others; run.sh and run.ps1 then look at who may use what it made.
+rule main(sys) fails fs.Error
+    files = sys.files
+    files.write("open.txt", "everybody")?
+    files.write_private("new.txt", "secret")?
+    files.write("replaced.txt", "old text")?
+    files.write_private("replaced.txt", "secret")?
+    files.within(".").write_private("boxed.txt", Bytes("secret"))?
+    files.write("made.txt", "secret")?
+    files.make_private("made.txt")?
+    files.make_dir("dir")?
+    files.within(".").make_private("dir")?
+    files.write("dir/later.txt", "secret")?
+    files.make_dir("dir/sub")?
+    files.write("dir/sub/later.txt", "secret")?
+    files.write("run.sh", "#!/bin/sh\necho it runs\n")?
+    files.make_runnable("run.sh")?
+    files.write_private("run_mine.sh", "#!/bin/sh\necho it runs\n")?
+    files.make_runnable("run_mine.sh")?
+    if files.read("replaced.txt")? + files.read("boxed.txt")? == "secretsecret"
+        sys.print("private done")
+    end
+    Pass(Nothing)
+end

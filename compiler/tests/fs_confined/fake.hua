@@ -1,0 +1,159 @@
+// files.within(dir), write_private, write_new, make_private and make_runnable on a fake disk: the same answers as on the real one (real.hua).
+rule _why(e fs.Error) Text
+    when e
+        fs.Denied(_) => "denied"
+        fs.NotFound(_) => "notfound"
+        fs.BadPath(_) => "badpath"
+        fs.Failed(_, why) => why
+    end
+end
+
+rule _call(f fs.Files, op Text, p Text, q Text) Nothing fails fs.Error
+    when op
+        "write" => return f.write(p, q)
+        "write_bytes" => return f.write_bytes(p, Bytes(q))
+        "append" => return f.append(p, q)
+        "new" => return f.write_new(p, q)
+        "private" => return f.write_private(p, q)
+        "make_private" => return f.make_private(p)
+        "make_runnable" => return f.make_runnable(p)
+        "make_dir" => return f.make_dir(p)
+        "sync" => return f.sync(p)
+        "remove" => return f.remove(p)
+        "move" => return f.move(p, q)
+        "copy" => return f.copy(p, q)
+        "replace" => return f.replace(p, q)
+        "zip" => return f.zip(p, [q])
+        "unzip" => return f.unzip(p, q)
+        _ => return Fail(fs.Failed(op, "no such call"))
+    end
+end
+
+rule _do(f fs.Files, op Text, p Text, q Text) Text
+    when _call(f, op, p, q)
+        Pass(_) => "ok"
+        Fail(e) => _why(e)
+    end
+end
+
+rule _read(f fs.Read, p Text) Text
+    when f.read(p)
+        Pass(t) => t
+        Fail(e) => _why(e)
+    end
+end
+
+rule _disk() fs.Files
+    fs.fake({"box/a.txt": "A", "box/sub/b.txt": "B", "out.txt": "O", "/abs/box/a.txt": "Q", "/abs/x": "X"})
+end
+
+// ---- within: every writing call, inside and outside
+>> _write("n.txt") == "ok T"
+>> _write("sub/n.txt") == "ok T"
+>> _write("../out.txt") == "denied O"
+>> _write("sub/../../out.txt") == "denied O"
+>> _write("/abs/x") == "denied notfound"
+rule _write(p Text) Text
+    d = _disk()
+    r = _do(d.within("box"), "write", p, "T")
+    now = _read(d, "box/" + p)
+    f"{r} {now}"
+end
+
+>> _all("../out.txt", "denied")
+>> _all("/abs/x", "denied")
+>> _all("sub/b.txt", "ok")
+rule _all(p Text, want Text) Bool
+    each op from ["write", "write_bytes", "append", "private", "make_private", "make_runnable", "sync", "remove"]
+        if _do(_disk().within("box"), op, p, "T") != want
+            return false
+        end
+    end
+    _do(_disk().within("box"), "replace", "a.txt", p) == want
+end
+
+>> _ends("move")
+>> _ends("copy")
+>> _ends("replace")
+rule _ends(op Text) Bool
+    d = _disk()
+    b = d.within("box")
+    from_out = _do(b, op, "../out.txt", "m")
+    to_out = _do(b, op, "a.txt", "../m")
+    inside = _do(b, op, "a.txt", "sub/m")
+    [from_out, to_out, inside, _read(d, "box/sub/m"), _read(d, "out.txt")] == ["denied", "denied", "ok", "A", "O"]
+end
+
+>> _zips() == ["ok", "denied", "denied", "denied", "ok", "A"]
+rule _zips() [Text]
+    d = _disk()
+    b = d.within("box")
+    made = _do(b, "zip", "in.zip", "a.txt")
+    out = _do(b, "zip", "../z.zip", "a.txt")
+    into = _do(b, "unzip", "in.zip", "../x")
+    dir = _do(b, "make_dir", "../made", "")
+    good = _do(b, "unzip", "in.zip", "un")
+    [made, out, into, dir, good, _read(d, "box/un/a.txt")]
+end
+
+// ---- narrowing never widens, whatever the order; a folder of a read-only view stays read-only (fs.Read has no `within`)
+>> _narrow("sub", "b.txt") == "B"
+>> _narrow("sub", "../a.txt") == "denied"
+>> _narrow("..", "out.txt") == "denied"
+>> _narrow("..", "box/a.txt") == "denied"
+>> _narrow("/abs", "x") == "denied"
+>> _narrow(".", "a.txt") == "A"
+>> _narrow(".", "../out.txt") == "denied"
+>> _narrow("", "/abs/x") == "denied"
+>> _narrow("sub/..", "../out.txt") == "denied"
+rule _narrow(dir Text, p Text) Text
+    b = _disk().within("box").within(dir)
+    got = _read(b, p)
+    if _read(b.read_only("."), p) != got or _read(_disk().within("box").read_only(dir), p) != got
+        return "read_only differs"
+    end
+    got
+end
+
+>> _abs() == ["Q", "denied", "denied"]
+rule _abs() [Text]
+    b = _disk().within("/abs/box")
+    [_read(b, "/abs/box/a.txt"), _read(b, "/abs/x"), _read(b, "../x")]
+end
+
+// ---- within the working folder: an absolute path is outside, as on the real disk
+>> _read(_disk().within("."), "/abs/x") == "denied"
+>> _read(_disk().within("."), "out.txt") == "O"
+>> _read(_disk().read_only(""), "/abs/x") == "denied"
+>> _read(fs.fake_read({"a": "1"}), "a") == "1"
+
+// ---- write_new makes a file and never touches one that is there; write_private replaces; a folder is not a file
+>> _put("new", "n.txt") == "ok T"
+>> _put("new", "out.txt") == "the destination already exists O"
+>> _put("new", "box") == "the destination already exists notfound"
+>> _put("new", "none/n.txt") == "cannot write file notfound"
+>> _put("private", "out.txt") == "ok T"
+>> _put("private", "n.txt") == "ok T"
+>> _put("private", "box") == "cannot write file notfound"
+>> _put("private", "none/n.txt") == "cannot write file notfound"
+rule _put(op Text, p Text) Text
+    d = _disk()
+    r = _do(d, op, p, "T")
+    now = _read(d, p)
+    f"{r} {now}"
+end
+
+>> _bytes() == [true, true]
+rule _bytes() [Bool]
+    d = _disk()
+    b = Bytes([0, 255, 7]).or(Bytes(""))
+    _ = d.write_new("n.bin", b)
+    _ = d.write_private("p.bin", b)
+    [d.read_bytes("n.bin") == Pass(b), d.read_bytes("p.bin") == Pass(b)]
+end
+
+>> _rights("make_private") == ["ok", "ok", "notfound", "notfound"]
+>> _rights("make_runnable") == ["ok", "it is a folder, not a file", "notfound", "notfound"]
+rule _rights(op Text) [Text]
+    ["out.txt", "box", "none", "out.txt/"].map(p => _do(_disk(), op, p, ""))
+end

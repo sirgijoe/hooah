@@ -1,0 +1,6 @@
+// must be rejected: a read-only view cannot be made writable again
+rule main(sys)
+    ro = sys.files.read_only("d")
+    w = ro.within(".")
+    _ = w.write("a", "x")
+end

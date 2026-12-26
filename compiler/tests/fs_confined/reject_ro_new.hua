@@ -1,0 +1,5 @@
+// must be rejected: a read-only view (fs.Read) writes nothing
+rule main(sys)
+    ro = sys.files.read_only("d")
+    _ = ro.write_new("a", "x")
+end

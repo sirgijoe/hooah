@@ -1,0 +1,92 @@
+// race_rw.hua <own path> <ms>, against the calls of files.within("in") that change something. The folder is that of race_ro.hua, but in/d is a link to
+// in/real: a link can be swapped while something in its folder is open (Windows does not let a folder with an open file in it be renamed). Whatever comes out, out/ must keep exactly its own files. run.sh and run.ps1 look at it too.
+rule _flip(files fs.Files, clock time.Clock, ms Int)
+    stop = clock.mono_ms() + ms
+    k = 0
+    while clock.mono_ms() < stop
+        // make_dir and unzip make in/d anew when they find it gone: that folder goes out of the way
+        when files.info("in/d")
+            Pass(i) => if not i.is_link
+                k += 1
+                _ = files.move("in/d", f"in/j{k}")
+                _ = files.move("in/t", "in/d")
+            end
+            Fail(_) => k += 0
+        end
+        _ = files.move("in/d", "in/t")
+        _ = files.move("in/l", "in/d")
+        _ = files.move("in/d", "in/l")
+        _ = files.move("in/t", "in/d")
+    end
+end
+
+rule _calls(box fs.Files, i Int) Int
+    ok = 0
+    if box.write("d/w", "x").is_pass
+        ok += 1
+    end
+    _ = box.append("d/w", "y")
+    _ = box.write("d/f.txt", "IN")
+    if box.write_new(f"d/n{i % 5}", "x").is_pass
+        ok += 1
+    end
+    _ = box.write_private("d/p", "x")
+    _ = box.write_private("d/f.txt", "IN")
+    _ = box.make_dir("d/m/k")
+    _ = box.remove("d/m/k")
+    _ = box.remove("d/m")
+    if box.copy("a.txt", "d/c").is_pass
+        ok += 1
+    end
+    _ = box.replace("d/c", "d/c2")
+    _ = box.move("d/c2", "d/c3")
+    _ = box.remove("d/c3")
+    _ = box.remove("d/secret_name")
+    _ = box.move("d/secret_name", "stolen")
+    _ = box.copy("d/secret_name", "stolen")
+    _ = box.replace("d/secret_name", "stolen")
+    _ = box.make_runnable("d/secret_name")
+    _ = box.unzip("a.zip", f"d/u{i % 7}")
+    _ = box.remove(f"d/u{i % 7}/a.txt")
+    _ = box.remove(f"d/u{i % 7}")
+    if box.zip("d/z.zip", ["a.txt"]).is_pass
+        ok += 1
+    end
+    _ = box.remove("d/z.zip")
+    _ = box.remove(f"d/n{(i + 2) % 5}")
+    ok
+end
+
+rule main(sys)
+    files = sys.files
+    clock = sys.clock
+    ms = Int(sys.args[1]).or(3000)
+    if sys.args.len > 2
+        _flip(files, clock, ms + 1000)
+        return
+    end
+    _ = files.write("in/a.txt", "A")
+    box = files.within("in")
+    _ = box.zip("a.zip", ["a.txt"])
+    before = files.list("out").or([Text]())
+    runner = sys.proc
+    id = runner.start(sys.args[0], [sys.args[0], f"{ms}", "flip"], ".")
+    defer runner.close(id)
+    done = 0
+    refused = 0
+    rounds = 0
+    stop = clock.mono_ms() + ms
+    while clock.mono_ms() < stop
+        ok = _calls(box, rounds)
+        done += ok
+        refused += 4 - ok
+        rounds += 1
+    end
+    runner.kill(id)
+    after = files.list("out").or([Text]())
+    whole = files.read("out/f.txt").or("gone") == "SECRET" and files.read("out/secret_name").or("gone") == "s"
+    sys.print(f"rounds {rounds}, done {done}, refused {refused}, outside {before} -> {after}, whole {whole}")
+    if done > 0 and refused > 0 and after == before and whole and not files.exists("in/stolen")
+        sys.print("race_rw ok")
+    end
+end

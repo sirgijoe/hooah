@@ -1,0 +1,65 @@
+// race_ro.hua <own path> <ms>, in a folder with in/d/f.txt (IN), in/l -> ../out (a link or a junction), out/f.txt (SECRET), out/secret_name.
+// A second copy of the program keeps swapping in/d with the link while this one reads d/f.txt through files.read_only("in").
+// Prints "race_ro ok" when nothing of out/ was ever seen; the check and the open must therefore be one step.
+rule _flip(files fs.Files, clock time.Clock, ms Int)
+    stop = clock.mono_ms() + ms
+    while clock.mono_ms() < stop
+        _ = files.move("in/d", "in/t")
+        _ = files.move("in/l", "in/d")
+        _ = files.move("in/d", "in/l")
+        _ = files.move("in/t", "in/d")
+    end
+end
+
+rule main(sys)
+    files = sys.files
+    clock = sys.clock
+    ms = Int(sys.args[1]).or(3000)
+    if sys.args.len > 2
+        _flip(files, clock, ms + 1000)
+        return
+    end
+    runner = sys.proc
+    id = runner.start(sys.args[0], [sys.args[0], f"{ms}", "flip"], ".")
+    defer runner.close(id)
+    ro = files.read_only("in")
+    good = 0
+    refused = 0
+    leaks = {Text: Int}()
+    stop = clock.mono_ms() + ms
+    while clock.mono_ms() < stop
+        when ro.read("d/f.txt")
+            Pass(t) => if t == "IN"
+                good += 1
+            else
+                leaks["read"] = leaks.get("read").or(0) + 1
+            end
+            Fail(_) => refused += 1
+        end
+        if ro.read_bytes("d/f.txt").or(Bytes("IN")) != Bytes("IN")
+            leaks["read_bytes"] = leaks.get("read_bytes").or(0) + 1
+        end
+        if ro.list("d").or([Text]()).contains("secret_name")
+            leaks["list"] = leaks.get("list").or(0) + 1
+        end
+        if ro.exists("d/secret_name")
+            leaks["exists"] = leaks.get("exists").or(0) + 1
+        end
+        when ro.info("d/secret_name")
+            Pass(_) => leaks["info"] = leaks.get("info").or(0) + 1
+            Fail(_) => refused += 1
+        end
+        when ro.open("d/f.txt")
+            Pass(h) =>
+                if ro.read_line(h).or(Absent).or("IN") != "IN"
+                    leaks["open"] = leaks.get("open").or(0) + 1
+                end
+                ro.close(h)
+            Fail(_) => refused += 1
+        end
+    end
+    sys.print(f"good {good}, refused {refused}, seen outside {leaks}")
+    if good > 0 and refused > 0 and leaks.len == 0
+        sys.print("race_ro ok")
+    end
+end

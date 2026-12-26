@@ -1,0 +1,4 @@
+// must be rejected: the data is missing
+rule main(sys)
+    _ = sys.files.write_new("a")
+end

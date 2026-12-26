@@ -1,0 +1,4 @@
+// must be rejected: the data is Text or Bytes
+rule main(sys)
+    _ = sys.files.write_private("a", 5)
+end
