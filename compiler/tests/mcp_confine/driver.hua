@@ -178,8 +178,8 @@ rule _calls_b_file_links() [Call]
         Call("hua_check", "{" + app + "}", "error", ""),
         Call("hua_test", "{" + app + "}", "error", ""),
         Call("hua_test", "{\"folder\":\"many\"}", "ok", "2 files pass"),
-        // app.hua has no examples and uses the linked module, so it cannot compile here, and the folder test says so (B74)
-        Call("hua_test", "{\"folder\":\".\",\"recursive\":true}", "error", "1 FAIL (app.hua)"),
+        // app.hua (linked module) and plug.hua (plugin file outside) cannot compile here and have no examples, and the folder test says so (B74)
+        Call("hua_test", "{\"folder\":\".\",\"recursive\":true}", "error", "2 FAIL (app.hua, plug.hua)"),
         Call("hua_diagnose", "{" + app + "}", "error", ""),
         Call("hua_status", "{\"folder\":\"many\"}", "ok", "cannot be read inside the project folder"),
         Call("hua_search", "{\"word\":\"SECRET_TOKEN\"}", "error", "no matches"),
