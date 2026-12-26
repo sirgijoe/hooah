@@ -10618,8 +10618,10 @@ HuaVal hua_sys_proc(void) {
     return v;
 }
 
+static int64_t g_pf_ids = 0;   /* each proc.fake has its own running places (B117) */
 HuaVal hua_proc_fake(HuaVal cmds) {
     HuaVal v = make_cap(CAP_PROC);
+    v.as.cap->fake_seq = ++g_pf_ids;
     v.as.cap->fake_procs = make_cap_box(cmds);
     return v;
 }
@@ -10645,7 +10647,7 @@ HuaVal hua_proc_with_env(HuaVal cap, HuaVal over) {
     HuaVal v = make_cap(CAP_PROC);
     if (cap.tag == HUA_CAP) {
         HuaCap* c = cap.as.cap;
-        if (c->fake_procs) { HuaBox* bx = (HuaBox*)c->fake_procs; if (bx->rc > 0) bx->rc++; v.as.cap->fake_procs = c->fake_procs; }
+        if (c->fake_procs) { HuaBox* bx = (HuaBox*)c->fake_procs; if (bx->rc > 0) bx->rc++; v.as.cap->fake_procs = c->fake_procs; v.as.cap->fake_seq = c->fake_seq; }
         if (c->fake_codes) { HuaBox* bx = (HuaBox*)c->fake_codes; if (bx->rc > 0) bx->rc++; v.as.cap->fake_codes = c->fake_codes; }
     }
     HuaVal merged = hua_map_new();
@@ -11429,6 +11431,7 @@ typedef struct {
     char* buf; size_t len;
     char* fakeout; size_t fakelen, fakepos;   /* a fake's whole answer, and how much of it was already read */
     char err[120];
+    int64_t owner;             /* the proc.fake that started it; 0 = a real program */
     bool rw, in_closed;        /* start_rw: the program's input is a pipe; in_closed once close_input ran (or the program ended) */
 #ifdef _WIN32
     HANDLE rd, proc, job, wr_in;
@@ -11454,12 +11457,12 @@ static HuaVal ps_no_start(const char* why) { g_ps_why = why; return hua_int(0); 
 static void ps_pump(PsSlot* s);
 
 /* A free place for one more running program, or -1 when 16 are running (one that ended without anybody asking is noticed here). */
-static int ps_free_slot(void) {
+static int ps_free_slot(int64_t owner) {
     int running = 0, slot = -1;
-    for (int i = 0; i < g_ps_cap; i++) if (g_ps[i]->used && g_ps[i]->state == 0) running++;
+    for (int i = 0; i < g_ps_cap; i++) if (g_ps[i]->used && g_ps[i]->state == 0 && g_ps[i]->owner == owner) running++;
     if (running >= PS_RUNNING) {
         running = 0;
-        for (int i = 0; i < g_ps_cap; i++) if (g_ps[i]->used) { if (g_ps[i]->state == 0) ps_pump(g_ps[i]); if (g_ps[i]->state == 0) running++; }
+        for (int i = 0; i < g_ps_cap; i++) if (g_ps[i]->used && g_ps[i]->owner == owner) { if (g_ps[i]->state == 0) ps_pump(g_ps[i]); if (g_ps[i]->state == 0) running++; }
         if (running >= PS_RUNNING) return -1;
     }
     for (int i = 0; i < g_ps_cap; i++) if (!g_ps[i]->used) { slot = i; break; }
@@ -11618,10 +11621,12 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
     if (!ex[0]) return ps_no_start("could not start the program");
     for (int64_t i = 0; i < n; i++) if (args.as.l->items[i].tag != HUA_TEXT) return ps_no_start("could not start the program");
     if (proc_env_bad(cap)) return ps_no_start("bad environment name");
-    int slot = ps_free_slot();
+    int64_t owner = (cap.tag == HUA_CAP && cap.as.cap->fake_procs) ? cap.as.cap->fake_seq : 0;
+    int slot = ps_free_slot(owner);
     if (slot < 0) return ps_no_start("16 programs are already running");
     PsSlot* s = g_ps[slot];
     memset(s, 0, sizeof(*s));
+    s->owner = owner;
     if (!g_ps_atexit) { atexit(ps_cleanup); g_ps_atexit = true; }
     if (cap.tag == HUA_CAP && cap.as.cap->fake_procs) {
         SB key = {0};

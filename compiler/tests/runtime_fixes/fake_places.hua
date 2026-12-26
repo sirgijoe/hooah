@@ -1,0 +1,34 @@
+// B117: every proc.fake runner has its own 16 running places; a narrowed copy (with_env) shares its runner's.
+rule _leak() Int
+    r = proc.fake({"a": ""})
+    n = 0
+    each i from 0..16
+        if r.start("a", [Text](), "") > 0
+            n += 1
+        end
+    end
+    n
+end
+
+rule _other() Text
+    r = proc.fake({"b": ""})
+    id = r.start("b", [Text](), "")
+    out = r.state(id)
+    r.close(id)
+    out
+end
+
+>> _leak() == 16
+>> _leak() == 16
+>> _other() == "running"
+
+rule _full() [Text]
+    r = proc.fake({"a": ""})
+    each i from 0..16
+        _ = r.start("a", [Text](), "")
+    end
+    narrowed = r.with_env({"X": "1"})
+    [r.state(r.start("a", [Text](), "")), narrowed.state(narrowed.start("a", [Text](), ""))]
+end
+
+>> _full() == ["failed:16 programs are already running", "failed:16 programs are already running"]

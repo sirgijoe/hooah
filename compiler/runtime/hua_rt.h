@@ -239,7 +239,7 @@ struct HuaCap {
     bool is_fake;      /* net.fake() / signal.fake(): in-memory, never touches the system */
     int64_t world;     /* a fake network's private id */
     int sig_which;     /* a fake signal watcher's pending stop (0 none) */
-    int64_t fake_seq;  /* a fake network's counter for the ports it hands out */
+    int64_t fake_seq;  /* a fake network's counter for the ports it hands out; a proc.fake runner's id */
     void* ptr;                 /* CAP_PLUGIN: the plugin's own pointer */
     void (*close_fn)(void*);   /* CAP_PLUGIN: hp_<plugin>_<Handle>_close */
     const char* type_name;     /* CAP_PLUGIN: "<plugin>.<Handle>" (a string literal of the generated code) */
