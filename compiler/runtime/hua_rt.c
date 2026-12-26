@@ -3198,10 +3198,27 @@ static void rt_restore_console_cp(void) {
 }
 #endif
 
+#ifndef _WIN32
+static void rt_on_xfsz(int sig) { (void)sig; }
+#endif
+
 void hua_sys_init(int argc, char** argv) {
     hua_stack_init();
     g_argc = argc;
     g_argv = argv;
+#ifndef _WIN32
+    /* A write past the file-size limit must answer an error, not end the program (B98). A handler, not SIG_IGN: exec puts a
+       caught signal back to its default, so every program started from here gets the default. Already ignored: left so. */
+    {
+        struct sigaction was, sa;
+        if (sigaction(SIGXFSZ, NULL, &was) == 0 && was.sa_handler == SIG_DFL) {
+            memset(&sa, 0, sizeof sa);
+            sa.sa_handler = rt_on_xfsz;
+            sa.sa_flags = SA_RESTART;
+            sigaction(SIGXFSZ, &sa, NULL);
+        }
+    }
+#endif
 #ifdef _WIN32
     /* Bytes in, bytes out: text mode would turn every "\n" into "\r\n" and read Ctrl-Z as end of input, so redirected output
        was not byte-exact. Binary mode also keeps UTF-8 text untouched. */

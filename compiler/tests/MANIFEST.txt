@@ -2375,3 +2375,4 @@ probe	compiler/tests/rv_faults/ui_key_page_down.hua
 probe	compiler/tests/rv_faults/ui_key_capital.hua
 probe	compiler/tests/rv_faults/ui_key_ctrl_v.hua
 probe	compiler/tests/rv_faults/ui_key_second.hua
+probe	compiler/tests/rv_faults/file_limit.hua

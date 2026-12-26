@@ -1,0 +1,13 @@
+// B98: under a file-size limit (ulimit -f) a large write is an ordinary fs error, not SIGXFSZ ending the program;
+// a program started from here still has the signal's default. Run by rv_faults/run.sh under `ulimit -f 100`.
+rule main(sys)
+    r = sys.files.write("file-limit.tmp", "".pad_start(1000000, "x"))
+    sys.print(f"write failed: {r.is_fail}")
+    c = sys.proc.run_args("/bin/sh", ["-c", "ulimit -f 1; head -c 100000 /dev/zero > file-limit-child.tmp"], 0)
+    when c
+        Pass(res) => sys.print(f"child code: {res.code}")
+        Fail(e) => sys.print(f"child failed: {e}")
+    end
+    _ = sys.files.remove("file-limit.tmp")
+    _ = sys.files.remove("file-limit-child.tmp")
+end

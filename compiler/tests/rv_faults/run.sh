@@ -195,6 +195,16 @@ if command -v cc >/dev/null 2>&1; then
     out=$(HUA_CC="$W" "$ROOT/hua.sh" run "$ROOT/compiler/tests/unused_global_list.hua" 2>&1); rc=$?; rm -f "$W"
     case "$out" in *"LEAK CHECK FAILED"*) echo "FAIL leak_counter_globals (rc=$rc): $out"; bad=1 ;; *) [ $rc -eq 0 ] && echo "ok   leak_counter_globals" || { echo "FAIL leak_counter_globals (rc=$rc): $out"; bad=1; } ;; esac
 fi
+# B98 (Linux and macOS): a write past the file-size limit returns the usual fs error instead of SIGXFSZ ending the program; a child keeps the default
+FL=$(mktemp -d)
+if ! "$ROOT/hua.sh" build "$D/file_limit.hua" -o "$FL/prog" >/dev/null 2>&1; then echo "FAIL file_limit (build)"; bad=1
+else
+    out=$(cd "$FL" && ulimit -f 100 && ./prog 2>&1); rc=$?
+    want='write failed: true
+child code: 153'
+    if [ "$out" = "$want" ] && [ $rc -eq 0 ]; then echo "ok   file_limit"; else echo "FAIL file_limit (rc=$rc): $out"; bad=1; fi
+fi
+rm -rf "$FL"
 # B23/B57: ui.fake refuses a key name no real window sends
 for k in f1:F1 made_up:NOT_A_KEY page_down:PAGE_DOWN capital:A ctrl_v:CTRL_V second:INSERT; do
     chk "ui_key_${k%:*}" "fault[R814]: ui.fake: no real window sends key:${k#*:}"
