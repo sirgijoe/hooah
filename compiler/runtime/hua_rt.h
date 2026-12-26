@@ -346,9 +346,10 @@ void hua_fuzz_diff_old_fault(const char* rule_name, const char* input_desc, HuaV
 extern int64_t hua_depth;
 extern const char* hua_rule_stack[HUA_MAX_DEPTH];
 extern char* hua_stack_floor;
-/* The line each rule on the stack is running, for the fault message; 0 until its first statement. */
-extern int32_t hua_rule_line[HUA_MAX_DEPTH];
-static inline void hua_at(int32_t line) { if (hua_depth > 0) hua_rule_line[hua_depth - 1] = line; }
+/* The line each rule on the stack is running, for the fault message; 0 until its first statement. Slot d belongs to the rule
+   at depth d (the first rule is at depth 1), so a statement needs no test before it stores. */
+extern int32_t hua_rule_line[HUA_MAX_DEPTH + 1];
+static inline void hua_at(int32_t line) { hua_rule_line[hua_depth] = line; }
 void hua_depth_fault(void);
 #define HUA_MAX_TAIL 100000000
 void hua_tail_fault(void);
@@ -360,8 +361,8 @@ static inline void hua_depth_enter(const char* name) {
     char sp;
     if (hua_fuzz_jmp) hua_fuzz_call();
     if (hua_depth >= HUA_MAX_DEPTH || (hua_stack_floor && &sp < hua_stack_floor)) hua_depth_fault();
-    hua_rule_line[hua_depth] = 0;
     hua_rule_stack[hua_depth++] = name;
+    hua_rule_line[hua_depth] = 0;
 #ifdef HUA_OBSERVE
     hua_observe_enter(name);
 #endif

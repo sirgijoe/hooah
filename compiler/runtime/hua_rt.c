@@ -290,7 +290,7 @@ void hua_rt_check_leaks(void) {
    eq, ordering, show, json.emit): the lowest stack address that is still safe, set once at start by hua_stack_init. */
 int64_t hua_depth = 0;
 const char* hua_rule_stack[HUA_MAX_DEPTH];
-int32_t hua_rule_line[HUA_MAX_DEPTH];
+int32_t hua_rule_line[HUA_MAX_DEPTH + 1];
 char* hua_stack_floor = NULL;
 
 static void depth_trace_exit(void);
@@ -415,7 +415,7 @@ static void fault_where(char* buf, size_t cap) {
     len += (size_t)snprintf(buf + len, cap - len, "in ");
     for (int r = 0; r < runs && len < cap; r++) {
         char fr[200];
-        fault_frame(fr, sizeof fr, hua_rule_stack[starts[r]], hua_rule_line[starts[r]]);
+        fault_frame(fr, sizeof fr, hua_rule_stack[starts[r]], hua_rule_line[starts[r] + 1]);
         if (r > 0) len += (size_t)snprintf(buf + len, cap - len, "%s", (r == 4 && total_runs > 5) ? " <- ... <- " : " <- ");
         if (len >= cap) break;
         len += (size_t)snprintf(buf + len, cap - len, "%s", fr);
