@@ -3934,6 +3934,16 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     if ctx.prog.exprs[base_id].ty == "ui.Ui"
                         ui_code = _emit_ui_call(ctx, mname, args)
                         if ui_code != ""
+                            // Drawing and window calls take the receiver too: each ui.fake has its own pixels and windows.
+                            if mname in ["clear", "rect", "box", "line", "clip", "unclip", "glyph", "draw_text", "draw_image", "fake_pixel", "win_open", "win_close", "target"]
+                                head = f"hua_ui_{mname}("
+                                parts = ui_code.split(head)
+                                sep = ", "
+                                if args.len == 0
+                                    sep = ""
+                                end
+                                return parts[0] + f"hua_ui_on_{mname}({be}{sep}" + parts[1..].join(head)
+                            end
                             return f"((void)({be}), {ui_code})"
                         end
                     end

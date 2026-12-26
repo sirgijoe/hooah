@@ -1,0 +1,64 @@
+// B80: two ui.fake values do not share pixels, windows or a clip rectangle.
+use ui
+
+rule _pixels() [Int]
+    a = ui.fake([0, 0, 100, 100])
+    a.clear(255)
+    b = ui.fake([0, 0, 100, 100])
+    before = a.fake_pixel(1, 1)
+    b.clear(7)
+    [before, a.fake_pixel(1, 1), b.fake_pixel(1, 1)]
+end
+
+>> _pixels() == [255, 255, 7]
+
+rule _empty() Int
+    a = ui.fake([0, 0, 100, 100])
+    a.clear(5)
+    b = ui.fake([0, 0, 100, 100])
+    b.fake_pixel(1, 1)
+end
+
+>> _empty() == -1
+
+// an argument that reads the other window must not change which window is painted
+rule _nested() [Int]
+    a = ui.fake([0, 0, 100, 100])
+    b = ui.fake([0, 0, 100, 100])
+    a.clear(1)
+    b.clear(2)
+    a.rect(0, 0, 4, 4, b.fake_pixel(0, 0))
+    [a.fake_pixel(0, 0), b.fake_pixel(0, 0), a.fake_pixel(9, 9)]
+end
+
+>> _nested() == [2, 2, 1]
+
+rule _clip() [Int]
+    a = ui.fake([0, 0, 100, 100])
+    b = ui.fake([0, 0, 100, 100])
+    a.clip(0, 0, 2, 2)
+    b.rect(0, 0, 100, 100, 3)
+    a.rect(0, 0, 100, 100, 4)
+    [b.fake_pixel(50, 50), a.fake_pixel(1, 1), a.fake_pixel(50, 50)]
+end
+
+>> _clip() == [3, 4, -1]
+
+rule _second_windows() [Int]
+    a = ui.fake([0, 0, 100, 100])
+    b = ui.fake([0, 0, 100, 100])
+    wa = a.win_open("a", 50, 50)
+    _ = a.target(wa)
+    a.clear(10)
+    wb = b.win_open("b", 50, 50)
+    b.clear(20)
+    _ = b.target(wb)
+    b.clear(30)
+    in_a = a.fake_pixel(1, 1)
+    in_b = b.fake_pixel(1, 1)
+    _ = a.target(0)
+    _ = b.target(0)
+    [wa, wb, in_a, in_b, a.fake_pixel(1, 1), b.fake_pixel(1, 1)]
+end
+
+>> _second_windows() == [1, 1, 10, 30, -1, 20]

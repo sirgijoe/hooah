@@ -1398,6 +1398,7 @@ static HuaVal* g_drop_q = NULL;
 static size_t g_drop_q_len = 0, g_drop_q_cap = 0;
 
 static void ns_release_world(int64_t world);   /* defined with the net code below */
+static void px_fake_gone(HuaCap* cap);          /* defined with the window code below */
 void hua_drop(HuaVal v) {
     if (v.flags & HUA_IMMORTAL) return;
     switch (v.tag) { case HUA_NOTHING: case HUA_INT: case HUA_FLOAT: case HUA_BOOL: return; default: break; }
@@ -1493,6 +1494,7 @@ static void drop_one(HuaVal v) {
             HuaCap* c = v.as.cap;
             if (c && c->rc > 0 && --c->rc == 0) {
                 if (c->kind == CAP_NET && c->is_fake) ns_release_world(c->world);   /* a fake network's sockets go with it */
+                if (c->kind == CAP_UI && c->is_fake) px_fake_gone(c);
                 if (c->kind == CAP_PLUGIN) case_cap_gone(c);
                 if (c->kind == CAP_PLUGIN && c->close_fn && c->ptr) c->close_fn(c->ptr);   /* a native handle: its plugin frees it, once */
                 xfree(c->root_dir);
@@ -7319,11 +7321,13 @@ void hua_ui_fake(HuaVal screens) {
 }
 
 /* sys.ui: the capability for windows, drawing and the clipboard (type ui.Ui); ui.fake(screens) turns the program's ui into the in-memory fake and returns the fake. */
+static void px_new_fake(HuaCap* cap);
 HuaVal hua_sys_ui(void) { return make_cap(CAP_UI); }
 HuaVal hua_ui_fake_cap(HuaVal screens) {
-    hua_ui_fake(screens);
     HuaVal v = make_cap(CAP_UI);
     v.as.cap->is_fake = true;
+    px_new_fake(v.as.cap);   /* parks the older fake's pixels first, so the reset below does not wipe them */
+    hua_ui_fake(screens);
     return v;
 }
 
@@ -7882,6 +7886,86 @@ HuaVal hua_ui_target(int64_t id) {
     px_clip_reset();
     return hua_bool(px_target_select((int)id));
 }
+
+/* ---- one set of pixels, windows and clip per ui.fake (B80). The globals above belong to g_px_owner; another fake's call
+   parks them in its PxFake and loads that one's. sys.ui after ui.fake draws where the newest fake does. */
+typedef struct {
+#ifndef HUA_NO_FONT
+    uint32_t* fb;
+    uint32_t* fbs[PX_MAXWIN + 1];
+#endif
+    int wslot[PX_MAXWIN];
+    int tgt, wid_next, clip_n, clip_over;
+    int64_t clip[PX_CLIPS][4];
+} PxFake;
+static PxFake* g_px_owner = NULL;
+static PxFake* g_px_newest = NULL;
+
+/* moves the globals into s, leaving them empty */
+static void px_park(PxFake* s) {
+#ifndef HUA_NO_FONT
+    s->fb = g_px_fb; g_px_fb = NULL;
+    memcpy(s->fbs, g_px_fbs, sizeof(g_px_fbs)); memset(g_px_fbs, 0, sizeof(g_px_fbs));
+#endif
+    memcpy(s->wslot, g_px_wslot, sizeof(g_px_wslot)); memset(g_px_wslot, 0, sizeof(g_px_wslot));
+    s->tgt = g_px_tgt; g_px_tgt = 0;
+    s->wid_next = g_px_wid_next; g_px_wid_next = 1;
+    s->clip_n = g_clip_n; s->clip_over = g_clip_over; g_clip_n = 0; g_clip_over = 0;
+    memcpy(s->clip, g_clip, sizeof(g_clip));
+}
+
+static void px_load(PxFake* s) {
+#ifndef HUA_NO_FONT
+    g_px_fb = s->fb; s->fb = NULL;
+    memcpy(g_px_fbs, s->fbs, sizeof(g_px_fbs)); memset(s->fbs, 0, sizeof(s->fbs));
+#endif
+    memcpy(g_px_wslot, s->wslot, sizeof(g_px_wslot));
+    g_px_tgt = s->tgt; g_px_wid_next = s->wid_next;
+    g_clip_n = s->clip_n; g_clip_over = s->clip_over;
+    memcpy(g_clip, s->clip, sizeof(g_clip));
+}
+
+static void px_new_fake(HuaCap* cap) {
+    if (g_px_owner) px_park(g_px_owner);
+    g_px_owner = g_px_newest = (PxFake*)calloc(1, sizeof(PxFake));
+    cap->ptr = g_px_owner;
+}
+
+static void px_use(HuaVal ui) {
+    if (!g_px_fake || ui.tag != HUA_CAP) return;
+    PxFake* s = ui.as.cap->is_fake ? (PxFake*)ui.as.cap->ptr : g_px_newest;
+    if (!s || s == g_px_owner) return;
+    if (g_px_owner) px_park(g_px_owner);
+    px_load(s);
+    g_px_owner = s;
+}
+
+static void px_fake_gone(HuaCap* cap) {
+    PxFake* s = (PxFake*)cap->ptr;
+    if (!s) return;
+    if (s == g_px_owner) { px_park(s); g_px_owner = NULL; }
+    if (s == g_px_newest) g_px_newest = NULL;
+#ifndef HUA_NO_FONT
+    free(s->fb);
+    for (int i = 0; i <= PX_MAXWIN; i++) free(s->fbs[i]);
+#endif
+    free(s);
+    cap->ptr = NULL;
+}
+
+void hua_ui_on_clear(HuaVal ui, int64_t color) { px_use(ui); hua_ui_clear(color); }
+void hua_ui_on_rect(HuaVal ui, int64_t x, int64_t y, int64_t w, int64_t h, int64_t color) { px_use(ui); hua_ui_rect(x, y, w, h, color); }
+void hua_ui_on_box(HuaVal ui, int64_t x, int64_t y, int64_t w, int64_t h, int64_t r, int64_t color) { px_use(ui); hua_ui_box(x, y, w, h, r, color); }
+void hua_ui_on_line(HuaVal ui, int64_t x1, int64_t y1, int64_t x2, int64_t y2, int64_t t, int64_t color) { px_use(ui); hua_ui_line(x1, y1, x2, y2, t, color); }
+void hua_ui_on_clip(HuaVal ui, int64_t x, int64_t y, int64_t w, int64_t h) { px_use(ui); hua_ui_clip(x, y, w, h); }
+void hua_ui_on_unclip(HuaVal ui) { px_use(ui); hua_ui_unclip(); }
+void hua_ui_on_glyph(HuaVal ui, int64_t x, int64_t y, int64_t scale, int64_t color, HuaVal rows) { px_use(ui); hua_ui_glyph(x, y, scale, color, rows); }
+void hua_ui_on_draw_text(HuaVal ui, int64_t x, int64_t y, int64_t px, int64_t fg, int64_t bg, bool bold, HuaVal txt) { px_use(ui); hua_ui_draw_text(x, y, px, fg, bg, bold, txt); }
+void hua_ui_on_draw_image(HuaVal ui, int64_t x, int64_t y, int64_t w, int64_t h, HuaVal pixels) { px_use(ui); hua_ui_draw_image(x, y, w, h, pixels); }
+HuaVal hua_ui_on_fake_pixel(HuaVal ui, int64_t x, int64_t y) { px_use(ui); return hua_ui_fake_pixel(x, y); }
+HuaVal hua_ui_on_win_open(HuaVal ui, HuaVal title, int64_t w, int64_t h) { px_use(ui); return hua_ui_win_open(title, w, h); }
+void hua_ui_on_win_close(HuaVal ui, int64_t id) { px_use(ui); hua_ui_win_close(id); }
+HuaVal hua_ui_on_target(HuaVal ui, int64_t id) { px_use(ui); return hua_ui_target(id); }
 
 /* the main screen's work area first, then the others (Windows lists them; elsewhere unknown = empty) */
 static int64_t px_real_screens(int64_t* out, int64_t cap);

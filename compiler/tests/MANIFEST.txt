@@ -2367,3 +2367,4 @@ reject	compiler/tests/reject_read_as_files.hua	which can only read
 reject	compiler/tests/reject_read_in_files_list.hua	which can only read
 pass	compiler/tests/runtime_fixes/fake_mono.hua	6 examples: 6 passed
 pass	compiler/tests/runtime_fixes/fake_places.hua	4 examples: 4 passed
+pass	compiler/tests/runtime_fixes/two_fakes.hua	5 examples: 5 passed
