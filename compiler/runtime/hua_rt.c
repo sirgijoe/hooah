@@ -12395,6 +12395,8 @@ typedef struct {
     int link; int64_t link_gen;               /* fake connection: the other end */
     int64_t pend[NS_PEND]; int npend;         /* fake listener: server ends waiting for accept */
     NsDgram *dq, *dq_tail;                    /* fake UDP socket: datagrams waiting */
+    bool pending;                             /* connect_start: not connected yet */
+    struct addrinfo *ai0, *ai;                /* the addresses of that name, and the next one to try */
 } NsSlot;
 static NsSlot g_ns[NS_SLOTS];
 static int64_t g_ns_gen = 0;
@@ -12456,6 +12458,7 @@ static void ns_release(int slot) {
     }
     free(s->in);
     ns_dq_clear(s);
+    if (s->ai0) freeaddrinfo(s->ai0);
     memset(s, 0, sizeof(*s));
 }
 
@@ -12821,12 +12824,100 @@ HuaVal hua_net_connect(HuaVal cap, HuaVal addr, HuaVal timeout) {
     return hua_pass(hua_int(ns_id_of(sl)));
 }
 
+/* start a connection to the next address of the name; false when none is left (*last says why the last one failed) */
+static bool ns_try_next(NsSlot* s, int* last) {
+    while (s->ai) {
+        struct addrinfo* ai = s->ai;
+        s->ai = ai->ai_next;
+        ns_sock sock = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (sock == NS_INVALID) { *last = ns_err(); continue; }
+        ns_tune(sock);
+        int r = connect(sock, ai->ai_addr, (int)ai->ai_addrlen);
+        int e = r == 0 ? 0 : ns_err();
+        if (r == 0 || e == NS_E_INPROGRESS || e == NS_E_INTR || e == NS_E_AGAIN) {
+            s->sock = sock;
+            s->family = ai->ai_family;
+            return true;
+        }
+        *last = e;
+        ns_closesock(sock);
+    }
+    return false;
+}
+
+/* Like connect, but it does not wait: connect_poll says when the connection is open. Looking a host NAME up still waits. */
+HuaVal hua_net_connect_start(HuaVal cap, HuaVal addr) {
+    if (ns_cap_fake(cap)) return hua_net_connect(cap, addr, hua_int(0));
+    const char* a = ns_addr_text(addr);
+    char host[100]; int port = 0;
+    if (!ns_parse_addr(a, host, sizeof host, &port) || !host[0] || port == 0) return NS_BAD_ADDR(a);
+    ns_init();
+    struct addrinfo* res = NULL;
+    char why[160];
+    if (ns_resolve(host, port, SOCK_STREAM, false, &res, why, sizeof why) != 0) return NS_UNREACHABLE(a, why);
+    int sl = ns_alloc(false, 0, 2);
+    if (sl < 0) { freeaddrinfo(res); return NS_FAILED(a, "too many open sockets (128)"); }
+    NsSlot* s = &g_ns[sl];
+    s->ai0 = s->ai = res;
+    s->pending = true;
+    snprintf(s->peer, sizeof s->peer, "%s", a);
+    int last = 0;
+    if (!ns_try_next(s, &last)) { ns_release(sl); return ns_fail_errno(a, last ? last : NS_E_REFUSED); }
+    return hua_pass(hua_int(ns_id_of(sl)));
+}
+
+/* true: open. false: still trying after ms. A Fail closes the id. */
+HuaVal hua_net_connect_poll(HuaVal cap, HuaVal id, HuaVal timeout) {
+    int sl = -1;
+    NsSlot* s = ns_get(cap, id, &sl);
+    int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
+    if (!s || s->kind != 2) return NS_CLOSED("no such connection");
+    if (!s->pending) return hua_pass(hua_bool(true));
+    int64_t dl = ns_deadline(tmo);
+    for (;;) {
+        int w = ns_wait_one(s->sock, POLLOUT, dl);
+        if (w == 0) return hua_pass(hua_bool(false));
+        int soerr = 0;
+        if (w < 0) soerr = ns_err();
+        else {
+#ifdef _WIN32
+            int sol = (int)sizeof soerr;
+#else
+            socklen_t sol = (socklen_t)sizeof soerr;
+#endif
+            getsockopt(s->sock, SOL_SOCKET, SO_ERROR, (char*)&soerr, &sol);
+        }
+        if (w > 0 && soerr == 0) {
+#ifdef TCP_NODELAY
+            { int one = 1; setsockopt(s->sock, IPPROTO_TCP, TCP_NODELAY, (const char*)&one, sizeof one); }
+#endif
+            ns_sockname(s, false);
+            ns_sockname(s, true);
+            freeaddrinfo(s->ai0);
+            s->ai0 = s->ai = NULL;
+            s->pending = false;
+            return hua_pass(hua_bool(true));
+        }
+        ns_closesock(s->sock);
+        s->sock = NS_INVALID;
+        if (!ns_try_next(s, &soerr)) {
+            char a[100];
+            snprintf(a, sizeof a, "%s", s->peer);
+            ns_release(sl);
+            return ns_fail_errno(a, soerr ? soerr : NS_E_REFUSED);
+        }
+    }
+}
+
+#define NS_STILL_CONNECTING(s) NS_FAILED((s)->peer, "still connecting; call connect_poll first")
+
 HuaVal hua_net_read(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout) {
     int sl = -1;
     NsSlot* s = ns_get(cap, id, &sl);
     int64_t mx = (max.tag == HUA_INT) ? max.as.i : 0;
     int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
     if (!s || s->kind != 2) return NS_CLOSED("no such connection");
+    if (s->pending) return NS_STILL_CONNECTING(s);
     if (mx < 1) return NS_FAILED(s->peer, "the read size must be at least 1");
     if (mx > 1024 * 1024) mx = 1024 * 1024;
     if (s->fake) {
@@ -12920,6 +13011,7 @@ HuaVal hua_net_write(HuaVal cap, HuaVal id, HuaVal data) {
     int sl = -1;
     NsSlot* s = ns_get(cap, id, &sl);
     if (!s || s->kind != 2) return NS_CLOSED("no such connection");
+    if (s->pending) return NS_STILL_CONNECTING(s);
     const char* p; size_t n;
     ns_data_of(data, &p, &n);
     if (s->fake) {
@@ -12952,6 +13044,49 @@ HuaVal hua_net_write(HuaVal cap, HuaVal id, HuaVal data) {
         return ns_fail_errno(s->peer, e);
     }
     return hua_pass(hua_nothing());
+}
+
+/* Send what the peer will take and say how many bytes went; 0 when nothing could go within ms. */
+HuaVal hua_net_write_some(HuaVal cap, HuaVal id, HuaVal data, HuaVal timeout) {
+    int sl = -1;
+    NsSlot* s = ns_get(cap, id, &sl);
+    int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
+    if (!s || s->kind != 2) return NS_CLOSED("no such connection");
+    if (s->pending) return NS_STILL_CONNECTING(s);
+    const char* p; size_t n;
+    ns_data_of(data, &p, &n);
+    if (s->fake) {
+        NsSlot* o = (s->link >= 0 && g_ns[s->link].used && g_ns[s->link].gen == s->link_gen) ? &g_ns[s->link] : NULL;
+        if (!o || s->peer_closed) return NS_CLOSED(s->peer);
+        ns_in_add(o, p, n);
+        return hua_pass(hua_int((int64_t)n));
+    }
+    int64_t dl = ns_deadline(tmo);
+    size_t off = 0;
+    for (;;) {
+        while (off < n) {
+            int flags = 0;
+#ifdef MSG_NOSIGNAL
+            flags = MSG_NOSIGNAL;
+#endif
+            int w = (int)send(s->sock, p + off, (int)(n - off > 1048576 ? 1048576 : n - off), flags);
+            if (w > 0) { off += (size_t)w; continue; }
+            if (w == 0) break;
+            int e = ns_err();
+            if (e == NS_E_INTR) continue;
+            if (e == NS_E_AGAIN
+#ifndef _WIN32
+                || e == EWOULDBLOCK
+#endif
+                ) break;
+            if (off > 0) break;                    /* report what went; the next call reports the error */
+            return ns_fail_errno(s->peer, e);
+        }
+        if (off > 0 || n == 0 || (dl >= 0 && rt_mono_ms() >= dl)) return hua_pass(hua_int((int64_t)off));
+        /* try again soon: a socket is reported writable only once much room is free, so do not wait on that alone */
+        int64_t step = rt_mono_ms() + 50;
+        if (ns_wait_one(s->sock, POLLOUT, dl >= 0 && dl < step ? dl : step) < 0) return ns_fail_errno(s->peer, ns_err());
+    }
 }
 
 HuaVal hua_net_udp_bind(HuaVal cap, HuaVal addr) {
@@ -13141,7 +13276,7 @@ HuaVal hua_net_wait(HuaVal cap, HuaVal ids, HuaVal timeout) {
             if (!s) continue;
             if (s->fake) { if (ns_fake_ready(s)) { hua_list_add(&out, iv); any = true; } continue; }
             memset(&pf[np], 0, sizeof(pf[np]));
-            pf[np].fd = s->sock; pf[np].events = POLLIN;
+            pf[np].fd = s->sock; pf[np].events = s->pending ? POLLOUT : POLLIN;
             map[np++] = i;
         }
         if (any) return out;
@@ -13152,7 +13287,7 @@ HuaVal hua_net_wait(HuaVal cap, HuaVal ids, HuaVal timeout) {
             int r = ns_poll(pf, np, (int)left);
             if (r > 0) {
                 for (int i = 0; i < np; i++)
-                    if (pf[i].revents & (POLLIN | POLLHUP | POLLERR)) hua_list_add(&out, ids.as.l->items[map[i]]);
+                    if (pf[i].revents & (POLLIN | POLLOUT | POLLHUP | POLLERR)) hua_list_add(&out, ids.as.l->items[map[i]]);
                 return out;
             }
         } else {
@@ -15239,6 +15374,7 @@ typedef struct {
     int fd;
     struct addrinfo *ai0, *ai;
     int64_t conn_deadline, idle_deadline;
+    int64_t all_deadline;       /* with_timeout: the end of the whole request, 0 = none */
     char lasterr[200];
     /* buffers */
     char* wbuf; size_t wlen, woff, wcap;
@@ -15860,6 +15996,7 @@ static HttpC* hc_new(const char* method, const char* url, const char* body, size
 static int hc_wait_ms(HttpC* c) {
     int64_t now = rt_mono_ms();
     int64_t dl = (c->st == HCS_RESOLVE || c->st == HCS_TRY || c->st == HCS_CONNECTING) ? c->conn_deadline : c->idle_deadline;
+    if (c->all_deadline && c->all_deadline < dl) dl = c->all_deadline;
     int64_t left = dl - now;
     if (left < 0) left = 0;
     if (left > 1000) left = 1000;
@@ -15884,6 +16021,7 @@ static void hc_note_connect_err(HttpC* c, int e) {
 static int hc_pump(HttpC* c) {
     for (;;) {
         if (c->failed) return -1;
+        if (c->all_deadline && c->st != HCS_DONE && rt_mono_ms() >= c->all_deadline) { hc_fail(c, HCE_TIMEOUT, "timed out"); return -1; }
         if (hc_deadline_hit(c)) {
             if (c->st == HCS_TRY || c->st == HCS_CONNECTING || c->st == HCS_RESOLVE) hc_fail(c, HCE_TIMEOUT, "connect timed out");
             else hc_fail(c, HCE_TIMEOUT, "no data for 30 seconds");
@@ -16101,13 +16239,14 @@ static HuaVal hc_error_val(HttpC* c, HuaVal url) {
     }
 }
 
-static HuaVal http_native_request(const char* mstr, HuaVal url, const char* body, size_t blen, HuaVal headers) {
+static HuaVal http_native_request(const char* mstr, HuaVal url, const char* body, size_t blen, HuaVal headers, int64_t limit) {
     SB hb = {0};
     const char* no = http_refused(mstr, headers, &hb);
     if (no) { xfree(hb.buf); return HTTP_FAILED(url, no); }
     HttpC* c = hc_new(mstr, url.as.t, body, blen, hb.buf, 0, NULL, NULL, NULL);
     xfree(hb.buf);
     if (!c) return HTTP_BAD_URL(url);
+    c->all_deadline = http_deadline(limit);
     for (;;) {
         int w = hc_pump(c);
         if (w < 0) break;
@@ -16147,6 +16286,7 @@ typedef struct {
     const char* method; const char* url; const char* hdrs;   /* UTF-8; hdrs: "Name: value\r\n" lines */
     const char* body; size_t blen;
     int idle_ms;                 /* the longest wait for more of the reply */
+    int64_t deadline;            /* with_timeout: the end of the whole request, 0 = none */
     size_t cap;                  /* the most bytes of a reply, 0 = no limit */
     void* sink; void (*put)(void*, const char*, size_t);
     volatile int* cancel;        /* NULL, or set by another thread to give up */
@@ -16351,6 +16491,7 @@ static void wh_body(WhReq* q, HINTERNET r, int no_body) {
     for (;;) {
         DWORD avail = 0, n = 0;
         if (q->cancel && *q->cancel) return;
+        if (q->deadline && rt_mono_ms() >= q->deadline) { wh_fail_win(q, ERROR_WINHTTP_TIMEOUT); return; }
         BOOL ok = WinHttpQueryDataAvailable(r, &avail);
         if (ok && avail > 0) ok = WinHttpReadData(r, buf, avail < sizeof buf ? avail : (DWORD)sizeof buf, &n);
         if (!ok) {
@@ -16407,7 +16548,17 @@ static void wh_exchange(WhReq* q) {
         int again = 0;
         q->opened = r != NULL;
         if (!r || !WinHttpSetOption(r, WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof off)) { wh_fail_win(q, GetLastError()); goto next; }
-        WinHttpSetTimeouts(r, 10000, 10000, 15000, q->idle_ms);
+        {
+            int t_conn = 10000, t_send = 15000, t_recv = q->idle_ms;
+            if (q->deadline) {
+                int64_t left = q->deadline - rt_mono_ms();
+                if (left <= 0) { wh_fail_win(q, ERROR_WINHTTP_TIMEOUT); goto next; }
+                if (left < t_conn) t_conn = (int)left;
+                if (left < t_send) t_send = (int)left;
+                if (left < t_recv) t_recv = (int)left;
+            }
+            WinHttpSetTimeouts(r, t_conn, t_conn, t_send, t_recv);
+        }
         if (wh_headers(q, r, drop_host, drop_body) != 0) goto next;
         if (login && !WinHttpAddRequestHeaders(r, login, (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD)) { wh_fail_win(q, GetLastError()); goto next; }
         if (q->ask_gz && !WinHttpAddRequestHeaders(r, L"Accept-Encoding: gzip", (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD)) { wh_fail_win(q, GetLastError()); goto next; }
@@ -16450,6 +16601,22 @@ static void wh_exchange(WhReq* q) {
 }
 #endif
 
+/* client.with_timeout(ms): the same client, but a whole request (redirects and all) may take at most ms; 0 or less = no limit. */
+HuaVal hua_http_with_timeout(HuaVal cap, HuaVal ms) {
+    HuaVal v = make_cap(CAP_HTTP);
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_http) {
+        HuaBox* bx = (HuaBox*)cap.as.cap->fake_http;
+        if (bx->rc > 0) bx->rc++;
+        v.as.cap->fake_http = cap.as.cap->fake_http;
+    }
+    v.as.cap->http_timeout_ms = (ms.tag == HUA_INT && ms.as.i > 0) ? ms.as.i : 0;
+    return v;
+}
+
+static int64_t http_limit_of(HuaVal cap) { return cap.tag == HUA_CAP ? cap.as.cap->http_timeout_ms : 0; }
+/* the moment a limit runs out (0 = never); a huge limit does not wrap */
+static int64_t http_deadline(int64_t limit) { return limit > 0 ? rt_mono_ms() + (limit > (int64_t)1 << 50 ? (int64_t)1 << 50 : limit) : 0; }
+
 /* http.fake route lookup. A route whose value is a list gives its answers one per request, in order (the list shrinks); once they are
    all used the route answers "no fake answers left". Returns 0 no route, 1 answer in *out, 2 the list is used up. */
 static int http_fake_take(HuaVal cap, HuaVal url, HuaVal* out) {
@@ -16466,6 +16633,72 @@ static int http_fake_take(HuaVal cap, HuaVal url, HuaVal* out) {
     hua_map_set(routes, url, rest);
     return 1;
 }
+
+#ifdef _WIN32
+/* A limited request runs on its own thread, so that a server sending a byte at a time cannot hold the program past the limit.
+   Whoever lets go last (the caller or the thread) frees the job. */
+typedef struct {
+    WhReq q;
+    volatile LONG refs;
+    volatile int cancel;
+    char* out; size_t len, size;
+} WhJob;
+
+static char* wh_copy(const char* s, size_t n) {
+    char* p = (char*)wh_alloc(n + 1);
+    if (n) memcpy(p, s, n);
+    p[n] = 0;
+    return p;
+}
+
+static void wh_job_put(void* sp, const char* d, size_t n) {
+    WhJob* j = (WhJob*)sp;
+    if (j->len + n + 1 > j->size) {
+        size_t ns = j->size ? j->size * 2 : 4096;
+        while (ns < j->len + n + 1) ns *= 2;
+        char* nb = (char*)realloc(j->out, ns);
+        if (!nb) { fprintf(stderr, "fault[R809]: out of memory\n"); exit(1); }
+        j->out = nb; j->size = ns;
+    }
+    memcpy(j->out + j->len, d, n);
+    j->len += n;
+    j->out[j->len] = 0;
+}
+
+static void wh_job_drop(WhJob* j) {
+    if (InterlockedDecrement(&j->refs) != 0) return;
+    free((void*)j->q.method); free((void*)j->q.url); free((void*)j->q.hdrs); free((void*)j->q.body);
+    free(j->out);
+    free(j);
+}
+
+static DWORD WINAPI wh_job_run(LPVOID arg) {
+    WhJob* j = (WhJob*)arg;
+    wh_exchange(&j->q);
+    wh_job_drop(j);
+    return 0;
+}
+
+/* NULL: no thread. Otherwise the caller drops the job; *late says the limit ran out. */
+static WhJob* wh_limited(const WhReq* q, int64_t limit, int* late) {
+    WhJob* j = (WhJob*)wh_alloc(sizeof *j);
+    memset(j, 0, sizeof *j);
+    j->q = *q;
+    j->q.method = wh_copy(q->method, strlen(q->method));
+    j->q.url = wh_copy(q->url, strlen(q->url));
+    j->q.hdrs = wh_copy(q->hdrs, strlen(q->hdrs));
+    j->q.body = wh_copy(q->body, q->blen);
+    j->q.sink = j; j->q.put = wh_job_put; j->q.cancel = &j->cancel;
+    j->q.deadline = http_deadline(limit);
+    j->refs = 2;
+    HANDLE th = CreateThread(NULL, 0, wh_job_run, j, 0, NULL);
+    if (!th) { j->refs = 1; wh_job_drop(j); return NULL; }
+    *late = WaitForSingleObject(th, limit > 0x7FFFFFFF ? 0x7FFFFFFF : (DWORD)limit) != WAIT_OBJECT_0;
+    if (*late) j->cancel = 1;
+    CloseHandle(th);
+    return j;
+}
+#endif
 
 HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVal headers) {
     const char* bptr; size_t blen;
@@ -16500,23 +16733,34 @@ HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaV
         if (wh_named(h, n, "accept-encoding,")) q.ask_gz = 0;   /* the caller asked: the bytes come back as sent */
         h += n + (e ? 2 : 0);
     }
-    wh_exchange(&q);
+    WhJob* job = NULL;
+    int64_t limit = http_limit_of(cap);
+    if (limit > 0) {
+        int late = 0;
+        job = wh_limited(&q, limit, &late);
+        if (!job) { xfree(hb.buf); return HTTP_FAILED(url, "cannot start a thread for the request"); }
+        if (late) { wh_job_drop(job); xfree(hb.buf); return HTTP_TIMED_OUT(url); }
+        q = job->q;
+    } else wh_exchange(&q);
     xfree(hb.buf);
+    const char* rb = job ? job->out : resp.buf;
+    size_t rn = job ? job->len : resp.len;
     HuaVal res;
-    if (q.fail == WHF_NONE && q.gz && resp.len > 0) {
-        HuaVal un = hua_gzip_unpack(hua_bytes_n(resp.buf, resp.len), hua_int((int64_t)HTTP_OUT_CAP));
+    if (q.fail == WHF_NONE && q.gz && rn > 0) {
+        HuaVal un = hua_gzip_unpack(hua_bytes_n(rb, rn), hua_int((int64_t)HTTP_OUT_CAP));
         if (un.tag == HUA_RES && un.as.res.ok) {
             HuaVal ub = *un.as.res.val;
             res = hua_pass(make_http_response((int64_t)q.status, (const char*)ub.as.y->data, (size_t)ub.as.y->len));
         } else res = HTTP_FAILED(url, "the gzip-compressed reply could not be unpacked");
-    } else if (q.fail == WHF_NONE) res = hua_pass(make_http_response((int64_t)q.status, resp.buf ? resp.buf : "", resp.len));
+    } else if (q.fail == WHF_NONE) res = hua_pass(make_http_response((int64_t)q.status, rb ? rb : "", rn));
     else if (q.fail == WHF_BADURL) res = HTTP_BAD_URL(url);
     else if (q.fail == WHF_TEXT) res = HTTP_FAILED(url, q.why);
     else res = http_win_error(url, q.werr);
+    if (job) wh_job_drop(job);
     xfree(resp.buf);
     return res;
 #else
-    return http_native_request(mstr, url, bptr, blen, headers);
+    return http_native_request(mstr, url, bptr, blen, headers, http_limit_of(cap));
 #endif
 }
 
@@ -16549,6 +16793,7 @@ typedef struct {
     volatile int orphan;       /* closed while still running: the worker cleans up */
     int64_t seq;               /* grows with each stream opened (see rt_handles_close_new) */
     long status;
+    int64_t deadline;          /* with_timeout: the end of the whole stream, 0 = none */
     char* buf;                 /* data that has arrived and not been read yet */
     size_t len, cap;
     char err[96];
@@ -16624,11 +16869,12 @@ static DWORD WINAPI rt_stream_worker(LPVOID arg) {
     q.method = s->method; q.url = s->url; q.hdrs = s->hdrs; q.body = s->body; q.blen = strlen(s->body);
     q.idle_ms = 600000;   /* a reply can take minutes to be written: wait up to 10 minutes between chunks */
     q.sink = s; q.put = rt_stream_put_locked; q.cancel = &s->cancel;
+    q.deadline = s->deadline;
     wh_exchange(&q);
     s->status = (long)q.status;
     if (q.fail == WHF_NONE) rt_stream_finish(s, 1, NULL);
     else rt_stream_finish(s, 2, q.fail == WHF_BADURL ? "invalid url" : q.fail == WHF_TEXT ? q.why
-        : q.in_body && q.werr == 12002 ? "timed out" : q.opened ? "request failed" : "connection failed");
+        : (q.in_body || q.deadline) && q.werr == 12002 ? "timed out" : q.opened ? "request failed" : "connection failed");
     return 0;
 }
 #else
@@ -16695,6 +16941,7 @@ HuaVal hua_http_stream(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVa
     s->body = rt_dup(bstr);
     s->hdrs = rt_dup(hb.buf);
     xfree(hb.buf);
+    s->deadline = http_deadline(http_limit_of(cap));
     s->th = CreateThread(NULL, 0, rt_stream_worker, s, 0, NULL);
     if (!s->th) { rt_stream_free(s); return hua_int(0); }
     CloseHandle(s->th);
@@ -16703,7 +16950,7 @@ HuaVal hua_http_stream(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVa
     {
         HttpC* c = hc_new(mstr, ustr, bstr, strlen(bstr), hb.buf, 1, s, hc_sink_put, hc_sink_reset);
         if (!c) { snprintf(s->err, sizeof(s->err), "the url is not valid"); s->state = 2; }
-        else s->hc = c;
+        else { c->all_deadline = http_deadline(http_limit_of(cap)); s->hc = c; }
         xfree(hb.buf);
     }
 #endif

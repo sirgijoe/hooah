@@ -1,0 +1,68 @@
+// A client that does not read its answer must not hold up the server (B93). Real sockets on this machine.
+use httpd
+
+// the bytes of an answer far larger than a socket's buffers
+rule big() Bytes
+    t = "0123456789abcdef"
+    each i from 0..20
+        t = t + t
+    end
+    Bytes(t)
+end
+
+rule scene(n net.Net, stop signal.Watch, clock time.Clock) Text fails net.Error
+    srv = httpd.start(n, "127.0.0.1:0", httpd.default_limits())?
+    addr = f"127.0.0.1:{httpd.port(n, srv)}"
+    slow = n.connect(addr, 2000)?
+    defer n.close(slow)
+    n.write(slow, "GET /big HTTP/1.1\r\nhost: a\r\n\r\n")?
+    st = httpd.step(n, srv, stop, 1000)
+    st = httpd.step(n, st.server, stop, 1000)
+    asked = st.jobs.len
+    body = big()
+    t0 = clock.mono_ms()
+    srv = httpd.respond(n, st.server, st.jobs[0], httpd.bytes_response(200, "text/plain", body))
+    quick = clock.mono_ms() - t0 < 2000
+    // another client is served while the first has read nothing
+    other = n.connect(addr, 2000)?
+    defer n.close(other)
+    n.write(other, "GET /small HTTP/1.1\r\nhost: a\r\n\r\n")?
+    served = false
+    each i from 0..20
+        st = httpd.step(n, srv, stop, 50)
+        srv = st.server
+        each job from st.jobs
+            srv = httpd.respond(n, srv, job, httpd.text_response(200, "small"))
+            served = true
+        end
+        if served
+            break
+        end
+    end
+    reply = n.read(other, 4096, 2000)?
+    // now the slow one reads: the whole answer arrives
+    got = 0
+    each i from 0..2000
+        st = httpd.step(n, srv, stop, 0)
+        srv = st.server
+        when n.read(slow, 1048576, 100)
+            Pass(chunk) =>
+                got = got + chunk.len
+                if chunk.is_empty
+                    break
+                end
+            Fail(e) => got = got
+        end
+        if got > body.len
+            break
+        end
+    end
+    Pass(f"asked {asked}, quick {quick}, other {served and reply.len > 0}, whole {got > body.len}")
+end
+
+rule main(sys)
+    when scene(sys.net, sys.signals, sys.clock)
+        Pass(t) => sys.print(t)
+        Fail(e) => sys.print(f"failed: {e}")
+    end
+end

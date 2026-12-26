@@ -64,6 +64,7 @@ rule _opens(bt Text, m Text) Text
         "net.Net.connect", "net.Net.accept" => return "connection"
         "net.Net.listen" => return "listener"
         "net.Net.udp_bind" => return "socket"
+        "net.Net.connect_start" => return "socket"
         "http.Client.stream" => return "stream"
         "jobs.Runner.copy" => return "job"
         "ui.Ui.win_open" => return "window"
@@ -121,7 +122,7 @@ rule _is_result(prog ast.ProgramAst, id Int) Bool
         ast.ECall(callee, _, _) =>
             if _valid(prog, callee)
                 when prog.exprs[callee].kind
-                    ast.EField(_, m) => return m in ["open", "connect", "listen", "accept", "udp_bind", "or_err", "ok_or"]
+                    ast.EField(_, m) => return m in ["open", "connect", "connect_start", "listen", "accept", "udp_bind", "or_err", "ok_or"]
                     _ => return false
                 end
             end

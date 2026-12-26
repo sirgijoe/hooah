@@ -1,0 +1,28 @@
+// The other end for net_nowait.hua: it prints its port, then answers every request a byte at a time, for ever slowly.
+rule serve(n net.Net, out io.Out, clock time.Clock) Nothing fails net.Error
+    ls = n.listen("127.0.0.1:0")?
+    defer n.close(ls)
+    out.print(Text(n.local_port(ls)))
+    // one connection per request that net_nowait.hua makes
+    each i from 0..3
+        c = n.accept(ls, 20000)?
+        defer n.close(c)
+        _ = n.read(c, 4096, 5000)?
+        n.write(c, "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n")?
+        each j from 0..40
+            clock.sleep(150)
+            when n.write(c, "x")
+                Pass(_) => continue
+                Fail(_) => break
+            end
+        end
+    end
+    Pass(Nothing)
+end
+
+rule main(sys)
+    when serve(sys.net, sys.out, sys.clock)
+        Pass(_) => return
+        Fail(e) => sys.warn(f"server: {e}")
+    end
+end

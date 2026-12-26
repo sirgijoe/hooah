@@ -227,6 +227,7 @@ struct HuaCap {
     HuaVal* fake_replies;
     int64_t reply_idx;
     HuaVal* fake_http;
+    int64_t http_timeout_ms;   /* http.Client.with_timeout(ms): the most a whole request may take; 0 = no limit */
     HuaVal* fake_procs;
     HuaVal* proc_env;     /* proc.Runner.with_env(map): the names -> values added to the child environment */
     HuaVal* fake_env;     /* env.fake(map): the read-only names -> values */
@@ -814,6 +815,10 @@ HuaVal hua_net_accept(HuaVal cap, HuaVal id, HuaVal timeout);
 HuaVal hua_net_connect(HuaVal cap, HuaVal addr, HuaVal timeout);
 HuaVal hua_net_read(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout);
 HuaVal hua_net_write(HuaVal cap, HuaVal id, HuaVal data);
+HuaVal hua_net_write_some(HuaVal cap, HuaVal id, HuaVal data, HuaVal timeout);
+HuaVal hua_net_connect_start(HuaVal cap, HuaVal addr);
+HuaVal hua_net_connect_poll(HuaVal cap, HuaVal id, HuaVal timeout);
+HuaVal hua_http_with_timeout(HuaVal cap, HuaVal ms);
 HuaVal hua_net_wait(HuaVal cap, HuaVal ids, HuaVal timeout);
 HuaVal hua_net_udp_bind(HuaVal cap, HuaVal addr);
 HuaVal hua_net_udp_send(HuaVal cap, HuaVal id, HuaVal addr, HuaVal data);

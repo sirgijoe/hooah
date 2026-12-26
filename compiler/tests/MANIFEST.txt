@@ -36,6 +36,8 @@ pass compiler/tests/apps_bugs1/json_big_int.hua
 probe compiler/tests/apps_bugs1/keep_mode.hua
 probe compiler/tests/apps_bugs1/link_write.hua
 probe compiler/tests/apps_bugs1/net_stall.hua
+probe compiler/tests/apps_bugs1/net_nowait.hua
+probe compiler/tests/apps_bugs1/nowait_server.hua
 probe compiler/tests/apps_bugs1/stdin_line.hua
 pass compiler/tests/apps_bugs1/sync_fake.hua
 probe compiler/tests/apps_bugs1/sync_real.hua

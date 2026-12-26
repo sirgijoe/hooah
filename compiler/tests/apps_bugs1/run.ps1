@@ -61,6 +61,25 @@ Build "port_taken"
 RunIn $T "`"$T\port_taken.exe`""
 Test-Line "taken reopened" "net.listen on a taken port"
 
+# write_some, connect_start/connect_poll and with_timeout: none of them waits longer than asked
+Build "nowait_server"
+Build "net_nowait"
+RunIn $T "`"$T\net_nowait.exe`" `"$T\nowait_server.exe`""
+Test-Line "stopped true, fast true, read all true, then 5" "write_some to a peer that does not read"
+Test-Line "quick true, ready 1, open true, read 2" "connect_start, wait, connect_poll"
+Test-Line "open false, fast true" "connect_start to an address that does not answer"
+Test-Line "refused: Fail" "connect_start to a refused port"
+Test-Line "timed out, in time true" "with_timeout on a reply that trickles in"
+Test-Line "stream failed:timed out, in time true" "with_timeout on a stream"
+Test-Line "fake true" "with_timeout on a fake client"
+
+# a web server goes on serving while one client does not read its answer
+$script:n++
+$script:lines = @(& cmd /c "`"$Hua`" build `"$Root\plugins\httpd\tests\slow_reader.hua`" -OutExe `"$T\slow_reader.exe`" 2>&1" | ForEach-Object { "$_" })
+if ($LASTEXITCODE -ne 0) { Write-Output "FAIL apps_bugs1 (Windows): build slow_reader.hua: $($script:lines -join ' | ')"; $script:fail = 1 }
+RunIn $T "`"$T\slow_reader.exe`""
+Test-Line "asked 1, quick true, other true, whole true" "httpd and a client that does not read"
+
 # files.sync
 Build "sync_real"
 New-Item -ItemType Directory -Force "$T\sy" | Out-Null

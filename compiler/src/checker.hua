@@ -2433,6 +2433,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "rand.pick" => return "L"
         "rand.shuffled" => return "L"
         "http.get" => return "T"
+        "http.with_timeout" => return "I"
         "http.post" => return "T,TY,T"
         "http.request" => return "T,T,TY,M"
         "http.stream" => return "T,T,T,M"
@@ -2457,6 +2458,9 @@ rule _builtin_sig(kind Text, name Text) Text
         "net.local_port" => return "I"
         "net.accept" => return "I,I"
         "net.connect" => return "T,I"
+        "net.connect_start" => return "T"
+        "net.connect_poll" => return "I,I"
+        "net.write_some" => return "I,TY,I"
         "net.read" => return "I,I,I"
         "net.write" => return "I,TY"
         "net.peer" => return "I"
@@ -6245,8 +6249,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "env.Env"
                     else if bt == "env.Env" and mname == "get"
                         ty = "Text?"
-                    else if bt == "net.Net" and mname in ["listen", "accept", "connect", "udp_bind"]
+                    else if bt == "net.Net" and mname in ["listen", "accept", "connect", "udp_bind", "connect_start", "write_some"]
                         ty = "Int!net.Error"
+                    else if bt == "net.Net" and mname == "connect_poll"
+                        ty = "Bool!net.Error"
                     else if bt == "net.Net" and mname in ["local_port"]
                         ty = "Int"
                     else if bt == "net.Net" and mname == "peer"
@@ -6343,6 +6349,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         end
                     else if bt == "StdMod:http" and mname in ["BadUrl", "Unreachable", "TimedOut", "Tls", "Failed"]
                         ty = "http.Error"
+                    else if bt == "http.Client" and mname == "with_timeout"
+                        ty = "http.Client"
                     else if bt == "http.Client" and mname in ["get", "post", "request"]
                         ty = "http.Response!http.Error"
                     else if bt == "http.Client" and mname == "stream"
@@ -11298,6 +11306,7 @@ rule builtin_signatures() [Text]
         "`client.read(id)` -> `Text`",
         "`client.state(id)` -> `Text`",
         "`client.close(id)` -> `Nothing`",
+        "`client.with_timeout(ms)` -> `http.Client`",
         "`proc.fake(routes)` -> `proc.Runner`",
         "`proc.fake(routes, codes)` -> `proc.Runner`",
         "`runner.run(cmd)` -> `proc.Result fails Text`",
@@ -11324,6 +11333,9 @@ rule builtin_signatures() [Text]
         "`n.listen(addr)` -> `Int fails net.Error`",
         "`n.accept(listener, ms)` -> `Int fails net.Error`",
         "`n.connect(addr, ms)` -> `Int fails net.Error`",
+        "`n.connect_start(addr)` -> `Int fails net.Error`",
+        "`n.connect_poll(id, ms)` -> `Bool fails net.Error`",
+        "`n.write_some(conn, data, ms)` -> `Int fails net.Error`",
         "`n.udp_bind(addr)` -> `Int fails net.Error`",
         "`n.read(conn, max, ms)` -> `Bytes fails net.Error`",
         "`n.write(conn, data)` -> `Nothing fails net.Error`",

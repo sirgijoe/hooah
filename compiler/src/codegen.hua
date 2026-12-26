@@ -3888,13 +3888,13 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                         return f"hua_proc_write({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                     end
                     if ctx.prog.exprs[base_id].ty == "net.Net"
-                        if mname in ["listen", "local_port", "peer", "close", "udp_bind"] and args.len == 1
+                        if mname in ["listen", "local_port", "peer", "close", "udp_bind", "connect_start"] and args.len == 1
                             return f"hua_net_{mname}({be}, {_emit_expr(ctx, args[0])})"
                         end
-                        if mname in ["accept", "connect", "write", "wait"] and args.len == 2
+                        if mname in ["accept", "connect", "write", "wait", "connect_poll"] and args.len == 2
                             return f"hua_net_{mname}({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                         end
-                        if mname in ["read", "udp_send", "udp_recv"] and args.len == 3
+                        if mname in ["read", "udp_send", "udp_recv", "write_some"] and args.len == 3
                             return f"hua_net_{mname}({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])})"
                         end
                     end
@@ -3962,6 +3962,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     end
                     if (mname == "printed" or mname == "asked") and args.len == 0
                         return f"hua_cap_printed({be})"
+                    end
+                    if mname == "with_timeout" and args.len == 1 and ctx.prog.exprs[base_id].ty == "http.Client"
+                        return f"hua_http_with_timeout({be}, {_emit_expr(ctx, args[0])})"
                     end
                     if mname == "stream" and args.len == 4 and ctx.prog.exprs[base_id].ty == "http.Client"
                         return f"hua_http_stream({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])}, {_emit_expr(ctx, args[3])})"

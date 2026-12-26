@@ -43,6 +43,25 @@ if build port_taken; then
   has "$T/o" "$W" "net.listen on a taken port"
 fi
 
+# ---- write_some, connect_start/connect_poll and with_timeout: none of them waits longer than asked
+if build nowait_server && build net_nowait; then
+  timeout 60 "$T/net_nowait" "$T/nowait_server" >"$T/o" 2>&1
+  has "$T/o" "stopped true, fast true, read all true, then 5" "write_some to a peer that does not read"
+  has "$T/o" "quick true, ready 1, open true, read 2" "connect_start, wait, connect_poll"
+  has "$T/o" "open false, fast true" "connect_start to an address that does not answer"
+  has "$T/o" "refused: Fail" "connect_start to a refused port"
+  has "$T/o" "timed out, in time true" "with_timeout on a reply that trickles in"
+  has "$T/o" "stream failed:timed out, in time true" "with_timeout on a stream"
+  has "$T/o" "fake true" "with_timeout on a fake client"
+fi
+
+# ---- a web server goes on serving while one client does not read its answer
+n=$((n+1))
+if sh "$HS" build "$ROOT/plugins/httpd/tests/slow_reader.hua" -o "$T/slow_reader" >"$T/build.out" 2>&1; then
+  timeout 60 "$T/slow_reader" >"$T/o" 2>&1
+  has "$T/o" "asked 1, quick true, other true, whole true" "httpd and a client that does not read"
+else bad "slow_reader.hua does not build: $(head -c 500 "$T/build.out")"; fi
+
 # ---- an argument or a variable that is not UTF-8 becomes text with replacement marks
 if build bad_env; then
   # run without `timeout`: the one in newer Ubuntu refuses such an argument itself

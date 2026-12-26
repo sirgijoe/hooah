@@ -78,6 +78,9 @@ data Conn
     served Int
     pending Bool
     need_more Bool   // the buffer holds part of a request: nothing to do until more bytes arrive
+    out Bytes        // the part of an answer the client has not taken yet
+    last Bool        // close once `out` has gone
+    stalls Int       // turns in a row, while stopping, in which the client took nothing
 end
 
 data Server
@@ -779,7 +782,7 @@ rule _conn_step(n net.Net, c Conn, readable Bool, lim Limits) _Step
                     n.close(c.id)
                     return _Step(c, false, Absent)
                 end
-                cur = Conn(c.id, c.buf.concat(chunk), c.served, false, false)
+                cur = Conn(c.id, c.buf.concat(chunk), c.served, false, false, Bytes(""), false, 0)
         end
     end
     if cur.buf.is_empty or cur.need_more
@@ -788,17 +791,55 @@ rule _conn_step(n net.Net, c Conn, readable Bool, lim Limits) _Step
     p = parse_request(cur.buf, lim)
     when p
         Fail(e) =>
-            _ = n.write(cur.id, render(error_response(e), "GET", false))
+            _ = n.write_some(cur.id, render(error_response(e), "GET", false), 0)
             n.close(cur.id)
             return _Step(cur, false, Absent)
         Pass(got) =>
             when got
-                NeedMore => return _Step(Conn(cur.id, cur.buf, cur.served, false, true), true, Absent)
+                NeedMore => return _Step(Conn(cur.id, cur.buf, cur.served, false, true, Bytes(""), false, 0), true, Absent)
                 Got(req, used) =>
-                    nc = Conn(cur.id, cur.buf[used..cur.buf.len], cur.served + 1, true, false)
+                    nc = Conn(cur.id, cur.buf[used..cur.buf.len], cur.served + 1, true, false, Bytes(""), false, 0)
                     return _Step(nc, true, Hold(Job(cur.id, req)))
             end
     end
+end
+
+// Offer a connection what is still owed to it, without waiting: a client that does not read holds up no one else. While
+// stopping, a client that takes nothing for 250 turns (about 5 s) is dropped, so that `done` is reached.
+rule _flush(n net.Net, c Conn, stopping Bool) _Step
+    sent = 0
+    when n.write_some(c.id, c.out, 0)
+        Fail(e) =>
+            n.close(c.id)
+            return _Step(c, false, Absent)
+        Pass(k) => sent = k
+    end
+    if sent >= c.out.len
+        if c.last or stopping
+            n.close(c.id)
+            return _Step(c, false, Absent)
+        end
+        return _Step(Conn(c.id, c.buf, c.served, false, false, Bytes(""), false, 0), true, Absent)
+    end
+    stalls = 0
+    if stopping and sent == 0
+        stalls = c.stalls + 1
+    end
+    if stalls > 250
+        n.close(c.id)
+        return _Step(c, false, Absent)
+    end
+    _Step(Conn(c.id, c.buf, c.served, true, false, c.out[sent..c.out.len], c.last, stalls), true, Absent)
+end
+
+// Whether any connection still has part of an answer to take.
+rule _owes(conns [Conn]) Bool
+    each c from conns
+        if not c.out.is_empty
+            return true
+        end
+    end
+    false
 end
 
 // Close the listener and every idle connection; connections waiting for their answer stay until respond.
@@ -841,6 +882,10 @@ rule step(n net.Net, srv Server, stop signal.Watch, ms Int) Stepped
         end
     end
     wait_ms = ms
+    // an answer not yet taken is offered again soon: `wait` only says when there is something to read
+    if (ms < 0 or ms > 20) and _owes(s.conns)
+        wait_ms = 20
+    end
     if buffered
         wait_ms = 0
     end
@@ -852,7 +897,7 @@ rule step(n net.Net, srv Server, stop signal.Watch, ms Int) Stepped
             a = n.accept(s.listener, 0)
             when a
                 Fail(e) => break
-                Pass(cid) => conns.add(Conn(cid, Bytes(""), 0, false, false))
+                Pass(cid) => conns.add(Conn(cid, Bytes(""), 0, false, false, Bytes(""), false, 0))
             end
             k += 1
         end
@@ -868,7 +913,12 @@ rule step(n net.Net, srv Server, stop signal.Watch, ms Int) Stepped
     kept = [Conn]()
     jobs = [Job]()
     each c from conns
-        st = _conn_step(n, c, c.id in ready, s.limits)
+        st = _Step(c, true, Absent)
+        if c.out.is_empty
+            st = _conn_step(n, c, c.id in ready, s.limits)
+        else
+            st = _flush(n, c, s.stopping)
+        end
         if st.alive
             kept.add(st.conn)
         end
@@ -881,7 +931,8 @@ rule step(n net.Net, srv Server, stop signal.Watch, ms Int) Stepped
 end
 
 // Send the response for a job (keep-alive unless the client, the request limit or a stop says close) and give back the
-// server. A connection that is gone, or whose write fails, is dropped.
+// server. It never waits: what the client does not take now is kept and sent by later `step` calls. A connection that is
+// gone, or whose write fails, is dropped.
 rule respond(n net.Net, srv Server, job Job, resp Response) Server
     i = _conn_index(srv.conns, job.conn)
     if i < 0
@@ -889,18 +940,26 @@ rule respond(n net.Net, srv Server, job Job, resp Response) Server
     end
     c = srv.conns[i]
     keep = wants_keep_alive(job.req) and c.served < srv.limits.max_requests and not srv.stopping
-    w = n.write(job.conn, render(resp, job.req.method, keep))
+    wire = c.out.concat(render(resp, job.req.method, keep))
+    sent = 0
+    failed = false
+    when n.write_some(job.conn, wire, 0)
+        Pass(k) => sent = k
+        Fail(e) => failed = true
+    end
     kept = [Conn]()
     j = 0
     while j < srv.conns.len
         if j != i
             kept.add(srv.conns[j])
-        else if w.is_pass and keep
-            kept.add(Conn(c.id, c.buf, c.served, false, false))
+        else if not failed and sent < wire.len
+            kept.add(Conn(c.id, c.buf, c.served, true, false, wire[sent..wire.len], not keep, 0))
+        else if not failed and keep
+            kept.add(Conn(c.id, c.buf, c.served, false, false, Bytes(""), false, 0))
         end
         j += 1
     end
-    if w.is_fail or not keep
+    if failed or (not keep and sent >= wire.len)
         n.close(job.conn)
     end
     Server(srv.listener, kept, srv.limits, srv.stopping)

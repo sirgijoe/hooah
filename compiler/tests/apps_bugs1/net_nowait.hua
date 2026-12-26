@@ -1,0 +1,134 @@
+// The three calls that keep one slow party from stopping a program: write_some, connect_start/connect_poll, with_timeout.
+// Argument: the path of the built nowait_server.
+
+// write_some: a peer that does not read ends the writing with 0, soon; after the peer reads, writing goes on.
+rule slow_reader(n net.Net, clock time.Clock) Text fails net.Error
+    ls = n.listen("127.0.0.1:0")?
+    defer n.close(ls)
+    c = n.connect(f"127.0.0.1:{n.local_port(ls)}", 2000)?
+    defer n.close(c)
+    s = n.accept(ls, 2000)?
+    defer n.close(s)
+    big = "0123456789abcdef"
+    each i from 0..16
+        big = big + big
+    end
+    t0 = clock.mono_ms()
+    sent = 0
+    stopped = false
+    each i from 0..200
+        k = n.write_some(c, big, 100)?
+        sent = sent + k
+        if k == 0
+            stopped = true
+            break
+        end
+    end
+    took = clock.mono_ms() - t0
+    got = 0
+    while got < sent
+        b = n.read(s, 1048576, 2000)?
+        if b.len == 0
+            break
+        end
+        got = got + b.len
+    end
+    more = n.write_some(c, "after", 2000)?
+    Pass(f"stopped {stopped}, fast {took < 5000}, read all {got == sent and sent > 0}, then {more}")
+end
+
+// connect_start returns at once; poll says when it is open, wait sees it too.
+rule waiting_connect(n net.Net, clock time.Clock) Text fails net.Error
+    ls = n.listen("127.0.0.1:0")?
+    defer n.close(ls)
+    t0 = clock.mono_ms()
+    c = n.connect_start(f"127.0.0.1:{n.local_port(ls)}")?
+    defer n.close(c)
+    quick = clock.mono_ms() - t0 < 1000
+    ready = n.wait([c], 5000)
+    open = n.connect_poll(c, 5000)?
+    s = n.accept(ls, 2000)?
+    defer n.close(s)
+    n.write(c, "hi")?
+    b = n.read(s, 16, 2000)?
+    Pass(f"quick {quick}, ready {ready.len}, open {open}, read {b.len}")
+end
+
+// an address nothing answers at: neither call may wait longer than asked
+rule unanswered(n net.Net, clock time.Clock) Text
+    t0 = clock.mono_ms()
+    when n.connect_start("10.255.255.1:9")
+        Pass(c) =>
+            defer n.close(c)
+            when n.connect_poll(c, 200)
+                Pass(open) => return f"open {open}, fast {clock.mono_ms() - t0 < 1500}"
+                Fail(_) => return f"open false, fast {clock.mono_ms() - t0 < 1500}"
+            end
+        Fail(_) => return f"open false, fast {clock.mono_ms() - t0 < 1500}"
+    end
+end
+
+// a refused port ends in a Fail from poll or from start
+rule refused(n net.Net) Text
+    when n.connect_start("127.0.0.1:1")
+        Pass(c) =>
+            defer n.close(c)
+            when n.connect_poll(c, 10000)
+                Pass(open) => return f"refused: open {open}"
+                Fail(_) => return "refused: Fail"
+            end
+        Fail(_) => return "refused: Fail"
+    end
+end
+
+// a reply that trickles in ends at the limit, not after the last byte
+rule trickle(client http.Client, clock time.Clock, url Text) Text
+    t0 = clock.mono_ms()
+    what = "answered"
+    when client.with_timeout(700).get(url)
+        Pass(_) => what = "answered"
+        Fail(e) =>
+            when e
+                http.TimedOut(_) => what = "timed out"
+                _ => what = f"other: {e}"
+            end
+    end
+    took = clock.mono_ms() - t0
+    f"{what}, in time {took >= 500 and took < 3000}"
+end
+
+rule trickle_stream(client http.Client, clock time.Clock, url Text) Text
+    t0 = clock.mono_ms()
+    id = client.with_timeout(700).stream("GET", url, "", {Text: Text}())
+    state = "running"
+    while state == "running" and clock.mono_ms() - t0 < 6000
+        clock.sleep(20)
+        _ = client.read(id)
+        state = client.state(id)
+    end
+    client.close(id)
+    f"stream {state}, in time {clock.mono_ms() - t0 < 3000}"
+end
+
+rule main(sys)
+    when slow_reader(sys.net, sys.clock)
+        Pass(t) => sys.print(t)
+        Fail(e) => sys.print(f"slow_reader failed: {e}")
+    end
+    when waiting_connect(sys.net, sys.clock)
+        Pass(t) => sys.print(t)
+        Fail(e) => sys.print(f"waiting_connect failed: {e}")
+    end
+    sys.print(unanswered(sys.net, sys.clock))
+    sys.print(refused(sys.net))
+    server = sys.proc.start(sys.args[0], [], ".")
+    defer sys.proc.close(server)
+    port = sys.proc.read_line(server).or("0")
+    url = f"http://127.0.0.1:{port}/"
+    sys.print(trickle(sys.http, sys.clock, url))
+    sys.print(trickle_stream(sys.http, sys.clock, url))
+    // a fake client keeps its routes under a limit
+    fake = http.fake({"http://x/": "ok"}).with_timeout(5)
+    sys.print(f"fake {fake.get("http://x/").is_pass}")
+    sys.proc.kill(server)
+end

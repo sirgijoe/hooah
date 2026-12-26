@@ -27,7 +27,7 @@
     },
     "httpd": {
       "version": "0.1.0",
-      "manifest": "sha256:e542c143d66eb2eedf6d3f4257a169c4b5088cae0b994b27ca841785f929568b"
+      "manifest": "sha256:12ea7b2f33ad7dd07c17de4aafb43b199bab3f4679ed9ca551833272bf69c1fb"
     },
     "image": {
       "version": "0.1.0",
@@ -35,7 +35,7 @@
     },
     "ini": {
       "version": "0.1.0",
-      "manifest": "sha256:e2f1103f479c80ce806d6b06d8f74a237f4949210476efe9a29c348517e36fb8"
+      "manifest": "sha256:740978765ebb24bc5a30d2760dba2bd52e04c333b2c31da08f54b5739545a31a"
     },
     "ipnet": {
       "version": "0.1.0",
