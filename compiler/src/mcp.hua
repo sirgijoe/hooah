@@ -1100,7 +1100,7 @@ end
 
 rule _collect_hua_hashes(files fs.Files, cfg McpCfg, base Text, rel Text, depth Int) [Text]
     out = [Text]()
-    if depth > 8
+    if depth > 40
         return out
     end
     dir = base
@@ -1128,11 +1128,12 @@ rule _collect_hua_hashes(files fs.Files, cfg McpCfg, base Text, rel Text, depth 
                 if st.is_link and not _is_within(files.realpath(full).or(""), cfg.work_root, cfg.is_win)
                     continue
                 end
-                if st.is_folder
+                // a linked folder is not followed past 8 levels, so links that point back up cannot multiply without end
+                if st.is_folder and not (st.is_link and depth >= 8)
                     each child_h from _collect_hua_hashes(files, cfg, base, sub_rel, depth + 1)
                         out.add(child_h)
                     end
-                else if name.ends_with(".hua") or name == "hua.toml"
+                else if not st.is_folder and (name.ends_with(".hua") or name == "hua.toml")
                     txt = files.read(full).or("")
                     out.add(sub_rel + "=" + hash.sha256(txt))
                 end
@@ -1256,10 +1257,21 @@ rule call_tool_subproc(files fs.Files, runner proc.Runner, cfg McpCfg, name Text
     _call_tool(files, runner, cfg, name, args, seq)
 end
 
+>> _no_bom(f"{Bytes([239, 187, 191]).or(Bytes("")).as_text.or("")}x") == "x"
+>> _no_bom("x") == "x"
+rule _no_bom(s Text) Text
+    mark = Bytes([239, 187, 191]).or(Bytes("")).as_text.or("")
+    if s.starts_with(mark)
+        return s[1..s.len]
+    end
+    s
+end
+
 rule plan_line(files fs.Files, cfg McpCfg, cache McpCache, raw Text) CallPlan
     next_cache = cache
     empty_args = {Text: json.Value}()
-    line = raw.trim
+    // some clients put a byte order mark before the first message
+    line = _no_bom(raw).trim
     if line == ""
         return CallPlan(Absent, false, json.Null, "", empty_args, Absent, next_cache)
     end

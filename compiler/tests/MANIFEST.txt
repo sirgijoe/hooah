@@ -1372,7 +1372,7 @@ pass	plugins/memcached/tests/hostile.hua	26 examples: 26 passed
 support	plugins/memcached/tests/tls_certs.hua
 pass	plugins/memcached/tests/tls_upgrade.hua	22 examples: 22 passed
 pass	plugins/memcached/tests/use_memcached.hua	19 examples: 19 passed
-pass	plugins/jwt/tests/all.hua	40 examples: 40 passed
+pass	plugins/jwt/tests/all.hua	41 examples: 41 passed
 pass	plugins/jwt/tests/fuzz.hua	32 examples: 32 passed
 pass	plugins/jwt/tests/hostile.hua	42 examples: 42 passed
 pass	plugins/jwt/tests/use_jwt.hua	32 examples: 32 passed

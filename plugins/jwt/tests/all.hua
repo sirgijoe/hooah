@@ -101,3 +101,21 @@ rule test_bad_sig() Text
 end
 
 >> test_bad_sig() == "bad signature: JWT signature verification failed"
+
+// an empty secret signs nothing and verifies nothing
+>> empty_secret_refused() == "refused refused"
+rule empty_secret_refused() Text
+    claims = json.Map({"a": json.Int(1)})
+    good = jwt.encode(jwt.JwtHS256, claims, Bytes("k")).or("")
+    e = "signed"
+    when jwt.encode(jwt.JwtHS256, claims, Bytes(""))
+        Fail(_) => e = "refused"
+        Pass(_) => _ = 0
+    end
+    v = "accepted"
+    when jwt.verify(good, Bytes(""), 0, jwt.options())
+        Fail(_) => v = "refused"
+        Pass(_) => _ = 0
+    end
+    f"{e} {v}"
+end

@@ -127,6 +127,9 @@ rule _encode_json(alg Alg, hdr json.Value, claims json.Value, secret Bytes) Text
         json.Map(_) => _ = 0
         _ => return Fail(JwtMisuse("JWT claims must be a JSON object"))
     end
+    if secret.len == 0
+        return Fail(JwtMisuse("the secret is empty: anyone could sign with it"))
+    end
     h_b64 = jwt_hmac.base64url_encode(Bytes(json.emit(hdr)))
     c_b64 = jwt_hmac.base64url_encode(Bytes(json.emit(claims)))
     signing_input = f"{h_b64}.{c_b64}"
@@ -232,6 +235,9 @@ rule verify(token Text, secret Bytes, now_sec Int, o Options) Token fails Error
     end
     if o.leeway_sec < 0
         return Fail(JwtMisuse("Options.leeway_sec cannot be negative"))
+    end
+    if secret.len == 0
+        return Fail(JwtMisuse("the secret is empty: anyone could sign with it"))
     end
     p = _parse_parts(token)?
     if not (p.alg in o.allowed)

@@ -13,7 +13,7 @@
   "fm": "FM-jwt.md",
   "fake": "",
   "files": {
-    "jwt.hua": "sha256:215f44480fde92aab5ff6d4c081b5c052dc3ddae05ebeaada03f2447e8e305fa",
+    "jwt.hua": "sha256:cc6aa61b4640d52e61f3f434400ef32334f40a7185479a76933c1a91f1949720",
     "jwt_hmac.hua": "sha256:0edacb88f6400316ccaa1a64e87eaad5170c06dc7629101f6830c00a167cabda",
     "FM-jwt.md": "sha256:00706c3127ea315451e72f885de8d1c40a904494fd702065fae87217eb883f2d"
   }

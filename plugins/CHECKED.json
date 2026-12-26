@@ -43,7 +43,7 @@
     },
     "jwt": {
       "version": "0.1.0",
-      "manifest": "sha256:206859934770d31c4bd358897507f8b6343873e3c2df3ad82c16c73c1ad8e683"
+      "manifest": "sha256:ed66a149a153477c19d08de14acd76fe250402b00c4ae907f6b50fffa343d218"
     },
     "log": {
       "version": "0.1.0",
