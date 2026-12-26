@@ -38,7 +38,8 @@ fi
 
 # ---- an argument or a variable that is not UTF-8 becomes text with replacement marks
 if build bad_env; then
-  BADV=$(printf 'a\377b') timeout 30 "$T/bad_env" "$(printf 'c\376d')" >"$T/o" 2>&1
+  # run without `timeout`: the one in newer Ubuntu refuses such an argument itself
+  BADV=$(printf 'a\377b') "$T/bad_env" "$(printf 'c\376d')" >"$T/o" 2>&1
   has "$T/o" "[97, 65533, 98] [99, 65533, 100]" "bad bytes in a variable and an argument"
 fi
 
