@@ -65,6 +65,49 @@ int main(void) {
     hua_px_enter_event(1, 0, ek, sizeof(ek)); expect(strcmp(ek, "key:SHIFT_ENTER") == 0, 1, "Shift+Enter");
     hua_px_enter_event(0, 1, ek, sizeof(ek)); expect(strcmp(ek, "key:CTRL_ENTER") == 0, 1, "Ctrl+Enter");
     hua_px_enter_event(1, 1, ek, sizeof(ek)); expect(strcmp(ek, "key:CTRL_ENTER") == 0, 1, "Ctrl wins over Shift");
+    /* key names: (key, mods, types a character) -> the event and its mods; the same table on every system */
+    {
+        static const struct { const char* name; int mods, typed; const char* ev; int emods; } ks[] = {
+            { "a", 0, 1, "key:a", 0 }, { "a", 1, 1, "key:a", 1 }, { "a", 2, 0, "key:CTRL_A", 2 }, { "a", 6, 1, "key:a", 0 }, { "a", 7, 1, "key:a", 1 },
+            { "s", 2, 0, "key:CTRL_S", 2 }, { "z", 3, 0, "key:CTRL_Z", 3 }, { "f", 4, 0, "key:ALT_F", 4 }, { "f", 4, 1, "key:f", 0 }, { "t", 6, 0, "key:CTRL_ALT_T", 6 },
+            { "1", 0, 1, "key:1", 0 }, { "1", 1, 1, "key:1", 1 }, { "1", 2, 0, "key:CTRL_1", 2 }, { "=", 1, 1, "key:=", 1 }, { "=", 2, 0, "key:CTRL_=", 2 },
+            { "\\", 0, 1, "key:\\", 0 }, { "+", 4, 0, "key:ALT_+", 4 }, { "LEFT", 2, 0, "key:LEFT", 2 }, { "LEFT", 7, 0, "key:LEFT", 7 }, { "SPACE", 2, 0, "key:SPACE", 2 },
+            { "SPACE", 4, 1, "key:SPACE", 0 }, { "F10", 4, 0, "key:F10", 4 }, { "TAB", 0, 0, "key:TAB", 0 }, { "TAB", 1, 0, "key:SHIFT_TAB", 1 }, { "TAB", 2, 0, "key:TAB", 2 },
+            { "ENTER", 4, 0, "key:ENTER", 4 }, { "ENTER", 1, 0, "key:SHIFT_ENTER", 1 }, { "ENTER", 3, 0, "key:CTRL_ENTER", 3 }, { "INSERT", 1, 0, "key:INSERT", 1 } };
+        char kb[40], why[120];
+        for (size_t i = 0; i < sizeof(ks) / sizeof(ks[0]); i++) {
+            int m = hua_px_key_event(ks[i].name, ks[i].mods, ks[i].typed, kb, sizeof(kb));
+            if (strcmp(kb, ks[i].ev) || m != ks[i].emods) { printf("WRONG key %s mods %d typed %d: got %s mods %d, want %s mods %d\n", ks[i].name, ks[i].mods, ks[i].typed, kb, m, ks[i].ev, ks[i].emods); bad = 1; }
+            expect(hua_px_key_refused(kb, 0, why, sizeof(why)), 0, "the fake takes what a window sends");
+        }
+        static const char* const wrong[] = { "key:", "keyup:", "key:A", "key:F13", "key:F0", "key:PAGE_DOWN", "key:CTRL_UP", "key:SHIFT_LEFT", "key:ALT_ENTER", "key:CTRL_s",
+            "key:ALT_CTRL_S", "key:CTRL_", "key: ", "key:ab", "key:\xc3\xa9", "key:CAPSLOCK", "key:MINUS", "keyup:CTRL_S", "keyup:SHIFT_TAB", "keyup:A", "w2:key:CTRL_SHIFT_Z", "w2:keyup:F13" };
+        for (size_t i = 0; i < sizeof(wrong) / sizeof(wrong[0]); i++) if (!hua_px_key_refused(wrong[i], 0, why, sizeof(why)) || !strstr(why, "ui.fake: no real window sends key")) { printf("WRONG %s is accepted by the fake\n", wrong[i]); bad = 1; }
+        expect(hua_px_key_refused("w2:key:s", 4, why, sizeof(why)) && !strcmp(why, "ui.fake: with Alt held a real window sends key:ALT_S"), 1, "a plain letter with Alt held");
+        expect(hua_px_key_refused("key:CTRL_A", 0, why, sizeof(why)) + hua_px_key_refused("key:UP", 6, why, sizeof(why)) + hua_px_key_refused("keyup:s", 2, why, sizeof(why)) + hua_px_key_refused("text:key:A", 2, why, sizeof(why)), 0, "nothing else about mods is checked");
+        /* press and release pair up by the physical key, whatever is held at the release */
+        #define NEXT(text, m) do { char g[64] = ""; hua_px_event_pop(g, sizeof(g)); if (strcmp(g, text) || hua_px_last_mods() != (m)) { printf("WRONG line %d: got %s mods %d, want %s mods %d\n", __LINE__, g, hua_px_last_mods(), text, m); bad = 1; } } while (0)
+        hua_px_key_down(0, 37, "CTRL", 0, 0); NEXT("key:CTRL", 2);
+        hua_px_key_down(0, 37, "CTRL", 2, 0); expect(hua_px_event_count(), 0, "a held Ctrl does not repeat");
+        hua_px_key_down(0, 39, "s", 2, 0); NEXT("key:CTRL_S", 2);
+        hua_px_key_down(0, 39, "s", 2, 0); NEXT("key:CTRL_S", 2);
+        hua_px_key_up(0, 37, 2); NEXT("keyup:CTRL", 0);
+        hua_px_key_up(0, 39, 0); NEXT("keyup:s", 0);
+        hua_px_key_up(0, 39, 0); expect(hua_px_event_count(), 0, "one keyup for each press");
+        hua_px_key_down(0, 23, "TAB", 1, 0); NEXT("key:SHIFT_TAB", 1);
+        hua_px_key_up(0, 23, 1); NEXT("keyup:TAB", 1);
+        /* left and right Shift are one key */
+        hua_px_key_down(0, 50, "SHIFT", 0, 0); NEXT("key:SHIFT", 1);
+        hua_px_key_down(0, 62, "SHIFT", 1, 0); hua_px_key_up(0, 50, 1); expect(hua_px_event_count(), 0, "the second Shift, and the first one's release, are silent");
+        hua_px_key_up(0, 62, 1); NEXT("keyup:SHIFT", 0);
+        /* focus loss releases that window's keys only, the modifiers last */
+        hua_px_key_down(2, 50, "SHIFT", 0, 0); hua_px_key_down(2, 38, "a", 1, 1); hua_px_key_down(0, 40, "d", 0, 1);
+        NEXT("w2:key:SHIFT", 1); NEXT("w2:key:a", 1); NEXT("key:d", 0);
+        hua_px_keys_release(2, 1); NEXT("w2:keyup:a", 1); NEXT("w2:keyup:SHIFT", 0);
+        hua_px_key_up(2, 38, 0); expect(hua_px_event_count(), 0, "already released");
+        hua_px_keys_forget(-1); hua_px_key_up(0, 40, 0); expect(hua_px_event_count(), 0, "a closed window's keys are forgotten");
+        #undef NEXT
+    }
     /* pointer moves: rate limit, never lose the newest position, drag vs move, no duplicates (P3-20) */
     PxMove mv; char me[64];
     memset(&mv, 0, sizeof(mv));

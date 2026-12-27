@@ -3,6 +3,6 @@ use ui
 
 rule main(sys)
     u = ui.fake([0, 0, 800, 600])
-    u.fake_event("w1:key:INSERT")
+    u.fake_event("w1:key:PAUSE")
     sys.print("accepted")
 end

@@ -7548,6 +7548,142 @@ int hua_px_enter_event(int shift, int ctrl, char* out, size_t cap) {
     return 1;
 }
 
+/* ---- keys: one table for every window system (B71, B104, B105). The backends say which physical key moved and what it is
+   called on the current layout; the event texts, their mods and the keyup pairs are made here.
+   Named keys, never with a CTRL_ or ALT_ prefix (ui.fake_event accepts these names; tools/fm_audit checks each is in docs/FM.md): */
+static const char* const px_named_keys[] = {
+    "TAB", "ENTER", "ESC", "SPACE", "BACKSPACE", "DELETE", "INSERT", "UP", "DOWN", "LEFT", "RIGHT", "HOME", "END", "PGUP", "PGDN",
+    "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "SHIFT", "CTRL", "ALT" };
+static const char* const px_combined_keys[] = { "SHIFT_TAB", "SHIFT_ENTER", "CTRL_ENTER" };   /* no other will be added */
+
+static bool px_name_in(const char* n, const char* const* list, size_t count) {
+    for (size_t i = 0; i < count; i++) if (strcmp(n, list[i]) == 0) return true;
+    return false;
+}
+static int px_mod_bit(const char* name) { return !strcmp(name, "SHIFT") ? 1 : (!strcmp(name, "CTRL") ? 2 : (!strcmp(name, "ALT") ? 4 : 0)); }
+
+/* the "key:" text for a pressed key: name is a named key or one character (a letter in lower case), typed says the press
+   typed a character. Returns the mods the event carries: a press with Alt held that types (AltGr, the Mac's Option) is
+   typing, so it shows neither Ctrl nor Alt. */
+int hua_px_key_event(const char* name, int mods, int typed, char* out, size_t cap) {
+    if (typed && (mods & 4)) mods &= 1;
+    if (name[0] && !name[1]) {
+        char c = name[0];
+        const char* pre = (mods & 6) == 6 ? "CTRL_ALT_" : ((mods & 2) ? "CTRL_" : ((mods & 4) ? "ALT_" : ""));
+        if (*pre && c >= 'a' && c <= 'z') c = (char)(c - 32);
+        snprintf(out, cap, "key:%s%c", pre, c);
+    } else if (!strcmp(name, "ENTER")) hua_px_enter_event(mods & 1, mods & 2, out, cap);
+    else if (!strcmp(name, "TAB") && (mods & 1)) snprintf(out, cap, "key:SHIFT_TAB");
+    else snprintf(out, cap, "key:%s", name);
+    return mods;
+}
+
+/* The keys held down now, with the window that got the press (0 = the main one) and the name it was sent under, so a
+   release always pairs with its press, whatever the modifiers or the layout are by then. */
+#define PX_KEYS_HELD 32
+typedef struct { int win, code; char name[12]; } PxHeld;
+static PxHeld g_px_held[PX_KEYS_HELD];
+static int g_px_held_n = 0;
+
+static void px_push_win(int win, const char* ev, int mods) {
+    char b[PX_EV_LEN];
+    if (win <= 0) { hua_px_event_push_m(ev, mods); return; }
+    snprintf(b, sizeof(b), "w%d:%.900s", win, ev);
+    hua_px_event_push_m(b, mods);
+}
+
+static bool px_held_name(int win, const char* name) {
+    for (int i = 0; i < g_px_held_n; i++) if (g_px_held[i].win == win && !strcmp(g_px_held[i].name, name)) return true;
+    return false;
+}
+
+/* a key went down or repeats. Returns the mods its "text:" events carry. SHIFT, CTRL and ALT do not repeat, and left and
+   right count as one key. */
+int hua_px_key_down(int win, int code, const char* name, int mods, int typed) {
+    char ev[32];
+    int bit = px_mod_bit(name), at = -1;
+    bool again = bit && px_held_name(win, name);
+    for (int i = 0; i < g_px_held_n; i++) if (g_px_held[i].win == win && g_px_held[i].code == code) at = i;
+    if (at < 0 && g_px_held_n < PX_KEYS_HELD) {
+        at = g_px_held_n++;
+        g_px_held[at].win = win; g_px_held[at].code = code;
+        snprintf(g_px_held[at].name, sizeof(g_px_held[at].name), "%s", name);
+    }
+    if (again) return mods;
+    mods = hua_px_key_event(name, mods | bit, typed, ev, sizeof(ev));
+    px_push_win(win, ev, mods);
+    return mods;
+}
+
+/* a key came up: "keyup:<name>" with the bare name. A key whose press sent no "key:" sends nothing. */
+void hua_px_key_up(int win, int code, int mods) {
+    for (int i = 0; i < g_px_held_n; i++) {
+        if (g_px_held[i].win != win || g_px_held[i].code != code) continue;
+        PxHeld k = g_px_held[i];
+        g_px_held_n--;
+        memmove(&g_px_held[i], &g_px_held[i + 1], (size_t)(g_px_held_n - i) * sizeof(PxHeld));
+        int bit = px_mod_bit(k.name);
+        if (bit && px_held_name(win, k.name)) return;      /* the other Shift (Ctrl, Alt) is still down */
+        char ev[32];
+        snprintf(ev, sizeof(ev), "keyup:%s", k.name);
+        px_push_win(win, ev, mods & ~bit);
+        return;
+    }
+}
+
+/* the window lost the keyboard: every key still down is released, the modifiers last */
+void hua_px_keys_release(int win, int mods) {
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < g_px_held_n;) {
+            int bit = px_mod_bit(g_px_held[i].name);
+            if (g_px_held[i].win != win || (pass == 0 && bit)) { i++; continue; }
+            hua_px_key_up(win, g_px_held[i].code, mods);
+            mods &= ~bit;
+        }
+    }
+}
+
+/* the window is gone: its keys are forgotten without events (win < 0 = every window's) */
+void hua_px_keys_forget(int win) {
+    int w = 0;
+    for (int i = 0; i < g_px_held_n; i++) if (win >= 0 && g_px_held[i].win != win) g_px_held[w++] = g_px_held[i];
+    g_px_held_n = w;
+}
+
+/* what ui.fake says about an event no real window sends: 1 and the reason, or 0 when a real window can send it */
+int hua_px_key_refused(const char* ev, int mods, char* why, size_t cap) {
+    if (ev[0] == 'w' && ev[1] >= '0' && ev[1] <= '9') {   /* a second window's event: w<id>: */
+        const char* p = ev + 1;
+        while (*p >= '0' && *p <= '9') p++;
+        if (*p == ':') ev = p + 1;
+    }
+    bool up = strncmp(ev, "keyup:", 6) == 0;
+    if (!up && strncmp(ev, "key:", 4) != 0) return 0;
+    const char* n = ev + (up ? 6 : 4);
+    if (px_name_in(n, px_named_keys, sizeof(px_named_keys) / sizeof(px_named_keys[0]))) return 0;
+    if (!up && px_name_in(n, px_combined_keys, sizeof(px_combined_keys) / sizeof(px_combined_keys[0]))) return 0;
+    const char* c = n;
+    bool pre = false;
+    if (!up) {
+        if (strncmp(c, "CTRL_", 5) == 0) { c += 5; pre = true; }
+        if (strncmp(c, "ALT_", 4) == 0) { c += 4; pre = true; }
+    }
+    bool one = c[0] > ' ' && c[0] < 127 && !c[1] && !(pre ? (c[0] >= 'a' && c[0] <= 'z') : (c[0] >= 'A' && c[0] <= 'Z'));
+    if (!one) { snprintf(why, cap, "ui.fake: no real window sends %.60s", ev); return 1; }
+    if (!up && !pre && (mods & 6)) {
+        char want[32];
+        hua_px_key_event(c, mods, 0, want, sizeof(want));
+        snprintf(why, cap, "ui.fake: with %s held a real window sends %s", (mods & 6) == 6 ? "Ctrl and Alt" : ((mods & 2) ? "Ctrl" : "Alt"), want);
+        return 1;
+    }
+    return 0;
+}
+
+/* a letter of a script with no Latin letters (Greek, Cyrillic, Hebrew, Arabic, kana ..): its key is named by a Latin layout */
+#ifndef _WIN32
+static bool px_other_script(unsigned long cp) { return (cp >= 0x370 && cp < 0x2000) || (cp >= 0x2C00 && cp < 0xE000); }
+#endif
+
 /* Pointer moves (P3-20). Events: "move:x,y" (no button), "drag:x,y" (left button held), "up:x,y" (left button released),
    "leave" (pointer left the window), next to the old "click:x,y" (left button went down). x, y are window pixels. At most
    one move/drag every PX_MOVE_MS (16 ms, about 60 a second); the newest position is never lost: it waits in `pend` and is
@@ -7621,27 +7757,10 @@ HuaVal hua_ui_fake_cap(HuaVal screens) {
     return v;
 }
 
-/* the key names a real window sends (win32 WM_KEYDOWN, x_key_name, m_key); a-z and 0-9 besides */
-static void px_fake_key_check(const char* ev) {
-    static const char* const names[] = { "TAB", "SHIFT_TAB", "BACKSPACE", "DELETE", "UP", "DOWN", "LEFT", "RIGHT", "HOME", "END",
-        "PGUP", "PGDN", "SPACE", "ENTER", "SHIFT_ENTER", "CTRL_ENTER", "ESC", "CTRL_A", "CTRL_C", "CTRL_X", "CTRL_Z", "CTRL_Y" };
-    if (ev[0] == 'w' && ev[1] >= '0' && ev[1] <= '9') {   /* a second window's event: w<id>: */
-        const char* p = ev + 1;
-        while (*p >= '0' && *p <= '9') p++;
-        if (*p == ':') ev = p + 1;
-    }
-    if (strncmp(ev, "key:", 4) != 0) return;
-    const char* n = ev + 4;
-    if (((n[0] >= 'a' && n[0] <= 'z') || (n[0] >= '0' && n[0] <= '9')) && !n[1]) return;
-    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) if (strcmp(n, names[i]) == 0) return;
-    static char why[120];
-    snprintf(why, sizeof why, "ui.fake: no real window sends key:%.60s", n);
-    hua_fault("R814", why);
-}
-
 void hua_ui_fake_event(HuaVal ev) {
     const char* e = ev.tag == HUA_TEXT && ev.as.t ? ev.as.t : "";
-    if (g_px_fake) px_fake_key_check(e);
+    static char why[120];
+    if (g_px_fake && hua_px_key_refused(e, g_px_fake_mods, why, sizeof(why))) hua_fault("R814", why);
     hua_px_event_push(e);
 }
 
@@ -8323,6 +8442,7 @@ static int ui_mods_live(void) {
     return ((GetKeyState(VK_SHIFT) & 0x8000) ? 1 : 0) | ((GetKeyState(VK_CONTROL) & 0x8000) ? 2 : 0) | ((GetKeyState(VK_MENU) & 0x8000) ? 4 : 0);
 }
 static void ui_push_event(const char* ev) { hua_px_event_push_m(ev, ui_mods_live()); }
+static void ui_push_w(int id, const char* ev) { px_push_win(id, ev, ui_mods_live()); }
 
 /* the window's last normal (not maximized, not minimized) rectangle in screen pixels, and whether it is maximized;
    kept up to date as the window moves, so it is still known after the window has closed */
@@ -8365,7 +8485,7 @@ static int ui_hexval(char ch) {
 
 /* Clipboard text goes out as one or more "paste:<utf8>" events of at most 200 bytes each,
    cut at character boundaries, so a long paste still fits the 256-byte event slots. */
-static void ui_push_clipboard(void) {
+static void ui_push_clipboard(int id) {
     if (!OpenClipboard(g_ui_hwnd)) return;
     HANDLE h = GetClipboardData(CF_UNICODETEXT);
     if (h) {
@@ -8384,7 +8504,7 @@ static void ui_push_clipboard(void) {
                     memcpy(ev, "paste:", 6);
                     memcpy(ev + 6, u + pos, take);
                     ev[6 + take] = 0;
-                    ui_push_event(ev);
+                    ui_push_w(id, ev);
                     pos += take;
                 }
                 xfree(u);
@@ -8393,6 +8513,113 @@ static void ui_push_clipboard(void) {
         }
     }
     CloseClipboard();
+}
+
+/* typed characters, one UTF-16 unit at a time, as "text:" */
+static void ui_push_char(int id, wchar_t ch, int mods) {
+    wchar_t pair[2];
+    int cnt = 0;
+    if (ch < 32 || ch == 127) return;
+    if (ch >= 0xD800 && ch <= 0xDBFF) { g_ui_hi = ch; return; }
+    if (ch >= 0xDC00 && ch <= 0xDFFF) {
+        if (!g_ui_hi) return;
+        pair[cnt++] = g_ui_hi;
+    }
+    pair[cnt++] = ch;
+    g_ui_hi = 0;
+    char ev[24] = "text:";
+    int k = WideCharToMultiByte(CP_UTF8, 0, pair, cnt, ev + 5, (int)sizeof(ev) - 6, NULL, NULL);
+    if (k <= 0) return;
+    ev[5 + k] = 0;
+    px_push_win(id, ev, mods);
+}
+
+/* the name of a virtual key on the current layout, NULL when it has none. Letters and the top row by position, everything
+   else that types by the ASCII character it types with no modifier; one holds a one-character name. */
+static const char* ui_key_name(WPARAM vk, char one[4]) {
+    switch (vk) {
+        case VK_TAB: return "TAB";
+        case VK_RETURN: return "ENTER";
+        case VK_ESCAPE: return "ESC";
+        case VK_SPACE: return "SPACE";
+        case VK_BACK: return "BACKSPACE";
+        case VK_DELETE: return "DELETE";
+        case VK_INSERT: return "INSERT";
+        case VK_UP: return "UP";
+        case VK_DOWN: return "DOWN";
+        case VK_LEFT: return "LEFT";
+        case VK_RIGHT: return "RIGHT";
+        case VK_HOME: return "HOME";
+        case VK_END: return "END";
+        case VK_PRIOR: return "PGUP";
+        case VK_NEXT: return "PGDN";
+        case VK_SHIFT: return "SHIFT";
+        case VK_CONTROL: return "CTRL";
+        case VK_MENU: return "ALT";
+        default: break;
+    }
+    if (vk >= VK_F1 && vk <= VK_F12) { snprintf(one, 4, "F%d", (int)(vk - VK_F1 + 1)); return one; }
+    one[1] = 0;
+    if (vk >= 'A' && vk <= 'Z') { one[0] = (char)(vk + 32); return one; }
+    if (vk >= '0' && vk <= '9') { one[0] = (char)vk; return one; }
+    if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) { one[0] = (char)('0' + (vk - VK_NUMPAD0)); return one; }
+    if ((vk >= VK_MULTIPLY && vk <= VK_DIVIDE) || (vk >= 0xBA && vk < 0xE5)) {
+        UINT c = MapVirtualKeyExW((UINT)vk, 2 /* MAPVK_VK_TO_CHAR */, GetKeyboardLayout(0));   /* a dead key has the top bit set */
+        if (c >= 'A' && c <= 'Z') c += 32;
+        if (c > 32 && c < 127) { one[0] = (char)c; return one; }
+    }
+    return NULL;
+}
+
+/* The keyboard messages of the main window (id 0) and the second ones. True when the message was used up. */
+static bool ui_key_msg(int id, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN: {
+            char one[4];
+            wchar_t chs[8];
+            int n = 0, mods = ui_mods_live(), typed = 0;
+            bool sys = msg == WM_SYSKEYDOWN;
+            if (sys && (wp == VK_F4 || wp == VK_SPACE) && (mods & 4)) return false;    /* Alt+F4 closes, Alt+Space opens the window's menu */
+            if (sys && !(lp & (1L << 29)) && wp != VK_F10) return false;               /* no window has the keyboard (minimized) */
+            /* what this press types is in the queue already (TranslateMessage ran before): it is taken here, so the
+               key: event knows whether Ctrl+Alt is AltGr typing, and text: follows it with the same mods */
+            MSG m;
+            while (PeekMessageW(&m, hwnd, sys ? WM_SYSCHAR : WM_CHAR, sys ? WM_SYSDEADCHAR : WM_DEADCHAR, PM_REMOVE)) {
+                if (m.message == WM_CHAR && n < 8) chs[n++] = (wchar_t)m.wParam;
+            }
+            for (int i = 0; i < n; i++) if (chs[i] >= 32 && chs[i] != 127) typed = (mods & 6) == 6;
+            const char* name = ui_key_name(wp, one);
+            if (typed) mods &= 1;
+            if (name) {
+                int code = (int)((lp >> 16) & 0x1FF);
+                if (!code || px_mod_bit(name)) code = 0x1000 | (int)wp;                /* Windows reports the last Shift up only: one key */
+                hua_px_key_down(id, code, name, mods, typed);
+                if (!strcmp(name, "v") && (mods & 6) == 2) ui_push_clipboard(id);
+            }
+            if (!(mods & 6)) for (int i = 0; i < n; i++) ui_push_char(id, chs[i], mods);
+            return true;
+        }
+        case WM_KEYUP:
+        case WM_SYSKEYUP: {
+            int code = (int)((lp >> 16) & 0x1FF);
+            if (wp == VK_SHIFT || wp == VK_CONTROL || wp == VK_MENU) {
+                if (GetKeyState((int)wp) & 0x8000) return true;                        /* the other one is still down */
+                code = 0;
+            }
+            hua_px_key_up(id, code ? code : (0x1000 | (int)wp), ui_mods_live());
+            return true;                                                               /* Alt or F10 alone must not start the menu */
+        }
+        case WM_CHAR:                                                                  /* no key press of its own: input methods, Alt+0233 */
+            ui_push_char(id, (wchar_t)wp, ui_mods_live());
+            return true;
+        case WM_KILLFOCUS:
+        case WM_ENTERMENULOOP:                                                         /* the menu takes the key releases */
+            hua_px_keys_release(id, ui_mods_live());
+            return false;
+        default:
+            return false;
+    }
 }
 
 static int ui_dpi_percent(HWND hwnd) {
@@ -8503,27 +8730,6 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             ui_push_event(buf);
             return 0;
         }
-        case WM_CHAR: {
-            wchar_t ch = (wchar_t)wp;
-            wchar_t pair[3];
-            int cnt = 0;
-            if (ch < 32 || ch == 127) return 0;
-            if (ch >= 0xD800 && ch <= 0xDBFF) { g_ui_hi = ch; return 0; }
-            if (ch >= 0xDC00 && ch <= 0xDFFF) {
-                if (!g_ui_hi) return 0;
-                pair[0] = g_ui_hi; pair[1] = ch; cnt = 2; g_ui_hi = 0;
-            } else {
-                pair[0] = ch; cnt = 1; g_ui_hi = 0;
-            }
-            char u8[16];
-            int k = WideCharToMultiByte(CP_UTF8, 0, pair, cnt, u8, (int)sizeof(u8) - 1, NULL, NULL);
-            if (k <= 0) return 0;
-            u8[k] = 0;
-            char ev[40];
-            snprintf(ev, sizeof(ev), "text:%s", u8);
-            ui_push_event(ev);
-            return 0;
-        }
         case WM_MOUSEWHEEL: {
             int d = GET_WHEEL_DELTA_WPARAM(wp) / 120;
             if (d != 0) {
@@ -8610,35 +8816,6 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             }
             return 0;
         }
-        case WM_KEYDOWN: {
-            char buf[64];
-            int ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-            if (ctrl && wp == 'V') { ui_push_clipboard(); return 0; }
-            if (ctrl && (wp == 'A' || wp == 'C' || wp == 'X' || wp == 'Z' || wp == 'Y')) {
-                snprintf(buf, sizeof(buf), "key:CTRL_%c", (char)wp);
-                ui_push_event(buf);
-                return 0;
-            }
-            if (wp == VK_TAB) snprintf(buf, sizeof(buf), (GetKeyState(VK_SHIFT) & 0x8000) ? "key:SHIFT_TAB" : "key:TAB");
-            else if (wp == VK_BACK) snprintf(buf, sizeof(buf), "key:BACKSPACE");
-            else if (wp == VK_DELETE) snprintf(buf, sizeof(buf), "key:DELETE");
-            else if (wp == VK_UP) snprintf(buf, sizeof(buf), "key:UP");
-            else if (wp == VK_DOWN) snprintf(buf, sizeof(buf), "key:DOWN");
-            else if (wp == VK_HOME) snprintf(buf, sizeof(buf), "key:HOME");
-            else if (wp == VK_END) snprintf(buf, sizeof(buf), "key:END");
-            else if (wp == VK_PRIOR) snprintf(buf, sizeof(buf), "key:PGUP");
-            else if (wp == VK_NEXT) snprintf(buf, sizeof(buf), "key:PGDN");
-            else if (wp == VK_SPACE) snprintf(buf, sizeof(buf), "key:SPACE");
-            else if (wp == VK_RETURN) hua_px_enter_event((GetKeyState(VK_SHIFT) & 0x8000) != 0, ctrl, buf, sizeof(buf));
-            else if (wp == VK_RIGHT) snprintf(buf, sizeof(buf), "key:RIGHT");
-            else if (wp == VK_LEFT) snprintf(buf, sizeof(buf), "key:LEFT");
-            else if (wp == VK_ESCAPE) snprintf(buf, sizeof(buf), "key:ESC");
-            else if (wp >= 'A' && wp <= 'Z') snprintf(buf, sizeof(buf), "key:%c", (char)(wp + 32));
-            else if (wp >= '0' && wp <= '9') snprintf(buf, sizeof(buf), "key:%c", (char)wp);
-            else return 0;
-            ui_push_event(buf);
-            return 0;
-        }
         case WM_PAINT: {
             PAINTSTRUCT ps;
             HDC hdc = BeginPaint(hwnd, &ps);
@@ -8650,6 +8827,7 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             return 1;
         case WM_CLOSE:
             px_win_note(hwnd);
+            hua_px_keys_release(0, ui_mods_live());
             ui_push_event("quit");
             DestroyWindow(hwnd);
             g_ui_hwnd = NULL;
@@ -8685,12 +8863,6 @@ static void px_real_select(int from, int to) {
     a->memdc = g_ui_memdc; a->bmp = g_ui_bmp; a->w = g_ui_w; a->h = g_ui_h; a->cw = g_ui_cw; a->ch = g_ui_ch; a->bg = g_ui_bg_ref;
     UiSurf* b = px_surf(to);
     g_ui_memdc = b->memdc; g_ui_bmp = b->bmp; g_ui_w = b->w; g_ui_h = b->h; g_ui_cw = b->cw; g_ui_ch = b->ch; g_ui_bg_ref = b->bg;
-}
-
-static void ui_push_w(int id, const char* ev) {
-    char b[160];
-    snprintf(b, sizeof(b), "w%d:%s", id, ev);
-    hua_px_event_push_m(b, ui_mods_live());
 }
 
 /* the buffer of a second window follows its size like the main one: keep the picture, only grow (with slack), paint
@@ -8738,6 +8910,7 @@ static void ui_win_free(int slot) {
 
 static void px_real_win_close(int slot) {
     HWND h = g_whwnd[slot];
+    hua_px_keys_forget(g_px_wslot[slot]);
     g_whwnd[slot] = NULL;           /* its WM_DESTROY finds no slot and does nothing */
     if (h) DestroyWindow(h);
     ui_win_free(slot);
@@ -8800,29 +8973,6 @@ static LRESULT ui_win2_proc(int slot, int id, HWND hwnd, UINT msg, WPARAM wp, LP
             if (d != 0) { snprintf(buf, sizeof(buf), "scroll:%d", -d); ui_push_w(id, buf); }
             return 0;
         }
-        case WM_KEYDOWN: {
-            int ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-            if (ctrl && (wp == 'A' || wp == 'C' || wp == 'X' || wp == 'Z' || wp == 'Y')) snprintf(buf, sizeof(buf), "key:CTRL_%c", (char)wp);
-            else if (wp == VK_TAB) snprintf(buf, sizeof(buf), (GetKeyState(VK_SHIFT) & 0x8000) ? "key:SHIFT_TAB" : "key:TAB");
-            else if (wp == VK_BACK) snprintf(buf, sizeof(buf), "key:BACKSPACE");
-            else if (wp == VK_DELETE) snprintf(buf, sizeof(buf), "key:DELETE");
-            else if (wp == VK_UP) snprintf(buf, sizeof(buf), "key:UP");
-            else if (wp == VK_DOWN) snprintf(buf, sizeof(buf), "key:DOWN");
-            else if (wp == VK_HOME) snprintf(buf, sizeof(buf), "key:HOME");
-            else if (wp == VK_END) snprintf(buf, sizeof(buf), "key:END");
-            else if (wp == VK_PRIOR) snprintf(buf, sizeof(buf), "key:PGUP");
-            else if (wp == VK_NEXT) snprintf(buf, sizeof(buf), "key:PGDN");
-            else if (wp == VK_SPACE) snprintf(buf, sizeof(buf), "key:SPACE");
-            else if (wp == VK_RETURN) hua_px_enter_event((GetKeyState(VK_SHIFT) & 0x8000) != 0, ctrl, buf, sizeof(buf));
-            else if (wp == VK_RIGHT) snprintf(buf, sizeof(buf), "key:RIGHT");
-            else if (wp == VK_LEFT) snprintf(buf, sizeof(buf), "key:LEFT");
-            else if (wp == VK_ESCAPE) snprintf(buf, sizeof(buf), "key:ESC");
-            else if (wp >= 'A' && wp <= 'Z') snprintf(buf, sizeof(buf), "key:%c", (char)(wp + 32));
-            else if (wp >= '0' && wp <= '9') snprintf(buf, sizeof(buf), "key:%c", (char)wp);
-            else return 0;
-            ui_push_w(id, buf);
-            return 0;
-        }
         case WM_SIZE: {
             if (wp == SIZE_MINIMIZED) return DefWindowProcW(hwnd, msg, wp, lp);
             int nw = (int)LOWORD(lp), nh = (int)HIWORD(lp);
@@ -8847,6 +8997,7 @@ static LRESULT ui_win2_proc(int slot, int id, HWND hwnd, UINT msg, WPARAM wp, LP
         case WM_ERASEBKGND:
             return 1;
         case WM_CLOSE:
+            hua_px_keys_release(id, ui_mods_live());
             ui_push_w(id, "close");
             g_px_wslot[slot] = 0;           /* the id is gone: ui.target(id) answers false from now on */
             g_whwnd[slot] = NULL;
@@ -8864,7 +9015,7 @@ static LRESULT CALLBACK hua_ui_wndproc2(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
     if (slot < 0) return DefWindowProcW(hwnd, msg, wp, lp);
     int id = g_px_wslot[slot], keep = g_px_tgt;
     if (keep) px_target_select(0);
-    LRESULT r = ui_win2_proc(slot, id, hwnd, msg, wp, lp);
+    LRESULT r = ui_key_msg(id, hwnd, msg, wp, lp) ? 0 : ui_win2_proc(slot, id, hwnd, msg, wp, lp);
     if (keep && px_wslot(keep) >= 0) px_target_select(keep);
     return r;
 }
@@ -8872,7 +9023,7 @@ static LRESULT CALLBACK hua_ui_wndproc2(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
 static LRESULT CALLBACK hua_ui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     int keep = g_px_tgt;
     if (keep) px_target_select(0);
-    LRESULT r = ui_wndproc_main(hwnd, msg, wp, lp);
+    LRESULT r = ui_key_msg(0, hwnd, msg, wp, lp) ? 0 : ui_wndproc_main(hwnd, msg, wp, lp);
     if (keep && px_wslot(keep) >= 0) px_target_select(keep);
     return r;
 }
@@ -8956,6 +9107,7 @@ HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
     hua_px_move_reset(&g_px_mv);
     hua_px_dclick_reset(&g_px_dc);
     g_px_cur_mods = 0;
+    hua_px_keys_forget(-1);
     g_px_tracking = false;
     g_ui_hi = 0;
     g_px_have = false;
@@ -9448,12 +9600,8 @@ static SwWin* sw_cur(void) {
 }
 
 /* ---- events from the backends (the same texts as the Windows window procedures send) */
-static void sw_push(int idx, const char* ev, int mods) {
-    if (idx <= 0) { hua_px_event_push_m(ev, mods); return; }
-    char b[PX_EV_LEN];
-    snprintf(b, sizeof(b), "w%d:%.900s", g_px_wslot[idx - 1], ev);
-    hua_px_event_push_m(b, mods);
-}
+static int sw_id(int idx) { return idx <= 0 ? 0 : g_px_wslot[idx - 1]; }
+static void sw_push(int idx, const char* ev, int mods) { px_push_win(sw_id(idx), ev, mods); }
 
 static void sw_flush_move(int idx, int mods) {
     char b[64];
@@ -9518,28 +9666,24 @@ static void sw_push_paste(int idx, const char* u, int mods) {
     }
 }
 
-/* name: TAB BACKSPACE DELETE UP DOWN HOME END PGUP PGDN SPACE ENTER RIGHT LEFT ESC, or one lower-case letter or digit */
-static void sw_ev_key(int idx, const char* name, int mods) {
-    char b[64];
-    bool ctrl = (mods & 2) != 0, shift = (mods & 1) != 0;
-    bool one = name[0] && !name[1];
-    if (idx == 0 && ctrl && one && name[0] == 'v') {
-        char* t = be_clip_get();
-        if (t) { sw_push_paste(idx, t, mods); free(t); }
-        return;
+/* a key press: code tells the physical key, name is what hua_px_key_event takes (NULL = the key has none), text is what
+   it types ("" = nothing): the key: event, the clipboard after Ctrl+V, the text: event */
+static void sw_ev_key(int idx, int code, const char* name, const char* text, int mods) {
+    int typed = text[0] && (mods & 4);
+    if (typed) mods &= 1;
+    if (name) {
+        hua_px_key_down(sw_id(idx), code, name, mods, typed);
+        if (!strcmp(name, "v") && (mods & 6) == 2) {
+            char* t = be_clip_get();                       /* handles other events while it waits */
+            if (t && g_sw[idx].open) sw_push_paste(idx, t, mods);
+            free(t);
+        }
     }
-    if (ctrl && one && strchr("acxzy", name[0])) snprintf(b, sizeof(b), "key:CTRL_%c", name[0] - 32);
-    else if (!strcmp(name, "TAB")) snprintf(b, sizeof(b), shift ? "key:SHIFT_TAB" : "key:TAB");
-    else if (!strcmp(name, "ENTER")) hua_px_enter_event(shift, ctrl, b, sizeof(b));
-    else snprintf(b, sizeof(b), "key:%s", name);
-    sw_push(idx, b, mods);
-}
-
-static void sw_ev_text(int idx, const char* u8, int mods) {
-    char b[48];
-    if (idx != 0) return;           /* like Windows, only the main window takes typed text */
-    snprintf(b, sizeof(b), "text:%s", u8);
-    sw_push(idx, b, mods);
+    if (text[0] && !(mods & 6)) {
+        char b[48];
+        snprintf(b, sizeof(b), "text:%s", text);
+        sw_push(idx, b, mods);
+    }
 }
 
 static void sw_blit_window(int idx) { if (g_sw[idx].open) be_present(idx); }
@@ -9580,11 +9724,14 @@ static void sw_close_main(bool push_quit) {
     }
     be_destroy(0);
     sw_free_win(0);
+    if (push_quit) hua_px_keys_release(0, g_sw_mods);
+    hua_px_keys_forget(-1);
     if (push_quit) hua_px_event_push_m("quit", g_sw_mods);
 }
 
 /* the user closed a second window: "w<id>:close", then its id is gone */
 static void sw_close_second(int idx) {
+    hua_px_keys_release(sw_id(idx), g_sw_mods);
     sw_push(idx, "close", g_sw_mods);
     if (g_px_tgt == g_px_wslot[idx - 1]) px_target_select(0);
     g_px_wslot[idx - 1] = 0;
@@ -9606,6 +9753,7 @@ static bool px_real_win_open(int slot, int id, HuaVal title, int64_t w, int64_t 
 
 static void px_real_win_close(int slot) {
     if (!g_sw[slot + 1].open) return;
+    hua_px_keys_forget(g_px_wslot[slot]);
     be_destroy(slot + 1);
     sw_free_win(slot + 1);
 }
@@ -9623,6 +9771,7 @@ HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
     }
     g_px_head = g_px_tail = 0;
     g_px_cur_mods = 0;
+    hua_px_keys_forget(-1);
     g_sw_mods = 0;
     g_sw_have = false;
     g_sw_max = false;
@@ -10070,6 +10219,7 @@ static struct {
     int (*InitImage)(XImg*);
     unsigned long (*LookupKeysym)(XPtrE*, int);
     int (*LookupString)(XPtrE*, char*, int, unsigned long*, void*);
+    unsigned long (*KeycodeToKeysym)(void*, unsigned char, int, int);
     int (*ChangeProperty)(void*, unsigned long, unsigned long, unsigned long, int, int, const unsigned char*, int);
     int (*GetWindowProperty)(void*, unsigned long, unsigned long, long, long, int, unsigned long, unsigned long*, int*, unsigned long*, unsigned long*, unsigned char**);
     int (*Free)(void*);
@@ -10132,6 +10282,7 @@ static bool be_start(void) {
     XSYM(SetWMNormalHints, "XSetWMNormalHints"); XSYM(MaxRequestSize, "XMaxRequestSize"); XSYM(SetErrorHandler, "XSetErrorHandler");
     XSYM(RefreshKeyboardMapping, "XRefreshKeyboardMapping");
     X.SetDetectableAutoRepeat = (int (*)(void*, int, int*))dlsym(h, "XkbSetDetectableAutoRepeat");   /* optional */
+    *(void**)(void*)&X.KeycodeToKeysym = dlsym(h, "XkbKeycodeToKeysym");                          /* optional */
     goto syms_ok;
 fail_syms:
     snprintf(g_sw_err, sizeof(g_sw_err), "ui on Linux found libX11 but it lacks %s", missing);
@@ -10186,8 +10337,8 @@ static bool be_create(int idx, const char* title, int w, int h) {
     SwWin* s = &g_sw[idx];
     unsigned long win = X.CreateSimpleWindow(g_xdpy, g_x_root, 0, 0, (unsigned)w, (unsigned)h, 0, 0, 0);
     if (!win) { snprintf(g_sw_err, sizeof(g_sw_err), "the X server did not create a window"); return false; }
-    /* KeyPress, ButtonPress, ButtonRelease, EnterWindow, LeaveWindow, PointerMotion, Exposure, StructureNotify, PropertyChange */
-    X.SelectInput(g_xdpy, win, 0x1L | 0x4L | 0x8L | 0x10L | 0x20L | 0x40L | 0x8000L | 0x20000L | 0x400000L);
+    /* KeyPress, KeyRelease, ButtonPress, ButtonRelease, EnterWindow, LeaveWindow, PointerMotion, Exposure, StructureNotify, FocusChange, PropertyChange */
+    X.SelectInput(g_xdpy, win, 0x1L | 0x2L | 0x200000L | 0x4L | 0x8L | 0x10L | 0x20L | 0x40L | 0x8000L | 0x20000L | 0x400000L);
     X.StoreName(g_xdpy, win, title);
     X.ChangeProperty(g_xdpy, win, A_NETNAME, A_UTF8, 8, 0, (const unsigned char*)title, (int)strlen(title));
     unsigned long prot = A_DELETE;
@@ -10241,6 +10392,81 @@ static void be_present(int idx) {
 
 static int x_mods(unsigned st) { return ((st & 1u) ? 1 : 0) | ((st & 4u) ? 2 : 0) | ((st & 8u) ? 4 : 0); }
 
+/* the old keysyms (Latin 2 to 4 and 9, Cyrillic, Greek, Arabic, Hebrew, Thai ..) in Unicode: first keysym, first code point,
+   how many follow in step. From X11/keysymdef.h, sorted. */
+static const struct { unsigned short ks, cp, n; } x_old_keysyms[] = {
+    {0x1a1,0x104,1}, {0x1a2,0x2d8,1}, {0x1a3,0x141,1}, {0x1a5,0x13d,1}, {0x1a6,0x15a,1}, {0x1a9,0x160,1},
+    {0x1aa,0x15e,1}, {0x1ab,0x164,1}, {0x1ac,0x179,1}, {0x1ae,0x17d,1}, {0x1af,0x17b,1}, {0x1b1,0x105,1},
+    {0x1b2,0x2db,1}, {0x1b3,0x142,1}, {0x1b5,0x13e,1}, {0x1b6,0x15b,1}, {0x1b7,0x2c7,1}, {0x1b9,0x161,1},
+    {0x1ba,0x15f,1}, {0x1bb,0x165,1}, {0x1bc,0x17a,1}, {0x1bd,0x2dd,1}, {0x1be,0x17e,1}, {0x1bf,0x17c,1},
+    {0x1c0,0x154,1}, {0x1c3,0x102,1}, {0x1c5,0x139,1}, {0x1c6,0x106,1}, {0x1c8,0x10c,1}, {0x1ca,0x118,1},
+    {0x1cc,0x11a,1}, {0x1cf,0x10e,1}, {0x1d0,0x110,1}, {0x1d1,0x143,1}, {0x1d2,0x147,1}, {0x1d5,0x150,1},
+    {0x1d8,0x158,1}, {0x1d9,0x16e,1}, {0x1db,0x170,1}, {0x1de,0x162,1}, {0x1e0,0x155,1}, {0x1e3,0x103,1},
+    {0x1e5,0x13a,1}, {0x1e6,0x107,1}, {0x1e8,0x10d,1}, {0x1ea,0x119,1}, {0x1ec,0x11b,1}, {0x1ef,0x10f,1},
+    {0x1f0,0x111,1}, {0x1f1,0x144,1}, {0x1f2,0x148,1}, {0x1f5,0x151,1}, {0x1f8,0x159,1}, {0x1f9,0x16f,1},
+    {0x1fb,0x171,1}, {0x1fe,0x163,1}, {0x1ff,0x2d9,1}, {0x2a1,0x126,1}, {0x2a6,0x124,1}, {0x2a9,0x130,1},
+    {0x2ab,0x11e,1}, {0x2ac,0x134,1}, {0x2b1,0x127,1}, {0x2b6,0x125,1}, {0x2b9,0x131,1}, {0x2bb,0x11f,1},
+    {0x2bc,0x135,1}, {0x2c5,0x10a,1}, {0x2c6,0x108,1}, {0x2d5,0x120,1}, {0x2d8,0x11c,1}, {0x2dd,0x16c,1},
+    {0x2de,0x15c,1}, {0x2e5,0x10b,1}, {0x2e6,0x109,1}, {0x2f5,0x121,1}, {0x2f8,0x11d,1}, {0x2fd,0x16d,1},
+    {0x2fe,0x15d,1}, {0x3a2,0x138,1}, {0x3a3,0x156,1}, {0x3a5,0x128,1}, {0x3a6,0x13b,1}, {0x3aa,0x112,1},
+    {0x3ab,0x122,1}, {0x3ac,0x166,1}, {0x3b3,0x157,1}, {0x3b5,0x129,1}, {0x3b6,0x13c,1}, {0x3ba,0x113,1},
+    {0x3bb,0x123,1}, {0x3bc,0x167,1}, {0x3bd,0x14a,1}, {0x3bf,0x14b,1}, {0x3c0,0x100,1}, {0x3c7,0x12e,1},
+    {0x3cc,0x116,1}, {0x3cf,0x12a,1}, {0x3d1,0x145,1}, {0x3d2,0x14c,1}, {0x3d3,0x136,1}, {0x3d9,0x172,1},
+    {0x3dd,0x168,1}, {0x3de,0x16a,1}, {0x3e0,0x101,1}, {0x3e7,0x12f,1}, {0x3ec,0x117,1}, {0x3ef,0x12b,1},
+    {0x3f1,0x146,1}, {0x3f2,0x14d,1}, {0x3f3,0x137,1}, {0x3f9,0x173,1}, {0x3fd,0x169,1}, {0x3fe,0x16b,1},
+    {0x47e,0x203e,1}, {0x4a1,0x3002,1}, {0x4a2,0x300c,2}, {0x4a4,0x3001,1}, {0x4a5,0x30fb,1}, {0x4a6,0x30f2,1},
+    {0x4a7,0x30a1,1}, {0x4a8,0x30a3,1}, {0x4a9,0x30a5,1}, {0x4aa,0x30a7,1}, {0x4ab,0x30a9,1}, {0x4ac,0x30e3,1},
+    {0x4ad,0x30e5,1}, {0x4ae,0x30e7,1}, {0x4af,0x30c3,1}, {0x4b0,0x30fc,1}, {0x4b1,0x30a2,1}, {0x4b2,0x30a4,1},
+    {0x4b3,0x30a6,1}, {0x4b4,0x30a8,1}, {0x4b5,0x30aa,2}, {0x4b7,0x30ad,1}, {0x4b8,0x30af,1}, {0x4b9,0x30b1,1},
+    {0x4ba,0x30b3,1}, {0x4bb,0x30b5,1}, {0x4bc,0x30b7,1}, {0x4bd,0x30b9,1}, {0x4be,0x30bb,1}, {0x4bf,0x30bd,1},
+    {0x4c0,0x30bf,1}, {0x4c1,0x30c1,1}, {0x4c2,0x30c4,1}, {0x4c3,0x30c6,1}, {0x4c4,0x30c8,1}, {0x4c5,0x30ca,6},
+    {0x4cb,0x30d2,1}, {0x4cc,0x30d5,1}, {0x4cd,0x30d8,1}, {0x4ce,0x30db,1}, {0x4cf,0x30de,5}, {0x4d4,0x30e4,1},
+    {0x4d5,0x30e6,1}, {0x4d6,0x30e8,6}, {0x4dc,0x30ef,1}, {0x4dd,0x30f3,1}, {0x4de,0x309b,2}, {0x5ac,0x60c,1},
+    {0x5bb,0x61b,1}, {0x5bf,0x61f,1}, {0x5c1,0x621,26}, {0x5e0,0x640,19}, {0x6a1,0x452,2}, {0x6a3,0x451,1},
+    {0x6a4,0x454,9}, {0x6ad,0x491,1}, {0x6ae,0x45e,2}, {0x6b0,0x2116,1}, {0x6b1,0x402,2}, {0x6b3,0x401,1},
+    {0x6b4,0x404,9}, {0x6bd,0x490,1}, {0x6be,0x40e,2}, {0x6c0,0x44e,1}, {0x6c1,0x430,2}, {0x6c3,0x446,1},
+    {0x6c4,0x434,2}, {0x6c6,0x444,1}, {0x6c7,0x433,1}, {0x6c8,0x445,1}, {0x6c9,0x438,8}, {0x6d1,0x44f,1},
+    {0x6d2,0x440,4}, {0x6d6,0x436,1}, {0x6d7,0x432,1}, {0x6d8,0x44c,1}, {0x6d9,0x44b,1}, {0x6da,0x437,1},
+    {0x6db,0x448,1}, {0x6dc,0x44d,1}, {0x6dd,0x449,1}, {0x6de,0x447,1}, {0x6df,0x44a,1}, {0x6e0,0x42e,1},
+    {0x6e1,0x410,2}, {0x6e3,0x426,1}, {0x6e4,0x414,2}, {0x6e6,0x424,1}, {0x6e7,0x413,1}, {0x6e8,0x425,1},
+    {0x6e9,0x418,8}, {0x6f1,0x42f,1}, {0x6f2,0x420,4}, {0x6f6,0x416,1}, {0x6f7,0x412,1}, {0x6f8,0x42c,1},
+    {0x6f9,0x42b,1}, {0x6fa,0x417,1}, {0x6fb,0x428,1}, {0x6fc,0x42d,1}, {0x6fd,0x429,1}, {0x6fe,0x427,1},
+    {0x6ff,0x42a,1}, {0x7a1,0x386,1}, {0x7a2,0x388,3}, {0x7a5,0x3aa,1}, {0x7a7,0x38c,1}, {0x7a8,0x38e,1},
+    {0x7a9,0x3ab,1}, {0x7ab,0x38f,1}, {0x7ae,0x385,1}, {0x7af,0x2015,1}, {0x7b1,0x3ac,4}, {0x7b5,0x3ca,1},
+    {0x7b6,0x390,1}, {0x7b7,0x3cc,2}, {0x7b9,0x3cb,1}, {0x7ba,0x3b0,1}, {0x7bb,0x3ce,1}, {0x7c1,0x391,17},
+    {0x7d2,0x3a3,1}, {0x7d4,0x3a4,6}, {0x7e1,0x3b1,17}, {0x7f2,0x3c3,1}, {0x7f3,0x3c2,1}, {0x7f4,0x3c4,6},
+    {0x8a1,0x23b7,1}, {0x8a4,0x2320,2}, {0x8a7,0x23a1,1}, {0x8a8,0x23a3,2}, {0x8aa,0x23a6,1}, {0x8ab,0x239b,1},
+    {0x8ac,0x239d,2}, {0x8ae,0x23a0,1}, {0x8af,0x23a8,1}, {0x8b0,0x23ac,1}, {0x8bc,0x2264,1}, {0x8bd,0x2260,1},
+    {0x8be,0x2265,1}, {0x8bf,0x222b,1}, {0x8c0,0x2234,1}, {0x8c1,0x221d,2}, {0x8c5,0x2207,1}, {0x8c8,0x223c,1},
+    {0x8c9,0x2243,1}, {0x8cd,0x21d4,1}, {0x8ce,0x21d2,1}, {0x8cf,0x2261,1}, {0x8d6,0x221a,1}, {0x8da,0x2282,2},
+    {0x8dc,0x2229,2}, {0x8de,0x2227,2}, {0x8ef,0x2202,1}, {0x8f6,0x192,1}, {0x8fb,0x2190,4}, {0x9e0,0x25c6,1},
+    {0x9e1,0x2592,1}, {0x9e2,0x2409,1}, {0x9e3,0x240c,2}, {0x9e5,0x240a,1}, {0x9e8,0x2424,1}, {0x9e9,0x240b,1},
+    {0x9ea,0x2518,1}, {0x9eb,0x2510,1}, {0x9ec,0x250c,1}, {0x9ed,0x2514,1}, {0x9ee,0x253c,1}, {0x9ef,0x23ba,2},
+    {0x9f1,0x2500,1}, {0x9f2,0x23bc,2}, {0x9f4,0x251c,1}, {0x9f5,0x2524,1}, {0x9f6,0x2534,1}, {0x9f7,0x252c,1},
+    {0x9f8,0x2502,1}, {0xaa1,0x2003,1}, {0xaa2,0x2002,1}, {0xaa3,0x2004,2}, {0xaa5,0x2007,4}, {0xaa9,0x2014,1},
+    {0xaaa,0x2013,1}, {0xaae,0x2026,1}, {0xaaf,0x2025,1}, {0xab0,0x2153,8}, {0xab8,0x2105,1}, {0xabb,0x2012,1},
+    {0xac3,0x215b,4}, {0xac9,0x2122,1}, {0xad0,0x2018,2}, {0xad2,0x201c,2}, {0xad4,0x211e,1}, {0xad5,0x2030,1},
+    {0xad6,0x2032,2}, {0xad9,0x271d,1}, {0xaec,0x2663,1}, {0xaed,0x2666,1}, {0xaee,0x2665,1}, {0xaf0,0x2720,1},
+    {0xaf1,0x2020,2}, {0xaf3,0x2713,1}, {0xaf4,0x2717,1}, {0xaf5,0x266f,1}, {0xaf6,0x266d,1}, {0xaf7,0x2642,1},
+    {0xaf8,0x2640,1}, {0xaf9,0x260e,1}, {0xafa,0x2315,1}, {0xafb,0x2117,1}, {0xafc,0x2038,1}, {0xafd,0x201a,1},
+    {0xafe,0x201e,1}, {0xbc2,0x22a4,1}, {0xbc4,0x230a,1}, {0xbca,0x2218,1}, {0xbcc,0x2395,1}, {0xbce,0x22a5,1},
+    {0xbcf,0x25cb,1}, {0xbd3,0x2308,1}, {0xbdc,0x22a3,1}, {0xbfc,0x22a2,1}, {0xcdf,0x2017,1}, {0xce0,0x5d0,27},
+    {0xda1,0xe01,58}, {0xddf,0xe3f,15}, {0xdf0,0xe50,10}, {0xea1,0x3131,51}, {0xed4,0x11a8,27}, {0xeef,0x316d,1},
+    {0xef0,0x3171,1}, {0xef1,0x3178,1}, {0xef2,0x317f,1}, {0xef3,0x3181,1}, {0xef4,0x3184,1}, {0xef5,0x3186,1},
+    {0xef6,0x318d,2}, {0xef8,0x11eb,1}, {0xef9,0x11f0,1}, {0xefa,0x11f9,1}, {0x13bc,0x152,2}, {0x13be,0x178,1},
+    {0x20ac,0x20ac,1}, {0xff08,0x8,4}, {0xff0d,0xd,1}, {0xff1b,0x1b,1}, {0xffff,0x7f,1},
+};
+static unsigned long x_keysym_cp(unsigned long ks) {
+    int lo = 0, hi = (int)(sizeof(x_old_keysyms) / sizeof(x_old_keysyms[0])) - 1;
+    while (lo <= hi) {
+        int m = (lo + hi) / 2;
+        if (ks < x_old_keysyms[m].ks) hi = m - 1;
+        else if (ks >= (unsigned long)x_old_keysyms[m].ks + x_old_keysyms[m].n) lo = m + 1;
+        else return x_old_keysyms[m].cp + (ks - x_old_keysyms[m].ks);
+    }
+    return 0;
+}
+
 /* the text a key types, as UTF-8; 0 when it types nothing */
 static int x_key_text(unsigned long ks, char* out) {
     unsigned long cp = 0;
@@ -10248,6 +10474,8 @@ static int x_key_text(unsigned long ks, char* out) {
     else if (ks >= 0xa0 && ks <= 0xff) cp = ks;
     else if (ks >= 0x1000100UL && ks <= 0x110ffffUL) cp = ks - 0x1000000UL;
     else if (ks >= 0xffb0 && ks <= 0xffb9) cp = '0' + (ks - 0xffb0);
+    else if (ks >= 0x100 && ks < 0xfd00) cp = x_keysym_cp(ks);
+    else if (ks == 0xffac) cp = ',';
     else if (ks == 0xffaa) cp = '*'; else if (ks == 0xffab) cp = '+'; else if (ks == 0xffad) cp = '-';
     else if (ks == 0xffae) cp = '.'; else if (ks == 0xffaf) cp = '/'; else if (ks == 0xffbd) cp = '=';
     if (!cp || (cp >= 0xD800 && cp <= 0xDFFF)) return 0;
@@ -10258,27 +10486,58 @@ static int x_key_text(unsigned long ks, char* out) {
     return 4;
 }
 
-static const char* x_key_name(unsigned long ks, char* one) {
+/* the keysym of a key with no modifier, in layout group g (a key with fewer groups uses its last one) */
+static unsigned long x_plain_keysym(XPtrE* e, int g) {
+    if (!X.KeycodeToKeysym) { unsigned long k = g == 1 ? X.LookupKeysym(e, 2) : 0; return k ? k : X.LookupKeysym(e, 0); }
+    for (; g > 0; g--) {
+        unsigned long k = X.KeycodeToKeysym(g_xdpy, (unsigned char)e->detail, g, 0);
+        if (k) return k;
+    }
+    return X.KeycodeToKeysym(g_xdpy, (unsigned char)e->detail, 0, 0);
+}
+
+/* the name of the key in a press event, NULL when it has none; now is the keysym with the modifiers and NumLock applied */
+static const char* x_key_name(XPtrE* e, unsigned long now, char one[4]) {
+    int group = (int)((e->state >> 13) & 3);
+    unsigned long ks = x_plain_keysym(e, group);
+    if (ks >= 0xff80 && ks <= 0xffbd) ks = now;           /* the number pad: what NumLock makes of it */
+    one[1] = 0;
     switch (ks) {
         case 0xff09: case 0xfe20: return "TAB";
         case 0xff08: return "BACKSPACE";
-        case 0xffff: return "DELETE";
-        case 0xff52: return "UP";
-        case 0xff54: return "DOWN";
-        case 0xff51: return "LEFT";
-        case 0xff53: return "RIGHT";
-        case 0xff50: return "HOME";
-        case 0xff57: return "END";
-        case 0xff55: return "PGUP";
-        case 0xff56: return "PGDN";
+        case 0xffff: case 0xff9f: return "DELETE";
+        case 0xff63: case 0xff9e: return "INSERT";
+        case 0xff52: case 0xff97: return "UP";
+        case 0xff54: case 0xff99: return "DOWN";
+        case 0xff51: case 0xff96: return "LEFT";
+        case 0xff53: case 0xff98: return "RIGHT";
+        case 0xff50: case 0xff95: return "HOME";
+        case 0xff57: case 0xff9c: return "END";
+        case 0xff55: case 0xff9a: return "PGUP";
+        case 0xff56: case 0xff9b: return "PGDN";
         case 0x20: return "SPACE";
         case 0xff0d: case 0xff8d: return "ENTER";
         case 0xff1b: return "ESC";
+        case 0xffe1: case 0xffe2: return "SHIFT";
+        case 0xffe3: case 0xffe4: return "CTRL";
+        case 0xffe9: case 0xffea: return "ALT";
+        case 0xffaa: case 0xffab: case 0xffac: case 0xffad: case 0xffae: case 0xffaf: one[0] = (char)(ks - 0xff80); return one;   /* * + , - . / */
+        case 0xffbd: one[0] = '='; return one;
         default: break;
     }
-    if (ks >= 'a' && ks <= 'z') { one[0] = (char)ks; one[1] = 0; return one; }
-    if (ks >= 'A' && ks <= 'Z') { one[0] = (char)(ks + 32); one[1] = 0; return one; }
-    if (ks >= '0' && ks <= '9') { one[0] = (char)ks; one[1] = 0; return one; }
+    if (ks >= 0xffbe && ks <= 0xffc9) { snprintf(one, 4, "F%d", (int)(ks - 0xffbe + 1)); return one; }
+    if (ks >= 0xffb0 && ks <= 0xffb9) { one[0] = (char)('0' + (ks - 0xffb0)); return one; }
+    /* the top row by position (PC keycodes, told by the space bar), whatever the layout types there */
+    if (e->detail >= 10 && e->detail <= 19 && X.KeycodeToKeysym && X.KeycodeToKeysym(g_xdpy, 65, 0, 0) == 0x20) { one[0] = (char)('0' + (e->detail - 9) % 10); return one; }
+    if (px_other_script(ks >= 0x1000100UL ? ks - 0x1000000UL : x_keysym_cp(ks))) {
+        for (int g = 0; g < 4 && X.KeycodeToKeysym; g++) {
+            unsigned long k = X.KeycodeToKeysym(g_xdpy, (unsigned char)e->detail, g, 0);
+            if (k >= 'a' && k <= 'z') { one[0] = (char)k; return one; }
+        }
+        return NULL;
+    }
+    if (ks >= 'A' && ks <= 'Z') ks += 32;
+    if (ks > 0x20 && ks < 0x7f) { one[0] = (char)ks; return one; }
     return NULL;
 }
 
@@ -10313,20 +10572,21 @@ static void x_handle(XEv* ev) {
             if (idx < 0) return;
             int mods = x_mods(ev->ptr.state);
             g_sw_mods = mods;
-            unsigned long ks0 = X.LookupKeysym(&ev->ptr, 0), ks = 0;
-            char tmp[16];
+            unsigned long ks = 0;
+            char tmp[16], one[4], u8[8];
             X.LookupString(&ev->ptr, tmp, (int)sizeof(tmp), &ks, NULL);
-            char one[2];
-            const char* name = x_key_name(ks0, one);
-            if (!name) name = x_key_name(ks, one);
-            if (name) sw_ev_key(idx, name, mods);
-            if (!(mods & 6)) {
-                char u8[8];
-                int n = x_key_text(ks, u8);
-                if (n) { u8[n] = 0; sw_ev_text(idx, u8, mods); }
-            }
+            u8[(mods & 6) ? 0 : x_key_text(ks, u8)] = 0;          /* AltGr is not Alt here: with Ctrl or Alt held nothing is typed */
+            sw_ev_key(idx, (int)ev->ptr.detail, x_key_name(&ev->ptr, ks, one), u8, mods);
             return;
         }
+        case 3:     /* KeyRelease */
+            idx = x_win_idx(ev->ptr.window);
+            if (idx >= 0) { g_sw_mods = x_mods(ev->ptr.state); hua_px_key_up(sw_id(idx), (int)ev->ptr.detail, g_sw_mods); }
+            return;
+        case 10:    /* FocusOut (the X event also comes when another program grabs the keyboard) */
+            idx = x_win_idx(ev->any.window);
+            if (idx >= 0) hua_px_keys_release(sw_id(idx), g_sw_mods);
+            return;
         case 4: {   /* ButtonPress */
             idx = x_win_idx(ev->ptr.window);
             if (idx < 0) return;
@@ -10687,51 +10947,72 @@ static void be_present(int idx) {
 
 static int m_mods(unsigned long f) { return ((f & (1UL << 17)) ? 1 : 0) | ((f & ((1UL << 18) | (1UL << 20))) ? 2 : 0) | ((f & (1UL << 19)) ? 4 : 0); }
 
+/* what the key types on a US keyboard, by key code: names a key where the layout has no Latin letter for it */
+static const char m_us_keys[] = "asdfhgzxcv\0bqweryt123465=97-80]ou[ip\0lj'k;\\,/nm.\0\0`";
+
+/* the first code point of s and its length in bytes, 0 at the end */
+static unsigned long m_cp(const char* s, int* len) {
+    const unsigned char* u = (const unsigned char*)s;
+    int n = u[0] < 0x80 ? 1 : (u[0] < 0xE0 ? 2 : (u[0] < 0xF0 ? 3 : 4));
+    unsigned long cp = n == 1 ? u[0] : (unsigned long)(u[0] & (0xFF >> (n + 1)));
+    for (int k = 1; k < n; k++) { if (!u[k]) { *len = k; return cp; } cp = (cp << 6) | (u[k] & 0x3F); }
+    *len = n;
+    return cp;
+}
+
+/* the name of a key, NULL when it has none; one holds a one-character name */
+static const char* m_key_name(long code, id ev, char one[4]) {
+    static const struct { unsigned char code; char name[10]; } named[] = {
+        { 48, "TAB" }, { 36, "ENTER" }, { 76, "ENTER" }, { 53, "ESC" }, { 49, "SPACE" }, { 51, "BACKSPACE" }, { 117, "DELETE" }, { 114, "INSERT" },
+        { 126, "UP" }, { 125, "DOWN" }, { 123, "LEFT" }, { 124, "RIGHT" }, { 115, "HOME" }, { 119, "END" }, { 116, "PGUP" }, { 121, "PGDN" },
+        { 122, "F1" }, { 120, "F2" }, { 99, "F3" }, { 118, "F4" }, { 96, "F5" }, { 97, "F6" }, { 98, "F7" }, { 100, "F8" }, { 101, "F9" },
+        { 109, "F10" }, { 103, "F11" }, { 111, "F12" } };
+    for (size_t i = 0; i < sizeof(named) / sizeof(named[0]); i++) if (named[i].code == code) return named[i].name;
+    char us = code >= 0 && code < (long)sizeof(m_us_keys) ? m_us_keys[code] : 0;
+    one[0] = us; one[1] = 0;
+    if (us >= '0' && us <= '9') return one;                  /* the top row by position */
+    const char* c = NULL;
+    if (((signed char (*)(id, SEL, SEL))mc_msg)(ev, MS("respondsToSelector:"), MS("charactersByApplyingModifiers:")))
+        c = m_utf8(mo_u(ev, "charactersByApplyingModifiers:", 0));        /* macOS 10.15 */
+    else if (code >= 65 && code <= 92) c = m_utf8(mo0(ev, "charactersIgnoringModifiers"));   /* the number pad: Shift changes nothing there */
+    else return us ? one : NULL;
+    int n = 0;
+    unsigned long cp = c && *c ? m_cp(c, &n) : 0;
+    if (px_other_script(cp) && us >= 'a' && us <= 'z') return one;
+    if (cp >= 'A' && cp <= 'Z') cp += 32;
+    if (cp <= 32 || cp >= 127) return NULL;
+    one[0] = (char)cp;
+    return one;
+}
+
+/* key down: the character Option types is typing; with Command or Control held nothing is typed */
 static void m_key(int idx, id ev, int mods) {
+    char one[4], b[40];
+    size_t len = 0;
+    const char* t = (mods & 2) ? NULL : m_utf8(mo0(ev, "characters"));
+    while (t && *t) {                                    /* no function-key private-use characters, no controls */
+        int n = 0;
+        unsigned long cp = m_cp(t, &n);
+        if (cp >= 32 && cp != 127 && !(cp >= 0xF700 && cp <= 0xF8FF) && len + (size_t)n < sizeof(b)) { memcpy(b + len, t, (size_t)n); len += (size_t)n; }
+        t += n;
+    }
+    b[len] = 0;
     long code = mus0(ev, "keyCode");
-    const char* name = NULL;
-    char one[2] = { 0, 0 };
-    switch (code) {
-        case 48: name = "TAB"; break;
-        case 51: name = "BACKSPACE"; break;
-        case 117: name = "DELETE"; break;
-        case 126: name = "UP"; break;
-        case 125: name = "DOWN"; break;
-        case 123: name = "LEFT"; break;
-        case 124: name = "RIGHT"; break;
-        case 115: name = "HOME"; break;
-        case 119: name = "END"; break;
-        case 116: name = "PGUP"; break;
-        case 121: name = "PGDN"; break;
-        case 49: name = "SPACE"; break;
-        case 36: case 76: name = "ENTER"; break;
-        case 53: name = "ESC"; break;
-        default: break;
-    }
-    if (!name) {
-        const char* c = m_utf8(mo0(ev, "charactersIgnoringModifiers"));
-        if (c && c[0] && !(c[0] & 0x80)) {
-            char ch = c[0];
-            if (ch >= 'A' && ch <= 'Z') ch = (char)(ch + 32);
-            if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) { one[0] = ch; name = one; }
-        }
-    }
-    if (name) sw_ev_key(idx, name, mods);
-    if (!(mods & 6)) {                                   /* typed text: no function-key private-use characters, no controls */
-        const char* t = m_utf8(mo0(ev, "characters"));
-        while (t && *t) {
-            const unsigned char* u = (const unsigned char*)t;
-            int n = u[0] < 0x80 ? 1 : (u[0] < 0xE0 ? 2 : (u[0] < 0xF0 ? 3 : 4));
-            unsigned long cp = n == 1 ? u[0] : (n == 2 ? (unsigned long)(u[0] & 0x1F) : (n == 3 ? (unsigned long)(u[0] & 0x0F) : (unsigned long)(u[0] & 0x07)));
-            for (int k = 1; k < n && u[k]; k++) cp = (cp << 6) | (u[k] & 0x3F);
-            if (cp >= 32 && cp != 127 && !(cp >= 0xF700 && cp <= 0xF8FF)) {
-                char b[8];
-                memcpy(b, t, (size_t)n);
-                b[n] = 0;
-                sw_ev_text(idx, b, mods);
-            }
-            for (int k = 0; k < n && *t; k++) t++;
-        }
+    sw_ev_key(idx, (int)code, m_key_name(code, ev, one), b, mods);
+}
+
+/* Shift, Control, Command and Option send flagsChanged: the flags have one bit for each kind and one for each key */
+static void m_flags(int idx, long code, unsigned long f, int mods) {
+    static const struct { unsigned char code; char name[6]; unsigned long kind, key, both; } ks[] = {
+        { 56, "SHIFT", 1UL << 17, 0x2, 0x6 }, { 60, "SHIFT", 1UL << 17, 0x4, 0x6 },
+        { 59, "CTRL", 1UL << 18, 0x1, 0x2001 }, { 62, "CTRL", 1UL << 18, 0x2000, 0x2001 },
+        { 55, "CTRL", 1UL << 20, 0x8, 0x18 }, { 54, "CTRL", 1UL << 20, 0x10, 0x18 },
+        { 58, "ALT", 1UL << 19, 0x20, 0x60 }, { 61, "ALT", 1UL << 19, 0x40, 0x60 } };
+    for (size_t i = 0; i < sizeof(ks) / sizeof(ks[0]); i++) {
+        if (ks[i].code != code) continue;
+        bool down = (f & ks[i].kind) && ((f & ks[i].key) || !(f & ks[i].both));    /* some sources leave the bits of the single keys out */
+        if (down) hua_px_key_down(sw_id(idx), (int)code, ks[i].name, mods, 0);
+        else hua_px_key_up(sw_id(idx), (int)code, mods);
     }
 }
 
@@ -10757,6 +11038,8 @@ static bool m_handle(id ev) {
         case 6: if (g_m_down[idx]) sw_ev_move(idx, x, y, true, mods); return true;               /* left mouse dragged */
         case 9: sw_ev_leave(idx, mods); return true;                                             /* mouse exited */
         case 10: m_key(idx, ev, mods); return false;                                             /* key down: not passed on, so nothing beeps */
+        case 11: hua_px_key_up(sw_id(idx), (int)mus0(ev, "keyCode"), mods); return false;        /* key up */
+        case 12: m_flags(idx, mus0(ev, "keyCode"), (unsigned long)ml0(ev, "modifierFlags"), mods); return true;   /* a modifier key */
         case 22: {                                                                               /* scroll wheel */
             double dy = md0(ev, "scrollingDeltaY");
             if (mb0(ev, "hasPreciseScrollingDeltas")) {
@@ -10782,6 +11065,7 @@ static void m_after(void) {
             sw_close_second(i);
             continue;
         }
+        if (!mb0(win, "isKeyWindow")) hua_px_keys_release(sw_id(i), g_sw_mods);                  /* it lost the keyboard */
         MRect f = mr0(mo0(win, "contentView"), "frame");
         sw_ev_resized(i, (int)f.s.w, (int)f.s.h, g_sw_mods);
     }

@@ -206,7 +206,10 @@ child code: 153'
 fi
 rm -rf "$FL"
 # B23/B57: ui.fake refuses a key name no real window sends
-for k in f1:F1 made_up:NOT_A_KEY page_down:PAGE_DOWN capital:A ctrl_v:CTRL_V second:INSERT; do
+for k in f13:F13 made_up:NOT_A_KEY page_down:PAGE_DOWN capital:A ctrl_up:CTRL_UP second:PAUSE; do
     chk "ui_key_${k%:*}" "fault[R814]: ui.fake: no real window sends key:${k#*:}"
 done
+chk ui_keyup_ctrl "fault[R814]: ui.fake: no real window sends keyup:CTRL_S"
+chk ui_key_stale_ctrl "fault[R814]: ui.fake: with Ctrl held a real window sends key:CTRL_S"
+chk ui_key_stale_alt "fault[R814]: ui.fake: with Ctrl and Alt held a real window sends key:CTRL_ALT_1"
 exit $bad

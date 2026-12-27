@@ -1,0 +1,8 @@
+// no window ever sends key:F13, so ui.fake refuses it.
+use ui
+
+rule main(sys)
+    u = ui.fake([0, 0, 800, 600])
+    u.fake_event("key:F13")
+    sys.print("accepted")
+end

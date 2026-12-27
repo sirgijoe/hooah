@@ -1,0 +1,39 @@
+Key test by hand (needs a person at the keyboard; about two minutes)
+
+Windows:        .\hua.cmd run compiler\tests\ui_keys\keys.hua
+Linux, macOS:   ./hua.sh run compiler/tests/ui_keys/keys.hua
+
+Every line is one event; "+shift +ctrl +alt" is what u.mods() says for it. Press, and compare:
+
+  press                          must appear
+  a                              key:a  text:a  keyup:a
+  Shift, then a                  key:SHIFT  key:a  text:A  keyup:a  keyup:SHIFT
+  hold a for two seconds         key:a and text:a repeat, one keyup:a at the end
+  - = [ ] ; ' , . / and `        key:-  text:-  keyup:-  and so on (the names follow your layout)
+  F1 to F12, Insert, Delete      key:F1  keyup:F1 ..   F10 must not freeze the window
+  number pad, NumLock on / off   key:5  text:5         /  key:HOME, key:UP, key:INSERT ..
+  Ctrl+S                         key:CTRL  key:CTRL_S  keyup:s  keyup:CTRL, no text:
+  Ctrl+S, letting Ctrl go first  keyup:CTRL  keyup:s
+  Ctrl+V with text copied        key:CTRL_V  paste:<the text>
+  Alt+F                          key:ALT  key:ALT_F  keyup:f  keyup:ALT, no beep, no menu (Mac: see below)
+  Alt alone, then b              key:ALT  keyup:ALT  key:b  text:b
+  Left Shift + right Shift       one key:SHIFT, and keyup:SHIFT only when both are up
+  hold w and click another       keyup:w appears although w is still held
+    window
+  Alt+Tab away and back          no key stays down: every key: has its keyup:
+  F2, click the new window,      w1:key:h  w1:text:h ..  and w1:paste: after Ctrl+V
+    type, Ctrl+V
+  Alt+F4                         the program ends with "bye", no key:F4 (Windows, most Linux desktops)
+
+With another keyboard layout (Windows, Linux):
+  Polish, AltGr+a                key:a  text:ą, no CTRL_A (Windows also shows key:CTRL and key:ALT for AltGr itself)
+  German, the o-umlaut key       text:ö only
+  Russian, any letter            text:, with a key: name by position on Windows
+
+macOS:
+  Command+S, Control+S           both key:CTRL  key:CTRL_S
+  Option+a                       key:ALT  key:a  text:å
+  Command+Option+T               key:CTRL_ALT_T, no text:
+  number pad Clear               nothing
+  Insert on a PC keyboard        key:INSERT
+  F1 to F12                      with Fn held, if the Mac uses them for brightness and sound

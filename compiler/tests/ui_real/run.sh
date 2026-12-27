@@ -64,9 +64,9 @@ key:PGDN
 key:SPACE
 text: 
 key:CTRL_C
-key:b
+key:CTRL_B
 key:CTRL_Z
-key:q
+key:ALT_Q
 key:5
 text:5
 move:30,40
@@ -85,10 +85,12 @@ up:50,50
 key:c
 copied true
 text:c
+key:CTRL_V
 paste:héllo wörld
 key:x
 clip:from outside ünï
 text:x
+key:CTRL_V
 paste:from outside ünï
 key:w
 screens:0,0,1024,768
@@ -107,6 +109,7 @@ text:2
 w1:click:5,5
 w1:up:5,5
 w1:key:z
+w1:text:z
 w1:close
 key:t
 text:t

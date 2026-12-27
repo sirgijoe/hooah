@@ -13,6 +13,12 @@ if [ -f "$fmfile" ]; then
     grep -Ein 'UNTESTED-WIN|UNTESTED-MAC|finish[- ]plan' "$fmfile" | head -n 5
     bad=$((bad + 1))
   fi
+  # every key name the runtime can send (px_named_keys, px_combined_keys) is in the manual
+  if [ -f "$ROOT/compiler/runtime/hua_rt.c" ]; then
+    keys=$(awk '/^static const char\* const px_(named|combined)_keys\[\]/ { on = 1 } on { s = $0; while (match(s, /"[A-Z0-9_]+"/)) { print substr(s, RSTART + 1, RLENGTH - 2); s = substr(s, RSTART + RLENGTH) } } on && /};/ { on = 0 }' "$ROOT/compiler/runtime/hua_rt.c")
+    [ "$(printf '%s\n' "$keys" | wc -l)" -ge 33 ] || { echo "FAIL fm_audit: cannot read the key names in hua_rt.c"; bad=$((bad + 1)); }
+    for k in $keys; do grep -Fq "\`$k\`" "$fmfile" || { echo "FAIL $fmfile: missing key name $k from hua_rt.c"; bad=$((bad + 1)); }; done
+  fi
   if [ -f "$ROOT/compiler/runtime/hua_rt.c" ] && [ -f "$ROOT/compiler/src/checker.hua" ]; then
     awk -v fm="$fmfile" '
       BEGIN { err = 0 }
