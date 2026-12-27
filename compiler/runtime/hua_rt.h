@@ -692,6 +692,7 @@ HuaVal hua_hex_text(HuaVal n, HuaVal width);
 HuaVal hua_path_is_absolute(HuaVal p);
 HuaVal hua_path_safe_name(HuaVal t);
 HuaVal hua_sys_os(void);
+HuaVal hua_proc_open_default(HuaVal cap, HuaVal target);
 HuaVal hua_cap_read_at(HuaVal cap, HuaVal path, HuaVal offset, HuaVal max);
 HuaVal hua_map_remove(HuaVal* m, HuaVal k);
 HuaVal hua_cap_list(HuaVal cap, HuaVal dir);

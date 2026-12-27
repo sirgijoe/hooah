@@ -1874,7 +1874,7 @@ rule _fm_method_chunks() {Text: Text}
         "union": "sets", "intersect": "sets", "minus": "sets", "to_list": "sets", "to_set": "sets",
         "read_bytes": "bytes", "read_at": "bytes", "write_bytes": "bytes", "stdin_bytes": "bytes", "decode_bytes": "bytes", "stdout_bytes": "bytes", "bytes": "bytes",
         "trim": "text", "lower": "text", "upper": "text", "words": "text", "lines": "text", "chars": "text", "split": "text", "replace": "text",
-        "after": "text", "starts_with": "text", "ends_with": "text", "contains": "text", "pad_start": "text", "pad_end": "text", "repeat": "text", "is_digits": "text",
+        "after": "text", "starts_with": "text", "ends_with": "text", "open_default": "proc", "contains": "text", "pad_start": "text", "pad_end": "text", "repeat": "text", "is_digits": "text",
         "is_letters": "text", "join": "text", "index_of": "text",
         "round": "round", "fixed": "round", "floor": "round", "ceil": "round", "abs": "round", "sqrt": "round",
         "or": "result", "ok_or": "result", "or_err": "result", "is_pass": "result", "is_fail": "result", "is_hold": "result", "is_absent": "result",

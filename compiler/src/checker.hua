@@ -2477,6 +2477,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "proc.wait" => return "I"
         "proc.start_rw" => return "T,TL,T"
         "proc.start_detached" => return "T,TL,T"
+        "proc.open_default" => return "T"
         "proc.adopt" => return "T"
         "proc.write" => return "I,TY"
         "proc.close_input" => return "I"
@@ -6500,6 +6501,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Int"
                     else if bt == "proc.Runner" and mname == "start_rw"
                         ty = "Int"
+                    else if bt == "proc.Runner" and mname == "open_default" and args.len == 1
+                        ty = "Nothing!Text"
                     else if bt == "proc.Runner" and mname == "start_detached" and args.len == 3
                         ty = "Text!Text"
                     else if bt == "proc.Runner" and mname == "adopt" and args.len == 1
@@ -11508,6 +11511,10 @@ rule builtin_signatures() [Text]
         "`b.concat(other)` -> `Bytes`",
         "`pieces.join(sep)` -> `Bytes`",
         "`base64.encode(t)` -> `Text`",
+        "`hex.encode(bytes)` -> `Text`",
+        "`hex.decode(digits)` -> `Bytes?`",
+        "`hex.int(digits)` -> `Int?`",
+        "`hex.text(n, width)` -> `Text`",
         "`base64.decode(t)` -> `Text?`",
         "`base64.decode_bytes(t)` -> `Bytes?`",
         "`s.trim(chars)` -> `Text`",
@@ -11530,6 +11537,7 @@ rule builtin_signatures() [Text]
         "`sys.stdin_bytes()` -> `Bytes`",
         "`sys.env(name)` -> `Text?`",
         "`sys.app_dir()` -> `Text`",
+        "`sys.os()` -> `Text`",
         "`io.fake_out()` -> `io.Out`",
         "`out.print(v)` -> `Nothing`",
         "`out.warn(v)` -> `Nothing`",
@@ -11539,6 +11547,7 @@ rule builtin_signatures() [Text]
         "`files.append(p, txt)` -> `Nothing fails fs.Error`",
         "`files.replace(src, dst)` -> `Nothing fails fs.Error`",
         "`files.read_bytes(p)` -> `Bytes fails fs.Error`",
+        "`files.read_at(p, offset, max)` -> `Bytes fails fs.Error`",
         "`files.write_bytes(p, b)` -> `Nothing fails fs.Error`",
         "`files.write_private(p, data)` -> `Nothing fails fs.Error`",
         "`files.write_new(p, data)` -> `Nothing fails fs.Error`",
@@ -11569,6 +11578,8 @@ rule builtin_signatures() [Text]
         "`path.stem(p)` -> `Text`",
         "`path.ext(p)` -> `Text`",
         "`path.parent(p)` -> `Text`",
+        "`path.is_absolute(p)` -> `Bool`",
+        "`path.safe_name(t)` -> `Text`",
         "`time.fake_clock(ms)` -> `time.Clock`",
         "`clock.now_ms()` -> `Int`",
         "`clock.mono_ms()` -> `Int`",
@@ -11621,6 +11632,7 @@ rule builtin_signatures() [Text]
         "`runner.start(program, [args], cwd)` -> `Int`",
         "`runner.start_rw(program, [args], cwd)` -> `Int`",
         "`runner.start_detached(program, [args], cwd)` -> `Text fails Text`",
+        "`runner.open_default(target)` -> `Nothing fails Text`",
         "`runner.adopt(token)` -> `Int?`",
         "`runner.read_line(id)` -> `Text?`",
         "`runner.wait(id)` -> `Int?`",

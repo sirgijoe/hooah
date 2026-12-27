@@ -1,0 +1,14 @@
+// fake.hua: runner.open_default on a proc.fake
+
+rule opened(t Text) Text
+    p = proc.fake({"open_default https://example.org": "", "open_default notes.txt": ""})
+    when p.open_default(t)
+        Pass(_) => return "ok"
+        Fail(e) => return e
+    end
+end
+
+>> opened("https://example.org") == "ok"
+>> opened("notes.txt") == "ok"
+>> opened("other.txt") == "open: could not open it"
+>> opened("") == "open: nothing named"

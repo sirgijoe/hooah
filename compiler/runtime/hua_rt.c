@@ -13052,6 +13052,86 @@ HuaVal hua_proc_adopt(HuaVal cap, HuaVal token) {
    output go nowhere. Gives the token that adopt takes. Windows: its own process group, no console, and a job of its own that ends nothing
    (a job another tool put THIS program in still applies, unless that job allows breaking away; run_args and start's do). Elsewhere: its own
    session, forked twice so it is never a zombie of ours. UNTESTED-MAC. */
+/* runner.open_default(target): a web or mail address, or a file or folder that is there, opened with the program the system uses for it.
+   It never waits for that program. Anything else is refused, so a command line is not run as if it were a file. */
+static bool open_is_address(const char* t) {
+    return !strncmp(t, "http://", 7) || !strncmp(t, "https://", 8) || !strncmp(t, "mailto:", 7);
+}
+HuaVal hua_proc_open_default(HuaVal cap, HuaVal target) {
+    NEED_TEXT(target);
+    const char* t = (target.tag == HUA_TEXT && target.as.t) ? target.as.t : "";
+    if (!t[0]) return hua_fail(hua_text("open: nothing named"));
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_procs) {
+        SB key = {0};
+        sb_str(&key, "open_default ");
+        sb_str(&key, t);
+        HuaVal opt = hua_map_get(*cap.as.cap->fake_procs, hua_text(key.buf));
+        xfree(key.buf);
+        return opt.as.opt.has ? hua_pass(hua_nothing()) : hua_fail(hua_text("open: could not open it"));
+    }
+    if (proc_env_bad(cap)) return hua_fail(hua_text("proc: bad environment (an empty name, `=` in a name, or a NUL)"));
+    bool address = open_is_address(t);
+    if (!address) {
+#ifdef _WIN32
+        if (win_bad_name(t)) return hua_fail(hua_text("open: not a file name on Windows"));
+#endif
+        if (!fs_path_exists(t)) return hua_fail(hua_text("open: no such file or folder (a web address starts with http:// or https://)"));
+    }
+#ifdef _WIN32
+    wchar_t* w = address ? proc_wide(t) : path_wide(t);
+    if (!address) for (wchar_t* q = w; *q; q++) if (*q == L'/') *q = L'\\';
+    HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    SHELLEXECUTEINFOW info;
+    memset(&info, 0, sizeof(info));
+    info.cbSize = sizeof(info);
+    info.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;   /* no "choose a program" box: the failure comes back instead */
+    info.lpFile = w;
+    info.nShow = SW_SHOWNORMAL;
+    BOOL ok = ShellExecuteExW(&info);
+    if (SUCCEEDED(com)) CoUninitialize();
+    xfree(w);
+    return ok ? hua_pass(hua_nothing()) : hua_fail(hua_text("open: the system has no program that opens it"));
+#else
+#ifdef __APPLE__
+    const char* opener = "open";
+#else
+    const char* opener = "xdg-open";
+#endif
+    char* arg = (char*)xmalloc(strlen(t) + 3);
+    sprintf(arg, "%s%s", t[0] == '-' ? "./" : "", t);   /* never read as an option */
+    int efd[2];
+    if (pipe(efd) != 0) { xfree(arg); return hua_fail(hua_text("open: could not start the opener")); }
+    fcntl(efd[1], F_SETFD, FD_CLOEXEC);
+    char** envp = proc_envp(cap);
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(efd[0]);
+        setsid();
+        if (fork() != 0) _exit(0);   /* the opener belongs to init: nothing to wait for, no zombie */
+        int none = open("/dev/null", O_RDWR);
+        if (none >= 0) { dup2(none, 0); dup2(none, 1); dup2(none, 2); if (none > 2) close(none); }
+        extern char** environ;
+        if (envp) environ = envp;
+        execlp(opener, opener, arg, (char*)NULL);
+        char no = 1;
+        if (write(efd[1], &no, 1) != 1) _exit(126);
+        _exit(127);
+    }
+    close(efd[1]);
+    char no = 0;
+    ssize_t got = -1;
+    if (pid > 0) {
+        waitpid(pid, NULL, 0);
+        do got = read(efd[0], &no, 1); while (got < 0 && errno == EINTR);
+    }
+    close(efd[0]);
+    xfree(arg);
+    if (pid < 0 || got != 0) return hua_fail(hua_text("open: no program that opens files is installed"));
+    return hua_pass(hua_nothing());
+#endif
+}
+
 HuaVal hua_proc_start_detached(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) {
     const char* ex = (exe.tag == HUA_TEXT && exe.as.t) ? exe.as.t : "";
     const char* wd = (cwd.tag == HUA_TEXT && cwd.as.t) ? cwd.as.t : "";

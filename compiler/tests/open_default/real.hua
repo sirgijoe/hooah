@@ -1,0 +1,22 @@
+// real.hua: what open_default refuses on a real system; with an argument, opens it (run.sh puts a stand-in opener first on the PATH)
+rule say(p proc.Runner, t Text) Text
+    when p.open_default(t)
+        Pass(_) => return "ok"
+        Fail(e) => return e
+    end
+end
+
+rule main(sys)
+    a = say(sys.proc, "")
+    sys.print(f"empty: {a}")
+    b = say(sys.proc, "no_such_file_here")
+    sys.print(f"missing: {b}")
+    c = say(sys.proc, "cmd /c echo hi")
+    sys.print(f"command: {c}")
+    d = say(sys.proc, "ftp://example.org/x")
+    sys.print(f"other address: {d}")
+    each t from sys.args
+        e = say(sys.proc, t)
+        sys.print(f"{t}: {e}")
+    end
+end
