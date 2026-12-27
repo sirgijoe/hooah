@@ -513,7 +513,7 @@
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
-- `fs`: `sys.files` (`fs.Files`/`fs.Read`): `.read`/`.read_bytes(p)`, `.write`/`.append(p, t)`, `.write_bytes(p, b)`, `.write_new`/`.write_private(p, data)`, `.exists`/`.info`/`.remove`/`.sync(p)`, `.list`/`.make_dir(d)`, `.move`/`.copy(s, d)`, `.zip`/`.zip_list`/`.unzip`, `.make_private`/`.make_runnable(p)`, `.read_only`/`.within(d)`, `fs.fake({...})`.
+- `fs`: `sys.files`: `.read`/`.read_bytes(p)`, `.write`/`.append(p, t)`, `.write_bytes(p, b)`, `.write_new`/`.write_private(p, data)`, `.exists`/`.info`/`.remove`/`.sync(p)`, `.list`/`.make_dir(d)`, `.move`/`.copy(s, d)`, `.zip`/`.zip_list`/`.unzip`, `.make_private`/`.make_runnable(p)`, `.read_only`/`.within(d)`, `fs.fake`.
 #### topic fsstream
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
@@ -1166,7 +1166,7 @@ end
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
-- `fs`: `sys.files` (`fs.Files`/`fs.Read`): `.read`/`.read_bytes(p)`, `.write`/`.append(p, t)`, `.write_bytes(p, b)`, `.write_new`/`.write_private(p, data)`, `.exists`/`.info`/`.remove`/`.sync(p)`, `.list`/`.make_dir(d)`, `.move`/`.copy(s, d)`, `.zip`/`.zip_list`/`.unzip`, `.make_private`/`.make_runnable(p)`, `.read_only`/`.within(d)`, `fs.fake({...})`.
+- `fs`: `sys.files`: `.read`/`.read_bytes(p)`, `.write`/`.append(p, t)`, `.write_bytes(p, b)`, `.write_new`/`.write_private(p, data)`, `.exists`/`.info`/`.remove`/`.sync(p)`, `.list`/`.make_dir(d)`, `.move`/`.copy(s, d)`, `.zip`/`.zip_list`/`.unzip`, `.make_private`/`.make_runnable(p)`, `.read_only`/`.within(d)`, `fs.fake`.
 #### file proc_only
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
@@ -1268,7 +1268,7 @@ end
 
 ## FM Capabilities & Stdlib
 - `io`: `sys.out` (`.print(v)`, `.warn(v)`, `.write_bytes(b)`), `sys.read_line()` -> `Text?`, `sys.stdin_bytes()` -> `Bytes`, `sys.env(k)` -> `Text?`, `io.fake_out()`.
-- `fs`: `sys.files` (`fs.Files`/`fs.Read`): `.read`/`.read_bytes(p)`, `.write`/`.append(p, t)`, `.write_bytes(p, b)`, `.write_new`/`.write_private(p, data)`, `.exists`/`.info`/`.remove`/`.sync(p)`, `.list`/`.make_dir(d)`, `.move`/`.copy(s, d)`, `.zip`/`.zip_list`/`.unzip`, `.make_private`/`.make_runnable(p)`, `.read_only`/`.within(d)`, `fs.fake({...})`.
+- `fs`: `sys.files`: `.read`/`.read_bytes(p)`, `.write`/`.append(p, t)`, `.write_bytes(p, b)`, `.write_new`/`.write_private(p, data)`, `.exists`/`.info`/`.remove`/`.sync(p)`, `.list`/`.make_dir(d)`, `.move`/`.copy(s, d)`, `.zip`/`.zip_list`/`.unzip`, `.make_private`/`.make_runnable(p)`, `.read_only`/`.within(d)`, `fs.fake`.
 - `path`: `path.join(a, b)`, `path.name(p)`, `path.stem(p)`, `path.ext(p)`, `path.parent(p)` -> `Text`.
 - `regex`: `regex.matches(pat, s)` -> `Bool fails regex.Error`, `regex.find(pat, s)` -> `Text? fails regex.Error`, `regex.find_all(pat, s)` -> `[Text] fails regex.Error`, `regex.replace(pat, s, r)` -> `Text fails regex.Error`, `regex.split(pat, s)` -> `[Text] fails regex.Error`.
 - `hash`: `sha1`/`sha256`/`sha384`/`sha512(x)` -> hex `Text`; `hmac_sha1`/`hmac_sha256`/`hmac_sha384`/`hmac_sha512(k, m)` -> hex `Text`; `*_raw(...)` -> `Bytes`; `pbkdf2_sha256(pw, salt, n, len)`, `same(a, b)`.
