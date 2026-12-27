@@ -7,6 +7,7 @@ DOCS_OR_ASSETS = [".hua", ".md", ".txt", ".json", ".toml", ".csv", ".log", ".htm
 PERM_PYTHON = [
     "compiler/tests/audio_plugin/make_fixtures.py",
     "compiler/tests/audio_plugin/make_tests.py",
+    "compiler/tests/detached/parent.py",       // test driver: a terminal and signals from outside
     "compiler/tests/http_real/server.py",
     "compiler/tests/http_tls/server.py",
     "compiler/tests/image_plugin/gen_fixtures.py",
@@ -27,6 +28,7 @@ PERM_PYTHON = [
 ]
 
 PERM_PYTHON_SCRIPTS = [
+    "compiler/tests/detached/run.sh",
     "compiler/tests/dev_tools/run.sh",
     "compiler/tests/fm_loader/run.sh",
     "compiler/tests/frontflags/run.ps1",

@@ -53,4 +53,6 @@ while True:
     if more == b"":
         break
 ms = (time.monotonic() - t0) * 1000
-print("its output ended in time" if ms < 100 else "its output ended after %d ms" % ms)
+# macOS takes about 600 ms to close a terminal even for a program with no children (measured: 603 ms)
+limit = 1500 if how == "tty" and sys.platform == "darwin" else 100
+print("its output ended in time" if ms < limit else "its output ended after %d ms" % ms)
