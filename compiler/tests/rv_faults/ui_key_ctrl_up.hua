@@ -1,0 +1,8 @@
+// a named key takes no CTRL_ prefix: Ctrl+Up is key:UP with u.mods() 2.
+use ui
+
+rule main(sys)
+    u = ui.fake([0, 0, 800, 600])
+    u.fake_event("key:CTRL_UP")
+    sys.print("accepted")
+end

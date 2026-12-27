@@ -1,0 +1,9 @@
+// with Ctrl held a real window sends key:CTRL_S, not key:s.
+use ui
+
+rule main(sys)
+    u = ui.fake([0, 0, 800, 600])
+    u.fake_mods(2)
+    u.fake_event("key:s")
+    sys.print("accepted")
+end

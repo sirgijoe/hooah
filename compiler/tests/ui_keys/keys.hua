@@ -1,0 +1,80 @@
+// ui_keys/keys.hua: prints the name of every key as you press and release it, with the modifier keys held (u.mods()).
+// By hand: ./hua.cmd run compiler/tests/ui_keys/keys.hua   (./hua.sh on Linux and macOS), then press keys. What to try and
+// what must appear is in compiler/tests/ui_keys/BY-HAND.txt. F2 opens a second window, F3 closes it, closing the main
+// window ends the program. x_keys.c (run.sh) drives the same program on Linux.
+use ui
+
+ROWS = 16
+
+rule line(ev Text, mods Int) Text
+    held = ["shift", "ctrl", "alt"]
+    out = ev
+    each i from 0..3
+        if (mods div [1, 2, 4][i]) % 2 == 1
+            out = f"{out} +{held[i]}"
+        end
+    end
+    out
+end
+
+>> line("key:a", 0) == "key:a"
+>> line("key:CTRL_S", 3) == "key:CTRL_S +shift +ctrl"
+>> line("keyup:ALT", 4) == "keyup:ALT +alt"
+
+rule is_key(ev Text) Bool
+    bare = ev
+    if ev.starts_with("w") and ev.contains(":")
+        bare = ev.after(":")
+    end
+    bare.starts_with("key:") or bare.starts_with("keyup:") or bare.starts_with("text:") or bare.starts_with("paste:")
+end
+
+>> is_key("w2:keyup:a")
+>> is_key("text:w")
+>> not is_key("move:3,4")
+>> not is_key("w1:click:3,4")
+
+rule show(u ui.Ui, rows [Text])
+    u.clear(1579032)
+    u.draw_text(12, 8, 16, 11184810, 1579032, false, "press keys; F2 opens a second window, F3 closes it")
+    each i from 0..rows.len
+        u.draw_text(12, 36 + i * 22, 18, 15658734, 1579032, false, rows[i])
+    end
+    u.present()
+end
+
+rule main(sys)
+    u = sys.ui
+    if not u.open("hua keys", 520, 400)
+        sys.print("window did not open")
+        return
+    end
+    rows = [Text]()
+    show(u, rows)
+    second = 0
+    running = true
+    while running
+        ev = u.step(30)
+        if ev == "quit"
+            running = false
+        else if is_key(ev)
+            said = line(ev, u.mods())
+            sys.print(said)
+            rows.add(said)
+            if rows.len > ROWS
+                rows = rows[1..rows.len]
+            end
+            if ev == "key:F2" and second == 0
+                second = u.win_open("hua keys 2", 300, 120)
+            else if ev == "key:F3"
+                u.win_close(second)
+                second = 0
+            end
+            show(u, rows)
+        else if ev == f"w{second}:close"
+            second = 0
+        end
+    end
+    u.win_close(second)
+    sys.print("bye")
+end

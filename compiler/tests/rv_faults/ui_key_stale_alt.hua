@@ -1,0 +1,9 @@
+// the same with Ctrl and Alt, in a second window.
+use ui
+
+rule main(sys)
+    u = ui.fake([0, 0, 800, 600])
+    u.fake_mods(6)
+    u.fake_event("w2:key:1")
+    sys.print("accepted")
+end

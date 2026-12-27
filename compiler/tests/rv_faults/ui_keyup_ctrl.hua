@@ -1,0 +1,8 @@
+// a release has the bare name: keyup:s after key:CTRL_S.
+use ui
+
+rule main(sys)
+    u = ui.fake([0, 0, 800, 600])
+    u.fake_event("keyup:CTRL_S")
+    sys.print("accepted")
+end
