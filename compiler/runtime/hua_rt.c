@@ -15444,66 +15444,83 @@ HuaVal hua_base64_decode_bytes(HuaVal txt) {
    an infinite result is R806 (hua_fcheck), an Int that does not fit is R801. Int arguments are widened to Float. */
 #define MATH_DOMAIN(cond, what) do { if (cond) hua_fault("R814", "math domain error: " what); } while (0)
 
+/* hua_as_float with the usual case inline: a call would copy the whole HuaVal first, which costs more than the function itself */
+static inline double math_arg(HuaVal v) { return v.tag == HUA_FLOAT ? v.as.f : hua_as_float(v); }
+/* A checked Float result, written straight into the caller's HuaVal: gcc builds huaT_float's in pieces on the stack and then
+   copies it 16 bytes at a time, which waits for the pieces. MSVC does the same with this form, but not with huaT_float. */
+static inline HuaVal math_float(double f) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    return huaT_float(hua_fcheck(f));
+#else
+    f = hua_fcheck(f);
+    return (HuaVal){ .tag = HUA_FLOAT, .as = { .f = f } };
+#endif
+}
 HuaVal hua_math_pi(void) { return hua_float(3.14159265358979323846); }
 HuaVal hua_math_e(void) { return hua_float(2.71828182845904523536); }
 HuaVal hua_math_pow(HuaVal x, HuaVal y) {
-    double a = hua_as_float(x), b = hua_as_float(y);
+    double a = math_arg(x), b = math_arg(y);
     double r = hua_m_pow(a, b);
-    MATH_DOMAIN(isnan(r), "pow has no real result (negative base with a fractional exponent)");
-    MATH_DOMAIN(a == 0.0 && b < 0.0, "pow of zero with a negative exponent");
-    return hua_float(hua_fcheck(r));
+    if (!isfinite(r)) {   /* zero to a negative power is infinite */
+        MATH_DOMAIN(isnan(r), "pow has no real result (negative base with a fractional exponent)");
+        MATH_DOMAIN(a == 0.0 && b < 0.0, "pow of zero with a negative exponent");
+    }
+    return math_float(r);
 }
 HuaVal hua_math_sqrt(HuaVal x) {
-    double a = hua_as_float(x);
+    double a = math_arg(x);
     MATH_DOMAIN(a < 0.0, "sqrt of a negative number");
-    return hua_float(hua_fcheck(sqrt(a)));
+    return math_float(sqrt(a));
 }
-HuaVal hua_math_exp(HuaVal x) { return hua_float(hua_fcheck(hua_m_exp(hua_as_float(x)))); }
+HuaVal hua_math_exp(HuaVal x) { return math_float(hua_m_exp(math_arg(x))); }
 HuaVal hua_math_log(HuaVal x) {
-    double a = hua_as_float(x);
-    MATH_DOMAIN(a <= 0.0, "log of a number that is not positive");
-    return hua_float(hua_fcheck(hua_m_log(a)));
+    double a = math_arg(x);
+    double r = hua_m_log(a);
+    if (!isfinite(r)) MATH_DOMAIN(a <= 0.0, "log of a number that is not positive");   /* -infinity or not a number */
+    return math_float(r);
 }
 HuaVal hua_math_log10(HuaVal x) {
-    double a = hua_as_float(x);
-    MATH_DOMAIN(a <= 0.0, "log10 of a number that is not positive");
-    return hua_float(hua_fcheck(hua_m_log10(a)));
+    double a = math_arg(x);
+    double r = hua_m_log10(a);
+    if (!isfinite(r)) MATH_DOMAIN(a <= 0.0, "log10 of a number that is not positive");   /* -infinity or not a number */
+    return math_float(r);
 }
 HuaVal hua_math_log2(HuaVal x) {
-    double a = hua_as_float(x);
-    MATH_DOMAIN(a <= 0.0, "log2 of a number that is not positive");
-    return hua_float(hua_fcheck(hua_m_log2(a)));
+    double a = math_arg(x);
+    double r = hua_m_log2(a);
+    if (!isfinite(r)) MATH_DOMAIN(a <= 0.0, "log2 of a number that is not positive");   /* -infinity or not a number */
+    return math_float(r);
 }
-HuaVal hua_math_sin(HuaVal x) { return hua_float(hua_fcheck(hua_m_sin(hua_as_float(x)))); }
-HuaVal hua_math_cos(HuaVal x) { return hua_float(hua_fcheck(hua_m_cos(hua_as_float(x)))); }
-HuaVal hua_math_tan(HuaVal x) { return hua_float(hua_fcheck(hua_m_tan(hua_as_float(x)))); }
+HuaVal hua_math_sin(HuaVal x) { return math_float(hua_m_sin(math_arg(x))); }
+HuaVal hua_math_cos(HuaVal x) { return math_float(hua_m_cos(math_arg(x))); }
+HuaVal hua_math_tan(HuaVal x) { return math_float(hua_m_tan(math_arg(x))); }
 HuaVal hua_math_asin(HuaVal x) {
-    double a = hua_as_float(x);
+    double a = math_arg(x);
     MATH_DOMAIN(a < -1.0 || a > 1.0, "asin outside -1..1");
-    return hua_float(hua_fcheck(hua_m_asin(a)));
+    return math_float(hua_m_asin(a));
 }
 HuaVal hua_math_acos(HuaVal x) {
-    double a = hua_as_float(x);
+    double a = math_arg(x);
     MATH_DOMAIN(a < -1.0 || a > 1.0, "acos outside -1..1");
-    return hua_float(hua_fcheck(hua_m_acos(a)));
+    return math_float(hua_m_acos(a));
 }
-HuaVal hua_math_atan(HuaVal x) { return hua_float(hua_fcheck(hua_m_atan(hua_as_float(x)))); }
-HuaVal hua_math_atan2(HuaVal y, HuaVal x) { return hua_float(hua_fcheck(hua_m_atan2(hua_as_float(y), hua_as_float(x)))); }
-HuaVal hua_math_floor(HuaVal x) { return hua_int(hua_floor_i(hua_as_float(x))); }
-HuaVal hua_math_ceil(HuaVal x) { return hua_int(hua_ceil_i(hua_as_float(x))); }
-HuaVal hua_math_round(HuaVal x) { return hua_int(hua_f2i_checked(round(hua_as_float(x)))); }
-HuaVal hua_math_abs(HuaVal x) { return hua_float(hua_fcheck(fabs(hua_as_float(x)))); }
+HuaVal hua_math_atan(HuaVal x) { return math_float(hua_m_atan(math_arg(x))); }
+HuaVal hua_math_atan2(HuaVal y, HuaVal x) { return math_float(hua_m_atan2(math_arg(y), math_arg(x))); }
+HuaVal hua_math_floor(HuaVal x) { return hua_int(hua_floor_i(math_arg(x))); }
+HuaVal hua_math_ceil(HuaVal x) { return hua_int(hua_ceil_i(math_arg(x))); }
+HuaVal hua_math_round(HuaVal x) { return hua_int(hua_f2i_checked(round(math_arg(x)))); }
+HuaVal hua_math_abs(HuaVal x) { return hua_float(hua_fcheck(fabs(math_arg(x)))); }
 HuaVal hua_math_abs_int(HuaVal x) {
     int64_t a = x.as.i;
     if (a == INT64_MIN) hua_fault("R801", "integer overflow");
     return hua_int(a < 0 ? -a : a);
 }
-HuaVal hua_math_min_f(HuaVal x, HuaVal y) { double a = hua_as_float(x), b = hua_as_float(y); return hua_float(hua_fcheck(b < a ? b : a)); }
-HuaVal hua_math_max_f(HuaVal x, HuaVal y) { double a = hua_as_float(x), b = hua_as_float(y); return hua_float(hua_fcheck(b > a ? b : a)); }
+HuaVal hua_math_min_f(HuaVal x, HuaVal y) { double a = math_arg(x), b = math_arg(y); return hua_float(hua_fcheck(b < a ? b : a)); }
+HuaVal hua_math_max_f(HuaVal x, HuaVal y) { double a = math_arg(x), b = math_arg(y); return hua_float(hua_fcheck(b > a ? b : a)); }
 HuaVal hua_math_min_i(HuaVal x, HuaVal y) { return hua_int(y.as.i < x.as.i ? y.as.i : x.as.i); }
 HuaVal hua_math_max_i(HuaVal x, HuaVal y) { return hua_int(y.as.i > x.as.i ? y.as.i : x.as.i); }
 HuaVal hua_math_clamp_f(HuaVal x, HuaVal lo, HuaVal hi) {
-    double a = hua_as_float(x), l = hua_as_float(lo), h = hua_as_float(hi);
+    double a = math_arg(x), l = math_arg(lo), h = math_arg(hi);
     MATH_DOMAIN(l > h, "clamp_f with lo greater than hi");
     return hua_float(hua_fcheck(a < l ? l : (a > h ? h : a)));
 }

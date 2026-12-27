@@ -8,8 +8,8 @@ This product includes Unicode(R) Character Database data files (Unicode 15.1.0)
 in plugins/unicode/tools/ucd/ under the Unicode License V3; see
 plugins/unicode/tools/ucd/LICENSE.
 
-This product includes math functions in compiler/runtime/hua_math.h (exp, log, pow, sin and the
-others of the `math` module), adapted from:
+This product includes math functions in compiler/runtime/hua_math.h (pow, asin, acos, and the tables
+and steps of exp and log; sin, cos, tan, atan and atan2 are Hooah's own), adapted from:
 - musl libc, https://musl.libc.org, Copyright (c) 2005-2020 Rich Felker, et al. (MIT License, below)
 - Arm Optimized Routines (pow and its tables, as shipped in musl), Copyright (c) 2018, Arm Limited
   (MIT License, below)
