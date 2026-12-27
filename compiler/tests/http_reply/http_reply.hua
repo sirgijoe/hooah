@@ -29,6 +29,7 @@ rule answer(path Text, port Int, count Int) Bytes
         "/ask/page?y=2" => return sends(Bytes("asked"), [Text]())
         "/scheme" => return go(f"//127.0.0.1:{port}/target")
         "/upper" => return go(f"HTTP://127.0.0.1:{port}/target")
+        "/fold" => return sends(ten, ["X-Fold: one", " two", "X-Tab: a\tb", "X-Next: n"])
         "/gz" => return sends(gzip.pack(ten), gz)
         "/big" => return sends(gzip.pack(Bytes("".pad_start(5000, "a"))), gz)
         "/ten" => return sends(ten, ["Content-Type: text/ten"])
@@ -149,6 +150,10 @@ rule main(sys)
     end
     when h.get(base + "/gz")
         Pass(r) => sys.print(f"gzip: {r.body} {r.header("content-encoding")} {r.header("content-length") == Hold("10")}")
+        Fail(e) => sys.print(told(e, base))
+    end
+    when h.get(base + "/fold")
+        Pass(r) => sys.print(f"folded: {r.header("x-fold").or("").words} {r.header("x-tab").or("").codes} {r.header("x-next")}")
         Fail(e) => sys.print(told(e, base))
     end
     when h.get(base + "/chunked")
