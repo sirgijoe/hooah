@@ -1,0 +1,5 @@
+S = hash.start("sha1")
+
+rule main(sys)
+    sys.print(hash.done(S))
+end

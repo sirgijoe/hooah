@@ -244,6 +244,15 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "dialogs:exts"
         return "[\"txt\"]"
     end
+    if key == "hash:kind"
+        return "\"sha256\""
+    end
+    if key == "hash:state"
+        return "hash.start(\"sha256\")"
+    end
+    if key == "hash:data"
+        return "\"hi\""
+    end
     if key == "hash:rounds" or key == "hash:len"
         return "1"
     end

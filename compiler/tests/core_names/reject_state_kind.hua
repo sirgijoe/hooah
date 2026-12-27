@@ -1,0 +1,4 @@
+rule main(sys)
+    _ = hash.start("md5")
+    sys.print("x")
+end

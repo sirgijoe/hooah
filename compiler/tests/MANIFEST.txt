@@ -2413,3 +2413,24 @@ pass	compiler/tests/core_names/rand_bytes.hua	5 examples: 5 passed
 reject	compiler/tests/core_names/reject_rand_bytes_text.hua	argument 1 of `rand.Source.bytes` must be Int
 reject	compiler/tests/core_names/reject_rand_bytes_two.hua	`rand.Source.bytes` takes 1 argument(s)
 reject	compiler/tests/core_names/reject_rand_bytes_out.hua	`io.Out` has no method `.bytes(..)`
+pass	compiler/tests/core_names/hash_state.hua	32 examples: 32 passed
+pass	compiler/tests/core_names/codes_as_text.hua	10 examples: 10 passed
+reject	compiler/tests/core_names/reject_state_drop.hua	the result of hash.add is not used
+reject	compiler/tests/core_names/reject_state_drop_blank.hua	the result of hash.add is not used
+reject	compiler/tests/core_names/reject_state_kind.hua	hash: unknown kind "md5"
+reject	compiler/tests/core_names/reject_state_hmac_kind.hua	hash: unknown kind "SHA256"
+reject	compiler/tests/core_names/reject_state_eq.hua	`==` cannot compare a `hash.State`
+reject	compiler/tests/core_names/reject_state_eq_record.hua	which holds a `hash.State`
+reject	compiler/tests/core_names/reject_state_in.hua	`in` cannot compare a `hash.State`
+reject	compiler/tests/core_names/reject_state_order.hua	cannot order `hash.State` items
+reject	compiler/tests/core_names/reject_state_key.hua	a map key must be Text or Int, found a `hash.State`
+reject	compiler/tests/core_names/reject_state_key_type.hua	a map key must be Text or Int, found a `hash.State`
+reject	compiler/tests/core_names/reject_state_set.hua	a set holds Text or Int items
+reject	compiler/tests/core_names/reject_state_set_type.hua	a set holds Text or Int items
+reject	compiler/tests/core_names/reject_state_json.hua	`json.emit` cannot encode a `hash.State`
+reject	compiler/tests/core_names/reject_state_parse.hua	`json.parse` cannot make
+reject	compiler/tests/core_names/reject_state_field.hua	`hash.State` has no field `.total`
+reject	compiler/tests/core_names/reject_state_arg.hua	argument 1 of `hash.done` must be hash.State
+reject	compiler/tests/core_names/reject_state_const.hua	constant `S` is set by
+reject	compiler/tests/core_names/reject_as_text_list.hua	`.as_text` is for `[Int]` (code points) and `Bytes`
+reject	compiler/tests/core_names/reject_as_text_call.hua	`.as_text` is a property

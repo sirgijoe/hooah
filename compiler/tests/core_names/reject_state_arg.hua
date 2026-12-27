@@ -1,0 +1,4 @@
+rule main(sys)
+    _ = hash.done("sha256")
+    sys.print("x")
+end

@@ -1,0 +1,122 @@
+// hash.State: pieces in any split give what the one-shot calls give; a State is a plain value that copies.
+data Holder
+    name Text
+    st hash.State
+end
+
+rule _msg() Bytes
+    xs = [Int]()
+    each i from 0..300
+        xs.add((i * 7 + 3) % 256)
+    end
+    Bytes(xs).or(Bytes(""))
+end
+
+rule _cut(kind Text, key Text, m Bytes, at Int) hash.State
+    st = hash.start(kind)
+    if key != ""
+        st = hash.start_hmac(kind, key)
+    end
+    st = hash.add(st, m[0..at])
+    hash.add(st, m[at..m.len])
+end
+
+rule _splits(kind Text, key Text, hex Text, raw Bytes) Bool
+    m = _msg()
+    ok = true
+    each at from 0..301
+        st = _cut(kind, key, m, at)
+        if hash.done(st) != hex or hash.done_raw(st) != raw
+            ok = false
+        end
+    end
+    ok
+end
+
+>> _splits("sha1", "", hash.sha1(_msg()), hash.sha1_raw(_msg()))
+>> _splits("sha1", "key", hash.hmac_sha1("key", _msg()), hash.hmac_sha1_raw("key", _msg()))
+>> _splits("sha256", "", hash.sha256(_msg()), hash.sha256_raw(_msg()))
+>> _splits("sha256", "key", hash.hmac_sha256("key", _msg()), hash.hmac_sha256_raw("key", _msg()))
+>> _splits("sha384", "", hash.sha384(_msg()), hash.sha384_raw(_msg()))
+>> _splits("sha384", "key", hash.hmac_sha384("key", _msg()), hash.hmac_sha384_raw("key", _msg()))
+>> _splits("sha512", "", hash.sha512(_msg()), hash.sha512_raw(_msg()))
+>> _splits("sha512", "key", hash.hmac_sha512("key", _msg()), hash.hmac_sha512_raw("key", _msg()))
+
+// published: FIPS 180 "abc" and one million "a" in pieces of 7
+rule _million(kind Text) Text
+    st = hash.start(kind)
+    each i from 0..142857
+        st = hash.add(st, "aaaaaaa")
+    end
+    hash.done(hash.add(st, "a"))
+end
+
+>> hash.done(hash.add(hash.start("sha1"), "abc")) == "a9993e364706816aba3e25717850c26c9cd0d89d"
+>> _million("sha1") == "34aa973cd4c4daa4f61eeb2bdbad27316534016f"
+>> hash.done(hash.start("sha1")) == "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+>> hash.done(hash.add(hash.start("sha256"), "abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+>> _million("sha256") == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+>> hash.done(hash.start("sha256")) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+>> hash.done(hash.add(hash.start("sha384"), "abc")) == "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
+>> _million("sha384") == "9d0e1809716474cb086e834e310a4a1ced149e9c00f248527972cec5704c2a5b07b8b3dc38ecc4ebae97ddd87f3d8985"
+>> hash.done(hash.start("sha384")) == "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b"
+>> hash.done(hash.add(hash.start("sha512"), "abc")) == "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+>> _million("sha512") == "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973ebde0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b"
+>> hash.done(hash.start("sha512")) == "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"
+
+// RFC 4231 cases 6 and 7: a key longer than the block (131 bytes of 0xaa)
+rule _longkey() Bytes
+    xs = [Int]()
+    each i from 0..131
+        xs.add(170)
+    end
+    Bytes(xs).or(Bytes(""))
+end
+
+rule _mac(kind Text, a Text, b Text) Text
+    st = hash.start_hmac(kind, _longkey())
+    st = hash.add(st, a)
+    st = hash.add(st, b)
+    hash.done(st)
+end
+
+>> _mac("sha1", "Test Using", " Larger Than Block-Size Key - Hash Key First") == "90d0dace1c1bdc957339307803160335bde6df2b"
+>> _mac("sha1", "This is a ", "test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.") == "217e44bb08b6e06a2d6c30f3cb9f537f97c63356"
+>> _mac("sha256", "Test Using", " Larger Than Block-Size Key - Hash Key First") == "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+>> _mac("sha256", "This is a ", "test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.") == "9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2"
+>> _mac("sha384", "Test Using", " Larger Than Block-Size Key - Hash Key First") == "4ece084485813e9088d2c63a041bc5b44f9ef1012a2b588f3cd11f05033ac4c60c2ef6ab4030fe8296248df163f44952"
+>> _mac("sha384", "This is a ", "test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.") == "6617178e941f020d351e2f254e8fd32c602420feb0b8fb9adccebb82461e99c5a678cc31e799176d3860e6110c46523e"
+>> _mac("sha512", "Test Using", " Larger Than Block-Size Key - Hash Key First") == "80b24263c7c1a3ebb71493c1dd7be8b49b46d1f41b4aeec1121b013783f8f3526b56d037e05f2598bd0fd2215d6a1e5295e64f73f63f0aec8b915a985d786598"
+>> _mac("sha512", "This is a ", "test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.") == "e37b6a775dc87dbaa4dfa9f96e5e3ffddebd71f8867289865df5a32d20cdc944b6022cac3c4982b10d5eeb55c3e4de15134676fb6de0446065c97440fa8c6a58"
+
+// done does not use the state up; a copy goes its own way; an empty piece changes nothing
+rule _fork() Bool
+    a = hash.add(hash.start("sha256"), "ab")
+    early = hash.done(a)
+    b = a
+    a = hash.add(a, "c")
+    b = hash.add(b, "d")
+    b = hash.add(b, "")
+    b = hash.add(b, Bytes(""))
+    early == hash.sha256("ab") and hash.done(a) == hash.sha256("abc") and hash.done(b) == hash.sha256("abd") and hash.done(a) == hash.done(a)
+end
+
+>> _fork()
+
+// a field, a list item and a map value; Text shows the kind and the bytes added, never the state or the key
+rule _held() Bool
+    h = Holder("n", hash.start_hmac("sha1", "secret"))
+    h.st = hash.add(h.st, "xyz")
+    xs = [h.st]
+    m = {"k": xs[0]}
+    st = m.get("k").or(hash.start("sha256"))
+    hash.done(st) == hash.hmac_sha1("secret", "xyz") and Text(st) == "hash.State(sha1, 3 bytes)" and f"{st}" == "hash.State(sha1, 3 bytes)"
+end
+
+>> _held()
+>> Text(hash.add(hash.start("sha256"), "hello, world")) == "hash.State(sha256, 12 bytes)"
+>> Text(hash.start_hmac("sha512", "k")) == "hash.State(sha512, 0 bytes)"
+
+rule main(sys)
+    sys.print("hash state ok")
+end

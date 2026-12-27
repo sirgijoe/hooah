@@ -3454,6 +3454,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     _ => _ = 0
                 end
             end
+            if (bt == "[Int]" or bt == "[?]") and fname == "as_text"
+                return f"hua_list_as_text({be})"
+            end
             if bt == "Bytes" and fname == "as_text"
                 return f"hua_bytes_as_text({be})"
             end
@@ -3871,6 +3874,12 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                             end
                             if bname == "hash" and mname in ["pbkdf2_sha256", "pbkdf2_sha256_raw"] and args.len == 4
                                 return f"hua_hash_{mname}({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])}, {_emit_expr(ctx, args[3])})"
+                            end
+                            if bname == "hash" and mname in ["start", "done", "done_raw"] and args.len == 1
+                                return f"hua_hash_{mname}({_emit_expr(ctx, args[0])})"
+                            end
+                            if bname == "hash" and mname in ["start_hmac", "add"] and args.len == 2
+                                return f"hua_hash_{mname}({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                             end
                             if bname == "hash" and mname == "same" and args.len == 2
                                 return f"hua_hash_same({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"

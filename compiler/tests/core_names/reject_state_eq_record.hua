@@ -1,0 +1,9 @@
+data H
+    st hash.State
+end
+
+rule main(sys)
+    h = H(hash.start("sha1"))
+    _ = h == h
+    sys.print("x")
+end
