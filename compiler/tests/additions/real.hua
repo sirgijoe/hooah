@@ -1,4 +1,4 @@
-// real.hua: sys.os, files.read_at on the real disk and in a limited folder, make_dir with a backslash. Run in an empty folder.
+// real.hua: sys.os, files.read_at on the real disk and in a limited folder, make_dir with a backslash. run.sh / run.ps1 start it in an empty folder with the argument `write`; without it nothing is written.
 rule at(f fs.Files, p Text, off Int, max Int) Text
     when f.read_at(p, off, max)
         Pass(b) => return b.as_text.or("not text")
@@ -7,6 +7,10 @@ rule at(f fs.Files, p Text, off Int, max Int) Text
 end
 
 rule main(sys)
+    if not ("write" in sys.args)
+        sys.print("nothing done: the argument `write` makes files in the current folder")
+        return
+    end
     system = sys.os()
     sys.print(f"os {system}")
     f = sys.files

@@ -6,7 +6,7 @@ $Work = Join-Path ([IO.Path]::GetTempPath()) ("additions_" + [Guid]::NewGuid().T
 New-Item -ItemType Directory -Path $Work | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "real.hua") -Destination $Work
 Set-Location -LiteralPath $Work
-$got = @(& cmd /c "`"$Hua`" run real.hua 2>nul <nul" | ForEach-Object { "$_" })
+$got = @(& cmd /c "`"$Hua`" run real.hua -- write 2>nul <nul" | ForEach-Object { "$_" })
 $rc = $LASTEXITCODE
 Set-Location -LiteralPath $Root
 Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue
