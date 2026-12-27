@@ -878,6 +878,7 @@ probe	compiler/tests/rv_faults/bytes_slice_range.hua
 probe	compiler/tests/rv_faults/bytes_real_file.hua
 pass	compiler/tests/math/math_float.hua
 pass	compiler/tests/math/math_int.hua
+pass	compiler/tests/math_bits/math_bits.hua
 reject	compiler/tests/miscompile-tests/math/text_arg.hua	argument 1 of `math.sqrt` must be Int or Float, found Text
 reject	compiler/tests/miscompile-tests/math/too_many_args.hua	`math.sqrt` takes
 reject	compiler/tests/miscompile-tests/math/too_few_args.hua	`math.pow` takes

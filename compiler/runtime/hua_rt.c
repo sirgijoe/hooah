@@ -1,5 +1,6 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "hua_rt.h"
+#include "hua_math.h"   /* exp, log, sin, ... with the same bits on every system */
 
 #include <ctype.h>
 #include <errno.h>
@@ -15438,7 +15439,8 @@ HuaVal hua_base64_decode_bytes(HuaVal txt) {
 }
 
 /* ---------------------------------------------------------------- math
-   math.*: libm functions on Float. A result that is not a number is never returned: a domain error is fault R814,
+   math.*: functions on Float, from hua_math.h (never the system library, whose last digit differs between systems; sqrt, floor,
+   ceil, round and fabs are exact everywhere and stay). A result that is not a number is never returned: a domain error is fault R814,
    an infinite result is R806 (hua_fcheck), an Int that does not fit is R801. Int arguments are widened to Float. */
 #define MATH_DOMAIN(cond, what) do { if (cond) hua_fault("R814", "math domain error: " what); } while (0)
 
@@ -15446,7 +15448,7 @@ HuaVal hua_math_pi(void) { return hua_float(3.14159265358979323846); }
 HuaVal hua_math_e(void) { return hua_float(2.71828182845904523536); }
 HuaVal hua_math_pow(HuaVal x, HuaVal y) {
     double a = hua_as_float(x), b = hua_as_float(y);
-    double r = pow(a, b);
+    double r = hua_m_pow(a, b);
     MATH_DOMAIN(isnan(r), "pow has no real result (negative base with a fractional exponent)");
     MATH_DOMAIN(a == 0.0 && b < 0.0, "pow of zero with a negative exponent");
     return hua_float(hua_fcheck(r));
@@ -15456,37 +15458,37 @@ HuaVal hua_math_sqrt(HuaVal x) {
     MATH_DOMAIN(a < 0.0, "sqrt of a negative number");
     return hua_float(hua_fcheck(sqrt(a)));
 }
-HuaVal hua_math_exp(HuaVal x) { return hua_float(hua_fcheck(exp(hua_as_float(x)))); }
+HuaVal hua_math_exp(HuaVal x) { return hua_float(hua_fcheck(hua_m_exp(hua_as_float(x)))); }
 HuaVal hua_math_log(HuaVal x) {
     double a = hua_as_float(x);
     MATH_DOMAIN(a <= 0.0, "log of a number that is not positive");
-    return hua_float(hua_fcheck(log(a)));
+    return hua_float(hua_fcheck(hua_m_log(a)));
 }
 HuaVal hua_math_log10(HuaVal x) {
     double a = hua_as_float(x);
     MATH_DOMAIN(a <= 0.0, "log10 of a number that is not positive");
-    return hua_float(hua_fcheck(log10(a)));
+    return hua_float(hua_fcheck(hua_m_log10(a)));
 }
 HuaVal hua_math_log2(HuaVal x) {
     double a = hua_as_float(x);
     MATH_DOMAIN(a <= 0.0, "log2 of a number that is not positive");
-    return hua_float(hua_fcheck(log2(a)));
+    return hua_float(hua_fcheck(hua_m_log2(a)));
 }
-HuaVal hua_math_sin(HuaVal x) { return hua_float(hua_fcheck(sin(hua_as_float(x)))); }
-HuaVal hua_math_cos(HuaVal x) { return hua_float(hua_fcheck(cos(hua_as_float(x)))); }
-HuaVal hua_math_tan(HuaVal x) { return hua_float(hua_fcheck(tan(hua_as_float(x)))); }
+HuaVal hua_math_sin(HuaVal x) { return hua_float(hua_fcheck(hua_m_sin(hua_as_float(x)))); }
+HuaVal hua_math_cos(HuaVal x) { return hua_float(hua_fcheck(hua_m_cos(hua_as_float(x)))); }
+HuaVal hua_math_tan(HuaVal x) { return hua_float(hua_fcheck(hua_m_tan(hua_as_float(x)))); }
 HuaVal hua_math_asin(HuaVal x) {
     double a = hua_as_float(x);
     MATH_DOMAIN(a < -1.0 || a > 1.0, "asin outside -1..1");
-    return hua_float(hua_fcheck(asin(a)));
+    return hua_float(hua_fcheck(hua_m_asin(a)));
 }
 HuaVal hua_math_acos(HuaVal x) {
     double a = hua_as_float(x);
     MATH_DOMAIN(a < -1.0 || a > 1.0, "acos outside -1..1");
-    return hua_float(hua_fcheck(acos(a)));
+    return hua_float(hua_fcheck(hua_m_acos(a)));
 }
-HuaVal hua_math_atan(HuaVal x) { return hua_float(hua_fcheck(atan(hua_as_float(x)))); }
-HuaVal hua_math_atan2(HuaVal y, HuaVal x) { return hua_float(hua_fcheck(atan2(hua_as_float(y), hua_as_float(x)))); }
+HuaVal hua_math_atan(HuaVal x) { return hua_float(hua_fcheck(hua_m_atan(hua_as_float(x)))); }
+HuaVal hua_math_atan2(HuaVal y, HuaVal x) { return hua_float(hua_fcheck(hua_m_atan2(hua_as_float(y), hua_as_float(x)))); }
 HuaVal hua_math_floor(HuaVal x) { return hua_int(hua_floor_i(hua_as_float(x))); }
 HuaVal hua_math_ceil(HuaVal x) { return hua_int(hua_ceil_i(hua_as_float(x))); }
 HuaVal hua_math_round(HuaVal x) { return hua_int(hua_f2i_checked(round(hua_as_float(x)))); }

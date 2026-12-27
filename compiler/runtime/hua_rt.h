@@ -8,10 +8,12 @@
 #include <math.h>
 
 /* H3: generated code must not fuse a*b+c (FP contraction would change the last bit). The flag -ffp-contract=off does the same
-   for gcc and clang; MSVC needs /fp:precise (its default). The pragma is here, not in the generated C, so that C stays unchanged. */
+   for gcc and clang; MSVC needs /fp:precise (its default) and, before Visual Studio 2022, the pragma as well. The pragma is here, not in the generated C, so that C stays unchanged. */
 #if defined(__clang__)
 #pragma clang fp contract(off)
-#elif !defined(__GNUC__) && !defined(_MSC_VER)
+#elif defined(_MSC_VER)
+#pragma fp_contract(off)
+#elif !defined(__GNUC__)
 #pragma STDC FP_CONTRACT OFF
 #endif
 

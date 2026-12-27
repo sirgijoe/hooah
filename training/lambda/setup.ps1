@@ -39,7 +39,8 @@ if ($LASTEXITCODE -ne 0) { Fail "scp hua.c failed." }
 $srcHua = @(Get-ChildItem (Join-Path $script:RootDir "compiler\src") -File -Filter "*.hua" | ForEach-Object { $_.FullName })
 & scp.exe @($script:ScpArgs) @srcHua "$($script:SshUser)@$($script:SshHost):~/hooah/compiler/src/"
 if ($LASTEXITCODE -ne 0) { Fail "scp compiler/src failed." }
-& scp.exe @($script:ScpArgs) "compiler\runtime\hua_rt.h" "compiler\runtime\hua_rt.c" "$($script:SshUser)@$($script:SshHost):~/hooah/compiler/runtime/"
+$rtHeaders = @(Get-ChildItem (Join-Path $script:RootDir "compiler\runtime") -File -Filter "*.h" | ForEach-Object { $_.FullName })
+& scp.exe @($script:ScpArgs) @rtHeaders "compiler\runtime\hua_rt.c" "$($script:SshUser)@$($script:SshHost):~/hooah/compiler/runtime/"
 if ($LASTEXITCODE -ne 0) { Fail "scp compiler/runtime failed." }
 & scp.exe @($script:ScpArgs) "compiler\tests\capabilities.hua" "$($script:SshUser)@$($script:SshHost):~/hooah/compiler/tests/"
 & scp.exe @($script:ScpArgs) "docs\FM.md" "$($script:SshUser)@$($script:SshHost):~/hooah/docs/"

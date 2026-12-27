@@ -353,7 +353,7 @@ try {
     $OptMsvc = if ($Command -eq "test" -or $Command -eq "patch") { "/Od" } else { "/O2" }
     $Flags = if ($CcKind -eq "gnu") { "-std=gnu11 $OptGnu -ffp-contract=off -w $CcId" } else { "/nologo /W3 $OptMsvc /std:c11" }
     $sb = New-Object System.Text.StringBuilder
-    foreach ($n in "hua_rt.c", "hua_rt.h", "hua_plugin.h", "hua_font_data.h", "stb_truetype.h", "hua_case_table.h", "hua_observe.h") {
+    foreach ($n in "hua_rt.c", "hua_rt.h", "hua_plugin.h", "hua_font_data.h", "stb_truetype.h", "hua_case_table.h", "hua_observe.h", "hua_math.h") {
         [void]$sb.Append([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes((Join-Path $RtDir $n)))).Replace("-", ""))
     }
     [void]$sb.Append($Flags)

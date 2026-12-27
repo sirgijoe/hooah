@@ -1,0 +1,209 @@
+// math_bits.hua: math.* gives the same bits on every system (compiler/runtime/hua_math.h, not the system's math library).
+// Every result here is exact: a changed last digit is a changed language, so do not "fix" a number without deciding that.
+// The digests cover 3000 results for each function; the examples above them show which one moved.
+use hash
+use math
+
+// the next state of a small number generator, the same sequence everywhere
+rule step(s Int) Int
+    (s * 1103515245 + 12345) % 2147483648
+end
+
+// the state s as a number in lo..hi
+rule spread(s Int, lo Float, hi Float) Float
+    lo + (hi - lo) * (Float(s) / 2147483648.0)
+end
+
+// a number written with an exponent, which source text cannot hold
+rule num(s Text) Float
+    Float(s).or(-1.0)
+end
+
+rule one(name Text, x Float) Float
+    when name
+        "exp" => math.exp(x)
+        "log" => math.log(x)
+        "log2" => math.log2(x)
+        "log10" => math.log10(x)
+        "sin" => math.sin(x)
+        "cos" => math.cos(x)
+        "tan" => math.tan(x)
+        "asin" => math.asin(x)
+        "acos" => math.acos(x)
+        "atan" => math.atan(x)
+        _ => 0.0
+    end
+end
+
+rule digest(name Text, lo Float, hi Float) Text
+    s = 1
+    out = [Text]()
+    each i from 0..3000
+        s = step(s)
+        out.add(Text(one(name, spread(s, lo, hi))))
+    end
+    hash.sha256(out.join("\n"))
+end
+
+rule digest_pow() Text
+    s = 2
+    out = [Text]()
+    each i from 0..3000
+        s = step(s)
+        x = spread(s, 0.5, 9.0)
+        s = step(s)
+        y = spread(s, -300.0, 300.0)
+        out.add(Text(math.pow(x, y)))
+    end
+    hash.sha256(out.join("\n"))
+end
+
+rule digest_atan2() Text
+    s = 3
+    out = [Text]()
+    each i from 0..3000
+        s = step(s)
+        y = spread(s, -5.0, 5.0)
+        s = step(s)
+        x = spread(s, -5.0, 5.0)
+        out.add(Text(math.atan2(y, x)))
+    end
+    hash.sha256(out.join("\n"))
+end
+
+NAMES = ["exp", "log", "log2", "log10", "sin", "sin_big", "cos", "cos_big", "tan", "tan_big", "asin", "acos", "atan", "pow", "atan2"]
+
+rule bits(which Text) Text
+    when which
+        "exp" => digest("exp", -745.0, 709.0)
+        "log" => digest("log", 0.001, 4.0)
+        "log2" => digest("log2", 0.001, 4.0)
+        "log10" => digest("log10", 0.001, 1000.0)
+        "sin" => digest("sin", -20.0, 20.0)
+        "sin_big" => digest("sin", num("-1e300"), num("1e300"))
+        "cos" => digest("cos", -20.0, 20.0)
+        "cos_big" => digest("cos", num("-1e9"), num("1e9"))
+        "tan" => digest("tan", -20.0, 20.0)
+        "tan_big" => digest("tan", num("-1e18"), num("1e18"))
+        "asin" => digest("asin", -1.0, 1.0)
+        "acos" => digest("acos", -1.0, 1.0)
+        "atan" => digest("atan", -5.0, 5.0)
+        "pow" => digest_pow()
+        "atan2" => digest_atan2()
+        _ => ""
+    end
+end
+
+>> math.exp(1.0) == 2.718281828459045
+>> math.exp(10.0) == 22026.465794806718
+>> math.exp(0.5) == 1.6487212707001282
+>> math.exp(-0.5) == 0.6065306597126334
+>> math.exp(num("1e-09")) == 1.000000001
+>> math.exp(-709.79) == num("5.522296106702186e-309")
+>> math.exp(709.78) == num("1.7928227943945155e308")
+>> math.exp(-745.2) == 0.0
+>> math.exp(num("5e-324")) == 1.0
+>> math.log(2.0) == 0.6931471805599453
+>> math.log(10.0) == 2.302585092994046
+>> math.log(0.5) == -0.6931471805599453
+>> math.log(num("1e300")) == 690.7755278982137
+>> math.log(num("5e-324")) == -744.4400719213812
+>> math.log(num("1e-310")) == -713.8013788281542
+>> math.log(3.0) == 1.0986122886681098
+>> math.log(num("1.7976931348623157e308")) == 709.782712893384
+>> math.log2(3.0) == 1.584962500721156
+>> math.log2(10.0) == 3.321928094887362
+>> math.log2(num("1e-310")) == -1029.7977094150824
+>> math.log2(num("5e-324")) == -1074.0
+>> math.log2(num("1e22")) == 73.08241808752197
+>> math.log10(2.0) == 0.3010299956639812
+>> math.log10(3.0) == 0.47712125471966244
+>> math.log10(0.5) == -0.3010299956639812
+>> math.log10(3.141592653589793) == 0.49714987269413385
+>> math.log10(num("1e-310")) == -310.0
+>> math.log10(num("1e22")) == 22.0
+>> math.log10(num("1e300")) == 300.0
+>> math.sin(1.0) == 0.8414709848078965
+>> math.sin(2.5) == 0.5984721441039564
+>> math.sin(3.141592653589793) == num("1.2246467991473532e-16")
+>> math.sin(0.7853981633974483) == 0.7071067811865475
+>> math.sin(1000.0) == 0.8268795405320025
+>> math.sin(num("1e22")) == -0.8522008497671888
+>> math.sin(num("1.7976931348623157e308")) == 0.004961954789184062
+>> math.sin(num("5e-324")) == num("5e-324")
+>> math.sin(1647100.5) == 0.9210759421939447
+>> math.sin(-10.0) == 0.5440211108893698
+>> math.cos(1.0) == 0.5403023058681398
+>> math.cos(1.5707963267948966) == num("6.123233995736766e-17")
+>> math.cos(0.7853981633974483) == 0.7071067811865476
+>> math.cos(1000.0) == 0.562379076290703
+>> math.cos(1000000000000000.0) == -0.5131937377869702
+>> math.cos(num("1e22")) == 0.523214785395139
+>> math.cos(num("1.7976931348623157e308")) == -0.9999876894265599
+>> math.cos(1647099.3) == 0.9995747232085127
+>> math.tan(1.0) == 1.5574077246549023
+>> math.tan(1.5707963267948966) == num("1.633123935319537e16")
+>> math.tan(0.7853981633974483) == 0.9999999999999999
+>> math.tan(num("1e22")) == -1.628778225606899
+>> math.tan(num("1.7976931348623157e308")) == -0.004962015874444895
+>> math.tan(-100000.0) == 0.035771662952898776
+>> math.tan(num("1e-310")) == num("1e-310")
+>> math.asin(0.5) == 0.5235987755982989
+>> math.asin(1.0) == 1.5707963267948966
+>> math.asin(-0.5) == -0.5235987755982989
+>> math.asin(num("1e-09")) == num("1e-09")
+>> math.asin(0.49999999999999994) == 0.5235987755982988
+>> math.acos(0.5) == 1.0471975511965979
+>> math.acos(-0.5) == 2.0943951023931957
+>> math.acos(0.0) == 1.5707963267948966
+>> math.acos(-1.0) == 3.141592653589793
+>> math.acos(0.49999999999999994) == 1.0471975511965979
+>> math.atan(0.5) == 0.4636476090008061
+>> math.atan(1.0) == 0.7853981633974483
+>> math.atan(2.0) == 1.1071487177940904
+>> math.atan(3.0) == 1.2490457723982544
+>> math.atan(-10.0) == -1.4711276743037347
+>> math.atan(num("1e300")) == 1.5707963267948966
+>> math.atan(num("1e-310")) == num("1e-310")
+>> math.pow(3.0, 0.5) == 1.7320508075688772
+>> math.pow(10.0, -3.0) == 0.001
+>> math.pow(2.0, 0.5) == 1.4142135623730951
+>> math.pow(num("1.7976931348623157e308"), 0.5) == num("1.3407807929942597e154")
+>> math.pow(num("5e-324"), 0.5) == num("2.2227587494850775e-162")
+>> math.pow(-3.0, 3.0) == -27.0
+>> math.pow(0.5, 1000.0) == num("9.332636185032189e-302")
+>> math.pow(100.0, -10.0) == num("1e-20")
+>> math.pow(1000.0, 100.0) == num("1e300")
+>> math.atan2(1.0, 1.0) == 0.7853981633974483
+>> math.atan2(1.0, 2.0) == 0.4636476090008061
+>> math.atan2(-1.0, 3.0) == -0.3217505543966422
+>> math.atan2(3.0, -10.0) == 2.8501358591119264
+>> math.atan2(num("1e-09"), -1.0) == 3.141592652589793
+>> math.atan2(-1.0, -1000.0) == -3.1405926539231266
+>> math.atan2(num("2.2250738585072014e-308"), 2.5) == num("8.900295434028804e-309")
+>> math.atan2(1.0, 0.0) == 1.5707963267948966
+// the digests see many different values, not one repeated
+>> step(1) == 1103527590
+>> spread(step(step(1)), 0.0, 1.0) != spread(step(1), 0.0, 1.0)
+>> bits("exp") == "369bcf139406d16b28aaaf7f6d46c5576695b71cb9603778a38ea222d5507bc2"
+>> bits("log") == "913ebe9a9ab131a6ffc6441ae0f9cae104f993ee08845e8c20dcb924b3c1b59d"
+>> bits("log2") == "36d0706c7fd8f0e9c10c02d12a25a951b71429e77f1c7e60fc0693b32fd7ed04"
+>> bits("log10") == "75c0f4d7875368e5c692cf47717e3bcae1d5f6b7afea5b05bf0778f68fe04a0b"
+>> bits("sin") == "8b5ab9d358a2dafa167b3a491d95b60bbec402c8ac37c65861055835b19a6747"
+>> bits("sin_big") == "549ec8a391becb2c86e3f1eff79571921c3ffc69d62599bd65f125cd4c963ace"
+>> bits("cos") == "a8d0b68176aca4e2c1aabf7783ddd9f5833696ac1d78e3c3e42255e79d834714"
+>> bits("cos_big") == "a1ec0232a04f7a9411de922221b0a21ba00a413ae818fccfbcf04f907faf709b"
+>> bits("tan") == "75a7d3746c7b3d18e7d42fa9caadd104462845dc4865f5fce9e972c85ae27d10"
+>> bits("tan_big") == "92ad7cd325b96e1e154c5753aa94bde2ff96691512bdf2a32395c1a1edbbecd3"
+>> bits("asin") == "edc9f57a0ab7961d1d007c736427994284bfedb76064c755f0b5eafed37b7226"
+>> bits("acos") == "e95e0e640b4e2cb61891535a390746824c6520fe8ef352b9bf5b7f5505cedefa"
+>> bits("atan") == "52ac10edb208667be0d80fb57a7039edc243c3454a3be425111513779468ca3c"
+>> bits("pow") == "9076f2e1670b25d85ca5858b2fc43044274269087d80c2960a5e65ba3ba4be9f"
+>> bits("atan2") == "60091144bf57c70892d8fec634d7e9b82441a0e975d79c20bcaec53b7f6ceacc"
+
+// the same digests from an optimised build (`hua run`; `hua test` builds without optimisation)
+rule main(sys)
+    each n from NAMES
+        sys.print(n + " " + bits(n))
+    end
+end
