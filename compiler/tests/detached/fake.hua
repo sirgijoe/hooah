@@ -52,6 +52,27 @@ end
 >> _saved(proc.fake({"adopt:svc-1": ""}), "fake:1") == "gone"
 >> _saved(proc.fake({}), "") == "gone"
 
+// a program that has ended is gone for every id and cannot be adopted again, as a real one; so a restart loop ends on a fake too
+rule _ended(r proc.Runner, token Text) Text
+    id = r.adopt(token).or(0)
+    twin = r.adopt(token).or(0)
+    _ = r.wait(id)
+    gone = r.adopt(token).is_absent
+    same = r.with_env({"A": "1"}).adopt(token).is_absent
+    r.kill(twin)
+    f"{r.state(id)} {r.state(twin)} {gone} {same}"
+end
+
+>> _ended(proc.fake({"adopt:svc-1": ""}), "svc-1") == "ended ended true true"
+
+rule _ended_started(r proc.Runner) Text
+    token = _bg(r)
+    was = _ended(r, token)
+    was + " " + _bg(r)
+end
+
+>> _ended_started(proc.fake({"server -p 80": ""})) == "ended ended true true fake:2"
+
 // no pipes
 rule _pipes(r proc.Runner) Text
     id = r.adopt("svc").or(0)

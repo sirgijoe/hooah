@@ -12239,7 +12239,7 @@ HuaVal hua_proc_start_rw(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) { retu
    controlled, never when it merely cannot be looked at (that is a fault, or a server would start a second one). */
 #define AD_OPEN 64        /* adopted ids at once */
 #define TOKEN_ROOM 96
-typedef struct { int64_t owner; char* token; bool started, killed; } FdRec;   /* what a proc.fake knows of its detached programs */
+typedef struct { int64_t owner; char* token; bool started, over; } FdRec;   /* what a proc.fake knows of its detached programs */
 static FdRec* g_fd = NULL;
 static int g_fd_len = 0, g_fd_cap = 0;
 
@@ -12366,12 +12366,26 @@ static void ad_look(PsSlot* s, int64_t ms) {
 #endif
 }
 
+/* The program of `s` is over (1 ended, 2 killed by us) for every id of ours; a fake one cannot be adopted again, as a real one. */
+static void ad_over(PsSlot* s, int state) {
+    if (s->fake) fd_rec(s->owner, s->token, true)->over = true;
+    for (int i = 0; i < g_ps_cap; i++) {   /* every id of ours for the same program */
+        PsSlot* o = g_ps[i];
+        if (!o->used || !o->adopted || o->owner != s->owner || (o != s && o->state != 0)) continue;
+#ifdef _WIN32
+        bool same = s->fake ? strcmp(o->token, s->token) == 0 : o->born == s->born && GetProcessId(o->proc) == GetProcessId(s->proc);
+#else
+        bool same = s->fake ? strcmp(o->token, s->token) == 0 : o->born == s->born && o->pid == s->pid;
+#endif
+        if (same) o->state = state;
+    }
+}
+
 /* Ends an adopted program and what it started: its job on Windows (the one process when it has none), elsewhere its process group. */
 static void ad_kill(PsSlot* s) {
     ad_look(s, 0);
     if (s->state != 0) return;
-    if (s->fake) fd_rec(s->owner, s->token, true)->killed = true;
-    else {
+    if (!s->fake) {
 #ifdef _WIN32
         BOOL sent = s->job && TerminateJobObject(s->job, 1);
         if (!sent) sent = TerminateProcess(s->proc, 1);
@@ -12384,16 +12398,7 @@ static void ad_kill(PsSlot* s) {
 #endif
         if (!sent) return;   /* not ours to end any more: it is still "running", or was found "ended" */
     }
-    for (int i = 0; i < g_ps_cap; i++) {   /* every id of ours for the same program */
-        PsSlot* o = g_ps[i];
-        if (!o->used || !o->adopted || o->owner != s->owner || (o != s && o->state != 0)) continue;
-#ifdef _WIN32
-        bool same = s->fake ? strcmp(o->token, s->token) == 0 : o->born == s->born && GetProcessId(o->proc) == GetProcessId(s->proc);
-#else
-        bool same = s->fake ? strcmp(o->token, s->token) == 0 : o->born == s->born && o->pid == s->pid;
-#endif
-        if (same) o->state = 2;
-    }
+    ad_over(s, 2);
 }
 
 static bool ad_full(int64_t owner) {
@@ -12427,7 +12432,7 @@ HuaVal hua_proc_adopt(HuaVal cap, HuaVal token) {
     if (cap.tag == HUA_CAP && cap.as.cap->fake_procs) {
         int64_t owner = cap.as.cap->fake_seq;
         FdRec* r = fd_rec(owner, t, false);
-        if (r && r->killed) return hua_absent();
+        if (r && r->over) return hua_absent();
         if (!r || !r->started) {
             SB key = {0};
             sb_str(&key, "adopt:");
@@ -12671,7 +12676,7 @@ HuaVal hua_proc_wait(HuaVal cap, HuaVal id) {
     PsSlot* s = ps_get(id);
     if (!s) return hua_absent();
     if (s->adopted) {
-        if (s->fake) { if (s->state == 0) s->state = 1; }
+        if (s->fake) { if (s->state == 0) ad_over(s, 1); }
         else ad_look(s, -1);
         return hua_absent();
     }
