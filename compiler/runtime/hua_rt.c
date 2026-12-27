@@ -17569,14 +17569,14 @@ static HuaVal make_http_response(int64_t status, const char* body, size_t n, Hua
 
 /* ---- the headers of a reply: {lower-case name: [value, ..]}, names and values in the order they came */
 
-/* A header name or value as Text: valid UTF-8 is kept, otherwise each byte is read as Latin-1; a control character becomes U+FFFD. */
+/* A header name or value as Text: valid UTF-8 is kept, otherwise each byte is read as Latin-1; a control character other than a tab (legal in a value) becomes U+FFFD. */
 static HuaVal http_header_text(const char* p, size_t n, bool lower) {
     SB sb = {0};
     bool utf8 = u8_all(p, n);
     for (size_t i = 0; i < n; ) {
         unsigned char c = (unsigned char)p[i];
         size_t k = utf8 ? u8_seq((const unsigned char*)p + i, n - i) : 1;
-        if (c < 0x20 || c == 0x7f || (utf8 ? c == 0xC2 && (unsigned char)p[i + 1] < 0xA0 : c >= 0x80 && c < 0xA0)) sb_str(&sb, "\xEF\xBF\xBD");
+        if ((c < 0x20 && c != '\t') || c == 0x7f || (utf8 ? c == 0xC2 && (unsigned char)p[i + 1] < 0xA0 : c >= 0x80 && c < 0xA0)) sb_str(&sb, "\xEF\xBF\xBD");
         else if (c < 0x80) { char ch = (char)(lower && c >= 'A' && c <= 'Z' ? c + 32 : c); sb_append(&sb, &ch, 1); }
         else if (utf8) sb_append(&sb, p + i, k);
         else utf8_sb_cp(&sb, c);
