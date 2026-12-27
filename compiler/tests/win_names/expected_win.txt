@@ -1,0 +1,33 @@
+setup Pass(Nothing)
+[tr.] Fail(fs.BadPath(path: "tr.")) Fail(fs.BadPath(path: "tr.")) false
+[tr ] Fail(fs.BadPath(path: "tr ")) Fail(fs.BadPath(path: "tr ")) false
+[sub./x] Fail(fs.BadPath(path: "sub./x")) Fail(fs.BadPath(path: "sub./x")) false
+[sub /x] Fail(fs.BadPath(path: "sub /x")) Fail(fs.BadPath(path: "sub /x")) false
+[con] Fail(fs.BadPath(path: "con")) Fail(fs.BadPath(path: "con")) false
+[CON] Fail(fs.BadPath(path: "CON")) Fail(fs.BadPath(path: "CON")) false
+[nul] Fail(fs.BadPath(path: "nul")) Fail(fs.BadPath(path: "nul")) false
+[Nul] Fail(fs.BadPath(path: "Nul")) Fail(fs.BadPath(path: "Nul")) false
+[aux] Fail(fs.BadPath(path: "aux")) Fail(fs.BadPath(path: "aux")) false
+[prn] Fail(fs.BadPath(path: "prn")) Fail(fs.BadPath(path: "prn")) false
+[com1] Fail(fs.BadPath(path: "com1")) Fail(fs.BadPath(path: "com1")) false
+[LPT9] Fail(fs.BadPath(path: "LPT9")) Fail(fs.BadPath(path: "LPT9")) false
+[conin$] Fail(fs.BadPath(path: "conin$")) Fail(fs.BadPath(path: "conin$")) false
+[d/nul] Fail(fs.BadPath(path: "d/nul")) Fail(fs.BadPath(path: "d/nul")) false
+[ab:c] Fail(fs.BadPath(path: "ab:c")) Fail(fs.BadPath(path: "ab:c")) false
+[nul:x] Fail(fs.BadPath(path: "nul:x")) Fail(fs.BadPath(path: "nul:x")) false
+[\\.\nul] Fail(fs.BadPath(path: "\\\\.\\nul")) Fail(fs.BadPath(path: "\\\\.\\nul")) false
+plain [con.txt] Fail(fs.NotFound(path: "con.txt"))
+plain [nul.tar.gz] Fail(fs.NotFound(path: "nul.tar.gz"))
+plain [com0] Fail(fs.NotFound(path: "com0"))
+plain [com10] Fail(fs.NotFound(path: "com10"))
+plain [console] Fail(fs.NotFound(path: "console"))
+plain [.hidden] Fail(fs.NotFound(path: ".hidden"))
+plain [a b.txt] Fail(fs.NotFound(path: "a b.txt"))
+plain [./tr] Pass("keep")
+plain [../none/tr] Fail(fs.NotFound(path: "../none/tr"))
+calls Fail(fs.BadPath(path: "tr.")) Fail(fs.BadPath(path: "c.")) Fail(fs.BadPath(path: "nul")) Fail(fs.BadPath(path: "tr ")) Fail(fs.BadPath(path: "tr.")) Fail(fs.BadPath(path: "m./n")) Fail(fs.BadPath(path: "aux")) Fail(fs.BadPath(path: "prn")) Fail(fs.BadPath(path: "tr.")) Fail(fs.BadPath(path: "tr.")) Fail(fs.BadPath(path: "con"))
+limited Fail(fs.BadPath(path: "tr.")) Fail(fs.BadPath(path: "con")) Fail(fs.Denied(path: "x"))
+sqlite refused
+tr holds keep
+fake Pass(Nothing) Pass(Nothing) 1
+entry Pass(Nothing) Pass(Nothing) Fail(fs.Failed(path: "entry.zip", reason: "an entry has an unsafe name"))

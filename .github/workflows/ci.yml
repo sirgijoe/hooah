@@ -67,6 +67,7 @@ jobs:
           sh ./compiler/tests/detached/run.sh
           sh ./compiler/tests/sha/run.sh
           sh ./compiler/tests/mcp_confine/run.sh
+          sh ./compiler/tests/win_names/run.sh
           sh ./compiler/tests/inplace/run.sh
           sh ./compiler/tests/net_real/run.sh
           sh ./compiler/tests/http_real/run.sh

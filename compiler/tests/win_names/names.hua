@@ -1,0 +1,55 @@
+// names.hua: names that are not ordinary files on Windows ("tr." and "tr " land on "tr", "con" is the keyboard, "a:b" is a hidden
+// stream of "a") are fs.BadPath there; every other system takes them as they are written, and so does fs.fake. Run in an empty folder.
+use sqlite
+
+rule main(sys)
+    f = sys.files
+    setup = f.write("tr", "keep")
+    sys.print(f"setup {setup}")
+    each p from ["tr.", "tr ", "sub./x", "sub /x", "con", "CON", "nul", "Nul", "aux", "prn", "com1", "LPT9", "conin$", "d/nul", "ab:c", "nul:x", "\\\\.\\nul"]
+        w = f.write(p, "x")
+        r = f.read(p)
+        x = f.exists(p)
+        sys.print(f"[{p}] {w} {r} {x}")
+    end
+    each p from ["con.txt", "nul.tar.gz", "com0", "com10", "console", ".hidden", "a b.txt", "./tr", "../none/tr"]
+        r = f.read(p)
+        sys.print(f"plain [{p}] {r}")
+    end
+    a = f.append("tr.", "x")
+    b = f.copy("tr", "c.")
+    c = f.move("tr", "nul")
+    d = f.replace("tr ", "z")
+    e = f.remove("tr.")
+    g = f.make_dir("m./n")
+    h = f.write_new("aux", "x")
+    i = f.write_private("prn", "x")
+    j = f.sync("tr.")
+    k = f.zip("out.zip", ["tr."])
+    l = f.unzip("con", "u")
+    sys.print(f"calls {a} {b} {c} {d} {e} {g} {h} {i} {j} {k} {l}")
+    box = f.within(".")
+    m = box.write("tr.", "x")
+    n = box.read("con")
+    o = f.within("sub.").read("x")
+    sys.print(f"limited {m} {n} {o}")
+    when sqlite.open(f, "nul")
+        Pass(db) =>
+            sys.print("sqlite opened")
+            sqlite.close(db).or(Nothing)
+        Fail(_) => sys.print("sqlite refused")
+    end
+    kept = f.read("tr").or("gone")
+    sys.print(f"tr holds {kept}")
+    fake = fs.fake({"tr": "1"})
+    y = fake.write("tr.", "2")
+    z = fake.write("con", "3")
+    t = fake.read("tr").or("?")
+    sys.print(f"fake {y} {z} {t}")
+    packer = fs.fake({"con": "1"})
+    made = packer.zip("a.zip", ["con"])
+    zb = packer.read_bytes("a.zip").or(Bytes(""))
+    put = f.write_bytes("entry.zip", zb)
+    out = f.unzip("entry.zip", "u")
+    sys.print(f"entry {made} {put} {out}")
+end

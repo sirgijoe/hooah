@@ -4752,6 +4752,55 @@ static bool cap_confined(HuaVal cap) {
     return cap.tag == HUA_CAP && cap.as.cap->limited && !cap.as.cap->fake_files;
 }
 
+/* Windows only: a name that is not an ordinary file there. A part ending in a dot or a space lands on the name without it, "a:b" is a hidden
+   stream of "a", and NUL, CON, COM1 and the rest are devices ("con" waits for the keyboard). Such a path is fs.BadPath, so a program cannot
+   write one file and hit another. With an extension ("con.txt") the name is an ordinary file. Other systems and fs.fake take every name. */
+#ifdef _WIN32
+static bool win_device_name(const char* p, size_t n) {
+    char w[8];
+    if (n < 3 || n > 7) return false;
+    for (size_t i = 0; i < n; i++) w[i] = (p[i] >= 'A' && p[i] <= 'Z') ? (char)(p[i] + 32) : p[i];
+    w[n] = '\0';
+    if (!strcmp(w, "nul") || !strcmp(w, "con") || !strcmp(w, "aux") || !strcmp(w, "prn") || !strcmp(w, "conin$") || !strcmp(w, "conout$")) return true;
+    if (strncmp(w, "com", 3) && strncmp(w, "lpt", 3)) return false;
+    if (n == 4) return w[3] >= '1' && w[3] <= '9';
+    return n == 5 && w[3] == '\xC2' && (w[4] == '\xB9' || w[4] == '\xB2' || w[4] == '\xB3');   /* COM with a superscript 1, 2 or 3 */
+}
+static bool win_bad_name(const char* p) {
+    if (!p) return false;
+    if ((p[0] == '\\' || p[0] == '/') && (p[1] == '\\' || p[1] == '/') && (p[2] == '.' || p[2] == '?') && (p[3] == '\\' || p[3] == '/')) {
+        if (p[2] == '.') return true;   /* \\.\ names a device */
+        p += 4;
+    }
+    if (((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':') p += 2;   /* the drive */
+    while (*p) {
+        size_t n = strcspn(p, "/\\");
+        if (n) {
+            bool dots = p[0] == '.' && (n == 1 || (n == 2 && p[1] == '.'));
+            if (memchr(p, ':', n) || (!dots && (p[n - 1] == '.' || p[n - 1] == ' ')) || win_device_name(p, n)) return true;
+        }
+        p += n;
+        if (*p) p++;
+    }
+    return false;
+}
+#endif
+static bool fs_bad_name(HuaVal cap, HuaVal p) {
+#ifdef _WIN32
+    if (cap.tag == HUA_CAP && cap.as.cap && cap.as.cap->fake_files) return false;
+    return p.tag == HUA_TEXT && win_bad_name(p.as.t);
+#else
+    (void)cap; (void)p;
+    return false;
+#endif
+}
+static HuaVal fs_badpath(HuaVal path) {
+    HuaVal fv[1] = { path };
+    const char* fn[1] = { "path" };
+    return hua_fail(hua_data("fs.BadPath", 2, 1, fn, fv, NULL));
+}
+#define WIN_NAME(cap, p) do { if (fs_bad_name(cap, p)) return fs_badpath(p); } while (0)
+
 static HuaVal fs_denied(HuaVal path) {
     HuaVal fv[1] = { path };
     const char* fn[1] = { "path" };
@@ -4759,6 +4808,7 @@ static HuaVal fs_denied(HuaVal path) {
 }
 
 HuaVal hua_cap_read(HuaVal cap, HuaVal path) {
+    WIN_NAME(cap, path);
     if (cap.tag != HUA_CAP) return hua_sys_read(path);
     if (cap_confined(cap)) return cf_read(cap, path, false);
     bool den = false;
@@ -4769,6 +4819,7 @@ HuaVal hua_cap_read(HuaVal cap, HuaVal path) {
 }
 
 HuaVal hua_cap_write(HuaVal cap, HuaVal path, HuaVal content) {
+    WIN_NAME(cap, path);
     if (cap.tag != HUA_CAP) return hua_sys_write(path, content);
     if (cap.as.cap->read_only) {
         HuaVal fv[1] = { path };
@@ -4784,6 +4835,7 @@ HuaVal hua_cap_write(HuaVal cap, HuaVal path, HuaVal content) {
 }
 
 HuaVal hua_cap_read_bytes(HuaVal cap, HuaVal path) {
+    WIN_NAME(cap, path);
     if (cap.tag != HUA_CAP) return sys_read_impl(path, path, true);
     if (cap_confined(cap)) return cf_read(cap, path, true);
     bool den = false;
@@ -4794,6 +4846,7 @@ HuaVal hua_cap_read_bytes(HuaVal cap, HuaVal path) {
 }
 
 HuaVal hua_cap_write_bytes(HuaVal cap, HuaVal path, HuaVal content) {
+    WIN_NAME(cap, path);
     NEED_BYTES(content);
     if (cap.tag != HUA_CAP) return sys_write_raw(path, content.as.y->data, (size_t)content.as.y->len, path);
     if (cap.as.cap->read_only) {
@@ -4810,6 +4863,7 @@ HuaVal hua_cap_write_bytes(HuaVal cap, HuaVal path, HuaVal content) {
 }
 
 HuaVal hua_cap_exists(HuaVal cap, HuaVal path) {
+    if (fs_bad_name(cap, path)) return hua_bool(false);
     if (cap.tag != HUA_CAP) return hua_fs_exists(path);
     if (cap_confined(cap)) {
         CfSt st;
@@ -4848,6 +4902,7 @@ static HuaVal cap_narrow(HuaVal cap, HuaVal dir, bool read_only) {
             c->fake_files = cap.as.cap->fake_files;
         }
     }
+    if (fs_bad_name(cap, dir)) den = true;   /* "sub." would be "sub": every call on the new handle answers Denied */
     if (den) {   /* the folder is outside this one: every call on the new handle answers Denied */
         c->deny_all = true;
         c->root_dir = xstrdup("./");
@@ -4910,6 +4965,7 @@ static HuaVal list_real_dir(const char* d, HuaVal orig) {
 }
 
 HuaVal hua_cap_list(HuaVal cap, HuaVal dir) {
+    WIN_NAME(cap, dir);
     HuaVal names = hua_list_new();
     if (cap_confined(cap)) return cf_names(cap, dir);
     if (cap.tag == HUA_CAP && !cap.as.cap->fake_files) {
@@ -5154,6 +5210,7 @@ static HuaVal real_move(const char* s, const char* d, HuaVal orig) {
 }
 
 HuaVal hua_cap_append(HuaVal cap, HuaVal path, HuaVal content) {
+    WIN_NAME(cap, path);
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
         HuaVal fv[1] = { path };
         const char* fn[1] = { "path" };
@@ -5173,6 +5230,7 @@ HuaVal hua_cap_append(HuaVal cap, HuaVal path, HuaVal content) {
 /* append_text: real append (never rewrites the file), parent folders are made, flushed to the OS on every call so a crash
    loses nothing already written. A fake disk behaves like append. */
 HuaVal hua_cap_append_text(HuaVal cap, HuaVal path, HuaVal content) {
+    WIN_NAME(cap, path);
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
         HuaVal fv[1] = { path };
         const char* fn[1] = { "path" };
@@ -5213,6 +5271,7 @@ HuaVal hua_cap_append_text(HuaVal cap, HuaVal path, HuaVal content) {
 }
 
 HuaVal hua_cap_remove(HuaVal cap, HuaVal path) {
+    WIN_NAME(cap, path);
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
         HuaVal fv[1] = { path };
         const char* fn[1] = { "path" };
@@ -5232,6 +5291,8 @@ HuaVal hua_cap_remove(HuaVal cap, HuaVal path) {
 }
 
 HuaVal hua_cap_move(HuaVal cap, HuaVal src, HuaVal dst) {
+    WIN_NAME(cap, src);
+    WIN_NAME(cap, dst);
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
         HuaVal fv[1] = { src };
         const char* fn[1] = { "path" };
@@ -5256,6 +5317,8 @@ HuaVal hua_cap_move(HuaVal cap, HuaVal src, HuaVal dst) {
 }
 
 HuaVal hua_cap_replace(HuaVal cap, HuaVal src, HuaVal dst) {
+    WIN_NAME(cap, src);
+    WIN_NAME(cap, dst);
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
         HuaVal fv[1] = { src };
         const char* fn[1] = { "path" };
@@ -5283,6 +5346,7 @@ HuaVal hua_cap_replace(HuaVal cap, HuaVal src, HuaVal dst) {
 }
 
 HuaVal hua_cap_make_dir(HuaVal cap, HuaVal dir) {
+    WIN_NAME(cap, dir);
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
         HuaVal fv[1] = { dir };
         const char* fn[1] = { "path" };
@@ -13346,6 +13410,7 @@ static int64_t fr_fill(FrSlot* s) {
 }
 
 HuaVal hua_cap_open(HuaVal cap, HuaVal path) {
+    WIN_NAME(cap, path);
     bool den = false;
     HuaVal full = (cap.tag == HUA_CAP && !cap_confined(cap)) ? cap_join(cap, path.as.t, &den) : path;
     if (den) return fs_denied(path);
@@ -15869,6 +15934,7 @@ static uint8_t* z_read_archive(HuaVal cap, const char* rp, HuaVal zpath, size_t*
 }
 
 HuaVal hua_cap_zip_list(HuaVal cap, HuaVal zpath) {
+    WIN_NAME(cap, zpath);
     if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return zfake_list(cap, zpath);
     bool den = false;
     HuaVal rp = z_real_path(cap, zpath, &den);
@@ -16000,6 +16066,8 @@ static int z_cmp_keys(const void* a, const void* b) {
 }
 
 HuaVal hua_cap_unzip(HuaVal cap, HuaVal zpath, HuaVal dest) {
+    WIN_NAME(cap, zpath);
+    WIN_NAME(cap, dest);
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
         HuaVal fv[1] = { dest };
         const char* fn[1] = { "path" };
@@ -16023,6 +16091,9 @@ HuaVal hua_cap_unzip(HuaVal cap, HuaVal zpath, HuaVal dest) {
     for (int i = 0; i < cnt; i++) {
         ZEnt* e = &ents[i];
         if (!z_safe_name(e->name)) { why = "an entry has an unsafe name"; goto bad; }
+#ifdef _WIN32
+        if (win_bad_name(e->name)) { why = "an entry has an unsafe name"; goto bad; }
+#endif
         if (e->flags & 1) { why = "encrypted entries are not supported"; goto bad; }
         if (e->method != 0 && e->method != 8) { why = "an entry uses an unsupported compression method"; goto bad; }
         if (e->csize == 0xFFFFFFFFu || e->usize == 0xFFFFFFFFu) { why = "zip64 archives are not supported"; goto bad; }
@@ -16197,6 +16268,7 @@ static void z_put16(SB* sb, uint32_t v) { char c[2] = { (char)(v & 255), (char)(
 static void z_put32(SB* sb, uint32_t v) { z_put16(sb, v & 0xFFFF); z_put16(sb, v >> 16); }
 
 HuaVal hua_cap_zip(HuaVal cap, HuaVal dest, HuaVal paths) {
+    WIN_NAME(cap, dest);
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
         HuaVal fv[1] = { dest };
         const char* fn[1] = { "path" };
@@ -16224,6 +16296,7 @@ HuaVal hua_cap_zip(HuaVal cap, HuaVal dest, HuaVal paths) {
         const char* nm = (pv.tag == HUA_TEXT && pv.as.t) ? pv.as.t : "";
         const char* bad = z_name_fault(nm);
         if (bad) { xfree(body.buf); xfree(cd.buf); return fs_failed(pv, bad); }
+        if (fs_bad_name(cap, pv)) { xfree(body.buf); xfree(cd.buf); return fs_badpath(pv); }
         bool den_p = false;
         HuaVal rp = z_real_path(cap, pv, &den_p);
         if (den_p) { xfree(body.buf); xfree(cd.buf); return fs_denied(pv); }
@@ -16552,6 +16625,7 @@ static HuaVal ffs_info(HuaVal* mpp, const char* full, HuaVal orig) {
 }
 
 HuaVal hua_cap_info(HuaVal cap, HuaVal path) {
+    WIN_NAME(cap, path);
     if (cap_confined(cap)) return cf_info(cap, path);
     bool den = false;
     HuaVal full = (cap.tag == HUA_CAP) ? cap_join(cap, path.as.t, &den) : path;
@@ -16623,6 +16697,7 @@ static HuaVal ffs_realpath(HuaVal* mpp, const char* full, HuaVal orig) {
 }
 
 HuaVal hua_cap_realpath(HuaVal cap, HuaVal path) {
+    WIN_NAME(cap, path);
     if (cap_confined(cap)) return cf_realpath(cap, path);
     bool den = false;
     HuaVal full = (cap.tag == HUA_CAP) ? cap_join(cap, path.as.t, &den) : path;
@@ -16714,6 +16789,8 @@ static HuaVal ffs_copy(HuaVal* mpp, const char* sfull, const char* dfull, HuaVal
 }
 
 HuaVal hua_cap_copy(HuaVal cap, HuaVal src, HuaVal dst) {
+    WIN_NAME(cap, src);
+    WIN_NAME(cap, dst);
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) return fs_denied(src);
     if (cap_confined(cap)) return cf_copy(cap, src, dst);
     bool den = false, den2 = false;
@@ -16807,6 +16884,7 @@ static HuaVal ffs_sync(HuaVal* mpp, const char* full, HuaVal orig) {
 }
 
 HuaVal hua_cap_sync(HuaVal cap, HuaVal path) {
+    WIN_NAME(cap, path);
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) return fs_denied(path);
     if (cap_confined(cap)) return cf_sync(cap, path);
     bool den = false;
@@ -18051,6 +18129,7 @@ static HuaVal cf_set_rights(HuaVal cap, HuaVal path, bool runnable) {
 }
 
 HuaVal hua_cap_write_new(HuaVal cap, HuaVal path, HuaVal data) {
+    WIN_NAME(cap, path);
     if (CF_READ_ONLY(cap)) return fs_denied(path);
     if (cap.tag != HUA_CAP || !cap.as.cap->fake_files) return cf_write_new(cap, path, data);
     bool den = false;
@@ -18063,6 +18142,7 @@ HuaVal hua_cap_write_new(HuaVal cap, HuaVal path, HuaVal data) {
 }
 
 HuaVal hua_cap_write_private(HuaVal cap, HuaVal path, HuaVal data) {
+    WIN_NAME(cap, path);
     if (CF_READ_ONLY(cap)) return fs_denied(path);
     if (cap.tag != HUA_CAP || !cap.as.cap->fake_files) return cf_write_private(cap, path, data);
     bool den = false;
@@ -18086,11 +18166,13 @@ static HuaVal ffs_set_rights(HuaVal cap, HuaVal path, bool runnable) {
 }
 
 HuaVal hua_cap_make_private(HuaVal cap, HuaVal path) {
+    WIN_NAME(cap, path);
     if (CF_READ_ONLY(cap)) return fs_denied(path);
     return cap.tag == HUA_CAP && cap.as.cap->fake_files ? ffs_set_rights(cap, path, false) : cf_set_rights(cap, path, false);
 }
 
 HuaVal hua_cap_make_runnable(HuaVal cap, HuaVal path) {
+    WIN_NAME(cap, path);
     if (CF_READ_ONLY(cap)) return fs_denied(path);
     return cap.tag == HUA_CAP && cap.as.cap->fake_files ? ffs_set_rights(cap, path, true) : cf_set_rights(cap, path, true);
 }
@@ -21858,6 +21940,12 @@ int hua_hp_path_arg(HuaVal cap, HuaVal rel, int fails, const char** path, int32_
     if (cap.as.cap->fake_files) {
         if (!fails) hp_unfailable(NULL, "this plugin needs real files; use its fake");
         *fail_out = hp_native_error_c(-3, "this plugin needs real files; use its fake");
+        return 0;
+    }
+    if (fs_bad_name(cap, rel)) {
+        if (g_hp_call) { hp_pins_drop(g_hp_call->pins); g_hp_call->pins = NULL; }
+        if (!fails) hp_unfailable(NULL, "not a file name on Windows");
+        *fail_out = hp_native_error_c(-4, "access denied: not a file name on Windows");
         return 0;
     }
     HuaVal full = cap_join(cap, rel.as.t ? rel.as.t : "", &den);
