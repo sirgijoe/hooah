@@ -20,7 +20,6 @@
    The codes of an error are SQLite's extended result codes (SQLITE_CONSTRAINT_UNIQUE is 2067); the three of this file are negative. */
 #ifndef _WIN32
 #define _GNU_SOURCE 1
-#define _DARWIN_C_SOURCE 1
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>

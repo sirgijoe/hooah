@@ -19,7 +19,7 @@
     "nativedemo.hua": "sha256:ee3d5f534ff37e8fdc75b615e359cb1ed91522434611fddca360b4e886c507bd",
     "nativedemo_raw.hua": "sha256:c382826b4fa1db6bb63fdb4156a00d7faa039852a5ef96d48cb95cf4737cb1f4",
     "FM-nativedemo.md": "sha256:053404494639b245b17ab2fc147641d0e6c32c891edfe910becf3fb0af539c7c",
-    "native/shim.c": "sha256:92545a3d6adeb125ce6644a55ce1c291fe296c037737020caff8d7028451005e",
+    "native/shim.c": "sha256:a1335fe0d9880c50b4a112b2af26b0d4bee9cfa0946f4866ceb65abc5790f449",
     "native/AUDIT.txt": "sha256:acc446c03ff9112f1d63189b903a3545ab5933a76464db825a9a4355d8d8002b"
   }
 }

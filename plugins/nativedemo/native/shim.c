@@ -3,7 +3,6 @@
    nativedemo_raw.hua does not compile. Everything else here is static. */
 #ifndef _WIN32
 #define _GNU_SOURCE 1
-#define _DARWIN_C_SOURCE 1
 #include <fcntl.h>
 #include <unistd.h>
 #endif
