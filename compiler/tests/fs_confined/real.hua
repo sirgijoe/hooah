@@ -231,7 +231,7 @@ rule main(sys)
         // names that mean something else to Windows: another stream of a file, a device, an 8.3 name, dots and spaces at the end
         odd = [_read(box, "a.txt:s"), _do(box, "write", "a.txt:s", "x"), _do(box, "write", "NUL", "x"), _read(box, "NUL"), _do(box, "write", "com1", "x"), _read(box, "a.txt. ."), _read(box, "A.TXT"),
             _read(box, "sub_was\\b.txt"), _read(box, "l_out\\secret.txt")]
-        if odd != ["notfound", "cannot write file", "cannot write file", "notfound", "cannot write file", "A", "A", "B", "denied"]
+        if odd != ["badpath", "badpath", "badpath", "badpath", "badpath", "badpath", "A", "B", "denied"]
             bad.add(f"Windows names: {odd}")
         end
     else

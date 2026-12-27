@@ -17,7 +17,7 @@ Build "zip_folder"
 RunIn "$T\zf" "`"$T\zip_folder.exe`""
 Ok ($rc -eq 0 -and $all.Contains("failed d: it is a folder, not a file") -and $all.Contains("left a zip: false")) "zip of a folder"
 RunIn "$T\zf" "`"$T\zip_folder.exe`" NUL"
-Ok ($all.Contains("failed NUL:")) "zip of a device"
+Ok ($all.Contains("bad NUL")) "zip of a device"
 
 # files.zip says why it refuses a name
 $out = @(& cmd /c "`"$Hua`" test `"$D\zip_names.hua`" 2>&1" | ForEach-Object { "$_" }); $rc = $LASTEXITCODE
