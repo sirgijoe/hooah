@@ -16571,7 +16571,10 @@ HuaVal hua_cap_zip(HuaVal cap, HuaVal dest, HuaVal paths) {
         if (!data) {
             xfree(body.buf); xfree(cd.buf);
             bool out = fail.tag == HUA_RES && fail.as.res.val->as.d->variant_tag == 1;   /* fs.Denied */
-            return out ? fail : fs_failed(pv, why[0] ? why : "cannot open the file");
+            if (out) return fail;
+            if (!cap_confined(cap) && !fs_path_exists(rp.as.t ? rp.as.t : "")) return fs_notfound(pv);
+            if (fail.tag == HUA_RES && fail.as.res.val->as.d->variant_tag == 0) return fail;   /* fs.NotFound */
+            return fs_failed(pv, why[0] ? why : "cannot open the file");
         }
         total += n;
         if (n > ZIP_MAX_FILE || total > ZIP_MAX_TOTAL) { xfree(data); xfree(body.buf); xfree(cd.buf); return fs_failed(pv, "the files are too large to zip"); }
