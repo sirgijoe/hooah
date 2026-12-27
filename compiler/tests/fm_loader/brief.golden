@@ -538,7 +538,7 @@
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
-- `fs` streaming (a file larger than memory): `id = files.open(p)?` -> Int (`fs.NotFound` for a missing file or a folder, `fs.Denied` outside a limited capability; also on `fs.Read`), `files.read_chunk(id, max)` -> `Bytes? fails fs.Error` (exactly `max` bytes unless the end came first, at most 8 MB; `Absent` at the end), `files.read_line(id)` -> `Text? fails fs.Error` (no `\n` / `\r\n`; the last line even with no newline; a leading BOM dropped; a NUL byte or a line over 64 MB is `fs.Failed`), `files.close(id)`; chunks and lines mix on one reader; any number of readers at once (the system limits it); a bad or closed id is `fs.Failed`; the fake reads a snapshot of the stored file.
+- `fs` streaming (a file larger than memory): `id = files.open(p)?` -> Int (`fs.NotFound` for a missing file or a folder, `fs.Denied` outside a limited capability; also on `fs.Read`), `files.read_chunk(id, max)` -> `Bytes? fails fs.Error` (exactly `max` bytes unless the end came first, at most 8 MB; `Absent` at the end), `files.read_line(id)` -> `Text? fails fs.Error` (no `\n` / `\r\n`; the last line even with no newline; a leading BOM dropped; a NUL byte or a line over 64 MB is `fs.Failed`), `files.close(id)`; chunks and lines mix on one reader; a bad or closed id is `fs.Failed`; the fake reads a snapshot of the stored file.
 #### topic path
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
