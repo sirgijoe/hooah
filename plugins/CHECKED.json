@@ -67,7 +67,7 @@
     },
     "nativedemo": {
       "version": "0.1.0",
-      "manifest": "sha256:623143b582d9be8de458fed9d7261927bc6d6d503e922664d99e581b9ec6d9ee"
+      "manifest": "sha256:995f779f662172dd53f185125ac8376461769c15bb82e550ecdc4f80a0841537"
     },
     "pdf": {
       "version": "0.1.0",
@@ -95,7 +95,7 @@
     },
     "sqlite": {
       "version": "0.1.0",
-      "manifest": "sha256:75c971e68477c71f014d10ca663f73e742666053d07670ea09f8ff77a47267fb"
+      "manifest": "sha256:89de37076bf6f0e39539ac0cd56ca7f01613414161e05006d86f92fc80242275"
     },
     "textdiff": {
       "version": "0.1.0",

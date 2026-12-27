@@ -2,7 +2,9 @@ nativedemo symbol audit: written by tools/plugin_audit.sh, do not edit by hand.
 needs: fs 
 sources: native/shim.c
 undefined symbols, one per line:
+close
 fclose
+fdopen
 fopen
 free
 fseek
@@ -14,7 +16,12 @@ hp_list_float
 hp_list_int
 hp_list_len
 hp_list_text
+hp_pin_dirfd
+hp_pin_free
+hp_pin_name
+hp_pin_take
 hp_push_int
 hp_push_text
 hp_text
 malloc
+openat
