@@ -151,6 +151,12 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "fs:routes" or key == "http:routes" or key == "proc:routes" or key == "dialogs:routes" or key == "env:vars" or key == "proc:vars"
         return "{\"a\": \"b\"}"
     end
+    if key == "http:n"
+        return "10"
+    end
+    if key == "http:name"
+        return "\"x-a\""
+    end
     if key == "http:statuses"
         return "{\"a\": 503}"
     end
@@ -308,6 +314,9 @@ rule _receiver(chunk Text, obj Text) [Text]
     end
     if key == "http:client"
         return ["client", "client http.Client"]
+    end
+    if key == "http:resp"
+        return ["resp", "resp http.Response"]
     end
     if key == "proc:runner"
         return ["runner", "runner proc.Runner"]
@@ -495,6 +504,9 @@ rule _build_call(chunk Text, raw_call Text) CallBuild
             val = _chunk_arg(chunk, a)
             if head.ends_with(".fold") and a == "rule"
                 val = "(acc, x) => acc + x"
+            end
+            if head == "http.fake" and a == "headers"
+                val = "{\"a\": [\"X-A: b\"]}"
             end
             if val == ""
                 return CallBuild("", [Text](), f"unmapped arg `{a}` in ({chunk}, {raw_call})")
