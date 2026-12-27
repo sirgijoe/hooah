@@ -89,6 +89,9 @@ static void send_key(Window w, KeySym ks, unsigned state) {
     XSendEvent(d, w, False, 0, (XEvent*)&e);
     XFlush(d);
     pump(110);
+    e.type = KeyRelease;
+    XSendEvent(d, w, False, 0, (XEvent*)&e);
+    XFlush(d);
 }
 
 static void send_button(Window w, int type, unsigned button, int x, int y, unsigned state) {

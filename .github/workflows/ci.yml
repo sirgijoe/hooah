@@ -81,7 +81,7 @@ jobs:
 
       - name: Install Linux X11 and PostgreSQL test dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y xvfb libx11-dev postgresql
+        run: sudo apt-get update && sudo apt-get install -y xvfb libx11-dev libxtst6 postgresql
 
       - name: Real-window UI tests (Linux Xvfb)
         if: runner.os == 'Linux'
@@ -90,6 +90,15 @@ jobs:
           printf '%s\n' "$out"
           if printf '%s\n' "$out" | grep -q '^SKIP '; then
             echo "ui_real skipped in CI; treating skip as failure" >&2
+            exit 1
+          fi
+
+      - name: Key table (rules everywhere, a real window on Linux)
+        run: |
+          out=$(sh ./compiler/tests/ui_keys/run.sh) || { printf '%s\n' "$out"; exit 1; }
+          printf '%s\n' "$out"
+          if printf '%s\n' "$out" | grep -q '^SKIP '; then
+            echo "ui_keys skipped in CI; treating skip as failure" >&2
             exit 1
           fi
 

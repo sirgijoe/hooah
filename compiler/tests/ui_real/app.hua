@@ -124,7 +124,7 @@ rule _real(u ui.Ui, out io.Out)
         else if ev == "key:2"
             out.print(ev)
             second = _second(out, u)
-        else if ev != ""
+        else if ev != "" and not ev.contains("keyup:")    // releases are compiler/tests/ui_keys
             out.print(ev)
             _react(out, u, ev)
         end
