@@ -1,0 +1,4 @@
+rule main(sys)
+    x = 1
+    sys.print(f"{x} \u{D800}")
+end

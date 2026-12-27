@@ -1,0 +1,126 @@
+// gzip.pack_deflate / unpack_deflate (raw deflate) and pack_zlib / unpack_zlib: the vectors were made with Python's zlib.
+// Corrupt, cut short, bad checksum and over-max input is a typed gzip.Error, never a fault.
+rule _fox() Bytes
+    b = Bytes("")
+    each i from 0..20
+        b = b.concat(Bytes("The quick brown fox jumps over the lazy dog. "))
+    end
+    b.concat(Bytes("Hooah!\n"))
+end
+
+rule _b64(t Text) Bytes
+    base64.decode_bytes(t).or(Bytes("BADB64"))
+end
+
+rule _d(b Bytes, max Int) Text
+    when gzip.unpack_deflate(b, max)
+        Pass(x) => f"ok {x.len} {hash.sha256(x)[0..12]}"
+        Fail(e) => _name(e)
+    end
+end
+
+rule _z(b Bytes, max Int) Text
+    when gzip.unpack_zlib(b, max)
+        Pass(x) => f"ok {x.len} {hash.sha256(x)[0..12]}"
+        Fail(e) => _name(e)
+    end
+end
+
+rule _name(e gzip.Error) Text
+    when e
+        gzip.BadData(why) => f"bad: {why}"
+        gzip.TooBig(why) => "toobig"
+    end
+end
+
+// made by zlib: fixed and dynamic codes, a stored block, a small window, empty data
+>> _d(_b64("C8lIVSgszUzOVkgqyi/PU0jLr1DIKs0tKFbIL0stUigBSuckVlUqpOSn6ymEjCoeVTyqmNqKPfLzEzMUuQA="), 100000) == "ok 907 86d5c104a62f"
+>> _d(_b64("C8lIVSgszUzOVkgqyi/PU0jLr1DIKs0tKFbIL0stUigBSuckVlUqpOSn6ymEjCoeVTyqmNqKPfLzEzMUuQA="), 100000) == "ok 907 86d5c104a62f"
+>> _d(_b64("JZaLESM5CAVTUWqABOQfgbvHdXu7ZXtGwPuhype7Ozc3ZmLfzY6IE3Mnzt09t+/dF3OyXvaZc9/bw6N3pvp0Lr+c6Y2NN1Xnxj3nzunexzmn/BTb557Zno5zePjWqTwvMn3vvqzm/3qnOL53k8N6+P759o2pqLX62cupPfHqxst8r+YVHd8t2+68czfnnY2eF3W7voPo6DBOBmXo8vV53Z3P9xh6kuY7J3nk9Tu5jx4i+CbuncqtWzlz3qHBvML0eukks5djzvbz3EsLgJp9qU7tx+eTF1iGYZjX15bh+ZpOnPswC80DUT0AC7pdCy0zTNfj7+Ao4HmAnnejHIZKCw0McoPjLP4e/27mYZg3N+wPBuLQEvimrEHb1l4AoaEHUxC2QVGq/88AESYTSDDIoD2OfwLYgVxAB77BAiagB1peKRTgn0EQF7lISoYv8RsHro+CJT+H1A+VDwPAILXOCah/QEbjy79M9NF/s5b5BYqyyJSO6IvqBf7MJ+rMJec7da/aRK88ANOB7IYJi4dHddATWkYsgIwikgMKAUzTzQ10cmRBlY2AFVVQH+AubDWN8/wsgCCRZEqoBGYeHTXfvEpjTMMxUMpxCKrBAVYGtaE5qSh1Byg0l4F0cR3fDLI69EVD1B2KPqdFMWhjAjdhxDsaCbnBLX2uJIZ2elIMQaiGITgLKqGxbLJnPqP5bVN0c7s01Nc9uA9eW2BAyggRMcEZdkD7IRSQ/kmlqANo2BpxMOjQmATL/Uq2o+Q974P8UxYDwfTy5+JqrAg6TNyn1G7r+JuQjz84Ck89KVZgkQ1yOLsTk6MImMG60yQUhaBD5OmEYfmxxBWfPnWmRUutCQhfbIEoDWBQ6BuSjBOiyDRT74HPomvkQpIdcwFraShmQhqfqv3u2Axuom/jr5RjN8JrefE0zudpI0b/EjOIhHA94mi8cCpS/j5doSUXYIPssROSk1a/DDWp8O18UqbbEgyMqUhCzDiIU8Hf6NYL2rq+8wS+6z5cfowW0oLgVvagnyiVsnpbbVgex8eX0WTLg1VF7niHbmltKUIpPl0t8JWnV3QwCgftGVJ0STGAPOaF3JEGiByC1DyKvxQnqkYXUFfd0PiTjOM8HkokAHvL5qKF1rNHV6dI7kXpHBQ2Ac+IUdpdT2QQBsIonLs2SanWlHiR9WYJ6sF6QJYrRAMosVAvOASW0dXXEAUgwKTFXvJ0kRVQ0zaWheD+Ngn+59Aw6UHQt+AWcgUVOsL0oalwi5KpGJPu5ova/nz/6ZWdCi3ulhAWdIfoOCp9hdpfMmjMsWUyTbvy/hoYZCqqMLSxFQmZPg07xJEBTs4YRuAEGfzXpgrBir9Yk0YGuJLa6BT4DS1ONPpdVDRCT4SumocAvctBHsdf7hgwguA2/UjGJspxuWsZBMALZaDbdqWSWOPGCQUlIdifJ8mprQYNnAWMKkRsatdgL19KHYtsVcZwGaFXgfxSAX54FCKEy4VH/vM5XASaxjsB1GBOnuVmY3KCgEPaFuCz+dOfvMZAJQVgvd0RwMmAalFhUQM7Qx9aI4RavXzLCb3jd5yR/xuGXbEqS3EZxYIIN1yRiNsWSqoyXprNAAqAbhNYh2lXKYO4QIlRgq7NnaP4v8uDdyL8gNfG1cI9Sq5kx6hulYdvzefz3cjOfBcuLgMYN30M8Oczms41a1aWvs0McpB1RngQBroB+vctfkiRsdZqz/Xpre6784AN9ziUnp+6T32pyZIlxJ+NKlxUxBgw7hQKhh1Nd+QdaPOWuBMQ/5121Jor1CQZbxHsaQ5hrSN8Ip9CZA/Scjl7YS0bpqH4ljll2033vFThEUby/qqZcPhqwbKOyQxlZc6l62PdMje/G5fZndrETcZJz3uE8eBy8wde09WQoVtRuOMT6t/eQtVuQdVIXzoUspxR9hiKAejn21PXwODERURksGErDnBE3/DSxr/XoNHK/MqAVxV3/AA="), 100000) == "ok 3000 362cc74ffd56"
+>> _d(_b64("AREA7v9zdG9yZWQgYmxvY2sgZGF0YQ=="), 100000) == "ok 17 a75f46ae9dfe"
+>> _d(_b64("AwA="), 100000) == "ok 0 e3b0c44298fc"
+>> _z(_b64("eNoLyUhVKCzNTM5WSCrKL89TSMuvUMgqzS0oVsgvSy1SKAFK5yRWVSqk5KfrKYSMKh5VPKqY2oo98vMTMxS5ACdMRTY="), 100000) == "ok 907 86d5c104a62f"
+>> _z(_b64("eNollosRIzkIBVNRaoAE5B+Bu8d1e7tle0bA+6HKl7s7NzdmYt/NjogTcyfO3T23790Xc7Je9plz39vDo3em+nQuv5zpjY03VefGPefO6d7HOaf8FNvnntmejnN4+NapPC8yfe++rOb/eqc4vneTw3r4/vn2jamotfrZy6k98erGy3yv5hUd3y3b7rxzN+edjZ4Xdbu+g+joME4GZejy9Xndnc/3GHqS5jsneeT1O7mPHiL4Ju6dyq1bOXPeocG8wvR66SSzl2PO9vPcSwuAmn2pTu3H55MXWIZhmNfXluH5mk6c+zALzQNRPQALul0LLTNM1+Pv4CjgeYCed6MchkoLDQxyg+Ms/h7/buZhmDc37A8G4tAS+KasQdvWXgChoQdTELZBUar/zwARJhNIMMigPY5/AtiBXEAHvsECJqAHWl4pFOCfQRAXuUhKhi/xGweuj4IlP4fUD5UPA8Agtc4JqH9ARuPLv0z00X+zlvkFirLIlI7oi+oF/swn6swl5zt1r9pErzwA04HshgmLh0d10BNaRiyAjCKSAwoBTNPNDXRyZEGVjYAVVVAf4C5sNY3z/CyAIJFkSqgEZh4dNd+8SmNMwzFQynEIqsEBVga1oTmpKHUHKDSXgXRxHd8Msjr0RUPUHYo+p0UxaGMCN2HEOxoJucEtfa4khnZ6UgxBqIYhOAsqobFssmc+o/ltU3RzuzTU1z24D15bYEDKCBExwRl2QPshFJD+SaWoA2jYGnEw6NCYBMv9Sraj5D3vg/xTFgPB9PLn4mqsCDpM3KfUbuv4m5CPPzgKTz0pVmCRDXI4uxOTowiYwbrTJBSFoEPk6YRh+bHEFZ8+daZFS60JCF9sgSgNYFDoG5KME6LINFPvgc+ia+RCkh1zAWtpKGZCGp+q/e7YDG6ib+OvlGM3wmt58TTO52kjRv8SM4iEcD3iaLxwKlL+Pl2hJRdgg+yxE5KTVr8MNanw7XxSptsSDIypSELMOIhTwd/o1gvaur7zBL7rPlx+jBbSguBW9qCfKJWyelttWB7Hx5fRZMuDVUXueIduaW0pQik+XS3wladXdDAKB+0ZUnRJMYA85oXckQaIHILUPIq/FCeqRhdQV93Q+JOM4zweSiQAe8vmooXWs0dXp0juRekcFDYBz4hR2l1PZBAGwiicuzZJqdaUeJH1ZgnqwXpAlitEAyixUC84BJbR1dcQBSDApMVe8nSRFVDTNpaF4P42Cf7n0DDpQdC34BZyBRU6wvShqXCLkqkYk+7mi9r+fP/plZ0KLe6WEBZ0h+g4Kn2F2l8yaMyxZTJNu/L+GhhkKqowtLEVCZk+DTvEkQFOzhhG4AQZ/NemCsGKv1iTRga4ktroFPgNLU40+l1UNEJPhK6ahwC9y0Eex1/uGDCC4Db9SMYmynG5axkEwAtloNt2pZJY48YJBSUh2J8nyamtBg2cBYwqRGxq12AvX0odi2xVxnAZoVeB/FIBfngUIoTLhUf+8zlcBJrGOwHUYE6e5WZjcoKAQ9oW4LP505+8xkAlBWC93RHAyYBqUWFRAztDH1ojhFq9fMsJveN3nJH/G4ZdsSpLcRnFggg3XJGI2xZKqjJems0ACoBuE1iHaVcpg7hAiVGCrs2do/i/y4N3IvyA18bVwj1KrmTHqG6Vh2/N5/PdyM58Fy4uAxg3fQzw5zOazjVrVpa+zQxykHVGeBAGugH69y1+SJGx1mrP9emt7rvzgA33OJSen7pPfanJkiXEn40qXFTEGDDuFAqGHU135B1o85a4ExD/nXbUmivUJBlvEexpDmGtI3win0JkD9JyOXthLRumofiWOWXbTfe8VOERRvL+qplw+GrBso7JDGVlzqXrY90yN78bl9md2sRNxknPe4Tx4HLzB17T1ZChW1G44xPq395C1W5B1UhfOhSynFH2GIoB6OfbU9fA4MRFRGSwYSsOcETf8NLGv9eg0cr8yoBXFXf8ALqJM2g="), 100000) == "ok 3000 362cc74ffd56"
+>> _z(_b64("eAEBEQDu/3N0b3JlZCBibG9jayBkYXRhO80Gdw=="), 100000) == "ok 17 a75f46ae9dfe"
+>> _z(_b64("eJwDAAAAAAE="), 100000) == "ok 0 e3b0c44298fc"
+>> _z(_b64("GJULyUhVKCzNTM5WSCrKL89TSMuvUMgqzS0oVsgvSy1SKMlIVchJrKpUSMlP11MIGVU8qnhUMbUVe+TnJ2YocgEAJ0xFNg=="), 100000) == "ok 907 86d5c104a62f"
+
+>> _fox().len == 907
+
+// round trips, and the same input gives the same bytes
+rule _round(b Bytes) Bool
+    d = gzip.pack_deflate(b)
+    z = gzip.pack_zlib(b)
+    gzip.unpack_deflate(d, b.len) == Pass(b) and gzip.unpack_zlib(z, b.len) == Pass(b) and d == gzip.pack_deflate(b) and z == gzip.pack_zlib(b)
+end
+
+>> _round(Bytes("")) and _round(Bytes("a")) and _round(_fox()) and _round(Bytes("abcdefghij0123456789"))
+>> gzip.pack_zlib(Bytes("")).to_list == [120, 156, 3, 0, 0, 0, 0, 1]
+>> gzip.pack_deflate(Bytes("")).to_list == [3, 0]
+>> gzip.pack_zlib(_fox()).len < 200
+
+// over max, and max 0 or below
+>> _d(_b64("C8lIVSgszUzOVkgqyi/PU0jLr1DIKs0tKFbIL0stUigBSuckVlUqpOSn6ymEjCoeVTyqmNqKPfLzEzMUuQA="), 906) == "toobig"
+>> _d(_b64("C8lIVSgszUzOVkgqyi/PU0jLr1DIKs0tKFbIL0stUigBSuckVlUqpOSn6ymEjCoeVTyqmNqKPfLzEzMUuQA="), 907) == "ok 907 86d5c104a62f"
+>> _z(_b64("eNoLyUhVKCzNTM5WSCrKL89TSMuvUMgqzS0oVsgvSy1SKAFK5yRWVSqk5KfrKYSMKh5VPKqY2oo98vMTMxS5ACdMRTY="), 906) == "toobig"
+>> _z(_b64("eNoLyUhVKCzNTM5WSCrKL89TSMuvUMgqzS0oVsgvSy1SKAFK5yRWVSqk5KfrKYSMKh5VPKqY2oo98vMTMxS5ACdMRTY="), 907) == "ok 907 86d5c104a62f"
+>> _z(_b64("eNoLyUhVKCzNTM5WSCrKL89TSMuvUMgqzS0oVsgvSy1SKAFK5yRWVSqk5KfrKYSMKh5VPKqY2oo98vMTMxS5ACdMRTY="), 0) == "toobig"
+>> _d(_b64("C8lIVSgszUzOVkgqyi/PU0jLr1DIKs0tKFbIL0stUigBSuckVlUqpOSn6ymEjCoeVTyqmNqKPfLzEzMUuQA="), -5) == "toobig"
+>> _d(_b64("AwA="), 0) == "ok 0 e3b0c44298fc"
+>> _z(_b64("eJwDAAAAAAE="), 0) == "ok 0 e3b0c44298fc"
+
+// bad checksum, cut short, extra bytes, not the format, a preset dictionary
+>> _z(_b64("eNoLyUhVKCzNTM5WSCrKL89TSMuvUMgqzS0oVsgvSy1SKAFK5yRWVSqk5KfrKYSMKh5VPKqY2oo98vMTMxS5ACdMRTc="), 100000) == "bad: checksum mismatch"
+>> _z(_b64("eNoLyUhVKCzNTM5WSCrKL89TSMuvUMgqzS0oVsgvSy1SKAFK5yRWVSqk5KfrKYSMKh5VPKqY2oo98vMTMxS5ACdM"), 100000) == "bad: cut short before the zlib checksum"
+>> _z(_b64("eNoLyUhVKCzNTM5WSCrKL89TSMuvUMgqzS0oVsgvSy1SKAFK5yRWVSqk5KfrKYSMKh5VPKqY2oo98vMTMxS5ACdMRTZ4"), 100000) == "bad: unexpected bytes after the compressed data"
+>> _d(_b64("C8lIVSgszUzOVkgqyi/PU0jLr1DIKs0tKFbIL0stUigBSuckVlUqpOSn6ymEjCoeVTyqmNqKPfLzEzMUuQB4"), 100000) == "bad: unexpected bytes after the compressed data"
+>> _z(_b64("eNoLyUhVKCzNTM5WSCrKL89TSMs="), 100000) == "bad: corrupt or cut-short compressed data"
+>> _d(Bytes(""), 100) == "bad: corrupt or cut-short compressed data"
+>> _z(Bytes(""), 100) == "bad: not zlib data"
+>> _z(_b64("C8lIVSgszUzOVkgqyi/PU0jLr1DIKs0tKFbIL0stUigBSuckVlUqpOSn6ymEjCoeVTyqmNqKPfLzEzMUuQA="), 100000) == "bad: not zlib data"
+>> _z(_b64("ePkaSQRmC8lIVShEcBXS8isUskpzC4oV8stSixRKgNI5iVWVCin56XoKo4pHFY8qprpij/z8xAxFLgAnTEU2"), 100000) == "bad: zlib data that needs a preset dictionary is not supported"
+>> _d(_b64("BwAAAAA="), 100) == "bad: corrupt or cut-short compressed data"
+
+// every prefix is rejected, and no single changed byte of a zlib stream gives other data
+rule _prefixes(g Bytes, d Bytes) Bool
+    ok = true
+    each n from 0..g.len
+        if _z(g[0..n], 100000).starts_with("ok")
+            ok = false
+        end
+    end
+    each n from 0..d.len
+        if _d(d[0..n], 100000).starts_with("ok")
+            ok = false
+        end
+    end
+    ok
+end
+
+>> _prefixes(_b64("eNoLyUhVKCzNTM5WSCrKL89TSMuvUMgqzS0oVsgvSy1SKAFK5yRWVSqk5KfrKYSMKh5VPKqY2oo98vMTMxS5ACdMRTY="), _b64("C8lIVSgszUzOVkgqyi/PU0jLr1DIKs0tKFbIL0stUigBSuckVlUqpOSn6ymEjCoeVTyqmNqKPfLzEzMUuQA="))
+
+rule _flips(g Bytes) Bool
+    ok = true
+    each i from 0..g.len
+        each add from [1, 8, 128]
+            xs = g.to_list
+            xs[i] = (xs[i] + add) % 256
+            r = gzip.unpack_zlib(Bytes(xs).or(Bytes("")), 100000)
+            if r.is_pass and r.or(Bytes("")) != _fox()
+                ok = false
+            end
+            // raw deflate has no checksum: it only has to end as Pass or a typed error
+            q = gzip.unpack_deflate(Bytes(xs[2..xs.len]).or(Bytes("")), 100000)
+            if q.is_pass and q.or(Bytes("")).len > 100000
+                ok = false
+            end
+        end
+    end
+    ok
+end
+
+>> _flips(_b64("eNoLyUhVKCzNTM5WSCrKL89TSMuvUMgqzS0oVsgvSy1SKAFK5yRWVSqk5KfrKYSMKh5VPKqY2oo98vMTMxS5ACdMRTY="))
+
+rule main(sys)
+    sys.print("gzip raw and zlib ok")
+end

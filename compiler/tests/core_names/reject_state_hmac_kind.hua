@@ -1,0 +1,4 @@
+rule main(sys)
+    _ = hash.start_hmac("SHA256", "k")
+    sys.print("x")
+end

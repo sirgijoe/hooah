@@ -1,0 +1,4 @@
+rule main(sys)
+    _ = gzip.unpack_deflate("hi", 10)
+    sys.print("x")
+end

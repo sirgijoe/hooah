@@ -1,0 +1,4 @@
+rule main(sys)
+    _ = gzip.unpack_zlib(Bytes("a"))
+    sys.print("x")
+end

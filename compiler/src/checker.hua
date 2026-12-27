@@ -62,16 +62,19 @@ rule _cap_rank(c Text) Int
     if c == ""
         return 0
     end
-    if c == "rule"
+    if c == "state"
         return 1
     end
-    if c == "fs.Read"
+    if c == "rule"
         return 2
     end
-    if c == "action"
+    if c == "fs.Read"
         return 3
     end
-    4
+    if c == "action"
+        return 4
+    end
+    5
 end
 
 // The capability in the type text `t`, written in module `modn` which uses `uses`; "" when there is none.
@@ -91,6 +94,8 @@ rule _cap_named(caps {Text: Text}, modn Text, uses [Text], t Text) Text
             c = "action"
         else if ast.has_rule_ty(w)
             c = "rule"
+        else if w == "hash.State"
+            c = "state"
         else if caps.contains(w)
             c = caps[w]
         else if caps.contains(modn + "." + w)
@@ -113,7 +118,7 @@ end
 // is in its type, because it has to be handed one. An `action` is one ("action"): it may hold a capability its type does not name.
 rule _cap_in(env Env, t Text) Text
     c = _held_in(env, t)
-    if c == "rule"
+    if c == "rule" or c == "state"
         return ""
     end
     c
@@ -133,6 +138,12 @@ end
 >> _cap_phrase("Holder", "io.Out") == "`Holder`, which holds a capability (`io.Out`)"
 >> _cap_phrase("Holder", "action") == "`Holder`, which holds an action"
 rule _cap_phrase(t Text, cap Text) Text
+    if cap == "state"
+        if t == "hash.State"
+            return "a `hash.State`"
+        end
+        return f"`{t}`, which holds a `hash.State`"
+    end
     if cap == "action"
         if ast.is_rule_ty(t)
             return f"an action (`{t}`)"
@@ -156,6 +167,8 @@ rule _no_cap_cmp(prog ast.ProgramAst, env Env, ln Int, what Text, verb Text, t T
     cap = _held_in(env, t)
     if cap in ["rule", "action"] and ast.is_rule_ty(t)
         prog.errors.add(f"line {ln}: `{what}` cannot {verb} {_cap_phrase(t, cap)}; {verb} what the rule returns, or keep a name next to it and {verb} that")
+    else if cap == "state"
+        prog.errors.add(f"line {ln}: `{what}` cannot {verb} {_cap_phrase(t, cap)}; {verb} what `hash.done(st)` returns instead")
     else if cap != ""
         kind = "capability"
         if cap in ["rule", "action"]
@@ -1000,11 +1013,11 @@ rule _std_mod_fns(m Text) [Text]
     else if m == "regex"
         fns = ["matches", "find", "find_all", "replace", "split", "BadPattern"]
     else if m == "hash"
-        fns = ["sha1", "sha256", "sha384", "sha512", "sha1_raw", "sha256_raw", "sha384_raw", "sha512_raw", "hmac_sha1", "hmac_sha256", "hmac_sha384", "hmac_sha512", "hmac_sha1_raw", "hmac_sha256_raw", "hmac_sha384_raw", "hmac_sha512_raw"]
+        fns = ["sha1", "sha256", "sha384", "sha512", "sha1_raw", "sha256_raw", "sha384_raw", "sha512_raw", "hmac_sha1", "hmac_sha256", "hmac_sha384", "hmac_sha512", "hmac_sha1_raw", "hmac_sha256_raw", "hmac_sha384_raw", "hmac_sha512_raw", "pbkdf2_sha256", "pbkdf2_sha256_raw", "same", "start", "start_hmac", "add", "done", "done_raw"]
     else if m == "base64"
         fns = ["encode", "decode", "decode_bytes"]
     else if m == "gzip"
-        fns = ["pack", "unpack", "BadData", "TooBig"]
+        fns = ["pack", "unpack", "pack_deflate", "unpack_deflate", "pack_zlib", "unpack_zlib", "BadData", "TooBig"]
     else if m == "bits"
         fns = ["and", "or", "xor", "not", "shl", "shr"]
     else if m == "jobs"
@@ -2430,6 +2443,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "clock.offset_min" => return "I"
         "rand.int" => return "I,I"
         "rand.float" => return "-"
+        "rand.bytes" => return "I"
         "rand.pick" => return "L"
         "rand.shuffled" => return "L"
         "http.get" => return "T"
@@ -2581,11 +2595,23 @@ rule _builtin_sig(kind Text, name Text) Text
         "mod:hash.hmac_sha256_raw" => return "TY,TY"
         "mod:hash.hmac_sha384_raw" => return "TY,TY"
         "mod:hash.hmac_sha512_raw" => return "TY,TY"
+        "mod:hash.pbkdf2_sha256" => return "TY,TY,I,I"
+        "mod:hash.pbkdf2_sha256_raw" => return "TY,TY,I,I"
+        "mod:hash.same" => return "TY,TY"
+        "mod:hash.start" => return "T"
+        "mod:hash.start_hmac" => return "T,TY"
+        "mod:hash.add" => return "HS,TY"
+        "mod:hash.done" => return "HS"
+        "mod:hash.done_raw" => return "HS"
         "mod:base64.encode" => return "TY"
         "mod:base64.decode" => return "T"
         "mod:base64.decode_bytes" => return "T"
         "mod:gzip.pack" => return "Y"
         "mod:gzip.unpack" => return "Y,I"
+        "mod:gzip.pack_deflate" => return "Y"
+        "mod:gzip.unpack_deflate" => return "Y,I"
+        "mod:gzip.pack_zlib" => return "Y"
+        "mod:gzip.unpack_zlib" => return "Y,I"
         "mod:gzip.BadData" => return "T"
         "mod:gzip.TooBig" => return "T"
         "mod:math.pow" => return "N,N"
@@ -2693,6 +2719,7 @@ rule _cls_name(c Text) Text
         "TY" => return "Text or Bytes"
         "CR" => return "a list of rows"
         "DT" => return "time.DateTime"
+        "HS" => return "hash.State"
         "ER" => return "an error value (Text, a record or a choice)"
         "B" => return "Bool"
         "JL" => return "[json.Value]"
@@ -2750,6 +2777,7 @@ rule _cls_ok(aty Text, cls Text, bt Text) Bool
             end
             return not (_elem_type(aty) in ["Int", "Float", "Text", "Bool"])
         "DT" => return aty == "time.DateTime"
+        "HS" => return aty == "hash.State"
         "ER" => return not (_plain_type(aty) and aty != "Text")
         "B" => return aty == "Bool"
         "JL" => return _value_fits(aty, "[json.Value]")
@@ -5535,6 +5563,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     else
                         prog.errors.add(f"line {ln}: `fs.Info` has no field `.{fname}`; it has `.size`, `.modified`, `.is_folder` and `.is_link`")
                     end
+                else if bt == "hash.State"
+                    prog.errors.add(f"line {ln}: `hash.State` has no field `.{fname}`; use `hash.add(st, data)`, `hash.done(st)` or `hash.done_raw(st)`")
                 else if bt == "time.DateTime"
                     if fname in ["year", "month", "day", "hour", "minute", "second"]
                         ty = "Int"
@@ -5588,6 +5618,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             ty = "Bytes"
                         else if fname == "env" and bt == "proc.Runner"
                             ty = "{Text: Text}"
+                        else if fname == "as_text" and bt.starts_with("[") and bt.ends_with("]")
+                            if bt == "[Int]" or bt == "[?]"
+                                ty = "Text?"
+                            else
+                                prog.errors.add(f"line {ln}: `.as_text` is for `[Int]` (code points) and `Bytes`")
+                            end
                         else if fname == "codes" and (bt == "Text" or bt == "?")
                             ty = "[Int]"
                         else if fname == "char" and (bt == "Int" or bt == "?")
@@ -6300,15 +6336,30 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text"
                     else if bt == "StdMod:hash" and mname in ["sha1_raw", "sha256_raw", "sha384_raw", "sha512_raw", "hmac_sha1_raw", "hmac_sha256_raw", "hmac_sha384_raw", "hmac_sha512_raw"]
                         ty = "Bytes"
+                    else if bt == "StdMod:hash" and mname == "pbkdf2_sha256"
+                        ty = "Text"
+                    else if bt == "StdMod:hash" and mname == "pbkdf2_sha256_raw"
+                        ty = "Bytes"
+                    else if bt == "StdMod:hash" and mname == "same"
+                        ty = "Bool"
+                    else if bt == "StdMod:hash" and mname in ["start", "start_hmac", "add"]
+                        if mname != "add" and args.len > 0
+                            prog = _check_hash_kind(prog, ln, args[0])
+                        end
+                        ty = "hash.State"
+                    else if bt == "StdMod:hash" and mname == "done"
+                        ty = "Text"
+                    else if bt == "StdMod:hash" and mname == "done_raw"
+                        ty = "Bytes"
                     else if bt == "StdMod:base64" and mname == "encode"
                         ty = "Text"
                     else if bt == "StdMod:base64" and mname == "decode"
                         ty = "Text?"
                     else if bt == "StdMod:base64" and mname == "decode_bytes"
                         ty = "Bytes?"
-                    else if bt == "StdMod:gzip" and mname == "pack"
+                    else if bt == "StdMod:gzip" and mname in ["pack", "pack_deflate", "pack_zlib"]
                         ty = "Bytes"
-                    else if bt == "StdMod:gzip" and mname == "unpack"
+                    else if bt == "StdMod:gzip" and mname in ["unpack", "unpack_deflate", "unpack_zlib"]
                         ty = "Bytes!gzip.Error"
                     else if bt == "StdMod:gzip" and mname in ["BadData", "TooBig"]
                         ty = "gzip.Error"
@@ -6521,6 +6572,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Int"
                     else if mname == "float"
                         ty = "Float"
+                    else if mname == "bytes" and bt == "rand.Source"
+                        ty = "Bytes"
                     else if mname == "pick" and args.len >= 1
                         ty = _opt_of(_elem_type(prog.exprs[args[0]].ty))
                     else if mname == "read" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read" or bt == "?")
@@ -9687,6 +9740,44 @@ rule _no_rule_operand(prog ast.ProgramAst, ln Int, op Text, vty Text, val Int) a
     prog
 end
 
+// A kind written as a literal must be one of the four (a computed one faults R814 when it runs).
+rule _check_hash_kind(prog ast.ProgramAst, ln Int, ex Int) ast.ProgramAst
+    when prog.exprs[ex].kind
+        ast.EStr(k) =>
+            if not (k in ["sha1", "sha256", "sha384", "sha512"])
+                prog.errors.add(f"line {ln}: hash: unknown kind \"{k}\"; the kinds are \"sha1\", \"sha256\", \"sha384\" and \"sha512\"")
+            end
+        _ => _ = 0
+    end
+    prog
+end
+
+// `hash.add(st, ..)` returns the new state: a call whose result is dropped (alone on a line, or `_ =`) adds nothing.
+rule _dropped_add(prog ast.ProgramAst, ln Int, ex Int) ast.ProgramAst
+    if ex < 0 or ex >= prog.exprs.len
+        return prog
+    end
+    when prog.exprs[ex].kind
+        ast.ECall(callee, args, _) =>
+            when prog.exprs[callee].kind
+                ast.EField(b, m) =>
+                    if m == "add" and b >= 0 and prog.exprs[b].ty == "StdMod:hash"
+                        st = "st"
+                        if args.len > 0
+                            when prog.exprs[args[0]].kind
+                                ast.EIdent(nm) => st = nm
+                                _ => _ = 0
+                            end
+                        end
+                        prog.errors.add(f"line {ln}: the result of hash.add is not used: write {st} = hash.add({st}, ..)")
+                    end
+                _ => _ = 0
+            end
+        _ => _ = 0
+    end
+    prog
+end
+
 // `tick` alone on a line: the call was forgotten.
 rule _uncalled(prog ast.ProgramAst, ln Int, ex Int) ast.ProgramAst
     if ast.is_rule_ty(prog.exprs[ex].ty)
@@ -9709,6 +9800,7 @@ rule _dropped_results(prog ast.ProgramAst, body [Int], tail_used Bool) ast.Progr
         when st.kind
             ast.SExpr(ex) =>
                 if not is_tail and ex >= 0 and ex < prog.exprs.len
+                    prog = _dropped_add(prog, st.line, ex)
                     when prog.exprs[ex].kind
                         ast.EIdent(_) => prog = _uncalled(prog, st.line, ex)
                         ast.EField(_, _) => prog = _uncalled(prog, st.line, ex)
@@ -9735,6 +9827,16 @@ rule _dropped_results(prog ast.ProgramAst, body [Int], tail_used Bool) ast.Progr
             ast.SWhen(_, arms) =>
                 each arm from arms
                     prog = _dropped_results(prog, arm.body, is_tail)
+                end
+            ast.SAssign(target, _, val) =>
+                if target >= 0
+                    when prog.exprs[target].kind
+                        ast.EIdent(tn) =>
+                            if tn == "_"
+                                prog = _dropped_add(prog, st.line, val)
+                            end
+                        _ => _ = 0
+                    end
                 end
             _ => _ = 0
         end
@@ -11288,6 +11390,7 @@ rule builtin_signatures() [Text]
         "`xs.contains(x)` -> `Bool`",
         "`xs.index_of(x)` -> `Int?`",
         "`xs.sorted(desc)` -> `[T]`",
+        "`xs.as_text` -> `Text?`",
         "`xs.reversed()` -> `[T]`",
         "`xs.unique()` -> `[T]`",
         "`xs.concat(other)` -> `[T]`",
@@ -11391,6 +11494,7 @@ rule builtin_signatures() [Text]
         "`rand.fake(seed)` -> `rand.Source`",
         "`rng.int(lo, hi)` -> `Int`",
         "`rng.float()` -> `Float`",
+        "`rng.bytes(n)` -> `Bytes`",
         "`rng.pick(xs)` -> `T?`",
         "`rng.shuffled(xs)` -> `[T]`",
         "`json.emit(v)` -> `Text`",
@@ -11483,6 +11587,14 @@ rule builtin_signatures() [Text]
         "`hash.hmac_sha256_raw(key, msg)` -> `Bytes`",
         "`hash.hmac_sha384_raw(key, msg)` -> `Bytes`",
         "`hash.hmac_sha512_raw(key, msg)` -> `Bytes`",
+        "`hash.pbkdf2_sha256(password, salt, rounds, len)` -> `Text`",
+        "`hash.pbkdf2_sha256_raw(password, salt, rounds, len)` -> `Bytes`",
+        "`hash.same(a, b)` -> `Bool`",
+        "`hash.start(kind)` -> `hash.State`",
+        "`hash.start_hmac(kind, key)` -> `hash.State`",
+        "`hash.add(state, data)` -> `hash.State`",
+        "`hash.done(state)` -> `Text`",
+        "`hash.done_raw(state)` -> `Bytes`",
         "`math.pow(x, y)` -> `Float`",
         "`math.sqrt(x)` -> `Float`",
         "`math.exp(x)` -> `Float`",
@@ -11517,6 +11629,10 @@ rule builtin_signatures() [Text]
         "`bits.shr(a, n)` -> `Int`",
         "`gzip.pack(b)` -> `Bytes`",
         "`gzip.unpack(b, max)` -> `Bytes fails gzip.Error`",
+        "`gzip.pack_deflate(b)` -> `Bytes`",
+        "`gzip.unpack_deflate(b, max)` -> `Bytes fails gzip.Error`",
+        "`gzip.pack_zlib(b)` -> `Bytes`",
+        "`gzip.unpack_zlib(b, max)` -> `Bytes fails gzip.Error`",
         "`env.fake(vars)` -> `env.Env`",
         "`e.get(name)` -> `Text?`",
         "`ai.fake(replies)` -> `ai.Model`",

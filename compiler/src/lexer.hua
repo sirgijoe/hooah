@@ -52,6 +52,86 @@ rule _scan_escape(c Text) Text
     end
 end
 
+// `\u{HEX}` (B-core): 1 to 6 hex digits naming a Unicode scalar value. `at` is the `\`; `next` is where scanning goes on.
+data UEsc
+    text Text
+    next Int
+    err Text
+end
+
+rule _hex_val(c Text) Int
+    at = "0123456789abcdef".index_of(c.lower)
+    when at
+        Hold(i) => i
+        Absent => -1
+    end
+end
+
+rule _utf8_text(cp Int) Text
+    xs = [Int]()
+    if cp < 128
+        xs.add(cp)
+    else if cp < 2048
+        xs.add(192 + cp div 64)
+        xs.add(128 + cp % 64)
+    else if cp < 65536
+        xs.add(224 + cp div 4096)
+        xs.add(128 + (cp div 64) % 64)
+        xs.add(128 + cp % 64)
+    else
+        xs.add(240 + cp div 262144)
+        xs.add(128 + (cp div 4096) % 64)
+        xs.add(128 + (cp div 64) % 64)
+        xs.add(128 + cp % 64)
+    end
+    Bytes(xs).or(Bytes("")).as_text.or("")
+end
+
+>> _scan_u("\\u{41}".chars, 0).text == "A"
+>> _scan_u("\\u{1F600}".chars, 0).next == 9
+>> _scan_u("\\u{D800}".chars, 0).err != ""
+rule _scan_u(chars [Text], at Int) UEsc
+    n = chars.len
+    i = at + 2
+    if i >= n or chars[i] != "{"
+        return UEsc("", i, "`\\u` needs braces around 1 to 6 hex digits, like `\\u{1F600}`")
+    end
+    i += 1
+    cp = 0
+    digits = 0
+    bad = false
+    while i < n and chars[i] != "}" and chars[i] != "\"" and chars[i] != "\n"
+        d = _hex_val(chars[i])
+        if d < 0
+            bad = true
+        else if digits < 7
+            cp = cp * 16 + d
+        end
+        digits += 1
+        i += 1
+    end
+    if i >= n or chars[i] != "}"
+        return UEsc("", i, "unclosed `\\u{`; write `\\u{HEX}` with 1 to 6 hex digits")
+    end
+    i += 1
+    if digits == 0
+        return UEsc("", i, "empty `\\u{}`; write 1 to 6 hex digits")
+    end
+    if bad or digits > 6
+        return UEsc("", i, "`\\u{..}` takes 1 to 6 hex digits (0-9, a-f, A-F)")
+    end
+    if cp == 0
+        return UEsc("", i, "`\\u{0}` is not allowed: a Text cannot hold a NUL character (use Bytes)")
+    end
+    if cp >= 55296 and cp <= 57343
+        return UEsc("", i, "`\\u{..}` cannot name a surrogate (D800 to DFFF)")
+    end
+    if cp > 1114111
+        return UEsc("", i, "`\\u{..}` is above 10FFFF, the last Unicode code point")
+    end
+    UEsc(_utf8_text(cp), i, "")
+end
+
 // group 25 (F2): how the text of a `//` comment after a value reads. "expr": the rest of an expression (`xs.len`, `(lo + hi) div n`,
 // `"/x"`, `k * 2`, `f(x)`); "name": one bare name, maybe in parentheses; "num": one number; "": words, or anything else
 >> _f2_shape("xs.len") == "expr"
@@ -631,6 +711,20 @@ rule lex(src Text) LexResult
                 if ch == "\n"
                     break
                 end
+                if ch == "\\" and idx + 1 < n and chars[idx + 1] == "u"
+                    u = _scan_u(chars, idx)
+                    if u.err != ""
+                        errors.add(f"line {line}:{col}: {u.err}")
+                    else if is_f and (u.text == "{" or u.text == "}")
+                        // a brace from an escape is text, never the start of an interpolation
+                        buf += u.text + u.text
+                    else
+                        buf += u.text
+                    end
+                    col += u.next - idx
+                    idx = u.next
+                    continue
+                end
                 if ch == "\\" and idx + 1 < n
                     if not (chars[idx + 1] in ["n", "r", "t", "\"", "\\", "$"])
                         shown = chars[idx + 1]
@@ -639,7 +733,7 @@ rule lex(src Text) LexResult
                         else
                             shown = f"\\{shown}"
                         end
-                        errors.add(f"line {line}:{col}: unknown escape `{shown}` in a string; only \\n \\r \\t \\$ \\\" and \\\\ are allowed (write `\\\\` for a backslash)")
+                        errors.add(f"line {line}:{col}: unknown escape `{shown}` in a string; only \\n \\r \\t \\$ \\\" \\\\ and \\u{{HEX}} are allowed (write `\\\\` for a backslash)")
                     end
                     buf += _scan_escape(chars[idx + 1])
                     idx += 2

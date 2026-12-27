@@ -1,0 +1,8 @@
+data H
+    st hash.State
+end
+
+rule main(sys)
+    _ = json.parse<H>("{}")
+    sys.print("x")
+end

@@ -134,6 +134,10 @@ rule _esc_c(s Text) Text
         else if c == "?"
             // `\?` so that no C trigraph (`??/`, `??=` ...) can form in a literal
             out += "\\?"
+        else if c < " " or (c.len == 1 and Bytes(c)[0] == 127)
+            // other control characters (from `\u{..}`) go in as octal, never raw
+            b = Bytes(c)[0]
+            out += f"\\{b div 64}{(b div 8) % 8}{b % 8}"
         else
             out += c
         end
@@ -3450,6 +3454,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     _ => _ = 0
                 end
             end
+            if (bt == "[Int]" or bt == "[?]") and fname == "as_text"
+                return f"hua_list_as_text({be})"
+            end
             if bt == "Bytes" and fname == "as_text"
                 return f"hua_bytes_as_text({be})"
             end
@@ -3828,11 +3835,11 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                             if bname == "base64" and mname in ["encode", "decode", "decode_bytes"] and args.len == 1
                                 return f"hua_base64_{mname}({_emit_expr(ctx, args[0])})"
                             end
-                            if bname == "gzip" and mname == "pack" and args.len == 1
-                                return f"hua_gzip_pack({_emit_expr(ctx, args[0])})"
+                            if bname == "gzip" and mname in ["pack", "pack_deflate", "pack_zlib"] and args.len == 1
+                                return f"hua_gzip_{mname}({_emit_expr(ctx, args[0])})"
                             end
-                            if bname == "gzip" and mname == "unpack" and args.len == 2
-                                return f"hua_gzip_unpack({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                            if bname == "gzip" and mname in ["unpack", "unpack_deflate", "unpack_zlib"] and args.len == 2
+                                return f"hua_gzip_{mname}({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                             end
                             if bname == "math" and mname in ["pow", "sqrt", "exp", "log", "log10", "log2", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "floor", "ceil", "round", "abs", "abs_int", "min_f", "max_f", "min_i", "max_i", "clamp_f", "clamp_i", "pi", "e"]
                                 margs = [Text]()
@@ -3864,6 +3871,18 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                             end
                             if bname == "hash" and mname in ["hmac_sha1", "hmac_sha256", "hmac_sha384", "hmac_sha512", "hmac_sha1_raw", "hmac_sha256_raw", "hmac_sha384_raw", "hmac_sha512_raw"] and args.len == 2
                                 return f"hua_hash_{mname}({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                            end
+                            if bname == "hash" and mname in ["pbkdf2_sha256", "pbkdf2_sha256_raw"] and args.len == 4
+                                return f"hua_hash_{mname}({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])}, {_emit_expr(ctx, args[3])})"
+                            end
+                            if bname == "hash" and mname in ["start", "done", "done_raw"] and args.len == 1
+                                return f"hua_hash_{mname}({_emit_expr(ctx, args[0])})"
+                            end
+                            if bname == "hash" and mname in ["start_hmac", "add"] and args.len == 2
+                                return f"hua_hash_{mname}({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                            end
+                            if bname == "hash" and mname == "same" and args.len == 2
+                                return f"hua_hash_same({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                             end
                             if bname == "regex" and mname == "matches" and args.len == 2
                                 return f"hua_regex_matches({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
@@ -4195,6 +4214,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     end
                     if mname == "int" and args.len == 2
                         return f"hua_int(hua_rand_int({be}, ({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i))"
+                    end
+                    if mname == "bytes" and args.len == 1 and ctx.prog.exprs[base_id].ty == "rand.Source"
+                        return f"hua_rand_bytes({be}, ({_emit_expr(ctx, args[0])}).as.i)"
                     end
                     if mname == "float" and args.len == 0
                         return f"hua_float(hua_rand_float({be}))"

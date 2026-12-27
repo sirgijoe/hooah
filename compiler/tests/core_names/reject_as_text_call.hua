@@ -1,0 +1,4 @@
+rule main(sys)
+    _ = [1].as_text()
+    sys.print("x")
+end

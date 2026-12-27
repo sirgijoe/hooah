@@ -1961,6 +1961,7 @@ static void show_url(SB* sb, const char* u) {
     sb_str(sb, "\"");
 }
 
+static void h_state_show(SB* sb, HuaVal v);
 static void show_val(SB* sb, HuaVal v, bool top_level) {
     STACK_GUARD();
     char tmp[128];
@@ -2022,6 +2023,10 @@ static void show_val(SB* sb, HuaVal v, bool top_level) {
         case HUA_DATA:
             if (top_level && v.as.d->msg) {
                 sb_str(sb, v.as.d->msg);
+                break;
+            }
+            if (!v.as.d->is_variant && strcmp(v.as.d->name, "hash.State") == 0) {
+                h_state_show(sb, v);
                 break;
             }
             sb_str(sb, v.as.d->name);
@@ -2729,6 +2734,26 @@ HuaVal hua_text_codes(HuaVal t) {
         i += b;
     }
     return list;
+}
+
+// xs.as_text on [Int]: the text of those code points; Absent when any is 0 or below, a surrogate or past U+10FFFF.
+HuaVal hua_list_as_text(HuaVal list) {
+    int64_t n = hua_list_len(list);
+    char* buf = (char*)xmalloc((size_t)n * 4 + 1);
+    size_t k = 0;
+    for (int64_t i = 0; i < n; i++) {
+        HuaVal it = hua_list_at(list, i);
+        if (it.tag != HUA_INT) hua_tag_fault("Int", it);
+        int64_t c = it.as.i;
+        if (c <= 0 || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) { xfree(buf); return hua_absent(); }
+        if (c < 0x80) { buf[k++] = (char)c; }
+        else if (c < 0x800) { buf[k++] = (char)(0xC0 | (c >> 6)); buf[k++] = (char)(0x80 | (c & 0x3F)); }
+        else if (c < 0x10000) { buf[k++] = (char)(0xE0 | (c >> 12)); buf[k++] = (char)(0x80 | ((c >> 6) & 0x3F)); buf[k++] = (char)(0x80 | (c & 0x3F)); }
+        else { buf[k++] = (char)(0xF0 | (c >> 18)); buf[k++] = (char)(0x80 | ((c >> 12) & 0x3F)); buf[k++] = (char)(0x80 | ((c >> 6) & 0x3F)); buf[k++] = (char)(0x80 | (c & 0x3F)); }
+    }
+    HuaVal r = hua_hold(hua_text_n(buf, k));
+    xfree(buf);
+    return r;
 }
 
 // The one-character text for a code point; Absent for 0, surrogates and values past U+10FFFF.
@@ -5489,6 +5514,31 @@ HuaVal hua_rand_pick(HuaVal cap, HuaVal list) {
     if (len == 0) return hua_absent();
     int64_t idx = hua_rand_int(cap, 0, len - 1);
     return hua_hold(hua_list_at(list, idx));
+}
+
+/* rng.bytes(n): a real source takes every byte from the operating system (no fallback, R811); a fake takes the next
+   draws of its seeded stream, 8 bytes each, low byte first, so the same seed gives the same bytes on every system. */
+#define HUA_RAND_BYTES_MAX 67108864
+HuaVal hua_rand_bytes(HuaVal cap, int64_t n) {
+    if (n < 0) hua_fault("R814", "rng.bytes needs n of 0 or more");
+    if (n > HUA_RAND_BYTES_MAX) hua_fault("R809", "too many random bytes (rng.bytes above 67108864)");
+    uint8_t* buf = (uint8_t*)xmalloc((size_t)n + 1);
+    if (cap.as.cap->rng_real) {
+        for (size_t off = 0; off < (size_t)n; ) {
+            size_t k = (size_t)n - off > 1048576 ? 1048576 : (size_t)n - off;
+            if (!os_random_bytes(buf + off, k)) hua_fault("R811", "the operating system random source is not available");
+            off += k;
+        }
+    } else {
+        uint64_t r = 0;
+        for (size_t i = 0; i < (size_t)n; i++) {
+            if (i % 8 == 0) r = splitmix64(&cap.as.cap->rng_state);
+            buf[i] = (uint8_t)(r >> (8 * (i % 8)));
+        }
+    }
+    HuaVal v = hua_bytes_n(buf, (size_t)n);
+    xfree(buf);
+    return v;
 }
 
 /* json.emit */
@@ -13672,26 +13722,29 @@ static uint8_t* h_pad(const uint8_t* m, size_t n, size_t block, size_t lenbytes,
     return p;
 }
 
-static void h_sha1(const uint8_t* m, size_t n, uint8_t out[20]) {
-    uint32_t h[5] = { 0x67452301u, 0xEFCDAB89u, 0x98BADCFEu, 0x10325476u, 0xC3D2E1F0u };
-    size_t tn; uint8_t* p = h_pad(m, n, 64, 8, &tn);
-    for (size_t off = 0; off < tn; off += 64) {
-        uint32_t w[80];
-        for (int i = 0; i < 16; i++)
-            w[i] = ((uint32_t)p[off+4*i] << 24) | ((uint32_t)p[off+4*i+1] << 16) | ((uint32_t)p[off+4*i+2] << 8) | p[off+4*i+3];
-        for (int i = 16; i < 80; i++) w[i] = h_rol32(w[i-3] ^ w[i-8] ^ w[i-14] ^ w[i-16], 1);
-        uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
-        for (int i = 0; i < 80; i++) {
-            uint32_t f, k;
-            if (i < 20) { f = (b & c) | (~b & d); k = 0x5A827999u; }
-            else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1u; }
-            else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDCu; }
-            else { f = b ^ c ^ d; k = 0xCA62C1D6u; }
-            uint32_t t = h_rol32(a, 5) + f + e + k + w[i];
-            e = d; d = c; c = h_rol32(b, 30); b = a; a = t;
-        }
-        h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
+static const uint32_t H1IV[5] = { 0x67452301u, 0xEFCDAB89u, 0x98BADCFEu, 0x10325476u, 0xC3D2E1F0u };
+static void h_sha1_block(uint32_t h[5], const uint8_t* p) {
+    uint32_t w[80];
+    for (int i = 0; i < 16; i++)
+        w[i] = ((uint32_t)p[4*i] << 24) | ((uint32_t)p[4*i+1] << 16) | ((uint32_t)p[4*i+2] << 8) | p[4*i+3];
+    for (int i = 16; i < 80; i++) w[i] = h_rol32(w[i-3] ^ w[i-8] ^ w[i-14] ^ w[i-16], 1);
+    uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
+    for (int i = 0; i < 80; i++) {
+        uint32_t f, k;
+        if (i < 20) { f = (b & c) | (~b & d); k = 0x5A827999u; }
+        else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1u; }
+        else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDCu; }
+        else { f = b ^ c ^ d; k = 0xCA62C1D6u; }
+        uint32_t t = h_rol32(a, 5) + f + e + k + w[i];
+        e = d; d = c; c = h_rol32(b, 30); b = a; a = t;
     }
+    h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
+}
+static void h_sha1(const uint8_t* m, size_t n, uint8_t out[20]) {
+    uint32_t h[5];
+    memcpy(h, H1IV, sizeof(h));
+    size_t tn; uint8_t* p = h_pad(m, n, 64, 8, &tn);
+    for (size_t off = 0; off < tn; off += 64) h_sha1_block(h, p + off);
     xfree(p);
     for (int i = 0; i < 5; i++) { out[4*i] = (uint8_t)(h[i] >> 24); out[4*i+1] = (uint8_t)(h[i] >> 16); out[4*i+2] = (uint8_t)(h[i] >> 8); out[4*i+3] = (uint8_t)h[i]; }
 }
@@ -13702,32 +13755,39 @@ static const uint32_t H256K[64] = {
 0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
 0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2 };
 
-static void h_sha256(const uint8_t* m, size_t n, uint8_t out[32]) {
-    uint32_t h[8] = { 0x6a09e667u,0xbb67ae85u,0x3c6ef372u,0xa54ff53au,0x510e527fu,0x9b05688cu,0x1f83d9abu,0x5be0cd19u };
-    size_t tn; uint8_t* p = h_pad(m, n, 64, 8, &tn);
-    for (size_t off = 0; off < tn; off += 64) {
-        uint32_t w[64];
-        for (int i = 0; i < 16; i++)
-            w[i] = ((uint32_t)p[off+4*i] << 24) | ((uint32_t)p[off+4*i+1] << 16) | ((uint32_t)p[off+4*i+2] << 8) | p[off+4*i+3];
-        for (int i = 16; i < 64; i++) {
-            uint32_t s0 = h_ror32(w[i-15], 7) ^ h_ror32(w[i-15], 18) ^ (w[i-15] >> 3);
-            uint32_t s1 = h_ror32(w[i-2], 17) ^ h_ror32(w[i-2], 19) ^ (w[i-2] >> 10);
-            w[i] = w[i-16] + s0 + w[i-7] + s1;
-        }
-        uint32_t a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],hh=h[7];
-        for (int i = 0; i < 64; i++) {
-            uint32_t S1 = h_ror32(e, 6) ^ h_ror32(e, 11) ^ h_ror32(e, 25);
-            uint32_t ch = (e & f) ^ (~e & g);
-            uint32_t t1 = hh + S1 + ch + H256K[i] + w[i];
-            uint32_t S0 = h_ror32(a, 2) ^ h_ror32(a, 13) ^ h_ror32(a, 22);
-            uint32_t mj = (a & b) ^ (a & c) ^ (b & c);
-            uint32_t t2 = S0 + mj;
-            hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
-        }
-        h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=hh;
+static const uint32_t H256IV[8] = { 0x6a09e667u,0xbb67ae85u,0x3c6ef372u,0xa54ff53au,0x510e527fu,0x9b05688cu,0x1f83d9abu,0x5be0cd19u };
+/* One 64-byte block into the state h. */
+static void h_sha256_block(uint32_t h[8], const uint8_t* p) {
+    uint32_t w[64];
+    for (int i = 0; i < 16; i++)
+        w[i] = ((uint32_t)p[4*i] << 24) | ((uint32_t)p[4*i+1] << 16) | ((uint32_t)p[4*i+2] << 8) | p[4*i+3];
+    for (int i = 16; i < 64; i++) {
+        uint32_t s0 = h_ror32(w[i-15], 7) ^ h_ror32(w[i-15], 18) ^ (w[i-15] >> 3);
+        uint32_t s1 = h_ror32(w[i-2], 17) ^ h_ror32(w[i-2], 19) ^ (w[i-2] >> 10);
+        w[i] = w[i-16] + s0 + w[i-7] + s1;
     }
-    xfree(p);
+    uint32_t a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],hh=h[7];
+    for (int i = 0; i < 64; i++) {
+        uint32_t S1 = h_ror32(e, 6) ^ h_ror32(e, 11) ^ h_ror32(e, 25);
+        uint32_t ch = (e & f) ^ (~e & g);
+        uint32_t t1 = hh + S1 + ch + H256K[i] + w[i];
+        uint32_t S0 = h_ror32(a, 2) ^ h_ror32(a, 13) ^ h_ror32(a, 22);
+        uint32_t mj = (a & b) ^ (a & c) ^ (b & c);
+        uint32_t t2 = S0 + mj;
+        hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+    }
+    h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=hh;
+}
+static void h_sha256_out(const uint32_t h[8], uint8_t out[32]) {
     for (int i = 0; i < 8; i++) { out[4*i] = (uint8_t)(h[i] >> 24); out[4*i+1] = (uint8_t)(h[i] >> 16); out[4*i+2] = (uint8_t)(h[i] >> 8); out[4*i+3] = (uint8_t)h[i]; }
+}
+static void h_sha256(const uint8_t* m, size_t n, uint8_t out[32]) {
+    uint32_t h[8];
+    memcpy(h, H256IV, sizeof(h));
+    size_t tn; uint8_t* p = h_pad(m, n, 64, 8, &tn);
+    for (size_t off = 0; off < tn; off += 64) h_sha256_block(h, p + off);
+    xfree(p);
+    h_sha256_out(h, out);
 }
 
 static const uint64_t H512K[80] = {
@@ -13748,34 +13808,35 @@ static const uint64_t H384IV[8] = { 0xcbbb9d5dc1059ed8ULL,0x629a292a367cd507ULL,
                                     0x67332667ffc00b31ULL,0x8eb44a8768581511ULL,0xdb0c2e0d64f98fa7ULL,0x47b5481dbefa4fa4ULL };
 
 /* SHA-512 compression with the given initial value; writes the full 64 bytes (SHA-384 keeps the first 48). */
+static void h_sha512_block(uint64_t h[8], const uint8_t* p) {
+    uint64_t w[80];
+    for (int i = 0; i < 16; i++) {
+        uint64_t v = 0;
+        for (int j = 0; j < 8; j++) v = (v << 8) | p[8*i + j];
+        w[i] = v;
+    }
+    for (int i = 16; i < 80; i++) {
+        uint64_t s0 = h_ror64(w[i-15], 1) ^ h_ror64(w[i-15], 8) ^ (w[i-15] >> 7);
+        uint64_t s1 = h_ror64(w[i-2], 19) ^ h_ror64(w[i-2], 61) ^ (w[i-2] >> 6);
+        w[i] = w[i-16] + s0 + w[i-7] + s1;
+    }
+    uint64_t a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],hh=h[7];
+    for (int i = 0; i < 80; i++) {
+        uint64_t S1 = h_ror64(e, 14) ^ h_ror64(e, 18) ^ h_ror64(e, 41);
+        uint64_t ch = (e & f) ^ (~e & g);
+        uint64_t t1 = hh + S1 + ch + H512K[i] + w[i];
+        uint64_t S0 = h_ror64(a, 28) ^ h_ror64(a, 34) ^ h_ror64(a, 39);
+        uint64_t mj = (a & b) ^ (a & c) ^ (b & c);
+        uint64_t t2 = S0 + mj;
+        hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+    }
+    h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=hh;
+}
 static void h_sha512_iv(const uint64_t* iv, const uint8_t* m, size_t n, uint8_t out[64]) {
     uint64_t h[8];
     memcpy(h, iv, sizeof(h));
     size_t tn; uint8_t* p = h_pad(m, n, 128, 16, &tn);
-    for (size_t off = 0; off < tn; off += 128) {
-        uint64_t w[80];
-        for (int i = 0; i < 16; i++) {
-            uint64_t v = 0;
-            for (int j = 0; j < 8; j++) v = (v << 8) | p[off + 8*i + j];
-            w[i] = v;
-        }
-        for (int i = 16; i < 80; i++) {
-            uint64_t s0 = h_ror64(w[i-15], 1) ^ h_ror64(w[i-15], 8) ^ (w[i-15] >> 7);
-            uint64_t s1 = h_ror64(w[i-2], 19) ^ h_ror64(w[i-2], 61) ^ (w[i-2] >> 6);
-            w[i] = w[i-16] + s0 + w[i-7] + s1;
-        }
-        uint64_t a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],hh=h[7];
-        for (int i = 0; i < 80; i++) {
-            uint64_t S1 = h_ror64(e, 14) ^ h_ror64(e, 18) ^ h_ror64(e, 41);
-            uint64_t ch = (e & f) ^ (~e & g);
-            uint64_t t1 = hh + S1 + ch + H512K[i] + w[i];
-            uint64_t S0 = h_ror64(a, 28) ^ h_ror64(a, 34) ^ h_ror64(a, 39);
-            uint64_t mj = (a & b) ^ (a & c) ^ (b & c);
-            uint64_t t2 = S0 + mj;
-            hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
-        }
-        h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=hh;
-    }
+    for (size_t off = 0; off < tn; off += 128) h_sha512_block(h, p + off);
     xfree(p);
     for (int i = 0; i < 8; i++) for (int j = 0; j < 8; j++) out[8*i + j] = (uint8_t)(h[i] >> (56 - 8*j));
 }
@@ -13896,6 +13957,223 @@ HuaVal hua_hash_hmac_sha256(HuaVal key, HuaVal msg) {
     HuaVal out = hua_text(sb.buf ? sb.buf : "");
     xfree(sb.buf);
     return out;
+}
+
+/* hash.pbkdf2_sha256 (RFC 8018, HMAC-SHA256): `len` bytes of key from password and salt. The two HMAC pad states are worked
+   out once, so each round is two compressions. rounds or len below 1 is R814; len above 1048576 is R809. */
+#define HUA_PBKDF2_MAX 1048576
+static uint8_t* h_pbkdf2(HuaVal password, HuaVal salt, HuaVal roundsv, HuaVal lenv) {
+    const uint8_t *kp, *sp; size_t kn, sn;
+    h_arg(password, &kp, &kn); h_arg(salt, &sp, &sn);
+    int64_t rounds = roundsv.as.i, len = lenv.as.i;
+    if (rounds < 1) hua_fault("R814", "hash.pbkdf2_sha256 needs rounds of 1 or more");
+    if (len < 1) hua_fault("R814", "hash.pbkdf2_sha256 needs a len of 1 or more");
+    if (len > HUA_PBKDF2_MAX) hua_fault("R809", "key too long (hash.pbkdf2_sha256 len above 1048576)");
+    uint8_t k[64];
+    memset(k, 0, sizeof(k));
+    if (kn > 64) h_sha256(kp, kn, k);
+    else if (kn) memcpy(k, kp, kn);
+    uint8_t pad[64];
+    uint32_t in0[8], out0[8];
+    memcpy(in0, H256IV, sizeof(in0)); memcpy(out0, H256IV, sizeof(out0));
+    for (int i = 0; i < 64; i++) pad[i] = k[i] ^ 0x36;
+    h_sha256_block(in0, pad);
+    for (int i = 0; i < 64; i++) pad[i] = k[i] ^ 0x5c;
+    h_sha256_block(out0, pad);
+    uint8_t* out = (uint8_t*)xmalloc((size_t)len);
+    uint8_t* first = (uint8_t*)xmalloc(sn + 4);
+    if (sn) memcpy(first, sp, sn);
+    uint8_t blk[64];   /* a 32-byte message after the 64-byte pad block: its padding and bit length are fixed */
+    memset(blk, 0, sizeof(blk));
+    blk[32] = 0x80; blk[62] = 0x03;
+    size_t done = 0;
+    for (uint32_t idx = 1; done < (size_t)len; idx++) {
+        for (int i = 0; i < 4; i++) first[sn + i] = (uint8_t)(idx >> (24 - 8 * i));
+        uint8_t u[32], t[32];
+        h_hmac_sha256(kp, kn, first, sn + 4, u);
+        memcpy(t, u, 32);
+        for (int64_t r = 1; r < rounds; r++) {
+            uint32_t h[8];
+            if (r % 128 == 0) hua_fuzz_step();
+            memcpy(blk, u, 32);
+            memcpy(h, in0, sizeof(h)); h_sha256_block(h, blk); h_sha256_out(h, u);
+            memcpy(blk, u, 32);
+            memcpy(h, out0, sizeof(h)); h_sha256_block(h, blk); h_sha256_out(h, u);
+            for (int i = 0; i < 32; i++) t[i] ^= u[i];
+        }
+        size_t take = (size_t)len - done < 32 ? (size_t)len - done : 32;
+        memcpy(out + done, t, take);
+        done += take;
+    }
+    xfree(first);
+    return out;
+}
+HuaVal hua_hash_pbkdf2_sha256_raw(HuaVal password, HuaVal salt, HuaVal rounds, HuaVal len) {
+    uint8_t* key = h_pbkdf2(password, salt, rounds, len);
+    HuaVal r = hua_bytes_n(key, (size_t)len.as.i);
+    xfree(key);
+    return r;
+}
+HuaVal hua_hash_pbkdf2_sha256(HuaVal password, HuaVal salt, HuaVal rounds, HuaVal len) {
+    uint8_t* key = h_pbkdf2(password, salt, rounds, len);
+    SB sb = {0};
+    h_hex(&sb, key, (size_t)len.as.i);
+    xfree(key);
+    HuaVal out = hua_text(sb.buf ? sb.buf : "");
+    xfree(sb.buf);
+    return out;
+}
+
+/* hash.same(a, b): every byte of equal-length inputs is read whatever they hold, so the time does not say where they differ.
+   Different lengths are false at once (the length is not kept secret). */
+HuaVal hua_hash_same(HuaVal a, HuaVal b) {
+    const uint8_t *ap, *bp; size_t an, bn;
+    h_arg(a, &ap, &an); h_arg(b, &bp, &bn);
+    if (an != bn) return hua_bool(false);
+    volatile uint8_t diff = 0;
+    for (size_t i = 0; i < an; i++) diff |= (uint8_t)(ap[i] ^ bp[i]);
+    return hua_bool(diff == 0);
+}
+
+/* hash.State (hash.start / start_hmac / add / done): a record "hash.State" whose one field is Bytes holding this struct, so it
+   copies, is freed and is shared like any value. add makes a new one; done works on a copy. The HMAC key pad is inside: nothing
+   prints it (show_val) and the checker gives no way to the field. */
+typedef struct {
+    uint32_t which;          /* 1, 256, 384 or 512 */
+    uint32_t hmac;
+    uint32_t nbuf;
+    uint64_t total;          /* bytes hashed, the HMAC inner key block included */
+    union { uint32_t w[8]; uint64_t d[8]; } h;
+    uint8_t buf[128];
+    uint8_t okey[128];       /* key xor 0x5c, for HMAC */
+} HState;
+
+static size_t h_block(int which) { return (which == 384 || which == 512) ? 128 : 64; }
+static void h_state_init(HState* s, int which) {
+    memset(s, 0, sizeof(*s));
+    s->which = (uint32_t)which;
+    if (which == 1) memcpy(s->h.w, H1IV, sizeof(H1IV));
+    else if (which == 256) memcpy(s->h.w, H256IV, sizeof(H256IV));
+    else memcpy(s->h.d, which == 384 ? H384IV : H512IV, sizeof(s->h.d));
+}
+static void h_state_block(HState* s, const uint8_t* p) {
+    if (s->which == 1) h_sha1_block(s->h.w, p);
+    else if (s->which == 256) h_sha256_block(s->h.w, p);
+    else h_sha512_block(s->h.d, p);
+}
+static void h_state_add(HState* s, const uint8_t* p, size_t n) {
+    size_t bs = h_block((int)s->which);
+    s->total += n;
+    if (s->nbuf && n) {
+        size_t k = bs - s->nbuf < n ? bs - s->nbuf : n;
+        memcpy(s->buf + s->nbuf, p, k);
+        s->nbuf += (uint32_t)k; p += k; n -= k;
+        if (s->nbuf == bs) { h_state_block(s, s->buf); s->nbuf = 0; }
+    }
+    while (n >= bs) { h_state_block(s, p); p += bs; n -= bs; }
+    if (n) { memcpy(s->buf, p, n); s->nbuf = (uint32_t)n; }
+}
+/* Pads and finishes a copy of the plain hash in s. */
+static void h_state_digest(HState s, uint8_t* out) {
+    size_t bs = h_block((int)s.which), lb = bs == 128 ? 16 : 8;
+    uint8_t tail[256];
+    memset(tail, 0, sizeof(tail));
+    memcpy(tail, s.buf, s.nbuf);
+    tail[s.nbuf] = 0x80;
+    size_t tn = s.nbuf + 1 + lb > bs ? 2 * bs : bs;
+    uint64_t bits = s.total * 8u;
+    for (int i = 0; i < 8; i++) tail[tn - 1 - i] = (uint8_t)(bits >> (8 * i));
+    for (size_t off = 0; off < tn; off += bs) h_state_block(&s, tail + off);
+    if (s.which == 1 || s.which == 256) {
+        for (size_t i = 0; i < h_dlen((int)s.which); i++) out[i] = (uint8_t)(s.h.w[i / 4] >> (24 - 8 * (i % 4)));
+    } else {
+        for (size_t i = 0; i < h_dlen((int)s.which); i++) out[i] = (uint8_t)(s.h.d[i / 8] >> (56 - 8 * (i % 8)));
+    }
+}
+static int h_kind(HuaVal kind) {
+    const char* k = (kind.tag == HUA_TEXT && kind.as.t) ? kind.as.t : "";
+    if (strcmp(k, "sha1") == 0) return 1;
+    if (strcmp(k, "sha256") == 0) return 256;
+    if (strcmp(k, "sha384") == 0) return 384;
+    if (strcmp(k, "sha512") == 0) return 512;
+    char msg[96];
+    snprintf(msg, sizeof(msg), "hash: unknown kind \"%.40s\"", k);
+    hua_fault("R814", msg);
+    return 0;
+}
+static HuaVal h_state_val(const HState* s) {
+    return hua_data_of("hash.State", 0LL, 1LL, "state", hua_bytes_n((const uint8_t*)s, sizeof(*s)));
+}
+static HState h_state_of(HuaVal v) {
+    HState s;
+    if (v.tag != HUA_DATA || v.as.d->count != 1 || v.as.d->fields[0].tag != HUA_BYTES || (size_t)v.as.d->fields[0].as.y->len != sizeof(s))
+        hua_fault("R809", "not a hash.State");
+    memcpy(&s, v.as.d->fields[0].as.y->data, sizeof(s));
+    return s;
+}
+HuaVal hua_hash_start(HuaVal kind) {
+    HState s;
+    h_state_init(&s, h_kind(kind));
+    return h_state_val(&s);
+}
+HuaVal hua_hash_start_hmac(HuaVal kind, HuaVal key) {
+    int which = h_kind(kind);
+    size_t bs = h_block(which);
+    const uint8_t* kp; size_t kn;
+    h_arg(key, &kp, &kn);
+    uint8_t k[128], pad[128];
+    memset(k, 0, sizeof(k));
+    if (kn > bs) h_dig(which, kp, kn, k);
+    else if (kn) memcpy(k, kp, kn);
+    HState s;
+    h_state_init(&s, which);
+    for (size_t i = 0; i < bs; i++) pad[i] = k[i] ^ 0x36;
+    h_state_add(&s, pad, bs);
+    s.hmac = 1;
+    for (size_t i = 0; i < bs; i++) s.okey[i] = k[i] ^ 0x5c;
+    return h_state_val(&s);
+}
+HuaVal hua_hash_add(HuaVal state, HuaVal data) {
+    HState s = h_state_of(state);
+    const uint8_t* p; size_t n;
+    h_arg(data, &p, &n);
+    h_state_add(&s, p, n);
+    return h_state_val(&s);
+}
+static size_t h_state_final(HuaVal state, uint8_t out[64]) {
+    HState s = h_state_of(state);
+    int which = (int)s.which;
+    h_state_digest(s, out);
+    if (s.hmac) {
+        HState o;
+        h_state_init(&o, which);
+        h_state_add(&o, s.okey, h_block(which));
+        h_state_add(&o, out, h_dlen(which));
+        h_state_digest(o, out);
+    }
+    return h_dlen(which);
+}
+HuaVal hua_hash_done(HuaVal state) {
+    uint8_t d[64];
+    size_t n = h_state_final(state, d);
+    SB sb = {0};
+    h_hex(&sb, d, n);
+    HuaVal out = hua_text(sb.buf ? sb.buf : "");
+    xfree(sb.buf);
+    return out;
+}
+HuaVal hua_hash_done_raw(HuaVal state) {
+    uint8_t d[64];
+    size_t n = h_state_final(state, d);
+    return hua_bytes_n(d, n);
+}
+/* Text(st): the kind and the number of bytes added, never the inner state or the key. */
+static void h_state_show(SB* sb, HuaVal v) {
+    HState s = h_state_of(v);
+    uint64_t added = s.total - (s.hmac ? h_block((int)s.which) : 0);
+    char msg[96];
+    snprintf(msg, sizeof(msg), "hash.State(sha%u, %llu bytes)", (unsigned)s.which, (unsigned long long)added);
+    sb_str(sb, msg);
 }
 
 /* ---------------------------------------------------------------- base64
@@ -14434,31 +14712,69 @@ static void gz_deflate_fixed(GzOut* o, const uint8_t* d, size_t n) {
 }
 static void gz_u32le(GzOut* o, uint32_t v) { for (int i = 0; i < 4; i++) gz_put(o, (uint8_t)(v >> (8 * i))); }
 
+/* One whole raw deflate stream (RFC 1951) after whatever o already holds: fixed codes, stored blocks when that is smaller. */
+static void gz_deflate(GzOut* o, const uint8_t* d, size_t n) {
+    size_t start = o->n;
+    gz_deflate_fixed(o, d, n);
+    size_t stored = n + 5 * (n ? (n + 65534) / 65535 : 1);
+    if (o->n - start > stored) {   /* did not shrink: store the bytes */
+        o->n = start; o->acc = 0; o->nb = 0;
+        size_t off = 0;
+        do {
+            size_t k = n - off > 65535 ? 65535 : n - off;
+            gz_put(o, off + k >= n ? 1 : 0);
+            gz_put(o, (uint8_t)(k & 0xFF)); gz_put(o, (uint8_t)(k >> 8));
+            gz_put(o, (uint8_t)(~k & 0xFF)); gz_put(o, (uint8_t)((~k >> 8) & 0xFF));
+            for (size_t j = 0; j < k; j++) gz_put(o, d[off + j]);
+            off += k;
+        } while (off < n);
+    }
+}
+static HuaVal gz_done(GzOut* o) {
+    HuaVal r = hua_bytes_n(o->p, o->n);
+    xfree(o->p);
+    return r;
+}
+
 HuaVal hua_gzip_pack(HuaVal b) {
     HUA_WANT_BYTES(b);
     const uint8_t* d = b.as.y->data; size_t n = (size_t)b.as.y->len;
     GzOut o = {0};
     static const uint8_t hdr[10] = {0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff};
     for (int i = 0; i < 10; i++) gz_put(&o, hdr[i]);
-    size_t start = o.n;
-    gz_deflate_fixed(&o, d, n);
-    size_t stored = n + 5 * (n ? (n + 65534) / 65535 : 1);
-    if (o.n - start > stored) {   /* did not shrink: store the bytes */
-        o.n = start; o.acc = 0; o.nb = 0;
-        size_t off = 0;
-        do {
-            size_t k = n - off > 65535 ? 65535 : n - off;
-            gz_put(&o, off + k >= n ? 1 : 0);
-            gz_put(&o, (uint8_t)(k & 0xFF)); gz_put(&o, (uint8_t)(k >> 8));
-            gz_put(&o, (uint8_t)(~k & 0xFF)); gz_put(&o, (uint8_t)((~k >> 8) & 0xFF));
-            for (size_t j = 0; j < k; j++) gz_put(&o, d[off + j]);
-            off += k;
-        } while (off < n);
-    }
+    gz_deflate(&o, d, n);
     gz_u32le(&o, z_crc32(d, n)); gz_u32le(&o, (uint32_t)(n & 0xFFFFFFFFu));
-    HuaVal r = hua_bytes_n(o.p, o.n);
-    xfree(o.p);
-    return r;
+    return gz_done(&o);
+}
+
+HuaVal hua_gzip_pack_deflate(HuaVal b) {
+    HUA_WANT_BYTES(b);
+    GzOut o = {0};
+    gz_deflate(&o, b.as.y->data, (size_t)b.as.y->len);
+    return gz_done(&o);
+}
+
+static uint32_t z_adler32(const uint8_t* d, size_t n) {
+    uint32_t a = 1, b = 0;
+    while (n) {
+        size_t k = n > 5552 ? 5552 : n;   /* the most bytes before b can overflow 32 bits */
+        n -= k;
+        while (k--) { a += *d++; b += a; }
+        a %= 65521; b %= 65521;
+    }
+    return (b << 16) | a;
+}
+
+/* zlib (RFC 1950): 0x78 0x9c, the deflate stream, Adler-32 big-endian. */
+HuaVal hua_gzip_pack_zlib(HuaVal b) {
+    HUA_WANT_BYTES(b);
+    const uint8_t* d = b.as.y->data; size_t n = (size_t)b.as.y->len;
+    GzOut o = {0};
+    gz_put(&o, 0x78); gz_put(&o, 0x9c);
+    gz_deflate(&o, d, n);
+    uint32_t a = z_adler32(d, n);
+    for (int i = 3; i >= 0; i--) gz_put(&o, (uint8_t)(a >> (8 * i)));
+    return gz_done(&o);
 }
 
 static HuaVal gz_err(int64_t tag, const char* name, const char* why) {
@@ -14511,6 +14827,52 @@ HuaVal hua_gzip_unpack(HuaVal b, HuaVal maxv) {
     xfree(out);
     return r;
 }
+
+/* gzip.unpack_deflate / unpack_zlib: one raw deflate stream, bare or inside a zlib wrapper, and nothing after it. The same
+   errors as gzip.unpack. */
+static HuaVal gz_unpack_one(HuaVal b, HuaVal maxv, bool zlib) {
+    HUA_WANT_BYTES(b);
+    const uint8_t* d = b.as.y->data; size_t n = (size_t)b.as.y->len;
+    size_t limit = maxv.as.i < 0 ? 0 : (size_t)maxv.as.i;
+    size_t p = 0;
+    if (zlib) {
+        if (n < 2 || (d[0] & 0x0F) != 8 || (d[0] >> 4) > 7 || ((unsigned)d[0] * 256u + d[1]) % 31u != 0)
+            return gz_err(0, "gzip.BadData", "not zlib data");
+        if (d[1] & 0x20) return gz_err(0, "gzip.BadData", "zlib data that needs a preset dictionary is not supported");
+        p = 2;
+    }
+    size_t cap = n * 4 + 4096; if (cap > limit) cap = limit;
+    uint8_t* out = (uint8_t*)xmalloc(cap + 1);
+    size_t prod = 0, used = 0; int r;
+    for (;;) {
+        r = z_inflate_ex(d + p, n - p, out, cap, &prod, &used);
+        if (r != 2 || cap >= limit) break;
+        size_t nc = cap < 4096 ? 4096 : cap * 2; if (nc > limit) nc = limit;
+        out = (uint8_t*)xrealloc(out, nc + 1); cap = nc;
+    }
+    const char* bad = NULL;
+    if (r == 1) bad = "corrupt or cut-short compressed data";
+    else if (r == 0) {
+        p += used;
+        if (zlib) {
+            if (n - p < 4) bad = "cut short before the zlib checksum";
+            else {
+                uint32_t want = ((uint32_t)d[p] << 24) | ((uint32_t)d[p + 1] << 16) | ((uint32_t)d[p + 2] << 8) | d[p + 3];
+                if (z_adler32(out, prod) != want) bad = "checksum mismatch";
+                p += 4;
+            }
+        }
+        if (!bad && p != n) bad = "unexpected bytes after the compressed data";
+    }
+    HuaVal res;
+    if (r == 2) res = gz_err(1, "gzip.TooBig", "the unpacked data is larger than the limit");
+    else if (bad) res = gz_err(0, "gzip.BadData", bad);
+    else res = hua_pass(hua_bytes_n(out, prod));
+    xfree(out);
+    return res;
+}
+HuaVal hua_gzip_unpack_deflate(HuaVal b, HuaVal max) { return gz_unpack_one(b, max, false); }
+HuaVal hua_gzip_unpack_zlib(HuaVal b, HuaVal max) { return gz_unpack_one(b, max, true); }
 
 /* ---- zip container ---- */
 static uint32_t z_u16(const uint8_t* p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8); }

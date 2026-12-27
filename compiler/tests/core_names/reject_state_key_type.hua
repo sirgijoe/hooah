@@ -1,0 +1,5 @@
+rule main(sys)
+    m = {hash.State: Int}()
+    _ = m
+    sys.print("x")
+end

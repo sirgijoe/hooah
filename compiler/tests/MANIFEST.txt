@@ -2399,3 +2399,52 @@ reject	compiler/tests/fs_confined/reject_ro_make_private.hua	`fs.Read` has no me
 reject	compiler/tests/fs_confined/reject_private_int.hua	argument 2 of `fs.Files.write_private` must be Text or Bytes, found Int
 reject	compiler/tests/fs_confined/reject_new_args.hua	`fs.Files.write_new` takes 2 argument(s)
 reject	compiler/tests/fs_confined/reject_dropped.hua	the failure is dropped
+# core names before the freeze: \u{HEX}, gzip raw deflate and zlib, pbkdf2, hash.same, rng.bytes
+pass	compiler/tests/core_names/escape_u.hua	9 examples: 9 passed
+reject	compiler/tests/core_names/reject_u_zero.hua	is not allowed
+reject	compiler/tests/core_names/reject_u_surrogate_low.hua	cannot name a surrogate
+reject	compiler/tests/core_names/reject_u_surrogate_high.hua	cannot name a surrogate
+reject	compiler/tests/core_names/reject_u_above_max.hua	is above 10FFFF
+reject	compiler/tests/core_names/reject_u_empty.hua	empty `\u{}`
+reject	compiler/tests/core_names/reject_u_unclosed.hua	unclosed `\u{`
+reject	compiler/tests/core_names/reject_u_seven.hua	takes 1 to 6 hex digits
+reject	compiler/tests/core_names/reject_u_not_hex.hua	takes 1 to 6 hex digits
+reject	compiler/tests/core_names/reject_u_no_brace.hua	needs braces
+reject	compiler/tests/core_names/reject_u_fstring.hua	cannot name a surrogate
+pass	compiler/tests/core_names/gzip_deflate_zlib.hua	35 examples: 35 passed
+reject	compiler/tests/core_names/reject_gzip_text.hua	argument 1 of `gzip.pack_deflate` must be Bytes
+reject	compiler/tests/core_names/reject_gzip_textz.hua	argument 1 of `gzip.pack_zlib` must be Bytes
+reject	compiler/tests/core_names/reject_gzip_unpack.hua	argument 1 of `gzip.unpack_deflate` must be Bytes
+reject	compiler/tests/core_names/reject_gzip_unz.hua	argument 2 of `gzip.unpack_zlib` must be Int
+reject	compiler/tests/core_names/reject_gzip_one.hua	`gzip.unpack_zlib` takes 2 argument(s)
+pass	compiler/tests/core_names/pbkdf2_same.hua	17 examples: 17 passed
+reject	compiler/tests/core_names/reject_pbkdf2_few.hua	`hash.pbkdf2_sha256` takes 4 argument(s)
+reject	compiler/tests/core_names/reject_pbkdf2_pw.hua	argument 1 of `hash.pbkdf2_sha256_raw` must be Text or Bytes
+reject	compiler/tests/core_names/reject_pbkdf2_rounds.hua	argument 3 of `hash.pbkdf2_sha256` must be Int
+reject	compiler/tests/core_names/reject_same_int.hua	argument 2 of `hash.same` must be Text or Bytes
+reject	compiler/tests/core_names/reject_same_one.hua	`hash.same` takes 2 argument(s)
+pass	compiler/tests/core_names/rand_bytes.hua	5 examples: 5 passed
+reject	compiler/tests/core_names/reject_rand_bytes_text.hua	argument 1 of `rand.Source.bytes` must be Int
+reject	compiler/tests/core_names/reject_rand_bytes_two.hua	`rand.Source.bytes` takes 1 argument(s)
+reject	compiler/tests/core_names/reject_rand_bytes_out.hua	`io.Out` has no method `.bytes(..)`
+pass	compiler/tests/core_names/hash_state.hua	32 examples: 32 passed
+pass	compiler/tests/core_names/codes_as_text.hua	10 examples: 10 passed
+reject	compiler/tests/core_names/reject_state_drop.hua	the result of hash.add is not used
+reject	compiler/tests/core_names/reject_state_drop_blank.hua	the result of hash.add is not used
+reject	compiler/tests/core_names/reject_state_kind.hua	hash: unknown kind "md5"
+reject	compiler/tests/core_names/reject_state_hmac_kind.hua	hash: unknown kind "SHA256"
+reject	compiler/tests/core_names/reject_state_eq.hua	`==` cannot compare a `hash.State`
+reject	compiler/tests/core_names/reject_state_eq_record.hua	which holds a `hash.State`
+reject	compiler/tests/core_names/reject_state_in.hua	`in` cannot compare a `hash.State`
+reject	compiler/tests/core_names/reject_state_order.hua	cannot order `hash.State` items
+reject	compiler/tests/core_names/reject_state_key.hua	a map key must be Text or Int, found a `hash.State`
+reject	compiler/tests/core_names/reject_state_key_type.hua	a map key must be Text or Int, found a `hash.State`
+reject	compiler/tests/core_names/reject_state_set.hua	a set holds Text or Int items
+reject	compiler/tests/core_names/reject_state_set_type.hua	a set holds Text or Int items
+reject	compiler/tests/core_names/reject_state_json.hua	`json.emit` cannot encode a `hash.State`
+reject	compiler/tests/core_names/reject_state_parse.hua	`json.parse` cannot make
+reject	compiler/tests/core_names/reject_state_field.hua	`hash.State` has no field `.total`
+reject	compiler/tests/core_names/reject_state_arg.hua	argument 1 of `hash.done` must be hash.State
+reject	compiler/tests/core_names/reject_state_const.hua	constant `S` is set by
+reject	compiler/tests/core_names/reject_as_text_list.hua	`.as_text` is for `[Int]` (code points) and `Bytes`
+reject	compiler/tests/core_names/reject_as_text_call.hua	`.as_text` is a property
