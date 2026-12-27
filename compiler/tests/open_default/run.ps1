@@ -12,7 +12,7 @@ $rc = $LASTEXITCODE
 Set-Location -LiteralPath $Root
 Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue
 $none = "open: no such file or folder (a web address starts with http:// or https://)"
-$want = @("empty: open: nothing named", "missing: $none", "command: $none", "other address: $none", "x.hua_no_program: open: the system has no program that opens it")
+$want = @("empty: open: nothing named", "missing: $none", "command: open: not a file name on Windows", "other address: open: not a file name on Windows", "x.hua_no_program: open: the system has no program that opens it")
 if ($rc -ne 0 -or @(Compare-Object -ReferenceObject $want -DifferenceObject $got -CaseSensitive -SyncWindow 0).Count -ne 0) {
     Write-Output "FAIL open_default (Windows): exit $rc"
     $got | ForEach-Object { Write-Output $_ }
