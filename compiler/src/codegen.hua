@@ -3667,6 +3667,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                                 if mname == "app_dir" and args.len == 0
                                     return "hua_sys_app_dir()"
                                 end
+                                if mname == "os" and args.len == 0
+                                    return "hua_sys_os()"
+                                end
                                 if mname == "stdin_bytes" and args.len == 0
                                     return "hua_sys_stdin_bytes()"
                                 end
@@ -3759,8 +3762,14 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                             if bname == "path" and mname == "join"
                                 return f"hua_path_join({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                             end
-                            if bname == "path" and mname in ["name", "stem", "ext", "parent"]
+                            if bname == "path" and mname in ["name", "stem", "ext", "parent", "is_absolute", "safe_name"]
                                 return f"hua_path_{mname}({_emit_expr(ctx, args[0])})"
+                            end
+                            if bname == "hex" and mname in ["encode", "decode", "int"] and args.len == 1
+                                return f"hua_hex_{mname}({_emit_expr(ctx, args[0])})"
+                            end
+                            if bname == "hex" and mname == "text" and args.len == 2
+                                return f"hua_hex_text({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                             end
                             if bname == "time" and mname == "fake_clock"
                                 return f"hua_time_fake_clock(({_emit_expr(ctx, args[0])}).as.i)"
@@ -4076,6 +4085,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     if mname == "read" and args.len == 1
                         return f"hua_cap_read({be}, {_emit_expr(ctx, args[0])})"
                     end
+                    if mname == "read_at" and args.len == 3
+                        return f"hua_cap_read_at({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])})"
+                    end
                     if mname == "read_bytes" and args.len == 1
                         return f"hua_cap_read_bytes({be}, {_emit_expr(ctx, args[0])})"
                     end
@@ -4192,6 +4204,12 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     end
                     if mname == "trim" and args.len == 1
                         return f"hua_text_trim_of({be}, {_emit_expr(ctx, args[0])})"
+                    end
+                    if mname == "pad_end" and args.len == 2
+                        return f"hua_text_pad_end({be}, ({_emit_expr(ctx, args[0])}).as.i, {_emit_expr(ctx, args[1])})"
+                    end
+                    if mname == "repeat" and args.len == 1
+                        return f"hua_text_repeat({be}, ({_emit_expr(ctx, args[0])}).as.i)"
                     end
                     if mname == "pad_start" and args.len == 2
                         return f"hua_text_pad_start({be}, ({_emit_expr(ctx, args[0])}).as.i, {_emit_expr(ctx, args[1])})"

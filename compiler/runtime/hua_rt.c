@@ -4755,7 +4755,6 @@ static bool cap_confined(HuaVal cap) {
 /* Windows only: a name that is not an ordinary file there. A part ending in a dot or a space lands on the name without it, "a:b" is a hidden
    stream of "a", and NUL, CON, COM1 and the rest are devices ("con" waits for the keyboard). Such a path is fs.BadPath, so a program cannot
    write one file and hit another. With an extension ("con.txt") the name is an ordinary file. Other systems and fs.fake take every name. */
-#ifdef _WIN32
 static bool win_device_name(const char* p, size_t n) {
     char w[8];
     if (n < 3 || n > 7) return false;
@@ -4766,6 +4765,7 @@ static bool win_device_name(const char* p, size_t n) {
     if (n == 4) return w[3] >= '1' && w[3] <= '9';
     return n == 5 && w[3] == '\xC2' && (w[4] == '\xB9' || w[4] == '\xB2' || w[4] == '\xB3');   /* COM with a superscript 1, 2 or 3 */
 }
+#ifdef _WIN32
 static bool win_bad_name(const char* p) {
     if (!p) return false;
     if ((p[0] == '\\' || p[0] == '/') && (p[1] == '\\' || p[1] == '/') && (p[2] == '.' || p[2] == '?') && (p[3] == '\\' || p[3] == '/')) {
@@ -5042,7 +5042,12 @@ static HuaVal real_make_dir(const char* d, HuaVal orig) {
     if (n == 0) return hua_pass(hua_nothing());
     char* buf = xstrdup(d);
     for (size_t i = 1; i <= n; i++) {
-        if (buf[i] == '/' || buf[i] == '\\' || buf[i] == '\0') {
+#ifdef _WIN32
+        bool sep = buf[i] == '/' || buf[i] == '\\';
+#else
+        bool sep = buf[i] == '/';   /* a backslash is an ordinary character in a name, as for every other call */
+#endif
+        if (sep || buf[i] == '\0') {
             char c = buf[i];
             buf[i] = '\0';
             if (!(i == 2 && buf[1] == ':') && !fs_dir_exists(buf)) fs_mk_one(buf);
@@ -5393,6 +5398,37 @@ HuaVal hua_path_name(HuaVal p) {
     const char* s = p.as.t;
     const char* sl = last_path_sep(s);
     return hua_text(sl ? sl + 1 : s);
+}
+
+HuaVal hua_path_is_absolute(HuaVal p) {
+    NEED_TEXT(p);
+    const char* s = (p.tag == HUA_TEXT && p.as.t) ? p.as.t : "";
+    bool drive = ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) && s[1] == ':' && (s[2] == '/' || s[2] == '\\');
+    return hua_bool(s[0] == '/' || s[0] == '\\' || drive);
+}
+
+/* A file name every system takes: no separator or character Windows refuses, no dot or space at the end, not a device, at most 255 bytes. */
+HuaVal hua_path_safe_name(HuaVal t) {
+    NEED_TEXT(t);
+    const char* s = (t.tag == HUA_TEXT && t.as.t) ? t.as.t : "";
+    size_t n = strlen(s);
+    if (n > 255) {
+        n = 255;
+        while (n > 0 && (((unsigned char)s[n]) & 0xC0) == 0x80) n--;   /* not inside a character */
+    }
+    char out[258];
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        out[i] = (c < 32 || c == 127 || strchr("/\\:*?\"<>|", c)) ? '_' : (char)c;
+    }
+    while (n > 0 && (out[n - 1] == '.' || out[n - 1] == ' ')) n--;
+    out[n] = '\0';
+    if (n == 0) return hua_text("_");
+    if (win_device_name(out, n)) {
+        memmove(out + 1, out, n + 1);
+        out[0] = '_';
+    }
+    return hua_text(out);
 }
 
 HuaVal hua_path_stem(HuaVal p) {
@@ -6339,17 +6375,18 @@ HuaVal hua_text_trim_of(HuaVal t, HuaVal chars) {
     return hua_text_n(s + a, b - a);
 }
 
-HuaVal hua_text_pad_start(HuaVal t, int64_t width, HuaVal fill) {
+static HuaVal text_pad(HuaVal t, int64_t width, HuaVal fill, bool after) {
     NEED_TEXT(t);
     const char* s = (t.tag == HUA_TEXT && t.as.t) ? t.as.t : "";
     const char* f = (fill.tag == HUA_TEXT && fill.as.t && fill.as.t[0]) ? fill.as.t : " ";
     int64_t slen = hua_text_len(t);
     if (slen >= width) return hua_clone(t);
-    if (width > HUA_MAX_TEXT) hua_fault("R809", "text too long (pad_start width above 134217728)");
+    if (width > HUA_MAX_TEXT) hua_fault("R809", "text too long (pad width above 134217728)");
     /* pad with whole characters of f, cycling, until exactly width characters */
     size_t flen = strlen(f);
     SB sb = {0};
     sb_str(&sb, "");
+    if (after) sb_str(&sb, s);
     size_t fi = 0;
     for (int64_t i = slen; i < width; i++) {
         size_t start = fi;
@@ -6363,10 +6400,95 @@ HuaVal hua_text_pad_start(HuaVal t, int64_t width, HuaVal fill) {
         sb_str(&sb, piece);
         if (fi >= flen) fi = 0;
     }
-    sb_str(&sb, s);
+    if (!after) sb_str(&sb, s);
     HuaVal out = hua_text(sb.buf);
     xfree(sb.buf);
     return out;
+}
+HuaVal hua_text_pad_start(HuaVal t, int64_t width, HuaVal fill) { return text_pad(t, width, fill, false); }
+HuaVal hua_text_pad_end(HuaVal t, int64_t width, HuaVal fill) { return text_pad(t, width, fill, true); }
+
+HuaVal hua_text_repeat(HuaVal t, int64_t n) {
+    NEED_TEXT(t);
+    const char* s = (t.tag == HUA_TEXT && t.as.t) ? t.as.t : "";
+    size_t len = strlen(s);
+    if (n < 0) hua_fault("R814", "repeat: the count cannot be negative");
+    if (len == 0 || n == 0) return hua_text("");
+    if ((uint64_t)n > (uint64_t)HUA_MAX_TEXT / len) hua_fault("R809", "text too long (repeat makes more than 134217728 bytes)");
+    size_t total = len * (size_t)n;
+    char* buf = (char*)xmalloc(total + 1);
+    for (size_t at = 0; at < total; at += len) memcpy(buf + at, s, len);
+    buf[total] = '\0';
+    HuaVal out = hua_text(buf);
+    xfree(buf);
+    return out;
+}
+
+/* ---- hex: lower case out, either case in */
+static int hex_digit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+HuaVal hua_hex_encode(HuaVal b) {
+    NEED_BYTES(b);
+    size_t n = (size_t)b.as.y->len;
+    if (n > (size_t)HUA_MAX_TEXT / 2) hua_fault("R809", "text too long (hex of more than 67108864 bytes)");
+    char* out = (char*)xmalloc(n * 2 + 1);
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)b.as.y->data[i];
+        out[2 * i] = "0123456789abcdef"[c >> 4];
+        out[2 * i + 1] = "0123456789abcdef"[c & 15];
+    }
+    out[2 * n] = '\0';
+    HuaVal r = hua_text(out);
+    xfree(out);
+    return r;
+}
+HuaVal hua_hex_decode(HuaVal t) {
+    NEED_TEXT(t);
+    const char* s = (t.tag == HUA_TEXT && t.as.t) ? t.as.t : "";
+    size_t n = strlen(s);
+    if (n % 2) return hua_absent();
+    char* out = (char*)xmalloc(n / 2 + 1);
+    for (size_t i = 0; i < n; i += 2) {
+        int hi = hex_digit(s[i]), lo = hex_digit(s[i + 1]);
+        if (hi < 0 || lo < 0) { xfree(out); return hua_absent(); }
+        out[i / 2] = (char)(hi * 16 + lo);
+    }
+    HuaVal r = hua_hold(hua_bytes_n(out, n / 2));
+    xfree(out);
+    return r;
+}
+/* 1 to 16 hex digits, read as the 64 bits of an Int (as `bits` counts): "ffffffffffffffff" is -1. No sign, no 0x, no spaces. */
+HuaVal hua_hex_int(HuaVal t) {
+    NEED_TEXT(t);
+    const char* s = (t.tag == HUA_TEXT && t.as.t) ? t.as.t : "";
+    size_t n = strlen(s);
+    if (n < 1 || n > 16) return hua_absent();
+    uint64_t v = 0;
+    for (size_t i = 0; i < n; i++) {
+        int d = hex_digit(s[i]);
+        if (d < 0) return hua_absent();
+        v = v * 16 + (uint64_t)d;
+    }
+    return hua_hold(hua_int((int64_t)v));
+}
+/* the other way: at least `width` digits (never cut), a negative number as its 64 bits */
+HuaVal hua_hex_text(HuaVal n, HuaVal width) {
+    int64_t w = width.as.i;
+    if (w < 0 || w > 1000) hua_fault("R814", "hex.text: the width is from 0 to 1000");
+    uint64_t m = (uint64_t)n.as.i;
+    char digits[17];
+    int k = 0;
+    do { digits[k++] = "0123456789abcdef"[m & 15]; m >>= 4; } while (m);
+    char out[1024];
+    int o = 0;
+    for (int64_t i = k; i < w; i++) out[o++] = '0';
+    while (k) out[o++] = digits[--k];
+    out[o] = '\0';
+    return hua_text(out);
 }
 
 /* remove: O(1). The entry becomes a tombstone (the slot of the hash table is cleared, order of the others is untouched);
@@ -7863,6 +7985,16 @@ void hua_px_dirname(const char* path, char* out, size_t cap) {
 
 /* sys.app_dir(): the folder holding the running program (UTF-8, no trailing separator); "" if the system will not say.
    With the fake window on (ui.fake) it answers "/fake/app", so tests of app code get a known folder. */
+HuaVal hua_sys_os(void) {
+#if defined(_WIN32)
+    return hua_text("windows");
+#elif defined(__APPLE__)
+    return hua_text("macos");
+#else
+    return hua_text("linux");
+#endif
+}
+
 HuaVal hua_sys_app_dir(void) {
     if (g_px_fake) return hua_text("/fake/app");
     char* full = NULL;
@@ -13454,6 +13586,39 @@ HuaVal hua_cap_open(HuaVal cap, HuaVal path) {
     s->used = true; s->at_start = true; s->gen = ++g_fr_gen;
     if (!g_fr_atexit) { atexit(fr_cleanup); g_fr_atexit = true; }
     return hua_pass(hua_int((s->gen << FR_ID_BITS) | (slot + 1)));
+}
+
+HuaVal hua_cap_read_at(HuaVal cap, HuaVal path, HuaVal offset, HuaVal max) {
+    if (offset.as.i < 0 || max.as.i < 0) hua_fault("R814", "read_at: the offset and max cannot be negative");
+    if (max.as.i > (int64_t)8 * 1024 * 1024) hua_fault("R814", "read_at: max is at most 8388608 bytes; read a longer stretch in parts");
+    HuaVal opened = hua_cap_open(cap, path);
+    if (opened.tag != HUA_RES || !opened.as.res.ok) return opened;
+    HuaVal id = *opened.as.res.val;
+    FrSlot* s = fr_get(id);
+    if (!s) return fr_failed(path.as.t, "cannot read the file");
+    uint64_t off = (uint64_t)offset.as.i, want = (uint64_t)max.as.i;
+    bool ok = true;
+    if (s->fdata) s->fpos = off < s->flen ? (size_t)off : s->flen;
+#ifdef _WIN32
+    else if (s->f) ok = _fseeki64(s->f, (long long)off, SEEK_SET) == 0;
+#else
+    else if (s->f) ok = fseeko(s->f, (off_t)off, SEEK_SET) == 0;
+#endif
+    SB sb = {0};
+    sb_str(&sb, "");
+    while (ok && (uint64_t)sb.len < want) {
+        int64_t have = fr_fill(s);
+        if (have < 0) ok = false;
+        if (have <= 0) break;
+        uint64_t left = want - sb.len;
+        size_t take = (uint64_t)have < left ? (size_t)have : (size_t)left;
+        sb_append(&sb, (const char*)s->buf + s->bpos, take);
+        s->bpos += take;
+    }
+    (void)hua_cap_close_file(cap, id);
+    HuaVal r = ok ? hua_pass(hua_bytes_n(sb.buf, sb.len)) : fs_failed(path, "cannot read the file");
+    xfree(sb.buf);
+    return r;
 }
 
 HuaVal hua_cap_read_chunk(HuaVal cap, HuaVal id, HuaVal max) {

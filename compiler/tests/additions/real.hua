@@ -1,0 +1,41 @@
+// real.hua: sys.os, files.read_at on the real disk and in a limited folder, make_dir with a backslash. Run in an empty folder.
+rule at(f fs.Files, p Text, off Int, max Int) Text
+    when f.read_at(p, off, max)
+        Pass(b) => return b.as_text.or("not text")
+        Fail(e) => return f"{e}"
+    end
+end
+
+rule main(sys)
+    system = sys.os()
+    sys.print(f"os {system}")
+    f = sys.files
+    made = f.make_dir("d")
+    wrote = f.write("d/a", "0123456789")
+    sys.print(f"setup {made} {wrote}")
+    a = at(f, "d/a", 7, 100)
+    b = at(f, "d/a", 2, 3)
+    c = at(f, "d/a", 50, 3)
+    sys.print(f"read {a} {b} [{c}]")
+    box = f.within("d")
+    g = at(box, "a", 8, 5)
+    h = at(box, "../x", 0, 5)
+    i = at(f, "none", 0, 5)
+    j = at(f, "d", 0, 5)
+    sys.print(f"limited {g} {h}")
+    sys.print(f"missing {i}")
+    sys.print(f"folder {j}")
+    k = f.make_dir("x\\y")
+    names = f.list(".")
+    sys.print(f"backslash {k} {names}")
+    refused = [Text]()
+    each t from ["nul", "com1", "a.", "a ", "b:c", "d/e", "f\\g", "..", "", "x?y", "lpt9", "conin$", "a\tb"]
+        safe = path.safe_name(t)
+        kept = f.write(safe, "1")
+        back = f.read(safe).or("?")
+        if back != "1"
+            refused.add(f"{safe} {kept}")
+        end
+    end
+    sys.print(f"safe names refused: {refused}")
+end

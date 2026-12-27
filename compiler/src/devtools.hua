@@ -1632,7 +1632,7 @@ data FmNeeds
 end
 
 rule _fm_modules() [Text]
-    ["io", "fs", "path", "time", "rand", "json", "csv", "regex", "http", "proc", "net", "signal", "env", "hash", "base64", "gzip", "math", "bits", "ai", "jobs", "ui", "dialogs"]
+    ["io", "fs", "path", "time", "rand", "json", "csv", "regex", "http", "proc", "net", "signal", "env", "hash", "base64", "hex", "gzip", "math", "bits", "ai", "jobs", "ui", "dialogs"]
 end
 
 rule _fm_methods() [Text]
@@ -1872,9 +1872,9 @@ rule _fm_method_chunks() {Text: Text}
         "sorted": "sorting",
         "keys": "maps", "values": "maps", "remove": "maps",
         "union": "sets", "intersect": "sets", "minus": "sets", "to_list": "sets", "to_set": "sets",
-        "read_bytes": "bytes", "write_bytes": "bytes", "stdin_bytes": "bytes", "decode_bytes": "bytes", "stdout_bytes": "bytes", "bytes": "bytes",
+        "read_bytes": "bytes", "read_at": "bytes", "write_bytes": "bytes", "stdin_bytes": "bytes", "decode_bytes": "bytes", "stdout_bytes": "bytes", "bytes": "bytes",
         "trim": "text", "lower": "text", "upper": "text", "words": "text", "lines": "text", "chars": "text", "split": "text", "replace": "text",
-        "after": "text", "starts_with": "text", "ends_with": "text", "contains": "text", "pad_start": "text", "is_digits": "text",
+        "after": "text", "starts_with": "text", "ends_with": "text", "contains": "text", "pad_start": "text", "pad_end": "text", "repeat": "text", "is_digits": "text",
         "is_letters": "text", "join": "text", "index_of": "text",
         "round": "round", "fixed": "round", "floor": "round", "ceil": "round", "abs": "round", "sqrt": "round",
         "or": "result", "ok_or": "result", "or_err": "result", "is_pass": "result", "is_fail": "result", "is_hold": "result", "is_absent": "result",
@@ -1887,7 +1887,7 @@ end
 rule _fm_module_chunks() {Text: Text}
     {
         "io": "io", "fs": "fs", "path": "path", "time": "time", "rand": "rand", "json": "json", "csv": "csv", "regex": "regex",
-        "http": "http", "proc": "proc", "net": "net", "signal": "signal", "env": "env", "hash": "hash", "base64": "bytes", "gzip": "gzip",
+        "http": "http", "proc": "proc", "net": "net", "signal": "signal", "env": "env", "hash": "hash", "base64": "bytes", "hex": "bytes", "gzip": "gzip",
         "math": "math", "bits": "bits", "ai": "ai", "ui": "ui", "dialogs": "dialogs", "jobs": "",
     }
 end
@@ -3767,7 +3767,7 @@ rule _skips_expr(p ast.ProgramAst, c SkipCtx, id Int, acc [Text]) [Text]
                             end
                             out = _skips_expr(p, c, base, out)
                             target = m
-                            checked_args = m in ["add", "contains", "get", "split", "replace", "starts_with", "ends_with", "index_of", "pad_start", "after", "concat"]
+                            checked_args = m in ["add", "contains", "get", "split", "replace", "starts_with", "ends_with", "index_of", "pad_start", "pad_end", "after", "concat"]
                         end
                     ast.EIdent(nm) =>
                         target = nm

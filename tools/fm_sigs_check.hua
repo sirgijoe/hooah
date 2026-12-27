@@ -614,7 +614,7 @@ rule _completeness_check(chk Text, b_mods [Text], b_meths [Text], out io.Out) In
         "fake_mods", "draw_text", "draw_image", "win_close", "copy", "text"
     ]
     std_mods = [
-        "base64", "path", "time", "rand", "json", "csv", "regex", "http",
+        "base64", "hex", "path", "time", "rand", "json", "csv", "regex", "http",
         "proc", "jobs", "net", "signal", "dialogs", "hash", "math", "bits",
         "gzip", "env", "ai", "ui", "io", "fs"
     ]
@@ -965,7 +965,7 @@ rule _reverse_report(runner proc.Runner, files fs.Files, found [SigEntry], out i
     b_mods = [Text]()
     b_meths = [Text]()
     std_mods = [
-        "base64", "path", "time", "rand", "json", "csv", "regex", "http",
+        "base64", "hex", "path", "time", "rand", "json", "csv", "regex", "http",
         "proc", "jobs", "net", "signal", "dialogs", "hash", "math", "bits",
         "gzip", "env", "ai", "ui", "io", "fs"
     ]

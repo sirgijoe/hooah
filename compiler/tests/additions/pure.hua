@@ -1,0 +1,113 @@
+// pure.hua: s.repeat, s.pad_end, path.is_absolute, path.safe_name, hex.*, and files.read_at on a fake (core additions, Dec 2026)
+
+rule rep(s Text, n Int) Text
+    return s.repeat(n)
+end
+
+>> rep("ab", 3) == "ababab"
+>> rep("ab", 0) == ""
+>> rep("", 5) == ""
+>> rep("é", 2) == "éé"
+
+rule pad(s Text, w Int, f Text) Text
+    return s.pad_end(w, f)
+end
+
+>> pad("ab", 5, ".") == "ab..."
+>> pad("ab", 2, ".") == "ab"
+>> pad("abc", 1, ".") == "abc"
+>> pad("é", 4, "ü-") == "éü-ü"
+>> pad("a", 3, "") == "a  "
+
+rule isabs(p Text) Bool
+    return path.is_absolute(p)
+end
+
+>> isabs("/x") == true
+>> isabs("\\x") == true
+>> isabs("C:\\x") == true
+>> isabs("c:/x") == true
+>> isabs("C:x") == false
+>> isabs("x/y") == false
+>> isabs("") == false
+>> isabs("./x") == false
+
+rule safe(t Text) Text
+    return path.safe_name(t)
+end
+
+>> safe("notes.txt") == "notes.txt"
+>> safe("a/b\\c:d*e?f\"g<h>i|j") == "a_b_c_d_e_f_g_h_i_j"
+>> safe("tab\there") == "tab_here"
+>> safe("trail. . ") == "trail"
+>> safe("nul") == "_nul"
+>> safe("COM1") == "_COM1"
+>> safe("con.txt") == "con.txt"
+>> safe("") == "_"
+>> safe("..") == "_"
+>> safe(" . ") == "_"
+>> safe(".hidden") == ".hidden"
+>> safe("a".repeat(300)).len == 255
+>> safe("é".repeat(200)).len == 127
+
+rule enc(b Bytes) Text
+    return hex.encode(b)
+end
+
+>> enc(Bytes("Hi")) == "4869"
+>> enc(Bytes("")) == ""
+
+rule dec(t Text) Text
+    when hex.decode(t)
+        Hold(b) => return b.as_text.or("not text")
+        Absent => return "?"
+    end
+end
+
+>> dec("4869") == "Hi"
+>> dec("486A") == "Hj"
+>> dec("") == ""
+>> dec("486") == "?"
+>> dec("zz") == "?"
+
+rule num(t Text) Int
+    return hex.int(t).or(-999)
+end
+
+>> num("ff") == 255
+>> num("FF") == 255
+>> num("0") == 0
+>> num("7fffffffffffffff") == 9223372036854775807
+>> num("ffffffffffffffff") == -1
+>> num("8000000000000000") + 1 == -9223372036854775807
+>> num("10000000000000000") == -999
+>> num("") == -999
+>> num("-10") == -999
+>> num("0x1f") == -999
+>> num(" 1") == -999
+>> num("g") == -999
+
+rule padded(n Int, w Int) Text
+    return hex.text(n, w)
+end
+
+>> padded(255, 0) == "ff"
+>> padded(5, 4) == "0005"
+>> padded(0, 0) == "0"
+>> padded(4096, 2) == "1000"
+>> padded(-1, 0) == "ffffffffffffffff"
+>> padded(9223372036854775807, 0) == "7fffffffffffffff"
+
+rule part(off Int, max Int) Text
+    f = fs.fake({"a": "abcdef"})
+    when f.read_at("a", off, max)
+        Pass(b) => return b.as_text.or("not text")
+        Fail(e) => return f"{e}"
+    end
+end
+
+>> part(0, 3) == "abc"
+>> part(4, 10) == "ef"
+>> part(6, 1) == ""
+>> part(99, 5) == ""
+>> part(2, 0) == ""

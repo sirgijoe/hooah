@@ -532,7 +532,7 @@ rule _op_need(name Text) Text
     if name in ["add", "pop", "remove_at", "sum", "first", "last", "min", "max", "map", "keep", "any", "all", "fold", "sorted", "unique", "reversed", "concat", "join"]
         return "a list"
     end
-    if name in ["trim", "lower", "upper", "words", "lines", "chars", "codes", "split", "replace", "after", "pad_start", "starts_with", "ends_with", "is_digits", "is_letters"]
+    if name in ["trim", "lower", "upper", "words", "lines", "chars", "codes", "split", "replace", "after", "pad_start", "pad_end", "repeat", "starts_with", "ends_with", "is_digits", "is_letters"]
         return "Text"
     end
     if name in ["count", "index_of", "contains"]
@@ -984,7 +984,7 @@ rule _merged(a Text, b Text) Text
 end
 
 rule is_std_mod(name Text) Bool
-    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "gzip", "jobs", "dialogs", "math", "bits", "net", "signal", "env"]
+    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "hex", "gzip", "jobs", "dialogs", "math", "bits", "net", "signal", "env"]
 end
 
 // The functions each std module offers (from the checker's and codegen's call tables); empty for a module not listed.
@@ -995,7 +995,7 @@ rule _std_mod_fns(m Text) [Text]
     else if m == "fs"
         fns = ["fake", "fake_read", "NotFound", "Denied", "BadPath", "Failed"]
     else if m == "path"
-        fns = ["join", "name", "stem", "ext", "parent"]
+        fns = ["join", "name", "stem", "ext", "parent", "is_absolute", "safe_name"]
     else if m == "time"
         fns = ["fake_clock", "from_ms", "iso"]
     else if m == "rand"
@@ -1016,6 +1016,8 @@ rule _std_mod_fns(m Text) [Text]
         fns = ["sha1", "sha256", "sha384", "sha512", "sha1_raw", "sha256_raw", "sha384_raw", "sha512_raw", "hmac_sha1", "hmac_sha256", "hmac_sha384", "hmac_sha512", "hmac_sha1_raw", "hmac_sha256_raw", "hmac_sha384_raw", "hmac_sha512_raw", "pbkdf2_sha256", "pbkdf2_sha256_raw", "same", "start", "start_hmac", "add", "done", "done_raw"]
     else if m == "base64"
         fns = ["encode", "decode", "decode_bytes"]
+    else if m == "hex"
+        fns = ["encode", "decode", "int", "text"]
     else if m == "gzip"
         fns = ["pack", "unpack", "pack_deflate", "unpack_deflate", "pack_zlib", "unpack_zlib", "BadData", "TooBig"]
     else if m == "bits"
@@ -2389,6 +2391,8 @@ rule _builtin_sig(kind Text, name Text) Text
         "text.contains" => return "T"
         "text.index_of" => return "T"
         "text.pad_start" => return "I,T"
+        "text.pad_end" => return "I,T"
+        "text.repeat" => return "I"
         "text.count" => return "T"
         "list.add" => return "E"
         "list.pop" => return "-"
@@ -2435,6 +2439,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "sys.read_line" => return "-"
         "sys.env" => return "T"
         "sys.app_dir" => return "-"
+        "sys.os" => return "-"
         "io.print" => return "A"
         "io.warn" => return "A"
         "io.printed" => return "-"
@@ -2545,6 +2550,12 @@ rule _builtin_sig(kind Text, name Text) Text
         "mod:path.stem" => return "T"
         "mod:path.ext" => return "T"
         "mod:path.parent" => return "T"
+        "mod:path.is_absolute" => return "T"
+        "mod:path.safe_name" => return "T"
+        "mod:hex.encode" => return "Y"
+        "mod:hex.decode" => return "T"
+        "mod:hex.int" => return "T"
+        "mod:hex.text" => return "I,I"
         "mod:time.fake_clock" => return "I"
         "mod:time.from_ms" => return "I"
         "mod:time.iso" => return "DT"
@@ -2663,6 +2674,7 @@ rule _fs_sig(name Text) Text
         "read" => return "T"
         "write" => return "T,T"
         "read_bytes" => return "T"
+        "read_at" => return "T,I,I"
         "write_bytes" => return "T,Y"
         "write_private" => return "T,TY"
         "write_new" => return "T,TY"
@@ -6302,7 +6314,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         end
                     else if bt == "System" and mname in ["env", "read_line"]
                         ty = "Text?"
-                    else if bt == "System" and mname == "app_dir" and args.len == 0
+                    else if bt == "System" and mname in ["app_dir", "os"] and args.len == 0
                         ty = "Text"
                     else if bt == "System" and mname == "stdin_bytes" and args.len == 0
                         ty = "Bytes"
@@ -6526,8 +6538,16 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text"
                     else if bt == "StdMod:rand" and mname == "fake"
                         ty = "rand.Source"
-                    else if bt == "StdMod:path" and mname in ["join", "name", "stem", "ext", "parent"]
+                    else if bt == "StdMod:path" and mname in ["join", "name", "stem", "ext", "parent", "safe_name"]
                         ty = "Text"
+                    else if bt == "StdMod:path" and mname == "is_absolute"
+                        ty = "Bool"
+                    else if bt == "StdMod:hex" and mname in ["encode", "text"]
+                        ty = "Text"
+                    else if bt == "StdMod:hex" and mname == "decode"
+                        ty = "Bytes?"
+                    else if bt == "StdMod:hex" and mname == "int"
+                        ty = "Int?"
                     else if bt == "StdMod:json" and mname in ["emit", "emit_pretty"]
                         if args.len == 1 and prog.exprs[args[0]].ty.contains("!")
                             prog.errors.add(f"line {ln}: `json.{mname}` cannot encode a result (`{prog.exprs[args[0]].ty}`); unwrap it with `?` or `when` first")
@@ -6643,6 +6663,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Bytes!fs.Error"
                     else if mname == "info" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read")
                         ty = "fs.Info!fs.Error"
+                    else if mname == "read_at" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read")
+                        ty = "Bytes!fs.Error"
                     else if mname == "realpath" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read")
                         ty = "Text!fs.Error"
                     else if mname in ["copy", "sync", "write_private", "write_new", "make_private", "make_runnable"] and (bt == "System" or bt == "fs.Files")
@@ -6685,7 +6707,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = bt
                     else if mname == "fixed" and (_is_numeric(bt) or bt == "?")
                         ty = "Text"
-                    else if mname in ["after", "replace", "pad_start", "trim"] and (bt == "Text" or bt == "?")
+                    else if mname in ["after", "replace", "pad_start", "pad_end", "repeat", "trim"] and (bt == "Text" or bt == "?")
                         ty = "Text"
                     else if mname == "join" and bt == "[Bytes]"
                         ty = "Bytes"
@@ -9696,7 +9718,7 @@ rule _idents_in(prog ast.ProgramAst, id Int, depth Int) [Text]
 end
 
 rule _pure_names() [Text]
-    ["sorted", "reversed", "unique", "concat", "trim", "upper", "lower", "words", "split", "replace", "after", "starts_with", "ends_with", "contains", "index_of", "pad_start", "count", "len", "is_empty", "first", "last", "sum", "min", "max", "join", "keys", "values", "lines", "chars", "round", "fixed", "pow", "abs", "sqrt", "get"]
+    ["sorted", "reversed", "unique", "concat", "trim", "upper", "lower", "words", "split", "replace", "after", "starts_with", "ends_with", "contains", "index_of", "pad_start", "pad_end", "repeat", "count", "len", "is_empty", "first", "last", "sum", "min", "max", "join", "keys", "values", "lines", "chars", "round", "fixed", "pow", "abs", "sqrt", "get"]
 end
 
 // A built-in property or method of a list, map, set, Text or number that only computes a value.
@@ -11498,6 +11520,8 @@ rule builtin_signatures() [Text]
         "`s.contains(p)` -> `Bool`",
         "`s.index_of(p)` -> `Int?`",
         "`s.pad_start(w, fill)` -> `Text`",
+        "`s.pad_end(w, fill)` -> `Text`",
+        "`s.repeat(n)` -> `Text`",
         "`s.count(sub)` -> `Int`",
         "`sys.print(v)` -> `Nothing`",
         "`sys.warn(v)` -> `Nothing`",

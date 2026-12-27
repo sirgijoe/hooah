@@ -2448,6 +2448,8 @@ reject	compiler/tests/core_names/reject_gzip_one.hua	`gzip.unpack_zlib` takes 2 
 # SHA-256 with and without the processor's instructions; sha/run.sh and run.ps1 run it both ways
 pass	compiler/tests/sha/sha.hua	22 examples: 22 passed
 probe	compiler/tests/win_names/names.hua
+pass	compiler/tests/additions/pure.hua	60 examples: 60 passed
+probe	compiler/tests/additions/real.hua
 pass	compiler/tests/core_names/pbkdf2_same.hua	17 examples: 17 passed
 reject	compiler/tests/core_names/reject_pbkdf2_few.hua	`hash.pbkdf2_sha256` takes 4 argument(s)
 reject	compiler/tests/core_names/reject_pbkdf2_pw.hua	argument 1 of `hash.pbkdf2_sha256_raw` must be Text or Bytes
