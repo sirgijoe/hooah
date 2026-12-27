@@ -1,0 +1,10 @@
+// must be rejected: start_detached gave Nothing until Dec 2026, now the token
+use proc
+
+rule open(r proc.Runner) fails Text
+    r.start_detached("viewer", [], "")
+end
+
+rule main(sys)
+    sys.print("no")
+end

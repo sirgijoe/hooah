@@ -45,14 +45,15 @@ BOOLEAN WINAPI SystemFunction036(PVOID RandomBuffer, ULONG RandomBufferLength);
 #include <netdb.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
-#include <sys/sysctl.h>   /* the process list, to end a whole tree */
+#include <sys/sysctl.h>   /* the process list, to end a whole tree; when a process started */
+#include <sys/event.h>    /* kqueue: the end of a process that is not our child */
 #include <sys/acl.h>
 #endif
 #include <pthread.h>
 #include <poll.h>
 #ifdef __linux__
 #include <sys/ioctl.h>     /* TIOCOUTQ */
-#include <sys/syscall.h>   /* renameat2 only; macOS (and the zig cc macOS headers) have no such use */
+#include <sys/syscall.h>   /* renameat2, pidfd_open; macOS (and the zig cc macOS headers) have no such use */
 #endif
 #endif
 
@@ -11764,7 +11765,8 @@ static char* proc_program(const char* ex, const char* wd) {
    - a program still running at its timeout, at kill or close, or when ours ends is ended with everything it started;
    - once it has ended by itself, what it started is left alone (a server or a background job goes on).
    Windows keeps each in a job object that ends its members when the last handle closes, which also covers ours being killed;
-   proc_job_let_go drops that before the handle is closed after a normal end. Elsewhere each is its own process group.
+   proc_job_let_go drops that before the handle is closed after a normal end. Elsewhere each is its own process group, and a
+   watcher process (proc_watch) ends the groups when ours is killed.
    - what start_detached started is in none of this: the job lets it leave (BREAKAWAY_OK, also once let go: a job around it asks too). */
 #ifdef _WIN32
 static HANDLE proc_job_for(HANDLE proc) {
@@ -11849,6 +11851,132 @@ static void proc_tree_kill(pid_t root) {
     kill(-root, SIGKILL);
     for (size_t i = 0; i < s.n; i++) kill(s.at[i], SIGKILL);
     xfree(s.at);
+}
+
+/* When a running process started, which with its id names it for good: an id is given out again, never with the same start. 0: it is not
+   running (a dead one nobody has waited for counts as ended) or this system does not tell; -1: cannot be read now (no file handle
+   left). `pid` 0 is the calling process. Also called between fork and exec: system calls only. UNTESTED-MAC. */
+static int64_t proc_born(pid_t pid) {
+#ifdef __APPLE__
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, pid ? pid : getpid() };
+    struct kinfo_proc kp;
+    size_t len = sizeof kp;
+    memset(&kp, 0, sizeof kp);
+    if (sysctl(mib, 4, &kp, &len, NULL, 0) != 0) return errno == ENOMEM ? -1 : 0;
+    if (len == 0 || kp.kp_proc.p_stat == SZOMB) return 0;
+    return (int64_t)kp.kp_proc.p_starttime.tv_sec * 1000000 + kp.kp_proc.p_starttime.tv_usec;
+#else
+    char path[40] = "/proc/self/stat", num[12], buf[1024];
+    if (pid) {
+        int k = 0, at = 6;
+        for (pid_t v = pid; v > 0; v /= 10) num[k++] = (char)('0' + v % 10);
+        while (k > 0) path[at++] = num[--k];
+        memcpy(path + at, "/stat", 6);
+    }
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return (errno == EMFILE || errno == ENFILE || errno == ENOMEM) ? -1 : 0;
+    ssize_t got;
+    do { got = read(fd, buf, sizeof buf - 1); } while (got < 0 && errno == EINTR);
+    close(fd);
+    if (got <= 0) return 0;
+    buf[got] = 0;
+    if (!pid) {   /* a /proc that counts processes from another point of view cannot name us */
+        int64_t me = 0;
+        for (const char* q = buf; *q >= '0' && *q <= '9'; q++) me = me * 10 + (*q - '0');
+        if (me != (int64_t)getpid()) return 0;
+    }
+    const char* q = strrchr(buf, ')');   /* the name in brackets may hold anything */
+    if (!q || q[1] != ' ' || q[2] == 'Z' || q[2] == 'X' || q[2] == 'x') return 0;
+    q += 2;
+    for (int i = 3; i < 22; i++) { q = strchr(q, ' '); if (!q) return 0; q++; }   /* field 22, the start in clock ticks since the system did */
+    int64_t born = 0;
+    for (; *q >= '0' && *q <= '9'; q++) born = born * 10 + (*q - '0');
+    return born;
+#endif
+}
+
+/* The watcher: one more process, made at the first start, start_rw or run_args, that ends what these started when our program is killed
+   (kill -9, a crash, Ctrl-C). It holds nothing but the read end of a pipe whose write end is ours alone, so the pipe ends when we do.
+   A child names itself on it before it becomes the program (it holds the pipe until then: no moment is left out), and we take it off once
+   it has ended. In a session of its own and started by a process that is gone, so a Ctrl-C or a kill of our group does not reach it. We keep the
+   read end too: writing to a watcher that somebody killed is then no signal for us. UNTESTED-MAC. */
+typedef struct { int64_t pid, born; } PwMsg;   /* pid below 0: that one has ended */
+#define PW_MAX 64                              /* more than can run at once (16 and one run_args) */
+static int g_pw_rd = -1, g_pw_wr = -1;
+
+static void pw_main(int rd, int top) {
+    for (int sig = 1; sig < 32; sig++) signal(sig, SIG_IGN);   /* `pkill name` finds this process too */
+    for (int fd = 0; fd <= top; fd++) if (fd != rd) close(fd);
+    if (chdir("/") != 0) {}
+    PwMsg on[PW_MAX], m;
+    int n = 0;
+    for (;;) {
+        size_t have = 0;
+        while (have < sizeof m) {
+            ssize_t r = read(rd, (char*)&m + have, sizeof m - have);
+            if (r < 0 && errno == EINTR) continue;
+            if (r <= 0) goto over;
+            have += (size_t)r;
+        }
+        if (m.pid > 0) { if (n < PW_MAX) on[n++] = m; }
+        else for (int i = 0; i < n; i++) if (on[i].pid == -m.pid) { on[i] = on[--n]; break; }
+    }
+over:
+    for (int i = 0; i < n; i++) {
+        if (on[i].born > 0) {   /* ended by itself, and we were killed before we saw it: what it started stays */
+            int64_t now = proc_born((pid_t)on[i].pid);
+            if (now != -1 && now != on[i].born) continue;
+        }
+        kill(-(pid_t)on[i].pid, SIGKILL);
+    }
+    _exit(0);
+}
+
+static int proc_top_fd(void) {
+    int top = -1;
+#ifdef __APPLE__
+    DIR* d = opendir("/dev/fd");
+#else
+    DIR* d = opendir("/proc/self/fd");
+#endif
+    if (d) {
+        struct dirent* e;
+        while ((e = readdir(d)) != NULL) { int fd = atoi(e->d_name); if (fd > top) top = fd; }
+        closedir(d);
+    }
+    if (top >= 0) return top;
+    long most = sysconf(_SC_OPEN_MAX);
+    return most > 0 && most < 65536 ? (int)most : 65536;
+}
+
+static void proc_watch(void) {
+    if (g_pw_wr >= 0) return;
+    int p[2];
+    if (pipe(p) != 0) return;
+    int rd = fcntl(p[0], F_DUPFD_CLOEXEC, 3), wr = fcntl(p[1], F_DUPFD_CLOEXEC, 3);   /* 0 to 2 may be free, and a child fills them */
+    close(p[0]); close(p[1]);
+    int top = proc_top_fd();
+    pid_t one = rd < 0 || wr < 0 ? -1 : fork();
+    if (one < 0) { if (rd >= 0) close(rd); if (wr >= 0) close(wr); return; }
+    if (one == 0) {
+        setsid();
+        if (fork() == 0) pw_main(rd, top);
+        _exit(0);
+    }
+    while (waitpid(one, NULL, 0) < 0 && errno == EINTR) {}
+    fcntl(wr, F_SETFL, O_NONBLOCK);
+    g_pw_rd = rd; g_pw_wr = wr;
+}
+
+static void pw_tell(int64_t pid, int64_t born) {
+    if (g_pw_wr < 0) return;
+    PwMsg m = { pid, born };
+    for (int turn = 0; turn < 10; turn++) {
+        ssize_t w = write(g_pw_wr, &m, sizeof m);   /* whole or not at all: far below what a pipe takes in one piece */
+        if (w >= 0 || (errno != EAGAIN && errno != EINTR)) return;
+        struct pollfd pf = { g_pw_wr, POLLOUT, 0 };
+        poll(&pf, 1, 100);
+    }
 }
 #endif
 
@@ -11990,6 +12118,7 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
     CloseHandle(pi.hProcess);
     if (job) { if (timed_out || capped) CloseHandle(job); else proc_job_let_go(job); }
 #else
+    proc_watch();
     int pfd[3][2];   /* its stdout, its stderr, and why it could not be started: nothing comes on that one when it was */
     for (int k = 0; k < 3; k++) if (pipe(pfd[k]) != 0) {
         while (k-- > 0) { close(pfd[k][0]); close(pfd[k][1]); }
@@ -12004,6 +12133,7 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
     pid_t pid = fork();
     if (pid == 0) {
         setpgid(0, 0);
+        pw_tell(getpid(), proc_born(0));
         /* our own stdin, stdout or stderr may be closed, so an end of a pipe can be 0, 1 or 2 itself: move them out of the way first */
         int o = fcntl(pfd[0][1], F_DUPFD, 3), e = fcntl(pfd[1][1], F_DUPFD, 3), w = fcntl(pfd[2][1], F_DUPFD_CLOEXEC, 3);
         for (int k = 0; k < 3; k++) { close(pfd[k][0]); close(pfd[k][1]); }
@@ -12026,7 +12156,7 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
         ssize_t er;
         do { er = read(pfd[2][0], &start_err, sizeof start_err); } while (er < 0 && errno == EINTR);
         if (er != (ssize_t)sizeof start_err) start_err = 0;
-        else while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+        else { while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {} pw_tell(-(int64_t)pid, 0); }
     }
     close(pfd[2][0]);
     if (start_err != 0) {   /* B94: this was Pass with exit code 127 and no text */
@@ -12077,6 +12207,7 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
     if (timed_out || capped) { if (reaped) kill(-pid, SIGKILL); else proc_tree_kill(pid); }
     close(pfd[0][0]); close(pfd[1][0]);
     if (!reaped) while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    pw_tell(-(int64_t)pid, 0);
     rc = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
 #endif
     HuaVal out = timed_out ? hua_fail(hua_text("proc: timed out"))
@@ -12111,10 +12242,12 @@ typedef struct {
     char err[120];
     int64_t owner;             /* the proc.fake that started it; 0 = a real program */
     bool rw, in_closed;        /* start_rw: the program's input is a pipe; in_closed once close_input ran (or the program ended) */
+    bool adopted;              /* runner.adopt: a program that is not our child. No pipes, no exit code, and closing it does not end it */
+    int64_t born; char* token; /* adopted: when it started (with its id: which one it is); a fake's token */
 #ifdef _WIN32
     HANDLE rd, proc, job, wr_in;
 #else
-    int fd; pid_t pid; int infd;
+    int fd; pid_t pid; int infd;   /* adopted: fd tells its end (a pidfd or a kqueue), -1 when the system has none */
 #endif
 } PsSlot;
 static PsSlot** g_ps = NULL;           /* grows as needed; a slot stays where it is */
@@ -12133,16 +12266,11 @@ static PsSlot* ps_get(HuaVal id) {
 
 static HuaVal ps_no_start(const char* why) { g_ps_why = why; return hua_int(0); }
 static void ps_pump(PsSlot* s);
+static void ad_look(PsSlot* s, int64_t ms);
 
-/* A free place for one more running program, or -1 when 16 are running (one that ended without anybody asking is noticed here). */
-static int ps_free_slot(int64_t owner) {
-    int running = 0, slot = -1;
-    for (int i = 0; i < g_ps_cap; i++) if (g_ps[i]->used && g_ps[i]->state == 0 && g_ps[i]->owner == owner) running++;
-    if (running >= PS_RUNNING) {
-        running = 0;
-        for (int i = 0; i < g_ps_cap; i++) if (g_ps[i]->used && g_ps[i]->owner == owner) { if (g_ps[i]->state == 0) ps_pump(g_ps[i]); if (g_ps[i]->state == 0) running++; }
-        if (running >= PS_RUNNING) return -1;
-    }
+/* A free place in the table, which grows as needed; -1 when there is no memory for more. */
+static int ps_slot(void) {
+    int slot = -1;
     for (int i = 0; i < g_ps_cap; i++) if (!g_ps[i]->used) { slot = i; break; }
     if (slot < 0 && g_ps_cap < (1 << PS_ID_BITS) - 1) {
         /* not xmalloc: the table outlives the example that made it grow, whose memory is freed when it faults */
@@ -12155,14 +12283,27 @@ static int ps_free_slot(int64_t owner) {
     return slot;
 }
 
+/* A free place for one more running program, or -1 when 16 are running (one that ended without anybody asking is noticed here). */
+static int ps_free_slot(int64_t owner) {
+    int running = 0;
+    for (int i = 0; i < g_ps_cap; i++) if (g_ps[i]->used && !g_ps[i]->adopted && g_ps[i]->state == 0 && g_ps[i]->owner == owner) running++;
+    if (running >= PS_RUNNING) {
+        running = 0;
+        for (int i = 0; i < g_ps_cap; i++) if (g_ps[i]->used && !g_ps[i]->adopted && g_ps[i]->owner == owner) { if (g_ps[i]->state == 0) ps_pump(g_ps[i]); if (g_ps[i]->state == 0) running++; }
+        if (running >= PS_RUNNING) return -1;
+    }
+    return ps_slot();
+}
+
 static void ps_stop(PsSlot* s) {
-    if (s->fake || s->state != 0) return;
+    if (s->fake || s->adopted || s->state != 0) return;
 #ifdef _WIN32
     if (s->job) TerminateJobObject(s->job, 1); else if (s->proc) TerminateProcess(s->proc, 1);
     if (s->proc) WaitForSingleObject(s->proc, 2000);
 #else
     proc_tree_kill(s->pid);
     int st; while (waitpid(s->pid, &st, 0) < 0 && errno == EINTR) {}
+    pw_tell(-(int64_t)s->pid, 0);
 #endif
     s->state = 2;
 }
@@ -12177,7 +12318,7 @@ static void ps_release(PsSlot* s) {
     if (!s->fake && s->fd >= 0) close(s->fd);
     if (!s->fake && s->rw && !s->in_closed && s->infd >= 0) close(s->infd);
 #endif
-    free(s->base); free(s->fakeout);
+    free(s->base); free(s->fakeout); free(s->token);
     memset(s, 0, sizeof(*s));
 }
 
@@ -12230,6 +12371,7 @@ static bool ps_read_some(PsSlot* s, size_t max) {
 /* pull whatever the program has written (never more than PS_BUF_CAP held while it runs), and notice its end */
 static void ps_pump(PsSlot* s) {
     if (s->fake) return;
+    if (s->adopted) { ad_look(s, 0); return; }
     while (s->len < PS_BUF_CAP && ps_read_some(s, PS_BUF_CAP - s->len)) {}
     if (s->state != 0) return;
 #ifdef _WIN32
@@ -12244,6 +12386,7 @@ static void ps_pump(PsSlot* s) {
 #else
     int st = 0;
     if (waitpid(s->pid, &st, WNOHANG) != s->pid) return;
+    pw_tell(-(int64_t)s->pid, 0);
     s->code = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
     if (s->rw && s->infd >= 0) { close(s->infd); s->infd = -1; }
 #endif
@@ -12374,6 +12517,7 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
 #else
     char* prog = proc_program(ex, wd);
     if (!prog) return ps_no_start("could not start the program");
+    proc_watch();
     char** av = (char**)xmalloc(sizeof(char*) * (size_t)(n + 2));
     av[0] = prog;
     for (int64_t i = 0; i < n; i++) av[i + 1] = args.as.l->items[i].as.t;
@@ -12389,6 +12533,7 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
     if (pid < 0) { close(pfd[0]); close(pfd[1]); close(efd[0]); close(efd[1]); if (rw) { close(ifd[0]); close(ifd[1]); } xfree(av); xfree(prog); proc_envp_free(envp); return ps_no_start("could not start the program"); }
     if (pid == 0) {
         setpgid(0, 0);
+        pw_tell(getpid(), proc_born(0));
         if (rw) { dup2(ifd[0], 0); close(ifd[0]); close(ifd[1]); }
         else {
             int nul = open("/dev/null", O_RDONLY);
@@ -12412,6 +12557,7 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
     close(efd[0]);
     if (er > 0) {   /* exec or chdir failed in the child */
         int st; while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+        pw_tell(-(int64_t)pid, 0);
         close(pfd[0]);
         if (rw) close(ifd[1]);
         return ps_no_start("could not start the program");
@@ -12429,14 +12575,275 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
 HuaVal hua_proc_start(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) { return proc_start_impl(cap, exe, args, cwd, false); }
 HuaVal hua_proc_start_rw(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) { return proc_start_impl(cap, exe, args, cwd, true); }
 
+/* ---------------------------------------------------------------- proc: programs that outlive ours (start_detached / adopt)
+   start_detached gives a token that names the process for good: its id and when it started (Linux: and which start of the system).
+   adopt(token) -> Int? takes it up again, also from another program or after a restart of ours: Absent when it has ended or may not be
+   controlled, never when it merely cannot be looked at (that is a fault, or a server would start a second one). */
+#define AD_OPEN 64        /* adopted ids at once */
+#define TOKEN_ROOM 96
+typedef struct { int64_t owner; char* token; bool started, over; } FdRec;   /* what a proc.fake knows of its detached programs */
+static FdRec* g_fd = NULL;
+static int g_fd_len = 0, g_fd_cap = 0;
+
+static FdRec* fd_rec(int64_t owner, const char* token, bool make) {
+    for (int i = g_fd_len - 1; i >= 0; i--) if (g_fd[i].owner == owner && strcmp(g_fd[i].token, token) == 0) return &g_fd[i];
+    if (!make) return NULL;
+    if (g_fd_len == g_fd_cap) {   /* not xmalloc: it outlives the example that made it grow */
+        int nc = g_fd_cap ? g_fd_cap * 2 : 16;
+        FdRec* more = (FdRec*)realloc(g_fd, (size_t)nc * sizeof(FdRec));
+        if (!more) hua_fault("R809", "out of memory");
+        g_fd = more; g_fd_cap = nc;
+    }
+    char* t = (char*)malloc(strlen(token) + 1);
+    if (!t) hua_fault("R809", "out of memory");
+    strcpy(t, token);
+    FdRec r = { owner, t, false, false };
+    g_fd[g_fd_len] = r;
+    return &g_fd[g_fd_len++];
+}
+
+#ifdef _WIN32
+static int64_t proc_born_win(HANDLE h) {
+    FILETIME made, ended, kernel, user;
+    if (!GetProcessTimes(h, &made, &ended, &kernel, &user)) return 0;
+    return ((int64_t)made.dwHighDateTime << 32) | made.dwLowDateTime;
+}
+static void token_write(char* out, int64_t pid, int64_t born) { snprintf(out, TOKEN_ROOM, "w:%lld:%lld", (long long)pid, (long long)born); }
+
+/* The job that lets a later program end this one with all it started. A job is found by its name only while somebody holds it open, so
+   the program itself is given a handle, which goes with it. No limits: nothing ends when a handle closes, and what it detaches leaves. */
+static void detached_job_name(wchar_t* out, size_t room, DWORD pid, int64_t born) {
+    swprintf(out, room, L"Global\\hua-detached-%lu-%lld", (unsigned long)pid, (long long)born);
+}
+static void detached_job(HANDLE proc, DWORD pid, int64_t born) {
+    wchar_t name[80];
+    detached_job_name(name, 80, pid, born);
+    HANDLE job = CreateJobObjectW(NULL, name);
+    if (!job) return;
+    if (GetLastError() != ERROR_ALREADY_EXISTS) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
+        memset(&jl, 0, sizeof(jl));
+        jl.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &jl, sizeof(jl));
+        HANDLE theirs;
+        if (AssignProcessToJobObject(job, proc)) DuplicateHandle(GetCurrentProcess(), job, proc, &theirs, JOB_OBJECT_QUERY, FALSE, 0);
+    }
+    CloseHandle(job);
+}
+#else
+static char g_boot[64];   /* Linux: which start of the system this is; "none" when it does not say (then nothing can be adopted) */
+/* false: it could not be read now, for lack of a file handle */
+static bool token_boot(void) {
+    if (g_boot[0]) return true;
+#ifdef __linux__
+    int fd = open("/proc/sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC);
+    if (fd < 0 && (errno == EMFILE || errno == ENFILE || errno == ENOMEM)) return false;
+    char b[64];
+    ssize_t got = fd < 0 ? 0 : read(fd, b, 36);
+    if (fd >= 0) close(fd);
+    for (ssize_t i = 0; i < got; i++) if (!hua_isxdigit_a((unsigned char)b[i]) && b[i] != '-') got = 0;
+    if (got == 36) { memcpy(g_boot, b, 36); g_boot[36] = 0; }
+    else strcpy(g_boot, "none");
+#else
+    strcpy(g_boot, "mac");   /* a start time is a date there, so a restart needs no name */
+#endif
+    return true;
+}
+static void token_write(char* out, int64_t pid, int64_t born) {
+    snprintf(out, TOKEN_ROOM, "p:%lld:%lld:%s", (long long)pid, (long long)born, g_boot);
+}
+
+/* What tells the end of a process that is not our child: a pidfd or a kqueue. -1: the system has none; -2: no such process. */
+static int ad_watch(pid_t pid) {
+#ifdef __APPLE__
+    int kq = kqueue();
+    if (kq < 0) return -1;
+    struct kevent ev;
+    EV_SET(&ev, pid, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
+    if (kevent(kq, &ev, 1, NULL, 0, NULL) == 0) return kq;
+    int why = errno;
+    close(kq);
+    return why == ESRCH ? -2 : -1;
+#elif defined(__linux__)
+#ifndef SYS_pidfd_open
+#define SYS_pidfd_open 434
+#endif
+    int fd = (int)syscall(SYS_pidfd_open, pid, 0);
+    if (fd >= 0) return fd;
+    return errno == ESRCH ? -2 : -1;
+#else
+    (void)pid;
+    return -1;
+#endif
+}
+#endif
+
+static int64_t rt_mono_ms(void);
+/* Notices the end of a real adopted program: now (ms 0), within `ms`, or whenever it comes (-1). */
+static void ad_look(PsSlot* s, int64_t ms) {
+    if (s->fake || s->state != 0) return;
+#ifdef _WIN32
+    if (WaitForSingleObject(s->proc, ms < 0 ? INFINITE : (DWORD)ms) == WAIT_OBJECT_0) s->state = 1;
+#else
+    int64_t t0 = rt_mono_ms();
+    for (;;) {
+        int64_t left = ms < 0 ? 1000 : ms - (rt_mono_ms() - t0);
+        if (left < 0) left = 0;
+        if (s->fd >= 0) {
+#ifdef __APPLE__
+            struct kevent ev;
+            struct timespec ts = { (time_t)(left / 1000), (long)(left % 1000) * 1000000 };
+            if (kevent(s->fd, NULL, 0, &ev, 1, &ts) > 0) { s->state = 1; return; }
+#else
+            struct pollfd pf = { s->fd, POLLIN, 0 };
+            if (poll(&pf, 1, (int)left) > 0) { s->state = 1; return; }
+#endif
+        } else {
+            int64_t now = proc_born(s->pid);
+            if (now != -1 && now != s->born) { s->state = 1; return; }
+            if (left > 0) usleep(left < 50 ? (useconds_t)left * 1000 : 50000);
+        }
+        if (ms >= 0 && rt_mono_ms() - t0 >= ms) return;
+    }
+#endif
+}
+
+/* The program of `s` is over (1 ended, 2 killed by us) for every id of ours; a fake one cannot be adopted again, as a real one. */
+static void ad_over(PsSlot* s, int state) {
+    if (s->fake) fd_rec(s->owner, s->token, true)->over = true;
+    for (int i = 0; i < g_ps_cap; i++) {   /* every id of ours for the same program */
+        PsSlot* o = g_ps[i];
+        if (!o->used || !o->adopted || o->owner != s->owner || (o != s && o->state != 0)) continue;
+#ifdef _WIN32
+        bool same = s->fake ? strcmp(o->token, s->token) == 0 : o->born == s->born && GetProcessId(o->proc) == GetProcessId(s->proc);
+#else
+        bool same = s->fake ? strcmp(o->token, s->token) == 0 : o->born == s->born && o->pid == s->pid;
+#endif
+        if (same) o->state = state;
+    }
+}
+
+/* Ends an adopted program and what it started: its job on Windows (the one process when it has none), elsewhere its process group. */
+static void ad_kill(PsSlot* s) {
+    ad_look(s, 0);
+    if (s->state != 0) return;
+    if (!s->fake) {
+#ifdef _WIN32
+        BOOL sent = s->job && TerminateJobObject(s->job, 1);
+        if (!sent) sent = TerminateProcess(s->proc, 1);
+        ad_look(s, sent ? 2000 : 0);
+#else
+        pid_t group = getpgid(s->pid);
+        if (group > 1) kill(-group, SIGKILL);
+        bool sent = kill(s->pid, SIGKILL) == 0 || errno == ESRCH;
+        ad_look(s, sent ? 2000 : 0);
+#endif
+        if (!sent) return;   /* not ours to end any more: it is still "running", or was found "ended" */
+    }
+    ad_over(s, 2);
+}
+
+static bool ad_full(int64_t owner) {
+    int open = 0;
+    for (int i = 0; i < g_ps_cap; i++) if (g_ps[i]->used && g_ps[i]->adopted && g_ps[i]->owner == owner) open++;
+    return open >= AD_OPEN;
+}
+
+/* A new id for an adopted program; *s is filled in by the caller. NULL when there is no room (the caller lets go of what it holds and faults). */
+static PsSlot* ad_slot(int64_t owner, HuaVal* id) {
+    int slot = ad_full(owner) ? -1 : ps_slot();
+    if (slot < 0) return NULL;
+    PsSlot* s = g_ps[slot];
+    memset(s, 0, sizeof(*s));
+    if (!g_ps_atexit) { atexit(ps_cleanup); g_ps_atexit = true; }
+    s->used = s->adopted = true;
+    s->owner = owner;
+    s->gen = ++g_ps_gen;
+#ifndef _WIN32
+    s->fd = s->infd = -1;
+#endif
+    *id = hua_hold(hua_int((s->gen << PS_ID_BITS) | (slot + 1)));
+    return s;
+}
+static void ad_no_room(int64_t owner) { hua_fault("R809", ad_full(owner) ? "proc: more than 64 adopted programs" : "out of memory"); }
+static void ad_unknown(void) { hua_fault("R809", "proc: cannot tell whether the program runs (the system has no file handle or memory left)"); }
+
+HuaVal hua_proc_adopt(HuaVal cap, HuaVal token) {
+    const char* t = (token.tag == HUA_TEXT && token.as.t) ? token.as.t : "";
+    HuaVal id;
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_procs) {
+        int64_t owner = cap.as.cap->fake_seq;
+        FdRec* r = fd_rec(owner, t, false);
+        if (r && r->over) return hua_absent();
+        if (!r || !r->started) {
+            SB key = {0};
+            sb_str(&key, "adopt:");
+            sb_str(&key, t);
+            HuaVal opt = hua_map_get(*cap.as.cap->fake_procs, hua_text(key.buf));
+            xfree(key.buf);
+            if (!opt.as.opt.has) return hua_absent();
+        }
+        char* mine = (char*)malloc(strlen(t) + 1);
+        PsSlot* s = mine ? ad_slot(owner, &id) : NULL;
+        if (!s) { free(mine); ad_no_room(owner); }
+        strcpy(mine, t);
+        s->fake = true;
+        s->token = mine;
+        return id;
+    }
+    /* only the exact text token_write makes is a token */
+    long long pid = 0, born = 0;
+    char again[TOKEN_ROOM];
+#ifdef _WIN32
+    if (sscanf(t, "w:%10lld:%19lld", &pid, &born) != 2 || pid <= 0 || pid > 0xffffffffLL || born <= 0) return hua_absent();
+    token_write(again, pid, born);
+    if (strcmp(again, t) != 0) return hua_absent();
+    HANDLE h = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, (DWORD)pid);
+    if (!h) {
+        DWORD why = GetLastError();
+        if (why != ERROR_INVALID_PARAMETER && why != ERROR_ACCESS_DENIED) ad_unknown();
+        return hua_absent();
+    }
+    if (proc_born_win(h) != born || WaitForSingleObject(h, 0) == WAIT_OBJECT_0) { CloseHandle(h); return hua_absent(); }
+    wchar_t name[80];
+    detached_job_name(name, 80, (DWORD)pid, born);
+    HANDLE job = OpenJobObjectW(JOB_OBJECT_TERMINATE | JOB_OBJECT_QUERY, FALSE, name);
+    BOOL in = FALSE;
+    if (job && (!IsProcessInJob(h, job, &in) || !in)) { CloseHandle(job); job = NULL; }
+    PsSlot* s = ad_slot(0, &id);
+    if (!s) { CloseHandle(h); if (job) CloseHandle(job); ad_no_room(0); }
+    s->proc = h; s->job = job;
+#else
+    if (sscanf(t, "p:%10lld:%19lld:", &pid, &born) != 2 || pid <= 1 || pid > 0x7fffffffLL || born <= 0) return hua_absent();
+    if (!token_boot()) ad_unknown();
+    if (strcmp(g_boot, "none") == 0) return hua_absent();
+    token_write(again, pid, born);
+    if (strcmp(again, t) != 0) return hua_absent();
+    int fd = ad_watch((pid_t)pid);   /* first the watch, then which process it is: from here on the id cannot pass to another unseen */
+    if (fd == -2) return hua_absent();
+    int64_t now = proc_born((pid_t)pid);
+    if (now != born || kill((pid_t)pid, 0) != 0) {
+        if (fd >= 0) close(fd);
+        if (now == -1) ad_unknown();
+        return hua_absent();
+    }
+    PsSlot* s = ad_slot(0, &id);
+    if (!s) { if (fd >= 0) close(fd); ad_no_room(0); }
+    s->fd = fd; s->pid = (pid_t)pid;
+#endif
+    s->born = born;
+    return id;
+}
+
 /* proc.start_detached(program, [args], cwd): a program that keeps running after this one ends. No pipes: its input and
-   output go nowhere, and there is no id to poll or kill. Windows: no job of ours, its own process group, no console
+   output go nowhere. Gives the token that adopt takes. Windows: its own process group, no console, and a job of its own that ends nothing
    (a job another tool put THIS program in still applies, unless that job allows breaking away; run_args and start's do). Elsewhere: its own
    session, forked twice so it is never a zombie of ours. UNTESTED-MAC. */
 HuaVal hua_proc_start_detached(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) {
     const char* ex = (exe.tag == HUA_TEXT && exe.as.t) ? exe.as.t : "";
     const char* wd = (cwd.tag == HUA_TEXT && cwd.as.t) ? cwd.as.t : "";
     int64_t n = (args.tag == HUA_LIST && args.as.l) ? args.as.l->len : 0;
+    char token[TOKEN_ROOM];
     if (!ex[0]) return hua_fail(hua_text("proc: no program named"));
     for (int64_t i = 0; i < n; i++)
         if (args.as.l->items[i].tag != HUA_TEXT) return hua_fail(hua_text("proc: every argument must be Text"));
@@ -12453,7 +12860,11 @@ HuaVal hua_proc_start_detached(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) 
         HuaVal opt = hua_map_get(*cap.as.cap->fake_procs, fkey);
         xfree(key.buf);
         if (!opt.as.opt.has) return hua_fail(hua_text("proc: could not start the program"));
-        return hua_pass(hua_nothing());
+        int64_t owner = cap.as.cap->fake_seq, nth = 1;
+        for (int i = 0; i < g_fd_len; i++) if (g_fd[i].owner == owner && g_fd[i].started) nth++;
+        snprintf(token, sizeof token, "fake:%lld", (long long)nth);
+        fd_rec(owner, token, true)->started = true;
+        return hua_pass(hua_text(token));
     }
     bool started = false;
 #ifdef _WIN32
@@ -12467,12 +12878,20 @@ HuaVal hua_proc_start_detached(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) 
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi;
     memset(&pi, 0, sizeof(pi));
-    DWORD flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | (wenv ? CREATE_UNICODE_ENVIRONMENT : 0);
+    DWORD flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED | (wenv ? CREATE_UNICODE_ENVIRONMENT : 0);
     BOOL ok = CreateProcessW(wapp, wcl, NULL, NULL, FALSE, flags | CREATE_BREAKAWAY_FROM_JOB, wenv, wcwd, &si, &pi);
     if (!ok && GetLastError() == ERROR_ACCESS_DENIED) ok = CreateProcessW(wapp, wcl, NULL, NULL, FALSE, flags, wenv, wcwd, &si, &pi);
     xfree(wapp); xfree(wcl); xfree(wcwd); xfree(wenv);
-    if (ok) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); started = true; }
+    if (ok) {
+        int64_t born = proc_born_win(pi.hProcess);
+        detached_job(pi.hProcess, pi.dwProcessId, born);
+        ResumeThread(pi.hThread);
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+        token_write(token, (int64_t)pi.dwProcessId, born);
+        started = true;
+    }
 #else
+    if (!token_boot()) return hua_fail(hua_text("proc: could not start the program"));   /* no file handle left */
     char* prog = proc_program(ex, wd);
     if (!prog) return proc_no_start(ex, "cannot be looked up: the current folder is gone");
     char** av = (char**)xmalloc(sizeof(char*) * (size_t)(n + 2));
@@ -12482,43 +12901,57 @@ HuaVal hua_proc_start_detached(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) 
     int efd[2];
     if (pipe(efd) != 0) { xfree(av); xfree(prog); return hua_fail(hua_text("proc: could not start the program")); }
     fcntl(efd[1], F_SETFD, FD_CLOEXEC);
+    if (efd[1] < 3) { int up = fcntl(efd[1], F_DUPFD_CLOEXEC, 3); if (up >= 0) { close(efd[1]); efd[1] = up; } }   /* the child fills 0 to 2 */
     char** envp = proc_envp(cap);
+    PwMsg who = { 0, 0 };   /* the program says which process it is; a second message, with id 0, says that it could not be started */
+    const PwMsg no = { 0, 0 };
     fflush(stdout);
     pid_t pid = fork();
     if (pid == 0) {
         close(efd[0]);
         setsid();
         pid_t two = fork();
-        if (two != 0) { if (two < 0) { char c = 1; if (write(efd[1], &c, 1) < 0) {} } _exit(0); }
+        if (two != 0) { if (two < 0 && write(efd[1], &no, sizeof no) < 0) {} _exit(0); }
+        who.pid = getpid();
+        who.born = proc_born(0);
+        if (who.born < 0) { if (write(efd[1], &no, sizeof no) < 0) {} _exit(127); }
+        if (write(efd[1], &who, sizeof who) < 0) {}
         int nul = open("/dev/null", O_RDWR);
         if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); if (nul > 2) close(nul); }
-        if (wd[0] && chdir(wd) != 0) { char c = 1; if (write(efd[1], &c, 1) < 0) {} _exit(127); }
+        if (wd[0] && chdir(wd) != 0) { if (write(efd[1], &no, sizeof no) < 0) {} _exit(127); }
         if (envp) environ = envp;
         execvp(prog, av);
-        { char c = 1; if (write(efd[1], &c, 1) < 0) {} }
+        if (write(efd[1], &no, sizeof no) < 0) {}
         _exit(127);
     }
     xfree(av); xfree(prog);
     proc_envp_free(envp);
     close(efd[1]);
     if (pid > 0) {
-        char c;
+        PwMsg m;
         ssize_t er;
-        do { er = read(efd[0], &c, 1); } while (er < 0 && errno == EINTR);
-        started = er == 0;
+        for (;;) {
+            er = read(efd[0], &m, sizeof m);
+            if (er < 0 && errno == EINTR) continue;
+            if (er != (ssize_t)sizeof m) break;
+            started = m.pid > 0;
+            if (!started) break;
+            who = m;
+        }
+        if (started) token_write(token, who.pid, who.born);
         int st;
         while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
     }
     close(efd[0]);
 #endif
     if (!started) return hua_fail(hua_text("proc: could not start the program"));
-    return hua_pass(hua_nothing());
+    return hua_pass(hua_text(token));
 }
 
 HuaVal hua_proc_poll(HuaVal cap, HuaVal id) {
     (void)cap;
     PsSlot* s = ps_get(id);
-    if (!s) return hua_text("");
+    if (!s || s->adopted) return hua_text("");
     if (s->fake) {
         if (s->state != 0) return hua_text("");
         if (!s->rw || s->in_closed) { s->state = 1; s->code = s->fakecode; }
@@ -12550,7 +12983,7 @@ static void ps_wait_data(PsSlot* s) {
 HuaVal hua_proc_read_line(HuaVal cap, HuaVal id) {
     (void)cap;
     PsSlot* s = ps_get(id);
-    if (!s) return hua_absent();
+    if (!s || s->adopted) return hua_absent();
     if (s->fake) {
         if (s->fakepos >= s->fakelen) { if (s->state == 0 && (!s->rw || s->in_closed)) { s->state = 1; s->code = s->fakecode; } return hua_absent(); }
         const char* st = s->fakeout + s->fakepos;
@@ -12578,12 +13011,17 @@ HuaVal hua_proc_read_line(HuaVal cap, HuaVal id) {
     }
 }
 
-/* proc.wait(id) -> Int?: waits for the program to end and gives its exit code; Absent for an unknown id or a program that was
-   killed. Output nobody has read yet stays for read_line (up to 8 MB; beyond that it is dropped so the program never blocks). */
+/* proc.wait(id) -> Int?: waits for the program to end and gives its exit code; Absent for an unknown id, a program that was
+   killed and an adopted one (waited for all the same). Output nobody has read yet stays for read_line (up to 8 MB; beyond that it is dropped so the program never blocks). */
 HuaVal hua_proc_wait(HuaVal cap, HuaVal id) {
     (void)cap;
     PsSlot* s = ps_get(id);
     if (!s) return hua_absent();
+    if (s->adopted) {
+        if (s->fake) { if (s->state == 0) ad_over(s, 1); }
+        else ad_look(s, -1);
+        return hua_absent();
+    }
     if (s->fake) {
         if (s->state == 0) { s->state = 1; s->code = s->fakecode; }
         return hua_hold(hua_int(s->state == 1 ? s->code : 0));
@@ -12609,6 +13047,7 @@ HuaVal hua_proc_state(HuaVal cap, HuaVal id) {
     ps_pump(s);
     if (s->state == 0) return hua_text("running");
     if (s->state == 2) return hua_text("killed");
+    if (s->adopted) return hua_text("ended");
     char out[40];
     snprintf(out, sizeof(out), "done:%d", s->code);
     return hua_text(out);
@@ -12617,7 +13056,8 @@ HuaVal hua_proc_state(HuaVal cap, HuaVal id) {
 HuaVal hua_proc_kill(HuaVal cap, HuaVal id) {
     (void)cap;
     PsSlot* s = ps_get(id);
-    if (s) { ps_pump(s); ps_stop(s); }
+    if (s && s->adopted) ad_kill(s);
+    else if (s) { ps_pump(s); ps_stop(s); }
     return hua_nothing();
 }
 
@@ -12662,6 +13102,7 @@ HuaVal hua_proc_write(HuaVal cap, HuaVal id, HuaVal data) {
     (void)cap;
     PsSlot* s = ps_get(id);
     if (!s) return hua_fail(hua_text("proc: no such process"));
+    if (s->adopted) return hua_fail(hua_text("proc: an adopted program has no pipes"));
     if (!s->rw) return hua_fail(hua_text("proc: the program was started with start, not start_rw: it has no input to write to"));
     if (s->in_closed) return hua_fail(hua_text("proc: the input is already closed"));
     const char* p; size_t n;

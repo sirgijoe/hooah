@@ -56,6 +56,7 @@ end
 >> _opens("fs.Read", "open") == "reader"
 >> _opens("ui.Ui", "open") == ""
 >> _opens("proc.Runner", "run") == ""
+>> _opens("proc.Runner", "adopt") == ""
 rule _opens(bt Text, m Text) Text
     key = bt + "." + m
     when key

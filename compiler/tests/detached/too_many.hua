@@ -1,0 +1,10 @@
+// the 65th adopted id at once is fault R809 (run.sh and run.ps1 read its text)
+rule main(sys)
+    r = proc.fake({"adopt:svc": ""})
+    each n from 1..66
+        if r.adopt("svc").is_absent
+            sys.print(f"{n} is absent")
+        end
+    end
+    sys.print("no fault")
+end

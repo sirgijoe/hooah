@@ -2327,6 +2327,13 @@ probe	compiler/tests/silent_wrong/not_a_program.hua
 probe	compiler/tests/silent_wrong/proc_read.hua
 # S2, S7, S8, S9 of the cold review (Dec 2026): run by child_procs/run.sh and run.ps1
 probe	compiler/tests/child_procs/child_procs.hua
+# start_detached's token and runner.adopt (Dec 2026); detached.hua and too_many.hua are run by detached/run.sh and run.ps1
+pass	compiler/tests/detached/fake.hua	13 examples: 13 passed
+probe	compiler/tests/detached/detached.hua
+probe	compiler/tests/detached/too_many.hua
+reject	compiler/tests/detached/reject_nothing.hua	rule `open` returns Text!Text, expected Nothing!Text
+reject	compiler/tests/detached/reject_compare.hua	`==` compares Text!Text with `Pass(Nothing)`, which are never equal: its `Pass` holds Text, not Nothing
+reject	compiler/tests/detached/reject_token_type.hua	argument 1 of `proc.Runner.adopt` must be Text, found Int
 # B28, B114 (Dec 2026): a change of a parameter that nobody can see is an error; a record field counts by itself; a dropped call to a rule that can only change its own copy too
 reject	compiler/tests/lost_change/add_to_list.hua	`out` is a copy here, the caller's list is unchanged, so this change is lost
 reject	compiler/tests/lost_change/field_unread.hua	`t.n` is a copy here, the caller's record is unchanged and `t.n` is not read again, so this change is lost

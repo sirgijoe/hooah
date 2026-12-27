@@ -23,6 +23,7 @@ step "http rules on every system" sh compiler/tests/http_same/run.sh
 step "http replies and limits"  sh compiler/tests/http_reply/run.sh
 step "wrong answers with no error" sh compiler/tests/silent_wrong/run.sh
 step "child programs"           sh compiler/tests/child_procs/run.sh
+step "programs that outlive ours" sh compiler/tests/detached/run.sh
 step "records changed in place"  sh compiler/tests/inplace/run.sh
 step "checked run mode"         sh compiler/tests/verify/run.sh
 step "many examples compile fast" sh compiler/tests/big_tests/run.sh

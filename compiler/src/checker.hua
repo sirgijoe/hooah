@@ -2472,6 +2472,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "proc.wait" => return "I"
         "proc.start_rw" => return "T,TL,T"
         "proc.start_detached" => return "T,TL,T"
+        "proc.adopt" => return "T"
         "proc.write" => return "I,TY"
         "proc.close_input" => return "I"
         "net.listen" => return "T"
@@ -3629,6 +3630,26 @@ rule _half_call(prog ast.ProgramAst, callee Int) Text
         _ => _ = 0
     end
     ""
+end
+
+// `Pass(Nothing)` compared with a Result of type `t` whose `Pass` holds something (`start_detached` gave Nothing until Dec 2026, now a Text).
+rule _never_nothing(prog ast.ProgramAst, id Int, t Text) Bool
+    if _top_bang(t) <= 0
+        return false
+    end
+    held = _res_side(t, "Pass")
+    when prog.exprs[id].kind
+        ast.ECall(callee, args, _) =>
+            if args.len != 1 or _half_call(prog, callee) != "Pass" or not _known_ty(held)
+                return false
+            end
+            when prog.exprs[args[0]].kind
+                ast.ENothing => return true
+                _ => return false
+            end
+        _ => return false
+    end
+    false
 end
 
 // The side of the Result type `t` that `Pass(..)` or `Fail(..)` fills: `Int` or `Text` of `Int!Text`.
@@ -5313,6 +5334,13 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 if op in ["==", "!="] and _cmp_clash(lt, rt)
                     prog.errors.add(f"line {ln}: `{op}` compares {lt} with {rt}, which are never equal; compare values of the same type (convert one first, e.g. `Text(n)` or `Int(s)`)")
                 end
+                if op in ["==", "!="] and (_never_nothing(prog, rhs, lt) or _never_nothing(prog, lhs, rt))
+                    full = lt
+                    if _top_bang(rt) > 0
+                        full = rt
+                    end
+                    prog.errors.add(f"line {ln}: `{op}` compares {full} with `Pass(Nothing)`, which are never equal: its `Pass` holds {_res_side(full, "Pass")}, not Nothing (test `.is_pass` when the value does not matter)")
+                end
                 if op in ["and", "or"] and ((_plain_type(lt) and lt != "Bool") or (_plain_type(rt) and rt != "Bool"))
                     prog.errors.add(f"line {ln}: `{op}` needs Bool operands, found {lt} and {rt}")
                 end
@@ -6461,7 +6489,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     else if bt == "proc.Runner" and mname == "start_rw"
                         ty = "Int"
                     else if bt == "proc.Runner" and mname == "start_detached" and args.len == 3
-                        ty = "Nothing!Text"
+                        ty = "Text!Text"
+                    else if bt == "proc.Runner" and mname == "adopt" and args.len == 1
+                        ty = "Int?"
                     else if bt == "proc.Runner" and mname == "write"
                         ty = "Nothing!Text"
                     else if bt == "proc.Runner" and mname == "close_input"
@@ -11566,7 +11596,8 @@ rule builtin_signatures() [Text]
         "`runner.with_env(vars)` -> `proc.Runner`",
         "`runner.start(program, [args], cwd)` -> `Int`",
         "`runner.start_rw(program, [args], cwd)` -> `Int`",
-        "`runner.start_detached(program, [args], cwd)` -> `Nothing fails Text`",
+        "`runner.start_detached(program, [args], cwd)` -> `Text fails Text`",
+        "`runner.adopt(token)` -> `Int?`",
         "`runner.read_line(id)` -> `Text?`",
         "`runner.wait(id)` -> `Int?`",
         "`runner.poll(id)` -> `Text`",

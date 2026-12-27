@@ -1,0 +1,8 @@
+// must be rejected: the result of start_detached is a Text (the token), not Nothing
+use proc
+
+>> proc.fake({"viewer": ""}).start_detached("viewer", [], "") == Pass(Nothing)
+
+rule main(sys)
+    sys.print("no")
+end

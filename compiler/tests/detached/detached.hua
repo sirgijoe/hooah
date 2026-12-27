@@ -1,0 +1,136 @@
+// Programs that outlive ours (Dec 2026). Run by run.sh and run.ps1 as `detached <part> <its own path> ..`; it is its own child too.
+//   give <me> <ms>            start `late` detached, print its token, end
+//   tree <me> <file>          start `twig` detached (it starts `late`), print the token, end
+//   take <token>              adopt, look, close; adopt, kill, look
+//   hold <token>              adopt, say so, stay (to be ended from outside)
+//   watch <me>                adopt a program that ends by itself
+//   wrong <me>                tokens that are not one
+//   parent <how> <me> <tag>   start children, say so, stay (to be killed)
+rule _look(r proc.Runner, id Int) Text
+    why = "written"
+    when r.write(id, "x")
+        Pass(_) => why = "written"
+        Fail(e) => why = e
+    end
+    f"{r.state(id)} [{r.poll(id)}] {r.read_line(id).is_absent} {why}"
+end
+
+rule _have(r proc.Runner, token Text) Text
+    when r.adopt(token)
+        Hold(id) =>
+            r.close(id)
+            "hold"
+        Absent => "absent"
+    end
+end
+
+rule _fine(token Text) Bool
+    ok = token.len > 0 and token.len <= 80
+    each c from token.chars
+        if not ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:-".contains(c))
+            ok = false
+        end
+    end
+    ok
+end
+
+rule main(sys) fails Text
+    r = sys.proc
+    a = sys.args
+    what = a[0]
+    if what == "late"
+        sys.clock.sleep(Int(a[1]).or(0))
+        if a.len > 2
+            sys.files.write(a[2], "alive").or_err("cannot write")?
+        end
+    else if what == "branch"
+        _ = r.run_args(a[1], ["late", "4000", a[2]], 0)
+    else if what == "twig"
+        // through the shell, so in no job or group of its own: only the kill of the whole tree reaches it
+        line = f"\"{a[1]}\" late 4000 \"{a[2]}\""
+        if a[1].ends_with(".exe")
+            line = f"\"{line}\""
+        end
+        _ = r.run(line)
+    else if what == "give"
+        sys.print(r.start_detached(a[1], ["late", a[2]], "")?)
+    else if what == "tree"
+        sys.print(r.start_detached(a[1], ["twig", a[1], a[2]], "")?)
+    else if what == "take"
+        first = r.adopt(a[1]).ok_or("the program is gone")?
+        sys.print(_look(r, first))
+        r.close_input(first)
+        r.close(first)
+        sys.print("closed: " + r.state(first))
+        id = r.adopt(a[1]).ok_or("closing ended the program")?
+        twin = r.adopt(a[1]).ok_or("no second id")?
+        r.kill(id)
+        sys.print(f"after kill: {r.state(id)}, {r.state(twin)}, wait {r.wait(id).is_absent}, adopt {_have(r, a[1])}")
+    else if what == "hold"
+        id = r.adopt(a[1]).ok_or("the program is gone")?
+        sys.print("holding " + r.state(id))
+        if a.len > 2
+            return Pass(Nothing)
+        end
+        sys.clock.sleep(30000)
+    else if what == "watch"
+        token = r.start_detached(a[1], ["late", "1500"], "")?
+        id = r.adopt(token).ok_or("the program is gone")?
+        twin = r.adopt(token).ok_or("no second id")?
+        t0 = sys.clock.mono_ms()
+        code = r.wait(id)
+        ms = sys.clock.mono_ms() - t0
+        sys.print(f"wait: {code.is_absent}, in time {ms > 700 and ms < 5000}, {r.state(id)}, {r.state(twin)}")
+        r.kill(id)
+        sys.print(f"kill after the end: {r.state(id)}, adopt {_have(r, token)}")
+        quick = r.start_detached(a[1], ["late", "0"], "")?
+        sys.clock.sleep(1500)
+        sys.print(f"quick: token {_fine(quick)}, adopt {_have(r, quick)}")
+    else if what == "wrong"
+        token = r.start_detached(a[1], ["late", "20000"], "")?
+        sys.print(f"token {_fine(token)}, adopt {_have(r, token)}")
+        parts = token.split(":")
+        other = parts
+        other[2] = Text(Int(parts[2]).or(0) + 1)
+        sys.print("another start: " + _have(r, other.join(":")))
+        each t from ["", "fake:1", "svc", token + " ", " " + token, token + ":", "p:1:1:none", "w:4:1", "p:-1:5:x", token.upper, "p:99999999999999999999:1:a"]
+            got = _have(r, t)
+            if got != "absent"
+                sys.print(f"[{t}] is {got}")
+            end
+        end
+        ids = [Int]()
+        each _ from 0..64
+            ids.add(r.adopt(token).or(0))
+        end
+        r.close(ids[5])
+        again = r.adopt(token)
+        sys.print(f"64 at once: {ids.unique.len}, one closed: {again.is_hold}")
+        r.kill(ids[0])
+        sys.print("after kill: " + _have(r, token))
+    else if what == "parent"
+        me = a[2]
+        tag = a[3]
+        _ = r.start_detached(me, ["late", "30000", tag + "-detached"], "")?
+        if a[1] == "run_args"
+            sys.print("ready")
+            _ = r.run_args(me, ["branch", me, tag + "-deep"], 0)
+        end
+        ids = [Int]()
+        if a[1] == "shell"
+            ids.add(r.start("sh", ["-c", f"sh -c 'sleep 30; : {tag}-deep' & sleep 30; : {tag}-deep"], ""))
+        else if a[1] == "left"
+            ids.add(r.start("sh", ["-c", f"sh -c 'sleep 30; : {tag}-left' & exit 0"], ""))
+            sys.clock.sleep(500)
+        else
+            ids.add(r.start(me, ["branch", me, tag + "-deep"], ""))
+            ids.add(r.start_rw(me, ["branch", me, tag + "-deep"], ""))
+        end
+        sys.print("ready")
+        sys.clock.sleep(30000)
+        each id from ids
+            r.close(id)
+        end
+    end
+    Pass(Nothing)
+end
