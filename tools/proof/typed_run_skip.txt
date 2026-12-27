@@ -2,3 +2,5 @@
 compiler/tests/app_dir_probe.hua
 # prints how long two loops took
 compiler/tests/l4/fold_speed.hua
+# changes the files of the folder it runs in, so a second run starts differently; run.sh and run.ps1 give it an empty folder
+compiler/tests/fs_confined/real.hua
