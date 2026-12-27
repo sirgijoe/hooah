@@ -843,6 +843,9 @@ rule lex(src Text) LexResult
                 col += 1
             end
             kind = "IDENT"
+            if buf.len > 255   // MSVC stops with C1064 on the C name of one far longer
+                errors.add(f"line {line}:{scol}: a name may be at most 255 characters (this one has {buf.len})")
+            end
             if _is_keyword(buf)
                 kind = "KW"
             end

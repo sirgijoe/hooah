@@ -75,6 +75,7 @@ data McpCfg
     is_win Bool
     allow_self Bool
     tmp_dir Text
+    tmp_tag Text   // random per server, so two servers never share a temporary file
 end
 
 rule _norm_path(p Text, is_win Bool) Text
@@ -278,7 +279,7 @@ end
 >> _project_refusal(fs.fake({"/w/hua.toml": "", "/w/s/a.hua": ""}), _test_cfg("/w/s"), "new/b.hua", "/w/s/new/b.hua").contains("module root")
 >> _project_refusal(fs.fake({"/w/hua.toml": "", "/w/s/hua.toml": "", "/w/s/a.hua": ""}), _test_cfg("/w/s"), "a.hua", "/w/s/a.hua") == ""
 rule _test_cfg(root Text) McpCfg
-    McpCfg(root, root, "/repo", "/repo/bin/hua", false, false, "/tmp")
+    McpCfg(root, root, "/repo", "/repo/bin/hua", false, false, "/tmp", "test")
 end
 
 // _confine_path for a file or folder whose project the command reads: its module root must be inside the workspace root too.
@@ -531,6 +532,19 @@ rule _with_notes(res ToolRes, notes [Text]) ToolRes
     ToolRes(notes.join("\n"), res.is_err)
 end
 
+// a patch body or edit list for the child `hua patch`: a file only this user reads, never written through a link someone left
+// at that name; write_new serves a disk without access rights
+rule _write_tmp(files fs.Files, p Text, text Text) Bool
+    when files.write_private(p, text)
+        Pass(_) => return true
+        Fail(_) => _ = 0
+    end
+    when files.write_new(p, text)
+        Pass(_) => return true
+        Fail(_) => return false
+    end
+end
+
 rule _call_patch(files fs.Files, runner proc.Runner, cfg McpCfg, args {Text: json.Value}, seq Int) ToolRes
     notes = [Text]()
     no_test = _bool_arg(args, "no_test", false)
@@ -651,8 +665,10 @@ rule _call_patch(files fs.Files, runner proc.Runner, cfg McpCfg, args {Text: jso
                         }
                         clean_edits.add(json.Map(cm))
                     end
-                    tpath = path.join(cfg.tmp_dir, f"hua_mcp_batch_{seq}.json")
-                    _ = files.write(tpath, json.emit(json.Map({"edits": json.List(clean_edits)})))
+                    tpath = path.join(cfg.tmp_dir, f"hua_mcp_{cfg.tmp_tag}_batch_{seq}.json")
+                    if not _write_tmp(files, tpath, json.emit(json.Map({"edits": json.List(clean_edits)})))
+                        return ToolRes(f"hua_patch: cannot write the temporary file {tpath}", true)
+                    end
                     cli = ["patch"]
                     if default_f != ""
                         cli.add(default_f)
@@ -682,8 +698,10 @@ rule _call_patch(files fs.Files, runner proc.Runner, cfg McpCfg, args {Text: jso
     when _confine_project(files, cfg, f_raw, true, "")
         Fail(e) => return ToolRes(e, true)
         Pass(f) =>
-            tpath = path.join(cfg.tmp_dir, f"hua_mcp_body_{seq}.hua")
-            _ = files.write(tpath, _str_arg(args, "body"))
+            tpath = path.join(cfg.tmp_dir, f"hua_mcp_{cfg.tmp_tag}_body_{seq}.hua")
+            if not _write_tmp(files, tpath, _str_arg(args, "body"))
+                return ToolRes(f"hua_patch: cannot write the temporary file {tpath}", true)
+            end
             cli = ["patch", f, target, "--body-file", tpath, "--root", cfg.work_root]
             if _bool_arg(args, "add", false)
                 cli.add("--add")

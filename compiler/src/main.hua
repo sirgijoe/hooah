@@ -3613,7 +3613,7 @@ rule main(sys) fails Text
         end
         bin_path = path.join(app_dir, bin_name)
         tmp_dir = sys.env("TEMP").or(sys.env("TMPDIR").or("/tmp"))
-        mcfg = mcp.McpCfg(work_root, raw_root, repo_root, bin_path, is_win, allow_self, tmp_dir)
+        mcfg = mcp.McpCfg(work_root, raw_root, repo_root, bin_path, is_win, allow_self, tmp_dir, f"{sys.random.int(100000000, 999999999)}")
         mcache = mcp.new_cache()
         acache = parser.new_ast_cache(33554432)
         mseq = 0

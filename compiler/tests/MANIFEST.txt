@@ -2388,6 +2388,7 @@ pass	compiler/tests/regex_long.hua	2 examples: 2 passed
 support	compiler/tests/apps_bugs1/deep_link.hua
 support	compiler/tests/apps_bugs1/bad_env.hua
 reject	compiler/tests/reject_bad_utf8.hua	not valid UTF-8
+reject	compiler/tests/reject_long_name.hua	a name may be at most 255 characters
 probe	compiler/tests/rv_faults/float_sqrt_neg.hua
 support	compiler/tests/apps_bugs1/port_taken.hua
 reject	compiler/tests/reject_read_as_files.hua	which can only read
