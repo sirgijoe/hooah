@@ -79,6 +79,7 @@ jobs:
         run: |
           sh ./compiler/tests/native_plugin/run.sh
           sh ./compiler/tests/sqlite_plugin/run.sh
+          sh ./compiler/tests/secrets_plugin/run.sh
           sh ./compiler/tests/image_plugin/run.sh
           sh ./compiler/tests/audio_plugin/run.sh
           sh ./compiler/tests/tls_plugin/run.sh

@@ -1,0 +1,18 @@
+set
+joe: [säcond]
+JOE: [upper]
+日本 /%:: [pattern 2560]
+empty: []
+nobody: [absent]
+BadSecret: the value is 2561 bytes; the limit is 2560
+longest names: long true
+joe: true
+JOE: true
+日本 /%:: true
+empty: true
+nobody: false
+joe: [absent]
+JOE: [absent]
+日本 /%:: [absent]
+empty: [absent]
+nobody: [absent]

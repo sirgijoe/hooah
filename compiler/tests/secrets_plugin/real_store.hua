@@ -1,0 +1,137 @@
+// real_store.hua: one step on the operating system's real secret store, for run.sh and run.ps1 (each step is its own process, so a
+// value that comes back was really stored). Usage: real_store <service> set|get|delete|limits|all|each|fence   The service must start hooah-test-.
+use secrets
+
+rule why(e secrets.Error) Text
+    when e
+        secrets.NotAvailable(t) => f"NotAvailable: {t}"
+        secrets.Refused(t) => f"Refused: {t}"
+        secrets.NeedsFullFiles(t) => f"NeedsFullFiles: {t}"
+        secrets.BadSecret(t) => f"BadSecret: {t}"
+        secrets.StoreFailed(code, t) => f"StoreFailed {code}: {t}"
+    end
+end
+
+// any bytes: 0, 1, .. 255, 0, ..
+rule pattern(n Int) Bytes
+    xs = [Int]()
+    each i from 0..n
+        xs.add(i % 256)
+    end
+    Bytes(xs).or(Bytes(""))
+end
+
+rule shown(b Bytes?) Text
+    when b
+        Absent => "absent"
+        Hold(v) =>
+            if v == pattern(2560)
+                return "pattern 2560"
+            end
+            v.as_text.or("other bytes")
+    end
+end
+
+rule set_all(st secrets.Store, service Text) [Text] fails secrets.Error
+    secrets.set_text(st, service, "joe", "first")?
+    secrets.set_text(st, service, "joe", "s\u{e4}cond")?
+    secrets.set_text(st, service, "JOE", "upper")?
+    secrets.set(st, service, "\u{65e5}\u{672c} /%:", pattern(2560))?
+    secrets.set(st, service, "empty", Bytes(""))?
+    Pass(["set"])
+end
+
+rule get_all(st secrets.Store, service Text) [Text] fails secrets.Error
+    out = [Text]()
+    each a from ["joe", "JOE", "\u{65e5}\u{672c} /%:", "empty", "nobody"]
+        v = secrets.get(st, service, a)?
+        out.add(f"{a}: [{shown(v)}]")
+    end
+    Pass(out)
+end
+
+rule delete_all(st secrets.Store, service Text) [Text] fails secrets.Error
+    out = [Text]()
+    each a from ["joe", "JOE", "\u{65e5}\u{672c} /%:", "empty", "nobody"]
+        there = secrets.delete(st, service, a)?
+        out.add(f"{a}: {there}")
+    end
+    Pass(out)
+end
+
+rule limits(st secrets.Store, service Text) [Text] fails secrets.Error
+    out = [Text]()
+    when secrets.set(st, service, "big", pattern(2561))
+        Pass(_) => out.add("stored 2561")
+        Fail(e) => out.add(why(e))
+    end
+    long = service + "s".repeat(255 - service.len)
+    secrets.set_text(st, long, "A".repeat(255), "long")?
+    back = secrets.get_text(st, long, "A".repeat(255))?
+    gone = secrets.delete(st, long, "A".repeat(255))?
+    out.add(f"longest names: {back.or("absent")} {gone}")
+    Pass(out)
+end
+
+// all four steps in one process (the stand-in library of run.sh keeps its items in memory)
+rule all(st secrets.Store, service Text) [Text] fails secrets.Error
+    out = set_all(st, service)?
+    out = out.concat(get_all(st, service)?)
+    out = out.concat(limits(st, service)?)
+    out = out.concat(delete_all(st, service)?)
+    out = out.concat(get_all(st, service)?)
+    Pass(out)
+end
+
+// one line a call, also when the calls fail
+rule each_call(st secrets.Store, service Text) [Text]
+    out = [Text]()
+    when secrets.set_text(st, service, "joe", "x")
+        Pass(_) => out.add("set: done")
+        Fail(e) => out.add("set: " + why(e))
+    end
+    when secrets.get(st, service, "joe")
+        Pass(v) => out.add("get: " + shown(v))
+        Fail(e) => out.add("get: " + why(e))
+    end
+    when secrets.delete(st, service, "joe")
+        Pass(b) => out.add(f"delete: {b}")
+        Fail(e) => out.add("delete: " + why(e))
+    end
+    out
+end
+
+rule step(files fs.Files, service Text, what Text) [Text] fails secrets.Error
+    st = secrets.open(files)?
+    when what
+        "set" => set_all(st, service)
+        "get" => get_all(st, service)
+        "delete" => delete_all(st, service)
+        "limits" => limits(st, service)
+        "all" => all(st, service)
+        _ => Pass(each_call(st, service))
+    end
+end
+
+rule opened(files fs.Files) Text
+    when secrets.open(files)
+        Pass(_) => "open"
+        Fail(e) => why(e)
+    end
+end
+
+rule main(sys) fails Text
+    if sys.args.len != 2 or not sys.args[0].starts_with("hooah-test-")
+        return Fail("usage: real_store hooah-test-<name> set|get|delete|limits|all|each|fence")
+    end
+    if sys.args[1] == "fence"
+        sys.print("fake: " + opened(fs.fake({"a": ""})))
+        sys.print("one folder: " + opened(sys.files.within(".")))
+        return Pass(Nothing)
+    end
+    when step(sys.files, sys.args[0], sys.args[1])
+        Pass(lines) => sys.print(lines)
+        Fail(e) => sys.print(why(e))
+    end
+    Pass(Nothing)
+end

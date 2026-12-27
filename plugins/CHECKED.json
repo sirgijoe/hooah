@@ -81,6 +81,10 @@
       "version": "0.1.0",
       "manifest": "sha256:bc28b3ac8f11e08eeb0ec905777cdee0b5d5806b62b5c1d747045074d89faddf"
     },
+    "secrets": {
+      "version": "0.1.0",
+      "manifest": "sha256:8026a909ae073362eb0476cc8df956bd9901fb06e0b09a54b9d46f19209155a0"
+    },
     "semver": {
       "version": "0.1.0",
       "manifest": "sha256:4bbe1229890229c16c199ec063ba2bea8d2d1f030fdeb8c8975b19c0b2b77515"
