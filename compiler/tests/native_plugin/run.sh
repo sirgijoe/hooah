@@ -5,7 +5,7 @@
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT" || exit 2
 SRC=compiler/tests/native_plugin/real_files.hua
 export HUA_PLUGIN_ROOT="$ROOT/plugins"
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; fail=0
+T=$(mktemp -d); trap 'rm -rf "$T" "$ROOT/build/native_plugin_links"' EXIT; fail=0
 bad() { echo "FAIL native_plugin: $1"; fail=1; }
 cat > "$T/want" <<'WANT'
 ok 5
@@ -16,6 +16,7 @@ fail 5: cannot open the file
 read_only writable: false
 full capability writable: true
 ok 5
+within: link made true, refused true, C calls 0, inside ok 5
 done
 WANT
 same() { grep -v "^compiled " "$1" > "$1.f"; cmp -s "$T/want" "$1.f" || { bad "$2 printed:"; cat "$1"; }; }
