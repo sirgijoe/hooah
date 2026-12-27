@@ -32,6 +32,7 @@
 #include <windows.h>
 #include <winhttp.h>
 #include <shellapi.h>
+#include <shlwapi.h>
 #include <io.h>
 #include <fcntl.h>
 #include <commdlg.h>
@@ -44,6 +45,7 @@
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "comdlg32.lib")
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "shlwapi.lib")
 /* RtlGenRandom: the OS random source on Windows (no extra headers needed) */
 BOOLEAN WINAPI SystemFunction036(PVOID RandomBuffer, ULONG RandomBufferLength);
 #else
@@ -13057,6 +13059,23 @@ HuaVal hua_proc_adopt(HuaVal cap, HuaVal token) {
 static bool open_is_address(const char* t) {
     return !strncmp(t, "http://", 7) || !strncmp(t, "https://", 8) || !strncmp(t, "mailto:", 7);
 }
+#ifdef _WIN32
+/* Is there a program for this file? Asked before opening: for a type nothing handles Windows puts up a "how do you want to open this"
+   box and the call waits for it, whatever the no-box flag says. */
+static bool open_has_program(const wchar_t* w) {
+    DWORD at = GetFileAttributesW(w);
+    if (at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY)) return true;
+    const wchar_t* dot = NULL;
+    for (const wchar_t* q = w; *q; q++) { if (*q == L'\\') dot = NULL; else if (*q == L'.') dot = q; }
+    if (!dot) return false;
+    if (!_wcsicmp(dot, L".lnk") || !_wcsicmp(dot, L".url")) return true;
+    wchar_t out[1024];
+    DWORD n = 1024;
+    if (AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_COMMAND, dot, NULL, out, &n) == S_OK) return true;
+    n = 1024;
+    return AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_APPID, dot, NULL, out, &n) == S_OK;
+}
+#endif
 HuaVal hua_proc_open_default(HuaVal cap, HuaVal target) {
     NEED_TEXT(target);
     const char* t = (target.tag == HUA_TEXT && target.as.t) ? target.as.t : "";
@@ -13080,6 +13099,7 @@ HuaVal hua_proc_open_default(HuaVal cap, HuaVal target) {
 #ifdef _WIN32
     wchar_t* w = address ? proc_wide(t) : path_wide(t);
     if (!address) for (wchar_t* q = w; *q; q++) if (*q == L'/') *q = L'\\';
+    if (!address && !open_has_program(w)) { xfree(w); return hua_fail(hua_text("open: the system has no program that opens it")); }
     HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     SHELLEXECUTEINFOW info;
     memset(&info, 0, sizeof(info));

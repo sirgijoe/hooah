@@ -2450,6 +2450,8 @@ pass	compiler/tests/sha/sha.hua	22 examples: 22 passed
 probe	compiler/tests/win_names/names.hua
 pass	compiler/tests/additions/pure.hua	60 examples: 60 passed
 probe	compiler/tests/additions/real.hua
+pass	compiler/tests/open_default/fake.hua	4 examples: 4 passed
+probe	compiler/tests/open_default/real.hua
 pass	compiler/tests/core_names/pbkdf2_same.hua	17 examples: 17 passed
 reject	compiler/tests/core_names/reject_pbkdf2_few.hua	`hash.pbkdf2_sha256` takes 4 argument(s)
 reject	compiler/tests/core_names/reject_pbkdf2_pw.hua	argument 1 of `hash.pbkdf2_sha256_raw` must be Text or Bytes
