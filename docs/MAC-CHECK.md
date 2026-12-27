@@ -37,6 +37,7 @@ sh tools/toolchain.sh status
 sh ./hua.sh run compiler/tests/ui_real/win_draw_image.hua
 ```
 - **Pass looks like:** a window titled `hua win draw_image test` opens showing the drawn 2x2/scaled RGB blocks without crashing; closing the window exits `0`. Also test typing, resizing, and clipboard in any UI app (e.g. `examples/apps/kiln.hua` or a small `sys.ui` loop).
+- Then the keys: `sh ./hua.sh run compiler/tests/ui_keys/keys.hua` and the table in `compiler/tests/ui_keys/BY-HAND.txt` (its macOS part too).
 - **Clears `UNTESTED-MAC`:** the Cocoa / AppKit / CoreGraphics layer (`open`, `step`, `draw_text`, `draw_image`, `place`, `screens`, `clip_set`/`clip_get`, `win_open`, `win_close`, `target`).
 
 ## 5. After All Steps Pass
