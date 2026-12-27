@@ -133,7 +133,7 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "fs:p" or key == "fs:src" or key == "fsstream:p" or key == "proc:src" or key == "path:a" or key == "path:b"
         return "\"a.txt\""
     end
-    if key == "fs:txt" or key == "fs:data" or key == "ui:txt" or key == "proc:data" or key == "ai:prompt" or key == "hash:x" or key == "hash:key" or key == "hash:msg"
+    if key == "fs:txt" or key == "fs:data" or key == "ui:txt" or key == "proc:data" or key == "proc:token" or key == "ai:prompt" or key == "hash:x" or key == "hash:key" or key == "hash:msg"
         return "\"hi\""
     end
     if key == "fs:dir" or key == "proc:cwd"
