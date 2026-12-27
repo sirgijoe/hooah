@@ -984,7 +984,7 @@ rule _merged(a Text, b Text) Text
 end
 
 rule is_std_mod(name Text) Bool
-    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "hex", "gzip", "jobs", "dialogs", "math", "bits", "net", "signal", "env"]
+    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "hex", "gzip", "jobs", "dialogs", "math", "bits", "net", "signal", "env", "keyring"]
 end
 
 // The functions each std module offers (from the checker's and codegen's call tables); empty for a module not listed.
@@ -1028,7 +1028,7 @@ rule _std_mod_fns(m Text) [Text]
         fns = ["fake", "BadAddress", "Unreachable", "TimedOut", "Closed", "Failed"]
     else if m == "signal"
         fns = ["fake"]
-    else if m == "env"
+    else if m == "env" or m == "keyring"
         fns = ["fake"]
     else if m == "dialogs"
         fns = ["fake"]
@@ -2367,6 +2367,7 @@ rule _recv_kind(bt Text) Text
         "net.Net" => return "net"
         "signal.Watch" => return "signal"
         "env.Env" => return "env"
+        "keyring.Keyring" => return "keyring"
         "ui.Ui" => return "ui"
         "ai.Model" => return "model"
         "json.Value" => return "jval"
@@ -2533,6 +2534,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "signal.trigger" => return "T"
         "env.get" => return "T"
         "mod:env.fake" => return "TM"
+        "mod:keyring.fake" => return "-"
         "mod:net.fake" => return "-"
         "mod:net.BadAddress" => return "T"
         "mod:net.Unreachable" => return "T,T"
@@ -5455,6 +5457,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "signal.Watch"
                     else if fname == "vars"
                         ty = "env.Env"
+                    else if fname == "secrets"
+                        ty = "keyring.Keyring"
                     else if fname == "dialogs"
                         ty = "dialogs.Picker"
                     else if fname == "ui"
@@ -6343,6 +6347,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "signal.Watch"
                     else if bt == "StdMod:env" and mname == "fake"
                         ty = "env.Env"
+                    else if bt == "StdMod:keyring" and mname == "fake"
+                        ty = "keyring.Keyring"
                     else if bt == "env.Env" and mname == "get"
                         ty = "Text?"
                     else if bt == "net.Net" and mname in ["listen", "accept", "connect", "udp_bind", "connect_start", "write_some"]
@@ -8909,7 +8915,7 @@ end
 
 // A `native rule` is a signature only. Its parameters and result must be kinds that cross to C (hua_plugin.h).
 rule _check_native_rule(prog ast.ProgramAst, env Env, r ast.RuleDecl) ast.ProgramAst
-    allowed = "Int, Float, Bool, Text, Bytes, [Int], [Float], [Text], a native handle, and (before a Text path) fs.Files or fs.Read; results also `T?`, and `fails NativeError`"
+    allowed = "Int, Float, Bool, Text, Bytes, [Int], [Float], [Text], a native handle, and (before a Text path) fs.Files or fs.Read, and keyring.Keyring; results also `T?`, and `fails NativeError`"
     if r.err_ty != "" and r.err_ty != "NativeError"
         prog.errors.add(f"line {r.line}: native rule `{r.name}`: `fails {r.err_ty}` is not allowed; write `fails NativeError` or nothing")
     end
@@ -8931,7 +8937,7 @@ rule _check_native_rule(prog ast.ProgramAst, env Env, r ast.RuleDecl) ast.Progra
                 seen.add(r.params[pi + 1].name)
                 pi += 1
             end
-        else if not _native_value_kind(prog, env, pm.ty, false)
+        else if pm.ty != "keyring.Keyring" and not _native_value_kind(prog, env, pm.ty, false)
             prog.errors.add(f"line {r.line}: native rule `{r.name}`: parameter `{pm.name} {pm.ty}` cannot cross to C; allowed: {allowed}")
         end
         pi += 1
@@ -11749,6 +11755,7 @@ rule builtin_signatures() [Text]
         "`gzip.unpack_zlib(b, max)` -> `Bytes fails gzip.Error`",
         "`env.fake(vars)` -> `env.Env`",
         "`e.get(name)` -> `Text?`",
+        "`keyring.fake()` -> `keyring.Keyring`",
         "`ai.fake(replies)` -> `ai.Model`",
         "`model.ask<T>(prompt)` -> `T fails ai.Error`",
         "`ui.fake(screens)` -> `ui.Ui`",

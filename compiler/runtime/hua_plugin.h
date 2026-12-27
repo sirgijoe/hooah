@@ -13,6 +13,7 @@
        native handle H   void*                          (the pointer the shim gave out when it made the handle)
        fs.Files or fs.Read, then the Text after it    const char* path, int32_t writable
                          (one path the runtime has already made scope-safe; writable is 0 for a read_only folder)
+       keyring.Keyring   nothing: the function only runs when the program handed over the real `sys.secrets`
    A folder limited by within() or read_only() can have a link swapped into it between the test and the open, so the runtime
    holds the folder and the plugin asks for it: hp_pin_take(c, path). For such a folder `path` is a name that cannot be opened,
    on every system, and the plugin must take the pin. On Windows the held folders cannot be renamed or replaced, so it opens

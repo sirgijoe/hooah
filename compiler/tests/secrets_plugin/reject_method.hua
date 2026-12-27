@@ -1,0 +1,4 @@
+// it has no methods: only a plugin that takes it can do something with it
+rule main(sys)
+    sys.print(sys.secrets.get("app", "joe"))
+end

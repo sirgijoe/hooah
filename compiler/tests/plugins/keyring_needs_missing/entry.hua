@@ -1,0 +1,8 @@
+use demo
+
+>> demo.shout("hey") == "HEY!"
+>> demo.twice_len("abc") == 6
+
+rule main(sys)
+    sys.print(demo.shout("ok"))
+end

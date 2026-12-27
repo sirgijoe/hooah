@@ -11413,6 +11413,16 @@ HuaVal hua_sys_env(HuaVal name) {
 #endif
 }
 
+/* keyring.Keyring: the right to use the system's secret store, nothing more; the `secrets` plugin does the work. The fake never
+   reaches a plugin's C (hua_hp_keyring_arg). */
+HuaVal hua_sys_secrets(void) { return make_cap(CAP_KEYRING); }
+
+HuaVal hua_keyring_fake(void) {
+    HuaVal v = make_cap(CAP_KEYRING);
+    v.as.cap->is_fake = true;
+    return v;
+}
+
 /* env.Env: `sys.vars` reads the real environment (same answers as sys.env); env.fake(map) is a read-only map of names -> values
    that never touches the process. `v.get(name)` is Hold(value) or Absent. */
 HuaVal hua_sys_vars(void) { return make_cap(CAP_ENV); }
@@ -21890,7 +21900,7 @@ HuaVal hua_regex_split(HuaVal pat, HuaVal txt) {
    Fences: every Text result and error message is checked for UTF-8 and NUL; a handle of the wrong kind is fault R820;
    a failure of a rule that is not `fails NativeError` is fault R821; a path goes through the same scope check as the
    fs capability, and a fake file system never reaches C. NativeError codes the runtime itself makes:
-   -1 failed without a message, -2 text result is not valid text, -3 the plugin needs real files, -4 path outside scope. */
+   -1 failed without a message, -2 text result is not valid text, -3 the plugin needs real files or the real secret store, -4 path outside scope. */
 static bool hp_text_ok(const char* p, size_t n) {
     for (size_t i = 0; i < n; i++) if (p[i] == 0) return false;
     char* tmp = (char*)xmalloc(n + 1);
@@ -22190,6 +22200,15 @@ static void hp_pins_settle(HpCall* c, HpPin** handle_pins) {
         if (!p->taken) { c->refused = 1; hp_pin_drop(p); }
         p = n;
     }
+}
+
+/* keyring.Keyring: 1 for the real one (sys.secrets), and the plugin's C runs; a fake is a failure and it does not */
+int hua_hp_keyring_arg(HuaVal cap, int fails, HuaVal* fail_out) {
+    if (cap.tag != HUA_CAP || !cap.as.cap || cap.as.cap->kind != CAP_KEYRING) hua_tag_fault("the secret store capability", cap);
+    if (!cap.as.cap->is_fake) return 1;
+    if (!fails) hp_unfailable(NULL, "this plugin needs the real secret store; use its fake");
+    *fail_out = hp_native_error_c(-3, "this plugin needs the real secret store; use its fake");
+    return 0;
 }
 
 /* fs.Files / fs.Read plus the Text after it: one scope-checked path. Returns 1 with *path and *writable set; returns 0 with the

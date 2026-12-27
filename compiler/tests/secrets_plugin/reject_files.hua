@@ -1,0 +1,5 @@
+// the whole disk's files do not open the secret store
+use secrets
+rule main(sys)
+    _ = secrets.open(sys.files)
+end

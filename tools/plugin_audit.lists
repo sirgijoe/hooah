@@ -7,3 +7,5 @@ proc	system popen pclose fork execv execve execvp execl waitpid getenv kill pipe
 clock	time clock gettimeofday clock_gettime nanosleep usleep sleep localtime gmtime strftime mktime localtime_r gmtime_r GetSystemTimeAsFileTime GetTickCount64 QueryPerformanceCounter Sleep
 # ui: a native plugin that needs `ui` gets its window through the host API (hp_*, always allowed), so it is allowed no C symbol beyond `base`; the row says so on purpose.
 ui	
+# keyring (sys.secrets): the secret store of Windows (Cred*), macOS (Sec*, CF*) and, through dlopen of libsecret, Linux.
+keyring	dlopen dlsym CredWriteW CredReadW CredDeleteW CredFree SecKeychainCopyDefault SecItemAdd SecItemUpdate SecItemCopyMatching SecItemDelete kSecAttrAccount kSecAttrService kSecClass kSecClassGenericPassword kSecMatchLimit kSecMatchLimitOne kSecReturnData kSecValueData CFDataCreate CFDataGetBytePtr CFDataGetLength CFDictionaryCreateMutable CFDictionaryRemoveValue CFDictionarySetValue CFRelease CFStringCreateWithBytes kCFBooleanTrue kCFTypeDictionaryKeyCallBacks kCFTypeDictionaryValueCallBacks

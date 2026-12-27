@@ -1,0 +1,4 @@
+// not a value to compare
+rule f(a keyring.Keyring, b keyring.Keyring) Bool
+    a == b
+end

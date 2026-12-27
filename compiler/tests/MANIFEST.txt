@@ -686,6 +686,7 @@ pass	plugins/markdown/tests/all.hua	200 examples: 200 passed
 pass	plugins/markdown/tests/use_markdown.hua	71 examples: 71 passed
 # plugin checker rules (M2b)
 reject	compiler/tests/plugins/plugin_has_main/entry.hua	has a rule named `main`
+reject	compiler/tests/plugins/keyring_needs_missing/entry.hua	needs only []; add "keyring" to needs
 reject	compiler/tests/plugins/plugin_needs_missing/entry.hua	needs only []; add "fs" to needs
 reject	compiler/tests/plugins/plugin_needs_unused/entry.hua	lists "fs" in needs but no rule takes it
 reject	compiler/tests/plugins/plugin_uses_ui/entry.hua	uses `ui` but plugin.json needs only []; add "ui" to needs
@@ -716,6 +717,10 @@ support	compiler/tests/plugins/plugin_has_main/plugins/demo/FM-demo.md
 support	compiler/tests/plugins/plugin_has_main/plugins/demo/demo.hua
 support	compiler/tests/plugins/plugin_has_main/plugins/demo/demo_part.hua
 support	compiler/tests/plugins/plugin_has_main/plugins/demo/plugin.json
+support	compiler/tests/plugins/keyring_needs_missing/plugins/demo/FM-demo.md
+support	compiler/tests/plugins/keyring_needs_missing/plugins/demo/demo.hua
+support	compiler/tests/plugins/keyring_needs_missing/plugins/demo/demo_part.hua
+support	compiler/tests/plugins/keyring_needs_missing/plugins/demo/plugin.json
 support	compiler/tests/plugins/plugin_needs_missing/plugins/demo/FM-demo.md
 support	compiler/tests/plugins/plugin_needs_missing/plugins/demo/demo.hua
 support	compiler/tests/plugins/plugin_needs_missing/plugins/demo/demo_part.hua
@@ -1181,8 +1186,17 @@ pass	plugins/nativedemo/tests/all.hua	34 examples: 34 passed
 pass	plugins/sqlite/tests/all.hua	273 examples: 273 passed
 pass	plugins/sqlite/tests/use_sqlite.hua	13 examples: 13 passed
 # secrets plugin: secrets.fake(); the real stores (Windows, macOS, Linux) are compiler/tests/secrets_plugin
-pass	plugins/secrets/tests/all.hua	18 examples: 18 passed
+pass	plugins/secrets/tests/all.hua	17 examples: 17 passed
 probe	compiler/tests/secrets_plugin/real_store.hua
+# sys.secrets (keyring.Keyring): only it opens the store
+pass	compiler/tests/secrets_plugin/pass_down.hua	4 examples: 4 passed
+reject	compiler/tests/secrets_plugin/reject_files.hua	expects keyring.Keyring, found fs.Files
+reject	compiler/tests/secrets_plugin/reject_sys.hua	expects keyring.Keyring, found proc.Runner
+reject	compiler/tests/secrets_plugin/reject_raw.hua	is an internal part of plugin `secrets`
+reject	compiler/tests/secrets_plugin/reject_make.hua	`keyring` has no function `Keyring`
+reject	compiler/tests/secrets_plugin/reject_json.hua	cannot make a capability (`keyring.Keyring`)
+reject	compiler/tests/secrets_plugin/reject_method.hua	`keyring.Keyring` has no method `.get(..)`
+reject	compiler/tests/secrets_plugin/reject_equal.hua	cannot compare a capability (`keyring.Keyring`)
 pass	compiler/tests/plugins/native_local_ok/entry.hua	3 examples: 3 passed
 pass	compiler/tests/plugins/native_shipped_ok/entry.hua	3 examples: 3 passed
 reject	compiler/tests/plugins/native_untrusted/entry.hua	run `hua trust plugins/cdemo`

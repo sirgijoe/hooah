@@ -167,7 +167,7 @@ end
 
 // Single authoritative capability type check shared by checker and fuzzer.
 rule is_cap_ty(t Text) Bool
-    t in ["System", "fs.Files", "fs.Read", "io.Out", "time.Clock", "rand.Source", "http.Client", "proc.Runner", "jobs.Runner", "net.Net", "signal.Watch", "env.Env", "ai.Model", "dialogs.Picker", "ui.Ui"]
+    t in ["System", "fs.Files", "fs.Read", "io.Out", "time.Clock", "rand.Source", "http.Client", "proc.Runner", "jobs.Runner", "net.Net", "signal.Watch", "env.Env", "keyring.Keyring", "ai.Model", "dialogs.Picker", "ui.Ui"]
 end
 
 // `name(a Int, b Text)`: a rule's signature as the patch report names it (A8).

@@ -1,0 +1,6 @@
+// nobody can make the capability: `main` gets it from sys, a test from keyring.fake()
+use keyring
+use secrets
+rule f() Bool
+    secrets.open(keyring.Keyring()).is_pass
+end

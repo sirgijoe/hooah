@@ -15,7 +15,7 @@ $o = @(& cmd /c "`"$Root\hua.cmd`" build compiler\tests\secrets_plugin\real_stor
 if ($LASTEXITCODE -ne 0) { Write-Output "FAIL secrets_plugin (Windows): does not build: $($o -join ' | ')"; exit 1 }
 Push-Location -LiteralPath "$T\cwd"
 $f = @(& "$T\rs.exe" $S fence)
-if (@($f | Where-Object { $_ -match ': NeedsFullFiles: ' }).Count -ne 2) { Write-Output "FAIL secrets_plugin (Windows): a fake or limited fs.Files opened the store: $($f -join ' | ')"; $fail = 1 }
+if ($f[0] -cne "fake: set" -or $f[1] -notmatch '^real: (joe: \[absent\] |NotAvailable: )') { Write-Output "FAIL secrets_plugin (Windows): keyring.fake(): $($f -join ' | ')"; $fail = 1 }
 $first = "$(& "$T\rs.exe" $S set)"
 if ($first -like "NotAvailable: *") { Write-Output "note secrets_plugin (Windows): the real store was NOT tested here: $first" }
 else {

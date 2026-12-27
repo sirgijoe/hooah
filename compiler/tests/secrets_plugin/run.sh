@@ -11,9 +11,9 @@ trap '"$T/rs" $S delete >/dev/null 2>&1; rm -rf "$T"' EXIT
 bad() { echo "FAIL secrets_plugin: $1"; fail=1; }
 ./hua.sh build "$SRC" -o "$T/rs" >"$T/build" 2>&1 || { bad "does not build: $(tail -5 "$T/build")"; exit 1; }
 
-# 1 a fake disk and one folder do not open the store
+# 1 what goes into keyring.fake() does not reach the real store
 "$T/rs" $S fence >"$T/fence" 2>&1
-[ "$(grep -c ': NeedsFullFiles: ' "$T/fence")" = 2 ] || bad "a fake or limited fs.Files opened the store: $(cat "$T/fence")"
+grep -qx 'fake: set' "$T/fence" && grep -Eq '^real: (joe: \[absent\] |NotAvailable: |Refused: )' "$T/fence" || bad "keyring.fake(): $(cat "$T/fence")"
 
 # 2 the real store, each step in its own process
 mkdir "$T/cwd"; cd "$T/cwd" || exit 2

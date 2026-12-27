@@ -699,6 +699,10 @@ chk_chunk gzip 'gzip.pack' 'use gzip
 rule f() Bytes
     gzip.pack(Bytes("a"))
 end'
+chk_chunk keyring 'sys.secrets' 'rule main(sys)
+    k = sys.secrets
+    _ = k
+end'
 chk_chunk env 'sys.vars' 'rule main(sys)
     _ = sys.vars.get("HOME")
 end'

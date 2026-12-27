@@ -1,12 +1,12 @@
 // real_store.hua: one step on the operating system's real secret store, for run.sh and run.ps1 (each step is its own process, so a
 // value that comes back was really stored). Usage: real_store <service> set|get|delete|limits|all|each|fence   The service must start hooah-test-.
+use keyring
 use secrets
 
 rule why(e secrets.Error) Text
     when e
         secrets.NotAvailable(t) => f"NotAvailable: {t}"
         secrets.Refused(t) => f"Refused: {t}"
-        secrets.NeedsFullFiles(t) => f"NeedsFullFiles: {t}"
         secrets.BadSecret(t) => f"BadSecret: {t}"
         secrets.StoreFailed(code, t) => f"StoreFailed {code}: {t}"
     end
@@ -101,8 +101,8 @@ rule each_call(st secrets.Store, service Text) [Text]
     out
 end
 
-rule step(files fs.Files, service Text, what Text) [Text] fails secrets.Error
-    st = secrets.open(files)?
+rule step(k keyring.Keyring, service Text, what Text) [Text] fails secrets.Error
+    st = secrets.open(k)?
     when what
         "set" => set_all(st, service)
         "get" => get_all(st, service)
@@ -113,9 +113,10 @@ rule step(files fs.Files, service Text, what Text) [Text] fails secrets.Error
     end
 end
 
-rule opened(files fs.Files) Text
-    when secrets.open(files)
-        Pass(_) => "open"
+// what one step says, on one line
+rule said(k keyring.Keyring, service Text, what Text) Text
+    when step(k, service, what)
+        Pass(lines) => lines.join(" | ")
         Fail(e) => why(e)
     end
 end
@@ -125,11 +126,12 @@ rule main(sys) fails Text
         return Fail("usage: real_store hooah-test-<name> set|get|delete|limits|all|each|fence")
     end
     if sys.args[1] == "fence"
-        sys.print("fake: " + opened(fs.fake({"a": ""})))
-        sys.print("one folder: " + opened(sys.files.within(".")))
+        // what the fake is told does not reach the real store
+        sys.print("fake: " + said(keyring.fake(), sys.args[0], "set"))
+        sys.print("real: " + said(sys.secrets, sys.args[0], "get"))
         return Pass(Nothing)
     end
-    when step(sys.files, sys.args[0], sys.args[1])
+    when step(sys.secrets, sys.args[0], sys.args[1])
         Pass(lines) => sys.print(lines)
         Fail(e) => sys.print(why(e))
     end

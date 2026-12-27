@@ -192,6 +192,7 @@ typedef enum {
     CAP_NET,
     CAP_SIGNAL,
     CAP_ENV,
+    CAP_KEYRING,
     CAP_UI,
     CAP_PLUGIN   /* a native plugin's handle: ptr, closed by close_fn when the last reference goes */
 } HuaCapKind;
@@ -784,6 +785,8 @@ void hua_px_fit_rect(int64_t r[4], const int64_t* screens, int64_t nints);
 HuaVal hua_sys_env(HuaVal name);
 HuaVal hua_sys_vars(void);
 HuaVal hua_env_fake(HuaVal vars);
+HuaVal hua_sys_secrets(void);
+HuaVal hua_keyring_fake(void);
 HuaVal hua_env_get(HuaVal cap, HuaVal name);
 HuaVal hua_sys_app_dir(void);
 void hua_sys_exit(HuaVal code);
@@ -987,6 +990,7 @@ int32_t hua_hp_bool_arg(HuaVal v);
 const char* hua_hp_text_arg(HuaVal v, int64_t* n);
 const uint8_t* hua_hp_bytes_arg(HuaVal v, int64_t* n);
 void* hua_hp_handle_arg(HuaVal v, const char* type_name);
+int hua_hp_keyring_arg(HuaVal cap, int fails, HuaVal* fail_out);
 int hua_hp_path_arg(HuaVal cap, HuaVal rel, int fails, const char** path, int32_t* writable, HuaVal* fail_out);
 HuaVal hua_hp_finish(HpCall* c, int32_t rc, int fails, int rkind, int opt, HuaVal scalar, const char* type_name, void (*close_fn)(void*), void* hptr);
 

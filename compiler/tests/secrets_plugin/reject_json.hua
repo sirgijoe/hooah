@@ -1,0 +1,5 @@
+// nor read it from text
+use json
+rule f(t Text) Bool
+    json.parse<keyring.Keyring>(t).is_pass
+end

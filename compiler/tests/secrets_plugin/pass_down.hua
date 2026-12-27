@@ -1,0 +1,43 @@
+// sys.secrets behaves like the other capabilities: `main` hands it down, a record may hold it, and `keyring.fake()` stands in for it.
+use keyring
+use secrets
+
+data App
+    keys keyring.Keyring
+    name Text
+end
+
+rule _login(k keyring.Keyring, service Text) Text fails secrets.Error
+    st = secrets.open(k)?
+    secrets.set_text(st, service, "joe", "pw")?
+    Pass(secrets.get_text(st, service, "joe")?.or("none"))
+end
+
+rule _app_login(app App) Text
+    _login(app.keys, app.name).or("no store")
+end
+
+rule _fresh(k keyring.Keyring) Bool fails secrets.Error
+    st = secrets.open(k)?
+    Pass(secrets.get(st, "app", "joe")?.is_absent)
+end
+
+>> _login(keyring.fake(), "app") == Pass("pw")
+>> _app_login(App(keyring.fake(), "app")) == "pw"
+>> _fresh(keyring.fake()) == Pass(true)
+
+// an action may hold it, as it may hold any capability
+rule _run(f action() Text) Text
+    f()
+end
+
+rule _held(k keyring.Keyring) Text
+    _run(() => _login(k, "app").or("no store"))
+end
+
+>> _held(keyring.fake()) == "pw"
+
+rule main(sys)
+    app = App(sys.secrets, "app")
+    sys.print(app.name)
+end

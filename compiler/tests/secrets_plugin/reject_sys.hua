@@ -1,0 +1,5 @@
+// nor does another capability
+use secrets
+rule f(r proc.Runner) Bool
+    secrets.open(r).is_pass
+end

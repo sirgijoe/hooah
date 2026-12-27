@@ -1,0 +1,5 @@
+// the plugin's raw module is not for programs
+use secrets_raw
+rule f(k keyring.Keyring) Bool
+    secrets_raw.open(k).is_pass
+end

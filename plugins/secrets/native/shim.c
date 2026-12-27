@@ -17,7 +17,6 @@
 #define E_NONE (-201)      /* no secret store here */
 #define E_REFUSED (-202)   /* locked, or the user or system said no */
 #define E_BAD (-203)       /* a name or value outside the limits */
-#define E_FILES (-204)     /* not the files of the whole disk */
 #define MAX_VALUE 2560     /* CRED_MAX_CREDENTIAL_BLOB_SIZE; secrets.hua has the same numbers */
 #define MAX_NAME 255
 #define PREFIX "hooah:"
@@ -323,15 +322,8 @@ static int32_t new_store(HpCall* c, int fake, void** out) {
     return 0;
 }
 
-/* The path is only a proof: the runtime refuses a fake, a pin means a folder of within(), and writable is 0 for a read-only one. */
-int32_t hp_secrets_open(HpCall* c, const char* path, int32_t writable, void** out) {
-    HpPin* pin = hp_pin_take(c, path);
-    int limited = pin != NULL;
-    hp_pin_free(pin);
-    if (limited || !writable) return fail(c, E_FILES, "the secret store needs the files of the whole disk (sys.files), not one folder");
-    if (real_open(c)) return 1;
-    return new_store(c, 0, out);
-}
+/* runs only for the real sys.secrets (hua_plugin.h, keyring.Keyring); every other rule needs a handle made here or by open_fake */
+int32_t hp_secrets_open(HpCall* c, void** out) { return real_open(c) ? 1 : new_store(c, 0, out); }
 int32_t hp_secrets_open_fake(HpCall* c, void** out) { return new_store(c, 1, out); }
 
 int32_t hp_secrets_set(HpCall* c, void* h, const char* s, int64_t sn, const char* a, int64_t an, const uint8_t* v, int64_t vn) {
