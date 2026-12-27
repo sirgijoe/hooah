@@ -1,0 +1,55 @@
+// race.hua <own path> <ms>: sqlite.open through files.within("in") while a link on the way to the database is swapped between a
+// folder inside and one outside. in/d links to in/real, in/l to out. Whatever comes out, out/sub must stay empty.
+// run.sh and run.ps1 build the folders, run it and count what is in out/sub.
+use sqlite
+
+rule _flip(files fs.Files, clock time.Clock, ms Int)
+    stop = clock.mono_ms() + ms
+    while clock.mono_ms() < stop
+        _ = files.move("in/d", "in/t")
+        _ = files.move("in/l", "in/d")
+        _ = files.move("in/d", "in/l")
+        _ = files.move("in/t", "in/d")
+    end
+end
+
+rule _once(box fs.Files, i Int) Bool fails sqlite.Error
+    db = sqlite.open(box, f"d/sub/x{i % 3}.db")?
+    sqlite.script(db, "create table if not exists t(x)")?
+    each k from [1, 2, 3, 4, 5]
+        sqlite.script(db, f"insert into t values({k})")?
+    end
+    sqlite.close(db)?
+    Pass(true)
+end
+
+rule main(sys)
+    files = sys.files
+    clock = sys.clock
+    ms = Int(sys.args[1]).or(3000)
+    if sys.args.len > 2
+        _flip(files, clock, ms + 1000)
+        return
+    end
+    box = files.within("in")
+    runner = sys.proc
+    id = runner.start(sys.args[0], [sys.args[0], f"{ms}", "flip"], ".")
+    defer runner.close(id)
+    done = 0
+    refused = 0
+    stop = clock.mono_ms() + ms
+    i = 0
+    while clock.mono_ms() < stop
+        if _once(box, i).is_pass
+            done += 1
+        else
+            refused += 1
+        end
+        i += 1
+    end
+    runner.kill(id)
+    sys.print(f"done {done}, refused {refused}")
+    if done > 0 and refused > 0
+        sys.print("race ran")
+    end
+end

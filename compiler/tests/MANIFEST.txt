@@ -1257,6 +1257,7 @@ pass	plugins/zones/tests/all.hua	242 examples: 242 passed
 probe	plugins/zones/tests/unknown_name.hua
 pass	plugins/zones/tests/compare.hua	125 examples: 125 passed
 probe	compiler/tests/sqlite_plugin/real_disk.hua
+probe	compiler/tests/sqlite_plugin/race.hua
 probe	compiler/tests/sqlite_plugin/fake_only.hua
 # a module's `T fails Error` handed on as the caller's `T fails mod.Error` (checker: the two spellings are one type)
 pass	compiler/tests/result_err_qualified/result_err_qualified.hua	3 examples: 3 passed

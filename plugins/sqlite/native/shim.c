@@ -14,7 +14,19 @@
      file: URIs are off (SQLITE_USE_URI=0), double-quoted strings are names only (SQLITE_DQS=0), foreign keys are on,
      the schema is not trusted and the defensive switch is on (a writable_schema cannot corrupt the file);
    - a Text result that is not valid UTF-8 or holds a NUL is refused by the runtime (-2), a REAL that is not a finite number is -102.
+   - a database in a folder limited by within() or read_only() keeps that folder held (hua_plugin.h, hp_pin_*) until it is
+     closed. On Linux and macOS SQLite's file calls are replaced (xSetSystemCall), so every name in that folder, the journal
+     and WAL files too, is opened from the held folder without following a link;
    The codes of an error are SQLite's extended result codes (SQLITE_CONSTRAINT_UNIQUE is 2067); the three of this file are negative. */
+#ifndef _WIN32
+#define _GNU_SOURCE 1
+#define _DARWIN_C_SOURCE 1
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+#endif
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,6 +45,8 @@ typedef struct Db {
     int closed;
     int refs;        /* the handle itself, and every Stmt made from it */
     Stmt* stmts;     /* the statements not yet finalized */
+    HpPin* pin;      /* the held folder of a limited path, or NULL */
+    void* held;      /* Linux and macOS: its entry in the list the file calls look in */
 } Db;
 struct Stmt {
     sqlite3_stmt* st;
@@ -84,6 +98,8 @@ static void db_release(Db* d) {
     if (--d->refs == 0) free(d);
 }
 
+static void db_let_go(Db* d);
+
 static void db_close_now(Db* d) {
     if (d->closed) return;
     for (Stmt* s = d->stmts; s; s = s->next) {
@@ -94,6 +110,7 @@ static void db_close_now(Db* d) {
     sqlite3_close_v2(d->db);
     d->db = NULL;
     d->closed = 1;
+    db_let_go(d);
 }
 
 static void stmt_unlink(Stmt* s) {
@@ -115,14 +132,157 @@ static int authorizer(void* user, int action, const char* a, const char* b, cons
     return SQLITE_OK;
 }
 
+#ifndef _WIN32
+/* ---- the file calls of SQLite for names in held folders. The list is empty for a program that only uses sys.files. */
+typedef struct Held { struct Held* next; char* dir; size_t n; int fd, refs; dev_t dev; ino_t ino; } Held;
+static Held* g_held;
+static struct {
+    int (*open)(const char*, int, int);
+    int (*stat)(const char*, struct stat*);
+    int (*lstat)(const char*, struct stat*);
+    int (*access)(const char*, int);
+    int (*unlink)(const char*);
+    ssize_t (*readlink)(const char*, char*, size_t);
+    int (*mkdir)(const char*, mode_t);
+    int (*rmdir)(const char*);
+    int (*opendirectory)(const char*, int*);
+} g_sys;
+
+/* the name of `p` below a held folder ("." for the folder itself), else NULL */
+static const char* held_name(const char* p, int* fd) {
+    for (const Held* h = g_held; h; h = h->next) {
+        if (strncmp(p, h->dir, h->n) != 0) continue;
+        if (!p[h->n]) { *fd = h->fd; return "."; }
+        const char* rest = p + h->n;
+        if (h->n > 1) { if (*rest != '/') continue; rest++; }
+        if (!*rest || strchr(rest, '/')) continue;
+        *fd = h->fd;
+        return rest;
+    }
+    return NULL;
+}
+/* a folder above a held one: SQLite must see a folder there, or it would follow a link put in its place */
+static int held_above(const char* p, int* fd) {
+    size_t n = strlen(p);
+    for (const Held* h = g_held; h; h = h->next)
+        if (n < h->n && strncmp(h->dir, p, n) == 0 && h->dir[n] == '/') { *fd = h->fd; return 1; }
+    return 0;
+}
+static int x_open(const char* p, int flags, int mode) {
+    int fd; const char* n = held_name(p, &fd);
+    return n ? openat(fd, n, flags | O_NOFOLLOW, mode) : g_sys.open(p, flags, mode);
+}
+static int x_stat(const char* p, struct stat* s) {
+    int fd; const char* n = held_name(p, &fd);
+    if (n) return strcmp(n, ".") ? fstatat(fd, n, s, AT_SYMLINK_NOFOLLOW) : fstat(fd, s);
+    return held_above(p, &fd) ? fstat(fd, s) : g_sys.stat(p, s);
+}
+static int x_lstat(const char* p, struct stat* s) {
+    int fd;
+    return held_name(p, &fd) || held_above(p, &fd) ? x_stat(p, s) : g_sys.lstat(p, s);
+}
+static int x_access(const char* p, int m) { int fd; const char* n = held_name(p, &fd); return n ? faccessat(fd, n, m, 0) : g_sys.access(p, m); }
+static int x_unlink(const char* p) { int fd; const char* n = held_name(p, &fd); return n ? unlinkat(fd, n, 0) : g_sys.unlink(p); }
+static ssize_t x_readlink(const char* p, char* b, size_t z) {
+    int fd; const char* n = held_name(p, &fd);
+    if (n) { if (strcmp(n, ".") == 0) { errno = EINVAL; return -1; } return readlinkat(fd, n, b, z); }
+    return g_sys.readlink(p, b, z);
+}
+static int x_mkdir(const char* p, mode_t m) { int fd; const char* n = held_name(p, &fd); return n ? mkdirat(fd, n, m) : g_sys.mkdir(p, m); }
+static int x_rmdir(const char* p) { int fd; const char* n = held_name(p, &fd); return n ? unlinkat(fd, n, AT_REMOVEDIR) : g_sys.rmdir(p); }
+/* SQLite opens the folder of a file to flush it; `p` names the file */
+static int x_opendirectory(const char* p, int* out) {
+    for (const Held* h = g_held; h; h = h->next) {
+        const char* cut = strrchr(p, '/');
+        if (cut && (size_t)(cut - p) == h->n && strncmp(p, h->dir, h->n) == 0) {
+            *out = dup(h->fd);
+            return *out >= 0 ? SQLITE_OK : SQLITE_CANTOPEN;
+        }
+    }
+    return g_sys.opendirectory(p, out);
+}
+
+/* replace the calls once; 0 when SQLite will not let one of them be replaced */
+static int routes_on(void) {
+    static int state = 0;   /* 1 done, -1 failed */
+    if (state) return state > 0;
+    state = -1;
+    if (sqlite3_initialize() != SQLITE_OK) return 0;
+    sqlite3_vfs* v = sqlite3_vfs_find(NULL);
+    if (!v || v->iVersion < 3 || !v->xSetSystemCall) return 0;
+#define ROUTE(field, name, fn) \
+    g_sys.field = (void*)v->xGetSystemCall(v, name); \
+    if (!g_sys.field || v->xSetSystemCall(v, name, (sqlite3_syscall_ptr)fn) != SQLITE_OK) return 0;
+    ROUTE(open, "open", x_open)
+    ROUTE(stat, "stat", x_stat)
+    ROUTE(lstat, "lstat", x_lstat)
+    ROUTE(access, "access", x_access)
+    ROUTE(unlink, "unlink", x_unlink)
+    ROUTE(readlink, "readlink", x_readlink)
+    ROUTE(mkdir, "mkdir", x_mkdir)
+    ROUTE(rmdir, "rmdir", x_rmdir)
+    ROUTE(opendirectory, "openDirectory", x_opendirectory)
+#undef ROUTE
+    state = 1;
+    return 1;
+}
+
+static Held* held_add(const HpPin* pin) {
+    const char* dir = hp_pin_dir(pin);
+    struct stat s;
+    if (fstat(hp_pin_dirfd(pin), &s) != 0 || !routes_on()) return NULL;
+    for (Held* h = g_held; h; h = h->next)
+        if (strcmp(h->dir, dir) == 0) {
+            if (h->dev != s.st_dev || h->ino != s.st_ino) return NULL;   /* another folder has taken the name of an open one */
+            h->refs++;
+            return h;
+        }
+    Held* h = (Held*)calloc(1, sizeof *h);
+    if (!h) return NULL;
+    h->n = strlen(dir);
+    h->dir = (char*)malloc(h->n + 1);
+    h->fd = h->dir ? dup(hp_pin_dirfd(pin)) : -1;
+    if (h->fd < 0) { free(h->dir); free(h); return NULL; }
+    memcpy(h->dir, dir, h->n + 1);
+    h->dev = s.st_dev; h->ino = s.st_ino; h->refs = 1;
+    h->next = g_held; g_held = h;
+    return h;
+}
+static void held_drop(Held* gone) {
+    if (!gone || --gone->refs > 0) return;
+    for (Held** q = &g_held; *q; q = &(*q)->next)
+        if (*q == gone) { *q = gone->next; break; }
+    close(gone->fd); free(gone->dir); free(gone);
+}
+#endif
+
+/* the folder of a closed or never opened database is let go */
+static void db_let_go(Db* d) {
+#ifndef _WIN32
+    held_drop((Held*)d->held);
+    d->held = NULL;
+#endif
+    hp_pin_free(d->pin);
+    d->pin = NULL;
+}
+
 static int32_t open_db(HpCall* c, const char* path, int flags, void** out) {
     Db* d = (Db*)calloc(1, sizeof(Db));
     if (!d) return fail_msg(c, SQLITE_NOMEM, "out of memory");
     d->refs = 1;
+    d->pin = hp_pin_take(c, path);
+    if (d->pin) {
+        path = hp_pin_path(d->pin);
+#ifndef _WIN32
+        d->held = held_add(d->pin);
+        if (!d->held) { db_let_go(d); free(d); return fail_msg(c, SQLITE_CANTOPEN, "cannot open the file in this limited folder"); }
+#endif
+    }
     int rc = sqlite3_open_v2(path, &d->db, flags | SQLITE_OPEN_EXRESCODE, NULL);
     if (rc != SQLITE_OK) {
         int32_t r = fail_db(c, d->db ? d : NULL, rc);
         if (d->db) sqlite3_close_v2(d->db);
+        db_let_go(d);
         free(d);
         return r;
     }

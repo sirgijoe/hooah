@@ -173,6 +173,15 @@ rule file_size(rd fs.Read, name Text) Int fails Error
     end
 end
 
+// the same, but the C side opens the path it was given and never asks for the held folder: on Linux and macOS a folder
+// limited by within() or read_only() is then refused (hua_plugin.h, hp_pin_take)
+rule size_by_name(rd fs.Read, name Text) Int fails Error
+    when nativedemo_raw.size_by_name(rd, name)
+        Pass(v) => Pass(v)
+        Fail(e) => Fail(_err(e))
+    end
+end
+
 // whether C is told it may write (true for a full fs.Files, false for a read_only folder)
 rule can_write(files fs.Read, name Text) Bool fails Error
     when nativedemo_raw.can_write(files, name)

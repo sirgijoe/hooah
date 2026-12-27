@@ -1457,6 +1457,7 @@ HuaVal hua_own(HuaVal v) {
     return v;
 }
 
+static void rt_hp_pins_drop(void* p);
 static void drop_cap_box(HuaVal* p) {
     if (!p) return;
     HuaBox* bx = (HuaBox*)p;
@@ -1588,6 +1589,7 @@ static void drop_one(HuaVal v) {
                 if (c->kind == CAP_UI && c->is_fake) px_fake_gone(c);
                 if (c->kind == CAP_PLUGIN) case_cap_gone(c);
                 if (c->kind == CAP_PLUGIN && c->close_fn && c->ptr) c->close_fn(c->ptr);   /* a native handle: its plugin frees it, once */
+                if (c->pins) rt_hp_pins_drop(c->pins);
                 xfree(c->root_dir);
                 xfree(c->sub_dir);
                 drop_cap_box(c->narrowed);
@@ -21550,9 +21552,16 @@ static bool hp_text_ok(const char* p, size_t n) {
     return ok;
 }
 
+#ifdef _MSC_VER
+static __declspec(thread) HpCall* g_hp_call;
+#else
+static __thread HpCall* g_hp_call;
+#endif
+
 void hua_hp_begin(HpCall* c, const char* where) {
     memset(c, 0, sizeof *c);
     c->where = where;
+    g_hp_call = c;
 }
 
 int64_t hua_hp_int_arg(HuaVal v) { HUA_WANT_INT(v); return v.as.i; }
@@ -21596,6 +21605,250 @@ static void hp_unfailable(const char* where, const char* why) {
     hua_fault("R821", msg);
 }
 
+/* ---- held folders (hp_pin_*): see hua_plugin.h. A limited path is walked like any core file call, and the folder it ends in
+   is kept: a descriptor on Linux and macOS; on Windows a handle without delete sharing on every folder from the limit down,
+   plus one on a file inside the last one (an EMPTY folder could still be turned into a junction). */
+#define HP_PIN_MAX_HELD 64
+struct HpPin {
+    HpPin* next;       /* in the call's list, or a handle's */
+    int taken;
+    char* dir; char* name; char* path;
+#ifdef _WIN32
+    HANDLE held[HP_PIN_MAX_HELD];
+    int nheld;
+    HANDLE file;       /* the named file, or a file made to keep the folder non-empty */
+    int made;          /* `file` is the made one */
+#else
+    int fd;
+    char offered[40];
+#endif
+};
+
+static const char* hp_pin_offered(const HpPin* p) {
+#ifdef _WIN32
+    return p->path;
+#else
+    return p->offered;
+#endif
+}
+
+static void hp_pin_drop(HpPin* p) {
+#ifdef _WIN32
+    if (p->file != INVALID_HANDLE_VALUE) CloseHandle(p->file);
+    while (p->nheld > 0) CloseHandle(p->held[--p->nheld]);
+#else
+    if (p->fd >= 0) close(p->fd);
+#endif
+    free(p->dir); free(p->name); free(p->path); free(p);
+}
+
+static void hp_pins_drop(HpPin* p) {
+    while (p) { HpPin* n = p->next; hp_pin_drop(p); p = n; }
+}
+static void rt_hp_pins_drop(void* p) { hp_pins_drop((HpPin*)p); }
+
+static char* hp_join(const char* dir, const char* name) {
+    size_t a = strlen(dir), b = strlen(name);
+    char* s = (char*)malloc(a + b + 2);
+    if (!s) hua_fault("R809", "out of memory");
+    if (strcmp(name, ".") == 0) { memcpy(s, dir, a + 1); return s; }
+    memcpy(s, dir, a);
+    int sep = a > 0 && dir[a - 1] != '/' && dir[a - 1] != '\\';
+#ifdef _WIN32
+    if (sep) s[a++] = '\\';
+#else
+    if (sep) s[a++] = '/';
+#endif
+    memcpy(s + a, name, b + 1);
+    return s;
+}
+
+#ifdef _WIN32
+static wchar_t* hp_final_of(HANDLE h) {
+    DWORD n = GetFinalPathNameByHandleW(h, NULL, 0, VOLUME_NAME_DOS);
+    if (!n) return NULL;
+    wchar_t* w = (wchar_t*)malloc(((size_t)n + 2) * sizeof(wchar_t));
+    if (w && !GetFinalPathNameByHandleW(h, w, n + 1, VOLUME_NAME_DOS)) { free(w); w = NULL; }
+    return w;
+}
+
+static int hp_is_reparse(HANDLE h) {
+    FILE_ATTRIBUTE_TAG_INFO t;
+    return !GetFileInformationByHandleEx(h, FileAttributeTagInfo, &t, sizeof t) || (t.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
+}
+
+/* "\\?\C:\x" -> "C:\x", "\\?\UNC\srv\x" -> "\\srv\x" */
+static char* hp_plain_utf8(const wchar_t* w) {
+    if (wcsncmp(w, L"\\\\?\\UNC\\", 8) == 0) {
+        char* rest = rt_utf8_malloc(w + 7);
+        if (!rest) return NULL;
+        char* s = hp_join("\\", rest);
+        free(rest);
+        return s;
+    }
+    return rt_utf8_malloc(wcsncmp(w, L"\\\\?\\", 4) == 0 ? w + 4 : w);
+}
+
+/* hold every folder from `top` (a prefix of `dir`) down to `dir`, then a file in `dir`. 0 when something on the way changed. */
+static int hp_hold(HpPin* p, const wchar_t* top, const wchar_t* dir, const char* name, int writable) {
+    size_t nt = wcslen(top), nd = wcslen(dir);
+    if (nd < nt || _wcsnicmp(top, dir, nt) != 0) return 0;
+    wchar_t* part = _wcsdup(dir);
+    if (!part) return 0;
+    size_t at = nt;
+    for (;;) {
+        wchar_t keep = part[at];
+        part[at] = 0;
+        HANDLE h = p->nheld < HP_PIN_MAX_HELD ? CreateFileW(part, FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                       OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL) : INVALID_HANDLE_VALUE;
+        part[at] = keep;
+        if (h == INVALID_HANDLE_VALUE) { free(part); return 0; }
+        p->held[p->nheld++] = h;
+        if (at >= nd) break;
+        at++;
+        while (at < nd && part[at] != L'\\') at++;
+    }
+    free(part);
+    char* full = hp_join(p->dir, name);
+    wchar_t* wf = path_wide(full);
+    free(full);
+    if (strcmp(name, ".") != 0)
+        p->file = CreateFileW(wf, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    xfree(wf);
+    if (p->file != INVALID_HANDLE_VALUE && hp_is_reparse(p->file)) return 0;
+    if (p->file == INVALID_HANDLE_VALUE) {
+        static volatile LONG n;
+        char tmp[64];
+        snprintf(tmp, sizeof tmp, ".hua-hold-%lu-%ld", (unsigned long)GetCurrentProcessId(), (long)InterlockedIncrement(&n));
+        char* made = hp_join(p->dir, tmp);
+        wchar_t* wm = path_wide(made);
+        p->file = CreateFileW(wm, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW, FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+        xfree(wm);
+        free(made);
+        p->made = p->file != INVALID_HANDLE_VALUE;
+        if (!p->made) return 0;   /* nothing can be held in it (a read only disk): refuse */
+        (void)writable;
+    }
+    for (int i = 0; i < p->nheld; i++) if (hp_is_reparse(p->held[i])) return 0;
+    wchar_t* now = hp_final_of(p->held[p->nheld - 1]);
+    int same = now && _wcsicmp(now, dir) == 0;
+    free(now);
+    return same;
+}
+
+/* the named file is there now (the plugin made it): hold it, and let the made one go */
+static void hp_pin_settle(HpPin* p) {
+    if (!p->made || strcmp(p->name, ".") == 0) return;
+    wchar_t* wf = path_wide(p->path);
+    HANDLE h = CreateFileW(wf, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    xfree(wf);
+    if (h == INVALID_HANDLE_VALUE) return;
+    if (hp_is_reparse(h)) { CloseHandle(h); return; }
+    CloseHandle(p->file);
+    p->file = h;
+    p->made = 0;
+}
+#endif
+
+/* The pin of one limited path; NULL when there is nothing to hold (a folder on the way is missing, or cannot be held): the
+   plugin is then given a path that cannot be opened. *out: the path leaves the folder. */
+static HpPin* hp_pin_make(HuaVal cap, const char* rel, int writable, int* out) {
+    *out = 0;
+    CfAt at;
+    int rc = cf_find(cap, rel, CF_FOLLOW, &at);
+    if (rc != 0) { *out = rc == CF_OUT; cf_done(&at); return NULL; }
+    HpPin* p = (HpPin*)calloc(1, sizeof *p);
+    if (!p) hua_fault("R809", "out of memory");
+    size_t nn = strlen(at.name);
+    p->name = (char*)malloc(nn + 2);
+    if (!p->name) hua_fault("R809", "out of memory");
+    memcpy(p->name, at.name, nn + 1);
+    if (at.slash && strcmp(at.name, ".") != 0) { p->name[nn] = '/'; p->name[nn + 1] = 0; }
+    int ok = 0;
+#ifdef _WIN32
+    p->file = INVALID_HANDLE_VALUE;
+    Dh base;
+    wchar_t* top = NULL;
+    wchar_t* dir = hp_final_of(at.dir);
+    cf_done(&at);
+    if (cf_base(cap, false, &base) == 0) { top = hp_final_of(base); dh_close(base); }
+    if (top && dir && (p->dir = hp_plain_utf8(dir)) != NULL) {
+        p->path = hp_join(p->dir, p->name);
+        ok = hp_hold(p, top, dir, p->name, writable);
+    }
+    free(top); free(dir);
+#else
+    (void)writable;
+    static int n;
+    p->fd = at.dir;
+    at.dir = DH_NONE;
+    cf_done(&at);
+    snprintf(p->offered, sizeof p->offered, "/dev/null/hua-limited/%d", ++n);
+    char buf[PATH_MAX + 1];
+#ifdef __APPLE__
+    ok = fcntl(p->fd, F_GETPATH, buf) == 0;
+#else
+    char link[40];
+    snprintf(link, sizeof link, "/proc/self/fd/%d", p->fd);
+    ssize_t got = readlink(link, buf, PATH_MAX);
+    ok = got > 0;
+    if (ok) buf[got] = 0;
+#endif
+    if (ok) {
+        p->dir = hp_join(buf, ".");
+        p->path = hp_join(p->dir, p->name);
+    }
+#endif
+    if (!ok) { hp_pin_drop(p); return NULL; }
+    return p;
+}
+
+HpPin* hp_pin_take(HpCall* c, const char* path) {
+    if (!c || !path) return NULL;
+    for (HpPin* p = c->pins; p; p = p->next)
+        if (!p->taken && strcmp(hp_pin_offered(p), path) == 0) { p->taken = 1; return p; }
+    return NULL;
+}
+const char* hp_pin_path(const HpPin* p) { return p ? p->path : ""; }
+const char* hp_pin_dir(const HpPin* p) { return p ? p->dir : ""; }
+const char* hp_pin_name(const HpPin* p) { return p ? p->name : ""; }
+int hp_pin_dirfd(const HpPin* p) {
+#ifdef _WIN32
+    (void)p;
+    return -1;
+#else
+    return p ? p->fd : -1;
+#endif
+}
+void hp_pin_free(HpPin* p) {
+    if (!p) return;
+    if (g_hp_call)
+        for (HpPin** q = &g_hp_call->pins; *q; q = &(*q)->next)
+            if (*q == p) { *q = p->next; break; }   /* freed inside the call that took it */
+    hp_pin_drop(p);
+}
+
+/* The end of a call. Taken pins are the plugin's now. The rest: on Windows they stay with the handle the call made; else
+   they are dropped. A taken pin is unlinked, never freed here. */
+static void hp_pins_settle(HpCall* c, HpPin** handle_pins) {
+    HpPin* p = c->pins;
+    c->pins = NULL;
+    g_hp_call = NULL;
+    while (p) {
+        HpPin* n = p->next;
+        p->next = NULL;
+#ifdef _WIN32
+        hp_pin_settle(p);
+        if (!p->taken && handle_pins) { p->next = *handle_pins; *handle_pins = p; }
+        else if (!p->taken) hp_pin_drop(p);
+#else
+        (void)handle_pins;
+        if (!p->taken) { c->refused = 1; hp_pin_drop(p); }
+#endif
+        p = n;
+    }
+}
+
 /* fs.Files / fs.Read plus the Text after it: one scope-checked path. Returns 1 with *path and *writable set; returns 0 with the
    failure to hand back in *fail_out (a rule that is not `fails` faults instead). */
 int hua_hp_path_arg(HuaVal cap, HuaVal rel, int fails, const char** path, int32_t* writable, HuaVal* fail_out) {
@@ -21608,13 +21861,32 @@ int hua_hp_path_arg(HuaVal cap, HuaVal rel, int fails, const char** path, int32_
         return 0;
     }
     HuaVal full = cap_join(cap, rel.as.t ? rel.as.t : "", &den);
-    if (!den && cap_confined(cap)) den = cf_leads_out(cap, rel.as.t);   /* also out of the folders this one was narrowed from. The plugin then opens the path by itself */
+    HpPin* pin = NULL;
+    int held = !den && cap_confined(cap);
+    if (held) {
+        int out = 0;
+        pin = hp_pin_make(cap, rel.as.t ? rel.as.t : "", cap.as.cap->read_only ? 0 : 1, &out);
+        den = out != 0;   /* also out of the folders this one was narrowed from */
+    }
     if (den) {
+        if (g_hp_call) { hp_pins_drop(g_hp_call->pins); g_hp_call->pins = NULL; }
         if (!fails) hp_unfailable(NULL, "the path is outside the folder this capability is limited to");
         *fail_out = hp_native_error_c(-4, "access denied: the path is outside the folder this capability is limited to");
         return 0;
     }
     *path = full.as.t;
+    if (pin && g_hp_call) {
+        pin->next = g_hp_call->pins;
+        g_hp_call->pins = pin;
+        *path = hp_pin_offered(pin);
+    } else if (held) {
+        if (pin) hp_pin_drop(pin);
+#ifdef _WIN32
+        *path = "hua|no such place";   /* cannot be opened: the plugin reports it as its own "cannot open" */
+#else
+        *path = "/dev/null/hua-limited/none";
+#endif
+    }
     *writable = cap.as.cap->read_only ? 0 : 1;
     return 1;
 }
@@ -21692,6 +21964,16 @@ HuaVal hua_hp_finish(HpCall* c, int32_t rc, int fails, int rkind, int opt, HuaVa
     const char* why = NULL;
     int64_t code = 0;
     char* msg = NULL;
+    int made = rc == 0 && !c->failed;
+    HpPin* kept = NULL;
+    hp_pins_settle(c, made && rkind == HP_R_HANDLE && hptr ? &kept : NULL);
+    if (c->refused && !made) {
+        static const char no[] = "access denied: this native plugin cannot open files in a folder limited by within() or read_only()";
+        const char* wh = c->where;
+        hp_call_free(c);
+        if (!fails) hp_unfailable(wh, no);
+        return hp_native_error_c(-4, no);
+    }
     if (rc != 0 || c->failed) {
         if (c->failed) {
             code = c->code;
@@ -21741,6 +22023,7 @@ HuaVal hua_hp_finish(HpCall* c, int32_t rc, int fails, int rkind, int opt, HuaVa
             val.as.cap->close_fn = close_fn;
             case_cap(val.as.cap);
             val.as.cap->type_name = type_name;
+            val.as.cap->pins = kept;
             break;
     }
     if (why) {

@@ -17,6 +17,7 @@ read_only writable: false
 full capability writable: true
 ok 5
 within: link made true, refused true, C calls 0, inside ok 5
+by name: limited fail -4, full ok 5
 done
 WANT
 same() { grep -v "^compiled " "$1" > "$1.f"; cmp -s "$T/want" "$1.f" || { bad "$2 printed:"; cat "$1"; }; }

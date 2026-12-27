@@ -249,6 +249,7 @@ struct HuaCap {
     void* ptr;                 /* CAP_PLUGIN: the plugin's own pointer */
     void (*close_fn)(void*);   /* CAP_PLUGIN: hp_<plugin>_<Handle>_close */
     const char* type_name;     /* CAP_PLUGIN: "<plugin>.<Handle>" (a string literal of the generated code) */
+    void* pins;                /* CAP_PLUGIN: folders held for a handle whose plugin did not take them (HpPin list, Windows) */
 };
 
 struct HuaList {
@@ -964,6 +965,8 @@ struct HpCall {
     int absent, has_text, has_bytes, bad_text;
     char* data; size_t data_n;  /* the Text or Bytes result, copied */
     HuaVal list;                /* a list result being built (tag HUA_LIST once started) */
+    HpPin* pins;                /* the folders held for this call's limited paths */
+    int refused;                /* a limited path was given and the plugin never asked for its folder */
 };
 enum { HP_R_NOTHING = 0, HP_R_INT, HP_R_FLOAT, HP_R_BOOL, HP_R_TEXT, HP_R_BYTES, HP_R_LIST_INT, HP_R_LIST_FLOAT, HP_R_LIST_TEXT, HP_R_HANDLE };
 void hua_hp_begin(HpCall* c, const char* where);

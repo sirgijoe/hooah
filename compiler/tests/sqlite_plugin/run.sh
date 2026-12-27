@@ -91,6 +91,13 @@ if command -v strace >/dev/null 2>&1; then
   [ -s "$T/files.lines" ] && bad "the memory fake touched files: $(head -3 "$T/files.lines")"
   [ -z "$(ls -A "$T/emptycwd")" ] || bad "the memory fake left files in the current folder: $(ls "$T/emptycwd")"
 else echo "note sqlite_plugin: strace not installed; the fake's no-files check skipped"; fi
+# 5b files.within while a link on the way to the database is swapped: nothing may reach the folder outside (race.hua)
+if ./hua.sh build compiler/tests/sqlite_plugin/race.hua -o "$T/race" >"$T/race.build" 2>&1; then
+  W="$T/w"; mkdir -p "$W/in/real/sub" "$W/out/sub"; ln -s real "$W/in/d"; ln -s ../out "$W/in/l"
+  ( cd "$W" && "$T/race" "$T/race" "${RACE_MS:-5000}" > "$T/race.out" 2>&1 )
+  grep -qx 'race ran' "$T/race.out" || bad "the race did not run: $(head -5 "$T/race.out")"
+  [ -z "$(ls -A "$W/out/sub")" ] || bad "the race put files outside the folder: $(ls -A "$W/out/sub" | tr '\n' ' ')"
+else bad "race.hua does not build: $(head -3 "$T/race.build")"; fi
 # 6 the symbol audit: sqlite's recorded audit is current
 sh tools/plugin_audit.sh plugins/sqlite --check >"$T/aud" 2>&1 || bad "sqlite's symbol audit: $(cat "$T/aud")"
 # 7 SQLite, the shim and the generated glue compile for the Windows and macOS targets (compile only: nothing is run; -O0 keeps it quick)

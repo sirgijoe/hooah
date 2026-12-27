@@ -16,6 +16,13 @@ rule _size(rd fs.Read, name Text) Text
 end
 
 // files.within gives the plugin the same fence: a link out of the folder is refused before any C runs, one that stays inside works
+rule _by_name(rd fs.Read, name Text) Text
+    when nativedemo.size_by_name(rd, name)
+        Pass(n) => f"ok {n}"
+        Fail(e) => _why(e)
+    end
+end
+
 rule _within(files fs.Files, run proc.Runner) Text
     top = "build/native_plugin_links"
     _ = files.make_dir(top + "/in/sub")
@@ -53,5 +60,11 @@ rule main(sys)
     sys.print(f"full capability writable: {nativedemo.can_write(sys.files, "a.txt").or(false)}")
     sys.print(_size(sys.files, "compiler/tests/native_plugin/data/a.txt"))
     sys.print("within: " + _within(sys.files, sys.proc))
+    limited = _by_name(rd, "a.txt")
+    full = _by_name(sys.files, "compiler/tests/native_plugin/data/a.txt")
+    if limited.starts_with("fail -4")
+        limited = "fail -4"
+    end
+    sys.print(f"by name: limited {limited}, full {full}")
     sys.print("done")
 end

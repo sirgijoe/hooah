@@ -1,6 +1,12 @@
 /* shim.c: the C half of nativedemo. Only hua_plugin.h and the C library; every function a native rule needs is hp_nativedemo_<rule>.
    The prototypes come from nativedemo.gen.h (force-included by the driver), so a signature that differs from
    nativedemo_raw.hua does not compile. Everything else here is static. */
+#ifndef _WIN32
+#define _GNU_SOURCE 1
+#define _DARWIN_C_SOURCE 1
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -134,6 +140,27 @@ int32_t hp_nativedemo_calls(HpCall* c, int64_t* a0) { (void)c; *a0 = g_calls; re
 int32_t hp_nativedemo_file_size(HpCall* c, const char* a0, int32_t a1, int64_t* a2) {
     g_calls++;
     (void)a1;   /* read only is all this does */
+    FILE* f = NULL;
+    HpPin* pin = hp_pin_take(c, a0);   /* a limited folder: open the name from the held folder (hua_plugin.h) */
+#ifdef _WIN32
+    f = fopen(pin ? hp_pin_path(pin) : a0, "rb");
+#else
+    if (pin) {
+        int fd = openat(hp_pin_dirfd(pin), hp_pin_name(pin), O_RDONLY | O_NOFOLLOW);
+        if (fd >= 0 && !(f = fdopen(fd, "rb"))) close(fd);
+    } else f = fopen(a0, "rb");
+#endif
+    hp_pin_free(pin);
+    if (!f) { hp_fail(c, 5, "cannot open the file", -1); return 5; }
+    fseek(f, 0, SEEK_END);
+    *a2 = (int64_t)ftell(f);
+    fclose(f);
+    return 0;
+}
+
+int32_t hp_nativedemo_size_by_name(HpCall* c, const char* a0, int32_t a1, int64_t* a2) {
+    g_calls++;
+    (void)a1;
     FILE* f = fopen(a0, "rb");
     if (!f) { hp_fail(c, 5, "cannot open the file", -1); return 5; }
     fseek(f, 0, SEEK_END);

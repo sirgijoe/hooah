@@ -13,6 +13,12 @@
        native handle H   void*                          (the pointer the shim gave out when it made the handle)
        fs.Files or fs.Read, then the Text after it    const char* path, int32_t writable
                          (one path the runtime has already made scope-safe; writable is 0 for a read_only folder)
+   A folder limited by within() or read_only() can have a link swapped into it between the test and the open, so the runtime
+   holds the folder and the plugin asks for it: hp_pin_take(c, path). On Windows `path` is the real path and the held folders
+   cannot be renamed or replaced, so a plugin that only opens during the call needs nothing; one that opens files later (a
+   database and its journals) takes the pin and frees it when it is done with them. On Linux and macOS a folder cannot be
+   locked: `path` is then a name that cannot be opened, and the plugin must take the pin and open every name below
+   hp_pin_dir() from hp_pin_dirfd() with openat and O_NOFOLLOW. A plugin that does not is refused (-4).
    <result> follows the parameters: Nothing: nothing; Int int64_t*; Float double*; Bool int32_t*; native handle H void**;
    Text, Bytes and the three lists have no out parameter: the shim calls hp_text, hp_bytes, hp_push_int/float/text.
    `T?` results call hp_absent(c) for "no value". The shim returns 0 for success. Any other return value is a failure:
@@ -36,6 +42,16 @@ extern "C" {
 
 typedef struct HpCall HpCall;   /* opaque, valid for one call */
 typedef struct HpList HpList;   /* opaque, borrowed for one call */
+
+/* a path of a limited folder (see above). hp_pin_take gives NULL for a path of sys.files; call it during the rule that got
+   the path. The strings live as long as the pin. */
+typedef struct HpPin HpPin;
+HpPin* hp_pin_take(HpCall* c, const char* path);
+const char* hp_pin_path(const HpPin* p);   /* the real path of the file, links resolved */
+const char* hp_pin_dir(const HpPin* p);    /* the held folder's real path */
+const char* hp_pin_name(const HpPin* p);   /* the name in it ("." when the path is the folder) */
+int hp_pin_dirfd(const HpPin* p);          /* Linux and macOS: the held folder's descriptor; Windows: -1 */
+void hp_pin_free(HpPin* p);                /* NULL is fine */
 
 /* results and failures */
 void hp_fail(HpCall* c, int64_t code, const char* msg, int64_t n);   /* msg: n bytes of valid UTF-8 (n < 0: a C string) */

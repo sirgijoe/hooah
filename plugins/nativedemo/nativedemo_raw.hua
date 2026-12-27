@@ -24,5 +24,6 @@ native rule counter_add(c Counter, n Int) Int
 native rule counter_live() Int
 native rule calls() Int
 native rule file_size(where fs.Read, name Text) Int fails NativeError
+native rule size_by_name(where fs.Read, name Text) Int fails NativeError
 native rule can_write(where fs.Read, name Text) Bool fails NativeError
 native rule must_not_fail(n Int) Int
