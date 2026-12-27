@@ -1,0 +1,36 @@
+// SHA-256 at every padding boundary, through hash.sha256, HMAC, the step-by-step form and pbkdf2; the digests are from Python's
+// hashlib. run.sh / run.ps1 run it twice: with the processor's SHA instructions (where it has them) and with HUA_SHA_PLAIN=1.
+>> hash.sha256("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+>> hash.sha256("b") == "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d"
+>> hash.sha256("dkr") == "1a74c1d6a6978c39bc76094643cab3c4158ff6bd4b9999f91c29da95d27919b7"
+>> hash.sha256("3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29") == "f193386d7ffb945b057bf40694bc1976b776846a37c5b4235804de7e8eee29bf"
+>> hash.sha256("4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ah") == "9825a55620911a01a9e9d312fc37caf7f9abded85eaed1f8e69d4776c542165f"
+>> hash.sha256("5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bip") == "2a52f158e297b2bf52f3f97cff15a4ba562df32b8ba6f182c0b318f4a5df9be1"
+>> hash.sha256("bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4b") == "cf920d722c6db776fb30a34f1dbd5c9bf889126ca1761f465e530b0c72fa18b8"
+>> hash.sha256("cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cj") == "2484c7bc602efd69e97c4104534fbd03adb208f65489fc686451878a030b137b"
+>> hash.sha256("dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkr") == "18a6ffcd4bc40dfcf99ff47390f52eede5793a64520d3be2c223dd68f1ba7135"
+>> hash.sha256("5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bip") == "9653765d6f3eb43dd58abb8649c0a7856b8cd6d56ec6eee5d2fd7c3404f3e0e0"
+>> hash.sha256("6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqx") == "46d01d49f6e56962df126e4fc8befb36c048396ea4438579b851a74d66ce50fb"
+>> hash.sha256("dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkr") == "83205ab3e79c8d98f54dc340acf3ba16ad743126041e71189f65cebfb0bdb10a"
+>> hash.sha256("elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elsz") == "d27f294132d2d634689c119e5bbeee4b1c0958fe0e2072a41fd1357b0f19af0f"
+>> hash.sha256("fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAH") == "22bb2329ecf5c051f7b54e0fa36283265e96cbed7978538597b2f62e772d5e66"
+>> hash.sha256("ipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5") == "e801bed2dce71552ea8b0db82f9dc4cbd40bd8c1c76fc8ed75e84e637050129e"
+>> hash.hmac_sha256("b", "") == "62b0edb16d2fb7beab23da14d2831750820ee0404dc24b82392658efb13b8b34"
+>> hash.hmac_sha256("GNU18fmtAHOV29gnuBIPW3ahovCJQX4b", "3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29") == "14e8c88e7fca8912a848bad2380837e6758abcfac09ec0311057d57259445c62"
+>> hash.hmac_sha256("cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cj", "cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cj") == "3c6df7ed6fde536a52c13e5778cd52570c43f2269e49001e20d00cdcd99aefdf"
+>> hash.hmac_sha256("dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkr", "ovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKR") == "dec0aa321b64dcae917155489cb01a4f00df661eabd8aad80a846945579afd62"
+>> hash.pbkdf2_sha256("pw", "salt", 1000, 32) == "0a38253555ce37f5c72a6b703f996814ebf241f203af146e93dcdeb031c5567e"
+>> hash.pbkdf2_sha256("ipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5", "9gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV", 777, 80) == "4912d4d6d8d7652f989546d3b87288ddf41b40412c63cdc634f1f04584d68727213f8036d14a08aea558418a2110fbfb29235422bb1afcdaa29bc1c991b30e67b8e66fab6995f40a3d99baaf70fe24e8"
+>> in_steps("LSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIP", "MT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX", "cjqxELSZ6dkryFMT07elszGNU18fmtAHOV29gnuBIPW3ahovCJQX4bipwDKRY5cj") == "31363c75f6469dd7cb5d74791764ce2a808d1476b852bc6c53b2865b97baf12c"
+
+rule in_steps(first Text, mid Text, last Text) Text
+    st = hash.start("sha256")
+    st = hash.add(st, first)
+    st = hash.add(st, mid)
+    st = hash.add(st, last)
+    return hash.done(st)
+end
+
+rule main(sys)
+    sys.print("sha ok")
+end

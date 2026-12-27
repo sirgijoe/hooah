@@ -10,6 +10,21 @@
 #include <string.h>
 #include <time.h>
 #include <signal.h>
+/* SHA-256 with the processor's own instructions where it has them (see h_sha256_block). */
+#if (defined(_MSC_VER) && defined(_M_X64)) || (defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)))
+#define HUA_SHA_X86 1
+#include <immintrin.h>
+#if defined(__GNUC__) || defined(__clang__)
+#include <cpuid.h>
+#define HUA_SHA_TARGET __attribute__((target("sha,sse4.1,ssse3")))
+#else
+#include <intrin.h>
+#define HUA_SHA_TARGET
+#endif
+#elif defined(__aarch64__) && (defined(__ARM_FEATURE_SHA2) || defined(__ARM_FEATURE_CRYPTO))
+#define HUA_SHA_ARM 1
+#include <arm_neon.h>
+#endif
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
@@ -14489,8 +14504,88 @@ static const uint32_t H256K[64] = {
 0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2 };
 
 static const uint32_t H256IV[8] = { 0x6a09e667u,0xbb67ae85u,0x3c6ef372u,0xa54ff53au,0x510e527fu,0x9b05688cu,0x1f83d9abu,0x5be0cd19u };
+#ifdef HUA_SHA_X86
+/* Four rounds (number i of 16). m0 holds this group's message words; m1 (the next) and m3 (the last) are worked on early. */
+#define H_SHA_Q(i, m0, m1, m3) \
+    do { \
+        __m128i msg = _mm_add_epi32(m0, _mm_loadu_si128((const __m128i*)&H256K[4 * (i)])); \
+        cdgh = _mm_sha256rnds2_epu32(cdgh, abef, msg); \
+        if ((i) >= 3 && (i) < 15) m1 = _mm_sha256msg2_epu32(_mm_add_epi32(m1, _mm_alignr_epi8(m0, m3, 4)), m0); \
+        abef = _mm_sha256rnds2_epu32(abef, cdgh, _mm_shuffle_epi32(msg, 0x0E)); \
+        if ((i) >= 1 && (i) < 13) m3 = _mm_sha256msg1_epu32(m3, m0); \
+    } while (0)
+HUA_SHA_TARGET static void h_sha256_block_hw(uint32_t h[8], const uint8_t* p) {
+    const __m128i swap = _mm_set_epi64x(0x0c0d0e0f08090a0bLL, 0x0405060700010203LL);
+    __m128i t = _mm_shuffle_epi32(_mm_loadu_si128((const __m128i*)&h[0]), 0xB1);
+    __m128i cdgh = _mm_shuffle_epi32(_mm_loadu_si128((const __m128i*)&h[4]), 0x1B);
+    __m128i abef = _mm_alignr_epi8(t, cdgh, 8);
+    cdgh = _mm_blend_epi16(cdgh, t, 0xF0);
+    __m128i abef0 = abef, cdgh0 = cdgh;
+    __m128i a = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)(p + 0)), swap);
+    __m128i b = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)(p + 16)), swap);
+    __m128i c = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)(p + 32)), swap);
+    __m128i d = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)(p + 48)), swap);
+    H_SHA_Q(0, a, b, d);  H_SHA_Q(1, b, c, a);  H_SHA_Q(2, c, d, b);  H_SHA_Q(3, d, a, c);
+    H_SHA_Q(4, a, b, d);  H_SHA_Q(5, b, c, a);  H_SHA_Q(6, c, d, b);  H_SHA_Q(7, d, a, c);
+    H_SHA_Q(8, a, b, d);  H_SHA_Q(9, b, c, a);  H_SHA_Q(10, c, d, b); H_SHA_Q(11, d, a, c);
+    H_SHA_Q(12, a, b, d); H_SHA_Q(13, b, c, a); H_SHA_Q(14, c, d, b); H_SHA_Q(15, d, a, c);
+    abef = _mm_add_epi32(abef, abef0);
+    cdgh = _mm_add_epi32(cdgh, cdgh0);
+    t = _mm_shuffle_epi32(abef, 0x1B);
+    cdgh = _mm_shuffle_epi32(cdgh, 0xB1);
+    _mm_storeu_si128((__m128i*)&h[0], _mm_blend_epi16(t, cdgh, 0xF0));
+    _mm_storeu_si128((__m128i*)&h[4], _mm_alignr_epi8(cdgh, t, 8));
+}
+/* CPUID: SSSE3 and SSE4.1 (leaf 1), and the SHA instructions (leaf 7). */
+static int h_sha_cpu(void) {
+    unsigned c1, b7;
+#if defined(__GNUC__) || defined(__clang__)
+    unsigned a1, b1, d1, a7, c7, d7;
+    if (__get_cpuid_max(0, NULL) < 7) return 0;
+    __cpuid_count(1, 0, a1, b1, c1, d1);
+    __cpuid_count(7, 0, a7, b7, c7, d7);
+#else
+    int r[4];
+    __cpuid(r, 0);
+    if (r[0] < 7) return 0;
+    __cpuidex(r, 1, 0); c1 = (unsigned)r[2];
+    __cpuidex(r, 7, 0); b7 = (unsigned)r[1];
+#endif
+    return (c1 & (1u << 9)) && (c1 & (1u << 19)) && (b7 & (1u << 29));
+}
+#elif defined(HUA_SHA_ARM)
+static void h_sha256_block_hw(uint32_t h[8], const uint8_t* p) {
+    uint32x4_t abcd = vld1q_u32(&h[0]), efgh = vld1q_u32(&h[4]), abcd0 = abcd, efgh0 = efgh;
+    uint32x4_t m[4];
+    for (int i = 0; i < 4; i++) m[i] = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p + 16 * i)));
+    for (int i = 0; i < 16; i++) {
+        uint32x4_t k = vaddq_u32(m[i & 3], vld1q_u32(&H256K[4 * i]));
+        if (i < 12) m[i & 3] = vsha256su1q_u32(vsha256su0q_u32(m[i & 3], m[(i + 1) & 3]), m[(i + 2) & 3], m[(i + 3) & 3]);
+        uint32x4_t t = abcd;
+        abcd = vsha256hq_u32(abcd, efgh, k);
+        efgh = vsha256h2q_u32(efgh, t, k);
+    }
+    vst1q_u32(&h[0], vaddq_u32(abcd, abcd0));
+    vst1q_u32(&h[4], vaddq_u32(efgh, efgh0));
+}
+static int h_sha_cpu(void) { return 1; }   /* the build already targets a processor that has them */
+#endif
+#if defined(HUA_SHA_X86) || defined(HUA_SHA_ARM)
+/* 1: use the instructions. Looked up once; HUA_SHA_PLAIN=1 keeps the plain C rounds (the tests run both). */
+static int h_sha_use(void) {
+    static volatile int use = -1;
+    if (use < 0) {
+        const char* e = getenv("HUA_SHA_PLAIN");
+        use = (!(e && e[0] == '1') && h_sha_cpu()) ? 1 : 0;
+    }
+    return use;
+}
+#endif
 /* One 64-byte block into the state h. */
 static void h_sha256_block(uint32_t h[8], const uint8_t* p) {
+#if defined(HUA_SHA_X86) || defined(HUA_SHA_ARM)
+    if (h_sha_use()) { h_sha256_block_hw(h, p); return; }
+#endif
     uint32_t w[64];
     for (int i = 0; i < 16; i++)
         w[i] = ((uint32_t)p[4*i] << 24) | ((uint32_t)p[4*i+1] << 16) | ((uint32_t)p[4*i+2] << 8) | p[4*i+3];
