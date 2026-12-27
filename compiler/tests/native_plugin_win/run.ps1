@@ -45,7 +45,7 @@ try {
 # 5. The path fence on a real disk, read_only and within, with junctions
 $rf = @(& .\hua.cmd run compiler\tests\native_plugin\real_files.hua 2>&1 | ForEach-Object { "$_" })
 & cmd /c "rmdir /s /q build\native_plugin_links" 2>$null
-if ($rf -cnotcontains "C calls made for the two refused paths: 0" -or $rf -cnotcontains "within: link made true, refused true, C calls 0, inside ok 5" -or $rf -cnotcontains "by name: limited ok 5, full ok 5") {
+if ($rf -cnotcontains "C calls made for the two refused paths: 0" -or $rf -cnotcontains "within: link made true, refused true, C calls 0, inside ok 5" -or $rf -cnotcontains "by name: limited fail -4, full ok 5") {
     Write-Output "FAIL native_plugin_win: the path fence printed:"
     $rf | ForEach-Object { Write-Output $_ }
     exit 1

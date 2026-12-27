@@ -21967,17 +21967,11 @@ struct HpPin {
     int made;          /* `file` is the made one */
 #else
     int fd;
-    char offered[40];
 #endif
+    char offered[40];  /* what the plugin is handed: a name that cannot be opened, so it has to take the pin */
 };
 
-static const char* hp_pin_offered(const HpPin* p) {
-#ifdef _WIN32
-    return p->path;
-#else
-    return p->offered;
-#endif
-}
+static const char* hp_pin_offered(const HpPin* p) { return p->offered; }
 
 static void hp_pin_drop(HpPin* p) {
 #ifdef _WIN32
@@ -22122,6 +22116,8 @@ static HpPin* hp_pin_make(HuaVal cap, const char* rel, int writable, int* out) {
     if (top && dir && (p->dir = hp_plain_utf8(dir)) != NULL) {
         p->path = hp_join(p->dir, p->name);
         ok = hp_hold(p, top, dir, p->name, writable);
+        static int limited;
+        snprintf(p->offered, sizeof p->offered, "hua|limited/%d", ++limited);
     }
     free(top); free(dir);
 #else
@@ -22184,14 +22180,11 @@ static void hp_pins_settle(HpCall* c, HpPin** handle_pins) {
     while (p) {
         HpPin* n = p->next;
         p->next = NULL;
-#ifdef _WIN32
-        hp_pin_settle(p);
-        if (!p->taken && handle_pins) { p->next = *handle_pins; *handle_pins = p; }
-        else if (!p->taken) hp_pin_drop(p);
-#else
         (void)handle_pins;
-        if (!p->taken) { c->refused = 1; hp_pin_drop(p); }
+#ifdef _WIN32
+        if (p->taken) hp_pin_settle(p);
 #endif
+        if (!p->taken) { c->refused = 1; hp_pin_drop(p); }
         p = n;
     }
 }

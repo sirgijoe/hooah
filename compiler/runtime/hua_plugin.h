@@ -14,11 +14,11 @@
        fs.Files or fs.Read, then the Text after it    const char* path, int32_t writable
                          (one path the runtime has already made scope-safe; writable is 0 for a read_only folder)
    A folder limited by within() or read_only() can have a link swapped into it between the test and the open, so the runtime
-   holds the folder and the plugin asks for it: hp_pin_take(c, path). On Windows `path` is the real path and the held folders
-   cannot be renamed or replaced, so a plugin that only opens during the call needs nothing; one that opens files later (a
-   database and its journals) takes the pin and frees it when it is done with them. On Linux and macOS a folder cannot be
-   locked: `path` is then a name that cannot be opened, and the plugin must take the pin and open every name below
-   hp_pin_dir() from hp_pin_dirfd() with openat and O_NOFOLLOW. A plugin that does not is refused (-4).
+   holds the folder and the plugin asks for it: hp_pin_take(c, path). For such a folder `path` is a name that cannot be opened,
+   on every system, and the plugin must take the pin. On Windows the held folders cannot be renamed or replaced, so it opens
+   hp_pin_path(). On Linux and macOS a folder cannot be locked: it opens every name below hp_pin_dir() from hp_pin_dirfd()
+   with openat and O_NOFOLLOW. A plugin that does not take the pin is refused (-4). A path of plain sys.files is the real path
+   and hp_pin_take gives NULL for it.
    <result> follows the parameters: Nothing: nothing; Int int64_t*; Float double*; Bool int32_t*; native handle H void**;
    Text, Bytes and the three lists have no out parameter: the shim calls hp_text, hp_bytes, hp_push_int/float/text.
    `T?` results call hp_absent(c) for "no value". The shim returns 0 for success. Any other return value is a failure:
