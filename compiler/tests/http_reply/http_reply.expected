@@ -1,0 +1,63 @@
+headers x-a: Hold(["1", "2"])
+headers set-cookie: Hold(["a=1; Path=/", "b=2"])
+headers x-pad: Hold(["two words"])
+headers x-empty: Hold([""])
+headers content-length: Hold(["2"])
+header [X-A]: Hold("1, 2")
+header [SET-Cookie]: Hold("a=1; Path=/, b=2")
+header [x-empty]: Hold("")
+header [nope]: Absent
+header []: Absent
+header [X-A:]: Absent
+latin: [99, 97, 102, 233]
+order: x-a x-latin x-pad x-empty
+gzip: 0123456789 Hold("gzip") false
+chunked: 0123456789 Hold("chunked") Absent
+no redirect: 200 true target from /ten?k=v
+redirects: 200 true end from /x/c?q=1
+question mark: 200 true asked from /ask/page?y=2
+no scheme: 200 true target from /target
+upper case: 200 true target from /target
+login, redirects: end /x/c?q=1
+login: /plain?k=v
+stays: 302 false moved from /go
+stays, location: Hold("/target")
+stays, stream: done:302 [moved] Hold(302) Hold("/target")
+target not asked: true
+the first client still goes: 200 true target from /target
+/ten within 10: 200 10
+/ten within 9: Fail http.Failed(url: "/ten", reason: "the reply is larger than the limit of 9 bytes")
+stream /ten within 10: done:200 [0123456789] Hold(200) Hold("text/ten")
+stream /ten within 9: failed:the reply is larger than the limit of 9 bytes [012345678] Hold(200) Hold("text/ten")
+/chunked within 10: 200 10
+/chunked within 9: Fail http.Failed(url: "/chunked", reason: "the reply is larger than the limit of 9 bytes")
+stream /chunked within 10: done:200 [0123456789] Hold(200) Absent
+stream /chunked within 9: failed:the reply is larger than the limit of 9 bytes [012345678] Hold(200) Absent
+/close within 10: 200 10
+/close within 9: Fail http.Failed(url: "/close", reason: "the reply is larger than the limit of 9 bytes")
+stream /close within 10: done:200 [0123456789] Hold(200) Absent
+stream /close within 9: failed:the reply is larger than the limit of 9 bytes [012345678] Hold(200) Absent
+/gobig within 10: 200 10
+/gobig within 9: Fail http.Failed(url: "/gobig", reason: "the reply is larger than the limit of 9 bytes")
+stream /gobig within 10: done:200 [0123456789] Hold(200) Hold("text/ten")
+stream /gobig within 9: failed:the reply is larger than the limit of 9 bytes [012345678] Hold(200) Hold("text/ten")
+unpacked within 5000: 200 5000
+unpacked within 4999: Fail http.Failed(url: "/big", reason: "the reply is larger than the limit of 4999 bytes")
+above the ceiling: 200 10
+0 again: 200 10
+limited, in time: Fail http.Failed(url: "/ten", reason: "the reply is larger than the limit of 9 bytes")
+chain: 302 false moved from /go / Fail http.Failed(url: "/ten", reason: "the reply is larger than the limit of 9 bytes")
+chain: 302 false moved from /go / Fail http.Failed(url: "/ten", reason: "the reply is larger than the limit of 9 bytes")
+chain: 302 false moved from /go / Fail http.Failed(url: "/ten", reason: "the reply is larger than the limit of 9 bytes")
+chain, time: Fail http.TimedOut(url: "/slow")
+stream: Absent Absent, then Hold(201) Hold("text/slow") Absent Absent while running
+closed: Absent Absent failed:no such stream
+no id: Absent Absent Absent
+stream, redirects: done:200 [end] Hold(200) Hold("last")
+stream, cut off: failed:transfer closed with 90 bytes remaining to read [0123456789] Hold(200) Hold("text/cut")
+stream, nobody there: Absent Absent
+line: 1 fault[R814]: http.fake: "no colon" is not a "Name: value" header line
+line: 1 fault[R814]: http.fake: ": x" is not a "Name: value" header line
+line: 1 fault[R814]: http.fake: "A B: x" is not a "Name: value" header line
+line: 1 fault[R814]: http.fake: "A: x\r\nB: y" is not a "Name: value" header line
+limit: 1 fault[R814]: http: with_max_bytes needs 0 or more

@@ -1,0 +1,4 @@
+// must be rejected: a status may not be there yet
+rule f(c http.Client, id Int) Int
+    c.status(id)
+end

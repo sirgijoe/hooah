@@ -2346,6 +2346,7 @@ rule _recv_kind(bt Text) Text
         "time.Clock" => return "clock"
         "rand.Source" => return "rand"
         "http.Client" => return "http"
+        "http.Response" => return "reply"
         "proc.Runner" => return "proc"
         "jobs.Runner" => return "jobs"
         "net.Net" => return "net"
@@ -2434,11 +2435,16 @@ rule _builtin_sig(kind Text, name Text) Text
         "rand.shuffled" => return "L"
         "http.get" => return "T"
         "http.with_timeout" => return "I"
+        "http.with_max_bytes" => return "I"
+        "http.no_redirects" => return "-"
         "http.post" => return "T,TY,T"
         "http.request" => return "T,T,TY,M"
         "http.stream" => return "T,T,T,M"
         "http.read" => return "I"
         "http.state" => return "I"
+        "http.status" => return "I"
+        "http.header" => return "I,T"
+        "reply.header" => return "T"
         "http.close" => return "I"
         "proc.run" => return "T"
         "proc.with_env" => return "TM"
@@ -2555,7 +2561,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "mod:regex.find_all" => return "T,T"
         "mod:regex.replace" => return "T,T,T"
         "mod:regex.split" => return "T,T"
-        "mod:http.fake" => return "HM|HM,IM"
+        "mod:http.fake" => return "HM|HM,IM|HM,IM,HL"
         "mod:http.BadUrl" => return "T"
         "mod:http.Unreachable" => return "T,T"
         "mod:http.TimedOut" => return "T"
@@ -2684,6 +2690,7 @@ rule _cls_name(c Text) Text
         "FM" => return "{Text: Text} or {Text: Bytes}"
         "HM" => return "{Text: Text}, {Text: Bytes}, or a map whose answers are lists ({Text: [Text]}, {Text: [Bytes]})"
         "IM" => return "{Text: Int}"
+        "HL" => return "{Text: [Text]}"
         "Y" => return "Bytes"
         "TY" => return "Text or Bytes"
         "CR" => return "a list of rows"
@@ -2739,6 +2746,7 @@ rule _cls_ok(aty Text, cls Text, bt Text) Bool
         "FM" => return _value_fits(aty, "{Text: Text}") or _value_fits(aty, "{Text: Bytes}")
         "HM" => return _value_fits(aty, "{Text: Text}") or _value_fits(aty, "{Text: Bytes}") or _value_fits(aty, "{Text: [Text]}") or _value_fits(aty, "{Text: [Bytes]}")
         "IM" => return _value_fits(aty, "{Text: Int}")
+        "HL" => return _value_fits(aty, "{Text: [Text]}")
         "CR" =>
             if not aty.starts_with("[") or aty.ends_with("?")
                 return false
@@ -5483,6 +5491,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Bool"
                     else if fname == "bytes"
                         ty = "Bytes"
+                    else if fname == "headers"
+                        ty = "{Text: [Text]}"
+                    else if fname == "url"
+                        ty = "Text"
+                    else if fname == "header"
+                        prog.errors.add(f"line {ln}: `http.Response` has no field `.header`; write `.header(name)` for one header, or `.headers` for the map of all")
                     else
                         prog.errors.add(f"line {ln}: `http.Response` has no field `.{fname}`")
                     end
@@ -6349,8 +6363,25 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         end
                     else if bt == "StdMod:http" and mname in ["BadUrl", "Unreachable", "TimedOut", "Tls", "Failed"]
                         ty = "http.Error"
-                    else if bt == "http.Client" and mname == "with_timeout"
+                    else if bt == "http.Client" and mname in ["with_timeout", "with_max_bytes", "no_redirects"]
+                        if mname == "with_max_bytes" and args.len == 1
+                            when prog.exprs[args[0]].kind
+                                ast.EUnary(mb_op, mb_r) =>
+                                    when prog.exprs[mb_r].kind
+                                        ast.EInt(mb_v) =>
+                                            if mb_op == "-" and _int_of_text(mb_v).or(1) > 0
+                                                prog.errors.add(f"line {ln}: `.with_max_bytes(-{mb_v})`: the limit must be 0 (the default) or more")
+                                            end
+                                        _ => _ = 0
+                                    end
+                                _ => _ = 0
+                            end
+                        end
                         ty = "http.Client"
+                    else if bt == "http.Client" and mname == "status"
+                        ty = "Int?"
+                    else if bt in ["http.Client", "http.Response"] and mname == "header"
+                        ty = "Text?"
                     else if bt == "http.Client" and mname in ["get", "post", "request"]
                         ty = "http.Response!http.Error"
                     else if bt == "http.Client" and mname == "stream"
@@ -11398,14 +11429,20 @@ rule builtin_signatures() [Text]
         "`regex.split(pat, txt)` -> `[Text] fails regex.Error`",
         "`http.fake(routes)` -> `http.Client`",
         "`http.fake(routes, statuses)` -> `http.Client`",
+        "`http.fake(routes, statuses, headers)` -> `http.Client`",
         "`client.get(url)` -> `http.Response fails http.Error`",
         "`client.post(url, body, content_type)` -> `http.Response fails http.Error`",
         "`client.request(method, url, body, headers)` -> `http.Response fails http.Error`",
+        "`resp.header(name)` -> `Text?`",
         "`client.stream(method, url, body, headers)` -> `Int`",
         "`client.read(id)` -> `Text`",
         "`client.state(id)` -> `Text`",
         "`client.close(id)` -> `Nothing`",
+        "`client.status(id)` -> `Int?`",
+        "`client.header(id, name)` -> `Text?`",
         "`client.with_timeout(ms)` -> `http.Client`",
+        "`client.with_max_bytes(n)` -> `http.Client`",
+        "`client.no_redirects()` -> `http.Client`",
         "`proc.fake(routes)` -> `proc.Runner`",
         "`proc.fake(routes, codes)` -> `proc.Runner`",
         "`runner.run(cmd)` -> `proc.Result fails Text`",

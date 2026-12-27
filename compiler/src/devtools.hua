@@ -1879,6 +1879,7 @@ rule _fm_method_chunks() {Text: Text}
         "round": "round", "fixed": "round", "floor": "round", "ceil": "round", "abs": "round", "sqrt": "round",
         "or": "result", "ok_or": "result", "or_err": "result", "is_pass": "result", "is_fail": "result", "is_hold": "result", "is_absent": "result",
         "open": "fsstream", "read_chunk": "fsstream", "app_dir": "appdir", "close": "defer", "win_close": "defer",
+        "no_redirects": "http", "with_max_bytes": "http",
     }
 end
 

@@ -1580,6 +1580,7 @@ static void drop_one(HuaVal v) {
                 drop_cap_box(c->fake_procs);
                 drop_cap_box(c->proc_env);
                 drop_cap_box(c->fake_codes);
+                drop_cap_box(c->fake_headers);
                 drop_cap_box(c->fake_env);
                 drop_cap_box(c->fake_jobs);
                 drop_cap_box(c->fake_dialogs);
@@ -1691,6 +1692,7 @@ static void mark_immortal_inner(HuaVal* v) {
                 mark_cap_box(c->fake_procs);
                 mark_cap_box(c->proc_env);
                 mark_cap_box(c->fake_codes);
+                mark_cap_box(c->fake_headers);
                 mark_cap_box(c->fake_env);
                 mark_cap_box(c->fake_jobs);
                 mark_cap_box(c->fake_dialogs);
@@ -15466,12 +15468,93 @@ HuaVal hua_cap_sync(HuaVal cap, HuaVal path) {
 
 /* ---------------------------------------------------------------- http */
 
-/* http.Response(status, body, ok, bytes): `body` is the reply as Text up to its first NUL byte, `bytes` is every byte of it */
-static HuaVal make_http_response(int64_t status, const char* body, size_t n) {
-    const char* fn[4] = { "status", "body", "ok", "bytes" };
+/* http.Response(status, body, ok, bytes, headers, url): `body` is the reply as Text up to its first NUL byte, `bytes` is every byte of it */
+static HuaVal make_http_response(int64_t status, const char* body, size_t n, HuaVal headers, HuaVal url) {
+    const char* fn[6] = { "status", "body", "ok", "bytes", "headers", "url" };
     const char* b = body ? body : "";
-    HuaVal fv[4] = { hua_int(status), text_of_raw(b, body ? strnlen(b, n) : 0), hua_bool(status >= 200 && status < 300), hua_bytes_n(b, body ? n : 0) };
-    return hua_data("http.Response", 0, 4, fn, fv, NULL);
+    HuaVal fv[6] = { hua_int(status), text_of_raw(b, body ? strnlen(b, n) : 0), hua_bool(status >= 200 && status < 300), hua_bytes_n(b, body ? n : 0), headers, url };
+    return hua_data("http.Response", 0, 6, fn, fv, NULL);
+}
+
+/* ---- the headers of a reply: {lower-case name: [value, ..]}, names and values in the order they came */
+
+/* A header name or value as Text: valid UTF-8 is kept, otherwise each byte is read as Latin-1; a control character becomes U+FFFD. */
+static HuaVal http_header_text(const char* p, size_t n, bool lower) {
+    SB sb = {0};
+    bool utf8 = u8_all(p, n);
+    for (size_t i = 0; i < n; ) {
+        unsigned char c = (unsigned char)p[i];
+        size_t k = utf8 ? u8_seq((const unsigned char*)p + i, n - i) : 1;
+        if (c < 0x20 || c == 0x7f || (utf8 ? c == 0xC2 && (unsigned char)p[i + 1] < 0xA0 : c >= 0x80 && c < 0xA0)) sb_str(&sb, "\xEF\xBF\xBD");
+        else if (c < 0x80) { char ch = (char)(lower && c >= 'A' && c <= 'Z' ? c + 32 : c); sb_append(&sb, &ch, 1); }
+        else if (utf8) sb_append(&sb, p + i, k);
+        else utf8_sb_cp(&sb, c);
+        i += k;
+    }
+    HuaVal t = hua_text_n(sb.buf, sb.len);
+    xfree(sb.buf);
+    return t;
+}
+
+/* One header line (without its line end) into the map; a line that is no "Name: value" is left out. */
+static void http_header_add(HuaVal* map, const char* line, size_t n) {
+    const char* colon = (const char*)memchr(line, ':', n);
+    if (!colon || colon == line) return;
+    const char* v = colon + 1;
+    size_t vn = n - (size_t)(v - line);
+    while (vn > 0 && (*v == ' ' || *v == '\t')) { v++; vn--; }
+    while (vn > 0 && (v[vn - 1] == ' ' || v[vn - 1] == '\t')) vn--;
+    HuaVal name = http_header_text(line, (size_t)(colon - line), true);
+    if (!hua_map_contains(*map, name)) hua_map_set(map, name, hua_list_new());
+    hua_list_add(hua_index_ptr(map, name), http_header_text(v, vn, false));
+}
+
+/* The header lines of a reply, each ended by CR LF, without the status line. A line that starts with a space or tab goes on with the
+   value before it (the old folding): the break becomes one space. */
+static HuaVal http_headers_of(const char* p, size_t n) {
+    HuaVal map = hua_map_new();
+    SB line = {0};
+    for (size_t i = 0; i < n; ) {
+        size_t e = i;
+        while (e < n && !(p[e] == '\r' && e + 1 < n && p[e + 1] == '\n')) e++;
+        sb_append(&line, p + i, e - i);
+        i = e + 2;
+        if (i < n && line.len > 0 && (p[i] == ' ' || p[i] == '\t')) {
+            while (i < n && (p[i] == ' ' || p[i] == '\t')) i++;
+            sb_append(&line, " ", 1);
+            continue;
+        }
+        if (line.len > 0) http_header_add(&map, line.buf, line.len);
+        line.len = 0;
+    }
+    xfree(line.buf);
+    return map;
+}
+
+/* resp.header(name) and client.header(id, name): the values under a name in any case, joined with ", " */
+static HuaVal http_header_find(HuaVal map, HuaVal name) {
+    if (map.tag != HUA_MAP || name.tag != HUA_TEXT || !name.as.t || !name.as.t[0]) return hua_absent();
+    SB low = {0};
+    for (const char* q = name.as.t; *q; q++) { char ch = (char)(*q >= 'A' && *q <= 'Z' ? *q + 32 : *q); sb_append(&low, &ch, 1); }
+    HuaVal o = hua_map_get(map, hua_text_n(low.buf, low.len));
+    xfree(low.buf);
+    return o.as.opt.has ? hua_hold(hua_list_join(*o.as.opt.inner, hua_text(", "))) : hua_absent();
+}
+
+HuaVal hua_http_reply_header(HuaVal resp, HuaVal name) { return http_header_find(hua_field_get(resp, "headers"), name); }
+
+/* An address without the user name and password and without what follows `#`: it may be logged. */
+static HuaVal http_url_shown(const char* u) {
+    const char* host = strstr(u, "://");
+    host = host ? host + 3 : u;
+    const char* from = host;
+    for (size_t i = 0, n = strcspn(host, "/?#"); i < n; i++) if (host[i] == '@') from = host + i + 1;
+    SB sb = {0};
+    sb_append(&sb, u, (size_t)(host - u));
+    sb_append(&sb, from, strcspn(from, "#"));
+    HuaVal t = hua_text_n(sb.buf, sb.len);
+    xfree(sb.buf);
+    return t;
 }
 
 HuaVal hua_sys_http(void) {
@@ -15491,6 +15574,39 @@ HuaVal hua_http_fake_statuses(HuaVal routes, HuaVal statuses) {
     HuaVal v = hua_http_fake(routes);
     v.as.cap->fake_codes = make_cap_box(statuses);
     return v;
+}
+
+/* http.fake(routes, statuses, headers): the headers of a fake url's answers, given as "Name: value" lines. They are kept as the map a
+   reply carries, {url: {name: [value]}}. */
+HuaVal hua_http_fake_headers(HuaVal routes, HuaVal statuses, HuaVal headers) {
+    HuaVal v = hua_http_fake_statuses(routes, statuses);
+    HuaVal all = hua_map_new();
+    HuaVal urls = hua_map_keys(headers);
+    for (int64_t i = 0; i < urls.as.l->len; i++) {
+        HuaVal lines = hua_map_at(headers, urls.as.l->items[i]);
+        HuaVal one = hua_map_new();
+        for (int64_t k = 0; lines.tag == HUA_LIST && k < lines.as.l->len; k++) {
+            const char* t = lines.as.l->items[k].tag == HUA_TEXT ? lines.as.l->items[k].as.t : "";
+            size_t name = strcspn(t, ":");
+            if (!t[name] || name == 0 || strcspn(t, " \t") < name || strpbrk(t, "\r\n")) {
+                static SB why;   /* kept until the next one: a fault does not come back here */
+                why.len = 0;
+                sb_str(&why, "http.fake: \"");
+                for (const char* q = t; *q; q++) { if (*q == '\r') sb_str(&why, "\\r"); else if (*q == '\n') sb_str(&why, "\\n"); else sb_append(&why, q, 1); }
+                sb_str(&why, "\" is not a \"Name: value\" header line");
+                hua_fault("R814", why.buf);
+            }
+            http_header_add(&one, t, strlen(t));
+        }
+        hua_map_set(&all, urls.as.l->items[i], one);
+    }
+    v.as.cap->fake_headers = make_cap_box(all);
+    return v;
+}
+
+static HuaVal http_fake_headers(HuaVal cap, HuaVal url) {
+    HuaVal o = cap.as.cap->fake_headers ? hua_map_get(*cap.as.cap->fake_headers, url) : hua_absent();
+    return o.as.opt.has ? *o.as.opt.inner : hua_map_new();
 }
 
 static int64_t http_fake_status(HuaVal cap, HuaVal url) {
@@ -15523,6 +15639,34 @@ static HuaVal http_fail2(const char* name, int64_t tag, HuaVal url, const char* 
 #define HTTP_FAILED(u, why)      http_fail2("http.Failed", 4, (u), (why))
 
 #define HTTP_OUT_CAP ((size_t)512 * 1024 * 1024)
+#define HTTP_MAX_REDIRECTS 10
+
+/* The most bytes of one reply and what a longer one fails with. `n` is with_max_bytes (0 = not set): a request has a ceiling of 512 MB
+   that wins over a larger n, a stream has none of its own. most == 0: no limit. */
+typedef struct { uint64_t most; char why[80]; } HttpCap;
+
+static HttpCap http_cap_of(int64_t n, bool stream) {
+    HttpCap c;
+    bool own = n > 0 && (stream || (uint64_t)n <= HTTP_OUT_CAP);
+    c.most = own ? (uint64_t)n : stream ? 0 : HTTP_OUT_CAP;
+    if (own) snprintf(c.why, sizeof c.why, "the reply is larger than the limit of %lld bytes", (long long)n);
+    else snprintf(c.why, sizeof c.why, "the response is larger than 512 MB");
+    return c;
+}
+
+static int64_t http_max_of(HuaVal cap) { return cap.tag == HUA_CAP ? cap.as.cap->http_max_bytes : 0; }
+static bool http_follows(HuaVal cap) { return !(cap.tag == HUA_CAP && cap.as.cap->http_no_redirects); }
+
+/* a reply that sends the client on when it has a Location */
+static bool http_sends_on(int64_t s) { return s == 301 || s == 302 || s == 303 || s == 307 || s == 308; }
+
+/* A gzip reply unpacked: its bytes in *out, or why it failed. */
+static const char* http_unpacked(const char* p, size_t n, const HttpCap* c, bool asked, HuaVal* out) {
+    HuaVal un = hua_gzip_unpack(hua_bytes_n(p, n), hua_int((int64_t)c->most));
+    if (un.tag == HUA_RES && un.as.res.ok) { *out = *un.as.res.val; return NULL; }
+    bool big = un.tag == HUA_RES && un.as.res.val->tag == HUA_DATA && un.as.res.val->as.d->variant_tag == 1;   /* gzip.TooBig */
+    return big && asked ? c->why : "the gzip-compressed reply could not be unpacked";
+}
 
 /* the bytes of a request body or a fake answer: Bytes as they are, Text as its UTF-8, anything else empty */
 static void http_body_of(HuaVal v, const char** p, size_t* n) {
@@ -15557,45 +15701,7 @@ static const char* http_refused(const char* method, HuaVal headers, SB* hb) {
     return NULL;
 }
 
-#ifdef _WIN32
-/* WinHTTP error numbers -> the http.Error cases. */
-static HuaVal http_win_error(HuaVal url, DWORD e) {
-    char why[64];
-    snprintf(why, sizeof(why), e ? "Windows error %lu" : "request failed", (unsigned long)e);
-    if (e == 12002) return HTTP_TIMED_OUT(url);
-    if (e == 12005 || e == 12006) return HTTP_BAD_URL(url);
-    if (e == 12007 || e == 12029 || e == 12030 || e == 12163) return HTTP_UNREACHABLE(url, why);
-    if (e == 12175 || e == 12037 || e == 12038 || e == 12045 || e == 12057 || e == 12157 || e == 12169 || e == 12170 || e == 12179) return HTTP_TLS(url, why);
-    return HTTP_FAILED(url, why);
-}
-#endif
-
-#ifndef _WIN32
-/* UNTESTED-MAC: written and run on Linux only (the same POSIX calls exist on macOS).
-   HTTP and HTTPS on Linux and macOS without any other program (finish plan G1). One non-blocking client per request:
-   resolve, connect (10 s), optional proxy CONNECT, optional TLS (the `tls` plugin's engine, handed over by hua_http_tls_install),
-   send, head, body (content-length, chunked, or until the peer closes). `client.get/post/request` pump it to the end and wait with
-   poll; `client.stream` pumps it a little on every read/state call and never waits. No data for 30 s is TimedOut (curl's old
-   --speed-time 30 --speed-limit 1). Up to 10 redirects are followed. */
-static HuaTlsFns g_tls;
-static const HuaVal* g_tls_roots = NULL;
-static bool g_tls_on = false;
-
-void hua_http_tls_install(const HuaTlsFns* f, const HuaVal* roots) { g_tls = *f; g_tls_roots = roots; g_tls_on = true; }
-
-#ifndef MSG_NOSIGNAL
-#define MSG_NOSIGNAL 0
-#endif
-#define HC_CONNECT_MS 10000
-#define HC_IDLE_MS 30000
-#define HC_MAX_REDIRECTS 10
-#define HC_HEAD_MAX 65536
-#define HC_NO_TLS "https needs TLS and this program was built without it (the compiler found only http:// urls in it); build it with an https:// url in the source or `use tls`"
-
-enum { HCS_RESOLVE, HCS_TRY, HCS_CONNECTING, HCS_CONNECTED, HCS_PROXY, HCS_TLS_INIT, HCS_TLS_HS, HCS_SEND, HCS_HEAD, HCS_BODY, HCS_DONE };
-enum { HCW_NONE = 0, HCW_IN = 1, HCW_OUT = 2 };
-enum { HCE_BADURL = 0, HCE_UNREACH, HCE_TIMEOUT, HCE_TLS, HCE_FAILED };
-
+/* ---- addresses: used by the client of Linux and macOS, and on every system by the redirects of http.fake */
 typedef struct {
     char scheme_https;
     char host[256];      /* without brackets */
@@ -15603,66 +15709,6 @@ typedef struct {
     char* path;          /* path and query, percent-encoded, starts with / */
     char* userinfo;      /* user:password, or NULL */
 } HcTarget;
-
-typedef struct {
-    int st;
-    int stream;                 /* 1: body goes to the stream's sink, no gzip */
-    void* sink;                 /* the stream (RtStream*) */
-    void (*sink_put)(void*, const char*, size_t);
-    void (*sink_reset)(void*);
-    int req_queued;
-    char* method;
-    char* body; size_t blen;
-    char* hdrs;                 /* user headers, "Name: value\r\n" lines */
-    char* url0;                 /* the url as the program wrote it (for errors) */
-    HcTarget t;
-    int nred;
-    /* proxy */
-    int via_proxy, tunnel;
-    char phost[256]; int pport; char* pauth;
-    /* socket */
-    int fd;
-    struct addrinfo *ai0, *ai;
-    int64_t conn_deadline, idle_deadline;
-    int64_t all_deadline;       /* with_timeout: the end of the whole request, 0 = none */
-    char lasterr[200];
-    /* buffers */
-    char* wbuf; size_t wlen, woff, wcap;
-    char* rbuf; size_t rlen, rpos, rcap;
-    int eof, eof_clean, wfail;
-    /* tls */
-    void* tls; int tls_open;
-    /* response */
-    int status; int64_t clen; int chunked, gz, ask_gz, nobody, until_close;
-    int cst; uint64_t cleft;
-    char* loc;
-    SB body_out;
-    uint64_t got;
-    /* result */
-    int failed; int ekind; char ewhy[300];
-} HttpC;
-
-static void hc_fail(HttpC* c, int kind, const char* fmt, ...) {
-    if (c->failed) return;
-    va_list ap;
-    c->failed = 1; c->ekind = kind;
-    va_start(ap, fmt);
-    vsnprintf(c->ewhy, sizeof c->ewhy, fmt, ap);
-    va_end(ap);
-    c->st = HCS_DONE;
-}
-
-static void hc_buf_add(char** b, size_t* len, size_t* cap, const void* d, size_t n) {
-    if (*len + n + 1 > *cap) {
-        size_t nc = *cap ? *cap : 4096;
-        while (nc < *len + n + 1) nc *= 2;
-        *b = (char*)xrealloc(*b, nc);
-        *cap = nc;
-    }
-    if (n) memcpy(*b + *len, d, n);
-    *len += n;
-    (*b)[*len] = 0;
-}
 
 static void hc_target_free(HcTarget* t) { xfree(t->path); xfree(t->userinfo); t->path = NULL; t->userinfo = NULL; }
 
@@ -15754,6 +15800,167 @@ static int hc_ieq_n(const char* a, const char* b, size_t n) {
         if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i])) return 0;
     }
     return 1;
+}
+
+/* scheme://host[:port]/path?query */
+static HuaVal hc_target_text(const HcTarget* t) {
+    char auth[300]; hc_authority(t, auth, sizeof auth);
+    SB o = {0};
+    sb_str(&o, t->scheme_https ? "https://" : "http://");
+    sb_str(&o, auth);
+    sb_str(&o, t->path);
+    HuaVal v = hua_text_n(o.buf, o.len);
+    xfree(o.buf);
+    return v;
+}
+
+/* take the `.` and `..` steps out of a path, up to its query (wh_dots is the same for Windows) */
+static void hc_dots(char* path) {
+    char* in = path; char* out = path;
+    while (*in && *in != '?') {   /* `in` is at a slash */
+        char* e = in + 1;
+        while (*e && *e != '/' && *e != '?') e++;
+        size_t n = (size_t)(e - in);
+        bool last = *e != '/';
+        if (n == 2 && in[1] == '.') { if (last) *out++ = '/'; }
+        else if (n == 3 && in[1] == '.' && in[2] == '.') {
+            while (out > path && *--out != '/') {}
+            if (last) *out++ = '/';
+        } else { memmove(out, in, n); out += n; }
+        in = e;
+    }
+    memmove(out, in, strlen(in) + 1);
+}
+
+/* The address a Location names, seen from `t`: NULL and *nt, or why the client does not go there. */
+static const char* hc_location(const HcTarget* t, const char* loc, HcTarget* nt) {
+    static const char* const other = "the redirect goes to an address that is not http or https";
+    SB o = {0};
+    size_t sch = strcspn(loc, ":/?#");   /* `file:`, `mailto:` ... is another scheme, not a path */
+    if (loc[sch] == ':') {
+        bool s = sch == 5 && hc_ieq_n(loc, "https", 5);
+        if (!(s || (sch == 4 && hc_ieq_n(loc, "http", 4))) || loc[sch + 1] != '/' || loc[sch + 2] != '/') return other;
+        sb_str(&o, s ? "https" : "http"); sb_str(&o, loc + sch);
+    } else {
+        sb_str(&o, t->scheme_https ? "https:" : "http:");
+        if (!(loc[0] == '/' && loc[1] == '/')) {
+            char auth[300]; hc_authority(t, auth, sizeof auth);
+            sb_str(&o, "//"); sb_str(&o, auth);
+            if (loc[0] != '/') {   /* seen from the path: `#a` keeps all of it, `?a` its path, a name its folder */
+                size_t keep = loc[0] == '#' ? strlen(t->path) : strcspn(t->path, "?");
+                if (loc[0] != '?' && loc[0] != '#') while (keep > 0 && t->path[keep - 1] != '/') keep--;
+                sb_append(&o, t->path, keep);
+            }
+        }
+        sb_str(&o, loc);
+    }
+    int bad = hc_parse_url(o.buf, nt);
+    xfree(o.buf);
+    if (bad) return other;
+    hc_dots(nt->path);
+    if (t->scheme_https && !nt->scheme_https) { hc_target_free(nt); return "the redirect goes from https to http"; }
+    return NULL;
+}
+
+#ifdef _WIN32
+/* WinHTTP error numbers -> the http.Error cases. */
+static HuaVal http_win_error(HuaVal url, DWORD e) {
+    char why[64];
+    snprintf(why, sizeof(why), e ? "Windows error %lu" : "request failed", (unsigned long)e);
+    if (e == 12002) return HTTP_TIMED_OUT(url);
+    if (e == 12005 || e == 12006) return HTTP_BAD_URL(url);
+    if (e == 12007 || e == 12029 || e == 12030 || e == 12163) return HTTP_UNREACHABLE(url, why);
+    if (e == 12175 || e == 12037 || e == 12038 || e == 12045 || e == 12057 || e == 12157 || e == 12169 || e == 12170 || e == 12179) return HTTP_TLS(url, why);
+    return HTTP_FAILED(url, why);
+}
+#endif
+
+#ifndef _WIN32
+/* UNTESTED-MAC: written and run on Linux only (the same POSIX calls exist on macOS).
+   HTTP and HTTPS on Linux and macOS without any other program (finish plan G1). One non-blocking client per request:
+   resolve, connect (10 s), optional proxy CONNECT, optional TLS (the `tls` plugin's engine, handed over by hua_http_tls_install),
+   send, head, body (content-length, chunked, or until the peer closes). `client.get/post/request` pump it to the end and wait with
+   poll; `client.stream` pumps it a little on every read/state call and never waits. No data for 30 s is TimedOut (curl's old
+   --speed-time 30 --speed-limit 1). Up to 10 redirects are followed. */
+static HuaTlsFns g_tls;
+static const HuaVal* g_tls_roots = NULL;
+static bool g_tls_on = false;
+
+void hua_http_tls_install(const HuaTlsFns* f, const HuaVal* roots) { g_tls = *f; g_tls_roots = roots; g_tls_on = true; }
+
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+#define HC_CONNECT_MS 10000
+#define HC_IDLE_MS 30000
+#define HC_HEAD_MAX 65536
+#define HC_NO_TLS "https needs TLS and this program was built without it (the compiler found only http:// urls in it); build it with an https:// url in the source or `use tls`"
+
+enum { HCS_RESOLVE, HCS_TRY, HCS_CONNECTING, HCS_CONNECTED, HCS_PROXY, HCS_TLS_INIT, HCS_TLS_HS, HCS_SEND, HCS_HEAD, HCS_BODY, HCS_DONE };
+enum { HCW_NONE = 0, HCW_IN = 1, HCW_OUT = 2 };
+enum { HCE_BADURL = 0, HCE_UNREACH, HCE_TIMEOUT, HCE_TLS, HCE_FAILED };
+
+typedef struct {
+    int st;
+    int stream;                 /* 1: body goes to the stream's sink, no gzip */
+    void* sink;                 /* the stream (RtStream*) */
+    void (*sink_put)(void*, const char*, size_t);
+    void (*sink_reset)(void*);
+    int req_queued;
+    char* method;
+    char* body; size_t blen;
+    char* hdrs;                 /* user headers, "Name: value\r\n" lines */
+    char* url0;                 /* the url as the program wrote it (for errors) */
+    HcTarget t;
+    int nred;
+    /* proxy */
+    int via_proxy, tunnel;
+    char phost[256]; int pport; char* pauth;
+    /* socket */
+    int fd;
+    struct addrinfo *ai0, *ai;
+    int64_t conn_deadline, idle_deadline;
+    int64_t all_deadline;       /* with_timeout: the end of the whole request, 0 = none */
+    char lasterr[200];
+    /* buffers */
+    char* wbuf; size_t wlen, woff, wcap;
+    char* rbuf; size_t rlen, rpos, rcap;
+    int eof, eof_clean, wfail;
+    /* tls */
+    void* tls; int tls_open;
+    /* response */
+    int status; int64_t clen; int chunked, gz, ask_gz, nobody, until_close;
+    int cst; uint64_t cleft;
+    char* loc;
+    SB body_out;
+    uint64_t got;
+    HttpCap most;
+    int stay;                   /* no_redirects: a redirect is an answer like any other */
+    char* head; size_t headn;   /* the header lines of the final reply (plain malloc: a stream takes them over), NULL until they are here */
+    /* result */
+    int failed; int ekind; char ewhy[300];
+} HttpC;
+
+static void hc_fail(HttpC* c, int kind, const char* fmt, ...) {
+    if (c->failed) return;
+    va_list ap;
+    c->failed = 1; c->ekind = kind;
+    va_start(ap, fmt);
+    vsnprintf(c->ewhy, sizeof c->ewhy, fmt, ap);
+    va_end(ap);
+    c->st = HCS_DONE;
+}
+
+static void hc_buf_add(char** b, size_t* len, size_t* cap, const void* d, size_t n) {
+    if (*len + n + 1 > *cap) {
+        size_t nc = *cap ? *cap : 4096;
+        while (nc < *len + n + 1) nc *= 2;
+        *b = (char*)xrealloc(*b, nc);
+        *cap = nc;
+    }
+    if (n) memcpy(*b + *len, d, n);
+    *len += n;
+    (*b)[*len] = 0;
 }
 
 /* is there a header line `name:` in a "Name: value\r\n" list */
@@ -15885,6 +16092,7 @@ static void hc_free(HttpC* c) {
     hc_target_free(&c->t);
     xfree(c->method); xfree(c->body); xfree(c->hdrs); xfree(c->url0); xfree(c->pauth); xfree(c->loc);
     xfree(c->wbuf); xfree(c->rbuf); xfree(c->body_out.buf);
+    free(c->head);
     xfree(c);
 }
 
@@ -16083,7 +16291,7 @@ static int hc_parse_head(HttpC* c, const char* h, size_t hl) {
             } else if (nl == 16 && hc_ieq_n(p, "content-encoding", 16)) {
                 if ((vl == 4 && hc_ieq_n(v, "gzip", 4)) || (vl == 6 && hc_ieq_n(v, "x-gzip", 6))) c->gz = 1;
             } else if (nl == 8 && hc_ieq_n(p, "location", 8)) {
-                hc_set_loc(c, v, vl > 8192 ? 8192 : vl);
+                if (!c->loc) hc_set_loc(c, v, vl > 8192 ? 8192 : vl);
             }
         }
         p = le + 2;
@@ -16098,8 +16306,12 @@ static void hc_set_state_done(HttpC* c) {
 /* a body byte run goes to its sink */
 static int hc_sink(HttpC* c, const char* d, size_t n) {
     if (n == 0) return 0;
+    if (c->most.most && n > c->most.most - c->got) {   /* a stream still gives what is under the limit */
+        if (c->stream && c->most.most > c->got) c->sink_put(c->sink, d, (size_t)(c->most.most - c->got));
+        hc_fail(c, HCE_FAILED, "%s", c->most.why);
+        return -1;
+    }
     c->got += n;
-    if (c->got > HTTP_OUT_CAP) { hc_fail(c, HCE_FAILED, "the response is larger than 512 MB"); return -1; }
     if (c->stream) { c->sink_put(c->sink, d, n); return 0; }
     sb_append(&c->body_out, d, n);
     return 0;
@@ -16166,39 +16378,16 @@ static int hc_body_feed(HttpC* c) {
 }
 
 /* ---- redirects */
-static char* hc_join_location(HttpC* c, const char* loc) {
-    char auth[300]; hc_authority(&c->t, auth, sizeof auth);
-    SB o = {0};
-    if (strncmp(loc, "http://", 7) == 0 || strncmp(loc, "https://", 8) == 0) { sb_str(&o, loc); return o.buf; }
-    sb_str(&o, c->t.scheme_https ? "https:" : "http:");
-    if (loc[0] == '/' && loc[1] == '/') { sb_str(&o, loc); return o.buf; }
-    sb_str(&o, "//"); sb_str(&o, auth);
-    if (loc[0] == '/') { sb_str(&o, loc); return o.buf; }
-    /* relative to the current path's folder */
-    const char* path = c->t.path;
-    const char* cut = path + strlen(path);
-    for (const char* q = path; *q; q++) if (*q == '?') { cut = q; break; }
-    const char* sl = cut;
-    while (sl > path && sl[-1] != '/') sl--;
-    sb_append(&o, path, (size_t)(sl - path));
-    sb_str(&o, loc);
-    return o.buf;
-}
-
 static int hc_start_hop(HttpC* c);
 
 /* the status is 301/302/303/307/308 with a Location: go there; 1 = went, 0 = not a redirect to follow, -1 = failed */
 static int hc_redirect(HttpC* c) {
     int s = c->status;
-    if (!(s == 301 || s == 302 || s == 303 || s == 307 || s == 308) || !c->loc || !c->loc[0]) return 0;
-    if (c->nred >= HC_MAX_REDIRECTS) { hc_fail(c, HCE_FAILED, "too many redirects (more than %d)", HC_MAX_REDIRECTS); return -1; }
-    size_t sch = strcspn(c->loc, ":/?#");   /* `file:`, `mailto:` ... is another scheme, not a path */
-    if (c->loc[sch] == ':' && !(sch == 4 && hc_ieq_n(c->loc, "http", 4)) && !(sch == 5 && hc_ieq_n(c->loc, "https", 5))) { hc_fail(c, HCE_FAILED, "the redirect goes to an address that is not http or https"); return -1; }
-    char* full = hc_join_location(c, c->loc);
+    if (c->stay || !http_sends_on(s) || !c->loc || !c->loc[0]) return 0;
+    if (c->nred >= HTTP_MAX_REDIRECTS) { hc_fail(c, HCE_FAILED, "too many redirects (more than %d)", HTTP_MAX_REDIRECTS); return -1; }
     HcTarget nt;
-    if (hc_parse_url(full, &nt) != 0) { hc_fail(c, HCE_FAILED, "the redirect goes to an address that is not http or https"); xfree(full); return -1; }
-    xfree(full);
-    if (c->t.scheme_https && !nt.scheme_https) { hc_target_free(&nt); hc_fail(c, HCE_FAILED, "the redirect goes from https to http"); return -1; }
+    const char* no = hc_location(&c->t, c->loc, &nt);
+    if (no) { hc_fail(c, HCE_FAILED, "%s", no); return -1; }
     int same = nt.scheme_https == c->t.scheme_https && nt.port == c->t.port && hc_ieq_n(nt.host, c->t.host, strlen(c->t.host) + 1);
     if (!same) {
         char* nh = hc_drop_headers(c->hdrs, "authorization,cookie,proxy-authorization");
@@ -16437,6 +16626,13 @@ static int hc_pump(HttpC* c) {
             c->nobody = strcmp(c->method, "HEAD") == 0 || c->status == 204 || c->status == 304 || c->status == 101;
             c->until_close = !c->chunked && c->clen < 0;
             c->got = 0;
+            {   /* the lines after the status line */
+                size_t skip = (size_t)(hc_find(b, hl, "\r\n") - b) + 2;
+                c->headn = hl - skip;
+                c->head = (char*)malloc(c->headn + 1);
+                if (!c->head) { fprintf(stderr, "fault[R809]: out of memory\n"); exit(1); }
+                memcpy(c->head, b + skip, c->headn);
+            }
             c->st = HCS_BODY;
             break;
         }
@@ -16489,14 +16685,16 @@ static HuaVal hc_error_val(HttpC* c, HuaVal url) {
     }
 }
 
-static HuaVal http_native_request(const char* mstr, HuaVal url, const char* body, size_t blen, HuaVal headers, int64_t limit) {
+static HuaVal http_native_request(HuaVal cap, const char* mstr, HuaVal url, const char* body, size_t blen, HuaVal headers) {
     SB hb = {0};
     const char* no = http_refused(mstr, headers, &hb);
     if (no) { xfree(hb.buf); return HTTP_FAILED(url, no); }
     HttpC* c = hc_new(mstr, url.as.t, body, blen, hb.buf, 0, NULL, NULL, NULL);
     xfree(hb.buf);
     if (!c) return HTTP_BAD_URL(url);
-    c->all_deadline = http_deadline(limit);
+    c->all_deadline = http_deadline(http_limit_of(cap));
+    c->most = http_cap_of(http_max_of(cap), false);
+    c->stay = !http_follows(cap);
     for (;;) {
         int w = hc_pump(c);
         if (w < 0) break;
@@ -16510,13 +16708,11 @@ static HuaVal http_native_request(const char* mstr, HuaVal url, const char* body
     hc_finish_conn(c);
     const char* bp = c->body_out.buf ? c->body_out.buf : "";
     size_t bl = c->body_out.len;
-    if (c->gz && c->ask_gz && bl > 0) {
-        HuaVal un = hua_gzip_unpack(hua_bytes_n(bp, bl), hua_int((int64_t)HTTP_OUT_CAP));
-        if (un.tag == HUA_RES && un.as.res.ok) {
-            HuaVal ub = *un.as.res.val;
-            result = hua_pass(make_http_response(c->status, (const char*)ub.as.y->data, (size_t)ub.as.y->len));
-        } else result = HTTP_FAILED(url, "the gzip-compressed reply could not be unpacked");
-    } else result = hua_pass(make_http_response(c->status, bp, bl));
+    HuaVal ub = hua_nothing();
+    const char* no_gz = c->gz && c->ask_gz && bl > 0 ? http_unpacked(bp, bl, &c->most, http_max_of(cap) > 0, &ub) : NULL;
+    if (ub.tag == HUA_BYTES) { bp = (const char*)ub.as.y->data; bl = (size_t)ub.as.y->len; }
+    if (no_gz) result = HTTP_FAILED(url, no_gz);
+    else result = hua_pass(make_http_response(c->status, bp, bl, http_headers_of(c->head, c->headn), c->nred ? hc_target_text(&c->t) : http_url_shown(url.as.t)));
     hc_free(c);
     return result;
 }
@@ -16529,7 +16725,6 @@ void hua_http_tls_install(const HuaTlsFns* f, const HuaVal* roots) { (void)f; (v
 /* One request over WinHTTP, for `request` (and so get and post) and for the worker thread of `stream`. It follows the same rules as the
    client of Linux and macOS: redirects are followed here and not by WinHTTP, so that Authorization and Cookie stay with the
    host they were meant for, and a reply that ends early is a failure. Plain malloc/free only: a stream's worker runs it. */
-#define WH_MAX_REDIRECTS 10
 enum { WHF_NONE = 0, WHF_BADURL, WHF_WIN, WHF_TEXT };
 
 typedef struct {
@@ -16537,13 +16732,17 @@ typedef struct {
     const char* body; size_t blen;
     int idle_ms;                 /* the longest wait for more of the reply */
     int64_t deadline;            /* with_timeout: the end of the whole request, 0 = none */
-    size_t cap;                  /* the most bytes of a reply, 0 = no limit */
+    HttpCap most;                /* the most bytes of a reply */
+    int stay;                    /* no_redirects: a redirect is an answer like any other */
     void* sink; void (*put)(void*, const char*, size_t);
+    void (*on_head)(void*, const char*, size_t, long);   /* NULL, or told the header lines and the status before the body is read */
     volatile int* cancel;        /* NULL, or set by another thread to give up */
     /* result */
     int fail; DWORD werr; char why[128]; DWORD status;
     int opened, in_body;         /* how far it came */
     int ask_gz, gz;              /* we asked for gzip; the reply says it is gzip */
+    char* head; size_t headn;    /* the header lines of the final reply (malloc) */
+    char* at;                    /* where the redirects led (malloc), NULL when none was followed */
 } WhReq;
 
 typedef struct { int https; INTERNET_PORT port; wchar_t* host; wchar_t* path; } WhTarget;
@@ -16588,6 +16787,7 @@ static int wh_target(const wchar_t* url, WhTarget* t) {
     memcpy(t->host, uc.lpszHostName, hn * sizeof(wchar_t));
     t->host[hn] = 0;
     t->path = (wchar_t*)wh_alloc((pn + xn + 2) * sizeof(wchar_t));
+    for (size_t i = 0; i < xn; i++) if (uc.lpszExtraInfo[i] == L'#') xn = i;   /* what follows `#` is not for the server */
     if (pn == 0) t->path[o++] = L'/';
     if (pn) { memcpy(t->path + o, uc.lpszUrlPath, pn * sizeof(wchar_t)); o += pn; }
     if (xn) { memcpy(t->path + o, uc.lpszExtraInfo, xn * sizeof(wchar_t)); o += xn; }
@@ -16653,6 +16853,12 @@ static void wh_dots(wchar_t* path) {
     memmove(out, in, (wcslen(in) + 1) * sizeof(wchar_t));
 }
 
+/* The byte (or bytes) that WinHTTP read as this character of a header; how many go into b */
+static int wh_bytes(wchar_t c, char b[4]) {
+    if (c <= 0xff) { b[0] = (char)c; return 1; }
+    return WideCharToMultiByte(CP_ACP, 0, &c, 1, b, 4, NULL, NULL);
+}
+
 /* The address a Location header names, seen from `t`: 0 ok, -1 not http or https. The header holds one wchar_t for each byte that was sent. */
 static int wh_location(const WhTarget* t, const wchar_t* loc, WhTarget* nt) {
     size_t ln = wcslen(loc), cap = ln * 3 + wcslen(t->host) + wcslen(t->path) + 32, o = 0;
@@ -16676,9 +16882,7 @@ static int wh_location(const WhTarget* t, const wchar_t* loc, WhTarget* nt) {
         o += keep;
     }
     for (const wchar_t* p = loc; *p && *p != L'#'; p++) {
-        char b[4]; int bn = 1;
-        if (*p <= 0xff) b[0] = (char)*p;
-        else bn = WideCharToMultiByte(CP_ACP, 0, p, 1, b, sizeof b, NULL, NULL);
+        char b[4]; int bn = wh_bytes(*p, b);
         for (int i = 0; i < bn; i++) {
             unsigned char ch = (unsigned char)b[i];
             if (ch > 0x20 && ch < 0x7f) u[o++] = ch;
@@ -16732,6 +16936,26 @@ static wchar_t* wh_reply_header(HINTERNET r, DWORD which) {
     return w;
 }
 
+/* The reply is the final one: keep its header lines as they were sent, and where it came from. */
+static void wh_final(WhReq* q, HINTERNET r, const WhTarget* t, int hops) {
+    wchar_t* w = wh_reply_header(r, WINHTTP_QUERY_RAW_HEADERS_CRLF);
+    const wchar_t* p = w ? wcsstr(w, L"\r\n") : NULL;   /* the status line */
+    q->head = (char*)wh_alloc(p ? wcslen(p) * 4 + 1 : 1);
+    if (p) for (p += 2; *p; p++) q->headn += (size_t)wh_bytes(*p, q->head + q->headn);
+    free(w);
+    if (hops > 0) {
+        size_t cap = wcslen(t->host) + wcslen(t->path) + 32;
+        wchar_t* u = (wchar_t*)wh_alloc(cap * sizeof(wchar_t));
+        int v6 = wcschr(t->host, L':') != NULL && t->host[0] != L'[';
+        int o = swprintf(u, cap, L"%ls%ls%ls%ls", t->https ? L"https://" : L"http://", v6 ? L"[" : L"", t->host, v6 ? L"]" : L"");
+        if (t->port != (t->https ? 443 : 80)) o += swprintf(u + o, cap - (size_t)o, L":%u", (unsigned)t->port);
+        wcscpy(u + o, t->path);
+        q->at = rt_utf8_malloc(u);
+        free(u);
+    }
+    if (q->on_head) q->on_head(q->sink, q->head, q->headn, (long)q->status);
+}
+
 /* The body of the reply. WinHTTP reports a chunked body that is cut off or has a bad size as an error of the read, but says nothing when
    a body is shorter than its Content-Length. */
 static void wh_body(WhReq* q, HINTERNET r, int no_body) {
@@ -16754,8 +16978,12 @@ static void wh_body(WhReq* q, HINTERNET r, int no_body) {
             return;
         }
         if (n == 0) break;
+        if (q->most.most && n > q->most.most - got) {   /* a stream still gives what is under the limit */
+            if (q->most.most > got) q->put(q->sink, buf, (size_t)(q->most.most - got));
+            wh_fail_text(q, "%s", q->most.why);
+            return;
+        }
         got += n;
-        if (q->cap && got > q->cap) { wh_fail_text(q, "the response is larger than 512 MB"); return; }
         q->put(q->sink, buf, n);
     }
     if (no_body) return;
@@ -16816,10 +17044,10 @@ static void wh_exchange(WhReq* q) {
             || !WinHttpReceiveResponse(r, NULL)) { wh_fail_win(q, GetLastError()); goto next; }
         WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &q->status, &sl, WINHTTP_NO_HEADER_INDEX);
         DWORD st = q->status;
-        if (st == 301 || st == 302 || st == 303 || st == 307 || st == 308) loc = wh_reply_header(r, WINHTTP_QUERY_LOCATION);
+        if (!q->stay && http_sends_on((int64_t)st)) loc = wh_reply_header(r, WINHTTP_QUERY_LOCATION);
         if (loc && loc[0]) {
             WhTarget nt;
-            if (hop >= WH_MAX_REDIRECTS) { wh_fail_text(q, "too many redirects (more than %d)", WH_MAX_REDIRECTS); goto next; }
+            if (hop >= HTTP_MAX_REDIRECTS) { wh_fail_text(q, "too many redirects (more than %d)", HTTP_MAX_REDIRECTS); goto next; }
             if (wh_location(&t, loc, &nt) != 0) { wh_fail_text(q, "the redirect goes to an address that is not http or https"); goto next; }
             if (t.https && !nt.https) { wh_target_free(&nt); wh_fail_text(q, "the redirect goes from https to http"); goto next; }
             int other = nt.https != t.https || nt.port != t.port || _wcsicmp(nt.host, t.host) != 0;
@@ -16836,6 +17064,7 @@ static void wh_exchange(WhReq* q) {
             wchar_t* ce = q->ask_gz ? wh_reply_header(r, WINHTTP_QUERY_CONTENT_ENCODING) : NULL;
             q->gz = ce && (_wcsicmp(ce, L"gzip") == 0 || _wcsicmp(ce, L"x-gzip") == 0);
             free(ce);
+            wh_final(q, r, &t, hop);
             wh_body(q, r, strcmp(method, "HEAD") == 0 || st == 204 || st == 304);
         }
     next:
@@ -16851,14 +17080,17 @@ static void wh_exchange(WhReq* q) {
 }
 #endif
 
-/* A client made from another one (with_timeout and the like): every setting of `cap`, and on a fake the very same routes and statuses. */
+/* A client made from another one (with_timeout and the like): every setting of `cap`, and on a fake the very same routes, statuses and headers. */
 static HuaVal http_client_like(HuaVal cap) {
     HuaVal v = make_cap(CAP_HTTP);
     if (cap.tag != HUA_CAP) return v;
     HuaCap* c = cap.as.cap;
     v.as.cap->fake_http = keep_cap_box(c->fake_http);
     v.as.cap->fake_codes = keep_cap_box(c->fake_codes);
+    v.as.cap->fake_headers = keep_cap_box(c->fake_headers);
     v.as.cap->http_timeout_ms = c->http_timeout_ms;
+    v.as.cap->http_max_bytes = c->http_max_bytes;
+    v.as.cap->http_no_redirects = c->http_no_redirects;
     return v;
 }
 
@@ -16866,6 +17098,21 @@ static HuaVal http_client_like(HuaVal cap) {
 HuaVal hua_http_with_timeout(HuaVal cap, HuaVal ms) {
     HuaVal v = http_client_like(cap);
     v.as.cap->http_timeout_ms = (ms.tag == HUA_INT && ms.as.i > 0) ? ms.as.i : 0;
+    return v;
+}
+
+/* client.no_redirects(): a 3xx reply is given back as it is and nothing else is contacted. */
+HuaVal hua_http_no_redirects(HuaVal cap) {
+    HuaVal v = http_client_like(cap);
+    v.as.cap->http_no_redirects = true;
+    return v;
+}
+
+/* client.with_max_bytes(n): a reply with a longer body (packed or unpacked) fails; 0 = the default again. */
+HuaVal hua_http_with_max_bytes(HuaVal cap, HuaVal n) {
+    if (n.tag == HUA_INT && n.as.i < 0) hua_fault("R814", "http: with_max_bytes needs 0 or more");
+    HuaVal v = http_client_like(cap);
+    v.as.cap->http_max_bytes = n.tag == HUA_INT ? n.as.i : 0;
     return v;
 }
 
@@ -16884,6 +17131,47 @@ static int http_fake_take(HuaVal cap, HuaVal url, HuaVal* out) {
     *out = hua_clone(first);
     hua_map_set(routes, url, rest);
     return 1;
+}
+
+/* What a fake answers to one request, its redirects followed as the real client does. fail: 0 answered, 1 http.Unreachable, 2 http.Failed. */
+typedef struct { int fail; HuaVal why; HuaVal body; int64_t status; HuaVal headers; HuaVal url; } HttpFaked;
+
+static HttpFaked http_fake_run(HuaVal cap, HuaVal url) {
+    HttpFaked r = { 0, hua_nothing(), hua_nothing(), 0, hua_nothing(), http_url_shown(url.tag == HUA_TEXT ? url.as.t : "") };
+    HcTarget t = {0};
+    HuaVal at = url;   /* the route asked */
+    for (int hop = 0; ; hop++) {
+        int ft = http_fake_take(cap, at, &r.body);
+        if (ft != 1) {
+            r.fail = 1;
+            r.why = hua_text(ft == 2 ? "no fake answers left" : hop == 0 ? "no fake route matched" : "no fake route matched the redirect to ");
+            if (ft == 0 && hop > 0) r.why = hua_add(r.why, r.url);
+            break;
+        }
+        r.status = http_fake_status(cap, at);
+        r.headers = http_fake_headers(cap, at);
+        HuaVal o = http_follows(cap) && http_sends_on(r.status) ? hua_map_get(r.headers, hua_text("location")) : hua_absent();
+        const char* loc = o.as.opt.has ? o.as.opt.inner->as.l->items[0].as.t : "";
+        if (!loc[0]) break;
+        const char* no = NULL;
+        HcTarget nt;
+        if (hop >= HTTP_MAX_REDIRECTS) { r.fail = 2; r.why = hua_text("too many redirects (more than 10)"); break; }
+        if (hop == 0 && hc_parse_url(url.as.t, &t) != 0) no = "the redirect comes from an address that is not http or https";
+        if (!no) no = hc_location(&t, loc, &nt);
+        if (no) { r.fail = 2; r.why = hua_text(no); break; }
+        hc_target_free(&t);
+        t = nt;
+        at = r.url = hc_target_text(&t);
+        if (!hua_map_contains(*cap.as.cap->fake_http, at)) {   /* the route may be written as the Location is, or without a last `/` */
+            HuaVal as_sent = http_url_shown(loc);
+            HuaVal bare = hua_text_n(at.as.t, strlen(at.as.t) - 1);
+            if (hua_map_contains(*cap.as.cap->fake_http, as_sent)) at = as_sent;
+            else if (strcmp(t.path, "/") == 0 && hua_map_contains(*cap.as.cap->fake_http, bare)) at = bare;
+        }
+    }
+    hc_target_free(&t);
+    if (!r.fail && r.body.tag != HUA_BYTES) r.body = hua_to_text(r.body);
+    return r;
 }
 
 #ifdef _WIN32
@@ -16919,6 +17207,7 @@ static void wh_job_put(void* sp, const char* d, size_t n) {
 
 static void wh_job_drop(WhJob* j) {
     if (InterlockedDecrement(&j->refs) != 0) return;
+    free(j->q.head); free(j->q.at);
     free((void*)j->q.method); free((void*)j->q.url); free((void*)j->q.hdrs); free((void*)j->q.body);
     free(j->out);
     free(j);
@@ -16956,15 +17245,14 @@ HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaV
     const char* bptr; size_t blen;
     http_body_of(body, &bptr, &blen);
     if (cap.tag == HUA_CAP && cap.as.cap->fake_http) {
-        HuaVal fv;
-        int ft = http_fake_take(cap, url, &fv);
-        if (ft == 1) {
-            const char* fp; size_t fl;
-            if (fv.tag != HUA_BYTES) fv = hua_to_text(fv);
-            http_body_of(fv, &fp, &fl);
-            return hua_pass(make_http_response(http_fake_status(cap, url), fp, fl));
-        }
-        return HTTP_UNREACHABLE(url, ft == 2 ? "no fake answers left" : "no fake route matched");
+        HttpFaked f = http_fake_run(cap, url);
+        if (f.fail == 1) return HTTP_UNREACHABLE(url, f.why.as.t);
+        if (f.fail == 2) return HTTP_FAILED(url, f.why.as.t);
+        const char* fp; size_t fl;
+        http_body_of(f.body, &fp, &fl);
+        HttpCap most = http_cap_of(http_max_of(cap), false);
+        if (fl > most.most) return HTTP_FAILED(url, most.why);
+        return hua_pass(make_http_response(f.status, fp, fl, f.headers, f.url));
     }
     /* WinHTTP implementation (binary bodies and error mapping to http.Error). */
     const char* mstr = (method.tag == HUA_TEXT && method.as.t && method.as.t[0]) ? method.as.t : "GET";
@@ -16977,7 +17265,7 @@ HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaV
     SB resp = {0};
     WhReq q = {0};
     q.method = mstr; q.url = ustr; q.hdrs = hb.buf ? hb.buf : ""; q.body = bptr; q.blen = blen;
-    q.idle_ms = 30000; q.cap = HTTP_OUT_CAP; q.sink = &resp; q.put = wh_put_sb;
+    q.idle_ms = 30000; q.most = http_cap_of(http_max_of(cap), false); q.stay = !http_follows(cap); q.sink = &resp; q.put = wh_put_sb;
     q.ask_gz = 1;
     for (const char* h = q.hdrs; *h; ) {
         const char* e = strstr(h, "\r\n");
@@ -16998,21 +17286,20 @@ HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaV
     const char* rb = job ? job->out : resp.buf;
     size_t rn = job ? job->len : resp.len;
     HuaVal res;
-    if (q.fail == WHF_NONE && q.gz && rn > 0) {
-        HuaVal un = hua_gzip_unpack(hua_bytes_n(rb, rn), hua_int((int64_t)HTTP_OUT_CAP));
-        if (un.tag == HUA_RES && un.as.res.ok) {
-            HuaVal ub = *un.as.res.val;
-            res = hua_pass(make_http_response((int64_t)q.status, (const char*)ub.as.y->data, (size_t)ub.as.y->len));
-        } else res = HTTP_FAILED(url, "the gzip-compressed reply could not be unpacked");
-    } else if (q.fail == WHF_NONE) res = hua_pass(make_http_response((int64_t)q.status, rb ? rb : "", rn));
+    HuaVal ub = hua_nothing();
+    const char* no_gz = q.fail == WHF_NONE && q.gz && rn > 0 ? http_unpacked(rb, rn, &q.most, http_max_of(cap) > 0, &ub) : NULL;
+    if (ub.tag == HUA_BYTES) { rb = (const char*)ub.as.y->data; rn = (size_t)ub.as.y->len; }
+    if (no_gz) res = HTTP_FAILED(url, no_gz);
+    else if (q.fail == WHF_NONE) res = hua_pass(make_http_response((int64_t)q.status, rb ? rb : "", rn, http_headers_of(q.head, q.headn), q.at ? hua_text(q.at) : http_url_shown(ustr)));
     else if (q.fail == WHF_BADURL) res = HTTP_BAD_URL(url);
     else if (q.fail == WHF_TEXT) res = HTTP_FAILED(url, q.why);
     else res = http_win_error(url, q.werr);
     if (job) wh_job_drop(job);
+    else { free(q.head); free(q.at); }
     xfree(resp.buf);
     return res;
 #else
-    return http_native_request(mstr, url, bptr, blen, headers, http_limit_of(cap));
+    return http_native_request(cap, mstr, url, bptr, blen, headers);
 #endif
 }
 
@@ -17033,7 +17320,8 @@ HuaVal hua_http_post(HuaVal cap, HuaVal url, HuaVal body, HuaVal content_type) {
    client.stream(method, url, body, headers) starts a request on its own thread (Windows) or as a
    non-blocking client (elsewhere) and returns at once with a small whole number to hold on to.
    client.read(id) hands back whatever has arrived since the last read; client.state(id) says
-   "running", "done:<status>" or "failed:<why>"; client.close(id) lets go. The window loop never waits.
+   "running", "done:<status>" or "failed:<why>"; client.status(id) and client.header(id, name) answer once the head of the final reply
+   is here; client.close(id) lets go. The window loop never waits.
    The worker thread uses plain malloc/free only: the runtime's own allocator is not thread-safe. */
 
 #define RT_STREAMS 8
@@ -17046,9 +17334,12 @@ typedef struct {
     int64_t seq;               /* grows with each stream opened (see rt_handles_close_new) */
     long status;
     int64_t deadline;          /* with_timeout: the end of the whole stream, 0 = none */
+    HttpCap most;              /* with_max_bytes */
+    int stay;                  /* no_redirects */
     char* buf;                 /* data that has arrived and not been read yet */
     size_t len, cap;
-    char err[96];
+    char err[1024];
+    char* head; size_t headn;  /* the header lines of the final reply (malloc), NULL until they are here; `status` is set with them */
     char* method; char* url; char* body; char* hdrs;
 #ifdef _WIN32
     HANDLE th;
@@ -17093,8 +17384,8 @@ static void rt_stream_free(RtStream* s) {
 #ifndef _WIN32
     if (s->hc) { hc_free((HttpC*)s->hc); s->hc = NULL; }
 #endif
-    free(s->buf); free(s->method); free(s->url); free(s->body); free(s->hdrs);
-    s->buf = NULL; s->method = s->url = s->body = s->hdrs = NULL;
+    free(s->buf); free(s->method); free(s->url); free(s->body); free(s->hdrs); free(s->head);
+    s->buf = s->head = NULL; s->method = s->url = s->body = s->hdrs = NULL;
     s->len = s->cap = 0;
     s->used = 0;
 }
@@ -17115,15 +17406,24 @@ static void rt_stream_put_locked(void* sp, const char* d, size_t n) {
     LeaveCriticalSection(RT_CS(s));
 }
 
+static void rt_stream_head_locked(void* sp, const char* h, size_t n, long status) {
+    RtStream* s = (RtStream*)sp;
+    char* own = (char*)wh_alloc(n);
+    memcpy(own, h, n);
+    EnterCriticalSection(RT_CS(s));
+    s->head = own; s->headn = n; s->status = status;
+    LeaveCriticalSection(RT_CS(s));
+}
+
 static DWORD WINAPI rt_stream_worker(LPVOID arg) {
     RtStream* s = (RtStream*)arg;
     WhReq q = {0};
     q.method = s->method; q.url = s->url; q.hdrs = s->hdrs; q.body = s->body; q.blen = strlen(s->body);
     q.idle_ms = 600000;   /* a reply can take minutes to be written: wait up to 10 minutes between chunks */
-    q.sink = s; q.put = rt_stream_put_locked; q.cancel = &s->cancel;
+    q.sink = s; q.put = rt_stream_put_locked; q.on_head = rt_stream_head_locked; q.most = s->most; q.stay = s->stay; q.cancel = &s->cancel;
     q.deadline = s->deadline;
     wh_exchange(&q);
-    s->status = (long)q.status;
+    free(q.head); free(q.at);
     if (q.fail == WHF_NONE) rt_stream_finish(s, 1, NULL);
     else rt_stream_finish(s, 2, q.fail == WHF_BADURL ? "invalid url" : q.fail == WHF_TEXT ? q.why
         : (q.in_body || q.deadline) && q.werr == 12002 ? "timed out" : q.opened ? "request failed" : "connection failed");
@@ -17138,9 +17438,11 @@ static void hc_sink_reset(void* sp) { RtStream* r = (RtStream*)sp; r->len = 0; i
 static void rt_stream_pump(RtStream* s) {
     if (s->state != 0 || !s->hc) return;
     HttpC* c = (HttpC*)s->hc;
-    if (hc_pump(c) >= 0) return;
+    int w = hc_pump(c);
+    if (c->head) { s->head = c->head; s->headn = c->headn; s->status = c->status; c->head = NULL; }
+    if (w >= 0) return;
     if (c->failed) { snprintf(s->err, sizeof(s->err), "%s", c->ewhy); s->state = 2; }
-    else { hc_finish_conn(c); s->status = c->status; s->state = 1; }
+    else { hc_finish_conn(c); s->state = 1; }
     hc_free(c);
     s->hc = NULL;
 }
@@ -17156,24 +17458,31 @@ HuaVal hua_http_stream(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVa
     const char* bstr = (body.tag == HUA_TEXT && body.as.t) ? body.as.t : "";
     memset(s, 0, sizeof(*s));
     s->seq = ++g_stream_seq;
+    s->most = http_cap_of(http_max_of(cap), true);
+    s->stay = !http_follows(cap);
 #ifdef _WIN32
     if (!g_stream_cs_ready[slot]) { InitializeCriticalSection(&g_stream_cs[slot]); g_stream_cs_ready[slot] = 1; }
 #endif
     if (cap.tag == HUA_CAP && cap.as.cap->fake_http) {
-        HuaVal fvv;
-        int ft = http_fake_take(cap, url, &fvv);
+        HttpFaked f = http_fake_run(cap, url);
         s->used = 1;
-        if (ft == 1) {
-            if (fvv.tag == HUA_BYTES && fvv.as.y) { if (fvv.as.y->len) rt_stream_put(s, (const char*)fvv.as.y->data, (size_t)fvv.as.y->len); }
-            else {
-                HuaVal t = hua_to_text(fvv);
-                if (t.tag == HUA_TEXT && t.as.t) rt_stream_put(s, t.as.t, strlen(t.as.t));
+        s->state = f.fail ? 2 : 1;
+        if (f.fail) snprintf(s->err, sizeof(s->err), "%s", f.why.as.t);
+        else {
+            const char* fp; size_t fl;
+            http_body_of(f.body, &fp, &fl);
+            if (s->most.most && fl > s->most.most) { fl = (size_t)s->most.most; s->state = 2; snprintf(s->err, sizeof(s->err), "%s", s->most.why); }
+            if (fl) rt_stream_put(s, fp, fl);
+            SB h = {0};   /* the header lines again, as a real reply has them */
+            HuaVal names = hua_map_keys(f.headers);
+            for (int64_t i = 0; i < names.as.l->len; i++) {
+                HuaVal vals = hua_map_at(f.headers, names.as.l->items[i]);
+                for (int64_t k = 0; k < vals.as.l->len; k++) { sb_str(&h, names.as.l->items[i].as.t); sb_str(&h, ": "); sb_str(&h, vals.as.l->items[k].as.t); sb_str(&h, "\r\n"); }
             }
-            s->status = (int)http_fake_status(cap, url);
-            s->state = 1;
-        } else {
-            strcpy(s->err, ft == 2 ? "no fake answers left" : "no fake route matched");
-            s->state = 2;
+            s->head = rt_dup(h.buf);
+            s->headn = h.len;
+            xfree(h.buf);
+            s->status = (long)f.status;
         }
         return hua_int(slot + 1);
     }
@@ -17202,7 +17511,7 @@ HuaVal hua_http_stream(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVa
     {
         HttpC* c = hc_new(mstr, ustr, bstr, strlen(bstr), hb.buf, 1, s, hc_sink_put, hc_sink_reset);
         if (!c) { snprintf(s->err, sizeof(s->err), "the url is not valid"); s->state = 2; }
-        else { c->all_deadline = http_deadline(http_limit_of(cap)); s->hc = c; }
+        else { c->all_deadline = http_deadline(http_limit_of(cap)); c->most = s->most; c->stay = s->stay; s->hc = c; }
         xfree(hb.buf);
     }
 #endif
@@ -17212,7 +17521,7 @@ HuaVal hua_http_stream(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVa
 static RtStream* rt_stream_get(HuaVal id) {
     if (id.tag != HUA_INT || id.as.i < 1 || id.as.i > RT_STREAMS) return NULL;
     RtStream* s = &g_streams[id.as.i - 1];
-    return s->used ? s : NULL;
+    return s->used && !s->orphan ? s : NULL;   /* a closed one may still wait for its thread */
 }
 
 HuaVal hua_http_read(HuaVal cap, HuaVal id) {
@@ -17247,11 +17556,36 @@ HuaVal hua_http_state(HuaVal cap, HuaVal id) {
 #ifndef _WIN32
     rt_stream_pump(s);
 #endif
-    char out[160];
+    char out[sizeof(s->err) + 8];
     if (s->state == 0) return hua_text("running");
     if (s->state == 1) { snprintf(out, sizeof(out), "done:%ld", s->status); return hua_text(out); }
     snprintf(out, sizeof(out), "failed:%s", s->err);
     return hua_text(out);
+}
+
+/* client.status(id): Absent until the head of the final reply is here */
+HuaVal hua_http_status(HuaVal cap, HuaVal id) {
+    (void)cap;
+    RtStream* s = rt_stream_get(id);
+    if (!s) return hua_absent();
+#ifdef _WIN32
+    EnterCriticalSection(RT_CS(s));
+#else
+    rt_stream_pump(s);
+#endif
+    bool here = s->head != NULL;
+    long st = s->status;
+#ifdef _WIN32
+    LeaveCriticalSection(RT_CS(s));
+#endif
+    return here ? hua_hold(hua_int(st)) : hua_absent();
+}
+
+/* client.header(id, name): the same lookup as resp.header, on a stream. The head does not change once it is here. */
+HuaVal hua_http_header(HuaVal cap, HuaVal id, HuaVal name) {
+    if (!hua_http_status(cap, id).as.opt.has) return hua_absent();
+    RtStream* s = rt_stream_get(id);
+    return http_header_find(http_headers_of(s->head, s->headn), name);
 }
 
 static void rt_stream_close(RtStream* s) {
