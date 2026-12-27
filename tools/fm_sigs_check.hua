@@ -79,6 +79,9 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "text:w"
         return "4"
     end
+    if key == "proc:target"
+        return "\"notes.txt\""
+    end
     if key == "text:n" or key == "text:width"
         return "2"
     end
