@@ -1,0 +1,86 @@
+// runner.start_detached gives a token and runner.adopt takes it up again; here on fakes (Dec 2026). Real programs: run.sh and run.ps1.
+use proc
+
+rule _bg(r proc.Runner) Text
+    r.start_detached("server", ["-p", "80"], "").or("none")
+end
+
+>> _bg(proc.fake({"server -p 80": ""})) == "fake:1"
+>> _bg(proc.fake({"other": ""})) == "none"
+>> proc.fake({}).start_detached("x", [], "") == Fail("proc: could not start the program")
+
+// numbers count in each fake by itself, and a runner made with with_env is the same fake
+rule _counts(r proc.Runner, other proc.Runner) Text
+    a = _bg(r)
+    b = _bg(r.with_env({"A": "1"}))
+    c = _bg(other)
+    f"{a} {b} {c} {r.adopt(b).is_hold} {other.adopt(b).is_hold}"
+end
+
+>> _counts(proc.fake({"server -p 80": ""}), proc.fake({"server -p 80": ""})) == "fake:1 fake:2 fake:1 true false"
+
+// adopt, kill, and what is left of it
+rule _life(r proc.Runner) [Text]
+    token = _bg(r)
+    out = [Text]()
+    id = r.adopt(token).or(0)
+    twin = r.adopt(token).or(0)
+    out.add(f"{id > 0} {twin > 0} {id == twin} {r.state(id)}")
+    r.kill(id)
+    out.add(f"{r.state(id)} {r.state(twin)} {r.wait(id).is_absent}")
+    out.add(f"again {r.adopt(token).is_hold}")
+    r.close(id)
+    out.add(r.state(id))
+    out
+end
+
+>> _life(proc.fake({"server -p 80": ""})) == ["true true false running", "killed killed true", "again false", "failed:no such process"]
+
+// a saved token in a fake that has started nothing: the route `adopt:<token>`
+rule _saved(r proc.Runner, token Text) Text
+    when r.adopt(token)
+        Hold(id) =>
+            was = r.state(id)
+            code = r.wait(id)
+            f"{was} {code.is_absent} {r.state(id)}"
+        Absent => "gone"
+    end
+end
+
+>> _saved(proc.fake({"adopt:svc-1": ""}), "svc-1") == "running true ended"
+>> _saved(proc.fake({"adopt:svc-1": ""}), "svc-2") == "gone"
+>> _saved(proc.fake({"adopt:svc-1": ""}), "fake:1") == "gone"
+>> _saved(proc.fake({}), "") == "gone"
+
+// no pipes
+rule _pipes(r proc.Runner) Text
+    id = r.adopt("svc").or(0)
+    line = r.read_line(id)
+    r.close_input(id)
+    why = "written"
+    when r.write(id, "x")
+        Pass(_) => why = "written"
+        Fail(e) => why = e
+    end
+    f"[{r.poll(id)}] {line.is_absent} {why}, {r.state(id)}"
+end
+
+>> _pipes(proc.fake({"adopt:svc": "text"})) == "[] true proc: an adopted program has no pipes, running"
+
+// 64 at once, apart from the 16 of start; closing one frees its place
+rule _many(r proc.Runner) Text
+    ids = [Int]()
+    each _ from 0..64
+        ids.add(r.adopt("svc").or(0))
+    end
+    own = r.start("job", [], "")
+    defer r.close(own)
+    r.close(ids[0])
+    f"{ids.unique.len} {own > 0} {r.adopt("svc").is_hold}"
+end
+
+>> _many(proc.fake({"adopt:svc": "", "job": ""})) == "64 true true"
+
+rule main(sys)
+    sys.print("detached fake ok")
+end
