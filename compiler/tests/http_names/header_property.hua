@@ -1,0 +1,4 @@
+// must be rejected: `.header` needs a name
+rule f(r http.Response) Text
+    r.header
+end

@@ -1,0 +1,4 @@
+// must be rejected: only a Response has headers
+rule f(r proc.Result) Text?
+    r.header("a")
+end

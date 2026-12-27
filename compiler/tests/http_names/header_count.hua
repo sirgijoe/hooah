@@ -1,0 +1,4 @@
+// must be rejected: one name, no default
+rule f(r http.Response) Text?
+    r.header("a", "b")
+end

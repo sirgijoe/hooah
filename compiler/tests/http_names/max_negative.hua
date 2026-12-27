@@ -1,0 +1,4 @@
+// must be rejected: a limit below 0
+rule f(c http.Client) http.Client
+    c.with_max_bytes(-1)
+end

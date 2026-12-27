@@ -1,0 +1,255 @@
+// http_reply.hua: what a client gives of a real reply besides the body (headers, final address, a stream's status) and the limits a client
+// can be made with (no_redirects, with_max_bytes). `http_reply <own path>` starts itself as the server (`serve`) and prints one line per
+// check; run.sh and run.ps1 compare the lines, the same on every system.
+rule head(lines [Text]) Bytes
+    Bytes(lines.join("\r\n") + "\r\nConnection: close\r\n\r\n")
+end
+
+rule sends(body Bytes, extra [Text]) Bytes
+    head(["HTTP/1.1 200 OK", f"Content-Length: {body.len}"].concat(extra)).concat(body)
+end
+
+rule go(to Text) Bytes
+    head(["HTTP/1.1 302 Found", f"Location: {to}", "Content-Length: 5"]).concat(Bytes("moved"))
+end
+
+rule answer(path Text, port Int, count Int) Bytes
+    gz = ["Content-Encoding: gzip"]
+    ten = Bytes("0123456789")
+    when path
+        "/count" => return sends(Bytes(f"{count}"), [Text]())
+        "/many" =>
+            latin = Bytes("X-Latin: caf").concat(Bytes([233, 13, 10]).or(Bytes("")))
+            start = Bytes("HTTP/1.1 200 OK\r\nX-A: 1\r\nSet-Cookie: a=1; Path=/\r\nx-a: 2\r\nset-cookie: b=2\r\n")
+            return start.concat(latin).concat(head(["X-Pad: \t  two words \t ", "X-Empty:", "Content-Length: 2"])).concat(Bytes("ok"))
+        "/a" => return go("b")
+        "/b" => return go("../x/./c?q=1#part")
+        "/x/c?q=1" => return sends(Bytes("end"), ["X-Hop: last"])
+        "/ask/page?x=1" => return go("?y=2")
+        "/ask/page?y=2" => return sends(Bytes("asked"), [Text]())
+        "/scheme" => return go(f"//127.0.0.1:{port}/target")
+        "/upper" => return go(f"HTTP://127.0.0.1:{port}/target")
+        "/fold" => return sends(ten, ["X-Fold: one", " two", "X-Tab: a\tb", "X-Next: n"])
+        "/gz" => return sends(gzip.pack(ten), gz)
+        "/big" => return sends(gzip.pack(Bytes("".pad_start(5000, "a"))), gz)
+        "/ten" => return sends(ten, ["Content-Type: text/ten"])
+        "/chunked" => return head(["HTTP/1.1 200 OK", "Transfer-Encoding: chunked"]).concat(Bytes("6\r\n012345\r\n4\r\n6789\r\n0\r\nX-Trailer: t\r\n\r\n"))
+        "/close" => return head(["HTTP/1.1 200 OK"]).concat(ten)
+        "/short" => return head(["HTTP/1.1 200 OK", "Content-Length: 100", "Content-Type: text/cut"]).concat(ten)
+        "/go" => return go("/target")
+        "/gobig" => return go("/ten")
+        _ => return sends(Bytes("target"), [Text]())
+    end
+end
+
+rule serve(n net.Net, clock time.Clock, out io.Out) Nothing fails net.Error
+    l = n.listen("127.0.0.1:0")?
+    defer n.close(l)
+    port = n.local_port(l)
+    out.print(port)
+    count = 0
+    while true
+        c = n.accept(l, 60000)?
+        got = ""
+        while not got.contains("\r\n\r\n")
+            part = n.read(c, 65536, 5000).or(Bytes(""))
+            if part.len == 0
+                break
+            end
+            got = got + part.as_text.or("")
+        end
+        path = got.split(" ").get(1).or("/")
+        if path == "/target"
+            count += 1
+        end
+        if path == "/slow"
+            clock.sleep(400)
+            _ = n.write(c, head(["HTTP/1.1 201 Made", "Content-Length: 10", "Content-Type: text/slow"]))
+            clock.sleep(400)
+            _ = n.write(c, "0123")
+            clock.sleep(400)
+            _ = n.write(c, "456789")
+        else
+            _ = n.write(c, answer(path, port, count))
+        end
+        n.close(c)
+    end
+end
+
+// `Text(e)` without the port, which changes
+rule told(e http.Error, base Text) Text
+    "Fail " + Text(e).replace(base, "")
+end
+
+rule fetch(h http.Client, base Text, path Text) Text
+    when h.get(base + path)
+        Pass(r) => return f"{r.status} {r.ok} {r.body} from {r.url.replace(base, "")}"
+        Fail(e) => return told(e, base)
+    end
+end
+
+rule size(h http.Client, base Text, path Text) Text
+    when h.get(base + path)
+        Pass(r) => return f"{r.status} {r.bytes.len}"
+        Fail(e) => return told(e, base)
+    end
+end
+
+// a stream to its end: how it ended, what it gave, its status and one header
+rule stream(h http.Client, clock time.Clock, address Text, name Text) Text
+    id = h.stream("GET", address, "", {"X-A": "one"})
+    defer h.close(id)
+    got = ""
+    each i from 0..1000
+        state = h.state(id)
+        got = got + h.read(id)
+        if state != "running"
+            return f"{state} [{got}] {h.status(id)} {h.header(id, name)}"
+        end
+        clock.sleep(10)
+    end
+    "still running"
+end
+
+rule show(r http.Response, out io.Out) Nothing
+    each k from ["x-a", "set-cookie", "x-pad", "x-empty", "content-length"]
+        out.print(f"headers {k}: {r.headers.get(k)}")
+    end
+    each k from ["X-A", "SET-Cookie", "x-empty", "nope", "", "X-A:"]
+        out.print(f"header [{k}]: {r.header(k)}")
+    end
+    out.print(f"latin: {r.header("x-latin").or("").codes}")
+    // only the names WinHTTP does not know: it puts the ones it knows before them
+    out.print(f"order: {r.headers.keys.keep(k => k.starts_with("x-")).join(" ")}")
+end
+
+rule main(sys)
+    if sys.args[0] == "serve"
+        _ = serve(sys.net, sys.clock, sys.out)
+        return
+    end
+    if sys.args[0] == "line"
+        _ = http.fake({"http://a/": "x"}, {"http://a/": 200}, {"http://a/": [sys.args[1]]})
+        return
+    end
+    if sys.args[0] == "limit"
+        _ = sys.http.with_max_bytes(sys.args.len - 2)
+        return
+    end
+    p = sys.proc
+    clock = sys.clock
+    id = p.start(sys.args[0], ["serve"], "")
+    port = p.read_line(id).or("0")
+    base = f"http://127.0.0.1:{port}"
+    h = sys.http
+
+    // headers
+    when h.get(base + "/many")
+        Pass(r) => show(r, sys.out)
+        Fail(e) => sys.print(told(e, base))
+    end
+    when h.get(base + "/gz")
+        Pass(r) => sys.print(f"gzip: {r.body} {r.header("content-encoding")} {r.header("content-length") == Hold("10")}")
+        Fail(e) => sys.print(told(e, base))
+    end
+    when h.get(base + "/fold")
+        Pass(r) => sys.print(f"folded: {r.header("x-fold").or("").words} {r.header("x-tab").or("").codes} {r.header("x-next")}")
+        Fail(e) => sys.print(told(e, base))
+    end
+    when h.get(base + "/chunked")
+        Pass(r) => sys.print(f"chunked: {r.body} {r.header("transfer-encoding")} {r.header("x-trailer")}")
+        Fail(e) => sys.print(told(e, base))
+    end
+
+    // the final address
+    sys.print("no redirect: " + fetch(h, base, "/ten?k=v"))
+    sys.print("redirects: " + fetch(h, base, "/a"))
+    sys.print("question mark: " + fetch(h, base, "/ask/page?x=1"))
+    sys.print("no scheme: " + fetch(h, base, "/scheme"))
+    sys.print("upper case: " + fetch(h, base, "/upper"))
+    secret = base.replace("http://", "http://me:pw@")
+    when h.get(secret + "/a#top")
+        Pass(r) => sys.print(f"login, redirects: {r.body} " + r.url.replace(base, ""))
+        Fail(e) => sys.print(told(e, base))
+    end
+    when h.get(secret + "/plain?k=v#top")
+        Pass(r) => sys.print("login: " + r.url.replace(base, ""))
+        Fail(e) => sys.print(told(e, base))
+    end
+
+    // no_redirects: the target sees no request
+    before = h.get(base + "/count")
+    stay = h.no_redirects()
+    sys.print("stays: " + fetch(stay, base, "/go"))
+    when stay.request("POST", base + "/go", "x=1", {"X-A": "one"})
+        Pass(r) => sys.print(f"stays, location: {r.header("location")}")
+        Fail(e) => sys.print(told(e, base))
+    end
+    sys.print("stays, stream: " + stream(stay, clock, base + "/go", "location"))
+    after = h.get(base + "/count")
+    when before
+        Pass(b) =>
+            when after
+                Pass(a) => sys.print(f"target not asked: {a.body == b.body}")
+                Fail(e) => sys.print(told(e, base))
+            end
+        Fail(e) => sys.print(told(e, base))
+    end
+    sys.print("the first client still goes: " + fetch(h, base, "/go"))
+
+    // with_max_bytes
+    each path from ["/ten", "/chunked", "/close", "/gobig"]
+        sys.print(f"{path} within 10: " + size(h.with_max_bytes(10), base, path))
+        sys.print(f"{path} within 9: " + size(h.with_max_bytes(9), base, path))
+        sys.print(f"stream {path} within 10: " + stream(h.with_max_bytes(10), clock, base + path, "content-type"))
+        sys.print(f"stream {path} within 9: " + stream(h.with_max_bytes(9), clock, base + path, "content-type"))
+    end
+    sys.print("unpacked within 5000: " + size(h.with_max_bytes(5000), base, "/big"))
+    sys.print("unpacked within 4999: " + size(h.with_max_bytes(4999), base, "/big"))
+    sys.print("above the ceiling: " + size(h.with_max_bytes(9223372036854775807), base, "/ten"))
+    sys.print("0 again: " + size(h.with_max_bytes(9).with_max_bytes(0), base, "/ten"))
+    sys.print("limited, in time: " + size(h.with_timeout(20000).with_max_bytes(9), base, "/ten"))
+
+    // every setting is kept, whatever the order
+    all = [
+        h.with_timeout(20000).no_redirects().with_max_bytes(9),
+        h.with_max_bytes(9).with_timeout(20000).no_redirects(),
+        h.no_redirects().with_max_bytes(9).with_timeout(20000),
+    ]
+    each c from all
+        sys.print("chain: " + fetch(c, base, "/go") + " / " + size(c, base, "/ten"))
+    end
+    sys.print("chain, time: " + size(h.with_timeout(100).no_redirects().with_max_bytes(9), base, "/slow"))
+
+    // the head of a stream comes before its end
+    s = h.stream("GET", base + "/slow", "", {"X-A": "one"})
+    early = f"{h.status(s)} {h.header(s, "content-type")}"
+    waited = 0
+    while h.status(s).is_absent and waited < 1000
+        clock.sleep(10)
+        waited += 1
+    end
+    sys.print(f"stream: {early}, then {h.status(s)} {h.header(s, "Content-Type")} {h.header(s, "nope")} {h.header(s, "")} while {h.state(s)}")
+    h.close(s)
+    sys.print(f"closed: {h.status(s)} {h.header(s, "content-type")} {h.state(s)}")
+    sys.print(f"no id: {h.status(0)} {h.header(0, "content-type")} {h.header(99, "content-type")}")
+    sys.print("stream, redirects: " + stream(h, clock, base + "/a", "x-hop"))
+    sys.print("stream, cut off: " + stream(h, clock, base + "/short", "content-type"))
+    dead = stream(h.with_timeout(5000), clock, "http://127.0.0.1:1/", "content-type")
+    sys.print("stream, nobody there: " + dead.words.get(dead.words.len - 2).or("") + " " + dead.words.last.or(""))
+
+    // faults: a fake header line that is none, a limit below 0
+    each bad from ["no colon", ": x", "A B: x", "A: x\r\nB: y"]
+        r = p.run_args(sys.args[0], ["line", bad], 20000)
+        when r
+            Pass(x) => sys.print(f"line: {x.code} {x.stderr.lines.first.or("")}")
+            Fail(e) => sys.print(e)
+        end
+    end
+    when p.run_args(sys.args[0], ["limit"], 20000)
+        Pass(x) => sys.print(f"limit: {x.code} {x.stderr.lines.first.or("")}")
+        Fail(e) => sys.print(e)
+    end
+    p.kill(id)
+    p.close(id)
+end

@@ -232,6 +232,9 @@ struct HuaCap {
     int64_t reply_idx;
     HuaVal* fake_http;
     int64_t http_timeout_ms;   /* http.Client.with_timeout(ms): the most a whole request may take; 0 = no limit */
+    int64_t http_max_bytes;    /* http.Client.with_max_bytes(n): the longest body of one reply; 0 = the default */
+    bool http_no_redirects;    /* http.Client.no_redirects(): a 3xx reply is an answer like any other */
+    HuaVal* fake_headers;      /* http.fake(routes, statuses, headers): url -> the header map of its replies */
     HuaVal* fake_procs;
     HuaVal* proc_env;     /* proc.Runner.with_env(map): the names -> values added to the child environment */
     HuaVal* fake_env;     /* env.fake(map): the read-only names -> values */
@@ -780,12 +783,18 @@ HuaVal hua_cap_written(HuaVal cap);
 HuaVal hua_sys_http(void);
 HuaVal hua_http_fake(HuaVal routes);
 HuaVal hua_http_fake_statuses(HuaVal routes, HuaVal statuses);
+HuaVal hua_http_fake_headers(HuaVal routes, HuaVal statuses, HuaVal headers);
+HuaVal hua_http_no_redirects(HuaVal cap);
+HuaVal hua_http_with_max_bytes(HuaVal cap, HuaVal n);
+HuaVal hua_http_reply_header(HuaVal resp, HuaVal name);
 HuaVal hua_http_get(HuaVal cap, HuaVal url);
 HuaVal hua_http_post(HuaVal cap, HuaVal url, HuaVal body, HuaVal content_type);
 HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVal headers);
 HuaVal hua_http_stream(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVal headers);
 HuaVal hua_http_read(HuaVal cap, HuaVal id);
 HuaVal hua_http_state(HuaVal cap, HuaVal id);
+HuaVal hua_http_status(HuaVal cap, HuaVal id);
+HuaVal hua_http_header(HuaVal cap, HuaVal id, HuaVal name);
 HuaVal hua_http_close(HuaVal cap, HuaVal id);
 HuaVal hua_sys_proc(void);
 HuaVal hua_proc_fake(HuaVal cmds);

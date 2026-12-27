@@ -1,0 +1,4 @@
+// must be rejected: the headers of a fake are lists of lines
+rule f() http.Client
+    http.fake({"http://a/": "x"}, {"http://a/": 200}, {"http://a/": "A: b"})
+end

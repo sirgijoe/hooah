@@ -1069,7 +1069,7 @@ reject	compiler/tests/capabilities_c/reject_raw_is_bytes.hua	expects Text, found
 reject	compiler/tests/capabilities_c/reject_read_line_args.hua	`proc.Runner.read_line` takes 1 argument(s)
 reject	compiler/tests/capabilities_c/reject_wait_type.hua	argument 1 of `proc.Runner.wait` must be Int, found Text
 reject	compiler/tests/capabilities_c/reject_read_line_is_option.hua	expects Text, found Text?
-reject	compiler/tests/capabilities_c/reject_response_field.hua	`http.Response` has no field `.headers`
+reject	compiler/tests/capabilities_c/reject_response_field.hua	`http.Response` has no field `.cookies`
 reject	compiler/tests/capabilities_c/reject_post_int_body.hua	argument 2 of `http.Client.post` must be Text or Bytes, found Int
 reject	compiler/tests/capabilities_c/reject_result_stdout_bytes_text.hua	cannot join Bytes and Text
 reject	compiler/tests/capabilities_c/reject_http_text_error.hua	expects Text, found http.Error
@@ -1307,6 +1307,20 @@ pass	compiler/tests/json_emit_pretty_hold.hua
 pass	compiler/tests/ui_fake_pixel_shapes.hua
 pass	compiler/tests/fake_env.hua
 pass	compiler/tests/fake_http_answers.hua
+pass	compiler/tests/http_builders.hua
+pass	compiler/tests/http_fake_headers.hua
+probe	compiler/tests/http_reply/http_reply.hua
+reject	compiler/tests/http_names/headers_all.hua	`http.Client` has no method `.headers(..)`
+reject	compiler/tests/http_names/headers_shape.hua	argument 3 of `http.fake` must be {Text: [Text]}, found {Text: Text}
+reject	compiler/tests/http_names/header_count.hua	`http.Response.header` takes 1 argument(s) (Text), found 2
+reject	compiler/tests/http_names/header_property.hua	write `.header(name)` for one header
+reject	compiler/tests/http_names/header_type.hua	argument 1 of `http.Response.header` must be Text, found Int
+reject	compiler/tests/http_names/header_wrong.hua	`proc.Result` has no method `.header(..)`
+reject	compiler/tests/http_names/max_negative.hua	the limit must be 0 (the default) or more
+reject	compiler/tests/http_names/max_type.hua	argument 1 of `http.Client.with_max_bytes` must be Int, found Text
+reject	compiler/tests/http_names/no_redirects_arg.hua	`http.Client.no_redirects` takes no arguments, found 1
+reject	compiler/tests/http_names/status_field.hua	returns Int?, expected Int
+reject	compiler/tests/http_names/stream_header_count.hua	`http.Client.header` takes 2 argument(s) (Int, Text), found 1
 pass	compiler/tests/fake_proc_exit.hua
 pass	compiler/tests/fake_ai_prompts.hua
 pass	compiler/tests/fake_zip.hua

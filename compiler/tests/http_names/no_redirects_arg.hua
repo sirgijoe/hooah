@@ -1,0 +1,4 @@
+// must be rejected: no argument
+rule f(c http.Client) http.Client
+    c.no_redirects(true)
+end

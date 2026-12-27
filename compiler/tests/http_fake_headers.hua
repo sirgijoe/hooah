@@ -1,0 +1,152 @@
+// http.fake(routes, statuses, headers): reply headers, the final address and redirects without a network.
+rule site() http.Client
+    http.fake({"http://a/": "home", "http://a/dir/x?q=1": "gone", "http://a/dir/y": "one", "http://b/": "b", "http://c": "c", "http://a/loop": "l", "http://a/lost": "", "https://s/": "", "http://a/mail": "", "http://a/303": "none", "http://a/abs": ""},
+        {"http://a/dir/x?q=1": 302, "http://a/loop": 307, "http://a/lost": 301, "https://s/": 308, "http://a/mail": 303, "http://a/303": 303, "http://a/abs": 302, "http://b/": 404},
+        {"http://a/": ["X-A: 1", "Set-Cookie: x=1", "x-a:2", "set-cookie:  y=2 \t", "X-Empty:"], "http://a/dir/x?q=1": ["Location: y#end"], "http://a/dir/y": ["X-Y: yes"], "http://a/loop": ["Location: /loop"], "http://a/lost": ["location: //nobody:81/x"], "https://s/": ["Location: http://a/"], "http://a/mail": ["Location: mailto:me"], "http://a/abs": ["Location: http://c"]})
+end
+
+rule get(c http.Client, url Text) Text
+    when c.get(url)
+        Pass(r) => f"{r.status} {r.body} {r.url}"
+        Fail(e) =>
+            when e
+                http.Failed(u, why) => return f"Failed {u}: {why}"
+                http.Unreachable(u, why) => return f"Unreachable {u}: {why}"
+                _ => return Text(e)
+            end
+    end
+end
+
+rule header(c http.Client, url Text, name Text) Text?
+    when c.get(url)
+        Pass(r) => r.header(name)
+        Fail(_) => Absent
+    end
+end
+
+rule headers(c http.Client, url Text) {Text: [Text]}
+    when c.get(url)
+        Pass(r) => r.headers
+        Fail(_) => {"failed": [Text]()}
+    end
+end
+
+>> headers(site(), "http://a/") == {"x-a": ["1", "2"], "set-cookie": ["x=1", "y=2"], "x-empty": [""]}
+>> headers(site(), "http://a/").keys == ["x-a", "set-cookie", "x-empty"]
+>> headers(site(), "http://b/") == {Text: [Text]}()
+>> headers(http.fake({"u": "x"}), "u") == {Text: [Text]}()
+>> headers(http.fake({"u": "x"}, {Text: Int}(), {Text: [Text]}()), "u") == {Text: [Text]}()
+>> headers(http.fake({"u": "x"}, {}, {}), "u") == {Text: [Text]}()
+>> header(site(), "http://a/", "X-A") == Hold("1, 2")
+>> header(site(), "http://a/", "sEt-cOOkie") == Hold("x=1, y=2")
+>> header(site(), "http://a/", "x-empty") == Hold("")
+>> header(site(), "http://a/", "nope") == Absent
+>> header(site(), "http://a/", "") == Absent
+
+// what a value may hold: a control character is replaced, other text is kept
+>> header(http.fake({"u": "x"}, {"u": 200}, {"u": ["A: b" + Bytes([1, 127]).or(Bytes("")).as_text.or("") + "é日"]}), "u", "a") == Hold("b��é日")
+
+// redirects, as the real client follows them
+>> get(site(), "http://a/") == "200 home http://a/"
+>> get(site(), "http://a/dir/x?q=1") == "200 one http://a/dir/y"
+>> get(site(), "http://a/303") == "303 none http://a/303"
+>> get(site(), "http://a/loop") == "Failed http://a/loop: too many redirects (more than 10)"
+>> get(site(), "http://a/lost") == "Unreachable http://a/lost: no fake route matched the redirect to http://nobody:81/x"
+>> get(site(), "https://s/") == "Failed https://s/: the redirect goes from https to http"
+>> get(site(), "http://a/mail") == "Failed http://a/mail: the redirect goes to an address that is not http or https"
+>> get(site(), "http://a/abs") == "200 c http://c/"
+>> get(site(), "http://b/") == "404 b http://b/"
+>> get(site(), "http://nope/") == "Unreachable http://nope/: no fake route matched"
+>> get(http.fake({"http://me:pw@a/x?k=v#top": "in"}), "http://me:pw@a/x?k=v#top") == "200 in http://a/x?k=v"
+
+// each hop takes the next answer of its own route, with the route's headers
+>> () == ["one yes", "two yes", "Unreachable no fake answers left"]
+rule hops() [Text]
+    c = http.fake({"http://a/dir/x?q=1": ["", "", ""], "http://a/dir/y": ["one", "two"]}, {"http://a/dir/x?q=1": 307}, {"http://a/dir/x?q=1": ["Location: y"], "http://a/dir/y": ["X-Y: yes"]})
+    out = [Text]()
+    each i from 0..3
+        when c.get("http://a/dir/x?q=1")
+            Pass(r) => out.add(f"{r.body} {r.header("x-y").or("")}")
+            Fail(http_error) =>
+                when http_error
+                    http.Unreachable(_, why) => out.add("Unreachable " + why)
+                    _ => out.add(Text(http_error))
+                end
+        end
+    end
+    out
+end
+
+// no_redirects
+>> get(site().no_redirects(), "http://a/dir/x?q=1") == "302 gone http://a/dir/x?q=1"
+>> header(site().no_redirects(), "http://a/dir/x?q=1", "location") == Hold("y#end")
+
+// with_max_bytes
+>> get(site().with_max_bytes(4), "http://a/") == "200 home http://a/"
+>> get(site().with_max_bytes(3), "http://a/") == "Failed http://a/: the reply is larger than the limit of 3 bytes"
+>> get(site().with_max_bytes(3).with_max_bytes(0), "http://a/") == "200 home http://a/"
+
+// the client it was made from is as it was
+>> () == ["200 one http://a/dir/y", "302 gone http://a/dir/x?q=1", "200 one http://a/dir/y"]
+rule first_client() [Text]
+    c = site()
+    d = c.no_redirects().with_max_bytes(9)
+    [get(c, "http://a/dir/x?q=1"), get(d, "http://a/dir/x?q=1"), get(c, "http://a/dir/x?q=1")]
+end
+
+// every builder keeps the rest, in every order
+rule kept(c http.Client) Bool
+    get(c, "http://a/dir/x?q=1") == "302 gone http://a/dir/x?q=1" and get(c, "http://b/") == "404 b http://b/" and header(c, "http://a/303", "x") == Absent and get(c, "http://a/") == "Failed http://a/: the reply is larger than the limit of 3 bytes"
+end
+
+rule small() http.Client
+    http.fake({"http://a/": "home", "http://a/dir/x?q=1": "gone", "http://b/": "b", "http://a/303": "no"}, {"http://a/dir/x?q=1": 302, "http://b/": 404}, {"http://a/dir/x?q=1": ["Location: y"]})
+end
+
+>> not kept(small())
+>> get(small().with_max_bytes(3).no_redirects().with_timeout(5), "http://b/") == "404 b http://b/"
+>> get(small().with_timeout(5).with_max_bytes(3).no_redirects(), "http://a/") == "Failed http://a/: the reply is larger than the limit of 3 bytes"
+>> header(small().no_redirects().with_timeout(5).with_max_bytes(9), "http://a/dir/x?q=1", "Location") == Hold("y")
+>> header(small().with_max_bytes(9).with_timeout(5).no_redirects(), "http://a/dir/x?q=1", "Location") == Hold("y")
+
+// streams: how it ended, what it gave, its status, one header
+rule stream(c http.Client, url Text, name Text) [Text]
+    id = c.stream("GET", url, "", {"A": "b"})
+    defer c.close(id)
+    text = c.read(id)
+    [c.state(id), text, Text(c.status(id)), Text(c.header(id, name))]
+end
+
+>> stream(site(), "http://a/", "X-A") == ["done:200", "home", "Hold(200)", "Hold(\"1, 2\")"]
+>> stream(site(), "http://a/", "") == ["done:200", "home", "Hold(200)", "Absent"]
+>> stream(site(), "http://a/dir/x?q=1", "x-y") == ["done:200", "one", "Hold(200)", "Hold(\"yes\")"]
+>> stream(site().no_redirects(), "http://a/dir/x?q=1", "location") == ["done:302", "gone", "Hold(302)", "Hold(\"y#end\")"]
+>> stream(site(), "http://a/lost", "location") == ["failed:no fake route matched the redirect to http://nobody:81/x", "", "Absent", "Absent"]
+>> stream(site().with_max_bytes(2), "http://a/", "x-a") == ["failed:the reply is larger than the limit of 2 bytes", "ho", "Hold(200)", "Hold(\"1, 2\")"]
+>> stream(site(), "http://b/", "x-a") == ["done:404", "b", "Hold(404)", "Absent"]
+
+>> () == [Absent, Absent, Absent]
+rule bad_ids() [Int?]
+    c = site()
+    id = c.stream("GET", "http://a/", "", {"A": "b"})
+    c.close(id)
+    [c.status(id), c.status(0), c.status(99)]
+end
+
+>> () == [Absent, Absent]
+rule bad_ids_header() [Text?]
+    c = site()
+    id = c.stream("GET", "http://a/", "", {"A": "b"})
+    c.close(id)
+    [c.header(id, "x-a"), c.header(0, "x-a")]
+end
+
+// two replies are equal when everything is, the address too
+>> () == [true, false]
+rule equal() [Bool]
+    c = http.fake({"http://a/": "x", "http://b/": "x"})
+    a = c.get("http://a/")
+    a2 = c.get("http://a/")
+    b = c.get("http://b/")
+    [a == a2, a == b]
+end

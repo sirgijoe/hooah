@@ -1,0 +1,4 @@
+// must be rejected: a stream has no map of all headers
+rule f(c http.Client, id Int) {Text: [Text]}
+    c.headers(id)
+end

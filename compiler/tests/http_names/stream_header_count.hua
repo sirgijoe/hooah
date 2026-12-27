@@ -1,0 +1,4 @@
+// must be rejected: the id comes first
+rule f(c http.Client) Text?
+    c.header("content-type")
+end
