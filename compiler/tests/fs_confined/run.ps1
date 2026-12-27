@@ -45,6 +45,9 @@ function Owners($p) { $a = Get-Acl -LiteralPath $p; $w = $a.GetOwner([Security.P
 $only = "$me / ${me}:FullControl:Allow"
 foreach ($f in @("new.txt", "replaced.txt", "boxed.txt", "made.txt", "dir", "dir\later.txt", "dir\sub", "dir\sub\later.txt")) {
     $n++; $got = Owners "$T\p\$f"
+    # What a later ordinary write makes in a private folder has the owner Windows gives any new file: for an elevated
+    # administrator (GitHub's runner) that is the Administrators group. Who may use it must still be this user alone.
+    if ($f -like "dir\*") { $got = $got -replace "^S-1-5-32-544 /", "$me /" }
     if ($got -cne $only) { Bad "$f may be used by: $got" }
 }
 $n++; if ((Owners "$T\p\open.txt") -notmatch "S-1-1-0:") { Bad "the test folder does not let everybody read, so the checks above say nothing" }
