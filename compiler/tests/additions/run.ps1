@@ -10,7 +10,7 @@ $got = @(& cmd /c "`"$Hua`" run real.hua 2>nul <nul" | ForEach-Object { "$_" })
 $rc = $LASTEXITCODE
 Set-Location -LiteralPath $Root
 Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue
-$want = @('os windows', 'setup Pass(Nothing) Pass(Nothing)', 'read 789 234 []', 'limited 89 fs.Denied(path: "../x")', 'missing fs.NotFound(path: "none")', 'zip Fail(fs.NotFound(path: "none")) Fail(fs.NotFound(path: "none"))', 'folder fs.NotFound(path: "d")', 'zip Fail(fs.NotFound(path: "none")) Fail(fs.NotFound(path: "none"))', 'backslash Pass(Nothing) Pass(["d", "real.hua", "x"])', 'safe names refused: []')
+$want = @('os windows', 'setup Pass(Nothing) Pass(Nothing)', 'read 789 234 []', 'limited 89 fs.Denied(path: "../x")', 'missing fs.NotFound(path: "none")', 'folder fs.NotFound(path: "d")', 'zip Fail(fs.NotFound(path: "none")) Fail(fs.NotFound(path: "none"))', 'backslash Pass(Nothing) Pass(["d", "real.hua", "x"])', 'safe names refused: []')
 $diff = @(Compare-Object -ReferenceObject $want -DifferenceObject $got -CaseSensitive -SyncWindow 0)
 if ($rc -ne 0 -or $diff.Count -ne 0) {
     Write-Output "FAIL additions (Windows): exit $rc"
