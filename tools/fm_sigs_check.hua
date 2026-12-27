@@ -79,6 +79,18 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "text:w"
         return "4"
     end
+    if key == "text:n" or key == "text:width"
+        return "2"
+    end
+    if key == "text:bytes"
+        return "Bytes(\"ab\")"
+    end
+    if key == "text:digits" or key == "path:t"
+        return "\"ab\""
+    end
+    if key == "fs:offset" or key == "fs:max"
+        return "1"
+    end
     if key == "peritem:start"
         return "0"
     end
