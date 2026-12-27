@@ -3820,6 +3820,12 @@ static HuaVal* make_cap_box(HuaVal inner) {
     return &bx->val;
 }
 
+/* one more holder of a box made by make_cap_box (NULL stays NULL) */
+static HuaVal* keep_cap_box(HuaVal* box) {
+    if (box && ((HuaBox*)box)->rc > 0) ((HuaBox*)box)->rc++;
+    return box;
+}
+
 HuaVal hua_sys_out(void) { return make_cap(CAP_OUT); }
 
 HuaVal hua_sys_files(void) {
@@ -16845,14 +16851,20 @@ static void wh_exchange(WhReq* q) {
 }
 #endif
 
+/* A client made from another one (with_timeout and the like): every setting of `cap`, and on a fake the very same routes and statuses. */
+static HuaVal http_client_like(HuaVal cap) {
+    HuaVal v = make_cap(CAP_HTTP);
+    if (cap.tag != HUA_CAP) return v;
+    HuaCap* c = cap.as.cap;
+    v.as.cap->fake_http = keep_cap_box(c->fake_http);
+    v.as.cap->fake_codes = keep_cap_box(c->fake_codes);
+    v.as.cap->http_timeout_ms = c->http_timeout_ms;
+    return v;
+}
+
 /* client.with_timeout(ms): the same client, but a whole request (redirects and all) may take at most ms; 0 or less = no limit. */
 HuaVal hua_http_with_timeout(HuaVal cap, HuaVal ms) {
-    HuaVal v = make_cap(CAP_HTTP);
-    if (cap.tag == HUA_CAP && cap.as.cap->fake_http) {
-        HuaBox* bx = (HuaBox*)cap.as.cap->fake_http;
-        if (bx->rc > 0) bx->rc++;
-        v.as.cap->fake_http = cap.as.cap->fake_http;
-    }
+    HuaVal v = http_client_like(cap);
     v.as.cap->http_timeout_ms = (ms.tag == HUA_INT && ms.as.i > 0) ? ms.as.i : 0;
     return v;
 }

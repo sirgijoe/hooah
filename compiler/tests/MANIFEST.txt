@@ -1307,6 +1307,7 @@ pass	compiler/tests/json_emit_pretty_hold.hua
 pass	compiler/tests/ui_fake_pixel_shapes.hua
 pass	compiler/tests/fake_env.hua
 pass	compiler/tests/fake_http_answers.hua
+pass	compiler/tests/http_builders.hua
 pass	compiler/tests/fake_proc_exit.hua
 pass	compiler/tests/fake_ai_prompts.hua
 pass	compiler/tests/fake_zip.hua

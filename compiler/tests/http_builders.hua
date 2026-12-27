@@ -1,0 +1,24 @@
+// A client made from another client keeps what that one had: a fake's answers and statuses.
+rule status_of(c http.Client, url Text) Int
+    when c.get(url)
+        Pass(r) => r.status
+        Fail(_) => 0
+    end
+end
+
+rule busy() http.Client
+    http.fake({"http://x/a": "busy", "http://x/b": "ok"}, {"http://x/a": 503})
+end
+
+>> status_of(busy(), "http://x/a") == 503
+>> status_of(busy().with_timeout(5), "http://x/a") == 503
+>> status_of(busy().with_timeout(5), "http://x/b") == 200
+>> status_of(busy().with_timeout(5).with_timeout(0), "http://x/a") == 503
+
+>> () == "done:503"
+rule stream_state() Text
+    c = busy().with_timeout(5)
+    id = c.stream("GET", "http://x/a", "", {"A": "b"})
+    defer c.close(id)
+    c.state(id)
+end
