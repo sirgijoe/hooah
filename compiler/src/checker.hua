@@ -7313,6 +7313,15 @@ end
 // How many values a `when` pattern may bind: the field count of its variant, 1 for `Hold`/`Pass`/`Fail`, 0 for `Absent`,
 // the payload count of the stdlib `fs` / `ai` errors. -1 when the arm is a literal, `_`, a plain binder or names something this table does not know.
 // The cases a `when` may name when its head is a built-in error type.
+// The module a built-in choice (`fs.Error`, `json.Value`, ..) is named with, "" for any other type.
+rule _own_module(env Env, ty Text) Text
+    if _stdlib_variants(ty).len == 0 or _choice_variants(env, ty).len > 0
+        return ""
+    end
+    dot = ty.index_of(".").or(0)
+    ty[0..dot]
+end
+
 rule _stdlib_variants(ty Text) [Text]
     if ty == "fs.Error"
         return ["NotFound", "Denied", "BadPath", "Failed"]
@@ -7571,8 +7580,9 @@ rule _check_when_arms(prog ast.ProgramAst, env Env, head_ty Text, arms [ast.ArmN
         if mode == "variants"
             if is_lit
                 prog.errors.add(f"line {arm2.line}: this `when` is over {what}, so its arms are {cases} (or `_`), not the literal `{arm2.pat_name}`")
-            else if ht == "json.Value" and arm2.pat_mod != "json" and arm2.pat_name in allowed
-                prog.errors.add(f"line {arm2.line}: the cases of json.Value are written with their module: `json.{arm2.pat_name}`, not `{arm2.pat_name}`")
+            else if _own_module(env, ht) != "" and arm2.pat_mod != _own_module(env, ht) and arm2.pat_name in allowed
+                // without its module the arm never matches at run time, and the rule would give Nothing
+                prog.errors.add(f"line {arm2.line}: the cases of {ht} are written with their module: `{_own_module(env, ht)}.{arm2.pat_name}`, not `{arm2.pat_name}`")
             else if arm2.pat_mod == "json" and _top_bang(ht) > 0 and _res_side(ht, "Pass") == "json.Value"
                 prog.errors.add(f"line {arm2.line}: `json.parse` can fail, so this `when` is over a Result: match `Pass(v)` and `Fail(e)` (then `when v` for its cases), or unwrap it first with `?` or `.or(json.Null)`")
                 break

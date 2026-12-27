@@ -1,0 +1,14 @@
+// an arm of a built-in error needs its module: without it the arm never matched and the rule gave Nothing
+rule kind(e fs.Error) Text
+    when e
+        NotFound(_) => return "NotFound"
+        _ => return "other"
+    end
+end
+
+rule main(sys)
+    when sys.files.read("x")
+        Pass(_) => sys.print("ok")
+        Fail(e) => sys.print(kind(e))
+    end
+end

@@ -460,6 +460,7 @@ pass compiler/tests/regex_utf8.hua
 pass compiler/tests/regex_result.hua
 pass compiler/tests/or_err_option_result.hua
 reject compiler/tests/miscompile-tests/regex_dropped_bare.hua
+reject	compiler/tests/reject_bare_error_arm.hua	the cases of fs.Error are written with their module
 reject	compiler/tests/miscompile-tests/regex_tail_suggest.hua	add `fails regex.Error` to `rule sample`
 reject	compiler/tests/miscompile-tests/default_param_suggest.hua	default parameter values are not supported
 pass	compiler/tests/miscompile-tests/lambda_each_suggest.hua	1 examples: 1 passed, 0 failed
