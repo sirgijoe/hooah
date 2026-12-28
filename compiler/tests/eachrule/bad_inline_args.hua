@@ -1,0 +1,11 @@
+rule go() Int
+    n = 0
+    each x from (k Int) => Hold(k)
+        n += x
+    end
+    n
+end
+
+rule main(sys System)
+    sys.out.print("x")
+end

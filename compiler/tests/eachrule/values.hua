@@ -1,0 +1,242 @@
+// L4: `each x from f` calls the rule value `f` until it gives Absent.
+use fs
+use io
+use kit
+
+data Reader
+    next_line action() Text? fails fs.Error
+    name Text
+end
+
+data Row
+    k Text
+    n Int
+end
+
+rule reader(files fs.Files, p Text) Reader fails fs.Error
+    id = files.open(p)?
+    Pass(Reader(() => files.read_line(id), p))
+end
+
+// a field, with `?`
+rule total(files fs.Files, p Text) Int fails fs.Error
+    r = reader(files, p)?
+    n = 0
+    each line from r.next_line?
+        n += line.len
+    end
+    Pass(n)
+end
+>> total(fs.fake({"a": "one\ntwo\n\nfive"}), "a") == Pass(10)
+>> total(fs.fake({"a": ""}), "a") == Pass(0)
+>> total(fs.fake({"a": "x"}), "b") == Fail(fs.NotFound("b"))
+
+// a Fail in the middle leaves the rule: what is open is closed, the deferred calls run
+rule _step(files fs.Files, id Int, out io.Out) Text? fails fs.Error
+    line = files.read_line(id)?
+    if line == Hold("stop")
+        files.close(id)
+    end
+    out.print("read")
+    Pass(line)
+end
+
+rule _walk(files fs.Files, out io.Out) Int fails fs.Error
+    id = files.open("a")?
+    defer files.close(id)
+    defer out.print("left")
+    n = 0
+    each line from (() => _step(files, id, out))?
+        defer out.print(f"end {line}")
+        n += 1
+    end
+    Pass(n)
+end
+
+rule walk(text Text) [Text]
+    out = io.fake_out()
+    res = _walk(fs.fake({"a": text}), out)
+    out.print(res.is_pass)
+    out.printed
+end
+>> walk("x\ny") == ["read", "end x", "read", "end y", "read", "left", "true"]
+>> walk("x\nstop\nz") == ["read", "end x", "read", "end stop", "left", "false"]
+
+// a variable; break, continue and return
+rule picks(files fs.Files) Text fails fs.Error
+    id = files.open("a")?
+    defer files.close(id)
+    next = () => files.read_line(id).or(Absent)
+    got = [Text]()
+    each w from next
+        if w == "skip"
+            continue
+        end
+        if w == "stop"
+            break
+        end
+        got.add(w)
+    end
+    // the source goes on where the first loop left it
+    each w from next
+        got.add(w.upper)
+        if got.len > 3
+            return Pass(got.join(" ") + "!")
+        end
+    end
+    Pass(got.join(" "))
+end
+>> picks(fs.fake({"a": "a\nskip\nb\nstop\nc"})) == Pass("a b C")
+>> picks(fs.fake({"a": "a\nskip\nb\nstop\nc\nd\ne"})) == Pass("a b C D!")
+
+// a parameter; the item is a record, a number, a list
+rule rows(next action() Row?) [Row]
+    out = [Row]()
+    each r from next
+        r.n += 1
+        out.add(r)
+    end
+    out
+end
+
+rule _row(files fs.Files, id Int) Row?
+    line = files.read_line(id).or(Absent)?
+    Hold(Row(line, line.len))
+end
+>> two_rows() == [Row("ab", 3), Row("c", 2)]
+
+rule two_rows() [Row]
+    files = fs.fake({"a": "ab\nc"})
+    id = files.open("a").or(0)
+    rows(() => _row(files, id))
+end
+
+rule _num(files fs.Files, id Int) Int?
+    Int(files.read_line(id).or(Absent)?)
+end
+
+rule sum(text Text) Int
+    files = fs.fake({"a": text})
+    id = files.open("a").or(0)
+    defer files.close(id)
+    t = 0
+    each n from () => _num(files, id)
+        t += n * 2
+    end
+    t
+end
+>> sum("1\n2\n3") == 12
+>> sum("1\nx\n3") == 2
+
+rule lists(text Text) [Text]
+    files = fs.fake({"a": text})
+    id = files.open("a").or(0)
+    out = [Text]()
+    words = () => _words(files, id)
+    each ws from words
+        each w from ws
+            out.add(w)
+        end
+    end
+    out
+end
+>> lists("a b\n\nc") == ["a", "b", "c"]
+
+rule _words(files fs.Files, id Int) [Text]?
+    line = files.read_line(id).or(Absent)?
+    Hold(line.words)
+end
+
+// the name of a rule, of this file and of another module; an empty source
+rule none() Text?
+    Absent
+end
+
+rule empty() Int
+    n = 0
+    each _ from none
+        n += 1
+    end
+    each k from kit.never
+        n += k
+    end
+    n
+end
+>> empty() == 0
+
+// the source is worked out once, before the first turn: changing the variable inside the loop changes nothing
+rule once(files fs.Files) [Text] fails fs.Error
+    r = reader(files, "a")?
+    out = [Text]()
+    each line from r.next_line?
+        out.add(line)
+        r = reader(files, "b")?
+    end
+    Pass(out)
+end
+>> once(fs.fake({"a": "1\n2", "b": "x\ny\nz"})) == Pass(["1", "2"])
+
+// a call that makes the source: `?` for making it, a second `?` for its turns
+rule _opened(files fs.Files, p Text) action() Text? fails fs.Error fails fs.Error
+    Pass(reader(files, p)?.next_line)
+end
+
+rule direct(files fs.Files, p Text) [Text] fails fs.Error
+    out = [Text]()
+    each line from _opened(files, p)??
+        out.add(line)
+    end
+    next = _opened(files, p)?
+    each line from next?
+        out.add(line)
+    end
+    Pass(out)
+end
+>> direct(fs.fake({"a": "1\n2"}), "a") == Pass(["1", "2", "1", "2"])
+>> direct(fs.fake({"a": "1"}), "b") == Fail(fs.NotFound("b"))
+
+// a module's own error type; loops inside loops; the item kept by inline rules
+rule pairs(files fs.Files) [Text] fails kit.Error
+    out = [Text]()
+    a = kit.over(files, "a").or_err(kit.Shut("a"))?
+    each x from a.next?
+        b = kit.over(files, "b").or_err(kit.Shut("b"))?
+        each y from b.next?
+            join = (z Text) => x + y + z
+            out.add(join("."))
+        end
+    end
+    Pass(out)
+end
+>> pairs(fs.fake({"a": "1\n2", "b": "x\ny"})) == Pass(["1x.", "1y.", "2x.", "2y."])
+>> pairs(fs.fake({"a": "1\n2"})) == Fail(kit.Shut("b"))
+
+// sources in a list and in a map
+rule chained(files fs.Files) Text
+    srcs = [action() Text?]()
+    each p from ["a", "b"]
+        id = files.open(p).or(0)
+        srcs.add(() => files.read_line(id).or(Absent))
+    end
+    out = ""
+    each s from srcs
+        each t from s
+            out += t
+        end
+    end
+    m = {"k": srcs[0]}
+    each t2 from m["k"]
+        out += t2
+    end
+    out
+end
+>> chained(fs.fake({"a": "1\n2", "b": "3"})) == "123"
+
+rule main(sys System) fails fs.Error
+    files = fs.fake({"a": "one\ntwo"})
+    r = reader(files, "a")?
+    each line from r.next_line?
+        sys.out.print(line)
+    end
+    Pass(Nothing)
+end

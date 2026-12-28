@@ -1,0 +1,11 @@
+rule go(f rule() Int?, x Int) Int
+    n = x
+    each x from f
+        n += x
+    end
+    n
+end
+
+rule main(sys System)
+    sys.out.print("x")
+end

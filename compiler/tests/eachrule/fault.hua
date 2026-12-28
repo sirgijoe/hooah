@@ -1,0 +1,21 @@
+// a fault inside the source names the line of the `each`; run by run.sh and run.ps1
+rule _nth(xs [Int], f rule(Int) Int) Int?
+    Hold(f(xs[1]))
+end
+
+rule walk(xs [Int]) Int
+    n = 0
+    next = () => _nth(xs, i => xs[i])
+    each x from next
+        n += x
+        if n > 5
+            xs = [0]
+            n += xs[n]
+        end
+    end
+    n
+end
+
+rule main(sys System)
+    sys.out.print(walk([5, 1]))
+end

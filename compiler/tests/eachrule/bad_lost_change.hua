@@ -1,0 +1,16 @@
+data Row
+    n Int
+end
+
+rule go(f rule() Row?) Int
+    n = 0
+    each r from f
+        r.n += 1
+        n += 1
+    end
+    n
+end
+
+rule main(sys System)
+    sys.out.print("x")
+end

@@ -1,0 +1,21 @@
+// L4: a reader in another module, with an error type of its own
+use fs
+
+choice Error
+    Bad(line Int)
+    Shut(why Text)
+end
+
+data Source
+    name Text
+    next action() Text? fails Error
+end
+
+rule over(files fs.Files, p Text) Source fails fs.Error
+    id = files.open(p)?
+    Pass(Source(p, () => files.read_line(id).or_err(Shut("closed"))))
+end
+
+rule never() Int?
+    Absent
+end

@@ -1,0 +1,15 @@
+rule item(k Int) Int?
+    Hold(k)
+end
+
+rule go() Int
+    n = 0
+    each x from item
+        n += x
+    end
+    n
+end
+
+rule main(sys System)
+    sys.out.print("x")
+end

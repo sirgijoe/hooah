@@ -16,6 +16,7 @@ step "batch 1 runtime checks"   sh compiler/tests/batch1/run.sh
 step "defer and the leak warning" sh compiler/tests/defer/run.sh
 step "rules as values"         sh compiler/tests/rulevalues/run.sh
 step "inline rules"            sh compiler/tests/inline/run.sh
+step "each over a rule value"     sh compiler/tests/eachrule/run.sh
 step "known-bug fixes"         sh compiler/tests/l4/run.sh
 step "app builders' bugs"     sh compiler/tests/apps_bugs1/run.sh
 step "files inside one folder" sh compiler/tests/fs_confined/run.sh

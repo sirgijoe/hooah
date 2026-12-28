@@ -2203,6 +2203,26 @@ reject	compiler/tests/inline/bad_act_value_name.hua	line 2: unknown call `action
 reject	compiler/tests/inline/bad_act_type_value.hua	line 2: unknown name `Int`
 reject	compiler/tests/inline/bad_cap_sys.hua	line 2: an inline rule cannot use `sys` itself; bind the capability first (`out = sys.out`) and use that
 
+# L4: `each` over a rule value (compiler/tests/eachrule/run.sh has the sanitizer runs and the tools)
+probe	compiler/tests/eachrule/fault.hua
+support	compiler/tests/eachrule/kit.hua
+pass	compiler/tests/eachrule/values.hua	18 examples: 18 passed, 0 failed
+reject	compiler/tests/eachrule/bad_args.hua	line 3: `each` calls `f` with no arguments, but it is a `rule(Int) Int?`; give it its arguments in an inline rule first: `next = () => f(..)`, then `each x from next`
+reject	compiler/tests/eachrule/bad_ends_in_loop.hua	line 2: rule `go` returns Int but ends in an `each` loop; end it with a value
+reject	compiler/tests/eachrule/bad_gives_list.hua	line 3: `f` is a `rule() [Int]`: `each` calls a rule value until it gives Absent, and this one gives a whole list; call it: `each x from f()`
+reject	compiler/tests/eachrule/bad_inline_args.hua	line 3: the source of this `each` is a `rule(Int) Int?`: it takes 1 argument(s), and `each` calls it with none; write a rule value that takes none: `() => ..`
+reject	compiler/tests/eachrule/bad_item_type.hua	line 4: `n += ..` mixes Int with Text
+reject	compiler/tests/eachrule/bad_lost_change.hua	line 8: `r` is a copy of the item here and is not read again, so this change is lost; add the changed `r` to a new list and use that
+reject	compiler/tests/eachrule/bad_made_can_fail.hua	line 10: the source of this `each` is a `action() Text? fails fs.Error`: it can fail with fs.Error, so its turns need a `?` of their own: `next = ..`, then `each x from next?` in a rule that `fails fs.Error`
+reject	compiler/tests/eachrule/bad_name_in_use.hua	line 3: loop variable `x` has the same name as a variable already in scope; use another name
+reject	compiler/tests/eachrule/bad_named_args.hua	line 7: `each` calls `item` with no arguments, but it is a `rule(Int) Int?`; give it its arguments in an inline rule first: `next = () => item(..)`, then `each x from next`
+reject	compiler/tests/eachrule/bad_named_list.hua	line 7: `items` is a rule, not a value of type list, map or Text; call it: `items(..)`
+reject	compiler/tests/eachrule/bad_needs_try.hua	line 3: a call of `f` can fail with Text; write `each x from f?` in a rule that `fails Text`, or call it in a `while` loop with `when`
+reject	compiler/tests/eachrule/bad_no_fail.hua	line 3: `f` is a `rule() Int?`, which cannot fail; remove the `?`: `each x from f`
+reject	compiler/tests/eachrule/bad_no_option.hua	line 3: `f` is a `rule() Int`: `each` calls a rule value until it gives Absent, and this one never does; let it give an Option (`Hold(x)`, then `Absent` at the end)
+reject	compiler/tests/eachrule/bad_optional_rule.hua	line 3: `each` needs a list, map or set, found `(rule() Int?)?` (`f` can be Absent); handle the Absent case first with `when f` and `Hold(v) =>` / `Absent =>` arms
+reject	compiler/tests/eachrule/bad_other_error.hua	line 3: this `?` can fail with Int, but rule `go` fails with Text; convert it first (`next = () => f().or_err(msg)`, then `each x from next?`) or change the rule's `fails` type
+reject	compiler/tests/eachrule/bad_rule_cannot_fail.hua	line 3: `?` passes a failure up to the caller, but rule `go` neither has a `fails` clause nor returns an Option; add `fails E` to the rule, or handle the value with `when`
 # B61: a bare value where `T?` is expected is an error in every position; a comparison looks through the optional
 reject	compiler/tests/opt_bare/arg.hua	argument `a` of `f` expects Text?, found Text; write `Hold(value)` (or `Absent`)
 reject	compiler/tests/opt_bare/arg_int.hua	argument `a` of `g` expects Int?, found Int; write `Hold(value)` (or `Absent`)

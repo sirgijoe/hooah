@@ -1,0 +1,18 @@
+use fs
+
+rule _open(files fs.Files) action() Text? fails fs.Error fails fs.Error
+    id = files.open("a")?
+    Pass(() => files.read_line(id))
+end
+
+rule go(files fs.Files) Int fails fs.Error
+    n = 0
+    each x from _open(files)?
+        n += x.len
+    end
+    Pass(n)
+end
+
+rule main(sys System)
+    sys.out.print("x")
+end

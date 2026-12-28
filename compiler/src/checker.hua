@@ -1642,6 +1642,14 @@ end
 
 // `?` (ETry) hands a failure to the caller, so the enclosing rule must be able to fail the same way.
 rule _check_try_ctx(prog ast.ProgramAst, env Env, inner Int, ln Int) ast.ProgramAst
+    if inner < 0 or inner >= prog.exprs.len
+        return prog
+    end
+    _check_try_as(prog, env, inner, prog.exprs[inner].ty, ln)
+end
+
+// The same for a value of type `ity` that comes from the expression `inner`.
+rule _check_try_as(prog ast.ProgramAst, env Env, inner Int, ity Text, ln Int) ast.ProgramAst
     if env.cur_rule == "" or inner < 0 or inner >= prog.exprs.len
         return prog
     end
@@ -1655,7 +1663,6 @@ rule _check_try_ctx(prog ast.ProgramAst, env Env, inner Int, ln Int) ast.Program
         prog.errors.add(f"line {ln}: `?` passes a failure up to the caller, but rule `{rn}` neither has a `fails` clause nor returns an Option; add `fails E` to the rule, or handle the value with `when`")
         return prog
     end
-    ity = prog.exprs[inner].ty
     if _top_bang(ity) > 0
         ee = _res_side(ity, "Fail")
         if ee == "?"
@@ -3613,6 +3620,83 @@ rule _plain_use(prog ast.ProgramAst, env Env, id Int, ln Int, site Text, other T
     prog
 end
 
+// L4: `each x from f` calls the rule value `f` until it gives Absent. The type of `x`: the `T` of `rule() T?`, else an item of the collection.
+>> _each_item_ty("rule(=*Text~^Text)") == "Text" and _each_item_ty("[Int]") == "Int" and _each_item_ty("rule(=Int)") == "?"
+rule _each_item_ty(t Text) Text
+    if not ast.is_rule_ty(t)
+        return _elem_type(t)
+    end
+    ret = ast.rule_ty_parts(t).ret
+    if _is_opt(ret)
+        return _opt_inner(ret)
+    end
+    "?"
+end
+
+// Is the source of an `each` a rule value the loop is meant to call? A rule that gives a list (`each x from items`) only lacks its `(..)`.
+rule _each_calls(prog ast.ProgramAst, env Env, iter Int) Bool
+    t = prog.exprs[iter].ty
+    if not ast.is_rule_ty(t)
+        return false
+    end
+    nm = _expr_label(prog, iter)
+    not (env.rules.contains(nm) and not env.names.contains(nm)) or _is_opt(ast.rule_ty_parts(t).ret)
+end
+
+// L4: the rules for `each x from f` and `each x from f?`: `f` takes nothing and gives `T?`; the `?` is there exactly when a call can fail.
+rule _check_each_rule(prog ast.ProgramAst, env Env, iter Int, ln Int, vname Text) ast.ProgramAst
+    src = iter
+    tried = false
+    when prog.exprs[iter].kind
+        ast.ETry(inner) =>
+            // `each x from make()?` is an ordinary `?` that gives the rule value
+            if ast.is_rule_ty(prog.exprs[inner].ty)
+                src = inner
+                tried = true
+            end
+        _ => _ = 0
+    end
+    t = prog.exprs[src].ty
+    lb = _expr_label(prog, src)
+    parts = ast.rule_ty_parts(t)
+    if lb == ""
+        lb = "next"
+        // a source without a name: the messages below speak of the name to give it
+        if parts.params.len > 0 or parts.err != "" and not tried
+            why = f"can fail with {parts.err}, so its turns need a `?` of their own: `next = ..`, then `each {vname} from next?` in a rule that `fails {parts.err}`"
+            if parts.params.len > 0
+                why = f"takes {parts.params.len} argument(s), and `each` calls it with none; write a rule value that takes none: `() => ..`"
+            end
+            prog.errors.add(f"line {ln}: the source of this `each` is a `{t}`: it {why}")
+            return prog
+        end
+    end
+    if parts.params.len > 0
+        prog.errors.add(f"line {ln}: `each` calls `{lb}` with no arguments, but it is a `{t}`; give it its arguments in an inline rule first: `next = () => {lb}(..)`, then `each {vname} from next`")
+        return prog
+    end
+    if not _is_opt(parts.ret)
+        if parts.ret.starts_with("[") or parts.ret.starts_with("{")
+            prog.errors.add(f"line {ln}: `{lb}` is a `{t}`: `each` calls a rule value until it gives Absent, and this one gives a whole {_noun_of(parts.ret)}; call it: `each {vname} from {lb}()`")
+        else
+            prog.errors.add(f"line {ln}: `{lb}` is a `{t}`: `each` calls a rule value until it gives Absent, and this one never does; let it give an Option (`Hold(x)`, then `Absent` at the end)")
+        end
+        return prog
+    end
+    if parts.err == "" and tried
+        prog.errors.add(f"line {ln}: `{lb}` is a `{t}`, which cannot fail; remove the `?`: `each {vname} from {lb}`")
+    else if parts.err != "" and not tried
+        prog.errors.add(f"line {ln}: a call of `{lb}` can fail with {parts.err}; write `each {vname} from {lb}?` in a rule that `fails {parts.err}`, or call it in a `while` loop with `when`")
+    else if tried
+        n0 = prog.errors.len
+        prog = _check_try_as(prog, env, src, f"{parts.ret}!{parts.err}", ln)
+        each i from n0..prog.errors.len
+            prog.errors[i] = prog.errors[i].replace("convert it first (`.or_err(msg)?`)", f"convert it first (`next = () => {lb}().or_err(msg)`, then `each {vname} from next?`)")
+        end
+    end
+    prog
+end
+
 // What a use of a value needs, for the message about a rule named without a call.
 rule _plain_want(site Text, other Text) Text
     if site in ["cond", "logic", "not"]
@@ -5254,6 +5338,11 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
         ast.ETry(inner) =>
             prog = _check_expr(prog, env, inner, "")
             ity = prog.exprs[inner].ty
+            if want == "~each" and ast.is_rule_ty(ity)
+                // L4: `each x from f?`: the `?` is for every call the loop makes; `_check_each_rule` looks at the types
+                prog.exprs[id].ty = ity
+                return prog
+            end
             if _plain_type(ity) and not _yields_result(prog, inner)
                 prog.errors.add(f"line {ln}: `?` needs an Option (`T?`) or a Result (`T fails E`), found {ity}; remove the `?`")
             end
@@ -7048,7 +7137,7 @@ rule _check_stmt(prog ast.ProgramAst, env Env, sid Int, ret_ty Text) Env
         ast.SEach(vname, iter, body) =>
             prog = _check_expr(prog, env, iter, "")
             ity = prog.exprs[iter].ty
-            env.names[vname] = _elem_type(ity)
+            env.names[vname] = _each_item_ty(ity)
             each b from body
                 env = _check_stmt(prog, env, b, ret_ty)
             end
@@ -8268,8 +8357,12 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                 env = _widen_env(prog, env, b)
                 env = _note_gone(prog, env, b)
             ast.SEach(vname, iter, b) =>
-                prog = _check_expr(prog, env, iter, "")
-                prog = _plain_use(prog, env, iter, st.line, "each", vname)
+                prog = _check_expr(prog, env, iter, "~each")
+                if _each_calls(prog, env, iter)
+                    prog = _check_each_rule(prog, env, iter, st.line, vname)
+                else
+                    prog = _plain_use(prog, env, iter, st.line, "each", vname)
+                end
                 if prog.exprs[iter].ty == "Bytes"
                     prog.errors.add(f"line {st.line}: `each` cannot walk Bytes; write `each i from 0..b.len` and read `b[i]`")
                 end
@@ -8280,7 +8373,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                     prog.errors.add(f"line {st.line}: `desc` is reserved for `.sorted(desc)`; use another loop variable name")
                 end
                 inner_env = env
-                inner_env.names[vname] = _elem_type(prog.exprs[iter].ty)
+                inner_env.names[vname] = _each_item_ty(prog.exprs[iter].ty)
                 prog = _name_clash(prog, env, st.line, vname, inner_env.names[vname])
                 prog = _check_loop_body(prog, inner_env, b, ret_ty)
                 env = _widen_env(prog, env, b)

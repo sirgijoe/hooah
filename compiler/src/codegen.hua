@@ -5394,7 +5394,21 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                 if rparts.len == 2
                     pure_e = _pure_expr(ctx, rparts[0]) and _pure_expr(ctx, rparts[1]) and ctx.prog.exprs[rparts[0]].ty == "Int" and ctx.prog.exprs[rparts[1]].ty == "Int"
                 end
-                hre = _hoist_expr_stmts(ctx, iter, indent, true)
+                // L4: a rule value is called until it gives Absent; with `each x from f?` a Fail leaves the rule
+                src = iter
+                calls = ast.is_rule_ty(ctx.prog.exprs[iter].ty)
+                may_fail = false
+                if calls
+                    when ctx.prog.exprs[iter].kind
+                        ast.ETry(inner) =>
+                            if ast.is_rule_ty(ctx.prog.exprs[inner].ty)
+                                src = inner
+                                may_fail = true
+                            end
+                        _ => _ = 0
+                    end
+                end
+                hre = _hoist_expr_stmts(ctx, src, indent, true)
                 ctx = hre.ctx
                 out += f"{indent}{{\n"
                 raw_item = rparts.len != 2 and ctx.typed and ctx.raw.contains(vname) and _scalar_item_ty(ctx.prog.exprs[iter].ty) == ctx.raw[vname]
@@ -5425,6 +5439,32 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                     else
                         out += f"{indent}        HuaVal v_{vname} = hua_int(_idx_{sid});\n"
                     end
+                else if calls
+                    out += f"{indent}    HuaVal it_{sid} = hua_own({_emit_expr(ctx, src)});\n"
+                    out += f"{indent}    hua_temp_sweep(_tm_e_{sid});\n"
+                    out += f"{indent}    for (;;) {{\n"
+                    if ctx.fuzz_guard
+                        out += f"{indent}        hua_fuzz_step();\n"
+                    end
+                    out += f"{indent}        size_t _tm_i_{sid} = hua_temp_mark();\n"
+                    out += f"{indent}        hua_at({st.line});\n"
+                    out += f"{indent}        HuaVal _nx_{sid} = hua_rv0(it_{sid});\n"
+                    if may_fail
+                        fctx = ctx
+                        fctx.scopes.add([f"@it_{sid}"])
+                        out += f"{indent}        if (_nx_{sid}.tag == HUA_RES && !_nx_{sid}.as.res.ok) {{\n"
+                        out += _emit_ret(fctx, f"_nx_{sid}", indent + "            ", false)
+                        out += f"{indent}        }}\n"
+                        out += f"{indent}        if (_nx_{sid}.tag == HUA_RES) _nx_{sid} = *_nx_{sid}.as.res.val;\n"
+                    end
+                    out += f"{indent}        if (_nx_{sid}.tag != HUA_OPT) hua_tag_fault(\"an Option\", _nx_{sid});\n"
+                    out += f"{indent}        if (!_nx_{sid}.as.opt.has) {{ hua_temp_sweep(_tm_i_{sid}); break; }}\n"
+                    cval = f"*_nx_{sid}.as.opt.inner"
+                    if ctx.verify
+                        cval = _v_wrap(ctx, ctx.mod_name, _v_var_ty(ctx.prog, b, vname), f"each {vname}", cval)
+                    end
+                    out += f"{indent}        HuaVal v_{vname} = hua_own({cval});\n"
+                    out += f"{indent}        hua_temp_sweep(_tm_i_{sid});\n"
                 else
                     ie = _emit_expr(ctx, iter)
                     out += f"{indent}    HuaVal _it_raw_{sid} = {ie};\n"

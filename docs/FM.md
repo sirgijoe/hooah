@@ -236,10 +236,11 @@ end
 - `==`, `<`, `in`, `.unique`, a map key, a set item, `json.emit`, `json.parse<T>` and a top-level constant refuse a rule value and a record that holds one. `Text(f)` shows the type.
 - A variable, parameter or `when` name that holds a rule value cannot have the name of a rule of the file (error naming both); other variables still can (`count = count(xs)`).
 <!-- chunk: inline -->
-<!-- brief: - Inline rules: `x => e`, `(a, b) => e`, `() => e`, one expression. Types come from the place it goes to; else write them: `f = (x Int) => x + n`. Outer locals are copied when it is made and cannot be changed inside. `action(Int)` is a rule value that may hold a capability: `Button("go", n => out.print(n))` with a field `on_press action(Int)`. -->
+<!-- brief: - Inline rules: `x => e`, `(a, b) => e`, `() => e`, one expression. Types come from the place it goes to; else write them: `f = (x Int) => x + n`. Outer locals are copied when it is made and cannot be changed inside. `action(Int)` is a rule value that may hold a capability: `Button("go", n => out.print(n))` with a field `on_press action(Int)`. `each x from f` calls `f`, a `rule() T?` or `action() T?`, until it gives `Absent`; `each x from f?` when it can fail. -->
 - An inline rule is one expression: `x => x * 2`, `(a, b) => a + b`, `() => 0`. It goes where a rule value goes: a list method, an argument, a field, a list or map, a result. Its parameter types come from that place; where nothing says them, write them: `f = (x Int) => x * 2`. For more than one expression write a named rule and call it: `x => step(x, n)`.
 - It may read the locals and parameters around it. Each is copied when the inline rule is made, so a later change is not seen, and changing one inside is an error ("`total` was captured as a copy, so this change would be lost; return the new value"): build a value with `.fold` or an `each` loop.
 - `action(Int) Text` is the type of a rule value that may hold a capability. An inline rule that reads a capability, a record that holds one, or another action is an action. A plain rule fits an `action` place, an action never fits a `rule` place, and the list methods take no action: use `each`. A record with an `action` field is treated as a capability.
+- `each x from f` with a rule value `f` of type `rule() T?` or `action() T?` calls `f()` for each turn and ends at the first `Absent`; `x` is the `T`. When its type says `fails E`, write `each x from f?`, in a rule that `fails E`: a `Fail` leaves the loop and the rule, as any `?` does. The source is worked out once, before the first turn (`each line from r.next_line?`). A rule that takes arguments goes in an inline rule: `next = () => files.read_line(id)`.
 - A bare `x => ..` at the start of a line inside a `when` reads as an arm: write `(x) => ..`. Parameters cannot reuse the name of a variable in scope.
 ```
 data Src
@@ -259,9 +260,21 @@ rule sums(xs [Int], k Int) [Int]
     xs.map(f)
 end
 
+rule longest(files fs.Files, path Text) Int fails fs.Error
+    id = files.open(path)?
+    defer files.close(id)
+    next = () => files.read_line(id)
+    best = 0
+    each line from next?
+        best = best.max(line.len)
+    end
+    Pass(best)
+end
+
 >> adder(5)(1) == 6
 >> sums([1, 2], 10) == [11, 12]
 >> opened(fs.fake({"a": "hi"}), "a").next_line().or("") == "hi"
+>> longest(fs.fake({"a": "one\nthree\n"}), "a") == Pass(5)
 ```
 <!-- chunk: sorting -->
 <!-- brief: - Sorting: `xs.sorted`, `xs.sorted(desc)`, `xs.sorted(.field)`, `xs.sorted(.field, desc)`, `xs.sorted(p => p.x + p.y)`, `xs.sorted(key_rule)`. -->

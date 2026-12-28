@@ -1,0 +1,11 @@
+rule go(f action() Int? fails Int) Int fails Text
+    n = 0
+    each x from f?
+        n += 1
+    end
+    Pass(n)
+end
+
+rule main(sys System)
+    sys.out.print("x")
+end
