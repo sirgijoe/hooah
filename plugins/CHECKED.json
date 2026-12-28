@@ -13,6 +13,10 @@
       "version": "0.1.0",
       "manifest": "sha256:91d99ac83e44f2294bd2b2211f3dbe4f0bc18ff6be0c3170deb8c01555ec1e0d"
     },
+    "crypto": {
+      "version": "0.1.0",
+      "manifest": "sha256:595f7ea7e694d1923ef108553b03dfda8fb4748a173c8031ece72021e64d2c4c"
+    },
     "dates": {
       "version": "0.1.0",
       "manifest": "sha256:c72f4d3606989c048613f01bbd5f2d8e33eda550d9a31a86bc04240987f7e8dd"
@@ -107,7 +111,7 @@
     },
     "tls": {
       "version": "0.1.0",
-      "manifest": "sha256:bbc897b9c0e1596e665054472548dc9c43befaacb7107a6e4a9b6d7686d9b2b0"
+      "manifest": "sha256:b1f5952fe8784fa7b35a75c0e40d99e591000f442f0341caf68774218fea29da"
     },
     "toml": {
       "version": "0.1.0",

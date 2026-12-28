@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "name": "crypto",
+  "version": "0.1.0",
+  "kind": "native",
+  "hua": "3.0",
+  "needs": [
+    "rand"
+  ],
+  "requires": [
+    "tls 0.1.0"
+  ],
+  "modules": [
+    "crypto",
+    "crypto_raw"
+  ],
+  "fm": "FM-crypto.md",
+  "fake": "",
+  "native": {"abi":1,"sources":["native/shim.c","vendor/monocypher/monocypher.c","vendor/monocypher/monocypher-ed25519.c"],"include":["vendor/monocypher"],"defines":[],"system_libs":{},"upstream":{"name":"Monocypher","version":"4.0.3","source":"https://monocypher.org/download/monocypher-4.0.3.tar.gz, 4 files unchanged; see vendor/SOURCE.txt","sha512":"40904ada5c7ee4f7741733e38b69a30a4b0561cbffba5ffe7c2dce16136d540251ec0d9056ff606510d3b5b708fb8a40db7e0870d4a0b2dc17ba2bfb880f8965"},"audit":"native/AUDIT.txt"},
+  "files": {
+    "vendor/SOURCE.txt": "sha256:20e9564deb8c6531cd39dcf5b9b796cf11bbc1df856115f91d3e82e6bc9b78b4",
+    "vendor/monocypher/monocypher.h": "sha256:c494da712122da7ff679fdcf318a5317e84972b6c950fe9d896212947797facd",
+    "vendor/monocypher/monocypher-ed25519.h": "sha256:abc4fad381879f5c29176ebe014b9189956b3dfe0a3e36459b6990bc57212380",
+    "crypto.hua": "sha256:d7c32f2789e6fb161d09bfaf0c4c069d5ad4ccb9570db15d78e8d63d78329e92",
+    "crypto_raw.hua": "sha256:b6571b1eb0d7206b8b1a76ff4de01ed6545c8680378c6e34887bb65e27fdac51",
+    "FM-crypto.md": "sha256:a5269309cfcce8c173f945878f21a74adaf1d81a7d426a20a85a7d6509b0c286",
+    "native/shim.c": "sha256:7c44cbe63bf1c589e7e4c9f3290fbce1b03548d3891c68c057233a9a8a385dee",
+    "vendor/monocypher/monocypher.c": "sha256:57eb914fc88136119bd41655cccb8c250048bf54d470540625186f8ab16f64be",
+    "vendor/monocypher/monocypher-ed25519.c": "sha256:60fce3578fb00b00da96490653d993c4cb427b1e1be38183285c66e04d22cc18",
+    "native/AUDIT.txt": "sha256:77bcfb363452ee1f30f7b0c06f3ada0f1f43b01cd11004b89d80a74fbfe29b8a"
+  }
+}

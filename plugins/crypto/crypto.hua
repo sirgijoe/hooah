@@ -1,0 +1,257 @@
+// crypto: password hashing (scrypt, RFC 7914) and checking signatures with a public key (RSA, ECDSA, Ed25519). No private keys, no signing.
+// The scrypt core and Ed25519 are this plugin's own C (native/shim.c, vendor/monocypher); RSA and ECDSA run on the Mbed TLS of the `tls`
+// plugin, so that a program holds one copy of it.
+use tls
+use crypto_raw
+
+// in bytes
+MAX_PASSWORD = 4096
+// the cost of `hash_password`: N = 2^17, r = 8, p = 1 (128 MiB of memory), the first choice of the OWASP password storage page
+LN = 17
+R = 8
+P = 1
+
+// `BadKey`: the text or bytes are no usable public key. `WrongKey`: a public key of another type or curve than the call asks for. `BadHash`:
+// the stored text is not one of ours. `TooCostly`: scrypt parameters outside the bounds. `BadInput`: a password, salt or length outside the
+// limits. `CryptoFailed`: no memory, or the library failed.
+choice Error
+    BadKey(why Text)
+    WrongKey(why Text)
+    BadHash(why Text)
+    TooCostly(why Text)
+    BadInput(why Text)
+    CryptoFailed(why Text)
+end
+
+// The kind of signature. ECDSA comes in two forms: `..Der` is what openssl, X.509 and most libraries write, `..Raw` is r and s one after
+// the other (JWT, WebCrypto).
+choice Scheme
+    RsaPkcs1
+    RsaPss
+    P256Raw
+    P256Der
+    P384Raw
+    P384Der
+end
+
+choice Digest
+    Sha256
+    Sha384
+    Sha512
+end
+
+data _Stored
+    ln Int
+    r Int
+    p Int
+    salt Bytes
+    key Bytes
+end
+
+// ---- passwords
+
+// "" or what is wrong with the cost. The bounds: 256 MiB of memory and 4 times the work of the default, so that a stored text written by
+// somebody else cannot take all memory or time.
+rule _cost_error(ln Int, r Int, p Int) Text
+    if ln < 1 or ln > 20 or r < 1 or r > 32 or p < 1 or p > 16
+        return "scrypt takes ln 1 to 20, r 1 to 32 and p 1 to 16"
+    end
+    if ln >= 16 * r
+        return "scrypt needs ln below 16 * r"
+    end
+    blocks = 2.pow(ln) * r
+    if blocks > 2097152
+        return "these scrypt parameters need more than 256 MiB of memory"
+    end
+    if blocks * p > 4194304
+        return "these scrypt parameters need more than 4 times the work of the default"
+    end
+    ""
+end
+
+// scrypt itself: `len` bytes (1 to 1024) from a password and a salt, N = 2^ln. For another program's format or to make a key from a
+// password; to store a password use `hash_password`.
+rule scrypt(password Bytes, salt Bytes, ln Int, r Int, p Int, len Int) Bytes fails Error
+    why = _cost_error(ln, r, p)
+    if why != ""
+        return Fail(TooCostly(why))
+    end
+    if password.len > 1048576 or salt.len > 1048576
+        return Fail(BadInput("the password or the salt is longer than 1 MiB"))
+    end
+    if len < 1 or len > 1024
+        return Fail(BadInput("scrypt gives 1 to 1024 bytes"))
+    end
+    blocks = hash.pbkdf2_sha256_raw(password, salt, 1, 128 * r * p)
+    when crypto_raw.mix(blocks, ln, r, p)
+        Pass(mixed) => Pass(hash.pbkdf2_sha256_raw(password, mixed, 1, len))
+        Fail(e) => Fail(CryptoFailed(e.msg))
+    end
+end
+
+rule _password(password Text) Bytes fails Error
+    b = Bytes(password)
+    if b.len > MAX_PASSWORD
+        return Fail(BadInput(f"the password is longer than {MAX_PASSWORD} bytes"))
+    end
+    Pass(b)
+end
+
+// base64 without the `=` at the end
+rule _b64(b Bytes) Text
+    base64.encode(b).replace("=", "")
+end
+
+// The bytes of `t`; Absent unless it is exactly what `_b64` writes for them.
+rule _unb64(t Text) Bytes?
+    pad = (4 - t.len % 4) % 4
+    b = base64.decode_bytes(t + "=".repeat(pad))?
+    if _b64(b) != t
+        return Absent
+    end
+    Hold(b)
+end
+
+// The text to store for a password: "\$scrypt\$ln=17,r=8,p=1\$<salt>\$<key>", 88 characters. `rng` is `sys.random`; it gives the 16 bytes of salt, so
+// the same password gives another text each time.
+rule hash_password(rng rand.Source, password Text) Text fails Error
+    pw = _password(password)?
+    salt = rng.bytes(16)
+    key = scrypt(pw, salt, LN, R, P, 32)?
+    Pass(f"\$scrypt\$ln={LN},r={R},p={P}\$" + _b64(salt) + "\$" + _b64(key))
+end
+
+// "ln=17" with name "ln" -> 17; 0 for anything but a plain number of 1 to 3 digits
+rule _param(t Text, name Text) Int
+    v = t.after(name + "=")
+    n = Int(v).or(0)
+    if n < 1 or n > 999 or t != f"{name}={n}"
+        return 0
+    end
+    n
+end
+
+rule _parse(stored Text) _Stored fails Error
+    bad = BadHash("not a text that hash_password made (\$scrypt\$ln=..,r=..,p=..\$salt\$key)")
+    if stored.len > 256
+        return Fail(bad)
+    end
+    parts = stored.split("\$")
+    if parts.len != 5 or parts[0] != "" or parts[1] != "scrypt"
+        return Fail(bad)
+    end
+    cost = parts[2].split(",")
+    if cost.len != 3
+        return Fail(bad)
+    end
+    ln = _param(cost[0], "ln")
+    r = _param(cost[1], "r")
+    p = _param(cost[2], "p")
+    if ln == 0 or r == 0 or p == 0
+        return Fail(bad)
+    end
+    salt = _unb64(parts[3]).ok_or(bad)?
+    key = _unb64(parts[4]).ok_or(bad)?
+    if salt.len < 8 or salt.len > 64
+        return Fail(BadHash("the salt must have 8 to 64 bytes"))
+    end
+    if key.len < 16 or key.len > 64
+        return Fail(BadHash("the key must have 16 to 64 bytes"))
+    end
+    Pass(_Stored(ln: ln, r: r, p: p, salt: salt, key: key))
+end
+
+// Is `password` the one `stored` was made from? The parameters come from `stored`, inside the bounds of `scrypt`; the comparison takes the
+// same time wherever the two differ.
+rule verify_password(password Text, stored Text) Bool fails Error
+    pw = _password(password)?
+    s = _parse(stored)?
+    key = scrypt(pw, s.salt, s.ln, s.r, s.p, s.key.len)?
+    Pass(hash.same(key, s.key))
+end
+
+// ---- signatures
+
+rule _digest(d Digest) Int
+    when d
+        Sha256 => 256
+        Sha384 => 384
+        Sha512 => 512
+    end
+end
+
+rule _kind(s Scheme) Int
+    when s
+        RsaPkcs1 => 1
+        RsaPss => 2
+        P256Raw, P384Raw => 3
+        P256Der, P384Der => 4
+    end
+end
+
+rule _curve(s Scheme) Int
+    when s
+        RsaPkcs1, RsaPss => 0
+        P256Raw, P256Der => 256
+        P384Raw, P384Der => 384
+    end
+end
+
+// Is `sig` a signature of `msg` by the public key `key_pem`? A signature that does not fit, of whatever shape, is `false`; a failure is
+// always about the key (or no memory). `msg` is the message itself, not its digest.
+rule verify_signature(scheme Scheme, digest Digest, key_pem Text, msg Bytes, sig Bytes) Bool fails Error
+    when tls.check_signature(_kind(scheme), _curve(scheme), _digest(digest), key_pem, msg, sig)
+        tls.SigRight => Pass(true)
+        tls.SigWrong => Pass(false)
+        tls.SigOtherKey(why) => Fail(WrongKey(why))
+        tls.SigFailed(why) => Fail(CryptoFailed(why))
+        tls.SigNoKey(why) =>
+            if _ed25519_key(key_pem).is_pass
+                return Fail(WrongKey("this is an Ed25519 key: use verify_ed25519"))
+            end
+            Fail(BadKey(why))
+    end
+end
+
+// The 32 bytes of an Ed25519 key in PEM ("BEGIN PUBLIC KEY", RFC 8410: a fixed head of 12 bytes, then the key).
+rule _ed25519_key(pem Text) Bytes fails Error
+    if pem.len > 16384
+        return Fail(BadKey("the key text is longer than 16384 bytes"))
+    end
+    head = "-----BEGIN PUBLIC KEY-----"
+    at = pem.index_of(head).or(-1)
+    if at < 0
+        if pem.contains("PRIVATE KEY-----")
+            return Fail(BadKey("this is a private key; give the public key"))
+        end
+        return Fail(BadKey("no PEM public key in the text (-----BEGIN PUBLIC KEY-----)"))
+    end
+    rest = pem[at + head.len..]
+    stop = rest.index_of("-----END PUBLIC KEY-----").or(-1)
+    if stop < 0
+        return Fail(BadKey("the PEM text has no end line"))
+    end
+    der = hex.encode(base64.decode_bytes(rest[0..stop].words.join("")).or(Bytes("")))
+    if der.len == 88 and der.starts_with("302a300506032b6570032100")
+        return Pass(hex.decode(der[24..88]).or(Bytes("")))
+    end
+    // the names of RSA and EC keys (OIDs 1.2.840.113549.1.1.1 and 1.2.840.10045.2.1)
+    if der.contains("06092a864886f70d010101") or der.contains("06072a8648ce3d0201")
+        return Fail(WrongKey("an Ed25519 key is needed"))
+    end
+    Fail(BadKey("the PEM text does not hold an Ed25519 public key"))
+end
+
+// Is `sig` (64 bytes) an Ed25519 signature of `msg` by the public key `key_pem`?
+rule verify_ed25519(key_pem Text, msg Bytes, sig Bytes) Bool fails Error
+    key = _ed25519_key(key_pem)?
+    verify_ed25519_raw(key, msg, sig)
+end
+
+// The same with the 32 bytes of the key itself (Discord gives them in hex: `hex.decode`).
+rule verify_ed25519_raw(key Bytes, msg Bytes, sig Bytes) Bool fails Error
+    when crypto_raw.ed25519(key, msg, sig)
+        Pass(ok) => Pass(ok)
+        Fail(e) => Fail(BadKey(e.msg))
+    end
+end

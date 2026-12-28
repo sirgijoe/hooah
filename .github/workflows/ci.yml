@@ -76,7 +76,7 @@ jobs:
           sh ./compiler/tests/http_real/run.sh
           sh ./compiler/tests/http_tls/run.sh
 
-      - name: Native, sqlite, image, audio, and tls plugins
+      - name: Native, sqlite, image, audio, tls, and crypto plugins
         run: |
           sh ./compiler/tests/native_plugin/run.sh
           sh ./compiler/tests/sqlite_plugin/run.sh
@@ -84,6 +84,7 @@ jobs:
           sh ./compiler/tests/image_plugin/run.sh
           sh ./compiler/tests/audio_plugin/run.sh
           sh ./compiler/tests/tls_plugin/run.sh
+          sh ./compiler/tests/crypto_plugin/run.sh
 
       - name: MCP parity and refusals
         run: sh ./compiler/tests/mcp_parity/run.sh
