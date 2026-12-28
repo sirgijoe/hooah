@@ -2225,7 +2225,7 @@ reject	compiler/tests/eachrule/bad_other_error.hua	line 3: this `?` can fail wit
 reject	compiler/tests/eachrule/bad_rule_cannot_fail.hua	line 3: `?` passes a failure up to the caller, but rule `go` neither has a `fails` clause nor returns an Option; add `fails E` to the rule, or handle the value with `when`
 # L5: `Cell<T>`, a shared place that holds one plain value
 support	compiler/tests/cell/kit.hua
-probe	compiler/tests/cell/unused.hua
+probe	compiler/tests/cell/unused.hua	builds a value and discards it here
 pass	compiler/tests/cell/values.hua	15 examples: 15 passed, 0 failed
 reject	compiler/tests/cell/bad_absent.hua	line 3: cannot tell what this Cell holds from `Absent` alone; start it with `Hold(v)`, or with a rule that returns the type (`rule none() Text?`)
 reject	compiler/tests/cell/bad_add_to_copy.hua	line 4: `.add(..)` changes a list in place, but this is not a variable; `c.get` makes a new value, so the change would be lost: bind it first (`ys = c.get`), then call `ys.add(..)` and use `ys`
