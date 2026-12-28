@@ -351,7 +351,7 @@ try {
     # keyed runtime object: one compile per (runtime sources + flags); dev (`test` / `patch`) uses -O0 / /Od for fast turnaround
     $OptGnu = if ($Command -eq "test" -or $Command -eq "patch") { "-O0" } else { "-O2" }
     $OptMsvc = if ($Command -eq "test" -or $Command -eq "patch") { "/Od" } else { "/O2" }
-    $Flags = if ($CcKind -eq "gnu") { "-std=gnu11 $OptGnu -ffp-contract=off -w $CcId" } else { "/nologo /W3 $OptMsvc /std:c11" }
+    $Flags = if ($CcKind -eq "gnu") { "-std=gnu11 $OptGnu -ffp-contract=off -ffunction-sections -fdata-sections -falign-functions=32 -w $CcId" } else { "/nologo /W3 $OptMsvc /Gy /Gw /std:c11" }
     $sb = New-Object System.Text.StringBuilder
     foreach ($n in "hua_rt.c", "hua_rt.h", "hua_plugin.h", "hua_font_data.h", "stb_truetype.h", "hua_case_table.h", "hua_observe.h", "hua_math.h") {
         [void]$sb.Append([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes((Join-Path $RtDir $n)))).Replace("-", ""))
@@ -393,8 +393,11 @@ try {
     $PlanTmp = Join-Path $Work "plug"
 
     if ($CcKind -eq "gnu") {
-        $GnuFlags = @("-std=gnu11", $OptGnu, "-ffp-contract=off", "-w", "-I", $RtDir)
-        $GnuLibs = @("-lshell32", "-luser32", "-lgdi32", "-lwinhttp", "-lws2_32", "-ladvapi32", "-lcomdlg32", "-lole32", "-lshlwapi", "-Wl,--stack,268435456")
+        # code a program never calls is left out of it: each function and datum in its own section, then the linker drops the unused ones
+        $GnuFlags = @("-std=gnu11", $OptGnu, "-ffp-contract=off", "-ffunction-sections", "-fdata-sections", "-falign-functions=32", "-w", "-I", $RtDir)
+        $GnuLibs = @("-lshell32", "-luser32", "-lgdi32", "-lwinhttp", "-lws2_32", "-ladvapi32", "-lcomdlg32", "-lole32", "-lshlwapi", "-Wl,--stack,268435456", "-Wl,--gc-sections")
+        # zig's Windows linker drops unused code only when it writes no debug symbols; nothing at run time reads them
+        if ($CcId -like "zig-*") { $GnuLibs += "-s" }
         # zig accepts -mwindows and ignores it, so it gets the linker option; gcc keeps -mwindows
         if ($IsGuiBuild) { $GnuLibs += $(if ($CcId -like "zig-*") { "-Wl,--subsystem,windows" } else { "-mwindows" }) }
         if ($NeedRt) {
@@ -489,7 +492,7 @@ try {
             if (-not $ClCmd) { [Console]::Error.WriteLine("hua: cl.exe not found after vcvars64"); $code = 1; break }
         }
         $ClExe = $ClCmd.Source
-        $MsvcBase = @("/nologo", "/W3", $OptMsvc, "/std:c11")
+        $MsvcBase = @("/nologo", "/W3", $OptMsvc, "/Gy", "/Gw", "/std:c11")
         $QuietCl = ($Command -eq "run" -or $Command -eq "test" -or $Command -eq "patch")
         if ($NeedRt) {
             if ($QuietCl) {
