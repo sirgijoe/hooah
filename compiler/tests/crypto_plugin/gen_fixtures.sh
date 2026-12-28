@@ -13,7 +13,7 @@ done
 openssl genpkey -algorithm ed25519 -out "$O/ed25519.key" 2>/dev/null; openssl pkey -in "$O/ed25519.key" -pubout -out "$O/ed25519.pem" 2>/dev/null
 raw() {   # raw <der file> <hex digits a number> : r and s of an ECDSA signature, one after the other
   openssl asn1parse -inform DER -in "$1" | sed -n 's/.*INTEGER *://p' | while read -r h; do
-    while [ ${#h} -lt "$2" ]; do h="0$h"; done; printf '%s' "$h"; done | sed 's/../\\\\x&/g' | xargs printf '%b'
+    while [ ${#h} -lt "$2" ]; do h="0$h"; done; printf '%s' "$h"; done | perl -ne 'print pack("H*", $_)'
 }
 for d in 256 384 512; do
   for b in 2048 4096; do
