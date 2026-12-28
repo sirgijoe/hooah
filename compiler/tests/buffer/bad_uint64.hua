@@ -1,0 +1,5 @@
+// D9: does not fit an Int
+rule main(sys)
+    buf = Buffer(4)
+    sys.print(buf.uint64_le(0))
+end

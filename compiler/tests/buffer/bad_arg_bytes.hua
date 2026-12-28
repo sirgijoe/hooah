@@ -1,0 +1,8 @@
+// D9: Bytes do not pass as a Buffer
+rule f(b Buffer) Int
+    b.len
+end
+
+rule main(sys)
+    sys.print(f(Bytes("a")))
+end

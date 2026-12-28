@@ -1,0 +1,6 @@
+// D9: write takes Bytes
+rule main(sys)
+    buf = Buffer(4)
+    buf.write(0, buf)
+    sys.print(buf[0])
+end

@@ -1,0 +1,11 @@
+// D9: the same through another name
+rule bump(b Buffer) Int
+    b[0] += 1
+    b[0]
+end
+
+rule main(sys)
+    buf = Buffer(4)
+    d = buf
+    sys.print(bump(buf) + d[0])
+end

@@ -1,0 +1,5 @@
+// D9: one argument
+rule main(sys)
+    buf = Buffer(4)
+    sys.print(buf.int16_le(0, 2))
+end

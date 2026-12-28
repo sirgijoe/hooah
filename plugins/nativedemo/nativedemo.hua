@@ -69,6 +69,23 @@ rule make_bytes(n Int) Bytes fails Error
     end
 end
 
+// C writes start, start + 1, ... into the program's own Buffer, which is lent for the call and not copied; the result is how many
+>> ramp(4, 254) == [254, 255, 0, 1]
+rule fill_ramp(buf Buffer, start Int) Int
+    nativedemo_raw.fill_ramp(buf, start)
+end
+
+rule ramp(n Int, start Int) [Int]
+    buf = Buffer(n)
+    _ = fill_ramp(buf, start)
+    buf.to_bytes.to_list
+end
+
+// did C get the same address for both? True for two names of one Buffer, so neither was copied
+rule same_block(a Buffer, b Buffer) Bool
+    nativedemo_raw.same_block(a, b)
+end
+
 >> sum_list([1, 2, 3]) == 6
 rule sum_list(xs [Int]) Int
     nativedemo_raw.sum_list(xs)

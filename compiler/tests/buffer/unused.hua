@@ -1,0 +1,9 @@
+// D9: a read and a new Buffer on their own lines do nothing and get a warning; a write does something.
+rule main(sys)
+    buf = Buffer(4)
+    buf.int16_le(0)
+    Buffer(3)
+    buf.fill(0, 4, 1)
+    buf.set_int8(0, 2)
+    sys.print(buf[0])
+end

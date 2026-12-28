@@ -1,0 +1,5 @@
+// D9: no such field
+rule main(sys)
+    buf = Buffer(4)
+    sys.print(buf.size)
+end

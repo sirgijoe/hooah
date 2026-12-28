@@ -1,0 +1,5 @@
+// D9: Bytes(..) takes no Buffer
+rule main(sys)
+    buf = Buffer(4)
+    sys.print(Bytes(buf).len)
+end

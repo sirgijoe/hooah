@@ -1,0 +1,5 @@
+// D9: a list goes through Bytes
+rule main(sys)
+    buf = Buffer([1, 2])
+    sys.print(buf.len)
+end

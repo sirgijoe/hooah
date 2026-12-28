@@ -1,0 +1,9 @@
+// D9: a `rule` place takes no action
+rule run(f rule() Int) Int
+    f()
+end
+
+rule main(sys)
+    buf = Buffer(4)
+    sys.print(run(() => buf[0]))
+end

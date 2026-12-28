@@ -1,0 +1,6 @@
+// D9: == has no meaning for a shared place
+rule main(sys)
+    a = Buffer(1)
+    b = Buffer(1)
+    sys.print(a == b)
+end

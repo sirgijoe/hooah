@@ -1,0 +1,5 @@
+// D9: the offset is an Int
+rule main(sys)
+    buf = Buffer(4)
+    sys.print(buf.int16_le("a"))
+end

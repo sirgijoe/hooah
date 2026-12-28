@@ -1,0 +1,5 @@
+// D9: a read needs its offset
+rule main(sys)
+    buf = Buffer(4)
+    sys.print(buf.int16_le)
+end

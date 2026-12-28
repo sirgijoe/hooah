@@ -1,0 +1,5 @@
+// D9: a Text is not Bytes
+rule main(sys)
+    buf = Buffer("abc")
+    sys.print(buf.len)
+end

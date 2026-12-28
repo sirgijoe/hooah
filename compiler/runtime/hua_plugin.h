@@ -9,6 +9,8 @@
        Bool              int32_t (0 or 1)
        Text              const char* p, int64_t n       (valid UTF-8, no NUL byte inside; p[n] is also 0)
        Bytes             const uint8_t* p, int64_t n    (any bytes; p may point at a dummy when n is 0)
+       Buffer            uint8_t* p, int64_t n          (the program's own bytes, not a copy: read and change them where they are,
+                                                         never past p + n; two Buffer parameters may be the same block)
        [Int] [Float] [Text]   const HpList*              (read it with hp_list_*)
        native handle H   void*                          (the pointer the shim gave out when it made the handle)
        fs.Files or fs.Read, then the Text after it    const char* path, int32_t writable

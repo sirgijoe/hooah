@@ -1,0 +1,8 @@
+// D9: nor as a written type
+rule f(c Cell<Buffer>) Int
+    c.get.len
+end
+
+rule main(sys)
+    sys.print(1)
+end

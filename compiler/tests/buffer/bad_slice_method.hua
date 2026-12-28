@@ -1,0 +1,5 @@
+// D9: a slice is written with brackets
+rule main(sys)
+    buf = Buffer(4)
+    sys.print(buf.slice(0, 2).len)
+end

@@ -6,6 +6,8 @@
 #include <stddef.h>
 #include <setjmp.h>
 #include <math.h>
+#include <string.h>
+#include <stdlib.h>
 
 /* H3: generated code must not fuse a*b+c (FP contraction would change the last bit). The flag -ffp-contract=off does the same
    for gcc and clang; MSVC needs /fp:precise (its default) and, before Visual Studio 2022, the pragma as well. The pragma is here, not in the generated C, so that C stays unchanged. */
@@ -35,7 +37,8 @@ typedef enum {
     HUA_CAP,
     HUA_BYTES,  /* appended last so no existing tag number moves */
     HUA_RULE,   /* L2: a rule as a value */
-    HUA_CELL    /* L5: a shared place that holds one value */
+    HUA_CELL,   /* L5: a shared place that holds one value */
+    HUA_BUFFER  /* D9: bytes that change in place, shared by every copy of the value (`as.y`, never immortal) */
 } HuaTag;
 
 typedef struct HuaCap HuaCap;
@@ -409,8 +412,10 @@ void hua_tag_fault(const char* want, HuaVal got);
 
 /* Inline constructors and the huaT_* helpers for typed code generation (H3, section 2 and 3 of H3-DESIGN.md).
    Every Int and Float operator the generator emits goes through one of these, so a fault has the same code and text in both modes. */
+/* the same answer as isfinite, which the Microsoft C library makes a function call: this runs on every Float result */
+#define HUA_FINITE(x) (fabs(x) <= 1.7976931348623157e308)
 static inline double hua_fcheck(double v) {
-    if (!isfinite(v)) hua_fault("R806", "result is not a finite number");
+    if (!HUA_FINITE(v)) hua_fault("R806", "result is not a finite number");
     return v == 0.0 ? 0.0 : v;
 }
 static inline HuaVal hua_int(int64_t i) { HuaVal v = {0}; v.tag = HUA_INT; v.as.i = i; return v; }
@@ -438,6 +443,93 @@ static inline HuaVal huaT_list_elem(HuaVal l, int64_t i) {
     HuaVal ix = {0}; ix.tag = HUA_INT; ix.as.i = i;
     return hua_index_get(l, ix);
 }
+/* D9: single bytes of a Buffer, and numbers at an offset of a Buffer or of Bytes. Boxed and typed code call the same helpers. Every access is
+   checked against the length first; the faults are out of line, so the common case is one test and one load or store. */
+void hua_span_fault(HuaVal v, int64_t at, int64_t width);
+void hua_wire_int_fault(const char* name, int64_t x, int64_t lo, int64_t hi);
+void hua_wire_float_fault(const char* name, int64_t at, bool store);
+static inline unsigned char* huaT_span(HuaVal v, int64_t at, int64_t width) {
+    if ((v.tag != HUA_BUFFER && v.tag != HUA_BYTES) || at < 0 || at > v.as.y->len - width) hua_span_fault(v, at, width);
+    return v.as.y->data + at;
+}
+/* a write: Bytes never change, whatever the checker let through */
+static inline unsigned char* huaT_span_w(HuaVal v, int64_t at, int64_t width) {
+    if (v.tag != HUA_BUFFER || at < 0 || at > v.as.y->len - width) hua_span_fault(v, at, width);
+    return v.as.y->data + at;
+}
+static inline int64_t huaT_buffer_at(HuaVal b, int64_t i) { return *huaT_span(b, i, 1); }
+static inline void huaT_buffer_put(HuaVal b, int64_t i, int64_t x) {
+    unsigned char* p = huaT_span_w(b, i, 1);
+    if (x < 0 || x > 255) hua_wire_int_fault("a Buffer byte", x, 0, 255);
+    *p = (unsigned char)x;
+}
+#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define HUA_HOST_BE 1
+#else
+#define HUA_HOST_BE 0
+#endif
+#if defined(__GNUC__) || defined(__clang__)
+#define HUA_SWAP16(x) __builtin_bswap16(x)
+#define HUA_SWAP32(x) __builtin_bswap32(x)
+#define HUA_SWAP64(x) __builtin_bswap64(x)
+#else
+#define HUA_SWAP16(x) _byteswap_ushort(x)
+#define HUA_SWAP32(x) _byteswap_ulong(x)
+#define HUA_SWAP64(x) _byteswap_uint64(x)
+#endif
+/* le and be forms of one integer kind: `U` the unsigned type of the width, `S` the type whose range the value has */
+#define HUA_WIRE_INT(name, BITS, S, LO, HI, BE) \
+    static inline int64_t huaT_##name(HuaVal v, int64_t at) { \
+        uint##BITS##_t u; memcpy(&u, huaT_span(v, at, BITS / 8), BITS / 8); \
+        if (HUA_HOST_BE != BE) u = HUA_SWAP##BITS(u); \
+        return (int64_t)(S)u; } \
+    static inline void huaT_set_##name(HuaVal v, int64_t at, int64_t x) { \
+        unsigned char* p = huaT_span_w(v, at, BITS / 8); \
+        if (x < (LO) || x > (HI)) hua_wire_int_fault("." "set_" #name, x, LO, HI); \
+        uint##BITS##_t u = (uint##BITS##_t)x; \
+        if (HUA_HOST_BE != BE) u = HUA_SWAP##BITS(u); \
+        memcpy(p, &u, BITS / 8); }
+HUA_WIRE_INT(int16_le, 16, int16_t, INT16_MIN, INT16_MAX, 0)
+HUA_WIRE_INT(int16_be, 16, int16_t, INT16_MIN, INT16_MAX, 1)
+HUA_WIRE_INT(uint16_le, 16, uint16_t, 0, UINT16_MAX, 0)
+HUA_WIRE_INT(uint16_be, 16, uint16_t, 0, UINT16_MAX, 1)
+HUA_WIRE_INT(int32_le, 32, int32_t, INT32_MIN, INT32_MAX, 0)
+HUA_WIRE_INT(int32_be, 32, int32_t, INT32_MIN, INT32_MAX, 1)
+HUA_WIRE_INT(uint32_le, 32, uint32_t, 0, (int64_t)UINT32_MAX, 0)
+HUA_WIRE_INT(uint32_be, 32, uint32_t, 0, (int64_t)UINT32_MAX, 1)
+HUA_WIRE_INT(int64_le, 64, int64_t, INT64_MIN, INT64_MAX, 0)
+HUA_WIRE_INT(int64_be, 64, int64_t, INT64_MIN, INT64_MAX, 1)
+static inline int64_t huaT_int8(HuaVal v, int64_t at) { return (int64_t)(int8_t)*huaT_span(v, at, 1); }
+static inline void huaT_set_int8(HuaVal v, int64_t at, int64_t x) {
+    unsigned char* p = huaT_span_w(v, at, 1);
+    if (x < -128 || x > 127) hua_wire_int_fault(".set_int8", x, -128, 127);
+    *p = (unsigned char)(int8_t)x;
+}
+/* A Hooah Float is always a finite number, so a stored infinity or NaN faults; a value too large for 32 bits does not become one. */
+#define HUA_WIRE_FLOAT(name, BITS, F, BE) \
+    static inline double huaT_##name(HuaVal v, int64_t at) { \
+        uint##BITS##_t u; F f; memcpy(&u, huaT_span(v, at, BITS / 8), BITS / 8); \
+        if (HUA_HOST_BE != BE) u = HUA_SWAP##BITS(u); \
+        memcpy(&f, &u, BITS / 8); \
+        double d = (double)f; \
+        if (!HUA_FINITE(d)) hua_wire_float_fault("." #name, at, false); \
+        return d == 0.0 ? 0.0 : d; } \
+    static inline void huaT_set_##name(HuaVal v, int64_t at, double x) { \
+        unsigned char* p = huaT_span_w(v, at, BITS / 8); \
+        F f = (F)x; uint##BITS##_t u; \
+        if (!HUA_FINITE((double)f)) hua_wire_float_fault("." "set_" #name, at, true); \
+        memcpy(&u, &f, BITS / 8); \
+        if (HUA_HOST_BE != BE) u = HUA_SWAP##BITS(u); \
+        memcpy(p, &u, BITS / 8); }
+HUA_WIRE_FLOAT(float32_le, 32, float, 0)
+HUA_WIRE_FLOAT(float32_be, 32, float, 1)
+HUA_WIRE_FLOAT(float64_le, 64, double, 0)
+HUA_WIRE_FLOAT(float64_be, 64, double, 1)
+HuaVal hua_buffer_new(int64_t n);
+HuaVal hua_buffer_from(HuaVal bytes);
+HuaVal hua_buffer_bytes(HuaVal b);
+HuaVal hua_buffer_fill(HuaVal b, int64_t a, int64_t end, int64_t x);
+HuaVal hua_buffer_write(HuaVal b, int64_t at, HuaVal bytes);
 /* checked Int arithmetic: signed overflow is never executed */
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(HUA_NO_BUILTIN_OVF)
 static inline int64_t huaT_iadd(int64_t a, int64_t b) { int64_t r; if (__builtin_add_overflow(a, b, &r)) hua_fault("R801", "integer overflow"); return r; }
@@ -510,6 +602,7 @@ HuaVal hua_iter_list(HuaVal v);
 #define HUA_WANT_BOOL(v) do { if ((v).tag != HUA_BOOL) hua_tag_fault("Bool", (v)); } while (0)
 #define HUA_WANT_LIST(v) do { if ((v).tag != HUA_LIST) hua_tag_fault("a list", (v)); } while (0)
 #define HUA_WANT_BYTES(v) do { if ((v).tag != HUA_BYTES) hua_tag_fault("Bytes", (v)); } while (0)
+#define HUA_WANT_BUFFER(v) do { if ((v).tag != HUA_BUFFER) hua_tag_fault("a Buffer", (v)); } while (0)
 #define HUA_WANT_CELL(v) do { if ((v).tag != HUA_CELL) hua_tag_fault("a Cell", (v)); } while (0)
 #define HUA_WANT_RULE(v) do { if ((v).tag != HUA_RULE) hua_tag_fault("a rule", (v)); } while (0)
 #define HUA_WANT_MAP(v) do { if ((v).tag != HUA_MAP) hua_tag_fault("a map", (v)); } while (0)
@@ -1005,6 +1098,7 @@ double hua_hp_float_arg(HuaVal v);
 int32_t hua_hp_bool_arg(HuaVal v);
 const char* hua_hp_text_arg(HuaVal v, int64_t* n);
 const uint8_t* hua_hp_bytes_arg(HuaVal v, int64_t* n);
+uint8_t* hua_hp_buffer_arg(HuaVal v, int64_t* n);
 void* hua_hp_handle_arg(HuaVal v, const char* type_name);
 int hua_hp_keyring_arg(HuaVal cap, int fails, HuaVal* fail_out);
 int hua_hp_path_arg(HuaVal cap, HuaVal rel, int fails, const char** path, int32_t* writable, HuaVal* fail_out);

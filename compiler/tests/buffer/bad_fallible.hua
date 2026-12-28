@@ -1,0 +1,9 @@
+// D9: a result is taken out first
+rule n() Int fails Text
+    Pass(4)
+end
+
+rule main(sys)
+    buf = Buffer(n())
+    sys.print(buf.len)
+end

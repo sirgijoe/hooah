@@ -453,7 +453,7 @@ rule _call(ctx Ctx, st Walk, callee Int, args [Int]) Walk
                 Hold(rd) => return _give(ctx, st, ctx.mod_name, ctx.prog, rd, args)
                 Absent => _ = 0
             end
-            if not (cn in ["Text", "Float", "Int", "Bytes"])
+            if not (cn in ["Text", "Float", "Int", "Bytes", "Buffer"])
                 each a from args
                     st = _keep(ctx.prog, st, a)
                 end

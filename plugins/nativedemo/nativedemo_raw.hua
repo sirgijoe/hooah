@@ -9,6 +9,8 @@ native rule upper(s Text) Text fails NativeError
 native rule first_word(s Text) Text?
 native rule sum_bytes(b Bytes) Int
 native rule make_bytes(n Int) Bytes fails NativeError
+native rule fill_ramp(buf Buffer, start Int) Int
+native rule same_block(a Buffer, b Buffer) Bool
 native rule sum_list(xs [Int]) Int
 native rule mean(xs [Float]) Float fails NativeError
 native rule shout_all(xs [Text]) [Text]

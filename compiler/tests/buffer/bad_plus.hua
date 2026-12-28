@@ -1,0 +1,5 @@
+// D9: arithmetic
+rule main(sys)
+    buf = Buffer(4)
+    sys.print(buf + 1)
+end

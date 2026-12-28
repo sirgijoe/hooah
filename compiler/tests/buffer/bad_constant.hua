@@ -1,0 +1,6 @@
+// D9: a constant
+PIXELS = Buffer(4)
+
+rule main(sys)
+    sys.print(PIXELS.len)
+end

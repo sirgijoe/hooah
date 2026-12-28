@@ -1239,6 +1239,9 @@ rule _want_macro(ty Text) Text
     if ty == "Bytes"
         return "HUA_WANT_BYTES"
     end
+    if ty == "Buffer"
+        return "HUA_WANT_BUFFER"
+    end
     if ty.starts_with("[") and ty.ends_with("]")
         return "HUA_WANT_LIST"
     end
@@ -2269,6 +2272,10 @@ rule _pure_expr(ctx EmitCtx, id Int) Bool
                 _ => false
             end
         ast.ECall(_, args, _) =>
+            wc = _wire_call(ctx, id)
+            if wc.name != ""
+                return _byte_name(ctx, wc.base) and _pure_expr(ctx, wc.args[0])
+            end
             tg = _call_target(ctx, id)
             when tg
                 Hold(t) =>
@@ -2440,7 +2447,7 @@ rule _call_target_gen(ctx EmitCtx, id Int, oparam Bool) DTarget?
             end
             when ctx.prog.exprs[callee].kind
                 ast.EIdent(cname) =>
-                    if cname in ctx.locals or cname in ["Text", "Bytes", "Cell", "Int", "Float", "Pass", "Fail", "Hold"]
+                    if cname in ctx.locals or cname in ["Text", "Bytes", "Buffer", "Cell", "Int", "Float", "Pass", "Fail", "Hold"]
                         return Absent
                     end
                     if _is_choice_variant(ctx.prog, cname) or _has_data_named(ctx.prog, cname)
@@ -2662,7 +2669,7 @@ end
 
 // A container type whose `.len` / `.is_empty` is the plain runtime length (not a record, Option, Result or untyped value).
 rule _len_base_ok(bt Text) Bool
-    if bt == "Text" or bt == "Bytes"
+    if bt == "Text" or bt == "Bytes" or bt == "Buffer"
         return true
     end
     if bt.contains("!") or bt.contains("?")
@@ -2713,6 +2720,113 @@ rule _bits_call(ctx EmitCtx, id Int) Text
         _ => return ""
     end
     ""
+end
+
+// D9: the call `id` reads (`b.int16_le(at)` on a Buffer or Bytes) or writes (`buf.set_int16_le(at, x)`) a number at an offset: the receiver, the name and the
+// arguments; `name` is "" for anything else.
+data WireCall
+    name Text
+    base Int
+    args [Int]
+    writes Bool
+end
+
+rule _wire_call(ctx EmitCtx, id Int) WireCall
+    none = WireCall("", -1, [Int](), false)
+    if id < 0 or id >= ctx.prog.exprs.len
+        return none
+    end
+    when ctx.prog.exprs[id].kind
+        ast.ECall(callee, args, _) =>
+            when ctx.prog.exprs[callee].kind
+                ast.EField(b, m) =>
+                    if b < 0 or b >= ctx.prog.exprs.len
+                        return none
+                    end
+                    bt = ctx.prog.exprs[b].ty
+                    if bt != "Buffer" and bt != "Bytes"
+                        return none
+                    end
+                    if args.len == 1 and ast.wire_read(m) != ""
+                        return WireCall(m, b, args, false)
+                    end
+                    if args.len == 2 and bt == "Buffer" and ast.wire_write(m) != ""
+                        return WireCall(m, b, args, true)
+                    end
+                _ => _ = 0
+            end
+        _ => _ = 0
+    end
+    none
+end
+
+// Is the expression a plain local name that holds a Buffer or Bytes? Reading it makes no temporary and needs no order.
+rule _byte_name(ctx EmitCtx, id Int) Bool
+    if id < 0 or id >= ctx.prog.exprs.len or ctx.hoisted.contains(id) or not (ctx.prog.exprs[id].ty in ["Buffer", "Bytes"])
+        return false
+    end
+    when ctx.prog.exprs[id].kind
+        ast.EIdent(nm) => nm in ctx.locals and not ctx.raw.contains(nm)
+        _ => false
+    end
+end
+
+// The C int64_t of an index, an offset or a byte.
+rule _int_arg(ctx EmitCtx, id Int) Text
+    if ctx.typed and ctx.prog.exprs[id].ty == "Int"
+        return _emit_raw(ctx, id)
+    end
+    f"huaT_i({_emit_expr(ctx, id)})"
+end
+
+// The C statement-expression of a number write; `_wire_call(ctx, id)` gave `w`.
+rule _emit_wire_write(ctx EmitCtx, w WireCall) Text
+    be = _emit_expr(ctx, w.base)
+    x = ""
+    if ast.wire_write(w.name) == "Int"
+        x = _int_arg(ctx, w.args[1])
+    else if ctx.typed and _is_num_ty(ctx.prog.exprs[w.args[1]].ty)
+        x = _raw_as_float(ctx, w.args[1])
+    else
+        x = f"huaT_f({_emit_expr(ctx, w.args[1])})"
+    end
+    f"huaT_{w.name}({be}, {_int_arg(ctx, w.args[0])}, {x})"
+end
+
+// `buf.set_int16_le(at, x)` with nothing in it that makes a temporary: the statement needs no mark and sweep.
+rule _pure_wire_write(ctx EmitCtx, id Int) Bool
+    if not ctx.typed
+        return false
+    end
+    w = _wire_call(ctx, id)
+    w.name != "" and w.writes and _byte_name(ctx, w.base) and _pure_expr(ctx, w.args[0]) and _pure_expr(ctx, w.args[1])
+end
+
+// `buf[i] = x`: the target is a byte of a Buffer.
+rule _buffer_slot(ctx EmitCtx, target Int) Bool
+    when ctx.prog.exprs[target].kind
+        ast.EIndex(b, _) => ctx.prog.exprs[b].ty == "Buffer"
+        _ => false
+    end
+end
+
+rule _pure_buffer_slot(ctx EmitCtx, target Int) Bool
+    when ctx.prog.exprs[target].kind
+        ast.EIndex(b, ix) => ctx.typed and ctx.prog.exprs[b].ty == "Buffer" and _byte_name(ctx, b) and _pure_expr(ctx, ix)
+        _ => false
+    end
+end
+
+// `buf[i] = x` and `buf[i] += x`: the value first, then the place, as for a list.
+rule _emit_buffer_store(ctx EmitCtx, base_id Int, idx_id Int, op Text, val Int, indent Text) Text
+    be = _emit_expr(ctx, base_id)
+    ie = _int_arg(ctx, idx_id)
+    ve = _int_arg(ctx, val)
+    if op == "="
+        return f"{indent}{{ int64_t _bx = {ve}; huaT_buffer_put({be}, {ie}, _bx); }}\n"
+    end
+    opfn = {"+=": "huaT_iadd", "-=": "huaT_isub", "*=": "huaT_imul"}.get(op).or("huaT_iadd")
+    f"{indent}{{ int64_t _bx = {ve}; HuaVal _bb = {be}; int64_t _bi = {ie}; huaT_buffer_put(_bb, _bi, {opfn}(huaT_buffer_at(_bb, _bi), _bx)); }}\n"
 end
 
 // Does expression `id` have an unboxed form? Every case checks the exact scalar types of the node and of its operands.
@@ -2782,6 +2896,9 @@ rule _raw_kind(ctx EmitCtx, id Int) Bool
             if ibase < 0 or ibase >= ctx.prog.exprs.len or iidx < 0 or iidx >= ctx.prog.exprs.len
                 return false
             end
+            if ctx.prog.exprs[ibase].ty == "Buffer"
+                return nt == "Int" and ctx.prog.exprs[iidx].ty == "Int"
+            end
             ctx.prog.exprs[ibase].ty == "[" + nt + "]" and ctx.prog.exprs[iidx].ty == "Int"
         ast.EField(base, fname) =>
             if base < 0 or base >= ctx.prog.exprs.len
@@ -2795,6 +2912,10 @@ rule _raw_kind(ctx EmitCtx, id Int) Bool
         ast.ECall(_, _, _) =>
             if _bits_call(ctx, id) != ""
                 return nt == "Int"
+            end
+            wc = _wire_call(ctx, id)
+            if wc.name != ""
+                return not wc.writes and ast.wire_read(wc.name) == nt
             end
             tg = _call_target(ctx, id)
             when tg
@@ -2855,7 +2976,11 @@ rule _emit_raw(ctx EmitCtx, id Int) Text
             f"{v}LL"
         ast.EFloat(v) => f"huaT_fcheck({v})"
         ast.EIdent(nm) => f"r_{nm}"
-        ast.EIndex(ibase, iidx) => _unbox_raw(nt, f"huaT_list_elem({_emit_expr(ctx, ibase)}, {_emit_raw(ctx, iidx)})")
+        ast.EIndex(ibase, iidx) =>
+            if ctx.prog.exprs[ibase].ty == "Buffer"
+                return f"huaT_buffer_at({_emit_expr(ctx, ibase)}, {_emit_raw(ctx, iidx)})"
+            end
+            _unbox_raw(nt, f"huaT_list_elem({_emit_expr(ctx, ibase)}, {_emit_raw(ctx, iidx)})")
         ast.EBool(b) =>
             if b
                 return "true"
@@ -2934,6 +3059,10 @@ rule _emit_raw(ctx EmitCtx, id Int) Text
                 end
                 braws_txt = braws.join(", ")
                 return f"huaT_bits_{bfn}({braws_txt})"
+            end
+            wc = _wire_call(ctx, id)
+            if wc.name != ""
+                return f"huaT_{wc.name}({_emit_expr(ctx, wc.base)}, {_int_arg(ctx, wc.args[0])})"
             end
             tg = _call_target(ctx, id)
             when tg
@@ -3466,6 +3595,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
             if (bt == "[Int]" or bt == "[?]") and fname == "as_text"
                 return f"hua_list_as_text({be})"
             end
+            if bt == "Buffer" and fname == "to_bytes"
+                return f"hua_buffer_bytes({be})"
+            end
             if bt == "Bytes" and fname == "as_text"
                 return f"hua_bytes_as_text({be})"
             end
@@ -3609,6 +3741,12 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                             return f"hua_bytes_of_list({_emit_expr(ctx, args[0])})"
                         end
                         return f"hua_bytes_make({_emit_expr(ctx, args[0])})"
+                    end
+                    if cname == "Buffer" and args.len == 1
+                        if ctx.prog.exprs[args[0]].ty == "Bytes"
+                            return f"hua_buffer_from({_emit_expr(ctx, args[0])})"
+                        end
+                        return f"hua_buffer_new({_int_arg(ctx, args[0])})"
                     end
                     if cname == "Cell" and args.len == 1
                         return f"hua_cell({_emit_expr(ctx, args[0])})"
@@ -3969,6 +4107,20 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                             end
                             return f"hua_list_sorted(hua_map_keys({be}), false)"
                         end
+                    end
+                    wc = _wire_call(ctx, id)
+                    if wc.name != "" and wc.writes
+                        return f"({_emit_wire_write(ctx, wc)}, hua_nothing())"
+                    end
+                    if wc.name != ""
+                        // the untyped build: the same helper, boxed
+                        return _box_raw(ast.wire_read(wc.name), f"huaT_{wc.name}({be}, {_int_arg(ctx, args[0])})")
+                    end
+                    if sbt == "Buffer" and mname == "fill" and args.len == 3
+                        return f"hua_buffer_fill({be}, {_int_arg(ctx, args[0])}, {_int_arg(ctx, args[1])}, {_int_arg(ctx, args[2])})"
+                    end
+                    if sbt == "Buffer" and mname == "write" and args.len == 2
+                        return f"hua_buffer_write({be}, {_int_arg(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                     end
                     if sbt == "Bytes"
                         if mname == "get" and args.len == 1
@@ -5036,7 +5188,7 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                         end
                     _ => _ = 0
                 end
-                pure_st = raw_tgt != "" and _pure_expr(ctx, val)
+                pure_st = (raw_tgt != "" or _pure_buffer_slot(ctx, target)) and _pure_expr(ctx, val)
                 if not pure_st
                     out += f"{indent}size_t _tm_s_{sid} = hua_temp_mark();\n"
                 end
@@ -5173,7 +5325,12 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                             end
                         end
                     ast.EIndex(base_id, idx_id) =>
-                        bp = _emit_lval_ptr(ctx, base_id)
+                        bp = ""
+                        if _buffer_slot(ctx, target)
+                            out += _emit_buffer_store(ctx, base_id, idx_id, op, val, indent)
+                        else
+                            bp = _emit_lval_ptr(ctx, base_id)
+                        end
                         if bp != ""
                             ie = _v_slot(ctx, ctx.mod_name, _v_key(_v_ty(ctx, base_id)), idx_id, "a map key", _emit_expr(ctx, idx_id))
                             if op == "=" and tk >= 0
@@ -5264,13 +5421,20 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                         end
                     end
                 else
-                    out += f"{indent}size_t _tm_s_{sid} = hua_temp_mark();\n"
+                    pure_w = _pure_wire_write(ctx, ex)
+                    if not pure_w
+                        out += f"{indent}size_t _tm_s_{sid} = hua_temp_mark();\n"
+                    end
                     hr = _hoist_expr_stmts(ctx, ex, indent, true)
                     ctx = hr.ctx
                     out += hr.pre
-                    ee = _emit_expr(ctx, ex)
-                    out += f"{indent}(void)({ee});\n"
-                    out += f"{indent}hua_temp_sweep(_tm_s_{sid});\n"
+                    if pure_w
+                        out += f"{indent}{_emit_wire_write(ctx, _wire_call(ctx, ex))};\n"
+                    else
+                        ee = _emit_expr(ctx, ex)
+                        out += f"{indent}(void)({ee});\n"
+                        out += f"{indent}hua_temp_sweep(_tm_s_{sid});\n"
+                    end
                 end
             ast.SDefer(ex, _) =>
                 df = _emit_defer(ctx, sid, ex, indent)
@@ -5786,6 +5950,12 @@ rule _native_parts(mods {Text: ast.ProgramAst}, origins {Text: Text}, cur_mod Te
         else if pm.ty == "Bytes"
             np.pre += f"    int64_t n_{pi} = 0; const uint8_t* p_{pi} = hua_hp_bytes_arg(v_{nm}, &n_{pi});\n"
             np.decls.add("const uint8_t* p")
+            np.decls.add("int64_t n")
+            np.args.add(f"p_{pi}")
+            np.args.add(f"n_{pi}")
+        else if pm.ty == "Buffer"
+            np.pre += f"    int64_t n_{pi} = 0; uint8_t* p_{pi} = hua_hp_buffer_arg(v_{nm}, &n_{pi});\n"
+            np.decls.add("uint8_t* p")
             np.decls.add("int64_t n")
             np.args.add(f"p_{pi}")
             np.args.add(f"n_{pi}")

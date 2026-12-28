@@ -1,0 +1,9 @@
+// D9: nor a Buffer as Bytes
+rule f(b Bytes) Int
+    b.len
+end
+
+rule main(sys)
+    buf = Buffer(4)
+    sys.print(f(buf))
+end

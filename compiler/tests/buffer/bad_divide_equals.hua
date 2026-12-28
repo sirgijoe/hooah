@@ -1,0 +1,6 @@
+// D9: /= gives a Float
+rule main(sys)
+    buf = Buffer(4)
+    buf[0] /= 2
+    sys.print(buf[0])
+end

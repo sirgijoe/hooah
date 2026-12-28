@@ -1,0 +1,5 @@
+// D9: nor is there an order
+rule main(sys)
+    a = Buffer(1)
+    sys.print(a < Buffer(2))
+end

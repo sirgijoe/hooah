@@ -54,7 +54,7 @@ if [ -n "$CCB" ] && printf 'int main(void){return 0;}' > "$T/s.c" && "$CCB" -fsa
   }
   san build "$SRC" real; same "$T/real.out" "real_files under the sanitizers"
   san test plugins/nativedemo/tests/all.hua demotests
-  grep -q '34 passed, 0 failed' "$T/demotests.out" || bad "nativedemo tests under the sanitizers: $(tail -2 "$T/demotests.out")"
+  grep -q '36 passed, 0 failed' "$T/demotests.out" || bad "nativedemo tests under the sanitizers: $(tail -2 "$T/demotests.out")"
 else echo "note native_plugin: sanitizers not available here; skipped"; fi
 # 4b the symbol audit: nativedemo's recorded audit is current, and a plugin that calls fopen without `needs fs` is refused
 sh tools/plugin_audit.sh plugins/nativedemo --check >"$T/aud" 2>&1 || bad "nativedemo's symbol audit: $(cat "$T/aud")"

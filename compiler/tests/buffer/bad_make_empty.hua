@@ -1,0 +1,5 @@
+// D9: Buffer needs its size
+rule main(sys)
+    buf = Buffer()
+    sys.print(buf.len)
+end

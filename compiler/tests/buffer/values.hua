@@ -1,0 +1,292 @@
+// D9: `Buffer`, bytes that change in place.
+use bits
+use hex
+use kit
+
+choice Slot
+    Full(b Buffer)
+    Empty
+end
+
+data Meter
+    add action(Float)
+    total action() Float
+end
+
+rule invert(buf Buffer)
+    each i from 0..buf.len
+        buf[i] = 255 - buf[i]
+    end
+end
+
+// a helper's change is seen by the caller, and every name of a Buffer is the same Buffer
+>> shared() == "fff57f 000a80 fff57f"
+rule shared() Text
+    b = Bytes([0, 10, 128]).or(Bytes(""))
+    buf = Buffer(b)
+    other = buf
+    invert(buf)
+    f"{hex.encode(buf.to_bytes)} {hex.encode(b)} {hex.encode(other.to_bytes)}"
+end
+
+>> starts() == "0 true 3 false 000000 61"
+rule starts() Text
+    none = Buffer(0)
+    three = Buffer(3)
+    f"{none.len} {none.is_empty} {three.len} {three.is_empty} {hex.encode(three.to_bytes)} {hex.encode(Buffer(Bytes("a")).to_bytes)}"
+end
+
+// a copy taken before a write does not change; the ends of `fill` and of a slice are excluded
+>> parts() == "0007070700 07 0007 0000 616207ff00"
+rule parts() Text
+    buf = Buffer(5)
+    buf.fill(1, 4, 7)
+    before = buf.to_bytes
+    one = buf[1..2]
+    head = buf[..2]
+    buf.fill(2, 2, 9)
+    buf.write(0, Bytes("ab"))
+    buf.write(5, Bytes(""))
+    buf[2] += 1
+    buf[2] *= 2
+    buf[2] -= 9
+    buf[3] = 255
+    f"{hex.encode(before)} {hex.encode(one)} {hex.encode(head)} {hex.encode(Buffer(2)[0..])} {hex.encode(buf.to_bytes)}"
+end
+
+// known bytes for every kind, and the same reads on Bytes
+>> ints() == "fe7f 7ffe 8001 0180 | 78563412 12345678 feffffff fffffffe | ffffffffffffff7f 8000000000000000 80"
+rule ints() Text
+    a = Buffer(8)
+    a.set_int16_le(0, 32766)
+    a.set_int16_be(2, 32766)
+    a.set_uint16_be(4, 32769)
+    a.set_uint16_le(6, 32769)
+    b = Buffer(16)
+    b.set_uint32_le(0, 305419896)
+    b.set_int32_be(4, 305419896)
+    b.set_uint32_le(8, 4294967294)
+    b.set_int32_be(12, -2)
+    c = Buffer(17)
+    c.set_int64_le(0, 9223372036854775807)
+    c.set_int64_be(8, -9223372036854775807 - 1)
+    c.set_int8(16, -128)
+    f"{pieces(a.to_bytes, [2, 2, 2, 2])} | {pieces(b.to_bytes, [4, 4, 4, 4])} | {pieces(c.to_bytes, [8, 8, 1])}"
+end
+
+rule pieces(b Bytes, sizes [Int]) Text
+    out = [Text]()
+    at = 0
+    each n from sizes
+        out.add(hex.encode(b[at..at + n]))
+        at += n
+    end
+    out.join(" ")
+end
+
+>> reads(sample()) == reads_buffer(Buffer(sample()))
+>> reads(sample()) == [-2, -514, -259, 65022, 65277, -67305986, -16909061, 4227661310, 4278058235, -578437695752307202, -72623859790382857]
+rule reads(b Bytes) [Int]
+    [b.int8(1), b.int16_le(1), b.int16_be(1), b.uint16_le(1), b.uint16_be(1), b.int32_le(1), b.int32_be(1), b.uint32_le(1), b.uint32_be(1), b.int64_le(1), b.int64_be(1)]
+end
+
+rule reads_buffer(b Buffer) [Int]
+    [b.int8(1), b.int16_le(1), b.int16_be(1), b.uint16_le(1), b.uint16_be(1), b.int32_le(1), b.int32_be(1), b.uint32_le(1), b.uint32_be(1), b.int64_le(1), b.int64_be(1)]
+end
+
+rule sample() Bytes
+    hex.decode("fffefdfcfbfaf9f8f7").or(Bytes(""))
+end
+
+// floats: known bytes, both ends, an Int argument, and a value that 32 bits cannot keep exactly
+>> floats() == "0000c03f 3fc00000 000000000000f8bf bff8000000000000 | 1.5 1.5 -1.5 -1.5 | 0.10000000149011612 3.0 0.0"
+rule floats() Text
+    b = Buffer(24)
+    b.set_float32_le(0, 1.5)
+    b.set_float32_be(4, 1.5)
+    b.set_float64_le(8, -1.5)
+    b.set_float64_be(16, -1.5)
+    c = Buffer(12)
+    c.set_float32_le(0, 0.1)
+    c.set_float32_be(4, 3)
+    c.set_float32_le(8, -0.0)
+    y = b.to_bytes
+    f"{pieces(y, [4, 4, 8, 8])} | {y.float32_le(0)} {b.float32_be(4)} {y.float64_le(8)} {b.float64_be(16)} | {c.float32_le(0)} {c.float32_be(4)} {c.float32_le(8)}"
+end
+
+// every kind keeps its smallest and largest value
+>> ends_of_range() == 22
+rule ends_of_range() Int
+    b = Buffer(9)
+    good = 0
+    each x from [-128, 127]
+        b.set_int8(1, x)
+        good += same(b.int8(1), x)
+    end
+    each x from [-32768, 32767]
+        b.set_int16_le(1, x)
+        good += same(b.int16_le(1), x)
+        b.set_int16_be(1, x)
+        good += same(b.int16_be(1), x)
+    end
+    each x from [0, 65535]
+        b.set_uint16_le(1, x)
+        good += same(b.uint16_le(1), x)
+        b.set_uint16_be(1, x)
+        good += same(b.uint16_be(1), x)
+    end
+    each x from [-2147483648, 2147483647]
+        b.set_int32_le(1, x)
+        good += same(b.int32_le(1), x)
+        b.set_int32_be(1, x)
+        good += same(b.int32_be(1), x)
+    end
+    each x from [0, 4294967295]
+        b.set_uint32_le(1, x)
+        good += same(b.uint32_le(1), x)
+        b.set_uint32_be(1, x)
+        good += same(b.uint32_be(1), x)
+    end
+    each x from [-9223372036854775807 - 1, 9223372036854775807]
+        b.set_int64_le(1, x)
+        good += same(b.int64_le(1), x)
+        b.set_int64_be(1, x)
+        good += same(b.int64_be(1), x)
+    end
+    good
+end
+
+rule same(a Int, b Int) Int
+    if a == b
+        return 1
+    end
+    0
+end
+
+// in a record, a list, a map, a choice and an option
+>> places() == "000000ff090909ff 000000ff000000ff 1 2 3 4 5"
+rule places() Text
+    p = kit.blank(2, 2)
+    q = p
+    kit.set_pixel(p, 0, 0, 0)
+    kit.set_pixel(q, 1, 0, 9)
+    kit.set_pixel(p, 0, 1, 0)
+    q.pixels[15] = 255
+    bufs = [Buffer(1), Buffer(1)]
+    bufs[1][0] = 1
+    m = {"a": Buffer(1)}
+    m["a"][0] = 1
+    m["a"][0] += 1
+    two = m["a"][0]
+    s = Full(Buffer(1))
+    when s
+        Full(b) => b[0] = 3
+        Empty => Nothing
+    end
+    three = held(s)
+    o = Hold(Buffer(4))
+    when o
+        Hold(b) => b.set_int32_be(0, 4)
+        Absent => Nothing
+    end
+    top = kit.row(p, 0)
+    low = kit.row(q, 1)
+    f"{hex.encode(top)} {hex.encode(low)} {bufs[1][0]} {two} {three} {o.or(Buffer(4)).int32_be(0)} {bufs.len + m.len + 2}"
+end
+
+rule held(s Slot) Int
+    when s
+        Full(b) => b[0]
+        Empty => -1
+    end
+end
+
+// an inline rule that captures one is an action
+>> metered() == 4.0
+rule metered() Float
+    sums = Buffer(8)
+    m = Meter(x => sums.set_float64_le(0, sums.float64_le(0) + x), () => sums.float64_le(0))
+    m.add(1.5)
+    m.add(2.5)
+    m.total()
+end
+
+// reads side by side need no variable of their own; the places and values of a write are worked out before it
+>> reads_mix() == [3, 6, 12, 2]
+rule reads_mix() [Int]
+    b = Buffer(Bytes([1, 2, 3, 4]).or(Bytes("")))
+    x = b[0] + b[1]
+    y = b[b[0]] * b[2]
+    b[b[0]] = b[2] * b[3]
+    b[b.len - 1] = bits.and(b[3], b[0]) + 2
+    [x, y, b[1], b[3]]
+end
+
+// returned, kept past the rule that made it, put in the place of another
+>> chosen(true) + chosen(false) == 7
+rule chosen(big Bool) Int
+    buf = made(3)
+    if big
+        buf = made(4)
+    end
+    kept = buf
+    buf = made(9)
+    kept.len + buf[0]
+end
+
+rule made(n Int) Buffer
+    Buffer(n)
+end
+
+// a rule that only calls itself in the end, and `defer` on a Buffer
+>> down(Buffer(1000), 0) == 1000
+rule down(buf Buffer, i Int) Int
+    if i == buf.len
+        return buf.to_bytes.to_list.sum
+    end
+    buf[i] = 1
+    down(buf, i + 1)
+end
+
+>> cleaned() == "01 00"
+rule cleaned() Text
+    key = Buffer(1)
+    seen = use_key(key)
+    f"{hex.encode(seen)} {hex.encode(key.to_bytes)}"
+end
+
+rule use_key(key Buffer) Bytes
+    defer key.fill(0, key.len, 0)
+    key[0] = 1
+    key.to_bytes
+end
+
+// a loop that waits for a byte a helper changes
+>> stepped() == 5
+rule stepped() Int
+    b = Buffer(1)
+    n = 0
+    while b[0] < 5
+        step(b)
+        n += 1
+    end
+    n
+end
+
+rule step(b Buffer)
+    b[0] += 1
+end
+
+rule main(sys)
+    buf = Buffer(1000)
+    sum = 0
+    each turn from 0..100
+        each i from 0..buf.len
+            buf[i] = (i + turn) % 256
+        end
+        sum += buf.int32_le(turn) % 1000
+    end
+    invert(buf)
+    last = buf[999]
+    sys.print(f"{sum} {last} {down(buf, 0)}")
+end

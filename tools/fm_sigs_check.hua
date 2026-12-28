@@ -127,6 +127,12 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "bytes:[ints]"
         return "[65, 66]"
     end
+    if key in ["buffer:at", "buffer:a", "buffer:b", "buffer:x"]
+        return "0"
+    end
+    if key == "buffer:bytes"
+        return "Bytes(\"ab\")"
+    end
     if key == "bytes:t"
         return "\"YWI=\""
     end
@@ -320,6 +326,12 @@ rule _receiver(chunk Text, obj Text) [Text]
     end
     if key == "bytes:b"
         return ["Bytes(\"ab\")"]
+    end
+    if key == "buffer:b"
+        return ["Bytes(\"ab\")"]
+    end
+    if key == "buffer:buf"
+        return ["buf", "buf Buffer"]
     end
     if key == "bytes:pieces"
         return ["[Bytes(\"a\")]"]

@@ -1,0 +1,20 @@
+// D9: a module that hands out a record that holds a Buffer.
+data Picture
+    w Int
+    h Int
+    pixels Buffer
+end
+
+rule blank(w Int, h Int) Picture
+    Picture(w, h, Buffer(w * h * 4))
+end
+
+rule set_pixel(p Picture, x Int, y Int, grey Int)
+    at = (y * p.w + x) * 4
+    p.pixels.fill(at, at + 3, grey)
+    p.pixels[at + 3] = 255
+end
+
+rule row(p Picture, y Int) Bytes
+    p.pixels[y * p.w * 4..(y + 1) * p.w * 4]
+end

@@ -1,0 +1,5 @@
+// D9: showing one in a text
+rule main(sys)
+    buf = Buffer(4)
+    sys.print(f"{buf}")
+end

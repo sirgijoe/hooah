@@ -1,0 +1,10 @@
+// D9: nor for a record that holds one
+data Holder
+    b Buffer
+    name Text
+end
+
+rule main(sys)
+    a = Holder(Buffer(1), "a")
+    sys.print(a == a)
+end

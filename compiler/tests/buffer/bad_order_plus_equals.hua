@@ -1,0 +1,11 @@
+// D9: the byte is read, and the call may change it
+rule bump(b Buffer) Int
+    b[0] += 1
+    b[0]
+end
+
+rule main(sys)
+    buf = Buffer(4)
+    buf[0] += bump(buf)
+    sys.print(buf[0])
+end

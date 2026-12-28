@@ -71,6 +71,19 @@ end
 // a fake has no real path; the writable flag is checked with real folders in compiler/tests/native_plugin/run.sh
 >> not _write_flag(fs.fake({}))
 
+// a Buffer is lent to C, not copied: C's bytes are seen through every name of it, and one Buffer has one address
+rule _buffers() Text
+    a = Buffer(3)
+    b = a
+    n = nativedemo.fill_ramp(a, 7)
+    none = nativedemo.fill_ramp(Buffer(0), 7)
+    one = nativedemo.same_block(a, b)
+    two = nativedemo.same_block(a, Buffer(3))
+    f"{n} {none} {b[0]} {b[2]} {one} {two}"
+end
+
+>> _buffers() == "3 0 7 9 true false"
+
 >> nativedemo.upper("") == Pass("")
 >> nativedemo.sum_list([Int]()) == 0
 >> nativedemo.shout_all([Text]()) == [Text]()

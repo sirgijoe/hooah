@@ -1,0 +1,5 @@
+// D9: a byte is read with brackets
+rule main(sys)
+    buf = Buffer(4)
+    sys.print(buf.get(0))
+end

@@ -1,0 +1,6 @@
+// D9: a float kind takes a number
+rule main(sys)
+    buf = Buffer(4)
+    buf.set_float32_le(0, "a")
+    sys.print(buf[0])
+end

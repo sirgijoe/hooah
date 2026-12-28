@@ -1,0 +1,5 @@
+// D9: which end comes first
+rule main(sys)
+    buf = Buffer(4)
+    sys.print(buf.int16(0))
+end

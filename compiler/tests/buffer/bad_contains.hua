@@ -1,0 +1,6 @@
+// D9: nor searched for
+rule main(sys)
+    b = Buffer(1)
+    xs = [b]
+    sys.print(xs.contains(b))
+end

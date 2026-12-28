@@ -1,0 +1,5 @@
+// D9: the type is not a value
+rule main(sys)
+    b = Buffer
+    sys.print(1)
+end

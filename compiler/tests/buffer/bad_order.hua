@@ -1,0 +1,10 @@
+// D9: nor may one be a sort key
+data Holder
+    b Buffer
+    name Text
+end
+
+rule main(sys)
+    xs = [Holder(Buffer(1), "a")]
+    sys.print(xs.sorted(.b).len)
+end

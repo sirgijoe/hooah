@@ -1,0 +1,5 @@
+// D9: a Buffer inside a Cell
+rule main(sys)
+    c = Cell(Buffer(4))
+    sys.print(c.get.len)
+end

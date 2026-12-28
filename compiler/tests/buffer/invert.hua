@@ -1,0 +1,34 @@
+// D9: inverts a picture where it is. `invert <width> <height>` prints a sum, then waits, so that the runner can read the peak memory of the process.
+rule invert(px Buffer)
+    each i from 0..px.len
+        if i % 4 != 3
+            px[i] = 255 - px[i]
+        end
+    end
+end
+
+rule paint(px Buffer, w Int)
+    each i from 0..px.len div 4
+        px.set_uint32_le(i * 4, 4278190080 + (i % w) % 256 + (i div w) % 256 * 256)
+    end
+end
+
+rule total(px Buffer) Int
+    sum = 0
+    each i from 0..px.len
+        sum += px[i]
+    end
+    sum
+end
+
+rule main(sys)
+    w = Int(sys.args[0]).or(1)
+    h = Int(sys.args[1]).or(1)
+    px = Buffer(w * h * 4)
+    paint(px, w)
+    before = total(px)
+    invert(px)
+    after = total(px)
+    sys.print(f"{px.len} {before} {after} {px[0]} {px[2]} {px[3]}")
+    sys.clock.sleep(3000)
+end

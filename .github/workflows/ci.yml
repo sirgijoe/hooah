@@ -60,6 +60,7 @@ jobs:
           sh ./compiler/tests/inline/run.sh
           sh ./compiler/tests/eachrule/run.sh
           sh ./compiler/tests/cell/run.sh
+          sh ./compiler/tests/buffer/run.sh
           sh ./compiler/tests/l4/run.sh
           sh ./compiler/tests/apps_bugs1/run.sh
           sh ./compiler/tests/fs_confined/run.sh

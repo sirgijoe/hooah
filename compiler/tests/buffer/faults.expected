@@ -1,0 +1,26 @@
+read	fault[R803]: buffer index out of range
+read_before	fault[R803]: buffer index out of range
+write	fault[R803]: buffer index out of range
+write_large	fault[R814]: a Buffer byte takes 0 to 255, found 256
+write_negative	fault[R814]: a Buffer byte takes 0 to 255, found -1
+add_large	fault[R814]: a Buffer byte takes 0 to 255, found 258
+slice	fault[R803]: buffer slice out of range
+slice_back	fault[R803]: buffer slice out of range
+fill	fault[R803]: buffer fill out of range
+fill_large	fault[R814]: a Buffer byte takes 0 to 255, found 256
+write_bytes	fault[R803]: 8 bytes at 1 do not fit in a Buffer of 8 bytes
+write_bytes_before	fault[R803]: 8 bytes at -1 do not fit in a Buffer of 8 bytes
+int16	fault[R803]: 2 bytes at 7 do not fit in a Buffer of 8 bytes
+int64	fault[R803]: 8 bytes at 1 do not fit in a Buffer of 8 bytes
+far	fault[R803]: 8 bytes at 9223372036854775807 do not fit in a Buffer of 8 bytes
+bytes_int32	fault[R803]: 4 bytes at 5 do not fit in Bytes of 8 bytes
+bytes_int8	fault[R803]: bytes index out of range
+set_int32	fault[R803]: 4 bytes at 5 do not fit in a Buffer of 8 bytes
+set_int8	fault[R814]: .set_int8 takes -128 to 127, found 128
+set_uint16	fault[R814]: .set_uint16_be takes 0 to 65535, found -1
+set_uint32	fault[R814]: .set_uint32_le takes 0 to 4294967295, found 4294967296
+set_float32	fault[R814]: .set_float32_le: the value is too large for a 32-bit float
+float_nan	fault[R806]: .float32_le(0): the bytes there are an infinity or not a number, which a Float cannot hold
+float_inf	fault[R806]: .float64_be(0): the bytes there are an infinity or not a number, which a Float cannot hold
+size	fault[R814]: Buffer(n) needs n of 0 or more, found -1
+too_big	fault[R809]: out of memory (a Buffer of 1000000000000000008 bytes)

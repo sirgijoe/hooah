@@ -2,9 +2,9 @@ $ErrorActionPreference = "Continue"
 $root = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 Set-Location -LiteralPath $root
 
-# 1. Native demo plugin (34 examples)
+# 1. Native demo plugin (36 examples)
 $nd = @(& .\hua.cmd test plugins\nativedemo\tests\all.hua 2>&1 | ForEach-Object { "$_" })
-if ($LASTEXITCODE -ne 0 -or (($nd -join "`n") -notmatch '34 passed')) {
+if ($LASTEXITCODE -ne 0 -or (($nd -join "`n") -notmatch '36 passed')) {
     Write-Output "FAIL native_plugin_win: nativedemo failed (exit $LASTEXITCODE)"
     $nd | ForEach-Object { Write-Output $_ }
     exit 1

@@ -1,0 +1,5 @@
+// D9: a size is an Int
+rule main(sys)
+    buf = Buffer(1.5)
+    sys.print(buf.len)
+end

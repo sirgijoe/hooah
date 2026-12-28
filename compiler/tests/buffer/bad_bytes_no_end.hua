@@ -1,0 +1,5 @@
+// D9: the reads of Bytes
+rule main(sys)
+    b = Bytes("abcd")
+    sys.print(b.uint32(0))
+end

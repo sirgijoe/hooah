@@ -1,0 +1,5 @@
+// D9: a name from another language
+rule main(sys)
+    buf = Buffer(4)
+    sys.print(buf.readInt16LE(0))
+end

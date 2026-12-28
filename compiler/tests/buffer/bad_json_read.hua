@@ -1,0 +1,7 @@
+// D9: json.parse
+use json
+
+rule main(sys)
+    b = json.parse<Buffer>("[]")
+    sys.print(b.is_pass)
+end

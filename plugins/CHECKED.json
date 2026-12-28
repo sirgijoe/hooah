@@ -75,7 +75,7 @@
     },
     "nativedemo": {
       "version": "0.1.0",
-      "manifest": "sha256:4636ffb5d2a590b378ede12d99f9c1394065bd8667b380b71c34a602f5f70332"
+      "manifest": "sha256:33b9a49bf4529d04548db926b1abd46ea62417981f5f274ef33165402939740c"
     },
     "pdf": {
       "version": "0.1.0",

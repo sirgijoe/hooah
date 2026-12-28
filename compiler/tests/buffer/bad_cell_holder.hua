@@ -1,0 +1,10 @@
+// D9: nor a record that holds one
+data Holder
+    b Buffer
+    name Text
+end
+
+rule main(sys)
+    c = Cell(Holder(Buffer(1), "a"))
+    sys.print(c.get.name)
+end

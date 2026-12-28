@@ -74,8 +74,8 @@ rule _cap_rank(c Text) Int
     if c == "action"
         return 4
     end
-    // a Cell first: what a call may change in a record that holds one can also be read (see `_fx_roots`)
-    if ast.is_cell_ty(c)
+    // a Cell or Buffer first: what a call may change in a record that holds one can also be read (see `_fx_roots`)
+    if ast.is_shared_ty(c)
         return 6
     end
     5
@@ -143,6 +143,7 @@ end
 >> _cap_phrase("Holder", "io.Out") == "`Holder`, which holds a capability (`io.Out`)"
 >> _cap_phrase("Holder", "action") == "`Holder`, which holds an action"
 >> _cap_phrase("Cell(=Int)", "Cell(=Int)") == "a Cell (`Cell(=Int)`)"
+>> _cap_phrase("Buffer", "Buffer") == "a Buffer" and _cap_phrase("[Buffer]", "Buffer") == "`[Buffer]`, which holds a Buffer"
 rule _cap_phrase(t Text, cap Text) Text
     if cap == "state"
         if t == "hash.State"
@@ -168,6 +169,12 @@ rule _cap_phrase(t Text, cap Text) Text
         end
         return f"`{t}`, which holds a Cell (`{cap}`)"
     end
+    if cap == "Buffer"
+        if t == cap
+            return "a Buffer"
+        end
+        return f"`{t}`, which holds a Buffer"
+    end
     if t == cap
         return f"a capability (`{cap}`)"
     end
@@ -183,6 +190,8 @@ rule _no_cap_cmp(prog ast.ProgramAst, env Env, ln Int, what Text, verb Text, t T
         prog.errors.add(f"line {ln}: `{what}` cannot {verb} {_cap_phrase(t, cap)}; {verb} what `hash.done(st)` returns instead")
     else if ast.is_cell_ty(cap)
         prog.errors.add(f"line {ln}: `{what}` cannot {verb} {_cap_phrase(t, cap)}; a Cell is a shared place, not a value, so {verb} what it holds (`.get`) or a plain field instead")
+    else if cap == "Buffer"
+        prog.errors.add(f"line {ln}: `{what}` cannot {verb} {_cap_phrase(t, cap)}; a Buffer is a shared place, not a value, so {verb} a copy of its bytes (`.to_bytes`) or a plain field instead")
     else if cap != ""
         kind = "capability"
         if cap in ["rule", "action"]
@@ -360,7 +369,7 @@ rule _call_hint(name Text) Text
         "input" => " (write `sys.read_line()`)"
         "set" => " (write `{Text}()` for an empty set, or `xs.to_set`)"
         "bytes" => " (write `Bytes(x)` with a Text or an [Int])"
-        "bytearray" => " (write `Bytes(x)` with a Text or an [Int])"
+        "bytearray" => " (write `Buffer(n)` for `n` zero bytes that can be changed, or `Buffer(b)` to start from the Bytes `b`)"
         _ => ""
     end
 end
@@ -862,7 +871,7 @@ rule _is_place(prog ast.ProgramAst, id Int) Bool
             // makes a new value, so it is not a place; only a record field (`p.tags`) is
             if b >= 0 and b < prog.exprs.len
                 pbt = prog.exprs[b].ty
-                if _is_list(pbt) or _is_map(pbt) or _is_set(pbt) or pbt == "Text" or (_is_opt(pbt) and _known_ty(pbt)) or ast.is_cell_ty(pbt)
+                if _is_list(pbt) or _is_map(pbt) or _is_set(pbt) or pbt == "Text" or (_is_opt(pbt) and _known_ty(pbt)) or ast.is_shared_ty(pbt)
                     return false
                 end
             end
@@ -2424,6 +2433,9 @@ rule _recv_kind(bt Text) Text
     if bt == "Bytes"
         return "bytes"
     end
+    if bt == "Buffer"
+        return "buffer"
+    end
     if bt.ends_with("?") and _known_ty(bt) and _top_bang(bt) < 0
         return "opt"
     end
@@ -2494,6 +2506,8 @@ rule _builtin_sig(kind Text, name Text) Text
         "list.unique" => return "-"
         "bytes.get" => return "I"
         "bytes.concat" => return "Y"
+        "buffer.fill" => return "I,I,I"
+        "buffer.write" => return "I,Y"
         "map.get" => return "K"
         "map.remove" => return "K"
         "map.contains" => return "K"
@@ -2914,6 +2928,14 @@ rule _check_builtin(prog ast.ProgramAst, ln Int, bt Text, mname Text, args [Int]
     end
     if sig == "" and kind in ["sys", "fs"]
         sig = _fs_sig(mname)
+    end
+    if sig == "" and kind in ["bytes", "buffer"] and ast.wire_read(mname) != ""
+        sig = "I"
+    else if kind == "buffer" and ast.wire_write(mname) != ""
+        sig = "I,I"
+        if ast.wire_write(mname) == "Float"
+            sig = "I,N"
+        end
     end
     if sig == ""
         return prog
@@ -3633,6 +3655,14 @@ rule _plain_use(prog ast.ProgramAst, env Env, id Int, ln Int, site Text, other T
             prog.errors.add(f"line {ln}: {subj} is a Cell (`{t}`), so it cannot be {verb}; use what it holds: `{acc}.get`")
             return prog
         end
+        if t == "Buffer"
+            if site == "each"
+                prog.errors.add(f"line {ln}: `each` cannot walk a Buffer; write `each i from 0..{acc}.len` and read `{acc}[i]`")
+            else if site not in ["index", "slice"]
+                prog.errors.add(f"line {ln}: {subj} is a Buffer, so it cannot be {verb}; read a byte with `{acc}[i]` or a number with `{acc}.int32_le(at)`")
+            end
+            return prog
+        end
         prog.errors.add(f"line {ln}: {subj} is a capability (`{t}`), so it cannot be {verb}; call its methods instead")
     end
     prog
@@ -4171,6 +4201,9 @@ rule _cap_effect(cty Text, m Text) Bool
     if ast.is_cell_ty(cty)
         return m == "set"
     end
+    if cty == "Buffer"
+        return m in ["fill", "write"] or ast.wire_write(m) != ""
+    end
     if cty == "System"
         return m in ["read_line", "exit", "stdin_bytes"]
     end
@@ -4237,8 +4270,8 @@ rule _fx_roots(prog ast.ProgramAst, env Env, id Int, depth Int) [Text]
                     rt3 = _root_ident(prog, a)
                     if rt3 == ""
                         rt3 = "?"
-                    else if ast.is_cell_ty(_cap_in(env, prog.exprs[a].ty)) or _cap_in(env, prog.exprs[a].ty) == "action"
-                        rt3 = rt3 + "!"   // the rule may set a Cell that another part reads under another name
+                    else if ast.is_shared_ty(_cap_in(env, prog.exprs[a].ty)) or _cap_in(env, prog.exprs[a].ty) == "action"
+                        rt3 = rt3 + "!"   // the rule may change a Cell or Buffer that another part reads under another name
                     else if not _capability_ty(prog.exprs[a].ty)
                         rt3 = rt3 + "."   // only the capability inside it can change; its plain fields cannot
                     end
@@ -4253,7 +4286,7 @@ rule _fx_roots(prog ast.ProgramAst, env Env, id Int, depth Int) [Text]
     roots
 end
 
-// Does the expression read a property of a capability (`h.out.written`)?
+// Does the expression read a property of a capability (`h.out.written`), or bytes of a Buffer (`buf[i]`, `buf[a..b]`)?
 rule _reads_cap(prog ast.ProgramAst, id Int, depth Int) Bool
     if id < 0 or id >= prog.exprs.len or depth > 40 or _is_inline(prog, id)
         return false
@@ -4261,6 +4294,14 @@ rule _reads_cap(prog ast.ProgramAst, id Int, depth Int) Bool
     when prog.exprs[id].kind
         ast.EField(b, _) =>
             if b >= 0 and _capability_ty(prog.exprs[b].ty)
+                return true
+            end
+        ast.EIndex(b, _) =>
+            if b >= 0 and prog.exprs[b].ty == "Buffer"
+                return true
+            end
+        ast.ESlice(b, _, _) =>
+            if b >= 0 and prog.exprs[b].ty == "Buffer"
                 return true
             end
         _ => _ = 0
@@ -4426,12 +4467,24 @@ rule _target_idx_kids(prog ast.ProgramAst, id Int) [Int]
     kids
 end
 
-rule _check_order_assign(prog ast.ProgramAst, env Env, ln Int, target Int, val Int) ast.ProgramAst
+rule _check_order_assign(prog ast.ProgramAst, env Env, ln Int, target Int, op Text, val Int) ast.ProgramAst
     kids = _target_idx_kids(prog, target)
     if kids.len == 0
         return prog
     end
     kids.add(val)
+    // `buf[i] += f(buf)`: the byte is read too, and `f` may change it. (A list slot cannot change that way: `f` gets a copy.)
+    if op != "=" and _buffer_slot(prog, target)
+        quiet = true
+        each k from kids[0..kids.len - 1]
+            if _fx_roots(prog, env, k, 0).len > 0
+                quiet = false
+            end
+        end
+        if quiet
+            kids.add(target)
+        end
+    end
     root = _order_conflict(prog, env, kids, true)
     if root != ""
         prog = _order_error(prog, ln, root)
@@ -4466,6 +4519,14 @@ rule _forgot_call(prog ast.ProgramAst, env Env, id Int, ln Int) ast.ProgramAst
     if id >= 0 and id < prog.exprs.len and ast.is_cell_ty(prog.exprs[id].ty)
         clbl = _expr_label(prog, id)
         prog.errors.add(f"line {ln}: a Cell is a shared place, not a value to show; show what it holds: `{clbl}.get`")
+        return prog
+    end
+    if id >= 0 and id < prog.exprs.len and prog.exprs[id].ty == "Buffer"
+        blbl = _expr_label(prog, id)
+        if blbl == ""
+            blbl = "buf"
+        end
+        prog.errors.add(f"line {ln}: a Buffer is a shared place, not a value to show; show a copy of its bytes: `{blbl}.to_bytes`")
         return prog
     end
     if id < 0 or id >= prog.exprs.len or not ast.is_rule_ty(prog.exprs[id].ty)
@@ -5050,6 +5111,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 prog.errors.add(f"line {ln}: module `{nm}` is not imported; add `use {nm}` at the top")
             else if nm == "Cell" or ast.is_cell_ty(nm)
                 prog.errors.add(f"line {ln}: `{nm}` is a type, not a value; `Cell(v)` makes a Cell that starts with the value `v`")
+            else if nm == "Buffer"
+                prog.errors.add(f"line {ln}: `Buffer` is a type, not a value; `Buffer(n)` makes one of `n` zero bytes, `Buffer(b)` one that starts as a copy of the Bytes `b`")
             else if ast.is_rule_ty(nm)
                 prog.errors.add(f"line {ln}: `{nm}` is a type, not a value; a rule value is the name of a rule that has this type")
             else
@@ -5755,6 +5818,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         "is_absent" => ty = "Bool"
                         _ =>
                             bmh = _method_hint(fname)
+                            if _wire_hint(fname, "b", false) != ""
+                                bmh = _wire_hint(fname, "b", false)
+                            end
                             if bmh != ""
                                 prog.errors.add(f"line {ln}: `Bytes` has no field or property `.{fname}` ({bmh}); it has `.len`, `.is_empty`, `.as_text`, `.to_list`, `.get(i)`, `.concat(b)`, `b[i]` and `b[a..b]`")
                             else
@@ -5833,6 +5899,17 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         else
                             prog.errors.add(f"line {ln}: a Cell has no `.{fname}`; it has `.get` and `.set(v)`, so take the value first: `{cl}.get.{fname}`")
                         end
+                        ty = "?"
+                    end
+                else if bt == "Buffer"
+                    if fname == "len"
+                        ty = "Int"
+                    else if fname == "is_empty"
+                        ty = "Bool"
+                    else if fname == "to_bytes"
+                        ty = "Bytes"
+                    else if not (fname in ["is_pass", "is_fail", "is_hold", "is_absent"])
+                        prog.errors.add(f"line {ln}: {_buffer_no(fname, _val_label(prog, base), false)}")
                         ty = "?"
                     end
                 else if bt == "hash.State"
@@ -5984,7 +6061,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 prog.errors.add(f"line {ln}: a list index must be Int, found {prog.exprs[idx_id].ty}")
             end
             neg_k = _negative_literal(prog, idx_id)
-            if neg_k != "" and neg_k != "0" and (bt == "Text" or bt == "Bytes")
+            if neg_k != "" and neg_k != "0" and (bt == "Text" or bt == "Bytes" or bt == "Buffer")
                 prog.errors.add(f"line {ln}: index -{neg_k} is out of range: there is no counting from the end; write `s[s.len - {neg_k}]`")
             else if neg_k != "" and neg_k != "0" and bt.starts_with("[")
                 if neg_k == "1"
@@ -5996,7 +6073,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             if bt == "Bytes" and _known_ty(prog.exprs[idx_id].ty) and prog.exprs[idx_id].ty != "Int" and prog.exprs[idx_id].ty != "Float"
                 prog.errors.add(f"line {ln}: a Bytes index must be Int, found {prog.exprs[idx_id].ty}")
             end
-            if bt == "Bytes"
+            if bt == "Buffer" and _known_ty(prog.exprs[idx_id].ty) and prog.exprs[idx_id].ty != "Int" and prog.exprs[idx_id].ty != "Float"
+                prog.errors.add(f"line {ln}: a Buffer index must be Int, found {prog.exprs[idx_id].ty}")
+            end
+            if bt == "Bytes" or bt == "Buffer"
                 ty = "Int"
             else if _is_map(bt)
                 ty = _map_val_type(bt)
@@ -6029,6 +6109,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 prog.errors.add(f"line {ln}: slice bounds must be Int, found {sl_bad}")
             end
             ty = prog.exprs[base].ty
+            if ty == "Buffer"
+                ty = "Bytes"   // a copy
+            end
             if slice_bad
                 ty = "?"
             end
@@ -6151,8 +6234,22 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             else if bay == "[Int]" or bay == "[?]"
                                 ty = "Bytes?"
                             else if _known_ty(bay)
-                                prog.errors.add(f"line {ln}: `Bytes(..)` takes Text or [Int], found {bay}")
+                                bfix = ""
+                                if bay == "Buffer"
+                                    bfix = f"; for a copy of its bytes write `{_val_label(prog, args[0])}.to_bytes`"
+                                end
+                                prog.errors.add(f"line {ln}: `Bytes(..)` takes Text or [Int], found {bay}{bfix}")
                                 ty = "Bytes"
+                            end
+                        end
+                    else if cname == "Buffer"
+                        ty = "Buffer"
+                        if args.len != 1
+                            prog.errors.add(f"line {ln}: `Buffer(..)` takes 1 argument (how many bytes, or the Bytes to start with), found {args.len}")
+                        else
+                            buy = prog.exprs[args[0]].ty
+                            if buy == "Nothing" or buy in ["Pass", "Fail", "Option?"] or _yields_result(prog, args[0]) or (_known_ty(buy) and not (buy in ["Int", "Bytes"]))
+                                prog.errors.add(f"line {ln}: `Buffer(..)` takes an Int (how many bytes) or Bytes (what to start with), found {buy}{_buffer_from_hint(buy)}")
                             end
                         end
                     else if cname == "Cell"
@@ -6308,6 +6405,19 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         if mname != "set"
                             cell_ty = "?"
                         end
+                        // none of the built-in methods below is meant
+                        bt = "?"
+                        mname = ""
+                    end
+                    if bt == "Buffer"
+                        cell_ty = "Nothing"
+                        if ast.wire_read(mname) != ""
+                            cell_ty = ast.wire_read(mname)
+                        else if ast.wire_write(mname) == "" and mname != "fill" and mname != "write"
+                            cell_ty = "?"
+                            prog.errors.add(f"line {ln}: {_buffer_no(mname, _val_label(prog, base_id), true)}")
+                        end
+                        prog = _check_builtin(prog, ln, bt, mname, args)
                         // none of the built-in methods below is meant
                         bt = "?"
                         mname = ""
@@ -6563,6 +6673,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             ty = "Int?"
                         else if mname == "concat"
                             ty = "Bytes"
+                        else if ast.wire_read(mname) != ""
+                            ty = ast.wire_read(mname)
+                        else if _wire_hint(mname, _val_label(prog, base_id), false) != ""
+                            prog.errors.add(f"line {ln}: `Bytes` has no method `.{mname}(..)`; {_wire_hint(mname, _val_label(prog, base_id), false)}")
                         else if mname in ["len", "is_empty", "as_text", "to_list"]
                             prog.errors.add(f"line {ln}: `.{mname}` is a property; write it without parentheses")
                         else
@@ -8200,7 +8314,9 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                 if root_nm != "" and root_nm in env.consts
                     prog.errors.add(f"line {st.line}: `{root_nm}` is a constant and cannot be changed; keep a value that changes in a variable")
                 end
-                if not _is_place(prog, target) and not _through_cell(prog, target)
+                if _buffer_part(prog, env, target)
+                    prog.errors.add(f"line {st.line}: `buf[a..b]` is a copy of a part of the Buffer, so nothing can be stored there; write over the bytes with `.write(at, b)`, or set them all with `.fill(a, b, x)`")
+                else if not _is_place(prog, target) and not _through_cell(prog, target)
                     prog.errors.add(f"line {st.line}: the left side of `{op}` is not a variable, a field or a list/map slot, so nothing can be stored there; assign to a variable instead")
                 end
                 when tnode.kind
@@ -8239,6 +8355,8 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                             c_new = _ty_class(vty)
                             if op != "=" and ast.is_cell_ty(env.names[nm])
                                 prog.errors.add(f"line {st.line}: `{nm}` is a Cell, so `{op}` cannot change it; change what it holds with `{nm}.set({nm}.get ..)`")
+                            else if op != "=" and env.names[nm] == "Buffer"
+                                prog.errors.add(f"line {st.line}: `{nm}` is a Buffer, so `{op}` cannot change it; change its bytes: `{nm}[i] {op} ..`, `{nm}.write(at, b)`")
                             else if op != "=" and ast.is_rule_ty(env.names[nm])
                                 prog.errors.add(f"line {st.line}: `{nm}` holds a rule value (`{env.names[nm]}`), so `{op}` cannot change it")
                             else if op != "="
@@ -8256,7 +8374,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type{_hold_hint(vty, env.names[nm])}")
                             else if op == "=" and _bare_for_opt(env.names[nm], vty)
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type (take the value out first: `.or(default)` or a `when`)")
-                            else if op == "=" and (ast.is_rule_ty(env.names[nm]) or ast.is_rule_ty(vty) or ast.is_cell_ty(env.names[nm]) or ast.is_cell_ty(vty)) and _known_ty(vty) and _known_ty(env.names[nm]) and not _type_compat(vty, env.names[nm])
+                            else if op == "=" and (ast.is_rule_ty(env.names[nm]) or ast.is_rule_ty(vty) or ast.is_shared_ty(env.names[nm]) or ast.is_shared_ty(vty)) and _known_ty(vty) and _known_ty(env.names[nm]) and not _type_compat(vty, env.names[nm])
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type")
                             else if op == "=" and c_old != "" and c_new != "" and c_old != c_new
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type")
@@ -8340,8 +8458,14 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                                             prog.errors.add(f"line {st.line}: this map holds {slot_v}, so `{op}` cannot use {vty}")
                                         end
                                     end
+                                else if bty == "Buffer"
+                                    if not _value_fits(vty, "Int")
+                                        prog.errors.add(f"line {st.line}: a Buffer holds bytes (an Int from 0 to 255 each), but this assigns {vty}{_buffer_store_hint(vty, _val_label(prog, ib))}")
+                                    else if op == "/="
+                                        prog.errors.add(f"line {st.line}: a Buffer holds whole bytes, and `/=` would store a Float in it; write `buf[i] = buf[i] div n`")
+                                    end
                                 else if bty == "Bytes"
-                                    prog.errors.add(f"line {st.line}: Bytes cannot be changed in place; build a new value with `.concat` or a slice")
+                                    prog.errors.add(f"line {st.line}: Bytes cannot be changed in place; build a new value with `.concat` or a slice, or change a copy: `buf = Buffer(b)`")
                                 else if bty.starts_with("[") and (_known_ty(bty) or bty == "[Option?]")
                                     slot_e = _elem_type(bty)
                                     if op != "=" and _num_wrapped(slot_e)
@@ -8367,7 +8491,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                             _ => _ = 0
                         end
                 end
-                prog = _check_order_assign(prog, env, st.line, target, val)
+                prog = _check_order_assign(prog, env, st.line, target, op, val)
             ast.SExpr(ex) =>
                 x_want = ""
                 if _has_inline(prog, ex) and ast.has_rule_ty(ret_ty)
@@ -8914,6 +9038,154 @@ rule _check_cell_call(prog ast.ProgramAst, ln Int, base_id Int, mname Text, args
     prog
 end
 
+// Is the place `id` a byte of a Buffer (`buf[i]`, `h.pixels[i]`)?
+rule _buffer_slot(prog ast.ProgramAst, id Int) Bool
+    if id < 0 or id >= prog.exprs.len
+        return false
+    end
+    when prog.exprs[id].kind
+        ast.EIndex(b, _) => b >= 0 and prog.exprs[b].ty == "Buffer"
+        _ => false
+    end
+end
+
+// `buf[a..b] = x`: the target has no type yet, so a name is looked up.
+rule _buffer_part(prog ast.ProgramAst, env Env, id Int) Bool
+    if id < 0 or id >= prog.exprs.len
+        return false
+    end
+    when prog.exprs[id].kind
+        ast.ESlice(b, _, _) =>
+            if b < 0 or b >= prog.exprs.len
+                return false
+            end
+            when prog.exprs[b].kind
+                ast.EIdent(nm) => return env.names.get(nm).or("") == "Buffer"
+                _ => return prog.exprs[b].ty == "Buffer"
+            end
+        _ => false
+    end
+end
+
+// Why a Buffer called `lbl` has no `.name` (or `.name(..)` when it is a call), with the way to write it.
+rule _buffer_no(name Text, lbl Text, is_call Bool) Text
+    if is_call and name in ["len", "is_empty", "to_bytes"]
+        return f"`.{name}` is a property; write it without parentheses"
+    end
+    if not is_call and (name in ["fill", "write"] or ast.wire_read(name) != "" or ast.wire_write(name) != "")
+        args = "at"
+        if name == "fill"
+            args = "a, b, x"
+        else if name == "write"
+            args = "at, bytes"
+        else if ast.wire_write(name) != ""
+            args = "at, x"
+        end
+        return f"`.{name}` needs its arguments: `{lbl}.{name}({args})`"
+    end
+    why = _wire_hint(name, lbl, true)
+    if why == ""
+        when name
+            "slice" => why = f"for a copy of a part write `{lbl}[a..b]`"
+            "get" => why = f"read a byte with `{lbl}[i]`"
+            "set" => why = f"write a byte with `{lbl}[i] = x`"
+            "to_list" => why = f"take a copy first: `{lbl}.to_bytes.to_list`"
+            "as_text" => why = f"take a copy first: `{lbl}.to_bytes.as_text`"
+            "copy" => why = f"a second Buffer with the same bytes is `Buffer({lbl}.to_bytes)`"
+            "clone" => why = f"a second Buffer with the same bytes is `Buffer({lbl}.to_bytes)`"
+            "clear" => why = f"write zeros with `{lbl}.fill(0, {lbl}.len, 0)`"
+            "add" => why = "its length is fixed when it is made; write over bytes with `.write(at, b)`"
+            "concat" => why = "its length is fixed when it is made; join Bytes with `.concat` and make a new Buffer"
+            _ => why = "it has `.len`, `.is_empty`, `.to_bytes`, `buf[i]`, `buf[a..b]`, `.fill(a, b, x)`, `.write(at, b)`, and numbers at an offset such as `.int16_le(at)` and `.set_int16_le(at, x)`"
+        end
+    end
+    f"a Buffer has no `.{name}`; {why}"
+end
+
+// The way to write a number read or write that is misnamed (`int16`, `uint8`, `readInt16LE`, `f32_le`); "" when `name` is no such thing.
+>> _wire_hint("int16", "b", false) == "say which end comes first: `b.int16_le(at)` (little end) or `b.int16_be(at)` (big end)"
+>> _wire_hint("set_float32", "b", true).contains("`b.set_float32_be(at, x)`") and _wire_hint("uint8", "b", false) == "an unsigned byte is `b[i]`"
+>> _wire_hint("readFloatLE", "b", false) == "write `b.float32_le(at)`" and _wire_hint("write_i16_be", "b", true) == "write `b.set_int16_be(at, x)`"
+>> _wire_hint("concat", "b", false) == "" and _wire_hint("int16_le", "b", true) == "" and _wire_hint("set_int16_le", "b", false).contains("Bytes cannot be changed")
+rule _wire_hint(name Text, lbl Text, can_write Bool) Text
+    n = name.lower.replace("_", "")
+    if ast.wire_read(name) != ""
+        return ""
+    end
+    writes = false
+    each p from ["read", "get", "write", "set", "put"]
+        if n.starts_with(p)
+            n = n.after(p)
+            writes = p in ["write", "set", "put"]
+            break
+        end
+    end
+    ends = [Text]()
+    if n.ends_with("le") or n.ends_with("be")
+        ends.add("_" + n[n.len - 2..n.len])
+        n = n[0..n.len - 2]
+    end
+    n = {"i8": "int8", "u8": "uint8", "i16": "int16", "u16": "uint16", "i32": "int32", "u32": "uint32", "i64": "int64", "u64": "uint64", "f32": "float32", "f64": "float64", "float": "float32", "double": "float64"}.get(n).or(n)
+    if n not in ["int8", "uint8", "int16", "uint16", "int32", "uint32", "int64", "uint64", "float32", "float64"]
+        return ""
+    end
+    if writes and not can_write
+        return "Bytes cannot be changed; make a Buffer from them (`buf = Buffer(b)`) and write there"
+    end
+    if n == "uint8" and writes
+        return f"an unsigned byte is `{lbl}[i] = x`"
+    end
+    if n == "uint8"
+        return f"an unsigned byte is `{lbl}[i]`"
+    end
+    pre = ""
+    args = "at"
+    if writes
+        pre = "set_"
+        args = "at, x"
+    end
+    if n == "uint64"
+        return f"an Int has a sign, so it cannot hold every unsigned 64-bit number; use `.{pre}int64_le` or `.{pre}int64_be`, which keep all 64 bits (the top one is the sign)"
+    end
+    if n == "int8"
+        return _wire_say(name, lbl, f"{pre}int8", args)
+    end
+    if ends.len == 1
+        return _wire_say(name, lbl, pre + n + ends[0], args)
+    end
+    f"say which end comes first: `{lbl}.{pre}{n}_le({args})` (little end) or `{lbl}.{pre}{n}_be({args})` (big end)"
+end
+
+rule _wire_say(name Text, lbl Text, right Text, args Text) Text
+    if name == right
+        return ""
+    end
+    f"write `{lbl}.{right}({args})`"
+end
+
+rule _buffer_from_hint(t Text) Text
+    if t == "Text"
+        return "; the bytes of a text are `Bytes(s)`"
+    end
+    if t == "[Int]" or t == "Bytes?"
+        return "; `Bytes(xs)` of a list of Int is a `Bytes?`, so take the value out first (a `when`, or `.ok_or(e)?`)"
+    end
+    if t == "Buffer"
+        return "; a second Buffer with the same bytes is `Buffer(b.to_bytes)`"
+    end
+    ""
+end
+
+rule _buffer_store_hint(t Text, lbl Text) Text
+    if t == "Float"
+        return f"; a number with a fraction is stored with `{lbl}.set_float32_le(at, x)`"
+    end
+    if t == "Bytes"
+        return f"; to store several bytes write `{lbl}.write(at, b)`"
+    end
+    ""
+end
+
 // Is the place `id` inside what `.get` of a Cell gives (`c.get`, `c.get.name`, `c.get[0]`)?
 rule _through_cell(prog ast.ProgramAst, id Int) Bool
     if id < 0 or id >= prog.exprs.len
@@ -9178,7 +9450,7 @@ end
 // The first name in the type text `t` that is not a type (a built-in, a data or choice of this file or of a used file, or a std type); "" when all are known.
 rule _unknown_type_name(env Env, t Text) Text
     each w from t.words("[]{}:?!, ")
-        if w in ["Int", "Float", "Bool", "Text", "Nothing", "Bytes", "System", "fails", "?", "Method", "NativeError"]
+        if w in ["Int", "Float", "Bool", "Text", "Nothing", "Bytes", "Buffer", "System", "fails", "?", "Method", "NativeError"]
             continue
         end
         if ast.is_cell_ty(w)
@@ -9347,7 +9619,7 @@ rule _unknown_type_msg(env Env, w Text, where Text) Text
     if w.starts_with("Cell<")
         return f"`{w}` {where}: a Cell is a shared place, not data, so it cannot be read from text; read the plain value and make the Cell from it: `Cell(v)`"
     end
-    cands = ["Int", "Float", "Bool", "Text", "Bytes", "Nothing"]
+    cands = ["Int", "Float", "Bool", "Text", "Bytes", "Buffer", "Nothing"]
     each dn from env.datas.keys
         cands.add(dn)
     end
@@ -9408,7 +9680,7 @@ end
 
 // A `native rule` is a signature only. Its parameters and result must be kinds that cross to C (hua_plugin.h).
 rule _check_native_rule(prog ast.ProgramAst, env Env, r ast.RuleDecl) ast.ProgramAst
-    allowed = "Int, Float, Bool, Text, Bytes, [Int], [Float], [Text], a native handle, and (before a Text path) fs.Files or fs.Read, and keyring.Keyring; results also `T?`, and `fails NativeError`"
+    allowed = "Int, Float, Bool, Text, Bytes, [Int], [Float], [Text], Buffer (parameters only), a native handle, and (before a Text path) fs.Files or fs.Read, and keyring.Keyring; results also `T?`, and `fails NativeError`"
     if r.err_ty != "" and r.err_ty != "NativeError"
         prog.errors.add(f"line {r.line}: native rule `{r.name}`: `fails {r.err_ty}` is not allowed; write `fails NativeError` or nothing")
     end
@@ -9430,7 +9702,7 @@ rule _check_native_rule(prog ast.ProgramAst, env Env, r ast.RuleDecl) ast.Progra
                 seen.add(r.params[pi + 1].name)
                 pi += 1
             end
-        else if pm.ty != "keyring.Keyring" and not _native_value_kind(prog, env, pm.ty, false)
+        else if pm.ty not in ["keyring.Keyring", "Buffer"] and not _native_value_kind(prog, env, pm.ty, false)
             prog.errors.add(f"line {r.line}: native rule `{r.name}`: parameter `{pm.name} {pm.ty}` cannot cross to C; allowed: {allowed}")
         end
         pi += 1
@@ -9449,9 +9721,9 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
         seen_d.add(d.name)
     end
     // a type, choice or variant may not take the name of a built-in type or of `Pass`, `Fail`, `Hold`, `Absent`
-    reserved = ["Int", "Float", "Bool", "Text", "Bytes", "Cell", "Nothing", "Hold", "Absent", "Pass", "Fail", "System"]
+    reserved = ["Int", "Float", "Bool", "Text", "Bytes", "Buffer", "Cell", "Nothing", "Hold", "Absent", "Pass", "Fail", "System"]
     each dr from prog.datas
-        if dr.name in ["Int", "Float", "Bool", "Text", "Bytes", "Cell", "Nothing", "System"]
+        if dr.name in ["Int", "Float", "Bool", "Text", "Bytes", "Buffer", "Cell", "Nothing", "System"]
             prog.errors.add(f"line {dr.line}: `{dr.name}` is a built-in name and cannot name a data type; choose another name")
         else if (dr.name in ["Pass", "Fail", "Hold"] and dr.fields.len == 1) or (dr.name == "Absent" and dr.fields.len == 0)
             prog.errors.add(f"line {dr.line}: a data type named `{dr.name}` with that many fields cannot be told from the built-in `{dr.name}`; choose another name")
@@ -9952,6 +10224,9 @@ end
 rule _changed_path(prog ast.ProgramAst, sid Int, nouns {Text: Text}) Text
     when prog.stmts[sid].kind
         ast.SAssign(target, op, _) =>
+            if _buffer_slot(prog, target)
+                return ""   // `h.pixels[i] = v` changes the Buffer that the copy `h` shares with the caller
+            end
             if nouns.contains(_root_ident(prog, target)) and (op != "=" or not _is_ident(prog, target, _root_ident(prog, target)))
                 return _place_path(prog, target)
             end
@@ -10240,6 +10515,9 @@ rule _pure_member(prog ast.ProgramAst, b Int, nm Text) Bool
     if ast.is_cell_ty(prog.exprs[b].ty)
         return nm == "get"
     end
+    if prog.exprs[b].ty == "Buffer"
+        return nm in ["len", "is_empty", "to_bytes"] or ast.wire_read(nm) != ""
+    end
     k = _shape_kind(prog.exprs[b].ty)
     k in ["list", "map", "set", "text", "num"] and nm in _pure_names() and _pure_expr(prog, b, 0)
 end
@@ -10469,7 +10747,7 @@ rule _bare_msg(prog ast.ProgramAst, ex Int) Text
                 when prog.exprs[callee].kind
                     ast.EIdent(cn) =>
                         built = f"`{cn}(..)` builds a value and discards it here; assign it (`x = ...`), return it, or remove the line"
-                        if cn == "Cell"
+                        if cn == "Cell" or cn == "Buffer"
                             return built
                         end
                         each d from prog.datas
@@ -10513,7 +10791,7 @@ end
 // A type that may carry an effect into a rule (`System`, `io.Out`, a plugin handle), or an unknown one.
 >> _cap_like("System") and _cap_like("io.Out") and _cap_like("?") and not _cap_like("Int") and not _cap_like("json.Value") and not _cap_like("fs.Error")
 rule _cap_like(t Text) Bool
-    t == "" or t == "?" or t == "System" or ast.is_cell_ty(t) or (t.contains(".") and t != "json.Value" and not t.ends_with(".Error"))
+    t == "" or t == "?" or t == "System" or ast.is_shared_ty(t) or (t.contains(".") and t != "json.Value" and not t.ends_with(".Error"))
 end
 
 // The warning for a pure value on its own line, or "".
@@ -11777,6 +12055,9 @@ rule _cond_key(prog ast.ProgramAst, id Int, depth Int) Text
             end
             return "call(" + parts.join(", ") + ")"
         ast.EIndex(b, ix) =>
+            if b >= 0 and prog.exprs[b].ty == "Buffer"
+                return ""   // a call between the two may have changed the byte
+            end
             bk = _cond_key(prog, b, depth + 1)
             ik = _cond_key(prog, ix, depth + 1)
             if bk == "" or ik == ""
@@ -12024,6 +12305,38 @@ rule builtin_signatures() [Text]
         "`b.get(i)` -> `Int?`",
         "`b.concat(other)` -> `Bytes`",
         "`pieces.join(sep)` -> `Bytes`",
+        "`buf.fill(a, b, x)` -> `Nothing`",
+        "`buf.write(at, bytes)` -> `Nothing`",
+        "`b.int8(at)` -> `Int`",
+        "`b.int16_le(at)` -> `Int`",
+        "`b.int16_be(at)` -> `Int`",
+        "`b.uint16_le(at)` -> `Int`",
+        "`b.uint16_be(at)` -> `Int`",
+        "`b.int32_le(at)` -> `Int`",
+        "`b.int32_be(at)` -> `Int`",
+        "`b.uint32_le(at)` -> `Int`",
+        "`b.uint32_be(at)` -> `Int`",
+        "`b.int64_le(at)` -> `Int`",
+        "`b.int64_be(at)` -> `Int`",
+        "`b.float32_le(at)` -> `Float`",
+        "`b.float32_be(at)` -> `Float`",
+        "`b.float64_le(at)` -> `Float`",
+        "`b.float64_be(at)` -> `Float`",
+        "`buf.set_int8(at, x)` -> `Nothing`",
+        "`buf.set_int16_le(at, x)` -> `Nothing`",
+        "`buf.set_int16_be(at, x)` -> `Nothing`",
+        "`buf.set_uint16_le(at, x)` -> `Nothing`",
+        "`buf.set_uint16_be(at, x)` -> `Nothing`",
+        "`buf.set_int32_le(at, x)` -> `Nothing`",
+        "`buf.set_int32_be(at, x)` -> `Nothing`",
+        "`buf.set_uint32_le(at, x)` -> `Nothing`",
+        "`buf.set_uint32_be(at, x)` -> `Nothing`",
+        "`buf.set_int64_le(at, x)` -> `Nothing`",
+        "`buf.set_int64_be(at, x)` -> `Nothing`",
+        "`buf.set_float32_le(at, x)` -> `Nothing`",
+        "`buf.set_float32_be(at, x)` -> `Nothing`",
+        "`buf.set_float64_le(at, x)` -> `Nothing`",
+        "`buf.set_float64_be(at, x)` -> `Nothing`",
         "`base64.encode(t)` -> `Text`",
         "`hex.encode(bytes)` -> `Text`",
         "`hex.decode(digits)` -> `Bytes?`",

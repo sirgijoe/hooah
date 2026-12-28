@@ -1,0 +1,11 @@
+// D9: json.emit
+use json
+
+data Holder
+    b Buffer
+    name Text
+end
+
+rule main(sys)
+    sys.print(json.emit(Holder(Buffer(1), "a")))
+end

@@ -16,10 +16,10 @@
   "fake": "",
   "native": {"abi":1,"sources":["native/shim.c"],"include":[],"defines":[],"system_libs":{},"upstream":{},"audit":"native/AUDIT.txt"},
   "files": {
-    "nativedemo.hua": "sha256:ee3d5f534ff37e8fdc75b615e359cb1ed91522434611fddca360b4e886c507bd",
-    "nativedemo_raw.hua": "sha256:c382826b4fa1db6bb63fdb4156a00d7faa039852a5ef96d48cb95cf4737cb1f4",
-    "FM-nativedemo.md": "sha256:053404494639b245b17ab2fc147641d0e6c32c891edfe910becf3fb0af539c7c",
-    "native/shim.c": "sha256:a1335fe0d9880c50b4a112b2af26b0d4bee9cfa0946f4866ceb65abc5790f449",
+    "nativedemo.hua": "sha256:91d432159114664a29b3f10956b452602ce57e5bfb5fb2d815ddafd01cb36e64",
+    "nativedemo_raw.hua": "sha256:70e121aa612ff87397bcfe1e00dee214acdb493127ee32ec57b6b6c8d367284b",
+    "FM-nativedemo.md": "sha256:1e927e74de58edac193fed09137c61ad33469be1d0fb48aef2facd76e3adb35e",
+    "native/shim.c": "sha256:89b4b93062c3aa5fc841938d38e7c95878295dc5ecc3e41fdece02644b1d3a64",
     "native/AUDIT.txt": "sha256:acc446c03ff9112f1d63189b903a3545ab5933a76464db825a9a4355d8d8002b"
   }
 }

@@ -1,0 +1,8 @@
+// D9: a map key
+rule f(m {Buffer: Int}) Int
+    m.len
+end
+
+rule main(sys)
+    sys.print(1)
+end

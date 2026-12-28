@@ -65,6 +65,20 @@ int32_t hp_nativedemo_make_bytes(HpCall* c, int64_t a0) {
     return 0;
 }
 
+/* a Buffer: the program's own bytes, changed where they are */
+int32_t hp_nativedemo_fill_ramp(HpCall* c, uint8_t* a0, int64_t a1, int64_t a2, int64_t* a3) {
+    (void)c; g_calls++;
+    for (int64_t i = 0; i < a1; i++) a0[i] = (uint8_t)((uint64_t)a2 + (uint64_t)i);
+    *a3 = a1;
+    return 0;
+}
+
+int32_t hp_nativedemo_same_block(HpCall* c, uint8_t* a0, int64_t a1, uint8_t* a2, int64_t a3, int32_t* a4) {
+    (void)c; g_calls++;
+    *a4 = (a0 == a2 && a1 == a3);
+    return 0;
+}
+
 int32_t hp_nativedemo_sum_list(HpCall* c, const HpList* a0, int64_t* a1) {
     (void)c; g_calls++;
     int64_t s = 0;

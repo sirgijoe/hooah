@@ -1,0 +1,5 @@
+// D9: printing one
+rule main(sys)
+    buf = Buffer(4)
+    sys.print(buf)
+end

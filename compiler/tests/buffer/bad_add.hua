@@ -1,0 +1,6 @@
+// D9: its length is fixed
+rule main(sys)
+    buf = Buffer(4)
+    buf.add(1)
+    sys.print(buf.len)
+end

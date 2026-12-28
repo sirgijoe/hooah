@@ -849,7 +849,7 @@ pass	compiler/tests/bytes/bytes_files.hua
 pass	compiler/tests/bytes/bytes_hash_b64.hua
 pass	compiler/tests/bytes/bytes_containers.hua
 reject	compiler/tests/bytes/reject_as_text_param.hua	convert it with `b.as_text` (a `Text?`: Absent when the bytes are not valid UTF-8 text)
-reject	compiler/tests/bytes/reject_index_assign.hua	Bytes cannot be changed in place; build a new value with `.concat` or a slice
+reject	compiler/tests/bytes/reject_index_assign.hua	Bytes cannot be changed in place; build a new value with `.concat` or a slice, or change a copy: `buf = Buffer(b)`
 reject	compiler/tests/bytes/reject_each.hua	`each` cannot walk Bytes; write `each i from 0..b.len` and read `b[i]`
 reject	compiler/tests/bytes/reject_json_emit.hua	`json.emit` cannot encode Bytes; encode it first with `base64.encode(b)`
 reject	compiler/tests/bytes/reject_json_emit_nested.hua	`json.emit` cannot encode Bytes
@@ -870,7 +870,7 @@ reject	compiler/tests/bytes/reject_method.hua	`Bytes` has no method `.starts_wit
 reject	compiler/tests/bytes/reject_decode_hint.hua	use `b.as_text` to turn Bytes into Text
 reject	compiler/tests/bytes/reject_var_type.hua	`s` holds Text but this assigns Bytes
 reject	compiler/tests/bytes/reject_hash_int.hua	argument 1 of `hash.sha256` must be Text or Bytes, found Int
-reject	compiler/tests/bytes/reject_call_bytearray.hua	unknown call `bytearray` (write `Bytes(x)` with a Text or an [Int])
+reject	compiler/tests/bytes/reject_call_bytearray.hua	unknown call `bytearray` (write `Buffer(n)`
 reject	compiler/tests/bytes/reject_index_text.hua	a Bytes index must be Int, found Text
 reject	compiler/tests/bytes/reject_sorted.hua	`.sorted` with no key cannot order `Bytes` items
 probe	compiler/tests/rv_faults/bytes_index_range.hua
@@ -1182,7 +1182,7 @@ reject	compiler/tests/plugins/data_bad_name/entry.hua	its name must start with a
 reject	compiler/tests/plugins/data_internal_part/entry.hua	`demo_data` is an internal part of plugin `demo`
 reject	compiler/tests/plugins/data_escapes/entry.hua	data entry `../outside.bin` must be a relative path
 # native route (D1, D2, G0): native rule / native handle, hua_plugin.h, the plan, trust, the fences
-pass	plugins/nativedemo/tests/all.hua	34 examples: 34 passed
+pass	plugins/nativedemo/tests/all.hua	36 examples: 36 passed
 # sqlite plugin (D3 / M6): sqlite.memory() is the fake; the real-disk, cache, sanitizer and cross checks are compiler/tests/sqlite_plugin/run.sh
 pass	plugins/sqlite/tests/all.hua	273 examples: 273 passed
 pass	plugins/sqlite/tests/use_sqlite.hua	13 examples: 13 passed
@@ -1209,6 +1209,7 @@ rejectbuild	compiler/tests/plugins/native_proto_mismatch/entry.hua
 reject	compiler/tests/plugins/native_outside_plugin/entry.hua	`native` is only allowed inside a native plugin
 reject	compiler/tests/plugins/native_in_hooah_plugin/entry.hua	only allowed in a plugin of kind `native`
 reject	compiler/tests/plugins/native_bad_kind_map/entry.hua	cannot cross to C
+reject	compiler/tests/plugins/native_bad_result_buffer/entry.hua	result `Buffer` cannot cross to C; allowed: Int, Float, Bool, Text, Bytes, [Int], [Float], [Text], Buffer (parameters only)
 reject	compiler/tests/plugins/native_bad_fs_pair/entry.hua	must be followed by the Text path it opens
 reject	compiler/tests/plugins/native_bad_result_record/entry.hua	result `NativeError` cannot cross to C
 reject	compiler/tests/plugins/native_construct_handle/entry.hua	is a native handle; only its plugin
@@ -1248,6 +1249,8 @@ support	compiler/tests/plugins/native_in_hooah_plugin/plugins/cdemo/cdemo.hua
 support	compiler/tests/plugins/native_in_hooah_plugin/plugins/cdemo/cdemo_raw.hua
 support	compiler/tests/plugins/native_bad_kind_map/plugins/cdemo/cdemo.hua
 support	compiler/tests/plugins/native_bad_kind_map/plugins/cdemo/cdemo_raw.hua
+support	compiler/tests/plugins/native_bad_result_buffer/plugins/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_bad_result_buffer/plugins/cdemo/cdemo_raw.hua
 support	compiler/tests/plugins/native_bad_fs_pair/plugins/cdemo/cdemo.hua
 support	compiler/tests/plugins/native_bad_fs_pair/plugins/cdemo/cdemo_raw.hua
 support	compiler/tests/plugins/native_bad_result_record/plugins/cdemo/cdemo.hua
@@ -2286,6 +2289,76 @@ reject	compiler/tests/cell/bad_text.hua	line 4: a Cell is a shared place, not a 
 reject	compiler/tests/cell/bad_typed_make.hua	line 3: unknown call `Cell<Int>`; the type comes from the value, so write `Cell(v)`
 reject	compiler/tests/cell/bad_value_for_cell.hua	line 7: argument `c` of `f` expects Cell<Int>, found Int
 reject	compiler/tests/cell/bad_variant_type.hua	line 2: `Cell<rule(Int) Int>` (in `Full` of `Slot`): a Cell holds plain data only (numbers, text, lists, maps and records of them), so that cells never point at each other, and not a rule value (`rule(Int) Int`); keep that in its own variable or record field
+# D9 (Dec 2026): `Buffer`. Also run by buffer/run.sh and run.ps1, which run faults.hua and invert.hua
+support	compiler/tests/buffer/kit.hua
+support	compiler/tests/buffer/faults.hua
+support	compiler/tests/buffer/invert.hua
+probe	compiler/tests/buffer/unused.hua	builds a value and discards it here
+pass	compiler/tests/buffer/holders.hua	1 examples: 1 passed, 0 failed
+pass	compiler/tests/buffer/values.hua	15 examples: 15 passed, 0 failed
+reject	compiler/tests/buffer/bad_add.hua	line 4: a Buffer has no `.add`; its length is fixed when it is made; write over bytes with `.write(at, b)`
+reject	compiler/tests/buffer/bad_arg_buffer.hua	line 8: argument `b` of `f` expects Bytes, found Buffer
+reject	compiler/tests/buffer/bad_arg_bytes.hua	line 7: argument `b` of `f` expects Buffer, found Bytes
+reject	compiler/tests/buffer/bad_bare_name.hua	line 3: `Buffer` is a type, not a value; `Buffer(n)` makes one of `n` zero bytes, `Buffer(b)` one that starts as a copy of the Bytes `b`
+reject	compiler/tests/buffer/bad_bytes_no_end.hua	line 4: `Bytes` has no method `.uint32(..)`; say which end comes first: `b.uint32_le(at)` (little end) or `b.uint32_be(at)` (big end)
+reject	compiler/tests/buffer/bad_bytes_of.hua	line 4: `Bytes(..)` takes Text or [Int], found Buffer; for a copy of its bytes write `buf.to_bytes`
+reject	compiler/tests/buffer/bad_bytes_write.hua	line 4: `Bytes` has no method `.set_int16_le(..)`; Bytes cannot be changed; make a Buffer from them (`buf = Buffer(b)`) and write there
+reject	compiler/tests/buffer/bad_cell.hua	line 3: a Cell holds plain data only (numbers, text, lists, maps and records of them), so that cells never point at each other, and not a Buffer; keep that in its own variable or record field
+reject	compiler/tests/buffer/bad_cell_holder.hua	line 8: a Cell holds plain data only (numbers, text, lists, maps and records of them), so that cells never point at each other, and not `Holder`, which holds a Buffer; keep that in its own variable or record field
+reject	compiler/tests/buffer/bad_cell_type.hua	line 2: `Cell<Buffer>` (parameter `c` of rule `f`): a Cell holds plain data only (numbers, text, lists, maps and records of them), so that cells never point at each other, and not a Buffer; keep that in its own variable or record field
+reject	compiler/tests/buffer/bad_compare.hua	line 5: `==` cannot compare a Buffer; a Buffer is a shared place, not a value, so compare a copy of its bytes (`.to_bytes`) or a plain field instead
+reject	compiler/tests/buffer/bad_compare_holder.hua	line 9: `==` cannot compare `Holder`, which holds a Buffer; a Buffer is a shared place, not a value, so compare a copy of its bytes (`.to_bytes`) or a plain field instead
+reject	compiler/tests/buffer/bad_constant.hua	line 2: constant `PIXELS` is set by Buffer(..); a constant holds numbers, text, lists and maps of them (and record values built from those), so compute anything else inside a rule
+reject	compiler/tests/buffer/bad_contains.hua	line 5: `.contains` cannot compare a Buffer; a Buffer is a shared place, not a value, so compare a copy of its bytes (`.to_bytes`) or a plain field instead
+reject	compiler/tests/buffer/bad_divide_equals.hua	line 4: a Buffer holds whole bytes, and `/=` would store a Float in it; write `buf[i] = buf[i] div n`
+reject	compiler/tests/buffer/bad_each.hua	line 4: `each` cannot walk a Buffer; write `each i from 0..buf.len` and read `buf[i]`
+reject	compiler/tests/buffer/bad_fallible.hua	line 7: `Buffer(..)` takes an Int (how many bytes) or Bytes (what to start with), found Int!Text
+reject	compiler/tests/buffer/bad_field.hua	line 4: a Buffer has no `.size`; it has `.len`, `.is_empty`, `.to_bytes`, `buf[i]`, `buf[a..b]`, `.fill(a, b, x)`, `.write(at, b)`, and numbers at an offset such as `.int16_le(at)` and `.set_int16_le(at, x)`
+reject	compiler/tests/buffer/bad_fill_count.hua	line 4: `Buffer.fill` takes 3 argument(s) (Int, Int, Int), found 1
+reject	compiler/tests/buffer/bad_fstring.hua	line 4: a Buffer is a shared place, not a value to show; show a copy of its bytes: `buf.to_bytes`
+reject	compiler/tests/buffer/bad_get.hua	line 4: a Buffer has no `.get`; read a byte with `buf[i]`
+reject	compiler/tests/buffer/bad_index_negative.hua	line 4: index -1 is out of range: there is no counting from the end; write `s[s.len - 1]`
+reject	compiler/tests/buffer/bad_index_type.hua	line 4: a Buffer index must be Int, found Text
+reject	compiler/tests/buffer/bad_item_rule.hua	line 4: this inline rule captures `buf`, a Buffer, so it is an action, and a rule is needed here; a list rule has no authority: write the loop with `each` instead
+reject	compiler/tests/buffer/bad_json.hua	line 10: `json.emit` cannot encode `Holder`, which holds a Buffer; use a record with only the plain fields
+reject	compiler/tests/buffer/bad_json_read.hua	line 5: `json.parse` cannot make a Buffer; use a record with only the plain fields
+reject	compiler/tests/buffer/bad_key.hua	line 2: a map key must be Text or Int, found a Buffer (parameter `m` of rule `f`); use a plain field as the key
+reject	compiler/tests/buffer/bad_len_call.hua	line 4: `.len` is a property; write it without parentheses
+reject	compiler/tests/buffer/bad_less.hua	line 4: `a` is a Buffer, so it cannot be ordered with `<` or `>`; read a byte with `a[i]` or a number with `a.int32_le(at)`
+reject	compiler/tests/buffer/bad_make_buffer.hua	line 4: `Buffer(..)` takes an Int (how many bytes) or Bytes (what to start with), found Buffer; a second Buffer with the same bytes is `Buffer(b.to_bytes)`
+reject	compiler/tests/buffer/bad_make_empty.hua	line 3: `Buffer(..)` takes 1 argument (how many bytes, or the Bytes to start with), found 0
+reject	compiler/tests/buffer/bad_make_float.hua	line 3: `Buffer(..)` takes an Int (how many bytes) or Bytes (what to start with), found Float
+reject	compiler/tests/buffer/bad_make_list.hua	line 3: `Buffer(..)` takes an Int (how many bytes) or Bytes (what to start with), found [Int]; `Bytes(xs)` of a list of Int is a `Bytes?`, so take the value out first (a `when`, or `.ok_or(e)?`)
+reject	compiler/tests/buffer/bad_make_option.hua	line 3: `Buffer(..)` takes an Int (how many bytes) or Bytes (what to start with), found Bytes?; `Bytes(xs)` of a list of Int is a `Bytes?`, so take the value out first (a `when`, or `.ok_or(e)?`)
+reject	compiler/tests/buffer/bad_make_text.hua	line 3: `Buffer(..)` takes an Int (how many bytes) or Bytes (what to start with), found Text; the bytes of a text are `Bytes(s)`
+reject	compiler/tests/buffer/bad_name_in_use.hua	line 2: `Buffer` is a built-in name and cannot name a data type; choose another name
+reject	compiler/tests/buffer/bad_needs_action.hua	line 8: this inline rule captures `buf`, a Buffer, so it is an action, and a rule is needed here; declare the place it goes to as an `action(..)`
+reject	compiler/tests/buffer/bad_no_end_named.hua	line 4: a Buffer has no `.int16`; say which end comes first: `buf.int16_le(at)` (little end) or `buf.int16_be(at)` (big end)
+reject	compiler/tests/buffer/bad_order.hua	line 9: `.sorted(.b)` cannot order a Buffer; a Buffer is a shared place, not a value, so order a copy of its bytes (`.to_bytes`) or a plain field instead
+reject	compiler/tests/buffer/bad_order_alias.hua	line 10: the order is not defined here: this expression has a call that changes `buf` (or does I/O) next to another part that also uses `buf` or has its own side effect; bind the call to a variable first (`v = ...` on its own line), then use `v`
+reject	compiler/tests/buffer/bad_order_call.hua	line 9: the order is not defined here: this expression has a call that changes `buf` (or does I/O) next to another part that also uses `buf` or has its own side effect; bind the call to a variable first (`v = ...` on its own line), then use `v`
+reject	compiler/tests/buffer/bad_order_plus_equals.hua	line 9: the order is not defined here: this expression has a call that changes `buf` (or does I/O) next to another part that also uses `buf` or has its own side effect; bind the call to a variable first (`v = ...` on its own line), then use `v`
+reject	compiler/tests/buffer/bad_order_slice.hua	line 9: the order is not defined here: this expression has a call that changes `buf` (or does I/O) next to another part that also uses `buf` or has its own side effect; bind the call to a variable first (`v = ...` on its own line), then use `v`
+reject	compiler/tests/buffer/bad_other_style.hua	line 4: a Buffer has no `.readInt16LE`; write `buf.int16_le(at)`
+reject	compiler/tests/buffer/bad_plus.hua	line 4: `buf` is a Buffer, so it cannot be used in arithmetic; read a byte with `buf[i]` or a number with `buf.int32_le(at)`
+reject	compiler/tests/buffer/bad_plus_equals.hua	line 4: `buf` is a Buffer, so `+=` cannot change it; change its bytes: `buf[i] += ..`, `buf.write(at, b)`
+reject	compiler/tests/buffer/bad_print.hua	line 4: a Buffer is a shared place, not a value to show; show a copy of its bytes: `buf.to_bytes`
+reject	compiler/tests/buffer/bad_read_count.hua	line 4: `Buffer.int16_le` takes 1 argument(s) (Int), found 2
+reject	compiler/tests/buffer/bad_read_no_args.hua	line 4: `.int16_le` needs its arguments: `buf.int16_le(at)`
+reject	compiler/tests/buffer/bad_read_type.hua	line 4: argument 1 of `Buffer.int16_le` must be Int, found Text
+reject	compiler/tests/buffer/bad_reassign.hua	line 4: `buf` holds Buffer but this assigns Bytes; a variable keeps one type
+reject	compiler/tests/buffer/bad_set_item.hua	line 4: a set holds Text or Int items, not Buffer; for other items keep a list and use `.unique`
+reject	compiler/tests/buffer/bad_slice_method.hua	line 4: a Buffer has no `.slice`; for a copy of a part write `buf[a..b]`
+reject	compiler/tests/buffer/bad_slice_store.hua	line 4: `buf[a..b]` is a copy of a part of the Buffer, so nothing can be stored there; write over the bytes with `.write(at, b)`, or set them all with `.fill(a, b, x)`
+reject	compiler/tests/buffer/bad_store_bytes.hua	line 4: a Buffer holds bytes (an Int from 0 to 255 each), but this assigns Bytes; to store several bytes write `buf.write(at, b)`
+reject	compiler/tests/buffer/bad_store_float.hua	line 4: a Buffer holds bytes (an Int from 0 to 255 each), but this assigns Float; a number with a fraction is stored with `buf.set_float32_le(at, x)`
+reject	compiler/tests/buffer/bad_store_text.hua	line 4: a Buffer holds bytes (an Int from 0 to 255 each), but this assigns Text
+reject	compiler/tests/buffer/bad_text.hua	line 4: a Buffer is a shared place, not a value to show; show a copy of its bytes: `buf.to_bytes`
+reject	compiler/tests/buffer/bad_uint64.hua	line 4: a Buffer has no `.uint64_le`; an Int has a sign, so it cannot hold every unsigned 64-bit number; use `.int64_le` or `.int64_be`, which keep all 64 bits (the top one is the sign)
+reject	compiler/tests/buffer/bad_uint8.hua	line 4: a Buffer has no `.set_uint8`; an unsigned byte is `buf[i] = x`
+reject	compiler/tests/buffer/bad_write_bytes_type.hua	line 4: argument 2 of `Buffer.write` must be Bytes, found Buffer
+reject	compiler/tests/buffer/bad_write_float_type.hua	line 4: argument 2 of `Buffer.set_float32_le` must be Int or Float, found Text
+reject	compiler/tests/buffer/bad_write_type.hua	line 4: argument 2 of `Buffer.set_int16_le` must be Int, found Float
 # B61: a bare value where `T?` is expected is an error in every position; a comparison looks through the optional
 reject	compiler/tests/opt_bare/arg.hua	argument `a` of `f` expects Text?, found Text; write `Hold(value)` (or `Absent`)
 reject	compiler/tests/opt_bare/arg_int.hua	argument `a` of `g` expects Int?, found Int; write `Hold(value)` (or `Absent`)

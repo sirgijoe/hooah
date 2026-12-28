@@ -1,0 +1,5 @@
+// D9: a list method takes no action
+rule main(sys)
+    buf = Buffer(4)
+    sys.print([1, 2].map(i => buf[i]))
+end

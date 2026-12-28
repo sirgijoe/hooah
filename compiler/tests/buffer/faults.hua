@@ -1,0 +1,51 @@
+// D9: what a Buffer refuses while the program runs. `hua run faults.hua -- <case>`; the runners compare each case with faults.expected.
+rule text_bytes(s Text) Bytes
+    Bytes(s)
+end
+
+rule go(which Text, at Int) Int
+    buf = Buffer(8)
+    b = text_bytes("12345678")
+    big = 1000000.0
+    when which
+        "read" => return buf[at]
+        "read_before" => return buf[0 - at]
+        "write" => buf[at] = 1
+        "write_large" => buf[0] = 248 + at
+        "write_negative" => buf[0] = 7 - at
+        "add_large" =>
+            buf[0] = 250
+            buf[0] += at
+        "slice" => return buf[1..at + 1].len
+        "slice_back" => return buf[at..1].len
+        "fill" => buf.fill(0, at + 1, 1)
+        "fill_large" => buf.fill(0, 1, 248 + at)
+        "write_bytes" => buf.write(at - 7, b)
+        "write_bytes_before" => buf.write(7 - at, b)
+        "int16" => return buf.int16_le(at - 1)
+        "int64" => return buf.int64_be(at - 7)
+        "far" => return buf.int64_be(9223372036854775807)
+        "bytes_int32" => return b.int32_le(at - 3)
+        "bytes_int8" => return b.int8(at)
+        "set_int32" => buf.set_int32_le(at - 3, 1)
+        "set_int8" => buf.set_int8(0, 120 + at)
+        "set_uint16" => buf.set_uint16_be(0, 7 - at)
+        "set_uint32" => buf.set_uint32_le(0, 4294967288 + at)
+        "set_float32" => buf.set_float32_le(0, big * big * big * big * big * big * big)
+        "float_nan" =>
+            buf.set_int32_le(0, 2143289344)
+            return Text(buf.float32_le(0)).len
+        "float_inf" =>
+            buf.set_uint16_be(0, 32752)
+            return Text(buf.float64_be(0)).len
+        "size" => return Buffer(7 - at).len
+        "too_big" => return Buffer(1000000000000000000 + at).len
+        _ => return -1
+    end
+    0
+end
+
+rule main(sys)
+    n = go(sys.args[0], 8)
+    sys.print(f"no fault: {n}")
+end

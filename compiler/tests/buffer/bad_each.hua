@@ -1,0 +1,7 @@
+// D9: each has nothing to walk
+rule main(sys)
+    buf = Buffer(4)
+    each x from buf
+        sys.print(x)
+    end
+end

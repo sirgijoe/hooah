@@ -195,6 +195,23 @@ static void* xmalloc(size_t n) {
     return p;
 }
 
+/* zero-filled; a large block comes from the system as zero pages that take memory only when they are written */
+static void* xzalloc(size_t n) {
+    if (hua_fuzz_jmp || n < 4096) {   /* the fuzz limits are in xmalloc */
+        void* q = xmalloc(n);
+        memset(q, 0, n);
+        return q;
+    }
+#ifdef HUA_OBSERVE
+    obs_allocations++;
+#endif
+    void* p = calloc(n, 1);
+    if (!p) return NULL;
+    g_live_allocs++;
+    if (g_case_on) case_add(p);
+    return p;
+}
+
 static void* xrealloc(void* p, size_t n) {
 #ifdef HUA_OBSERVE
     obs_allocations++;
@@ -609,6 +626,7 @@ static const char* tag_kind_name(HuaVal v) {
         case HUA_BYTES: return "Bytes";
         case HUA_RULE: return "a rule";
         case HUA_CELL: return "a Cell";
+        case HUA_BUFFER: return "a Buffer";
     }
     return "a value of another kind";
 }
@@ -676,7 +694,7 @@ HuaVal hua_want_float(HuaVal v) {   /* an Int is accepted and becomes a Float, a
 }
 /* the list an `each` walks: a number or Bool (an untyped JSON value of the wrong kind) is a fault, not an empty loop */
 HuaVal hua_iter_list(HuaVal v) {
-    if (v.tag == HUA_INT || v.tag == HUA_FLOAT || v.tag == HUA_BOOL || v.tag == HUA_BYTES) hua_tag_fault("a list, map or Text", v);
+    if (v.tag == HUA_INT || v.tag == HUA_FLOAT || v.tag == HUA_BOOL || v.tag == HUA_BYTES || v.tag == HUA_BUFFER) hua_tag_fault("a list, map or Text", v);
     return v;
 }
 #define NEED_TEXT(v) do { if ((v).tag != HUA_TEXT || !(v).as.t) hua_tag_fault("Text", (v)); } while (0)
@@ -958,6 +976,7 @@ static uint64_t hua_val_hash(HuaVal k) {
         }
         case HUA_RULE: break;   /* the checker lets no rule value be a key */
         case HUA_CELL: break;   /* nor a Cell */
+        case HUA_BUFFER: break;   /* nor a Buffer */
     }
     return 0;
 }
@@ -1212,6 +1231,7 @@ HuaVal hua_index_get(HuaVal base, HuaVal idx) {
     if (base.tag == HUA_MAP) return hua_map_at(base, idx);
     if (base.tag == HUA_TEXT) { NEED_INT(idx); return hua_text_at(base, idx.as.i); }
     if (base.tag == HUA_BYTES) { NEED_INT(idx); return hua_bytes_at(base, idx.as.i); }
+    if (base.tag == HUA_BUFFER) { NEED_INT(idx); return hua_int(huaT_buffer_at(base, idx.as.i)); }
     NEED_LIST(base);
     NEED_INT(idx);
     return hua_list_at(base, idx.as.i);
@@ -1223,6 +1243,11 @@ HuaVal hua_slice_get(HuaVal base, int64_t a, int64_t b, bool has_b) {
         return hua_text_slice(base, a, end);
     }
     if (base.tag == HUA_BYTES) return hua_bytes_slice(base, a, has_b ? b : (base.as.y ? base.as.y->len : 0));
+    if (base.tag == HUA_BUFFER) {
+        int64_t end = has_b ? b : base.as.y->len;
+        if (a < 0 || end < a || end > base.as.y->len) hua_fault("R803", "buffer slice out of range");
+        return hua_bytes_n(base.as.y->data + a, (size_t)(end - a));
+    }
     NEED_LIST(base);
     int64_t len = base.as.l->len;
     int64_t end = has_b ? b : len;
@@ -1237,7 +1262,7 @@ int64_t hua_any_len(HuaVal v) {
     if (v.tag == HUA_TEXT) return hua_text_len(v);
     if (v.tag == HUA_MAP) return hua_map_len(v);
     if (v.tag == HUA_LIST && v.as.l) return hua_list_len(v);
-    if (v.tag == HUA_BYTES) return v.as.y ? v.as.y->len : 0;
+    if (v.tag == HUA_BYTES || v.tag == HUA_BUFFER) return v.as.y ? v.as.y->len : 0;
     if (v.tag == HUA_INT || v.tag == HUA_FLOAT || v.tag == HUA_BOOL) hua_tag_fault("a list, map or Text", v);
     return 0;
 }
@@ -1489,6 +1514,7 @@ HuaVal hua_own(HuaVal v) {
             if (v.as.cap && v.as.cap->rc > 0) v.as.cap->rc++;
             return v;
         case HUA_BYTES:
+        case HUA_BUFFER:
             if (v.as.y && v.as.y->rc > 0) v.as.y->rc++;
             return v;
         case HUA_RULE:   /* a plain rule is a C function: nothing to count */
@@ -1654,6 +1680,7 @@ static void drop_one(HuaVal v) {
             return;
         }
         case HUA_BYTES:
+        case HUA_BUFFER:
             if (v.as.y && v.as.y->rc > 0 && --v.as.y->rc == 0) xfree(v.as.y);
             return;
         case HUA_RULE:
@@ -1783,6 +1810,7 @@ static void mark_immortal_inner(HuaVal* v) {
             }
             return;
         case HUA_CELL: return;   /* no constant holds one, and what it holds may still change */
+        case HUA_BUFFER: return;   /* the same */
     }
 }
 
@@ -1981,6 +2009,8 @@ bool hua_eq(HuaVal a, HuaVal b) {
             return a.as.rule.fn == b.as.rule.fn;
         case HUA_CELL:
             return a.as.cell == b.as.cell;
+        case HUA_BUFFER:
+            return a.as.y == b.as.y;
     }
     return false;
 }
@@ -2127,6 +2157,9 @@ static void show_val(SB* sb, HuaVal v, bool top_level) {
             break;
         case HUA_CELL:
             sb_str(sb, "<Cell>");
+            break;
+        case HUA_BUFFER:
+            sb_str(sb, "<Buffer>");
             break;
         case HUA_BYTES: {
             static const char HX[] = "0123456789abcdef";
@@ -5814,6 +5847,7 @@ static void emit_json_val(SB* sb, HuaVal v) {
         case HUA_BYTES: hua_fault("R813", "json.emit cannot encode Bytes; encode it first with base64.encode(b)"); break;
         case HUA_RULE: hua_fault("R813", "json.emit cannot encode a rule"); break;
         case HUA_CELL: hua_fault("R813", "json.emit cannot encode a Cell"); break;
+        case HUA_BUFFER: hua_fault("R813", "json.emit cannot encode a Buffer"); break;
         default: sb_str(sb, "null"); break;
     }
 }
@@ -15742,6 +15776,85 @@ HuaVal hua_bytes_slice(HuaVal b, int64_t a, int64_t end) {
     return hua_bytes_n(b.as.y->data + a, (size_t)(end - a));
 }
 
+/* ---------------------------------------------------------------- Buffer
+   D9: a block of bytes that changes in place. Every copy of the value counts the same block (HuaBytes, tag HUA_BUFFER), so all of them see a
+   write. The length is fixed when it is made. The reads and writes of single bytes and numbers are the huaT_* helpers in hua_rt.h. */
+#define HUA_BUFFER_MAX ((int64_t)1 << 46)
+static HuaVal buffer_of(HuaBytes* y, int64_t n) {
+    y->rc = 1;
+    y->len = n;
+    HuaVal v = {0};
+    v.tag = HUA_BUFFER;
+    v.as.y = y;
+    return hua_track(v);
+}
+
+HuaVal hua_buffer_new(int64_t n) {
+    char msg[120];
+    if (n < 0) {
+        snprintf(msg, sizeof msg, "Buffer(n) needs n of 0 or more, found %lld", (long long)n);
+        hua_fault("R814", msg);
+    }
+    HuaBytes* y = n > HUA_BUFFER_MAX ? NULL : (HuaBytes*)xzalloc(sizeof(HuaBytes) + (size_t)n + 1);
+    if (!y) {
+        snprintf(msg, sizeof msg, "out of memory (a Buffer of %lld bytes)", (long long)n);
+        hua_fault("R809", msg);
+    }
+    return buffer_of(y, n);
+}
+
+HuaVal hua_buffer_from(HuaVal b) {
+    NEED_BYTES(b);
+    size_t n = (size_t)b.as.y->len;
+    HuaBytes* y = (HuaBytes*)xmalloc(sizeof(HuaBytes) + n + 1);
+    memcpy(y->data, b.as.y->data, n);
+    y->data[n] = 0;
+    return buffer_of(y, (int64_t)n);
+}
+
+HuaVal hua_buffer_bytes(HuaVal b) {
+    HUA_WANT_BUFFER(b);
+    return hua_bytes_n(b.as.y->data, (size_t)b.as.y->len);
+}
+
+HuaVal hua_buffer_fill(HuaVal b, int64_t a, int64_t end, int64_t x) {
+    HUA_WANT_BUFFER(b);
+    if (a < 0 || end < a || end > b.as.y->len) hua_fault("R803", "buffer fill out of range");
+    if (x < 0 || x > 255) hua_wire_int_fault("a Buffer byte", x, 0, 255);
+    memset(b.as.y->data + a, (int)x, (size_t)(end - a));
+    return hua_nothing();
+}
+
+HuaVal hua_buffer_write(HuaVal b, int64_t at, HuaVal bytes) {
+    HUA_WANT_BUFFER(b);
+    NEED_BYTES(bytes);
+    if (at < 0 || at > b.as.y->len - bytes.as.y->len) hua_span_fault(b, at, bytes.as.y->len);
+    memcpy(b.as.y->data + at, bytes.as.y->data, (size_t)bytes.as.y->len);
+    return hua_nothing();
+}
+
+void hua_span_fault(HuaVal v, int64_t at, int64_t width) {
+    if (v.tag != HUA_BUFFER && v.tag != HUA_BYTES) hua_tag_fault("a Buffer or Bytes", v);
+    if (width == 1) hua_fault("R803", v.tag == HUA_BUFFER ? "buffer index out of range" : "bytes index out of range");
+    char msg[160];
+    snprintf(msg, sizeof msg, "%lld bytes at %lld do not fit in %s of %lld bytes", (long long)width, (long long)at,
+             v.tag == HUA_BUFFER ? "a Buffer" : "Bytes", (long long)v.as.y->len);
+    hua_fault("R803", msg);
+}
+
+void hua_wire_int_fault(const char* name, int64_t x, int64_t lo, int64_t hi) {
+    char msg[160];
+    snprintf(msg, sizeof msg, "%s takes %lld to %lld, found %lld", name, (long long)lo, (long long)hi, (long long)x);
+    hua_fault("R814", msg);
+}
+
+void hua_wire_float_fault(const char* name, int64_t at, bool store) {
+    char msg[160];
+    if (store) snprintf(msg, sizeof msg, "%s: the value is too large for a 32-bit float", name);
+    else snprintf(msg, sizeof msg, "%s(%lld): the bytes there are an infinity or not a number, which a Float cannot hold", name, (long long)at);
+    hua_fault(store ? "R814" : "R806", msg);
+}
+
 /* ---------------------------------------------------------------- zip
    files.zip_list(zip) -> ["<uncompressed size> <name>", ...]
    files.unzip(zip, dest_dir): extracts; refuses unsafe names (.., absolute, drive letters, control chars,
@@ -22044,6 +22157,13 @@ const uint8_t* hua_hp_bytes_arg(HuaVal v, int64_t* n) {
     HUA_WANT_BYTES(v);
     *n = v.as.y ? v.as.y->len : 0;
     return (v.as.y && v.as.y->len > 0) ? v.as.y->data : none;
+}
+
+/* the Buffer's own bytes, not a copy: what C writes there the program sees */
+uint8_t* hua_hp_buffer_arg(HuaVal v, int64_t* n) {
+    HUA_WANT_BUFFER(v);
+    *n = v.as.y->len;
+    return v.as.y->data;
 }
 
 void* hua_hp_handle_arg(HuaVal v, const char* type_name) {

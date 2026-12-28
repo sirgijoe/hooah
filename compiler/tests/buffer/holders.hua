@@ -1,0 +1,68 @@
+// D9: Buffers inside records, lists, maps and options, changed by rules that get only the holder.
+data Shape
+    bufs [Buffer]
+    by_name {Text: Buffer}
+    spare Buffer?
+end
+
+rule all_one(bufs [Buffer])
+    each b from bufs
+        b[0] = 1
+    end
+end
+
+rule second(bufs [Buffer])
+    bufs[1][0] = 7
+end
+
+rule deep(s Shape)
+    s.bufs[0][1] = 9
+    s.by_name["k"][0] += 4
+    s.by_name["k"].set_int8(1, -1)
+    when s.spare
+        Hold(b) => b[0] = 5
+        Absent => return
+    end
+end
+
+rule rotate(bufs [Buffer]) [Buffer]
+    bufs.add(Buffer(2))
+    first = bufs.remove_at(0)
+    bufs.add(first)
+    bufs
+end
+
+rule pick(n Int, a Buffer, b Buffer) Buffer
+    if n > 0
+        return a
+    end
+    b
+end
+
+rule put(b Buffer, f action(Buffer) Int) Int
+    v = f(b)
+    b[v] = v
+    b[v]
+end
+
+>> work() == "1 7 9 5 8 255 | 3 0 | 3 | 4 2 | 20 [3, 0]"
+rule work() Text
+    s = Shape([Buffer(2), Buffer(2)], {"k": Buffer(2)}, Hold(Buffer(1)))
+    all_one(s.bufs)
+    s.by_name["k"][0] = 1
+    second(s.bufs)
+    deep(s)
+    sp = s.spare.or(Buffer(1))
+    r = rotate(s.bufs)
+    x = Buffer(4)
+    n = put(x, b => 3 - b[0])
+    len = pick(1, x, sp).len
+    c = Buffer(2)
+    c[c[0]] = 3
+    n2 = c[0] + c[1] + c.len + 15
+    f"{s.bufs[0][0]} {s.bufs[1][0]} {s.bufs[0][1]} {s.by_name["k"][0]} {sp[0] + 3} {s.by_name["k"][1]} | {r.len} {r[1][0]} | {n} | {len} 2 | {n2} {c.to_bytes.to_list}"
+end
+
+rule main(sys)
+    sys.print(work())
+end

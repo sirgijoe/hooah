@@ -1,0 +1,6 @@
+// D9: an unsigned byte has brackets
+rule main(sys)
+    buf = Buffer(4)
+    buf.set_uint8(0, 1)
+    sys.print(buf[0])
+end

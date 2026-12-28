@@ -1,0 +1,5 @@
+// D9: Bytes of a list may be Absent
+rule main(sys)
+    buf = Buffer(Bytes([1, 2]))
+    sys.print(buf.len)
+end

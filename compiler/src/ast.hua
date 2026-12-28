@@ -167,7 +167,26 @@ end
 
 // Single authoritative capability type check shared by checker and fuzzer.
 rule is_cap_ty(t Text) Bool
-    t in ["System", "fs.Files", "fs.Read", "io.Out", "time.Clock", "rand.Source", "http.Client", "proc.Runner", "jobs.Runner", "net.Net", "signal.Watch", "env.Env", "keyring.Keyring", "ai.Model", "dialogs.Picker", "ui.Ui"] or is_cell_ty(t)
+    t in ["System", "fs.Files", "fs.Read", "io.Out", "time.Clock", "rand.Source", "http.Client", "proc.Runner", "jobs.Runner", "net.Net", "signal.Watch", "env.Env", "keyring.Keyring", "ai.Model", "dialogs.Picker", "ui.Ui", "Buffer"] or is_cell_ty(t)
+end
+
+// D9: the numbers that can be read at an offset of a `Buffer` or of `Bytes` (`b.int16_le(at)`) and written in a `Buffer` (`buf.set_int16_le(at, x)`),
+// with the type of the number. Unsigned 8 bits is `b[i]`; unsigned 64 bits does not fit an Int.
+WIRE_TYPES = {"int8": "Int", "int16_le": "Int", "int16_be": "Int", "uint16_le": "Int", "uint16_be": "Int", "int32_le": "Int", "int32_be": "Int", "uint32_le": "Int", "uint32_be": "Int", "int64_le": "Int", "int64_be": "Int", "float32_le": "Float", "float32_be": "Float", "float64_le": "Float", "float64_be": "Float"}
+
+// The type of the number that the method `m` reads; "" when it is not one of them.
+>> wire_read("uint16_be") == "Int" and wire_read("float32_le") == "Float" and wire_read("set_int8") == "" and wire_read("int16") == ""
+rule wire_read(m Text) Text
+    WIRE_TYPES.get(m).or("")
+end
+
+// The type of the number that the method `m` writes; "" when it is not one of them.
+>> wire_write("set_uint16_be") == "Int" and wire_write("set_float64_le") == "Float" and wire_write("int8") == ""
+rule wire_write(m Text) Text
+    if not m.starts_with("set_")
+        return ""
+    end
+    WIRE_TYPES.get(m[4..m.len]).or("")
 end
 
 // `name(a Int, b Text)`: a rule's signature as the patch report names it (A8).
@@ -295,6 +314,12 @@ end
 >> is_cell_ty("Cell(=Int)") and not is_cell_ty("[Cell(=Int)]") and not is_cell_ty("Cell(=Int)?") and not is_cell_ty("Cell")
 rule is_cell_ty(t Text) Bool
     t.starts_with("Cell(=") and t.ends_with(")") and _close_paren(t, 0) == t.len - 1
+end
+
+// Is the type a place that several names share: a `Cell` or a `Buffer`? A change made through one name is seen through all of them.
+>> is_shared_ty("Buffer") and is_shared_ty("Cell(=Int)") and not is_shared_ty("Bytes") and not is_shared_ty("[Buffer]")
+rule is_shared_ty(t Text) Bool
+    t == "Buffer" or is_cell_ty(t)
 end
 
 // The type of the value a `Cell` holds (`is_cell_ty(t)` holds).

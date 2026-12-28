@@ -1,0 +1,6 @@
+// D9: a slice is a copy
+rule main(sys)
+    buf = Buffer(4)
+    buf[0..2] = Bytes("ab")
+    sys.print(buf[0])
+end

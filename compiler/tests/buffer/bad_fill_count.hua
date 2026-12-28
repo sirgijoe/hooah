@@ -1,0 +1,6 @@
+// D9: fill takes three
+rule main(sys)
+    buf = Buffer(4)
+    buf.fill(0)
+    sys.print(buf[0])
+end

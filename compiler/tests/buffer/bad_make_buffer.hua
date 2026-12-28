@@ -1,0 +1,6 @@
+// D9: a copy of a Buffer says so
+rule main(sys)
+    buf = Buffer(4)
+    b = Buffer(buf)
+    sys.print(b.len)
+end
