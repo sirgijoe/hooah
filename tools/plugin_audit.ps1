@@ -45,7 +45,10 @@ try {
         & cl.exe @args2 (Join-Path $P $s) "/Fo:$obj" | Out-Null
         if ($LASTEXITCODE -ne 0) { Write-Error "plugin_audit: $s does not compile"; exit 1 }
         foreach ($l in (& dumpbin.exe /nologo /symbols $obj)) {
-            if ($l -match "\bUNDEF\b.*\bExternal\b\s+\|\s+(\S+)") {
+            # an UNDEF row with a size is not a missing name: it is an uninitialised global this source holds (a "common" symbol)
+            if ($l -match "^\s*[0-9A-F]+\s+([0-9A-F]+)\s+UNDEF\b.*\bExternal\b\s+\|\s+(\S+)" -and [Convert]::ToInt64($Matches[1], 16) -ne 0) {
+                $defd[($Matches[2] -replace "^__imp_", "" -replace "^_(?!_)", "")] = 1
+            } elseif ($l -match "\bUNDEF\b.*\bExternal\b\s+\|\s+(\S+)") {
                 $n = $Matches[1] -replace "^__imp_", "" -replace "^_(?!_)", ""
                 $syms[$n] = 1
             } elseif ($l -match "\bSECT\d+\b.*\bExternal\b\s+\|\s+(\S+)") {
@@ -54,7 +57,7 @@ try {
         }
     }
     foreach ($k in @($defd.Keys)) { $syms.Remove($k) }
-    $msvcCrt = @("fltused", "dclass", "dsign", "msize", "localtime64_s", "RaiseException")
+    $msvcCrt = @("fltused", "dclass", "dsign", "msize", "localtime64_s", "RaiseException", "byteswap_uint64", "byteswap_ulong", "byteswap_ushort", "lrotl")   # byteswap_*, lrotl: reorder bits; calls only in the unoptimised audit build
     $bad = @($syms.Keys | Where-Object { -not $_.StartsWith("hp_") -and -not $allow.ContainsKey($_) -and -not $_.StartsWith("__") -and -not $_.StartsWith("?_") -and -not ($msvcCrt -contains $_) } | Sort-Object)
     if ($bad.Count -gt 0) { [Console]::Error.WriteLine("plugin_audit: $(Split-Path -Leaf $P) needs [$($needs -join ' ')] but its C code calls: $($bad -join ' ')"); exit 1 }
     Write-Host "plugin_audit: ok ($($syms.Count) symbols; compare with native\AUDIT.txt written on Linux, which lists the platform-independent ones)"

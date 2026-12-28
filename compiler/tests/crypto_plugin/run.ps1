@@ -13,7 +13,7 @@ $o = @(& .\hua.cmd run compiler\tests\crypto_plugin\speed.hua 2>&1 | ForEach-Obj
 $ms = -1
 if ($LASTEXITCODE -eq 0 -and $o.Count -eq 5) { $ms = @($o | ForEach-Object { [int]$_ } | Sort-Object)[2] }
 if ($ms -lt 20 -or $ms -gt 3000) { Write-Output "FAIL crypto_plugin (Windows): speed.hua: $($o -join ' | ')"; $fail = 1 }
-foreach ($p in "crypto") {
+foreach ($p in "crypto", "tls") {
     $au = @(& powershell -NoProfile -ExecutionPolicy Bypass -File tools\plugin_audit.ps1 "plugins\$p" 2>&1 | ForEach-Object { "$_" })
     if ($LASTEXITCODE -ne 0) { Write-Output "FAIL crypto_plugin (Windows): plugin_audit.ps1 ${p}: $($au -join ' | ')"; $fail = 1 }
 }

@@ -18,6 +18,8 @@ allowed beyond needs (native/AUDIT-EXTRA.txt):
   GetSystemTimeAsFileTime: the clock, on Windows
   GetTickCount64: the clock, on Windows
   BCryptGenRandom: the operating system's random number call, on Windows (bcrypt)
+  time64: the Windows name of `time`: the current time for certificate validity checks
+  gmtime64_s: the Windows name of `gmtime_r`: the calendar date for the certificate date check
 undefined symbols, one per line:
 GLOBAL_OFFSET_TABLE_
 __errno_location
