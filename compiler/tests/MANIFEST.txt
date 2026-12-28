@@ -1201,6 +1201,9 @@ reject	compiler/tests/secrets_plugin/reject_equal.hua	cannot compare a capabilit
 pass	compiler/tests/plugins/native_local_ok/entry.hua	3 examples: 3 passed
 pass	compiler/tests/plugins/native_shipped_ok/entry.hua	3 examples: 3 passed
 reject	compiler/tests/plugins/native_untrusted/entry.hua	run `hua trust plugins/cdemo`
+# C that changed after it was pinned never builds, even for a trusted plugin
+pass	compiler/tests/plugins/native_trusted_ok/entry.hua	3 examples: 3 passed
+reject	compiler/tests/plugins/native_trusted_changed/entry.hua	native/cdemo.c does not match its recorded hash
 reject	compiler/tests/plugins/native_trust_stale/entry.hua	changed since `hua trust` allowed it
 rejectbuild	compiler/tests/plugins/native_proto_mismatch/entry.hua
 reject	compiler/tests/plugins/native_outside_plugin/entry.hua	`native` is only allowed inside a native plugin
@@ -1215,7 +1218,7 @@ reject	compiler/tests/plugins/native_source_escapes/entry.hua	native source `../
 reject	compiler/tests/plugins/native_unknown_field/entry.hua	native block has an unknown field `flags`
 reject	compiler/tests/plugins/native_bad_abi/entry.hua	native.abi is 2
 reject	compiler/tests/plugins/native_no_block/entry.hua	needs a `native` block
-pass	compiler/tests/plugins/native_unpinned_header/entry.hua	native/extra.h is in a native include folder but not listed in files
+reject	compiler/tests/plugins/native_unpinned_header/entry.hua	native/extra.h is in a native include folder but not listed in files
 reject	compiler/tests/plugins/native_shipped_tampered/entry.hua	native/cdemo.c does not match its recorded hash
 reject	compiler/tests/plugins/native_shipped_unpinned_header/entry.hua	but not listed in files
 support	compiler/tests/plugins/data_files/plugins/demo/demo.hua
@@ -1232,7 +1235,11 @@ support	compiler/tests/plugins/native_local_ok/plugins/cdemo/cdemo_raw.hua
 support	compiler/tests/plugins/native_shipped_ok/shipped/cdemo/cdemo.hua
 support	compiler/tests/plugins/native_shipped_ok/shipped/cdemo/cdemo_raw.hua
 support	compiler/tests/plugins/native_untrusted/plugins/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_trusted_ok/plugins/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_trusted_changed/plugins/cdemo/cdemo.hua
 support	compiler/tests/plugins/native_untrusted/plugins/cdemo/cdemo_raw.hua
+support	compiler/tests/plugins/native_trusted_ok/plugins/cdemo/cdemo_raw.hua
+support	compiler/tests/plugins/native_trusted_changed/plugins/cdemo/cdemo_raw.hua
 support	compiler/tests/plugins/native_trust_stale/plugins/cdemo/cdemo.hua
 support	compiler/tests/plugins/native_trust_stale/plugins/cdemo/cdemo_raw.hua
 support	compiler/tests/plugins/native_proto_mismatch/plugins/cdemo/cdemo.hua

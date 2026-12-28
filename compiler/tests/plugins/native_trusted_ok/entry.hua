@@ -1,0 +1,9 @@
+use cdemo
+
+>> cdemo.add(1, 2).or(0) == 3
+>> cdemo.scaled(2) == 6
+>> cdemo.run_acc() == 12
+
+rule main(sys)
+    sys.print(Text(cdemo.scaled(7)))
+end

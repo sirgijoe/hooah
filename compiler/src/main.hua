@@ -624,8 +624,16 @@ rule _load_plugin(files fs.Read, shipped fs.Read, name Text, is_shipped Bool, st
                         end
                     else
                         st.warnings.add(f"note: plugin `{name}` {m.version} is outside Hooah's checked set (plugins/{name})")
+                        // `hua trust` records plugin.json only, which holds each file's hash: C that no longer matches must not build.
                         each pr from problems
-                            st.warnings.add(f"warning: plugin `{name}`: {pr}")
+                            if m.kind == "native"
+                                st.bundle.errors.add(f"plugin `{name}`: {pr}")
+                            else
+                                st.warnings.add(f"warning: plugin `{name}`: {pr}")
+                            end
+                        end
+                        if m.kind == "native" and problems.len > 0
+                            return st
                         end
                     end
                     st.manifests.add(m)
