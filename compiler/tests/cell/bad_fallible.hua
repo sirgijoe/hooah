@@ -1,0 +1,12 @@
+// L5: a result that may have failed is taken out first
+rule half(n Int) Int fails Text
+    if n % 2 == 1
+        return Fail("odd")
+    end
+    Pass(n div 2)
+end
+
+rule main(sys)
+    c = Cell(half(3))
+    sys.print("a")
+end

@@ -1,0 +1,6 @@
+// L5: a variable keeps one type
+rule main(sys)
+    c = Cell(1)
+    c = 5
+    sys.print("a")
+end

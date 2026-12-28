@@ -1,0 +1,8 @@
+// L5: a written type is checked too
+data Log
+    to Cell<io.Out>
+end
+
+rule main(sys)
+    sys.print("a")
+end

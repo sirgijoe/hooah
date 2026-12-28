@@ -1,0 +1,5 @@
+// L5: nor by `Text(..)`
+rule main(sys)
+    c = Cell(1)
+    sys.print(Text(c))
+end

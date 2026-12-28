@@ -1,0 +1,5 @@
+// L5: nor a list of cells
+rule main(sys)
+    c = Cell([Cell(1)])
+    sys.print("a")
+end

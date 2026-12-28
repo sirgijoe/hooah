@@ -1,0 +1,8 @@
+// L5: a read and a new Cell on their own lines do nothing and get a warning; a `.set` does something.
+rule main(sys)
+    c = Cell(1)
+    c.get
+    Cell(3)
+    c.set(2)
+    sys.print(c.get)
+end

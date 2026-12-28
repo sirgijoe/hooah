@@ -1,0 +1,8 @@
+// L5: and a Cell is not its value
+rule f(n Int) Int
+    n
+end
+
+rule main(sys)
+    sys.print(f(Cell(1)))
+end

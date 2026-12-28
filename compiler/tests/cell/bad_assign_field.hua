@@ -1,0 +1,10 @@
+// L5: `.get` gives a copy: a field
+data P
+    n Int
+end
+
+rule main(sys)
+    c = Cell(P(1))
+    c.get.n = 2
+    sys.print(c.get)
+end

@@ -1,0 +1,6 @@
+// L5: nor an item of a set
+rule main(sys)
+    c = Cell(1)
+    s = {c}
+    sys.print(s.len)
+end

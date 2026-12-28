@@ -1,0 +1,8 @@
+// L5: a Cell is no map key
+rule f(m {Cell<Int>: Text}) Int
+    m.len
+end
+
+rule main(sys)
+    sys.print("a")
+end

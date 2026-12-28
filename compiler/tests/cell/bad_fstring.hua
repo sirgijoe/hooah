@@ -1,0 +1,5 @@
+// L5: nor in an f-string
+rule main(sys)
+    c = Cell(1)
+    sys.print(f"{c}")
+end

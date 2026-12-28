@@ -1,0 +1,5 @@
+// L5: a Cell has the two operations only
+rule main(sys)
+    c = Cell([1])
+    sys.print(c.len)
+end

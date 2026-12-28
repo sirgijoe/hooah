@@ -13,6 +13,7 @@
 <!-- desc: peritem map, keep, any, all, fold -->
 <!-- desc: rulevalues rules as values, callbacks -->
 <!-- desc: inline x => e, captured copies, action(..) -->
+<!-- desc: cell Cell<T>: one shared value that changes -->
 <!-- desc: sorting sort keys, desc, stable -->
 <!-- desc: maps maps {K: V}: get, remove, order -->
 <!-- desc: sets sets {T}: add, in, union, order -->
@@ -238,7 +239,7 @@ end
 <!-- chunk: inline -->
 <!-- brief: - Inline rules: `x => e`, `(a, b) => e`, `() => e`, one expression. Types come from the place it goes to; else write them: `f = (x Int) => x + n`. Outer locals are copied when it is made and cannot be changed inside. `action(Int)` is a rule value that may hold a capability: `Button("go", n => out.print(n))` with a field `on_press action(Int)`. `each x from f` calls `f`, a `rule() T?` or `action() T?`, until it gives `Absent`; `each x from f?` when it can fail. -->
 - An inline rule is one expression: `x => x * 2`, `(a, b) => a + b`, `() => 0`. It goes where a rule value goes: a list method, an argument, a field, a list or map, a result. Its parameter types come from that place; where nothing says them, write them: `f = (x Int) => x * 2`. For more than one expression write a named rule and call it: `x => step(x, n)`.
-- It may read the locals and parameters around it. Each is copied when the inline rule is made, so a later change is not seen, and changing one inside is an error ("`total` was captured as a copy, so this change would be lost; return the new value"): build a value with `.fold` or an `each` loop.
+- It may read the locals and parameters around it. Each is copied when the inline rule is made, so a later change is not seen, and changing one inside is an error ("`total` was captured as a copy, so this change would be lost; return the new value, or keep it in a `Cell`"): build a value with `.fold` or an `each` loop, or keep it in a `Cell` (topic `cell`).
 - `action(Int) Text` is the type of a rule value that may hold a capability. An inline rule that reads a capability, a record that holds one, or another action is an action. A plain rule fits an `action` place, an action never fits a `rule` place, and the list methods take no action: use `each`. A record with an `action` field is treated as a capability.
 - `each x from f` with a rule value `f` of type `rule() T?` or `action() T?` calls `f()` for each turn and ends at the first `Absent`; `x` is the `T`. When its type says `fails E`, write `each x from f?`, in a rule that `fails E`: a `Fail` leaves the loop and the rule, as any `?` does. The source is worked out once, before the first turn (`each line from r.next_line?`). A rule that takes arguments goes in an inline rule: `next = () => files.read_line(id)`.
 - A bare `x => ..` at the start of a line inside a `when` reads as an arm: write `(x) => ..`. Parameters cannot reuse the name of a variable in scope.
@@ -275,6 +276,60 @@ end
 >> sums([1, 2], 10) == [11, 12]
 >> opened(fs.fake({"a": "hi"}), "a").next_line().or("") == "hi"
 >> longest(fs.fake({"a": "one\nthree\n"}), "a") == Pass(5)
+```
+<!-- chunk: cell -->
+<!-- brief: - `Cell<T>`: a place several rules share: `hits = Cell(0)`, `hits.get` (a copy), `hits.set(v)`. A copy of a Cell is the same Cell. `T` is plain data (no rule, capability or Cell). It counts as a capability: an inline rule that captures one is an `action`; no `==`, print, map key, JSON or constant. -->
+- `Cell(v)` makes a `Cell<T>` that starts with the value `v`: `Cell(0)`, `Cell([Text]())` (an empty value needs its type). `c.get` gives a copy of what it holds, `c.set(v)` replaces it. Assigning a Cell, passing it, storing it in a record or capturing it keeps the same Cell, so all of them see a `.set`. Use one for state that outlives a call: a counter in a callback, a cache, a test double, the place an `each` source has reached. For everything else return the changed value.
+- `.get` is a copy, so `c.get.add(x)`, `c.get[0] = x` and `c.get.n = x` are errors. Take, change, put back: `xs = c.get`, `xs.add(x)`, `c.set(xs)`.
+- `T` is plain data: numbers, text, lists, maps and records of them. A rule value, an `action`, a capability, a Cell, or a list or record that holds one is an error, so cells never point at each other.
+- A Cell counts as a capability. A record that holds one does too, and an inline rule that captures one is an `action(..)`. `==`, `<`, `in`, a map key, printing the Cell itself, `json.emit` and constants refuse it; use `c.get`. Only `.set` is a side effect: `c.set(c.get + 1)` and `a.get + a.get` are fine, but `bump(c) + c.get` is an error when `bump` takes the Cell: bind the call first.
+```
+data Clicks
+    on_press action(Text)
+    log Cell<[Text]>
+end
+
+rule clicks() Clicks
+    log = Cell([Text]())
+    Clicks(name => note(log, name), log)
+end
+
+rule note(log Cell<[Text]>, name Text)
+    names = log.get
+    names.add(name)
+    log.set(names)
+end
+
+rule count_to(n Int) action() Int?
+    at = Cell(0)
+    () => next_n(at, n)
+end
+
+rule next_n(at Cell<Int>, n Int) Int?
+    if at.get >= n
+        return Absent
+    end
+    at.set(at.get + 1)
+    Hold(at.get)
+end
+
+rule pressed() [Text]
+    c = clicks()
+    c.on_press("a")
+    c.on_press("b")
+    c.log.get
+end
+
+rule total(n Int) Int
+    sum = 0
+    each i from count_to(n)
+        sum += i
+    end
+    sum
+end
+
+>> pressed() == ["a", "b"]
+>> total(3) == 6
 ```
 <!-- chunk: sorting -->
 <!-- brief: - Sorting: `xs.sorted`, `xs.sorted(desc)`, `xs.sorted(.field)`, `xs.sorted(.field, desc)`, `xs.sorted(p => p.x + p.y)`, `xs.sorted(key_rule)`. -->

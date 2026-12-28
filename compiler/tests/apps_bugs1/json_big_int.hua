@@ -15,7 +15,7 @@ data Loose
     rest json.Value
 end
 
-data Cell
+data IdRow
     name Text
     ids [Int]
 end
@@ -190,7 +190,7 @@ end
 
 // a cell of csv.recs that holds JSON
 rule _ids(cell Text) Text
-    when csv.recs<Cell>(f"name,ids\na,{cell}\n")
+    when csv.recs<IdRow>(f"name,ids\na,{cell}\n")
         Pass(rs) => f"read {rs[0].ids}"
         Fail(e) => e.message
     end

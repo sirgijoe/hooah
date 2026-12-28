@@ -1,0 +1,5 @@
+// L5: `Absent` alone says nothing about the type
+rule main(sys)
+    c = Cell(Absent)
+    sys.print("a")
+end

@@ -34,11 +34,13 @@ typedef enum {
     HUA_DATA,
     HUA_CAP,
     HUA_BYTES,  /* appended last so no existing tag number moves */
-    HUA_RULE    /* L2: a rule as a value */
+    HUA_RULE,   /* L2: a rule as a value */
+    HUA_CELL    /* L5: a shared place that holds one value */
 } HuaTag;
 
 typedef struct HuaCap HuaCap;
 typedef struct HuaClo HuaClo;
+typedef struct HuaCell HuaCell;
 
 /* Bytes: an immutable run of bytes with its length (may hold NUL); rc < 0 means immortal */
 typedef struct {
@@ -75,8 +77,19 @@ struct HuaVal {
         HuaBytes* y;
         struct { void (*fn)(void); const char* ty; } rule;   /* the rule's C function and its type as written; owns nothing */
         struct { HuaClo* c; const char* ty; } clo;             /* HUA_RULE with HUA_CLO: an inline rule and the values it captured */
+        HuaCell* cell;
     } as;
 };
+
+/* L5: `Cell(v)`. Every copy of the value counts the same block, so all of them see what `.set` puts in. It holds plain data only (the
+   checker sees to it), so a Cell never leads back to itself. */
+struct HuaCell {
+    int64_t rc;   /* < 0: immortal */
+    HuaVal val;
+};
+HuaVal hua_cell(HuaVal v);
+HuaVal hua_cell_get(HuaVal c);
+HuaVal hua_cell_set(HuaVal c, HuaVal v);
 
 /* L2: a rule as a value. The caller casts the function back to the argument count of the rule type, which the checker has compared. */
 typedef void (*HuaRuleFn)(void);
@@ -497,6 +510,7 @@ HuaVal hua_iter_list(HuaVal v);
 #define HUA_WANT_BOOL(v) do { if ((v).tag != HUA_BOOL) hua_tag_fault("Bool", (v)); } while (0)
 #define HUA_WANT_LIST(v) do { if ((v).tag != HUA_LIST) hua_tag_fault("a list", (v)); } while (0)
 #define HUA_WANT_BYTES(v) do { if ((v).tag != HUA_BYTES) hua_tag_fault("Bytes", (v)); } while (0)
+#define HUA_WANT_CELL(v) do { if ((v).tag != HUA_CELL) hua_tag_fault("a Cell", (v)); } while (0)
 #define HUA_WANT_RULE(v) do { if ((v).tag != HUA_RULE) hua_tag_fault("a rule", (v)); } while (0)
 #define HUA_WANT_MAP(v) do { if ((v).tag != HUA_MAP) hua_tag_fault("a map", (v)); } while (0)
 

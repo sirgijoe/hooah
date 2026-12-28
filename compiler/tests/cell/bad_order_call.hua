@@ -1,0 +1,10 @@
+// L5: a call that may set it, next to a read
+rule bump(c Cell<Int>) Int
+    c.set(c.get + 1)
+    c.get
+end
+
+rule main(sys)
+    c = Cell(1)
+    sys.print(bump(c) + c.get)
+end

@@ -1,0 +1,6 @@
+// L5: nor looked for in a list
+rule main(sys)
+    c = Cell(1)
+    xs = [c]
+    sys.print(xs.contains(c))
+end

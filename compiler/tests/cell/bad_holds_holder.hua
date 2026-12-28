@@ -1,0 +1,10 @@
+// L5: nor a record that holds one
+data Holder
+    c Cell<Int>
+    name Text
+end
+
+rule main(sys)
+    c = Cell(Holder(Cell(1), "a"))
+    sys.print("a")
+end

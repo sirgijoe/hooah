@@ -1,0 +1,6 @@
+// L5: an optional value is wrapped
+rule main(sys)
+    c = Cell(Hold(1))
+    c.set(2)
+    sys.print(c.get)
+end

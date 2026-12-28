@@ -167,7 +167,7 @@ end
 
 // Single authoritative capability type check shared by checker and fuzzer.
 rule is_cap_ty(t Text) Bool
-    t in ["System", "fs.Files", "fs.Read", "io.Out", "time.Clock", "rand.Source", "http.Client", "proc.Runner", "jobs.Runner", "net.Net", "signal.Watch", "env.Env", "keyring.Keyring", "ai.Model", "dialogs.Picker", "ui.Ui"]
+    t in ["System", "fs.Files", "fs.Read", "io.Out", "time.Clock", "rand.Source", "http.Client", "proc.Runner", "jobs.Runner", "net.Net", "signal.Watch", "env.Env", "keyring.Keyring", "ai.Model", "dialogs.Picker", "ui.Ui"] or is_cell_ty(t)
 end
 
 // `name(a Int, b Text)`: a rule's signature as the patch report names it (A8).
@@ -285,6 +285,24 @@ rule has_rule_ty(t Text) Bool
     t.contains("rule(=")
 end
 
+// L5: `Cell<T>` is kept as one word too, `Cell(=T)`, with the marks inside `T` written as in a rule type.
+>> cell_ty("Int") == "Cell(=Int)" and cell_ty("{Text: [Int?]}") == "Cell(=/Text;<Int~>\\)"
+rule cell_ty(inner Text) Text
+    "Cell" + rule_ty([Text](), inner, "").after("rule")
+end
+
+// Is the whole type a `Cell`?
+>> is_cell_ty("Cell(=Int)") and not is_cell_ty("[Cell(=Int)]") and not is_cell_ty("Cell(=Int)?") and not is_cell_ty("Cell")
+rule is_cell_ty(t Text) Bool
+    t.starts_with("Cell(=") and t.ends_with(")") and _close_paren(t, 0) == t.len - 1
+end
+
+// The type of the value a `Cell` holds (`is_cell_ty(t)` holds).
+>> cell_inner(cell_ty("{Text: [Int?]}")) == "{Text: [Int?]}"
+rule cell_inner(t Text) Text
+    rule_ty_parts(t).ret
+end
+
 // The parts of a rule type (`is_rule_ty(t)` holds). A rule type inside it stays as it is; everything else gets its own marks back.
 >> rule_ty_parts("rule(=Int^Text|<Int>|/Text;Int~\\)") == RuleTy(["[Int]", "{Text: Int?}"], "Int", "Text", false)
 >> rule_ty_parts("rule(=rule(=Int~|<Int>)|rule(=Nothing))") == RuleTy(["rule(=Nothing)"], "rule(=Int~|<Int>)", "", false)
@@ -332,19 +350,25 @@ rule rule_ty_parts(t Text) RuleTy
     RuleTy(parts, ret, err, is_action)
 end
 
-// Every rule type inside the text `msg` as the user writes it: `rule(Int) Bool`, and `(rule(Int) Bool)?` when it is an option.
+// Every rule type and `Cell` type inside the text `msg` as the user writes it: `rule(Int) Bool`, `Cell<Int>`, and `(rule(Int) Bool)?` when it is an option.
 >> show_types("expects rule(=Bool|Int), found [rule(=Int^Text|<Int>)]") == "expects rule(Int) Bool, found [rule([Int]) Int fails Text]"
 >> show_types("rule(=Int)? and rule(=Nothing|rule(=Int~))") == "(rule() Int)? and rule(rule() Int?)"
 >> show_types("a stray rule(= stays") == "a stray rule(= stays"
 >> show_types("found rule(=*Nothing|Text)") == "found action(Text)"
+>> show_types("`Cell(=<Int>)?` and rule(=Int|Cell(=Text))") == "`Cell<[Int]>?` and rule(Cell<Text>) Int"
 rule show_types(msg Text) Text
-    if not has_rule_ty(msg)
+    if not has_rule_ty(msg) and not msg.contains("Cell(=")
         return msg
     end
     out = ""
     rest = msg
     while true
         at = rest.index_of("rule(=").or(-1)
+        cell_at = rest.index_of("Cell(=").or(-1)
+        is_cell = cell_at >= 0 and (at < 0 or cell_at < at)
+        if is_cell
+            at = cell_at
+        end
         if at < 0
             break
         end
@@ -355,6 +379,11 @@ rule show_types(msg Text) Text
             break
         end
         rt = rule_ty_parts(rest[0..to + 1])
+        if is_cell
+            out = out + "Cell<" + show_types(rt.ret) + ">"
+            rest = rest[to + 1..rest.len]
+            continue
+        end
         word = "rule("
         if rt.action
             word = "action("

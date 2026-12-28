@@ -1,0 +1,10 @@
+// L5: a Cell may not hold a rule value
+rule one() Int
+    1
+end
+
+rule main(sys)
+    f = one
+    c = Cell(f)
+    sys.print(c.get)
+end

@@ -1,0 +1,6 @@
+// L5: a Cell may not hold a Cell
+rule main(sys)
+    a = Cell(1)
+    c = Cell(a)
+    sys.print("a")
+end

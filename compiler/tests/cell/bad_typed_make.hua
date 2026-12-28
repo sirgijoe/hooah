@@ -1,0 +1,5 @@
+// L5: the type comes from the value
+rule main(sys)
+    c = Cell<Int>(1)
+    sys.print(c.get)
+end

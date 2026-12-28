@@ -1,0 +1,8 @@
+// L5: cells are not compared
+rule main(sys)
+    a = Cell(1)
+    b = Cell(1)
+    if a == b
+        sys.print("same")
+    end
+end

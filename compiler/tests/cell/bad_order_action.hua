@@ -1,0 +1,7 @@
+// L5: also through an action
+rule main(sys)
+    c = Cell(1)
+    f = () => c.get + 1
+    xs = [f(), c.get]
+    sys.print(xs)
+end

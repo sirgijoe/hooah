@@ -1,0 +1,24 @@
+// L5: a module that hands out a record that holds a Cell.
+data Item
+    name Text
+    n Int
+end
+
+data Store
+    items Cell<[Item]>
+    label Text
+end
+
+rule store(label Text) Store
+    Store(Cell([Item]()), label)
+end
+
+rule put(s Store, it Item)
+    held = s.items.get
+    held.add(it)
+    s.items.set(held)
+end
+
+rule last_cell(it Item) Cell<Item>
+    Cell(it)
+end

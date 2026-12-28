@@ -1248,6 +1248,9 @@ rule _want_macro(ty Text) Text
     if ast.is_rule_ty(ty)
         return "HUA_WANT_RULE"
     end
+    if ast.is_cell_ty(ty)
+        return "HUA_WANT_CELL"
+    end
     ""
 end
 
@@ -2437,7 +2440,7 @@ rule _call_target_gen(ctx EmitCtx, id Int, oparam Bool) DTarget?
             end
             when ctx.prog.exprs[callee].kind
                 ast.EIdent(cname) =>
-                    if cname in ctx.locals or cname in ["Text", "Bytes", "Int", "Float", "Pass", "Fail", "Hold"]
+                    if cname in ctx.locals or cname in ["Text", "Bytes", "Cell", "Int", "Float", "Pass", "Fail", "Hold"]
                         return Absent
                     end
                     if _is_choice_variant(ctx.prog, cname) or _has_data_named(ctx.prog, cname)
@@ -3446,6 +3449,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
             end
             be = _emit_expr(ctx, base)
             bt = ctx.prog.exprs[base].ty
+            if ast.is_cell_ty(bt)
+                return f"hua_cell_get({be})"
+            end
             if bt == "json.Value" and fname.starts_with("as_")
                 when fname
                     "as_int" => return f"hua_json_as({be}, HUA_INT)"
@@ -3603,6 +3609,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                             return f"hua_bytes_of_list({_emit_expr(ctx, args[0])})"
                         end
                         return f"hua_bytes_make({_emit_expr(ctx, args[0])})"
+                    end
+                    if cname == "Cell" and args.len == 1
+                        return f"hua_cell({_emit_expr(ctx, args[0])})"
                     end
                     if cname == "Int" and args.len == 1
                         at = ctx.prog.exprs[args[0]].ty
@@ -4250,6 +4259,11 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                             return f"hua_ai_ask({be}, {_emit_expr(ctx, args[0])}, \"{_esc_c(tname)}\", {vstrs.len}LL, {vjoined})"
                         end
                         return f"hua_ai_ask({be}, {_emit_expr(ctx, args[0])}, \"{_esc_c(tname)}\", 0LL)"
+                    end
+                    if ast.is_cell_ty(ctx.prog.exprs[base_id].ty) and args.len == 1
+                        cinner = ast.cell_inner(ctx.prog.exprs[base_id].ty)
+                        cval = _v_slot(ctx, ctx.mod_name, cinner, args[0], ".set(..)", _emit_expr(ctx, args[0]))
+                        return f"hua_cell_set({be}, {_checked(ctx, args[0], cinner, cval)})"
                     end
                     if mname == "now_ms" and args.len == 0
                         return f"hua_int(hua_clock_now_ms({be}))"
@@ -6794,7 +6808,7 @@ rule _emit_fuzz_suite(entry ast.LoadedModule, target_rule Text, is_diff Bool) Fu
             vs = _fuzz_vals(entry, p.ty, 0, f"r{r.line}_p{pi}")
             if vs.len == 0
                 if _is_cap_ty(p.ty)
-                    why = f"`{p.name} {p.ty}` is a capability"
+                    why = f"`{p.name} {ast.show_types(p.ty)}` is a capability"
                 else
                     why = f"no sample values for `{p.name} {ast.show_types(p.ty)}`"
                 end

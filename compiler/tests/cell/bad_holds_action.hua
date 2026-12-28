@@ -1,0 +1,8 @@
+// L5: a Cell may not hold an action
+rule main(sys)
+    out = sys.out
+    f = () => out.print("a")
+    c = Cell(f)
+    f()
+    c.set(f)
+end

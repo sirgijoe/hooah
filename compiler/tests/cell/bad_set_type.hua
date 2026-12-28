@@ -1,0 +1,6 @@
+// L5: a Cell keeps its type
+rule main(sys)
+    c = Cell(1)
+    c.set("a")
+    sys.print(c.get)
+end

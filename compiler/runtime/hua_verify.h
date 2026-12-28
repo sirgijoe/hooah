@@ -33,7 +33,7 @@ typedef struct { char kind; const char* mod; const char* name; const char* varia
 #else
 
 enum { VK_UNKNOWN, VK_ANY, VK_INT, VK_FLOAT, VK_NUM, VK_BOOL, VK_TEXT, VK_BYTES, VK_NOTHING, VK_LIST, VK_SET, VK_MAP, VK_OPT, VK_RES,
-       VK_RESANY, VK_JSON, VK_RULE, VK_NAMED, VK_CAP, VK_STD, VK_NONAME };
+       VK_RESANY, VK_JSON, VK_RULE, VK_CELL, VK_NAMED, VK_CAP, VK_STD, VK_NONAME };
 typedef struct HuaVTy HuaVTy;
 struct HuaVTy {
     int k;
@@ -107,9 +107,9 @@ static HuaVTy* hv_part(const char** p, const char* mod) {
         s++;
         t = hv_type(&s, mod);
         if (*s == ')') s++;
-    } else if (strncmp(s, "rule(=", 6) == 0) {
+    } else if (strncmp(s, "rule(=", 6) == 0 || strncmp(s, "Cell(=", 6) == 0) {
         int depth = 0;
-        t = hv_new(VK_RULE, mod);
+        t = hv_new(*s == 'C' ? VK_CELL : VK_RULE, mod);
         for (; *s; s++) { if (*s == '(') depth++; else if (*s == ')' && --depth == 0) { s++; break; } }
     } else if (*s == '?') {
         t = hv_new(VK_UNKNOWN, mod); s++;
@@ -182,6 +182,7 @@ static void hv_show_ty(const HuaVTy* t, char* out, size_t cap) {
         case VK_RESANY: snprintf(out, cap, "a result"); break;
         case VK_JSON: snprintf(out, cap, "json.Value"); break;
         case VK_RULE: snprintf(out, cap, "a rule"); break;
+        case VK_CELL: snprintf(out, cap, "a Cell"); break;
         case VK_ANY: snprintf(out, cap, "any"); break;
         default: snprintf(out, cap, "%s", t->name ? t->name : "?"); break;
     }
@@ -216,6 +217,7 @@ static void hv_show_val(HuaVal v, char* out, size_t cap, int depth) {
         case HUA_CAP: snprintf(out, cap, "a capability (%s %d)", v.as.cap && v.as.cap->type_name ? v.as.cap->type_name : "kind", v.as.cap ? (int)v.as.cap->kind : 0); break;
         case HUA_BYTES: snprintf(out, cap, "Bytes"); break;
         case HUA_RULE: snprintf(out, cap, "a rule"); break;
+        case HUA_CELL: snprintf(out, cap, "a Cell"); break;
         default: snprintf(out, cap, "a value of kind %d", (int)v.tag); break;
     }
 }
@@ -262,6 +264,7 @@ static bool hv_test(HuaVRun* r, const HuaVTy* t, HuaVal v) {
         case VK_BYTES: return v.tag == HUA_BYTES || hv_bad(r, t, v);
         case VK_NOTHING: return v.tag == HUA_NOTHING || hv_bad(r, t, v);
         case VK_RULE: return v.tag == HUA_RULE || hv_bad(r, t, v);
+        case VK_CELL: return v.tag == HUA_CELL || hv_bad(r, t, v);
         case VK_RESANY: return v.tag == HUA_RES || hv_bad(r, t, v);
         case VK_CAP: return (v.tag == HUA_CAP && v.as.cap && (int)v.as.cap->kind == t->cap) || hv_bad(r, t, v);
         case VK_LIST:

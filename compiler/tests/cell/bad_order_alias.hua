@@ -1,0 +1,11 @@
+// L5: also under another name
+rule bump(c Cell<Int>) Int
+    c.set(c.get + 1)
+    c.get
+end
+
+rule main(sys)
+    c = Cell(1)
+    d = c
+    sys.print(bump(d) + c.get)
+end

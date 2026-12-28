@@ -2223,6 +2223,59 @@ reject	compiler/tests/eachrule/bad_no_option.hua	line 3: `f` is a `rule() Int`: 
 reject	compiler/tests/eachrule/bad_optional_rule.hua	line 3: `each` needs a list, map or set, found `(rule() Int?)?` (`f` can be Absent); handle the Absent case first with `when f` and `Hold(v) =>` / `Absent =>` arms
 reject	compiler/tests/eachrule/bad_other_error.hua	line 3: this `?` can fail with Int, but rule `go` fails with Text; convert it first (`next = () => f().or_err(msg)`, then `each x from next?`) or change the rule's `fails` type
 reject	compiler/tests/eachrule/bad_rule_cannot_fail.hua	line 3: `?` passes a failure up to the caller, but rule `go` neither has a `fails` clause nor returns an Option; add `fails E` to the rule, or handle the value with `when`
+# L5: `Cell<T>`, a shared place that holds one plain value
+support	compiler/tests/cell/kit.hua
+probe	compiler/tests/cell/unused.hua
+pass	compiler/tests/cell/values.hua	15 examples: 15 passed, 0 failed
+reject	compiler/tests/cell/bad_absent.hua	line 3: cannot tell what this Cell holds from `Absent` alone; start it with `Hold(v)`, or with a rule that returns the type (`rule none() Text?`)
+reject	compiler/tests/cell/bad_add_to_copy.hua	line 4: `.add(..)` changes a list in place, but this is not a variable; `c.get` makes a new value, so the change would be lost: bind it first (`ys = c.get`), then call `ys.add(..)` and use `ys`
+reject	compiler/tests/cell/bad_arg_type.hua	line 7: argument `c` of `f` expects Cell<Int>, found Cell<Text>
+reject	compiler/tests/cell/bad_assign_copy.hua	line 4: `.get` gives a copy of what the Cell holds, so `=` here would change only the copy; take the value into a variable, change that, and put it back with `.set(v)`
+reject	compiler/tests/cell/bad_assign_field.hua	line 8: `.get` gives a copy of what the Cell holds, so `=` here would change only the copy; take the value into a variable, change that, and put it back with `.set(v)`
+reject	compiler/tests/cell/bad_assign_get.hua	line 4: `.get` gives a copy of what the Cell holds, so `+=` here would change only the copy; take the value into a variable, change that, and put it back with `.set(v)`
+reject	compiler/tests/cell/bad_cell_for_value.hua	line 7: argument `n` of `f` expects Int, found Cell<Int>
+reject	compiler/tests/cell/bad_compare.hua	line 5: `==` cannot compare a Cell (`Cell<Int>`); a Cell is a shared place, not a value, so compare what it holds (`.get`) or a plain field instead
+reject	compiler/tests/cell/bad_compare_holder.hua	line 9: `==` cannot compare `Holder`, which holds a Cell (`Cell<Int>`); a Cell is a shared place, not a value, so compare what it holds (`.get`) or a plain field instead
+reject	compiler/tests/cell/bad_constant.hua	line 2: constant `hits` is set by Cell(..); a constant holds numbers, text, lists and maps of them (and record values built from those), so compute anything else inside a rule
+reject	compiler/tests/cell/bad_contains.hua	line 5: `.contains` cannot compare a Cell (`Cell<Int>`); a Cell is a shared place, not a value, so compare what it holds (`.get`) or a plain field instead
+reject	compiler/tests/cell/bad_direct.hua	line 4: a Cell has no `.len`; it has `.get` and `.set(v)`, so take the value first: `c.get.len`
+reject	compiler/tests/cell/bad_empty.hua	line 3: cannot tell what this Cell holds; write the empty value with its type: `Cell([Int]())`, `Cell({Text: Int}())`
+reject	compiler/tests/cell/bad_fallible.hua	line 10: a Cell holds a plain value, not a result that may have failed; take the value out first (`?` or `.or(default)`)
+reject	compiler/tests/cell/bad_field_type.hua	line 2: `Cell<io.Out>` (field `to` of `Log`): a Cell holds plain data only (numbers, text, lists, maps and records of them), so that cells never point at each other, and not a capability (`io.Out`); keep that in its own variable or record field
+reject	compiler/tests/cell/bad_fstring.hua	line 4: a Cell is a shared place, not a value to show; show what it holds: `c.get`
+reject	compiler/tests/cell/bad_get_brackets.hua	line 4: `.get` takes no brackets: write `c.get`
+reject	compiler/tests/cell/bad_holds_action.hua	line 5: a Cell holds plain data only (numbers, text, lists, maps and records of them), so that cells never point at each other, and not an action (`action()`); keep that in its own variable or record field
+reject	compiler/tests/cell/bad_holds_cap.hua	line 3: a Cell holds plain data only (numbers, text, lists, maps and records of them), so that cells never point at each other, and not a capability (`io.Out`); keep that in its own variable or record field
+reject	compiler/tests/cell/bad_holds_cell.hua	line 4: a Cell holds plain data only (numbers, text, lists, maps and records of them), so that cells never point at each other, and not a Cell (`Cell<Int>`); keep that in its own variable or record field
+reject	compiler/tests/cell/bad_holds_holder.hua	line 8: a Cell holds plain data only (numbers, text, lists, maps and records of them), so that cells never point at each other, and not `Holder`, which holds a Cell (`Cell<Int>`); keep that in its own variable or record field
+reject	compiler/tests/cell/bad_holds_list.hua	line 3: a Cell holds plain data only (numbers, text, lists, maps and records of them), so that cells never point at each other, and not `[Cell<Int>]`, which holds a Cell (`Cell<Int>`); keep that in its own variable or record field
+reject	compiler/tests/cell/bad_holds_rule.hua	line 8: a Cell holds plain data only (numbers, text, lists, maps and records of them), so that cells never point at each other, and not a rule value (`rule() Int`); keep that in its own variable or record field
+reject	compiler/tests/cell/bad_item_rule.hua	line 4: this inline rule captures `c`, a Cell (`Cell<Int>`), so it is an action, and a rule is needed here; a list rule has no authority: write the loop with `each` instead
+reject	compiler/tests/cell/bad_json.hua	line 10: `json.emit` cannot encode `Holder`, which holds a Cell (`Cell<Int>`); use a record with only the plain fields
+reject	compiler/tests/cell/bad_json_read.hua	line 5: `Cell<Int>` in `json.parse<Cell<Int>>`: a Cell is a shared place, not data, so it cannot be read from text; read the plain value and make the Cell from it: `Cell(v)`
+reject	compiler/tests/cell/bad_key.hua	line 2: a map key must be Text or Int, found a Cell (`Cell<Int>`) (parameter `m` of rule `f`); use a plain field as the key
+reject	compiler/tests/cell/bad_method.hua	line 4: a Cell has no `.add(..)`; it has `.get` and `.set(v)`. To change what it holds, take the value (`v = c.get`), change `v`, and put it back: `c.set(v)`
+reject	compiler/tests/cell/bad_name_in_use.hua	line 2: `Cell` is a built-in name and cannot name a data type; choose another name
+reject	compiler/tests/cell/bad_needs_action.hua	line 9: this inline rule captures `c`, a Cell (`Cell<Int>`), so it is an action, and a rule is needed here; declare the place it goes to as an `action(..)`
+reject	compiler/tests/cell/bad_nested_type.hua	line 2: `Cell<Cell<Int>>` (parameter `c` of rule `f`): a Cell holds plain data only (numbers, text, lists, maps and records of them), so that cells never point at each other, and not a Cell (`Cell<Int>`); keep that in its own variable or record field
+reject	compiler/tests/cell/bad_no_type.hua	line 2: `Cell` needs the type it holds in parameter `c` of rule `f`: write `Cell<Int>`
+reject	compiler/tests/cell/bad_order.hua	line 9: `.sorted(.c)` cannot order a Cell (`Cell<Int>`); a Cell is a shared place, not a value, so order what it holds (`.get`) or a plain field instead
+reject	compiler/tests/cell/bad_order_action.hua	line 5: the order is not defined here: this expression has a call that changes `f` (or does I/O) next to another part that also uses `f` or has its own side effect; bind the call to a variable first (`v = ...` on its own line), then use `v`
+reject	compiler/tests/cell/bad_order_alias.hua	line 10: the order is not defined here: this expression has a call that changes `d` (or does I/O) next to another part that also uses `d` or has its own side effect; bind the call to a variable first (`v = ...` on its own line), then use `v`
+reject	compiler/tests/cell/bad_order_call.hua	line 9: the order is not defined here: this expression has a call that changes `c` (or does I/O) next to another part that also uses `c` or has its own side effect; bind the call to a variable first (`v = ...` on its own line), then use `v`
+reject	compiler/tests/cell/bad_param_type.hua	line 7: `Cell<[Holder]>` (parameter `c` of rule `f`): a Cell holds plain data only (numbers, text, lists, maps and records of them), so that cells never point at each other, and not `[Holder]`, which holds a Cell (`Cell<Int>`); keep that in its own variable or record field
+reject	compiler/tests/cell/bad_plus.hua	line 4: `c` is a Cell (`Cell<Int>`), so it cannot be used in arithmetic; use what it holds: `c.get`
+reject	compiler/tests/cell/bad_plus_equals.hua	line 4: `c` is a Cell, so `+=` cannot change it; change what it holds with `c.set(c.get ..)`
+reject	compiler/tests/cell/bad_print.hua	line 4: a Cell is a shared place, not a value to show; show what it holds: `c.get`
+reject	compiler/tests/cell/bad_reassign.hua	line 4: `c` holds Cell<Int> but this assigns Int; a variable keeps one type
+reject	compiler/tests/cell/bad_set_bare_option.hua	line 4: `c` is a Cell of `Int?`, but `.set(..)` gives it `Int`; write `Hold(value)` (or `Absent`)
+reject	compiler/tests/cell/bad_set_fallible.hua	line 11: `c` is a Cell of `Int`, and this is a result that may have failed; take the value out first (`?` or `.or(default)`)
+reject	compiler/tests/cell/bad_set_item.hua	line 4: a set holds Text or Int items, not Cell<Int>; for other items keep a list and use `.unique`
+reject	compiler/tests/cell/bad_set_type.hua	line 4: `c` is a Cell of `Int`, but `.set(..)` gives it `Text`
+reject	compiler/tests/cell/bad_text.hua	line 4: a Cell is a shared place, not a value to show; show what it holds: `c.get`
+reject	compiler/tests/cell/bad_typed_make.hua	line 3: unknown call `Cell<Int>`; the type comes from the value, so write `Cell(v)`
+reject	compiler/tests/cell/bad_value_for_cell.hua	line 7: argument `c` of `f` expects Cell<Int>, found Int
+reject	compiler/tests/cell/bad_variant_type.hua	line 2: `Cell<rule(Int) Int>` (in `Full` of `Slot`): a Cell holds plain data only (numbers, text, lists, maps and records of them), so that cells never point at each other, and not a rule value (`rule(Int) Int`); keep that in its own variable or record field
 # B61: a bare value where `T?` is expected is an error in every position; a comparison looks through the optional
 reject	compiler/tests/opt_bare/arg.hua	argument `a` of `f` expects Text?, found Text; write `Hold(value)` (or `Absent`)
 reject	compiler/tests/opt_bare/arg_int.hua	argument `a` of `g` expects Int?, found Int; write `Hold(value)` (or `Absent`)

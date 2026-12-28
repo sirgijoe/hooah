@@ -1,0 +1,11 @@
+// L5: nor written as JSON
+use json
+
+data Holder
+    c Cell<Int>
+    name Text
+end
+
+rule main(sys)
+    sys.print(json.emit(Holder(Cell(1), "a")))
+end

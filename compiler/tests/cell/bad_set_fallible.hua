@@ -1,0 +1,13 @@
+// L5: also for `.set`
+rule half(n Int) Int fails Text
+    if n % 2 == 1
+        return Fail("odd")
+    end
+    Pass(n div 2)
+end
+
+rule main(sys)
+    c = Cell(1)
+    c.set(half(3))
+    sys.print(c.get)
+end

@@ -2064,6 +2064,8 @@ rule fm_pick(src Text) FmPick
                 need.add("round")
             else if t.val == "Bytes"
                 need.add("bytes")
+            else if t.val == "Cell"
+                need.add("cell")
             else if t.val == "native"
                 need.add("native")
             else if t.val == "action" and nxt.kind == "("
@@ -3107,7 +3109,7 @@ end
 // Group 10: other names `hua fm --topic` accepts for a chunk (listed by `hua fm --list` with the chunk's size). `tools` also brings `commands`.
 // Group 15b added `fail`, `capabilities` and `collections` (failed lookups in agent runs); an alias may name several chunks, comma-separated.
 // Group 16: `lists` is its own chunk now (was an alias of core_notes); `list` names it. `collections` named core_notes, maps and sets until group 17; now lists, maps and sets (about 2,100 B, not 5,400 B).
-FM_TOPIC_ALIASES = {"callback": "rulevalues", "callbacks": "rulevalues", "function": "rulevalues", "functions": "rulevalues", "closure": "inline", "lambda": "inline", "action": "inline", "iterator": "inline", "generator": "inline", "fold": "peritem", "reduce": "peritem", "close": "defer", "cleanup": "defer", "leak": "defer", "fails": "result", "fail": "result", "errors": "result", "optional": "result", "option": "result", "files": "fs", "file": "fs", "process": "proc", "list": "lists", "strings": "text", "records": "data", "sort": "sorting", "capabilities": "io,env", "capability": "io,env", "collections": "lists,maps,sets", "collection": "lists,maps,sets"}
+FM_TOPIC_ALIASES = {"callback": "rulevalues", "callbacks": "rulevalues", "function": "rulevalues", "functions": "rulevalues", "closure": "inline", "lambda": "inline", "action": "inline", "iterator": "inline", "generator": "inline", "cells": "cell", "state": "cell", "shared": "cell", "mutable": "cell", "fold": "peritem", "reduce": "peritem", "close": "defer", "cleanup": "defer", "leak": "defer", "fails": "result", "fail": "result", "errors": "result", "optional": "result", "option": "result", "files": "fs", "file": "fs", "process": "proc", "list": "lists", "strings": "text", "records": "data", "sort": "sorting", "capabilities": "io,env", "capability": "io,env", "collections": "lists,maps,sets", "collection": "lists,maps,sets"}
 
 // The chunk names a requested topic stands for: an alias gives its chunk(s), `tools` gives `commands` and `tools`, any other name itself.
 rule fm_topic_names(t Text) [Text]

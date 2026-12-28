@@ -481,7 +481,11 @@ rule _call(ctx Ctx, st Walk, callee Int, args [Int]) Walk
                     st = _keep(ctx.prog, st, a)
                 end
             else if ast.is_cap_ty(bt)
-                if m in ["close", "win_close"] and args.len == 1
+                if ast.is_cell_ty(bt)
+                    each a from args
+                        st = _keep(ctx.prog, st, a)
+                    end
+                else if m in ["close", "win_close"] and args.len == 1
                     st = _settle(st, _name_of(ctx.prog, args[0]))
                 end
             else if m in ["add", "concat", "or", "or_err", "ok_or"] or bt == "" or bt == "?"

@@ -608,6 +608,7 @@ static const char* tag_kind_name(HuaVal v) {
         case HUA_CAP: return "a capability";
         case HUA_BYTES: return "Bytes";
         case HUA_RULE: return "a rule";
+        case HUA_CELL: return "a Cell";
     }
     return "a value of another kind";
 }
@@ -634,6 +635,26 @@ HuaVal hua_closure(HuaRuleFn fn, const char* ty, int64_t n, ...) {
     v.as.clo.c = c;
     v.as.clo.ty = ty;
     return hua_track(v);
+}
+
+HuaVal hua_cell(HuaVal v) {
+    HuaCell* c = (HuaCell*)xmalloc(sizeof(HuaCell));
+    c->rc = 1;
+    c->val = hua_own(v);
+    HuaVal r = {0};
+    r.tag = HUA_CELL;
+    r.as.cell = c;
+    return hua_track(r);
+}
+/* The value counts its own reference: a `.set` in the same statement drops the Cell's one while this one is still read. */
+HuaVal hua_cell_get(HuaVal c) {
+    HUA_WANT_CELL(c);
+    return hua_track(hua_own(c.as.cell->val));
+}
+HuaVal hua_cell_set(HuaVal c, HuaVal v) {
+    HUA_WANT_CELL(c);
+    hua_set(&c.as.cell->val, v);
+    return hua_nothing();
 }
 
 void hua_tag_fault(const char* want, HuaVal got) {
@@ -936,6 +957,7 @@ static uint64_t hua_val_hash(HuaVal k) {
             return hua_mix64(h);
         }
         case HUA_RULE: break;   /* the checker lets no rule value be a key */
+        case HUA_CELL: break;   /* nor a Cell */
     }
     return 0;
 }
@@ -1472,6 +1494,9 @@ HuaVal hua_own(HuaVal v) {
         case HUA_RULE:   /* a plain rule is a C function: nothing to count */
             if ((v.flags & HUA_CLO) && v.as.clo.c->rc > 0) v.as.clo.c->rc++;
             return v;
+        case HUA_CELL:
+            if (v.as.cell->rc > 0) v.as.cell->rc++;
+            return v;
     }
     return v;
 }
@@ -1637,6 +1662,12 @@ static void drop_one(HuaVal v) {
                 xfree(v.as.clo.c);
             }
             return;
+        case HUA_CELL:
+            if (v.as.cell->rc > 0 && --v.as.cell->rc == 0) {
+                hua_drop(v.as.cell->val);
+                xfree(v.as.cell);
+            }
+            return;
     }
 }
 
@@ -1751,6 +1782,7 @@ static void mark_immortal_inner(HuaVal* v) {
                 for (int64_t i = 0; i < v->as.clo.c->n; i++) mark_immortal_inner(&v->as.clo.c->caps[i]);
             }
             return;
+        case HUA_CELL: return;   /* no constant holds one, and what it holds may still change */
     }
 }
 
@@ -1947,6 +1979,8 @@ bool hua_eq(HuaVal a, HuaVal b) {
             return a.as.y->len == b.as.y->len && memcmp(a.as.y->data, b.as.y->data, (size_t)a.as.y->len) == 0;
         case HUA_RULE:
             return a.as.rule.fn == b.as.rule.fn;
+        case HUA_CELL:
+            return a.as.cell == b.as.cell;
     }
     return false;
 }
@@ -2090,6 +2124,9 @@ static void show_val(SB* sb, HuaVal v, bool top_level) {
             break;
         case HUA_RULE:
             sb_str(sb, v.as.rule.ty ? v.as.rule.ty : "a rule");
+            break;
+        case HUA_CELL:
+            sb_str(sb, "<Cell>");
             break;
         case HUA_BYTES: {
             static const char HX[] = "0123456789abcdef";
@@ -5776,6 +5813,7 @@ static void emit_json_val(SB* sb, HuaVal v) {
             break;
         case HUA_BYTES: hua_fault("R813", "json.emit cannot encode Bytes; encode it first with base64.encode(b)"); break;
         case HUA_RULE: hua_fault("R813", "json.emit cannot encode a rule"); break;
+        case HUA_CELL: hua_fault("R813", "json.emit cannot encode a Cell"); break;
         default: sb_str(sb, "null"); break;
     }
 }

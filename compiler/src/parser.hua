@@ -357,6 +357,44 @@ rule _read_rule_ty(p Parser) BlockParse
     BlockParse(p, [id])
 end
 
+// L5: `Cell<T>`, in a type and in the brackets of `[Cell<Int>]()`. `Cell` is a built-in name, so the `<` after it is never less-than.
+rule _is_cell_ty_at(p Parser, at Int) Bool
+    at + 1 < p.tokens.len and p.tokens[at].kind == "IDENT" and p.tokens[at].val == "Cell" and p.tokens[at + 1].kind == "OP" and p.tokens[at + 1].val == "<"
+end
+
+rule _read_cell_ty(p Parser) BlockParse
+    t = _tok(p)
+    inner = _read_type_str(_bump(_bump(p)))
+    p = inner.p
+    if inner.stmts.len == 0
+        p = _err(p, t.line, f"expected a type inside `Cell<..>`, found `{_tok(p).val}`; a Cell type is written `Cell<Int>`")
+        return BlockParse(p, [Int]())
+    end
+    ity = _expr_at(p, inner.stmts[0]).ty
+    if _tok(p).kind == "KW" and _tok(p).val == "fails"
+        p = _err(p, t.line, "a Cell holds a plain value, not a result that may have failed; handle the failure first and keep the value: `Cell<Int>`")
+        return BlockParse(p, [Int]())
+    end
+    // `Cell<Cell<Int>>`: `>>` is one token; the second `>` stays for the outer type (the checker refuses it with the reason)
+    if _tok(p).kind == "TEST" and _tok(p).val == ">>"
+        p.tokens[p.pos].kind = "OP"
+        p.tokens[p.pos].val = ">"
+        p.pos -= 1
+    else if not (_tok(p).kind == "OP" and _tok(p).val == ">")
+        p = _err(p, t.line, f"expected `>` to close `Cell<`, found `{_tok(p).val}`; a Cell type is written `Cell<Int>`")
+        return BlockParse(p, [Int]())
+    end
+    p = _bump(p)
+    name = ast.cell_ty(ity)
+    if _tok(p).kind == "?"
+        p = _bump(p)
+        name = f"{name}?"
+    end
+    id = p.expr_base + p.prog.exprs.len
+    p.prog.exprs.add(ast.ExprNode(ast.ENothing, t.line, name))
+    BlockParse(p, [id])
+end
+
 rule _read_type_str(p Parser) BlockParse
     // Reuse a lightweight parser returning [dummy] and storing text in EIdent; returns p + dummy
     t = _tok(p)
@@ -435,6 +473,9 @@ rule _read_type_str(p Parser) BlockParse
         id = p.expr_base + p.prog.exprs.len
         p.prog.exprs.add(ast.ExprNode(ast.ENothing, t.line, name))
         return BlockParse(p, [id])
+    end
+    if _is_cell_ty_at(p, p.pos)
+        return _read_cell_ty(p)
     end
     if t.kind == "IDENT" or (t.kind == "KW" and t.val == "Nothing")
         p = _bump(p)
@@ -713,11 +754,15 @@ rule _try_skip_type_args(p Parser) Parser
         if tk.kind == "NL" or tk.kind == "EOF"
             return p
         end
-        if tk.kind == "OP"
+        // `json.parse<Cell<Int>>(..)`: `>>` is one token that closes two
+        if tk.kind == "TEST" and td < 2
+            return p
+        end
+        if tk.kind == "OP" or tk.kind == "TEST"
             if tk.val == "<"
                 td += 1
-            else if tk.val == ">"
-                td -= 1
+            else if tk.val == ">" or tk.val == ">>"
+                td -= tk.val.len
                 if td == 0
                     nxt_idx = scan + 1
                     if nxt_idx < p.tokens.len and p.tokens[nxt_idx].kind == "("
@@ -781,6 +826,9 @@ rule _postfix_on(base ExprParse) ExprParse
                 parts_t = [Text]()
                 each ti from (old_pos + 1)..(p2.pos - 1)
                     parts_t.add(p.tokens[ti].val)
+                end
+                if p.tokens[p2.pos - 1].val == ">>"
+                    parts_t.add(">")
                 end
                 targ_str = parts_t.join("")
                 p = p2
@@ -1130,6 +1178,14 @@ rule _parse_primary(p Parser) ExprParse
             return ExprParse(rt.p, -1, false)
         end
         return _add_expr(rt.p, ast.EIdent(_expr_at(rt.p, rt.stmts[0]).ty), t.line)
+    end
+    if _is_cell_ty_at(p, p.pos)
+        // a type in an expression: `[Cell<Int>]()`
+        ct = _read_cell_ty(p)
+        if ct.stmts.len == 0
+            return ExprParse(ct.p, -1, false)
+        end
+        return _add_expr(ct.p, ast.EIdent(_expr_at(ct.p, ct.stmts[0]).ty), t.line)
     end
     if t.kind == "IDENT"
         p = _bump(p)

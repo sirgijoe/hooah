@@ -1,0 +1,282 @@
+// L5: `Cell<T>`, a shared place that holds one plain value.
+use kit
+
+data Holder
+    count Cell<Int>
+    name Text
+end
+
+data Reader
+    read_line action() Text?
+    seen Cell<[Text]>
+end
+
+choice Slot
+    Full(c Cell<Text>)
+    Empty
+end
+
+rule bump(c Cell<Int>) Int
+    c.set(c.get + 1)
+    c.get
+end
+
+rule none() Text?
+    Absent
+end
+
+// a counter shared by two inline rules
+>> counter() == [3, 13]
+rule counter() [Int]
+    hits = Cell(0)
+    one = () => hits.set(hits.get + 1)
+    ten = () => hits.set(hits.get + 10)
+    one()
+    one()
+    one()
+    a = hits.get
+    ten()
+    [a, hits.get]
+end
+
+// a copy of a Cell is the same Cell; the value `.get` gives is a copy
+>> alias() == [2, 0]
+rule alias() [Int]
+    a = Cell(0)
+    b = a
+    xs = Cell([Int]())
+    got = xs.get
+    got.add(5)
+    b.set(1)
+    n = bump(b)
+    [n + 0 * got.len, xs.get.len]
+end
+
+>> in_record() == "ann bob 3 3"
+rule in_record() Text
+    h = Holder(Cell(1), "ann")
+    k = h
+    k.name = "bob"
+    k.count.set(2)
+    n = bump(h.count)
+    f"{h.name} {k.name} {n} {k.count.get}"
+end
+
+// a test double with state behind a record of rules (D3)
+rule fake_reader(lines [Text]) Reader
+    at = Cell(0)
+    seen = Cell([Text]())
+    Reader(() => next_line(lines, at, seen), seen)
+end
+
+rule next_line(lines [Text], at Cell<Int>, seen Cell<[Text]>) Text?
+    i = at.get
+    if i >= lines.len
+        return Absent
+    end
+    at.set(i + 1)
+    seen.set(seen.get.concat([lines[i]]))
+    Hold(lines[i])
+end
+
+rule upper_all(r Reader) [Text]
+    out = [Text]()
+    each line from r.read_line
+        out.add(line.upper)
+    end
+    out
+end
+
+>> double_reads() == ["A", "B"]
+rule double_reads() [Text]
+    r = fake_reader(["a", "b"])
+    got = upper_all(r)
+    if r.seen.get != ["a", "b"]
+        return ["wrong"]
+    end
+    got
+end
+
+// an `each` source that keeps its place in a Cell (D5)
+rule count_up(n Int) action() Int?
+    at = Cell(0)
+    () => step(at, n)
+end
+
+rule step(at Cell<Int>, n Int) Int?
+    if at.get >= n
+        return Absent
+    end
+    at.set(at.get + 1)
+    Hold(at.get)
+end
+
+>> total_to(4) == 10
+rule total_to(n Int) Int
+    total = 0
+    each v from count_up(n)
+        total += v
+    end
+    total
+end
+
+>> kinds() == "2.5 b true Hold(\"x\") Absent 3 {\"a\": 1} 2 Item(name: \"pen\", n: 4)"
+rule kinds() Text
+    f = Cell(0.5)
+    f.set(2)
+    f.set(f.get + 0.5)
+    t = Cell("a")
+    t.set("b")
+    b = Cell(false)
+    b.set(not b.get)
+    o = Cell(Hold("x"))
+    first = Text(o.get)
+    o.set(Absent)
+    y = Cell(Bytes("abc"))
+    m = Cell({Text: Int}())
+    mm = m.get
+    mm["a"] = 1
+    m.set(mm)
+    m.set(m.get)
+    s = Cell({Int}())
+    s.set([1, 2, 2].to_set)
+    r = Cell(kit.Item("pen", 4))
+    f"{f.get} {t.get} {b.get} {first} {o.get} {y.get.len} {m.get} {s.get.len} {r.get}"
+end
+
+>> modules() == "pen,ink 2 ink"
+rule modules() Text
+    s = kit.store("a")
+    kit.put(s, kit.Item("pen", 1))
+    kit.put(s, kit.Item("ink", 2))
+    c = kit.last_cell(kit.Item("x", 1))
+    c.set(s.items.get[1])
+    names = s.items.get.map(i => i.name).join(",")
+    f"{names} {s.items.get.len} {c.get.name}"
+end
+
+// cells in lists, maps, options and variants
+>> places() == [6, 5, 9]
+rule places() [Int]
+    cs = [Cell<Int>]()
+    cs.add(Cell(1))
+    cs.add(Cell(2))
+    each c from cs
+        c.set(c.get + 1)
+    end
+    by = {Text: Cell<Int>}()
+    by["a"] = cs[0]
+    by["a"].set(3)
+    maybe = Hold(cs[1])
+    when maybe
+        Hold(c) => c.set(c.get + 2)
+        Absent => cs[0].set(100)
+    end
+    slot = Full(Cell("nine"))
+    n = 0
+    when slot
+        Full(c) =>
+            c.set(c.get + "!")
+            n = c.get.len + 4
+        Empty => n = 0
+    end
+    [cs[0].get + cs[0].get, cs[1].get, n]
+end
+
+// reading while the Cell is changed: the loop goes over what it held at the start
+>> while_read() == [1, 2, 0]
+rule while_read() [Int]
+    c = Cell([1, 2])
+    out = [Int]()
+    each x from c.get
+        c.set([Int]())
+        out.add(x)
+    end
+    out.add(c.get.len)
+    out
+end
+
+>> swap() == ["b", "a"]
+rule swap() [Text]
+    a = Cell("a")
+    b = Cell("b")
+    t = a.get
+    a.set(b.get)
+    b.set(t)
+    a.set(a.get)
+    [a.get, b.get]
+end
+
+// a rule value with a Cell parameter, and a Cell that comes back from a rule
+>> through_rules() == [2, 7]
+rule through_rules() [Int]
+    f = bump
+    c = Cell(1)
+    a = f(c)
+    d = made(7)
+    [a, d.get]
+end
+
+rule made(n Int) Cell<Int>
+    Cell(n)
+end
+
+>> cache_hits() == [25, 25, 1]
+rule cache_hits() [Int]
+    known = Cell({Int: Int}())
+    runs = Cell(0)
+    a = square(known, runs, 5)
+    b = square(known, runs, 5)
+    [a, b, runs.get]
+end
+
+rule square(known Cell<{Int: Int}>, runs Cell<Int>, n Int) Int
+    when known.get.get(n)
+        Hold(v) => return v
+        Absent => runs.set(runs.get + 1)
+    end
+    m = known.get
+    m[n] = n * n
+    known.set(m)
+    m[n]
+end
+
+// a record that holds one prints a placeholder
+>> shown() == "Holder(count: <Cell>, name: \"a\")"
+rule shown() Text
+    h = Holder(Cell(1), "a")
+    Text(h)
+end
+
+>> empty_option() == "Absent"
+rule empty_option() Text
+    c = Cell(none())
+    Text(c.get)
+end
+
+>> deferred() == [1, 2]
+rule deferred() [Int]
+    c = Cell(1)
+    a = in_defer(c)
+    [a, c.get]
+end
+
+rule in_defer(c Cell<Int>) Int
+    defer c.set(2)
+    c.get
+end
+
+rule main(sys)
+    c = Cell(0)
+    each i from 0..100000
+        c.set(c.get + i)
+    end
+    words = Cell([Text]())
+    each i from 0..200
+        w = words.get
+        w.add(f"w{i}")
+        words.set(w)
+    end
+    sys.print(f"{counter()} {double_reads()} {total_to(4)} {kinds()}")
+    sys.print(f"{c.get} {words.get.len}")
+end

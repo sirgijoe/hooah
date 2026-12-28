@@ -1,0 +1,13 @@
+// L5: and in a parameter
+data Holder
+    c Cell<Int>
+    name Text
+end
+
+rule f(c Cell<[Holder]>) Int
+    1
+end
+
+rule main(sys)
+    sys.print("a")
+end

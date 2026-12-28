@@ -1,0 +1,11 @@
+// L5: an inline rule that captures one is an action
+rule twice(f rule() Nothing)
+    f()
+    f()
+end
+
+rule main(sys)
+    c = Cell(1)
+    twice(() => c.set(c.get + 1))
+    sys.print(c.get)
+end

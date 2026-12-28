@@ -1,0 +1,6 @@
+// L5: so a list rule may not capture one
+rule main(sys)
+    c = Cell(1)
+    xs = [1, 2].map(x => x + c.get)
+    sys.print(xs)
+end

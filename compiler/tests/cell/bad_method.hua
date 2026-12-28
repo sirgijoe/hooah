@@ -1,0 +1,6 @@
+// L5: a list method goes through `.get`
+rule main(sys)
+    c = Cell([1])
+    c.add(2)
+    sys.print(c.get)
+end

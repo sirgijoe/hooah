@@ -74,6 +74,10 @@ rule _cap_rank(c Text) Int
     if c == "action"
         return 4
     end
+    // a Cell first: what a call may change in a record that holds one can also be read (see `_fx_roots`)
+    if ast.is_cell_ty(c)
+        return 6
+    end
     5
 end
 
@@ -84,6 +88,7 @@ end
 >> _cap_named({"m.Holder": "fs.Read"}, "m", [Text](), "fs.Error?") == ""
 >> _cap_named({Text: Text}(), "m", [Text](), "[rule(=Bool|io.Out)]") == "rule"
 >> _cap_named({Text: Text}(), "m", [Text](), "[rule(=*Bool|Int)]?") == "action"
+>> _cap_named({Text: Text}(), "m", [Text](), "{Text: Cell(=<Int>)}") == "Cell(=<Int>)"
 rule _cap_named(caps {Text: Text}, modn Text, uses [Text], t Text) Text
     found = ""
     each w from t.words("[]{}:?!, ")
@@ -137,6 +142,7 @@ end
 >> _cap_phrase("io.Out", "io.Out") == "a capability (`io.Out`)"
 >> _cap_phrase("Holder", "io.Out") == "`Holder`, which holds a capability (`io.Out`)"
 >> _cap_phrase("Holder", "action") == "`Holder`, which holds an action"
+>> _cap_phrase("Cell(=Int)", "Cell(=Int)") == "a Cell (`Cell(=Int)`)"
 rule _cap_phrase(t Text, cap Text) Text
     if cap == "state"
         if t == "hash.State"
@@ -156,6 +162,12 @@ rule _cap_phrase(t Text, cap Text) Text
         end
         return f"`{t}`, which holds a rule value"
     end
+    if ast.is_cell_ty(cap)
+        if t == cap
+            return f"a Cell (`{cap}`)"
+        end
+        return f"`{t}`, which holds a Cell (`{cap}`)"
+    end
     if t == cap
         return f"a capability (`{cap}`)"
     end
@@ -169,6 +181,8 @@ rule _no_cap_cmp(prog ast.ProgramAst, env Env, ln Int, what Text, verb Text, t T
         prog.errors.add(f"line {ln}: `{what}` cannot {verb} {_cap_phrase(t, cap)}; {verb} what the rule returns, or keep a name next to it and {verb} that")
     else if cap == "state"
         prog.errors.add(f"line {ln}: `{what}` cannot {verb} {_cap_phrase(t, cap)}; {verb} what `hash.done(st)` returns instead")
+    else if ast.is_cell_ty(cap)
+        prog.errors.add(f"line {ln}: `{what}` cannot {verb} {_cap_phrase(t, cap)}; a Cell is a shared place, not a value, so {verb} what it holds (`.get`) or a plain field instead")
     else if cap != ""
         kind = "capability"
         if cap in ["rule", "action"]
@@ -848,7 +862,7 @@ rule _is_place(prog ast.ProgramAst, id Int) Bool
             // makes a new value, so it is not a place; only a record field (`p.tags`) is
             if b >= 0 and b < prog.exprs.len
                 pbt = prog.exprs[b].ty
-                if _is_list(pbt) or _is_map(pbt) or _is_set(pbt) or pbt == "Text" or (_is_opt(pbt) and _known_ty(pbt))
+                if _is_list(pbt) or _is_map(pbt) or _is_set(pbt) or pbt == "Text" or (_is_opt(pbt) and _known_ty(pbt)) or ast.is_cell_ty(pbt)
                     return false
                 end
             end
@@ -3615,6 +3629,10 @@ rule _plain_use(prog ast.ProgramAst, env Env, id Int, ln Int, site Text, other T
     else if kind == "choice"
         prog.errors.add(f"line {ln}: {subj} is a choice (`{t}`), so it cannot be {verb}; match its cases with `when`")
     else
+        if ast.is_cell_ty(t)
+            prog.errors.add(f"line {ln}: {subj} is a Cell (`{t}`), so it cannot be {verb}; use what it holds: `{acc}.get`")
+            return prog
+        end
         prog.errors.add(f"line {ln}: {subj} is a capability (`{t}`), so it cannot be {verb}; call its methods instead")
     end
     prog
@@ -4150,6 +4168,9 @@ rule _cap_effect(cty Text, m Text) Bool
     if cty == "time.Clock"
         return m == "sleep"
     end
+    if ast.is_cell_ty(cty)
+        return m == "set"
+    end
     if cty == "System"
         return m in ["read_line", "exit", "stdin_bytes"]
     end
@@ -4216,6 +4237,8 @@ rule _fx_roots(prog ast.ProgramAst, env Env, id Int, depth Int) [Text]
                     rt3 = _root_ident(prog, a)
                     if rt3 == ""
                         rt3 = "?"
+                    else if ast.is_cell_ty(_cap_in(env, prog.exprs[a].ty)) or _cap_in(env, prog.exprs[a].ty) == "action"
+                        rt3 = rt3 + "!"   // the rule may set a Cell that another part reads under another name
                     else if not _capability_ty(prog.exprs[a].ty)
                         rt3 = rt3 + "."   // only the capability inside it can change; its plain fields cannot
                     end
@@ -4440,6 +4463,11 @@ end
 
 // `f"{total}"` with a rule `total`: the text of a rule is only its type, so the call was forgotten.
 rule _forgot_call(prog ast.ProgramAst, env Env, id Int, ln Int) ast.ProgramAst
+    if id >= 0 and id < prog.exprs.len and ast.is_cell_ty(prog.exprs[id].ty)
+        clbl = _expr_label(prog, id)
+        prog.errors.add(f"line {ln}: a Cell is a shared place, not a value to show; show what it holds: `{clbl}.get`")
+        return prog
+    end
     if id < 0 or id >= prog.exprs.len or not ast.is_rule_ty(prog.exprs[id].ty)
         return prog
     end
@@ -4754,7 +4782,7 @@ rule _check_captured_change(prog ast.ProgramAst, body Int, caps [ast.ParamDecl])
                         if m in ["add", "pop", "remove_at", "remove"] and b >= 0 and (prog.exprs[b].ty.starts_with("[") or prog.exprs[b].ty.starts_with("{"))
                             root = _root_ident(prog, b)
                             if caps.any(c => c.name == root)
-                                prog.errors.add(f"line {prog.exprs[id].line}: `{root}` was captured as a copy, so this change would be lost; return the new value")
+                                prog.errors.add(f"line {prog.exprs[id].line}: `{root}` was captured as a copy, so this change would be lost; return the new value, or keep it in a `Cell`")
                             end
                         end
                     _ => _ = 0
@@ -5020,6 +5048,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 prog.errors.add(f"line {prog.use_lines[au]}: `use {prog.use_paths[au]} as {prog.uses[au]}` names the module `{prog.uses[au]}`, so `{nm}` is unknown in this file; write `{prog.uses[au]}.` where the code says `{nm}.`, or remove ` as {prog.uses[au]}`")
             else if env.mods.contains(nm)
                 prog.errors.add(f"line {ln}: module `{nm}` is not imported; add `use {nm}` at the top")
+            else if nm == "Cell" or ast.is_cell_ty(nm)
+                prog.errors.add(f"line {ln}: `{nm}` is a type, not a value; `Cell(v)` makes a Cell that starts with the value `v`")
             else if ast.is_rule_ty(nm)
                 prog.errors.add(f"line {ln}: `{nm}` is a type, not a value; a rule value is the name of a rule that has this type")
             else
@@ -5793,6 +5823,18 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     else
                         prog.errors.add(f"line {ln}: `fs.Info` has no field `.{fname}`; it has `.size`, `.modified`, `.is_folder` and `.is_link`")
                     end
+                else if ast.is_cell_ty(bt)
+                    if fname == "get"
+                        ty = ast.cell_inner(bt)
+                    else if not (fname in ["is_pass", "is_fail", "is_hold", "is_absent"])
+                        cl = _val_label(prog, base)
+                        if fname == "set"
+                            prog.errors.add(f"line {ln}: `.set` needs the new value: `{cl}.set(v)`")
+                        else
+                            prog.errors.add(f"line {ln}: a Cell has no `.{fname}`; it has `.get` and `.set(v)`, so take the value first: `{cl}.get.{fname}`")
+                        end
+                        ty = "?"
+                    end
                 else if bt == "hash.State"
                     prog.errors.add(f"line {ln}: `hash.State` has no field `.{fname}`; use `hash.add(st, data)`, `hash.done(st)` or `hash.done_raw(st)`")
                 else if bt == "time.DateTime"
@@ -6057,6 +6099,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 end
                 prog = _check_expr(prog, env, a, a_want)
             end
+            cell_ty = ""    // L5: what a call on a Cell gives
             value_ty = ""   // L2: the rule type of the callee when it is a value
             // group 20 (F1): a name before an argument is read only by `data` and variant constructors; any other call says so
             named_ok = false
@@ -6110,6 +6153,18 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             else if _known_ty(bay)
                                 prog.errors.add(f"line {ln}: `Bytes(..)` takes Text or [Int], found {bay}")
                                 ty = "Bytes"
+                            end
+                        end
+                    else if cname == "Cell"
+                        ty = "?"
+                        if args.len != 1
+                            prog.errors.add(f"line {ln}: `Cell(..)` takes 1 argument (the value it starts with), found {args.len}")
+                        else
+                            cwhy = _cell_refused(prog, env, args[0])
+                            if cwhy != ""
+                                prog.errors.add(f"line {ln}: {cwhy}")
+                            else if prog.exprs[args[0]].ty != "?"
+                                ty = ast.cell_ty(prog.exprs[args[0]].ty)
                             end
                         end
                     else if cname == "Pass"
@@ -6220,7 +6275,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         prog.errors.add(f"line {ln}: `{cname}` is {_ty_show(ntw)}, not a rule, so it cannot be called{nfix}")
                     else
                         chint = _call_hint(cname)
-                        if cname == "action"
+                        if ast.is_cell_ty(cname)
+                            chint = "; the type comes from the value, so write `Cell(v)`"
+                        else if cname == "action"
                             chint = "; `action(..)` is a type, not a value: an action value is an inline rule that uses a capability, or any rule"
                         end
                         if chint == ""
@@ -6244,6 +6301,16 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                 prog.errors.add(f"line {ln}: a sort selector or direction needs a list or set")
                             end
                         end
+                    end
+                    if ast.is_cell_ty(bt)
+                        prog = _check_cell_call(prog, ln, base_id, mname, args)
+                        cell_ty = "Nothing"
+                        if mname != "set"
+                            cell_ty = "?"
+                        end
+                        // none of the built-in methods below is meant
+                        bt = "?"
+                        mname = ""
                     end
                     value_ty = _field_rule_ty(env, bt, mname)
                     if value_ty != ""
@@ -7087,6 +7154,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             end
             if value_ty != ""
                 ty = _rule_call_ty(value_ty)
+            end
+            if cell_ty != ""
+                ty = cell_ty
             end
             if not named_ok
                 named_at = -1
@@ -8130,7 +8200,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                 if root_nm != "" and root_nm in env.consts
                     prog.errors.add(f"line {st.line}: `{root_nm}` is a constant and cannot be changed; keep a value that changes in a variable")
                 end
-                if not _is_place(prog, target)
+                if not _is_place(prog, target) and not _through_cell(prog, target)
                     prog.errors.add(f"line {st.line}: the left side of `{op}` is not a variable, a field or a list/map slot, so nothing can be stored there; assign to a variable instead")
                 end
                 when tnode.kind
@@ -8167,7 +8237,9 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                             end
                             c_old = _ty_class(env.names[nm])
                             c_new = _ty_class(vty)
-                            if op != "=" and ast.is_rule_ty(env.names[nm])
+                            if op != "=" and ast.is_cell_ty(env.names[nm])
+                                prog.errors.add(f"line {st.line}: `{nm}` is a Cell, so `{op}` cannot change it; change what it holds with `{nm}.set({nm}.get ..)`")
+                            else if op != "=" and ast.is_rule_ty(env.names[nm])
                                 prog.errors.add(f"line {st.line}: `{nm}` holds a rule value (`{env.names[nm]}`), so `{op}` cannot change it")
                             else if op != "="
                                 prog = _no_rule_operand(prog, st.line, op, vty, val)
@@ -8184,7 +8256,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type{_hold_hint(vty, env.names[nm])}")
                             else if op == "=" and _bare_for_opt(env.names[nm], vty)
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type (take the value out first: `.or(default)` or a `when`)")
-                            else if op == "=" and (ast.is_rule_ty(env.names[nm]) or ast.is_rule_ty(vty)) and _known_ty(vty) and _known_ty(env.names[nm]) and not _type_compat(vty, env.names[nm])
+                            else if op == "=" and (ast.is_rule_ty(env.names[nm]) or ast.is_rule_ty(vty) or ast.is_cell_ty(env.names[nm]) or ast.is_cell_ty(vty)) and _known_ty(vty) and _known_ty(env.names[nm]) and not _type_compat(vty, env.names[nm])
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type")
                             else if op == "=" and c_old != "" and c_new != "" and c_old != c_new
                                 prog.errors.add(f"line {st.line}: `{nm}` holds {env.names[nm]} but this assigns {vty}; a variable keeps one type")
@@ -8202,6 +8274,11 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                         end
                     _ =>
                         prog = _check_expr(prog, env, target, "")
+                        if _through_cell(prog, target)
+                            prog.errors.add(f"line {st.line}: `.get` gives a copy of what the Cell holds, so `{op}` here would change only the copy; take the value into a variable, change that, and put it back with `.set(v)`")
+                        else if op != "=" and ast.is_cell_ty(prog.exprs[target].ty)
+                            prog.errors.add(f"line {st.line}: this is a Cell, so `{op}` cannot change it; change what it holds with `.set(v)`")
+                        end
                         croot2 = _const_root(prog, env, target)
                         if croot2 != "" and croot2 != root_nm
                             prog.errors.add(f"line {st.line}: `{croot2}` is a constant and cannot be changed; keep a value that changes in a variable")
@@ -8644,8 +8721,103 @@ rule _bad_key_in(t Text) Text
     ""
 end
 
+// A written `Cell<T>` whose `T` is not plain data, at any depth of `t`.
+rule _cell_type_err(prog ast.ProgramAst, env Env, ln Int, t Text, where Text) ast.ProgramAst
+    each w from t.words("[]{}:?!, ")
+        if ast.is_cell_ty(w)
+            inner = ast.cell_inner(w)
+            why = _cell_no(env, inner)
+            if why != ""
+                prog.errors.add(f"line {ln}: `{w}`{where}: {why}")
+            else if _bad_key_in(inner) != ""
+                prog.errors.add(f"line {ln}: a map key must be Text or Int, found {_bad_key_in(inner)} in `{w}`{where}")
+            end
+        else if ast.is_rule_ty(w)
+            rt = ast.rule_ty_parts(w)
+            each part from rt.params.concat([rt.ret, rt.err])
+                prog = _cell_type_err(prog, env, ln, part, where)
+            end
+        end
+    end
+    prog
+end
+
+// Why a Cell cannot hold a value of type `t`; "" when it can. It holds plain data only, which is what keeps cells from ever pointing at
+// each other: the runtime frees by counting, and a circle would never be freed.
+rule _cell_no(env Env, t Text) Text
+    cap = _held_in(env, t)
+    if cap == "" or cap == "state"
+        return ""
+    end
+    f"a Cell holds plain data only (numbers, text, lists, maps and records of them), so that cells never point at each other, and not {_cap_phrase(t, cap)}; keep that in its own variable or record field"
+end
+
+// Why `Cell(v)` cannot be made from the expression `id`; "" when it can.
+rule _cell_refused(prog ast.ProgramAst, env Env, id Int) Text
+    t = prog.exprs[id].ty
+    if t == "Nothing"
+        return "`Cell(..)` needs a value to start with, and this gives nothing"
+    end
+    if _top_bang(t) >= 0 or t in ["Pass", "Fail"] or _yields_result(prog, id)
+        return "a Cell holds a plain value, not a result that may have failed; take the value out first (`?` or `.or(default)`)"
+    end
+    if t == "Option?"
+        return "cannot tell what this Cell holds from `Absent` alone; start it with `Hold(v)`, or with a rule that returns the type (`rule none() Text?`)"
+    end
+    if _open_ty(t)
+        return "cannot tell what this Cell holds; write the empty value with its type: `Cell([Int]())`, `Cell({Text: Int}())`"
+    end
+    if t == "" or t == "?"
+        if prog.errors.len > 0
+            return ""   // unknown because of an error reported above
+        end
+        return "cannot tell what this Cell holds; give it a value whose type is known"
+    end
+    _cell_no(env, t)
+end
+
+// `c.set(v)`, the only call on a Cell. The caller gives the call its type.
+rule _check_cell_call(prog ast.ProgramAst, ln Int, base_id Int, mname Text, args [Int]) ast.ProgramAst
+    lbl = _val_label(prog, base_id)
+    want = ast.cell_inner(prog.exprs[base_id].ty)
+    if mname == "get"
+        prog.errors.add(f"line {ln}: `.get` takes no brackets: write `{lbl}.get`")
+        return prog
+    end
+    if mname != "set"
+        prog.errors.add(f"line {ln}: a Cell has no `.{mname}(..)`; it has `.get` and `.set(v)`. To change what it holds, take the value (`v = {lbl}.get`), change `v`, and put it back: `{lbl}.set(v)`")
+        return prog
+    end
+    if args.len != 1
+        prog.errors.add(f"line {ln}: `.set(..)` takes 1 argument (the new value), found {args.len}")
+        return prog
+    end
+    prog = _coerce_to(prog, args[0], want, true)
+    got = _stored_ty(prog, args[0])
+    if _yields_result(prog, args[0]) or _top_bang(got) >= 0
+        prog.errors.add(f"line {ln}: `{lbl}` is a Cell of `{want}`, and this is a result that may have failed; take the value out first (`?` or `.or(default)`)")
+    else if not _value_fits(got, want)
+        prog.errors.add(f"line {ln}: `{lbl}` is a Cell of `{want}`, but `.set(..)` gives it `{got}`{_hold_hint(got, want)}{_jv_hint(got, want)}")
+    end
+    prog
+end
+
+// Is the place `id` inside what `.get` of a Cell gives (`c.get`, `c.get.name`, `c.get[0]`)?
+rule _through_cell(prog ast.ProgramAst, id Int) Bool
+    if id < 0 or id >= prog.exprs.len
+        return false
+    end
+    when prog.exprs[id].kind
+        ast.EField(b, m) => return b >= 0 and m == "get" and ast.is_cell_ty(prog.exprs[b].ty) or _through_cell(prog, b)
+        ast.EIndex(b, _) => return _through_cell(prog, b)
+        _ => return false
+    end
+    false
+end
+
 // A map type written with a key that is or holds a capability, at any depth of `t`; `where` says where the type is written.
 rule _cap_key_err(prog ast.ProgramAst, env Env, ln Int, t Text, where Text) ast.ProgramAst
+    prog = _cell_type_err(prog, env, ln, t, where)
     k = _cap_key_in(env, t)
     if k != ""
         prog.errors.add(f"line {ln}: a map key must be Text or Int, found {_cap_phrase(k, _held_in(env, k))}{where}; use a plain field as the key")
@@ -8897,6 +9069,13 @@ rule _unknown_type_name(env Env, t Text) Text
         if w in ["Int", "Float", "Bool", "Text", "Nothing", "Bytes", "System", "fails", "?", "Method", "NativeError"]
             continue
         end
+        if ast.is_cell_ty(w)
+            cin = _unknown_type_name(env, ast.cell_inner(w))
+            if cin != ""
+                return cin
+            end
+            continue
+        end
         if ast.is_rule_ty(w)
             rt = ast.rule_ty_parts(w)
             each inner from rt.params.concat([rt.ret, rt.err])
@@ -9050,6 +9229,12 @@ end
 
 // "unknown type" message for the name `w`, naming the closest known type when there is one.
 rule _unknown_type_msg(env Env, w Text, where Text) Text
+    if w == "Cell"
+        return f"`Cell` needs the type it holds {where}: write `Cell<Int>`"
+    end
+    if w.starts_with("Cell<")
+        return f"`{w}` {where}: a Cell is a shared place, not data, so it cannot be read from text; read the plain value and make the Cell from it: `Cell(v)`"
+    end
     cands = ["Int", "Float", "Bool", "Text", "Bytes", "Nothing"]
     each dn from env.datas.keys
         cands.add(dn)
@@ -9152,9 +9337,9 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
         seen_d.add(d.name)
     end
     // a type, choice or variant may not take the name of a built-in type or of `Pass`, `Fail`, `Hold`, `Absent`
-    reserved = ["Int", "Float", "Bool", "Text", "Bytes", "Nothing", "Hold", "Absent", "Pass", "Fail", "System"]
+    reserved = ["Int", "Float", "Bool", "Text", "Bytes", "Cell", "Nothing", "Hold", "Absent", "Pass", "Fail", "System"]
     each dr from prog.datas
-        if dr.name in ["Int", "Float", "Bool", "Text", "Bytes", "Nothing", "System"]
+        if dr.name in ["Int", "Float", "Bool", "Text", "Bytes", "Cell", "Nothing", "System"]
             prog.errors.add(f"line {dr.line}: `{dr.name}` is a built-in name and cannot name a data type; choose another name")
         else if (dr.name in ["Pass", "Fail", "Hold"] and dr.fields.len == 1) or (dr.name == "Absent" and dr.fields.len == 0)
             prog.errors.add(f"line {dr.line}: a data type named `{dr.name}` with that many fields cannot be told from the built-in `{dr.name}`; choose another name")
@@ -9220,6 +9405,7 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
                     uwhere2 = f"in `{uv.name}` of `{uc.name}`"
                     prog.errors.add(f"line {uc.line}: {_unknown_type_msg(env, uw2, uwhere2)}")
                 end
+                prog = _cell_type_err(prog, env, uc.line, uvf.ty, f" (in `{uv.name}` of `{uc.name}`)")
             end
         end
     end
@@ -9461,9 +9647,7 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
 
     // L2: a rule type reads as it is written (`rule(Int) Bool`)
     each oi from 0..prog.errors.len
-        if ast.has_rule_ty(prog.errors[oi])
-            prog.errors[oi] = ast.show_types(prog.errors[oi])
-        end
+        prog.errors[oi] = ast.show_types(prog.errors[oi])
     end
     prog
 end
@@ -9941,6 +10125,9 @@ rule _pure_member(prog ast.ProgramAst, b Int, nm Text) Bool
     if b < 0 or b >= prog.exprs.len
         return false
     end
+    if ast.is_cell_ty(prog.exprs[b].ty)
+        return nm == "get"
+    end
     k = _shape_kind(prog.exprs[b].ty)
     k in ["list", "map", "set", "text", "num"] and nm in _pure_names() and _pure_expr(prog, b, 0)
 end
@@ -10170,6 +10357,9 @@ rule _bare_msg(prog ast.ProgramAst, ex Int) Text
                 when prog.exprs[callee].kind
                     ast.EIdent(cn) =>
                         built = f"`{cn}(..)` builds a value and discards it here; assign it (`x = ...`), return it, or remove the line"
+                        if cn == "Cell"
+                            return built
+                        end
                         each d from prog.datas
                             if d.name == cn
                                 return built
@@ -10211,7 +10401,7 @@ end
 // A type that may carry an effect into a rule (`System`, `io.Out`, a plugin handle), or an unknown one.
 >> _cap_like("System") and _cap_like("io.Out") and _cap_like("?") and not _cap_like("Int") and not _cap_like("json.Value") and not _cap_like("fs.Error")
 rule _cap_like(t Text) Bool
-    t == "" or t == "?" or t == "System" or (t.contains(".") and t != "json.Value" and not t.ends_with(".Error"))
+    t == "" or t == "?" or t == "System" or ast.is_cell_ty(t) or (t.contains(".") and t != "json.Value" and not t.ends_with(".Error"))
 end
 
 // The warning for a pure value on its own line, or "".

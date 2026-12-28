@@ -1,0 +1,5 @@
+// L5: `.get` takes no brackets
+rule main(sys)
+    c = Cell(1)
+    sys.print(c.get())
+end

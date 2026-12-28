@@ -1,0 +1,12 @@
+// L5: nor records that hold one
+data Holder
+    c Cell<Int>
+    name Text
+end
+
+rule main(sys)
+    a = Holder(Cell(1), "a")
+    if a == a
+        sys.print("same")
+    end
+end

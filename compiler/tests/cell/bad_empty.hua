@@ -1,0 +1,5 @@
+// L5: an empty list says what it holds
+rule main(sys)
+    c = Cell([])
+    sys.print("a")
+end

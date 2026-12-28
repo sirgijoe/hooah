@@ -1,0 +1,7 @@
+// L5: nor made from JSON
+use json
+
+rule main(sys)
+    xs = json.parse<Cell<Int>>("1")
+    sys.print(xs.is_pass)
+end

@@ -1,0 +1,5 @@
+// L5: a Cell is not shown as a value
+rule main(sys)
+    c = Cell(1)
+    sys.print(c)
+end

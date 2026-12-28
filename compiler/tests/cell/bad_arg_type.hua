@@ -1,0 +1,8 @@
+// L5: a Cell of another type is another type
+rule f(c Cell<Int>) Int
+    c.get
+end
+
+rule main(sys)
+    sys.print(f(Cell("a")))
+end

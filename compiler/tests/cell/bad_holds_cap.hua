@@ -1,0 +1,5 @@
+// L5: a Cell may not hold a capability
+rule main(sys)
+    c = Cell(sys.out)
+    sys.print("a")
+end

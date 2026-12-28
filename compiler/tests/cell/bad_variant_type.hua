@@ -1,0 +1,9 @@
+// L5: in a choice as well
+choice Slot
+    Full(c Cell<rule(Int) Int>)
+    Empty
+end
+
+rule main(sys)
+    sys.print("a")
+end

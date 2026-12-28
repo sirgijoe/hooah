@@ -1,0 +1,6 @@
+// L5: `.get` is not a place
+rule main(sys)
+    c = Cell(1)
+    c.get += 2
+    sys.print(c.get)
+end

@@ -1,0 +1,10 @@
+// L5: nor ordered
+data Holder
+    c Cell<Int>
+    name Text
+end
+
+rule main(sys)
+    xs = [Holder(Cell(1), "a")]
+    sys.print(xs.sorted(.c).len)
+end
