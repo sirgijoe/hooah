@@ -406,6 +406,37 @@ rule engine() Text
     tls_raw.version()
 end
 
+// ---- signatures
+
+// The answer of `check_signature`: the signature is right, it is not, the text is no usable public key, the key is of another type or curve
+// than asked, or the library failed.
+choice SigCheck
+    SigRight
+    SigWrong
+    SigNoKey(why Text)
+    SigOtherKey(why Text)
+    SigFailed(why Text)
+end
+
+// Is `sig` a signature of `msg` by the public key `key_pem`? For the `crypto` plugin, which shares this plugin's Mbed TLS: a program uses
+// `crypto.verify_signature`. `kind`: 1 RSA PKCS#1 v1.5, 2 RSA-PSS, 3 ECDSA r||s, 4 ECDSA DER; `bits`: the curve, 256 or 384 (0 for RSA);
+// `digest`: 256, 384 or 512.
+rule check_signature(kind Int, bits Int, digest Int, key_pem Text, msg Bytes, sig Bytes) SigCheck
+    when tls_raw.check_sig(kind, bits, digest, key_pem, msg, sig)
+        Pass(n) =>
+            if n == 1
+                return SigRight
+            end
+            SigWrong
+        Fail(e) =>
+            when e.code
+                110 => SigNoKey(e.msg)
+                111 => SigOtherKey(e.msg)
+                _ => SigFailed(e.msg)
+            end
+    end
+end
+
 // ---- the fake
 
 rule fake() Fake

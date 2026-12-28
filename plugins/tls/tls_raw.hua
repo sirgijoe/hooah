@@ -25,3 +25,6 @@ native rule shutdown(s Session) Nothing fails NativeError
 // 0 handshaking, 1 open, 2 the peer sent close_notify, 3 failed, 4 shut
 native rule state(s Session) Int
 native rule version() Text
+// native/checksig.c: is `sig` a signature of `msg` by the public key `pem`? 1 yes, 0 no. kind: 1 RSA PKCS#1 v1.5, 2 RSA-PSS, 3 ECDSA r||s,
+// 4 ECDSA DER; bits: the curve (256, 384; 0 for RSA); digest: 256, 384 or 512
+native rule check_sig(kind Int, bits Int, digest Int, pem Text, msg Bytes, sig Bytes) Int fails NativeError

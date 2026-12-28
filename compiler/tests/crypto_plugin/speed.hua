@@ -1,0 +1,15 @@
+// How long the default password hash takes: prints the milliseconds of five runs, one a line. Used by run.sh and run.ps1.
+use crypto
+
+rule main(sys) fails Text
+    each _i from 0..5
+        t0 = sys.clock.mono_ms()
+        stored = crypto.hash_password(sys.random, "correct horse battery staple").or_err("hash_password failed")?
+        ms = sys.clock.mono_ms() - t0
+        if not crypto.verify_password("correct horse battery staple", stored).or(false)
+            return Fail("the hash does not verify")
+        end
+        sys.print(ms)
+    end
+    Pass(Nothing)
+end

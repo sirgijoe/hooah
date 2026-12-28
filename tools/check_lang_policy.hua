@@ -76,6 +76,7 @@ EXACT_ALLOWED = [
     "compiler/tests/postgres_plugin/record_fixtures.sh",
     "compiler/tests/rtcache/static.sh",
     "compiler/tests/tls_plugin/gen_fixtures.sh",
+    "compiler/tests/crypto_plugin/gen_fixtures.sh",
 ]
 
 rule _has_suffix(s Text, suffixes [Text]) Bool

@@ -1,0 +1,14 @@
+// One program with both plugins: they share the Mbed TLS of `tls`, and Monocypher's names clash with none of it.
+use crypto
+use tls
+
+rule both() Text
+    ok = crypto.verify_ed25519_raw(hex.decode("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a").or(Bytes("")), Bytes(""), hex.decode("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b").or(Bytes(""))).or(false)
+    n = net.fake()
+    l = n.listen("example.test:443").or(0)
+    started = tls.start_client(n, "example.test", 443, tls.default_options()).is_pass
+    n.close(l)
+    f"{tls.engine()} {ok} {started} {crypto.verify_signature(crypto.P256Raw, crypto.Sha256, "no key", Bytes(""), Bytes("")).is_fail}"
+end
+
+>> both() == "Mbed TLS 4.2.0 true true true"

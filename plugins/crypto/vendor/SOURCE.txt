@@ -1,0 +1,12 @@
+Monocypher 4.0.3, vendored unchanged. A build never downloads anything.
+
+version      4.0.3
+license      BSD-2-Clause OR CC0-1.0 (the user picks); the text is at the top of each file
+obtained     https://monocypher.org/download/monocypher-4.0.3.tar.gz, SHA-512 equal to the one monocypher.org publishes:
+             40904ada5c7ee4f7741733e38b69a30a4b0561cbffba5ffe7c2dce16136d540251ec0d9056ff606510d3b5b708fb8a40db7e0870d4a0b2dc17ba2bfb880f8965
+files        4 of the archive's, unchanged (also pinned in plugin.json "files"); SHA-256:
+  57eb914fc88136119bd41655cccb8c250048bf54d470540625186f8ab16f64be  monocypher/monocypher.c
+  c494da712122da7ff679fdcf318a5317e84972b6c950fe9d896212947797facd  monocypher/monocypher.h
+  60fce3578fb00b00da96490653d993c4cb427b1e1be38183285c66e04d22cc18  monocypher/monocypher-ed25519.c
+  abc4fad381879f5c29176ebe014b9189956b3dfe0a3e36459b6990bc57212380  monocypher/monocypher-ed25519.h
+used         crypto_ed25519_check only

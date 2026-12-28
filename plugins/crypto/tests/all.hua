@@ -1,0 +1,518 @@
+// crypto's own tests: the vectors of RFC 7914 (scrypt), RFC 7515 (JWT signatures) and RFC 8032 (Ed25519), signatures made by openssl
+// (fixtures.hua), every single-byte change of a message and a signature, and hostile keys and stored hashes. Fresh keys, the sanitizers
+// and the time of the default hash: compiler/tests/crypto_plugin. Run: hua test plugins/crypto/tests/all.hua
+use bits
+use crypto
+use fixtures
+use rfc
+
+rule _why(e crypto.Error) Text
+    when e
+        crypto.BadKey(w) => f"BadKey: {w}"
+        crypto.WrongKey(w) => f"WrongKey: {w}"
+        crypto.BadHash(w) => f"BadHash: {w}"
+        crypto.TooCostly(w) => f"TooCostly: {w}"
+        crypto.BadInput(w) => f"BadInput: {w}"
+        crypto.CryptoFailed(w) => f"CryptoFailed: {w}"
+    end
+end
+
+rule _hex(t Text) Bytes
+    hex.decode(t).or(Bytes("not hex"))
+end
+
+rule _b64(t Text) Bytes
+    base64.decode_bytes(t).or(Bytes("not base64"))
+end
+
+// base64url without `=`, as JWT writes it
+rule _url(t Text) Bytes
+    _b64(t.replace("-", "+").replace("_", "/") + "=".repeat((4 - t.len % 4) % 4))
+end
+
+// ---- scrypt
+
+rule vector(pw Text, salt Text, ln Int, r Int, p Int) Text
+    when crypto.scrypt(Bytes(pw), Bytes(salt), ln, r, p, 64)
+        Pass(b) => hex.encode(b)
+        Fail(e) => _why(e)
+    end
+end
+
+// RFC 7914, section 12 (N = 16, 1024, 16384); the fourth (N = 1048576, 1 GiB) is over the bounds
+>> vector("", "", 4, 1, 1) == "77d6576238657b203b19ca42c18a0497f16b4844e3074ae8dfdffa3fede21442fcd0069ded0948f8326a753a0fc81f17e8d3e0fb2e0d3628cf35e20c38d18906"
+>> vector("password", "NaCl", 10, 8, 16) == "fdbabe1c9d3472007856e7190d01e9fe7c6ad7cbc8237830e77376634b3731622eaf30d92e22a3886ff109279d9830dac727afb94a83ee6d8360cbdfa2cc0640"
+>> vector("pleaseletmein", "SodiumChloride", 14, 8, 1) == "7023bdcb3afd7348461c06cd81fd38ebfda8fbba904f8e3ea9b543f6545da1f2d5432955613f0fcf62d49705242a9af9e61e85dc0d651e40dfcf017b45575887"
+>> vector("pleaseletmein", "SodiumChloride", 20, 8, 1) == "TooCostly: these scrypt parameters need more than 256 MiB of memory"
+// section 11: the PBKDF2 that scrypt is built on is Hooah's own
+>> hash.pbkdf2_sha256("passwd", "salt", 1, 64) == "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783"
+>> hash.pbkdf2_sha256("Password", "NaCl", 80000, 64) == "4ddcd8f60b98be21830cee5ef22701f9641a4418d04c0414aeff08876b34ab56a1d425a1225833549adb841b51c9b3176a272bdebba1d078478f62b397f33c8d"
+
+rule cost(ln Int, r Int, p Int) Text
+    when crypto.scrypt(Bytes("x"), Bytes("y"), ln, r, p, 16)
+        Pass(b) => f"{b.len} bytes"
+        Fail(e) => _why(e).split(":")[0]
+    end
+end
+
+>> cost(1, 1, 1) == "16 bytes"
+>> cost(15, 1, 1) == "16 bytes"
+>> cost(16, 1, 1) == "TooCostly"
+>> cost(4, 32, 16) == "16 bytes"
+>> cost(18, 8, 2) == "16 bytes"
+>> cost(18, 8, 3) == "TooCostly"
+>> cost(18, 9, 1) == "TooCostly"
+>> cost(0, 8, 1) == "TooCostly"
+>> cost(21, 1, 1) == "TooCostly"
+>> cost(4, 0, 1) == "TooCostly"
+>> cost(4, 33, 1) == "TooCostly"
+>> cost(4, 8, 0) == "TooCostly"
+>> cost(4, 8, 17) == "TooCostly"
+>> cost(9223372036854775807, 9223372036854775807, 9223372036854775807) == "TooCostly"
+>> cost(-9223372036854775807, -1, -1) == "TooCostly"
+>> crypto.scrypt(Bytes("x"), Bytes("y"), 4, 1, 1, 0).is_fail
+>> crypto.scrypt(Bytes("x"), Bytes("y"), 4, 1, 1, 1025).is_fail
+>> crypto.scrypt(Bytes("x"), Bytes("y"), 4, 1, 1, 1024).is_pass
+>> crypto.scrypt(Bytes("x".repeat(1048577)), Bytes("y"), 4, 1, 1, 16).is_fail
+
+// ---- passwords
+
+rule hashed(seed Int, pw Text) Text
+    crypto.hash_password(rand.fake(seed), pw).or("failed")
+end
+
+rule check(pw Text, stored Text) Text
+    when crypto.verify_password(pw, stored)
+        Pass(ok) => Text(ok)
+        Fail(e) => _why(e)
+    end
+end
+
+rule round_trip(pw Text, other Text) Text
+    h = hashed(1, pw)
+    f"{h[0..22]} {h.len} {check(pw, h)} {check(other, h)}"
+end
+
+>> round_trip("correct horse", "correct horsf") == "\$scrypt\$ln=17,r=8,p=1\$ 88 true false"
+>> round_trip("", " ") == "\$scrypt\$ln=17,r=8,p=1\$ 88 true false"
+>> hashed(1, "a") != hashed(2, "a")
+>> crypto.hash_password(rand.fake(1), "é".repeat(2048)).is_pass
+>> crypto.hash_password(rand.fake(1), "é".repeat(2049)).is_fail
+>> check("x".repeat(4097), "") == "BadInput: the password is longer than 4096 bytes"
+
+// made by Python's hashlib.scrypt
+OTHER = "\$scrypt\$ln=10,r=8,p=2\$AAECAwQFBgcICQoLDA0ODw\$losytAae+gc320J2cf2x/9clnK8bcLIa3SdfnA01Doc"
+>> check("pässword", OTHER) == "true"
+>> check("password", OTHER) == "false"
+
+// Stored texts nobody should trust: each is refused by name, at once.
+rule hostile(cost Text) Text
+    check("x", f"\$scrypt\${cost}\$AAECAwQFBgcICQoLDA0ODw\$losytAae+gc320J2cf2x/9clnK8bcLIa3SdfnA01Doc").split(":")[0]
+end
+
+>> hostile("ln=10,r=8,p=2") == "false"
+>> hostile("ln=63,r=8,p=1") == "TooCostly"
+>> hostile("ln=20,r=8,p=1") == "TooCostly"
+>> hostile("ln=10,r=999,p=999") == "TooCostly"
+>> hostile("ln=17,r=8,p=16") == "TooCostly"
+>> hostile("ln=99999999999999999999,r=8,p=1") == "BadHash"
+>> hostile("ln=0,r=8,p=1") == "BadHash"
+>> hostile("ln=-1,r=8,p=1") == "BadHash"
+>> hostile("ln=010,r=8,p=2") == "BadHash"
+>> hostile("ln=+10,r=8,p=2") == "BadHash"
+>> hostile("ln= 10,r=8,p=2") == "BadHash"
+>> hostile("ln=ln=10,r=8,p=2") == "BadHash"
+>> hostile("r=8,ln=10,p=2") == "BadHash"
+>> hostile("ln=10,r=8") == "BadHash"
+>> hostile("ln=10,r=8,p=2,x=1") == "BadHash"
+>> hostile("") == "BadHash"
+
+rule refused(stored Text) Bool
+    check("x", stored).starts_with("BadHash: ")
+end
+
+>> refused("")
+>> refused("\$")
+>> refused("\$\$\$\$")
+>> refused("x".repeat(3000000))
+>> refused("\$".repeat(200))
+>> refused("\$2b\$12\$abcdefghijklmnopqrstuv")
+>> refused("\$scrypt\$ln=10,r=8,p=2\$\$")
+>> refused("\$scrypt\$ln=10,r=8,p=2\$AAECAwQFBgcICQoLDA0ODw\$")
+>> refused("\$scrypt\$ln=10,r=8,p=2\$AAECAwQFBgcICQoLDA0ODw\$AAAA")
+>> refused("\$scrypt\$ln=10,r=8,p=2\$AAAA\$losytAae+gc320J2cf2x/9clnK8bcLIa3SdfnA01Doc")
+>> refused("\$scrypt\$ln=10,r=8,p=2\$AAECAwQFBgcICQoLDA0ODw==\$losytAae+gc320J2cf2x/9clnK8bcLIa3SdfnA01Doc")
+>> refused("\$scrypt\$ln=10,r=8,p=2\$AAECAwQFBgcICQoLDA0ODx\$losytAae+gc320J2cf2x/9clnK8bcLIa3SdfnA01Doc")
+>> refused("\$scrypt\$ln=10,r=8,p=2\$AAECAwQF gcICQoLDA0ODw\$losytAae+gc320J2cf2x/9clnK8bcLIa3SdfnA01Doc")
+>> refused("\$scrypt\$ln=10,r=8,p=2\$AAECAwQFBgcICQoLDA0ODé\$losytAae+gc320J2cf2x/9clnK8bcLIa3SdfnA01Doc")
+>> refused(OTHER + "\n")
+>> refused(OTHER + "\$")
+
+// one character of the stored text changed to another: how many of these still verify (none may)
+rule changed_hash_ok(stored Text, pw Text) Int
+    n = 0
+    cs = stored.chars
+    each i from 0..cs.len
+        one = cs
+        one[i] = "A"
+        if cs[i] == "A"
+            one[i] = "B"
+        end
+        if crypto.verify_password(pw, one.join("")).or(false)
+            n += 1
+        end
+    end
+    n
+end
+
+>> changed_hash_ok(OTHER, "pässword") == 0
+
+// ---- RSA and ECDSA
+
+rule _scheme(name Text) crypto.Scheme
+    when name
+        "pkcs1" => crypto.RsaPkcs1
+        "pss" => crypto.RsaPss
+        "p256raw" => crypto.P256Raw
+        "p256der" => crypto.P256Der
+        "p384raw" => crypto.P384Raw
+        _ => crypto.P384Der
+    end
+end
+
+rule _digest(d Int) crypto.Digest
+    when d
+        256 => crypto.Sha256
+        384 => crypto.Sha384
+        _ => crypto.Sha512
+    end
+end
+
+rule _key(name Text) Text
+    _b64(fixtures.KEYS[name]).as_text.or("")
+end
+
+rule _sig(name Text) Bytes
+    _b64(fixtures.SIGS[name])
+end
+
+rule _msg() Bytes
+    _b64(fixtures.MSG)
+end
+
+rule verdict(scheme Text, digest Int, key Text, msg Bytes, sig Bytes) Text
+    when crypto.verify_signature(_scheme(scheme), _digest(digest), key, msg, sig)
+        Pass(ok) => Text(ok)
+        Fail(e) => _why(e)
+    end
+end
+
+rule _key_for(scheme Text) Text
+    if scheme.starts_with("p256")
+        return _key("p256")
+    end
+    if scheme.starts_with("p384")
+        return _key("p384")
+    end
+    _key("rsa2048")
+end
+
+SCHEMES = ["pkcs1", "pss", "p256raw", "p256der", "p384raw", "p384der"]
+
+// For each signature of fixtures.hua, tried as every scheme with every digest on the key of that scheme: the ones that are right.
+rule right_pairs() [Text]
+    out = [Text]()
+    each made from SCHEMES
+        each md from [256, 384, 512]
+            sig = _sig(f"{made}-{md}")
+            each s from SCHEMES
+                each d from [256, 384, 512]
+                    if verdict(s, d, _key_for(s), _msg(), sig) == "true"
+                        out.add(f"{made}-{md}={s}-{d}")
+                    end
+                end
+            end
+        end
+    end
+    out
+end
+
+rule all_pairs() [Text]
+    out = [Text]()
+    each s from SCHEMES
+        each d from [256, 384, 512]
+            out.add(f"{s}-{d}={s}-{d}")
+        end
+    end
+    out
+end
+
+>> right_pairs() == all_pairs()
+
+// `b` with byte i changed
+rule _flip(b Bytes, i Int, mask Int) Bytes
+    xs = b.to_list
+    xs[i] = bits.xor(xs[i], mask)
+    Bytes(xs).or(Bytes(""))
+end
+
+// Every single byte of the message, then of the signature, changed: what was not "false" (nothing may be).
+rule flips(scheme Text, digest Int) [Text]
+    out = [Text]()
+    key = _key_for(scheme)
+    sig = _sig(f"{scheme}-{digest}")
+    msg = _msg()
+    each mask from [1, 128]
+        each i from 0..msg.len
+            v = verdict(scheme, digest, key, _flip(msg, i, mask), sig)
+            if v != "false"
+                out.add(f"msg {i} {mask}: {v}")
+            end
+        end
+        each j from 0..sig.len
+            v = verdict(scheme, digest, key, msg, _flip(sig, j, mask))
+            if v != "false"
+                out.add(f"sig {j} {mask}: {v}")
+            end
+        end
+    end
+    out
+end
+
+>> flips("pkcs1", 256) == []
+>> flips("pss", 256) == []
+>> flips("p256raw", 256) == []
+>> flips("p256der", 256) == []
+>> flips("p384raw", 384) == []
+>> flips("p384der", 384) == []
+
+// A signature cut to every length, and made longer: what was not "false".
+rule lengths(scheme Text, digest Int) [Text]
+    out = [Text]()
+    sig = _sig(f"{scheme}-{digest}")
+    each n from 0..sig.len
+        v = verdict(scheme, digest, _key_for(scheme), _msg(), sig[0..n])
+        if v != "false"
+            out.add(f"{n}: {v}")
+        end
+    end
+    each extra from [Bytes([0]).or(Bytes("")), sig, Bytes("x".repeat(100000))]
+        v = verdict(scheme, digest, _key_for(scheme), _msg(), sig.concat(extra))
+        if v != "false"
+            out.add(f"longer: {v}")
+        end
+        w = verdict(scheme, digest, _key_for(scheme), _msg(), extra.concat(sig))
+        if w != "false"
+            out.add(f"longer in front: {w}")
+        end
+    end
+    out
+end
+
+>> lengths("pkcs1", 256) == []
+>> lengths("pss", 256) == []
+>> lengths("p256raw", 256) == []
+>> lengths("p256der", 256) == []
+>> lengths("p384raw", 384) == []
+>> lengths("p384der", 384) == []
+
+rule on_p256(scheme Text, sig_hex Text) Text
+    verdict(scheme, 256, _key("p256"), _msg(), _hex(sig_hex))
+end
+
+// r and s zero, r and s the order of the curve, and DER that is not strict (long length, padded, negative, something after it)
+>> on_p256("p256raw", "00".repeat(64)) == "false"
+>> on_p256("p256raw", "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551".repeat(2)) == "false"
+>> on_p256("p256der", "3006020100020100") == "false"
+>> on_p256("p256der", "3006020101020101") == "false"
+>> on_p256("p256der", "3080020101020101") == "false"
+>> on_p256("p256der", "30ff020101020101") == "false"
+>> on_p256("p256der", "3006027f01020101") == "false"
+>> on_p256("p256der", "3006020101027f01") == "false"
+
+// the right signature with its SEQUENCE length in the long form (81 nn), which a loose reader takes
+rule long_form() Text
+    sig = _sig("p256der-256")
+    head = Bytes([48, 129, sig.len - 2]).or(Bytes(""))
+    verdict("p256der", 256, _key("p256"), _msg(), head.concat(sig[2..sig.len]))
+end
+
+>> long_form() == "false"
+
+// an RSA signature that is a larger number than the modulus (the library calls that an internal failure)
+>> verdict("pkcs1", 256, _key("rsa2048"), _msg(), _hex("ff".repeat(256))) == "false"
+>> verdict("pss", 256, _key("rsa2048"), _msg(), _hex("ff".repeat(256))) == "false"
+>> verdict("pkcs1", 256, _key("rsa2048"), _msg(), _hex("00".repeat(256))) == "false"
+// two numbers that open to a PSS block with the right last byte and the unused top bit set (the library calls that a bad argument)
+>> verdict("pss", 256, _key("rsa2048"), _msg(), _hex("00".repeat(254) + "027d")) == "false"
+>> verdict("pss", 256, _key("rsa2048"), _msg(), _hex("00".repeat(254) + "08d6")) == "false"
+// PSS with a salt that is not as long as the digest
+>> verdict("pss", 256, _key("rsa2048"), _msg(), _sig("psssalt20-256")) == "false"
+// the older "BEGIN RSA PUBLIC KEY" form, Windows line ends, text around the key
+>> verdict("pkcs1", 256, _key("rsa2048old"), _msg(), _sig("pkcs1-256")) == "true"
+>> verdict("pkcs1", 256, _key("rsa2048").replace("\n", "\r\n"), _msg(), _sig("pkcs1-256")) == "true"
+>> verdict("pkcs1", 256, "my key\n" + _key("rsa2048") + "end\n", _msg(), _sig("pkcs1-256")) == "true"
+// an empty and a large message
+>> verdict("p256raw", 256, _key("p256"), Bytes(""), _sig("p256raw-256")) == "false"
+>> verdict("p256raw", 256, _key("p256"), Bytes("x".repeat(20000000)), _sig("p256raw-256")) == "false"
+
+// RFC 7515, A.2 and A.3
+>> verdict("pkcs1", 256, _b64(rfc.RS256_KEY).as_text.or(""), Bytes(rfc.RS256_INPUT), _url(rfc.RS256_SIG)) == "true"
+>> verdict("p256raw", 256, _b64(rfc.ES256_KEY).as_text.or(""), Bytes(rfc.ES256_INPUT), _url(rfc.ES256_SIG)) == "true"
+>> verdict("p256raw", 256, _b64(rfc.ES256_KEY).as_text.or(""), Bytes(rfc.ES256_INPUT + "x"), _url(rfc.ES256_SIG)) == "false"
+
+// ---- keys that do not do
+
+rule with_key(scheme Text, key Text) Text
+    verdict(scheme, 256, key, _msg(), _sig(f"{scheme}-256"))
+end
+
+>> with_key("pkcs1", _key("p256")) == "WrongKey: an RSA key is needed"
+>> with_key("pss", _key("p384")) == "WrongKey: an RSA key is needed"
+>> with_key("p256raw", _key("rsa2048")) == "WrongKey: an EC key on P-256 is needed"
+>> with_key("p256der", _key("p384")) == "WrongKey: an EC key on P-256 is needed"
+>> with_key("p384raw", _key("p256")) == "WrongKey: an EC key on P-384 is needed"
+>> with_key("p384der", _key("p521")) == "WrongKey: an EC key on P-384 is needed"
+>> with_key("p256raw", _key("ed25519")) == "WrongKey: this is an Ed25519 key: use verify_ed25519"
+>> with_key("pkcs1", _key("ed25519")) == "WrongKey: this is an Ed25519 key: use verify_ed25519"
+>> with_key("p256raw", _key("k256")).starts_with("BadKey: ")
+>> verdict("pkcs1", 256, _key("rsa1024"), _msg(), _sig("short-256")) == "BadKey: the RSA key must have 2048 to 4096 bits"
+>> with_key("pkcs1", "") == "BadKey: no PEM public key in the text (-----BEGIN PUBLIC KEY-----)"
+>> with_key("pkcs1", "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n") == "BadKey: this is a private key; give the public key"
+>> with_key("p256raw", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n") == "BadKey: this is a certificate; give its public key"
+>> with_key("p256raw", "-----BEGIN PUBLIC KEY-----\n-----END PUBLIC KEY-----\n").starts_with("BadKey: ")
+>> with_key("p256raw", "-----BEGIN PUBLIC KEY-----\n!!!!\n-----END PUBLIC KEY-----\n").starts_with("BadKey: ")
+>> with_key("p256raw", "-----BEGIN PUBLIC KEY-----").starts_with("BadKey: ")
+>> with_key("p256raw", "-----END PUBLIC KEY-----\n-----BEGIN PUBLIC KEY-----\n").starts_with("BadKey: ")
+>> with_key("pkcs1", "-----BEGIN RSA PUBLIC KEY-----\nMAA=\n-----END RSA PUBLIC KEY-----\n").starts_with("BadKey: ")
+>> with_key("p256raw", "x".repeat(3000000)) == "BadKey: the key text is longer than 16384 bytes"
+
+rule _pem(der Bytes) Text
+    "-----BEGIN PUBLIC KEY-----\n" + base64.encode(der) + "\n-----END PUBLIC KEY-----\n"
+end
+
+rule _der(key Text) Bytes
+    ls = _key(key).trim.lines
+    _b64(ls[1..ls.len - 1].join(""))
+end
+
+// The DER of a key cut at every length and with every byte changed: how often the right signature was still called right. Changing an EC
+// key must give 0; the answer is an error or "false", never a crash. (An RSA key has bytes that do not matter: the NULL after its name.)
+rule broken_keys(key Text, scheme Text) Int
+    n = 0
+    der = _der(key)
+    each i from 0..der.len
+        if with_key(scheme, _pem(der[0..i])) == "true" or with_key(scheme, _pem(_flip(der, i, 1))) == "true" or with_key(scheme, _pem(_flip(der, i, 255))) == "true"
+            n += 1
+        end
+    end
+    n
+end
+
+>> with_key("p256raw", _pem(_der("p256"))) == "true"
+>> broken_keys("p256", "p256raw") == 0
+>> broken_keys("p384", "p384der") == 0
+>> broken_keys("rsa2048", "pkcs1") < 3
+
+// ---- Ed25519
+
+rule ed(key Bytes, msg Bytes, sig Bytes) Text
+    when crypto.verify_ed25519_raw(key, msg, sig)
+        Pass(ok) => Text(ok)
+        Fail(e) => _why(e)
+    end
+end
+
+rule ed_pem(key Text, msg Bytes, sig Bytes) Text
+    when crypto.verify_ed25519(key, msg, sig)
+        Pass(ok) => Text(ok)
+        Fail(e) => _why(e)
+    end
+end
+
+// the RFC 8032 vectors, each with the raw key and with the same key as PEM
+rule ed_vectors() [Text]
+    out = [Text]()
+    each v from rfc.ED25519
+        pem = _pem(_hex("302a300506032b6570032100" + v.key))
+        out.add(ed(_hex(v.key), _hex(v.msg), _hex(v.sig)) + " " + ed_pem(pem, _hex(v.msg), _hex(v.sig)))
+    end
+    out
+end
+
+>> ed_vectors() == ["true true", "true true", "true true", "true true", "true true"]
+
+// every byte of the message, the signature and the key of vector `n` changed, and every length of the signature: what was right all the same
+rule ed_changes(n Int) [Text]
+    out = [Text]()
+    v = rfc.ED25519[n]
+    key = _hex(v.key)
+    msg = _hex(v.msg)
+    sig = _hex(v.sig)
+    each mask from [1, 128]
+        each i from 0..msg.len
+            if ed(key, _flip(msg, i, mask), sig) != "false"
+                out.add(f"msg {i}")
+            end
+        end
+        each j from 0..64
+            if ed(key, msg, _flip(sig, j, mask)) != "false"
+                out.add(f"sig {j}")
+            end
+        end
+        each k from 0..32
+            if ed(_flip(key, k, mask), msg, sig) == "true"
+                out.add(f"key {k}")
+            end
+        end
+    end
+    each m from 0..64
+        if ed(key, msg, sig[0..m]) != "false"
+            out.add(f"length {m}")
+        end
+    end
+    out
+end
+
+>> ed_changes(0) == []
+>> ed_changes(2) == []
+>> ed_changes(3) == []
+>> ed_changes(4) == []
+
+>> ed(_hex(rfc.ED25519[0].key), Bytes(""), _hex(rfc.ED25519[0].sig + "00")) == "false"
+>> ed(_hex(rfc.ED25519[0].key), Bytes(""), _hex(rfc.ED25519_S_PLUS_L)) == "false"
+>> ed(_hex(rfc.ED25519[0].key)[0..31], Bytes(""), _hex(rfc.ED25519[0].sig)) == "BadKey: an Ed25519 public key has 32 bytes"
+>> ed(Bytes(""), Bytes(""), Bytes("")) == "BadKey: an Ed25519 public key has 32 bytes"
+>> ed(_hex(rfc.ED25519[0].key + "00"), Bytes(""), _hex(rfc.ED25519[0].sig)) == "BadKey: an Ed25519 public key has 32 bytes"
+
+// Keys of small order. With the first one, R = B and S = 1 is a "signature" of every message for a check that takes such keys.
+FORGED = "5866666666666666666666666666666666666666666666666666666666666666" + "0100000000000000000000000000000000000000000000000000000000000000"
+rule _small() [Text]
+    ["01" + "00".repeat(31), "00".repeat(32), "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05", "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a", "ec" + "ff".repeat(30) + "7f", "ed" + "ff".repeat(30) + "7f", "ee" + "ff".repeat(30) + "7f"]
+end
+
+rule small_refused() Int
+    n = 0
+    each k from _small()
+        each key from [_hex(k), _flip(_hex(k), 31, 128)]
+            if ed(key, Bytes("any"), _hex(FORGED)) == "BadKey: the Ed25519 public key is a point of small order"
+                n += 1
+            end
+        end
+    end
+    n
+end
+
+>> small_refused() == 14
+
+>> ed_pem(_key("ed25519"), _msg(), _sig("ed25519")) == "true"
+>> ed_pem(_key("ed25519").replace("\n", "\r\n"), _msg(), _sig("ed25519")) == "true"
+>> ed_pem(_key("ed25519"), Bytes("x"), _sig("ed25519")) == "false"
+>> ed_pem(_key("p256"), _msg(), _sig("ed25519")) == "WrongKey: an Ed25519 key is needed"
+>> ed_pem(_key("rsa2048"), _msg(), _sig("ed25519")) == "WrongKey: an Ed25519 key is needed"
+>> ed_pem("", _msg(), _sig("ed25519")).starts_with("BadKey: ")
+>> ed_pem("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n", _msg(), _sig("ed25519")) == "BadKey: this is a private key; give the public key"
+>> ed_pem("-----BEGIN PUBLIC KEY-----\nMCow", _msg(), _sig("ed25519")) == "BadKey: the PEM text has no end line"
+>> ed_pem("-----BEGIN PUBLIC KEY-----\n!!\n-----END PUBLIC KEY-----", _msg(), _sig("ed25519")).starts_with("BadKey: ")
+>> ed_pem(_pem(_der("ed25519").concat(Bytes("x"))), _msg(), _sig("ed25519")).starts_with("BadKey: ")
+>> ed_pem("x".repeat(3000000), _msg(), _sig("ed25519")) == "BadKey: the key text is longer than 16384 bytes"

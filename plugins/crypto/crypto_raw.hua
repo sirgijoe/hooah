@@ -1,0 +1,6 @@
+// The native half of crypto: signatures only. The C side is native/shim.c (hp_crypto_<name>). Use the `crypto` module, not this one.
+
+// scryptROMix (RFC 7914) with N = 2^ln on each of the `p` blocks of 128 * r bytes in `b`
+native rule mix(b Bytes, ln Int, r Int, p Int) Bytes fails NativeError
+// Ed25519 (RFC 8032): is `sig` a signature of `msg` by the 32-byte public key `key`?
+native rule ed25519(key Bytes, msg Bytes, sig Bytes) Bool fails NativeError

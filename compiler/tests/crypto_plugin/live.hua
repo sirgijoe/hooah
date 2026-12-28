@@ -1,0 +1,85 @@
+// Fresh keys and signatures from gen_fixtures.sh:  live <folder>. Each signature must be right with its own key and wrong with every
+// single byte of the message or the signature changed. Prints one line for what went wrong and "ok <signatures> <changes>".
+use bits
+use crypto
+
+data Case
+    name Text
+    key Text
+    scheme crypto.Scheme
+end
+
+rule _flip(b Bytes, i Int, mask Int) Bytes
+    xs = b.to_list
+    xs[i] = bits.xor(xs[i], mask)
+    Bytes(xs).or(Bytes(""))
+end
+
+rule _cases() [Case]
+    [Case("pkcs1", "rsa2048", crypto.RsaPkcs1), Case("pss", "rsa2048", crypto.RsaPss), Case("pkcs14096", "rsa4096", crypto.RsaPkcs1), Case("pss4096", "rsa4096", crypto.RsaPss), Case("p256raw", "p256", crypto.P256Raw), Case("p256der", "p256", crypto.P256Der), Case("p384raw", "p384", crypto.P384Raw), Case("p384der", "p384", crypto.P384Der)]
+end
+
+rule _digest(d Int) crypto.Digest
+    when d
+        256 => crypto.Sha256
+        384 => crypto.Sha384
+        _ => crypto.Sha512
+    end
+end
+
+rule _check(c Case, d Int, key Text, msg Bytes, sig Bytes) Text
+    when crypto.verify_signature(c.scheme, _digest(d), key, msg, sig)
+        Pass(ok) => Text(ok)
+        Fail(e) => Text(e)
+    end
+end
+
+rule _check_ed(pem Text, msg Bytes, sig Bytes) Text
+    when crypto.verify_ed25519(pem, msg, sig)
+        Pass(ok) => Text(ok)
+        Fail(e) => Text(e)
+    end
+end
+
+rule main(sys) fails Text
+    dir = sys.args[0]
+    msg = sys.files.read_bytes(path.join(dir, "msg.bin")).or_err("no msg.bin")?
+    sigs = 0
+    changes = 0
+    each c from _cases()
+        key = sys.files.read(path.join(dir, c.key + ".pem")).or_err("no key")?
+        each d from [256, 384, 512]
+            sig = sys.files.read_bytes(path.join(dir, f"{c.name}-{d}.sig")).or_err("no signature")?
+            got = _check(c, d, key, msg, sig)
+            if got != "true"
+                sys.print(f"FAIL {c.name}-{d}: {got}")
+            end
+            sigs += 1
+            each i from 0..msg.len + sig.len
+                bad = ""
+                if i < msg.len
+                    bad = _check(c, d, key, _flip(msg, i, 1 + i % 255), sig)
+                else
+                    bad = _check(c, d, key, msg, _flip(sig, i - msg.len, 1 + i % 255))
+                end
+                if bad != "false"
+                    sys.print(f"FAIL {c.name}-{d}, byte {i} changed: {bad}")
+                end
+                changes += 1
+            end
+        end
+    end
+    pem = sys.files.read(path.join(dir, "ed25519.pem")).or_err("no key")?
+    esig = sys.files.read_bytes(path.join(dir, "ed25519.sig")).or_err("no signature")?
+    if _check_ed(pem, msg, esig) != "true"
+        sys.print("FAIL ed25519")
+    end
+    each j from 0..64
+        if _check_ed(pem, msg, _flip(esig, j, 1 + j)) != "false"
+            sys.print(f"FAIL ed25519, byte {j} changed")
+        end
+        changes += 1
+    end
+    sys.print(f"ok {sigs + 1} {changes}")
+    Pass(Nothing)
+end
