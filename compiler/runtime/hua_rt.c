@@ -5967,7 +5967,7 @@ static int cmp_sort_asc(const void* pa, const void* pb) {
     const SortEntry* b = (const SortEntry*)pb;
     int c = cmp_hua_val(a->key, b->key);
     if (c != 0) return c;
-    return a->idx < b->idx ? -1 : 1;
+    return (a->idx > b->idx) - (a->idx < b->idx);
 }
 
 static int cmp_sort_desc(const void* pa, const void* pb) {
@@ -5975,7 +5975,7 @@ static int cmp_sort_desc(const void* pa, const void* pb) {
     const SortEntry* b = (const SortEntry*)pb;
     int c = cmp_hua_val(a->key, b->key);
     if (c != 0) return -c;
-    return a->idx < b->idx ? -1 : 1;
+    return (a->idx > b->idx) - (a->idx < b->idx);
 }
 
 HuaVal hua_list_sorted_field(HuaVal l, const char* fname, bool desc) {
@@ -6180,12 +6180,15 @@ HuaVal hua_list_fold_ii(HuaVal l, HuaVal start, HuaVal f, int64_t (*fn)(const Hu
 HuaVal hua_list_reversed(HuaVal l) {
     NOT_WRAPPED(l, "a list");
     if (l.tag == HUA_TEXT) {
-        HuaVal chs = hua_text_chars(l);
-        SB sb = {0};
-        sb_str(&sb, "");
-        for (int64_t i = chs.as.l->len - 1; i >= 0; i--) sb_str(&sb, chs.as.l->items[i].as.t);
-        HuaVal out = hua_text(sb.buf);
-        xfree(sb.buf);
+        const char* src = l.as.t;
+        size_t n = strlen(src), pos = n;
+        HuaVal out = hua_text_n(NULL, n);
+        for (size_t i = 0; i < n; ) {
+            size_t step = utf8_step(src, i);
+            pos -= step;
+            memcpy(out.as.t + pos, src + i, step);
+            i += step;
+        }
         return out;
     }
     HuaVal out = hua_list_new();
@@ -6249,11 +6252,11 @@ HuaVal hua_list_unique(HuaVal l) {
     HuaVal out = hua_list_new();
     if (l.tag != HUA_LIST || !l.as.l) return out;
     int64_t n = l.as.l->len;
-    /* all Int or all Text: use a hash set so large lists stay linear */
+    /* Homogeneous Int, Float or Text: preserve first occurrence with the internal hash table. */
     bool fast = n > 32;
     for (int64_t i = 0; fast && i < n; i++) {
         HuaTag tg = l.as.l->items[i].tag;
-        if (tg != l.as.l->items[0].tag || (tg != HUA_INT && tg != HUA_TEXT)) fast = false;
+        if (tg != l.as.l->items[0].tag || (tg != HUA_INT && tg != HUA_FLOAT && tg != HUA_TEXT)) fast = false;
     }
     if (fast) {
         HuaVal seen = hua_map_new();

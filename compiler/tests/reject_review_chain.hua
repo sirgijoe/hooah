@@ -1,0 +1,4 @@
+rule main(sys)
+    sys.print(1 < 2 in [false] < 3)
+    sys.print(1 < 2 not in [true] < 3)
+end

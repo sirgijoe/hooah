@@ -1,0 +1,4 @@
+rule main(sys)
+    xs = [4, 2]
+    sys.print(xs.max(0))
+end

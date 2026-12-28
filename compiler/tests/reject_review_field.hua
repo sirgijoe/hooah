@@ -1,0 +1,8 @@
+data Box
+    key [Int]
+end
+
+rule main(sys)
+    xs = [Box([3]), Box([1])]
+    sys.print(xs.sorted(.key))
+end

@@ -534,15 +534,6 @@ rule _parse_not(p Parser) ExprParse
     _parse_cmp(p)
 end
 
-rule _all_in(items [Text], allowed [Text]) Bool
-    each it from items
-        if not (it in allowed)
-            return false
-        end
-    end
-    true
-end
-
 rule _parse_cmp(p Parser) ExprParse
     lhs = _parse_range(p)
     if not lhs.ok
@@ -550,9 +541,11 @@ rule _parse_cmp(p Parser) ExprParse
     end
     p = lhs.p
     cur = lhs.id
+    // Membership interrupts a comparison. Never rebuild a chain across it.
     cmp_ops = [Text]()
     cmp_exprs = [Int]()
-    cmp_exprs.add(lhs.id)
+    cmp_exprs.add(cur)
+    cmp_line = _tok(p).line
     while true
         t = _tok(p)
         if t.kind == "OP" and t.val in ["==", "!=", "<", "<=", ">", ">="]
@@ -564,46 +557,47 @@ rule _parse_cmp(p Parser) ExprParse
             p = rhs.p
             cmp_ops.add(t.val)
             cmp_exprs.add(rhs.id)
-            if cmp_ops.len >= 2 and not (_all_in(cmp_ops, ["<", "<="]) or _all_in(cmp_ops, [">", ">="]))
+            first_op = cmp_ops[0]
+            if cmp_ops.len >= 2 and not ((first_op in ["<", "<="] and t.val in ["<", "<="]) or (first_op in [">", ">="] and t.val in [">", ">="]))
                 p = _err(p, t.line, "a comparison chain may only use `<` and `<=`, or `>` and `>=`, all pointing the same way (`0 <= i < n`); put the other comparison in parentheses, e.g. `(a < b) == c`")
                 return ExprParse(p, -1, false)
             end
+            continue
+        end
+        negated = t.kind == "KW" and t.val == "not" and _tok_at(p, 1).kind == "KW" and _tok_at(p, 1).val == "in"
+        member = negated or (t.kind == "KW" and t.val == "in")
+        if cmp_ops.len > 0
+            built = ExprParse(p, -1, false)
             if cmp_ops.len == 1
-                node = _add_expr(p, ast.EBinary(t.val, cur, rhs.id), t.line)
-                p = node.p
-                cur = node.id
+                built = _add_expr(p, ast.EBinary(cmp_ops[0], cur, cmp_exprs[1]), cmp_line)
             else
-                node = _add_expr(p, ast.EChain(cmp_ops, cmp_exprs), t.line)
-                p = node.p
-                cur = node.id
+                built = _add_expr(p, ast.EChain(cmp_ops, cmp_exprs), cmp_line)
             end
-            continue
+            p = built.p
+            cur = built.id
         end
-        if t.kind == "KW" and t.val == "in"
+        if not member
+            break
+        end
+        op = "in"
+        if negated
+            op = "not in"
             p = _bump(p)
-            rhs = _parse_range(p)
-            if not rhs.ok
-                return rhs
-            end
-            p = rhs.p
-            node = _add_expr(p, ast.EBinary("in", cur, rhs.id), t.line)
-            p = node.p
-            cur = node.id
-            continue
         end
-        if t.kind == "KW" and t.val == "not" and _tok_at(p, 1).kind == "KW" and _tok_at(p, 1).val == "in"
-            p = _bump(_bump(p))
-            rhs = _parse_range(p)
-            if not rhs.ok
-                return rhs
-            end
-            p = rhs.p
-            node = _add_expr(p, ast.EBinary("not in", cur, rhs.id), t.line)
-            p = node.p
-            cur = node.id
-            continue
+        rhs_in = _parse_range(_bump(p))
+        if not rhs_in.ok
+            return rhs_in
         end
-        break
+        node = _add_expr(rhs_in.p, ast.EBinary(op, cur, rhs_in.id), t.line)
+        p = node.p
+        cur = node.id
+        if cmp_ops.len > 0 and _tok(p).kind == "OP" and _tok(p).val in ["==", "!=", "<", "<=", ">", ">="]
+            p = _err(p, t.line, "put parentheses around membership between comparisons")
+            return ExprParse(p, -1, false)
+        end
+        cmp_ops = [Text]()
+        cmp_exprs = [cur]
+        cmp_line = _tok(p).line
     end
     ExprParse(p, cur, true)
 end

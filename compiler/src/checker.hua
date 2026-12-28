@@ -859,6 +859,24 @@ rule _is_place(prog ast.ProgramAst, id Int) Bool
     false
 end
 
+rule _can_order_pair(a Text, b Text) Bool
+    if a in ["?", ""] or b in ["?", ""]
+        return true
+    end
+    (_is_numeric(a) and _is_numeric(b)) or (a == "Text" and b == "Text")
+end
+
+// These binary cases already have a more specific message.
+rule _specific_order_error(a Text, b Text) Bool
+    if (a == "Bool" and b == "Bool") or a == "Bytes" or b == "Bytes"
+        return true
+    end
+    if (_is_opt(a) and _known_ty(a)) or (_is_opt(b) and _known_ty(b)) or a.contains("!") or b.contains("!")
+        return true
+    end
+    (_is_set(a) and a.ends_with("}")) or (_is_set(b) and b.ends_with("}"))
+end
+
 rule _orderable_elem(t Text) Bool
     t in ["Int", "Float", "Text", "Bool", "?", ""]
 end
@@ -1897,6 +1915,13 @@ rule _check_key_value(prog ast.ProgramAst, ln Int, aid Int, list_ty Text) ast.Pr
     prog
 end
 
+rule _bare_selector(prog ast.ProgramAst, id Int) Bool
+    when prog.exprs[id].kind
+        ast.EField(base, _) => return base < 0
+        _ => return false
+    end
+end
+
 // `.sorted(key)`: a key rule must exist and take exactly one parameter (the item).
 rule _check_sort_key(prog ast.ProgramAst, env Env, ln Int, aid Int, list_ty Text) ast.ProgramAst
     if aid < 0 or aid >= prog.exprs.len
@@ -1904,6 +1929,9 @@ rule _check_sort_key(prog ast.ProgramAst, env Env, ln Int, aid Int, list_ty Text
     end
     when _fn_arg_rule(prog, env, aid)
         Hold(kr) =>
+            if kr.err_ty != "" or not (kr.ret_ty in ["Int", "Float", "Bool", "Text"])
+                prog.errors.add(f"line {ln}: a sort key must return Int, Float, Bool or Text and cannot fail")
+            end
             if ast.is_action_ty(prog.exprs[aid].ty)
                 kact = _fn_arg_name(prog, aid)
                 prog.errors.add(f"line {ln}: `.sorted({kact})` takes a rule, but `{kact}` is an action, which may hold a capability; a list rule has no authority: sort by a plain field (`.sorted(.field)`), or work the keys out in an `each` loop first")
@@ -1915,13 +1943,26 @@ rule _check_sort_key(prog ast.ProgramAst, env Env, ln Int, aid Int, list_ty Text
                 prog.errors.add(f"line {ln}: `.sorted({kshown})` needs a rule that takes the item, but `{kshown}` takes {_cap_phrase(kr.params[0].ty, kcap)}; a list rule has no authority: sort by a plain field (`.sorted(.field)`), or work the keys out in an `each` loop first")
                 return prog
             end
-        Absent => _ = 0
+        Absent =>
+            // A typed local gets the specific diagnostic below.
+            typed_local = false
+            when prog.exprs[aid].kind
+                ast.EIdent(local_name) => typed_local = env.names.contains(local_name) and _known_ty(env.names[local_name])
+                _ => _ = 0
+            end
+            if not typed_local and not _is_ident(prog, aid, "desc") and not _bare_selector(prog, aid)
+                prog.errors.add(f"line {ln}: expected a field, a key rule or desc in .sorted")
+                return prog
+            end
     end
     when prog.exprs[aid].kind
         ast.EIdent(nm) =>
             if nm == "desc"
                 if list_ty.starts_with("[") and _known_ty(list_ty)
                     prog = _no_cap_cmp(prog, env, ln, ".sorted(desc)", "order", _elem_type(list_ty))
+                    if not _orderable_elem(_elem_type(list_ty))
+                        prog.errors.add(f"line {ln}: .sorted(desc) needs a key for {_elem_type(list_ty)} items")
+                    end
                 end
                 return prog
             end
@@ -1948,15 +1989,16 @@ rule _check_sort_key(prog ast.ProgramAst, env Env, ln Int, aid Int, list_ty Text
                             if sf.name == mname
                                 sk_found = true
                                 prog = _no_cap_cmp(prog, env, ln, f".sorted(.{mname})", "order", sf.ty)
+                                if not _orderable_elem(sf.ty)
+                                    prog.errors.add(f"line {ln}: cannot sort by .{mname} of type {sf.ty}")
+                                end
                             end
                         end
                         if not sk_found
                             prog.errors.add(f"line {ln}: `.sorted(.{mname})`: `{sk_elem}` has no field `{mname}`")
                         end
                     Absent =>
-                        if _plain_type(sk_elem)
-                            prog.errors.add(f"line {ln}: `.sorted(.{mname})`: the items are {sk_elem}, which have no fields; use `.sorted` alone")
-                        end
+                        prog.errors.add(f"line {ln}: .sorted(.{mname}) needs a record field on {sk_elem}")
                 end
             end
             if sb >= 0 and not prog.exprs[sb].ty.starts_with("UserMod:")
@@ -2425,6 +2467,8 @@ rule _builtin_sig(kind Text, name Text) Text
         "list.reversed" => return "-"
         "list.first" => return "-"
         "list.last" => return "-"
+        "list.min" => return "-"
+        "list.max" => return "-"
         "list.sum" => return "-"
         "list.unique" => return "-"
         "bytes.get" => return "I"
@@ -2780,7 +2824,7 @@ rule _cls_ok(aty Text, cls Text, bt Text) Bool
         return false
     end
     // `Pass(..)`, `Fail(..)` or the nothing of a rule without a result is no plain value; only an item type that is a Result takes the first two
-    if aty in ["Pass", "Fail", "Nothing"] and not bt.contains("Nothing")
+    if aty in ["Pass", "Fail", "Nothing"]
         when cls
             "A" => return true
             "ER" => return true
@@ -2789,7 +2833,7 @@ rule _cls_ok(aty Text, cls Text, bt Text) Bool
             _ => return false
         end
     end
-    if not _known_ty(aty) or aty.contains("Nothing") or bt.contains("Nothing")
+    if not _known_ty(aty)
         return true
     end
     when cls
@@ -2840,7 +2884,7 @@ end
 // Check the argument count and the argument kinds of a call to a built-in method or function.
 rule _check_builtin(prog ast.ProgramAst, ln Int, bt Text, mname Text, args [Int]) ast.ProgramAst
     kind = _recv_kind(bt)
-    if kind == "" or bt.contains("Nothing")
+    if kind == ""
         return prog
     end
     sig = _builtin_sig(kind, mname)
@@ -2886,7 +2930,7 @@ rule _check_builtin(prog ast.ProgramAst, ln Int, bt Text, mname Text, args [Int]
         end
         hint = ""
         // `.count` and `.join` always need their argument (group 13: the bare property form is an error too)
-        if args.len == 0 and kind in ["text", "list", "map", "int", "float"] and not (mname in ["count", "join"])
+        if args.len == 0 and kind in ["text", "list", "map", "int", "float"] and not (mname in ["count", "join", "min", "max"])
             hint = f"; `.{mname}` with no argument is written without parentheses"
         end
         shape = names.join(" or ")
@@ -4883,6 +4927,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     prog.errors.add(f"line {ln}: `{nm}` is a module, not a value; use `{nm}.name(..)`")
                 end
             else if nm == "desc"
+                if want != "~sort"
+                    prog.errors.add(f"line {ln}: desc is only a direction inside .sorted")
+                end
                 ty = "SortDesc"
             else if _alias_use(prog, nm) >= 0
                 au = _alias_use(prog, nm)
@@ -5323,7 +5370,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     ty = lt
                 end
             else if op in ["==", "!=", "<", "<=", ">", ">=", "and", "or", "in", "not in"]
-                if op in ["<", "<=", ">", ">="] and ((_is_numeric(lt) and _plain_nonnum(rt)) or (_is_numeric(rt) and _plain_nonnum(lt)))
+                if op in ["<", "<=", ">", ">="] and not _can_order_pair(lt, rt) and not _specific_order_error(lt, rt)
                     prog.errors.add(f"line {ln}: cannot compare {lt} with {rt} using `{op}`")
                 end
                 if op in ["<", "<=", ">", ">="] and ((_is_opt(lt) and _known_ty(lt)) or (_is_opt(rt) and _known_ty(rt)) or lt.contains("!") or rt.contains("!"))
@@ -5425,14 +5472,24 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 end
                 ty = "Bool"
             end
-        ast.EChain(_, items) =>
-            each it from items
+        ast.EChain(ops, items) =>
+            prev_ty = "?"
+            each ci from 0..items.len
+                it = items[ci]
                 prog = _check_expr(prog, env, it, "")
-                prog = _no_cap_cmp(prog, env, ln, "a < b < c", "compare", prog.exprs[it].ty)
+                ct = prog.exprs[it].ty
+                prog = _no_cap_cmp(prog, env, ln, "a < b < c", "compare", ct)
+                if ci > 0 and not _can_order_pair(prev_ty, ct)
+                    prog.errors.add(f"line {ln}: cannot compare {prev_ty} with {ct} using {ops[ci-1]}")
+                end
+                prev_ty = ct
             end
             ty = "Bool"
         ast.EField(base, fname) =>
             if base < 0
+                if want != "~sort"
+                    prog.errors.add(f"line {ln}: .{fname} is only a selector inside .sorted")
+                end
                 ty = "FieldKey"
             else
                 base_want = ""
@@ -5858,9 +5915,11 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 _ => _ = 0
             end
             is_sorted_call = false
+            sort_syntax = false
             when prog.exprs[callee].kind
                 ast.EField(_, sm) =>
                     is_sorted_call = sm in ["sorted", "map", "keep", "any", "all"]
+                    sort_syntax = sm == "sorted"
                 _ => _ = 0
             end
             // an inline rule takes the types of its parameters from the receiver or the callee, so that is checked before the arguments
@@ -5896,6 +5955,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ast.EField(_, _) => a_want = "~key"
                         _ => _ = 0
                     end
+                end
+                if sort_syntax and (a_want == "~key") and (_is_ident(prog, a, "desc") or (ai0 == 0 and _bare_selector(prog, a)))
+                    a_want = "~sort"
                 end
                 if emit_lit
                     when prog.exprs[a].kind
@@ -6087,6 +6149,13 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         prog = _check_expr(prog, env, base_id, cbase_want)
                     end
                     bt = prog.exprs[base_id].ty
+                    if sort_syntax and not (_is_list(bt) or _is_set(bt))
+                        each sid_arg from args
+                            if prog.exprs[sid_arg].ty in ["FieldKey", "SortDesc"]
+                                prog.errors.add(f"line {ln}: a sort selector or direction needs a list or set")
+                            end
+                        end
+                    end
                     value_ty = _field_rule_ty(env, bt, mname)
                     if value_ty != ""
                         prog = _check_value_call(prog, ln, callee, value_ty, args)
@@ -6115,7 +6184,13 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         prog.errors.add(f"line {ln}: `.{mname}` reads a clock, found `{_ty_show(bt)}`; take the time from the clock capability: `sys.clock` in `main`, or pass `clock time.Clock` to the rule")
                         bt = "?"
                     end
+                    if mname in ["min", "max"] and _is_list(bt) and _recv_kind(bt) != "list" and args.len != 0
+                        prog.errors.add(f"line {ln}: list .{mname} takes no arguments")
+                    end
                     if mname == "sorted" and args.len >= 1 and (bt.starts_with("[") or bt == "?")
+                        if args.len == 2 and (not _is_ident(prog, args[1], "desc") or _is_ident(prog, args[0], "desc"))
+                            prog.errors.add(f"line {ln}: use one key followed by desc in .sorted(key, desc)")
+                        end
                         prog = _check_sort_key(prog, env, ln, args[0], bt)
                     end
                     if mname in ["map", "keep", "any", "all"] and bt.starts_with("[")
@@ -6839,6 +6914,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     else if mname in ["first", "last"] and (bt.starts_with("[") or bt == "?")
                         ty = _opt_of(_elem_type(bt))
                     else if mname in ["min", "max"]
+                        if _known_ty(bt) and not (_is_numeric(bt) or _is_list(bt))
+                            prog.errors.add(f"line {ln}: .{mname} needs a number or a list, found {bt}")
+                        end
                         if args.len == 0
                             if bt.starts_with("[") and not _orderable_elem(_elem_type(bt))
                                 prog.errors.add(f"line {ln}: `.{mname}` cannot compare `{_elem_type(bt)}` items; use a list of Int, Float, Text or Bool")

@@ -1,0 +1,3 @@
+rule main(sys)
+    sys.print([3, 2, 1].sorted(x => x, 9))
+end

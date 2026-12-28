@@ -812,8 +812,12 @@ rule lex(src Text) LexResult
                 end
             else
                 // decimal only: drop leading zeros so C never reads `010` as octal
-                while buf.len > 1 and buf.starts_with("0")
-                    buf = buf[1..buf.len]
+                first_digit = 0
+                while first_digit + 1 < buf.len and buf[first_digit] == "0"
+                    first_digit += 1
+                end
+                if first_digit > 0
+                    buf = buf[first_digit..]
                 end
                 too_big = buf.len > 19 or (buf.len == 19 and buf > "9223372036854775807")
                 if too_big

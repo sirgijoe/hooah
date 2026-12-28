@@ -2505,3 +2505,12 @@ reject	compiler/tests/core_names/reject_as_text_call.hua	`.as_text` is a propert
 reject	compiler/tests/reject_bare_in_result_list.hua	write the bare value as
 reject	compiler/tests/reject_bare_concat_result.hua	must be a list of the same type
 probe	compiler/tests/review_fixes/real.hua
+reject	compiler/tests/reject_review_name.hua	argument 1 of `[NothingHere].add` must b
+reject	compiler/tests/reject_review_minimum.hua	`[Int].min` takes no arguments, found 1
+reject	compiler/tests/reject_review_maximum.hua	`[Int].max` takes no arguments, found 1
+reject	compiler/tests/reject_review_chain.hua	put parentheses around membership betwee
+reject	compiler/tests/reject_review_field.hua	cannot sort by .key of type [Int]
+reject	compiler/tests/reject_review_second.hua	use one key followed by desc in .sorted(
+reject	compiler/tests/reject_review_selector.hua	.amount is only a selector inside .sorte
+reject	compiler/tests/reject_review_direction.hua	desc is only a direction inside .sorted
+reject	compiler/tests/reject_review_absent.hua	expected a field, a key rule or desc in

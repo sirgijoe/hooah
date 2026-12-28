@@ -1,0 +1,9 @@
+data NothingHere
+    n Int
+end
+
+rule main(sys)
+    xs = [NothingHere(1)]
+    xs.add(4)
+    sys.print(xs)
+end
