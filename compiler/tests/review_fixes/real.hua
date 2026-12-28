@@ -1,0 +1,28 @@
+// The runtime fixes from the Dec 2026 cold reviews, on the real system. Run by run.sh and run.ps1.
+rule main(sys)
+    if sys.args.len > 0 and sys.args[0] == "blowup"
+        sys.print("a".repeat(2_000).replace("a", "b".repeat(100_000)).len)
+        return
+    end
+    // a text past 128 MiB may still be edited, as long as the edit does not add more than that
+    big = "ab".repeat(67_000_000) + "ab".repeat(5_000_000)
+    shrunk = big.replace("a", "")
+    sys.print(f"shrink {shrunk.len}")
+    m = {"a": 1, "b": 2}
+    copy = m
+    gone = copy.remove("zz")
+    hit = copy.remove("a")
+    sys.print(f"remove {gone} {hit} {m.len} {copy.len}")
+    r = sys.proc.with_env({"HUA_REVIEW_VAR": "child-only"})
+    cmd = "echo $HUA_REVIEW_VAR; exit 7"
+    system = sys.os()
+    if system == "windows"
+        cmd = "echo %HUA_REVIEW_VAR%& exit /b 7"
+    end
+    when r.run(cmd)
+        Pass(res) => sys.print(f"child {res.stdout.trim} {res.code}")
+        Fail(e) => sys.print(f"run failed {e}")
+    end
+    mine = sys.env("HUA_REVIEW_VAR")
+    sys.print(f"parent {mine}")
+end

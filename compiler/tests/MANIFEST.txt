@@ -2502,3 +2502,6 @@ reject	compiler/tests/core_names/reject_state_arg.hua	argument 1 of `hash.done` 
 reject	compiler/tests/core_names/reject_state_const.hua	constant `S` is set by
 reject	compiler/tests/core_names/reject_as_text_list.hua	`.as_text` is for `[Int]` (code points) and `Bytes`
 reject	compiler/tests/core_names/reject_as_text_call.hua	`.as_text` is a property
+reject	compiler/tests/reject_bare_in_result_list.hua	write the bare value as
+reject	compiler/tests/reject_bare_concat_result.hua	must be a list of the same type
+probe	compiler/tests/review_fixes/real.hua

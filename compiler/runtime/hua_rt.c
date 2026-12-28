@@ -860,7 +860,27 @@ static uint64_t hua_mix64(uint64_t x) {
     return x ^ (x >> 31);
 }
 
+/* Map keys are hashed with a seed drawn once per run, so input chosen to collide (JSON keys, header names) cannot be prepared ahead.
+   Iteration order comes from entries[], never from the buckets, so programs print the same from run to run. */
+static uint64_t g_hash_k0, g_hash_k1;
+static bool g_hash_ready;
+static bool os_random_bytes(void* buf, size_t n);
+static void hash_seed(void) {
+    uint64_t k[2] = { 0, 0 };
+    if (!os_random_bytes(k, sizeof k)) { k[0] = hua_mix64((uint64_t)time(NULL)); k[1] = hua_mix64((uint64_t)(uintptr_t)&k); }
+    g_hash_k0 = k[0]; g_hash_k1 = k[1]; g_hash_ready = true;
+}
+/* eight bytes at a time through hua_mix64, starting from the secret seed: cheaper than SipHash on the short keys programs mostly use */
+static uint64_t hash_bytes(const unsigned char* s, size_t n) {
+    uint64_t h = g_hash_k0 ^ ((uint64_t)n * 0x9E3779B97F4A7C15ULL);
+    while (n > 8) { uint64_t m; memcpy(&m, s, 8); h = hua_mix64(h ^ m) + g_hash_k1; s += 8; n -= 8; }
+    uint64_t m = 0;
+    memcpy(&m, s, n);
+    return hua_mix64(h ^ m);
+}
+
 static uint64_t hua_val_hash(HuaVal k) {
+    if (!g_hash_ready) hash_seed();
     switch (k.tag) {
         case HUA_NOTHING: return 0x200ULL;
         case HUA_BOOL: return k.as.b ? 0x101ULL : 0x100ULL;
@@ -870,22 +890,17 @@ static uint64_t hua_val_hash(HuaVal k) {
             if (d == 0.0) d = 0.0;
             uint64_t bits = 0;
             memcpy(&bits, &d, sizeof(bits));
-            return hua_mix64(bits);
+            return hua_mix64(bits ^ g_hash_k0);
         }
         case HUA_FLOAT: {
             double d = k.as.f == 0.0 ? 0.0 : k.as.f;
             uint64_t bits = 0;
             memcpy(&bits, &d, sizeof(bits));
-            return hua_mix64(bits);
+            return hua_mix64(bits ^ g_hash_k0);
         }
         case HUA_TEXT: {
             const unsigned char* s = (const unsigned char*)(k.as.t ? k.as.t : "");
-            uint64_t h = 14695981039346656037ULL;
-            while (*s) {
-                h ^= (uint64_t)(*s++);
-                h *= 1099511628211ULL;
-            }
-            return hua_mix64(h);
+            return hash_bytes(s, strlen((const char*)s));
         }
         case HUA_LIST: {
             uint64_t h = 0x517CC1B727220A95ULL;
@@ -1218,7 +1233,8 @@ HuaVal hua_any_get(HuaVal c, HuaVal k) {
     NOT_WRAPPED(c, "a list or a map");
     if (c.tag == HUA_CAP && c.as.cap && c.as.cap->kind == CAP_HTTP) return hua_http_get(c, k);
     if (c.tag == HUA_MAP) return hua_map_get(c, k);
-    if (c.tag == HUA_BYTES) { NEED_INT(k); return hua_bytes_get(c, k.as.i); }
+    NEED_INT(k);
+    if (c.tag == HUA_BYTES) return hua_bytes_get(c, k.as.i);
     return hua_list_get(c, k.as.i);
 }
 
@@ -2253,6 +2269,8 @@ int64_t hua_ceil_i(double val) {
 
 int64_t hua_to_int_val(HuaVal v) {
     if (v.tag == HUA_FLOAT) return hua_f2i_checked(trunc(v.as.f));
+    if (v.tag == HUA_BOOL) return v.as.b ? 1 : 0;
+    if (v.tag != HUA_INT) hua_tag_fault("Int", v);
     return v.as.i;
 }
 
@@ -2634,6 +2652,8 @@ HuaVal hua_text_replace(HuaVal t, HuaVal old_s, HuaVal new_s) {
     size_t count = 1;
     const char* p = first + lo;
     while ((p = strstr(p, o)) != NULL) { count++; p += lo; }
+    /* the result may be longer than the text by at most HUA_MAX_TEXT: a large text can still be edited, a small one cannot blow up */
+    if (ln > lo && count > (size_t)HUA_MAX_TEXT / (ln - lo)) hua_fault("R809", "text too long (replace adds more than 134217728 bytes)");
     size_t out_len = ls - count * lo + count * ln;
     HuaStr* hs = (HuaStr*)xmalloc(sizeof(HuaStr) + out_len + 1);
     hs->rc = 1;
@@ -3088,6 +3108,7 @@ HuaVal hua_list_join(HuaVal l, HuaVal sep) {
         }
     }
     if (all_text) {
+        if (tot > (size_t)HUA_MAX_TEXT * 8) hua_fault("R809", "text too long (join makes more than 1073741824 bytes)");
         HuaStr* hs = (HuaStr*)xmalloc(sizeof(HuaStr) + tot + 1);
         hs->rc = 1;
         hs->cap = (int64_t)tot;
@@ -6499,6 +6520,7 @@ HuaVal hua_hex_text(HuaVal n, HuaVal width) {
    still small enough to have no hash table shifts its few entries down instead. */
 HuaVal hua_map_remove(HuaVal* m, HuaVal k) {
     if (!m || m->tag != HUA_MAP || !m->as.m) return hua_absent();
+    if (map_find_idx(m->as.m, k) < 0) return hua_absent();
     cow_map(m);
     HuaMap* mp = m->as.m;
     if (!mp->buckets || mp->bucket_cap <= 0) {
@@ -11697,28 +11719,42 @@ HuaVal hua_proc_run(HuaVal cap, HuaVal cmd) {
 #ifdef _WIN32
     /* the command is UTF-8 in Hooah: hand it to the shell wide, or a non-ASCII path in it would be read in the ANSI code page */
     wchar_t* wcmd = fs_wide(cstr);
-    /* with_env: _wpopen cannot take an environment, so the names are set in this process around the call and put back */
-    int64_t nov = 0;
-    wchar_t** ovn = NULL; wchar_t** ovold = NULL;
+    /* with_env: _wpopen cannot take an environment, so the shell is started here with its own block; ours is never changed */
+    FILE* fp = NULL;
+    HANDLE shell_proc = NULL;
     if (proc_has_env(cap)) {
-        HuaVal ks = hua_map_keys(*cap.as.cap->proc_env);
-        nov = ks.as.l->len;
-        ovn = (wchar_t**)xmalloc((size_t)nov * sizeof(wchar_t*));
-        ovold = (wchar_t**)xmalloc((size_t)nov * sizeof(wchar_t*));
-        for (int64_t i = 0; i < nov; i++) {
-            HuaVal o = hua_map_get(*cap.as.cap->proc_env, ks.as.l->items[i]);
-            ovn[i] = proc_wide(ks.as.l->items[i].as.t);
-            DWORD need = GetEnvironmentVariableW(ovn[i], NULL, 0);
-            ovold[i] = NULL;
-            if (need > 0) { ovold[i] = (wchar_t*)xmalloc((size_t)need * sizeof(wchar_t)); GetEnvironmentVariableW(ovn[i], ovold[i], need); }
-            wchar_t* wv = proc_wide(o.as.opt.inner->as.t);
-            SetEnvironmentVariableW(ovn[i], wv);
-            xfree(wv);
+        wchar_t comspec[1024];
+        DWORD cn = GetEnvironmentVariableW(L"COMSPEC", comspec, 1024);
+        if (cn == 0 || cn >= 1024) wcscpy(comspec, L"cmd.exe");
+        size_t len = wcslen(comspec) + wcslen(wcmd) + 8;
+        wchar_t* line = (wchar_t*)xmalloc(len * sizeof(wchar_t));
+        swprintf(line, len, L"\"%ls\" /c %ls", comspec, wcmd);
+        SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
+        HANDLE rd = NULL, wr = NULL;
+        if (CreatePipe(&rd, &wr, &sa, 0)) {
+            SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+            STARTUPINFOW si; PROCESS_INFORMATION pi;
+            memset(&si, 0, sizeof si); memset(&pi, 0, sizeof pi);
+            si.cb = sizeof si;
+            si.dwFlags = STARTF_USESTDHANDLES;
+            si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+            si.hStdOutput = wr;
+            si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+            wchar_t* wenv = proc_env_block(cap);
+            BOOL ok = CreateProcessW(NULL, line, NULL, NULL, TRUE, wenv ? CREATE_UNICODE_ENVIRONMENT : 0, wenv, NULL, &si, &pi);
+            xfree(wenv);
+            CloseHandle(wr);
+            if (ok) {
+                CloseHandle(pi.hThread);
+                shell_proc = pi.hProcess;
+                int fd = _open_osfhandle((intptr_t)rd, _O_RDONLY | _O_BINARY);
+                fp = fd >= 0 ? _fdopen(fd, "rb") : NULL;
+            } else CloseHandle(rd);
         }
+        xfree(line);
+    } else {
+        fp = _wpopen(wcmd, L"rb");
     }
-    FILE* fp = _wpopen(wcmd, L"rb");
-    for (int64_t i = 0; i < nov; i++) { SetEnvironmentVariableW(ovn[i], ovold[i]); xfree(ovn[i]); xfree(ovold[i]); }
-    xfree(ovn); xfree(ovold);
     xfree(wcmd);
 #else
     FILE* fp = NULL;
@@ -11752,7 +11788,15 @@ HuaVal hua_proc_run(HuaVal cap, HuaVal cmd) {
         sb_append(&sb, buf, nr);
     }
 #ifdef _WIN32
-    int rc = _pclose(fp);
+    int rc;
+    if (shell_proc) {
+        DWORD code = 1;
+        fclose(fp);
+        WaitForSingleObject(shell_proc, INFINITE);
+        GetExitCodeProcess(shell_proc, &code);
+        CloseHandle(shell_proc);
+        rc = (int)code;
+    } else rc = _pclose(fp);
 #else
     int st = 0;
     if (shell_pid >= 0) { fclose(fp); while (waitpid((pid_t)shell_pid, &st, 0) < 0 && errno == EINTR) {} }

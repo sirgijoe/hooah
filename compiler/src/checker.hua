@@ -665,7 +665,7 @@ rule _type_compat(got Text, want Text) Bool
     // a set `{T}` fits only a set of a fitting item type, never a list or a map (and no list or map fits a set)
     if _is_set(want) and want.ends_with("}")
         if _is_set(got) and got.ends_with("}")
-            return _type_compat(_elem_type(got), _elem_type(want))
+            return _stored_compat(_elem_type(got), _elem_type(want))
         end
         if (got.starts_with("[") and got.ends_with("]")) or (_is_map(got) and got.ends_with("}"))
             return false
@@ -675,10 +675,10 @@ rule _type_compat(got Text, want Text) Bool
         return false
     end
     if _is_list(want) and _is_list(got)
-        return _type_compat(_elem_type(got), _elem_type(want))
+        return _stored_compat(_elem_type(got), _elem_type(want))
     end
     if _is_map(want) and _is_map(got)
-        return _type_compat(_map_key_type(got), _map_key_type(want)) and _type_compat(_map_val_type(got), _map_val_type(want))
+        return _type_compat(_map_key_type(got), _map_key_type(want)) and _stored_compat(_map_val_type(got), _map_val_type(want))
     end
     if want.contains("!")
         if got == "Pass" or got == "Fail"
@@ -701,6 +701,23 @@ rule _type_compat(got Text, want Text) Bool
         return true
     end
     false
+end
+
+// What a list, set or map already holds cannot be wrapped on the way in, so a bare `T` never fits where `T!E` items are kept.
+>> not _stored_compat("Int", "Int!Text")
+>> _stored_compat("Int!Text", "Int!Text")
+>> _stored_compat("Int", "Int")
+rule _stored_compat(got Text, want Text) Bool
+    _type_compat(got, want) and not _bare_ok(got, want)
+end
+
+// One item is a Result and the other its bare value: kept side by side, the bare one matches neither `Pass` nor `Fail`.
+>> _bare_mix("Int", "Int!Text")
+>> _bare_mix("Int!Text", "Int")
+>> not _bare_mix("Pass", "Int!Text")
+>> not _bare_mix("Int!Text", "Int!Text")
+rule _bare_mix(a Text, b Text) Bool
+    _top_bang(a) >= 0 and _bare_ok(b, a) or _top_bang(b) >= 0 and _bare_ok(a, b)
 end
 
 // Is `got` the bare value of the option `want`? Then the fix is to wrap it.
@@ -4960,6 +4977,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         break
                     end
                 end
+                if not json_lit and _bare_mix(first_k, t2)
+                    prog.errors.add(f"line {prog.exprs[it2].line}: this list holds both {first_k} and {t2}; write the bare value as `Pass(value)`")
+                    break
+                end
                 if t2 in ["Pass", "Fail", "Nothing"]
                     odd_item = t2
                 end
@@ -5085,6 +5106,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 end
                 if v2 == "Option?" or _is_absent(prog, vs[mi])
                     absent_val = true
+                end
+                if not json_map and _bare_mix(first_val, v2)
+                    prog.errors.add(f"line {prog.exprs[vs[mi]].line}: this map holds both {first_val} and {v2}; write the bare value as `Pass(value)`")
+                    break
                 end
                 if v2 in ["Pass", "Fail", "Nothing"]
                     odd_val = v2
@@ -7704,10 +7729,10 @@ end
 
 // `+=` has no meaning on a list or a map (it used to turn the list into a garbage number); "" when `ty` is neither.
 rule _plus_eq_hint(ty Text) Text
-    if ty.starts_with("[") and not ty.contains("!") and not ty.ends_with("?")
+    if ty.starts_with("[") and _top_bang(ty) < 0 and not ty.ends_with("?")
         return "`+=` does not join lists; use `xs = xs.concat(other)` to join two lists or `xs.add(x)` for one item"
     end
-    if _is_map(ty) and not ty.contains("!") and not ty.ends_with("?")
+    if _is_map(ty) and _top_bang(ty) < 0 and not ty.ends_with("?")
         return "`+=` does not merge maps; set each key with `m[k] = v`"
     end
     if _is_set(ty) and ty.ends_with("}")
