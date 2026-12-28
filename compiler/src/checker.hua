@@ -8726,7 +8726,7 @@ rule _cell_type_err(prog ast.ProgramAst, env Env, ln Int, t Text, where Text) as
     each w from t.words("[]{}:?!, ")
         if ast.is_cell_ty(w)
             inner = ast.cell_inner(w)
-            why = _cell_no(env, inner)
+            why = _cell_no(prog, env, inner)
             if why != ""
                 prog.errors.add(f"line {ln}: `{w}`{where}: {why}")
             else if _bad_key_in(inner) != ""
@@ -8742,14 +8742,126 @@ rule _cell_type_err(prog ast.ProgramAst, env Env, ln Int, t Text, where Text) as
     prog
 end
 
+// The types of Hooah's own libraries a Cell may hold. A type that is not here, not a record or choice made of these, and not a scalar is
+// refused, so that a new kind of handle is never let in by default.
+CELL_PLAIN = ["Int", "Float", "Bool", "Text", "Bytes", "Nothing", "NativeError", "json.Value", "hash.State", "fs.Info", "http.Response", "proc.Result", "time.DateTime", "net.Datagram", "ai.Error", "csv.Error", "fs.Error", "gzip.Error", "http.Error", "json.Error", "net.Error", "regex.Error"]
+
 // Why a Cell cannot hold a value of type `t`; "" when it can. It holds plain data only, which is what keeps cells from ever pointing at
-// each other: the runtime frees by counting, and a circle would never be freed.
-rule _cell_no(env Env, t Text) Text
+// each other: the runtime frees by counting, and a circle would never be freed. A plugin handle is refused too: it is closed, not replaced.
+rule _cell_no(prog ast.ProgramAst, env Env, t Text) Text
+    lead = "a Cell holds plain data only (numbers, text, lists, maps and records of them), so that cells never point at each other, and not "
+    tail = "; keep that in its own variable or record field"
     cap = _held_in(env, t)
-    if cap == "" or cap == "state"
+    if cap != "" and cap != "state"
+        return lead + _cap_phrase(t, cap) + tail
+    end
+    seen = {Text}()
+    bad = _not_plain(prog, env, env.mod_name, t, seen)
+    if bad == ""
         return ""
     end
-    f"a Cell holds plain data only (numbers, text, lists, maps and records of them), so that cells never point at each other, and not {_cap_phrase(t, cap)}; keep that in its own variable or record field"
+    if bad.starts_with("handle ")
+        h = bad[7..bad.len]
+        if t == h
+            return f"{lead}a plugin handle (`{h}`){tail}"
+        end
+        return f"{lead}`{t}`, which holds a plugin handle (`{h}`){tail}"
+    end
+    if prog.errors.len > 0
+        return ""   // an unknown type, already reported
+    end
+    f"{lead}`{bad}`{tail}"
+end
+
+// The first part of the type `t`, written in module `modn`, that is not plain data: "handle X" for a plugin handle, else its name.
+rule _not_plain(prog ast.ProgramAst, env Env, modn Text, t Text, seen {Text}) Text
+    each w from t.words("[]{}:?!, ")
+        if w in CELL_PLAIN or ast.has_rule_ty(w)
+            continue
+        end
+        bad = _named_not_plain(prog, env, modn, w, seen)
+        if bad != ""
+            return bad
+        end
+    end
+    ""
+end
+
+// `_not_plain` for one record, choice or handle name.
+rule _named_not_plain(prog ast.ProgramAst, env Env, modn Text, w Text, seen {Text}) Text
+    homes = [modn]
+    name = w
+    dot = w.index_of(".")
+    when dot
+        Hold(di) =>
+            homes = [w[0..di]]
+            name = w[di + 1..w.len]
+        Absent =>
+            if modn == env.mod_name
+                homes = homes.concat(env.uses)
+            else if env.mods.contains(modn)
+                homes = homes.concat(env.mods[modn].uses)
+            end
+    end
+    each m from homes
+        fields = [Text]()
+        found = false
+        if m == env.mod_name
+            if f"handle {name}" in prog.natives
+                return f"handle {w}"
+            end
+            if env.datas.contains(name)
+                found = true
+                each f from env.datas[name].fields
+                    fields.add(f.ty)
+                end
+            else if env.choices.contains(name)
+                found = true
+                each v from env.choices[name].variants
+                    each vf from v.fields
+                        fields.add(vf.ty)
+                    end
+                end
+            end
+        else if env.mods.contains(m)
+            if f"handle {name}" in env.mods[m].natives
+                return f"handle {w}"
+            end
+            each d from env.mods[m].datas
+                if d.name == name
+                    found = true
+                    each f from d.fields
+                        fields.add(f.ty)
+                    end
+                end
+            end
+            each ch from env.mods[m].choices
+                if ch.name == name
+                    found = true
+                    each v from ch.variants
+                        each vf from v.fields
+                            fields.add(vf.ty)
+                        end
+                    end
+                end
+            end
+        end
+        if found
+            key = m + "." + name
+            if key in seen
+                return ""
+            end
+            seen.add(key)
+            each ft from fields
+                bad = _not_plain(prog, env, m, ft, seen)
+                if bad != ""
+                    return bad
+                end
+            end
+            return ""
+        end
+    end
+    w
 end
 
 // Why `Cell(v)` cannot be made from the expression `id`; "" when it can.
@@ -8773,7 +8885,7 @@ rule _cell_refused(prog ast.ProgramAst, env Env, id Int) Text
         end
         return "cannot tell what this Cell holds; give it a value whose type is known"
     end
-    _cell_no(env, t)
+    _cell_no(prog, env, t)
 end
 
 // `c.set(v)`, the only call on a Cell. The caller gives the call its type.

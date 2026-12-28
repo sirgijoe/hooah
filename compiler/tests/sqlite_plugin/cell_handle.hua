@@ -1,0 +1,7 @@
+// L5: a Cell holds no plugin handle
+use sqlite
+
+rule main(sys) fails sqlite.Error
+    c = Cell(sqlite.memory()?)
+    Pass(Nothing)
+end

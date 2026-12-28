@@ -278,10 +278,10 @@ end
 >> longest(fs.fake({"a": "one\nthree\n"}), "a") == Pass(5)
 ```
 <!-- chunk: cell -->
-<!-- brief: - `Cell<T>`: a place several rules share: `hits = Cell(0)`, `hits.get` (a copy), `hits.set(v)`. A copy of a Cell is the same Cell. `T` is plain data (no rule, capability or Cell). It counts as a capability: an inline rule that captures one is an `action`; no `==`, print, map key, JSON or constant. -->
+<!-- brief: - `Cell<T>`: a place several rules share: `hits = Cell(0)`, `hits.get` (a copy), `hits.set(v)`. A copy of a Cell is the same Cell. `T` is plain data (no rule, capability, Cell or plugin handle such as an open database). It counts as a capability: an inline rule that captures one is an `action`; no `==`, print, map key, JSON or constant. -->
 - `Cell(v)` makes a `Cell<T>` that starts with the value `v`: `Cell(0)`, `Cell([Text]())` (an empty value needs its type). `c.get` gives a copy of what it holds, `c.set(v)` replaces it. Assigning a Cell, passing it, storing it in a record or capturing it keeps the same Cell, so all of them see a `.set`. Use one for state that outlives a call: a counter in a callback, a cache, a test double, the place an `each` source has reached. For everything else return the changed value.
 - `.get` is a copy, so `c.get.add(x)`, `c.get[0] = x` and `c.get.n = x` are errors. Take, change, put back: `xs = c.get`, `xs.add(x)`, `c.set(xs)`.
-- `T` is plain data: numbers, text, lists, maps and records of them. A rule value, an `action`, a capability, a Cell, or a list or record that holds one is an error, so cells never point at each other.
+- `T` is plain data: numbers, text, lists, maps and records of them. A rule value, an `action`, a capability, a Cell, or a list or record that holds one is an error, so cells never point at each other. A native plugin handle, or anything holding one, is an error too: keep it in its own variable.
 - A Cell counts as a capability. A record that holds one does too, and an inline rule that captures one is an `action(..)`. `==`, `<`, `in`, a map key, printing the Cell itself, `json.emit` and constants refuse it; use `c.get`. Only `.set` is a side effect: `c.set(c.get + 1)` and `a.get + a.get` are fine, but `bump(c) + c.get` is an error when `bump` takes the Cell: bind the call first.
 ```
 data Clicks

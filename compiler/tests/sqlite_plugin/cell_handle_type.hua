@@ -1,0 +1,10 @@
+// L5: a type annotation cannot name a plugin handle inside a Cell either
+use sqlite
+
+data Pool
+    live Cell<sqlite.Db>
+end
+
+rule main(sys)
+    sys.print("a")
+end

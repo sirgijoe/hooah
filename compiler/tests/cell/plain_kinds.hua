@@ -1,0 +1,29 @@
+// L5: a hash state, a JSON value and a record of a choice are plain data
+data Shape
+    kind Kind
+    raw [json.Value]
+end
+
+choice Kind
+    Dot
+    Box(size Int)
+end
+
+>> _sha("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+rule _sha(s Text) Text
+    st = Cell(hash.start("sha256"))
+    st.set(hash.add(st.get, s))
+    hash.done(st.get)
+end
+
+>> _boxes() == 1
+rule _boxes() Int
+    all = Cell([Shape]())
+    one = Shape(Box(2), json.parse<[json.Value]>("[1]").or([json.Value]()))
+    all.set([one])
+    all.get.len
+end
+
+rule main(sys)
+    sys.print(Text(_boxes()))
+end
