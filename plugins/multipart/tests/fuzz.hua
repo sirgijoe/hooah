@@ -1,0 +1,134 @@
+// Deterministic fuzzing: 2000 mutated and random inputs. Every parse returns (no fault), and whatever parses
+// is either written back to the same parts or refused by build with a named error.
+use multipart
+
+data Tally
+    runs Int
+    parsed Int
+    refused Int
+    wrong Int
+end
+
+BITS = ["\r\n", "\r", "\n", "--", "-", "b", "--b", "\r\n--b", "\"", "\\", ";", "=", ":", " ", "\t", "name", "filename=", "form-data", "Content-Disposition: ", "Content-Type: ", "boundary=", "multipart/form-data", "\u{E9}", "x"]
+
+rule seed_body() Bytes
+    Bytes("pre\r\n--b\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"x\\\"y\"\r\nContent-Type: text/plain\r\nX-A: 2\r\n\r\n\r\n--c\r\n--b--\r\nepi")
+end
+
+rule piece(rng rand.Source) Bytes
+    k = rng.int(0, BITS.len)
+    if k >= BITS.len
+        return rng.bytes(rng.int(1, 4))
+    end
+    Bytes(BITS[k])
+end
+
+rule mutate(b Bytes, rng rand.Source) Bytes
+    out = b
+    each _i from 0..rng.int(1, 4)
+        at = rng.int(0, out.len)
+        to = out.len.min(at + rng.int(0, 6))
+        op = rng.int(0, 3)
+        if op == 0
+            out = out[0..at].concat(out[to..])
+        else if op == 1
+            out = out[0..at].concat(piece(rng)).concat(out[at..])
+        else if op == 2
+            out = out[0..at].concat(piece(rng)).concat(out[to..])
+        else
+            out = out[0..at]
+        end
+    end
+    out
+end
+
+rule noise(rng rand.Source) Bytes
+    out = [Bytes]()
+    if rng.int(0, 1) == 1
+        out.add(Bytes("--b\r\n"))
+    end
+    each _i from 0..rng.int(0, 30)
+        out.add(piece(rng))
+    end
+    out.join(Bytes(""))
+end
+
+// 0 refused by parse, 1 parsed, 2 parsed but not written back the same.
+rule one(content_type Text, body Bytes, rng rand.Source) Int
+    when multipart.parse(content_type, body)
+        Fail(_) => 0
+        Pass(parts) =>
+            when multipart.build(parts, rng)
+                Fail(_) => 1
+                Pass(again) =>
+                    when multipart.parse(again.content_type, again.body)
+                        Fail(_) => 2
+                        Pass(back) =>
+                            if back == parts
+                                return 1
+                            end
+                            return 2
+                    end
+            end
+    end
+end
+
+rule fuzz(count Int, kind Int, seed Int) Tally
+    rng = rand.fake(seed)
+    t = Tally(0, 0, 0, 0)
+    good = "multipart/form-data; boundary=b"
+    each _i from 0..count
+        content_type = good
+        body = seed_body()
+        if kind == 0
+            body = mutate(body, rng)
+        else if kind == 1
+            body = noise(rng)
+        else
+            content_type = mutate(Bytes(good), rng).as_text.or("multipart/form-data; boundary=\"")
+        end
+        r = one(content_type, body, rng)
+        t.runs += 1
+        if r == 0
+            t.refused += 1
+        else if r == 1
+            t.parsed += 1
+        else
+            t.wrong += 1
+        end
+    end
+    t
+end
+
+// Ran them all, none wrong, and both outcomes were reached.
+rule sound(t Tally, count Int) Bool
+    t.runs == count and t.wrong == 0 and t.refused > 0 and t.parsed > 0
+end
+
+>> sound(fuzz(1400, 0, 11), 1400)
+>> sound(fuzz(300, 2, 12), 300)
+>> fuzz(300, 1, 13).runs == 300
+>> fuzz(300, 1, 13).wrong == 0
+
+// Random binary parts round-trip exactly.
+rule random_round_trips(count Int) Int
+    rng = rand.fake(14)
+    ok = 0
+    each _i from 0..count
+        parts = [multipart.Part]()
+        each _j from 0..rng.int(0, 4)
+            payload = [rng.bytes(rng.int(0, 40)), piece(rng), piece(rng), rng.bytes(rng.int(0, 8))].join(Bytes(""))
+            parts.add(multipart.file("n\"\\;", "f\\\"", "", payload))
+        end
+        when multipart.build(parts, rng)
+            Fail(_) => Nothing
+            Pass(b) =>
+                if multipart.parse(b.content_type, b.body).or([multipart.field("?", "?")]) == parts
+                    ok += 1
+                end
+        end
+    end
+    ok
+end
+
+>> random_round_trips(500) == 500

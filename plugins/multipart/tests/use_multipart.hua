@@ -1,0 +1,51 @@
+// With httpd on the server side and the core HTTP client on the sending side.
+use multipart
+use httpd
+
+rule upload(req httpd.Request) Text
+    when multipart.parse(httpd.header(req, "content-type").or(""), req.body)
+        Fail(e) => f"{multipart.error_status(e)} {multipart.error_text(e)}"
+        Pass(parts) =>
+            out = [Text]()
+            each p from parts
+                safe = p.filename.or("")
+                if safe != ""
+                    safe = path.safe_name(safe)
+                end
+                out.add(f"{p.name}:{safe}:{p.data.len}")
+            end
+            return out.join(",")
+    end
+end
+
+rule serve() Text fails multipart.Error
+    nul = Bytes([0, 13, 10, 0]).or(Bytes(""))
+    b = multipart.build([multipart.field("t", "hi"), multipart.file("f", "../../etc/passwd", "application/octet-stream", nul)], rand.fake(4))?
+    head = f"POST /up HTTP/1.1\r\nHost: x\r\nContent-Type: {b.content_type}\r\nContent-Length: {b.body.len}\r\n\r\n"
+    raw = Bytes(head).concat(b.body)
+    when httpd.parse_request(raw, httpd.default_limits())
+        Fail(e) => Pass(httpd.error_text(e))
+        Pass(got) =>
+            when got
+                httpd.NeedMore => Pass("need more")
+                httpd.Got(req, _) => Pass(upload(req))
+            end
+    end
+end
+
+>> serve() == Pass("t::2,f:.._.._etc_passwd:4")
+
+rule send(client http.Client) Int fails Text
+    b = multipart.build([multipart.field("a", "1")], rand.fake(5)).or_err("cannot build")?
+    r = client.post("http://x/up", b.body, b.content_type).or_err("cannot send")?
+    Pass(r.status)
+end
+
+>> send(http.fake({"http://x/up": "ok"})) == Pass(200)
+
+rule main(sys) fails Text
+    b = multipart.build([multipart.field("a", "1")], sys.random).or_err("cannot build")?
+    parts = multipart.parse(b.content_type, b.body).or_err("cannot parse")?
+    sys.print(f"{parts.len} part, {b.body.len} bytes")
+    Pass(Nothing)
+end

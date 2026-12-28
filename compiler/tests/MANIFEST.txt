@@ -1439,6 +1439,10 @@ pass	plugins/sigv4/tests/all.hua	6 examples: 6 passed
 pass	plugins/sigv4/tests/fuzz.hua	4 examples: 4 passed
 pass	plugins/sigv4/tests/hostile.hua	11 examples: 11 passed
 pass	plugins/sigv4/tests/use_sigv4.hua	4 examples: 4 passed
+pass	plugins/multipart/tests/all.hua	24 examples: 24 passed
+pass	plugins/multipart/tests/fuzz.hua	16 examples: 16 passed
+pass	plugins/multipart/tests/hostile.hua	80 examples: 80 passed
+pass	plugins/multipart/tests/use_multipart.hua	13 examples: 13 passed
 probe	compiler/tests/unused_global_list.hua
 # S10 review fixes (F1 Float slots from the runtime, F2 fault classes, F3 payload Results, F5 Nothing return, F6 range hoist temp mark)
 pass	compiler/tests/float_slot_runtime.hua	6 examples: 6 passed

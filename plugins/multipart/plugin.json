@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "name": "multipart",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [
+    "rand"
+  ],
+  "requires": [],
+  "modules": [
+    "multipart"
+  ],
+  "fm": "FM-multipart.md",
+  "fake": "",
+  "files": {
+    "multipart.hua": "sha256:d701f75032caf473746c64173b0a7973c42a04f6c51fc5b114e8f5292157d244",
+    "FM-multipart.md": "sha256:8b5eeb142703f771123238453f60ae71c6ec6e8ed49f1ad23a864903074e6ba3"
+  }
+}

@@ -1,0 +1,528 @@
+// multipart: multipart/form-data (RFC 7578 and 2046) in pure Hooah. Binary-safe: part data is Bytes.
+// `parse` turns a Content-Type header and a body into parts, or a named Error (never a partial list).
+// `build` turns parts into a body and its Content-Type, with a random boundary from the caller's rand.Source
+// that does not occur in any part. Filenames are only text here: never use one as a path (path.safe_name).
+
+// ---- types ---------------------------------------------------------------------------------------------
+
+choice Error
+    NotMultipart(why Text)              // the Content-Type is not usable multipart/form-data
+    BadMultipart(why Text)              // the body is malformed or cut short
+    TooManyParts(limit Int)
+    PartHeaderTooLarge(limit Int)
+    MultipartTooLarge(limit Int)
+    BadPart(why Text)                   // build: a part that cannot be written
+end
+
+// A part header other than Content-Disposition and Content-Type. Parsed names are lowercased.
+data Header
+    name Text
+    value Text
+end
+
+// filename is Absent for a plain field (a file input left empty sends Hold("")). content_type is "" when the
+// part has none. data is exactly the bytes between the headers and the next boundary.
+data Part
+    name Text
+    filename Text?
+    content_type Text
+    headers [Header]
+    data Bytes
+end
+
+// max_header is the header block of one part in bytes; max_total is the whole body.
+data Limits
+    max_parts Int
+    max_header Int
+    max_total Int
+end
+
+// What build returns: send `body` with the header Content-Type: `content_type`.
+data Body
+    content_type Text
+    body Bytes
+end
+
+data _Param
+    name Text
+    value Text
+end
+
+_TCHAR = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&'*+-.^_`|~"
+_BCHAR = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'()+_,-./:=? "
+
+// ---- limits and errors ---------------------------------------------------------------------------------
+
+// 1000 parts, 16 KiB of headers per part, 32 MiB in all.
+>> default_limits().max_total == 33554432
+rule default_limits() Limits
+    Limits(1000, 16384, 33554432)
+end
+
+>> error_text(TooManyParts(3)) == "multipart: more than 3 parts"
+rule error_text(e Error) Text
+    when e
+        NotMultipart(why) => f"multipart: {why}"
+        BadMultipart(why) => f"multipart: {why}"
+        TooManyParts(n) => f"multipart: more than {n} parts"
+        PartHeaderTooLarge(n) => f"multipart: part headers larger than {n} bytes"
+        MultipartTooLarge(n) => f"multipart: body larger than {n} bytes"
+        BadPart(why) => f"multipart: {why}"
+    end
+end
+
+// The HTTP status a server answers with.
+>> error_status(MultipartTooLarge(1)) == 413
+>> error_status(NotMultipart("x")) == 415
+rule error_status(e Error) Int
+    when e
+        NotMultipart(_) => 415
+        BadMultipart(_) => 400
+        TooManyParts(_) => 413
+        PartHeaderTooLarge(_) => 431
+        MultipartTooLarge(_) => 413
+        BadPart(_) => 500
+    end
+end
+
+// ---- parameters ----------------------------------------------------------------------------------------
+
+rule _is_token(s Text) Bool
+    if s == ""
+        return false
+    end
+    each c from s.chars
+        if c not in _TCHAR
+            return false
+        end
+    end
+    true
+end
+
+// The `; name=value` list after a media type or disposition. In a quoted value \" is a quote and \\ is one
+// backslash; any other backslash stays (browsers send Windows paths as they are). Names are lowercased.
+rule _params(s Text) [_Param] fails Text
+    cs = s.chars
+    n = cs.len
+    i = 0
+    out = [_Param]()
+    seen = {Text}()
+    while i < n
+        while i < n and (cs[i] == " " or cs[i] == "\t")
+            i += 1
+        end
+        if i == n
+            break
+        end
+        if cs[i] != ";"
+            return Fail("expected `;` between parameters")
+        end
+        i += 1
+        while i < n and (cs[i] == " " or cs[i] == "\t")
+            i += 1
+        end
+        if i == n
+            break
+        end
+        if cs[i] == ";"
+            continue
+        end
+        start = i
+        while i < n and cs[i] != "=" and cs[i] != ";"
+            i += 1
+        end
+        if i == n or cs[i] != "="
+            return Fail("a parameter without `=`")
+        end
+        name = cs[start..i].join("").lower.trim(" \t")
+        if not _is_token(name)
+            return Fail("bad parameter name")
+        end
+        i += 1
+        while i < n and (cs[i] == " " or cs[i] == "\t")
+            i += 1
+        end
+        value = ""
+        if i < n and cs[i] == "\""
+            i += 1
+            got = [Text]()
+            closed = false
+            while i < n
+                c = cs[i]
+                if c == "\""
+                    closed = true
+                    i += 1
+                    break
+                end
+                if c == "\\" and i + 1 < n and (cs[i + 1] == "\"" or cs[i + 1] == "\\")
+                    got.add(cs[i + 1])
+                    i += 2
+                else
+                    got.add(c)
+                    i += 1
+                end
+            end
+            if not closed
+                return Fail("unterminated quoted value")
+            end
+            value = got.join("")
+        else
+            vs = i
+            while i < n and cs[i] != ";"
+                i += 1
+            end
+            value = cs[vs..i].join("").trim(" \t")
+            if value == "" or value.contains("\"")
+                return Fail("bad parameter value")
+            end
+        end
+        if name in seen
+            return Fail(f"parameter `{name}` given twice")
+        end
+        seen.add(name)
+        out.add(_Param(name, value))
+    end
+    Pass(out)
+end
+
+rule _param(ps [_Param], name Text) Text?
+    each p from ps
+        if p.name == name
+            return Hold(p.value)
+        end
+    end
+    Absent
+end
+
+rule _valid_boundary(b Text) Bool
+    if b.len < 1 or b.len > 70 or b.ends_with(" ")
+        return false
+    end
+    each c from b.chars
+        if c not in _BCHAR
+            return false
+        end
+    end
+    true
+end
+
+// The boundary of a `multipart/form-data; boundary=..` Content-Type value.
+>> boundary_of("multipart/form-data; boundary=abc") == Pass("abc")
+>> boundary_of("Multipart/Form-Data; charset=utf-8; BOUNDARY=\"a b\"") == Pass("a b")
+>> boundary_of("text/plain").is_fail
+rule boundary_of(content_type Text) Text fails Error
+    if content_type.len > 1000
+        return Fail(NotMultipart("Content-Type is too long"))
+    end
+    semi = content_type.index_of(";").or(content_type.len)
+    if content_type[0..semi].trim(" \t").lower != "multipart/form-data"
+        return Fail(NotMultipart("Content-Type is not multipart/form-data"))
+    end
+    when _params(content_type[semi..])
+        Fail(why) => return Fail(NotMultipart("Content-Type: " + why))
+        Pass(ps) =>
+            b = _param(ps, "boundary").ok_or(NotMultipart("Content-Type has no boundary"))?
+            if not _valid_boundary(b)
+                return Fail(NotMultipart("invalid boundary"))
+            end
+            return Pass(b)
+    end
+end
+
+// ---- searching -----------------------------------------------------------------------------------------
+
+// Horspool skip table: how far the window may move when its last byte is c.
+rule _skips(needle Bytes) [Int]
+    m = needle.len
+    out = [Int]()
+    each _c from 0..256
+        out.add(m)
+    end
+    each i from 0..m - 1
+        out[needle[i]] = m - 1 - i
+    end
+    out
+end
+
+// Index of the first needle that lies inside hay[from..upto], or -1.
+rule _find(hay Bytes, needle Bytes, skip [Int], start Int, upto Int) Int
+    m = needle.len
+    end_c = needle[m - 1]
+    i = start
+    while i + m <= upto
+        c = hay[i + m - 1]
+        if c == end_c
+            j = 0
+            while j < m - 1 and hay[i + j] == needle[j]
+                j += 1
+            end
+            if j == m - 1
+                return i
+            end
+        end
+        i += skip[c]
+    end
+    -1
+end
+
+rule _crlf_at(b Bytes, at Int) Bool
+    at + 2 <= b.len and b[at] == 13 and b[at + 1] == 10
+end
+
+rule _skip_blanks(b Bytes, at Int) Int
+    i = at
+    while i < b.len and (b[i] == 32 or b[i] == 9)
+        i += 1
+    end
+    i
+end
+
+// ---- parsing -------------------------------------------------------------------------------------------
+
+// One part from its header block and data.
+rule _part(block Text, payload Bytes) Part fails Error
+    name = ""
+    filename = [Text]()
+    content_type = ""
+    have_disposition = false
+    have_type = false
+    others = [Header]()
+    each line from block.split("\r\n")
+        if line.contains("\r") or line.contains("\n")
+            return Fail(BadMultipart("bare CR or LF in a part header"))
+        end
+        if line.starts_with(" ") or line.starts_with("\t")
+            return Fail(BadMultipart("folded part header"))
+        end
+        colon = line.index_of(":").ok_or(BadMultipart("a part header line needs a colon"))?
+        key = line[0..colon].lower
+        if not _is_token(key)
+            return Fail(BadMultipart("bad part header name"))
+        end
+        value = line[colon + 1..].trim(" \t")
+        if key == "content-disposition"
+            if have_disposition
+                return Fail(BadMultipart("two Content-Disposition headers"))
+            end
+            have_disposition = true
+            semi = value.index_of(";").or(value.len)
+            if value[0..semi].trim(" \t").lower != "form-data"
+                return Fail(BadMultipart("Content-Disposition is not form-data"))
+            end
+            when _params(value[semi..])
+                Fail(why) => return Fail(BadMultipart("Content-Disposition: " + why))
+                Pass(ps) =>
+                    name = _param(ps, "name").ok_or(BadMultipart("a part has no name"))?
+                    when _param(ps, "filename")
+                        Hold(f) => filename.add(f)
+                        Absent => Nothing
+                    end
+            end
+        else if key == "content-type"
+            if have_type
+                return Fail(BadMultipart("two Content-Type headers in a part"))
+            end
+            have_type = true
+            content_type = value
+        else
+            if key == "content-transfer-encoding" and not _identity(value)
+                return Fail(BadMultipart("unsupported Content-Transfer-Encoding"))
+            end
+            others.add(Header(key, value))
+        end
+    end
+    if not have_disposition
+        return Fail(BadMultipart("a part has no Content-Disposition"))
+    end
+    Pass(Part(name, filename.first, content_type, others, payload))
+end
+
+rule _identity(v Text) Bool
+    s = v.lower
+    s == "7bit" or s == "8bit" or s == "binary"
+end
+
+// All parts, or one Error. A preamble before the first boundary and an epilogue after the last are ignored.
+>> parse("multipart/form-data; boundary=x", Bytes("--x--\r\n")) == Pass([Part]())
+>> parse("multipart/form-data; boundary=x", Bytes("--x\r\n")).is_fail
+rule parse(content_type Text, body Bytes) [Part] fails Error
+    parse_with(content_type, body, default_limits())
+end
+
+rule parse_with(content_type Text, body Bytes, lim Limits) [Part] fails Error
+    if body.len > lim.max_total
+        return Fail(MultipartTooLarge(lim.max_total))
+    end
+    boundary = boundary_of(content_type)?
+    open = Bytes("--" + boundary)
+    delim = Bytes("\r\n--" + boundary)
+    blank = Bytes("\r\n\r\n")
+    delim_skip = _skips(delim)
+    blank_skip = _skips(blank)
+    pos = 0
+    if body.len >= open.len and body[0..open.len] == open
+        pos = open.len
+    else
+        first = _find(body, delim, delim_skip, 0, body.len)
+        if first < 0
+            return Fail(BadMultipart("the boundary does not occur"))
+        end
+        pos = first + delim.len
+    end
+    parts = [Part]()
+    while true
+        if pos + 2 <= body.len and body[pos] == 45 and body[pos + 1] == 45
+            after = _skip_blanks(body, pos + 2)
+            if after == body.len or _crlf_at(body, after)
+                return Pass(parts)
+            end
+            return Fail(BadMultipart("bytes after the closing boundary"))
+        end
+        pos = _skip_blanks(body, pos)
+        if not _crlf_at(body, pos)
+            return Fail(BadMultipart("a boundary line does not end with CRLF"))
+        end
+        pos += 2
+        if parts.len >= lim.max_parts
+            return Fail(TooManyParts(lim.max_parts))
+        end
+        next = _find(body, delim, delim_skip, pos, body.len)
+        if next < 0
+            return Fail(BadMultipart("the closing boundary is missing"))
+        end
+        if _crlf_at(body, pos)
+            return Fail(BadMultipart("a part has no headers"))
+        end
+        upto = next
+        if lim.max_header < next - pos - 4
+            upto = pos + lim.max_header + 4
+        end
+        e = _find(body, blank, blank_skip, pos, upto)
+        if e < 0
+            if next - pos > lim.max_header
+                return Fail(PartHeaderTooLarge(lim.max_header))
+            end
+            return Fail(BadMultipart("no blank line after the part headers"))
+        end
+        if e - pos > lim.max_header
+            return Fail(PartHeaderTooLarge(lim.max_header))
+        end
+        block = body[pos..e].as_text.ok_or(BadMultipart("part headers are not UTF-8 text"))?
+        parts.add(_part(block, body[e + 4..next])?)
+        pos = next + delim.len
+    end
+    Pass(parts)
+end
+
+// The first part with this name.
+rule find(parts [Part], name Text) Part?
+    each p from parts
+        if p.name == name
+            return Hold(p)
+        end
+    end
+    Absent
+end
+
+// ---- building ------------------------------------------------------------------------------------------
+
+// A plain text field.
+>> field("a", "b").data == Bytes("b")
+rule field(name Text, value Text) Part
+    Part(name, Absent, "", [Header](), Bytes(value))
+end
+
+// A file part.
+rule file(name Text, filename Text, content_type Text, payload Bytes) Part
+    Part(name, Hold(filename), content_type, [Header](), payload)
+end
+
+rule _one_line(s Text) Bool
+    not (s.contains("\r") or s.contains("\n"))
+end
+
+rule _trimmed(s Text) Bool
+    s == s.trim(" \t")
+end
+
+rule _quote(s Text) Text
+    "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+end
+
+// The header block of one part, with its blank line.
+rule _head(p Part) Text fails Error
+    if p.name == "" or not _one_line(p.name)
+        return Fail(BadPart("a name is empty or holds CR or LF"))
+    end
+    disposition = "Content-Disposition: form-data; name=" + _quote(p.name)
+    when p.filename
+        Hold(f) =>
+            if not _one_line(f)
+                return Fail(BadPart("a filename holds CR or LF"))
+            end
+            disposition = disposition + "; filename=" + _quote(f)
+        Absent => Nothing
+    end
+    lines = [disposition]
+    if p.content_type != ""
+        if not _one_line(p.content_type) or not _trimmed(p.content_type)
+            return Fail(BadPart("a content type holds CR, LF or outer blanks"))
+        end
+        lines.add("Content-Type: " + p.content_type)
+    end
+    each h from p.headers
+        key = h.name.lower
+        if not _is_token(h.name) or key == "content-disposition" or key == "content-type"
+            return Fail(BadPart("a bad or reserved header name"))
+        end
+        if not _one_line(h.value) or not _trimmed(h.value)
+            return Fail(BadPart("a header value holds CR, LF or outer blanks"))
+        end
+        if key == "content-transfer-encoding" and not _identity(h.value)
+            return Fail(BadPart("unsupported Content-Transfer-Encoding"))
+        end
+        lines.add(h.name + ": " + h.value)
+    end
+    Pass(lines.join("\r\n") + "\r\n\r\n")
+end
+
+// True when the boundary occurs nowhere in the headers or data.
+rule _free(boundary Text, heads [Text], parts [Part]) Bool
+    needle = Bytes(boundary)
+    skip = _skips(needle)
+    each i from 0..parts.len
+        if heads[i].contains(boundary) or _find(parts[i].data, needle, skip, 0, parts[i].data.len) >= 0
+            return false
+        end
+    end
+    true
+end
+
+// Body and Content-Type for these parts. The boundary is 128 random bits from rng (use sys.random; a
+// rand.fake is only for tests) and is drawn again should it occur in a part.
+>> build([Part](), rand.fake(1)).is_pass
+rule build(parts [Part], rng rand.Source) Body fails Error
+    heads = [Text]()
+    each p from parts
+        heads.add(_head(p)?)
+    end
+    boundary = ""
+    each _try from 0..8
+        candidate = "hua-" + hex.encode(rng.bytes(16))
+        if _free(candidate, heads, parts)
+            boundary = candidate
+            break
+        end
+    end
+    if boundary == ""
+        return Fail(BadPart("the random source gave no boundary that is free in the data"))
+    end
+    pieces = [Bytes]()
+    each i from 0..parts.len
+        pieces.add(Bytes("--" + boundary + "\r\n" + heads[i]))
+        pieces.add(parts[i].data)
+        pieces.add(Bytes("\r\n"))
+    end
+    pieces.add(Bytes("--" + boundary + "--\r\n"))
+    Pass(Body("multipart/form-data; boundary=" + boundary, pieces.join(Bytes(""))))
+end

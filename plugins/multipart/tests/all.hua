@@ -1,0 +1,110 @@
+// Bodies written by hand in the forms browsers and curl send, and byte-exact round trips.
+use multipart
+
+// ---- browsers and curl ---------------------------------------------------------------------------------
+
+// Chrome, Edge and Safari.
+rule chrome() [multipart.Part] fails multipart.Error
+    body = "------WebKitFormBoundary7MA4YWxkTrZu0gW\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nH\u{E9}llo\r\n------WebKitFormBoundary7MA4YWxkTrZu0gW\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"r\u{E9}sum\u{E9} %22v2%22.txt\"\r\nContent-Type: text/plain\r\n\r\nline 1\r\nline 2\r\n\r\n------WebKitFormBoundary7MA4YWxkTrZu0gW\r\nContent-Disposition: form-data; name=\"empty\"; filename=\"\"\r\nContent-Type: application/octet-stream\r\n\r\n\r\n------WebKitFormBoundary7MA4YWxkTrZu0gW--\r\n"
+    multipart.parse("multipart/form-data; boundary=----WebKitFormBoundary7MA4YWxkTrZu0gW", Bytes(body))
+end
+
+rule chrome_sum() Text fails multipart.Error
+    out = [Text]()
+    each p from chrome()?
+        out.add(f"{p.name}|{p.filename.or("-")}|{p.content_type}|{p.data.len}")
+    end
+    Pass(out.join(","))
+end
+
+>> chrome_sum() == Pass("title|-||6,doc|r\u{E9}sum\u{E9} %22v2%22.txt|text/plain|16,empty||application/octet-stream|0")
+
+// Firefox: a boundary of dashes and digits.
+>> multipart.parse("multipart/form-data; boundary=---------------------------9051914041544843365972754266", Bytes("-----------------------------9051914041544843365972754266\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\ntext default\r\n-----------------------------9051914041544843365972754266--\r\n")) == Pass([multipart.field("text", "text default")])
+
+// curl -F name=value -F "f=@C:\tmp\a b.bin" with a quote and a backslash escaped as curl does.
+>> multipart.parse("multipart/form-data; boundary=------------------------d74496d66958873e", Bytes("--------------------------d74496d66958873e\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\nvalue\r\n--------------------------d74496d66958873e\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a \\\"b\\\\.bin\"\r\nContent-Type: application/octet-stream\r\n\r\nxyz\r\n--------------------------d74496d66958873e--\r\n")) == Pass([multipart.field("name", "value"), multipart.file("f", "a \"b\\.bin", "application/octet-stream", Bytes("xyz"))])
+
+// A Windows path sent raw by an old client stays as it is.
+>> first_filename("Content-Disposition: form-data; name=f; filename=\"C:\\dir\\a.txt\"") == Pass("C:\\dir\\a.txt")
+
+rule first_filename(head Text) Text fails multipart.Error
+    ps = multipart.parse("multipart/form-data; boundary=b", Bytes("--b\r\n" + head + "\r\n\r\nx\r\n--b--"))?
+    Pass(ps[0].filename.or("-"))
+end
+
+// Quoted boundary, preamble, padding after a boundary, epilogue, header names in any case, extra headers.
+>> multipart.parse("Multipart/Form-Data; charset=UTF-8; boundary=\"gc0p4Jq0M2Yt08jU534c0p\"", Bytes("preamble\r\n--gc0p4Jq0M2Yt08jU534c0p  \r\ncontent-DISPOSITION: Form-Data; NAME=\"a\"\r\nX-Note:  hi \r\n\r\n1\r\n--gc0p4Jq0M2Yt08jU534c0p--  \r\nepilogue")) == Pass([multipart.Part("a", Absent, "", [multipart.Header("x-note", "hi")], Bytes("1"))])
+
+// ---- find and errors -----------------------------------------------------------------------------------
+
+rule found(name Text) Text
+    when multipart.find([multipart.field("a", "1"), multipart.field("b", "2"), multipart.field("b", "3")], name)
+        Hold(p) => p.data.as_text.or("?")
+        Absent => "-"
+    end
+end
+
+>> found("b") == "2"
+>> found("z") == "-"
+
+// ---- round trips ---------------------------------------------------------------------------------------
+
+rule all_bytes(times Int) Bytes
+    xs = [Int]()
+    each i from 0..256 * times
+        xs.add(i % 256)
+    end
+    Bytes(xs).or(Bytes(""))
+end
+
+rule tricky() [multipart.Part]
+    nul = Bytes([0, 0, 0]).or(Bytes(""))
+    [
+        multipart.file("bin", "all.bin", "application/octet-stream", all_bytes(3)),
+        multipart.file("nul", "n", "", nul),
+        multipart.field("crlf", "\r\n\r\n"),
+        multipart.field("lead", "\r\nx"),
+        multipart.field("trail", "x\r\n"),
+        multipart.field("empty", ""),
+        multipart.field("like", "\r\n--hua-\r\n--hua-00000000000000000000000000000000--\r\n--\r\n"),
+        multipart.file("q\"uo\\te; x=y", "a\\\"b;\\.txt", "text/plain; charset=\"utf-8\"", Bytes("\r\nContent-Disposition: form-data; name=\"z\"\r\n\r\n")),
+        multipart.file("e", "", "", Bytes("")),
+        multipart.Part("\u{65E5}\u{672C}", Hold("\u{1F600} %22.png"), "image/png", [multipart.Header("x-a", "1"), multipart.Header("x-a", "2")], Bytes("p"))
+    ]
+end
+
+rule round_trip(parts [multipart.Part], seed Int) Bool fails multipart.Error
+    b = multipart.build(parts, rand.fake(seed))?
+    back = multipart.parse(b.content_type, b.body)?
+    Pass(back == parts)
+end
+
+>> round_trip(tricky(), 1) == Pass(true)
+>> round_trip([multipart.Part](), 2) == Pass(true)
+>> round_trip([multipart.field("a", "")], 3) == Pass(true)
+
+// The first boundary a source would give is in the data, so another one is drawn.
+rule collision(where Int) Bool fails multipart.Error
+    taken = "hua-" + hex.encode(rand.fake(7).bytes(16))
+    p = multipart.field("a", "\r\n--" + taken + "--\r\n")
+    if where == 1
+        p = multipart.file("a", taken, "", Bytes("x"))
+    end
+    b = multipart.build([p], rand.fake(7))?
+    back = multipart.parse(b.content_type, b.body)?
+    Pass(not b.content_type.contains(taken) and back == [p])
+end
+
+>> collision(0) == Pass(true)
+>> collision(1) == Pass(true)
+
+// Two builds from one source use different boundaries; a boundary is 36 characters.
+rule two_boundaries() Bool fails multipart.Error
+    rng = rand.fake(9)
+    a = multipart.boundary_of(multipart.build([multipart.field("a", "1")], rng)?.content_type)?
+    b = multipart.boundary_of(multipart.build([multipart.field("a", "1")], rng)?.content_type)?
+    Pass(a != b and a.len == 36)
+end
+
+>> two_boundaries() == Pass(true)

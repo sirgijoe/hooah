@@ -1,0 +1,132 @@
+// Malformed, cut and over-limit input gives a named Error; bad parts are refused when building.
+use multipart
+
+rule run(content_type Text, body Bytes, lim multipart.Limits) Text
+    when multipart.parse_with(content_type, body, lim)
+        Pass(ps) => f"ok {ps.len}"
+        Fail(e) => multipart.error_text(e)
+    end
+end
+
+rule parsed(body Text) Text
+    run("multipart/form-data; boundary=b", Bytes(body), multipart.default_limits())
+end
+
+rule ct(content_type Text) Text
+    run(content_type, Bytes("--b--"), multipart.default_limits())
+end
+
+HEAD = "Content-Disposition: form-data; name=\"a\""
+
+// ---- Content-Type --------------------------------------------------------------------------------------
+
+>> ct("") == "multipart: Content-Type is not multipart/form-data"
+>> ct("multipart/mixed; boundary=b") == "multipart: Content-Type is not multipart/form-data"
+>> ct("multipart/form-data") == "multipart: Content-Type has no boundary"
+>> ct("multipart/form-data; boundary=") == "multipart: Content-Type: bad parameter value"
+>> ct("multipart/form-data; boundary=\"\"") == "multipart: invalid boundary"
+>> ct("multipart/form-data; boundary=\"a \"") == "multipart: invalid boundary"
+>> ct("multipart/form-data; boundary=\"a\r\nb\"") == "multipart: invalid boundary"
+>> ct("multipart/form-data; boundary=" + "x".repeat(71)) == "multipart: invalid boundary"
+>> ct("multipart/form-data; boundary=b; boundary=c") == "multipart: Content-Type: parameter `boundary` given twice"
+>> ct("multipart/form-data; boundary=\"b") == "multipart: Content-Type: unterminated quoted value"
+>> ct("multipart/form-data; boundary") == "multipart: Content-Type: a parameter without `=`"
+>> ct("multipart/form-data; x=\"y\" boundary=b") == "multipart: Content-Type: expected `;` between parameters"
+>> ct("multipart/form-data; boundary=b" + " ".repeat(2000)) == "multipart: Content-Type is too long"
+>> ct("multipart/form-data;; boundary=b;") == "ok 0"
+
+// ---- body ----------------------------------------------------------------------------------------------
+
+>> parsed("") == "multipart: the boundary does not occur"
+>> parsed("hello") == "multipart: the boundary does not occur"
+>> parsed("x--b\r\n") == "multipart: the boundary does not occur"
+>> parsed("--b") == "multipart: a boundary line does not end with CRLF"
+>> parsed("--bc\r\n") == "multipart: a boundary line does not end with CRLF"
+>> parsed("--b\n" + HEAD + "\n\nx\n--b--\n") == "multipart: a boundary line does not end with CRLF"
+>> parsed("--b\r\n") == "multipart: the closing boundary is missing"
+>> parsed("--b\r\n" + HEAD + "\r\n\r\nx") == "multipart: the closing boundary is missing"
+>> parsed("--b\r\n" + HEAD + "\r\n\r\nx\r\n--b") == "multipart: a boundary line does not end with CRLF"
+>> parsed("--b\r\n" + HEAD + "\r\n\r\nx\r\n--b\r\n") == "multipart: the closing boundary is missing"
+>> parsed("--b\r\n" + HEAD + "\r\n\r\nx\r\n--b-") == "multipart: a boundary line does not end with CRLF"
+>> parsed("--b\r\n" + HEAD + "\r\n\r\nx\r\n--bZ\r\n--b--") == "multipart: a boundary line does not end with CRLF"
+>> parsed("--b--x") == "multipart: bytes after the closing boundary"
+>> parsed("--b\r\n\r\nx\r\n--b--") == "multipart: a part has no headers"
+>> parsed("--b\r\n" + HEAD + "\r\nx\r\n--b--") == "multipart: no blank line after the part headers"
+>> parsed("--b\r\n" + HEAD + "\r\n\r\n--b--") == "multipart: no blank line after the part headers"
+>> parsed("--b\r\nX-A: 1\r\n\r\nx\r\n--b--") == "multipart: a part has no Content-Disposition"
+>> parsed("--b\r\nContent-Disposition: attachment; name=a\r\n\r\nx\r\n--b--") == "multipart: Content-Disposition is not form-data"
+>> parsed("--b\r\nContent-Disposition: form-data\r\n\r\nx\r\n--b--") == "multipart: a part has no name"
+>> parsed("--b\r\nContent-Disposition: form-data; name=a; name=b\r\n\r\nx\r\n--b--") == "multipart: Content-Disposition: parameter `name` given twice"
+>> parsed("--b\r\n" + HEAD + "; filename=\"x\\\"\r\n\r\nx\r\n--b--") == "multipart: Content-Disposition: unterminated quoted value"
+>> parsed("--b\r\n" + HEAD + "\r\n" + HEAD + "\r\n\r\nx\r\n--b--") == "multipart: two Content-Disposition headers"
+>> parsed("--b\r\n" + HEAD + "\r\nContent-Type: a/b\r\ncontent-type: c/d\r\n\r\nx\r\n--b--") == "multipart: two Content-Type headers in a part"
+>> parsed("--b\r\n" + HEAD + "\r\nContent-Transfer-Encoding: base64\r\n\r\neA==\r\n--b--") == "multipart: unsupported Content-Transfer-Encoding"
+>> parsed("--b\r\n" + HEAD + "\r\nnocolon\r\n\r\nx\r\n--b--") == "multipart: a part header line needs a colon"
+>> parsed("--b\r\n" + HEAD + "\r\nX A: 1\r\n\r\nx\r\n--b--") == "multipart: bad part header name"
+>> parsed("--b\r\n" + HEAD + "\r\n folded\r\n\r\nx\r\n--b--") == "multipart: folded part header"
+>> parsed("--b\r\n" + HEAD + "\nX-A: 1\r\n\r\nx\r\n--b--") == "multipart: bare CR or LF in a part header"
+// A good part before a bad one is not handed out.
+>> parsed("--b\r\n" + HEAD + "\r\n\r\nx\r\n--b\r\nbad\r\n\r\ny\r\n--b--") == "multipart: a part header line needs a colon"
+
+rule bad_utf8() Text
+    head = Bytes("--b\r\nContent-Disposition: form-data; name=")
+    bad = Bytes([255]).or(Bytes(""))
+    run("multipart/form-data; boundary=b", [head, bad, Bytes("\r\n\r\nx\r\n--b--")].join(Bytes("")), multipart.default_limits())
+end
+
+>> bad_utf8() == "multipart: part headers are not UTF-8 text"
+
+// ---- limits --------------------------------------------------------------------------------------------
+
+rule limited(parts Int, header Int, total Int, body Text) Text
+    lim = multipart.Limits(parts, header, total)
+    run("multipart/form-data; boundary=b", Bytes(body), lim)
+end
+
+TWO = "--b\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nx\r\n--b\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\ny\r\n--b--"
+
+>> limited(2, 100, 1000, TWO) == "ok 2"
+>> limited(1, 100, 1000, TWO) == "multipart: more than 1 parts"
+>> limited(2, 40, 1000, TWO) == "ok 2"
+>> limited(2, 39, 1000, TWO) == "multipart: part headers larger than 39 bytes"
+>> limited(2, 0, 1000, TWO) == "multipart: part headers larger than 0 bytes"
+>> limited(2, 100, TWO.len, TWO) == "ok 2"
+>> limited(2, 100, TWO.len - 1, TWO) == f"multipart: body larger than {TWO.len - 1} bytes"
+>> limited(9, 30, 1000, "--b\r\n" + "x".repeat(200)) == "multipart: the closing boundary is missing"
+>> limited(9, 30, 1000, "--b\r\n" + "x".repeat(200) + "\r\n--b--") == "multipart: part headers larger than 30 bytes"
+
+rule many(n Int) Text
+    part = "--b\r\nContent-Disposition: form-data; name=a\r\n\r\n\r\n"
+    parsed(part.repeat(n) + "--b--")
+end
+
+>> many(1000) == "ok 1000"
+>> many(1001) == "multipart: more than 1000 parts"
+
+// ---- building ------------------------------------------------------------------------------------------
+
+rule built(p multipart.Part) Text
+    when multipart.build([p], rand.fake(1))
+        Pass(_) => "ok"
+        Fail(e) => multipart.error_text(e)
+    end
+end
+
+rule with_header(name Text, value Text) multipart.Part
+    multipart.Part("a", Absent, "", [multipart.Header(name, value)], Bytes(""))
+end
+
+>> built(multipart.field("", "v")) == "multipart: a name is empty or holds CR or LF"
+>> built(multipart.field("a\r\nX: 1", "v")) == "multipart: a name is empty or holds CR or LF"
+>> built(multipart.field("a\n", "v")) == "multipart: a name is empty or holds CR or LF"
+>> built(multipart.field("a\r", "v")) == "multipart: a name is empty or holds CR or LF"
+>> built(multipart.file("a", "x\r\ny", "", Bytes(""))) == "multipart: a filename holds CR or LF"
+>> built(multipart.file("a", "x\n", "", Bytes(""))) == "multipart: a filename holds CR or LF"
+>> built(multipart.file("a", "x", "a/b\r\nX: 1", Bytes(""))) == "multipart: a content type holds CR, LF or outer blanks"
+>> built(multipart.file("a", "x", " a/b", Bytes(""))) == "multipart: a content type holds CR, LF or outer blanks"
+>> built(with_header("X A", "1")) == "multipart: a bad or reserved header name"
+>> built(with_header("Content-Type", "1")) == "multipart: a bad or reserved header name"
+>> built(with_header("content-disposition", "1")) == "multipart: a bad or reserved header name"
+>> built(with_header("x", "1\r\ny: 2")) == "multipart: a header value holds CR, LF or outer blanks"
+>> built(with_header("content-transfer-encoding", "base64")) == "multipart: unsupported Content-Transfer-Encoding"
+>> built(with_header("x", "1")) == "ok"

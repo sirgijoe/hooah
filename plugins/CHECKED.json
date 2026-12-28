@@ -61,6 +61,10 @@
       "version": "0.1.0",
       "manifest": "sha256:e6b2c9054d78916d35437fe63027599036039dabf362b7e91d815f90e488f2ab"
     },
+    "multipart": {
+      "version": "0.1.0",
+      "manifest": "sha256:37e0525d4224f9c07d2bcbd2264f8d18f91aa36a36f86246231234555785f446"
+    },
     "mysql": {
       "version": "0.1.0",
       "manifest": "sha256:992735d03b886636c0b19bed412f28a47280da08f21d29787f98a9a9c9e0bf2b"
