@@ -1,0 +1,16 @@
+data P
+    x Int
+end
+choice K
+    Off
+    On(n Int)
+end
+data D
+    p P
+end
+rule f() D
+    D([])
+end
+rule main(sys)
+    sys.print("x")
+end

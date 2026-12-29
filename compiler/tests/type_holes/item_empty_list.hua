@@ -1,0 +1,14 @@
+data P
+    x Int
+end
+choice K
+    Off
+    On(n Int)
+end
+rule f(ps [P]) [P]
+    ps[0] = []
+    ps
+end
+rule main(sys)
+    sys.print("x")
+end

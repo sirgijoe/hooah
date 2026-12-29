@@ -1,0 +1,19 @@
+data P
+    x Int
+end
+choice K
+    Off
+    On(n Int)
+end
+rule f(c Bool) Int
+    xs = []
+    if c
+        xs.add([1])
+    else
+        xs.add(["a"])
+    end
+    xs[0][0] + 1
+end
+rule main(sys)
+    sys.print("x")
+end

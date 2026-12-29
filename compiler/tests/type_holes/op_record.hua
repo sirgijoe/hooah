@@ -1,0 +1,14 @@
+data P
+    x Int
+end
+choice K
+    Off
+    On(n Int)
+end
+rule f(p P) P
+    p += 1
+    p
+end
+rule main(sys)
+    sys.print("x")
+end

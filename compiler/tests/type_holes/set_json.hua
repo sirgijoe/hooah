@@ -1,0 +1,13 @@
+data P
+    x Int
+end
+choice K
+    Off
+    On(n Int)
+end
+rule f(t Text) Bool
+    json.parse<{Bool}>(t).is_pass
+end
+rule main(sys)
+    sys.print("x")
+end

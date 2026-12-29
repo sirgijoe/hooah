@@ -1,0 +1,108 @@
+// What stays legal next to the refusals in this folder: same-type stores, an Int stored where a Float is, open names filled by the first
+// branch that stores something, and maps and sets with Text or Int keys at any depth.
+data P
+    x Int
+end
+
+data D
+    p P
+    m {Text: {Int: [P]}}
+    f Float
+    o Float?
+end
+
+rule moved(p P) P
+    q = p
+    q = P(p.x + 1)
+    p = q
+    p
+end
+
+rule branches(c Bool, d Bool) Text
+    xs = []
+    best = Absent
+    r = Fail("none")
+    if c
+        xs.add(1.5)
+        best = Hold(2.5)
+        r = Pass(1.5)
+    else if d
+        xs.add(2)
+        best = Hold(3)
+        r = Pass(2)
+    else
+        xs = []
+    end
+    f"{xs} {best} {r}"
+end
+
+rule widened(c Bool, n Int) Float
+    x = n
+    if c
+        x = 2.5
+    else
+        x += 1
+    end
+    x * 1.0
+end
+
+rule stores() D
+    d = D(P(1), {"a": {1: [P(2)]}}, 1.0, Hold(1.0))
+    d.f = 2
+    d.f += 1
+    d.o = Hold(3)
+    d.o = Absent
+    d.m = {}
+    d.m["b"] = {}
+    d.m["b"][4] = []
+    d
+end
+
+rule nested(xs [Int?]) Int
+    when xs.first
+        Hold(x) =>
+            x = Hold(x.or(0) + 6)
+            x.or(0)
+        Absent => 0
+    end
+end
+
+rule sets(t Text) Text
+    a = [{Text}]()
+    a.add({"x"})
+    b = {Text: {Int}}()
+    b["k"] = {1}
+    c = json.parse<{Text}>(t).or({"none"})
+    f"{a} {b} {c}"
+end
+
+rule counts(ws [Text]) {Text: Int}
+    m = {}
+    each w from ws
+        m[w] += 1
+    end
+    m
+end
+
+rule lists() [[Int]]
+    a = [[Int]]()
+    a.add([])
+    a = []
+    a.add([3])
+    a
+end
+
+>> moved(P(1)) == P(2)
+>> branches(true, false) == "[1.5] Hold(2.5) Pass(1.5)"
+>> branches(false, true) == "[2.0] Hold(3.0) Pass(2.0)"
+>> branches(false, false) == "[] Absent Fail(\"none\")"
+>> widened(true, 1) == 2.5
+>> widened(false, 1) == 2.0
+>> stores() == D(P(1), {"b": {4: []}}, 3.0, Absent)
+>> nested([Hold(1)]) == 7
+>> sets("[\"q\"]") == "[{\"x\"}] {\"k\": {1}} {\"q\"}"
+>> counts(["a", "b", "a"]) == {"a": 2, "b": 1}
+>> lists() == [[3]]
+rule main(sys)
+    sys.print(branches(false, true))
+end

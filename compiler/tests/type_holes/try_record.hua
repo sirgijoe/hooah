@@ -1,0 +1,17 @@
+data P
+    x Int
+end
+choice K
+    Off
+    On(n Int)
+end
+rule g() P
+    P(1)
+end
+rule f() P fails Text
+    p = g()?
+    Pass(p)
+end
+rule main(sys)
+    sys.print("x")
+end

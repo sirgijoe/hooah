@@ -1,0 +1,18 @@
+data P
+    x Int
+end
+choice K
+    Off
+    On(n Int)
+end
+rule g()
+    _ = 1
+end
+rule f() Int
+    x = g()
+    x = 1
+    1
+end
+rule main(sys)
+    sys.print("x")
+end

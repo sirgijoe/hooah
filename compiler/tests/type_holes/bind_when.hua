@@ -1,0 +1,18 @@
+data P
+    x Int
+end
+choice K
+    Off
+    On(n Int)
+end
+rule f(k K) Int
+    when k
+        On(n) =>
+            n = k
+            n + 1
+        Off => 0
+    end
+end
+rule main(sys)
+    sys.print("x")
+end

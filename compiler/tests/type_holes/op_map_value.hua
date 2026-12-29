@@ -1,0 +1,14 @@
+data P
+    x Int
+end
+choice K
+    Off
+    On(n Int)
+end
+rule f(m {Text: K}) {Text: K}
+    m["a"] -= 1
+    m
+end
+rule main(sys)
+    sys.print("x")
+end

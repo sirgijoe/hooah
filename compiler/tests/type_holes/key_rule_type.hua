@@ -1,0 +1,14 @@
+data P
+    x Int
+end
+choice K
+    Off
+    On(n Int)
+end
+rule f(g rule({Bool: Int}) Int) Int
+    _ = g
+    1
+end
+rule main(sys)
+    sys.print("x")
+end

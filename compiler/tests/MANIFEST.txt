@@ -2838,3 +2838,54 @@ reject	compiler/tests/events/bad_case.hua	`Click` is not a case of event.Event (
 reject	compiler/tests/events/bad_missing_case.hua	this `when` has no arm for `Ui`, `Proc`, `Timer`, `Plugin`, `Idle`
 reject	compiler/tests/events/bad_unit_call.hua	`event.Idle` holds no value; write it without parentheses
 reject	compiler/tests/events/bad_compare_loop.hua	`==` cannot compare a capability (`event.Loop`)
+# Type holes: a variable given another type, open names filled by two branches, `op=` on a value that is no number, map keys and set items other than Text or Int
+pass	compiler/tests/type_holes/legal_ok.hua
+reject	compiler/tests/type_holes/var_record_int.hua	line 10: `y` holds P but this assigns Int; a variable keeps one type: give the new value its own name
+reject	compiler/tests/type_holes/var_int_record.hua	`y` holds Int but this assigns P; a variable keeps one type
+reject	compiler/tests/type_holes/var_choice_record.hua	`k` holds K but this assigns P; a variable keeps one type
+reject	compiler/tests/type_holes/var_int_map.hua	`y` holds Int but this assigns {Text: Int}; a variable keeps one type
+reject	compiler/tests/type_holes/var_option_float.hua	`x` holds Int? but this assigns Float?; a variable keeps one type
+reject	compiler/tests/type_holes/var_option_text.hua	`p` holds P? but this assigns Text; a variable keeps one type
+reject	compiler/tests/type_holes/var_empty_list.hua	`p` holds P but this assigns [?]; a variable keeps one type
+reject	compiler/tests/type_holes/var_empty_map.hua	`n` holds Int but this assigns {?: ?}; a variable keeps one type
+reject	compiler/tests/type_holes/var_result_absent.hua	`r` holds Int!Text but this assigns Option?; a variable keeps one type
+reject	compiler/tests/type_holes/var_nothing.hua	`x` holds Nothing but this assigns Int; a variable keeps one type
+reject	compiler/tests/type_holes/var_open_map_opt.hua	`m` holds {Text: Option?} but this assigns Int; a variable keeps one type
+reject	compiler/tests/type_holes/var_time.hua	`d` holds time.DateTime but this assigns Int; a variable keeps one type
+reject	compiler/tests/type_holes/bind_each.hua	`p` holds P but this assigns Int; a variable keeps one type
+reject	compiler/tests/type_holes/bind_when.hua	`n` holds Int but this assigns K; a variable keeps one type
+reject	compiler/tests/type_holes/bind_nested_option.hua	`x` holds Int? but this assigns Text; a variable keeps one type
+reject	compiler/tests/type_holes/captured_result.hua	`q` holds P but this assigns Int; a variable keeps one type
+reject	compiler/tests/type_holes/loop_later.hua	`last` holds P but this assigns Int; a variable keeps one type
+reject	compiler/tests/type_holes/loop_open_option.hua	`xs` holds [?] but this assigns [Int]?
+reject	compiler/tests/type_holes/branch_int_float.hua	`x` holds Int? but this assigns Float?; a variable keeps one type
+reject	compiler/tests/type_holes/branch_nested_list.hua	argument 1 of `[[Int]].add` must be an item of the list, found [Text]
+reject	compiler/tests/type_holes/branch_pass.hua	`r` holds Int!Text but this assigns `Pass(..)` with Text inside; it must be Int
+reject	compiler/tests/type_holes/field_empty_list.hua	field `p` is P but this assigns [?]
+reject	compiler/tests/type_holes/ctor_empty_list.hua	field `p` of `D` is P, found [?]
+reject	compiler/tests/type_holes/item_empty_list.hua	this list holds P items, but this assigns [?]
+reject	compiler/tests/type_holes/list_mixed_empty.hua	list items must all have the same type, found P and [?]
+reject	compiler/tests/type_holes/op_record.hua	`p += ..` mixes P with Int; it needs two numbers
+reject	compiler/tests/type_holes/op_text_minus.hua	`t -= ..` mixes Text with Text; it needs two numbers
+reject	compiler/tests/type_holes/op_field.hua	field `p` is P, so `*=` cannot use Int; it needs two numbers
+reject	compiler/tests/type_holes/op_item.hua	this list holds Int, so `+=` cannot use P; it needs two numbers
+reject	compiler/tests/type_holes/op_map_value.hua	this map holds K, so `-=` cannot use Int; it needs two numbers
+reject	compiler/tests/type_holes/try_record.hua	`?` needs an Option (`T?`) or a Result (`T fails E`), found P; remove the `?`
+reject	compiler/tests/type_holes/or_rule.hua	`.or(..)` needs an Option or a Result, but this is `rule(Int) Int`
+reject	compiler/tests/type_holes/key_record.hua	line 9: a map key must be Text or Int, found P; use a list of records, or a Text or Int made from the key
+reject	compiler/tests/type_holes/key_choice_param.hua	a map key must be Text or Int, found K (parameter `m` of rule `f`)
+reject	compiler/tests/type_holes/key_result.hua	a map key must be Text or Int, found P (result of rule `f`)
+reject	compiler/tests/type_holes/key_error_type.hua	a map key must be Text or Int, found Float (result of rule `f`)
+reject	compiler/tests/type_holes/key_field.hua	a map key must be Text or Int, found K (field `m` of `D`)
+reject	compiler/tests/type_holes/key_variant.hua	a map key must be Text or Int, found Float (in `V` of `D`)
+reject	compiler/tests/type_holes/key_rule_type.hua	a map key must be Text or Int, found Bool (parameter `g` of rule `f`)
+reject	compiler/tests/type_holes/key_cell.hua	a map key must be Text or Int, found P in `Cell<{P: Int}>` (parameter `c` of rule `f`)
+reject	compiler/tests/type_holes/key_literal.hua	a map key must be Text or Int, found P;
+reject	compiler/tests/type_holes/key_literal_option.hua	a map key must be Text or Int, found Text?;
+reject	compiler/tests/type_holes/key_literal_nothing.hua	a map key must be Text or Int, found Nothing;
+reject	compiler/tests/type_holes/key_first_store.hua	a map key must be Text or Int, found Float;
+reject	compiler/tests/type_holes/key_first_count.hua	a map key must be Text or Int, found K;
+reject	compiler/tests/type_holes/key_json.hua	a map key must be Text or Int, found P;
+reject	compiler/tests/type_holes/set_in_list_type.hua	a set holds Text or Int items, not P;
+reject	compiler/tests/type_holes/set_in_map_type.hua	a set holds Text or Int items, not Float;
+reject	compiler/tests/type_holes/set_json.hua	a set holds Text or Int items, not Bool;

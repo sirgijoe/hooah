@@ -1,0 +1,17 @@
+data P
+    x Int
+end
+choice K
+    Off
+    On(n Int)
+end
+rule f(ps [P]) Int
+    last = ps[0]
+    while last.x > 0
+        last = last.x
+    end
+    last.x
+end
+rule main(sys)
+    sys.print("x")
+end

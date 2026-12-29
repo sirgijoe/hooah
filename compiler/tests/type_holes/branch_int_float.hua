@@ -1,0 +1,19 @@
+data P
+    x Int
+end
+choice K
+    Off
+    On(n Int)
+end
+rule f(c Bool) Int
+    x = Absent
+    if c
+        x = Hold(1)
+    else
+        x = Hold(2.5)
+    end
+    x.or(0) div 1
+end
+rule main(sys)
+    sys.print("x")
+end

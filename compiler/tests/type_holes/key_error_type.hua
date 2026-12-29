@@ -1,0 +1,13 @@
+data P
+    x Int
+end
+choice K
+    Off
+    On(n Int)
+end
+rule f() Int fails {Float: Int}
+    Pass(1)
+end
+rule main(sys)
+    sys.print("x")
+end
