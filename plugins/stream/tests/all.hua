@@ -1,0 +1,124 @@
+// The stream plugin on fakes: every maker gives the same behaviour. Real sockets, children and TLS: compiler/tests/stream_plugin.
+use event
+use local
+use net
+use proc
+use stream
+use time
+
+rule _b(t Text) Bytes
+    Bytes(t)
+end
+
+rule _read(s stream.Stream, max Int) Text
+    when s.read(max, 0)
+        Pass(b) => "read " + b.as_text.or("?")
+        Fail(e) => _why(e)
+    end
+end
+
+>> _why(stream.Closed) == "closed"
+rule _why(e stream.Error) Text
+    when e
+        stream.Closed => "closed"
+        stream.TimedOut => "timed out"
+        stream.Failed(w) => "failed: " + w
+    end
+end
+
+rule _write(s stream.Stream, t Text) Text
+    when s.write_some(_b(t), 0)
+        Pass(k) => f"took {k}"
+        Fail(e) => _why(e)
+    end
+end
+
+// what both ends of any pair must do
+rule _talk(p stream.Pair) [Text]
+    out = [_read(p.a, 10), _write(p.a, "hello"), _read(p.b, 3), _read(p.b, 10), _read(p.b, 10), _write(p.b, "back"), _read(p.a, 10)]
+    p.a.close()
+    p.a.close()
+    out.add(_read(p.a, 10))
+    out.add(_write(p.a, "x"))
+    out.add(_read(p.b, 10))
+    p.b.close()
+    out
+end
+
+TALK = ["timed out", "took 5", "read hel", "read lo", "timed out", "took 4", "read back", "closed", "closed", "read "]
+
+>> _talk(stream.fake()) == TALK
+>> _talk(over_local()) == TALK
+
+rule over_local() stream.Pair
+    l = local.fake()
+    id = l.listen("svc").or(0)
+    lis = stream.listen_local(l, id)
+    conn = l.connect("svc", 0).or(0)
+    a = stream.of_local(l, conn)
+    b = lis.accept(0).or(a)
+    lis.close()
+    stream.Pair(a, b)
+end
+
+// a listener: nobody there, somebody, closed
+rule _come(lis stream.Listener) Text
+    when lis.accept(0)
+        Pass(s) =>
+            s.close()
+            "came"
+        Fail(e) => _why(e)
+    end
+end
+
+>> listeners() == ["timed out", "came", "closed"]
+rule listeners() [Text]
+    n = net.fake()
+    id = n.listen("a:1").or(0)
+    lis = stream.listen_net(n, id)
+    out = [_come(lis)]
+    a = n.connect("a:1", 0).or(0)
+    out.add(_come(lis))
+    n.close(a)
+    lis.close()
+    out.add(_come(lis))
+    out
+end
+
+// one loop for streams of two kinds
+>> watched() == [true, true, true, true]
+rule watched() [Bool]
+    ev = event.fake(time.fake_clock(0))
+    p = stream.fake()
+    q = over_local()
+    p.b.watch(ev)
+    q.b.watch(ev)
+    out = [ev.next(5) == event.Idle]
+    _ = p.a.write_some(_b("x"), 0)
+    out.add(ev.next(5) == event.Net(p.b.id))
+    _ = p.b.read(10, 0)
+    _ = q.a.write_some(_b("x"), 0)
+    out.add(ev.next(5) == event.Net(q.b.id))
+    _ = q.b.read(10, 0)
+    out.add(ev.next(5) == event.Idle)
+    out
+end
+
+// a child: its output, its end, and after close
+>> child() == ["read one\ntwo\n", "read ", "closed", "closed"]
+rule child() [Text]
+    r = proc.fake({"tool x": "one\ntwo\n"})
+    id = r.start("tool", ["x"], "")
+    s = stream.of_proc(r, id)
+    out = [_read(s, 100), _read(s, 100)]
+    s.close()
+    out.add(_read(s, 100))
+    out.add(_write(s, "x"))
+    out
+end
+
+>> bad_size() == "failed"
+rule bad_size() Text
+    p = stream.fake()
+    _read(p.a, 0).split(":")[0]
+end

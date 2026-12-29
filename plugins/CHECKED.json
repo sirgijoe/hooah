@@ -117,6 +117,10 @@
       "version": "0.1.0",
       "manifest": "sha256:d1989ac8c1e5b89e6e4060928aab602c26840c5be116059ec6207c482c127844"
     },
+    "stream": {
+      "version": "0.1.0",
+      "manifest": "sha256:191292e860c90c8190cf1bc354d00d5edaf4515d9db773d3cf19f071c8294547"
+    },
     "sysinfo": {
       "version": "0.1.0",
       "manifest": "sha256:b567db215ffafae96c5fccd9bd3b70379dd7ba24e3bc37077eb4778feca15e57"
@@ -131,7 +135,7 @@
     },
     "tls": {
       "version": "0.1.0",
-      "manifest": "sha256:16980b788489799be7f4cfe1c155981d159e7597c8e24c1b36390c8d573e357a"
+      "manifest": "sha256:9e9dafef8ba262b3a88c6c54f00721d49c8908e7eaf00631ef79cb1d887e3594"
     },
     "toml": {
       "version": "0.1.0",

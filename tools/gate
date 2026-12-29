@@ -36,6 +36,7 @@ step "raw bytes of streams"      sh compiler/tests/read_bytes/run.sh
 step "a plugin and the window"   sh compiler/tests/plugin_window/run.sh
 step "plugins with threads"      sh compiler/tests/plugin_threads/run.sh
 step "local sockets"             sh compiler/tests/local_socks/run.sh
+step "stream plugin"             sh compiler/tests/stream_plugin/run.sh
 step "sound, microphone, MIDI"   sh compiler/tests/sound_caps/run.sh
 step "http (local server, no curl)" sh compiler/tests/http_real/run.sh
 step "https, no curl (throwaway CA, strace)" sh compiler/tests/http_tls/run.sh

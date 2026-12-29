@@ -1,0 +1,206 @@
+// stream: one shape for whatever carries bytes both ways: a TCP connection, a local socket, a child program, a TLS connection (tls.stream).
+// Code that takes a `stream.Stream` or a `stream.Listener` works over all of them, and over `fake()` in a test.
+//
+// Keep one rule when you wait with an event loop: a read that gave `max` bytes may have more waiting that no event will report (TLS holds
+// decoded bytes), so read again before you wait. A read that gave fewer has emptied it.
+
+// `Closed`: used after its `close`. `TimedOut`: nothing within `ms`. `Failed`: anything else, with the text of the error underneath.
+choice Error
+    Closed
+    TimedOut
+    Failed(reason Text)
+end
+
+// read(max, ms): 1 to `max` bytes; empty Bytes means the other side closed. write_some(data, ms): how many bytes were taken, 0 when none
+// within `ms`; give the rest again, from the first byte that was not taken. watch(ev): `ev.next` then gives `event.Net(id)` when there is
+// something to read (`event.Proc(id)` for a child).
+data Stream
+    id Int
+    read action(Int, Int) Bytes fails Error
+    write_some action(Bytes, Int) Int fails Error
+    close action()
+    watch action(event.Loop)
+end
+
+// accept(ms): the next connection. What it accepted stays open when the listener is closed.
+data Listener
+    id Int
+    accept action(Int) Stream fails Error
+    close action()
+    watch action(event.Loop)
+end
+
+// Two ends of one connection in memory: what one writes the other reads.
+data Pair
+    a Stream
+    b Stream
+end
+
+>> _why(net.TimedOut("x")) == TimedOut
+>> _why(net.Failed("x", "no")) == Failed("net.Failed(addr: \"x\", reason: \"no\")")
+rule _why(e net.Error) Error
+    when e
+        net.TimedOut(_) => TimedOut
+        _ => Failed(Text(e))
+    end
+end
+
+// ---- TCP
+
+// The connection `conn` of `n.connect` or `n.accept`. From here on close it through the stream.
+rule of_net(n net.Net, conn Int) Stream
+    open = Cell(true)
+    Stream(conn, (max, ms) => _net_read(n, conn, open, max, ms), (buf, ms) => _net_write(n, conn, open, buf, ms), () => _net_close(n, conn, open), ev => _net_watch(n, conn, ev))
+end
+
+rule _net_read(n net.Net, conn Int, open Cell<Bool>, max Int, ms Int) Bytes fails Error
+    if not open.get
+        return Fail(Closed)
+    end
+    when n.read(conn, max, ms)
+        Pass(b) => Pass(b)
+        Fail(e) => Fail(_why(e))
+    end
+end
+
+rule _net_write(n net.Net, conn Int, open Cell<Bool>, buf Bytes, ms Int) Int fails Error
+    if not open.get
+        return Fail(Closed)
+    end
+    when n.write_some(conn, buf, ms)
+        Pass(k) => Pass(k)
+        Fail(e) => Fail(_why(e))
+    end
+end
+
+rule _net_close(n net.Net, id Int, open Cell<Bool>)
+    open.set(false)
+    n.close(id)
+end
+
+rule _net_watch(n net.Net, id Int, ev event.Loop)
+    ev.watch_net(n, id)
+end
+
+// The listener `listener` of `n.listen`.
+rule listen_net(n net.Net, listener Int) Listener
+    open = Cell(true)
+    Listener(listener, ms => _net_accept(n, listener, open, ms), () => _net_close(n, listener, open), ev => _net_watch(n, listener, ev))
+end
+
+rule _net_accept(n net.Net, listener Int, open Cell<Bool>, ms Int) Stream fails Error
+    if not open.get
+        return Fail(Closed)
+    end
+    when n.accept(listener, ms)
+        Pass(id) => Pass(of_net(n, id))
+        Fail(e) => Fail(_why(e))
+    end
+end
+
+// ---- local sockets
+
+// The connection `conn` of `l.connect` or `l.accept`.
+rule of_local(l local.Local, conn Int) Stream
+    open = Cell(true)
+    Stream(conn, (max, ms) => _local_read(l, conn, open, max, ms), (buf, ms) => _local_write(l, conn, open, buf, ms), () => _local_close(l, conn, open), ev => _local_watch(l, conn, ev))
+end
+
+rule _local_read(l local.Local, conn Int, open Cell<Bool>, max Int, ms Int) Bytes fails Error
+    if not open.get
+        return Fail(Closed)
+    end
+    when l.read(conn, max, ms)
+        Pass(b) => Pass(b)
+        Fail(e) => Fail(_why(e))
+    end
+end
+
+rule _local_write(l local.Local, conn Int, open Cell<Bool>, buf Bytes, ms Int) Int fails Error
+    if not open.get
+        return Fail(Closed)
+    end
+    when l.write_some(conn, buf, ms)
+        Pass(k) => Pass(k)
+        Fail(e) => Fail(_why(e))
+    end
+end
+
+rule _local_close(l local.Local, id Int, open Cell<Bool>)
+    open.set(false)
+    l.close(id)
+end
+
+rule _local_watch(l local.Local, id Int, ev event.Loop)
+    ev.watch_local(l, id)
+end
+
+// The listener `listener` of `l.listen`.
+rule listen_local(l local.Local, listener Int) Listener
+    open = Cell(true)
+    Listener(listener, ms => _local_accept(l, listener, open, ms), () => _local_close(l, listener, open), ev => _local_watch(l, listener, ev))
+end
+
+rule _local_accept(l local.Local, listener Int, open Cell<Bool>, ms Int) Stream fails Error
+    if not open.get
+        return Fail(Closed)
+    end
+    when l.accept(listener, ms)
+        Pass(id) => Pass(of_local(l, id))
+        Fail(e) => Fail(_why(e))
+    end
+end
+
+// ---- a child program
+
+// The program `id` of `runner.start_rw`: `read` is its output (stdout and stderr), empty Bytes when it has ended; `write_some` writes all of
+// it to its input, however long the program takes to read it. `close` ends the program if it still runs. Its event is `event.Proc(id)`.
+rule of_proc(runner proc.Runner, id Int) Stream
+    open = Cell(true)
+    Stream(id, (max, ms) => _proc_read(runner, id, open, max, ms), (buf, ms) => _proc_write(runner, id, open, buf), () => _proc_close(runner, id, open), ev => _proc_watch(runner, id, ev))
+end
+
+rule _proc_read(runner proc.Runner, id Int, open Cell<Bool>, max Int, ms Int) Bytes fails Error
+    if not open.get
+        return Fail(Closed)
+    end
+    when runner.read_bytes(id, max, ms)
+        Absent => Pass(Bytes(""))
+        Hold(b) =>
+            if b.is_empty
+                return Fail(TimedOut)
+            end
+            Pass(b)
+    end
+end
+
+rule _proc_write(runner proc.Runner, id Int, open Cell<Bool>, buf Bytes) Int fails Error
+    if not open.get
+        return Fail(Closed)
+    end
+    when runner.write(id, buf)
+        Pass(_) => Pass(buf.len)
+        Fail(e) => Fail(Failed(e))
+    end
+end
+
+rule _proc_close(runner proc.Runner, id Int, open Cell<Bool>)
+    open.set(false)
+    runner.close(id)
+end
+
+rule _proc_watch(runner proc.Runner, id Int, ev event.Loop)
+    ev.watch_proc(runner, id)
+end
+
+// ---- the fake
+
+// Two connected streams on a `net.fake()` of their own; an `event.fake` loop can watch them.
+rule fake() Pair
+    n = net.fake()
+    lis = n.listen("stream:1").or(0)
+    a = n.connect("stream:1", 0).or(0)
+    b = n.accept(lis, 0).or(0)
+    n.close(lis)
+    Pair(of_net(n, a), of_net(n, b))
+end

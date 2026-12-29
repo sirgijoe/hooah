@@ -1,0 +1,229 @@
+// tls_stream: a TLS connection in the shape of the `stream` plugin. `tls.stream` and `tls.listener` are the ways in.
+// Nothing here waits on a peer that does not read: all that the engine makes goes through `_push`, in order, as far as the socket takes it.
+use tls_raw
+use stream
+
+CHUNK = 16384
+MAX_STEPS = 100000
+
+// `owed`: ciphertext the socket has not taken yet. `held`: the plain bytes it stands for; they count as taken once `owed` has gone, so a
+// `write_some` that gave all of its data has really handed all of it to the system. `up`: the handshake is done.
+data _Late
+    owed Bytes
+    held Bytes
+    up Bool
+    open Bool
+end
+
+rule of_conn(n net.Net, id Int, sess tls_raw.Session, plain Bool) stream.Stream
+    base = stream.of_net(n, id)
+    if plain
+        return base
+    end
+    at = Cell(_Late(Bytes(""), Bytes(""), false, true))
+    stream.Stream(id, (max, ms) => _read(n, id, sess, at, max, ms), (buf, ms) => _write(n, id, sess, at, buf, ms), () => _close(n, id, sess, at), base.watch)
+end
+
+rule _why(e net.Error) stream.Error
+    when e
+        net.TimedOut(_) => stream.TimedOut
+        _ => stream.Failed(Text(e))
+    end
+end
+
+// Offers the socket what the engine has made, in order, and gives up when it takes none for `ms`. True when nothing is left.
+rule _push(n net.Net, id Int, sess tls_raw.Session, at Cell<_Late>, ms Int) Bool fails stream.Error
+    s = at.get
+    owed = s.owed
+    when tls_raw.take(sess)
+        Fail(e) => return Fail(stream.Failed(e.msg))
+        Pass(fresh) =>
+            if fresh.len > 0
+                owed = owed.concat(fresh)
+            end
+    end
+    if owed.is_empty
+        return Pass(true)
+    end
+    while not owed.is_empty
+        when n.write_some(id, owed, ms)
+            Fail(e) => return Fail(_why(e))
+            Pass(k) =>
+                if k == 0
+                    break
+                end
+                owed = owed[k..owed.len]
+        end
+    end
+    at.set(_Late(owed, s.held, s.up, s.open))
+    Pass(owed.is_empty)
+end
+
+// Gives the engine what the socket has, or comes within `ms`. False: the connection has ended.
+rule _pull(n net.Net, id Int, sess tls_raw.Session, ms Int) Bool fails stream.Error
+    when n.read(id, CHUNK, ms)
+        Fail(e) => return Fail(_why(e))
+        Pass(raw) =>
+            if raw.is_empty
+                return Pass(false)
+            end
+            when tls_raw.feed(sess, raw)
+                Fail(e) => return Fail(stream.Failed(e.msg))
+                Pass(_) => return Pass(true)
+            end
+    end
+end
+
+// Open, and the handshake done with what is there or comes in time: each wait for the peer is at most `ms`. Else `TimedOut`.
+rule _ready(n net.Net, id Int, sess tls_raw.Session, at Cell<_Late>, ms Int) fails stream.Error
+    if not at.get.open
+        return Fail(stream.Closed)
+    end
+    steps = 0
+    while not at.get.up
+        steps += 1
+        if steps > MAX_STEPS
+            return Fail(stream.Failed("the handshake did not finish"))
+        end
+        st = 0
+        when tls_raw.step(sess)
+            Pass(v) => st = v
+            Fail(e) =>
+                _ = _push(n, id, sess, at, 0)   // the alert that tells the peer why
+                return Fail(stream.Failed(e.msg))
+        end
+        _ = _push(n, id, sess, at, 0)?
+        if st == 0
+            s = at.get
+            at.set(_Late(s.owed, s.held, true, true))
+        else if not _pull(n, id, sess, ms)?
+            return Fail(stream.Failed("the peer closed the connection during the handshake"))
+        end
+    end
+    Pass(Nothing)
+end
+
+// Goes on until `max` is full or nothing is left: a read that gives fewer has emptied the engine and the socket.
+rule _read(n net.Net, id Int, sess tls_raw.Session, at Cell<_Late>, max Int, ms Int) Bytes fails stream.Error
+    _ready(n, id, sess, at, ms)?
+    if max < 1
+        return Fail(stream.Failed("the read size must be at least 1"))
+    end
+    got = Bytes("")
+    wait = ms
+    steps = 0
+    while got.len < max and steps < MAX_STEPS
+        steps += 1
+        // what went wrong or ended after some bytes is said by the next read
+        when tls_raw.recv(sess, max - got.len)
+            Fail(e) =>
+                if got.is_empty
+                    return Fail(stream.Failed(e.msg))
+                end
+                return Pass(got)
+            Pass(b) =>
+                if b.len > 0
+                    got = got.concat(b)
+                    wait = 0
+                    continue
+                end
+        end
+        if tls_raw.state(sess) != 1
+            return Pass(got)   // the peer said goodbye
+        end
+        _ = _push(n, id, sess, at, 0)
+        when _pull(n, id, sess, wait)
+            Fail(e) =>
+                if got.is_empty
+                    return Fail(e)
+                end
+                return Pass(got)
+            Pass(more) =>
+                if not more
+                    if got.is_empty
+                        return Fail(stream.Failed("the connection ended without a TLS close_notify (the data may have been cut off)"))
+                    end
+                    return Pass(got)
+                end
+        end
+    end
+    if got.is_empty
+        return Fail(stream.Failed("too many records without data"))
+    end
+    Pass(got)
+end
+
+rule _write(n net.Net, id Int, sess tls_raw.Session, at Cell<_Late>, buf Bytes, ms Int) Int fails stream.Error
+    _ready(n, id, sess, at, ms)?
+    held = at.get.held
+    if held.len > 0 and (buf.len < held.len or buf[0..held.len] != held)
+        return Fail(stream.Failed("write_some: the bytes that were not taken must come again, before any others"))
+    end
+    if not _push(n, id, sess, at, ms)?
+        return Pass(0)
+    end
+    off = held.len
+    at.set(_Late(Bytes(""), Bytes(""), true, true))
+    while off < buf.len
+        k = 0
+        when tls_raw.send(sess, buf[off..(off + CHUNK).min(buf.len)])
+            Fail(e) => return Fail(stream.Failed(e.msg))
+            Pass(sent) => k = sent
+        end
+        if k == 0
+            break
+        end
+        at.set(_Late(at.get.owed, buf[off..off + k], true, true))
+        wait = 0
+        if off == 0
+            wait = ms
+        end
+        if not _push(n, id, sess, at, wait)?
+            break
+        end
+        at.set(_Late(Bytes(""), Bytes(""), true, true))
+        off += k
+    end
+    Pass(off)
+end
+
+// Says goodbye when nothing is owed (after a part of a record it would only be noise), and closes without waiting.
+rule _close(n net.Net, id Int, sess tls_raw.Session, at Cell<_Late>)
+    s = at.get
+    if not s.open
+        return
+    end
+    if s.owed.is_empty
+        _ = tls_raw.shutdown(sess)
+        _ = _push(n, id, sess, at, 0)
+    end
+    at.set(_Late(Bytes(""), Bytes(""), true, false))
+    n.close(id)
+end
+
+rule of_listener(n net.Net, listener Int, cert Bytes, key Bytes) stream.Listener
+    base = stream.listen_net(n, listener)
+    open = Cell(true)
+    stream.Listener(listener, ms => _accept(n, listener, open, cert, key, ms), () => _stop(n, listener, open), base.watch)
+end
+
+rule _stop(n net.Net, listener Int, open Cell<Bool>)
+    open.set(false)
+    n.close(listener)
+end
+
+rule _accept(n net.Net, listener Int, open Cell<Bool>, cert Bytes, key Bytes, ms Int) stream.Stream fails stream.Error
+    if not open.get
+        return Fail(stream.Closed)
+    end
+    when n.accept(listener, ms)
+        Fail(e) => Fail(_why(e))
+        Pass(id) =>
+            when tls_raw.new_server(cert, key)
+                Fail(e) =>
+                    n.close(id)
+                    Fail(stream.Failed(e.msg))
+                Pass(sess) => Pass(of_conn(n, id, sess, false))
+            end
+    end
+end

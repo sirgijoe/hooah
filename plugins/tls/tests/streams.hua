@@ -1,0 +1,175 @@
+// tls.stream and tls.listener: real TLS in memory, over net.fake(), in the shape of the stream plugin. The certificates are those of all.hua.
+// A peer that takes nothing needs a real socket: compiler/tests/stream_plugin.
+use event
+use fixtures
+use net
+use stream
+use time
+use tls
+
+rule _b(t Text) Bytes
+    base64.decode_bytes(t).or(Bytes(""))
+end
+
+data Ends
+    n net.Net
+    c stream.Stream
+    s stream.Stream
+end
+
+// a client for `host` and what the listener accepted; not a byte has gone yet
+rule _ends(host Text) Ends fails Text
+    n = net.fake()
+    id = n.listen("0.0.0.0:443").or(0)
+    lis = tls.listener(n, id, _b(fixtures.EC_CERT), _b(fixtures.EC_KEY))
+    c = tls.start_client(n, host, 443, tls.Options(_b(fixtures.CA_CERT), 0, false)).or_err("client")?
+    s = lis.accept(0).or_err("accept")?
+    lis.close()
+    cs = tls.stream(n, c)
+    Pass(Ends(n, cs, s))
+end
+
+rule _say(r Bytes, what Text) Text
+    what + r.as_text.or("?")
+end
+
+>> _why(stream.TimedOut) == "timed out"
+rule _why(e stream.Error) Text
+    when e
+        stream.Closed => "closed"
+        stream.TimedOut => "timed out"
+        stream.Failed(w) => "failed: " + w
+    end
+end
+
+rule _read(s stream.Stream, max Int) Text
+    when s.read(max, 0)
+        Pass(b) => _say(b, "read ")
+        Fail(e) => _why(e)
+    end
+end
+
+rule _write(s stream.Stream, t Text) Text
+    when s.write_some(Bytes(t), 0)
+        Pass(k) => f"took {k}"
+        Fail(e) => _why(e)
+    end
+end
+
+// the handshake goes forward by reads and writes that say `TimedOut` until it is done
+>> talk("localhost") == ["timed out", "timed out", "took 5", "read hel", "read lo", "timed out", "took 4", "read back", "closed", "read ", "read "]
+rule talk(host Text) [Text]
+    when _ends(host)
+        Fail(w) => return [w]
+        Pass(p) =>
+            out = [_write(p.c, "hello"), _read(p.s, 10)]
+            each i from 0..10
+                w = _write(p.c, "hello")
+                if w != "timed out"
+                    out.add(w)
+                    break
+                end
+                _ = p.s.read(10, 0)
+            end
+            out.add(_read(p.s, 3))
+            out.add(_read(p.s, 10))
+            out.add(_read(p.s, 10))
+            out.add(_write(p.s, "back"))
+            out.add(_read(p.c, 10))
+            p.c.close()
+            out.add(_write(p.c, "x"))
+            out.add(_read(p.s, 10))
+            out.add(_read(p.s, 10))
+            p.s.close()
+            return out
+    end
+end
+
+// a certificate for another name: the client's stream says so, and the server's fails too
+>> refused("elsewhere.test") == [true, true]
+rule refused(host Text) [Bool]
+    when _ends(host)
+        Fail(w) => return [false]
+        Pass(p) =>
+            c = "timed out"
+            s = "timed out"
+            each i from 0..10
+                if c == "timed out"
+                    c = _read(p.c, 10)
+                end
+                if s == "timed out"
+                    s = _read(p.s, 10)
+                end
+            end
+            return [c.starts_with("failed: "), s.starts_with("failed: ")]
+    end
+end
+
+// `total` bytes from client to server under one event loop, reading `max` at a time by the rule of the plugin: after an event read until a
+// read gives fewer than `max`. Gives how many came, that they are right, and how many times the loop found nothing although some were missing.
+>> whole(3 * 1024 * 1024, 16384) == [3145728, 1, 0]
+>> whole(200000, 1000) == [200000, 1, 0]
+>> whole(200000, 40000) == [200000, 1, 0]
+rule whole(total Int, max Int) [Int]
+    when _ends("localhost")
+        Fail(w) => return [-1]
+        Pass(p) =>
+            ev = event.fake(time.fake_clock(0))
+            p.s.watch(ev)
+            piece = Bytes("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+-.".repeat(1000))
+            sent = 0
+            got = 0
+            good = 1
+            idle = 0
+            turns = 0
+            while got < total and turns < 20000
+                turns += 1
+                if sent < total
+                    at = sent % piece.len
+                    when p.c.write_some(piece[at..(at + total - sent).min(piece.len)], 0)
+                        Pass(k) => sent += k
+                        Fail(e) => _ = p.c.read(1, 0)
+                    end
+                end
+                when ev.next(1)
+                    event.Net(_) =>
+                        full = true
+                        while full
+                            when p.s.read(max, 0)
+                                Fail(e) => full = false
+                                Pass(b) =>
+                                    full = b.len == max
+                                    from_at = got % piece.len
+                                    head = (piece.len - from_at).min(b.len)
+                                    if b[0..head] != piece[from_at..from_at + head] or b[head..b.len] != piece[0..b.len - head]
+                                        good = 0
+                                    end
+                                    got += b.len
+                            end
+                        end
+                    _ =>
+                        if sent == total and got < total
+                            idle += 1
+                        end
+                end
+            end
+            return [got, good, idle]
+    end
+end
+
+// the fake of the plugin has no encryption, and is a stream all the same
+>> plain() == "read hi"
+rule plain() Text
+    f = tls.fake()
+    lis = f.net.listen("x:1").or(0)
+    defer f.net.close(lis)
+    when tls.fake_connect(f, "x", 1)
+        Fail(e) => return "no"
+        Pass(c) =>
+            s = tls.stream(f.net, c)
+            other = f.net.accept(lis, 0).or(0)
+            defer f.net.close(other)
+            _ = f.net.write(other, "hi")
+            return _read(s, 10)
+    end
+end

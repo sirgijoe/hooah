@@ -7,6 +7,8 @@
 // not read: pass your own PEM as `Options.roots` if you need it. There is no switch to turn the checks off except `insecure_for_tests`.
 use tls_raw
 use tls_data
+use tls_stream
+use stream
 
 // What went wrong. `Resolve`: the name could not be looked up (or the address is not valid). `Connect`: nobody answered (refused, no route).
 // `Handshake`: the peer did not speak TLS 1.2 / 1.3 correctly or no common settings. `BadCert`: the certificate did not verify (untrusted,
@@ -404,6 +406,21 @@ end
 
 rule engine() Text
     tls_raw.version()
+end
+
+// ---- as a stream (tls_stream.hua)
+
+// A connection as a `stream.Stream`: from `connect`, `accept`, or one whose handshake is still to come (`start_client`, `wrap_client`,
+// `wrap_server`): then `read` and `write_some` carry it forward and give `TimedOut` until it is done. Use only the stream from here on.
+// `write_some` never waits longer than it was told, also for a peer that takes nothing.
+rule stream(n net.Net, c Conn) stream.Stream
+    tls_stream.of_conn(n, c.id, c.sess, c.plain)
+end
+
+// The listener `listener` of `n.listen` as a `stream.Listener` whose streams are TLS, with this certificate chain and private key (PEM).
+// `accept` does not wait for the handshake: the first `read`s of the stream do it, so a client that says nothing holds nobody up.
+rule listener(n net.Net, listener Int, cert Bytes, key Bytes) stream.Listener
+    tls_stream.of_listener(n, listener, cert, key)
 end
 
 // ---- signatures

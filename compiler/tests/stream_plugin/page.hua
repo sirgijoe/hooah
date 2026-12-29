@@ -1,0 +1,353 @@
+// One small web server and one client, both written against the stream plugin, over TCP, TLS, a local socket, a child's pipes and memory.
+// The parsing and the answers are httpd's (parse_request, render). Driven by run.sh and run.ps1:
+//   serve net|tls|local <name>     prints `at <where>`, answers /small and /big (3 MB) until somebody asks for /quit
+//   get net|tls|local <where> <page>        a page through a stream; prints its size and checksum
+//   http <url>                     a page through sys.http
+//   memory                         the server over the two ends of stream.fake()
+//   child <this program>           a stream over a child, and its end in an event loop
+//   slow                           TLS to a peer that reads nothing: the writer is told 0 and is not held up
+use certs
+use event
+use httpd
+use io
+use local
+use net
+use proc
+use stream
+use time
+use tls
+
+rule say(out io.Out, good Bool, what Text)
+    if good
+        out.print("ok " + what)
+    else
+        out.print("FAIL " + what)
+    end
+end
+
+rule _pem(t Text) Bytes
+    base64.decode_bytes(t).or(Bytes(""))
+end
+
+>> big().len == 3145728
+rule big() Bytes
+    t = "0123456789abcde\n"
+    each _ from 0..16
+        t = t + t
+    end
+    Bytes(t + t + t)
+end
+
+rule answer(req httpd.Request) httpd.Response
+    when req.path
+        "/small" => httpd.text_response(200, "small page\n")
+        "/big" => httpd.bytes_response(200, "application/octet-stream", big())
+        "/quit" => httpd.text_response(200, "bye\n")
+        _ => httpd.not_found()
+    end
+end
+
+data Client
+    s stream.Stream
+    buf Bytes
+    owed Bytes
+    alive Bool
+end
+
+// what the client sent, read by the rule of the plugin: until a read gives fewer than it could
+rule _take_in(c Client) Client
+    buf = c.buf
+    full = true
+    while full
+        when c.s.read(16384, 0)
+            Pass(b) =>
+                if b.is_empty
+                    return Client(c.s, buf, c.owed, false)
+                end
+                buf = buf.concat(b)
+                full = b.len == 16384
+            Fail(e) => return Client(c.s, buf, c.owed, e == stream.TimedOut)
+        end
+    end
+    Client(c.s, buf, c.owed, true)
+end
+
+rule _send_out(c Client) Client
+    if c.owed.is_empty
+        return c
+    end
+    when c.s.write_some(c.owed, 0)
+        Pass(k) => Client(c.s, c.buf, c.owed[k..c.owed.len], c.alive)
+        Fail(e) => Client(c.s, c.buf, c.owed, false)
+    end
+end
+
+rule _owing(clients [Client]) Bool
+    each c from clients
+        if not c.owed.is_empty
+            return true
+        end
+    end
+    false
+end
+
+// serves until /quit has been answered
+rule serve(ev event.Loop, lis stream.Listener) Int
+    lis.watch(ev)
+    clients = [Client]()
+    pages = 0
+    quit = false
+    while not quit or _owing(clients)
+        wait = 5000
+        if _owing(clients)
+            wait = 5
+        end
+        e = ev.next(wait)
+        if e == event.Net(lis.id)
+            when lis.accept(0)
+                Pass(s) =>
+                    s.watch(ev)
+                    clients.add(Client(s, Bytes(""), Bytes(""), true))
+                Fail(_) => Nothing
+            end
+        end
+        kept = [Client]()
+        each c0 from clients
+            c = c0
+            if e == event.Net(c.s.id)
+                c = _take_in(c)
+            end
+            when httpd.parse_request(c.buf, httpd.default_limits())
+                Pass(p) =>
+                    when p
+                        httpd.Got(req, used) =>
+                            pages += 1
+                            quit = quit or req.path == "/quit"
+                            c = Client(c.s, c.buf[used..c.buf.len], c.owed.concat(httpd.render(answer(req), req.method, true)), c.alive)
+                        httpd.NeedMore => Nothing
+                    end
+                Fail(_) => c = Client(c.s, c.buf, c.owed, false)
+            end
+            c = _send_out(c)
+            if c.alive
+                kept.add(c)
+            else
+                c.s.close()
+            end
+        end
+        clients = kept
+    end
+    each c from clients
+        c.s.close()
+    end
+    lis.close()
+    pages
+end
+
+// the body of the page at `path`, or what went wrong
+rule get(s stream.Stream, path Text) Bytes fails Text
+    ask = Bytes(f"GET {path} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n")
+    got = Bytes("")
+    size = -1
+    at = 0
+    tries = 0
+    while size < 0 or got.len < at + size
+        tries += 1
+        if tries > 100000
+            return Fail(f"gave up after {got.len} bytes")
+        end
+        if ask.len > 0
+            when s.write_some(ask, 1000)
+                Pass(k) => ask = ask[k..ask.len]
+                Fail(e) =>
+                    if e != stream.TimedOut
+                        return Fail(Text(e))
+                    end
+            end
+            continue
+        end
+        when s.read(65536, 5000)
+            Pass(b) =>
+                if b.is_empty
+                    return Fail(f"ended after {got.len} bytes")
+                end
+                got = got.concat(b)
+            Fail(e) => return Fail(f"{Text(e)} after {got.len} bytes")
+        end
+        if size < 0
+            head = got[0..got.len.min(400)].as_text.or("")
+            if head.contains("\r\n\r\n") and head.contains("content-length: ")
+                size = Int(head.after("content-length: ").split("\r\n")[0]).or(0)
+                at = head.split("\r\n\r\n")[0].len + 4
+            end
+        end
+    end
+    s.close()
+    Pass(got[at..got.len])
+end
+
+rule _show(b Bytes) Text
+    f"{b.len} bytes {hash.sha256(b)}"
+end
+
+rule memory(out io.Out)
+    p = stream.fake()
+    ev = event.fake(time.fake_clock(0))
+    p.b.watch(ev)
+    c = Client(p.b, Bytes(""), Bytes(""), true)
+    _ = p.a.write_some(Bytes("GET /small HTTP/1.1\r\nhost: x\r\n\r\nGET /big HTTP/1.1\r\nhost: x\r\n\r\n"), 0)
+    pages = 0
+    got = 0
+    each i from 0..50
+        if ev.next(1) == event.Net(p.b.id)
+            c = _take_in(c)
+        end
+        when httpd.parse_request(c.buf, httpd.default_limits())
+            Pass(x) =>
+                when x
+                    httpd.Got(req, used) =>
+                        pages += 1
+                        c = Client(c.s, c.buf[used..c.buf.len], c.owed.concat(httpd.render(answer(req), req.method, true)), true)
+                    httpd.NeedMore => Nothing
+                end
+            Fail(_) => Nothing
+        end
+        c = _send_out(c)
+        got += p.a.read(1000000, 0).or(Bytes("")).len
+    end
+    say(out, pages == 2 and got > 3145728 and got < 3146500, f"two pages in memory: {pages}, {got} bytes")
+end
+
+rule child(out io.Out, ev event.Loop, r proc.Runner, me Text)
+    id = r.start_rw(me, ["echo"], "")
+    s = stream.of_proc(r, id)
+    s.watch(ev)
+    say(out, s.read(100, 0).is_fail, "a child that has said nothing: timed out")
+    say(out, s.write_some(Bytes("one line\n"), 0).or(0) == 9, "its input takes all")
+    say(out, ev.next(20000) == event.Proc(id), "its answer wakes the loop")
+    say(out, s.read(100, 1000).or(Bytes("")) == Bytes("ONE LINE\n"), "and is there")
+    ended = false
+    each i from 0..20
+        when s.read(100, 1000)
+            Pass(b) => ended = ended or b.is_empty
+            Fail(_) => Nothing
+        end
+        if ended
+            break
+        end
+    end
+    say(out, ended, "its end reads as empty")
+    s.close()
+    say(out, s.read(1, 0).is_fail, "closed")
+end
+
+rule slow(out io.Out, n net.Net, clock time.Clock) fails Text
+    id = n.listen("127.0.0.1:0").or_err("listen")?
+    lis = tls.listener(n, id, _pem(certs.EC_CERT), _pem(certs.EC_KEY))
+    port = n.local_port(id)
+    conn = tls.start_client(n, "localhost", port, tls.with_roots(tls.default_options(), _pem(certs.CA_CERT))).or_err("connect")?
+    c = tls.stream(n, conn)
+    s = lis.accept(5000).or_err("accept")?
+    each i from 0..20
+        _ = c.read(1, 10)
+        _ = s.read(1, 10)
+    end
+    piece = big()
+    t0 = clock.mono_ms()
+    taken = 0
+    zero = false
+    each i from 0..100
+        k = c.write_some(piece[taken % piece.len..piece.len], 0).or(-1)
+        if k <= 0
+            zero = k == 0
+            break
+        end
+        taken += k
+    end
+    say(out, zero and clock.mono_ms() - t0 < 5000, "a peer that reads nothing: the writer is told 0 at once")
+    // the system may still find room for a little more, some ms later
+    k = 1
+    took = 0
+    each i from 0..100
+        t0 = clock.mono_ms()
+        k = c.write_some(piece[taken % piece.len..piece.len], 80).or(-1)
+        took = clock.mono_ms() - t0
+        if k <= 0
+            break
+        end
+        taken += k
+    end
+    say(out, k == 0 and took >= 75 and took < 2000, f"or after its time ({took} ms)")
+    say(out, c.write_some(Bytes("something else"), 0).is_fail, "other bytes in the place of those not taken are refused")
+    got = 0
+    good = true
+    total = taken + 1000000
+    each i from 0..100000
+        if got >= total
+            break
+        end
+        if taken < total
+            at = taken % piece.len
+            taken += c.write_some(piece[at..(at + total - taken).min(piece.len)], 0).or(0)
+        end
+        b = s.read(16384, 20).or(Bytes(""))
+        at = got % piece.len
+        head = b.len.min(piece.len - at)
+        good = good and b[0..head] == piece[at..at + head] and b[head..b.len] == piece[0..b.len - head]
+        got += b.len
+    end
+    say(out, got == total and good, f"when it reads again everything comes, once and in order: {got} of {total}")
+    c.close()
+    say(out, s.read(10, 1000).or(Bytes("x")).is_empty, "and the end")
+    s.close()
+    lis.close()
+    Pass(Nothing)
+end
+
+rule main(sys) fails Text
+    a = sys.args
+    n = sys.net
+    out = sys.out
+    when a[0]
+        "serve" =>
+            when a[1]
+                "local" =>
+                    l = sys.local
+                    id = l.listen(a[2]).or_err("listen")?
+                    out.print(f"at {a[2]}")
+                    out.print(f"served {serve(sys.events, stream.listen_local(l, id))}")
+                _ =>
+                    id2 = n.listen("127.0.0.1:0").or_err("listen")?
+                    out.print(f"at {n.local_port(id2)}")
+                    lis = stream.listen_net(n, id2)
+                    if a[1] == "tls"
+                        lis = tls.listener(n, id2, _pem(certs.EC_CERT), _pem(certs.EC_KEY))
+                    end
+                    out.print(f"served {serve(sys.events, lis)}")
+            end
+        "get" =>
+            when a[1]
+                "local" =>
+                    l2 = sys.local
+                    c = l2.connect(a[2], 5000).or_err("connect")?
+                    out.print(_show(get(stream.of_local(l2, c), "/" + a[3])?))
+                "tls" =>
+                    o = tls.with_roots(tls.default_options(), _pem(certs.CA_CERT))
+                    tc = tls.start_client(n, "localhost", Int(a[2]).or(0), o).or_err("connect")?
+                    out.print(_show(get(tls.stream(n, tc), "/" + a[3])?))
+                _ =>
+                    nc = n.connect(f"127.0.0.1:{a[2]}", 5000).or_err("connect")?
+                    out.print(_show(get(stream.of_net(n, nc), "/" + a[3])?))
+            end
+        "http" =>
+            r = sys.http.get(a[1]).or_err("http")?
+            out.print(_show(r.bytes))
+        "sum" => out.print(_show(big()))
+        "memory" => memory(out)
+        "child" => child(out, sys.events, sys.proc, a[1])
+        "echo" => out.print(sys.read_line().or("").upper)
+        "slow" => return slow(out, n, sys.clock)
+        _ => return Fail("which part?")
+    end
+    Pass(Nothing)
+end
