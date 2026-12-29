@@ -25,5 +25,13 @@ Remove-Item (Join-Path $Tmp "bad_moved.hua")
 $o = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $Hua test $Tmp --recursive 2>&1 | ForEach-Object { "$_" })
 if ($LASTEXITCODE -ne 0 -or -not (($o -join "`n").Contains('3 files pass'))) { Bad "W4 test -r runs build\ files: $($o -join ' | ')" }
 Remove-Item -Recurse -Force $Tmp
+# W5 rename in a folder reached through a junction
+$Tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("modroot." + [guid]::NewGuid().ToString("N")); New-Item -ItemType Directory -Force "$Tmp\real\sub" | Out-Null
+[IO.File]::WriteAllText("$Tmp\real\hua.toml", ""); [IO.File]::WriteAllText("$Tmp\real\pf.hua", "rule double(n Int) Int`n    n * 2`nend`n")
+[IO.File]::WriteAllText("$Tmp\real\sub\app.hua", "use pf`n`nrule main(sys)`n    sys.print(pf.double(2))`nend`n")
+New-Item -ItemType Junction -Path "$Tmp\link" -Target "$Tmp\real" | Out-Null
+$o = @(& $HuaExe rename "$Tmp\link\pf.hua" double twice 2>&1 | ForEach-Object { "$_" })
+if (-not ([IO.File]::ReadAllText("$Tmp\real\sub\app.hua").Contains("pf.twice(2)"))) { Bad "W5 rename through a junction: $($o -join ' | ')" }
+[IO.Directory]::Delete("$Tmp\link"); Remove-Item -Recurse -Force $Tmp
 if ($fail -eq 0) { Write-Host "modroot (Windows): all checks pass" }
 exit $fail

@@ -84,6 +84,15 @@ sh "$HS" deps "$B/app.hua" >"$T/o" 2>&1
 grep -Fq 'tools (build/tools.hua, 5 lines): label' "$T/o" || bad "S11 deps: $(one "$T/o")"
 cp -r "$B" "$T/b2"; mkdir -p "$T/b2/out/build/c"; printf 'x\n' >"$T/b2/out/build/c/app.c"; mkdir -p "$T/b2/out/build/.cache"; cp "$T/b2/build/tools.hua" "$T/b2/out/build/.cache/t.hua"
 "$H" testlist "$T/b2" --recursive >"$T/o" 2>/dev/null && cmp -s "$T/o" "$D/buildcat.testlist" || bad "S11 generated build folders stay skipped: $(one "$T/o")"
+# S12 rename in a folder reached through a link: the module root of the files below it is found by its real path
+mkdir -p "$T/lk/real/sub"; : >"$T/lk/real/hua.toml"; ln -s real "$T/lk/link"
+printf 'data Box\n    size Int\nend\n\nrule double(n Int) Int\n    n * 2\nend\n' >"$T/lk/real/pf.hua"
+printf 'use pf\n\nrule main(sys)\n    b = pf.Box(size: 2)\n    sys.print(pf.double(b.size))\nend\n' >"$T/lk/real/sub/app.hua"
+sh "$HS" rename "$T/lk/link/pf.hua" double twice >"$T/o" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -Fq 'pf.twice(b.size)' "$T/lk/real/sub/app.hua" && grep -Fq 'rule twice(' "$T/lk/real/pf.hua" || bad "S12 rename through a linked folder (rc $rc): $(one "$T/o")"
+sh "$HS" rename "$T/lk/link/pf.hua" Box.size width >"$T/o" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -Fq 'pf.Box(width: 2)' "$T/lk/real/sub/app.hua" && grep -Fq '(b.width)' "$T/lk/real/sub/app.hua" || bad "S12 rename a field through a linked folder (rc $rc): $(one "$T/o")"
+[ "$(sh "$HS" run "$T/lk/link/sub/app.hua" 2>&1)" = 4 ] && [ -L "$T/lk/link" ] || bad "S12 the renamed program: $(sh "$HS" run "$T/lk/link/sub/app.hua" 2>&1 | head -c 300)"
 # S10 gate guard: no hua.toml in the repo root, compiler/ or compiler/src (it would change the compiler's own module root)
 for g in . compiler compiler/src; do [ -f "$g/hua.toml" ] && bad "S10 stray marker $g/hua.toml"; done
 [ $fail -eq 0 ] && echo "modroot: all checks pass"

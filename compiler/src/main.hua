@@ -2046,6 +2046,19 @@ rule _norm_path(p Text) Text
     joined
 end
 
+// A project file under the one name it has whatever the way to it: a module root is found by its real path, so `link/pf.hua` of a linked
+// folder and `/real/pf.hua` must be the same key. A file that is itself a link keeps its own name.
+rule _real_key(files fs.Files, p Text) Text
+    dir = path.parent(p)
+    if dir == ""
+        dir = "."
+    end
+    when files.realpath(dir)
+        Pass(rp) => _norm_path(path.join(rp, path.name(p)))
+        Fail(_) => _norm_path(p)
+    end
+end
+
 rule _same_path(a Text, b Text, is_win Bool) Bool
     na = _norm_path(a)
     nb = _norm_path(b)
@@ -4426,7 +4439,7 @@ rule _ren_check(files fs.Files, app_dir Text, env_root Text?, fp Text, srcs {Tex
             if lm.name != "entry"
                 mp = path.join(base_dir, lm.file)
             end
-            key = _norm_path(mp)
+            key = _real_key(files, mp)
             if key in srcs
                 pr = parser.parse(srcs[key])
                 each pe from pr.errors
@@ -4448,7 +4461,7 @@ end
 rule _ren_verify(files fs.Files, app_dir Text, env_root Text?, pm impact.Project, root Text, news {Text: Text}) fails Text
     srcs = {Text: Text}()
     each fp0 from news.keys
-        srcs[_norm_path(fp0)] = news[fp0]
+        srcs[_real_key(files, fp0)] = news[fp0]
     end
     each pf from pm.files
         fp = path.join(root, pf.rel)
@@ -4637,7 +4650,7 @@ rule _ren_field_plan(pm impact.Project, root Text, file Text, tyn Text, fld Text
             end
         end
         if any
-            probe[_norm_path(fp)] = plines.join("\n")
+            probe[_real_key(files, fp)] = plines.join("\n")
         end
     end
     if decl_li < 0
