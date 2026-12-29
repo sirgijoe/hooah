@@ -81,6 +81,10 @@
       "version": "0.1.0",
       "manifest": "sha256:33b9a49bf4529d04548db926b1abd46ea62417981f5f274ef33165402939740c"
     },
+    "notify": {
+      "version": "0.1.0",
+      "manifest": "sha256:9f422d2294f8fb402ebecfba7173ba3929e64401cfd50444f04f1de14d826e8b"
+    },
     "pdf": {
       "version": "0.1.0",
       "manifest": "sha256:0de4c3a9afc04abf0f19aebe07636866fe79d2e45678c017b93398c0eb326b82"

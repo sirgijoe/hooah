@@ -75,6 +75,22 @@ fi >"$T/want"
 printf '%s\n' "host=$(hostname)" odd= file=read "missing=there is no \`no such folder/x\`" inside=read "outside=no access to \`..\`" >>"$T/want"
 while IFS= read -r l; do grep -qxF -e "$l" "$T/o" || bad "sysinfo_real: expected $l in: $(cat "$T/o")"; done <"$T/want"
 
+# notify: a stand-in for notify-send writes down what it was given; without one the plugin says so. macOS: only that the script compiles
+build notify_real
+if [ "$(uname)" = Linux ]; then
+  mkdir "$T/bin" "$T/none"
+  printf '#!/bin/sh\nprintf "[%%s]" "$@" >"%s/given"\n[ "$4" != no ] || { echo "no server" >&2; exit 1; }\n' "$T" >"$T/bin/notify-send"; chmod +x "$T/bin/notify-send"
+  r=$(PATH="$T/bin:$PATH" "$T/notify_real" "My app" '-t $(id)' 'a & <b>
+"c" ü' 2>&1)
+  [ "$r" = shown ] || bad "notify_real: $r"
+  [ "$(cat "$T/given")" = '[--app-name=My app][--][-t $(id)][a &amp; &lt;b&gt;
+"c" ü]' ] || bad "notify-send was given $(cat "$T/given")"
+  r=$(PATH="$T/bin:$PATH" "$T/notify_real" a t no 2>&1); [ "$r" = "failed: no server" ] || bad "notify_real, refused: $r"
+  r=$(PATH="$T/none" "$T/notify_real" a t b 2>&1); [ "$r" = "failed: the program notify-send is not here (package libnotify-bin or libnotify)" ] || bad "notify_real, missing: $r"
+elif [ "$(uname)" = Darwin ]; then
+  osacompile -o "$T/n.scpt" -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv) subtitle (item 3 of argv)' -e 'end run' 2>"$T/e" || bad "the script of notify: $(cat "$T/e")"
+fi
+
 # Linux: the C under the sanitizers (with the leak check), and compiled for the other systems (macOS needs Apple's headers)
 defines() { sed -n 's/.*"defines":\[\([^]]*\)\].*/\1/p' "plugins/$1/plugin.json" | tr -d '"' | tr ',' '\n' | sed '/^$/d; s/^/-D/' | tr '\n' ' '; }
 if [ "$(uname)" = Linux ]; then
@@ -99,7 +115,7 @@ if [ "$(uname)" = Linux ]; then
   else echo "note os_plugins: the bundled compiler is not installed (hua toolchain); cross-target compile checks skipped"; fi
 fi
 
-for p in dns watch tar sysinfo; do
+for p in dns watch tar sysinfo notify; do
   ./hua.sh test plugins/$p/tests/all.hua >"$T/unit" 2>&1 || bad "$p unit tests: $(cat "$T/unit")"
 done
 # macOS has no Linux symbol names: --check there only holds every symbol to the allow list

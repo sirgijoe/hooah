@@ -68,7 +68,10 @@ $want = @("os=windows", "sys_os=windows", "cpus=$([Environment]::ProcessorCount)
 foreach ($l in $want) { if ($o -cnotcontains $l) { Write-Bad "sysinfo_real: expected $l in: $($o -join ' | ')" } }
 if (-not ($o -match "^version=.*\(build $($cv.CurrentBuildNumber)\)$")) { Write-Bad "sysinfo_real: version in: $($o -join ' | ')" }
 
-foreach ($p in @("dns", "watch", "tar", "sysinfo")) {
+# notify: built only; a run would put a message on the screen (notify_real.hua says how to do that by hand)
+Build-One "notify_real"
+
+foreach ($p in @("dns", "watch", "tar", "sysinfo", "notify")) {
     $u = @(& .\hua.cmd test plugins\$p\tests\all.hua 2>&1 | ForEach-Object { "$_" })
     if ($LASTEXITCODE -ne 0) { Write-Bad "$p unit tests: $($u -join ' | ')" }
     if (-not (Test-Path -LiteralPath "plugins\$p\native")) { continue }
