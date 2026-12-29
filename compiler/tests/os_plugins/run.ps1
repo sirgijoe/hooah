@@ -54,11 +54,21 @@ if (Test-Path -LiteralPath $SysTar) {
     & $SysTar -xf ours.tar -C o1; & $SysTar -xzf ours.tar.gz -C o2
     & $SysTar --format=pax -cf pax.tar -C src . ; & $SysTar --format=gnutar -czf gnu.tar.gz -C src .
     & $Exe extract pax.tar x1 | Out-Null; & $Exe extract gnu.tar.gz x2 | Out-Null
-    foreach ($d in @("o1", "o2", "x1", "x2")) { $r = "$(& $Exe same src $d)"; if ($r -cne "same, 8 names") { Write-Bad "tar ${d}: $r" } }
+    foreach ($dir in @("o1", "o2", "x1", "x2")) { $r = "$(& $Exe same src $dir)"; if ($r -cne "same, 8 names") { Write-Bad "tar ${dir}: $r" } }
     Pop-Location
 } else { Write-Output "note os_plugins: no tar.exe here; the comparison is skipped" }
 
-foreach ($p in @("dns", "watch", "tar")) {
+# sysinfo: against what Windows says; the free memory and disk only for sense (they move)
+Build-One "sysinfo_real"
+$o = @(& "$T\sysinfo_real.exe" hua.cmd 2>&1 | ForEach-Object { "$_" })
+$cv = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+$want = @("os=windows", "sys_os=windows", "cpus=$([Environment]::ProcessorCount)", "host=$([Net.Dns]::GetHostName())", "odd=", "file=read",
+    "missing=there is no ``no such folder/x``", "inside=read", "outside=no access to ``..``",
+    "disk=$((New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($Root))).TotalSize)")
+foreach ($l in $want) { if ($o -cnotcontains $l) { Write-Bad "sysinfo_real: expected $l in: $($o -join ' | ')" } }
+if (-not ($o -match "^version=.*\(build $($cv.CurrentBuildNumber)\)$")) { Write-Bad "sysinfo_real: version in: $($o -join ' | ')" }
+
+foreach ($p in @("dns", "watch", "tar", "sysinfo")) {
     $u = @(& .\hua.cmd test plugins\$p\tests\all.hua 2>&1 | ForEach-Object { "$_" })
     if ($LASTEXITCODE -ne 0) { Write-Bad "$p unit tests: $($u -join ' | ')" }
     if (-not (Test-Path -LiteralPath "plugins\$p\native")) { continue }

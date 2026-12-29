@@ -1,0 +1,20 @@
+# Symbols the C of sysinfo needs although plugin.json `needs` is only fs. Format: <symbol><TAB><why>. All of them only read.
+sched_getaffinity	Linux: the processors this program may run on
+__sched_cpucount	the same (CPU_COUNT)
+fstatvfs	size and free room of the disk that holds the path the program handed over (fs)
+gethostname	the name of this computer; opens no connection
+uname	the kind of processor
+fstatfs	macOS: size and free room of the disk that holds the path
+sysctlbyname	macOS: version of the system, processors and memory
+mach_host_self	macOS: the computer, for the next one
+host_statistics64	macOS: memory in use
+mach_task_self_	macOS: this program, to give the host port back
+mach_port_deallocate	the same
+getpagesize	macOS: the unit of the memory numbers
+GetVolumePathNameW	Windows: the disk that holds the path the program handed over (fs)
+GetDiskFreeSpaceExW	its size and free room
+RegGetValueW	Windows: three values that say which Windows this is (CurrentVersion: build, DisplayVersion, InstallationType)
+GetNativeSystemInfo	the kind of processor
+GetActiveProcessorCount	the number of processors
+GlobalMemoryStatusEx	memory, in all and free
+GetComputerNameExW	the name of this computer

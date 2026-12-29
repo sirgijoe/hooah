@@ -1,0 +1,73 @@
+// sysinfo: facts about the computer the program runs on: system, version, processors, memory, disk, host name.
+// `read` takes the file capability, since it looks at a disk; with fs.fake(..) it gives `fake()`, the same made-up computer on every system.
+use sysinfo_raw
+
+choice Error
+    SysNoPath(path Text)
+    SysDenied(path Text)
+    SysFailed(why Text)
+end
+
+data Info
+    os Text             // "windows", "linux" or "macos"
+    version Text        // "11 25H2 (build 26200)", "Ubuntu 26.04 LTS", "26.1"
+    arch Text           // "x86_64" or "arm64", or what the system calls it
+    cpus Int            // processors the program can use, at least 1
+    memory Int          // bytes
+    memory_free Int     // bytes a program can still get
+    disk Int            // bytes, of the disk that holds the path
+    disk_free Int       // bytes this user can still write there
+    host Text
+end
+
+// all facts at once; `path` is a file or folder on the disk that is meant ("." the current folder)
+rule read(files fs.Read, path Text) Info fails Error
+    when sysinfo_raw.read(files, path)
+        Pass(t) => Pass(Info(t[0], t[1], t[2], _int(t[3]), _int(t[4]), _int(t[5]), _int(t[6]), _int(t[7]), t[8]))
+        Fail(e) =>
+            when e.code
+                -3 => Pass(fake())
+                -201 => Fail(SysNoPath(path))
+                -202, -4 => Fail(SysDenied(path))
+                _ => Fail(SysFailed(e.msg))
+            end
+    end
+end
+
+// change a field for a test: i = sysinfo.fake(), i.disk_free = 0
+rule fake() Info
+    Info("linux", "Fake 1.0", "x86_64", 4, 8589934592, 4294967296, 107374182400, 53687091200, "fake-host")
+end
+
+rule _int(t Text) Int
+    Int(t).or(0)
+end
+
+// a number of bytes for people: 1024 to a KB, one digit after the point
+>> size_text(0) == "0 B"
+>> size_text(1023) == "1023 B"
+>> size_text(1536) == "1.5 KB"
+>> size_text(1048575) == "1.0 MB"
+>> size_text(8589934592) == "8.0 GB"
+>> size_text(9223372036854775807) == "8388608.0 TB"
+rule size_text(bytes Int) Text
+    if bytes < 1024
+        return f"{bytes} B"
+    end
+    x = Float(bytes) / 1024.0
+    names = ["KB", "MB", "GB", "TB"]
+    i = 0
+    while x.round(1) >= 1024.0 and i < 3
+        x = x / 1024.0
+        i += 1
+    end
+    f"{x.fixed(1)} {names[i]}"
+end
+
+rule error_text(e Error) Text
+    when e
+        SysNoPath(path) => f"there is no `{path}`"
+        SysDenied(path) => f"no access to `{path}`"
+        SysFailed(why) => why
+    end
+end

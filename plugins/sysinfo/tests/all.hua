@@ -1,0 +1,26 @@
+// sysinfo's own tests, on the fake. The real computer: compiler/tests/os_plugins. Run: hua test plugins/sysinfo/tests/all.hua
+use fs
+use sysinfo
+
+rule _room(files fs.Read, need Int) Text
+    when sysinfo.read(files, ".")
+        Pass(i) =>
+            if i.disk_free < need
+                return f"{i.host}: only {sysinfo.size_text(i.disk_free)} left"
+            end
+            "enough"
+        Fail(e) => sysinfo.error_text(e)
+    end
+end
+
+rule _full() Int
+    i = sysinfo.fake()
+    i.disk_free = 0
+    i.disk_free + i.cpus
+end
+
+>> _room(fs.fake({"a": ""}), 1000) == "enough"
+>> _room(fs.fake_read({"a": ""}), 100000000000) == "fake-host: only 50.0 GB left"
+>> sysinfo.read(fs.fake({"a": ""}), "a") == Pass(sysinfo.fake())
+>> _full() == 4
+>> sysinfo.error_text(sysinfo.SysNoPath("x")) == "there is no `x`"

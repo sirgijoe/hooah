@@ -113,6 +113,10 @@
       "version": "0.1.0",
       "manifest": "sha256:d1989ac8c1e5b89e6e4060928aab602c26840c5be116059ec6207c482c127844"
     },
+    "sysinfo": {
+      "version": "0.1.0",
+      "manifest": "sha256:e793555d01c62584dc2b416a3a012477907e52a1be48f2998593a708b4198842"
+    },
     "tar": {
       "version": "0.1.0",
       "manifest": "sha256:17d8483c09a2f7f1502bfa09906f11a1066d3f8b4b8fd34e150326b4eebfbdf2"

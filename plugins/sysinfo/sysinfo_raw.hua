@@ -1,0 +1,2 @@
+// The native half of sysinfo: one signature. The C side is native/shim.c (hp_sysinfo_read). Use the `sysinfo` module, not this one.
+native rule read(files fs.Read, path Text) [Text] fails NativeError

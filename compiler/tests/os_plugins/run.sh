@@ -64,6 +64,17 @@ if command -v tar >/dev/null 2>&1; then
   [ -s "$T/o" ] && bad "tar: $(cat "$T/o")"
 else echo "note os_plugins: no tar here; the comparison is skipped"; fi
 
+# sysinfo: against what the tools of this system say; the free memory and disk only for sense (they move)
+build sysinfo_real
+( cd "$D" && "$T/sysinfo_real" run.sh ) >"$T/o" 2>&1
+if [ "$(uname)" = Darwin ]; then
+  echo os=macos; echo "version=$(sw_vers -productVersion)"; echo "arch=$(uname -m)"; echo "cpus=$(sysctl -n hw.logicalcpu)"; echo "memory=$(sysctl -n hw.memsize)"; echo sys_os=macos
+else
+  echo os=linux; echo "version=$(. /etc/os-release; echo "$PRETTY_NAME")"; echo "arch=$(uname -m | sed 's/aarch64/arm64/')"; echo "cpus=$(nproc)"; echo "memory=$(($(sed -n 's/^MemTotal: *\([0-9]*\).*/\1/p' /proc/meminfo) * 1024))"; echo sys_os=linux
+fi >"$T/want"
+printf '%s\n' "host=$(hostname)" odd= file=read "missing=there is no \`no such folder/x\`" inside=read "outside=no access to \`..\`" >>"$T/want"
+while IFS= read -r l; do grep -qxF -e "$l" "$T/o" || bad "sysinfo_real: expected $l in: $(cat "$T/o")"; done <"$T/want"
+
 # Linux: the C under the sanitizers (with the leak check), and compiled for the other systems (macOS needs Apple's headers)
 defines() { sed -n 's/.*"defines":\[\([^]]*\)\].*/\1/p' "plugins/$1/plugin.json" | tr -d '"' | tr ',' '\n' | sed '/^$/d; s/^/-D/' | tr '\n' ' '; }
 if [ "$(uname)" = Linux ]; then
@@ -78,20 +89,21 @@ if [ "$(uname)" = Linux ]; then
     san watch watch_real && { "$T/watch_real.san" "$T/base" >"$T/o" 2>"$T/e" && cmp -s "$T/o" "$D/watch_real.expected" || bad "watch_real under the sanitizers: $(cat "$T/o"; head -8 "$T/e")"; }
     mkdir "$T/r9"
     san watch watch_random && { "$T/watch_random.san" "$T/r9" 9 20 >"$T/o" 2>"$T/e" || bad "watch_random under the sanitizers: $(head -8 "$T/e")"; }
+    san sysinfo sysinfo_real && { "$T/sysinfo_real.san" hua.sh >"$T/o" 2>"$T/e" && [ ! -s "$T/e" ] || bad "sysinfo_real under the sanitizers: $(head -8 "$T/e")"; }
   else echo "note os_plugins: sanitizers not available here; skipped"; fi
   HUA_TOOLS="$ROOT/tools"; . "$HUA_TOOLS/toolchain.lib.sh"
   if RZ=$(hua_tc_zig 2>/dev/null); then
-    for p in dns watch; do for tg in x86_64-windows-gnu aarch64-windows-gnu x86_64-linux-musl aarch64-linux-gnu; do
+    for p in dns watch sysinfo; do for tg in x86_64-windows-gnu aarch64-windows-gnu x86_64-linux-musl aarch64-linux-gnu; do
       "$RZ" cc -target $tg -std=gnu11 -O1 -Wall -Werror -c -Icompiler/runtime $(defines $p) -include compiler/runtime/hua_plugin.h plugins/$p/native/shim.c -o "$T/shim.o" >"$T/x.out" 2>&1 || bad "the shim of $p does not compile for $tg: $(head -3 "$T/x.out")"
     done; done
   else echo "note os_plugins: the bundled compiler is not installed (hua toolchain); cross-target compile checks skipped"; fi
 fi
 
-for p in dns watch tar; do
+for p in dns watch tar sysinfo; do
   ./hua.sh test plugins/$p/tests/all.hua >"$T/unit" 2>&1 || bad "$p unit tests: $(cat "$T/unit")"
 done
 # macOS has no Linux symbol names: --check there only holds every symbol to the allow list
-for p in dns watch; do
+for p in dns watch sysinfo; do
   sh tools/plugin_audit.sh plugins/$p --check >"$T/audit" 2>&1 || bad "audit $p: $(cat "$T/audit")"
 done
 [ $fail = 0 ] && echo "os_plugins: ok"

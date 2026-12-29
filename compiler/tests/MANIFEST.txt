@@ -1324,6 +1324,8 @@ probe	compiler/tests/os_plugins/watch_real.hua
 probe	compiler/tests/os_plugins/watch_random.hua
 pass	plugins/tar/tests/all.hua	83 examples: 83 passed
 probe	compiler/tests/os_plugins/tar_real.hua
+pass	plugins/sysinfo/tests/all.hua	11 examples: 11 passed
+probe	compiler/tests/os_plugins/sysinfo_real.hua
 # http and https without curl (G1 / X15): the core runtime client with the tls plugin engine; every scenario (throwaway CA, chunked, gzip, redirects, 1 MB, proxies, strace) is compiler/tests/http_tls/run.sh
 probe	compiler/tests/http_tls/driver.hua
 # smtp plugin (SMTP client over net and tls: strict replies, AUTH PLAIN/LOGIN, STARTTLS protocol side, message builder with RFC 2047 and MIME; scripted-server transcripts on net.fake, real TLS in memory) and websocket plugin (RFC 6455 client and server over net and tls, frame fuzz, loopback echo, wss in memory)
