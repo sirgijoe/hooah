@@ -26,6 +26,7 @@ hold "$T/dead"; kill -9 $P; wait $P 2>/dev/null; "$T/real" hold "$T/dead" >"$T/o
 # waiting costs nothing: one wake in a second and a half
 timeout 60 "$T/real" idle "$T/s" >"$T/o" 2>&1; n=$((n+1)); w=$(grep -c '^ev: wake' "$T/o"); [ "$w" -eq 1 ] || bad "idle: the wait came back $w times, not once: $(tail -3 "$T/o")"
 HUA_CC="$T/cc" sh "$HS" test $D/fake.hua >"$T/o" 2>&1; n=$((n+1)); grep -q '7 passed, 0 failed' "$T/o" && ! grep -q Sanitizer "$T/o" || bad "fake.hua under the sanitizers: $(tail -5 "$T/o" | tr '\n' '|')"
+sh "$HS" check $D/leak.hua >"$T/o" 2>&1
 for w in "the listener from \`l.listen\`" "the connection from \`l.connect\`" "the connection from \`l.accept\`"; do n=$((n+1)); grep -Fq "$w" "$T/o" || bad "no leak warning for $w"; done
 [ $fail -eq 0 ] && echo "PASS local_socks ($n checks)"
 exit $fail

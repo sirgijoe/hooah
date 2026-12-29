@@ -1,0 +1,12 @@
+// the leak warning knows what sys.local opens: three warnings, one for each way
+use local
+
+rule drop(l local.Local, id Int)
+    _ = l.listen("x")
+    _ = l.connect("x", 0)
+    _ = l.accept(id, 0)
+end
+
+rule main(sys)
+    drop(sys.local, 1)
+end

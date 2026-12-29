@@ -1310,8 +1310,7 @@ pass	plugins/tls/tests/all.hua	119 examples: 119 passed
 pass	plugins/tls/tests/streams.hua	7 examples: 7 passed
 pass	plugins/stream/tests/all.hua	9 examples: 9 passed
 # the stream plugin over sockets, TLS and a child: compiler/tests/stream_plugin/run.sh
-pass	compiler/tests/stream_plugin/page.hua	1 examples: 1 passed
-support	compiler/tests/stream_plugin/certs.hua
+pass	plugins/stream/tests/page.hua	1 examples: 1 passed
 probe	plugins/tls/tests/real_net.hua
 # crypto plugin: scrypt, RSA/ECDSA/Ed25519 checks; fresh openssl keys, the sanitizers and the speed are compiler/tests/crypto_plugin
 pass	plugins/crypto/tests/all.hua	147 examples: 147 passed
@@ -2759,6 +2758,7 @@ probe	compiler/tests/ui_real/pixels.hua
 # local sockets; the real ones in compiler/tests/local_socks/run.sh
 pass	compiler/tests/local_socks/fake.hua	7 examples: 7 passed
 pass	compiler/tests/local_socks/real.hua	1 examples: 1 passed
+probe	compiler/tests/local_socks/leak.hua	the connection from `l.connect` on line 6 can never be closed
 reject	compiler/tests/local_socks/reject_kind.hua	argument `l` of `open` expects local.Local, found net.Net
 reject	compiler/tests/local_socks/reject_watch.hua	argument 1 of `event.Loop.watch_net` must be net.Net, found local.Local
 reject	compiler/tests/local_socks/reject_udp.hua	`local.Local` has no method `.udp_bind(..)`

@@ -2,7 +2,7 @@
 $ErrorActionPreference = "Continue"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
 Set-Location -LiteralPath $Root
-$D = Join-Path $Root "compiler\tests\stream_plugin"
+$D = Join-Path $Root "plugins\stream\tests"
 $T = Join-Path $Root "build\stream_plugin_win"
 if (Test-Path -LiteralPath $T) { Remove-Item -LiteralPath $T -Recurse -Force }
 New-Item -ItemType Directory -Force $T | Out-Null

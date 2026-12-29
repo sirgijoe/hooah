@@ -3,20 +3,20 @@
 # Unit tests: plugins/stream/tests/all.hua and plugins/tls/tests/streams.hua. Run alone: sh compiler/tests/stream_plugin/run.sh. Windows twin: run.ps1.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT" || exit 1
 command -v timeout >/dev/null 2>&1 || timeout() { _s=$1; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$_s" "$@"; }   # macOS has no timeout
-HS="$ROOT/hua.sh"; D=compiler/tests/stream_plugin; T=$(mktemp -d /tmp/spage.XXXXXX); PID=""; trap '[ -n "$PID" ] && kill $PID 2>/dev/null; rm -rf "$T"' EXIT; fail=0; n=0
+HS="$ROOT/hua.sh"; T=$(mktemp -d /tmp/spage.XXXXXX); PID=""; trap '[ -n "$PID" ] && kill $PID 2>/dev/null; rm -rf "$T"' EXIT; fail=0; n=0
 export HUA_PLUGIN_ROOT="$ROOT/plugins"
 bad() { echo "FAIL stream_plugin: $1"; fail=1; }
 oks() { n=$((n+1)); [ "$(grep -c '^ok ' "$1")" -eq "$2" ] && ! grep -Eq '^FAIL|Sanitizer|runtime error|fault\[' "$1" || bad "$3: $(grep -v '^ok ' "$1" | tr '\n' '|' | head -c 900) ($(grep -c '^ok ' "$1") ok)"; }
 same() { n=$((n+1)); [ "$(cat "$T/o")" = "$2" ] || bad "$1: wanted \"$2\", got \"$(head -c 500 "$T/o")\""; }
 OPTS="detect_leaks=1:detect_stack_use_after_return=0"; [ "$(uname)" = Darwin ] && OPTS="detect_leaks=0"
 printf '#!/bin/sh\nexec cc -fsanitize=address,undefined -fno-omit-frame-pointer -g "$@"\n' >"$T/cc"; chmod +x "$T/cc"
-HUA_CC="$T/cc" sh "$HS" build $D/page.hua -o "$T/page" >"$T/o" 2>&1 || { echo "FAIL stream_plugin: page.hua does not build: $(tail -5 "$T/o")"; exit 1; }
+HUA_CC="$T/cc" sh "$HS" build plugins/stream/tests/page.hua -o "$T/page" >"$T/o" 2>&1 || { echo "FAIL stream_plugin: page.hua does not build: $(tail -5 "$T/o")"; exit 1; }
 export ASAN_OPTIONS="$OPTS"
 P="$T/page"; "$P" sum >"$T/o" 2>&1; BIG=$(cat "$T/o"); SMALL="11 bytes 3a199f508316040edb15099e7fd5dda38dde76b621e49be0347fcd6b7b03510a"
 timeout 100 "$P" memory >"$T/o" 2>&1; oks "$T/o" 1 memory
 timeout 60 "$P" child "$P" >"$T/o" 2>&1; oks "$T/o" 6 child
 timeout 100 "$P" slow >"$T/o" 2>&1; oks "$T/o" 5 slow
-sed -n 's/^CA_CERT = "\(.*\)"$/\1/p' $D/certs.hua | { base64 -d 2>/dev/null || base64 -D; } >"$T/ca.pem"
+sed -n 's/^CA_CERT = "\(.*\)"$/\1/p' plugins/stream/tests/certs.hua | { base64 -d 2>/dev/null || base64 -D; } >"$T/ca.pem"
 for k in net tls local; do
   "$P" serve $k "$T/web" >"$T/srv" 2>&1 & PID=$!
   i=0; while ! grep -q '^at ' "$T/srv" && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; at=$(sed -n 's/^at //p' "$T/srv")

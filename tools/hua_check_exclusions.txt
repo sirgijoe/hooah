@@ -20,6 +20,7 @@ plugins/secrets/secrets.hua	native/data plugin source: cannot be checked directl
 plugins/secrets/secrets_raw.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
 plugins/tls/tls.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
 plugins/tls/tls_raw.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
+plugins/tls/tls_stream.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/streams.hua
 plugins/unicode/unicode.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
 plugins/websocket/websocket.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
 plugins/zones/zones.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua

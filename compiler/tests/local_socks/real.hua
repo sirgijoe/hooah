@@ -155,24 +155,31 @@ rule names(out io.Out, l local.Local, n net.Net, clock time.Clock, name Text) fa
         end
     end
     lis = l.listen(name)?
+    defer l.close(lis)
     say(out, _tried(l, name) == "the name is already in use", "a name in use: " + _tried(l, name))
     t0 = clock.mono_ms()
     say(out, l.accept(lis, 60).is_fail and clock.mono_ms() - t0 >= 55, "accept gives up when its time is over")
     when n.accept(lis, 0)
-        Pass(_) => out.print("FAIL sys.net took an id of sys.local")
+        Pass(got) =>
+            n.close(got)
+            out.print(f"FAIL sys.net took an id of sys.local: {got}")
         Fail(e) => say(out, why(e) == "this id was made by sys.local", "sys.net refuses an id of sys.local: " + why(e))
     end
     tcp = n.listen("127.0.0.1:0")?
     defer n.close(tcp)
     when l.accept(tcp, 0)
-        Pass(_) => out.print("FAIL sys.local took an id of sys.net")
+        Pass(got) =>
+            l.close(got)
+            out.print(f"FAIL sys.local took an id of sys.net: {got}")
         Fail(e) => say(out, why(e) == "this id was made by sys.net", "sys.local refuses an id of sys.net: " + why(e))
     end
     l.close(tcp)
     say(out, n.local_port(tcp) > 0, "l.close leaves an id of sys.net alone")
     l.close(lis)
     when l.accept(lis, 0)
-        Pass(_) => out.print("FAIL a closed listener accepts")
+        Pass(got) =>
+            l.close(got)
+            out.print(f"FAIL a closed listener accepts: {got}")
         Fail(e) => say(out, why(e) == "closed", "a closed listener")
     end
     say(out, _reached(l, name) == "unreachable", "closed: nobody there")
@@ -186,15 +193,15 @@ data Two
     lis Int
 end
 
-rule _two(l local.Local, name Text) Two fails net.Error
-    lis = l.listen(name)?
-    a = l.connect(name, 5000)?
-    b = l.accept(lis, 5000)?
-    Pass(Two(a: a, b: b, lis: lis))
+rule _two(l local.Local, name Text) Two
+    lis = l.listen(name).or(0)
+    a = l.connect(name, 5000).or(0)
+    b = l.accept(lis, 5000).or(0)
+    Two(a: a, b: b, lis: lis)
 end
 
 rule bulk(out io.Out, ev event.Loop, l local.Local, clock time.Clock, name Text) fails net.Error
-    t = _two(l, name)?
+    t = _two(l, name)
     ev.watch_local(l, t.a)
     ev.watch_local(l, t.b)
     piece = Bytes("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+-".repeat(1024))
@@ -257,6 +264,7 @@ end
 
 rule many(out io.Out, ev event.Loop, l local.Local, name Text) fails net.Error
     lis = l.listen(name)?
+    defer l.close(lis)
     here = [Int]()
     there = [Int]()
     each i from 0..60
@@ -280,12 +288,11 @@ rule many(out io.Out, ev event.Loop, l local.Local, name Text) fails net.Error
         l.close(here[i])
         l.close(there[i])
     end
-    l.close(lis)
     Pass(Nothing)
 end
 
 rule left(out io.Out, l local.Local, r proc.Runner, clock time.Clock, me Text, name Text) fails net.Error
-    t = _two(l, name)?
+    t = _two(l, name)
     l.write(t.a, "x".repeat(50000))?
     l.close(t.a)
     got = 0
@@ -301,6 +308,7 @@ rule left(out io.Out, l local.Local, r proc.Runner, clock time.Clock, me Text, n
     kid = r.start(me, ["quit", name], "")
     defer r.close(kid)
     c = l.accept(t.lis, 20000)?
+    defer l.close(c)
     clock.sleep(300)
     got = 0
     while true
@@ -320,12 +328,13 @@ rule hold(out io.Out, l local.Local, name Text) fails net.Error
     lis = l.listen(name)?
     defer l.close(lis)
     out.print("ready")
-    _ = l.accept(lis, 60000)?
+    c = l.accept(lis, 60000)?
+    l.close(c)
     Pass(Nothing)
 end
 
 rule idle(out io.Out, ev event.Loop, l local.Local, clock time.Clock, name Text, ms Int) fails net.Error
-    t = _two(l, name)?
+    t = _two(l, name)
     ev.watch_local(l, t.lis)
     ev.watch_local(l, t.a)
     ev.watch_local(l, t.b)
@@ -356,6 +365,7 @@ rule main(sys) fails Text
         "quit" =>
             l = sys.local
             c = l.connect(name, 5000).or_err("quit: connect")?
+            defer l.close(c)
             return l.write(c, "x".repeat(50000)).or_err("quit: write")
         "hold" =>
             when hold(out, sys.local, name)

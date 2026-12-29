@@ -10,29 +10,26 @@ data Pair
 end
 
 
-rule _pair(l local.Local, name Text) Pair fails net.Error
-    lis = l.listen(name)?
-    a = l.connect(name, 100)?
-    b = l.accept(lis, 100)?
+rule _pair(l local.Local, name Text) Pair
+    lis = l.listen(name).or(0)
+    a = l.connect(name, 100).or(0)
+    b = l.accept(lis, 100).or(0)
     l.close(lis)
-    Pass(Pair(a: a, b: b))
+    Pair(a: a, b: b)
 end
 
 // both directions, and wait gives the ones that are ready
 >> join(local.fake()) == [1, 1, 1]
 rule join(l local.Local) [Int]
-    when _pair(l, "one")
-        Pass(p) =>
-            defer l.close(p.a)
-            defer l.close(p.b)
-            n = l.write_some(p.a, "hello", 0).or(0)
-            one = if_int(l.wait([p.a, p.b], 0) == [p.b])
-            got = l.read(p.b, 100, 0).or(Bytes("")).as_text.or("?")
-            _ = l.write(p.b, Bytes("back")).is_pass
-            back = l.read(p.a, 100, 0).or(Bytes("")).as_text.or("?")
-            return [if_int(n == 5 and got == "hello"), one, if_int(back == "back")]
-        Fail(e) => return [0]
-    end
+    p = _pair(l, "one")
+    defer l.close(p.a)
+    defer l.close(p.b)
+    n = l.write_some(p.a, "hello", 0).or(0)
+    one = if_int(l.wait([p.a, p.b], 0) == [p.b])
+    got = l.read(p.b, 100, 0).or(Bytes("")).as_text.or("?")
+    _ = l.write(p.b, Bytes("back")).is_pass
+    back = l.read(p.a, 100, 0).or(Bytes("")).as_text.or("?")
+    [if_int(n == 5 and got == "hello"), one, if_int(back == "back")]
 end
 
 >> when_id(300) == "ok"
@@ -71,21 +68,27 @@ end
 
 rule _listen(l local.Local, name Text) Text
     when l.listen(name)
-        Pass(_) => return "ok"
+        Pass(id) =>
+            l.close(id)
+            return "ok"
         Fail(e) => return why(e)
     end
 end
 
 rule _connect(l local.Local, name Text) Text
     when l.connect(name, 0)
-        Pass(_) => return "ok"
+        Pass(id) =>
+            l.close(id)
+            return "ok"
         Fail(e) => return why(e)
     end
 end
 
 rule _accept(l local.Local, id Int) Text
     when l.accept(id, 0)
-        Pass(_) => return "ok"
+        Pass(got) =>
+            l.close(got)
+            return "ok"
         Fail(e) => return why(e)
     end
 end
@@ -123,7 +126,7 @@ end
 
 >> closing(local.fake()) == ["read: ", "closed", "timed out"]
 rule closing(l local.Local) [Text]
-    p = _pair(l, "two").or(Pair(a: 0, b: 0))
+    p = _pair(l, "two")
     quiet = _read(l, p.b)
     l.close(p.a)
     ended = _read(l, p.b)
