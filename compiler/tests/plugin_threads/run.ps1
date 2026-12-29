@@ -42,6 +42,12 @@ try {
     Want "`"$Stop`" `"$Live`" sleep" 0 "open|closed 2|closed 1|ended C000013A soon"
     Want "`"$Stop`" `"$Live`" next" 0 "open|closed 2|closed 1|ended C000013A soon"
     Want "`"$Stop`" `"$Live`" busy" 0 "open|$late (the handle of a native rule); the program ends without it|ended C000013A late"
+    # a program with no such plugin is linked without the code that ends its threads (1.5 KB in every program, and `rec` 5% slower)
+    $n++; [IO.File]::WriteAllText("$T\small.hua", "rule main(sys)`n    sys.print(`"hi`")`nend`n")
+    & (Join-Path $Root "hua.cmd") build "$T\small.hua" -o "$T\small.exe" 2>&1 | Out-Null
+    $has = { param($exe) [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe)).Contains("did not stop within 2 seconds") }
+    if (-not (Test-Path -LiteralPath "$T\small.exe") -or (& $has "$T\small.exe")) { Write-Host "FAIL plugin_threads (Windows): a program with no plugin carries the code that ends plugin threads"; $fail = 1 }
+    if (-not (& $has $Live)) { Write-Host "FAIL plugin_threads (Windows): live.exe lacks the text the check above looks for"; $fail = 1 }
 } finally { $env:HUA_PLUGIN_ROOT = $oldRoot }
 if ($fail -eq 0) { Write-Host "PASS plugin_threads (Windows) ($n checks)" }
 exit $fail

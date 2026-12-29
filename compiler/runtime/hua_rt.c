@@ -288,6 +288,10 @@ void hua_temp_sweep(size_t mark) {
 }
 
 /* The case that began at case_begin faulted: drop its temporaries, then free what the rules it left still held. */
+/* Reached through pointers that are set when the first such thing is made, like g_tmp_end: dropping a capability is in every program, and on
+   Windows one with no plugin thread and no event loop is linked without the code that ends them (1.5 KB, and `rec` 5% slower). */
+static void (*volatile g_hp_own_close)(HuaCap*) = NULL;
+static void (*volatile g_ev_gone)(HuaCap*) = NULL;
 static void hp_handle_close(HuaCap* c);
 static void case_free(size_t mark) {
     hua_temp_sweep(mark);
@@ -1537,7 +1541,6 @@ HuaVal hua_own(HuaVal v) {
 }
 
 static void rt_hp_pins_drop(void* p);
-static void ev_loop_gone(HuaCap* c);
 static int g_end_code = 1;   /* the exit code when a plugin's thread does not stop and the program is ended by force */
 static void rt_stop_point(void);
 static bool rt_nap(int64_t ms);
@@ -1670,7 +1673,7 @@ static void drop_one(HuaVal v) {
             if (c && c->rc > 0 && --c->rc == 0) {
                 if (c->kind == CAP_NET && c->is_fake) ns_release_world(c->world);   /* a fake network's sockets go with it */
                 if (c->kind == CAP_UI && c->is_fake) px_fake_gone(c);
-                if (c->kind == CAP_EVENTS) ev_loop_gone(c);
+                if (c->kind == CAP_EVENTS && g_ev_gone) g_ev_gone(c);
                 if (c->kind == CAP_PLUGIN) case_cap_gone(c);
                 if (c->kind == CAP_PLUGIN && c->close_fn && c->ptr) hp_handle_close(c);   /* a native handle: its plugin frees it, once */
                 if (c->pins) rt_hp_pins_drop(c->pins);
@@ -15537,6 +15540,7 @@ static EvLoop g_ev;
 
 HuaVal hua_sys_events(void) { return make_cap(CAP_EVENTS); }
 
+static void ev_loop_gone(HuaCap* c);
 HuaVal hua_event_fake(HuaVal clock) {
     if (clock.tag != HUA_CAP || !clock.as.cap->has_fake_ms) hua_fault("R814", "event.fake needs a fake clock: event.fake(time.fake_clock(0))");
     HuaVal v = make_cap(CAP_EVENTS);
@@ -15545,6 +15549,7 @@ HuaVal hua_event_fake(HuaVal clock) {
     lp->clock = make_cap_box(clock);
     v.as.cap->ptr = lp;
     v.as.cap->is_fake = true;
+    g_ev_gone = ev_loop_gone;
     return v;
 }
 
@@ -24254,11 +24259,16 @@ static void hp_guard_off(void) {
 #endif
 
 static void hp_handle_close(HuaCap* c) {
+    if (c->own) { g_hp_own_close(c); return; }
+    void* p = c->ptr;
+    c->ptr = NULL;
+    c->close_fn(p);
+}
+static void hp_own_close(HuaCap* c) {
     void* p = c->ptr;
     HpOwn* o = c->own;
     c->ptr = NULL;
     c->own = NULL;
-    if (!o) { c->close_fn(p); return; }
     if (o->newer) o->newer->older = o->older; else g_hp_newest = o->older;
     if (o->older) o->older->newer = o->newer;
     hp_set(&g_hp_busy, (int64_t)(intptr_t)o->where);
@@ -24368,6 +24378,7 @@ static void hp_handle_open(HuaCap* cap, HpCall* c) {
     if (g_hp_newest) g_hp_newest->newer = o;
     g_hp_newest = o;
     cap->own = o;
+    g_hp_own_close = hp_own_close;
     hp_add(&g_hp_open, 1);
 }
 
